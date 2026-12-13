@@ -265,7 +265,7 @@ fn dynamic_logical_ops_reject_invalid_required_operands() {
 #[test]
 fn invalid_binary_operands_are_internal_and_preserve_destination() {
     use crate::exec::jit_rt::{helpers::arith::*, runtime::frame::JitFrame};
-    for op in [jit_sub, jit_mul, jit_lt, jit_le, jit_gt, jit_ge,
+    for op in [jit_add, jit_sub, jit_mul, jit_lt, jit_le, jit_gt, jit_ge,
                jit_bit_and, jit_bit_or, jit_bit_xor, jit_shl, jit_shr] {
         for (dst, a, b) in [(1, 0, 1), (1, 99, 1), (1, 1, 99), (99, 1, 1)] {
             let vm = VmContext::new();
@@ -294,5 +294,55 @@ fn binary_helpers_read_both_operands_before_overwriting_a_source() {
         // SAFETY: both pointers remain live and both registers exist.
         assert_eq!(unsafe { op(&mut frame, &*vm, 1, 0, 1) }, 0);
         assert_eq!(frame.regs[1], expected);
+    }
+}
+
+#[test]
+fn stringify_internal_failures_are_not_managed_throws() {
+    let vm = VmContext::new();
+    let error = anyhow::anyhow!("broken stringify dispatch");
+    // SAFETY: the VM remains alive throughout the helper call.
+    let status = unsafe { crate::exec::jit_rt::helpers::arith::stringify_failed(&*vm, error) };
+    assert_eq!(status, 1);
+    assert!(crate::exec::stack_guard::is_fatal(&vm));
+    assert!(matches!(vm.exec().take_exception(), Some(Value::Str(s)) if s.contains("broken stringify dispatch")));
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn mixed_add_uses_the_callables_module_name_on_either_side() {
+    use crate::exec::jit_rt::{helpers::arith::jit_add, runtime::frame::JitFrame};
+    let m = module_of(&[], vec![func("target", vec![ConstNull { dst: 0 }], 0)]);
+    let vm = VmContext::new();
+    let _rt = super::test_support::install(&vm, &m, crate::config::runtime_config().jit_config()).expect("install");
+    let callable = Value::FuncRef(crate::object::tokens::FnId(0));
+    for (a, b, expected) in [(0, 1, "!<fn target>"), (1, 0, "<fn target>!")] {
+        let mut frame = JitFrame::new(&vm, 2, &[s!("!"), callable]);
+        // SAFETY: both pointers remain live, and the destination aliases a valid source.
+        assert_eq!(unsafe { jit_add(&mut frame, &*vm, 1, a, b) }, 0);
+        assert!(matches!(&frame.regs[1], Value::Str(s) if s.as_str() == expected), "{:?}", frame.regs[1]);
+    }
+}
+
+#[test]
+fn guarded_add_rejects_broken_tags_and_preserves_unsigned_formatting() {
+    use crate::exec::jit_rt::helpers::arith::{jit_add_str, jit_add_str_u64};
+    let text = s!("!");
+    let mut out = Value::Null;
+    for first in [0, 1] {
+        let vm = VmContext::new();
+        // SAFETY: all slots and the VM live through each call, with a distinct output.
+        let status = unsafe { jit_add_str_u64(&*vm, &Value::I64(-1), &text, &mut out, first) };
+        assert_eq!(status, 0);
+        let expected = if first == 0 { "!18446744073709551615" } else { "18446744073709551615!" };
+        assert!(matches!(&out, Value::Str(s) if s.as_str() == expected));
+        out = Value::Null;
+        let status = unsafe {
+            if first == 0 { jit_add_str(&*vm, &Value::Null, &text, &mut out) }
+            else { jit_add_str_u64(&*vm, &Value::Null, &text, &mut out, first) }
+        };
+        assert_eq!(status, 1);
+        assert_eq!(out, Value::Null);
+        assert!(crate::exec::stack_guard::is_fatal(&vm));
     }
 }
