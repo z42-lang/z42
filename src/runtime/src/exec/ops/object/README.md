@@ -49,7 +49,7 @@ match exec::ops::object::field_get(vm_ctx_ref(ctx), recv, name, ic) {
 ## 如何测试验证
 
 ```bash
-(cd src/runtime && cargo test --features z42-test-fixtures --lib exec::ops::object::)   # 本模块单测
+(cd src/runtime && cargo test --lib exec::ops::object::)   # 本模块单测
 ./xtask test e2e --dir exceptions        # objops_errors.z42 / null_receiver_call.z42：interp 与 JIT 逐条对照异常类与消息
 ./xtask test runtime                     # 含两侧适配层的映射单测
 ```
