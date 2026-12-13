@@ -280,63 +280,59 @@ pub(crate) unsafe extern "C" fn jit_add_str(
 
 // ── Logical ──────────────────────────────────────────────────────────────────
 
+#[inline]
+unsafe fn scalar_op(
+    frame: *mut JitFrame, ctx: *const VmContext, dst: u32,
+    op: impl FnOnce(&[Value]) -> anyhow::Result<Value>,
+) -> u8 {
+    let regs = &mut (*frame).regs;
+    let result = match op(regs) {
+        Ok(value) => value,
+        Err(error) => return super::raise(ctx, error.into()),
+    };
+    let Some(slot) = regs.get_mut(dst as usize) else {
+        return super::raise(ctx, anyhow::anyhow!("undefined register %{dst}").into());
+    };
+    *slot = result;
+    0
+}
+
 pub(crate) unsafe extern "C" fn jit_and(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) -> u8 {
-    match (&(*frame).regs[a as usize], &(*frame).regs[b as usize]) {
-        (Value::Bool(va), Value::Bool(vb)) => { (*frame).regs[dst as usize] = Value::Bool(*va && *vb); 0 }
-        (va, vb) => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(format!("And: expected bool, got {:?} and {:?}", va, vb).into()));
-            1
-        }
-    }
+    scalar_op(frame, ctx, dst, |regs| scalar::logical_and(regs, a, b))
 }
 
 pub(crate) unsafe extern "C" fn jit_or(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) -> u8 {
-    match (&(*frame).regs[a as usize], &(*frame).regs[b as usize]) {
-        (Value::Bool(va), Value::Bool(vb)) => { (*frame).regs[dst as usize] = Value::Bool(*va || *vb); 0 }
-        (va, vb) => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(format!("Or: expected bool, got {:?} and {:?}", va, vb).into()));
-            1
-        }
-    }
+    scalar_op(frame, ctx, dst, |regs| scalar::logical_or(regs, a, b))
 }
 
 pub(crate) unsafe extern "C" fn jit_not(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, src: u32,
 ) -> u8 {
-    match &(*frame).regs[src as usize] {
-        Value::Bool(v) => { let b = *v; (*frame).regs[dst as usize] = Value::Bool(!b); 0 }
-        other => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(format!("Not: expected bool, got {:?}", other).into()));
-            1
-        }
-    }
+    scalar_op(frame, ctx, dst, |regs| scalar::logical_not(regs, src))
 }
 
-// ── Unary arithmetic ─────────────────────────────────────────────────────────
+#[inline]
+unsafe fn unary(
+    frame: *mut JitFrame, ctx: *const VmContext, dst: u32, src: u32,
+    op: impl FnOnce(&Value) -> anyhow::Result<Value>,
+) -> u8 {
+    scalar_op(frame, ctx, dst, |regs| {
+        op(regs.get(src as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{src}"))?)
+    })
+}
 
 pub(crate) unsafe extern "C" fn jit_neg(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, src: u32,
 ) -> u8 {
-    let result = match &(*frame).regs[src as usize] {
-        // fix-ushr 顺手修：wrapping_neg（debug 构建下裸 `-n` 对 i64::MIN 是 Rust panic，
-        // 与 interp 同修；JIT 内联路径 `ineg` 本就 wrapping）。
-        Value::I64(n) => Value::I64(n.wrapping_neg()),
-        Value::F64(f) => Value::F64(-f),
-        other => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(format!("Neg: expected numeric, got {:?}", other).into()));
-            return 1;
-        }
-    };
-    (*frame).regs[dst as usize] = result;
-    0
+    unary(frame, ctx, dst, src, scalar::neg)
 }
 
 // ── Bitwise ──────────────────────────────────────────────────────────────────
@@ -367,13 +363,5 @@ pub(crate) unsafe extern "C" fn jit_bit_not(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, src: u32,
 ) -> u8 {
-    let result = match &(*frame).regs[src as usize] {
-        Value::I64(n) => Value::I64(!n),
-        other => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(format!("BitNot: expected integral, got {:?}", other).into()));
-            return 1;
-        }
-    };
-    (*frame).regs[dst as usize] = result;
-    0
+    unary(frame, ctx, dst, src, scalar::bit_not)
 }

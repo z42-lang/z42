@@ -94,6 +94,51 @@ pub fn int_binop(
     })
 }
 
+/// Extract a bool from a register.
+#[inline]
+pub(crate) fn bool_val(regs: &[Value], reg: u32) -> Result<bool> {
+    match regs.get(reg as usize) {
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(other) => bail!("expected bool in register %{reg}, got {:?}", other),
+        None => bail!("undefined register %{reg}"),
+    }
+}
+
+// Read the right operand only if it determines the result. A dynamic
+// helper must match the interpreter even if the unused register holds Null.
+#[inline]
+pub(crate) fn logical_and(regs: &[Value], a: u32, b: u32) -> Result<Value> {
+    Ok(Value::Bool(bool_val(regs, a)? && bool_val(regs, b)?))
+}
+
+#[inline]
+pub(crate) fn logical_or(regs: &[Value], a: u32, b: u32) -> Result<Value> {
+    Ok(Value::Bool(bool_val(regs, a)? || bool_val(regs, b)?))
+}
+
+#[inline]
+pub(crate) fn logical_not(regs: &[Value], src: u32) -> Result<Value> {
+    Ok(Value::Bool(!bool_val(regs, src)?))
+}
+
+/// Integer negation wraps at i64::MIN, matching the JIT's inline ineg.
+#[inline]
+pub(crate) fn neg(value: &Value) -> Result<Value> {
+    match value {
+        Value::I64(n) => Ok(Value::I64(n.wrapping_neg())),
+        Value::F64(f) => Ok(Value::F64(-f)),
+        other => bail!("Neg: expected numeric, got {:?}", other),
+    }
+}
+
+#[inline]
+pub(crate) fn bit_not(value: &Value) -> Result<Value> {
+    match value {
+        Value::I64(n) => Ok(Value::I64(!n)),
+        other => bail!("BitNot: expected integral, got {:?}", other),
+    }
+}
+
 /// 整数位运算 / 移位（拒绝浮点操作数）。移位调用方需在闭包内 `& SHIFT_MASK`。
 pub fn int_bitop(
     va: &Value, vb: &Value, op: impl Fn(i64, i64) -> i64,
