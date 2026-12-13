@@ -475,3 +475,103 @@ fn corrupt_continuation_releases_wait_target_and_retires_detached_task_once() {
     assert_eq!(rt.active_detached.load(Ordering::Acquire), 0);
     assert_eq!(cancel_snapshot(&rt), CancelSnapshot::default());
 }
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_find_first_completed() {
+    use crate::object::Value;
+    let ctx = crate::vm::VmContext::new();
+    let rt = Arc::new(TaskRuntime::new());
+    let mut roots = ctx.heap().pinned_roots();
+    let task = task_fixture(&ctx, 0);
+    roots.pin(task);
+    let id = rt.promise_new(&ctx, &task, true).unwrap() as u64;
+    assert!(rt.promise_complete(&ctx, &empty_module(), id, None, 0, &Value::Null).unwrap());
+    for n in [4, 256, 4096] {
+        let tasks = ctx.heap().alloc_array(vec![task; n]);
+        roots.pin(tasks);
+        for success in [true, false] {
+            let start = std::time::Instant::now();
+            for _ in 0..(262_144 / n) {
+                std::hint::black_box(rt.find_first_completed(&tasks, success).unwrap());
+            }
+            println!("first {success} {n} {:?}", start.elapsed());
+        }
+    }
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_stale_signal() {
+    use crate::object::Value;
+    let ctx = crate::vm::VmContext::new();
+    let rt = Arc::new(TaskRuntime::new());
+    let module = empty_module();
+    let mut roots = ctx.heap().pinned_roots();
+    let monitor = crate::exec::builtins::exec_builtin_value(&ctx, "__monitor_new", &[]).unwrap();
+    roots.pin(monitor);
+    for n in [4, 256, 4096] {
+        let monitors = ctx.heap().alloc_array(vec![monitor; n]);
+        roots.pin(monitors);
+        let epochs = ctx.heap().alloc_array(vec![Value::I64(-1); n]);
+        roots.pin(epochs);
+        let start = std::time::Instant::now();
+        for _ in 0..(262_144 / n) {
+            std::hint::black_box(rt.wait_signals(&rt, &ctx, &module, &monitors, &epochs, 0).unwrap());
+        }
+        println!("stale {n} {:?}", start.elapsed());
+    }
+}
+
+#[test]
+fn first_completed_observes_order_cutoff_and_checks_the_tail() {
+    use crate::object::Value;
+    let ctx = crate::vm::VmContext::new();
+    let rt = Arc::new(TaskRuntime::new());
+    let module = empty_module();
+    let mut roots = ctx.heap().pinned_roots();
+    let mut promise = || {
+        let task = task_fixture(&ctx, 0);
+        roots.pin(task);
+        let id = rt.promise_new(&ctx, &task, true).unwrap() as u64;
+        (task, id)
+    };
+    let (late, late_id) = promise();
+    let (early, early_id) = promise();
+    let (failed, failed_id) = promise();
+    let tasks = ctx.heap().alloc_array(vec![late, failed, early, early]);
+    roots.pin(tasks);
+    assert_eq!(rt.find_first_completed(&tasks, true).unwrap(), -1);
+    assert!(rt.promise_complete(&ctx, &module, early_id, None, 0, &Value::Null).unwrap());
+    assert!(rt.promise_complete(&ctx, &module, failed_id, None, 1, &Value::I64(1)).unwrap());
+    assert!(rt.promise_complete(&ctx, &module, late_id, None, 0, &Value::Null).unwrap());
+    assert_eq!(rt.find_first_completed(&tasks, true).unwrap(), 2);
+    assert_eq!(rt.find_first_completed(&tasks, false).unwrap(), 1);
+    assert_eq!(rt.first_settled(&[late_id, failed_id, early_id, early_id], |_| true), Some(2));
+    // A completion at the snapshot boundary belongs to the next scan.
+    rt.next_completion.store(2, Ordering::Relaxed);
+    assert_eq!(rt.find_first_completed(&tasks, false).unwrap(), -1);
+    let bad_tail = ctx.heap().alloc_array(vec![early, Value::Null]);
+    assert!(matches!(rt.find_first_completed(&bad_tail, true), Err(super::BuiltinError::Exception { .. })));
+    assert_eq!(rt.find_first_completed(&ctx.heap().alloc_array(vec![]), true).unwrap(), -1);
+}
+
+#[test]
+fn signal_wait_skips_invalid_pairs_and_cleans_up_stale_subscription() {
+    use crate::object::Value;
+    let ctx = crate::vm::VmContext::new();
+    let rt = Arc::new(TaskRuntime::new());
+    let module = empty_module();
+    let mut roots = ctx.heap().pinned_roots();
+    let monitor = crate::exec::builtins::exec_builtin_value(&ctx, "__monitor_new", &[]).unwrap();
+    roots.pin(monitor);
+    let monitors = ctx.heap().alloc_array(vec![Value::Null, monitor, monitor, monitor]);
+    roots.pin(monitors);
+    let epochs = ctx.heap().alloc_array(vec![Value::I64(-1), Value::Null, Value::I64(-1)]);
+    roots.pin(epochs);
+    assert!(matches!(rt.wait_signals(&rt, &ctx, &module, &monitors, &Value::Null, 0),
+        Err(super::BuiltinError::Argument(_))));
+    assert_eq!(rt.wait_signals(&rt, &ctx, &module, &monitors, &epochs, 0).unwrap(), 1);
+    assert_eq!(rt.wait_slots.diagnostic_len(), Some(0));
+    assert!(!ctx.exec().has_async_cont());
+}

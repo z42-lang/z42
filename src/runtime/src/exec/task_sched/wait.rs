@@ -19,6 +19,34 @@ impl MonitorWaker for SlotMonitorWaker {
     }
 }
 
+/// A single cutoff for the whole scan. Only an earlier completion can
+/// replace a winner, so equal IDs keep their first array position.
+struct FirstCompletion {
+    before: u64,
+    winner: Option<usize>,
+}
+
+impl FirstCompletion {
+    fn new(rt: &TaskRuntime) -> Self {
+        Self { before: rt.next_completion.load(Ordering::Relaxed), winner: None }
+    }
+
+    #[inline]
+    fn consider(&mut self, rt: &TaskRuntime, index: usize, id: u64, matches: impl FnOnce(u8) -> bool) {
+        // Sequence numbers start at one. The caller still validates later elements.
+        if self.before == 1 {
+            return;
+        }
+        rt.tasks.with(id, |task| {
+            let order = task.completion_order;
+            if order != 0 && order < self.before && matches(task.status) {
+                self.before = order;
+                self.winner = Some(index);
+            }
+        });
+    }
+}
+
 impl TaskRuntime {
     /// Win `slot_id` via single-winner CAS and wake its parked task or synchronous waiter.
     pub(crate) fn win_wait_slot(&self, slot_id: u64, winner: u8, hint: u32) -> bool {
@@ -346,17 +374,25 @@ impl TaskRuntime {
         tasks: &Value,
         successful: bool,
     ) -> Result<i64, BuiltinError> {
-        let ids = Self::extract_task_ids(tasks)?;
-        Ok(self
-            .first_settled(&ids, |status| (status == TASK_COMPLETED) == successful)
-            .map_or(-1, |index| index as i64))
+        let array = Self::task_array(tasks)?;
+        let mut reader = super::task_object::TaskIds::default();
+        let mut first = FirstCompletion::new(self);
+        for (index, task) in array.iter_boxed().enumerate() {
+            let (_, id) = reader.read(task)?;
+            first.consider(self, index, id, |status| (status == TASK_COMPLETED) == successful);
+        }
+        Ok(first.winner.map_or(-1, |index| index as i64))
     }
 
-    pub(super) fn extract_task_ids(tasks: &Value) -> Result<Vec<u64>, BuiltinError> {
+    fn task_array(tasks: &Value) -> Result<&super::ArrayObj, BuiltinError> {
         let Value::Array(array) = tasks else {
             return Err(BuiltinError::Argument("expected Task[]".to_string()));
         };
-        let array = array.borrow();
+        Ok(array.borrow())
+    }
+
+    pub(super) fn extract_task_ids(tasks: &Value) -> Result<Vec<u64>, BuiltinError> {
+        let array = Self::task_array(tasks)?;
         let mut ids = Vec::with_capacity(array.len());
         let mut reader = super::task_object::TaskIds::default();
         for task in array.iter_boxed() {
@@ -370,22 +406,11 @@ impl TaskRuntime {
         targets: &[u64],
         matches_status: impl Fn(u8) -> bool,
     ) -> Option<usize> {
-        // Take a snapshot before scanning so a newly settled task cannot overtake one we already visited.
-        let next = self.next_completion.load(Ordering::Relaxed);
-        targets
-            .iter()
-            .enumerate()
-            .filter_map(|(index, &id)| {
-                self.tasks
-                    .with(id, |task| {
-                        let order = task.completion_order;
-                        (order != 0 && order < next && matches_status(task.status))
-                            .then_some((index, order))
-                    })
-                    .flatten()
-            })
-            .min_by_key(|&(_, order)| order)
-            .map(|(index, _)| index)
+        let mut first = FirstCompletion::new(self);
+        for (index, &id) in targets.iter().enumerate() {
+            first.consider(self, index, id, &matches_status);
+        }
+        first.winner
     }
 
     /// `__task_delay(millis)`: suspends for `millis` ms (or returns immediately for `<= 0`
@@ -452,8 +477,6 @@ impl TaskRuntime {
                 "__task_wait_signals: expected (object[], long[])".to_string(),
             ));
         };
-        let mons = mons_arr.borrow().to_boxed_vec();
-        let eps = eps_arr.borrow().to_boxed_vec();
 
         let slot_id = self.alloc_id();
         let waiter_tid = ctx.exec().current_task_id();
@@ -471,7 +494,8 @@ impl TaskRuntime {
             slot_id,
         });
 
-        for (m_val, ep_val) in mons.iter().zip(eps.iter()) {
+        // Only the owned waker escapes subscription. Finish borrowing both arrays before parking.
+        for (m_val, ep_val) in mons_arr.borrow().iter_boxed().zip(eps_arr.borrow().iter_boxed()) {
             let Value::Object(m_obj) = m_val else {
                 continue;
             };
@@ -482,7 +506,7 @@ impl TaskRuntime {
                 let b = m_obj.borrow();
                 match b.native() {
                     NativeData::Monitor(mon) => {
-                        mon.subscribe_signal_if_epoch(*expected_ep as u64, Arc::clone(&waker))
+                        mon.subscribe_signal_if_epoch(expected_ep as u64, Arc::clone(&waker))
                     }
                     _ => true,
                 }
