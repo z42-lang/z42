@@ -357,6 +357,15 @@ async void test_run_blocking_offloads_sync_work() {
     Assert.Equal(42, v);
 }
 
+[Test]
+async void test_run_blocking_reads_captured_array() {
+    int[] inputs = new int[2];
+    inputs[0] = 40;
+    inputs[1] = 2;
+    int result = await Task.RunBlocking(() => { return inputs[0] + inputs[1]; });
+    Assert.Equal(42, result);
+}
+
 WeakHandle AbandonCompletedPromise() {
     var promise = new TaskPromise<object>();
     Assert.True(promise.TrySetResult(new object()));

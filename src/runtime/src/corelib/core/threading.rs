@@ -38,11 +38,11 @@ use std::sync::Arc;
 pub(crate) fn thread_spawn(ctx: &VmContext, action: &Value) -> Result<i64, crate::exec::builtin_abi::BuiltinError> {
     // P1-2 PR 8: the target is the value's bound `FnId` — a plain integer that crosses to
     // the worker as is (the worker shares this VM's `FuncTable`).
-    let (fn_id, env_vec): (crate::object::tokens::FnId, Option<Vec<Value>>) = match action {
+    let (fn_id, env) = match action {
         Value::FuncRef(id) => (*id, None),
         Value::Closure(c) => {
             let data = crate::object::closure_data_of(c);
-            (data.fn_id, Some(data.env.borrow().to_boxed_vec()))
+            (data.fn_id, Some(data.env))
         }
         // The stdlib passes `object action`; anything but a delegate value is the
         // caller's argument (a user value), so a typed argument error, not an internal one.
@@ -61,43 +61,13 @@ pub(crate) fn thread_spawn(ctx: &VmContext, action: &Value) -> Result<i64, crate
     let core_for_thread: Arc<crate::vm::VmCore> = Arc::clone(&ctx.core());
     let id = state(ctx)?.slots.alloc_id();
 
-    // 🔴 **fix-spawn-env-gc-root **: root the captured environment *here*, on the
-    // spawning thread, while the source closure is still live in the caller's frame.
-    //
-    // `env_vec` is a plain `Vec<Value>` moved into the worker's Rust closure, and a `Value` is
-    // an 8-byte tagged pointer — owning one roots nothing. Between this `spawn` and the point
-    // `run_spawned_action` gets the environment into a frame register, those objects are
-    // reachable from **no GC root at all**: not from the spawner (`Thread.Start` returns and
-    // its frame pops — a `Thread` stores only a slot id, never the action), and not from the
-    // worker (it is not in `vm_contexts` until `VmContext::new_with_core`, and a Rust local is
-    // not a frame register even after it is). A collection landing in that window reclaims the
-    // captures, and the worker then reads recycled memory.
-    //
-    // Measured with the window widened to 5 ms: a captured `string` comes back as the raw
-    // bytes of whatever was re-bumped into its block. Unwidened it is rare but real —
-    // `Z42_GC_NURSERY_BYTES=1048576 ./xtask test stdlib z42.net` failed **2 of 10** runs with
-    // `BrCond expects bool, got Null` inside a thread-spawning HTTP test, against **0 of 10**
-    // on the runtime one commit before #606.
-    //
-    // The hole is older than #606; what #606 changed is that blocked threads now yield
-    // safepoints, so a pool sitting in `Recv`/`Join`/`Sleep` no longer keeps GC from running
-    // here at all.
-    //
-    // The pin — not an `alloc_array` the worker could reach — because it is the environment's
-    // *contents* that need rooting, and the array `run_spawned_action` builds lives on the
-    // worker's own context. `SpawnedEnvRoot::drop` releases it once the action has returned,
-    // which is exactly as long as the environment can be live.
-    let env_root = env_vec.as_ref().map(|env| SpawnedEnvRoot {
-        core:   Arc::clone(&ctx.core()),
-        handle: ctx.heap().pin_root(crate::object::ArrayObj::alloc_frozen(ctx.heap(), &env)),
-    });
+    let env_root = env.map(|source| SpawnedEnvRoot::capture(ctx, source)).transpose()?;
 
     // runtime-audit P0-4: z42 calls recurse on the native stack and running out
     // is fatal, so worker threads get the configured size, not std's 2 MiB.
     // Captured at this VM's construction — a spawn never re-reads process config.
     let stack = ctx.core().vm_thread_stack_size;
     let handle = std::thread::Builder::new().stack_size(stack).spawn(move || -> Result<()> {
-        let _env_root = env_root;
         // **测试钩子**：`Z42_SPAWN_ENV_DELAY_MS` 把上面那个窗口人为撑大，
         // 让 `gc_spawn_env_root` 这条竞态在门禁里变成确定性用例。
         //
@@ -113,7 +83,8 @@ pub(crate) fn thread_spawn(ctx: &VmContext, action: &Value) -> Result<i64, crate
         }
         let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
             let thread_ctx = VmContext::new_with_core(core_for_thread);
-            run_spawned_action(&thread_ctx, fn_id, env_vec)
+            let env = env_root.as_ref().map(SpawnedEnvRoot::read).transpose()?;
+            run_spawned_action(&thread_ctx, fn_id, env)
         }));
         match unwind {
             Ok(r)    => r,
@@ -128,18 +99,34 @@ pub(crate) fn thread_spawn(ctx: &VmContext, action: &Value) -> Result<i64, crate
     Ok(id as i64)
 }
 
-/// **fix-spawn-env-gc-root **: keeps a spawned action's captured environment
-/// pinned as a GC root for the worker thread's whole life, and unpins it when the worker's
-/// Rust closure unwinds — including on a panic, which is why this is a `Drop` guard and not an
-/// `unpin_root` call at the end of the closure.
-///
-/// Holding it for the thread's whole life rather than "until the environment reaches a frame"
-/// is deliberate: the environment *is* live for exactly that long, the handle is one entry in
-/// the heap's root map, and the alternative needs a handshake with the worker that buys
-/// nothing.
-struct SpawnedEnvRoot {
-    core:   Arc<crate::vm::VmCore>,
+/// The worker shares this heap but may register after the caller's ABI frame
+/// has exited. Transfer only a persistent root, never an untraced Value.
+pub(super) struct SpawnedEnvRoot {
+    core: Arc<crate::vm::VmCore>,
     handle: crate::gc::RootHandle,
+}
+
+impl SpawnedEnvRoot {
+    pub(super) fn capture(ctx: &VmContext, source: crate::object::ArrRef) -> Result<Self, BuiltinError> {
+        let heap = ctx.heap();
+        let len = source.borrow().len();
+        let frozen = crate::object::ArrayObj::alloc_frozen_from(heap, len, |i| source.borrow().get_boxed(i));
+        if matches!(frozen, Value::Null) {
+            return Err(BuiltinError::Exception {
+                class: "Std.OutOfMemoryException",
+                message: "cannot allocate worker closure environment".into(),
+            });
+        }
+        Ok(Self {
+            core: Arc::clone(ctx.core()),
+            handle: heap.pin_persistent_root(frozen),
+        })
+    }
+
+    pub(super) fn read(&self) -> Result<Value> {
+        self.core.heap().read_root(self.handle)
+            .ok_or_else(|| anyhow!("missing worker closure environment root"))
+    }
 }
 
 impl Drop for SpawnedEnvRoot {
@@ -324,25 +311,17 @@ pub(crate) mod typed {
 fn run_spawned_action(
     thread_ctx: &VmContext,
     fn_id:      crate::object::tokens::FnId,
-    env_vec:    Option<Vec<Value>>,
+    environment: Option<Value>,
 ) -> Result<()> {
     let module_arc = thread_ctx.core().runtime().module.as_ref()
         .ok_or_else(|| anyhow!("__thread_spawn worker: VmCore.module is None"))?
         .clone();
     let module = module_arc.as_ref();
 
-    let arg_vals: Vec<Value> = match env_vec {
-        None => Vec::new(),
-        Some(env) => {
-            let env_val = crate::object::ArrayObj::alloc_frozen(thread_ctx.heap(), &env);
-            vec![env_val]
-        }
-    };
-
     let target = thread_ctx.core().runtime().callable_fn(fn_id).ok_or_else(|| anyhow!(
         "spawned action: function id {} is not registered in this VM", fn_id.0
     ))?;
-    let mut outcome = crate::exec::invoke(thread_ctx, module, target, &arg_vals)?;
+    let mut outcome = crate::exec::invoke(thread_ctx, module, target, environment.as_slice())?;
     #[cfg(feature = "interp")]
     if matches!(outcome, ExecOutcome::Suspended) {
         outcome = crate::exec::async_cont::block_on_continuation(thread_ctx, module)?;
