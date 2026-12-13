@@ -1,5 +1,5 @@
 //! Reflection context operations keep registry guards inside Loader.
-use super::{Arc, Module, RuntimeLoader};
+use super::{Arc, Module, NamedFunction, RuntimeLoader};
 use crate::loader::contexts::{AssemblyId, ContextId, ContextLoadError, ContextState, UnloadOutcome};
 use crate::object::TypeDesc;
 use crate::object::tokens::TypeId;
@@ -80,5 +80,40 @@ impl RuntimeLoader<'_> {
             return None;
         }
         self.state.context_registry.lock().assembly_module(assembly)
+    }
+}
+
+/// A single member walk keeps its assembly alive without holding the registry lock.
+/// Only ROOT is allowed to load packages. A reclaimed assembly is an empty scope.
+pub(crate) struct ReflectionScope<'a> {
+    loader: RuntimeLoader<'a>,
+    assembly: AssemblyId,
+    module: Option<Arc<Module>>,
+}
+
+impl<'a> RuntimeLoader<'a> {
+    pub(crate) fn reflection_scope(self, assembly: AssemblyId) -> ReflectionScope<'a> {
+        let module = self.assembly_module(assembly);
+        ReflectionScope { loader: self, assembly, module }
+    }
+}
+
+impl ReflectionScope<'_> {
+    pub(crate) fn assembly(&self) -> AssemblyId { self.assembly }
+
+    pub(crate) fn resolve_type(&self, name: &str) -> Option<Arc<TypeDesc>> {
+        if self.assembly == AssemblyId::ROOT {
+            return self.loader.resolve_type(name);
+        }
+        self.module.as_ref()?.type_registry.get(name).cloned()
+    }
+
+    pub(crate) fn resolve_function(&self, name: &str) -> Option<NamedFunction<'_>> {
+        if self.assembly == AssemblyId::ROOT {
+            return self.loader.resolve_function(name);
+        }
+        let module = self.module.as_ref()?;
+        let row = *module.func_index.get(name)?;
+        Some(NamedFunction::Assembly(row, module.functions.get(row)?))
     }
 }

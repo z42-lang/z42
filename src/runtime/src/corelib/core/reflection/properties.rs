@@ -18,30 +18,27 @@ pub(crate) fn type_properties(ctx: &VmContext, ty: &Value) -> Result<Value, Buil
     // — same ordering + dedup as GetMethods, so property order is stable.
     let mut props: Vec<PropAccum> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
-    let module = ctx.loader().assembly_module(assembly);
+    let scopes = MemberScopes::new(ctx, ty, &td);
+    let resolution = scopes.resolution();
+    let assembly = resolution.assembly();
     for (simple, qualified) in &td.vtable {
         if seen.insert(qualified.clone()) {
-            accumulate_property(ctx, module.as_deref(), simple, qualified, &mut props);
+            accumulate_property(resolution, simple, qualified, &mut props);
         }
     }
     for qualified in td.own_methods() {
         let q = qualified.to_string();
         if seen.insert(q.clone()) {
             let simple = simple_method_name(&q).to_string();
-            accumulate_property(ctx, module.as_deref(), &simple, &q, &mut props);
+            accumulate_property(resolution, &simple, &q, &mut props);
         }
     }
-    let scopes = MemberScopes::new(ctx, ty, &td);
     let mut roots = ProjectionRoots::new(ctx);
     let mut out = Vec::with_capacity(props.len());
     for p in &props {
         let subst = p.getter_qualified.as_deref().or(p.setter_qualified.as_deref())
             .and_then(|key| scopes.for_method(key));
-        let class = match &module {
-            Some(module) => module.type_registry.get(&p.declaring).cloned(),
-            None => ctx.loader().resolve_type(&p.declaring),
-        };
+        let class = resolution.resolve_type(&p.declaring);
         let info = alloc_property_info(ctx, class.as_deref().unwrap_or(&td), p, subst, assembly)
             .map_err(BuiltinError::from_exception)?;
         out.push(if scopes.has_inherited() { roots.pin(info) } else { info });
@@ -110,7 +107,7 @@ pub(super) struct PropAccum {
 /// that merely shares the prefix and is skipped. Unresolvable signatures
 /// (extern / native getters) are accepted leniently with a best-effort type.
 fn accumulate_property(
-    ctx: &VmContext, module: Option<&Module>, simple: &str, qualified: &str, props: &mut Vec<PropAccum>,
+    resolution: &crate::loader::ReflectionScope<'_>, simple: &str, qualified: &str, props: &mut Vec<PropAccum>,
 ) {
     let simple = simple.split('$').next().unwrap_or(simple);
     let (is_get, prop_name) = match (simple.strip_prefix("get_"), simple.strip_prefix("set_")) {
@@ -121,10 +118,9 @@ fn accumulate_property(
     if prop_name.is_empty() {
         return;
     }
-    let linked = if module.is_none() { ctx.loader().resolve_function(qualified) } else { None };
-    let row = module.and_then(|m| m.func_index.get(qualified).copied());
-    let sig = row.and_then(|row| module?.functions.get(row)).or_else(|| linked.as_ref().map(AsRef::as_ref));
-    let declaration = if let Some(row) = row {
+    let linked = resolution.resolve_function(qualified);
+    let sig = linked.as_ref().map(AsRef::as_ref);
+    let declaration = if let Some(row) = linked.as_ref().and_then(|f| f.assembly_row()) {
         MethodDeclarationKey::AssemblyFunction(row)
     } else if let Some(id) = sig.and_then(|f| f.id.get()) {
         MethodDeclarationKey::Function(id)
@@ -268,7 +264,7 @@ pub(super) fn property_accessor(
 fn accessor_method(ctx: &VmContext, prop: &Value, getter: bool) -> Result<Value, BuiltinError> {
     if let Some((assembly, declaration)) = property_accessor(ctx, prop, getter) {
         if let Some(name) = declaration_name(ctx, &declaration, assembly) {
-            let owner = if assembly == AssemblyId::ROOT { MethodOwner::Root } else { MethodOwner::AssemblyType(assembly) };
+            let owner = MethodOwner::of_assembly(assembly);
             let mut roots = ProjectionRoots::new(ctx);
             let subst = projected_declaring_type(ctx, prop).and_then(|ty| member_subst(&roots.pin(ty)));
             return build_method_info_ex(ctx, simple_method_name(&name), &name, false, owner, subst.as_ref())
@@ -303,13 +299,14 @@ pub(crate) fn propertyof(ctx: &VmContext, qualified: &crate::object::Str) -> Res
             )));
         }
     };
+    let resolution = ctx.loader().reflection_scope(AssemblyId::ROOT);
     // Same scan + dedup + accumulation as `type_properties`, filtered to this
     // one property's accessors (`get_<prop>` / `set_<prop>`).
     let mut props: Vec<PropAccum> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     for (simple, qualified) in &td.vtable {
         if is_accessor_of(simple, prop) && seen.insert(qualified.clone()) {
-            accumulate_property(ctx, None, simple, qualified, &mut props);
+            accumulate_property(&resolution, simple, qualified, &mut props);
         }
     }
     for qualified in td.own_methods() {
@@ -317,7 +314,7 @@ pub(crate) fn propertyof(ctx: &VmContext, qualified: &crate::object::Str) -> Res
         if seen.insert(q.clone()) {
             let simple = simple_method_name(&q).to_string();
             if is_accessor_of(&simple, prop) {
-                accumulate_property(ctx, None, &simple, &q, &mut props);
+                accumulate_property(&resolution, &simple, &q, &mut props);
             }
         }
     }
@@ -328,7 +325,7 @@ pub(crate) fn propertyof(ctx: &VmContext, qualified: &crate::object::Str) -> Res
              source error)"
         )));
     }
-    let resolve = |p: &PropAccum| ctx.loader().resolve_type(&p.declaring);
+    let resolve = |p: &PropAccum| resolution.resolve_type(&p.declaring);
     let (owner, p) = props.iter().find_map(|p| {
         let owner = resolve(p)?;
         (owner.id == td.id).then_some((owner, p))

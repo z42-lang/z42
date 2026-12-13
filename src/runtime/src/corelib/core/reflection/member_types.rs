@@ -45,6 +45,7 @@ pub(super) fn projected_base_type(
 
 /// Member signatures must use the arguments of the class that declared them.
 pub(super) struct MemberScopes<'a> {
+    resolution: crate::loader::ReflectionScope<'a>,
     leaf: Option<MemberSubst>,
     inherited: Vec<MemberSubst>,
     roots: ProjectionRoots<'a>,
@@ -52,22 +53,26 @@ pub(super) struct MemberScopes<'a> {
 
 impl<'a> MemberScopes<'a> {
     pub(super) fn new(ctx: &'a VmContext, ty: &Value, definition: &Arc<TypeDesc>) -> Self {
+        let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
         let mut scopes = Self {
+            resolution: ctx.loader().reflection_scope(assembly),
             leaf: member_subst(ty),
             inherited: Vec::new(),
             roots: ProjectionRoots::new(ctx),
         };
         let mut seen = HashSet::new();
-        let mut base = base_declaration(ctx, definition, scopes.leaf.as_ref(), &mut scopes.roots);
+        let mut base = base_declaration(ctx, &scopes.resolution, definition, scopes.leaf.as_ref(), &mut scopes.roots);
         while let Some((td, subst)) = base {
             if Arc::ptr_eq(&td, definition) || !seen.insert(Arc::as_ptr(&td)) {
                 break;
             }
-            base = base_declaration(ctx, &td, subst.as_ref(), &mut scopes.roots);
+            base = base_declaration(ctx, &scopes.resolution, &td, subst.as_ref(), &mut scopes.roots);
             scopes.inherited.extend(subst);
         }
         scopes
     }
+
+    pub(super) fn resolution(&self) -> &crate::loader::ReflectionScope<'_> { &self.resolution }
 
     pub(super) fn leaf(&self) -> Option<&MemberSubst> {
         self.leaf.as_ref()
@@ -94,7 +99,8 @@ impl<'a> MemberScopes<'a> {
 }
 
 fn base_declaration(
-    ctx: &VmContext, td: &TypeDesc, subst: Option<&MemberSubst>, roots: &mut ProjectionRoots<'_>,
+    ctx: &VmContext, resolution: &crate::loader::ReflectionScope<'_>,
+    td: &TypeDesc, subst: Option<&MemberSubst>, roots: &mut ProjectionRoots<'_>,
 ) -> Option<(Arc<TypeDesc>, Option<MemberSubst>)> {
     let name = td.base_name.as_deref()?;
     if name == STD_OBJECT {
@@ -106,7 +112,7 @@ fn base_declaration(
         roots.pin(base);
         return Some((definition, member_subst(&base)));
     }
-    let definition = ctx.loader().resolve_type(name)?;
+    let definition = resolution.resolve_type(name)?;
     Some((definition, None))
 }
 

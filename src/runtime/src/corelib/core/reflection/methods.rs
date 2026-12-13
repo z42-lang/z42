@@ -8,9 +8,9 @@ pub(crate) fn type_methods(ctx: &VmContext, ty: &Value) -> Result<Value, Builtin
     let Some(td) = type_handle_of(ty) else { return Ok(ctx.heap().alloc_array(Vec::new())) };
     let mut out = Vec::new();
     let scopes = MemberScopes::new(ctx, ty, &td);
-    let owner = MethodOwner::of_type(ty);
+    let owner = MethodOwner::of_assembly(scopes.resolution().assembly());
     let mut roots = ProjectionRoots::new(ctx);
-    visit_method_candidates(ctx, &td, owner, |candidate| {
+    visit_method_candidates(&td, scopes.resolution(), |candidate| {
         let info = candidate.materialize(ctx, owner, &scopes)?;
         out.push(if scopes.has_inherited() { roots.pin(info) } else { info });
         Ok(())
@@ -29,9 +29,9 @@ pub(crate) fn type_get_method(
     }).collect::<Result<Vec<_>, _>>()?;
     let Some(td) = type_handle_of(ty) else { return Ok(Value::Null) };
     let scopes = MemberScopes::new(ctx, ty, &td);
-    let owner = MethodOwner::of_type(ty);
+    let owner = MethodOwner::of_assembly(scopes.resolution().assembly());
     let mut selected = None;
-    visit_method_candidates(ctx, &td, owner, |candidate| {
+    visit_method_candidates(&td, scopes.resolution(), |candidate| {
         if candidate.source_name() == name && candidate.has_signature(ctx, owner, &scopes, &parameter_keys) {
             if selected.is_some() {
                 return Err(BuiltinError::InvalidOperation(format!("GetMethod: ambiguous signature for `{name}`")));
@@ -107,7 +107,7 @@ impl MethodCandidate<'_> {
 }
 
 fn visit_method_candidates<'a>(
-    ctx: &VmContext, td: &'a Arc<TypeDesc>, owner: MethodOwner,
+    td: &'a Arc<TypeDesc>, resolution: &crate::loader::ReflectionScope<'_>,
     mut visit: impl FnMut(MethodCandidate<'a>) -> Result<(), BuiltinError>,
 ) -> Result<(), BuiltinError> {
     let mut seen = HashSet::new();
@@ -143,11 +143,6 @@ fn visit_method_candidates<'a>(
     // MethodInfos. BFS the base-interface closure (same walk as GetInterfaces),
     // qualifying each method by its *declaring* interface so dedup is per-source.
     if td.class_flags & crate::zpkg::ir::CLASS_FLAG_INTERFACE != 0 {
-        let module = ctx.loader().assembly_module(owner.assembly());
-        let resolve = |name: &str| match &module {
-            Some(module) => module.type_registry.get(name).cloned(),
-            None => ctx.loader().resolve_type(name),
-        };
         let mut queue: VecDeque<String> =
             td.interfaces().iter().map(|s| s.to_string()).collect();
         let mut seen_ifaces: HashSet<String> = HashSet::new();
@@ -155,7 +150,7 @@ fn visit_method_candidates<'a>(
             if !seen_ifaces.insert(name.clone()) {
                 continue;
             }
-            if let Some(itd) = resolve(&name) {
+            if let Some(itd) = resolution.resolve_type(&name) {
                 for (index, sig) in itd.iface_methods().iter().enumerate() {
                     let q = format!("{}.{}", itd.name, sig.name);
                     if seen.insert(q) {
@@ -323,8 +318,7 @@ pub(super) enum MethodOwner {
 }
 
 impl MethodOwner {
-    fn of_type(ty: &Value) -> Self {
-        let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
+    pub(super) fn of_assembly(assembly: AssemblyId) -> Self {
         if assembly == AssemblyId::ROOT { Self::Root } else { Self::AssemblyType(assembly) }
     }
 
@@ -344,11 +338,8 @@ impl MethodOwner {
     }
 
     fn with_function<R>(self, ctx: &VmContext, name: &str, read: impl FnOnce(Option<&Function>) -> R) -> R {
-        if let Some(module) = ctx.loader().assembly_module(self.assembly()) {
-            let function = module.func_index.get(name).and_then(|&row| module.functions.get(row));
-            return read(function);
-        }
-        let linked = ctx.loader().resolve_function(name);
+        let scope = ctx.loader().reflection_scope(self.assembly());
+        let linked = scope.resolve_function(name);
         read(linked.as_ref().map(AsRef::as_ref))
     }
 }
