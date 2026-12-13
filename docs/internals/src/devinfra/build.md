@@ -230,30 +230,16 @@ dist 清空后全命中重装配三轮，每轮都要求增量 dist 与 `--no-in
 而缺的恰恰是**诊断**，字节一模一样；③ 三份语料里根本没有 `global using`。
 ⇒ **变异算子的覆盖面决定了门禁能抓什么。** 候选后续 `incremental-gate-using-mutation`。
 
-## 6. Rust 构建 ↔ z42c 产物：一条被刻意切断的构建期环
+## 6. Rust 运行时测试的字节码样例
 
-`src/runtime/build.rs` 会用 z42vm + z42c 把两个 `.z42` 测试 fixture 编成 `.zbc`，并 emit
-`--cfg z42_have_z42c` / `z42_have_embedding_hello` 给约 10 个 Rust 测试当开关。为此它需要
-`rerun-if-changed=<z42c.driver.zpkg>`——于是构建期出现一个环：
+`xtask test runtime` 与 GREEN 的 Rust 单测共用 `scripts/src/test/runtime/runner.z42`。
+先确认 Release 宿主的启动器和 Core 同目录，缺失则构建该配置。复用已有编译器和标准库，缺失时按工具链依赖顺序自举。
+编译样例时显式指定同一目录的 Core，以解释模式运行 Release 版 z42c，不回退到 Debug 或其他目录。
 
-```
-z42vm (Rust) ──要它才能跑──> z42c ──产出──> z42c.driver.zpkg
-     ↑                                            │
-     └────── build.rs rerun-if-changed ───────────┘
-```
-
-环本身不致命（build script 读任意文件是允许的），**致命的是 mtime 语义**：`xtask build compiler`
-每轮都重写 `z42c.driver.zpkg` → 下一次 cargo 判定 build script 陈旧 → 整个 crate graph 全量重编。
-实测在 warm 树上仅 `touch` 一下 driver.zpkg，release 重编就要 **62 s**；debug 只约 3.5 s（无优化），
-所以只在 release 上致命——而 CI 的 bootstrap 走的正是 release。
-
-**处置**：整块由 cargo feature **`z42-test-fixtures`** 门控，**默认关闭**。普通 `cargo build` 根本
-不声明这条依赖，环在非测试路径上断开（`build compiler` 92 s → 31 s，cargo 步 61.7 s → 0.12 s）。
-只有 `xtask test runtime`（全仓唯一的 `cargo test` 调用点）显式带上该 feature 时才接上，
-被门控的测试照跑，覆盖面不变。
-
-> 一般教训：**不要让「纯测试便利设施」进入所有人的构建关键路径**。build script 里对
-> 「本构建系统自己会重写的文件」声明 `rerun-if-changed`，等于给每一轮构建都埋一次全量重编。
+xtask 在启动 Cargo 前编译原生互操作与嵌入两个样例，输出放入运行时测试目标目录。
+源文件缺失、编译失败、没有生成有效长度的字节码都会中止测试。内容相同则保留旧文件时间，避免触发重复编译。
+Cargo 通过 `z42-test-fixtures` 启用相关用例，`Z42_TEST_FIXTURE_DIR` 和 `Z42_EMBEDDING_TEST_LIBS` 分别指向样例与标准库。
+普通 Rust 构建默认关闭该特性，`build.rs` 不依赖 z42c 或标准库产物。
 
 ## 7. strict-pin：改格式必须同 commit bump 且重生基线
 

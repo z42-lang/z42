@@ -356,36 +356,16 @@ fn c_and_rust_modules_coexist() {
 
 // ── Spec C7: end-to-end from real z42 source ──────────────────────────────
 
-/// Loads `tests/data/z42_native_e2e/source.zbc` (compiled from a `.z42`
+/// Loads the native fixture prepared by xtask (compiled from a `.z42`
 /// program that uses `[Native(lib=, type=, entry=)]` to call into the
 /// statically-linked `numz42-c` Counter), pre-registers the type, runs
 /// `Main`, and checks the returned value. Closes the C2→C6 loop:
 ///
 ///   z42 source  →  z42c  →  zbc  →  VM dispatch  →  numz42-c  →  i64
-///
-/// If the .zbc file is regenerated (e.g. compiler IR change), refresh
-/// it via:
-///
-///   dotnet artifacts/build/compiler/z42.Driver/bin/Debug/net10.0/z42c.dll \
-///       src/runtime/tests/data/z42_native_e2e/source.z42 --emit zbc \
-///       -o src/runtime/tests/data/z42_native_e2e/source.zbc
 #[test]
-#[cfg(z42_have_z42c)]
+#[cfg(feature = "z42-test-fixtures")]
 fn z42_source_calls_numz42_via_native_attr() {
-    use std::path::PathBuf;
-
-    // build.rs compiles `tests/data/z42_native_e2e/source.z42` via z42c
-    // when the .NET driver is built and writes the output to OUT_DIR. If
-    // z42c isn't available, the `cfg(z42_have_z42c)` gate keeps this test
-    // out of the run with a build-time `cargo:warning`.
-    let zbc_path = PathBuf::from(env!("OUT_DIR")).join("z42_native_e2e_source.zbc");
-    if !zbc_path.is_file() {
-        panic!(
-            "fixture missing in OUT_DIR ({}); rebuild z42c then `cargo test`",
-            zbc_path.display()
-        );
-    }
-
+    let zbc_path = std::path::Path::new(env!("Z42_TEST_FIXTURE_DIR")).join("z42_native_e2e_source.zbc");
     let zbc_str = zbc_path.to_str().expect("zbc path is utf-8");
     let artifact = z42::loader::decode_program_file(&z42::pal::fs::LocalFs, zbc_str)
         .unwrap_or_else(|e| panic!("decode_program_file({zbc_str}) failed: {e}"));

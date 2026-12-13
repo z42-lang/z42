@@ -81,9 +81,11 @@ done
 `exec_vcall.rs::try_native_method_call`）：解析出 callee 的 JIT id（`Call` 的 token；VCall 的 PIC 载荷或解析结果里的
 `FnId`；`CallIndirect` 是 `FuncRef` / 闭包值里创建时绑定的 `FnId`，闭包的 env 作 reg 0）后，若 VM 装了 JIT
 且 `resolve_fn_by_id_tiered(id)` 返回已编译 entry → 建 `JitFrame`
-（`new_args_from` / `new_method_args_from`）调原生、marshal 结果（照搬 `jit_call`/`jit_vcall`）；否则(冷/不可编)
+（`JitFrame::prepare`）并调用原生代码，转换返回结果；否则(冷/不可编)
 返回 None → 原样走 interp。这一步也计数：从解释器调的函数（入口与惰性一样）照样到阈值升层。GC 统一帧链类型无关（interp `Frame` 与 `JitFrame` 都暴露 `regs`），
 push/pop_frame 复制即安全。
+
+混合入口与原生调用共用寄存器池的参数检查。源寄存器不存在时，混合入口返回执行错误，不进入原生代码。原生调用通过致命错误标记和待处理异常槽退出，跳过托管 catch。
 
 > **`Ref(Stack)` 边界不变量（必须）**：路由前若 **arg 或 receiver 寄存器持有 `Ref(Stack)`**（out/ref
 > 参数地址，由 `LoadLocalAddr` 产出）→ **不路由，留 interp**。原生码把每个寄存器都当普通值处理，把栈地址

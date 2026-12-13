@@ -12,7 +12,8 @@ use crate::object::Value;
 
 use crate::exec::jit_rt::runtime::frame::JitFrame;
 use crate::vm::VmContext;
-use crate::exec::jit_rt::runtime::invoke::{call_entry, NativeOutcome};
+use crate::exec::args::CallArgs;
+use crate::exec::jit_rt::runtime::invoke::NativeOutcome;
 use super::{set_exception, vm_ctx_ref};
 
 // ── Object allocation ────────────────────────────────────────────────────────
@@ -84,25 +85,21 @@ pub(crate) unsafe extern "C" fn jit_obj_new(
     // in place. `None` = a class without a ctor: the object stays default-initialised.
     if let Some((func, id)) = ctor {
         let arg_regs = std::slice::from_raw_parts(args_ptr, argc);
+        let args = CallArgs::Receiver { receiver: obj_val, regs: &frame_ref.regs, indices: arg_regs };
         match id.and_then(|id| rt.resolve_fn_by_id_tiered(&*ctx, id)) {
             Some(entry) => {
-                let callee = JitFrame::new_method_args_from(
-                    vm, entry.max_reg, obj_val.clone(), &frame_ref.regs, arg_regs);
                 // The ctor mutates `this` in place; its (void) return value is discarded.
-                if let NativeOutcome::Threw = call_entry(vm, entry, callee) { return 1; }
+                if let NativeOutcome::Threw = super::call_with_args(vm, entry, args, &[]) { return 1; }
             }
             None => {
-                let mut ctor_args: Vec<Value> = Vec::with_capacity(argc + 1);
-                ctor_args.push(obj_val.clone());
-                ctor_args.extend(arg_regs.iter().map(|&r| frame_ref.regs[r as usize].clone()));
-                match crate::exec::invoke(vm, module, func, &ctor_args) {
+                match crate::exec::invoke_args(vm, module, func, args, &[]) {
                     Ok(crate::exec::outcome::ExecOutcome::Returned(_)) => {} // ctor mutated `this` in place
                     Ok(crate::exec::outcome::ExecOutcome::Suspended) => {
                         set_exception(vm, Value::Str("constructor cannot suspend".into()));
                         return 1;
                     }
                     Ok(crate::exec::outcome::ExecOutcome::Thrown(val)) => { set_exception(vm, val); return 1; }
-                    Err(e) => { set_exception(vm, Value::Str(e.to_string().into())); return 1; }
+                    Err(e) => return super::raise(ctx, e.into()),
                 }
             }
         }
