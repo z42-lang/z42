@@ -264,11 +264,30 @@ pub fn eval_cmp_u64(op: CmpOp, va: &Value, vb: &Value) -> Result<bool> {
 
 // ── 整数除法（三路共用决策；异常对象构造留调用点，因其需 VmContext/Module）──────────
 
-/// 整数除零判定：`divisor` 为 `I64(0)` 时为真 → 应抛 [`DIV_BY_ZERO_EXC`]。
-/// 浮点 / 混合 I64-F64 除零走 IEEE 754（Infinity / NaN），返回 `false` 由 `float_op` 处理。
+/// Only an integer pair can trap. Mixed operands widen before division.
 #[inline]
-pub fn is_int_div_by_zero(divisor: &Value) -> bool {
-    matches!(divisor, Value::I64(0))
+pub fn is_int_div_by_zero(lhs: &Value, rhs: &Value) -> bool {
+    matches!((lhs, rhs), (Value::I64(_), Value::I64(0)))
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum DivRem { Div, Rem }
+
+impl DivRem {
+    #[inline]
+    pub(crate) fn eval(self, lhs: &Value, rhs: &Value, unsigned: bool) -> Result<Value, super::object::OpError> {
+        use super::object::OpError;
+        if is_int_div_by_zero(lhs, rhs) {
+            let op = match self { Self::Div => "/", Self::Rem => "%" };
+            return Err(OpError::throw(DIV_BY_ZERO_EXC, div_by_zero_msg(op)));
+        }
+        match (self, unsigned) {
+            (Self::Div, false) => int_binop(lhs, rhs, int_div, |x, y| x / y),
+            (Self::Rem, false) => int_binop(lhs, rhs, int_rem, |x, y| x % y),
+            (Self::Div, true) => uint_binop(lhs, rhs, uint_div, |x, y| x / y),
+            (Self::Rem, true) => uint_binop(lhs, rhs, uint_rem, |x, y| x % y),
+        }.map_err(Into::into)
+    }
 }
 
 /// 整数除零异常消息（三路共用文案）。`op` 为 `"/"` 或 `"%"`。

@@ -115,17 +115,11 @@ macro_rules! match_instr_with_call_arms {
             }
             Instruction::Sub { dst, a, b } => exec_value::sub($frame, *dst, *a, *b)?,
             Instruction::Mul { dst, a, b } => exec_value::mul($frame, *dst, *a, *b)?,
-            Instruction::Div { dst, a, b } => {
-                let u64dom = crate::exec::ops::scalar::pair_u64(&$func.reg_types, *a, *b);
-                if let Some(thrown) = exec_value::div($ctx, $module, $frame, *dst, *a, *b, u64dom)? {
-                    return Ok(Some(thrown));
-                }
-            }
-            Instruction::Rem { dst, a, b } => {
-                let u64dom = crate::exec::ops::scalar::pair_u64(&$func.reg_types, *a, *b);
-                if let Some(thrown) = exec_value::rem($ctx, $module, $frame, *dst, *a, *b, u64dom)? {
-                    return Ok(Some(thrown));
-                }
+            Instruction::Div { dst, a, b } | Instruction::Rem { dst, a, b } => {
+                use crate::exec::ops::scalar::{DivRem, pair_u64};
+                let op = if matches!($instr, Instruction::Div { .. }) { DivRem::Div } else { DivRem::Rem };
+                let unsigned = pair_u64(&$func.reg_types, *a, *b);
+                return exec_value::div_rem($ctx, $module, $frame, *dst, *a, *b, op, unsigned);
             }
 
             // ── Comparison ───────────────────────────────────────────────────

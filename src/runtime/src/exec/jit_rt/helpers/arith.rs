@@ -111,75 +111,43 @@ macro_rules! arith_op {
 arith_op!(jit_sub, i64::wrapping_sub, |x, y| x - y);
 arith_op!(jit_mul, i64::wrapping_mul, |x, y| x * y);
 
-// Div / Rem: integer divide-by-zero must throw `Std.DivideByZeroException`
-// (catchable) rather than panic the VM via Rust's `x / 0` (which traps
-// SIGFPE on x86_64 in release / panics in debug). fix-jit-int-div-by-zero
-// : pre-fix the helper macro called `int_op(x, y)` directly
-// in the I64 fast path; for y == 0 that panicked the VM, diverging from
-// interp behavior. Now matches `interp::ops::exec_value::check_int_div_by_zero`.
-//
-// F64 / 0 → IEEE 754 Infinity (existing behavior preserved via the slow
-// path's `float_op`); only integer y == 0 hits the throw.
+// Typed unsigned operations are emitted inline. The dynamic helpers
+// receive signed inputs or the zero divisor from a typed unsigned site.
+#[inline]
+unsafe fn div_rem(
+    frame: *mut JitFrame, ctx: *const VmContext,
+    dst: u32, a: u32, b: u32, op: scalar::DivRem,
+) -> u8 {
+    let regs = &mut (*frame).regs;
+    let Some(lhs) = regs.get(a as usize) else {
+        return super::raise(ctx, anyhow::anyhow!("undefined register %{a}").into());
+    };
+    let Some(rhs) = regs.get(b as usize) else {
+        return super::raise(ctx, anyhow::anyhow!("undefined register %{b}").into());
+    };
+    let value = match op.eval(lhs, rhs, false) {
+        Ok(value) => value,
+        Err(error) => return super::raise(ctx, error),
+    };
+    let Some(slot) = regs.get_mut(dst as usize) else {
+        return super::raise(ctx, anyhow::anyhow!("undefined register %{dst}").into());
+    };
+    *slot = value;
+    0
+}
 
 pub(crate) unsafe extern "C" fn jit_div(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) -> u8 {
-    let regs = &(*frame).regs;
-    if let (Value::I64(x), Value::I64(y)) = (&regs[a as usize], &regs[b as usize]) {
-        if *y == 0 {
-            return throw_int_div_by_zero(ctx, "/");
-        }
-        (*frame).regs[dst as usize] = Value::I64(scalar::int_div(*x, *y));
-        return 0;
-    }
-    let va = regs[a as usize].clone();
-    let vb = regs[b as usize].clone();
-    if scalar::is_int_div_by_zero(&vb) {
-        return throw_int_div_by_zero(ctx, "/");
-    }
-    match scalar::int_binop(&va, &vb, scalar::int_div, |x, y| x / y) {
-        Ok(r)  => { (*frame).regs[dst as usize] = r; 0 }
-        Err(e) => { set_exception(vm_ctx_ref(ctx), Value::Str(e.to_string().into())); 1 }
-    }
+    div_rem(frame, ctx, dst, a, b, scalar::DivRem::Div)
 }
 
 pub(crate) unsafe extern "C" fn jit_rem(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) -> u8 {
-    let regs = &(*frame).regs;
-    if let (Value::I64(x), Value::I64(y)) = (&regs[a as usize], &regs[b as usize]) {
-        if *y == 0 {
-            return throw_int_div_by_zero(ctx, "%");
-        }
-        (*frame).regs[dst as usize] = Value::I64(scalar::int_rem(*x, *y));
-        return 0;
-    }
-    let va = regs[a as usize].clone();
-    let vb = regs[b as usize].clone();
-    if scalar::is_int_div_by_zero(&vb) {
-        return throw_int_div_by_zero(ctx, "%");
-    }
-    match scalar::int_binop(&va, &vb, scalar::int_rem, |x, y| x % y) {
-        Ok(r)  => { (*frame).regs[dst as usize] = r; 0 }
-        Err(e) => { set_exception(vm_ctx_ref(ctx), Value::Str(e.to_string().into())); 1 }
-    }
-}
-
-/// Stamp `Std.DivideByZeroException` via `make_stdlib_exception` then
-/// `set_exception`. Matches interp's `check_int_div_by_zero` flow.
-/// Returns 1 (the "thrown" sentinel) so the caller can `return` it
-/// directly.
-unsafe fn throw_int_div_by_zero(ctx: *const VmContext, op: &str) -> u8 {
-    let vm_ctx = vm_ctx_ref(ctx);
-    let module = super::jit_module(ctx);
-    let exc = crate::exec::exception::make_stdlib_exception(
-        vm_ctx, module, scalar::DIV_BY_ZERO_EXC,
-        scalar::div_by_zero_msg(op),
-    ).unwrap_or_else(|e| Value::Str(format!("{e}").into()));
-    set_exception(vm_ctx, exc);
-    1
+    div_rem(frame, ctx, dst, a, b, scalar::DivRem::Rem)
 }
 
 // ── Comparison ───────────────────────────────────────────────────────────────
