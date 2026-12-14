@@ -1,7 +1,7 @@
 //! Interpreter execution plans and control flow over decoded bytecode.
 #![deny(unsafe_code)]
 
-#[cfg(feature = "dynamic")]
+#[cfg(any(test, feature = "dynamic"))]
 #[allow(unsafe_code)]
 mod component;
 

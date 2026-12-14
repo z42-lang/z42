@@ -10,3 +10,7 @@ dynamic = ["dep:z42-abi"]
 [dependencies]
 z42-zpkg = { path = "../z42-zpkg" }
 z42-abi = { path = "../z42-abi", optional = true }
+
+[dev-dependencies]
+# Exercise the component ABI in workspace tests without enabling its export in Core.
+z42-abi = { path = "../z42-abi" }
