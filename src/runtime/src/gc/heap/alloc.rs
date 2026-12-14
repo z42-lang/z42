@@ -189,6 +189,19 @@ impl crate::gc::Heap {
         )
     }
 
+    // SATB records can exist without a live TLAB. Both native parking and
+    // retirement must publish them before checking ownership of the claims.
+    fn flush_thread_satb(&self) {
+        let recorded = crate::gc::satb::take_thread_buffer(self.epoch);
+        if recorded.is_empty() { return; }
+        let mut queue = self.satb_queue.lock();
+        if queue.is_empty() {
+            *queue = recorded;
+        } else {
+            queue.extend(recorded);
+        }
+    }
+
     /// **add-gc-tlab (stage 2/3)**: retire the calling thread's TLAB — merge all
     /// borrowed chunks' filled contents back into their regions and drop the
     /// claims, leaving the TLAB unbound. Idempotent (no-op when already
@@ -196,8 +209,7 @@ impl crate::gc::Heap {
     /// `VmContext::drop`. See the `Heap::retire_thread_tlab` contract.
     pub fn retire_thread_tlab(&self) {
         // add-incremental-major-gc M2a: hand this thread's SATB records to its heap (see gc::satb).
-        let recorded = crate::gc::satb::take_thread_buffer(self.epoch);
-        if !recorded.is_empty() { self.satb_queue.lock().extend(recorded); }
+        self.flush_thread_satb();
         crate::gc::tlab::with_current_tlab(|tlab| {
             if tlab.heap_epoch != self.epoch {
                 // Not bound to this heap (or already unbound) → nothing of ours.
@@ -223,8 +235,7 @@ impl crate::gc::Heap {
     /// `Heap::park_thread_tlab`): both chunk claims and the M12 hole stash move out of the
     /// thread-local cell, which is left unbound. The SATB buffer is handed over as on retire.
     pub(crate) fn park_thread_tlab(&self, slot: &crate::gc::tlab::ParkedTlabSlot) {
-        let recorded = crate::gc::satb::take_thread_buffer(self.epoch);
-        if !recorded.is_empty() { self.satb_queue.lock().extend(recorded); }
+        self.flush_thread_satb();
         let parked = crate::gc::tlab::with_current_tlab(|tlab| {
             if tlab.heap_epoch != self.epoch || (tlab.is_unbound() && tlab.holes.is_empty()) { return None; }
             let p = crate::gc::tlab::ParkedTlab {

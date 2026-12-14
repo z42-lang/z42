@@ -34,7 +34,7 @@ pub(crate) fn detach_context(ctx: &VmContext, on_leave: impl FnOnce(&VmContext))
     ctx.heap().retire_thread_tlab();
     ctx.heap().retire_parked_tlab(&ctx.threads().parked_tlab);
     crate::gc::tlab::disarm();
-    crate::gc::satb::unbind_thread();
+    crate::gc::satb::unbind_thread(ctx.heap().heap_epoch());
     ctx.core().threads().deregister_context(ctx, on_leave);
 }
 

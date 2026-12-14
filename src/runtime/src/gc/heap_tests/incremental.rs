@@ -26,21 +26,6 @@ fn dropping_a_marking_heap_retires_its_satb_registration() {
     assert!(crate::gc::satb::heap_is_marking(epoch).is_none(), "a disposed heap must not keep the process-wide mark gate open");
 }
 
-/// Binds the test thread's SATB records to `heap` for the scope (what `VmContext::new` does).
-struct Bound;
-impl Bound {
-    fn to(heap: &Heap) -> Self {
-        crate::gc::satb::bind_thread(heap.heap_epoch());
-        Bound
-    }
-}
-impl Drop for Bound {
-    fn drop(&mut self) {
-        crate::gc::satb::set_disabled_for_test(false);
-        crate::gc::satb::unbind_thread();
-    }
-}
-
 fn is_alive(heap: &Heap, weak: &crate::gc::WeakRef) -> bool {
     // `upgrade_weak` shades while a mark is in progress; every call here is after the cycle closed.
     heap.upgrade_weak(weak).is_some()
@@ -1224,4 +1209,172 @@ fn clearing_structs_with_embedded_unions_records_only_live_reference_slots() {
         assert_eq!(bytes, [0; 32]);
         assert_eq!(refs, [Value::Null; 2]);
     }
+}
+
+#[test]
+fn nested_satb_park_preserves_the_outer_heaps_records() {
+    let outer = Heap::default();
+    let inner = Heap::default();
+    let x = outer.alloc_object(dummy_type_desc("Outer"), vec![], NativeData::None);
+    let y = inner.alloc_object(dummy_type_desc("Inner"), vec![], NativeData::None);
+    let _outer = Bound::to(&outer);
+    outer.open_major_cycle();
+    inner.open_major_cycle();
+    crate::gc::satb::record_overwrite(&x);
+    {
+        let _inner = Bound::to(&inner);
+        crate::gc::satb::record_overwrite(&y);
+        let slot = crate::gc::tlab::ParkedTlabSlot::default();
+        inner.park_thread_tlab(&slot);
+        inner.retire_parked_tlab(&slot);
+    }
+    outer.retire_thread_tlab();
+    // Inspect the queues before either marker consumes its input.
+    assert_eq!(&*inner.satb_queue.lock(), &[y]);
+    assert_eq!(&*outer.satb_queue.lock(), &[x]);
+    inner.close_major_marking();
+    outer.close_major_marking();
+}
+
+#[test]
+fn nested_satb_retire_drains_all_bindings_of_only_the_requested_heap() {
+    let a = Heap::default();
+    let b = Heap::default();
+    let x = a.alloc_array(vec![]);
+    let y = b.alloc_array(vec![]);
+    let z = a.alloc_array(vec![]);
+    let _outer = Bound::to(&a);
+    a.open_major_cycle();
+    b.open_major_cycle();
+    crate::gc::satb::record_overwrite(&x);
+    {
+        let _middle = Bound::to(&b);
+        crate::gc::satb::record_overwrite(&y);
+        {
+            let _inner = Bound::to(&a);
+            crate::gc::satb::record_overwrite(&z);
+            b.retire_thread_tlab();
+            a.retire_thread_tlab();
+        }
+        b.retire_thread_tlab();
+    }
+    a.retire_thread_tlab();
+    assert_eq!(&*b.satb_queue.lock(), &[y]);
+    let records = a.satb_queue.lock();
+    assert_eq!(records.len(), 2);
+    assert!(records.contains(&x) && records.contains(&z));
+    drop(records);
+    a.close_major_marking();
+    b.close_major_marking();
+}
+
+#[test]
+fn nested_satb_same_heap_publishes_once_and_keeps_weak_read_records() {
+    let heap = Heap::default();
+    let _outer = Bound::to(&heap);
+    let x = heap.alloc_array(vec![]);
+    let y = heap.alloc_array(vec![]);
+    let z = heap.alloc_array(vec![]);
+    heap.open_major_cycle();
+    heap.shade_if_marking(&x);
+    crate::gc::satb::record_overwrite(&y);
+    {
+        let _inner = Bound::to(&heap);
+        crate::gc::satb::record_overwrite(&z);
+        heap.retire_thread_tlab();
+    }
+    heap.retire_thread_tlab();
+    assert_eq!(&*heap.satb_queue.lock(), &[x, y, z]);
+    heap.close_major_marking();
+}
+
+#[test]
+fn nested_satb_peak_records_survive_a_foreign_pause_then_release_storage() {
+    let a = Heap::default();
+    let b = Heap::default();
+    let _outer = Bound::to(&a);
+    let x = a.alloc_array(vec![]);
+    let weak = a.make_weak(&x).expect("array");
+    a.open_major_cycle();
+    let count = 32_768;
+    for _ in 0..count {
+        crate::gc::satb::record_overwrite(&x);
+    }
+    {
+        let _inner = Bound::to(&b);
+        b.retire_thread_tlab();
+    }
+    a.retire_thread_tlab();
+    assert!(b.satb_queue.lock().is_empty());
+    assert_eq!(a.satb_queue.lock().len(), count);
+    a.close_major_marking();
+    assert_eq!(a.satb_queue.lock().capacity(), 0);
+    a.sweep_phase();
+    assert!(is_alive(&a, &weak));
+    a.open_major_cycle();
+    a.close_major_marking();
+    a.sweep_phase();
+    assert!(!is_alive(&a, &weak));
+}
+
+#[test]
+fn nested_satb_host_reentry_uses_the_executing_heap_and_restores_the_caller() {
+    use crate::gc::ambient::HeapGuard;
+    let a = Heap::default();
+    let b = Heap::default();
+    let x = a.alloc_array(vec![]);
+    let y = b.alloc_array(vec![]);
+    let z = a.alloc_array(vec![]);
+    let _a = Bound::to(&a);
+    let _b = Bound::to(&b);
+    a.open_major_cycle();
+    b.open_major_cycle();
+    {
+        let _first = HeapGuard::enter(&a);
+        crate::gc::satb::record_overwrite(&x);
+        {
+            let _callback = HeapGuard::enter(&b);
+            crate::gc::satb::record_overwrite(&y);
+        }
+        crate::gc::satb::record_overwrite(&z);
+    }
+    b.retire_thread_tlab();
+    a.retire_thread_tlab();
+    assert_eq!(&*a.satb_queue.lock(), &[x, z]);
+    assert_eq!(&*b.satb_queue.lock(), &[y]);
+    b.close_major_marking();
+    a.close_major_marking();
+}
+
+#[test]
+fn nested_satb_inactive_last_context_cannot_hide_a_live_snapshot() {
+    let a = Heap::default();
+    let b = Heap::default();
+    let x = a.alloc_array(vec![]);
+    let weak = a.make_weak(&x).unwrap();
+    let _a = Bound::to(&a);
+    let _b = Bound::to(&b);
+    a.open_major_cycle();
+    {
+        let _active = crate::gc::ambient::HeapGuard::enter(&a);
+        crate::gc::satb::record_overwrite(&x);
+    }
+    a.close_major_marking();
+    a.sweep_phase();
+    assert!(is_alive(&a, &weak));
+}
+
+#[test]
+fn nested_satb_detaching_an_older_context_keeps_the_remaining_binding() {
+    let a = Heap::default();
+    let b = Heap::default();
+    let x = b.alloc_array(vec![]);
+    let older = Bound::to(&a);
+    let _remaining = Bound::to(&b);
+    drop(older);
+    b.open_major_cycle();
+    crate::gc::satb::record_overwrite(&x);
+    b.retire_thread_tlab();
+    assert_eq!(&*b.satb_queue.lock(), &[x]);
+    b.close_major_marking();
 }

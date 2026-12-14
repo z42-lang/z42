@@ -7,20 +7,6 @@ use super::*;
 use crate::gc::GcMode;
 use crate::object::{ArrayObj, ElemKind, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
 
-struct Bound;
-impl Bound {
-    fn to(heap: &Heap) -> Self {
-        crate::gc::satb::bind_thread(heap.heap_epoch());
-        Bound
-    }
-}
-impl Drop for Bound {
-    fn drop(&mut self) {
-        crate::gc::satb::set_disabled_for_test(false);
-        crate::gc::satb::unbind_thread();
-    }
-}
-
 #[derive(Clone, Copy)]
 enum Cut { RefElem, MixedElem, StructLeaf, BulkCopy, ClearRef(usize), ClearStruct(usize, usize) }
 
