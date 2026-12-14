@@ -33,7 +33,11 @@ is_int_div_by_zero(lhs, rhs)  DIV_BY_ZERO_EXC  div_by_zero_msg(op)  SHIFT_MASK
   取到 `&Value` 后调 `scalar::*`。
 - JIT helper（`arith.rs`）不自带 `int_binop_helper`/`numeric_lt_helper` 之类副本，统一调 `scalar::*`；`jit_convert` 委托 `scalar::convert_value`。
 
-解释器与动态 JIT helper 共用 `scalar::DivRem::eval`。只有两个操作数都是整数且除数为零时，才抛出 `Std.DivideByZeroException`。混合整数和浮点数先加宽到浮点域，因此 `-2.5 / 0` 得负无穷，`2.5 % 0` 得 NaN。
+解释器与动态 JIT helper 共用 `scalar::wrapping_binop` 和 `scalar::DivRem::eval`。
+整数加减乘按位回绕，只有混合浮点加宽时才需要区分符号。动态 JIT 路径从当前执行函数的寄存器类型取得 U64 提示，
+即使另一侧没有类型提示，也能将 `ulong` 最大值加宽到约 1.8447 × 10¹⁹。
+整数除法和取余对符号敏感，动态路径同样需要读取类型。只有两个操作数都是整数且除数为零时，才抛出
+`Std.DivideByZeroException`。混合整数和浮点数先加宽到浮点域，因此 `-2.5 / 0` 得负无穷，`2.5 % 0` 得 NaN。
 
 > ⚠️ **相等比较必须同样走 `scalar::*`。**
 > `Value: PartialEq` 按变体配对、**没有混合数值臂**；若 `jit_eq` / `jit_ne`（或 interp 侧

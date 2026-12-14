@@ -113,8 +113,8 @@ macro_rules! match_instr_with_call_arms {
                     return crate::exec::ops::stringify::thrown(e).map(Some);
                 }
             }
-            Instruction::Sub { dst, a, b } => exec_value::sub($frame, *dst, *a, *b)?,
-            Instruction::Mul { dst, a, b } => exec_value::mul($frame, *dst, *a, *b)?,
+            Instruction::Sub { dst, a, b } => exec_value::sub($frame, *dst, *a, *b, &$func.reg_types)?,
+            Instruction::Mul { dst, a, b } => exec_value::mul($frame, *dst, *a, *b, &$func.reg_types)?,
             Instruction::Div { dst, a, b } | Instruction::Rem { dst, a, b } => {
                 use crate::exec::ops::scalar::{DivRem, pair_u64};
                 let op = if matches!($instr, Instruction::Div { .. }) { DivRem::Div } else { DivRem::Rem };

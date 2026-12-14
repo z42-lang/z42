@@ -28,7 +28,22 @@ void CheckUnsigned(ulong value, double peer, bool equal) {
     }
 }
 
+void CheckArithmetic(ulong u, double d) {
+    double wide = 18446744073709551616.0;
+    Assert.True(u + d == wide + d);
+    Assert.True(d + u == d + wide);
+    Assert.True(u - d == wide - d);
+    Assert.True(d - u == d - wide);
+    Assert.True(u * d == wide * d);
+    Assert.True(d * u == d * wide);
+    Assert.True(u / d == wide / d);
+    Assert.True(d / u == d / wide);
+    Assert.True(u % d == wide % d);
+    Assert.True(d % u == d % wide);
+}
+
 void Main() {
+    CheckArithmetic(0xFFFFFFFFFFFFFFFFul, 3.0);
     // The highest ulong rounds to 2^64 when widened to double.
     CheckUnsigned(0xFFFFFFFFFFFFFFFFul, -1.0, false);
     CheckUnsigned(0xFFFFFFFFFFFFFFFFul, 18446744073709551616.0, true);

@@ -8,7 +8,8 @@ use anyhow::{bail, Result};
 
 use crate::exec::ops::stringify::{concat_scalar, obj_to_gc_str};
 use crate::object::value::format::with_value_str;
-use super::{int_binop, int_bitop};
+use crate::exec::ops::scalar::{wrapping_binop, pair_u64};
+use super::int_bitop;
 use super::Frame;
 
 // ── Constants ────────────────────────────────────────────────────────────
@@ -53,7 +54,7 @@ pub(super) fn add(
         (Value::Str(_), _) | (_, Value::Str(_)) => return add_str(ctx, module, frame, dst, a, b, a_u64, b_u64),
         // vm-wrapping-int-arith: wrapping_add（与 Rust release build /
         // C# unchecked int / Java int 一致），解锁 hash / PRNG / 校验和算法
-        _ => int_binop(&frame.regs, a, b, i64::wrapping_add, |x, y| x + y)?,
+        (x, y) => wrapping_binop(x, y, || a_u64 || b_u64, i64::wrapping_add, |x, y| x + y)?,
     };
     frame.set(dst, result);
     Ok(())
@@ -79,13 +80,13 @@ fn add_str(
     Ok(())
 }
 
-pub(super) fn sub(frame: &mut Frame, dst: u32, a: u32, b: u32) -> Result<()> {
-    frame.set(dst, int_binop(&frame.regs, a, b, i64::wrapping_sub, |x, y| x - y)?);
+pub(super) fn sub(frame: &mut Frame, dst: u32, a: u32, b: u32, types: &[crate::zpkg::IrType]) -> Result<()> {
+    frame.set(dst, wrapping_binop(frame.get(a)?, frame.get(b)?, || pair_u64(types, a, b), i64::wrapping_sub, |x, y| x - y)?);
     Ok(())
 }
 
-pub(super) fn mul(frame: &mut Frame, dst: u32, a: u32, b: u32) -> Result<()> {
-    frame.set(dst, int_binop(&frame.regs, a, b, i64::wrapping_mul, |x, y| x * y)?);
+pub(super) fn mul(frame: &mut Frame, dst: u32, a: u32, b: u32, types: &[crate::zpkg::IrType]) -> Result<()> {
+    frame.set(dst, wrapping_binop(frame.get(a)?, frame.get(b)?, || pair_u64(types, a, b), i64::wrapping_mul, |x, y| x * y)?);
     Ok(())
 }
 

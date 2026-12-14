@@ -38,25 +38,8 @@ pub(in crate::exec::interp) fn collect_args(regs: &[Value], reg_indices: &[u32])
 }
 
 
-/// Integer/float binary operation with automatic widening.
-///
-/// converge-vm-arith-semantics (H3): register fetch stays here (the
-/// "undefined register" error is interp-model-specific); the scalar rule +
-/// type-mismatch is [`crate::exec::ops::scalar::int_binop`], shared with the JIT helper.
-pub(in crate::exec::interp) fn int_binop(
-    regs: &[Value],
-    a: u32,
-    b: u32,
-    int_op:   impl Fn(i64, i64) -> i64,
-    float_op: impl Fn(f64, f64) -> f64,
-) -> Result<Value> {
-    let va = reg_ref(regs, a)?;
-    let vb = reg_ref(regs, b)?;
-    crate::exec::ops::scalar::int_binop(va, vb, int_op, float_op)
-}
-
 /// Integer-only binary operation (bitwise/shift). Rejects floats.
-/// Scalar rule shared via [`crate::exec::ops::scalar::int_bitop`] (see `int_binop`).
+/// Scalar rule shared via [`crate::exec::ops::scalar::int_bitop`].
 pub(in crate::exec::interp) fn int_bitop(
     regs: &[Value],
     a: u32,

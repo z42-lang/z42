@@ -32,7 +32,7 @@
 //! fix-u64-semantics：U8/U16/U32 零扩展存储恒正，signed 与 unsigned 的比较/除模/移位在
 //! i64 载荷上逐位等价，故只有 U64 需要无符号分派；分派钥匙是**静态**类型
 //! （`func.reg_types`，见 [`pair_u64`] / [`reg_is_u64`]），`Value` 动态无 U64 变体——
-//! 动态（Unknown）站点一律 signed 回落，文档化的取舍。混合 U64×I64 按 u64 域
+//! 两侧都没有 U64 提示时按 signed 回落。混合 U64×I64 按 u64 域
 //! （负的 signed 侧按位模式变成巨大无符号数，同 C 的 usual arithmetic conversions）。
 //!
 //! JIT 的动态比较 helper 无法从 I64 标签恢复无符号域。U64 与浮点数的比较
@@ -63,7 +63,7 @@ pub fn reg_is_u64(types: &[IrType], r: u32) -> bool {
 
 /// 任一侧操作数静态 `U64` ⇒ 整个比较/除模进入 u64 位域（混合 U64×I64 时负的
 /// signed 侧按位模式参与，同 C 的 usual arithmetic conversions——`ulong > -1` 为
-/// false，因为 -1 的位模式是 2^64-1）。`Eq`/`Ne` 无需此判定（按位相等与域无关）。
+/// false，因为 -1 的位模式是 2^64-1）。混合浮点判等和算术也需要此判定。
 #[inline]
 pub fn pair_u64(types: &[IrType], a: u32, b: u32) -> bool {
     reg_is_u64(types, a) || reg_is_u64(types, b)
@@ -73,6 +73,20 @@ pub fn pair_u64(types: &[IrType], a: u32, b: u32) -> bool {
 pub const DIV_BY_ZERO_EXC: &str = "Std.DivideByZeroException";
 
 // ── 算术 / 位运算 ─────────────────────────────────────────────────────────────
+
+/// Wrapping arithmetic is bit-identical in both integer domains. Consult
+/// register metadata only when widening an integer payload to a float.
+#[inline]
+pub(crate) fn wrapping_binop(
+    va: &Value, vb: &Value, unsigned: impl FnOnce() -> bool,
+    int_op: impl Fn(i64, i64) -> i64, float_op: impl Fn(f64, f64) -> f64,
+) -> Result<Value> {
+    if matches!((va, vb), (Value::I64(_), Value::F64(_)) | (Value::F64(_), Value::I64(_))) && unsigned() {
+        uint_binop(va, vb, int_op, float_op)
+    } else {
+        int_binop(va, vb, int_op, float_op)
+    }
+}
 
 /// 整数 / 浮点二元算术，含 I64/F64 自动加宽。具体规则（`wrapping_add` / `x / y` 等）
 /// 由调用方以闭包传入，故本函数同时服务 add/sub/mul/div/rem——差异只在闭包。
@@ -152,7 +166,7 @@ pub fn int_bitop(
 /// u64 位域二元算术（fix-u64-semantics，[`pair_u64`] 命中时用）。与 [`int_binop`]
 /// 镜像：`int_op` 收 i64 载荷、闭包内部按 u64 解释（[`uint_div`] / [`uint_rem`]）；
 /// 混合 I64/F64 的加宽走 **u64→f64**（不是 i64→f64——`ulong + 1.5` 里 2^64-1 应
-/// 加宽成 1.844e19 而非 -1.0）。服务 div/rem。
+/// 加宽成 1.844e19 而非 -1.0）。
 pub fn uint_binop(
     va: &Value, vb: &Value,
     int_op: impl Fn(i64, i64) -> i64,
