@@ -115,6 +115,12 @@ stateDiagram-v2
 
 ## 触发点与共用实现
 
+首次进入屏障时，已有致命错误的 VM 会在认领初始化任务前返回错误。
+认领成功后，`RuntimeLoader::resolve_function` 先检查入口模块内的函数行，再按名查找包。
+入口索引必须落在本模块的函数表内，防止越界行号指向后来注册的包函数。
+如果两处均未命中，屏障记录失败并唤醒等待者，后续访问重放同一失败。
+构造器执行和挂起恢复共用 `invoke_blocking`，所有结果都由 `finish` 登记，只有成功才放行。
+
 | 触发 | interp | JIT |
 |---|---|---|
 | 静态字段读 / 写 | `exec_object::static_get/set` | 生成码内联放行判定（`translate/static_field.rs`），未放行走 `jit_static_get/set` |

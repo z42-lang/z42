@@ -260,8 +260,7 @@ pub fn resolve_function_tokens(
                 let bound = if by_fn_id {
                     funcs.id_of(name).and_then(|id| Some((id.0, funcs.get(id)?)))
                 } else {
-                    module.func_index.get(name)
-                        .and_then(|&idx| Some((idx as u32, module.functions.get(idx)?)))
+                    module.function_row(name).map(|(idx, f)| (idx as u32, f))
                 };
                 AtomicU32::new(match bound {
                     Some((tok, f)) if crate::metadata::dispatch::functions::call_arity(f).accepts(argc) => tok,
@@ -277,7 +276,7 @@ pub fn resolve_function_tokens(
                 let bound = if by_fn_id {
                     funcs.id_of(name).map(|id| id.0)
                 } else {
-                    module.func_index.get(name).map(|&idx| idx as u32)
+                    module.function_row(name).map(|(idx, _)| idx as u32)
                 };
                 AtomicU32::new(bound.unwrap_or(UNRESOLVED))
             })

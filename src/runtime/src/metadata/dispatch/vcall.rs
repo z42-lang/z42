@@ -71,7 +71,7 @@ pub(crate) fn resolve_virtual<'m>(module: &'m Module, class_name: &str, method: 
     let mut cur = class_name;
     loop {
         let qualified = format!("{}.{}", cur, method);
-        if let Some(f) = module.func_index.get(qualified.as_str()).and_then(|&i| module.functions.get(i)) {
+        if let Some((_, f)) = module.function_row(qualified.as_str()) {
             return Ok(f);
         }
         match module.classes.iter().find(|c| c.name == cur).and_then(|c| c.base_class.as_deref()) {

@@ -13,6 +13,13 @@ pub struct Module {
     pub type_registry: TypeRegistry,
 }
 impl Module {
+    /// Local row only. An invalid index must never become an id in the lazy package range.
+    #[inline]
+    pub(crate) fn function_row(&self, name: &str) -> Option<(usize, &Function)> {
+        let row = *self.func_index.get(name)?;
+        Some((row, self.functions.get(row)?))
+    }
+
     pub fn new(data: ModuleData, functions: Vec<Function>, type_registry: TypeRegistry) -> Self {
         Self {
             data: Arc::new(data),

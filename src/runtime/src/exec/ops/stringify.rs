@@ -101,9 +101,7 @@ fn tostring_result(ctx: &VmContext, module: &Module, val: &Value) -> Result<ToSt
         let func_name_opt = type_desc.vtable_index.get("ToString")
             .map(|&slot| type_desc.vtable[slot].1.clone());
         if let Some(func_name) = func_name_opt {
-            let callee = module.func_index.get(func_name.as_str())
-                .and_then(|&idx| module.functions.get(idx));
-            if let Some(callee) = callee {
+            if let Some((_, callee)) = module.function_row(func_name.as_str()) {
                 return outcome(crate::exec::engine::invoke(ctx, module, callee, &[val.clone()])?);
             }
         }

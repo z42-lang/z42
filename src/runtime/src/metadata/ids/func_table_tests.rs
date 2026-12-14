@@ -146,3 +146,16 @@ fn is_entry_is_identity_not_equality() {
     assert!(!t.is_entry(&copy));
     assert!(!FuncTable::new(None).is_entry(&m));
 }
+
+#[test]
+fn invalid_entry_row_never_aliases_a_later_package_slot() {
+    let mut m = entry_module(&["App.Main"]);
+    Arc::get_mut(&mut m).unwrap().func_index.insert("Pkg.Target".into(), 1);
+    let t = FuncTable::new(Some(m));
+    let other = Arc::new(stub_function("Pkg.Other"));
+    assert_eq!(t.register_lazy(&other), Some(FnId(1)));
+    assert_eq!(t.id_of("Pkg.Target"), None);
+    let target = Arc::new(stub_function("Pkg.Target"));
+    assert_eq!(t.register_lazy(&target), Some(FnId(2)));
+    assert_eq!(t.id_of("Pkg.Target"), Some(FnId(2)));
+}

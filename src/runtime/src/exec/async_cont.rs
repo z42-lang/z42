@@ -295,10 +295,8 @@ pub(super) fn resolve_continuation_fn<'a>(
             return Ok(f);
         }
     }
-    if let Some(&idx) = module.func_index.get(meta.func_name.as_ref()) {
-        if let Some(f) = module.functions.get(idx) {
-            return Ok(f);
-        }
+    if let Some((_, f)) = module.function_row(meta.func_name.as_ref()) {
+        return Ok(f);
     }
     if let Some(lazy) = ctx.loader().try_lookup_function(meta.func_name.as_ref()) {
         return Ok(&**lazy_holder.insert(lazy));

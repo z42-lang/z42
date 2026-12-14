@@ -401,7 +401,7 @@ impl ContextRegistry {
     /// A function's index in this assembly's own module.
     pub(crate) fn assembly_function_index(&self, aid: AssemblyId, name: &str) -> Option<usize> {
         let module = self.assemblies.get(aid.0 as usize)?.module.as_ref()?;
-        module.func_index.get(name).copied()
+        module.function_row(name).map(|(idx, _)| idx)
     }
 
     pub(crate) fn reflection_type_by_id(&self, id: TypeId, assembly: AssemblyId) -> Option<(Arc<TypeDesc>, AssemblyId)> {

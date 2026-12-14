@@ -241,7 +241,7 @@ impl JitRuntime {
     /// defining package, through `vm`). `None` when the name resolves nowhere or
     /// to a function without a JIT id.
     pub fn id_by_name(&self, vm: &VmContext, name: &str) -> Option<usize> {
-        if let Some(&i) = self.module().func_index.get(name) {
+        if let Some((i, _)) = self.module().function_row(name) {
             return Some(i);
         }
         if !self.lazy_ids { return None; }

@@ -534,10 +534,8 @@ fn resolve_own_slot<'a>(
 /// the callee's `FnId` under `module` (P1-2 PR 4), so a lazily loaded target is cached and
 /// dispatched exactly like a module-local one.
 fn target_by_name<'a>(ctx: &'a VmContext, module: &'a Module, name: &str) -> Option<VCallTarget<'a>> {
-    if let Some(&idx) = module.func_index.get(name) {
-        if let Some(func) = module.functions.get(idx) {
-            return Some(VCallTarget::Local { func, id: Some(idx) });
-        }
+    if let Some((idx, func)) = module.function_row(name) {
+        return Some(VCallTarget::Local { func, id: Some(idx) });
     }
     let lazy = ctx.loader().try_lookup_function(name)?;
     // Every function the loader hands out is registered in the VM's `FuncTable` (it is the

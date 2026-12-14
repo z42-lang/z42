@@ -45,7 +45,7 @@ pub(crate) fn run_fn(ctx: &VmContext, entry_name: &str) -> Result<()> {
             let frame = JitFrame::new(ctx, entry.max_reg, &[]);
             return Ok(unsafe { invoke::call_entry(ctx, entry, frame) }.into_exec(ctx));
         }
-        if let Some(func) = module.func_index.get(entry_name).and_then(|&idx| module.functions.get(idx)) {
+        if let Some((_, func)) = module.function_row(entry_name) {
             return crate::exec::invoke(ctx, module, func, &[]);
         }
         let func = ctx.loader().try_lookup_function(entry_name)
