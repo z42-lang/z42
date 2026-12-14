@@ -68,7 +68,7 @@ impl<'a> RuntimeLoader<'a> {
     /// The one entry for callers that hold only a name (reflection, native callbacks).
     pub(crate) fn resolve_function(&self, func_name: &str) -> Option<NamedFunction<'a>> {
         let entry = self.metadata.module.as_ref()
-            .and_then(|module| module.functions.get(*module.func_index.get(func_name)?));
+            .and_then(|module| module.function_row(func_name).map(|(_, f)| f));
         entry.map(NamedFunction::Entry)
             .or_else(|| self.package_function(func_name).map(NamedFunction::Loaded))
     }

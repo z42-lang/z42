@@ -13,7 +13,7 @@ use crate::object::{TypeArgs, TypeDesc, Value};
 use crate::exec::symbol_resolution;
 use crate::vm::VmContext;
 
-use crate::metadata::dispatch::{fn_by_id, lazy_call_id};
+use crate::metadata::dispatch::fn_by_id;
 use crate::metadata::dispatch::make_fallback_type_desc;
 
 /// Allocate a heap instance. A strict heap limit makes the allocation return `Null`;
@@ -148,43 +148,19 @@ fn bind_ctor<'a>(
     holder: &'a mut Option<Arc<Function>>,
 ) -> Result<Option<(&'a Function, Option<usize>)>, Value> {
     let mark = fn_registration_mark();
-    if let Some(f) = module.func_index.get(ctor_name).and_then(|&i| module.functions.get(i).map(|f| (i, f))) {
-        let (idx, f) = f;
-        // 站点 ⑤ fix-ctor-arity-skew：解析**成功**也要查——裸键在版本 skew 下会命中**错的**
-        // 构造器（单构造器必是 primary、必占裸键），而建帧不做 arity 校验。不符不缓存。
-        if let Some(exc) = symbol_resolution::wrong_arity_exception(
-            ctx, module, ctor_name, crate::metadata::dispatch::call_arity(f), phys_argc,
+    let target = super::call::bind_target(
+        ctx, module, ctor_name, phys_argc, site.map(|s| &s.ctor), holder,
+    )?;
+    if target.is_none() {
+        if let Some(exc) = symbol_resolution::missing_ctor_exception(
+            ctx, module, class_name, ctor_name, phys_argc - 1, ctor_known,
         ) {
             return Err(exc);
         }
-        if let Some(s) = site { s.ctor.store(idx as u32, Ordering::Relaxed); }
-        return Ok(Some((f, Some(idx))));
+        // Read the mark before resolution so a racing registration invalidates it.
+        ctorless_note(site.map(|s| &s.ctorless), mark);
     }
-    match ctx.loader().try_lookup_function(ctor_name) {
-        Some(lazy) => {
-            // 站点 ⑤：惰性加载来的构造器同样查（跨包构造器正是 skew 的主战场）。
-            if let Some(exc) = symbol_resolution::wrong_arity_exception(
-                ctx, module, ctor_name, crate::metadata::dispatch::call_arity(lazy.as_ref()), phys_argc,
-            ) {
-                return Err(exc);
-            }
-            let id = lazy_call_id((ctx).funcs(), module, &lazy);
-            if let (Some(s), Some(id)) = (site, id) { s.ctor.store(id as u32, Ordering::Relaxed); }
-            Ok(Some((&**holder.insert(lazy), id)))
-        }
-        None => {
-            // 站点 ③ fix-silent-symbol-resolution：带实参却解析不到构造器 = 定案缺失，不能把
-            // 「未经构造」的对象写进 dst（字段全零值，错误现场离根因十万八千里）。
-            if let Some(exc) = symbol_resolution::missing_ctor_exception(
-                ctx, module, class_name, ctor_name, phys_argc - 1, ctor_known,
-            ) {
-                return Err(exc);
-            }
-            // Mark read **before** the resolve: a registration racing in makes it stale.
-            ctorless_note(site.map(|s| &s.ctorless), mark);
-            Ok(None)
-        }
-    }
+    Ok(target)
 }
 
 #[cfg(all(test, z42_test_facade))]

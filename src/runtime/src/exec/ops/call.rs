@@ -39,35 +39,35 @@ pub fn bind_callee<'a>(
     method_token: Option<&std::sync::atomic::AtomicU32>,
     holder: &'a mut Option<Arc<Function>>,
 ) -> Result<(&'a Function, Option<usize>), Value> {
+    bind_target(ctx, module, fname, argc, method_token, holder)?.ok_or_else(|| {
+        crate::exec::exception::make_missing_symbol_exception(
+            ctx, module, format!("undefined function `{fname}`"))
+    })
+}
+
+/// Shared cold path for Call and ObjNew. A miss can be a valid ctorless allocation.
+/// Check the physical signature before publishing a token, including for lazy packages.
+pub(super) fn bind_target<'a>(
+    ctx: &'a VmContext, module: &'a Module, name: &str, argc: usize,
+    token: Option<&std::sync::atomic::AtomicU32>,
+    holder: &'a mut Option<Arc<Function>>,
+) -> Result<Option<(&'a Function, Option<usize>)>, Value> {
     use crate::exec::symbol_resolution::wrong_arity_exception;
     use crate::metadata::dispatch::call_arity;
-    use std::sync::atomic::Ordering;
-    if let Some(&idx) = module.func_index.get(fname) {
-        if let Some(f) = module.functions.get(idx) {
-            if let Some(exc) = wrong_arity_exception(ctx, module, fname, call_arity(f), argc) {
-                return Err(exc);
-            }
-            if let Some(slot) = method_token { slot.store(idx as u32, Ordering::Relaxed); }
-            return Ok((f, Some(idx)));
-        }
-    }
-    // fix-silent-symbol-resolution：所有回落（本模块 func_index → 惰性加载器）都穷尽了 ⇒
-    // **确定不存在**，抛可 catch 的类型化 MissingSymbolException（不是 `bail!`——那条走
-    // anyhow Err，不经 find_handler，用户 `catch` 抓不到）。与 JIT 侧同一场景统一。
-    let Some(lazy) = ctx.loader().try_lookup_function(fname) else {
-        return Err(crate::exec::exception::make_missing_symbol_exception(
-            ctx, module, format!("undefined function `{fname}`")));
+    let (func, id) = if let Some((idx, func)) = module.function_row(name) {
+        (func, Some(idx))
+    } else {
+        let Some(lazy) = ctx.loader().try_lookup_function(name) else { return Ok(None) };
+        let id = lazy_call_id(ctx.funcs(), module, &lazy);
+        (&**holder.insert(lazy), id)
     };
-    if let Some(exc) = wrong_arity_exception(ctx, module, fname, call_arity(lazy.as_ref()), argc) {
+    if let Some(exc) = wrong_arity_exception(ctx, module, name, call_arity(func), argc) {
         return Err(exc);
     }
-    // Cache the binding as the callee's `FnId` — only when tokens are `FnId`s for this
-    // module, and only for the function the table actually holds under that id.
-    let id = lazy_call_id((ctx).funcs(), module, &lazy);
-    if let (Some(slot), Some(id)) = (method_token, id) {
-        slot.store(id as u32, Ordering::Relaxed);
+    if let (Some(slot), Some(id)) = (token, id) {
+        slot.store(id as u32, std::sync::atomic::Ordering::Relaxed);
     }
-    Ok((&**holder.insert(lazy), id))
+    Ok(Some((func, id)))
 }
 
 
@@ -126,8 +126,8 @@ pub fn load_method_witness(
 pub fn bind_fn_ref(
     ctx: &VmContext, module: &Module, name: &str, token: Option<&std::sync::atomic::AtomicU32>,
 ) -> Result<FnId, Value> {
-    let id = match module.func_index.get(name) {
-        Some(&idx) if idx < module.functions.len() => idx as u32,
+    let id = match module.function_row(name) {
+        Some((idx, _)) => idx as u32,
         _ => {
             let Some(lazy) = ctx.loader().try_lookup_function(name) else {
                 return Err(crate::exec::exception::make_missing_symbol_exception(

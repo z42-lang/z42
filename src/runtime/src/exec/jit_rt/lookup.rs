@@ -98,7 +98,7 @@ impl CompileLookup<'_> {
     /// translator runs under the compile lock and must not load or initialise anything.
     fn probe_fn<R>(&self, name: &str, f: impl FnOnce(&Function) -> Option<R>) -> Option<R> {
         let module = self.rt.module();
-        if let Some(func) = module.func_index.get(name).and_then(|&i| module.functions.get(i)) {
+        if let Some((_, func)) = module.function_row(name) {
             return f(func);
         }
         let func = self.vm.loader().probe_loaded_function(name)?;

@@ -309,6 +309,7 @@ impl Initialization<'_> {
         // 「有类型从未被使用 ⇒ 全局门永远开着」的拖累。
         let gen = self.ctx.core.runtime.cctors.generation();
         if td.init_done_in(gen) { return Ok(()); }
+        crate::exec::stack_guard::ensure_running(self.ctx)?;
         let class_fq = td.name.clone();
         self.ctx.core.runtime.cctors.register(&class_fq, func);
 
@@ -323,53 +324,29 @@ impl Initialization<'_> {
         };
 
         crate::tracing::debug!("running static ctor `{claimed}` for type `{class_fq}`");
-        // 跑 cctor。
-        //
-        // ⚠️ 查找必须**先走主模块的 func_index、再回落惰性加载器**。
-        // `try_lookup_function` 只问惰性加载器，而主合并模块里的普通函数**不在**它的索引里
-        // （`__static_init__` 之所以能被它找到，是因为那些名字会被显式压进 pending 队列）。
-        // 只用 try_lookup_function 的话，同模块的静态构造器会「明明存在却 not found」——
-        // 实测：`C.C$0` 当 entry 能正常跑，屏障里却查不到。
-        let run = |f: &crate::metadata::Function,
-                   module: &crate::metadata::Module| -> Option<String> {
-            match crate::exec::engine::invoke(self.ctx, module, f, &[]) {
-                Ok(crate::exec::outcome::ExecOutcome::Returned(_)) => None,
-                Ok(crate::exec::outcome::ExecOutcome::Suspended) => {
-                    #[cfg(feature = "interp")]
-                    {
-                        match crate::exec::async_cont::block_on_continuation(self.ctx, module) {
-                            Ok(crate::exec::outcome::ExecOutcome::Returned(_)) => None,
-                            Ok(crate::exec::outcome::ExecOutcome::Thrown(v)) => Some(
-                                crate::exec::exception::read_message(&v, self.ctx, module)
-                                    .unwrap_or_else(|| crate::object::value::value_to_str(&v)),
-                            ),
-                            Ok(crate::exec::outcome::ExecOutcome::Suspended) => {
-                                Some("initializer remained suspended".to_string())
-                            }
-                            Err(e) => Some(format!("{e:#}")),
-                        }
-                    }
-                    #[cfg(not(feature = "interp"))]
-                    Some("initializer suspended without interp resumer".to_string())
-                }
-                // 取异常对象的 Message 字段；非异常值（裸抛）才回落到值的文本形式。
-                // 直接 value_to_str 会得到 `Std.Exception{...}` 这种对象转储，不是消息。
-                Ok(crate::exec::outcome::ExecOutcome::Thrown(v)) => Some(
-                    crate::exec::exception::read_message(&v, self.ctx, module)
-                        .unwrap_or_else(|| crate::object::value::value_to_str(&v))),
-                Err(e) => Some(format!("{e:#}")),
-            }
-        };
+        // Once claimed, every outcome must reach finish, including lookup and resume failures.
+        use crate::exec::outcome::{invoke_blocking, ExecOutcome};
         let err = match self.ctx.module() {
-            Some(module) => match module.func_index.get(claimed.as_str()).copied() {
-                Some(i) => run(&module.functions[i], module),
-                None => match self.ctx.loader().try_lookup_function(&claimed) {
-                    Some(f) => run(f.as_ref(), module),
-                    // 哨兵载荷指向一个不存在的函数 = 编译期与运行期失配，必须响，别静默放过。
-                    None => Some(format!("static ctor `{claimed}` not found")),
+            None => Some("no module installed".to_string()),
+            Some(module) => match self.ctx.loader().resolve_function(&claimed) {
+                None => Some(format!("static ctor `{claimed}` not found")),
+                Some(f) => match invoke_blocking(self.ctx, module, || {
+                    crate::exec::engine::invoke(self.ctx, module, f.as_ref(), &[])
+                }) {
+                    Ok(ExecOutcome::Returned(_)) => None,
+                    Ok(ExecOutcome::Thrown(v)) => {
+                        let _root = self.ctx.heap().pin_all([v.clone()]);
+                        Some(crate::exec::exception::read_message(&v, self.ctx, module)
+                            .unwrap_or_else(|| crate::object::value::value_to_str(&v)))
+                    }
+                    Ok(ExecOutcome::Suspended) => Some(if cfg!(feature = "interp") {
+                        "initializer remained suspended"
+                    } else {
+                        "initializer suspended without interp resumer"
+                    }.to_string()),
+                    Err(e) => Some(format!("{e:#}")),
                 },
             },
-            None => Some("no module installed".to_string()),
         };
 
         self.ctx.core.runtime.cctors.finish(&class_fq, err.clone());

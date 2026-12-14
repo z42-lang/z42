@@ -358,13 +358,13 @@ fn resolve_fqn(module: &Module, fqn: &str) -> Result<usize> {
     if fqn.is_empty() {
         bail!("fqn is empty");
     }
-    if let Some(&idx) = module.func_index.get(fqn) {
+    if let Some((idx, _)) = module.function_row(fqn) {
         return Ok(idx);
     }
     // Tolerate the "ns.Type::method" form by normalising `::` → `.`.
     if fqn.contains("::") {
         let normalised = fqn.replace("::", ".");
-        if let Some(&idx) = module.func_index.get(&normalised) {
+        if let Some((idx, _)) = module.function_row(&normalised) {
             return Ok(idx);
         }
     }

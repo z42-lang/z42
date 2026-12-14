@@ -321,3 +321,36 @@ fn mk_clos_strict_limit_boundaries() {
         },
     );
 }
+
+#[test]
+fn invalid_entry_row_does_not_bind_an_unrelated_package_function() {
+    let mut m = module("Entry", vec![func("Entry.Main", 0, vec![
+        load_fn(0, "Pkg.Target"),
+        Instruction::CallIndirect { dst: 1, callee: 0, args: Box::new([]) },
+    ], Some(1))]);
+    m.func_index.insert("Pkg.Target".into(), 1);
+    let ctx = VmContext::with_module(m);
+    ctx.loader().install_lazy_loader(None, 0);
+    let other = register_lazy(&ctx, const_fn("Pkg.Other", 42));
+    assert_eq!(other.id.get(), Some(FnId(1)));
+    let entry = ctx.module().unwrap();
+    let main = &entry.functions[0];
+    crate::metadata::resolve::resolve_function_tokens(main, entry, &ctx.resolve_services());
+    assert_eq!(fn_ref_tokens(main), vec![UNRESOLVED]);
+    let target = register_lazy(&ctx, const_fn("Pkg.Target", 7));
+    let value = returned(crate::exec::interp::run::exec_function(&ctx, entry, main, &[]).unwrap());
+    assert_eq!(value, Value::I64(7));
+    assert_eq!(fn_ref_tokens(main), vec![target.id.get().unwrap().0]);
+}
+
+#[test]
+fn invalid_entry_row_is_not_prefilled_in_a_non_entry_module() {
+    let ctx = VmContext::new();
+    let mut m = module("Other", vec![func("Other.Main", 0, vec![
+        load_fn(0, "Missing"), mk_clos(1, "Missing", &[]),
+    ], None)]);
+    m.func_index.insert("Missing".into(), 1);
+    let main = &m.functions[0];
+    crate::metadata::resolve::resolve_function_tokens(main, &m, &ctx.resolve_services());
+    assert_eq!(fn_ref_tokens(main), vec![UNRESOLVED, UNRESOLVED]);
+}

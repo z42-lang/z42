@@ -185,7 +185,7 @@ pub fn owner_type(name: &str) -> Option<&str> {
 /// the loaded packages. Never loads anything (a chained target is in the caller's own,
 /// already loaded type).
 fn probe<R>(ctx: &VmContext, module: &Module, name: &str, f: impl FnOnce(&Function) -> R) -> Option<R> {
-    if let Some(func) = module.func_index.get(name).and_then(|&i| module.functions.get(i)) {
+    if let Some((_, func)) = module.function_row(name) {
         return Some(f(func));
     }
     let func = ctx.loader().probe_loaded_function(name)?;

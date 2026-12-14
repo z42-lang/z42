@@ -134,7 +134,7 @@ impl FuncTable {
 
     /// Cold path: the id a call by `name` would resolve to (entry module first).
     pub fn id_of(&self, name: &str) -> Option<FnId> {
-        if let Some(&i) = self.entry.as_ref().and_then(|m| m.func_index.get(name)) {
+        if let Some((i, _)) = self.entry.as_ref().and_then(|m| m.function_row(name)) {
             return Some(FnId(i as u32));
         }
         self.lazy_id(name)

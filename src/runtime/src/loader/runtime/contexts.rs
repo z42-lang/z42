@@ -119,7 +119,7 @@ impl ReflectionScope<'_> {
             return self.loader.resolve_function(name);
         }
         let module = self.module.as_ref()?;
-        let row = *module.func_index.get(name)?;
-        Some(NamedFunction::Assembly(row, module.functions.get(row)?))
+        let (row, func) = module.function_row(name)?;
+        Some(NamedFunction::Assembly(row, func))
     }
 }

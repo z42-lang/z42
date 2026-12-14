@@ -452,3 +452,40 @@ fn synchronous_stringification_does_not_leave_a_pending_continuation() {
         assert!(!vm.exec().has_async_cont(), "native={native}");
     }
 }
+
+#[test]
+fn broken_initializer_row_is_a_sticky_failure() {
+    let mut m = cctor_module(false, 0);
+    m.func_index.insert("T.C.$cctor".into(), 99);
+    let vm = VmContext::with_module(m);
+    let td = &vm.module().unwrap().type_registry["T.C"];
+    for _ in 0..2 {
+        let error = vm.initialization().ensure_type_init(td).unwrap_err();
+        assert!(error.contains("static ctor `T.C.$cctor` not found"), "{error}");
+    }
+    assert!(vm.initialization().any_cctor_pending(), "failed type must keep its barrier armed");
+}
+
+#[test]
+fn broken_function_row_cannot_be_a_jit_id() {
+    let vm = vm_of(&|| {
+        let mut m = cctor_module(false, 0);
+        m.func_index.insert("Missing".into(), 99);
+        m
+    });
+    let rt = crate::exec::jit_rt::state::runtime(&vm).unwrap();
+    assert_eq!(rt.id_by_name(&vm, "T.Read"), Some(0));
+    assert_eq!(rt.id_by_name(&vm, "Missing"), None);
+}
+
+#[test]
+fn fatal_vm_does_not_enter_or_claim_a_static_constructor() {
+    let vm = vm_of(&|| cctor_module(false, 0));
+    let td = &vm.module().unwrap().type_registry["T.C"];
+    let _guard = crate::gc::ambient::HeapGuard::enter(vm.heap());
+    let _ = crate::exec::stack_guard::fatal_error(&vm, "initializer boundary");
+    let error = vm.initialization().ensure_type_init(td).unwrap_err();
+    assert!(error.contains("initializer boundary"), "{error}");
+    assert!(vm.initialization().any_cctor_pending());
+    assert_eq!(runs(&vm), Value::Null);
+}
