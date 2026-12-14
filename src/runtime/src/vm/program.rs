@@ -276,7 +276,6 @@ impl LoadedProgram {
         })
     }
 
-    #[cfg(any(test, feature = "shared-core", feature = "jit-test-support"))]
     pub(crate) fn context(&self) -> &VmContext {
         &self.ctx
     }

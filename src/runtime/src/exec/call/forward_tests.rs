@@ -230,13 +230,12 @@ fn internal_module() -> Module {
 
 #[test]
 fn an_internal_error_is_fatal_in_the_interpreter() {
-    let _g = crate::exec::stack_guard::FATAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let m = internal_module();
     let vm = VmContext::new();
     let err = interp(&vm, &m, "T.Main").expect_err("not a z42 exception");
     assert!(err.to_string().contains("fatal error: internal error in builtin `__test_abi_internal`"), "{err}");
     assert!(crate::exec::stack_guard::is_fatal(&vm));
-    let report = crate::exec::stack_guard::take_report().expect("a fatal report");
+    let report = crate::exec::stack_guard::take_report(&vm).expect("a fatal report");
     assert!(report.contains("broken invariant (test)") && report.contains("T.Main"), "{report}");
 }
 
@@ -244,11 +243,10 @@ fn an_internal_error_is_fatal_in_the_interpreter() {
 /// (both engines share `abi::error::raise`; the JIT used to skip this check).
 #[test]
 fn no_exception_is_built_while_a_fatal_error_unwinds() {
-    let _g = crate::exec::stack_guard::FATAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let m = fail_module();
     let vm = VmContext::new();
     let _ = crate::exec::stack_guard::fatal_error(&vm, "test: already unwinding");
-    let _ = crate::exec::stack_guard::take_report();
+    let _ = crate::exec::stack_guard::take_report(&vm);
     match crate::exec::call::builtin_abi::error::raise(&vm, &m, "__test_abi_fail",
         crate::exec::call::builtin_abi::BuiltinError::Format("x".into()), &[]) {
         crate::exec::call::builtin_abi::error::Raised::Fatal(_) => {}

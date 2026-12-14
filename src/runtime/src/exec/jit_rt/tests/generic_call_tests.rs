@@ -539,7 +539,6 @@ fn as_cast_distinguishes_mismatch_from_invalid_storage_in_both_engines() {
     use crate::exec::jit_rt::runtime::{frame::JitFrame, invoke::{call_entry, NativeOutcome}};
     use crate::exec::stack_guard;
     use crate::zpkg::ir::AsCastInsn;
-    let _lock = stack_guard::FATAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let m = module_of(vec![func("T.Cast", 1, true, vec![
         Instruction::AsCast(Box::new(AsCastInsn { dst: 1, obj: 0, class_name: "T.Other".into() })),
     ], Some(1))]);
@@ -559,10 +558,10 @@ fn as_cast_distinguishes_mismatch_from_invalid_storage_in_both_engines() {
     let stale = Value::StructRefHeap { idx: 0, frame_id: 17 };
     assert!(matches!(native(stale), NativeOutcome::Threw));
     assert!(stack_guard::is_fatal(&jit));
-    let native_report = stack_guard::take_report().unwrap();
+    let native_report = stack_guard::take_report(&jit).unwrap();
     assert!(baseline(stale).is_err());
     assert!(stack_guard::is_fatal(&interp));
-    let baseline_report = stack_guard::take_report().unwrap();
+    let baseline_report = stack_guard::take_report(&interp).unwrap();
     assert!(native_report.contains("transient-value handle used after"));
     assert_eq!(native_report.lines().next(), baseline_report.lines().next());
 }

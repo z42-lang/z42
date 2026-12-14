@@ -495,16 +495,14 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
         program.set_program_args(cli.args.clone())?;
         program.configure_exit_report(cli.stats.is_some(), cli.stats == Some(StatsFormat::Json));
         let result = program.run_with_exit_report(|| program.run_entry(cli.entry.as_deref()));
+        if let Some(report) = crate::exec::stack_guard::take_report(program.context()) {
+            eprintln!("{report}");
+            std::process::exit(crate::exec::stack_guard::EXIT_CODE);
+        }
         // The process is exiting. Let the OS reclaim this VM's resources.
         std::mem::forget(program);
         result
     });
-    // runtime-audit P0-4: a fatal VM error (stack overflow) — whatever the run
-    // returned — is reported with the z42 call stack and a fixed exit code.
-    if let Some(report) = crate::exec::stack_guard::take_report() {
-        eprintln!("{report}");
-        std::process::exit(crate::exec::stack_guard::EXIT_CODE);
-    }
     result
 }
 
