@@ -47,6 +47,8 @@ fn dropping_an_owned_object_releases_its_type_desc() {
 fn empty_object_has_an_empty_field_area() {
     let s = storage(0);
     assert_eq!(s.payload_len(), 0);
+    s.visit_refs(&mut |_| panic!("empty objects have no outgoing edges"));
+    s.clear_refs_for_sweep();
     assert!(s.snapshot_fields().is_empty());
     assert_eq!(s.cells().load_ref_word(0), 0, "an out-of-bounds reference word reads as null");
 }

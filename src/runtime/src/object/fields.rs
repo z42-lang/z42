@@ -169,51 +169,33 @@ impl ScriptObject {
     /// type-parameter cell's tag word holding a reference, decoded for tracing (a boxed value
     /// yields its box). The one traversal GC marking, root scanning of stack objects and the
     /// retention graph share.
-    #[inline]
+    // Keep the concrete marking callback visible through the object layout walk.
+    #[inline(always)]
     pub fn visit_refs(&self, visit: &mut dyn FnMut(&Value)) {
+        if self.has_empty_tail() { return; }
         let c = self.cells();
         for_each_ref_cell(&self.type_desc, |cell| match cell {
             RefCell::Word(off) => ref_word::visit(&c, off, visit),
             RefCell::TypeParam(off) => tparam_cell::visit(&c, off, visit),
+            RefCell::Union(off, plan) => {
+                super::value::union_blob::visit_refs(&c, off, plan, &mut |_, value| visit(value))
+                    .expect("validated union layout");
+            }
         });
-        if let Some(layout) = self.type_desc.composed_object_layout_ref() {
-            for (offset, plan) in &layout.union_refs {
-                super::value::union_blob::visit_refs(&c, *offset as usize, plan, &mut |_, value| visit(value))
-                    .expect("stored inline union layout");
-            }
-        } else if let Some(layout) = self.type_desc.struct_layout_ref() {
-            if let Some(plan) = layout.union_layout.as_deref().filter(|_| layout.ref_count() != 0) {
-                super::value::union_blob::visit_refs(&c, 0, plan, &mut |_, value| visit(value))
-                    .expect("validated boxed union layout");
-            } else {
-                struct_blob::visit_embedded(&c, 0, layout, visit);
-            }
-        }
     }
 
     /// Break every strong reference edge of a dead object so no tombstoned entry keeps a handle
     /// into the region. GC-only: no barrier.
     #[cfg(test)]
     pub(crate) fn clear_refs_for_sweep(&self) {
-        // `type_desc` and `storage` are disjoint fields: the layout stays borrowed across the
-        // writes (this runs once per dead object).
+        if self.has_empty_tail() { return; }
         let c = self.cells();
         for_each_ref_cell(&self.type_desc, |cell| match cell {
             RefCell::Word(off) => ref_word::clear(&c, off),
             RefCell::TypeParam(off) => tparam_cell::clear(&c, off),
+            RefCell::Union(off, plan) => super::value::union_blob::clear_for_sweep(&c, off, plan)
+                .expect("validated union layout"),
         });
-        if let Some(layout) = self.type_desc.composed_object_layout_ref() {
-            for (offset, plan) in &layout.union_refs {
-                super::value::union_blob::clear_for_sweep(&c, *offset as usize, plan)
-                    .expect("stored inline union layout");
-            }
-        } else if let Some(layout) = self.type_desc.struct_layout_ref() {
-            if let Some(plan) = layout.union_layout.as_deref().filter(|_| layout.ref_count() != 0) {
-                super::value::union_blob::clear_for_sweep(&c, 0, plan).expect("validated boxed union layout");
-            } else {
-                struct_blob::clear_embedded_for_sweep(&c, 0, layout);
-            }
-        }
     }
 }
 
@@ -331,27 +313,39 @@ impl ScriptObject {
 
 /// One reference-holding cell of an object (see [`ScriptObject::visit_refs`]).
 #[derive(Clone, Copy)]
-enum RefCell {
+enum RefCell<'a> {
     /// An 8 B reference word at this byte offset.
     Word(usize),
     /// A type-parameter cell whose tag word is at this byte offset.
     TypeParam(usize),
+    Union(usize, &'a crate::zpkg::ir::UnionLayoutDesc),
 }
 
 /// The reference cells of an instance of `td`, by layout: the composed object layout (reference
 /// words — direct fields and inline-struct leaves — and type-parameter cells), a boxed struct's
 /// blob (the struct layout's reference leaves), or a synthesized layout (type-parameter cells).
-#[inline]
-fn for_each_ref_cell(td: &TypeDesc, mut f: impl FnMut(RefCell)) {
+#[inline(always)]
+fn for_each_ref_cell(td: &TypeDesc, mut f: impl FnMut(RefCell<'_>)) {
     if let Some(col) = td.composed_object_layout_ref() {
         for &off in col.ref_cells.iter() { f(RefCell::Word(off as usize)); }
         for &off in col.tparam_cells.iter() { f(RefCell::TypeParam(off as usize)); }
-    } else if td.is_struct() {
-        if let Some(sl) = td.struct_layout_ref().filter(|layout| layout.union_layout.is_none()) {
+        for (offset, plan) in &col.union_refs { f(RefCell::Union(*offset as usize, plan)); }
+        return;
+    }
+    if !td.is_struct() && !td.fields.is_empty() {
+        synthesized_ref_cells(td, &mut f);
+    }
+    if let Some(sl) = td.struct_layout_ref() {
+        if td.is_struct() && sl.union_layout.is_none() {
             for &off in sl.ref_offsets.iter() { f(RefCell::Word(off as usize)); }
         }
-    } else if !td.fields.is_empty() {
-        synthesized_ref_cells(td, &mut f);
+        if let Some(plan) = sl.union_layout.as_deref().filter(|_| sl.ref_count() != 0) {
+            f(RefCell::Union(0, plan));
+        } else {
+            for region in &sl.embedded_unions {
+                f(RefCell::Union(region.offset as usize, &region.plan));
+            }
+        }
     }
 }
 
@@ -359,7 +353,7 @@ fn for_each_ref_cell(td: &TypeDesc, mut f: impl FnMut(RefCell)) {
 /// fly — the loader gives every loaded class a composed layout, so this is cold.
 #[cold]
 #[inline(never)]
-fn synthesized_ref_cells(td: &TypeDesc, f: &mut dyn FnMut(RefCell)) {
+fn synthesized_ref_cells(td: &TypeDesc, f: &mut dyn FnMut(RefCell<'_>)) {
     for &off in synthesize_object_layout(&td.fields).tparam_cells.iter() {
         f(RefCell::TypeParam(off as usize));
     }

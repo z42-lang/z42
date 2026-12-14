@@ -421,6 +421,13 @@ impl ScriptObject {
         self.meta_len() != 0
     }
 
+    /// A zero-sized tail rules out all fields without reading the GC header.
+    /// A metadata-only tail still goes through the normal layout walk.
+    #[inline]
+    pub(super) fn has_empty_tail(&self) -> bool {
+        self.payload.is_empty()
+    }
+
     /// Length of the field area in bytes (a boxed primitive's scalar width, a boxed struct's
     /// blob size, a class instance's `TypeDesc::object_bytes_len`) — the payload without the meta
     /// word.
