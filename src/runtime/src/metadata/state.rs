@@ -148,19 +148,20 @@ impl TypeQueries {
     }
 
     /// Memoise a monotonic `(recv, key)` subclass verdict and populate the direct-mapped `isa_cache`.
-    pub(crate) fn cached_subclass(&self, recv: u32, key: u32, compute: impl FnOnce() -> bool) -> bool {
+    /// A missing declaration yields None. Keep this provisional miss out of both caches.
+    pub(crate) fn cached_subclass(&self, recv: u32, key: u32, compute: impl FnOnce() -> Option<bool>) -> Option<bool> {
         let pair = super::dispatch::pair_key(recv, key);
         let cached = self.subclass_memo.lock().get(&pair).copied();
         let verdict = match cached {
             Some(v) => v,
             None => {
-                let v = compute();
+                let v = compute()?;
                 self.subclass_memo.lock().insert(pair, v);
                 v
             }
         };
         self.isa_cache.put(recv, key, verdict);
-        verdict
+        Some(verdict)
     }
 
     /// Memoise a concrete generic instance `is`/`as` verdict by `(def_id, args_id, target_key)`.
@@ -169,7 +170,7 @@ impl TypeQueries {
         def_id: u32,
         args_id: u32,
         target_key: u32,
-        compute: impl FnOnce() -> bool,
+        compute: impl FnOnce() -> Option<bool>,
     ) -> bool {
         self.instances.query((def_id, args_id, target_key), compute)
     }

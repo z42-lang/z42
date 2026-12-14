@@ -16,9 +16,9 @@
 //! `AtomicU64`: `recv << 32 | verdict << 31 | target`. One store installs, one load reads —
 //! the triple can never tear, and an empty slot (`u64::MAX`, receiver `UNRESOLVED`) never
 //! matches. Hit = one relaxed load + one compare; no hashing, no lock. Direct-mapped with
-//! overwrite on collision: a miss re-asks the memo and re-installs. Verdicts are monotonic
-//! facts (a loaded type's chain never changes; lazy loading only adds types) — the same
-//! invariant the memo relies on — and the cache is cleared with the memo on explicit module
+//! overwrite on collision: a miss re-asks the memo and re-installs. Only proven matches
+//! and misses over complete chains are monotonic. An unpublished base or interface can
+//! turn a provisional miss into a match. The cache is cleared with the memo on explicit module
 //! (re)load (REPL redefinition, see `vm::lookup`).
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};

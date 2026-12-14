@@ -498,3 +498,21 @@ fn checked_struct_cast_distinguishes_stale_slots_from_type_misses() {
     let stale = Value::StructRef { idx: 99, frame_id: 7 };
     assert!(as_cast(&ctx, module, stale, "Pkg.Box<int>", &TypeKeyCell::new(), None, || 0).is_err());
 }
+
+#[test]
+fn late_interface_rechecks_the_same_site_and_instance_after_publication() {
+    let ctx = setup();
+    load_lazily(&ctx, module("Consumer", vec![class("Consumer.Item", None, &["Later.IMiddle"])]));
+    let item = lazy(&ctx, "Consumer.Item");
+    let key = TypeKeyCell::new();
+    let inst_key = TypeKeyCell::new();
+    let args = crate::object::TypeArgs::intern(&["int".into()]);
+    let instance = || isa_object(&ctx, &ctx.module().unwrap().type_registry,
+        &item, args, "Pkg.IShape", &inst_key);
+    assert!(!isa(&ctx, &item, "Pkg.IShape", &key));
+    assert!(!instance());
+    load_lazily(&ctx, module("Later", vec![class("Later.IMiddle", None, &["Pkg.IShape"])]));
+    assert!(is_subclass_or_eq_td_walk(&ctx, &ctx.module().unwrap().type_registry,
+        "Consumer.Item", "Pkg.IShape", &[]));
+    assert_eq!((isa(&ctx, &item, "Pkg.IShape", &key), instance()), (true, true));
+}
