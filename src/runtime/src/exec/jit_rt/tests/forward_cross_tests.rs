@@ -276,25 +276,23 @@ fn internal_module() -> Module {
 
 #[test]
 fn an_internal_error_is_fatal_in_the_interpreter() {
-    let _g = crate::exec::stack_guard::FATAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let m = internal_module();
     let vm = VmContext::new();
     let err = interp(&vm, &m, "T.Main").expect_err("not a z42 exception");
     assert!(err.to_string().contains("fatal error: internal error in builtin `__test_abi_internal`"), "{err}");
     assert!(crate::exec::stack_guard::is_fatal(&vm));
-    let report = crate::exec::stack_guard::take_report().expect("a fatal report");
+    let report = crate::exec::stack_guard::take_report(&vm).expect("a fatal report");
     assert!(report.contains("broken invariant (test)") && report.contains("T.Main"), "{report}");
 }
 
 #[test]
 fn an_internal_error_is_fatal_under_the_jit() {
-    let _g = crate::exec::stack_guard::FATAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let m = internal_module();
     let vm = VmContext::new();
     let err = jit(&vm, &m, "T.Main").expect_err("unwinds");
     assert!(err.contains("internal error in builtin `__test_abi_internal`"), "{err}");
     assert!(crate::exec::stack_guard::is_fatal(&vm), "the JIT path sets the fatal flag too");
-    let report = crate::exec::stack_guard::take_report().expect("a fatal report");
+    let report = crate::exec::stack_guard::take_report(&vm).expect("a fatal report");
     assert!(report.contains("broken invariant (test)"), "{report}");
 }
 

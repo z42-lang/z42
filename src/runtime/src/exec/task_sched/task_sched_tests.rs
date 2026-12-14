@@ -228,7 +228,6 @@ fn empty_module() -> crate::metadata::Module {
 fn failed_start_releases_task_and_scope_without_managed_fault() {
     use crate::exec::stack_guard;
     use crate::object::{tokens::FnId, Value};
-    let _guard = stack_guard::FATAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ctx = crate::vm::VmContext::new();
     let rt = Arc::new(TaskRuntime::new());
     let scope = rt.scope_new(ctx.exec(), false) as u64;
@@ -245,7 +244,7 @@ fn failed_start_releases_task_and_scope_without_managed_fault() {
     let err = rt.run_task_quantum(&ctx, &empty_module(), id).unwrap_err();
     assert!(err.to_string().contains("unknown spawned FnId 77"));
     assert!(stack_guard::is_fatal(&ctx));
-    assert!(stack_guard::take_report().unwrap().contains("unknown spawned FnId 77"));
+    assert!(stack_guard::take_report(&ctx).unwrap().contains("unknown spawned FnId 77"));
     assert_eq!(rt.task_status(id), super::TASK_FAULTED as i32);
     assert_eq!(rt.take_and_cleanup_wait_slot(slot).unwrap().outcome(), (WAIT_READY, 3));
     assert!(ctx.heap().read_root(root).is_none());
@@ -291,7 +290,6 @@ fn retired_wait_owns_target_until_delivery_or_unwind() {
 fn corrupt_continuation_releases_wait_target_and_retires_detached_task_once() {
     use crate::exec::stack_guard;
     use crate::object::{tokens::FnId, Value};
-    let _guard = stack_guard::FATAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ctx = crate::vm::VmContext::new();
     let rt = Arc::new(TaskRuntime::new());
     let task = task_fixture(&ctx, 0);
@@ -309,7 +307,7 @@ fn corrupt_continuation_releases_wait_target_and_retires_detached_task_once() {
     let _ = stack_guard::fatal_error(&ctx, "original failure");
     let err = rt.run_task_quantum(&ctx, &module, id).unwrap_err();
     assert!(err.to_string().contains("corrupt continuation"));
-    assert!(stack_guard::take_report().unwrap().contains("original failure"));
+    assert!(stack_guard::take_report(&ctx).unwrap().contains("original failure"));
     assert!(rt.take_and_cleanup_wait_slot(wait_slot_id).is_none());
     assert!(ctx.heap().read_root(target).is_none());
     assert!(ctx.heap().read_root(cont_root).is_none());

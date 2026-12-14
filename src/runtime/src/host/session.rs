@@ -229,7 +229,7 @@ pub(super) fn run_app(
     match crate::pal::thread::run_with_stack("z42-embedded-run", stack, move || {
         read()?.session(token)?;
         program.run_with_exit_report(|| {
-            program.invoke_index(function, &[]).map_err(invocation_failure).map(|_| ())
+            program.invoke_index(function, &[]).map_err(|error| invocation_failure(&program, error)).map(|_| ())
         })
     }) {
         Ok(outcome) => outcome,
@@ -283,15 +283,15 @@ pub(super) fn invoke(
         (Arc::clone(program), entry.function)
     };
     let args = arguments()?;
-    program.invoke_index(function, &args).map_err(invocation_failure)
+    program.invoke_index(function, &args).map_err(|error| invocation_failure(&program, error))
 }
 
-fn invocation_failure(error: EntryError) -> Failure {
+fn invocation_failure(program: &LoadedProgram, error: EntryError) -> Failure {
     let status = match &error {
         EntryError::ArgMismatch(_) => Status::ArgMismatch,
         EntryError::Uncaught(_) => Status::VmException,
         EntryError::Fatal(_) => {
-            let _ = crate::exec::stack_guard::take_report();
+            let _ = crate::exec::stack_guard::take_report(program.context());
             Status::Fatal
         }
         EntryError::Internal(_) => Status::Internal,

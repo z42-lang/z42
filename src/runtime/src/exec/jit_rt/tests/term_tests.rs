@@ -68,7 +68,6 @@ fn br_cond_on_non_bool_throws_instead_of_branching() {
 #[test]
 fn object_operation_fault_bypasses_wildcard_catch_in_both_engines() {
     use crate::exec::stack_guard;
-    let _lock = stack_guard::FATAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut module = module(function(vec![
         block("entry", vec![
             Instruction::ConstI64 { dst: 0, val: 5 },
@@ -93,14 +92,14 @@ fn object_operation_fault_bypasses_wildcard_catch_in_both_engines() {
     let jit_error = crate::exec::jit_rt::run_fn(&jit_vm, "f").expect_err("internal fault reached the catch handler");
     assert!(jit_error.to_string().contains("ArrayLen: expected array"), "{jit_error}");
     assert!(stack_guard::is_fatal(&jit_vm));
-    let jit_report = stack_guard::take_report().expect("missing JIT fatal report");
+    let jit_report = stack_guard::take_report(&jit_vm).expect("missing JIT fatal report");
 
     let interp_vm = VmContext::new();
     let interp_error = invoke_baseline(&interp_vm, &module, &module.functions()[0], &[])
         .expect_err("internal fault reached the catch handler");
     assert!(interp_error.to_string().contains("ArrayLen: expected array"), "{interp_error}");
     assert!(stack_guard::is_fatal(&interp_vm));
-    let interp_report = stack_guard::take_report().expect("missing interpreter fatal report");
+    let interp_report = stack_guard::take_report(&interp_vm).expect("missing interpreter fatal report");
     assert_eq!(jit_report.lines().next(), interp_report.lines().next());
     assert!(jit_report.contains("  at f") && interp_report.contains("  at f"));
 }

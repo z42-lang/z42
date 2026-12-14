@@ -10,6 +10,8 @@ pub struct ThreadState {
     /// Fatal VM errors propagate to all contexts sharing this core.
     /// Unwinding bypasses z42 handlers and cannot become a catchable z42 exception.
     pub fatal: AtomicBool,
+    /// All contexts sharing this VM publish and consume the same first failure.
+    pub(crate) fatal_report: Mutex<Option<String>>,
     /// Registered contexts remain alive while a visitor holds this lock.
     vm_contexts: Mutex<Vec<VmContextPtr>>,
     /// Registration and collector transitions follow the same phase-lock protocol.
@@ -32,6 +34,7 @@ impl ThreadState {
         Self {
             safepoint_throttle,
             fatal: AtomicBool::new(false),
+            fatal_report: Mutex::new(None),
             vm_contexts: Mutex::new(Vec::new()),
             gc_phase: Mutex::new(GcPhase::Idle),
             gc_phase_cv: Condvar::new(),

@@ -283,3 +283,26 @@ fn call_uses_stamp_or_previous_instruction_and_first_argument_only() {
     }
     assert_eq!(Suspension::AwaitTask.resume_info(7, 4, &regs, offset), (104, false));
 }
+
+#[test]
+fn entry_preserves_fatal_status_when_a_resumed_builtin_fails() {
+    use crate::exec::{EntryError, invoke_entry};
+    let builtin = |dst, name: &str, args: &[u32]| Instruction::Builtin(Box::new(BuiltinInsn {
+        dst, name: name.into(), args: args.into(),
+    }));
+    let function = build_fn("Demo.ResumeFailure", 0, 3, vec![BasicBlock {
+        label: "entry".into(),
+        instructions: vec![
+            builtin(0, "__async_yield", &[]),
+            builtin(1, "__async_suspend", &[0]),
+            builtin(2, "__test_abi_internal", &[]),
+        ],
+        terminator: Terminator::Ret { reg: Some(2) },
+    }], vec![]);
+    let module = build_module(vec![function]);
+    let vm = VmContext::new();
+    let result = invoke_entry(&vm, &module, ExecMode::Interp, 0, &[], || {});
+    let Err(EntryError::Fatal(report)) = result else { panic!("expected a fatal entry error") };
+    assert!(report.contains("broken invariant (test)"), "{report}");
+    assert!(vm.exec().take_async_cont().is_none());
+}

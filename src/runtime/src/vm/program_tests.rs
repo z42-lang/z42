@@ -231,14 +231,11 @@ fn file_resolver_supplies_the_prelude_by_file_name() {
 #[test]
 fn fatal_error_keeps_the_report_for_the_cli_adapter() {
     use crate::exec::stack_guard;
-    let _lock = stack_guard::FATAL_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
     let program = program(ExecMode::Interp, false);
     let _ = stack_guard::fatal_error(program.context(), "host fatal regression");
     let error = program.run_entry(None).unwrap_err();
     assert!(error.to_string().contains("host fatal regression"));
-    assert!(stack_guard::take_report()
+    assert!(stack_guard::take_report(program.context())
         .unwrap()
         .contains("host fatal regression"));
 }
@@ -672,4 +669,22 @@ fn profile_interp_calls() {
     let program = LoadedProgram::load_file_with_package_search(&path, search, None, options).unwrap();
     let counts = crate::exec::interp::call_probe::measure(|| program.run_entry(Some(&entry)).unwrap());
     println!("{entry} {counts:?}");
+}
+
+#[test]
+fn fatal_reports_follow_vm_identity_across_workers_and_entries() {
+    use crate::exec::stack_guard;
+    let first = program(ExecMode::Interp, false);
+    let second = program(ExecMode::Interp, false);
+    let worker = crate::vm::VmContext::new_with_core(std::sync::Arc::clone(&first.context().core));
+    let _ = stack_guard::fatal_error(&worker, "first worker failure");
+    let _ = stack_guard::fatal_error(second.context(), "second entry failure");
+    let _ = stack_guard::fatal_error(first.context(), "later failure");
+    let error = first.run_entry(None).unwrap_err().to_string();
+    assert!(error.contains("first worker failure"), "{error}");
+    assert!(!error.contains("second entry failure"));
+    assert!(second.run_entry(None).unwrap_err().to_string().contains("second entry failure"));
+    assert!(stack_guard::take_report(&worker).unwrap().contains("first worker failure"));
+    assert!(stack_guard::take_report(first.context()).is_none());
+    assert!(stack_guard::take_report(second.context()).unwrap().contains("second entry failure"));
 }

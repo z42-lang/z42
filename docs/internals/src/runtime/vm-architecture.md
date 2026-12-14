@@ -419,7 +419,10 @@ blob）、`transient_arena`（`Ref`/`PinnedView`/`StructRefHeap` 的 payload）�
   `VmContext`，值在栈底帧 push 时按该线程写入），越界调 `jit_stack_overflow` 后返回「已抛出」。每条线程（含 worker）
   都按自己的栈检查。
 
-越界时记下 z42 调用栈、置 `VmCore.threads.fatal`（每个 VM 一份，同一 VM 的所有线程共享）。之后：
+越界时设置 `VmCore.threads.fatal`，并将首次致命错误及其 z42 调用栈保存在同一 VM 的 `fatal_report` 中。
+同一 VM 的所有线程共享这份报告。独立 VM 可以交错失败，彼此的报告不会被覆盖或取走。
+入口在执行及挂起恢复后检查致命标志，先于普通内部错误和托管异常返回致命状态。
+CLI 和嵌入接口按所属 VM 取走报告，取走报告不会清除致命标志。
 
 - interp 的 `find_handler` 与 JIT 的 catch 分发（`jit_fatal_pending`）一律不进 handler，`finally` 也不跑；
 - builtin 错误不再转成 `Std.Exception`（`exec_call::builtin`）；

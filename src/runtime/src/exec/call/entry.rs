@@ -22,6 +22,17 @@ impl EntryError {
     }
 }
 
+/// A worker or resumed frame can fail after the first engine call returned.
+/// Check before propagating a driver error or interpreting a managed throw.
+fn check_fatal(ctx: &VmContext) -> Result<(), EntryError> {
+    if crate::exec::stack_guard::is_fatal(ctx) {
+        let report = crate::exec::stack_guard::report(ctx)
+            .unwrap_or_else(|| format!("{}VM already terminated", crate::exec::stack_guard::FATAL_PREFIX));
+        return Err(EntryError::Fatal(report));
+    }
+    Ok(())
+}
+
 pub(crate) fn invoke_entry(
     ctx: &VmContext,
     module: &Module,
@@ -46,25 +57,25 @@ pub(crate) fn invoke_entry(
     let _vm_guard = crate::exec::VmGuard::enter(ctx);
     let _heap_guard = HeapGuard::enter(ctx.heap());
     let _roots = ctx.heap().pin_all(args.iter().copied());
+    check_fatal(ctx)?;
     prepare();
     let outcome = crate::exec::invoke_mode(ctx, mode, module, func, args);
-    if crate::exec::stack_guard::is_fatal(ctx) {
-        let report = crate::exec::stack_guard::report()
-            .unwrap_or_else(|| format!("{}stack overflow", crate::exec::stack_guard::FATAL_PREFIX));
-        return Err(EntryError::Fatal(report));
-    }
+    check_fatal(ctx)?;
     #[cfg_attr(not(feature = "interp"), allow(unused_mut))]
     let mut outcome = outcome.map_err(EntryError::Internal)?;
     #[cfg(feature = "interp")]
     if matches!(outcome, ExecOutcome::Suspended) {
-        outcome = crate::exec::async_cont::block_on_continuation(ctx, module)
-            .map_err(EntryError::Internal)?;
+        let resumed = crate::exec::async_cont::block_on_continuation(ctx, module);
+        check_fatal(ctx)?;
+        outcome = resumed.map_err(EntryError::Internal)?;
     }
     #[cfg(feature = "interp")]
     ctx.core()
         .exec()
         .task_runtime
         .shutdown_detached_tasks(ctx, module);
+    #[cfg(feature = "interp")]
+    check_fatal(ctx)?;
     match outcome {
         ExecOutcome::Returned(value) => Ok(value),
         ExecOutcome::Thrown(value) => Err(EntryError::Uncaught(

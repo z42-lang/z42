@@ -44,10 +44,6 @@ thread_local! {
     static LIMIT: Cell<usize> = const { Cell::new(0) };
 }
 
-/// The report of the latest fatal error, for the outermost entry to print
-/// (`z42vm` main / `z42_host_run_app` / `z42_host_invoke`).
-static REPORT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
 /// The calling thread's limit.
 #[inline]
 pub fn limit() -> usize {
@@ -99,10 +95,11 @@ pub(crate) fn fatal_error(ctx: &crate::vm::VmContext, what: &str) -> anyhow::Err
 
 /// Set the fatal flag; the first fatal error of the VM keeps its report.
 fn record(ctx: &crate::vm::VmContext, what: impl FnOnce(usize) -> String) {
+    // A reader that sees the fatal flag must wait for the first writer's trace.
+    let mut slot = ctx.core.threads.fatal_report.lock();
     if !ctx.core.threads.fatal.swap(true, Ordering::SeqCst) {
         let frames = ctx.exec().snapshot_call_stack();
-        let report = format!("{FATAL_PREFIX}{}\n{}", what(frames.len()), format_trace(&frames));
-        *REPORT.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
+        *slot = Some(format!("{FATAL_PREFIX}{}\n{}", what(frames.len()), format_trace(&frames)));
     }
 }
 
@@ -130,19 +127,14 @@ pub fn is_fatal(ctx: &crate::vm::VmContext) -> bool {
     ctx.core.threads.fatal.load(Ordering::Relaxed)
 }
 
-/// Unit tests that raise a fatal error serialize on this: the report is process-wide,
-/// so two at once could take each other's.
-#[cfg(any(all(test, z42_test_facade), feature = "jit-test-support"))]
-pub static FATAL_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// Snapshot the report while leaving it available to the process entry adapter.
-pub fn report() -> Option<String> {
-    REPORT.lock().unwrap_or_else(|e| e.into_inner()).clone()
+/// Snapshot this VM's report while leaving it available to its entry adapter.
+pub fn report(ctx: &crate::vm::VmContext) -> Option<String> {
+    ctx.core.threads.fatal_report.lock().clone()
 }
 
-/// Take the process fatal report once for final reporting.
-pub fn take_report() -> Option<String> {
-    REPORT.lock().unwrap_or_else(|e| e.into_inner()).take()
+/// Take this VM's first fatal report once for final reporting.
+pub fn take_report(ctx: &crate::vm::VmContext) -> Option<String> {
+    ctx.core.threads.fatal_report.lock().take()
 }
 
 
