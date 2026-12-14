@@ -39,7 +39,7 @@ reference 的[类](https://z42-lang.github.io/z42/reference/language/classes.htm
 **`Value::Object`** —— vtable 优先，builtin 兜底：
 
 1. 从对象的 `type_desc` 取 `vtable_index["ToString"]` （O(1) 哈希）。
-2. 命中 → `vtable[slot].1` 得函数限定名 → `module.func_index` → `exec_function` → 拆 `ExecOutcome`：
+2. 命中后，`callback_id` 按 `vtable[slot].1` 的限定名优先查当前模块。仅入口模块可继续查 VM 已登记的延迟函数或触发包加载。两端调用解析出的函数并处理 `ExecOutcome`。
    - `Returned(Some(Value::Str(s)))` → `s`
    - `Returned(Some(other))` → 退回 `value_to_str(&other)`（防御；返回类型已是 `string`，不该发生）
    - `Returned(None)` → 空串（同上，防御）
@@ -53,7 +53,7 @@ reference 的[类](https://z42-lang.github.io/z42/reference/language/classes.htm
 派发，普通 struct 先查具体类型再查 `Std.ValueType` 的默认实现。
 
 **`Value::FuncRef` / `Value::Closure`**（P1-2 PR 8）→ `<fn 函数名>` / `<closure 函数名>`：值里存的是目标
-`FnId`，名字从它指向的 `Function` 取（`fn_by_id`）。与值里还存着名字时 `value_to_str` 打印的文本相同。
+`FnId`。插值、拼接与控制台输出按所属模块从 `fn_by_id` 取函数名。没有模块或 ID 无法解析时，保留带编号的显示格式。
 
 **其余全部变体** → `value_to_str` 规则（标量经 `with_value_str` 在栈上格式化，文本逐字节相同）。
 

@@ -23,12 +23,7 @@ pub(crate) unsafe fn stringify_failed(ctx: *const VmContext, e: anyhow::Error) -
 
 #[inline]
 fn mixed_add(vm: &VmContext, text: crate::object::Str, value: &Value, reg: u32, left: bool) -> anyhow::Result<Value> {
-    // Only objects and callables need dispatch or function-name resolution.
-    let module = match value {
-        Value::Object(_) | Value::BoxedStruct(_) | Value::FuncRef(_) | Value::Closure(_) =>
-            crate::exec::jit_rt::state::runtime(vm).map(|rt| rt.module()).or_else(|| vm.module().map(|m| &**m)),
-        _ => None,
-    };
+    let module = super::formatting_module(vm, value);
     let unsigned = matches!(value, Value::I64(_)) && unsigned_reg(vm, reg);
     stringify::concat_scalar(vm, module, text, value, unsigned, left).map(Value::Str)
 }

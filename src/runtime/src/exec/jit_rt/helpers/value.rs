@@ -163,9 +163,9 @@ pub(crate) unsafe extern "C" fn jit_to_str(
     // `+` under interp. A throwing `ToString` surfaces as its own exception.
     // perf-str-concat-direct: format straight into the GC string (no intermediate `String`).
     let heap = vm_ctx_ref(ctx).heap();
-    if matches!(val, Value::Object(_) | Value::BoxedStruct(_)) {
+    if let Some(module) = super::formatting_module(vm_ctx_ref(ctx), val) {
         let v = *val;
-        match crate::exec::ops::stringify::stringify_dispatch_gc(vm_ctx_ref(ctx), &v) {
+        match crate::exec::ops::stringify::obj_to_gc_str(vm_ctx_ref(ctx), module, &v) {
             Ok(s) => (*frame).regs[dst as usize] = Value::Str(s),
             Err(e) => return super::arith::stringify_failed(ctx, e),
         }
