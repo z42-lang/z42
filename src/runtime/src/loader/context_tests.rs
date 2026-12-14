@@ -72,16 +72,135 @@ fn unload_unknown_context_not_found() {
     assert_eq!(r.unload(ContextId(999)), UnloadOutcome::NotFound);
 }
 
+// Model the gap between checking the context before I/O and publishing the decoded module.
 #[test]
-fn load_into_registers_collectible_types_not_root() {
+fn late_context_load_cannot_publish_after_unload_or_reclamation() {
+    let mut registry = ContextRegistry::new();
+    for reclaim in [false, true] {
+        let context = registry.create_collectible("plugin");
+        assert_eq!(registry.context_state(context), Some(ContextState::Active));
+        let module = mk_module(&["Demo.Late"]);
+        let descriptor = Arc::downgrade(&module.type_registry["Demo.Late"]);
+        assert_eq!(registry.unload(context), UnloadOutcome::Marked);
+        if reclaim {
+            assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 1);
+        }
+        assert!(matches!(
+            registry.load_into(context, "late", module),
+            Err(super::ContextLoadError::Inactive)
+        ));
+        assert!(registry.context_assemblies(context).is_empty());
+        assert!(descriptor.upgrade().is_none(), "rejected module retained its type");
+        assert!(registry.pending.td_to_ctx.is_empty());
+        if !reclaim {
+            assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 1);
+        }
+    }
+    assert!(matches!(
+        registry.load_into(ContextId(999), "missing", mk_module(&[])),
+        Err(super::ContextLoadError::Inactive)
+    ));
+    let active = registry.create_collectible("next");
+    let first = registry.load_into(active, "valid", mk_module(&["Demo.Late"])).unwrap();
+    assert_eq!(first.0, 1, "rejected loads must not reserve an assembly id");
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_context_snapshot() {
+    for (history, active, pending, iterations) in [
+        (0, 0, 1, 100_000),
+        (4096, 512, 1, 2_000),
+        (0, 0, 512, 1_000),
+    ] {
+        let mut registry = ContextRegistry::new();
+        for i in 0..history + active + pending {
+            let context = registry.create_collectible("plugin");
+            registry.load_into(context, "dep", mk_module(&["A", "B", "C", "D"])).unwrap();
+            if i < history || i >= history + active {
+                registry.unload(context);
+            }
+            if i + 1 == history {
+                assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, history);
+            }
+        }
+        let start = std::time::Instant::now();
+        for _ in 0..iterations {
+            std::hint::black_box(registry.liveness_snapshot());
+        }
+        println!("snapshot history={history} active={active} pending={pending} ns={}",
+            start.elapsed().as_nanos() / iterations);
+    }
+}
+
+#[test]
+fn snapshot_indexes_only_contexts_eligible_for_this_collection() {
+    let mut registry = ContextRegistry::new();
+    let active = registry.create_collectible("active");
+    registry.load_into(active, "dep", mk_module(&["A"])).unwrap();
+    let pending = registry.create_collectible("pending");
+    registry.load_into(pending, "dep", mk_module(&["A"])).unwrap();
+    registry.unload(pending);
+    let snapshot = registry.liveness_snapshot();
+    assert_eq!(snapshot.td_to_ctx.len(), 1);
+    assert_eq!(snapshot.asm_to_ctx.len(), 1);
+    assert_eq!(snapshot.retained_context(0, &NativeData::LoadContextHandle(active)), None);
+    assert_eq!(snapshot.retained_context(0, &NativeData::LoadContextHandle(pending)), Some(pending));
+}
+
+#[test]
+fn snapshot_preserves_empty_context_handles_and_late_unloads_across_sweeps() {
+    let mut registry = ContextRegistry::new();
+    let empty = registry.create_collectible("empty");
+    registry.unload(empty);
+    let first = registry.liveness_snapshot();
+    assert!(!first.is_empty());
+    let live = first.retained_context(0, &NativeData::LoadContextHandle(empty)).unwrap();
+    let late = registry.create_collectible("late");
+    let aid = registry.load_into(late, "dep", mk_module(&["Demo.Late"])).unwrap();
+    registry.unload(late);
+    assert_eq!(registry.reclaim(&first, &HashSet::from([live])).0, 0);
+    assert_eq!(registry.reclaim(&first, &HashSet::new()).0, 1);
+    let second = registry.liveness_snapshot();
+    assert_eq!(second.retained_context(0, &NativeData::AssemblyHandle(aid)), Some(late));
+    assert_eq!(registry.reclaim(&second, &HashSet::new()).0, 1);
+    assert_eq!(registry.pending.td_to_ctx.capacity(), 0);
+    assert_eq!(registry.pending.asm_to_ctx.capacity(), 0);
+    assert_eq!(registry.pending.unloading.capacity(), 0);
+}
+
+#[test]
+fn repeated_unload_releases_private_metadata_but_keeps_the_live_sibling() {
+    let mut registry = ContextRegistry::new();
+    let sibling = registry.create_collectible("sibling");
+    let live = registry.load_into(sibling, "dep", mk_module(&["Demo.A"])).unwrap();
+    let original = registry.assembly_types(live)[0].clone();
+    for _ in 0..128 {
+        let context = registry.create_collectible("plugin");
+        let id = registry.load_into(context, "dep", mk_module(&["Demo.A"])).unwrap();
+        let module = Arc::downgrade(&registry.assembly_module(id).unwrap());
+        let ty = Arc::downgrade(&registry.assembly_types(id)[0]);
+        assert_eq!(registry.unload(context), UnloadOutcome::Marked);
+        assert_eq!(registry.reclaim(&registry.liveness_snapshot(), &HashSet::new()).0, 1);
+        assert!(module.upgrade().is_none() && ty.upgrade().is_none());
+        assert!(registry.pending.td_to_ctx.is_empty());
+        assert!(registry.pending.asm_to_ctx.is_empty());
+        assert!(Arc::ptr_eq(&registry.assembly_types(live)[0], &original));
+    }
+}
+
+#[test]
+fn unload_indexes_only_the_collectible_types_not_root() {
     let mut r = ContextRegistry::new();
     // root load → NOT in td_to_ctx (snapshot has empty td map)
-    let _ra = r.load_into(ContextId::ROOT, "extra", mk_module(&["R.T"]));
-    // collectible load → registered
+    let _ra = r.load_into(ContextId::ROOT, "extra", mk_module(&["R.T"])).unwrap();
+    // Only the unloading context contributes type pointers.
     let c = r.create_collectible("x");
-    let aid = r.load_into(c, "dep", mk_module(&["Demo.A"]));
+    let aid = r.load_into(c, "dep", mk_module(&["Demo.A"])).unwrap();
     let td_ptr = Arc::as_ptr(&r.assembly_types(aid)[0]) as usize;
 
+    assert!(r.liveness_snapshot().is_empty());
+    r.unload(c);
     let snap = r.liveness_snapshot();
     assert_eq!(snap.retained_context(td_ptr, &NativeData::None), Some(c));
     // an unrelated ptr resolves to None
@@ -93,7 +212,7 @@ fn reclaim_frees_unreferenced_unloading_context() {
     let mut r = ContextRegistry::new();
     let flag = r.unloading_flag();
     let c = r.create_collectible("x");
-    let aid = r.load_into(c, "dep", mk_module(&["Demo.A", "Demo.B"]));
+    let aid = r.load_into(c, "dep", mk_module(&["Demo.A", "Demo.B"])).unwrap();
     assert_eq!(r.assembly_types(aid).len(), 2);
 
     r.unload(c);
@@ -114,7 +233,7 @@ fn reclaim_frees_unreferenced_unloading_context() {
 fn reclaim_keeps_referenced_unloading_context() {
     let mut r = ContextRegistry::new();
     let c = r.create_collectible("x");
-    let aid = r.load_into(c, "dep", mk_module(&["Demo.A"]));
+    let aid = r.load_into(c, "dep", mk_module(&["Demo.A"])).unwrap();
     r.unload(c);
 
     // c is live this cycle → NOT reclaimed (Erlang: wait for it to die)
@@ -150,7 +269,7 @@ fn reclaim_considers_only_contexts_unloading_when_marking_finished() {
         let mut registry = loader.context_registry.lock();
         registry.unload(active);
         let context = registry.create_collectible("created during sweep");
-        let assembly = registry.load_into(context, "dep", mk_module(&["Demo.New"]));
+        let assembly = registry.load_into(context, "dep", mk_module(&["Demo.New"])).unwrap();
         registry.unload(context);
         (context, assembly)
     };
@@ -190,7 +309,7 @@ fn full_gc_releases_same_named_modules_after_last_assembly_handle() {
             let (ctx, aid) = {
                 let mut registry = loader.context_registry.lock();
                 let ctx = registry.create_collectible("plugin");
-                let aid = registry.load_into(ctx, "dep", mk_module(&["Demo.A"]));
+                let aid = registry.load_into(ctx, "dep", mk_module(&["Demo.A"])).unwrap();
                 // Weak probes must not keep the arena or its descriptors alive.
                 let module = Arc::downgrade(&registry.assembly_module(aid).unwrap());
                 let ty = Arc::downgrade(&registry.assembly_types(aid)[0]);
@@ -238,7 +357,8 @@ fn full_gc_releases_same_named_modules_after_last_assembly_handle() {
 fn reflection_handles_are_retention_edges() {
     let mut r = ContextRegistry::new();
     let c = r.create_collectible("x");
-    let aid = r.load_into(c, "dep", mk_module(&["Demo.A"]));
+    let aid = r.load_into(c, "dep", mk_module(&["Demo.A"])).unwrap();
+    r.unload(c);
     let snap = r.liveness_snapshot();
 
     // AssemblyHandle → its context
@@ -302,7 +422,7 @@ fn assembly_function_names_lists_free_functions_only() {
     }
     let mut r = ContextRegistry::new();
     let c = r.create_collectible("x");
-    let aid = r.load_into(c, "dep", m);
+    let aid = r.load_into(c, "dep", m).unwrap();
     assert_eq!(r.assembly_function_names(aid), vec!["Ns.alpha", "Ns.overload$1$int", "Ns.zeta", "top"]);
     assert_eq!(r.assembly_function_index(aid, "Ns.alpha"), Some(1));
     assert_eq!(r.assembly_function_index(aid, "Ns.C.Method"), Some(3));
@@ -313,7 +433,7 @@ fn assembly_function_names_lists_free_functions_only() {
 fn reflected_member_retains_its_assembly_context() {
     let mut registry = ContextRegistry::new();
     let context = registry.create_collectible("plugin");
-    let assembly = registry.load_into(context, "dep", mk_module(&[]));
+    let assembly = registry.load_into(context, "dep", mk_module(&[])).unwrap();
     let member = NativeData::MemberAssembly(assembly);
     registry.unload(context);
     let snapshot = registry.liveness_snapshot();
@@ -346,7 +466,7 @@ fn reflection_scope_never_rebinds_a_private_declaration_to_the_entry_module() {
     let (context, assembly) = {
         let mut registry = state.context_registry.lock();
         let context = registry.create_collectible("plugin");
-        let assembly = registry.load_into(context, "dep", module(&["Demo.A"]));
+        let assembly = registry.load_into(context, "dep", module(&["Demo.A"])).unwrap();
         (context, assembly)
     };
     let private = scope(assembly);
@@ -370,4 +490,26 @@ fn reflection_scope_never_rebinds_a_private_declaration_to_the_entry_module() {
     assert!(scope(assembly).resolve_type("Demo.A").is_none());
     assert!(scope(assembly).resolve_function("Demo.A.get_Name").is_none());
     assert!(Arc::ptr_eq(&entry, &root.resolve_type("Demo.A").unwrap()));
+}
+
+#[test]
+fn unload_releases_snapshot_capacity_with_a_pinned_sibling() {
+    let mut registry = ContextRegistry::new();
+    let pinned = registry.create_collectible("pinned");
+    let assembly = registry.load_into(pinned, "dep", mk_module(&["Demo.A"])).unwrap();
+    registry.unload(pinned);
+    for _ in 0..2048 {
+        let plugin = registry.create_collectible("temporary");
+        registry.load_into(plugin, "dep", mk_module(&["Demo.A"])).unwrap();
+        registry.unload(plugin);
+    }
+    let snapshot = registry.liveness_snapshot();
+    assert_eq!(registry.reclaim(&snapshot, &HashSet::from([pinned])).0, 2048);
+    let next = registry.liveness_snapshot();
+    assert_eq!(next.asm_to_ctx.get(&assembly.0), Some(&pinned));
+    assert_eq!(next.unloading, HashSet::from([pinned]));
+    assert_eq!(next.td_to_ctx.len(), 1);
+    let sizes = [next.unloading.capacity(), next.asm_to_ctx.capacity(), next.td_to_ctx.capacity()];
+    assert!(sizes.iter().all(|&n| n < 1024), "retained capacities: {sizes:?}");
+    assert_eq!(registry.reclaim(&next, &HashSet::new()).0, 1);
 }

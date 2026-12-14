@@ -18,7 +18,7 @@
 //! context with no live references (Erlang current/old — no tombstone).
 //!
 //! Design: `变更 add-lazy-context-unload/design.md` (D1–D5).
-//! Context↔type association lives HERE (registry `td_to_ctx` reverse map),
+//! Context↔type association lives HERE (pending unload reverse map),
 //! never mutating `TypeDesc` (Phase 1 D5).
 
 use std::collections::{HashMap, HashSet};
@@ -93,11 +93,9 @@ struct AssemblyEntry {
 pub(crate) struct ContextRegistry {
     contexts: Vec<ContextEntry>,
     assemblies: Vec<AssemblyEntry>,
-    /// Reverse map: collectible `*const TypeDesc` (as usize) → owning context.
-    /// Built at `load_into` for collectible contexts (root types NOT registered);
-    /// cleared on reclaim. Lets GC resolve a live object's context without
-    /// mutating `TypeDesc` (Phase 1 D5 / Phase 2 D1).
-    td_to_ctx: HashMap<usize, ContextId>,
+    /// Assembly membership is frozen by unload, so subsequent collections
+    /// need not scan active plugins or the history of reclaimed contexts.
+    pending: ContextLiveness,
     /// Number of contexts in `Unloading` state. GC gates its per-object liveness
     /// hook on this being > 0 (zero-cost when no unload is in flight). `Arc` so
     /// the GC can read it cheaply without locking the registry.
@@ -107,12 +105,11 @@ pub(crate) struct ContextRegistry {
 /// Snapshot of the context↔object association, taken once per GC collect (only
 /// when an unload is in flight) so the mark loop can resolve object→context
 /// without locking the registry per object.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct ContextLiveness {
     td_to_ctx: HashMap<usize, ContextId>,
     asm_to_ctx: HashMap<u32, ContextId>,
-    collectible: HashSet<u32>,
-    unloading: Vec<ContextId>,
+    unloading: HashSet<ContextId>,
 }
 
 impl ContextLiveness {
@@ -136,7 +133,7 @@ impl ContextLiveness {
             }
             NativeData::AssemblyHandle(aid) => self.asm_to_ctx.get(&aid.0).copied(),
             NativeData::LoadContextHandle(cid) => {
-                self.collectible.contains(&cid.0).then_some(*cid)
+                self.unloading.contains(cid).then_some(*cid)
             }
             _ => None,
         }
@@ -152,9 +149,9 @@ impl ContextLiveness {
         }
     }
 
-    /// True when there is nothing collectible to track (skip the hook).
+    /// Empty contexts can still be kept alive by a load context handle.
     pub(crate) fn is_empty(&self) -> bool {
-        self.td_to_ctx.is_empty() && self.collectible.is_empty()
+        self.unloading.is_empty()
     }
 }
 
@@ -179,7 +176,7 @@ impl ContextRegistry {
                 context: ContextId::ROOT,
                 module: None,
             }],
-            td_to_ctx: HashMap::new(),
+            pending: ContextLiveness::default(),
             unloading_count: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -203,24 +200,22 @@ impl ContextRegistry {
     }
 
     /// Register a loaded module as an assembly in `ctx`, returning its id.
-    /// For a collectible `ctx`, registers each `TypeDesc` ptr in `td_to_ctx`.
-    /// Callers must reject `Load` into a non-`Active` context beforehand.
-    pub(crate) fn load_into(&mut self, ctx: ContextId, name: &str, module: Module) -> AssemblyId {
+    /// Decoding runs outside the registry lock. Check again before publishing
+    /// the assembly, under the same lock as unload.
+    pub(crate) fn load_into(
+        &mut self, ctx: ContextId, name: &str, module: Module,
+    ) -> Result<AssemblyId, ContextLoadError> {
+        let owner = self.contexts.get_mut(ctx.0 as usize)
+            .filter(|entry| entry.state == ContextState::Active)
+            .ok_or(ContextLoadError::Inactive)?;
         let aid = AssemblyId(self.assemblies.len() as u32);
-        if ctx != ContextId::ROOT {
-            for td in module.type_registry.values() {
-                self.td_to_ctx.insert(Arc::as_ptr(td) as usize, ctx);
-            }
-        }
         self.assemblies.push(AssemblyEntry {
             name: name.to_string(),
             context: ctx,
             module: Some(Arc::new(module)),
         });
-        if let Some(c) = self.contexts.get_mut(ctx.0 as usize) {
-            c.assemblies.push(aid);
-        }
-        aid
+        owner.assemblies.push(aid);
+        Ok(aid)
     }
 
     /// The lifecycle state of `ctx`, or `None` if unknown.
@@ -239,6 +234,15 @@ impl ContextRegistry {
         match entry.state {
             ContextState::Active => {
                 entry.state = ContextState::Unloading;
+                self.pending.unloading.insert(ctx);
+                for &aid in &entry.assemblies {
+                    self.pending.asm_to_ctx.insert(aid.0, ctx);
+                    if let Some(module) = &self.assemblies[aid.0 as usize].module {
+                        for td in module.type_registry.values() {
+                            self.pending.td_to_ctx.insert(Arc::as_ptr(td) as usize, ctx);
+                        }
+                    }
+                }
                 self.unloading_count.fetch_add(1, Ordering::Relaxed);
                 UnloadOutcome::Marked
             }
@@ -246,32 +250,9 @@ impl ContextRegistry {
         }
     }
 
-    /// Take a liveness snapshot for the GC mark loop. Only maps collectible
-    /// contexts; cheap to build (few collectible types). Empty when nothing is
-    /// collectible.
+    /// Later unloads cannot join an in-progress sweep.
     pub(crate) fn liveness_snapshot(&self) -> ContextLiveness {
-        let mut asm_to_ctx = HashMap::new();
-        let mut collectible = HashSet::new();
-        let mut unloading = Vec::new();
-        for (i, c) in self.contexts.iter().enumerate() {
-            if c.is_collectible && c.state != ContextState::Reclaimed {
-                collectible.insert(i as u32);
-            }
-            if c.state == ContextState::Unloading {
-                unloading.push(ContextId(i as u32));
-            }
-        }
-        for (i, a) in self.assemblies.iter().enumerate() {
-            if collectible.contains(&a.context.0) {
-                asm_to_ctx.insert(i as u32, a.context);
-            }
-        }
-        ContextLiveness {
-            td_to_ctx: self.td_to_ctx.clone(),
-            asm_to_ctx,
-            collectible,
-            unloading,
-        }
+        self.pending.clone()
     }
 
     /// Reclaim unreferenced contexts that were already unloading when marking finished.
@@ -290,28 +271,38 @@ impl ContextRegistry {
         let mut assemblies = HashSet::new();
         let mut types = HashSet::new();
         for cid in &to_reclaim {
-            // Free each assembly's module + purge its TypeDesc ptrs.
-            let aids: Vec<AssemblyId> = self
-                .contexts
-                .get(cid.0 as usize)
-                .map(|c| c.assemblies.clone())
-                .unwrap_or_default();
-            for aid in aids {
+            let context = &mut self.contexts[cid.0 as usize];
+            for &aid in &context.assemblies {
+                self.pending.asm_to_ctx.remove(&aid.0);
                 if let Some(entry) = self.assemblies.get_mut(aid.0 as usize) {
                     if let Some(module) = entry.module.take() {
                         assemblies.insert(aid);
                         for td in module.type_registry.values() {
-                            self.td_to_ctx.remove(&(Arc::as_ptr(td) as usize));
+                            self.pending.td_to_ctx.remove(&(Arc::as_ptr(td) as usize));
                             types.insert(td.id);
                         }
                         // `module` drops here → Arc<TypeDesc>/functions/strings freed.
                     }
                 }
             }
-            if let Some(c) = self.contexts.get_mut(cid.0 as usize) {
-                c.state = ContextState::Reclaimed;
-            }
+            context.state = ContextState::Reclaimed;
+            self.pending.unloading.remove(cid);
             self.unloading_count.fetch_sub(1, Ordering::Relaxed);
+        }
+        if self.pending.is_empty() {
+            self.pending = ContextLiveness::default();
+        } else if !to_reclaim.is_empty() {
+            use crate::metadata::reflection::unload_index_target;
+            let pending = &mut self.pending;
+            if let Some(target) = unload_index_target(pending.asm_to_ctx.len(), pending.asm_to_ctx.capacity()) {
+                pending.asm_to_ctx.shrink_to(target);
+            }
+            if let Some(target) = unload_index_target(pending.td_to_ctx.len(), pending.td_to_ctx.capacity()) {
+                pending.td_to_ctx.shrink_to(target);
+            }
+            if let Some(target) = unload_index_target(pending.unloading.len(), pending.unloading.capacity()) {
+                pending.unloading.shrink_to(target);
+            }
         }
         (to_reclaim.len(), assemblies, types)
     }
