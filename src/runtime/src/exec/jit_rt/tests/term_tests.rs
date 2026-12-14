@@ -343,3 +343,49 @@ fn fatal_boundary_rejects_compiled_entry_before_call() {
     let error = crate::exec::jit_rt::run_fn(&vm, "f").unwrap_err();
     assert!(error.to_string().contains("stop before native entry"));
 }
+
+fn check_invalid_operand(insn: Instruction, arg: crate::object::Value, expected: &str) {
+    use crate::exec::jit_rt::runtime::{frame::JitFrame, invoke::{call_entry, NativeOutcome}};
+    use crate::exec::stack_guard;
+    let mut f = function(vec![
+        block("entry", vec![insn], Terminator::Ret { reg: None }),
+        block("handler", vec![], Terminator::Ret { reg: None }),
+    ], 3, Some(Box::new(FunctionCold {
+        exception_table: Box::new([ExceptionEntry {
+            try_start: "entry".into(), try_end: "handler".into(), catch_label: "handler".into(),
+            catch_type: None, catch_reg: 2,
+        }]),
+        ..Default::default()
+    })));
+    f.param_count = 1;
+    f.is_static = true;
+    let mut m = module(f);
+    crate::loader::build_block_indices(&mut m);
+    let native = VmContext::new();
+    let rt = install(&native, &m, crate::config::runtime_config().jit_config()).unwrap();
+    let entry = rt.resolve_fn_by_name(&native, "f").expect("native code");
+    let frame = JitFrame::new(&native, entry.max_reg, &[arg]);
+    let result = unsafe { call_entry(&native, entry, frame) };
+    assert!(matches!(result, NativeOutcome::Threw), "JIT ran the wildcard handler");
+    let baseline = VmContext::new();
+    let err = invoke_baseline(&baseline, &m, &m.functions()[0], &[arg]).expect_err("interp ran the handler");
+    assert!(err.to_string().contains(expected), "{err}");
+    for vm in [&baseline, &native] {
+        assert!(stack_guard::is_fatal(vm));
+        let report = stack_guard::take_report(vm).unwrap();
+        assert!(report.contains(expected) && report.contains("  at f"), "{report}");
+        assert_eq!(vm.counters().exceptions_caught.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+}
+
+#[test]
+fn invalid_operand_string_pool_bypasses_wildcard() {
+    check_invalid_operand(Instruction::ConstStr { dst: 1, idx: 42 },
+        crate::object::Value::Null, "string pool index 42 out of range");
+}
+
+#[test]
+fn invalid_operand_indirect_target_bypasses_wildcard() {
+    check_invalid_operand(Instruction::CallIndirect { dst: 1, callee: 0, args: Box::new([]) },
+        crate::object::Value::FuncRef(crate::object::tokens::FnId(42)), "function id 42 is not registered");
+}
