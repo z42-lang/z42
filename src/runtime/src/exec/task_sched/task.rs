@@ -21,7 +21,7 @@ pub(super) struct Published {
 /// unpublished claim (e.g. missing promise target) permits another attempt.
 pub(super) struct Claim<'a> {
     registry: &'a TaskRegistry,
-    id: u64,
+    pub(super) id: u64,
     pub(super) root: Option<RootHandle>,
     published: bool,
 }

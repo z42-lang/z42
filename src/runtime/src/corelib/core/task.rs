@@ -27,15 +27,13 @@ pub(crate) fn spawn_run_blocking(
         }
     };
 
-    if ctx.core().runtime().module.is_none() {
-        return Err(BuiltinError::Internal(
-            "__task_run_blocking: VmCore has no shared Module".into(),
-        ));
-    }
+    let module_arc = ctx.core().runtime().module.clone().ok_or_else(|| {
+        BuiltinError::Internal("__task_run_blocking: VmCore has no shared Module".into())
+    })?;
 
     let rt = &ctx.core().exec().task_runtime;
     let env_root = env.map(|source| SpawnedEnvRoot::capture(ctx, source)).transpose()?;
-    let task_id = rt.promise_new(ctx, task_val, true)? as u64;
+    let task_id = rt.promise_new(ctx.heap(), task_val, true)? as u64;
 
     let core_for_thread = Arc::clone(&ctx.core());
     let stack = ctx.core().vm_thread_stack_size;
@@ -47,9 +45,6 @@ pub(crate) fn spawn_run_blocking(
             let worker_ctx = VmContext::new_with_core(Arc::clone(&core_for_thread));
             // Settlement runs after the last managed frame is gone and can still box a result.
             let _heap = crate::gc::ambient::HeapGuard::enter(worker_ctx.heap());
-            let Some(module_arc) = worker_ctx.core().runtime().module.clone() else {
-                return;
-            };
             let module = module_arc.as_ref();
             let rt = &worker_ctx.core().exec().task_runtime;
 
@@ -75,54 +70,31 @@ pub(crate) fn spawn_run_blocking(
                 res
             }));
 
-            match run_res {
-                Ok(Ok(ExecOutcome::Returned(val))) => {
-                    let v = val.unwrap_or(Value::Null);
-                    let _ = rt.promise_complete(&worker_ctx, module, task_id, None, 0, &v);
-                }
-                Ok(Ok(ExecOutcome::Thrown(exc))) => {
-                    let is_canc = crate::exec::task_sched::is_operation_canceled_exception(
-                        &exc,
-                        &worker_ctx,
-                        module,
-                    );
-                    if is_canc {
-                        let _ = rt.promise_complete(&worker_ctx, module, task_id, None, 2, &exc);
-                    } else {
-                        let _ = rt.promise_complete(&worker_ctx, module, task_id, None, 1, &exc);
-                    }
-                }
+            let (class, message) = match run_res {
                 Ok(Ok(ExecOutcome::Suspended)) => {
                     crate::exec::outcome::discard_suspension(&worker_ctx);
-                    let exc = crate::exec::exception::make_stdlib_exception(
-                        &worker_ctx,
-                        module,
-                        "Std.InvalidOperationException",
-                        "RunBlocking callback cannot suspend asynchronously.".into(),
-                    )
-                    .unwrap_or(Value::Null);
-                    let _ = rt.promise_complete(&worker_ctx, module, task_id, None, 1, &exc);
+                    ("Std.InvalidOperationException", "RunBlocking callback cannot suspend asynchronously.".into())
                 }
-                Ok(Err(err)) => {
-                    let exc = crate::exec::exception::make_stdlib_exception(
-                        &worker_ctx,
-                        module,
-                        "Std.Threading.ThreadException",
-                        format!("RunBlocking failed: {err}"),
-                    )
-                    .unwrap_or(Value::Null);
-                    let _ = rt.promise_complete(&worker_ctx, module, task_id, None, 1, &exc);
+                Ok(Ok(ExecOutcome::Thrown(Value::Null))) => {
+                    rt.fail_task(&worker_ctx, task_id, "RunBlocking threw a null exception");
+                    return;
                 }
-                Err(_) => {
-                    let exc = crate::exec::exception::make_stdlib_exception(
-                        &worker_ctx,
-                        module,
-                        "Std.Threading.ThreadException",
-                        "RunBlocking worker panicked.".into(),
-                    )
-                    .unwrap_or(Value::Null);
-                    let _ = rt.promise_complete(&worker_ctx, module, task_id, None, 1, &exc);
+                Ok(Ok(outcome)) => {
+                    rt.complete_task(&worker_ctx, module, task_id, outcome);
+                    return;
                 }
+                Ok(Err(err)) => ("Std.Threading.ThreadException", format!("RunBlocking failed: {err}")),
+                Err(_) => ("Std.Threading.ThreadException", "RunBlocking worker panicked.".into()),
+            };
+            // A missing exception class or a failed allocation must not leave the
+            // worker promise running forever. Preserve an earlier VM failure.
+            if crate::exec::stack_guard::is_fatal(&worker_ctx) {
+                rt.fail_task(&worker_ctx, task_id, &message);
+                return;
+            }
+            match crate::exec::exception::make_stdlib_exception(&worker_ctx, module, class, message.clone()) {
+                Ok(exc @ Value::Object(_)) => rt.complete_task(&worker_ctx, module, task_id, ExecOutcome::Thrown(exc)),
+                _ => rt.fail_task(&worker_ctx, task_id, &message),
             }
         })
         .map_err(|e| {
@@ -222,7 +194,7 @@ pub(crate) mod typed {
 
     #[builtin(name = "__task_promise_new")]
     pub(crate) fn task_promise_new(ctx: &VmContext, task: &Value) -> Result<i64, BuiltinError> {
-        ctx.core().exec().task_runtime.promise_new(ctx, task, false)
+        ctx.core().exec().task_runtime.promise_new(ctx.heap(), task, false)
     }
 
     #[builtin(name = "__task_promise_complete")]
@@ -238,7 +210,7 @@ pub(crate) mod typed {
         ctx.core()
             .exec()
             .task_runtime
-            .promise_complete(ctx, m.as_ref(), task_id, Some(&target), mode as i32, payload)
+            .promise_complete(ctx, m.as_ref(), task_id, Some(&target), mode, payload)
     }
 
     #[builtin(name = "__task_status")]
