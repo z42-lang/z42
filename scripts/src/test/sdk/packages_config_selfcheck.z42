@@ -37,6 +37,13 @@ void _pkgAssertThrows(string what, string packageName, bool findPackage) {
 // shape callers rely on. Doubles as a regression guard that the runtime package is a pure
 // embeddable runtime (native + stdlib only, no z42c/z42vm — both host-only tooling).
 int _testPackagesConfig() {
+    _checkConfiguredRuntimeArtifacts();
+    _rejectInvalidRuntimeConfig("stem", "[runtime.lib.a]\nstem='b'\n[runtime.lib.b]");
+    _rejectInvalidRuntimeConfig("recipe", "[runtime.lib.a]\ndynamic_alias='unknown'");
+    _rejectInvalidRuntimeConfig("forms", "[runtime.lib.a]\nforms=['typo']");
+    _rejectInvalidRuntimeConfig("missing", "[runtime.lib.a]\nrequires=['b']");
+    _rejectInvalidRuntimeConfig("cycle", "[runtime.lib.a]\nrequires=['b']\n[runtime.lib.b]\nrequires=['a']");
+    _rejectInvalidRuntimeConfig("platform", "[runtime.lib.a]\nrequires=['b']\n[runtime.lib.b]\nrids=['android']");
     string root = _root();
     _PackagesConfig cfg = _pkgcfgLoad(root);
 
@@ -59,7 +66,7 @@ int _testPackagesConfig() {
     _pkgAssertLen("sdk.include", 10, sdk.include.Length);
 
     _PkgComponent[] sdkComps = _pkgcfgResolveInclude(cfg, "sdk");
-    // R1：native-ext 退役 —— SDK 的 native/ 闭包由 z42vm（native_closure）装出。
+    // R1：native-ext 退役 —— SDK 的 native/ 闭包由 z42vm（runtime_pack）装出。
     _pkgAssertLen("sdk resolved components", 10, sdkComps.Length);
     _pkgAssertEq("sdk.include[0].name", "z42vm", sdkComps[0].name);
     _pkgAssertEq("sdk.include[0].kind", "cargo-bin", sdkComps[0].kind);
@@ -133,4 +140,27 @@ void _checkRuntimePack(string root, string pack, string rid) {
         foreach (var file in shipped) { if (stem == file) { found = true; } }
         if (!found) { throw new Exception(pack + " " + rid + " missing " + stem); }
     }
+}
+
+// A new desktop engine may be built into static Core without its own archive.
+void _checkConfiguredRuntimeArtifacts() {
+    string tree = _rtOutputFixture(_root(), "rt-forms",
+        "[package.sdk]\nartifact='sdk'\nmanifest='auto'\ninclude=['z42vm']\n[component.z42vm]\nkind='cargo-bin'\nruntime_pack='sample'\n"
+        + "[runtime.lib.host]\nkind='core'\nstem='vm'\n"
+        + "[runtime.lib.extra]\nstem='probe'\nforms=['dynamic']\nrids=['desktop']\nrequires=['host']\n"
+        + "[runtime.pack.sample]\ncomponents=['host','extra']\nforms=['dynamic','static']\nimport_libs=true\n"
+        + "[runtime.naming.dynamic]\nimport_lib_windows='{stem}.import.lib'\n");
+    _RtCopy[] files = _rtResolveCopies(tree, "sample", "windows-x64", "dyn", "archives");
+    _pkgAssertLen("two dlls, two imports and only the Core archive", 5, files.Length);
+    _pkgAssertEq("configured import", "native/probe.import.lib", files[3].DestRelative);
+    _pkgAssertLen("launcher takes only DLLs from configured pack", 2, _rtResolveClosure(tree, "windows-x64", "dyn", _pkgcfgFindComponent(_pkgcfgLoad(tree), "z42vm").runtimePack).Length);
+    _pkgAssertEq("configured core archive", "native/vm.lib", files[4].DestRelative);
+}
+
+void _rejectInvalidRuntimeConfig(string name, string toml) {
+    string tree = _rtOutputFixture(_root(), "rt-invalid-" + name, toml);
+    bool rejected = false;
+    try { _rtLibsForRid(tree, "windows-x64"); }
+    catch (Exception e) { rejected = true; }
+    _gateAssert(rejected, "invalid runtime registry accepted: " + name);
 }

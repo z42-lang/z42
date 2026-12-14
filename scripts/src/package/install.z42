@@ -1,7 +1,7 @@
 // xtask — 把 packages.toml 的组件**直接装进包目录**（不经暂存根）。
 //
 // 一个包（sdk / runtime）= 按 `[package.<name>].include` 的顺序，把每个组件装到它在包里的落点：
-//   · cargo-bin（z42vm，带 native_closure 动态闭包）/ cargo-native / stdlib-glob —— 从构建产物拷到 `dest`；
+//   · cargo-bin（z42vm，带 runtime_pack 动态闭包）/ cargo-native / stdlib-glob —— 从构建产物拷到 `dest`；
 //   · apphost（launcher / z42c / z42b / z42d / z42i）—— `z42b publish --output <包目录>`，组件自带的
 //     `[platform.desktop] bin/payload` 决定落点（`bin/<名>` + `programs/<名>/`），工程路径取 packages.toml 的 `project`。
 //
@@ -70,12 +70,12 @@ void _sdkRemovePublishReceipts(string sdkDir) {
 }
 
 int _pkgInstallComponent(string root, _PkgComponent comp, string pkgDir, _PkgInstallCtx ctx) {
-    if (comp.kind == "cargo-bin" && comp.name == "z42vm") { return _pkgInstallZ42vm(ctx, pkgDir); }
-    if (comp.kind == "desktop-debugger") {
+    if (comp.kind == "cargo-bin" && comp.runtimePack.Length > 0) { return _pkgInstallLauncher(root, comp, ctx, pkgDir); }
+    if (comp.kind == "runtime-library") {
         string native = Path.Join(pkgDir, comp.dest);
         Directory.Create(native);
-        string debugger = _componentLibrary("z42_debugger", ctx.Rid);
-        _componentCopyRequired(Path.Join(ctx.CargoOut, debugger), Path.Join(native, debugger));
+        string file = _rtToolFile(root, comp.library, ctx.Rid);
+        _componentCopyRequired(Path.Join(ctx.CargoOut, file), Path.Join(native, file));
         return 0;
     }
     if (comp.kind == "cargo-native")  { return _pkgInstallNative(root, ctx.CargoOut, pkgDir); }
@@ -100,27 +100,19 @@ int _pkgInstallZpkg(string root, _PkgComponent comp, string pkgDir) {
     return 0;
 }
 
-// The only SDK executable lives in bin and loads the native Core in-process.
-int _pkgInstallZ42vm(_PkgInstallCtx ctx, string pkgDir) {
-    string bin = Path.Join(pkgDir, "bin");
-    Directory.Create(bin);
-    string cargoOut = ctx.CargoOut;
-    if (cargoOut.Length == 0) { ConsoleError.WriteLine("error: z42vm: no cargo output dir"); return 1; }
-    string executable = Platform.IsWindows() ? "z42vm.exe" : "z42vm";
-    _componentCopyRequired(Path.Join(cargoOut, executable), Path.Join(bin, executable));
-    _makeExe(Path.Join(bin, "z42vm"));
-    // native_closure：z42vm 的动态闭包（组件动态库 + 恰好一份共享 std）装进同包 native/ ——
-    // 运行期发现路径 <exe>/../native/ 与之咬合。旧树无该字段时回退（有 CargoOut 即装，保持
-    // native-ext 时代的 SDK 内容不变）。
-    // 入口和动态闭包均来自同一份完整 runtime 输出，不依赖生产者的私有编译缓存。
-    if (ctx.CargoOut.Length > 0) {
-        _componentInstallLibraries(ctx.CargoOut, pkgDir);
+// The launcher loads its companion libraries from ../native at runtime.
+int _pkgInstallLauncher(string root, _PkgComponent comp, _PkgInstallCtx ctx, string pkgDir) {
+    if (ctx.CargoOut.Length == 0 || comp.dest.Length == 0) {
+        ConsoleError.WriteLine("error: " + comp.name + " requires a Cargo output directory and dest");
+        return 1;
     }
-    // NB: the host-only REPL editor cdylib (libz42_repl) is NOT put into bin/ — it
-    // ships in programs/z42i/ beside the interactive apphost payload, colocated there by
-    // z42.repl's ProvideNative build hook during `z42b publish`.
-    // Keeping it out of the shared bin/ stops the eager ext scanner (native::ext) from
-    // warning `ignoring unknown lib repl` on every VM run.
+    string rid = ctx.Rid.Length > 0 ? ctx.Rid : _detectHostRid();
+    string ext = rid.StartsWith("windows-") ? ".exe" : "";
+    string dest = Path.Join(pkgDir, comp.dest + ext);
+    Directory.Create(Path.GetDirectoryName(dest));
+    _componentCopyRequired(Path.Join(ctx.CargoOut, comp.name + ext), dest);
+    if (ext.Length == 0) { _makeExe(dest); }
+    _rtExecuteCopies(_rtResolveClosure(root, rid, ctx.CargoOut, comp.runtimePack), pkgDir, true);
     return 0;
 }
 

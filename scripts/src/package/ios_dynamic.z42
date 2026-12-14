@@ -4,7 +4,7 @@ using Std.IO;
 
 // 组件清单归 [runtime.lib]（纯 cdylib，不再分发 z42_std.framework）。
 string[] _iosFrameworkStems(string rid) {
-    return _rtStems(_root(), rid);
+    return _rtPackStems(_root(), "ios", rid, "dynamic");
 }
 int _iosDynamicFramework(string root, string pkg, string rid, string profile, string version, string minimum) {
     int c = _componentBuildPlatform(root, rid, profile); if (c != 0) { return c; }
@@ -12,7 +12,7 @@ int _iosDynamicFramework(string root, string pkg, string rid, string profile, st
     string cargo = _componentPlatformOut(root, rid, profile, true);
     string native = Path.Join(pkg, "native");
     foreach (var stem in _iosFrameworkStems(rid)) {
-        string source = Path.Join(cargo, "lib" + stem + ".dylib");
+        string source = Path.Join(cargo, _rtDynamicName(root, stem, rid));
         c = _iosMakeFramework(root, native, stem, source, target, version, minimum);
         if (c != 0) { return c; }
     }

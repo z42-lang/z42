@@ -46,7 +46,6 @@ string _layoutBuildDesc(string d) {
 string _layoutGraphDesc(string kind) {
     if (kind == "dynamic") { return "动态组件图"; }
     if (kind == "static") { return "静态组件图"; }
-    if (kind == "entry") { return "入口图（独立编译的 z42vm）"; }
     return "Rust 单测图";
 }
 
@@ -63,7 +62,7 @@ LayoutEntriesZ _layoutEntries(string root) {
             string vrel = _layoutRel(root, vm, false);
             e.Add(vrel, _layoutName(rel, vrel), 2, "VM 二进制", vm);
             // 组件图的 target-dir 归 packages.toml [runtime.output]；列进树里，`xtask flow layout <路径>` 才查得到。
-            foreach (var graph in new string[]{ "dynamic", "static", "entry", "tests" }) {
+            foreach (var graph in new string[]{ "dynamic", "static", "tests" }) {
                 string target = _rtTargetDir(root, graph);
                 string grel = _layoutRel(root, target, true);
                 e.Add(grel, _layoutName(rel, grel), 2, _layoutGraphDesc(graph), target);

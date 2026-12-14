@@ -36,6 +36,7 @@ _PackagesConfig _instConfig(string pkgName, string[] include, _PkgComponent[] co
 int _testPackagesInstall() {
     _testDebuggerInstall(_root());
     string root = _root();
+    _PkgComponent launcher = _pkgcfgFindComponent(_pkgcfgLoad(root), "z42vm");
     string fakeCargoOut = _xtaskWork(root, "install-test-cargo");
     if (Directory.Exists(fakeCargoOut)) { Directory.Delete(fakeCargoOut, true); }
     Directory.Create(fakeCargoOut);
@@ -69,7 +70,7 @@ int _testPackagesInstall() {
     string pkgDir = _xtaskWork(root, "install-test-pkg");
     _resetDir(pkgDir);
     _PkgComponent[] comps = new _PkgComponent[]{
-        _instComp("z42vm", "cargo-bin", ""), _instComp("native", "cargo-native", ""),
+        launcher, _instComp("native", "cargo-native", ""),
         _instComp("stdlib", "stdlib-glob", "") };
     _PackagesConfig cfg = _instConfig("install-test-pkg",
         new string[]{ "z42vm", "native", "stdlib" }, comps);
@@ -124,11 +125,11 @@ int _testPackagesInstall() {
     _gateAssert(!File.Exists(Path.Join(pkgDir, "native/libunrelated_platform.a")), "mobile facade excluded");
     _gateAssert(!File.Exists(Path.Join(pkgDir, "native/" + _componentLibrary("z42_repl"))), "REPL excluded");
 
-    // R1：native-ext 退役 —— SDK 的 native/ 由 z42vm 的 native_closure 装出（同一闭包内容）。
+    // R1：native-ext 退役 —— SDK 的 native/ 由 z42vm 的 runtime_pack 装出（同一闭包内容）。
     string sdkDir = _xtaskWork(root, "install-test-sdk");
     _resetDir(sdkDir);
     _PackagesConfig extCfg = _instConfig("install-test-sdk", new string[]{ "z42vm" },
-        new _PkgComponent[]{ _instComp("z42vm", "cargo-bin", "") });
+        new _PkgComponent[]{ launcher });
     _gateAssert(_pkgInstallPackage(extCfg, root, "install-test-sdk", sdkDir, ctx) == 0, "SDK z42vm+closure install");
     foreach (var stem in _rtStems(root, _detectHostRid())) {
         _gateAssert(File.Exists(Path.Join(sdkDir, "native/" + _componentLibrary(stem))), "SDK component " + stem);
@@ -154,20 +155,20 @@ int _testPackagesInstall() {
     _gateAssert(missingProducerRejected, "empty producer entry is rejected");
     File.Delete(Path.Join(fakeCargoOut, vmName));
     bool missingMainRejected = false;
-    try { missingMainRejected = _pkgInstallZ42vm(ctx, sdkDir) != 0; } catch (Exception e) { missingMainRejected = true; }
+    try { missingMainRejected = _pkgInstallComponent(root, launcher, sdkDir, ctx) != 0; } catch (Exception e) { missingMainRejected = true; }
     _gateAssert(missingMainRejected, "stale destination cannot hide missing source main");
     File.WriteAllText(Path.Join(fakeCargoOut, vmName), "fake-z42vm-binary");
     string interp = Path.Join(fakeCargoOut, _componentLibrary("z42_interp"));
     File.Delete(interp);
     bool missingInterp = false;
-    try { missingInterp = _pkgInstallZ42vm(ctx, sdkDir) != 0; } catch (Exception e) { missingInterp = true; }
+    try { missingInterp = _pkgInstallComponent(root, launcher, sdkDir, ctx) != 0; } catch (Exception e) { missingInterp = true; }
     _gateAssert(missingInterp, "stale destination cannot hide missing interpreter");
     File.WriteAllText(interp, "fake-z42_interp");
     File.Delete(Path.Join(fakeCargoOut, _componentLibrary("z42_jit")));
     bool rejected = false;
     _PkgInstallCtx jitCtx = new _PkgInstallCtx();
     jitCtx.CargoOut = fakeCargoOut;
-    try { rejected = _pkgInstallZ42vm(jitCtx, sdkDir) != 0; } catch (Exception e) { rejected = true; }
+    try { rejected = _pkgInstallComponent(root, launcher, sdkDir, jitCtx) != 0; } catch (Exception e) { rejected = true; }
     _gateAssert(rejected, "missing required JIT library rejects the package");
 
     // stdlib: reuses the repo's real built dist — at least one zpkg lands at the declared libs/ dest.

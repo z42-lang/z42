@@ -35,8 +35,10 @@ class _PkgComponent {
     public string kind;
     public string project;
     public string dest;
+    public string library;
+    public string runtimePack;
     public _PkgComponent() {
-        this.name = ""; this.kind = ""; this.project = ""; this.dest = "";
+        this.name = ""; this.kind = ""; this.project = ""; this.dest = ""; this.library = ""; this.runtimePack = "";
     }
 }
 
@@ -70,6 +72,8 @@ _PkgComponent _pkgcfgParseComponent(string name, TomlValue node) {
     c.kind = _vget(node, "kind");
     c.project = _pkgcfgOptStr(node, "project");
     c.dest = _pkgcfgOptStr(node, "dest");
+    c.library = _pkgcfgOptStr(node, "library");
+    c.runtimePack = _pkgcfgOptStr(node, "runtime_pack");
     return c;
 }
 

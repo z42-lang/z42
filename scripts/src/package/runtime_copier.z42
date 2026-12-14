@@ -25,10 +25,7 @@ _RtCopy _rtMkCopy(string source, string dest, string stem, string form) {
 
 // pack 在 rid 下的完整清单。dynamicDir/staticDir = 形态源目录（调用方解析）。
 _RtCopy[] _rtResolveCopies(string root, string packName, string rid, string dynamicDir, string staticDir) {
-    _RtPack pack = null;
-    foreach (var p in _rtPacks(root)) { if (p.Name == packName) { pack = p; } }
-    if (pack == null) { throw new CliException("unknown runtime pack: " + packName); }
-
+    _RtPack pack = _rtPack(root, packName);
     bool hasDynamic = false; bool hasStatic = false;
     foreach (var f in pack.Forms) {
         if (f == "dynamic") { hasDynamic = true; }
@@ -37,8 +34,10 @@ _RtCopy[] _rtResolveCopies(string root, string packName, string rid, string dyna
     bool windows = rid.StartsWith("windows-");
 
     List<_RtCopy> xs = new List<_RtCopy>();
-    foreach (var stem in _rtPackStems(root, packName, rid)) {
-        if (hasDynamic) {
+    _RtCopy core = null;
+    foreach (var lib in _rtPackLibs(root, pack, rid)) {
+        string stem = lib.Stem;
+        if (hasDynamic && _rtHasForm(lib, "dynamic")) {
             string file = _rtDynamicName(root, stem, rid);
             xs.Add(_rtMkCopy(Path.Join(dynamicDir, file), "native/" + file, stem, "dynamic"));
             if (pack.ImportLibs && windows) {
@@ -46,25 +45,26 @@ _RtCopy[] _rtResolveCopies(string root, string packName, string rid, string dyna
                 xs.Add(_rtMkCopy(Path.Join(dynamicDir, il), "native/" + il, stem, "dynamic-import"));
             }
         }
-        if (hasStatic && stem != "z42" && stem != "z42_interp") {   // host 归档在 examples/ 下，单独追加
+        if (hasStatic && _rtHasForm(lib, "static")) {
             string file = _rtStaticName(root, stem, rid);
-            xs.Add(_rtMkCopy(Path.Join(staticDir, file), "native/" + file, stem, "static"));
+            if (lib.Kind == "core") {
+                core = _rtMkCopy(Path.Join(Path.Join(staticDir, "examples"), file), "native/" + file, stem, "static");
+            } else {
+                xs.Add(_rtMkCopy(Path.Join(staticDir, file), "native/" + file, stem, "static"));
+            }
         }
     }
-    if (hasStatic) {
-        string hostFile = _rtStaticName(root, "z42", rid);
-        xs.Add(_rtMkCopy(Path.Join(Path.Join(staticDir, "examples"), hostFile), "native/" + hostFile, "z42", "static"));
-    }
+    if (core != null) { xs.Add(core); }
     return xs.ToArray();
 }
 
-// SDK / dev 闭包（z42vm 的 native_closure）：rid 全组件的动态形态，无 import lib。
-_RtCopy[] _rtResolveClosure(string root, string rid, string dynamicDir) {
+// The SDK uses its launcher's configured pack without embedding archives or import libraries.
+_RtCopy[] _rtResolveClosure(string root, string rid, string dynamicDir, string pack) {
     List<_RtCopy> xs = new List<_RtCopy>();
-    foreach (var stem in _rtStems(root, rid)) {
-        string file = _rtDynamicName(root, stem, rid);
-        xs.Add(_rtMkCopy(Path.Join(dynamicDir, file), "native/" + file, stem, "dynamic"));
+    foreach (var file in _rtResolveCopies(root, pack, rid, dynamicDir, "")) {
+        if (file.Form == "dynamic") { xs.Add(file); }
     }
+    if (xs.Count == 0) { throw new CliException("no dynamic libraries in " + pack + " for " + rid); }
     return xs.ToArray();
 }
 

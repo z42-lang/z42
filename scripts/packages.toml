@@ -82,6 +82,8 @@ project = "src/toolchain/devtools/z42.toml"
 # → bin/z42d + programs/z42d/z42.devtools.zpkg
 
 [component.z42i]
+# Provided by the apphost build hook alongside its payload.
+library = "repl"
 kind = "apphost"
 project = "src/toolchain/interactive/z42.toml"
 # → bin/z42i + programs/z42i/z42.interactive.zpkg
@@ -100,16 +102,15 @@ project = "src/toolchain/distribution/z42.toml"
 dest = "programs/distribution/"
 
 [component.z42vm]
-# The Rust host links libz42 directly; Windows bin/ forwards to native/z42vm.exe.
+# The launcher loads Core in-process. Ship just the dynamic files from this pack.
 kind = "cargo-bin"
 project = "src/runtime/Cargo.toml"
 dest = "bin/z42vm"
-# R1：SDK 的 native/ 是 z42vm 的部署伴随闭包（组件动态库）—— 与 native-ext 时代
-# 同一内容，但现在归 z42vm 自己声明（runtime 包的嵌入件仍走 [component.native]）。
-native_closure = "native/"
+runtime_pack = "desktop_dynamic"
 
 [component.desktop-debugger]
-kind = "desktop-debugger"
+kind = "runtime-library"
+library = "debugger"
 project = "src/runtime/Cargo.toml"
 dest = "native"
 
@@ -140,6 +141,7 @@ dest = "docs/"
 #   output  —— 各构建图的 cargo target-dir（表在文件末尾）。
 #   jit 矩阵 / 移动 preset 等由 rids + kind 推导；包形态归 [package.*] 既有机制。
 # ══════════════════════════════════════════════════════════════════════════
+# forms 是独立交付的库形态，缺省 static + dynamic。静态构建内联的后端只声明 dynamic。
 [runtime.lib.host]
 stem = "z42"
 kind = "core"
@@ -147,6 +149,9 @@ kind = "core"
 # Desktop dynamic Core requires the dispatch library. Static Core links the
 # interpreter directly, so there is no separate static archive to install.
 [runtime.lib.interp]
+forms = ["dynamic"]
+# Only this ABI export needs a separate Cargo feature graph.
+dynamic_alias = "z42-interp"
 cargo = "z42-interp"
 stem = "z42_interp"
 kind = "engine"
@@ -177,10 +182,19 @@ stem = "z42_crypto"
 kind = "module"
 rids = ["desktop", "ios", "iossim", "android"]
 
+# tool 不进入默认运行时闭包，由 SDK 组件或工具自己声明安装位置。
+[runtime.lib.debugger]
+cargo = "z42-debugger"
+stem = "z42_debugger"
+kind = "tool"
+forms = ["dynamic"]
+rids = ["desktop"]
+
 [runtime.lib.repl]
+forms = ["dynamic"]
 stem = "z42_repl"
 kind = "tool"        # 宿主专用：随 z42i 进 programs/，不进任何 runtime 包
-rids = ["host-only"]
+rids = ["desktop"]
 
 [runtime.naming.dynamic]
 windows = "{stem}.dll"
@@ -238,5 +252,4 @@ app = { file = "native/z42_wasm_bg.wasm", js = ["pkg-web", "pkg-nodejs"] }
 workspace = "."                          # 默认图：z42vm 工具图、apphost / wasm / ios / android 平台 crate、iOS / Android 的静态图；`.` 即镜像根
 dynamic   = "components"                 # 动态组件图（桌面与移动端）
 static    = "components/static"          # 静态组件图（桌面与 browser-wasm）
-entry     = "components/entry"           # 入口图：独立编译的 z42vm
 tests     = "components/tests/runtime"   # Rust 单测图（`xtask test runtime`）

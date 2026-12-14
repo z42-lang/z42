@@ -1,7 +1,7 @@
 // xtask — runtime 组件图的定位与 cargo 配方（build / package / test / bench 共用）。
 //
 // runtime 的组件分几张构建图：workspace（z42vm、平台 crate、iOS / Android 的静态图）、动态、
-// 静态、入口、单测。图落在哪由 packages.toml [runtime.output] 决定（runtime_index.z42 的
+// 静态、单测。图落在哪由 packages.toml [runtime.output] 决定（runtime_index.z42 的
 // _rtTargetDir）；这里只回答两件事——某个 profile / RID 的产物目录在哪，以及启动这张图的
 // cargo 进程怎么拼。编译参数的家在 runtime 自身：rustflags 默认在 .cargo/config.toml，LTO 与
 // features 预设在 Cargo 的命名别名，xtask 只传名。实际执行在 runtime_build.z42 / runtime_static.z42。
@@ -31,20 +31,12 @@ string _componentCargoProfile(string root, string profile) {
 
 string _componentDirName(string root, string profile) { return profile == "release" ? "release-dynamic" : profile; }
 string _componentCargoOut(string root, string profile) { return Path.Join(_componentBuildDir(root), _componentDirName(root, profile)); }
-Process _componentCargo(string verb, string root, string profile, string targetDir = "") {
+Process _componentCargo(string root, string profile, string targetDir = "") {
     if (targetDir.Length == 0) { targetDir = _componentBuildDir(root); }
     return _componentAliasProc(root, "z42-dynamic")
         .Arg("--target-dir").Arg(targetDir)
         .Arg("--profile").Arg(_componentCargoProfile(root, profile));
 }
-Process _componentTargets(Process build, string root) {
-    return build;   // z42-dynamic 配方已含 -p/features
-}
-
-// 入口图（独立编译的 z42vm）与静态归档的位置。
-string _componentEntryDir(string root) { return _rtTargetDir(root, "entry"); }
-string _componentEntryOut(string root, string profile) { return Path.Join(_componentEntryDir(root), profile); }
-
 // 静态图仍走 --release（目录名不带 -dynamic 后缀）；从动态图目录名推导时映射回去。
 // 归档位置从**动态图的产物目录**相对推出：安装器只拿到那一个目录，自检还会传假目录进来，
 // 所以不在这里按根重新解析路径 —— 这也是 [runtime.output] 要求 static 在 dynamic 之下的原因。
@@ -62,20 +54,9 @@ string _componentStaticArchive(string root, string cargo) {
 }
 
 // ── 按 RID 的图：预置、目录与 cargo 进程 ─────────────────────────────────────
-// Android 64-bit targets can select the JIT backend.
-string _componentPlatformPreset(string rid) {
-    if (rid.StartsWith("iossim-")) { return "ios,jit"; }
-    if (rid.StartsWith("ios")) { return "ios"; }
-    if (rid.StartsWith("android-")) { return "android"; }
-    if (rid == "browser-wasm") { return "wasm"; }
-    return "interp,jit,native-interop,net";
-}
 // jit 矩阵归 [runtime.lib.jit].rids（packages.toml 单一来源）。
 bool _componentTargetHasJit(string rid) {
     return _rtRidHasJit(_root(), rid);
-}
-string _componentPlatformWorkingDirectory(string root, string rid) {
-    return rid.StartsWith("android-") ? Path.Join(root, "src/runtime") : root;
 }
 // 命名归 [runtime.naming] 模板（packages.toml）。
 string _componentStaticName(string stem, string rid) {
@@ -100,59 +81,38 @@ string _componentPlatformOut(string root, string rid, string profile, bool share
     return Path.Join(dir, _ridToCargo(rid) + "/" + dirProfile);
 }
 
-// 静态图配方名（rid → [alias] 键）。android 走 cargo-ndk（env 通道），不用 alias。
-string _componentStaticAlias(string rid) {
-    if (rid.StartsWith("iossim-")) { return "z42-static-iossim"; }
-    if (rid.StartsWith("ios")) { return "z42-static-ios"; }
-    if (rid.StartsWith("android-")) { return ""; }
-    if (rid == "browser-wasm") { return "z42-static-wasm"; }
-    return "z42-static-desktop";
-}
-// 移动动态图配方名（ios/iossim；android/wasm 不适用）。
-string _componentMobileDynamicAlias(string rid) {
-    if (rid.StartsWith("iossim-")) { return "z42-mobile-dynamic-iossim"; }
-    if (rid.StartsWith("ios")) { return "z42-mobile-dynamic-ios"; }
-    return "";
-}
-Process _componentPlatformCargo(string verb, string root, string rid, string profile, bool shared, string targetDir = "", string artifactLog = "") {
-
-    Process p = new Process("cargo");
-    if (rid.StartsWith("android-")) {
-        if (artifactLog.Length > 0) {
-            string ndk = Process.Which("cargo-ndk");
+// Cargo owns the package lists, features, profiles and linker flags. cargo-ndk
+// forwards the alias from the runtime workspace and supplies the target triple.
+Process _componentPlatformGraph(string root, string rid, string profile, bool shared) {
+    string platform = rid.StartsWith("iossim-") ? "iossim" : _ridCategory(rid);
+    string alias = (shared ? "z42-mobile-dynamic-" : "z42-static-") + platform;
+    string dir = shared ? _componentBuildDir(root) : _componentStaticDir(root, rid);
+    Process build = _componentAliasProc(root, alias);
+    if (platform == "android") {
+        string ndk = _androidNdkDir(root);
+        Process driver = new Process("cargo");
+        if (!shared) {
+            string plugin = Process.Which("cargo-ndk");
             string cargo = Environment.GetEnvironmentVariable("CARGO", "");
             if (cargo.Length == 0) { cargo = Process.Which("cargo"); }
-            if (ndk == null || cargo == null) { throw new CliException("Cargo and cargo-ndk must be on PATH"); }
-            p = new Process(ndk).Arg("ndk")
-                .Env("CARGO", _cargoArtifactProxy(root, artifactLog))
-                .Env("Z42_CARGO_EXECUTABLE", cargo).Env("Z42_CARGO_ARTIFACT_LOG", artifactLog);
-        } else { p = p.Arg("ndk"); }
-        p = p.Arg("-t").Arg(_ridToAndroidAbi(rid));
+            if (plugin == null || cargo == null) { throw new CliException("Cargo and cargo-ndk must be on PATH"); }
+            string log = Path.Join(_componentPlatformOut(root, rid, profile, false), "cargo-artifacts.jsonl");
+            driver = new Process(plugin).Env("CARGO", _cargoArtifactProxy(root, log))
+                .Env("Z42_CARGO_EXECUTABLE", cargo).Env("Z42_CARGO_ARTIFACT_LOG", log);
+        }
+        build = driver.Arg("ndk").Arg("-t").Arg(_ridToAndroidAbi(rid)).Arg(alias)
+            .WorkingDirectory(Path.Join(root, "src/runtime"))
+            .EnvRemove("RUSTFLAGS").EnvRemove("CARGO_ENCODED_RUSTFLAGS").Env("CARGO_TERM_COLOR", "never")
+            .Env("ANDROID_NDK_HOME", ndk).Env("ANDROID_NDK", ndk).Env("ANDROID_NDK_ROOT", ndk);
+    } else if (platform != "desktop") {
+        build = build.Arg("--target").Arg(_ridToCargo(rid));
     }
-    // cargo-ndk queries workspace metadata before forwarding Cargo arguments.
-    string working = _componentPlatformWorkingDirectory(root, rid);
-    if (targetDir.Length == 0) { targetDir = shared ? _componentBuildDir(root) : _componentStaticDir(root, rid); }
-    p = p.Arg(verb).Arg("--locked").WorkingDirectory(working)
-        .Arg("--config").Arg(Path.Join(root, _runtimeCargoConfig()))
-        .Arg("--manifest-path").Arg(Path.Join(root, _runtimeManifest()))
-        .Arg("--target-dir").Arg(targetDir)
-        .EnvRemove("CARGO_ENCODED_RUSTFLAGS").Env("CARGO_TERM_COLOR", "never")
-        .Env("CARGO_PROFILE_RELEASE_LTO", "false");
-    if (_ridCategory(rid) != "desktop" && !rid.StartsWith("android-")) { p = p.Arg("--target").Arg(_ridToCargo(rid)); }
-    if (profile == "release") { p = p.Arg("--release"); }
-    string flags = "-C prefer-dynamic=no";
-    if (shared) {
-        if (rid.StartsWith("ios") || rid.StartsWith("macos-")) { flags = flags + " -C link-arg=-Wl,-rpath,@loader_path"; }
-        else if (!rid.StartsWith("windows-")) { flags = flags + " -C link-arg=-Wl,-rpath,$ORIGIN"; }
-        p = p.Env("CARGO_PROFILE_RELEASE_LTO", "false");
+    if (rid.StartsWith("ios")) {
+        build = build.Env("IPHONEOS_DEPLOYMENT_TARGET", _vReadOr(root, "platform.ios.min_ios", "16.0"));
+        if (shared) { return build.Arg("--target-dir").Arg(dir).Arg("--profile").Arg(_componentCargoProfile(root, profile)); }
     }
-    p = p.Env("RUSTFLAGS", flags);
-    if (rid.StartsWith("ios")) { p = p.Env("IPHONEOS_DEPLOYMENT_TARGET", _vReadOr(root, "platform.ios.min_ios", "16.0")); }
-    if (rid.StartsWith("android-")) {
-        string ndk = _androidNdkDir(root);
-        p = p.Env("ANDROID_NDK_HOME", ndk).Env("ANDROID_NDK", ndk).Env("ANDROID_NDK_ROOT", ndk);
-    }
-    return p;
+    if (profile == "release") { build = build.Arg("--release"); }
+    return build.Arg("--target-dir").Arg(dir);
 }
 
 string _componentRidForTarget(string root, string target) {

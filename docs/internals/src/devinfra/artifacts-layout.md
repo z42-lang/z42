@@ -55,8 +55,8 @@ profile 直接挂在 `runtime/` 下。cargo 只从 cwd 向上找配置、不看 
 都显式传 `--config`。
 
 runtime 的组件图各有自己的 cargo target-dir，都落在镜像根之下：动态图 `build/runtime/components/`、
-静态图 `components/static/`、入口图 `components/entry/`、Rust 单测图 `components/tests/runtime/`。
-这四个位置只在 `scripts/packages.toml` 的 `[runtime.output]` 里声明（值相对镜像根；同表的
+静态图 `components/static/`、Rust 单测图 `components/tests/runtime/`。
+这三个位置只在 `scripts/packages.toml` 的 `[runtime.output]` 里声明（值相对镜像根；同表的
 `workspace = "."` 指上面的默认图，z42vm、平台 crate 和 iOS / Android 的静态图都在它下面），xtask 一律经
 `scripts/src/common/runtime_index.z42` 的 `_rtTargetDir` 取路径。表里只有 target-dir，其下的 `<profile>/`、
 `<triple>/<profile>/` 和 `release-dynamic/` 由 cargo 决定。一条约束：`static` 必须在 `dynamic` 之下 ——

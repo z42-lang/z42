@@ -1,4 +1,4 @@
-// xtask — runtime 静态组件图的构建（package 与设备测试共用）：走 Cargo 配方或旧树的 env 路径，
+// xtask — runtime 静态组件图的构建（package 与设备测试共用）：走 Cargo 原生配方，
 // 把 rlib 重组为 C 归档，桌面端再从组件归档里剔除 libz42.a 已提供的 core 闭包成员。
 // 图的落点与 cargo 配方在 runtime_graph.z42；把归档装进包是 package/ 的事。
 namespace Z42Xtask;
@@ -7,49 +7,18 @@ using Std.IO;
 using Std.Cli;
 
 int _componentBuildStaticLibraries(string root, string rid, string profile) {
-    // 非 Android 目标统一走 [alias]（参数全在 src/runtime/.cargo/config.toml）；Android 走 cargo-ndk env 路径。
-    string alias = _componentStaticAlias(rid);
-    if (alias.Length > 0) {
-        Process a = _componentAliasProc(root, alias)
-            .Arg("--target-dir").Arg(_componentStaticDir(root, rid));
-        if (_ridCategory(rid) != "desktop") { a = a.Arg("--target").Arg(_ridToCargo(rid)); }
-        if (profile == "release") { a = a.Arg("--release"); }
-        if (rid.StartsWith("ios")) { a = a.Env("IPHONEOS_DEPLOYMENT_TARGET", _vReadOr(root, "platform.ios.min_ios", "16.0")); }
-        int ac = _cargoBuildArtifactLog(a, _componentPlatformOut(root, rid, profile, false));
-        if (ac != 0) { return ac; }
-    } else {
-        int c = _componentBuildStaticAndroid(root, rid, profile);
+    string output = _componentPlatformOut(root, rid, profile, false);
+    Process build = _componentPlatformGraph(root, rid, profile, false);
+    int c = _cargoBuildArtifactLog(build, output);
+    if (c != 0) { return c; }
+    c = _componentRecordCoreLinkFlags(root, rid, profile);
+    if (c != 0) { return c; }
+    foreach (var lib in _rtLibsForRid(root, rid)) {
+        if (lib.Kind == "core" || !_rtHasForm(lib, "static")) { continue; }
+        c = _componentStaticArchiveFromRlib(root, rid, profile, lib.Stem);
         if (c != 0) { return c; }
     }
-    return _componentFinishStatic(root, rid, profile);
-}
-
-// Android 静态图经 cargo-ndk env 路径构建。
-int _componentBuildStaticAndroid(string root, string rid, string profile) {
-    string features = "z42/static-embedding,z42/" + _componentPlatformPreset(rid).Replace(",", ",z42/");
-    Process p = _componentPlatformCargo("build", root, rid, profile, false, "",
-        Path.Join(_componentPlatformOut(root, rid, profile, false), "cargo-artifacts.jsonl"))
-        .Arg("-p").Arg("z42").Arg("-p").Arg("z42-profiler").Arg("--lib").Arg("--examples")
-        .Arg("--no-default-features");
-    if (_componentTargetHasJit(rid)) {
-        p = p.Arg("-p").Arg("z42-jit");
-        features = features + ",z42/jit,z42-jit/jit";
-    }
-    return _cargoBuildArtifactLog(p.Arg("--features").Arg(features),
-        _componentPlatformOut(root, rid, profile, false));
-}
-
-// 静态图产出的后续步骤（两种路径共用）：Core 链接标志采集 + 组件归档重组。
-int _componentFinishStatic(string root, string rid, string profile) {
-    int c = _componentRecordCoreLinkFlags(root, rid, profile);
-    if (c != 0) { return c; }
-    c = _componentStaticArchiveFromRlib(root, rid, profile, "z42_profiler");
-    if (c != 0) { return c; }
-    c = _componentBuildCompression(root, rid, profile, false);
-    if (c != 0) { return c; }
-    c = _componentBuildCrypto(root, rid, profile, false);
-    if (c != 0 || !_componentTargetHasJit(rid)) { return c; }
-    return _componentStaticArchiveFromRlib(root, rid, profile, "z42_jit");
+    return 0;
 }
 
 // 从 libz42.rlib 经 rustc --print native-static-libs 采集 Core 静态归档所需的系统库与第三方导入库，

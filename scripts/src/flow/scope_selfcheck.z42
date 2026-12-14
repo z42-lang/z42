@@ -239,11 +239,14 @@ void _flowScopeChecks(FlowConfig cfg) {
         && benchWorkflow.Contains("needs.bench-scope.outputs.ab_mode"),
         "Rust-only benchmarks run in parallel without bootstrapping z42 toolchains and e2e consumes planned ab_mode");
     _gateAssert(benchWorkflow.Contains("cargo z42-dynamic --profile release-dynamic")
-        && benchWorkflow.Contains("cargo z42-interp --profile release-dynamic")
-        && benchWorkflow.Contains("cargo z42-crypto-dynamic")
-        && benchWorkflow.Contains("cargo z42-entry")
         && benchWorkflow.Contains("cargo bench --locked --no-run"),
-        "bench-cache-warm pre-compiles current runtime dynamic libs, entry, and criterion benches");
+        "bench-cache-warm pre-compiles current runtime dynamic graph and criterion benches");
+    foreach (var lib in _rtLibsForRid(root, "linux-x64")) {
+        string alias = lib.DynamicAlias;
+        if (alias.Length > 0 && _rtHasForm(lib, "dynamic")) {
+            _gateAssert(benchWorkflow.Contains("cargo " + alias + " "), "bench-cache-warm includes " + lib.Name);
+        }
+    }
     FlowConfig tiny = _flowParse("version = 1\nfull = [\"verify\"]\n[flows.verify]\nrequires = [\"prepare\"]\n[flows.prepare]\noutputs = [\"toolchain_build\"]\naffects = [\"consumer\"]\n[flows.consumer]\noutputs = [\"vm\"]\n[[inputs]]\nid = \"test\"\ninclude = [\"tests/**\"]\nselect = [\"verify\"]\n");
     _gateAssert(String.Join(",", _flowOutputs(tiny, _flowSelect(tiny, new string[]{ "tests/a" }, root))) == "toolchain_build",
         "prerequisite prepares resources without affecting consumers");
