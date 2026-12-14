@@ -93,6 +93,7 @@ pub(crate) fn spawn_run_blocking(
                     }
                 }
                 Ok(Ok(ExecOutcome::Suspended)) => {
+                    crate::exec::outcome::discard_suspension(&worker_ctx);
                     let exc = crate::exec::exception::make_stdlib_exception(
                         &worker_ctx,
                         module,

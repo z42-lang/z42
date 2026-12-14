@@ -556,13 +556,25 @@ fn run_first_noarg_ctor(
             _ => None,
         };
         if let Some(o) = outcome {
-            if let ExecOutcome::Thrown(val) = o {
-                return Err(BuiltinError::Thrown(val));
-            }
+            synchronous_result(ctx, o, "constructor")?;
             break; // ran the first matching ctor
         }
     }
     Ok(())
+}
+
+/// Factories and default constructors must finish before their objects are published.
+/// Reflective method invocation has its own explicit continuation bridge.
+pub(super) fn synchronous_result(
+    ctx: &VmContext, outcome: ExecOutcome, callback: &str,
+) -> Result<Value, BuiltinError> {
+    match outcome {
+        ExecOutcome::Returned(value) => Ok(value.unwrap_or(Value::Null)),
+        ExecOutcome::Thrown(value) => Err(BuiltinError::Thrown(value)),
+        ExecOutcome::Suspended => Err(BuiltinError::from_exception(
+            exec::outcome::reject_suspension(ctx, callback),
+        )),
+    }
 }
 
 /// A reflectively constructed **value type** leaves as a boxed struct: the same object block,

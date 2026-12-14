@@ -1,4 +1,3 @@
-use crate::exec::outcome::ExecOutcome;
 use super::*;
 use crate::zpkg::ir::AttributeRef;
 
@@ -211,13 +210,9 @@ fn call_attribute_factory(
     let Some(factory) = ctx.loader().resolve_function(&entry.factory_func) else {
         return Ok(Value::Null);
     };
-    match crate::exec::invoke(ctx, module, factory.as_ref(), &[]).map_err(BuiltinError::from_exception)? {
-        ExecOutcome::Returned(value) => Ok(value.unwrap_or(Value::Null)),
-        ExecOutcome::Thrown(value) => Err(BuiltinError::Thrown(value)),
-        ExecOutcome::Suspended => Err(BuiltinError::from_exception(anyhow::anyhow!(
-            "attribute factory cannot suspend"
-        ))),
-    }
+    let outcome = crate::exec::invoke(ctx, module, factory.as_ref(), &[])
+        .map_err(BuiltinError::from_exception)?;
+    super::invoke::synchronous_result(ctx, outcome, "attribute factory")
 }
 
 /// 反射 attribute 查询迁 builtin ABI v2(P1-8 批次 5)。attribute factory 是**用户写的

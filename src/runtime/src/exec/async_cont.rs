@@ -132,7 +132,9 @@ pub(crate) fn capture_frame(
             {
                 cached
             } else {
-                let b = box_struct_slot(ctx, idx, frame_id)?;
+                let b = box_struct_slot(ctx, idx, frame_id).inspect_err(|_| {
+                    super::task_sched::abandon_wait(ctx, head);
+                })?;
                 pins.pin(b);
                 boxed_cache.push(((idx, frame_id), b));
                 b
@@ -173,6 +175,7 @@ pub(crate) fn capture_frame(
 
     let cont_val = alloc_continuation(ctx.heap(), Arc::new(meta), &live_values);
     let Value::Object(caller_cont) = cont_val else {
+        super::task_sched::abandon_wait(ctx, head);
         bail!("alloc_continuation did not return an object");
     };
     set_continuation_next(ctx.heap(), &tail, Some(caller_cont));

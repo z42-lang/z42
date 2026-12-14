@@ -86,14 +86,15 @@ enum ToStringResult {
 }
 
 fn tostring_result(ctx: &VmContext, module: &Module, val: &Value) -> Result<ToStringResult> {
-    fn outcome(o: crate::exec::outcome::ExecOutcome) -> Result<ToStringResult> {
+    let outcome = |o: crate::exec::outcome::ExecOutcome| -> Result<ToStringResult> {
         match o {
             crate::exec::outcome::ExecOutcome::Returned(Some(v)) => Ok(ToStringResult::Value(v)),
             crate::exec::outcome::ExecOutcome::Returned(None)    => Ok(ToStringResult::Empty),
             crate::exec::outcome::ExecOutcome::Thrown(v)         => Err(crate::exec::builtin_abi::BuiltinError::Thrown(v).into()),
-            crate::exec::outcome::ExecOutcome::Suspended         => Err(anyhow::anyhow!("ToString cannot suspend")),
+            crate::exec::outcome::ExecOutcome::Suspended         =>
+                Err(crate::exec::outcome::reject_suspension(ctx, "ToString")),
         }
-    }
+    };
     if let Value::Object(rc) = val {
         let type_desc = rc.clone_type_desc();
         // Try vtable first (O(1))

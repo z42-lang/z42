@@ -176,8 +176,14 @@ pub(super) fn store_fallback(
     vm: &VmContext, regs: &mut [Value], dst: u32,
     result: anyhow::Result<crate::exec::outcome::ExecOutcome>,
 ) -> u8 {
+    fallback_outcome(vm, result).store_into(regs, dst)
+}
+
+fn fallback_outcome(
+    vm: &VmContext, result: anyhow::Result<crate::exec::outcome::ExecOutcome>,
+) -> NativeOutcome {
     use crate::exec::outcome::ExecOutcome;
-    let outcome = match result {
+    match result {
         Ok(ExecOutcome::Returned(value)) => NativeOutcome::Returned(value),
         Ok(ExecOutcome::Suspended) => NativeOutcome::Suspended,
         Ok(ExecOutcome::Thrown(value)) => {
@@ -185,8 +191,7 @@ pub(super) fn store_fallback(
             NativeOutcome::Threw
         }
         Err(error) => internal_failure(vm, error),
-    };
-    outcome.store_into(regs, dst)
+    }
 }
 
 #[cold]
