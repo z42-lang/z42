@@ -1054,7 +1054,8 @@ fn run_bulk_reference_clear(barrier_on: bool, ref_offsets: &[u32]) -> usize {
         let length = objects.len() / ref_offsets.len();
         let holder = ArrayObj::alloc_struct(&heap, ElemType::intern("StructRefs"), length, layout);
         let Value::Array(array) = holder else { panic!("struct array") };
-        let bytes = vec![0; size];
+        // Primitive gaps are not tagged reference words, even during marking.
+        let bytes = vec![0xa5; size];
         for (index, refs) in objects.chunks_exact(ref_offsets.len()).enumerate() {
             array.borrow().write_struct_elem(index, &bytes, refs, &mut |_| {}).unwrap();
         }
@@ -1074,13 +1075,13 @@ fn run_bulk_reference_clear(barrier_on: bool, ref_offsets: &[u32]) -> usize {
 }
 #[test]
 fn satb_bulk_clear_records_every_overwritten_reference() {
-    for offsets in [&[][..], &[0, 8, 16], &[8], &[0, 16, 24]] {
+    for offsets in [&[][..], &[0, 8, 16], &[8], &[0, 16, 24], &[16, 0, 32]] {
         assert_eq!(run_bulk_reference_clear(true, offsets), 9, "{offsets:?}");
     }
 }
 #[test]
 fn without_satb_bulk_clear_loses_the_unscanned_referents() {
-    for offsets in [&[][..], &[0, 8, 16], &[8], &[0, 16, 24]] {
+    for offsets in [&[][..], &[0, 8, 16], &[8], &[0, 16, 24], &[16, 0, 32]] {
         assert_eq!(run_bulk_reference_clear(false, offsets), 0, "{offsets:?}");
     }
 }

@@ -292,21 +292,33 @@ impl<'a> Cells<'a> {
         true
     }
 
+    fn word_range(&self, index: usize, n: usize) -> Option<&[AtomicU64]> {
+        const WIDTH: usize = std::mem::size_of::<AtomicU64>();
+        if index.checked_add(n)?.checked_mul(WIDTH)? > self.len { return None; }
+        if n == 0 { return Some(&[]); }
+        // SAFETY: the base is aligned, both ends are checked and the view
+        // borrows these atomic words for no longer than the backing cells.
+        Some(unsafe {
+            std::slice::from_raw_parts(self.base.add(index * WIDTH).cast::<AtomicU64>(), n)
+        })
+    }
+
+    /// Mixed rows with word-sized gaps can use one pass outside marking.
+    /// Do not pass primitive bits to the reference deletion barrier, even
+    /// if another heap starts marking concurrently. This loop cannot park.
+    pub(crate) fn try_clear_unmarked_words(&self, index: usize, n: usize) -> bool {
+        if crate::gc::satb::marking_any() { return false; }
+        let Some(words) = self.word_range(index, n) else { return false };
+        for word in words {
+            word.store(0, Ordering::Release);
+        }
+        true
+    }
+
     /// Clear a checked range of contiguous reference cells. The caller records the
     /// replaced words while marking and does not enter a safepoint inside the range.
     pub(crate) fn clear_ref_words(&self, index: usize, n: usize, record_old: impl FnMut(u64)) -> bool {
-        const WIDTH: usize = std::mem::size_of::<AtomicU64>();
-        if index.checked_add(n).and_then(|end| end.checked_mul(WIDTH))
-            .is_none_or(|end| end > self.len)
-        {
-            return false;
-        }
-        if n == 0 { return true; }
-        // SAFETY: the complete range is in bounds and aligned, and the caller
-        // supplies a range of same-width reference cells. All accesses stay atomic.
-        let words = unsafe {
-            std::slice::from_raw_parts(self.base.add(index * WIDTH).cast::<AtomicU64>(), n)
-        };
+        let Some(words) = self.word_range(index, n) else { return false };
         Self::zero_ref_words(words, record_old);
         true
     }
