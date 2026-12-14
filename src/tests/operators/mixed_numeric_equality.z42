@@ -13,7 +13,40 @@
 // 装箱相等（`Assert.Equal(5, d)` 这种 object×object）是另一条路径，语义上与 C# 一致地
 // 保持 false，**不在本测试范围**。
 
+void CheckUnsigned(ulong value, double peer, bool equal) {
+    Assert.Equal(equal, value == peer);
+    Assert.Equal(equal, peer == value);
+    Assert.Equal(!equal, peer != value);
+    Assert.Equal(!equal, value != peer);
+    if (value == peer) {
+        Assert.True(equal);
+        Assert.True(value <= peer);
+        Assert.True(value >= peer);
+    } else {
+        Assert.False(equal);
+        Assert.True(value > peer);
+    }
+}
+
+void CheckArithmetic(ulong u, double d) {
+    double wide = 18446744073709551616.0;
+    Assert.True(u + d == wide + d);
+    Assert.True(d + u == d + wide);
+    Assert.True(u - d == wide - d);
+    Assert.True(d - u == d - wide);
+    Assert.True(u * d == wide * d);
+    Assert.True(d * u == d * wide);
+    Assert.True(u / d == wide / d);
+    Assert.True(d / u == d / wide);
+    Assert.True(u % d == wide % d);
+    Assert.True(d % u == d % wide);
+}
+
 void Main() {
+    CheckArithmetic(0xFFFFFFFFFFFFFFFFul, 3.0);
+    // The highest ulong rounds to 2^64 when widened to double.
+    CheckUnsigned(0xFFFFFFFFFFFFFFFFul, -1.0, false);
+    CheckUnsigned(0xFFFFFFFFFFFFFFFFul, 18446744073709551616.0, true);
     int    i  = 5;
     long   l  = 5;
     double d  = 5.0;

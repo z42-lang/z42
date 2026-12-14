@@ -32,6 +32,16 @@ fn mixed_add(vm: &VmContext, text: crate::object::Str, value: &Value, left: bool
     stringify::concat_scalar(vm, module, text, value, false, left).map(Value::Str)
 }
 
+// enter_compiled keeps the current Function alive on the owner thread,
+// including OSR. Read only its domain bit, never retain it across a call.
+#[inline]
+fn unsigned_pair(vm: &VmContext, a: u32, b: u32) -> bool {
+    vm.exec().top_vm_frame_site().is_some_and(|(func, _)| {
+        // SAFETY: the active native frame outlives the helper (see above).
+        unsafe { func.as_ref() }.is_some_and(|f| scalar::pair_u64(&f.reg_types, a, b))
+    })
+}
+
 pub(crate) unsafe extern "C" fn jit_add(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
@@ -47,7 +57,8 @@ pub(crate) unsafe extern "C" fn jit_add(
             (Value::Str(sa), Value::Str(sb)) => Ok(Value::Str(vm_ctx_ref(ctx).heap().alloc_str_concat2(sa, sb))),
             (Value::Str(sa), vb) => mixed_add(vm_ctx_ref(ctx), *sa, vb, false),
             (va, Value::Str(sb)) => mixed_add(vm_ctx_ref(ctx), *sb, va, true),
-            _ => scalar::int_binop(va, vb, i64::wrapping_add, |x, y| x + y),
+            _ => scalar::wrapping_binop(va, vb, || unsigned_pair(vm_ctx_ref(ctx), a, b),
+                i64::wrapping_add, |x, y| x + y),
         }
     })();
     match result {
@@ -59,23 +70,23 @@ pub(crate) unsafe extern "C" fn jit_add(
 // Pure binary helpers borrow both sources before writing a possibly aliased destination.
 // String addition and division have separate managed-exception paths.
 macro_rules! binary_op {
-    ($name:ident, $op:expr) => {
+    ($name:ident, $op:expr $(, $domain:ident)?) => {
         pub(crate) unsafe extern "C" fn $name(
             frame: *mut JitFrame, ctx: *const VmContext,
             dst: u32, a: u32, b: u32,
         ) -> u8 {
             scalar_op(frame, ctx, dst, |regs| {
+                $(let $domain = || unsigned_pair(vm_ctx_ref(ctx), a, b);)?
                 ($op)(scalar::reg_ref(regs, a)?, scalar::reg_ref(regs, b)?)
             })
         }
     };
 }
 
-binary_op!(jit_sub, |a, b| scalar::int_binop(a, b, i64::wrapping_sub, |x, y| x - y));
-binary_op!(jit_mul, |a, b| scalar::int_binop(a, b, i64::wrapping_mul, |x, y| x * y));
+binary_op!(jit_sub, |a, b| scalar::wrapping_binop(a, b, unsigned, i64::wrapping_sub, |x, y| x - y), unsigned);
+binary_op!(jit_mul, |a, b| scalar::wrapping_binop(a, b, unsigned, i64::wrapping_mul, |x, y| x * y), unsigned);
 
-// Typed unsigned operations are emitted inline. The dynamic helpers
-// receive signed inputs or the zero divisor from a typed unsigned site.
+// Mixed and partially typed sites can reach the helper with a U64 payload.
 #[inline]
 unsafe fn div_rem(
     frame: *mut JitFrame, ctx: *const VmContext,
@@ -88,7 +99,7 @@ unsafe fn div_rem(
     let Some(rhs) = regs.get(b as usize) else {
         return super::raise(ctx, anyhow::anyhow!("undefined register %{b}").into());
     };
-    let value = match op.eval(lhs, rhs, false) {
+    let value = match op.eval(lhs, rhs, unsigned_pair(vm_ctx_ref(ctx), a, b)) {
         Ok(value) => value,
         Err(error) => return super::raise(ctx, error),
     };
@@ -126,8 +137,7 @@ pub(crate) unsafe extern "C" fn jit_eq(
     //
     // fix-mixed-numeric-equality: 必须走 `scalar::numeric_eq`，不能直接用
     // `Value: PartialEq` —— 后者没有混合数值臂，`int == double` / `char == int` 会恒假。
-    // 这条 helper 正是 JIT 处理混合操作数的**唯一**落点（`is_int_cmp` / `is_f64_cmp`
-    // 只在两侧静态同类时内联），所以漏掉它就等于 JIT 下 bug 依旧。
+    // U64 与浮点数的加宽由翻译端在保有静态类型时处理。此处只看到动态标签。
     let regs = &(*frame).regs;
     let result = scalar::numeric_eq(&regs[a as usize], &regs[b as usize]);
     (*frame).regs[dst as usize] = Value::Bool(result);

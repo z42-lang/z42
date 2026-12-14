@@ -197,3 +197,37 @@ fn null_instruction_exit_requires_a_pending_chain_to_suspend() {
     assert!(matches!(outcome, ExecOutcome::Thrown(Value::Null)));
     assert!(ctx.exec().take_async_cont().is_some());
 }
+
+#[test]
+fn ordered_comparisons_take_the_same_branch_with_or_without_typed_fusion() {
+    use crate::exec::stack::stack_tests::test_function;
+    use crate::zpkg::IrType;
+
+    let mut first = block("first");
+    first.instructions.push(Instruction::Lt { dst: 2, a: 1, b: 0 });
+    first.terminator = Terminator::BrCond {
+        cond: 2, true_label: "high".into(), false_label: "low".into(),
+    };
+    let mut high = block("high");
+    high.terminator = Terminator::Ret { reg: Some(2) };
+    let mut f = test_function("T.High", &["ulong", "object"], vec![]);
+    f.ret_type = "bool".into();
+    f.blocks = vec![first, high, block("low")];
+    let ctx = VmContext::new();
+    let mut module = Module::new(crate::zpkg::image::ModuleData {
+        name: "T".into(), string_pool: vec![], classes: vec![], func_index: Default::default(),
+    }, vec![f], Default::default());
+    for (peer, hint) in [(Value::I64(1), IrType::I64), (Value::F64(1.0), IrType::F64)] {
+        for typing in [None, Some(false), Some(true)] {
+            let f = &mut module.functions[0];
+            f.reg_types = Box::new([IrType::U64, hint, IrType::Bool]);
+            f.prepare();
+            if let Some(enabled) = typing {
+                let tail = SuperInstr::recognize(&f.blocks[0], &f.branch_targets[0], &f.reg_types, enabled).unwrap();
+                f.fused_tails = vec![Some(tail), None, None];
+            }
+            let result = exec_function(&ctx, &module, &module.functions[0], &[Value::I64(-1), peer]).unwrap();
+            assert!(matches!(result, ExecOutcome::Returned(Some(Value::Bool(true)))));
+        }
+    }
+}

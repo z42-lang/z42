@@ -510,3 +510,95 @@ fn string_helpers_allow_in_place_writes() {
     }
     assert!(matches!(&frame.regs[1], Value::Str(s) if s.as_str() == "42!"));
 }
+
+#[cfg(feature = "jit")]
+#[test]
+fn ordered_comparisons_nan_in_native_and_dynamic_paths() {
+    use crate::zpkg::IrType;
+    for hint in [IrType::F64, IrType::Unknown] {
+        for cmp in [Instruction::Le { dst: 0, a: 1, b: 2 }, Instruction::Ge { dst: 0, a: 2, b: 1 }] {
+            let mut f = func("nan", vec![
+                ConstF64 { dst: 1, val: f64::NAN }, ConstF64 { dst: 2, val: 1.0 }, cmp,
+            ], 0);
+            f.reg_types = Box::new([IrType::Bool, hint, hint]);
+            both_engines(&module_of(&[], vec![f]), "nan", &Value::Bool(false));
+        }
+    }
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn mixed_equality_widens_unsigned_payloads_before_comparing() {
+    use crate::zpkg::IrType;
+    for hint in [IrType::Unknown, IrType::F64] {
+        for (peer, equal) in [(-1.0, false), (u64::MAX as f64, true), (f64::NAN, false)] {
+            for (cmp, expected) in [
+                (IEq { dst: 0, a: 1, b: 2 }, equal),
+                (INe { dst: 0, a: 2, b: 1 }, !equal),
+            ] {
+                let mut f = func("mixed", vec![
+                    ConstI64 { dst: 1, val: -1 }, ConstF64 { dst: 2, val: peer }, cmp,
+                ], 0);
+                f.reg_types = Box::new([IrType::Bool, IrType::U64, hint]);
+                both_engines(&module_of(&[], vec![f]), "mixed", &Value::Bool(expected));
+            }
+        }
+    }
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn ordered_comparisons_keep_unsigned_domain_with_dynamic_or_float_peer() {
+    use crate::zpkg::IrType;
+    for (peer, hint) in [
+        (ConstI64 { dst: 2, val: 1 }, IrType::Unknown),
+        (ConstF64 { dst: 2, val: 1.0 }, IrType::Unknown),
+        (ConstF64 { dst: 2, val: 1.0 }, IrType::F64),
+    ] {
+        for cmp in [Instruction::Gt { dst: 0, a: 1, b: 2 }, Instruction::Le { dst: 0, a: 2, b: 1 }] {
+            let mut f = func("high", vec![ConstI64 { dst: 1, val: -1 }, peer.clone(), cmp], 0);
+            f.reg_types = Box::new([IrType::Bool, IrType::U64, hint]);
+            both_engines(&module_of(&[], vec![f]), "high", &Value::Bool(true));
+        }
+    }
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn unsigned_arithmetic_with_dynamic_or_float_peer() {
+    use crate::zpkg::IrType;
+    let wide = u64::MAX as f64;
+    for hint in [IrType::Unknown, IrType::F64] {
+        for (op, expected) in [
+            (Instruction::Add { dst: 0, a: 1, b: 2 }, wide + 3.0),
+            (Instruction::Sub { dst: 0, a: 2, b: 1 }, 3.0 - wide),
+            (Instruction::Mul { dst: 0, a: 1, b: 2 }, wide * 3.0),
+            (Instruction::Div { dst: 0, a: 2, b: 1 }, 3.0 / wide),
+            (Instruction::Rem { dst: 0, a: 1, b: 2 }, wide % 3.0),
+        ] {
+            let mut f = func("wide", vec![
+                ConstI64 { dst: 1, val: -1 }, ConstF64 { dst: 2, val: 3.0 }, op,
+            ], 0);
+            f.reg_types = Box::new([IrType::F64, IrType::U64, hint]);
+            both_engines(&module_of(&[], vec![f]), "wide", &Value::F64(expected));
+        }
+    }
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn unsigned_division_with_untyped_integer_peer() {
+    use crate::zpkg::IrType;
+    for (op, expected) in [
+        (Instruction::Div { dst: 0, a: 1, b: 2 }, (u64::MAX / 3) as i64),
+        (Instruction::Rem { dst: 0, a: 1, b: 2 }, 0),
+        (Instruction::Div { dst: 0, a: 2, b: 1 }, 0),
+        (Instruction::Rem { dst: 0, a: 2, b: 1 }, 3),
+    ] {
+        let mut f = func("unsigned", vec![
+            ConstI64 { dst: 1, val: -1 }, ConstI64 { dst: 2, val: 3 }, op,
+        ], 0);
+        f.reg_types = Box::new([IrType::U64, IrType::U64, IrType::Unknown]);
+        both_engines(&module_of(&[], vec![f]), "unsigned", &Value::I64(expected));
+    }
+}

@@ -26,23 +26,18 @@
 //! | int→float | 全 f64 精度（F32 目标也走 f64，无 f32 舍入）；`U64` 源按 u64 解释 | `emit_int_to_f64`：`fcvt_from_sint` / `fcvt_from_uint` |
 //! | 数值比较 | signed ordered；`Ne` 用 unordered `NotEqual`（`NaN != NaN → true`） | `emit_i64_cmp` / `emit_f64_cmp` |
 //! | **U64 域比较/除模/右移**（fix-u64-semantics） | 任一侧静态 `U64`（[`pair_u64`]）⇒ `<`/`<=`/`>`/`>=`、`/`、`%` 按 u64 位域，`>>` 为逻辑移位；`==`/`!=` 恒按位（与域无关）。窄无符号 U8/U16/U32 零扩展恒正，signed==unsigned，无需分派 | `emit_i64_cmp`（Unsigned `IntCC`）/ `emit_int_divrem`（`udiv`/`urem`，冷路由仅 `b = 0`）/ `emit_i64_binop` `Shr`（`ushr`） |
-//! | 混合数值比较 | **六种比较一律加宽**（整数升 f64、Char 升 i64）—— `<`/`<=`/`>`/`>=` 走 `numeric_lt`，`==`/`!=` 走 `numeric_eq` | 无（混合操作数永不内联） |
+//! | 混合数值比较 | 整数升 f64、Char 升 i64。排序用 `ordered`，相等性用 `numeric_eq` | U64 与浮点排序时先按无符号值加宽 |
 //! | 整数移位量 | mask 到低 6 位（`& SHIFT_MASK`） | `emit_i64_binop`：`Shl`/`Shr` 前 `band 63` |
 //!
 //! fix-u64-semantics：U8/U16/U32 零扩展存储恒正，signed 与 unsigned 的比较/除模/移位在
 //! i64 载荷上逐位等价，故只有 U64 需要无符号分派；分派钥匙是**静态**类型
 //! （`func.reg_types`，见 [`pair_u64`] / [`reg_is_u64`]），`Value` 动态无 U64 变体——
-//! 动态（Unknown）站点一律 signed 回落，文档化的取舍。混合 U64×I64 按 u64 域
+//! 两侧都没有 U64 提示时按 signed 回落。混合 U64×I64 按 u64 域
 //! （负的 signed 侧按位模式变成巨大无符号数，同 C 的 usual arithmetic conversions）。
 //!
-//! 混合 I64/F64 运算（`int_binop` 自动加宽）永不走内联（内联仅在 `reg_types` 证明全 I64 或
-//! 全 F64 时触发），故加宽规则只在本模块 + JIT helper 两路，无内联镜像。
-//!
-//! ⚠️ **正因为没有内联镜像，差分测试对混合操作数是盲区**——它比的是内联码与本模块的
-//! byte-identity，而混合操作数根本不产生内联码。混合路径的正确性只能由 golden
-//! （`src/tests/operators/mixed_numeric_equality.z42`）+ 本模块单测保证。
-//! fix-mixed-numeric-equality 就是栽在这里：`jit_eq` / `jit_ne` 曾绕过本模块直接用
-//! `Value: PartialEq`，三路口径不一致而无人发现。**新增比较 helper 时先确认它调的是本模块。**
+//! JIT 的动态比较 helper 无法从 I64 标签恢复无符号域。U64 与浮点数的比较
+//! 在翻译端检查标签后内联加宽，其余混合数值比较由 helper 调用此处的共享规则。
+//! `Value: PartialEq` 不做数值加宽，不可替代 `numeric_eq`。
 
 use crate::object::value_kind_name;
 use super::object::OpError;
@@ -68,7 +63,7 @@ pub fn reg_is_u64(types: &[IrType], r: u32) -> bool {
 
 /// 任一侧操作数静态 `U64` ⇒ 整个比较/除模进入 u64 位域（混合 U64×I64 时负的
 /// signed 侧按位模式参与，同 C 的 usual arithmetic conversions——`ulong > -1` 为
-/// false，因为 -1 的位模式是 2^64-1）。`Eq`/`Ne` 无需此判定（按位相等与域无关）。
+/// false，因为 -1 的位模式是 2^64-1）。混合浮点判等和算术也需要此判定。
 #[inline]
 pub fn pair_u64(types: &[IrType], a: u32, b: u32) -> bool {
     reg_is_u64(types, a) || reg_is_u64(types, b)
@@ -78,6 +73,20 @@ pub fn pair_u64(types: &[IrType], a: u32, b: u32) -> bool {
 pub const DIV_BY_ZERO_EXC: &str = "Std.DivideByZeroException";
 
 // ── 算术 / 位运算 ─────────────────────────────────────────────────────────────
+
+/// Wrapping arithmetic is bit-identical in both integer domains. Consult
+/// register metadata only when widening an integer payload to a float.
+#[inline]
+pub(crate) fn wrapping_binop(
+    va: &Value, vb: &Value, unsigned: impl FnOnce() -> bool,
+    int_op: impl Fn(i64, i64) -> i64, float_op: impl Fn(f64, f64) -> f64,
+) -> Result<Value> {
+    if matches!((va, vb), (Value::I64(_), Value::F64(_)) | (Value::F64(_), Value::I64(_))) && unsigned() {
+        uint_binop(va, vb, int_op, float_op)
+    } else {
+        int_binop(va, vb, int_op, float_op)
+    }
+}
 
 /// 整数 / 浮点二元算术，含 I64/F64 自动加宽。具体规则（`wrapping_add` / `x / y` 等）
 /// 由调用方以闭包传入，故本函数同时服务 add/sub/mul/div/rem——差异只在闭包。
@@ -157,7 +166,7 @@ pub fn int_bitop(
 /// u64 位域二元算术（fix-u64-semantics，[`pair_u64`] 命中时用）。与 [`int_binop`]
 /// 镜像：`int_op` 收 i64 载荷、闭包内部按 u64 解释（[`uint_div`] / [`uint_rem`]）；
 /// 混合 I64/F64 的加宽走 **u64→f64**（不是 i64→f64——`ulong + 1.5` 里 2^64-1 应
-/// 加宽成 1.844e19 而非 -1.0）。服务 div/rem。
+/// 加宽成 1.844e19 而非 -1.0）。
 pub fn uint_binop(
     va: &Value, vb: &Value,
     int_op: impl Fn(i64, i64) -> i64,
@@ -186,14 +195,26 @@ pub fn uint_shr(x: i64, y: i64) -> i64 {
 /// fix-char-comparison：`Value::Char` 臂使 `c < '0'` / `c >= '9'` 等在用户
 /// 代码里无需显式 `(int)c` 即可工作；Char-Char 比码点，混合 Char/I64 把 Char 加宽到 I64。
 pub fn numeric_lt(va: &Value, vb: &Value) -> Result<bool> {
+    ordered::<false, false>(va, vb)
+}
+
+/// Use ordered comparisons directly. Negating a strict comparison accepts NaN.
+#[inline]
+fn ordered<const UNSIGNED: bool, const INCLUSIVE: bool>(va: &Value, vb: &Value) -> Result<bool> {
+    #[inline]
+    fn compare<T: PartialOrd>(a: T, b: T, inclusive: bool) -> bool {
+        if inclusive { a <= b } else { a < b }
+    }
+    let widen = |i: i64| if UNSIGNED { i as u64 as f64 } else { i as f64 };
     Ok(match (va, vb) {
-        (Value::I64(x), Value::I64(y)) => x < y,
-        (Value::F64(x), Value::F64(y)) => x < y,
-        (Value::F64(x), Value::I64(y)) => *x < (*y as f64),
-        (Value::I64(x), Value::F64(y)) => (*x as f64) < *y,
-        (Value::Char(x), Value::Char(y)) => x < y,
-        (Value::Char(x), Value::I64(y))  => (*x as u32 as i64) < *y,
-        (Value::I64(x),  Value::Char(y)) => *x < (*y as u32 as i64),
+        (Value::I64(x), Value::I64(y)) if UNSIGNED => compare(*x as u64, *y as u64, INCLUSIVE),
+        (Value::I64(x), Value::I64(y)) => compare(*x, *y, INCLUSIVE),
+        (Value::F64(x), Value::F64(y)) => compare(*x, *y, INCLUSIVE),
+        (Value::F64(x), Value::I64(y)) => compare(*x, widen(*y), INCLUSIVE),
+        (Value::I64(x), Value::F64(y)) => compare(widen(*x), *y, INCLUSIVE),
+        (Value::Char(x), Value::Char(y)) if !UNSIGNED => compare(*x, *y, INCLUSIVE),
+        (Value::Char(x), Value::I64(y)) if !UNSIGNED => compare(*x as i64, *y, INCLUSIVE),
+        (Value::I64(x), Value::Char(y)) if !UNSIGNED => compare(*x, *y as i64, INCLUSIVE),
         (a, b) => bail!("type mismatch in comparison: {:?} vs {:?}", a, b),
     })
 }
@@ -201,13 +222,7 @@ pub fn numeric_lt(va: &Value, vb: &Value) -> Result<bool> {
 /// u64 位域 `<` 比较（fix-u64-semantics，[`pair_u64`] 命中时用）。I64 载荷按 u64
 /// 解释；混合 I64/F64 的加宽走 u64→f64（与 [`uint_binop`] 同规）。
 pub(crate) fn uint_lt(va: &Value, vb: &Value) -> Result<bool> {
-    Ok(match (va, vb) {
-        (Value::I64(x), Value::I64(y)) => (*x as u64) < (*y as u64),
-        (Value::F64(x), Value::F64(y)) => x < y,
-        (Value::F64(x), Value::I64(y)) => *x < ((*y as u64) as f64),
-        (Value::I64(x), Value::F64(y)) => ((*x as u64) as f64) < *y,
-        (a, b) => bail!("type mismatch in comparison: {:?} vs {:?}", a, b),
-    })
+    ordered::<true, false>(va, vb)
 }
 
 /// 数值 `==` 比较，加宽臂与 [`numeric_lt`] **一一对应**；其余类型退回 `Value` 的
@@ -234,7 +249,7 @@ pub fn numeric_eq(va: &Value, vb: &Value) -> bool {
     }
 }
 
-/// 六种比较的统一求值。`Lt`/`Le`/`Gt`/`Ge` 走 [`numeric_lt`]，`Eq`/`Ne` 走 [`numeric_eq`]
+/// 六种比较的统一求值。`Lt`/`Le`/`Gt`/`Ge` 走 `ordered`，`Eq`/`Ne` 走 [`numeric_eq`]
 /// ——两者的加宽规则一致；非数值类型由 `numeric_eq` 内部退回 `Value` 的 `PartialEq`。
 ///
 /// interp 标准 cmp 处理器、interp 融合的 `CmpBr` 超指令、JIT helper 的 `jit_lt` 等三处
@@ -245,25 +260,33 @@ pub fn numeric_eq(va: &Value, vb: &Value) -> bool {
 pub fn eval_cmp(op: CmpOp, va: &Value, vb: &Value) -> Result<bool> {
     Ok(match op {
         CmpOp::Lt => numeric_lt(va, vb)?,
-        CmpOp::Le => !numeric_lt(vb, va)?,
+        CmpOp::Le => ordered::<false, true>(va, vb)?,
         CmpOp::Gt => numeric_lt(vb, va)?,
-        CmpOp::Ge => !numeric_lt(va, vb)?,
+        CmpOp::Ge => ordered::<false, true>(vb, va)?,
         CmpOp::Eq => numeric_eq(va, vb),
         CmpOp::Ne => !numeric_eq(va, vb),
     })
 }
 
-/// u64 位域六种比较（fix-u64-semantics）：`<`/`<=`/`>`/`>=` 走 [`uint_lt`]，
-/// `Eq`/`Ne` 仍走 [`numeric_eq`]——按位相等与位域无关，且引用/装箱臂在它里面。
-/// interp 标准 cmp 处理器、CmpBr 融合、JIT 内联（Unsigned `IntCC` 镜像）共用此口径。
+/// Integer pairs compare by bits. Floating peers require the same unsigned
+/// widening for equality as for ordering, before any rounding to f64.
+#[inline]
+fn uint_eq(va: &Value, vb: &Value) -> bool {
+    match (va, vb) {
+        (Value::I64(i), Value::F64(f)) | (Value::F64(f), Value::I64(i)) => (*i as u64 as f64) == *f,
+        _ => numeric_eq(va, vb),
+    }
+}
+
+/// Shared unsigned comparison domain for standalone and fused instructions.
 pub fn eval_cmp_u64(op: CmpOp, va: &Value, vb: &Value) -> Result<bool> {
     Ok(match op {
         CmpOp::Lt => uint_lt(va, vb)?,
-        CmpOp::Le => !uint_lt(vb, va)?,
+        CmpOp::Le => ordered::<true, true>(va, vb)?,
         CmpOp::Gt => uint_lt(vb, va)?,
-        CmpOp::Ge => !uint_lt(va, vb)?,
-        CmpOp::Eq => numeric_eq(va, vb),
-        CmpOp::Ne => !numeric_eq(va, vb),
+        CmpOp::Ge => ordered::<true, true>(vb, va)?,
+        CmpOp::Eq => uint_eq(va, vb),
+        CmpOp::Ne => !uint_eq(va, vb),
     })
 }
 

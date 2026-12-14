@@ -212,22 +212,25 @@ pub(super) fn emit_f64_cmp(
     dst: u32, a: u32, b: u32,
     kind: CmpKind,
 ) {
-    use cranelift_codegen::ir::condcodes::FloatCC;
     // F64 operands read via resident Variable (2C) / memory; dst is Bool (never
     // an F64 candidate) → written straight to memory with TAG_BOOL.
     let addr_dst = reg_addr(builder, regs_base, dst);
     let ai = load_f64(builder, promoted, regs_base, a);
     let bi = load_f64(builder, promoted, regs_base, b);
-    let cc = match kind {
+    let result_i8 = builder.ins().fcmp(float_cc_for_cmp(kind), ai, bi);
+    store_const_tag(builder, addr_dst, TAG_BOOL, result_i8);
+}
+
+pub(super) fn float_cc_for_cmp(kind: CmpKind) -> cranelift_codegen::ir::condcodes::FloatCC {
+    use cranelift_codegen::ir::condcodes::FloatCC;
+    match kind {
         CmpKind::Eq => FloatCC::Equal,             // ordered: NaN==NaN → false
         CmpKind::Ne => FloatCC::NotEqual,          // unordered: NaN!=NaN → true
         CmpKind::Lt => FloatCC::LessThan,
         CmpKind::Le => FloatCC::LessThanOrEqual,
         CmpKind::Gt => FloatCC::GreaterThan,
         CmpKind::Ge => FloatCC::GreaterThanOrEqual,
-    };
-    let result_i8 = builder.ins().fcmp(cc, ai, bi);
-    store_const_tag(builder, addr_dst, TAG_BOOL, result_i8);
+    }
 }
 
 /// jit-native-float: emit `frame.regs[dst] = Value::F64(-src)` via native `fneg`

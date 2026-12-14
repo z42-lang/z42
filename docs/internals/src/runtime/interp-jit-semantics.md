@@ -33,18 +33,22 @@ is_int_div_by_zero(lhs, rhs)  DIV_BY_ZERO_EXC  div_by_zero_msg(op)  SHIFT_MASK
   取到 `&Value` 后调 `scalar::*`。
 - JIT helper（`arith.rs`）不自带 `int_binop_helper`/`numeric_lt_helper` 之类副本，统一调 `scalar::*`；`jit_convert` 委托 `scalar::convert_value`。
 
-解释器与动态 JIT helper 共用 `scalar::DivRem::eval`。只有两个操作数都是整数且除数为零时，才抛出 `Std.DivideByZeroException`。混合整数和浮点数先加宽到浮点域，因此 `-2.5 / 0` 得负无穷，`2.5 % 0` 得 NaN。
+解释器与动态 JIT helper 共用 `scalar::wrapping_binop` 和 `scalar::DivRem::eval`。
+整数加减乘按位回绕，只有混合浮点加宽时才需要区分符号。动态 JIT 路径从当前执行函数的寄存器类型取得 U64 提示，
+即使另一侧没有类型提示，也能将 `ulong` 最大值加宽到约 1.8447 × 10¹⁹。
+整数除法和取余对符号敏感，动态路径同样需要读取类型。只有两个操作数都是整数且除数为零时，才抛出
+`Std.DivideByZeroException`。混合整数和浮点数先加宽到浮点域，因此 `-2.5 / 0` 得负无穷，`2.5 % 0` 得 NaN。
 
 > ⚠️ **相等比较必须同样走 `scalar::*`。**
 > `Value: PartialEq` 按变体配对、**没有混合数值臂**；若 `jit_eq` / `jit_ne`（或 interp 侧
 > `eval_cmp` 的 `Eq`/`Ne`）直接用它，`int == double` / `char == int` 会在**三路全部**恒假，
-> 而同样操作数的 `<` `<=` `>` `>=`（走 `scalar::numeric_lt`）却正确。
+> 而同样操作数的 `<` `<=` `>` `>=` 仍会按数值加宽后比较。
 >
 > 两条要点：
 >
-> 1. **差分测试对混合操作数是盲区。** 它比的是内联码与 `exec/ops/scalar.rs` 的 byte-identity，
->    而混合操作数**根本不产生内联码**（`is_int_cmp` / `is_f64_cmp` 只在两侧静态同类时内联）。
->    混合路径只能靠 golden（`src/tests/operators/mixed_numeric_equality.z42`）+ 单测守。
+> 1. **混合操作数要同时验证动态分派和内联路径。** 静态 U64 与浮点数比较时，JIT 检查双方标签，
+>    再将无符号整数加宽为 f64。相等性和排序采用相同的加宽规则，整数之间仍按位判等。
+>    见 `src/tests/operators/mixed_numeric_equality.z42` 和 `arith_guard_tests.rs`。
 > 2. **新增 / 改动任何比较 helper 前，先确认它调的是 `scalar::*`**，而不是自己就地写一个
 >    看起来等价的 `==`。「等价」在同类操作数上成立、在混合操作数上不成立，正是漏网的形状。
 
@@ -252,7 +256,7 @@ sealed 类去虚化后的调用）发的是 `Call`，接收者只是第 0 个实
 | 整数 `MIN/-1`、`MIN%-1` | wrapping：得 `MIN`、`0`（`int_div` / `int_rem`） | `emit_int_divrem`：`b=-1` 冷路由到 helper |
 | float→int | 饱和 + NaN→0；`U64` 按 signed i64 饱和 | `emit_f64_to_int`：`fcvt_to_sint_sat` |
 | int→float | 全 f64 精度（F32 目标也走 f64） | `emit_int_to_f64`：`fcvt_from_sint` |
-| 数值比较 | signed ordered；`Ne` unordered（`NaN!=NaN→true`） | `emit_i64_cmp`/`emit_f64_cmp` |
+| 数值比较 | 有序比较遇 NaN 均为 false，`Ne` 为 true。任一侧为 U64 时按无符号域排序，混合浮点按 u64 加宽 | `emit_i64_cmp`/`emit_f64_cmp` |
 | 整数移位量 | mask 到低 6 位（`& SHIFT_MASK`） | `emit_i64_binop`：`Shl`/`Shr` 前 `band 63` |
 
 > **为何 `MIN/-1` 守卫只在内联路径**：native `idiv` 在 x86-64 对 `i64::MIN / -1` 会 SIGFPE-trap，

@@ -453,3 +453,18 @@ fn pair_u64_covers_either_operand() {
     assert!(reg_is_u64(&types, 0));
     assert!(!reg_is_u64(&types, 1));
 }
+
+#[test]
+fn ordered_comparisons_reject_nan_on_either_side() {
+    let nan = Value::F64(f64::NAN);
+    for compare in [eval_cmp, eval_cmp_u64] {
+        for v in [Value::F64(0.0), Value::I64(-1), nan] {
+            for (a, b) in [(nan, v), (v, nan)] {
+                for op in [CmpOp::Lt, CmpOp::Le, CmpOp::Gt, CmpOp::Ge, CmpOp::Eq, CmpOp::Ne] {
+                    assert_eq!(compare(op, &a, &b).unwrap(), matches!(op, CmpOp::Ne), "{a:?} {op:?} {b:?}");
+                }
+            }
+        }
+        assert!(compare(CmpOp::Le, &nan, &Value::Null).is_err());
+    }
+}
