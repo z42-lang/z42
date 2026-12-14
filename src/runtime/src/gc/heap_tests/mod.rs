@@ -76,3 +76,18 @@ mod tenure;
 mod tlab;
 mod weak_refs;
 mod write_barriers;
+
+/// Binds the test thread's SATB records to `heap` for the scope (what `VmContext::new` does).
+struct Bound(u64);
+impl Bound {
+    fn to(heap: &Heap) -> Self {
+        crate::gc::satb::bind_thread(heap.heap_epoch());
+        Bound(heap.heap_epoch())
+    }
+}
+impl Drop for Bound {
+    fn drop(&mut self) {
+        crate::gc::satb::set_disabled_for_test(false);
+        crate::gc::satb::unbind_thread(self.0);
+    }
+}

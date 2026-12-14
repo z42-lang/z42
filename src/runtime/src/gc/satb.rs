@@ -33,8 +33,7 @@
 //!
 //! A process can host several VM heaps. A process-global queue would let one heap's marker grey
 //! another heap's objects with the wrong epoch, so every record lands in the **recording thread's
-//! own buffer**, tagged with the heap that thread is bound to (`bind_thread`, from
-//! `VmContext::new*`). A thread hands its buffer to its heap when it retires its TLAB — which every
+//! own buffer**, tagged with the executing heap (or the last attached heap outside execution). A thread hands its buffer to its heap when it retires its TLAB — which every
 //! park path already does on the owning thread before the collector may proceed.
 //!
 //! # Cost
@@ -59,15 +58,15 @@ static MARKING_GEN: AtomicU64 = AtomicU64::new(1);
 static MARKING: Mutex<Vec<(u64, u8)>> = Mutex::new(Vec::new());
 
 struct ThreadSatb {
-    /// Heap this thread records for (`Heap::heap_epoch`); 0 = unbound, records nothing.
+    /// Owner of the current buffer and cached mark epoch.
     heap: u64,
-    /// Outer bindings, restored LIFO as nested `VmContext`s on this thread are dropped.
-    outer: Vec<u64>,
+    /// Attached contexts in creation order. Execution can re-enter any of them.
+    bindings: Vec<u64>,
     /// Only nonempty buffers from suspended heaps. Re-entry reuses the same buffer.
     suspended: Vec<(u64, Vec<Value>)>,
     /// `MARKING_GEN` value `epoch` was computed at.
     seen_gen: u64,
-    /// The bound heap's mark epoch while it is marking, else 0.
+    /// The buffer owner's mark epoch while it is marking, else 0.
     epoch: u8,
     /// Recorded old values, not yet handed to the heap.
     buf: Vec<Value>,
@@ -81,7 +80,7 @@ thread_local! {
     // `&mut` (recording only clones a `Value` and pushes it).
     static SATB: UnsafeCell<ThreadSatb> = const {
         UnsafeCell::new(ThreadSatb {
-            heap: 0, outer: Vec::new(), suspended: Vec::new(), seen_gen: 0, epoch: 0, buf: Vec::new(),
+            heap: 0, bindings: Vec::new(), suspended: Vec::new(), seen_gen: 0, epoch: 0, buf: Vec::new(),
             #[cfg(all(test, z42_test_facade))]
             disabled: false,
         })
@@ -131,7 +130,7 @@ impl ThreadSatb {
         }
     }
 
-    // Keep the write barrier independent of nesting depth. A -> B -> A must make
+    // A -> B -> A must make
     // the first A's records available before a collection in the second A.
     fn switch_to(&mut self, heap: u64) {
         if self.heap == heap { return; }
@@ -146,18 +145,23 @@ impl ThreadSatb {
 
 /// Bind the calling thread to `heap` until the matching context is dropped.
 pub(crate) fn bind_thread(heap: u64) {
-    with_thread(|t| {
-        t.outer.push(t.heap);
-        t.switch_to(heap);
-    });
+    with_thread(|t| t.bindings.push(heap));
 }
 
-/// The caller retires the innermost buffer before restoring the previous heap.
-pub(crate) fn unbind_thread() {
+/// Detach the requested heap, which has already retired its records. Other
+/// contexts may still have pending records, including the active buffer.
+pub(crate) fn unbind_thread(heap: u64) {
     with_thread(|t| {
-        debug_assert!(t.buf.is_empty(), "SATB buffer not handed over before unbinding");
-        let outer = t.outer.pop().unwrap_or(0);
-        t.switch_to(outer);
+        let Some(i) = t.bindings.iter().rposition(|&h| h == heap) else {
+            debug_assert!(false, "detaching an unbound SATB heap");
+            return;
+        };
+        t.bindings.remove(i);
+        debug_assert!(t.heap != heap || t.buf.is_empty(), "SATB buffer not handed over before unbinding");
+        debug_assert!(!t.suspended.iter().any(|(id, _)| *id == heap));
+        if t.bindings.is_empty() {
+            t.switch_to(0);
+        }
     });
 }
 
@@ -219,9 +223,11 @@ fn record_slow(old: &Value) {
         if t.disabled {
             return;
         }
-        if t.heap == 0 {
-            return;
-        }
+        let Some(&bound) = t.bindings.last() else { return };
+        // A host can enter A after constructing B, then call back into B.
+        // Use the same execution scope as allocation, only on the marking slow path.
+        let active = crate::gc::ambient::current_heap_epoch();
+        t.switch_to(if active == 0 { bound } else { active });
         let gen = MARKING_GEN.load(Ordering::Relaxed);
         if t.seen_gen != gen {
             let heap = t.heap;

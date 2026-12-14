@@ -50,7 +50,7 @@ sweep  ：X 被回收，而 r 还攥着它
 一个进程里可以有多个 VM 堆。进程级队列会让 A 堆的标记器用自己的 epoch 去染 B 堆的对象，所以：
 
 ```
-VmContext::new*  ── satb::bind_thread(heap_id)        // 本线程的记录属于这个堆（栈式，嵌套 context LIFO 还原）
+VmContext::new*  ── satb::bind_thread(heap_id)        // 登记上下文，退出时按堆标识解除登记
 写原语           ── record_overwrite(old)
                      if MARKING_HEAPS == 0 { return }  // 标记期外：一次 relaxed load
                      slow: 本线程缓存「我的堆在标记吗、epoch 是几」（MARKING_GEN 变了才刷新）
@@ -60,9 +60,10 @@ close_major_marking ── loop { retire 自己；取 satb_queue；标记入 mar
                        satb::end_marking(heap_id)
 ```
 
-同一线程嵌套多个 VM 时，切换堆会按堆标识暂存尚未交出的旧值。A → B → A 再入时复用 A 的记录，
+同一线程创建多个 VM 时，标记期间的写屏障优先使用执行入口安装的堆标识，执行之外才使用最近一次仍有效的登记。
+宿主重入时，切换堆会按堆标识暂存尚未交出的旧值。A → B → A 再入时复用 A 的记录，
 即使 B 仍在外层也可以单独交出 B 的记录。线程停放和退出都在检查 TLAB 归属前交出指定堆的记录，
-因此没有分配块的线程也不会漏交。写屏障本身无需遍历嵌套栈。
+因此没有分配块的线程也不会漏交。未标记时不查询执行入口。
 
 `open_major_cycle`（开 epoch + `begin_marking`）与 `close_major_marking` 接在一次性 STW 周期和增量周期上。
 在一次性 STW 周期里屏障实际不起作用（标记期没有 mutator 在写）；增量周期的切片之间 mutator 照常写，
