@@ -50,7 +50,7 @@ impl Drop for TaskQuantumGuard<'_> {
     }
 }
 
-pub(crate) fn is_operation_canceled_exception(
+fn is_operation_canceled_exception(
     value: &Value,
     ctx: &VmContext,
     module: &Module,
@@ -110,7 +110,7 @@ pub(crate) fn make_timeout_exception(ctx: &VmContext, module: &Module) -> Value 
 }
 
 /// Stitch the current awaiter's stack trace below a spawned task's exception trace.
-pub(crate) fn stitch_awaiter_stack_trace(exc: &Value, ctx: &VmContext, module: &Module) {
+fn stitch_awaiter_stack_trace(exc: &Value, ctx: &VmContext, module: &Module) {
     let Value::Object(rc) = exc else {
         return;
     };
@@ -238,9 +238,16 @@ impl TaskRuntime {
         target_task_id: u64,
         target: &ObjRef,
     ) -> StepInput {
-        let Some(status) = self.tasks.observe(target_task_id) else {
+        let Some(status) = self.tasks.observe_terminal(target_task_id) else {
             return StepInput::Value(Value::Null);
         };
+        Self::terminal_input(ctx, module, target, status)
+    }
+
+    pub(super) fn terminal_input(
+        ctx: &VmContext, module: &Module, target: &ObjRef, status: u8,
+    ) -> StepInput {
+        debug_assert!(is_terminal_status(status));
         match status {
             TASK_COMPLETED => StepInput::Value(read_task_field(target, "_result")),
             TASK_FAULTED | TASK_CANCELED => {
@@ -465,6 +472,13 @@ impl TaskRuntime {
         continuation.store(Value::Object(first_head));
 
         loop {
+            // A different worker can terminate the VM while this driver is parked.
+            if let Err(report) = crate::exec::stack_guard::ensure_running(ctx) {
+                if root_slot_id != 0 {
+                    drop(self.retire_wait(ctx.heap(), root_slot_id));
+                }
+                return Err(anyhow::Error::msg(report));
+            }
             self.poll_timers();
 
             let root_ready = self.wait_slots.ready(root_slot_id);
@@ -524,6 +538,7 @@ impl TaskRuntime {
         let saved_task = ctx.exec().set_current_task_id(0);
         let res = (|| -> Result<StepInput> {
             loop {
+                crate::exec::stack_guard::ensure_running(ctx).map_err(anyhow::Error::msg)?;
                 self.poll_timers();
                 let done = self
                     .tasks

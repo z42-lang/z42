@@ -653,11 +653,16 @@ fn synchronous_rejection_retires_parked_targets_even_after_an_early_wake() {
 
 #[test]
 fn root_driver_retires_an_unfinished_wait_on_task_failure() {
-    check_root_wait_failure(false);
-    check_root_wait_failure(true);
+    check_root_wait_failure(false, false);
+    check_root_wait_failure(true, false);
 }
 
-fn check_root_wait_failure(wake_on_failure: bool) {
+#[test]
+fn settlement_fatal_before_root_dispatch_retires_wait_without_running_work() {
+    check_root_wait_failure(false, true);
+}
+
+fn check_root_wait_failure(wake_on_failure: bool, already_fatal: bool) {
     use crate::exec::async_cont::{capture_frame, Suspension};
     use crate::object::{tokens::FnId, Value};
     use crate::zpkg::ir::{BasicBlock, BuiltinInsn, Instruction, Terminator};
@@ -669,6 +674,7 @@ fn check_root_wait_failure(wake_on_failure: bool) {
     let baseline = ctx.heap().stats().roots_pinned;
     let failing = task_fixture(&ctx, 0);
     rt.spawn_task(&ctx, &failing, 0, &Value::FuncRef(FnId(77)), false).unwrap();
+    let baseline = if already_fatal { ctx.heap().stats().roots_pinned } else { baseline };
     let other = if wake_on_failure { failing } else { target };
     let array = ctx.heap().alloc_array(vec![target, other]);
     assert_eq!(rt.wait_any_settled(&ctx, &array).unwrap(), -1);
@@ -683,13 +689,33 @@ fn check_root_wait_failure(wake_on_failure: bool) {
     });
     capture_frame(&ctx, &f, 0, 0, 0, 0, Suspension::AwaitTask, &[], &[]).unwrap();
     ctx.exec().set_current_task_id(99);
+    if already_fatal {
+        let _ = crate::exec::stack_guard::fatal_error(&ctx, "another worker failed");
+    }
     let error = rt.drive_root_continuation(&ctx, &empty_module()).unwrap_err();
-    assert!(error.to_string().contains("unknown spawned FnId 77"), "{error}");
+    let expected = if already_fatal { "another worker failed" } else { "unknown spawned FnId 77" };
+    assert!(error.to_string().contains(expected), "{error}");
     assert_eq!(ctx.exec().current_task_id(), 99);
     assert!(rt.wait_slots.ids().is_empty());
     assert_eq!(rt.tasks.with(target_id, |r| r.waiters.len()), Some(0));
     assert!(!rt.win_wait_slot(slot, WAIT_READY, 0));
     assert_eq!(ctx.heap().stats().roots_pinned, baseline);
+}
+
+#[test]
+fn settlement_fatal_overrides_ready_sync_and_async_delivery() {
+    use crate::object::Value;
+    let ctx = crate::vm::VmContext::new();
+    let rt = &ctx.core().exec().task_runtime;
+    let task = task_fixture(&ctx, 0);
+    let id = rt.promise_new(ctx.heap(), &task, true).unwrap() as u64;
+    let module = empty_module();
+    rt.complete_task(&ctx, &module, id, super::ExecOutcome::Returned(Some(Value::I64(42))));
+    let _ = crate::exec::stack_guard::fatal_error(&ctx, "another worker failed");
+    for result in [rt.sync_task(&ctx, &module, &task), rt.await_task(&ctx, &module, &task)] {
+        assert!(matches!(result, Err(super::BuiltinError::Internal(ref msg)) if msg.contains("another worker failed")), "{result:?}");
+    }
+    assert_eq!(rt.tasks.with(id, |r| r.exception_observed), Some(false));
 }
 
 #[test]

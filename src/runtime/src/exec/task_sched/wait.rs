@@ -4,7 +4,7 @@ use super::{Arc, BuiltinError, Module, MonitorWaker, NativeData, Ordering, TaskR
     TimerAction, TimerTarget, Value, VmContext, WaitKind, WaitSlot, Weak, PARK_PARKED, PARK_WOKEN_BEFORE_PARK,
     WAIT_READY, WAIT_TIMEOUT, WAIT_CANCELED, TASK_COMPLETED,
     StepInput, is_terminal_status, make_canceled_exception, make_timeout_exception,
-    stitch_awaiter_stack_trace, monotonic_ns, push_park_sentinel, read_task_field};
+    monotonic_ns, push_park_sentinel};
 
 use super::types::{ShardedTable, PARK_UNWINDING, WAIT_WAITING};
 
@@ -214,6 +214,7 @@ impl TaskRuntime {
         module: &Module,
         task_val: &Value,
     ) -> Result<Value, BuiltinError> {
+        crate::exec::stack_guard::ensure_running(ctx).map_err(BuiltinError::Internal)?;
         if let Some(exc) = self.check_pre_wait_cancel_or_timeout(ctx, module) {
             return Err(BuiltinError::Thrown(exc));
         }
@@ -221,21 +222,7 @@ impl TaskRuntime {
 
         // Fast path: check if already in a terminal state without allocating a WaitSlot!
         if let Some(status) = self.tasks.observe_terminal(target_id) {
-            return match status {
-                TASK_COMPLETED => Ok(read_task_field(&task_obj, "_result")),
-                _ => {
-                    let exc = {
-                        let e = read_task_field(&task_obj, "_exception");
-                        if matches!(e, Value::Null) {
-                            make_canceled_exception(ctx, module)
-                        } else {
-                            e
-                        }
-                    };
-                    stitch_awaiter_stack_trace(&exc, ctx, module);
-                    Err(BuiltinError::Thrown(exc))
-                }
-            };
+            return Self::wait_result(Self::terminal_input(ctx, module, &task_obj, status));
         }
 
         let slot_id = self.alloc_id();
@@ -276,6 +263,10 @@ impl TaskRuntime {
         let step = self
             .drive_until_task_done(ctx, module, target_id, &task_obj)
             .map_err(|e| BuiltinError::Internal(e.to_string()))?;
+        Self::wait_result(step)
+    }
+
+    fn wait_result(step: StepInput) -> Result<Value, BuiltinError> {
         match step {
             StepInput::Value(v) => Ok(v),
             StepInput::Thrown(exc) => Err(BuiltinError::Thrown(exc)),

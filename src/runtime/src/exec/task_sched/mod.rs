@@ -28,10 +28,7 @@ use std::sync::{
 };
 
 pub(crate) use cancel::CancellationRegistry;
-pub(crate) use driver::{
-    is_operation_canceled_exception, make_canceled_exception, make_timeout_exception,
-    stitch_awaiter_stack_trace,
-};
+pub(crate) use driver::{make_canceled_exception, make_timeout_exception};
 pub(crate) use task_object::read_task_field;
 use task_object::write_task_field;
 pub(crate) use timer::monotonic_ns;
