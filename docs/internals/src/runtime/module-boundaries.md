@@ -43,7 +43,7 @@ components 命名空间只公开同构建必需的 abi/bridge 子模块，内部
 VM 程序准备、执行角色查询和分析请求通过内部 `components::api`。基线/优化角色绑定由每 VM 的组件注册表保存，
 先验证提供方存在、角色唯一及接口版本/大小/对齐，再创建实例；消费者不传 interp/JIT 的组件 ID。
 附着返回成功但未登记所需引擎仍失败。执行循环继续使用准备时注册的引擎，不逐指令查询组件表。
-引擎注册表及共享执行状态仅在 Runtime crate 内可见。解释器位于 Core 的 `exec::interp`。Cranelift 编译器位于独立的 `z42-jit`，通过 `z42-abi` 与 Core 交互。只有 Core 的 JIT 适配层读取原生挂起帧，共享续体代码禁止依赖 `jit_rt`。解释器、JIT 通过同构建桥登记引擎和 tier，桥要求后端代码覆盖 VM 的使用期。
+引擎注册表及共享执行状态仅在 Runtime crate 内可见。桌面动态构建由 `z42-interp` 通过 C ABI 驱动基本块循环，Core 的 `exec::interp` 保管活动帧并执行块内操作。Cranelift 编译器位于独立的 `z42-jit`，通过 `z42-abi` 与 Core 交互。只有 Core 的 JIT 适配层读取原生挂起帧，共享续体代码禁止依赖 `jit_rt`。解释器、JIT 通过同构建桥登记引擎和 tier，桥要求后端代码覆盖 VM 的使用期。
 `components::api` 在装配时选择解释器和 JIT 适配器，向注册表传入引擎接口。
 `exec` 内只有各自的适配器目录可以直接引用对应的后端模块或后端 crate。
 `tests/architecture.rs` 检查共享执行代码和两个适配器之间的依赖方向。
@@ -157,7 +157,7 @@ C 声明统一维护在 `include/`（宿主声明 `z42_host.h`、组件链接 `z
 
 ### 架构检查
 
-`tests/architecture.rs` 是运行时的集成测试，完整 Runtime 测试与 GREEN 的窄版都运行它。扫描器把 Core `src/`、Tier 2 组件（`z42-jit`、`z42-profiler`、`z42-debugger`）与 Tier 3 独立原生模块（`z42-compression`、`z42-crypto`、`z42-repl`）的生产代码解析成语法树，跳过测试文件与 `cfg(test)` 项，直接验证六类无基线文件的硬不变量（不维护数值快照）：
+`tests/architecture.rs` 是运行时的集成测试，完整 Runtime 测试与 GREEN 的窄版都运行它。扫描器把 Core `src/`、Tier 2 组件（`z42-interp`、`z42-jit`、`z42-profiler`、`z42-debugger`）与 Tier 3 独立原生模块（`z42-compression`、`z42-crypto`、`z42-repl`）的生产代码解析成语法树，跳过测试文件与 `cfg(test)` 项，直接验证六类无基线文件的硬不变量（不维护数值快照）：
 
 - **状态字段可见性**：对 `VmContext`、`VmCore`、`ThreadRuntimeState`、`TypeQueries`、`TaskRuntime`、`ThreadExecState`、`ThreadLocalState`、`ThreadDiagnosticsState` 的生产字段，按结构体、字段名和可见性核对现有跨域例外。调度器目录下以 `Registry` 结尾的结构体及 `TimerDriver` 的存储字段仅限定义模块及其子模块访问，父模块通过操作方法协调，唤醒结果等传输对象可单独传递。执行和诊断状态经 `exec()`、`diagnostics()` 借用。收回字段时同步删除对应例外，禁止以更换字段或扩大可见性抵消收缩。
 - **根目录布局**：`src/` 根目录只允许入口文件 `cli.rs`、`lib.rs`、`main.rs`。
@@ -191,7 +191,7 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 | 测试门面进入生产代码 | 解释器经 `#[path]` 编进核心 crate（`lib.rs`），`z42_test_facade`；`components/backends.rs` 的 `cfg(test)` 来源选项与 `components::api::engine_registry` 测试预注册 | 单测走的不是生产装配路径。目标：解释器采用 JIT 的测试配方后删除门面 |
 | AOT 只广告 | AOT 在 CLI、C ABI、平台能力上报可用但未实现（`components/backends.rs`、`exec/engine.rs`） | 目标：AOT 停止广告 |
 | 泛型在运行期按名字识别 | 导入的泛型实例化没有 TypeId，`is` / `as` 首次判定仍走字符串比较与名字链遍历，之后经 `ThreadRuntimeState` 封装缓存（`metadata/state.rs`）记忆；类型实参是 `String`（`object/types/type_args.rs`）；标记靠字符串替换（`exec/call/type_param_env.rs`）；泛型祖先是属性里的字符串模板（`object/types/type_desc.rs`） | 目标：实例化惰性物化身份，类型实参改成驻留的结构化句柄 |
-| 核心动态库纯 `cdylib` 化（已达成） | TLS/密码学迁出至 `z42-crypto`、CLI 生产重依赖清零、基线解释器内置 Core、全部 Tier 2 组件（`z42-jit` / `z42-profiler` / `z42-debugger`）迁至纯 C ABI 后，`libz42` 已切换为纯 `cdylib`（原生仅导出 `z42_*`、零 `.rustc`、零共享 `libstd-*`） | 已达成终态；后续按需继续收缩可选组件体积与非必需公开面 |
+| 核心动态库纯 `cdylib` 化（已达成） | TLS/密码学迁出至 `z42-crypto`、CLI 生产重依赖清零、桌面动态解释器独立装载、全部 Tier 2 组件（`z42-interp`、`z42-jit` / `z42-profiler` / `z42-debugger`）迁至纯 C ABI 后，`libz42` 已切换为纯 `cdylib`（原生仅导出 `z42_*`、零 `.rustc`、零共享 `libstd-*`） | 已达成终态；后续按需继续收缩可选组件体积与非必需公开面 |
 
 这些是源码中的具体依赖，不是 Cargo 生产依赖环的证明。生产 core 不依赖具体后端，测试 dev-dependency 和
 测试门面的内联路径另行统计。根目录布局、分层禁止边、领域路径与 C ABI 导出由 `tests/architecture.rs` 守住；

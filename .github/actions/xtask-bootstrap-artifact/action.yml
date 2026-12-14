@@ -130,7 +130,7 @@ runs:
         set -euo pipefail
         test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
         bin=artifacts/build/runtime/release-dynamic
-        for lib in libz42 libz42_jit libz42_compression libz42_crypto; do
+        for lib in libz42 libz42_interp libz42_jit libz42_compression libz42_crypto; do
           test -s "$bin/$lib.dylib" || { echo "Missing host library: $lib.dylib" >&2; exit 1; }
         done
         chmod +x "$bin/z42vm"

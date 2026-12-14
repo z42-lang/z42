@@ -50,9 +50,17 @@ graph LR
 - **保留在上层的合理边界**：
   - **冷启动与自举破环**：下载上一版 nightly 种子（`setup-z42-sdk` / `install-z42`）、启动 `.github/ci/xtask` 垫片，
     以及 `z42c` ⇄ `z42.package` 等跨代破环步骤无法交由尚未建好的当前 SDK 自身完成。
-  - **Rust 运行时构建图**：`src/runtime` 由 Cargo 驱动，多平台 target / feature / profile 与静态库图由 `xtask` 编排。
+  - **Rust 运行时**优先使用 Cargo 的原生产物。具体分工见下文。
   - **CI 基础设施**：runner 获取、Swatinem `rust-cache`、GitHub Actions artifact 传递与分支保护聚合门（`ci-ok`）
     属于平台编排层。
+
+### Rust 运行时优先使用 Cargo 原生产物
+
+设计构建流程时，先验证开发者在 `src/runtime` 直接运行 Cargo 能得到哪些可用产物。Cargo 能完成的步骤交给 Cargo，只有原生工具无法满足的部分才由 `xtask` 补充。
+
+- **构建配方**写在 `Cargo.toml` 和 `.cargo/config.toml`。用 Cargo 的目标、特性、profile 和命令别名控制编译与链接。直接复用生成的文件，避免为打包再次编译同一启动器或覆盖原产物。
+- **交付规则**写在 `scripts/packages.toml`。构建后按同一份配置选择平台、库形态、依赖和安装位置，供装包、生成清单和校验共用。具体命令和组件配置见[打包引擎](packaging.md)。
+- **额外加工**限于必要的编排、转换和验证。例如，特性必须隔离时由 `xtask` 依次调用两条 Cargo 命令，多个静态归档需要一起链接时再剔除重复的 Core 对象。新增特殊处理前，先说明直接使用原生产物缺少什么，并验证加工后的包能独立使用。
 
 ## 3. 为什么用 z42 写
 

@@ -98,22 +98,8 @@ fn execute_resumed<const DEBUG: bool>(
         crate::exec::engine::DebugThread,
     )>,
 ) -> Result<ExecOutcome> {
-    let mut block_idx = start_block;
-    if start_instr != 0 {
-        if let Some(outcome) = execute_block::<DEBUG>(
-            ctx, module, func, frame, func.resolved.get(), &mut block_idx, start_instr,
-            #[cfg(feature = "debugger-hooks")]
-            debugger,
-        )? {
-            return Ok(outcome);
-        }
-    }
     execute_blocks::<DEBUG>(
-        ctx,
-        module,
-        func,
-        frame,
-        block_idx,
+        ctx, module, func, frame, start_block, start_instr,
         #[cfg(feature = "debugger-hooks")]
         debugger,
     )
@@ -170,7 +156,7 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
     #[cfg(feature = "debugger-hooks")]
     if let Some(debugger) = debugger.as_ref() {
         return execute_blocks::<true>(
-            ctx, module, func, &mut frame, 0, Some((debugger.backend, debugger.thread)),
+            ctx, module, func, &mut frame, 0, 0, Some((debugger.backend, debugger.thread)),
         );
     }
     execute_blocks::<false>(
@@ -178,7 +164,7 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
         module,
         func,
         &mut frame,
-        0,
+        0, 0,
         #[cfg(feature = "debugger-hooks")]
         None,
     )
@@ -186,13 +172,14 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
 
 // Specialize the dispatch loop so the ordinary path contains no debugger
 // probes, even when the runtime was built with debugger support.
-#[cfg_attr(not(feature = "debugger-hooks"), inline(always))]
+#[inline(always)]
 fn execute_blocks<const DEBUG: bool>(
     ctx: &VmContext,
     module: &Module,
     func: &Function,
     frame: &mut Frame,
-    mut block_idx: usize,
+    block_idx: usize,
+    start_instr: usize,
     #[cfg(feature = "debugger-hooks")] debugger: Option<(
         &dyn crate::exec::engine::DebuggerBackend,
         crate::exec::engine::DebugThread,
@@ -200,14 +187,60 @@ fn execute_blocks<const DEBUG: bool>(
 ) -> Result<ExecOutcome> {
     // The resolved metadata is fixed for this activation.
     let resolved = func.resolved.get();
-    loop {
-        if let Some(outcome) = execute_block::<DEBUG>(
-            ctx, module, func, frame, resolved, &mut block_idx, 0,
+    let step = |mut pc: usize, offset: usize| {
+        match execute_block::<DEBUG>(
+            ctx, module, func, frame, resolved, &mut pc, offset,
             #[cfg(feature = "debugger-hooks")]
             debugger,
-        )? {
-            return Ok(outcome);
+        ) {
+            Ok(None) => Ok(pc),
+            Ok(Some(done)) => Err(Ok(done)),
+            Err(err) => Err(Err(err)),
         }
+    };
+    // The desktop component drives the entry frame. Nested calls already
+    // execute inside its activation: inline the same loop without crossing
+    // the C boundary again on every recursive call.
+    #[cfg(feature = "external-interp")]
+    if ctx.exec().frame_stack_depth() == 1 {
+        let api = ctx.core().exec().engines.interpreter.get()
+            .ok_or_else(|| anyhow::anyhow!("interpreter component not attached"))?;
+        return dynamic_dispatch(api, block_idx, start_instr, step);
+    }
+    z42_interp::dispatch(block_idx, start_instr, step)
+}
+
+// The component controls the PC. Frame references and errors stay on the Core
+// stack. Even an unexpected host panic must not unwind across the C boundary.
+#[cfg(feature = "external-interp")]
+fn dynamic_dispatch<F>(
+    api: &z42_abi::component::InterpreterApi, pc: usize, offset: usize, step: F,
+) -> Result<ExecOutcome>
+where F: FnMut(usize, usize) -> Result<usize, Result<ExecOutcome>> {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use z42_abi::component::INTERP_STOP;
+    struct Activation<F> {
+        step: F,
+        result: Option<std::thread::Result<Result<ExecOutcome>>>,
+    }
+    unsafe extern "C" fn block<F>(ptr: *mut std::ffi::c_void, pc: usize, offset: usize) -> usize
+    where F: FnMut(usize, usize) -> Result<usize, Result<ExecOutcome>> {
+        // SAFETY: execute borrows this activation synchronously and exclusively.
+        let state = unsafe { &mut *ptr.cast::<Activation<F>>() };
+        state.result = Some(match catch_unwind(AssertUnwindSafe(|| (state.step)(pc, offset))) {
+            Ok(Ok(next)) => return next,
+            Ok(Err(result)) => Ok(result),
+            Err(panic) => Err(panic),
+        });
+        INTERP_STOP
+    }
+    let mut state = Activation { step, result: None };
+    // SAFETY: the validated table is leased for this VM. No pointer escapes.
+    unsafe { (api.execute)((&mut state as *mut Activation<F>).cast(), pc, offset, block::<F>) };
+    match state.result {
+        Some(Ok(result)) => result,
+        Some(Err(panic)) => std::panic::resume_unwind(panic),
+        None => anyhow::bail!("interpreter returned without completing the activation"),
     }
 }
 

@@ -1,6 +1,5 @@
-// xtask — runtime 组件图的构建：动态 / 入口 / 移动端动态 / compression 图与共享 std 的暂存
-// （`build runtime`、package、test 共用）。图的落点与 cargo 配方在 runtime_graph.z42，
-// 静态图在 runtime_static.z42；把产物装进包是 package/ 的事。
+// Cargo owns each runtime graph. xtask selects the output and runs extra
+// invocations only when a component cannot share the main feature graph.
 namespace Z42Xtask;
 
 using Std.IO;
@@ -27,7 +26,7 @@ string _componentArtifactExecutable(string json) {
 
 int _componentBuild(string root, string profile) {
     // One graph unifies the shared core's features for both dynamic backends and host.
-    Process build = _componentTargets(_componentCargo("build", root, profile), root)
+    Process build = _componentCargo(root, profile)
         .Arg("--all-targets").Arg("--message-format=json-render-diagnostics");
     // Development targets and every library are in one graph, so transitive
     // dependency features cannot produce a second, incompatible core image.
@@ -39,67 +38,18 @@ int _componentBuild(string root, string profile) {
     return _componentBuildDesktopAux(root, profile, outDir);
 }
 
-// 桌面辅助图（compression / crypto / entry）各有独立 --target-dir，并行编译后统一暂存到 output。
+// The interpreter ABI must not be exported by Core. A separate cargo rustc
+// invocation emits it into the same profile directory, without staging copies.
 int _componentBuildDesktopAux(string root, string profile, string output) {
-    string rid = _detectHostRid();
-    string cargoProf = _componentCargoProfile(root, profile);
-    string dirProf = _componentDirName(root, profile);
-
-    string compTarget = Path.Join(_componentBuildDir(root), "compression");
-    string compCargo = Path.Join(compTarget, dirProf);
-    Process compProc = _componentAliasProc(root, "z42-compression-dynamic")
-        .Arg("--target-dir").Arg(compTarget).Arg("--profile").Arg(cargoProf);
-
-    bool hasCrypto = File.Exists(Path.Join(root, "src/runtime/crates/z42-crypto/Cargo.toml"));
-    string cryptoTarget = Path.Join(_componentBuildDir(root), "crypto");
-    string cryptoCargo = Path.Join(cryptoTarget, dirProf);
-    Process cryptoProc = hasCrypto
-        ? _componentAliasProc(root, "z42-crypto-dynamic").Arg("--target-dir").Arg(cryptoTarget).Arg("--profile").Arg(cargoProf)
-        : null;
-
-    Process entryProc = _componentAliasProc(root, "z42-entry").Arg("--target-dir").Arg(_componentEntryDir(root));
-    if (profile == "release") { entryProc = entryProc.Arg("--release"); }
-    else if (profile != "debug") { entryProc = entryProc.Arg("--profile").Arg(profile); }
-
-    ProcessHandle hComp = compProc.Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Spawn();
-    ProcessHandle hCrypto = hasCrypto ? cryptoProc.Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Spawn() : null;
-    ProcessHandle hEntry = entryProc.Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Spawn();
-
-    int cComp = hComp.Wait().ExitCode;
-    int cCrypto = hasCrypto ? hCrypto.Wait().ExitCode : 0;
-    int cEntry = hEntry.Wait().ExitCode;
-    if (cComp != 0) { return cComp; }
-    if (cCrypto != 0) { return cCrypto; }
-    if (cEntry != 0) { return cEntry; }
-
-    Directory.Create(output);
-    _componentStageSharedModule(compCargo, output, "z42_compression", rid);
-    if (hasCrypto) { _componentStageSharedModule(cryptoCargo, output, "z42_crypto", rid); }
-    string executable = Platform.IsWindows() ? "z42vm.exe" : "z42vm";
-    _componentCopyRequired(Path.Join(_componentEntryOut(root, profile), executable), Path.Join(output, executable));
-    return 0;
-}
-
-void _componentStageSharedModule(string cargo, string destination, string stem, string rid) {
-    string file = _componentLibrary(stem, rid);
-    _componentCopyRequired(Path.Join(cargo, file), Path.Join(destination, file));
-    if (rid.StartsWith("windows-")) {
-        _componentCopyRequired(Path.Join(cargo, stem + ".dll.lib"), Path.Join(destination, stem + ".dll.lib"));
+    foreach (var lib in _rtLibsForRid(root, _detectHostRid())) {
+        string alias = lib.DynamicAlias;
+        if (alias.Length == 0 || !_rtHasForm(lib, "dynamic")) { continue; }
+        int code = _componentAliasProc(root, alias)
+            .Arg("--target-dir").Arg(Path.GetDirectoryName(output))
+            .Arg("--profile").Arg(_componentCargoProfile(root, profile))
+            .Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
+        if (code != 0) { return code; }
     }
-}
-
-// The static-std entry has an isolated compile graph, but one public output:
-// publish the executable beside Core so artifact consumers need no build cache.
-int _componentBuildEntry(string root, string profile, string output) {
-    Process build = _componentAliasProc(root, "z42-entry")
-        .Arg("--target-dir").Arg(_componentEntryDir(root));
-    if (profile == "release") { build = build.Arg("--release"); }
-    else if (profile != "debug") { build = build.Arg("--profile").Arg(profile); }
-    int c = _execIn(build, Path.Join(root, "src/runtime"));
-    if (c != 0) { return c; }
-    Directory.Create(output);
-    string executable = Platform.IsWindows() ? "z42vm.exe" : "z42vm";
-    _componentCopyRequired(Path.Join(_componentEntryOut(root, profile), executable), Path.Join(output, executable));
     return 0;
 }
 
@@ -121,89 +71,6 @@ int _componentBuildStatic(string root, string profile) {
 int _componentBuildPlatform(string root, string rid, string profile) {
     if (_ridCategory(rid) == "desktop") { return _componentBuild(root, profile); }
     if (rid == "browser-wasm") { throw new CliException("browser WASM uses static components; native dynamic loading is unavailable"); }
-    string alias = _componentMobileDynamicAlias(rid);
-    if (alias.Length > 0) {
-        // iOS / iOS-sim 动态图走 [alias]；Android 走下方 cargo-ndk 路径。
-        Process a = _componentAliasProc(root, alias)
-            .Arg("--target").Arg(_ridToCargo(rid))
-            .Arg("--target-dir").Arg(_componentBuildDir(root))
-            .Arg("--profile").Arg(_componentCargoProfile(root, profile))
-            .Env("IPHONEOS_DEPLOYMENT_TARGET", _vReadOr(root, "platform.ios.min_ios", "16.0"));
-        int c = _execIn(a, Path.Join(root, "src/runtime"));
-        if (c != 0) { return c; }
-        c = _componentBuildCompression(root, rid, profile, true);
-        if (c != 0) { return c; }
-        return _componentBuildCrypto(root, rid, profile, true);
-    }
-    string features = "z42/" + _componentPlatformPreset(rid).Replace(",", ",z42/") + ",z42/shared-core";
-    Process build = _componentPlatformCargo("build", root, rid, profile, true)
-        .Arg("-p").Arg("z42").Arg("-p").Arg("z42-profiler").Arg("--lib")
-        .Arg("--no-default-features");
-    if (_componentTargetHasJit(rid)) {
-        build = build.Arg("-p").Arg("z42-jit");
-        features = features + ",z42/jit,z42-jit/shared-core";
-    }
-    int c = _execIn(build.Arg("--features").Arg(features), _componentPlatformWorkingDirectory(root, rid));
-    if (c != 0) { return c; }
-    c = _componentBuildCompression(root, rid, profile, true);
-    if (c != 0) { return c; }
-    return _componentBuildCrypto(root, rid, profile, true);
-}
-
-int _componentBuildCompression(string root, string rid, string profile, bool shared, string destination = "") {
-    return _componentBuildNativeModule(root, rid, profile, shared, "z42-compression", "z42_compression", "compression", destination);
-}
-
-int _componentBuildCrypto(string root, string rid, string profile, bool shared, string destination = "") {
-    if (rid == "browser-wasm") { return 0; }
-    if (!File.Exists(Path.Join(root, "src/runtime/crates/z42-crypto/Cargo.toml"))) { return 0; }
-    return _componentBuildNativeModule(root, rid, profile, shared, "z42-crypto", "z42_crypto", "crypto", destination);
-}
-
-int _componentBuildNativeModule(string root, string rid, string profile, bool shared, string cargoPkg, string stem, string subdir, string destination = "") {
-    string target = Path.Join(shared ? _componentBuildDir(root) : _componentStaticDir(root, rid), subdir);
-    string alias = cargoPkg + (shared ? "-dynamic" : "-static");
-    bool useAlias = !rid.StartsWith("android-");
-    string dirProfile = shared && useAlias && (_ridCategory(rid) == "desktop" || rid.StartsWith("ios"))
-        ? _componentDirName(root, profile) : profile;
-    string cargo = _ridCategory(rid) == "desktop"
-        ? Path.Join(target, dirProfile)
-        : Path.Join(target, _ridToCargo(rid) + "/" + dirProfile);
-    if (destination.Length == 0) { destination = _componentPlatformOut(root, rid, profile, shared); }
-    int c;
-    if (useAlias) {
-        Process a = _componentAliasProc(root, alias)
-            .Arg("--target-dir").Arg(target);
-        if (_ridCategory(rid) != "desktop") { a = a.Arg("--target").Arg(_ridToCargo(rid)); }
-        if (shared) { a = a.Arg("--profile").Arg(_componentCargoProfile(root, profile)); }
-        if (!shared && profile == "release") { a = a.Arg("--release"); }
-        if (rid.StartsWith("ios")) { a = a.Env("IPHONEOS_DEPLOYMENT_TARGET", _vReadOr(root, "platform.ios.min_ios", "16.0")); }
-        c = shared ? _execIn(a, Path.Join(root, "src/runtime")) : _cargoBuildArtifactLog(a, cargo);
-    } else {
-        Process build = _componentPlatformCargo("build", root, rid, profile, shared, target,
-            shared ? "" : Path.Join(cargo, "cargo-artifacts.jsonl"))
-            .Arg("-p").Arg(cargoPkg).Arg("--lib");
-        c = shared ? _execIn(build, _componentPlatformWorkingDirectory(root, rid))
-            : _cargoBuildArtifactLog(build, cargo);
-    }
-
-    if (c != 0) { return c; }
-    Directory.Create(destination);
-    if (shared) {
-        _componentStageSharedModule(cargo, destination, stem, rid);
-    } else {
-        c = _componentStaticArchiveFromRlib(root, rid, profile, stem, cargo);
-        if (c != 0) { return c; }
-        string file = _componentStaticName(stem, rid);
-        _componentCopyRequired(Path.Join(cargo, file), Path.Join(destination, file));
-        _componentCopyRequired(Path.Join(cargo, stem + "-link.txt"), Path.Join(destination, stem + "-link.txt"));
-        // 第三方导入库（_componentStaticArchiveFromRlib 已暂存于 cargo/）随档案进平台目录，
-        // 否则 _componentCopyStaticFiles 在平台目录找不到它们。
-        foreach (var flag in File.ReadAllText(Path.Join(cargo, stem + "-link.txt")).Split(" ")) {
-            if (flag.EndsWith(".lib") && File.Exists(Path.Join(cargo, flag))) {
-                File.Copy(Path.Join(cargo, flag), Path.Join(destination, flag));
-            }
-        }
-    }
-    return 0;
+    Process build = _componentPlatformGraph(root, rid, profile, true);
+    return _execIn(build, Path.Join(root, "src/runtime"));
 }

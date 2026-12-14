@@ -14,16 +14,23 @@ class _RtLib {
     public string Cargo;     // -p 包名
     public string Stem;      // 产物 stem
     public string Kind;      // core | engine | module | tool
-    public string[] Rids;    // 可用目标（类别名或 rid）；tool 用 host-only
+    public string[] Rids;    // 可用目标（类别名或 rid）
     public string[] Requires;
+    public string[] Forms;
+    public string DynamicAlias;
 }
 
-// 注册键顺序 = 声明序（packages.toml 文件序），依赖方向 host ← interp ← jit。
+// 注册键顺序 = 声明序（packages.toml 文件序），构建顺序由 requires 推导。
 _RtLib[] _rtLibs(string root) {
-    TomlValue doc = TomlValue.Parse(File.ReadAllText(Path.Join(root, "scripts/packages.toml")));
+    string path = Path.Join(root, "scripts/packages.toml");
+    TomlValue doc = TomlValue.Parse(File.Exists(path) ? File.ReadAllText(path) : "");
     List<_RtLib> xs = new List<_RtLib>();
     if (doc.ContainsKey("runtime") && doc.Get("runtime").ContainsKey("lib")) {
         TomlValue libs = doc.Get("runtime").Get("lib");
+        // Old benchmark checkouts use separate module aliases. Inspect the
+        // selected workspace, never the xtask producer's Cargo configuration.
+        string config = Path.Join(root, "src/runtime/.cargo/config.toml");
+        TomlValue configDoc = TomlValue.Parse(File.Exists(config) ? File.ReadAllText(config) : "");
         foreach (var name in libs.Keys()) {
             TomlValue n = libs.Get(name);
             _RtLib x = new _RtLib();
@@ -33,6 +40,25 @@ _RtLib[] _rtLibs(string root) {
             x.Kind = _rtStr(n, "kind", "module");
             x.Rids = _rtStrArr(n, "rids", new string[]{ "*" });
             x.Requires = _rtStrArr(n, "requires", new string[0]);
+            x.Forms = _rtStrArr(n, "forms", new string[]{ "static", "dynamic" });
+            x.DynamicAlias = _rtStr(n, "dynamic_alias", "");
+            if (configDoc.ContainsKey("alias") && x.DynamicAlias.Length == 0 && x.Kind == "module"
+                && !n.ContainsKey("forms") && configDoc.Get("alias").ContainsKey(x.Cargo + "-dynamic")) {
+                x.DynamicAlias = x.Cargo + "-dynamic";
+            }
+            if (x.DynamicAlias.Length > 0 && (!configDoc.ContainsKey("alias")
+                || !configDoc.Get("alias").ContainsKey(x.DynamicAlias))) {
+                throw new CliException("unknown Cargo alias for " + name + ": " + x.DynamicAlias);
+            }
+            foreach (var form in x.Forms) {
+                if (form != "static" && form != "dynamic") { throw new CliException("unknown runtime library form: " + form); }
+            }
+            if (x.Forms.Length == 0 || (x.DynamicAlias.Length > 0 && !_rtHasForm(x, "dynamic"))) {
+                throw new CliException("invalid runtime library forms for " + name);
+            }
+            foreach (var prev in xs) {
+                if (x.Stem == prev.Stem) { throw new CliException("duplicate runtime library stem: " + x.Stem); }
+            }
             xs.Add(x);
         }
     }
@@ -48,6 +74,8 @@ _RtLib[] _rtLibs(string root) {
 
 _RtLib _rtMk(string name, string cargo, string stem, string kind, string[] rids, string[] requires) {
     _RtLib x = new _RtLib();
+    x.Forms = new string[]{ "static", "dynamic" };
+    x.DynamicAlias = kind == "module" ? cargo + "-dynamic" : "";
     x.Name = name; x.Cargo = cargo; x.Stem = stem; x.Kind = kind; x.Rids = rids; x.Requires = requires;
     return x;
 }
@@ -73,29 +101,50 @@ bool _rtRidMatch(string spec, string rid) {
     return spec == rid;
 }
 
+bool _rtHasForm(_RtLib lib, string form) {
+    foreach (var f in lib.Forms) { if (f == form) { return true; } }
+    return false;
+}
+
+bool _rtAvailable(_RtLib lib, string rid) {
+    foreach (var spec in lib.Rids) { if (_rtRidMatch(spec, rid)) { return true; } }
+    return false;
+}
+
+_RtLib _rtLookup(_RtLib[] libs, string name) {
+    foreach (var lib in libs) { if (lib.Name == name) { return lib; } }
+    throw new CliException("unknown runtime library: " + name);
+}
+
+string _rtToolFile(string root, string name, string rid) {
+    _RtLib lib = _rtLookup(_rtLibs(root), name);
+    if (lib.Kind != "tool" || !_rtAvailable(lib, rid) || !_rtHasForm(lib, "dynamic")) {
+        throw new CliException("unavailable runtime tool library: " + name + " for " + rid);
+    }
+    return _rtDynamicName(root, lib.Stem, rid);
+}
+
 // 某 rid 实际装配的库组件（tool/host-only 除外），拓扑序（requires 满足者优先）。
 _RtLib[] _rtLibsForRid(string root, string rid) {
     _RtLib[] all = _rtLibs(root);
     List<_RtLib> picked = new List<_RtLib>();
     foreach (var x in all) {
-        if (x.Kind == "tool") { continue; }
-        bool ok = false;
-        foreach (var spec in x.Rids) { if (_rtRidMatch(spec, rid)) { ok = true; } }
-        if (ok) { picked.Add(x); }
+        if (x.Kind != "tool" && _rtAvailable(x, rid)) { picked.Add(x); }
     }
     // 简拓扑：requires 里的键排前（注册表本身声明序已基本有序，这里兜底）。
     List<_RtLib> ordered = new List<_RtLib>();
+    _RtLib[] selected = picked.ToArray();
     while (ordered.Count < picked.Count) {
+        int before = ordered.Count;
         foreach (var x in picked) {
             if (ordered.Contains(x)) { continue; }
             bool ready = true;
             foreach (var r in x.Requires) {
-                _RtLib dep = null;
-                foreach (var y in picked) { if (y.Name == r) { dep = y; } }
-                if (dep != null && !ordered.Contains(dep)) { ready = false; }
+                if (!ordered.Contains(_rtLookup(selected, r))) { ready = false; }
             }
             if (ready) { ordered.Add(x); }
         }
+        if (ordered.Count == before) { throw new CliException("cyclic runtime library dependencies for " + rid); }
     }
     return ordered.ToArray();
 }
@@ -110,7 +159,7 @@ string[] _rtStems(string root, string rid) {
 // jit 矩阵数据化（_componentTargetHasJit 的唯一来源）。
 bool _rtRidHasJit(string root, string rid) {
     foreach (var x in _rtLibs(root)) {
-        if (x.Stem != "z42_jit") { continue; }
+        if (x.Name != "jit") { continue; }
         foreach (var spec in x.Rids) { if (_rtRidMatch(spec, rid)) { return true; } }
         return false;
     }
@@ -188,20 +237,32 @@ _RtPack[] _rtPacks(string root) {
     return xs.ToArray();
 }
 
-// pack 在某 rid 下的实际 stem 集（pack.components × lib.rids）。
-string[] _rtPackStems(string root, string packName, string rid) {
-    _RtPack[] packs = _rtPacks(root);
-    _RtPack pack = null;
-    foreach (var p in packs) { if (p.Name == packName) { pack = p; } }
-    if (pack == null) { throw new CliException("unknown runtime pack: " + packName); }
+_RtPack _rtPack(string root, string name) {
+    foreach (var pack in _rtPacks(root)) { if (pack.Name == name) { return pack; } }
+    throw new CliException("unknown runtime pack: " + name);
+}
+
+_RtLib[] _rtPackLibs(string root, _RtPack pack, string rid) {
+    _RtLib[] libs = _rtLibs(root);
+    List<_RtLib> xs = new List<_RtLib>();
+    List<string> seen = new List<string>();
+    foreach (var key in pack.Components) {
+        _RtLib lib = _rtLookup(libs, key);
+        if (lib.Kind == "tool" || seen.Contains(key)) { throw new CliException("invalid runtime pack component: " + key); }
+        seen.Add(key);
+        if (_rtAvailable(lib, rid)) { xs.Add(lib); }
+    }
+    _RtLib[] selected = xs.ToArray();
+    foreach (var lib in selected) {
+        foreach (var dep in lib.Requires) { _rtLookup(selected, dep); }
+    }
+    return selected;
+}
+
+string[] _rtPackStems(string root, string packName, string rid, string form = "") {
     List<string> xs = new List<string>();
-    foreach (var libName in pack.Components) {
-        foreach (var lib in _rtLibs(root)) {
-            if (lib.Name != libName) { continue; }
-            foreach (var spec in lib.Rids) {
-                if (_rtRidMatch(spec, rid)) { xs.Add(lib.Stem); break; }
-            }
-        }
+    foreach (var lib in _rtPackLibs(root, _rtPack(root, packName), rid)) {
+        if (form.Length == 0 || _rtHasForm(lib, form)) { xs.Add(lib.Stem); }
     }
     return xs.ToArray();
 }
@@ -216,21 +277,23 @@ string _rtOutputBuiltin(string kind) {
     if (kind == "workspace") { return "."; }
     if (kind == "dynamic") { return "components"; }
     if (kind == "static") { return "components/static"; }
-    if (kind == "entry") { return "components/entry"; }
-    if (kind == "debugger") { return "components/debugger"; }
     if (kind == "tests") { return "components/tests/runtime"; }
     throw new CliException("[runtime.output]: unknown runtime build graph: " + kind);
 }
 
 // 某张图在 [runtime.output] 里的值（相对镜像根）。
-string _rtOutputTarget(string root, string kind) {
+string _rtOutputTarget(string root, string kind, bool validate = false) {
     string builtin = _rtOutputBuiltin(kind);
     string path = Path.Join(root, "scripts/packages.toml");
     if (!File.Exists(path)) { return builtin; }
     TomlValue doc = TomlValue.Parse(File.ReadAllText(path));
     if (!doc.ContainsKey("runtime") || !doc.Get("runtime").ContainsKey("output")) { return builtin; }
     TomlValue output = doc.Get("runtime").Get("output");
-    foreach (var key in output.Keys()) { _rtOutputBuiltin(key); }
+    // check runtime-output validates our full schema. An A/B checkout may declare graphs that
+    // this version never requests. The requested graph is always checked above.
+    if (validate) {
+        foreach (var key in output.Keys()) { _rtOutputBuiltin(key); }
+    }
     return output.ContainsKey(kind) ? output.Get(kind).AsString() : builtin;
 }
 

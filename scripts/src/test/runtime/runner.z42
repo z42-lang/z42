@@ -27,13 +27,14 @@ Process _runtimeTestCargoFor(string verb, string targetDir) {
 
 string _runtimeTestTarget() { return _rtTargetDir(_root(), "tests"); }
 
-// 编译样例的宿主与被测的 debug harness 分开。只接受同一 release 构建目录的启动器与 Core。
+// 编译样例的宿主与被测的 debug harness 分开。只接受同一 release 构建目录的启动器、Core 与解释器。
 string _fixtureCore(string root) {
     return Path.Join(_runtimeOut(root, "release"), _componentLibrary("z42"));
 }
 
 bool _fixtureHostReady(string root) {
-    return File.Exists(_builtVm(root, "release")) && File.Exists(_fixtureCore(root));
+    return File.Exists(_builtVm(root, "release")) && File.Exists(_fixtureCore(root))
+        && File.Exists(Path.Join(_runtimeOut(root, "release"), _componentLibrary("z42_interp")));
 }
 
 int _emitRuntimeFixture(string root, string name, string output) {

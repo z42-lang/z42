@@ -11,7 +11,7 @@
 | z42-profiler | component | CPU 采样与堆分析（纯 C ABI，零 Core 依赖）；通过 components::api 按需准备 |
 | z42-debugger | component | 调试器后端（纯 C ABI，零 Core 依赖）；通过 components::api 按需准备 |
 | z42-jit | component | Cranelift JIT 编译器（纯 C ABI，零 Core 依赖）；通过 components::api 按需准备 |
-| z42-interp | VM 模块 | 只依赖 z42-zpkg 的解释器块尾融合计划与终结指令解码，直接编译进运行时 |
+| z42-interp | 解释器 | 融合计划、终结指令解码与块分派，桌面通过同一 crate 的 C ABI 入口驱动，普通和调试会话共用 |
 | z42-zpkg | VM 模块 | 直接 Rust 引用的 zpkg/zbc/zsym、静态 IR 和 PackageImage；无 VM 依赖 |
 | z42-abi | 配套协议模块 | 直接引用的 no_std C ABI 布局、模块描述符和值；不执行注册 |
 | z42-rs | 配套 SDK 模块 | Rust native 编写辅助，封装值/错误/回调，不链接 VM |
@@ -22,7 +22,7 @@
 
 ## 依赖关系
 
-基线解释器内置于 Core `src/exec/interp/`；全部 Tier 2 组件后端（`z42-jit` / `z42-profiler` / `z42-debugger`）与 Tier 3 独立库均只依赖 `z42-abi`（零 `z42` Core 依赖），通过纯 C ABI 协议表由 Core 按需装载与调用。
+桌面动态 Core 从 native 加载解释器分派组件，静态和移动端直接链接分派函数。独立后端通过 `z42-abi` 的 C ABI 协议表与 Core 交互，不依赖 `z42`。
 
 后端 crate 之间禁止直接 Cargo 依赖，范围包括 `dev-dependencies`。后端单测通过 Core 接口注入测试实现，真实的跨后端对照测试由 Runtime 集成测试装配组件，再通过 Core 接口调用。
 

@@ -9,7 +9,7 @@ internal static class DebugCommand {
             return 2;
         }
         string root = EditorInstall.SdkRoot();
-        string debugDir = Path.Join(root, "programs/z42d/debug-native");
+        string debugDir = Path.Join(root, "native");
         string vm = Path.Join(root, Platform.IsWindows() ? "bin/z42vm.exe" : "bin/z42vm");
         string extension = Platform.IsWindows() ? ".dll" : (Platform.IsMacOS() ? ".dylib" : ".so");
         string prefix = Platform.IsWindows() ? "" : "lib";

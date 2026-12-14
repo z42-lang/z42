@@ -1,5 +1,25 @@
 //! Interpreter execution plans and control flow over decoded bytecode.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+
+#[cfg(any(test, feature = "dynamic"))]
+#[allow(unsafe_code)]
+mod component;
+
+/// A continuation may begin halfway through a block. Every subsequent
+/// transfer, including a backedge to that same block, starts at instruction 0.
+#[inline(always)]
+pub fn dispatch<T>(
+    mut block: usize, mut offset: usize, mut step: impl FnMut(usize, usize) -> Result<usize, T>,
+) -> T {
+    loop {
+        match step(block, offset) {
+            Ok(next) => block = next,
+            Err(done) => return done,
+        }
+        offset = 0;
+    }
+}
+
 mod control;
 pub use control::{decode_exit, BlockExit};
 

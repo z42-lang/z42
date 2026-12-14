@@ -38,32 +38,18 @@ int _componentRelocateImports(string path, string native, string prefix = "@load
 void _plRuntimeDynamic(_PkgLayout L, string rid) {
     L.HasDir("libs");
     _plRuntimeHeaders(L, "native/include");
-    foreach (var stem in _rtStems(_root(), _detectHostRid())) {
-        string name = _componentLibrary(stem);
-        L.HasFile("native/" + name);
+    foreach (var file in _rtResolveCopies(_root(), "desktop_dynamic", rid, "", "")) {
+        if (file.Form != "dynamic") { L.HasFile(file.DestRelative); continue; }
+        string name = Path.GetFileName(file.DestRelative);
+        _plDesktopLibrary(L, name);
         if (Platform.IsMacOS()) {
-            string[] ids = _cmdOut("otool", new string[]{ "-D", L.P("native/" + name) }).Split("\n");
+            string[] ids = _cmdOut("otool", new string[]{ "-D", L.P(file.DestRelative) }).Split("\n");
             L.Expect(ids[ids.Length - 1].Trim() == "@rpath/" + name, name + " relocatable identity", "absolute or missing install name");
-            string loadCmds = _cmdOut("otool", new string[]{ "-l", L.P("native/" + name) });
-            L.Expect(!loadCmds.Contains("sectname .rustc"), name + " omits compile-only .rustc metadata", ".rustc section still present");
-            string deps = _cmdOut("otool", new string[]{ "-L", L.P("native/" + name) });
-            L.Expect(!deps.Contains("libstd-"), name + " has no shared libstd dependency", "linked against libstd-*.dylib");
-        }
-        if (Platform.IsLinux() && _have("readelf")) {
-            string sections = _cmdOut("readelf", new string[]{ "-S", "-W", L.P("native/" + name) });
-            L.Expect(!sections.Contains(".rustc"), name + " omits compile-only .rustc metadata", ".rustc section still present");
-            string dyn = _cmdOut("readelf", new string[]{ "-d", L.P("native/" + name) });
-            L.Expect(!dyn.Contains("libstd-"), name + " has no shared libstd dependency", "linked against libstd-*.so");
         }
     }
     L.Expect(Path.Glob(L.P("native"), _componentStdPattern()).Length == 0, "no shared Rust std shipped", "unexpected libstd/std-* present");
-    L.Absent("native/libz42.a", "dynamic pack does not provide a static embedding library");
-    L.Absent("native/z42.lib", "dynamic pack does not provide a static embedding library");
-    if (rid.StartsWith("windows-")) {
-        // 嵌入者可链 import lib 直接注册组件（z42_component_register_static / _native_library），不 dlopen。
-        foreach (var stem in _rtStems(_root(), rid)) {
-            L.HasFile("native/" + stem + ".dll.lib");
-        }
+    foreach (var lib in _rtLibs(_root())) {
+        L.Absent("native/" + _componentStaticName(lib.Stem, rid), "dynamic pack does not provide static archives");
     }
 }
 

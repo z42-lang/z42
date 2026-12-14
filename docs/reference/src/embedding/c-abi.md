@@ -312,15 +312,15 @@ static int32_t resolve_file(const Z42FileRequest* request,
 
 选择目标 Runtime 包，按包内 `manifest.toml` 提供的归档顺序、链接参数和初始化入口链接。组件、核心和共享库使用同一构建的产物。各平台的链接方式、文件名和可用组件见 [workload 文档](https://github.com/z42-lang/z42/blob/main/src/toolchain/workload/README.md)。
 
-自行组装静态 Runtime 时，在加载程序前登记所选执行组件。解释器工厂的登记示例如下。
+桌面动态 Core 需要同包的 `z42_interp`。直接链接共享库时，加载程序前通过 `z42_component_register_shared(Z42_COMPONENT_INTERP, z42_interp_init)` 登记。桌面静态归档、移动端及 WASM 的解释器编入 Core。静态宿主在加载程序前调用 `z42_linked_components_init()` 登记归档携带的后端。自行组合时，若目标支持 JIT 且已链接 JIT 归档，可显式登记其工厂。
 
 ```c
 #include <z42.h>
 uint32_t status = z42_component_register_static(
-    Z42_COMPONENT_INTERP, z42_interp_init);
+    Z42_COMPONENT_JIT, z42_jit_init);
 ```
 
-JIT 组合同时登记解释器与 JIT。直接链接共享组件时使用 `z42_component_register_shared`。组件工厂及其回调须在整个进程期间有效。空工厂返回 `Z42_COMPONENT_INVALID_ARGUMENT`，冲突登记返回 `Z42_COMPONENT_ERROR`，重复登记同一个工厂返回 `Z42_COMPONENT_OK`。登记不改写宿主错误槽，运行时在装配时校验构建身份和 ABI。默认静态组合的初始化入口由包清单给出。
+直接链接共享组件时使用 `z42_component_register_shared`。组件工厂及其回调须在整个进程期间有效。空工厂返回 `Z42_COMPONENT_INVALID_ARGUMENT`，冲突登记返回 `Z42_COMPONENT_ERROR`，重复登记同一个工厂返回 `Z42_COMPONENT_OK`。登记不改写宿主错误槽，运行时在装配时校验构建身份和 ABI。默认静态组合的初始化入口由包清单给出。
 
 原生模块通过 `z42_native_register_static` 或 `z42_native_register_shared` 登记模块自注册入口（`Z42NativeModuleEntry`）。下面以静态组装的压缩模块为例。
 

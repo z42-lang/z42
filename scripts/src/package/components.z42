@@ -25,7 +25,7 @@ int _packageDynamicRuntime(string rid, string profile, bool noBuild, bool verify
     string native = Path.Join(pkg, "native");
     Directory.Create(native);
     string cargo = _componentCargoOut(root, profile);
-    _componentInstallLibraries(cargo, pkg, true);
+    _rtExecuteCopies(_rtResolveCopies(root, "desktop_dynamic", rid, cargo, ""), pkg, true);
     _copyAbiHeaders(root, Path.Join(native, "include"));
     c = _pkgCopyLibs(_libsDir(root), pkg); if (c != 0) { return c; }
     c = _componentRelocate(native); if (c != 0) { return c; }
@@ -35,27 +35,12 @@ int _packageDynamicRuntime(string rid, string profile, bool noBuild, bool verify
     return 0;
 }
 
-// importLibs：Windows 下是否随包拷动态库的导入库（<stem>.dll.lib）。runtime 包要
-// （嵌入者直接链接组件而非 dlopen，见统一 z42.h 的组件及 native 登记协议）；
-// SDK 运行已链接的 z42vm，不分发供嵌入者链接的导入库。
-void _componentInstallLibraries(string cargo, string pkg, bool importLibs = false) {
-    // R1 统一复制器入口：动态闭包（纯 cdylib，可选 Windows import lib）。
-    string rid = _detectHostRid();
-    _RtCopy[] closure = _rtResolveClosure(_root(), rid, cargo);
-    _rtExecuteCopies(closure, pkg, true);
-    if (importLibs && rid.StartsWith("windows-")) {
-        foreach (var c in closure) {
-            string il = _rtImportLibName(_root(), c.Stem);
-            _componentCopyRequired(Path.Join(cargo, il), Path.Join(Path.Join(pkg, "native"), il));
-        }
-    }
-}
-
 // 移动端（iOS / Android）的动态组件（纯 cdylib，不分发共享 std）。
 void _componentInstallPlatform(string root, string native, string rid, string profile) {
     string cargo = _componentPlatformOut(root, rid, profile, true);
-    foreach (var stem in _rtStems(_root(), rid)) {
-        if (stem == "z42_jit" && !_componentTargetHasJit(rid)) { continue; }
+    foreach (var lib in _rtPackLibs(root, _rtPack(root, "android"), rid)) {
+        if (!_rtHasForm(lib, "dynamic")) { continue; }
+        string stem = lib.Stem;
         string name = _componentLibrary(stem, rid);
         _componentCopyRequired(Path.Join(cargo, name), Path.Join(native, name));
     }
@@ -70,9 +55,11 @@ void _componentCopyStaticLibraries(string root, string native, string rid, strin
 // [components.<stem>].link_flags。
 void _componentCopyStaticFiles(string cargo, string native, string rid) {
     List<string> stems = new List<string>();
-    foreach (var stem in _rtStems(_root(), rid)) {
+    foreach (var lib in _rtLibsForRid(_root(), rid)) {
+        if (!_rtHasForm(lib, "static")) { continue; }
+        string stem = lib.Stem;
         stems.Add(stem);
-        if (stem == "z42") { continue; }   // host 归档由各平台打包器自行放置；z42-link.txt 第三方导入库仍需随包
+        if (lib.Kind == "core") { continue; }
         string name = _componentStaticName(stem, rid);
         _componentCopyRequired(Path.Join(cargo, name), Path.Join(native, name));
     }

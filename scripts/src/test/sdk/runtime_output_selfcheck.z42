@@ -26,18 +26,17 @@ string _rtOutputExpect(string tree, string rel) {
     return rel == "." ? mirror : Path.Join(mirror, rel);
 }
 
-// ① 没有 packages.toml：五张图都是内置默认，生产 helper 落在与写死时相同的位置。
+// ① 没有 packages.toml：四张图都是内置默认，生产 helper 落在与写死时相同的位置。
 void _rtOutputCheckBuiltin(string root, string staticName) {
     string bare = _rtOutputFixture(root, "rt-output-bare", "");
-    string[] kinds = new string[]{ "workspace", "dynamic", "static", "entry", "tests" };
-    string[] builtins = new string[]{ ".", "components", "components/static", "components/entry", "components/tests/runtime" };
+    string[] kinds = new string[]{ "workspace", "dynamic", "static", "tests" };
+    string[] builtins = new string[]{ ".", "components", "components/static", "components/tests/runtime" };
     for (int i = 0; i < kinds.Length; i = i + 1) {
         _gateAssert(_rtTargetDir(bare, kinds[i]) == _rtOutputExpect(bare, builtins[i]),
             "a tree without packages.toml keeps the builtin layout: " + kinds[i]);
     }
     _gateAssert(_runtimeOut(bare, "release") == _rtOutputExpect(bare, "release-dynamic"), "the workspace graph hosts z42vm");
     _gateAssert(_componentCargoOut(bare, "debug") == _rtOutputExpect(bare, "components/debug"), "the dynamic graph hosts the components");
-    _gateAssert(_componentEntryOut(bare, "debug") == _rtOutputExpect(bare, "components/entry/debug"), "the entry graph hosts the standalone z42vm");
     _gateAssert(_componentStaticDir(bare, _detectHostRid()) == _rtOutputExpect(bare, "components/static"), "the static graph hosts the desktop archives");
     _gateAssert(_componentStaticArchive(bare, _componentCargoOut(bare, "release")) == _rtOutputExpect(bare, "components/static/release/examples/" + staticName),
         "the static archive sits under the static graph, beside the dynamic output dir");
@@ -46,12 +45,11 @@ void _rtOutputCheckBuiltin(string root, string staticName) {
 // ② 写了表：各图跟着走；缺键回落；未知键与「静态图不在动态图之下」都报错。
 void _rtOutputCheckTable(string root, string staticName) {
     string custom = _rtOutputFixture(root, "rt-output-custom",
-        "[runtime.output]\nworkspace = \"out/host\"\ndynamic = \"out/graph\"\nstatic = \"out/graph/libs\"\nentry = \"out/graph/z42vm\"\ntests = \"out/graph/test\"\n");
+        "[runtime.output]\nworkspace = \"out/host\"\ndynamic = \"out/graph\"\nstatic = \"out/graph/libs\"\ntests = \"out/graph/test\"\n");
     _gateAssert(_rtTargetDir(custom, "workspace") == _rtOutputExpect(custom, "out/host")
         && _runtimeOut(custom, "debug") == _rtOutputExpect(custom, "out/host/debug"), "z42vm follows the workspace entry");
     _gateAssert(_componentCargoOut(custom, "debug") == _rtOutputExpect(custom, "out/graph/debug"), "the dynamic graph follows the table");
     _gateAssert(_componentStaticDir(custom, _detectHostRid()) == _rtOutputExpect(custom, "out/graph/libs"), "the static graph follows the table");
-    _gateAssert(_componentEntryOut(custom, "debug") == _rtOutputExpect(custom, "out/graph/z42vm/debug"), "the entry graph follows the table");
     _gateAssert(_rtTargetDir(custom, "tests") == _rtOutputExpect(custom, "out/graph/test"), "the unit-test graph follows the table");
     _gateAssert(_componentStaticArchive(custom, _componentCargoOut(custom, "release")) == _rtOutputExpect(custom, "out/graph/libs/release/examples/" + staticName),
         "the static archive is located from the dynamic output dir under a custom table");
@@ -61,10 +59,12 @@ void _rtOutputCheckTable(string root, string staticName) {
         && _rtTargetDir(partialTable, "dynamic") == _rtOutputExpect(partialTable, "components"), "keys the table omits keep the builtin layout");
 
     bool rejected = false;
-    try { _rtTargetDir(_rtOutputFixture(root, "rt-output-typo", "[runtime.output]\nstatik = \"x\"\n"), "dynamic"); }
+    try { _rtOutputTarget(_rtOutputFixture(root, "rt-output-typo", "[runtime.output]\nstatik = \"x\"\n"), "dynamic", true); }
     catch (Exception e) { rejected = true; }
     _gateAssert(rejected, "an unknown key in the table is an error, not a silent fallback");
 
+    string oldTree = _rtOutputFixture(root, "rt-output-base", "[runtime.output]\ndebugger='old'\nentry='old/entry'\nworkspace='base'\n");
+    _gateAssert(_rtOutputTarget(oldTree, "workspace") == "base", "unused historical graphs do not block bench prepare");
     string apart = _rtOutputFixture(root, "rt-output-apart", "[runtime.output]\nstatic = \"elsewhere\"\n");
     _gateAssert(_rtTargetDir(apart, "dynamic") == _rtOutputExpect(apart, "components"), "a misplaced static graph does not break the dynamic graph");
     rejected = false;
@@ -75,7 +75,7 @@ void _rtOutputCheckTable(string root, string staticName) {
 
 // ③ 真树：仓库里的表自洽，生产 helper 与它说的是同一条路径，布局树里也查得到各张图。
 void _rtOutputCheckRepository(string root, string staticName) {
-    string[] kinds = new string[]{ "workspace", "dynamic", "static", "entry", "tests" };
+    string[] kinds = new string[]{ "workspace", "dynamic", "static", "tests" };
     LayoutEntriesZ entries = _layoutEntries(root);
     foreach (var kind in kinds) {
         string dir = _rtTargetDir(root, kind);
@@ -91,6 +91,7 @@ void _rtOutputCheckRepository(string root, string staticName) {
 
 int _testRuntimeOutput() {
     string staticName = Platform.IsWindows() ? "z42.lib" : "libz42.a";
+    _rtOutputTarget(_root(), "workspace", true);
     _rtOutputCheckBuiltin(_root(), staticName);
     _rtOutputCheckTable(_root(), staticName);
     _rtOutputCheckRepository(_root(), staticName);

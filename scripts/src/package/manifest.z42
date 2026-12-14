@@ -45,29 +45,29 @@ void _rtEmitRuntimeManifest(string pkgDir, string rid, string profile, string ve
     // 静态链接配方：先调 init 登记静态组件工厂，再按 archives 顺序链接。
     List<string> archives = new List<string>();
     // 每个 stem 一张表（TOML 表不可重复）：static / dynamic 子键按包内实际文件有无。
-    List<string> compStems = new List<string>();
-    foreach (var stem in new string[]{ "z42_jit", "z42_profiler", "z42_compression", "z42_crypto", "z42" }) {
-        if (stem == "z42_jit" && !_componentTargetHasJit(rid)) { continue; }
-        if (stem == "z42_crypto" && rid == "browser-wasm") { continue; }
-        string sname = _componentStaticName(stem, rid);
-        string dname = _componentLibrary(stem, rid);
-        bool hasStatic = File.Exists(Path.Join(native, sname));
-        bool hasDynamic = File.Exists(Path.Join(native, dname));
-        if (!hasStatic && !hasDynamic) { continue; }
-        if (hasStatic && stem != "z42") { archives.Add("native/" + sname); }
-        compStems.Add(stem);
+    _RtLib[] libs = _rtLibsForRid(_root(), rid);
+    List<string> owned = new List<string>();
+    string coreArchive = "";
+    foreach (var lib in libs) {
+        string file = _componentStaticName(lib.Stem, rid);
+        owned.Add(file);
+        owned.Add(_rtImportLibName(_root(), lib.Stem));
+        if (!_rtHasForm(lib, "static") || !File.Exists(Path.Join(native, file))) { continue; }
+        if (lib.Kind == "core") { coreArchive = "native/" + file; }
+        else { archives.Add("native/" + file); }
     }
-    string hostStaticName = _componentStaticName("z42", rid);
-    if (File.Exists(Path.Join(native, hostStaticName))) { archives.Add("native/" + hostStaticName); }
+    if (coreArchive.Length > 0) { archives.Add(coreArchive); }
     l.Add("[link.static]");
     l.Add("init = \"z42_linked_components_init\"");
     l.Add("archives = [" + _rtQuoteJoin(archives) + "]");
     l.Add("");
-    foreach (var stem in compStems) {
+    foreach (var lib in libs) {
+        string stem = lib.Stem;
         string sname = _componentStaticName(stem, rid);
         string dname = _componentLibrary(stem, rid);
-        bool hasStatic = File.Exists(Path.Join(native, sname));
-        bool hasDynamic = File.Exists(Path.Join(native, dname));
+        bool hasStatic = _rtHasForm(lib, "static") && File.Exists(Path.Join(native, sname));
+        bool hasDynamic = _rtHasForm(lib, "dynamic") && File.Exists(Path.Join(native, dname));
+        if (!hasStatic && !hasDynamic) { continue; }
         l.Add("[components." + stem + "]");
         if (hasStatic) { l.Add("static = \"native/" + sname + "\""); }
         if (hasDynamic) { l.Add("dynamic = \"native/" + dname + "\""); }
@@ -83,9 +83,9 @@ void _rtEmitRuntimeManifest(string pkgDir, string rid, string profile, string ve
     if (headers.Count > 0) { l.Add("headers = [" + _rtQuoteJoin(headers) + "]"); }
     List<string> importLibs = new List<string>();
     if (rid.StartsWith("windows-")) {
-        foreach (var stem in new string[]{ "z42", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
-            if (stem == "z42_jit" && !_componentTargetHasJit(rid)) { continue; }
-            if (File.Exists(Path.Join(native, stem + ".dll.lib"))) { importLibs.Add("native/" + stem + ".dll.lib"); }
+        foreach (var lib in libs) {
+            string file = _rtImportLibName(_root(), lib.Stem);
+            if (_rtHasForm(lib, "dynamic") && File.Exists(Path.Join(native, file))) { importLibs.Add("native/" + file); }
         }
     }
     if (importLibs.Count > 0) { l.Add("import_libs = [" + _rtQuoteJoin(importLibs) + "]"); }
@@ -93,10 +93,7 @@ void _rtEmitRuntimeManifest(string pkgDir, string rid, string profile, string ve
     List<string> thirdParty = new List<string>();
     foreach (var f in Path.Glob(native, "*.lib")) {
         string n = Path.GetFileName(f);
-        if (n != "z42.lib" && n != "z42.dll.lib"
-            && n != "z42_profiler.dll.lib" && n != "z42_profiler.lib" && n != "z42_jit.dll.lib"
-            && n != "z42_compression.dll.lib" && n != "z42_compression.lib"
-            && n != "z42_crypto.dll.lib" && n != "z42_crypto.lib") {
+        if (!owned.Contains(n)) {
             thirdParty.Add("native/" + n);
         }
     }
