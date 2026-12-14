@@ -651,6 +651,7 @@ blob 紧凑排列，每个元素就是独立 blob 的布局，引用叶子是元
 - **foreach over struct[]**（`foreach(P p in arr)`）：foreach 数组路径对值 struct 循环变量发的 AsCast，runtime
   `as_cast` 加 `StructRefHeap` 臂 → `copy_array_elem_out` 把元素拷出到当前帧 arena StructRef（值副本，循环变量非
   别名进数组）。runtime-only、格式中立，golden `struct_array.z42` foreach 段验（含 `foreach{e.x=999}` 不动数组）。
+- **反射和委托的结构体返回**：调用方只提供逻辑实参时，运行时按调用模块的声明解析返回布局，分配临时返回槽。同步返回时先装箱再回收槽。挂起时由续体保存活动值，恢复时完成装箱。显式传入的调用方返回槽仍归调用方所有。反射读写装箱字段时，布局解析也包含入口模块声明。
 - **装箱引用身份 + struct 字段反射**：`BoxedStruct` 改共享 `ScriptObject`
   + `FieldInfo.GetValue/SetValue` 反射装箱 struct 字段（见下「装箱引用身份 + struct 字段反射」节）。
 - **对象内联 struct 字段反射**：反射 `GetValue/SetValue` 读写

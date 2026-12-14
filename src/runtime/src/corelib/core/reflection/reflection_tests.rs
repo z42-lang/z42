@@ -479,3 +479,103 @@ fn synchronous_reflection_rejects_only_the_suspended_outcome() {
         assert!(matches!(synchronous_result(&ctx, ExecOutcome::Returned(None), site), Ok(Value::Null)));
     }
 }
+
+fn entry_struct_call() -> (std::pin::Pin<Box<VmContext>>, crate::metadata::Function) {
+    use crate::object::{StructFieldLayout, StructTypeLayout, TypeDescCold};
+    use crate::zpkg::ir::{BasicBlock, Terminator, CLASS_FLAG_STRUCT, METHOD_FLAG_SRET};
+    let mut module = crate::metadata::Module::new(crate::zpkg::image::ModuleData {
+        name: "test".into(), string_pool: vec![], classes: vec![], func_index: Default::default(),
+    }, vec![], Default::default());
+    let mut td = td_with_flags("Entry.Point", CLASS_FLAG_STRUCT);
+    Arc::make_mut(&mut td).fields.push(crate::object::FieldSlot {
+        name: "X".into(), type_tag: "int".into(), visibility: 0,
+    });
+    Arc::make_mut(&mut td).field_index.insert("X".to_string(), 0);
+    Arc::make_mut(&mut td).cold = Some(Box::new(TypeDescCold {
+        struct_layout: Some(Arc::new(StructTypeLayout {
+            size: 4, ref_offsets: Box::new([]), ref_kinds: Box::new([]),
+            fields: Box::new([StructFieldLayout { offset: 0, size: 4, kind: 0 }]),
+            union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
+        })),
+        ..Default::default()
+    }));
+    module.type_registry.insert(td.name.clone(), td);
+    let mut function = crate::exec::stack::stack_tests::test_function("Make", &[], vec![]);
+    function.ret_type = "Entry.Point".into();
+    function.method_flags = METHOD_FLAG_SRET;
+    function.blocks.push(BasicBlock {
+        label: "entry".into(), instructions: vec![], terminator: Terminator::Ret { reg: None },
+    });
+    (VmContext::with_module(module), function)
+}
+
+#[test]
+fn erased_struct_result_via_reflection_keeps_entry_identity() {
+    let (ctx, function) = entry_struct_call();
+    let _guard = crate::gc::ambient::HeapGuard::enter(ctx.heap());
+    let before = ctx.exec().struct_arena_mark();
+    let result = invoke_function(&ctx, &function, &[], &[]).unwrap();
+    assert_eq!(ctx.exec().struct_arena_mark(), before);
+    let Value::BoxedStruct(object) = result else { panic!("missing reflected result") };
+    assert!(std::ptr::eq(object.type_desc(), ctx.module().unwrap().type_registry["Entry.Point"].as_ref()));
+}
+
+#[test]
+fn erased_struct_result_can_be_updated_through_reflection() {
+    let (ctx, _) = entry_struct_call();
+    let _guard = crate::gc::ambient::HeapGuard::enter(ctx.heap());
+    let base = exec::ops::box_struct_blob(&ctx, "Entry.Point", &[0; 4], &[]).unwrap();
+    let Value::BoxedStruct(object) = base else { panic!("missing box") };
+    super::accessors::boxed_struct_field_set(&ctx, &base, &object, "X", &Value::I64(42)).unwrap();
+    assert_eq!(exec::ops::boxed_struct_field_get(&ctx, &object, "X").unwrap(), Value::I64(42));
+}
+
+#[test]
+fn erased_struct_result_via_delegate_keeps_caller_identity() {
+    let (ctx, function) = entry_struct_call();
+    let _guard = crate::gc::ambient::HeapGuard::enter(ctx.heap());
+    let module = ctx.module().unwrap();
+    let outcome = exec::indirect_return::invoke(&ctx, module, &function, 0, 1, vec![]).unwrap();
+    let ExecOutcome::Returned(Some(Value::BoxedStruct(object))) = outcome else { panic!("missing delegate result") };
+    assert!(std::ptr::eq(object.type_desc(), module.type_registry["Entry.Point"].as_ref()));
+}
+
+#[test]
+fn erased_struct_result_releases_only_its_own_slot_on_every_exit() {
+    let (ctx, function) = entry_struct_call();
+    let _guard = crate::gc::ambient::HeapGuard::enter(ctx.heap());
+    let module = ctx.module().unwrap();
+    let owner = ctx.exec().next_frame_id();
+    let outer = exec::ops::structs::struct_alloc_val(&ctx, owner, "Entry.Point", 4);
+    let before = ctx.exec().struct_arena_mark();
+    for mode in 0..4 {
+        let result = exec::indirect_return::with_boxed_return(
+            &ctx, module, &function, ctx.exec().next_frame_id(), "test", |slot| match mode {
+                0 => Ok(ExecOutcome::Thrown(Value::I64(7))),
+                1 => Ok(ExecOutcome::Suspended),
+                2 => Err(anyhow::anyhow!("call failed")),
+                _ => Ok(ExecOutcome::Returned(Some(slot))),
+            },
+        );
+        assert_eq!(ctx.exec().struct_arena_mark(), before);
+        match mode {
+            0 => assert!(matches!(result, Ok(ExecOutcome::Thrown(Value::I64(7))))),
+            1 => assert!(matches!(result, Ok(ExecOutcome::Suspended))),
+            2 => assert_eq!(result.unwrap_err().to_string(), "call failed"),
+            _ => assert!(matches!(result, Ok(ExecOutcome::Returned(Some(Value::BoxedStruct(_)))))),
+        }
+    }
+    let Value::StructRef { idx, frame_id } = outer else { panic!("missing outer slot") };
+    assert!(exec::ops::structs::box_struct_slot(&ctx, idx, frame_id).is_ok());
+}
+
+#[test]
+fn erased_struct_result_prefers_the_callers_same_named_declaration() {
+    let (ctx, function) = entry_struct_call();
+    let (caller, _) = entry_struct_call();
+    let _guard = crate::gc::ambient::HeapGuard::enter(ctx.heap());
+    let module = caller.module().unwrap();
+    let outcome = exec::indirect_return::invoke(&ctx, module, &function, 0, 1, vec![]).unwrap();
+    let ExecOutcome::Returned(Some(Value::BoxedStruct(object))) = outcome else { panic!("missing result") };
+    assert!(std::ptr::eq(object.type_desc(), module.type_registry["Entry.Point"].as_ref()));
+}

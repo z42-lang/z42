@@ -37,26 +37,22 @@ pub fn invoke(
     // copies and the return slot live in its arena across any callee collection.
     for (argument, declared_type) in arguments.iter_mut().zip(function.param_types().iter()) {
         if let Value::BoxedStruct(object) = *argument {
-            let is_struct = ctx.loader().try_lookup_type(declared_type)
+            let is_struct = ctx.loader().resolve_module_type(module, declared_type)
                 .is_some_and(|ty| ty.struct_layout().is_some());
             if is_struct {
                 *argument = crate::exec::ops::structs::unbox_struct(ctx, frame_id, &object)?;
             }
         }
     }
-    let result_slot = if needs_boxed_return(function, arguments.len()) {
-        let descriptor = ctx.loader().try_lookup_type(&function.ret_type)
-            .ok_or_else(|| anyhow!("indirect struct return: unknown type `{}`", function.ret_type))?;
-        let layout = descriptor.struct_layout()
-            .ok_or_else(|| anyhow!("indirect struct return: `{}` has no struct layout", function.ret_type))?;
-        let slot = ctx.exec().alloc_struct(
-            frame_id, Some(Arc::clone(&descriptor)), descriptor.name.as_str().into(), layout);
-        arguments.push(slot);
-        Some(slot)
-    } else { None };
+    if needs_boxed_return(function, arguments.len()) {
+        return with_boxed_return(ctx, module, function, frame_id, "indirect struct return", |slot| {
+            arguments.push(slot);
+            invoke_prepared(ctx, module, function, id, &arguments)
+        });
+    }
     let outcome = invoke_prepared(ctx, module, function, id, &arguments)?;
-    match (caller_slot, result_slot, outcome) {
-        (Some(destination), _, ExecOutcome::Returned(value)) => {
+    match (caller_slot, outcome) {
+        (Some(destination), ExecOutcome::Returned(value)) => {
             let value = value.unwrap_or(Value::Null);
             let _root = ctx.heap().pin_all([value]);
             let source = match value {
@@ -69,13 +65,34 @@ pub fn invoke(
             crate::exec::ops::structs::struct_copy_val(ctx, &destination, &source, size)?;
             Ok(ExecOutcome::Returned(None))
         }
-        (_, Some(slot), ExecOutcome::Returned(_)) => {
-            let (index, owner) = as_struct_ref(&slot, "indirect boxed return slot")?;
-            let result = crate::exec::ops::structs::box_struct_slot(ctx, index, owner)?;
-            Ok(ExecOutcome::Returned(Some(result)))
-        }
-        (_, _, outcome) => Ok(outcome),
+        (_, outcome) => Ok(outcome),
     }
+}
+
+/// Erased callers own a temporary trailing slot. Capture snapshots live struct
+/// slots before suspension, so only synchronous success needs boxing here.
+pub(crate) fn with_boxed_return(
+    ctx: &VmContext, module: &Module, function: &Function, frame_id: u32, boundary: &str,
+    call: impl FnOnce(Value) -> Result<ExecOutcome>,
+) -> Result<ExecOutcome> {
+    let name = &function.ret_type;
+    let descriptor = ctx.loader().resolve_module_type(module, name)
+        .ok_or_else(|| anyhow!("{boundary}: unknown type `{name}`"))?;
+    let layout = descriptor.struct_layout()
+        .ok_or_else(|| anyhow!("{boundary}: `{name}` has no struct layout"))?;
+    let mark = ctx.exec().struct_arena_mark();
+    let name = Arc::from(descriptor.name.as_str());
+    let slot = ctx.exec().alloc_struct(frame_id, Some(descriptor), name, layout);
+    let result = call(slot).and_then(|outcome| match outcome {
+        ExecOutcome::Returned(value @ (None | Some(Value::StructRef { .. }))) => {
+            let (index, owner) = as_struct_ref(&value.unwrap_or(slot), boundary)?;
+            let boxed = crate::exec::ops::structs::box_struct_slot(ctx, index, owner)?;
+            Ok(ExecOutcome::Returned(Some(boxed)))
+        }
+        other => Ok(other),
+    });
+    ctx.exec().truncate_struct_arena(mark);
+    result
 }
 
 fn invoke_prepared(
