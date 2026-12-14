@@ -462,3 +462,52 @@ fn jit_mk_clos_invalid_capture_is_internal_and_preserves_destination() {
     assert!(crate::exec::stack_guard::is_fatal(&vm));
     assert!(matches!(vm.exec().take_exception(), Some(Value::Str(text)) if text.contains("undefined register %99")));
 }
+
+#[cfg(feature = "interp")]
+fn suspend_op(name: &str) -> Instruction {
+    Instruction::Builtin(Box::new(crate::zpkg::ir::BuiltinInsn {
+        name: name.into(), dst: 1, args: Box::new([0]),
+    }))
+}
+
+#[cfg(feature = "interp")]
+fn capture_pending_call(vm: &VmContext, frame: &mut JitFrame<'_>, op: &Instruction) -> u8 {
+    let Instruction::Builtin(site) = op else { unreachable!() };
+    // SAFETY: both spans refer to the instruction owned by the active function.
+    unsafe {
+        crate::exec::jit_rt::helpers::call::jit_builtin(
+            frame, vm, site.dst, crate::object::tokens::UNRESOLVED,
+            site.name.as_ptr(), site.name.len(), site.args.as_ptr(), site.args.len(),
+        )
+    }
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn jit_suspend_selects_the_actual_instruction_when_registers_are_reused() {
+    for earlier in ["__async_suspend", "__await_task"] {
+        let function = func("f", vec![suspend_op(earlier), suspend_op("__async_suspend")],
+            Terminator::Ret { reg: Some(1) });
+        let vm = VmContext::new();
+        let mut frame = JitFrame::new(&vm, 2, &[Value::I64(5), Value::Null]);
+        crate::exec::push_frame(&vm, VmFrame::new(&function, &frame.regs));
+        crate::exec::async_cont::push_yield_sentinel(&vm).unwrap();
+        let status = capture_pending_call(&vm, &mut frame, &function.blocks[0].instructions[1]);
+        vm.exec().pop_frame();
+        assert_eq!(status, crate::exec::jit_rt::runtime::invoke::JIT_STATUS_SUSPEND);
+        let (_, tail) = vm.exec().take_async_cont().unwrap();
+        let meta = crate::object::continuation_meta(&tail).unwrap();
+        assert_eq!((meta.resume_block, meta.resume_instr), (0, 2), "earlier {earlier}");
+    }
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn jit_suspend_without_an_activation_discards_the_unowned_chain() {
+    let vm = VmContext::new();
+    let mut frame = JitFrame::new(&vm, 2, &[Value::I64(5), Value::Null]);
+    crate::exec::async_cont::push_yield_sentinel(&vm).unwrap();
+    assert_eq!(capture_pending_call(&vm, &mut frame, &suspend_op("__async_suspend")), 1);
+    assert!(!vm.exec().has_async_cont());
+    assert!(crate::exec::stack_guard::is_fatal(&vm));
+}

@@ -832,3 +832,55 @@ fn settlement_worker_throw_keeps_the_original_object_and_releases_the_root_once(
     assert_eq!(super::read_task_field(&target, "_exception"), exc);
     assert_eq!(ctx.heap().stats().roots_pinned, roots);
 }
+
+#[cfg(feature = "jit")]
+#[test]
+fn jit_suspend_real_task_reuses_registers_and_retires_failed_wait() {
+    use crate::exec::{frames::VmFrame, jit_rt::{helpers::call::jit_builtin, runtime::{frame::JitFrame, invoke::JIT_STATUS_SUSPEND}}};
+    use crate::object::{Value, tokens::UNRESOLVED};
+    use crate::zpkg::ir::{BasicBlock, BuiltinInsn, Instruction, Terminator};
+
+    for active in [true, false] {
+        let ctx = crate::vm::VmContext::with_module(empty_module());
+        let rt = &ctx.core().exec().task_runtime;
+        let task = task_fixture(&ctx, 0);
+        let task_id = rt.promise_new(ctx.heap(), &task, false).unwrap() as u64;
+        let mut f = crate::exec::stack::stack_tests::test_function("await", &["object"], vec![]);
+        f.max_reg = 1;
+        for label in ["first", "second"] {
+            f.blocks.push(BasicBlock {
+                label: label.into(),
+                instructions: vec![Instruction::Builtin(Box::new(BuiltinInsn {
+                    dst: 1, name: "__await_task".into(), args: Box::new([0]),
+                }))],
+                terminator: Terminator::Ret { reg: Some(1) },
+            });
+        }
+        let mut frame = JitFrame::new(&ctx, 2, &[task, Value::Null]);
+        if active {
+            crate::exec::push_frame(&ctx, VmFrame::new(&f, &frame.regs));
+        }
+        let baseline = ctx.heap().stats().roots_pinned;
+        let Instruction::Builtin(site) = &f.blocks[1].instructions[0] else { unreachable!() };
+        // SAFETY: the function owns both spans for the duration of this call.
+        let status = unsafe {
+            jit_builtin(&mut frame, &*ctx, 1, UNRESOLVED, site.name.as_ptr(), site.name.len(),
+                site.args.as_ptr(), site.args.len())
+        };
+        if active {
+            ctx.exec().pop_frame();
+            assert_eq!(status, JIT_STATUS_SUSPEND);
+            let (head, tail) = ctx.exec().take_async_cont().unwrap();
+            let meta = crate::object::continuation_meta(&tail).unwrap();
+            super::abandon_wait(&ctx, head);
+            assert_eq!((meta.resume_block, meta.resume_instr), (1, 1));
+            assert_eq!(meta.call_site_offset, 1 << 16);
+        } else {
+            assert_eq!(status, 1);
+            assert!(crate::exec::stack_guard::is_fatal(&ctx));
+        }
+        assert!(!ctx.exec().has_async_cont());
+        assert_eq!(ctx.heap().stats().roots_pinned, baseline);
+        assert_eq!(rt.tasks.with(task_id, |task| task.waiters.len()), Some(0));
+    }
+}

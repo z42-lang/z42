@@ -86,6 +86,11 @@ impl SuspendLiveness {
         Self { sites: sites.into_boxed_slice() }
     }
 
+    #[cfg(feature = "jit")]
+    pub(super) fn offsets(&self) -> impl Iterator<Item = u32> + '_ {
+        self.sites.iter().map(|(offset, _)| *offset)
+    }
+
     /// Return the sorted register indices live right after suspend site `(block, instr)`
     /// (excluding the suspend instruction's own `dst`, which receives the resumed value).
     #[inline]

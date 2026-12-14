@@ -102,10 +102,21 @@ impl Function {
         self.sites
             .get_or_init(|| Box::new(CodeSites::new(&self.definition)))
     }
-    pub fn live_regs_after_suspend(&self, block: usize, instr: usize) -> &[u16] {
+    fn suspend_liveness(&self) -> &SuspendLiveness {
         self.suspend_liveness
             .get_or_init(|| Box::new(SuspendLiveness::compute(&self.definition)))
-            .live_after(block, instr)
+    }
+
+    #[cfg(feature = "jit")]
+    pub(crate) fn suspend_sites(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.suspend_liveness().offsets().map(|offset| {
+            let (block, instr) = self.offset_to_site(offset);
+            (block as usize, instr as usize)
+        })
+    }
+
+    pub fn live_regs_after_suspend(&self, block: usize, instr: usize) -> &[u16] {
+        self.suspend_liveness().live_after(block, instr)
     }
     pub fn clear_link_state(&mut self) {
         self.resolved.take();

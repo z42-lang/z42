@@ -25,8 +25,6 @@ mod sites;
 mod suspend_liveness;
 pub(crate) use function::{block_position, protected_range};
 pub use function::{Function, OwnerInitCell};
-#[cfg_attr(not(feature = "interp"), allow(unused_imports))]
-pub(crate) use suspend_liveness::is_suspend_builtin_name;
 pub use module::Module;
 
 pub use crate::zpkg::ir::CmpOp;
