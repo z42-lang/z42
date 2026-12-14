@@ -379,19 +379,14 @@ pub(crate) fn invoke_static(ctx: &VmContext, fqn: &crate::object::Str) -> Result
         .clone();
     let module = module_arc.as_ref();
 
-    let mut outcome = {
-        let f = ctx.loader().resolve_function(&qualified).ok_or_else(|| {
-            BuiltinError::from_exception(anyhow::anyhow!("__invoke_static: function `{qualified}` not found"))
-        })?;
-        let f = f.as_ref();
-        invoke_arity_check(&qualified, f.param_count, 0).map_err(BuiltinError::from_exception)?;
-        exec::invoke(ctx, module, f, &[]).map_err(BuiltinError::from_exception)?
-    };
-    #[cfg(feature = "interp")]
-    if matches!(outcome, ExecOutcome::Suspended) {
-        outcome = crate::exec::async_cont::block_on_continuation(ctx, module)
-            .map_err(BuiltinError::from_exception)?;
-    }
+    let f = ctx.loader().resolve_function(&qualified).ok_or_else(|| {
+        BuiltinError::from_exception(anyhow::anyhow!("__invoke_static: function `{qualified}` not found"))
+    })?;
+    let f = f.as_ref();
+    invoke_arity_check(&qualified, f.param_count, 0).map_err(BuiltinError::from_exception)?;
+    let outcome = exec::outcome::invoke_blocking(ctx, module, || {
+        exec::invoke(ctx, module, f, &[])
+    }).map_err(BuiltinError::from_exception)?;
 
     match outcome {
         ExecOutcome::Returned(Some(v)) => Ok(v),

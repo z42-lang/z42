@@ -321,11 +321,9 @@ fn run_spawned_action(
     let target = thread_ctx.core().runtime().callable_fn(fn_id).ok_or_else(|| anyhow!(
         "spawned action: function id {} is not registered in this VM", fn_id.0
     ))?;
-    let mut outcome = crate::exec::invoke(thread_ctx, module, target, environment.as_slice())?;
-    #[cfg(feature = "interp")]
-    if matches!(outcome, ExecOutcome::Suspended) {
-        outcome = crate::exec::async_cont::block_on_continuation(thread_ctx, module)?;
-    }
+    let outcome = crate::exec::outcome::invoke_blocking(thread_ctx, module, || {
+        crate::exec::invoke(thread_ctx, module, target, environment.as_slice())
+    })?;
 
     match outcome {
         ExecOutcome::Returned(_) => Ok(()),

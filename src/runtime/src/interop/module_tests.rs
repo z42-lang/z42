@@ -522,3 +522,13 @@ fn automatic_module_rejects_bad_abi_or_name_without_publishing_any_module() {
         assert!(crate::interop::resolve_native_module(&ctx, "native.test").unwrap().is_none());
     }
 }
+
+#[test]
+fn fatal_boundary_rejects_native_exports_before_dispatch() {
+    let ctx = VmContext::new();
+    unsafe { crate::interop::register_native_module(&ctx, &MODULE) }.unwrap();
+    let _ = crate::exec::stack_guard::fatal_error(&ctx, "stop before export");
+    let error = invoke_export(&ctx, None, "__native_void", &[]).unwrap().unwrap_err();
+    assert!(matches!(*error, crate::exec::builtin_abi::BuiltinError::Internal(ref msg)
+        if msg.contains("stop before export")));
+}

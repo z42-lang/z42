@@ -313,7 +313,13 @@ pub(super) fn resolve_continuation_fn<'a>(
 /// Synchronously drive the pending `Continuation` chain in `ctx.exec().async_cont`
 /// to completion (`sync` bridge / top-level entry / `MethodInfo.Invoke`).
 pub(crate) fn block_on_continuation(ctx: &VmContext, module: &Module) -> Result<ExecOutcome> {
-    crate::exec::task_sched::drive_root_continuation(ctx, module)
+    if let Err(report) = crate::exec::stack_guard::ensure_running(ctx) {
+        crate::exec::outcome::discard_suspension(ctx);
+        return Err(anyhow::Error::msg(report));
+    }
+    let result = crate::exec::task_sched::drive_root_continuation(ctx, module);
+    crate::exec::stack_guard::ensure_running(ctx).map_err(anyhow::Error::msg)?;
+    result
 }
 
 /// Unpack the final `ExecOutcome` of `block_on_continuation` for `__sync_await([%raw])`,

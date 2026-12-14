@@ -25,12 +25,7 @@ impl EntryError {
 /// A worker or resumed frame can fail after the first engine call returned.
 /// Check before propagating a driver error or interpreting a managed throw.
 fn check_fatal(ctx: &VmContext) -> Result<(), EntryError> {
-    if crate::exec::stack_guard::is_fatal(ctx) {
-        let report = crate::exec::stack_guard::report(ctx)
-            .unwrap_or_else(|| format!("{}VM already terminated", crate::exec::stack_guard::FATAL_PREFIX));
-        return Err(EntryError::Fatal(report));
-    }
-    Ok(())
+    crate::exec::stack_guard::ensure_running(ctx).map_err(EntryError::Fatal)
 }
 
 pub(crate) fn invoke_entry(
@@ -56,18 +51,19 @@ pub(crate) fn invoke_entry(
     #[cfg(feature = "native-interop")]
     let _vm_guard = crate::exec::VmGuard::enter(ctx);
     let _heap_guard = HeapGuard::enter(ctx.heap());
-    let _roots = ctx.heap().pin_all(args.iter().copied());
+    let mut roots = ctx.heap().pin_all(args.iter().copied());
     check_fatal(ctx)?;
     prepare();
-    let outcome = crate::exec::invoke_mode(ctx, mode, module, func, args);
+    let outcome = super::outcome::invoke_blocking(ctx, module, || {
+        crate::exec::invoke_mode(ctx, mode, module, func, args)
+    });
     check_fatal(ctx)?;
-    #[cfg_attr(not(feature = "interp"), allow(unused_mut))]
-    let mut outcome = outcome.map_err(EntryError::Internal)?;
-    #[cfg(feature = "interp")]
-    if matches!(outcome, ExecOutcome::Suspended) {
-        let resumed = crate::exec::async_cont::block_on_continuation(ctx, module);
-        check_fatal(ctx)?;
-        outcome = resumed.map_err(EntryError::Internal)?;
+    let outcome = outcome.map_err(EntryError::Internal)?;
+    // The entry frame is gone. Cleanup and uncaught-exception formatting can allocate.
+    if let ExecOutcome::Returned(Some(value)) | ExecOutcome::Thrown(value) = &outcome {
+        if value.is_heap_ref() {
+            roots.pin(*value);
+        }
     }
     #[cfg(feature = "interp")]
     ctx.core()

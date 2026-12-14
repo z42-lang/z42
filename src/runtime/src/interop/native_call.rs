@@ -113,6 +113,8 @@ pub(crate) fn invoke_export(
         Err(error) => return Some(Err(Box::new(BuiltinError::Internal(error.to_string())))),
     };
     Some((|| -> CallResult {
+        crate::exec::stack_guard::ensure_running(ctx)
+            .map_err(|message| Box::new(BuiltinError::Internal(message)))?;
         if arguments.len() != function.parameters.len {
             return Err(Box::new(BuiltinError::arity(
                 name,
@@ -187,6 +189,9 @@ pub(crate) fn invoke_export(
             None => abi::ERROR,
         };
         drop(park);
+        // Native code can return OK even after a callback terminated the VM.
+        crate::exec::stack_guard::ensure_running(ctx)
+            .map_err(|message| Box::new(BuiltinError::Internal(message)))?;
         if status == abi::THROWN {
             return Err(Box::new(match frame.exception.read() {
                 Some(value) => BuiltinError::Thrown(value),
@@ -307,6 +312,7 @@ unsafe extern "C" fn invoke_script(
         .then(|| NativeUnparkGuard::exit(frame.ctx));
     let result =
         (|| -> Result<abi::Value, BuiltinError> {
+            crate::exec::stack_guard::ensure_running(frame.ctx).map_err(BuiltinError::Internal)?;
             let name = unsafe { module::text(name) }
                 .map_err(|error| BuiltinError::Argument(error.to_string()))?;
             let raw = unsafe { module::span(arguments, count) }
@@ -338,13 +344,9 @@ unsafe extern "C" fn invoke_script(
                     values.len(),
                 ));
             }
-            let mut outcome = crate::exec::invoke(frame.ctx, module, function, &values)
-                .map_err(BuiltinError::from_exception)?;
-            #[cfg(feature = "interp")]
-            if matches!(outcome, ExecOutcome::Suspended) {
-                outcome = crate::exec::async_cont::block_on_continuation(frame.ctx, module)
-                    .map_err(BuiltinError::from_exception)?;
-            }
+            let outcome = crate::exec::outcome::invoke_blocking(frame.ctx, module, || {
+                crate::exec::invoke(frame.ctx, module, function, &values)
+            }).map_err(BuiltinError::from_exception)?;
             match outcome {
                 ExecOutcome::Returned(value) => {
                     let owned = match value {
