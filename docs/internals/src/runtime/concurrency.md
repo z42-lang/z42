@@ -107,7 +107,7 @@ sequenceDiagram
   - `IrLicm` / `IrPureFunctionTable`：挂起位点视为效应屏障，禁止跨位点外提可变读；
   - `IrInline`：允许将同步函数或 `async` 函数内联入 `async` 函数，允许将已静态收窄为同步的透传调用内联入同步函数；**禁止**将含真实挂起点的 `async` 函数内联入非 `async` 函数，以保留 `sync` 桥接帧边界。
 - **禁止跨帧地址**：`async` 方法禁止声明 `ref` / `out` 形参；`ref` 局部变量、`LoadLocalAddr` 取址结果及 `pinned` 块内禁止跨越或包含 `await`。
-- **值类型 `struct` 与 `finally` 保活**：跨 `await` 存活的 `Value::StructRef` 在捕获时装箱为 `BoxedStruct` 存入 `Continuation`，恢复进新帧时拷回新帧 `struct_arena` 以维持局部值原地修改语义。`try`/`catch`/`finally` 均允许 `await`（编译器合成的 `catch_finally` 已将待重抛异常存入普通帧寄存器 `allReg`，随活跃寄存器自动保活）。
+- **值类型 `struct` 与 `finally` 保活**：跨 `await` 存活的 `Value::StructRef` 在捕获时装箱为 `BoxedStruct` 存入 `Continuation`，恢复进新帧时拷回新帧 `struct_arena` 以维持局部值原地修改语义。恢复前记录结构体槽的起点，恢复失败、返回或再次挂起时回收这批临时槽。直接返回的临时值先装箱，调用方已有的槽保持原有归属。恢复时交付的异常对象在首个安全点前固定为根，直至写入捕获寄存器或向外传播。`try`/`catch`/`finally` 均允许 `await`（编译器合成的 `catch_finally` 已将待重抛异常存入普通帧寄存器 `allReg`，随活跃寄存器自动保活）。
 - **跨包元数据通道**：类级 `$MustDispose`、方法级 `$Async` / `$PassthroughAsync`、形参与返回委托级 `$AsyncDelegate` 复用 `.zpkg` `SIGS` 段既有的 `attr-ref` 哨兵通道（与 `$ByRef`、`$Deprecated` 同路），不破坏自举种子构造器 ABI。
 
 ---

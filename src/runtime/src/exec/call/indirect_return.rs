@@ -28,10 +28,16 @@ pub fn invoke(
     ctx: &VmContext, module: &Module, function: &Function, id: usize,
     frame_id: u32, arguments: Vec<Value>,
 ) -> Result<ExecOutcome> {
-    // Argument copies precede any sret slot. A delegate can return its argument
-    // directly, so box an escaping copy before retiring the whole call's scratch.
+    with_struct_scratch(ctx, || invoke_erased(ctx, module, function, id, frame_id, arguments))
+}
+
+/// Delegate argument copies and restored locals are allocated before the frame
+/// stamps its arena base. Box a directly returned copy before reclaiming them.
+pub(crate) fn with_struct_scratch(
+    ctx: &VmContext, call: impl FnOnce() -> Result<ExecOutcome>,
+) -> Result<ExecOutcome> {
     let mark = ctx.exec().struct_arena_mark();
-    let result = invoke_erased(ctx, module, function, id, frame_id, arguments).and_then(|outcome| {
+    let result = call().and_then(|outcome| {
         match outcome {
             ExecOutcome::Returned(Some(Value::StructRef { idx, frame_id })) if idx as usize >= mark => {
                 let boxed = crate::exec::ops::structs::box_struct_slot(ctx, idx, frame_id)?;

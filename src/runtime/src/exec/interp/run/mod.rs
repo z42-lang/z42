@@ -30,6 +30,12 @@ pub(crate) fn resume_function_body(
     mut frame: Frame,
     entry: ResumeEntry,
 ) -> Result<ExecOutcome> {
+    // A delivered value is already in the register file. A throw lives only in
+    // ResumeEntry until dispatch installs it in the catch register or propagates it.
+    let thrown_root = match &entry {
+        ResumeEntry::ThrowAt { thrown, .. } if thrown.is_heap_ref() => Some(ctx.heap().pin_all([*thrown])),
+        _ => None,
+    };
     let _frame_guard = enter_frame(ctx, func, &mut frame)?;
     crate::threads::safepoint::check_safepoint(ctx);
     #[cfg(feature = "debugger-hooks")]
@@ -46,6 +52,7 @@ pub(crate) fn resume_function_body(
             }
         }
     };
+    drop(thrown_root);
     let outcome = {
         #[cfg(feature = "debugger-hooks")]
         if let Some(debugger) = debugger.as_ref() {
