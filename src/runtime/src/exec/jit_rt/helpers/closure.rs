@@ -153,8 +153,7 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
     vm_ctx.exec().set_top_frame_pc(caller_offset);
     let Some(entry) = rt.resolve_fn_by_id_tiered(&*ctx, id.0 as usize) else {
         let Some(callee) = rt.fn_of(id.0 as usize) else {
-            return super::raise(ctx, crate::exec::ops::object::OpError::internal(format!(
-                "CallIndirect: function id {} is not registered in this VM", id.0)));
+            return super::raise(ctx, crate::exec::ops::call::unregistered_target(id));
         };
         let result = crate::exec::invoke_args(vm_ctx, super::jit_module(ctx), callee, args, &[]);
         return super::store_fallback(vm_ctx, &mut frame_ref.regs, dst, result);
