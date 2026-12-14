@@ -1,4 +1,5 @@
 //! Concrete generic type verdicts shared by a VM, with a per-thread front cache.
+use crate::metadata::query_memo::QueryMemo;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 type InstanceKey = (u32, u32, u32);
@@ -30,7 +31,7 @@ fn slot((def, args, target): InstanceKey) -> usize {
 }
 
 pub(in crate::metadata) struct InstanceIsa {
-    memo: parking_lot::Mutex<rustc_hash::FxHashMap<InstanceKey, bool>>,
+    memo: parking_lot::Mutex<QueryMemo<InstanceKey, bool>>,
     generation: AtomicU64,
 }
 
@@ -54,8 +55,7 @@ impl InstanceIsa {
     }
 
     pub(in crate::metadata) fn usage(&self) -> Option<(usize, usize)> {
-        let memo = self.memo.try_lock()?;
-        Some((memo.len(), memo.capacity()))
+        QueryMemo::usage(&self.memo)
     }
 
     #[cfg(test)]
@@ -78,9 +78,9 @@ impl InstanceIsa {
             // Computing may re-enter the loader and invalidate this generation.
             // An incomplete walk must also bypass the thread-local front.
             let Some(answer) = compute() else { return false };
-            let mut memo = self.memo.lock();
+            let memo = self.memo.lock();
             if self.generation.load(Ordering::Relaxed) == generation {
-                memo.insert(key, answer);
+                QueryMemo::publish(memo, key, answer);
             }
             answer
         };

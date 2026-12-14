@@ -22,3 +22,32 @@ void concrete_int_array(Bencher b) {
         }
     });
 }
+
+// A class-level marker resolves against the receiver rather than the caller's method arguments.
+class ArrayFactory<T> {
+    public T[] Create(int length) { return new T[length]; }
+}
+
+[Benchmark]
+void receiver_int_array(Bencher b) {
+    ArrayFactory<int> factory = new ArrayFactory<int>();
+    b.iter(() => {
+        for (int i = 0; i < 256; i = i + 1) {
+            GC.KeepAlive(factory.Create(8));
+        }
+    });
+}
+
+[Benchmark]
+void generic_instance_verdicts(Bencher b) {
+    object[] receivers = new object[2];
+    receivers[0] = new ArrayFactory<int>();
+    receivers[1] = new ArrayFactory<string>();
+    b.iter(() => {
+        int hits = 0;
+        for (int i = 0; i < 1024; i = i + 1) {
+            if (receivers[i % 2] is ArrayFactory<int>) { hits = hits + 1; }
+        }
+        Assert.Equal(512, hits);
+    });
+}

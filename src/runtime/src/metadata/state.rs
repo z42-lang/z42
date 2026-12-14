@@ -1,5 +1,6 @@
 //! Linked identities, static storage and initialization facts owned by one VM.
 use std::sync::Arc;
+use super::query_memo::QueryMemo;
 
 use super::{Module, ids::{func_table::FuncTable, type_table::TypeTable, str_table::StrTable}};
 use crate::object::{ElemType, TypeParamElem};
@@ -66,10 +67,10 @@ impl ThreadRuntimeState {
         QueryCacheUsage {
             type_lookup: sample(&self.type_lookup_cache),
             fn_lookup: sample(&self.fn_lookup_cache),
-            subclass: sample(&self.queries.subclass_memo),
+            subclass: QueryMemo::usage(&self.queries.subclass_memo),
             inst_isa: self.queries.instances.usage(),
-            array_elem: sample(&self.queries.array_elem_memo),
-            type_param_elem: sample(&self.queries.type_param_elem_memo),
+            array_elem: QueryMemo::usage(&self.queries.array_elem_memo),
+            type_param_elem: QueryMemo::usage(&self.queries.type_param_elem_memo),
         }
     }
 
@@ -108,19 +109,19 @@ impl ThreadRuntimeState {
 
 /// Execution can memoize type relations but cannot publish loader name bindings.
 pub(crate) struct TypeQueries {
-    subclass_memo: parking_lot::Mutex<rustc_hash::FxHashMap<u64, bool>>,
+    subclass_memo: parking_lot::Mutex<QueryMemo<u64, bool>>,
     isa_cache: super::dispatch::isa_cache::IsaCache,
     /// `is` / `as` on a generic instance, which the descriptor cache cannot hold: keyed by
     /// (definition TypeId, type-argument entry id, target key); concrete arguments only.
     instances: super::dispatch::instance_isa::InstanceIsa,
     /// `new T[n]` element for a receiver: (receiver TypeId, type-argument entry id, owner
     /// hash, index) → (owner, bound element). The owner is compared on a hit.
-    type_param_elem_memo: parking_lot::Mutex<rustc_hash::FxHashMap<
+    type_param_elem_memo: parking_lot::Mutex<QueryMemo<
         (u32, u32, u64, u32), (Option<Box<str>>, (Option<TypeParamElem>, Option<ElemType>))>,
     >,
     /// `new T[n]` element name for a receiver when the element carries class-level markers
     /// only: (element, receiver TypeId, type-argument entry id) → the bound element.
-    array_elem_memo: parking_lot::Mutex<rustc_hash::FxHashMap<(usize, u32, u32), ElemType>>,
+    array_elem_memo: parking_lot::Mutex<QueryMemo<(usize, u32, u32), ElemType>>,
 }
 
 impl TypeQueries {
@@ -164,10 +165,10 @@ impl TypeQueries {
         let generation = self.instances.generation();
         drop(memo);
         let verdict = compute()?;
-        let mut memo = self.subclass_memo.lock();
+        let memo = self.subclass_memo.lock();
         if generation == self.instances.generation() {
-            memo.insert(pair, verdict);
             self.isa_cache.put(recv, key, verdict);
+            QueryMemo::publish(memo, pair, verdict);
         }
         Some(verdict)
     }
@@ -198,9 +199,9 @@ impl TypeQueries {
         }
         let generation = self.instances.generation();
         let bound = compute();
-        let mut memo = self.array_elem_memo.lock();
+        let memo = self.array_elem_memo.lock();
         if generation == self.instances.generation() {
-            memo.insert(key, bound);
+            QueryMemo::publish(memo, key, bound);
         }
         bound
     }
@@ -226,9 +227,9 @@ impl TypeQueries {
         }
         let generation = self.instances.generation();
         let bound = compute();
-        let mut memo = self.type_param_elem_memo.lock();
+        let memo = self.type_param_elem_memo.lock();
         if generation == self.instances.generation() {
-            memo.insert(key, (owner.map(Box::from), bound));
+            QueryMemo::publish(memo, key, (owner.map(Box::from), bound));
         }
         bound
     }
@@ -241,7 +242,7 @@ impl TypeQueries {
 
     #[cfg(test)]
     pub(crate) fn subclass_memo_is_empty(&self) -> bool {
-        self.subclass_memo.lock().is_empty()
+        self.subclass_memo.lock().len() == 0
     }
 
     #[cfg(test)]

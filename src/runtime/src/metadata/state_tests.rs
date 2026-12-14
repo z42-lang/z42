@@ -101,3 +101,87 @@ fn namespace_reload_during_resolution_cannot_republish_old_answers() {
     });
     assert_eq!(state.type_param_elem_memo_len(), 0);
 }
+
+/// Each worker has its own receiver range and shares the same VM query tables.
+/// Count actual computations, including the misses that return a negative answer.
+fn query_wave(state: &super::ThreadRuntimeState, start: u32, count: u32, workers: u32) -> [usize; 4] {
+    let q = state.queries();
+    let elem = crate::object::ElemType::intern("int");
+    std::thread::scope(|scope| {
+        let jobs = (0..workers).map(|worker| scope.spawn(move || {
+            let mut misses = [0; 4];
+            for id in (start + worker..start + count).step_by(workers as usize) {
+                let verdict = id % 3 == 0;
+                let class = q.isa_get(id, 7).or_else(|| q.cached_subclass(id, 7, || {
+                    misses[0] += 1;
+                    Some(verdict)
+                }));
+                assert_eq!(class, Some(verdict));
+                assert_eq!(q.cached_inst_isa(3, id, 7, || {
+                    misses[1] += 1;
+                    Some(verdict)
+                }), verdict);
+                assert_eq!(q.cached_array_elem(1, 3, id, || {
+                    misses[2] += 1;
+                    elem
+                }), elem);
+                let (_, bound) = q.cached_type_param_elem(3, id, Some("Lib.Vector"), 0, || {
+                    misses[3] += 1;
+                    (None, verdict.then_some(elem))
+                });
+                assert_eq!(bound, verdict.then_some(elem));
+            }
+            misses
+        })).collect::<Vec<_>>();
+        let mut total = [0; 4];
+        for job in jobs {
+            for (sum, n) in total.iter_mut().zip(job.join().unwrap()) { *sum += n; }
+        }
+        total
+    })
+}
+
+fn query_sizes(state: &super::ThreadRuntimeState) -> [(usize, usize); 4] {
+    let u = state.query_cache_usage();
+    [u.subclass, u.inst_isa, u.array_elem, u.type_param_elem].map(Option::unwrap)
+}
+
+#[test]
+#[ignore = "high-cardinality VM query retention probe; run with --ignored --nocapture"]
+fn query_residency_across_bursts_and_reload() {
+    let state = super::ThreadRuntimeState::new();
+    for epoch in 0..3 {
+        for wave in 0..4 {
+            let start = 1 + wave * 65_536;
+            let cold = query_wave(&state, start, 65_536, 4);
+            assert_eq!(cold, [65_536; 4]);
+            // The highest ids are not necessarily the last published: one
+            // worker can finish well before its peers. Measure the cost of
+            // revisiting them separately from a steady working set.
+            let revisit = query_wave(&state, start + 64_512, 1024, 4);
+            let warm = query_wave(&state, start + 64_512, 1024, 4);
+            assert_eq!(query_wave(&state, start + 64_512, 1024, 4), [0; 4]);
+            let rss = std::fs::read_to_string("/proc/self/status").ok()
+                .and_then(|s| s.lines().find(|line| line.starts_with("VmRSS:")).map(str::to_owned));
+            println!("epoch={epoch} wave={wave} sizes={:?} revisit={revisit:?} warm={warm:?} rss={rss:?}", query_sizes(&state));
+        }
+        state.invalidate_all();
+        assert_eq!(query_sizes(&state), [(0, 0); 4]);
+    }
+}
+
+#[test]
+fn query_bursts_keep_recent_answers_without_retaining_every_receiver() {
+    let state = super::ThreadRuntimeState::new();
+    query_wave(&state, 1, 32_769, 1);
+    for (entries, _) in query_sizes(&state) {
+        assert!(entries <= 16_384, "retained {entries} results");
+    }
+    // The recent window straddles the last rotation. No resolution is needed.
+    assert_eq!(query_wave(&state, 31_746, 1024, 1), [0; 4]);
+    // A discarded answer can be recomputed. The fixed subclass front is independent.
+    assert_eq!(query_wave(&state, 1, 1024, 1)[1..], [1024; 3]);
+    state.invalidate_all();
+    assert_eq!(query_sizes(&state), [(0, 0); 4]);
+    assert_eq!(query_wave(&state, 31_746, 1024, 1), [1024; 4]);
+}
