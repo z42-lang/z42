@@ -29,60 +29,29 @@ use crate::exec::JitConfig;
 use crate::metadata::Module;
 use crate::vm::VmContext;
 use anyhow::Result;
-use helpers::take_exception_error;
 use runtime::{frame::JitFrame, invoke};
 use vm_interface::JitVm;
 
 /// Run entry function `entry_name` on the JIT installed on `ctx`'s VM (no
 /// static-init). The calling thread's `ctx` is the compiled code's context
 /// parameter for the whole activation.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn run_fn(ctx: &VmContext, entry_name: &str) -> Result<()> {
     let rt = state::runtime(ctx).ok_or_else(|| anyhow::anyhow!("JIT: no JIT installed on this VM"))?;
     let _heap_guard = crate::gc::ambient::HeapGuard::enter(ctx.heap());
     let module = rt.module();
-    let Some(entry) = rt.resolve_fn_by_name(ctx, entry_name) else {
-        let holder;
-        let func = match module.func_index.get(entry_name).and_then(|&idx| module.functions.get(idx)) {
-            Some(f) => f,
-            None => {
-                holder = ctx.loader().try_lookup_function(entry_name)
-                    .ok_or_else(|| anyhow::anyhow!("JIT: entry `{}` not found", entry_name))?;
-                holder.as_ref()
-            }
-        };
-        let mut outcome = crate::exec::invoke(ctx, module, func, &[])?;
-        #[cfg(feature = "interp")]
-        if matches!(outcome, crate::exec::outcome::ExecOutcome::Suspended) {
-            outcome = crate::exec::async_cont::block_on_continuation(ctx, module)?;
+    crate::exec::outcome::diagnostic_entry(ctx, module, entry_name, || {
+        if let Some(entry) = rt.resolve_fn_by_name(ctx, entry_name) {
+            let frame = JitFrame::new(ctx, entry.max_reg, &[]);
+            return Ok(unsafe { invoke::call_entry(ctx, entry, frame) }.into_exec(ctx));
         }
-        return match outcome {
-            crate::exec::outcome::ExecOutcome::Returned(_) => Ok(()),
-            crate::exec::outcome::ExecOutcome::Thrown(val) =>
-                Err(anyhow::anyhow!("{}", crate::exec::exception::format_uncaught(&val, ctx, module))),
-            crate::exec::outcome::ExecOutcome::Suspended =>
-                Err(anyhow::anyhow!("JIT: entry `{}` remained suspended", entry_name)),
-        };
-    };
-    let outcome = unsafe { invoke::call_entry(ctx, entry, JitFrame::new(ctx, entry.max_reg, &[])) };
-    match outcome {
-        invoke::NativeOutcome::Returned(_) => Ok(()),
-        invoke::NativeOutcome::Threw => Err(take_exception_error(ctx, module)),
-        invoke::NativeOutcome::Suspended => {
-            #[cfg(feature = "interp")]
-            {
-                return match crate::exec::async_cont::block_on_continuation(ctx, module)? {
-                    crate::exec::outcome::ExecOutcome::Returned(_) => Ok(()),
-                    crate::exec::outcome::ExecOutcome::Thrown(val) =>
-                        Err(anyhow::anyhow!("{}", crate::exec::exception::format_uncaught(&val, ctx, module))),
-                    crate::exec::outcome::ExecOutcome::Suspended =>
-                        Err(anyhow::anyhow!("JIT: entry `{}` remained suspended", entry_name)),
-                };
-            }
-            #[cfg(not(feature = "interp"))]
-            Err(anyhow::anyhow!("JIT: entry `{}` suspended without interp resumer", entry_name))
+        if let Some(func) = module.func_index.get(entry_name).and_then(|&idx| module.functions.get(idx)) {
+            return crate::exec::invoke(ctx, module, func, &[]);
         }
-    }
+        let func = ctx.loader().try_lookup_function(entry_name)
+            .ok_or_else(|| anyhow::anyhow!("JIT: entry `{}` not found", entry_name))?;
+        crate::exec::invoke(ctx, module, &func, &[])
+    }).map(drop)
 }
 
 /// Execute a host call with arguments and a returned value on this VM's JIT.

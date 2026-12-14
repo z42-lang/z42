@@ -36,3 +36,38 @@ pub enum ExecOutcome {
     Suspended,
 }
 
+/// Only for callers that own synchronous completion. Forwarding calls must
+/// leave Suspended and its pending chain for the caller to capture.
+pub(crate) fn invoke_blocking(
+    ctx: &VmContext, module: &crate::metadata::Module,
+    call: impl FnOnce() -> anyhow::Result<ExecOutcome>,
+) -> anyhow::Result<ExecOutcome> {
+    use crate::exec::stack_guard::ensure_running;
+    ensure_running(ctx).map_err(anyhow::Error::msg)?;
+    let result = call();
+    #[cfg(feature = "interp")]
+    if matches!(result, Ok(ExecOutcome::Suspended)) {
+        return crate::exec::async_cont::block_on_continuation(ctx, module);
+    }
+    #[cfg(not(feature = "interp"))]
+    let _ = module;
+    ensure_running(ctx).map_err(anyhow::Error::msg)?;
+    result
+}
+
+/// Adapters returning diagnostics instead of typed exceptions.
+#[cfg(any(feature = "interp", test))]
+pub(crate) fn diagnostic_entry(
+    ctx: &VmContext, module: &crate::metadata::Module, name: &str,
+    call: impl FnOnce() -> anyhow::Result<ExecOutcome>,
+) -> anyhow::Result<Option<Value>> {
+    match invoke_blocking(ctx, module, call)? {
+        ExecOutcome::Returned(value) => Ok(value),
+        ExecOutcome::Thrown(value) => {
+            let _root = ctx.heap().pin_all([value]);
+            anyhow::bail!("{}", crate::exec::exception::format_uncaught(&value, ctx, module))
+        }
+        ExecOutcome::Suspended => anyhow::bail!("entry `{name}` remained suspended"),
+    }
+}
+

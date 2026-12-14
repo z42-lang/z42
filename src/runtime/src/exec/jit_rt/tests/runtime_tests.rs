@@ -181,9 +181,6 @@ fn compiled_prologue_checks_the_running_threads_stack_limit() {
     let module = module_of(vec![returns("f", 1), calls("r", "r")]);
     let vm = VmContext::new();
     install_tuned(&vm, &module, |rt| rt.jit_threshold = 1);
-    // Fatal already set: an overflow below still unwinds as one, but leaves the
-    // process-wide report (which other tests read) alone.
-    vm.core().threads().fatal.store(true, Ordering::SeqCst);
     let main_limit = crate::exec::stack_guard::limit();
     let core = vm.core_arc();
     let (stored, own, forced, deep) = std::thread::Builder::new()
@@ -205,7 +202,12 @@ fn compiled_prologue_checks_the_running_threads_stack_limit() {
                 && matches!(w.exec().take_exception(), Some(Value::Str(s)) if s.as_str().contains("stack overflow"));
             w.exec().pop_frame();
             // Unbounded recursion on this thread's 8 MiB stack stops at its own limit.
-            let deep = crate::exec::jit_rt::run_fn(&w, "r").expect_err("overflows").to_string();
+            // Exercise the prologue directly: the prior forced overflow closed
+            // the public entry boundary and must not satisfy this assertion.
+            let r = rt.resolve_fn_by_id(&w, 1).expect("compiled recursion");
+            assert!(matches!(run(&w, r), NativeOutcome::Threw));
+            let Some(Value::Str(message)) = w.exec().take_exception() else { panic!("missing overflow") };
+            let deep = message.to_string();
             (stored, crate::exec::stack_guard::limit(), forced, deep)
         })
         .expect("spawn")

@@ -306,3 +306,47 @@ fn entry_preserves_fatal_status_when_a_resumed_builtin_fails() {
     assert!(report.contains("broken invariant (test)"), "{report}");
     assert!(vm.exec().take_async_cont().is_none());
 }
+
+#[test]
+fn fatal_boundary_discards_an_unresumable_yield() {
+    let vm = VmContext::new();
+    super::push_yield_sentinel(&vm).unwrap();
+    let _ = crate::exec::stack_guard::fatal_error(&vm, "stop before resume");
+    let error = super::block_on_continuation(&vm, &build_module(vec![])).unwrap_err();
+    assert!(error.to_string().contains("stop before resume"));
+    assert!(!vm.exec().has_async_cont());
+    assert!(crate::exec::stack_guard::report(&vm).is_some());
+}
+
+#[test]
+fn fatal_boundary_rejects_both_interpreter_entry_forms() {
+    let vm = VmContext::new();
+    let function = build_fn("Demo.Return", 0, 1, vec![BasicBlock {
+        label: "entry".into(),
+        instructions: vec![Instruction::ConstI64 { dst: 0, val: 5 }],
+        terminator: Terminator::Ret { reg: Some(0) },
+    }], vec![]);
+    let module = build_module(vec![function]);
+    let f = &module.functions[0];
+    let _ = crate::exec::stack_guard::fatal_error(&vm, "stop before invoke");
+    let error = crate::exec::interp::run_returning(&vm, &module, f, &[]).unwrap_err();
+    assert!(error.to_string().contains("stop before invoke"));
+    assert!(crate::exec::interp::run(&vm, &module, f, &[]).is_err());
+}
+
+#[test]
+fn blocking_boundary_preserves_managed_throws_but_fatal_wins_over_suspension() {
+    use crate::exec::outcome::invoke_blocking;
+    let vm = VmContext::new();
+    let module = build_module(vec![]);
+    let exception = vm.heap().alloc_array(vec![Value::I64(42)]);
+    let outcome = invoke_blocking(&vm, &module, || Ok(ExecOutcome::Thrown(exception))).unwrap();
+    assert!(matches!(outcome, ExecOutcome::Thrown(value) if value == exception));
+    let error = invoke_blocking(&vm, &module, || {
+        super::push_yield_sentinel(&vm)?;
+        let _ = crate::exec::stack_guard::fatal_error(&vm, "failed during dispatch");
+        Ok(ExecOutcome::Suspended)
+    }).unwrap_err();
+    assert!(error.to_string().contains("failed during dispatch"));
+    assert!(!vm.exec().has_async_cont());
+}

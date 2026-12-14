@@ -333,3 +333,13 @@ fn check_typed_catch(indexed: bool) {
         assert!(native.exec().peek_exception().is_none());
     }
 }
+
+#[test]
+fn fatal_boundary_rejects_compiled_entry_before_call() {
+    let module = module(function(vec![block("entry", vec![], Terminator::Ret { reg: None })], 1, None));
+    let vm = VmContext::new();
+    install(&vm, &module, crate::config::runtime_config().jit_config()).unwrap();
+    let _ = crate::exec::stack_guard::fatal_error(&vm, "stop before native entry");
+    let error = crate::exec::jit_rt::run_fn(&vm, "f").unwrap_err();
+    assert!(error.to_string().contains("stop before native entry"));
+}

@@ -127,6 +127,15 @@ pub fn is_fatal(ctx: &crate::vm::VmContext) -> bool {
     ctx.core.threads.fatal.load(Ordering::Relaxed)
 }
 
+/// An entry must not consume the report needed by the outer host.
+#[inline]
+pub(crate) fn ensure_running(ctx: &crate::vm::VmContext) -> Result<(), String> {
+    if is_fatal(ctx) {
+        return Err(report(ctx).unwrap_or_else(|| format!("{FATAL_PREFIX}VM already terminated")));
+    }
+    Ok(())
+}
+
 /// Snapshot this VM's report while leaving it available to its entry adapter.
 pub fn report(ctx: &crate::vm::VmContext) -> Option<String> {
     ctx.core.threads.fatal_report.lock().clone()

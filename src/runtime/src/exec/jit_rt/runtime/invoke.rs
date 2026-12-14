@@ -1,6 +1,6 @@
 //! The one native-call sequence: `push_frame` → run compiled code → `pop_frame` →
 //! recycle the callee frame. Every place that runs a compiled function — the JIT
-//! entry (`jit::run_fn`), the call helpers (`jit_call` / `jit_vcall` /
+//! entry (`jit_rt::invoke_host`), the call helpers (`jit_call` / `jit_vcall` /
 //! `jit_call_indirect` / `jit_obj_new` / `jit_to_str`) and the interpreter's
 //! mixed-mode diverts (`try_native_exec` / OSR / `try_native_static_call` /
 //! `try_native_method_call`) — goes through [`enter_compiled`]. What differs between
