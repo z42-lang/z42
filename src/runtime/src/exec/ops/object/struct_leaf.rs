@@ -28,7 +28,7 @@ use anyhow::{bail, Result};
 pub(crate) fn box_struct_blob(
     ctx: &VmContext, type_name: &str, bytes: &[u8], refs: &[Value],
 ) -> Result<Value> {
-    let td = ctx.loader().try_lookup_type(type_name).ok_or_else(|| {
+    let td = ctx.loader().resolve_type(type_name).ok_or_else(|| {
         anyhow::anyhow!("__box_struct: unknown struct type `{type_name}`")
     })?;
     crate::object::box_struct(ctx.heap(), td, bytes, refs)
@@ -41,7 +41,7 @@ fn snapshot_struct_leaf(
     parent: &named_struct_layout::ComputedLayout,
     leaf: &named_struct_layout::FieldLeaf,
 ) -> Result<Value> {
-    let resolve = |n: &str| ctx.loader().try_lookup_type(n);
+    let resolve = |n: &str| ctx.loader().resolve_type(n);
     let nested = named_struct_layout::compute(&resolve, &leaf.type_name)?;
     if nested.ref_offsets.iter().any(|&nro| parent.ref_index(leaf.byte_off + nro).is_none()) {
         bail!("struct field reflection: nested ref leaf offset not in parent bitmap");
@@ -59,7 +59,7 @@ pub(crate) fn boxed_struct_field_get(
 ) -> Result<Value> {
     use crate::object::prim_width;
     let type_name = gc.type_desc().name.to_string();
-    let resolve = |n: &str| ctx.loader().try_lookup_type(n);
+    let resolve = |n: &str| ctx.loader().resolve_type(n);
     let comp = named_struct_layout::compute(&resolve, &type_name)?;
     if let Some(sl) = gc.type_desc().struct_layout() {
         comp.validate_against(&sl, &type_name)?;
@@ -239,7 +239,7 @@ fn hash_frame_struct(ctx: &VmContext, idx: u32, frame_id: u32) -> Result<i64> {
         return hash_snapshot(ctx, &name, &mut bytes, &refs, Some(&layout));
     }
     // Type resolution can run loader events. Prepare the plan outside the arena lock.
-    let fields = named_struct_layout::float_field_ranges(&layout, &|n| ctx.loader().try_lookup_type(n), &name)?;
+    let fields = named_struct_layout::float_field_ranges(&layout, &|n| ctx.loader().resolve_type(n), &name)?;
     ctx.exec().with_struct_slot(idx, frame_id, |slot| {
         hash_struct_with_floats(&slot.bytes, &slot.refs, fields)
     })?
@@ -256,13 +256,13 @@ fn hash_snapshot(
     }
     if let Some(payload) = erased_payload(ctx, name, bytes, refs)? {
         let fields = named_struct_layout::float_field_ranges(
-            &payload.layout, &|n| ctx.loader().try_lookup_type(n), payload.name,
+            &payload.layout, &|n| ctx.loader().resolve_type(n), payload.name,
         )?;
         return crate::object::value::hash_struct_with_floats(&payload.bytes, &payload.refs, fields);
     }
     if let Some(layout) = layout {
         let fields = named_struct_layout::float_field_ranges(
-            layout, &|n| ctx.loader().try_lookup_type(n), name,
+            layout, &|n| ctx.loader().resolve_type(n), name,
         )?;
         normalize_signed_zero(bytes, fields)?;
     }
@@ -438,7 +438,7 @@ fn equal_payload_fields(
     if !scalar_fields || lhs.is_empty() {
         return Ok(lhs == rhs);
     }
-    equal_scalar_fields(&|n| ctx.loader().try_lookup_type(n), name, lhs, rhs)
+    equal_scalar_fields(&|n| ctx.loader().resolve_type(n), name, lhs, rhs)
 }
 
 fn equal_scalar_fields(

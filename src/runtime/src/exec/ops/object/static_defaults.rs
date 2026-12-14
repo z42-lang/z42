@@ -18,7 +18,7 @@ use crate::vm::VmContext;
 /// `int`），无需在这里解析型参。
 pub(crate) fn static_zero_value(ctx: &VmContext, tag: &str) -> crate::object::Value {
     if crate::object::value::is_storage_name(tag) {
-        return match ctx.loader().try_lookup_type(tag).as_deref().and_then(TypeDesc::struct_layout_ref) {
+        return match ctx.loader().resolve_type(tag).as_deref().and_then(TypeDesc::struct_layout_ref) {
             Some(layout) if layout.size <= 8 && layout.ref_count() == 0 => Value::I64(0),
             _ => Value::Null,
         };
@@ -50,7 +50,7 @@ pub(crate) fn zero_value_for_type(ctx: &VmContext, tag: &str) -> crate::object::
 /// callers still use the definition's blob ABI and unbox the erased result.
 pub(super) fn zero_payload_value(ctx: &VmContext, td: std::sync::Arc<TypeDesc>, args: TypeArgs) -> Value {
     let boxed = !td.fields.is_empty() && TypeDesc::erased_definition_name(&td.name)
-        .and_then(|name| ctx.loader().try_lookup_type(name))
+        .and_then(|name| ctx.loader().resolve_type(name))
         .is_some_and(|def| def.struct_layout_ref().is_some_and(|layout| layout.size != 0));
     match ctx.heap().alloc_instance(td, args) {
         Value::Object(object) if boxed => Value::BoxedStruct(object),
@@ -94,9 +94,9 @@ fn lookup_zero_type<'a>(ctx: &VmContext, tag: &'a str) -> Option<(std::sync::Arc
 /// Resolve a candidate zero-value type. Generic reference types only need the lookup of
 /// their definition. Empty struct instantiations can reuse the definition's zero-size layout.
 fn lookup_type(ctx: &VmContext, name: &str) -> Option<std::sync::Arc<TypeDesc>> {
-    let Some(lt) = name.find('<') else { return ctx.loader().try_lookup_type(name) };
-    let def = ctx.loader().try_lookup_type(&name[..lt])?;
+    let Some(lt) = name.find('<') else { return ctx.loader().resolve_type(name) };
+    let def = ctx.loader().resolve_type(&name[..lt])?;
     if !def.is_struct() { return None; }
-    ctx.loader().try_lookup_type(name)
+    ctx.loader().resolve_type(name)
         .or_else(|| (def.fields.is_empty() && def.is_zero_payload_struct()).then_some(def))
 }

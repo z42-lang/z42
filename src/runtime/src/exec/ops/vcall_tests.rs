@@ -540,3 +540,22 @@ fn template_slot_dispatch_remembers_an_interface_reference_by_its_source() {
     assert_eq!(target_name(&r), "Demo.W.Get$1$string");
     assert_eq!(ic.template_hit(id, "Demo.IFoo<@string>"), Some(1));
 }
+
+#[test]
+fn erased_interface_slots_follow_the_published_definition() {
+    let ctx = VmContext::new();
+    let old = object(&ctx, "Demo.Box", "Old", "Demo.Box.Old");
+    let Value::Object(old) = old else { panic!("expected object") };
+    let mut caller = module("Caller", vec![]);
+    let mut definition = old.type_desc().clone();
+    caller.type_registry.insert(definition.name.clone(), Arc::new(definition.clone()));
+    definition.vtable_index.insert("Demo.I#Get".to_owned(), 0);
+    definition.vtable[0] = ("Current".into(), "Demo.Box.Current".into());
+    let published = Arc::new(definition);
+    ctx.types().publish(&published);
+
+    let closed = object(&ctx, "Demo.Box<int>", "Other", "Demo.Box.Other");
+    assert_eq!(resolve_iface_slot(&ctx, &caller, &closed, "Demo.I#Get", true).as_deref(), Some("Current"));
+    let own = object(&ctx, "Demo.Box<int>", "Demo.I#Get", "Demo.Box.Local");
+    assert_eq!(resolve_iface_slot(&ctx, &caller, &own, "Demo.I#Get", true).as_deref(), Some("Demo.I#Get"));
+}

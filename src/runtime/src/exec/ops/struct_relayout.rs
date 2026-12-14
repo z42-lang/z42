@@ -66,7 +66,7 @@ impl Blob {
 }
 
 fn load_layout(ctx: &VmContext, name: &str) -> Result<Arc<StructTypeLayout>> {
-    ctx.loader().try_lookup_type(name)
+    ctx.loader().resolve_type(name)
         .and_then(|td| td.struct_layout())
         .ok_or_else(|| anyhow!("missing layout for struct `{name}`"))
 }
@@ -77,7 +77,7 @@ pub(crate) fn erased_layout(
 ) -> Option<Arc<StructTypeLayout>> {
     let definition = erased(name);
     if definition == name { return None; }
-    ctx.loader().try_lookup_type(definition)?.struct_layout().filter(|target| **target != *layout)
+    ctx.loader().resolve_type(definition)?.struct_layout().filter(|target| **target != *layout)
 }
 
 pub(crate) struct ErasedPayload<'a> {
@@ -116,7 +116,7 @@ fn repack(
         return Ok(Blob { layout, ..source });
     }
 
-    let resolve = |name: &str| ctx.loader().try_lookup_type(name);
+    let resolve = |name: &str| ctx.loader().resolve_type(name);
     let from = named_struct_layout::compute(&resolve, source_name)?;
     let to = named_struct_layout::compute(&resolve, target_name)?;
     from.validate_against(&source.layout, source_name)?;

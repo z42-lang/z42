@@ -278,3 +278,137 @@ fn verify_fills_struct_statics_and_leaves_reference_and_open_type_param_statics_
     assert!(!unresolved_was_recorded(&vm, "T"));
     assert!(matches!(verify_static_field(&vm, &m, "Demo.S.Nope"), StaticNullVerdict::Missing(_)));
 }
+
+fn entry_value_types() -> std::pin::Pin<Box<VmContext>> {
+    let mut module = empty_module();
+    for td in [
+        two_int_struct("Demo.Point"),
+        two_int_struct("Demo.Pair"),
+        two_int_struct("Demo.Pair<int,long>"),
+        type_desc("Demo.Color", CLASS_FLAG_ENUM, TypeDescCold::default()),
+    ] {
+        module.type_registry.insert(td.name.clone(), td);
+    }
+    VmContext::with_module(module)
+}
+
+#[test]
+fn entry_only_static_defaults_preserve_value_types() {
+    let vm = entry_value_types();
+    let _heap = crate::gc::ambient::HeapGuard::enter(vm.heap());
+    assert_eq!(static_zero_value(&vm, "Demo.Color"), Value::I64(0));
+    assert_zero_box(static_zero_value(&vm, "Demo.Point"), "Demo.Point");
+    assert_zero_box(static_zero_value(&vm, "Demo.Pair<int, long>"), "Demo.Pair<int,long>");
+}
+
+#[test]
+fn entry_only_struct_boxing_preserves_layout() {
+    let vm = entry_value_types();
+    let _heap = crate::gc::ambient::HeapGuard::enter(vm.heap());
+    let boxed = crate::exec::ops::box_struct_blob(&vm, "Demo.Point", &[0; 8], &[]).unwrap();
+    assert_zero_box(boxed, "Demo.Point");
+}
+
+#[test]
+fn method_struct_allocation_uses_the_callers_declaration() {
+    let vm = VmContext::new();
+    vm.loader().install_lazy_loader(None, 0);
+    let other = type_desc("Plugin.Point", 0, TypeDescCold::default());
+    vm.core.loader.lazy_loader.write().as_mut().unwrap().insert_type(other.name.clone(), other);
+    let mut caller = empty_module();
+    let td = two_int_struct("Plugin.Point");
+    caller.type_registry.insert(td.name.clone(), td);
+    crate::exec::ops::structs::method_struct_alloc(&vm, &caller, 1, &["Plugin.Point".into()], 0).unwrap();
+}
+
+#[test]
+fn entry_only_array_uses_the_specialized_struct_layout() {
+    use crate::exec::ops::object::array::{array_new, elem_mode, ElemMode};
+    let vm = entry_value_types();
+    let _heap = crate::gc::ambient::HeapGuard::enter(vm.heap());
+    let elem = crate::object::ElemType::intern("Demo.Pair<int,long>");
+    let ElemMode::Struct(layout) = elem_mode(&vm, elem, false) else {
+        panic!("expected a typed struct array");
+    };
+    assert_eq!(layout.size, 8);
+    assert!(matches!(elem_mode(&vm, elem, true), ElemMode::Kind(_)));
+    let value = array_new::<fn() -> u32>(&vm, &Value::I64(1), 0, elem, false, None, None, None).unwrap();
+    let Value::Array(array) = value else { panic!("expected a heap array") };
+    assert_zero_box(crate::exec::ops::elem_get_boxed(&vm, &array, 0).unwrap(), "Demo.Pair<int,long>");
+}
+
+#[test]
+fn entry_only_field_path_uses_the_published_offsets() {
+    let vm = entry_value_types();
+    assert_eq!(crate::exec::ops::structs::resolve_field_path(&vm, "Demo.Point", &[1]).unwrap(), 4);
+}
+
+fn entry_inline_union() -> std::pin::Pin<Box<VmContext>> {
+    use crate::object::{FieldSlot, STRUCT_LEAF_STRUCT};
+    use crate::zpkg::ir::{UnionLayoutDesc, UnionLayoutNode, UnionLayoutEntry};
+    let mut module = empty_module();
+    let storage = "$union.Choice";
+    let layout = StructTypeLayout {
+        size: 4,
+        union_layout: Some(Arc::new(UnionLayoutDesc {
+            nodes: Box::new([UnionLayoutNode {
+                size: 4, align: 4, tag_bytes: 1, reference_count: 0,
+                cases: vec![Box::new([]) as Box<[UnionLayoutEntry]>; 2].into_boxed_slice(),
+            }]),
+        })),
+        ..Default::default()
+    };
+    let union = type_desc(storage, CLASS_FLAG_STRUCT, TypeDescCold {
+        struct_layout: Some(Arc::new(layout)), ..Default::default()
+    });
+    module.type_registry.insert(storage.into(), union);
+    for (owner, tag) in [("Demo.Inner", storage), ("Demo.Outer", "Inner")] {
+        let layout = StructTypeLayout {
+            size: 4,
+            fields: Box::new([StructFieldLayout { offset: 0, size: 4, kind: STRUCT_LEAF_STRUCT }]),
+            ..Default::default()
+        };
+        let mut td = type_desc(owner, CLASS_FLAG_STRUCT, TypeDescCold {
+            struct_layout: Some(Arc::new(layout)), ..Default::default()
+        });
+        Arc::get_mut(&mut td).unwrap().fields.push(FieldSlot {
+            name: "payload".into(), type_tag: tag.into(), visibility: 0,
+        });
+        module.type_registry.insert(owner.into(), td);
+    }
+    VmContext::with_module(module)
+}
+
+#[test]
+fn entry_only_nested_union_field_in_a_frame() {
+    use crate::exec::ops::{object::union_struct, structs};
+    let vm = entry_inline_union();
+    let value = structs::struct_alloc_val(&vm, 1, "Demo.Outer", 4);
+    union_struct::write(&vm, &value, "0/0", &Value::I64(1)).unwrap();
+    assert_eq!(union_struct::read_word(&vm, &value, "0/0").unwrap(), 1);
+}
+
+#[test]
+fn entry_only_nested_union_field_in_an_array() {
+    use crate::exec::ops::object::{array, union_struct};
+    let vm = entry_inline_union();
+    let _heap = crate::gc::ambient::HeapGuard::enter(vm.heap());
+    let elem = crate::object::ElemType::intern("Demo.Outer");
+    let arr = array::array_new::<fn() -> u32>(&vm, &Value::I64(2), 0, elem, false, None, None, None).unwrap();
+    let value = array::array_get(&vm, &arr, &Value::I64(1), false, || 1).unwrap();
+    union_struct::write(&vm, &value, "0/0", &Value::I64(1)).unwrap();
+    assert_eq!(union_struct::read_word(&vm, &value, "0/0").unwrap(), 1);
+    let first = array::array_get(&vm, &arr, &Value::I64(0), false, || 1).unwrap();
+    assert_eq!(union_struct::read_word(&vm, &first, "0/0").unwrap(), 0);
+}
+
+#[test]
+fn array_cast_distinguishes_entry_declarations_from_erased_arguments() {
+    use crate::exec::ops::cast::array_isa_in_registry;
+    let mut module = empty_module();
+    module.type_registry.insert("Point".into(), two_int_struct("Point"));
+    let vm = VmContext::with_module(module);
+    assert!(!array_isa_in_registry(&vm, None, "Point", "int[]"));
+    assert!(!array_isa_in_registry(&vm, None, "Box<Point>", "Box<int>[]"));
+    assert!(array_isa_in_registry(&vm, None, "Box<T>", "Box<int>[]"));
+}

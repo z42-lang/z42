@@ -254,7 +254,7 @@ fn resolve_iface_slot(
     ctx: &VmContext, module: &Module, obj_val: &Value, key: &str, allow_erased: bool,
 ) -> Option<String> {
     let erased = if allow_erased { erased_iface_slot_key(key) } else { None };
-    let lookup = |name: &str| module.type_registry.get(name).cloned().or_else(|| ctx.loader().try_lookup_type(name));
+    let lookup = |name: &str| ctx.loader().resolve_module_type(module, name);
     let probe = |td: &crate::object::TypeDesc| -> Option<String> {
         crate::metadata::dispatch::iface_slot_implementation(td, key, erased.as_deref())
     };
@@ -450,7 +450,7 @@ fn resolve_vcall_unchecked<'a>(
                 if cur == type_desc.name {
                     type_desc.nominal_base_name().map(str::to_owned)
                 } else {
-                    ctx.loader().try_lookup_type(&cur)
+                    ctx.loader().resolve_module_type(module, &cur)
                         .and_then(|td| td.nominal_base_name().map(str::to_owned))
                 }
             });

@@ -196,8 +196,7 @@ fn known_class(ctx: &VmContext, name: &str) -> bool {
 }
 
 fn lookup_desc(ctx: &VmContext, name: &str) -> Option<std::sync::Arc<crate::object::TypeDesc>> {
-    ctx.module().and_then(|m| m.type_registry.get(name).cloned())
-        .or_else(|| ctx.loader().try_lookup_type(name))
+    ctx.loader().resolve_type(name)
 }
 
 fn assignable_name(ctx: &VmContext, src: &str, dst: &str) -> bool {
@@ -326,11 +325,12 @@ fn new_empty_struct(ctx: &VmContext, elem: ElemType) -> OpResult<Value> {
     }
 }
 
-/// 把一份 struct 元素的字节 + 引用叶子装箱。泛型 struct 实例名查不到时按擦除基名（同 `try_struct_backed`）。
+/// 按数组分配时的类型解析规则装箱，优先使用特化布局。
 fn box_struct(ctx: &VmContext, elem: ElemType, bytes: &[u8], refs: &[Value]) -> OpResult<Value> {
     let name: &str = &elem;
-    let name = if ctx.loader().try_lookup_type(name).is_some() { name } else { name.split('<').next().unwrap_or(name) };
-    match crate::exec::ops::object::struct_leaf::box_struct_blob(ctx, name, bytes, refs)? {
+    let td = super::array::element_descriptor(ctx, name)
+        .ok_or_else(|| anyhow::anyhow!("__box_struct: unknown struct type `{name}`"))?;
+    match crate::object::box_struct(ctx.heap(), td, bytes, refs)? {
         Value::Null => Err(OpError::oom(format!("a boxed {name}"))),
         v => Ok(v),
     }

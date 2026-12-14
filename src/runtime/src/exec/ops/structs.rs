@@ -58,7 +58,7 @@ pub fn method_struct_alloc(
     let missing = |message| crate::exec::exception::make_missing_symbol_exception(ctx, module, message);
     let name = arguments.get(param_index)
         .ok_or_else(|| missing(format!("missing method type argument in slot {param_index}")))?;
-    let descriptor = ctx.loader().try_lookup_type(name)
+    let descriptor = ctx.loader().resolve_module_type(module, name)
         .ok_or_else(|| missing(format!("unknown struct type `{name}` for method type argument {param_index}")))?;
     let layout = descriptor.struct_layout().filter(|_| descriptor.is_struct())
         .ok_or_else(|| missing(format!("method type argument `{name}` has no struct layout")))?;
@@ -67,7 +67,7 @@ pub fn method_struct_alloc(
 
 /// The loaded type `type_name` names, when it has a struct layout.
 fn struct_type(ctx: &VmContext, type_name: &str) -> Option<Arc<ty::TypeDesc>> {
-    let td = ctx.loader().try_lookup_type(type_name)?;
+    let td = ctx.loader().resolve_type(type_name)?;
     td.struct_layout().is_some().then_some(td)
 }
 
@@ -221,7 +221,7 @@ fn copy_struct_source(
 /// Resolve a declared field spelling as-is, then under the owner namespace.
 pub(super) fn qualify_field_type(ctx: &VmContext, tag: &str, owner_fq: &str) -> Option<std::sync::Arc<str>> {
     // 已经能直接查到（本来就是 FQ、或是基元）⇒ 原样。
-    if ctx.loader().try_lookup_type(tag).is_some() {
+    if ctx.loader().resolve_type(tag).is_some() {
         return Some(tag.into());
     }
     // ⚠️ 声明拼写里的**空白**：`Loc<P2, long>`（逗号后有空格）对应的注册表键是
@@ -233,7 +233,7 @@ pub(super) fn qualify_field_type(ctx: &VmContext, tag: &str, owner_fq: &str) -> 
         std::borrow::Cow::Borrowed(tag)
     };
     let tag: &str = &tag;
-    if ctx.loader().try_lookup_type(tag).is_some() {
+    if ctx.loader().resolve_type(tag).is_some() {
         return Some(tag.into());
     }
     // owner 的命名空间 = 其**基名**（去掉泛型实参）里最后一个 `.` 之前的部分。
@@ -243,7 +243,7 @@ pub(super) fn qualify_field_type(ctx: &VmContext, tag: &str, owner_fq: &str) -> 
     // 只限定基名：`Pair<int,long>` → `Demo.Pair<int,long>`。
     let tag_base_end = tag.find('<').unwrap_or(tag.len());
     let candidate = format!("{ns}.{}{}", &tag[..tag_base_end], &tag[tag_base_end..]);
-    ctx.loader().try_lookup_type(&candidate).map(|_| candidate.as_str().into())
+    ctx.loader().resolve_type(&candidate).map(|_| candidate.as_str().into())
 }
 
 
@@ -259,7 +259,7 @@ fn resolve_struct_path(
     let mut off: u32 = 0;
     let mut cur: std::sync::Arc<str> = root_type.into();
     for (level, &idx) in path.iter().enumerate() {
-        let td = ctx.loader().try_lookup_type(&cur).ok_or_else(|| {
+        let td = ctx.loader().resolve_type(&cur).ok_or_else(|| {
             anyhow::anyhow!(
                 "struct field path: type `{cur}` (level {level} of `{root_type}`) is not loaded"
             )
@@ -315,13 +315,13 @@ pub(crate) fn project_inline_struct(
     ctx: &VmContext, owner: &Value, root: &str, path: &[u16],
 ) -> Result<Value> {
     let Some(&first) = path.first() else { anyhow::bail!("empty struct field path") };
-    let root_td = ctx.loader().try_lookup_type(root)
+    let root_td = ctx.loader().resolve_type(root)
         .filter(|td| !td.is_struct())
         .ok_or_else(|| anyhow::anyhow!("unknown inline struct owner `{root}`"))?;
     let field = root_td.fields.get(first as usize)
         .ok_or_else(|| anyhow::anyhow!("inline struct field index {first} outside `{root}`"))?;
     let (offset, type_name) = resolve_struct_path_on_owner(ctx, root, path, owner, true)?;
-    let descriptor = ctx.loader().try_lookup_type(&type_name)
+    let descriptor = ctx.loader().resolve_type(&type_name)
         .filter(|td| td.is_struct())
         .ok_or_else(|| anyhow::anyhow!("inline field is not a struct: `{type_name}`"))?;
     let layout = descriptor.struct_layout_ref()
@@ -378,7 +378,7 @@ pub(crate) fn snapshot_struct_view(
 
 /// Reject a class/blob offset-space mismatch before calculating an offset.
 pub(crate) fn check_base_space(ctx: &VmContext, root_type: &str, base_val: &Value, who: &str) -> Result<()> {
-    let root_is_struct = match ctx.loader().try_lookup_type(root_type) {
+    let root_is_struct = match ctx.loader().resolve_type(root_type) {
         Some(td) => td.is_struct(),
         // 类型还没加载：路径解析那一步会给出更准确的诊断，这里不抢着报。
         None => return Ok(()),

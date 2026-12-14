@@ -149,15 +149,10 @@ impl Initialization<'_> {
         }
     }
 
-    /// 静态字段 `field` 的属主类型——只在它有静态构造器时返回。先查主模块 registry、
-    /// 再回落惰性加载器：`try_lookup_type` 只问惰性加载器，主合并模块里的类型不在它的
-    /// 索引里（同 ensure_type_init 里函数查找那条注释）。
+    /// 只在加载器当前发布的属主类型有静态构造器时返回。
     fn static_field_owner(&self, field: &str) -> Option<Arc<crate::object::TypeDesc>> {
         let owner = owner_class_of_static_field(field)?;
-        let td = match self.ctx.module().and_then(|m| m.type_registry.get(owner)) {
-            Some(td) => Arc::clone(td),
-            None => self.ctx.loader().try_lookup_type(owner)?,
-        };
+        let td = self.ctx.loader().resolve_type(owner)?;
         td.cctor_func().is_some().then_some(td)
     }
 
