@@ -344,7 +344,8 @@ fn struct_bulk_clear_zeros_only_the_requested_blobs_and_all_reference_leaves() {
     let h = heap(); let _g = HeapGuard::enter(&h);
     let value = obj(&h); let _value_root = h.pin_root(value);
     for (size, offsets) in [(8, vec![0]), (16, vec![0, 8]), (16, vec![8, 0]),
-        (16, vec![8]), (24, vec![16, 0]), (16, vec![8, 8]), (4, vec![]), (12, vec![])] {
+        (16, vec![8]), (16, vec![0]), (24, vec![8]), (24, vec![16, 0]),
+        (40, vec![24, 8]), (16, vec![8, 8]), (4, vec![]), (12, vec![])] {
         let layout = std::sync::Arc::new(StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
             size, ref_kinds: vec![STRUCT_REF_GCREF; offsets.len()].into_boxed_slice(),
             ref_offsets: offsets.clone().into_boxed_slice(), fields: Box::new([]),
@@ -444,5 +445,7 @@ fn atomic_zero_bytes_and_invalid_struct_layouts_preserve_neighbors() {
     }
     assert!(crate::object::value::struct_blob::clear_range(&cells, usize::MAX, 1, 16, &[]).is_err());
     assert!(crate::object::value::struct_blob::clear_range(&cells, 0, usize::MAX, 16, &[]).is_err());
+    assert!(!cells.try_clear_unmarked_words(1, 8));
+    assert!(!cells.try_clear_unmarked_words(usize::MAX, 2));
     assert_eq!(array.byte_snapshot().unwrap(), vec![165; 64]);
 }

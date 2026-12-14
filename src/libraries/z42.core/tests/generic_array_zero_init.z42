@@ -176,3 +176,42 @@ void test_erased_clear_preserves_primitive_default() {
     Assert.Equal(11, values[0]);
     Assert.Equal(0, values[1]);
 }
+
+struct MixedRow {
+    public long Prefix;
+    public string First;
+    public long Middle;
+    public string Second;
+    public long Suffix;
+}
+
+[Test]
+void test_erased_clear_resets_mixed_rows_and_keeps_both_neighbors() {
+    MixedRow[] rows = Make<MixedRow>(5);
+    MixedRow value = new MixedRow();
+    value.Prefix = 11L;
+    value.First = "左";
+    value.Middle = 22L;
+    value.Second = "右";
+    value.Suffix = 33L;
+    for (int i = 0; i < rows.Length; i = i + 1) {
+        Write<MixedRow>(rows, i, value);
+    }
+    Array.Clear<MixedRow>(rows, 1, 3);
+    for (int i = 0; i < rows.Length; i = i + 1) {
+        MixedRow row = Read<MixedRow>(rows, i);
+        if (i == 0 || i == 4) {
+            Assert.Equal(11L, row.Prefix);
+            Assert.Equal("左", row.First);
+            Assert.Equal(22L, row.Middle);
+            Assert.Equal("右", row.Second);
+            Assert.Equal(33L, row.Suffix);
+        } else {
+            Assert.Equal(0L, row.Prefix);
+            Assert.True(row.First == null);
+            Assert.Equal(0L, row.Middle);
+            Assert.True(row.Second == null);
+            Assert.Equal(0L, row.Suffix);
+        }
+    }
+}

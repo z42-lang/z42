@@ -251,6 +251,11 @@ pub(crate) fn clear_range(c: &Cells, index: usize, count: usize, size: usize,
         anyhow::ensure!(ref_word::clear_range(c, base / 8, len / 8), "invalid struct reference clear range");
         return Ok(());
     }
+    // Aligned leaves divide a whole-word row into whole-word gaps. A single
+    // pass keeps the existing 8-byte stores and strengthens gaps to Release.
+    if !ref_offsets.is_empty() && size % 8 == 0 && c.try_clear_unmarked_words(base / 8, len / 8) {
+        return Ok(());
+    }
     // Layouts are immutable: check/order their gaps once for the complete range.
     let sorted = if ref_offsets.windows(2).all(|pair| pair[0] <= pair[1]) {
         std::borrow::Cow::Borrowed(ref_offsets)
