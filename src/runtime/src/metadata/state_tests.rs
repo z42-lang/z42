@@ -80,3 +80,24 @@ fn cache_usage_samples_independently_and_releases_capacity_on_reload() {
     assert_eq!(cleared.inst_isa, Some((0, 0)));
     assert_eq!(cleared.type_param_elem, Some((0, 0)));
 }
+
+#[test]
+fn namespace_reload_during_resolution_cannot_republish_old_answers() {
+    let state = TypeQueries::new();
+    state.cached_subclass(1, 7, || {
+        state.invalidate_all();
+        Some(false)
+    });
+    assert_eq!(state.isa_get(1, 7), None);
+    assert!(state.subclass_memo_is_empty());
+    state.cached_array_elem(1, 2, 3, || {
+        state.invalidate_all();
+        crate::object::ElemType::intern("int")
+    });
+    assert_eq!(state.array_elem_memo_len(), 0);
+    state.cached_type_param_elem(1, 2, None, 3, || {
+        state.invalidate_all();
+        (None, None)
+    });
+    assert_eq!(state.type_param_elem_memo_len(), 0);
+}

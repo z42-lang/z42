@@ -42,6 +42,11 @@ impl InstanceIsa {
         }
     }
 
+    #[inline]
+    pub(in crate::metadata) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
     pub(in crate::metadata) fn clear(&self) {
         let mut memo = self.memo.lock();
         *memo = Default::default();
@@ -60,7 +65,7 @@ impl InstanceIsa {
 
     #[inline]
     pub(in crate::metadata) fn query(&self, key: InstanceKey, compute: impl FnOnce() -> Option<bool>) -> bool {
-        let generation = self.generation.load(Ordering::Acquire);
+        let generation = self.generation();
         let index = slot(key);
         let (owner, prior, answer) = INSTANCE_FRONT.with(|slots| slots[index].get());
         if owner == generation && prior == key {
