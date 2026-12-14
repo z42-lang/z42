@@ -8,7 +8,7 @@ use anyhow::{bail, Result};
 
 use crate::exec::ops::stringify::{concat_scalar, obj_to_gc_str};
 use crate::object::value::format::with_value_str;
-use crate::exec::ops::scalar::{wrapping_binop, pair_u64};
+use crate::exec::ops::scalar::{pair_u64, shift_left, shift_right, wrapping_binop};
 use super::int_bitop;
 use super::Frame;
 
@@ -162,18 +162,14 @@ pub(super) fn bit_not(frame: &mut Frame, dst: u32, src: u32) -> Result<()> {
 }
 
 pub(super) fn shl(frame: &mut Frame, dst: u32, a: u32, b: u32) -> Result<()> {
-    frame.set(dst, int_bitop(&frame.regs, a, b, |x, y| x << (y & 63))?);
+    frame.set(dst, int_bitop(&frame.regs, a, b, shift_left)?);
     Ok(())
 }
 
 pub(super) fn shr(frame: &mut Frame, dst: u32, a: u32, b: u32, u64dom: bool) -> Result<()> {
     // fix-u64-semantics: 左操作数静态 U64 ⇒ 逻辑右移（u64 位域零填充）；
     // 其余保持算术右移。窄无符号 U8/U16/U32 零扩展恒正，两者逐位等价，无需分派。
-    if u64dom {
-        frame.set(dst, int_bitop(&frame.regs, a, b, crate::exec::ops::scalar::uint_shr)?);
-    } else {
-        frame.set(dst, int_bitop(&frame.regs, a, b, |x, y| x >> (y & 63))?);
-    }
+    frame.set(dst, int_bitop(&frame.regs, a, b, |x, y| shift_right(x, y, u64dom))?);
     Ok(())
 }
 

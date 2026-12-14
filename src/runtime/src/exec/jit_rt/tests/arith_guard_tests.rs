@@ -602,3 +602,43 @@ fn unsigned_division_with_untyped_integer_peer() {
         both_engines(&module_of(&[], vec![f]), "unsigned", &Value::I64(expected));
     }
 }
+
+#[cfg(feature = "jit")]
+#[test]
+fn dynamic_right_shift_uses_only_the_left_operand_domain() {
+    use crate::zpkg::IrType;
+    for (lhs, rhs, count, expected) in [
+        (IrType::U64, IrType::Unknown, 65, i64::MAX),
+        (IrType::U64, IrType::I64, 65, i64::MAX),
+        (IrType::U64, IrType::Unknown, -1, 1),
+        (IrType::U64, IrType::Unknown, 64, -1),
+        (IrType::Unknown, IrType::U64, 65, -1),
+        (IrType::I64, IrType::Unknown, 65, -1),
+    ] {
+        let mut f = func("shift", vec![
+            ConstI64 { dst: 1, val: -1 }, ConstI64 { dst: 2, val: count },
+            Instruction::Shr { dst: 0, a: 1, b: 2 },
+        ], 0);
+        f.reg_types = Box::new([lhs, lhs, rhs]);
+        both_engines(&module_of(&[], vec![f]), "shift", &Value::I64(expected));
+    }
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn dynamic_string_add_preserves_unsigned_payload_in_both_orders() {
+    use crate::zpkg::IrType;
+    for (a, b, number, text, expected) in [
+        (1, 2, IrType::U64, IrType::Unknown, "18446744073709551615!"),
+        (2, 1, IrType::U64, IrType::Unknown, "!18446744073709551615"),
+        (1, 2, IrType::U64, IrType::Str, "18446744073709551615!"),
+        (2, 1, IrType::I64, IrType::Unknown, "!-1"),
+        (1, 2, IrType::Unknown, IrType::Str, "-1!"),
+    ] {
+        let mut f = func("concat", vec![
+            ConstI64 { dst: 1, val: -1 }, ConstStr { dst: 2, idx: 0 }, IAdd { dst: 0, a, b },
+        ], 0);
+        f.reg_types = Box::new([IrType::Str, number, text]);
+        both_engines(&module_of(&["!"], vec![f]), "concat", &s!(expected));
+    }
+}

@@ -4,7 +4,17 @@
 //   (int)-1  >>> 1 = 0x7FFFFFFF（32 位域，不是对 i64 载荷直移！）
 //   (long)-1 >>> 1 = 0x7FFF_FFFF_FFFF_FFFF
 //   ulong     >>> 与 >> 等价（本就无符号）
+// Use parameters so the runtime sees a variable count and both string orders.
+void CheckUnsignedPayload(ulong bits, int count) {
+    Assert.Equal(9223372036854775807ul, bits >> count);
+    Assert.Equal(9223372036854775807ul, bits >>> count);
+    Assert.Equal("18446744073709551615!", bits + "!");
+    Assert.Equal("!18446744073709551615", "!" + bits);
+    Assert.Equal("9223372036854775807!", (bits >> count) + "!");
+}
+
 void Main() {
+    CheckUnsignedPayload(0xFFFFFFFFFFFFFFFFul, 65);
     // ── >>> 各宽度 ──────────────────────────────────────────────────────────
     Assert.Equal(2147483647, -1 >>> 1);                  // int：32 位域零填充
     Assert.Equal(1073741823, -3 >>> 2);
