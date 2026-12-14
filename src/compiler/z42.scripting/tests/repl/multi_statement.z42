@@ -22,7 +22,9 @@ void test_multi_statement_line() {
     Assert.Equal("ok", _step(s, "var w = 0; foreach (int k in new int[3]) { w = w + 1; }"));
     Assert.Equal("3", _step(s, "w"));
     // using 段混排：累积后后续段可见；尾段是调用 → 其返回值作轮返回值（Append 返回 this）。
-    Assert.Equal("StringBuilder", _step(s, "using Std.Text; var sb = new StringBuilder(); sb.Append(\"q\")"));
+    // _step 隐式转字符串时应调用跨包的 StringBuilder.ToString，跨轮读取同一实例也应如此。
+    Assert.Equal("q", _step(s, "using Std.Text; var sb = new StringBuilder(); sb.Append(\"q\")"));
+    Assert.Equal("q", _step(s, "sb"));
     Assert.Equal("q1", _step(s, "sb.Append(\"1\"); sb.ToString()"));
     // 类型/函数声明混排：明确报错请独占一行；失败轮**整轮不推进会话**（q 也不登记）。
     Assert.Equal("error: 顶层类型/函数声明请独占一行（多语句行内混排不支持）: class K { }",
