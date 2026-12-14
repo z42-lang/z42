@@ -233,13 +233,21 @@ pub(crate) fn lower_function(
     let mut blocks = Vec::with_capacity(func.blocks.len());
     let mut insns = Vec::with_capacity(total_insns);
 
+    // Native guards and hoisted probes may read operands before any helper.
+    // Type hints do not allocate slots. Null and type checks stay at execution.
+    let source = |reg: u32| -> Result<u32> {
+        if reg as usize > max_reg {
+            bail!("JIT: source register %{reg} outside frame of `{}`", func.name);
+        }
+        Ok(reg)
+    };
     for (bi, block) in func.blocks.iter().enumerate() {
         let start = insns.len() as u32;
         for (ii, instr) in block.instructions.iter().enumerate() {
-            insns.push(lower_insn(func, callees, bi, ii, instr, max_reg)?);
+            insns.push(lower_insn(func, callees, bi, ii, instr, &source)?);
         }
         let len = (insns.len() as u32) - start;
-        let term = lower_terminator(func, bi, block.instructions.len(), &block.terminator)?;
+        let term = lower_terminator(func, bi, block.instructions.len(), &block.terminator, &source)?;
         blocks.push(JitBlock {
             insns_start: start,
             insns_len: len,
@@ -290,10 +298,11 @@ fn lower_terminator(
     bi: usize,
     block_instr_count: usize,
     term: &Terminator,
+    source: &impl Fn(u32) -> Result<u32>,
 ) -> Result<JitTerminator> {
     Ok(match term {
         Terminator::Ret { reg: None } => JitTerminator::RetVoid,
-        Terminator::Ret { reg: Some(reg) } => JitTerminator::RetVal { reg: *reg },
+        Terminator::Ret { reg: Some(reg) } => JitTerminator::RetVal { reg: source(*reg)? },
         Terminator::Br { label } => {
             let target = match func.branch_targets.get(bi) {
                 Some(BranchTargets::Br(t)) => *t as u32,
@@ -314,13 +323,13 @@ fn lower_terminator(
                 ),
             };
             JitTerminator::BrCond {
-                cond: *cond,
+                cond: source(*cond)?,
                 true_target,
                 false_target,
             }
         }
         Terminator::Throw { reg } => JitTerminator::Throw {
-            reg: *reg,
+            reg: source(*reg)?,
             linear_offset: func.linear_offset(bi as u32, block_instr_count as u32),
         },
     })
@@ -332,15 +341,13 @@ fn lower_insn(
     bi: usize,
     ii: usize,
     instr: &Instruction,
-    max_reg: usize,
+    source: &impl Fn(u32) -> Result<u32>,
 ) -> Result<JitInsn> {
-    // Array data probes can be hoisted before the access helper. Validate
-    // register slots here, leaving null and element bounds to execution.
-    let source = |reg: u32| -> Result<u32> {
-        if reg as usize > max_reg {
-            bail!("JIT: source register %{reg} outside frame of `{}`", func.name);
+    let sources = |regs: &[u32]| -> Result<JitRegSpan> {
+        for &reg in regs {
+            source(reg)?;
         }
-        Ok(reg)
+        Ok(JitRegSpan::from_slice(regs))
     };
     Ok(match instr {
         Instruction::ConstStr { dst, idx } => JitInsn::ConstStr { dst: *dst, idx: *idx },
@@ -356,36 +363,36 @@ fn lower_insn(
             val: *val as u32,
         },
         Instruction::ConstNull { dst } => JitInsn::ConstNull { dst: *dst },
-        Instruction::Copy { dst, src } => JitInsn::Copy { dst: *dst, src: *src },
-        Instruction::StrConcat { dst, a, b } => JitInsn::StrConcat { dst: *dst, a: *a, b: *b },
-        Instruction::ToStr { dst, src } => JitInsn::ToStr { dst: *dst, src: *src },
+        Instruction::Copy { dst, src } => JitInsn::Copy { dst: *dst, src: source(*src)? },
+        Instruction::StrConcat { dst, a, b } => JitInsn::StrConcat { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::ToStr { dst, src } => JitInsn::ToStr { dst: *dst, src: source(*src)? },
 
-        Instruction::Add { dst, a, b } => JitInsn::Add { dst: *dst, a: *a, b: *b },
-        Instruction::Sub { dst, a, b } => JitInsn::Sub { dst: *dst, a: *a, b: *b },
-        Instruction::Mul { dst, a, b } => JitInsn::Mul { dst: *dst, a: *a, b: *b },
-        Instruction::Div { dst, a, b } => JitInsn::Div { dst: *dst, a: *a, b: *b },
-        Instruction::Rem { dst, a, b } => JitInsn::Rem { dst: *dst, a: *a, b: *b },
-        Instruction::And { dst, a, b } => JitInsn::And { dst: *dst, a: *a, b: *b },
-        Instruction::Or { dst, a, b } => JitInsn::Or { dst: *dst, a: *a, b: *b },
-        Instruction::Not { dst, src } => JitInsn::Not { dst: *dst, src: *src },
-        Instruction::Neg { dst, src } => JitInsn::Neg { dst: *dst, src: *src },
-        Instruction::BitAnd { dst, a, b } => JitInsn::BitAnd { dst: *dst, a: *a, b: *b },
-        Instruction::BitOr { dst, a, b } => JitInsn::BitOr { dst: *dst, a: *a, b: *b },
-        Instruction::BitXor { dst, a, b } => JitInsn::BitXor { dst: *dst, a: *a, b: *b },
-        Instruction::BitNot { dst, src } => JitInsn::BitNot { dst: *dst, src: *src },
-        Instruction::Shl { dst, a, b } => JitInsn::Shl { dst: *dst, a: *a, b: *b },
-        Instruction::Shr { dst, a, b } => JitInsn::Shr { dst: *dst, a: *a, b: *b },
+        Instruction::Add { dst, a, b } => JitInsn::Add { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::Sub { dst, a, b } => JitInsn::Sub { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::Mul { dst, a, b } => JitInsn::Mul { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::Div { dst, a, b } => JitInsn::Div { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::Rem { dst, a, b } => JitInsn::Rem { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::And { dst, a, b } => JitInsn::And { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::Or { dst, a, b } => JitInsn::Or { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::Not { dst, src } => JitInsn::Not { dst: *dst, src: source(*src)? },
+        Instruction::Neg { dst, src } => JitInsn::Neg { dst: *dst, src: source(*src)? },
+        Instruction::BitAnd { dst, a, b } => JitInsn::BitAnd { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::BitOr { dst, a, b } => JitInsn::BitOr { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::BitXor { dst, a, b } => JitInsn::BitXor { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::BitNot { dst, src } => JitInsn::BitNot { dst: *dst, src: source(*src)? },
+        Instruction::Shl { dst, a, b } => JitInsn::Shl { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::Shr { dst, a, b } => JitInsn::Shr { dst: *dst, a: source(*a)?, b: source(*b)? },
 
-        Instruction::Eq { dst, a, b } => JitInsn::Eq { dst: *dst, a: *a, b: *b },
-        Instruction::Ne { dst, a, b } => JitInsn::Ne { dst: *dst, a: *a, b: *b },
-        Instruction::Lt { dst, a, b } => JitInsn::Lt { dst: *dst, a: *a, b: *b },
-        Instruction::Le { dst, a, b } => JitInsn::Le { dst: *dst, a: *a, b: *b },
-        Instruction::Gt { dst, a, b } => JitInsn::Gt { dst: *dst, a: *a, b: *b },
-        Instruction::Ge { dst, a, b } => JitInsn::Ge { dst: *dst, a: *a, b: *b },
+        Instruction::Eq { dst, a, b } => JitInsn::Eq { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::Ne { dst, a, b } => JitInsn::Ne { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::Lt { dst, a, b } => JitInsn::Lt { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::Le { dst, a, b } => JitInsn::Le { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::Gt { dst, a, b } => JitInsn::Gt { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::Ge { dst, a, b } => JitInsn::Ge { dst: *dst, a: source(*a)?, b: source(*b)? },
 
         Instruction::Convert { dst, src, to_tag } => JitInsn::Convert {
             dst: *dst,
-            src: *src,
+            src: source(*src)?,
             to_tag: *to_tag,
         },
 
@@ -413,7 +420,7 @@ fn lower_insn(
             JitInsn::Call {
                 dst: insn.dst,
                 func: JitByteSpan::from_str(&insn.func),
-                args: JitRegSpan::from_slice(&insn.args),
+                args: sources(&insn.args)?,
                 mta: JitOpaqueSpan {
                     ptr: insn.method_type_args.as_ptr().cast::<c_void>(),
                     len: insn.method_type_args.len(),
@@ -439,7 +446,7 @@ fn lower_insn(
             JitInsn::Builtin {
                 dst: insn.dst,
                 name: JitByteSpan::from_str(&insn.name),
-                args: JitRegSpan::from_slice(&insn.args),
+                args: sources(&insn.args)?,
                 builtin_id,
             }
         }
@@ -447,7 +454,7 @@ fn lower_insn(
             dst: insn.dst,
             module: JitByteSpan::from_str(&insn.module),
             symbol: JitByteSpan::from_str(&insn.symbol),
-            args: JitRegSpan::from_slice(&insn.args),
+            args: sources(&insn.args)?,
         },
         Instruction::LoadFn(insn) => {
             let tok = fn_ref_token_at(func, bi, ii);
@@ -467,15 +474,15 @@ fn lower_insn(
             JitInsn::MkClos {
                 dst: insn.dst,
                 fn_name: JitByteSpan::from_str(&insn.fn_name),
-                captures: JitRegSpan::from_slice(&insn.captures),
+                captures: sources(&insn.captures)?,
                 baked_id,
                 token_ptr,
             }
         }
         Instruction::CallIndirect { dst, callee, args } => JitInsn::CallIndirect {
             dst: *dst,
-            callee: *callee,
-            args: JitRegSpan::from_slice(args),
+            callee: source(*callee)?,
+            args: sources(args)?,
             linear_offset: func.linear_offset(bi as u32, ii as u32),
         },
 
@@ -487,16 +494,11 @@ fn lower_insn(
             type_param_index: insn.type_param_index,
             type_param_kind: insn.type_param_kind,
         },
-        Instruction::ArrayNewLit(insn) => {
-            for &reg in &insn.elems {
-                source(reg)?;
-            }
-            JitInsn::ArrayNewLit {
-                dst: insn.dst,
-                elems: JitRegSpan::from_slice(&insn.elems),
-                array_type_raw: func.array_type(bi, ii).as_raw().cast::<c_void>(),
-            }
-        }
+        Instruction::ArrayNewLit(insn) => JitInsn::ArrayNewLit {
+            dst: insn.dst,
+            elems: sources(&insn.elems)?,
+            array_type_raw: func.array_type(bi, ii).as_raw().cast::<c_void>(),
+        },
         Instruction::ArrayGet { dst, arr, idx } => JitInsn::ArrayGet {
             dst: *dst,
             arr: source(*arr)?,
@@ -514,7 +516,7 @@ fn lower_insn(
             dst: insn.dst,
             class_name: JitByteSpan::from_str(&insn.class_name),
             ctor_name: JitByteSpan::from_str(&insn.ctor_name),
-            args: JitRegSpan::from_slice(&insn.args),
+            args: sources(&insn.args)?,
             object_args_raw: func.object_args(bi, ii).as_raw().cast::<c_void>(),
             site_ptr: obj_new_site_ptr_at(func, bi, ii),
             ctor_known: u8::from(insn.ctor_known),
@@ -529,13 +531,13 @@ fn lower_insn(
         },
         Instruction::FieldGet(insn) => JitInsn::FieldGet {
             dst: insn.dst,
-            obj: insn.obj,
+            obj: source(insn.obj)?,
             field_name: JitByteSpan::from_str(&insn.field_name),
             ic_ptr: field_ic_ptr_at(func, bi, ii),
         },
         Instruction::FieldSet(insn) => JitInsn::FieldSet {
-            obj: insn.obj,
-            val: insn.val,
+            obj: source(insn.obj)?,
+            val: source(insn.val)?,
             field_name: JitByteSpan::from_str(&insn.field_name),
             ic_ptr: field_ic_ptr_at(func, bi, ii),
         },
@@ -554,9 +556,9 @@ fn lower_insn(
                 });
             JitInsn::VCall {
                 dst: insn.dst,
-                obj: insn.obj,
+                obj: source(insn.obj)?,
                 method: JitByteSpan::from_str(&insn.method),
-                args: JitRegSpan::from_slice(&insn.args),
+                args: sources(&insn.args)?,
                 mta: JitOpaqueSpan {
                     ptr: insn.method_type_args.as_ptr().cast::<c_void>(),
                     len: insn.method_type_args.len(),
@@ -569,13 +571,13 @@ fn lower_insn(
         }
         Instruction::IsInstance(insn) => JitInsn::IsInstance {
             dst: insn.dst,
-            obj: insn.obj,
+            obj: source(insn.obj)?,
             class_name: JitByteSpan::from_str(&insn.class_name),
             type_key_ptr: ptr::from_ref(func.type_key(bi, ii)).cast::<c_void>(),
         },
         Instruction::AsCast(insn) => JitInsn::AsCast {
             dst: insn.dst,
-            obj: insn.obj,
+            obj: source(insn.obj)?,
             class_name: JitByteSpan::from_str(&insn.class_name),
             type_key_ptr: ptr::from_ref(func.type_key(bi, ii)).cast::<c_void>(),
         },
@@ -612,7 +614,7 @@ fn lower_insn(
                 (ptr::null(), ptr::null())
             };
             JitInsn::StaticSet {
-                val: insn.val,
+                val: source(insn.val)?,
                 field: JitByteSpan::from_str(&insn.field),
                 field_id,
                 cell_ptr,
@@ -628,23 +630,24 @@ fn lower_insn(
         },
         Instruction::StructCopy { dst, src, size } => JitInsn::StructCopy {
             dst: *dst,
-            src: *src,
+            src: source(*src)?,
             size: *size,
         },
         Instruction::StructCopyDynamic { dst, src } => JitInsn::StructCopyDynamic {
-            dst: *dst,
-            src: *src,
+            // The target is an existing struct handle, not a register definition.
+            dst: source(*dst)?,
+            src: source(*src)?,
         },
         Instruction::StructFieldGetPrim(i) => JitInsn::StructFieldGetPrim {
             dst: i.dst,
-            base: i.base,
+            base: source(i.base)?,
             root_type: JitByteSpan::from_str(&i.root_type),
             path: JitPathSpan::from_slice(&i.path),
             kind: i.kind,
         },
         Instruction::StructFieldSetPrim(i) => JitInsn::StructFieldSetPrim {
-            base: i.base,
-            val: i.val,
+            base: source(i.base)?,
+            val: source(i.val)?,
             root_type: JitByteSpan::from_str(&i.root_type),
             path: JitPathSpan::from_slice(&i.path),
             kind: i.kind,

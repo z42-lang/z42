@@ -136,6 +136,65 @@ fn array_sources_must_fit_the_frame_before_hoisting() {
     assert!(accepted.is_empty(), "compiled invalid array operands: {accepted:?}");
 }
 
+#[cfg(feature = "jit")]
+#[test]
+fn object_and_scalar_sources_must_fit_before_native_lowering() {
+    use crate::zpkg::ir::{
+        AsCastInsn, CallInsn, FieldGetInsn, FieldSetInsn, IsInstanceInsn, MkClosInsn,
+        StaticSetInsn, VCallInsn,
+    };
+    let cases = [
+        Instruction::FieldGet(Box::new(FieldGetInsn { dst: 0, obj: 1, field_name: "x".into() })),
+        Instruction::FieldSet(Box::new(FieldSetInsn { obj: 1, val: 0, field_name: "x".into() })),
+        Instruction::FieldSet(Box::new(FieldSetInsn { obj: 0, val: 1, field_name: "x".into() })),
+        Instruction::StaticSet(Box::new(StaticSetInsn { field: "T.X".into(), val: 1 })),
+        Instruction::IsInstance(Box::new(IsInstanceInsn { dst: 0, obj: 1, class_name: "T".into() })),
+        Instruction::AsCast(Box::new(AsCastInsn { dst: 0, obj: 1, class_name: "T".into() })),
+        Instruction::Convert { dst: 0, src: 1, to_tag: 1 },
+        Instruction::Add { dst: 0, a: 0, b: 1 },
+        Instruction::Eq { dst: 0, a: 1, b: 0 },
+        Instruction::Neg { dst: 0, src: 1 },
+        Instruction::StrConcat { dst: 0, a: 0, b: 1 },
+        Instruction::StructCopyDynamic { dst: 0, src: 1 },
+        Instruction::StructCopyDynamic { dst: 1, src: 0 },
+        Instruction::CallIndirect { dst: 0, callee: 1, args: Box::default() },
+        Instruction::CallIndirect { dst: 0, callee: 0, args: Box::new([0, 1]) },
+        Instruction::Call(Box::new(CallInsn {
+            dst: 0, func: "valid".into(), args: Box::new([0, 1]), method_type_args: Box::default(),
+        })),
+        Instruction::VCall(Box::new(VCallInsn {
+            dst: 0, obj: 1, method: "M".into(), args: Box::default(), method_type_args: Box::default(),
+        })),
+        Instruction::MkClos(Box::new(MkClosInsn {
+            dst: 0, fn_name: "valid".into(), captures: Box::new([0, 1]),
+        })),
+    ];
+    let mut funcs = vec![func("valid", vec![
+        Instruction::ConstNull { dst: 1 },
+        Instruction::FieldGet(Box::new(FieldGetInsn { dst: 1, obj: 1, field_name: "x".into() })),
+    ], 1)];
+    for (i, op) in cases.into_iter().enumerate() {
+        funcs.push(func(&format!("bad{i}"), vec![op], 0));
+    }
+    funcs.push(func("bad_return", vec![], 1));
+    let mut branch = func("bad_branch", vec![], 0);
+    branch.blocks[0].terminator = Terminator::BrCond {
+        cond: 1, true_label: "entry".into(), false_label: "entry".into(),
+    };
+    funcs.push(branch);
+    let mut throw = func("bad_throw", vec![], 0);
+    throw.blocks[0].terminator = Terminator::Throw { reg: 1 };
+    funcs.push(throw);
+    let m = module_of(&[], funcs);
+    let vm = VmContext::new();
+    let rt = super::test_support::install(&vm, &m, crate::config::runtime_config().jit_config()).unwrap();
+    // Only compile. A null receiver in the last valid slot remains a runtime exception.
+    assert!(rt.resolve_fn_by_id(&vm, 0).is_some());
+    let accepted: Vec<_> = (1..m.functions.len())
+        .filter(|&id| rt.resolve_fn_by_id(&vm, id).is_some()).collect();
+    assert!(accepted.is_empty(), "compiled invalid operands: {accepted:?}");
+}
+
 /// Assert both engines produce `expected` (Str compared by content).
 #[cfg(feature = "jit")]
 fn both_engines(m: &Module, name: &str, expected: &Value) {

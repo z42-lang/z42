@@ -37,6 +37,7 @@ pub mod vcall;
 
 pub(crate) use registry::helper_symbols;
 
+use crate::exec::ops::scalar::reg_ref as argument;
 use crate::metadata::Module;
 use crate::object::Value;
 use crate::vm::VmContext;
@@ -193,10 +194,6 @@ fn internal_failure(vm: &VmContext, error: anyhow::Error) -> NativeOutcome {
     let fatal = crate::exec::stack_guard::fatal_error(vm, &error.to_string());
     set_exception(vm, Value::Str(fatal.to_string().into()));
     NativeOutcome::Threw
-}
-
-fn argument(regs: &[Value], index: u32) -> anyhow::Result<&Value> {
-    regs.get(index as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{index}"))
 }
 
 /// Fill the callee before entering native code. An invalid source register is

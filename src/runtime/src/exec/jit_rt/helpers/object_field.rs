@@ -41,7 +41,10 @@ pub(crate) unsafe extern "C" fn jit_field_get(
 ) -> u8 {
     note_helper_call();
     let field_name = super::baked_str(field_name_ptr, field_name_len);
-    let recv = &(*frame).regs[obj as usize];
+    let recv = match super::argument(&(*frame).regs, obj) {
+        Ok(value) => value,
+        Err(e) => return raise(ctx, e.into()),
+    };
     match crate::exec::ops::object::field_get(vm_ctx_ref(ctx), recv, field_name, ic_ref(ic_ptr)) {
         Ok(v) => { (*frame).regs[dst as usize] = v; 0 }
         Err(e) => raise(ctx, e),
@@ -58,9 +61,13 @@ pub(crate) unsafe extern "C" fn jit_field_set(
     note_helper_call();
     let field_name = super::baked_str(field_name_ptr, field_name_len);
     let regs = &(*frame).regs;
-    match crate::exec::ops::object::field_set(
-        vm_ctx_ref(ctx), &regs[obj as usize], field_name, &regs[val as usize], ic_ref(ic_ptr),
-    ) {
+    let operands = super::argument(regs, obj)
+        .and_then(|recv| super::argument(regs, val).map(|value| (recv, value)));
+    let (recv, value) = match operands {
+        Ok(pair) => pair,
+        Err(e) => return raise(ctx, e.into()),
+    };
+    match crate::exec::ops::object::field_set(vm_ctx_ref(ctx), recv, field_name, value, ic_ref(ic_ptr)) {
         Ok(()) => 0,
         Err(e) => raise(ctx, e),
     }
