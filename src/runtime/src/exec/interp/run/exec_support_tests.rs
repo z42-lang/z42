@@ -231,3 +231,44 @@ fn ordered_comparisons_take_the_same_branch_with_or_without_typed_fusion() {
         }
     }
 }
+
+#[test]
+fn component_dispatch_preserves_single_step_and_stops_on_suspend() {
+    use z42_abi::component::{ApiHeader, ComponentInterface, InterpBlock, InterpreterApi, INTERP_STOP};
+    use std::cell::Cell;
+    thread_local! { static CALLS: Cell<usize> = const { Cell::new(0) }; }
+    unsafe extern "C" fn drive(
+        state: *mut std::ffi::c_void, mut pc: usize, mut offset: usize, step: InterpBlock,
+    ) {
+        while pc != INTERP_STOP {
+            CALLS.with(|count| count.set(count.get() + 1));
+            // SAFETY: the activation remains borrowed until this synchronous driver returns.
+            pc = unsafe { step(state, pc, offset) };
+            offset = 0;
+        }
+    }
+    let api = InterpreterApi {
+        header: ApiHeader::of::<InterpreterApi>(InterpreterApi::VERSION),
+        execute: drive,
+    };
+    for slices in [false, true] {
+        CALLS.with(|count| count.set(0));
+        let mut trace = Vec::new();
+        let outcome = dynamic_dispatch(&api, 9, 3, |pc, offset| {
+            trace.push((pc, offset));
+            match trace.len() {
+                1 => Ok(2),
+                2 => Ok(9),
+                _ => Err(Ok(ExecOutcome::Suspended)),
+            }
+        }, slices).unwrap();
+        assert!(matches!(outcome, ExecOutcome::Suspended));
+        assert_eq!(trace, [(9, 3), (2, 0), (9, 0)]);
+        assert_eq!(CALLS.with(Cell::get), if slices { 1 } else { 3 });
+
+        let result = std::panic::catch_unwind(|| {
+            let _ = dynamic_dispatch(&api, 0, 0, |_, _| panic!("host panic"), slices);
+        });
+        assert_eq!(result.unwrap_err().downcast_ref::<&str>(), Some(&"host panic"));
+    }
+}

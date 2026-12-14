@@ -2,7 +2,7 @@
 use core::ffi::c_void;
 use z42_abi::component::{
     ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, IdSpan, InstanceHandle,
-    InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, InterpBlock, InterpreterApi,
+    InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, InterpBlock, InterpreterApi, InterpreterSlices,
     RuntimeApi, VmHandle, CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, INTERP_COMPONENT, INTERP_STOP,
 };
 
@@ -15,6 +15,10 @@ unsafe extern "C" fn execute(state: *mut c_void, block: usize, offset: usize, st
         }
     })
 }
+
+static SLICES: InterpreterSlices = InterpreterSlices {
+    header: ApiHeader::of::<InterpreterSlices>(InterpreterSlices::VERSION),
+};
 
 static API: InterpreterApi = InterpreterApi {
     header: ApiHeader::of::<InterpreterApi>(InterpreterApi::VERSION),
@@ -45,19 +49,24 @@ unsafe extern "C" fn query(
         return ComponentStatus::INVALID_ARGUMENT;
     }
     unsafe { *out = InterfaceRef::NONE; }
-    if id != InterpreterApi::ID || version != InterpreterApi::VERSION {
-        return ComponentStatus::UNAVAILABLE;
-    }
+    let header = match (id, version) {
+        (InterpreterApi::ID, InterpreterApi::VERSION) => &API.header,
+        (InterpreterSlices::ID, InterpreterSlices::VERSION) => &SLICES.header,
+        _ => return ComponentStatus::UNAVAILABLE,
+    };
     unsafe {
         *out = InterfaceRef {
-            api: &API.header,
+            api: header,
             context: core::ptr::null_mut(),
         };
     }
     ComponentStatus::OK
 }
 
-static INTERFACES: [InterfaceSpec; 1] = [InterfaceSpec::of::<InterpreterApi>()];
+static INTERFACES: [InterfaceSpec; 2] = [
+    InterfaceSpec::of::<InterpreterApi>(),
+    InterfaceSpec::of::<InterpreterSlices>(),
+];
 
 static DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
     header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),
@@ -81,6 +90,17 @@ pub unsafe extern "C" fn z42_interp_init() -> *const ComponentDescriptor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slices_are_negotiated_separately_from_single_block_execution() {
+        let mut iface = InterfaceRef::NONE;
+        let status = unsafe { query(core::ptr::null_mut(), InterpreterSlices::ID, InterpreterSlices::VERSION, &mut iface) };
+        assert_eq!(status, ComponentStatus::OK);
+        assert!(core::ptr::eq(iface.api, &SLICES.header));
+        let status = unsafe { query(core::ptr::null_mut(), InterpreterSlices::ID, InterpreterSlices::VERSION + 1, &mut iface) };
+        assert_eq!(status, ComponentStatus::UNAVAILABLE);
+        assert!(iface.api.is_null());
+    }
 
     #[test]
     fn reject_wrong_version_and_resume_only_once() {

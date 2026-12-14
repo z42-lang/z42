@@ -20,6 +20,19 @@ pub fn dispatch<T>(
     }
 }
 
+/// Bound each component round trip without skipping any block's polling,
+/// debugger, exception or suspension handling. A backedge is a normal transfer.
+#[inline(always)]
+pub fn dispatch_slice<T>(
+    mut block: usize, mut offset: usize, mut step: impl FnMut(usize, usize) -> Result<usize, T>,
+) -> Result<usize, T> {
+    for _ in 0..64 {
+        block = step(block, offset)?;
+        offset = 0;
+    }
+    Ok(block)
+}
+
 mod control;
 pub use control::{decode_exit, BlockExit};
 
