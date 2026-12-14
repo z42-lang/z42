@@ -56,7 +56,7 @@ pub(crate) fn invoke_entry(
     #[cfg(feature = "native-interop")]
     let _vm_guard = crate::exec::VmGuard::enter(ctx);
     let _heap_guard = HeapGuard::enter(ctx.heap());
-    let _roots = ctx.heap().pin_all(args.iter().copied());
+    let mut roots = ctx.heap().pin_all(args.iter().copied());
     check_fatal(ctx)?;
     prepare();
     let outcome = crate::exec::invoke_mode(ctx, mode, module, func, args);
@@ -68,6 +68,12 @@ pub(crate) fn invoke_entry(
         let resumed = crate::exec::async_cont::block_on_continuation(ctx, module);
         check_fatal(ctx)?;
         outcome = resumed.map_err(EntryError::Internal)?;
+    }
+    // The entry frame is gone. Cleanup and uncaught-exception formatting can allocate.
+    if let ExecOutcome::Returned(Some(value)) | ExecOutcome::Thrown(value) = &outcome {
+        if value.is_heap_ref() {
+            roots.pin(*value);
+        }
     }
     #[cfg(feature = "interp")]
     ctx.core()

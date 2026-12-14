@@ -354,8 +354,7 @@ impl TaskRuntime {
                 self.complete_task(ctx, module, task_id, outcome);
             }
             ContinuationStep::Yielded { head } => {
-                let (slot_id, next_head) = peel_park_sentinel(head)?;
-                let Some(rem_head) = next_head else {
+                let Some((slot_id, rem_head)) = self.take_parked_frame(ctx, head)? else {
                     self.complete_task(ctx, module, task_id, ExecOutcome::Returned(None));
                     return Ok(());
                 };
@@ -466,14 +465,22 @@ impl TaskRuntime {
         res
     }
 
+    // A sentinel with no caller cannot hand its wait off to a resumer.
+    fn take_parked_frame(&self, ctx: &VmContext, head: ObjRef) -> Result<Option<(u64, ObjRef)>> {
+        let (slot, frame) = peel_park_sentinel(head)?;
+        if frame.is_none() && slot != 0 {
+            drop(self.retire_wait(ctx.heap(), slot));
+        }
+        Ok(frame.map(|head| (slot, head)))
+    }
+
     fn drive_root_loop(
         &self,
         ctx: &VmContext,
         module: &Module,
         initial_head: ObjRef,
     ) -> Result<ExecOutcome> {
-        let (mut root_slot_id, next_opt) = peel_park_sentinel(initial_head)?;
-        let Some(first_head) = next_opt else {
+        let Some((mut root_slot_id, first_head)) = self.take_parked_frame(ctx, initial_head)? else {
             return Ok(ExecOutcome::Returned(None));
         };
         let mut continuation = PersistentRoot::empty(ctx.heap());
@@ -493,6 +500,9 @@ impl TaskRuntime {
                 }
                 let head_val = continuation.read();
                 let Some(Value::Object(head_obj)) = head_val else {
+                    if root_slot_id != 0 {
+                        drop(self.retire_wait(ctx.heap(), root_slot_id));
+                    }
                     bail!("drive_root_loop: lost root continuation");
                 };
                 let input = self.resolve_wait_slot_input(ctx, module, root_slot_id);
@@ -501,8 +511,7 @@ impl TaskRuntime {
                 match resume_continuation_with_input(ctx, module, head_obj, input)? {
                     ContinuationStep::Completed(outcome) => return Ok(outcome),
                     ContinuationStep::Yielded { head } => {
-                        let (next_slot, next_head_opt) = peel_park_sentinel(head)?;
-                        let Some(nh) = next_head_opt else {
+                        let Some((next_slot, nh)) = self.take_parked_frame(ctx, head)? else {
                             return Ok(ExecOutcome::Returned(None));
                         };
                         continuation.store(Value::Object(nh));
@@ -513,7 +522,10 @@ impl TaskRuntime {
             }
 
             if let Some(tid) = self.ready.next(ctx.exec()) {
-                self.run_task_quantum(ctx, module, tid)?;
+                // The root still owns this wait even if the failing task woke it.
+                self.run_task_quantum(ctx, module, tid).inspect_err(|_| {
+                    drop(self.retire_wait(ctx.heap(), root_slot_id));
+                })?;
                 continue;
             }
 
@@ -565,10 +577,16 @@ impl TaskRuntime {
         }
         let grace_deadline = monotonic_ns().saturating_add(50_000_000);
         let saved_task = ctx.exec().set_current_task_id(0);
-        while self.active_detached.load(Ordering::Acquire) > 0 && monotonic_ns() < grace_deadline {
+        while self.active_detached.load(Ordering::Acquire) > 0
+            && !crate::exec::stack_guard::is_fatal(ctx)
+            && monotonic_ns() < grace_deadline
+        {
             self.poll_timers();
             if let Some(tid) = self.ready.next(ctx.exec()) {
-                let _ = self.run_task_quantum(ctx, module, tid);
+                if self.run_task_quantum(ctx, module, tid).is_err() {
+                    // run_task_quantum published the fatal report. Restore the carrier below.
+                    break;
+                }
             } else {
                 break;
             }

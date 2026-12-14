@@ -648,3 +648,83 @@ fn synchronous_rejection_retires_parked_targets_even_after_an_early_wake() {
         assert!(!rt.win_wait_slot(slot, WAIT_READY, 0));
     }
 }
+
+#[test]
+fn root_driver_retires_an_unfinished_wait_on_task_failure() {
+    check_root_wait_failure(false);
+    check_root_wait_failure(true);
+}
+
+fn check_root_wait_failure(wake_on_failure: bool) {
+    use crate::exec::async_cont::{capture_frame, Suspension};
+    use crate::object::{tokens::FnId, Value};
+    use crate::zpkg::ir::{BasicBlock, BuiltinInsn, Instruction, Terminator};
+
+    let ctx = crate::vm::VmContext::new();
+    let rt = &ctx.core().exec().task_runtime;
+    let target = task_fixture(&ctx, 0);
+    let target_id = rt.promise_new(&ctx, &target, false).unwrap() as u64;
+    let baseline = ctx.heap().stats().roots_pinned;
+    let failing = task_fixture(&ctx, 0);
+    rt.spawn_task(&ctx, &failing, 0, &Value::FuncRef(FnId(77)), false).unwrap();
+    let other = if wake_on_failure { failing } else { target };
+    let array = ctx.heap().alloc_array(vec![target, other]);
+    assert_eq!(rt.wait_any_settled(&ctx, &array).unwrap(), -1);
+    let [slot] = rt.wait_slots.ids()[..] else { panic!("one wait expected") };
+    let mut f = crate::exec::stack::stack_tests::test_function("waiting", &[], vec![]);
+    f.blocks.push(BasicBlock {
+        label: "entry".into(),
+        instructions: vec![Instruction::Builtin(Box::new(BuiltinInsn {
+            dst: 0, name: "__async_suspend".into(), args: Box::new([]),
+        }))],
+        terminator: Terminator::Ret { reg: None },
+    });
+    capture_frame(&ctx, &f, 0, 0, 0, 0, Suspension::AwaitTask, &[], &[]).unwrap();
+    ctx.exec().set_current_task_id(99);
+    let error = rt.drive_root_continuation(&ctx, &empty_module()).unwrap_err();
+    assert!(error.to_string().contains("unknown spawned FnId 77"), "{error}");
+    assert_eq!(ctx.exec().current_task_id(), 99);
+    assert!(rt.wait_slots.ids().is_empty());
+    assert_eq!(rt.tasks.with(target_id, |r| r.waiters.len()), Some(0));
+    assert!(!rt.win_wait_slot(slot, WAIT_READY, 0));
+    assert_eq!(ctx.heap().stats().roots_pinned, baseline);
+}
+
+#[test]
+fn detached_shutdown_stops_after_first_fatal_quantum() {
+    use crate::object::{tokens::FnId, Value};
+    let ctx = crate::vm::VmContext::new();
+    let rt = &ctx.core().exec().task_runtime;
+    let mut roots = Vec::new();
+    for _ in 0..2 {
+        let task = task_fixture(&ctx, 0);
+        let id = rt.spawn_task(&ctx, &task, 0, &Value::FuncRef(FnId(77)), true).unwrap() as u64;
+        let root = ctx.heap().pin_persistent_root(Value::Null);
+        let slot = rt.alloc_id();
+        assert!(rt.tasks.save_continuation(id, root, slot, true));
+        roots.push(root);
+    }
+    ctx.exec().set_current_task_id(99);
+    rt.shutdown_detached_tasks(&ctx, &empty_module());
+    assert!(crate::exec::stack_guard::is_fatal(&ctx));
+    assert_eq!(ctx.exec().current_task_id(), 99);
+    assert!(ctx.heap().read_root(roots[0]).is_none());
+    assert!(ctx.heap().read_root(roots[1]).is_some(), "must not run a second task during fatal unwinding");
+}
+
+#[test]
+fn root_driver_retires_a_park_without_a_caller_frame() {
+    let ctx = crate::vm::VmContext::new();
+    let rt = &ctx.core().exec().task_runtime;
+    let target = task_fixture(&ctx, 0);
+    let id = rt.promise_new(&ctx, &target, false).unwrap() as u64;
+    let array = ctx.heap().alloc_array(vec![target]);
+    let baseline = ctx.heap().stats().roots_pinned;
+    assert_eq!(rt.wait_any_settled(&ctx, &array).unwrap(), -1);
+    let [slot] = rt.wait_slots.ids()[..] else { panic!("one wait expected") };
+    let outcome = rt.drive_root_continuation(&ctx, &empty_module()).unwrap();
+    assert!(matches!(outcome, crate::exec::outcome::ExecOutcome::Returned(None)));
+    assert!(!rt.win_wait_slot(slot, WAIT_READY, 0));
+    assert_eq!(rt.tasks.with(id, |r| r.waiters.len()), Some(0));
+    assert_eq!(ctx.heap().stats().roots_pinned, baseline);
+}
