@@ -1,0 +1,100 @@
+//! Synchronous block dispatch for desktop dynamic VMs. No Rust value crosses the ABI.
+use core::ffi::c_void;
+use z42_abi::component::{
+    ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, IdSpan, InstanceHandle,
+    InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, InterpBlock, InterpreterApi,
+    RuntimeApi, VmHandle, CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, INTERP_COMPONENT, INTERP_STOP,
+};
+
+unsafe extern "C" fn execute(state: *mut c_void, block: usize, offset: usize, step: InterpBlock) {
+    planner::dispatch(block, offset, |pc, start| {
+        // SAFETY: the activation and step belong to this synchronous call.
+        match unsafe { step(state, pc, start) } {
+            INTERP_STOP => Err(()),
+            next => Ok(next),
+        }
+    })
+}
+
+static API: InterpreterApi = InterpreterApi {
+    header: ApiHeader::of::<InterpreterApi>(InterpreterApi::VERSION),
+    execute,
+};
+
+unsafe extern "C" fn create_vm(
+    runtime: *const RuntimeApi,
+    _vm: VmHandle,
+    out: *mut InstanceHandle,
+) -> ComponentStatus {
+    if runtime.is_null() || out.is_null() {
+        return ComponentStatus::INVALID_ARGUMENT;
+    }
+    unsafe { *out = core::ptr::null_mut(); }
+    ComponentStatus::OK
+}
+
+unsafe extern "C" fn destroy_vm(_state: InstanceHandle) {}
+
+unsafe extern "C" fn query(
+    _state: InstanceHandle,
+    id: InterfaceId,
+    version: u32,
+    out: *mut InterfaceRef,
+) -> ComponentStatus {
+    if out.is_null() {
+        return ComponentStatus::INVALID_ARGUMENT;
+    }
+    unsafe { *out = InterfaceRef::NONE; }
+    if id != InterpreterApi::ID || version != InterpreterApi::VERSION {
+        return ComponentStatus::UNAVAILABLE;
+    }
+    unsafe {
+        *out = InterfaceRef {
+            api: &API.header,
+            context: core::ptr::null_mut(),
+        };
+    }
+    ComponentStatus::OK
+}
+
+static INTERFACES: [InterfaceSpec; 1] = [InterfaceSpec::of::<InterpreterApi>()];
+
+static DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
+    header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),
+    build_id: CABI_COMPONENT_BUILD_ID,
+    id: INTERP_COMPONENT,
+    dependencies: IdSpan::EMPTY,
+    interfaces: InterfaceSpan {
+        data: INTERFACES.as_ptr(),
+        len: 1,
+    },
+    create_vm: Some(create_vm),
+    destroy_vm: Some(destroy_vm),
+    query_interface: Some(query),
+};
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn z42_interp_init() -> *const ComponentDescriptor {
+    &DESCRIPTOR
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reject_wrong_version_and_resume_only_once() {
+        let mut iface = InterfaceRef::NONE;
+        let status = unsafe { query(core::ptr::null_mut(), InterpreterApi::ID, InterpreterApi::VERSION + 1, &mut iface) };
+        assert_eq!(status, ComponentStatus::UNAVAILABLE);
+        assert!(iface.api.is_null());
+        unsafe extern "C" fn step(state: *mut c_void, pc: usize, start: usize) -> usize {
+            let trace = unsafe { &mut *state.cast::<Vec<(usize, usize)>>() };
+            trace.push((pc, start));
+            match trace.len() { 1 => 7, 2 => 3, _ => INTERP_STOP }
+        }
+        let mut trace = Vec::<(usize, usize)>::new();
+        unsafe { (API.execute)((&mut trace as *mut Vec<_>).cast(), 3, 4, step) };
+        assert_eq!(trace, [(3, 4), (7, 0), (3, 0)]);
+    }
+}

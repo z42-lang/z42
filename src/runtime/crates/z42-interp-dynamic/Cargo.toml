@@ -1,0 +1,13 @@
+[package]
+name = "z42-interp-dynamic"
+version.workspace = true
+edition = "2021"
+
+[lib]
+name = "z42_interp"
+path = "src/component.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+z42-abi = { path = "../z42-abi" }
+planner = { package = "z42-interp", path = "../z42-interp" }

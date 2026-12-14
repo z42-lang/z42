@@ -8,17 +8,18 @@ using Z42.Package;
 
 // dist supplies deployment bytes, not package membership: it may be shared by
 // independent applications. Follow only the main package's managed closure.
-DeploymentCopies _pubPlanDistDeps(string distDir, string projName, string targetDir, string appFile) {
+DeploymentCopies _pubPlanDistDeps(string distDir, string projName, string targetDir, string appFile, bool embedded = false) {
     if (Path.Normalize(distDir) == Path.Normalize(targetDir)) { return null; }
     DeploymentCopies copies = new DeploymentCopies(targetDir, projName, ".z42-publish-deps-");
     if (appFile.Length > 0) { copies.Keep(appFile); copies.Keep(_pubSidecarOf(appFile)); }
     string main = Path.Join(distDir, projName + ".zpkg");
     ZpkgInfo app = ZpkgReader.Open(File.ReadAllBytes(main), main);
     if (app == null) { throw new Exception("cannot read publish application: " + main); }
+    if (embedded) { _pubRequireEmbeddedPackage(app, main); }
     if (!app.Packed) {
         foreach (var rel in ZpkgReader.ReadIndexedZbcRels(app)) { copies.Keep(rel); }
     }
-    _pubPlanManagedDeps(distDir, projName, app, copies);
+    _pubPlanManagedDeps(distDir, projName, app, copies, embedded);
     // Native files have no managed DEPS edges and may be supplied manually.
     foreach (var name in Directory.Enumerate(distDir)) {
         string source = Path.Join(distDir, name);
@@ -30,7 +31,15 @@ DeploymentCopies _pubPlanDistDeps(string distDir, string projName, string target
     return copies;
 }
 
-void _pubPlanManagedDeps(string distDir, string projName, ZpkgInfo app, DeploymentCopies copies) {
+// The embedded host resolves byte buffers, without a directory for loose .zbc files.
+void _pubRequireEmbeddedPackage(ZpkgInfo info, string source) {
+    if (!info.Packed) {
+        throw new Exception("self-contained publish requires a packed zpkg: " + source
+            + " (rebuild with --release or set pack = true)");
+    }
+}
+
+void _pubPlanManagedDeps(string distDir, string projName, ZpkgInfo app, DeploymentCopies copies, bool embedded) {
     string[] selection = RuntimeDeployment.Read(distDir, projName + ".zpkg");
     StrMap selected = new StrMap();
     if (selection != null) { foreach (var file in selection) { selected.Put(file, ""); } }
@@ -55,6 +64,7 @@ void _pubPlanManagedDeps(string distDir, string projName, ZpkgInfo app, Deployme
         if (info == null || info.Name + ".zpkg" != name) {
             throw new Exception("cannot read publish dependency: " + source);
         }
+        if (embedded) { _pubRequireEmbeddedPackage(info, source); }
         copies.Add(name, source, bytes);
         if (!info.Packed) {
             foreach (var rel in ZpkgReader.ReadIndexedZbcRels(info)) {

@@ -40,6 +40,16 @@ int _testPackagesConfig() {
     string root = _root();
     _PackagesConfig cfg = _pkgcfgLoad(root);
 
+    // Pack selection and the build graph must agree, including simulator-only JIT.
+    foreach (var rid in new string[]{ "windows-x64", "macos-arm64", "linux-x64" }) {
+        _checkRuntimePack(root, "desktop_runtime", rid);
+        _checkRuntimePack(root, "desktop_dynamic", rid);
+    }
+    _checkRuntimePack(root, "ios", "ios-arm64");
+    _checkRuntimePack(root, "ios", "iossim-arm64");
+    _checkRuntimePack(root, "android", "android-arm64");
+    _checkRuntimePack(root, "wasm", "browser-wasm");
+
     _pkgAssertLen("package count", 3, cfg.packages.Length);
     _pkgAssertLen("component count", 12, cfg.components.Length);
 
@@ -58,7 +68,7 @@ int _testPackagesConfig() {
     _pkgAssertEq("sdk.include[5].name", "z42d", sdkComps[5].name);
     _pkgAssertEq("sdk.include[6].name", "z42i", sdkComps[6].name);
     _pkgAssertEq("sdk.include[7].name", "desktop-debugger", sdkComps[7].name);
-    _pkgAssertEq("sdk.include[7].dest", "programs/z42d/debug-native", sdkComps[7].dest);
+    _pkgAssertEq("sdk.include[7].dest", "native", sdkComps[7].dest);
     _pkgAssertEq("sdk.include[8].name", "docs", sdkComps[8].name);
     _pkgAssertEq("sdk.include[8].kind", "stdlib-docs", sdkComps[8].kind);
     _pkgAssertEq("sdk.include[8].dest", "docs/", sdkComps[8].dest);
@@ -112,4 +122,15 @@ int _testPackagesConfig() {
 
     Console.WriteLine("packages-config: PASS (" + cfg.packages.Length.ToString() + " packages, " + cfg.components.Length.ToString() + " components)");
     return 0;
+}
+
+void _checkRuntimePack(string root, string pack, string rid) {
+    string[] built = _rtStems(root, rid);
+    string[] shipped = _rtPackStems(root, pack, rid);
+    _pkgAssertLen(pack + " " + rid, built.Length, shipped.Length);
+    foreach (var stem in built) {
+        bool found = false;
+        foreach (var file in shipped) { if (stem == file) { found = true; } }
+        if (!found) { throw new Exception(pack + " " + rid + " missing " + stem); }
+    }
 }

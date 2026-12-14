@@ -10,7 +10,7 @@ VM 能力经 components 内部门面消费，通用 native 库经自身或 inter
 | 层级 | 职责类别 | crate / 制品 | 允许依赖 | 导出与交付约束 |
 |---|---|---|---|---|
 | **Tier 0 基础设施** | 协议、SDK 与格式解码 | `z42-abi`、`z42-rs`、`z42-zpkg`、`z42-macros` | 零重依赖（仅 `std`/基础数据结构） | 纯 Rust/C 布局与解码，不反向依赖 Core |
-| **Tier 1 核心运行时** | VM 组合根、内置基线解释器、GC/对象/元数据/加载/基础 corelib/宿主 API | `z42`（`libz42.{so,dylib,dll,a}`） | Tier 0 + 轻量基础库（禁重协议/CLI 耦合） | 纯 `cdylib` / `rlib`；仅导出 `z42_*` 公开 C ABI、零 `.rustc`、零共享 `libstd`；目标体积 ≤ 5.0 MB |
+| **Tier 1 核心运行时** | VM 组合根、解释器帧与指令适配、GC/对象/元数据/加载/基础 corelib/宿主 API | `z42`（`libz42.{so,dylib,dll,a}`） | Tier 0 + 轻量基础库（禁重协议/CLI 耦合） | 纯 `cdylib` / `rlib`；仅导出 `z42_*` 公开 C ABI、零 `.rustc`、零共享 `libstd`；目标体积 ≤ 5.0 MB |
 | **Tier 2 组件** | VM 可选优化引擎与观测后端 | `z42-jit`、`z42-debugger`、`z42-profiler`（全部纯 C ABI） | 仅依赖 Tier 0（**严禁依赖 `z42` Core**） | `rlib` / `cdylib`；单入口 `z42_<name>_init`，`CABI_COMPONENT_BUILD_ID` 校验，禁止泄露辅助 `no_mangle` |
 | **Tier 3 独立原生模块** | 可脱离 VM 的纯 C ABI 能力库 | `z42-compression`、`z42-crypto`、`z42-repl`（及第三方模块） | Tier 0（**严禁依赖 `z42` Core**） | `cdylib` / `staticlib`；单一自注册入口 `z42_<short>_module`，符号须带 `z42_<short>_` 前缀 |
 | **Tier 4 宿主与启动器** | CLI、平台适配与最终静态宿主 | `z42vm`、iOS/Android/WASM 平台壳 | CLI 专属重依赖（`clap`/`tracing`/`serde_json`）归启动器，不进嵌入式库 | 桌面唯一 `bin/z42vm`，`native/` 只放库与嵌入头 |
@@ -93,16 +93,14 @@ C 宿主初始化核对 JIT 的构建/目标支持，不探测来源；缺库、
 
 | 构建 | 后端可用集 | 运行时选择 |
 |---|---|---|
-| 桌面 SDK / xtask build runtime | 动态 interp + jit | interp / jit；缺库报错 |
-| Rust 静态宿主 / C 静态归档 | 按最终宿主链接并登记的后端 | 未登记的后端明确报错 |
-| 不含 interp/jit 的普通静态构建 | 无后端 | 请求执行明确报错 |
-| iOS 真机 runtime 包 | 独立静态 interp、compression；另提供动态 Framework | 不编入 JIT/Cranelift，请求 jit 报错 |
-| iOS simulator runtime 包 | 独立静态与 Framework interp、JIT、compression | 默认 interp；显式选择 JIT，缺库报错 |
-| Android arm64/x64 runtime 包 | 独立静态与动态 interp、JIT、compression | 默认 interp；显式选择 JIT 时加载组件，缺库报错 |
-| browser-wasm runtime 包 | 默认最终 WASM；另提供 core、interp、compression 静态库 | 在链接时选择组件，生成新的最终 WASM |
-| shared-core 动态桌面包 | 动态 interp / jit | 由部署与运行设置决定；缺库报错 |
+| 桌面 SDK / xtask build runtime | 动态解释器和动态 JIT | 解释器必需，JIT 模式额外加载 JIT |
+| Rust 静态宿主 / C 静态归档 | 内置解释器，可登记 JIT | 按链接组合选择 |
+| iOS 真机 runtime 包 | Core 内置解释器，提供静态归档和 Framework | 不编入 JIT，显式请求时报错 |
+| iOS simulator runtime 包 | Core 内置解释器，另有 JIT | 默认 interp，可显式选择 JIT |
+| Android arm64/x64 runtime 包 | Core 内置解释器，另有 JIT | 默认 interp，显式选择 JIT 时加载组件 |
+| browser-wasm runtime 包 | 最终 WASM 内置解释器，另提供静态归档 | 链接时选择组件 |
 
-JIT 的依赖仅在 Linux/macOS/Windows/Android 的 x64/arm64 target 与 iOS simulator（target_abi=sim） 选择；即便不支持的平台误传 jit feature，也不引入 Cranelift 实现。动态组件使用目标平台匹配的 Rust std；iOS 将它与核心、解释器、compression 一起封装为独立 Framework。WASM 没有原生 dlopen，只提供最终模块和可重链静态库。
+JIT 的依赖仅在 Linux/macOS/Windows/Android 的 x64/arm64 target 与 iOS simulator（target_abi=sim） 选择；即便不支持的平台误传 jit feature，也不引入 Cranelift 实现。iOS 的 Core 和各动态组件分别封装为 Framework。WASM 没有原生 dlopen，只提供最终模块和可重链静态库。
 
 ### 跨平台编译与链接模型
 
@@ -141,20 +139,16 @@ ComponentOptions 将启用根与提供方来源分别保存。现有 with_static
 
 ## 4. 单份核心与动态构建
 
-运行时的单一主库直接提供 rlib/dylib。 Static builds use rlib; dynamic packs use prefer-dynamic, one runtime dylib and the matching Rust std. Backends directly provide rlib/cdylib and init entries.
+Core 提供 Rust 宿主使用的 rlib 和动态发行使用的 cdylib。桌面动态 Core 在执行前装配 `z42_interp`，校验组件标识、接口版本和表布局，并随 VM 持有代码。普通调用、JIT 回退、断点调试与续体恢复使用同一解释器分派入口。组件控制基本块执行顺序和首次恢复偏移，Core 回调保管帧、指令操作和异常对象。跨库只传不透明的同步调用上下文、块号与偏移。静态和移动端构建直接链接同一分派实现。JIT、profiler 和 debugger 通过各自的入口装配。动态组件静态链接 Rust std，发行时无需共享 libstd。静态归档提供 `z42_linked_components_init`，自定义组合可通过 `z42_component_register_static` 登记实际链接的后端。静态登记只保留进程寿命工厂。
 
-动态宿主、Rust 执行后端、共享核心与验证可执行文件必须在同一 Cargo 图中构建。纯 C ABI 的 compression 实现在隔离的 target 图中构建，避免算法 feature 合并回只依赖接口声明的 core。分开运行 Cargo 可能因开发依赖或传递依赖 feature 合并不同而覆盖成不兼容的 Rust metadata/符号；打包器一次构建全部目标后，从同一组产物搬移并验证，不再用后续 Cargo 调用重写核心。
-
-共享 std 的动态构建使用 System 分配器。自定义分配器和 dhat 位于最终静态宿主 z42vm_static，通过独立 target-dir 构建，不覆盖动态运行时。C 的 libz42.a 保留默认解释器初始化入口 z42_linked_components_init；自定义组合可通过 z42_component_register_static 登记实际链接的后端，Rust 宿主使用 components::abi::register_static_component。静态组合须使用同一次构建图产生的库，不能混用不同 feature/profile 的核心。静态登记仅保留进程寿命工厂，不保留 VM 实例。
-
-SDK 的 native/ 包含统一 libz42、interp/JIT 组件、compression 和匹配的 Rust std。runtime 包另外提供 C 头文件和最终静态嵌入归档；Windows 另含导入库。macOS 使用 @rpath 标识和 @loader_path，ELF 使用 $ORIGIN；库与头文件、stdlib 一起搬移后可使用。
+桌面 SDK 的 native/ 包含常规 Core、调试 Core、解释器、调试器、JIT、profiler、compression 和 crypto。嵌入 runtime 包按目标平台提供动态库或静态归档与 C 头文件，Windows 另含导入库。
 桌面 SDK 只安装 bin/z42vm[.exe]，它使用静态 std，native/ 不包含另一个 z42vm。显式 Z42_RUNTIME_LIBRARY 优先，否则定位可执行文件相对 native/ 或同目录 Core；不查 cwd/artifacts。Windows 以 DLL_LOAD_DIR 和 DEFAULT_DIRS 解析库旁依赖。Core 保活至进程退出，不创建转发子进程。Windows runtime 导入库仍供嵌入者动态链接使用。
 
 ### 按需压缩与 WASM 组合
 
 compression 不属于核心的必需依赖。原生包中的独立动态库在首次调用压缩内置函数时才加载；单纯初始化 VM 或执行其他代码不会装载它。静态宿主链接 libz42_compression.a 后，通过 z42_native_register_static("z42_compression", z42_compression_module) 登记模块入口；内部登记实现归 loader::linked_modules。未链接或未部署时，实际压缩调用返回明确的组件不可用错误。
 
-browser-wasm 默认最终模块显式启用 bundled-compression，保持现成 JavaScript 门面的能力。最终 WASM 的 Cargo 输出与静态组件图隔离，避免不同 workspace 的 LTO / bitcode 产物相互覆盖。随包提供的 libz42.a、libz42_interp.a、libz42_compression.a 则用于项目自行组合：选择需要的库，在最终链接阶段登记组件，生成另一份 .wasm。运行时开关只能选择已链接能力，不能凭空加载未链接的原生库。每个组件的原生链接参数记录在包内 manifest.toml 的 [components.<stem>].link_flags（静态链接配方含 init 调用与归档顺序）；静态库必须使用同一批发布产物。
+browser-wasm 默认最终模块显式启用 bundled-compression，保持现成 JavaScript 门面的能力。最终 WASM 的 Cargo 输出与静态组件图隔离，避免不同 workspace 的 LTO / bitcode 产物相互覆盖。随包提供的 libz42.a、libz42_profiler.a、libz42_compression.a 则用于项目自行组合：选择需要的库，在最终链接阶段登记组件，生成另一份 .wasm。运行时开关只能选择已链接能力，不能凭空加载未链接的原生库。每个组件的原生链接参数记录在包内 manifest.toml 的 [components.<stem>].link_flags（静态链接配方含 init 调用与归档顺序）；静态库必须使用同一批发布产物。
 
 生产与开发使用相同组合方式：开发构建可以显式加入 profiler 或 debugger。profiler 提供 rlib、cdylib 和发布用静态归档。debugger 提供独立的 rlib 和 cdylib，默认产物省略调试组件与解释器调试钩子。
 
@@ -191,7 +185,7 @@ LOH 覆盖、native 扩展加载、固定地址登记和 TLAB/SATB 顺序保持�
 
 profiler 的算法与线程位于 z42-profiler，diagnostics 只持有中立契约和按需 provider。关闭采样时不实例化 Sampler；开启时在托管执行前加载并检查身份，堆分析在首次请求时加载。组件装配校验 Core 身份并保留代码，再调用附着回调。profiler 通过 `components::bridge::install_profiler_backend` 登记后端，采样状态由 diagnostics 持有。每 VM 的 provider 先于其组件代码租约释放，租约不反向持有 Core。
 
-启用 `debugger-hooks` 的 Rust 宿主通过 `LoadedProgram::prepare_debugger` 显式请求调试。Core 验证组件 ABI 并保留组件代码后装配。解释器只在已装配调试会话的 VM 使用带停点的执行循环。桌面 SDK 的专用调试 Core 和组件安装在 `programs/z42d/debug-native/`，由 `z42d dbg --dap` 选用。发行验证通过 SDK 入口运行断点、单步、输出和断开夹具。
+启用 `debugger-hooks` 的 Rust 宿主通过 `LoadedProgram::prepare_debugger` 显式请求调试。Core 验证组件 ABI 并保留组件代码后装配。解释器只在已装配调试会话的 VM 使用带停点的执行循环。桌面 SDK 的调试 Core `z42_debug_core` 和组件 `z42_debugger` 安装在 `native/`，由 `z42d dbg --dap` 选用。发行验证通过 SDK 入口运行断点、单步、输出和断开夹具。
 
 ## Deferred
 

@@ -23,7 +23,7 @@
 | 组件间依赖 | **不设依赖段**：组件独立产出；include 顺序只影响拷贝顺序 | 组件内部依赖（如 z42c.driver 的兄弟包）由 `z42 publish` 自行解析拷贝，包层无需知道 |
 | per-package 落点覆盖 | 不支持（dest 固定在组件注册表）| 当前无组件在两个包里需要不同落点；真需要再加，不预先设计 |
 | runtime 包内容 | 仅 native + stdlib（不含 z42c / z42vm CLI）| runtime 包会跨 host 安装（如 android runtime 装在 macOS host），host 专属工具放进去无意义；自举种子由 SDK 包提供 |
-| 运行时原生产物放哪 | SDK 的 `native/` 提供 libz42、interp/JIT、profiler、compression 和匹配的 Rust std；runtime 包另提供静态嵌入归档与 C 头 | SDK 使用动态运行时；runtime 保留各平台的嵌入链接形式 |
+| 运行时原生产物放哪 | SDK 的 `native/` 提供 Core、解释器、JIT、profiler、compression、crypto、调试 Core 与调试器；runtime 包另提供静态嵌入归档与 C 头 | SDK 使用动态运行时；runtime 保留各平台的嵌入链接形式 |
 
 ### SDK 动态运行时与 runtime 静态嵌入
 
@@ -31,9 +31,11 @@ z42vm 是薄启动器，通过 dlopen/LoadLibrary 加载统一 libz42，并解�
 
 启动器优先使用 `Z42_RUNTIME_LIBRARY`，否则按可执行文件位置解析部署目录；开发构建路径由 xtask 注入。各桌面平台共用一个 z42vm bin，Windows 的 DLL 搜索方式在同一入口内适配，native/ 只承载库，不包含另一份 z42vm.exe。该进程入口由启动器按符号解析，不随嵌入 SDK 发布单独的进程入口头文件。
 
-interp/JIT/profiler 是独立组件。SDK、dev-sdk 与 CI 构建树必须携带同构建的完整动态闭包，不能只复制 z42vm。共享 Rust 核心、执行后端和 profiler 在同一个 Cargo 图中编译，使用同一 libz42 和共享 Rust std；纯 C ABI 模块使用独立图，避免实现特性合并回核心。共享构建使用 System 分配器。
+Windows 完整 SDK 的 `native/` 包含 `z42.dll`、`z42_interp.dll`、`z42_jit.dll`、`z42_profiler.dll`、`z42_compression.dll`、`z42_crypto.dll`、`z42_debug_core.dll` 和 `z42_debugger.dll`。Linux 和 macOS 使用对应的 `lib*.so` 和 `lib*.dylib`。桌面动态 Core 会加载 `z42_interp`，包括 JIT 回退和调试场景。静态宿主和移动端沿用内置解释器。行编辑器 `z42_repl` 只随 `programs/z42i/` 分发。
 
-macOS 采用 @rpath 和 @loader_path，Linux 采用 $ORIGIN 与 $ORIGIN/../native。发布 SDK 的 z42vm 启动器自带静态 Rust std；开发 SDK 复用构建树的动态 std 启动器并携带其匹配闭包。bin/ 只有可执行文件本体；运行时、组件与共享 std 全部位于 native/（Windows 由启动器的 LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR 按目录解析）。发布前检查闭包完整性，并将产物搬移到独立目录验证。
+常规与调试 Core 在独立 Cargo 输出目录中构建。打包时保留常规 Core 的文件名，将带调试钩子的版本命名为 `z42_debug_core`。只有 `z42d dbg --dap` 的子进程显式选用它。精简开发 SDK 与嵌入 runtime 包不附带这对桌面调试库。
+
+发布库静态链接 Rust std。macOS 采用 @rpath 和 @loader_path，Linux 采用 $ORIGIN 与 $ORIGIN/../native，Windows 由启动器按 DLL 所在目录解析依赖。发布前检查闭包完整性，并将产物搬移到独立目录验证。
 
 桌面 runtime 同时提供动态闭包和最终 C 静态归档。最终嵌入 target 是同一运行时包的 examples/z42.rs，通过 static-embedding feature 链接运行时及独立后端 rlib，不增加包装 Cargo 包；调用方先调用 z42_linked_components_init。自定义分配器与 dhat 使用最终静态宿主 z42vm_static，避免改变动态组件的分配契约。
 
@@ -189,8 +191,8 @@ source-identity 只比「拷进来的东西和源一不一致」，管不到「�
 
 | 包 | 断言 |
 |---|---|
-| 桌面 SDK | `manifest.toml`、`libs/`、`bin/z42c[.exe]`、ext 动态库 `libz42_compression.*` 与 `libs/z42.compression.zpkg` 在；嵌入件（`libz42.*`、`z42*.lib/dll`、C 头）与 apphost **不在**（只随 runtime 包 / 桌面 workload 发）；Linux 上 `bin/z42vm` 的硬 glibc 需求 ≤ `versions.toml` 声明 |
-| 桌面 runtime | C 头在；macOS `libz42.a` + 两个 dylib 的 install name 是 `@rpath/…`（`otool -D`）；Linux `libz42.a` + 两个 `.so` 的 SONAME 正确（`readelf -d`）且硬 glibc 需求不超声明（`objdump -p`，只看 verneed flag `0x00`，`0x02` 是 Rust std 的弱引用）；Windows `z42.lib` / `z42.dll` / `z42.dll.lib` |
+| 桌面 SDK | `manifest.toml`、`libs/`、`bin/z42c[.exe]`、ext 动态库 `libz42_compression.*` 与 `libs/z42.compression.zpkg` 在；普通和调试 Core、解释器、JIT、采样器与调试器均在 `native/`，行编辑器仅在 `programs/z42i/`。静态归档、导入库、C 头与 apphost **不在**（只随 runtime 包 / 桌面 workload 发）；Linux 上 `bin/z42vm` 的硬 glibc 需求 ≤ `versions.toml` 声明 |
+| 桌面 runtime | C 头在；macOS `libz42.a` + 各组件 dylib 的 install name 是 `@rpath/…`（`otool -D`）；Linux `libz42.a` + 各组件 `.so` 的 SONAME 正确（`readelf -d`）且硬 glibc 需求不超声明（`objdump -p`，只看 verneed flag `0x00`，`0x02` 是 Rust std 的弱引用）；Windows `z42.lib` / `z42.dll` / `z42.dll.lib` |
 | 桌面 workload | `manifest.toml` + `apphost-<rid>` |
 | iOS | tooling 提供 Swift 源码与 Package.swift。runtime 提供 libz42.a、z42.framework、`native/include/`（C 头与 `module.modulemap`）和 libs/。检查 Framework 的 arm64 架构、真机/模拟器平台、@rpath 身份与签名。XCFramework 由安装器组装 |
 | Android | tooling 提供 Gradle 工程、Kotlin 门面和 JNI 桥。runtime 提供 `libz42.{so,a}`（用 `file` 检查 `.so` 架构）、`native/include/` 和 `libs/` |

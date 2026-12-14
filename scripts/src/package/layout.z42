@@ -49,20 +49,24 @@ void _plSdk(string root, _PkgLayout L, string rid) {
     L.AnyOf(new string[]{ "native/libz42_crypto.dylib", "native/libz42_crypto.so", "native/z42_crypto.dll" },
         "ext 动态库 libz42_crypto.*（z42.net TLS 运行期 dlopen 它）");
     L.HasFile("libs/z42.compression.zpkg");
-    L.HasFile("programs/z42d/debug-native/" + _componentLibrary("z42", rid));
-    L.HasFile("programs/z42d/debug-native/" + _componentLibrary("z42_debugger", rid));
+    _plDesktopLibrary(L, _componentLibrary("z42_debug_core", rid));
+    _plDesktopLibrary(L, _componentLibrary("z42_debugger", rid));
+    L.Absent("programs/z42d/debug-native", "调试运行时由 SDK native 提供");
+    string repl = _componentLibrary("z42_repl", rid);
+    L.HasFile("programs/z42i/" + repl);
+    L.Absent("native/" + repl, "行编辑器仅供 z42i 使用");
     _plComponentLibraries(L, rid);
     // 名字按平台分叉（MSVC：`z42.lib` 是静态库、`z42.dll.lib` 是 import lib），逐个列出。
     // import lib 也不进 SDK：z42vm 只 dlopen，链接期文件属于 runtime 包（嵌入者直接链接用）。
     foreach (var f in new string[]{ "include", "libz42.a", "z42.lib",
                                     "libz42_compression.a", "z42_compression.lib", "z42_compression.dll.lib",
                                     "libz42_crypto.a", "z42_crypto.lib", "z42_crypto.dll.lib",
-                                    "libz42_profiler.a", "z42_profiler.lib", "z42_profiler.dll.lib", "z42.dll.lib", "z42_jit.dll.lib" }) {
+                                    "libz42_profiler.a", "z42_profiler.lib", "z42_profiler.dll.lib", "z42.dll.lib", "z42_interp.dll.lib", "z42_jit.dll.lib" }) {
         L.Absent("native/" + f, "嵌入件只在 runtime 包");
     }
     if (rid.StartsWith("windows-")) {
         L.Expect(Path.Glob(L.P("bin"), "std-*.dll").Length == 0,
-            "bin 无共享 std dll（z42vm 是静态 std 启动器；std 只随 native/ 发）", "bin/std-*.dll 存在");
+            "bin 无共享 std dll（启动器和组件均静态链接 Rust std）", "bin/std-*.dll 存在");
     }
     L.Absent("native/z42vm.exe", "only bin/z42vm is installed");
     L.Absent("native/z42vm", "only bin/z42vm is installed");
@@ -95,22 +99,25 @@ void _plRuntimeHeaders(_PkgLayout L, string directory) {
 
 void _plComponentLibraries(_PkgLayout L, string rid) {
     foreach (var stem in _rtStems(_root(), rid)) {
-        string name = _componentLibrary(stem);
-        L.HasFile("native/" + name);
-        if (Platform.IsLinux() && _have("readelf")) {
-            string sections = _cmdOut("readelf", new string[]{ "-S", "-W", L.P("native/" + name) });
-            L.Expect(!sections.Contains(".rustc"), name + " omits compile-only .rustc metadata", ".rustc section still present");
-            string dyn = _cmdOut("readelf", new string[]{ "-d", L.P("native/" + name) });
-            L.Expect(!dyn.Contains("libstd-"), name + " has no shared libstd dependency", "linked against libstd-*.so");
-        }
-        if (Platform.IsMacOS()) {
-            string loadCmds = _cmdOut("otool", new string[]{ "-l", L.P("native/" + name) });
-            L.Expect(!loadCmds.Contains("sectname .rustc"), name + " omits compile-only .rustc metadata", ".rustc section still present");
-            string deps = _cmdOut("otool", new string[]{ "-L", L.P("native/" + name) });
-            L.Expect(!deps.Contains("libstd-"), name + " has no shared libstd dependency", "linked against libstd-*.dylib");
-        }
+        _plDesktopLibrary(L, _componentLibrary(stem, rid));
     }
     L.Expect(Path.Glob(L.P("native"), _stdPatternForRid(rid)).Length == 0, "no shared Rust std shipped", "unexpected libstd/std-* present");
+}
+
+void _plDesktopLibrary(_PkgLayout L, string name) {
+    L.HasFile("native/" + name);
+    if (Platform.IsLinux() && _have("readelf")) {
+        string sections = _cmdOut("readelf", new string[]{ "-S", "-W", L.P("native/" + name) });
+        L.Expect(!sections.Contains(".rustc"), name + " omits compile-only .rustc metadata", ".rustc section still present");
+        string dyn = _cmdOut("readelf", new string[]{ "-d", L.P("native/" + name) });
+        L.Expect(!dyn.Contains("libstd-"), name + " has no shared libstd dependency", "linked against libstd-*.so");
+    }
+    if (Platform.IsMacOS()) {
+        string loadCmds = _cmdOut("otool", new string[]{ "-l", L.P("native/" + name) });
+        L.Expect(!loadCmds.Contains("sectname .rustc"), name + " omits compile-only .rustc metadata", ".rustc section still present");
+        string deps = _cmdOut("otool", new string[]{ "-L", L.P("native/" + name) });
+        L.Expect(!deps.Contains("libstd-"), name + " has no shared libstd dependency", "linked against libstd-*.dylib");
+    }
 }
 
 void _plRuntimeIos(_PkgLayout L, string rid) {

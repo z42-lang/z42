@@ -104,6 +104,17 @@ fn worker_retains_dynamic_execution_after_host_release() {
 }
 #[test]
 fn missing_and_disallowed_native_sources_are_errors() {
+    #[cfg(feature = "external-interp")]
+    {
+        let mut absent = native_loading();
+        absent.search_dirs = vec![input("Z42_TEST_ENGINE_COMPONENT_DIR").join("missing-components")];
+        let error = load(ExecMode::Interp, absent).err().unwrap().to_string();
+        assert!(error.contains("interpreter") && error.contains("was not found"), "{error}");
+        let mut blocked = native_loading();
+        blocked.allow_runtime = false;
+        let error = load(ExecMode::Interp, blocked).err().unwrap().to_string();
+        assert!(error.contains("disabled"), "{error}");
+    }
     let mut native = native_loading();
     native.search_dirs = vec![input("Z42_TEST_ENGINE_COMPONENT_DIR").join("missing-components")];
     let error = load(ExecMode::Jit, native).err().unwrap().to_string();

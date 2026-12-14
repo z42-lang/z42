@@ -45,8 +45,8 @@ int _packageDesktop(string root, string pkgDir, string rid, string version, stri
     }
     Console.WriteLine("      ✓ programs/z42c/ (z42c.* seed zpkgs)");
 
-    // [2/5] z42vm + libz42.* + z42-compression —— 只构建；[install] 从 cargoOut 装进包。SDK 自己不装 libz42，
-    // 但随后的 `package runtime`（desktop 分支不构建）从同一个 cargoOut 装它，所以这里照建。
+    // [2/5] z42vm + libz42.* + z42-compression —— 只构建；[install] 从 cargoOut 装进包。SDK 和桌面 runtime 包共用构建产物，
+    // 后续 `package runtime` 直接从同一个 cargoOut 安装。
     Console.WriteLine("[2/5] z42vm + libz42 + z42-compression (cargo " + cargoTarget + ", " + profile + ")");
     c = _pkgBuildRuntime(rid, profile); if (c != 0) { return c; }
     string cargoOut = _componentCargoOut(root, profile);

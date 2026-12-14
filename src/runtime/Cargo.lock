@@ -2245,6 +2245,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "z42-interp-dynamic"
+version = "0.8.0"
+dependencies = [
+ "z42-abi",
+ "z42-interp",
+]
+
+[[package]]
 name = "z42-jit"
 version = "0.8.0"
 dependencies = [

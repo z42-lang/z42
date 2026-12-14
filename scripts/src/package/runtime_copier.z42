@@ -46,7 +46,7 @@ _RtCopy[] _rtResolveCopies(string root, string packName, string rid, string dyna
                 xs.Add(_rtMkCopy(Path.Join(dynamicDir, il), "native/" + il, stem, "dynamic-import"));
             }
         }
-        if (hasStatic && stem != "z42") {   // host 归档在 examples/ 下，单独追加
+        if (hasStatic && stem != "z42" && stem != "z42_interp") {   // host 归档在 examples/ 下，单独追加
             string file = _rtStaticName(root, stem, rid);
             xs.Add(_rtMkCopy(Path.Join(staticDir, file), "native/" + file, stem, "static"));
         }

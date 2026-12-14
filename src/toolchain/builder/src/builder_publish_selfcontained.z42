@@ -55,20 +55,17 @@ int _pubDesktopSelfContained(ParseResult r, TomlValue toml, string tomlPath, str
     else { appDir = (projDir.Length > 0) ? Path.Join(projDir, publishDir) : publishDir; }
     DeploymentCopies appPlan = _pubPlanApp(zpkgSrc, Path.Join(appDir, "app.zpkg"));
     string libsOut = Path.Join(appDir, "libs");
-    DeploymentCopies depsPlan = _pubPlanDistDeps(distDir, projName, libsOut, "");
+    DeploymentCopies depsPlan = null;
+    try { depsPlan = _pubPlanDistDeps(distDir, projName, libsOut, "", true); }
+    catch (Exception e) {
+        ConsoleError.WriteLine("z42b publish: " + e.Message);
+        return 1;
+    }
     _pubValidatePayload(appPlan, depsPlan);
     Directory.Create(appDir);
 
     // exe = prebuilt embed apphost; app.zpkg + libs/ beside it
-    string exe = Path.Join(appDir, isWin ? (projName + ".exe") : projName);
-    File.Copy(host, exe);
-    if (!isWin) { new Process("chmod").Arg("+x").Arg(exe).Run(); }   // File.Copy drops the mode bit
-    if (appPlan != null) { appPlan.Apply(); }
-    Directory.Create(libsOut);
-    foreach (var p in Path.Glob(libsSrc, "*.zpkg")) {               // stdlib
-        File.Copy(p, Path.Join(libsOut, Path.GetFileName(p)));
-    }
-    if (depsPlan != null) { depsPlan.Apply(); }
+    string exe = _pubInstallEmbeddedApp(isWin, projName, appDir, host, libsSrc, libsOut, appPlan, depsPlan);
     if (link == "dynamic") {
         _pubCopyRuntimeClosure(dylibSrc, appDir, rid);
     }
@@ -82,10 +79,23 @@ void _pubCopyRuntimeClosure(string runtime, string appDir, string rid) {
     string source = Path.GetDirectoryName(runtime);
     string prefix = rid.StartsWith("windows-") ? "" : "lib";
     string suffix = rid.StartsWith("windows-") ? ".dll" : (rid.StartsWith("macos-") ? ".dylib" : ".so");
-    foreach (var stem in new string[]{ "z42", "z42_jit", "z42_compression", "z42_crypto" }) {
+    foreach (var stem in new string[]{ "z42", "z42_interp", "z42_jit", "z42_compression", "z42_crypto" }) {
         string name = prefix + stem + suffix;
         string file = Path.Join(source, name);
         if (!File.Exists(file)) { throw new Exception("runtime dependency missing: " + file); }
         File.Copy(file, Path.Join(appDir, name));
     }
+}
+
+string _pubInstallEmbeddedApp(bool isWin, string projName, string appDir, string host, string libsSrc, string libsOut, DeploymentCopies appPlan, DeploymentCopies depsPlan) {
+    string exe = Path.Join(appDir, isWin ? (projName + ".exe") : projName);
+    File.Copy(host, exe);
+    if (!isWin) { new Process("chmod").Arg("+x").Arg(exe).Run(); }   // File.Copy drops the mode bit
+    if (appPlan != null) { appPlan.Apply(); }
+    Directory.Create(libsOut);
+    foreach (var p in Path.Glob(libsSrc, "*.zpkg")) {               // stdlib
+        File.Copy(p, Path.Join(libsOut, Path.GetFileName(p)));
+    }
+    if (depsPlan != null) { depsPlan.Apply(); }
+    return exe;
 }

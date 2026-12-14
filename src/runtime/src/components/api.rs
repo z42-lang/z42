@@ -18,6 +18,8 @@ pub(crate) fn prepare_program(
 ) -> Result<()> {
     let selected = backends.components(mode, components, ctx.loader().native_loading())?;
     let mut roles = Vec::new();
+    #[cfg(feature = "external-interp")]
+    roles.push((ExecutionRole::Baseline, z42_abi::component::INTERP_COMPONENT));
     if mode == ExecMode::Jit {
         roles.push((ExecutionRole::Optimizing, crate::components::abi::JIT_COMPONENT));
     }
@@ -58,6 +60,17 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
     if !execution_registered(ctx, ExecMode::Interp) {
         #[cfg(feature = "interp")]
         {
+            #[cfg(feature = "external-interp")]
+            {
+                use z42_abi::component::{InterpreterApi, INTERP_COMPONENT};
+                let api = components.lease::<InterpreterApi>(INTERP_COMPONENT, ctx.core_arc())?
+                    .ok_or_else(|| anyhow::anyhow!("missing interpreter interface"))?;
+                let code = components.execution_code(ExecutionRole::Baseline)
+                    .ok_or_else(|| anyhow::anyhow!("missing interpreter code lease"))?;
+                ctx.core().exec().engines.retain_code(code);
+                ctx.core().exec().engines.interpreter.set(*api)
+                    .map_err(|_| anyhow::anyhow!("interpreter already attached"))?;
+            }
             ctx.core().exec().engines.register_baseline(&crate::exec::interp::engine::ENGINE)?;
         }
         #[cfg(not(feature = "interp"))]

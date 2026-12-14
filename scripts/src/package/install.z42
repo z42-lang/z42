@@ -75,11 +75,13 @@ int _pkgInstallComponent(string root, _PkgComponent comp, string pkgDir, _PkgIns
     if (comp.kind == "desktop-debugger") {
         string native = Path.Join(pkgDir, comp.dest);
         Directory.Create(native);
-        foreach (var stem in new string[]{ "z42", "z42_debugger" }) {
-            string file = _componentLibrary(stem, ctx.Rid);
-            _componentCopyRequired(Path.Join(ctx.DebuggerOut, file), Path.Join(native, file));
-        }
-        return _componentRelocate(native);
+        // Both builds produce z42. Only the DAP subprocess selects the hooks build.
+        // Relocate and sign the complete native directory once in _packageDesktop.
+        _componentCopyRequired(Path.Join(ctx.DebuggerOut, _componentLibrary("z42", ctx.Rid)),
+            Path.Join(native, _componentLibrary("z42_debug_core", ctx.Rid)));
+        string debugger = _componentLibrary("z42_debugger", ctx.Rid);
+        _componentCopyRequired(Path.Join(ctx.DebuggerOut, debugger), Path.Join(native, debugger));
+        return 0;
     }
     if (comp.kind == "cargo-native")  { return _pkgInstallNative(root, ctx.CargoOut, pkgDir); }
     if (comp.kind == "stdlib-glob")   { return _pkgCopyLibs(_libsDir(root), pkgDir); }

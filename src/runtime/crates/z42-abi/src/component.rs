@@ -179,6 +179,25 @@ pub struct ComponentDescriptor {
 // spans/callbacks to satisfy the contract above. They retain no mutable VM state.
 unsafe impl Sync for ComponentDescriptor {}
 
+pub const INTERP_COMPONENT: ComponentId = ComponentId::new(0x7a34322e696e746572702e7631000000);
+
+/// Execute one basic block in a borrowed activation. Return the next block
+/// or INTERP_STOP after storing an outcome (including errors) in the host.
+/// The driver calls synchronously on the same thread and retains no pointers.
+pub type InterpBlock = unsafe extern "C" fn(*mut c_void, usize, usize) -> usize;
+pub const INTERP_STOP: usize = usize::MAX;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct InterpreterApi {
+    pub header: ApiHeader,
+    pub execute: unsafe extern "C" fn(*mut c_void, usize, usize, InterpBlock),
+}
+unsafe impl ComponentInterface for InterpreterApi {
+    const ID: InterfaceId = InterfaceId::new(0x7a34322e696e746572702e6c6f6f7000);
+    const VERSION: u32 = 1;
+}
+
 pub const JIT_COMPONENT: ComponentId = ComponentId::new(0x7a34322e6a69742e7631000000000000);
 
 /// Optional diagnostics implementation. Communicates with Core strictly over pure C ABI.

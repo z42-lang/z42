@@ -5,7 +5,9 @@ use super::abi::{ComponentId, DEBUGGER_COMPONENT, PROFILER_COMPONENT};
 use crate::pal::dynlib;
 
 fn library(id: ComponentId) -> (&'static str, &'static str) {
-    if id == PROFILER_COMPONENT {
+    if id == z42_abi::component::INTERP_COMPONENT {
+        ("z42_interp", "z42_interp_init")
+    } else if id == PROFILER_COMPONENT {
         ("z42_profiler", "z42_profiler_init")
     } else if id == DEBUGGER_COMPONENT {
         ("z42_debugger", "z42_debugger_init")

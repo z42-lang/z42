@@ -25,9 +25,9 @@ const CORE_MODULES: &[&str] = &[
     "metadata", "object", "pal", "threads", "vm",
 ];
 /// Tier 2 component crates (export `z42_<name>_init` in `component.rs`).
-const BACKENDS: &[&str] = &["z42-jit", "z42-profiler", "z42-debugger"];
+const BACKENDS: &[&str] = &["z42-interp-dynamic", "z42-jit", "z42-profiler", "z42-debugger"];
 /// Tier 2 pure C-ABI component crates (must stay completely decoupled from `z42` Core).
-const CABI_BACKENDS: &[&str] = &["z42-debugger", "z42-profiler", "z42-jit"];
+const CABI_BACKENDS: &[&str] = &["z42-debugger", "z42-profiler", "z42-interp-dynamic", "z42-jit"];
 /// Tier 3 independent C-ABI native module crates (must stay completely decoupled from `z42` Core).
 const NATIVE_MODULES: &[&str] = &["z42-compression", "z42-repl", "z42-crypto"];
 
@@ -122,7 +122,7 @@ const FORBIDDEN_RULES: &[ForbiddenRule] = &[
         owners: &[
             "components", "config", "corelib", "diagnostics", "exec", "gc", "host", "interop",
             "loader", "metadata", "object", "pal", "threads", "vm",
-            "z42-jit", "z42-profiler", "z42-debugger",
+            "z42-interp-dynamic", "z42-jit", "z42-profiler", "z42-debugger",
         ],
         targets: &["cli"],
         reason: "cli is a top-level process entry point only",

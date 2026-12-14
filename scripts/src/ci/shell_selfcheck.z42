@@ -168,7 +168,7 @@ void _ciSimulatorHostChecks() {
     string bin = "artifacts/build/runtime/release-dynamic/";
     _resetDir(dir);
     try {
-        foreach (var name in new string[]{ "libz42", "libz42_jit", "libz42_compression", "libz42_crypto" }) {
+        foreach (var name in new string[]{ "libz42", "libz42_interp", "libz42_jit", "libz42_compression", "libz42_crypto" }) {
             _scWrite(dir, bin + name + ".dylib", "fixture");
         }
         string vm = "#!/bin/sh\nset -eu\ntest \"$1\" = --version\n";

@@ -19,7 +19,7 @@ stdout_contains = ["DAP session passed"]
 
 [[step]]
 tool = "remove"
-paths = ["relocated sdk/programs/z42d/debug-native/{native_prefix}z42_debugger{native_suffix}"]
+paths = ["relocated sdk/native/{native_prefix}z42_debugger{native_suffix}"]
 
 [[step]]
 tool = "exec"

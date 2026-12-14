@@ -120,6 +120,9 @@ int main(int argc, char** argv) {
     api = (struct Api){ z42_native_register_static, z42_host_initialize, z42_host_load_bytes, z42_host_resolve_entry,
         z42_host_invoke, z42_host_shutdown, z42_host_last_error, z42_component_register_static, z42_file_write };
     (void)conflicting_factory;
+#ifdef Z42_COMPONENT_HAS_INTERP
+    REQUIRE(api.reg(Z42_COMPONENT_INTERP, z42_interp_init) == Z42_COMPONENT_OK);
+#endif
 #ifdef Z42_COMPONENT_HAS_JIT
     if (api.reg(Z42_COMPONENT_JIT, NULL) != Z42_COMPONENT_INVALID_ARGUMENT) return 1;
     if (api.reg(Z42_COMPONENT_JIT, z42_jit_init) != Z42_COMPONENT_OK) return 1;

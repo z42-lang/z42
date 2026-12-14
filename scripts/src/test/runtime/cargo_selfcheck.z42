@@ -40,16 +40,16 @@ string _runtimeCargoFixture(string root, string tree) {
     string config = File.ReadAllText(Path.Join(root, _runtimeCargoConfig()));
     File.WriteAllText(Path.Join(runtime, ".cargo/config.toml"), config
         + "\n[env]\nZ42_RUNTIME_CARGO_FIXTURE = \"configured\"\n");
-    string[] names = new string[]{ "z42", "z42-jit", "z42-profiler", "z42-compression", "z42-crypto" };
+    string[] names = new string[]{ "z42", "z42-interp-dynamic", "z42-jit", "z42-profiler", "z42-compression", "z42-crypto" };
     File.WriteAllText(Path.Join(runtime, "Cargo.toml"),
-        "[workspace]\nmembers = [\"z42\", \"z42-jit\", \"crates/z42-profiler\", \"z42-compression\", \"crates/z42-crypto\"]\nresolver = \"2\"\n"
+        "[workspace]\nmembers = [\"z42\", \"z42-interp-dynamic\", \"z42-jit\", \"crates/z42-profiler\", \"z42-compression\", \"crates/z42-crypto\"]\nresolver = \"2\"\n"
         + "[profile.release-dynamic]\ninherits = \"release\"\n");
     foreach (var name in names) {
         string crate = Path.Join(runtime, (name == "z42-profiler" || name == "z42-crypto") ? ("crates/" + name) : name);
         Directory.Create(Path.Join(crate, "src"));
         File.WriteAllText(Path.Join(crate, "Cargo.toml"),
             "[package]\nname = \"" + name + "\"\nversion = \"0.0.0\"\nedition = \"2021\"\n"
-            + "[features]\ndesktop-dynamic = []\ndesktop-static = []\nstatic-embedding = []\ndynamic = []\ncli = []\ninterp = []\njit = []\n"
+            + "[features]\ndesktop-dynamic = []\ndesktop-static = []\nstatic-embedding = []\ndynamic = []\ncli = []\ninterp = []\nexternal-interp = []\njit = []\n"
             + "shared-core = []\nnative-interop = []\nnet = []\n"
             + (name == "z42" ? "[[example]]\nname = \"z42\"\npath = \"src/lib.rs\"\ncrate-type = [\"staticlib\"]\n" : "")
             + ((name == "z42-compression" || name == "z42-crypto") ? "[lib]\ncrate-type = [\"rlib\", \"cdylib\"]\n" : ""));
@@ -78,6 +78,8 @@ void _selfcheckRuntimeFixtures(string tree) {
     File.WriteAllText(releaseVm, "release");
     _gateAssert(!_fixtureHostReady(tree), "release launcher cannot use debug Core");
     File.WriteAllText(_fixtureCore(tree), "release");
+    _gateAssert(!_fixtureHostReady(tree), "release Core requires its interpreter");
+    File.WriteAllText(Path.Join(_runtimeOut(tree, "release"), _componentLibrary("z42_interp")), "release");
     _gateAssert(_fixtureHostReady(tree), "complete release fixture host");
     string stale = Path.Join(tree, "stale.zbc");
     File.WriteAllText(stale, "old");

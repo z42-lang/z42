@@ -34,6 +34,7 @@ _PackagesConfig _instConfig(string pkgName, string[] include, _PkgComponent[] co
 }
 
 int _testPackagesInstall() {
+    _testDebuggerInstall(_root());
     string root = _root();
     string fakeCargoOut = _xtaskWork(root, "install-test-cargo");
     if (Directory.Exists(fakeCargoOut)) { Directory.Delete(fakeCargoOut, true); }
@@ -42,7 +43,7 @@ int _testPackagesInstall() {
     File.WriteAllText(Path.Join(fakeCargoOut, stdName), "stale std");
     string vmName = Platform.IsWindows() ? "z42vm.exe" : "z42vm";
     File.WriteAllText(Path.Join(fakeCargoOut, vmName), "fake-z42vm-binary");
-    foreach (var stem in new string[]{ "z42", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
+    foreach (var stem in new string[]{ "z42", "z42_interp", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
         File.WriteAllText(Path.Join(fakeCargoOut, _componentLibrary(stem)), "fake-" + stem);
     }
     Directory.Create(Path.GetDirectoryName(_componentStaticArchive(root, fakeCargoOut)));
@@ -54,6 +55,7 @@ int _testPackagesInstall() {
         File.WriteAllText(Path.Join(staticDir, stem + "-link.txt"), "link-" + stem);
     }
     File.WriteAllText(Path.Join(fakeCargoOut, "libz42.a"), "fake-static-lib");
+    File.WriteAllText(Path.Join(fakeCargoOut, "z42_interp.dll.lib"), "fake-import-lib");
     File.WriteAllText(Path.Join(fakeCargoOut, "z42.dll.lib"), "fake-import-lib");
     foreach (var stem in new string[]{ "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
         File.WriteAllText(Path.Join(fakeCargoOut, stem + ".dll.lib"), "fake-import-lib");
@@ -61,7 +63,7 @@ int _testPackagesInstall() {
     File.WriteAllText(Path.Join(fakeCargoOut, "libz42_compression.a"), "must-be-excluded");
     File.WriteAllText(Path.Join(fakeCargoOut, "libz42_crypto.a"), "must-be-excluded");
     File.WriteAllText(Path.Join(fakeCargoOut, "libunrelated_platform.a"), "must-be-excluded");
-    File.WriteAllText(Path.Join(fakeCargoOut, "libz42_repl.dylib"), "fake-repl-cdylib");
+    File.WriteAllText(Path.Join(fakeCargoOut, _componentLibrary("z42_repl")), "fake-repl-cdylib");
 
     // 一个假包：按 include 顺序把三种固定组件装进临时包目录。
     string pkgDir = _xtaskWork(root, "install-test-pkg");
@@ -82,7 +84,7 @@ int _testPackagesInstall() {
     // The repl cdylib is NOT put into bin/ (kept out of the
     // shared dir the ext scanner walks). It is colocated into programs/z42i/ by z42.repl's
     // ProvideNative build hook during `z42b publish` — covered by the publish e2e.
-    _gateAssert(!File.Exists(Path.Join(pkgDir, "bin/libz42_repl.dylib")), "bin/libz42_repl absent");
+    _gateAssert(!File.Exists(Path.Join(pkgDir, "bin/" + _componentLibrary("z42_repl"))), "bin excludes REPL");
 
     _gateAssert(Path.Glob(Path.Join(pkgDir, "native"), _componentStdPattern()).Length == 0, "no shared Rust std in native");
 
@@ -90,7 +92,7 @@ int _testPackagesInstall() {
     string staticName = Platform.IsWindows() ? "z42.lib" : "libz42.a";
     _gateAssert(File.ReadAllText(Path.Join(pkgDir, "native/" + staticName)) == "fake-static-lib", "runtime static archive");
     _gateAssert(!File.Exists(Path.Join(pkgDir, "native/z42-link.txt")), "runtime link.txt not shipped z42");
-    foreach (var stem in new string[]{ "z42", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
+    foreach (var stem in new string[]{ "z42", "z42_interp", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
         _gateAssert(File.ReadAllText(Path.Join(pkgDir, "native/" + _componentLibrary(stem))) == "fake-" + stem, "runtime component " + stem);
         if (Platform.IsWindows()) {
             _gateAssert(File.ReadAllText(Path.Join(pkgDir, "native/" + stem + ".dll.lib")) == "fake-import-lib", "runtime import lib " + stem);
@@ -120,7 +122,7 @@ int _testPackagesInstall() {
     }
 
     _gateAssert(!File.Exists(Path.Join(pkgDir, "native/libunrelated_platform.a")), "mobile facade excluded");
-    _gateAssert(!File.Exists(Path.Join(pkgDir, "native/libz42_repl.dylib")), "REPL excluded");
+    _gateAssert(!File.Exists(Path.Join(pkgDir, "native/" + _componentLibrary("z42_repl"))), "REPL excluded");
 
     // R1：native-ext 退役 —— SDK 的 native/ 由 z42vm 的 native_closure 装出（同一闭包内容）。
     string sdkDir = _xtaskWork(root, "install-test-sdk");
@@ -155,6 +157,12 @@ int _testPackagesInstall() {
     try { missingMainRejected = _pkgInstallZ42vm(ctx, sdkDir) != 0; } catch (Exception e) { missingMainRejected = true; }
     _gateAssert(missingMainRejected, "stale destination cannot hide missing source main");
     File.WriteAllText(Path.Join(fakeCargoOut, vmName), "fake-z42vm-binary");
+    string interp = Path.Join(fakeCargoOut, _componentLibrary("z42_interp"));
+    File.Delete(interp);
+    bool missingInterp = false;
+    try { missingInterp = _pkgInstallZ42vm(ctx, sdkDir) != 0; } catch (Exception e) { missingInterp = true; }
+    _gateAssert(missingInterp, "stale destination cannot hide missing interpreter");
+    File.WriteAllText(interp, "fake-z42_interp");
     File.Delete(Path.Join(fakeCargoOut, _componentLibrary("z42_jit")));
     bool rejected = false;
     _PkgInstallCtx jitCtx = new _PkgInstallCtx();
@@ -237,4 +245,29 @@ int _testPackagesInstall() {
     Directory.Delete(badDir, true);
     Console.WriteLine("packages-install: PASS (z42vm+closure/native/stdlib installers + hermetic libs + failure paths)");
     return 0;
+}
+
+// Exercise target names independently of the machine running the SDK checks.
+void _testDebuggerInstall(string root) {
+    _PkgComponent component = _pkgcfgFindComponent(_pkgcfgLoad(root), "desktop-debugger");
+    foreach (var rid in new string[]{ "windows-x64", "linux-x64", "macos-arm64" }) {
+        string pkg = _xtaskWork(root, "install-debug-" + rid);
+        _resetDir(pkg);
+        string native = Path.Join(pkg, "native");
+        Directory.Create(native);
+        _PkgInstallCtx ctx = new _PkgInstallCtx();
+        ctx.Rid = rid;
+        ctx.DebuggerOut = Path.Join(pkg, "producer");
+        Directory.Create(ctx.DebuggerOut);
+        string core = _componentLibrary("z42", rid);
+        string debugger = _componentLibrary("z42_debugger", rid);
+        File.WriteAllText(Path.Join(native, core), "normal");
+        File.WriteAllText(Path.Join(ctx.DebuggerOut, core), "hooks");
+        File.WriteAllText(Path.Join(ctx.DebuggerOut, debugger), "component");
+        _gateAssert(_pkgInstallComponent(root, component, pkg, ctx) == 0, rid + " debugger install");
+        _gateAssert(File.ReadAllText(Path.Join(native, core)) == "normal", rid + " preserve Core");
+        _gateAssert(File.ReadAllText(Path.Join(native, _componentLibrary("z42_debug_core", rid))) == "hooks", rid + " debug Core");
+        _gateAssert(File.ReadAllText(Path.Join(native, debugger)) == "component", rid + " debugger");
+        _gateAssert(!Directory.Exists(Path.Join(pkg, "programs/z42d/debug-native")), rid + " no private VM");
+    }
 }

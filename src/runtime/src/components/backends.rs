@@ -41,7 +41,10 @@ pub(super) fn known_source(path: &std::path::Path) -> bool {
 }
 /// Default sources present in this runtime pack; actual loading still validates ABI and identity.
 pub(crate) fn jit_available() -> bool { cfg!(feature = "jit") && jit_supported() && interp_available() && auto_available(JIT_COMPONENT) }
-pub(crate) fn interp_available() -> bool { cfg!(feature = "interp") }
+pub(crate) fn interp_available() -> bool {
+    cfg!(feature = "interp") && (!cfg!(feature = "external-interp")
+        || auto_available(z42_abi::component::INTERP_COMPONENT))
+}
 pub(super) fn select(options: ComponentOptions, source: &BackendSource, id: ComponentId, name: &str, policy: &crate::loader::NativeLoading) -> Result<ComponentOptions> {
     let init = static_factories::backend(id);
     match source {
@@ -76,6 +79,8 @@ impl BackendOptions {
         } else {
             ComponentOptions::default()
         };
+        #[cfg(feature = "external-interp")]
+        let extra = select(extra, &BackendSource::Auto, z42_abi::component::INTERP_COMPONENT, "interpreter", policy)?;
         Ok(user.merged(&extra))
     }
 }
