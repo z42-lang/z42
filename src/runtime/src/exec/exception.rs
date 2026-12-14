@@ -202,11 +202,7 @@ pub fn make_stdlib_exception(
 pub(crate) fn make_stdlib_exception_with(
     ctx: &VmContext, module: &Module, type_fq: &str, message: String, fields: &[(&str, Value)],
 ) -> Result<Value> {
-    let type_desc = module
-        .type_registry
-        .get(type_fq)
-        .cloned()
-        .or_else(|| ctx.loader().try_lookup_type(type_fq))
+    let type_desc = ctx.loader().resolve_module_type(module, type_fq)
         .ok_or_else(|| anyhow!("stdlib type `{type_fq}` not loaded; cannot construct exception"))?;
 
     let mut slots: Vec<Value> = type_desc

@@ -53,7 +53,7 @@ pub fn resolve_class(
 fn resolve_class_slow(
     ctx: &VmContext, module: &Module, class_name: &str, site: Option<&ObjNewSite>,
 ) -> Result<Arc<TypeDesc>, Value> {
-    let resolved = ctx.loader().resolve_declaration(class_name, module.type_registry.get(class_name));
+    let resolved = ctx.loader().resolve_module_type(module, class_name);
     let (type_desc, cacheable) = match resolved {
         Some(td) => (td, true),
         None => {

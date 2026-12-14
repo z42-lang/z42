@@ -196,8 +196,7 @@ fn known_class(ctx: &VmContext, name: &str) -> bool {
 }
 
 fn lookup_desc(ctx: &VmContext, name: &str) -> Option<std::sync::Arc<crate::object::TypeDesc>> {
-    ctx.module().and_then(|m| m.type_registry.get(name).cloned())
-        .or_else(|| ctx.loader().try_lookup_type(name))
+    ctx.loader().resolve_type(name)
 }
 
 fn assignable_name(ctx: &VmContext, src: &str, dst: &str) -> bool {

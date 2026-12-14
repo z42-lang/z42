@@ -296,3 +296,61 @@ fn unresolved_base_cannot_be_repaired_by_an_unrelated_same_name_type() {
     let resolved = ctx.loader().resolve_declaration("Pkg.Child", Some(&local)).unwrap();
     assert!(Arc::ptr_eq(&resolved, &local));
 }
+
+// A module may still hold the descriptor published before its base was loaded.
+fn completed_declaration_context() -> (std::pin::Pin<Box<VmContext>>, Arc<TypeDesc>) {
+    let ctx = VmContext::with_module(module("Entry", vec![], vec![class("Pkg.Error", true)]));
+    ctx.loader().install_lazy_loader(None, 0);
+    let mut complete = class("Pkg.Error", false);
+    let td = Arc::make_mut(&mut complete);
+    td.id = ctx.module().unwrap().type_registry["Pkg.Error"].id;
+    td.fields.push(crate::object::FieldSlot {
+        name: "Message".into(), type_tag: "str".into(), visibility: 0,
+    });
+    td.field_index.insert("Message".to_owned(), 0);
+    td.cold = Some(Box::new(TypeDescCold {
+        static_fields: vec![crate::zpkg::ir::FieldDesc {
+            name: "Count".into(), type_tag: "int".into(), visibility: 0, attributes: Box::new([]),
+        }].into(),
+        ..Default::default()
+    }));
+    register_lazy_type(&ctx, &complete);
+    ctx.types().publish(&complete);
+    (ctx, complete)
+}
+
+#[test]
+fn completed_declaration_supplies_inherited_exception_slots() {
+    let (ctx, complete) = completed_declaration_context();
+    let value = crate::exec::exception::make_stdlib_exception(
+        &ctx, ctx.module().unwrap(), "Pkg.Error", "detail".into(),
+    ).unwrap();
+    let crate::object::Value::Object(obj) = value else { panic!("expected an exception") };
+    assert_eq!(obj.type_desc().id, complete.id);
+    assert!(matches!(obj.borrow().field_value(0), crate::object::Value::Str(s) if s.as_str() == "detail"));
+}
+
+#[test]
+fn completed_declaration_supplies_static_default() {
+    use crate::exec::symbol_resolution::{verify_static_field, StaticNullVerdict};
+    let (ctx, _) = completed_declaration_context();
+    assert!(matches!(
+        verify_static_field(&ctx, ctx.module().unwrap(), "Pkg.Error.Count"),
+        StaticNullVerdict::Default(crate::object::Value::I64(0))
+    ));
+}
+
+#[test]
+fn completed_declaration_does_not_replace_an_unrelated_callers_type() {
+    use crate::exec::symbol_resolution::{verify_static_field, StaticNullVerdict};
+    let (ctx, complete) = completed_declaration_context();
+    let local = class("Pkg.Error", true);
+    assert_ne!(complete.id, local.id);
+    let caller = module("Other", vec![], vec![local]);
+    let error = crate::exec::exception::make_stdlib_exception(
+        &ctx, &caller, "Pkg.Error", "private".into(),
+    ).unwrap_err();
+    assert!(error.to_string().contains("no `Message` field"));
+    // The caller's base is still pending. Do not borrow the public Count field.
+    assert!(matches!(verify_static_field(&ctx, &caller, "Pkg.Error.Count"), StaticNullVerdict::Ok));
+}

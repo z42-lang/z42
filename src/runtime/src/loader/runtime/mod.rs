@@ -111,7 +111,12 @@ impl RuntimeLoader<'_> {
         self.resolve_declaration(name, local)
     }
 
-    /// Resolve in the caller's module, which may differ from the entry module.
+    /// The caller may differ from the entry module. Preserve its declaration's
+    /// identity while following completions published after the module loaded.
+    pub(crate) fn resolve_module_type(&self, module: &Module, name: &str) -> Option<Arc<TypeDesc>> {
+        self.resolve_declaration(name, module.type_registry.get(name))
+    }
+
     /// Only the loader can repair a declaration with a pending cross-package base.
     pub(crate) fn resolve_declaration(
         &self, name: &str, local: Option<&Arc<TypeDesc>>,

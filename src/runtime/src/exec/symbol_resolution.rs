@@ -50,8 +50,7 @@ fn lookup_static_field_tag(
             return Ok(Some(StaticFieldType { tag: f.type_tag.clone(), open_type_param }));
         }
         let Some(base) = probe.base_name.as_deref() else { return Ok(None) };
-        let next = module.type_registry.get(base).cloned()
-            .or_else(|| ctx.loader().try_lookup_type(base));
+        let next = ctx.loader().resolve_module_type(module, base);
         match next {
             None => return Err(()),   // 基类不可解析 → 不下结论
             Some(b) => { probe = cur.insert(b); }
@@ -64,12 +63,10 @@ pub(crate) fn static_union_type(
     ctx: &VmContext, module: &Module, field: &str,
 ) -> Option<std::sync::Arc<TypeDesc>> {
     let (owner, name) = field.rsplit_once('.')?;
-    let owner = module.type_registry.get(owner).cloned()
-        .or_else(|| ctx.loader().try_lookup_type(owner))?;
+    let owner = ctx.loader().resolve_module_type(module, owner)?;
     let declared = lookup_static_field_tag(ctx, module, &owner, name).ok()??;
     if !crate::object::value::is_storage_name(&declared.tag) { return None; }
-    module.type_registry.get(&declared.tag).cloned()
-        .or_else(|| ctx.loader().try_lookup_type(&declared.tag))
+    ctx.loader().resolve_module_type(module, &declared.tag)
 }
 
 /// 读静态字段得到 `Null` 之后的裁决。
@@ -90,10 +87,9 @@ pub(crate) fn verify_static_field(
     let Some((owner, name)) = field_fq.rsplit_once('.') else {
         return StaticNullVerdict::Ok;   // 无点 = 全局静态字段，不归任何类型
     };
-    let resolved = module.type_registry.get(owner).cloned()
-        .or_else(|| ctx.loader().try_lookup_type(owner));
+    let resolved = ctx.loader().resolve_module_type(module, owner);
     let Some(td) = resolved else {
-        // 属主类型整个解析不出来。`try_lookup_type` **本身就是完整解析路径**（会触发所属包
+        // 属主类型整个解析不出来。`resolve_module_type` **本身就是完整解析路径**（会触发所属包
         // 加载），它失败就再无回落 ⇒ 确定不存在。
         //
         // 这条最初被我当成「归 ObjNew 那个站点管」而保守跳过，结果本站点对**最常见的
