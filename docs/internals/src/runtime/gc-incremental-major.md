@@ -60,6 +60,10 @@ close_major_marking ── loop { retire 自己；取 satb_queue；标记入 mar
                        satb::end_marking(heap_id)
 ```
 
+同一线程嵌套多个 VM 时，切换堆会按堆标识暂存尚未交出的旧值。A → B → A 再入时复用 A 的记录，
+即使 B 仍在外层也可以单独交出 B 的记录。线程停放和退出都在检查 TLAB 归属前交出指定堆的记录，
+因此没有分配块的线程也不会漏交。写屏障本身无需遍历嵌套栈。
+
 `open_major_cycle`（开 epoch + `begin_marking`）与 `close_major_marking` 接在一次性 STW 周期和增量周期上。
 在一次性 STW 周期里屏障实际不起作用（标记期没有 mutator 在写）；增量周期的切片之间 mutator 照常写，
 上述漏洞靠它堵上。

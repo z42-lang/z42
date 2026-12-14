@@ -63,6 +63,8 @@ struct ThreadSatb {
     heap: u64,
     /// Outer bindings, restored LIFO as nested `VmContext`s on this thread are dropped.
     outer: Vec<u64>,
+    /// Only nonempty buffers from suspended heaps. Re-entry reuses the same buffer.
+    suspended: Vec<(u64, Vec<Value>)>,
     /// `MARKING_GEN` value `epoch` was computed at.
     seen_gen: u64,
     /// The bound heap's mark epoch while it is marking, else 0.
@@ -79,7 +81,7 @@ thread_local! {
     // `&mut` (recording only clones a `Value` and pushes it).
     static SATB: UnsafeCell<ThreadSatb> = const {
         UnsafeCell::new(ThreadSatb {
-            heap: 0, outer: Vec::new(), seen_gen: 0, epoch: 0, buf: Vec::new(),
+            heap: 0, outer: Vec::new(), suspended: Vec::new(), seen_gen: 0, epoch: 0, buf: Vec::new(),
             #[cfg(all(test, z42_test_facade))]
             disabled: false,
         })
@@ -121,31 +123,53 @@ pub(crate) fn heap_is_marking(heap: u64) -> Option<MarkKind> {
     MARKING.lock().iter().find(|(h, _)| *h == heap).map(|(_, e)| MarkKind::Major(*e))
 }
 
-/// Bind the calling thread to `heap` (from `VmContext::new*`). Balanced by [`unbind_thread`] (from
-/// `VmContext::drop`); nested contexts on one thread unwind LIFO.
+impl ThreadSatb {
+    fn take_suspended(&mut self, heap: u64) -> Vec<Value> {
+        match self.suspended.iter().position(|(id, _)| *id == heap) {
+            Some(i) => self.suspended.swap_remove(i).1,
+            None => Vec::new(),
+        }
+    }
+
+    // Keep the write barrier independent of nesting depth. A -> B -> A must make
+    // the first A's records available before a collection in the second A.
+    fn switch_to(&mut self, heap: u64) {
+        if self.heap == heap { return; }
+        if !self.buf.is_empty() {
+            self.suspended.push((self.heap, std::mem::take(&mut self.buf)));
+        }
+        self.buf = self.take_suspended(heap);
+        self.heap = heap;
+        self.seen_gen = 0;
+    }
+}
+
+/// Bind the calling thread to `heap` until the matching context is dropped.
 pub(crate) fn bind_thread(heap: u64) {
     with_thread(|t| {
-        let outer = t.heap;
-        t.outer.push(outer);
-        t.heap = heap;
-        t.seen_gen = 0;
+        t.outer.push(t.heap);
+        t.switch_to(heap);
     });
 }
 
-/// Undo the innermost [`bind_thread`]. The caller has already handed this thread's buffer to its
-/// heap (`retire_thread_tlab`), so anything left is for a heap that is no longer bound here —
-/// dropping it is only possible if that heap is not marking, in which case it is empty anyway.
+/// The caller retires the innermost buffer before restoring the previous heap.
 pub(crate) fn unbind_thread() {
     with_thread(|t| {
         debug_assert!(t.buf.is_empty(), "SATB buffer not handed over before unbinding");
-        t.heap = t.outer.pop().unwrap_or(0);
-        t.seen_gen = 0;
+        let outer = t.outer.pop().unwrap_or(0);
+        t.switch_to(outer);
     });
 }
 
-/// Hand the calling thread's recorded values to `heap` — empty unless the thread is bound to it.
+/// Drain only the requested heap, even if another context is currently active.
 pub(crate) fn take_thread_buffer(heap: u64) -> Vec<Value> {
-    with_thread(|t| if t.heap == heap && !t.buf.is_empty() { std::mem::take(&mut t.buf) } else { Vec::new() })
+    with_thread(|t| {
+        if t.heap == heap {
+            std::mem::take(&mut t.buf)
+        } else {
+            t.take_suspended(heap)
+        }
+    })
 }
 
 /// Whether any heap has a major mark in progress — the cheap pre-check a lock-free reference
