@@ -11,7 +11,7 @@
 //! pointer). For each distinct string we compute, once:
 //!   - `char_len`  — the Unicode scalar count (what `Length` returns);
 //!   - `ascii`     — whether every byte is < 0x80 (then char index == byte index);
-//!   - `offsets`   — built when a non-ASCII string first needs indexing. Each offset
+//!   - `offsets`   — built on an interior lookup in a non-ASCII string. Each offset
 //!                   makes subsequent `CharAt(i)` calls O(1) instead of O(i).
 //!
 //! Soundness (unify-gc-heap PR-4): strings are GC blocks now, so a cache entry's
@@ -106,24 +106,38 @@ fn data_ptr(s: &Str) -> *const u8 {
     s.as_ptr()
 }
 
-#[derive(Clone, Copy)]
-enum Query {
-    Length,
-    Index,
+impl StrMeta {
+    /// The caller checks the scalar boundary against char_len. When a string
+    /// is read only near its ends, avoid allocating one u32 per scalar.
+    #[inline]
+    fn byte_offset(&mut self, i: usize) -> usize {
+        if i == self.char_len { return self.s.len(); }
+        if self.ascii { return i; }
+        if let Some(offsets) = &self.offsets { return offsets[i] as usize; }
+        self.uncached_offset(i)
+    }
+
+    fn uncached_offset(&mut self, i: usize) -> usize {
+        const EDGE: usize = 4;
+        if i < EDGE {
+            return self.s.char_indices().nth(i).unwrap().0;
+        }
+        let from_back = self.char_len - 1 - i;
+        if from_back < EDGE {
+            return self.s.char_indices().nth_back(from_back).unwrap().0;
+        }
+        let mut offsets = Vec::with_capacity(self.char_len);
+        offsets.extend(self.s.char_indices().map(|(byte, _)| byte as u32));
+        let byte = offsets[i];
+        self.offsets = Some(offsets.into_boxed_slice());
+        byte as usize
+    }
 }
 
-/// `chunk`: D7's stamp for `s` (`CacheScope::dedicated_chunk_stamp`).
-fn compute(s: &Str, chunk: Option<(u32, u32)>, query: Query) -> StrMeta {
+fn compute(s: &Str, chunk: Option<(u32, u32)>) -> StrMeta {
     let ascii = s.as_bytes().is_ascii();
-    let (char_len, offsets) = match query {
-        _ if ascii => (s.len(), None),
-        Query::Length => (s.chars().count(), None),
-        Query::Index => {
-            let offsets: Vec<u32> = s.char_indices().map(|(byte, _)| byte as u32).collect();
-            (offsets.len(), Some(offsets.into_boxed_slice()))
-        }
-    };
-    StrMeta { s: s.clone(), char_len, ascii, offsets, chunk }
+    let char_len = if ascii { s.len() } else { s.chars().count() };
+    StrMeta { s: s.clone(), char_len, ascii, offsets: None, chunk }
 }
 
 /// D7: drop every entry whose dedicated chunk was freed since it was stamped — its header
@@ -134,7 +148,7 @@ fn drop_entries_in_freed_chunks(cache: &mut Vec<StrMeta>, unchanged: impl Fn(u32
 }
 
 /// Run `f` against `s`'s cached metadata, computing + caching on first sight.
-fn with_meta<R>(s: &Str, query: Query, f: impl FnOnce(&StrMeta) -> R) -> R {
+fn with_meta<R>(s: &Str, f: impl FnOnce(&mut StrMeta) -> R) -> R {
     // fix-wasm-string-ops: scope the cache to a single heap's address space. The entries are
     // keyed by GC block ADDRESS (+ generation), but a torn-down heap's addresses get recycled
     // by the next VM's allocator, and a fresh block's generation resets to 0 — so a gen-0 entry
@@ -165,30 +179,22 @@ fn with_meta<R>(s: &Str, query: Query, f: impl FnOnce(&StrMeta) -> R) -> R {
                 let e = cache.remove(pos);
                 cache.insert(0, e);
             }
-            let meta = &mut cache[0];
-            if matches!(query, Query::Index) && !meta.ascii && meta.offsets.is_none() {
-                let mut offsets = Vec::with_capacity(meta.char_len);
-                offsets.extend(s.char_indices().map(|(byte, _)| byte as u32));
-                meta.offsets = Some(offsets.into_boxed_slice());
-            }
-            return f(meta);
+            return f(&mut cache[0]);
         }
-        // D7: stamp a block that may live in a dedicated chunk (`s` is live here, so the stamp
-        // names its chunk). One region lock, only past the large-object threshold — whose offsets
-        // table is a ≥ 64 KB walk anyway.
-        let meta = compute(s, scope.dedicated_chunk_stamp(s), query);
+        // Record the dedicated chunk stamp while the string is live.
+        let meta = compute(s, scope.dedicated_chunk_stamp(s));
         cache.insert(0, meta);
         if cache.len() > CACHE_CAP {
             cache.pop();
         }
-        f(&cache[0])
+        f(&mut cache[0])
     })
 }
 
 /// O(1) (amortised) Unicode scalar count — backs `Std.String.Length`.
 pub fn char_len(s: &Str) -> usize {
     if s.is_known_ascii() { return s.len(); }
-    with_meta(s, Query::Length, |m| m.char_len)
+    with_meta(s, |m| m.char_len)
 }
 
 /// Byte range `[b0, b1)` of the character range `[start, start+len)`; `None` when the
@@ -200,14 +206,11 @@ pub fn byte_range(s: &Str, start: usize, len: usize) -> Option<(usize, usize)> {
         let end = start.checked_add(len)?;
         return (end <= s.len()).then_some((start, end));
     }
-    with_meta(s, Query::Index, |m| {
+    with_meta(s, |m| {
         let end = start.checked_add(len)?;
         if end > m.char_len { return None; }
-        if m.ascii { return Some((start, end)); }
-        let offs = m.offsets.as_ref()?;
-        let b1 = if end == m.char_len { m.s.len() } else { offs[end] as usize };
-        let b0 = if start == end { b1 } else { offs[start] as usize };
-        Some((b0, b1))
+        let b0 = m.byte_offset(start);
+        Some((b0, if len == 0 { b0 } else { m.byte_offset(end) }))
     })
 }
 
@@ -215,15 +218,10 @@ pub fn byte_range(s: &Str, start: usize, len: usize) -> Option<(usize, usize)> {
 /// Returns `None` when `i >= char_len`.
 pub fn char_at(s: &Str, i: usize) -> Option<char> {
     if s.is_known_ascii() { return s.as_bytes().get(i).map(|&b| b as char); }
-    with_meta(s, Query::Index, |m| {
-        if m.ascii {
-            m.s.as_bytes().get(i).map(|&b| b as char)
-        } else {
-            let offs = m.offsets.as_ref().expect("non-ascii entry has offsets");
-            let start = *offs.get(i)? as usize;
-            // SAFETY of indexing: `start` is a char boundary by construction.
-            m.s[start..].chars().next()
-        }
+    with_meta(s, |m| {
+        if i >= m.char_len { return None; }
+        let start = m.byte_offset(i);
+        m.s[start..].chars().next()
     })
 }
 

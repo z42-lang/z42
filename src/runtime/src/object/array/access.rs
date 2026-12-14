@@ -50,27 +50,13 @@ impl ArrayObj {
         let mode = self.mode();
         if !matches!(mode, ArrayMode::Ref | ArrayMode::Mixed)
             || range.start > range.end || range.end > self.len() { return Err(()); }
-        let cells = self.cells();
-        // Retain fixed array storage throughout the native search.
-        // Reference loads still use the ordinary acquire/read-barrier primitive.
-        let get = |index| if mode == ArrayMode::Ref {
-            ref_word::load(&cells, index * REF_STRIDE)
-        } else { self.get_boxed(index) };
-        match value {
-            Value::Str(needle) => {
-                let needle = needle.as_str();
-                search_string_range(range, backwards, |index| match get(index) {
-                    Value::Str(text) => (text.as_str() == needle).then_some(Ok(index)),
-                    Value::Null => None,
-                    _ => Some(Err(())),
-                })
-            }
-            Value::Null => search_string_range(range, backwards, |index| match get(index) {
-                Value::Null => Some(Ok(index)),
-                Value::Str(_) => None,
-                _ => Some(Err(())),
-            }),
-            _ => Err(()),
+        // Select storage once. Reference arrays still use acquire loads and
+        // mixed arrays still validate every element in search order.
+        if mode == ArrayMode::Ref {
+            let cells = self.cells();
+            search_strings(value, range, backwards, |index| ref_word::load(&cells, index * REF_STRIDE))
+        } else {
+            search_strings(value, range, backwards, |index| self.get_boxed(index))
         }
     }
 
@@ -407,6 +393,26 @@ impl ArrayObj {
             }
             _ => (std::ptr::null(), 0, 0),
         }
+    }
+}
+
+fn search_strings(value: &Value, range: std::ops::Range<usize>, backwards: bool,
+    get: impl Fn(usize) -> Value) -> Result<Option<usize>, ()> {
+    match value {
+        Value::Str(needle) => {
+            let needle = needle.as_str();
+            search_string_range(range, backwards, |index| match get(index) {
+                Value::Str(text) => (text.as_str() == needle).then_some(Ok(index)),
+                Value::Null => None,
+                _ => Some(Err(())),
+            })
+        }
+        Value::Null => search_string_range(range, backwards, |index| match get(index) {
+            Value::Null => Some(Ok(index)),
+            Value::Str(_) => None,
+            _ => Some(Err(())),
+        }),
+        _ => Err(()),
     }
 }
 

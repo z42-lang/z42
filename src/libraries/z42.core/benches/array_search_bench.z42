@@ -31,3 +31,11 @@ void ListStrings(Bencher b) {
     a.Add("hit");
     b.iter(() => { GC.KeepAlive(a.IndexOf("hit")); });
 }
+
+[Benchmark]
+void ArrayStringsBackwards(Bencher b) {
+    string[] a = new string[1024];
+    Array.Fill<string>(a, "同长");
+    a[0] = "不同";
+    b.iter(() => { GC.KeepAlive(Array.LastIndexOf<string>(a, "不同")); });
+}
