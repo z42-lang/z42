@@ -291,6 +291,18 @@ impl ContextRegistry {
         }
         if self.pending.is_empty() {
             self.pending = ContextLiveness::default();
+        } else if !to_reclaim.is_empty() {
+            use crate::metadata::reflection::unload_index_target;
+            let pending = &mut self.pending;
+            if let Some(target) = unload_index_target(pending.asm_to_ctx.len(), pending.asm_to_ctx.capacity()) {
+                pending.asm_to_ctx.shrink_to(target);
+            }
+            if let Some(target) = unload_index_target(pending.td_to_ctx.len(), pending.td_to_ctx.capacity()) {
+                pending.td_to_ctx.shrink_to(target);
+            }
+            if let Some(target) = unload_index_target(pending.unloading.len(), pending.unloading.capacity()) {
+                pending.unloading.shrink_to(target);
+            }
         }
         (to_reclaim.len(), assemblies, types)
     }

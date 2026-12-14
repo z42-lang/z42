@@ -491,3 +491,25 @@ fn reflection_scope_never_rebinds_a_private_declaration_to_the_entry_module() {
     assert!(scope(assembly).resolve_function("Demo.A.get_Name").is_none());
     assert!(Arc::ptr_eq(&entry, &root.resolve_type("Demo.A").unwrap()));
 }
+
+#[test]
+fn unload_releases_snapshot_capacity_with_a_pinned_sibling() {
+    let mut registry = ContextRegistry::new();
+    let pinned = registry.create_collectible("pinned");
+    let assembly = registry.load_into(pinned, "dep", mk_module(&["Demo.A"])).unwrap();
+    registry.unload(pinned);
+    for _ in 0..2048 {
+        let plugin = registry.create_collectible("temporary");
+        registry.load_into(plugin, "dep", mk_module(&["Demo.A"])).unwrap();
+        registry.unload(plugin);
+    }
+    let snapshot = registry.liveness_snapshot();
+    assert_eq!(registry.reclaim(&snapshot, &HashSet::from([pinned])).0, 2048);
+    let next = registry.liveness_snapshot();
+    assert_eq!(next.asm_to_ctx.get(&assembly.0), Some(&pinned));
+    assert_eq!(next.unloading, HashSet::from([pinned]));
+    assert_eq!(next.td_to_ctx.len(), 1);
+    let sizes = [next.unloading.capacity(), next.asm_to_ctx.capacity(), next.td_to_ctx.capacity()];
+    assert!(sizes.iter().all(|&n| n < 1024), "retained capacities: {sizes:?}");
+    assert_eq!(registry.reclaim(&next, &HashSet::new()).0, 1);
+}
