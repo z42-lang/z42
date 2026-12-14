@@ -2,7 +2,7 @@
 
 ## 职责
 
-根据已解码的字节码和跳转目标，在加载期为解释器生成块尾融合计划，在执行期解码未融合的终结指令。仅依赖 `z42-zpkg`，不持有 VM、堆、寄存器或线程状态。桌面动态库通过 [解释器组件](../z42-interp-dynamic/README.md) 驱动基本块循环，静态和移动端直接调用同一分派函数。帧访问仍在 [exec/interp](../../src/exec/interp/README.md)。
+根据已解码的字节码和跳转目标，在加载期为解释器生成块尾融合计划，在执行期解码未融合的终结指令。默认只依赖 `z42-zpkg`，不持有 VM、堆、寄存器或线程状态。桌面动态库通过 [同一 crate 的可选 ABI 入口](src/component.rs) 驱动基本块循环，静态和移动端直接调用同一分派函数。帧访问仍在 [exec/interp](../../src/exec/interp/README.md)。
 
 ## 功能索引
 
@@ -17,7 +17,8 @@
 在 `src/runtime` 下运行以下命令。
 
 ```bash
-cargo test --locked -p z42-interp
+cargo test --locked -p z42-interp --features dynamic
+cargo z42-interp --profile release-dynamic
 cargo tree --locked -p z42-interp --depth 1
 ```
 

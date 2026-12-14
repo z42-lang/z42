@@ -25,9 +25,9 @@ const CORE_MODULES: &[&str] = &[
     "metadata", "object", "pal", "threads", "vm",
 ];
 /// Tier 2 component crates (export `z42_<name>_init` in `component.rs`).
-const BACKENDS: &[&str] = &["z42-interp-dynamic", "z42-jit", "z42-profiler", "z42-debugger"];
+const BACKENDS: &[&str] = &["z42-interp", "z42-jit", "z42-profiler", "z42-debugger"];
 /// Tier 2 pure C-ABI component crates (must stay completely decoupled from `z42` Core).
-const CABI_BACKENDS: &[&str] = &["z42-debugger", "z42-profiler", "z42-interp-dynamic", "z42-jit"];
+const CABI_BACKENDS: &[&str] = &["z42-debugger", "z42-profiler", "z42-interp", "z42-jit"];
 /// Tier 3 independent C-ABI native module crates (must stay completely decoupled from `z42` Core).
 const NATIVE_MODULES: &[&str] = &["z42-compression", "z42-repl", "z42-crypto"];
 
@@ -122,7 +122,7 @@ const FORBIDDEN_RULES: &[ForbiddenRule] = &[
         owners: &[
             "components", "config", "corelib", "diagnostics", "exec", "gc", "host", "interop",
             "loader", "metadata", "object", "pal", "threads", "vm",
-            "z42-interp-dynamic", "z42-jit", "z42-profiler", "z42-debugger",
+            "z42-interp", "z42-jit", "z42-profiler", "z42-debugger",
         ],
         targets: &["cli"],
         reason: "cli is a top-level process entry point only",
@@ -1181,11 +1181,19 @@ fn shared_operations_and_backends_use_the_engine_boundary() {
 fn interpreter_planning_only_depends_on_decoded_ir() {
     let manifest = include_str!("../crates/z42-interp/Cargo.toml");
     let manifest: toml::Table = toml::from_str(manifest).expect("interpreter manifest");
+    // Keep the C entry out of the planner linked into Core.
+    let features = &manifest["features"];
+    assert!(features.get("default").is_none());
+    assert_eq!(features["dynamic"].as_array().unwrap(), &[toml::Value::from("dep:z42-abi")]);
     let check = |table: &toml::Table| {
         for group in ["dependencies", "build-dependencies"] {
             if let Some(deps) = table.get(group) {
                 for (name, spec) in deps.as_table().expect("dependency table") {
                     let package = spec.get("package").and_then(toml::Value::as_str).unwrap_or(name);
+                    if package == "z42-abi" && group == "dependencies" {
+                        assert_eq!(spec.get("optional").and_then(toml::Value::as_bool), Some(true));
+                        continue;
+                    }
                     assert_eq!(package, "z42-zpkg", "unexpected interpreter {group} entry {name}");
                 }
             }

@@ -7,7 +7,7 @@ use z42_abi::component::{
 };
 
 unsafe extern "C" fn execute(state: *mut c_void, block: usize, offset: usize, step: InterpBlock) {
-    planner::dispatch(block, offset, |pc, start| {
+    super::dispatch(block, offset, |pc, start| {
         // SAFETY: the activation and step belong to this synchronous call.
         match unsafe { step(state, pc, start) } {
             INTERP_STOP => Err(()),

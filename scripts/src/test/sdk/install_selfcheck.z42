@@ -257,16 +257,15 @@ void _testDebuggerInstall(string root) {
         Directory.Create(native);
         _PkgInstallCtx ctx = new _PkgInstallCtx();
         ctx.Rid = rid;
-        ctx.DebuggerOut = Path.Join(pkg, "producer");
-        Directory.Create(ctx.DebuggerOut);
+        ctx.CargoOut = Path.Join(pkg, "producer");
+        Directory.Create(ctx.CargoOut);
         string core = _componentLibrary("z42", rid);
         string debugger = _componentLibrary("z42_debugger", rid);
         File.WriteAllText(Path.Join(native, core), "normal");
-        File.WriteAllText(Path.Join(ctx.DebuggerOut, core), "hooks");
-        File.WriteAllText(Path.Join(ctx.DebuggerOut, debugger), "component");
+        File.WriteAllText(Path.Join(ctx.CargoOut, debugger), "component");
         _gateAssert(_pkgInstallComponent(root, component, pkg, ctx) == 0, rid + " debugger install");
         _gateAssert(File.ReadAllText(Path.Join(native, core)) == "normal", rid + " preserve Core");
-        _gateAssert(File.ReadAllText(Path.Join(native, _componentLibrary("z42_debug_core", rid))) == "hooks", rid + " debug Core");
+        _gateAssert(!File.Exists(Path.Join(native, _componentLibrary("z42_debug_core", rid))), rid + " no duplicate Core");
         _gateAssert(File.ReadAllText(Path.Join(native, debugger)) == "component", rid + " debugger");
         _gateAssert(!Directory.Exists(Path.Join(pkg, "programs/z42d/debug-native")), rid + " no private VM");
     }

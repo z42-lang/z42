@@ -239,6 +239,7 @@ void _flowScopeChecks(FlowConfig cfg) {
         && benchWorkflow.Contains("needs.bench-scope.outputs.ab_mode"),
         "Rust-only benchmarks run in parallel without bootstrapping z42 toolchains and e2e consumes planned ab_mode");
     _gateAssert(benchWorkflow.Contains("cargo z42-dynamic --profile release-dynamic")
+        && benchWorkflow.Contains("cargo z42-interp --profile release-dynamic")
         && benchWorkflow.Contains("cargo z42-crypto-dynamic")
         && benchWorkflow.Contains("cargo z42-entry")
         && benchWorkflow.Contains("cargo bench --locked --no-run"),

@@ -11,7 +11,7 @@ VM 能力经 components 内部门面消费，通用 native 库经自身或 inter
 |---|---|---|---|---|
 | **Tier 0 基础设施** | 协议、SDK 与格式解码 | `z42-abi`、`z42-rs`、`z42-zpkg`、`z42-macros` | 零重依赖（仅 `std`/基础数据结构） | 纯 Rust/C 布局与解码，不反向依赖 Core |
 | **Tier 1 核心运行时** | VM 组合根、解释器帧与指令适配、GC/对象/元数据/加载/基础 corelib/宿主 API | `z42`（`libz42.{so,dylib,dll,a}`） | Tier 0 + 轻量基础库（禁重协议/CLI 耦合） | 纯 `cdylib` / `rlib`；仅导出 `z42_*` 公开 C ABI、零 `.rustc`、零共享 `libstd`；目标体积 ≤ 5.0 MB |
-| **Tier 2 组件** | VM 可选优化引擎与观测后端 | `z42-jit`、`z42-debugger`、`z42-profiler`（全部纯 C ABI） | 仅依赖 Tier 0（**严禁依赖 `z42` Core**） | `rlib` / `cdylib`；单入口 `z42_<name>_init`，`CABI_COMPONENT_BUILD_ID` 校验，禁止泄露辅助 `no_mangle` |
+| **Tier 2 组件** | VM 基线引擎、可选优化引擎与观测后端 | `z42-interp`、`z42-jit`、`z42-debugger`、`z42-profiler`（全部纯 C ABI） | 仅依赖 Tier 0（**严禁依赖 `z42` Core**） | `rlib` / `cdylib`；单入口 `z42_<name>_init`，`CABI_COMPONENT_BUILD_ID` 校验，禁止泄露辅助 `no_mangle` |
 | **Tier 3 独立原生模块** | 可脱离 VM 的纯 C ABI 能力库 | `z42-compression`、`z42-crypto`、`z42-repl`（及第三方模块） | Tier 0（**严禁依赖 `z42` Core**） | `cdylib` / `staticlib`；单一自注册入口 `z42_<short>_module`，符号须带 `z42_<short>_` 前缀 |
 | **Tier 4 宿主与启动器** | CLI、平台适配与最终静态宿主 | `z42vm`、iOS/Android/WASM 平台壳 | CLI 专属重依赖（`clap`/`tracing`/`serde_json`）归启动器，不进嵌入式库 | 桌面唯一 `bin/z42vm`，`native/` 只放库与嵌入头 |
 
@@ -139,9 +139,9 @@ ComponentOptions 将启用根与提供方来源分别保存。现有 with_static
 
 ## 4. 单份核心与动态构建
 
-Core 提供 Rust 宿主使用的 rlib 和动态发行使用的 cdylib。桌面动态 Core 在执行前装配 `z42_interp`，校验组件标识、接口版本和表布局，并随 VM 持有代码。普通调用、JIT 回退、断点调试与续体恢复使用同一解释器分派入口。组件控制基本块执行顺序和首次恢复偏移，Core 回调保管帧、指令操作和异常对象。跨库只传不透明的同步调用上下文、块号与偏移。静态和移动端构建直接链接同一分派实现。JIT、profiler 和 debugger 通过各自的入口装配。动态组件静态链接 Rust std，发行时无需共享 libstd。静态归档提供 `z42_linked_components_init`，自定义组合可通过 `z42_component_register_static` 登记实际链接的后端。静态登记只保留进程寿命工厂。
+Core 提供 Rust 宿主使用的 rlib 和动态发行使用的 cdylib。桌面动态 Core 在执行前装配 `z42_interp`，校验组件标识、接口版本和表布局，并随 VM 持有代码。普通运行、JIT 回退、断点调试与续体恢复共享一套分派逻辑。入口帧由组件控制基本块执行顺序和首次恢复偏移，嵌套调用内联同一分派循环，避免递归反复跨库，Core 回调保管帧、指令操作和异常对象。跨库只传不透明的同步调用上下文、块号与偏移。静态和移动端构建直接链接同一分派实现。JIT、profiler 和 debugger 通过各自的入口装配。动态组件静态链接 Rust std，发行时无需共享 libstd。静态归档提供 `z42_linked_components_init`，自定义组合可通过 `z42_component_register_static` 登记实际链接的后端。静态登记只保留进程寿命工厂。
 
-桌面 SDK 的 native/ 包含常规 Core、调试 Core、解释器、调试器、JIT、profiler、compression 和 crypto。嵌入 runtime 包按目标平台提供动态库或静态归档与 C 头文件，Windows 另含导入库。
+桌面 SDK 的 native/ 包含Core、解释器、调试器、JIT、profiler、compression 和 crypto。嵌入 runtime 包按目标平台提供动态库或静态归档与 C 头文件，Windows 另含导入库。
 桌面 SDK 只安装 bin/z42vm[.exe]，它使用静态 std，native/ 不包含另一个 z42vm。显式 Z42_RUNTIME_LIBRARY 优先，否则定位可执行文件相对 native/ 或同目录 Core；不查 cwd/artifacts。Windows 以 DLL_LOAD_DIR 和 DEFAULT_DIRS 解析库旁依赖。Core 保活至进程退出，不创建转发子进程。Windows runtime 导入库仍供嵌入者动态链接使用。
 
 ### 按需压缩与 WASM 组合
@@ -150,7 +150,9 @@ compression 不属于核心的必需依赖。原生包中的独立动态库在�
 
 browser-wasm 默认最终模块显式启用 bundled-compression，保持现成 JavaScript 门面的能力。最终 WASM 的 Cargo 输出与静态组件图隔离，避免不同 workspace 的 LTO / bitcode 产物相互覆盖。随包提供的 libz42.a、libz42_profiler.a、libz42_compression.a 则用于项目自行组合：选择需要的库，在最终链接阶段登记组件，生成另一份 .wasm。运行时开关只能选择已链接能力，不能凭空加载未链接的原生库。每个组件的原生链接参数记录在包内 manifest.toml 的 [components.<stem>].link_flags（静态链接配方含 init 调用与归档顺序）；静态库必须使用同一批发布产物。
 
-生产与开发使用相同组合方式：开发构建可以显式加入 profiler 或 debugger。profiler 提供 rlib、cdylib 和发布用静态归档。debugger 提供独立的 rlib 和 cdylib，默认产物省略调试组件与解释器调试钩子。
+生产与开发使用相同组合方式：开发构建可以显式加入 profiler 或 debugger。profiler 提供 rlib、cdylib 和发布用静态归档。debugger 提供独立的 rlib 和 cdylib，桌面动态 Core 在进入或恢复帧时选择普通或调试循环。只有已安装调试器时才查询会话状态，普通循环在编译期消除逐指令探针。
+
+桌面构建通过 `cargo z42-dynamic` 生成 Core 和其他组件，再用 `cargo z42-interp` 从同一解释器 crate 生成动态库。两次调用隔离 Cargo 特性，确保只有解释器库导出 `z42_interp_init`。日常构建由 `xtask build runtime` 执行这两步。
 
 ## 5. 每 VM 生命周期
 
@@ -185,7 +187,7 @@ LOH 覆盖、native 扩展加载、固定地址登记和 TLAB/SATB 顺序保持�
 
 profiler 的算法与线程位于 z42-profiler，diagnostics 只持有中立契约和按需 provider。关闭采样时不实例化 Sampler；开启时在托管执行前加载并检查身份，堆分析在首次请求时加载。组件装配校验 Core 身份并保留代码，再调用附着回调。profiler 通过 `components::bridge::install_profiler_backend` 登记后端，采样状态由 diagnostics 持有。每 VM 的 provider 先于其组件代码租约释放，租约不反向持有 Core。
 
-启用 `debugger-hooks` 的 Rust 宿主通过 `LoadedProgram::prepare_debugger` 显式请求调试。Core 验证组件 ABI 并保留组件代码后装配。解释器只在已装配调试会话的 VM 使用带停点的执行循环。桌面 SDK 的调试 Core `z42_debug_core` 和组件 `z42_debugger` 安装在 `native/`，由 `z42d dbg --dap` 选用。发行验证通过 SDK 入口运行断点、单步、输出和断开夹具。
+启用 `debugger-hooks` 的 Rust 宿主通过 `LoadedProgram::prepare_debugger` 显式请求调试。Core 验证组件 ABI 并保留组件代码后装配。解释器只在已装配调试会话的 VM 使用带停点的执行循环。桌面 SDK 只有一份 Core。`z42d dbg --dap` 通过这份 Core 按需加载 `native/` 中的 `z42_debugger`。发行验证通过 SDK 入口运行断点、单步、输出和断开夹具。
 
 ## Deferred
 

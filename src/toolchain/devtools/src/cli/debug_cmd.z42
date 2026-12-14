@@ -13,7 +13,7 @@ internal static class DebugCommand {
         string vm = Path.Join(root, Platform.IsWindows() ? "bin/z42vm.exe" : "bin/z42vm");
         string extension = Platform.IsWindows() ? ".dll" : (Platform.IsMacOS() ? ".dylib" : ".so");
         string prefix = Platform.IsWindows() ? "" : "lib";
-        string core = Path.Join(debugDir, prefix + "z42_debug_core" + extension);
+        string core = Path.Join(debugDir, prefix + "z42" + extension);
         string component = Path.Join(debugDir, prefix + "z42_debugger" + extension);
         if (!File.Exists(vm) || !File.Exists(core) || !File.Exists(component)) {
             ConsoleError.WriteLine("z42d dbg: desktop SDK debug host is missing from " + debugDir);

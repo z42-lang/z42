@@ -35,7 +35,7 @@
 # 不影响构建顺序（构建顺序由各组件自己的依赖图拓扑推导）。
 
 # ── 桌面 SDK：完整开发包 ─────────────────────────────────────────────
-#    native/ 装解释器、常规与调试 Core、调试器、JIT、profiler 和标准库扩展。
+#    native/ 装解释器、Core、调试器、JIT、profiler 和标准库扩展。
 #    （C 头）：SDK 的薄启动器动态加载 libz42 和执行组件；嵌入者用
 #    runtime 包（docs/internals/src/devinfra/packaging.md §1）。
 [package.sdk]
@@ -147,7 +147,7 @@ kind = "core"
 # Desktop dynamic Core requires the dispatch library. Static Core links the
 # interpreter directly, so there is no separate static archive to install.
 [runtime.lib.interp]
-cargo = "z42-interp-dynamic"
+cargo = "z42-interp"
 stem = "z42_interp"
 kind = "engine"
 requires = ["host"]
@@ -239,5 +239,4 @@ workspace = "."                          # 默认图：z42vm 工具图、apphost
 dynamic   = "components"                 # 动态组件图（桌面与移动端）
 static    = "components/static"          # 静态组件图（桌面与 browser-wasm）
 entry     = "components/entry"           # 入口图：独立编译的 z42vm
-debugger  = "components/debugger"        # 桌面 SDK 独立调试 Core 与调试组件
 tests     = "components/tests/runtime"   # Rust 单测图（`xtask test runtime`）

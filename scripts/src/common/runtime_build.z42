@@ -45,6 +45,12 @@ int _componentBuildDesktopAux(string root, string profile, string output) {
     string cargoProf = _componentCargoProfile(root, profile);
     string dirProf = _componentDirName(root, profile);
 
+    // Build the same interpreter crate separately so Core never exports its ABI entry.
+    int interp = _componentAliasProc(root, "z42-interp")
+        .Arg("--target-dir").Arg(Path.GetDirectoryName(output)).Arg("--profile").Arg(cargoProf)
+        .Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
+    if (interp != 0) { return interp; }
+
     string compTarget = Path.Join(_componentBuildDir(root), "compression");
     string compCargo = Path.Join(compTarget, dirProf);
     Process compProc = _componentAliasProc(root, "z42-compression-dynamic")

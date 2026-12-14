@@ -27,3 +27,11 @@ target = "relocated sdk/bin/z42d{exe}"
 args = ["dbg", "--dap"]
 exit = 1
 stderr_contains = ["desktop SDK debug host is missing"]
+
+# The same VM still runs applications without the optional debugger.
+[[step]]
+tool = "exec"
+target = "relocated sdk/bin/z42vm{exe}"
+args = ["--mode", "interp", "{case}/app/dist/debug-app.zpkg"]
+exit = 0
+stdout_contains = ["2 界"]

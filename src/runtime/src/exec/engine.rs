@@ -382,8 +382,20 @@ impl Drop for DebuggerActivation<'_> {
 }
 
 #[cfg(feature = "debugger-hooks")]
+#[inline(always)]
 pub fn debugger_activation(ctx: &VmContext) -> Option<DebuggerActivation<'_>> {
-    let backend = debugger_backend(ctx).filter(|backend| backend.is_enabled())?;
+    activate_attached(ctx, debugger_backend(ctx)?)
+}
+
+#[cfg(feature = "debugger-hooks")]
+#[cold]
+#[inline(never)]
+fn activate_attached<'a>(
+    ctx: &VmContext, backend: &'a dyn DebuggerBackend,
+) -> Option<DebuggerActivation<'a>> {
+    if !backend.is_enabled() {
+        return None;
+    }
     let thread = DebugThread {
         id: DebugThreadId(ctx.threads.debug_id),
         depth: ctx.exec().frame_stack_depth(),

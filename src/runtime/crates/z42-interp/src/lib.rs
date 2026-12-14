@@ -1,5 +1,9 @@
 //! Interpreter execution plans and control flow over decoded bytecode.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+
+#[cfg(feature = "dynamic")]
+#[allow(unsafe_code)]
+mod component;
 
 /// A continuation may begin halfway through a block. Every subsequent
 /// transfer, including a backedge to that same block, starts at instruction 0.

@@ -49,7 +49,7 @@ void _plSdk(string root, _PkgLayout L, string rid) {
     L.AnyOf(new string[]{ "native/libz42_crypto.dylib", "native/libz42_crypto.so", "native/z42_crypto.dll" },
         "ext 动态库 libz42_crypto.*（z42.net TLS 运行期 dlopen 它）");
     L.HasFile("libs/z42.compression.zpkg");
-    _plDesktopLibrary(L, _componentLibrary("z42_debug_core", rid));
+    L.Absent("native/" + _componentLibrary("z42_debug_core", rid), "普通运行与调试共用 Core");
     _plDesktopLibrary(L, _componentLibrary("z42_debugger", rid));
     L.Absent("programs/z42d/debug-native", "调试运行时由 SDK native 提供");
     string repl = _componentLibrary("z42_repl", rid);

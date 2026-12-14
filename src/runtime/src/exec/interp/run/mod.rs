@@ -165,7 +165,7 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
 
 // Specialize the dispatch loop so the ordinary path contains no debugger
 // probes, even when the runtime was built with debugger support.
-#[cfg_attr(not(feature = "debugger-hooks"), inline(always))]
+#[inline(always)]
 fn execute_blocks<const DEBUG: bool>(
     ctx: &VmContext,
     module: &Module,
@@ -191,13 +191,15 @@ fn execute_blocks<const DEBUG: bool>(
             Err(err) => Err(Err(err)),
         }
     };
+    // The desktop component drives the entry frame. Nested calls already
+    // execute inside its activation: inline the same loop without crossing
+    // the C boundary again on every recursive call.
     #[cfg(feature = "external-interp")]
-    {
+    if ctx.exec().frame_stack_depth() == 1 {
         let api = ctx.core().exec().engines.interpreter.get()
             .ok_or_else(|| anyhow::anyhow!("interpreter component not attached"))?;
-        dynamic_dispatch(api, block_idx, start_instr, step)
+        return dynamic_dispatch(api, block_idx, start_instr, step);
     }
-    #[cfg(not(feature = "external-interp"))]
     z42_interp::dispatch(block_idx, start_instr, step)
 }
 

@@ -76,6 +76,7 @@ jobs:
           # alias 仅在 src/runtime 目录发现生效，target-dir 与 packages.toml [runtime.output] 对齐。
           cd src/runtime
           cargo z42-dynamic --profile release-dynamic
+          cargo z42-interp --profile release-dynamic
           cargo z42-compression-dynamic --target-dir ../../artifacts/build/runtime/compression --profile release-dynamic
           cargo z42-crypto-dynamic --target-dir ../../artifacts/build/runtime/crypto --profile release-dynamic
           cargo z42-entry --target-dir ../../artifacts/build/runtime/entry --release
