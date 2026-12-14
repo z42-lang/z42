@@ -720,6 +720,19 @@ impl VarRegion {
         self.chunks.iter().filter(|c| !c.is_freed()).count()
     }
 
+    #[cfg(all(test, z42_test_facade))]
+    pub(crate) fn claim_usage_for_test(&self) -> (usize, usize, usize) {
+        let mut totals = (0, 0, 0);
+        for (chunk, &end) in self.chunks.iter().zip(&self.hwm) {
+            if !chunk.is_freed() && !chunk.dedicated {
+                totals.0 += 1;
+                totals.1 += chunk.cap;
+                totals.2 += chunk.cap - end as usize;
+            }
+        }
+        totals
+    }
+
     /// Number of `chunks` slots including freed tombstones (tests: proves slot reuse).
     #[cfg(all(test, z42_test_facade))]
     pub(crate) fn chunk_slot_count(&self) -> usize {

@@ -82,6 +82,10 @@ fn write_barrier_array_elem(&self, arr: &Value, idx: usize, new: &Value);
   PRIM 数组与字符串是叶子，闭包唯一的边是构造时定死的 env 数组（比闭包先分配，不会比它年轻）。
 - **出根**：minor 的 `seed_from_remembered` 逐个「穿过」记忆集里的属主（老属主不标记，只把年轻孩子入队），
   **不再有年轻孩子就清位、出集**。已死（tombstone 还没排出）的跳过并出集，增量 major 清扫期的 doomed 属主同样跳过。
+- **直接根去重**：同一次停顿中，记忆集先把老数组的年轻孩子入队。之后从固定根或外部根再次遇到
+  仍在记忆集里的老数组时，minor 不再扫描其元素。年轻数组在记忆集出根阶段只入队，必须保留后续扫描。
+  `minor_array_pressure_probe` 分别测量直接固定和间接可达的数组，按数组宽度和年轻边数报告 200 次
+  minor 的 P50、P95、P99。年轻边重复指向同一个对象，计时不含写入和弱引用验证。
 - **粒度是属主**：一个记着的数组每次 minor 被整个穿过，直到它不再持有年轻元素；没有按元素段的卡。
   大 `object[]` 持续新增年轻元素时，minor 会重新扫描整个数组。见 [数组记忆集分段的前置条件](gc.md#runtime-gc-array-cards-数组记忆集分段)。
 - **死亡**：带 `REMEMBERED_BIT` 的块被 tombstone 时进「带标记的死块」列表，`process_flagged_dead` 在 chunk 回收之前把它从记忆集删掉，

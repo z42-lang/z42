@@ -1522,3 +1522,109 @@ fn old_field_and_bulk_copy_keep_independent_young_targets_until_unlinked() {
         assert_eq!(finalized[i].load(Ordering::SeqCst), 1);
     }
 }
+
+/// The root reaches an old array indirectly. Pinning the array as well lets
+/// the probe separate a second traversal as a root from remembered seeding.
+/// Each iteration replaces all young edges, so promoted children don't change
+/// the workload. The repeated targets are intentional.
+fn sample_minor_array(width: usize, edges: usize, direct: bool, rounds: usize) -> Vec<u128> {
+    let heap = Heap::default();
+    heap.set_mode(GcMode::GenerationalMarkSweep);
+    let owner = alloc_arr(&heap, width);
+    let Value::Array(array) = owner else { unreachable!() };
+    let outer = heap.alloc_object(dummy_type_desc("Outer"), vec![owner], NativeData::None);
+    let _root = heap.pin_root(outer);
+    for _ in 0..PROMOTION_THRESHOLD {
+        heap.run_cycle_collection_minor();
+    }
+    assert!(gen_age_of(&owner) >= PROMOTION_THRESHOLD);
+    let _extra = direct.then(|| heap.pin_root(owner));
+    let mut times = Vec::with_capacity(rounds);
+    for round in 0..=rounds {
+        let child = alloc_obj(&heap, "Young");
+        let weak = heap.make_weak(&child).unwrap();
+        for i in 0..edges {
+            crate::object::store_array_element(&heap, &array, i, &child);
+        }
+        assert_eq!(heap.remembered_len_for_test(), usize::from(edges != 0));
+        let start = std::time::Instant::now();
+        heap.run_cycle_collection_minor();
+        let elapsed = start.elapsed().as_nanos();
+        if round > 0 { times.push(elapsed); }
+        assert_eq!(heap.upgrade_weak(&weak).is_some(), edges != 0);
+    }
+    for i in 0..edges {
+        crate::object::store_array_element(&heap, &array, i, &Value::Null);
+    }
+    heap.run_cycle_collection_minor();
+    assert_eq!(heap.remembered_len_for_test(), 0);
+    times
+}
+
+#[test]
+fn minor_repeated_array_writes_keep_only_current_edges() {
+    for direct in [false, true] {
+        for edges in [0, 1, 64] {
+            sample_minor_array(64, edges, direct, 4);
+        }
+    }
+}
+
+#[test]
+#[ignore = "isolated minor timings, run optimized and single-threaded"]
+fn minor_array_pressure_probe() {
+    for width in [64, 16_384] {
+        for edges in [0, 1, width] {
+            for direct in [false, true] {
+                let mut ns = sample_minor_array(width, edges, direct, 200);
+                ns.sort_unstable();
+                println!("minor width={width} edges={edges} direct={direct} n=200 p50_ns={} p95_ns={} p99_ns={}",
+                    ns[99], ns[189], ns[197]);
+            }
+        }
+    }
+}
+
+#[test]
+fn remembered_young_array_still_traces_its_children() {
+    let heap = Heap::default();
+    heap.set_mode(GcMode::GenerationalMarkSweep);
+    let owner = alloc_arr(&heap, 1);
+    let _pin = heap.pin_root(owner);
+    let Value::Array(array) = owner else { unreachable!() };
+    let child = alloc_obj(&heap, "Child");
+    let weak = heap.make_weak(&child).unwrap();
+    crate::object::store_array_element(&heap, &array, 0, &child);
+    // A changed tenure line can leave a young owner in the set. Seeding
+    // enqueues that owner, so the BFS must still perform the actual trace.
+    heap.remember_block(array.var_ref());
+    heap.run_cycle_collection_minor();
+    assert!(heap.upgrade_weak(&weak).is_some());
+}
+
+#[test]
+fn external_array_aliases_keep_young_edges_until_overwritten() {
+    let heap = Heap::default();
+    heap.set_mode(GcMode::GenerationalMarkSweep);
+    let owner = alloc_arr(&heap, 8);
+    heap.set_external_root_scanner(Box::new(move |visit: &mut dyn FnMut(&Value)| {
+        visit(&owner);
+        visit(&owner);
+    }));
+    for _ in 0..PROMOTION_THRESHOLD {
+        heap.run_cycle_collection_minor();
+    }
+    let Value::Array(array) = owner else { unreachable!() };
+    for index in [0, 7] {
+        let child = alloc_obj(&heap, "Temporary");
+        let weak = heap.make_weak(&child).unwrap();
+        crate::object::store_array_element(&heap, &array, index, &child);
+        assert_eq!(heap.remembered_len_for_test(), 1);
+        heap.run_cycle_collection_minor();
+        assert!(heap.upgrade_weak(&weak).is_some());
+        crate::object::store_array_element(&heap, &array, index, &Value::Null);
+        heap.run_cycle_collection_minor();
+        assert_eq!(heap.remembered_len_for_test(), 0);
+        assert!(heap.upgrade_weak(&weak).is_none());
+    }
+}
