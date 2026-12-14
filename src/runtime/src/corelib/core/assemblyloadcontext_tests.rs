@@ -67,7 +67,7 @@ fn create_collectible_is_collectible_and_distinct() {
 fn load_into_collectible_registers_sorted_reflectable_assembly() {
     let mut r = ContextRegistry::new();
     let cid = r.create_collectible("plugin-a");
-    let aid = r.load_into(cid, "dep", mk_module(&["Demo.Zebra", "Demo.Apple"]));
+    let aid = r.load_into(cid, "dep", mk_module(&["Demo.Zebra", "Demo.Apple"])).unwrap();
 
     assert_ne!(aid, AssemblyId::ROOT);
     assert_eq!(r.assembly_name(aid).as_deref(), Some("dep"));
@@ -84,7 +84,7 @@ fn load_into_collectible_registers_sorted_reflectable_assembly() {
 #[test]
 fn load_into_root_yields_non_collectible_assembly() {
     let mut r = ContextRegistry::new();
-    let aid = r.load_into(ContextId::ROOT, "extra", mk_module(&[]));
+    let aid = r.load_into(ContextId::ROOT, "extra", mk_module(&[])).unwrap();
     assert!(!r.assembly_is_collectible(aid)); // owning context = root
     // root context now lists the pre-populated root assembly + this one
     assert_eq!(r.context_assemblies(ContextId::ROOT).len(), 2);
@@ -96,7 +96,7 @@ fn multiple_collectible_contexts_are_independent() {
     let a = r.create_collectible("a");
     let b = r.create_collectible("b");
     assert_ne!(a, b);
-    let aid = r.load_into(a, "dep-a", mk_module(&["A.T"]));
+    let aid = r.load_into(a, "dep-a", mk_module(&["A.T"])).unwrap();
     assert_eq!(r.context_assemblies(a), vec![aid]);
     assert!(r.context_assemblies(b).is_empty());
 }

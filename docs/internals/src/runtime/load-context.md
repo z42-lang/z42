@@ -71,7 +71,8 @@ owned `Module`）。root context(0) + root assembly(0) 由 `ContextRegistry::new
 ### 加载路径分叉（`loader/runtime/contexts.rs`）
 root 的执行依赖逐包登记。`AssemblyLoadContext.Load` 调用
 `RuntimeLoader::load_context_program`，由 Loader 检查 context 活动状态，通过配置的 VFS 读取并解码产物，
-再将模块注册到指定 context 的反射表。此操作不向 root 执行注册表发布符号。Builtin 将返回的 assembly ID
+再将模块注册到指定 context 的反射表。读取和解码在注册表锁外进行。登记时在锁内重新检查活动状态，
+若卸载已开始则拒绝登记，不分配程序集编号，也不写入类型反向索引。此操作不向 root 执行注册表发布符号。Builtin 将返回的 assembly ID
 包装为托管对象，并负责映射加载错误。`GetTypes()` 按 FQ 名有序返回（`assembly_types` sort，避免 HashMap 非确定序）。
 
 根上下文的类型描述符记录各自声明的实例构造器。构造器反射按 TypeId 取得已注册描述符，入口包和

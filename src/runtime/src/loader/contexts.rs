@@ -204,8 +204,14 @@ impl ContextRegistry {
 
     /// Register a loaded module as an assembly in `ctx`, returning its id.
     /// For a collectible `ctx`, registers each `TypeDesc` ptr in `td_to_ctx`.
-    /// Callers must reject `Load` into a non-`Active` context beforehand.
-    pub(crate) fn load_into(&mut self, ctx: ContextId, name: &str, module: Module) -> AssemblyId {
+    /// Decoding runs outside the registry lock. Check again before publishing
+    /// either the assembly or its reverse type map, under the same lock as unload.
+    pub(crate) fn load_into(
+        &mut self, ctx: ContextId, name: &str, module: Module,
+    ) -> Result<AssemblyId, ContextLoadError> {
+        let owner = self.contexts.get_mut(ctx.0 as usize)
+            .filter(|entry| entry.state == ContextState::Active)
+            .ok_or(ContextLoadError::Inactive)?;
         let aid = AssemblyId(self.assemblies.len() as u32);
         if ctx != ContextId::ROOT {
             for td in module.type_registry.values() {
@@ -217,10 +223,8 @@ impl ContextRegistry {
             context: ctx,
             module: Some(Arc::new(module)),
         });
-        if let Some(c) = self.contexts.get_mut(ctx.0 as usize) {
-            c.assemblies.push(aid);
-        }
-        aid
+        owner.assemblies.push(aid);
+        Ok(aid)
     }
 
     /// The lifecycle state of `ctx`, or `None` if unknown.

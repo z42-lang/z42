@@ -8,7 +8,7 @@ impl RuntimeLoader<'_> {
     #[cfg(test)]
     pub(crate) fn load_reflection_fixture(&self, module: Module) -> AssemblyId {
         let context = self.create_collectible_context("fixture");
-        self.state.context_registry.lock().load_into(context, "fixture", module)
+        self.state.context_registry.lock().load_into(context, "fixture", module).unwrap()
     }
 
     pub(crate) fn create_collectible_context(&self, name: &str) -> ContextId {
@@ -34,7 +34,7 @@ impl RuntimeLoader<'_> {
             .file_stem()
             .and_then(|name| name.to_str())
             .unwrap_or(path);
-        Ok(self.state.context_registry.lock().load_into(context, name, decoded.module))
+        self.state.context_registry.lock().load_into(context, name, decoded.module)
     }
 
     pub(crate) fn unload_context(&self, context: ContextId) -> UnloadOutcome {
