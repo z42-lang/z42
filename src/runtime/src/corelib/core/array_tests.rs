@@ -557,3 +557,30 @@ fn string_search_preserves_storage_ranges_nulls_and_declined_elements() {
         assert_eq!(search_prims(&array, &needle, 2, 0, true), -2);
     }
 }
+
+#[test]
+fn string_search_checks_each_slice_in_both_directions() {
+    use super::typed::search_prims;
+    let ctx = ctx();
+    let values = [Value::Null, Value::Str("ab".into()), Value::Str("é".into()),
+                  Value::Str("中".into()), Value::Null, Value::Str("é".into())];
+    for kind in [crate::object::ElemKind::Ref, crate::object::ElemKind::Mixed] {
+        let array = ArrayObj::alloc_filled(ctx.heap(), crate::object::ElemType::intern("string"), kind, values.len(), Value::Null);
+        let Value::Array(handle) = array else { panic!("expected array") };
+        for (i, value) in values.iter().enumerate() {
+            handle.borrow().set_boxed(i, *value);
+        }
+        for needle in [Value::Null, Value::Str("é".into()), Value::Str("ba".into())] {
+            for lo in 0..values.len() {
+                for hi in lo..values.len() {
+                    let found = |i: &usize| values[*i] == needle;
+                    let expected = |i: Option<usize>| i.map_or(-1, |i| i as i64);
+                    assert_eq!(search_prims(&array, &needle, lo as i64, hi as i64 + 1, false),
+                               expected((lo..=hi).find(found)));
+                    assert_eq!(search_prims(&array, &needle, hi as i64, lo as i64, true),
+                               expected((lo..=hi).rfind(found)));
+                }
+            }
+        }
+    }
+}

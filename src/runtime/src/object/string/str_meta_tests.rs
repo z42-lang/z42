@@ -181,16 +181,15 @@ fn freed_dedicated_chunk_drops_only_its_own_entry() {
 }
 
 #[test]
-fn length_defers_index_offsets_until_first_index() {
-    let s = Str::from("aé中😀");
-    assert_eq!(char_len(&s), 4);
-    with_meta(&s, Query::Length, |m| assert!(m.offsets.is_none()));
-
-    assert_eq!(byte_range(&s, 1, 2), Some((1, 6)));
+fn length_defers_index_offsets_until_interior_range() {
+    let s = Str::from("aé中😀aé中😀aé中😀");
+    assert_eq!(char_len(&s), 12);
+    with_meta(&s, |m| assert!(m.offsets.is_none()));
+    assert_eq!(byte_range(&s, 5, 2), Some((11, 16)));
     assert_eq!(char_at(&s, 3), Some('😀'));
-    assert_eq!(byte_range(&s, 4, 1), None);
-    with_meta(&s, Query::Length, |m| {
-        assert_eq!(m.offsets.as_deref(), Some(&[0, 1, 3, 6][..]));
+    assert_eq!(byte_range(&s, 12, 1), None);
+    with_meta(&s, |m| {
+        assert_eq!(m.offsets.as_deref(), Some(&[0, 1, 3, 6, 10, 11, 13, 16, 20, 21, 23, 26][..]));
     });
 }
 
@@ -200,4 +199,39 @@ fn non_ascii_empty_byte_range_at_end() {
     assert_eq!(byte_range(&s, 4, 0), Some((10, 10)));
     assert_eq!(byte_range(&s, 2, 0), Some((3, 3)));
     assert_eq!(byte_range(&s, 5, 0), None);
+}
+
+#[test]
+fn edge_queries_do_not_materialize_a_full_index() {
+    let text = "😀a中é".repeat(1024);
+    let s = Str::from(text.as_str());
+    let n = char_len(&s);
+    assert_eq!(char_at(&s, 1), Some('a'));
+    assert_eq!(char_at(&s, n - 2), Some('中'));
+    assert_eq!(char_at(&s, n), None);
+    assert_eq!(char_at(&s, usize::MAX), None);
+    assert_eq!(byte_range(&s, 1, n - 2), Some((4, text.len() - 2)));
+    assert_eq!(byte_range(&s, n, 0), Some((text.len(), text.len())));
+    assert_eq!(byte_range(&s, n, usize::MAX), None);
+    CACHE.with(|cache| assert!(cache.borrow()[0].offsets.is_none()));
+
+    assert_eq!(char_at(&s, n / 2), Some('😀'));
+    CACHE.with(|cache| assert_eq!(cache.borrow()[0].offsets.as_ref().unwrap().len(), n));
+    for (i, (offset, ch)) in text.char_indices().enumerate() {
+        assert_eq!(char_at(&s, i), Some(ch));
+        assert_eq!(byte_range(&s, i, 1), Some((offset, offset + ch.len_utf8())));
+    }
+}
+
+#[test]
+fn interleaved_edges_keep_only_lengths_across_evictions() {
+    let strings: Vec<_> = (0..CACHE_CAP + 2)
+        .map(|i| Str::from(format!("α{}😀", "中".repeat(128 + i)).as_str()))
+        .collect();
+    for s in strings.iter().cycle().take(3 * strings.len()) {
+        let n = char_len(s);
+        assert_eq!(char_at(s, n - 1), Some('😀'));
+        assert_eq!(byte_range(s, 0, 1), Some((0, 2)));
+    }
+    CACHE.with(|cache| assert!(cache.borrow().iter().all(|m| m.offsets.is_none())));
 }

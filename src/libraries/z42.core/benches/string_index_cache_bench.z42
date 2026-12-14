@@ -58,3 +58,19 @@ void string_length_interleaved() { lengthBench(9, "string_length_interleaved"); 
 void string_index_cached() { indexBench(8, "string_index_cached"); }
 [Benchmark]
 void string_index_interleaved() { indexBench(9, "string_index_interleaved"); }
+
+[Benchmark]
+void string_index_interior_interleaved() {
+    int size = 65536;
+    string[] inputs = makeStrings(9, size);
+    var b = new Bencher(4, 24);
+    b.iter(() => {
+        int sum = 0;
+        for (int i = 0; i < inputs.Length; i = i + 1) {
+            if (inputs[i].CharAt(size / 2 + 1) == '中') { sum = sum + 1; }
+        }
+        Assert.Equal(inputs.Length, sum);
+        GC.KeepAlive(sum);
+    });
+    b.printSummary("string_index_interior_interleaved");
+}
