@@ -65,7 +65,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.switch_to_block(next_blk);
         // The dynamic helper sees tags only. Widen the U64 payload here while
         // the static domain is still known, after checking both runtime tags.
-        if unsigned && !matches!(kind, CmpKind::Eq | CmpKind::Ne) {
+        if unsigned {
             let left = reg_is_u64(self.reg_types, a);
             let (int_addr, int_ok, float_addr, float_tag) = if left {
                 (a_addr, a_i64, b_addr, tb)

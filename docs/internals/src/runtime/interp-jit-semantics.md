@@ -38,13 +38,13 @@ is_int_div_by_zero(lhs, rhs)  DIV_BY_ZERO_EXC  div_by_zero_msg(op)  SHIFT_MASK
 > ⚠️ **相等比较必须同样走 `scalar::*`。**
 > `Value: PartialEq` 按变体配对、**没有混合数值臂**；若 `jit_eq` / `jit_ne`（或 interp 侧
 > `eval_cmp` 的 `Eq`/`Ne`）直接用它，`int == double` / `char == int` 会在**三路全部**恒假，
-> 而同样操作数的 `<` `<=` `>` `>=`（走 `scalar::numeric_lt`）却正确。
+> 而同样操作数的 `<` `<=` `>` `>=` 仍会按数值加宽后比较。
 >
 > 两条要点：
 >
-> 1. **差分测试对混合操作数是盲区。** 它比的是内联码与 `exec/ops/scalar.rs` 的 byte-identity，
->    而混合操作数**根本不产生内联码**（`is_int_cmp` / `is_f64_cmp` 只在两侧静态同类时内联）。
->    混合路径只能靠 golden（`src/tests/operators/mixed_numeric_equality.z42`）+ 单测守。
+> 1. **混合操作数要同时验证动态分派和内联路径。** 静态 U64 与浮点数比较时，JIT 检查双方标签，
+>    再将无符号整数加宽为 f64。相等性和排序采用相同的加宽规则，整数之间仍按位判等。
+>    见 `src/tests/operators/mixed_numeric_equality.z42` 和 `arith_guard_tests.rs`。
 > 2. **新增 / 改动任何比较 helper 前，先确认它调的是 `scalar::*`**，而不是自己就地写一个
 >    看起来等价的 `==`。「等价」在同类操作数上成立、在混合操作数上不成立，正是漏网的形状。
 

@@ -123,12 +123,12 @@ macro_rules! match_instr_with_call_arms {
             }
 
             // ── Comparison ───────────────────────────────────────────────────
-            Instruction::Eq { dst, a, b } => exec_value::eq($frame, *dst, *a, *b)?,
-            Instruction::Ne { dst, a, b } => exec_value::ne($frame, *dst, *a, *b)?,
-            Instruction::Lt { dst, a, b } => exec_value::lt($frame, *dst, *a, *b, crate::exec::ops::scalar::pair_u64(&$func.reg_types, *a, *b))?,
-            Instruction::Le { dst, a, b } => exec_value::le($frame, *dst, *a, *b, crate::exec::ops::scalar::pair_u64(&$func.reg_types, *a, *b))?,
-            Instruction::Gt { dst, a, b } => exec_value::gt($frame, *dst, *a, *b, crate::exec::ops::scalar::pair_u64(&$func.reg_types, *a, *b))?,
-            Instruction::Ge { dst, a, b } => exec_value::ge($frame, *dst, *a, *b, crate::exec::ops::scalar::pair_u64(&$func.reg_types, *a, *b))?,
+            Instruction::Eq { dst, a, b } => exec_value::compare($frame, *dst, *a, *b, crate::metadata::CmpOp::Eq, &$func.reg_types)?,
+            Instruction::Ne { dst, a, b } => exec_value::compare($frame, *dst, *a, *b, crate::metadata::CmpOp::Ne, &$func.reg_types)?,
+            Instruction::Lt { dst, a, b } => exec_value::compare($frame, *dst, *a, *b, crate::metadata::CmpOp::Lt, &$func.reg_types)?,
+            Instruction::Le { dst, a, b } => exec_value::compare($frame, *dst, *a, *b, crate::metadata::CmpOp::Le, &$func.reg_types)?,
+            Instruction::Gt { dst, a, b } => exec_value::compare($frame, *dst, *a, *b, crate::metadata::CmpOp::Gt, &$func.reg_types)?,
+            Instruction::Ge { dst, a, b } => exec_value::compare($frame, *dst, *a, *b, crate::metadata::CmpOp::Ge, &$func.reg_types)?,
 
             // ── Logical ──────────────────────────────────────────────────────
             Instruction::And { dst, a, b } => exec_value::and($frame, *dst, *a, *b)?,

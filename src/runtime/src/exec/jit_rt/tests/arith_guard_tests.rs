@@ -469,6 +469,26 @@ fn ordered_comparisons_nan_in_native_and_dynamic_paths() {
 
 #[cfg(feature = "jit")]
 #[test]
+fn mixed_equality_widens_unsigned_payloads_before_comparing() {
+    use crate::zpkg::IrType;
+    for hint in [IrType::Unknown, IrType::F64] {
+        for (peer, equal) in [(-1.0, false), (u64::MAX as f64, true), (f64::NAN, false)] {
+            for (cmp, expected) in [
+                (IEq { dst: 0, a: 1, b: 2 }, equal),
+                (INe { dst: 0, a: 2, b: 1 }, !equal),
+            ] {
+                let mut f = func("mixed", vec![
+                    ConstI64 { dst: 1, val: -1 }, ConstF64 { dst: 2, val: peer }, cmp,
+                ], 0);
+                f.reg_types = Box::new([IrType::Bool, IrType::U64, hint]);
+                both_engines(&module_of(&[], vec![f]), "mixed", &Value::Bool(expected));
+            }
+        }
+    }
+}
+
+#[cfg(feature = "jit")]
+#[test]
 fn ordered_comparisons_keep_unsigned_domain_with_dynamic_or_float_peer() {
     use crate::zpkg::IrType;
     for (peer, hint) in [

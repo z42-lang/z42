@@ -126,8 +126,7 @@ pub(crate) unsafe extern "C" fn jit_eq(
     //
     // fix-mixed-numeric-equality: 必须走 `scalar::numeric_eq`，不能直接用
     // `Value: PartialEq` —— 后者没有混合数值臂，`int == double` / `char == int` 会恒假。
-    // 这条 helper 正是 JIT 处理混合操作数的**唯一**落点（`is_int_cmp` / `is_f64_cmp`
-    // 只在两侧静态同类时内联），所以漏掉它就等于 JIT 下 bug 依旧。
+    // U64 与浮点数的加宽由翻译端在保有静态类型时处理。此处只看到动态标签。
     let regs = &(*frame).regs;
     let result = scalar::numeric_eq(&regs[a as usize], &regs[b as usize]);
     (*frame).regs[dst as usize] = Value::Bool(result);

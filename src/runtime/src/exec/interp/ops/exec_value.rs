@@ -103,42 +103,14 @@ pub(super) fn div_rem(
 
 // ── Comparison ───────────────────────────────────────────────────────────
 
-// interp-superinstr-fusion: all six comparisons route through the shared
-// `ops::eval_cmp` primitive (also used by the fused `CmpBr` super-instruction).
-// fix-u64-semantics: 任一侧静态 U64 ⇒ `ops::eval_cmp_u64`（u64 位域，Eq/Ne 仍按位）。
-use crate::metadata::CmpOp;
-
-pub(super) fn eq(frame: &mut Frame, dst: u32, a: u32, b: u32) -> Result<()> {
-    frame.set(dst, Value::Bool(super::eval_cmp(CmpOp::Eq, &frame.regs, a, b)?));
-    Ok(())
-}
-
-pub(super) fn ne(frame: &mut Frame, dst: u32, a: u32, b: u32) -> Result<()> {
-    frame.set(dst, Value::Bool(super::eval_cmp(CmpOp::Ne, &frame.regs, a, b)?));
-    Ok(())
-}
-
-pub(super) fn lt(frame: &mut Frame, dst: u32, a: u32, b: u32, u64dom: bool) -> Result<()> {
-    let r = if u64dom { super::eval_cmp_u64(CmpOp::Lt, &frame.regs, a, b)? } else { super::eval_cmp(CmpOp::Lt, &frame.regs, a, b)? };
-    frame.set(dst, Value::Bool(r));
-    Ok(())
-}
-
-pub(super) fn le(frame: &mut Frame, dst: u32, a: u32, b: u32, u64dom: bool) -> Result<()> {
-    let r = if u64dom { super::eval_cmp_u64(CmpOp::Le, &frame.regs, a, b)? } else { super::eval_cmp(CmpOp::Le, &frame.regs, a, b)? };
-    frame.set(dst, Value::Bool(r));
-    Ok(())
-}
-
-pub(super) fn gt(frame: &mut Frame, dst: u32, a: u32, b: u32, u64dom: bool) -> Result<()> {
-    let r = if u64dom { super::eval_cmp_u64(CmpOp::Gt, &frame.regs, a, b)? } else { super::eval_cmp(CmpOp::Gt, &frame.regs, a, b)? };
-    frame.set(dst, Value::Bool(r));
-    Ok(())
-}
-
-pub(super) fn ge(frame: &mut Frame, dst: u32, a: u32, b: u32, u64dom: bool) -> Result<()> {
-    let r = if u64dom { super::eval_cmp_u64(CmpOp::Ge, &frame.regs, a, b)? } else { super::eval_cmp(CmpOp::Ge, &frame.regs, a, b)? };
-    frame.set(dst, Value::Bool(r));
+// Select the domain once for all six comparisons, including mixed equality.
+pub(super) fn compare(frame: &mut Frame, dst: u32, a: u32, b: u32, op: crate::metadata::CmpOp, types: &[crate::zpkg::IrType]) -> Result<()> {
+    let result = if crate::exec::ops::scalar::pair_u64(types, a, b) {
+        super::eval_cmp_u64(op, &frame.regs, a, b)?
+    } else {
+        super::eval_cmp(op, &frame.regs, a, b)?
+    };
+    frame.set(dst, Value::Bool(result));
     Ok(())
 }
 

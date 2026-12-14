@@ -35,14 +35,9 @@
 //! 动态（Unknown）站点一律 signed 回落，文档化的取舍。混合 U64×I64 按 u64 域
 //! （负的 signed 侧按位模式变成巨大无符号数，同 C 的 usual arithmetic conversions）。
 //!
-//! 混合 I64/F64 运算（`int_binop` 自动加宽）永不走内联（内联仅在 `reg_types` 证明全 I64 或
-//! 全 F64 时触发），故加宽规则只在本模块 + JIT helper 两路，无内联镜像。
-//!
-//! ⚠️ **正因为没有内联镜像，差分测试对混合操作数是盲区**——它比的是内联码与本模块的
-//! byte-identity，而混合操作数根本不产生内联码。混合路径的正确性只能由 golden
-//! （`src/tests/operators/mixed_numeric_equality.z42`）+ 本模块单测保证。
-//! fix-mixed-numeric-equality 就是栽在这里：`jit_eq` / `jit_ne` 曾绕过本模块直接用
-//! `Value: PartialEq`，三路口径不一致而无人发现。**新增比较 helper 时先确认它调的是本模块。**
+//! JIT 的动态比较 helper 无法从 I64 标签恢复无符号域。U64 与浮点数的比较
+//! 在翻译端检查标签后内联加宽，其余混合数值比较由 helper 调用此处的共享规则。
+//! `Value: PartialEq` 不做数值加宽，不可替代 `numeric_eq`。
 
 use crate::object::value_kind_name;
 use super::object::OpError;
@@ -259,17 +254,25 @@ pub fn eval_cmp(op: CmpOp, va: &Value, vb: &Value) -> Result<bool> {
     })
 }
 
-/// u64 位域六种比较（fix-u64-semantics）：`<`/`<=`/`>`/`>=` 走无符号 `ordered`，
-/// `Eq`/`Ne` 仍走 [`numeric_eq`]——按位相等与位域无关，且引用/装箱臂在它里面。
-/// interp 标准 cmp 处理器、CmpBr 融合、JIT 内联（Unsigned `IntCC` 镜像）共用此口径。
+/// Integer pairs compare by bits. Floating peers require the same unsigned
+/// widening for equality as for ordering, before any rounding to f64.
+#[inline]
+fn uint_eq(va: &Value, vb: &Value) -> bool {
+    match (va, vb) {
+        (Value::I64(i), Value::F64(f)) | (Value::F64(f), Value::I64(i)) => (*i as u64 as f64) == *f,
+        _ => numeric_eq(va, vb),
+    }
+}
+
+/// Shared unsigned comparison domain for standalone and fused instructions.
 pub fn eval_cmp_u64(op: CmpOp, va: &Value, vb: &Value) -> Result<bool> {
     Ok(match op {
         CmpOp::Lt => uint_lt(va, vb)?,
         CmpOp::Le => ordered::<true, true>(va, vb)?,
         CmpOp::Gt => uint_lt(vb, va)?,
         CmpOp::Ge => ordered::<true, true>(vb, va)?,
-        CmpOp::Eq => numeric_eq(va, vb),
-        CmpOp::Ne => !numeric_eq(va, vb),
+        CmpOp::Eq => uint_eq(va, vb),
+        CmpOp::Ne => !uint_eq(va, vb),
     })
 }
 
