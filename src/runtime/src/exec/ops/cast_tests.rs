@@ -451,3 +451,180 @@ fn target_binding_skips_static_receivers_and_rebinds_generic_sites() {
         assert_eq!(generic.get(), None);
     }
 }
+
+#[test]
+fn checked_struct_cast_uses_the_same_closed_target_as_is() {
+    let ctx = setup();
+    let module = ctx.module().unwrap();
+    let slot = super::super::structs::struct_alloc_val(&ctx, 7, "Pkg.Box<int>", 8);
+    let key = TypeKeyCell::new();
+    for (target, matches) in [("Pkg.Box<string>", false), ("Pkg.Box<int>", true), ("Pkg.Leaf", false)] {
+        assert_eq!(is_instance(&ctx, module, &slot, "$mta:0", &key, Some(target)), matches);
+        let value = as_cast(&ctx, module, slot, "$mta:0", &key, Some(target),
+            || panic!("local slot should not need a new frame")).unwrap();
+        if matches {
+            let Value::StructRef { idx, frame_id } = slot else { panic!() };
+            assert!(matches!(value, Value::StructRef { idx: i, frame_id: f } if (i, f) == (idx, frame_id)));
+        } else {
+            assert_eq!(value, Value::Null);
+        }
+    }
+}
+
+#[test]
+fn checked_struct_cast_checks_array_element_before_allocating_a_copy() {
+    use crate::object::{ArrayObj, StructArrayElem, StructTypeLayout};
+    let ctx = setup();
+    let module = ctx.module().unwrap();
+    let layout = Arc::new(StructTypeLayout {
+        union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
+        size: 8, ref_offsets: Box::new([]), ref_kinds: Box::new([]), fields: Box::new([]),
+    });
+    let arr = ArrayObj::struct_leaked("Pkg.Box<int>", 1, layout);
+    let view = ctx.exec().alloc_struct_elem(7, StructArrayElem { arr, index: 0 });
+    let key = TypeKeyCell::new();
+    assert!(!is_instance(&ctx, module, &view, "Pkg.Box<string>", &key, None));
+    let miss = as_cast(&ctx, module, view, "Pkg.Box<string>", &key, None,
+        || panic!("mismatch must not allocate a frame slot")).unwrap();
+    assert_eq!(miss, Value::Null);
+    let copy = as_cast(&ctx, module, view, "Pkg.Box<int>", &TypeKeyCell::new(), None, || 9).unwrap();
+    assert!(matches!(copy, Value::StructRef { frame_id: 9, .. }));
+}
+
+#[test]
+fn checked_struct_cast_distinguishes_stale_slots_from_type_misses() {
+    let ctx = setup();
+    let module = ctx.module().unwrap();
+    let stale = Value::StructRef { idx: 99, frame_id: 7 };
+    assert!(as_cast(&ctx, module, stale, "Pkg.Box<int>", &TypeKeyCell::new(), None, || 0).is_err());
+}
+
+#[test]
+fn late_interface_rechecks_the_same_site_and_instance_after_publication() {
+    let ctx = setup();
+    load_lazily(&ctx, module("Consumer", vec![class("Consumer.Item", None, &["Later.IMiddle"])]));
+    let item = lazy(&ctx, "Consumer.Item");
+    let key = TypeKeyCell::new();
+    let inst_key = TypeKeyCell::new();
+    let args = crate::object::TypeArgs::intern(&["int".into()]);
+    let instance = || isa_object(&ctx, &ctx.module().unwrap().type_registry,
+        &item, args, "Pkg.IShape", &inst_key);
+    assert!(!isa(&ctx, &item, "Pkg.IShape", &key));
+    assert!(!instance());
+    load_lazily(&ctx, module("Later", vec![class("Later.IMiddle", None, &["Pkg.IShape"])]));
+    assert!(is_subclass_or_eq_td_walk(&ctx, &ctx.module().unwrap().type_registry,
+        "Consumer.Item", "Pkg.IShape", &[]));
+    assert_eq!((isa(&ctx, &item, "Pkg.IShape", &key), instance()), (true, true));
+}
+
+#[test]
+fn namespace_swap_retires_sibling_type_names_and_cached_verdicts() {
+    let ctx = setup();
+    let worker = VmContext::new_with_core(Arc::clone(ctx.core()));
+    let original = lazy(&worker, "Pkg.Leaf");
+    let key = TypeKeyCell::new();
+    assert!(isa(&worker, &original, "Pkg.IShape", &key));
+    ctx.loader().install_lazy_loader(None, 0);
+    load_lazily(&ctx, module("Replacement", vec![class("Pkg.Leaf", None, &[])]));
+    let replacement = lazy(&worker, "Pkg.Leaf");
+    assert_ne!(original.id, replacement.id);
+    assert!(!isa(&worker, &replacement, "Pkg.IShape", &key));
+    ctx.loader().uninstall_lazy_loader();
+    assert!(worker.loader().try_lookup_type("Pkg.Leaf").is_none());
+}
+
+#[test]
+fn namespace_reload_releases_all_worker_tables_without_touching_another_core() {
+    let ctx = setup();
+    let worker = VmContext::new_with_core(Arc::clone(ctx.core()));
+    let unrelated = setup();
+    for view in [&worker, &unrelated] {
+        let queries = view.type_queries();
+        for id in 0..4096 {
+            queries.cached_subclass(1, id, || Some(false));
+            queries.cached_inst_isa(1, id, 7, || Some(true));
+            queries.cached_array_elem(1, 1, id, || crate::object::ElemType::intern("int"));
+            queries.cached_type_param_elem(1, id, None, 0, || (None, None));
+        }
+    }
+    assert!(ctx.loader().load_module_bytes_into_vm(&[]).is_err());
+    let usage = worker.query_cache_usage();
+    for sample in [usage.subclass, usage.inst_isa, usage.array_elem, usage.type_param_elem] {
+        assert_eq!(sample, Some((0, 0)));
+    }
+    assert_eq!(unrelated.type_queries().inst_isa_memo_len(), 4096);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "high-cardinality worker cache probe; run alone with --ignored --nocapture"]
+fn namespace_reload_worker_cache_pressure() {
+    use std::sync::mpsc;
+    const WORKERS: usize = 4;
+    const KEYS: u32 = 16_384;
+    fn rss_kib() -> Option<usize> {
+        std::fs::read_to_string("/proc/self/status").ok()?.lines()
+            .find_map(|line| line.strip_prefix("VmRSS:"))?
+            .split_whitespace().next()?.parse().ok()
+    }
+
+    let ctx = setup();
+    let (send, recv) = mpsc::channel();
+    let mut workers = Vec::new();
+    for _ in 0..WORKERS {
+        let core = Arc::clone(ctx.core());
+        let result = send.clone();
+        let (jobs, queue) = mpsc::channel::<bool>();
+        let thread = std::thread::spawn(move || {
+            let view = VmContext::new_with_core(core);
+            let queries = view.type_queries();
+            while let Ok(populate) = queue.recv() {
+                let mut computed = 0;
+                if populate {
+                    for _ in 0..2 {
+                        for id in 0..KEYS {
+                            queries.cached_inst_isa(3, id, 7, || {
+                                computed += 1;
+                                Some(id % 3 == 0)
+                            });
+                        }
+                    }
+                }
+                result.send((computed, view.query_cache_usage().inst_isa)).unwrap();
+            }
+        });
+        workers.push((jobs, thread));
+    }
+    drop(send);
+    for round in 0..16 {
+        for populate in [true, false] {
+            if !populate {
+                if round % 2 == 0 {
+                    ctx.loader().load_module_bytes_into_vm(&crate::loader::test_support::empty_zbc()).unwrap();
+                } else {
+                    assert!(ctx.loader().load_module_bytes_into_vm(&[]).is_err());
+                }
+            }
+            for (jobs, _) in &workers {
+                jobs.send(populate).unwrap();
+            }
+            let mut capacity = 0;
+            for _ in 0..WORKERS {
+                let (computed, usage) = recv.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+                let (len, slots) = usage.unwrap();
+                if populate {
+                    assert_eq!(computed, KEYS);
+                    assert_eq!(len, KEYS as usize);
+                } else {
+                    assert_eq!((len, slots), (0, 0));
+                }
+                capacity += slots;
+            }
+            println!("round={round} populated={populate} capacity={capacity} rss_kib={:?}", rss_kib());
+        }
+    }
+    for (jobs, thread) in workers {
+        drop(jobs);
+        thread.join().unwrap();
+    }
+}

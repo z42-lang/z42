@@ -278,10 +278,19 @@ impl Drop for VmContext {
     }
 }
 
-impl crate::loader::ModuleLoadObserver for crate::diagnostics::DiagnosticsState {
+impl crate::loader::LoaderHooks for VmCore {
     #[inline]
     fn loaded(&self, name: String, byte_size: Option<u64>) {
-        self.module_loads().loaded(name, byte_size);
+        self.diagnostics.module_loads().loaded(name, byte_size);
+    }
+
+    fn invalidate_lookups(&self, local: &crate::metadata::ThreadRuntimeState) {
+        local.invalidate_all();
+        self.threads.visit_contexts(|view| {
+            if !std::ptr::eq(local, &view.runtime) {
+                view.runtime.invalidate_all();
+            }
+        });
     }
 }
 
@@ -290,7 +299,7 @@ impl VmContext {
     pub fn loader(&self) -> crate::loader::RuntimeLoader<'_> {
         crate::loader::RuntimeLoader::new(
             &self.core.loader, &self.core.runtime, &self.runtime,
-            &self.core.diagnostics,
+            self.core.as_ref(),
         )
     }
     #[inline]

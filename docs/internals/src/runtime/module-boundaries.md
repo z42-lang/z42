@@ -121,7 +121,9 @@ TypeKeyCell / `alloc_type_id_block`，零 crate 依赖）从 `metadata/ids/token
 同时已切断四条越层反向边：`components::bridge` 直接引用 `vm::LoadedProgram` 与 `vm_cores_snapshot`（不再依赖 `host`）；
 `interop::providers` 退回纯泛型注册器，核心 builtin 冻结归 `vm::composition`（不再依赖 `corelib`）；
 `corelib::os::platform` 经 `corelib::application::Services` 读取注入的执行后端可用性回调（不再依赖 `components`）；
-`loader::RuntimeLoader` 经 `loader::ModuleLoadObserver` 窄 trait 通知加载事件，由 `vm` 绑定 `diagnostics`（不再依赖 `diagnostics`）。
+`loader::RuntimeLoader` 通过 `loader::LoaderHooks` 通知加载事件和命名空间失效。
+`vm` 将前者转给诊断模块，后者只访问本 VM 已注册线程的同步缓存。
+加载器持有命名空间写锁时，失效回调不得重新进入加载器或线程注册表。
 
 C 适配归能力所有者转长期留档：C 适配五文件已拍平回 host 根（与 Rust 宿主面同层，单一 C 面、集中可发现）；
 分域搬移的触发条件为出现第二个 C 面（per-domain 头文件）或适配规模显著超出五文件，届时随真实

@@ -42,6 +42,11 @@ impl InstanceIsa {
         }
     }
 
+    #[inline]
+    pub(in crate::metadata) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
     pub(in crate::metadata) fn clear(&self) {
         let mut memo = self.memo.lock();
         *memo = Default::default();
@@ -59,23 +64,26 @@ impl InstanceIsa {
     }
 
     #[inline]
-    pub(in crate::metadata) fn query(&self, key: InstanceKey, compute: impl FnOnce() -> bool) -> bool {
-        let generation = self.generation.load(Ordering::Acquire);
+    pub(in crate::metadata) fn query(&self, key: InstanceKey, compute: impl FnOnce() -> Option<bool>) -> bool {
+        let generation = self.generation();
         let index = slot(key);
         let (owner, prior, answer) = INSTANCE_FRONT.with(|slots| slots[index].get());
         if owner == generation && prior == key {
             return answer;
         }
         let cached = self.memo.lock().get(&key).copied();
-        let answer = cached.unwrap_or_else(|| {
+        let answer = if let Some(answer) = cached {
+            answer
+        } else {
             // Computing may re-enter the loader and invalidate this generation.
-            let answer = compute();
+            // An incomplete walk must also bypass the thread-local front.
+            let Some(answer) = compute() else { return false };
             let mut memo = self.memo.lock();
             if self.generation.load(Ordering::Relaxed) == generation {
                 memo.insert(key, answer);
             }
             answer
-        });
+        };
         INSTANCE_FRONT.with(|slots| slots[index].set((generation, key, answer)));
         answer
     }

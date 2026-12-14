@@ -74,9 +74,18 @@ pub fn as_cast(
                 || isa_object(ctx, &module.type_registry, b.type_desc(), b.type_args_handle(), target, key);
             Ok(if matches { value } else { Value::Null })
         }
-        Value::StructRefHeap { idx, frame_id: owner } =>
-            super::structs::copy_struct_view_out(ctx, frame_id(), *idx, *owner),
-        Value::StructRef { .. } | Value::Null => Ok(value),
+        Value::StructRefHeap { idx, frame_id: owner } => {
+            let name = super::structs::struct_view_type_name(ctx, *idx, *owner)?;
+            if !struct_type_matches(ctx, &module.type_registry, &name, target) {
+                return Ok(Value::Null);
+            }
+            super::structs::copy_struct_view_out(ctx, frame_id(), *idx, *owner)
+        }
+        Value::StructRef { idx, frame_id } => {
+            let matches = checked_slot_matches(ctx, &module.type_registry, *idx, *frame_id, target)?;
+            Ok(if matches { value } else { Value::Null })
+        }
+        Value::Null => Ok(value),
         other if reference_or_primitive_matches(ctx, module, other, target, key) => Ok(value),
         _ => Ok(Value::Null),
     }
@@ -144,7 +153,7 @@ pub(crate) fn is_subclass_or_eq_td(
         return is_subclass_or_eq_td_walk(ctx, registry, derived, target, &[]);
     }
     let key = target_key(ctx, registry, target);
-    isa_keyed(ctx, registry, &td, target, key)
+    isa_keyed(ctx, registry, &td, target, key).unwrap_or(false)
 }
 
 /// [`is_subclass_or_eq_td`] for a constructed name no package declares a descriptor for
@@ -192,8 +201,19 @@ pub fn isa_td(
     target: &str,
     key: &crate::object::tokens::TypeKeyCell,
 ) -> bool {
+    descriptor_verdict(ctx, registry, td, target, key).unwrap_or(false)
+}
+
+#[inline]
+fn descriptor_verdict(
+    ctx: &VmContext,
+    registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
+    td: &TypeDesc,
+    target: &str,
+    key: &crate::object::tokens::TypeKeyCell,
+) -> Option<bool> {
     if !td.id.is_resolved() {
-        return td.name == target || is_subclass_or_eq_td_walk(ctx, registry, &td.name, target, &[]);
+        return if td.name == target { Some(true) } else { ancestry_verdict(ctx, registry, &td.name, target, &[]) };
     }
     let k = match key.get() {
         Some(k) => k,
@@ -243,7 +263,7 @@ pub fn isa_object(
             instance_isa(ctx, registry, td, &inst_args, target, key)
         });
     }
-    instance_isa(ctx, registry, td, &inst_args, target, key)
+    instance_isa(ctx, registry, td, &inst_args, target, key).unwrap_or(false)
 }
 
 #[inline(never)]
@@ -254,16 +274,16 @@ fn instance_isa(
     inst_args: &[String],
     target: &str,
     key: &crate::object::tokens::TypeKeyCell,
-) -> bool {
+) -> Option<bool> {
     if let Some(v) = erased_instance_matches(&td.name, inst_args, target, |name| {
         registry.contains_key(name) || array_type_is_registered(ctx, None, name)
     }) {
-        return v;
+        return Some(v);
     }
     if target.contains('<') && !td.name.contains('<') && td.has_bound_ancestry_metadata() {
-        return is_subclass_or_eq_td_walk(ctx, registry, &td.name, target, inst_args);
+        return ancestry_verdict(ctx, registry, &td.name, target, inst_args);
     }
-    isa_td(ctx, registry, td, target, key)
+    descriptor_verdict(ctx, registry, td, target, key)
 }
 
 /// Match the exact type for unboxing; imported boxes carry arguments on the instance.
@@ -355,8 +375,27 @@ pub(crate) fn struct_ref_isa(
     if class_name == "Std.Object" || class_name == "Object" {
         return true;
     }
-    let Ok(name) = ctx.exec().with_struct_slot(idx, frame_id, |slot| slot.type_name.clone()) else { return false };
-    &*name == class_name || is_subclass_or_eq_td(ctx, registry, &name, class_name)
+    checked_slot_matches(ctx, registry, idx, frame_id, class_name).unwrap_or(false)
+}
+
+fn checked_slot_matches(
+    ctx: &VmContext,
+    registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
+    idx: u32, frame_id: u32, target: &str,
+) -> anyhow::Result<bool> {
+    // Resolve ancestry only after releasing the arena lock. Exact casts need no clone.
+    let other = ctx.exec().with_struct_slot(idx, frame_id, |slot| {
+        (slot.type_name.as_ref() != target && !is_object_root(target)).then(|| slot.type_name.clone())
+    })?;
+    Ok(other.is_none_or(|name| is_subclass_or_eq_td(ctx, registry, &name, target)))
+}
+
+fn struct_type_matches(
+    ctx: &VmContext,
+    registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
+    name: &str, target: &str,
+) -> bool {
+    is_object_root(target) || is_subclass_or_eq_td(ctx, registry, name, target)
 }
 
 /// Test a projected struct value using the type of the viewed storage.
@@ -366,8 +405,7 @@ pub(crate) fn struct_view_isa(
     idx: u32, frame_id: u32, class_name: &str,
 ) -> bool {
     let Ok(name) = super::structs::struct_view_type_name(ctx, idx, frame_id) else { return false };
-    class_name == "Std.Object" || class_name == "Object"
-        || &*name == class_name || is_subclass_or_eq_td(ctx, registry, &name, class_name)
+    struct_type_matches(ctx, registry, &name, class_name)
 }
 
 /// Front cache, then the memo / walk. `td.id` is resolved; `key` is `target`'s key.
@@ -378,9 +416,9 @@ fn isa_keyed(
     td: &TypeDesc,
     target: &str,
     key: u32,
-) -> bool {
+) -> Option<bool> {
     match ctx.type_queries().isa_get(td.id.0, key) {
-        Some(v) => v,
+        Some(v) => Some(v),
         None => isa_slow(ctx, registry, td, target, key),
     }
 }
@@ -392,14 +430,14 @@ fn isa_slow(
     td: &TypeDesc,
     target: &str,
     key: u32,
-) -> bool {
+) -> Option<bool> {
     let recv = td.id.0;
-    // optimize-subclass-check: the (type, target) verdict is a global, monotonic fact — a
-    // loaded type's base/interface chain never changes and lazy loading only ADDs types — so it
-    // is memoised. Cleared on explicit module (re)load (REPL) — see `load_module_*`.
     ctx.type_queries().cached_subclass(recv, key, || {
         // `recv == key`: the key is the target's own TypeId and `td` is (a version of) it.
-        recv == key || td.name == target || is_subclass_or_eq_td_walk(ctx, registry, &td.name, target, &[])
+        if recv == key || td.name == target {
+            return Some(true);
+        }
+        ancestry_verdict(ctx, registry, &td.name, target, &[])
     })
 }
 
@@ -431,6 +469,17 @@ fn is_subclass_or_eq_td_walk(
     target: &str,
     instance_args: &[String],
 ) -> bool {
+    ancestry_verdict(ctx, registry, derived, target, instance_args).unwrap_or(false)
+}
+
+/// A path proves a match even if a sibling is missing. A miss needs the whole graph.
+fn ancestry_verdict(
+    ctx: &VmContext,
+    registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
+    derived: &str,
+    target: &str,
+    instance_args: &[String],
+) -> Option<bool> {
     let resolve = |name: &str| ctx.loader().resolve_declaration(name, registry.get(name));
     crate::metadata::types::chain_reaches(derived, target, instance_args, &resolve)
 }

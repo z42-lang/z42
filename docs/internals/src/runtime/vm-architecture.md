@@ -258,7 +258,9 @@ heap 先释放，之后才释放 loader 状态，VFS 在其加载器与上下文
 
 - `core: Arc<VmCore>`：VM 共享状态。
 - `exec: ThreadExecState`：JIT 异常交接槽、FrameStack、寄存器池、激活 guard、三个 arena 及其发布长度、frame id 来源与中立 JitHead。
-- `runtime: ThreadRuntimeState`：subclass_memo / IsaCache、泛型实例判定与 `new T[n]` 元素类型的记忆、类型和函数前置缓存；仅缓存完整答案，显式模块重载时一同清空。
+- `runtime: ThreadRuntimeState` 保存 subclass_memo / IsaCache、泛型实例判定、`new T[n]` 元素类型以及类型和函数查找结果。仅缓存完整答案。
+  显式重载（含失败）、替换或移除加载器时，清空同一 VM 的所有线程视图。已分配的函数编号继续指向原函数。
+  名称查找在命名空间读锁内填表。继承和元素解析可能重入加载器，计算期间不持有表锁，回写时校验缓存代次。
 - `diagnostics: ThreadDiagnosticsState`：独立的 RuntimeCounters 分片，销毁时在注册表锁下转入共享总数。
 - `threads: ThreadLocalState`：parked TLAB 槽与 safepoint 节流计数；collector 只在原有暂停协议下访问。
 

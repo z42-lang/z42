@@ -97,9 +97,9 @@ fn exit_query_cache_usage_is_local_and_does_not_populate_empty_tables() {
     let ctx = VmContext::new();
     let queries = ctx.type_queries();
     for id in 0..32 {
-        queries.cached_inst_isa(2, id, 5, || true);
+        queries.cached_inst_isa(2, id, 5, || Some(true));
     }
-    queries.cached_subclass(1, 7, || false);
+    queries.cached_subclass(1, 7, || Some(false));
     let report = snapshot(&ctx);
     assert_eq!(report["inst_isa_entries"], 32);
     assert!(report["inst_isa_capacity"].as_u64().unwrap() >= 32);

@@ -34,7 +34,8 @@ pub(crate) fn resolve_base_instance(
 }
 /// Walk the base and interface chains of `derived` — `instance_args` bound at the top level
 /// when it is an imported instantiation — until `target` is reached. `resolve` names a type
-/// from the caller's registries; it is the only thing that can load. The caller has already
+/// from the caller's registries; it is the only thing that can load. None means a miss
+/// through an unpublished declaration. Never memoise it. The caller has already
 /// answered `derived == target` and consulted its caches. Holds the current `Arc<TypeDesc>`
 /// across iterations; ordinary base names borrow from the descriptor.
 pub(crate) fn chain_reaches(
@@ -42,8 +43,9 @@ pub(crate) fn chain_reaches(
     target: &str,
     mut instance_args: &[String],
     resolve: &impl Fn(&str) -> Option<std::sync::Arc<crate::object::TypeDesc>>,
-) -> bool {
-    let Some(mut cur_td) = resolve(derived) else { return false };
+) -> Option<bool> {
+    let mut cur_td = resolve(derived)?;
+    let mut complete = true;
     let mut inherited_args: Box<[String]> = Box::default();
     loop {
         let args = if !instance_args.is_empty() {
@@ -56,25 +58,24 @@ pub(crate) fn chain_reaches(
         // An erased descriptor can represent a known constructed base.
         // Its exact name was checked on the preceding inheritance edge.
         if (args.is_empty() || cur_td.name.contains('<')) && crate::metadata::dispatch::isa::erased_either(&cur_td.name, target) {
-            return true;
+            return Some(true);
         }
         let implements = match target.contains('<').then(|| cur_td.bound_interfaces(args)).flatten() {
             Some(mut names) => names.any(|name| name.as_ref() == target),
-            None => cur_td.interfaces().iter().any(|i| interface_reaches(i, target, resolve)),
+            None => cur_td.interfaces().iter().any(|i| interface_reaches(i, target, resolve, &mut complete)),
         };
         if implements {
-            return true;
+            return Some(true);
         }
         let projected = cur_td.projected_base_name(args);
         let Some(base) = projected.as_deref().or_else(|| cur_td.nominal_base_name()) else {
-            return false;
+            return complete.then_some(false);
         };
         if base == target || crate::metadata::dispatch::isa::erased_either(base, target) {
-            return true;
+            return Some(true);
         }
-        let Some((next, next_args)) = resolve_base_instance(base, resolve) else {
-            return false;
-        };
+        // Failure of a speculative closed-name lookup is fine if the definition exists.
+        let (next, next_args) = resolve_base_instance(base, resolve)?;
         cur_td = next;
         inherited_args = next_args;
         instance_args = &[];
@@ -84,12 +85,20 @@ pub(crate) fn chain_reaches(
 /// Whether `iface` is `target` or reaches it through its own base interfaces (BFS over each
 /// interface's `interfaces()`), so an indirectly inherited interface (`class C : IB`,
 /// `interface IB : IA` → `c is IA`) matches.
-fn interface_reaches(iface: &str, target: &str, resolve: &impl Fn(&str) -> Option<std::sync::Arc<crate::object::TypeDesc>>) -> bool {
+fn interface_reaches(
+    iface: &str,
+    target: &str,
+    resolve: &impl Fn(&str) -> Option<std::sync::Arc<crate::object::TypeDesc>>,
+    complete: &mut bool,
+) -> bool {
     // Erased on either side — same rule as the class chain (see `erased_either`).
     if iface == target || crate::metadata::dispatch::isa::erased_either(iface, target) {
         return true;
     }
-    let Some(root) = resolve(iface) else { return false };
+    let Some(root) = resolve(iface) else {
+        *complete = false;
+        return false;
+    };
     // Interface graphs are small and shallow: a stack with a linear dedupe on descriptor
     // identity needs no string hashing and allocates nothing per hop.
     let mut seen: Vec<*const crate::object::TypeDesc> = Vec::new();
@@ -106,6 +115,8 @@ fn interface_reaches(iface: &str, target: &str, resolve: &impl Fn(&str) -> Optio
             }
             if let Some(next) = resolve(base) {
                 queue.push(next);
+            } else {
+                *complete = false;
             }
         }
     }

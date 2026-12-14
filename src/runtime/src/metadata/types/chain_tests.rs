@@ -40,11 +40,27 @@ fn table() -> Vec<Arc<crate::object::TypeDesc>> {
 fn chain_reaches_bases_and_direct_and_transitive_interfaces() {
     let table = table();
     let resolve = |name: &str| table.iter().find(|d| d.name == name).cloned();
-    assert!(chain_reaches("Pkg.Leaf", "Pkg.Base", &[], &resolve));
-    assert!(chain_reaches("Pkg.Leaf", "Pkg.Derived", &[], &resolve));
-    assert!(chain_reaches("Pkg.Impl", "Pkg.IFoo", &[], &resolve));
-    assert!(chain_reaches("Pkg.Indirect", "Pkg.IA", &[], &resolve), "through IB's own interfaces");
-    assert!(!chain_reaches("Pkg.Base", "Pkg.Leaf", &[], &resolve), "up the chain only");
-    assert!(!chain_reaches("Pkg.Leaf", "Pkg.IFoo", &[], &resolve));
-    assert!(!chain_reaches("Pkg.Missing", "Pkg.Base", &[], &resolve), "an unresolvable start");
+    assert_eq!(chain_reaches("Pkg.Leaf", "Pkg.Base", &[], &resolve), Some(true));
+    assert_eq!(chain_reaches("Pkg.Leaf", "Pkg.Derived", &[], &resolve), Some(true));
+    assert_eq!(chain_reaches("Pkg.Impl", "Pkg.IFoo", &[], &resolve), Some(true));
+    assert_eq!(chain_reaches("Pkg.Indirect", "Pkg.IA", &[], &resolve), Some(true));
+    assert_eq!(chain_reaches("Pkg.Base", "Pkg.Leaf", &[], &resolve), Some(false));
+    assert_eq!(chain_reaches("Pkg.Leaf", "Pkg.IFoo", &[], &resolve), Some(false));
+    assert_eq!(chain_reaches("Pkg.Missing", "Pkg.Base", &[], &resolve), None);
+}
+
+#[test]
+fn only_unresolved_paths_make_misses_provisional() {
+    let types = [
+        descriptor("Leaf", Some("Missing"), &[]),
+        descriptor("Child", Some("Generic<int>"), &[]),
+        descriptor("Generic", None, &[]),
+        descriptor("Impl", None, &["Middle", "Known"]),
+        descriptor("Middle", None, &["Missing"]),
+    ];
+    let resolve = |name: &str| types.iter().find(|d| d.name == name).cloned();
+    assert_eq!(chain_reaches("Leaf", "Other", &[], &resolve), None);
+    assert_eq!(chain_reaches("Child", "Other", &[], &resolve), Some(false));
+    assert_eq!(chain_reaches("Impl", "Other", &[], &resolve), None);
+    assert_eq!(chain_reaches("Impl", "Known", &[], &resolve), Some(true));
 }

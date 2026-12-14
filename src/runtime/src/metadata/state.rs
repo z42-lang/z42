@@ -135,9 +135,14 @@ impl TypeQueries {
     }
 
     fn invalidate_all(&self) {
-        *self.subclass_memo.lock() = Default::default();
-        self.isa_cache.clear();
+        // Advance the generation before clearing the other tables. A miss may
+        // re-enter the loader, so publication checks it under the table lock.
         self.instances.clear();
+        {
+            let mut memo = self.subclass_memo.lock();
+            *memo = Default::default();
+            self.isa_cache.clear();
+        }
         *self.type_param_elem_memo.lock() = Default::default();
         *self.array_elem_memo.lock() = Default::default();
     }
@@ -148,19 +153,23 @@ impl TypeQueries {
     }
 
     /// Memoise a monotonic `(recv, key)` subclass verdict and populate the direct-mapped `isa_cache`.
-    pub(crate) fn cached_subclass(&self, recv: u32, key: u32, compute: impl FnOnce() -> bool) -> bool {
+    /// A missing declaration yields None. Keep this provisional miss out of both caches.
+    pub(crate) fn cached_subclass(&self, recv: u32, key: u32, compute: impl FnOnce() -> Option<bool>) -> Option<bool> {
         let pair = super::dispatch::pair_key(recv, key);
-        let cached = self.subclass_memo.lock().get(&pair).copied();
-        let verdict = match cached {
-            Some(v) => v,
-            None => {
-                let v = compute();
-                self.subclass_memo.lock().insert(pair, v);
-                v
-            }
-        };
-        self.isa_cache.put(recv, key, verdict);
-        verdict
+        let memo = self.subclass_memo.lock();
+        if let Some(&hit) = memo.get(&pair) {
+            self.isa_cache.put(recv, key, hit);
+            return Some(hit);
+        }
+        let generation = self.instances.generation();
+        drop(memo);
+        let verdict = compute()?;
+        let mut memo = self.subclass_memo.lock();
+        if generation == self.instances.generation() {
+            memo.insert(pair, verdict);
+            self.isa_cache.put(recv, key, verdict);
+        }
+        Some(verdict)
     }
 
     /// Memoise a concrete generic instance `is`/`as` verdict by `(def_id, args_id, target_key)`.
@@ -169,7 +178,7 @@ impl TypeQueries {
         def_id: u32,
         args_id: u32,
         target_key: u32,
-        compute: impl FnOnce() -> bool,
+        compute: impl FnOnce() -> Option<bool>,
     ) -> bool {
         self.instances.query((def_id, args_id, target_key), compute)
     }
@@ -187,8 +196,12 @@ impl TypeQueries {
         if let Some(bound) = cached {
             return bound;
         }
+        let generation = self.instances.generation();
         let bound = compute();
-        self.array_elem_memo.lock().insert(key, bound);
+        let mut memo = self.array_elem_memo.lock();
+        if generation == self.instances.generation() {
+            memo.insert(key, bound);
+        }
         bound
     }
 
@@ -211,10 +224,12 @@ impl TypeQueries {
         if let Some(bound) = cached {
             return bound;
         }
+        let generation = self.instances.generation();
         let bound = compute();
-        self.type_param_elem_memo
-            .lock()
-            .insert(key, (owner.map(str::to_owned).map(Into::into), bound));
+        let mut memo = self.type_param_elem_memo.lock();
+        if generation == self.instances.generation() {
+            memo.insert(key, (owner.map(Box::from), bound));
+        }
         bound
     }
 

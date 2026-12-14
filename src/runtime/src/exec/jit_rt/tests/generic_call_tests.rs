@@ -565,3 +565,32 @@ fn as_cast_distinguishes_mismatch_from_invalid_storage_in_both_engines() {
     assert!(native_report.contains("transient-value handle used after"));
     assert_eq!(native_report.lines().next(), baseline_report.lines().next());
 }
+
+#[cfg(feature = "jit")]
+#[test]
+fn checked_struct_cast_matches_is_across_method_instantiations() {
+    use crate::zpkg::ir::{AsCastInsn, IsInstanceInsn};
+    let module = module_of(vec![
+        func("T.CastBlob", 0, true, vec![
+            Instruction::MethodStructAlloc { dst: 0, param_index: 0 },
+            Instruction::AsCast(Box::new(AsCastInsn {
+                dst: 1, obj: 0, class_name: "Demo.SmallBlob".into(),
+            })),
+            Instruction::IsInstance(Box::new(IsInstanceInsn {
+                dst: 2, obj: 1, class_name: "Std.Object".into(),
+            })),
+        ], Some(2)),
+        func("T.Small", 0, true, vec![call(0, "T.CastBlob", &[], &["Demo.SmallBlob"])], Some(0)),
+        func("T.Large", 0, true, vec![call(0, "T.CastBlob", &[], &["Demo.LargeBlob"])], Some(0)),
+    ]);
+    for (name, expected) in [("T.Small", true), ("T.Large", false)] {
+        let baseline = VmContext::new();
+        let native = VmContext::new();
+        install_method_struct_types(&baseline);
+        install_method_struct_types(&native);
+        let results = (interp(&baseline, &module, name), jit(&native, &module, name));
+        assert!(crate::exec::jit_rt::state::runtime(&native).unwrap()
+            .resolve_fn_by_id(&native, idx(&module, "T.CastBlob")).is_some());
+        assert_eq!(results, (Value::Bool(expected), Value::Bool(expected)), "{name}");
+    }
+}

@@ -547,11 +547,10 @@ vcall Equals，代价不值）。
 调用方沿用泛型返回值的拆箱路径，得到当前帧中的独立副本。空 struct 使用与普通构造相同的对象表示，
 保留具体泛型实参并跳过构造器。未赋值的静态字段也使用这一零值规则。枚举返回 `I64(0)`，引用类型返回 `Null`。
 
-**`as_cast` 的 StructRef 恒等臂**（关键统一点）：泛型容器迭代/取值统一走 `AsCast`，但元素运行期可能是
-`BoxedStruct`（泛型容器，Add/set 装箱）**或**已是 `StructRef`（普通 `P[]`）——静态同为 `P[]` 不可辨。故 VM
-`as_cast`/`jit_as_cast_checked` 加 **StructRef 源 → 原样返回**（已是值 struct，`as P` 恒等；编译器仅在静态类型即该
-struct 处发此 AsCast），使两种运行期种类统一：`BoxedStruct`→拆箱 / `StructRef`→恒等。取出的 struct 是拷到
-当前帧 arena 的**独立副本**（值语义：改它不动容器）。
+**结构体的受检转换**：泛型容器迭代和取值统一发出 `AsCast`。解释器和 JIT 先按当前调用的
+实际类型实参判型。匹配时，`BoxedStruct` 拆箱，已有的 `StructRef` 保留原槽，
+`StructRefHeap` 数组元素或内联字段视图复制到当前帧的独立槽，修改副本不影响容器。
+类型不匹配时返回 `null`，不分配副本。过期的槽或视图句柄仍按内部错误处理。
 
 泛型容器里是 boxed 堆对象，非内联字节；真**字节内联**进堆对象字段 / `struct[]` backing（密度 + FFI）+ 写屏障见下节。
 

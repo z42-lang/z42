@@ -3,24 +3,30 @@ use std::{path::PathBuf, sync::Arc};
 use rustc_hash::FxHashMap;
 use crate::{loader::lazy::{LazyLoader, ZpkgCandidate}, metadata::{Function, Module}, object::TypeDesc};
 
-/// Observer notified when a package finishes loading; keeps `loader` independent of `diagnostics`.
-pub(crate) trait ModuleLoadObserver {
+/// VM services for the loader without depending on diagnostics or the thread registry.
+pub(crate) trait LoaderHooks {
     fn loaded(&self, name: String, byte_size: Option<u64>);
+
+    /// Called under the namespace write lock. Only clear synchronized caches.
+    fn invalidate_lookups(&self, local: &crate::metadata::ThreadRuntimeState);
 }
 
 #[cfg(test)]
 pub(crate) struct NoopLoadObserver;
 
 #[cfg(test)]
-impl ModuleLoadObserver for NoopLoadObserver {
+impl LoaderHooks for NoopLoadObserver {
     fn loaded(&self, _name: String, _byte_size: Option<u64>) {}
+    fn invalidate_lookups(&self, local: &crate::metadata::ThreadRuntimeState) {
+        local.invalidate_all();
+    }
 }
 
 pub struct RuntimeLoader<'a> {
     state: &'a super::LoaderState,
     metadata: &'a crate::metadata::RuntimeState,
     cache: &'a crate::metadata::ThreadRuntimeState,
-    events: &'a dyn ModuleLoadObserver,
+    hooks: &'a dyn LoaderHooks,
 }
 
 /// Function lookup preserves private assembly rows for reflection member identity.
@@ -52,8 +58,8 @@ impl<'a> RuntimeLoader<'a> {
     pub(crate) fn new(
         state: &'a super::LoaderState, metadata: &'a crate::metadata::RuntimeState,
         cache: &'a crate::metadata::ThreadRuntimeState,
-        events: &'a dyn ModuleLoadObserver,
-    ) -> Self { Self { state, metadata, cache, events } }
+        hooks: &'a dyn LoaderHooks,
+    ) -> Self { Self { state, metadata, cache, hooks } }
 
     pub(crate) fn configure_native(&self, settings: super::NativeLoading) -> anyhow::Result<()> {
         self.state.configure_native(settings)
@@ -168,7 +174,11 @@ impl RuntimeLoader<'_> {
             match state.as_ref() {
                 Some(loader) => {
                     match loader.probe_function(func_name) {
-                        Some(f) => Some(Some(f)),
+                        Some(f) => {
+                            // Publish under the namespace read lock, before a reload can clear it.
+                            self.cache.cache_fn_lookup(func_name, Arc::clone(&f));
+                            Some(Some(f))
+                        }
                         None if loader.known_unresolved_function_ro(func_name) => Some(None),
                         None => None,
                     }
@@ -178,7 +188,6 @@ impl RuntimeLoader<'_> {
         };
         // `resolved` 已经是最终答案（`Some` = 命中，`None` = 负缓存里的确定性「否」）。
         if let Some(resolved) = fast {
-            if let Some(f) = &resolved { self.cache.cache_fn_lookup(func_name, Arc::clone(f)); }
             if !self.type_load_drain_is_noop(&[]) {
                 self.drain_pending_type_loads();
             }
@@ -204,7 +213,7 @@ impl RuntimeLoader<'_> {
         // Resolve queued type owners after releasing the loader lock.
         self.drain_pending_type_loads();
         for name in newly_loaded {
-            self.events.loaded(name, None);
+            self.hooks.loaded(name, None);
         }
         result
     }
@@ -251,7 +260,12 @@ impl RuntimeLoader<'_> {
             match state.as_ref() {
                 Some(loader) => {
                     match loader.probe_type(class_name) {
-                        Some(td) => Some(Some(td)),
+                        Some(td) => {
+                            if !td.base_unmerged() {
+                                self.cache.cache_type_lookup(class_name, Arc::clone(&td));
+                            }
+                            Some(Some(td))
+                        }
                         None if loader.known_unresolved_type_ro(class_name) => Some(None),
                         None => None,
                     }
@@ -261,10 +275,6 @@ impl RuntimeLoader<'_> {
         };
         // 同上：`resolved` 即最终答案。
         if let Some(resolved) = fast {
-            // 只缓存基类链已合并的完整描述符（`probe_type` 只交出完整的，这里再守一道）。
-            if let Some(td) = &resolved {
-                if !td.base_unmerged() { self.cache.cache_type_lookup(class_name, Arc::clone(td)); }
-            }
             if !self.type_load_drain_is_noop(&[]) {
                 self.drain_pending_type_loads();
             }
@@ -285,7 +295,7 @@ impl RuntimeLoader<'_> {
         // defer-class-initialization (T2): 同上。
         self.drain_pending_type_loads();
         for name in newly_loaded {
-            self.events.loaded(name, None);
+            self.hooks.loaded(name, None);
         }
         result.map(|td| self.metadata.current_type_desc(td))
     }
@@ -375,7 +385,7 @@ impl RuntimeLoader<'_> {
         // before publishing their load events; do not execute their initializers.
         self.drain_pending_type_loads();
         for name in newly {
-            self.events.loaded(name, None);
+            self.hooks.loaded(name, None);
         }
     }
 
