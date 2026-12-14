@@ -198,6 +198,19 @@ unsafe impl ComponentInterface for InterpreterApi {
     const VERSION: u32 = 1;
 }
 
+/// Optional interpreter capability. The driver accepts the next PC after a
+/// bounded sequence of blocks. Without this opt-in, InterpBlock stays single-step.
+/// The host may always execute fewer blocks (e.g. while debugging).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct InterpreterSlices {
+    pub header: ApiHeader,
+}
+unsafe impl ComponentInterface for InterpreterSlices {
+    const ID: InterfaceId = InterfaceId::new(0x7a34322e696e746572702e736c696365);
+    const VERSION: u32 = 1;
+}
+
 pub const JIT_COMPONENT: ComponentId = ComponentId::new(0x7a34322e6a69742e7631000000000000);
 
 /// Optional diagnostics implementation. Communicates with Core strictly over pure C ABI.

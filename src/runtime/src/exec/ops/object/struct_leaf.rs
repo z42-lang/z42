@@ -194,7 +194,11 @@ pub(crate) fn struct_value_hash(ctx: &VmContext, value: &Value) -> Result<Option
             let layout = td.struct_layout_ref();
             let object = boxed.borrow();
             let cells = object.cells();
-            if cells.len() <= STACK_HASH_BYTES
+            if layout.is_some_and(|layout| layout.ref_count() == 0
+                && layout.float_field_ranges.get().is_some_and(|fields| fields.is_empty()))
+            {
+                crate::object::value::boxed_hash::hash_primitive_cells(cells)
+            } else if cells.len() <= STACK_HASH_BYTES
                 && layout.is_some_and(|layout| layout.ref_count() == 0)
             {
                 let mut scratch = [0; STACK_HASH_BYTES];

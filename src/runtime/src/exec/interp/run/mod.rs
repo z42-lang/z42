@@ -203,18 +203,18 @@ fn execute_blocks<const DEBUG: bool>(
     // the C boundary again on every recursive call.
     #[cfg(feature = "external-interp")]
     if ctx.exec().frame_stack_depth() == 1 {
-        let api = ctx.core().exec().engines.interpreter.get()
+        let driver = ctx.core().exec().engines.interpreter.get()
             .ok_or_else(|| anyhow::anyhow!("interpreter component not attached"))?;
-        return dynamic_dispatch(api, block_idx, start_instr, step);
+        return dynamic_dispatch(&driver.api, block_idx, start_instr, step, driver.slices && !DEBUG);
     }
     z42_interp::dispatch(block_idx, start_instr, step)
 }
 
 // The component controls the PC. Frame references and errors stay on the Core
 // stack. Even an unexpected host panic must not unwind across the C boundary.
-#[cfg(feature = "external-interp")]
+#[cfg(any(feature = "external-interp", all(test, z42_test_facade)))]
 fn dynamic_dispatch<F>(
-    api: &z42_abi::component::InterpreterApi, pc: usize, offset: usize, step: F,
+    api: &z42_abi::component::InterpreterApi, pc: usize, offset: usize, step: F, slices: bool,
 ) -> Result<ExecOutcome>
 where F: FnMut(usize, usize) -> Result<usize, Result<ExecOutcome>> {
     use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -223,11 +223,17 @@ where F: FnMut(usize, usize) -> Result<usize, Result<ExecOutcome>> {
         step: F,
         result: Option<std::thread::Result<Result<ExecOutcome>>>,
     }
-    unsafe extern "C" fn block<F>(ptr: *mut std::ffi::c_void, pc: usize, offset: usize) -> usize
+    unsafe extern "C" fn block<F, const SLICES: bool>(ptr: *mut std::ffi::c_void, pc: usize, offset: usize) -> usize
     where F: FnMut(usize, usize) -> Result<usize, Result<ExecOutcome>> {
         // SAFETY: execute borrows this activation synchronously and exclusively.
         let state = unsafe { &mut *ptr.cast::<Activation<F>>() };
-        state.result = Some(match catch_unwind(AssertUnwindSafe(|| (state.step)(pc, offset))) {
+        state.result = Some(match catch_unwind(AssertUnwindSafe(|| {
+            if SLICES {
+                z42_interp::dispatch_slice(pc, offset, &mut state.step)
+            } else {
+                (state.step)(pc, offset)
+            }
+        })) {
             Ok(Ok(next)) => return next,
             Ok(Err(result)) => Ok(result),
             Err(panic) => Err(panic),
@@ -235,8 +241,15 @@ where F: FnMut(usize, usize) -> Result<usize, Result<ExecOutcome>> {
         INTERP_STOP
     }
     let mut state = Activation { step, result: None };
+    // Select once per frame. Keep the normal loop separate from the
+    // single-block callback used by old drivers and debugging sessions.
+    let callback: z42_abi::component::InterpBlock = if slices {
+        block::<F, true>
+    } else {
+        block::<F, false>
+    };
     // SAFETY: the validated table is leased for this VM. No pointer escapes.
-    unsafe { (api.execute)((&mut state as *mut Activation<F>).cast(), pc, offset, block::<F>) };
+    unsafe { (api.execute)((&mut state as *mut Activation<F>).cast(), pc, offset, callback) };
     match state.result {
         Some(Ok(result)) => result,
         Some(Err(panic)) => std::panic::resume_unwind(panic),

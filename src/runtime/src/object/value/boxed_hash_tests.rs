@@ -74,3 +74,18 @@ fn borrowed_float_hash_matches_normalized_snapshot() {
     assert_eq!(hash_struct_with_floats(&bytes, &refs, &ranges).unwrap(),
                hash_struct_payload(&normalized, &refs));
 }
+
+#[test]
+fn primitive_cell_hash_matches_snapshots_for_all_tail_widths() {
+    let mut words = [0_u64; 24];
+    for (i, word) in words.iter_mut().enumerate() {
+        *word = 0x0180_23fe_4576_abcd_u64.rotate_left(i as u32);
+    }
+    for len in 0..=std::mem::size_of_val(&words) {
+        // SAFETY: aligned storage lives for this iteration and is read only through Cells.
+        let cells = unsafe { super::super::Cells::from_raw(words.as_mut_ptr().cast(), len) };
+        let mut bytes = vec![0; len];
+        assert!(cells.copy_out(0, &mut bytes));
+        assert_eq!(hash_primitive_cells(cells), hash_struct_payload(&bytes, &[]), "length {len}");
+    }
+}

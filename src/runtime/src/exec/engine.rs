@@ -240,9 +240,15 @@ pub(crate) trait BaselineEngine: Engine {
     ) -> Result<ExecOutcome>;
 }
 
+#[cfg(feature = "external-interp")]
+pub(crate) struct InterpreterDriver {
+    pub api: z42_abi::component::InterpreterApi,
+    pub slices: bool,
+}
+
 pub(crate) struct EngineRegistry {
     #[cfg(feature = "external-interp")]
-    pub(crate) interpreter: OnceLock<z42_abi::component::InterpreterApi>,
+    pub(crate) interpreter: OnceLock<InterpreterDriver>,
     baseline: OnceLock<&'static dyn BaselineEngine>,
     jit_engine: OnceLock<&'static dyn Engine>,
     jit_config: OnceLock<JitConfig>,

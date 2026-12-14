@@ -41,3 +41,45 @@ fn returns_and_throws_preserve_registers_without_touching_branches() {
         assert_eq!(decode_exit::<()>(&term, &[], 0, |_| panic!(), |_| panic!()), Ok(expected));
     }
 }
+
+#[test]
+fn component_slices_resume_once_and_return_the_next_pc() {
+    let mut visited = Vec::new();
+    let mut slices = 0;
+    let result = super::dispatch(3, 7, |block, offset| {
+        slices += 1;
+        super::dispatch_slice(block, offset, |pc, start| {
+            visited.push((pc, start));
+            if visited.len() == 131 {
+                Err(pc)
+            } else {
+                Ok((pc + 1) % 5)
+            }
+        })
+    });
+    assert!(slices > 1);
+    assert_eq!(result, 3);
+    for (i, &(pc, start)) in visited.iter().enumerate() {
+        assert_eq!(pc, (i + 3) % 5);
+        assert_eq!(start, if i == 0 { 7 } else { 0 });
+    }
+}
+
+#[test]
+fn component_slice_stops_at_first_exit_including_last_block() {
+    let mut limit = 0;
+    assert_eq!(super::dispatch_slice::<()>(0, 0, |pc, _| {
+        limit += 1;
+        Ok(pc + 1)
+    }), Ok(limit));
+    assert!(limit > 1);
+    for stop in [1, limit / 2, limit] {
+        let mut calls = 0;
+        let exit = super::dispatch_slice(0, 0, |pc, _| {
+            calls += 1;
+            if calls == stop { Err("suspended") } else { Ok(pc + 1) }
+        });
+        assert_eq!(exit, Err("suspended"));
+        assert_eq!(calls, stop);
+    }
+}

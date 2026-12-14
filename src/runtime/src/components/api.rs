@@ -62,13 +62,15 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
         {
             #[cfg(feature = "external-interp")]
             {
-                use z42_abi::component::{InterpreterApi, INTERP_COMPONENT};
+                use z42_abi::component::{InterpreterApi, InterpreterSlices, INTERP_COMPONENT};
                 let api = components.lease::<InterpreterApi>(INTERP_COMPONENT, ctx.core_arc())?
                     .ok_or_else(|| anyhow::anyhow!("missing interpreter interface"))?;
                 let code = components.execution_code(ExecutionRole::Baseline)
                     .ok_or_else(|| anyhow::anyhow!("missing interpreter code lease"))?;
                 ctx.core().exec().engines.retain_code(code);
-                ctx.core().exec().engines.interpreter.set(*api)
+                let slices = components.lease::<InterpreterSlices>(INTERP_COMPONENT, ctx.core_arc())?.is_some();
+                let driver = crate::exec::engine::InterpreterDriver { api: *api, slices };
+                ctx.core().exec().engines.interpreter.set(driver)
                     .map_err(|_| anyhow::anyhow!("interpreter already attached"))?;
             }
             ctx.core().exec().engines.register_baseline(&crate::exec::interp::engine::ENGINE)?;

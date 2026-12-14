@@ -53,6 +53,29 @@ pub(crate) fn hash_struct_payload(bytes: &[u8], refs: &[Value]) -> i64 {
     hash_refs(hash_bytes(FNV_OFFSET, bytes), refs)
 }
 
+/// Hash primitive-only boxes in storage order. Use the same aligned atomic
+/// widths and ordering as Cells::copy_out, without staging the whole payload.
+#[inline]
+pub(crate) fn hash_primitive_cells(cells: super::Cells<'_>) -> i64 {
+    use std::sync::atomic::Ordering;
+    let mut h = FNV_OFFSET;
+    let mut off = 0;
+    while cells.len() - off >= 8 {
+        h = hash_bytes(h, &cells.load_word(off, Ordering::Acquire).to_ne_bytes());
+        off += 8;
+    }
+    for width in [4, 2, 1] {
+        if cells.len() - off >= width {
+            let bits = cells.load_bits(off, width).expect("aligned primitive tail");
+            let bytes = bits.to_ne_bytes();
+            let start = if cfg!(target_endian = "big") { 8 - width } else { 0 };
+            h = hash_bytes(h, &bytes[start..start + width]);
+            off += width;
+        }
+    }
+    hash_refs(h, &[])
+}
+
 fn hash_bytes(mut h: u32, bytes: &[u8]) -> u32 {
     for &byte in bytes {
         h = (h ^ u32::from(byte)).wrapping_mul(FNV_PRIME);
