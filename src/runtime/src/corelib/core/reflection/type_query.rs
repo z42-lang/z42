@@ -118,14 +118,24 @@ pub(crate) fn type_generic_definition(ctx: &VmContext, ty: &Value) -> Result<Val
 /// zbc TYPE section carries each class's directly-declared interface names), so
 /// walk the base chain and aggregate each ancestor's interfaces (most-derived
 /// first), matching C# `GetInterfaces()` which includes inherited interfaces.
-/// Dedup by name (a class re-declaring a base's interface appears once). Each
-/// name becomes a name-only `Std.Type` via `make_type_from_name`. Transitive
-/// interface implementation via BFS (add-reflection-transitive-interfaces).
+/// Deduplicate by reflected identity and expand inherited interfaces breadth first.
 pub(crate) fn type_interfaces(ctx: &VmContext, ty: &Value) -> Value {
+    let mut out = Vec::new();
+    let mut roots = ctx.heap().pinned_roots();
+    visit_interfaces(ctx, ty, |interface| {
+        roots.pin(interface);
+        out.push(interface);
+        false
+    });
+    ctx.heap().alloc_array(out)
+}
+
+/// Stop on the first matching interface when no result array is needed.
+fn visit_interfaces(ctx: &VmContext, ty: &Value, mut matches: impl FnMut(Value) -> bool) -> bool {
     // Same as `type_base`: the instantiation descriptor lists its interfaces substituted.
     let td = match instantiation_desc(ctx, ty).or_else(|| type_handle_of(ty)) {
         Some(t) => t,
-        None => return ctx.heap().alloc_array(Vec::new()),
+        None => return false,
     };
     let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
     let private = (assembly != AssemblyId::ROOT).then(|| SignatureScope::new(ctx, assembly, None, &[]));
@@ -136,7 +146,10 @@ pub(crate) fn type_interfaces(ctx: &VmContext, ty: &Value) -> Value {
     // Seed the queue with the interfaces declared along the class base chain
     // (most-derived first), then BFS-expand each interface's own base interfaces
     // (add-reflection-transitive-interfaces) so the result is the transitive
-    // closure. Dedup by FQ name.
+    // closure. Keep the declaring substitution until the type is materialized:
+    // converting an argument to a name can bind it to a different assembly.
+    let scopes = type_handle_of(ty).filter(|td| !td.type_params().is_empty())
+        .map(|definition| MemberScopes::new(ctx, ty, &definition));
     let reflected_args = if td.has_bound_ancestry_metadata() && td.type_args().is_empty() {
         type_value_name(ty).map(|name| crate::object::type_args_from_name(&name))
     } else {
@@ -145,12 +158,17 @@ pub(crate) fn type_interfaces(ctx: &VmContext, ty: &Value) -> Value {
     let mut queue = VecDeque::new();
     let mut cur = Some(td);
     let mut instance_args = reflected_args.unwrap_or_default();
+    let mut bases = HashSet::new();
     while let Some(c) = cur {
+        if !bases.insert(c.name.clone()) { break; }
         let args = if instance_args.is_empty() { c.type_args() } else { &instance_args };
-        if let Some(names) = c.bound_interfaces(args) {
-            queue.extend(names.map(|name| (name.into_owned(), false)));
+        let subst = scopes.as_ref().and_then(|scopes| scopes.for_class(&c));
+        let owner = subst.map_or(c.as_ref(), |s| s.definition.as_ref());
+        let bindings = if subst.is_some() { owner.type_params() } else { args };
+        if let Some(names) = owner.bound_interfaces(bindings) {
+            queue.extend(names.map(|name| (name.into_owned(), false, subst)));
         } else {
-            queue.extend(c.interfaces().iter().map(|name| (name.to_string(), true)));
+            queue.extend(c.interfaces().iter().map(|name| (name.to_string(), true, None)));
         }
         // add-crosspkg-impl-reflection (unify P1-e): traits added to this class
         // via cross-package `impl Trait for Type` (IMPL section of loaded
@@ -159,7 +177,7 @@ pub(crate) fn type_interfaces(ctx: &VmContext, ty: &Value) -> Value {
         let target = crate::zpkg::index::type_names::erased(&c.name);
         if private.as_ref().is_none_or(|scope| scope.definition_assembly(target) == AssemblyId::ROOT) {
             for tr in ctx.loader().impl_traits_for(target) {
-                queue.push_back((tr, true));
+                queue.push_back((tr, true, None));
             }
         }
         let projected = c.projected_base_name(args);
@@ -172,21 +190,24 @@ pub(crate) fn type_interfaces(ctx: &VmContext, ty: &Value) -> Value {
             None => break,
         }
     }
-    let mut out = Vec::new();
     let mut seen = HashSet::new();
-    while let Some((name, expand)) = queue.pop_front() {
-        if !seen.insert(name.clone()) {
-            continue;
-        }
-        out.push(match &private {
-            Some(scope) => scope.materialize(&name),
-            None => make_type_from_name(ctx, &name),
-        });
+    while let Some((name, expand, subst)) = queue.pop_front() {
+        let interface = match (subst, &private) {
+            (Some(s), _) => {
+                let owner = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(&s.reflected_type));
+                SignatureScope::new(ctx, owner, Some(s), &[]).materialize(&name)
+            }
+            (None, Some(scope)) => scope.materialize(&name),
+            (None, None) => make_type_from_name(ctx, &name),
+        };
+        let key = reflected_type_key(&interface).unwrap_or_else(|| ReflectedTypeKey::Symbol(name.as_str().into()));
+        if !seen.insert(key) { continue; }
+        if matches(interface) { return true; }
         if let Some(itd) = expand.then(|| resolve(&name)).flatten() {
-            queue.extend(itd.interfaces().iter().map(|name| (name.to_string(), true)));
+            queue.extend(itd.interfaces().iter().map(|name| (name.to_string(), true, None)));
         }
     }
-    ctx.heap().alloc_array(out)
+    false
 }
 
 /// `__type_members(typeObj) -> MemberInfo[]` — fields, then methods, then
@@ -351,6 +372,24 @@ pub(crate) fn type_is_assignable_from(ctx: &VmContext, this: &Value, c: &Value) 
             _ => true,
         };
     }
+    use super::super::assemblyloadcontext::type_asm_id;
+    if type_asm_id(std::slice::from_ref(c)) != AssemblyId::ROOT {
+        let Some(target) = identities.0.as_ref() else { return false };
+        // A name-only walk through the root module loses the defining assembly and
+        // the actual arguments of projected bases. Follow the reflected types instead.
+        let mut roots = ctx.heap().pin_all([*this, *c]);
+        let mut current = *c;
+        let mut seen = HashSet::new();
+        while let Some(td) = type_handle_of(&current) {
+            if !seen.insert(td.id) { break; }
+            current = type_base(ctx, &current);
+            if matches!(current, Value::Null) { break; }
+            if reflected_type_key(&current).as_ref() == Some(target) { return true; }
+            roots.pin(current);
+        }
+        return visit_interfaces(ctx, c, |ty| reflected_type_key(&ty).as_ref() == Some(target));
+    }
+    if type_asm_id(std::slice::from_ref(this)) != AssemblyId::ROOT { return false; }
     match (type_handle_of(this), type_handle_of(c)) {
         (Some(_), Some(_)) => match ctx.module() {
             Some(m) => crate::exec::ops::is_subclass_or_eq_td(

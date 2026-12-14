@@ -212,11 +212,14 @@ fn base_type_preserves_private_declarations_across_collectible_assemblies() {
         set_type_asm_id(&ty, assembly);
         let parent = type_base(&ctx, &ty);
         assert_eq!(type_handle_of(&parent).unwrap().id, base.id);
+        assert!(type_is_assignable_from(&ctx, &parent, &ty));
+        assert!(!type_is_assignable_from(&ctx, &make_type_object(&ctx, root.clone()), &ty));
         assert_eq!(type_asm_id(&[parent]), assembly);
         let Value::Array(list) = type_query::type_interfaces(&ctx, &ty) else { panic!() };
         let interfaces: Vec<_> = list.borrow().iter_boxed().collect();
         assert_eq!(interfaces.len(), 1);
         assert_eq!(type_handle_of(&interfaces[0]).unwrap().id, interface.id);
+        assert!(type_is_assignable_from(&ctx, &interfaces[0], &ty));
         assert_eq!(type_asm_id(&interfaces), assembly);
     }
     let parent = type_base(&ctx, &root_child);
@@ -326,6 +329,7 @@ fn projected_base_uses_private_definition_and_exact_argument() {
         set_type_asm_id(&ty, assembly);
         let base = type_base(&ctx, &ty);
         assert_eq!(type_handle_of(&base).unwrap().id, parent.id);
+        assert!(type_is_assignable_from(&ctx, &base, &ty));
         assert_eq!(type_asm_id(&[base]), assembly);
         let Value::Array(args) = type_query::type_generic_args(&ctx, &base) else { panic!() };
         let arg = args.borrow().iter_boxed().next().unwrap();
@@ -361,4 +365,38 @@ fn projected_member_keeps_private_generic_and_sibling_argument() {
     let Value::Array(args) = type_query::type_generic_args(&ctx, &projected) else { panic!() };
     let ids: Vec<_> = args.borrow().iter_boxed().map(|v| type_handle_of(&v).unwrap().id).collect();
     assert_eq!(ids, [arg.id, sibling.id]);
+}
+
+#[test]
+fn private_interface_projection_preserves_the_supplied_argument_identity() {
+    use crate::corelib::core::assemblyloadcontext::set_type_asm_id;
+    let ctx = reflection_cache_context();
+    let argument = make_type_object(&ctx, declaration("Demo.Arg"));
+    let sibling = declaration("Demo.Arg");
+    let interface = declaration("Plugin.IBox");
+    let mut child = declaration("Plugin.Child");
+    Arc::get_mut(&mut child).unwrap().cold = Some(Box::new(TypeDescCold {
+        type_params: Box::new(["T".into()]),
+        custom_attributes: Box::new([crate::zpkg::ir::AttributeRef {
+            type_name: "$InterfaceTemplate".into(),
+            factory_func: "Plugin.IBox<$cta:0@Plugin.Child>".into(),
+        }]),
+        ..Default::default()
+    }));
+    let assembly = private_assembly(&ctx, &[&child, &interface, &sibling]);
+    let instantiate = |definition: &Arc<TypeDesc>, arg| {
+        let ty = super::type_object::build_constructed_type(
+            &ctx, Some(definition.clone()), definition.name.clone(), vec![arg],
+        );
+        set_type_asm_id(&ty, assembly);
+        ty
+    };
+    let source = instantiate(&child, argument);
+    let target = instantiate(&interface, argument);
+    let wrong = instantiate(&interface, make_type_object(&ctx, sibling));
+    let Value::Array(list) = type_query::type_interfaces(&ctx, &source) else { panic!() };
+    let actual = list.borrow().iter_boxed().next().unwrap();
+    assert_eq!(reflected_type_key(&actual), reflected_type_key(&target));
+    assert!(type_is_assignable_from(&ctx, &target, &source));
+    assert!(!type_is_assignable_from(&ctx, &wrong, &source));
 }

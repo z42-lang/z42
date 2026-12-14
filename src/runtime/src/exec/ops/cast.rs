@@ -74,9 +74,18 @@ pub fn as_cast(
                 || isa_object(ctx, &module.type_registry, b.type_desc(), b.type_args_handle(), target, key);
             Ok(if matches { value } else { Value::Null })
         }
-        Value::StructRefHeap { idx, frame_id: owner } =>
-            super::structs::copy_struct_view_out(ctx, frame_id(), *idx, *owner),
-        Value::StructRef { .. } | Value::Null => Ok(value),
+        Value::StructRefHeap { idx, frame_id: owner } => {
+            let name = super::structs::struct_view_type_name(ctx, *idx, *owner)?;
+            if !struct_type_matches(ctx, &module.type_registry, &name, target) {
+                return Ok(Value::Null);
+            }
+            super::structs::copy_struct_view_out(ctx, frame_id(), *idx, *owner)
+        }
+        Value::StructRef { idx, frame_id } => {
+            let matches = checked_slot_matches(ctx, &module.type_registry, *idx, *frame_id, target)?;
+            Ok(if matches { value } else { Value::Null })
+        }
+        Value::Null => Ok(value),
         other if reference_or_primitive_matches(ctx, module, other, target, key) => Ok(value),
         _ => Ok(Value::Null),
     }
@@ -355,8 +364,27 @@ pub(crate) fn struct_ref_isa(
     if class_name == "Std.Object" || class_name == "Object" {
         return true;
     }
-    let Ok(name) = ctx.exec().with_struct_slot(idx, frame_id, |slot| slot.type_name.clone()) else { return false };
-    &*name == class_name || is_subclass_or_eq_td(ctx, registry, &name, class_name)
+    checked_slot_matches(ctx, registry, idx, frame_id, class_name).unwrap_or(false)
+}
+
+fn checked_slot_matches(
+    ctx: &VmContext,
+    registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
+    idx: u32, frame_id: u32, target: &str,
+) -> anyhow::Result<bool> {
+    // Resolve ancestry only after releasing the arena lock. Exact casts need no clone.
+    let other = ctx.exec().with_struct_slot(idx, frame_id, |slot| {
+        (slot.type_name.as_ref() != target && !is_object_root(target)).then(|| slot.type_name.clone())
+    })?;
+    Ok(other.is_none_or(|name| is_subclass_or_eq_td(ctx, registry, &name, target)))
+}
+
+fn struct_type_matches(
+    ctx: &VmContext,
+    registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
+    name: &str, target: &str,
+) -> bool {
+    is_object_root(target) || is_subclass_or_eq_td(ctx, registry, name, target)
 }
 
 /// Test a projected struct value using the type of the viewed storage.
@@ -366,8 +394,7 @@ pub(crate) fn struct_view_isa(
     idx: u32, frame_id: u32, class_name: &str,
 ) -> bool {
     let Ok(name) = super::structs::struct_view_type_name(ctx, idx, frame_id) else { return false };
-    class_name == "Std.Object" || class_name == "Object"
-        || &*name == class_name || is_subclass_or_eq_td(ctx, registry, &name, class_name)
+    struct_type_matches(ctx, registry, &name, class_name)
 }
 
 /// Front cache, then the memo / walk. `td.id` is resolved; `key` is `target`'s key.
