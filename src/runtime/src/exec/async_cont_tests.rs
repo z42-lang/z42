@@ -350,3 +350,142 @@ fn blocking_boundary_preserves_managed_throws_but_fatal_wins_over_suspension() {
     assert!(error.to_string().contains("failed during dispatch"));
     assert!(!vm.exec().has_async_cont());
 }
+
+fn resume_target(reg: Option<u32>) -> Module {
+    build_module(vec![build_fn("Restore", 0, 4, vec![BasicBlock {
+        label: "entry".into(),
+        instructions: vec![],
+        terminator: Terminator::Ret { reg },
+    }], vec![])])
+}
+
+fn restored_structs(vm: &VmContext, values: &[Value], sret: bool) -> ObjRef {
+    let meta = crate::object::ContinuationMeta::new_frame(
+        None, "Restore".into(), 0, 0, 3, 0, sret, None,
+        (0..values.len() as u16).collect(), vec![true; values.len()].into(), Box::new([]),
+    );
+    let Value::Object(head) = crate::object::alloc_continuation(vm.heap(), meta.into(), values)
+        else { panic!("missing continuation") };
+    head
+}
+
+fn resume_box(vm: &VmContext) -> Value {
+    let td = crate::exec::ops::structs::boxing_tests::register_struct(vm, "Demo.Restored", 8, &[]);
+    crate::object::box_struct(vm.heap(), td, &[7; 8], &[]).unwrap()
+}
+
+#[test]
+fn resume_scratch_releases_unboxed_aliases_without_popping_caller_slots() {
+    let vm = VmContext::new();
+    let m = resume_target(None);
+    let value = resume_box(&vm);
+    let _pin = vm.heap().pin_all([value]);
+    let _caller = crate::exec::ops::structs::struct_alloc_val(&vm, 1, "Demo.Restored", 8);
+    let mark = vm.exec().struct_arena_mark();
+    for _ in 0..16 {
+        let head = restored_structs(&vm, &[value, value], false);
+        assert!(matches!(resume_continuation_step(&vm, &m, head).unwrap(),
+            ContinuationStep::Completed(ExecOutcome::Returned(None))));
+        assert_eq!(vm.exec().struct_arena_mark(), mark);
+    }
+}
+
+#[test]
+fn resume_scratch_rolls_back_partial_unboxing_on_bad_live_slot() {
+    let vm = VmContext::new();
+    let head = restored_structs(&vm, &[resume_box(&vm), Value::Null], false);
+    assert!(resume_continuation_step(&vm, &resume_target(None), head).is_err());
+    assert_eq!(vm.exec().struct_arena_mark(), 0);
+}
+
+#[test]
+fn resume_scratch_rolls_back_when_struct_delivery_fails() {
+    let vm = VmContext::new();
+    let head = restored_structs(&vm, &[resume_box(&vm)], true);
+    assert!(resume_continuation_step(&vm, &resume_target(None), head).is_err());
+    assert_eq!(vm.exec().struct_arena_mark(), 0);
+}
+
+#[test]
+fn resume_scratch_thrown_input_survives_the_first_safepoint() {
+    let vm = VmContext::new();
+    let m = resume_target(None);
+    let head = restored_structs(&vm, &[], false);
+    // No handler and no object fields: observe liveness only via the weak handle.
+    let thrown = vm.heap().alloc_array(vec![]);
+    let weak = vm.heap().make_weak(&thrown).unwrap();
+    let before = vm.heap().stats().gc_cycles;
+    vm.core().threads().request_auto_collect_for_test();
+    vm.threads().force_safepoint();
+    let step = super::resume_continuation_with_input(
+        &vm, &m, head, super::StepInput::Thrown(thrown),
+    ).unwrap();
+    assert!(vm.heap().stats().gc_cycles > before);
+    assert!(vm.heap().upgrade_weak(&weak).is_some());
+    assert!(matches!(step, ContinuationStep::Completed(ExecOutcome::Thrown(v)) if v == thrown));
+
+    // After propagation no interpreter root should retain the exception.
+    let next = restored_structs(&vm, &[], false);
+    vm.core().threads().request_auto_collect_for_test();
+    vm.threads().force_safepoint();
+    resume_continuation_step(&vm, &m, next).unwrap();
+    assert!(vm.heap().upgrade_weak(&weak).is_none());
+}
+
+#[test]
+fn resume_scratch_boxes_escaping_local_and_delivered_struct() {
+    for sret in [false, true] {
+        let vm = VmContext::new();
+        let m = resume_target(Some(if sret { 3 } else { 0 }));
+        let value = resume_box(&vm);
+        let head = restored_structs(&vm, &[value], sret);
+        let step = super::resume_continuation_with_input(
+            &vm, &m, head, super::StepInput::Value(value),
+        ).unwrap();
+        let ContinuationStep::Completed(ExecOutcome::Returned(Some(Value::BoxedStruct(obj)))) = step
+            else { panic!("returned a stale slot instead of a boxed value") };
+        assert_eq!(vm.exec().struct_arena_mark(), 0);
+        assert_eq!(crate::object::snapshot_struct_box(&obj).1, [7; 8]);
+    }
+}
+
+#[test]
+fn resume_scratch_preserves_caller_owned_return_slot() {
+    let vm = VmContext::new();
+    let value = resume_box(&vm);
+    let caller = crate::exec::ops::structs::struct_alloc_val(&vm, 1, "Demo.Restored", 8);
+    let head = restored_structs(&vm, &[value], false);
+    let step = super::resume_continuation_with_input(
+        &vm, &resume_target(Some(3)), head, super::StepInput::Value(caller),
+    ).unwrap();
+    let ContinuationStep::Completed(ExecOutcome::Returned(Some(result))) = step
+        else { panic!("expected caller slot") };
+    use crate::exec::ops::object::struct_leaf::as_struct_ref;
+    assert_eq!(as_struct_ref(&result, "result").unwrap(), as_struct_ref(&caller, "caller").unwrap());
+    assert_eq!(vm.exec().struct_arena_mark(), 1);
+}
+
+#[test]
+fn resume_scratch_recaptures_restored_struct_before_yielding_again() {
+    let vm = VmContext::new();
+    let builtin = |dst, name: &str, args: &[u32]| Instruction::Builtin(Box::new(BuiltinInsn {
+        dst, name: name.into(), args: args.into(),
+    }));
+    let m = build_module(vec![build_fn("Restore", 0, 4, vec![BasicBlock {
+        label: "entry".into(),
+        instructions: vec![
+            builtin(1, "__async_yield", &[]),
+            builtin(2, "__async_suspend", &[1]),
+        ],
+        terminator: Terminator::Ret { reg: Some(0) },
+    }], vec![])]);
+    let head = restored_structs(&vm, &[resume_box(&vm)], false);
+    let ContinuationStep::Yielded { head } = resume_continuation_step(&vm, &m, head).unwrap()
+        else { panic!("expected a second suspension") };
+    assert_eq!(vm.exec().struct_arena_mark(), 0);
+    let step = resume_continuation_step(&vm, &m, head).unwrap();
+    let ContinuationStep::Completed(ExecOutcome::Returned(Some(Value::BoxedStruct(obj)))) = step
+        else { panic!("lost the restored value after yielding again") };
+    assert_eq!(crate::object::snapshot_struct_box(&obj).1, [7; 8]);
+    assert_eq!(vm.exec().struct_arena_mark(), 0);
+}
