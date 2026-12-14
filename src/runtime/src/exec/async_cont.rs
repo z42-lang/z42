@@ -2,8 +2,7 @@
 //! inner-loop resumption, and `sync` blocking bridge (`block_on_continuation`).
 
 use crate::exec::builtin_abi::BuiltinError;
-use crate::exec::ops::object::struct_leaf::as_struct_ref;
-use crate::exec::ops::structs::{box_struct_slot, struct_copy_val, unbox_struct};
+use crate::exec::ops::structs::box_struct_slot;
 use crate::exec::outcome::ExecOutcome;
 use crate::metadata::dispatch::fn_by_id;
 use crate::metadata::{Function, Module};
@@ -336,27 +335,17 @@ pub(crate) fn deliver_sync_await_result(
         )),
         ExecOutcome::Returned(ret_opt) => {
             let ret_val = ret_opt.unwrap_or(Value::Null);
-            if let Value::StructRef { idx, frame_id } = *raw {
-                let _pin = ctx.heap().pin_all([ret_val]);
+            if matches!(raw, Value::StructRef { .. }) {
                 let source = match ret_val {
-                    Value::BoxedStruct(gc) | Value::Object(gc) => {
-                        unbox_struct(ctx, frame_id, &gc)
-                            .map_err(|e| BuiltinError::Internal(e.to_string()))?
-                    }
-                    Value::StructRef { .. } => ret_val,
+                    Value::Object(gc) => Value::BoxedStruct(gc),
+                    Value::BoxedStruct(_) | Value::StructRef { .. } => ret_val,
                     other => {
                         return Err(BuiltinError::Internal(format!(
                             "__sync_await sret: expected boxed struct result, got {other:?}"
                         )));
                     }
                 };
-                let size = ctx
-                    .exec()
-                    .with_struct_slot(idx, frame_id, |slot| slot.layout.size as u32)
-                    .map_err(|e| BuiltinError::Internal(e.to_string()))?;
-                let _ = as_struct_ref(raw, "__sync_await caller sret")
-                    .map_err(|e| BuiltinError::Internal(e.to_string()))?;
-                struct_copy_val(ctx, raw, &source, size)
+                crate::exec::indirect_return::copy_return(ctx, raw, source, "__sync_await caller sret")
                     .map_err(|e| BuiltinError::Internal(e.to_string()))?;
                 Ok(*raw)
             } else {

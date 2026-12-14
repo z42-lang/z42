@@ -119,7 +119,7 @@ pub(super) fn object_inline_struct_field_get(
         }
     }
     let class_name = rc.type_desc().name.to_string();
-    let resolve = |n: &str| ctx.loader().try_lookup_type(n);
+    let resolve = |n: &str| ctx.loader().resolve_type(n);
     // `struct_field_fq` returns the field type's **fully-qualified** struct name (or
     // `None` for a primitive / reference field → ordinary slot path).
     let struct_type = match named_struct_layout::struct_field_fq(&resolve, &class_name, name) {
@@ -208,7 +208,7 @@ pub(super) fn object_inline_struct_field_set(
         }
     }
     let class_name = rc.type_desc().name.to_string();
-    let resolve = |n: &str| ctx.loader().try_lookup_type(n);
+    let resolve = |n: &str| ctx.loader().resolve_type(n);
     // `struct_field_fq` returns the field type's fully-qualified struct name.
     let struct_type = match named_struct_layout::struct_field_fq(&resolve, &class_name, name) {
         Some(fq) => fq,
@@ -292,7 +292,7 @@ pub(super) fn write_struct_leaf(
     if crate::object::value::is_storage_name(&leaf.type_name) {
         bail!("FieldInfo.SetValue: union field reflection requires runtime type metadata");
     }
-    let resolve = |n: &str| ctx.loader().try_lookup_type(n);
+    let resolve = |n: &str| ctx.loader().resolve_type(n);
     let nested = named_struct_layout::compute(&resolve, &leaf.type_name)?;
     if nested.ref_offsets.iter().any(|&nro| parent.ref_index(leaf.byte_off + nro).is_none()) {
         bail!("struct field reflection: nested ref leaf offset not in parent bitmap");
@@ -318,7 +318,7 @@ pub(super) fn write_struct_leaf(
 fn check_empty_struct_write(ctx: &VmContext, field: &str, name: &str, value: &Value) -> Result<bool> {
     use crate::zpkg::index::type_names::{canonical, erased};
     let name = canonical(name);
-    let Some(td) = ctx.loader().try_lookup_type(erased(&name)) else { return Ok(false) };
+    let Some(td) = ctx.loader().resolve_type(erased(&name)) else { return Ok(false) };
     if !td.is_zero_payload_struct() {
         return Ok(false);
     }
@@ -339,7 +339,7 @@ pub(super) fn boxed_struct_field_set(
 ) -> Result<Value> {
     use crate::object::prim_width;
     let type_name = gc.type_desc().name.to_string();
-    let resolve = |n: &str| ctx.loader().try_lookup_type(n);
+    let resolve = |n: &str| ctx.loader().resolve_type(n);
     let comp = named_struct_layout::compute(&resolve, &type_name)?;
     if let Some(sl) = gc.type_desc().struct_layout() {
         comp.validate_against(&sl, &type_name)?;

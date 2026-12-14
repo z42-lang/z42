@@ -297,40 +297,22 @@ fn invoke_function_mode(
 
     invoke_arity_check(&func.name, func.param_count, call_args.len()).map_err(BuiltinError::from_exception)?;
 
-    let mut sret_args_buf: Option<Vec<Value>> = None;
-    let mut sret_slot: Option<(u32, u32)> = None;
-    if func.method_flags & crate::zpkg::ir::METHOD_FLAG_SRET != 0 {
-        let descriptor = ctx.loader().try_lookup_type(&func.ret_type).ok_or_else(|| {
-            BuiltinError::from_exception(anyhow::anyhow!(
-                "MethodInfo.Invoke: unknown sret type `{}`",
-                func.ret_type
-            ))
-        })?;
-        let layout = descriptor.struct_layout().ok_or_else(|| {
-            BuiltinError::from_exception(anyhow::anyhow!(
-                "MethodInfo.Invoke: `{}` has no struct layout",
-                func.ret_type
-            ))
-        })?;
-        let fid = ctx.exec().next_frame_id();
-        let slot = crate::exec::ops::structs::struct_alloc_val(
-            ctx,
-            fid,
-            descriptor.name.as_str(),
-            layout.size as u32,
-        );
-        let (idx, owner) = crate::exec::ops::object::struct_leaf::as_struct_ref(&slot, "reflective sret")
-            .map_err(BuiltinError::from_exception)?;
-        sret_slot = Some((idx, owner));
-        let mut buf = call_args.to_vec();
-        buf.push(slot);
-        sret_args_buf = Some(buf);
-    }
-
-    let effective_args = sret_args_buf.as_deref().unwrap_or(call_args);
+    let invoke = |args: &[Value]| {
+        exec::invoke_args(ctx, module, func, CallArgs::Values(args), method_type_args)
+    };
     #[cfg_attr(not(feature = "interp"), allow(unused_mut))]
-    let mut outcome = exec::invoke_args(ctx, module, func, CallArgs::Values(effective_args), method_type_args)
-        .map_err(BuiltinError::from_exception)?;
+    let mut outcome = if exec::indirect_return::needs_boxed_return(func, call_args.len()) {
+        exec::indirect_return::with_boxed_return(
+            ctx, module, func, ctx.exec().next_frame_id(), "MethodInfo.Invoke", |slot| {
+                let mut args = Vec::with_capacity(call_args.len() + 1);
+                args.extend_from_slice(call_args);
+                args.push(slot);
+                invoke(&args)
+            },
+        )
+    } else {
+        invoke(call_args)
+    }.map_err(BuiltinError::from_exception)?;
     if matches!(outcome, ExecOutcome::Suspended) {
         if allow_suspend {
             return Ok(Value::Null);
@@ -339,21 +321,11 @@ fn invoke_function_mode(
         {
             outcome = crate::exec::async_cont::block_on_continuation(ctx, module)
                 .map_err(BuiltinError::from_exception)?;
-            // `resume_function_body` already boxed any sret result into `Returned(Some(BoxedStruct))`.
-            sret_slot = None;
         }
     }
 
     match outcome {
-        ExecOutcome::Returned(Some(v)) => Ok(v),
-        ExecOutcome::Returned(None) => {
-            if let Some((idx, owner)) = sret_slot {
-                let boxed = crate::exec::ops::structs::box_struct_slot(ctx, idx, owner)
-                    .map_err(BuiltinError::from_exception)?;
-                return Ok(boxed);
-            }
-            Ok(Value::Null)
-        }
+        ExecOutcome::Returned(value) => Ok(value.unwrap_or(Value::Null)),
         ExecOutcome::Thrown(val) => Err(BuiltinError::Thrown(val)),
         ExecOutcome::Suspended => Err(BuiltinError::from_exception(anyhow::anyhow!(
             "MethodInfo.Invoke: `{}` remained suspended",
