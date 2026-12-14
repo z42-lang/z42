@@ -256,6 +256,8 @@ fn step_fused<const DEBUG: bool>(
         SuperInstr::CmpBr { op, a, b, dst, t_blk, f_blk, typed, unsigned } => {
             let cond = if typed {
                 ops::eval_cmp_i64(op, &frame.regs, a, b, unsigned)
+            } else if unsigned {
+                ops::eval_cmp_u64(op, &frame.regs, a, b)?
             } else {
                 ops::eval_cmp(op, &frame.regs, a, b)?
             };

@@ -149,3 +149,15 @@ fn dispatch_preserves_original_offsets_and_never_replays_a_fused_tail() {
     assert!(fused.is_none());
     assert_eq!(dispatch_range::<false>(&block, &[], 0, 0).0, 0..2);
 }
+
+#[test]
+fn fused_order_preserves_u64_without_typed_integer_loads() {
+    let block = cmp_br_block(2, 0, 1);
+    for (types, typing) in [
+        ([IrType::U64, IrType::I32], false),
+        ([IrType::F64, IrType::U64], true),
+    ] {
+        let plan = SuperInstr::recognize(&block, &BranchTargets::BrCond(3, 4), &types, typing);
+        assert!(matches!(plan, Some(SuperInstr::CmpBr { typed: false, unsigned: true, .. })));
+    }
+}

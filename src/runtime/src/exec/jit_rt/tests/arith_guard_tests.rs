@@ -451,3 +451,35 @@ fn string_helpers_allow_in_place_writes() {
     }
     assert!(matches!(&frame.regs[1], Value::Str(s) if s.as_str() == "42!"));
 }
+
+#[cfg(feature = "jit")]
+#[test]
+fn ordered_comparisons_nan_in_native_and_dynamic_paths() {
+    use crate::zpkg::IrType;
+    for hint in [IrType::F64, IrType::Unknown] {
+        for cmp in [Instruction::Le { dst: 0, a: 1, b: 2 }, Instruction::Ge { dst: 0, a: 2, b: 1 }] {
+            let mut f = func("nan", vec![
+                ConstF64 { dst: 1, val: f64::NAN }, ConstF64 { dst: 2, val: 1.0 }, cmp,
+            ], 0);
+            f.reg_types = Box::new([IrType::Bool, hint, hint]);
+            both_engines(&module_of(&[], vec![f]), "nan", &Value::Bool(false));
+        }
+    }
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn ordered_comparisons_keep_unsigned_domain_with_dynamic_or_float_peer() {
+    use crate::zpkg::IrType;
+    for (peer, hint) in [
+        (ConstI64 { dst: 2, val: 1 }, IrType::Unknown),
+        (ConstF64 { dst: 2, val: 1.0 }, IrType::Unknown),
+        (ConstF64 { dst: 2, val: 1.0 }, IrType::F64),
+    ] {
+        for cmp in [Instruction::Gt { dst: 0, a: 1, b: 2 }, Instruction::Le { dst: 0, a: 2, b: 1 }] {
+            let mut f = func("high", vec![ConstI64 { dst: 1, val: -1 }, peer.clone(), cmp], 0);
+            f.reg_types = Box::new([IrType::Bool, IrType::U64, hint]);
+            both_engines(&module_of(&[], vec![f]), "high", &Value::Bool(true));
+        }
+    }
+}

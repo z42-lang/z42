@@ -79,7 +79,7 @@ loader/package/indices.rs
 
 - **为什么用 `is_integer` 而非 `is_i64`**：编译器把 loop counter emit 成 **I32**，用 I64-only 门
   会让 typed 永不触发（实测：先 `0 typed`，改后每循环 `1 typed`）。narrow int 运行期均 `Value::I64`，
-  故 unchecked i64 提取对全部整型安全；比较仍是 signed-i64，与既有 `numeric_lt` 逐字节一致。
+  任一操作数标为 `U64` 时按无符号域比较。关闭 typed 优化只改变取值方式，保留比较域。
 - **诚实边界**：interp 的 `Value` 是 tagged 枚举，拿不到 JIT「丢 tag、裸 i64」的大头；typed 只省掉
   可预测的判别分支，故是 single-digit% 量级。移动端（iOS/Android/WASM 纯 interp）是主要受益方。
 - **实测**（`04_c2_p1_arith_loop`，interp，同二进制 best-of-7，macOS aarch64）：typed **337.7→327.5ms

@@ -57,12 +57,37 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.switch_to_block(fast_i64);
         let ai = load_payload_i64(self.builder, a_addr);
         let bi = load_payload_i64(self.builder, b_addr);
-        let r = self.builder.ins().icmp(int_cc_for_cmp(kind, false), ai, bi);
+        let unsigned = pair_u64(self.reg_types, a, b);
+        let r = self.builder.ins().icmp(int_cc_for_cmp(kind, unsigned), ai, bi);
         store_const_tag(self.builder, d_addr, TAG_BOOL, r);
         self.builder.ins().jump(done_blk, &[]);
 
         self.builder.switch_to_block(next_blk);
-        let slow_blk = if matches!(kind, CmpKind::Eq | CmpKind::Ne) {
+        // The dynamic helper sees tags only. Widen the U64 payload here while
+        // the static domain is still known, after checking both runtime tags.
+        if unsigned && !matches!(kind, CmpKind::Eq | CmpKind::Ne) {
+            let left = reg_is_u64(self.reg_types, a);
+            let (int_addr, int_ok, float_addr, float_tag) = if left {
+                (a_addr, a_i64, b_addr, tb)
+            } else {
+                (b_addr, b_i64, a_addr, ta)
+            };
+            let mixed = self.builder.create_block();
+            let fallback = self.builder.create_block();
+            let float_ok = self.builder.ins().icmp_imm_s(IntCC::Equal, float_tag, TAG_F64 as i64);
+            let valid = self.builder.ins().band(int_ok, float_ok);
+            self.builder.ins().brif(valid, mixed, &[], fallback, &[]);
+            self.builder.switch_to_block(mixed);
+            let bits = load_payload_i64(self.builder, int_addr);
+            let wide = self.builder.ins().fcvt_from_uint(types::F64, bits);
+            let float = load_payload(self.builder, float_addr, types::F64);
+            let (x, y) = if left { (wide, float) } else { (float, wide) };
+            let result = self.builder.ins().fcmp(float_cc_for_cmp(kind), x, y);
+            store_const_tag(self.builder, d_addr, TAG_BOOL, result);
+            self.builder.ins().jump(done_blk, &[]);
+            self.builder.switch_to_block(fallback);
+        }
+        if matches!(kind, CmpKind::Eq | CmpKind::Ne) {
             let fast_str = self.builder.create_block();
             let next2_blk = self.builder.create_block();
             let a_str = self.builder.ins().icmp_imm_s(IntCC::Equal, ta, TAG_STR as i64);
@@ -93,12 +118,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 .iconst(types::I8, if kind == CmpKind::Eq { 0 } else { 1 });
             store_const_tag(self.builder, d_addr, TAG_BOOL, v);
             self.builder.ins().jump(done_blk, &[]);
-            slow_blk
-        } else {
-            next_blk
-        };
+            self.builder.switch_to_block(slow_blk);
+        }
 
-        self.builder.switch_to_block(slow_blk);
         self.emit_cmp_helper(kind, dst, a, b);
         self.builder.ins().jump(done_blk, &[]);
         self.builder.switch_to_block(done_blk);
