@@ -20,23 +20,23 @@ use super::types::{
     is_terminal_status, TaskEntry, WaitKind, TASK_CANCELED, TASK_COMPLETED, TASK_FAULTED,
     WAIT_CANCELED, WAIT_READY, WAIT_TIMEOUT,
 };
-use super::{read_task_field, write_task_field, TaskRuntime};
+use super::{read_task_field, TaskRuntime};
 
 const SPAWNED_TRACE_DIVIDER: &str = "\n--- End of stack trace from spawned task ---\n";
 
 struct TaskQuantumGuard<'a> {
-    ctx: &'a VmContext,
+    exec: &'a crate::exec::ThreadExecState,
     prev_task: u64,
     prev_shield: bool,
 }
 
 impl<'a> TaskQuantumGuard<'a> {
-    fn enter(ctx: &'a VmContext, task_id: u64, cancel_shielded: bool) -> Self {
-        let prev_task = ctx.exec().set_current_task_id(task_id);
-        let prev_shield = ctx.exec().is_cancel_shielded();
-        ctx.exec().exit_cancel_shield(cancel_shielded);
+    fn enter(exec: &'a crate::exec::ThreadExecState, task_id: u64, cancel_shielded: bool) -> Self {
+        let prev_task = exec.set_current_task_id(task_id);
+        let prev_shield = exec.is_cancel_shielded();
+        exec.exit_cancel_shield(cancel_shielded);
         Self {
-            ctx,
+            exec,
             prev_task,
             prev_shield,
         }
@@ -45,12 +45,12 @@ impl<'a> TaskQuantumGuard<'a> {
 
 impl Drop for TaskQuantumGuard<'_> {
     fn drop(&mut self) {
-        self.ctx.exec().exit_cancel_shield(self.prev_shield);
-        self.ctx.exec().set_current_task_id(self.prev_task);
+        self.exec.exit_cancel_shield(self.prev_shield);
+        self.exec.set_current_task_id(self.prev_task);
     }
 }
 
-pub(crate) fn is_operation_canceled_exception(
+fn is_operation_canceled_exception(
     value: &Value,
     ctx: &VmContext,
     module: &Module,
@@ -110,7 +110,7 @@ pub(crate) fn make_timeout_exception(ctx: &VmContext, module: &Module) -> Value 
 }
 
 /// Stitch the current awaiter's stack trace below a spawned task's exception trace.
-pub(crate) fn stitch_awaiter_stack_trace(exc: &Value, ctx: &VmContext, module: &Module) {
+fn stitch_awaiter_stack_trace(exc: &Value, ctx: &VmContext, module: &Module) {
     let Value::Object(rc) = exc else {
         return;
     };
@@ -238,9 +238,16 @@ impl TaskRuntime {
         target_task_id: u64,
         target: &ObjRef,
     ) -> StepInput {
-        let Some(status) = self.tasks.observe(target_task_id) else {
+        let Some(status) = self.tasks.observe_terminal(target_task_id) else {
             return StepInput::Value(Value::Null);
         };
+        Self::terminal_input(ctx, module, target, status)
+    }
+
+    pub(super) fn terminal_input(
+        ctx: &VmContext, module: &Module, target: &ObjRef, status: u8,
+    ) -> StepInput {
+        debug_assert!(is_terminal_status(status));
         match status {
             TASK_COMPLETED => StepInput::Value(read_task_field(target, "_result")),
             TASK_FAULTED | TASK_CANCELED => {
@@ -267,10 +274,7 @@ impl TaskRuntime {
             .inspect_err(|error| {
                 // This is a VM failure. Publish the fatal flag before waking waiters,
                 // and never introduce a managed exception into the enclosing scope.
-                if !crate::exec::stack_guard::is_fatal(ctx) {
-                    let _ = crate::exec::stack_guard::fatal_error(ctx, &error.to_string());
-                }
-                self.settle_task(ctx, task_id, TASK_FAULTED, Value::Null, Value::Null);
+                self.fail_task(ctx, task_id, &error.to_string());
             })
     }
 
@@ -290,7 +294,7 @@ impl TaskRuntime {
                 ..
             }
         );
-        let _guard = TaskQuantumGuard::enter(ctx, task_id, cancel_shielded);
+        let _guard = TaskQuantumGuard::enter(ctx.exec(), task_id, cancel_shielded);
 
         let step_result: ContinuationStep = match entry {
             TaskEntry::None | TaskEntry::Promise => return Ok(()),
@@ -354,7 +358,7 @@ impl TaskRuntime {
                 self.complete_task(ctx, module, task_id, outcome);
             }
             ContinuationStep::Yielded { head } => {
-                let Some((slot_id, rem_head)) = self.take_parked_frame(ctx, head)? else {
+                let Some((slot_id, rem_head)) = self.take_parked_frame(ctx.heap(), head)? else {
                     self.complete_task(ctx, module, task_id, ExecOutcome::Returned(None));
                     return Ok(());
                 };
@@ -379,74 +383,55 @@ impl TaskRuntime {
         task_id: u64,
         outcome: ExecOutcome,
     ) {
+        if crate::exec::stack_guard::is_fatal(ctx) {
+            self.settle_task(ctx.heap(), task_id, TASK_FAULTED, Value::Null);
+            return;
+        }
         let mut pinned_result = ctx.heap().pinned_roots();
-        let (final_status, res_val, exc_val) = match outcome {
+        let (final_status, payload) = match outcome {
             ExecOutcome::Returned(v) => {
                 let val = v.unwrap_or(Value::Null);
                 pinned_result.pin(val);
-                (TASK_COMPLETED, val, Value::Null)
+                (TASK_COMPLETED, val)
             }
             ExecOutcome::Thrown(exc) => {
                 pinned_result.pin(exc);
                 let is_canc = is_operation_canceled_exception(&exc, ctx, module)
                     && self
                         .tasks
-                        .with(task_id, |rec| (rec.cancel_requested, rec.active_cancel_node_id))
+                        .with(task_id, |rec| {
+                            // A RunBlocking promise has no cancellation subtree.
+                            (matches!(rec.entry, TaskEntry::Promise) || rec.cancel_requested, rec.active_cancel_node_id)
+                        })
                         .is_some_and(|(requested, node)| requested || self.cancellation.is_canceled(node));
                 let st = if is_canc { TASK_CANCELED } else { TASK_FAULTED };
-                (st, Value::Null, exc)
+                (st, exc)
             }
-            ExecOutcome::Suspended => (TASK_COMPLETED, Value::Null, Value::Null),
+            ExecOutcome::Suspended => {
+                self.fail_task(ctx, task_id, "suspended task reached terminal publication");
+                return;
+            }
         };
 
-        self.settle_task(ctx, task_id, final_status, res_val, exc_val);
+        self.settle_task(ctx.heap(), task_id, final_status, payload);
     }
 
-    fn settle_task(
-        &self,
-        ctx: &VmContext,
-        task_id: u64,
-        final_status: u8,
-        res_val: Value,
-        exc_val: Value,
-    ) {
-        // Claim -> write field -> publish terminal status (see `promise_complete`): an observer
-        // must never see a terminal status before `_result` / `_exception` is written.
+    pub(crate) fn fail_task(&self, ctx: &VmContext, task_id: u64, message: &str) {
+        if !crate::exec::stack_guard::is_fatal(ctx) {
+            let _ = crate::exec::stack_guard::fatal_error(ctx, message);
+        }
+        self.settle_task(ctx.heap(), task_id, TASK_FAULTED, Value::Null);
+    }
+
+    fn settle_task(&self, heap: &crate::gc::Heap, task_id: u64, status: u8, payload: Value) {
         let Some(claim) = self.tasks.claim(task_id, false) else {
             return;
         };
-        if let Some(root) = claim.root {
-            if let Some(Value::Object(task_obj)) = ctx.heap().read_root(root) {
-                if final_status == TASK_COMPLETED {
-                    write_task_field(ctx.heap(), &task_obj, "_result", &res_val);
-                } else {
-                    write_task_field(ctx.heap(), &task_obj, "_exception", &exc_val);
-                }
-            }
-        }
-        let Some(super::task::Published { scope_id, waiters, detached, root, cancel_node_id }) =
-            claim.publish(final_status)
-        else {
-            return;
+        let target = match claim.root.and_then(|root| heap.read_root(root)) {
+            Some(Value::Object(target)) => Some(target),
+            _ => None,
         };
-
-        self.cancellation.release_owner(cancel_node_id);
-
-        if detached {
-            self.active_detached.fetch_sub(1, Ordering::AcqRel);
-        }
-
-        for (slot_id, hint) in waiters {
-            self.win_wait_slot(slot_id, WAIT_READY, hint);
-        }
-
-        if scope_id != 0 {
-            self.on_scope_child_settled(ctx.heap(), scope_id, task_id, final_status, exc_val);
-        }
-        if let Some(root) = root {
-            ctx.heap().unpin_root(root);
-        }
-        self.ready.publish(None);
+        self.publish_completion(heap, claim, target, status, payload);
     }
 
     /// Drive a top-level suspended continuation (`async Main`, `[Test] async void`, REPL, `sync <call>`)
@@ -466,10 +451,10 @@ impl TaskRuntime {
     }
 
     // A sentinel with no caller cannot hand its wait off to a resumer.
-    fn take_parked_frame(&self, ctx: &VmContext, head: ObjRef) -> Result<Option<(u64, ObjRef)>> {
+    fn take_parked_frame(&self, heap: &crate::gc::Heap, head: ObjRef) -> Result<Option<(u64, ObjRef)>> {
         let (slot, frame) = peel_park_sentinel(head)?;
         if frame.is_none() && slot != 0 {
-            drop(self.retire_wait(ctx.heap(), slot));
+            drop(self.retire_wait(heap, slot));
         }
         Ok(frame.map(|head| (slot, head)))
     }
@@ -480,13 +465,20 @@ impl TaskRuntime {
         module: &Module,
         initial_head: ObjRef,
     ) -> Result<ExecOutcome> {
-        let Some((mut root_slot_id, first_head)) = self.take_parked_frame(ctx, initial_head)? else {
+        let Some((mut root_slot_id, first_head)) = self.take_parked_frame(ctx.heap(), initial_head)? else {
             return Ok(ExecOutcome::Returned(None));
         };
         let mut continuation = PersistentRoot::empty(ctx.heap());
         continuation.store(Value::Object(first_head));
 
         loop {
+            // A different worker can terminate the VM while this driver is parked.
+            if let Err(report) = crate::exec::stack_guard::ensure_running(ctx) {
+                if root_slot_id != 0 {
+                    drop(self.retire_wait(ctx.heap(), root_slot_id));
+                }
+                return Err(anyhow::Error::msg(report));
+            }
             self.poll_timers();
 
             let root_ready = self.wait_slots.ready(root_slot_id);
@@ -511,7 +503,7 @@ impl TaskRuntime {
                 match resume_continuation_with_input(ctx, module, head_obj, input)? {
                     ContinuationStep::Completed(outcome) => return Ok(outcome),
                     ContinuationStep::Yielded { head } => {
-                        let Some((next_slot, nh)) = self.take_parked_frame(ctx, head)? else {
+                        let Some((next_slot, nh)) = self.take_parked_frame(ctx.heap(), head)? else {
                             return Ok(ExecOutcome::Returned(None));
                         };
                         continuation.store(Value::Object(nh));
@@ -546,6 +538,7 @@ impl TaskRuntime {
         let saved_task = ctx.exec().set_current_task_id(0);
         let res = (|| -> Result<StepInput> {
             loop {
+                crate::exec::stack_guard::ensure_running(ctx).map_err(anyhow::Error::msg)?;
                 self.poll_timers();
                 let done = self
                     .tasks

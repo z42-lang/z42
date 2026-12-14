@@ -28,10 +28,7 @@ use std::sync::{
 };
 
 pub(crate) use cancel::CancellationRegistry;
-pub(crate) use driver::{
-    is_operation_canceled_exception, make_canceled_exception, make_timeout_exception,
-    stitch_awaiter_stack_trace,
-};
+pub(crate) use driver::{make_canceled_exception, make_timeout_exception};
 pub(crate) use task_object::read_task_field;
 use task_object::write_task_field;
 pub(crate) use timer::monotonic_ns;
@@ -274,7 +271,7 @@ impl TaskRuntime {
 
     pub(crate) fn promise_new(
         self: &Arc<Self>,
-        ctx: &VmContext,
+        heap: &crate::gc::Heap,
         task_val: &Value,
         worker_owned: bool,
     ) -> Result<i64, BuiltinError> {
@@ -284,8 +281,8 @@ impl TaskRuntime {
             ));
         };
         let task_id = self.alloc_id();
-        write_task_field(ctx.heap(), task_obj, "_id", &Value::I64(task_id as i64));
-        let task_obj_root = worker_owned.then(|| ctx.heap().pin_persistent_root(*task_val));
+        write_task_field(heap, task_obj, "_id", &Value::I64(task_id as i64));
+        let task_obj_root = worker_owned.then(|| heap.pin_persistent_root(*task_val));
         self.tasks.insert(
             task_id,
             TaskRecord {
@@ -305,7 +302,7 @@ impl TaskRuntime {
                 waiters: SmallVec::new(),
             },
         );
-        self.track_task_handle(ctx.heap(), task_val, task_id);
+        self.track_task_handle(heap, task_val, task_id);
         Ok(task_id as i64)
     }
 
@@ -330,7 +327,7 @@ impl TaskRuntime {
         module: &Module,
         task_id: u64,
         managed_target: Option<&ObjRef>,
-        mode: i32,
+        mode: i64,
         payload: &Value,
     ) -> Result<bool, BuiltinError> {
         if mode == 1 && matches!(payload, Value::Null) {
@@ -366,19 +363,43 @@ impl TaskRuntime {
         let Some(target) = target else {
             return Err(BuiltinError::Internal("promise completion has no live task handle".into()));
         };
-        let field = if target_status == TASK_COMPLETED { "_result" } else { "_exception" };
-        write_task_field(ctx.heap(), &target, field, &val_to_write);
-        let Some(task::Published { root, waiters, .. }) = claim.publish(target_status) else {
-            return Ok(false);
+        Ok(self.publish_completion(ctx.heap(), claim, Some(target), target_status, val_to_write))
+    }
+
+    /// The single winner writes the managed payload before publishing terminal status.
+    /// No task shard remains locked during heap access or delivery to waiters.
+    fn publish_completion(
+        &self,
+        heap: &crate::gc::Heap,
+        claim: task::Claim<'_>,
+        target: Option<ObjRef>,
+        status: u8,
+        payload: Value,
+    ) -> bool {
+        let task_id = claim.id;
+        if let Some(target) = target {
+            let field = if status == TASK_COMPLETED { "_result" } else { "_exception" };
+            write_task_field(heap, &target, field, &payload);
+        }
+        let Some(task::Published { root, waiters, scope_id, detached, cancel_node_id }) = claim.publish(status) else {
+            return false;
         };
+        self.cancellation.release_owner(cancel_node_id);
+        if detached {
+            self.active_detached.fetch_sub(1, Ordering::AcqRel);
+        }
         for (slot_id, hint) in waiters {
             self.win_wait_slot(slot_id, WAIT_READY, hint);
         }
+        if scope_id != 0 {
+            let fault = if status == TASK_COMPLETED { Value::Null } else { payload };
+            self.on_scope_child_settled(heap, scope_id, task_id, status, fault);
+        }
         if let Some(root) = root {
-            ctx.heap().unpin_root(root);
+            heap.unpin_root(root);
         }
         self.ready.publish(None);
-        Ok(true)
+        true
     }
 
     pub(crate) fn cancel_single_task(&self, task_id: u64) {

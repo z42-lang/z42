@@ -108,16 +108,18 @@ fn task_fixture(ctx: &crate::vm::VmContext, id: i64) -> crate::object::Value {
     let mut field_index = NameIndex::new();
     field_index.insert("_id".into(), 0);
     field_index.insert("_result".into(), 1);
+    field_index.insert("_exception".into(), 2);
     let td = Arc::new(TypeDesc {
         class_flags: 0, visibility: 0, name: "Task".into(), base_name: None,
         fields: vec![
             FieldSlot { name: "_id".into(), type_tag: "long".into(), visibility: 0 },
             FieldSlot { name: "_result".into(), type_tag: "long".into(), visibility: 0 },
+            FieldSlot { name: "_exception".into(), type_tag: "object".into(), visibility: 0 },
         ],
         field_index, vtable: Vec::new(), vtable_index: NameIndex::new(),
         cold: None, id: TypeId::UNRESOLVED,
     });
-    ctx.heap().alloc_object(td, vec![Value::I64(id), Value::Null], NativeData::None)
+    ctx.heap().alloc_object(td, vec![Value::I64(id), Value::Null, Value::Null], NativeData::None)
 }
 
 #[test]
@@ -126,7 +128,7 @@ fn completion_claim_rolls_back_and_publishes_late_subscribers_once() {
     let ctx = crate::vm::VmContext::new();
     let rt = Arc::new(TaskRuntime::new());
     let task = task_fixture(&ctx, 0);
-    let id = rt.promise_new(&ctx, &task, true).unwrap() as u64;
+    let id = rt.promise_new(ctx.heap(), &task, true).unwrap() as u64;
     let before = rt.tasks.cutoff();
     let claim = rt.tasks.claim(id, true).unwrap();
     assert!(rt.tasks.claim(id, true).is_none());
@@ -154,7 +156,7 @@ fn missing_manual_promise_target_allows_a_valid_retry() {
     let rt = Arc::new(TaskRuntime::new());
     let module = empty_module();
     let task = task_fixture(&ctx, 0);
-    let id = rt.promise_new(&ctx, &task, false).unwrap() as u64;
+    let id = rt.promise_new(ctx.heap(), &task, false).unwrap() as u64;
     let Value::Object(target) = task else { panic!() };
     assert!(rt.promise_complete(&ctx, &module, id, None, 0, &Value::I64(1)).is_err());
     assert!(rt.promise_complete(&ctx, &module, id, Some(&target), 0, &Value::I64(2)).unwrap());
@@ -261,7 +263,7 @@ fn retired_wait_owns_target_until_delivery_or_unwind() {
     let heap = ctx.heap();
     let rt = Arc::new(TaskRuntime::new());
     let task = task_fixture(&ctx, 0);
-    let task_id = rt.promise_new(&ctx, &task, false).unwrap() as u64;
+    let task_id = rt.promise_new(ctx.heap(), &task, false).unwrap() as u64;
     let array = heap.alloc_array(vec![task, task]);
     let baseline = heap.stats().roots_pinned;
     for unwind in [false, true] {
@@ -327,7 +329,7 @@ fn vm_cost_find_first_completed() {
     let mut roots = ctx.heap().pinned_roots();
     let task = task_fixture(&ctx, 0);
     roots.pin(task);
-    let id = rt.promise_new(&ctx, &task, true).unwrap() as u64;
+    let id = rt.promise_new(ctx.heap(), &task, true).unwrap() as u64;
     assert!(rt.promise_complete(&ctx, &empty_module(), id, None, 0, &Value::Null).unwrap());
     for n in [4, 256, 4096] {
         let tasks = ctx.heap().alloc_array(vec![task; n]);
@@ -375,7 +377,7 @@ fn first_completed_observes_order_cutoff_and_checks_the_tail() {
     let mut promise = || {
         let task = task_fixture(&ctx, 0);
         roots.pin(task);
-        let id = rt.promise_new(&ctx, &task, true).unwrap() as u64;
+        let id = rt.promise_new(ctx.heap(), &task, true).unwrap() as u64;
         (task, id)
     };
     let (late, late_id) = promise();
@@ -554,7 +556,7 @@ fn nested_bindings_restore_the_carrier_without_leaking_into_task_waits() {
     assert_eq!(rt.wait_context(exec), (0, node, outer));
 
     let task = task_fixture(&ctx, 0);
-    let id = rt.promise_new(&ctx, &task, false).unwrap() as u64;
+    let id = rt.promise_new(ctx.heap(), &task, false).unwrap() as u64;
     exec.set_current_task_id(id);
     assert_eq!(rt.wait_context(exec), (id, 0, 0));
     let (parent, local) = rt.bind_cancel_enter(exec, node);
@@ -603,7 +605,7 @@ fn failed_synchronous_capture_releases_the_wait_and_its_target() {
     let ctx = crate::vm::VmContext::new();
     let rt = &ctx.core().exec().task_runtime;
     let task = task_fixture(&ctx, 0);
-    let task_id = rt.promise_new(&ctx, &task, false).unwrap() as u64;
+    let task_id = rt.promise_new(ctx.heap(), &task, false).unwrap() as u64;
     let array = ctx.heap().alloc_array(vec![task, task]);
     let baseline = ctx.heap().stats().roots_pinned;
     let mut f = test_function("capture", &["object"], vec![]);
@@ -631,7 +633,7 @@ fn synchronous_rejection_retires_parked_targets_even_after_an_early_wake() {
     let ctx = crate::vm::VmContext::new();
     let rt = &ctx.core().exec().task_runtime;
     let task = task_fixture(&ctx, 0);
-    let id = rt.promise_new(&ctx, &task, false).unwrap() as u64;
+    let id = rt.promise_new(ctx.heap(), &task, false).unwrap() as u64;
     let array = ctx.heap().alloc_array(vec![task, task]);
     let baseline = ctx.heap().stats().roots_pinned;
     for wake in [false, true] {
@@ -651,11 +653,16 @@ fn synchronous_rejection_retires_parked_targets_even_after_an_early_wake() {
 
 #[test]
 fn root_driver_retires_an_unfinished_wait_on_task_failure() {
-    check_root_wait_failure(false);
-    check_root_wait_failure(true);
+    check_root_wait_failure(false, false);
+    check_root_wait_failure(true, false);
 }
 
-fn check_root_wait_failure(wake_on_failure: bool) {
+#[test]
+fn settlement_fatal_before_root_dispatch_retires_wait_without_running_work() {
+    check_root_wait_failure(false, true);
+}
+
+fn check_root_wait_failure(wake_on_failure: bool, already_fatal: bool) {
     use crate::exec::async_cont::{capture_frame, Suspension};
     use crate::object::{tokens::FnId, Value};
     use crate::zpkg::ir::{BasicBlock, BuiltinInsn, Instruction, Terminator};
@@ -663,10 +670,11 @@ fn check_root_wait_failure(wake_on_failure: bool) {
     let ctx = crate::vm::VmContext::new();
     let rt = &ctx.core().exec().task_runtime;
     let target = task_fixture(&ctx, 0);
-    let target_id = rt.promise_new(&ctx, &target, false).unwrap() as u64;
+    let target_id = rt.promise_new(ctx.heap(), &target, false).unwrap() as u64;
     let baseline = ctx.heap().stats().roots_pinned;
     let failing = task_fixture(&ctx, 0);
     rt.spawn_task(&ctx, &failing, 0, &Value::FuncRef(FnId(77)), false).unwrap();
+    let baseline = if already_fatal { ctx.heap().stats().roots_pinned } else { baseline };
     let other = if wake_on_failure { failing } else { target };
     let array = ctx.heap().alloc_array(vec![target, other]);
     assert_eq!(rt.wait_any_settled(&ctx, &array).unwrap(), -1);
@@ -681,13 +689,33 @@ fn check_root_wait_failure(wake_on_failure: bool) {
     });
     capture_frame(&ctx, &f, 0, 0, 0, 0, Suspension::AwaitTask, &[], &[]).unwrap();
     ctx.exec().set_current_task_id(99);
+    if already_fatal {
+        let _ = crate::exec::stack_guard::fatal_error(&ctx, "another worker failed");
+    }
     let error = rt.drive_root_continuation(&ctx, &empty_module()).unwrap_err();
-    assert!(error.to_string().contains("unknown spawned FnId 77"), "{error}");
+    let expected = if already_fatal { "another worker failed" } else { "unknown spawned FnId 77" };
+    assert!(error.to_string().contains(expected), "{error}");
     assert_eq!(ctx.exec().current_task_id(), 99);
     assert!(rt.wait_slots.ids().is_empty());
     assert_eq!(rt.tasks.with(target_id, |r| r.waiters.len()), Some(0));
     assert!(!rt.win_wait_slot(slot, WAIT_READY, 0));
     assert_eq!(ctx.heap().stats().roots_pinned, baseline);
+}
+
+#[test]
+fn settlement_fatal_overrides_ready_sync_and_async_delivery() {
+    use crate::object::Value;
+    let ctx = crate::vm::VmContext::new();
+    let rt = &ctx.core().exec().task_runtime;
+    let task = task_fixture(&ctx, 0);
+    let id = rt.promise_new(ctx.heap(), &task, true).unwrap() as u64;
+    let module = empty_module();
+    rt.complete_task(&ctx, &module, id, super::ExecOutcome::Returned(Some(Value::I64(42))));
+    let _ = crate::exec::stack_guard::fatal_error(&ctx, "another worker failed");
+    for result in [rt.sync_task(&ctx, &module, &task), rt.await_task(&ctx, &module, &task)] {
+        assert!(matches!(result, Err(super::BuiltinError::Internal(ref msg)) if msg.contains("another worker failed")), "{result:?}");
+    }
+    assert_eq!(rt.tasks.with(id, |r| r.exception_observed), Some(false));
 }
 
 #[test]
@@ -717,7 +745,7 @@ fn root_driver_retires_a_park_without_a_caller_frame() {
     let ctx = crate::vm::VmContext::new();
     let rt = &ctx.core().exec().task_runtime;
     let target = task_fixture(&ctx, 0);
-    let id = rt.promise_new(&ctx, &target, false).unwrap() as u64;
+    let id = rt.promise_new(ctx.heap(), &target, false).unwrap() as u64;
     let array = ctx.heap().alloc_array(vec![target]);
     let baseline = ctx.heap().stats().roots_pinned;
     assert_eq!(rt.wait_any_settled(&ctx, &array).unwrap(), -1);
@@ -727,4 +755,80 @@ fn root_driver_retires_a_park_without_a_caller_frame() {
     assert!(!rt.win_wait_slot(slot, WAIT_READY, 0));
     assert_eq!(rt.tasks.with(id, |r| r.waiters.len()), Some(0));
     assert_eq!(ctx.heap().stats().roots_pinned, baseline);
+}
+
+#[test]
+fn settlement_invalid_worker_entry_faults_and_retires_the_root_without_stdlib() {
+    use crate::object::{Value, tokens::FnId};
+    let ctx = crate::vm::VmContext::with_module(empty_module());
+    let rt = &ctx.core().exec().task_runtime;
+    let task = task_fixture(&ctx, 0);
+    let _task_pin = ctx.heap().pin_all([task]);
+    let roots = ctx.heap().stats().roots_pinned;
+    crate::exec::builtins::exec_builtin(&ctx, "__task_run_blocking", &[task, Value::FuncRef(FnId(77))]).unwrap();
+    let (_, id) = TaskRuntime::extract_task(&task).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while (rt.task_status(id) == super::TASK_RUNNING as i32 || ctx.heap().stats().roots_pinned != roots)
+        && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(rt.task_status(id), super::TASK_FAULTED as i32);
+    assert_eq!(ctx.heap().stats().roots_pinned, roots);
+    assert!(crate::exec::stack_guard::is_fatal(&ctx));
+}
+
+#[test]
+fn settlement_out_of_range_mode_cannot_publish_success_by_narrowing() {
+    use crate::object::Value;
+    let ctx = crate::vm::VmContext::with_module(empty_module());
+    let rt = &ctx.core().exec().task_runtime;
+    let task = task_fixture(&ctx, 0);
+    let id = rt.promise_new(ctx.heap(), &task, false).unwrap() as u64;
+    let result = crate::exec::builtins::exec_builtin(&ctx, "__task_promise_complete",
+        &[task, Value::I64(1_i64 << 32), Value::I64(42)]).unwrap();
+    assert_eq!(result, Some(Value::Bool(false)));
+    assert_eq!(rt.task_status(id), super::TASK_RUNNING as i32);
+}
+
+#[test]
+fn settlement_suspended_is_never_published_as_a_successful_task() {
+    let ctx = crate::vm::VmContext::new();
+    let rt = &ctx.core().exec().task_runtime;
+    let task = task_fixture(&ctx, 0);
+    let id = rt.promise_new(ctx.heap(), &task, true).unwrap() as u64;
+    rt.complete_task(&ctx, &empty_module(), id, super::ExecOutcome::Suspended);
+    assert_eq!(rt.task_status(id), super::TASK_FAULTED as i32);
+    assert!(crate::exec::stack_guard::is_fatal(&ctx));
+}
+
+#[test]
+fn settlement_first_failure_wins_over_a_worker_return() {
+    use crate::exec::stack_guard;
+    use crate::object::Value;
+    let ctx = crate::vm::VmContext::new();
+    let rt = &ctx.core().exec().task_runtime;
+    let task = task_fixture(&ctx, 0);
+    let id = rt.promise_new(ctx.heap(), &task, true).unwrap() as u64;
+    let _ = stack_guard::fatal_error(&ctx, "first failure");
+    rt.complete_task(&ctx, &empty_module(), id, super::ExecOutcome::Returned(Some(Value::I64(42))));
+    assert_eq!(rt.task_status(id), super::TASK_FAULTED as i32);
+    assert!(stack_guard::report(&ctx).unwrap().contains("first failure"));
+}
+
+#[test]
+fn settlement_worker_throw_keeps_the_original_object_and_releases_the_root_once() {
+    use crate::object::Value;
+    let ctx = crate::vm::VmContext::new();
+    let rt = &ctx.core().exec().task_runtime;
+    let task = task_fixture(&ctx, 0);
+    let Value::Object(target) = task else { panic!() };
+    let exc = task_fixture(&ctx, 42);
+    let _pin = ctx.heap().pin_all([task, exc]);
+    let roots = ctx.heap().stats().roots_pinned;
+    let id = rt.promise_new(ctx.heap(), &task, true).unwrap() as u64;
+    rt.complete_task(&ctx, &empty_module(), id, super::ExecOutcome::Thrown(exc));
+    rt.complete_task(&ctx, &empty_module(), id, super::ExecOutcome::Returned(None));
+    assert_eq!(rt.task_status(id), super::TASK_FAULTED as i32);
+    assert_eq!(super::read_task_field(&target, "_exception"), exc);
+    assert_eq!(ctx.heap().stats().roots_pinned, roots);
 }

@@ -358,6 +358,29 @@ async void test_run_blocking_offloads_sync_work() {
 }
 
 [Test]
+async void test_run_blocking_preserves_cancellation_and_fault_identity() {
+    var canceled = new OperationCanceledException("worker canceled");
+    bool sameCancellation = false;
+    try {
+        await Task.RunBlocking(() => { throw canceled; });
+    } catch (OperationCanceledException e) {
+        sameCancellation = e == canceled;
+    }
+    Assert.True(sameCancellation);
+
+    var fault = new InvalidOperationException("worker failed");
+    bool sameFault = false;
+    try {
+        await Task.RunBlocking(() => { throw fault; });
+    } catch (InvalidOperationException e) {
+        sameFault = e == fault;
+    }
+    Assert.True(sameFault);
+    int result = await Task.RunBlocking(() => { return 42; });
+    Assert.Equal(42, result);
+}
+
+[Test]
 async void test_run_blocking_reads_captured_array() {
     int[] inputs = new int[2];
     inputs[0] = 40;
