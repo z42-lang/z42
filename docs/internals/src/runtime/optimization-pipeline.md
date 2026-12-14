@@ -99,6 +99,9 @@ z42 源码 ──z42c──> z42 IR
 >
 > **异步挂起与同步桥接屏障（`IrSuspendLiveness` / `$Async`）**：`async` 函数（含特化泛型实例）在 SIGS `Attrs` 带 `$Async` 哨兵——`IrInline` 与 `IrPureFunctionTable` 一律排除带 `$Async` 的函数，以守住调用点 `Call`/`VCall`/`CallIndirect`（`pc`）与紧邻 `__async_suspend`/`__sync_await`（`pc + 1`）的相邻不变量；循环体若含 `__async_suspend`/`__await_task`/`__sync_await`/`__sync_task`，`IrLoopAllocReuse` 跳过该循环、`IrLicm` 不跨屏障外提 `readonly field_get`，`_passCse` 在遇到屏障时清空块内已见 value-number 表。
 
+解释器直接记录挂起指令的位置。JIT 在真正挂起时遍历该函数已有的挂起活跃性表，用内建调用借用的非空实参数组地址识别指令，同时核对操作名和目标寄存器。相同寄存器编号可在不同指令中复用。调用栈记录的前序调用位置仍用于异常定位，恢复则从实际挂起指令的下一条开始。若无法定位所属帧或指令，运行时回收尚未交给调度器的等待链并报告内部错误。
+
+
 **OptSet：可独立开关的具名优化集**：`Opt` 位集 `ConstFold=1/CopyProp=2/
 Dce=4/Inline=8/Cse=16/Licm=32/StackAlloc=64/LoopAllocReuse=128/ReadonlyLoad=256/PureCall=512/DeadBranch=1024/Devirt=2048/All=4095`。`IrOptPipeline.Run(m, optSet)` 逐 pass `if Opt.Has(optSet, X)` 门控（Devirt 例外：emit 时门控）——用户自助
 勾选任意子集（**非**「高档含低档」的单调档位）。profile 默认：**debug=None**（`-O0`，忠实可调试）、

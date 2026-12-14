@@ -222,6 +222,14 @@ fn jit_suspend_inside_try_catch_bypasses_catch_and_resumes_cleanly() {
                 label: "try_blk".into(),
                 instructions: vec![
                     Instruction::ConstI64 { dst: 0, val: 42 },
+                    // A synchronous completion and a later yield reuse the
+                    // same operand and destination in this protected block.
+                    Instruction::ConstI64 { dst: 1, val: 0 },
+                    Instruction::Builtin(Box::new(BuiltinInsn {
+                        dst: 2,
+                        name: "__async_suspend".into(),
+                        args: Box::new([1]),
+                    })),
                     Instruction::Builtin(Box::new(BuiltinInsn {
                         dst: 1,
                         name: "__async_yield".into(),
@@ -267,6 +275,10 @@ fn jit_suspend_inside_try_catch_bypasses_catch_and_resumes_cleanly() {
         matches!(native_out, NativeOutcome::Suspended),
         "JIT frame inside try/catch must unwind with status=2, not enter catch handler"
     );
+    let (head, tail) = vm.exec().take_async_cont().unwrap();
+    let saved = crate::object::continuation_meta(&tail).unwrap();
+    assert_eq!((saved.resume_block, saved.resume_instr), (0, 5));
+    vm.exec().set_async_cont(head, tail);
     let resumed = super::block_on_continuation(&vm, &m).expect("resumes to completion");
     assert!(matches!(resumed, ExecOutcome::Returned(Some(Value::I64(77)))));
 }

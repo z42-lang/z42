@@ -3,7 +3,7 @@
 
 use crate::object::Value;
 #[cfg(feature = "interp")]
-use super::suspend::Suspension;
+use super::suspend;
 
 use crate::exec::jit_rt::runtime::frame::{FnEntry, JitFrame};
 use crate::vm::VmContext;
@@ -246,14 +246,14 @@ pub(crate) unsafe extern "C" fn jit_builtin(
     let raw_name = std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)).unwrap_or("<invalid>");
     #[cfg(feature = "interp")]
     if vm.exec().has_async_cont() && raw_name == "__async_suspend" {
-        return Suspension::Call(arg_regs).capture(vm, frame_ref, dst);
+        return suspend::capture(vm, frame_ref, dst, raw_name, arg_regs);
     }
     let name = if builtin_id != crate::object::tokens::UNRESOLVED { "" } else { raw_name };
     match crate::exec::builtins::invoke_builtin(vm, builtin_id, name, None, &frame_ref.regs, arg_regs) {
         Ok(Some(v)) => {
             #[cfg(feature = "interp")]
             if vm.exec().has_async_cont() && raw_name == "__await_task" {
-                return Suspension::AwaitTask.capture(vm, frame_ref, dst);
+                return suspend::capture(vm, frame_ref, dst, raw_name, arg_regs);
             }
             frame_ref.regs[dst as usize] = v;
             0
