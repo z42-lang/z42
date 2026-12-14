@@ -359,6 +359,16 @@ pub(crate) enum ElemMode {
     Kind(ElemKind),
 }
 
+/// Allocation and boxing must agree on the layout of a specialized element.
+pub(super) fn element_descriptor(
+    ctx: &VmContext, name: &str,
+) -> Option<std::sync::Arc<crate::object::TypeDesc>> {
+    let loader = ctx.loader();
+    loader.resolve_type(name).or_else(|| {
+        loader.resolve_type(crate::object::TypeDesc::erased_definition_name(name)?)
+    })
+}
+
 /// 按元素类型定数组模式——分配时一次定下，之后不变：
 ///
 /// - 名字就能定的（[`ElemKind::of`]）：基元 → PRIM；`string` / `object` / 数组类型 → REF。
@@ -376,13 +386,7 @@ pub(crate) fn elem_mode(ctx: &VmContext, element_type: ElemType, type_param: boo
         return ElemMode::Kind(kind);
     }
     let name: &str = &element_type;
-    let td = match ctx.loader().try_lookup_type(name) {
-        Some(td) => td,
-        None => match ctx.loader().try_lookup_type(name.split('<').next().unwrap_or(name)) {
-            Some(td) => td,
-            None => return ElemMode::Kind(ElemKind::Mixed),
-        },
-    };
+    let Some(td) = element_descriptor(ctx, name) else { return ElemMode::Kind(ElemKind::Mixed) };
     if td.is_struct() {
         if let Some(layout) = td.struct_layout() {
             // Zero-width structs still need typed slots and a logical array length.

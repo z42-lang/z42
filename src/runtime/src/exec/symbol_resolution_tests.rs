@@ -278,3 +278,67 @@ fn verify_fills_struct_statics_and_leaves_reference_and_open_type_param_statics_
     assert!(!unresolved_was_recorded(&vm, "T"));
     assert!(matches!(verify_static_field(&vm, &m, "Demo.S.Nope"), StaticNullVerdict::Missing(_)));
 }
+
+fn entry_value_types() -> std::pin::Pin<Box<VmContext>> {
+    let mut module = empty_module();
+    for td in [
+        two_int_struct("Demo.Point"),
+        two_int_struct("Demo.Pair"),
+        two_int_struct("Demo.Pair<int,long>"),
+        type_desc("Demo.Color", CLASS_FLAG_ENUM, TypeDescCold::default()),
+    ] {
+        module.type_registry.insert(td.name.clone(), td);
+    }
+    VmContext::with_module(module)
+}
+
+#[test]
+fn entry_only_static_defaults_preserve_value_types() {
+    let vm = entry_value_types();
+    let _heap = crate::gc::ambient::HeapGuard::enter(vm.heap());
+    assert_eq!(static_zero_value(&vm, "Demo.Color"), Value::I64(0));
+    assert_zero_box(static_zero_value(&vm, "Demo.Point"), "Demo.Point");
+    assert_zero_box(static_zero_value(&vm, "Demo.Pair<int, long>"), "Demo.Pair<int,long>");
+}
+
+#[test]
+fn entry_only_struct_boxing_preserves_layout() {
+    let vm = entry_value_types();
+    let _heap = crate::gc::ambient::HeapGuard::enter(vm.heap());
+    let boxed = crate::exec::ops::box_struct_blob(&vm, "Demo.Point", &[0; 8], &[]).unwrap();
+    assert_zero_box(boxed, "Demo.Point");
+}
+
+#[test]
+fn method_struct_allocation_uses_the_callers_declaration() {
+    let vm = VmContext::new();
+    vm.loader().install_lazy_loader(None, 0);
+    let other = type_desc("Plugin.Point", 0, TypeDescCold::default());
+    vm.core.loader.lazy_loader.write().as_mut().unwrap().insert_type(other.name.clone(), other);
+    let mut caller = empty_module();
+    let td = two_int_struct("Plugin.Point");
+    caller.type_registry.insert(td.name.clone(), td);
+    crate::exec::ops::structs::method_struct_alloc(&vm, &caller, 1, &["Plugin.Point".into()], 0).unwrap();
+}
+
+#[test]
+fn entry_only_array_uses_the_specialized_struct_layout() {
+    use crate::exec::ops::object::array::{array_new, elem_mode, ElemMode};
+    let vm = entry_value_types();
+    let _heap = crate::gc::ambient::HeapGuard::enter(vm.heap());
+    let elem = crate::object::ElemType::intern("Demo.Pair<int,long>");
+    let ElemMode::Struct(layout) = elem_mode(&vm, elem, false) else {
+        panic!("expected a typed struct array");
+    };
+    assert_eq!(layout.size, 8);
+    assert!(matches!(elem_mode(&vm, elem, true), ElemMode::Kind(_)));
+    let value = array_new::<fn() -> u32>(&vm, &Value::I64(1), 0, elem, false, None, None, None).unwrap();
+    let Value::Array(array) = value else { panic!("expected a heap array") };
+    assert_zero_box(crate::exec::ops::elem_get_boxed(&vm, &array, 0).unwrap(), "Demo.Pair<int,long>");
+}
+
+#[test]
+fn entry_only_field_path_uses_the_published_offsets() {
+    let vm = entry_value_types();
+    assert_eq!(crate::exec::ops::structs::resolve_field_path(&vm, "Demo.Point", &[1]).unwrap(), 4);
+}
