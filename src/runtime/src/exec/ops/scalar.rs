@@ -181,6 +181,17 @@ pub fn uint_binop(
     })
 }
 
+#[inline]
+pub(crate) fn shift_left(x: i64, count: i64) -> i64 {
+    x << (count & SHIFT_MASK)
+}
+
+/// The count never determines the sign of the shifted payload.
+#[inline]
+pub(crate) fn shift_right(x: i64, count: i64, unsigned_lhs: bool) -> i64 {
+    if unsigned_lhs { uint_shr(x, count) } else { x >> (count & SHIFT_MASK) }
+}
+
 /// u64 位域逻辑右移（`>>` 于 [`reg_is_u64`] 左操作数 / `>>>` 共用）。
 /// 移位量与 [`int_bitop`] 同规 mask 低 6 位。
 #[inline]

@@ -22,24 +22,35 @@ pub(crate) unsafe fn stringify_failed(ctx: *const VmContext, e: anyhow::Error) -
 }
 
 #[inline]
-fn mixed_add(vm: &VmContext, text: crate::object::Str, value: &Value, left: bool) -> anyhow::Result<Value> {
+fn mixed_add(vm: &VmContext, text: crate::object::Str, value: &Value, reg: u32, left: bool) -> anyhow::Result<Value> {
     // Only objects and callables need dispatch or function-name resolution.
     let module = match value {
         Value::Object(_) | Value::BoxedStruct(_) | Value::FuncRef(_) | Value::Closure(_) =>
             crate::exec::jit_rt::state::runtime(vm).map(|rt| rt.module()).or_else(|| vm.module().map(|m| &**m)),
         _ => None,
     };
-    stringify::concat_scalar(vm, module, text, value, false, left).map(Value::Str)
+    let unsigned = matches!(value, Value::I64(_)) && unsigned_reg(vm, reg);
+    stringify::concat_scalar(vm, module, text, value, unsigned, left).map(Value::Str)
 }
 
 // enter_compiled keeps the current Function alive on the owner thread,
 // including OSR. Read only its domain bit, never retain it across a call.
 #[inline]
-fn unsigned_pair(vm: &VmContext, a: u32, b: u32) -> bool {
+fn unsigned_domain(vm: &VmContext, select: impl FnOnce(&[crate::zpkg::IrType]) -> bool) -> bool {
     vm.exec().top_vm_frame_site().is_some_and(|(func, _)| {
         // SAFETY: the active native frame outlives the helper (see above).
-        unsafe { func.as_ref() }.is_some_and(|f| scalar::pair_u64(&f.reg_types, a, b))
+        unsafe { func.as_ref() }.is_some_and(|f| select(&f.reg_types))
     })
+}
+
+#[inline]
+fn unsigned_pair(vm: &VmContext, a: u32, b: u32) -> bool {
+    unsigned_domain(vm, |types| scalar::pair_u64(types, a, b))
+}
+
+#[inline]
+fn unsigned_reg(vm: &VmContext, reg: u32) -> bool {
+    unsigned_domain(vm, |types| scalar::reg_is_u64(types, reg))
 }
 
 pub(crate) unsafe extern "C" fn jit_add(
@@ -55,8 +66,8 @@ pub(crate) unsafe extern "C" fn jit_add(
         match (va, vb) {
             (Value::I64(x), Value::I64(y)) => Ok(Value::I64(x.wrapping_add(*y))),
             (Value::Str(sa), Value::Str(sb)) => Ok(Value::Str(vm_ctx_ref(ctx).heap().alloc_str_concat2(sa, sb))),
-            (Value::Str(sa), vb) => mixed_add(vm_ctx_ref(ctx), *sa, vb, false),
-            (va, Value::Str(sb)) => mixed_add(vm_ctx_ref(ctx), *sb, va, true),
+            (Value::Str(sa), vb) => mixed_add(vm_ctx_ref(ctx), *sa, vb, b, false),
+            (va, Value::Str(sb)) => mixed_add(vm_ctx_ref(ctx), *sb, va, a, true),
             _ => scalar::wrapping_binop(va, vb, || unsigned_pair(vm_ctx_ref(ctx), a, b),
                 i64::wrapping_add, |x, y| x + y),
         }
@@ -260,8 +271,18 @@ pub(crate) unsafe extern "C" fn jit_neg(
 binary_op!(jit_bit_and, |a, b| scalar::int_bitop(a, b, |x, y| x & y));
 binary_op!(jit_bit_or, |a, b| scalar::int_bitop(a, b, |x, y| x | y));
 binary_op!(jit_bit_xor, |a, b| scalar::int_bitop(a, b, |x, y| x ^ y));
-binary_op!(jit_shl, |a, b| scalar::int_bitop(a, b, |x, y| x << (y & 63)));
-binary_op!(jit_shr, |a, b| scalar::int_bitop(a, b, |x, y| x >> (y & 63)));
+binary_op!(jit_shl, |a, b| scalar::int_bitop(a, b, scalar::shift_left));
+
+pub(crate) unsafe extern "C" fn jit_shr(
+    frame: *mut JitFrame, ctx: *const VmContext,
+    dst: u32, a: u32, b: u32,
+) -> u8 {
+    scalar_op(frame, ctx, dst, |regs| {
+        scalar::int_bitop(scalar::reg_ref(regs, a)?, scalar::reg_ref(regs, b)?, |x, y| {
+            scalar::shift_right(x, y, unsigned_reg(vm_ctx_ref(ctx), a))
+        })
+    })
+}
 
 pub(crate) unsafe extern "C" fn jit_bit_not(
     frame: *mut JitFrame, ctx: *const VmContext,
