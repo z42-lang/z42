@@ -473,6 +473,9 @@ thread-local `TlabCell { armed: u32, tlab }`（`UnsafeCell`，owner 独占 + all
 
 ## 性能门 / 决策
 
+- **换块与尾部空间**：`tlab_claim_pressure_probe` 对比 1 和 4 个工作线程在新堆上分配不同长度字符串。
+  在所有线程交还分配块后，按普通块容量减去高水位统计尾部字节。该值包含最后一个块的剩余空间，
+  不含大小类内部填充，也不代表 RSS。计时覆盖最早开始到最晚完成分配的区间，排除创建线程与最终回收。
 - **正确性门**（每阶段）：`cargo test --lib gc::`（含 6 线程并发共享堆压力，debug build 每次 collect 跑
   `debug_validate_invariants`）+ 真机自举 byte-identical（TLAB 是纯运行期分配器内部改动，不改
   zbc/zpkg 产物）。

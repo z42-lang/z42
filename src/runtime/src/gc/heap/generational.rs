@@ -201,6 +201,13 @@ grey {grey_n} (skipped old {grey_old})"));
                 if !Self::mark_if_unmarked(&v, MarkKind::Minor) { continue; }
                 marked += 1;
             } else {
+                // During this pause seed_from_remembered already visited every
+                // retained old array and enqueued its young children. Pinned
+                // and external roots can name that same (possibly large) array.
+                // Never skip young owners: they were queued, not traced.
+                if remembered != 0 && matches!(v, Value::Array(a) if a.var_ref().is_remembered()) {
+                    continue;
+                }
                 old_traced += 1;
             }
 

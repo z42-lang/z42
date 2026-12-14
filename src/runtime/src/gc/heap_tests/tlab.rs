@@ -504,3 +504,53 @@ fn tlab_refill_probe() {
     }
     println!("tlab_refill_ns_per_alloc={:.2}", elapsed.as_nanos() as f64 / (128 * 128) as f64);
 }
+
+/// A fresh region with no collections has one ordinary chunk per claim.
+/// Read the high-water marks only after all workers have retired their claims.
+/// This measures unused claim tails, not padding within a size class or RSS.
+fn sample_claims(workers: usize, bytes: usize, count: usize) -> (usize, usize, usize, u128) {
+    let heap = Heap::default();
+    let ready = std::sync::Barrier::new(workers);
+    let payload = "x".repeat(bytes);
+    let elapsed = thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers).map(|_| scope.spawn(|| {
+            let _guard = ArmGuard::new(&heap);
+            ready.wait();
+            let start = std::time::Instant::now();
+            for _ in 0..count {
+                std::hint::black_box(heap.alloc_str(&payload));
+            }
+            (start, std::time::Instant::now())
+        })).collect();
+        let spans: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let start = spans.iter().map(|s| s.0).min().unwrap();
+        spans.iter().map(|s| s.1).max().unwrap().duration_since(start)
+    });
+    let region = heap.region_var_for_test().lock();
+    assert_eq!(region.live_count(), workers * count);
+    assert_eq!(region.young_blocks_for_test().len(), workers * count);
+    let (claims, capacity, tail) = region.claim_usage_for_test();
+    assert_eq!(claims, region.chunk_count());
+    assert!(claims >= workers && tail < capacity);
+    (claims, capacity, tail, elapsed.as_nanos())
+}
+
+#[test]
+fn published_claims_account_for_all_worker_tails() {
+    let (single, cap, tail, _) = sample_claims(1, 40 * 1024, 4);
+    assert_eq!(single, 4);
+    let (pair, pair_cap, pair_tail, _) = sample_claims(2, 40 * 1024, 4);
+    assert_eq!((pair, pair_cap, pair_tail), (2 * single, 2 * cap, 2 * tail));
+}
+
+#[test]
+#[ignore = "isolated fresh TLAB pressure, run optimized and single-threaded"]
+fn tlab_claim_pressure_probe() {
+    for workers in [1, 4] {
+        for (bytes, count) in [(48, 32768), (1024, 2048), (40 * 1024, 64)] {
+            let (claims, capacity, tail, ns) = sample_claims(workers, bytes, count);
+            println!("workers={workers} payload={bytes} allocations={} claims={claims} capacity={capacity} tail={tail} elapsed_ns={ns}",
+                workers * count);
+        }
+    }
+}
