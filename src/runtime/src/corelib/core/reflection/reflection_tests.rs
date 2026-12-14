@@ -579,3 +579,80 @@ fn erased_struct_result_prefers_the_callers_same_named_declaration() {
     let ExecOutcome::Returned(Some(Value::BoxedStruct(object))) = outcome else { panic!("missing result") };
     assert!(std::ptr::eq(object.type_desc(), module.type_registry["Entry.Point"].as_ref()));
 }
+
+#[test]
+fn erased_delegate_reclaims_argument_copies() {
+    use crate::zpkg::ir::{BasicBlock, Terminator};
+    let (ctx, _) = entry_struct_call();
+    let _guard = crate::gc::ambient::HeapGuard::enter(ctx.heap());
+    let module = ctx.module().unwrap();
+    let owner = ctx.exec().next_frame_id();
+    let boxed = exec::ops::box_struct_blob(&ctx, "Entry.Point", &[42, 0, 0, 0], &[]).unwrap();
+    let _root = ctx.heap().pin_all([boxed]);
+    let before = ctx.exec().struct_arena_mark();
+    let mut function = crate::exec::stack::stack_tests::test_function("Consume", &["Entry.Point"], vec![]);
+    function.blocks.push(BasicBlock {
+        label: "entry".into(), instructions: vec![], terminator: Terminator::Ret { reg: None },
+    });
+    for _ in 0..3 {
+        let result = exec::indirect_return::invoke(&ctx, module, &function, 0, owner, vec![boxed]).unwrap();
+        assert!(matches!(result, ExecOutcome::Returned(None)));
+        assert_eq!(ctx.exec().struct_arena_mark(), before);
+    }
+    function.blocks[0].terminator = Terminator::Ret { reg: Some(0) };
+    function.ret_type = "object".into();
+    let missing = Value::StructRef { idx: before as u32, frame_id: owner };
+    assert!(exec::indirect_return::invoke(&ctx, module, &function, 0, owner, vec![boxed, missing]).is_err());
+    assert_eq!(ctx.exec().struct_arena_mark(), before);
+    let result = exec::indirect_return::invoke(&ctx, module, &function, 0, owner, vec![boxed]).unwrap();
+    let ExecOutcome::Returned(Some(Value::BoxedStruct(copy))) = result else { panic!("missing copy") };
+    assert_eq!(exec::ops::boxed_struct_field_get(&ctx, &copy, "X").unwrap(), Value::I64(42));
+    assert_eq!(ctx.exec().struct_arena_mark(), before);
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn erased_await_reclaims_return_copy_even_on_error() {
+    let (ctx, _) = entry_struct_call();
+    let _guard = crate::gc::ambient::HeapGuard::enter(ctx.heap());
+    let owner = ctx.exec().next_frame_id();
+    let outer = exec::ops::structs::struct_alloc_val(&ctx, owner, "Entry.Point", 4);
+    let boxed = exec::ops::box_struct_blob(&ctx, "Entry.Point", &[42, 0, 0, 0], &[]).unwrap();
+    let _root = ctx.heap().pin_all([boxed]);
+    let before = ctx.exec().struct_arena_mark();
+    let deliver = |slot: &Value| exec::async_cont::deliver_sync_await_result(&ctx, slot, ExecOutcome::Returned(Some(boxed)));
+    assert!(deliver(&Value::StructRef { idx: 0, frame_id: owner + 1 }).is_err());
+    assert!(deliver(&Value::StructRef { idx: before as u32, frame_id: owner }).is_err());
+    assert_eq!(ctx.exec().struct_arena_mark(), before);
+    let Value::StructRef { idx, frame_id } = deliver(&outer).unwrap() else { panic!("missing slot") };
+    assert_eq!((idx, frame_id), (0, owner));
+    let Value::BoxedStruct(copy) = exec::ops::structs::box_struct_slot(&ctx, idx, frame_id).unwrap()
+        else { panic!("missing copy") };
+    assert_eq!(exec::ops::boxed_struct_field_get(&ctx, &copy, "X").unwrap(), Value::I64(42));
+    assert_eq!(ctx.exec().struct_arena_mark(), before);
+}
+
+#[test]
+fn erased_delegate_reclaims_destination_copy() {
+    use crate::zpkg::ir::{BasicBlock, Terminator};
+    let (ctx, _) = entry_struct_call();
+    let _guard = crate::gc::ambient::HeapGuard::enter(ctx.heap());
+    let module = ctx.module().unwrap();
+    let owner = ctx.exec().next_frame_id();
+    let outer = exec::ops::structs::struct_alloc_val(&ctx, owner, "Entry.Point", 4);
+    let boxed = exec::ops::box_struct_blob(&ctx, "Entry.Point", &[42, 0, 0, 0], &[]).unwrap();
+    let _root = ctx.heap().pin_all([boxed]);
+    let before = ctx.exec().struct_arena_mark();
+    let mut identity = crate::exec::stack::stack_tests::test_function("Identity", &["?"], vec![]);
+    identity.ret_type = "object".into();
+    identity.blocks.push(BasicBlock {
+        label: "entry".into(), instructions: vec![], terminator: Terminator::Ret { reg: Some(0) },
+    });
+    let result = exec::indirect_return::invoke(&ctx, module, &identity, 0, owner, vec![boxed, outer]).unwrap();
+    assert!(matches!(result, ExecOutcome::Returned(None)));
+    assert_eq!(ctx.exec().struct_arena_mark(), before);
+    let Value::StructRef { idx, frame_id } = outer else { panic!("missing caller slot") };
+    let Value::BoxedStruct(object) = exec::ops::structs::box_struct_slot(&ctx, idx, frame_id).unwrap()
+        else { panic!("missing box") };
+    assert_eq!(exec::ops::boxed_struct_field_get(&ctx, &object, "X").unwrap(), Value::I64(42));
+}

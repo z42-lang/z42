@@ -26,11 +26,33 @@ pub fn has_declared_boxed_argument(function: &Function, index: usize, value: &Va
 
 pub fn invoke(
     ctx: &VmContext, module: &Module, function: &Function, id: usize,
+    frame_id: u32, arguments: Vec<Value>,
+) -> Result<ExecOutcome> {
+    // Argument copies precede any sret slot. A delegate can return its argument
+    // directly, so box an escaping copy before retiring the whole call's scratch.
+    let mark = ctx.exec().struct_arena_mark();
+    let result = invoke_erased(ctx, module, function, id, frame_id, arguments).and_then(|outcome| {
+        match outcome {
+            ExecOutcome::Returned(Some(Value::StructRef { idx, frame_id })) if idx as usize >= mark => {
+                let boxed = crate::exec::ops::structs::box_struct_slot(ctx, idx, frame_id)?;
+                Ok(ExecOutcome::Returned(Some(boxed)))
+            }
+            other => Ok(other),
+        }
+    });
+    ctx.exec().truncate_struct_arena(mark);
+    result
+}
+
+fn invoke_erased(
+    ctx: &VmContext, module: &Module, function: &Function, id: usize,
     frame_id: u32, mut arguments: Vec<Value>,
 ) -> Result<ExecOutcome> {
     let caller_slot = if has_caller_return_slot(function, arguments.len()) {
         let value = arguments.pop().ok_or_else(|| anyhow!("indirect struct return: missing caller slot"))?;
-        as_struct_ref(&value, "indirect caller return slot")?;
+        // A missing destination must not become valid when an argument is unboxed.
+        let (idx, owner) = as_struct_ref(&value, "indirect caller return slot")?;
+        ctx.exec().with_struct_slot(idx, owner, |_| ())?;
         Some(value)
     } else { None };
     // The caller's registers/closure keep original arguments rooted. New struct
@@ -54,18 +76,30 @@ pub fn invoke(
     match (caller_slot, outcome) {
         (Some(destination), ExecOutcome::Returned(value)) => {
             let value = value.unwrap_or(Value::Null);
-            let _root = ctx.heap().pin_all([value]);
-            let source = match value {
-                Value::BoxedStruct(object) => crate::exec::ops::structs::unbox_struct(ctx, frame_id, &object)?,
-                Value::StructRef { .. } => value,
-                other => return Err(anyhow!("indirect struct return: expected struct result, got {other:?}")),
-            };
-            let (index, owner) = as_struct_ref(&destination, "indirect caller return slot")?;
-            let size = ctx.exec().with_struct_slot(index, owner, |slot| slot.layout.size as u32)?;
-            crate::exec::ops::structs::struct_copy_val(ctx, &destination, &source, size)?;
+            copy_return(ctx, &destination, value, "indirect struct return")?;
             Ok(ExecOutcome::Returned(None))
         }
         (_, outcome) => Ok(outcome),
+    }
+}
+
+/// Copy a completed value into an existing caller slot. Validate the destination
+/// before allocating scratch so a stale handle cannot alias the new slot.
+pub(crate) fn copy_return(ctx: &VmContext, destination: &Value, value: Value, boundary: &str) -> Result<()> {
+    let (index, owner) = as_struct_ref(destination, boundary)?;
+    let size = ctx.exec().with_struct_slot(index, owner, |slot| slot.layout.size as u32)?;
+    let copy = |source: &Value| crate::exec::ops::structs::struct_copy_val(ctx, destination, source, size);
+    match value {
+        Value::StructRef { .. } => copy(&value),
+        Value::BoxedStruct(object) => {
+            let _root = ctx.heap().pin_all([value]);
+            let mark = ctx.exec().struct_arena_mark();
+            let result = crate::exec::ops::structs::unbox_struct(ctx, owner, &object)
+                .and_then(|source| copy(&source));
+            ctx.exec().truncate_struct_arena(mark);
+            result
+        }
+        other => Err(anyhow!("{boundary}: expected struct result, got {other:?}")),
     }
 }
 
