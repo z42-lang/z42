@@ -109,7 +109,7 @@ pub(crate) fn array_isa_in_registry(
 
 pub(crate) fn array_type_is_registered(ctx: &VmContext, module: Option<&crate::metadata::Module>, name: &str) -> bool {
     module.is_some_and(|m| m.type_registry.contains_key(name))
-        || ctx.loader().try_lookup_type(name).is_some_and(|td| td.name.as_str() == name)
+        || ctx.loader().resolve_type(name).is_some_and(|td| td.name.as_str() == name)
 }
 
 // ── Subclass check ───────────────────────────────────────────────────────────

@@ -342,3 +342,73 @@ fn entry_only_field_path_uses_the_published_offsets() {
     let vm = entry_value_types();
     assert_eq!(crate::exec::ops::structs::resolve_field_path(&vm, "Demo.Point", &[1]).unwrap(), 4);
 }
+
+fn entry_inline_union() -> std::pin::Pin<Box<VmContext>> {
+    use crate::object::{FieldSlot, STRUCT_LEAF_STRUCT};
+    use crate::zpkg::ir::{UnionLayoutDesc, UnionLayoutNode, UnionLayoutEntry};
+    let mut module = empty_module();
+    let storage = "$union.Choice";
+    let layout = StructTypeLayout {
+        size: 4,
+        union_layout: Some(Arc::new(UnionLayoutDesc {
+            nodes: Box::new([UnionLayoutNode {
+                size: 4, align: 4, tag_bytes: 1, reference_count: 0,
+                cases: vec![Box::new([]) as Box<[UnionLayoutEntry]>; 2].into_boxed_slice(),
+            }]),
+        })),
+        ..Default::default()
+    };
+    let union = type_desc(storage, CLASS_FLAG_STRUCT, TypeDescCold {
+        struct_layout: Some(Arc::new(layout)), ..Default::default()
+    });
+    module.type_registry.insert(storage.into(), union);
+    for (owner, tag) in [("Demo.Inner", storage), ("Demo.Outer", "Inner")] {
+        let layout = StructTypeLayout {
+            size: 4,
+            fields: Box::new([StructFieldLayout { offset: 0, size: 4, kind: STRUCT_LEAF_STRUCT }]),
+            ..Default::default()
+        };
+        let mut td = type_desc(owner, CLASS_FLAG_STRUCT, TypeDescCold {
+            struct_layout: Some(Arc::new(layout)), ..Default::default()
+        });
+        Arc::get_mut(&mut td).unwrap().fields.push(FieldSlot {
+            name: "payload".into(), type_tag: tag.into(), visibility: 0,
+        });
+        module.type_registry.insert(owner.into(), td);
+    }
+    VmContext::with_module(module)
+}
+
+#[test]
+fn entry_only_nested_union_field_in_a_frame() {
+    use crate::exec::ops::{object::union_struct, structs};
+    let vm = entry_inline_union();
+    let value = structs::struct_alloc_val(&vm, 1, "Demo.Outer", 4);
+    union_struct::write(&vm, &value, "0/0", &Value::I64(1)).unwrap();
+    assert_eq!(union_struct::read_word(&vm, &value, "0/0").unwrap(), 1);
+}
+
+#[test]
+fn entry_only_nested_union_field_in_an_array() {
+    use crate::exec::ops::object::{array, union_struct};
+    let vm = entry_inline_union();
+    let _heap = crate::gc::ambient::HeapGuard::enter(vm.heap());
+    let elem = crate::object::ElemType::intern("Demo.Outer");
+    let arr = array::array_new::<fn() -> u32>(&vm, &Value::I64(2), 0, elem, false, None, None, None).unwrap();
+    let value = array::array_get(&vm, &arr, &Value::I64(1), false, || 1).unwrap();
+    union_struct::write(&vm, &value, "0/0", &Value::I64(1)).unwrap();
+    assert_eq!(union_struct::read_word(&vm, &value, "0/0").unwrap(), 1);
+    let first = array::array_get(&vm, &arr, &Value::I64(0), false, || 1).unwrap();
+    assert_eq!(union_struct::read_word(&vm, &first, "0/0").unwrap(), 0);
+}
+
+#[test]
+fn array_cast_distinguishes_entry_declarations_from_erased_arguments() {
+    use crate::exec::ops::cast::array_isa_in_registry;
+    let mut module = empty_module();
+    module.type_registry.insert("Point".into(), two_int_struct("Point"));
+    let vm = VmContext::with_module(module);
+    assert!(!array_isa_in_registry(&vm, None, "Point", "int[]"));
+    assert!(!array_isa_in_registry(&vm, None, "Box<Point>", "Box<int>[]"));
+    assert!(array_isa_in_registry(&vm, None, "Box<T>", "Box<int>[]"));
+}

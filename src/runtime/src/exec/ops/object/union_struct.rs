@@ -96,7 +96,7 @@ fn resolve(ctx: &VmContext, owner: &TypeDesc, path: &str, size: usize) -> Result
             );
             let name = qualify_field_type(ctx, &field.type_tag, &ty.name)
                 .ok_or_else(|| anyhow!("unknown inline struct field type {}", field.type_tag))?;
-            current = ctx.loader().try_lookup_type(&name);
+            current = ctx.loader().resolve_type(&name);
             ensure!(
                 current.as_ref().is_some_and(|td| td.is_struct()),
                 "expected inline struct field"
@@ -108,7 +108,7 @@ fn resolve(ctx: &VmContext, owner: &TypeDesc, path: &str, size: usize) -> Result
             );
             let union = ctx
                 .loader()
-                .try_lookup_type(&field.type_tag)
+                .resolve_type(&field.type_tag)
                 .ok_or_else(|| anyhow!("unknown union field type {}", field.type_tag))?;
             let root = union
                 .struct_layout_ref()
@@ -242,12 +242,11 @@ fn access<R>(
         |object: &ScriptObject| resolve(ctx, &object.type_desc, path, object.cells().len());
     match owner {
         Value::StructRef { idx, frame_id } => {
-            let (name, size) = ctx.exec().with_struct_slot(*idx, *frame_id, |slot| {
-                (slot.type_name.clone(), slot.bytes.len())
+            let (descriptor, name, size) = ctx.exec().with_struct_slot(*idx, *frame_id, |slot| {
+                (slot.descriptor.clone(), slot.type_name.clone(), slot.bytes.len())
             })?;
-            let ty = ctx
-                .loader()
-                .try_lookup_type(&name)
+            // Generic method slots can belong to a different module from the entry.
+            let ty = descriptor.or_else(|| ctx.loader().resolve_type(&name))
                 .ok_or_else(|| anyhow!("unknown struct field owner {name}"))?;
             let field = resolve(ctx, &ty, path, size)?;
             op(Storage::Frame(*idx, *frame_id), field)
@@ -266,9 +265,7 @@ fn access<R>(
             StructView::Element(element) => {
                 let array = element.arr.borrow();
                 let name = array.element_type();
-                let ty = ctx
-                    .loader()
-                    .try_lookup_type(name.as_str())
+                let ty = super::array::element_descriptor(ctx, name.as_str())
                     .ok_or_else(|| anyhow!("unknown struct array element {}", name.as_str()))?;
                 let layout = array
                     .struct_layout_ref()
