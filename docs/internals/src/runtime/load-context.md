@@ -94,8 +94,9 @@ Active ──Unload()──▶ Unloading ──(GC 判定无引用)──▶ Rec
 
 ### 机制（GC 驱动，major STW）
 
-1. **反查表**（`ContextRegistry.td_to_ctx: HashMap<*const TypeDesc, ContextId>`）：`load_into`
-   时登记 collectible 类型的 `Arc::as_ptr`（root 类型不登记）。不 mutate `TypeDesc`。
+1. **待卸载索引**。首次进入 `Unloading` 时，程序集成员已固定。注册表将上下文编号、程序集编号及
+   类型描述符的 `Arc::as_ptr` 写入 `ContextRegistry.pending`。GC 复制这份索引，无需遍历活动插件
+   或历史上下文。索引不持有模块或描述符的强引用。没有程序集的上下文也能被上下文句柄保留。
 2. **保留边扫描**（`unloading_count > 0` 才激活，零回归）：major GC mark 后、sweep 前，`Heap::scan_marked_contexts`
    遍历 marked `ScriptObject`，解析其**两类保留边** → 累积 `live_contexts`：
    - **活实例**：`obj.type_desc` ptr → 反查表；
@@ -103,9 +104,9 @@ Active ──Unload()──▶ Unloading ──(GC 判定无引用)──▶ Rec
      （`typeof(collectibleType)` 的 `Std.Type` 其 `type_desc` 在 root，但 native 句柄钉住 collectible——
      只看 `type_desc` 会漏，提前 free 仍被引用的 arena；这条是正确性关键）。
 3. **reclaim**（sweep 后，STW 内）：从标记完成时的 `Unloading` 快照中回收不在 `live_contexts` 的 context，
-   清扫切片之间进入 `Unloading` 的 context 由下轮 major 判定。回收时 `drop` 其
-   `AssemblyEntry.module`（`Arc<TypeDesc>`/functions/串池 refcount 归零 → **确定性 free**）+ 清反查表 +
-   标 `Reclaimed`。回收只在**精确 gate**（无引用）时发生，故 drop 即能全放。
+   清扫切片之间进入 `Unloading` 的 context 由下轮 major 判定。回收时移除待卸载索引项，
+   释放 `AssemblyEntry.module` 的强引用并标记 `Reclaimed`。仍持有模块的反射查询结束后，
+   最后一份强引用才会释放。待卸载集合清空时释放索引容量，历史编号和名称仍可查询。
 
 GC 经 `ContextReclaim` 驱动。Loader 在适配器和快照中保存对注册表的弱引用，将注册表锁留在 Loader 内。
 回收只在 major collect 的完整根集合上运行。
