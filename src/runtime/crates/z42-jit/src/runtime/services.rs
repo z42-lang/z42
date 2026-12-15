@@ -60,22 +60,23 @@ impl ServiceBundle {
         locator: &ServiceLocator,
         vm: VmHandle,
     ) -> Result<Self, ComponentStatus> {
+        let codegen = unsafe { fetch_service::<CodegenService>(locator, vm)? };
         let frame = unsafe { fetch_service::<FrameService>(locator, vm)? };
         let object = unsafe { fetch_service::<ObjectService>(locator, vm)? };
         let array = unsafe { fetch_service::<ArrayService>(locator, vm)? };
         let structs = unsafe { fetch_service::<StructService>(locator, vm)? };
         let dispatch = unsafe { fetch_service::<DispatchService>(locator, vm)? };
-        let codegen = unsafe { fetch_service::<CodegenService>(locator, vm)? };
         let layout_ptr = unsafe { (codegen.vm_layout)() };
         if layout_ptr.is_null() {
             return Err(ComponentStatus::UNAVAILABLE);
         }
-        let layout = unsafe { *layout_ptr };
-        if layout.abi_version != VM_LAYOUT_VERSION
-            || layout.struct_size as usize != core::mem::size_of::<VmLayout>()
+        // Read only the ABI prefix until the provider confirms the full layout.
+        if unsafe { (*layout_ptr).abi_version } != VM_LAYOUT_VERSION
+            || unsafe { (*layout_ptr).struct_size } as usize != core::mem::size_of::<VmLayout>()
         {
             return Err(ComponentStatus::UNAVAILABLE);
         }
+        let layout = unsafe { *layout_ptr };
         VM_OPTIMIZING_ENGINE_OFFSET.store(layout.vm_optimizing_engine_offset as isize, Ordering::Release);
         Ok(Self {
             frame,

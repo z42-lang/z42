@@ -82,7 +82,7 @@ VmCore.exec.engines 持有基线 Engine、JIT 模式 Engine、TierApi 和后端�
 注册表在任何 create_vm 之前核对绑定唯一性、提供方存在及 ExecutionApi 的版本/大小/对齐。实际接口查询仍校验返回表头。
 api 的装配协调按角色取得接口、验证核心身份后调用 ExecutionApi.attach；成功返回还须确认所需引擎已登记。core 只调用已注册能力。静态与动态后端使用同一 attach 路径，不依赖全局构造器。
 
-桌面解释器在装配时查询可选的 `InterpreterSlices` 接口。原有 `InterpreterApi` 的版本、布局和单块回调约定保持不变。
+解释器描述符同时声明 `InterpreterApi` 和 `InterpreterSlices`，桌面装配时仍单独协商可选的分批执行能力。原有 `InterpreterApi` 的版本、布局和单块回调约定保持不变。
 支持批量分派的组件接受一组基本块执行后的下一块编号，Core 在普通入口帧每次回调最多执行 64 块，以减少跨动态库调用。
 没有声明该能力的组件和调试会话保持逐块交接。恢复偏移仅用于第一块，后续块从指令零开始。
 逐块的异常处理、回边安全点和 OSR 检查仍在原位置执行，返回、挂起或抛出时立即结束本次分派。
@@ -162,6 +162,7 @@ browser-wasm 默认最终模块显式启用 bundled-compression，保持现成 J
 ## 5. 每 VM 生命周期
 
 工厂可在克隆的选项间共享缓存，每个 VM 的实例、JIT 状态和堆保持独立。create_vm 接收借用 ServiceLocator 和 VmHandle；执行域服务（FrameService/ObjectService/ArrayService/StructService/DispatchService/CodegenService）仅向执行组件按最小权限开放，依赖接口查询只允许已声明的依赖。注册表锁不跨组件回调持有，成功的无状态组件允许空实例。
+JIT 在创建 VM 实例时通过 `CodegenService` 获取布局，核对版本和大小后才复制完整布局。原生辅助函数由 JIT 自行绑定，Core 无需向组件提供函数地址表。
 
 worker 加入同一 Core，不重建组件或扩展。ComponentLease 保留 Core、实例、工厂和库，最后租约释放后才能销毁 VM。EngineRegistry 单独保留不反向持有 Core 的代码租约，避免循环引用；后端状态和代码页先于它们借用的模块/堆释放，代码租约最后释放。
 

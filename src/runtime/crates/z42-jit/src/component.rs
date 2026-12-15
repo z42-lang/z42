@@ -140,10 +140,13 @@ unsafe extern "C" fn create_vm(
     vm: VmHandle,
     out: *mut InstanceHandle,
 ) -> ComponentStatus {
-    if locator.is_null() || out.is_null() {
+    if out.is_null() {
         return ComponentStatus::INVALID_ARGUMENT;
     }
     unsafe { *out = core::ptr::null_mut() };
+    if locator.is_null() {
+        return ComponentStatus::INVALID_ARGUMENT;
+    }
     let locator_ref = unsafe { &*locator };
     match unsafe { ServiceBundle::query_from(locator_ref, vm) } {
         Ok(bundle) => {
@@ -268,5 +271,40 @@ mod tests {
             )
         };
         assert_eq!(st, ComponentStatus::INVALID_ARGUMENT);
+    }
+
+    #[test]
+    fn vm_rejects_wrong_or_truncated_codegen_table_before_binding() {
+        use z42_abi::services::CodegenService;
+        let mut state = core::ptr::dangling_mut();
+        let st = unsafe { create_vm(core::ptr::null(), core::ptr::null_mut(), &mut state) };
+        assert_eq!(st, ComponentStatus::INVALID_ARGUMENT);
+        assert!(state.is_null());
+
+        unsafe extern "C" fn get(
+            vm: VmHandle, id: InterfaceId, version: u32, out: *mut InterfaceRef,
+        ) -> ComponentStatus {
+            if id != CodegenService::ID || version != CodegenService::VERSION {
+                return ComponentStatus::ERROR;
+            }
+            unsafe { (*out).api = vm.cast(); }
+            ComponentStatus::OK
+        }
+        unsafe extern "C" fn peer(
+            _: VmHandle, _: z42_abi::component::ComponentId, _: InterfaceId, _: u32, _: *mut InterfaceRef,
+        ) -> ComponentStatus { ComponentStatus::UNAVAILABLE }
+        let locator = ServiceLocator {
+            header: ApiHeader::of::<ServiceLocator>(COMPONENT_ABI_VERSION),
+            get_service: get, query_component: peer,
+        };
+        for mut header in [
+            ApiHeader::of::<CodegenService>(CodegenService::VERSION + 1),
+            ApiHeader::of::<ApiHeader>(CodegenService::VERSION),
+        ] {
+            let mut state = core::ptr::dangling_mut();
+            let status = unsafe { create_vm(&locator, core::ptr::from_mut(&mut header).cast(), &mut state) };
+            assert_eq!(status, ComponentStatus::UNAVAILABLE);
+            assert!(state.is_null());
+        }
     }
 }

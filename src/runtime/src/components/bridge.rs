@@ -27,37 +27,44 @@ pub fn installed_tier(ctx: &VmContext) -> Option<&TierApi> {
 
 #[cfg(feature = "jit-test-support")]
 #[doc(hidden)]
+pub struct TestBaseline(pub &'static dyn crate::exec::Engine);
+
+#[cfg(feature = "jit-test-support")]
+impl crate::exec::Engine for TestBaseline {
+    fn invoke(
+        &self,
+        ctx: &VmContext,
+        module: &crate::metadata::Module,
+        func: &crate::metadata::Function,
+        args: crate::exec::args::CallArgs<'_>,
+        type_args: &[String],
+    ) -> anyhow::Result<crate::exec::outcome::ExecOutcome> {
+        self.0.invoke(ctx, module, func, args, type_args)
+    }
+}
+
+#[cfg(feature = "jit-test-support")]
+impl crate::exec::engine::BaselineEngine for TestBaseline {
+    #[cfg(feature = "interp")]
+    fn resume(
+        &self,
+        _: &VmContext,
+        _: &crate::metadata::Module,
+        _: &crate::object::ObjRef,
+        _: &crate::object::ContinuationMeta,
+        _: crate::exec::async_cont::StepInput,
+    ) -> anyhow::Result<crate::exec::outcome::ExecOutcome> {
+        anyhow::bail!("test baseline engine does not support async resume")
+    }
+}
+
+#[cfg(feature = "jit-test-support")]
+#[doc(hidden)]
 pub fn test_register_baseline_engine(
     ctx: &VmContext,
-    engine: &'static dyn crate::exec::Engine,
+    engine: &'static TestBaseline,
 ) -> anyhow::Result<()> {
-    struct TestBaseline(&'static dyn crate::exec::Engine);
-    impl crate::exec::Engine for TestBaseline {
-        fn invoke(
-            &self,
-            ctx: &VmContext,
-            module: &crate::metadata::Module,
-            func: &crate::metadata::Function,
-            args: crate::exec::args::CallArgs<'_>,
-            type_args: &[String],
-        ) -> anyhow::Result<crate::exec::outcome::ExecOutcome> {
-            self.0.invoke(ctx, module, func, args, type_args)
-        }
-    }
-    impl crate::exec::engine::BaselineEngine for TestBaseline {
-        #[cfg(feature = "interp")]
-        fn resume(
-            &self,
-            _: &VmContext,
-            _: &crate::metadata::Module,
-            _: &crate::object::ObjRef,
-            _: &crate::object::ContinuationMeta,
-            _: crate::exec::async_cont::StepInput,
-        ) -> anyhow::Result<crate::exec::outcome::ExecOutcome> {
-            anyhow::bail!("test baseline engine does not support async resume")
-        }
-    }
-    ctx.core().exec().engines.register_baseline(Box::leak(Box::new(TestBaseline(engine))))
+    ctx.core().exec().engines.register_baseline(engine)
 }
 
 #[cfg(feature = "jit-test-support")]
