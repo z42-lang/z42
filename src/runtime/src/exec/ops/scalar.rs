@@ -109,6 +109,21 @@ pub(crate) fn reg_ref(regs: &[Value], r: u32) -> Result<&Value> {
     regs.get(r as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{r}"))
 }
 
+/// Validate before allocating. Borrow the same immutable register file for the
+/// packing pass so neither backend needs a temporary vector or a null fallback.
+pub(crate) fn array_literal_values<'a>(
+    regs: &'a [Value], elems: &'a [u32],
+) -> Result<impl ExactSizeIterator<Item = Value> + 'a> {
+    for &r in elems {
+        let value = reg_ref(regs, r)?;
+        debug_assert!(
+            !matches!(value, Value::StackObject { .. } | Value::StackArray { .. }),
+            "stack-alloc handle stored into an array literal — escape analysis unsound"
+        );
+    }
+    Ok(elems.iter().map(|&r| regs[r as usize]))
+}
+
 /// Extract a bool from a register.
 #[inline]
 pub(crate) fn bool_val(regs: &[Value], reg: u32) -> Result<bool> {

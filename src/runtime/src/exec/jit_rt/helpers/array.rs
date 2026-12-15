@@ -1,4 +1,3 @@
-#![allow(dangerous_implicit_autorefs)]
 //! Array allocation, element access, length — thin adapters over
 //! [`crate::exec::ops::object`] (shared with the interpreter): register read/write plus
 //! mapping `OpError` to the pending-exception channel ([`super::raise`]).
@@ -8,6 +7,20 @@ use crate::object::Value;
 use crate::exec::jit_rt::runtime::frame::JitFrame;
 use crate::vm::VmContext;
 use super::{raise, vm_ctx_ref};
+use crate::exec::ops::scalar::{array_literal_values, reg_ref};
+
+// A missing operand is an internal frame error, not a managed array exception.
+macro_rules! checked {
+    ($ctx:expr, $operand:expr) => {
+        match $operand {
+            Ok(value) => value,
+            Err(error) => {
+                super::record_internal_failure(vm_ctx_ref($ctx), error);
+                return 1;
+            }
+        }
+    };
+}
 
 /// Generic allocations resolve the element from the current method arguments or receiver.
 pub(crate) unsafe extern "C" fn jit_array_new(
@@ -20,10 +33,11 @@ pub(crate) unsafe extern "C" fn jit_array_new(
 ) -> u8 {
     let element_type = ElemType::from_raw(et);
     let frame = &mut *frame;
+    let len = *checked!(ctx, reg_ref(&frame.regs, size));
+    checked!(ctx, reg_ref(&frame.regs, dst));
     let element_type = crate::exec::ops::object::array_elem_for_activation(
         vm_ctx_ref(ctx), element_type, frame.method_type_args, || frame.regs.first(),
     );
-    let len = frame.regs[size as usize];
     let (tp_prim, bound) = match (tp_kind, usize::try_from(tp_index)) {
         (1, Ok(index)) => crate::exec::ops::object::method_type_param_array_args(frame.method_type_args, index),
         (2, Ok(index)) => {
@@ -48,7 +62,8 @@ pub(crate) unsafe extern "C" fn jit_array_new_lit(
     let elems = std::slice::from_raw_parts(elems_ptr, elem_cnt);
     let frame = &mut *frame;
     let regs = &frame.regs;
-    let vals = elems.iter().map(|&r| regs[r as usize]);
+    let vals = checked!(ctx, array_literal_values(regs, elems));
+    checked!(ctx, reg_ref(regs, dst));
     let element_type = crate::exec::ops::object::array_elem_for_activation(
         vm_ctx_ref(ctx), ElemType::from_raw(et), frame.method_type_args, || regs.first(),
     );
@@ -70,7 +85,8 @@ pub(crate) unsafe extern "C" fn jit_array_data_opt(
     frame: *mut JitFrame, _ctx: *const VmContext,
     arr: u32, out_ptr: *mut *const Value, out_len: *mut i64, out_width: *mut i64,
 ) {
-    let (ptr, len, width) = crate::object::packed_array_data(&(*frame).regs[arr as usize]);
+    let regs = &(*frame).regs;
+    let (ptr, len, width) = crate::object::packed_array_data(regs.get(arr as usize).unwrap_or(&Value::Null));
     *out_ptr = ptr as *const Value;
     *out_len = len;
     *out_width = width;
@@ -84,7 +100,8 @@ pub(crate) unsafe extern "C" fn jit_array_ref_data_opt(
     frame: *mut JitFrame, _ctx: *const VmContext,
     arr: u32, out_ptr: *mut *const u8, out_len: *mut i64, out_stride: *mut i64,
 ) {
-    let (ptr, len, stride) = crate::object::reference_array_data(&(*frame).regs[arr as usize]);
+    let regs = &(*frame).regs;
+    let (ptr, len, stride) = crate::object::reference_array_data(regs.get(arr as usize).unwrap_or(&Value::Null));
     *out_ptr = ptr;
     *out_len = len;
     *out_stride = stride;
@@ -94,11 +111,14 @@ pub(crate) unsafe extern "C" fn jit_array_get(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, arr: u32, idx: u32, erased: u8,
 ) -> u8 {
-    let (a, i) = ((*frame).regs[arr as usize], (*frame).regs[idx as usize]);
+    let regs = &(*frame).regs;
+    let a = *checked!(ctx, reg_ref(regs, arr));
+    let i = *checked!(ctx, reg_ref(regs, idx));
+    checked!(ctx, reg_ref(regs, dst));
     // A value-struct element becomes a `StructRefHeap` handle in the transient arena,
     // stamped with this frame's (lazily assigned) id.
     match crate::exec::ops::object::array_get(vm_ctx_ref(ctx), &a, &i, erased != 0, || super::struct_ops::frame_id_of(frame, ctx)) {
-        Ok(v) => { (*frame).regs[dst as usize] = v; 0 }
+        Ok(v) => { (&mut (*frame).regs)[dst as usize] = v; 0 }
         Err(e) => raise(ctx, e),
     }
 }
@@ -109,9 +129,10 @@ pub(crate) unsafe extern "C" fn jit_array_set(
     arr: u32, idx: u32, val: u32,
 ) -> u8 {
     let regs = &(*frame).regs;
-    match crate::exec::ops::object::array_set(
-        vm_ctx_ref(ctx), &regs[arr as usize], &regs[idx as usize], &regs[val as usize],
-    ) {
+    let v = checked!(ctx, reg_ref(regs, val));
+    let a = checked!(ctx, reg_ref(regs, arr));
+    let i = checked!(ctx, reg_ref(regs, idx));
+    match crate::exec::ops::object::array_set(vm_ctx_ref(ctx), a, i, v) {
         Ok(()) => 0,
         Err(e) => raise(ctx, e),
     }
@@ -121,9 +142,11 @@ pub(crate) unsafe extern "C" fn jit_array_len(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, arr: u32,
 ) -> u8 {
-    let a = (*frame).regs[arr as usize];
+    let frame = &mut *frame;
+    let a = *checked!(ctx, reg_ref(&frame.regs, arr));
+    checked!(ctx, reg_ref(&frame.regs, dst));
     match crate::exec::ops::object::array_len(vm_ctx_ref(ctx), &a) {
-        Ok(n) => { (*frame).regs[dst as usize] = Value::I64(n); 0 }
+        Ok(n) => { frame.regs[dst as usize] = Value::I64(n); 0 }
         Err(e) => raise(ctx, e),
     }
 }

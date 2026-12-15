@@ -100,3 +100,20 @@ fn null_array_read_maps_to_the_shared_text() {
     let err = array_get(&ctx, &module, &mut frame, 2, 0, 1, false).unwrap_err();
     assert_eq!(err.to_string(), "Std.NullReferenceException: cannot read an element of a null array");
 }
+
+#[test]
+fn invalid_array_operands_fail_before_managed_checks() {
+    let vm = VmContext::new();
+    let module = empty_module();
+    let mut frame = Frame::new(vm.exec(), &[], 3);
+    frame.set(0, Value::I64(42));
+    for result in [
+        array_new_lit(&vm, &module, &mut frame, 0, &[0, 99, 98], ElemType::intern("int"), false),
+        array_get(&vm, &module, &mut frame, 0, 1, 99, false),
+        array_set(&vm, &module, &mut frame, 98, 97, 99),
+        array_len(&vm, &module, &mut frame, 0, 99),
+    ] {
+        assert_eq!(result.unwrap_err().to_string(), "undefined register %99");
+    }
+    assert!(matches!(frame.get(0), Ok(Value::I64(42))));
+}
