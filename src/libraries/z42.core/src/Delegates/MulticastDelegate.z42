@@ -226,9 +226,9 @@ internal sealed class SubscriptionChannel<T> {
         int[] keys = new int[capacity];
         // 高级通道首次分配时还没有源数组。
         if (this.Used > 0) {
-            Array.Copy(this.Items, items, this.Used);
-            Array.Copy(this.Alive, alive, this.Used);
-            Array.Copy(this.ids, keys, this.Used);
+            Array.CopyRange(this.Items, 0, items, 0, this.Used);
+            Array.CopyRange(this.Alive, 0, alive, 0, this.Used);
+            Array.CopyRange(this.ids, 0, keys, 0, this.Used);
         }
         this.Items = items;
         this.Alive = alive;
@@ -309,7 +309,7 @@ internal static class MulticastResults {
 
     internal static T[] Copy<T>(T[] result, int count) {
         T[] trimmed = new T[count];
-        if (count > 0) Array.Copy(result, trimmed, count);
+        if (count > 0) Array.CopyRange(result, 0, trimmed, 0, count);
         return trimmed;
     }
 }
