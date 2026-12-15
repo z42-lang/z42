@@ -1,0 +1,68 @@
+namespace Z42Launcher;
+
+using Std.IO;
+using Std.Collections;
+using Std.Json;
+using Z42.Build;
+using Z42.Package;
+
+// One host directory has one active application, even when --bin changes.
+// Keep the receipt at the project root, outside Android assets and iOS resources.
+sealed class PlatformPayload {
+    private DeploymentCopies _copies;
+    private string _output;
+    public JsonValue Libraries = JsonValue.OfArray();
+
+    public PlatformPayload(string output, string app, string sdk, string appDir, string libDir,
+                           bool sharedSdk = false, bool allowMissing = false, ZpkgInfo info = null) {
+        this._output = output;
+        if (info == null) { info = ZpkgReader.Open(File.ReadAllBytes(app), app); }
+        if (info == null || !info.Packed) { throw new Exception("packed package required: " + app); }
+        this._copies = new DeploymentCopies(output, "app", ".z42-platform-");
+        this._copies.Add(Path.Join(appDir, "app.zpkg"), app, info.Data);
+        string config = app.Substring(0, app.Length - 5) + ".runtimeconfig.toml";
+        if (File.Exists(config)) {
+            this._copies.Add(Path.Join(appDir, "app.runtimeconfig.toml"), config, File.ReadAllBytes(config));
+        }
+        this.PlanLibraries(info, Path.GetDirectoryName(app), Path.Join(sdk, "libs"), libDir, sharedSdk, allowMissing, libDir == appDir);
+        this._copies.Validate();
+    }
+
+    private void PlanLibraries(ZpkgInfo app, string dist, string libs, string target, bool sharedSdk, bool allowMissing, bool flat) {
+        var seen = new HashSet<string>();
+        seen.Add(app.Name + ".zpkg");
+        var queue = new List<string>();
+        // The VM preloads core even if it is absent from the application DEPS.
+        queue.Add("z42.core.zpkg");
+        queue.AddRange(ZpkgReader.ReadDependencies(app));
+        for (int i = 0; i < queue.Count; i++) {
+            string name = queue[i];
+            if (!name.EndsWith(".zpkg") || Path.GetFileName(name) != name || !DeploymentCopies.IsRelativePath(name)) {
+                throw new Exception("invalid package dependency: " + name);
+            }
+            if (!seen.Add(name)) { continue; }
+            if (flat && name == "app.zpkg") { throw new Exception("dependency collides with application: " + name); }
+            string source = Path.Join(dist, name);
+            if (!File.Exists(source)) {
+                source = Path.Join(libs, name);
+                if (sharedSdk && File.Exists(source)) { continue; }
+            }
+            if (!File.Exists(source)) {
+                if (allowMissing) { continue; }
+                throw new Exception("missing platform dependency: " + name);
+            }
+            byte[] bytes = File.ReadAllBytes(source);
+            ZpkgInfo dependency = ZpkgReader.Open(bytes, source);
+            if (dependency == null || !dependency.Packed) { throw new Exception("packed dependency required: " + source); }
+            string rel = Path.Join(target, name);
+            this._copies.Add(rel, source, bytes);
+            this.Libraries.Add(JsonValue.OfString(name));
+            queue.AddRange(ZpkgReader.ReadDependencies(dependency));
+        }
+    }
+
+    public void Apply() {
+        Directory.Create(this._output);
+        this._copies.Apply();
+    }
+}

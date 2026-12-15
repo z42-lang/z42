@@ -18,12 +18,8 @@ int _desktopProject(ParseResult r, string rid) {
     string app = _platformPackage(manifest, pm, r.GetOption("bin"), r.GetFlag("no-build"), true, "export");
     if (app.Length == 0) { return 1; }
     try {
-        string payload = Path.Join(output, "payload");
-        Directory.Create(payload);
-        File.Copy(app, Path.Join(payload, "app.zpkg"));
-        string config = app.Substring(0, app.Length - 5) + ".runtimeconfig.toml";
-        if (File.Exists(config)) { File.Copy(config, Path.Join(payload, "app.runtimeconfig.toml")); }
-        _stagePrivatePackages(app, _home(), payload);
+        var payload = new PlatformPayload(output, app, _home(), "payload", "payload", true);
+        payload.Apply();
         File.WriteAllText(Path.Join(output, "CMakeLists.txt"), _desktopCmake());
         File.WriteAllText(Path.Join(output, "main.cpp"), _desktopSource());
         Console.WriteLine("CMake project: " + output);

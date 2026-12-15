@@ -12,20 +12,21 @@ using Std.IO;
 // Public cross-package entry — `z42 export ios` (launcher_export.z42) delegates here.
 public static class IosExport {
     public static void Generate(string outputDir, string name, string bundleId,
-                                string displayName, string minIos, string zpkgSrc, string sdkDir, bool launchArgs = false) {
-        _generateIosProject(outputDir, name, bundleId, displayName, minIos, zpkgSrc, sdkDir, launchArgs);
+                                string displayName, string minIos, string zpkgSrc, string sdkDir, bool launchArgs = false, bool copyPayload = true) {
+        _generateIosProject(outputDir, name, bundleId, displayName, minIos, zpkgSrc, sdkDir, launchArgs, copyPayload);
     }
 }
 
 // Generate the full iOS project tree under outputDir.
 void _generateIosProject(string outputDir, string name, string bundleId,
-                         string displayName, string minIos, string zpkgSrc, string sdkDir, bool launchArgs) {
+                         string displayName, string minIos, string zpkgSrc, string sdkDir, bool launchArgs, bool copyPayload) {
     string projDir  = Path.Join(outputDir, name + ".xcodeproj");
     string srcDir   = Path.Join(outputDir, name);
     Directory.Create(projDir);
     Directory.Create(srcDir);
 
-    bool hasConfig = _iosCopyApplication(zpkgSrc, srcDir);
+    bool hasConfig = copyPayload ? _iosCopyApplication(zpkgSrc, srcDir)
+        : zpkgSrc.Length > 0 && File.Exists(zpkgSrc.Substring(0, zpkgSrc.Length - 5) + ".runtimeconfig.toml");
 
     string framework = Path.Join(sdkDir, "native/z42.framework");
     if (!Directory.Exists(framework)) { framework = Path.Join(sdkDir, "z42.framework"); }
@@ -42,7 +43,7 @@ void _generateIosProject(string outputDir, string name, string bundleId,
         _iosCopyTree(source, Path.Join(outputDir, component + ".framework"));
     }
     string libs = Path.Join(sdkDir, "libs");
-    if (zpkgSrc.Length > 0 && Directory.Exists(libs)) { _iosCopyTree(libs, Path.Join(srcDir, "libs")); }
+    if (copyPayload && zpkgSrc.Length > 0 && Directory.Exists(libs)) { _iosCopyTree(libs, Path.Join(srcDir, "libs")); }
 
     File.WriteAllText(Path.Join(projDir, "project.pbxproj"),   _iosPbxproj(name, bundleId, minIos, components, hasConfig));
     File.WriteAllText(Path.Join(srcDir,  "AppDelegate.swift"),         _iosAppDelegateSwift(launchArgs));

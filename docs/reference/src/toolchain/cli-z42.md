@@ -532,6 +532,10 @@ $ z42 doc --zdoc ./api/z42.random.zdoc Std.Random.Random --members
 | `--no-install` | 只使用本机已有的 Wasm 组件。组件缺失时生成可离线编辑的工程骨架（仅 wasm） |
 | `--base-url <url>` | 下载 Wasm 组件所用的发行索引根地址（仅 wasm） |
 
+桌面导出的 CMake 工程使用本机 SDK，`payload/` 只带应用包、可选的运行配置和私有依赖。Web、Android、iOS 的应用宿主需要独立加载脚本包。生成时从应用的依赖记录逐层查找，先查应用包所在目录，再查目标 SDK 的 `libs/`，并包含启动必需的 `z42.core.zpkg`。运行和发布缺少依赖会报错。Web 离线导出缺少 SDK 时可以先生成工程，安装组件后需再次导出。
+
+重复生成到同一目录时，`.z42-platform-*` 文件记录上次复制的脚本包和运行配置。移除依赖或切换入口后，工具只会清理已登记、内容未变且本次不再需要的文件。未登记的旧版输出和手动修改的过期文件会保留。Web 预览只加载当前 `libs/files.json` 列出的依赖。若要从旧版迁移到内容完全可控的发布目录，请首次发布到空目录。
+
 桌面和移动端导出要求空目录。再次导出 Web 工程会保留已有的 `index.html` 和 `index.js`。请保留工程标记 `.z42-web-project`，发布命令会检查该标记，避免覆盖编辑中的文件。
 
 CLI 旗标覆盖清单里 `[platform.ios]` / `[platform.android]` / `[platform.wasm]` 的同名字段；
