@@ -8,11 +8,14 @@ using Std.Json;
 using Z42.Project;
 using Z42.Build;
 
+bool _nativeIdeSupports(string ide, string rid, string family) {
+    if (ide == "cmake") { return family == "desktop"; }
+    if (ide == "visual-studio") { return family == "desktop" && rid.StartsWith("windows-"); }
+    if (ide == "xcode") { return family == "ios" || (family == "desktop" && rid.StartsWith("macos-")); }
+    return ide == "android-studio" && family == "android";
+}
+
 int _exportIde(ParseResult r) {
-    if (r.GetOption("ide") != "vscode") {
-        ConsoleError.WriteLine("z42 export: expected --ide vscode");
-        return 2;
-    }
     string rid = r.GetOption("rid").Length == 0 ? _hostRid() : _targetRid(r.GetOption("rid"));
     if (_ridCategory(rid).Length == 0) { ConsoleError.WriteLine("z42 export: unknown RID " + rid); return 2; }
     foreach (var key in new string[]{ "entry", "bundle-id", "app-id", "base-url", "sdk-ver" }) {
@@ -37,7 +40,15 @@ int _exportIde(ParseResult r) {
         string file = "z42.code-workspace";
         string debug = Path.Join(BuildLayout.Resolve(pm, src, false).DistDir, target + ".zpkg");
         string program = rid == _hostRid() && executable ? _ideRelative(src, debug) : "";
-        string body = _vscodeWorkspace(_ideRelative(output, src), Path.GetFileName(manifest), rid, bin, executable, program);
+        var opt = new RunOptions();
+        opt.Rid = rid;
+        var settings = new LaunchSettings();
+        if (!_loadLaunchSettings(manifest, opt, settings)) { return 2; }
+        string web = "";
+        if (executable && rid == "browser-wasm" && settings.Port != "0") {
+            web = _ideRelative(src, _platformDir(manifest, pm, false, "run", rid));
+        }
+        string body = _vscodeWorkspace(_ideRelative(output, src), Path.GetFileName(manifest), rid, bin, executable, program, opt.AppArgs, web, settings.Port);
         Directory.Create(output);
         string stage = Directory.CreateTempDir("z42-ide-");
         try {
@@ -66,7 +77,8 @@ string _ideRelative(string from, string to) {
 
 string _ideString(string text) { return JsonValue.Stringify(JsonValue.OfString(text)); }
 
-string _vscodeWorkspace(string folder, string manifest, string rid, string bin, bool executable, string program) {
+string _vscodeWorkspace(string folder, string manifest, string rid, string bin, bool executable, string program,
+                        string[] appArgs, string web, string port) {
     string cwd = "$" + "{workspaceFolder:source}";
     string body = "{\n  \"folders\":[{\"name\":\"source\",\"path\":" + _ideString(folder) + "}],\n"
         + "  \"settings\":{\"z42.projectManifest\":" + _ideString(manifest) + "},\n"
@@ -74,20 +86,44 @@ string _vscodeWorkspace(string folder, string manifest, string rid, string bin, 
         + "  \"tasks\":{\"version\":\"2.0.0\",\"tasks\":[";
     foreach (var verb in new string[]{ "build", "run", "export", "publish" }) {
         if (verb != "build" && !executable) { continue; }
+        if (verb == "run" && _ridCategory(rid) == "desktop" && rid != _hostRid()) { continue; }
+        if ((verb == "run" || verb == "publish") && _ridCategory(rid) == "ios" && !Platform.IsMacOS()) { continue; }
         if (verb == "publish" && rid == "iossim-arm64") { continue; }
         if (verb != "build") { body = body + ","; }
         string args = _ideString(verb) + "," + _ideString("./" + manifest) + ",\"--rid\"," + _ideString(rid);
         if (verb != "build" && bin.Length > 0) { args = args + ",\"--bin\"," + _ideString(bin); }
         body = body + "\n    {\"label\":\"z42 " + verb + "\",\"type\":\"process\",\"command\":\"z42\",\"args\":[" + args
-            + "],\"options\":{\"cwd\":\"" + cwd + "\"},\"problemMatcher\":[]"
+            + "],\"options\":{\"cwd\":\"" + cwd + "\"},"
+            + (verb == "run" && web.Length > 0 ? _vscodePreviewMatcher(port) : "\"problemMatcher\":[]")
             + (verb == "build" ? ",\"group\":{\"kind\":\"build\",\"isDefault\":true}" : "") + "}";
     }
     body = body + "\n  ]}";
     if (program.Length > 0) {
         string path = Path.IsRooted(program) ? program : cwd + "/" + program;
+        var values = JsonValue.OfArray();
+        foreach (var arg in appArgs) {
+            if (arg.Contains("$" + "{")) { throw new Exception("run.args contains a VS Code variable expression"); }
+            values.Add(JsonValue.OfString(arg));
+        }
         body = body + ",\n  \"launch\":{\"version\":\"0.2.0\",\"configurations\":[{\"name\":\"Debug z42\",\"type\":\"z42\","
             + "\"request\":\"launch\",\"preLaunchTask\":\"z42 build\",\"program\":" + _ideString(path)
-            + ",\"cwd\":\"" + cwd + "\",\"sourceRoot\":\"" + cwd + "\"}]}";
+            + ",\"args\":" + JsonValue.Stringify(values) + ",\"cwd\":\"" + cwd + "\",\"sourceRoot\":\"" + cwd + "\"}]}";
+    } else if (web.Length > 0) {
+        string root = Path.IsRooted(web) ? web : cwd + "/" + web;
+        body = body + ",\n  \"launch\":{\"version\":\"0.2.0\",\"configurations\":["
+            + _vscodeBrowser("chrome", "Chrome", root, port) + "," + _vscodeBrowser("msedge", "Edge", root, port) + "]}";
     }
     return body + "\n}\n";
+}
+
+string _vscodePreviewMatcher(string port) {
+    return "\"isBackground\":true,\"problemMatcher\":{\"owner\":\"z42-preview\","
+        + "\"pattern\":{\"regexp\":\"^(.+):([0-9]+): (.+)$\",\"file\":1,\"line\":2,\"message\":3},"
+        + "\"background\":{\"activeOnStart\":true,\"beginsPattern\":\"^Starting z42 preview\","
+        + "\"endsPattern\":\"^Preview: http://127[.]0[.]0[.]1:" + port + "/\"}}";
+}
+
+string _vscodeBrowser(string type, string name, string root, string port) {
+    return "{\"name\":\"Web host (" + name + ")\",\"type\":\"" + type + "\",\"request\":\"launch\","
+        + "\"preLaunchTask\":\"z42 run\",\"url\":\"http://127.0.0.1:" + port + "/\",\"webRoot\":" + _ideString(root) + "}";
 }

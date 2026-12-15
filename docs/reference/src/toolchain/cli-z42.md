@@ -533,6 +533,24 @@ $ z42 doc --zdoc ./api/z42.random.zdoc Std.Random.Random --members
 
 ## `z42 export --rid <rid> [options] [<manifest>]`
 
+### 选择 IDE 和目标平台
+
+`--rid` 指定运行目标，`--ide` 选择开发入口。省略 `--ide` 时按 RID 导出平台工程。原生 IDE 选项会先校验目标组合，导出时不会启动 IDE 或执行 CMake 配置。
+
+| IDE 入口 | 目标 | 工程与调试 |
+|---|---|---|
+| `vscode` | 本机桌面 | 源码工作区，F5 使用 Z42 扩展调试脚本 |
+| `vscode` | `browser-wasm` | 预览任务，Chrome 或 Edge 调试 Web 宿主 |
+| `vscode` | Android、iOS | 编辑源码、构建脚本和导出宿主。Android 可调用 Gradle 和 adb，iOS 运行及发布任务只在 macOS 提供 |
+| `vscode` | 其他桌面 RID | 构建、导出和发布，无本机运行和调试配置 |
+| `visual-studio` | `windows-x64` | 打开 CMake 目录或通过预设生成解决方案，启动项目为 `app` |
+| `cmake` | 桌面 | 可在 CLion 等支持 CMake 的 IDE 中打开 |
+| `xcode` | `macos-arm64` | CMake 预设生成带 `app` Scheme 的 Xcode 工程 |
+| `xcode` | `ios-arm64`、`iossim-arm64` | 直接生成 Xcode 工程，使用 Xcode 配置签名和调试宿主 |
+| `android-studio` | Android | 打开 Gradle 工程，使用 Android Studio 调试 Kotlin 和 JNI |
+
+iOS 可以在其他编辑器中编写和构建脚本。部署需要 macOS 上的 Xcode 工具链、目标 SDK 以及模拟器或已配置签名的设备。命令行通过 `xcodebuild` 和 `xcrun` 调用这些工具。iOS 模拟器没有发布任务。
+
 ### VS Code 工作区
 
 ```sh
@@ -542,14 +560,37 @@ code editor/z42.code-workspace
 
 工作区引用原始源码，推荐安装 `z42.z42-lang` 扩展。导出时无需编译、安装目标平台 SDK 或启动编辑器。省略 `--rid` 时使用本机，默认写入 Debug 输出目录的 `ide/<rid>/`。再次导出会保留手工修改的工作区文件。
 
-任务通过 PATH 中的 `z42` 执行。库工程提供构建任务，可执行工程还提供运行、导出原生工程和发布任务（iOS 模拟器省略发布）。本机可执行工程按 F5 会先构建，再由扩展调试 Debug 目录中的应用包。跨平台任务仍需对应工具链。
+任务通过 PATH 中的 `z42` 执行。库工程只提供构建任务。可执行工程根据上表生成任务，使用和命令行相同的 [启动设置](z42-toml.md)。例如下面的配置分别设置桌面调试参数、浏览器预览端口和移动设备。
+
+```toml
+[run.windows-x64]
+args = ["sample.txt"]
+
+[run.browser-wasm]
+port = 8088
+
+[run.android-arm64]
+device = "emulator-5554"
+
+[run.iossim-arm64]
+device = "booted"
+```
+
+```sh
+z42 export --ide vscode --rid browser-wasm -o editor-web
+code editor-web/z42.code-workspace
+```
+
+在运行和调试面板中选择 Chrome 或 Edge，按 F5。预览任务输出本地地址后浏览器会打开页面。结束调试后可以用“终止任务”停止预览。端口为 0 时地址由系统分配，工作区只生成运行任务供手动打开预览，不生成浏览器启动项。浏览器调试针对 JavaScript 和浏览器可见的 Wasm，尚不支持 Z42 脚本断点。
+
+本机桌面 F5 先构建，再由扩展调试 Debug 包。工作区会记录桌面调试参数或预览端口，修改清单后需重新导出。运行任务每次读取清单。可在工作区调整 `settings`、`tasks` 和 `launch`。桌面 CMake 的本机设置可以放在 `CMakeUserPresets.json` 中。移动端用 [平台配置](platform-manifest.md) 设置应用标识、最低 SDK、链接方式等。原生调试器可调试宿主代码。自定义嵌入式设备还需要独立的目标工具链和调试适配器，目前没有通用板卡烧录或远程调试任务。
 
 ### 桌面原生 IDE 工程
 
 在 Windows 上安装 Visual Studio 2022 的 C++ 桌面开发工具和 CMake 3.21 或更高版本。运行以下命令后，可以打开 `out/vs2022/z42_host.sln`。
 
 ```sh
-z42 export --rid windows-x64 -o desktop
+z42 export --ide visual-studio --rid windows-x64 -o desktop
 cd desktop
 cmake --preset vs2022
 cmake --build --preset vs2022-debug

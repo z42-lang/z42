@@ -234,13 +234,18 @@ string[] _publishForwardArgv(string tomlPath, string rid, string output, bool no
 
 // export: generate a native IDE project. `--rid`'s category selects the platform.
 void _cmdExport(ParseResult r) {
-    if (r.GetOption("ide").Length > 0) { Environment.Exit(_exportIde(r)); return; }
+    string ide = r.GetOption("ide");
+    if (ide == "vscode") { Environment.Exit(_exportIde(r)); return; }
     string rid = _targetRid(r.GetOption("rid"));
     if (rid.Length == 0) {
         ConsoleError.WriteLine("z42 export: --rid required (host / desktop RID / ios-arm64 / android-arm64 / browser-wasm)");
         Environment.Exit(2); return;
     }
     string cat = _ridCategory(rid);
+    if (ide.Length > 0 && !_nativeIdeSupports(ide, rid, cat)) {
+        ConsoleError.WriteLine("z42 export: unsupported --ide " + ide + " for " + rid + ". Use --ide vscode for a source workspace.");
+        Environment.Exit(2); return;
+    }
     if (!_deploymentOptions(r, cat, false)) { Environment.Exit(2); return; }
     if (cat == "ios" || cat == "android") { Environment.Exit(_mobileCommand(r, false)); return; }
     if (cat == "wasm")    { _cmdWeb(r, false);    return; }

@@ -52,6 +52,8 @@ string _desktopCmake() {
     return "cmake_minimum_required(VERSION 3.18)\nproject(z42_host LANGUAGES CXX)\n"
         + "add_executable(app main.cpp)\ntarget_compile_features(app PRIVATE cxx_std_17)\n"
         + "set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT app)\n"
+        + "set_target_properties(app PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY \"$<TARGET_FILE_DIR:app>\" "
+        + "XCODE_GENERATE_SCHEME TRUE XCODE_SCHEME_WORKING_DIRECTORY \"$<TARGET_FILE_DIR:app>\")\n"
         + "add_custom_command(TARGET app POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory "
         + "\"$" + "{CMAKE_CURRENT_SOURCE_DIR}/payload\" \"$<TARGET_FILE_DIR:app>/payload\" VERBATIM)\n";
 }
