@@ -456,7 +456,11 @@ public sealed class MemberCollector {
                 bool staticVirtual = mst && (Mod.Has(md.ModFlags, Mod.Override) || Mod.Has(md.ModFlags, Mod.Abstract)
                     || MemberCollector._usesNumericDispatchKey(table, ct, msym));
                 string regName;
-                if (mst && !staticVirtual) {
+                // 无参实例构造器可能使用 Name$0。静态构造器从注册到发射都使用独立键，
+                // 以免符号表与语义模型中的两个方法体互相覆盖。
+                if (mst && md.IsCtor) {
+                    regName = IrStaticCtor.MethodKey;
+                } else if (mst && !staticVirtual) {
                     regName = MemberCollector._staticMethodKey(ct, msym);
                     // add-user-conversions Decision 4（根因）：转换运算符按 (param,return) 唯一——静态 mangle 仅按
                     // 参数类型，`op_Implicit(Foo)->int` 与 `->string` 会撞键 → RegKey 附返回类型消歧。

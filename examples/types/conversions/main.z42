@@ -1,0 +1,24 @@
+using Std.IO;
+
+class Celsius {
+    public int Degrees;
+    public Celsius(int n) { this.Degrees = n; }
+    public static implicit operator int(Celsius c) { return c.Degrees; }
+    public static explicit operator Celsius(int n) { return new Celsius(n); }
+}
+
+void Main() {
+    Celsius today = (Celsius)18;
+    int n = today;
+    object boxed = n;
+    Console.WriteLine((int)boxed);
+    try {
+        object text = "18";
+        int wrong = (int)text;
+        Console.WriteLine(wrong);
+    } catch (InvalidCastException e) {
+        Console.WriteLine(e.GetType().Name);
+    }
+    long widened = (int)boxed;
+    Console.WriteLine(widened);
+}

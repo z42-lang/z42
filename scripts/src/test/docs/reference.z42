@@ -1,0 +1,179 @@
+namespace Z42Xtask;
+
+using Std.IO;
+using Std.Collections;
+using Z42.Syntax;
+
+// Read the checkout, not the bootstrap SDK's older registration tables.
+string[] _refVocabulary(string root, bool keywords) {
+    var names = new List<string>();
+    string syntax = "src/compiler/z42c.syntax/src/";
+    string[] files = keywords ? new string[]{ syntax + "Lexer/Lexer.z42" }
+        : new string[]{ syntax + "Parser/MemberParser.z42", "src/compiler/z42c.core/src/ProtocolNames.z42" };
+    foreach (var rel in files) {
+        var lex = new Lexer(File.ReadAllText(Path.Join(root, rel)), rel);
+        lex.Tokenize();
+        for (int i = 2; i < lex.TokenCount(); i++) {
+            var token = lex.TokenAt(i);
+            if (token.Kind != TokenKind.StringLiteral) { continue; }
+            if (keywords) {
+                if (lex.TokenAt(i - 2).Text == "_kw" && lex.TokenAt(i - 1).Kind == TokenKind.LParen) {
+                    names.Add(Lexer.DecodeString(token.Text));
+                }
+            } else if (lex.TokenAt(i - 1).Kind == TokenKind.Return && token.Text.StartsWith("\"op_")
+                && i >= 6 && lex.TokenAt(i - 4).Kind == TokenKind.StringLiteral
+                && lex.TokenAt(i - 5).Kind == TokenKind.EqEq && lex.TokenAt(i - 6).Text == "op") {
+                names.Add(Lexer.DecodeString(lex.TokenAt(i - 4).Text) + " " + Lexer.DecodeString(token.Text));
+            }
+        }
+    }
+    return names.ToArray();
+}
+
+string[] _refTable(string text, bool keywords) {
+    var rows = new List<string>();
+    foreach (var line in _stripFenceBlocksOnly(text).Split("\n")) {
+        if (keywords && line.StartsWith("## ")) { break; }
+        if (!line.StartsWith("| ")) { continue; }
+        if (keywords) {
+            int split = line.IndexOf(" | ");
+            if (split < 0) { continue; }
+            string[] cells = line.Substring(split + 3).Split("`");
+            for (int i = 1; i < cells.Length; i += 2) { rows.Add(cells[i]); }
+        } else if (line.Contains("`op_")) {
+            string[] cells = line.Replace("\\|", "|").Split("`");
+            for (int i = 1; i + 2 < cells.Length; i += 4) {
+                rows.Add(cells[i] + " " + cells[i + 2]);
+            }
+        }
+    }
+    return rows.ToArray();
+}
+
+bool _refSame(string[] expected, string[] actual, bool quiet) {
+    if (expected.Length == 0) { return false; }
+    var seen = new List<string>();
+    bool ok = true;
+    foreach (var entry in actual) {
+        if (!_strIn(expected, entry) || seen.Contains(entry)) {
+            if (!quiet) { ConsoleError.WriteLine("unexpected or duplicate reference entry: " + entry); }
+            ok = false;
+        }
+        seen.Add(entry);
+    }
+    foreach (var entry in expected) {
+        if (!_strIn(actual, entry)) {
+            if (!quiet) { ConsoleError.WriteLine("missing reference entry: " + entry); }
+            ok = false;
+        }
+    }
+    return ok && expected.Length == actual.Length;
+}
+
+string[] _refPages(string root) {
+    var pages = new List<string>();
+    string dir = Path.Join(root, "docs/reference/src/language");
+    if (Directory.Exists(dir)) {
+        foreach (var rel in Directory.EnumerateRecursive(dir)) {
+            if (rel.EndsWith(".md") && rel != "README.md") { pages.Add(rel.Replace("\\", "/")); }
+        }
+    }
+    return _sortedStrings(pages.ToArray());
+}
+
+// A direct link is evidence of a reading path, not of full tutorial coverage.
+void _refCoverage(string root, string[] pages) {
+    var learn = new List<string>();
+    var content = new List<string>();
+    string dir = Path.Join(root, "docs/learn/src");
+    foreach (var file in _sortedStrings(Directory.EnumerateRecursive(dir))) {
+        if (!file.EndsWith(".md") || file == "SUMMARY.md") { continue; }
+        learn.Add(file.Replace("\\", "/"));
+        content.Add(_stripFenceBlocksOnly(File.ReadAllText(Path.Join(dir, file))));
+    }
+    string report = "# Learn → Reference\n\n| 语言参考页 | 直接链接到该页的学习章节 |\n|---|---|\n";
+    int missing = 0;
+    foreach (var page in pages) {
+        string target = "/reference/language/" + page.Substring(0, page.Length - 3) + ".html";
+        var refs = new List<string>();
+        for (int j = 0; j < learn.Count; j++) {
+            if (content[j].Contains(target)) { refs.Add(learn[j]); }
+        }
+        if (refs.Count == 0) { missing++; }
+        report += "| " + page + " | " + (refs.Count == 0 ? "未直接引用" : String.Join(", ", refs.ToArray())) + " |\n";
+    }
+    string outDir = Path.Join(root, "artifacts/reports");
+    Directory.Create(outDir);
+    File.WriteAllText(Path.Join(outDir, "language-coverage.md"), report);
+    Console.WriteLine("  language-coverage.md: " + pages.Length.ToString() + " pages, " + missing.ToString() + " without a direct Learn link");
+}
+
+bool _checkLanguageReference(string root) {
+    Console.WriteLine("⑥ language reference");
+    string sample = "```z42\nvoid Main() {}\n```\n\n```text\n```";
+    _gateAssert(_refBlocks(sample).Length >= 5, "empty stdout is valid");
+    _gateAssert(_refBlocks(sample.Replace("```text", "```console")).Length == 0, "output is literal text");
+    _gateAssert(_refBlocks("```z42\nvoid Main() {}\n```").Length == 0, "marked program requires output");
+    string[] expected = new string[]{ "| op_BitwiseOr" };
+    _gateAssert(_refSame(expected, _refTable("| `\\|` | `op_BitwiseOr` |", false), true), "escaped pipe");
+    _gateAssert(!_refSame(expected, new string[0], true), "missing operator");
+    _gateAssert(!_refSame(expected, _refTable("| `+` | `op_BitwiseOr` |", false), true), "wrong operator");
+    _gateAssert(!_refSame(new string[]{ "if" }, _refTable("| words | `if` `if` |", true), true), "duplicate keyword");
+    _gateAssert(!_refSame(new string[]{ "if" }, _refTable("| words | `if` `else` |", true), true), "extra keyword");
+    _gateAssert(_refSame(new string[]{ "if" }, _refTable("| words | `if` |\n## Other\n| words | `as` |", true), true), "skip contextual words");
+    foreach (var page in new string[]{ "keywords", "operator-overloading" }) {
+        bool keywords = page == "keywords";
+        string path = Path.Join(root, "docs/reference/src/language/" + page + ".md");
+        string[] source = _refVocabulary(root, keywords);
+        if (!_refSame(source, _refTable(File.ReadAllText(path), keywords), false)) {
+            ConsoleError.WriteLine("  check vocabulary in " + path);
+            return false;
+        }
+        Console.WriteLine("  " + page + ": " + source.Length.ToString());
+    }
+    _refCoverage(root, _refPages(root));
+    return true;
+}
+
+string[] _refBlocks(string text) {
+    string[] blocks = text.Trim().Split("```");
+    if (blocks.Length < 5 || blocks[0] != "" || !blocks[1].StartsWith("z42\n")
+        || blocks[2].Trim() != "" || !blocks[3].StartsWith("text\n")) { return new string[0]; }
+    return blocks;
+}
+
+// Only explicitly marked, complete examples are executable. The output block is data.
+bool _runReferenceExamples(string root, string sdk, int timeoutMs) {
+    string dir = Path.Join(root, "docs/reference/src/language");
+    if (!Directory.Exists(dir)) { return true; }
+    int checkedCount = 0;
+    foreach (var page in _refPages(root)) {
+        string text = File.ReadAllText(Path.Join(dir, page)).Replace("\r\n", "\n");
+        string[] examples = text.Split("<!-- z42-check -->");
+        for (int i = 1; i < examples.Length; i++) {
+            string[] blocks = _refBlocks(examples[i]);
+            if (blocks.Length == 0) {
+                ConsoleError.WriteLine(page + ": expected z42 and text fences after z42-check");
+                return false;
+            }
+            string tmp = File.CreateTempDir("z42-reference-");
+            try {
+                string home = Path.Join(tmp, ".home");
+                Directory.Create(home);
+                File.WriteAllText(Path.Join(tmp, "main.z42"), blocks[1].Substring(4));
+                var process = _runSdkZ42(sdk, home, tmp, new string[]{ "z42", "run", "main.z42" }, timeoutMs);
+                string expected = blocks[3].Substring(5);
+                if (process == null || process.ExitCode != 0 || process.Stderr.Length > 0
+                    || process.Stdout.Replace("\r\n", "\n") != expected) {
+                    ConsoleError.WriteLine(page + " #" + i.ToString() + ": expected\n" + expected
+                        + "actual\n" + (process == null ? "timeout" : process.Stdout + process.Stderr));
+                    return false;
+                }
+                Console.WriteLine("  ✓ reference/" + page + " #" + i.ToString());
+                checkedCount++;
+            } finally { Directory.Delete(tmp, true); }
+        }
+    }
+    if (checkedCount == 0) { ConsoleError.WriteLine("no z42-check examples"); return false; }
+    return true;
+}

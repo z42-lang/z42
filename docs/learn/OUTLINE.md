@@ -17,7 +17,7 @@
 
 | # | 章节 | 路径 | 要点 | 状态 |
 |---|------|------|------|------|
-| 5 | 变量与基本类型 | `basics/variables` | `var`、整数/浮点/`bool`/`char`/`string`、字面量、类型转换（比 C# 严）、`const`/`readonly`、`?` 只是标注 | 🟢 |
+| 5 | 变量与基本类型 | `basics/variables` | `var`、整数/浮点/`bool`/`char`/`string`、字面量、类型转换（比 C# 严）、`const`/`readonly`、`?` 与空值检查 | 🟢 |
 | 6 | 运算符与表达式 | `basics/operators` | 算术 / 比较 / 逻辑 / 位运算、判空要写出来（z42 **没有** `?.` / `??`，写了报 E0480） | 🟢 |
 | 7 | 控制流 | `basics/control-flow` | `if` / `switch` / `while` / `do` / `for` / `foreach` / `break` / `continue` | 🟢 |
 | 8 | 函数 | `basics/functions` | 自由函数与方法、默认值、命名实参、`params`、`ref`（**单一修饰符，无 `out`/`in`**）、局部函数、递归 | 🟢 |
@@ -29,7 +29,7 @@
 
 | # | 章节 | 路径 | 要点 | 状态 |
 |---|------|------|------|------|
-| 12 | 类与对象 | `types/classes` | 类定义、**引用语义**、字段与可见性、构造器与 `: this()`、自动/计算属性与索引器、对象初始化器与 `new()`、静态成员、重写 ToString | 🟢 |
+| 12 | 类与对象 | `types/classes` | 类定义、**引用语义**、字段与可见性、构造器与 `: this()`、自动/计算属性与索引器、对象初始化器与 `new()`、静态成员、const 与 readonly、重写 ToString | 🟢 |
 | 13 | 继承与多态 | `types/inheritance` | `virtual`/`override`、多态按运行时派发、构造顺序与 `base`、`abstract`（**不能 new**）、`sealed`、无 `new` 方法隐藏 | 🟢 |
 | 14 | 接口 | `types/interfaces` | 声明与实现（E0412）、多接口、`is`/`as`、接口属性（get/set 两份契约）、接口继承与向上转换、接口 vs 抽象类 | 🟢 |
 | 15 | 值类型与记录 | `types/structs-records` | `struct` 值语义与不参与继承（**字段数无关**）、`[Record]` 四样合成、`with`（仅 record class）、🔴 表达式体构造器里的元组赋值不动字段（报 E0482）、打印 struct 走 `ToString` | 🟢 |
@@ -45,8 +45,12 @@
 
 | # | 章节 | 路径 | 要点 | 状态 |
 |---|------|------|------|------|
+| 21a | 自定义转换与拆箱 | `types/conversions` | 把温度读数存进 `object`，再取出并加宽到 `long`。这里要分清两步，先把温度转为整数，再把整数装箱。 | 🟢 |
+| 21b | 让自己的集合支持 foreach | `types/iteration` | 让一个数列按需产生 10、20、30。只取前两项就退出，观察谁负责清理游标。再给同一个数列加下标，比较两次循环的输出。 | 🟢 |
+| 21c | 相等性、哈希与字典键 | `types/equality` | 售票处用排号和座号登记姓名。查询时重新创建一个座位对象，怎样才能查到原来的订单？ | 🟢 |
+| 21d | 观察包、类型与对象的初始化 | `advanced/initialization` | 售票库第一次被使用时登记一次，创建每张票时分别编号。用两个工程观察这三种初始化分别在何时发生。 | 🟢 |
 | 22 | 泛型约束与接口 | `types/generic-constraints` | `where`、接口成员与构造器约束、`Self`、关联类型、数值运算 | 🟢 |
-| 23 | 反射入门 | `types/attributes-reflection` | `typeof` / `GetType`、成员查询、`methodof`、反射读写与调用 | 🟢 |
+| 23 | 反射入门 | `types/attributes-reflection` | `typeof` / `GetType`、成员查询、`methodof`、`fieldof`、`propertyof`、反射读写与调用 | 🟢 |
 | 24 | 自定义特性 | `types/attributes` | 应用、定义、查询特性，生成命令表 | 🟢 |
 | 25 | 异步函数 | `advanced/async` | `async`、`await` 和 `sync`，说明连续等待与两次异步调用同时进行的区别 | 🟢 |
 | — | 结构化异步任务 | — | 等待任务调度与可重放的库示例 | ⏸ |
@@ -60,8 +64,8 @@
 | 28 | 数据格式 | `stdlib/data-formats` | JSON 值树及序列化，读取 TOML / YAML，解析错误与格式差异 | 🟢 |
 | 29 | 文本处理 | `stdlib/text` | 用 `StringBuilder` 生成多行文本，用正则校验并提取命名字段 | 🟢 |
 | 30 | 命令行程序 | `stdlib/cli` | 参数解析、逐行读取、输出 JSON、退出码，串联测试与发布 | 🟢 |
-| 31 | 线程与并发 | `stdlib/concurrency` | `Thread`、`Channel`、同步原语 | 🧪 |
-| 32 | 网络 | `stdlib/networking` | HTTP 客户端 | 🧪（使用本地服务端重放） |
+| 31 | 线程与并发 | `stdlib/concurrency` | `Thread`、`Channel`、同步原语 | ⏸ 等异步能力完善后再启动 |
+| 32 | 网络 | `stdlib/networking` | HTTP 客户端与本地服务端重放 | ⏸ 等异步能力完善后再启动 |
 
 ## 第六部分 · 工程实践（practice）
 
@@ -88,20 +92,9 @@
 | 章节 | 路径 | 说明 |
 |------|------|------|
 | CLI 速查 | `appendix/cli` | 从 `z42 --help` 输出生成的 transcript |
-| 写给 C# 开发者 | `appendix/from-csharp` | 相同 / 不同之处对照 |
-| 常见编译错误 | `appendix/errors` | 高频错误码 + 触发示例（transcript 带 `[exit: 1]`），深入解释链接知识库错误码页 |
-
-## 语言教程待补主题
-
-对照 [Reference 语言目录](https://z42-lang.github.io/z42/reference/language/) 和现有教程，优先补能让读者独立完成一项任务的示例。索引器、命名实参、资源释放已有「类与对象」「函数」「异常处理」中的示例，保留在原章。
-
-| 顺序 | 建议落点 | 可重放的学习任务 | 对应参考页 |
-|---|---|---|---|
-| 1 | 新章 `types/conversions` | 给温度类型定义双向转换，比较赋值与显式转换，再演示拆箱失败 | `conversions` |
-| 2 | 新章 `types/iteration` | 让自定义集合支持 `foreach`，比较下标和枚举器路径的选择顺序 | `iteration` |
-| 3 | 新章 `advanced/initialization` | 打印包初始化、静态构造器和实例构造器的执行顺序，验证多次创建对象的结果 | `module-initializers`、`static-constructors` |
-| 4 | 扩写 `types/attributes-reflection` | 用 `fieldof` 和 `propertyof` 取得成员，再读写同一对象 | `fieldof` |
-| 5 | 扩写 `types/classes` | 用 `const` 和 `readonly` 表达共享常量和构造时确定的字段，展示非法写入诊断 | `const`、`readonly-fields` |
+| 从 C# 迁移 | `appendix/from-csharp` | 🟢 将一个接受可空文本、尝试读取整数的函数迁移到 z42。先保留原来的控制流，再调整判空和传参方式。 |
+| 从 Rust 迁移 | `appendix/from-rust` | 🟢 把一个点复制两份，只移动其中一份。再把同样的操作用于类对象，观察两次赋值的差别。 |
+| 读懂常见编译错误 | `appendix/errors` | 🟢 从诊断里的文件名、行列和错误码定位三处问题。先读 `bad.z42`，再对照修正后的 `main.z42`。 |
 
 ## 写作批次
 
@@ -111,5 +104,5 @@
 | 2 | 第 3、4 章（第 3 章的单文件运行依赖 `z42 run hello.z42`） | 🟢 |
 | 3 | 第二部分 | 🟢 |
 | 4 | 类型与抽象、语言进阶 | 🟢 |
-| 5 | 标准库实战、工程实践（🧪 章节先核实） | |
-| 6 | 跨平台与嵌入、附录 | 🟡 跨平台与嵌入已发布 |
+| 5 | 标准库实战、工程实践 | ⏸ 线程、并发与网络等异步完善后再启动 |
+| 6 | 跨平台与嵌入、附录 | 🟡 CLI 速查待补 |

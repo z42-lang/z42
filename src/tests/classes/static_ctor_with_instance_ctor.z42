@@ -28,7 +28,31 @@ class WithInit {
     public WithInit() { this.b = this.a + 1; }
 }
 
+// 先声明带参实例构造器，使无参重载使用签名键。覆盖静态构造器在前和在后两种次序。
+class Delegating {
+    public static int Runs;
+    public int Value = 3;
+    static Delegating() { Runs += 1; }
+    public Delegating(int n) { this.Value += n; }
+    public Delegating() : this(4) { this.Value += 1; }
+}
+
+class StaticLast {
+    public static int Runs;
+    public int Value = 3;
+    public StaticLast(int n) { this.Value += n; }
+    public StaticLast() : this(4) { this.Value += 1; }
+    static StaticLast() { Runs += 1; }
+}
+
 void Main() {
+    Assert.Equal(8, new Delegating().Value);
+    Assert.Equal(5, new Delegating(2).Value);
+    Assert.Equal(1, Delegating.Runs);
+    Assert.Equal(8, new StaticLast().Value);
+    Assert.Equal(5, new StaticLast(2).Value);
+    Assert.Equal(1, StaticLast.Runs);
+
     Assert.Equal(42, new CtorAfter().Id());
     Assert.Equal(44, new CtorAfter().Id());
 

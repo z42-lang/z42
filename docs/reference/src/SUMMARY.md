@@ -12,12 +12,18 @@
 
 - [源文件的顶层结构](language/syntax.md)
 - [关键字与上下文用词](language/keywords.md)
+- [标识符、空白与字面量](language/lexical.md)
+- [核心语法索引（EBNF）](language/grammar.md)
 - [doc 注释](language/doc-comments.md)
 - [基本类型与字面量](language/types.md)
+- [局部变量、作用域与生命周期](language/scope.md)
+- [类型推断与目标类型](language/inference.md)
 - [可空标记与空值检查](language/null-checks.md)
 - [类型转换](language/conversions.md)
+- [类型兼容性与可赋值性](language/compatibility.md)
 - [运算符](language/operators.md)
     - [运算符重载](language/operator-overloading.md)
+- [表达式与求值顺序](language/evaluation.md)
 - [控制流](language/control-flow.md)
 - [字符串](language/strings.md)
 - [数组](language/arrays.md)
@@ -28,6 +34,7 @@
 
 - [函数与方法](language/functions.md)
 - [重载决议](language/overload-resolution.md)
+- [方法调用与分派](language/dispatch.md)
 - [异步函数与调用](language/async.md)
 - [参数修饰符（`ref` / `params`）](language/parameter-modifiers.md)
 - [命名实参](language/named-arguments.md)
@@ -84,12 +91,14 @@
 
 - [Namespace 与 Using](language/namespaces.md)
 - [访问权限控制](language/access-control.md)
+- [声明修饰符速查](language/modifiers.md)
 
 # 语言 · 元数据
 
 - [特性（Attributes）](language/attributes.md)
 - [反射与类型元数据](language/reflection.md)
 - [`available!()` 符号可用性探测](language/available-macro.md)
+- [常见限制与替代写法](language/limits.md)
 
 # 标准库
 

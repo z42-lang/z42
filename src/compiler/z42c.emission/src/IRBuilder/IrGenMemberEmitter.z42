@@ -52,15 +52,7 @@ public sealed class IrGenMemberEmitter {
     public void EmitMethod(ClassDecl c, Z42ClassType owner, string ownerKey, Decl rawMem, MethodDecl md) {
         IrGen g = this._g; SemanticModel model = this._model;
         string methKey = OverloadResolver.MethodKeyOf(md);   // unify-regkey-source-of-truth
-        // add-static-constructors：静态 ctor 的**发射名**换独立键——它与**实例** ctor 同名，
-        // 不换就会和实例 ctor 争同一个 IR 函数名，`new C()` 会把它当实例构造器再跑一遍
-        // （实测 cctor 体打印两次）。见 IrStaticCtor.MethodKey。调用侧选 ctor 时同样要排除它，
-        // 见 `Z42ClassType.InstanceCtors`（fix-ctor-init-silent-bugs）。
-        //
-        // ⚠️ 只改**发射名**，不能改 methKey —— 后者还用作 SemanticModel 的**体查找键**
-        // （body 是按 RegKey 存的）。两者一起改会让 model.HasBody 落空 → 函数根本不发射
-        // （实测：报 `static ctor C.$cctor not found`）。
-        string emitKey = md.IsCtor && Mod.Has(md.ModFlags, Mod.Static) ? IrStaticCtor.MethodKey : methKey;
+        string emitKey = methKey;
         // add-iface-return-bridge：实现了接口成员、但返回 **blob struct** 而接口声明返回引用型 ⇒
         // 两侧 ABI 不一致（sret 多一个隐藏物理参）。让**桥接**占裸名 vtable 槽（接口派发按方法名
         // 索引，见 CallEmitter「VCall 按 vtable slot(方法名)派发」），具体实现挪到 `<m>$struct`。
@@ -105,10 +97,7 @@ public sealed class IrGenMemberEmitter {
                 // 症状是「方法静默消失」，在运行期才以 `undefined function …` / `MissingSymbolException`
                 // 现形，位置离原因很远。而这是**编译器自己的键构造 bug**，不是用户的错。
                 //
-                // 为什么这条缝一直在：体查找键是 `ownerKey + "." + methKey` **手拼**的，写端 7 处、
-                // 读端约 10 处各拼一遍、没有共享构造器（`emitKey` / `irName` 还是另外两套名字，
-                // 且带 `$cctor` / `$struct` 两处特例改写）。本文件上方那条注释就记着一次实测：
-                // 「两者一起改会让 model.HasBody 落空 → 函数根本不发射」。
+                // 语义模型按 ownerKey + methKey 查找方法体。接口桥接的 $struct 发射名不能用于查找。
                 //
                 // 取 `throw` 而非诊断码，同本包既有 4 处不变式先例（`OverloadResolver.MethodKeyOf`
                 // 的 `unify-regkey 不变量`、`ExprEmitter` 的 unhandled kind、`IrGen` 两处不收敛）：

@@ -1,0 +1,18 @@
+using Std.IO;
+
+class Ticket {
+    public const int First = 1;
+    public readonly int Id;
+    public Ticket(int id) { this.Id = id; }
+}
+
+int Size(string? s) { return s == null ? 0 : s.Length; }
+
+void Main() {
+    Ticket t = new Ticket(Ticket.First);
+    int n = 10;
+    if (n >= 0 && n <= 255) {
+        byte b = (byte)n;
+        Console.WriteLine($"{t.Id} {Size(null)} {b}");
+    }
+}

@@ -34,7 +34,14 @@ struct Vec {
 
 ### 符号与方法名
 
-一元 `-`、`+`、`!`、`~` 分别对应 `op_UnaryNegation`、`op_UnaryPlus`、`op_LogicalNot`、`op_OnesComplement`。二元符号如下。
+同一个符号可按形参个数对应不同方法。下表分别列出一元、二元和复合赋值的映射。
+
+| 一元符号 | 方法名 |
+|---|---|
+| `-` | `op_UnaryNegation` |
+| `+` | `op_UnaryPlus` |
+| `!` | `op_LogicalNot` |
+| `~` | `op_OnesComplement` |
 
 | 运算符 | 方法名 | 运算符 | 方法名 |
 |---|---|---|---|
@@ -49,6 +56,11 @@ struct Vec {
 | `>>>` | `op_UnsignedRightShift` | | |
 
 ## 复合赋值重载
+
+| 复合赋值 | 保留方法名 |
+|---|---|
+| `+=` | `op_AddAssign` |
+| `-=` | `op_SubtractAssign` |
 
 `+=` 和 `-=` 各自独立。仅 `class` 可以声明，修饰符只能是 `public`，必须有方法体和一个必填的按值参数。不能使用 `static`、`ref`、`params` 或默认参数。
 

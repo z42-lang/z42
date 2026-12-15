@@ -58,6 +58,12 @@ command = ["test", "docs", "examples"]
 stages = ["examples"]
 outputs = ["examples"]
 
+[flows.reference]
+requires = ["product-tools"]
+command = ["test", "docs", "examples", "reference"]
+stages = ["examples"]
+outputs = ["examples"]
+
 [flows.chapter]
 requires = ["product-tools"]
 command = ["test", "docs", "examples", "{chapter}"]
@@ -269,6 +275,12 @@ include = [
     "docs/internals/src/formats/manifest-schema.json",
 ]
 select = ["runtime", "docs"]
+publish = false
+
+[[inputs]]
+id = "reference-programs"
+include = ["docs/reference/src/language/*.md", "scripts/src/test/docs/reference.z42"]
+select = ["docs", "reference"]
 publish = false
 
 [[inputs]]
@@ -675,7 +687,7 @@ publish = false
 [[inputs]]
 id = "text-helpers"
 include = ["scripts/src/common/text.z42"]
-select = ["xtask", "green", "platform", "sdk", "runtime", "vm"]
+select = ["xtask", "green", "docs", "platform", "sdk", "runtime", "vm"]
 publish = false
 
 # 进程、仓库布局、z42c 发布与 packages.toml 读取的助手被走全量策略的基建（fs、components、toolchain、
