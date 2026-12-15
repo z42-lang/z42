@@ -29,6 +29,7 @@
 | `z42 doc` | 按名字查符号的签名、doc 注释与位置 | 转发 z42d |
 | `z42 publish` | 产出可部署应用 | launcher → z42b |
 | `z42 export` | 生成原生 IDE 工程 | launcher |
+| `z42 toolchain` | 安装与检查 Web C 链接工具链 | launcher |
 | `z42 workload` | 安装 / 列出 / 卸载平台 workload | launcher |
 | `z42 --version` | 打印版本 | launcher |
 | `z42 [<命令>] --help` | 显示帮助 | launcher |
@@ -570,6 +571,23 @@ z42 export ios: bundle_id required — add [platform.ios] bundle_id in ./z42.tom
 `--debug` 保留应用脚本行号。要启用浏览器断点，在导出目录运行 `node link/link.mjs <native目录> z42.wasm --debugger`。所有组合共用 `native/libz42.a` 和压缩组件。`--debugger` 额外链接同级的 `libz42_debugger.a`，可同时指定 `--profiler`。可加 `--interp` 登记独立解释器归档，或加 `--emcc` 使用已激活的 emsdk 从 C 入口生成模块。运行时与归档应来自相同版本的 SDK。
 
 导出结果可用 [`z42d serve`](cli-z42c-z42b.md#z42d-serve-directory) 本地预览。
+
+## `z42 toolchain install|doctor|list|path|uninstall`
+
+管理 `browser-wasm` 的 C 链接工具。普通 Web 运行和发布使用预链接的模块，不触发安装。自定义静态链接可选用 emsdk 4.0.15 对应的官方 Emscripten 二进制包，其中包含 LLVM、Binaryen 和 sysroot。宿主需有 Node.js、Python 3、tar，在线安装还需 curl。Linux 使用 sha256sum，macOS 使用 shasum，Windows 使用 certutil。
+
+```sh
+z42 toolchain install --rid browser-wasm --backend emscripten
+z42 toolchain doctor
+z42 toolchain list
+z42 toolchain path
+z42 toolchain uninstall
+```
+
+- 当前支持 Linux 和 macOS 的 x64、arm64 以及 Windows x64。按宿主选择文件，目标 RID 默认 `browser-wasm`。版本由启动器固定，`--tool-version 4.0.15` 可显式校验。其他版本会报错。
+- 安装时可用 `--base-url` 指定具有官方目录结构的 HTTPS 镜像，或用 `--from <文件>` 完全离线安装。两者互斥。安装先校验大小和 SHA-256，在同级临时目录解包并试链接，成功后再移入 `<SDK>/toolchains/emscripten/4.0.15/<宿主 RID>/`。重复安装会检查并复用现有版本。
+- `doctor` 按下述链接顺序检查工具版本、sysroot 和 C 到 Wasm 的实际链接。`list` 列出当前宿主和版本的托管安装，`path` 输出其绝对路径。卸载只清理带有匹配安装标记的当前版本，保留外部 emsdk。
+- 导出工程中的 `node link/link.mjs … --emcc` 优先使用 `Z42_EMSCRIPTEN_ROOT` 指定的工具包，其次保留已激活的 emsdk，随后查找 `Z42_HOME` 或用户目录下 `.z42` 的托管版本，最后查找系统 emcc。使用自定义 SDK 位置时可将 `z42 toolchain path` 的结果设为 `Z42_EMSCRIPTEN_ROOT`。
 
 ## `z42 workload install|list|uninstall`
 
