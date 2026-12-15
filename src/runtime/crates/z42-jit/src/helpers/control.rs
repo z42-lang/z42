@@ -1,0 +1,83 @@
+//! Exception-flow, safepoint, and stack-overflow helpers inside `z42-jit`.
+
+use core::ffi::c_void;
+
+use z42_abi::layout::NativeFrame;
+use z42_abi::types::{AbiStr, AbiValue, ThreadHandle};
+
+use crate::runtime::frame::{frame_recv0, frame_regs, frame_regs_mut};
+use crate::runtime::services::jit_rt;
+
+pub(crate) unsafe extern "C" fn jit_throw(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    reg: u32,
+    throw_offset: u32,
+) {
+    let rt = unsafe { jit_rt(ctx) };
+    let v = unsafe { frame_regs(frame) }[reg as usize];
+    unsafe { (rt.services.frame.record_throw)(ctx, rt.module, v, throw_offset) };
+}
+
+pub(crate) unsafe extern "C" fn jit_install_catch(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    catch_reg: u32,
+) {
+    let rt = unsafe { jit_rt(ctx) };
+    let mut exc = AbiValue::NULL;
+    unsafe { (rt.services.frame.install_catch)(ctx, 1, &mut exc) };
+    unsafe { frame_regs_mut(frame)[catch_reg as usize] = exc };
+}
+
+pub(crate) unsafe extern "C" fn jit_install_local_catch(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    catch_reg: u32,
+) {
+    let rt = unsafe { jit_rt(ctx) };
+    let mut exc = AbiValue::NULL;
+    unsafe { (rt.services.frame.install_catch)(ctx, 0, &mut exc) };
+    unsafe { frame_regs_mut(frame)[catch_reg as usize] = exc };
+}
+
+pub(crate) unsafe extern "C" fn jit_match_catch_type(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    target_ptr: *const u8,
+    target_len: i64,
+    key: *const c_void,
+) -> i8 {
+    if target_len < 0 {
+        return 0;
+    }
+    let rt = unsafe { jit_rt(ctx) };
+    let target = AbiStr {
+        ptr: target_ptr,
+        len: target_len as usize,
+    };
+    let mta = unsafe { (*frame).method_type_args };
+    let recv0 = unsafe { frame_recv0(frame) };
+    unsafe { (rt.services.frame.match_catch_type)(ctx, rt.module, target, key, mta, recv0) as i8 }
+}
+
+pub(crate) unsafe extern "C" fn jit_check_safepoint_slow(
+    _frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+) {
+    let rt = unsafe { jit_rt(ctx) };
+    unsafe { (rt.services.frame.check_safepoint_slow)(ctx) };
+}
+
+pub(crate) unsafe extern "C" fn jit_stack_overflow(_frame: *mut NativeFrame, ctx: ThreadHandle) {
+    let rt = unsafe { jit_rt(ctx) };
+    unsafe { (rt.services.frame.report_stack_overflow)(ctx) };
+}
+
+pub(crate) unsafe extern "C" fn jit_fatal_pending(
+    _frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+) -> i8 {
+    let rt = unsafe { jit_rt(ctx) };
+    unsafe { (rt.services.frame.is_fatal)(ctx) as i8 }
+}

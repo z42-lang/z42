@@ -1,8 +1,8 @@
 # 解释器 / JIT 标量语义的单一真相源
 
-> 代码：`src/runtime/src/exec/ops/scalar.rs`（标量真相源）、`src/runtime/src/exec/ops/object/`（对象操作真相源）、`src/runtime/src/exec/interp/ops/mod.rs` +
-> `interp/ops/exec_value.rs`（interp 消费）、`src/runtime/src/exec/jit_rt/helpers/arith.rs` +
-> `jit_rt/helpers/object.rs`（JIT helper 消费）、`src/runtime/crates/z42-jit/src/translate/emit_int.rs` +
+> 代码：`src/runtime/crates/z42-abi/src/scalar.rs` + `src/runtime/src/exec/ops/scalar.rs`（标量真相源）、`src/runtime/src/exec/ops/object/`（对象操作真相源）、`src/runtime/src/exec/interp/ops/mod.rs` +
+> `interp/ops/exec_value.rs`（interp 消费）、`src/runtime/crates/z42-jit/src/helpers/arith.rs` +
+> `helpers/object.rs`（JIT helper 消费）、`src/runtime/crates/z42-jit/src/translate/emit_int.rs` +
 > `emit_fc.rs`（JIT 内联镜像）。
 
 ## 问题：同一语义三处实现
@@ -285,7 +285,7 @@ sealed 类去虚化后的调用）发的是 `Call`，接收者只是第 0 个实
 
 「哪些 opcode JIT 不能翻译、原因是什么」在两处检查点使用（prescan `jit_unsupported_reason`
 与 translate 的 `bail!` 臂）。由单个 `unsupported_reason(&Instruction) -> Option<&str>`
-（`exec/jit_rt/unsupported.rs`）：prescan 循环调它；每个 `bail!` 臂的原因文案也源自它，两检查点
+（`exec/ir_lower/unsupported.rs`）：prescan 循环调它；每个 `bail!` 臂的原因文案也源自它，两检查点
 不会漂移。须收 `&Instruction`（非静态 opcode 集）——generic `Call`/`VCall` 是**条件**不支持。
 
 

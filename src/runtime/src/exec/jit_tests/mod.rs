@@ -1,0 +1,230 @@
+//! End-to-end white-box JIT tests exercising `OptimizingEngineApi` + `ServiceLocator`
+//! + `z42_jit::test_hooks`.
+
+pub(super) mod test_support {
+    use core::ffi::c_void;
+
+    use z42_abi::component::JIT_COMPONENT;
+    use z42_abi::types::{EngineHandle, FuncHandle, ThreadHandle};
+
+    use crate::exec::args::CallArgs;
+    use crate::exec::engine::{install_optimizing_tier, OptimizingTier};
+    use crate::exec::outcome::{diagnostic_entry, ExecOutcome};
+    use crate::exec::{current_tier, JitConfig, TierApi, TierTarget};
+    use crate::metadata::{Function, Module};
+    use crate::object::Value;
+    use crate::vm::VmContext;
+    use crate::zpkg::ExecMode;
+
+    pub(super) fn default_config() -> JitConfig {
+        crate::config::runtime_config().jit_config()
+    }
+
+    pub(super) fn ensure_optimizing(vm: &VmContext) -> anyhow::Result<()> {
+        if !vm.core().exec().engines.is_registered(ExecMode::Jit) {
+            // SAFETY: `z42_jit::z42_jit_init` is statically linked into the test binary
+            // and satisfies the static component descriptor contract.
+            unsafe {
+                crate::components::bridge::test_bind_execution(
+                    vm,
+                    Some((JIT_COMPONENT, z42_jit::z42_jit_init)),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn install<'a>(
+        vm: &'a VmContext,
+        module: &Module,
+        config: JitConfig,
+    ) -> anyhow::Result<&'a OptimizingTier> {
+        ensure_optimizing(vm)?;
+        install_optimizing_tier(vm, module, config)
+    }
+
+    pub(super) fn install_with_threshold<'a>(
+        vm: &'a VmContext,
+        module: &Module,
+        threshold: u32,
+    ) -> &'a OptimizingTier {
+        let mut cfg = default_config();
+        cfg.threshold = threshold;
+        install(vm, module, cfg).expect("install optimizing tier")
+    }
+
+    pub(super) fn install_with_thresholds<'a>(
+        vm: &'a VmContext,
+        module: &Module,
+        threshold: u32,
+        interp_tierup: u32,
+        osr_threshold: u32,
+    ) -> &'a OptimizingTier {
+        let mut cfg = default_config();
+        cfg.threshold = threshold;
+        cfg.interp_tierup = interp_tierup;
+        cfg.osr_threshold = osr_threshold;
+        install(vm, module, cfg).expect("install optimizing tier")
+    }
+
+    #[inline]
+    pub(super) fn tier_api(vm: &VmContext) -> Option<&TierApi> {
+        current_tier(vm)
+    }
+
+    #[inline]
+    pub(super) fn optimizing_tier(vm: &VmContext) -> Option<&OptimizingTier> {
+        current_tier(vm)?.backend::<OptimizingTier>()
+    }
+
+    #[inline]
+    pub(super) fn engine_handle(vm: &VmContext) -> EngineHandle {
+        current_tier(vm)
+            .expect("JIT tier installed on this thread")
+            .raw_engine()
+            .cast_mut()
+    }
+
+    #[inline]
+    pub(super) fn thread_handle(vm: &VmContext) -> ThreadHandle {
+        (vm as *const VmContext).cast::<c_void>()
+    }
+
+    #[inline]
+    pub(super) fn func_handle(func: &Function) -> FuncHandle {
+        (func as *const Function).cast::<c_void>()
+    }
+
+    pub(super) fn resolve_id(vm: &VmContext, fn_id: usize) -> bool {
+        unsafe { z42_jit::test_hooks::resolve_fn_by_id(engine_handle(vm), thread_handle(vm), fn_id) }
+    }
+
+    pub(super) fn resolve_id_tiered(vm: &VmContext, fn_id: usize) -> bool {
+        unsafe {
+            z42_jit::test_hooks::resolve_fn_by_id_tiered(
+                engine_handle(vm),
+                thread_handle(vm),
+                fn_id,
+            )
+        }
+    }
+
+    pub(super) fn resolve_name(vm: &VmContext, module: &Module, name: &str) -> bool {
+        let Some(id) = crate::exec::ops::call::callback_id(vm, module, name) else {
+            return false;
+        };
+        resolve_id(vm, id)
+    }
+
+    pub(super) fn resolve_osr(vm: &VmContext, fn_id: usize, header: usize) -> bool {
+        unsafe {
+            z42_jit::test_hooks::resolve_osr_entry(
+                engine_handle(vm),
+                thread_handle(vm),
+                fn_id,
+                header,
+            )
+        }
+    }
+
+    pub(super) fn is_compiled(vm: &VmContext, fn_id: usize) -> bool {
+        unsafe { z42_jit::test_hooks::is_compiled(engine_handle(vm), fn_id) }
+    }
+
+    pub(super) fn slot_probe(vm: &VmContext, fn_id: usize) -> (u32, bool) {
+        unsafe { z42_jit::test_hooks::slot_probe(engine_handle(vm), fn_id) }
+    }
+
+    pub(super) fn compiled_code_addr(vm: &VmContext, fn_id: usize) -> usize {
+        unsafe { z42_jit::test_hooks::compiled_code_addr(engine_handle(vm), fn_id) }
+    }
+
+    pub(super) fn fn_of<'a>(vm: &'a VmContext, fn_id: usize) -> Option<&'a Function> {
+        let ptr = unsafe { z42_jit::test_hooks::fn_of(engine_handle(vm), thread_handle(vm), fn_id) };
+        unsafe { ptr.cast::<Function>().as_ref() }
+    }
+
+    pub(super) fn id_of_func(vm: &VmContext, func: &Function) -> Option<usize> {
+        unsafe {
+            z42_jit::test_hooks::id_of_func(
+                engine_handle(vm),
+                thread_handle(vm),
+                func_handle(func),
+            )
+        }
+    }
+
+    pub(super) fn run_fn(vm: &VmContext, entry_name: &str) -> anyhow::Result<()> {
+        let tier = optimizing_tier(vm)
+            .ok_or_else(|| anyhow::anyhow!("JIT: no JIT installed on this VM"))?;
+        let _heap_guard = crate::gc::ambient::HeapGuard::enter(vm.heap());
+        // SAFETY: the installed tier's module outlives test execution.
+        let module = unsafe { &*tier.module_ptr() };
+        diagnostic_entry(vm, module, entry_name, || {
+            if let Some((_, func)) = module.function_row(entry_name) {
+                return tier.invoke_entry(vm, module, func, &[]);
+            }
+            let func = vm
+                .loader()
+                .try_lookup_function(entry_name)
+                .ok_or_else(|| anyhow::anyhow!("JIT: entry `{entry_name}` not found"))?;
+            tier.invoke_entry(vm, module, &func, &[])
+        })
+        .map(drop)
+    }
+
+    pub(super) fn invoke_host(
+        vm: &VmContext,
+        module: &Module,
+        func: &Function,
+        args: &[Value],
+        config: JitConfig,
+    ) -> anyhow::Result<ExecOutcome> {
+        let tier = install(vm, module, config)?;
+        tier.invoke_entry(vm, module, func, args)
+    }
+
+    pub(super) fn call_fn(
+        vm: &VmContext,
+        module: &Module,
+        func: &Function,
+        args: &[Value],
+    ) -> anyhow::Result<ExecOutcome> {
+        let tier = optimizing_tier(vm)
+            .ok_or_else(|| anyhow::anyhow!("JIT: no JIT installed on this VM"))?;
+        tier.invoke_entry(vm, module, func, args)
+    }
+
+    pub(super) fn call_compiled_with_mta(
+        vm: &VmContext,
+        site_id: usize,
+        args: &[Value],
+        mta: &[String],
+    ) -> anyhow::Result<ExecOutcome> {
+        let tier = current_tier(vm).expect("JIT tier installed");
+        tier.invoke(vm, TierTarget::Site(site_id), CallArgs::Values(args), mta)
+            .expect("site must already be compiled")
+    }
+
+    pub(super) fn invoke_baseline(
+        vm: &VmContext,
+        module: &Module,
+        function: &Function,
+        args: &[Value],
+    ) -> anyhow::Result<ExecOutcome> {
+        crate::exec::invoke(vm, module, function, args)
+    }
+}
+
+mod arith_guard_tests;
+mod closure_tests;
+mod field_ic_tests;
+mod forward_cross_tests;
+mod generic_call_tests;
+mod lazy_load_tests;
+mod lazy_tests;
+mod qualified_cross_tests;
+mod runtime_tests;
+mod static_field_tests;
+mod str_intrinsics_tests;
+mod term_tests;

@@ -107,7 +107,6 @@ impl Function {
             .get_or_init(|| Box::new(SuspendLiveness::compute(&self.definition)))
     }
 
-    #[cfg(feature = "jit")]
     pub(crate) fn suspend_sites(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
         self.suspend_liveness().offsets().map(|offset| {
             let (block, instr) = self.offset_to_site(offset);

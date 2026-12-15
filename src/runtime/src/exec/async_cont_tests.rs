@@ -176,43 +176,10 @@ fn inner_loop_yields_preserve_outer_continuation_pointer_o1() {
 ))]
 #[test]
 fn jit_suspend_inside_try_catch_bypasses_catch_and_resumes_cleanly() {
-    use crate::components::abi::{
-        ComponentInterface, ComponentStatus, InterfaceRef, JitCompilerApi,
-    };
-    use crate::exec::jit_rt::runtime::{
-        frame::JitFrame,
-        invoke::{call_entry, NativeOutcome},
-    };
-
-    fn ensure_jit(vm: &VmContext) {
-        if vm.core().exec().engines.jit_compiler().is_ok() {
-            return;
-        }
-        let desc = unsafe { &*z42_jit::z42_jit_init() };
-        let query = desc.query_interface.expect("z42-jit query_interface");
-        let mut iface = InterfaceRef::NONE;
-        let st = unsafe {
-            query(
-                core::ptr::null_mut(),
-                JitCompilerApi::ID,
-                JitCompilerApi::VERSION,
-                &mut iface,
-            )
-        };
-        assert!(st == ComponentStatus::OK && !iface.api.is_null());
-        let api = unsafe { *iface.api.cast::<JitCompilerApi>() };
-        vm.core()
-            .exec()
-            .engines
-            .register_jit_compiler(
-                &crate::exec::jit_rt::engine::ENGINE, api, crate::config::runtime_config().jit_config(),
-            )
-            .expect("register jit compiler");
-    }
 
     // GuardedAsync(): inside a `try` block with a wildcard `catch` returning -999,
-    // yields once and returns 42 + 35 = 77. Suspending must return `NativeOutcome::Suspended`
-    // (`status = 2`), NEVER entering `catch_blk`!
+    // yields once and returns 42 + 35 = 77. Suspending must return `ExecOutcome::Suspended`,
+    // NEVER entering `catch_blk`!
     let guarded = build_fn(
         "Demo.Guarded",
         0,
@@ -262,17 +229,24 @@ fn jit_suspend_inside_try_catch_bypasses_catch_and_resumes_cleanly() {
 
     let m = build_module(vec![guarded]);
     let vm = VmContext::new();
-    ensure_jit(&vm);
-    let rt = crate::exec::jit_rt::state::install(
+    unsafe {
+        crate::components::bridge::test_bind_execution(
+            &vm,
+            Some((crate::components::abi::JIT_COMPONENT, z42_jit::z42_jit_init)),
+        )
+        .expect("bind optimizing engine");
+    }
+    let tier = crate::exec::engine::install_optimizing_tier(
         &vm,
         &m,
         crate::config::runtime_config().jit_config(),
     )
-    .expect("install JIT");
-    let entry = rt.resolve_fn_by_id(&vm, 0).expect("compiles Guarded");
-    let native_out = unsafe { call_entry(&vm, entry, JitFrame::new(&vm, entry.max_reg, &[])) };
+    .expect("install JIT tier");
+    let out = tier
+        .invoke_entry(&vm, &m, &m.functions[0], &[])
+        .expect("invoke Guarded");
     assert!(
-        matches!(native_out, NativeOutcome::Suspended),
+        matches!(out, ExecOutcome::Suspended),
         "JIT frame inside try/catch must unwind with status=2, not enter catch handler"
     );
     let (head, tail) = vm.exec().take_async_cont().unwrap();

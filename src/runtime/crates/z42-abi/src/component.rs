@@ -11,7 +11,7 @@ pub use crate::services::VmInfoService;
 pub use crate::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOsrState, AbiStr, AbiTierConfig,
     AbiTierTargetKind, AbiTryStatus, DebuggerHandle, EngineHandle, FuncHandle, InstanceHandle,
-    JitCompilerHandle, ModuleHandle, ProfilerHandle, ThreadHandle, VmHandle,
+    ModuleHandle, ProfilerHandle, ThreadHandle, VmHandle,
 };
 
 pub const COMPONENT_ABI_VERSION: u32 = 1;
@@ -188,17 +188,23 @@ pub const JIT_COMPONENT: ComponentId = ComponentId::new(0x7a34322e6a69742e763100
 
 /// Generic optimizing-tier execution engine interface (maps 1:1 to `ExecutionRole::Optimizing`).
 ///
-/// Implemented by `z42-jit` (Phase 2) and future optimizing/AOT backends so Core
-/// never links engine-specific runtime state.
+/// Implemented by `z42-jit` (and future optimizing/AOT backends) so Core never links
+/// engine-specific runtime state, JIT slot tables, or native helper symbols.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct OptimizingEngineApi {
     pub header: ApiHeader,
+    /// Create one optimizing engine bound to `module` using the services acquired by `instance`.
     pub create_engine: unsafe extern "C" fn(
+        instance: InstanceHandle,
+        thread: ThreadHandle,
+        module: ModuleHandle,
         config: AbiTierConfig,
         out_engine: *mut EngineHandle,
     ) -> ComponentStatus,
     pub destroy_engine: unsafe extern "C" fn(engine: EngineHandle),
+    /// The `ModuleHandle` this engine's `FnId` table is bound to.
+    pub module_of: unsafe extern "C" fn(engine: EngineHandle) -> ModuleHandle,
     pub osr_threshold: unsafe extern "C" fn(engine: EngineHandle) -> u32,
     pub invoke_entry: unsafe extern "C" fn(
         engine: EngineHandle,
@@ -302,32 +308,6 @@ pub struct InterpreterSlices {
 unsafe impl ComponentInterface for InterpreterSlices {
     const ID: InterfaceId = InterfaceId::new(0x7a34322e696e746572702e736c696365);
     const VERSION: u32 = 1;
-}
-
-/// Pure C ABI JIT compiler vtable (transitional; replaced by [`OptimizingEngineApi`] in Phase 2).
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct JitCompilerApi {
-    pub header: ApiHeader,
-    pub create: unsafe extern "C" fn(
-        layout: *const crate::layout::VmLayout,
-        symbols: crate::layout::HelperSymbolSpan,
-        config: crate::ir::IrCompilerConfig,
-        out_compiler: *mut JitCompilerHandle,
-    ) -> ComponentStatus,
-    pub compile_function: unsafe extern "C" fn(
-        compiler: JitCompilerHandle,
-        func: *const crate::ir::IrFunction,
-        osr_entry: i32,
-        out_code_ptr: *mut *const u8,
-    ) -> ComponentStatus,
-    pub destroy: unsafe extern "C" fn(compiler: JitCompilerHandle),
-}
-unsafe impl ComponentInterface for JitCompilerApi {
-    // ASCII "z42.jit.compiler"
-    const ID: InterfaceId = InterfaceId::new(0x7a34322e6a69742e636f6d70696c6572);
-    // Version 3: consumes unified `IrFunction` (with complete opcode set) and `VmLayout`.
-    const VERSION: u32 = 3;
 }
 
 // ── Profiler component ──────────────────────────────────────────────────────

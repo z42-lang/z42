@@ -38,12 +38,12 @@ pub use z42_abi::component::{
     DebugSnapshotHandle, DebugSourceLine, DebugStepModeCode, DebugStopReasonCode, DebugThreadInfo,
     DebugThreadVisitor, DebuggerApi, DebuggerControllerHandle, DebuggerHandle, DebuggerStopHandle,
     DestroyVm, EngineHandle, FuncHandle, HeapSnapshotHandle, IdSpan, InstanceHandle, InterfaceId,
-    InterfaceRef, InterfaceSpan, InterfaceSpec, JitCompilerApi, JitCompilerHandle, ModuleHandle,
-    OptimizingEngineApi, ProfilerApi, ProfilerEdgeKind, ProfilerErrorCallback, ProfilerHandle,
-    ProfilerNodeKind, ProfilerRetainerKind, ProfilerRetainerVisitor, ProfilerRootKind,
-    ProfilerRootVisitor, QueryInterface, RetentionGraphHandle, ServiceLocator, ThreadHandle,
-    VmHandle, VmInfoService, CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, DEBUGGER_COMPONENT,
-    INTERP_COMPONENT, JIT_COMPONENT, PROFILER_COMPONENT,
+    InterfaceRef, InterfaceSpan, InterfaceSpec, ModuleHandle, OptimizingEngineApi, ProfilerApi,
+    ProfilerEdgeKind, ProfilerErrorCallback, ProfilerHandle, ProfilerNodeKind,
+    ProfilerRetainerKind, ProfilerRetainerVisitor, ProfilerRootKind, ProfilerRootVisitor,
+    QueryInterface, RetentionGraphHandle, ServiceLocator, ThreadHandle, VmHandle, VmInfoService,
+    CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, DEBUGGER_COMPONENT, INTERP_COMPONENT,
+    JIT_COMPONENT, PROFILER_COMPONENT,
 };
 pub use z42_abi::services::{
     AbiRegBuffer, ArrayService, CodegenService, DispatchService, FrameService, ObjectService,

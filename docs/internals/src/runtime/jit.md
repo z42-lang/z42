@@ -1,12 +1,12 @@
 # 惰性逐函数 JIT（lazy per-function compilation）
 
-> **代码** `src/runtime/src/exec/jit_rt/` · `src/runtime/crates/z42-jit/src/`
+> **代码** `src/runtime/crates/z42-jit/src/` · `src/runtime/src/exec/ir_lower/` · `src/runtime/src/exec/services/`
 
 ## 配置输入
 
-JIT 接收核心库的 `exec::JitConfig` 作为输入。门面 `RuntimeConfig::jit_config` 转换已解析的调用阈值、OSR 阈值、解释器入口升层阈值、profile 与 promotion-debug 标记；`engine_assembly` 的注册适配函数在原运行边界传入。解析、默认值和配置优先级仍集中在门面，后端不读取全局 RuntimeConfig。
+JIT 接收核心库的 `exec::JitConfig`（经 `z42_abi::types::AbiTierConfig` 传入 `OptimizingEngineApi::create_engine`）作为输入。门面 `RuntimeConfig::jit_config` 转换已解析的调用阈值、OSR 阈值、解释器入口升层阈值、profile 与 promotion-debug 标记；`engine_assembly` 的注册适配函数在原运行边界传入。解析、默认值和配置优先级仍集中在门面，后端不读取全局 RuntimeConfig。
 
-`exec::jit_rt::state::install(ctx, module, config)` 保持每 VM 一个 tier，首次发布后重装沿用同一对象；后续 config 参数不会热改已有 tier。JitRuntime 保存分层输入，LazyCompiler 保存输出/翻译选项，翻译器显式接收 debug 标记。配置归属调整不改变编译阈值、OSR、支持的指令或回落协议。
+`exec::engine::install_optimizing_tier(ctx, module, config)` 保持每 VM 一个 tier，首次发布后重装沿用同一对象；后续 config 参数不会热改已有 tier。`z42-jit` 内的 `JitRuntime` 保存分层输入，`LazyCompiler` 保存输出/翻译选项，翻译器显式接收 debug 标记。配置归属调整不改变编译阈值、OSR、支持的指令或回落协议。
 
 ## 按需编译
 
@@ -20,29 +20,29 @@ JIT 接收核心库的 `exec::JitConfig` 作为输入。门面 `RuntimeConfig::j
 VmCore（每 VM 一份，所有线程共享）
 └── engines: EngineRegistry
     └── tier: OnceLock<TierApi>
-        └── JitRuntime                                // 后端拥有代码，随 VmCore 一起释放
-        ├── slots: SparseSegTable<JitSlot>             // 按 JIT id 索引
-        │        └─ JitSlot { entry: OnceLock<FnEntry>, count: AtomicU32, state: Untried | Rejected }
-        ├── module: *const Module                      // JIT id 相对的模块（生产即 VmCore.module）
-        ├── funcs: Arc<FuncTable>                      // 惰性函数按 FnId 取
-        ├── lazy: Mutex<CabiCompiler>                  // 持有组件 ABI 的编译器句柄
-        │        └─ z42-jit::LazyCompiler 持有 Cranelift JITModule 与代码页
-        ├── jit_threshold / osr_threshold
-        └── osr_entries: Mutex<HashMap<(id, K), FnEntry>>
+        └── OptimizingTier                            // Core 侧纯 C ABI 句柄，析构时调 destroy_engine
+            └── z42-jit::JitRuntime                   // 后端拥有代码与槽位，随 VmCore 一起释放
+                ├── services: ServiceBundle           // 6 张 Core 域服务表副本 + VmLayout
+                ├── slots: SparseSegTable<JitSlot>    // 按 FnId 索引（Untried | Rejected | Compiled）
+                ├── module: ModuleHandle              // 入口模块句柄
+                ├── lazy: Mutex<LazyCompiler>         // 持有 Cranelift JITModule 与代码页
+                ├── jit_threshold / osr_threshold
+                └── osr_entries: Mutex<HashMap<(id, K), FnEntry>>
 
 VmContext（每线程一份）
-├── exec.jit_head: JitHead (#[repr(C)])                     // 生成码按偏移读
-│        ├── stack_limit   // 驱动本 ctx 的线程的栈下限，栈底帧 push 时写入
-│        ├── cctors        // VM 的 CctorRegistry（包初始化门计数）
-│        └── jit           // 缓存的 &TierApi（未装 JIT 时为空）
-└── threads.safepoint_skip                                     // safepoint 节流计数，生成码按偏移读写
+├── exec.jit_head: JitHead (#[repr(C)])               // 生成码按偏移读
+│        ├── stack_limit                              // 驱动本 ctx 的线程的栈下限，栈底帧 push 时写入
+│        ├── cctors                                   // VM 的 CctorRegistry（包初始化门计数）
+│        ├── jit                                      // 缓存的 &TierApi（未装 JIT 时为空）
+│        └── optimizing_engine                        // 缓存的 EngineHandle，z42-jit helper 单次原子加载取 JitRuntime
+└── threads.safepoint_skip                            // safepoint 节流计数，生成码按偏移读写
 ```
 
-**上下文参数 = 运行线程自己的 `VmContext`**。每个编译出的函数和每个 helper 的签名都是
-`fn(frame: *mut JitFrame, ctx: *const VmContext, …)`，`ctx` 就是调用它的那条线程的上下文（`runtime::invoke::enter_compiled`
+**上下文参数 = 运行线程自己的 `VmContext`（`ThreadHandle`）**。每个编译出的函数和每个 helper 的签名都是
+`fn(frame: *mut NativeFrame, ctx: ThreadHandle, …)`，`ctx` 就是调用它的那条线程的上下文（`z42-jit::runtime::frame::enter_compiled`
 传入）。于是帧栈、待抛异常、寄存器池、arena、计数器分片、safepoint 计数、栈下限都直接是本线程的；生成码按
-`offset_of!` 常量读 `VM_CONTEXT_STACK_LIMIT_OFFSET` / `VM_CONTEXT_CCTORS_OFFSET` / `VM_CONTEXT_SAFEPOINT_SKIP_OFFSET`，
-helper 由后端自己的 `VmContext::jit()` 经中立 TierApi 识别并借用 JitRuntime；解释器分流直接使用 `VmContext::tier()` 的注册调用能力。header 指针以 relaxed load 读取，构造和安装从 core 的已发布注册槽取得；早于安装的 context 在下一次底帧入栈时刷新。共享状态发布仍经 OnceLock，代码随 core 保活。
+`VmLayout` 偏移读 `stack_limit` / `cctors` / `safepoint_skip`，
+`z42-jit` helper 按 `VM_OPTIMIZING_ENGINE_OFFSET` 单次原子加载直接借用 `JitRuntime`（零锁、零 FFI）；解释器分流直接使用 `VmContext::tier()` 的注册调用能力。header 指针以 relaxed load 读取，构造和安装从 core 的已发布注册槽取得；早于安装的 context 在下一次底帧入栈时刷新。共享状态发布仍经 OnceLock，代码随 core 保活。
 
 - **JIT id = `FnId`**（`VmCore.funcs`，见 [vm-architecture.md](vm-architecture.md)「Call 站点 token：FnId」）：
   入口模块的函数是 `0..n`（= `module.functions` 下标），惰性加载包的函数是之后的 id。interp `Call` 站点的
@@ -83,33 +83,30 @@ flowchart TD
     U --> R
 ```
 
-伪代码（`JitRuntime::resolve_fn_by_id_thr`，`exec/jit_rt/state.rs`；`thr = 0` 即不分层、立刻编；`vm` 是调用线程的上下文）：
+伪代码（`JitRuntime::resolve_fn_by_id_thr`，`crates/z42-jit/src/runtime/state.rs`；`thr = 0` 即不分层、立刻编；`ctx` 是调用线程的上下文）：
 
 ```rust
-fn resolve_fn_by_id_thr(&self, vm, id, thr) -> Option<&FnEntry> {
+fn resolve_fn_by_id_thr(&self, ctx, id, thr) -> Option<&FnEntry> {
     if let Some(e) = self.slots.get(id)?.entry.get() { return Some(e); } // 热路径：零锁
-    let func = self.fn_of(id)?;                                // 无锁取函数
+    let func = self.fn_of(ctx, id)?;                            // 经 DispatchService 取函数
     let slot = self.slots.get_or_init(id)?;
-    if slot.state == Rejected { return None; }                 // 负缓存
+    if slot.state == Rejected { return None; }                  // 负缓存
     if thr > 0 && slot.count.fetch_add(1) + 1 < thr { return None; } // 冷 → interp
-    resolve_function_tokens(func, module, vm);                // 锁外：可能加载包
-    if jit_unsupported_reason(func).is_some() { slot.state = Rejected; return None; }
-    let chained = chained_forward(vm, func);                   // 锁外：可能加载包
-    let mut guard = self.lazy.lock();                          // 只有编译拿锁
-    if slot.entry.get().is_none() {                            // 双重检查
-        match guard.compile_fn(func, &CompileLookup { rt: self, vm }) {
-            Ok(e)  => { slot.entry.set(e); vm.counters().jit_methods_compiled += 1; }
-            Err(_) => { slot.state = Rejected; return None; }  // 编译确定性 → 不重试
+    let info = prepare_jit_unit(ctx, module, func);             // 锁外：可能加载包
+    if info.unsupported != 0 { slot.state = Rejected; return None; }
+    let mut guard = self.lazy.lock();                           // 只有编译拿锁
+    if slot.entry.get().is_none() {                             // 双重检查
+        let ir = lower_for_jit(ctx, module, func);              // 锁内只读降级
+        match guard.compile_fn(&ir, None) {
+            Ok(ptr) => { slot.entry.set(e); record_compile_stats(ctx, ...); }
+            Err(_)  => { slot.state = Rejected; return None; }  // 编译确定性 → 不重试
         }
     }
     slot.entry.get()
 }
 ```
 
-`resolve_fn_by_name(vm, name)` = `id_by_name(vm, name) → resolve_fn_by_id(vm, id)`。
-
-**入口函数**无调用者触发，故 `jit::run_fn` 在执行前显式 `resolve_fn_by_name(entry)` 先编它。`jit::run` 先
-`exec::jit_rt::state::install`（每 VM 一个 JIT；已装则复用，换模块则报错），再清静态字段、跑入口。
+**入口函数**无调用者触发，故 `OptimizingEngineApi::invoke_entry` 在执行前显式 `resolve_fn_by_id` 先编它。`exec::engine::install_optimizing_tier` 保证每 VM 一个 JIT（已装则复用，换模块则报错）。
 
 ## 为什么「编译时运行中的调用者不崩」
 
@@ -126,10 +123,10 @@ fn resolve_fn_by_id_thr(&self, vm, id, thr) -> Option<&FnEntry> {
 VM 的每条线程都跑 JIT 代码：主线程和 `__thread_spawn` 的 worker（`VmContext::new_with_core`）共用 `VmCore.exec.engines`，
 各自以自己的 `VmContext` 作上下文参数。
 
-- **编译**：在调用线程上、`Mutex<CabiCompiler>` 锁内进行，`OnceLock` 双重检查 → 同一函数只 `define` 一次、
+- **编译**：在调用线程上、`Mutex<LazyCompiler>` 锁内进行，`OnceLock` 双重检查 → 同一函数只 `define` 一次、
   无数据竞争。等锁的线程**不 park**：调用方可能在 resolve 期间手握只在 Rust 局部变量里的值（`jit_obj_new` 刚分配、
-  ctor 还没跑的实例），park 期间跑的回收看不到它。持锁方在锁内不到 safepoint、不等回收——翻译器只探查已加载的东西
-  （`exec/jit_rt/lookup.rs`），可能加载包或运行初始化器的 token 解析与 `chained_forward` 查找都在拿锁之前完成——
+  ctor 还没跑的实例），park 期间跑的回收看不到它。持锁方在锁内不到 safepoint、不等回收——Core 降级器只探查已加载的东西
+  （`exec/ir_lower/lookup.rs`），可能加载包或运行初始化器的 token 解析与 `chained_forward` 查找都在锁外由 `DispatchService::prepare_jit_unit` 完成——
   所以等待以一次编译为上界，与 VM 其他内部锁同一立足点。代价：GC 请求要等排在编译锁上的线程轮完。
 - **发布**：`compile_fn` 返回前 cranelift 已把代码页改为可执行、刷 icache 并对所有线程做流水线同步
   （`wasmtime_jit_icache_coherence::pipeline_flush_mt`）；之后 `OnceLock::set`（release）发布，别的线程 `get`

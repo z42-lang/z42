@@ -8,7 +8,7 @@ z42 的并发分两层：已落地的 **OS 线程 + 托管同步原语**，以�
 
 ---
 
-JIT 的挂起适配由 `src/runtime/src/exec/jit_rt/helpers/suspend.rs` 负责。它解析机器码调用点，区分普通挂起和任务等待，向共享的 `async_cont::capture_frame` 传入位置、寄存器和方法类型实参。共享捕获逻辑不依赖 JIT 帧类型。恢复仍经解释器执行。
+JIT 的挂起捕获统一由 Core 的 `DispatchService::call_builtin`（`src/runtime/src/exec/services/dispatch.rs`）完成，在 `__async_suspend` / `__await_task` 挂起时调用共享 `async_cont::capture_frame` 并向 `z42-jit` 返回 `ComponentStatus::SUSPENDED`（对应机器码 `JIT_STATUS_SUSPEND = 2`）。共享捕获逻辑不依赖 JIT 帧类型，恢复仍经基线引擎执行。
 
 ### 同步回调的退出与清理
 
