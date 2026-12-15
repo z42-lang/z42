@@ -1378,3 +1378,97 @@ fn nested_satb_detaching_an_older_context_keeps_the_remaining_binding() {
     assert_eq!(&*b.satb_queue.lock(), &[x]);
     b.close_major_marking();
 }
+
+/// Reuse the heap across bursts. The foreign heap parks before the owner
+/// publishes its records. No root is allowed to rescue a missed deletion.
+fn clear_snapshot_wave(heap: &Heap, other: &Heap, offsets: &[u32], rows: usize, step: usize) -> u128 {
+    use crate::object::{ArrayObj, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
+
+    let width = offsets.len().max(1);
+    let values: Vec<_> = (0..rows * width).map(|i| {
+        if i % step == 0 { heap.alloc_array(Vec::new()) } else { Value::Null }
+    }).collect();
+    let weak: Vec<_> = values.iter().step_by(step).map(|v| heap.make_weak(v).unwrap()).collect();
+    let holder = if offsets.is_empty() {
+        heap.alloc_array_typed("object", values)
+    } else {
+        let size = *offsets.iter().max().unwrap() as usize + 8;
+        let layout = std::sync::Arc::new(StructTypeLayout {
+            size, ref_offsets: offsets.into(),
+            ref_kinds: vec![STRUCT_REF_GCREF; width].into_boxed_slice(),
+            ..Default::default()
+        });
+        let holder = ArrayObj::alloc_struct(heap, ElemType::intern("Wave"), rows, layout);
+        let Value::Array(array) = holder else { panic!("expected struct array") };
+        let bytes = vec![0x55; size];
+        for (i, refs) in values.chunks_exact(width).enumerate() {
+            array.borrow().write_struct_elem(i, &bytes, refs, &mut |_| {}).unwrap();
+        }
+        holder
+    };
+    let Value::Array(array) = holder else { panic!("expected array") };
+    let root = heap.pin_root(holder);
+    heap.open_major_cycle();
+    heap.snapshot_roots_into_mark_queue();
+    let start = std::time::Instant::now();
+    assert!(array.borrow().try_clear_elems(0, rows).unwrap());
+    let elapsed = start.elapsed().as_nanos();
+    {
+        let _inner = Bound::to(other);
+        other.retire_thread_tlab();
+        assert!(other.satb_queue.lock().is_empty());
+    }
+    heap.retire_thread_tlab();
+    assert_eq!(heap.satb_queue.lock().len(), weak.len());
+    heap.drain_mark_queue();
+    heap.close_major_marking();
+    assert_eq!(heap.satb_queue.lock().capacity(), 0);
+    heap.sweep_phase();
+    assert!(weak.iter().all(|w| is_alive(heap, w)));
+    heap.unpin_root(root);
+    heap.open_major_cycle();
+    heap.close_major_marking();
+    heap.sweep_phase();
+    assert!(weak.iter().all(|w| !is_alive(heap, w)));
+    elapsed
+}
+
+#[test]
+fn bulk_barrier_keeps_partial_batches_across_foreign_parks() {
+    let heap = Heap::default();
+    let other = Heap::default();
+    let _outer = Bound::to(&heap);
+    for offsets in [&[][..], &[8], &[16, 0, 32]] {
+        for (rows, step) in [(31, 1), (32, 1), (33, 1), (259, 4), (513, 16), (1, 1)] {
+            clear_snapshot_wave(&heap, &other, offsets, rows, step);
+        }
+    }
+}
+
+#[test]
+#[ignore = "isolated SATB burst probe; run optimized and single-threaded"]
+fn snapshot_clear_pressure() {
+    let heap = Heap::default();
+    // Like a VM mutator, defer automatic collection while the temporary Rust
+    // vector still owns the only references. Each wave drives both pauses below.
+    heap.defer_auto_collect_until_safepoint(Default::default(), std::sync::Arc::new(|| {}));
+    let other = Heap::default();
+    let _outer = Bound::to(&heap);
+    for offsets in [&[][..], &[8], &[16, 0, 32]] {
+        for step in [1, 16] {
+            // Nearest-rank P99 must leave multiple upper-tail observations.
+            const SAMPLES: usize = 512;
+            let mut ns = Vec::with_capacity(SAMPLES);
+            for _ in 0..SAMPLES {
+                ns.push(clear_snapshot_wave(&heap, &other, offsets, 4096, step));
+                clear_snapshot_wave(&heap, &other, offsets, 3, 1);
+            }
+            ns.sort_unstable();
+            let percentile = |p: usize| ns[(p * SAMPLES).div_ceil(100) - 1];
+            let rss = std::fs::read_to_string("/proc/self/status").ok()
+                .and_then(|s| s.lines().find(|l| l.starts_with("VmRSS:")).map(str::to_owned));
+            println!("layout={} step={step} mean={} p50={} p95={} p99={} rss={rss:?}",
+                offsets.len(), ns.iter().sum::<u128>() / SAMPLES as u128, percentile(50), percentile(95), percentile(99));
+        }
+    }
+}
