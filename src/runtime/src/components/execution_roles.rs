@@ -21,7 +21,7 @@ impl ExecutionBindings {
         for (role, provider) in bindings {
             let slot = match role {
                 ExecutionRole::Baseline => {
-                    ensure!(cfg!(feature = "external-interp") && provider == z42_abi::component::INTERP_COMPONENT,
+                    ensure!(cfg!(feature = "component-interp") && provider == z42_abi::component::INTERP_COMPONENT,
                         "invalid baseline provider for this Core");
                     &mut result.baseline
                 }

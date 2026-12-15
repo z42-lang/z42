@@ -156,8 +156,6 @@ void _plRuntimeWasm(_PkgLayout L) {
     _plStaticComponents(L, "browser-wasm");
     _plRuntimeHeaders(L, "native/include");
     L.HasFile("native/z42.wasm");
-    L.HasFile("native/debug/libz42.a");
-    L.HasFile("native/debug/libz42_debugger.a");
     foreach (var host in new string[]{ "pkg-web", "pkg-nodejs" }) {
         L.HasFile(host + "/z42.js");
         L.HasFile(host + "/z42.wasm");
@@ -198,6 +196,7 @@ void _plToolingAndroid(_PkgLayout L) {
 void _plToolingWasm(_PkgLayout L) {
     L.HasFile("link/link.mjs");
     L.HasFile("link/components.rs");
+    L.HasFile("link/components.c");
     L.HasFile("package.json");
     L.HasDir("js");
 }
@@ -259,10 +258,16 @@ class _PkgLayout {
 }
 
 void _plStaticComponents(_PkgLayout L, string rid) {
+    bool portable = _ridCategory(rid) != "desktop";
+    if (portable) {
+        L.HasFile("native/debug/libz42.a");
+        L.HasFile("native/debug/libz42_debugger.a");
+    }
     foreach (var lib in _rtLibs(_root())) {
         string file = "native/" + _componentStaticName(lib.Stem, rid);
         bool available = lib.Kind != "tool" && _rtAvailable(lib, rid);
-        if (!available || !_rtHasForm(lib, "static")) { L.Absent(file, "no standalone static library for " + lib.Name); }
+        if (portable && lib.Stem == "z42_interp") { L.HasFile(file); }
+        else if (!available || !_rtHasForm(lib, "static")) { L.Absent(file, "no standalone static library for " + lib.Name); }
         else { L.HasFile(file); }
         if (!available) {
             L.Absent("native/" + _componentLibrary(lib.Stem, rid), "unsupported target");

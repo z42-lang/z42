@@ -86,6 +86,7 @@ export default async function init(input = new URL('./z42.wasm', import.meta.url
     if (!pending) pending = (async () => {
         const data = input instanceof URL ? await (await fetch(input)).arrayBuffer() : input;
         const {instance} = await WebAssembly.instantiate(data, imports);
+        instance.exports._initialize?.();
         if (instance.exports.z42_web_init()) throw new Z42VMError(3, "Component registration failed");
         api = instance.exports;
     })();

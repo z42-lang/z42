@@ -98,18 +98,36 @@ pub unsafe extern "C" fn z42_host_shutdown(host: *mut Z42Host) -> Z42HostStatus 
     })
 }
 
-/// Register a breakpoint before the Web host loads its applications.
-/// The JS adapter passes a NUL-terminated UTF-8 string valid for this call.
-#[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
+#[cfg(all(target_arch = "wasm32", feature = "static-embedding", feature = "debugger-hooks"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn z42_web_breakpoint(host: *mut Z42Host, file: *const c_char, line: u32) -> Z42HostStatus {
+    unsafe extern "C" fn notify(_: usize, file: *const u8, size: usize, line: u32, column: u32, name: *const u8, len: usize) {
+        #[link(wasm_import_module = "z42")]
+        unsafe extern "C" {
+            fn debug_stop(file: *const u8, size: usize, line: u32, column: u32, name: *const u8, len: usize);
+        }
+        unsafe { debug_stop(file, size, line, column, name, len); }
+    }
+    unsafe { z42_host_add_breakpoint(host, file, line, Some(notify), 0) }
+}
+
+/// # Safety
+/// Pass a NUL-terminated UTF-8 file name and a thread-safe callback valid
+/// until all program invocations have finished and the host is shut down.
+#[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn z42_host_add_breakpoint(
+    host: *mut Z42Host, file: *const c_char, line: u32,
+    callback: Option<session::BreakpointCallback>, cookie: usize,
+) -> Z42HostStatus {
     guard(|| {
         if file.is_null() { return set_error(Z42HostStatus::BadConfig, "missing source file"); }
         // SAFETY: The binding owns the input allocation until this function returns.
         let Ok(file) = unsafe { std::ffi::CStr::from_ptr(file) }.to_str() else {
             return set_error(Z42HostStatus::BadConfig, "invalid UTF-8 source file");
         };
-        respond("z42_web_breakpoint", session::breakpoint(host as usize, file, line), |_| {})
+        let Some(callback) = callback else { return set_error(Z42HostStatus::BadConfig, "missing breakpoint callback"); };
+        respond("z42_host_add_breakpoint", session::breakpoint(host as usize, file, line, callback, cookie), |_| {})
     })
 }
 

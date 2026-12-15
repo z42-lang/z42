@@ -42,6 +42,7 @@ int _buildRuntimePackageAndroid(string root, string rid, string version, string 
     string cargoOut = _componentPlatformOut(root, rid, profile, false);
     _componentCopyRequired(Path.Join(cargoOut, "examples/libz42.a"), Path.Join(nativeOut, "libz42.a"));
     _componentCopyStaticLibraries(root, nativeOut, rid, profile);
+    c = _portableArchives(root, nativeOut, rid, profile); if (c != 0) { return c; }
     c = _componentBuildPlatform(root, rid, profile); if (c != 0) { return c; }
     _componentInstallPlatform(root, nativeOut, rid, profile);
 
@@ -50,7 +51,7 @@ int _buildRuntimePackageAndroid(string root, string rid, string version, string 
     _copyAbiHeaders(root, Path.Join(pkgDir, "native/include"));
 
     // [5/5] stdlib libs (loaded by the embedded VM; install bakes them into the AAR's assets/stdlib) + package gate
-    return _runtimePkgFinish(root, pkgDir, rid, "[5/5]");
+    return _runtimePkgFinish(root, pkgDir, rid, "[5/5]", profile);
 }
 
 // ── workload tooling: the gradle project (buildable unit) ───────────────────────

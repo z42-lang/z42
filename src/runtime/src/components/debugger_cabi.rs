@@ -85,6 +85,7 @@ unsafe extern "C" fn collect_thread_id(ctx: *mut c_void, thread_id: u64) {
 }
 
 struct CabiDebuggerBackend {
+    observer: Option<super::api::StopObserver>,
     api: DebuggerApi,
     handle: DebuggerBackendHandle,
     // Declared last so `Drop` releases `handle` while component code is still loaded.
@@ -136,25 +137,15 @@ impl DebuggerBackend for CabiDebuggerBackend {
         decode_stop_reason(code)
     }
 
-    // No other thread can drive the controller on the single-threaded Web host.
-    // Deliver the owned snapshot synchronously and resume when JS returns.
-    #[cfg(target_arch = "wasm32")]
-    fn stopped(&self, _: DebugThread, _: DebugStopReason, snapshot: DebugSnapshot) {
-        #[link(wasm_import_module = "z42")]
-        unsafe extern "C" {
-            fn debug_stop(file: *const u8, size: usize, line: u32, column: u32, name: *const u8, len: usize);
-        }
-        if let Some(frame) = snapshot.stack.last() {
-            // SAFETY: JS copies both UTF-8 slices before returning.
-            unsafe {
-                debug_stop(frame.file.as_ptr(), frame.file.len(), frame.line, frame.column,
-                    frame.func_name.as_ptr(), frame.func_name.len());
-            }
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
     fn stopped(&self, thread: DebugThread, reason: DebugStopReason, snapshot: DebugSnapshot) {
+        // Embedded hosts consume the stop synchronously. In particular a Web
+        // host has no second thread to drive a blocking desktop controller.
+        if let Some(observer) = &self.observer {
+            if let Some(frame) = snapshot.stack.last() {
+                observer(&frame.file, frame.line, frame.column, &frame.func_name);
+            }
+            return;
+        }
         let info = DebugThreadInfo {
             thread_id: thread.id.get(),
             depth: thread.depth,
@@ -312,10 +303,12 @@ pub(super) fn install(
     ctx: &VmContext,
     api: DebuggerApi,
     code: Arc<dyn Send + Sync>,
+    observer: Option<super::api::StopObserver>,
 ) -> anyhow::Result<Box<dyn DebuggerController>> {
     let handle = unsafe { (api.create_backend)() };
     anyhow::ensure!(!handle.is_null(), "debugger component returned null backend handle");
     let backend = Box::new(CabiDebuggerBackend {
+        observer,
         api,
         handle,
         code,
