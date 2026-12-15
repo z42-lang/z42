@@ -187,6 +187,57 @@ absent = ["desktop/payload/z42.core.zpkg"]
 same_bytes = [["published/libs/wasm-export-helper.zpkg", "desktop/payload/wasm-export-helper.zpkg"]]
 
 [[step]]
+args = ["publish", "app", "--rid", "browser-wasm", "--project-dir", "app/edit/browser-wasm", "--no-build", "--no-install", "--sdk-ver", "1.2.3", "-o", "custom-site"]
+env = { Z42_HOME = "{case}/sdk" }
+exit = 0
+same_bytes = [["raw.z42", "custom-site/index.js"], ["published/app.zpkg", "custom-site/app.zpkg"]]
+absent = ["custom-site/link", "custom-site/.z42-project"]
+
+[[step]]
+args = ["export", "app", "--rid", "android-arm64", "--skeleton", "-o", "android"]
+exit = 2
+stderr_contains = ["complete project"]
+
+[[step]]
+tool = "copy"
+from = "raw.z42"
+to = "desktop/main.cpp"
+
+[[step]]
+args = ["export", "app", "--rid", "host", "--no-build", "-o", "desktop"]
+env = { Z42_HOME = "{case}/sdk" }
+exit = 0
+same_bytes = [["raw.z42", "desktop/main.cpp"]]
+
+[[step]]
+tool = "copy"
+from = "raw.z42"
+to = "android/app/build.gradle"
+
+[[step]]
+args = ["export", "app", "--rid", "android-arm64", "--no-build", "--sdk-ver", "1.2.3", "--no-install", "--app-id", "org.example.demo", "-o", "android"]
+env = { Z42_HOME = "{case}/sdk" }
+exit = 0
+same_bytes = [["raw.z42", "android/app/build.gradle"]]
+
+[[step]]
+tool = "copy"
+from = "raw.z42"
+to = "ios/wasm-export/AppDelegate.swift"
+
+[[step]]
+args = ["export", "app", "--rid", "ios-arm64", "--no-build", "--sdk-ver", "1.2.3", "--no-install", "--bundle-id", "org.example.demo", "-o", "ios"]
+env = { Z42_HOME = "{case}/sdk" }
+exit = 0
+same_bytes = [["raw.z42", "ios/wasm-export/AppDelegate.swift"]]
+
+[[step]]
+args = ["publish", "app", "--rid", "android-arm64", "--project-dir", "android", "--no-build", "--no-install", "--sdk-ver", "1.2.3", "-o", "custom-apk"]
+env = { Z42_HOME = "{case}/sdk" }
+exit = 0
+same_bytes = [["raw.z42", "custom-apk/app-release.apk"], ["published/app.zpkg", "android/app/src/main/assets/app.zpkg"]]
+
+[[step]]
 tool = "remove"
 paths = ["app/build/release/dist/wasm-export-helper.zpkg"]
 

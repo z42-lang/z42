@@ -20,11 +20,26 @@ void _cmdWeb(ParseResult r, bool publish) {
     ProjectManifest pm = _expLoadManifest("wasm", manifest, publish);
     if (pm == null) { return; }
     string output = _deploymentOutput(pm, manifest, "browser-wasm", publish, r.GetOption("output"));
+    string project = publish ? r.GetOption("project-dir") : "";
+    if (project.Length > 0) {
+        if (!_checkHost(project, "browser-wasm", pm.Project.Name, true, output, false)) { Environment.Exit(2); return; }
+        if (!File.Exists(Path.Join(project, "index.html")) || !File.Exists(Path.Join(project, "index.js"))) {
+            ConsoleError.WriteLine("z42 publish: --project-dir requires index.html and index.js");
+            Environment.Exit(2); return;
+        }
+    }
     string app = _platformPackage(manifest, pm, "browser-wasm", r.GetOption("bin"), r.GetFlag("no-build"), publish || !r.GetFlag("debug"), publish ? "publish" : "export");
     if (app.Length == 0) { return; }
     try {
         _webHost(pm, app, output, publish, r.GetOption("entry"), r.GetFlag("no-install"),
             r.GetOption("sdk-ver"), r.GetOption("base-url"));
+        if (!publish) {
+            File.WriteAllTextAtomic(Path.Join(output, ".z42-project"), "browser-wasm\n" + pm.Project.Name + "\ncomplete\n\n");
+        } else if (project.Length > 0) {
+            foreach (var file in new string[]{ "index.html", "index.js" }) {
+                File.Copy(Path.Join(project, file), Path.Join(output, file));
+            }
+        }
     } catch (Exception e) {
         ConsoleError.WriteLine("z42 browser-wasm: " + e.Message);
         Environment.Exit(1);
@@ -61,7 +76,7 @@ string _sdkOptionError(string family, string version, string mirror) {
 
 bool _deploymentValues(ParseResult r, string verb) {
     string[] names = new string[]{ "rid", "package", "bin", "output", "sdk-ver", "base-url",
-                                   "app-id", "bundle-id", "entry", "format" };
+                                   "app-id", "bundle-id", "entry", "format", "project-dir" };
     foreach (var name in names) {
         if (r.HasOption(name) && r.WasOptionSet(name) && !_optionValue(r.GetOption(name))) {
             ConsoleError.WriteLine("z42 " + verb + ": --" + name + " requires a value");
@@ -109,7 +124,11 @@ bool _deploymentOptions(ParseResult r, string cat, bool publish) {
     bool mobile = cat == "android" || cat == "ios";
     string error = _sdkOptionError(cat, r.GetOption("sdk-ver"), r.GetOption("base-url"));
     if (error.Length > 0) { ConsoleError.WriteLine((publish ? "z42 publish: " : "z42 export: ") + error); return false; }
-    if (publish && r.GetOption("rid") == "iossim-arm64") { error = "use ios-arm64 to archive a device application"; }
+    if (publish && r.GetOption("project-dir").Length > 0 &&
+        (r.GetFlag("self-contained") || r.GetOption("entry").Length > 0 || r.GetOption("app-id").Length > 0 || r.GetOption("bundle-id").Length > 0)) {
+        error = "--project-dir uses the exported host; omit --self-contained, --entry, --app-id and --bundle-id";
+    }
+    else if (publish && r.GetOption("rid") == "iossim-arm64") { error = "use ios-arm64 to archive a device application"; }
     else if (!publish && r.GetFlag("skeleton") && r.GetFlag("debug")) { error = "--debug requires an application, not --skeleton"; }
     else if (!publish && r.GetFlag("skeleton") && (r.GetFlag("no-build") || r.GetOption("bin").Length > 0)) {
         error = "--skeleton cannot be combined with --no-build or --bin";
@@ -144,6 +163,10 @@ void _cmdPublish(ParseResult r) {
     if (cat != "desktop") {
         ConsoleError.WriteLine("z42 publish: unknown platform for rid '" + rid + "'");
         Environment.Exit(2); return;
+    }
+    if (r.GetOption("project-dir").Length > 0) {
+        if (rid != _hostRid()) { ConsoleError.WriteLine("z42 publish: CMake project requires the host RID"); Environment.Exit(2); return; }
+        Environment.Exit(_desktopProject(r, rid, true)); return;
     }
     // desktop: resolve the apphost stub (launcher owns installed-workload resolution),
     // forward to z42b with --rid + Z42_APPHOST_TEMPLATE. "" stub → z42b reports the

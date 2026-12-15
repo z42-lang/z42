@@ -25,8 +25,14 @@ stderr_contains = ["unknown platform"]
 
 [[step]]
 args = ["export", "--rid", "android-arm64", "--skeleton", "-o", "android"]
+exit = 0
+exists = ["android/app/build.gradle"]
+
+[[step]]
+args = ["export", "--rid", "android-x64", "--skeleton", "-o", "android"]
 exit = 2
-stderr_contains = ["refusing to overwrite"]
+stderr_contains = ["matching exported project"]
+exists = ["android/app/build.gradle"]
 
 [[step]]
 args = ["export", "--rid", "android-x64", "--skeleton"]

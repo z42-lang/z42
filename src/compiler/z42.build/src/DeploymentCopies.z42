@@ -147,7 +147,11 @@ public sealed class DeploymentCopies {
         }
     }
 
-    public void Apply() {
+    public void Apply() { this._apply(false); }
+
+    public void ApplyEditable() { this._apply(true); }
+
+    private void _apply(bool preserveEdits) {
         string path = Path.Join(this._dist, this._receipt);
         string oldBody = this._readText(path);
         if (oldBody.Length == 0 && this._planned.Count == 0) { return; }
@@ -160,6 +164,10 @@ public sealed class DeploymentCopies {
             DeploymentCopy copy = this._planned[rel];
             string current = this._observedHash(Path.Join(this._dist, rel), copy);
             bool owned = this._owns(previous, rel, current);
+            if (preserveEdits && !owned && current.Length > 0) {
+                if (current != copy.Hash) { Console.WriteLine("  Preserved existing " + rel); }
+                continue;
+            }
             if (current == copy.Hash && !owned) {
                 if (!this._owns(others, rel, current)) { continue; }
                 journal[rel] = copy.Hash;
