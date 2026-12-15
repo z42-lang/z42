@@ -126,3 +126,94 @@ pub unsafe fn call_entry<H: Activation, I>(
 ) -> NativeOutcome<H> {
     unsafe { enter_compiled(host, entry.ptr, entry.func, frame) }
 }
+
+/// Host operations called by the native builtin and qualified module entries.
+/// A failure already owns the VM's pending exception and returns its status.
+pub trait NativeCalls: Host + Sized {
+    const UNRESOLVED: u32;
+    fn builtin(&self, id: u32, name: &str, regs: &[Self::Value], args: &[u32])
+        -> Result<Option<Self::Value>, u8>;
+    fn native_module(&self, provider: &str, name: &str, regs: &[Self::Value], args: &[u32])
+        -> Result<Option<Self::Value>, u8>;
+    fn capture_pending(&self, frame: &mut JitFrame<'_, Self>, dst: u32, name: &str, args: &[u32])
+        -> Option<u8>;
+}
+
+#[inline]
+fn commit<V>(regs: &mut [V], dst: u32, result: Result<Option<V>, u8>) -> u8 {
+    match result {
+        Ok(Some(value)) => { regs[dst as usize] = value; 0 }
+        Ok(None) => 0,
+        Err(status) => status,
+    }
+}
+
+#[inline]
+fn builtin_name(bytes: &[u8], unresolved: bool) -> &str {
+    if unresolved { std::str::from_utf8(bytes).unwrap_or("<invalid>") } else { "" }
+}
+
+/// # Safety
+/// The caller owns the live frame exclusively and retains the VM, name and
+/// argument spans throughout this call, including any reentrant VM work.
+#[inline(always)]
+pub unsafe fn jit_builtin<H: NativeCalls>(
+    frame: *mut JitFrame<'_, H>, ctx: *const H, dst: u32, id: u32,
+    name_ptr: *const u8, name_len: usize, args_ptr: *const u32, argc: usize,
+) -> u8 {
+    // SAFETY: generated code passes a live activation and retained IR spans.
+    let (frame, host, bytes, args) = unsafe {
+        (&mut *frame, &*ctx, std::slice::from_raw_parts(name_ptr, name_len),
+         std::slice::from_raw_parts(args_ptr, argc))
+    };
+    // Check only the two suspension sites. A resolved ordinary builtin needs
+    // neither UTF-8 validation nor a lookup of the pending continuation.
+    if bytes == b"__async_suspend" {
+        if let Some(status) = host.capture_pending(frame, dst, "__async_suspend", args) {
+            return status;
+        }
+    }
+    let result = host.builtin(id, builtin_name(bytes, id == H::UNRESOLVED), &frame.regs, args);
+    if matches!(result, Ok(Some(_))) && bytes == b"__await_task" {
+        if let Some(status) = host.capture_pending(frame, dst, "__await_task", args) {
+            return status;
+        }
+    }
+    commit(&mut frame.regs, dst, result)
+}
+
+/// # Safety
+/// As for `jit_builtin`. Both text spans come from retained UTF-8 strings.
+#[inline(always)]
+pub unsafe fn jit_native_module<H: NativeCalls>(
+    frame: *mut JitFrame<'_, H>, ctx: *const H, dst: u32,
+    module_ptr: *const u8, module_len: usize, name_ptr: *const u8, name_len: usize,
+    args_ptr: *const u32, argc: usize,
+) -> u8 {
+    // SAFETY: the compiler retains both Rust strings and the register indices.
+    let (frame, host, provider, name, args) = unsafe {
+        (&mut *frame, &*ctx,
+         std::str::from_utf8_unchecked(std::slice::from_raw_parts(module_ptr, module_len)),
+         std::str::from_utf8_unchecked(std::slice::from_raw_parts(name_ptr, name_len)),
+         std::slice::from_raw_parts(args_ptr, argc))
+    };
+    let result = host.native_module(provider, name, &frame.regs, args);
+    commit(&mut frame.regs, dst, result)
+}
+
+#[test]
+fn only_unresolved_sites_need_a_name() {
+    assert_eq!(builtin_name(b"\xff", false), "");
+    assert_eq!(builtin_name(b"\xff", true), "<invalid>");
+    assert_eq!(builtin_name(b"extension", true), "extension");
+}
+
+#[test]
+fn void_and_failed_calls_never_write_the_destination() {
+    let mut regs = [17];
+    assert_eq!(commit(&mut regs, u32::MAX, Ok(None)), 0);
+    assert_eq!(commit(&mut regs, 0, Err(1)), 1);
+    assert_eq!(regs, [17]);
+    assert_eq!(commit(&mut regs, 0, Ok(Some(42))), 0);
+    assert_eq!(regs, [42]);
+}
