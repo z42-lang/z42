@@ -337,7 +337,7 @@ MIXED 的零种类（3 位）：读写元素、求长度、JIT 取元素基址�
   这次查表本来就在建数组的路上（判 struct）。
 - **型参在运行期解析成基元实参时按该宽度打包（M13）**：`new T[n]` 的分配点先于 `elem_mode` 解析型参——
   类级（`List<T>` 的成员体）经接收者 meta 字里的驻留 `TypeArgs`（条目上预算了每个实参的打包种类，一次数组读），
-  方法级经 `frame.method_type_args`（只有 interp，这种站点 JIT 拒译）；`ElemKind::of_type_param` 与
+  方法级经 `frame.method_type_args`（解释器与 JIT 均读取当前帧）；`ElemKind::of_type_param` 与
   `default_value_for` 同词汇（字段关键字 / 签名 tag / FQ 包装名三套拼写都认，反射 `MakeGenericMethod(typeof(int))`
   与直写的 `List<int>` 选同一种打包）。解析出基元 → PRIM 块（`List<int>` 每元素 4 B），数组头的 `element_type`
   名字保持擦除的 `T`、反射输出不变；引用 / struct 实参与未解析站点 → MIXED（原路径）。
