@@ -50,6 +50,8 @@ struct HandleSlab {
     entries:      Vec<Option<HandleEntry>>,
     free_list:    Vec<u64>,
     strong_slots: Vec<u64>,
+    strong_words: Vec<u64>,
+    strong_count: usize,
 }
 
 enum HandleEntry {
@@ -70,6 +72,8 @@ enum HandleEntry {
 
 强句柄分配和释放在同一把锁内更新位图。收集器按槽位顺序枚举置位项，弱句柄和空槽不需要读取槽内容。只有分配强句柄才会扩展位图，每 64 个槽位最多用一个 64 位字。
 
+槽位 1–63 直接读首字。从槽位 64 起，`strong_words` 用一位记录 `strong_slots` 的对应字是否非空。首个强句柄进入该字时置位，最后一个离开时清位。只有首字的表无需分配摘要。没有强句柄时直接结束。强句柄数小于位图字数时，先枚举首字，再按摘要跳过空字。其余情况顺序扫描原位图。两条路径保持相同的槽位顺序，表从高峰回落后也不需要遍历每个历史槽位。
+
 分配时的取值分支（`heap/api.rs::handle_alloc`）只有四种结果：
 
 | target | Strong | Weak |
@@ -89,6 +93,8 @@ enum HandleEntry {
 **这是本页最容易写错的一条。** slab 里存一个 `ObjRef` / `ArrRef` 本身**不**保活：它们是
 「地址 + generation」的 region 句柄，不是引用计数指针，clone 它不改变任何存活判定。强句柄
 之所以是强的，是因为 `HandleSlab::for_each_strong_target()` 通过共用的根遍历进入每一条标记路径。诊断直接访问根，不需要先复制到中间数组。
+
+三条标记路径通过 `snapshot_roots` 复制固定根和强句柄。释放槽表锁后，若前八对相邻根中出现指向同一对象或数组的引用，收集器会合并整份快照中相邻的同一引用。未命中时照常标记，重复引用由标记位处理。内容相同的不同数组、隔开的重复引用和标量均保留。快照按根数预留空间，空闲缓冲区上限仅在回收存储时生效。诊断和公开的 `for_each_root` 逐槽访问，保留重复项。
 
 | 路径 | 文件 | 什么时候跑 |
 |---|---|---|

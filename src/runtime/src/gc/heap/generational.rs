@@ -130,7 +130,7 @@ impl crate::gc::Heap {
         // Old strong targets are traced through like any other old root.
         let mut queue = {
             let t = self.phase_timer("minor/pinned roots");
-            let roots = self.inner.lock().copy_roots();
+            let roots = self.snapshot_roots();
             t.count(roots.len());
             roots
         };

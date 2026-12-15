@@ -18,7 +18,26 @@ impl RcHeapInner {
     }
 }
 
+fn same_target(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Array(a), Value::Array(b)) => crate::object::ArrRef::ptr_eq(a, b),
+        (Value::Object(a), Value::Object(b)) => crate::object::ObjRef::ptr_eq(a, b),
+        _ => false,
+    }
+}
+
 impl crate::gc::Heap {
+    /// The collector needs reachability, while diagnostics need every slot.
+    /// Bound the probe on distinct roots and compact outside the slab lock.
+    /// Missed aliases are harmless: marking already handles duplicate roots.
+    pub(super) fn snapshot_roots(&self) -> Vec<Value> {
+        let mut roots = self.inner.lock().copy_roots();
+        if roots.windows(2).take(8).any(|pair| same_target(&pair[0], &pair[1])) {
+            roots.dedup_by(|a, b| same_target(a, b));
+        }
+        roots
+    }
+
     // Return only empty storage. Never retain a spike in the graph traversal
     // queue or alias the incremental marker's still-live grey set.
     pub(super) fn recycle_roots(&self, mut roots: Vec<Value>) {
@@ -46,7 +65,7 @@ impl crate::gc::Heap {
         let kind = self.major_mark();
         let mut count = 0usize;
         // Release the heap state lock before processing the root snapshot.
-        let roots = self.inner.lock().copy_roots();
+        let roots = self.snapshot_roots();
         for &v in &roots {
             if Self::mark_if_unmarked(&v, kind) {
                 queue.push(v);

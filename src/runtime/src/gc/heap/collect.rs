@@ -19,7 +19,7 @@ impl crate::gc::Heap {
     /// to verify BFS visits the expected set.
     pub(super) fn mark_phase(&self) -> usize {
         // Initial roots: pinned + **strong GC handles** + external scanner output.
-        let mut queue = self.inner.lock().copy_roots();
+        let mut queue = self.snapshot_roots();
         {
             let scanner_borrow = self.external_root_scanner.lock();
             if let Some(scan) = scanner_borrow.as_ref() {
