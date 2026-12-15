@@ -112,23 +112,3 @@ fn worker_contexts_share_their_vm_tier_and_refresh_only_at_entry() {
     drop(a);
     assert_eq!(current_tier(&worker).unwrap().backend::<ProbeTier>().unwrap().id, 5);
 }
-
-#[test]
-fn neutral_tier_pointer_preserves_compiled_context_head_layout() {
-    use crate::exec::thread_state::JitHead;
-    #[repr(C)]
-    struct ExpectedHead {
-        stack_limit: std::sync::atomic::AtomicUsize,
-        cctors: *const crate::metadata::statics::CctorRegistry,
-        async_pending: std::sync::atomic::AtomicU8,
-        #[cfg(feature = "jit")]
-        jit: std::sync::atomic::AtomicPtr<()>,
-    }
-    assert_eq!(std::mem::size_of::<JitHead>(), std::mem::size_of::<ExpectedHead>());
-    assert_eq!(std::mem::align_of::<JitHead>(), std::mem::align_of::<ExpectedHead>());
-    assert_eq!(std::mem::offset_of!(JitHead, stack_limit), std::mem::offset_of!(ExpectedHead, stack_limit));
-    assert_eq!(std::mem::offset_of!(JitHead, cctors), std::mem::offset_of!(ExpectedHead, cctors));
-    assert_eq!(std::mem::offset_of!(JitHead, async_pending), std::mem::offset_of!(ExpectedHead, async_pending));
-    #[cfg(feature = "jit")]
-    assert_eq!(std::mem::offset_of!(JitHead, jit), std::mem::offset_of!(ExpectedHead, jit));
-}

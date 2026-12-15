@@ -21,6 +21,7 @@ Process Export(string sdk, string exe, string output, string mirror) {
 string InstallAndExport(string sdk, string exe) {
     byte[] tooling = Gzip.Compress(Tar.Write(new TarEntry[]{
         new TarEntry("link/link.mjs", Utf8.GetBytes("export {};"), 420),
+        new TarEntry("link/components.c", Utf8.GetBytes("// C entry"), 420),
         new TarEntry("link/components.rs", Utf8.GetBytes("// components"), 420),
         new TarEntry("js/stdlib-resolver.js", Utf8.GetBytes("export {};"), 420)
     }));
@@ -144,9 +145,12 @@ void Main() {
     Verify(File.Exists("warm/link/link.mjs") && File.Exists("warm/link/components.rs"), "missing linker inputs");
     string link = Path.Join(sdk, "runtimes/1.2.3/workloads/wasm/link");
     File.WriteAllText(Path.Join(link, "link.mjs"), "// upgraded");
+    Verify(File.ReadAllText("warm/link/components.c") == "// C entry", "missing C linker input");
+    File.WriteAllText("warm/link/components.c", "// custom C");
     File.WriteAllText("warm/link/components.rs", "// local");
     Export(sdk, args[1], "warm", mirror).Run().EnsureSuccess();
     Verify(File.ReadAllText("warm/link/link.mjs") == "// upgraded", "stale linker");
+    Verify(File.ReadAllText("warm/link/components.c") == "// custom C", "overwrote local C entry");
     Verify(File.ReadAllText("warm/link/components.rs") == "// local", "overwrote local linker edits");
     VerifyPreview(sdk, args[1]);
     VerifyOverrides(sdk, args[1]);

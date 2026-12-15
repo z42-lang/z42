@@ -107,6 +107,8 @@ C 宿主初始化核对 JIT 的构建/目标支持，不探测来源；缺库、
 
 JIT 的依赖仅在 Linux/macOS/Windows/Android 的 x64/arm64 target 与 iOS simulator（target_abi=sim） 选择；即便不支持的平台误传 jit feature，也不引入 Cranelift 实现。iOS 的 Core 和各动态组件分别封装为 Framework。WASM 没有原生 dlopen，只提供最终模块和可重链静态库。
 
+移动和浏览器 SDK 的静态 Core 启用 `component-interp`，在创建程序时选择已显式登记的解释器工厂。没有登记时继续使用内置分派。桌面动态图的 `external-interp` 仍要求有可用提供方。静态分派归档在独立 Cargo 构建中启用 ABI 导出，防止工厂符号泄漏到普通 Core。调试组合在隔离目录生成探针版 Core，原生宿主与 Web 都通过同步回调接收断点，桌面调试控制器仍保留停驻与恢复协议。
+
 ### 跨平台编译与链接模型
 
 模块自己拥有脚本接口描述、注册入口和实现。静态链接由宿主调用登记入口，动态装入由 loader 找到同一入口后登记；interop 负责校验和查询，不维护各模块的函数清单。链接形态不改变每 VM 状态、调用契约与资源所有权。

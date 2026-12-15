@@ -55,7 +55,7 @@ use crate::vm::VmContext;
 /// thread registry lock before their context is removed from that registry.
 /// Fields retain their own synchronization; the aggregate adds no lock.
 pub struct DiagnosticsState {
-    pub(crate) counters: Arc<crate::diagnostics::RuntimeCounters>,
+    counters: Arc<crate::diagnostics::RuntimeCounters>,
     runtime_observers: RuntimeObserverRegistry,
     pub(crate) park_histogram: Mutex<crate::gc::types::PauseHistogram>,
     pub(crate) lock_contentions: AtomicU64,
@@ -67,10 +67,19 @@ pub struct DiagnosticsState {
 /// Observation-only shard; transferred under the registry lock before deregistration.
 #[derive(Default)]
 pub struct ThreadDiagnosticsState {
-    pub counters: crate::diagnostics::RuntimeCounters,
+    counters: RuntimeCounters,
+}
+
+impl ThreadDiagnosticsState {
+    #[inline]
+    pub fn counters(&self) -> &RuntimeCounters { &self.counters }
 }
 
 impl DiagnosticsState {
+    pub(crate) fn retire(&self, leaving: &ThreadDiagnosticsState) {
+        self.counters.absorb(&leaving.counters);
+    }
+
     pub(crate) fn new(pause_window: usize, sampler: sampling::Sampling) -> Self {
         Self {
             counters: Arc::new(RuntimeCounters::new()),

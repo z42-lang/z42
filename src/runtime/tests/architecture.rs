@@ -464,10 +464,12 @@ impl<'ast> Visit<'ast> for Collector<'_> {
         let name = item.ident.to_string();
         // Registry records must stay private even to the coordinating parent.
         let registry = self.in_scheduler && (name.ends_with("Registry") || name == "TimerDriver");
+        let private_storage = registry || matches!(name.as_str(),
+            "JitHead" | "ThreadExecState" | "ThreadDiagnosticsState");
         if matches!(self.kind, Kind::Core)
-            && (registry || matches!(name.as_str(),
-                "VmCore" | "VmContext" | "ThreadRuntimeState" | "TypeQueries" | "TaskRuntime"
-                | "ThreadExecState" | "ThreadLocalState" | "ThreadDiagnosticsState"))
+            && (private_storage || matches!(name.as_str(),
+                "ThreadState" | "VmCore" | "VmContext" | "ThreadRuntimeState" | "TypeQueries"
+                | "TaskRuntime" | "ThreadLocalState"))
         {
             for (index, field) in item.fields.iter().enumerate() {
                 if test_only(&field.attrs) {
@@ -476,7 +478,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
                 let visibility = match &field.vis {
                     Visibility::Public(_) => "pub",
                     Visibility::Restricted(v) if v.path.is_ident("crate") => "pub(crate)",
-                    Visibility::Restricted(v) if registry && !v.path.is_ident("self") => "restricted",
+                    Visibility::Restricted(v) if private_storage && !v.path.is_ident("self") => "restricted",
                     _ => continue,
                 };
                 let field = field.ident.as_ref().map_or_else(|| index.to_string(), ToString::to_string);
@@ -733,15 +735,12 @@ fn core_root_imports_do_not_hide_cross_file_dependencies() {
 fn vm_state_fields_stay_private_outside_named_exceptions() {
     // Retire entries as their consumers migrate. A count alone would allow
     // exposing a different field or widening pub(crate) to pub unnoticed.
-    let mut expected: BTreeSet<_> = [
-        "ThreadLocalState.debug_id",
-        "VmContext.core", "VmContext.threads",
-        "VmCore.components", "VmCore.threads", "VmCore.vm_thread_stack_size",
+    let expected: BTreeSet<_> = [
+        "VmContext.core",
+        "VmCore.components", "VmCore.vm_thread_stack_size",
         "VmCore.object_protocol", "VmCore.heap", "VmCore.runtime", "VmCore.loader",
         "VmCore.ext_state", "VmCore.host_sinks",
     ].into_iter().map(|field| format!("pub(crate) {field}")).collect();
-    expected.extend(["pub ThreadExecState.next_frame_id", "pub ThreadExecState.jit_head",
-        "pub ThreadDiagnosticsState.counters"].map(str::to_owned));
     let actual: BTreeSet<_> = production().into_iter()
         .flat_map(|(_, refs)| refs.exposed_state).collect();
     assert_eq!(actual, expected, "borrow VM state via domain accessors and remove retired exceptions");
@@ -757,6 +756,9 @@ fn state_field_check_tracks_visibility_and_ignores_test_only_fields() {
             private: Hidden,
         }
         struct TypeQueries(pub(crate) Table);
+        struct ThreadState { pub fatal: AtomicBool, private: Table }
+        struct JitHead { pub(crate) exposed: AtomicU8, pub(super) tier: AtomicPtr<T> }
+        struct ThreadExecState { pub(in crate::exec) pool: Pool, pub(self) local: State }
         #[cfg(test)] struct VmCore { pub debug: bool }
         struct Other { pub unrelated: u32 }
     "#);
@@ -764,6 +766,10 @@ fn state_field_check_tracks_visibility_and_ignores_test_only_fields() {
         "pub VmContext.core".to_owned(),
         "pub(crate) VmContext.extra".to_owned(),
         "pub(crate) TypeQueries.0".to_owned(),
+        "pub ThreadState.fatal".to_owned(),
+        "pub(crate) JitHead.exposed".to_owned(),
+        "restricted JitHead.tier".to_owned(),
+        "restricted ThreadExecState.pool".to_owned(),
     ]));
 }
 

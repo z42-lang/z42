@@ -54,7 +54,7 @@ void _rtEmitRuntimeManifest(string pkgDir, string rid, string profile, string ve
         owned.Add(_rtImportLibName(_root(), lib.Stem));
         if (!_rtHasForm(lib, "static") || !File.Exists(Path.Join(native, file))) { continue; }
         if (lib.Kind == "core") { coreArchive = "native/" + file; }
-        else { archives.Add("native/" + file); }
+        else if (lib.Name != "profiler" || _ridCategory(rid) == "desktop") { archives.Add("native/" + file); }
     }
     if (coreArchive.Length > 0) { archives.Add(coreArchive); }
     l.Add("[link.static]");
@@ -75,7 +75,17 @@ void _rtEmitRuntimeManifest(string pkgDir, string rid, string profile, string ve
         l.Add("");
     }
 
-    if (rid == "browser-wasm") {
+    if (_ridCategory(rid) != "desktop" && coreArchive.Length > 0) {
+        string providers = _portableCargo(_root(), rid, profile, "providers");
+        l.Add("[components.z42_interp]");
+        l.Add("static = \"native/libz42_interp.a\"");
+        l.Add("link_flags = \"" + _rtLinkFlags(providers, "z42_interp") + "\"");
+        l.Add("builtin_fallback = true");
+        l.Add("");
+        l.Add("[components.z42_debugger]");
+        l.Add("static = \"native/debug/libz42_debugger.a\"");
+        l.Add("link_flags = \"" + _rtLinkFlags(providers, "z42_debugger") + "\"");
+        l.Add("");
         l.Add("[link.debugger]");
         l.Add("core = \"native/debug/libz42.a\"");
         l.Add("component = \"native/debug/libz42_debugger.a\"");

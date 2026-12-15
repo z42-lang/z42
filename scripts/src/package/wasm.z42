@@ -24,7 +24,7 @@ int _buildRuntimePackageWasm(string root, string rid, string version, string pro
     if (c != 0) { return c; }
     File.Copy(Path.Join(hostRoot, "native/libz42.a"), Path.Join(nativeOut, "libz42.a"));
     _componentCopyStaticLibraries(root, nativeOut, rid, profile);
-    c = _wasmDebugArchives(root, nativeOut, profile); if (c != 0) { return c; }
+    c = _portableArchives(root, nativeOut, rid, profile); if (c != 0) { return c; }
 
     // z42.wasm (the wasm runtime module) + C ABI headers
     Console.WriteLine("  [2/4] z42.wasm + headers");
@@ -38,7 +38,7 @@ int _buildRuntimePackageWasm(string root, string rid, string version, string pro
     c = _pkgCopyWasmHosts(pkgDir, hostRoot); if (c != 0) { return c; }
 
     // [4/4] stdlib libs + package gate
-    return _runtimePkgFinish(root, pkgDir, rid, "[4/4]");
+    return _runtimePkgFinish(root, pkgDir, rid, "[4/4]", profile);
 }
 
 // ── workload tooling: js/ facade + package.json (runtime pkg-* symlinked at install) ──
@@ -136,26 +136,4 @@ void _pkgEmitManifestWasm(string pkgDir, string rid, string version, string prof
     m = m + "[compat]\n";
     m = m + "host-min-version = \"" + version + "\"\n";
     File.WriteAllText(Path.Join(pkgDir, "manifest.toml"), m);
-}
-
-// Keep the instrumented core outside the default Cargo output tree. The normal
-// module and the local debugger share an ABI but must never share probe code.
-int _wasmDebugArchives(string root, string native, string profile) {
-    string rid = "browser-wasm";
-    string dir = Path.Join(_componentStaticDir(root, rid), "web-debug");
-    string target = _ridToCargo(rid);
-    string output = Path.Join(dir, target + "/" + profile);
-    foreach (var alias in new string[]{ "z42-static-wasm-debug", "z42-static-wasm-debugger" }) {
-        Process build = _componentAliasProc(root, alias).Arg("--target").Arg(target).Arg("--target-dir").Arg(dir);
-        if (profile == "release") { build.Arg("--release"); }
-        int rc = _cargoBuildArtifactLog(build, output);
-        if (rc != 0) { return rc; }
-    }
-    int code = _componentStaticArchiveFromRlib(root, rid, profile, "z42_debugger", output);
-    if (code != 0) { return code; }
-    string debug = Path.Join(native, "debug");
-    Directory.Create(debug);
-    File.Copy(Path.Join(output, "examples/libz42.a"), Path.Join(debug, "libz42.a"));
-    File.Copy(Path.Join(output, "libz42_debugger.a"), Path.Join(debug, "libz42_debugger.a"));
-    return 0;
 }

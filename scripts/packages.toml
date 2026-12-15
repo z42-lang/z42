@@ -146,8 +146,8 @@ dest = "docs/"
 stem = "z42"
 kind = "core"
 
-# Desktop dynamic Core requires the dispatch library. Static Core links the
-# interpreter directly, so there is no separate static archive to install.
+# Desktop dynamic Core requires the dispatch library. Portable SDKs also ship
+# an optional static provider outside the default link recipe.
 [runtime.lib.interp]
 forms = ["dynamic"]
 # Only this ABI export needs a separate Cargo feature graph.

@@ -207,10 +207,37 @@ pub fn record_overwrite_all(old: &[Value]) {
     if MARKING_HEAPS.load(Ordering::Relaxed) == 0 {
         return;
     }
-    for v in old {
-        if v.is_heap_ref() {
-            record_slow(v);
+    with_thread(|t| {
+        let Some(kind) = t.recording_kind() else { return };
+        for v in old {
+            if v.is_heap_ref() && !crate::gc::Heap::is_marked_value(v, kind) {
+                t.buf.push(*v);
+            }
         }
+    });
+}
+
+impl ThreadSatb {
+    /// No safepoint or host callback can intervene while the caller walks
+    /// a slice of already decoded values. Resolve the binding once per slice.
+    #[inline]
+    fn recording_kind(&mut self) -> Option<MarkKind> {
+        #[cfg(all(test, z42_test_facade))]
+        if self.disabled {
+            return None;
+        }
+        let &bound = self.bindings.last()?;
+        // A host can enter A after constructing B, then call back into B.
+        // Use the same execution scope as allocation, only on the marking slow path.
+        let active = crate::gc::ambient::current_heap_epoch();
+        self.switch_to(if active == 0 { bound } else { active });
+        let gen = MARKING_GEN.load(Ordering::Relaxed);
+        if self.seen_gen != gen {
+            let heap = self.heap;
+            self.epoch = MARKING.lock().iter().find(|(h, _)| *h == heap).map_or(0, |(_, e)| *e);
+            self.seen_gen = gen;
+        }
+        (self.epoch != 0).then_some(MarkKind::Major(self.epoch))
     }
 }
 
@@ -218,26 +245,9 @@ pub fn record_overwrite_all(old: &[Value]) {
 #[inline(never)]
 fn record_slow(old: &Value) {
     with_thread(|t| {
-        #[cfg(all(test, z42_test_facade))]
-        if t.disabled {
-            return;
-        }
-        let Some(&bound) = t.bindings.last() else { return };
-        // A host can enter A after constructing B, then call back into B.
-        // Use the same execution scope as allocation, only on the marking slow path.
-        let active = crate::gc::ambient::current_heap_epoch();
-        t.switch_to(if active == 0 { bound } else { active });
-        let gen = MARKING_GEN.load(Ordering::Relaxed);
-        if t.seen_gen != gen {
-            let heap = t.heap;
-            t.epoch = MARKING.lock().iter().find(|(h, _)| *h == heap).map_or(0, |(_, e)| *e);
-            t.seen_gen = gen;
-        }
-        if t.epoch == 0 {
-            return;
-        }
+        let Some(kind) = t.recording_kind() else { return };
         // Already marked this cycle ⇒ the marker has it; recording would only be extra work.
-        if crate::gc::Heap::is_marked_value(old, MarkKind::Major(t.epoch)) {
+        if crate::gc::Heap::is_marked_value(old, kind) {
             return;
         }
         t.buf.push(old.clone());

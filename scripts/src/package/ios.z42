@@ -26,6 +26,7 @@ int _buildRuntimePackageIos(string root, string rid, string version, string prof
     string cargoOut = _componentPlatformOut(root, rid, profile, false);
     _componentCopyRequired(Path.Join(cargoOut, "examples/libz42.a"), Path.Join(pkgDir, "native/libz42.a"));
     _componentCopyStaticLibraries(root, Path.Join(pkgDir, "native"), rid, profile);
+    c = _portableArchives(root, Path.Join(pkgDir, "native"), rid, profile); if (c != 0) { return c; }
 
     // C ABI headers
     _copyIosRuntimeHeaders(root, Path.Join(pkgDir, "native/include"));
@@ -34,7 +35,7 @@ int _buildRuntimePackageIos(string root, string rid, string version, string prof
     if (c != 0) { return c; }
 
     // stdlib libs (loaded by the embedded VM at runtime) + package gate
-    return _runtimePkgFinish(root, pkgDir, rid, "[3/3]");
+    return _runtimePkgFinish(root, pkgDir, rid, "[3/3]", profile);
 }
 
 string _iosRuntimeModuleMap(string root) {

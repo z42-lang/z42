@@ -201,7 +201,7 @@ pub(crate) fn store_word_recorded(c: &Cells, off: usize, w: u64) {
 
 /// Clear contiguous reference cells, recording the overwritten words during marking.
 pub(crate) fn clear_range(c: &Cells, index: usize, length: usize) -> bool {
-    c.clear_ref_words(index, length, record_old_word)
+    c.clear_ref_words(index, length, decode_old_word)
 }
 
 /// Clear the reference leaves of a checked struct range in element order.
@@ -210,7 +210,15 @@ pub(crate) fn clear_range(c: &Cells, index: usize, length: usize) -> bool {
 /// Each addressed reference word must be aligned and fully inside `c`.
 pub(crate) unsafe fn clear_struct_refs(c: &Cells, base: usize, count: usize, stride: usize, ref_offsets: &[u32]) {
     // SAFETY: the caller checked the range and reference layout.
-    unsafe { c.clear_strided_ref_words(base, count, stride, ref_offsets, record_old_word); }
+    unsafe { c.clear_strided_ref_words(base, count, stride, ref_offsets, decode_old_word); }
+}
+
+// A nonzero word returned by a swap still names its original referent:
+// neither the decoding nor the bounded batch flush can reach a safepoint.
+#[inline]
+fn decode_old_word(old: u64) -> Value {
+    // SAFETY: callers pass the previous contents of a reference cell.
+    unsafe { decode_for_trace(old) }
 }
 
 // Keep tag decoding and SATB queueing out of every inlined reference store.
@@ -218,9 +226,7 @@ pub(crate) unsafe fn clear_struct_refs(c: &Cells, base: usize, count: usize, str
 #[cold]
 #[inline(never)]
 fn record_old_word(old: u64) {
-    // SAFETY: the cell held this word immediately before its atomic swap; no
-    // safepoint occurs between the swap and recording its live referent.
-    crate::gc::satb::record_overwrite(&unsafe { decode_for_trace(old) });
+    crate::gc::satb::record_overwrite(&decode_old_word(old));
 }
 
 /// GC 追踪：`off` 处的引用单元若非 null，交出它（种类 7 交出盒子）。

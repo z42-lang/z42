@@ -62,7 +62,7 @@ fn bytes(ctx: &VmContext, n: usize) -> Value {
 }
 
 fn parked(ctx: &VmContext) -> usize {
-    ctx.core.threads.parked_mutator_count()
+    ctx.core().threads().parked_mutator_count()
 }
 
 fn wait_until(mut cond: impl FnMut() -> bool) -> bool {

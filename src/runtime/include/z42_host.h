@@ -154,6 +154,18 @@ typedef char Z42HostStatusMustBe32Bits[(sizeof(Z42HostStatus) == sizeof(int32_t)
 Z42HostStatus z42_host_initialize(const Z42HostConfig* cfg,
                                   Z42HostRef* out_host);
 
+#ifdef Z42_STATIC_DEBUG
+/* Only the instrumented static Core supplies this API. Register the debugger
+ * factory and select interpreter mode. Set all breakpoints before loading.
+ * A host uses one thread-safe callback/cookie pair until shutdown and all
+ * invocations finish. UTF-8 slices are borrowed during the callback only.
+ * Execution resumes on return. Do not reenter the VM from the callback. */
+typedef void (*Z42BreakpointCallback)(uintptr_t cookie, const uint8_t* file, size_t file_len,
+    uint32_t line, uint32_t column, const uint8_t* function_name, size_t function_len);
+Z42HostStatus z42_host_add_breakpoint(Z42HostRef host, const char* file, uint32_t line,
+    Z42BreakpointCallback callback, uintptr_t cookie);
+#endif
+
 /*
  * Copy bytes during a file resolver callback. bytes is borrowed until
  * this function returns. A zero-length buffer may use a NULL pointer.
