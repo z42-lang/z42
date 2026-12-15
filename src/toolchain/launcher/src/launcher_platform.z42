@@ -10,6 +10,40 @@ using Z42.Project;
 sealed class LaunchSettings {
     public string Port = "8080";
     public string Device = "";
+    private string _gc = "";
+
+    private void _setGc(string mode) {
+        if (mode != "stw" && mode != "generational" && mode != "stw-mark-sweep" && mode != "generational-mark-sweep") {
+            throw new Exception("invalid gc-mode: " + mode);
+        }
+        this._gc = mode;
+    }
+
+    // Only transfer portable VM settings, never host paths or arbitrary properties.
+    private void _readRuntime(string path) {
+        TomlValue root = TomlValue.Parse(File.ReadAllText(path));
+        TomlValue rt = null;
+        if (!root.TryGet("runtime", ref rt)) { return; }
+        if (!rt.IsTable()) { throw new Exception("expected [runtime] in " + path); }
+        foreach (var key in rt.Keys()) {
+            if (key != "gc-mode") { throw new Exception("unsupported runtime setting: " + key); }
+            this._setGc(rt.Get(key).AsString());
+        }
+    }
+
+    public string StageConfig(string app, string temp) {
+        if (this._gc.Length == 0) { return ""; }
+        string source = app.Substring(0, app.Length - 5) + ".runtimeconfig.toml";
+        TomlValue root = File.Exists(source) ? TomlValue.Parse(File.ReadAllText(source)) : TomlValue.OfTable();
+        TomlValue rt = null;
+        if (!root.TryGet("runtime", ref rt)) { rt = TomlValue.OfTable(); root.Set("runtime", rt); }
+        rt.Set("gc-mode", TomlValue.OfString(this._gc));
+        string path = Path.Join(temp, "app.runtimeconfig.toml");
+        File.WriteAllText(path, TomlValue.Stringify(root));
+        return path;
+    }
+
+    public bool OverridesRuntime() { return this._gc.Length > 0; }
 
     private void Apply(TomlValue row, RunOptions opt) {
         long port = 0;
@@ -36,6 +70,7 @@ sealed class LaunchSettings {
             }
         }
         string family = _ridCategory(opt.Rid);
+        if (family != "desktop" && opt.Config.Length > 0) { this._readRuntime(opt.Config); }
         int keep = 0;
         for (int i = 0; i < opt.SetCount; i++) {
             string kv = opt.Sets[i];
@@ -44,6 +79,7 @@ sealed class LaunchSettings {
                 if (!opt.ExplicitArgs) { opt.AppArgs = args; }
             } else if (family == "wasm" && kv.StartsWith("run.port=")) { this.Port = kv.Substring(9); }
             else if ((family == "android" || family == "ios") && kv.StartsWith("run.device=")) { this.Device = kv.Substring(11); }
+            else if (family != "desktop" && kv.StartsWith("gc-mode=")) { this._setGc(kv.Substring(8)); }
             else if (family == "desktop" && !kv.StartsWith("run.")) { opt.Sets[keep] = kv; keep++; }
             else { throw new Exception("unsupported --set for " + opt.Rid + ": " + kv); }
         }
@@ -90,7 +126,7 @@ int _runPlatform(RunOptions opt) {
         ConsoleError.WriteLine("z42 run: unsupported target " + opt.Rid);
         return 2;
     }
-    if (opt.Example.Length > 0 || opt.Config.Length > 0 || opt.Mode.Length > 0
+    if (opt.Example.Length > 0 || opt.Mode.Length > 0
         || (opt.App.Length > 0 && !_isSourceProject(opt.App))) {
         ConsoleError.WriteLine("z42 run: specify a project and supported launch settings for " + opt.Rid);
         return 2;
@@ -101,16 +137,24 @@ int _runPlatform(RunOptions opt) {
     if (!_loadLaunchSettings(manifest, opt, settings)) { return 2; }
     ProjectManifest pm = ManifestLoader.Load(manifest);
     string output = _platformDir(manifest, pm, opt.Release, "run", opt.Rid);
-    string app = _platformPackage(manifest, pm, opt.Bin, opt.Reuse, opt.Release);
+    string app = _platformPackage(manifest, pm, opt.Rid, opt.Bin, opt.Reuse, opt.Release);
     if (app.Length == 0) { return 1; }
     try {
-        if (family != "wasm") {
-            var mobile = new MobileTarget(pm, opt.Rid, _platformVersion(opt.SdkVersion, opt.Offline));
-            mobile.Arguments = _deviceArgs(opt.AppArgs);
-            mobile.Generate(app, output, "", false);
-            return mobile.Build(output, "", "", settings.Device, opt.Release);
+        string temp = settings.OverridesRuntime() ? Directory.CreateTempDir("z42-run") : "";
+        MobileTarget mobile = null;
+        try {
+            string config = settings.StageConfig(app, temp);
+            if (family == "wasm") {
+                _webHost(pm, app, output, true, "", opt.Offline, opt.SdkVersion, opt.Mirror, opt.AppArgs, config);
+            } else {
+                mobile = new MobileTarget(pm, opt.Rid, _platformVersion(opt.SdkVersion, opt.Offline));
+                mobile.Arguments = _deviceArgs(opt.AppArgs);
+                mobile.Generate(app, output, "", false, config);
+            }
+        } finally {
+            if (temp.Length > 0) { Directory.Delete(temp, true); }
         }
-        _webHost(pm, app, output, true, "", opt.Offline, opt.SdkVersion, opt.Mirror, opt.AppArgs);
+        if (mobile != null) { return mobile.Build(output, "", "", settings.Device, opt.Release); }
         return _forwardZ42d(new string[]{ "serve", output, "--port", settings.Port });
     } catch (Exception e) { ConsoleError.WriteLine("z42 run: " + e.Message); return 1; }
 }

@@ -92,7 +92,8 @@ int _pubDesktop(ParseResult r, string rid) {
     //      → 免装 desktop workload，去掉下载依赖）
     //   ② Z42_APPHOST_TEMPLATE：launcher 解析已装 workload 传入（Decision 3.5）
     //   ③ 皆无 → 报错提示 workload install / hook 两条路。
-    string stub = _pubHookApphostStub(toml, tomlPath, projName, rid);
+    bool reuse = r.GetFlag("no-build");
+    string stub = _pubHookApphostStub(toml, tomlPath, projName, rid, ref reuse);
     if (stub == null) { return 1; }   // 声明了 hooks 却失败：诊断已打印，不回落 ②（fail-build-on-hooks-error）
     if (stub.Length == 0) {
         stub = Environment.GetEnvironmentVariable("Z42_APPHOST_TEMPLATE", "");
@@ -106,7 +107,7 @@ int _pubDesktop(ParseResult r, string rid) {
     }
 
     string root = _pubOutput(r, tomlPath, rid);
-    bool noBuild = r.GetFlag("no-build");
+    bool noBuild = reuse;
     bool isWin = rid.StartsWith("windows-");
     if (exeNames.Length > 1 && chosen.Length == 0) {
         return _pubAll(exeNames, tomlPath, toml, noBuild, root, rid, stub);
@@ -635,7 +636,7 @@ string _pubFindFileRec(string dir, string fname, string projectName = "") {
 // 构建失败，不回落——fail-build-on-hooks-error）。
 //
 // hook 中间产物落点：见 `_pubHooksInterDir`。
-string _pubHookApphostStub(TomlValue toml, string tomlPath, string projName, string rid) {
+string _pubHookApphostStub(TomlValue toml, string tomlPath, string projName, string rid, ref bool reuse) {
     if (!_pubHasHooks(toml, tomlPath)) { return ""; }
     string projDir = Path.GetDirectoryName(tomlPath);
     if (projDir.Length == 0) { projDir = "."; }
@@ -649,10 +650,23 @@ string _pubHookApphostStub(TomlValue toml, string tomlPath, string projName, str
     PipelineContext ctx = new PipelineContext();
     ctx.Target = new Target(rid, TargetFamily.Desktop, "release", BuildMode.Publish);
     ctx.Dirs   = new Dirs(projDir, "", interDir, interDir);
-    try { h.BeforeAssets(ctx); }
-    catch (Exception e) {
-        ConsoleError.WriteLine("z42b publish: project hook BeforeAssets failed (" + e.Message + ")");
-        return null;
+    ProjectManifest pm = ManifestLoader.Load(tomlPath);
+    if (!reuse && pm.ExeCount == 0 && pm.Project.Kind == "exe" && _pubFindZ42c().Length > 0) {
+        var compiler = new ApplicationCompiler();
+        compiler.Package = _pubResolveZpkg(tomlPath, toml, projName);
+        compiler.Driver = new Process(_pubFindZ42c()).Arg("build").Arg(tomlPath).Arg("--release")
+            .Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit());
+        BuildLayout layout = _pubLayout(tomlPath);
+        ctx.Dirs = new Dirs(projDir, layout.CacheDir, interDir, layout.DistDir);
+        if (_runApplicationPipeline(pm, h, ctx, compiler, true) != 0) { return null; }
+        reuse = true;
+    } else {
+        // A prebuilt application can still need a hook-provided native stub.
+        try { h.BeforeAssets(ctx); }
+        catch (Exception e) {
+            ConsoleError.WriteLine("z42b publish: project hook BeforeAssets failed (" + e.Message + ")");
+            return null;
+        }
     }
     Output[] outs = ctx.Outputs();
     int i = 0;

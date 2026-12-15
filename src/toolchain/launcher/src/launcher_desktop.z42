@@ -15,7 +15,7 @@ int _desktopProject(ParseResult r, string rid) {
         ConsoleError.WriteLine("z42 export: refusing to overwrite an existing project: " + output);
         return 2;
     }
-    string app = _platformPackage(manifest, pm, r.GetOption("bin"), r.GetFlag("no-build"), !r.GetFlag("debug"), "export");
+    string app = _platformPackage(manifest, pm, rid, r.GetOption("bin"), r.GetFlag("no-build"), !r.GetFlag("debug"), "export");
     if (app.Length == 0) { return 1; }
     try {
         var payload = new PlatformPayload(output, app, _home(), "payload", "payload", true);

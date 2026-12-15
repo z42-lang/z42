@@ -156,7 +156,7 @@ z42b 编译为 `z42.builder.zpkg`，用户通过 launcher 到达它的命令：
 | `bench` | `z42 bench` | 同上 |
 | `clean` | `z42 clean` | 同上 |
 | `publish` | `z42 publish` | launcher 先解析已安装 workload 的 apphost，再转发 |
-| `build` | `z42 build --rid <rid>` | 指定 RID 的工作区和插件工程由 z42b 编排。普通单工程由 z42c 编译 |
+| `build` | `z42 build --rid <rid>` | 单入口应用的构建钩子由 z42b 编排，脚本由 z42c 编译。普通桌面工作区使用 z42c。指定 RID 的插件工作区及非桌面工作区使用 z42b |
 | `export` / `run` | 对应的启动器命令 | 交给同一 SDK 的 `z42`，支持相同的目标平台选项 |
 
 `z42b publish` 直接发布桌面应用时需要指定 `--rid`。使用 `z42 publish` 可以默认选择宿主。显式指定移动端或浏览器 RID 时，由启动器负责发布。

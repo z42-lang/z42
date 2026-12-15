@@ -1,0 +1,3 @@
+[workspace]
+members = ["one","two"]
+default_members = ["one"]

@@ -20,7 +20,7 @@ void _cmdWeb(ParseResult r, bool publish) {
     ProjectManifest pm = _expLoadManifest("wasm", manifest, publish);
     if (pm == null) { return; }
     string output = _deploymentOutput(pm, manifest, "browser-wasm", publish, r.GetOption("output"));
-    string app = _platformPackage(manifest, pm, r.GetOption("bin"), r.GetFlag("no-build"), publish || !r.GetFlag("debug"), publish ? "publish" : "export");
+    string app = _platformPackage(manifest, pm, "browser-wasm", r.GetOption("bin"), r.GetFlag("no-build"), publish || !r.GetFlag("debug"), publish ? "publish" : "export");
     if (app.Length == 0) { return; }
     try {
         _webHost(pm, app, output, publish, r.GetOption("entry"), r.GetFlag("no-install"),
@@ -32,7 +32,7 @@ void _cmdWeb(ParseResult r, bool publish) {
 }
 
 void _webHost(ProjectManifest pm, string zpkg, string output, bool publish, string entry, bool offline,
-              string version, string mirror, string[] args = null) {
+              string version, string mirror, string[] args = null, string config = "") {
     var app = WasmExport.ReadApp(zpkg, entry);
     string ver = _platformVersion(version, offline);
     string sdk = _platformSdkDir("browser-wasm", ver);
@@ -45,7 +45,7 @@ void _webHost(ProjectManifest pm, string zpkg, string output, bool publish, stri
     }
     string title = pm.Platform.HasWasm && pm.Platform.Wasm.HasTitle ? pm.Platform.Wasm.Title : pm.Project.Name;
     bool skeleton = !publish && offline && !WasmExport.HasSdk(sdk, workload);
-    var payload = new PlatformPayload(output, zpkg, sdk, "", "libs", false, skeleton, app);
+    var payload = new PlatformPayload(output, zpkg, sdk, "", "libs", false, skeleton, app, config);
     payload.Apply();
     WasmExport.Generate(output, title, entry, app, sdk, workload, publish, payload.Libraries, args);
     if (args == null) { Console.WriteLine((publish ? "Published website: " : "Web project: ") + output); }
@@ -153,6 +153,9 @@ void _cmdPublish(ParseResult r) {
     ProjectManifest pm = _expLoadManifest("desktop", tomlPath, true);
     if (pm == null) { return; }
     string output = _deploymentOutput(pm, tomlPath, rid, true, r.GetOption("output"));
+    if (r.GetFlag("no-build") && !_checkPublishApps(pm, tomlPath, r.GetOption("bin"))) {
+        Environment.Exit(1); return;
+    }
     string stub = _desktopApphostStub(rid);
     string[] fargv = _publishForwardArgv(tomlPath, rid, output,
         r.GetFlag("no-build"), r.GetFlag("self-contained"), r.GetOption("bin"));
@@ -301,7 +304,7 @@ void _packedBuildOptions(List<string> args, BuildLayout layout, ProjectManifest 
 }
 
 // Platforms load a single package. Keep debug packaging separate from incremental indexed output.
-string _platformPackage(string manifest, ProjectManifest pm, string bin, bool reuse, bool release, string verb = "run") {
+string _platformPackage(string manifest, ProjectManifest pm, string rid, string bin, bool reuse, bool release, string verb = "run") {
     string name = _selectExeTarget(pm, bin, verb);
     if (name.Length == 0) { Environment.Exit(2); return ""; }
     string dir = Path.GetDirectoryName(manifest);
@@ -312,7 +315,7 @@ string _platformPackage(string manifest, ProjectManifest pm, string bin, bool re
         build.Add("build"); build.Add(manifest); build.Add("--quiet");
         if (release) { build.Add("--release"); }
         _packedBuildOptions(build, layout, pm);
-        int rc = _forwardZ42c(build.ToArray());
+        int rc = _compileApplication(pm, manifest, rid, verb == "run" ? "" : verb, build.ToArray());
         if (rc != 0) { Environment.Exit(rc); return ""; }
     }
     string app = Path.Join(dist, name + ".zpkg");
@@ -321,6 +324,7 @@ string _platformPackage(string manifest, ProjectManifest pm, string bin, bool re
         Environment.Exit(1);
         return "";
     }
+    if (reuse && !_checkApplication(app, name, verb, true)) { Environment.Exit(1); return ""; }
     return app;
 }
 
