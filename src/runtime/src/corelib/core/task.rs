@@ -142,7 +142,7 @@ pub(crate) mod typed {
         ctx.core()
             .exec()
             .task_runtime
-            .scope_join(ctx, scope_id as u64)
+            .scope_join(ctx.heap(), ctx.exec(), scope_id as u64)
     }
 
     #[builtin(name = "__task_scope_harvest_faults")]
@@ -177,7 +177,7 @@ pub(crate) mod typed {
         ctx.core()
             .exec()
             .task_runtime
-            .spawn_task(ctx, task, scope_id.max(0) as u64, callable, false)
+            .spawn_task(ctx.heap(), ctx.exec(), task, scope_id.max(0) as u64, callable, false)
     }
 
     #[builtin(name = "__task_detach")]
@@ -189,7 +189,7 @@ pub(crate) mod typed {
         ctx.core()
             .exec()
             .task_runtime
-            .spawn_task(ctx, task, 0, callable, true)
+            .spawn_task(ctx.heap(), ctx.exec(), task, 0, callable, true)
     }
 
     #[builtin(name = "__task_promise_new")]
