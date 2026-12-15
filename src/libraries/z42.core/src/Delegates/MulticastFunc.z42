@@ -8,7 +8,7 @@ namespace Std;
 /// 双 vec 通道：
 ///   - strong 通道 —— 直接持 Func<TArg, TResult>，裸 handler `Subscribe(...)` 走此路径。
 ///   - advanced 通道 —— 持 ISubscription<Func<TArg, TResult>> 包装器（OnceRef / CompositeRef /
-///     自定义），invoke 慢路径走 IsAlive + Get + OnInvoked。
+///     自定义），按订阅策略获取处理器并在成功后通知包装器。
 ///
 /// Invoke 时固定两通道的缓存快照。
 /// func 多播（TArg, TResult）：实现细节见 `MulticastDelegate<THandler>` 基类。
@@ -34,41 +34,61 @@ public sealed class MulticastFunc<TArg, TResult> : MulticastDelegate<Func<TArg, 
     /// `continueOnException = true` 时失败位置占 default(TResult)，多失败聚合抛
     /// MulticastException<TResult>（携带 Results 与失败索引 / 异常并行数组）。
     public TResult[] Invoke(TArg arg, bool continueOnException = false) {
-        // ── strong snapshot + fast loop ──
-        Func<TArg, TResult>[] snapStrong = this.ActiveStrong();
-        ISubscription<Func<TArg, TResult>>[] snapAdv = this.ActiveAdvanced();
+        var handlers = this.ActiveStrong();
+        var wrappers = this.ActiveAdvanced();
+        int capacity = handlers.Length + (wrappers == null ? 0 : wrappers.Length);
+        var result = new TResult[capacity];
+        // 普通订阅逐项填满结果数组，无需跟踪写入数或裁剪。
+        if (wrappers == null && !continueOnException) {
+            for (int i = 0; i < capacity; i++) result[i] = handlers[i](arg);
+            return result;
+        }
+        int count = this.Dispatch(result, handlers, wrappers, arg, continueOnException);
+        return MulticastResults.Trim<TResult>(result, count);
+    }
+
+    /// 将结果写入调用者的数组并返回写入数，保留未使用的尾部。
+    /// 调用前按 InvocationCapacity() 检查容量。聚合异常持有独立的结果副本。
+    public int InvokeInto(TResult[] destination, TArg arg, bool continueOnException = false) {
+        if (destination == null) throw new ArgumentNullException("destination");
+        var handlers = this.ActiveStrong();
+        var wrappers = this.ActiveAdvanced();
+        int capacity = handlers.Length + (wrappers == null ? 0 : wrappers.Length);
+        if (destination.Length < capacity) throw new ArgumentException("Insufficient result capacity");
+        return this.Dispatch(destination, handlers, wrappers, arg, continueOnException);
+    }
+
+    private int Dispatch(TResult[] result, Func<TArg, TResult>[] snapStrong,
+                         SubscriptionEntry<Func<TArg, TResult>>[] snapAdv, TArg arg, bool continueOnException) {
         int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
-
-        TResult[] result = new TResult[sn + an];
         int outIdx = 0;
 
         // ── fail-fast 路径（continueOnException=false）──
         if (!continueOnException) {
-            i = 0;
             while (i < sn) {
-                result[outIdx] = snapStrong[i](arg);
-                outIdx = outIdx + 1;
+                result[i] = snapStrong[i](arg);
                 i = i + 1;
             }
+            outIdx = sn;
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    result[outIdx] = w.Get()(arg);
-                    w.OnInvoked();
+                var handler = w.Acquire();
+                if (handler != null) {
+                    result[outIdx] = handler(arg);
+                    w.Wrapper.OnInvoked();
                     outIdx = outIdx + 1;
                 }
                 i = i + 1;
             }
-            return MulticastResults.Trim<TResult>(result, outIdx);
+            return outIdx;
         }
 
         // ── continueOnException=true 路径：累积失败 + 占位 default(TResult) ──
         MulticastFailures failures = null;
 
-        i = 0;
         while (i < sn) {
             try {
                 result[outIdx] = snapStrong[i](arg);
@@ -80,28 +100,27 @@ public sealed class MulticastFunc<TArg, TResult> : MulticastDelegate<Func<TArg, 
             outIdx = outIdx + 1;
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                try {
-                    result[outIdx] = w.Get()(arg);
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    result[outIdx] = default(TResult);
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, outIdx);
-                }
-                outIdx = outIdx + 1;
+            try {
+                var handler = w.Acquire();
+                if (handler == null) continue;
+                result[outIdx] = handler(arg);
+                w.Wrapper.OnInvoked();
+            } catch (Exception e) {
+                result[outIdx] = default(TResult);
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, outIdx);
             }
-            i = i + 1;
+            outIdx = outIdx + 1;
         }
 
-        result = MulticastResults.Trim<TResult>(result, outIdx);
+
         if (failures != null) {
-            throw new MulticastException<TResult>(failures.Errors(), failures.Indices(), outIdx, result);
+            var copy = MulticastResults.Copy<TResult>(result, outIdx);
+            throw new MulticastException<TResult>(failures.Errors(), failures.Indices(), outIdx, copy);
         }
-        return result;
+        return outIdx;
     }
 
 }
@@ -151,41 +170,61 @@ public sealed class MulticastFunc<T1, T2, TResult> : MulticastDelegate<Func<T1, 
     /// `continueOnException = true` 时失败位置占 default(TResult)，多失败聚合抛
     /// MulticastException<TResult>（携带 Results 与失败索引 / 异常并行数组）。
     public TResult[] Invoke(T1 a, T2 b, bool continueOnException = false) {
-        // ── strong snapshot + fast loop ──
-        Func<T1, T2, TResult>[] snapStrong = this.ActiveStrong();
-        ISubscription<Func<T1, T2, TResult>>[] snapAdv = this.ActiveAdvanced();
+        var handlers = this.ActiveStrong();
+        var wrappers = this.ActiveAdvanced();
+        int capacity = handlers.Length + (wrappers == null ? 0 : wrappers.Length);
+        var result = new TResult[capacity];
+        // 普通订阅逐项填满结果数组，无需跟踪写入数或裁剪。
+        if (wrappers == null && !continueOnException) {
+            for (int i = 0; i < capacity; i++) result[i] = handlers[i](a, b);
+            return result;
+        }
+        int count = this.Dispatch(result, handlers, wrappers, a, b, continueOnException);
+        return MulticastResults.Trim<TResult>(result, count);
+    }
+
+    /// 将结果写入调用者的数组并返回写入数，保留未使用的尾部。
+    /// 调用前按 InvocationCapacity() 检查容量。聚合异常持有独立的结果副本。
+    public int InvokeInto(TResult[] destination, T1 a, T2 b, bool continueOnException = false) {
+        if (destination == null) throw new ArgumentNullException("destination");
+        var handlers = this.ActiveStrong();
+        var wrappers = this.ActiveAdvanced();
+        int capacity = handlers.Length + (wrappers == null ? 0 : wrappers.Length);
+        if (destination.Length < capacity) throw new ArgumentException("Insufficient result capacity");
+        return this.Dispatch(destination, handlers, wrappers, a, b, continueOnException);
+    }
+
+    private int Dispatch(TResult[] result, Func<T1, T2, TResult>[] snapStrong,
+                         SubscriptionEntry<Func<T1, T2, TResult>>[] snapAdv, T1 a, T2 b, bool continueOnException) {
         int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
-
-        TResult[] result = new TResult[sn + an];
         int outIdx = 0;
 
         // ── fail-fast 路径（continueOnException=false）──
         if (!continueOnException) {
-            i = 0;
             while (i < sn) {
-                result[outIdx] = snapStrong[i](a, b);
-                outIdx = outIdx + 1;
+                result[i] = snapStrong[i](a, b);
                 i = i + 1;
             }
+            outIdx = sn;
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    result[outIdx] = w.Get()(a, b);
-                    w.OnInvoked();
+                var handler = w.Acquire();
+                if (handler != null) {
+                    result[outIdx] = handler(a, b);
+                    w.Wrapper.OnInvoked();
                     outIdx = outIdx + 1;
                 }
                 i = i + 1;
             }
-            return MulticastResults.Trim<TResult>(result, outIdx);
+            return outIdx;
         }
 
         // ── continueOnException=true 路径：累积失败 + 占位 default(TResult) ──
         MulticastFailures failures = null;
 
-        i = 0;
         while (i < sn) {
             try {
                 result[outIdx] = snapStrong[i](a, b);
@@ -197,28 +236,27 @@ public sealed class MulticastFunc<T1, T2, TResult> : MulticastDelegate<Func<T1, 
             outIdx = outIdx + 1;
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                try {
-                    result[outIdx] = w.Get()(a, b);
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    result[outIdx] = default(TResult);
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, outIdx);
-                }
-                outIdx = outIdx + 1;
+            try {
+                var handler = w.Acquire();
+                if (handler == null) continue;
+                result[outIdx] = handler(a, b);
+                w.Wrapper.OnInvoked();
+            } catch (Exception e) {
+                result[outIdx] = default(TResult);
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, outIdx);
             }
-            i = i + 1;
+            outIdx = outIdx + 1;
         }
 
-        result = MulticastResults.Trim<TResult>(result, outIdx);
+
         if (failures != null) {
-            throw new MulticastException<TResult>(failures.Errors(), failures.Indices(), outIdx, result);
+            var copy = MulticastResults.Copy<TResult>(result, outIdx);
+            throw new MulticastException<TResult>(failures.Errors(), failures.Indices(), outIdx, copy);
         }
-        return result;
+        return outIdx;
     }
 
 }
@@ -268,41 +306,61 @@ public sealed class MulticastFunc<T1, T2, T3, TResult> : MulticastDelegate<Func<
     /// `continueOnException = true` 时失败位置占 default(TResult)，多失败聚合抛
     /// MulticastException<TResult>（携带 Results 与失败索引 / 异常并行数组）。
     public TResult[] Invoke(T1 a, T2 b, T3 c, bool continueOnException = false) {
-        // ── strong snapshot + fast loop ──
-        Func<T1, T2, T3, TResult>[] snapStrong = this.ActiveStrong();
-        ISubscription<Func<T1, T2, T3, TResult>>[] snapAdv = this.ActiveAdvanced();
+        var handlers = this.ActiveStrong();
+        var wrappers = this.ActiveAdvanced();
+        int capacity = handlers.Length + (wrappers == null ? 0 : wrappers.Length);
+        var result = new TResult[capacity];
+        // 普通订阅逐项填满结果数组，无需跟踪写入数或裁剪。
+        if (wrappers == null && !continueOnException) {
+            for (int i = 0; i < capacity; i++) result[i] = handlers[i](a, b, c);
+            return result;
+        }
+        int count = this.Dispatch(result, handlers, wrappers, a, b, c, continueOnException);
+        return MulticastResults.Trim<TResult>(result, count);
+    }
+
+    /// 将结果写入调用者的数组并返回写入数，保留未使用的尾部。
+    /// 调用前按 InvocationCapacity() 检查容量。聚合异常持有独立的结果副本。
+    public int InvokeInto(TResult[] destination, T1 a, T2 b, T3 c, bool continueOnException = false) {
+        if (destination == null) throw new ArgumentNullException("destination");
+        var handlers = this.ActiveStrong();
+        var wrappers = this.ActiveAdvanced();
+        int capacity = handlers.Length + (wrappers == null ? 0 : wrappers.Length);
+        if (destination.Length < capacity) throw new ArgumentException("Insufficient result capacity");
+        return this.Dispatch(destination, handlers, wrappers, a, b, c, continueOnException);
+    }
+
+    private int Dispatch(TResult[] result, Func<T1, T2, T3, TResult>[] snapStrong,
+                         SubscriptionEntry<Func<T1, T2, T3, TResult>>[] snapAdv, T1 a, T2 b, T3 c, bool continueOnException) {
         int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
-
-        TResult[] result = new TResult[sn + an];
         int outIdx = 0;
 
         // ── fail-fast 路径（continueOnException=false）──
         if (!continueOnException) {
-            i = 0;
             while (i < sn) {
-                result[outIdx] = snapStrong[i](a, b, c);
-                outIdx = outIdx + 1;
+                result[i] = snapStrong[i](a, b, c);
                 i = i + 1;
             }
+            outIdx = sn;
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    result[outIdx] = w.Get()(a, b, c);
-                    w.OnInvoked();
+                var handler = w.Acquire();
+                if (handler != null) {
+                    result[outIdx] = handler(a, b, c);
+                    w.Wrapper.OnInvoked();
                     outIdx = outIdx + 1;
                 }
                 i = i + 1;
             }
-            return MulticastResults.Trim<TResult>(result, outIdx);
+            return outIdx;
         }
 
         // ── continueOnException=true 路径：累积失败 + 占位 default(TResult) ──
         MulticastFailures failures = null;
 
-        i = 0;
         while (i < sn) {
             try {
                 result[outIdx] = snapStrong[i](a, b, c);
@@ -314,28 +372,27 @@ public sealed class MulticastFunc<T1, T2, T3, TResult> : MulticastDelegate<Func<
             outIdx = outIdx + 1;
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                try {
-                    result[outIdx] = w.Get()(a, b, c);
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    result[outIdx] = default(TResult);
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, outIdx);
-                }
-                outIdx = outIdx + 1;
+            try {
+                var handler = w.Acquire();
+                if (handler == null) continue;
+                result[outIdx] = handler(a, b, c);
+                w.Wrapper.OnInvoked();
+            } catch (Exception e) {
+                result[outIdx] = default(TResult);
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, outIdx);
             }
-            i = i + 1;
+            outIdx = outIdx + 1;
         }
 
-        result = MulticastResults.Trim<TResult>(result, outIdx);
+
         if (failures != null) {
-            throw new MulticastException<TResult>(failures.Errors(), failures.Indices(), outIdx, result);
+            var copy = MulticastResults.Copy<TResult>(result, outIdx);
+            throw new MulticastException<TResult>(failures.Errors(), failures.Indices(), outIdx, copy);
         }
-        return result;
+        return outIdx;
     }
 
 }
@@ -385,41 +442,61 @@ public sealed class MulticastFunc<T1, T2, T3, T4, TResult> : MulticastDelegate<F
     /// `continueOnException = true` 时失败位置占 default(TResult)，多失败聚合抛
     /// MulticastException<TResult>（携带 Results 与失败索引 / 异常并行数组）。
     public TResult[] Invoke(T1 a, T2 b, T3 c, T4 d, bool continueOnException = false) {
-        // ── strong snapshot + fast loop ──
-        Func<T1, T2, T3, T4, TResult>[] snapStrong = this.ActiveStrong();
-        ISubscription<Func<T1, T2, T3, T4, TResult>>[] snapAdv = this.ActiveAdvanced();
+        var handlers = this.ActiveStrong();
+        var wrappers = this.ActiveAdvanced();
+        int capacity = handlers.Length + (wrappers == null ? 0 : wrappers.Length);
+        var result = new TResult[capacity];
+        // 普通订阅逐项填满结果数组，无需跟踪写入数或裁剪。
+        if (wrappers == null && !continueOnException) {
+            for (int i = 0; i < capacity; i++) result[i] = handlers[i](a, b, c, d);
+            return result;
+        }
+        int count = this.Dispatch(result, handlers, wrappers, a, b, c, d, continueOnException);
+        return MulticastResults.Trim<TResult>(result, count);
+    }
+
+    /// 将结果写入调用者的数组并返回写入数，保留未使用的尾部。
+    /// 调用前按 InvocationCapacity() 检查容量。聚合异常持有独立的结果副本。
+    public int InvokeInto(TResult[] destination, T1 a, T2 b, T3 c, T4 d, bool continueOnException = false) {
+        if (destination == null) throw new ArgumentNullException("destination");
+        var handlers = this.ActiveStrong();
+        var wrappers = this.ActiveAdvanced();
+        int capacity = handlers.Length + (wrappers == null ? 0 : wrappers.Length);
+        if (destination.Length < capacity) throw new ArgumentException("Insufficient result capacity");
+        return this.Dispatch(destination, handlers, wrappers, a, b, c, d, continueOnException);
+    }
+
+    private int Dispatch(TResult[] result, Func<T1, T2, T3, T4, TResult>[] snapStrong,
+                         SubscriptionEntry<Func<T1, T2, T3, T4, TResult>>[] snapAdv, T1 a, T2 b, T3 c, T4 d, bool continueOnException) {
         int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
-
-        TResult[] result = new TResult[sn + an];
         int outIdx = 0;
 
         // ── fail-fast 路径（continueOnException=false）──
         if (!continueOnException) {
-            i = 0;
             while (i < sn) {
-                result[outIdx] = snapStrong[i](a, b, c, d);
-                outIdx = outIdx + 1;
+                result[i] = snapStrong[i](a, b, c, d);
                 i = i + 1;
             }
+            outIdx = sn;
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    result[outIdx] = w.Get()(a, b, c, d);
-                    w.OnInvoked();
+                var handler = w.Acquire();
+                if (handler != null) {
+                    result[outIdx] = handler(a, b, c, d);
+                    w.Wrapper.OnInvoked();
                     outIdx = outIdx + 1;
                 }
                 i = i + 1;
             }
-            return MulticastResults.Trim<TResult>(result, outIdx);
+            return outIdx;
         }
 
         // ── continueOnException=true 路径：累积失败 + 占位 default(TResult) ──
         MulticastFailures failures = null;
 
-        i = 0;
         while (i < sn) {
             try {
                 result[outIdx] = snapStrong[i](a, b, c, d);
@@ -431,28 +508,27 @@ public sealed class MulticastFunc<T1, T2, T3, T4, TResult> : MulticastDelegate<F
             outIdx = outIdx + 1;
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                try {
-                    result[outIdx] = w.Get()(a, b, c, d);
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    result[outIdx] = default(TResult);
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, outIdx);
-                }
-                outIdx = outIdx + 1;
+            try {
+                var handler = w.Acquire();
+                if (handler == null) continue;
+                result[outIdx] = handler(a, b, c, d);
+                w.Wrapper.OnInvoked();
+            } catch (Exception e) {
+                result[outIdx] = default(TResult);
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, outIdx);
             }
-            i = i + 1;
+            outIdx = outIdx + 1;
         }
 
-        result = MulticastResults.Trim<TResult>(result, outIdx);
+
         if (failures != null) {
-            throw new MulticastException<TResult>(failures.Errors(), failures.Indices(), outIdx, result);
+            var copy = MulticastResults.Copy<TResult>(result, outIdx);
+            throw new MulticastException<TResult>(failures.Errors(), failures.Indices(), outIdx, copy);
         }
-        return result;
+        return outIdx;
     }
 
 }

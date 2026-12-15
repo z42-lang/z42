@@ -169,6 +169,8 @@ public sealed class MulticastFunc<TArg, TResult> {
     public IDisposable SubscribeAdvanced(ISubscription<Func<TArg, TResult>> wrapper);
     public void Unsubscribe(Func<TArg, TResult> handler);
     public TResult[] Invoke(TArg arg, bool continueOnException = false);
+    public int InvocationCapacity();
+    public int InvokeInto(TResult[] destination, TArg arg, bool continueOnException = false);
 }
 
 public sealed class MulticastPredicate<T> {
@@ -206,7 +208,7 @@ C# 把顺序定义为 "unspecified"，z42 钉死。
 
 内置多播对象在首个回调前取得普通和高级两个通道的快照。订阅列表未变时复用缓存。
 回调中的 `Subscribe`、`Unsubscribe` 和 `Dispose` 影响下一次调用（包括重入调用），
-当前调用继续使用原来的列表。高级包装器的 `IsAlive()` 在轮到它时检查。
+当前调用继续使用原来的列表。高级订阅在轮到它时才按策略获取处理器。
 多个线程并发访问同一对象时，调用方仍需同步。
 
 ### 3.4 自定义多播与 foreach
@@ -244,6 +246,30 @@ void Main() {
 `Count()` 还包含存活的高级订阅，因此可能大于遍历次数。枚举不会消费一次性订阅。
 `-=` 移除同一委托的全部普通订阅，`token.Dispose()` 只移除对应的一次注册。
 
+派生类需要访问高级订阅时，可在类内调用受保护的 `VisitHandlers(Func<THandler, bool> visitor)`。
+它先访问普通订阅，再访问高级订阅，两者都使用遍历开始时的快照。访问函数返回 `false` 时，
+`VisitHandlers` 立即返回 `false`，未访问的一次性订阅保留到下次。完整遍历返回 `true`。
+访问函数负责调用拿到的委托。拿到一次性委托即消费该订阅，即使访问函数没有调用它或抛出了异常。
+
+### 3.5 复用结果数组
+
+`MulticastFunc` 的 1–4 参数版本均支持 `InvokeInto`。第一个实参为结果数组，后面与 `Invoke` 相同。
+
+```z42
+var bus = new MulticastFunc<int, int>();
+bus += (int x) => x + 1;
+var buffer = new int[bus.InvocationCapacity()];
+int written = bus.InvokeInto(buffer, 7);
+Assert.Equal(1, written);
+Assert.Equal(8, buffer[0]);
+```
+
+`InvocationCapacity()` 给出当前注册项的数量上限，包含暂时停用的高级订阅。
+`Count()` 只统计活跃项，可能小于所需容量。订阅增加后要重新检查容量。
+数组过小时，调用在执行任何回调之前抛出 `ArgumentException`。
+只读取返回长度以内的元素，其余位置保留原值。聚合异常的 `Results` 是独立副本，
+后续复用数组不会改变它。重入时应使用不同的缓冲区。
+
 ## 4. 订阅策略：`ISubscription` 包装
 
 ### 4.1 接口
@@ -252,9 +278,9 @@ void Main() {
 namespace Std;
 
 public interface ISubscription<TD> {
-    TD Get();          // 取出被包装的 handler；仅当 IsAlive() 为 true 时有意义
-    bool IsAlive();    // 是否仍活跃；invoke loop 的短路检查
-    void OnInvoked();  // 每次 invoke 后回调；包装类用它更新自身状态
+    TD Get();          // 取出处理器，生命周期策略允许返回 null
+    bool IsAlive();    // 查询是否活跃，不消费订阅
+    void OnInvoked();  // 处理器正常返回后通知包装器
 }
 ```
 
@@ -266,7 +292,7 @@ public interface ISubscription<TD> {
 | 类 | 语义 |
 |---|---|
 | `StrongRef<TD>` | 强引用直通；`IsAlive()` 恒 true，`OnInvoked()` 是 nop |
-| `OnceRef<TD>` | 一次性：`OnInvoked()` 第一次后 `IsAlive()` 转 false |
+| `OnceRef<TD>` | 调用前消费并释放委托引用，`IsAlive()` 转 false |
 | `WeakRef<TD>` | 弱引用 receiver；receiver 被 GC 后 `Get()` 返回 null、`IsAlive()` 转 false |
 | `CompositeRef<TD>` | 组合：`int Modes` 位标志，`Once` 与 `Weak` 可叠加 |
 
@@ -311,8 +337,14 @@ bus.SubscribeAdvanced(new CompositeRef<Action<int>>(handler, ModeFlags.Once | Mo
 
 ### 4.3 自定义策略
 
-实现 `ISubscription<TD>` 即可接入 `SubscribeAdvanced`——throttle / debounce / 调度到指定
-订阅策略可扩展为新的 `ISubscription` 实现。
+普通 `ISubscription<TD>` 实现先检查 `IsAlive()`，活跃时才调用 `Get()`。
+暂时返回 `false` 不会移除订阅。处理器正常返回后才调用 `OnInvoked()`。
+
+需要在调用前消费订阅或一次获取弱引用目标时，还可实现 `ISubscriptionLifetime`。
+调用路径直接执行 `Get()`，取不到处理器时返回 `null`。随后执行 `RetireAfterGet()`，
+即使 `Get()` 返回了 `null` 也会执行。返回 `true` 表示该注册项永久失效，
+当前已经取得的委托仍可执行。下次访问高级订阅列表时批量清理失效项。
+`Count()` 仍可能单独查询 `IsAlive()`，查询不得消费订阅。
 
 ## 5. 回调字段与订阅接口
 
@@ -410,12 +442,14 @@ try {
 
 ## 7. 性能特征
 
-| 订阅方式 | Subscribe 时的分配 | Invoke 每 handler 的开销 |
-|---------|--------------|------------------|
-| 裸 `Subscribe(h)` | **0**（直接进 strong 数组）| 1 次直接调用，与单播 delegate 等价 |
-| `SubscribeAdvanced(OnceRef)` | 1 个包装对象 | 1 次 `IsAlive()` + `Get()` + 调用 + `OnInvoked()` |
-| `SubscribeAdvanced(WeakRef)` | 1 个包装对象 | 额外 1 次弱引用 upgrade + 重建 closure |
-| `CompositeRef(Once\|Weak)` | **1**（组合成一个对象）| 同上 + 1 次 flag 检查 |
+| 订阅方式 | 调用行为 |
+|---|---|
+| `Subscribe(h)` | 使用普通通道，无策略包装 |
+| `SubscribeAdvanced(OnceRef)` | 取出委托，在进入回调前消费 |
+| `SubscribeAdvanced(WeakRef)` | 一次升级弱引用，目标存活时重建闭包 |
+| `CompositeRef(Once\|Weak)` | 一个包装器组合两种策略 |
+
+高级通道每次注册额外保存一个注册项，缓存可选生命周期协议，避免每次调用重新判断类型。
 
 选择策略时的逃生口：
 
@@ -429,7 +463,9 @@ try {
 > C# 里"事件触发一次后晚来的订阅者拿历史值"通常用 `TaskCompletionSource<T>` 表达，
 > 而不是 event。z42 同样把这两件事分开。
 
-`OnceRef` 提供的是 **per-subscription once**：
+`OnceRef` 与启用 `Once` 的 `CompositeRef` 在进入回调之前即失活。重入不会再次执行，
+回调抛异常也不会自动重试。消费状态保存在包装器上，同一包装器重复注册共享一次机会。
+如果希望每个注册项独立触发一次，应为每项创建新的包装器。
 
 > "**这个**订阅触发一次后自动失活，其他订阅者不受影响"
 

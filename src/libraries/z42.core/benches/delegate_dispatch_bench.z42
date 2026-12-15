@@ -197,3 +197,65 @@ void multicast_first_foreach(Bencher b) {
         Assert.Equal(384L, sink.Total);
     });
 }
+
+[Benchmark]
+void multicast_once_churn(Bencher b) {
+    var sink = new Sink();
+    Action<long> handler = sink.Add;
+    long n = Rounds();
+    b.iter(() => {
+        var bus = new MulticastAction<long>();
+        sink.Total = 0L;
+        for (long i = 0L; i < n; i++) {
+            bus.SubscribeAdvanced(handler.AsOnce());
+            bus.Invoke(i);
+        }
+        Assert.Equal(n * n, sink.Total);
+    });
+}
+
+[Benchmark]
+void multicast_weak_live(Bencher b) {
+    var sink = new Sink();
+    Action<long> handler = sink.Add;
+    var bus = new MulticastAction<long>();
+    bus.SubscribeAdvanced(handler.AsWeak());
+    long n = Rounds();
+    b.iter(() => {
+        sink.Total = 0L;
+        for (long i = 0L; i < n; i++) { bus.Invoke(i); }
+        Assert.Equal(n * n, sink.Total);
+    });
+}
+
+MulticastFunc<long, long> MakeFunctions() {
+    var bus = new MulticastFunc<long, long>();
+    for (int i = 0; i < 16; i++) { bus.Subscribe(Score); }
+    return bus;
+}
+
+[Benchmark]
+void multicast_func_allocating(Bencher b) {
+    var bus = MakeFunctions();
+    long n = Rounds();
+    b.iter(() => {
+        long sum = 0L;
+        for (long i = 0L; i < n; i++) { sum = sum + bus.Invoke(i)[15]; }
+        Assert.Equal(n * n, sum);
+    });
+}
+
+[Benchmark]
+void multicast_func_reuse(Bencher b) {
+    var bus = MakeFunctions();
+    var buffer = new long[bus.InvocationCapacity()];
+    long n = Rounds();
+    b.iter(() => {
+        long sum = 0L;
+        for (long i = 0L; i < n; i++) {
+            int written = bus.InvokeInto(buffer, i);
+            sum = sum + buffer[written - 1];
+        }
+        Assert.Equal(n * n, sum);
+    });
+}
