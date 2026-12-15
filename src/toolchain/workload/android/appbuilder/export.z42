@@ -2,7 +2,7 @@
 // Called by _cmdExportAndroid in launcher_export.z42.
 //
 // Generates a Kotlin/Gradle app with the packed program under assets/.
-// The workload AAR provides the Android runtime and standard library assets.
+// The launcher stages the application and its dependency closure in assets.
 namespace Z42.Workload.Android;
 
 using Std.IO;
@@ -11,15 +11,15 @@ using Std.IO;
 public static class AndroidExport {
     public static void Generate(string outputDir, string name, string appId,
                                 string displayName, string versionCode, string versionName,
-                                string minSdk, string targetSdk, string zpkgSrc, string sdkDir, bool launchArgs = false) {
+                                string minSdk, string targetSdk, bool launchArgs = false) {
         _generateAndroidProject(outputDir, name, appId, displayName, versionCode, versionName,
-                                minSdk, targetSdk, zpkgSrc, sdkDir, launchArgs);
+                                minSdk, targetSdk, launchArgs);
     }
 }
 
 void _generateAndroidProject(string outputDir, string name, string appId,
                              string displayName, string versionCode, string versionName,
-                             string minSdk, string targetSdk, string zpkgSrc, string sdkDir, bool launchArgs) {
+                             string minSdk, string targetSdk, bool launchArgs) {
     string appDir   = Path.Join(outputDir, "app");
     string mainDir  = Path.Join(Path.Join(appDir, "src"), "main");
     string assetsDir = Path.Join(mainDir, "assets");
@@ -35,16 +35,6 @@ void _generateAndroidProject(string outputDir, string name, string appId,
     int i = 0;
     while (i < parts.Length) { pkgDir = Path.Join(pkgDir, parts[i]); i = i + 1; }
     Directory.Create(pkgDir);
-
-    // Copy zpkg
-    if (zpkgSrc.Length > 0 && File.Exists(zpkgSrc)) {
-        File.Copy(zpkgSrc, Path.Join(assetsDir, "app.zpkg"));
-        string config = zpkgSrc.Substring(0, zpkgSrc.Length - 5) + ".runtimeconfig.toml";
-        if (File.Exists(config)) { File.Copy(config, Path.Join(assetsDir, "app.runtimeconfig.toml")); }
-        Console.WriteLine("  ✓ copied app.zpkg → assets/");
-    } else if (zpkgSrc.Length > 0) {
-        throw new Exception("application package missing: " + zpkgSrc);
-    }
 
     File.WriteAllText(Path.Join(outputDir, "build.gradle"),         _droidRootGradle());
     File.WriteAllText(Path.Join(outputDir, "settings.gradle"),      _droidSettings(name));

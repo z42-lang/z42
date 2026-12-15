@@ -43,7 +43,10 @@ void _webHost(ProjectManifest pm, string zpkg, string output, bool publish, stri
         throw new Exception("missing browser-wasm runtime or workload for " + ver);
     }
     string title = pm.Platform.HasWasm && pm.Platform.Wasm.HasTitle ? pm.Platform.Wasm.Title : pm.Project.Name;
-    WasmExport.Generate(output, title, entry, zpkg, app, sdk, workload, publish, args);
+    bool skeleton = !publish && offline && !WasmExport.HasSdk(sdk, workload);
+    var payload = new PlatformPayload(output, zpkg, sdk, "", "libs", false, skeleton, app);
+    payload.Apply();
+    WasmExport.Generate(output, title, entry, app, sdk, workload, publish, payload.Libraries, args);
     if (args == null) { Console.WriteLine((publish ? "Published website: " : "Web project: ") + output); }
 }
 
