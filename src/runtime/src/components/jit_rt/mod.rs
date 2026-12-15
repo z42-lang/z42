@@ -25,12 +25,10 @@ pub(crate) mod vm_interface;
 ))]
 pub(crate) mod tests;
 
-use crate::exec::JitConfig;
-use crate::metadata::Module;
-use crate::vm::VmContext;
-use anyhow::Result;
-use runtime::{frame::JitFrame, invoke};
-use vm_interface::JitVm;
+#[cfg(test)]
+use self::runtime::{frame::JitFrame, invoke};
+#[cfg(test)]
+use {crate::{exec::JitConfig, metadata::Module, vm::VmContext}, anyhow::Result};
 
 /// Run entry function `entry_name` on the JIT installed on `ctx`'s VM (no
 /// static-init). The calling thread's `ctx` is the compiled code's context
@@ -54,6 +52,7 @@ pub(crate) fn run_fn(ctx: &VmContext, entry_name: &str) -> Result<()> {
     }).map(drop)
 }
 
+#[cfg(test)]
 /// Execute a host call with arguments and a returned value on this VM's JIT.
 pub(crate) fn invoke_host(
     ctx: &VmContext,
@@ -63,22 +62,5 @@ pub(crate) fn invoke_host(
     type_args: &[String],
     config: JitConfig,
 ) -> Result<crate::exec::outcome::ExecOutcome> {
-    let first_install = state::runtime(ctx).is_none();
-    let start = std::time::Instant::now();
-    state::install(ctx, module, config)?;
-    if first_install {
-        ctx.emit_jit_module_compiled(
-            module.module_name(),
-            module.functions().len() as u32,
-            start.elapsed().as_micros() as u64,
-        );
-    }
-    let rt = state::runtime(ctx).ok_or_else(|| anyhow::anyhow!("JIT was not installed"))?;
-    if let Some(entry) = rt.resolve_fn_by_name(ctx, &func.name) {
-        let mut frame = JitFrame::prepare(ctx.exec(), entry.max_reg, args)?;
-        frame.method_type_args = type_args;
-        Ok(unsafe { invoke::call_entry(ctx, entry, frame) }.into_exec(ctx))
-    } else {
-        crate::exec::invoke_args(ctx, module, func, args, type_args)
-    }
+    z42_jit_client::engine::invoke_with::<crate::exec::engine::Core>(ctx, module, func, args, type_args, config)
 }

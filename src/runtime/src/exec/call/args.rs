@@ -1,8 +1,2 @@
-//! Borrowed call inputs; backends fill their own activation without an argument Vec.
-use crate::object::Value;
-
-pub enum CallArgs<'a> {
-    Values(&'a [Value]),
-    Registers { regs: &'a [Value], indices: &'a [u32] },
-    Receiver { receiver: Value, regs: &'a [Value], indices: &'a [u32] },
-}
+//! Specialize the shared argument view without copying the caller's registers.
+pub type CallArgs<'a> = z42_engine::CallArgs<'a, crate::object::Value>;

@@ -7,6 +7,28 @@ use crate::object::Value;
 use crate::metadata::{Function, Module};
 use crate::vm::VmContext;
 use super::call::{args::CallArgs, outcome::ExecOutcome};
+/// Private capability token. Only Core can select these host implementations.
+pub(crate) struct Core;
+
+impl z42_engine::Host for Core {
+    type Context = VmContext;
+    type Module = Module;
+    type Function = Function;
+    type Value = Value;
+    type TypeArg = String;
+    type Outcome = ExecOutcome;
+    type Error = anyhow::Error;
+}
+
+// Keep the public, object-safe VM interface for existing embedders.
+impl<T: z42_engine::Engine<Core>> Engine for T {
+    #[inline]
+    fn invoke(&self, ctx: &VmContext, module: &Module, func: &Function,
+        args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome> {
+        z42_engine::Engine::<Core>::invoke(self, ctx, module, func, args, type_args)
+    }
+}
+
 
 pub trait Engine: Send + Sync {
     fn invoke(&self, ctx: &VmContext, module: &Module, func: &Function,

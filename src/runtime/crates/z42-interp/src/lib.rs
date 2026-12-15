@@ -3,6 +3,7 @@
 #[cfg(any(test, feature = "driver"))]
 #[allow(unsafe_code)]
 pub mod driver;
+pub mod engine;
 
 
 #[cfg(any(test, feature = "dynamic"))]

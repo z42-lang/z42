@@ -1210,7 +1210,7 @@ fn interpreter_planning_only_depends_on_decoded_ir() {
                         assert_eq!(spec.get("optional").and_then(toml::Value::as_bool), Some(true));
                         continue;
                     }
-                    assert_eq!(package, "z42-zpkg", "unexpected interpreter {group} entry {name}");
+                    assert!(matches!(package, "z42-zpkg" | "z42-engine"), "unexpected interpreter {group} entry {name}");
                 }
             }
         }
@@ -1232,7 +1232,22 @@ fn compiler_client_is_optional_and_cannot_link_a_provider() {
     let client: toml::Table = include_str!("../crates/z42-jit-client/Cargo.toml").parse().unwrap();
     assert!(!client.contains_key("target") && !client.contains_key("build-dependencies"));
     let deps = client["dependencies"].as_table().unwrap();
-    assert_eq!(deps.len(), 1);
+    assert_eq!(deps.len(), 2);
+    assert_eq!(deps["z42-engine"]["path"].as_str(), Some("../z42-engine"));
+    assert!(deps["z42-engine"].get("package").is_none());
     assert_eq!(deps["z42-abi"]["path"].as_str(), Some("../z42-abi"));
     assert!(deps["z42-abi"].get("package").is_none());
+}
+
+#[test]
+fn engine_contract_is_independent_of_core_and_providers() {
+    let api: toml::Table = include_str!("../crates/z42-engine/Cargo.toml").parse().unwrap();
+    for key in ["dependencies", "build-dependencies", "target"] {
+        assert!(!api.contains_key(key), "execution contract must not pull in {key}");
+    }
+    for manifest in [include_str!("../crates/z42-interp/Cargo.toml"),
+                     include_str!("../crates/z42-jit-client/Cargo.toml")] {
+        let backend: toml::Table = manifest.parse().unwrap();
+        assert_eq!(backend["dependencies"]["z42-engine"]["path"].as_str(), Some("../z42-engine"));
+    }
 }

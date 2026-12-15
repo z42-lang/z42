@@ -1,6 +1,7 @@
 //! A compiler handle owned by one VM. Only the provider links a code generator.
 //! The caller controls the provider lease and the lifetime of VM metadata.
 mod slot;
+pub mod engine;
 pub use slot::JitSlot;
 
 use std::{ffi::c_void, ptr::NonNull};

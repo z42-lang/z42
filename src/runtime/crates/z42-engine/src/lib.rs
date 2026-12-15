@@ -1,0 +1,29 @@
+//! Static host contracts. Only the component C ABI crosses a library boundary.
+#![no_std]
+#![forbid(unsafe_code)]
+
+/// Borrowed operands stay rooted in the caller until the callee takes ownership.
+#[derive(Clone, Copy)]
+pub enum CallArgs<'a, V> {
+    Values(&'a [V]),
+    Registers { regs: &'a [V], indices: &'a [u32] },
+    Receiver { receiver: V, regs: &'a [V], indices: &'a [u32] },
+}
+
+/// A host supplies its own VM types without exposing their layout to engines.
+pub trait Host {
+    type Context;
+    type Module;
+    type Function;
+    type Value: Copy;
+    type TypeArg;
+    type Outcome;
+    type Error;
+}
+
+pub type Outcome<H> = Result<<H as Host>::Outcome, <H as Host>::Error>;
+
+pub trait Engine<H: Host>: Send + Sync {
+    fn invoke(&self, ctx: &H::Context, module: &H::Module, func: &H::Function,
+        args: CallArgs<'_, H::Value>, types: &[H::TypeArg]) -> Outcome<H>;
+}

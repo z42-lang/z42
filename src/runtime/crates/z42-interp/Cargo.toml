@@ -9,6 +9,7 @@ dynamic = ["dep:z42-abi"]
 driver = ["dep:z42-abi"]
 
 [dependencies]
+z42-engine = { path = "../z42-engine" }
 z42-zpkg = { path = "../z42-zpkg" }
 z42-abi = { path = "../z42-abi", optional = true }
 
