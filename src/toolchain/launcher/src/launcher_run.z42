@@ -20,6 +20,7 @@ sealed class RunOptions {
     public string[] Sets = new string[8];
     public int SetCount = 0;
     public string App = "";
+    public bool ExplicitArgs = false;
     public string[] AppArgs = new string[0];
 
     public void AddSet(string kv) {
@@ -54,6 +55,8 @@ void _printRunHelp() {
     Console.WriteLine("  --no-build               reuse the selected profile");
     Console.WriteLine("  --no-install             require installed platform components");
     Console.WriteLine("  --set run.device=<id>    override [run].device for a mobile host");
+    Console.WriteLine("  --set run.args=<json>    replace [run].args with a JSON array of strings");
+    Console.WriteLine("  -- [args...]             replace all configured program arguments (even with none)");
     Console.WriteLine("  --set run.port=<port>    override [run].port for the Web host");
     Console.WriteLine("  --release                build with release profile (default: debug)");
     Console.WriteLine("  --mode <interp|jit>      execution mode");
@@ -71,14 +74,12 @@ void _cmdRun(string[] rest) {
     int vrc = _validateRunOptions(opt);
     if (vrc != 0) { Environment.Exit(vrc); return; }
 
-    if (opt.Rid.Length > 0 && opt.Rid != _hostRid()) {
+    if (opt.Rid.Length == 0 || opt.Rid == "host") { opt.Rid = _hostRid(); }
+    if (opt.Rid != _hostRid()) {
         Environment.Exit(_runPlatform(opt)); return;
     }
-    for (int si = 0; si < opt.SetCount; si++) {
-        if (opt.Sets[si].StartsWith("run.")) {
-            ConsoleError.WriteLine("z42 run: unsupported host setting " + opt.Sets[si]);
-            Environment.Exit(2); return;
-        }
+    if (opt.App.EndsWith(".z42") || opt.App.EndsWith(".zbc") || opt.App.EndsWith(".zpkg")) {
+        if (!_loadLaunchSettings("", opt, new LaunchSettings())) { Environment.Exit(2); return; }
     }
     int resolveErr = 0;
     string app = _resolveRunTarget(opt, ref resolveErr);
@@ -91,7 +92,7 @@ int _parseRunArgs(string[] rest, RunOptions opt) {
     int i = 0;
     while (i < rest.Length) {
         string a = rest[i];
-        if (a == "--") { opt.AppArgs = _tail(rest, i + 1); return 0; }
+        if (a == "--") { opt.ExplicitArgs = true; opt.AppArgs = _tail(rest, i + 1); return 0; }
         if (a == "-h" || a == "--help") { opt.ShowHelp = true; return 0; }
         if (a == "--no-build") { opt.Reuse = true; i++; continue; }
         if (a == "--no-install") { opt.Offline = true; i++; continue; }
@@ -166,6 +167,7 @@ string _resolveRunTarget(RunOptions opt, ref int errCode) {
     if (opt.App.Length == 0 || _isSourceProject(opt.App)) {
         string manifest = _resolveRunManifest(opt.App, opt.Package);
         if (manifest.Length == 0) { errCode = 2; return ""; }
+        if (!_loadLaunchSettings(manifest, opt, new LaunchSettings())) { errCode = 2; return ""; }
         if (opt.Example.Length > 0) {
             return _buildAndResolveExample(manifest, opt.Example, opt.Release, ref errCode);
         }

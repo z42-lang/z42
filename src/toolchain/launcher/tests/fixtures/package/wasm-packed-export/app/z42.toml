@@ -18,3 +18,6 @@ gc-mode = "stw"
 [run]
 port = 12345
 device = "local-only"
+
+[run.browser-wasm]
+args = ["local-only"]

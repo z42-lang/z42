@@ -27,7 +27,7 @@ same_bytes = [
     ["app/build/release/dist/wasm-export.runtimeconfig.toml", "web/app.runtimeconfig.toml"],
 ]
 file_contains = [
-    ["web/index.js", "ExportedApp.Main"],
+    ["web/index.js", '"ExportedApp.Main", []'],
     ["web/index.js", "app.zpkg"],
     ["web/libs/files.json", "wasm-export-helper.zpkg"],
 ]
@@ -70,7 +70,7 @@ env = { Z42_HOME = "{case}/sdk" }
 exit = 0
 exists = ["published/z42.wasm", "published/z42.js", "published/libs/wasm-export-helper.zpkg"]
 absent = ["published/link", "published/z42_wasm_bg.wasm", "published/z42_wasm.js"]
-file_contains = [["published/index.js", "./z42.js"]]
+file_contains = [["published/index.js", "./z42.js"], ["published/index.js", '"ExportedApp.Main", []']]
 same_bytes = [["web/app.zpkg", "published/app.zpkg"]]
 
 [[step]]

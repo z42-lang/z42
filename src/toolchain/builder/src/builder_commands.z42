@@ -130,6 +130,11 @@ ClosurePlan _buildPathDepClosure(string tomlPath, ProjectManifest consumer, Targ
 // build via the embedded compiler. Desktop publish uses _cmdPublishZ42b.
 
 int _cmdBuild(ParseResult r) {
+    if (r.GetOption("output").Length > 0 && (r.GetFlag("workspace")
+        || ManifestLocator.FromArgument(r.GetPositional(0)).Kind == ManifestLocateKind.Workspace)) {
+        ConsoleError.WriteLine("z42 build: --output with --rid requires a single project; select one with -p");
+        return 2;
+    }
     int wrc = _wsDispatch(r, "build");
     if (wrc >= 0) { return wrc; }
     try {
@@ -179,6 +184,14 @@ BuildOutcome _buildProjectAt(ParseResult r, string mode, string outRoot, string 
     }
     bool noIncr = r.HasFlag("no-incremental") && r.GetFlag("no-incremental");
     bool quiet = r.HasFlag("quiet") && r.GetFlag("quiet");
+    string output = r.HasOption("output") ? r.GetOption("output") : "";
+    Dirs dirs = _computeDirs(m, sourceDir, t.Profile, t.Family, output);
+    bool indexed = m.Project.HasPack && !m.Project.Pack;
+    if (r.HasOption("output") && (m.ExeCount > 0 || (indexed && m.Project.Kind == "exe"))) {
+        o.Rc = _buildExeTargets(tomlPath, dirs.Dist, t, noIncr, quiet);
+        if (o.Rc == 0) { WsSiblings.Note(m.Project.Name, dirs.Dist); }
+        return o;
+    }
     TomlValue toml = TomlValue.Parse(File.ReadAllText(tomlPath));
     string[] closureDists = new string[0];
     int closureDistN = 0;
@@ -187,9 +200,8 @@ BuildOutcome _buildProjectAt(ParseResult r, string mode, string outRoot, string 
     closureDists = cp.Dists; closureDistN = cp.Count;
 
     string sidecar;
-    int rc = _orchestrate(m, t, sourceDir, "", closureDists, closureDistN, ref sidecar, 0, noIncr, quiet);
+    int rc = _orchestrate(m, t, sourceDir, "", closureDists, closureDistN, ref sidecar, 0, noIncr, quiet, output);
     if (rc != 0) { o.Rc = rc; return o; }
-    Dirs dirs = _computeDirs(m, sourceDir, t.Profile);
     string builtZpkg = Path.Join(dirs.Intermediate, "app.zpkg");
     if (File.Exists(builtZpkg)) {
         Directory.Create(dirs.Dist);
@@ -214,4 +226,20 @@ Target _makeTarget(ParseResult r, string mode) {
     string family = _familyOfRid(rid);
     string profile = r.GetFlag("release") ? "release" : "debug";
     return new Target(rid, family, profile, mode);
+}
+
+// HostTarget 只生成一个 packed 包。用编译器驱动解析 [[exe]] 或显式 indexed 布局，
+// Web 和移动端在单独的目录强制 packed，与 run 复用同一个包。
+int _buildExeTargets(string tomlPath, string dist, Target t, bool noIncr, bool quiet) {
+    string compiler = _pubFindZ42c();
+    if (compiler.Length == 0) {
+        ConsoleError.WriteLine("z42 build: this application requires the SDK compiler");
+        return 1;
+    }
+    Process child = new Process(compiler).Arg("build").Arg(tomlPath).Arg("--output").Arg(dist);
+    if (t.Profile == "release") { child.Arg("--release"); }
+    else if (t.Family != "desktop") { child.Arg("--packed"); }
+    if (quiet) { child.Arg("--quiet"); }
+    if (noIncr) { child.Arg("--no-incremental"); }
+    return child.Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
 }

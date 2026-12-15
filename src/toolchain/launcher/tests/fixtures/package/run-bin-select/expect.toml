@@ -2,6 +2,17 @@ desc = "z42 run <dir> --bin：用包里的 z42c 构建多 [[exe]] 工程并跑�
 tags = ["launcher"]
 
 [[step]]
+args = ["build", "{case}/app", "--rid", "browser-wasm"]
+exit = 0
+exists = ["app/artifacts/debug/dist/greet.zpkg", "app/artifacts/debug/dist/farewell.zpkg"]
+absent = ["app/artifacts/debug/dist/multiexe.demo.zpkg"]
+
+[[step]]
+args = ["run", "{case}/app", "--bin", "farewell", "--no-build"]
+exit = 0
+stdout_equals = "farewell-main"
+
+[[step]]
 args = ["run", "{case}/app", "--bin", "greet"]
 stdout_equals = "greet-main"
 

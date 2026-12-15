@@ -36,6 +36,12 @@ public sealed class BuildLayout {
         this.OutputDirConfigured = outputDirConfigured;
     }
 
+    /// Web 和移动宿主只接收 packed 包，保留默认 Debug 的索引与分片。
+    public string PackedDistDir(ProjectManifest pm) {
+        if (this.Profile == "release" || (pm.Project.HasPack && pm.Project.Pack)) { return this.DistDir; }
+        return Path.Join(this.DistDir, "packed");
+    }
+
     /// 按清单与 profile 解析全部产物目录。`projectDir` 可为相对路径（相对当前目录）。
     public static BuildLayout Resolve(ProjectManifest pm, string projectDir, bool isRelease) {
         string profile = isRelease ? "release" : "debug";

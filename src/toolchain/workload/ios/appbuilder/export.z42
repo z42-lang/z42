@@ -12,14 +12,14 @@ using Std.IO;
 // Public cross-package entry — `z42 export ios` (launcher_export.z42) delegates here.
 public static class IosExport {
     public static void Generate(string outputDir, string name, string bundleId,
-                                string displayName, string minIos, string zpkgSrc, string sdkDir) {
-        _generateIosProject(outputDir, name, bundleId, displayName, minIos, zpkgSrc, sdkDir);
+                                string displayName, string minIos, string zpkgSrc, string sdkDir, bool launchArgs = false) {
+        _generateIosProject(outputDir, name, bundleId, displayName, minIos, zpkgSrc, sdkDir, launchArgs);
     }
 }
 
 // Generate the full iOS project tree under outputDir.
 void _generateIosProject(string outputDir, string name, string bundleId,
-                         string displayName, string minIos, string zpkgSrc, string sdkDir) {
+                         string displayName, string minIos, string zpkgSrc, string sdkDir, bool launchArgs) {
     string projDir  = Path.Join(outputDir, name + ".xcodeproj");
     string srcDir   = Path.Join(outputDir, name);
     Directory.Create(projDir);
@@ -45,7 +45,7 @@ void _generateIosProject(string outputDir, string name, string bundleId,
     if (zpkgSrc.Length > 0 && Directory.Exists(libs)) { _iosCopyTree(libs, Path.Join(srcDir, "libs")); }
 
     File.WriteAllText(Path.Join(projDir, "project.pbxproj"),   _iosPbxproj(name, bundleId, minIos, components, hasConfig));
-    File.WriteAllText(Path.Join(srcDir,  "AppDelegate.swift"),         _iosAppDelegateSwift());
+    File.WriteAllText(Path.Join(srcDir,  "AppDelegate.swift"),         _iosAppDelegateSwift(launchArgs));
     File.WriteAllText(Path.Join(srcDir,  "Info.plist"),         _iosInfoPlist(bundleId, displayName));
 
     string assetsDir = Path.Join(srcDir, "Assets.xcassets");
@@ -196,7 +196,7 @@ string _iosPbxproj(string name, string bundleId, string minIos, string[] compone
     return b;
 }
 
-string _iosAppDelegateSwift() {
+string _iosAppDelegateSwift(bool launchArgs) {
     string c = "import UIKit\n";
     c = c + "import z42\n\n";
     c = c + "private func resolveAppFile(_ request: UnsafePointer<Z42FileRequest>?, _ writer: OpaquePointer?, _ data: UnsafeMutableRawPointer?) -> Int32 {\n";
@@ -227,7 +227,21 @@ string _iosAppDelegateSwift() {
     c = c + "                return\n";
     c = c + "            }\n";
     c = c + "            defer { _ = z42_host_shutdown(host) }\n";
-    c = c + "            if z42_host_run_app(host, \"app.zpkg\", nil, 0, nil) != Z42_HOST_OK {\n";
+    if (launchArgs) {
+        c = c + "            let encoded = CommandLine.arguments.first { $0.hasPrefix(\"z42Args=\") }?.dropFirst(8)\n";
+        c = c + "            guard let data = Data(base64Encoded: encoded.map { String($0) } ?? \"W10=\"),\n";
+        c = c + "                  let args = try? JSONDecoder().decode([String].self, from: data) else { return }\n";
+        c = c + "            let owned = args.map { strdup($0) }\n";
+        c = c + "            defer { for item in owned { free(item) } }\n";
+        c = c + "            guard !owned.contains(where: { $0 == nil }) else { return }\n";
+        c = c + "            let argv = owned.map { $0.map { UnsafePointer($0) } }\n";
+        c = c + "            let status = argv.withUnsafeBufferPointer { buffer in\n";
+        c = c + "                z42_host_run_app(host, \"app.zpkg\", nil, buffer.count, buffer.baseAddress)\n";
+        c = c + "            }\n";
+        c = c + "            if status != Z42_HOST_OK {\n";
+    } else {
+        c = c + "            if z42_host_run_app(host, \"app.zpkg\", nil, 0, nil) != Z42_HOST_OK {\n";
+    }
     c = c + "                NSLog(\"z42: %@\", String(cString: z42_host_last_error(host).message))\n";
     c = c + "            }\n";
     c = c + "        }\n";

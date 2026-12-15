@@ -11,15 +11,15 @@ using Std.IO;
 public static class AndroidExport {
     public static void Generate(string outputDir, string name, string appId,
                                 string displayName, string versionCode, string versionName,
-                                string minSdk, string targetSdk, string zpkgSrc, string sdkDir) {
+                                string minSdk, string targetSdk, string zpkgSrc, string sdkDir, bool launchArgs = false) {
         _generateAndroidProject(outputDir, name, appId, displayName, versionCode, versionName,
-                                minSdk, targetSdk, zpkgSrc, sdkDir);
+                                minSdk, targetSdk, zpkgSrc, sdkDir, launchArgs);
     }
 }
 
 void _generateAndroidProject(string outputDir, string name, string appId,
                              string displayName, string versionCode, string versionName,
-                             string minSdk, string targetSdk, string zpkgSrc, string sdkDir) {
+                             string minSdk, string targetSdk, string zpkgSrc, string sdkDir, bool launchArgs) {
     string appDir   = Path.Join(outputDir, "app");
     string mainDir  = Path.Join(Path.Join(appDir, "src"), "main");
     string assetsDir = Path.Join(mainDir, "assets");
@@ -50,7 +50,7 @@ void _generateAndroidProject(string outputDir, string name, string appId,
     File.WriteAllText(Path.Join(outputDir, "settings.gradle"),      _droidSettings(name));
     File.WriteAllText(Path.Join(appDir,    "build.gradle"),         _droidAppGradle(appId, versionCode, versionName, minSdk, targetSdk));
     File.WriteAllText(Path.Join(mainDir,   "AndroidManifest.xml"),  _droidManifest(appId));
-    File.WriteAllText(Path.Join(pkgDir,    "MainActivity.kt"),      _droidMainActivity(appId));
+    File.WriteAllText(Path.Join(pkgDir,    "MainActivity.kt"),      _droidMainActivity(appId, launchArgs));
     File.WriteAllText(Path.Join(resDir, "values/strings.xml"),      _droidStrings(displayName));
     File.WriteAllText(Path.Join(resDir, "layout/activity_main.xml"),_droidLayout());
     File.WriteAllText(Path.Join(outputDir, "gradle/wrapper/gradle-wrapper.properties"), _droidGradleWrapper());
@@ -135,7 +135,7 @@ string _droidManifest(string appId) {
     return c;
 }
 
-string _droidMainActivity(string appId) {
+string _droidMainActivity(string appId, bool launchArgs) {
     string c = "package " + appId + "\n\n";
     c = c + "import android.os.Bundle\n";
     c = c + "import android.util.Log\n";
@@ -150,7 +150,14 @@ string _droidMainActivity(string appId) {
     c = c + "        Thread {\n";
     c = c + "            val resolver = AssetZpkgResolver(assets)\n";
     c = c + "            try {\n";
-    c = c + "                Z42VM(fileResolver = resolver).use { it.runApp(\"app.zpkg\") }\n";
+    if (launchArgs) {
+        c = c + "                val encoded = intent.getStringExtra(\"z42Args\") ?: \"W10=\"\n";
+        c = c + "                val json = org.json.JSONArray(String(android.util.Base64.decode(encoded, android.util.Base64.DEFAULT), Charsets.UTF_8))\n";
+        c = c + "                val args = Array(json.length()) { json.getString(it) }\n";
+        c = c + "                Z42VM(fileResolver = resolver).use { it.runApp(\"app.zpkg\", args = args) }\n";
+    } else {
+        c = c + "                Z42VM(fileResolver = resolver).use { it.runApp(\"app.zpkg\") }\n";
+    }
     c = c + "            } catch (error: Z42VMException) {\n";
     c = c + "                Log.e(\"z42\", \"application failed\", error)\n";
     c = c + "            }\n";

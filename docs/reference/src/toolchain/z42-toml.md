@@ -255,11 +255,24 @@ incremental = true     # 启用增量编译，默认 true
 
 ```toml
 [run]
+args = ["--lang", "zh"]
+
+[run.browser-wasm]
 port = 8080
+args = ["--lang", "zh", "browser"]
+
+[run.android-arm64]
 device = "emulator-5554"
+
+[run.iossim-arm64]
+device = "booted"
 ```
 
-`z42 run` 在启动宿主前读取此表。浏览器使用整数 `port`（0 至 65535，0 自动选择），Android 和 iOS 使用字符串 `device`。同一清单可同时提供两个值。一次性覆盖使用 `--set run.port=0` 或 `--set run.device=booted`。CLI 覆盖优先于清单，其次使用平台默认值。启动设置不会进入应用运行配置。VM 设置继续使用 `[profile.<配置>.runtime]` 和 `--set <键>=<值>`。
+`z42 run` 先读取 `[run]`，再按实际目标读取 `[run.<rid>]` 中提供的键。省略 RID 或传 `host` 时使用本机 RID。桌面、浏览器和移动端都支持字符串数组 `args`。浏览器还支持整数 `port`（0 至 65535，0 自动选择），Android 和 iOS 还支持字符串 `device`。公共表可以同时设置这三个键。
+
+单次覆盖使用 `--set run.port=0`、`--set run.device=booted` 或 `--set 'run.args=["a b",""]'`。程序参数按整组替换，优先级从高到低为 `--` 后的参数、`--set run.args`、目标表、公共表。单独传入 `--` 清空默认参数。
+
+这些设置仅用于启动，导出工程和发布产物不会写入它们。浏览器预览的参数可在本地预览脚本中查看，请勿用来传递密钥。VM 设置继续使用 `[profile.<配置>.runtime]` 和 `--set <键>=<值>`。
 
 ## L4 — 运行时 Profile
 

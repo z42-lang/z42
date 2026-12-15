@@ -13,12 +13,12 @@ static class BuilderWorkspaceState {
     public static void Set(WorkspaceCompileDomain domain) { BuilderWorkspaceState._domain = domain; }
 }
 
-WorkspaceLayoutPlan _builderGraphPlan(string ws, string profile, bool all) {
+WorkspaceLayoutPlan _builderGraphPlan(string ws, string profile, bool all, string rid) {
     WorkspaceLayoutPlan plan = all ? WorkspacePlan.PlanLayout(ws, profile) : WorkspacePlan.PlanDefault(ws, profile);
     int i = 0;
     while (i < plan.Count) {
         ProjectManifest pm = ManifestLoader.Load(plan.Tomls[i]);
-        Dirs dirs = _computeDirs(pm, Path.GetDirectoryName(plan.Tomls[i]), profile);
+        Dirs dirs = _computeDirs(pm, Path.GetDirectoryName(plan.Tomls[i]), profile, _familyOfRid(rid));
         plan.DistDirs[i] = dirs.Dist; plan.CacheDirs[i] = dirs.Cache; i = i + 1;
     }
     return plan;
@@ -32,7 +32,7 @@ int _builderPackageJobs(ParseResult r) {
 
 int _builderGraphRun(ParseResult r, string ws, string profile) {
     try {
-        WorkspaceLayoutPlan plan = _builderGraphPlan(ws, profile, r.GetFlag("workspace"));
+        WorkspaceLayoutPlan plan = _builderGraphPlan(ws, profile, r.GetFlag("workspace"), r.GetOption("rid"));
         int jobs = _builderPackageJobs(r);
         _builderValidateWorkers(plan, profile);
         string absolute = Path.Normalize(Path.IsRooted(ws) ? ws : Path.Join(Environment.GetCurrentDirectory(), ws));
@@ -78,7 +78,7 @@ void _builderValidateWorkers(WorkspaceLayoutPlan plan, string profile) {
         _builderValidateWorkerInputs(plan, i, pm);
         Dirs dirs = _computeDirs(pm, Path.GetDirectoryName(plan.Tomls[i]), profile);
         roots[i * 3] = Path.GetDirectoryName(dirs.Intermediate);
-        roots[i * 3 + 1] = dirs.Dist; roots[i * 3 + 2] = dirs.Cache;
+        roots[i * 3 + 1] = plan.DistDirs[i]; roots[i * 3 + 2] = dirs.Cache;
         owners[i * 3] = i; owners[i * 3 + 1] = i; owners[i * 3 + 2] = i;
         i = i + 1;
     }
@@ -126,7 +126,7 @@ int _builderWorkspaceWorker(string[] args) {
         if (args.Length < 7 || args[1] != "builder-workspace-v1") { throw new Exception("invalid builder package worker protocol"); }
         if (Murmur3.Hash128Hex(File.ReadAllBytes(args[2])) != args[3]) { throw new Exception("workspace changed after package planning"); }
         if (args[5] != "debug" && args[5] != "release") { throw new Exception("invalid builder worker profile"); }
-        WorkspaceLayoutPlan plan = _builderGraphPlan(args[2], args[5], true);
+        WorkspaceLayoutPlan plan = _builderGraphPlan(args[2], args[5], true, args[6]);
         int node = WorkspacePlan.IndexOfName(plan.Names, plan.Count, args[4]);
         if (node < 0 || plan.Graph == null) { throw new Exception("invalid builder worker graph node"); }
         string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");

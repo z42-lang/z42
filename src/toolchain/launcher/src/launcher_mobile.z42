@@ -38,6 +38,7 @@ int _mobileCommand(ParseResult r, bool publish) {
 }
 
 sealed class MobileTarget {
+    public string Arguments = "";
     public ProjectManifest Manifest;
     public string Rid;
     public string Version;
@@ -66,7 +67,7 @@ sealed class MobileTarget {
             if (this.Id.Length == 0) { throw new Exception("bundle_id required: set [platform.ios] bundle_id or --bundle-id"); }
             string title = ios != null && ios.DisplayName.Length > 0 ? ios.DisplayName : name;
             string min = ios != null && ios.MinIOS.Length > 0 ? ios.MinIOS : "16.0";
-            IosExport.Generate(dir, name, this.Id, title, min, app, sdk);
+            IosExport.Generate(dir, name, this.Id, title, min, app, sdk, this.Arguments.Length > 0);
             libs = Path.Join(dir, name + "/libs");
         }
         if (!skeleton) { _stagePrivatePackages(app, sdk, libs); }
@@ -86,7 +87,7 @@ sealed class MobileTarget {
         if (!skeleton && !File.Exists(Path.Join(workload, "z42vm/build.gradle.kts"))) {
             throw new Exception("missing Android workload: " + workload);
         }
-        AndroidExport.Generate(dir, name, this.Id, title, code, ver, min, target, app, sdk);
+        AndroidExport.Generate(dir, name, this.Id, title, code, ver, min, target, app, sdk, this.Arguments.Length > 0);
         if (skeleton) { return; }
         foreach (var file in new string[]{ "gradlew", "gradlew.bat", "gradle.properties" }) {
             File.Copy(Path.Join(workload, file), Path.Join(dir, file));
@@ -106,9 +107,9 @@ sealed class MobileTarget {
     public int Build(string dir, string output, string format, string device, bool release) {
         if (!Path.IsRooted(dir)) { dir = Path.Join(Environment.GetCurrentDirectory(), dir); }
         if (_ridCategory(this.Rid) == "android") {
-            return _androidBuild(dir, output, format, device, release, this.Id);
+            return _androidBuild(dir, output, format, device, release, this.Id, this.Arguments);
         }
-        return _iosBuild(this.Manifest, this.Rid, dir, output, format, device, release, this.Id);
+        return _iosBuild(this.Manifest, this.Rid, dir, output, format, device, release, this.Id, this.Arguments);
     }
 }
 

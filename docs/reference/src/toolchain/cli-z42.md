@@ -225,9 +225,9 @@ include = ["src/**/*.z42"]
 | `--release` | release profile（默认 debug） |
 | `--workspace` | 构建工作区全部成员（缺省只建 `default_members`），见[工作区](#工作区) |
 | `-p, --package <member>` | 选择工作区成员，与 `--workspace` 互斥 |
-| `--rid <rid>` | 调用目标平台的构建编排，使用 z42b 的参数集 |
+| `--rid <rid>` | 调用目标平台的构建编排，使用 z42b 的参数集。可用 `-o` 指定单个工程的脚本产物目录。工作区请先用 `-p` 选择成员 |
 | `--packed` | 单工程使用 Packed 容器，保留当前编译配置 |
-| `-o, --output <dir>` 或 `--output-dir <dir>` | 产物（zpkg / zsym / 侧车）写到 `<dir>`，generator 生成的源码写到 `<dir>/generated/<name>`；单工程下**不写增量缓存**（该模式不读缓存）|
+| `-o, --output <dir>` 或 `--output-dir <dir>` | 产物（zpkg / zsym / 侧车）写到 `<dir>`，generator 生成的源码写到 `<dir>/generated/<name>`；未指定 `--rid` 时单工程下**不写增量缓存**（该模式不读缓存）|
 | `--no-incremental` | 全量重建（忽略构建缓存） |
 | `--opt <name>` | 开启一项优化（可重复） |
 | `--no-opt <name>` | 关闭一项优化（可重复） |
@@ -240,15 +240,16 @@ include = ["src/**/*.z42"]
 ## `z42 run [options] [<目标>] [-- <程序参数>]`
 
 默认在本机 VM 中运行。对工程使用 `--rid browser-wasm` 启动本地预览，`--rid android-arm64` 或 `android-x64` 使用 Gradle 与 adb，`iossim-arm64` 和 `ios-arm64` 使用 Xcode 与 xcrun。
-`--no-build` 复用所选配置的应用包，仍会准备宿主。移动端和 Web 要求 Packed 包；Debug 开发运行在 `dist/packed/` 单独生成该包。
+`--no-build` 复用所选配置的应用包，仍会准备宿主。移动端和 Web 要求 Packed 包。默认 Debug 下，`build --rid <目标>` 与 `run --rid <目标>` 使用 `dist/packed/`，保留 `dist/` 下的索引包。Release 或显式 `pack = true` 时共用 `dist/` 下的 Packed 包。
 `--no-install` 禁止自动安装浏览器组件。移动端需要预装相应 workload、Runtime Pack 和系统工具链。
 
 ```sh
-z42 run --rid browser-wasm --set run.port=8081
+z42 build --rid browser-wasm
+z42 run --rid browser-wasm --no-build --set run.port=8081 -- "hello world"
 z42 run --rid android-arm64 --set run.device=emulator-5554
 ```
 
-启动参数见[清单的运行设置](z42-toml.md#运行宿主设置)。以下 VM 专用选项与程序参数适用于本机运行。
+启动参数见[清单的运行设置](z42-toml.md#运行宿主设置)。所有平台都可使用 `--` 传递程序参数。以下 VM 专用选项适用于本机运行。
 
 
 目标可以是单个 `.z42` 源文件、工程目录、清单文件，或已编译的 `.zpkg`。
@@ -520,7 +521,7 @@ $ z42 doc --zdoc ./api/z42.random.zdoc Std.Random.Random --members
 
 | 旗标 | 作用 |
 |---|---|
-| `--rid <rid>` | `ios-*` / `iossim-*` / `android-*` / `browser-wasm` |
+| `--rid <rid>` | 桌面 RID / `ios-*` / `iossim-*` / `android-*` / `browser-wasm` |
 | `--output <dir>` | 输出目录（默认清单所在目录下的 `projects/<rid>/`，支持 `-o`） |
 | `--sdk-ver <ver>` | 使用哪个平台 SDK 版本 |
 | `--bundle-id <id>` | iOS `CFBundleIdentifier`（仅 ios） |

@@ -1,6 +1,8 @@
 namespace Z42Launcher;
 
 using Std.IO;
+using Std.Json;
+using Std.Encoding;
 using Std.Toml;
 using Z42.Project;
 
@@ -9,26 +11,77 @@ sealed class LaunchSettings {
     public string Port = "8080";
     public string Device = "";
 
-    public void Load(string manifest, RunOptions opt) {
-        TomlValue root = TomlValue.Parse(File.ReadAllText(manifest));
-        TomlValue run = null;
-        if (root.TryGet("run", ref run)) {
-            long port = 0;
-            if (run.TryGetValue<long>("port", ref port)) { this.Port = port.ToString(); }
-            string device = "";
-            if (run.TryGetValue<string>("device", ref device)) { this.Device = device; }
-        }
-        for (int i = 0; i < opt.SetCount; i++) {
-            string kv = opt.Sets[i];
-            if (opt.Rid == "browser-wasm" && kv.StartsWith("run.port=")) { this.Port = kv.Substring(9); }
-            else if (opt.Rid != "browser-wasm" && kv.StartsWith("run.device=")) { this.Device = kv.Substring(11); }
-            else { throw new Exception("unsupported --set for " + opt.Rid + ": " + kv); }
-        }
-        int n = 0;
-        if (opt.Rid == "browser-wasm" && (!Int32.TryParse(this.Port, ref n) || n < 0 || n > 65535)) {
-            throw new Exception("run.port must be between 0 and 65535");
+    private void Apply(TomlValue row, RunOptions opt) {
+        long port = 0;
+        if (row.TryGetValue<long>("port", ref port)) { this.Port = port.ToString(); }
+        string device = "";
+        if (row.TryGetValue<string>("device", ref device)) { this.Device = device; }
+        TomlValue args = null;
+        if (row.TryGet("args", ref args) && !opt.ExplicitArgs) {
+            opt.AppArgs = new string[args.Length()];
+            for (int i = 0; i < args.Length(); i++) { opt.AppArgs[i] = args.At(i).AsString(); }
         }
     }
+
+    public void Load(string manifest, RunOptions opt) {
+        if (manifest.Length > 0) {
+            TomlValue root = TomlValue.Parse(File.ReadAllText(manifest));
+            string[] issues = ManifestKeys.AuditProject(root).Unknown();
+            if (issues.Length > 0) { throw new Exception(issues[0]); }
+            TomlValue row = null;
+            if (root.TryGet("run", ref row)) {
+                this.Apply(row, opt);
+                TomlValue target = null;
+                if (row.TryGet(opt.Rid, ref target)) { this.Apply(target, opt); }
+            }
+        }
+        string family = _ridCategory(opt.Rid);
+        int keep = 0;
+        for (int i = 0; i < opt.SetCount; i++) {
+            string kv = opt.Sets[i];
+            if (kv.StartsWith("run.args=")) {
+                string[] args = _parseLaunchArgs(kv.Substring(9));
+                if (!opt.ExplicitArgs) { opt.AppArgs = args; }
+            } else if (family == "wasm" && kv.StartsWith("run.port=")) { this.Port = kv.Substring(9); }
+            else if ((family == "android" || family == "ios") && kv.StartsWith("run.device=")) { this.Device = kv.Substring(11); }
+            else if (family == "desktop" && !kv.StartsWith("run.")) { opt.Sets[keep] = kv; keep++; }
+            else { throw new Exception("unsupported --set for " + opt.Rid + ": " + kv); }
+        }
+        opt.SetCount = keep;
+        int n = 0;
+        if (family == "wasm" && (!Int32.TryParse(this.Port, ref n) || n < 0 || n > 65535)) {
+            throw new Exception("run.port must be between 0 and 65535");
+        }
+        foreach (var arg in opt.AppArgs) {
+            if (arg.Contains("\0")) { throw new Exception("run.args cannot contain NUL"); }
+        }
+    }
+}
+
+bool _loadLaunchSettings(string manifest, RunOptions opt, LaunchSettings settings) {
+    try { settings.Load(manifest, opt); return true; }
+    catch (Exception e) { ConsoleError.WriteLine("z42 run: " + e.Message); return false; }
+}
+
+string[] _parseLaunchArgs(string json) {
+    try {
+        JsonValue v = JsonValue.Parse(json);
+        if (v.IsArray()) {
+            string[] args = new string[v.Length()];
+            for (int i = 0; i < args.Length; i++) { args[i] = v.At(i).AsString(); }
+            return args;
+        }
+    } catch (Exception e) { throw new Exception("run.args requires a JSON array of strings: " + e.Message); }
+    throw new Exception("run.args requires a JSON array of strings");
+}
+
+// Pass one shell-safe argument to the device. These values never enter the
+// project files, APK, IPA or application runtimeconfig.
+string _deviceArgs(string[] args) {
+    if (args.Length == 0) { return ""; }
+    JsonValue array = JsonValue.OfArray();
+    foreach (var arg in args) { array.Add(JsonValue.OfString(arg)); }
+    return Base64.Encode(Utf8.GetBytes(JsonValue.Stringify(array)));
 }
 
 int _runPlatform(RunOptions opt) {
@@ -37,7 +90,7 @@ int _runPlatform(RunOptions opt) {
         ConsoleError.WriteLine("z42 run: unsupported target " + opt.Rid);
         return 2;
     }
-    if (opt.Example.Length > 0 || opt.Config.Length > 0 || opt.Mode.Length > 0 || opt.AppArgs.Length > 0
+    if (opt.Example.Length > 0 || opt.Config.Length > 0 || opt.Mode.Length > 0
         || (opt.App.Length > 0 && !_isSourceProject(opt.App))) {
         ConsoleError.WriteLine("z42 run: specify a project and supported launch settings for " + opt.Rid);
         return 2;
@@ -45,8 +98,7 @@ int _runPlatform(RunOptions opt) {
     string manifest = _resolveRunManifest(opt.App, opt.Package);
     if (manifest.Length == 0) { return 2; }
     var settings = new LaunchSettings();
-    try { settings.Load(manifest, opt); }
-    catch (Exception e) { ConsoleError.WriteLine("z42 run: " + e.Message); return 2; }
+    if (!_loadLaunchSettings(manifest, opt, settings)) { return 2; }
     ProjectManifest pm = ManifestLoader.Load(manifest);
     string app = _platformPackage(manifest, pm, opt.Bin, opt.Reuse, opt.Release);
     if (app.Length == 0) { return 1; }
@@ -54,10 +106,11 @@ int _runPlatform(RunOptions opt) {
     try {
         if (family != "wasm") {
             var mobile = new MobileTarget(pm, opt.Rid, _platformVersion("", opt.Offline));
+            mobile.Arguments = _deviceArgs(opt.AppArgs);
             mobile.Generate(app, output, "", false);
             return mobile.Build(output, "", "", settings.Device, opt.Release);
         }
-        _webHost(pm, app, output, true, "", opt.Offline, "", "");
+        _webHost(pm, app, output, true, "", opt.Offline, "", "", opt.AppArgs);
         return _forwardZ42d(new string[]{ "serve", output, "--port", settings.Port });
     } catch (Exception e) { ConsoleError.WriteLine("z42 run: " + e.Message); return 1; }
 }

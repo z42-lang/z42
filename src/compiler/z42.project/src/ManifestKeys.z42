@@ -57,7 +57,7 @@ public static class ManifestKeys {
         a.Check(root, "top level", ManifestKeys.RootKeys());
         ManifestKeys._project(a, root);
         a.CheckSub(root, "sources", ManifestKeys.SourcesKeys());
-        a.CheckSub(root, "run", "port/device");
+        ManifestKeys._run(a, root);
         a.CheckSub(root, "build",   ManifestKeys.BuildKeys());
         ManifestKeys._deps(a, root, "dependencies", "dependencies");
         ManifestKeys._plugins(a, root);
@@ -80,6 +80,39 @@ public static class ManifestKeys {
         ManifestKeys._runtimeMode(a, root);
         ManifestKeys._lints(a, root);
         return a;
+    }
+
+    // [run] supplies defaults. A target table can only contain options
+    // supported by that host. Audit all tables, including inactive targets.
+    private static void _run(KeyAudit a, TomlValue root) {
+        TomlValue run = null;
+        if (!root.TryGet("run", ref run)) { return; }
+        if (!run.IsTable()) { a.Add("[run] must be a table"); return; }
+        foreach (var key in run.Keys()) {
+            if (key == "args" || key == "port" || key == "device") { continue; }
+            string family = RuntimeTarget.Family(key);
+            if (family.Length == 0) { a.Add("unknown key `" + key + "` in [run]"); continue; }
+            TomlValue target = run.Get(key);
+            string label = "[run." + key + "]";
+            if (!target.IsTable()) { a.Add(label + " must be a table"); continue; }
+            string keys = family == "desktop" ? "args" : (family == "wasm" ? "args/port" : "args/device");
+            a.Check(target, label, keys);
+            ManifestKeys._runValues(a, target, label);
+        }
+        ManifestKeys._runValues(a, run, "[run]");
+    }
+
+    private static void _runValues(KeyAudit a, TomlValue row, string label) {
+        TomlValue v = null;
+        if (row.TryGet("port", ref v) && (!v.IsLong() || v.AsLong() < 0 || v.AsLong() > 65535)) {
+            a.Add(label + " port must be an integer between 0 and 65535");
+        }
+        if (row.TryGet("device", ref v) && !v.IsString()) { a.Add(label + " device must be a string"); }
+        if (!row.TryGet("args", ref v)) { return; }
+        if (!v.IsArray()) { a.Add(label + " args must be an array of strings"); return; }
+        for (int i = 0; i < v.Length(); i++) {
+            if (!v.At(i).IsString()) { a.Add(label + " args must be an array of strings"); return; }
+        }
     }
 
     private static void _runtimeMode(KeyAudit a, TomlValue root) {
