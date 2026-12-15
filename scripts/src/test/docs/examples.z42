@@ -43,6 +43,10 @@ int _testExamples(ExamplesOptions o) {
         return 1;
     }
 
+    if (o.Filter == "" || o.Filter == "reference") {
+        if (!_runReferenceExamples(root, sdk, o.TimeoutS * 1000)) { return 1; }
+        if (o.Filter == "reference") { _procEnd("test examples", sw); return 0; }
+    }
     string[] consoles = _exampleTranscripts(root, o.Filter);
     Console.WriteLine("② transcripts (" + consoles.Length.ToString() + ") with " + sdk);
     int failed = 0;

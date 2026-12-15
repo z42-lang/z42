@@ -281,7 +281,7 @@ bus.SubscribeAdvanced(new CompositeRef<Action<int>>(handler, ModeFlags.Once | Mo
 
 `event` 是普通标识符。单个回调用委托字段保存，通过赋值替换，通过赋 `null` 清除。
 显式创建多播对象后，用 `+= handler` 注册，用 `-= handler` 按身份退订。三个多播类型都提供
-[复合赋值重载](operators.md#复合赋值重载)，注册表达式返回 `IDisposable`。
+[复合赋值重载](operator-overloading.md#复合赋值重载)，注册表达式返回 `IDisposable`。
 发布者可通过接口公开订阅方法，把多播对象留作私有字段。
 
 ```z42

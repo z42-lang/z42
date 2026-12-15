@@ -1,9 +1,13 @@
 # 运算符语义
 
+自定义类型如何声明 `operator`、何时使用 `static`，见[运算符重载](operator-overloading.md)。
+
 本页讲运算符的**求值规则**：优先级、短路、复合赋值、`default(T)`。类型转换本身的规则
 （哪些隐式、哪些要写 `(T)`）在[类型转换](conversions.md)。
 
 ## 优先级与结合性
+
+命名实参的执行顺序、短路和下标写回见[表达式与求值顺序](evaluation.md)。
 
 从**紧**到**松**：
 
@@ -46,15 +50,15 @@ int m = 1 + 2 << 3;    // ≡ (1 + 2) << 3 = 24
 
 | 操作数 | 加宽到 | 适用 |
 |--------|--------|------|
-| 整型 × 浮点型 | `f64` | `+` `-` `*` `/` `%`、`<` `<=` `>` `>=`、`==` `!=` |
-| `char` × 整型 | `i64`（按码点） | `<` `<=` `>` `>=`、`==` `!=` |
+| 整型 × 浮点型 | `double` | `+` `-` `*` `/` `%`、`<` `<=` `>` `>=`、`==` `!=` |
+| `char` × 整型 | `long`（按码点） | `<` `<=` `>` `>=`、`==` `!=` |
 
 ```z42
 using Std.IO;
 
 void Main() {
     int i = 5; double d = 5.0; char c = 'A';
-    Console.WriteLine(i + d);     // 10   —— 加宽到 f64 后相加
+    Console.WriteLine(i + d);     // 10   —— 加宽到 double 后相加
     Console.WriteLine(i == d);    // true
     Console.WriteLine(i <= d);    // true
     Console.WriteLine(c == 65);   // true —— 'A' 的码点
@@ -66,7 +70,7 @@ void Main() {
 「协变点」要不要写 `(T)`（`long → double` 在那里是**显式**转换）；二元运算符的操作数不走
 协变点，一律运行期加宽，不要求也不插入 `(T)`。
 
-> ⚠️ 加宽到 `f64` 的组合里，`long` / `i64` 超出 53 位尾数时会有舍入：
+> ⚠️ 加宽到 `double` 的组合里，`long` 超出 53 位尾数时会有舍入：
 > `9007199254740993L == 9007199254740992.0` 为 `true`。需要精确比较时别混用类型。
 
 ### 无符号（`ulong`）的运算域
@@ -113,9 +117,9 @@ void Main() {
 }
 ```
 
-## 按位运算只接受整数
+## 内置整数位运算
 
-`&` `|` `^` `~` `<<` `>>` 的操作数**必须是整型**。与 C# 不同，z42 **不允许**把它们用在
+`&` `|` `^` `~` `<<` `>>` 的内置运算要求整型操作数（枚举例外见下）。与 C# 不同，z42 **不允许**把它们用在
 `bool` 上作"不短路的逻辑运算"：
 
 ```z42
@@ -141,11 +145,12 @@ c >>> 1         // 9223372036854775807 —— 无符号类型上与 `>>` 等价
 重解释再右移」。移位量与 `>>` 同规 mask 低 6 位（`x >>> 64` 等于 `x`）。
 
 **enum 例外**：同 enum 的 `&` `|` `^` 与一元 `~` 合法（`[Flags]` 位标志场景），底层
-i64 逐位直通、结果类型是该 enum；见[枚举](enums.md#算术不参与位运算同-enum-可用)。
+按 64 位逐位运算、结果类型是该 enum；见[枚举](enums.md#算术不参与位运算同-enum-可用)。
 
 ## 复合赋值
 
-八个复合赋值运算符：
+对 `+=` 和 `-=`，先查左侧类型是否声明了对应的[实例重载](operator-overloading.md#复合赋值重载)。
+命中时左侧只求值一次，无需写回。以下等价式、类型规则和求值次数适用于**没有对应实例重载**的情况。
 
 | 运算符 | 等价于 | 运算符 | 等价于 |
 |--------|--------|--------|--------|
@@ -163,36 +168,13 @@ s += " world";     // string 拼接，与 `s = s + " world"` 一致
 flags |= 0x4;
 ```
 
-**不支持**：`??=`——`??` 本身已移除（见下）。移位复合赋值 `<<=` / `>>=` / `>>>`
+**不支持**：`??=`——`??` 本身已移除（见下）。移位复合赋值 `<<=` / `>>=` / `>>>=`
 原先不支持，现与 `&=` 族同规（语义层脱糖 `x = x op rhs`，含操作符重载派发）。
 
 ### 两条类型规则
 
-- 操作数的类型要求与对应的二元运算符**完全相同**：`x += y` 按 `x + y` 检查，因此
-  `&=` `|=` `^=` 同样只接受整型。
+- 操作数的类型要求与对应的二元运算符**完全相同**：`x += y` 按 `x + y` 检查，也可以调用自定义的二元重载。
 - `string += string` 合法，就是拼接。
-
-### 复合赋值重载
-
-类可以用 `public` 实例成员声明 `operator +=` 或 `operator -=`。声明需要方法体和一个必填的按值参数。
-左侧表达式求值一次，右侧作为实参。表达式的类型取自重载的返回类型，调用完成后无需给左侧写回。
-
-```z42
-class Signal {
-    private MulticastAction<int> _callbacks = new MulticastAction<int>();
-
-    public IDisposable operator +=(Action<int> handler) {
-        return this._callbacks.Subscribe(handler);
-    }
-
-    public void operator -=(Action<int> handler) {
-        this._callbacks.Unsubscribe(handler);
-    }
-}
-```
-
-`IDisposable token = signal += handler;` 按上例注册处理器，并取得退订凭据。单独的 `+` 和 `-` 使用各自的
-二元运算符重载。接收者类型没有声明对应的复合赋值重载时，按本节开头的读、运算、写回规则绑定。
 
 > ⚠️ **已知缺口：复合赋值不做窄化检查。** 普通赋值会拦住窄化——
 > `x = x + 2.5;`（`x` 是 `int`）报 `E0439`（cannot implicitly convert 'double' to 'Int32'）。
@@ -233,8 +215,8 @@ arr[i] += 5;              // F() 只调一次
 
 | T | `default(T)` |
 |---|--------------|
-| 所有整型（`int` / `long` / `byte` / `i32` …） | `0` |
-| `float` / `double` / `f32` / `f64` | `0.0` |
+| 所有整型（`int` / `long` / `byte` …） | `0` |
+| `float` / `double` | `0.0` |
 | `bool` | `false` |
 | `char` | `'\0'` |
 | `string` | `null` |
@@ -297,7 +279,7 @@ Console.WriteLine(p.X);     // 0
 
 **哪些转换是隐式的、哪些必须写 `(T)`、数值溢出与 NaN 的行为、用户自定义 `implicit` /
 `explicit operator`** 全部在[类型转换](conversions.md)——z42 的隐式转换集比 C# 更严
-（例如 `i32 → f32`、`i64 → f64` 在 z42 是**显式**转换），不要按 C# 的直觉推断。
+（例如 `int → float`、`long → double` 在 z42 是**显式**转换），不要按 C# 的直觉推断。
 
 ```z42
 using Std.IO;
@@ -345,54 +327,9 @@ string home = Environment.GetEnvironmentVariable("HOME", "");   // 结果保证�
 同款：`AppProperties.GetOrDefault(key, fallback)` /
 `RuntimeConfig.GetOrDefault(key, fallback)`。
 
-## 运算符重载（用户类型）
-
-class / struct 可用 `public static` 方法重载二元运算符，写法与 C# 一致——`operator <sym>(a, b)`，
-编译器把它降低成一个 `op_<Name>` 静态方法，`a <sym> b`（左操作数为该类型时）派发到它：
-
-```z42
-class Ver {
-    public int major; public int minor;
-    public Ver(int a, int b) { this.major = a; this.minor = b; }
-    public static bool operator ==(Ver a, Ver b) { return a.major == b.major && a.minor == b.minor; }
-    public static bool operator <(Ver a, Ver b) {
-        if (a.major != b.major) { return a.major < b.major; }
-        return a.minor < b.minor;
-    }
-}
-// v1 == v2 → 派发 Ver.op_Equality(v1, v2)；结果类型取方法签名（bool），不是操作数类型。
-```
-
-可重载的运算符与 `op_` 名（对齐 C#）：
-
-| 运算符 | 方法名 | 运算符 | 方法名 |
-|---|---|---|---|
-| `+` | `op_Add`      | `==` | `op_Equality` |
-| `-` | `op_Subtract` | `!=` | `op_Inequality` |
-| `*` | `op_Multiply` | `<`  | `op_LessThan` |
-| `/` | `op_Divide`   | `>`  | `op_GreaterThan` |
-| `%` | `op_Modulo`   | `<=` | `op_LessThanOrEqual` |
-| `&` | `op_BitwiseAnd` | `>=` | `op_GreaterThanOrEqual` |
-| `\|` | `op_BitwiseOr` | `<<` | `op_LeftShift` |
-| `^` | `op_ExclusiveOr` | `>>` | `op_RightShift` |
-| `>>>` | `op_UnsignedRightShift` | | |
-
-- **一元也可重载**（fix-unary-op-overload）：`-` `+` `!` `~` 的一元形态（一个形参）降低为
-  `op_UnaryNegation` / `op_UnaryPlus` / `op_LogicalNot` / `op_OnesComplement`，`-v` /
-  `!t` 派发规则与二元相同（先 `op_`、不命中回落原生表——数值 / bool 零行为变化）。同符号
-  二元与一元可并存（`operator -(Vec, Vec)` 与 `operator -(Vec)` 各自成立）。
-- 可重载的符号包含二元表、一元列表和上文的复合赋值 `+=`、`-=`。其他符号（`++` / `--` / `&&` / …）与错误形参个数
-  （如 `operator !(T a, T b)`）都**不可重载**，写了报 [E0495](../appendix/error-codes.md)。
-  这类写法若不在声明处拦下，会**一句话不说**：表外符号被造出一个非法名、一元 `-` 撞进
-  `op_Subtract`，方法照样发进 zbc，而派发侧永远查不到它 —— 你只会在**使用处**看到一句与
-  真因无关的 `operator `-` requires numeric operand`。
-- **不重载即回落**：没有对应 `op_X` 方法的类型，`==`/`!=` 回落引用相等、算术/比较回落原生数值表
-  （裸 `int`/`double` 零开销）。
-- **`==` 与 `!=` 通常成对**定义（一个取反另一个）。
-- 转换运算符 `implicit`/`explicit operator` 见[类型转换](conversions.md)。
-
 ## 关联页面
 
+- [可空标记与空值检查](null-checks.md) — 判空、局部变量与 `Expect`
 - [类型转换](conversions.md) — 隐式 / 显式转换的完整规则
 - [基本类型与字面量](types.md) — 各类型的取值范围
 - [委托与事件](delegates-events.md) — 委托与订阅 API

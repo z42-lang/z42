@@ -1,0 +1,8 @@
+using Std.IO;
+using Booking;
+
+void Main() {
+    Console.WriteLine("main");
+    Ticket a = new Ticket();
+    Ticket b = new Ticket();
+}

@@ -1,0 +1,3 @@
+$ z42 run counter.z42
+sum=13, original=10
+result=15, original=15, sum=13

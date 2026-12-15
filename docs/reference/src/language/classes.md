@@ -65,9 +65,7 @@ public class Point3D : Point {
 | `ToString` | `virtual string ToString()` | 默认返回**不含命名空间**的类名；通常应重写 |
 | `ReferenceEquals` | `static bool ReferenceEquals(Object? a, Object? b)` | 堆地址相等（两个 `null` 也为 `true`） |
 
-> `Object.ReferenceEquals` **目前从用户代码调用不到**——`Object.ReferenceEquals(a, b)` 与
-> `Std.Object.ReferenceEquals(a, b)` 都报 `E0401: no static method 'ReferenceEquals' on 'Object'`。
-> 比较委托的引用身份请用 `Delegate.ReferenceEquals`（见[委托与事件](delegates-events.md)）。
+对象身份、值比较与运算符的区别见[相等性与对象身份](equality.md)。
 
 规则：
 
@@ -192,6 +190,8 @@ c.Next();                                // 42
 > ```
 
 ## 相关
+
+- [静态成员与实例成员](static-members.md) / [泛型类型与静态字段](generic-types.md)
 
 - [结构体](structs.md)——值类型的对应物
 - [接口](interfaces.md)——类可以实现任意多个接口

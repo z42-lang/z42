@@ -1,0 +1,17 @@
+using Std.IO;
+
+struct Point { public int X; }
+class Box { public int X; }
+
+void Shift(ref Point p) { p.X += 1; }
+
+void Main() {
+    Point a = new Point();
+    Point b = a;
+    Shift(ref b);
+    Box x = new Box();
+    Box y = x;
+    y.X += 1;
+    Console.WriteLine($"{a.X} {b.X}");
+    Console.WriteLine($"{x.X} {y.X}");
+}

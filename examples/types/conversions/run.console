@@ -1,0 +1,4 @@
+$ z42 run main.z42
+18
+InvalidCastException
+18

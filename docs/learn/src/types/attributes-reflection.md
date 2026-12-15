@@ -332,10 +332,24 @@
 `.Expect("理由")` 带着理由做**真检查**：值非空原样通过，为 null 当场抛出、
 理由进消息——等于一行完成「我确信它非空，错了你来找我」。
 
-## 没有「按名字取一个成员」的方法
+## 直接读写已知字段和属性
 
-`GetMethod("Foo")` / `GetField("x")` 这类便利方法都不存在，只能枚举后自己筛
-（`GetInterface(name)` 是唯一的例外）：
+在 `main.z42` 里用 `fieldof` 取得字段描述，用 `propertyof` 取得属性描述。两次 `SetValue` 都传入同一个 `card`，所以可以从同一对象读回编号和姓名。
+
+```z42
+// examples/types/attributes-reflection/direct/main.z42
+{{#include ../../../../examples/types/attributes-reflection/direct/main.z42}}
+```
+
+```console
+{{#include ../../../../examples/types/attributes-reflection/direct/run.console}}
+```
+
+字段和属性各用自己的关键字。成员改名时，编译器会检查这里的引用。
+
+## 按签名查找方法
+
+知道方法名和参数类型时，可以用 `GetMethod`。下面查找 `Holder` 的无参方法 `Helper`。如果方法带参数，在名字后面依次传入 `typeof(int)` 这样的类型。匹配失败会返回 `null`。要按自己的条件筛选多个候选时，仍可枚举 `GetMethods()`。
 
 ```z42
 // examples/types/attributes-reflection/lookup/lookup.z42

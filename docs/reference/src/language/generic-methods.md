@@ -21,7 +21,7 @@ var p = New<Point>();             // new Point()
 
 ## 与类级泛型的关系
 
-类级类型参数（`class Box<T>`）与方法级类型参数是**两套独立作用域**。方法体内一个类型名同时可能是
+[类级类型参数](generic-types.md)（`class Box<T>`）与方法级类型参数是**两套独立作用域**。方法体内一个类型名同时可能是
 类形参或方法形参时，**方法级优先**（就近作用域）：
 
 ```z42
@@ -128,93 +128,25 @@ F(1);        // "plain"
   声明这么多个类型形参」）。
 - **where 约束**：方法的 `where` 子句在调用点校验（复用 `ConstraintChecker`，与类级同规则）。
 
-## 实现原理与流程
+## 推断与类型参数转发
 
-**核心对称**：类型形参的具化 = **执行上下文携带具体类型名**。
+省略类型实参时，编译器从调用实参推断，再检查约束并确定返回类型。例如 `Map(nums, n => n*n)` 可以先从集合得到元素类型，再用它检查 Lambda 的参数。类型信息不足时，显式写出类型实参，见[类型推断](inference.md)。
 
-| 维度 | 载体 | 读取指令 |
-|------|------|----------|
-| 类级（`class Box<T>`） | 实例 `Object.type_args`（`regs[0]`，由 `obj.new` 填充） | `DefaultOf`（读 `regs[0]`） |
-| **方法级**（`Foo<T>()`） | **`Frame.method_type_args`**（建帧时由调用点填充） | `MethodTypeArg` / `MethodDefault`（读 frame 槽） |
+方法可以把自己的类型参数传给另一个泛型方法，也可以把它放进泛型实参内部。
 
-静态方法没有 `this`，无法用实例载体——所以方法级新增一个 **frame 槽**，与类级实例载体对称。
+```z42
+using Std.Collections;
 
-```
-调用点  Foo<MyType>(a)
-          │  编译期：TypeChecker 把 <MyType> 解析成具体 FQ 名，挂到 BoundCall
-          ▼
-IR      call @Foo<MyType>(a)        ← CallGeneric / VCallGeneric（携 method_type_args: string[]）
-          │
-          ▼ interp 建帧：把 method_type_args 拷入 callee frame
-Frame   { regs=[a], method_type_args: ["MyType"] }
-          │
-方法体  typeof(T) / new T() / default(T)
-          │  IR：MethodTypeArg{dst, param_index} / MethodDefault{dst, param_index}
-          ▼
-运行期  make_type_from_name(frame.method_type_args[param_index]) → 具体 Std.Type
-        · typeof(T) = 该 Type
-        · new T()   = MethodTypeArg → __activator_create(Type)
-        · default(T)= MethodDefault → default_value_for(名)（引用→null / 值→零值）
+Type Actual<T>() { return typeof(T); }
+Type Nested<T>() { return Actual<List<T>>(); }
+
+void Main() {
+    Assert.Equal(typeof(List<int>), Nested<int>());
+    Assert.Equal(typeof(List<string>), Nested<string>());
+}
 ```
 
-```mermaid
-flowchart LR
-  A["调用点 Foo&lt;MyType&gt;(a)"] -->|"编译期解析具体 FQ 名"| B["IR: call @Foo&lt;MyType&gt;(a)<br/>CallGeneric 携 method_type_args"]
-  B -->|"建帧拷入"| C["Frame.method_type_args = ['MyType']"]
-  C --> D{"方法体"}
-  D -->|"typeof(T)"| E["MethodTypeArg → Std.Type"]
-  D -->|"new T()"| F["MethodTypeArg → __activator_create"]
-  D -->|"default(T)"| G["MethodDefault → 零值"]
-```
-
-### 关键决策
-
-- **frame 槽（本质方案）而非 codegen 隐藏参数**：把 type_args 偷渡进值参通道对反射式 invoke 用不上，
-  是临时方案，已否决。
-- **`method_type_args` 存解析后的具体 FQ 名（String）**，与类级 `instance.type_args` 一致——
-  `make_type_from_name` / `default_value_for` 都以名为输入，调用点编译期已知具体类型 → 直接编码。
-- **非泛型调用逐字节不变**：只有携类型实参时才发 `CallGeneric`/`VCallGeneric`（新 opcode）；普通
-  `Call`/`VCall`（0x50/0x52）编码不动 → 全仓自举 byte-identical。
-- **JIT**：解释帧和 JIT 帧都携带方法类型实参，支持泛型调用中的 `typeof(T)` 和 `default(T)`。
-
-### 边界
-
-- 直接调用 `Foo<T>()`。反射式 `MakeGenericMethod().Invoke()` 见下节。
-- 省略尖括号时，编译器从实参推断方法级类型实参。推断成功后，绑定用于检查实参、检查约束、确定
-  调用结果的类型，并传入被调方。可直接写 `TypeOf(1)` 调用 `Type TypeOf<T>(T x) { return typeof(T); }`。
-  本地方法需要在运行期使用型参而推断未能绑定全部实参时，`E0455` 要求显式指定类型实参。
-  - **lambda 实参也参与推断**：`Map(nums, n => n*n)`
-    / `Array.Sort(xs, (a,b) => b-a)` 这类**省略 `<>` + 无标注 lambda** 能编能跑——从非-lambda 实参或
-    lambda 标注推出型参、只代换 Func 形参位、据此重绑 lambda 拿具体类型。见
-    lambda 实参驱动的推断。
-  - 穿过接口实现的推断只认**本包声明**的类：跨包类的实现子句不带类型实参，此时要显式写出 `<…>`。
-
-## 方法级形参转发
-
-调用者可以**把自己的方法级形参 `T` 转发给嵌套泛型调用**
-（`Foo<T>() { Bar<T>() }`）：若调用点发字面 `"T"`，被调方 `typeof(T)` 的
-`make_type_from_name("T")` 会落空 → 丢 handle，所以编译期改发标记（顶层转发，是 `Activator.CreateInstance<T>()`
-在泛型方法内可用的前置）。
-
-**机制（`$mta:<idx>` 标记，零格式改动）**：
-
-```
-Make<ActWidget>()              → Make frame.method_type_args = ["…ActWidget"]   （具体名）
-  内部 Activator.CreateInstance<T>()
-    编译期：T 是 Make 的方法级形参(idx=0) → 发标记 "$mta:0"（而非字面 "T"）
-    运行期：exec_call/exec_vcall 在拷入 callee frame 前，把 "$mta:0" 换成
-            调用方(Make) frame.method_type_args[0] = "…ActWidget"
-    → CreateInstance frame.method_type_args = ["…ActWidget"] → typeof(T) 得具体 handle ✓
-```
-
-- **编译期**：`_applyMethodTypeArgs` 若类型实参是外层方法级形参（`env.MethodParamIndexOf ≥ 0`），
-  在 `BoundCall.MethodTypeArgFwd` 记其下标；`_methodTypeArgNames` 据此发 `$mta:<idx>`。
-- **运行期**：`resolve_forwarded_mta`（interp/run/exec_support.rs）按**调用方** frame 解析标记。嵌套天然成立
-  （每层调用在设置自己 callee frame 前解析，故调用方 frame 的槽已是具体名）。
-- **零格式改动**：`method_type_args` 本就是 `string[]`，`$mta:<idx>` 只是标记串；无新 opcode。
-  无标记的调用（具体实参 / 类级形参）产物**字节不变**（`starts_with("$mta:")` 门控）。
-- **限制**：只做**顶层**类型实参转发（`Bar<T>`）；`Bar<List<T>>` 里嵌套的 T（标记落在尖括号内）留
-  后续（需 `make_type_from_name` 角括号解析里嵌转发）。
+这里每次调用都按当前 `T` 构造 `List<T>`，不会沿用上一次的元素类型。
 
 ## 反射式调用（MakeGenericMethod + Invoke）
 

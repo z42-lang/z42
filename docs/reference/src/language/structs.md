@@ -32,7 +32,7 @@ void Main() {
 }
 ```
 
-struct 可以有字段、方法、构造器、`static` 方法、运算符重载，也可以
+struct 可以有字段、方法、构造器、`static` 方法、[运算符重载](operator-overloading.md)，也可以
 [实现接口](interfaces.md)、带 [`[Record]`](record-attribute.md)。
 
 调用数组元素上的普通 struct 实例方法时，方法可以直接修改该元素。例如 `items[0].Increment()` 的字段写入
