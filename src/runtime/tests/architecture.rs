@@ -353,6 +353,13 @@ impl Collector<'_> {
             _ => {}
         }
         let [root, domain, rest @ ..] = path else { return };
+        if root == "z42_abi" && domain == "component" {
+            match rest.first().map(String::as_str) {
+                Some("InterpreterApi") => { self.refs.backends.insert("interp".into()); }
+                Some("JitCompilerApi") => { self.refs.backends.insert("jit_rt".into()); }
+                _ => {}
+            }
+        }
         if self.in_interop && matches!(root.as_str(), "self" | "super") && domain == "exports" {
             self.refs.legacy_interop_exports = true;
         }
@@ -360,7 +367,7 @@ impl Collector<'_> {
             // A nested implementation can reach exec through repeated super segments.
             let mut relative = path[1..].iter().skip_while(|s| s.as_str() == "super");
             let leaf = match relative.next() {
-                Some(name) if name == "exec" => relative.next(),
+                Some(name) if name == "exec" || name == "components" => relative.next(),
                 name => name,
             };
             if let Some(name) = leaf.filter(|s| matches!(s.as_str(), "interp" | "jit_rt")) {
@@ -609,13 +616,14 @@ fn check_forbidden_deps(files: &[(String, FileRefs)]) -> Vec<String> {
     for (rel, refs) in files {
         let owner = owner_of(rel);
         for backend in &refs.backends {
-            // New execution modules are shared unless they belong to that backend.
-            if rel.starts_with("src/exec/") && !rel.starts_with(&format!("src/exec/{backend}/")) {
+            // No shared code owns a concrete backend. Each adapter can only use its own.
+            let adapter = rel.starts_with("src/components/interp/") || rel.starts_with("src/components/jit_rt/");
+            if rel.starts_with("src/exec/") || (adapter && !rel.starts_with(&format!("src/components/{backend}/"))) {
                 violations.push(format!("{rel}: concrete backend dependency on {backend}"));
             }
         }
         for target in &refs.modules {
-            if rel.starts_with("src/exec/interp/frame/") && target == "vm" {
+            if rel.starts_with("src/components/interp/frame/") && target == "vm" {
                 violations.push(format!("{rel}: interpreter frames must not depend on VM assembly"));
                 continue;
             }
@@ -1150,28 +1158,35 @@ fn pure_cabi_crates_have_no_production_dependency_on_core() {
 #[test]
 fn shared_operations_and_backends_use_the_engine_boundary() {
     for (path, source) in [
-        ("src/exec/interp/frame/mod.rs", "use crate::vm::VmContext;"),
-        ("src/exec/interp/frame/state.rs", "use super::super::super::super::vm::VmCore;"),
-        ("src/exec/async_cont.rs", "use crate::exec::jit_rt::runtime::frame::JitFrame;"),
-        ("src/exec/task_sched/wait.rs", "use crate::exec::jit_rt::runtime;"),
+        ("src/components/interp/frame/mod.rs", "use crate::vm::VmContext;"),
+        ("src/components/interp/frame/state.rs", "use super::super::super::super::vm::VmCore;"),
+        ("src/exec/async_cont.rs", "use crate::components::jit_rt::runtime::frame::JitFrame;"),
+        ("src/exec/task_sched/wait.rs", "use crate::components::jit_rt::runtime;"),
         ("src/exec/ops/cast.rs", "use crate::interp::frame;"),
         ("src/exec/ops/object/array.rs", "use super::super::super::jit_rt::runtime;"),
         ("src/exec/call/args.rs", "use super::interp;"),
         ("src/exec/async_cont.rs", "use super::interp::frame::Frame;"),
-        ("src/exec/interp/run/mod.rs", "use crate::exec::{jit_rt, engine};"),
-        ("src/exec/jit_rt/helpers/call.rs", "use crate::exec::interp;"),
+        ("src/components/interp/run/mod.rs", "use crate::components::{jit_rt, api};"),
+        ("src/components/jit_rt/helpers/call.rs", "use crate::components::interp;"),
         ("src/exec/engine.rs", "use super::jit_rt::engine::ENGINE;"),
+        ("src/exec/engine.rs", "use crate::components::interp as local;"),
+        ("src/exec/engine.rs", "use z42_abi::component::InterpreterApi as Driver;"),
+        ("src/exec/engine.rs", "use z42_abi::component::JitCompilerApi;"),
+        ("src/exec/interp/future.rs", "use z42_interp::SuperInstr;"),
         ("src/exec/exception.rs", "use z42_interp as plans;"),
         ("src/exec/future/dispatch.rs", "fn f() { run!(z42_jit::entry()); }"),
-        ("src/exec/jit_rt/engine.rs", "use z42_interp::SuperInstr;"),
+        ("src/components/jit_rt/engine.rs", "use z42_interp::SuperInstr;"),
     ] {
-        assert_eq!(check_forbidden_deps(&[(path.into(), scan_source(path, source))]).len(), 1, "{path}");
+        let violations = check_forbidden_deps(&[(path.into(), scan_source(path, source))]);
+        // A concrete adapter import from exec also violates the domain-level ban.
+        let expected = if path.starts_with("src/exec/") && source.contains("crate::components::") { 2 } else { 1 };
+        assert_eq!(violations.len(), expected, "{path} {source}: {violations:?}");
     }
     for (path, source) in [
-        ("src/components/api.rs", "use crate::exec::{interp, jit_rt};"),
-        ("src/exec/interp/run/mod.rs", "use z42_interp::SuperInstr;"),
-        ("src/exec/jit_rt/engine.rs", "use crate::exec::jit_rt::runtime;"),
-        ("src/exec/engine.rs", "#[cfg(test)] use crate::exec::interp;"),
+        ("src/components/api.rs", "use crate::components::{interp, jit_rt};"),
+        ("src/components/interp/run/mod.rs", "use z42_interp::SuperInstr;"),
+        ("src/components/jit_rt/engine.rs", "use crate::components::jit_rt::runtime;"),
+        ("src/exec/engine.rs", "#[cfg(test)] use crate::components::interp;"),
     ] {
         assert!(check_forbidden_deps(&[(path.into(), scan_source(path, source))]).is_empty(), "{path}");
     }

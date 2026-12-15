@@ -69,11 +69,11 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
                     .ok_or_else(|| anyhow::anyhow!("missing interpreter code lease"))?;
                 ctx.core().exec().engines.retain_code(code);
                 let slices = components.lease::<InterpreterSlices>(INTERP_COMPONENT, ctx.core_arc())?.is_some();
-                let driver = crate::exec::engine::InterpreterDriver { api: *api, slices };
-                ctx.core().exec().engines.interpreter.set(driver)
+                let driver = InterpreterDriver { api: *api, slices };
+                ctx.core().execution_bindings().interpreter.set(driver)
                     .map_err(|_| anyhow::anyhow!("interpreter already attached"))?;
             }
-            ctx.core().exec().engines.register_baseline(&crate::exec::interp::engine::ENGINE)?;
+            ctx.core().exec().engines.register_baseline(&crate::components::interp::engine::ENGINE)?;
         }
         #[cfg(not(feature = "interp"))]
         {
@@ -89,9 +89,7 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
             let code = components.execution_code(ExecutionRole::Optimizing)
                 .ok_or_else(|| anyhow::anyhow!("JIT component has no code lease"))?;
             ctx.core().exec().engines.retain_code(code);
-            ctx.core().exec().engines.register_jit_compiler(
-                &crate::exec::jit_rt::engine::ENGINE, *compiler, *cfg,
-            )?;
+            bind_compiler(ctx, *compiler, *cfg)?;
             anyhow::ensure!(execution_registered(ctx, ExecMode::Jit), "JIT component did not register its execution engine");
         }
         #[cfg(not(feature = "jit"))]
@@ -105,7 +103,7 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
 
 pub(crate) fn engine_registry() -> crate::exec::EngineRegistry {
     #[cfg(all(test, feature = "interp"))]
-    let baseline = Some(&crate::exec::interp::engine::ENGINE as &'static dyn crate::exec::engine::BaselineEngine);
+    let baseline = Some(&crate::components::interp::engine::ENGINE as &'static dyn crate::exec::engine::BaselineEngine);
     #[cfg(not(all(test, feature = "interp")))]
     let baseline = None;
     crate::exec::EngineRegistry::new(baseline)
@@ -135,4 +133,42 @@ pub unsafe fn prepare_debugger(ctx: &VmContext) -> anyhow::Result<super::bridge:
     ctx.core().exec().engines.retain_code(code.clone());
     let controller = super::debugger_cabi::install(ctx, *interface, code.clone())?;
     Ok(DebugSession { controller, code })
+}
+
+#[cfg(feature = "external-interp")]
+pub(crate) struct InterpreterDriver {
+    pub api: z42_abi::component::InterpreterApi,
+    pub slices: bool,
+}
+
+/// Per-VM component tables. Publish the compiler and policy together before
+/// exposing the optimizing engine to callers. EngineRegistry owns code leases.
+#[derive(Default)]
+pub(crate) struct BackendInterfaces {
+    #[cfg(feature = "external-interp")]
+    pub(super) interpreter: std::sync::OnceLock<InterpreterDriver>,
+    #[cfg(feature = "jit")]
+    compiler: std::sync::OnceLock<CompilerBinding>,
+}
+
+#[cfg(feature = "jit")]
+pub(super) struct CompilerBinding {
+    pub(super) api: z42_abi::component::JitCompilerApi,
+    pub(super) config: crate::config::JitConfig,
+}
+
+#[cfg(feature = "jit")]
+impl BackendInterfaces {
+    pub(super) fn compiler(&self) -> Result<&CompilerBinding> {
+        self.compiler.get().ok_or_else(|| anyhow::anyhow!("JIT compiler not registered on this VM"))
+    }
+}
+
+#[cfg(feature = "jit")]
+pub(crate) fn bind_compiler(
+    ctx: &VmContext, compiler: z42_abi::component::JitCompilerApi, config: crate::config::JitConfig,
+) -> Result<()> {
+    ctx.core().execution_bindings().compiler.set(CompilerBinding { api: compiler, config })
+        .map_err(|_| anyhow::anyhow!("JIT compiler already registered"))?;
+    ctx.core().exec().engines.register_optimizing(&super::jit_rt::engine::ENGINE)
 }

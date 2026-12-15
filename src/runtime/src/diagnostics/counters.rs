@@ -9,7 +9,7 @@
 //!
 //! - `builtin_calls`         ← `exec::call::builtins::exec_builtin`
 //! - `native_calls`          ← `interp::ops::exec_ffi::ffi_call`
-//! - `jit_methods_compiled`  ← successful ordinary and OSR compiles in `exec::jit_rt::state`
+//! - `jit_methods_compiled`  ← successful ordinary and OSR compiles in `components::jit_rt::state`
 //! - `jit_compile_us_total`  ← successful ordinary compiles after taking the compiler lock,
 //!   through entry publication. Excludes lock wait, rejected attempts and OSR.
 //! - `jit_native_from_interp`← `interp::ops::exec_call` / `exec_vcall` native routing

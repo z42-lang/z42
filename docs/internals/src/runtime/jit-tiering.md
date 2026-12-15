@@ -1,6 +1,6 @@
 # JIT 分层与 OSR
 
-> **代码** `src/runtime/src/exec/jit_rt/state.rs` · `src/runtime/src/exec/interp/run/exec_support.rs` · `src/runtime/crates/z42-jit/src/translate/`
+> **代码** `src/runtime/src/components/jit_rt/state.rs` · `src/runtime/src/components/interp/run/exec_support.rs` · `src/runtime/crates/z42-jit/src/translate/`
 >
 > **相关** [惰性逐函数 JIT](jit.md) · [引擎内分层的后续设计](tiered-execution.md)
 
@@ -10,7 +10,7 @@
 
 调用未达阈值时继续解释执行，减少一次性函数的编译时间和代码页开销。
 
-**机制**（`exec/jit_rt/state.rs`）：
+**机制**（`components/jit_rt/state.rs`）：
 - **调用计数**：`JitSlot.count`（lock-free `fetch_add`，零 per-call 堆分配），入口函数与惰性函数同一套。
 - **三态槽**：`entry` 已填 = Compiled；`state == Rejected` = 不可编 / 编译失败的负缓存；其余 = Untried。
   Rejected 一次判定后缓存 → **不可编函数不再每次调用重扫 `jit_unsupported_reason`**（整函数指令走一遍），
@@ -118,7 +118,7 @@ backstop 完备。同样带 `Ref(Stack)` 守卫（arg 为 Ref → 不路由）�
 
 > 代码：`interp/run/exec_support.rs`（`try_osr`）与 `interp/frame/mod.rs`（`Frame.back_edge_count`）、
 > `z42-jit/src/translate/mod.rs`（`osr_entry`）、`z42-jit/src/compiler.rs`（`compile_fn_osr`）、
-> `exec/jit_rt/runtime/frame.rs`（`from_interp_regs`）、`exec/jit_rt/state.rs`（`resolve_osr_entry`）。
+> `components/jit_rt/runtime/frame.rs`（`from_interp_regs`）、`components/jit_rt/state.rs`（`resolve_osr_entry`）。
 
 ### 为什么 z42 做 OSR 特别简单
 

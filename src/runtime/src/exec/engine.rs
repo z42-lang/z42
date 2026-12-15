@@ -1,7 +1,7 @@
 //! Per-VM backend contracts. Compilers, code pages and backend frames stay in engines.
 use std::any::Any;
 use std::sync::OnceLock;
-use anyhow::{bail, Result};
+use anyhow::Result;
 use crate::zpkg::ExecMode;
 use crate::object::Value;
 use crate::metadata::{Function, Module};
@@ -240,20 +240,9 @@ pub(crate) trait BaselineEngine: Engine {
     ) -> Result<ExecOutcome>;
 }
 
-#[cfg(feature = "external-interp")]
-pub(crate) struct InterpreterDriver {
-    pub api: z42_abi::component::InterpreterApi,
-    pub slices: bool,
-}
-
 pub(crate) struct EngineRegistry {
-    #[cfg(feature = "external-interp")]
-    pub(crate) interpreter: OnceLock<InterpreterDriver>,
     baseline: OnceLock<&'static dyn BaselineEngine>,
-    jit_engine: OnceLock<&'static dyn Engine>,
-    jit_config: OnceLock<JitConfig>,
-    #[cfg(feature = "jit")]
-    jit_compiler: OnceLock<z42_abi::component::JitCompilerApi>,
+    optimizing: OnceLock<&'static dyn Engine>,
     tier: OnceLock<TierApi>,
     // Backend code must survive the trait objects and compiled-code owners above.
     code_leases: parking_lot::Mutex<Vec<std::sync::Arc<dyn Send + Sync>>>,
@@ -264,13 +253,8 @@ impl EngineRegistry {
         let baseline_cell = OnceLock::new();
         if let Some(engine) = baseline { let _ = baseline_cell.set(engine); }
         Self {
-            #[cfg(feature = "external-interp")]
-            interpreter: OnceLock::new(),
             baseline: baseline_cell,
-            jit_engine: OnceLock::new(),
-            jit_config: OnceLock::new(),
-            #[cfg(feature = "jit")]
-            jit_compiler: OnceLock::new(),
+            optimizing: OnceLock::new(),
             tier: OnceLock::new(),
             code_leases: Default::default(),
         }
@@ -278,36 +262,19 @@ impl EngineRegistry {
     pub(crate) fn register_baseline(&self, engine: &'static dyn BaselineEngine) -> Result<()> {
         self.baseline.set(engine).map_err(|_| anyhow::anyhow!("interpreter already registered"))
     }
-    pub(crate) fn register_jit(&self, engine: &'static dyn Engine, config: JitConfig) -> Result<()> {
-        self.jit_config.set(config).map_err(|_| anyhow::anyhow!("JIT policy already registered"))?;
-        self.jit_engine.set(engine).map_err(|_| anyhow::anyhow!("JIT already registered"))
-    }
     #[cfg(feature = "jit")]
-    pub(crate) fn register_jit_compiler(
-        &self,
-        engine: &'static dyn Engine,
-        compiler: z42_abi::component::JitCompilerApi,
-        config: JitConfig,
-    ) -> Result<()> {
-        self.jit_compiler.set(compiler).map_err(|_| anyhow::anyhow!("JIT compiler already registered"))?;
-        self.register_jit(engine, config)
-    }
-    #[cfg(feature = "jit")]
-    pub(crate) fn jit_compiler(&self) -> Result<z42_abi::component::JitCompilerApi> {
-        self.jit_compiler
-            .get()
-            .copied()
-            .ok_or_else(|| anyhow::anyhow!("JIT compiler not registered on this VM"))
+    pub(crate) fn register_optimizing(&self, engine: &'static dyn Engine) -> Result<()> {
+        self.optimizing.set(engine).map_err(|_| anyhow::anyhow!("JIT already registered"))
     }
     pub(crate) fn is_registered(&self, mode: ExecMode) -> bool {
-        match mode {
-            ExecMode::Interp => self.baseline.get().is_some(),
-            ExecMode::Jit => self.jit_engine.get().is_some(),
-            ExecMode::Aot => false,
-        }
+        self.engine(mode).is_some()
     }
-    pub fn jit_config(&self) -> Result<JitConfig> {
-        self.jit_config.get().copied().ok_or_else(|| anyhow::anyhow!("JIT policy not registered"))
+    fn engine(&self, mode: ExecMode) -> Option<&'static dyn Engine> {
+        match mode {
+            ExecMode::Interp => self.baseline.get().map(|engine| *engine as &dyn Engine),
+            ExecMode::Jit => self.optimizing.get().copied(),
+            ExecMode::Aot => None,
+        }
     }
     pub(crate) fn retain_code(&self, code: std::sync::Arc<dyn Send + Sync>) { self.code_leases.lock().push(code); }
     fn baseline(&self) -> Result<&'static dyn BaselineEngine> {
@@ -315,12 +282,12 @@ impl EngineRegistry {
     }
     fn invoke_mode(&self, mode: ExecMode, ctx: &VmContext, module: &Module,
         func: &Function, args: &[Value]) -> Result<ExecOutcome> {
-        match mode {
-            ExecMode::Interp => self.invoke(ctx, module, func, CallArgs::Values(args), &[]),
-            ExecMode::Jit => self.jit_engine.get().ok_or_else(|| anyhow::anyhow!("JIT backend unavailable on this VM"))?
-                .invoke(ctx, module, func, CallArgs::Values(args), &[]),
-            ExecMode::Aot => bail!("AOT mode is not implemented yet"),
-        }
+        let engine = self.engine(mode).ok_or_else(|| anyhow::anyhow!(match mode {
+            ExecMode::Interp => "no baseline engine registered on this VM",
+            ExecMode::Jit => "JIT backend unavailable on this VM",
+            ExecMode::Aot => "AOT mode is not implemented yet",
+        }))?;
+        engine.invoke(ctx, module, func, CallArgs::Values(args), &[])
     }
     pub fn tier(&self) -> Option<&TierApi> { self.tier.get() }
     pub fn install_tier(&self, tier: TierApi) -> Result<(), TierApi> { self.tier.set(tier) }
@@ -357,14 +324,6 @@ pub fn invoke_args(ctx: &VmContext, module: &Module, func: &Function,
 mod engine_tests;
 
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct JitConfig {
-    pub threshold: u32,
-    pub osr_threshold: u32,
-    pub interp_tierup: u32,
-    pub profile: bool,
-    pub debug_promote: bool,
-}
 
 #[cfg(feature = "debugger-hooks")]
 #[inline]

@@ -4,7 +4,7 @@
 
 crate 类型：component（纯 C ABI，Tier 2）。通过 `z42-abi` 的 `JitCompilerApi`（v2，要求检查 `jit_as_cast_checked` 的返回状态，Core 与组件需配套更新）、`JitVmLayout`、`JitSymbolSpan` 与 `JitFunctionIr` 为 `z42` Core 提供按需 Cranelift 机器码编译服务；生产依赖仅包含 `z42-abi` 与目标门控的 `cranelift-*`，不依赖 `z42` Core 或 `z42-zpkg`。
 
-运行时帧、helper、tier/OSR 调度与 IR 降级桥归属 Core `exec::jit_rt`，本 crate 仅负责把纯 C 布局 IR 翻译为目标机本地代码。
+运行时帧、helper、tier/OSR 调度与 IR 降级桥归属 Core `components::jit_rt`，本 crate 仅负责把纯 C 布局 IR 翻译为目标机本地代码。
 
 ## 功能索引
 
@@ -31,7 +31,7 @@ Linux 上可单独运行 `cargo test --manifest-path src/runtime/Cargo.toml -p z
 该测试记录普通函数与 OSR 入口的机器码长度，对两个编译器的代码所在页去重，并在依次销毁编译器后核对这些地址的可执行映射。
 范围仅限代码覆盖的页，不能用来推算 RSS 或整个后端的预留空间。
 
-完整端到端 JIT 执行与白盒回归测试位于 Core `exec::jit_rt::tests` 与 `tests/engine_components_static.rs`；架构门禁 `tests/architecture.rs` 锁定本 crate 保持在 `CABI_BACKENDS` 中，禁止任何对 `z42` Core 的生产依赖。
+完整端到端 JIT 执行与白盒回归测试位于 Core `components::jit_rt::tests` 与 `tests/engine_components_static.rs`；架构门禁 `tests/architecture.rs` 锁定本 crate 保持在 `CABI_BACKENDS` 中，禁止任何对 `z42` Core 的生产依赖。
 
 ## 关联文档
 

@@ -516,3 +516,12 @@ fn split_paths(s: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 #[path = "config_tests.rs"]
 mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JitConfig {
+    pub threshold: u32,
+    pub osr_threshold: u32,
+    pub interp_tierup: u32,
+    pub profile: bool,
+    pub debug_promote: bool,
+}

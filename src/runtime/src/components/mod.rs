@@ -20,6 +20,10 @@ mod instance;
 mod options;
 mod static_factories;
 mod backends;
+#[cfg(feature = "interp")]
+pub(crate) mod interp;
+#[cfg(feature = "jit")]
+pub(crate) mod jit_rt;
 mod backend_library;
 mod profiling;
 mod profiler_cabi;

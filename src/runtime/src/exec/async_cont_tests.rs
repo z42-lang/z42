@@ -143,7 +143,7 @@ fn inner_loop_yields_preserve_outer_continuation_pointer_o1() {
 
     let m = build_module(vec![inner, outer]);
     let vm = VmContext::new();
-    let initial = crate::exec::interp::run::exec_function(&vm, &m, &m.functions[1], &[]).unwrap();
+    let initial = crate::components::interp::run::exec_function(&vm, &m, &m.functions[1], &[]).unwrap();
     assert!(matches!(initial, ExecOutcome::Suspended));
 
     // Chain on first suspend: sentinel -> Inner -> Outer
@@ -176,38 +176,13 @@ fn inner_loop_yields_preserve_outer_continuation_pointer_o1() {
 ))]
 #[test]
 fn jit_suspend_inside_try_catch_bypasses_catch_and_resumes_cleanly() {
-    use crate::components::abi::{
-        ComponentInterface, ComponentStatus, InterfaceRef, JitCompilerApi,
-    };
-    use crate::exec::jit_rt::runtime::{
+    use crate::components::jit_rt::runtime::{
         frame::JitFrame,
         invoke::{call_entry, NativeOutcome},
     };
 
     fn ensure_jit(vm: &VmContext) {
-        if vm.core().exec().engines.jit_compiler().is_ok() {
-            return;
-        }
-        let desc = unsafe { &*z42_jit::z42_jit_init() };
-        let query = desc.query_interface.expect("z42-jit query_interface");
-        let mut iface = InterfaceRef::NONE;
-        let st = unsafe {
-            query(
-                core::ptr::null_mut(),
-                JitCompilerApi::ID,
-                JitCompilerApi::VERSION,
-                &mut iface,
-            )
-        };
-        assert!(st == ComponentStatus::OK && !iface.api.is_null());
-        let api = unsafe { *iface.api.cast::<JitCompilerApi>() };
-        vm.core()
-            .exec()
-            .engines
-            .register_jit_compiler(
-                &crate::exec::jit_rt::engine::ENGINE, api, crate::config::runtime_config().jit_config(),
-            )
-            .expect("register jit compiler");
+        crate::components::jit_rt::tests::test_support::ensure_baseline(vm).unwrap();
     }
 
     // GuardedAsync(): inside a `try` block with a wildcard `catch` returning -999,
@@ -263,7 +238,7 @@ fn jit_suspend_inside_try_catch_bypasses_catch_and_resumes_cleanly() {
     let m = build_module(vec![guarded]);
     let vm = VmContext::new();
     ensure_jit(&vm);
-    let rt = crate::exec::jit_rt::state::install(
+    let rt = crate::components::jit_rt::state::install(
         &vm,
         &m,
         crate::config::runtime_config().jit_config(),
@@ -341,9 +316,9 @@ fn fatal_boundary_rejects_both_interpreter_entry_forms() {
     let module = build_module(vec![function]);
     let f = &module.functions[0];
     let _ = crate::exec::stack_guard::fatal_error(&vm, "stop before invoke");
-    let error = crate::exec::interp::run_returning(&vm, &module, f, &[]).unwrap_err();
+    let error = crate::components::interp::run_returning(&vm, &module, f, &[]).unwrap_err();
     assert!(error.to_string().contains("stop before invoke"));
-    assert!(crate::exec::interp::run(&vm, &module, f, &[]).is_err());
+    assert!(crate::components::interp::run(&vm, &module, f, &[]).is_err());
 }
 
 #[test]

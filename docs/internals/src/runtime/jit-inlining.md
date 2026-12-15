@@ -1,12 +1,12 @@
 # JIT 内联与操作快路径
 
-> **代码** `src/runtime/crates/z42-jit/src/translate/` · `src/runtime/src/exec/jit_rt/`
+> **代码** `src/runtime/crates/z42-jit/src/translate/` · `src/runtime/src/components/jit_rt/`
 >
 > **相关** [惰性逐函数 JIT](jit.md) · [方法派发、JIT 桥接与内建调用](dispatch-and-jit-bridge.md) · [解释器和 JIT 的共享语义](interp-jit-semantics.md)
 
 生成码在守卫成立时直接执行常见操作。守卫失败时交给运行时 helper，保持同一套派发、初始化和 GC 语义。
 
-## `[Native]` 包装函数短路（`exec/jit_rt/runtime/forward.rs`）
+## `[Native]` 包装函数短路（`components/jit_rt/runtime/forward.rs`）
 
 `[Native("__x")] extern` 方法的包装函数（`%d = builtin __x(%0, …); ret %d`）在两个引擎里都按函数折叠：
 调用解析到它时直接从调用者寄存器跑 builtin，不建包装函数的帧。识别规则、为什么在 VM 链接期而不在编译器里做、
@@ -104,7 +104,7 @@ golden `src/tests/strings/str_intrinsics_jit` 覆盖真实编译器与标准库�
 ## 动态类型站点的算术 / 比较 guard 内联
 
 > `translate/arith.rs::emit_arith_guarded_binop`、`translate/compare.rs::emit_cmp_guarded`（发射）、
-> `exec/jit_rt/helpers/arith.rs::jit_eq_str` / `jit_add_str`（窄 helper）、单测 `exec/jit_rt/tests/arith_guard_tests.rs`。
+> `components/jit_rt/helpers/arith.rs::jit_eq_str` / `jit_add_str`（窄 helper）、单测 `components/jit_rt/tests/arith_guard_tests.rs`。
 
 静态类型谓词（`is_int_typed` 等）覆盖不到的站点——`reg_types` 为 `Unknown` / 混合的寄存器上的
 `Add`/`Sub`/`Mul`/`Eq`/`Ne`/`Lt`/`Le`/`Gt`/`Ge`——此前整族落到胖 helper（`jit_add` 等：frame/ctx/dst/a/b
@@ -132,7 +132,7 @@ Str+int 拼接、Str 与 int 排序比较）逐例双引擎对照。
 
 > `translate/field_ic.rs`（守卫、读写、引用写的屏障判定）+ `translate/hoist.rs`（循环内的守卫 hoist）+
 > `metadata/dispatch/ic.rs`（`FieldIC` 载荷）+ `object/storage.rs`（`obj_jit_layout`）+
-> `object/value/ref_word.rs`（种类表）。慢路径：`exec/jit_rt/helpers/object_field.rs`（`jit_field_get` / `jit_field_set`，
+> `object/value/ref_word.rs`（种类表）。慢路径：`components/jit_rt/helpers/object_field.rs`（`jit_field_get` / `jit_field_set`，
 > 经 [objops](interp-jit-semantics.md#对象操作objops) 与解释器同一份语义）。
 
 ### 为什么

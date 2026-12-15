@@ -63,6 +63,7 @@ pub struct VmCore {
     pub(crate) vm_thread_stack_size: usize,
     /// Shared execution state, including engine registrations and backend code lifetime.
     exec: crate::exec::ExecState,
+    execution_bindings: crate::components::api::BackendInterfaces,
     pub(crate) object_protocol: crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError>,
     /// Owned heap. Its root providers keep Weak<VmCore> to avoid ownership cycles.
     /// Metadata and interop providers remain alive until after heap teardown.
@@ -125,6 +126,7 @@ impl VmCore {
     #[inline] pub(crate) fn object_protocol(&self) -> &crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError> { &self.object_protocol }
     #[inline] pub(crate) fn profiling(&self) -> &crate::components::api::ProfilingState { &self.profiling }
     #[inline] pub(crate) fn components(&self) -> &std::sync::OnceLock<crate::components::api::VmComponents> { &self.components }
+    #[inline] pub(crate) fn execution_bindings(&self) -> &crate::components::api::BackendInterfaces { &self.execution_bindings }
     #[inline] pub(crate) fn exec(&self) -> &crate::exec::ExecState { &self.exec }
     #[inline] pub fn heap(&self) -> &Heap { &self.heap }
     #[inline] pub fn runtime(&self) -> &crate::metadata::RuntimeState { &self.runtime }
@@ -215,6 +217,7 @@ impl VmContext {
         // heap → strong-Arc loop = leak). Weak.upgrade() per call.
         let core: Arc<VmCore> = Arc::new(VmCore {
             components: std::sync::OnceLock::new(),
+            execution_bindings: Default::default(),
             profiling: Default::default(),
             threads: crate::threads::ThreadState::new(
                 config.safepoint_throttle, crate::diagnostics::poll_sampling,

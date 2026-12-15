@@ -667,7 +667,7 @@ fn profile_interp_calls() {
         &path, std::path::Path::new(&path).parent(), &*options.vfs, crate::config::runtime_config(),
     );
     let program = LoadedProgram::load_file_with_package_search(&path, search, None, options).unwrap();
-    let counts = crate::exec::interp::call_probe::measure(|| program.run_entry(Some(&entry)).unwrap());
+    let counts = crate::components::interp::call_probe::measure(|| program.run_entry(Some(&entry)).unwrap());
     println!("{entry} {counts:?}");
 }
 

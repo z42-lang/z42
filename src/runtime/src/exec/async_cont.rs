@@ -284,7 +284,7 @@ pub(crate) fn resume_continuation_with_input(
     }
 }
 
-pub(super) fn resolve_continuation_fn<'a>(
+pub(crate) fn resolve_continuation_fn<'a>(
     ctx: &'a VmContext,
     module: &'a Module,
     meta: &ContinuationMeta,

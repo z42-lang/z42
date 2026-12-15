@@ -1,12 +1,12 @@
 # 惰性逐函数 JIT（lazy per-function compilation）
 
-> **代码** `src/runtime/src/exec/jit_rt/` · `src/runtime/crates/z42-jit/src/`
+> **代码** `src/runtime/src/components/jit_rt/` · `src/runtime/crates/z42-jit/src/`
 
 ## 配置输入
 
 JIT 接收核心库的 `exec::JitConfig` 作为输入。门面 `RuntimeConfig::jit_config` 转换已解析的调用阈值、OSR 阈值、解释器入口升层阈值、profile 与 promotion-debug 标记；`engine_assembly` 的注册适配函数在原运行边界传入。解析、默认值和配置优先级仍集中在门面，后端不读取全局 RuntimeConfig。
 
-`exec::jit_rt::state::install(ctx, module, config)` 保持每 VM 一个 tier，首次发布后重装沿用同一对象；后续 config 参数不会热改已有 tier。JitRuntime 保存分层输入，LazyCompiler 保存输出/翻译选项，翻译器显式接收 debug 标记。配置归属调整不改变编译阈值、OSR、支持的指令或回落协议。
+`components::jit_rt::state::install(ctx, module, config)` 保持每 VM 一个 tier，首次发布后重装沿用同一对象；后续 config 参数不会热改已有 tier。JitRuntime 保存分层输入，LazyCompiler 保存输出/翻译选项，翻译器显式接收 debug 标记。配置归属调整不改变编译阈值、OSR、支持的指令或回落协议。
 
 ## 按需编译
 
@@ -83,7 +83,7 @@ flowchart TD
     U --> R
 ```
 
-伪代码（`JitRuntime::resolve_fn_by_id_thr`，`exec/jit_rt/state.rs`；`thr = 0` 即不分层、立刻编；`vm` 是调用线程的上下文）：
+伪代码（`JitRuntime::resolve_fn_by_id_thr`，`components/jit_rt/state.rs`；`thr = 0` 即不分层、立刻编；`vm` 是调用线程的上下文）：
 
 ```rust
 fn resolve_fn_by_id_thr(&self, vm, id, thr) -> Option<&FnEntry> {
@@ -109,7 +109,7 @@ fn resolve_fn_by_id_thr(&self, vm, id, thr) -> Option<&FnEntry> {
 `resolve_fn_by_name(vm, name)` = `id_by_name(vm, name) → resolve_fn_by_id(vm, id)`。
 
 **入口函数**无调用者触发，故 `jit::run_fn` 在执行前显式 `resolve_fn_by_name(entry)` 先编它。`jit::run` 先
-`exec::jit_rt::state::install`（每 VM 一个 JIT；已装则复用，换模块则报错），再清静态字段、跑入口。
+`components::jit_rt::state::install`（每 VM 一个 JIT；已装则复用，换模块则报错），再清静态字段、跑入口。
 
 ## 为什么「编译时运行中的调用者不崩」
 
@@ -129,7 +129,7 @@ VM 的每条线程都跑 JIT 代码：主线程和 `__thread_spawn` 的 worker�
 - **编译**：在调用线程上、`Mutex<CabiCompiler>` 锁内进行，`OnceLock` 双重检查 → 同一函数只 `define` 一次、
   无数据竞争。等锁的线程**不 park**：调用方可能在 resolve 期间手握只在 Rust 局部变量里的值（`jit_obj_new` 刚分配、
   ctor 还没跑的实例），park 期间跑的回收看不到它。持锁方在锁内不到 safepoint、不等回收——翻译器只探查已加载的东西
-  （`exec/jit_rt/lookup.rs`），可能加载包或运行初始化器的 token 解析与 `chained_forward` 查找都在拿锁之前完成——
+  （`components/jit_rt/lookup.rs`），可能加载包或运行初始化器的 token 解析与 `chained_forward` 查找都在拿锁之前完成——
   所以等待以一次编译为上界，与 VM 其他内部锁同一立足点。代价：GC 请求要等排在编译锁上的线程轮完。
 - **发布**：`compile_fn` 返回前 cranelift 已把代码页改为可执行、刷 icache 并对所有线程做流水线同步
   （`wasmtime_jit_icache_coherence::pipeline_flush_mt`）；之后 `OnceLock::set`（release）发布，别的线程 `get`

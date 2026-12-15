@@ -97,7 +97,7 @@ pub mod config;
 #[doc(hidden)]
 pub mod components;
 #[cfg(all(test, feature = "interp"))]
-pub(crate) use crate::exec::interp;
+pub(crate) use crate::components::interp;
 
 #[cfg(all(feature = "shared-core", any(feature = "mimalloc-alloc", feature = "dhat-heap")))]
 compile_error!("shared-core runtime packs require the system allocator; custom allocators belong to a final static host");

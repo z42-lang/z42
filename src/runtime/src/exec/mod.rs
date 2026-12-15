@@ -125,7 +125,8 @@ pub use call::{
 pub mod stack;
 pub(crate) mod engine;
 pub(crate) use engine::EngineRegistry;
-pub use engine::{Engine, JitConfig, OsrState, TierApi, TierBackend, TierTarget,
+pub use crate::config::JitConfig;
+pub use engine::{Engine, OsrState, TierApi, TierBackend, TierTarget,
     invoke, invoke_args, invoke_mode};
 
 mod init;
@@ -143,9 +144,3 @@ pub use thread_state::{ThreadExecState, current_tier, push_frame, refresh_tier};
 pub(crate) mod async_cont;
 #[cfg(feature = "interp")]
 pub(crate) mod task_sched;
-
-#[cfg(feature = "interp")]
-pub(crate) mod interp;
-
-#[cfg(feature = "jit")]
-pub(crate) mod jit_rt;

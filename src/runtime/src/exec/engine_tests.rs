@@ -132,3 +132,26 @@ fn neutral_tier_pointer_preserves_compiled_context_head_layout() {
     #[cfg(feature = "jit")]
     assert_eq!(std::mem::offset_of!(JitHead, jit), std::mem::offset_of!(ExpectedHead, jit));
 }
+
+#[cfg(feature = "jit")]
+#[test]
+fn mode_selection_uses_the_same_call_contract_without_replacing_the_baseline() {
+    struct Probe(i64);
+    impl Engine for Probe {
+        fn invoke(&self, _: &VmContext, _: &Module, _: &Function, args: CallArgs<'_>, types: &[String])
+            -> Result<ExecOutcome> {
+            assert!(types.is_empty());
+            let CallArgs::Values([Value::I64(input)]) = args else { panic!("expected one argument") };
+            Ok(ExecOutcome::Returned(Some(Value::I64(input + self.0))))
+        }
+    }
+    let ctx = VmContext::new();
+    let m = module(false);
+    let registry = &ctx.core().exec().engines;
+    registry.register_optimizing(&Probe(7)).unwrap();
+    assert!(registry.register_optimizing(&Probe(20)).is_err());
+    let run = |mode| returned(invoke_mode(&ctx, mode, &m, &m.functions[0], &[Value::I64(35)]));
+    assert_eq!(run(ExecMode::Jit), Value::I64(42));
+    assert_eq!(run(ExecMode::Interp), Value::I64(35));
+    assert!(!VmContext::new().core().exec().engines.is_registered(ExecMode::Jit));
+}
