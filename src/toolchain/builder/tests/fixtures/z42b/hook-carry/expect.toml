@@ -1,3 +1,4 @@
+# 模拟含 libraries、compiler、toolchain 的临时构建树，toolchain/z42.toml 是目录。
 desc = "依赖库携带的双能力插件在消费工程中同时加载 hook 与 analyzer"
 [[step]]
 args = ["build", "{case}/lib/hooks/z42.z42.toml"]
