@@ -32,6 +32,13 @@ int _selfcheckRuntimeCargo() {
     _runtimeCargoExpect(_componentAliasProc(tree, "z42-static-providers").Arg("--offline"), "portable providers");
     int stat = _componentBuildStaticLibraries(tree, _detectHostRid(), "release");
     if (stat != 0) { throw new Exception("runtime Cargo aliases: static archive build failed"); }
+    string dirStatic = _componentPlatformOut(tree, _detectHostRid(), "release", false);
+    string flags = File.ReadAllText(Path.Join(dirStatic, "z42-link.txt"));
+    File.Delete(Path.Join(dirStatic, "z42-link.txt"));
+    if (_componentBuildStaticLibraries(tree, _detectHostRid(), "release") != 0
+        || flags.Length == 0 || File.ReadAllText(Path.Join(dirStatic, "z42-link.txt")) != flags) {
+        throw new Exception("runtime Cargo: cached static link flags changed");
+    }
     _runtimeCargoExpect(_componentAliasProc(tree, "z42-test-dyn").Arg("--workspace").Arg("--doc")
         .Arg("--offline").Arg("--target-dir").Arg(Path.Join(tree, "docs")), "workspace doctests");
     // Cargo must discover z42-test-dyn through cwd before it can dispatch the doctest command.

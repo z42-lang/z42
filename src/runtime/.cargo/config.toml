@@ -77,7 +77,7 @@ z42-mobile-dynamic-android = ["z42-dyn", "-p", "z42", "-p", "z42-profiler", "-p"
 # 静态基座：显式 prefer-dynamic=no + release 关 LTO（profile 名不变，输出目录不动）。
 z42-static = [
     "build", "--locked",
-    "--config", "build.rustflags=['-C','prefer-dynamic=no']",
+    "--config", "build.rustflags=['-C','prefer-dynamic=no','--print=native-static-libs']",
     "--config", "profile.release.lto=false",
 ]
 # 静态嵌入图（--lib --examples；example z42 = 最终静态归档）。移动由调用方追加 --target。
