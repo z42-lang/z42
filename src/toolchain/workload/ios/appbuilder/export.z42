@@ -12,21 +12,21 @@ using Std.IO;
 // Public cross-package entry — `z42 export ios` (launcher_export.z42) delegates here.
 public static class IosExport {
     public static void Generate(string outputDir, string name, string bundleId,
-                                string displayName, string minIos, string zpkgSrc, string sdkDir, bool launchArgs = false, bool copyPayload = true) {
-        _generateIosProject(outputDir, name, bundleId, displayName, minIos, zpkgSrc, sdkDir, launchArgs, copyPayload);
+                                string displayName, string minIos, string zpkgSrc, string sdkDir, bool launchArgs = false, bool copyPayload = true, bool stagedConfig = false) {
+        _generateIosProject(outputDir, name, bundleId, displayName, minIos, zpkgSrc, sdkDir, launchArgs, copyPayload, stagedConfig);
     }
 }
 
 // Generate the full iOS project tree under outputDir.
 void _generateIosProject(string outputDir, string name, string bundleId,
-                         string displayName, string minIos, string zpkgSrc, string sdkDir, bool launchArgs, bool copyPayload) {
+                         string displayName, string minIos, string zpkgSrc, string sdkDir, bool launchArgs, bool copyPayload, bool stagedConfig) {
     string projDir  = Path.Join(outputDir, name + ".xcodeproj");
     string srcDir   = Path.Join(outputDir, name);
     Directory.Create(projDir);
     Directory.Create(srcDir);
 
     bool hasConfig = copyPayload ? _iosCopyApplication(zpkgSrc, srcDir)
-        : zpkgSrc.Length > 0 && File.Exists(zpkgSrc.Substring(0, zpkgSrc.Length - 5) + ".runtimeconfig.toml");
+        : stagedConfig || zpkgSrc.Length > 0 && File.Exists(zpkgSrc.Substring(0, zpkgSrc.Length - 5) + ".runtimeconfig.toml");
 
     string framework = Path.Join(sdkDir, "native/z42.framework");
     if (!Directory.Exists(framework)) { framework = Path.Join(sdkDir, "z42.framework"); }

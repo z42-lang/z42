@@ -136,3 +136,13 @@ args = ["export", ".", "--rid", "ios-arm64", "--sdk-ver", "../bad", "--skeleton"
 exit = 2
 stderr_contains = ["invalid --sdk-ver"]
 absent = ["bad-sdk"]
+
+[[step]]
+args = ["run", ".", "--rid", "browser-wasm", "--set", "gc-mode=invalid", "--no-install"]
+exit = 2
+stderr_contains = ["invalid gc-mode"]
+
+[[step]]
+args = ["run", ".", "--rid", "iossim-arm64", "--config", "unsupported.toml", "--no-install"]
+exit = 2
+stderr_contains = ["unsupported runtime setting", "crash-dir"]

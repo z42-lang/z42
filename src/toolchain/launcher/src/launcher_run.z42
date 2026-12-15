@@ -65,7 +65,7 @@ void _printRunHelp() {
     Console.WriteLine("  --release                build with release profile (default: debug)");
     Console.WriteLine("  --mode <interp|jit>      execution mode");
     Console.WriteLine("  --config <file>          runtime config file");
-    Console.WriteLine("  --set <key>=<value>      set a runtime setting for this run (repeatable)");
+    Console.WriteLine("  --set <key>=<value>      runtime override (Web/mobile: gc-mode; repeatable)");
     Console.WriteLine("  -h, --help               show this help");
 }
 
@@ -336,7 +336,7 @@ string _buildAndResolveRun(string manifest, string binName, bool isRelease, bool
     if (!reuse) {
         string[] args = isRelease ? new string[]{ "build", manifest, "--release", "--quiet" }
             : new string[]{ "build", manifest, "--quiet" };
-        errCode = _forwardZ42c(args);
+        errCode = _compileApplication(pm, manifest, _hostRid(), "", args);
         if (errCode != 0) { return ""; }
     }
 
@@ -349,6 +349,7 @@ string _buildAndResolveRun(string manifest, string binName, bool isRelease, bool
         errCode = 1;
         return "";
     }
+    if (reuse && !_checkApplication(zpkg, target, "run", false)) { errCode = 1; return ""; }
     return zpkg;
 }
 

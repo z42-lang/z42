@@ -380,6 +380,8 @@ kind    = "plugin"
 
 ## 写一个 Hook
 
+单入口应用在 `[plugins]` 显式声明 hook 插件后，`z42 build` 和需要编译的 `z42 run`、`z42 export`、普通 `z42 publish` 会执行编译前后的钩子。直接运行 `z42c build` 只负责脚本编译。测试钩子可从 `ctx.Target.Rid` 和 `ctx.Target.Profile` 检查本次目标。
+
 hook 插件接进 **z42b** 的构建编排。契约在 **`z42.build`**（`BuildHooks` 基类，八个头相位的
 `Before*` / `After*` 虚方法 + `ProvideNative`）；override 需要的钩子，默认 no-op：
 

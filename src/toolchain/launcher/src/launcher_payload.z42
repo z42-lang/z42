@@ -5,6 +5,7 @@ using Std.Collections;
 using Std.Json;
 using Z42.Build;
 using Z42.Package;
+using Z42.Project;
 
 // One host directory has one active application, even when --bin changes.
 // Keep the receipt at the project root, outside Android assets and iOS resources.
@@ -14,13 +15,13 @@ sealed class PlatformPayload {
     public JsonValue Libraries = JsonValue.OfArray();
 
     public PlatformPayload(string output, string app, string sdk, string appDir, string libDir,
-                           bool sharedSdk = false, bool allowMissing = false, ZpkgInfo info = null) {
+                           bool sharedSdk = false, bool allowMissing = false, ZpkgInfo info = null, string overridePath = "") {
         this._output = output;
         if (info == null) { info = ZpkgReader.Open(File.ReadAllBytes(app), app); }
         if (info == null || !info.Packed) { throw new Exception("packed package required: " + app); }
         this._copies = new DeploymentCopies(output, "app", ".z42-platform-");
         this._copies.Add(Path.Join(appDir, "app.zpkg"), app, info.Data);
-        string config = app.Substring(0, app.Length - 5) + ".runtimeconfig.toml";
+        string config = overridePath.Length > 0 ? overridePath : app.Substring(0, app.Length - 5) + ".runtimeconfig.toml";
         if (File.Exists(config)) {
             this._copies.Add(Path.Join(appDir, "app.runtimeconfig.toml"), config, File.ReadAllBytes(config));
         }
@@ -65,4 +66,43 @@ sealed class PlatformPayload {
         Directory.Create(this._output);
         this._copies.Apply();
     }
+}
+
+// Reuse is explicit. Never rebuild or silently run a different application.
+bool _checkApplication(string path, string expected, string verb, bool packed) {
+    try {
+        ZpkgInfo info = ZpkgReader.Open(File.ReadAllBytes(path), path);
+        if (info == null || !info.IsExe) { throw new Exception("invalid application package: " + path); }
+        if (info.Name != expected) {
+            throw new Exception("expected application " + expected + ", found " + info.Name + " in " + path);
+        }
+        if (packed && !info.Packed) { throw new Exception("packed package required: " + path); }
+        foreach (var rel in ZpkgReader.ReadIndexedZbcRels(info)) {
+            if (!DeploymentCopies.IsRelativePath(rel)) { throw new Exception("unsafe indexed module: " + rel); }
+            string module = Path.Join(Path.GetDirectoryName(path), rel);
+            if (!File.Exists(module)) { throw new Exception("missing indexed module: " + module); }
+        }
+        return true;
+    } catch (Exception e) {
+        ConsoleError.WriteLine("z42 " + verb + " --no-build: " + e.Message);
+        return false;
+    }
+}
+
+// Check all selected executables before the first apphost is written.
+bool _checkPublishApps(ProjectManifest pm, string manifest, string bin) {
+    string dir = Path.GetDirectoryName(manifest);
+    string dist = BuildLayout.Resolve(pm, dir.Length > 0 ? dir : ".", true).DistDir;
+    int n = pm.ExeCount == 0 ? 1 : pm.ExeCount;
+    for (int i = 0; i < n; i++) {
+        string name = pm.ExeCount == 0 ? pm.Project.Name : pm.Exes[i].Name;
+        if (bin.Length > 0 && name != bin) { continue; }
+        string path = Path.Join(dist, name + ".zpkg");
+        if (!File.Exists(path)) {
+            ConsoleError.WriteLine("z42 publish: built zpkg not found: " + path);
+            return false;
+        }
+        if (!_checkApplication(path, name, "publish", false)) { return false; }
+    }
+    return true;
 }
