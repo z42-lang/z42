@@ -249,4 +249,4 @@
   就 `new` 不出来。顶层标 `private` / `protected` 直接报错。
 - **`partial`** 把一个类型拆到几个文件；每段都要写 `partial`，必须同包同 namespace 同种类。
 
-下一章讲**特性与反射入门**——怎么用内置 attribute，以及 `typeof` / `GetType` 和成员查询。
+接下来通过[自定义转换与拆箱](conversions.md)学习怎样在类型之间传递值。

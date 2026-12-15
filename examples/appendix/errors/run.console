@@ -1,0 +1,8 @@
+$ z42 run bad.z42
+z42c build: 3 error(s) in bad.z42
+  bad.z42(4,27): E0415: cannot assign to readonly field `Id` outside constructor
+  bad.z42(7,30): E0478: `s` is marked `?` and may be null here — check it before dereferencing (e.g. `if (s != null) { … }`)
+  bad.z42(11,14): E0439: cannot implicitly convert 'Int32' to 'Byte'; an explicit conversion exists (are you missing a cast?)
+[exit: 1]
+$ z42 run main.z42
+1 0 10

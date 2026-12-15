@@ -1,0 +1,10 @@
+[project]
+name = "booking-app"
+version = "0.1.0"
+kind = "exe"
+
+[sources]
+include = ["src/**/*.z42"]
+
+[dependencies]
+booking-lib = { path = "../lib" }

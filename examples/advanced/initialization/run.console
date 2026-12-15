@@ -1,0 +1,7 @@
+$ cd app
+$ z42 run
+main
+module
+type
+ticket 1
+ticket 2

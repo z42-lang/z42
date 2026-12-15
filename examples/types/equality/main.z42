@@ -1,0 +1,28 @@
+using Std.IO;
+using Std.Collections;
+
+class Seat : IEquatable {
+    public readonly int Row;
+    public readonly int Number;
+    public Seat(int row, int number) { this.Row = row; this.Number = number; }
+    public bool Equals(Seat other) {
+        return other != null && this.Row == other.Row && this.Number == other.Number;
+    }
+    public override bool Equals(object other) {
+        if (other is Seat seat) { return this.Equals(seat); }
+        return false;
+    }
+    public override int GetHashCode() { return this.Row * 31 + this.Number; }
+}
+
+void Main() {
+    Seat booked = new Seat(3, 8);
+    Seat query = new Seat(3, 8);
+    Dictionary<Seat, string> names = new Dictionary<Seat, string>();
+    names[booked] = "Lin";
+    Console.WriteLine(Object.ReferenceEquals(booked, query));
+    Console.WriteLine(booked.Equals(query));
+    Console.WriteLine(booked.GetHashCode() == query.GetHashCode());
+    Console.WriteLine(names[query]);
+    Console.WriteLine(names.ContainsKey(new Seat(3, 9)));
+}

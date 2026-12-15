@@ -151,6 +151,10 @@ public override string ToString() => $"Point({X}, {Y})";
 
 `override` 的完整规则、以及 `Equals` / `GetHashCode` 要一起重写的道理，下一章讲继承时再说。
 
+## 共享常量和实例只读字段
+
+同一种票的起始编号可声明为 `public const int First = 1;`，通过 `Ticket.First` 读取。每张票的实际编号各不相同，声明为 `public readonly int Id;`，在构造器中给 `this.Id` 赋值。构造完成后再写入会报错，见[错误示例与修正](../appendix/errors.md)。
+
 ## 小结
 
 - 类把**数据和行为**绑在一起；`new` 造对象，构造器负责初始化。

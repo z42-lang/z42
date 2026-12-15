@@ -17,6 +17,8 @@ var b = new Box(height: 30, width: 50);              // 构造函数
 
 ## 规则
 
+实参包含副作用时，请先核对[求值顺序](evaluation.md)。
+
 | 规则 | 说明 |
 |---|---|
 | 位置实参必须在命名实参**之前** | 命名之后再出现位置实参 → 该实参落到下一个空位，通常报错 |
@@ -79,22 +81,7 @@ Painter.K(s: "x");                      // 同 arity 重载，按名字选
 **形参名是包 API 的一部分**：改一个 `public` 方法的形参名，会让别的包里按旧名写的命名实参编不过
 （对标 C#）。
 
-### 机制
-
-形参名在 zpkg 里——SIGS 段每个形参都有 `name_str_idx`（zbc 1.25 起恒写）。读包一侧这样用：
-
-| 环节 | 做法 |
-|---|---|
-| `TsigReconcile._params`（读包时从 SIGS 重建导出签名） | 取 SIGS 的形参源名（缺失才回落 `p{i}`） |
-| `ImportedSymbolLoader._fillParamMeta` | 填默认值 / caller 宏，同批填 `Z42FuncType.ParamNames` |
-| `CallParams`（名字 → 第几个形参） | 唯一出处：本地看 `MethodDecl`，导入看 `ParamNames`（`_adaptArgs` 与 `OverloadResolver.Map` 共用） |
-| `_adaptArgs` 补缺位 | 导入缺位走 `_crossPkgDefault`（与位置调用的跨包补位同一条）；`params` 尾位补空数组 |
-
-名字只在读包时重建进内存里的签名，**不写入任何新字节**，零格式变化。
-
-导入的自由函数同样拿得到默认值：参数默认值以 `$Default` 哨兵挂在
-`IrFunction.ParamAttrs` 上，类成员（`IrGenMemberEmitter`）与自由函数（`IrGenAuxEmitter`）两条发射路径都要填，
-跨包 `Label("a")` 对 `Label(string text, int width = 8, …)` 才能补上默认值（否则报 `E1005`）。
+从其他包导入的方法和自由函数也可以使用命名实参。跳过可选形参时采用声明中的默认值，省略 `params` 尾参时传入空数组。
 
 ## 与赋值实参的区分
 
