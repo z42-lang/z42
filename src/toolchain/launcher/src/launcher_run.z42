@@ -74,7 +74,7 @@ void _cmdRun(string[] rest) {
     int vrc = _validateRunOptions(opt);
     if (vrc != 0) { Environment.Exit(vrc); return; }
 
-    if (opt.Rid.Length == 0 || opt.Rid == "host") { opt.Rid = _hostRid(); }
+    opt.Rid = opt.Rid.Length == 0 ? _hostRid() : _targetRid(opt.Rid);
     if (opt.Rid != _hostRid()) {
         Environment.Exit(_runPlatform(opt)); return;
     }
@@ -165,7 +165,7 @@ string _resolveRunTarget(RunOptions opt, ref int errCode) {
         return _buildAndResolveRun(sfManifest, "", opt.Release, opt.Reuse, ref errCode);
     }
     if (opt.App.Length == 0 || _isSourceProject(opt.App)) {
-        string manifest = _resolveRunManifest(opt.App, opt.Package);
+        string manifest = _resolveProjectManifest(opt.App, opt.Package);
         if (manifest.Length == 0) { errCode = 2; return ""; }
         if (!_loadLaunchSettings(manifest, opt, new LaunchSettings())) { errCode = 2; return ""; }
         if (opt.Example.Length > 0) {
@@ -211,23 +211,23 @@ bool _isSourceProject(string app) {
 }
 
 // 解析 `z42 run` 的清单：无 `-p` 走默认单工程定位；有 `-p` 在目标或外层 workspace 中按包名/相对目录选取。
-string _resolveRunManifest(string given, string pkgOpt) {
-    if (pkgOpt.Length == 0) { return _resolveSingleManifest("run", given); }
+string _resolveProjectManifest(string given, string pkgOpt, string verb = "run") {
+    if (pkgOpt.Length == 0) { return _resolveSingleManifest(verb, given); }
     ManifestLocation loc = ManifestLocator.FromArgument(given);
     if (!loc.IsFound()) {
         ConsoleError.WriteLine(ManifestLocator.ArgumentError(loc, given));
         return "";
     }
     if (loc.Kind == ManifestLocateKind.Workspace) {
-        return _selectWorkspaceMember("run", loc.ManifestPath, pkgOpt);
+        return _selectWorkspaceMember(verb, loc.ManifestPath, pkgOpt);
     }
     string projDir = Path.GetDirectoryName(loc.ManifestPath);
     if (projDir.Length == 0) { projDir = "."; }
     string wsToml = WorkspaceLayout.FindWorkspaceFor(projDir);
-    if (wsToml.Length > 0) { return _selectWorkspaceMember("run", wsToml, pkgOpt); }
+    if (wsToml.Length > 0) { return _selectWorkspaceMember(verb, wsToml, pkgOpt); }
     ProjectManifest pm = ManifestLoader.Load(loc.ManifestPath);
     if (pm.Project.Name == pkgOpt) { return loc.ManifestPath; }
-    ConsoleError.WriteLine("z42 run: --package `" + pkgOpt + "` not found (current project is `"
+    ConsoleError.WriteLine("z42 " + verb + ": --package `" + pkgOpt + "` not found (current project is `"
         + pm.Project.Name + "` and is not in a workspace)");
     return "";
 }
@@ -344,11 +344,11 @@ string _buildAndResolveRun(string manifest, string binName, bool isRelease, bool
     return zpkg;
 }
 
-string _selectExeTarget(ProjectManifest pm, string binName) {
+string _selectExeTarget(ProjectManifest pm, string binName, string verb = "run") {
     if (pm.ExeCount == 1 && binName.Length == 0) { return pm.Exes[0].Name; }
     if (pm.ExeCount > 0) {
         if (binName.Length == 0) {
-            ConsoleError.WriteLine("z42 run: the project has several [[exe]] targets; pick one with --bin <name>:");
+            ConsoleError.WriteLine("z42 " + verb + ": the project has several [[exe]] targets; pick one with --bin <name>:");
             _listExes(pm);
             return "";
         }
@@ -357,12 +357,12 @@ string _selectExeTarget(ProjectManifest pm, string binName) {
             if (pm.Exes[j].Name == binName) { return binName; }
             j = j + 1;
         }
-        ConsoleError.WriteLine("z42 run: --bin " + binName + " is not a declared [[exe]] target; valid:");
+        ConsoleError.WriteLine("z42 " + verb + ": --bin " + binName + " is not a declared [[exe]] target; valid:");
         _listExes(pm);
         return "";
     }
     if (binName.Length > 0 && binName != pm.Project.Name) {
-        ConsoleError.WriteLine("z42 run: --bin `" + binName + "` does not match project `"
+        ConsoleError.WriteLine("z42 " + verb + ": --bin `" + binName + "` does not match project `"
             + pm.Project.Name + "` (no [[exe]] targets declared)");
         return "";
     }

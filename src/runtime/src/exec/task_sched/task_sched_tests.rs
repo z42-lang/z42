@@ -211,7 +211,7 @@ fn closing_scope_rejects_new_children() {
     let ctx = crate::vm::VmContext::new();
     let rt = TaskRuntime::new();
     let id = rt.scope_new(ctx.exec(), false) as u64;
-    rt.scope_join(&ctx, id).unwrap();
+    rt.scope_join(ctx.heap(), ctx.exec(), id).unwrap();
     assert!(!rt.scopes.attach_child(id, 7));
     rt.scope_harvest_faults(ctx.heap(), id);
     assert_eq!(rt.scopes.cancel_node(id), None);
@@ -234,7 +234,7 @@ fn failed_start_releases_task_and_scope_without_managed_fault() {
     let rt = Arc::new(TaskRuntime::new());
     let scope = rt.scope_new(ctx.exec(), false) as u64;
     let task = task_fixture(&ctx, 0);
-    let id = rt.spawn_task(&ctx, &task, scope, &Value::FuncRef(FnId(77)), false).unwrap() as u64;
+    let id = rt.spawn_task(ctx.heap(), ctx.exec(), &task, scope, &Value::FuncRef(FnId(77)), false).unwrap() as u64;
     assert_eq!(ctx.exec().pop_local_ready(), Some(id));
     let slot = rt.alloc_id();
     rt.wait_slots.insert(slot, WaitSlot::new(0, WaitKind::AnyTask(Arc::from([id])), 0));
@@ -242,6 +242,13 @@ fn failed_start_releases_task_and_scope_without_managed_fault() {
     let root = rt.tasks.with(id, |r| r.task_obj_root.unwrap()).unwrap();
     assert_eq!(rt.tasks.observe_terminal(id), None);
     assert_eq!(rt.tasks.with(id, |r| r.exception_observed), Some(false));
+
+    // A join and an ordinary subscriber must both observe the failed start.
+    rt.scope_join(ctx.heap(), ctx.exec(), scope).unwrap();
+    let (head, _) = ctx.exec().take_async_cont().unwrap();
+    let join = crate::object::continuation_meta(&head).unwrap().wait_slot_id;
+    assert_ne!(join, 0);
+    assert!(!rt.wait_slots.ready(join));
 
     let err = rt.run_task_quantum(&ctx, &empty_module(), id).unwrap_err();
     assert!(err.to_string().contains("unknown spawned FnId 77"));
@@ -251,6 +258,8 @@ fn failed_start_releases_task_and_scope_without_managed_fault() {
     assert_eq!(rt.take_and_cleanup_wait_slot(slot).unwrap().outcome(), (WAIT_READY, 3));
     assert!(ctx.heap().read_root(root).is_none());
     assert!(rt.scopes.drained(scope));
+    assert_eq!(rt.take_and_cleanup_wait_slot(join).unwrap().outcome(), (WAIT_READY, 0));
+    assert!(rt.take_and_cleanup_wait_slot(join).is_none());
     assert!(rt.scopes.cancel_node(scope).is_some());
     assert_eq!(rt.scope_harvest_faults(ctx.heap(), scope), Value::Null);
     assert_eq!(rt.cancellation.diagnostic_len(), Some(0));
@@ -295,7 +304,7 @@ fn corrupt_continuation_releases_wait_target_and_retires_detached_task_once() {
     let ctx = crate::vm::VmContext::new();
     let rt = Arc::new(TaskRuntime::new());
     let task = task_fixture(&ctx, 0);
-    let id = rt.spawn_task(&ctx, &task, 0, &Value::FuncRef(FnId(77)), true).unwrap() as u64;
+    let id = rt.spawn_task(ctx.heap(), ctx.exec(), &task, 0, &Value::FuncRef(FnId(77)), true).unwrap() as u64;
     assert_eq!(ctx.exec().pop_local_ready(), Some(id));
     let target = ctx.heap().pin_persistent_root(task_fixture(&ctx, 9));
     let cont_root = ctx.heap().pin_persistent_root(Value::Null);
@@ -673,7 +682,7 @@ fn check_root_wait_failure(wake_on_failure: bool, already_fatal: bool) {
     let target_id = rt.promise_new(ctx.heap(), &target, false).unwrap() as u64;
     let baseline = ctx.heap().stats().roots_pinned;
     let failing = task_fixture(&ctx, 0);
-    rt.spawn_task(&ctx, &failing, 0, &Value::FuncRef(FnId(77)), false).unwrap();
+    rt.spawn_task(ctx.heap(), ctx.exec(), &failing, 0, &Value::FuncRef(FnId(77)), false).unwrap();
     let baseline = if already_fatal { ctx.heap().stats().roots_pinned } else { baseline };
     let other = if wake_on_failure { failing } else { target };
     let array = ctx.heap().alloc_array(vec![target, other]);
@@ -726,7 +735,7 @@ fn detached_shutdown_stops_after_first_fatal_quantum() {
     let mut roots = Vec::new();
     for _ in 0..2 {
         let task = task_fixture(&ctx, 0);
-        let id = rt.spawn_task(&ctx, &task, 0, &Value::FuncRef(FnId(77)), true).unwrap() as u64;
+        let id = rt.spawn_task(ctx.heap(), ctx.exec(), &task, 0, &Value::FuncRef(FnId(77)), true).unwrap() as u64;
         let root = ctx.heap().pin_persistent_root(Value::Null);
         let slot = rt.alloc_id();
         assert!(rt.tasks.save_continuation(id, root, slot, true));

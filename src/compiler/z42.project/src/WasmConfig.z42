@@ -2,6 +2,8 @@ namespace Z42.Project;
 
 /// `[platform.wasm]` 段。固定字段。
 public sealed class WasmConfig {
+    public string ExportDir = "";
+    public string PublishDir = "";
     public bool   HasTitle;
     public string Title;        // 缺省 = [project].name
     public WasmConfig(bool hasTitle, string title) {

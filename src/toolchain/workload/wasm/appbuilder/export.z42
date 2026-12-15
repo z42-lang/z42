@@ -15,7 +15,6 @@
 namespace Z42.Workload.Wasm;
 
 using Std.IO;
-using Std.Collections;
 using Std.Json;
 using Z42.Package;
 
@@ -42,11 +41,10 @@ public static class WasmExport {
     }
 
     public static void Generate(string outputDir, string title, string entryOverride,
-                                string zpkgSrc, ZpkgInfo app, string sdkDir, string workloadDir, bool publish, string[] args = null) {
+                                ZpkgInfo app, string sdkDir, string workloadDir, bool publish, JsonValue libraries, string[] args = null) {
         string entry = entryOverride.Length > 0 ? entryOverride : app.Entry;
         Directory.Create(outputDir);
-        File.WriteAllBytes(Path.Join(outputDir, "app.zpkg"), app.Data);
-        _copyWasmRuntimeConfig(zpkgSrc, outputDir);
+        if (!publish) { File.WriteAllText(Path.Join(outputDir, ".z42-web-project"), "browser-wasm\n"); }
         _copyWasmSdk(sdkDir, workloadDir, outputDir);
         string linker = Path.Join(workloadDir, "link");
         if (!publish && Directory.Exists(linker)) {
@@ -57,7 +55,8 @@ public static class WasmExport {
                 if (!File.Exists(target)) { File.Copy(Path.Join(linker, name), target); }
             }
         }
-        _writeWasmLibraries(app, Path.GetDirectoryName(zpkgSrc), Path.Join(sdkDir, "libs"), outputDir, publish);
+        Directory.Create(Path.Join(outputDir, "libs"));
+        File.WriteAllTextAtomic(Path.Join(outputDir, "libs/files.json"), JsonValue.Stringify(libraries));
         string html = Path.Join(outputDir, "index.html");
         string js = Path.Join(outputDir, "index.js");
         if (publish || !File.Exists(html)) { File.WriteAllText(html, _wasmHtml(title)); }
@@ -67,14 +66,6 @@ public static class WasmExport {
         }
         Console.WriteLine("  ✓ app.zpkg  index.html  index.js  (entry: " + entry + ")");
     }
-}
-
-void _copyWasmRuntimeConfig(string zpkgSrc, string outputDir) {
-    string source = zpkgSrc.Substring(0, zpkgSrc.Length - 5) + ".runtimeconfig.toml";
-    string target = Path.Join(outputDir, "app.runtimeconfig.toml");
-    if (File.Exists(source)) {
-        if (Path.Normalize(source) != Path.Normalize(target)) { File.Copy(source, target); }
-    } else if (File.Exists(target)) { File.Delete(target); }
 }
 
 void _copyWasmSdk(string sdkDir, string workloadDir, string outputDir) {
@@ -89,42 +80,6 @@ void _copyWasmSdk(string sdkDir, string workloadDir, string outputDir) {
     }
     Console.WriteLine("  ⚠  Wasm runtime or workload missing: " + sdkDir + ", " + workloadDir);
     Console.WriteLine("     Run z42 export --rid browser-wasm without --no-install to prepare a runnable export.");
-}
-
-void _writeWasmLibraries(ZpkgInfo app, string distDir, string sdkLibs, string outputDir, bool strict) {
-    string target = Path.Join(outputDir, "libs");
-    Directory.Create(target);
-    JsonValue names = JsonValue.OfArray();
-    HashSet<string> seen = new HashSet<string>();
-    seen.Add(app.Name + ".zpkg");
-    List<string> dependencies = new List<string>();
-    // The VM preloads z42.core even when the app has no explicit dependency on it.
-    dependencies.Add("z42.core.zpkg");
-    dependencies.AddRange(ZpkgReader.ReadDependencies(app));
-    int cursor = 0;
-    while (cursor < dependencies.Count) {
-        string name = dependencies[cursor];
-        cursor = cursor + 1;
-        if (!name.EndsWith(".zpkg") || Path.GetFileName(name) != name) {
-            throw new Exception("invalid Wasm package dependency: " + name);
-        }
-        if (!seen.Add(name)) { continue; }
-        string source = Path.Join(distDir, name);
-        if (!File.Exists(source)) { source = Path.Join(sdkLibs, name); }
-        if (!File.Exists(source)) {
-            if (strict) { throw new Exception("missing browser dependency: " + name); }
-            continue;
-        }
-        byte[] bytes = File.ReadAllBytes(source);
-        ZpkgInfo dependency = ZpkgReader.Open(bytes, source);
-        if (dependency == null || !dependency.Packed) {
-            throw new Exception("Wasm export requires a packed dependency: " + source);
-        }
-        File.WriteAllBytes(Path.Join(target, name), bytes);
-        names.Add(JsonValue.OfString(name));
-        dependencies.AddRange(ZpkgReader.ReadDependencies(dependency));
-    }
-    File.WriteAllText(Path.Join(target, "files.json"), JsonValue.Stringify(names));
 }
 
 string _wasmHtml(string title) {

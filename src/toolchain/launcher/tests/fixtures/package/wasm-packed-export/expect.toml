@@ -1,4 +1,4 @@
-desc = "裸 ZBC 不生成依赖侧车；Wasm 导出读取 packed 应用的入口并携带精确文件名的私有依赖"
+desc = "跨平台应用包的私有依赖、SDK 库选择、重复生成、离线导出与 Web 预览"
 tags = ["launcher"]
 
 [[step]]
@@ -77,3 +77,103 @@ same_bytes = [["web/app.zpkg", "published/app.zpkg"]]
 args = ["publish", "app", "--rid", "browser-wasm", "--format", "apk"]
 exit = 2
 stderr_contains = ["--format requires Android or iOS"]
+
+[[step]]
+args = ["export", "app", "--rid", "browser-wasm", "--no-build", "--no-install"]
+exit = 0
+exists = ["app/edit/browser-wasm/index.js", "app/edit/browser-wasm/.z42-web-project"]
+absent = ["edit", "app/site"]
+
+[[step]]
+tool = "copy"
+from = "raw.z42"
+to = "app/edit/browser-wasm/index.js"
+
+[[step]]
+args = ["export", "app", "--rid", "browser-wasm", "--no-build", "--no-install"]
+exit = 0
+same_bytes = [["raw.z42", "app/edit/browser-wasm/index.js"]]
+
+[[step]]
+args = ["publish", "app", "--rid", "browser-wasm", "-o", "app/edit/browser-wasm"]
+exit = 2
+stderr_contains = ["refusing to overwrite an editable Web project"]
+same_bytes = [["raw.z42", "app/edit/browser-wasm/index.js"]]
+
+[[step]]
+args = ["publish", "app", "--rid", "browser-wasm", "--no-build", "--no-install", "--sdk-ver", "1.2.3"]
+env = { Z42_HOME = "{case}/sdk" }
+exit = 0
+exists = ["app/site/browser-wasm/index.js", "app/site/browser-wasm/z42.wasm"]
+absent = ["app/site/browser-wasm/link", "app/site/browser-wasm/.z42-web-project"]
+same_bytes = [["published/index.js", "app/site/browser-wasm/index.js"]]
+
+[[step]]
+args = ["export", "app", "--rid", "android-arm64", "--no-build", "--no-install", "--sdk-ver", "1.2.3", "--app-id", "org.example.demo", "-o", "android"]
+env = { Z42_HOME = "{case}/sdk" }
+exit = 0
+exists = ["android/app/src/main/assets/app.runtimeconfig.toml", "android/app/src/main/assets/z42.core.zpkg", "android/z42vm/src/main/jniLibs/arm64-v8a/libz42.so"]
+absent = ["android/z42vm/src/main/assets/stdlib/unused.zpkg", "android/z42vm/src/main/jniLibs/x86_64/libz42.so", "android/app/src/main/assets/z42.core.zsym"]
+same_bytes = [["published/libs/wasm-export-helper.zpkg", "android/app/src/main/assets/wasm-export-helper.zpkg"]]
+
+[[step]]
+args = ["export", "app", "--rid", "ios-arm64", "--no-build", "--no-install", "--sdk-ver", "1.2.3", "--bundle-id", "org.example.demo", "-o", "ios"]
+env = { Z42_HOME = "{case}/sdk" }
+exit = 0
+exists = ["ios/wasm-export/app.runtimeconfig.toml", "ios/wasm-export/libs/z42.core.zpkg"]
+absent = ["ios/wasm-export/libs/unused.zpkg", "ios/wasm-export/libs/z42.core.zsym"]
+same_bytes = [["published/libs/wasm-export-helper.zpkg", "ios/wasm-export/libs/wasm-export-helper.zpkg"]]
+
+[[step]]
+args = ["export", "app", "--rid", "host", "--no-build", "-o", "desktop"]
+exit = 0
+exists = ["desktop/payload/app.runtimeconfig.toml", "desktop/CMakeLists.txt"]
+absent = ["desktop/payload/z42.core.zpkg"]
+same_bytes = [["published/libs/wasm-export-helper.zpkg", "desktop/payload/wasm-export-helper.zpkg"]]
+
+[[step]]
+tool = "remove"
+paths = ["app/build/release/dist/wasm-export-helper.zpkg"]
+
+[[step]]
+args = ["publish", "app", "--rid", "browser-wasm", "--no-build", "--no-install", "--sdk-ver", "1.2.3", "-o", "broken"]
+env = { Z42_HOME = "{case}/sdk" }
+exit = 1
+stderr_contains = ["missing platform dependency", "wasm-export-helper.zpkg"]
+absent = ["broken"]
+
+[[step]]
+tool = "copy"
+from = "plain.toml"
+to = "app/z42.toml"
+
+[[step]]
+tool = "copy"
+from = "raw.z42"
+to = "app/Main.z42"
+
+[[step]]
+tool = "copy"
+from = "raw.z42"
+to = "published/libs/user.zpkg"
+
+[[step]]
+tool = "copy"
+from = "raw.z42"
+to = "ready/libs/wasm-export-helper.zpkg"
+
+[[step]]
+args = ["publish", "app", "--rid", "browser-wasm", "--no-install", "--sdk-ver", "1.2.3", "-o", "published"]
+env = { Z42_HOME = "{case}/sdk" }
+exit = 0
+absent = ["published/libs/wasm-export-helper.zpkg", "published/app.runtimeconfig.toml"]
+same_bytes = [["raw.z42", "published/libs/user.zpkg"]]
+file_contains = [["published/libs/files.json", '["z42.core.zpkg"]']]
+
+[[step]]
+args = ["export", "app", "--rid", "browser-wasm", "--no-build", "--no-install", "--sdk-ver", "1.2.3", "-o", "ready"]
+env = { Z42_HOME = "{case}/sdk" }
+exit = 0
+absent = ["ready/app.runtimeconfig.toml"]
+same_bytes = [["raw.z42", "ready/libs/wasm-export-helper.zpkg"]]
+file_contains = [["ready/libs/files.json", '["z42.core.zpkg"]']]

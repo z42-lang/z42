@@ -27,3 +27,48 @@ stderr_contains = ["unknown platform"]
 args = ["export", "--rid", "android-arm64", "--skeleton", "-o", "android"]
 exit = 2
 stderr_contains = ["refusing to overwrite"]
+
+[[step]]
+args = ["export", "--rid", "android-x64", "--skeleton"]
+exit = 0
+exists = ["ide/android-x64/app/build.gradle"]
+absent = ["ide/android-arm64"]
+
+[[step]]
+args = ["export", "--rid", "iossim-arm64", "--skeleton"]
+exit = 0
+exists = ["xcode/iossim-arm64/mobile/Info.plist"]
+absent = ["xcode/ios-arm64"]
+
+[[step]]
+args = ["publish", "--rid", "iossim-arm64"]
+exit = 2
+stderr_contains = ["use ios-arm64"]
+absent = ["artifacts"]
+
+[[step]]
+args = ["export", "--rid", "ios-arm64", "--skeleton", "--no-build"]
+exit = 2
+stderr_contains = ["--skeleton cannot be combined"]
+
+[[step]]
+args = ["export", "--rid", "android-arm64", "--skeleton", "-o", "z42.toml"]
+exit = 2
+stderr_contains = ["output is a file"]
+
+[[step]]
+args = ["publish", "--rid", "android-arm64", "-o", "ide/./android-arm64"]
+exit = 2
+stderr_contains = ["separate directories"]
+absent = ["artifacts"]
+
+[[step]]
+args = ["export", "invalid", "--rid", "host"]
+exit = 2
+stderr_contains = ["[platform.desktop]", "export_dir must be a string"]
+
+[[step]]
+args = ["publish", "--rid", "browser-wasm", "--bin", "wrong"]
+exit = 2
+stderr_contains = ["z42 publish: --bin"]
+absent = ["artifacts"]

@@ -13,12 +13,23 @@ dir = "native"
 
 ## `[platform.*]` 平台配置段
 
-`z42c` 校验平台段。下表列出各平台命令使用的字段，以及清单接受但当前生成器未读取的字段。
+四个平台段都支持字符串 `export_dir` 和 `publish_dir`。导出目录存放可编辑工程，发布目录存放交付文件。请分开设置，避免发布时覆盖源码。
+
+```toml
+[platform.android]
+app_id = "org.example.demo"
+export_dir = "projects/${rid}"
+publish_dir = "packages/${rid}"
+```
+
+例如，`z42 export --rid android-arm64` 使用工程目录下的 `projects/android-arm64/`。目录中的 `${rid}` 展开为实际目标。省略配置时，导出到工程目录下的 `projects/<rid>/`，发布到 Release 输出目录下的 `publish/<rid>/`。自定义的相对路径以清单所在目录为准，命令行 `-o` 或 `--output` 优先并以调用目录为准。请将需要保留的工程放在 `z42 clean` 清理范围之外。
+
+`z42c` 校验平台段。下表列出各平台专有的字段。
 
 | 段 | 发布或导出使用 | 接受但当前未读取 |
 |---|---|---|
-| `[platform.desktop]` | `apphost`、`publish_dir`、`bin`、`payload`、`link` | `icon`、`bundle_id` |
-| `[platform.ios]` | `bundle_id`、`display_name`、`min_ios` | `version`、`team_id`、`device_families`、`capabilities` |
+| `[platform.desktop]` | `apphost`、`bin`、`payload`、`link` | `icon`、`bundle_id` |
+| `[platform.ios]` | `bundle_id`、`display_name`、`min_ios`、`team_id` | `version`、`device_families`、`capabilities` |
 | `[platform.android]` | `app_id`、`display_name`、`version_code`、`version_name`、`min_sdk`、`target_sdk` | `permissions` |
 | `[platform.wasm]` | `title` | |
 

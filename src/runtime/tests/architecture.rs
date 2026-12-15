@@ -353,6 +353,10 @@ impl Collector<'_> {
             _ => {}
         }
         let [root, domain, rest @ ..] = path else { return };
+        // Scheduler children may import the VM types through their parent.
+        if self.in_scheduler && root == "super" && matches!(domain.as_str(), "VmContext" | "VmCore") {
+            self.refs.modules.insert("vm".into());
+        }
         if root == "z42_abi" && domain == "component" {
             match rest.first().map(String::as_str) {
                 Some("InterpreterApi") => { self.refs.backends.insert("interp".into()); }
@@ -623,6 +627,10 @@ fn check_forbidden_deps(files: &[(String, FileRefs)]) -> Vec<String> {
             }
         }
         for target in &refs.modules {
+            if rel == "src/exec/task_sched/scope.rs" && target == "vm" {
+                violations.push(format!("{rel}: scope joins must only borrow heap and execution state"));
+                continue;
+            }
             if rel.starts_with("src/components/interp/frame/") && target == "vm" {
                 violations.push(format!("{rel}: interpreter frames must not depend on VM assembly"));
                 continue;
@@ -1158,6 +1166,8 @@ fn pure_cabi_crates_have_no_production_dependency_on_core() {
 #[test]
 fn shared_operations_and_backends_use_the_engine_boundary() {
     for (path, source) in [
+        ("src/exec/task_sched/scope.rs", "use crate::vm::VmContext;"),
+        ("src/exec/task_sched/scope.rs", "use super::VmContext as Context;"),
         ("src/components/interp/frame/mod.rs", "use crate::vm::VmContext;"),
         ("src/components/interp/frame/state.rs", "use super::super::super::super::vm::VmCore;"),
         ("src/exec/async_cont.rs", "use crate::components::jit_rt::runtime::frame::JitFrame;"),
@@ -1183,6 +1193,7 @@ fn shared_operations_and_backends_use_the_engine_boundary() {
         assert_eq!(violations.len(), expected, "{path} {source}: {violations:?}");
     }
     for (path, source) in [
+        ("src/exec/task_sched/scope.rs", "use crate::{gc::Heap, exec::ThreadExecState};"),
         ("src/components/api.rs", "use crate::components::{interp, jit_rt};"),
         ("src/components/interp/run/mod.rs", "use z42_interp::SuperInstr;"),
         ("src/components/jit_rt/engine.rs", "use crate::components::jit_rt::runtime;"),

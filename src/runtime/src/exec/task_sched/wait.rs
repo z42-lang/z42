@@ -156,9 +156,11 @@ impl TaskRuntime {
         }
     }
 
-    fn park_task_wait(&self, ctx: &VmContext, slot_id: u64) -> Result<(), BuiltinError> {
-        if let Err(err) = push_park_sentinel(ctx, slot_id) {
-            drop(self.retire_wait(ctx.heap(), slot_id));
+    pub(super) fn park_task_wait(
+        &self, heap: &Heap, exec: &crate::exec::ThreadExecState, slot_id: u64,
+    ) -> Result<(), BuiltinError> {
+        if let Err(err) = push_park_sentinel(heap, exec, slot_id) {
+            drop(self.retire_wait(heap, slot_id));
             return Err(BuiltinError::Internal(err.to_string()));
         }
         Ok(())
@@ -247,7 +249,7 @@ impl TaskRuntime {
             self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, deadline_ns);
         }
 
-        self.park_task_wait(ctx, slot_id)?;
+        self.park_task_wait(ctx.heap(), ctx.exec(), slot_id)?;
         Ok(Value::Null)
     }
 
@@ -314,7 +316,7 @@ impl TaskRuntime {
         } else {
             self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, deadline_ns);
         }
-        self.park_task_wait(ctx, slot_id)?;
+        self.park_task_wait(ctx.heap(), ctx.exec(), slot_id)?;
         Ok(0)
     }
 
@@ -361,7 +363,7 @@ impl TaskRuntime {
         if !already_won {
             self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, deadline_ns);
         }
-        self.park_task_wait(ctx, slot_id)?;
+        self.park_task_wait(ctx.heap(), ctx.exec(), slot_id)?;
         Ok(-1)
     }
 
@@ -440,7 +442,7 @@ impl TaskRuntime {
             },
         );
         self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, ambient_dl);
-        push_park_sentinel(ctx, slot_id).map_err(|e| BuiltinError::Internal(e.to_string()))?;
+        self.park_task_wait(ctx.heap(), ctx.exec(), slot_id)?;
         Ok(())
     }
 
@@ -515,7 +517,7 @@ impl TaskRuntime {
             );
         }
         self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, ambient_dl);
-        self.park_task_wait(ctx, slot_id)?;
+        self.park_task_wait(ctx.heap(), ctx.exec(), slot_id)?;
         Ok(1)
     }
 }

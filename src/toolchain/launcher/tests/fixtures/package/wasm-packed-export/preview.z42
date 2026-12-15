@@ -100,6 +100,30 @@ void VerifyPreview(string sdk, string exe) {
     }
 }
 
+// Minimal runtime and workload trees. These checks exercise the files staged
+// for the device, without invoking Xcode, Gradle or a device installer.
+void PrepareMobile(string sdk) {
+    foreach (var rid in new string[]{ "android-arm64", "ios-arm64" }) {
+        string root = Path.Join(sdk, "runtimes/" + rid + "/1.2.3");
+        Directory.Create(Path.Join(root, "libs"));
+        File.Copy(Path.Join(sdk, "libs/z42.core.zpkg"), Path.Join(root, "libs/z42.core.zpkg"));
+        File.WriteAllText(Path.Join(root, "libs/unused.zpkg"), "unreachable");
+        File.WriteAllText(Path.Join(root, "libs/z42.core.zsym"), "not a runtime dependency");
+        Directory.Create(Path.Join(root, "native/include"));
+        foreach (var stem in new string[]{ "z42", "z42_profiler", "z42_compression", "z42_crypto" }) {
+            Directory.Create(Path.Join(root, "native/" + stem + ".framework"));
+        }
+    }
+    string tooling = Path.Join(sdk, "runtimes/1.2.3/workloads/android");
+    foreach (var file in new string[]{ "gradlew", "gradlew.bat", "gradle.properties", "gradle/wrapper/test",
+            "z42vm/build.gradle.kts", "z42vm/src/main/assets/stdlib/unused.zpkg",
+            "z42vm/src/main/jniLibs/arm64-v8a/libz42.so", "z42vm/src/main/jniLibs/x86_64/libz42.so" }) {
+        string path = Path.Join(tooling, file);
+        Directory.Create(Path.GetDirectoryName(path));
+        File.WriteAllText(path, "fixture");
+    }
+}
+
 void Main() {
     string[] args = Environment.GetCommandLineArgs();
     string sdk = Path.Join(Environment.GetCurrentDirectory(), "sdk");
@@ -114,5 +138,6 @@ void Main() {
     Verify(File.Exists("warm/z42.wasm"), "export did not reuse installed components");
     Verify(File.Exists("warm/link/link.mjs") && File.Exists("warm/link/components.rs"), "missing linker inputs");
     VerifyPreview(sdk, args[1]);
+    PrepareMobile(sdk);
     Console.WriteLine("browser export and preview passed");
 }

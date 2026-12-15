@@ -1,6 +1,6 @@
 //! Scope membership and settlement. Release the scope shard before cancellation or wakeup.
-use super::{ArrayObj, BuiltinError, ShardedTable, TaskRuntime, Value, VmContext, WaitKind, WaitSlot,
-            WAIT_READY, TASK_FAULTED, push_park_sentinel};
+use super::{ArrayObj, BuiltinError, ShardedTable, TaskRuntime, Value, WaitKind, WaitSlot,
+            WAIT_READY, TASK_FAULTED};
 
 use crate::gc::{Heap, RootHandle};
 
@@ -146,11 +146,13 @@ impl TaskRuntime {
         }
     }
 
-    pub(crate) fn scope_join(&self, ctx: &VmContext, scope_id: u64) -> Result<(), BuiltinError> {
+    pub(crate) fn scope_join(
+        &self, heap: &Heap, exec: &crate::exec::ThreadExecState, scope_id: u64,
+    ) -> Result<(), BuiltinError> {
         let Some(slot_id) = self.scopes.begin_join(scope_id, || self.alloc_id()) else {
             return Ok(());
         };
-        let waiter_tid = ctx.exec().current_task_id();
+        let waiter_tid = exec.current_task_id();
         self.wait_slots.insert(
             slot_id,
             WaitSlot::new(waiter_tid, WaitKind::ScopeJoin, 0),
@@ -159,7 +161,7 @@ impl TaskRuntime {
         if self.scopes.drained(scope_id) {
             self.win_wait_slot(slot_id, WAIT_READY, 0);
         }
-        push_park_sentinel(ctx, slot_id).map_err(|e| BuiltinError::Internal(e.to_string()))
+        self.park_task_wait(heap, exec, slot_id)
     }
 
     pub(crate) fn scope_harvest_faults(&self, heap: &Heap, scope_id: u64) -> Value {

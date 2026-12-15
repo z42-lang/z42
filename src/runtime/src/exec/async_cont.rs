@@ -49,17 +49,19 @@ impl Drop for ActiveAsyncParentGuard<'_> {
 
 /// Push a leaf yield sentinel continuation onto `ctx.exec().async_cont` (`__async_yield`).
 pub(crate) fn push_yield_sentinel(ctx: &VmContext) -> Result<()> {
-    push_park_sentinel(ctx, 0)
+    push_park_sentinel(ctx.heap(), ctx.exec(), 0)
 }
 
 /// Push a leaf park sentinel continuation carrying `wait_slot_id` (`0` = plain yield).
-pub(crate) fn push_park_sentinel(ctx: &VmContext, wait_slot_id: u64) -> Result<()> {
+pub(crate) fn push_park_sentinel(
+    heap: &crate::gc::Heap, exec: &crate::exec::ThreadExecState, wait_slot_id: u64,
+) -> Result<()> {
     let meta = Arc::new(ContinuationMeta::park_sentinel(wait_slot_id));
-    let val = alloc_continuation(ctx.heap(), meta, &[]);
+    let val = alloc_continuation(heap, meta, &[]);
     let Value::Object(obj) = val else {
         bail!("push_park_sentinel: alloc_continuation did not return an object");
     };
-    ctx.exec().set_async_cont(obj, obj);
+    exec.set_async_cont(obj, obj);
     Ok(())
 }
 

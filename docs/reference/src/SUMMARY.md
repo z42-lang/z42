@@ -128,6 +128,7 @@
         - [MulticastFuncSubscription](stdlib/core.MulticastFuncSubscription.md)
         - [MulticastPredicate](stdlib/core.MulticastPredicate.md)
         - [MulticastPredicateSubscription](stdlib/core.MulticastPredicateSubscription.md)
+        - [ISubscriptionLifetime](stdlib/core.ISubscriptionLifetime.md)
         - [ModeFlags](stdlib/core.ModeFlags.md)
         - [StrongRef](stdlib/core.StrongRef.md)
         - [OnceRef](stdlib/core.OnceRef.md)

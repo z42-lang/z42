@@ -225,7 +225,7 @@ include = ["src/**/*.z42"]
 | `--release` | release profile（默认 debug） |
 | `--workspace` | 构建工作区全部成员（缺省只建 `default_members`），见[工作区](#工作区) |
 | `-p, --package <member>` | 选择工作区成员，与 `--workspace` 互斥 |
-| `--rid <rid>` | 调用目标平台的构建编排，使用 z42b 的参数集。可用 `-o` 指定单个工程的脚本产物目录。工作区请先用 `-p` 选择成员 |
+| `--rid <rid>` | `host` 解析为本机 RID。调用目标平台的构建编排，使用 z42b 的参数集。可用 `-o` 指定单个工程的脚本产物目录。工作区请先用 `-p` 选择成员 |
 | `--packed` | 单工程使用 Packed 容器，保留当前编译配置 |
 | `-o, --output <dir>` 或 `--output-dir <dir>` | 产物（zpkg / zsym / 侧车）写到 `<dir>`，generator 生成的源码写到 `<dir>/generated/<name>`；未指定 `--rid` 时单工程下**不写增量缓存**（该模式不读缓存）|
 | `--no-incremental` | 全量重建（忽略构建缓存） |
@@ -489,12 +489,12 @@ $ z42 doc --zdoc ./api/z42.random.zdoc Std.Random.Random --members
 
 | 旗标 | 作用 |
 |---|---|
-| `--rid <rid>` | 目标 RID（默认宿主） |
+| `--rid <rid>` | 目标 RID（默认 `host`，即本机 RID） |
 | `--output <dir>` | 输出目录（覆盖 `[platform.*].publish_dir`） |
 | `--no-build` | 直接部署已构建的 zpkg（默认先编译，只重建改动过的） |
 | `--self-contained` | 随应用交付 z42 运行时，由 `[platform.desktop] link` 选择静态链接或附带动态运行库。 |
 
-默认发布到 `<output_dir>/publish/<rid>/`。命令行 `-o` 或 `--output` 相对调用目录解析，清单中的 `publish_dir` 相对工程目录解析。
+默认发布到 `<output_dir>/publish/<rid>/`。命令行 `-o` 或 `--output` 相对调用目录解析，清单中的 `publish_dir` 相对工程目录解析。各平台的[输出目录](platform-manifest.md)均可使用 `${rid}`。
 `-p` 选择工作区成员，`--bin` 选择可执行目标。桌面共享运行时发布默认携带同名应用包和私有依赖。多入口默认全部发布，自包含发布需选中一个入口。
 可执行工程默认启用桌面启动器；可显式设置 `[platform.desktop] apphost = false` 禁用。
 
@@ -521,15 +521,22 @@ $ z42 doc --zdoc ./api/z42.random.zdoc Std.Random.Random --members
 
 | 旗标 | 作用 |
 |---|---|
-| `--rid <rid>` | 桌面 RID / `ios-*` / `iossim-*` / `android-*` / `browser-wasm` |
-| `--output <dir>` | 输出目录（默认清单所在目录下的 `projects/<rid>/`，支持 `-o`） |
-| `--sdk-ver <ver>` | 使用哪个平台 SDK 版本 |
+| `--rid <rid>` | `host` / 桌面 RID / `ios-*` / `iossim-*` / `android-*` / `browser-wasm` |
+| `--output <dir>` | 覆盖 `[platform.*].export_dir`，支持 `-o`。默认清单所在目录下的 `projects/<rid>/` |
+| `--sdk-ver <ver>` | 指定移动端或 Web 所用的平台 SDK 版本 |
+| `--skeleton` | 仅生成 Android 或 iOS 工程骨架，不能与 `--bin` 或 `--no-build` 同用 |
 | `--bundle-id <id>` | iOS `CFBundleIdentifier`（仅 ios） |
 | `--app-id <id>` | Android application ID（仅 android） |
 | `--entry <Type.Method>` | wasm 入口点，如 `Hello.Main`（仅 wasm） |
 | `--no-build` | 直接导出已构建的 zpkg（默认先执行一次 release 增量构建，与 `z42 publish` 一致） |
 | `--no-install` | 只使用本机已有的 Wasm 组件。组件缺失时生成可离线编辑的工程骨架（仅 wasm） |
 | `--base-url <url>` | 下载 Wasm 组件所用的发行索引根地址（仅 wasm） |
+
+桌面导出的 CMake 工程使用本机 SDK，`payload/` 只带应用包、可选的运行配置和私有依赖。Web、Android、iOS 的应用宿主需要独立加载脚本包。生成时从应用的依赖记录逐层查找，先查应用包所在目录，再查目标 SDK 的 `libs/`，并包含启动必需的 `z42.core.zpkg`。运行和发布缺少依赖会报错。Web 离线导出缺少 SDK 时可以先生成工程，安装组件后需再次导出。
+
+重复生成到同一目录时，`.z42-platform-*` 文件记录上次复制的脚本包和运行配置。移除依赖或切换入口后，工具只会清理已登记、内容未变且本次不再需要的文件。未登记的旧版输出和手动修改的过期文件会保留。Web 预览只加载当前 `libs/files.json` 列出的依赖。若要从旧版迁移到内容完全可控的发布目录，请首次发布到空目录。
+
+桌面和移动端导出要求空目录。再次导出 Web 工程会保留已有的 `index.html` 和 `index.js`。请保留工程标记 `.z42-web-project`，发布命令会检查该标记，避免覆盖编辑中的文件。
 
 CLI 旗标覆盖清单里 `[platform.ios]` / `[platform.android]` / `[platform.wasm]` 的同名字段；
 必填项两处都没有就报错：

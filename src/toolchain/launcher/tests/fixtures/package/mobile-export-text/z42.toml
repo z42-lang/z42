@@ -4,9 +4,11 @@ kind = "exe"
 version = "0.1.0"
 
 [platform.android]
+export_dir = "ide/${rid}"
 app_id = "org.example.mobile"
 display_name = "茶 & <demo> &amp;"
 
 [platform.ios]
+export_dir = "xcode/${rid}"
 bundle_id = "org.example.mobile"
 display_name = "茶 & <demo> &amp;"

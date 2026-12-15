@@ -178,7 +178,8 @@ impl TaskRuntime {
 
     pub(crate) fn spawn_task(
         self: &Arc<Self>,
-        ctx: &VmContext,
+        heap: &crate::gc::Heap,
+        exec: &crate::exec::ThreadExecState,
         task_val: &Value,
         scope_id: u64,
         callable: &Value,
@@ -196,8 +197,8 @@ impl TaskRuntime {
                 let env = data.env;
                 let len = env.borrow().len();
                 // Keep snapshot semantics. Only read frozen captures during initialization.
-                let frozen = ArrayObj::alloc_frozen_from(ctx.heap(), len, |i| env.borrow().get_boxed(i));
-                (data.fn_id.0, Some(ctx.heap().pin_persistent_root(frozen)))
+                let frozen = ArrayObj::alloc_frozen_from(heap, len, |i| env.borrow().get_boxed(i));
+                (data.fn_id.0, Some(heap.pin_persistent_root(frozen)))
             }
             other => {
                 return Err(BuiltinError::Argument(format!(
@@ -207,29 +208,29 @@ impl TaskRuntime {
         };
 
         let task_id = self.alloc_id();
-        write_task_field(ctx.heap(), task_obj, "_id", &Value::I64(task_id as i64));
+        write_task_field(heap, task_obj, "_id", &Value::I64(task_id as i64));
 
         let parent_cancel = if scope_id != 0 {
             self.scopes.cancel_node(scope_id)
-                .unwrap_or_else(|| self.current_cancel_node(ctx.exec()))
+                .unwrap_or_else(|| self.current_cancel_node(exec))
         } else if detached {
             0
         } else {
-            self.current_cancel_node(ctx.exec())
+            self.current_cancel_node(exec)
         };
         let cancel_node_id = self.new_cancel_node(parent_cancel);
         let cancel_requested = self.cancellation.is_canceled(cancel_node_id);
         let deadline_ns = if detached {
             0
         } else {
-            self.current_deadline_ns(ctx.exec())
+            self.current_deadline_ns(exec)
         };
 
         if scope_id != 0 {
             if !self.scopes.attach_child(scope_id, task_id) {
                 self.cancellation.release_owner(cancel_node_id);
                 if let Some(h) = args_root {
-                    ctx.heap().unpin_root(h);
+                    heap.unpin_root(h);
                 }
                 return Err(BuiltinError::Exception {
                     class: "Std.ObjectDisposedException",
@@ -242,7 +243,7 @@ impl TaskRuntime {
             self.active_detached.fetch_add(1, Ordering::AcqRel);
         }
 
-        let task_obj_root = Some(ctx.heap().pin_persistent_root(Value::Object(ObjRef::clone(task_obj))));
+        let task_obj_root = Some(heap.pin_persistent_root(Value::Object(ObjRef::clone(task_obj))));
         self.tasks.insert(
             task_id,
             TaskRecord {
@@ -262,10 +263,10 @@ impl TaskRuntime {
                 waiters: SmallVec::new(),
             },
         );
-        self.track_task_handle(ctx.heap(), task_val, task_id);
+        self.track_task_handle(heap, task_val, task_id);
 
         // Queued Start: push onto worker-local ready queue without preempting caller!
-        ctx.exec().push_local_ready(task_id);
+        exec.push_local_ready(task_id);
         Ok(task_id as i64)
     }
 
