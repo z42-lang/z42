@@ -1,0 +1,60 @@
+desc = "桌面 RID 与默认工作区构建共用编译器选项、成员选择和产物校验"
+tags = ["launcher"]
+
+[[step]]
+args = ["build", ".", "--rid", "host", "--jobs", "1"]
+exit = 0
+exists = ["artifacts/one/debug/dist/one.zpkg", "artifacts/one/debug/dist/src/Main.zbc"]
+absent = ["artifacts/two/debug/dist/two.zpkg"]
+
+[[step]]
+args = ["run", ".", "--no-build"]
+exit = 0
+stdout_equals = "one"
+
+[[step]]
+args = ["build", "one", "--workspace", "--rid", "{rid}", "--jobs", "1"]
+exit = 0
+exists = ["artifacts/two/debug/dist/two.zpkg", "artifacts/two/debug/dist/src/Main.zbc"]
+
+[[step]]
+tool = "copy"
+from = "artifacts/two/debug/dist/two.zpkg"
+to = "artifacts/one/debug/dist/one.zpkg"
+
+[[step]]
+args = ["run", "one", "--no-build"]
+exit = 1
+stderr_contains = ["expected application", "one", "two"]
+
+[[step]]
+args = ["build", "-p", "one", "--release", "--rid", "host"]
+exit = 0
+
+[[step]]
+tool = "copy"
+from = "one/src/Main.z42"
+to = "artifacts/one/release/dist/one.zpkg"
+
+[[step]]
+args = ["export", "one", "--rid", "host", "--no-build", "-o", "ide"]
+exit = 1
+stderr_contains = ["invalid application package"]
+absent = ["ide"]
+
+[[step]]
+args = ["publish", "one", "--rid", "host", "--no-build", "-o", "delivery"]
+env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
+exit = 1
+stderr_contains = ["invalid application package"]
+absent = ["delivery"]
+
+[[step]]
+tool = "remove"
+paths = ["artifacts/two/debug/dist/src/Main.zbc"]
+
+[[step]]
+args = ["run", "two", "--no-build"]
+exit = 1
+stderr_contains = ["missing indexed module", "Main.zbc"]
+absent = ["artifacts/two/debug/dist/src/Main.zbc"]

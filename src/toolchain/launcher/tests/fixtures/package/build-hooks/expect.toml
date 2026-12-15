@@ -6,3 +6,52 @@ cwd = "app"
 args = ["build", "{case}/app/z42.toml"]
 exit = 0
 output_contains = ["DIST-HOOKS-SMOKE: BeforeAssets ran"]
+
+[[step]]
+args = ["build", "app", "--jobs", "1"]
+exit = 0
+stdout_contains = ["DIST-HOOKS-SMOKE: BeforeAssets ran"]
+exists = ["app/artifacts/debug/dist/src/main.zbc"]
+
+[[step]]
+args = ["build", "app", "--rid", "host", "--jobs", "1", "-o", "out"]
+exit = 0
+stdout_contains = ["DIST-HOOKS-SMOKE: BeforeAssets ran"]
+exists = ["out/src/main.zbc", "out/hooksmoke.zpkg"]
+
+[[step]]
+args = ["run", "app"]
+exit = 0
+stdout_contains = ["DIST-HOOKS-SMOKE: BeforeAssets ran", "hook app"]
+
+[[step]]
+args = ["run", "app", "--no-build"]
+exit = 0
+stdout_equals = "hook app"
+
+[[step]]
+args = ["build", "app", "--rid", "browser-wasm", "--jobs", "1"]
+exit = 0
+stdout_contains = ["DIST-HOOKS-SMOKE: BeforeAssets ran"]
+exists = ["app/artifacts/debug/dist/packed/hooksmoke.zpkg", "app/artifacts/debug/dist/src/main.zbc"]
+absent = ["app/artifacts/debug/dist/packed/src/main.zbc"]
+
+[[step]]
+args = ["export", "app", "--rid", "host", "-o", "ide"]
+exit = 0
+stdout_contains = ["DIST-HOOKS-SMOKE: BeforeAssets ran"]
+exists = ["ide/payload/app.zpkg"]
+
+[[step]]
+args = ["publish", "app", "--rid", "host", "-o", "delivery"]
+env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
+exit = 0
+stdout_contains = ["HOOK-COMPILE", "DIST-HOOKS-SMOKE: BeforeAssets ran"]
+exists = ["delivery/hooksmoke{exe}"]
+
+[[step]]
+args = ["publish", "app", "--rid", "host", "--no-build", "-o", "reuse"]
+env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
+exit = 0
+stdout_not_contains = ["HOOK-COMPILE"]
+exists = ["reuse/hooksmoke{exe}"]

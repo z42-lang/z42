@@ -143,6 +143,29 @@ void Main() {
     Verify(File.Exists("warm/z42.wasm"), "export did not reuse installed components");
     Verify(File.Exists("warm/link/link.mjs") && File.Exists("warm/link/components.rs"), "missing linker inputs");
     VerifyPreview(sdk, args[1]);
+    VerifyOverrides(sdk, args[1]);
     PrepareMobile(sdk);
     Console.WriteLine("browser export and preview passed");
+}
+
+// Reserve the preview port so the real launcher exits after staging the app.
+void VerifyOverrides(string sdk, string exe) {
+    using var reserved = new HttpServer();
+    reserved.Bind("127.0.0.1", 0);
+    string original = "app/build/release/dist/wasm-export.runtimeconfig.toml";
+    string config = "app/build/release/run/browser-wasm/app.runtimeconfig.toml";
+    string baseline = File.ReadAllText(original);
+    File.WriteAllText("local.toml", "[runtime]\ngc-mode = \"generational\"\n");
+    for (int i = 0; i < 3; i++) {
+        var run = new Process(Path.Join(sdk, "z42" + exe)).Arg("run").Arg("app")
+            .Arg("--release").Arg("--rid").Arg("browser-wasm").Arg("--no-build").Arg("--no-install")
+            .Arg("--set").Arg("run.port=" + reserved.LocalPort().ToString()).Env("Z42_HOME", sdk);
+        if (i < 2) { run.Arg("--config").Arg("local.toml"); }
+        if (i == 1) { run.Arg("--set").Arg("gc-mode=stw-mark-sweep"); }
+        var result = run.Run();
+        Verify(result.ExitCode != 0 && File.Exists(config), "preview staging: " + result.Stderr);
+        string mode = TomlValue.Parse(File.ReadAllText(config)).Get("runtime").Get("gc-mode").AsString();
+        Verify(mode == (i == 0 ? "generational" : (i == 1 ? "stw-mark-sweep" : "stw")), "unexpected gc-mode: " + mode);
+        Verify(File.ReadAllText(original) == baseline, "run changed the compiled runtimeconfig");
+    }
 }

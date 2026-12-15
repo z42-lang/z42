@@ -20,7 +20,7 @@ int _mobileCommand(ParseResult r, bool publish) {
     else if (!_checkHost(dir, rid, pm.Project.Name, publish, root, skeleton)) { return 2; }
     string app = "";
     if (!skeleton) {
-        app = _platformPackage(manifest, pm, r.GetOption("bin"), r.GetFlag("no-build"), true, publish ? "publish" : "export");
+        app = _platformPackage(manifest, pm, rid, r.GetOption("bin"), r.GetFlag("no-build"), true, publish ? "publish" : "export");
         if (app.Length == 0) { return 1; }
     }
     try {
@@ -51,11 +51,11 @@ sealed class MobileTarget {
 
     public void Refresh(string app, string dir, string id, bool skeleton) {
         string stage = Directory.CreateTempDir("z42-mobile-");
-        try { this.Generate(app, dir, id, skeleton, stage); }
+        try { this.Generate(app, dir, id, skeleton, "", stage); }
         finally { Directory.Delete(stage, true); }
     }
 
-    public void Generate(string app, string dir, string id, bool skeleton, string stage = "") {
+    public void Generate(string app, string dir, string id, bool skeleton, string config = "", string stage = "") {
         string target = stage.Length > 0 ? stage : dir;
         string sdk = _platformSdkDir(this.Rid, this.Version);
         string name = this.Manifest.Project.Name;
@@ -67,7 +67,7 @@ sealed class MobileTarget {
         PlatformPayload payload = null;
         if (!skeleton) {
             string dest = android ? "app/src/main/assets" : name;
-            payload = new PlatformPayload(dir, app, sdk, dest, android ? dest : name + "/libs");
+            payload = new PlatformPayload(dir, app, sdk, dest, android ? dest : name + "/libs", false, false, null, config);
         }
         if (android) {
             this.Android(target, sdk, skeleton);
@@ -77,7 +77,7 @@ sealed class MobileTarget {
             if (this.Id.Length == 0) { throw new Exception("bundle_id required: set [platform.ios] bundle_id or --bundle-id"); }
             string title = ios != null && ios.DisplayName.Length > 0 ? ios.DisplayName : name;
             string min = ios != null && ios.MinIOS.Length > 0 ? ios.MinIOS : "16.0";
-            IosExport.Generate(target, name, this.Id, title, min, app, sdk, this.Arguments.Length > 0, false);
+            IosExport.Generate(target, name, this.Id, title, min, app, sdk, this.Arguments.Length > 0, false, config.Length > 0);
         }
         if (stage.Length > 0) { _refreshHost(stage, dir, this.Rid, name, skeleton, this.Id); }
         if (payload != null) { payload.Apply(); }
