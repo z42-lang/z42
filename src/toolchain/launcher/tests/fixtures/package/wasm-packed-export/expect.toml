@@ -56,6 +56,11 @@ exit = 0
 file_contains = [["win-host/CMakePresets.json", "Visual Studio 17 2022"], ["win-host/CMakePresets.json", "vs2022-debug"]]
 
 [[step]]
+args = ["export", "app", "--rid", "macos-arm64", "--debug", "--no-build", "-o", "mac-host"]
+exit = 0
+file_contains = [["mac-host/CMakePresets.json", "Xcode"], ["mac-host/CMakePresets.json", "xcode-release"]]
+
+[[step]]
 args = ["export", "app", "--rid", "android-arm64", "--debug", "--skeleton", "-o", "bad-skeleton"]
 exit = 2
 stderr_contains = ["--debug"]

@@ -102,7 +102,7 @@ string _sdkOptionError(string family, string version, string mirror) {
 }
 
 bool _deploymentValues(ParseResult r, string verb) {
-    string[] names = new string[]{ "rid", "package", "bin", "output", "sdk-ver", "base-url",
+    string[] names = new string[]{ "rid", "ide", "package", "bin", "output", "sdk-ver", "base-url",
                                    "app-id", "bundle-id", "entry", "format", "project-dir" };
     foreach (var name in names) {
         if (r.HasOption(name) && r.WasOptionSet(name) && !_optionValue(r.GetOption(name))) {

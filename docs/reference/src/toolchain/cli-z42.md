@@ -531,7 +531,7 @@ $ z42 doc --zdoc ./api/z42.random.zdoc Std.Random.Random --members
 发布先为应用主包、侧车与选中依赖构建复制计划，并检查源文件内容和其他项目归属冲突；校验失败时不替换已有发布产物。该预检不锁定文件系统，也不保证回滚之后发生的 I/O 或签名失败。
 清单不再需要运行旋钮、应用属性和 SDK probing 时，构建会移除之前生成的运行侧车，发布目录也会清除其已登记副本。用户手写的运行侧车会保留。
 
-## `z42 export [--rid <rid>] [--ide vscode] [options] [<manifest>]`
+## `z42 export --rid <rid> [options] [<manifest>]`
 
 ### VS Code 工作区
 
