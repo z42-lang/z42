@@ -41,18 +41,22 @@ void Main() {
 
 两次构造各输出一轮 `3`、`4`、`5`、`6`。无参构造器委托给带参构造器，实例字段只初始化一次（3）。随后执行基类构造器（4），再完成带参构造器（5），最后回到无参构造器（6）。
 
-## 已知限制
+## 静态与实例构造器并存
 
-以下组合在类型初始化时可能抛出 `TypeInitializationException`。示例中静态构造器和无参实例构造器并存，无参实例构造器又通过 `this(0)` 委托。
+静态构造器没有实例接收者。即使同一类型也声明了无参实例构造器，类型初始化仍只执行静态初始化逻辑。下例第一次创建对象时执行静态构造器，随后两次创建各自执行一次实例构造器链。
 
 ```z42
 class Sample {
+    public static int Runs;
     public int Value = 3;
-    static Sample() {}
-    public Sample(int n) {}
-    public Sample() : this(0) {}
+    static Sample() { Runs += 1; }
+    public Sample(int n) { this.Value += n; }
+    public Sample() : this(4) { this.Value += 1; }
 }
-void Main() { Sample s = new Sample(); }
-```
 
-若遇到此问题，可以移除无参委托构造器，在调用处直接写 `new Sample(0)`。静态构造器抛出异常后的行为见[静态构造函数](static-constructors.md)。
+void Main() {
+    Assert.Equal(8, new Sample().Value);
+    Assert.Equal(5, new Sample(2).Value);
+    Assert.Equal(1, Sample.Runs);
+}
+```
