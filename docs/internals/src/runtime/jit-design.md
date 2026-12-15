@@ -120,8 +120,13 @@ brif v, exc_block, next
 
 - 当前块不在任何 try 区间内 → `return 1`，向调用方传播；
 - 在 try 区间内 → 先调 `jit_fatal_pending`（栈溢出等致命错误跳过所有 handler，直接传播），
-  再按 catch 条目依次 `jit_match_catch_type` 比对类型，命中的调 `jit_install_catch` 取出异常值写进 catch 寄存器后跳转；
+  再按 catch 条目依次 `jit_match_catch_type` 比对类型，命中后取出异常值写进 catch 寄存器并跳转；
   通配 catch 直接进入；都不匹配 → `return 1`。
+
+解释器和 JIT 共用抛出位置、堆栈、计数与观察者事件的记录逻辑。显式 `throw` 在查找处理器前报告一次
+`ExceptionThrown`，跨帧传递同一个值时不重复报告。选中处理器后才报告 `ExceptionCaught`。
+本帧显式抛出走 `jit_install_local_catch`，展开数为 0。指令或调用返回异常走 `jit_install_catch`，
+与解释器一样记为 1。该值只描述当前捕获边，不累计整条调用链。没有订阅时不读取事件消息。
 
 解释器和 JIT 共用 `exec::ops::exception::matches_typed_catch`。方法类型参数从当前调用帧读取，
 类类型参数从接收者读取。含类型参数的捕获目标每次绑定后使用临时键，避免在不同实例间复用匹配结果。

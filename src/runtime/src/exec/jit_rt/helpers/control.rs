@@ -2,7 +2,6 @@
 //! Exception-flow helpers: `throw`, `install_catch`, `match_catch_type`.
 //! Mirror the interpreter's `Terminator::Throw` and `find_handler` paths.
 
-use std::sync::atomic::Ordering;
 use crate::object::Value;
 use crate::exec::jit_rt::runtime::frame::JitFrame;
 use crate::vm::VmContext;
@@ -20,23 +19,28 @@ pub(crate) unsafe extern "C" fn jit_throw(
     let v = (*frame).regs[reg as usize].clone();
     let vm_ctx = vm_ctx_ref(ctx);
     let module = super::jit_module(ctx);
-    vm_ctx.exec().set_top_frame_pc(throw_offset);
-    crate::exec::exception::populate_stack_trace(&v, vm_ctx, module);
-    // Count the throw at its origin. Propagation can reinstall the same exception.
-    vm_ctx.counters().exceptions_thrown.fetch_add(1, Ordering::Relaxed);
+    crate::exec::exception::record_throw(vm_ctx, module, &v, throw_offset);
     set_exception(vm_ctx, v);
 }
 
 pub(crate) unsafe extern "C" fn jit_install_catch(
-    frame: *mut JitFrame, ctx: *const VmContext,
-    catch_reg: u32,
+    frame: *mut JitFrame, ctx: *const VmContext, catch_reg: u32,
 ) {
-    let vm_ctx = vm_ctx_ref(ctx);
-    let pending = take_exception(vm_ctx);
-    if pending.is_some() {
-        vm_ctx.counters().exceptions_caught.fetch_add(1, Ordering::Relaxed);
+    install_catch(&mut *frame, vm_ctx_ref(ctx), catch_reg, 1);
+}
+
+pub(crate) unsafe extern "C" fn jit_install_local_catch(
+    frame: *mut JitFrame, ctx: *const VmContext, catch_reg: u32,
+) {
+    install_catch(&mut *frame, vm_ctx_ref(ctx), catch_reg, 0);
+}
+
+fn install_catch(frame: &mut JitFrame, ctx: &VmContext, catch_reg: u32, frames_unwound: u32) {
+    let pending = take_exception(ctx);
+    if let Some(value) = &pending {
+        crate::exec::exception::record_catch(ctx, value, frames_unwound);
     }
-    (*frame).regs[catch_reg as usize] = pending.unwrap_or(Value::Null);
+    frame.regs[catch_reg as usize] = pending.unwrap_or(Value::Null);
 }
 
 /// catch-by-generic-type : peek at the pending exception's runtime

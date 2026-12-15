@@ -13,8 +13,8 @@
 //! - `jit_compile_us_total`  ← successful ordinary compiles after taking the compiler lock,
 //!   through entry publication. Excludes lock wait, rejected attempts and OSR.
 //! - `jit_native_from_interp`← `interp::ops::exec_call` / `exec_vcall` native routing
-//! - `exceptions_thrown`     ← interpreter `fire_exception_thrown` and JIT `jit_throw`
-//! - `exceptions_caught`     ← interpreter `fire_exception_caught` and JIT `jit_install_catch`
+//! - `exceptions_thrown`     ← shared `exception::record_throw`
+//! - `exceptions_caught`     ← shared `exception::record_catch`
 //!
 //! Heap-derived numbers (`allocations`, GC minor/major/reclaimed) live in
 //! `gc::HeapStats`, not here; the profile snapshot ([`ProfileSnapshot`])

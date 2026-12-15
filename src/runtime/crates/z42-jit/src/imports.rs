@@ -25,6 +25,7 @@ pub(crate) struct HelperIds {
     // control
     pub throw: FuncId,
     pub install_catch: FuncId,
+    pub install_local_catch: FuncId,
     pub match_catch_type: FuncId,
     pub check_safepoint_slow: FuncId,
     pub stack_overflow: FuncId,
@@ -167,6 +168,7 @@ pub(crate) fn declare_imports(jit: &mut JITModule) -> Result<HelperIds, String> 
         get_bool: decl!("jit_get_bool", [ptr, ptr, i32t], [i8t]),
         throw: decl!("jit_throw", [ptr, ptr, i32t, i32t], []),
         install_catch: decl!("jit_install_catch", [ptr, ptr, i32t], []),
+        install_local_catch: decl!("jit_install_local_catch", [ptr, ptr, i32t], []),
         match_catch_type: decl!("jit_match_catch_type", [ptr, ptr, ptr, i64t, ptr], [i8t]),
         check_safepoint_slow: decl!("jit_check_safepoint_slow", [ptr, ptr], []),
         stack_overflow: decl!("jit_stack_overflow", [ptr, ptr], []),

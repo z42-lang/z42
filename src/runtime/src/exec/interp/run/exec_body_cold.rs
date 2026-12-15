@@ -11,10 +11,7 @@ use crate::vm::VmContext;
 use anyhow::{Context, Result};
 
 use crate::exec::ops::references::deref_ref;
-use super::{
-    find_handler, fire_exception_caught, fire_exception_thrown,
-    run_ref_writebacks, Frame,
-};
+use super::{find_handler, run_ref_writebacks, Frame};
 
 /// Where a thrown value goes from this frame.
 pub(super) enum Unwind {
@@ -93,9 +90,7 @@ pub(super) fn throw_here(
     ctx: &VmContext, module: &Module, func: &Function, frame: &mut Frame, block_idx: usize, val: Value,
 ) -> Result<Unwind> {
     let end = func.blocks.get(block_idx).map_or(0, |b| b.instructions.len());
-    ctx.exec().set_top_frame_pc(func.linear_offset(block_idx as u32, end as u32));
-    crate::exec::exception::populate_stack_trace(&val, ctx, module);
-    fire_exception_thrown(ctx, module, &val);
+    crate::exec::exception::record_throw(ctx, module, &val, func.linear_offset(block_idx as u32, end as u32));
     catch_or_propagate(ctx, module, func, frame, block_idx, val, 0)
 }
 
@@ -114,7 +109,7 @@ fn catch_or_propagate(
         return Ok(Unwind::Propagate(val));
     };
     let entry = &func.exception_table()[entry_idx];
-    fire_exception_caught(ctx, module, &val, frames_unwound);
+    crate::exec::exception::record_catch(ctx, &val, frames_unwound);
     frame.set(entry.catch_reg, val);
     Ok(Unwind::Catch(label_target(func, &entry.catch_label)?))
 }

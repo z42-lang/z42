@@ -134,7 +134,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         self.hr_array_set,
                         &[self.frame_val, self.ctx_val, a_c2, i_c, v_c],
                     );
-                    self.dispatch_to_catch_or_return();
+                    self.dispatch_to_catch_or_return(self.hr_install_catch);
 
                     self.builder.switch_to_block(store_blk);
                     let elem_off = self.builder.ins().imul(idx_v, width);

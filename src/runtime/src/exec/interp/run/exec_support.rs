@@ -227,36 +227,6 @@ pub(crate) fn exec_function_from_receiver_regs(
 /// callee's final value of that reg and store it through the original Ref
 /// to the caller's lvalue. Runs before every function-exit return path
 /// (normal return + uncaught throw).
-/// Record a managed throw. Read the payload when there are event subscribers.
-pub(super) fn fire_exception_thrown(ctx: &VmContext, module: &crate::metadata::Module, val: &crate::object::Value) {
-    ctx.counters().exceptions_thrown.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    ctx.emit_exception_thrown(|| exception_class_and_message(ctx, val, module));
-}
-
-/// Record a managed catch with its unwind depth.
-pub(super) fn fire_exception_caught(
-    ctx: &VmContext, module: &crate::metadata::Module,
-    val: &crate::object::Value, frames_unwound: u32,
-) {
-    ctx.counters().exceptions_caught.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    ctx.emit_exception_caught(|| {
-        let (class, _) = exception_class_and_message(ctx, val, module);
-        (class, frames_unwound)
-    });
-}
-
-pub(super) fn exception_class_and_message(
-    ctx: &VmContext, val: &crate::object::Value, module: &crate::metadata::Module,
-) -> (String, String) {
-    use crate::object::Value;
-    let class = match val {
-        Value::Object(rc) => rc.type_desc().name.clone(),
-        _ => "<non-exception-value>".to_string(),
-    };
-    let message = crate::exec::exception::read_message(val, ctx, module).unwrap_or_default();
-    (class, message)
-}
-
 /// Runs on every function exit; almost no frame has `ref` params, so the check
 /// is inlined and the loop stays out of line.
 #[inline(always)]
