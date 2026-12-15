@@ -57,7 +57,7 @@ mod program_tests;
 pub struct VmCore {
     /// Instances stop before heap/engine teardown; their library leases outlive callbacks.
     pub(crate) components: std::sync::OnceLock<crate::components::api::VmComponents>,
-    pub(crate) threads: crate::threads::ThreadState,
+    threads: crate::threads::ThreadState,
     /// Captured at construction from `VmConfig` (worker-thread stack size;
     /// runtime-audit P0-4). Spawns read this snapshot, never process config.
     pub(crate) vm_thread_stack_size: usize,
@@ -88,7 +88,7 @@ pub struct VmContext {
     exec: crate::exec::ThreadExecState,
     diagnostics: crate::diagnostics::ThreadDiagnosticsState,
     runtime: crate::metadata::ThreadRuntimeState,
-    pub(crate) threads: crate::threads::ThreadLocalState,
+    threads: crate::threads::ThreadLocalState,
     /// Keeps the registered context and nested JIT fields at stable addresses.
     _pin: PhantomPinned,
 }
@@ -100,15 +100,15 @@ pub const VM_CONTEXT_SAFEPOINT_SKIP_OFFSET: usize =
 
 /// Stack bound read directly by every compiled prologue.
 pub const VM_CONTEXT_STACK_LIMIT_OFFSET: usize =
-    std::mem::offset_of!(VmContext, exec.jit_head.stack_limit);
+    std::mem::offset_of!(VmContext, exec) + crate::exec::ThreadExecState::STACK_LIMIT_OFFSET;
 
 /// Registry pointer read by inline string intrinsics' package-init gate.
 pub const VM_CONTEXT_CCTORS_OFFSET: usize =
-    std::mem::offset_of!(VmContext, exec.jit_head.cctors);
+    std::mem::offset_of!(VmContext, exec) + crate::exec::ThreadExecState::CCTORS_OFFSET;
 
 /// Per-thread `AtomicU8` flag (`1` while an async continuation is unwinding).
 pub const VM_CONTEXT_ASYNC_PENDING_OFFSET: usize =
-    std::mem::offset_of!(VmContext, exec.jit_head.async_pending);
+    std::mem::offset_of!(VmContext, exec) + crate::exec::ThreadExecState::ASYNC_PENDING_OFFSET;
 
 impl VmContext {
     #[inline] pub fn core(&self) -> &Arc<VmCore> { &self.core }
@@ -271,9 +271,9 @@ impl Drop for VmContext {
     /// Retire mutator resources and remove the registration before freeing
     /// the pinned allocation.
     fn drop(&mut self) {
-        let retained = &self.core.diagnostics.counters;
+        let retained = self.core.diagnostics();
         crate::threads::detach_context(self, |leaving| {
-            retained.absorb(&leaving.diagnostics.counters);
+            retained.retire(leaving.diagnostics());
         });
     }
 }
@@ -314,7 +314,7 @@ impl VmContext {
         crate::exec::Initialization::new(self)
     }
     #[inline]
-    pub fn counters(&self) -> &crate::diagnostics::RuntimeCounters { &self.diagnostics.counters }
+    pub fn counters(&self) -> &crate::diagnostics::RuntimeCounters { self.diagnostics.counters() }
 
     #[cfg(feature = "jit")]
     pub(crate) fn emit_jit_module_compiled(&self, module_name: &str, function_count: u32, duration_us: u64) {

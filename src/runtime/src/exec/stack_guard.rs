@@ -22,7 +22,6 @@
 //! could not be made reliable, so it is not offered at all.
 
 use std::cell::Cell;
-use std::sync::atomic::Ordering;
 
 /// Process exit code of `z42vm` after a fatal VM error (1 = uncaught z42
 /// exception / runtime error, 2 = configuration error).
@@ -95,12 +94,10 @@ pub(crate) fn fatal_error(ctx: &crate::vm::VmContext, what: &str) -> anyhow::Err
 
 /// Set the fatal flag; the first fatal error of the VM keeps its report.
 fn record(ctx: &crate::vm::VmContext, what: impl FnOnce(usize) -> String) {
-    // A reader that sees the fatal flag must wait for the first writer's trace.
-    let mut slot = ctx.core.threads.fatal_report.lock();
-    if !ctx.core.threads.fatal.swap(true, Ordering::SeqCst) {
+    ctx.core().threads().record_fatal(|| {
         let frames = ctx.exec().snapshot_call_stack();
-        *slot = Some(format!("{FATAL_PREFIX}{}\n{}", what(frames.len()), format_trace(&frames)));
-    }
+        format!("{FATAL_PREFIX}{}\n{}", what(frames.len()), format_trace(&frames))
+    });
 }
 
 /// Same order as an exception's stack trace (innermost frame first). A very
@@ -124,7 +121,7 @@ fn format_trace(frames: &[crate::exec::stack::FrameSnapshot]) -> String {
 /// that would otherwise run a z42 handler or turn an error into a z42 exception.
 #[inline(always)]
 pub fn is_fatal(ctx: &crate::vm::VmContext) -> bool {
-    ctx.core.threads.fatal.load(Ordering::Relaxed)
+    ctx.core().threads().is_fatal()
 }
 
 /// An entry must not consume the report needed by the outer host.
@@ -138,12 +135,12 @@ pub(crate) fn ensure_running(ctx: &crate::vm::VmContext) -> Result<(), String> {
 
 /// Snapshot this VM's report while leaving it available to its entry adapter.
 pub fn report(ctx: &crate::vm::VmContext) -> Option<String> {
-    ctx.core.threads.fatal_report.lock().clone()
+    ctx.core().threads().fatal_report()
 }
 
 /// Take this VM's first fatal report once for final reporting.
 pub fn take_report(ctx: &crate::vm::VmContext) -> Option<String> {
-    ctx.core.threads.fatal_report.lock().take()
+    ctx.core().threads().take_fatal_report()
 }
 
 

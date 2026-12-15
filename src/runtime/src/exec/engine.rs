@@ -403,7 +403,7 @@ fn activate_attached<'a>(
         return None;
     }
     let thread = DebugThread {
-        id: DebugThreadId(ctx.threads.debug_id),
+        id: DebugThreadId(ctx.threads().debug_id()),
         depth: ctx.exec().frame_stack_depth(),
     };
     if thread.depth == 1 {

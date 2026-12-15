@@ -34,7 +34,7 @@ fn scan_roots(c: &VmCore, visit: &mut (impl FnMut(&Value, RootKind) + ?Sized)) {
     // the VM's string table (`metadata::ids::str_table`), which keeps them alive.
     c.runtime.strings.scan_roots(|s| visit(&Value::Str(s), RootKind::StaticField));
     let mut visit_stack = |value: &Value| visit(value, RootKind::StackFrame);
-    c.threads.visit_contexts(|ctx| {
+    c.threads().visit_contexts(|ctx| {
         ctx.exec().visit_exception_roots(&mut visit_stack);
         // live z42 frame state — unified VmFrame entries.
         //

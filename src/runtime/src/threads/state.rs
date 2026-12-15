@@ -9,9 +9,9 @@ pub struct ThreadState {
     pub(super) safepoint_throttle: u32,
     /// Fatal VM errors propagate to all contexts sharing this core.
     /// Unwinding bypasses z42 handlers and cannot become a catchable z42 exception.
-    pub fatal: AtomicBool,
+    fatal: AtomicBool,
     /// All contexts sharing this VM publish and consume the same first failure.
-    pub(crate) fatal_report: Mutex<Option<String>>,
+    fatal_report: Mutex<Option<String>>,
     /// Registered contexts remain alive while a visitor holds this lock.
     vm_contexts: Mutex<Vec<VmContextPtr>>,
     /// Registration and collector transitions follow the same phase-lock protocol.
@@ -29,6 +29,28 @@ pub struct ThreadState {
 }
 
 impl ThreadState {
+    /// Publish the flag under the report lock so readers wait for the first trace.
+    /// Taking the report never reopens this VM for execution.
+    pub(crate) fn record_fatal(&self, report: impl FnOnce() -> String) {
+        let mut slot = self.fatal_report.lock();
+        if !self.fatal.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            *slot = Some(report());
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_fatal(&self) -> bool {
+        self.fatal.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn fatal_report(&self) -> Option<String> {
+        self.fatal_report.lock().clone()
+    }
+
+    pub(crate) fn take_fatal_report(&self) -> Option<String> {
+        self.fatal_report.lock().take()
+    }
+
     pub(crate) fn new(safepoint_throttle: u32, slow_path_poll: fn(&VmContext)) -> Self {
         assert!(safepoint_throttle > 0, "safepoint throttle must be positive");
         Self {
@@ -70,13 +92,16 @@ pub struct ThreadLocalState {
     pub(super) parked_tlab: crate::gc::tlab::ParkedTlabSlot,
     pub(super) safepoint_skip: std::sync::atomic::AtomicU32,
     #[cfg(feature = "debugger-hooks")]
-    pub(crate) debug_id: u64,
+    debug_id: u64,
 }
 
 pub(crate) const SAFEPOINT_SKIP_OFFSET: usize =
     std::mem::offset_of!(ThreadLocalState, safepoint_skip);
 
 impl ThreadLocalState {
+    #[cfg(feature = "debugger-hooks")]
+    pub(crate) fn debug_id(&self) -> u64 { self.debug_id }
+
     fn new(safepoint_throttle: u32) -> Self {
         #[cfg(feature = "debugger-hooks")]
         static NEXT_DEBUG_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);

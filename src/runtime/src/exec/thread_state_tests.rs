@@ -16,3 +16,45 @@ fn exception_handoff_needs_only_thread_execution_state() {
     assert_eq!(first.peek_exception(), None);
     assert_eq!(first.take_exception(), None);
 }
+
+#[test]
+fn neutral_tier_pointer_preserves_compiled_context_head_layout() {
+    use super::JitHead;
+    #[repr(C)]
+    struct ExpectedHead {
+        stack_limit: std::sync::atomic::AtomicUsize,
+        cctors: *const crate::metadata::statics::CctorRegistry,
+        async_pending: std::sync::atomic::AtomicU8,
+        #[cfg(feature = "jit")]
+        jit: std::sync::atomic::AtomicPtr<()>,
+    }
+    assert_eq!(std::mem::size_of::<JitHead>(), std::mem::size_of::<ExpectedHead>());
+    assert_eq!(std::mem::align_of::<JitHead>(), std::mem::align_of::<ExpectedHead>());
+    assert_eq!(std::mem::offset_of!(JitHead, stack_limit), std::mem::offset_of!(ExpectedHead, stack_limit));
+    assert_eq!(std::mem::offset_of!(JitHead, cctors), std::mem::offset_of!(ExpectedHead, cctors));
+    assert_eq!(std::mem::offset_of!(JitHead, async_pending), std::mem::offset_of!(ExpectedHead, async_pending));
+    #[cfg(feature = "jit")]
+    assert_eq!(std::mem::offset_of!(JitHead, jit), std::mem::offset_of!(ExpectedHead, jit));
+}
+
+#[test]
+fn frame_ids_are_never_zero() {
+    let cctors = Arc::new(CctorRegistry::default());
+    let engines = EngineRegistry::new(None);
+    let exec = ThreadExecState::new(&cctors, &engines);
+    exec.next_frame_id.store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(exec.next_frame_id(), u32::MAX);
+    assert_eq!(exec.next_frame_id(), 1, "wraps past 0, the \"not taken\" marker");
+}
+
+#[test]
+fn compiled_context_offsets_address_the_live_thread_fields() {
+    use crate::vm::{VmContext, VM_CONTEXT_ASYNC_PENDING_OFFSET, VM_CONTEXT_CCTORS_OFFSET,
+        VM_CONTEXT_STACK_LIMIT_OFFSET};
+    let ctx = VmContext::new();
+    let base = std::ptr::from_ref(&*ctx).addr();
+    let head = &ctx.exec().jit_head;
+    assert_eq!(base + VM_CONTEXT_STACK_LIMIT_OFFSET, std::ptr::from_ref(&head.stack_limit).addr());
+    assert_eq!(base + VM_CONTEXT_CCTORS_OFFSET, std::ptr::from_ref(&head.cctors).addr());
+    assert_eq!(base + VM_CONTEXT_ASYNC_PENDING_OFFSET, std::ptr::from_ref(&head.async_pending).addr());
+}

@@ -191,13 +191,13 @@ fn compiled_prologue_checks_the_running_threads_stack_limit() {
             let f = rt.resolve_fn_by_id(&w, 0).expect("compiled");
             // The bottom push stores this thread's limit; the call succeeds.
             assert!(matches!(run(&w, f), NativeOutcome::Returned(Some(Value::I64(1)))));
-            let stored = w.exec().jit_head.stack_limit.load(Ordering::Relaxed);
+            let stored = w.exec().stack_limit_for_test();
             // Under an outer frame (so no bottom push resets it), a limit above every
             // stack address makes the prologue report an overflow: it reads the
             // context's own head.
             let regs: Vec<Value> = Vec::new();
             crate::exec::push_frame(&w, VmFrame::new(f.func, &regs));
-            w.exec().jit_head.stack_limit.store(usize::MAX, Ordering::Relaxed);
+            w.exec().force_stack_overflow_for_test();
             let forced = matches!(run(&w, f), NativeOutcome::Threw)
                 && matches!(w.exec().take_exception(), Some(Value::Str(s)) if s.as_str().contains("stack overflow"));
             w.exec().pop_frame();
