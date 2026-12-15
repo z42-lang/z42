@@ -6,7 +6,7 @@ use crate::object::Value;
 use crate::vm::VmContext;
 use anyhow::{bail, Result};
 
-use crate::exec::ops::stringify::{concat_scalar, obj_to_gc_str};
+use crate::exec::ops::stringify::{concat_scalar, needs_module, obj_to_gc_str};
 use crate::object::value::format::with_value_str;
 use crate::exec::ops::scalar::{pair_u64, shift_left, shift_right, wrapping_binop};
 use super::int_bitop;
@@ -192,7 +192,7 @@ pub(super) fn to_str(
     // fix-u64-semantics: 源静态 U64 的标量按 u64 格式化（$"{hi}" 打 18446744073709551615
     // 而非 -1）；对象/装箱臂不受影响（走各自的 ToString 协议）。
     let s = match frame.get(src)? {
-        v @ (Value::Object(_) | Value::BoxedStruct(_)) => { let v = *v; obj_to_gc_str(ctx, module, &v)? }
+        v if needs_module(v) => { let v = *v; obj_to_gc_str(ctx, module, &v)? }
         v if u64src => crate::object::value::format::with_value_str_u64(v, |t| ctx.heap().alloc_str(t)),
         v => with_value_str(v, |t| ctx.heap().alloc_str(t)),
     };

@@ -218,3 +218,115 @@ fn osr_entry_for_lazy_function_compiles_once() {
     assert!(rt.resolve_osr_entry(&vm, id, 0).is_some(), "cached");
     assert_eq!(compiled_count(&vm), 1, "one OSR compile per (id, header)");
 }
+
+fn lazy_string_receiver(throws: bool) -> (std::pin::Pin<Box<VmContext>>, crate::object::Value) {
+    use crate::object::{NativeData, TypeDesc, tokens::{TypeId, alloc_type_id_block}};
+    use crate::zpkg::ir::Instruction;
+    let mut caller = empty_fn("App.Format");
+    caller.param_count = 1;
+    caller.ret_type = "string".into();
+    caller.max_reg = 1;
+    caller.blocks[0].instructions = vec![Instruction::ToStr { dst: 0, src: 0 }];
+    caller.blocks[0].terminator = Terminator::Ret { reg: Some(0) };
+    let mut callback = empty_fn("Lib.Widget.ToString");
+    callback.param_count = 1;
+    callback.is_static = false;
+    callback.ret_type = "string".into();
+    callback.max_reg = 1;
+    if throws {
+        callback.blocks[0].terminator = Terminator::Throw { reg: 0 };
+    } else {
+        callback.blocks[0].instructions = vec![Instruction::ConstStr { dst: 1, idx: 0 }];
+        callback.blocks[0].terminator = Terminator::Ret { reg: Some(1) };
+    }
+    let mut m = module_of("App", vec![caller]);
+    m.string_pool.push("rendered".into());
+    let (vm, _) = vm_with_lazy(m, vec![callback]);
+    let mut slots = crate::zpkg::NameIndex::new();
+    slots.insert("ToString".into(), 0);
+    let desc = Arc::new(TypeDesc {
+        id: TypeId(alloc_type_id_block(1)), name: "Lib.Widget".into(), class_flags: 0,
+        visibility: 0, base_name: None, fields: vec![], field_index: Default::default(),
+        vtable: vec![("ToString".into(), "Lib.Widget.ToString".into())], vtable_index: slots, cold: None,
+    });
+    let obj = vm.heap().alloc_object(desc, vec![], NativeData::None);
+    (vm, obj)
+}
+
+#[test]
+fn lazy_string_override_is_shared_by_formatting_and_both_engines() {
+    use crate::exec::{ops::stringify, outcome::ExecOutcome};
+    use crate::object::Value;
+    let (vm, obj) = lazy_string_receiver(false);
+    let m = vm.module().unwrap();
+    let baseline = super::test_support::invoke_baseline(&vm, m, &m.functions[0], &[obj]).unwrap();
+    let rt = jit_for(&vm);
+    assert!(rt.resolve_fn_by_name(&vm, "App.Format").is_some());
+    let native = crate::exec::jit_rt::invoke_host(&vm, m, &m.functions[0], &[obj],
+        crate::config::runtime_config().jit_config()).unwrap();
+    for outcome in [native, baseline] {
+        assert!(matches!(outcome, ExecOutcome::Returned(Some(Value::Str(s))) if &*s == "rendered"), "{outcome:?}");
+    }
+    assert_eq!(stringify::stringify_dispatch(&vm, &obj).unwrap(), "rendered");
+    assert_eq!(&*stringify::concat_scalar(&vm, Some(m), vm.heap().alloc_str(":"), &obj, false, false).unwrap(), ":rendered");
+}
+
+#[test]
+fn lazy_string_override_preserves_thrown_receiver() {
+    use crate::exec::{ops::stringify, outcome::ExecOutcome};
+    use crate::object::{ObjRef, Value};
+    let (vm, obj) = lazy_string_receiver(true);
+    let m = vm.module().unwrap();
+    let baseline = super::test_support::invoke_baseline(&vm, m, &m.functions[0], &[obj]).unwrap();
+    let rt = jit_for(&vm);
+    assert!(rt.resolve_fn_by_name(&vm, "App.Format").is_some());
+    let Value::Object(expected) = obj else { unreachable!() };
+    let native = crate::exec::jit_rt::invoke_host(&vm, m, &m.functions[0], &[obj],
+        crate::config::runtime_config().jit_config()).unwrap();
+    for outcome in [native, baseline] {
+        assert!(matches!(outcome, ExecOutcome::Thrown(Value::Object(o)) if ObjRef::ptr_eq(&o, &expected)), "{outcome:?}");
+    }
+    let err = stringify::stringify_dispatch(&vm, &obj).unwrap_err();
+    assert!(matches!(stringify::thrown(err), Ok(Value::Object(o)) if ObjRef::ptr_eq(&o, &expected)));
+    assert!(vm.exec().peek_exception().is_none());
+    assert_eq!(vm.exec().frame_stack_depth(), 0);
+}
+
+#[test]
+fn lazy_string_override_is_scoped_to_the_entry_module() {
+    use crate::exec::ops::stringify::obj_to_gc_str;
+    let (vm, obj) = lazy_string_receiver(false);
+    let foreign = module_of("Other", vec![empty_fn("Other.Main"), empty_fn("Other.Unrelated")]);
+    assert_eq!(&*obj_to_gc_str(&vm, &foreign, &obj).unwrap(), "Widget");
+    let local = module_of("Local", vec![empty_fn("Lib.Widget.ToString")]);
+    assert_eq!(crate::exec::ops::call::callback_id(&vm, &local, "Lib.Widget.ToString"), Some(0));
+    assert_eq!(crate::exec::ops::call::callback_id(&vm, vm.module().unwrap(), "Lib.Widget.ToString"), Some(1));
+}
+
+#[test]
+fn lazy_callable_interpolation_agrees_with_concatenation() {
+    use crate::exec::{ops::{call, stringify}, outcome::ExecOutcome};
+    use crate::object::{Value, tokens::FnId};
+    let (vm, _) = lazy_string_receiver(false);
+    let m = vm.module().unwrap();
+    let id = FnId(1);
+    let closure = call::make_closure(&vm, m, "Lib.Widget.ToString", id, vec![Value::I64(7)]).unwrap();
+    let root = vm.heap().pin_root(closure);
+    for (value, text) in [
+        (Value::FuncRef(id), "<fn Lib.Widget.ToString>"),
+        (closure, "<closure Lib.Widget.ToString>"),
+        (Value::FuncRef(FnId(42)), "<fn #42>"),
+    ] {
+        let baseline = super::test_support::invoke_baseline(&vm, m, &m.functions[0], &[value]).unwrap();
+        let rt = jit_for(&vm);
+        assert!(rt.resolve_fn_by_name(&vm, "App.Format").is_some());
+        let native = crate::exec::jit_rt::invoke_host(&vm, m, &m.functions[0], &[value],
+            crate::config::runtime_config().jit_config()).unwrap();
+        assert_eq!(stringify::stringify_dispatch(&vm, &value).unwrap(), text);
+        assert_eq!(&*stringify::concat_scalar(&vm, Some(m), vm.heap().alloc_str(""), &value, false, false).unwrap(), text);
+        for outcome in [baseline, native] {
+            assert!(matches!(outcome, ExecOutcome::Returned(Some(Value::Str(s))) if &*s == text), "{outcome:?}");
+        }
+    }
+    vm.heap().unpin_root(root);
+}

@@ -96,14 +96,12 @@ fn tostring_result(ctx: &VmContext, module: &Module, val: &Value) -> Result<ToSt
         }
     };
     if let Value::Object(rc) = val {
-        let type_desc = rc.clone_type_desc();
-        // Try vtable first (O(1))
-        let func_name_opt = type_desc.vtable_index.get("ToString")
-            .map(|&slot| type_desc.vtable[slot].1.clone());
-        if let Some(func_name) = func_name_opt {
-            if let Some((_, callee)) = module.function_row(func_name.as_str()) {
-                return outcome(crate::exec::engine::invoke(ctx, module, callee, &[val.clone()])?);
-            }
+        let td = rc.clone_type_desc();
+        if let Some(callee) = td.vtable_index.get("ToString")
+            .and_then(|&slot| super::call::callback_id(ctx, module, &td.vtable[slot].1))
+            .and_then(|id| crate::metadata::dispatch::fn_by_id(ctx.funcs(), module, id as u32))
+        {
+            return outcome(crate::exec::engine::invoke(ctx, module, callee, &[*val])?);
         }
         // Fallback: the Rust default ToString (unqualified type name), as the
         // `__obj_to_str` builtin behind the vtable slot would answer.
@@ -159,15 +157,10 @@ pub fn stringify_dispatch(ctx: &VmContext, val: &Value) -> Result<String> {
     with_stringify_dispatch(ctx, val, |s| s.to_string())
 }
 
-/// perf-str-concat-direct: [`stringify_dispatch`] as a GC string (see [`obj_to_gc_str`]).
-pub fn stringify_dispatch_gc(ctx: &VmContext, val: &Value) -> Result<crate::object::Str> {
-    match ctx.core.runtime.module.as_ref() {
-        Some(m) => {
-            let m = m.clone();
-            obj_to_gc_str(ctx, m.as_ref(), val)
-        }
-        None => Ok(crate::object::value::with_value_str(val, |t| ctx.heap().alloc_str(t))),
-    }
+/// Formatting these values dispatches a virtual method or resolves a function id.
+#[inline]
+pub(crate) fn needs_module(val: &Value) -> bool {
+    matches!(val, Value::Object(_) | Value::BoxedStruct(_) | Value::FuncRef(_) | Value::Closure(_))
 }
 
 /// perf-str-concat-direct: [`stringify_dispatch`] as a `&str` view (see [`with_obj_str`]).

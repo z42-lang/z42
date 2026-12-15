@@ -115,6 +115,14 @@ pub(super) unsafe fn raise(ctx: *const VmContext, e: crate::exec::ops::object::O
     1
 }
 
+/// Function ids in compiled code belong to the installed JIT module, which
+/// can differ from the host's entry module.
+#[inline]
+fn formatting_module<'a>(vm: &'a VmContext, value: &Value) -> Option<&'a Module> {
+    if !crate::exec::ops::stringify::needs_module(value) { return None; }
+    crate::exec::jit_rt::state::runtime(vm).map(|rt| rt.module()).or_else(|| vm.module().map(|m| &**m))
+}
+
 /// Read all operands before committing a scalar result, even if dst aliases a source.
 #[inline]
 unsafe fn scalar_op(

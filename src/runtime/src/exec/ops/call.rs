@@ -208,3 +208,15 @@ fn finish_closure(
     Ok(value)
 }
 
+/// Resolve a named callback in the caller's id space. A foreign module's
+/// local indices must never be interpreted as this VM's lazy function ids.
+pub(crate) fn callback_id(ctx: &VmContext, module: &Module, name: &str) -> Option<usize> {
+    if let Some((index, _)) = module.function_row(name) {
+        return Some(index);
+    }
+    let funcs = ctx.funcs();
+    if !funcs.is_entry(module) { return None; }
+    if let Some(id) = funcs.lazy_id(name) { return Some(id.0 as usize); }
+    let loaded = ctx.loader().try_lookup_function(name)?;
+    lazy_call_id(funcs, module, &loaded)
+}

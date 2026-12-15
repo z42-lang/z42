@@ -241,15 +241,7 @@ impl JitRuntime {
     /// defining package, through `vm`). `None` when the name resolves nowhere or
     /// to a function without a JIT id.
     pub fn id_by_name(&self, vm: &VmContext, name: &str) -> Option<usize> {
-        if let Some((i, _)) = self.module().function_row(name) {
-            return Some(i);
-        }
-        if !self.lazy_ids { return None; }
-        if let Some(id) = self.funcs.lazy_id(name) {
-            return Some(id.0 as usize);
-        }
-        let f = vm.loader().try_lookup_function(name)?;
-        self.id_of_func(&f)
+        crate::exec::ops::call::callback_id(vm, self.module(), name)
     }
 
     // ── resolve ──────────────────────────────────────────────────────────────
