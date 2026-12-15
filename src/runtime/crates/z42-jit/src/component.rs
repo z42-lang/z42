@@ -13,7 +13,6 @@ use z42_abi::types::{
     AbiTryStatus,
 };
 
-use crate::helpers::arith::init_str_eq_fn;
 use crate::runtime::services::ServiceBundle;
 use crate::runtime::state::JitRuntime;
 
@@ -29,7 +28,6 @@ unsafe extern "C" fn create_engine(
     }
     unsafe { *out_engine = core::ptr::null_mut() };
     let services = unsafe { *instance.cast::<ServiceBundle>() };
-    init_str_eq_fn(services.object.str_eq);
     match JitRuntime::new(services, module, config) {
         Ok(rt) => {
             let raw = Box::into_raw(Box::new(rt)).cast::<c_void>();

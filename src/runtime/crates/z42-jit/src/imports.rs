@@ -225,7 +225,7 @@ fn declare_arith(jit: &mut JITModule) -> Result<ArithImports, String> {
         bit_not: decl!("jit_bit_not", [ptr, ptr, i32t, i32t], [i8t]),
         shl: decl!("jit_shl", [ptr, ptr, i32t, i32t, i32t], [i8t]),
         shr: decl!("jit_shr", [ptr, ptr, i32t, i32t, i32t], [i8t]),
-        eq_str: decl!("jit_eq_str", [ptr, ptr], [i8t]),
+        eq_str: decl!("jit_eq_str", [ptr, ptr, ptr], [i8t]),
         add_str: decl!("jit_add_str", [ptr, ptr, ptr, ptr], [i8t]),
         to_str_u64: decl!("jit_to_str_u64", [ptr, ptr, ptr], [i8t]),
         add_str_u64: decl!("jit_add_str_u64", [ptr, ptr, ptr, ptr, i8t], [i8t]),

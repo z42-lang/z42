@@ -26,6 +26,8 @@ const GET_ITEM: usize = 2;
 const LEN_VCALL: usize = 3;
 const AT_CALL: usize = 4;
 const AT_VCALL: usize = 5;
+const EQ_STR: usize = 6;
+const NE_STR: usize = 7;
 
 fn func(name: &str, params: usize, regs: &[IrType], instr: Instruction, ret: u32) -> Function {
     Function::new(crate::zpkg::ir::Function {
@@ -100,6 +102,8 @@ fn module() -> Module {
         func("T.Len", 1, &[Str, I64], vcall(1, 0, "get_Length", &[]), 1),
         func("T.At", 2, &[Str, I64, Char], call(2, "Std.String.get_Item", &[0, 1]), 2),
         func("T.AtV", 2, &[Str, I64, Char], vcall(2, 0, "CharAt", &[1]), 2),
+        func("T.Eq", 2, &[Str, Str, Bool], Instruction::Eq { dst: 2, a: 0, b: 1 }, 2),
+        func("T.Ne", 2, &[Str, Str, Bool], Instruction::Ne { dst: 2, a: 0, b: 1 }, 2),
     ];
     let func_index = functions.iter().enumerate().map(|(i, f)| (f.name.clone(), i)).collect();
     let mut type_registry = rustc_hash::FxHashMap::default();
@@ -192,6 +196,22 @@ fn check(idx: usize, args: &[Value], inline: bool, expect: &str) {
 
 fn s(text: &str) -> Value {
     Value::Str(Str::new_leaked(text))
+}
+
+#[test]
+fn string_identity_and_content_comparisons_match_the_interpreter() {
+    let m = module();
+    let shared = s("shared");
+    for args in [
+        [shared.clone(), shared],
+        [s("独立分配"), s("独立分配")],
+        [s("left"), s("right")],
+    ] {
+        for idx in [EQ_STR, NE_STR] {
+            let (actual, _) = run_jit(&m, idx, &args, false);
+            assert_eq!(actual, run_interp(&m, idx, &args));
+        }
+    }
 }
 
 #[test]

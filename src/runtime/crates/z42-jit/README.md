@@ -11,7 +11,7 @@ crate 类型：component（纯 C ABI，Tier 2）。通过 `z42-abi` 的 `Optimiz
 同一 library target 产出 rlib 和 cdylib，仅导出一个 C 入口符号 `z42_jit_init`（`build_id = CABI_COMPONENT_BUILD_ID`）。静态宿主显式链接 rlib 并通过 `host` 登记；动态包通过 `host` 加载 `cdylib`，无需共享 Rust `libstd` 或同构建 `libz42` Rust ABI。
 
 - `src/component.rs`：导出 `z42_jit_init` 与 `OptimizingEngineApi`（`create_engine` / `destroy_engine` / `module_of` / `osr_threshold` / `invoke_entry` / `try_invoke_tiered` / `try_osr`）。
-- `src/runtime/`：每 VM `JitRuntime`、分段无锁槽位表 `SparseSegTable`、`NativeFrame` 适配与 TLS 寄存器池、`ServiceBundle`（按 `VM_OPTIMIZING_ENGINE_OFFSET` 单次原子加载取回当前引擎）。
+- `src/runtime/`：每 VM `JitRuntime`、分段无锁槽位表 `SparseSegTable`、`NativeFrame` 适配与 TLS 寄存器池、`ServiceBundle`。绑定时校验帧与寄存器布局，拒绝覆盖进程内已绑定的引擎槽偏移。字符串同址比较由生成代码直接处理，内容比较使用当前 VM 的对象服务。
 - `src/helpers/`：全部直绑到 Cranelift `JITBuilder` 的 `jit_*` 运行时 helper（纯标量内联 `z42_abi::scalar`，VM 原语走域服务表）。
 - `src/compiler.rs` / `src/imports.rs` / `src/translate/`：每引擎 `LazyCompiler`、helper 符号绑定与消费 `IrFunction` / `VmLayout` 的 Cranelift 翻译器。
 
