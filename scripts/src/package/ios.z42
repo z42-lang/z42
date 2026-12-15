@@ -17,21 +17,15 @@ using Std.Time;
 
 // ── runtime pack (z42-runtime-<ver>-<rid>): native libraries + Frameworks + headers + libs ──
 int _buildRuntimePackageIos(string root, string rid, string version, string profile) {
-    string cargoTarget = _ridToCargo(rid);
-    bool rel = (profile == "release");
     string iosMin = _vReadOr(root, "platform.ios.min_ios", "16.0");
     string pkgDir = _runtimePkgScaffold(root, rid, version, profile);
 
-    int c = _componentBuildStaticLibraries(root, rid, profile); if (c != 0) { return c; }
-    string cargoOut = _componentPlatformOut(root, rid, profile, false);
-    _componentCopyRequired(Path.Join(cargoOut, "examples/libz42.a"), Path.Join(pkgDir, "native/libz42.a"));
-    _componentCopyStaticLibraries(root, Path.Join(pkgDir, "native"), rid, profile);
-    c = _portableArchives(root, Path.Join(pkgDir, "native"), rid, profile); if (c != 0) { return c; }
+    _rtInstallPortable(root, pkgDir, rid, profile);
 
     // C ABI headers
     _copyIosRuntimeHeaders(root, Path.Join(pkgDir, "native/include"));
 
-    c = _iosDynamicFramework(root, pkgDir, rid, profile, version, iosMin);
+    int c = _iosDynamicFramework(root, pkgDir, rid, profile, version, iosMin);
     if (c != 0) { return c; }
 
     // stdlib libs (loaded by the embedded VM at runtime) + package gate

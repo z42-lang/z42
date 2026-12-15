@@ -31,11 +31,21 @@ z42vm 是薄启动器，通过 dlopen/LoadLibrary 加载统一 libz42，并解�
 
 启动器优先使用 `Z42_RUNTIME_LIBRARY`，否则按可执行文件位置解析部署目录；开发构建路径由 xtask 注入。各桌面平台共用一个 z42vm bin，Windows 的 DLL 搜索方式在同一入口内适配，native/ 只承载库，不包含另一份 z42vm.exe。该进程入口由启动器按符号解析，不随嵌入 SDK 发布单独的进程入口头文件。
 
-运行时组件在 `scripts/packages.toml` 的 `[runtime.lib.*]` 中登记。`rids` 限定目标，`requires` 声明同包依赖，`forms` 指定独立交付的库形态，默认包括静态库和动态库。构建目标、特性和链接参数归 `src/runtime/.cargo/config.toml` 管理。
+运行时组件在 `src/runtime/runtime.toml` 的 `[runtime.lib.*]` 中登记。`rids` 限定目标，`requires` 声明同包依赖，`forms` 指定独立交付的库形态，默认包括静态库和动态库。`[runtime.build.*]` 设置各平台的 Cargo 特性。`provider = true` 在移动端及 Web 增加独立构建的静态组件，保留 Core 的内置回退。提供方和标有 `portable_optional` 的组件不加入这些平台的默认链接列表。通用链接参数归 `src/runtime/.cargo/config.toml` 管理。
 
-在 `src/runtime` 直接执行 `cargo z42-dynamic --profile release-dynamic`，即可在同一目录得到启动器、Core、JIT、调试器、分析器、压缩库和加密库。再执行 `cargo z42-interp --profile release-dynamic`，补齐同目录下的解释器。在裸构建目录运行依赖脚本标准库的程序时，将 `Z42_LIBS` 指向已编译的标准库目录。完整 SDK 按部署布局自动发现标准库。单独的 Cargo 调用避免特性合并导致 Core 重复导出解释器入口。只有这种需要隔离特性的组件才声明 `dynamic_alias`。Android 通过 `cargo ndk -t arm64-v8a z42-mobile-dynamic-android --release` 或 `cargo ndk -t arm64-v8a z42-static-android --release` 使用同一工程的配方。
+在 `src/runtime` 直接执行 `cargo z42-dynamic --profile release-dynamic`，即可在同一目录得到启动器、Core、JIT、调试器、分析器、压缩库和加密库。再执行 `cargo z42-interp --profile release-dynamic`，补齐同目录下的解释器。在裸构建目录运行依赖脚本标准库的程序时，将 `Z42_LIBS` 指向已编译的标准库目录。完整 SDK 按部署布局自动发现标准库。单独的 Cargo 调用避免特性合并导致 Core 重复导出解释器入口。只有这种需要隔离特性的组件才声明 `dynamic_alias`。
 
-`[runtime.pack.*]` 选择组件和交付形态。复制、链接清单和布局检查都按目标与库形态筛选。`component.z42vm.runtime_pack` 引用桌面动态包，SDK 只取其中的动态库。标为 `tool` 的库不自动进入运行时包。SDK 组件可通过 `kind = "runtime-library"` 指定库和安装目录，应用私有库则由应用构建钩子发布，按项目的 `platform.desktop.payload` 所在目录校验。
+`xtask build runtime` 构建自举 VM。指定 `--rid host` 或具体 RID 时构建对应的嵌入库。`--linkage` 默认 `all`，可选 `static` 或 `dynamic`，Web 仅支持静态。Android 通过 cargo-ndk 指定 ABI。Wasm 的宿主文件按 profile 隔离。
+
+```bash
+./xtask build stdlib
+./xtask build runtime --rid android-arm64
+./xtask package runtime --rid android-arm64 --no-build
+```
+
+`package runtime` 默认编译所需原生库。`--no-build` 要求已有对应 RID 和 profile 的原生库及标准库，缺少原生构建产物时在清理旧包前报错。`--verify` 仍会编译验证用的消费端。`package release-rid --no-build` 复用发行流程准备的编译器与标准库，各目标的原生库仍由对应 runner 构建。
+
+`scripts/packages.toml` 的 `[runtime.pack.*]` 选择组件和交付形态。复制、链接清单和布局检查都按目标与库形态筛选。`component.z42vm.runtime_pack` 引用桌面动态包，SDK 只取其中的动态库。标为 `tool` 的库不自动进入运行时包。SDK 组件可通过 `kind = "runtime-library"` 指定库和安装目录，应用私有库则由应用构建钩子发布，按项目的 `platform.desktop.payload` 所在目录校验。
 
 Windows 完整 SDK 的 `native/` 包含 `z42.dll`、`z42_interp.dll`、`z42_jit.dll`、`z42_profiler.dll`、`z42_compression.dll`、`z42_crypto.dll` 和 `z42_debugger.dll`。Linux 和 macOS 使用对应的 `lib*.so` 和 `lib*.dylib`。桌面动态 Core 会加载 `z42_interp`，包括 JIT 回退和调试场景。静态宿主和移动端沿用内置解释器。行编辑器 `z42_repl` 只随 `programs/z42i/` 分发。
 

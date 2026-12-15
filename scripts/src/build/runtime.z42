@@ -2,6 +2,7 @@
 namespace Z42Xtask;
 
 using Std.IO;
+using Std.Cli;
 
 using Std.Time;   // Stopwatch — _procStart/_procEnd 进程计时标记
 
@@ -20,4 +21,36 @@ int _buildRuntimeProfile(string profile) {
     int c = rtGraph.Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
     if (c != 0) { return c; }
     return _componentBuildDesktopAux(root, profile, _runtimeOut(root, profile));
+}
+
+// Package builds stage the Web hosts by profile, independently of the device test sandbox.
+string _rtWasmHost(string root, string profile) {
+    return Path.Join(_componentPlatformOut(root, "browser-wasm", profile, false), "host");
+}
+
+void _rtCheckTarget(string rid) {
+    string category = _ridCategory(rid);
+    if (category == "unknown") { throw new CliException("unknown runtime RID: " + rid); }
+    if (category == "desktop" && rid != _detectHostRid()) {
+        throw new CliException("desktop component packages must be built on the target RID");
+    }
+}
+
+int _buildRuntimeTarget(string root, string rid, string profile, string linkage) {
+    _rtCheckTarget(rid);
+    string category = _ridCategory(rid);
+    if (category == "wasm") {
+        if (linkage == "dynamic") { throw new CliException("browser-wasm supports only static linkage"); }
+        return _wasmBuildHosts(root, _rtWasmHost(root, profile), profile);
+    }
+    if (category == "android") {
+        int ndk = _ensureAndroidNdk(root);
+        if (ndk != 0) { return ndk; }
+    }
+    if (linkage != "dynamic") {
+        int code = _componentBuildStaticLibraries(root, rid, profile);
+        if (code != 0) { return code; }
+    }
+    if (linkage == "static") { return 0; }
+    return _componentBuildPlatform(root, rid, profile);
 }

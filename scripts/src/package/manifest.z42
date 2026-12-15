@@ -54,7 +54,7 @@ void _rtEmitRuntimeManifest(string pkgDir, string rid, string profile, string ve
         owned.Add(_rtImportLibName(_root(), lib.Stem));
         if (!_rtHasForm(lib, "static") || !File.Exists(Path.Join(native, file))) { continue; }
         if (lib.Kind == "core") { coreArchive = "native/" + file; }
-        else if (lib.Name != "profiler" || _ridCategory(rid) == "desktop") { archives.Add("native/" + file); }
+        else if (!lib.Optional) { archives.Add("native/" + file); }
     }
     if (coreArchive.Length > 0) { archives.Add(coreArchive); }
     l.Add("[link.static]");
@@ -71,20 +71,11 @@ void _rtEmitRuntimeManifest(string pkgDir, string rid, string profile, string ve
         l.Add("[components." + stem + "]");
         if (hasStatic) { l.Add("static = \"native/" + sname + "\""); }
         if (hasDynamic) { l.Add("dynamic = \"native/" + dname + "\""); }
-        if (hasStatic) { l.Add("link_flags = \"" + _rtLinkFlags(staticCargo, stem) + "\""); }
-        l.Add("");
-    }
-
-    if (_ridCategory(rid) != "desktop" && coreArchive.Length > 0) {
-        string providers = _providerCargo(_root(), rid, profile);
-        l.Add("[components.z42_interp]");
-        l.Add("static = \"native/libz42_interp.a\"");
-        l.Add("link_flags = \"" + _rtLinkFlags(providers, "z42_interp") + "\"");
-        l.Add("builtin_fallback = true");
-        l.Add("");
-        l.Add("[components.z42_debugger]");
-        l.Add("static = \"native/libz42_debugger.a\"");
-        l.Add("link_flags = \"" + _rtLinkFlags(providers, "z42_debugger") + "\"");
+        if (hasStatic) {
+            string source = lib.Provider ? _providerCargo(_root(), rid, profile) : staticCargo;
+            l.Add("link_flags = \"" + _rtLinkFlags(source, stem) + "\"");
+            if (lib.BuiltinFallback) { l.Add("builtin_fallback = true"); }
+        }
         l.Add("");
     }
     l.Add("[assets]");

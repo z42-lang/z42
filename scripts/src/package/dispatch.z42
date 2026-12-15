@@ -65,6 +65,12 @@ int _packageRuntime(string rid, string profile, string variant, bool noBuild) {
     string category = _ridCategory(rid);
     string version = _versionsGet(root);
     if (version.Length == 0) { ConsoleError.WriteLine("error: versions.toml [project].version missing"); return 1; }
+    _rtCheckTarget(rid);
+    if (noBuild) { _rtRequirePrebuilt(root, rid, profile); }
+    else {
+        int build = _buildRuntimeTarget(root, rid, profile, "all");
+        if (build != 0) { return build; }
+    }
     if (category == "desktop") {
         // host runtime pack 自带 z42-runtime-<rid> 目录，并**自己调 _pkgFinish**。
         int rc = _buildRuntimePackage(root, rid, version, profile);

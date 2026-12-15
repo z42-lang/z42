@@ -24,7 +24,7 @@ _RtCopy _rtMkCopy(string source, string dest, string stem, string form) {
 }
 
 // pack 在 rid 下的完整清单。dynamicDir/staticDir = 形态源目录（调用方解析）。
-_RtCopy[] _rtResolveCopies(string root, string packName, string rid, string dynamicDir, string staticDir) {
+_RtCopy[] _rtResolveCopies(string root, string packName, string rid, string dynamicDir, string staticDir, string providers = "") {
     _RtPack pack = _rtPack(root, packName);
     bool hasDynamic = false; bool hasStatic = false;
     foreach (var f in pack.Forms) {
@@ -50,7 +50,7 @@ _RtCopy[] _rtResolveCopies(string root, string packName, string rid, string dyna
             if (lib.Kind == "core") {
                 core = _rtMkCopy(Path.Join(Path.Join(staticDir, "examples"), file), "native/" + file, stem, "static");
             } else {
-                xs.Add(_rtMkCopy(Path.Join(staticDir, file), "native/" + file, stem, "static"));
+                xs.Add(_rtMkCopy(Path.Join(lib.Provider ? providers : staticDir, file), "native/" + file, stem, "static"));
             }
         }
     }
