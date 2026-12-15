@@ -75,7 +75,7 @@ static DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
     dependencies: IdSpan::EMPTY,
     interfaces: InterfaceSpan {
         data: INTERFACES.as_ptr(),
-        len: 1,
+        len: INTERFACES.len(),
     },
     create_vm: Some(create_vm),
     destroy_vm: Some(destroy_vm),
@@ -93,6 +93,7 @@ mod tests {
 
     #[test]
     fn slices_are_negotiated_separately_from_single_block_execution() {
+        assert_eq!(DESCRIPTOR.interfaces.len, INTERFACES.len());
         let mut iface = InterfaceRef::NONE;
         let status = unsafe { query(core::ptr::null_mut(), InterpreterSlices::ID, InterpreterSlices::VERSION, &mut iface) };
         assert_eq!(status, ComponentStatus::OK);

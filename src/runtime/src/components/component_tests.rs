@@ -561,6 +561,14 @@ fn exec_services_respect_least_privilege_gating() {
             let status = unsafe { ((*locator).get_service)(vm, id, version, &mut iface) };
             if status == ComponentStatus::OK && !iface.api.is_null() {
                 mask |= 1 << bit;
+                if id == CodegenService::ID {
+                    let service = unsafe { &*iface.api.cast::<CodegenService>() };
+                    let mut span = z42_abi::layout::HelperSymbolSpan::EMPTY;
+                    if unsafe { (service.helper_symbols)(&mut span) } != ComponentStatus::OK
+                        || !span.data.is_null() || span.len != 0 {
+                        return ComponentStatus::ERROR;
+                    }
+                }
             }
             let mut bad = InterfaceRef::NONE;
             let bad_status = unsafe { ((*locator).get_service)(vm, id, version + 1, &mut bad) };
@@ -613,3 +621,33 @@ fn exec_services_respect_least_privilege_gating() {
     assert_eq!(EXEC_MASK.load(Ordering::SeqCst), 0b11_1111);
 }
 
+
+#[cfg(feature = "jit")]
+#[test]
+fn compiler_binds_native_symbols_once_per_process_without_retaining_the_vm() {
+    use z42_abi::layout::HelperSymbolSpan;
+    let mut previous = None;
+    for _ in 0..2 {
+        let ctx = VmContext::new();
+        let weak = std::sync::Arc::downgrade(ctx.core());
+        install_test_compiler(&ctx).unwrap();
+        let lease = jit_compiler(&ctx).unwrap().unwrap();
+        // This test uses the linked z42-jit provider, which borrows Core's static table.
+        let service = unsafe { lease.context().cast::<CodegenService>().as_ref() }.unwrap();
+        let mut span = HelperSymbolSpan::EMPTY;
+        assert_eq!(unsafe { (service.helper_symbols)(&mut span) }, ComponentStatus::OK);
+        assert!(span.len > 0 && !span.data.is_null());
+        let entries = unsafe { std::slice::from_raw_parts(span.data, span.len) };
+        let mut names = std::collections::BTreeSet::new();
+        for entry in entries {
+            assert!(!entry.addr.is_null());
+            assert!(names.insert(unsafe { entry.name() }.unwrap()));
+        }
+        assert!(names.contains("jit_throw"));
+        if let Some(ptr) = previous { assert_eq!(ptr, span.data); }
+        previous = Some(span.data);
+        drop(lease);
+        drop(ctx);
+        assert!(weak.upgrade().is_none());
+    }
+}

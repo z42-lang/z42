@@ -29,8 +29,10 @@ use crate::metadata::Module;
 use crate::object::Value;
 use crate::vm::VmContext;
 
-#[cfg(feature = "jit")]
+#[cfg(all(test, feature = "jit"))]
 pub(crate) use codegen::vm_layout;
+#[cfg(feature = "jit")]
+pub(crate) use codegen::{get_vm_layout, JIT_FRAME_REGS_PTR_OFFSET, JIT_FRAME_RET_OFFSET, JIT_FRAME_HAS_RET_OFFSET};
 
 // Compile-time guarantee that `AbiValue` and Core `object::Value` share exact
 // 16-byte size and 8-byte alignment for zero-copy C ABI register exchange.

@@ -246,6 +246,42 @@ pub(crate) struct InterpreterDriver {
     pub slices: bool,
 }
 
+/// The component instance belongs to this VM. Only compiler creation borrows
+/// its context. Compiler destruction uses the independent handle and code lease.
+#[cfg(feature = "jit")]
+#[derive(Clone, Copy)]
+pub(crate) struct CompilerBinding {
+    pub(crate) api: z42_abi::component::JitCompilerApi,
+    pub(crate) context: z42_abi::component::InstanceHandle,
+}
+// SAFETY: component registration requires concurrent interface leases. Creation
+// runs with a live VmContext, so the instance cannot be torn down during use.
+#[cfg(feature = "jit")]
+unsafe impl Send for CompilerBinding {}
+#[cfg(feature = "jit")]
+unsafe impl Sync for CompilerBinding {}
+
+/// Adapter for synchronous fallback probes. A suspended frame requires a real baseline.
+#[cfg(feature = "jit-test-support")]
+pub struct TestBaseline(pub &'static dyn Engine);
+
+#[cfg(feature = "jit-test-support")]
+impl Engine for TestBaseline {
+    fn invoke(&self, ctx: &VmContext, module: &Module, func: &Function,
+        args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome> {
+        self.0.invoke(ctx, module, func, args, type_args)
+    }
+}
+
+#[cfg(feature = "jit-test-support")]
+impl BaselineEngine for TestBaseline {
+    #[cfg(feature = "interp")]
+    fn resume(&self, _: &VmContext, _: &Module, _: &crate::object::ObjRef,
+        _: &crate::object::ContinuationMeta, _: super::async_cont::StepInput) -> Result<ExecOutcome> {
+        anyhow::bail!("synchronous test baseline cannot resume a continuation")
+    }
+}
+
 pub(crate) struct EngineRegistry {
     #[cfg(feature = "component-interp")]
     pub(crate) interpreter: OnceLock<InterpreterDriver>,
@@ -253,7 +289,7 @@ pub(crate) struct EngineRegistry {
     jit_engine: OnceLock<&'static dyn Engine>,
     jit_config: OnceLock<JitConfig>,
     #[cfg(feature = "jit")]
-    jit_compiler: OnceLock<z42_abi::component::JitCompilerApi>,
+    jit_compiler: OnceLock<CompilerBinding>,
     tier: OnceLock<TierApi>,
     // Backend code must survive the trait objects and compiled-code owners above.
     code_leases: parking_lot::Mutex<Vec<std::sync::Arc<dyn Send + Sync>>>,
@@ -287,13 +323,14 @@ impl EngineRegistry {
         &self,
         engine: &'static dyn Engine,
         compiler: z42_abi::component::JitCompilerApi,
+        context: z42_abi::component::InstanceHandle,
         config: JitConfig,
     ) -> Result<()> {
-        self.jit_compiler.set(compiler).map_err(|_| anyhow::anyhow!("JIT compiler already registered"))?;
+        self.jit_compiler.set(CompilerBinding { api: compiler, context }).map_err(|_| anyhow::anyhow!("JIT compiler already registered"))?;
         self.register_jit(engine, config)
     }
     #[cfg(feature = "jit")]
-    pub(crate) fn jit_compiler(&self) -> Result<z42_abi::component::JitCompilerApi> {
+    pub(crate) fn jit_compiler(&self) -> Result<CompilerBinding> {
         self.jit_compiler
             .get()
             .copied()

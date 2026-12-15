@@ -310,8 +310,7 @@ unsafe impl ComponentInterface for InterpreterSlices {
 pub struct JitCompilerApi {
     pub header: ApiHeader,
     pub create: unsafe extern "C" fn(
-        layout: *const crate::layout::VmLayout,
-        symbols: crate::layout::HelperSymbolSpan,
+        context: InstanceHandle,
         config: crate::ir::IrCompilerConfig,
         out_compiler: *mut JitCompilerHandle,
     ) -> ComponentStatus,
@@ -326,8 +325,8 @@ pub struct JitCompilerApi {
 unsafe impl ComponentInterface for JitCompilerApi {
     // ASCII "z42.jit.compiler"
     const ID: InterfaceId = InterfaceId::new(0x7a34322e6a69742e636f6d70696c6572);
-    // Version 3: consumes unified `IrFunction` (with complete opcode set) and `VmLayout`.
-    const VERSION: u32 = 3;
+    // Version 4: create uses the queried instance context, with Core services bound at create_vm.
+    const VERSION: u32 = 4;
 }
 
 // ── Profiler component ──────────────────────────────────────────────────────

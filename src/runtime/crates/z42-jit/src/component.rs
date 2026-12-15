@@ -7,35 +7,46 @@ use z42_abi::component::{
     ServiceLocator, VmHandle, CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, JIT_COMPONENT,
 };
 use z42_abi::layout::{HelperSymbolSpan, VmLayout, VM_LAYOUT_VERSION};
+use z42_abi::services::CodegenService;
 use z42_abi::ir::{IrCompilerConfig, IrFunction, IR_VERSION};
 
 use crate::compiler::LazyCompiler;
 
 unsafe extern "C" fn create_compiler(
-    layout: *const VmLayout,
-    symbols: HelperSymbolSpan,
+    context: InstanceHandle,
     config: IrCompilerConfig,
     out_compiler: *mut JitCompilerHandle,
 ) -> ComponentStatus {
-    if layout.is_null() || out_compiler.is_null() {
-        return ComponentStatus::INVALID_ARGUMENT;
-    }
-    if symbols.len > 0 && symbols.data.is_null() {
+    if out_compiler.is_null() {
         return ComponentStatus::INVALID_ARGUMENT;
     }
     unsafe { *out_compiler = core::ptr::null_mut(); }
-    let layout = unsafe { *layout };
-    if layout.abi_version != VM_LAYOUT_VERSION
-        || layout.struct_size as usize != core::mem::size_of::<VmLayout>()
+    // The locator supplies an immutable, header-checked table for this VM.
+    let Some(service) = (unsafe { context.cast::<CodegenService>().as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let layout = unsafe { (service.vm_layout)() };
+    if layout.is_null() {
+        return ComponentStatus::UNAVAILABLE;
+    }
+    // Inspect the prefix before copying the complete layout.
+    if unsafe { (*layout).abi_version } != VM_LAYOUT_VERSION
+        || unsafe { (*layout).struct_size } as usize != core::mem::size_of::<VmLayout>()
     {
         return ComponentStatus::INVALID_ARGUMENT;
     }
-    let sym_slice = if symbols.len == 0 {
-        &[]
-    } else {
-        unsafe { core::slice::from_raw_parts(symbols.data, symbols.len) }
-    };
-    match LazyCompiler::setup(layout, sym_slice, config) {
+    let mut symbols = HelperSymbolSpan::EMPTY;
+    let status = unsafe { (service.helper_symbols)(&mut symbols) };
+    if status != ComponentStatus::OK {
+        return status;
+    }
+    if symbols.len == 0 || symbols.data.is_null()
+        || symbols.len > isize::MAX as usize / core::mem::size_of::<z42_abi::layout::HelperSymbol>()
+    {
+        return ComponentStatus::INVALID_ARGUMENT;
+    }
+    let sym_slice = unsafe { core::slice::from_raw_parts(symbols.data, symbols.len) };
+    match LazyCompiler::setup(unsafe { *layout }, sym_slice, config) {
         Ok(compiler) => {
             let raw = Box::into_raw(Box::new(compiler)).cast::<c_void>();
             unsafe { *out_compiler = raw; }
@@ -91,20 +102,40 @@ static API: JitCompilerApi = JitCompilerApi {
 
 unsafe extern "C" fn create_vm(
     runtime: *const ServiceLocator,
-    _vm: VmHandle,
+    vm: VmHandle,
     out: *mut InstanceHandle,
 ) -> ComponentStatus {
-    if runtime.is_null() || out.is_null() {
+    if out.is_null() {
         return ComponentStatus::INVALID_ARGUMENT;
     }
     unsafe { *out = core::ptr::null_mut(); }
+    if runtime.is_null() || vm.is_null() {
+        return ComponentStatus::INVALID_ARGUMENT;
+    }
+    let header = unsafe { &(*runtime).header };
+    if header.version != COMPONENT_ABI_VERSION || header.size < core::mem::size_of::<ServiceLocator>() as u32 {
+        return ComponentStatus::UNAVAILABLE;
+    }
+    let mut service = InterfaceRef::NONE;
+    let status = unsafe { ((*runtime).get_service)(vm, CodegenService::ID, CodegenService::VERSION, &mut service) };
+    if status != ComponentStatus::OK {
+        return status;
+    }
+    let Some(header) = (unsafe { service.api.as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    if header.version != CodegenService::VERSION || header.size as usize != core::mem::size_of::<CodegenService>() {
+        return ComponentStatus::UNAVAILABLE;
+    }
+    // Borrow the Core table, never the short-lived locator or a process-global VM.
+    unsafe { *out = service.api.cast_mut().cast(); }
     ComponentStatus::OK
 }
 
 unsafe extern "C" fn destroy_vm(_state: InstanceHandle) {}
 
 unsafe extern "C" fn query(
-    _state: InstanceHandle,
+    state: InstanceHandle,
     id: InterfaceId,
     version: u32,
     out: *mut InterfaceRef,
@@ -119,7 +150,7 @@ unsafe extern "C" fn query(
     unsafe {
         *out = InterfaceRef {
             api: &API.header,
-            context: core::ptr::null_mut(),
+            context: state,
         };
     }
     ComponentStatus::OK
@@ -168,7 +199,7 @@ mod tests {
         assert_eq!(st, ComponentStatus::OK);
         assert!(!iface.api.is_null());
 
-        for version in [1, JitCompilerApi::VERSION + 1] {
+        for version in [1, 3, JitCompilerApi::VERSION + 1] {
             let st_bad = unsafe { query(core::ptr::null_mut(), JitCompilerApi::ID, version, &mut iface) };
             assert_eq!(st_bad, ComponentStatus::UNAVAILABLE);
             assert!(iface.api.is_null());
@@ -176,11 +207,41 @@ mod tests {
     }
 
     #[test]
-    fn create_rejects_null_and_wrong_layout_version() {
-        let mut handle: JitCompilerHandle = core::ptr::null_mut();
+    fn create_rejects_missing_context_and_clears_output() {
+        let mut handle: JitCompilerHandle = core::ptr::dangling_mut();
         let st = unsafe {
-            create_compiler(core::ptr::null(), HelperSymbolSpan::EMPTY, IrCompilerConfig::default(), &mut handle)
+            create_compiler(core::ptr::null_mut(), IrCompilerConfig::default(), &mut handle)
         };
         assert_eq!(st, ComponentStatus::INVALID_ARGUMENT);
+        assert!(handle.is_null());
+    }
+
+    #[test]
+    fn vm_rejects_wrong_or_truncated_codegen_table_before_binding() {
+        unsafe extern "C" fn get(
+            vm: VmHandle, id: InterfaceId, version: u32, out: *mut InterfaceRef,
+        ) -> ComponentStatus {
+            if id != CodegenService::ID || version != CodegenService::VERSION {
+                return ComponentStatus::ERROR;
+            }
+            unsafe { (*out).api = vm.cast(); }
+            ComponentStatus::OK
+        }
+        unsafe extern "C" fn peer(
+            _: VmHandle, _: z42_abi::component::ComponentId, _: InterfaceId, _: u32, _: *mut InterfaceRef,
+        ) -> ComponentStatus { ComponentStatus::UNAVAILABLE }
+        let locator = ServiceLocator {
+            header: ApiHeader::of::<ServiceLocator>(COMPONENT_ABI_VERSION),
+            get_service: get, query_component: peer,
+        };
+        for mut header in [
+            ApiHeader::of::<CodegenService>(CodegenService::VERSION + 1),
+            ApiHeader::of::<ApiHeader>(CodegenService::VERSION),
+        ] {
+            let mut state = core::ptr::dangling_mut();
+            let status = unsafe { create_vm(&locator, core::ptr::from_mut(&mut header).cast(), &mut state) };
+            assert_eq!(status, ComponentStatus::UNAVAILABLE);
+            assert!(state.is_null());
+        }
     }
 }

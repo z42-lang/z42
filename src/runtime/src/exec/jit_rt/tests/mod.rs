@@ -9,19 +9,7 @@ pub(super) mod test_support {
     use crate::vm::VmContext;
 
     pub(super) fn ensure_baseline(vm: &VmContext) -> anyhow::Result<()> {
-        if vm.core().exec().engines.jit_compiler().is_ok() {
-            return Ok(());
-        }
-        use crate::components::abi::{ComponentInterface, ComponentStatus, InterfaceRef, JitCompilerApi};
-        let desc = unsafe { &*z42_jit::z42_jit_init() };
-        let query = desc.query_interface.ok_or_else(|| anyhow::anyhow!("z42-jit missing query_interface"))?;
-        let mut iface = InterfaceRef::NONE;
-        let st = unsafe { query(core::ptr::null_mut(), JitCompilerApi::ID, JitCompilerApi::VERSION, &mut iface) };
-        anyhow::ensure!(st == ComponentStatus::OK && !iface.api.is_null(), "z42-jit query_interface failed");
-        let api = unsafe { *iface.api.cast::<JitCompilerApi>() };
-        vm.core().exec().engines.register_jit_compiler(
-            &crate::exec::jit_rt::engine::ENGINE, api, crate::config::runtime_config().jit_config(),
-        )
+        crate::components::api::install_test_compiler(vm)
     }
 
     pub(super) fn install<'a>(

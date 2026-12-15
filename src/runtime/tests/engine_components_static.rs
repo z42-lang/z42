@@ -91,7 +91,8 @@ fn jit_fallback_uses_the_bound_baseline_provider() {
         }
     }
 
-    static BASELINE: Baseline = Baseline;
+    use z42::components::bridge::TestBaseline;
+    static BASELINE: TestBaseline = TestBaseline(&Baseline);
 
     let ctx = VmContext::new();
     test_register_baseline_engine(&ctx, &BASELINE).unwrap();

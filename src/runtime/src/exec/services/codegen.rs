@@ -62,9 +62,9 @@ mod str_layout {
 }
 
 /// Fixed `#[repr(C)]` `JitFrame` head offsets (`regs_ptr: *mut Value`, `ret: Value`, `has_ret: u8`).
-const JIT_FRAME_REGS_PTR_OFFSET: i32 = 0;
-const JIT_FRAME_RET_OFFSET: i32 = 8;
-const JIT_FRAME_HAS_RET_OFFSET: i32 = 24;
+pub(crate) const JIT_FRAME_REGS_PTR_OFFSET: i32 = 0;
+pub(crate) const JIT_FRAME_RET_OFFSET: i32 = 8;
+pub(crate) const JIT_FRAME_HAS_RET_OFFSET: i32 = 24;
 
 static VM_LAYOUT: OnceLock<VmLayout> = OnceLock::new();
 
@@ -152,7 +152,7 @@ pub(crate) fn vm_layout() -> &'static VmLayout {
     })
 }
 
-unsafe extern "C" fn get_vm_layout() -> *const VmLayout {
+pub(crate) unsafe extern "C" fn get_vm_layout() -> *const VmLayout {
     vm_layout() as *const VmLayout
 }
 

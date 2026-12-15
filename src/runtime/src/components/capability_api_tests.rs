@@ -10,8 +10,7 @@ const RENAMED: ComponentId = ComponentId::new(0xc002);
 const WRONG_VERSION: ComponentId = ComponentId::new(0xc003);
 
 unsafe extern "C" fn create_compiler(
-    _: *const z42_abi::layout::VmLayout,
-    _: z42_abi::layout::HelperSymbolSpan,
+    _: InstanceHandle,
     _: z42_abi::ir::IrCompilerConfig,
     _: *mut JitCompilerHandle,
 ) -> ComponentStatus {

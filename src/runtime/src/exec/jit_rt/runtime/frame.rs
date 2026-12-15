@@ -113,6 +113,13 @@ pub const JIT_FRAME_REGS_PTR_OFFSET: usize = std::mem::offset_of!(JitFrame, regs
 pub const JIT_FRAME_RET_OFFSET: usize = std::mem::offset_of!(JitFrame, ret);
 /// Byte offset of [`JitFrame::has_ret`] (set to 1 by compiled `Ret %r`).
 pub const JIT_FRAME_HAS_RET_OFFSET: usize = std::mem::offset_of!(JitFrame, has_ret);
+// Keep the service layout usable without a JIT, and verify its constants whenever one is built.
+const _: () = {
+    use crate::exec::services;
+    assert!(JIT_FRAME_REGS_PTR_OFFSET == services::JIT_FRAME_REGS_PTR_OFFSET as usize);
+    assert!(JIT_FRAME_RET_OFFSET == services::JIT_FRAME_RET_OFFSET as usize);
+    assert!(JIT_FRAME_HAS_RET_OFFSET == services::JIT_FRAME_HAS_RET_OFFSET as usize);
+};
 const _: () = assert!(JIT_FRAME_REGS_PTR_OFFSET == 0, "regs_ptr must be JitFrame's first field");
 const _: () = assert!(std::mem::size_of::<Value>() == 16 && JIT_FRAME_RET_OFFSET % 8 == 0,
     "Ret copies a Value as two aligned 8-byte words");

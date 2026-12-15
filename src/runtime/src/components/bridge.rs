@@ -27,9 +27,13 @@ pub fn installed_tier(ctx: &VmContext) -> Option<&TierApi> {
 
 #[cfg(feature = "jit-test-support")]
 #[doc(hidden)]
+pub use crate::exec::engine::TestBaseline;
+
+#[cfg(feature = "jit-test-support")]
+#[doc(hidden)]
 pub fn test_register_baseline_engine(
     ctx: &VmContext,
-    engine: &'static dyn crate::exec::Engine,
+    engine: &'static TestBaseline,
 ) -> anyhow::Result<()> {
     ctx.core().exec().engines.register_baseline(engine)
 }

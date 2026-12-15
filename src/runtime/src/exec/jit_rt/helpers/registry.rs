@@ -1,7 +1,7 @@
 //! Core-side JIT runtime helper symbol table (`jit_*` → [`z42_abi::layout::HelperSymbol`]).
 //!
-//! Passed by value as a [`z42_abi::layout::HelperSymbolSpan`] to `z42-jit` on
-//! `JitCompilerApi::create` so Cranelift's `JITBuilder` binds every helper
+//! Borrowed from `CodegenService` as a [`z42_abi::layout::HelperSymbolSpan`] to `z42-jit` on
+//! creation so Cranelift's `JITBuilder` binds every helper
 //! directly to its in-process `extern "C"` function pointer without global
 //! symbol exports or Rust ABI coupling.
 

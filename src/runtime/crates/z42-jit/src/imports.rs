@@ -1,7 +1,7 @@
 //! Cranelift helper symbol binding and import signature declarations.
 //!
-//! Runtime helper addresses are supplied by Core at `JitCompilerApi::create`
-//! time via [`z42_abi::layout::HelperSymbolSpan`]. This module binds those symbols
+//! Runtime helper addresses are borrowed from `CodegenService` at compiler creation
+//! via [`z42_abi::layout::HelperSymbolSpan`]. This module binds those symbols
 //! into `JITBuilder` and declares their Cranelift `Signature`s.
 
 use cranelift_codegen::ir::{types, AbiParam};

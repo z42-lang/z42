@@ -6,12 +6,10 @@
 
 use anyhow::{bail, Result};
 use z42_abi::component::{ComponentStatus, JitCompilerApi, JitCompilerHandle};
-use z42_abi::layout::HelperSymbolSpan;
 use z42_abi::ir::IrCompilerConfig;
 
 use crate::metadata::Function;
 
-use super::helpers::helper_symbols;
 use super::ir_bridge::lower_function;
 use super::lookup::ForwardLookup;
 use super::runtime::frame::FnEntry;
@@ -37,21 +35,8 @@ impl Drop for CabiCompiler {
 }
 
 impl CabiCompiler {
-    pub(crate) fn setup(api: JitCompilerApi, config: crate::exec::JitConfig) -> Result<Self> {
-        let layout = super::layout::jit_vm_layout();
-        debug_assert_eq!(
-            layout.jit_frame_regs_ptr_offset as usize,
-            super::runtime::frame::JIT_FRAME_REGS_PTR_OFFSET
-        );
-        debug_assert_eq!(
-            layout.jit_frame_ret_offset as usize,
-            super::runtime::frame::JIT_FRAME_RET_OFFSET
-        );
-        debug_assert_eq!(
-            layout.jit_frame_has_ret_offset as usize,
-            super::runtime::frame::JIT_FRAME_HAS_RET_OFFSET
-        );
-        let symbols = helper_symbols();
+    pub(crate) fn setup(binding: crate::exec::engine::CompilerBinding, config: crate::exec::JitConfig) -> Result<Self> {
+        let api = binding.api;
         let cabi_cfg = IrCompilerConfig {
             profile: u8::from(config.profile),
             debug_promote: u8::from(config.debug_promote),
@@ -60,8 +45,7 @@ impl CabiCompiler {
         let mut handle: JitCompilerHandle = core::ptr::null_mut();
         let status = unsafe {
             (api.create)(
-                &layout,
-                HelperSymbolSpan::from_slice(&symbols),
+                binding.context,
                 cabi_cfg,
                 &mut handle,
             )

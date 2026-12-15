@@ -5,6 +5,7 @@ pub(crate) mod compiler;
 pub(crate) mod engine;
 pub(crate) mod helpers;
 pub(crate) mod ir_bridge;
+#[cfg(test)]
 pub(crate) mod layout;
 pub(crate) mod lookup;
 pub(crate) mod runtime;
