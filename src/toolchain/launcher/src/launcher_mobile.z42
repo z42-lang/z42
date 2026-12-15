@@ -14,11 +14,10 @@ int _mobileCommand(ParseResult r, bool publish) {
     if (pm == null) { return 2; }
     bool skeleton = !publish && r.GetFlag("skeleton");
     string root = _deploymentOutput(pm, manifest, rid, publish, r.GetOption("output"));
-    if (!publish && Directory.Exists(root) && Directory.Enumerate(root).Length > 0) {
-        ConsoleError.WriteLine("z42 export: refusing to overwrite an existing project: " + root);
-        return 2;
-    }
-    string dir = publish ? _platformDir(manifest, pm, true, "projects", rid) : root;
+    string dir = publish ? r.GetOption("project-dir") : root;
+    bool editable = !publish || dir.Length > 0;
+    if (!editable) { dir = _platformDir(manifest, pm, true, "projects", rid); }
+    else if (!_checkHost(dir, rid, pm.Project.Name, publish, root, skeleton)) { return 2; }
     string app = "";
     if (!skeleton) {
         app = _platformPackage(manifest, pm, r.GetOption("bin"), r.GetFlag("no-build"), true, publish ? "publish" : "export");
@@ -27,9 +26,11 @@ int _mobileCommand(ParseResult r, bool publish) {
     try {
         var mobile = new MobileTarget(pm, rid, _platformVersion(r.GetOption("sdk-ver"), skeleton || r.GetFlag("no-install")));
         string id = r.GetOption(_ridCategory(rid) == "ios" ? "bundle-id" : "app-id");
-        mobile.Generate(app, dir, id, skeleton);
+        if (editable) {
+            if (publish) { id = File.ReadAllText(Path.Join(dir, ".z42-project")).Split("\n")[3]; }
+            mobile.Refresh(app, dir, id, skeleton);
+        } else { mobile.Generate(app, dir, id, skeleton); }
         if (publish) { return mobile.Build(dir, root, r.GetOption("format"), "", true); }
-        File.WriteAllText(Path.Join(dir, ".z42-project"), rid + "\n");
         Console.WriteLine((skeleton ? "Project skeleton: " : "Project: ") + dir);
         return 0;
     } catch (Exception e) { ConsoleError.WriteLine("z42 " + rid + ": " + e.Message); return 1; }
@@ -48,7 +49,14 @@ sealed class MobileTarget {
         this.Version = version;
     }
 
-    public void Generate(string app, string dir, string id, bool skeleton) {
+    public void Refresh(string app, string dir, string id, bool skeleton) {
+        string stage = Directory.CreateTempDir("z42-mobile-");
+        try { this.Generate(app, dir, id, skeleton, stage); }
+        finally { Directory.Delete(stage, true); }
+    }
+
+    public void Generate(string app, string dir, string id, bool skeleton, string stage = "") {
+        string target = stage.Length > 0 ? stage : dir;
         string sdk = _platformSdkDir(this.Rid, this.Version);
         string name = this.Manifest.Project.Name;
         this.Id = id;
@@ -62,15 +70,16 @@ sealed class MobileTarget {
             payload = new PlatformPayload(dir, app, sdk, dest, android ? dest : name + "/libs");
         }
         if (android) {
-            this.Android(dir, sdk, skeleton);
+            this.Android(target, sdk, skeleton);
         } else {
             iOSConfig ios = this.Manifest.Platform.HasIOS ? this.Manifest.Platform.IOS : null;
             if (this.Id.Length == 0 && ios != null) { this.Id = ios.BundleId; }
             if (this.Id.Length == 0) { throw new Exception("bundle_id required: set [platform.ios] bundle_id or --bundle-id"); }
             string title = ios != null && ios.DisplayName.Length > 0 ? ios.DisplayName : name;
             string min = ios != null && ios.MinIOS.Length > 0 ? ios.MinIOS : "16.0";
-            IosExport.Generate(dir, name, this.Id, title, min, app, sdk, this.Arguments.Length > 0, false);
+            IosExport.Generate(target, name, this.Id, title, min, app, sdk, this.Arguments.Length > 0, false);
         }
+        if (stage.Length > 0) { _refreshHost(stage, dir, this.Rid, name, skeleton, this.Id); }
         if (payload != null) { payload.Apply(); }
     }
 

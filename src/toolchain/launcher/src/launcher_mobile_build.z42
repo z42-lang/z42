@@ -3,7 +3,7 @@ namespace Z42Launcher;
 using Std.IO;
 using Z42.Project;
 
-int _mobileExec(Process command) {
+int _hostExec(Process command) {
     return command.Stdin(Stdio.Inherit()).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
 }
 
@@ -19,7 +19,7 @@ int _androidBuild(string dir, string output, string format, string device, bool 
     string task = bundle ? ":app:bundleRelease" : (release ? ":app:assembleRelease" : ":app:assembleDebug");
     Process gradle = Platform.IsWindows() ? new Process("cmd.exe").Arg("/c").Arg("gradlew.bat")
         : new Process("sh").Arg("./gradlew");
-    int rc = _mobileExec(gradle.WorkingDirectory(dir).Arg(task));
+    int rc = _hostExec(gradle.WorkingDirectory(dir).Arg(task));
     if (rc != 0) { return rc; }
     string outputs = Path.Join(dir, "app/build/outputs");
     string file = bundle ? "bundle/release/app-release.aab"
@@ -34,11 +34,11 @@ int _androidBuild(string dir, string output, string format, string device, bool 
         return 0;
     }
     if (path.EndsWith("-unsigned.apk")) { throw new Exception("device installation requires a signed APK"); }
-    rc = _mobileExec(_adb(device).Arg("install").Arg("-r").Arg(path));
+    rc = _hostExec(_adb(device).Arg("install").Arg("-r").Arg(path));
     if (rc != 0) { return rc; }
     var launch = _adb(device).Arg("shell").Arg("am").Arg("start").Arg("-S").Arg("-n").Arg(id + "/.MainActivity");
     if (args.Length > 0) { launch = launch.Arg("--es").Arg("z42Args").Arg(args); }
-    return _mobileExec(launch);
+    return _hostExec(launch);
 }
 
 int _iosBuild(ProjectManifest pm, string rid, string dir, string output, string format, string device, bool release, string id, string args) {
@@ -58,28 +58,28 @@ int _iosBuild(ProjectManifest pm, string rid, string dir, string output, string 
         string options = Path.Join(Path.GetDirectoryName(dir), "ExportOptions.plist");
         if (format == "ipa" && !File.Exists(options)) { throw new Exception("provide signing options at " + options); }
         Directory.Create(output);
-        int result = _mobileExec(xcode.Arg("archive").Arg("-archivePath").Arg(archive));
+        int result = _hostExec(xcode.Arg("archive").Arg("-archivePath").Arg(archive));
         if (result != 0 || format != "ipa") { return result; }
-        return _mobileExec(new Process("xcodebuild").Arg("-exportArchive").Arg("-archivePath").Arg(archive)
+        return _hostExec(new Process("xcodebuild").Arg("-exportArchive").Arg("-archivePath").Arg(archive)
             .Arg("-exportPath").Arg(output).Arg("-exportOptionsPlist").Arg(options));
     }
     if (device.Length == 0 && !simulator) { throw new Exception("set run.device to the iOS device identifier"); }
     if (device.Length == 0) { device = "booted"; }
     string build = Path.Join(dir, "DerivedData");
-    int rc = _mobileExec(xcode.Arg("build").Arg("-derivedDataPath").Arg(build));
+    int rc = _hostExec(xcode.Arg("build").Arg("-derivedDataPath").Arg(build));
     if (rc != 0) { return rc; }
     string app = Path.Join(build, "Build/Products/" + profile + "-" + sdk + "/" + name + ".app");
     if (simulator) {
-        rc = _mobileExec(new Process("xcrun").Arg("simctl").Arg("install").Arg(device).Arg(app));
+        rc = _hostExec(new Process("xcrun").Arg("simctl").Arg("install").Arg(device).Arg(app));
         if (rc != 0) { return rc; }
         var sim = new Process("xcrun").Arg("simctl").Arg("launch").Arg("--terminate-running-process").Arg(device).Arg(id);
         if (args.Length > 0) { sim = sim.Arg("z42Args=" + args); }
-        return _mobileExec(sim);
+        return _hostExec(sim);
     }
-    rc = _mobileExec(new Process("xcrun").Arg("devicectl").Arg("device").Arg("install").Arg("app").Arg("--device").Arg(device).Arg(app));
+    rc = _hostExec(new Process("xcrun").Arg("devicectl").Arg("device").Arg("install").Arg("app").Arg("--device").Arg(device).Arg(app));
     if (rc != 0) { return rc; }
     var launch = new Process("xcrun").Arg("devicectl").Arg("device").Arg("process").Arg("launch")
         .Arg("--terminate-existing").Arg("--device").Arg(device).Arg(id);
     if (args.Length > 0) { launch = launch.Arg("z42Args=" + args); }
-    return _mobileExec(launch);
+    return _hostExec(launch);
 }

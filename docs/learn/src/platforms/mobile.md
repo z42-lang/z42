@@ -16,7 +16,7 @@
 ```
 
 `kind = "exe"` 和 `pack = true` 让工程构建出包含入口的单文件应用包。`bundle_id` 是 iOS 应用的标识，`app_id` 是 Android 应用的标识。两处 `display_name` 设置显示名称。
-导出的 Android 工程把应用和所需的包放在 `app/src/main/assets/`。iOS 工程把应用放在源码目录下，依赖放在同级的 `libs/`。两端都包含运行时启动必需的 `z42.core.zpkg`。添加或删除依赖后，请重新生成工程，导出时选择空目录。
+导出的 Android 工程把应用和所需的包放在 `app/src/main/assets/`。iOS 工程把应用放在源码目录下，依赖放在同级的 `libs/`。两端都包含运行时启动必需的 `z42.core.zpkg`。添加或删除依赖后，可再次导出到同一目录。工具会更新应用包和未修改的模板，保留你编辑过的源文件。
 
 下面以 nightly SDK 为例。使用其他发行版时，将命令里的 `nightly` 改为对应版本。`z42 workload install` 会下载相应平台的运行时。
 
@@ -28,7 +28,7 @@
 z42 workload install android --version nightly
 z42 export --rid android-arm64 -o android-app
 z42 run --rid android-arm64 --set run.device=emulator-5554
-z42 publish --rid android-arm64 --format apk -o publish
+z42 publish --rid android-arm64 --project-dir android-app --format apk -o publish
 ```
 
 设备标识用 `adb devices` 查询，也可写入清单的 `[run]` 表，字段为 `device`。真机和模拟器需匹配目标架构。
@@ -52,7 +52,7 @@ z42 export --rid ios-arm64 --sdk-ver nightly --output ios-app
 
 ## 离线查看工程结构
 
-没有安装平台工具链时，可以先生成两个不带应用包和运行时的骨架。正式导出请选择空目录。
+没有安装平台工具链时，可以先生成两个不带应用包和运行时的骨架。安装运行时后可在同一目录补全工程。
 
 ```console
 {{#include ../../../../examples/platforms/mobile/run.console}}

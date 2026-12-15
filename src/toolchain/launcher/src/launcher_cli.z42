@@ -93,6 +93,7 @@ SubcommandRouter _launcherRoot() {
     pub.AddOption("app-id", "", "Android application ID", "");
     pub.AddOption("entry", "", "browser entry point", "");
     pub.AddOption("bin", "", "select an executable target", "");
+    pub.AddOption("project-dir", "", "publish a trusted exported host project", "");
     pub.AddOption("output", "o", "output dir (overrides [platform.*].publish_dir)", "");
     pub.AddFlag("no-build", "", "deploy the already-built zpkg as-is (default: compile first, "
         + "rebuilding only what changed)");

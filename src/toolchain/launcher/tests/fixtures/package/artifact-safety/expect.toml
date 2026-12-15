@@ -82,3 +82,25 @@ args = ["publish", "demo", "--rid", "android-arm64", "--no-build", "--no-install
 exit = 2
 stderr_contains = ["editable project"]
 exists = ["demo/artifacts/release/projects/android-arm64/.z42-project"]
+
+[[step]]
+args = ["export", "demo", "--rid", "host", "-o", "demo/artifacts/local/ide"]
+exit = 2
+stderr_contains = ["matching exported project"]
+absent = ["demo/artifacts/local/ide/main.cpp"]
+
+[[step]]
+args = ["publish", "demo", "--rid", "host", "--project-dir", "demo", "--no-build"]
+exit = 2
+stderr_contains = ["matching exported project"]
+
+[[step]]
+args = ["publish", "demo", "--rid", "host", "--project-dir", "demo", "--self-contained"]
+exit = 2
+stderr_contains = ["--project-dir"]
+
+[[step]]
+args = ["export", "demo", "--rid", "android-arm64", "--skeleton", "--app-id", "org.example.other", "-o", "demo/artifacts/local/ide"]
+exit = 0
+exists = ["demo/artifacts/local/ide/app/src/main/kotlin/org/example/other/MainActivity.kt"]
+absent = ["demo/artifacts/local/ide/app/src/main/kotlin/org/example/demo/MainActivity.kt"]

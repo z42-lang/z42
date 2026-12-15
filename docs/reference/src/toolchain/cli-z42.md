@@ -498,8 +498,11 @@ $ z42 doc --zdoc ./api/z42.random.zdoc Std.Random.Random --members
 |---|---|
 | `--rid <rid>` | 目标 RID（默认 `host`，即本机 RID） |
 | `--output <dir>` | 输出目录（覆盖 `[platform.*].publish_dir`） |
+| `--project-dir <dir>` | 显式选择已导出的可信工程，必须与应用名称和 RID 一致，发布目录与工程目录相互独立 |
 | `--no-build` | 直接部署已构建的 zpkg（默认先编译，只重建改动过的） |
 | `--self-contained` | 随应用交付 z42 运行时，由 `[platform.desktop] link` 选择静态链接或附带动态运行库。 |
+
+例如 `z42 publish --rid host --project-dir ide -o release` 会在本机用 CMake 构建工程的 `app` 目标，输出启动器与 `payload/`，运行时需要 PATH 上的 z42。Android 和 iOS 会使用指定工程内的 Gradle 或 Xcode 配置。这些原生构建会执行工程脚本，请只选择可信目录。发布前会刷新工程中的应用包为 Release 版本。Web 只从工程读取 `index.html` 和 `index.js`，应用包、依赖和默认 Wasm 模块由发布流程准备。额外静态资源需自行复制。选择工程时不能同时使用 `--entry`、`--bundle-id`、`--app-id` 或 `--self-contained`。
 
 默认发布到 `<output_dir>/publish/<rid>/`。命令行 `-o` 或 `--output` 相对调用目录解析，清单中的 `publish_dir` 相对工程目录解析。各平台的[输出目录](platform-manifest.md)均可使用 `${rid}`。
 `-p` 选择工作区成员，`--bin` 选择可执行目标。桌面共享运行时发布默认携带同名应用包和私有依赖。多入口默认全部发布，自包含发布需选中一个入口。
@@ -543,7 +546,7 @@ $ z42 doc --zdoc ./api/z42.random.zdoc Std.Random.Random --members
 
 重复生成到同一目录时，`.z42-platform-*` 文件记录上次复制的脚本包和运行配置。移除依赖或切换入口后，工具只会清理已登记、内容未变且本次不再需要的文件。未登记的旧版输出和手动修改的过期文件会保留。Web 预览只加载当前 `libs/files.json` 列出的依赖。若要从旧版迁移到内容完全可控的发布目录，请首次发布到空目录。
 
-桌面和移动端导出要求空目录。再次导出 Web 工程时，工具根据 `.z42-web-project` 分别检查 `index.html` 和 `index.js`。未修改的文件随标题、入口和运行配置更新。手改过的文件和没有生成记录的旧文件会保留，缺少的文件会重新生成。想恢复一个文件的自动更新，可以先把该文件移到工程外备份，再次导出。请保留工程标记，发布命令会检查该标记，避免覆盖编辑中的文件。
+桌面和移动端首次导出要求空目录。再次导出时，`.z42-project` 标记必须匹配应用名和 RID。旧标记缺少应用名时，请先导出到新目录再迁移改动。工具根据 `.z42-templates-*` 的记录更新未改动的模板，保留手改文件。完整工程不能降级为骨架。再次导出 Web 工程时，工具根据 `.z42-web-project` 分别检查 `index.html`、`index.js` 和链接脚本。未修改的文件随标题、入口和运行配置更新。手改过的文件和没有生成记录的旧文件会保留，缺少的文件会重新生成。想恢复一个文件的自动更新，可以先把该文件移到工程外备份，再次导出。请保留工程标记，发布命令会检查该标记，避免覆盖编辑中的文件。
 
 CLI 旗标覆盖清单里 `[platform.ios]` / `[platform.android]` / `[platform.wasm]` 的同名字段；
 必填项两处都没有就报错：
