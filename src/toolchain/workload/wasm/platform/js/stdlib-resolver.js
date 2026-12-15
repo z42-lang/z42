@@ -29,8 +29,11 @@ export async function bundleStdlibBrowser(baseUrl) {
     return mapResolver(new Map(entries));
 }
 
-/** Fetch an application and its deployed libraries before starting the VM. */
-export async function bundleApplicationBrowser(appUrl, librariesUrl = new URL('./libs/', appUrl)) {
+/** Fetch an application and its deployed libraries before starting the VM.
+ * Generated pages specify whether the runtime configuration is deployed.
+ * Standalone callers may omit hasConfig to probe for an optional file.
+ */
+export async function bundleApplicationBrowser(appUrl, librariesUrl = new URL('./libs/', appUrl), hasConfig) {
     const url = new URL(appUrl);
     const appName = decodeURIComponent(url.pathname.split('/').at(-1));
     if (!appName.endsWith('.zpkg')) throw new Error('expected a packed .zpkg application URL');
@@ -38,15 +41,15 @@ export async function bundleApplicationBrowser(appUrl, librariesUrl = new URL('.
     const configUrl = namedFileUrl(configName, url);
     const [app, config, libraries] = await Promise.all([
         fetch(url),
-        fetch(configUrl),
+        hasConfig === false ? null : fetch(configUrl),
         bundleStdlibBrowser(librariesUrl),
     ]);
     if (!app.ok) throw new Error(`failed to read ${appName}: HTTP ${app.status}`);
-    if (!config.ok && config.status !== 404) {
+    if (config && !config.ok && (hasConfig === true || config.status !== 404)) {
         throw new Error(`failed to read ${configName}: HTTP ${config.status}`);
     }
     const appBytes = new Uint8Array(await app.arrayBuffer());
-    const configBytes = config.ok ? new Uint8Array(await config.arrayBuffer()) : null;
+    const configBytes = config?.ok ? new Uint8Array(await config.arrayBuffer()) : null;
     return (name, kind) => {
         if (kind === 3) return name === configName ? configBytes : null;
         return name === appName ? appBytes : libraries(name);

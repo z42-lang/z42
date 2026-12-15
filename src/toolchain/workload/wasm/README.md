@@ -35,7 +35,7 @@ finally { vm.dispose(); }
 ```
 
 `Z42VMOptions`：`fileResolver`（函数或 `{ resolve }`）、`stdoutHandler`、`stderrHandler`；完整类型见 `platform/js/index.d.ts`。
-浏览器用 `bundleApplicationBrowser(appUrl, librariesUrl)` 预取应用包、可选配置和库目录的 `files.json`。目录可来自远程服务。预取完毕后，`fileResolver` 在同步调用中返回已有字节。
+浏览器用 `bundleApplicationBrowser(appUrl, librariesUrl)` 预取应用包、可选配置和库目录的 `files.json`。可选的第三个参数 `hasConfig` 传 `false` 时不请求配置，传 `true` 时要求配置存在，省略时允许配置返回 404。生成的页面会按实际部署内容传入布尔值。目录可来自远程服务。预取完毕后，`fileResolver` 在同步调用中返回已有字节。
 
 ```js
 import init, { Z42VM } from '@z42/wasm/web';

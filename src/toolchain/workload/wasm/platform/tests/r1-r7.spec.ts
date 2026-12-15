@@ -51,3 +51,32 @@ test('R7 stdout / multi-line preserves order', async ({ page }) => {
     const out = await page.evaluate(() => (window as any).__test.runR7());
     expect(out).toBe('a\nb\nc\n');
 });
+
+test('application resolver only requests a declared configuration and reports a missing one', async ({ page }) => {
+    let requests = 0;
+    let installed = false;
+    await page.route('**/config-test/**', route => {
+        const url = route.request().url();
+        if (url.endsWith('/libs/files.json')) return route.fulfill({ json: [] });
+        if (url.endsWith('/app.zpkg')) return route.fulfill({ body: 'app' });
+        requests++;
+        return installed ? route.fulfill({ body: 'profile' }) : route.fulfill({ status: 404 });
+    });
+    const load = (mode: boolean | null) => page.evaluate(async hasConfig => {
+        const moduleUrl = new URL('/js/stdlib-resolver.js', location.href);
+        const { bundleApplicationBrowser } = await import(moduleUrl.href);
+        const app = new URL('/config-test/app.zpkg', location.href);
+        const resolve = await bundleApplicationBrowser(app, undefined, hasConfig ?? undefined);
+        const config = resolve('app.runtimeconfig.toml', 3);
+        return config === null ? null : new TextDecoder().decode(config);
+    }, mode);
+    expect(await load(false)).toBeNull();
+    expect(requests).toBe(0);
+    expect(await load(null)).toBeNull();
+    expect(requests).toBe(1);
+    await expect(load(true)).rejects.toThrow('app.runtimeconfig.toml: HTTP 404');
+    expect(requests).toBe(2);
+    installed = true;
+    expect(await load(true)).toBe('profile');
+    expect(requests).toBe(3);
+});
