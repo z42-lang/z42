@@ -24,10 +24,7 @@ class _RtLib {
 _RtLib[] _rtLibs(string root, string rid = "") {
     string path = Path.Join(root, "src/runtime/runtime.toml");
     bool current = File.Exists(path);
-    if (!current) {
-        if (root == _root()) { throw new CliException("missing runtime registry: " + path); }
-        path = Path.Join(root, "scripts/packages.toml");
-    }
+    if (!current) { path = Path.Join(root, "scripts/packages.toml"); }
     bool portable = rid.Length > 0 && !_rtRidMatch("desktop", rid);
     TomlValue doc = TomlValue.Parse(File.Exists(path) ? File.ReadAllText(path) : "");
     List<_RtLib> xs = new List<_RtLib>();
@@ -78,7 +75,11 @@ _RtLib[] _rtLibs(string root, string rid = "") {
         }
     }
     if (xs.Count > 0) { return xs.ToArray(); }
-    if (current) { throw new CliException("empty runtime component registry: " + path); }
+    // Bench invokes the current runner with cwd inside the base tree. Only
+    // pre-registry workspaces can lack both files' component declarations.
+    if (current || (doc.ContainsKey("runtime") && doc.Get("runtime").ContainsKey("pack"))) {
+        throw new CliException("missing or empty src/runtime/runtime.toml under " + root);
+    }
     // 旧树回退：与 R1 前的硬编码一致。
     List<_RtLib> d = new List<_RtLib>();
     d.Add(_rtMk("host", "z42", "z42", "core", new string[]{ "*" }, new string[0]));
