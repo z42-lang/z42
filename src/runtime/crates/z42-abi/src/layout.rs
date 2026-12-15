@@ -217,6 +217,11 @@ pub struct VmLayout {
     pub satb_marking_heaps_addr: *const c_void,
     pub gc_mode_generational: u8,
 
+    // ── VCallIC inline PIC layout ───────────────────────────────────────────
+    pub vcall_ic_slots: u32,
+    pub vcall_boxed_id_limit: u32,
+    pub vcall_boxed_id_or: u32,
+
     // ── Token sentinel ──────────────────────────────────────────────────────
     pub unresolved_token: u32,
 }

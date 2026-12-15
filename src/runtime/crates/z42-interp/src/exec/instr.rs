@@ -434,14 +434,14 @@ unsafe fn exec_leaf_instr(
         // ── Logical / Unary / Bitwise ───────────────────────────────────────
         IrInsn::And { dst, a, b } => {
             let va = get_reg!(engine, thread, func, block_idx, instr_idx, frame, a);
-            if va.tag == value_tag::BOOL {
-                if va.payload == 0 {
+            if let Some(ba) = va.as_bool() {
+                if !ba {
                     frame.set(dst, AbiValue::from_bool(false));
                     return StepResult::Continue;
                 }
                 let vb = get_reg!(engine, thread, func, block_idx, instr_idx, frame, b);
-                if vb.tag == value_tag::BOOL {
-                    frame.set(dst, vb);
+                if let Some(bb) = vb.as_bool() {
+                    frame.set(dst, AbiValue::from_bool(bb));
                     return StepResult::Continue;
                 }
             }
@@ -460,14 +460,14 @@ unsafe fn exec_leaf_instr(
         }
         IrInsn::Or { dst, a, b } => {
             let va = get_reg!(engine, thread, func, block_idx, instr_idx, frame, a);
-            if va.tag == value_tag::BOOL {
-                if va.payload != 0 {
+            if let Some(ba) = va.as_bool() {
+                if ba {
                     frame.set(dst, AbiValue::from_bool(true));
                     return StepResult::Continue;
                 }
                 let vb = get_reg!(engine, thread, func, block_idx, instr_idx, frame, b);
-                if vb.tag == value_tag::BOOL {
-                    frame.set(dst, vb);
+                if let Some(bb) = vb.as_bool() {
+                    frame.set(dst, AbiValue::from_bool(bb));
                     return StepResult::Continue;
                 }
             }
@@ -1976,6 +1976,74 @@ unsafe fn exec_vcall(
         site_mta
     };
     let _mta_guard = BoundMtaGuard::new(engine.services.object.drop_bound_mta, mta_guard_handle);
+
+    // Inline polymorphic VCallIC hit (Object & BoxedStruct): zero `vcall_interp` FFI
+    // and O(1) `plan_by_fn_id` lookup when dispatching to baseline or `[Native]` forwarder.
+    if !ic_ptr.is_null() {
+        if let Ok(ov) = frame.get(obj) {
+            if let Some(fn_id) =
+                unsafe { fast_mem::try_inline_vcall_ic(&engine.services.layout, ov, ic_ptr) }
+            {
+                if let Some(target_plan) = unsafe { engine.plan_by_fn_id(thread, module, fn_id) } {
+                    let callee_ir = unsafe { target_plan.ir() };
+                    let unresolved = engine.services.layout.unresolved_token;
+                    let args_slice = unsafe { args.as_slice() };
+                    if effective_mta.len == 0 && callee_ir.has_direct_field_reader == 0 {
+                        if callee_ir.forward_token != unresolved
+                            && args_slice.len() + 1 == callee_ir.param_count as usize
+                        {
+                            let mut out = AbiValue::NULL;
+                            let st = unsafe {
+                                (engine.services.dispatch.call_forward)(
+                                    thread,
+                                    module,
+                                    target_plan.func,
+                                    callee_ir.forward_token,
+                                    1,
+                                    ov,
+                                    frame.regs().as_ptr(),
+                                    frame.regs().len(),
+                                    args.ptr,
+                                    args.len,
+                                    &mut out,
+                                )
+                            };
+                            if st == ComponentStatus::OK {
+                                frame.set(dst, out);
+                                return StepResult::Continue;
+                            }
+                            return unsafe {
+                                take_exception_or_fatal(
+                                    engine,
+                                    thread,
+                                    caller_func,
+                                    block_idx,
+                                    instr_idx,
+                                    st,
+                                )
+                            };
+                        }
+                        if !unsafe { engine.services.has_optimizing_engine(thread) } {
+                            let outcome = unsafe {
+                                exec_function_from_receiver_regs(
+                                    engine,
+                                    thread,
+                                    module,
+                                    target_plan,
+                                    ov,
+                                    frame.regs(),
+                                    args_slice,
+                                    effective_mta,
+                                    linear_offset,
+                                )
+                            };
+                            return apply_call_outcome(frame, dst, outcome);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     frame.ensure_reg(dst);
     let mut callee: FuncHandle = core::ptr::null();

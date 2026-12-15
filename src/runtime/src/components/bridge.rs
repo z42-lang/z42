@@ -64,7 +64,7 @@ pub fn test_register_baseline_engine(
     ctx: &VmContext,
     engine: &'static TestBaseline,
 ) -> anyhow::Result<()> {
-    ctx.core().exec().engines.register_baseline(engine)
+    ctx.core().exec().engines.register_baseline(Box::new(TestBaseline(engine.0)))
 }
 
 #[cfg(feature = "jit-test-support")]

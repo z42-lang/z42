@@ -796,3 +796,79 @@ fn wide_frame_unwind_drops_gc_roots_before_pool_reuse() {
     ctx.heap().collect_full();
     assert!(ctx.heap().upgrade_weak(&weak).is_none(), "unwound wide frame must not retain roots");
 }
+
+#[test]
+fn dirty_bool_padding_bytes_ignored_in_field_set_and_logical_ops() {
+    use crate::zpkg::ir::{FieldGetInsn, FieldSetInsn};
+
+    let ctx = VmContext::new();
+    let mut field_index = NameIndex::new();
+    field_index.insert("Flag".into(), 0);
+    let td = Arc::new(TypeDesc {
+        class_flags: 0,
+        visibility: 0,
+        name: "FlagBox".to_string(),
+        base_name: None,
+        fields: vec![FieldSlot {
+            name: "Flag".into(),
+            type_tag: "bool".into(),
+            visibility: 0,
+        }],
+        field_index,
+        vtable: Vec::new(),
+        vtable_index: NameIndex::new(),
+        cold: None,
+        id: TypeId(7001),
+    });
+    let obj = ctx.heap().alloc_object(td, vec![Value::Bool(false)], NativeData::None);
+
+    // Warm FieldIC with true, then write a Value::Bool(false) whose upper 7 payload
+    // bytes are non-zero (matching Rust `#[repr(C, u8)]` Value::Bool padding after slot reuse).
+    let f = func(
+        "T.BoolOps",
+        2,
+        vec![
+            Instruction::FieldSet(Box::new(FieldSetInsn {
+                obj: 0,
+                field_name: "Flag".into(),
+                val: 1,
+            })),
+            Instruction::FieldGet(Box::new(FieldGetInsn {
+                dst: 2,
+                obj: 0,
+                field_name: "Flag".into(),
+            })),
+            Instruction::ConstBool { dst: 3, val: true },
+            Instruction::And { dst: 4, a: 1, b: 3 },
+            Instruction::ConstBool { dst: 5, val: false },
+            Instruction::Or { dst: 6, a: 1, b: 5 },
+            Instruction::Or { dst: 7, a: 2, b: 4 },
+            Instruction::Or { dst: 8, a: 7, b: 6 },
+        ],
+        Some(8),
+    );
+    let m = module("T", vec![f]);
+    let func = &m.functions[0];
+
+    // First call populates FieldIC with Flag = true.
+    let first = invoke(&ctx, &m, func, &[obj, Value::Bool(true)]).unwrap();
+    assert!(matches!(first, ExecOutcome::Returned(Some(Value::Bool(true)))));
+
+    // Construct a Value::Bool(false) with dirty upper padding bytes (0xDEAD_BEEF_CAFE_BA00).
+    let dirty_false: Value = unsafe {
+        let raw = z42_abi::types::AbiValue {
+            tag: z42_abi::types::value_tag::BOOL,
+            _pad: [0; 7],
+            payload: 0xDEAD_BEEF_CAFE_BA00,
+        };
+        std::mem::transmute(raw)
+    };
+    assert_eq!(dirty_false, Value::Bool(false));
+
+    let second = invoke(&ctx, &m, func, &[obj, dirty_false]).unwrap();
+    assert!(
+        matches!(second, ExecOutcome::Returned(Some(Value::Bool(false)))),
+        "dirty upper padding bytes in Value::Bool(false) must not flip FieldSet / And / Or to true, got {second:?}"
+    );
+}
+

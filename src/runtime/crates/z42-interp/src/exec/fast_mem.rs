@@ -46,6 +46,60 @@ unsafe fn guard_field_ic(
     }
 }
 
+/// Inline polymorphic `VCallIC` lookup for heap `Object` and `BoxedStruct` receivers.
+///
+/// Matches Core's `metadata::dispatch::vcall::vcall_ic_hit` + `receiver_type_id` exactly:
+/// scans `VCallIC::entries` (at offset 0) with early exit on `unresolved_token` and returns
+/// the cached callee `FnId` without crossing Core FFI.
+#[inline(always)]
+pub(crate) unsafe fn try_inline_vcall_ic(
+    layout: &VmLayout,
+    obj: AbiValue,
+    ic_ptr: *const c_void,
+) -> Option<u32> {
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, obj, ic_ptr);
+        return None;
+    }
+    #[cfg(target_pointer_width = "64")]
+    {
+        if ic_ptr.is_null() {
+            return None;
+        }
+        let tid = if obj.tag == value_tag::OBJECT {
+            let hdr = (obj.payload & layout.obj_handle_addr_mask) as *const u8;
+            let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
+            unsafe { *(td.offset(layout.obj_type_id_offset as isize).cast::<u32>()) }
+        } else if obj.tag == value_tag::BOXED_STRUCT {
+            let hdr = (obj.payload & layout.obj_handle_addr_mask) as *const u8;
+            let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
+            let raw = unsafe { *(td.offset(layout.obj_type_id_offset as isize).cast::<u32>()) };
+            if raw >= layout.vcall_boxed_id_limit {
+                return None;
+            }
+            raw | layout.vcall_boxed_id_or
+        } else {
+            return None;
+        };
+        let entries = ic_ptr.cast::<AtomicU64>();
+        let unresolved = layout.unresolved_token;
+        let slots = layout.vcall_ic_slots as usize;
+        for i in 0..slots {
+            let word = unsafe { (&*entries.add(i)).load(Ordering::Relaxed) };
+            let slot_tid = (word >> 32) as u32;
+            if slot_tid == tid {
+                let fn_id = word as u32;
+                return (fn_id != unresolved).then_some(fn_id);
+            }
+            if slot_tid == unresolved {
+                return None;
+            }
+        }
+        None
+    }
+}
+
 /// Inline monomorphic `FieldGet` (also used for `VCall` 0-arg `field_reader_entry_ptr`
 /// and `Call` `direct_reader` getters).
 #[inline(always)]
@@ -224,7 +278,10 @@ pub(crate) unsafe fn try_inline_field_set(
         if val.tag != value_tag::BOOL {
             return false;
         }
-        unsafe { (&*cell.cast::<AtomicU8>()).store(u8::from(val.payload != 0), Ordering::Relaxed) };
+        unsafe {
+            (&*cell.cast::<AtomicU8>())
+                .store(u8::from((val.payload as u8) != 0), Ordering::Relaxed);
+        }
         return true;
     }
     if kind == layout.field_tag_char {

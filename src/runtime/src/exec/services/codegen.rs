@@ -149,6 +149,11 @@ pub(crate) fn vm_layout() -> &'static VmLayout {
         satb_marking_heaps_addr: satb::marking_heaps_addr().cast::<c_void>(),
         gc_mode_generational: GcMode::GenerationalMarkSweep as u8,
 
+        vcall_ic_slots: crate::metadata::dispatch::ic::IC_SLOTS as u32,
+        vcall_boxed_id_limit: crate::object::tokens::PRIM_TYPE_BASE
+            - crate::object::tokens::IMPORT_BASE,
+        vcall_boxed_id_or: crate::object::tokens::IMPORT_BASE,
+
         unresolved_token: UNRESOLVED,
     })
 }

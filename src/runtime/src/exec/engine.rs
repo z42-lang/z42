@@ -1038,6 +1038,12 @@ impl EngineRegistry {
             .set(Box::new(tier))
             .map_err(|_| anyhow::anyhow!("interpreter already registered"))
     }
+    #[cfg(feature = "jit-test-support")]
+    pub(crate) fn register_baseline(&self, engine: Box<dyn BaselineEngine>) -> Result<()> {
+        self.baseline
+            .set(engine)
+            .map_err(|_| anyhow::anyhow!("interpreter already registered"))
+    }
     pub(crate) fn register_jit(&self, engine: &'static dyn Engine, config: JitConfig) -> Result<()> {
         self.jit_config.set(config).map_err(|_| anyhow::anyhow!("JIT policy already registered"))?;
         self.jit_engine.set(engine).map_err(|_| anyhow::anyhow!("JIT already registered"))
