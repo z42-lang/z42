@@ -489,3 +489,51 @@ fn fatal_vm_does_not_enter_or_claim_a_static_constructor() {
     assert!(vm.initialization().any_cctor_pending());
     assert_eq!(runs(&vm), Value::Null);
 }
+
+#[test]
+fn generic_constructor_throws_the_current_instantiation_in_both_tiers() {
+    use crate::exec::outcome::ExecOutcome;
+    use crate::zpkg::ir::{CallInsn, ObjNewInsn};
+
+    // Throw the receiver so the caller can inspect its arguments on the exceptional path.
+    let build = || {
+        let ctor = func("T.C.C", 1, &[IrType::Unknown], vec![
+            block("entry", vec![], Terminator::Throw { reg: 0 }),
+        ]);
+        let new = Instruction::ObjNew(Box::new(ObjNewInsn {
+            dst: 0, class_name: "T.C".into(), ctor_name: "T.C.C".into(), args: Box::default(),
+            type_args: Box::new(["$mta:0".into()]), stack_alloc: false, ctor_known: true,
+        }));
+        let create = func("T.New", 0, &[IrType::Unknown], vec![block("entry", vec![new], ret(0))]);
+        let caller = |name, ty: &str| {
+            let call = Instruction::Call(Box::new(CallInsn {
+                dst: 0, func: "T.New".into(), args: Box::default(), method_type_args: Box::new([ty.into()]),
+            }));
+            func(name, 0, &[IrType::Unknown], vec![block("entry", vec![call], ret(0))])
+        };
+        module(vec![ctor, create, caller("T.A", "Std.Int32"), caller("T.B", "Std.Boolean")],
+            vec![class("T.C", 1, &[], false)])
+    };
+    let baseline = VmContext::with_module(build());
+    let m = baseline.module().unwrap();
+    for threshold in [0, u32::MAX] {
+        let vm = VmContext::with_module(build());
+        let rt = super::test_support::install_tuned(&vm, vm.module().unwrap(), |rt| rt.jit_threshold = threshold);
+        let entry = rt.resolve_fn_by_id(&vm, 1).expect("generic allocation must compile");
+        for (caller, ty) in [(2, "Std.Int32"), (3, "Std.Boolean"), (2, "Std.Int32")] {
+            let ExecOutcome::Thrown(expected) = super::test_support::invoke_baseline(
+                &baseline, m, &m.functions[caller], &[],
+            ).unwrap() else { panic!("constructor did not throw") };
+            let args = [ty.to_owned()];
+            let mut frame = JitFrame::new(&vm, entry.max_reg, &[]);
+            frame.method_type_args = &args;
+            // SAFETY: the arguments and installed entry stay live through this call.
+            assert!(matches!(unsafe { call_entry(&vm, entry, frame) }, NativeOutcome::Threw));
+            for exception in [expected, vm.exec().take_exception().unwrap()] {
+                let Value::Object(obj) = exception else { panic!("wrong exception: {exception:?}") };
+                assert_eq!(obj.borrow().type_args_handle().as_slice(), &args);
+            }
+            assert!(!crate::exec::stack_guard::is_fatal(&vm));
+        }
+    }
+}

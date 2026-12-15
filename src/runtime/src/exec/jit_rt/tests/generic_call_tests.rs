@@ -594,3 +594,76 @@ fn checked_struct_cast_matches_is_across_method_instantiations() {
         assert_eq!(results, (Value::Bool(expected), Value::Bool(expected)), "{name}");
     }
 }
+
+#[cfg(feature = "jit")]
+#[test]
+fn method_object_sites_rebind_on_every_native_activation() {
+    use crate::exec::jit_rt::runtime::frame::JitFrame;
+    use crate::exec::jit_rt::runtime::invoke::{call_entry, NativeOutcome};
+    use crate::zpkg::ir::{AsCastInsn, IsInstanceInsn, ObjNewInsn};
+
+    let mut functions = vec![
+        func("T.Make", 0, true, vec![
+            Instruction::ObjNew(Box::new(ObjNewInsn {
+                dst: 0, class_name: "Demo.PlainClass".into(), ctor_name: String::new(),
+                args: Box::default(), type_args: mta(&["$mta:0", "Demo.Pair<$mta:0,$mta:1>"]),
+                stack_alloc: false, ctor_known: false,
+            })),
+        ], Some(0)),
+        func("T.Test", 1, true, vec![
+            Instruction::IsInstance(Box::new(IsInstanceInsn {
+                dst: 0, obj: 0, class_name: "$mta:0".into(),
+            })),
+        ], Some(0)),
+        func("T.Cast", 1, true, vec![
+            Instruction::AsCast(Box::new(AsCastInsn {
+                dst: 0, obj: 0, class_name: "$mta:0".into(),
+            })),
+        ], Some(0)),
+    ];
+    for (suffix, args) in [("Int", &["Std.Int32", "Std.Boolean"][..]),
+                           ("Bool", &["Std.Boolean", "Std.Int32"][..]), ("Missing", &[][..])] {
+        for body in ["T.Make", "T.Test", "T.Cast"] {
+            let regs: &[u32] = if body == "T.Make" { &[] } else { &[0] };
+            functions.push(func(&format!("{body}{suffix}"), 0, true, vec![
+                Instruction::ConstI64 { dst: 0, val: 7 },
+                call(1, body, regs, args),
+            ], Some(1)));
+        }
+    }
+    let module = module_of(functions);
+    let baseline = VmContext::new();
+    let native = VmContext::new();
+    install_method_struct_types(&baseline);
+    install_method_struct_types(&native);
+    let rt = super::test_support::install_tuned(&native, &module, |cfg| cfg.jit_threshold = 0);
+    for body in ["T.Make", "T.Test", "T.Cast"] {
+        assert!(rt.resolve_fn_by_id(&native, idx(&module, body)).is_some(), "{body} must compile");
+    }
+    for suffix in ["Int", "Bool", "Missing", "Int"] {
+        for body in ["T.Make", "T.Test", "T.Cast"] {
+            let name = format!("{body}{suffix}");
+            let expected = interp(&baseline, &module, &name);
+            let entry = rt.resolve_fn_by_id(&native, idx(&module, &name)).unwrap();
+            let frame = JitFrame::new(&native, entry.max_reg, &[]);
+            // SAFETY: the entry and frame belong to the same installed module.
+            let NativeOutcome::Returned(Some(actual)) = (unsafe { call_entry(&native, entry, frame) })
+                else { panic!("{name} failed: {:?}", native.exec().take_exception()) };
+            if body == "T.Make" {
+                let args = |v: Value| {
+                    let Value::Object(obj) = v else { panic!("expected object") };
+                    obj.borrow().type_args_handle().as_slice().to_vec()
+                };
+                assert_eq!(args(actual), args(expected), "{name}");
+                if suffix == "Int" {
+                    assert_eq!(args(actual), ["Std.Int32", "Demo.Pair<Std.Int32,Std.Boolean>"]);
+                }
+            } else {
+                assert_eq!(actual, expected, "{name}");
+                let hit = suffix == "Int";
+                assert_eq!(actual, if body == "T.Test" { Value::Bool(hit) }
+                    else if hit { Value::I64(7) } else { Value::Null }, "{name}");
+            }
+        }
+    }
+}

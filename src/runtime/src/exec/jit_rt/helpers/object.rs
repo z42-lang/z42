@@ -68,9 +68,7 @@ pub(crate) unsafe extern "C" fn jit_obj_new(
     // word, object model R4 / R6). The arguments are set before the ctor runs so its `default(T)` resolves correctly.
     // SAFETY: `type_args` was baked from `TypeArgs::as_raw` at translate time.
     let site_args = unsafe { crate::object::TypeArgs::from_raw(type_args) };
-    // `new List<T>()` in a generic class body: class-level markers bound from the receiver.
-    let site_args = crate::exec::type_param_env::TypeParamEnv::new(&[], frame_ref.regs.first())
-        .instantiate(vm, site_args);
+    let site_args = frame_ref.type_param_env().instantiate(vm, site_args);
     let inst_args = instance_type_args(site_args, &type_desc);
     // A strict heap limit refuses the allocation: the exception is raised here and the
     // constructor never runs, the same as the interpreter.
@@ -118,7 +116,7 @@ pub(crate) unsafe extern "C" fn jit_typeof(
     let type_args = std::slice::from_raw_parts(type_args_ptr, type_args_count);
     let ctx = vm_ctx_ref(ctx);
     let frame = &mut *frame;
-    let env = crate::exec::type_param_env::TypeParamEnv::new(frame.method_type_args, frame.regs.first());
+    let env = frame.type_param_env();
     frame.regs[dst as usize] = env.reflect_type(ctx, type_name, type_args);
 }
 
@@ -187,13 +185,12 @@ pub(crate) unsafe extern "C" fn jit_convert(
 
 // ── IsInstance / AsCast ──────────────────────────────────────────────────────
 
-/// The JIT receives class arguments through register zero. Sites with
-/// method arguments are handled by the baseline engine.
-pub(super) unsafe fn dynamic_target<'s>(
-    frame: *mut JitFrame, ctx: *const VmContext, class_name: &'s str,
+/// Only the marker classification is shared across activations.
+fn dynamic_target<'s>(
+    frame: &JitFrame<'s>, ctx: &VmContext, class_name: &'s str,
     key: &crate::object::tokens::TypeKeyCell,
 ) -> Option<Cow<'s, str>> {
-    cast::bind_target(vm_ctx_ref(ctx), class_name, key, &[], || (*frame).regs.first())
+    cast::bind_target(ctx, class_name, key, frame.method_type_args, || frame.regs.first())
 }
 
 /// Bind a generic call site's method and class markers against the caller's frame.
@@ -203,7 +200,7 @@ pub(super) unsafe fn bind_forwarded_mta(frame: *mut JitFrame, ctx: *const VmCont
         return None;
     }
     let frame = &*frame;
-    let env = crate::exec::type_param_env::TypeParamEnv::new(frame.method_type_args, frame.regs.first());
+    let env = frame.type_param_env();
     Some(mta.iter().map(|s| env.substitute(vm_ctx_ref(ctx), s)).collect())
 }
 
@@ -215,9 +212,7 @@ pub(crate) unsafe extern "C" fn jit_is_instance(
     let class_name = super::baked_str(cls_ptr, cls_len);
     // The instruction's own key cell, baked at translate time (lives as long as the code).
     let key = &*key;
-    // A class-level type-parameter target (`o is T` in a generic class body): bound from the
-    // receiver, tested with a key of its own (method-level ones never reach the JIT).
-    let dynamic = dynamic_target(frame, ctx, class_name, key);
+    let dynamic = dynamic_target(&*frame, vm_ctx_ref(ctx), class_name, key);
     let matches = cast::is_instance(vm_ctx_ref(ctx), super::jit_module(ctx), &(*frame).regs[obj as usize],
         class_name, key, dynamic.as_deref());
     (*frame).regs[dst as usize] = Value::Bool(matches);
@@ -231,7 +226,7 @@ pub(crate) unsafe extern "C" fn jit_as_cast_checked(
     let class_name = super::baked_str(cls_ptr, cls_len);
     // The instruction's own key cell, baked at translate time (lives as long as the code).
     let key = &*key;
-    let dynamic = dynamic_target(frame, ctx, class_name, key);
+    let dynamic = dynamic_target(&*frame, vm_ctx_ref(ctx), class_name, key);
     let value = match super::argument(&(*frame).regs, obj) {
         Ok(&value) => value,
         Err(e) => return super::raise(ctx, e.into()),
