@@ -73,6 +73,7 @@ void Main() {
     ReentrantAggregate();
     Throwing();
     Cleanup();
+    CustomLifetime();
     var bus = new MulticastPredicate<int>();
     Predicate<int> yes = (int x) => true;
     bus.SubscribeAdvanced(yes.AsOnce());
@@ -100,5 +101,38 @@ void ReentrantAggregate() {
     }
     Assert.True(caught);
     Assert.Equal(1, calls[0]);
+    Assert.Equal(0, bus.InvocationCapacity());
+}
+
+class Retiring : ISubscription<Action<int>>, ISubscriptionLifetime {
+    public int Stage;
+    public bool IsAlive() { return this.Stage == 0; }
+    public Action<int> Get() {
+        Assert.Equal(0, this.Stage);
+        this.Stage = 1;
+        return (int x) => {
+            Assert.Equal(2, this.Stage);
+            this.Stage = 3;
+        };
+    }
+    public bool RetireAfterGet() {
+        Assert.Equal(1, this.Stage);
+        this.Stage = 2;
+        return true;
+    }
+    public void OnInvoked() {
+        Assert.Equal(3, this.Stage);
+        this.Stage = 4;
+    }
+}
+
+void CustomLifetime() {
+    var bus = new MulticastAction<int>();
+    var sub = new Retiring();
+    bus.SubscribeAdvanced(sub);
+    Assert.Equal(1, bus.Count());
+    bus.Invoke(0);
+    bus.Invoke(1);
+    Assert.Equal(4, sub.Stage);
     Assert.Equal(0, bus.InvocationCapacity());
 }
