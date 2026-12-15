@@ -26,6 +26,7 @@ struct SharedServices {
 }
 struct ServiceContext {
     shared: Arc<SharedServices>,
+    allow_exec_services: bool,
     #[cfg(test)]
     allowed: Vec<ComponentId>,
 }
@@ -39,8 +40,8 @@ unsafe extern "C" fn vm_id(vm: VmHandle, out: *mut u64) -> ComponentStatus {
     }
     ComponentStatus::OK
 }
-static VM_INFO: VmInfoApi = VmInfoApi {
-    header: ApiHeader::of::<VmInfoApi>(1),
+static VM_INFO: VmInfoService = VmInfoService {
+    header: ApiHeader::of::<VmInfoService>(1),
     vm_id,
 };
 unsafe extern "C" fn get_service(
@@ -55,16 +56,28 @@ unsafe extern "C" fn get_service(
     unsafe {
         *out = InterfaceRef::NONE;
     }
-    if id != VmInfoApi::ID || version != VmInfoApi::VERSION {
-        return ComponentStatus::UNAVAILABLE;
+    if id == VmInfoService::ID && version == VmInfoService::VERSION {
+        unsafe {
+            *out = InterfaceRef {
+                api: &VM_INFO.header,
+                context: vm,
+            };
+        }
+        return ComponentStatus::OK;
     }
-    unsafe {
-        *out = InterfaceRef {
-            api: &VM_INFO.header,
-            context: vm,
-        };
+    let ctx = unsafe { &*vm.cast::<ServiceContext>() };
+    if ctx.allow_exec_services {
+        if let Some(header) = crate::exec::services::lookup(id, version) {
+            unsafe {
+                *out = InterfaceRef {
+                    api: header,
+                    context: core::ptr::null_mut(),
+                };
+            }
+            return ComponentStatus::OK;
+        }
     }
-    ComponentStatus::OK
+    ComponentStatus::UNAVAILABLE
 }
 /// Internal test builds only: by-ID lookup over the instance's allowed set.
 #[cfg(test)]
@@ -114,8 +127,8 @@ unsafe extern "C" fn query_component_unavailable(
     ComponentStatus::UNAVAILABLE
 }
 
-static RUNTIME_API: RuntimeApi = RuntimeApi {
-    header: ApiHeader::of::<RuntimeApi>(COMPONENT_ABI_VERSION),
+static RUNTIME_API: ServiceLocator = ServiceLocator {
+    header: ApiHeader::of::<ServiceLocator>(COMPONENT_ABI_VERSION),
     get_service,
     #[cfg(test)]
     query_component,
@@ -146,7 +159,10 @@ impl Drop for Instance {
 }
 impl Instance {
     fn create(factory: Arc<Factory>, shared: Arc<SharedServices>) -> Result<Arc<Self>> {
+        let allow_exec_services =
+            factory.id == INTERP_COMPONENT || factory.id == JIT_COMPONENT;
         let context = Arc::new(ServiceContext {
+            allow_exec_services,
             #[cfg(test)]
             allowed: factory.dependencies.clone(),
             shared,

@@ -3,12 +3,12 @@
 use super::ctx::TxCtx;
 use super::*;
 use core::ffi::c_void;
-use z42_abi::jit_ir::{JitByteSpan, JitInsn, JitOpaqueSpan, JitRegSpan};
+use z42_abi::ir::{AbiStr, IrInsn, AbiOpaqueSpan, AbiU32Span};
 
 impl<'a, 'b> TxCtx<'a, 'b> {
-    pub(super) fn tr_object(&mut self, instr: &JitInsn) -> Result<(), String> {
+    pub(super) fn tr_object(&mut self, instr: &IrInsn) -> Result<(), String> {
         match *instr {
-            JitInsn::ObjNew {
+            IrInsn::ObjNew {
                 dst,
                 class_name,
                 ctor_name,
@@ -44,7 +44,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
             }
-            JitInsn::Typeof {
+            IrInsn::Typeof {
                 dst,
                 type_name,
                 type_args,
@@ -57,19 +57,19 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     &[self.frame_val, self.ctx_val, d, np, nl, tap, tac],
                 );
             }
-            JitInsn::FieldGet {
+            IrInsn::FieldGet {
                 dst,
                 obj,
                 field_name,
                 ic_ptr,
             } => self.emit_field_get(dst, obj, field_name, ic_ptr),
-            JitInsn::FieldSet {
+            IrInsn::FieldSet {
                 obj,
                 val,
                 field_name,
                 ic_ptr,
             } => self.emit_field_set(obj, val, field_name, ic_ptr),
-            JitInsn::VCall {
+            IrInsn::VCall {
                 dst,
                 obj,
                 method,
@@ -101,7 +101,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     );
                 }
             }
-            JitInsn::IsInstance {
+            IrInsn::IsInstance {
                 dst,
                 obj,
                 class_name,
@@ -116,7 +116,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     &[self.frame_val, self.ctx_val, d, o, cp, cl, kp],
                 );
             }
-            JitInsn::AsCast {
+            IrInsn::AsCast {
                 dst,
                 obj,
                 class_name,
@@ -133,14 +133,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let status = self.builder.inst_results(inst)[0];
                 self.check(status);
             }
-            JitInsn::StaticGet {
+            IrInsn::StaticGet {
                 dst,
                 field,
                 field_id,
                 cell_ptr,
                 epoch_ptr,
             } => self.emit_static_get(dst, field, field_id, cell_ptr, epoch_ptr),
-            JitInsn::StaticSet {
+            IrInsn::StaticSet {
                 val,
                 field,
                 field_id,
@@ -157,9 +157,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         &mut self,
         dst: u32,
         obj: u32,
-        method: JitByteSpan,
-        args: JitRegSpan,
-        mta: JitOpaqueSpan,
+        method: AbiStr,
+        args: AbiU32Span,
+        mta: AbiOpaqueSpan,
         ic_ptr: *const c_void,
         linear_offset: u32,
     ) {

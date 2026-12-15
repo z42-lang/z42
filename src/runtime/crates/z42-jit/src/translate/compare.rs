@@ -2,17 +2,17 @@
 
 use super::ctx::TxCtx;
 use super::*;
-use z42_abi::jit_ir::{JitInsn, JitIrType};
+use z42_abi::ir::{IrInsn, IrType};
 
 impl<'a, 'b> TxCtx<'a, 'b> {
-    pub(super) fn tr_compare(&mut self, instr: &JitInsn) -> Result<(), String> {
+    pub(super) fn tr_compare(&mut self, instr: &IrInsn) -> Result<(), String> {
         let (kind, dst, a, b) = match *instr {
-            JitInsn::Eq { dst, a, b } => (CmpKind::Eq, dst, a, b),
-            JitInsn::Ne { dst, a, b } => (CmpKind::Ne, dst, a, b),
-            JitInsn::Lt { dst, a, b } => (CmpKind::Lt, dst, a, b),
-            JitInsn::Le { dst, a, b } => (CmpKind::Le, dst, a, b),
-            JitInsn::Gt { dst, a, b } => (CmpKind::Gt, dst, a, b),
-            JitInsn::Ge { dst, a, b } => (CmpKind::Ge, dst, a, b),
+            IrInsn::Eq { dst, a, b } => (CmpKind::Eq, dst, a, b),
+            IrInsn::Ne { dst, a, b } => (CmpKind::Ne, dst, a, b),
+            IrInsn::Lt { dst, a, b } => (CmpKind::Lt, dst, a, b),
+            IrInsn::Le { dst, a, b } => (CmpKind::Le, dst, a, b),
+            IrInsn::Gt { dst, a, b } => (CmpKind::Gt, dst, a, b),
+            IrInsn::Ge { dst, a, b } => (CmpKind::Ge, dst, a, b),
             _ => return Err("tr_compare: unexpected opcode in category dispatch".to_string()),
         };
         if is_int_cmp(self.reg_types, a, b) {
@@ -30,8 +30,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             );
         } else if is_f64_cmp(self.reg_types, a, b) {
             emit_f64_cmp(self.builder, self.regs_base, self.promoted, dst, a, b, kind);
-        } else if is_typed(self.reg_types, a, JitIrType::Char)
-            && is_typed(self.reg_types, b, JitIrType::Char)
+        } else if is_typed(self.reg_types, a, IrType::Char)
+            && is_typed(self.reg_types, b, IrType::Char)
         {
             self.emit_char_cmp(kind, dst, a, b);
         } else {

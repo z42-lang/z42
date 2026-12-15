@@ -3,23 +3,23 @@
 use super::ctx::TxCtx;
 use super::reg_access::{PAYLOAD_OFFSET, TAG_OFFSET};
 use super::*;
-use z42_abi::jit::JIT_GET_BOOL_ERR;
-use z42_abi::jit_ir::{JitIrType, JitTerminator};
+use z42_abi::layout::GET_BOOL_ERR;
+use z42_abi::ir::{IrType, IrTerm};
 
 impl<'a, 'b> TxCtx<'a, 'b> {
-    pub(super) fn tr_terminator(&mut self, term: JitTerminator) -> Result<(), String> {
+    pub(super) fn tr_terminator(&mut self, term: IrTerm) -> Result<(), String> {
         self.cache.flush(self.builder, self.regs_base);
         match term {
-            JitTerminator::RetVoid => {
+            IrTerm::RetVoid => {
                 let zero = self.builder.ins().iconst(types::I8, 0);
                 self.builder.ins().return_(&[zero]);
             }
-            JitTerminator::RetVal { reg } => {
+            IrTerm::RetVal { reg } => {
                 let flags = MemFlagsData::trusted();
                 let ret_off = self.layout.jit_frame_ret_offset;
                 if self.promoted.get(reg as usize).copied().unwrap_or(false) {
                     let v = self.builder.use_var(Variable::from_u32(reg));
-                    let tag = if self.reg_types.get(reg as usize).copied() == Some(JitIrType::F64) {
+                    let tag = if self.reg_types.get(reg as usize).copied() == Some(IrType::F64) {
                         TAG_F64
                     } else {
                         TAG_I64
@@ -50,7 +50,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let zero = self.builder.ins().iconst(types::I8, 0);
                 self.builder.ins().return_(&[zero]);
             }
-            JitTerminator::Br { target } => {
+            IrTerm::Br { target } => {
                 let target = target as usize;
                 let Some(&target_blk) = self.cl_blocks.get(target) else {
                     return Err(format!("JIT: Br target block {target} out of range"));
@@ -66,7 +66,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 }
                 self.builder.ins().jump(target_blk, &[]);
             }
-            JitTerminator::BrCond {
+            IrTerm::BrCond {
                 cond,
                 true_target,
                 false_target,
@@ -89,7 +89,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         self.hr_check_safepoint_slow,
                     );
                 }
-                let cond_is_bool = self.reg_types.get(cond as usize).copied() == Some(JitIrType::Bool);
+                let cond_is_bool = self.reg_types.get(cond as usize).copied() == Some(IrType::Bool);
                 if cond_is_bool {
                     let addr = reg_addr(self.builder, self.regs_base, cond);
                     let b = load_payload(self.builder, addr, types::I8);
@@ -104,12 +104,12 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     let is_err = self
                         .builder
                         .ins()
-                        .icmp_imm_s(IntCC::Equal, b, JIT_GET_BOOL_ERR as i64);
+                        .icmp_imm_s(IntCC::Equal, b, GET_BOOL_ERR as i64);
                     self.check(is_err);
                     self.builder.ins().brif(b, true_blk, &[], false_blk, &[]);
                 }
             }
-            JitTerminator::Throw { reg, linear_offset } => {
+            IrTerm::Throw { reg, linear_offset } => {
                 let rv = self.ri(reg);
                 let off_val = self.builder.ins().iconst(types::I32, linear_offset as i64);
                 self.builder

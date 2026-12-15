@@ -27,7 +27,7 @@ use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value as ClifValue};
 use cranelift_frontend::FunctionBuilder;
 use std::collections::BTreeMap;
 
-/// Stride between adjacent `Value` slots in `frame.regs` (pinned to 16 B by `JitVmLayout`).
+/// Stride between adjacent `Value` slots in `frame.regs` (pinned to 16 B by `VmLayout`).
 pub const VALUE_STRIDE: i64 = 16;
 /// Byte offset of the 8-byte payload within a `Value` slot.
 pub const PAYLOAD_OFFSET: i32 = 8;

@@ -3,15 +3,15 @@
 use super::*;
 use core::ffi::c_void;
 use cranelift_codegen::ir::{Block, FuncRef, Value};
-use z42_abi::jit::JitVmLayout;
-use z42_abi::jit_ir::{JitByteSpan, JitIrType, JitOpaqueSpan, JitPathSpan, JitRegSpan};
+use z42_abi::layout::VmLayout;
+use z42_abi::ir::{AbiStr, IrType, AbiOpaqueSpan, AbiU16Span, AbiU32Span};
 
 pub(super) struct TxCtx<'a, 'b> {
     pub(super) builder: &'a mut FunctionBuilder<'b>,
     pub(super) cache: &'a mut RegCache,
     pub(super) func_name: &'a str,
-    pub(super) reg_types: &'a [JitIrType],
-    pub(super) layout: &'a JitVmLayout,
+    pub(super) reg_types: &'a [IrType],
+    pub(super) layout: &'a VmLayout,
     pub(super) barrier: Option<(*const c_void, *const c_void)>,
     pub(super) promoted: &'a [bool],
     pub(super) cl_blocks: &'a [Block],
@@ -21,7 +21,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) ptr: cranelift_codegen::ir::Type,
     pub(super) block_idx: usize,
     pub(super) catch_info: Option<(Block, u32)>,
-    pub(super) catch_chain: &'a [(Block, u32, Option<(JitByteSpan, *const c_void)>)],
+    pub(super) catch_chain: &'a [(Block, u32, Option<(AbiStr, *const c_void)>)],
     pub(super) hoisted_arrays: &'a std::collections::HashMap<u32, (Value, Value, Value)>,
     pub(super) hoisted_fields: &'a super::field_ic::HoistedFields,
     pub(super) hoisted_ref_arrays: &'a std::collections::HashMap<u32, (Value, Value, Value)>,
@@ -112,28 +112,28 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     }
 
     #[inline]
-    pub(super) fn span_val(&mut self, s: JitByteSpan) -> (Value, Value) {
+    pub(super) fn span_val(&mut self, s: AbiStr) -> (Value, Value) {
         let sptr = self.builder.ins().iconst(self.ptr, s.ptr as i64);
         let slen = self.builder.ins().iconst(types::I64, s.len as i64);
         (sptr, slen)
     }
 
     #[inline]
-    pub(super) fn path_span_val(&mut self, p: JitPathSpan) -> (Value, Value) {
+    pub(super) fn path_span_val(&mut self, p: AbiU16Span) -> (Value, Value) {
         let pptr = self.builder.ins().iconst(self.ptr, p.ptr as i64);
         let plen = self.builder.ins().iconst(types::I64, p.len as i64);
         (pptr, plen)
     }
 
     #[inline]
-    pub(super) fn reg_span_val(&mut self, r: JitRegSpan) -> (Value, Value) {
+    pub(super) fn reg_span_val(&mut self, r: AbiU32Span) -> (Value, Value) {
         let rptr = self.builder.ins().iconst(self.ptr, r.ptr as i64);
         let rlen = self.builder.ins().iconst(types::I64, r.len as i64);
         (rptr, rlen)
     }
 
     #[inline]
-    pub(super) fn opaque_span_val(&mut self, o: JitOpaqueSpan) -> (Value, Value) {
+    pub(super) fn opaque_span_val(&mut self, o: AbiOpaqueSpan) -> (Value, Value) {
         let optr = self.builder.ins().iconst(self.ptr, o.ptr as i64);
         let olen = self.builder.ins().iconst(types::I64, o.len as i64);
         (optr, olen)
@@ -188,7 +188,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             self.builder.ins().jump(catch_cl, &[]);
         } else if !self.catch_chain.is_empty() {
             let mut closed_by_wildcard = false;
-            let chain: Vec<(Block, u32, Option<(JitByteSpan, *const c_void)>)> =
+            let chain: Vec<(Block, u32, Option<(AbiStr, *const c_void)>)> =
                 self.catch_chain.to_vec();
             for (catch_cl, catch_reg, ty) in chain {
                 match ty {

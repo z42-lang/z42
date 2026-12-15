@@ -102,7 +102,7 @@ impl FrameStack {
     #[inline]
     pub(crate) fn regs_at(&self, idx: usize) -> Option<*const Vec<Value>> {
         // SAFETY: owner-thread access; the pointer is copied out.
-        unsafe { &*self.frames.get() }.get(idx).map(|f| f.regs)
+        unsafe { &*self.frames.get() }.get(idx).map(VmFrame::regs_vec_ptr)
     }
 
     /// Owner only. Run `f` over the frames, outermost first. `f` must not

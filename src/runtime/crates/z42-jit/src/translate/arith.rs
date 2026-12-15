@@ -2,12 +2,12 @@
 
 use super::ctx::TxCtx;
 use super::*;
-use z42_abi::jit_ir::{JitInsn, JitIrType};
+use z42_abi::ir::{IrInsn, IrType};
 
 impl<'a, 'b> TxCtx<'a, 'b> {
-    pub(super) fn tr_arith(&mut self, instr: &JitInsn) -> Result<(), String> {
+    pub(super) fn tr_arith(&mut self, instr: &IrInsn) -> Result<(), String> {
         match *instr {
-            JitInsn::Add { dst, a, b } => {
+            IrInsn::Add { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
                     emit_i64_binop(
                         self.builder,
@@ -34,7 +34,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.emit_arith_guarded_binop(dst, a, b, self.hr_add, BinopKind::Add, true);
                 }
             }
-            JitInsn::Sub { dst, a, b } => {
+            IrInsn::Sub { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
                     emit_i64_binop(
                         self.builder,
@@ -60,7 +60,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.emit_arith_guarded_binop(dst, a, b, self.hr_sub, BinopKind::Sub, false);
                 }
             }
-            JitInsn::Mul { dst, a, b } => {
+            IrInsn::Mul { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
                     emit_i64_binop(
                         self.builder,
@@ -86,7 +86,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.emit_arith_guarded_binop(dst, a, b, self.hr_mul, BinopKind::Mul, false);
                 }
             }
-            JitInsn::Div { dst, a, b } => {
+            IrInsn::Div { dst, a, b } => {
                 if is_f64_typed(self.reg_types, dst, a, b) {
                     emit_f64_binop(
                         self.builder,
@@ -110,7 +110,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.check(ret);
                 }
             }
-            JitInsn::Rem { dst, a, b } => {
+            IrInsn::Rem { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
                     let u64dom = pair_u64(self.reg_types, a, b);
                     self.emit_int_divrem(dst, a, b, self.hr_rem, false, u64dom);
@@ -124,7 +124,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.check(ret);
                 }
             }
-            JitInsn::And { dst, a, b } => {
+            IrInsn::And { dst, a, b } => {
                 if is_bool_typed(self.reg_types, dst, a, b) {
                     emit_bool_binop(self.builder, self.regs_base, dst, a, b, BoolBinopKind::And);
                 } else {
@@ -137,7 +137,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.check(ret);
                 }
             }
-            JitInsn::Or { dst, a, b } => {
+            IrInsn::Or { dst, a, b } => {
                 if is_bool_typed(self.reg_types, dst, a, b) {
                     emit_bool_binop(self.builder, self.regs_base, dst, a, b, BoolBinopKind::Or);
                 } else {
@@ -150,7 +150,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.check(ret);
                 }
             }
-            JitInsn::Not { dst, src } => {
+            IrInsn::Not { dst, src } => {
                 if is_bool_typed_unary(self.reg_types, dst, src) {
                     emit_bool_not(self.builder, self.regs_base, dst, src);
                 } else {
@@ -164,7 +164,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.check(ret);
                 }
             }
-            JitInsn::Neg { dst, src } => {
+            IrInsn::Neg { dst, src } => {
                 if is_int_typed_unary(self.reg_types, dst, src) {
                     emit_i64_neg(
                         self.builder,
@@ -187,7 +187,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.check(ret);
                 }
             }
-            JitInsn::BitAnd { dst, a, b } => {
+            IrInsn::BitAnd { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
                     emit_i64_binop(
                         self.builder,
@@ -209,7 +209,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.check(ret);
                 }
             }
-            JitInsn::BitOr { dst, a, b } => {
+            IrInsn::BitOr { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
                     emit_i64_binop(
                         self.builder,
@@ -231,7 +231,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.check(ret);
                 }
             }
-            JitInsn::BitXor { dst, a, b } => {
+            IrInsn::BitXor { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
                     emit_i64_binop(
                         self.builder,
@@ -253,7 +253,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.check(ret);
                 }
             }
-            JitInsn::BitNot { dst, src } => {
+            IrInsn::BitNot { dst, src } => {
                 if is_int_typed_unary(self.reg_types, dst, src) {
                     emit_i64_bit_not(
                         self.builder,
@@ -274,7 +274,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.check(ret);
                 }
             }
-            JitInsn::Shl { dst, a, b } => {
+            IrInsn::Shl { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
                     emit_i64_binop(
                         self.builder,
@@ -296,7 +296,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.check(ret);
                 }
             }
-            JitInsn::Shr { dst, a, b } => {
+            IrInsn::Shr { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
                     let kind = if reg_is_u64(self.reg_types, a) {
                         BinopKind::UShr
@@ -330,9 +330,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
     fn try_add_str_u64(&mut self, dst: u32, a: u32, b: u32) -> bool {
         let (u64_reg, str_reg, u64_first) =
-            if reg_is_u64(self.reg_types, a) && is_typed(self.reg_types, b, JitIrType::Str) {
+            if reg_is_u64(self.reg_types, a) && is_typed(self.reg_types, b, IrType::Str) {
                 (a, b, true)
-            } else if reg_is_u64(self.reg_types, b) && is_typed(self.reg_types, a, JitIrType::Str) {
+            } else if reg_is_u64(self.reg_types, b) && is_typed(self.reg_types, a, IrType::Str) {
                 (b, a, false)
             } else {
                 return false;

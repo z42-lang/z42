@@ -1,4 +1,4 @@
-//! Cranelift IR translation: pure C ABI [`JitFunctionIr`] → native machine code.
+//! Cranelift IR translation: pure C ABI [`IrFunction`] → native machine code.
 
 use core::ffi::c_void;
 use cranelift_codegen::ir::condcodes::IntCC;
@@ -8,8 +8,8 @@ use cranelift_codegen::Context;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Module as CraneliftModule};
-use z42_abi::jit::JitVmLayout;
-use z42_abi::jit_ir::{JitByteSpan, JitFunctionIr, JitInsn, JitIrType};
+use z42_abi::layout::VmLayout;
+use z42_abi::ir::{AbiStr, IrFunction, IrInsn, IrType};
 
 pub(crate) use crate::imports::HelperIds;
 use reg_access::{
@@ -53,8 +53,8 @@ use emit_fc::*;
 pub(crate) fn translate_function(
     jit: &mut JITModule,
     helper_ids: &HelperIds,
-    layout: &JitVmLayout,
-    func: &JitFunctionIr,
+    layout: &VmLayout,
+    func: &IrFunction,
     func_id: FuncId,
     osr_entry: Option<usize>,
     debug_promote: bool,
@@ -221,7 +221,7 @@ pub(crate) fn translate_function(
     }
     if any_promoted {
         for (reg, &p) in promoted.iter().enumerate() {
-            let is_f64 = reg_types.get(reg).copied() == Some(JitIrType::F64);
+            let is_f64 = reg_types.get(reg).copied() == Some(IrType::F64);
             let var = builder.declare_var(if is_f64 { types::F64 } else { types::I64 });
             debug_assert_eq!(var, Variable::from_u32(reg as u32));
             if p {
@@ -264,7 +264,7 @@ pub(crate) fn translate_function(
         let mut catch_chain: Vec<(
             cranelift_codegen::ir::Block,
             u32,
-            Option<(JitByteSpan, *const c_void)>,
+            Option<(AbiStr, *const c_void)>,
         )> = Vec::new();
         for ei in find_handler_entries(exceptions, block_idx) {
             let entry = &exceptions[ei];
@@ -402,78 +402,87 @@ pub(crate) fn translate_function(
             match instr {
                 // Type hints do not reserve frame slots. Copy has a void helper
                 // and unsigned ToStr forms a slot address directly.
-                JitInsn::Copy { src, .. } | JitInsn::ToStr { src, .. } if *src > func.max_reg => {
+                IrInsn::Copy { src, .. } | IrInsn::ToStr { src, .. } if *src > func.max_reg => {
                     return Err(format!("JIT: source register %{src} outside frame of `{func_name}`"));
                 }
-                JitInsn::ConstI32 { .. }
-                | JitInsn::ConstI64 { .. }
-                | JitInsn::ConstF64 { .. }
-                | JitInsn::ConstBool { .. }
-                | JitInsn::ConstChar { .. }
-                | JitInsn::ConstNull { .. }
-                | JitInsn::ConstStr { .. }
-                | JitInsn::Copy { .. }
-                | JitInsn::StrConcat { .. }
-                | JitInsn::ToStr { .. } => cx.tr_value(instr)?,
+                IrInsn::ConstI32 { .. }
+                | IrInsn::ConstI64 { .. }
+                | IrInsn::ConstF64 { .. }
+                | IrInsn::ConstBool { .. }
+                | IrInsn::ConstChar { .. }
+                | IrInsn::ConstNull { .. }
+                | IrInsn::ConstStr { .. }
+                | IrInsn::Copy { .. }
+                | IrInsn::StrConcat { .. }
+                | IrInsn::ToStr { .. } => cx.tr_value(instr)?,
 
-                JitInsn::Add { .. }
-                | JitInsn::Sub { .. }
-                | JitInsn::Mul { .. }
-                | JitInsn::Div { .. }
-                | JitInsn::Rem { .. }
-                | JitInsn::And { .. }
-                | JitInsn::Or { .. }
-                | JitInsn::Not { .. }
-                | JitInsn::Neg { .. }
-                | JitInsn::BitAnd { .. }
-                | JitInsn::BitOr { .. }
-                | JitInsn::BitXor { .. }
-                | JitInsn::BitNot { .. }
-                | JitInsn::Shl { .. }
-                | JitInsn::Shr { .. } => cx.tr_arith(instr)?,
+                IrInsn::Add { .. }
+                | IrInsn::Sub { .. }
+                | IrInsn::Mul { .. }
+                | IrInsn::Div { .. }
+                | IrInsn::Rem { .. }
+                | IrInsn::And { .. }
+                | IrInsn::Or { .. }
+                | IrInsn::Not { .. }
+                | IrInsn::Neg { .. }
+                | IrInsn::BitAnd { .. }
+                | IrInsn::BitOr { .. }
+                | IrInsn::BitXor { .. }
+                | IrInsn::BitNot { .. }
+                | IrInsn::Shl { .. }
+                | IrInsn::Shr { .. } => cx.tr_arith(instr)?,
 
-                JitInsn::Eq { .. }
-                | JitInsn::Ne { .. }
-                | JitInsn::Lt { .. }
-                | JitInsn::Le { .. }
-                | JitInsn::Gt { .. }
-                | JitInsn::Ge { .. } => cx.tr_compare(instr)?,
+                IrInsn::Eq { .. }
+                | IrInsn::Ne { .. }
+                | IrInsn::Lt { .. }
+                | IrInsn::Le { .. }
+                | IrInsn::Gt { .. }
+                | IrInsn::Ge { .. } => cx.tr_compare(instr)?,
 
-                JitInsn::Convert { .. } => cx.tr_convert(instr)?,
+                IrInsn::Convert { .. } => cx.tr_convert(instr)?,
 
-                JitInsn::Call { .. }
-                | JitInsn::Builtin { .. }
-                | JitInsn::CallNative { .. }
-                | JitInsn::LoadFn { .. }
-                | JitInsn::MkClos { .. }
-                | JitInsn::CallIndirect { .. } => cx.tr_call(instr)?,
+                IrInsn::Call { .. }
+                | IrInsn::Builtin { .. }
+                | IrInsn::CallNative { .. }
+                | IrInsn::LoadFn { .. }
+                | IrInsn::MkClos { .. }
+                | IrInsn::CallIndirect { .. } => cx.tr_call(instr)?,
 
-                JitInsn::ArrayNew { .. }
-                | JitInsn::ArrayNewLit { .. }
-                | JitInsn::ArrayGet { .. }
-                | JitInsn::ArraySet { .. }
-                | JitInsn::ArrayLen { .. } => cx.tr_array(instr)?,
+                IrInsn::ArrayNew { .. }
+                | IrInsn::ArrayNewLit { .. }
+                | IrInsn::ArrayGet { .. }
+                | IrInsn::ArraySet { .. }
+                | IrInsn::ArrayLen { .. } => cx.tr_array(instr)?,
 
-                JitInsn::ObjNew { .. }
-                | JitInsn::Typeof { .. }
-                | JitInsn::FieldGet { .. }
-                | JitInsn::FieldSet { .. }
-                | JitInsn::VCall { .. }
-                | JitInsn::IsInstance { .. }
-                | JitInsn::AsCast { .. }
-                | JitInsn::StaticGet { .. }
-                | JitInsn::StaticSet { .. } => cx.tr_object(instr)?,
+                IrInsn::ObjNew { .. }
+                | IrInsn::Typeof { .. }
+                | IrInsn::FieldGet { .. }
+                | IrInsn::FieldSet { .. }
+                | IrInsn::VCall { .. }
+                | IrInsn::IsInstance { .. }
+                | IrInsn::AsCast { .. }
+                | IrInsn::StaticGet { .. }
+                | IrInsn::StaticSet { .. } => cx.tr_object(instr)?,
 
-                JitInsn::StructAlloc { .. }
-                | JitInsn::StructCopy { .. }
-                | JitInsn::StructCopyDynamic { .. }
-                | JitInsn::StructFieldGetPrim { .. }
-                | JitInsn::StructFieldSetPrim { .. }
-                | JitInsn::DefaultOf { .. }
-                | JitInsn::MethodTypeArg { .. }
-                | JitInsn::LoadMethodWitness { .. }
-                | JitInsn::MethodStructAlloc { .. }
-                | JitInsn::MethodDefault { .. } => cx.tr_structs(instr)?,
+                IrInsn::StructAlloc { .. }
+                | IrInsn::StructCopy { .. }
+                | IrInsn::StructCopyDynamic { .. }
+                | IrInsn::StructFieldGetPrim { .. }
+                | IrInsn::StructFieldSetPrim { .. }
+                | IrInsn::DefaultOf { .. }
+                | IrInsn::MethodTypeArg { .. }
+                | IrInsn::LoadMethodWitness { .. }
+                | IrInsn::MethodStructAlloc { .. }
+                | IrInsn::MethodDefault { .. } => cx.tr_structs(instr)?,
+
+                IrInsn::LoadLocalAddr { .. }
+                | IrInsn::LoadElemAddr { .. }
+                | IrInsn::LoadFieldAddr { .. }
+                | IrInsn::CallNativeVtable { .. }
+                | IrInsn::PinPtr { .. }
+                | IrInsn::UnpinPtr { .. } => {
+                    return Err(format!("JIT: unsupported baseline-only opcode in `{func_name}`"));
+                }
             }
         }
         cx.tr_terminator(block.terminator)?;

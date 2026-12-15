@@ -2,44 +2,44 @@
 
 use super::ctx::TxCtx;
 use super::*;
-use z42_abi::jit_ir::{JitIrType, JitOpaqueSpan, JitStrIntrinsic};
+use z42_abi::ir::{IrType, AbiOpaqueSpan, IrStrIntrinsic};
 
 const STR_INTRINSICS_SUPPORTED: bool = cfg!(target_pointer_width = "64");
 
-fn intrinsic_argc(k: JitStrIntrinsic) -> usize {
+fn intrinsic_argc(k: IrStrIntrinsic) -> usize {
     match k {
-        JitStrIntrinsic::Length => 1,
-        JitStrIntrinsic::CharAt => 2,
-        JitStrIntrinsic::None => 0,
+        IrStrIntrinsic::Length => 1,
+        IrStrIntrinsic::CharAt => 2,
+        IrStrIntrinsic::None => 0,
     }
 }
 
 impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn str_intrinsic_of_call(
         &self,
-        k: JitStrIntrinsic,
-        mta: JitOpaqueSpan,
+        k: IrStrIntrinsic,
+        mta: AbiOpaqueSpan,
         args: &[u32],
-    ) -> Option<JitStrIntrinsic> {
-        if !STR_INTRINSICS_SUPPORTED || k == JitStrIntrinsic::None || mta.len != 0 {
+    ) -> Option<IrStrIntrinsic> {
+        if !STR_INTRINSICS_SUPPORTED || k == IrStrIntrinsic::None || mta.len != 0 {
             return None;
         }
         let ok = args.len() == intrinsic_argc(k)
-            && (k == JitStrIntrinsic::Length || idx_int_ok(self.reg_types, args[1]));
+            && (k == IrStrIntrinsic::Length || idx_int_ok(self.reg_types, args[1]));
         ok.then_some(k)
     }
 
     pub(super) fn str_intrinsic_of_vcall(
         &self,
-        k: JitStrIntrinsic,
+        k: IrStrIntrinsic,
         obj: u32,
-        mta: JitOpaqueSpan,
+        mta: AbiOpaqueSpan,
         args: &[u32],
-    ) -> Option<JitStrIntrinsic> {
+    ) -> Option<IrStrIntrinsic> {
         if !STR_INTRINSICS_SUPPORTED
-            || k == JitStrIntrinsic::None
+            || k == IrStrIntrinsic::None
             || mta.len != 0
-            || !is_typed(self.reg_types, obj, JitIrType::Str)
+            || !is_typed(self.reg_types, obj, IrType::Str)
         {
             return None;
         }
@@ -50,7 +50,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
     pub(super) fn emit_str_intrinsic(
         &mut self,
-        k: JitStrIntrinsic,
+        k: IrStrIntrinsic,
         dst: u32,
         operands: &[u32],
         gated: bool,
@@ -93,8 +93,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .uload32(flags, hdr, self.layout.str_len_offset);
         let dst_addr = reg_addr(self.builder, self.regs_base, dst);
         match k {
-            JitStrIntrinsic::Length => store_const_tag(self.builder, dst_addr, TAG_I64, len),
-            JitStrIntrinsic::CharAt => {
+            IrStrIntrinsic::Length => store_const_tag(self.builder, dst_addr, TAG_I64, len),
+            IrStrIntrinsic::CharAt => {
                 let idx_addr = reg_addr(self.builder, self.regs_base, operands[1]);
                 let idx = load_payload_i64(self.builder, idx_addr);
                 let in_range = self.builder.ins().icmp(IntCC::UnsignedLessThan, idx, len);
@@ -106,7 +106,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     .uload8(types::I32, flags, at, self.layout.str_data_offset);
                 store_const_tag(self.builder, dst_addr, TAG_CHAR, byte);
             }
-            JitStrIntrinsic::None => {}
+            IrStrIntrinsic::None => {}
         }
         self.builder.ins().jump(done_blk, &[]);
 

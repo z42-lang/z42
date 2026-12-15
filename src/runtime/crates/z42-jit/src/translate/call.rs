@@ -3,12 +3,12 @@
 use super::ctx::TxCtx;
 use super::*;
 use core::ffi::c_void;
-use z42_abi::jit_ir::{JitByteSpan, JitInsn, JitOpaqueSpan, JitRegSpan};
+use z42_abi::ir::{AbiStr, IrInsn, AbiOpaqueSpan, AbiU32Span};
 
 impl<'a, 'b> TxCtx<'a, 'b> {
-    pub(super) fn tr_call(&mut self, instr: &JitInsn) -> Result<(), String> {
+    pub(super) fn tr_call(&mut self, instr: &IrInsn) -> Result<(), String> {
         match *instr {
-            JitInsn::Call {
+            IrInsn::Call {
                 dst,
                 func,
                 args,
@@ -45,7 +45,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     );
                 }
             }
-            JitInsn::Builtin {
+            IrInsn::Builtin {
                 dst,
                 name,
                 args,
@@ -113,7 +113,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
             }
-            JitInsn::CallNative {
+            IrInsn::CallNative {
                 dst,
                 module,
                 symbol,
@@ -137,7 +137,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.hr_check_safepoint_slow,
                 );
             }
-            JitInsn::LoadFn {
+            IrInsn::LoadFn {
                 dst,
                 func,
                 baked_id,
@@ -159,7 +159,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.check(ret);
                 }
             }
-            JitInsn::MkClos {
+            IrInsn::MkClos {
                 dst,
                 fn_name,
                 captures,
@@ -178,7 +178,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
             }
-            JitInsn::CallIndirect {
+            IrInsn::CallIndirect {
                 dst,
                 callee,
                 args,
@@ -211,9 +211,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn emit_call_helper(
         &mut self,
         dst: u32,
-        func: JitByteSpan,
-        args: JitRegSpan,
-        mta: JitOpaqueSpan,
+        func: AbiStr,
+        args: AbiU32Span,
+        mta: AbiOpaqueSpan,
         method_id: u32,
         token_ptr: *const c_void,
         linear_offset: u32,

@@ -3,17 +3,17 @@
 use cranelift_codegen::ir::{types, AbiParam};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, Module as CraneliftModule};
-use z42_abi::jit::{JitSymbol, JitVmLayout};
-use z42_abi::jit_ir::{JitCompilerConfig, JitFunctionIr};
+use z42_abi::layout::{HelperSymbol, VmLayout};
+use z42_abi::ir::{IrCompilerConfig, IrFunction};
 
 use crate::imports::{declare_imports, register_symbol_span, HelperIds};
 use crate::translate;
 
-/// Mutable Cranelift compilation state: compiles `JitFunctionIr` to native code on demand.
+/// Mutable Cranelift compilation state: compiles `IrFunction` to native code on demand.
 pub(crate) struct LazyCompiler {
     jit: JITModule,
     helper_ids: HelperIds,
-    layout: JitVmLayout,
+    layout: VmLayout,
     profile: bool,
     debug_promote: bool,
     #[cfg(test)]
@@ -22,9 +22,9 @@ pub(crate) struct LazyCompiler {
 
 impl LazyCompiler {
     pub(crate) fn setup(
-        layout: JitVmLayout,
-        symbols: &[JitSymbol],
-        config: JitCompilerConfig,
+        layout: VmLayout,
+        symbols: &[HelperSymbol],
+        config: IrCompilerConfig,
     ) -> Result<Self, String> {
         use cranelift_codegen::settings::Configurable as _;
         let mut flags = cranelift_codegen::settings::builder();
@@ -59,7 +59,7 @@ impl LazyCompiler {
 
     pub(crate) fn compile_fn(
         &mut self,
-        func: &JitFunctionIr,
+        func: &IrFunction,
         osr_entry: Option<usize>,
     ) -> Result<*const u8, String> {
         let name = unsafe { func.name.as_str() };

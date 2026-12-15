@@ -200,11 +200,9 @@ const _: () = assert!(std::mem::align_of::<GcBlockHeader>() == 8);
 
 /// Byte offset of [`GcWord::size`] (the payload byte length, `u32`) — read by JIT-emitted code
 /// that inspects a string block without a helper call (`object::string::jit_layout`).
-#[cfg(feature = "jit")]
 pub(crate) const HEADER_SIZE_OFFSET: usize = std::mem::offset_of!(GcWord, size);
 /// Byte offset of [`GcWord::type_tag`] (block type, age, remembered / ASCII bits) — see
 /// [`HEADER_SIZE_OFFSET`].
-#[cfg(feature = "jit")]
 pub(crate) const HEADER_TYPE_TAG_OFFSET: usize = std::mem::offset_of!(GcWord, type_tag);
 /// Byte offset of [`GcBlockHeader::kind_word`] (an object's type descriptor, an array's
 /// descriptor).

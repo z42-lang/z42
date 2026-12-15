@@ -70,11 +70,8 @@ pub(crate) enum StaticOwner<'a> {
 impl StaticCell {
     /// Byte offsets JIT-compiled accesses use (pinned by `static_table_tests::jit_layout_matches_the_accessors`):
     /// the tag word, the payload word (`tparam_cell` protocol), the barrier verdict.
-    #[cfg(feature = "jit")]
     pub const JIT_TAG_OFFSET: i32 = W0 as i32;
-    #[cfg(feature = "jit")]
     pub const JIT_PAYLOAD_OFFSET: i32 = W1 as i32;
-    #[cfg(feature = "jit")]
     pub const JIT_READY_OFFSET: i32 = std::mem::offset_of!(StaticCell, ready) as i32;
 
     #[inline(always)]

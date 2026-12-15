@@ -5,17 +5,17 @@ use super::*;
 use core::ffi::c_void;
 use cranelift_codegen::ir::{FuncRef, Value};
 use std::collections::{HashMap, HashSet};
-use z42_abi::jit::JitVmLayout;
-use z42_abi::jit_ir::{JitBlock, JitExceptionEntry, JitInsn, JitIrType, JitTerminator};
+use z42_abi::layout::VmLayout;
+use z42_abi::ir::{IrBlock, IrException, IrInsn, IrType, IrTerm};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compute_hoists(
     builder: &mut FunctionBuilder,
-    rt: &[JitIrType],
-    blocks: &[JitBlock],
-    insns: &[JitInsn],
-    exceptions: &[JitExceptionEntry],
-    layout: &JitVmLayout,
+    rt: &[IrType],
+    blocks: &[IrBlock],
+    insns: &[IrInsn],
+    exceptions: &[IrException],
+    layout: &VmLayout,
     ptr: cranelift_codegen::ir::Type,
     frame_val: Value,
     ctx_val: Value,
@@ -48,12 +48,12 @@ pub(super) fn compute_hoists(
         };
         for ins in insns {
             match *ins {
-                JitInsn::ArrayGet { dst, arr, idx, .. } => consider(
+                IrInsn::ArrayGet { dst, arr, idx, .. } => consider(
                     arr,
                     arr_prim_elem(rt, dst).is_some() && idx_int_ok(rt, idx),
                     &mut candidates,
                 ),
-                JitInsn::ArraySet { arr, idx, val } => consider(
+                IrInsn::ArraySet { arr, idx, val } => consider(
                     arr,
                     arr_prim_elem(rt, val).is_some() && idx_int_ok(rt, idx),
                     &mut candidates,
@@ -102,7 +102,7 @@ pub(super) fn compute_hoists(
     let hoisted_ref_arrays: HashMap<u32, (Value, Value, Value)> = {
         let mut cands: Vec<u32> = Vec::new();
         for ins in insns {
-            if let JitInsn::ArrayGet { dst, arr, idx, .. } = *ins {
+            if let IrInsn::ArrayGet { dst, arr, idx, .. } = *ins {
                 if arr_prim_elem(rt, dst).is_none()
                     && arr_ref_elem(rt, dst)
                     && idx_int_ok(rt, idx)
@@ -127,7 +127,7 @@ pub(super) fn compute_hoists(
 }
 
 /// Blocks inside a loop: every block between a backward branch's target and its source.
-pub(super) fn loop_blocks(blocks: &[JitBlock]) -> Vec<bool> {
+pub(super) fn loop_blocks(blocks: &[IrBlock]) -> Vec<bool> {
     let mut in_loop = vec![false; blocks.len()];
     for (s, b) in blocks.iter().enumerate() {
         let mut mark = |t: usize| {
@@ -136,8 +136,8 @@ pub(super) fn loop_blocks(blocks: &[JitBlock]) -> Vec<bool> {
             }
         };
         match b.terminator {
-            JitTerminator::Br { target } => mark(target as usize),
-            JitTerminator::BrCond {
+            IrTerm::Br { target } => mark(target as usize),
+            IrTerm::BrCond {
                 true_target,
                 false_target,
                 ..
@@ -154,10 +154,10 @@ pub(super) fn loop_blocks(blocks: &[JitBlock]) -> Vec<bool> {
 #[allow(clippy::too_many_arguments)]
 fn hoist_fields(
     builder: &mut FunctionBuilder,
-    rt: &[JitIrType],
-    blocks: &[JitBlock],
-    insns: &[JitInsn],
-    layout: &JitVmLayout,
+    rt: &[IrType],
+    blocks: &[IrBlock],
+    insns: &[IrInsn],
+    layout: &VmLayout,
     ptr: cranelift_codegen::ir::Type,
     regs_base: Value,
     written: &HashSet<u32>,
@@ -178,7 +178,7 @@ fn hoist_fields(
         let end = start.saturating_add(b.insns_len as usize).min(insns.len());
         for ins in &insns[start..end] {
             let (obj, name, cell, ic) = match *ins {
-                JitInsn::FieldGet {
+                IrInsn::FieldGet {
                     dst,
                     obj,
                     field_name,
@@ -189,7 +189,7 @@ fn hoist_fields(
                     InlineCell::of_reg(rt, dst, layout),
                     ic_ptr,
                 ),
-                JitInsn::FieldSet {
+                IrInsn::FieldSet {
                     obj,
                     val,
                     field_name,
@@ -277,29 +277,29 @@ mod tests {
     #[test]
     fn loop_blocks_marks_back_edge_range() {
         let blocks = [
-            JitBlock {
+            IrBlock {
                 insns_start: 0,
                 insns_len: 0,
-                terminator: JitTerminator::Br { target: 1 },
+                terminator: IrTerm::Br { target: 1 },
             },
-            JitBlock {
+            IrBlock {
                 insns_start: 0,
                 insns_len: 0,
-                terminator: JitTerminator::BrCond {
+                terminator: IrTerm::BrCond {
                     cond: 0,
                     true_target: 2,
                     false_target: 3,
                 },
             },
-            JitBlock {
+            IrBlock {
                 insns_start: 0,
                 insns_len: 0,
-                terminator: JitTerminator::Br { target: 1 },
+                terminator: IrTerm::Br { target: 1 },
             },
-            JitBlock {
+            IrBlock {
                 insns_start: 0,
                 insns_len: 0,
-                terminator: JitTerminator::RetVoid,
+                terminator: IrTerm::RetVoid,
             },
         ];
         assert_eq!(loop_blocks(&blocks), vec![false, true, true, false]);

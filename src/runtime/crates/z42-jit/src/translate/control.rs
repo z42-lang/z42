@@ -1,11 +1,11 @@
 //! Control-flow leaf emitters: exception-table scan + entry stack/safepoint checks.
 
 use super::*;
-use z42_abi::jit::JitVmLayout;
-use z42_abi::jit_ir::JitExceptionEntry;
+use z42_abi::layout::VmLayout;
+use z42_abi::ir::IrException;
 
 /// Find every exception-table entry whose try region covers `block_idx`, in source order.
-pub(super) fn find_handler_entries(exceptions: &[JitExceptionEntry], block_idx: usize) -> Vec<usize> {
+pub(super) fn find_handler_entries(exceptions: &[IrException], block_idx: usize) -> Vec<usize> {
     let mut out = Vec::new();
     for (i, entry) in exceptions.iter().enumerate() {
         let start = entry.try_start_block as usize;
@@ -22,7 +22,7 @@ pub(super) fn find_handler_entries(exceptions: &[JitExceptionEntry], block_idx: 
 pub(super) fn emit_stack_check(
     builder: &mut FunctionBuilder,
     ptr: cranelift_codegen::ir::Type,
-    layout: &JitVmLayout,
+    layout: &VmLayout,
     ctx_val: cranelift_codegen::ir::Value,
     frame_val: cranelift_codegen::ir::Value,
     hr_overflow: cranelift_codegen::ir::FuncRef,
@@ -46,7 +46,7 @@ pub(super) fn emit_stack_check(
 /// Inline the mutator's countdown and call the VM slow path when it expires.
 pub(super) fn emit_safepoint_check(
     builder: &mut FunctionBuilder,
-    layout: &JitVmLayout,
+    layout: &VmLayout,
     ctx_val: cranelift_codegen::ir::Value,
     frame_val: cranelift_codegen::ir::Value,
     hr_slow: cranelift_codegen::ir::FuncRef,

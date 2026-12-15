@@ -286,7 +286,7 @@ impl ObjHeader {
 /// block header — which is the whole object header — and the field cells follow it; every offset
 /// below is from `hdr`. Pinned against the Rust accessors by
 /// `storage_tests::jit_layout_matches_the_accessors`.
-#[cfg(all(feature = "jit", target_pointer_width = "64"))]
+#[cfg(target_pointer_width = "64")]
 pub mod obj_jit_layout {
     use crate::object::header::GcBlockHeader;
 

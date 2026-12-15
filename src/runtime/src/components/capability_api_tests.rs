@@ -10,16 +10,16 @@ const RENAMED: ComponentId = ComponentId::new(0xc002);
 const WRONG_VERSION: ComponentId = ComponentId::new(0xc003);
 
 unsafe extern "C" fn create_compiler(
-    _: *const z42_abi::jit::JitVmLayout,
-    _: z42_abi::jit::JitSymbolSpan,
-    _: z42_abi::jit_ir::JitCompilerConfig,
+    _: *const z42_abi::layout::VmLayout,
+    _: z42_abi::layout::HelperSymbolSpan,
+    _: z42_abi::ir::IrCompilerConfig,
     _: *mut JitCompilerHandle,
 ) -> ComponentStatus {
     ComponentStatus::OK
 }
 unsafe extern "C" fn compile_function(
     _: JitCompilerHandle,
-    _: *const z42_abi::jit_ir::JitFunctionIr,
+    _: *const z42_abi::ir::IrFunction,
     _: i32,
     _: *mut *const u8,
 ) -> ComponentStatus {
@@ -32,7 +32,7 @@ static JIT_API: JitCompilerApi = JitCompilerApi {
     compile_function,
     destroy: destroy_compiler,
 };
-unsafe extern "C" fn create(_: *const RuntimeApi, _: VmHandle, out: *mut InstanceHandle) -> ComponentStatus {
+unsafe extern "C" fn create(_: *const ServiceLocator, _: VmHandle, out: *mut InstanceHandle) -> ComponentStatus {
     CREATES.fetch_add(1, Ordering::SeqCst);
     LIVE.fetch_add(1, Ordering::SeqCst);
     unsafe { *out = Box::into_raw(Box::new(0u8)).cast(); }

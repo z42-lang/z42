@@ -1,22 +1,22 @@
-//! Core-side JIT runtime helper symbol table (`jit_*` → [`z42_abi::jit::JitSymbol`]).
+//! Core-side JIT runtime helper symbol table (`jit_*` → [`z42_abi::layout::HelperSymbol`]).
 //!
-//! Passed by value as a [`z42_abi::jit::JitSymbolSpan`] to `z42-jit` on
+//! Passed by value as a [`z42_abi::layout::HelperSymbolSpan`] to `z42-jit` on
 //! `JitCompilerApi::create` so Cranelift's `JITBuilder` binds every helper
 //! directly to its in-process `extern "C"` function pointer without global
 //! symbol exports or Rust ABI coupling.
 
 use core::ffi::c_void;
-use z42_abi::jit::JitSymbol;
+use z42_abi::layout::HelperSymbol;
 
 use super::{arith, array, call, closure, control, object, object_field, struct_ops, value, vcall};
 
 /// Return the full table of runtime helper symbols (`jit_*`) as pure C ABI
-/// [`JitSymbol`] descriptors.
-pub(crate) fn helper_symbols() -> Vec<JitSymbol> {
+/// [`HelperSymbol`] descriptors.
+pub(crate) fn helper_symbols() -> Vec<HelperSymbol> {
     let mut out = Vec::with_capacity(80);
     macro_rules! sym {
         ($name:expr, $fn:expr) => {
-            out.push(JitSymbol::new($name, $fn as *const c_void));
+            out.push(HelperSymbol::new($name, $fn as *const c_void));
         };
     }
     // value
@@ -84,10 +84,10 @@ pub(crate) fn helper_symbols() -> Vec<JitSymbol> {
     out
 }
 
-fn push_helper_symbols_arith(out: &mut Vec<JitSymbol>) {
+fn push_helper_symbols_arith(out: &mut Vec<HelperSymbol>) {
     macro_rules! sym {
         ($name:expr, $fn:expr) => {
-            out.push(JitSymbol::new($name, $fn as *const c_void));
+            out.push(HelperSymbol::new($name, $fn as *const c_void));
         };
     }
     sym!("jit_add", arith::jit_add);

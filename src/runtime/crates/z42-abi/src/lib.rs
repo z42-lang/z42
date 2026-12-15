@@ -18,10 +18,13 @@
 
 use core::ffi::{c_char, c_void};
 pub mod component;
-pub mod jit;
-pub mod jit_ir;
+pub mod ir;
+pub mod layout;
 pub mod module;
 pub mod panic_hook;
+pub mod scalar;
+pub mod services;
+pub mod types;
 
 /// Current ABI major version. Mirrors `Z42_ABI_VERSION` in C header.
 pub const Z42_ABI_VERSION: u32 = 1;

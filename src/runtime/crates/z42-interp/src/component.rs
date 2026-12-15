@@ -3,7 +3,7 @@ use core::ffi::c_void;
 use z42_abi::component::{
     ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, IdSpan, InstanceHandle,
     InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, InterpBlock, InterpreterApi, InterpreterSlices,
-    RuntimeApi, VmHandle, CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, INTERP_COMPONENT, INTERP_STOP,
+    ServiceLocator, VmHandle, CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, INTERP_COMPONENT, INTERP_STOP,
 };
 
 unsafe extern "C" fn execute(state: *mut c_void, block: usize, offset: usize, step: InterpBlock) {
@@ -26,7 +26,7 @@ static API: InterpreterApi = InterpreterApi {
 };
 
 unsafe extern "C" fn create_vm(
-    runtime: *const RuntimeApi,
+    runtime: *const ServiceLocator,
     _vm: VmHandle,
     out: *mut InstanceHandle,
 ) -> ComponentStatus {

@@ -4,17 +4,17 @@ use core::ffi::c_void;
 use z42_abi::component::{
     ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, IdSpan, InstanceHandle,
     InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, JitCompilerApi, JitCompilerHandle,
-    RuntimeApi, VmHandle, CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, JIT_COMPONENT,
+    ServiceLocator, VmHandle, CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, JIT_COMPONENT,
 };
-use z42_abi::jit::{JitSymbolSpan, JitVmLayout, JIT_VM_LAYOUT_VERSION};
-use z42_abi::jit_ir::{JitCompilerConfig, JitFunctionIr, JIT_IR_VERSION};
+use z42_abi::layout::{HelperSymbolSpan, VmLayout, VM_LAYOUT_VERSION};
+use z42_abi::ir::{IrCompilerConfig, IrFunction, IR_VERSION};
 
 use crate::compiler::LazyCompiler;
 
 unsafe extern "C" fn create_compiler(
-    layout: *const JitVmLayout,
-    symbols: JitSymbolSpan,
-    config: JitCompilerConfig,
+    layout: *const VmLayout,
+    symbols: HelperSymbolSpan,
+    config: IrCompilerConfig,
     out_compiler: *mut JitCompilerHandle,
 ) -> ComponentStatus {
     if layout.is_null() || out_compiler.is_null() {
@@ -25,8 +25,8 @@ unsafe extern "C" fn create_compiler(
     }
     unsafe { *out_compiler = core::ptr::null_mut(); }
     let layout = unsafe { *layout };
-    if layout.abi_version != JIT_VM_LAYOUT_VERSION
-        || layout.struct_size as usize != core::mem::size_of::<JitVmLayout>()
+    if layout.abi_version != VM_LAYOUT_VERSION
+        || layout.struct_size as usize != core::mem::size_of::<VmLayout>()
     {
         return ComponentStatus::INVALID_ARGUMENT;
     }
@@ -47,7 +47,7 @@ unsafe extern "C" fn create_compiler(
 
 unsafe extern "C" fn compile_function(
     compiler: JitCompilerHandle,
-    func: *const JitFunctionIr,
+    func: *const IrFunction,
     osr_entry: i32,
     out_code_ptr: *mut *const u8,
 ) -> ComponentStatus {
@@ -56,8 +56,8 @@ unsafe extern "C" fn compile_function(
     }
     unsafe { *out_code_ptr = core::ptr::null(); }
     let func_ref = unsafe { &*func };
-    if func_ref.abi_version != JIT_IR_VERSION
-        || func_ref.struct_size as usize != core::mem::size_of::<JitFunctionIr>()
+    if func_ref.abi_version != IR_VERSION
+        || func_ref.struct_size as usize != core::mem::size_of::<IrFunction>()
     {
         return ComponentStatus::INVALID_ARGUMENT;
     }
@@ -90,7 +90,7 @@ static API: JitCompilerApi = JitCompilerApi {
 };
 
 unsafe extern "C" fn create_vm(
-    runtime: *const RuntimeApi,
+    runtime: *const ServiceLocator,
     _vm: VmHandle,
     out: *mut InstanceHandle,
 ) -> ComponentStatus {
@@ -179,7 +179,7 @@ mod tests {
     fn create_rejects_null_and_wrong_layout_version() {
         let mut handle: JitCompilerHandle = core::ptr::null_mut();
         let st = unsafe {
-            create_compiler(core::ptr::null(), JitSymbolSpan::EMPTY, JitCompilerConfig::default(), &mut handle)
+            create_compiler(core::ptr::null(), HelperSymbolSpan::EMPTY, IrCompilerConfig::default(), &mut handle)
         };
         assert_eq!(st, ComponentStatus::INVALID_ARGUMENT);
     }

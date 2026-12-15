@@ -1,135 +1,23 @@
-//! Pure `no_std` `#[repr(C)]` JIT IR structures passed from Core to `z42-jit`
-//! across [`crate::component::JitCompilerApi`].
+//! Engine-neutral pure `no_std` `#[repr(C)]` flat bytecode IR shared by Core
+//! and execution engine components (`z42-interp`, `z42-jit`).
 //!
-//! Every slice / pointer field (`JitByteSpan`, `JitRegSpan`, `JitPathSpan`,
-//! `JitOpaqueSpan`, IC pointers, site pointers, static cell pointers) borrows
-//! directly from Core's immutable module/function storage, which outlives the
-//! compiled native code. `z42-jit` never links Core's Rust internals or `z42-zpkg`.
+//! Core lowers decoded `z42-zpkg` functions lazily into [`IrFunction`] once and
+//! caches the flat slice backing it. Every span and IC/site pointer borrows
+//! directly from Core's immutable module/function storage, which outlives
+//! execution and compiled native code. Tier 2 engines never link `z42-zpkg` or
+//! Core's Rust internals.
 
 use core::ffi::c_void;
 
-/// Current wire version of [`JitFunctionIr`].
-pub const JIT_IR_VERSION: u32 = 1;
+pub use crate::types::{AbiOpaqueSpan, AbiStr, AbiU16Span, AbiU32Span};
 
-/// Borrowed UTF-8 byte slice pointing into Core's immutable module storage.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct JitByteSpan {
-    pub ptr: *const u8,
-    pub len: usize,
-}
-
-impl JitByteSpan {
-    pub const EMPTY: Self = Self {
-        ptr: core::ptr::null(),
-        len: 0,
-    };
-
-    #[inline]
-    pub const fn from_str(s: &str) -> Self {
-        Self {
-            ptr: s.as_ptr(),
-            len: s.len(),
-        }
-    }
-
-    #[inline]
-    pub const fn is_null(self) -> bool {
-        self.ptr.is_null()
-    }
-
-    /// Borrow as UTF-8 `&str` (empty string when `ptr` is null or `len == 0`).
-    ///
-    /// # Safety
-    /// If `ptr` is non-null, it must point to `len` valid UTF-8 bytes alive for `'a`.
-    #[inline]
-    pub unsafe fn as_str<'a>(self) -> &'a str {
-        if self.ptr.is_null() || self.len == 0 {
-            return "";
-        }
-        let bytes = unsafe { core::slice::from_raw_parts(self.ptr, self.len) };
-        unsafe { core::str::from_utf8_unchecked(bytes) }
-    }
-}
-
-/// Borrowed slice of `u32` register indices pointing into Core's immutable IR.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct JitRegSpan {
-    pub ptr: *const u32,
-    pub len: usize,
-}
-
-impl JitRegSpan {
-    pub const EMPTY: Self = Self {
-        ptr: core::ptr::null(),
-        len: 0,
-    };
-
-    #[inline]
-    pub const fn from_slice(s: &[u32]) -> Self {
-        Self {
-            ptr: s.as_ptr(),
-            len: s.len(),
-        }
-    }
-
-    /// Borrow as `&[u32]` (empty slice when `ptr` is null or `len == 0`).
-    ///
-    /// # Safety
-    /// If `ptr` is non-null, it must point to `len` initialized `u32` elements alive for `'a`.
-    #[inline]
-    pub unsafe fn as_slice<'a>(self) -> &'a [u32] {
-        if self.ptr.is_null() || self.len == 0 {
-            return &[];
-        }
-        unsafe { core::slice::from_raw_parts(self.ptr, self.len) }
-    }
-}
-
-/// Borrowed slice of `u16` struct field-path indices pointing into Core's immutable IR.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct JitPathSpan {
-    pub ptr: *const u16,
-    pub len: usize,
-}
-
-impl JitPathSpan {
-    pub const EMPTY: Self = Self {
-        ptr: core::ptr::null(),
-        len: 0,
-    };
-
-    #[inline]
-    pub const fn from_slice(s: &[u16]) -> Self {
-        Self {
-            ptr: s.as_ptr(),
-            len: s.len(),
-        }
-    }
-}
-
-/// Opaque borrowed slice (e.g., Core's `&[String]` for `method_type_args` / `Typeof.type_args`)
-/// passed straight through to Core's runtime helpers as `(ptr, len)` constants.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct JitOpaqueSpan {
-    pub ptr: *const c_void,
-    pub len: usize,
-}
-
-impl JitOpaqueSpan {
-    pub const EMPTY: Self = Self {
-        ptr: core::ptr::null(),
-        len: 0,
-    };
-}
+/// Current wire version of [`IrFunction`].
+pub const IR_VERSION: u32 = 2;
 
 /// Static register IR type tag (exact mirror of `z42_zpkg::IrType`).
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum JitIrType {
+pub enum IrType {
     #[default]
     Unknown = 0,
     I8 = 1,
@@ -149,7 +37,7 @@ pub enum JitIrType {
     Void = 15,
 }
 
-impl JitIrType {
+impl IrType {
     #[inline]
     pub const fn is_integer(self) -> bool {
         matches!(
@@ -169,7 +57,7 @@ impl JitIrType {
 /// Pre-classified inline string intrinsic on a `Call` or `VCall` site.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum JitStrIntrinsic {
+pub enum IrStrIntrinsic {
     #[default]
     None = 0,
     Length = 1,
@@ -180,14 +68,14 @@ pub enum JitStrIntrinsic {
 /// `entry` is null when the site is not an inlineable direct field reader.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct JitDirectFieldReader {
+pub struct IrDirectFieldReader {
     pub entry: *const c_void,
     pub ready: *const c_void,
     pub epoch: *const c_void,
     pub ambiguous: *const c_void,
 }
 
-impl JitDirectFieldReader {
+impl IrDirectFieldReader {
     pub const NONE: Self = Self {
         entry: core::ptr::null(),
         ready: core::ptr::null(),
@@ -196,22 +84,20 @@ impl JitDirectFieldReader {
     };
 }
 
-/// Compiler options passed at `JitCompilerApi::create` time.
+/// Compiler options passed when creating a native compiler instance.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
-pub struct JitCompilerConfig {
+pub struct IrCompilerConfig {
     pub profile: u8,
     pub debug_promote: u8,
     pub _reserved: [u8; 6],
 }
 
-/// One translatable SSA instruction in pure `#[repr(C, u8)]` layout.
-///
-/// Core rejects untranslatable functions before lowering into [`JitFunctionIr`],
-/// so every variant here is handled by `z42-jit`'s Cranelift translator.
+/// One SSA instruction in flat `#[repr(C, u8)]` layout covering the complete
+/// z42 bytecode opcode set (consumed by both `z42-interp` and `z42-jit`).
 #[repr(C, u8)]
 #[derive(Clone, Copy, Debug)]
-pub enum JitInsn {
+pub enum IrInsn {
     // ── Value ───────────────────────────────────────────────────────────────
     ConstStr { dst: u32, idx: u32 } = 0,
     ConstI32 { dst: u32, val: i32 } = 1,
@@ -255,44 +141,44 @@ pub enum JitInsn {
     // ── Call / Builtin / Native / Closure ───────────────────────────────────
     Call {
         dst: u32,
-        func: JitByteSpan,
-        args: JitRegSpan,
-        mta: JitOpaqueSpan,
+        func: AbiStr,
+        args: AbiU32Span,
+        mta: AbiOpaqueSpan,
         method_id: u32,
         token_ptr: *const c_void,
         linear_offset: u32,
-        str_intrinsic: JitStrIntrinsic,
-        direct_reader: JitDirectFieldReader,
+        str_intrinsic: IrStrIntrinsic,
+        direct_reader: IrDirectFieldReader,
     } = 32,
     Builtin {
         dst: u32,
-        name: JitByteSpan,
-        args: JitRegSpan,
+        name: AbiStr,
+        args: AbiU32Span,
         builtin_id: u32,
     } = 33,
     CallNative {
         dst: u32,
-        module: JitByteSpan,
-        symbol: JitByteSpan,
-        args: JitRegSpan,
+        module: AbiStr,
+        symbol: AbiStr,
+        args: AbiU32Span,
     } = 34,
     LoadFn {
         dst: u32,
-        func: JitByteSpan,
+        func: AbiStr,
         baked_id: u32,
         token_ptr: *const c_void,
     } = 35,
     MkClos {
         dst: u32,
-        fn_name: JitByteSpan,
-        captures: JitRegSpan,
+        fn_name: AbiStr,
+        captures: AbiU32Span,
         baked_id: u32,
         token_ptr: *const c_void,
     } = 36,
     CallIndirect {
         dst: u32,
         callee: u32,
-        args: JitRegSpan,
+        args: AbiU32Span,
         linear_offset: u32,
     } = 37,
 
@@ -307,7 +193,7 @@ pub enum JitInsn {
     } = 38,
     ArrayNewLit {
         dst: u32,
-        elems: JitRegSpan,
+        elems: AbiU32Span,
         array_type_raw: *const c_void,
     } = 39,
     ArrayGet {
@@ -326,63 +212,63 @@ pub enum JitInsn {
     // ── Object / Field / VCall / Static ─────────────────────────────────────
     ObjNew {
         dst: u32,
-        class_name: JitByteSpan,
-        ctor_name: JitByteSpan,
-        args: JitRegSpan,
+        class_name: AbiStr,
+        ctor_name: AbiStr,
+        args: AbiU32Span,
         object_args_raw: *const c_void,
         site_ptr: *const c_void,
         ctor_known: u8,
     } = 43,
     Typeof {
         dst: u32,
-        type_name: JitByteSpan,
-        type_args: JitOpaqueSpan,
+        type_name: AbiStr,
+        type_args: AbiOpaqueSpan,
     } = 44,
     FieldGet {
         dst: u32,
         obj: u32,
-        field_name: JitByteSpan,
+        field_name: AbiStr,
         ic_ptr: *const c_void,
     } = 45,
     FieldSet {
         obj: u32,
         val: u32,
-        field_name: JitByteSpan,
+        field_name: AbiStr,
         ic_ptr: *const c_void,
     } = 46,
     VCall {
         dst: u32,
         obj: u32,
-        method: JitByteSpan,
-        args: JitRegSpan,
-        mta: JitOpaqueSpan,
+        method: AbiStr,
+        args: AbiU32Span,
+        mta: AbiOpaqueSpan,
         ic_ptr: *const c_void,
         field_reader_entry_ptr: *const c_void,
         linear_offset: u32,
-        str_intrinsic: JitStrIntrinsic,
+        str_intrinsic: IrStrIntrinsic,
     } = 47,
     IsInstance {
         dst: u32,
         obj: u32,
-        class_name: JitByteSpan,
+        class_name: AbiStr,
         type_key_ptr: *const c_void,
     } = 48,
     AsCast {
         dst: u32,
         obj: u32,
-        class_name: JitByteSpan,
+        class_name: AbiStr,
         type_key_ptr: *const c_void,
     } = 49,
     StaticGet {
         dst: u32,
-        field: JitByteSpan,
+        field: AbiStr,
         field_id: u32,
         cell_ptr: *const c_void,
         epoch_ptr: *const c_void,
     } = 50,
     StaticSet {
         val: u32,
-        field: JitByteSpan,
+        field: AbiStr,
         field_id: u32,
         cell_ptr: *const c_void,
         epoch_ptr: *const c_void,
@@ -391,7 +277,7 @@ pub enum JitInsn {
     // ── Structs & Generics ──────────────────────────────────────────────────
     StructAlloc {
         dst: u32,
-        type_name: JitByteSpan,
+        type_name: AbiStr,
         size: u32,
         site_ptr: *const c_void,
     } = 52,
@@ -400,15 +286,15 @@ pub enum JitInsn {
     StructFieldGetPrim {
         dst: u32,
         base: u32,
-        root_type: JitByteSpan,
-        path: JitPathSpan,
+        root_type: AbiStr,
+        path: AbiU16Span,
         kind: u8,
     } = 55,
     StructFieldSetPrim {
         base: u32,
         val: u32,
-        root_type: JitByteSpan,
-        path: JitPathSpan,
+        root_type: AbiStr,
+        path: AbiU16Span,
         kind: u8,
     } = 56,
     DefaultOf { dst: u32, param_index: u8 } = 57,
@@ -416,9 +302,17 @@ pub enum JitInsn {
     LoadMethodWitness { dst: u32, slot: u16 } = 59,
     MethodStructAlloc { dst: u32, param_index: u16 } = 60,
     MethodDefault { dst: u32, param_index: u8 } = 61,
+
+    // ── Address-of & Native Pinning (baseline engine) ───────────────────────
+    LoadLocalAddr { dst: u32, slot: u32 } = 62,
+    LoadElemAddr { dst: u32, arr: u32, idx: u32 } = 63,
+    LoadFieldAddr { dst: u32, obj: u32, field: AbiStr } = 64,
+    CallNativeVtable { dst: u32, obj: u32, slot: u32, args: AbiU32Span } = 65,
+    PinPtr { dst: u32, src: u32 } = 66,
+    UnpinPtr { view: u32 } = 67,
 }
 
-impl JitInsn {
+impl IrInsn {
     /// Register written by this instruction (`dst`), or `None` for store-only opcodes.
     #[inline]
     pub const fn written_reg(&self) -> Option<u32> {
@@ -480,11 +374,17 @@ impl JitInsn {
             | Self::MethodTypeArg { dst, .. }
             | Self::LoadMethodWitness { dst, .. }
             | Self::MethodStructAlloc { dst, .. }
-            | Self::MethodDefault { dst, .. } => Some(dst),
+            | Self::MethodDefault { dst, .. }
+            | Self::LoadLocalAddr { dst, .. }
+            | Self::LoadElemAddr { dst, .. }
+            | Self::LoadFieldAddr { dst, .. }
+            | Self::CallNativeVtable { dst, .. }
+            | Self::PinPtr { dst, .. } => Some(dst),
             Self::ArraySet { .. }
             | Self::FieldSet { .. }
             | Self::StaticSet { .. }
-            | Self::StructFieldSetPrim { .. } => None,
+            | Self::StructFieldSetPrim { .. }
+            | Self::UnpinPtr { .. } => None,
         }
     }
 }
@@ -492,7 +392,7 @@ impl JitInsn {
 /// Pre-resolved block terminator (branch labels already mapped to block indices by Core).
 #[repr(C, u8)]
 #[derive(Clone, Copy, Debug)]
-pub enum JitTerminator {
+pub enum IrTerm {
     RetVoid = 0,
     RetVal { reg: u32 } = 1,
     Br { target: u32 } = 2,
@@ -504,56 +404,56 @@ pub enum JitTerminator {
     Throw { reg: u32, linear_offset: u32 } = 4,
 }
 
-/// One basic block in [`JitFunctionIr`].
+/// One basic block in [`IrFunction`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct JitBlock {
+pub struct IrBlock {
     pub insns_start: u32,
     pub insns_len: u32,
-    pub terminator: JitTerminator,
+    pub terminator: IrTerm,
 }
 
 /// One exception-table row with labels pre-resolved to block indices.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct JitExceptionEntry {
+pub struct IrException {
     pub try_start_block: u32,
     pub try_end_block: u32,
     pub catch_block: u32,
     pub catch_reg: u32,
     /// `ptr.is_null()` for wildcard / untyped catch (`*` / finally).
-    pub catch_type: JitByteSpan,
+    pub catch_type: AbiStr,
     pub catch_key_ptr: *const c_void,
 }
 
-/// Complete, self-contained pure C ABI function IR passed to `JitCompilerApi::compile_function`.
+/// Complete, self-contained pure C ABI function IR shared by Core, `z42-interp`, and `z42-jit`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct JitFunctionIr {
+pub struct IrFunction {
     pub abi_version: u32,
     pub struct_size: u32,
-    pub name: JitByteSpan,
+    pub name: AbiStr,
     pub max_reg: u32,
-    pub reg_types_ptr: *const JitIrType,
+    pub reg_types_ptr: *const IrType,
     pub reg_types_len: usize,
-    pub blocks_ptr: *const JitBlock,
+    pub blocks_ptr: *const IrBlock,
     pub blocks_len: usize,
-    pub insns_ptr: *const JitInsn,
+    pub insns_ptr: *const IrInsn,
     pub insns_len: usize,
-    pub exceptions_ptr: *const JitExceptionEntry,
+    pub exceptions_ptr: *const IrException,
     pub exceptions_len: usize,
     /// Null when generational barrier bytes are unavailable (disables inline ref field stores).
     pub barrier_mode_ptr: *const c_void,
     pub barrier_promo_ptr: *const c_void,
 }
 
-impl JitFunctionIr {
+impl IrFunction {
     /// Borrow the static register-type slice.
     ///
     /// # Safety
     /// `reg_types_ptr` must be valid for `reg_types_len` elements if non-null.
     #[inline]
-    pub unsafe fn reg_types(&self) -> &[JitIrType] {
+    pub unsafe fn reg_types(&self) -> &[IrType] {
         if self.reg_types_ptr.is_null() || self.reg_types_len == 0 {
             return &[];
         }
@@ -565,7 +465,7 @@ impl JitFunctionIr {
     /// # Safety
     /// `blocks_ptr` must be valid for `blocks_len` elements if non-null.
     #[inline]
-    pub unsafe fn blocks(&self) -> &[JitBlock] {
+    pub unsafe fn blocks(&self) -> &[IrBlock] {
         if self.blocks_ptr.is_null() || self.blocks_len == 0 {
             return &[];
         }
@@ -577,7 +477,7 @@ impl JitFunctionIr {
     /// # Safety
     /// `insns_ptr` must be valid for `insns_len` elements if non-null.
     #[inline]
-    pub unsafe fn insns(&self) -> &[JitInsn] {
+    pub unsafe fn insns(&self) -> &[IrInsn] {
         if self.insns_ptr.is_null() || self.insns_len == 0 {
             return &[];
         }
@@ -589,7 +489,7 @@ impl JitFunctionIr {
     /// # Safety
     /// `exceptions_ptr` must be valid for `exceptions_len` elements if non-null.
     #[inline]
-    pub unsafe fn exceptions(&self) -> &[JitExceptionEntry] {
+    pub unsafe fn exceptions(&self) -> &[IrException] {
         if self.exceptions_ptr.is_null() || self.exceptions_len == 0 {
             return &[];
         }
@@ -598,5 +498,5 @@ impl JitFunctionIr {
 }
 
 #[cfg(test)]
-#[path = "jit_ir_tests.rs"]
+#[path = "ir_tests.rs"]
 mod tests;

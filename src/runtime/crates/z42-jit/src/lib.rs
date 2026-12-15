@@ -1,7 +1,7 @@
 //! Pure C ABI Cranelift JIT compiler component (`z42-jit`).
 //!
 //! Communicates with `z42` Core strictly through `z42-abi` (`JitCompilerApi`,
-//! `JitVmLayout`, `JitFunctionIr`, `JitSymbolSpan`). Carries zero Rust-ABI
+//! `VmLayout`, `IrFunction`, `HelperSymbolSpan`). Carries zero Rust-ABI
 //! dependency on `z42` Core.
 
 #[cfg(all(

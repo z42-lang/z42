@@ -104,7 +104,7 @@ pub(crate) enum CrashFrames<'a> {
 pub(crate) unsafe fn visit_roots(frames: &[VmFrame], mut visit: impl FnMut(&Value)) {
     for frame in frames {
         // SAFETY: the caller keeps the owning activation and read scope alive.
-        for value in unsafe { &*frame.regs }.iter() {
+        for value in unsafe { frame.regs_slice() } {
             visit(value);
         }
     }

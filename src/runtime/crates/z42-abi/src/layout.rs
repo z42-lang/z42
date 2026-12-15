@@ -1,18 +1,17 @@
-//! Pure C ABI JIT layout constants and helper symbol descriptors shared between
-//! Core and `z42-jit`.
+//! Pure C ABI VM memory-layout descriptor and helper symbol span shared between
+//! Core and execution engine components (`z42-jit`, `z42-interp`).
 //!
-//! `no_std`, zero dependency on Core: Core populates [`JitVmLayout`] from its
-//! live `offset_of!` / representation constants and passes it by pointer to the
-//! JIT translator so Cranelift codegen emits exact native fast paths without
-//! linking Core's Rust internals.
+//! `no_std`, zero dependency on Core: Core populates [`VmLayout`] from its
+//! live `offset_of!` / representation constants so engines can emit or inline
+//! exact memory fast paths without linking Core's Rust internals.
 
 use core::ffi::c_void;
 
-/// Current wire version of [`JitVmLayout`].
-pub const JIT_VM_LAYOUT_VERSION: u32 = 1;
+/// Current wire version of [`VmLayout`].
+pub const VM_LAYOUT_VERSION: u32 = 1;
 
 /// Sentinel returned by `jit_get_bool` when condition evaluation threw an exception.
-pub const JIT_GET_BOOL_ERR: u8 = 255;
+pub const GET_BOOL_ERR: u8 = 255;
 
 /// Encode a `tparam_cell` primitive marker word (`PRIM(k) = k << 4`).
 #[inline(always)]
@@ -20,20 +19,20 @@ pub const fn tparam_prim_word(k: u64) -> u64 {
     k << 4
 }
 
-/// One named runtime helper entry bound into a Cranelift `JITBuilder`.
+/// One named runtime helper entry bound into a native codegen module.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct JitSymbol {
+pub struct HelperSymbol {
     pub name_ptr: *const u8,
     pub name_len: usize,
     pub addr: *const c_void,
 }
 
-// SAFETY: `JitSymbol` holds immutable static UTF-8 names and process-lifetime function pointers.
-unsafe impl Sync for JitSymbol {}
-unsafe impl Send for JitSymbol {}
+// SAFETY: `HelperSymbol` holds immutable static UTF-8 names and process-lifetime function pointers.
+unsafe impl Sync for HelperSymbol {}
+unsafe impl Send for HelperSymbol {}
 
-impl JitSymbol {
+impl HelperSymbol {
     pub const fn new(name: &'static str, addr: *const c_void) -> Self {
         Self {
             name_ptr: name.as_ptr(),
@@ -55,21 +54,21 @@ impl JitSymbol {
     }
 }
 
-/// Borrowed slice of [`JitSymbol`] entries passed across C ABI.
+/// Borrowed slice of [`HelperSymbol`] entries passed across C ABI.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct JitSymbolSpan {
-    pub data: *const JitSymbol,
+pub struct HelperSymbolSpan {
+    pub data: *const HelperSymbol,
     pub len: usize,
 }
 
-impl JitSymbolSpan {
+impl HelperSymbolSpan {
     pub const EMPTY: Self = Self {
         data: core::ptr::null(),
         len: 0,
     };
 
-    pub const fn from_slice(slice: &[JitSymbol]) -> Self {
+    pub const fn from_slice(slice: &[HelperSymbol]) -> Self {
         Self {
             data: slice.as_ptr(),
             len: slice.len(),
@@ -77,17 +76,17 @@ impl JitSymbolSpan {
     }
 }
 
-/// Packed primitive array mode tag + shift used by JIT inline element reads.
+/// Packed primitive array mode tag + shift used by inline element reads.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum JitPackedArrayMode {
+pub enum PackedArrayMode {
     I32 = 0,
     I64 = 1,
     Chars = 2,
     F64 = 3,
 }
 
-impl JitPackedArrayMode {
+impl PackedArrayMode {
     /// `log2` of the element byte width (4 B for `I32`/`Chars`, 8 B for `I64`/`F64`).
     #[inline(always)]
     pub const fn shift(self) -> u8 {
@@ -98,11 +97,11 @@ impl JitPackedArrayMode {
     }
 }
 
-/// Pure `#[repr(C)]` bundle of every VM memory-layout offset, bitmask, tag, and
-/// process-global lookup-table pointer read by `z42-jit`'s Cranelift translator.
+/// Pure `#[repr(C)]` bundle of VM memory-layout offsets, bitmasks, tags, and
+/// process-global lookup-table pointers shared with execution engine components.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct JitVmLayout {
+pub struct VmLayout {
     pub abi_version: u32,
     pub struct_size: u32,
 
@@ -192,22 +191,22 @@ pub struct JitVmLayout {
     pub unresolved_token: u32,
 }
 
-// SAFETY: `JitVmLayout` holds immutable layout numbers and process-static table/atomic pointers.
-unsafe impl Sync for JitVmLayout {}
-unsafe impl Send for JitVmLayout {}
+// SAFETY: `VmLayout` holds immutable layout numbers and process-static table/atomic pointers.
+unsafe impl Sync for VmLayout {}
+unsafe impl Send for VmLayout {}
 
-impl JitVmLayout {
+impl VmLayout {
     #[inline(always)]
-    pub const fn array_mode_value(&self, mode: JitPackedArrayMode) -> u8 {
+    pub const fn array_mode_value(&self, mode: PackedArrayMode) -> u8 {
         match mode {
-            JitPackedArrayMode::I32 => self.arr_mode_i32,
-            JitPackedArrayMode::I64 => self.arr_mode_i64,
-            JitPackedArrayMode::Chars => self.arr_mode_chars,
-            JitPackedArrayMode::F64 => self.arr_mode_f64,
+            PackedArrayMode::I32 => self.arr_mode_i32,
+            PackedArrayMode::I64 => self.arr_mode_i64,
+            PackedArrayMode::Chars => self.arr_mode_chars,
+            PackedArrayMode::F64 => self.arr_mode_f64,
         }
     }
 }
 
 #[cfg(test)]
-#[path = "jit_tests.rs"]
+#[path = "layout_tests.rs"]
 mod tests;

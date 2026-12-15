@@ -2,7 +2,7 @@
 
 use super::*;
 use super::reg_access::TAG_ARRAY;
-use z42_abi::jit::JitPackedArrayMode;
+use z42_abi::layout::PackedArrayMode;
 
 impl TxCtx<'_, '_> {
     pub(super) fn emit_array_length(
@@ -36,7 +36,7 @@ impl TxCtx<'_, '_> {
     /// Decode the shape for a per-access packed read. The mode must match the
     /// destination type before that type can determine the slot width and value tag.
     pub(super) fn packed_read_data(
-        &mut self, arr: u32, mode: JitPackedArrayMode, slow: cranelift_codegen::ir::Block,
+        &mut self, arr: u32, mode: PackedArrayMode, slow: cranelift_codegen::ir::Block,
     ) -> (cranelift_codegen::ir::Value, cranelift_codegen::ir::Value) {
         let header = self.guard_array_header(arr, slow);
         let actual_mode = self.array_mode(header);

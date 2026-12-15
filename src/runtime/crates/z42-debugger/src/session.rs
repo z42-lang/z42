@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 use z42_abi::component::{
     DebugSnapshotDropFn, DebugSnapshotHandle, DebugSourceLine, DebugStepModeCode,
-    DebugStopReasonCode, DebugThreadInfo, DebugThreadVisitor, DebuggerBackendHandle,
+    DebugStopReasonCode, DebugThreadInfo, DebugThreadVisitor, DebuggerHandle,
     DebuggerControllerHandle, DebuggerStopHandle,
 };
 
@@ -167,18 +167,18 @@ impl Backend {
     }
 }
 
-pub(super) unsafe extern "C" fn create_backend() -> DebuggerBackendHandle {
+pub(super) unsafe extern "C" fn create_backend() -> DebuggerHandle {
     Box::into_raw(Box::new(Backend(Arc::new(Session::default())))).cast()
 }
 
-pub(super) unsafe extern "C" fn destroy_backend(backend: DebuggerBackendHandle) {
+pub(super) unsafe extern "C" fn destroy_backend(backend: DebuggerHandle) {
     if !backend.is_null() {
         drop(unsafe { Box::from_raw(backend.cast::<Backend>()) });
     }
 }
 
 pub(super) unsafe extern "C" fn open_session(
-    backend: DebuggerBackendHandle,
+    backend: DebuggerHandle,
 ) -> DebuggerControllerHandle {
     if backend.is_null() {
         return ptr::null_mut();
@@ -193,7 +193,7 @@ pub(super) unsafe extern "C" fn open_session(
     Box::into_raw(Box::new(Controller(Arc::clone(&backend.0)))).cast()
 }
 
-pub(super) unsafe extern "C" fn is_enabled(backend: DebuggerBackendHandle) -> u8 {
+pub(super) unsafe extern "C" fn is_enabled(backend: DebuggerHandle) -> u8 {
     if backend.is_null() {
         return 0;
     }
@@ -202,7 +202,7 @@ pub(super) unsafe extern "C" fn is_enabled(backend: DebuggerBackendHandle) -> u8
 }
 
 pub(super) unsafe extern "C" fn stop_reason(
-    backend: DebuggerBackendHandle,
+    backend: DebuggerHandle,
     thread: DebugThreadInfo,
     source_line: DebugSourceLine,
 ) -> u32 {
@@ -245,7 +245,7 @@ pub(super) unsafe extern "C" fn stop_reason(
 }
 
 pub(super) unsafe extern "C" fn stopped(
-    backend: DebuggerBackendHandle,
+    backend: DebuggerHandle,
     thread: DebugThreadInfo,
     reason: u32,
     snapshot: DebugSnapshotHandle,
@@ -289,7 +289,7 @@ pub(super) unsafe extern "C" fn stopped(
 }
 
 pub(super) unsafe extern "C" fn execution_started(
-    backend: DebuggerBackendHandle,
+    backend: DebuggerHandle,
     thread_id: u64,
 ) {
     if backend.is_null() {
@@ -303,7 +303,7 @@ pub(super) unsafe extern "C" fn execution_started(
 }
 
 pub(super) unsafe extern "C" fn execution_finished(
-    backend: DebuggerBackendHandle,
+    backend: DebuggerHandle,
     thread_id: u64,
 ) {
     if backend.is_null() {
