@@ -233,9 +233,8 @@ impl<const DEBUG: bool> z42_interp::activation::Host for Activation<'_, '_, '_, 
         instruction_exit(self.ctx, self.module, self.func, self.frame, block, value)
     }
     #[inline]
-    fn compare(&self, op: crate::metadata::CmpOp, a: u32, b: u32, typed: bool, unsigned: bool) -> Result<bool> {
-        if typed { Ok(ops::eval_cmp_i64(op, &self.frame.regs, a, b, unsigned)) }
-        else if unsigned { ops::eval_cmp_u64(op, &self.frame.regs, a, b) }
+    fn compare(&self, op: crate::metadata::CmpOp, a: u32, b: u32, unsigned: bool) -> Result<bool> {
+        if unsigned { ops::eval_cmp_u64(op, &self.frame.regs, a, b) }
         else { ops::eval_cmp(op, &self.frame.regs, a, b) }
     }
     fn set_bool(&mut self, dst: u32, value: bool) { self.frame.set(dst, Value::Bool(value)); }

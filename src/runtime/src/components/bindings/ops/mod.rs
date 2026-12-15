@@ -79,52 +79,6 @@ pub(in crate::components::bindings) fn eval_cmp_u64(op: crate::metadata::CmpOp, 
     crate::exec::ops::scalar::eval_cmp_u64(op, reg_ref(regs, a)?, reg_ref(regs, b)?)
 }
 
-/// interp-typed-superinstr : the **typed** comparison primitive for
-/// super-instructions whose operands `reg_types` confirm are both integers.
-/// Index
-/// access stays bounds-checked (panics, never UB); only the *type* extraction is
-/// unchecked (`as_i64_unchecked`), skipping the discriminant branch that
-/// [`eval_cmp`] / `numeric_lt` pay for the dynamic case. Infallible — an I64/I64
-/// compare can't type-mismatch.
-///
-/// # Panics
-/// If `a` or `b` is out of range (a compiler bug — the index-in-bounds
-/// invariant is implied by `typed`, since `is_i64(reg_types, r)` requires
-/// `r < reg_types.len() == regs.len()`).
-#[inline]
-pub(in crate::components::bindings) fn eval_cmp_i64(op: crate::metadata::CmpOp, regs: &[Value], a: u32, b: u32, unsigned: bool) -> bool {
-    use crate::metadata::CmpOp;
-    // SAFETY: the typed super-instruction was recognized only when both
-    // operands are statically integer (I8..U64, all `Value::I64`), the same
-    // invariant the JIT's raw i64 arithmetic trusts. `debug_assert` inside
-    // `as_i64_unchecked` catches a violation in debug builds.
-    let x = unsafe { regs[a as usize].as_i64_unchecked() };
-    let y = unsafe { regs[b as usize].as_i64_unchecked() };
-    // fix-u64-semantics: 任一侧静态 U64 ⇒ u64 位域（CmpBr 的 `unsigned` 由融合器
-    // 用 `scalar::pair_u64` 算好；Eq/Ne 按位与域无关）。
-    if unsigned {
-        let (x, y) = (x as u64, y as u64);
-        return match op {
-            CmpOp::Lt => x <  y,
-            CmpOp::Le => x <= y,
-            CmpOp::Gt => x >  y,
-            CmpOp::Ge => x >= y,
-            CmpOp::Eq => x == y,
-            CmpOp::Ne => x != y,
-        };
-    }
-    match op {
-        CmpOp::Lt => x <  y,
-        CmpOp::Le => x <= y,
-        CmpOp::Gt => x >  y,
-        CmpOp::Ge => x >= y,
-        CmpOp::Eq => x == y,
-        CmpOp::Ne => x != y,
-    }
-}
-
-
-
 /// objops 错误 → interp 的抛出通道：用户异常走 `Ok(Some(exc))`（被 `find_handler` 匹配），
 /// 内部错误走 `Err`。JIT 侧的对应映射是 `jit::helpers::raise`，两侧物化逻辑同一份
 /// （`OpError::into_exception`），异常类与消息逐字一致。

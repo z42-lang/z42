@@ -471,3 +471,35 @@ fn propagated_exception_emits_one_throw_and_one_caller_catch() {
         assert!(vm.exec().peek_exception().is_none());
     }
 }
+
+#[test]
+fn fused_arithmetic_rechecks_runtime_values_before_integer_operations() {
+    use crate::exec::outcome::ExecOutcome;
+    use crate::metadata::SuperInstr;
+    use crate::object::Value;
+    use crate::zpkg::IrType;
+
+    // A hand-built module can advertise integer slots while supplying floats.
+    // Both fused instructions must produce the ordinary floating point result.
+    let mut f = function(vec![
+        block("entry", vec![
+            Instruction::ConstF64 { dst: 0, val: 1.25 },
+            Instruction::ConstF64 { dst: 1, val: 2.5 },
+            Instruction::Add { dst: 2, a: 0, b: 1 },
+        ], Terminator::Br { label: "check".into() }),
+        block("check", vec![Instruction::Lt { dst: 3, a: 1, b: 2 }], br_cond(3, "ok", "fail")),
+        block("ok", vec![], Terminator::Ret { reg: Some(2) }),
+        block("fail", vec![], Terminator::Ret { reg: None }),
+    ], 4, None);
+    f.reg_types = Box::new([IrType::I64, IrType::I64, IrType::I64, IrType::Bool]);
+    let mut m = module(f);
+    crate::loader::build_block_indices(&mut m);
+    let f = &mut m.functions[0];
+    for i in 0..2 {
+        f.fused_tails[i] = SuperInstr::recognize(&f.blocks[i], &f.branch_targets[i], &f.reg_types, true);
+    }
+    assert!(matches!(f.fused_tails[0], Some(SuperInstr::AddBr { .. })));
+    assert!(matches!(f.fused_tails[1], Some(SuperInstr::CmpBr { typed: true, .. })));
+    let result = invoke_baseline(&VmContext::new(), &m, &m.functions()[0], &[]).unwrap();
+    assert!(matches!(result, ExecOutcome::Returned(Some(Value::F64(3.75)))));
+}

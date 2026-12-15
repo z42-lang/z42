@@ -89,10 +89,8 @@ pub enum SuperInstr {
     /// `t_blk`/`f_blk` directly, skipping the separate `BrCond` dispatch + the
     /// bool re-read. `dst` is still written so unrelated readers are unaffected.
     ///
-    /// interp-typed-superinstr : `typed` is set when `reg_types`
-    /// confirm both operands are `I64` — the interpreter then compares via
-    /// unchecked i64 extraction (no discriminant branch). This is the loop
-    /// condition (`i < n`) fast path.
+    /// Integer metadata selects a fast comparison when the runtime operands
+    /// are also integers. Other values use the host comparison rules.
     ///
     /// fix-u64-semantics: `unsigned` is set when either operand is statically
     /// `U64` — both typed and dynamic comparisons use that domain (mirrors the
@@ -123,12 +121,8 @@ impl SuperInstr {
         {
             if let Some((op, dst, a, b)) = as_cmp(block.instructions.last()?) {
                 if dst == *cond {
-                    // interp-typed-superinstr: both operands statically integer →
-                    // interp compares via unchecked i64 (skips tag branch). Uses
-                    // `is_integer` (I8..U64), NOT `is_i64`: the VM stores every
-                    // narrow integer as `Value::I64`, so `as_i64_unchecked` is
-                    // sound for all of them — and loop counters are emitted as
-                    // I32 by the compiler, so an I64-only gate would never fire.
+                    // All integer widths use the same register representation.
+                    // The activation checks both values before comparing.
                     //
                     // `typing_enabled` is the `Z42_NO_TYPED_FUSION` A/B knob
                     // (parallel to `Z42_NO_FUSION`), read once at load — forces the
