@@ -76,19 +76,15 @@ void _rtEmitRuntimeManifest(string pkgDir, string rid, string profile, string ve
     }
 
     if (_ridCategory(rid) != "desktop" && coreArchive.Length > 0) {
-        string providers = _portableCargo(_root(), rid, profile, "providers");
+        string providers = _providerCargo(_root(), rid, profile);
         l.Add("[components.z42_interp]");
         l.Add("static = \"native/libz42_interp.a\"");
         l.Add("link_flags = \"" + _rtLinkFlags(providers, "z42_interp") + "\"");
         l.Add("builtin_fallback = true");
         l.Add("");
         l.Add("[components.z42_debugger]");
-        l.Add("static = \"native/debug/libz42_debugger.a\"");
+        l.Add("static = \"native/libz42_debugger.a\"");
         l.Add("link_flags = \"" + _rtLinkFlags(providers, "z42_debugger") + "\"");
-        l.Add("");
-        l.Add("[link.debugger]");
-        l.Add("core = \"native/debug/libz42.a\"");
-        l.Add("component = \"native/debug/libz42_debugger.a\"");
         l.Add("");
     }
     l.Add("[assets]");

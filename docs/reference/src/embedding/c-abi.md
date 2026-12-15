@@ -339,19 +339,19 @@ CPU 采样和堆分析由可选的 profiler 组件提供。静态组装时按需
 
 ### 移动端与浏览器静态组件
 
-iOS、iOS 模拟器、Android 和 browser-wasm 运行时包提供以下组合。所有文件要来自同一 RID 和同一 SDK 构建。按照 `manifest.toml` 中的组件条目获取链接参数，组件归档放在 Core 之前。常规组合使用 `native/libz42.a`，调试组合只使用 `native/debug/libz42.a`。
+iOS、iOS 模拟器、Android 和 browser-wasm 运行时包提供以下组合。所有文件要来自同一 RID 和同一 SDK 构建。按照 `manifest.toml` 中的组件条目获取链接参数，组件归档放在 Core 之前。所有组合共用 `native/libz42.a`。启用调试时，额外链接并登记同目录的调试器归档。
 
 | 组件 | 可选归档 | 静态登记 |
 |---|---|---|
 | 解释器分派 | `native/libz42_interp.a` | `Z42_COMPONENT_INTERP`、`z42_interp_init` |
 | 堆分析 | `native/libz42_profiler.a` | `Z42_COMPONENT_PROFILER`、`z42_profiler_init` |
-| 调试 | `native/debug/libz42_debugger.a` | `Z42_COMPONENT_DEBUGGER`、`z42_debugger_init` |
+| 调试 | `native/libz42_debugger.a` | `Z42_COMPONENT_DEBUGGER`、`z42_debugger_init` |
 
 在创建宿主前调用 `z42_component_register_static` 登记选中的工厂。注册解释器后，顶层解释帧通过该组件调度，执行状态和指令实现由 Core 管理。未注册时使用内置分派。SDK 的开发归档无需复制进应用。
 
-原生静态调试宿主先定义 `Z42_STATIC_DEBUG` 再包含 `z42.h`，登记调试组件，选择解释模式，并使用带行号的应用包。完成初始化后、加载模块前，用 `z42_host_add_breakpoint(host, "engine:/source.z42", 9, callback, cookie)` 注册断点。同一宿主使用同一组回调和上下文。回调可能在执行线程中运行，文件与函数名为仅本次调用有效的 UTF-8 字节片段。回调返回后继续执行，请勿重入虚拟机。常规 Core、Android 默认共享库和 iOS 默认 Framework 不提供此静态调试入口。
+原生静态调试宿主先定义 `Z42_STATIC_DEBUG` 再包含 `z42.h`，登记调试组件，选择解释模式，并使用带行号的应用包。完成初始化后、加载模块前，用 `z42_host_add_breakpoint(host, "engine:/source.z42", 9, callback, cookie)` 注册断点。同一宿主使用同一组回调和上下文。回调可能在执行线程中运行，文件与函数名为仅本次调用有效的 UTF-8 字节片段。回调返回后继续执行，请勿重入虚拟机。`Z42_STATIC_DEBUG` 仅控制头文件声明。Android 默认共享库和 iOS 默认 Framework 不提供此静态调试入口。
 
-浏览器运行时包的 `native/` 提供可重链接的静态归档。`link/link.mjs --debugger` 选择带探针的核心与独立调试组件。默认模块不导出 `z42_web_breakpoint`，也不导入 `z42.debug_stop`。
+浏览器运行时包的 `native/` 提供可重链接的静态归档。`link/link.mjs --debugger` 在同一份 Core 上链接并登记调试组件。默认模块不导出 `z42_web_breakpoint`，也不导入 `z42.debug_stop`。
 
 在加载带符号的 Debug 应用前，向 `new Z42VM(options)` 传入 `breakpoints: [{file: "包名:/路径.z42", line: 3}]`。未链接调试组件时设置断点会抛出 `Z42VMFeatureOff`。断点只匹配行表中的准确文件和行号。使用 `onBreakpoint(stop)` 同步接收 `file`、`line`、`column`、`functionName`。省略回调时绑定层执行 JavaScript 的 `debugger` 语句。
 

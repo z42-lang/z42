@@ -76,7 +76,7 @@ node link/link.mjs "$NATIVE" z42.wasm --emcc --interp
 
 ## 在浏览器里设置源码断点
 
-先用 Debug 配置导出应用，保留脚本行号。沿用上面的 `NATIVE` 目录，在示例根目录执行以下命令。
+普通运行与断点调试共用 `native/libz42.a`。调试时额外链接同目录的 `libz42_debugger.a`。先用 Debug 配置导出应用，保留脚本行号。沿用上面的 `NATIVE` 目录，在示例根目录执行以下命令。
 
 ```sh
 z42 export --rid browser-wasm --debug -o debug-web

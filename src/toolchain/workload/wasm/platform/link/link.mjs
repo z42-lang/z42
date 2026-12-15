@@ -16,8 +16,7 @@ const symbols = ['web_init', 'web_open', 'web_alloc', 'web_free', 'web_asset',
     'host_last_error', 'host_run_app', 'host_shutdown', 'file_write',
     'host_set_stdout_sink', 'host_set_stderr_sink'];
 if (debug) symbols.push('web_breakpoint');
-const lib = name => join(native, debug && (name === '' || name === '_debugger') ? 'debug' : '',
-    'libz42' + name + '.a');
+const lib = name => join(native, 'libz42' + name + '.a');
 const archives = [lib('_compression'), ...components.map(c => lib('_' + c)), lib('')];
 const out = join(work, 'z42.wasm');
 

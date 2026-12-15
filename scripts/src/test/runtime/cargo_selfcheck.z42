@@ -27,11 +27,8 @@ int _selfcheckRuntimeCargo() {
     foreach (var platform in new string[]{ "android", "ios", "iossim" }) {
         _runtimeCargoExpect(_componentAliasProc(tree, "z42-mobile-dynamic-" + platform).Arg("--offline"), platform + " dynamic");
         _runtimeCargoExpect(_componentAliasProc(tree, "z42-static-" + platform).Arg("--offline"), platform + " static");
-        _runtimeCargoExpect(_componentAliasProc(tree, "z42-static-" + platform).Arg("--features")
-            .Arg("z42/debugger-hooks").Arg("--offline"), platform + " instrumented");
     }
     _runtimeCargoExpect(_componentAliasProc(tree, "z42-static-wasm").Arg("--offline"), "wasm static");
-    _runtimeCargoExpect(_componentAliasProc(tree, "z42-static-wasm").Arg("--features").Arg("z42/debugger-hooks").Arg("--offline"), "wasm debug core");
     _runtimeCargoExpect(_componentAliasProc(tree, "z42-static-providers").Arg("--offline"), "portable providers");
     int stat = _componentBuildStaticLibraries(tree, _detectHostRid(), "release");
     if (stat != 0) { throw new Exception("runtime Cargo aliases: static archive build failed"); }
