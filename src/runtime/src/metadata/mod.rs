@@ -37,7 +37,7 @@ pub(crate) mod reflection;
 mod query_memo;
 mod state;
 pub use state::RuntimeState;
-pub(crate) use state::{QueryCacheUsage, ThreadRuntimeState, TypeQueries};
+pub(crate) use state::{QueryCacheUsage, RetiredLookups, ThreadRuntimeState, TypeQueries};
 
 pub mod statics;
 pub mod builtins;

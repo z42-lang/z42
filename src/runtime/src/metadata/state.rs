@@ -38,12 +38,31 @@ impl RuntimeState {
     }
 }
 
+type Bindings<T> = rustc_hash::FxHashMap<Box<str>, Arc<T>>;
+type ParamMemo = QueryMemo<
+    (u32, u32, u64, u32), (Option<Box<str>>, (Option<TypeParamElem>, Option<ElemType>)),
+>;
+
+/// Owned storage only. No guard or context reference can escape the registry visit.
+pub(crate) struct RetiredLookups {
+    _types: Bindings<crate::object::TypeDesc>,
+    _functions: Bindings<super::Function>,
+    _queries: RetiredQueries,
+}
+
+struct RetiredQueries {
+    _instances: QueryMemo<(u32, u32, u32), bool>,
+    _subclasses: QueryMemo<u64, bool>,
+    _params: ParamMemo,
+    _arrays: QueryMemo<(usize, u32, u32), ElemType>,
+}
+
 /// Per-thread front caches contain only complete, stable lookup answers.
 /// Explicit module reload clears them all together; no cache owns its context.
 pub(crate) struct ThreadRuntimeState {
     queries: TypeQueries,
-    type_lookup_cache: parking_lot::Mutex<rustc_hash::FxHashMap<Box<str>, Arc<crate::object::TypeDesc>>>,
-    fn_lookup_cache: parking_lot::Mutex<rustc_hash::FxHashMap<Box<str>, Arc<super::Function>>>,
+    type_lookup_cache: parking_lot::Mutex<Bindings<crate::object::TypeDesc>>,
+    fn_lookup_cache: parking_lot::Mutex<Bindings<super::Function>>,
 }
 
 /// Each sample is (entries, capacity in entries) from one lock acquisition.
@@ -84,10 +103,15 @@ impl ThreadRuntimeState {
 
     pub(crate) fn queries(&self) -> &TypeQueries { &self.queries }
 
-    pub(crate) fn invalidate_all(&self) {
-        *self.type_lookup_cache.lock() = Default::default();
-        *self.fn_lookup_cache.lock() = Default::default();
-        self.queries.invalidate_all();
+    pub(crate) fn invalidate_all(&self) -> RetiredLookups {
+        // Separate statements keep each guard local to one table.
+        let types = std::mem::take(&mut *self.type_lookup_cache.lock());
+        let functions = std::mem::take(&mut *self.fn_lookup_cache.lock());
+        RetiredLookups {
+            _types: types,
+            _functions: functions,
+            _queries: self.queries.invalidate_all(),
+        }
     }
 
     pub(crate) fn cached_fn_lookup(&self, name: &str) -> Option<Arc<super::Function>> {
@@ -116,9 +140,7 @@ pub(crate) struct TypeQueries {
     instances: super::dispatch::instance_isa::InstanceIsa,
     /// `new T[n]` element for a receiver: (receiver TypeId, type-argument entry id, owner
     /// hash, index) → (owner, bound element). The owner is compared on a hit.
-    type_param_elem_memo: parking_lot::Mutex<QueryMemo<
-        (u32, u32, u64, u32), (Option<Box<str>>, (Option<TypeParamElem>, Option<ElemType>))>,
-    >,
+    type_param_elem_memo: parking_lot::Mutex<ParamMemo>,
     /// `new T[n]` element name for a receiver when the element carries class-level markers
     /// only: (element, receiver TypeId, type-argument entry id) → the bound element.
     array_elem_memo: parking_lot::Mutex<QueryMemo<(usize, u32, u32), ElemType>>,
@@ -135,13 +157,15 @@ impl TypeQueries {
         }
     }
 
-    fn invalidate_all(&self) {
+    fn invalidate_all(&self) -> RetiredQueries {
         // Advance the generation before clearing the other tables. A miss may
         // re-enter the loader, so publication checks it under the table lock.
-        self.instances.clear();
-        QueryMemo::clear(&self.subclass_memo, || self.isa_cache.clear());
-        QueryMemo::clear(&self.type_param_elem_memo, || {});
-        QueryMemo::clear(&self.array_elem_memo, || {});
+        RetiredQueries {
+            _instances: self.instances.detach(),
+            _subclasses: QueryMemo::detach(&self.subclass_memo, || self.isa_cache.clear()),
+            _params: QueryMemo::detach(&self.type_param_elem_memo, || {}),
+            _arrays: QueryMemo::detach(&self.array_elem_memo, || {}),
+        }
     }
 
     #[inline]

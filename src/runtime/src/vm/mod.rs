@@ -284,13 +284,16 @@ impl crate::loader::LoaderHooks for VmCore {
         self.diagnostics.module_loads().loaded(name, byte_size);
     }
 
-    fn invalidate_lookups(&self, local: &crate::metadata::ThreadRuntimeState) {
-        local.invalidate_all();
+    fn invalidate_lookups(
+        &self, local: &crate::metadata::ThreadRuntimeState,
+    ) -> Vec<crate::metadata::RetiredLookups> {
+        let mut retired = vec![local.invalidate_all()];
         self.threads.visit_contexts(|view| {
             if !std::ptr::eq(local, &view.runtime) {
-                view.runtime.invalidate_all();
+                retired.push(view.runtime.invalidate_all());
             }
         });
+        retired
     }
 }
 
