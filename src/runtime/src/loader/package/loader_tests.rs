@@ -641,12 +641,12 @@ fn fusion_inputs_follow_function_preparation_eligibility() {
     module.functions.push(function);
     build_block_indices_with_fusion(&mut module, inputs);
     assert_eq!(READS.load(Relaxed), 1);
-    assert_eq!(module.functions[0].fused_tails.len(), module.functions[0].blocks.len());
-    assert!(module.functions[0].fused_tails.iter().all(Option::is_none));
+    assert!(module.functions[0].fusion_inputs.unwrap().no_fusion);
+    assert!(module.functions[0].baseline_plan.get().is_none());
     build_block_indices_with_fusion(&mut module, inputs);
     assert_eq!(READS.load(Relaxed), 1);
 
-    module.functions[0].fused_tails.clear();
+    module.functions[0].fusion_inputs = None;
     build_block_indices_with_fusion(&mut module, inputs);
     assert_eq!(READS.load(Relaxed), 2);
 
@@ -662,7 +662,6 @@ fn fusion_inputs_follow_function_preparation_eligibility() {
 fn fusion_input_polarity_preserves_cmp_branch_recognition() {
     use crate::zpkg::ir::{BasicBlock, Instruction, Terminator, reg_type::IrType};
     use crate::loader::fusion_inputs::FusionInputs;
-    use crate::metadata::SuperInstr;
 
     let raw = std::fs::read(indexed_fixture_dir().join("source.zbc")).unwrap();
     let mut module = Module::from_ir(read_zbc(&raw).unwrap());
@@ -681,17 +680,18 @@ fn fusion_input_polarity_preserves_cmp_branch_recognition() {
     build_block_indices_with_fusion(&mut module, FusionInputSource::Fixed(FusionInputs {
         no_fusion: false, no_typed_fusion: false, fusion_debug: true,
     }));
-    assert!(matches!(module.functions[0].fused_tails[0], Some(SuperInstr::CmpBr { typed: true, .. })));
-    module.functions[0].fused_tails.clear();
+    assert!(!module.functions[0].fusion_inputs.unwrap().no_typed_fusion);
+    module.functions[0].fusion_inputs = None;
     build_block_indices_with_fusion(&mut module, FusionInputSource::Fixed(FusionInputs {
         no_fusion: false, no_typed_fusion: true, fusion_debug: false,
     }));
-    assert!(matches!(module.functions[0].fused_tails[0], Some(SuperInstr::CmpBr { typed: false, .. })));
-    module.functions[0].fused_tails.clear();
+    assert!(module.functions[0].fusion_inputs.unwrap().no_typed_fusion);
+    module.functions[0].fusion_inputs = None;
     build_block_indices_with_fusion(&mut module, FusionInputSource::Fixed(FusionInputs {
         no_fusion: true, no_typed_fusion: false, fusion_debug: true,
     }));
-    assert!(module.functions[0].fused_tails.iter().all(Option::is_none));
+    assert!(module.functions[0].fusion_inputs.unwrap().no_fusion);
+    assert!(module.functions[0].baseline_plan.get().is_none());
 }
 
 #[test]

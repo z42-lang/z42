@@ -178,3 +178,16 @@ mod fusion_tests;
 
 #[cfg(test)]
 mod control_tests;
+
+/// Called on first execution, after the host has resolved branch targets.
+#[cold]
+pub fn prepare_tails(body: &z42_zpkg::ir::Function, typed: bool, debug: bool) -> Vec<Option<SuperInstr>> {
+    let out = plan_tails(&body.blocks, &body.branch_targets, &body.reg_types, typed);
+    if debug {
+        let n = out.iter().flatten().count();
+        let typed = out.iter().filter(|o| matches!(o, Some(SuperInstr::CmpBr { typed: true, .. }))).count();
+        let adds = out.iter().filter(|o| matches!(o, Some(SuperInstr::AddBr { .. }))).count();
+        if n > 0 { eprintln!("[FUSION] {} of {} blocks fused (CmpBr: {} typed i64; AddBr: {})", n, out.len(), typed, adds); }
+    }
+    out
+}

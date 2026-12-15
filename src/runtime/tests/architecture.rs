@@ -643,7 +643,7 @@ fn check_forbidden_deps(files: &[(String, FileRefs)]) -> Vec<String> {
             // No shared code owns a concrete backend. Each adapter can only use its own.
             let adapter = rel.strip_prefix("src/components/bindings/")
                 .and_then(|p| p.split('/').next()).and_then(binding_owner);
-            if rel.starts_with("src/exec/") || adapter.is_some_and(|owner| owner != backend) {
+            if rel.starts_with("src/exec/") || matches!(owner, "metadata" | "loader") || adapter.is_some_and(|owner| owner != backend) {
                 violations.push(format!("{rel}: concrete backend dependency on {backend}"));
             }
         }
@@ -1210,6 +1210,8 @@ fn shared_operations_and_backends_use_the_engine_boundary() {
         ("src/exec/engine.rs", "use crate::components::interp as local;"),
         ("src/exec/engine.rs", "use z42_abi::component::InterpreterApi as Driver;"),
         ("src/exec/engine.rs", "use z42_abi::component::JitCompilerApi;"),
+        ("src/metadata/mod.rs", "pub use z42_interp::SuperInstr;"),
+        ("src/loader/package/indices.rs", "fn f() { z42_interp::plan_tails(); }"),
         ("src/exec/interp/future.rs", "use z42_interp::SuperInstr;"),
         ("src/exec/exception.rs", "use z42_interp as plans;"),
         ("src/exec/future/dispatch.rs", "fn f() { run!(z42_jit::entry()); }"),

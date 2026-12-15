@@ -4,8 +4,8 @@
 
 | 后端 | crate 的职责 | Core 提供的能力 |
 | --- | --- | --- |
-| `z42-interp` | 激活和基本块遍历、寄存器帧、引用写回、恢复时的别名和返回槽 | `baseline.rs` 适配参数，`frame` 借用线程寄存器池，`run` 和 `ops` 访问 VM 的值、元数据、异常和调试服务 |
-| `z42-jit` 的 `client` 特性 | 原生帧、原生调用、辅助函数 ABI 与符号、编译器生命周期和槽发布、OSR 缓存 | `optimizing.rs` 适配执行接口，`state.rs` 提供函数索引和线程计数器，`helpers/registry.rs` 将 VM 操作绑定到 Rust 回调表 |
+| `z42-interp` | 首次执行时构建融合计划、激活和基本块遍历、寄存器帧、引用写回、恢复时的别名和返回槽 | `baseline.rs` 适配参数，`frame` 借用线程寄存器池，`run` 和 `ops` 访问 VM 的值、元数据、异常和调试服务 |
+| `z42-jit` 的 `client` 特性 | 原生帧、原生调用、内建与模块调用的结果写回和挂起顺序、辅助函数 ABI 与符号、编译器生命周期和槽发布、OSR 缓存 | `optimizing.rs` 适配执行接口，`state.rs` 提供函数索引和线程计数器，`helpers/registry.rs` 将 VM 操作绑定到 Rust 回调表 |
 
 编译器由独立组件按需加载。Core 不依赖 Cranelift。解释器恢复时由 Core 固定对象，在帧注册完成之前不进入安全点。原生代码只能在 VM 持有对应编译器和组件期间调用。
 

@@ -28,7 +28,7 @@ pub use function::{Function, OwnerInitCell};
 pub use module::Module;
 
 pub use crate::zpkg::ir::CmpOp;
-pub use z42_interp::SuperInstr;
+pub(crate) use function::FusionInputs;
 
 #[cfg(all(test, z42_test_facade))]
 mod runtime_tests;

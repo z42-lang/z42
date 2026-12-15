@@ -348,55 +348,24 @@ import metadata 内部类型；helpers/* 同样走 trait"这一**完整愿景**�
 
 ## JIT/EE helper 边界
 
-位置：`src/runtime/crates/z42-jit/src/jit/helpers/`
+原生代码按符号名调用 C ABI 入口。编译器创建时通过 `JitSymbolSpan` 取得本台 VM 的地址表。
+编译器不需要知道 `VmContext` 的布局，运行时也不需要链接 Cranelift。
 
-**问题**: JIT-compiled native code 需要回调 VM 完成所有非纯算术操作（构造对象、字符串、调度虚方法、读静态字段、抛/捕异常等）。这些回调被称为 "helper"，每个是一个 `#[no_mangle] pub unsafe extern "C" fn jit_xxx(...)`。Cranelift 通过 symbol-by-name 解析（`JITBuilder::symbol(name, ptr)`）让生成的 native code 调到 helper。
+| 位置（相对 `src/runtime`） | 职责 |
+|---|---|
+| `crates/z42-jit/src/client/helpers.rs` | 声明入口参数、宿主回调类型和符号表，生成具体的 C ABI 函数 |
+| `crates/z42-jit/src/client/invoke.rs` | 处理原生帧、寄存器结果、挂起顺序和调用参数 |
+| `crates/z42-jit/src/imports.rs` | 在 Cranelift 中绑定地址并声明导入签名 |
+| `src/components/bindings/helpers/registry.rs` | 为 VM 绑定具体服务 |
+| `src/components/bindings/helpers/call.rs` | 调用内建函数和模块提供者，将失败转换为 VM 异常 |
 
-**要求**: 单一改动点。加新 helper 不能让人在 3 个文件里同步签名（容易漂移）。
+`jit_builtin` 和 `jit_native_module` 通过泛型 `NativeCalls` 使用宿主服务。已解析的内建函数直接用编号，
+未解析的调用才解码名称并查找扩展注册表。后端按字节识别两个可能挂起的调用点。
+`__async_suspend` 在调用前检查待保存的继续执行状态，`__await_task` 在成功获得返回值后检查。
+挂起、异常或无返回值时都保留原目标寄存器。普通返回值在读取完全部参数后写回，因此目标可以和参数重叠。
 
-**结构**: 三个职责文件 + 按 `Instruction` 类别拆的 helper 子文件:
-
-```
-jit/helpers/
-├── mod.rs        — 共享工具（vm_ctx_ref / jit_rt / jit_module / set_exception / 数值 helper）+
-│                   VM_JIT_INTERFACE_VERSION
-├── registry.rs   — 中央注册表（单一真相源）
-│                   ├── HelperIds {fields...}     ← 一字段一 FuncId
-│                   ├── register_symbols(builder) ← 给 JITBuilder 绑名→指针
-│                   └── declare_imports(jit) -> HelperIds
-│                                                 ← 给 JITModule 声明签名
-├── value.rs      — Const* / Copy / 字符串 / get_bool
-├── arith.rs      — 算术 / 比较 / 逻辑 / 一元 / 位运算
-├── control.rs    — throw / install_catch / match_catch_type
-├── call.rs       — jit_call / jit_builtin
-├── array.rs      — Array*
-├── object.rs     — ObjNew / IsInstance / AsCast / Static* / default_of
-├── object_field.rs — FieldGet / FieldSet
-├── struct_ops.rs — struct 值类型指令（桥接共享 struct_arena）
-├── vcall.rs      — 虚调用调用侧（PIC 命中 → 编译入口；miss → 共享 resolve_vcall → 编译入口或 interp 回退）
-└── closure.rs    — load_fn / mk_clos / call_indirect
-```
-
-**与 `interp/ops/exec_*.rs` 命名对称**: 加新 IR 指令时，interp 与 JIT 改的文件名一一对应（`exec_value.rs` ↔ `helpers/value.rs`），认知负担最小。
-
-**消费者**:
-- `jit/compile/mod.rs::LazyCompiler::setup` 调 `helpers::register_symbols(&mut jit_builder)` 与 `helpers::declare_imports(&mut jit)` 各一次
-- `jit/translate/mod.rs` 通过 `pub use super::helpers::HelperIds;` 重导，逐函数翻译时消费 `HelperIds`
-
-**新增 helper 改 2 处**:
-1. `helpers/<category>.rs` 添加 `pub unsafe extern "C" fn jit_xxx(...)` 函数体
-2. `helpers/registry.rs` 添加:
-   - `HelperIds.xxx: FuncId` 字段
-   - `register_symbols` 中 `reg!("jit_xxx", category::jit_xxx);` 行
-   - `declare_imports` 返回的 `HelperIds {...}` 中 `xxx: decl!("jit_xxx", [params...], [returns...]);` 行
-
-`mod.rs` 与 `translate/` 都不需要知道 helper 列表。
-
-**`VM_JIT_INTERFACE_VERSION: u32 = 1` 作为 hook**: 当前没有运行时校验消费者——单一 JITModule 实现，bump 这个常量当 helper 集合或签名变化时即可。未来若引入第二个 JIT 后端（LLVM / wasm）或多版本 tier-up，启动时校验该值与编译期版本是否兼容，避免 cross-version helper 错配。属于"边界形式化"目标，**不引入校验代码避免过度设计**，留 hook 即可。
-
-**为什么不引入 trait**: trait object dispatch 会带来间接调用开销，违背 zero-cost helper 设计；且 helper 已经走 cranelift symbol 解析机制（按名解析），用 trait 反而绕路。保留 `extern "C"` 直调零开销，仅在边界**形态**上做形式化（HelperIds + registry），不动**调用机制**。
-
-**与 CoreCLR `ICorJitInfo` 对照**: CoreCLR 的 JIT/EE 边界是 callback-based vtable（`ICorJitInfo` 含 ~100 callback），versioned via GUID。z42 当前 ~70 helper、单实现、symbol-by-name 解析——比 ICorJitInfo 简洁但同方向（"单一边界 + 版本号"）。等需要支持多 JIT 后端时再考虑升级到 vtable 形态。
+新增入口时，需要核对客户端的参数和返回类型、编译器导入签名与宿主绑定。
+涉及生成代码的变更还要验证解释执行与 JIT 的异常、挂起和寄存器语义一致。
 
 ---
 

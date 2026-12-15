@@ -233,64 +233,40 @@ unsafe fn call_barriers(
     None
 }
 
-/// `jit_builtin`: the site's pre-resolved `BuiltinId` (or `UNRESOLVED` + the name, to
-/// resolve now — which re-checks the ext registry, as the interpreter does). The
-/// arguments are read in place from this frame's registers (`exec::call::builtins::invoke_builtin`);
-/// a void builtin leaves `dst` alone (same as interp `exec_call::builtin`).
-pub(crate) unsafe fn jit_builtin(
-    frame: *mut JitFrame, ctx: *const VmContext,
-    dst: u32,
-    builtin_id: u32,
-    name_ptr: *const u8, name_len: usize,
-    args_ptr: *const u32, argc: usize,
-) -> u8 {
-    let frame_ref = &mut *frame;
-    let arg_regs  = std::slice::from_raw_parts(args_ptr, argc);
-    let vm = vm_ctx_ref(ctx);
-    let raw_name = std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)).unwrap_or("<invalid>");
-    #[cfg(feature = "interp")]
-    if vm.exec().has_async_cont() && raw_name == "__async_suspend" {
-        return suspend::capture(vm, frame_ref, dst, raw_name, arg_regs);
+impl z42_jit::client::invoke::NativeCalls for VmContext {
+    const UNRESOLVED: u32 = crate::object::tokens::UNRESOLVED;
+
+    #[inline]
+    fn builtin(&self, id: u32, name: &str, regs: &[Value], args: &[u32]) -> Result<Option<Value>, u8> {
+        crate::exec::builtins::invoke_builtin(self, id, name, None, regs, args).map_err(|error| {
+            let module = crate::components::bindings::state::runtime(self).expect("active JIT").module();
+            let who = if name.is_empty() { self.core().runtime().builtins.name(id, "?") } else { name };
+            raised_into_exception(self, crate::exec::builtin_abi::raise(self, module, who, *error, &[]))
+        })
     }
-    let name = if builtin_id != crate::object::tokens::UNRESOLVED { "" } else { raw_name };
-    match crate::exec::builtins::invoke_builtin(vm, builtin_id, name, None, &frame_ref.regs, arg_regs) {
-        Ok(Some(v)) => {
-            #[cfg(feature = "interp")]
-            if vm.exec().has_async_cont() && raw_name == "__await_task" {
-                return suspend::capture(vm, frame_ref, dst, raw_name, arg_regs);
-            }
-            frame_ref.regs[dst as usize] = v;
-            0
+
+    fn native_module(&self, provider: &str, name: &str, regs: &[Value], args: &[u32]) -> Result<Option<Value>, u8> {
+        crate::exec::builtins::invoke_module(self, provider, name, regs, args).map_err(|error| {
+            let module = crate::components::bindings::state::runtime(self).expect("active JIT").module();
+            raised_into_exception(self, crate::exec::builtin_abi::raise(
+                self, module, &format!("{provider}::{name}"), *error, &[],
+            ))
+        })
+    }
+
+    fn capture_pending(&self, frame: &mut JitFrame<'_>, dst: u32, name: &str, args: &[u32]) -> Option<u8> {
+        #[cfg(feature = "interp")]
+        if self.exec().has_async_cont() {
+            return Some(suspend::capture(self, frame, dst, name, args));
         }
-        Ok(None) => 0,
-        Err(e) => {
-            let module = super::jit_module(ctx);
-            let who = if name.is_empty() { vm.core().runtime().builtins.name(builtin_id, "?") } else { name };
-            raised_into_exception(vm, crate::exec::builtin_abi::raise(vm, module, who, *e, &[]))
-        }
+        #[cfg(not(feature = "interp"))]
+        let _ = (frame, dst, name, args);
+        None
     }
 }
 
-/// Qualified module calls share the interpreter's provider and typed exception semantics.
-pub(crate) unsafe fn jit_native_module(
-    frame: *mut JitFrame, ctx: *const VmContext, dst: u32,
-    module_ptr: *const u8, module_len: usize, name_ptr: *const u8, name_len: usize,
-    args_ptr: *const u32, argc: usize,
-) -> u8 {
-    let frame = &mut *frame;
-    let vm = vm_ctx_ref(ctx);
-    // The translator embeds spans borrowed from validated, retained Rust Strings.
-    let provider = std::str::from_utf8_unchecked(std::slice::from_raw_parts(module_ptr, module_len));
-    let name = std::str::from_utf8_unchecked(std::slice::from_raw_parts(name_ptr, name_len));
-    let args = std::slice::from_raw_parts(args_ptr, argc);
-    match crate::exec::builtins::invoke_module(vm, provider, name, &frame.regs, args) {
-        Ok(Some(value)) => { frame.regs[dst as usize] = value; 0 }
-        Ok(None) => 0,
-        Err(error) => raised_into_exception(vm, crate::exec::builtin_abi::raise(
-            vm, super::jit_module(ctx), &format!("{provider}::{name}"), *error, &[],
-        )),
-    }
-}
+#[cfg(test)]
+pub(crate) use z42_jit::client::invoke::jit_builtin;
 
 /// A failed builtin call → the JIT's exception channel (pending exception + status 1).
 /// The thrown value comes from the shared `abi::error::raise` (same class, message and

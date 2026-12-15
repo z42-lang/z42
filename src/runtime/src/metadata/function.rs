@@ -1,7 +1,6 @@
 //! A VM's function linkage, sharing an immutable definition with its image.
 use super::sites::CodeSites;
 use super::suspend_liveness::SuspendLiveness;
-use super::SuperInstr;
 use crate::metadata::resolve::ResolvedTokens;
 use crate::object::tokens::{FnIdCell, ForwardCell, TypeKeyCell};
 use crate::{zpkg::ir, object::TypeDesc};
@@ -27,6 +26,12 @@ pub(crate) fn protected_range(
 }
 
 pub type OwnerInitCell = Arc<OnceLock<Option<Arc<TypeDesc>>>>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FusionInputs {
+    pub(crate) no_fusion: bool,
+    pub(crate) no_typed_fusion: bool,
+    pub(crate) fusion_debug: bool,
+}
 #[derive(Debug)]
 pub struct Function {
     definition: Arc<ir::Function>,
@@ -39,7 +44,10 @@ pub struct Function {
     pub direct_reader: OnceLock<super::dispatch::ic::FieldICEntry>,
     /// Epoch at which the normal module-init and owner-cctor barriers were settled.
     pub call_init_ready: AtomicU32,
-    pub fused_tails: Vec<Option<SuperInstr>>,
+    pub(crate) fusion_inputs: Option<FusionInputs>,
+    // Only the selected baseline engine knows the plan type. Never serialize it
+    // or share it with another VM through the decoded image.
+    pub(crate) baseline_plan: OnceLock<Box<dyn std::any::Any + Send + Sync>>,
     sites: OnceLock<Box<CodeSites>>,
     suspend_liveness: OnceLock<Box<SuspendLiveness>>,
 }
@@ -57,7 +65,8 @@ impl Function {
             field_forward: OnceLock::new(),
             direct_reader: OnceLock::new(),
             call_init_ready: AtomicU32::new(0),
-            fused_tails: Vec::new(),
+            fusion_inputs: None,
+            baseline_plan: OnceLock::new(),
             sites: OnceLock::new(),
             suspend_liveness: OnceLock::new(),
         }
@@ -168,7 +177,8 @@ impl Deref for Function {
 impl DerefMut for Function {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.clear_link_state();
-        self.fused_tails.clear();
+        self.fusion_inputs = None;
+        self.baseline_plan.take();
         let definition = Arc::make_mut(&mut self.definition);
         definition.block_index.clear();
         definition.branch_targets.clear();

@@ -1,6 +1,7 @@
 //! Tests for interpreter support helpers on hand-built IR.
 
-use crate::metadata::SuperInstr;
+use z42_interp::SuperInstr;
+use crate::components::bindings::baseline::tails;
 use super::*;
 use crate::zpkg::ir::{BasicBlock, ExceptionEntry, FunctionCold, Instruction, Terminator};
 use crate::zpkg::ir::ExecMode;
@@ -105,8 +106,8 @@ fn add_br_wraps_checks_tags_and_resumes_after_the_add() {
     f.blocks = vec![first, exit];
     f.reg_types = Box::new([crate::zpkg::IrType::I64; 2]);
     f.prepare();
-    let tail = SuperInstr::recognize(&f.blocks[0], &f.branch_targets[0], &f.reg_types, true).unwrap();
-    f.fused_tails = vec![Some(tail), None];
+    f.fusion_inputs = Some(crate::metadata::FusionInputs { no_fusion: false, no_typed_fusion: false, fusion_debug: false });
+    assert!(matches!(tails(&f)[0], Some(SuperInstr::AddBr { .. })));
     let module = Module::new(crate::zpkg::image::ModuleData {
         name: "T".into(), string_pool: vec![], classes: vec![], func_index: Default::default(),
     }, vec![f], Default::default());
@@ -224,8 +225,8 @@ fn ordered_comparisons_take_the_same_branch_with_or_without_typed_fusion() {
             f.reg_types = Box::new([IrType::U64, hint, IrType::Bool]);
             f.prepare();
             if let Some(enabled) = typing {
-                let tail = SuperInstr::recognize(&f.blocks[0], &f.branch_targets[0], &f.reg_types, enabled).unwrap();
-                f.fused_tails = vec![Some(tail), None, None];
+                f.fusion_inputs = Some(crate::metadata::FusionInputs { no_fusion: false, no_typed_fusion: !enabled, fusion_debug: false });
+                assert!(matches!(tails(f)[0], Some(SuperInstr::CmpBr { .. })));
             }
             let result = exec_function(&ctx, &module, &module.functions[0], &[Value::I64(-1), peer]).unwrap();
             assert!(matches!(result, ExecOutcome::Returned(Some(Value::Bool(true)))));
@@ -321,4 +322,43 @@ fn registered_module_calls_do_not_require_foreign_function_support() {
     let result = exec_function(&ctx, &module, &module.functions[0], &[]);
     assert_eq!(ctx.counters().native_calls.load(Ordering::Relaxed), 1);
     assert!(!matches!(result, Ok(ExecOutcome::Returned(_))));
+}
+
+#[test]
+fn fusion_plan_is_lazy_shared_and_invalidated_by_body_edits() {
+    use crate::exec::stack::stack_tests::test_function;
+    use crate::metadata::FusionInputs;
+    use crate::zpkg::IrType;
+
+    let mut f = test_function("T.Plan", &["long", "long"], vec![]);
+    let mut entry = block("entry");
+    entry.instructions.push(Instruction::Lt { dst: 2, a: 0, b: 1 });
+    entry.terminator = Terminator::BrCond {
+        cond: 2, true_label: "exit".into(), false_label: "exit".into(),
+    };
+    f.blocks = vec![entry, block("exit")];
+    f.reg_types = Box::new([IrType::I64, IrType::I64, IrType::Bool]);
+    f.prepare();
+    let mut options = FusionInputs { no_fusion: false, no_typed_fusion: false, fusion_debug: false };
+    f.fusion_inputs = Some(options);
+    assert!(f.baseline_plan.get().is_none());
+    std::thread::scope(|scope| {
+        let other = scope.spawn(|| tails(&f));
+        let local = tails(&f);
+        assert!(std::ptr::eq(local, other.join().unwrap()));
+        assert!(matches!(local[0], Some(SuperInstr::CmpBr { typed: true, .. })));
+    });
+    f.reg_types = Box::new([IrType::I64, IrType::I64, IrType::Bool]);
+    assert!(f.baseline_plan.get().is_none());
+    assert!(f.fusion_inputs.is_none());
+    f.prepare();
+    options.no_typed_fusion = true;
+    f.fusion_inputs = Some(options);
+    assert!(matches!(tails(&f)[0], Some(SuperInstr::CmpBr { typed: false, .. })));
+    f.blocks[0].instructions.clear();
+    f.prepare();
+    options.no_fusion = true;
+    f.fusion_inputs = Some(options);
+    assert!(tails(&f).is_empty());
+    assert!(f.baseline_plan.get().is_none());
 }
