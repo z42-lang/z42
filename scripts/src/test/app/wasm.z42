@@ -1,5 +1,5 @@
 // xtask — wasm platform backend (IPlatformBackend for browser-wasm):
-//   ① BuildProject : wasm-pack build (web + nodejs)
+//   ① BuildProject : C ABI link (web + nodejs)
 //   ② Assets       : declares js/fixtures + js/stdlib + files.json (shared driver fills)
 //   ③ RunTests     : local node + Playwright (R1–R7, Chromium headless)
 namespace Z42Xtask;
@@ -14,7 +14,7 @@ public class WasmBackend : IPlatformBackend, ITestRunnerBackend {
         return new AssetLayout(Path.Join(wasmDir, "js/fixtures"), new string[] { Path.Join(wasmDir, "js/stdlib") }, true);
     }
 
-    // ① wasm-pack build → pkg-web/ + pkg-nodejs/（设为 Z42_RUNTIME_DIR 时直接复用预构建的 runtime pack）。
+    // ① C ABI link → pkg-web/ + pkg-nodejs/（设为 Z42_RUNTIME_DIR 时直接复用预构建的 runtime pack）。
     public int BuildProject(string root) {
         string host = _deviceHost(root, "wasm");
         string rt = Environment.GetEnvironmentVariable("Z42_RUNTIME_DIR", "");
@@ -32,9 +32,7 @@ public class WasmBackend : IPlatformBackend, ITestRunnerBackend {
             Console.WriteLine("  prebuilt wasm runtime ← " + rt);
             return 0;
         }
-        int c = _wasmPackBuild(root, "web", host);
-        if (c != 0) { return c; }
-        return _wasmPackBuild(root, "nodejs", host);
+        return _wasmBuildHosts(root, host, "release");
     }
 
     // ③ Playwright R1–R7 against pkg-web/. Prefers the hermetic local node
@@ -123,19 +121,39 @@ int _wasmNodeSmokeStep(string root) {
     return _wasmRunNodeSmoke(root, nodeExe);
 }
 
-// wasm-pack build --target <web|nodejs> → <outRoot>/pkg-<target>/（wasm-bindgen 产物；runtime pack 的
-// `pkg-web/` 同形）。crate 在源码位置编
-// （Cargo.toml 相对依赖 src/runtime）；产物直接输出到宿主副本。wasm-pack 在 crate 目录里跑，cargo 找不到
-// src/runtime/.cargo，所以显式传 `--config`（`--` 之后的参数原样交给 cargo）。
-int _wasmPackBuild(string root, string target, string outRoot) {
-    if (Process.Which("wasm-pack") == null) {
-        ConsoleError.WriteLine("error: wasm-pack not on PATH (cargo install wasm-pack --locked)");
-        return 1;
+// Link exactly the same archives shipped in the runtime pack. The editable
+// host uses the same linker recipe for opt-in profiler builds.
+int _wasmBuildHosts(string root, string host, string profile) {
+    string rid = "browser-wasm";
+    int c = _componentBuildStaticLibraries(root, rid, profile);
+    if (c != 0) { return c; }
+    string cargo = _componentPlatformOut(root, rid, profile, false);
+    string native = Path.Join(host, "native");
+    Directory.Create(native);
+    File.Copy(Path.Join(cargo, "examples/libz42.a"), Path.Join(native, "libz42.a"));
+    _componentCopyStaticLibraries(root, native, rid, profile);
+    string src = _deviceHostSrc(root, "wasm");
+    string local = Path.Join(_toolsDir(root), "node/bin/node");
+    string node = File.Exists(local) ? local : "node";
+    string wasm = Path.Join(native, "z42.wasm");
+    c = _exec(new Process(node).Arg(Path.Join(src, "link/link.mjs")).Arg(native).Arg(wasm));
+    if (c != 0) { return c; }
+    // CI restores the pinned Binaryen tool. Local relinks need only rust-lld.
+    if (profile == "release" && Process.Which("wasm-opt") != null) {
+        c = _exec(new Process("wasm-opt").Arg("--all-features").Arg("-Oz").Arg(wasm).Arg("-o").Arg(wasm));
+        if (c != 0) { return c; }
     }
-    string crate = _deviceHostSrc(root, "wasm");
-    string outDir = Path.Join(outRoot, "pkg-" + target);
-    Console.WriteLine("  wasm-pack build --target " + target + " → " + outDir);
-    return _execIn(new Process("wasm-pack").Arg("build").Arg("--target").Arg(target)
-        .Arg("--out-dir").Arg(outDir).Arg("--out-name").Arg("z42_wasm").Arg("--no-typescript")
-        .Arg("--").Arg("--config").Arg(Path.Join(root, _runtimeCargoConfig())), crate);
+    foreach (var target in new string[]{ "web", "nodejs" }) {
+        string dir = Path.Join(host, "pkg-" + target);
+        if (Directory.Exists(dir)) { Directory.Delete(dir, true); }
+        Directory.Create(dir);
+        string js = File.ReadAllText(Path.Join(src, "js/z42.js"));
+        if (target == "nodejs") {
+            js = js + "\nimport {readFileSync} from 'node:fs';\nawait init(readFileSync(new URL('./z42.wasm', import.meta.url)));\n";
+        }
+        File.WriteAllText(Path.Join(dir, "package.json"), "{\"type\":\"module\"}\n");
+        File.WriteAllText(Path.Join(dir, "z42.js"), js);
+        File.Copy(wasm, Path.Join(dir, "z42.wasm"));
+    }
+    return 0;
 }

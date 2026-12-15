@@ -3,10 +3,10 @@ name = "bd.targets"
 kind = "lib"
 
 [tests.dependencies]
-"bd.mid" = { path = "../app/dist/bd.mid.zpkg" }
+"bd.mid" = { path = "../app/artifacts/debug/dist/bd.mid.zpkg" }
 
 [[bench]]
 name = "check"
 include = ["benches/check.z42"]
 [bench.dependencies]
-"bd.mid" = { path = "../app/dist/bd.mid.zpkg" }
+"bd.mid" = { path = "../app/artifacts/debug/dist/bd.mid.zpkg" }

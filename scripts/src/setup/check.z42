@@ -47,20 +47,9 @@ int _setupCheck(string os) {
 }
 
 // wasm 工具 min 版本真校验。
-// wasm-pack 的 presence 由 _setupWasm(check) 负责，这里只在已安装时比版本；
 // wasm-tools 是可选工具，同样仅在场时比版本。
 int _checkWasmToolMins(TomlValue toml) {
     int fail = 0;
-    string wpm = _scalarStr(toml.Get("build").Get("wasm").Get("wasm_pack_min"));
-    if (_have("wasm-pack")) {
-        string v = _nthWord(_cmdOut("wasm-pack", new string[]{ "--version" }), 1);
-        if (v.Length > 0 && _verKey(v) < _verKey(wpm)) {
-            ConsoleError.WriteLine("  ✗ wasm-pack " + v + " < versions.toml min " + wpm);
-            fail = fail + 1;
-        } else {
-            Console.WriteLine("  ✓ wasm-pack " + v + " (≥ " + wpm + ")");
-        }
-    }
     string wtm = _scalarStr(toml.Get("build").Get("wasm").Get("wasm_tools_min"));
     if (_have("wasm-tools")) {
         string v2 = _nthWord(_cmdOut("wasm-tools", new string[]{ "--version" }), 1);

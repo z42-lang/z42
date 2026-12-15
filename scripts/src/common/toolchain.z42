@@ -95,7 +95,7 @@ string _runtimeManifest() { return "src/runtime/Cargo.toml"; }
 // platform crates (apphost / wasm / ios / android) — all share target-dir artifacts/build/runtime
 // (cargo separates them by <profile>/ vs <triple>/<profile>/ and per-crate artifact names).
 // cargo finds .cargo/config.toml by walking up from its *cwd*, never from --manifest-path,
-// and src/toolchain/** is not under src/runtime — so every cargo call, including wasm-pack /
+// and src/toolchain/** is not under src/runtime — so every cargo call, including rust-lld /
 // cargo-ndk run inside a platform crate dir, names the config explicitly (--config).
 string _runtimeCargoConfig() { return "src/runtime/.cargo/config.toml"; }
 

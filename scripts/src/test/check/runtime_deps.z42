@@ -8,7 +8,7 @@ using Std.IO;
 string[] _runtimeDepsForbiddenLines(string treeOut) {
     List<string> bad = new List<string>();
     foreach (var raw in treeOut.Replace("\r\n", "\n").Split("\n")) {
-        if (raw.Contains("cranelift") || raw.Contains("z42-jit")) {
+        if (raw.Contains("cranelift") || raw.Contains("z42-jit") || raw.Contains("wasm-bindgen")) {
             bad.Add(raw);
         }
     }
@@ -18,7 +18,6 @@ string[] _runtimeDepsForbiddenLines(string treeOut) {
 int _checkRuntimeDeps() {
     string root = _root();
     string runtimeToml = Path.Join(root, "src/runtime/Cargo.toml");
-    string wasmToml = Path.Join(root, "src/toolchain/workload/wasm/platform/Cargo.toml");
 
     ProcessResult interp = new Process("cargo")
         .Arg("tree").Arg("--locked").Arg("-p").Arg("z42")
@@ -34,7 +33,8 @@ int _checkRuntimeDeps() {
 
     ProcessResult wasm = new Process("cargo")
         .Arg("tree").Arg("--locked")
-        .Arg("--manifest-path").Arg(wasmToml)
+        .Arg("--manifest-path").Arg(runtimeToml).Arg("-p").Arg("z42")
+        .Arg("--no-default-features").Arg("--features").Arg("wasm-static")
         .Arg("--target").Arg("wasm32-unknown-unknown")
         .Arg("--edges").Arg("normal,build")
         .WorkingDirectory(root)
@@ -49,7 +49,7 @@ int _checkRuntimeDeps() {
     if (badInterp.Length > 0 || badWasm.Length > 0) {
         foreach (var line in badInterp) { ConsoleError.WriteLine("  [interp-only] " + line); }
         foreach (var line in badWasm) { ConsoleError.WriteLine("  [wasm32]      " + line); }
-        ConsoleError.WriteLine("ERROR: JIT dependency present in interpreter publication graph");
+        ConsoleError.WriteLine("ERROR: JIT or wasm-bindgen dependency present in interpreter publication graph");
         return 1;
     }
 

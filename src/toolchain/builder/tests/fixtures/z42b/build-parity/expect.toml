@@ -6,13 +6,13 @@ args = ["build", "{case}/z42.toml", "--quiet", "--no-incremental"]
 exit = 0
 output_not_contains = ["compiled:"]
 exists = [
-    "dist/parity-app.zpkg",
-    "dist/parity-app.runtimeconfig.toml",
+    "artifacts/debug/dist/parity-app.zpkg",
+    "artifacts/debug/dist/parity-app.runtimeconfig.toml",
     "artifacts/debug/generated/__gen$Outer$fld$Outer$_inner$augment.z42",
 ]
 file_contains = [
-    ["dist/parity-app.runtimeconfig.toml", "gc-mode = \"stw\""],
-    ["dist/parity-app.runtimeconfig.toml", "env = \"dev\""],
+    ["artifacts/debug/dist/parity-app.runtimeconfig.toml", "gc-mode = \"stw\""],
+    ["artifacts/debug/dist/parity-app.runtimeconfig.toml", "env = \"dev\""],
     ["artifacts/debug/generated/__gen$Outer$fld$Outer$_inner$augment.z42", "Ping("],
 ]
 

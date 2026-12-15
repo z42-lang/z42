@@ -12,14 +12,14 @@
 
 ## 谁拥有生成器
 
-生成逻辑住在三个 workload 包里，而不是 launcher 自己：
+移动端与浏览器由三个 workload 包生成，桌面由 launcher 生成 CMake 工程。
 
 | RID 类别 | 入口 | 源 |
 |---|---|---|
 | `ios-*` / `iossim-*` | `Z42.Workload.Ios.IosExport.Generate` | `src/toolchain/workload/ios/appbuilder/export.z42` |
 | `android-*` | `Z42.Workload.Android.AndroidExport.Generate` | `src/toolchain/workload/android/appbuilder/export.z42` |
 | `browser-wasm` | `Z42.Workload.Wasm.WasmExport.Generate` | `src/toolchain/workload/wasm/appbuilder/export.z42` |
-| 桌面 RID | —— | 报错：桌面没有 IDE 工程可导出，改用 `z42 publish` |
+| 桌面 RID | `_desktopProject` | `src/toolchain/launcher/src/launcher_desktop.z42` |
 
 `launcher_export.z42` 只做四件事：定位工程清单、按优先级解析配置、定位已构建产物与平台 SDK 目录、
 按 RID 类别调对应的 `Generate`。
@@ -43,10 +43,10 @@
 段名用 `[platform.ios]` 而不是 `[export.ios]`：`platform` 表达「这个工程针对此平台」，
 即使不导出工程，平台参数（最低系统版本之类）也适用。
 
-输出目录：`--output`，缺省 `<工程目录>/<name>-{ios,android,wasm}`。
+输出目录：`--output`，缺省 `<工程目录>/projects/<rid>`。
 
 平台 SDK 目录：`<SDK 根>/runtimes/<rid>/<ver>/`。`<ver>` 取 `--sdk-ver`，
-缺省 ios/android 用 `[project].version`，wasm 由 SDK 清单的发行标签解析。
+各平台默认使用 SDK 清单中的发行标签。
 
 ## 生成的工程
 
@@ -91,8 +91,7 @@
 
 `MainActivity.kt` 在后台调用 `Z42VM.runApp("app.zpkg")`，由 `AssetManager` 回调直接读取 APK 中的文件。应用可以给回调配置私有可写目录，文件缺失时再读 APK。stdout 进 logcat。
 
-将 Android workload 构建的 `z42vm-release.aar` 放进导出工程的 `app/libs/`。AAR 提供 JNI 绑定、Runtime 与标准库，应用在自己的 assets 里提供入口和私有依赖。见[分发](workload-distribution.md)。
-
+完整导出包含 Android workload 的 `z42vm` Gradle 模块和 wrapper，并按 RID 选择 ABI。应用的 assets 提供入口与私有依赖。只需要编辑工程结构时可以使用 `--skeleton`。见[分发](workload-distribution.md)。
 
 ### WASM
 
@@ -102,7 +101,8 @@
   index.js                             ← 预取包和配置 → 建 VM → 加载 app.zpkg → 跑入口
   app.zpkg                             ← 已构建的 packed 应用包
   app.runtimeconfig.toml              ← 应用的运行配置（如有）
-  z42_wasm.js / z42_wasm_bg.wasm       ← 从平台 SDK 拷（若已装）
+  link/link.mjs + link/components.rs     ← 本地重链接，发布时省略
+  z42.js / z42.wasm                    ← 从平台 SDK 拷（若已装）
   stdlib-resolver.js                  ← 从 wasm workload 拷（若已装）
   libs/*.zpkg + libs/files.json        ← 应用依赖，供浏览器端 resolver 按名解析
 ```

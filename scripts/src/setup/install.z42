@@ -6,7 +6,7 @@
 //     android = rust targets + cargo-ndk + JDK check + build SDK (cmdline-tools
 //               + platforms;<p> + build-tools;<bt> + platform-tools + ndk;<ver>)
 //     ios     = rust targets (+ extra host slice) + Xcode check
-//     wasm    = rust targets + wasm-pack + hermetic node（wasm 测试面必备）
+//     wasm    = rust targets + rust-lld + hermetic node（wasm 测试面必备）
 //   用到才装 — 重型/兜底依赖，消费步骤检测缺失后自动装，零命令面：
 //     android emulator tier（emulator + system-image + AVD + Gradle，~4GB）
 //       → `test app android run`（`_runAndroidTesthost`）自动装
@@ -300,7 +300,7 @@ int _setupIos(string root, TomlValue toml, string mode) {
 
 // ── wasm ───────────────────────────────────────────────────────────────────
 
-// wasm 平台必备：rust targets + wasm-pack + hermetic node（wasm 测试面 pkg-nodejs smoke + Playwright
+// wasm 平台必备：rust targets + rust-lld + hermetic node（wasm 测试面 pkg-nodejs smoke + Playwright
 // 没有 node 跑不了）。mode: "install" | "check"。
 int _setupWasm(string root, TomlValue toml, string mode, bool force) {
     Console.WriteLine("── wasm ──");
@@ -308,7 +308,6 @@ int _setupWasm(string root, TomlValue toml, string mode, bool force) {
     foreach (var t in _vgetList(toml, "platform.wasm.rust_targets")) {
         int c = _ensureRustTarget(t, mode); if (c != 0) { rc = c; }
     }
-    int cc = _ensureCargoInstall("wasm-pack", "wasm-pack", mode); if (cc != 0) { rc = cc; }
     if (mode == "check") {
         int kc = _checkWasmNode(root, toml); if (kc != 0) { rc = kc; }
     } else {

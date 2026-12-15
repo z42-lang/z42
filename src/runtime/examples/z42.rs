@@ -11,3 +11,7 @@ fn register() -> anyhow::Result<()> {
     unsafe { z42::components::abi::register_static_component(z42::components::abi::JIT_COMPONENT, z42_jit::component::z42_jit_init)?; }
     Ok(())
 }
+
+#[cfg(target_arch = "wasm32")]
+#[path = "z42/web.rs"]
+mod web;

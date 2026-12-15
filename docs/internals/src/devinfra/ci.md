@@ -315,7 +315,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
   矩阵同时覆盖 `linux-x64`（SysV x86_64）、`linux-arm64`（AArch64）和 `windows-x64`（Win64）三种调用约定，复用同一份 `goldens.tar`。
 - **Tier-2 测试复用 `package-*` 的 runtime pack**：`package-wasm` / `package-ios` / `package-android` 打包时顺带上传
   `runtime-pack-*` artifact，下游 `test-wasm` / `test-ios` / `test-android` 通过 `Z42_RUNTIME_DIR` 直接复用预构建产物，
-  不再安装交叉 Rust target、`wasm-pack`、`wasm-opt` 或 `cargo-ndk`；PR 上跑快速冒烟，schedule / dispatch 跑 3 shard 全量语料。
+  不再安装交叉 Rust target、`rust-lld`、`wasm-opt` 或 `cargo-ndk`；PR 上跑快速冒烟，schedule / dispatch 跑 3 shard 全量语料。
 - `platform_package` 在 `platform` 验证、定期 / 手动运行和需要发布的 main push 上选择全部平台包。
   `host_package` 还响应 `sdk_checks`，用打包的桌面 SDK 验证夹具与示例。
   main push 使用 nightly 的累计 SDK 差异。确认 `sdk=false` 时只按验证职责打包，未知结果保留发布所需的归档。

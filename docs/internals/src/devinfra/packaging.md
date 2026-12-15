@@ -45,7 +45,7 @@ Windows 完整 SDK 的 `native/` 包含 `z42.dll`、`z42_interp.dll`、`z42_jit.
 
 桌面 runtime 同时提供动态闭包和最终 C 静态归档。最终嵌入 target 是同一运行时包的 examples/z42.rs，通过 static-embedding feature 链接运行时及独立后端 rlib，不增加包装 Cargo 包；调用方先调用 z42_linked_components_init。自定义分配器与 dhat 使用最终静态宿主 z42vm_static，避免改变动态组件的分配契约。
 
-平台链接形式分别验证：Linux/macOS/Windows 与 Android 提供静态、动态两种形式；iOS 按 RID 提供 libz42.a 和 z42.framework，不在 runtime 包重复发布 XCFramework。SwiftPM 的静态适配封装由 workload 在本地生成。Browser WASM 提供静态归档及 wasm-bindgen 模块。不支持 JIT 的平台不编译 JIT/Cranelift。
+平台链接形式分别验证：Linux/macOS/Windows 与 Android 提供静态、动态两种形式；iOS 按 RID 提供 libz42.a 和 z42.framework，不在 runtime 包重复发布 XCFramework。SwiftPM 的静态适配封装由 workload 在本地生成。Browser WASM 提供静态归档及 C ABI 模块。不支持 JIT 的平台不编译 JIT/Cranelift。
 
 静态封装从同一 Cargo 图的 JSON `compiler-artifact` 与 `build-script-executed` 记录读取依赖目录、宿主 proc-macro 目录和原生库搜索目录；不依赖 Cargo 内部的 `deps/` 布局。构建记录保留在构建目录，不随运行时包分发。 Android 的 cargo-ndk 会消费这些消息，因此静态构建通过透明的 Cargo 可执行文件转发器同时记录原始 stdout；元数据预检、编译参数、NDK 环境及退出码仍由原工具处理。转发器是宿主构建工具，不属于运行时包。
 
@@ -202,7 +202,7 @@ source-identity 只比「拷进来的东西和源一不一致」，管不到「�
 | 桌面 workload | `manifest.toml` + `apphost-<rid>` |
 | iOS | tooling 提供 Swift 源码与 Package.swift。runtime 提供 libz42.a、z42.framework、`native/include/`（C 头与 `module.modulemap`）和 libs/。检查 Framework 的 arm64 架构、真机/模拟器平台、@rpath 身份与签名。XCFramework 由安装器组装 |
 | Android | tooling 提供 Gradle 工程、Kotlin 门面和 JNI 桥。runtime 提供 `libz42.{so,a}`（用 `file` 检查 `.so` 架构）、`native/include/` 和 `libs/` |
-| wasm | tooling：`package.json`、`js/`；runtime：`z42_wasm_bg.wasm`（`wasm-tools validate` 通过且有导出）、`libz42.a`、`pkg-web/`、`pkg-nodejs/`、`libs/` |
+| wasm | tooling：`package.json`、`js/`；runtime：`z42.wasm`（`wasm-tools validate` 通过且有导出）、`libz42.a`、`pkg-web/`、`pkg-nodejs/`、`libs/` |
 
 读外部工具输出失败即判红并提示该装什么——「没装就跳过」等于没有门。
 

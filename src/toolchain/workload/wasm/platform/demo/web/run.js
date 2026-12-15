@@ -9,7 +9,7 @@
 // Serve the wasm/ directory over HTTP (file:// URLs cannot load .wasm)
 // and open this demo's index.html. See docs/workflow/building/wasm.md.
 
-import init, { Z42VM } from '../../pkg-web/z42_wasm.js';
+import init, { Z42VM } from '../../pkg-web/z42.js';
 import { bundleStdlibBrowser } from '../../js/stdlib-resolver.js';
 
 const ZPKG_URL    = new URL('../../js/fixtures/hello.zpkg', import.meta.url);
@@ -28,8 +28,8 @@ function append(line) {
 }
 
 async function main() {
-    // wasm-pack `--target web` requires an explicit init() to fetch + instantiate
-    // z42_wasm_bg.wasm before any exported class is touched.
+    // The Web host requires an explicit init() to fetch + instantiate
+    // z42.wasm before any exported class is touched.
     await init();
 
     const resolver = await bundleStdlibBrowser(STDLIB_URL);

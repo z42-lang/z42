@@ -19,7 +19,7 @@ z42c 在构建宿主上生成 `.zbc` 或 `.zpkg`，各平台宿主加载这些�
 | 桌面 | 无 | C 宿主从[统一 C SDK](https://github.com/z42-lang/z42/blob/main/src/runtime/include/README.md)的 `z42.h` 使用 Runtime |
 | iOS | [Swift](https://github.com/z42-lang/z42/blob/main/src/toolchain/workload/ios/README.md) | Swift 门面经 `Z42VMC` 模块调用 C ABI |
 | Android | [Kotlin](https://github.com/z42-lang/z42/blob/main/src/toolchain/workload/android/README.md) | Kotlin 门面经 JNI 桥调用 C ABI |
-| Wasm | [TypeScript](https://github.com/z42-lang/z42/blob/main/src/toolchain/workload/wasm/README.md) | JS 门面经 wasm-bindgen 调用 Runtime 的 Rust 宿主接口 |
+| Wasm | [TypeScript](https://github.com/z42-lang/z42/blob/main/src/toolchain/workload/wasm/README.md) | JS 门面调用 Runtime 的 `z42_host_*` C ABI |
 
 ## 共同 facade 形态
 

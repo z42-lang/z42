@@ -9,8 +9,8 @@
 
 | 功能 | 入口 / 文件 |
 |------|-----------|
-| `Z42VM` wasm-bindgen 入口 | `platform/src/lib.rs` |
-| 值 / 错误 / resolver 的 JS 桥 | `platform/src/{value,error,resolver}.rs` |
+| `Z42VM` C ABI 入口 | `../../../runtime/examples/z42/web.rs` |
+| 值 / 错误 / resolver 的 JS 桥 | `platform/js/z42.js` |
 | JS 入口 + TS 类型 | `platform/js/index.js`、`platform/js/index.d.ts` |
 | stdlib resolver（`bundleStdlibNode` / `bundleStdlibBrowser` / `bundleApplicationBrowser`） | `platform/js/stdlib-resolver.js` |
 | 发布 / 导出管线（`: WorkloadBase`） | `appbuilder/WasmWorkload.z42`、`appbuilder/export.z42` |
@@ -54,12 +54,12 @@ finally { vm.dispose(); }
 构建与 demo：
 
 ```bash
-rustup target add wasm32-unknown-unknown && cargo install wasm-pack --locked
+rustup target add wasm32-unknown-unknown
 ./xtask build stdlib
-./xtask test app wasm build      # wasm-pack web + nodejs
+./xtask test app wasm build      # rust-lld web + nodejs
 ./xtask test app wasm assets     # fixtures + stdlib + files.json
 ./xtask setup --os wasm        # 本地缺 Node 时（装到 artifacts/tools/node）
-node src/toolchain/workload/wasm/platform/demo/node/run.js     # 期望 [host] hello, world
+./xtask test app wasm smoke     # 期望 [host] hello, world
 ```
 
 浏览器 demo：`platform/demo/web/index.html`，配任一静态服务器。
@@ -92,7 +92,7 @@ build + assets + pkg-nodejs Node smoke + headless chromium 的 Playwright R1–R
 |------|------|
 | `appbuilder/` | workload handler + export |
 | `template/` | `export` 渲染进用户工程的脚手架 |
-| `platform/Cargo.toml` + `src/` | wasm crate（cdylib + wasm-bindgen） |
+| `platform/link/` | C ABI 组件注册与静态链接 |
 | `platform/js/` | npm package surface（`@z42/wasm`） |
 | `platform/demo/` | Node / 浏览器 hello-world demo |
 | `platform/tests/` | Playwright 测试 |

@@ -44,6 +44,17 @@ z42d serve web
 
 上传整个 `web/`，保留 `index.html`、`index.js`、`app.zpkg`、`z42.js`、`z42.wasm` 和依赖的相对路径。
 需要自行修改 HTML 和启动脚本时，用 `z42 export --rid browser-wasm -o web-project` 生成可编辑工程。
-请将编辑中的工程与发布目录分开。
+请将编辑中的工程与发布目录分开。省略 `-o` 时，导出工程位于 `projects/browser-wasm/`。
+
+## 可选的本地堆分析
+
+默认的 `z42.wasm` 包含解释器和压缩组件。需要堆分析时，在导出的工程中运行以下命令。将 `NATIVE` 设置为同一 SDK 版本的 `runtimes/browser-wasm/<版本>/native` 目录。重链接需要 Node.js 18 或更高版本、Rust 和 `wasm32-unknown-unknown` 目标。
+
+```sh
+rustup target add wasm32-unknown-unknown
+node link/link.mjs "$NATIVE" z42.wasm --profiler
+```
+
+去掉 `--profiler` 重新运行即可恢复默认组件。再次导出会更新运行时文件。发布命令使用 SDK 默认模块。
 
 下一章将程序导出为 [iOS 与 Android 工程](mobile.md)。

@@ -18,7 +18,7 @@
 //   · 副本里其余的东西（gradle / Xcode / npm 的产物与缓存）**不动** —— 增量同步的意义就是让
 //     这些缓存继续生效，且路径固定，可以直接用 Android Studio / Xcode 打开副本调试。
 //
-// Rust crate（平台目录下的 `rust/`、wasm 的 crate 本体）**不在副本里编**：它们的 Cargo.toml 用相对路径
+// Rust crate（平台目录下的 `rust/`）**不在副本里编**：它们的 Cargo.toml 用相对路径
 // 依赖 `src/runtime`，拷走就断。native 构建仍从源码位置跑（中间产物本就在 artifacts/build/runtime），
 // 只把最终产物（pkg-web / .so / xcframework）的输出目录指到副本里。
 namespace Z42Xtask;

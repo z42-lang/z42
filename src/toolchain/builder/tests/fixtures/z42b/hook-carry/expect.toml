@@ -4,7 +4,7 @@ args = ["build", "{case}/lib/hooks/z42.z42.toml"]
 exit = 0
 [[step]]
 args = ["build", "{case}/z42.toml"]
-env = { Z42_PLUGINS = "{case}/lib/hooks/dist" }
+env = { Z42_PLUGINS = "{case}/lib/hooks/artifacts/debug/dist" }
 exit = 0
 output_contains = [
     "HOOK-CARRY-SMOKE: carried BeforeCompile ran",

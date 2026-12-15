@@ -118,7 +118,7 @@ JIT 的依赖仅在 Linux/macOS/Windows/Android 的 x64/arm64 target 与 iOS sim
 | iOS | 静态链接所需模块并登记；压缩使用独立模块的静态归档 | 应用预先部署的可信运行时 Framework 与脚本请求的 native 扩展是两类契约；后者禁止，不能以组件装载绕过 |
 | Browser WASM | 为 `wasm32-unknown-unknown` 编译 Rust 库或包含 WASM 对象的 `.a`，链接生成生产 release `.wasm`；需要额外能力时用静态库重新链接 | 默认产品只带运行所需模块，不包含 profiler/debug 等开发组件；独立动态 WASM 模块加载尚未实现 |
 
-WASM 的 `.a` 是供链接器消费的归档，不能由浏览器实例化；`.rlib` 是 Rust 构建输入，也不能当作对外 C 静态库。静态链接的最终交付物仍是 `.wasm`，所需 core、解释器和模块代码已在链接期确定。`wasm-pack` / wasm-bindgen 生成的 JS 加最终 `.wasm` 包，不表示运行时已经支持独立动态库。LLVM 的 [WASM 链接器说明](https://lld.llvm.org/WebAssembly.html)区分了对象链接、imports/exports 与实验性的动态链接约定。
+WASM 的 `.a` 是供链接器消费的归档，不能由浏览器实例化；`.rlib` 是 Rust 构建输入，也不能当作对外 C 静态库。静态链接的最终交付物仍是 `.wasm`，所需 core、解释器和模块代码已在链接期确定。JS 宿主 加最终 `.wasm` 包，不表示运行时已经支持独立动态库。LLVM 的 [WASM 链接器说明](https://lld.llvm.org/WebAssembly.html)区分了对象链接、imports/exports 与实验性的动态链接约定。
 
 WASM 最终产品的默认发布契约是**最小生产 release**：只链接应用运行必需的 core、选定执行后端和所需库。profiler、debugger、开发测试宿主等能力不进入默认依赖闭包，也不通过导出或注册入口意外保活。`--release` 只选择构建优化配置，不能代替组件裁剪；把开发组件链接进去后仅关闭运行期开关，不满足这一契约。
 

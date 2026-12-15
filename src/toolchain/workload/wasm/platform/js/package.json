@@ -15,13 +15,13 @@
   ],
   "exports": {
     ".": {
-      "node": "./pkg-nodejs/z42_wasm.js",
-      "browser": "./pkg-web/z42_wasm.js",
-      "default": "./pkg-web/z42_wasm.js",
+      "node": "./pkg-nodejs/z42.js",
+      "browser": "./pkg-web/z42.js",
+      "default": "./pkg-web/z42.js",
       "types": "./index.d.ts"
     },
-    "./node": "./pkg-nodejs/z42_wasm.js",
-    "./web": "./pkg-web/z42_wasm.js",
+    "./node": "./pkg-nodejs/z42.js",
+    "./web": "./pkg-web/z42.js",
     "./stdlib-resolver": "./stdlib-resolver.js"
   },
   "engines": {
@@ -29,5 +29,5 @@
   },
   "license": "TBD",
   "private": true,
-  "_comment": "Built artifacts in pkg-web/ and pkg-nodejs/ are produced by build.sh via wasm-pack. stdlib/*.zpkg is copied in from the stdlib flat view (artifacts/intermediate/libraries/flat/release/)."
+  "_comment": "Built artifacts in pkg-web/ and pkg-nodejs/ are produced by build.sh via rust-lld. stdlib/*.zpkg is copied in from the stdlib flat view (artifacts/intermediate/libraries/flat/release/)."
 }

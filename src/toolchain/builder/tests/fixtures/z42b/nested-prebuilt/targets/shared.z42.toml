@@ -6,4 +6,4 @@ kind = "lib"
 name = "check"
 include = ["benches/check.z42"]
 [bench.dependencies]
-"bd.mid" = { path = "../app/dist/bd.mid.zpkg", deploy = "shared" }
+"bd.mid" = { path = "../app/artifacts/debug/dist/bd.mid.zpkg", deploy = "shared" }

@@ -5,7 +5,7 @@
 // the report. It does NOT build native code: the platform runtime is a PREBUILT runtime pack
 // (the same `z42-runtime-<ver>-<rid>` layout `z42 workload install` lays under
 // `<SDK>/runtimes/<rid>/<ver>/`) that z42b beds into the host project — z42b never invokes
-// cargo / wasm-pack / cargo-ndk and knows no repo layout. The pack comes from env Z42_RUNTIME_DIR
+// cargo / rust-lld / cargo-ndk and knows no repo layout. The pack comes from env Z42_RUNTIME_DIR
 // (any directory: an SDK install, a CI package dir, a local build), defaulting to the runtime
 // pack installed in the SDK. Everything else is handed in explicitly too (--out, --project,
 // --report-dir, --node-bin, Z42_LIBS, …).
@@ -127,13 +127,13 @@ string _highestVersionDir(string dir, Func<string, bool> accept) {
 
 // Bed the prebuilt runtime pack into where the platform driver expects it. Layout contract = the
 // runtime pack's own (`z42 workload install` beds the same files into the workload project):
-//   browser-wasm : <rt>/pkg-web/{z42_wasm.js,z42_wasm_bg.wasm}   → <out>/   (browser-fetched, not via VFS)
+//   browser-wasm : <rt>/pkg-web/{z42.js,z42.wasm}   → <out>/   (browser-fetched, not via VFS)
 //   ios          : <rt>/native/{archives,include/}             → <project>/Z42VM.xcframework
 //   android      : <rt>/native/{*.so,include/}                   → JNI libraries and Gradle's include reference
 int _bedRuntime(string rid, string rt, string project, string outDir) {
     if (rid == "browser-wasm") {
         string pkg = Path.Join(rt, "pkg-web");
-        foreach (var f in new string[] { "z42_wasm.js", "z42_wasm_bg.wasm" }) {
+        foreach (var f in new string[] { "z42.js", "z42.wasm" }) {
             string src = Path.Join(pkg, f);
             if (!File.Exists(src)) { ConsoleError.WriteLine("z42b: runtime pack missing " + src); return 1; }
             File.Copy(src, Path.Join(outDir, f));

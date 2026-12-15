@@ -111,7 +111,6 @@ xcode_min          = "16.0"             # 真比较（`xtask setup` / `setup che
 extra_rust_targets = ["aarch64-apple-darwin"]   # `swift test` host slice (跑 unit tests，不是部署 target)
 
 [build.wasm]
-wasm_pack_min   = "0.12"
 wasm_tools_min  = "1.0"     # Bytecode Alliance wasm-tools CLI (validate + print); CI: cargo install wasm-tools --locked
 # rust target wasm32-unknown-unknown 在 [platform.wasm].rust_targets
 

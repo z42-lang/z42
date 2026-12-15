@@ -43,7 +43,7 @@ z42c 还有一组 `--dump-*` 编译阶段转储开关，面向改编译器本身
 ```console
 $ z42c build
 cached: 0/1 files
-wrote -> ./dist/hello.zpkg (indexed, 1 zbc)
+wrote -> ./artifacts/debug/dist/hello.zpkg (indexed, 1 zbc)
 cache -> ./artifacts/debug/.cache (1 files)
 ```
 
@@ -156,12 +156,10 @@ z42b 编译为 `z42.builder.zpkg`，用户通过 launcher 到达它的命令：
 | `bench` | `z42 bench` | 同上 |
 | `clean` | `z42 clean` | 同上 |
 | `publish` | `z42 publish` | launcher 先解析已安装 workload 的 apphost，再转发 |
-| `build` | `z42 build`（仅工作区目标） | 单工程的 `z42 build` 走 z42c；工作区目标按 `default_members` 逐成员建，见 [`z42` · 工作区](cli-z42.md#工作区) |
-| `export` | — | 供编排方使用；用户面的 `z42 export` 由 launcher 实现 |
+| `build` | `z42 build --rid <rid>` | 显式 RID 使用构建编排。普通单工程及工作区构建交给 z42c |
+| `export` / `run` | 对应的启动器命令 | 交给同一 SDK 的 `z42`，支持相同的目标平台选项 |
 
-直接敲 `z42b <verb>` 时旗标与 `z42 <verb>` 一致，只有 `publish` / `export` 两处差别：
-`z42b publish` 的 `--rid` 不会默认到宿主（要默认得走 `z42 publish`），`z42b export`
-只认 `--rid` 与 `--release`、不接受 `--bundle-id` / `--app-id` / `--entry` 那组旗标。
+`z42b publish` 直接发布桌面应用时需要指定 `--rid`。使用 `z42 publish` 可以默认选择宿主。显式指定移动端或浏览器 RID 时，由启动器负责发布。
 
 `z42b build <workspace> --package-jobs <n>` 与工作区的 `z42 build` 共用显式图和预算规则；
 默认 `n=1`，每个图 worker 的文件级预算为 `1`。z42b 的显式图没有进程内缺省，恒用隔离 worker。
@@ -235,7 +233,7 @@ stdout 返回 JSON 数组，每项含本地文件的 `uri` 与标识符的 `rang
   "type": "z42",
   "request": "launch",
   "name": "Debug the package",
-  "program": "${workspaceFolder}/dist/app.zpkg",
+  "program": "${workspaceFolder}/artifacts/debug/dist/app.zpkg",
   "sourceRoot": "${workspaceFolder}",
   "cwd": "${workspaceFolder}",
   "args": []

@@ -179,7 +179,7 @@ graph TD
 工具链依赖按「没有它，那个平台的构建/测试能不能跑」分两层：
 
 - **平台必备**——`setup --os <p>` 显式装。android = rust targets + cargo-ndk + JDK +
-  build-tier SDK；ios = rust targets + Xcode 检查；wasm = rust targets + wasm-pack + hermetic node。
+  build-tier SDK；ios = rust targets + Xcode 检查；wasm = rust targets + rust-lld + hermetic node。
   **无 `--os` = 只管当前 host 的基础**，不铺开装交叉栈（交叉平台栈一律显式 opt-in）。
 - **用到才装**——重型 / 兜底依赖零命令面，消费步骤检测到缺失后自动装：android emulator tier
   （emulator + system-image + AVD + Gradle，约 4 GB）由 `test app android run` 安装，

@@ -41,7 +41,7 @@ Rust crate 仍从源码位置编，产物输出到副本（见[产物布局 §3]
 | step | 做什么 |
 |---|---|
 | `stage` | 只同步宿主工程副本（其余 step 开头也会做；CI 预装 node 依赖前单独调） |
-| `build` | 构建平台原生工程（apphost / wasm-pack / xcframework / AAR） |
+| `build` | 构建平台原生工程（apphost / rust-lld / xcframework / AAR） |
 | `assets` | 编 R1–R7 fixture → `.zpkg`，收 stdlib zpkg 进平台 bundle（wasm 还写 `files.json`） |
 | `run` | 跑测试（C ABI harness / Playwright / `xcodebuild test` / emulator） |
 
@@ -57,32 +57,32 @@ Rust crate 仍从源码位置编，产物输出到副本（见[产物布局 §3]
 最容易的一个：不需要模拟器。
 
 ```bash
-./xtask setup --os wasm       # wasm-pack + wasm32-unknown-unknown + 本地 Node LTS
+./xtask setup --os wasm       # rust-lld + wasm32-unknown-unknown + 本地 Node LTS
 ./xtask test app wasm         # 三段全跑
 ```
 
 `setup --os wasm` 把 Node 装到 `artifacts/tools/node`（版本由 `versions.toml`
 `[toolchain.node].version` 钉住）；PATH 上已有满足 `min_version` 的 node 也行，两者皆缺时
-测试步骤会自动装。Rust 1.88+ 装 `wasm-pack` 必须带 `--locked`，否则 `cargo-platform` 版本冲突。
+测试步骤会自动装。链接器 rust-lld 随 Rust 工具链提供。
 
 分段跑：
 
 ```bash
-./xtask test app wasm build     # wasm-pack web + nodejs → pkg-web/ pkg-nodejs/
+./xtask test app wasm build     # rust-lld web + nodejs → pkg-web/ pkg-nodejs/
 ./xtask test app wasm assets    # fixtures + stdlib + files.json
 ```
 
 `run` 段做 `npm install` + `playwright install chromium`（首次约 280 MB）再跑 R1–R7，
 JUnit 落 `artifacts/reports/tests/wasm/junit.xml`。
 
-`pkg-web/`（浏览器）与 `pkg-nodejs/`（Node）是标准 wasm-bindgen npm 包，宿主 `import` 后加载
+`pkg-web/`（浏览器）与 `pkg-nodejs/`（Node）是共享 C ABI 的 ES 模块，宿主 `import` 后加载
 `.zpkg` + `js/stdlib/`。JS / TS API 与错误码见 `src/toolchain/workload/wasm/README.md`。
 可跑的最小示例见[在浏览器中运行 z42](https://z42-lang.github.io/z42/learn/platforms/wasm.html)。
 导出后用 `z42d serve` 本地预览。工具链的浏览器验证由 `xtask test app wasm run` 运行。
 
 | 症状 | 原因 |
 |---|---|
-| `wasm-pack: command not found` | 前置没装 |
+| `node: command not found` | 前置没装 |
 | `fixture missing: hello.zpkg` / `stdlib libs dir not found` | `assets` 段没跑，或 §0 没做 |
 | `Z42VMError: undefined function ...` | `js/stdlib/` 是空的，重跑 `build` + `assets` |
 | DevTools 报 `Failed to load module` / MIME 错 | 服务器没给 `.wasm` 送 `application/wasm` |

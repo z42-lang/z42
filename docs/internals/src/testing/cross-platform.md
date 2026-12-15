@@ -63,7 +63,7 @@ public class AssetLayout {
 
 | 阶段 | 框架做（一份） | backend 做 |
 |---|---|---|
-| ① build project | — | desktop `cargo rustc` staticlib；wasm `wasm-pack`；iOS cargo × targets + `xcframework`；Android `cargo-ndk` + gradle AAR |
+| ① build project | — | desktop `cargo rustc` staticlib；wasm `rust-lld`；iOS cargo × targets + `xcframework`；Android `cargo-ndk` + gradle AAR |
 | ② build test assets | 编 R1–R7 fixture → `.zpkg` + 收 stdlib zpkg，落点参数化 | 只**声明**落点（`Assets()` 返回 `AssetLayout`） |
 | ③ run tests | 统一 JUnit 报告落点 `artifacts/reports/tests/<platform>/junit.xml` | desktop 链 `libz42.a` 跑 C 壳；wasm Playwright；iOS `xcodebuild test`；Android `connectedAndroidTest` |
 
@@ -177,7 +177,7 @@ CI dispatch 会把它显成红，**按证据**处理：是能力缺口，就让�
 一次遇到墙的具体形态值得记：wasm 单片语料在浏览器内 interp（每例 fresh VmContext + stdlib reload、
 单线程）整体已超 10 分钟，撞穿了 Playwright 配置里旧的 620 秒 whole-test timeout，
 表现为 **shard 2 确定性红**。解法是提 timeout（25 分钟）+ 抬 job 墙（75 分钟），
-而不是提 n——每加一片都要重付一遍冷 `wasm-pack` 构建，提 timeout 零额外 job。
+而不是提 n——每加一片都要重付一遍冷 `rust-lld` 构建，提 timeout 零额外 job。
 
 ### 5.4 报告聚合
 

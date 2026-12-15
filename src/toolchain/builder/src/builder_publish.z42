@@ -329,14 +329,11 @@ bool _pubContains(string[] xs, int count, string v) {
 //
 // 取代原「仅同-workspace 成员」逻辑（跟不进跨-workspace 传递链，z42i 因此丢 z42c.*）。
 //
-// 🔴 **唯一调用方 = `builder_commands.z42` 的 `z42b build` 编排路**（批 2.3 起；publish 三处已删，
-// 那边由 z42c 的 dist 供给）。而那条路的问题比「闭包搬不全」更靠前：**它根本不解析 path 依赖**
-// （闭包解析住在 z42c driver 的 `_build` 里）⇒ repo 外对着一个有 path 依赖的工程连编译都过不了
-// （实测 `E0494: 命名空间 ... 不存在`）。repo 内看着能用，只是因为依赖早已预建进 libs。
-// ⇒ 这里**不值得**照 z42c 那份去改（读 DEPS 段建闭包）：先要裁的是这条比 `z42c build` 弱的编排路
-// 存在的意义（`z42 build` 是转发给 z42c 的，构建系统里也没有谁用 `z42b build`）。
-// 记在 add-deployment-model/tasks.md 批 2.3。
-int _pubBundleProjectDeps(string tomlPath, TomlValue toml, ProjectManifest manifest, string payloadDir, bool noBuild) {
+// Source-tree builds and tests can run z42b directly under z42vm without
+// an installed compiler apphost. Reuse the compiler graph built by xtask in
+// that case. The explicit publish path still requires z42c or --no-build.
+int _builderBundleRepoDeps(string tomlPath, TomlValue toml, ProjectManifest manifest, string payloadDir) {
+    bool reuse = _pubFindZ42c().Length == 0;
     if (BuilderWorkspaceState.Current() != null) { return _builderBundleCompleted(payloadDir); }
     string srcRoot = _pubSrcRoot(tomlPath);
     string libsDir = Environment.GetEnvironmentVariable("Z42_LIBS", "");
@@ -363,7 +360,7 @@ int _pubBundleProjectDeps(string tomlPath, TomlValue toml, ProjectManifest manif
         // 复制判定：不在 shipped libs/ 才复制。
         bool inLibs = (libsDir.Length > 0) && File.Exists(Path.Join(libsDir, name + ".zpkg"));
         if (!inLibs) {
-            string depZpkg = _pubEnsureBuilt(depTomlPath, depToml, name, noBuild);
+            string depZpkg = _pubEnsureBuilt(depTomlPath, depToml, name, reuse);
             if (depZpkg.Length == 0) { return 1; }
             string dst = Path.Join(payloadDir, name + ".zpkg");
             if (depZpkg != dst) { File.Copy(depZpkg, dst); }   // overwrite：dst 已存在 = 上一次的旧字节（fix-publish-stale-payload）

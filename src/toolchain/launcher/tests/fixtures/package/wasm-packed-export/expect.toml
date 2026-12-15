@@ -69,6 +69,11 @@ args = ["publish", "app", "--rid", "browser-wasm", "--no-build", "--no-install",
 env = { Z42_HOME = "{case}/sdk" }
 exit = 0
 exists = ["published/z42.wasm", "published/z42.js", "published/libs/wasm-export-helper.zpkg"]
-absent = ["published/z42_wasm_bg.wasm", "published/z42_wasm.js"]
+absent = ["published/link", "published/z42_wasm_bg.wasm", "published/z42_wasm.js"]
 file_contains = [["published/index.js", "./z42.js"]]
 same_bytes = [["web/app.zpkg", "published/app.zpkg"]]
+
+[[step]]
+args = ["publish", "app", "--rid", "browser-wasm", "--format", "apk"]
+exit = 2
+stderr_contains = ["--format requires Android or iOS"]

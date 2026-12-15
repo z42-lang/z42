@@ -239,7 +239,7 @@ headers = true
 rid_class = "wasm"
 components = ["host", "profiler", "compression"]
 forms = ["static"]
-app = { file = "native/z42_wasm_bg.wasm", js = ["pkg-web", "pkg-nodejs"] }
+app = { file = "native/z42.wasm", js = ["pkg-web", "pkg-nodejs"] }
 
 # ── 输出布局：runtime 各构建图的 cargo target-dir ────────────────────────────
 # 值相对 artifacts/build/runtime（src/runtime 的编译产物镜像，即 src/runtime/.cargo/config.toml
