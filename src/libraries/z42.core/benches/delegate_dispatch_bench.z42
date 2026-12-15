@@ -244,3 +244,18 @@ void multicast_func_allocating(Bencher b) {
         Assert.Equal(n * n, sum);
     });
 }
+
+[Benchmark]
+void multicast_func_reuse(Bencher b) {
+    var bus = MakeFunctions();
+    var buffer = new long[bus.InvocationCapacity()];
+    long n = Rounds();
+    b.iter(() => {
+        long sum = 0L;
+        for (long i = 0L; i < n; i++) {
+            int written = bus.InvokeInto(buffer, i);
+            sum = sum + buffer[written - 1];
+        }
+        Assert.Equal(n * n, sum);
+    });
+}

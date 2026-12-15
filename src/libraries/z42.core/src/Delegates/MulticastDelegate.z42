@@ -74,6 +74,13 @@ public class MulticastDelegate<THandler> : IEnumerable<THandler> where THandler 
         return count;
     }
 
+    /// 当前注册的处理器数量上限，包含暂时停用的高级订阅。可用于预分配结果缓冲区。
+    public int InvocationCapacity() {
+        if (this.prunePending) this.PruneExpired();
+        int count = this.strong == null ? this.initialCount : this.strong.Live;
+        return this.advanced == null ? count : count + this.advanced.Live;
+    }
+
     /// 以注册顺序枚举普通订阅。后续增删不影响已经取得的迭代器。
     public MulticastEnumerator<THandler> GetEnumerator() {
         return new MulticastEnumerator<THandler>(this.ActiveStrong());

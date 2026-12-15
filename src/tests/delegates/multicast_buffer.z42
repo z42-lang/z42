@@ -1,0 +1,52 @@
+namespace Demo;
+
+void Main() {
+    var bus = new MulticastFunc<int, int>();
+    Assert.Equal(0, bus.InvokeInto(new int[0], 1));
+    int[] calls = new int[1];
+    bus += (int x) => { calls[0]++; return x + 1; };
+    Func<int, int> twice = (int x) => x * 2;
+    bus.SubscribeAdvanced(twice.AsOnce());
+    Assert.Equal(2, bus.InvocationCapacity());
+    bool rejected = false;
+    try { bus.InvokeInto(new int[1], 4); }
+    catch (ArgumentException e) { rejected = true; }
+    Assert.True(rejected);
+    Assert.Equal(0, calls[0]);
+    var buffer = new int[]{0, 0, 99};
+    Assert.Equal(2, bus.InvokeInto(buffer, 4));
+    Assert.ArrayEqual<int>(new int[]{5, 8, 99}, buffer);
+    Assert.Equal(1, bus.InvocationCapacity());
+    Assert.Equal(1, bus.InvokeInto(buffer, 5));
+    Assert.ArrayEqual<int>(new int[]{6, 8, 99}, buffer);
+
+    Func<int, int> bad = (int x) => { throw new Exception("bad"); };
+    bus.SubscribeAdvanced(bad.AsOnce());
+    bool caught = false;
+    try { bus.InvokeInto(buffer, 6, true); }
+    catch (MulticastException<int> e) {
+        Assert.Equal(1, e.FailureIndices[0]);
+        Assert.ArrayEqual<int>(new int[]{7, 0, 99}, buffer);
+        bus.InvokeInto(buffer, 7);
+        Assert.ArrayEqual<int>(new int[]{7, 0}, e.Results);
+        caught = true;
+    }
+    Assert.True(caught);
+    MoreArities();
+}
+
+void MoreArities() {
+    var buffer = new int[1];
+    var pair = new MulticastFunc<int, int, int>();
+    pair += (int a, int b) => a + b;
+    Assert.Equal(1, pair.InvokeInto(buffer, 1, 2));
+    Assert.Equal(3, buffer[0]);
+    var triple = new MulticastFunc<int, int, int, int>();
+    triple += (int a, int b, int c) => a + b + c;
+    Assert.Equal(1, triple.InvokeInto(buffer, 1, 2, 3));
+    Assert.Equal(6, buffer[0]);
+    var four = new MulticastFunc<int, int, int, int, int>();
+    four += (int a, int b, int c, int d) => a + b + c + d;
+    Assert.Equal(1, four.InvokeInto(buffer, 1, 2, 3, 4));
+    Assert.Equal(10, buffer[0]);
+}
