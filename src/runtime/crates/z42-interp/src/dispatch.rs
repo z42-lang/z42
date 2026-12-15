@@ -2,27 +2,27 @@
 //! match in debug builds to bound stack use on small host threads.
 use z42_zpkg::ir::*;
 
+/// VM representation of scalar bytecode literals.
+pub trait Literal {
+    fn integer(value: i64) -> Self;
+    fn float(value: f64) -> Self;
+    fn boolean(value: bool) -> Self;
+    fn character(value: char) -> Self;
+    fn null() -> Self;
+}
+
 pub trait Operations {
     type Output;
     fn const_str(&mut self, dst: Reg, idx: u32) -> Self::Output;
-    fn const_i32(&mut self, dst: Reg, val: i32) -> Self::Output;
-    fn const_i64(&mut self, dst: Reg, val: i64) -> Self::Output;
-    fn const_f64(&mut self, dst: Reg, val: f64) -> Self::Output;
-    fn const_bool(&mut self, dst: Reg, val: bool) -> Self::Output;
-    fn const_char(&mut self, dst: Reg, val: char) -> Self::Output;
-    fn const_null(&mut self, dst: Reg) -> Self::Output;
+    type Value: Literal;
+    fn store(&mut self, dst: Reg, value: Self::Value) -> Self::Output;
     fn copy(&mut self, dst: Reg, src: Reg) -> Self::Output;
     fn add(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output;
     fn sub(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output;
     fn mul(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output;
     fn div(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output;
     fn rem(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output;
-    fn eq(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output;
-    fn ne(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output;
-    fn lt(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output;
-    fn le(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output;
-    fn gt(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output;
-    fn ge(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output;
+    fn compare(&mut self, dst: Reg, a: Reg, b: Reg, op: CmpOp) -> Self::Output;
     fn and(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output;
     fn or(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output;
     fn not(&mut self, dst: Reg, src: Reg) -> Self::Output;
@@ -63,6 +63,7 @@ pub trait Operations {
     fn as_cast(&mut self, insn: &AsCastInsn) -> Self::Output;
     fn static_get(&mut self, insn: &StaticGetInsn) -> Self::Output;
     fn static_set(&mut self, insn: &StaticSetInsn) -> Self::Output;
+    fn module_call(&mut self, insn: &CallNativeInsn) -> Self::Output;
     fn call_native(&mut self, insn: &CallNativeInsn) -> Self::Output;
     fn call_native_vtable(&mut self, vtable_slot: u16) -> Self::Output;
     fn pin_ptr(&mut self, dst: Reg, src: Reg) -> Self::Output;
@@ -92,24 +93,24 @@ pub fn execute<H: Operations>(host: &mut H, instruction: &Instruction) -> H::Out
 pub fn execute_all<H: Operations>(host: &mut H, instruction: &Instruction) -> H::Output {
     match instruction {
         Instruction::ConstStr { dst, idx } => host.const_str(*dst, *idx),
-        Instruction::ConstI32 { dst, val } => host.const_i32(*dst, *val),
-        Instruction::ConstI64 { dst, val } => host.const_i64(*dst, *val),
-        Instruction::ConstF64 { dst, val } => host.const_f64(*dst, *val),
-        Instruction::ConstBool { dst, val } => host.const_bool(*dst, *val),
-        Instruction::ConstChar { dst, val } => host.const_char(*dst, *val),
-        Instruction::ConstNull { dst } => host.const_null(*dst),
+        Instruction::ConstI32 { dst, val } => host.store(*dst, H::Value::integer(i64::from(*val))),
+        Instruction::ConstI64 { dst, val } => host.store(*dst, H::Value::integer(*val)),
+        Instruction::ConstF64 { dst, val } => host.store(*dst, H::Value::float(*val)),
+        Instruction::ConstBool { dst, val } => host.store(*dst, H::Value::boolean(*val)),
+        Instruction::ConstChar { dst, val } => host.store(*dst, H::Value::character(*val)),
+        Instruction::ConstNull { dst } => host.store(*dst, H::Value::null()),
         Instruction::Copy { dst, src } => host.copy(*dst, *src),
         Instruction::Add { dst, a, b } => host.add(*dst, *a, *b),
         Instruction::Sub { dst, a, b } => host.sub(*dst, *a, *b),
         Instruction::Mul { dst, a, b } => host.mul(*dst, *a, *b),
         Instruction::Div { dst, a, b } => host.div(*dst, *a, *b),
         Instruction::Rem { dst, a, b } => host.rem(*dst, *a, *b),
-        Instruction::Eq { dst, a, b } => host.eq(*dst, *a, *b),
-        Instruction::Ne { dst, a, b } => host.ne(*dst, *a, *b),
-        Instruction::Lt { dst, a, b } => host.lt(*dst, *a, *b),
-        Instruction::Le { dst, a, b } => host.le(*dst, *a, *b),
-        Instruction::Gt { dst, a, b } => host.gt(*dst, *a, *b),
-        Instruction::Ge { dst, a, b } => host.ge(*dst, *a, *b),
+        Instruction::Eq { dst, a, b } => host.compare(*dst, *a, *b, CmpOp::Eq),
+        Instruction::Ne { dst, a, b } => host.compare(*dst, *a, *b, CmpOp::Ne),
+        Instruction::Lt { dst, a, b } => host.compare(*dst, *a, *b, CmpOp::Lt),
+        Instruction::Le { dst, a, b } => host.compare(*dst, *a, *b, CmpOp::Le),
+        Instruction::Gt { dst, a, b } => host.compare(*dst, *a, *b, CmpOp::Gt),
+        Instruction::Ge { dst, a, b } => host.compare(*dst, *a, *b, CmpOp::Ge),
         Instruction::And { dst, a, b } => host.and(*dst, *a, *b),
         Instruction::Or { dst, a, b } => host.or(*dst, *a, *b),
         Instruction::Not { dst, src } => host.not(*dst, *src),
@@ -145,6 +146,8 @@ pub fn execute_all<H: Operations>(host: &mut H, instruction: &Instruction) -> H:
         Instruction::AsCast(insn) => host.as_cast(insn),
         Instruction::StaticGet(insn) => host.static_get(insn),
         Instruction::StaticSet(insn) => host.static_set(insn),
+        // Qualified modules (including static Wasm providers) are independent of FFI.
+        Instruction::CallNative(insn) if insn.type_name.is_empty() => host.module_call(insn),
         Instruction::CallNative(insn) => host.call_native(insn),
         Instruction::CallNativeVtable { vtable_slot, .. } => host.call_native_vtable(*vtable_slot),
         Instruction::PinPtr { dst, src } => host.pin_ptr(*dst, *src),

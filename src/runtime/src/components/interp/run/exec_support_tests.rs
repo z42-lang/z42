@@ -301,3 +301,24 @@ fn integer_dispatch_preserves_aliases_wraparound_and_mixed_fallback() {
         ExecOutcome::Returned(Some(Value::F64(-3.5)))));
     assert!(call(Value::Null).unwrap_err().to_string().contains("at T.Arithmetic"));
 }
+
+#[test]
+fn registered_module_calls_do_not_require_foreign_function_support() {
+    use crate::exec::stack::stack_tests::test_function;
+    use std::sync::atomic::Ordering;
+    let mut body = block("entry");
+    body.instructions.push(Instruction::CallNative(Box::new(crate::zpkg::CallNativeInsn {
+        dst: 0, module: "missing.provider".into(), type_name: String::new(),
+        symbol: "missing_symbol".into(), args: Box::new([]),
+    })));
+    let mut f = test_function("T.Provider", &[], vec![]);
+    f.blocks = vec![body];
+    f.prepare();
+    let module = Module::new(crate::zpkg::image::ModuleData {
+        name: "T".into(), string_pool: vec![], classes: vec![], func_index: Default::default(),
+    }, vec![f], Default::default());
+    let ctx = VmContext::new();
+    let result = exec_function(&ctx, &module, &module.functions[0], &[]);
+    assert_eq!(ctx.counters().native_calls.load(Ordering::Relaxed), 1);
+    assert!(!matches!(result, Ok(ExecOutcome::Returned(_))));
+}

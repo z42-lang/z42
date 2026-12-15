@@ -26,12 +26,6 @@ pub(super) fn const_str(
     Ok(None)
 }
 
-pub(super) fn const_i32(frame: &mut Frame, dst: u32, val: i32)   { frame.set(dst, Value::I64(val as i64)); }
-pub(super) fn const_i64(frame: &mut Frame, dst: u32, val: i64)   { frame.set(dst, Value::I64(val)); }
-pub(super) fn const_f64(frame: &mut Frame, dst: u32, val: f64)   { frame.set(dst, Value::F64(val)); }
-pub(super) fn const_bool(frame: &mut Frame, dst: u32, val: bool) { frame.set(dst, Value::Bool(val)); }
-pub(super) fn const_char(frame: &mut Frame, dst: u32, val: char) { frame.set(dst, Value::Char(val)); }
-pub(super) fn const_null(frame: &mut Frame, dst: u32)            { frame.set(dst, Value::Null); }
 
 pub(super) fn copy(frame: &mut Frame, dst: u32, src: u32) -> Result<()> {
     let v = frame.get(src)?.clone();

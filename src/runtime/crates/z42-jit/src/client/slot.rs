@@ -15,6 +15,29 @@ impl<T> Default for JitSlot<T> {
 }
 
 impl<T> JitSlot<T> {
+    /// Prepare without the compiler lock: binding tokens may load a package.
+    /// A missing guard is a transient deferral. An unsupported body or a failed
+    /// translation is a final decision. Publish before releasing the guard.
+    pub fn resolve<P, G>(
+        &self, threshold: u32,
+        prepare: impl FnOnce() -> Option<P>,
+        acquire: impl FnOnce() -> Option<G>,
+        compile: impl FnOnce(&mut G, P) -> Option<T>,
+        published: impl FnOnce(std::time::Instant),
+    ) -> Option<&T> {
+        if !self.should_compile(threshold) { return self.entry(); }
+        let Some(input) = prepare() else { return self.publish(None) };
+        let Some(mut guard) = acquire() else { return self.entry() };
+        if !self.decided() {
+            let start = std::time::Instant::now();
+            let entry = compile(&mut guard, input);
+            let success = entry.is_some();
+            self.publish(entry);
+            if success { published(start); }
+        }
+        self.entry()
+    }
+
     #[inline]
     pub fn entry(&self) -> Option<&T> {
         self.decision.get()?.as_ref()
@@ -45,6 +68,36 @@ impl<T> JitSlot<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resolution_rechecks_after_lock_and_defers_without_rejecting() {
+        let slot = JitSlot::<usize>::default();
+        assert_eq!(slot.resolve(1, || Some(()), || None::<()>, |_, _| panic!(), |_| panic!()), None);
+        assert!(!slot.decided());
+        let hit = slot.resolve(1, || Some(()), || {
+            // An earlier lock holder publishes while this thread is waiting.
+            slot.publish(Some(42));
+            Some(())
+        }, |_, _| panic!("compiled a published slot"), |_| panic!());
+        assert_eq!(hit, Some(&42));
+        assert_eq!(slot.calls(), 2);
+    }
+
+    #[test]
+    fn compiler_guard_covers_publication_but_not_preparation() {
+        let slot = JitSlot::default();
+        let compiler = std::sync::Mutex::new(0);
+        let result = slot.resolve(0,
+            || { assert!(compiler.try_lock().is_ok()); Some(7) },
+            || compiler.lock().ok(),
+            |guard, input| { **guard += input; Some(**guard) },
+            |_| {
+                assert!(compiler.try_lock().is_err());
+                assert_eq!(slot.entry(), Some(&7));
+            });
+        assert_eq!(result, Some(&7));
+        assert!(compiler.try_lock().is_ok());
+    }
+
 
     #[test]
     fn deferral_does_not_reject_or_double_count_a_hot_entry() {

@@ -67,8 +67,17 @@ struct Site<'a, 'args> {
     instr_idx: usize,
 }
 
+impl z42_interp::dispatch::Literal for Value {
+    fn integer(value: i64) -> Self { Self::I64(value) }
+    fn float(value: f64) -> Self { Self::F64(value) }
+    fn boolean(value: bool) -> Self { Self::Bool(value) }
+    fn character(value: char) -> Self { Self::Char(value) }
+    fn null() -> Self { Self::Null }
+}
+
 impl z42_interp::dispatch::Operations for Site<'_, '_> {
     type Output = Result<Option<Value>>;
+    type Value = Value;
 
     #[cfg_attr(not(debug_assertions), inline(always))]
     fn const_str(&mut self, dst: Reg, idx: u32) -> Self::Output {
@@ -76,38 +85,8 @@ impl z42_interp::dispatch::Operations for Site<'_, '_> {
     }
 
     #[cfg_attr(not(debug_assertions), inline(always))]
-    fn const_i32(&mut self, dst: Reg, val: i32) -> Self::Output {
-        exec_value::const_i32(self.frame, dst, val);
-        Ok(None)
-    }
-
-    #[cfg_attr(not(debug_assertions), inline(always))]
-    fn const_i64(&mut self, dst: Reg, val: i64) -> Self::Output {
-        exec_value::const_i64(self.frame, dst, val);
-        Ok(None)
-    }
-
-    #[cfg_attr(not(debug_assertions), inline(always))]
-    fn const_f64(&mut self, dst: Reg, val: f64) -> Self::Output {
-        exec_value::const_f64(self.frame, dst, val);
-        Ok(None)
-    }
-
-    #[cfg_attr(not(debug_assertions), inline(always))]
-    fn const_bool(&mut self, dst: Reg, val: bool) -> Self::Output {
-        exec_value::const_bool(self.frame, dst, val);
-        Ok(None)
-    }
-
-    #[cfg_attr(not(debug_assertions), inline(always))]
-    fn const_char(&mut self, dst: Reg, val: char) -> Self::Output {
-        exec_value::const_char(self.frame, dst, val);
-        Ok(None)
-    }
-
-    #[cfg_attr(not(debug_assertions), inline(always))]
-    fn const_null(&mut self, dst: Reg) -> Self::Output {
-        exec_value::const_null(self.frame, dst);
+    fn store(&mut self, dst: Reg, value: Value) -> Self::Output {
+        self.frame.set(dst, value);
         Ok(None)
     }
 
@@ -156,38 +135,8 @@ impl z42_interp::dispatch::Operations for Site<'_, '_> {
     }
 
     #[cfg_attr(not(debug_assertions), inline(always))]
-    fn eq(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output {
-        exec_value::compare(self.frame, dst, a, b, crate::metadata::CmpOp::Eq, &self.func.reg_types)?;
-        Ok(None)
-    }
-
-    #[cfg_attr(not(debug_assertions), inline(always))]
-    fn ne(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output {
-        exec_value::compare(self.frame, dst, a, b, crate::metadata::CmpOp::Ne, &self.func.reg_types)?;
-        Ok(None)
-    }
-
-    #[cfg_attr(not(debug_assertions), inline(always))]
-    fn lt(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output {
-        exec_value::compare(self.frame, dst, a, b, crate::metadata::CmpOp::Lt, &self.func.reg_types)?;
-        Ok(None)
-    }
-
-    #[cfg_attr(not(debug_assertions), inline(always))]
-    fn le(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output {
-        exec_value::compare(self.frame, dst, a, b, crate::metadata::CmpOp::Le, &self.func.reg_types)?;
-        Ok(None)
-    }
-
-    #[cfg_attr(not(debug_assertions), inline(always))]
-    fn gt(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output {
-        exec_value::compare(self.frame, dst, a, b, crate::metadata::CmpOp::Gt, &self.func.reg_types)?;
-        Ok(None)
-    }
-
-    #[cfg_attr(not(debug_assertions), inline(always))]
-    fn ge(&mut self, dst: Reg, a: Reg, b: Reg) -> Self::Output {
-        exec_value::compare(self.frame, dst, a, b, crate::metadata::CmpOp::Ge, &self.func.reg_types)?;
+    fn compare(&mut self, dst: Reg, a: Reg, b: Reg, op: CmpOp) -> Self::Output {
+        exec_value::compare(self.frame, dst, a, b, op, &self.func.reg_types)?;
         Ok(None)
     }
 
@@ -486,12 +435,17 @@ impl z42_interp::dispatch::Operations for Site<'_, '_> {
 
     #[cfg_attr(not(debug_assertions), inline(always))]
     #[allow(unused_variables)]
+    fn module_call(&mut self, insn: &CallNativeInsn) -> Self::Output {
+        exec_call::native_module(self.ctx, self.module, self.frame, insn)
+    }
+
+    #[cfg_attr(not(debug_assertions), inline(always))]
+    #[allow(unused_variables)]
     fn call_native(&mut self, insn: &CallNativeInsn) -> Self::Output {
         #[cfg(not(feature = "native-interop"))]
         anyhow::bail!("native interop opcode encountered in a build with `native-interop` feature disabled");
         #[cfg(feature = "native-interop")]
         {
-            if insn.type_name.is_empty() { return exec_call::native_module(self.ctx, self.module, self.frame, insn); }
             let CallNativeInsn { dst, module: m, type_name, symbol, args } = insn;
             exec_ffi::ffi_call(self.ctx, self.module, self.frame, *dst, m, type_name, symbol, args)
         }

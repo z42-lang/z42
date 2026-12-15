@@ -284,66 +284,66 @@ impl JitRuntime {
         // allocates a slot segment.
         let func = self.fn_of(id)?;
         let slot = self.slots.get_or_init(id)?;
-        if !slot.should_compile(thr) { return slot.entry(); }
+        #[cfg(test)]
+        let mut sample = None;
+        #[cfg(test)]
+        let mut duration = None;
         #[cfg(test)]
         let preparing = std::time::Instant::now();
-        // fix-jit-first-compile-unresolved-builtin: populate the function's token
-        // table before translating — at `jit_threshold == 1` a function compiles
-        // on its FIRST call, before the interpreter ever resolved it, and the JIT's
-        // builtin-resolution fallback (static `BUILTINS` only) would panic on a
-        // native-ext builtin. Idempotent (OnceLock-gated); `module` is the module
-        // the callee executes against (identity invariant). Outside the compiler
-        // lock: resolution may load a package.
-        if func.resolved.get().is_none() {
-            crate::metadata::resolve::resolve_function_tokens(func, self.module(), &vm.resolve_services());
-        }
-        if crate::components::jit_rt::unsupported::jit_unsupported_reason(func).is_some() {
-            return slot.publish(None);
-        }
-        // `[Native]` forwarder? (Shared with the interpreter and the cold call paths;
-        // the probe never loads anything.)
-        let forward = crate::exec::forward::forward_of(vm, self.module(), func);
+        let entry = slot.resolve(
+            thr,
+            || {
+                // A first-call compile can precede interpreter token resolution.
+                if func.resolved.get().is_none() {
+                    crate::metadata::resolve::resolve_function_tokens(func, self.module(), &vm.resolve_services());
+                }
+                if super::unsupported::jit_unsupported_reason(func).is_some() { return None; }
+                Some(crate::exec::forward::forward_of(vm, self.module(), func))
+            },
+            || {
+                #[cfg(test)]
+                let waiting = std::time::Instant::now();
+                let guard = self.acquire_for_call(thr)?;
+                #[cfg(test)]
+                {
+                    sample = Some(FirstTouch {
+                        prepare: waiting.duration_since(preparing), wait: waiting.elapsed(), compile: None,
+                    });
+                }
+                Some(guard)
+            },
+            |guard, forward| {
+                let mut entry = guard.compile_fn(func, &CompileLookup { rt: self, vm }).ok()?;
+                entry.forward = forward;
+                Some(entry)
+            },
+            |start| {
+                #[cfg(test)]
+                { duration = Some(start.elapsed()); }
+                bump_compile_counters(vm, start);
+            },
+        );
         #[cfg(test)]
-        let waiting = std::time::Instant::now();
-        #[cfg(not(all(test, feature = "interp")))]
-        let mut guard = self.lock_compiler();
+        if let Some(mut timing) = sample {
+            timing.compile = duration;
+            FIRST_TOUCH.set(Some(timing));
+        }
+        entry
+    }
+
+    fn acquire_for_call(&self, _threshold: u32) -> Option<MutexGuard<'_, CabiCompiler>> {
         #[cfg(all(test, feature = "interp"))]
-        let mut guard = match &self.busy_deferrals {
-            // Only tiered calls can opt in. A busy compiler leaves the slot
-            // eligible for retry; the current owner still publishes as usual.
-            Some(count) if thr > 0 => match self.lazy.try_lock() {
-                Ok(guard) => guard,
-                Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        if let Some(count) = self.busy_deferrals.as_ref().filter(|_| _threshold > 0) {
+            return match self.lazy.try_lock() {
+                Ok(guard) => Some(guard),
+                Err(std::sync::TryLockError::Poisoned(p)) => Some(p.into_inner()),
                 Err(std::sync::TryLockError::WouldBlock) => {
                     count.fetch_add(1, Ordering::Relaxed);
-                    return slot.entry();
+                    None
                 }
-            },
-            _ => self.lock_compiler(),
-        };
-        #[cfg(test)]
-        let mut sample = FirstTouch {
-            prepare: waiting.duration_since(preparing), wait: waiting.elapsed(), compile: None,
-        };
-        if !slot.decided() {
-            let t0 = std::time::Instant::now();
-            let lookup = CompileLookup { rt: self, vm };
-            match guard.compile_fn(func, &lookup) {
-                Ok(mut entry) => {
-                    entry.forward = forward;
-                    slot.publish(Some(entry));
-                    #[cfg(test)]
-                    { sample.compile = Some(t0.elapsed()); }
-                    bump_compile_counters(vm, t0);
-                }
-                // Compilation is deterministic → never re-attempt.
-                Err(_) => return slot.publish(None),
-            }
+            };
         }
-        drop(guard);
-        #[cfg(test)]
-        FIRST_TOUCH.set(Some(sample));
-        slot.entry()
+        Some(self.lock_compiler())
     }
 
     /// Test probe: `(call count, rejected?)` of JIT id `id`'s slot (`(0, false)`
