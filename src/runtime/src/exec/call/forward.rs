@@ -52,22 +52,14 @@ use crate::object::Value;
 use crate::vm::VmContext;
 
 /// Try the field-reader shape for a direct call carrying the receiver as its only argument.
+/// The caller can supply a cache to warm on a successful read.
 #[inline]
 pub fn try_direct_field_read(
     ctx: &VmContext, func: &Function, regs: &[Value], args: &[u32],
+    site: Option<&crate::metadata::dispatch::FieldICEntry>,
 ) -> Option<Value> {
     let [arg] = args else { return None };
-    try_field_read_cached(ctx, func, regs.get(*arg as usize)?, None)
-}
-
-/// Warm the native caller's field cache when its direct call takes the helper.
-#[cfg(feature = "jit")]
-#[inline]
-pub fn try_jit_direct_field_read(
-    ctx: &VmContext, func: &Function, regs: &[Value], args: &[u32],
-) -> Option<Value> {
-    let [arg] = args else { return None };
-    try_field_read_cached(ctx, func, regs.get(*arg as usize)?, func.direct_reader.get())
+    try_field_read_cached(ctx, func, regs.get(*arg as usize)?, site)
 }
 
 #[inline(always)]
@@ -97,7 +89,6 @@ pub fn try_field_read_cached(
 }
 
 /// The caller can reserve this cache before the getter has its own resolved tokens.
-#[cfg(feature = "jit")]
 pub fn direct_reader_site(func: &Function) -> Option<&crate::metadata::dispatch::FieldICEntry> {
     if !*func.field_forward.get_or_init(|| is_field_reader(func)) {
         return None;

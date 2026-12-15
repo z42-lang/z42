@@ -277,19 +277,20 @@ fn field_read_fold_loads_current_value_and_rejects_ineligible_calls() {
     );
     getter.is_static = false;
 
-    let first = super::try_direct_field_read(&vm, &getter, &[recv], &[0]);
+    let first = super::try_direct_field_read(&vm, &getter, &[recv], &[0], None);
     assert!(matches!(first, Some(Value::Str(s)) if s.as_ref() == "first"));
     crate::exec::ops::object::field::field_set(&vm, &recv, "Message", &Value::Str("second".into()), None).unwrap();
-    let second = super::try_direct_field_read(&vm, &getter, &[recv], &[0]);
+    let second = super::try_direct_field_read(&vm, &getter, &[recv], &[0], super::direct_reader_site(&getter));
     assert!(matches!(second, Some(Value::Str(s)) if s.as_ref() == "second"));
-    assert!(super::try_direct_field_read(&vm, &getter, &[Value::Null], &[0]).is_none());
-    assert!(super::try_direct_field_read(&vm, &getter, &[recv], &[]).is_none());
+    assert!(getter.direct_reader.get().is_some());
+    assert!(super::try_direct_field_read(&vm, &getter, &[Value::Null], &[0], None).is_none());
+    assert!(super::try_direct_field_read(&vm, &getter, &[recv], &[], None).is_none());
 
     getter.method_flags = METHOD_FLAG_NO_INLINING;
-    assert!(super::try_direct_field_read(&vm, &getter, &[recv], &[0]).is_none());
+    assert!(super::try_direct_field_read(&vm, &getter, &[recv], &[0], None).is_none());
     getter.method_flags = 0;
     getter.blocks[0].terminator = Terminator::Ret { reg: Some(0) };
-    assert!(super::try_direct_field_read(&vm, &getter, &[recv], &[0]).is_none());
+    assert!(super::try_direct_field_read(&vm, &getter, &[recv], &[0], None).is_none());
 }
 
 #[test]

@@ -101,7 +101,7 @@ pub(super) fn call(
         return Ok(Some(exc));
     }
     if method_type_args.is_empty() {
-        if let Some(value) = crate::exec::forward::try_direct_field_read(ctx, target, &frame.regs, args) {
+        if let Some(value) = crate::exec::forward::try_direct_field_read(ctx, target, &frame.regs, args, None) {
             frame.set(dst, value);
             return Ok(None);
         }
@@ -151,7 +151,7 @@ fn try_call_fast(
         return Some(Ok(Some(exc)));
     }
     if method_type_args.is_empty() {
-        if let Some(value) = crate::exec::forward::try_direct_field_read(ctx, target, &frame.regs, args) {
+        if let Some(value) = crate::exec::forward::try_direct_field_read(ctx, target, &frame.regs, args, None) {
             frame.set(dst, value);
             return Some(Ok(None));
         }
