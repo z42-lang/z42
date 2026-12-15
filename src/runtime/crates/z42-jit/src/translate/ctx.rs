@@ -90,6 +90,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_get_bool: FuncRef,
     pub(super) hr_throw: FuncRef,
     pub(super) hr_install_catch: FuncRef,
+    pub(super) hr_install_local_catch: FuncRef,
     pub(super) hr_match_catch_type: FuncRef,
     pub(super) hr_load_fn: FuncRef,
     pub(super) hr_mk_clos: FuncRef,
@@ -160,11 +161,11 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let two = self.builder.ins().iconst(types::I8, 2);
         self.builder.ins().return_(&[two]);
         self.builder.switch_to_block(catch_blk);
-        self.dispatch_to_catch_or_return();
+        self.dispatch_to_catch_or_return(self.hr_install_catch);
         self.builder.switch_to_block(ok_blk);
     }
 
-    pub(super) fn dispatch_to_catch_or_return(&mut self) {
+    pub(super) fn dispatch_to_catch_or_return(&mut self, install: FuncRef) {
         if self.catch_info.is_some() || !self.catch_chain.is_empty() {
             let inst = self
                 .builder
@@ -183,7 +184,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             let creg = self.ri(catch_reg);
             self.builder
                 .ins()
-                .call(self.hr_install_catch, &[self.frame_val, self.ctx_val, creg]);
+                .call(install, &[self.frame_val, self.ctx_val, creg]);
             self.builder.ins().jump(catch_cl, &[]);
         } else if !self.catch_chain.is_empty() {
             let mut closed_by_wildcard = false;
@@ -195,7 +196,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         let creg = self.ri(catch_reg);
                         self.builder
                             .ins()
-                            .call(self.hr_install_catch, &[self.frame_val, self.ctx_val, creg]);
+                            .call(install, &[self.frame_val, self.ctx_val, creg]);
                         self.builder.ins().jump(catch_cl, &[]);
                         closed_by_wildcard = true;
                         break;
@@ -215,7 +216,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         let creg = self.ri(catch_reg);
                         self.builder
                             .ins()
-                            .call(self.hr_install_catch, &[self.frame_val, self.ctx_val, creg]);
+                            .call(install, &[self.frame_val, self.ctx_val, creg]);
                         self.builder.ins().jump(catch_cl, &[]);
                         self.builder.switch_to_block(next_blk);
                     }

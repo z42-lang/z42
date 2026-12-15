@@ -14,7 +14,7 @@ use crate::exec::outcome::ExecOutcome;
 use exec_body_cold::{callee_threw, copy_in_ref_param, instruction_exit, label_target, locate_error, throw_here, Unwind};
 pub use entry::{run, run_returning};
 pub(crate) use exec_support::{exec_function, exec_function_with_type_args, exec_function_from_regs, exec_function_from_receiver_regs};
-use exec_support::{enter_frame, try_osr, run_ref_writebacks, fire_exception_thrown, fire_exception_caught, find_handler};
+use exec_support::{enter_frame, try_osr, run_ref_writebacks, find_handler};
 
 pub(crate) enum ResumeEntry {
     /// Resume execution immediately at `(block_idx, instr_idx)` (`dst_reg` already filled).

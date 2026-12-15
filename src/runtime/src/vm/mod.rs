@@ -327,12 +327,10 @@ impl VmContext {
         });
     }
 
-    #[cfg(feature = "interp")]
     pub(crate) fn emit_exception_thrown(&self, build: impl FnOnce() -> (String, String)) {
         crate::diagnostics::emit_exception_thrown(self, build);
     }
 
-    #[cfg(feature = "interp")]
     pub(crate) fn emit_exception_caught(&self, build: impl FnOnce() -> (String, u32)) {
         crate::diagnostics::emit_runtime_event(self, || {
             let (class, frames_unwound) = build();

@@ -115,7 +115,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 self.builder
                     .ins()
                     .call(self.hr_throw, &[self.frame_val, self.ctx_val, rv, off_val]);
-                self.dispatch_to_catch_or_return();
+                self.dispatch_to_catch_or_return(self.hr_install_local_catch);
             }
         }
         Ok(())

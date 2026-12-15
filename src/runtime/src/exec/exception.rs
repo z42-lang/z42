@@ -248,3 +248,25 @@ pub(crate) fn make_oom_exception(ctx: &VmContext, module: &Module, message: Stri
 #[cfg(all(test, z42_test_facade))]
 #[path = "exception_tests.rs"]
 pub mod tests;
+
+fn event_class(value: &Value) -> String {
+    match value {
+        Value::Object(obj) => obj.type_desc().name.clone(),
+        _ => "<non-exception-value>".to_owned(),
+    }
+}
+
+/// Only explicit throws stamp the site and emit an event. Propagation can
+/// reinstall the same value in several frames without throwing it again.
+pub(crate) fn record_throw(ctx: &VmContext, module: &Module, value: &Value, offset: u32) {
+    ctx.exec().set_top_frame_pc(offset);
+    populate_stack_trace(value, ctx, module);
+    ctx.counters().exceptions_thrown.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    ctx.emit_exception_thrown(|| (event_class(value), read_message(value, ctx, module).unwrap_or_default()));
+}
+
+/// Emit once after selecting a handler. Catch events do not need the message.
+pub(crate) fn record_catch(ctx: &VmContext, value: &Value, frames_unwound: u32) {
+    ctx.counters().exceptions_caught.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    ctx.emit_exception_caught(|| (event_class(value), frames_unwound));
+}

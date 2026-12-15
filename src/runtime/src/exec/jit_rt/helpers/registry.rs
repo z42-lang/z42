@@ -34,6 +34,7 @@ pub(crate) fn helper_symbols() -> Vec<JitSymbol> {
     // control
     sym!("jit_throw", control::jit_throw);
     sym!("jit_install_catch", control::jit_install_catch);
+    sym!("jit_install_local_catch", control::jit_install_local_catch);
     sym!("jit_match_catch_type", control::jit_match_catch_type);
     sym!("jit_check_safepoint_slow", control::jit_check_safepoint_slow);
     sym!("jit_stack_overflow", control::jit_stack_overflow);

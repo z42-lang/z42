@@ -182,6 +182,7 @@ pub(crate) fn translate_function(
     let hr_get_bool = imp!(helper_ids.get_bool);
     let hr_throw = imp!(helper_ids.throw);
     let hr_install_catch = imp!(helper_ids.install_catch);
+    let hr_install_local_catch = imp!(helper_ids.install_local_catch);
     let hr_match_catch_type = imp!(helper_ids.match_catch_type);
     let hr_load_fn = imp!(helper_ids.load_fn);
     let hr_mk_clos = imp!(helper_ids.mk_clos);
@@ -370,6 +371,7 @@ pub(crate) fn translate_function(
             hr_get_bool,
             hr_throw,
             hr_install_catch,
+            hr_install_local_catch,
             hr_match_catch_type,
             hr_load_fn,
             hr_mk_clos,

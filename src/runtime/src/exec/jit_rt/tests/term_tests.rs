@@ -309,28 +309,40 @@ fn check_typed_catch(indexed: bool) {
     } else {
         assert!(m.functions[0].block_index.is_empty());
     }
+    let mut field_index = crate::zpkg::NameIndex::new();
+    field_index.insert("Message".into(), 0);
     let td = std::sync::Arc::new(TypeDesc {
-        id: TypeId(alloc_type_id_block(1)), name: "Demo.Error".into(),
-        class_flags: 0, visibility: 0, base_name: None, fields: vec![],
-        field_index: Default::default(), vtable: vec![], vtable_index: Default::default(), cold: None,
+        id: TypeId(alloc_type_id_block(1)), name: "Std.Exception".into(),
+        class_flags: 0, visibility: 0, base_name: None,
+        fields: vec![crate::object::FieldSlot { name: "Message".into(), type_tag: "str".into(), visibility: 0 }],
+        field_index, vtable: vec![], vtable_index: Default::default(), cold: None,
     });
     m.type_registry.insert(td.name.clone(), td.clone());
     let baseline = VmContext::new();
     let native = VmContext::new();
     let rt = install(&native, &m, crate::config::runtime_config().jit_config()).unwrap();
     let entry = rt.resolve_fn_by_name(&native, "f").expect("typed catch must compile without fallback");
-    for (target, expected) in [("Demo.Error", 1), ("Demo.Other", 0), ("Demo.Error", 1)] {
+    let interp_events = observe(&baseline);
+    let jit_events = observe(&native);
+    let exception = |vm: &VmContext| {
+        let message = Value::Str(vm.heap().alloc_str("出错"));
+        vm.heap().alloc_object(td.clone(), vec![message], NativeData::None)
+    };
+    for (target, expected) in [("Std.Exception", 1), ("Demo.Other", 0), ("Std.Exception", 1)] {
         let types = [target.to_owned()];
-        let arg = baseline.heap().alloc_object(td.clone(), vec![], NativeData::None);
+        let arg = exception(&baseline);
         let result = crate::exec::engine::invoke_args(&baseline, &m, &m.functions[0],
             crate::exec::args::CallArgs::Values(&[arg]), &types).unwrap();
         assert!(matches!(result, ExecOutcome::Returned(Some(Value::I64(v))) if v == expected));
-        let arg = native.heap().alloc_object(td.clone(), vec![], NativeData::None);
+        let arg = exception(&native);
         let mut frame = JitFrame::new(&native, entry.max_reg, &[arg]);
         frame.method_type_args = &types;
         let result = unsafe { call_entry(&native, entry, frame) };
         assert!(matches!(result, NativeOutcome::Returned(Some(Value::I64(v))) if v == expected));
         assert!(native.exec().peek_exception().is_none());
+        let expected_events = ["throw Std.Exception:出错", "catch Std.Exception 0"];
+        assert_eq!(std::mem::take(&mut *interp_events.0.lock()), expected_events);
+        assert_eq!(std::mem::take(&mut *jit_events.0.lock()), expected_events);
     }
 }
 
@@ -365,8 +377,10 @@ fn check_invalid_operand(insn: Instruction, arg: crate::object::Value, expected:
     let rt = install(&native, &m, crate::config::runtime_config().jit_config()).unwrap();
     let entry = rt.resolve_fn_by_name(&native, "f").expect("native code");
     let frame = JitFrame::new(&native, entry.max_reg, &[arg]);
+    let events = observe(&native);
     let result = unsafe { call_entry(&native, entry, frame) };
     assert!(matches!(result, NativeOutcome::Threw), "JIT ran the wildcard handler");
+    assert!(events.0.lock().is_empty(), "fatal errors are not managed exceptions");
     let baseline = VmContext::new();
     let err = invoke_baseline(&baseline, &m, &m.functions()[0], &[arg]).expect_err("interp ran the handler");
     assert!(err.to_string().contains(expected), "{err}");
@@ -388,4 +402,73 @@ fn invalid_operand_string_pool_bypasses_wildcard() {
 fn invalid_operand_indirect_target_bypasses_wildcard() {
     check_invalid_operand(Instruction::CallIndirect { dst: 1, callee: 0, args: Box::new([]) },
         crate::object::Value::FuncRef(crate::object::tokens::FnId(42)), "function id 42 is not registered");
+}
+
+#[derive(Debug, Default)]
+struct ExceptionLog(parking_lot::Mutex<Vec<String>>);
+
+impl crate::diagnostics::RuntimeObserver for ExceptionLog {
+    fn on_event(&self, event: &crate::diagnostics::RuntimeEvent) {
+        use crate::diagnostics::RuntimeEvent;
+        let line = match event {
+            RuntimeEvent::ExceptionThrown { class, message } => format!("throw {class}:{message}"),
+            RuntimeEvent::ExceptionCaught { class, frames_unwound } => format!("catch {class} {frames_unwound}"),
+            _ => return,
+        };
+        self.0.lock().push(line);
+    }
+}
+
+fn observe(vm: &VmContext) -> std::sync::Arc<ExceptionLog> {
+    let log = std::sync::Arc::new(ExceptionLog::default());
+    crate::diagnostics::add_runtime_observer(vm, log.clone());
+    log
+}
+
+#[test]
+fn propagated_exception_emits_one_throw_and_one_caller_catch() {
+    use crate::zpkg::ir::CallInsn;
+    let mut leaf = function(vec![block("entry", vec![
+        Instruction::ConstI64 { dst: 0, val: 17 },
+    ], Terminator::Throw { reg: 0 })], 1, None);
+    leaf.name = "T.Leaf".into();
+    leaf.is_static = true;
+    leaf.ret_type = "long".into();
+    let mut caller = function(vec![
+        block("entry", vec![Instruction::Call(Box::new(CallInsn {
+            dst: 0, func: leaf.name.clone(), args: Box::default(), method_type_args: Box::default(),
+        }))], Terminator::Ret { reg: Some(0) }),
+        block("caught", vec![], Terminator::Ret { reg: Some(1) }),
+    ], 2, Some(Box::new(FunctionCold {
+        exception_table: Box::new([ExceptionEntry {
+            try_start: "entry".into(), try_end: "caught".into(),
+            catch_label: "caught".into(), catch_type: None, catch_reg: 1,
+        }]),
+        ..Default::default()
+    })));
+    caller.ret_type = "long".into();
+    caller.is_static = true;
+    let mut m = Module::new(crate::zpkg::image::ModuleData {
+        name: "M".into(), string_pool: vec![], classes: vec![],
+        func_index: [(caller.name.clone(), 0), (leaf.name.clone(), 1)].into_iter().collect(),
+    }, vec![caller, leaf], Default::default());
+    crate::loader::build_block_indices(&mut m);
+    let baseline = VmContext::new();
+    let native = VmContext::new();
+    let rt = install(&native, &m, crate::config::runtime_config().jit_config()).unwrap();
+    for name in ["f", "T.Leaf"] {
+        assert!(rt.resolve_fn_by_name(&native, name).is_some(), "{name} must compile");
+    }
+    let a = observe(&baseline);
+    let b = observe(&native);
+    let result = invoke_baseline(&baseline, &m, &m.functions[0], &[]).unwrap();
+    assert!(matches!(result, crate::exec::outcome::ExecOutcome::Returned(Some(crate::object::Value::I64(17)))));
+    crate::exec::jit_rt::run_fn(&native, "f").unwrap();
+    assert_eq!(*a.0.lock(), ["throw <non-exception-value>:", "catch <non-exception-value> 1"]);
+    assert_eq!(*b.0.lock(), *a.0.lock());
+    for vm in [&baseline, &native] {
+        let stats = vm.counters().snapshot();
+        assert_eq!((stats.exceptions_thrown, stats.exceptions_caught), (1, 1));
+        assert!(vm.exec().peek_exception().is_none());
+    }
 }
