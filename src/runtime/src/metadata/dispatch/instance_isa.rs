@@ -49,9 +49,9 @@ impl InstanceIsa {
     }
 
     pub(in crate::metadata) fn clear(&self) {
-        let mut memo = self.memo.lock();
-        *memo = Default::default();
-        self.generation.store(next_generation(), Ordering::Release);
+        QueryMemo::clear(&self.memo, || {
+            self.generation.store(next_generation(), Ordering::Release);
+        });
     }
 
     pub(in crate::metadata) fn usage(&self) -> Option<(usize, usize)> {
