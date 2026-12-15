@@ -57,3 +57,44 @@ mod tests {
         assert_eq!(pc, 2);
     }
 }
+
+/// Specialize a resolved call before allocating its bytecode frame. A generic
+/// call needs its method bindings, so only the optimizing tier may take it.
+/// A handled exception is a hit too. Only a miss falls through to the caller.
+#[inline(always)]
+pub fn specialize<F, R>(
+    frame: &mut F, method_args: &[String], callee: Option<usize>,
+    read: impl FnOnce(&mut F) -> Option<R>,
+    fold: impl FnOnce(&mut F) -> Option<R>,
+    tier: impl FnOnce(&mut F, usize) -> Option<R>,
+) -> Option<R> {
+    if method_args.is_empty() {
+        if let Some(result) = read(frame) { return Some(result); }
+        if let Some(result) = fold(frame) { return Some(result); }
+    }
+    tier(frame, callee?)
+}
+
+#[cfg(test)]
+mod call_tests {
+    use super::specialize;
+
+    #[test]
+    fn generic_arguments_reach_the_tier_without_shortcuts() {
+        let outcome = specialize(&mut (), &["T".into()], Some(7),
+            |_| panic!("reader loses types"), |_| panic!("fold loses types"), |_, id| Some(id));
+        assert_eq!(outcome, Some(7));
+    }
+
+    #[test]
+    fn handled_errors_never_reexecute_and_misses_do_not_require_an_id() {
+        let mut calls = Vec::new();
+        let outcome = specialize(&mut calls, &[], Some(4),
+            |v| { v.push(1); None }, |v| { v.push(2); Some(Err::<(), _>(5)) },
+            |_, _| panic!("already threw"));
+        assert_eq!(calls, [1, 2]);
+        assert_eq!(outcome, Some(Err(5)));
+        assert_eq!(specialize(&mut (), &[], None, |_| Some(3), |_| panic!(), |_, _| panic!()), Some(3));
+        assert_eq!(specialize(&mut (), &[], None, |_| None, |_| None, |_, _| panic!()), None::<u8>);
+    }
+}

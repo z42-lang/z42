@@ -105,33 +105,6 @@ pub(crate) fn vcall(
     }
 }
 
-#[cfg(not(debug_assertions))]
-#[allow(clippy::too_many_arguments)]
-fn invoke(
-    ctx: &VmContext, module: &Module, frame: &mut Frame, dst: u32,
-    func: &Function, id: Option<usize>,
-    this: &Value, args: &[u32], method_type_args: &[String], reader_site: Option<&FieldICEntry>,
-) -> Result<Option<Value>> {
-    if method_type_args.is_empty() {
-        if args.is_empty() {
-            if let Some(value) = crate::exec::forward::try_field_read_cached(ctx, func, this, reader_site) {
-                frame.set(dst, value);
-                return Ok(None);
-            }
-        }
-        if let Some(res) = super::exec_call::try_fold(ctx, module, frame, dst, func, Some(*this), args) {
-            return res;
-        }
-    }
-    if let Some(id) = id {
-        if let Some(res) = try_native_method_call(ctx, frame, dst, id, this, args, method_type_args) {
-            return res;
-        }
-    }
-    let outcome = super::exec_function_from_receiver_regs(
-        ctx, module, func, this, &frame.regs, args, method_type_args)?;
-    finish(frame, dst, outcome)
-}
 
 #[cfg(debug_assertions)]
 #[cold]
@@ -198,7 +171,7 @@ fn vcall_debug_inner(
             #[cfg(test)]
             super::super::call_probe::pic_hit();
             crate::exec::ops::vcall::assert_pic_target(ctx, module, &obj_val, method, func);
-            return invoke_debug(ctx, module, frame, dst, func, Some(id), &obj_val, args, method_type_args, reader_site);
+            return invoke(ctx, module, frame, dst, func, Some(id), &obj_val, args, method_type_args, reader_site);
         }
     }
     vcall_miss_debug(ctx, module, frame, dst, &obj_val, method, args, vcall_ic, method_type_args, reader_site)
@@ -227,46 +200,35 @@ fn vcall_miss_debug(
         VCallTarget::Thrown(exc) => Ok(Some(exc)),
         VCallTarget::Local { func, id } => {
             let reader_site = reader_site.filter(|_| id.is_some() && vcall_ic_hit(vcall_ic, obj_val) == id);
-            invoke_debug(ctx, module, frame, dst, func, id, &resolved.this, args, method_type_args, reader_site)
+            invoke(ctx, module, frame, dst, func, id, &resolved.this, args, method_type_args, reader_site)
         }
     }
 }
 
-#[cfg(debug_assertions)]
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn try_invoke_fast_debug(
+#[cfg_attr(debug_assertions, inline(never))]
+#[cfg_attr(not(debug_assertions), inline(always))]
+fn try_invoke_fast(
     ctx: &VmContext, module: &Module, frame: &mut Frame, dst: u32,
     func: &Function, id: Option<usize>,
     this: &Value, args: &[u32], method_type_args: &[String], reader_site: Option<&FieldICEntry>,
 ) -> Option<Result<Option<Value>>> {
-    if method_type_args.is_empty() {
-        if args.is_empty() {
-            if let Some(value) = crate::exec::forward::try_field_read_cached(ctx, func, this, reader_site) {
-                frame.set(dst, value);
-                return Some(Ok(None));
-            }
-        }
-        if let Some(res) = super::exec_call::try_fold(ctx, module, frame, dst, func, Some(*this), args) {
-            return Some(res);
-        }
-    }
-    if let Some(id) = id {
-        if let Some(res) = try_native_method_call(ctx, frame, dst, id, this, args, method_type_args) {
-            return Some(res);
-        }
-    }
-    None
+    z42_interp::engine::specialize(frame, method_type_args, id,
+        |frame| {
+            if !args.is_empty() { return None; }
+            let value = crate::exec::forward::try_field_read_cached(ctx, func, this, reader_site)?;
+            frame.set(dst, value);
+            Some(Ok(None))
+        },
+        |frame| super::exec_call::try_fold(ctx, module, frame, dst, func, Some(*this), args),
+        |frame, id| try_native_method_call(ctx, frame, dst, id, this, args, method_type_args))
 }
 
-#[cfg(debug_assertions)]
-#[allow(clippy::too_many_arguments)]
-fn invoke_debug(
+fn invoke(
     ctx: &VmContext, module: &Module, frame: &mut Frame, dst: u32,
     func: &Function, id: Option<usize>,
     this: &Value, args: &[u32], method_type_args: &[String], reader_site: Option<&FieldICEntry>,
 ) -> Result<Option<Value>> {
-    if let Some(res) = try_invoke_fast_debug(ctx, module, frame, dst, func, id, this, args, method_type_args, reader_site) {
+    if let Some(res) = try_invoke_fast(ctx, module, frame, dst, func, id, this, args, method_type_args, reader_site) {
         return res;
     }
     let outcome = super::exec_function_from_receiver_regs(

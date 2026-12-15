@@ -88,28 +88,8 @@ pub(super) fn call(
         },
     };
 
-    if let Err(msg) = ctx.initialization().ensure_module_inits(Some(fname)) {
-        return Ok(Some(crate::exec::make_type_init_exception(ctx, module, &msg)));
-    }
-    if let Err(msg) = ctx.initialization().ensure_callee_owner_init(fname, &target.owner_init) {
-        return Ok(Some(crate::exec::make_type_init_exception(ctx, module, &msg)));
-    }
-    if let Some(exc) = crate::exec::symbol_resolution::ambiguous_function_exception(ctx, module, fname) {
-        return Ok(Some(exc));
-    }
-    if method_type_args.is_empty() {
-        if let Some(value) = crate::exec::forward::try_direct_field_read(ctx, target, &frame.regs, args, None) {
-            frame.set(dst, value);
-            return Ok(None);
-        }
-        if let Some(res) = try_fold(ctx, module, frame, dst, target, None, args) {
-            return res;
-        }
-    }
-    if let Some(id) = callee_id {
-        if let Some(res) = try_native_static_call(ctx, frame, dst, id, args, method_type_args) {
-            return res;
-        }
+    if let Some(result) = try_call_fast(ctx, module, frame, dst, fname, args, target, callee_id, method_type_args) {
+        return result;
     }
     let outcome = super::exec_function_from_regs(ctx, module, target, &frame.regs, args, method_type_args)?;
     finish_call_outcome(frame, dst, outcome)
@@ -129,9 +109,8 @@ fn call_with_forwarded_mta(
     call_inner(ctx, module, frame, dst, fname, args, method_token, &fwd_storage)
 }
 
-#[cfg(debug_assertions)]
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
+#[cfg_attr(debug_assertions, inline(never))]
+#[cfg_attr(not(debug_assertions), inline(always))]
 fn try_call_fast(
     ctx: &VmContext, module: &Module, frame: &mut Frame,
     dst: u32, fname: &str, args: &[u32],
@@ -147,21 +126,14 @@ fn try_call_fast(
     if let Some(exc) = crate::exec::symbol_resolution::ambiguous_function_exception(ctx, module, fname) {
         return Some(Ok(Some(exc)));
     }
-    if method_type_args.is_empty() {
-        if let Some(value) = crate::exec::forward::try_direct_field_read(ctx, target, &frame.regs, args, None) {
+    z42_interp::engine::specialize(frame, method_type_args, callee_id,
+        |frame| {
+            let value = crate::exec::forward::try_direct_field_read(ctx, target, &frame.regs, args, None)?;
             frame.set(dst, value);
-            return Some(Ok(None));
-        }
-        if let Some(res) = try_fold(ctx, module, frame, dst, target, None, args) {
-            return Some(res);
-        }
-    }
-    if let Some(id) = callee_id {
-        if let Some(res) = try_native_static_call(ctx, frame, dst, id, args, method_type_args) {
-            return Some(res);
-        }
-    }
-    None
+            Some(Ok(None))
+        },
+        |frame| try_fold(ctx, module, frame, dst, target, None, args),
+        |frame, id| try_native_static_call(ctx, frame, dst, id, args, method_type_args))
 }
 
 #[inline]

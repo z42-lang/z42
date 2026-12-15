@@ -4,7 +4,7 @@ use crate::exec::{args::CallArgs, outcome::ExecOutcome};
 use crate::exec::{OsrState, TierBackend, TierTarget};
 use crate::metadata::Function;
 use crate::vm::VmContext;
-use super::{runtime::frame::JitFrame, state::JitRuntime};
+use super::state::JitRuntime;
 
 impl TierBackend for JitRuntime {
     fn osr_threshold(&self) -> u32 { self.osr_threshold }
@@ -18,15 +18,10 @@ impl TierBackend for JitRuntime {
                 |id, threshold| self.resolve_fn_by_id_thr(ctx, id, threshold),
             ),
         }?;
-        let (max_reg, ptr, callee_fn) = (entry.max_reg, entry.ptr, entry.func);
-        let mut callee = match JitFrame::prepare(ctx.exec(), max_reg, args) {
-            Ok(frame) => frame,
-            Err(error) => return Some(Err(error)),
-        };
-        ctx.counters().jit_native_from_interp.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        callee.method_type_args = method_type_args;
-        let outcome = unsafe { super::runtime::invoke::enter_compiled(ctx, ptr, callee_fn, callee) };
-        Some(Ok(outcome.into_exec(ctx)))
+        // SAFETY: this VM retains both the compiled code and its function table.
+        Some(unsafe { entry.invoke(ctx, ctx.exec(), args, method_type_args, || {
+            ctx.counters().jit_native_from_interp.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }) })
     }
     #[cold]
     #[inline(never)]
@@ -43,12 +38,8 @@ impl TierBackend for JitRuntime {
             },
         )?;
         ctx.counters().jit_native_from_interp.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut osr = JitFrame::from_interp_regs(ctx, state.regs, entry.max_reg);
-        osr.frame_id = state.frame_id;
-        osr.method_type_args = state.method_type_args;
-        // Keep both existing VmFrame records: the interpreter guard still owns
-        // its roots until this native continuation returns to that caller.
-        let outcome = unsafe { super::runtime::invoke::enter_compiled(ctx, entry.ptr, entry.func, osr) };
+        // SAFETY: resolve_osr_entry selected this function and header on this VM.
+        let outcome = unsafe { entry.resume(ctx, state.regs, state.frame_id, state.method_type_args) };
         #[cfg(test)]
         {
             record(Event::Handoff);
@@ -80,11 +71,8 @@ pub(crate) fn invoke_host(ctx: &VmContext, module: &Module, func: &Function,
     ENGINE.invoke_with(
         || install(ctx, module, config),
         |runtime| runtime.resolve_fn_by_name(ctx, &func.name),
-        |entry| {
-            let mut frame = JitFrame::prepare(ctx.exec(), entry.max_reg, args)?;
-            frame.method_type_args = types;
-            Ok(unsafe { super::runtime::invoke::call_entry(ctx, entry, frame) }.into_exec(ctx))
-        },
+        // SAFETY: the installed runtime owns the selected code and metadata.
+        |entry| unsafe { entry.invoke(ctx, ctx.exec(), args, types, || {}) },
         || crate::exec::invoke_args(ctx, module, func, args, types),
     )
 }

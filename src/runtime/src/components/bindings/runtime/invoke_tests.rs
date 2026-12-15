@@ -19,24 +19,7 @@ unsafe extern "C" fn throw_first(frame: *mut JitFrame<'_>, vm: *const VmContext)
 #[test]
 fn osr_registers_are_recycled_after_return_and_throw() {
     let vm = VmContext::new();
-    let function = Function::new(ir::Function {
-        name: "osr".into(),
-        param_count: 0,
-        ret_type: "long".into(),
-        exec_mode: ir::ExecMode::Jit,
-        blocks: Vec::new(),
-        is_static: true,
-        visibility: 0,
-        method_flags: 0,
-        min_arg: 0,
-        params_from: 0xFF,
-        max_reg: 3,
-        cold: None,
-        reg_types: Box::new([]),
-        block_index: Default::default(),
-        branch_targets: Vec::new(),
-        frame_meta: None,
-    });
+    let function = test_function();
     let parent_regs = vec![Value::I64(42)];
     crate::exec::push_frame(&vm, VmFrame::new(&function, &parent_regs));
 
@@ -65,4 +48,62 @@ fn osr_registers_are_recycled_after_return_and_throw() {
     }
 
     vm.exec().pop_frame();
+}
+
+fn test_function() -> Function {
+    Function::new(ir::Function {
+        name: "osr".into(),
+        param_count: 0,
+        ret_type: "long".into(),
+        exec_mode: ir::ExecMode::Jit,
+        blocks: Vec::new(),
+        is_static: true,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 0,
+        params_from: 0xFF,
+        max_reg: 3,
+        cold: None,
+        reg_types: Box::new([]),
+        block_index: Default::default(),
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    })
+}
+
+#[test]
+fn prepared_entry_counts_only_valid_calls_and_restores_osr_identity() {
+    use crate::exec::args::CallArgs;
+    let vm = VmContext::new();
+    let function = test_function();
+    let mut entry = FnEntry {
+        ptr: return_first as JitFn<VmContext> as *const u8,
+        max_reg: 3, func: &function, owner_init: function.owner_init.clone(), forward: None,
+    };
+    let mut hits = 0;
+    let types = ["Demo.Type".to_owned()];
+    // SAFETY: both test entries have JitFn ABI and function stays live.
+    unsafe {
+        let bad = CallArgs::Registers { regs: &[], indices: &[1] };
+        assert!(entry.invoke(&*vm, vm.exec(), bad, &types, || hits += 1).is_err());
+        assert_eq!(hits, 0);
+        let args = CallArgs::Values(&[Value::I64(42)]);
+        let outcome = entry.invoke(&*vm, vm.exec(), args, &types, || hits += 1).unwrap();
+        assert!(matches!(outcome, crate::exec::outcome::ExecOutcome::Returned(Some(Value::I64(42)))));
+        assert_eq!(hits, 1);
+        entry.ptr = observe_osr as JitFn<VmContext> as *const u8;
+        let outcome = entry.resume(&*vm, &[Value::I64(42)], 17, &types);
+        assert!(matches!(outcome, NativeOutcome::Returned(Some(Value::I64(17)))));
+    }
+    assert_eq!(vm.exec().frame_stack_depth(), 0);
+}
+
+unsafe extern "C" fn observe_osr(frame: *mut JitFrame<'_>, _: *const VmContext) -> u8 {
+    // SAFETY: the test caller supplies a live frame with one argument.
+    let frame = unsafe { &mut *frame };
+    if frame.method_type_args == ["Demo.Type"] && frame.regs[0] == Value::I64(42) {
+        frame.ret = Value::I64(frame.frame_id.into());
+        frame.has_ret = 1;
+    }
+    0
 }

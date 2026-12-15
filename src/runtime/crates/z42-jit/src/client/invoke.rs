@@ -66,3 +66,63 @@ pub unsafe fn enter_compiled<H: Activation>(
     frame.recycle(host);
     outcome
 }
+
+/// Compiled code and its source function are borrowed from the same VM.
+/// Neither pointer is dereferenced until the caller supplies a live activation.
+pub struct FnEntry<F, I> {
+    pub ptr: *const u8,
+    pub max_reg: usize,
+    pub func: *const F,
+    pub owner_init: I,
+    pub forward: Option<u32>,
+}
+
+impl<F, I: Clone> Clone for FnEntry<F, I> {
+    fn clone(&self) -> Self {
+        Self { ptr: self.ptr, max_reg: self.max_reg, func: self.func,
+            owner_init: self.owner_init.clone(), forward: self.forward }
+    }
+}
+
+// Only immutable function metadata and code addresses are shared. Calls are
+// unsafe and require the owning VM to keep both allocations alive.
+unsafe impl<F: Sync, I: Send> Send for FnEntry<F, I> {}
+unsafe impl<F: Sync, I: Sync> Sync for FnEntry<F, I> {}
+
+impl<F, I> FnEntry<F, I> {
+    /// # Safety
+    /// The entry must belong to the active VM and implement its JitFn ABI.
+    #[inline]
+    pub unsafe fn invoke<H: Activation<Function = F>>(
+        &self, host: &H, pool: &H::Pool, args: H::Arguments<'_>, types: &[String],
+        on_entry: impl FnOnce(),
+    ) -> anyhow::Result<H::Outcome> {
+        let mut frame = JitFrame::<H>::prepare(pool, self.max_reg, args)?;
+        frame.method_type_args = types;
+        on_entry();
+        Ok(unsafe { call_entry(host, self, frame) }.into_exec(host))
+    }
+
+    /// Preserve the suspended frame's arena identity and generic bindings.
+    /// The interpreter retains its own registered roots until this call returns.
+    ///
+    /// # Safety
+    /// The entry must implement the OSR ABI for this exact function and header.
+    pub unsafe fn resume<H: Activation<Function = F>>(
+        &self, host: &H, regs: &[H::Value], frame_id: u32, types: &[String],
+    ) -> NativeOutcome<H> {
+        let mut frame = JitFrame::from_interp_regs(host, regs, self.max_reg);
+        frame.frame_id = frame_id;
+        frame.method_type_args = types;
+        unsafe { call_entry(host, self, frame) }
+    }
+}
+
+/// # Safety
+/// The code lease, metadata and frame must satisfy `enter_compiled`.
+#[inline]
+pub unsafe fn call_entry<H: Activation, I>(
+    host: &H, entry: &FnEntry<H::Function, I>, frame: JitFrame<'_, H>,
+) -> NativeOutcome<H> {
+    unsafe { enter_compiled(host, entry.ptr, entry.func, frame) }
+}

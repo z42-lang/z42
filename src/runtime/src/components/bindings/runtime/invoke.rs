@@ -1,9 +1,9 @@
 //! The one native-call sequence: `push_frame` → run compiled code → `pop_frame` →
 //! recycle the callee frame. Every place that runs a compiled function — the JIT
-//! entry (`jit_rt::invoke_host`), the call helpers (`jit_call` / `jit_vcall` /
+//! entry (`bindings::invoke_host`), the call helpers (`jit_call` / `jit_vcall` /
 //! `jit_call_indirect` / `jit_obj_new` / `jit_to_str`) and the interpreter's
 //! mixed-mode diverts (`try_native_exec` / OSR / `try_native_static_call` /
-//! `try_native_method_call`) — goes through [`enter_compiled`]. What differs between
+//! `try_native_method_call`) — goes through [`z42_jit::client::invoke::enter_compiled`]. What differs between
 //! them (how the callee frame is filled, where the return value goes, whether the
 //! exception stays pending or is taken) stays at the call site.
 
@@ -13,8 +13,8 @@ use crate::vm::VmContext;
 
 use crate::components::bindings::runtime::frame::{FnEntry, JitFrame};
 #[cfg(test)]
-use z42_jit::client::invoke::JitFn;
-pub(crate) use z42_jit::client::invoke::{enter_compiled, JIT_STATUS_SUSPEND};
+use z42_jit::client::invoke::{enter_compiled, JitFn};
+pub(crate) use z42_jit::client::invoke::JIT_STATUS_SUSPEND;
 pub(crate) type NativeOutcome = z42_jit::client::invoke::NativeOutcome<VmContext>;
 
 impl z42_jit::client::invoke::Activation for VmContext {
@@ -35,13 +35,11 @@ impl z42_jit::client::invoke::Activation for VmContext {
     }
 }
 
-/// [`enter_compiled`] for a borrowed compiled entry (the JIT helpers' case).
-///
 /// # Safety
-/// As [`enter_compiled`]; `entry` must come from `vm`'s VM JIT.
+/// The entry and prepared frame must belong to this VM.
 #[inline]
 pub(crate) unsafe fn call_entry(vm: &VmContext, entry: &FnEntry, frame: JitFrame) -> NativeOutcome {
-    unsafe { enter_compiled(vm, entry.ptr, entry.func, frame) }
+    unsafe { z42_jit::client::invoke::call_entry(vm, entry, frame) }
 }
 
 #[cfg(test)]
