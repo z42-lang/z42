@@ -28,7 +28,7 @@ class Dog : Animal {
 - **不写 `virtual` 的方法不可被改写**——子类声明同名方法不构成多态，且 `override` 一个非
   `virtual` 方法报 `E0429`。
 - `override` 的**形参类型必须与被改写者完全一致**；基类另有同 arity 的重载时，`override`
-  正确接管对应那一个虚表槽位，见[函数与方法](functions.md#virtual--override)。
+  正确接管对应那一个虚表槽位，见[重载决议](overload-resolution.md#virtual--override)。
 - `sealed` 的语义与发射细节（去虚化目标解析）见 [sealed 修饰符](sealed.md)。
 
 ## 构造链与 `base`
@@ -132,4 +132,4 @@ class Deep : DInt      { public Deep() { } }   // Deep().V 也是 int
 - [sealed 修饰符](sealed.md)——禁止继承 / 禁止继续改写，含去虚化
 - [接口](interfaces.md)——另一条抽象途径
 - [构造器](constructors.md)——`: this(...)` 与初始化子句
-- [函数与方法](functions.md)——重载决议、`override` 与重载的相互作用
+- [重载决议](overload-resolution.md)——重载决议、`override` 与重载的相互作用

@@ -31,6 +31,7 @@
 - [继承与多态](types/inheritance.md)
 - [接口](types/interfaces.md)
 - [值类型与记录](types/structs-records.md)
+- [运算符重载](types/operator-overloading.md)
 - [枚举、具名联合与模式匹配](types/patterns.md)
 - [泛型基础](types/generics.md)
 - [异常处理](types/exceptions.md)

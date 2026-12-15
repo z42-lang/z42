@@ -1,0 +1,28 @@
+using Std.IO;
+
+class Counter {
+    public int Value;
+
+    public static Counter operator +(Counter left, int amount) {
+        Counter sum = new Counter();
+        sum.Value = left.Value + amount;
+        return sum;
+    }
+
+    public int operator +=(int amount) {
+        this.Value += amount;
+        return this.Value;
+    }
+}
+
+void Main() {
+    Counter counter = new Counter();
+    counter.Value = 10;
+    Counter alias = counter;
+
+    Counter sum = counter + 3;
+    Console.WriteLine($"sum={sum.Value}, original={alias.Value}");
+
+    int result = counter += 5;
+    Console.WriteLine($"result={result}, original={alias.Value}, sum={sum.Value}");
+}
