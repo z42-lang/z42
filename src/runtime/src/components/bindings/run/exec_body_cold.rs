@@ -13,13 +13,7 @@ use anyhow::{Context, Result};
 use crate::exec::ops::references::deref_ref;
 use super::{find_handler, run_ref_writebacks, Frame};
 
-/// Where a thrown value goes from this frame.
-pub(super) enum Unwind {
-    /// A local handler catches it: continue at this block (the catch register is set).
-    Catch(usize),
-    /// No local handler: return it as `ExecOutcome::Thrown` (ref writebacks already run).
-    Propagate(Value),
-}
+use z42_interp::unwind::{Origin, Unwind};
 
 #[cold]
 #[inline(never)]
@@ -41,68 +35,50 @@ pub(super) fn instruction_exit(
     if matches!(value, Value::Null) && ctx.exec().has_async_cont() {
         return Ok(Some(ExecOutcome::Suspended));
     }
-    Ok(callee_threw(ctx, module, func, frame, *block_idx, value)?.apply(block_idx))
+    Ok(transfer(ctx, module, func, frame, Origin::Callee, *block_idx, value)?.apply(block_idx, ExecOutcome::Thrown))
 }
 
-impl Unwind {
-    pub(super) fn apply(self, block_idx: &mut usize) -> Option<ExecOutcome> {
-        match self {
-            Self::Catch(handler) => {
-                *block_idx = handler;
-                None
-            }
-            Self::Propagate(value) => Some(ExecOutcome::Thrown(value)),
-        }
+struct Fault<'a, 'args> {
+    ctx: &'a VmContext,
+    module: &'a Module,
+    func: &'a Function,
+    frame: &'a mut Frame<'args>,
+}
+
+impl z42_interp::unwind::Host<Value> for Fault<'_, '_> {
+    type Error = anyhow::Error;
+
+    fn record_throw(&self, block: usize, value: &Value) {
+        let end = self.func.blocks.get(block).map_or(0, |b| b.instructions.len());
+        let site = self.func.linear_offset(block as u32, end as u32);
+        crate::exec::exception::record_throw(self.ctx, self.module, value, site);
+    }
+
+    fn ensure_trace(&self, value: &Value) {
+        crate::exec::exception::populate_stack_trace(value, self.ctx, self.module);
+    }
+
+    fn find(&self, block: usize, value: &Value) -> Option<usize> {
+        find_handler(self.ctx, self.func, block, &self.module.type_registry, value, self.frame.type_param_env())
+    }
+
+    fn catch(&mut self, index: usize, value: Value, unwound: u32) -> Result<usize> {
+        let entry = &self.func.exception_table()[index];
+        crate::exec::exception::record_catch(self.ctx, &value, unwound);
+        self.frame.set(entry.catch_reg, value);
+        label_target(self.func, &entry.catch_label)
+    }
+
+    fn write_back(&self) -> Result<()> {
+        run_ref_writebacks(self.frame, self.ctx)
     }
 }
 
-/// A callee threw `val` (value-based propagation). Callees may throw via the JIT's
-/// `set_exception` path, which doesn't run `Terminator::Throw`, so the stack trace is
-/// populated here too (idempotent: an already-populated object is skipped). A local
-/// catch is an unwind of exactly 1 frame (the callee); the throw itself was counted /
-/// emitted at its origin.
-#[cold]
-#[inline(never)]
-pub(super) fn callee_threw(
-    ctx: &VmContext, module: &Module, func: &Function, frame: &mut Frame, block_idx: usize, val: Value,
-) -> Result<Unwind> {
-    crate::exec::exception::populate_stack_trace(&val, ctx, module);
-    catch_or_propagate(ctx, module, func, frame, block_idx, val, 1)
-}
-
-/// `Terminator::Throw`. Stamps the throwing frame's site first, so the snapshot's top
-/// entry shows the throw site (not whatever the previous `Call` left) — end of block,
-/// since a terminator has no intra-block offset — and counts / emits the throw before
-/// the handler lookup, so even an immediately caught exception shows in the event
-/// stream. A local catch unwinds 0 frames.
-#[cold]
-#[inline(never)]
-pub(super) fn throw_here(
-    ctx: &VmContext, module: &Module, func: &Function, frame: &mut Frame, block_idx: usize, val: Value,
-) -> Result<Unwind> {
-    let end = func.blocks.get(block_idx).map_or(0, |b| b.instructions.len());
-    crate::exec::exception::record_throw(ctx, module, &val, func.linear_offset(block_idx as u32, end as u32));
-    catch_or_propagate(ctx, module, func, frame, block_idx, val, 0)
-}
-
-/// Offer `val` to this frame's handlers covering `block_idx`. No handler → run the
-/// ref writebacks (spec impl-ref-out-in-runtime: mutations the callee made to `ref` /
-/// `out` params before the throw stay visible to the caller, as in C#) and propagate.
-fn catch_or_propagate(
-    ctx: &VmContext, module: &Module, func: &Function, frame: &mut Frame, block_idx: usize, val: Value,
-    frames_unwound: u32,
-) -> Result<Unwind> {
-    let Some(entry_idx) = find_handler(
-        ctx, func, block_idx, &module.type_registry, &val,
-        frame.type_param_env(),
-    ) else {
-        run_ref_writebacks(frame, ctx)?;
-        return Ok(Unwind::Propagate(val));
-    };
-    let entry = &func.exception_table()[entry_idx];
-    crate::exec::exception::record_catch(ctx, &val, frames_unwound);
-    frame.set(entry.catch_reg, val);
-    Ok(Unwind::Catch(label_target(func, &entry.catch_label)?))
+pub(super) fn transfer(
+    ctx: &VmContext, module: &Module, func: &Function, frame: &mut Frame,
+    origin: Origin, block: usize, value: Value,
+) -> Result<Unwind<Value>> {
+    z42_interp::unwind::unwind(&mut Fault { ctx, module, func, frame }, origin, block, value)
 }
 
 /// An internal VM error from an instruction, with its source location. The cause is
