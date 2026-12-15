@@ -190,7 +190,8 @@ gh api repos/z42-lang/z42/compare/<阶段1 的 main 提交>...$(gh api repos/z42
 nightly 已指向本 commit 的后代，或当前 main 已更新 `.github/workflows/`，则在上传前跳过旧发布；API 失败、分叉或身份缺失时拒绝写入，不拿旧资产覆盖新 nightly。
 核对 main 差异时同时检查当前路径和重命名前的路径。文件名缺失、类型错误或重命名缺少原路径时停止发布。查询 nightly 标签时，只有明确的 HTTP 404 允许按首次发布处理。
 过时 workflow 不能使用 `GITHUB_TOKEN` 移动发布到该版本（[GitHub 权限规则](https://docs.github.com/en/rest/releases/releases#update-a-release)）；当前 main 继续承担累计发布，仅后续文档改动不阻止旧发布。
-发布 job 的 `always()` 同时排除失败或取消的前置 job；只有归档汇总成功且防回退检查通过，资产更新步骤才用 `always()` 抵御普通取消。
+发布 job 的 `always()` 同时排除结果为 `failure`、`cancelled` 或 `abandoned` 的前置 job；只有归档汇总成功且防回退检查通过，资产更新步骤才用 `always()` 抵御普通取消。
+矩阵汇总可能遗漏取消的子任务。下载前，`xtask ci check-publication --verify-inputs` 逐项检查宿主测试与打包结果，并检查本次运行的各桌面 RID、Android、iOS 和 Wasm 发布归档是否存在、非空且未过期。下载后仍需通过归档汇总及校验。
 取消可终止构建和准备工作，不中断已开始的上传、移动标签和完整性校验。
 
 串行靠 job 级 concurrency group，而 GitHub 每个 group **只保留一个等待者**：连续合并时，排队中的较早发布会被
@@ -234,14 +235,15 @@ macOS main push 的任务拿到 runner 后，先用种子 SDK 执行 `xtask ci r
 GitHub 放弃获取 runner 时，job API 可能报告 `cancelled`，`needs` 矩阵结果可能为 `abandoned`；
 两者都代表测试没有完成，`ci-ok` 仍须判红。
 
-`retry-ci-runner.yml` 在 PR CI 失败后读取 API，由 `scripts/src/ci/retry.z42` 决定是否重试：
+`retry-ci-runner.yml` 在 PR 或 main 推送的 CI 失败后读取 API，由 `scripts/src/ci/retry.z42` 决定是否重试：
 
-- 仅处理 `.github/workflows/ci.yml` 的 PR 运行，且 PR 仍开放、目标为 main、head 与该次运行一致。
+- 仅处理 `.github/workflows/ci.yml`。PR 必须仍开放、目标为 main、head 与该次运行一致。推送必须来自本仓库 main，且仍是 main 最新提交。
 - 运行已结束且结论为 failure；不恢复手动取消、被新提交取消的运行，也不处理过期的完成事件。
-- 除作为汇总门的 `ci-ok` 外，每个失败 / 取消的 job 都必须没有 runner、没有执行步骤，且所有 failure
+- 除汇总门 `ci-ok` 和下述发布前置检查外，每个失败 / 取消的 job 都必须没有 runner、没有执行步骤，且所有 failure
   annotation 均明确说明 hosted runner 获取失败。出现任意实际编译 / 测试错误或无法识别的故障就不重试。
 - 一次 API 请求重跑失败 job 及其下游（含 `ci-ok`），复用成功 job 的产物。最多两次自动重试，总 attempt
-  上限为 3；用户手动重试也计入这个上限。请求前再次检查运行状态与 PR head，避免恢复已过期的运行。
+  上限为 3；用户手动重试也计入这个上限。请求前再次检查运行状态与分支 head，避免恢复已过期的运行。
+- 仅当宿主测试或打包任务确认未获得 runner 时，main 上的 `publish-nightly` 才允许随之恢复，且其唯一失败步骤必须是 `Verify nightly inputs`。归档汇总或上传失败仍需人工排查。
 - 恢复 workflow 只执行自身可信 revision 的脚本，不检出 PR、不消费 PR artifacts；写权限只用于请求重跑。
 
 auto-merge 等待实际测试与 `ci-ok` 重跑通过后继续；恢复 workflow 自己成功不代表 PR 已通过。
@@ -527,7 +529,7 @@ minor 不一致就会把所有 job 推进两代自举那条已知会挂的路。
 | `release.yml` | `verify-version` / `package-<rid>` ×9 / `publish-release` | tag 触发的正式发布，见[打包与发版](release.md) |
 | `deploy-book.yml` | `build` / `deploy` | 三本书 + 安装脚本发到 GitHub Pages；构建前 xtask-only bootstrap 后 `xtask build docs` 现生成 reference 的 stdlib 包页（不入库），所以 stdlib 源码 / `z42.doc` / `scripts/src/build/docs/generate.z42` 的改动也触发 |
 | `jit-fixpoint-check.yml` | `jit-fixpoint(<rid>)` | JIT 不动点实验腿 |
-| `retry-ci-runner.yml` | `retry` | PR CI 的 hosted runner 获取失败有限重试，见上文资源队列与恢复规则 |
+| `retry-ci-runner.yml` | `retry` | PR 和 main 推送的 CI 在 hosted runner 获取失败时有限重试，见上文资源队列与恢复规则 |
 
 ## 5. 本地镜像 CI
 

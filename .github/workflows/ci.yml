@@ -813,6 +813,7 @@ jobs:
     # Normal workflow cancellation must not interrupt an already-started asset update.
     if: >-
       always() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') &&
+      !contains(needs.*.result, 'abandoned') &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main' && needs.changes.outputs.sdk != 'false'
     # needs 只列编 / 测 / 打包**当前源码**的 job。所有自举都从上一版 nightly 起步，自愈靠 自举纪律
@@ -849,6 +850,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: xtask ci check-publication
+
+      # A matrix result can hide a cancelled leg. Inspect individual jobs before downloading.
+      - name: Verify nightly inputs
+        if: steps.stale.outputs.stale == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: xtask ci check-publication --verify-inputs
 
       # 各 package job 已在自己的 runner 上用 `--archive` 出好归档——upload-artifact 不保留可执行位，
       # 所以不能下载包目录到这里再打。

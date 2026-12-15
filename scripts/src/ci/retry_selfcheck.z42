@@ -26,6 +26,10 @@ class CiFakeGitHub : CiGitHub {
     public override JsonValue Get(string path) {
         if (path.Contains("/compare/")) { return this.Compare; }
         if (path.EndsWith("/pulls/3")) { return this.Pr; }
+        if (path.EndsWith("/git/ref/heads/main")) {
+            if (this.Race == "main" && this.Reads == 2) { return JsonValue.Parse("{\"object\":{\"sha\":\"new\"}}"); }
+            return JsonValue.Parse("{\"object\":{\"sha\":\"abc\"}}");
+        }
         if (path.EndsWith("/actions/runs/42")) {
             this.Reads = this.Reads + 1;
             if (this.Reads == 2) {
@@ -51,6 +55,7 @@ class CiFakeGitHub : CiGitHub {
 
 void _ciRetryChecks() {
     _ciPrSupersedeChecks();
+    _ciMainRetryChecks();
     var api = new CiFakeGitHub();
     _gateAssert(_ciRetry(api, "owner/repo", "42", 1L, false).Contains("2/3") && api.Posts == 1, "runner acquisition retry");
     api = new CiFakeGitHub(); api.RunData.Set("run_attempt", JsonValue.OfLong(2L));
@@ -68,6 +73,52 @@ void _ciRetryChecks() {
         api = new CiFakeGitHub(); api.RunData.Set("conclusion", JsonValue.OfString(conclusion)); _ciAssertSkipped(api, conclusion);
     }
     Console.WriteLine("  ✓ CI retry: acquisition, budget, errors, dry run and races");
+}
+
+CiFakeGitHub _ciFailedMain() {
+    var api = new CiFakeGitHub();
+    api.RunData.Set("event", JsonValue.OfString("push"));
+    api.RunData.Set("head_branch", JsonValue.OfString("main"));
+    api.RunData.Set("pull_requests", JsonValue.OfArray());
+    api.Jobs.At(0).Set("name", JsonValue.OfString("package-ios(macos-arm64)"));
+    api.Jobs.Add(JsonValue.Parse("{\"name\":\"publish-nightly\",\"status\":\"completed\",\"conclusion\":\"failure\",\"steps\":[{\"name\":\"Verify nightly inputs\",\"conclusion\":\"failure\"}]}"));
+    return api;
+}
+
+void _ciMainRetryChecks() {
+    _ciNightlyInputChecks();
+    var api = _ciFailedMain();
+    _gateAssert(_ciRetry(api, "owner/repo", "42", 1L, false).Contains("2/3") && api.Posts == 1, "main recovers a blocked nightly");
+    api = _ciFailedMain(); api.Race = "main"; _ciAssertSkipped(api, "main advanced");
+    api = _ciFailedMain(); api.RunData.Get("head_repository").Set("full_name", JsonValue.OfString("fork/repo"));
+    _ciAssertSkipped(api, "foreign push");
+    api = _ciFailedMain(); api.Jobs.At(3).Get("steps").At(0).Set("name", JsonValue.OfString("Release aggregate (nightly)"));
+    _ciAssertSkipped(api, "real release failure");
+    api = _ciFailedMain(); api.Jobs.At(0).Set("name", JsonValue.OfString("test-stdlib-interp(macos-arm64)"));
+    _ciAssertSkipped(api, "unrelated cancellation cannot excuse a publication error");
+    api.Jobs.At(3).Set("conclusion", JsonValue.OfString("success"));
+    _gateAssert(_ciRetry(api, "owner/repo", "42", 1L, true).StartsWith("Dry run:") && api.Posts == 0, "main dry run");
+}
+
+void _ciNightlyInputChecks() {
+    var jobs = JsonValue.Parse("[{\"name\":\"package-ios(macos-arm64)\",\"conclusion\":\"success\"}]");
+    var archives = JsonValue.OfArray();
+    foreach (var name in new string[]{ "release-host-linux-x64", "release-host-linux-arm64",
+        "release-host-macos-arm64", "release-host-windows-x64", "release-android", "release-wasm", "release-ios" }) {
+        var item = JsonValue.Parse("{\"expired\":false,\"size_in_bytes\":42}");
+        item.Set("name", JsonValue.OfString(name));
+        archives.Add(item);
+    }
+    _gateAssert(_ciMissingInputs(jobs, archives) == "", "all nightly archives present");
+    jobs.At(0).Set("conclusion", JsonValue.OfString("cancelled"));
+    _gateAssert(_ciMissingInputs(jobs, archives).Contains("package-ios(macos-arm64)=cancelled"), "matrix cancellation blocks publication");
+    jobs.At(0).Set("conclusion", JsonValue.OfString("success"));
+    archives.At(2).Set("size_in_bytes", JsonValue.OfLong(0L));
+    archives.At(4).Set("expired", JsonValue.Parse("true"));
+    archives.At(6).Set("name", JsonValue.OfString("release-other"));
+    string missing = _ciMissingInputs(jobs, archives);
+    _gateAssert(missing.Contains("release-host-macos-arm64") && missing.Contains("release-android")
+        && missing.Contains("release-ios"), "empty, expired and missing nightly inputs");
 }
 
 void _ciBreakRetry(CiFakeGitHub api, string reason) {
