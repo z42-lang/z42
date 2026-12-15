@@ -3,5 +3,5 @@ name = "probe.app"
 version = "0.1.0"
 kind = "exe"
 [dependencies]
-"probe.generator" = { path = "../toolgen/dist/probe.generator.zpkg" }
-"probe.hook" = { path = "../toolhook/dist/probe.hook.zpkg" }
+"probe.generator" = { path = "../toolgen/artifacts/release/dist/probe.generator.zpkg" }
+"probe.hook" = { path = "../toolhook/artifacts/release/dist/probe.hook.zpkg" }

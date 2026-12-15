@@ -1,6 +1,6 @@
 # 在浏览器中运行 z42
 
-将一个 z42 工程导出成网页。先[安装 z42](../getting-started/install.md)，准备一个支持 WebAssembly 的浏览器。首次下载 Wasm 组件时需要联网。
+在本地运行一个 z42 网页，再生成可以部署的静态网站。先[安装 z42](../getting-started/install.md)，准备一个支持 WebAssembly 的浏览器。首次下载 Wasm 组件时需要联网。
 
 ## 准备工程
 
@@ -10,29 +10,22 @@
 {{#include ../../../../examples/platforms/wasm/z42.toml}}
 ```
 
-`kind = "exe"` 声明可执行工程，`pack = true` 生成浏览器可加载的单文件 `.zpkg`。可选的 `title` 设置网页标题。
+`kind = "exe"` 声明可执行工程。发布时编译器自动生成 Packed 应用包。可选的 `title` 设置网页标题。
 
 ```z42
 // examples/platforms/wasm/src/Main.z42
 {{#include ../../../../examples/platforms/wasm/src/Main.z42}}
 ```
 
-## 导出网页
+## 本地运行
 
-在 `z42.toml` 所在目录运行：
-
-```sh
-z42 export --rid browser-wasm --output web
-```
-
-命令会构建发布版应用，将网页和应用包写入 `web/`。缺少与 SDK 配套的 Wasm 组件时，导出会自动下载安装。
-完成后可以在 `web/` 找到 `index.html`、`app.zpkg` 和 `z42_wasm_bg.wasm`。
-
-## 打开网页
+在 `z42.toml` 所在目录运行以下命令。
 
 ```sh
-z42d serve web
+z42 run --rid browser-wasm
 ```
+
+可以在工程清单的 `[run]` 下设置 `port = 8081`，也可以用 `--set run.port=0` 让系统为这次运行选择空闲端口。
 
 打开命令打印的网址，默认是 `http://127.0.0.1:8080/`。页面标题下应显示：
 
@@ -40,6 +33,28 @@ z42d serve web
 {{#include ../../../../examples/platforms/wasm/run.console:output}}
 ```
 
-按 `Ctrl+C` 停止预览。改完源码后，重新导出、启动预览，再刷新网页。发布时上传整个 `web/` 目录，保留其中的相对路径。
+按 `Ctrl+C` 停止预览。
+
+## 发布静态网站
+
+```sh
+z42 publish --rid browser-wasm -o web
+z42d serve web
+```
+
+上传整个 `web/`，保留 `index.html`、`index.js`、`app.zpkg`、`z42.js`、`z42.wasm` 和依赖的相对路径。
+需要自行修改 HTML 和启动脚本时，用 `z42 export --rid browser-wasm -o web-project` 生成可编辑工程。
+请将编辑中的工程与发布目录分开。省略 `-o` 时，导出工程位于 `projects/browser-wasm/`。
+
+## 可选的本地堆分析
+
+默认的 `z42.wasm` 包含解释器和压缩组件。需要堆分析时，在导出的工程中运行以下命令。将 `NATIVE` 设置为同一 SDK 版本的 `runtimes/browser-wasm/<版本>/native` 目录。重链接需要 Node.js 18 或更高版本、Rust 和 `wasm32-unknown-unknown` 目标。
+
+```sh
+rustup target add wasm32-unknown-unknown
+node link/link.mjs "$NATIVE" z42.wasm --profiler
+```
+
+去掉 `--profiler` 重新运行即可恢复默认组件。再次导出会更新运行时文件。发布命令使用 SDK 默认模块。
 
 下一章将程序导出为 [iOS 与 Android 工程](mobile.md)。

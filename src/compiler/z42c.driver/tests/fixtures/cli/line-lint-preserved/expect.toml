@@ -14,14 +14,14 @@ stdout_not_contains = ["wrote ->"]
 
 [[step]]
 tool = "remove"
-paths = ["dist/clean.lines.zsym"]
+paths = ["artifacts/release/dist/clean.lines.zsym"]
 
 [[step]]
 args = ["build", "clean.lines.z42.toml", "--release"]
 exit = 0
 stdout_contains = ["wrote ->"]
 stdout_not_contains = ["preserved"]
-exists = ["dist/clean.lines.zsym"]
+exists = ["artifacts/release/dist/clean.lines.zsym"]
 
 [[step]]
 tool = "copy"

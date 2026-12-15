@@ -7,4 +7,4 @@ kind    = "exe"
 include = ["*.z42"]
 
 [plugins]
-"e2e.pgen" = { path = "../plug/dist/e2e.pgen.zpkg" }
+"e2e.pgen" = { path = "../plug/artifacts/release/dist/e2e.pgen.zpkg" }

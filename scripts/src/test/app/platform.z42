@@ -25,7 +25,7 @@ using Std.Harness;   // TestReport / TestResult：JUnit 的渲染器
 // One per platform. The shared driver calls these in phases ① and ②.
 public interface IPlatformBackend {
     string      Name();                 // "desktop" | "wasm" | "ios" | "android"
-    int         BuildProject(string root);  // ① native build (cargo + wasm-pack/xcframework/AAR)
+    int         BuildProject(string root);  // ① native build (cargo + rust-lld/xcframework/AAR)
     AssetLayout Assets(string root);         // ② where fixture and stdlib packages go
 }
 

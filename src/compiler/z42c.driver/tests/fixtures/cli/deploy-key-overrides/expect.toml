@@ -11,12 +11,12 @@ to = "libs/"
 args = ["build", "app/deployuse.z42.toml", "--release"]
 libs = "libs"
 exit = 0
-absent = ["app/dist/z42.io.zpkg"]
+absent = ["app/artifacts/release/dist/z42.io.zpkg"]
 
 # ② copy ⇒ 强制复制框架包（即使它在 libs/ 里）
 [[step]]
 tool = "remove"
-paths = ["app/dist"]
+paths = ["app/artifacts/release/dist"]
 
 [[step]]
 tool = "copy"
@@ -27,7 +27,7 @@ to = "app/deployuse.z42.toml"
 args = ["build", "app/deployuse.z42.toml", "--release"]
 libs = "libs"
 exit = 0
-exists = ["app/dist/z42.io.zpkg"]
+exists = ["app/artifacts/release/dist/z42.io.zpkg"]
 
 # ③ shared ⇒ 强制不复制。用 vendor/ 里的副本（不在 libs/），否则默认判据本来就不复制、测不出
 [[step]]
@@ -37,7 +37,7 @@ to = "vendor/"
 
 [[step]]
 tool = "remove"
-paths = ["app/dist"]
+paths = ["app/artifacts/release/dist"]
 
 [[step]]
 tool = "copy"
@@ -48,7 +48,7 @@ to = "app/deployuse.z42.toml"
 args = ["build", "app/deployuse.z42.toml", "--release"]
 libs = "libs"
 exit = 0
-absent = ["app/dist/z42.io.zpkg"]
+absent = ["app/artifacts/release/dist/z42.io.zpkg"]
 
 # ④ 非法取值（大小写 typo）⇒ 报错，不得当成未声明静默走默认判据
 [[step]]

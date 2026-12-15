@@ -1,0 +1,12 @@
+namespace Z42.Project;
+
+/// Targets supported by installed SDK packs. Reject incomplete or unknown architectures before creating files.
+public static class RuntimeTarget {
+    public static string Family(string rid) {
+        if (rid == "macos-arm64" || rid == "linux-x64" || rid == "linux-arm64" || rid == "windows-x64") { return "desktop"; }
+        if (rid == "ios-arm64" || rid == "iossim-arm64") { return "ios"; }
+        if (rid == "android-arm64" || rid == "android-x64") { return "android"; }
+        if (rid == "browser-wasm") { return "wasm"; }
+        return "";
+    }
+}

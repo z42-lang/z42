@@ -7,7 +7,7 @@ exit = 0
 
 [[step]]
 tool = "run"
-target = "pathapp/dist/e2e.pathapp.zpkg"
+target = "pathapp/artifacts/release/dist/e2e.pathapp.zpkg"
 exit = 0
 stdout_equals = "42"
 
@@ -23,7 +23,7 @@ exit = 0
 
 [[step]]
 tool = "run"
-target = "pathapp/dist/e2e.pathapp.zpkg"
+target = "pathapp/artifacts/release/dist/e2e.pathapp.zpkg"
 exit = 0
 stdout_equals = "7"
 

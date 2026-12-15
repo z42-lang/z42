@@ -1,0 +1,131 @@
+namespace Z42Launcher;
+
+using Std.IO;
+using Std.Cli;
+using Std.Collections;
+using Z42.Project;
+using Z42.Package;
+using Z42.Workload.Android;
+using Z42.Workload.Ios;
+
+int _mobileCommand(ParseResult r, bool publish) {
+    string rid = r.GetOption("rid");
+    string manifest = _resolveRunManifest(r.GetPositional(0), r.GetOption("package"));
+    if (manifest.Length == 0) { return 2; }
+    ProjectManifest pm = _expLoadManifest(rid, manifest);
+    if (pm == null) { return 2; }
+    bool skeleton = !publish && r.GetFlag("skeleton");
+    string root = r.GetOption("output");
+    if (root.Length == 0) { root = publish ? _platformDir(manifest, pm, true, "publish", rid) : _exportRoot(manifest, rid); }
+    if (!publish && Directory.Exists(root) && Directory.Enumerate(root).Length > 0) {
+        ConsoleError.WriteLine("z42 export: refusing to overwrite an existing project: " + root);
+        return 2;
+    }
+    string app = "";
+    if (!skeleton) {
+        app = _platformPackage(manifest, pm, r.GetOption("bin"), r.GetFlag("no-build"), true);
+        if (app.Length == 0) { return 1; }
+    }
+    try {
+        var mobile = new MobileTarget(pm, rid, _platformVersion(r.GetOption("sdk-ver"), skeleton || r.GetFlag("no-install")));
+        string dir = publish ? _platformDir(manifest, pm, true, "projects", rid) : root;
+        string id = r.GetOption(_ridCategory(rid) == "ios" ? "bundle-id" : "app-id");
+        mobile.Generate(app, dir, id, skeleton);
+        if (publish) { return mobile.Build(dir, root, r.GetOption("format"), "", true); }
+        Console.WriteLine((skeleton ? "Project skeleton: " : "Project: ") + dir);
+        return 0;
+    } catch (Exception e) { ConsoleError.WriteLine("z42 " + rid + ": " + e.Message); return 1; }
+}
+
+sealed class MobileTarget {
+    public ProjectManifest Manifest;
+    public string Rid;
+    public string Version;
+    public string Id = "";
+
+    public MobileTarget(ProjectManifest pm, string rid, string version) {
+        this.Manifest = pm;
+        this.Rid = rid;
+        this.Version = version;
+    }
+
+    public void Generate(string app, string dir, string id, bool skeleton) {
+        string sdk = _platformSdkDir(this.Rid, this.Version);
+        string name = this.Manifest.Project.Name;
+        this.Id = id;
+        if (!skeleton && !File.Exists(Path.Join(sdk, "libs/z42.core.zpkg"))) {
+            throw new Exception("missing runtime: " + sdk);
+        }
+        string libs;
+        if (_ridCategory(this.Rid) == "android") {
+            this.Android(app, dir, sdk, skeleton);
+            libs = Path.Join(dir, "app/src/main/assets");
+        } else {
+            iOSConfig ios = this.Manifest.Platform.HasIOS ? this.Manifest.Platform.IOS : null;
+            if (this.Id.Length == 0 && ios != null) { this.Id = ios.BundleId; }
+            if (this.Id.Length == 0) { throw new Exception("bundle_id required: set [platform.ios] bundle_id or --bundle-id"); }
+            string title = ios != null && ios.DisplayName.Length > 0 ? ios.DisplayName : name;
+            string min = ios != null && ios.MinIOS.Length > 0 ? ios.MinIOS : "16.0";
+            IosExport.Generate(dir, name, this.Id, title, min, app, sdk);
+            libs = Path.Join(dir, name + "/libs");
+        }
+        if (!skeleton) { _stagePrivatePackages(app, sdk, libs); }
+    }
+
+    private void Android(string app, string dir, string sdk, bool skeleton) {
+        string name = this.Manifest.Project.Name;
+        AndroidConfig cfg = this.Manifest.Platform.HasAndroid ? this.Manifest.Platform.Android : null;
+        if (this.Id.Length == 0 && cfg != null) { this.Id = cfg.AppId; }
+        if (this.Id.Length == 0) { throw new Exception("app_id required: set [platform.android] app_id or --app-id"); }
+        string title = cfg != null && cfg.DisplayName.Length > 0 ? cfg.DisplayName : name;
+        string code = cfg != null && cfg.VersionCode > 0 ? cfg.VersionCode.ToString() : "1";
+        string ver = cfg != null && cfg.VersionName.Length > 0 ? cfg.VersionName : this.Manifest.Project.Version;
+        string min = cfg != null && cfg.MinSdk > 0 ? cfg.MinSdk.ToString() : "26";
+        string target = cfg != null && cfg.TargetSdk > 0 ? cfg.TargetSdk.ToString() : "37";
+        string workload = Path.Join(_workloadsDir(this.Version), "android");
+        if (!skeleton && !File.Exists(Path.Join(workload, "z42vm/build.gradle.kts"))) {
+            throw new Exception("missing Android workload: " + workload);
+        }
+        AndroidExport.Generate(dir, name, this.Id, title, code, ver, min, target, app, sdk);
+        if (skeleton) { return; }
+        foreach (var file in new string[]{ "gradlew", "gradlew.bat", "gradle.properties" }) {
+            File.Copy(Path.Join(workload, file), Path.Join(dir, file));
+        }
+        Directory.Copy(Path.Join(workload, "gradle"), Path.Join(dir, "gradle"), true);
+        Directory.Copy(Path.Join(workload, "z42vm"), Path.Join(dir, "z42vm"), true);
+        Directory.Copy(Path.Join(sdk, "native/include"), Path.Join(dir, "include"), true);
+        File.WriteAllText(Path.Join(dir, "runtime-include.txt"), "../include");
+        string library = Path.Join(dir, "z42vm/build.gradle.kts");
+        string abi = _androidAbi(this.Rid);
+        string script = File.ReadAllText(library).Replace("listOf(\"arm64-v8a\", \"x86_64\")", "listOf(\"" + abi + "\")");
+        File.WriteAllText(library, script);
+        string jni = Path.Join(dir, "z42vm/src/main/jniLibs/" + _androidAbi(this.Rid));
+        if (!File.Exists(Path.Join(jni, "libz42.so"))) { throw new Exception("missing Android runtime: " + jni); }
+    }
+
+    public int Build(string dir, string output, string format, string device, bool release) {
+        if (!Path.IsRooted(dir)) { dir = Path.Join(Environment.GetCurrentDirectory(), dir); }
+        if (_ridCategory(this.Rid) == "android") {
+            return _androidBuild(dir, output, format, device, release, this.Id);
+        }
+        return _iosBuild(this.Manifest, this.Rid, dir, output, format, device, release, this.Id);
+    }
+}
+
+void _stagePrivatePackages(string app, string sdk, string target) {
+    string dist = Path.GetDirectoryName(app);
+    var queue = new List<string>();
+    var seen = new HashSet<string>();
+    queue.Add(Path.GetFileName(app));
+    for (int i = 0; i < queue.Count; i++) {
+        string file = queue[i];
+        if (!file.EndsWith(".zpkg") || Path.GetFileName(file) != file) { throw new Exception("invalid dependency: " + file); }
+        if (!seen.Add(file)) { continue; }
+        string source = Path.Join(dist, file);
+        if (i > 0 && !File.Exists(source) && sdk.Length > 0 && File.Exists(Path.Join(sdk, "libs/" + file))) { continue; }
+        var info = ZpkgReader.Open(File.ReadAllBytes(source), source);
+        if (info == null || !info.Packed) { throw new Exception("packed package required: " + source); }
+        if (i > 0) { File.Copy(source, Path.Join(target, file)); }
+        queue.AddRange(ZpkgReader.ReadDependencies(info));
+    }
+}

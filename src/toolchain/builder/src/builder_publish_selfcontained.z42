@@ -46,13 +46,7 @@ int _pubDesktopSelfContained(ParseResult r, TomlValue toml, string tomlPath, str
     if (zpkgSrc.Length == 0) { return 1; }
     string distDir = Path.GetDirectoryName(zpkgSrc);
 
-    // output app dir (same resolution as the spawn path's `root`)
-    string publishDir = r.GetOption("output");
-    if (publishDir.Length == 0) { publishDir = _pubPlatform(toml, "desktop", "publish_dir", ""); }
-    string projDir = Path.GetDirectoryName(tomlPath);
-    string appDir;
-    if (publishDir.Length == 0) { appDir = _pubDefaultPublishDir(tomlPath, toml, projName); }
-    else { appDir = (projDir.Length > 0) ? Path.Join(projDir, publishDir) : publishDir; }
+    string appDir = _pubOutput(r, tomlPath, toml, rid);
     DeploymentCopies appPlan = _pubPlanApp(zpkgSrc, Path.Join(appDir, "app.zpkg"));
     string libsOut = Path.Join(appDir, "libs");
     DeploymentCopies depsPlan = null;

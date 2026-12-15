@@ -1,0 +1,63 @@
+namespace Z42Launcher;
+
+using Std.IO;
+using Std.Toml;
+using Z42.Project;
+
+// Launch settings are consumed before the VM starts. Do not persist CLI overrides in the application.
+sealed class LaunchSettings {
+    public string Port = "8080";
+    public string Device = "";
+
+    public void Load(string manifest, RunOptions opt) {
+        TomlValue root = TomlValue.Parse(File.ReadAllText(manifest));
+        TomlValue run = null;
+        if (root.TryGet("run", ref run)) {
+            long port = 0;
+            if (run.TryGetValue<long>("port", ref port)) { this.Port = port.ToString(); }
+            string device = "";
+            if (run.TryGetValue<string>("device", ref device)) { this.Device = device; }
+        }
+        for (int i = 0; i < opt.SetCount; i++) {
+            string kv = opt.Sets[i];
+            if (opt.Rid == "browser-wasm" && kv.StartsWith("run.port=")) { this.Port = kv.Substring(9); }
+            else if (opt.Rid != "browser-wasm" && kv.StartsWith("run.device=")) { this.Device = kv.Substring(11); }
+            else { throw new Exception("unsupported --set for " + opt.Rid + ": " + kv); }
+        }
+        int n = 0;
+        if (opt.Rid == "browser-wasm" && (!Int32.TryParse(this.Port, ref n) || n < 0 || n > 65535)) {
+            throw new Exception("run.port must be between 0 and 65535");
+        }
+    }
+}
+
+int _runPlatform(RunOptions opt) {
+    string family = _ridCategory(opt.Rid);
+    if (family != "wasm" && family != "ios" && family != "android") {
+        ConsoleError.WriteLine("z42 run: unsupported target " + opt.Rid);
+        return 2;
+    }
+    if (opt.Example.Length > 0 || opt.Config.Length > 0 || opt.Mode.Length > 0 || opt.AppArgs.Length > 0
+        || (opt.App.Length > 0 && !_isSourceProject(opt.App))) {
+        ConsoleError.WriteLine("z42 run: specify a project and supported launch settings for " + opt.Rid);
+        return 2;
+    }
+    string manifest = _resolveRunManifest(opt.App, opt.Package);
+    if (manifest.Length == 0) { return 2; }
+    var settings = new LaunchSettings();
+    try { settings.Load(manifest, opt); }
+    catch (Exception e) { ConsoleError.WriteLine("z42 run: " + e.Message); return 2; }
+    ProjectManifest pm = ManifestLoader.Load(manifest);
+    string app = _platformPackage(manifest, pm, opt.Bin, opt.Reuse, opt.Release);
+    if (app.Length == 0) { return 1; }
+    string output = _platformDir(manifest, pm, opt.Release, "run", opt.Rid);
+    try {
+        if (family != "wasm") {
+            var mobile = new MobileTarget(pm, opt.Rid, _platformVersion("", opt.Offline));
+            mobile.Generate(app, output, "", false);
+            return mobile.Build(output, "", "", settings.Device, opt.Release);
+        }
+        _webHost(pm, app, output, true, "", opt.Offline, "", "");
+        return _forwardZ42d(new string[]{ "serve", output, "--port", settings.Port });
+    } catch (Exception e) { ConsoleError.WriteLine("z42 run: " + e.Message); return 1; }
+}

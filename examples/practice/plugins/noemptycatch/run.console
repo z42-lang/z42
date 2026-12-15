@@ -29,8 +29,8 @@ include = ["src/**/*.z42"]
 # ANCHOR: app-build
 $ cd app
 $ z42 build
-wrote -> ../plugin/dist/demo.noemptycatch.zpkg (indexed, 1 zbc)
-wrote -> ./dist/app.zpkg (indexed, 1 zbc)
+wrote -> ../plugin/artifacts/debug/dist/demo.noemptycatch.zpkg (indexed, 1 zbc)
+wrote -> ./artifacts/debug/dist/app.zpkg (indexed, 1 zbc)
 cached: 0/1 files
 cache -> ../plugin/artifacts/debug/.cache (1 files)
 cached: 0/1 files
@@ -57,7 +57,7 @@ DEMO001 = "error"
 # ANCHOR_END: strict-toml
 # ANCHOR: strict-build
 $ z42 build
-no changes; preserved -> ../plugin/dist/demo.noemptycatch.zpkg
+no changes; preserved -> ../plugin/artifacts/debug/dist/demo.noemptycatch.zpkg
 cached: 1/1 files
 cached: 0/1 files
 z42c build: 1 error(s) in ./src/Main.z42
@@ -67,8 +67,8 @@ z42c build: 1 error(s) in ./src/Main.z42
 # ANCHOR: quiet-build
 $ cd ../quiet
 $ z42 build
-no changes; preserved -> ../plugin/dist/demo.noemptycatch.zpkg
-wrote -> ./dist/quiet.zpkg (indexed, 1 zbc)
+no changes; preserved -> ../plugin/artifacts/debug/dist/demo.noemptycatch.zpkg
+wrote -> ./artifacts/debug/dist/quiet.zpkg (indexed, 1 zbc)
 cached: 1/1 files
 cached: 0/1 files
 cache -> ./artifacts/debug/.cache (1 files)

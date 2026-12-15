@@ -14,3 +14,7 @@ output_dir = "build/${profile}"
 
 [profile.release.runtime]
 gc-mode = "stw"
+
+[run]
+port = 12345
+device = "local-only"

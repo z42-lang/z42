@@ -6,7 +6,7 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "dist/*"
+from = "artifacts/debug/dist/*"
 to = "snap/before/"
 exists = ["snap/before/use.zbc"]
 
@@ -18,15 +18,15 @@ to = "gen.z42"
 [[step]]
 args = ["build", "generic.body.z42.toml"]
 exit = 0
-exists = ["dist/use.zbc"]
-diff_bytes = [["dist/use.zbc", "snap/before/use.zbc"]]
+exists = ["artifacts/debug/dist/use.zbc"]
+diff_bytes = [["artifacts/debug/dist/use.zbc", "snap/before/use.zbc"]]
 
 [[step]]
 tool = "copy"
-from = "dist/*"
+from = "artifacts/debug/dist/*"
 to = "snap/incr/"
 
 [[step]]
 args = ["build", "generic.body.z42.toml", "--no-incremental"]
 exit = 0
-same_bytes = [["dist/generic.body.zpkg", "snap/incr/generic.body.zpkg"], ["dist/gen.zbc", "snap/incr/gen.zbc"], ["dist/use.zbc", "snap/incr/use.zbc"]]
+same_bytes = [["artifacts/debug/dist/generic.body.zpkg", "snap/incr/generic.body.zpkg"], ["artifacts/debug/dist/gen.zbc", "snap/incr/gen.zbc"], ["artifacts/debug/dist/use.zbc", "snap/incr/use.zbc"]]

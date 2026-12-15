@@ -188,7 +188,7 @@ pack = false           # 可选；省略 → debug 为 indexed、release 为 pac
 # output_dir  = "/build/myproj"      # 顶层根目录（单工程默认 <清单目录>/artifacts/<profile>；workspace 成员见下表）
 # cache_dir   = "/dev/shm/cache"     # 中间产物（默认 ${output_dir}/.cache）
 # dist_dir    = "/build/dist"        # 最终产物（默认见下表：单工程未配 output_dir 时是 <清单目录>/dist）
-# （发布目录是 [platform.desktop].publish_dir，默认 ${output_dir}/publish）
+# （发布目录是 [platform.desktop].publish_dir，默认 ${output_dir}/publish/<rid>）
 incremental = true     # 启用增量编译，默认 true
 ```
 
@@ -198,7 +198,7 @@ incremental = true     # 启用增量编译，默认 true
 |------|------|------|------|------|
 | `output_dir` | string? | `<清单目录>/artifacts/<profile>`（= `${workspace_dir}/artifacts/${profile}`） | 展开 `[workspace.build].output_dir`（相对 workspace 根；未声明 = `artifacts/${project_name}/${profile}`） | 顶层输出根目录；`${output_dir}` 模板变量解析为此值。 |
 | `cache_dir` | string? | `${output_dir}/.cache` | `[workspace.build].cache_dir` ?? `${output_dir}/.cache`（模板不含成员名时追加成员子目录防碰撞） | 中间产物（`.zbc` / 索引 / 增量元数据）。 |
-| `dist_dir` | string? | 未配 `output_dir` 时 **`<清单目录>/dist`**；配了则 `${output_dir}/dist` | `${output_dir}/dist` | 最终分发产物（`.zpkg` + `.zsym`）。 |
+| `dist_dir` | string? | `${output_dir}/dist` | `${output_dir}/dist` | 脚本编译结果（应用包、依赖、调试符号及运行配置）。 |
 | `generated_dir` | string? | `${output_dir}/generated`（显式 `""` = 不落盘） | 同左 | generator 生成的源码。 |
 | `incremental` | bool | `true` | `true` | 基于 source hash 跳过未改动文件。CLI `--no-incremental` 是一次性覆盖，**永远压过本键**；两者任一为「关」即关。 |
 发布目录不在 `[build]`：它是 `[platform.desktop].publish_dir`，可由 `z42 publish --output` 覆盖。
@@ -225,7 +225,7 @@ incremental = true     # 启用增量编译，默认 true
 「成员」的判定：从清单目录的父目录向上找最近一层含 `[workspace]` 的清单，其 `members`（缺省 `["*"]`）命中该目录
 相对 workspace 根的路径、且 `exclude` 不命中。最近的那个 workspace 不收它 ⇒ 按单工程处理（不越级）。
 
-`z42 build` 把编译产物写入 `dist_dir`。要生成可部署的桌面启动器，设置 `[platform.desktop] apphost = true`，然后运行 `z42 publish --rid <rid>`。 [发布命令](cli-z42.md)
+`z42 build` 把编译产物写入 `dist_dir`。要生成可部署的桌面启动器，可执行工程直接运行 `z42 publish --rid <rid>`。 [发布命令](cli-z42.md)
 
 **`pack`（packed / indexed 布局）**：`[project].pack` 显式值优先；未写时按 profile 取默认——
 `debug` → `false`（indexed），`release` → `true`（packed）。`pack` 只能写在 `[project]`。
@@ -250,6 +250,16 @@ incremental = true     # 启用增量编译，默认 true
 对于使用默认目录的独立工程，`z42 build` 将包写到 `dist/<name>.zpkg`，调试缓存写到 `artifacts/debug/.cache/`。工作区成员使用后文的[集中产物目录](workspace-manifest.md#l65-workspacebuild-集中产物)。
 
 ---
+
+### 运行宿主设置
+
+```toml
+[run]
+port = 8080
+device = "emulator-5554"
+```
+
+`z42 run` 在启动宿主前读取此表。浏览器使用整数 `port`（0 至 65535，0 自动选择），Android 和 iOS 使用字符串 `device`。同一清单可同时提供两个值。一次性覆盖使用 `--set run.port=0` 或 `--set run.device=booted`。CLI 覆盖优先于清单，其次使用平台默认值。启动设置不会进入应用运行配置。VM 设置继续使用 `[profile.<配置>.runtime]` 和 `--set <键>=<值>`。
 
 ## L4 — 运行时 Profile
 

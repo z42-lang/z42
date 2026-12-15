@@ -2,8 +2,8 @@
 // target (web by default; bundlers / node pick up the package.json
 // `exports` map).
 //
-// `pkg-web/z42_wasm.js` exposes `init` (default) + `Z42VM` / `Z42VMModule`
-// / `Z42VMEntry` after wasm-pack runs.
+// `pkg-web/z42.js` exposes `init` (default) + `Z42VM` / `Z42VMModule`
+// / `Z42VMEntry` after linking libz42.a.
 
-export { default } from './pkg-web/z42_wasm.js';
-export * from './pkg-web/z42_wasm.js';
+export { default } from '../pkg-web/z42.js';
+export * from '../pkg-web/z42.js';

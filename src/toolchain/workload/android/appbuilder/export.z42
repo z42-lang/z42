@@ -42,15 +42,8 @@ void _generateAndroidProject(string outputDir, string name, string appId,
         string config = zpkgSrc.Substring(0, zpkgSrc.Length - 5) + ".runtimeconfig.toml";
         if (File.Exists(config)) { File.Copy(config, Path.Join(assetsDir, "app.runtimeconfig.toml")); }
         Console.WriteLine("  ✓ copied app.zpkg → assets/");
-    } else {
-        Console.WriteLine("  ⚠  app.zpkg not found at " + zpkgSrc);
-        Console.WriteLine("     Build first: z42c build <project.z42.toml>");
-    }
-
-    Directory.Create(Path.Join(appDir, "libs"));
-    Console.WriteLine("  Place the Android workload's z42vm-release.aar in " + Path.Join(appDir, "libs"));
-    if (sdkDir.Length == 0 || !Directory.Exists(sdkDir)) {
-        Console.WriteLine("     Install: z42 workload install android --version <sdk-ver>");
+    } else if (zpkgSrc.Length > 0) {
+        throw new Exception("application package missing: " + zpkgSrc);
     }
 
     File.WriteAllText(Path.Join(outputDir, "build.gradle"),         _droidRootGradle());
@@ -92,7 +85,7 @@ string _droidRootGradle() {
     c = c + "    dependencies { classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.20' }\n";
     c = c + "}\n";
     c = c + "plugins {\n";
-    c = c + "    id 'com.android.application' version '9.4.0' apply false\n";
+    c = c + "    id 'com.android.application' version '9.4.0' apply false\n    id 'com.android.library' version '9.4.0' apply false\n";
     c = c + "}\n";
     return c;
 }
@@ -102,7 +95,7 @@ string _droidSettings(string name) {
     c = c + "    repositories { google(); mavenCentral(); gradlePluginPortal() }\n}\n";
     c = c + "dependencyResolutionManagement {\n";
     c = c + "    repositories { google(); mavenCentral() }\n}\n";
-    c = c + "rootProject.name = \"" + name + "\"\ninclude ':app'\n";
+    c = c + "rootProject.name = \"" + name + "\"\ninclude ':app', ':z42vm'\n";
     return c;
 }
 
@@ -121,7 +114,7 @@ string _droidAppGradle(string appId, string versionCode, string versionName, str
     c = c + "    compileOptions {\n        sourceCompatibility = JavaVersion.VERSION_17\n";
     c = c + "        targetCompatibility = JavaVersion.VERSION_17\n    }\n";
     c = c + "}\n";
-    c = c + "dependencies {\n    implementation files('libs/z42vm-release.aar')\n";
+    c = c + "dependencies {\n    implementation project(':z42vm')\n";
     c = c + "    implementation 'androidx.core:core-ktx:1.19.0'\n";
     c = c + "    implementation 'androidx.appcompat:appcompat:1.8.0'\n}\n";
     return c;

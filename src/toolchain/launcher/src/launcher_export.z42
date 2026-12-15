@@ -1,10 +1,5 @@
 // launcher_export.z42 — `z42 export` entry points + shared helpers (add-export-command).
 //
-// Three entry points dispatched by launcher_cli.z42:
-//   _cmdExportIos     → launcher_export_ios.z42 :: _generateIosProject
-//   _cmdExportAndroid → launcher_export_android.z42 :: _generateAndroidProject
-//   _cmdExportWasm    → workload/wasm/appbuilder/export.z42 :: WasmExport.Generate
-//
 // Config is read from the project's z42.toml [platform.ios/android/wasm] section.
 // CLI flags override toml values. The built .zpkg is resolved via the same dist_dir
 // logic as `z42 publish`. Platform SDKs live at ~/.z42/runtimes/<rid>/<ver>/.
@@ -13,124 +8,49 @@ namespace Z42Launcher;
 using Std.IO;
 using Std.Cli;
 using Z42.Project;      // ManifestLocator / ManifestLoader / BuildLayout / PlatformSet
-using Z42.Workload.Ios;       // IosExport.Generate — iOS export lives in the workload package
-using Z42.Workload.Android;   // AndroidExport.Generate — Android export lives in the workload package
 using Z42.Workload.Wasm;      // WasmExport.Generate — WASM export lives in the workload package
 using Z42.Distribution;
 
 // ── entry points ──────────────────────────────────────────────────────────────
 
-void _cmdExportIos(ParseResult r) {
-    string tomlPath = _resolveSingleManifest("export", r.GetPositional(0));
-    if (tomlPath.Length == 0) { Environment.Exit(2); return; }
-    ProjectManifest pm = _expLoadManifest("ios", tomlPath);
+void _cmdWeb(ParseResult r, bool publish) {
+    string manifest = _resolveRunManifest(r.GetPositional(0), r.GetOption("package"));
+    if (manifest.Length == 0) { Environment.Exit(2); return; }
+    ProjectManifest pm = _expLoadManifest("wasm", manifest);
     if (pm == null) { return; }
-    string projName = pm.Project.Name;
-    iOSConfig ios = pm.Platform.HasIOS ? pm.Platform.IOS : null;
-    string bundleId = r.GetOption("bundle-id");
-    if (bundleId.Length == 0 && ios != null) { bundleId = ios.BundleId; }
-    if (bundleId.Length == 0) {
-        ConsoleError.WriteLine("z42 export ios: bundle_id required — add [platform.ios] bundle_id in "
-            + tomlPath + " or pass --bundle-id");
-        Environment.Exit(2); return;
+    string app = _platformPackage(manifest, pm, r.GetOption("bin"), r.GetFlag("no-build"), true);
+    if (app.Length == 0) { return; }
+    string output = r.GetOption("output");
+    if (output.Length == 0) {
+        output = publish ? _platformDir(manifest, pm, true, "publish", "browser-wasm") : _exportRoot(manifest, "browser-wasm");
     }
-    string displayName = (ios != null && ios.DisplayName.Length > 0) ? ios.DisplayName : projName;
-    string minIos      = (ios != null && ios.MinIOS.Length > 0)      ? ios.MinIOS      : "16.0";
-    string sdkVer      = r.GetOption("sdk-ver");
-    if (sdkVer.Length == 0) { sdkVer = pm.Project.Version; }
-
-    string outputDir = r.GetOption("output");
-    if (outputDir.Length == 0) { outputDir = _expDefaultOutputDir(tomlPath, projName, "-ios"); }
-
-    string zpkgSrc = _expEnsureZpkg(tomlPath, pm, r.GetFlag("no-build"));
-    if (zpkgSrc.Length == 0) { return; }
-    string sdkDir  = _expFindIosSdk(sdkVer);
-
-    Directory.Create(outputDir);
-    Console.WriteLine("z42 export ios → " + outputDir);
     try {
-        IosExport.Generate(outputDir, projName, bundleId, displayName, minIos, zpkgSrc, sdkDir);
+        _webHost(pm, app, output, publish, r.GetOption("entry"), r.GetFlag("no-install"),
+            r.GetOption("sdk-ver"), r.GetOption("base-url"));
     } catch (Exception e) {
-        ConsoleError.WriteLine("z42 export ios: " + e.Message);
-        Environment.Exit(1); return;
-    }
-    Console.WriteLine("✅ iOS project ready. Open " + outputDir + "/" + projName + ".xcodeproj in Xcode.");
-}
-
-void _cmdExportAndroid(ParseResult r) {
-    string tomlPath = _resolveSingleManifest("export", r.GetPositional(0));
-    if (tomlPath.Length == 0) { Environment.Exit(2); return; }
-    ProjectManifest pm = _expLoadManifest("android", tomlPath);
-    if (pm == null) { return; }
-    string projName = pm.Project.Name;
-    AndroidConfig droid = pm.Platform.HasAndroid ? pm.Platform.Android : null;
-    string appId = r.GetOption("app-id");
-    if (appId.Length == 0 && droid != null) { appId = droid.AppId; }
-    if (appId.Length == 0) {
-        ConsoleError.WriteLine("z42 export android: app_id required — add [platform.android] app_id in "
-            + tomlPath + " or pass --app-id");
-        Environment.Exit(2); return;
-    }
-    string ver         = pm.Project.Version.Length > 0 ? pm.Project.Version : "1.0.0";
-    string displayName = (droid != null && droid.DisplayName.Length > 0) ? droid.DisplayName : projName;
-    string versionCode = (droid != null && droid.VersionCode > 0) ? droid.VersionCode.ToString() : "1";
-    string versionName = (droid != null && droid.VersionName.Length > 0) ? droid.VersionName : ver;
-    string minSdk      = (droid != null && droid.MinSdk > 0) ? droid.MinSdk.ToString() : "26";
-    string targetSdk   = (droid != null && droid.TargetSdk > 0) ? droid.TargetSdk.ToString() : "37";
-    string sdkVer      = r.GetOption("sdk-ver");
-    if (sdkVer.Length == 0) { sdkVer = ver; }
-
-    string outputDir = r.GetOption("output");
-    if (outputDir.Length == 0) { outputDir = _expDefaultOutputDir(tomlPath, projName, "-android"); }
-
-    string zpkgSrc = _expEnsureZpkg(tomlPath, pm, r.GetFlag("no-build"));
-    if (zpkgSrc.Length == 0) { return; }
-    string sdkDir  = (sdkVer.Length > 0) ? _platformSdkDir("android-arm64", sdkVer) : "";
-
-    Directory.Create(outputDir);
-    Console.WriteLine("z42 export android → " + outputDir);
-    AndroidExport.Generate(outputDir, projName, appId, displayName,
-                           versionCode, versionName, minSdk, targetSdk, zpkgSrc, sdkDir);
-    Console.WriteLine("✅ Android project ready. Open " + outputDir + " in Android Studio.");
-}
-
-void _cmdExportWasm(ParseResult r) {
-    string tomlPath = _resolveSingleManifest("export", r.GetPositional(0));
-    if (tomlPath.Length == 0) { Environment.Exit(2); return; }
-    ProjectManifest pm = _expLoadManifest("wasm", tomlPath);
-    if (pm == null) { return; }
-    string projName = pm.Project.Name;
-    WasmConfig wasm = pm.Platform.HasWasm ? pm.Platform.Wasm : null;
-    string title = (wasm != null && wasm.HasTitle && wasm.Title.Length > 0) ? wasm.Title : projName;
-    string outputDir = r.GetOption("output");
-    if (outputDir.Length == 0) { outputDir = _expDefaultOutputDir(tomlPath, projName, "-wasm"); }
-
-    string zpkg = _expEnsureZpkg(tomlPath, pm, r.GetFlag("no-build"));
-    if (zpkg.Length == 0) { return; }
-    try {
-        string entryOverride = r.GetOption("entry");
-        var app = WasmExport.ReadApp(zpkg, entryOverride);
-        bool noInstall = r.GetFlag("no-install");
-        string sdkVer = _wasmSdkVersion(r.GetOption("sdk-ver"), noInstall);
-        string sdkDir = _platformSdkDir("browser-wasm", sdkVer);
-        string workloadDir = Path.Join(_workloadsDir(sdkVer), "wasm");
-        bool ready = WasmExport.HasSdk(sdkDir, workloadDir);
-        if (!ready && !noInstall) {
-            _workloadInstallNetwork("wasm", sdkVer, r.GetOption("base-url"));
-            ready = WasmExport.HasSdk(sdkDir, workloadDir);
-            if (!ready) { throw new Exception("installed browser components are incomplete for " + sdkVer); }
-        }
-        Console.WriteLine("z42 export wasm → " + outputDir);
-        WasmExport.Generate(outputDir, title, entryOverride, zpkg, app, sdkDir, workloadDir);
-        if (ready) { Console.WriteLine("✅ WASM project ready. Preview the output directory with z42d serve."); }
-        else { Console.WriteLine("WASM project skeleton ready."); }
-    } catch (Exception e) {
-        ConsoleError.WriteLine("z42 export wasm: " + e.Message);
-        Environment.Exit(1); return;
+        ConsoleError.WriteLine("z42 browser-wasm: " + e.Message);
+        Environment.Exit(1);
     }
 }
 
-string _wasmSdkVersion(string version, bool noInstall) {
+void _webHost(ProjectManifest pm, string zpkg, string output, bool publish, string entry, bool offline,
+              string version, string mirror) {
+    var app = WasmExport.ReadApp(zpkg, entry);
+    string ver = _platformVersion(version, offline);
+    string sdk = _platformSdkDir("browser-wasm", ver);
+    string workload = Path.Join(_workloadsDir(ver), "wasm");
+    if (!WasmExport.HasSdk(sdk, workload) && !offline) {
+        _workloadInstallNetwork("wasm", ver, mirror);
+    }
+    if (!WasmExport.HasSdk(sdk, workload) && (publish || !offline)) {
+        throw new Exception("missing browser-wasm runtime or workload for " + ver);
+    }
+    string title = pm.Platform.HasWasm && pm.Platform.Wasm.HasTitle ? pm.Platform.Wasm.Title : pm.Project.Name;
+    WasmExport.Generate(output, title, entry, zpkg, app, sdk, workload, publish);
+    Console.WriteLine((publish ? "Published website: " : "Web project: ") + output);
+}
+
+string _platformVersion(string version, bool noInstall) {
     if (version.Length > 0) {
         if (version.Contains("/") || version.Contains("\\") || version.Contains(":") || version.Contains("..")
             || version == ".") { throw new Exception("invalid --sdk-ver"); }
@@ -148,13 +68,7 @@ string _wasmSdkVersion(string version, bool noInstall) {
 }
 
 // rid → platform category (desktop / ios / android / wasm); "" if unknown.
-string _ridCategory(string rid) {
-    if (rid.StartsWith("macos-") || rid.StartsWith("linux-") || rid.StartsWith("windows-")) { return "desktop"; }
-    if (rid.StartsWith("ios-") || rid.StartsWith("iossim-")) { return "ios"; }
-    if (rid.StartsWith("android-")) { return "android"; }
-    if (rid == "browser-wasm") { return "wasm"; }
-    return "";
-}
+string _ridCategory(string rid) { return RuntimeTarget.Family(rid); }
 
 // Resolve the apphost stub for `rid` from the installed desktop workload — the
 // single RID-agnostic package carries apphost-<rid> for every desktop RID (so any
@@ -171,15 +85,28 @@ string _desktopApphostStub(string rid) {
     return "";
 }
 
-// publish: produce the RELEASE platform deployable. `--rid`'s category selects the
-// platform (default host). desktop → forwarded to z42b, which owns the publish verb
-// (move-publish-to-z42b). The launcher resolves the installed desktop workload
-// apphost stub and passes it via Z42_APPHOST_TEMPLATE (Decision 3.5); z42b gates
-// `apphost = true` + bin/payload layout + build-always. other platforms → B5.
-// `--self-contained` selects z42b's embed path instead (runtime linked into the
-// exe; the embed apphost + stdlib come from the project's [build] hooks or the
-// Z42_EMBED_* env — not from the desktop workload, which carries only the spawn
-// apphost stub).
+// Validate before compiling or writing an export directory.
+bool _deploymentOptions(ParseResult r, string cat, bool publish) {
+    if (cat.Length == 0) { return true; }
+    bool mobile = cat == "android" || cat == "ios";
+    string error = "";
+    if (cat != "wasm" && r.GetOption("base-url").Length > 0) { error = "--base-url requires browser-wasm"; }
+    else if (cat != "wasm" && r.GetOption("entry").Length > 0) { error = "--entry requires browser-wasm"; }
+    else if (cat != "ios" && r.GetOption("bundle-id").Length > 0) { error = "--bundle-id requires iOS"; }
+    else if (cat != "android" && r.GetOption("app-id").Length > 0) { error = "--app-id requires Android"; }
+    else if (!publish && !mobile && r.GetFlag("skeleton")) { error = "--skeleton requires Android or iOS"; }
+    else if (publish && cat != "desktop" && r.GetFlag("self-contained")) { error = "--self-contained requires desktop"; }
+    else if (publish && r.GetOption("format").Length > 0) {
+        string format = r.GetOption("format");
+        if (!mobile) { error = "--format requires Android or iOS"; }
+        else if (cat == "android" && format != "apk" && format != "aab") { error = "expected --format apk or aab"; }
+        else if (cat == "ios" && format != "archive" && format != "ipa") { error = "expected --format archive or ipa"; }
+    }
+    if (error.Length == 0) { return true; }
+    ConsoleError.WriteLine((publish ? "z42 publish: " : "z42 export: ") + error);
+    return false;
+}
+
 void _cmdPublish(ParseResult r) {
     string rid = r.GetOption("rid");
     if (rid.Length == 0) { rid = _hostRid(); }
@@ -188,22 +115,21 @@ void _cmdPublish(ParseResult r) {
         Environment.Exit(2); return;
     }
     string cat = _ridCategory(rid);
+    if (!_deploymentOptions(r, cat, true)) { Environment.Exit(2); return; }
+    if (cat == "android" || cat == "ios") { Environment.Exit(_mobileCommand(r, true)); return; }
+    if (cat == "wasm") { _cmdWeb(r, true); return; }
     if (cat != "desktop") {
-        if (cat.Length > 0) {
-            ConsoleError.WriteLine("z42 publish: " + cat + " deployable not yet implemented (B5) — only desktop (apphost) is supported.");
-        } else {
-            ConsoleError.WriteLine("z42 publish: unknown platform for rid '" + rid + "'");
-        }
+        ConsoleError.WriteLine("z42 publish: unknown platform for rid '" + rid + "'");
         Environment.Exit(2); return;
     }
     // desktop: resolve the apphost stub (launcher owns installed-workload resolution),
     // forward to z42b with --rid + Z42_APPHOST_TEMPLATE. "" stub → z42b reports the
     // "install the desktop workload" hint after its apphost-gate check.
-    string tomlPath = _resolveSingleManifest("publish", r.GetPositional(0));
+    string tomlPath = _resolveRunManifest(r.GetPositional(0), r.GetOption("package"));
     if (tomlPath.Length == 0) { Environment.Exit(2); return; }
     string stub = _desktopApphostStub(rid);
     string[] fargv = _publishForwardArgv(tomlPath, rid, r.GetOption("output"),
-        r.GetFlag("no-build"), r.GetFlag("self-contained"));
+        r.GetFlag("no-build"), r.GetFlag("self-contained"), r.GetOption("bin"));
     Environment.Exit(_forwardZ42b(fargv, "Z42_APPHOST_TEMPLATE", stub));
 }
 
@@ -214,12 +140,13 @@ void _cmdPublish(ParseResult r) {
 // launcher never registered it, so `z42 publish --self-contained` errored out as an
 // unknown flag and only `z42b publish` could reach the embed path).
 string[] _publishForwardArgv(string tomlPath, string rid, string output, bool noBuild,
-                             bool selfContained) {
+                             bool selfContained, string bin) {
     bool hasOut = output.Length > 0;
-    int n = 4 + (hasOut ? 2 : 0) + (noBuild ? 1 : 0) + (selfContained ? 1 : 0);
+    int n = 4 + (bin.Length > 0 ? 2 : 0) + (hasOut ? 2 : 0) + (noBuild ? 1 : 0) + (selfContained ? 1 : 0);
     string[] a = new string[n];
     a[0] = "publish"; a[1] = tomlPath; a[2] = "--rid"; a[3] = rid;
     int k = 4;
+    if (bin.Length > 0) { a[k] = "--bin"; a[k + 1] = bin; k = k + 2; }
     if (hasOut) { a[k] = "--output"; a[k + 1] = output; k = k + 2; }
     if (noBuild) { a[k] = "--no-build"; k = k + 1; }
     if (selfContained) { a[k] = "--self-contained"; }
@@ -234,17 +161,10 @@ void _cmdExport(ParseResult r) {
         Environment.Exit(2); return;
     }
     string cat = _ridCategory(rid);
-    if (cat != "wasm" && (r.GetFlag("no-install") || r.GetOption("base-url").Length > 0)) {
-        ConsoleError.WriteLine("z42 export: --no-install and --base-url require browser-wasm");
-        Environment.Exit(2); return;
-    }
-    if (cat == "ios")     { _cmdExportIos(r);     return; }
-    if (cat == "android") { _cmdExportAndroid(r); return; }
-    if (cat == "wasm")    { _cmdExportWasm(r);    return; }
-    if (cat == "desktop") {
-        ConsoleError.WriteLine("z42 export: desktop has no IDE project — use `z42 publish --rid " + rid + "` for the apphost.");
-        Environment.Exit(2); return;
-    }
+    if (!_deploymentOptions(r, cat, false)) { Environment.Exit(2); return; }
+    if (cat == "ios" || cat == "android") { Environment.Exit(_mobileCommand(r, false)); return; }
+    if (cat == "wasm")    { _cmdWeb(r, false);    return; }
+    if (cat == "desktop") { Environment.Exit(_desktopProject(r, rid)); return; }
     ConsoleError.WriteLine("z42 export: unknown platform for rid '" + rid + "'");
     Environment.Exit(2);
 }
@@ -282,35 +202,34 @@ string _platformSdkDir(string rid, string ver) {
     return Path.Join(Path.Join(_runtimesDir(), rid), ver);
 }
 
-// Resolve iOS SDK: check ios-arm64 then iossim-arm64.
-string _expFindIosSdk(string ver) {
-    if (ver.Length == 0) { return ""; }
-    string d1 = _platformSdkDir("ios-arm64", ver);
-    if (Directory.Exists(d1)) { return d1; }
-    return _platformSdkDir("iossim-arm64", ver);
+string _platformDir(string manifest, ProjectManifest pm, bool release, string kind, string rid) {
+    string dir = Path.GetDirectoryName(manifest);
+    BuildLayout layout = BuildLayout.Resolve(pm, dir.Length > 0 ? dir : ".", release);
+    return Path.Join(layout.OutputDir, kind + "/" + rid);
 }
 
-// Default output directory: <projectDir>/<name><suffix>/
-string _expDefaultOutputDir(string tomlPath, string name, string suffix) {
-    string dir = Path.GetDirectoryName(tomlPath);
-    string sub = (name.Length > 0 ? name : "output") + suffix;
-    return (dir.Length > 0) ? Path.Join(dir, sub) : sub;
-}
-
-// 确保 export 使用的 zpkg 就绪：默认先做一次 release 增量构建（源码修改自动生效，与 publish 一致）；
-// `--no-build` 直接复用已构建产物（优先 release dist，不存在时回落 debug dist）。
-string _expEnsureZpkg(string tomlPath, ProjectManifest manifest, bool noBuild) {
-    string projDir = Path.GetDirectoryName(tomlPath);
-    if (projDir.Length == 0) { projDir = "."; }
-    string file = manifest.Project.Name + ".zpkg";
-    string release = Path.Join(BuildLayout.Resolve(manifest, projDir, true).DistDir, file);
-    if (!noBuild) {
-        int brc = _forwardZ42c(new string[]{ "build", tomlPath, "--release", "--quiet" });
-        if (brc != 0) { Environment.Exit(brc); return ""; }
-        return release;
+// Platforms load a single package. Keep debug packaging separate from incremental indexed output.
+string _platformPackage(string manifest, ProjectManifest pm, string bin, bool reuse, bool release) {
+    string name = _selectExeTarget(pm, bin);
+    if (name.Length == 0) { Environment.Exit(2); return ""; }
+    string dir = Path.GetDirectoryName(manifest);
+    BuildLayout layout = BuildLayout.Resolve(pm, dir.Length > 0 ? dir : ".", release);
+    string dist = layout.DistDir;
+    if (!release && !(pm.Project.HasPack && pm.Project.Pack)) { dist = Path.Join(layout.DistDir, "packed"); }
+    if (!reuse) {
+        string[] build = release ? new string[]{ "build", manifest, "--release", "--quiet" }
+            : new string[]{ "build", manifest, "--packed", "--output", dist, "--quiet" };
+        int rc = _forwardZ42c(build);
+        if (rc != 0) { Environment.Exit(rc); return ""; }
     }
-    if (File.Exists(release)) { return release; }
-    return Path.Join(BuildLayout.Resolve(manifest, projDir, false).DistDir, file);
+    string app = Path.Join(dist, name + ".zpkg");
+    if (reuse && !release && !File.Exists(app)) { app = Path.Join(layout.DistDir, name + ".zpkg"); }
+    if (!File.Exists(app)) {
+        ConsoleError.WriteLine("z42: missing " + layout.Profile + " application package: " + app);
+        Environment.Exit(1);
+        return "";
+    }
+    return app;
 }
 
 // workspace 根上只能落地一个工程的命令（publish / export / run）：`default_members` 恰选中一个成员 →

@@ -1,7 +1,7 @@
 // z42b CLI 路由 —— Std.Cli 嵌套 router（对照 launcher_cli.z42）。
 //
 // 用户经 `z42 <verb>` 到达 new / test / bench / clean / publish（launcher 转发），故这些命令的
-// 帮助名写 `z42 <verb>`；build / export 只供编排方（xtask）直接调用，保留 `z42b` 名。
+// 帮助名写 `z42 <verb>`；build 供编排方（xtask）直接调用，保留 `z42b` 名。
 // 编译器经 _hostCompiler 静态构造（见 builder.z42）；test/bench 处理见 builder_test.z42。
 namespace Z42Builder;
 
@@ -31,6 +31,26 @@ int _runBuilderGuarded(string[] argv) {
 // 入口：launcher 透传的 argv（已去掉 `z42` 前缀的动词起）。
 int _runBuilder(string[] argv) {
     if (argv.Length == 0) { Console.WriteLine(_builderRoot().HelpText()); return 0; }
+
+    // Only desktop publish is implemented here. The launcher owns projects
+    // and device execution and never forwards these routes back to z42b.
+    bool forwardToLauncher = argv[0] == "export" || argv[0] == "run";
+    if (argv[0] == "publish") {
+        for (int i = 1; i + 1 < argv.Length; i++) {
+            if (argv[i] == "--rid" && RuntimeTarget.Family(argv[i + 1]) != "desktop") { forwardToLauncher = true; }
+        }
+    }
+    if (forwardToLauncher) {
+        string home = _sdkHome();
+        string launcher = Path.Join(home, Platform.IsWindows() ? "z42.exe" : "z42");
+        if (home.Length == 0 || !File.Exists(launcher)) {
+            ConsoleError.WriteLine("z42b: this command requires the z42 SDK launcher (set Z42_HOME)");
+            return 2;
+        }
+        Process child = new Process(launcher);
+        foreach (var arg in argv) { child = child.Arg(arg); }
+        return child.Run().ExitCode;
+    }
 
     SubcommandRouter root = _builderRoot();
     CommandResolution res;
@@ -73,7 +93,8 @@ SubcommandRouter _builderRoot() {
     ArgParser pub = new ArgParser("z42b publish", "produce a release deployable (desktop apphost)");
     pub.AddOptionalPositional("project", "<project.z42.toml>");
     pub.AddOption("rid", "", "target RID (desktop; run via `z42 publish` to default to host)", "");
-    pub.AddOption("output", "", "output dir (overrides [platform.desktop].publish_dir)", "");
+    pub.AddOption("bin", "", "select an executable target", "");
+    pub.AddOption("output", "o", "output dir (overrides [platform.desktop].publish_dir)", "");
     pub.AddFlag("self-contained", "", "embed the z42 runtime (self-contained app; no external z42vm); "
         + "static/dynamic link via [platform.desktop] link");
     pub.AddFlag("no-build", "", "deploy the already-built zpkg as-is (default: run z42c first, "
@@ -83,7 +104,7 @@ SubcommandRouter _builderRoot() {
     ArgParser exp = new ArgParser("z42b export", "generate a native IDE project (ios/android)");
     exp.AddOptionalPositional("project", "<project.z42.toml>");
     exp.AddOption("rid", "", "target RID (ios-arm64 / android-arm64 / browser-wasm)", "");
-    exp.AddFlag("release", "", "release profile (default: debug)");
+    root.Add("run", "run an application via the SDK launcher", new ArgParser("z42 run", "run an application"));
     root.Add("export", "generate a native IDE project", exp);
 
     root.Add("test", "run [Test] in a compiled module, project, or test-bundle", _testArgParser());
@@ -238,7 +259,7 @@ int _dispatchBuilder(CommandResolution res) {
     // wire-z42b 2b：build/new/export 编排（编译器经 _hostCompiler 静态构造）。
     if (top == "build")  { return _cmdBuild(r); }
     if (top == "new")    { return _cmdNew(r); }
-    if (top == "export") { return _cmdExport(r); }
+
     ConsoleError.WriteLine("z42b " + top + ": unknown verb");
     return 2;
 }

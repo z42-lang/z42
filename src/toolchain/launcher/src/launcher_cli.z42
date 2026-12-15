@@ -2,7 +2,7 @@
 //
 // 命令分三类：
 //   - launcher 自己实现：run / publish / export / workload，以及帮助和版本请求
-//   - 原样转发给工具：build → z42c（目标是 workspace 时 → z42b，按 default_members 逐成员建）；
+//   - 原样转发给工具：build → z42c（显式 --rid 走 z42b）；
 //     new / test / bench / clean → z42b；repl → z42i；doc → z42d
 //     （转发命令的参数与帮助由对应工具负责；这里注册只为让 `z42 --help` 列出它们）
 //   - 简写：`z42 <app.zpkg|.zbc|.z42> [-- args]` ≡ `z42 run <app>`（`.z42` = 单文件源码）
@@ -10,6 +10,7 @@ namespace Z42Launcher;
 
 using Std.IO;
 using Std.Cli;
+using Std.Collections;
 using Z42.Project;   // ManifestLocator —— `z42 build` 判定目标是不是 workspace
 
 void _runLauncher(string[] argv) {
@@ -26,7 +27,7 @@ void _runLauncher(string[] argv) {
         return;
     }
     if (c0 == "build") {
-        Environment.Exit(_buildTargetsWorkspace(argv) ? _forwardZ42b(argv) : _forwardZ42c(argv));
+        Environment.Exit(_buildCommand(argv));
         return;
     }
     if (c0 == "repl") { Environment.Exit(_forwardRepl(_tail(argv, 1))); return; }
@@ -83,7 +84,16 @@ SubcommandRouter _launcherRoot() {
     ArgParser pub = new ArgParser("z42 publish", "produce a deployable app (--rid selects the platform)");
     pub.AddOptionalPositional("project", "<manifest> (default: the nearest z42.toml)");
     pub.AddOption("rid", "", "target RID (default: host; e.g. macos-arm64 / ios-arm64)", "");
-    pub.AddOption("output", "", "output dir (overrides [platform.*].publish_dir)", "");
+    pub.AddOption("package", "p", "workspace member", "");
+    pub.AddOption("sdk-ver", "", "platform SDK version", "");
+    pub.AddOption("base-url", "", "release mirror", "");
+    pub.AddFlag("no-install", "", "use installed platform components");
+    pub.AddOption("format", "", "Android apk/aab or iOS archive/ipa", "");
+    pub.AddOption("bundle-id", "", "iOS bundle identifier", "");
+    pub.AddOption("app-id", "", "Android application ID", "");
+    pub.AddOption("entry", "", "browser entry point", "");
+    pub.AddOption("bin", "", "select an executable target", "");
+    pub.AddOption("output", "o", "output dir (overrides [platform.*].publish_dir)", "");
     pub.AddFlag("no-build", "", "deploy the already-built zpkg as-is (default: compile first, "
         + "rebuilding only what changed)");
     pub.AddFlag("self-contained", "", "embed the z42 runtime (self-contained app; no external z42vm); "
@@ -93,16 +103,19 @@ SubcommandRouter _launcherRoot() {
     ArgParser exp = new ArgParser("z42 export", "generate a native IDE project (--rid selects the platform)");
     exp.AddOptionalPositional("project", "<manifest> (default: the nearest z42.toml)");
     exp.AddOption("rid", "", "target RID (e.g. ios-arm64 / android-arm64 / browser-wasm)", "");
-    exp.AddOption("output", "", "output directory", "");
+    exp.AddOption("package", "p", "workspace member", "");
+    exp.AddOption("bin", "", "select an executable target", "");
+    exp.AddOption("output", "o", "output directory", "");
     exp.AddOption("sdk-ver", "", "platform SDK version to use", "");
     exp.AddOption("bundle-id", "", "iOS CFBundleIdentifier (ios only)", "");
     exp.AddOption("app-id", "", "Android application ID (android only)", "");
     exp.AddOption("entry", "", "wasm entry point e.g. Hello.Main (wasm only)", "");
+    exp.AddFlag("skeleton", "", "generate a mobile project without the runtime or app");
     exp.AddFlag("no-install", "", "use installed browser components or generate the project skeleton offline (wasm only)");
     exp.AddOption("base-url", "", "release mirror for browser components (wasm only)", "");
     exp.AddFlag("no-build", "", "export the already-built zpkg as-is (default: compile release first, "
         + "rebuilding only what changed)");
-    root.Add("export", "generate a native IDE project (ios / android / wasm)", exp);
+    root.Add("export", "generate a desktop, mobile or Web project", exp);
 
     root.AddRouter("workload", "install / list / uninstall platform workloads", _workloadRouter());
 
@@ -184,19 +197,48 @@ int _forwardProgram(string tool, string rel, string[] argv, string extraKey, str
     return proc.Run().ExitCode;
 }
 
-// `z42 build` 的目标是不是 workspace（是 → 交 z42b 按 default_members 逐成员建；z42c 的 workspace 构建
-// 恒编全部成员）。仅位置参数指定构建目标；选项的值也可能是已存在的目录。
-bool _buildTargetsWorkspace(string[] argv) {
+// Parse launcher selectors once. Keep compiler options paired with their values.
+int _buildCommand(string[] argv) {
+    var args = new List<string>();
+    args.Add("build");
     string target = "";
+    string package = "";
+    string rid = "";
+    bool all = false;
     for (int i = 1; i < argv.Length; i++) {
         string a = argv[i];
-        if (a == "-h" || a == "--help") { return false; }
-        if (a == "--workspace") { return true; }
-        if (a == "--output-dir" || a == "--opt" || a == "--no-opt" || a == "--internal-of"
-            || a == "--jobs" || a == "--package-jobs" || a == "--rid") { i++; continue; }
-        if (target.Length == 0 && !a.StartsWith("-")) { target = a; }
+        if (a == "-h" || a == "--help") {
+            Console.WriteLine("z42 build [-p <package>] [--rid <target>] [project] [options]");
+            return _forwardZ42c(new string[]{ "build", "--help" });
+        }
+        if (a == "-p" || a == "--package" || a == "--rid") {
+            i++; if (i >= argv.Length) { ConsoleError.WriteLine("z42 build: missing value for " + a); return 2; }
+            if (a == "--rid") { rid = argv[i]; } else { package = argv[i]; }
+            continue;
+        }
+        if (a == "--workspace") { all = true; }
+        if (!a.StartsWith("-") && target.Length == 0) { target = a; continue; }
+        args.Add(a);
+        if (a == "--output" || a == "-o" || a == "--output-dir" || a == "--opt" || a == "--no-opt"
+            || a == "--internal-of" || a == "--jobs" || a == "--package-jobs") {
+            if (i + 1 < argv.Length) { i++; args.Add(argv[i]); }
+        }
     }
-    return ManifestLocator.FromArgument(target).Kind == ManifestLocateKind.Workspace;
+    if (package.Length > 0) {
+        if (all) { ConsoleError.WriteLine("z42 build: --package and --workspace conflict"); return 2; }
+        target = _resolveRunManifest(target, package);
+        if (target.Length == 0) { return 2; }
+    }
+    if (target.Length > 0) { args.Add(target); }
+    if (rid.Length > 0) {
+        if (_ridCategory(rid).Length == 0) { ConsoleError.WriteLine("z42 build: unknown RID " + rid); return 2; }
+        args.Add("--rid"); args.Add(rid);
+        return _forwardZ42b(args.ToArray());
+    }
+    if (!all && ManifestLocator.FromArgument(target).Kind == ManifestLocateKind.Workspace) {
+        args.Add("--default-members");
+    }
+    return _forwardZ42c(args.ToArray());
 }
 
 // build → SDK 的 bin/z42c（apphost，自带兄弟包与 stdlib 解析）。argv 以 "build" 开头。

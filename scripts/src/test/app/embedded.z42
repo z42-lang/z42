@@ -4,7 +4,7 @@
 // xtask 是编排者：发现 / 编译语料成 test-bundle（manifest.json + case zbcs），按 RID 交给 z42b 执行：
 //   • desktop → `z42b test <manifest> --rid host`：进程内经 Std.Harness.BundleRunner 跑。
 //   • 设备（wasm / ios / android）→ `z42b test <manifest> --rid <dev> --out <dir> --stage-only|--run`：
-//     xtask 从源码构建原生 runtime pack（wasm-pack / xcframework / cargo-ndk）交给 z42b，z42b 负责
+//     xtask 从源码构建原生 runtime pack（rust-lld / xcframework / cargo-ndk）交给 z42b，z42b 负责
 //     暂存、铺进宿主工程与设备上运行（Playwright / xcodebuild-sim / gradle）。test agent 由 z42b 从
 //     SDK 里装好的 `test` workload 解析，不由 xtask 传。
 namespace Z42Xtask;
@@ -20,7 +20,7 @@ string _announceTestBundle(string root, string filter, string rid, int shardK, i
 // ── wasm ─────────────────────────────────────────────────────────────────────
 //
 // Assemble a browser-servable dir that runs the SAME test bundle through the
-// wasm-embedded VM (z42_wasm.runTestApp → Host::run_app → agent). Only builds +
+// wasm-embedded VM (runTestApp → Host::run_app → agent). Only builds +
 // assembles; RUN is _runWasmTesthost (Playwright).
 string _buildWasmTesthost(string root, string filter, int shardK, int shardN, string rtOverride = "") {
     // Same bundle as desktop; cases whose `requires-caps` the wasm VM lacks are skipped
@@ -126,7 +126,7 @@ string _deviceRuntimeDir(string root, string cat) {
 // Build the native platform runtime from source into `rt`, in the runtime-pack layout z42b beds:
 //   wasm: <rt>/pkg-web/   ios: <rt>/native/Z42VM.xcframework   android: <rt>/native/{*.so,include/}
 int _buildDeviceRuntime(string root, string rid, string cat, string rt) {
-    if (cat == "wasm") { return _wasmPackBuild(root, "web", rt); }
+    if (cat == "wasm") { return _wasmBuildHosts(root, rt, "release"); }
     if (cat == "ios") { return _buildIosXcframework(root, rid, rt); }
     if (cat == "android") {
         string abi = _ridToAndroidAbi(rid);

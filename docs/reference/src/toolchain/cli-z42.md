@@ -20,7 +20,7 @@
 | 命令 | 作用 | 谁执行 |
 |---|---|---|
 | `z42 new` | 创建工程 | 转发 z42b |
-| `z42 build` | 编译工程 | 转发 z42c（工作区 → z42b） |
+| `z42 build` | 编译工程 | z42c，显式 RID 由 z42b 编排 |
 | `z42 run` | 构建并运行 | launcher |
 | `z42 test` | 运行 `[Test]` | 转发 z42b |
 | `z42 bench` | 运行 `[Benchmark]` | 转发 z42b |
@@ -77,7 +77,7 @@ error: could not find z42.toml in the current directory or any parent directory
 无显式构建图的 `build`，以及 `test` / `bench` / `clean`，保持以下逐成员规则：
 
 - 按成员依赖的拓扑序执行，依赖在前；每个成员先打一行 `[i/n] <包名>`。
-- 选中成员依赖的其它工作区成员也会先构建（行尾标 `(dependency)`），但不是目标：不跑它们的
+- 选中成员依赖的其它工作区成员也会先构建，但不是目标：不跑它们的
   测试，`clean` 不删它们的产物。成员之间按名依赖即可，构建过的成员对后面的成员可见。
 - `build` 任一成员失败即停止；`test` / `bench` / `clean` 跑完全部目标，任一失败即非零退出。
 - `--format json` 只能对着一个目标：选中多个成员时报错退出 2。
@@ -101,14 +101,13 @@ z42 build: workspace: default_members entry `apps/nope` matches no member (WS031
 
 ### 产物位置
 
-按清单 `[build]` 段解析，默认 `dist/`（最终产物）与 `artifacts/<profile>/`（缓存、
-生成代码）。z42c 写、`run` 找、`clean` 删是同一套规则。字段与级联默认见
+按清单 `[build]` 段解析，默认 `artifacts/<profile>/dist/`（脚本编译结果）与同级的 `.cache/`（缓存）、`generated/`（生成代码）。z42c 写、`run` 找、`clean` 删是同一套规则。字段与级联默认见
 [工程清单 z42.toml](z42-toml.md) 的 `[build]` 一节。
 
 ```console
 $ z42 build
 cached: 0/1 files
-wrote -> ./dist/probe.zpkg (indexed, 1 zbc)
+wrote -> ./artifacts/debug/dist/probe.zpkg (indexed, 1 zbc)
 cache -> ./artifacts/debug/.cache (1 files)
 ```
 
@@ -219,14 +218,16 @@ include = ["src/**/*.z42"]
 
 目标可以是工程目录或清单文件。例如在父目录运行 `z42 build greeter`，会按[工程定位](#工程定位)规则在 `greeter/` 中查找清单，再增量编译。目录中有多份清单时，可以直接指定 `z42 build greeter/app.z42.toml`。单工程的帮助用法行写作 `z42c build`。
 
-目标是工作区（定位到工作区清单、给出工作区目录或清单，或带 `--workspace`）时改由 z42b
-逐成员构建，规则见[工作区](#工作区)；工作区的并行构建选项见同一节。
+目标是工作区（定位到工作区清单、给出工作区目录或清单，或带 `--workspace`）时按依赖顺序逐成员构建，规则见[工作区](#工作区)；工作区的并行构建选项见同一节。
 
 | 旗标 | 作用 |
 |---|---|
 | `--release` | release profile（默认 debug） |
 | `--workspace` | 构建工作区全部成员（缺省只建 `default_members`），见[工作区](#工作区) |
-| `--output-dir <dir>` | 产物（zpkg / zsym / 侧车）写到 `<dir>`，generator 生成的源码写到 `<dir>/generated/<name>`；单工程下**不写增量缓存**（该模式不读缓存）|
+| `-p, --package <member>` | 选择工作区成员，与 `--workspace` 互斥 |
+| `--rid <rid>` | 调用目标平台的构建编排，使用 z42b 的参数集 |
+| `--packed` | 单工程使用 Packed 容器，保留当前编译配置 |
+| `-o, --output <dir>` 或 `--output-dir <dir>` | 产物（zpkg / zsym / 侧车）写到 `<dir>`，generator 生成的源码写到 `<dir>/generated/<name>`；单工程下**不写增量缓存**（该模式不读缓存）|
 | `--no-incremental` | 全量重建（忽略构建缓存） |
 | `--opt <name>` | 开启一项优化（可重复） |
 | `--no-opt <name>` | 关闭一项优化（可重复） |
@@ -237,6 +238,18 @@ include = ["src/**/*.z42"]
 优化名与 profile 默认见 [z42c 与 z42b](cli-z42c-z42b.md)。未识别的选项报错退出 2。
 
 ## `z42 run [options] [<目标>] [-- <程序参数>]`
+
+默认在本机 VM 中运行。对工程使用 `--rid browser-wasm` 启动本地预览，`--rid android-arm64` 或 `android-x64` 使用 Gradle 与 adb，`iossim-arm64` 和 `ios-arm64` 使用 Xcode 与 xcrun。
+`--no-build` 复用所选配置的应用包，仍会准备宿主。移动端和 Web 要求 Packed 包；Debug 开发运行在 `dist/packed/` 单独生成该包。
+`--no-install` 禁止自动安装浏览器组件。移动端需要预装相应 workload、Runtime Pack 和系统工具链。
+
+```sh
+z42 run --rid browser-wasm --set run.port=8081
+z42 run --rid android-arm64 --set run.device=emulator-5554
+```
+
+启动参数见[清单的运行设置](z42-toml.md#运行宿主设置)。以下 VM 专用选项与程序参数适用于本机运行。
+
 
 目标可以是单个 `.z42` 源文件、工程目录、清单文件，或已编译的 `.zpkg`。
 不给目标时按[工程定位](#工程定位)向上找，先构建（`--quiet`：只留诊断，进度行不混进程序
@@ -480,19 +493,17 @@ $ z42 doc --zdoc ./api/z42.random.zdoc Std.Random.Random --members
 | `--no-build` | 直接部署已构建的 zpkg（默认先编译，只重建改动过的） |
 | `--self-contained` | 随应用交付 z42 运行时，由 `[platform.desktop] link` 选择静态链接或附带动态运行库。 |
 
-**当前只支持桌面 RID**（`macos-*` / `linux-*` / `windows-*`）；其它平台类别报错退出 2。
-工程须声明 `[platform.desktop] apphost = true`，apphost 本身随 desktop workload 安装：
+默认发布到 `<output_dir>/publish/<rid>/`。命令行 `-o` 或 `--output` 相对调用目录解析，清单中的 `publish_dir` 相对工程目录解析。
+`-p` 选择工作区成员，`--bin` 选择可执行目标。桌面共享运行时发布默认携带同名应用包和私有依赖。多入口默认全部发布，自包含发布需选中一个入口。
+可执行工程默认启用桌面启动器；可显式设置 `[platform.desktop] apphost = false` 禁用。
 
-```console
-$ z42 publish
-z42b publish: ./z42.toml is not configured to publish a desktop apphost — add `apphost = true` under [platform.desktop]
+| RID | 输出和要求 |
+|---|---|
+| `browser-wasm` | 静态网站，包含 `z42.js`、`z42.wasm`、应用和可达依赖。支持 `--no-install`、`--sdk-ver`、`--entry` 和 `--base-url` |
+| `android-arm64`、`android-x64` | `--format apk`（默认）或 `aab`，未签名 APK 需签名后安装 |
+| `ios-arm64` | macOS 上生成 Xcode 归档。选择 `--format ipa` 时需在 `<output_dir>/projects/ExportOptions.plist` 提供签名导出选项 |
 
-$ z42 publish            # 声明了 apphost，但没装 workload
-z42b publish: desktop apphost not available (the apphost ships with the desktop workload).
-       run: z42 workload install desktop
-```
-
-`--self-contained` 输出一个应用目录，包括可执行文件、`app.zpkg` 和 `libs/`。动态链接时还包含运行时动态库与其依赖。应用有配置侧车时，发布目录中的文件名为 `app.runtimeconfig.toml`。输出根依次取 `--output`、`[platform.desktop].publish_dir`、`<output_dir>/publish`。
+`--self-contained` 输出一个应用目录，包括可执行文件、`app.zpkg` 和 `libs/`。动态链接时还包含运行时动态库与其依赖。应用有配置侧车时，发布目录中的文件名为 `app.runtimeconfig.toml`。输出根依次取 `--output`、`[platform.desktop].publish_dir`、`<output_dir>/publish/<rid>`。
 
 自包含发布需要目标 RID 的嵌入式 apphost 和配套标准库。通过工程的 `[build]` 钩子登记这些产物，或把宿主与标准库目录分别传给 `Z42_EMBED_APPHOST` 和 `Z42_EMBED_LIBS`。使用 `[platform.desktop] link = "dynamic"` 时，还须通过钩子或 `Z42_EMBED_DYLIB` 提供运行时动态库。
 
@@ -504,13 +515,13 @@ z42b publish: desktop apphost not available (the apphost ships with the desktop 
 
 ## `z42 export --rid <rid> [options] [<manifest>]`
 
-为 ios / android / wasm 生成原生 IDE 工程。`--rid` **必给**。目标是工作区时同 `publish`，
+生成可编辑的 CMake、Xcode、Gradle 或 Web 工程。`--rid` **必给**。目标是工作区时同 `publish`，
 取 `default_members` 选中的那一个成员。
 
 | 旗标 | 作用 |
 |---|---|
 | `--rid <rid>` | `ios-*` / `iossim-*` / `android-*` / `browser-wasm` |
-| `--output <dir>` | 输出目录（默认清单所在目录下的 `<工程名>-ios` / `-android` / `-wasm`） |
+| `--output <dir>` | 输出目录（默认清单所在目录下的 `projects/<rid>/`，支持 `-o`） |
 | `--sdk-ver <ver>` | 使用哪个平台 SDK 版本 |
 | `--bundle-id <id>` | iOS `CFBundleIdentifier`（仅 ios） |
 | `--app-id <id>` | Android application ID（仅 android） |
@@ -527,7 +538,7 @@ $ z42 export --rid ios-arm64
 z42 export ios: bundle_id required — add [platform.ios] bundle_id in ./z42.toml or pass --bundle-id
 ```
 
-桌面 RID 使用 `z42 publish`。iOS 和 Android 的平台组件由 `z42 workload install` 安装。
+桌面导出生成 CMake 与 C++ 启动程序，运行需要 PATH 中的 z42。可用 `--bin` 和 `-p` 选择目标。移动端可用 `--skeleton` 只生成工程骨架。iOS 和 Android 的平台组件由 `z42 workload install` 安装。
 
 浏览器导出默认选用当前 SDK 对应的 Wasm workload 和运行时，可用 `--sdk-ver` 指定版本。
 缺少组件时会自动下载，安装失败时导出报错。仅需工程骨架时用 `--no-install`。

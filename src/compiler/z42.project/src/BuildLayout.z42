@@ -7,11 +7,7 @@
 //   cache_dir     = [build].cache_dir     ?? "${output_dir}/.cache"
 //   generated_dir = [build].generated_dir ?? "${output_dir}/generated"（显式 "" = 不落盘）
 //   dist_dir      = [build].dist_dir      ?? "${output_dir}/dist"
-// 例外：[build] 既没有 output_dir 也没有 dist_dir 时，dist_dir = "<工程目录>/dist"
-// （z42c 的历史默认，大量调用方按 `<dir>/dist` 读产物）。
-//
-// **workspace 成员**（unify-build-layout）：清单既没配 output_dir 也没配 dist_dir、且是某个 workspace 的
-// 成员（`WorkspaceLayout.FindWorkspaceFor`）⇒ 用成员布局：
+// Workspace 成员：
 //   output_dir = 展开 `[workspace.build].output_dir`（未声明 → `artifacts/${project_name}/${profile}`；相对 workspace 根）
 //   cache_dir  = `[workspace.build].cache_dir` ?? `${output_dir}/.cache`（模板不含成员名时追加成员名子目录）
 //   generated  = 成员 [build].generated_dir（"" = 不落盘）?? `${output_dir}/generated`
@@ -70,13 +66,8 @@ public sealed class BuildLayout {
             generated = BuildLayout._expand(genRaw, abs, name, profile, output);
         }
 
-        string dist = "";
-        if (!b.HasOutputDir && !b.HasDistDir) {
-            dist = Path.Join(projectDir, "dist");
-        } else {
-            string distRaw = b.HasDistDir ? b.DistDir : "${output_dir}/dist";
-            dist = BuildLayout._expand(distRaw, abs, name, profile, output);
-        }
+        string distRaw = b.HasDistDir ? b.DistDir : "${output_dir}/dist";
+        string dist = BuildLayout._expand(distRaw, abs, name, profile, output);
         return new BuildLayout(abs, profile, output, cache, generated, dist, b.HasOutputDir);
     }
 

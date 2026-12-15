@@ -14,7 +14,7 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "fx/dist/deployfx.zpkg"
+from = "fx/artifacts/release/dist/deployfx.zpkg"
 to = "libs/"
 
 # exe 按名依赖它 —— 它此刻确实在框架目录里 ⇒ 不复制
@@ -22,12 +22,12 @@ to = "libs/"
 args = ["build", "app/deployapp.z42.toml", "--release"]
 libs = "libs"
 exit = 0
-absent = ["app/dist/deployfx.zpkg"]
+absent = ["app/artifacts/release/dist/deployfx.zpkg"]
 
 # 对照：产物必须真能跑 —— 否则「没复制」可能只是整个构建没做事
 [[step]]
 tool = "run"
-target = "app/dist/deployapp.zpkg"
+target = "app/artifacts/release/dist/deployapp.zpkg"
 libs = "libs"
 exit = 0
 stdout_equals = "7"

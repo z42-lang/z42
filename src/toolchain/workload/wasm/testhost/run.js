@@ -8,7 +8,7 @@
 // host (this file) differs per platform.
 //
 // Playwright / CI reads `window.__report` (JSON string) once `window.__done`.
-import init, { mountAsset, runTestApp, readAsset } from "./z42_wasm.js";
+import init, { mountAsset, runTestApp, readAsset } from "./z42.js";
 
 const AGENT = "/app/z42.testagent.zpkg";
 const LIBS = "/libs";

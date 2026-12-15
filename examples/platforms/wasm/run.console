@@ -4,7 +4,6 @@ Hello from the browser!
 # ANCHOR_END: output
 $ z42 build --release --quiet
 $ z42 export --rid browser-wasm --no-build --no-install --output web
-z42 export wasm → web
 ...
 $ ls web
 app.zpkg

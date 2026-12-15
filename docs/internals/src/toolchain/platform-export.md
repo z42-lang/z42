@@ -5,18 +5,7 @@
 > 命令与旗标怎么敲 → [工具链参考](https://z42-lang.github.io/z42/reference/toolchain/index.html)；
 > 产物形态的坐标系 → [部署模型](deployment-model.md)；工程生成细节 → [export](export.md)。
 
-z42 有五个跟平台沾边的动词（`build` / `run` / `export` / `publish` / `test`），
-但**只有三个真的会按平台分叉**。这页写清每个动词在哪一层分叉、分叉后交给谁、
-以及今天实际支持到哪一步。**加平台、改动词语义、判断某个组合该由谁实现时读这页。**
-
-## 立柱：build 永远不分叉
-
-**编译一次，产出平台无关的 `app.zpkg`。** zbc 字节码跨平台字节一致，移动端只装 VM、
-跑宿主编出来的 zpkg（见[嵌入](../runtime/embedding.md)）。平台之间只差「嵌入 host + 原生打包/跑测外壳」，
-**没有 per-platform 的应用代码**。
-
-这条立柱在命令面上是可验证的：`z42c build` 根本没有 `--rid` 旗标。
-分叉只发生在 export（IDE 工程）、publish（可分发件）和 on-device test 上。
+编译器负责脚本产物。普通单工程与工作区使用 z42c 的同一套编译策略，工作区按 `default_members` 或显式 `--workspace` 规划。显式 RID 构建使用 z42b 的编排与钩子。各命令通过 BuildLayout 查询配置目录。
 
 ## RID 的类别决定平台
 
@@ -34,41 +23,15 @@ launcher 用它决定把活派给谁，z42b 用它选 workload 族。
 
 ## 动词矩阵
 
-| 动词 | 分叉？ | 谁实现 | 产出 | 现状 |
-|---|---|---|---|---|
-| `z42 build <manifest>` | 否 | z42c（launcher 直接转发 `bin/z42c`） | `dist/<name>.zpkg` | ✅ |
-| `z42 run [target]` | 否 | launcher | 在宿主 vm 上跑 | ✅ |
-| `z42 export <manifest> --rid` | **是** | launcher + 三个 workload 包 | 原生 IDE 工程 | ✅ ios / android / wasm；desktop 报错 |
-| `z42 publish <manifest> --rid` | **是** | 转发 z42b | 发布件 | ✅ desktop（apphost）；其余报「未实现」 |
-| `z42 test` | 否（默认） | 转发 z42b | 宿主上跑 `[Test]` | ✅ |
-| `z42b test --rid <设备 RID>` | **是** | z42b 的设备驱动 | 设备上跑 `[Test]` + 回收报告 | ✅ wasm / ios / android |
-
-### export vs publish：共享工程生成，交付物不同
-
-| | `export` | `publish` |
-|---|---|---|
-| 当前交付物 | iOS、Android 或浏览器工程目录 | 桌面应用目录与 apphost |
-| 平台工具链接手点 | 导出完成后，用目标平台工具链构建或部署 | 发布器已组装桌面交付目录 |
-| 给谁 | 人 / IDE / 第三方 CI | 分发渠道 |
-
-两者不合并，因为 export 的关键价值就是**只要工程、不 build**：在 Xcode 里配签名、
-交给第三方 CI、或者接手托管时，要的是「快速拿到工程」而不是等一次完整构建（还可能因签名失败）。
-合成 `publish --export` 会丢掉这条快速路径。
-
-**desktop 没有 export**：桌面没有 IDE 工程可生成，它的发布产物 apphost 是 publish 形态。
-`z42 export --rid macos-arm64` 会明确报错并指向 `z42 publish`。
-
-### publish 的边界
-
-`publish` = **产出可分发件就停**，语义对齐 `dotnet publish`（产部署件，不部署到服务器/商店）。
-
-| 在范围内 | 出范围（用户自己做） |
+| 命令 | 停止点 |
 |---|---|
-| 组装桌面应用与 apphost | 上传到分发渠道 |
-| 按清单里的身份引用做 dev / ad-hoc 签名 | 发布级签名、notarization、provisioning 全流程 |
-| 嵌 VM + 打 zpkg + 平台构建配置 | 商店元数据、截图、审核、渠道 |
+| build | 脚本编译结果写入 `dist` |
+| run | 启动 VM、本地 HTTP 服务或设备应用 |
+| export | 生成可继续编辑的平台工程，默认位于工程的 `projects/<rid>` |
+| publish | 组装平台产物，默认位于配置目录的 `publish/<rid>` |
+| test | 运行测试并收集结果 |
 
-上架流程各家差异极大（签名 / provisioning / 审核 / 2FA / 各家 CI），交给用户。
+平台运行的本地设置由 launcher 在启动前解析。移动端构建由 `launcher_mobile_build.z42` 调用平台工具，自动生成的工程在配置目录的 `projects/<rid>`。Web 发布和预览共享运行时装配。各平台均将应用版本和 SDK 版本独立解析。
 
 ### desktop publish 的分工
 
@@ -76,7 +39,7 @@ launcher 用它决定把活派给谁，z42b 用它选 workload 族。
 
 - **launcher 管「已装的东西在哪」**：定位工程清单、解析已装 desktop workload 里的
   `apphost-<rid>` stub，经 `Z42_APPHOST_TEMPLATE` 传下去。
-- **z42b 管「怎么做出产物」**：gate `[platform.desktop] apphost = true`、确保 zpkg 最新、
+- **z42b 管「怎么做出产物」**：检查可执行工程的 apphost 配置、确保 zpkg 最新、
   patch stub、搬 payload 与依赖。
 
 这样切的收益是 z42b 的 publish **不含任何 runtime / workload 解析逻辑**，
@@ -117,17 +80,4 @@ pack 由 `Z42_RUNTIME_DIR` 指定（SDK 安装、CI 组包或本地构建目录�
 
 ## 边界与限制
 
-- **没有 `z42 run <平台>`**：设计里的「run 双形态」（`run desktop` 起 apphost 预演部署启动、
-  `run ios/android` 部署到模拟器、`run wasm` 起服务）**未实现**。`z42 run` 不接受 `--rid`，
-  只跑宿主上的 zpkg / 工程 / 单文件。要预演 apphost 就先 `publish` 再直接执行产物。
-- **mobile / wasm 的 publish 未实现**：`--rid` 落到非 desktop 类别时，
-  launcher 与 z42b 各自给出一条「not yet implemented」并以 2 退出。
-- **托管工程模型（managed + eject）未实现**：设计里的 `platforms/` 生成区、
-  `platform-overrides/<plat>/` 合入、`z42 platform add` 与 `z42 eject` 都还不存在，
-  仓库里只有 workload 类骨架的注释提到它们。今天 export 的输出目录就是普通目录，
-  重新 export 会覆盖，平台专属改动没有受保护的去处（见 [export](export.md)）。
-- **workload 的尾阶段没接线**：`iOSWorkload` / `AndroidWorkload` / `WasmWorkload`
-  描述了 `Configure → Package` 该做什么，但方法体是注释，且没被 `_selectWorkload` 选中。
-  （`DesktopWorkload` 连类都没有了：desktop 没有 appbuilder——它零活内容，
-  真接尾阶段时要重建一个 handler。）今天真跑的平台逻辑在 launcher 的 export 与 z42b 的 publish 里，
-  不在管线上（见 [z42b](z42b.md#管线之外的两条实路)）。
+平台运行需要匹配的 Runtime Pack 和宿主工具链。移动端需要已安装的设备工具，iOS 发布需要 macOS 与 Xcode。自包含桌面应用仍需提供嵌入式宿主和标准库。

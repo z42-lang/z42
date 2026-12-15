@@ -4,15 +4,14 @@ using Z42.Build;
 using Z42.Package;
 
 /// WASM 平台 workload —— 接管 `configure → package` 尾相位。host 任意；
-/// runtime pack：wasm（z42vm.wasm + wasm-bindgen glue）。无签名。
+/// runtime pack：wasm（z42.wasm + C ABI glue）。无签名。
 ///
 /// ⚠️ Parked / 接口先行：方法体仅描述每相位**流程**，具体逻辑留待深加工。
 public class WasmWorkload : WorkloadBase {
 
-    /// 检查 node / npm / wasm-pack + 确保 wasm runtime 就位。
+    /// 检查 node / npm / rust-lld + 确保 wasm runtime 就位。
     public override void Preflight(IPipelineContext ctx) {
         ctx.RequireTool("node", ">=18");
-        ctx.RequireTool("wasm-pack", ">=0.12");
         ctx.EnsureRuntimePack(ctx.Target.Rid);          // wasm
     }
 
@@ -30,7 +29,7 @@ public class WasmWorkload : WorkloadBase {
         // 3. app.zpkg + stdlib → js/stdlib/
     }
 
-    /// wasm-pack / npm pack 打包 glue。
+    /// rust-lld / npm pack 打包 glue。
     public override void NativeBuild(IPipelineContext ctx) {
         ctx.Exec("npm", new[]{ "pack" });               // 永久脏
     }

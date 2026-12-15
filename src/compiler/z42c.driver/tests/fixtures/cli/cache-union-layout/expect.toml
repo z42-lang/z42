@@ -6,7 +6,7 @@ exit = 0
 
 [[step]]
 tool = "run"
-target = "dist/cache.union.zpkg"
+target = "artifacts/debug/dist/cache.union.zpkg"
 exit = 0
 stdout_equals = "9\n9"
 
@@ -22,7 +22,7 @@ output_contains = ["cached: 1/4 files"]
 
 [[step]]
 tool = "run"
-target = "dist/cache.union.zpkg"
+target = "artifacts/debug/dist/cache.union.zpkg"
 exit = 0
 stdout_equals = "9\n9"
 
@@ -38,16 +38,16 @@ output_contains = ["cached: 1/4 files"]
 
 [[step]]
 tool = "run"
-target = "dist/cache.union.zpkg"
+target = "artifacts/debug/dist/cache.union.zpkg"
 exit = 0
 stdout_equals = "9\n9"
 
 [[step]]
 tool = "copy"
-from = "dist/cache.union.zpkg"
+from = "artifacts/debug/dist/cache.union.zpkg"
 to = "incremental.zpkg"
 
 [[step]]
 args = ["build", "z42.toml", "--no-incremental"]
 exit = 0
-same_bytes = [["dist/cache.union.zpkg", "incremental.zpkg"]]
+same_bytes = [["artifacts/debug/dist/cache.union.zpkg", "incremental.zpkg"]]

@@ -29,19 +29,20 @@ void _generateIosProject(string outputDir, string name, string bundleId,
 
     string framework = Path.Join(sdkDir, "native/z42.framework");
     if (!Directory.Exists(framework)) { framework = Path.Join(sdkDir, "z42.framework"); }
-    if (Directory.Exists(framework)) { _iosCopyTree(framework, Path.Join(outputDir, "z42.framework")); }
-    else { Console.WriteLine("  z42.framework missing: install the iOS runtime pack before building this project"); }
+    if (zpkgSrc.Length > 0 && Directory.Exists(framework)) { _iosCopyTree(framework, Path.Join(outputDir, "z42.framework")); }
+    else if (zpkgSrc.Length > 0) { throw new Exception("missing iOS runtime framework: " + framework); }
     string native = Directory.Exists(Path.Join(sdkDir, "native")) ? Path.Join(sdkDir, "native") : sdkDir;
     string[] components = Directory.Exists(Path.Join(native, "z42_jit.framework"))
         ? new string[]{ "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }
         : new string[]{ "z42_profiler", "z42_compression", "z42_crypto" };
     foreach (var component in components) {
         string source = Path.Join(native, component + ".framework");
+        if (zpkgSrc.Length == 0) { continue; }
         if (!Directory.Exists(source)) { throw new Exception("runtime framework is missing: " + source); }
         _iosCopyTree(source, Path.Join(outputDir, component + ".framework"));
     }
     string libs = Path.Join(sdkDir, "libs");
-    if (Directory.Exists(libs)) { _iosCopyTree(libs, Path.Join(srcDir, "libs")); }
+    if (zpkgSrc.Length > 0 && Directory.Exists(libs)) { _iosCopyTree(libs, Path.Join(srcDir, "libs")); }
 
     File.WriteAllText(Path.Join(projDir, "project.pbxproj"),   _iosPbxproj(name, bundleId, minIos, components, hasConfig));
     File.WriteAllText(Path.Join(srcDir,  "AppDelegate.swift"),         _iosAppDelegateSwift());
@@ -57,10 +58,7 @@ void _generateIosProject(string outputDir, string name, string bundleId,
 }
 
 bool _iosCopyApplication(string source, string destination) {
-    if (source.Length == 0 || !File.Exists(source)) {
-        Console.WriteLine("  ⚠  application package not found. Run z42 build --release first.");
-        return false;
-    }
+    if (source.Length == 0) { return false; }
     File.Copy(source, Path.Join(destination, "app.zpkg"));
     string config = source.Substring(0, source.Length - 5) + ".runtimeconfig.toml";
     if (!File.Exists(config)) { return false; }

@@ -5,3 +5,22 @@ args = ["publish", "{case}/app/app.z42.toml"]
 env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
 exit = 0
 exists = ["app/aexe{exe}", "app/bexe{exe}"]
+
+[[step]]
+args = ["publish", "app", "--bin", "aexe", "-o", "delivery", "--no-build"]
+env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
+exit = 0
+exists = ["delivery/aexe{exe}", "delivery/aexe.zpkg"]
+absent = ["delivery/bexe{exe}", "delivery/bexe.zpkg"]
+
+[[step]]
+tool = "copy"
+from = "delivery"
+to = "other/place"
+
+[[step]]
+tool = "exec"
+target = "other/place/aexe{exe}"
+env = { Z42_HOME = "{sdk}" }
+exit = 0
+stdout_contains = ["A_OK"]

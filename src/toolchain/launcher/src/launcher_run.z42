@@ -7,6 +7,9 @@ using Std.Crypto;
 using Z42.Project;
 
 sealed class RunOptions {
+    public string Rid = "";
+    public bool Reuse = false;
+    public bool Offline = false;
     public string Bin = "";
     public string Example = "";
     public string Package = "";
@@ -47,6 +50,11 @@ void _printRunHelp() {
     Console.WriteLine("  --bin <name>             pick one of the project's [[exe]] targets");
     Console.WriteLine("  --example <name>         build and run an [examples] / [[example]] target");
     Console.WriteLine("  -p, --package <member>   select a workspace member by name or relative dir");
+    Console.WriteLine("  --rid <target>           host, browser-wasm, Android or iOS");
+    Console.WriteLine("  --no-build               reuse the selected profile");
+    Console.WriteLine("  --no-install             require installed platform components");
+    Console.WriteLine("  --set run.device=<id>    override [run].device for a mobile host");
+    Console.WriteLine("  --set run.port=<port>    override [run].port for the Web host");
     Console.WriteLine("  --release                build with release profile (default: debug)");
     Console.WriteLine("  --mode <interp|jit>      execution mode");
     Console.WriteLine("  --config <file>          runtime config file");
@@ -63,6 +71,15 @@ void _cmdRun(string[] rest) {
     int vrc = _validateRunOptions(opt);
     if (vrc != 0) { Environment.Exit(vrc); return; }
 
+    if (opt.Rid.Length > 0 && opt.Rid != _hostRid()) {
+        Environment.Exit(_runPlatform(opt)); return;
+    }
+    for (int si = 0; si < opt.SetCount; si++) {
+        if (opt.Sets[si].StartsWith("run.")) {
+            ConsoleError.WriteLine("z42 run: unsupported host setting " + opt.Sets[si]);
+            Environment.Exit(2); return;
+        }
+    }
     int resolveErr = 0;
     string app = _resolveRunTarget(opt, ref resolveErr);
     if (resolveErr != 0) { Environment.Exit(resolveErr); return; }
@@ -76,15 +93,18 @@ int _parseRunArgs(string[] rest, RunOptions opt) {
         string a = rest[i];
         if (a == "--") { opt.AppArgs = _tail(rest, i + 1); return 0; }
         if (a == "-h" || a == "--help") { opt.ShowHelp = true; return 0; }
+        if (a == "--no-build") { opt.Reuse = true; i++; continue; }
+        if (a == "--no-install") { opt.Offline = true; i++; continue; }
         if (a == "--release") { opt.Release = true; i = i + 1; continue; }
-        if (a == "--bin" || a == "--example" || a == "-p" || a == "--package"
+        if (a == "--rid" || a == "--bin" || a == "--example" || a == "-p" || a == "--package"
             || a == "--config" || a == "--mode" || a == "--set") {
             if (i + 1 >= rest.Length || rest[i + 1] == "--") {
                 ConsoleError.WriteLine("z42 run: option `" + a + "` requires a value");
                 return 2;
             }
             string v = rest[i + 1];
-            if (a == "--bin") { opt.Bin = v; }
+            if (a == "--rid") { opt.Rid = v; }
+            else if (a == "--bin") { opt.Bin = v; }
             else if (a == "--example") { opt.Example = v; }
             else if (a == "-p" || a == "--package") { opt.Package = v; }
             else if (a == "--config") { opt.Config = v; }
@@ -106,6 +126,9 @@ int _parseRunArgs(string[] rest, RunOptions opt) {
 }
 
 int _validateRunOptions(RunOptions opt) {
+    if (opt.Reuse && (opt.App.EndsWith(".z42") || opt.Example.Length > 0)) {
+        ConsoleError.WriteLine("z42 run: --no-build requires a project or compiled artifact"); return 2;
+    }
     if (opt.Bin.Length > 0 && opt.Example.Length > 0) {
         ConsoleError.WriteLine("z42 run: --bin and --example cannot be used together");
         return 2;
@@ -138,7 +161,7 @@ string _resolveRunTarget(RunOptions opt, ref int errCode) {
     if (opt.App.EndsWith(".z42")) {
         string sfManifest = _synthSingleFileManifest(opt.App);
         if (sfManifest.Length == 0) { errCode = 2; return ""; }
-        return _buildAndResolveRun(sfManifest, "", opt.Release, ref errCode);
+        return _buildAndResolveRun(sfManifest, "", opt.Release, opt.Reuse, ref errCode);
     }
     if (opt.App.Length == 0 || _isSourceProject(opt.App)) {
         string manifest = _resolveRunManifest(opt.App, opt.Package);
@@ -146,7 +169,7 @@ string _resolveRunTarget(RunOptions opt, ref int errCode) {
         if (opt.Example.Length > 0) {
             return _buildAndResolveExample(manifest, opt.Example, opt.Release, ref errCode);
         }
-        return _buildAndResolveRun(manifest, opt.Bin, opt.Release, ref errCode);
+        return _buildAndResolveRun(manifest, opt.Bin, opt.Release, opt.Reuse, ref errCode);
     }
     return opt.App;
 }
@@ -295,21 +318,17 @@ string _synthSingleFileManifest(string srcPath) {
 }
 
 // 先校验 `--bin`（fail-fast），再调用 z42c build --quiet [--release]，定位产物 zpkg。
-string _buildAndResolveRun(string manifest, string binName, bool isRelease, ref int errCode) {
+string _buildAndResolveRun(string manifest, string binName, bool isRelease, bool reuse, ref int errCode) {
     ProjectManifest pm = ManifestLoader.Load(manifest);
     string target = _selectExeTarget(pm, binName);
     if (target.Length == 0) { errCode = 2; return ""; }
 
-    string z42c = _sdkBin("z42c");
-    if (!File.Exists(z42c)) {
-        ConsoleError.WriteLine("z42 run: compiler not found at " + z42c + " — reinstall z42");
-        errCode = 2;
-        return "";
+    if (!reuse) {
+        string[] args = isRelease ? new string[]{ "build", manifest, "--release", "--quiet" }
+            : new string[]{ "build", manifest, "--quiet" };
+        errCode = _forwardZ42c(args);
+        if (errCode != 0) { return ""; }
     }
-    Process buildProc = new Process(z42c).Arg("build").Arg(manifest).Arg("--quiet");
-    if (isRelease) { buildProc = buildProc.Arg("--release"); }
-    int bc = buildProc.Stdin(Stdio.Inherit()).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
-    if (bc != 0) { errCode = bc; return ""; }
 
     string projDir = Path.GetDirectoryName(manifest);
     if (projDir.Length == 0) { projDir = "."; }
@@ -324,6 +343,7 @@ string _buildAndResolveRun(string manifest, string binName, bool isRelease, ref 
 }
 
 string _selectExeTarget(ProjectManifest pm, string binName) {
+    if (pm.ExeCount == 1 && binName.Length == 0) { return pm.Exes[0].Name; }
     if (pm.ExeCount > 0) {
         if (binName.Length == 0) {
             ConsoleError.WriteLine("z42 run: the project has several [[exe]] targets; pick one with --bin <name>:");

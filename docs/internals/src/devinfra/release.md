@@ -37,7 +37,7 @@
 | Desktop | `linux-x64` / `linux-arm64` / `macos-arm64` / `windows-x64` | **只能同 RID host**（不跨编） |
 | iOS | `ios-arm64` / `iossim-arm64` | 仅 macOS（需 Xcode + xcframework） |
 | Android | `android-arm64` / `android-x64` | macOS / Linux（Windows 需 Android Studio 装 SDK+NDK） |
-| wasm | `browser-wasm` | macOS / Linux / Windows（需 Node + wasm-pack） |
+| wasm | `browser-wasm` | macOS / Linux / Windows（需 Node + rust-lld） |
 
 白名单外的 RID 直接报错。想要全平台覆盖走 CI matrix（§5）。
 
@@ -69,8 +69,7 @@ Windows ZIP 的条目名统一使用 `/`，不随 PowerShell 的 .NET 目标框�
 `--variant <suffix>` 给包名加后缀。产物落 `artifacts/packages/z42-<version>-<rid>-<profile>/`。
 
 打包前提：`./xtask build stdlib`（+ 改了编译器才要 `build compiler`）。平台 RID 另需该平台的
-工具链，见[平台构建与嵌入](build-platforms.md)；wasm 还要先跑一遍
-`./xtask test app wasm build` 产出 `pkg-web/` + `pkg-nodejs/`。
+工具链，见[平台构建与嵌入](build-platforms.md)。Wasm 在打包时从静态归档链接生成 `pkg-web/` 和 `pkg-nodejs/`。
 
 ## 4. 包内布局与验证
 
@@ -83,7 +82,7 @@ iOS runtime:      libs/  native/{libz42.a, z42.framework/, include/}  manifest.t
 iOS workload:     Sources/Z42VM/  Package.swift  manifest.toml
 Android runtime:  libs/  native/{libz42.a, libz42.so, include/}  manifest.toml
 Android workload: z42vm/src/main/{java,cpp}/  manifest.toml
-wasm:         libs/  native/{libz42.a, z42_wasm_bg.wasm}  pkg-web/  pkg-nodejs/  js/  package.json  manifest.toml
+wasm:         libs/  native/{libz42.a, z42.wasm}  pkg-web/  pkg-nodejs/  js/  package.json  manifest.toml
 ```
 
 SDK 的 z42vm 动态加载统一 libz42；`native/` 同时携带 interp、JIT、compression 和匹配的共享 Rust std。
@@ -142,7 +141,7 @@ Z42_RUNTIME_DIR=artifacts/packages/z42-runtime-<version>-<rid> ./xtask test app 
 | `cargo-ndk not found` | `cargo install cargo-ndk --locked` |
 | `$ANDROID_NDK_HOME unset and NDK not found locally` | `./xtask setup --os android` |
 | iOS `xcframework not created` | Xcode 未装或 `xcode-select -p` 指错 |
-| wasm `pkg-web/ or pkg-nodejs missing` | 先 `./xtask test app wasm build` |
+| Wasm 缺少链接工具 | 检查 Node、Rust 和 `wasm32-unknown-unknown` 目标 |
 | source-identity 门报文件不一致 | 对应的源被改过而包没重打；重建源 + 重打包 |
 
 ## 5. 发 tag release

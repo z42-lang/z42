@@ -1,0 +1,54 @@
+namespace Z42Launcher;
+
+using Std.Cli;
+using Std.IO;
+using Z42.Project;
+
+// This editable host uses the installed SDK. CMake stages the complete private package directory.
+int _desktopProject(ParseResult r, string rid) {
+    string manifest = _resolveRunManifest(r.GetPositional(0), r.GetOption("package"));
+    if (manifest.Length == 0) { return 2; }
+    ProjectManifest pm = _expLoadManifest("desktop", manifest);
+    if (pm == null) { return 2; }
+    string output = r.GetOption("output");
+    if (output.Length == 0) { output = _exportRoot(manifest, rid); }
+    if (Directory.Exists(output) && Directory.Enumerate(output).Length > 0) {
+        ConsoleError.WriteLine("z42 export: refusing to overwrite an existing project: " + output);
+        return 2;
+    }
+    string app = _platformPackage(manifest, pm, r.GetOption("bin"), r.GetFlag("no-build"), true);
+    if (app.Length == 0) { return 1; }
+    try {
+        string payload = Path.Join(output, "payload");
+        Directory.Create(payload);
+        File.Copy(app, Path.Join(payload, "app.zpkg"));
+        string config = app.Substring(0, app.Length - 5) + ".runtimeconfig.toml";
+        if (File.Exists(config)) { File.Copy(config, Path.Join(payload, "app.runtimeconfig.toml")); }
+        _stagePrivatePackages(app, _home(), payload);
+        File.WriteAllText(Path.Join(output, "CMakeLists.txt"), _desktopCmake());
+        File.WriteAllText(Path.Join(output, "main.cpp"), _desktopSource());
+        Console.WriteLine("CMake project: " + output);
+        return 0;
+    } catch (Exception e) { ConsoleError.WriteLine("z42 export: " + e.Message); return 1; }
+}
+
+string _desktopCmake() {
+    return "cmake_minimum_required(VERSION 3.18)\nproject(z42_host LANGUAGES CXX)\n"
+        + "add_executable(app main.cpp)\ntarget_compile_features(app PRIVATE cxx_std_17)\n"
+        + "add_custom_command(TARGET app POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory "
+        + "\"$" + "{CMAKE_CURRENT_SOURCE_DIR}/payload\" \"$<TARGET_FILE_DIR:app>/payload\" VERBATIM)\n";
+}
+
+string _desktopSource() {
+    return "#include <filesystem>\n#include <vector>\n#ifdef _WIN32\n#include <process.h>\n#else\n#include <unistd.h>\n#endif\n"
+        + "int main(int argc, char** argv) {\n"
+        + "    auto pkg = (std::filesystem::absolute(argv[0]).parent_path() / \"payload/app.zpkg\").string();\n"
+        + "    std::vector<const char*> args{\"z42\", \"run\", pkg.c_str(), \"--\"};\n"
+        + "    args.insert(args.end(), argv + 1, argv + argc);\n    args.push_back(nullptr);\n"
+        + "#ifdef _WIN32\n    return _spawnvp(_P_WAIT, args[0], args.data());\n#else\n"
+        + "    execvp(args[0], const_cast<char**>(args.data()));\n    return 127;\n#endif\n}\n";
+}
+
+string _exportRoot(string manifest, string rid) {
+    return Path.Join(Path.GetDirectoryName(manifest), "projects/" + rid);
+}

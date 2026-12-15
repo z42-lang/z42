@@ -17,7 +17,7 @@ exit = 0
 [[step]]
 tool = "run"
 cwd = "app"
-target = "app/dist/anlzapp.zpkg"
+target = "app/artifacts/release/dist/anlzapp.zpkg"
 exit = 0
 stdout_equals = "42"
 

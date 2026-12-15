@@ -16,7 +16,7 @@ public class WorkloadBase {
     /// 生成原生工程（xcodeproj / gradle / npm / apphost 布局）。export 停于此后。
     public virtual void GenerateProject(IPipelineContext ctx) { }
 
-    /// 调宿主工具链构建（xcodebuild / gradle / wasm-pack）；desktop 为 patch stub。
+    /// 调宿主工具链构建（xcodebuild / gradle / rust-lld）；desktop 为 patch stub。
     public virtual void NativeBuild(IPipelineContext ctx) { }
 
     /// 产出最终交付物。默认契约：原样拷 Intermediate → Dist（实现期填）。

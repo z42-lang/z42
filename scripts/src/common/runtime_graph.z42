@@ -63,8 +63,6 @@ string _componentStaticName(string stem, string rid) {
     return _rtStaticName(_root(), stem, rid);
 }
 string _componentStaticDir(string root, string rid) {
-    // Final WASM uses a separate Cargo workspace and LTO profile. Its rlibs
-    // must not be overwritten by the composable static graph.
     // 桌面与 browser-wasm 的静态图归 [runtime.output].static；iOS / Android 的静态图用镜像根
     // （[runtime.output].workspace），产物按 <triple>/<profile>/ 区分。
     return (_ridCategory(rid) == "desktop" || rid == "browser-wasm")

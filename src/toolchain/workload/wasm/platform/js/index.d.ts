@@ -4,7 +4,7 @@
  * Spec: docs/design/runtime/embedding.md §6.2 (Tier 3 WASM)
  *       变更 add-platform-wasm/
  *
- * This file re-exports the wasm-bindgen-generated types from `pkg-web` /
+ * This file describes the C ABI bindings from `pkg-web` /
  * `pkg-nodejs` under stable, cross-target names so user code stays the
  * same regardless of the resolved target.
  */
@@ -45,6 +45,8 @@ export class Z42VM {
     invoke(entry: Z42VMEntry, args?: Z42VMValue[]): Z42VMValue;
 
     /** Explicit teardown. After this, the VM instance is unusable. */
+    mountFile(path: string, bytes: Uint8Array): void;
+    evalIn(module: Z42VMModule, source: string): void;
     dispose(): void;
 }
 

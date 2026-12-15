@@ -6,7 +6,7 @@
 // Spec: 变更 add-wasm-tests/specs/wasm-tests/spec.md
 //       变更 define-platform-test-contract/specs/platform-test-contract/spec.md
 
-import init, { Z42VM } from '../pkg-web/z42_wasm.js';
+import init, { Z42VM } from '../pkg-web/z42.js';
 import { mapResolver, bundleStdlibBrowser } from '../js/stdlib-resolver.js';
 
 // ── Bootstrap. ──────────────────────────────────────────────────────

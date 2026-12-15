@@ -127,7 +127,7 @@ ClosurePlan _buildPathDepClosure(string tomlPath, ProjectManifest consumer, Targ
     return r;
 }
 
-// ── build / export：共用 _runVerb（publish 走 builder_publish.z42 的 _cmdPublishZ42b）──
+// build via the embedded compiler. Desktop publish uses _cmdPublishZ42b.
 
 int _cmdBuild(ParseResult r) {
     int wrc = _wsDispatch(r, "build");
@@ -135,20 +135,19 @@ int _cmdBuild(ParseResult r) {
     try {
         if (_builderPackageJobs(r) > 1) { throw new Exception("--package-jobs requires an explicit workspace graph"); }
     } catch (Exception e) { ConsoleError.WriteLine(e.Message); return 2; }
-    return _runVerb(r, "");
+    return _buildProject(r, "").Rc;
 }
-int _cmdExport(ParseResult r)  { return _runVerb(r, BuildMode.Export); }
 
-// 构建产出：退出码 + dist zpkg 路径（Dist="" 表示无 dist——Export 模式、app.zpkg 缺失或
+
+// 构建产出：退出码 + dist zpkg 路径（Dist="" 表示无 dist——app.zpkg 缺失或
 // dep-bundle 失败）。compile-then-test（builder_test._runModule）取 Dist 续跑 [Test]；
-// _runVerb 取 Rc 返回。auto-property + 隐式默认 ctor（对齐本 codebase 的 TestUnit/DepBundle）。
+// _cmdBuild 取 Rc 返回。auto-property + 隐式默认 ctor（对齐本 codebase 的 TestUnit/DepBundle）。
 class BuildOutcome {
     public int    Rc   { get; set; }
     public string Dist { get; set; }
 }
 
-// 编译一个工程 → BuildOutcome。build（mode=""）/ publish 产 dist/<name>.zpkg；export 只
-// orchestrate 到 GenerateProject、不产 dist。诊断在此打印。_runVerb 与 compile-then-test
+// 编译一个工程 → BuildOutcome。build（mode=""）/ publish 产 dist/<name>.zpkg。诊断在此打印。_runVerb 与 compile-then-test
 // 共用同一份 orchestrate + dist 组装（单一真相；无 target 按 _locateManifest 向上找）。
 BuildOutcome _buildProject(ParseResult r, string mode) { return _buildProjectAt(r, mode, ""); }
 
@@ -173,7 +172,7 @@ BuildOutcome _buildProjectAt(ParseResult r, string mode, string outRoot, string 
     string sourceDir = Path.GetDirectoryName(tomlPath);
     if (sourceDir.Length == 0) { sourceDir = "."; }
     Target t = _makeTarget(r, mode);
-    if (t.Rid.Length == 0) {
+    if (t.Rid.Length == 0 || t.Family.Length == 0) {
         ConsoleError.WriteLine("z42b: unsupported host (" + Platform.OS() + "/" + Platform.Arch() + "); pass --rid");
         o.Rc = 2;
         return o;
@@ -190,36 +189,22 @@ BuildOutcome _buildProjectAt(ParseResult r, string mode, string outRoot, string 
     string sidecar;
     int rc = _orchestrate(m, t, sourceDir, "", closureDists, closureDistN, ref sidecar, 0, noIncr, quiet);
     if (rc != 0) { o.Rc = rc; return o; }
-    if (mode != BuildMode.Export) {
-        Dirs dirs = _computeDirs(m, sourceDir, t.Profile);
-        string builtZpkg = Path.Join(dirs.Intermediate, "app.zpkg");
-        if (File.Exists(builtZpkg)) {
-            Directory.Create(dirs.Dist);
-            string distZpkg = Path.Join(dirs.Dist, m.Project.Name + ".zpkg");
-            _copyBuilderPackage(builtZpkg, distZpkg, sidecar);
-            rc = _builderBundleRuntime(m, sourceDir, dirs.Dist, cp);
-            if (rc == 0) { rc = _pubBundleProjectDeps(tomlPath, toml, m, dirs.Dist, false); }
-            if (rc == 0 && m.Project.Kind == "exe") {
-                if (!RuntimeConfigSidecar.Write(m, dirs.Dist, m.Project.Name, t.Profile == "release",
-                        RuntimeConfigSidecar.HasSdkDeploy(m), new BuilderSidecarReporter())) { rc = 1; }
-            }
-            if (rc == 0) { o.Dist = distZpkg; WsSiblings.Note(m.Project.Name, dirs.Dist); }
+    Dirs dirs = _computeDirs(m, sourceDir, t.Profile);
+    string builtZpkg = Path.Join(dirs.Intermediate, "app.zpkg");
+    if (File.Exists(builtZpkg)) {
+        Directory.Create(dirs.Dist);
+        string distZpkg = Path.Join(dirs.Dist, m.Project.Name + ".zpkg");
+        _copyBuilderPackage(builtZpkg, distZpkg, sidecar);
+        rc = _builderBundleRuntime(m, sourceDir, dirs.Dist, cp);
+        if (rc == 0) { rc = _builderBundleRepoDeps(tomlPath, toml, m, dirs.Dist); }
+        if (rc == 0 && m.Project.Kind == "exe") {
+            if (!RuntimeConfigSidecar.Write(m, dirs.Dist, m.Project.Name, t.Profile == "release",
+                    RuntimeConfigSidecar.HasSdkDeploy(m), new BuilderSidecarReporter())) { rc = 1; }
         }
+        if (rc == 0) { o.Dist = distZpkg; WsSiblings.Note(m.Project.Name, dirs.Dist); }
     }
     o.Rc = rc;
     return o;
-}
-
-int _runVerb(ParseResult r, string mode) {
-    // export 需显式 --rid（无 host 默认形态）——前置校验，保持原 exit code 2。
-    if (mode == BuildMode.Export) {
-        string rid = r.GetOption("rid");
-        if (rid.Length == 0) {
-            ConsoleError.WriteLine("z42b export: --rid required (ios-arm64 / android-arm64 / browser-wasm)");
-            return 2;
-        }
-    }
-    return _buildProject(r, mode).Rc;
 }
 
 // 从 CLI 选项构造 Target。--rid 缺省 = host RID；profile 由 --release 决定。

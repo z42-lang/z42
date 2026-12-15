@@ -12,4 +12,4 @@ include = ["app.z42"]
 "pparr_b" = { path = "../sh_pparr_b/pparr_b.zpkg", deploy = "shared" }
 
 [profile.release.runtime]
-probing-paths = ["${Z42_HOME}/shared_a", "../../sh_pparr_b"]
+probing-paths = ["${Z42_HOME}/shared_a", "../../../../sh_pparr_b"]

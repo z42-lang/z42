@@ -6,6 +6,6 @@ exit = 0
 
 [[step]]
 tool = "run"
-target = "app/dist/e2e.miniapp.zpkg"
+target = "app/artifacts/release/dist/e2e.miniapp.zpkg"
 exit = 0
 stdout_equals = "7"

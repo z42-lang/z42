@@ -30,7 +30,7 @@ stdlib `[Test]` 单元经 `z42b test --release --build-only` 并行编译。
  device: z42b test <manifest.json> --rid <dev> --out D → 组装 {app,libs,bundle} deployable
                   └──────────────────────┬───────────────────────┘
                                          │ device deployable
-        native build（wasm-pack / xcframework / cargo-ndk）+ 设备 RUN
+        native build（rust-lld / xcframework / cargo-ndk）+ 设备 RUN
         （Playwright / xcodebuild-sim / gradle）
 ```
 
@@ -93,7 +93,7 @@ per-platform driver（`builder_device.z42` 管 wasm；`builder_device_ios.z42`�
 
 | rid | 原生 runtime（xtask 预备）| run（z42b spawn 原生工具）| report |
 |---|---|---|---|
-| `browser-wasm` | `wasm-pack build --target web` → `pkg-web/`；z42b 铺进 deployable，xtask 再叠 harness | `npx playwright test --config playwright.embedded.config.ts` | playwright 退出码（`run.js` 自断言 `window.__report`）|
+| `browser-wasm` | `rust-lld -flavor wasm` → `pkg-web/`；z42b 铺进 deployable，xtask 再叠 harness | `npx playwright test --config playwright.embedded.config.ts` | playwright 退出码（`run.js` 自断言 `window.__report`）|
 | `ios-arm64` / `iossim-arm64` | cargo × slices（host + device/sim）+ `xcodebuild -create-xcframework`；z42b stage embedded 语料进 XCTest `Resources/embedded` | `xcodebuild test -scheme Z42VM -destination <sim>`（sim UDID 由 `xcrun simctl` 解析；**一次 boot 同跑全部**）| 解析 `Test Case … passed/failed` → `<--report-dir>/junit.xml` |
 | `android-arm64` / `android-x64` | `cargo ndk -t <abi> build --release` → jniLibs（ABI 由 rid 解析）；z42b stage 语料进 `androidTest/assets/embedded` | `gradlew :z42vm:connectedAndroidTest`（**一次 emulator run 同跑全部**）| gradle 自产 junit |
 

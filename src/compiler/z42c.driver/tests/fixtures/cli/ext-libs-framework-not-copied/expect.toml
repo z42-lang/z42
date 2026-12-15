@@ -18,13 +18,13 @@ args = ["build", "app/cfapp.z42.toml", "--release"]
 libs = "libs"
 env = { Z42_PROBING_PATHS = "{case}/run" }
 exit = 0
-exists = ["app/dist/cfdep.zpkg"]
-absent = ["app/dist/z42.text.zpkg", "app/dist/z42.core.zpkg"]
+exists = ["app/artifacts/release/dist/cfdep.zpkg"]
+absent = ["app/artifacts/release/dist/z42.text.zpkg", "app/artifacts/release/dist/z42.core.zpkg"]
 
 # 对照：产物从框架目录解析 stdlib，必须真能跑
 [[step]]
 tool = "run"
-target = "app/dist/cfapp.zpkg"
+target = "app/artifacts/release/dist/cfapp.zpkg"
 libs = "libs"
 exit = 0
 stdout_equals = "3"

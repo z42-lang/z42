@@ -20,11 +20,13 @@ Process Export(string sdk, string exe, string output, string mirror) {
 
 string InstallAndExport(string sdk, string exe) {
     byte[] tooling = Gzip.Compress(Tar.Write(new TarEntry[]{
+        new TarEntry("link/link.mjs", Utf8.GetBytes("export {};"), 420),
+        new TarEntry("link/components.rs", Utf8.GetBytes("// components"), 420),
         new TarEntry("js/stdlib-resolver.js", Utf8.GetBytes("export {};"), 420)
     }));
     byte[] runtime = Zip.Write(new ZipEntry[]{
-        new ZipEntry("pkg-web/z42_wasm.js", Utf8.GetBytes("export {};"), 0),
-        new ZipEntry("pkg-web/z42_wasm_bg.wasm", new byte[]{0, 97, 115, 109, 1, 0, 0, 0}, 0),
+        new ZipEntry("pkg-web/z42.js", Utf8.GetBytes("export {};"), 0),
+        new ZipEntry("pkg-web/z42.wasm", new byte[]{0, 97, 115, 109, 1, 0, 0, 0}, 0),
         new ZipEntry("libs/z42.core.zpkg", File.ReadAllBytes(Path.Join(sdk, "libs/z42.core.zpkg")), 0)
     });
     string index = "{\"tag\":\"v1.2.3\",\"workloads\":{\"wasm\":{\"archive\":\"tooling.tar.gz\",\"sha256\":\""
@@ -50,7 +52,7 @@ string InstallAndExport(string sdk, string exe) {
     }));
     try {
         Export(sdk, exe, "ready", url).Run().EnsureSuccess();
-        Verify(File.Exists(Path.Join(sdk, "runtimes/browser-wasm/1.2.3/pkg-web/z42_wasm_bg.wasm")),
+        Verify(File.Exists(Path.Join(sdk, "runtimes/browser-wasm/1.2.3/pkg-web/z42.wasm")),
             "export did not use the SDK release label");
         Verify(File.Exists("ready/stdlib-resolver.js"), "resolver was not copied from the workload");
         Verify(File.Exists("ready/libs/z42.core.zpkg"), "platform core library missing from export");
@@ -85,7 +87,7 @@ void VerifyPreview(string sdk, string exe) {
         var js = client.Get(url + "index.js?reload=1");
         Verify(js.IsSuccess() && js.Headers.Get("Content-Type") == "text/javascript; charset=utf-8",
             "preview served the wrong module type");
-        var wasm = client.Get(url + "z42_wasm_bg.wasm");
+        var wasm = client.Get(url + "z42.wasm");
         Verify(wasm.IsSuccess() && wasm.Body.Length == 8 && wasm.Headers.Get("Content-Type") == "application/wasm",
             "preview served the wrong Wasm type");
         Verify(client.Get(url + "libs/wasm-export-helper.zpkg").IsSuccess(), "private dependency not served");
@@ -109,7 +111,8 @@ void Main() {
     File.WriteAllText(manifestPath, original.Replace("release-tag = \"" + tag + "\"", "release-tag = \"v1.2.3\""));
     string mirror = InstallAndExport(sdk, args[1]);
     Export(sdk, args[1], "warm", mirror).Run().EnsureSuccess();
-    Verify(File.Exists("warm/z42_wasm_bg.wasm"), "export did not reuse installed components");
+    Verify(File.Exists("warm/z42.wasm"), "export did not reuse installed components");
+    Verify(File.Exists("warm/link/link.mjs") && File.Exists("warm/link/components.rs"), "missing linker inputs");
     VerifyPreview(sdk, args[1]);
     Console.WriteLine("browser export and preview passed");
 }

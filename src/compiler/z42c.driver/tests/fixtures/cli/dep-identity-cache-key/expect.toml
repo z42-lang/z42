@@ -30,7 +30,7 @@ stdout_count = [["no changes; preserved", "0"]]
 
 [[step]]
 tool = "run"
-target = "bar/dist/depid.bar.zpkg"
+target = "bar/artifacts/release/dist/depid.bar.zpkg"
 exit = 0
 stdout_equals = "43"
 
@@ -42,8 +42,8 @@ stdout_count = [["no changes; preserved", "2"]]
 
 [[step]]
 tool = "copy"
-from = "foo/dist/depid.foo.zpkg"
-to = "bar/dist/depid.bar.zpkg"
+from = "foo/artifacts/release/dist/depid.foo.zpkg"
+to = "bar/artifacts/release/dist/depid.bar.zpkg"
 
 [[step]]
 args = ["build", "depid.bar.z42.toml", "--release"]
@@ -54,7 +54,7 @@ stdout_count = [["no changes; preserved", "1"]]
 
 [[step]]
 tool = "run"
-target = "bar/dist/depid.bar.zpkg"
+target = "bar/artifacts/release/dist/depid.bar.zpkg"
 exit = 0
 stdout_equals = "43"
 

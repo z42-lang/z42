@@ -61,7 +61,7 @@ Cargo features 设计上是 additive。`compile_error!` 互斥检查与 cargo �
 
 ## 后续阶段
 
-- **P4.2 add-platform-wasm**：wasm-bindgen + npm package + 浏览器 / Node.js demo
+- **P4.2 add-platform-wasm**：C ABI + npm package + 浏览器 / Node.js demo
 - **P4.3 add-platform-android**：Gradle AAR + JNI bridge + Kotlin facade
 - **P4.4 add-platform-ios**：SwiftPM Package + xcframework + SwiftUI demo
 

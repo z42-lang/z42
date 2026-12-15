@@ -3,14 +3,7 @@ $ cd greet
 $ z42 run
 你好，世界！
 # ANCHOR_END: run
-# ANCHOR: plain
-$ cd ../plain
-$ z42 publish
-z42b publish: ./z42.toml is not configured to publish a desktop apphost — add `apphost = true` under [platform.desktop]
-[exit: 2]
-# ANCHOR_END: plain
 # ANCHOR: toml
-$ cd ../greet
 $ cat z42.toml
 [project]
 name    = "greet"

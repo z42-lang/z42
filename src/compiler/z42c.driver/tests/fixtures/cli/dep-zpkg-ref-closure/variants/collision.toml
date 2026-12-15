@@ -8,7 +8,7 @@ include = ["app.z42"]
 
 [dependencies]
 "nested-vendor.mid" = { path = "../source-mid" }
-"ncleaf" = { path = "../leafsrc/dist/ncleaf.zpkg" }
+"ncleaf" = { path = "../leafsrc/artifacts/release/dist/ncleaf.zpkg" }
 
 [plugins]
 "z42.harness.lint" = false

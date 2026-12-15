@@ -89,7 +89,7 @@ int _testApp(TestAppCommand c) {
 }
 
 // 本机跑不了这个平台的原因；能跑返回 ""。只判断宿主条件（OS / 虚拟化 / 设备），缺可安装的工具
-// （wasm-pack、cargo-ndk…）不算跳过 —— 那是该装的东西，由各步报错并给出安装提示。
+// （rust-lld、cargo-ndk…）不算跳过 —— 那是该装的东西，由各步报错并给出安装提示。
 string _appSkipReason(string root, string platform) {
     if (platform == "ios") {
         if (!Platform.IsMacOS()) { return "iOS 模拟器只在 macOS 上有"; }

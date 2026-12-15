@@ -51,7 +51,7 @@ golden、编译器测试单元都在某个 profile 下面。编译器 workspace 
 `target-dir` 决定：全仓只有一份 `src/runtime/.cargo` → `artifacts/build/runtime`（路径相对 `.cargo/`
 所在目录），runtime workspace 与 toolchain 平台 crate 共用。**注意它不带 `<cargo-target>` 这一层**，
 profile 直接挂在 `runtime/` 下。cargo 只从 cwd 向上找配置、不看 `--manifest-path`，而 `src/toolchain/**`
-不在 `src/runtime` 之下，所以 xtask 的每个 cargo 调用（含在平台 crate 目录里跑的 wasm-pack / cargo-ndk）
+不在 `src/runtime` 之下，所以 xtask 的每个 cargo 调用（含在平台 crate 目录里跑的 rust-lld / cargo-ndk）
 都显式传 `--config`。
 
 runtime 的组件图各有自己的 cargo target-dir，都落在镜像根之下：动态图 `build/runtime/components/`、

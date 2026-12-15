@@ -4,4 +4,4 @@ kind = "lib"
 [sources]
 include = ["api.z42"]
 [dependencies]
-"bd.leaf" = { path = "../leaf/dist/bd.leaf.zpkg" }
+"bd.leaf" = { path = "../leaf/artifacts/debug/dist/bd.leaf.zpkg" }

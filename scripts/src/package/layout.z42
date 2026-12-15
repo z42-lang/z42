@@ -155,21 +155,22 @@ void _plRuntimeAndroid(_PkgLayout L, string rid) {
 void _plRuntimeWasm(_PkgLayout L) {
     _plStaticComponents(L, "browser-wasm");
     _plRuntimeHeaders(L, "native/include");
-    L.HasFile("native/z42_wasm_bg.wasm");
-    L.HasDir("pkg-web");
-    L.HasDir("pkg-nodejs");
+    L.HasFile("native/z42.wasm");
+    foreach (var host in new string[]{ "pkg-web", "pkg-nodejs" }) {
+        L.HasFile(host + "/z42.js");
+        L.HasFile(host + "/z42.wasm");
+    }
     L.HasDir("libs");
     // WebAssembly 规范校验（编码 + 已启用的提案），不需要 JS 运行时。
-    string wasm = L.P("native/z42_wasm_bg.wasm");
+    string wasm = L.P("native/z42.wasm");
     int vc = 1;
     try { vc = new Process("wasm-tools").Arg("validate").Arg(wasm).Run().ExitCode; } catch (Exception e) { vc = 127; }
-    L.Expect(vc == 0, "z42_wasm_bg.wasm 通过 wasm-tools validate",
+    L.Expect(vc == 0, "z42.wasm 通过 wasm-tools validate",
         vc == 127 ? "wasm-tools 未安装（cargo install wasm-tools --locked）" : "exit " + vc.ToString());
-    int exports = 0;
-    foreach (var line in _cmdOut("wasm-tools", new string[]{ "print", wasm }).Split("\n")) {
-        if (line.Contains("(export")) { exports = exports + 1; }
+    string moduleText = _cmdOut("wasm-tools", new string[]{ "print", wasm });
+    foreach (var symbol in new string[]{ "z42_host_initialize", "z42_host_run_app", "z42_host_invoke", "z42_host_shutdown" }) {
+        L.Expect(moduleText.Contains("(export \"" + symbol + "\""), "Wasm C ABI " + symbol, "missing export");
     }
-    L.Expect(exports > 0, "wasm 模块有导出（" + exports.ToString() + " 个）", "没有 (export");
 }
 
 // Tooling uses the Runtime XCFramework's Clang module.
@@ -192,6 +193,8 @@ void _plToolingAndroid(_PkgLayout L) {
 }
 
 void _plToolingWasm(_PkgLayout L) {
+    L.HasFile("link/link.mjs");
+    L.HasFile("link/components.rs");
     L.HasFile("package.json");
     L.HasDir("js");
 }
