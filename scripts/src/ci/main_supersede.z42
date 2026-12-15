@@ -3,11 +3,15 @@ namespace Z42Xtask;
 using Std.IO;
 using Std.Json;
 
-bool _ciMainRun(JsonValue run, string repo) {
+bool _ciMainPush(JsonValue run, string repo) {
     return _ciString(run, "path") == ".github/workflows/ci.yml"
         && _ciString(run, "event") == "push" && _ciString(run, "head_branch") == "main"
         && _ciString(run.Get("head_repository"), "full_name") == repo
-        && _ciString(run, "head_sha").Length > 0 && _ciString(run, "status") != "completed";
+        && _ciString(run, "head_sha").Length > 0;
+}
+
+bool _ciMainRun(JsonValue run, string repo) {
+    return _ciMainPush(run, repo) && _ciString(run, "status") != "completed";
 }
 
 bool _ciOlderMain(JsonValue old, JsonValue current, string repo) {

@@ -1,7 +1,44 @@
 namespace Z42Xtask;
 
 using Std.IO;
+using Std.Collections;
+using Std.Json;
 using Std.Regex;
+
+bool _ciNightlyProducer(string name) {
+    return name.StartsWith("package-host(") || name.StartsWith("test-host(")
+        || name.StartsWith("package-ios(") || name.StartsWith("package-android(") || name.StartsWith("package-wasm(");
+}
+
+string[] _ciReleaseArtifacts() {
+    var names = new List<string>();
+    foreach (var rid in _vRidsOfCategory(_root(), "desktop")) { names.Add("release-host-" + rid); }
+    foreach (var platform in new string[]{ "android", "ios", "wasm" }) { names.Add("release-" + platform); }
+    return names.ToArray();
+}
+
+string _ciMissingInputs(JsonValue jobs, JsonValue artifacts) {
+    string missing = "";
+    if (jobs.Count() == 0) { return " no jobs"; }
+    for (int i = 0; i < jobs.Count(); i = i + 1) {
+        var job = jobs.At(i);
+        string name = _ciString(job, "name");
+        if (!_ciNightlyProducer(name)) { continue; }
+        string result = _ciString(job, "conclusion");
+        if (result == "skipped" && name.StartsWith("test-host(")) { continue; }
+        if (result != "success") { missing = missing + " " + name + "=" + result; }
+    }
+    foreach (var name in _ciReleaseArtifacts()) {
+        bool found = false;
+        for (int i = 0; i < artifacts.Count(); i = i + 1) {
+            var asset = artifacts.At(i);
+            if (_ciString(asset, "name") == name && !asset.Get("expired").AsBool()
+                && asset.Get("size_in_bytes").AsLong() > 0L) { found = true; break; }
+        }
+        if (!found) { missing = missing + " " + name; }
+    }
+    return missing;
+}
 
 bool _ciNightlyStale(CiGitHub api, string repo, string head) {
     string prefix = "repos/" + repo;

@@ -6,12 +6,20 @@ string _ciAcquisitionError() { return "The job was not acquired by Runner of typ
 
 bool _ciEligibleRun(JsonValue run, long attempt) {
     return _ciString(run, "path") == ".github/workflows/ci.yml"
-        && _ciString(run, "event") == "pull_request" && _ciString(run, "status") == "completed"
+        && _ciString(run, "status") == "completed"
         && _ciString(run, "conclusion") == "failure" && run.Get("run_attempt").AsLong() < 3L
         && (attempt == 0L || run.Get("run_attempt").AsLong() == attempt);
 }
 
+bool _ciCurrentHead(CiGitHub api, string prefix, JsonValue run) {
+    if (_ciMainPush(run, prefix.Substring(6))) {
+        return _ciString(api.Get(prefix + "/git/ref/heads/main").Get("object"), "sha") == _ciString(run, "head_sha");
+    }
+    return _ciCurrentPr(api, prefix, run);
+}
+
 bool _ciCurrentPr(CiGitHub api, string prefix, JsonValue run) {
+    if (_ciString(run, "event") != "pull_request") { return false; }
     JsonValue links = run.Get("pull_requests");
     for (int i = 0; i < links.Count(); i = i + 1) {
         JsonValue pr = api.Get(prefix + "/pulls/" + links.At(i).Get("number").AsLong().ToString());
@@ -51,14 +59,30 @@ bool _ciUnacquired(CiGitHub api, string prefix, JsonValue job) {
     return found;
 }
 
+bool _ciFailedInputCheck(JsonValue job) {
+    if (_ciString(job, "name") != "publish-nightly" || _ciString(job, "conclusion") != "failure") { return false; }
+    JsonValue steps = job.Get("steps");
+    bool blocked = false;
+    for (int i = 0; i < steps.Count(); i = i + 1) {
+        var step = steps.At(i);
+        string result = _ciString(step, "conclusion");
+        if (result == "success" || result == "skipped") { continue; }
+        if (result != "failure" || _ciString(step, "name") != "Verify nightly inputs") { return false; }
+        blocked = true;
+    }
+    return blocked;
+}
+
 string _ciRetry(CiGitHub api, string repo, string id, long attempt, bool dryRun) {
     string prefix = "repos/" + repo;
     string path = prefix + "/actions/runs/" + id;
     JsonValue run = api.Get(path);
-    if (!_ciEligibleRun(run, attempt) || !_ciCurrentPr(api, prefix, run)) { return "Skipped: not a failed current PR CI attempt within the retry budget."; }
+    if (!_ciEligibleRun(run, attempt) || !_ciCurrentHead(api, prefix, run)) { return "Skipped: not a failed current PR or main CI attempt within the retry budget."; }
     JsonValue jobs = api.Pages(path + "/jobs?filter=latest&per_page=100", "jobs");
     if (jobs.Count() == 0) { return "Skipped: no jobs."; }
     string names = "";
+    bool blocked = false;
+    bool missingProducer = false;
     for (int i = 0; i < jobs.Count(); i = i + 1) {
         JsonValue job = jobs.At(i);
         if (_ciString(job, "status") != "completed") { return "Skipped: jobs are still running."; }
@@ -68,12 +92,15 @@ string _ciRetry(CiGitHub api, string repo, string id, long attempt, bool dryRun)
             if (conclusion != "failure") { return "Skipped: ci-ok was cancelled."; }
             continue;
         }
+        if (_ciMainPush(run, repo) && _ciFailedInputCheck(job)) { blocked = true; continue; }
         if (!_ciUnacquired(api, prefix, job)) { return "Skipped: a job failed for a reason other than hosted runner acquisition."; }
+        if (_ciNightlyProducer(_ciString(job, "name"))) { missingProducer = true; }
         names = names.Length == 0 ? _ciString(job, "name") : names + ", " + _ciString(job, "name");
     }
     if (names.Length == 0) { return "Skipped: no acquisition failures."; }
+    if (blocked && !missingProducer) { return "Skipped: nightly input check failed independently."; }
     JsonValue fresh = api.Get(path);
-    if (!_ciEligibleRun(fresh, run.Get("run_attempt").AsLong()) || !_ciCurrentPr(api, prefix, fresh)) { return "Skipped: the PR or run changed during inspection."; }
+    if (!_ciEligibleRun(fresh, run.Get("run_attempt").AsLong()) || !_ciCurrentHead(api, prefix, fresh)) { return "Skipped: the head or run changed during inspection."; }
     string message = "Retry attempt " + (run.Get("run_attempt").AsLong() + 1L).ToString() + "/3: " + names + "; rerun ci-ok too.";
     if (dryRun) { return "Dry run: " + message; }
     api.Post(path + "/rerun-failed-jobs");
