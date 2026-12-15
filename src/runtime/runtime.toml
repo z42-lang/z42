@@ -1,0 +1,86 @@
+# Cargo owns dependency features and the z42-static / z42-dyn base aliases.
+# Each recipe selects packages from the target registry below. Providers build
+# in isolation so Cargo feature unification cannot export their ABI from Core.
+[runtime.build.desktop]
+static = "z42/desktop-static,z42-jit/jit,backend"
+
+[runtime.build.android]
+static = "z42/android-static,z42-jit/jit,backend"
+dynamic = "z42/android,z42/shared-core,z42-jit/shared-core,backend"
+dynamic_config = "profile.release.lto=false"
+
+[runtime.build.ios]
+static = "z42/ios-static,backend"
+dynamic = "z42/ios,z42/shared-core,backend"
+
+[runtime.build.iossim]
+static = "z42/iossim-static,z42-jit/jit,backend"
+dynamic = "z42/ios,z42/jit,z42/shared-core,z42-jit/shared-core,backend"
+
+[runtime.build.wasm]
+static = "z42/wasm-static,backend"
+
+[runtime.build.providers]
+static = "z42-interp/dynamic"
+
+# provider adds an optional static form on mobile and Web. Desktop uses
+# the ordinary forms and role declared by the component.
+# forms 是独立交付的库形态，缺省 static + dynamic。静态构建内联的后端只声明 dynamic。
+[runtime.lib.host]
+stem = "z42"
+kind = "core"
+
+# Desktop dynamic Core requires the dispatch library. Portable SDKs also ship
+# an optional static provider outside the default link recipe.
+[runtime.lib.interp]
+provider = true
+builtin_fallback = true
+forms = ["dynamic"]
+# Only this ABI export needs a separate Cargo feature graph.
+dynamic_alias = "z42-interp"
+cargo = "z42-interp"
+stem = "z42_interp"
+kind = "engine"
+requires = ["host"]
+rids = ["desktop"]
+
+[runtime.lib.jit]
+cargo = "z42-jit"
+stem = "z42_jit"
+kind = "engine"
+requires = ["host"]
+rids = ["desktop", "android", "iossim"]   # 其余目标无 JIT（_componentTargetHasJit 的数据化）
+
+[runtime.lib.profiler]
+portable_optional = true
+cargo = "z42-profiler"
+stem = "z42_profiler"
+kind = "module"
+requires = ["host"]
+
+[runtime.lib.compression]
+cargo = "z42-compression"
+stem = "z42_compression"
+kind = "module"
+
+[runtime.lib.crypto]
+cargo = "z42-crypto"
+stem = "z42_crypto"
+kind = "module"
+rids = ["desktop", "ios", "iossim", "android"]
+
+# tool 不进入默认运行时闭包，由 SDK 组件或工具自己声明安装位置。
+[runtime.lib.debugger]
+provider = true
+requires = ["host"]
+cargo = "z42-debugger"
+stem = "z42_debugger"
+kind = "tool"
+forms = ["dynamic"]
+rids = ["desktop"]
+
+[runtime.lib.repl]
+forms = ["dynamic"]
+stem = "z42_repl"
+kind = "tool"        # 宿主专用：随 z42i 进 programs/，不进任何 runtime 包
+rids = ["desktop"]

@@ -16,28 +16,22 @@ using Std.Time;
 
 // ── runtime pack (z42-runtime-<ver>-browser-wasm): wasm module + bindings + libs ──
 int _buildRuntimePackageWasm(string root, string rid, string version, string profile) {
-    string hostRoot = _deviceHost(root, "wasm");
+    string hostRoot = _rtWasmHost(root, profile);
     string pkgDir = _runtimePkgScaffold(root, rid, version, profile);
     string nativeOut = Path.Join(pkgDir, "native");
     Console.WriteLine("  [1/4] wasm32 static archives + C ABI host");
-    int c = _wasmBuildHosts(root, hostRoot, profile);
-    if (c != 0) { return c; }
-    File.Copy(Path.Join(hostRoot, "native/libz42.a"), Path.Join(nativeOut, "libz42.a"));
-    _componentCopyStaticLibraries(root, nativeOut, rid, profile);
-    foreach (var file in new string[]{ "libz42_interp.a", "libz42_debugger.a" }) {
-        File.Copy(Path.Join(hostRoot, "native/" + file), Path.Join(nativeOut, file));
-    }
+    _rtInstallPortable(root, pkgDir, rid, profile);
 
     // z42.wasm (the wasm runtime module) + C ABI headers
     Console.WriteLine("  [2/4] z42.wasm + headers");
     string moduleFile = Path.Join(hostRoot, "pkg-web/z42.wasm");
-    if (!File.Exists(moduleFile)) { ConsoleError.WriteLine("error: " + moduleFile + " missing — run `xtask test app wasm build` first"); return 1; }
+    if (!File.Exists(moduleFile)) { ConsoleError.WriteLine("error: " + moduleFile + " missing — run `xtask build runtime --rid browser-wasm` first"); return 1; }
     File.Copy(moduleFile, Path.Join(nativeOut, "z42.wasm"));
     _copyAbiHeaders(root, Path.Join(pkgDir, "native/include"));
 
     // pkg-web/ + pkg-nodejs/ (C ABI output = the runtime binding)
     Console.WriteLine("  [3/4] pkg-web/ + pkg-nodejs/");
-    c = _pkgCopyWasmHosts(pkgDir, hostRoot); if (c != 0) { return c; }
+    int c = _pkgCopyWasmHosts(pkgDir, hostRoot); if (c != 0) { return c; }
 
     // [4/4] stdlib libs + package gate
     return _runtimePkgFinish(root, pkgDir, rid, "[4/4]", profile);

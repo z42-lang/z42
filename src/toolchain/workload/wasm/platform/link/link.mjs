@@ -1,6 +1,7 @@
 // node link.mjs <native archive directory> <output.wasm> [--interp] [--profiler] [--debugger] [--emcc]
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync, readFileSync, renameSync, rmSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, renameSync, rmSync} from 'node:fs';
+import {homedir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
@@ -39,6 +40,14 @@ function linkRust() {
 }
 
 function compiler() {
+    const os = {darwin:'macos', win32:'windows', linux:'linux'}[process.platform];
+    const home = process.env.Z42_HOME || join(homedir(), '.z42');
+    const root = process.env.Z42_EMSCRIPTEN_ROOT || join(home, 'toolchains/emscripten/4.0.15', os + '-' + process.arch);
+    if (process.env.Z42_EMSCRIPTEN_ROOT || (!process.env.EMSDK && existsSync(join(root, '.z42-sha256')))) {
+        const env = {...process.env, EM_CONFIG:resolve(root, 'emscripten_config'), EM_NODE_JS:process.execPath};
+        for (const key of ['EM_CACHE', 'EM_LLVM_ROOT', 'EM_BINARYEN_ROOT']) delete env[key];
+        return [process.platform === 'win32' ? 'python' : 'python3', [resolve(root, 'emscripten/emcc.py')], env];
+    }
     if (process.platform === 'win32') {
         if (!process.env.EMSDK) throw Error('Activate emsdk before using --emcc');
         return ['python', [join(process.env.EMSDK, 'upstream/emscripten/emcc.py')], process.env];

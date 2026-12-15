@@ -274,11 +274,10 @@ void _plStaticComponents(_PkgLayout L, string rid) {
         L.Expect(Path.GlobRecursive(L.P("native"), "libz42.a").Length == 1,
             "one static Core", "expected exactly one libz42.a under native");
     }
-    foreach (var lib in _rtLibs(_root())) {
+    foreach (var lib in _rtLibs(_root(), rid)) {
         string file = "native/" + _componentStaticName(lib.Stem, rid);
         bool available = lib.Kind != "tool" && _rtAvailable(lib, rid);
-        if (portable && (lib.Stem == "z42_interp" || lib.Stem == "z42_debugger")) { L.HasFile(file); }
-        else if (!available || !_rtHasForm(lib, "static")) { L.Absent(file, "no standalone static library for " + lib.Name); }
+        if (!available || !_rtHasForm(lib, "static")) { L.Absent(file, "no standalone static library for " + lib.Name); }
         else { L.HasFile(file); }
         if (!available) {
             L.Absent("native/" + _componentLibrary(lib.Stem, rid), "unsupported target");
