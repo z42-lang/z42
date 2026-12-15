@@ -101,3 +101,61 @@ void multicast_subscribe_pair(Bencher b) {
         Assert.Equal(0L, sink.Total);
     });
 }
+
+void FireStrong(Bencher b, int size, bool aggregate) {
+    var sink = new Sink();
+    var bus = new MulticastAction<long>();
+    for (int j = 0; j < size; j++) { bus.Subscribe(sink.Add); }
+    long n = Rounds();
+    b.iter(() => {
+        sink.Total = 0L;
+        for (long i = 0L; i < n; i++) { bus.Invoke(i, aggregate); }
+        Assert.Equal((long)size * n * n, sink.Total);
+    });
+}
+
+[Benchmark]
+void multicast_empty(Bencher b) { FireStrong(b, 0, false); }
+
+[Benchmark]
+void multicast_single(Bencher b) { FireStrong(b, 1, false); }
+
+[Benchmark]
+void multicast_many(Bencher b) { FireStrong(b, 16, false); }
+
+[Benchmark]
+void multicast_aggregate_success(Bencher b) { FireStrong(b, 2, true); }
+
+[Benchmark]
+void multicast_churn(Bencher b) {
+    var sink = new Sink();
+    Action<long> handler = sink.Add;
+    b.iter(() => {
+        var bus = new MulticastAction<long>();
+        bus.Subscribe(handler);
+        sink.Total = 0L;
+        for (long i = 0L; i < 128L; i++) {
+            var token = bus.Subscribe(handler);
+            token.Dispose();
+            bus.Invoke(i);
+        }
+        Assert.Equal(128L * 128L, sink.Total);
+    });
+}
+
+[Benchmark]
+void multicast_large(Bencher b) { FireStrong(b, 128, false); }
+
+[Benchmark]
+void multicast_foreach(Bencher b) {
+    var sink = new Sink();
+    var bus = Pair(sink, false);
+    long n = Rounds();
+    b.iter(() => {
+        sink.Total = 0L;
+        for (long i = 0L; i < n; i++) {
+            foreach (var handler in bus) { handler(i); }
+        }
+        Assert.Equal(2L * n * n, sink.Total);
+    });
+}

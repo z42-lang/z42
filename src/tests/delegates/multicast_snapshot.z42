@@ -1,0 +1,60 @@
+namespace Demo;
+class Trace { public int Calls; }
+
+void Main() {
+    AdvancedCompaction();
+    var bus = new MulticastAction<int>();
+    var trace = new Trace();
+    Action<int> late = (int x) => { trace.Calls = trace.Calls * 10 + 3; };
+    Action<int> original = (int x) => { trace.Calls = trace.Calls * 10 + 2; };
+    Action<int> wrapped = (int x) => { trace.Calls = trace.Calls * 10 + 4; };
+    var token = bus.SubscribeAdvanced(new StrongRef<Action<int>>(wrapped));
+    bus += (int x) => {
+        trace.Calls = trace.Calls * 10 + 1;
+        if (x == 0) {
+            bus.Unsubscribe(original);
+            bus.Subscribe(late);
+            token.Dispose();
+            bus.Invoke(1);
+        }
+    };
+    bus += original;
+    bus.Invoke(0);
+    Assert.Equal(11324, trace.Calls);
+    Assert.Equal(2, bus.Count());
+    Assert.True(bus.AdvancedSnapshot()[0] == null);
+    Assert.True(bus.StrongSnapshot()[1] == null);
+
+    var functions = new MulticastFunc<int, int>();
+    Func<int, int> increment = (int x) => x + 1;
+    var once = new OnceRef<Func<int, int>>(increment);
+    functions.SubscribeAdvanced(once);
+    functions.SubscribeAdvanced(once);
+    Assert.ArrayEqual<int>(new int[]{4}, functions.Invoke(3));
+    Assert.Equal(0, functions.Invoke(3, true).Length);
+
+    var predicates = new MulticastPredicate<int>();
+    predicates += (int x) => x > 0;
+    int count = 0;
+    foreach (var predicate in predicates) {
+        Assert.True(predicate(1));
+        count++;
+    }
+    Assert.Equal(1, count);
+}
+
+void AdvancedCompaction() {
+    var bus = new MulticastAction<int>();
+    Action<int> h = (int x) => Assert.Equal(1, x);
+    var wrapper = new StrongRef<Action<int>>(h);
+    var keep = bus.SubscribeAdvanced(wrapper);
+    for (int i = 0; i < 32; i++) {
+        var token = bus.SubscribeAdvanced(wrapper);
+        token.Dispose();
+    }
+    Assert.Equal(1, bus.Count());
+    Assert.True(bus.AdvancedSnapshot().Length <= 4);
+    bus.Invoke(1);
+    keep.Dispose();
+    Assert.Equal(0, bus.Count());
+}

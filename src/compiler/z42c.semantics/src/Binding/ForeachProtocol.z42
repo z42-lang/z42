@@ -116,9 +116,7 @@ public sealed class ForeachProtocol {
     // 按形状匹配）。
     // ⚠️ 算不出枚举器的成员面（返回型参 / Unknown / Error）时**保守返回 true** —— 保持修前行为，
     // 宁可像以前一样发一次调用，也不要在判据不足时静默跳过真该调的 `Dispose`。
-    public static bool EnumeratorDisposable(SymbolTable symbols, StrMap iterableMethods) {
-        if (iterableMethods == null) { return true; }
-        MethodSymbol ge = iterableMethods.Get(ProtocolNames.GetEnumerator) as MethodSymbol;
+    public static bool EnumeratorDisposable(SymbolTable symbols, MethodSymbol ge) {
         if (ge == null || ge.Signature == null || ge.Signature.Ret == null) { return true; }
         return ForeachProtocol._hasDispose(symbols, ge.Signature.Ret);
     }
@@ -153,9 +151,7 @@ public sealed class ForeachProtocol {
         return null;
     }
 
-    public static bool EnumeratorMethodIsAsync(SymbolTable symbols, StrMap iterableMethods, string name) {
-        if (iterableMethods == null) { return false; }
-        MethodSymbol ge = iterableMethods.Get(ProtocolNames.GetEnumerator) as MethodSymbol;
+    public static bool EnumeratorMethodIsAsync(SymbolTable symbols, MethodSymbol ge, string name) {
         if (ge == null || ge.Signature == null || ge.Signature.Ret == null) { return false; }
         MethodSymbol ms = ForeachProtocol._findEnumMethod(symbols, ge.Signature.Ret, name);
         return ms != null && ms.Signature != null && ms.Signature.IsAsync;
@@ -207,12 +203,13 @@ public sealed class ForeachProtocol {
         //    既非数组、暴露 `GetEnumerator()`、且**配不上**整数索引面 ⇒ 走枚举器。
         //    ⚠️ 这一步用的是**未经 string 兜底**的成员面（下面 ② 才兜底）。不是笔误：string
         //    没有 `GetEnumerator`，兜底与否都进不了这一臂；提前兜底反而改变判定顺序。
-        if (!isArray && m != null && m.ContainsKey(ProtocolNames.GetEnumerator)) {
+        MethodSymbol enumerator = ForeachProtocol._findEnumMethod(symbols, ct0, ProtocolNames.GetEnumerator);
+        if (!isArray && enumerator != null) {
             if (!(ForeachProtocol.IsIntIndexer(m) && ForeachProtocol.CountOf(m, f) != "")) {
                 ForeachPlan pe = new ForeachPlan(ForeachPlan.Enumerator);
-                pe.Disposable = ForeachProtocol.EnumeratorDisposable(symbols, m);
-                pe.AsyncMoveNext = ForeachProtocol.EnumeratorMethodIsAsync(symbols, m, ProtocolNames.MoveNext);
-                pe.AsyncDispose = pe.Disposable && ForeachProtocol.EnumeratorMethodIsAsync(symbols, m, ProtocolNames.Dispose);
+                pe.Disposable = ForeachProtocol.EnumeratorDisposable(symbols, enumerator);
+                pe.AsyncMoveNext = ForeachProtocol.EnumeratorMethodIsAsync(symbols, enumerator, ProtocolNames.MoveNext);
+                pe.AsyncDispose = pe.Disposable && ForeachProtocol.EnumeratorMethodIsAsync(symbols, enumerator, ProtocolNames.Dispose);
                 pe.HasMemberFace = true;
                 return pe;
             }

@@ -1,0 +1,78 @@
+namespace Demo;
+
+public delegate int Modifier(int value);
+
+public sealed class Pipeline : MulticastDelegate<Modifier> {
+    public Pipeline() : base() { }
+
+    public int Invoke(int value) {
+        foreach (var handler in this) {
+            value = handler(value);
+        }
+        return value;
+    }
+}
+
+public sealed class Signal<T> : MulticastDelegate<Action<T>> {
+    public Signal() : base() { }
+}
+
+void Main() {
+    SnapshotChecks();
+    var pipeline = new Pipeline();
+    Modifier add = (int x) => x + 3;
+    IDisposable first = pipeline += add;
+    pipeline += (int x) => x * 2;
+    pipeline += add;
+    Assert.Equal(11, pipeline.Invoke(1));
+    first.Dispose();
+    Assert.Equal(5, pipeline.Invoke(1));
+    pipeline -= add;
+    Assert.Equal(2, pipeline.Invoke(1));
+
+    var signal = new Signal<int>();
+    signal += (int x) => Assert.Equal(7, x);
+    foreach (var handler in signal) { handler(7); }
+    var list = signal.GetInvocationList();
+    list[0](7);
+    signal -= list[0];
+    Assert.Equal(0, signal.Count());
+}
+
+int ApplyAll(IEnumerable<Modifier> source, int x) {
+    foreach (var handler in source) { x = handler(x); }
+    return x;
+}
+
+void SnapshotChecks() {
+    var bus = new Pipeline();
+    Modifier add = (int x) => x + 1;
+    Modifier twice = (int x) => x * 2;
+    IDisposable stale = bus += add;
+    IDisposable keep = bus += twice;
+    var once = new OnceRef<Modifier>(add);
+    bus.SubscribeAdvanced(once);
+    int value = 2;
+    foreach (var handler in bus) {
+        bus -= add;
+        bus -= twice;
+        value = handler(value);
+    }
+    Assert.Equal(6, value);
+    Assert.True(once.IsAlive());
+    Assert.Equal(1, bus.Count());
+    bus += twice;
+    for (int i = 0; i < 32; i++) {
+        var token = bus.Subscribe(add);
+        token.Dispose();
+    }
+    bus += add;
+    stale.Dispose();
+    keep.Dispose();
+    Assert.Equal(5, ApplyAll(bus, 2));
+    Assert.Equal(3, bus.Count());
+    var copy = bus.GetInvocationList();
+    copy[0] = add;
+    Assert.Equal(5, bus.Invoke(2));
+    Assert.True(bus.StrongSnapshot().Length <= 8);
+}

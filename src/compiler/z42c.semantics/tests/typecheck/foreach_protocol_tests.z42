@@ -117,3 +117,12 @@ void test_foreach_over_bare_interface_e0488() {
         + " class T { void M(I s) { foreach (int x in s) { } } }";
     Assert.Equal("E0488", SemanticDump.FirstErrorCode(src));
 }
+
+[Test]
+void test_foreach_inherited_enumerator_without_dispose() {
+    string src = "namespace D; class Iter { public bool MoveNext() { return false; } public int Current; }"
+        + " class Base { public Iter GetEnumerator() { return new Iter(); } }"
+        + " class Derived : Base { }"
+        + " class T { void M(Derived d) { foreach (var x in d) { int y = x; } } }";
+    Assert.Equal(0, SemanticDump.ErrorCount(src));
+}

@@ -202,10 +202,47 @@ public sealed class MulticastPredicate<T> {
 **调用顺序 spec 化为 FIFO**：注册顺序 = 调用顺序，且 strong 通道全部先于 advanced 通道。
 C# 把顺序定义为 "unspecified"，z42 钉死。
 
-### 3.3 多线程安全
+### 3.3 快照与重入
 
-多播列表用 **COW snapshot**：`Invoke` 触发时拷贝当前订阅数组作为快照；触发期间的
-`Subscribe` / `Unsubscribe` / `Dispose` **影响下次触发，不影响本次**。杜绝"边遍历边修改"竞态。
+内置多播对象在首个回调前取得普通和高级两个通道的快照。订阅列表未变时复用缓存。
+回调中的 `Subscribe`、`Unsubscribe` 和 `Dispose` 影响下一次调用（包括重入调用），
+当前调用继续使用原来的列表。高级包装器的 `IsAlive()` 在轮到它时检查。
+多个线程并发访问同一对象时，调用方仍需同步。
+
+### 3.4 自定义多播与 foreach
+
+`MulticastDelegate<THandler>` 要求 `THandler : Delegate`。派生类继承 `+=`、`-=`
+和 `IEnumerable<THandler>`，可以在 `Invoke` 里自行组合普通处理器的返回值。
+
+```z42
+public delegate int Modifier(int value);
+
+public sealed class Pipeline : MulticastDelegate<Modifier> {
+    public Pipeline() : base() { }
+
+    public int Invoke(int value) {
+        foreach (var handler in this) {
+            value = handler(value);
+        }
+        return value;
+    }
+}
+
+void Main() {
+    var pipeline = new Pipeline();
+    Modifier add = (int x) => x + 3;
+    IDisposable token = pipeline += add;
+    pipeline += (int x) => x * 2;
+    Assert.Equal(8, pipeline.Invoke(1));
+    pipeline -= add;
+    Assert.Equal(2, pipeline.Invoke(1));
+    token.Dispose();
+}
+```
+
+`foreach` 按注册顺序遍历取得迭代器时的普通订阅，保留重复项，范围与 `GetInvocationList()` 相同。
+`Count()` 还包含存活的高级订阅，因此可能大于遍历次数。枚举不会消费一次性订阅。
+`-=` 移除同一委托的全部普通订阅，`token.Dispose()` 只移除对应的一次注册。
 
 ## 4. 订阅策略：`ISubscription` 包装
 
@@ -280,7 +317,7 @@ bus.SubscribeAdvanced(new CompositeRef<Action<int>>(handler, ModeFlags.Once | Mo
 ## 5. 回调字段与订阅接口
 
 `event` 是普通标识符。单个回调用委托字段保存，通过赋值替换，通过赋 `null` 清除。
-显式创建多播对象后，用 `+= handler` 注册，用 `-= handler` 按身份退订。三个多播类型都提供
+显式创建多播对象后，用 `+= handler` 注册，用 `-= handler` 按身份退订。多播基类提供
 [复合赋值重载](operator-overloading.md#复合赋值重载)，注册表达式返回 `IDisposable`。
 发布者可通过接口公开订阅方法，把多播对象留作私有字段。
 
@@ -423,7 +460,7 @@ z42 **不提供** per-event once with replay：
 | invoke 异常不隔离 | `continueOnException` + `MulticastException` |
 | `EventHandler<T>` 强制 sender + args | 推荐 plain `Action<T>`，需要 sender 时显式塞进 T |
 | 无 once / weak / scoped 订阅 | `OnceRef` / `WeakRef` / `CompositeRef` + `IDisposable` |
-| invoke 多线程不安全 | COW snapshot |
+| 回调期间修改订阅列表 | 遍历开始时固定快照 |
 
 ## 10. 明确不做
 
@@ -432,7 +469,6 @@ z42 **不提供** per-event once with replay：
 | Variadic generics | 复杂度过高；C# / Rust 都没做 |
 | 协变 / 逆变（`<in T, out R>`）| 推迟到 L3 后期 |
 | `BeginInvoke` / `EndInvoke` | 用 L3 async/await 替代 |
-| `MulticastDelegate` 抽象层 | 族基类 `Std.Delegate` 已提供公共接口（§2.6）；多播语义仍由独立 `Multicast*` 类型承担，不叠床架屋 |
 | 反射式 `DynamicInvoke` | 与反射轨道一并设计 |
 | `[Weak]` / `[Once]` attribute | 由 `ISubscription` 包装替代；声明端零 attribute |
 | per-event once with replay | 见 §8 |

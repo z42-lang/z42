@@ -123,6 +123,7 @@
         - [MulticastSubscription](stdlib/core.MulticastSubscription.md)
         - [MulticastDelegate](stdlib/core.MulticastDelegate.md)
         - [MulticastDelegateSubscription](stdlib/core.MulticastDelegateSubscription.md)
+        - [MulticastEnumerator](stdlib/core.MulticastEnumerator.md)
         - [MulticastFunc](stdlib/core.MulticastFunc.md)
         - [MulticastFuncSubscription](stdlib/core.MulticastFuncSubscription.md)
         - [MulticastPredicate](stdlib/core.MulticastPredicate.md)
