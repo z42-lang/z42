@@ -16,12 +16,7 @@ pub use entry::{run, run_returning};
 pub(crate) use exec_support::{exec_function, exec_function_with_type_args, exec_function_from_regs, exec_function_from_receiver_regs};
 use exec_support::{enter_frame, try_osr, run_ref_writebacks, find_handler};
 
-pub(crate) enum ResumeEntry {
-    /// Resume execution immediately at `(block_idx, instr_idx)` (`dst_reg` already filled).
-    At { block_idx: usize, instr_idx: usize },
-    /// Resume into exception handler dispatch for `thrown` at `block_idx`.
-    ThrowAt { block_idx: usize, thrown: Value },
-}
+pub(crate) type ResumeEntry = z42_interp::resume::ResumeEntry<Value>;
 
 pub(crate) fn resume_function_body(
     ctx: &VmContext,

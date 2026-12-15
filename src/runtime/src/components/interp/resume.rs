@@ -1,7 +1,8 @@
 //! Restore interpreter registers and enter the bytecode loop for one suspended frame.
 use super::engine::Interpreter;
 use super::frame::Frame;
-use super::run::{resume_function_body, ResumeEntry};
+use super::run::resume_function_body;
+use z42_interp::resume::ResumeSite;
 use crate::exec::async_cont::{resolve_continuation_fn, StepInput};
 use crate::exec::engine::BaselineEngine;
 use crate::exec::ops::structs::unbox_struct;
@@ -46,35 +47,23 @@ fn restore_and_run(
 
     let live_vals = continuation_live_values(cur);
     let mut unboxed_cache: SmallVec<[(ObjRef, Value); 4]> = SmallVec::new();
-    for (i, &reg_u16) in meta.live_regs.iter().enumerate() {
-        let val = live_vals.get(i).copied().unwrap_or(Value::Null);
-        let is_struct = meta.struct_flags.get(i).copied().unwrap_or(false);
-        if is_struct {
-            let unboxed = unbox_for_frame(ctx, &mut frame, val, &mut unboxed_cache)?;
-            frame.set(reg_u16 as u32, unboxed);
-        } else {
-            frame.set(reg_u16 as u32, val);
-        }
-    }
-
-    let entry = match incoming {
-        StepInput::Value(v) => {
-            let delivered = if meta.expects_sret {
-                unbox_for_frame(ctx, &mut frame, v, &mut unboxed_cache)?
-            } else {
-                v
-            };
-            frame.set(meta.dst_reg, delivered);
-            ResumeEntry::At {
-                block_idx: meta.resume_block as usize,
-                instr_idx: meta.resume_instr as usize,
-            }
-        }
-        StepInput::Thrown(exc) => ResumeEntry::ThrowAt {
-            block_idx: meta.resume_block as usize,
-            thrown: exc,
-        },
+    let site = ResumeSite {
+        live_regs: &meta.live_regs,
+        struct_flags: &meta.struct_flags,
+        dst_reg: meta.dst_reg,
+        expects_sret: meta.expects_sret,
+        block: meta.resume_block,
+        instruction: meta.resume_instr,
     };
+    let entry = site.restore(&live_vals, Value::Null, incoming, |reg, value, unbox| -> Result<()> {
+        let value = if unbox {
+            unbox_for_frame(ctx, &mut frame, value, &mut unboxed_cache)?
+        } else {
+            value
+        };
+        frame.set(reg, value);
+        Ok(())
+    })?;
     drop(pins);
 
     resume_function_body(ctx, module, func, frame, entry)

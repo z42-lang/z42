@@ -7,6 +7,7 @@
 ## 功能索引
 
 - [解释器](../z42-interp/src/engine.rs) 按参数形态选择激活方式。
+- [恢复入口](../z42-interp/src/resume.rs) 通过宿主回调恢复活跃寄存器，区分正常返回和抛出。
 - [JIT 客户端](../z42-jit-client/src/engine.rs) 请求安装和解析编译入口。只有解析未命中才转交基线引擎，保留原参数和方法类型实参。
 - [Core](../../src/exec/engine.rs) 提供宿主类型，组件适配器提供具体服务。跨动态库只使用组件 C ABI。
 

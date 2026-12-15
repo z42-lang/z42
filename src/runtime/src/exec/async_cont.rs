@@ -25,10 +25,7 @@ pub(crate) enum ContinuationStep {
     Yielded { head: ObjRef },
 }
 
-pub(crate) enum StepInput {
-    Value(Value),
-    Thrown(Value),
-}
+pub(crate) type StepInput = z42_engine::StepInput<Value>;
 
 struct ActiveAsyncParentGuard<'a> {
     ctx: &'a VmContext,

@@ -4,6 +4,7 @@
 #[allow(unsafe_code)]
 pub mod driver;
 pub mod engine;
+pub mod resume;
 
 
 #[cfg(any(test, feature = "dynamic"))]

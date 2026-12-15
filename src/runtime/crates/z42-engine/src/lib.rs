@@ -27,3 +27,9 @@ pub trait Engine<H: Host>: Send + Sync {
     fn invoke(&self, ctx: &H::Context, module: &H::Module, func: &H::Function,
         args: CallArgs<'_, H::Value>, types: &[H::TypeArg]) -> Outcome<H>;
 }
+
+/// Completion delivered to a suspended caller, independent of the producing tier.
+pub enum StepInput<V> {
+    Value(V),
+    Thrown(V),
+}
