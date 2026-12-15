@@ -100,9 +100,9 @@ int _runPlatform(RunOptions opt) {
     var settings = new LaunchSettings();
     if (!_loadLaunchSettings(manifest, opt, settings)) { return 2; }
     ProjectManifest pm = ManifestLoader.Load(manifest);
+    string output = _platformDir(manifest, pm, opt.Release, "run", opt.Rid);
     string app = _platformPackage(manifest, pm, opt.Bin, opt.Reuse, opt.Release);
     if (app.Length == 0) { return 1; }
-    string output = _platformDir(manifest, pm, opt.Release, "run", opt.Rid);
     try {
         if (family != "wasm") {
             var mobile = new MobileTarget(pm, opt.Rid, _platformVersion("", opt.Offline));

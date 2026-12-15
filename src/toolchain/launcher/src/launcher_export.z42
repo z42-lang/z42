@@ -7,6 +7,7 @@ namespace Z42Launcher;
 
 using Std.IO;
 using Std.Cli;
+using Std.Collections;
 using Z42.Project;      // ManifestLocator / ManifestLoader / BuildLayout / PlatformSet
 using Z42.Workload.Wasm;      // WasmExport.Generate — WASM export lives in the workload package
 using Z42.Distribution;
@@ -219,26 +220,68 @@ string _deploymentOutput(ProjectManifest pm, string manifest, string rid, bool p
         ConsoleError.WriteLine("z42 " + verb + ": output is a file: " + output);
         Environment.Exit(2); return "";
     }
-    if (rid == "browser-wasm" && publish && (File.Exists(Path.Join(output, ".z42-web-project")) || File.Exists(Path.Join(output, "link/link.mjs")))) {
-        ConsoleError.WriteLine("z42 publish: refusing to overwrite an editable Web project: " + output + "; use a separate --output");
-        Environment.Exit(2); return "";
+    if (publish) { _guardEditable(output, verb); }
+    if (BuildLayout.ContainsPath(other, output) || BuildLayout.ContainsPath(output, other)) {
+        bool inPlace = publish && _ridCategory(rid) == "desktop"
+            && BuildLayout.Absolute(output) == BuildLayout.Absolute(Path.GetDirectoryName(manifest));
+        if (!inPlace || BuildLayout.Absolute(output) == BuildLayout.Absolute(other)) {
+            ConsoleError.WriteLine("z42 " + verb + ": export and publish require separate directories; use --output");
+            Environment.Exit(2); return "";
+        }
     }
-    if (_absoluteOutput(output) == _absoluteOutput(other)) {
-        ConsoleError.WriteLine("z42 " + verb + ": export and publish require separate directories; use --output");
-        Environment.Exit(2); return "";
-    }
+    _guardScriptDirs(pm, manifest, output, verb);
     return output;
 }
 
-string _absoluteOutput(string path) {
-    string abs = Path.Normalize(Path.IsRooted(path) ? path : Path.Join(Environment.GetCurrentDirectory(), path));
-    return Platform.IsWindows() ? abs.ToLower() : abs;
+void _guardScriptDirs(ProjectManifest pm, string manifest, string output, string verb) {
+    string dir = Path.GetDirectoryName(manifest);
+    for (int i = 0; i < 2; i++) {
+        BuildLayout l = BuildLayout.Resolve(pm, dir.Length > 0 ? dir : ".", i == 1);
+        bool script = BuildLayout.ContainsPath(l.DistDir, output)
+            && !BuildLayout.ContainsPath(l.DistDir, l.ProjectDir);
+        if (script || BuildLayout.ContainsPath(l.CacheDir, output)) {
+            ConsoleError.WriteLine("z42 " + verb + ": output conflicts with script or cache directory: " + output);
+            Environment.Exit(2); return;
+        }
+    }
+}
+
+void _guardEditable(string output, string verb) {
+    string dir = BuildLayout.Absolute(output);
+    while (dir.Length > 0) {
+        bool web = File.Exists(Path.Join(dir, ".z42-web-project")) || File.Exists(Path.Join(dir, "link/link.mjs"));
+        if (web || File.Exists(Path.Join(dir, ".z42-project"))) {
+            string kind = web ? "Web project" : "project";
+            ConsoleError.WriteLine("z42 " + verb + ": refusing to overwrite an editable " + kind + ": " + dir + "; use a separate --output");
+            Environment.Exit(2); return;
+        }
+        string parent = Path.GetDirectoryName(dir);
+        if (parent == dir) { break; }
+        dir = parent;
+    }
 }
 
 string _platformDir(string manifest, ProjectManifest pm, bool release, string kind, string rid) {
     string dir = Path.GetDirectoryName(manifest);
     BuildLayout layout = BuildLayout.Resolve(pm, dir.Length > 0 ? dir : ".", release);
-    return Path.Join(layout.OutputDir, kind + "/" + rid);
+    string output = Path.Join(layout.OutputDir, kind + "/" + rid);
+    string verb = kind == "run" ? "run" : "publish";
+    _guardEditable(output, verb);
+    _guardScriptDirs(pm, manifest, output, verb);
+    string project = BuildLayout.DeploymentDir(pm, manifest, rid, false, "");
+    if (BuildLayout.ContainsPath(project, output) || BuildLayout.ContainsPath(output, project)) {
+        ConsoleError.WriteLine("z42 " + verb + ": staging directory conflicts with export directory: " + output);
+        Environment.Exit(2); return "";
+    }
+    return output;
+}
+
+void _packedBuildOptions(List<string> args, BuildLayout layout, ProjectManifest pm) {
+    if (!args.Contains("--packed")) { args.Add("--packed"); }
+    string dist = layout.PackedDistDir(pm);
+    if (dist != layout.DistDir && !args.Contains("--output") && !args.Contains("-o")) {
+        args.Add("--output"); args.Add(dist);
+    }
 }
 
 // Platforms load a single package. Keep debug packaging separate from incremental indexed output.
@@ -249,9 +292,11 @@ string _platformPackage(string manifest, ProjectManifest pm, string bin, bool re
     BuildLayout layout = BuildLayout.Resolve(pm, dir.Length > 0 ? dir : ".", release);
     string dist = layout.PackedDistDir(pm);
     if (!reuse) {
-        string[] build = release ? new string[]{ "build", manifest, "--release", "--quiet" }
-            : new string[]{ "build", manifest, "--packed", "--output", dist, "--quiet" };
-        int rc = _forwardZ42c(build);
+        var build = new List<string>();
+        build.Add("build"); build.Add(manifest); build.Add("--quiet");
+        if (release) { build.Add("--release"); }
+        _packedBuildOptions(build, layout, pm);
+        int rc = _forwardZ42c(build.ToArray());
         if (rc != 0) { Environment.Exit(rc); return ""; }
     }
     string app = Path.Join(dist, name + ".zpkg");

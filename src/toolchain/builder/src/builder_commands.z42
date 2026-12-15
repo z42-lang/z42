@@ -238,7 +238,7 @@ int _buildExeTargets(string tomlPath, string dist, Target t, bool noIncr, bool q
     }
     Process child = new Process(compiler).Arg("build").Arg(tomlPath).Arg("--output").Arg(dist);
     if (t.Profile == "release") { child.Arg("--release"); }
-    else if (t.Family != "desktop") { child.Arg("--packed"); }
+    if (t.Family != "desktop") { child.Arg("--packed"); }
     if (quiet) { child.Arg("--quiet"); }
     if (noIncr) { child.Arg("--no-incremental"); }
     return child.Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;

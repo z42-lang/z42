@@ -20,7 +20,7 @@
 | 命令 | 作用 | 谁执行 |
 |---|---|---|
 | `z42 new` | 创建工程 | 转发 z42b |
-| `z42 build` | 编译工程 | z42c，显式 RID 由 z42b 编排 |
+| `z42 build` | 编译工程 | z42c，指定 RID 的工作区和插件工程由 z42b 编排 |
 | `z42 run` | 构建并运行 | launcher |
 | `z42 test` | 运行 `[Test]` | 转发 z42b |
 | `z42 bench` | 运行 `[Benchmark]` | 转发 z42b |
@@ -79,7 +79,7 @@ error: could not find z42.toml in the current directory or any parent directory
 - 按成员依赖的拓扑序执行，依赖在前；每个成员先打一行 `[i/n] <包名>`。
 - 选中成员依赖的其它工作区成员也会先构建，但不是目标：不跑它们的
   测试，`clean` 不删它们的产物。成员之间按名依赖即可，构建过的成员对后面的成员可见。
-- `build` 任一成员失败即停止；`test` / `bench` / `clean` 跑完全部目标，任一失败即非零退出。
+- `build` 任一成员失败即停止；`test` / `bench` 跑完全部目标，任一失败即非零退出。`clean` 先检查所有选中成员的待删目录。
 - `--format json` 只能对着一个目标：选中多个成员时报错退出 2。
 
 `build` 可通过完整的 `[workspace.build.graph]` 选择隔离包级调度：
@@ -225,9 +225,9 @@ include = ["src/**/*.z42"]
 | `--release` | release profile（默认 debug） |
 | `--workspace` | 构建工作区全部成员（缺省只建 `default_members`），见[工作区](#工作区) |
 | `-p, --package <member>` | 选择工作区成员，与 `--workspace` 互斥 |
-| `--rid <rid>` | `host` 解析为本机 RID。调用目标平台的构建编排，使用 z42b 的参数集。可用 `-o` 指定单个工程的脚本产物目录。工作区请先用 `-p` 选择成员 |
+| `--rid <rid>` | `host` 解析为本机 RID。普通单工程沿用同一套编译选项。桌面保留原有包格式，移动端和 Web 应用强制 Packed。指定 RID 的工作区和插件工程使用 z42b 的参数集。工作区指定输出目录前请用 `-p` 选择成员 |
 | `--packed` | 单工程使用 Packed 容器，保留当前编译配置 |
-| `-o, --output <dir>` 或 `--output-dir <dir>` | 产物（zpkg / zsym / 侧车）写到 `<dir>`，generator 生成的源码写到 `<dir>/generated/<name>`；未指定 `--rid` 时单工程下**不写增量缓存**（该模式不读缓存）|
+| `-o, --output <dir>` 或 `--output-dir <dir>` | 产物（zpkg / zsym / 侧车）写到 `<dir>`，generator 生成的源码写到 `<dir>/generated/<name>`；由 z42c 编译的单工程**不写增量缓存**（该模式不读缓存）|
 | `--no-incremental` | 全量重建（忽略构建缓存） |
 | `--opt <name>` | 开启一项优化（可重复） |
 | `--no-opt <name>` | 关闭一项优化（可重复） |
@@ -240,7 +240,7 @@ include = ["src/**/*.z42"]
 ## `z42 run [options] [<目标>] [-- <程序参数>]`
 
 默认在本机 VM 中运行。对工程使用 `--rid browser-wasm` 启动本地预览，`--rid android-arm64` 或 `android-x64` 使用 Gradle 与 adb，`iossim-arm64` 和 `ios-arm64` 使用 Xcode 与 xcrun。
-`--no-build` 复用所选配置的应用包，仍会准备宿主。移动端和 Web 要求 Packed 包。默认 Debug 下，`build --rid <目标>` 与 `run --rid <目标>` 使用 `dist/packed/`，保留 `dist/` 下的索引包。Release 或显式 `pack = true` 时共用 `dist/` 下的 Packed 包。
+`--no-build` 复用所选配置的应用包，仍会准备宿主。移动端和 Web 要求 Packed 包。默认 Debug 下，`build --rid <目标>` 与 `run --rid <目标>` 使用 `dist/packed/`，保留 `dist/` 下的索引包。Release 或显式 `pack = true` 时共用 `dist/` 下的 Packed 包。移动端与 Web 的构建、运行以及需要 Packed 包的工程导出都会显式请求打包。桌面普通构建仍遵循清单，`pack = false` 与 `--release` 同用会报错。
 `--no-install` 禁止自动安装浏览器组件。移动端需要预装相应 workload、Runtime Pack 和系统工具链。
 
 ```sh
@@ -377,9 +377,11 @@ $ z42 test
 不删可能与其它工程共享的 `output_dir` 本身。目标是工作区时逐成员清理（`--workspace` = 全部成员），
 见[工作区](#工作区)。
 
+删除前会检查两个 profile 的所有待删目录。如果目录是工程根目录或其上级，或包含 `z42.toml`、`*.z42.toml`、`.z42-project`、`.z42-web-project`，整个清理请求会以退出码 2 停止。比如设置 `dist_dir = "."` 后，请先将产物改到专用目录。工作区内某个成员未通过检查时，其他成员的产物也会保留。
+
 ```console
 $ z42 clean
-removed ./dist
+removed ./artifacts/debug/dist
 removed ./artifacts
 ```
 

@@ -2,7 +2,7 @@
 //
 // 命令分三类：
 //   - launcher 自己实现：run / publish / export / workload，以及帮助和版本请求
-//   - 原样转发给工具：build → z42c（显式 --rid 走 z42b）；
+//   - 原样转发给工具：build → z42c（显式 --rid 的工作区和插件编排走 z42b）；
 //     new / test / bench / clean → z42b；repl → z42i；doc → z42d
 //     （转发命令的参数与帮助由对应工具负责；这里注册只为让 `z42 --help` 列出它们）
 //   - 简写：`z42 <app.zpkg|.zbc|.z42> [-- args]` ≡ `z42 run <app>`（`.z42` = 单文件源码）
@@ -212,7 +212,8 @@ int _buildCommand(string[] argv) {
             return _forwardZ42c(new string[]{ "build", "--help" });
         }
         if (a == "-p" || a == "--package" || a == "--rid") {
-            i++; if (i >= argv.Length) { ConsoleError.WriteLine("z42 build: missing value for " + a); return 2; }
+            if (!_buildValue(argv, i)) { return 2; }
+            i++;
             if (a == "--rid") { rid = _targetRid(argv[i]); } else { package = argv[i]; }
             continue;
         }
@@ -221,7 +222,8 @@ int _buildCommand(string[] argv) {
         args.Add(a == "--output-dir" ? "--output" : a);
         if (a == "--output" || a == "-o" || a == "--output-dir" || a == "--opt" || a == "--no-opt"
             || a == "--internal-of" || a == "--jobs" || a == "--package-jobs") {
-            if (i + 1 < argv.Length) { i++; args.Add(argv[i]); }
+            if (!_buildValue(argv, i)) { return 2; }
+            i++; args.Add(argv[i]);
         }
     }
     if (package.Length > 0) {
@@ -232,13 +234,39 @@ int _buildCommand(string[] argv) {
     if (target.Length > 0) { args.Add(target); }
     if (rid.Length > 0) {
         if (_ridCategory(rid).Length == 0) { ConsoleError.WriteLine("z42 build: unknown RID " + rid); return 2; }
-        args.Add("--rid"); args.Add(rid);
-        return _forwardZ42b(args.ToArray());
+        return _buildForTarget(args, target, rid);
     }
     if (!all && ManifestLocator.FromArgument(target).Kind == ManifestLocateKind.Workspace) {
         args.Add("--default-members");
     }
     return _forwardZ42c(args.ToArray());
+}
+
+bool _buildValue(string[] argv, int i) {
+    if (i + 1 < argv.Length && argv[i + 1].Length > 0 && !argv[i + 1].StartsWith("-")) { return true; }
+    ConsoleError.WriteLine("z42 build: missing value for " + argv[i]);
+    return false;
+}
+
+// Single-project script builds use the same compiler options and profile as run.
+// Workspaces and hook plugins still need the builder's target-aware orchestration.
+int _buildForTarget(List<string> args, string target, string rid) {
+    ManifestLocation loc = ManifestLocator.FromArgument(target);
+    if (loc.Kind == ManifestLocateKind.Project && !args.Contains("--workspace") && !args.Contains("--package-jobs")) {
+        ProjectManifest pm;
+        try { pm = ManifestLoader.Load(loc.ManifestPath); }
+        catch (Exception e) { ConsoleError.WriteLine("z42 build: " + e.Message); return 1; }
+        if (pm.PluginCount == 0) {
+            if (_ridCategory(rid) != "desktop" && (pm.Project.Kind == "exe" || pm.ExeCount > 0)) {
+                string dir = Path.GetDirectoryName(loc.ManifestPath);
+                BuildLayout layout = BuildLayout.Resolve(pm, dir.Length > 0 ? dir : ".", args.Contains("--release"));
+                _packedBuildOptions(args, layout, pm);
+            }
+            return _forwardZ42c(args.ToArray());
+        }
+    }
+    args.Add("--rid"); args.Add(rid);
+    return _forwardZ42b(args.ToArray());
 }
 
 // build → SDK 的 bin/z42c（apphost，自带兄弟包与 stdlib 解析）。argv 以 "build" 开头。

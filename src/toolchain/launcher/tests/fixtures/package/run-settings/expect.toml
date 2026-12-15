@@ -88,3 +88,19 @@ args = ["build", ".", "--rid", "android-arm64", "--output-dir", "custom"]
 exit = 0
 exists = ["custom/alpha.zpkg"]
 absent = ["custom/packed", "custom/src/Main.zbc"]
+
+[[step]]
+args = ["build", ".", "--release", "--rid", "host"]
+exit = 2
+stderr_contains = ["pack=false", "incompatible with --release"]
+
+[[step]]
+args = ["build", ".", "--release", "--rid", "browser-wasm"]
+exit = 0
+exists = ["artifacts/release/dist/alpha.zpkg", "artifacts/debug/dist/src/Main.zbc"]
+absent = ["artifacts/release/dist/packed", "artifacts/release/dist/src/Main.zbc"]
+
+[[step]]
+args = ["export", ".", "--rid", "host", "--no-build", "-o", "from-packed"]
+exit = 0
+same_bytes = [["artifacts/release/dist/alpha.zpkg", "from-packed/payload/app.zpkg"]]
