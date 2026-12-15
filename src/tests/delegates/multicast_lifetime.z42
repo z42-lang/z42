@@ -1,0 +1,83 @@
+namespace Demo;
+
+class Toggle : ISubscription<Action<int>> {
+    public bool Enabled;
+    public int Calls;
+
+    public bool IsAlive() { return this.Enabled; }
+    public Action<int> Get() {
+        Assert.True(this.Enabled);
+        return (int x) => { };
+    }
+    public void OnInvoked() { this.Calls++; }
+}
+
+void Reentrant() {
+    var bus = new MulticastAction<int>();
+    int[] calls = new int[1];
+    Action<int> h = (int x) => {
+        calls[0]++;
+        if (x == 0) bus.Invoke(1);
+    };
+    var once = h.AsOnce();
+    bus.SubscribeAdvanced(once);
+    bus.Invoke(0);
+    Assert.Equal(1, calls[0]);
+    Assert.True(once.Get() == null);
+    bus.SubscribeAdvanced(new CompositeRef<Action<int>>(h, ModeFlags.Once));
+    bus.Invoke(0);
+    Assert.Equal(2, calls[0]);
+    Assert.Equal(0, bus.Count());
+}
+
+void Throwing() {
+    var bus = new MulticastFunc<int, int>();
+    Func<int, int> fail = (int x) => { throw new Exception("once"); };
+    bus.SubscribeAdvanced(fail.AsOnce());
+    bool caught = false;
+    try { bus.Invoke(1); } catch (Exception e) { caught = true; }
+    Assert.True(caught);
+    Assert.Equal(0, bus.Count());
+    bus.SubscribeAdvanced(fail.AsOnce());
+    bus.SubscribeAdvanced(new StrongRef<Func<int, int>>((int x) => x + 1));
+    caught = false;
+    try { bus.Invoke(1, true); } catch (MulticastException<int> e) {
+        Assert.ArrayEqual<int>(new int[]{0, 2}, e.Results);
+        Assert.Equal(0, e.FailureIndices[0]);
+        caught = true;
+    }
+    Assert.True(caught);
+    Assert.ArrayEqual<int>(new int[]{2}, bus.Invoke(1, true));
+}
+
+void Cleanup() {
+    var bus = new MulticastAction<int>();
+    var toggle = new Toggle();
+    bus.SubscribeAdvanced(toggle);
+    Action<int> handler = (int x) => { };
+    var old = bus.SubscribeAdvanced(handler.AsOnce());
+    for (int i = 0; i < 128; i++) {
+        bus.SubscribeAdvanced(handler.AsOnce());
+        bus.Invoke(i);
+    }
+    old.Dispose();
+    Assert.Equal(0, bus.Count());
+    Assert.True(bus.AdvancedSnapshot().Length <= 4);
+    toggle.Enabled = true;
+    bus.Invoke(1);
+    Assert.Equal(1, toggle.Calls);
+}
+
+void Main() {
+    Reentrant();
+    Throwing();
+    Cleanup();
+    var bus = new MulticastPredicate<int>();
+    Predicate<int> yes = (int x) => true;
+    bus.SubscribeAdvanced(yes.AsOnce());
+    bus.SubscribeAdvanced(yes.AsOnce());
+    Assert.True(bus.Any(0));
+    Assert.Equal(1, bus.Count());
+    Assert.True(bus.All(0));
+    Assert.Equal(0, bus.Count());
+}

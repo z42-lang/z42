@@ -1,5 +1,13 @@
 namespace Std;
 
+/// 可选的生命周期协议。Get 直接返回当前可调用的委托或 null，失效后不可恢复。
+public interface ISubscriptionLifetime {
+    /// 在 Get 后、调用前更新状态，返回是否已永久失效。
+    bool RetireAfterGet();
+    /// 是否已永久失效。
+    bool Expired();
+}
+
 /// CompositeRef 的 mode 标志常量。
 // 用 int 常量 + 位运算（z42 enum 暂不支持 [Flags] | 操作）。
 public class ModeFlags {
@@ -39,8 +47,8 @@ public sealed class StrongRef<TD> : ISubscription<TD> {
     }
 }
 
-/// 一次性包装 —— 第一次 OnInvoked 后 IsAlive=false。
-public sealed class OnceRef<TD> : ISubscription<TD> {
+/// 一次性包装，取得委托后在进入回调前消费，重入或抛异常也不会重试。
+public sealed class OnceRef<TD> : ISubscription<TD>, ISubscriptionLifetime {
     TD handler;
     bool consumed;
 
@@ -61,21 +69,31 @@ public sealed class OnceRef<TD> : ISubscription<TD> {
     }
 
     /// 标记为已消费。
-    public void OnInvoked() {
+    public void OnInvoked() { this.Consume(); }
+
+    private void Consume() {
         this.consumed = true;
+        this.handler = default(TD);
     }
+
+    /// 在调用前更新订阅状态，返回是否需要清理。
+    public bool RetireAfterGet() { this.Consume(); return true; }
+
+    /// 是否已经永久失效。
+    public bool Expired() { return this.consumed; }
 }
 
 /// 组合包装 —— mode flags 累加；融合后只分配一个 CompositeRef 实例。
 ///
 /// Mode.Weak 时 CompositeRef 不强持 handler，而是存 (WeakHandle, fnName)，Get 时重建
 /// Closure；否则 weak 会失效。strong 路径继续直接持 handler 走快路径。
-public sealed class CompositeRef<TD> : ISubscription<TD> {
+public sealed class CompositeRef<TD> : ISubscription<TD>, ISubscriptionLifetime {
     private TD strongHandler;       // 仅 Mode.Weak 未启用 / weak 退化时有效
     /// 组合的 mode flags 位掩码（`ModeFlags` 各值的按位或）。
     public int Modes;
     bool consumed;
     private WeakHandle weakHandle;
+    bool lost;
     private string fnName;
     bool weakDegraded;
 
@@ -113,10 +131,11 @@ public sealed class CompositeRef<TD> : ISubscription<TD> {
 
     /// 返回 handler；Weak 活跃时经 weakHandle 重建 Closure。
     public TD Get() {
+        if (this.consumed) return default(TD);
         if ((this.Modes & ModeFlags.Weak) != 0 && !this.weakDegraded) {
             // Weak 活跃路径：upgrade target → 重建 Closure
             var target = WeakHandle.Upgrade(this.weakHandle);
-            if (target == null) return null;
+            if (target == null) { this.lost = true; return null; }
             var env = new object[1];
             env[0] = target;
             return (TD)Delegate.MakeClosure(this.fnName, env);
@@ -136,12 +155,21 @@ public sealed class CompositeRef<TD> : ISubscription<TD> {
     }
 
     /// Once flag 时标记为已消费。
-    public void OnInvoked() {
+    public void OnInvoked() { this.Consume(); }
+
+    private void Consume() {
         // Once flag → latch consumed
         if ((this.Modes & ModeFlags.Once) != 0) {
             this.consumed = true;
+            this.strongHandler = default(TD);
         }
     }
+
+    /// 在调用前更新订阅状态，返回是否需要清理。
+    public bool RetireAfterGet() { this.Consume(); return this.consumed || this.lost; }
+
+    /// 是否已经永久失效。
+    public bool Expired() { return this.consumed || this.lost; }
 }
 
 /// 弱引用包装。
@@ -150,9 +178,10 @@ public sealed class CompositeRef<TD> : ISubscription<TD> {
 /// weak 无效）。相反，构造时拆解 handler 为 WeakHandle + fnName；target 不可弱化时退化 strong。
 /// Get 时若 target 还活：用 MakeClosure(fnName, [target]) 重建新 Closure；若 target 已死：
 /// 返回 null，IsAlive=false。
-public sealed class WeakRef<TD> : ISubscription<TD> {
+public sealed class WeakRef<TD> : ISubscription<TD>, ISubscriptionLifetime {
     private TD degradedHandler;  // 仅 isDegraded=true 时有效
     private WeakHandle weakHandle;
+    bool lost;
     private string fnName;
     bool isDegraded;
 
@@ -176,7 +205,7 @@ public sealed class WeakRef<TD> : ISubscription<TD> {
     public TD Get() {
         if (this.isDegraded) return this.degradedHandler;
         var target = WeakHandle.Upgrade(this.weakHandle);
-        if (target == null) return null;
+        if (target == null) { this.lost = true; return null; }
         // 重建 Closure：env=[target]，fn_name=同原 handler 的 thunk 名
         var env = new object[1];
         env[0] = target;
@@ -194,6 +223,12 @@ public sealed class WeakRef<TD> : ISubscription<TD> {
     public void OnInvoked() {
         // noop
     }
+
+    /// 在调用前更新订阅状态，返回是否需要清理。
+    public bool RetireAfterGet() { return this.lost; }
+
+    /// 是否已经永久失效。
+    public bool Expired() { return this.lost; }
 }
 
 // ── 链式门面（feat/asweak-facade）───────────────────────────────────────────

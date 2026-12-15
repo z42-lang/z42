@@ -48,8 +48,9 @@ public sealed class MulticastAction<T> : MulticastDelegate<Action<T>> {
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    w.Get()(arg);
+                var handler = this.Acquire(w);
+                if (handler != null) {
+                    handler(arg);
                     w.OnInvoked();
                 }
                 i = i + 1;
@@ -72,20 +73,18 @@ public sealed class MulticastAction<T> : MulticastDelegate<Action<T>> {
             }
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                totalCalled = totalCalled + 1;
-                try {
-                    w.Get()(arg);
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, totalCalled - 1);
-                }
+            try {
+                var handler = this.Acquire(w);
+                if (handler == null) continue;
+                handler(arg);
+                w.OnInvoked();
+            } catch (Exception e) {
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, totalCalled);
             }
-            i = i + 1;
+            totalCalled = totalCalled + 1;
         }
 
         if (failures != null) {
@@ -156,8 +155,9 @@ public sealed class MulticastAction : MulticastDelegate<Action> {
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    w.Get()();
+                var handler = this.Acquire(w);
+                if (handler != null) {
+                    handler();
                     w.OnInvoked();
                 }
                 i = i + 1;
@@ -180,20 +180,18 @@ public sealed class MulticastAction : MulticastDelegate<Action> {
             }
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                totalCalled = totalCalled + 1;
-                try {
-                    w.Get()();
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, totalCalled - 1);
-                }
+            try {
+                var handler = this.Acquire(w);
+                if (handler == null) continue;
+                handler();
+                w.OnInvoked();
+            } catch (Exception e) {
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, totalCalled);
             }
-            i = i + 1;
+            totalCalled = totalCalled + 1;
         }
 
         if (failures != null) {
@@ -264,8 +262,9 @@ public sealed class MulticastAction<T1, T2> : MulticastDelegate<Action<T1, T2>> 
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    w.Get()(a, b);
+                var handler = this.Acquire(w);
+                if (handler != null) {
+                    handler(a, b);
                     w.OnInvoked();
                 }
                 i = i + 1;
@@ -288,20 +287,18 @@ public sealed class MulticastAction<T1, T2> : MulticastDelegate<Action<T1, T2>> 
             }
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                totalCalled = totalCalled + 1;
-                try {
-                    w.Get()(a, b);
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, totalCalled - 1);
-                }
+            try {
+                var handler = this.Acquire(w);
+                if (handler == null) continue;
+                handler(a, b);
+                w.OnInvoked();
+            } catch (Exception e) {
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, totalCalled);
             }
-            i = i + 1;
+            totalCalled = totalCalled + 1;
         }
 
         if (failures != null) {
@@ -372,8 +369,9 @@ public sealed class MulticastAction<T1, T2, T3> : MulticastDelegate<Action<T1, T
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    w.Get()(a, b, c);
+                var handler = this.Acquire(w);
+                if (handler != null) {
+                    handler(a, b, c);
                     w.OnInvoked();
                 }
                 i = i + 1;
@@ -396,20 +394,18 @@ public sealed class MulticastAction<T1, T2, T3> : MulticastDelegate<Action<T1, T
             }
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                totalCalled = totalCalled + 1;
-                try {
-                    w.Get()(a, b, c);
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, totalCalled - 1);
-                }
+            try {
+                var handler = this.Acquire(w);
+                if (handler == null) continue;
+                handler(a, b, c);
+                w.OnInvoked();
+            } catch (Exception e) {
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, totalCalled);
             }
-            i = i + 1;
+            totalCalled = totalCalled + 1;
         }
 
         if (failures != null) {
@@ -480,8 +476,9 @@ public sealed class MulticastAction<T1, T2, T3, T4> : MulticastDelegate<Action<T
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    w.Get()(a, b, c, d);
+                var handler = this.Acquire(w);
+                if (handler != null) {
+                    handler(a, b, c, d);
                     w.OnInvoked();
                 }
                 i = i + 1;
@@ -504,20 +501,18 @@ public sealed class MulticastAction<T1, T2, T3, T4> : MulticastDelegate<Action<T
             }
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                totalCalled = totalCalled + 1;
-                try {
-                    w.Get()(a, b, c, d);
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, totalCalled - 1);
-                }
+            try {
+                var handler = this.Acquire(w);
+                if (handler == null) continue;
+                handler(a, b, c, d);
+                w.OnInvoked();
+            } catch (Exception e) {
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, totalCalled);
             }
-            i = i + 1;
+            totalCalled = totalCalled + 1;
         }
 
         if (failures != null) {

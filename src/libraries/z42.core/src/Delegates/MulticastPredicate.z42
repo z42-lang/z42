@@ -50,8 +50,9 @@ public sealed class MulticastPredicate<T> : MulticastDelegate<Predicate<T>> {
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    result[outIdx] = w.Get()(arg);
+                var handler = this.Acquire(w);
+                if (handler != null) {
+                    result[outIdx] = handler(arg);
                     w.OnInvoked();
                     outIdx = outIdx + 1;
                 }
@@ -76,21 +77,19 @@ public sealed class MulticastPredicate<T> : MulticastDelegate<Predicate<T>> {
             outIdx = outIdx + 1;
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                try {
-                    result[outIdx] = w.Get()(arg);
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    result[outIdx] = default(bool);
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, outIdx);
-                }
-                outIdx = outIdx + 1;
+            try {
+                var handler = this.Acquire(w);
+                if (handler == null) continue;
+                result[outIdx] = handler(arg);
+                w.OnInvoked();
+            } catch (Exception e) {
+                result[outIdx] = default(bool);
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, outIdx);
             }
-            i = i + 1;
+            outIdx = outIdx + 1;
         }
 
         result = MulticastResults.Trim<bool>(result, outIdx);
@@ -117,8 +116,9 @@ public sealed class MulticastPredicate<T> : MulticastDelegate<Predicate<T>> {
         i = 0;
         while (i < an) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                bool r = w.Get()(arg);
+            var handler = this.Acquire(w);
+            if (handler != null) {
+                bool r = handler(arg);
                 w.OnInvoked();
                 if (!r) return false;
             }
@@ -143,8 +143,9 @@ public sealed class MulticastPredicate<T> : MulticastDelegate<Predicate<T>> {
         i = 0;
         while (i < an) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                bool r = w.Get()(arg);
+            var handler = this.Acquire(w);
+            if (handler != null) {
+                bool r = handler(arg);
                 w.OnInvoked();
                 if (r) return true;
             }
@@ -220,8 +221,9 @@ public sealed class MulticastPredicate<T1, T2> : MulticastDelegate<Func<T1, T2, 
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    result[outIdx] = w.Get()(a, b);
+                var handler = this.Acquire(w);
+                if (handler != null) {
+                    result[outIdx] = handler(a, b);
                     w.OnInvoked();
                     outIdx = outIdx + 1;
                 }
@@ -246,21 +248,19 @@ public sealed class MulticastPredicate<T1, T2> : MulticastDelegate<Func<T1, T2, 
             outIdx = outIdx + 1;
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                try {
-                    result[outIdx] = w.Get()(a, b);
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    result[outIdx] = default(bool);
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, outIdx);
-                }
-                outIdx = outIdx + 1;
+            try {
+                var handler = this.Acquire(w);
+                if (handler == null) continue;
+                result[outIdx] = handler(a, b);
+                w.OnInvoked();
+            } catch (Exception e) {
+                result[outIdx] = default(bool);
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, outIdx);
             }
-            i = i + 1;
+            outIdx = outIdx + 1;
         }
 
         result = MulticastResults.Trim<bool>(result, outIdx);
@@ -287,8 +287,9 @@ public sealed class MulticastPredicate<T1, T2> : MulticastDelegate<Func<T1, T2, 
         i = 0;
         while (i < an) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                bool r = w.Get()(a, b);
+            var handler = this.Acquire(w);
+            if (handler != null) {
+                bool r = handler(a, b);
                 w.OnInvoked();
                 if (!r) return false;
             }
@@ -313,8 +314,9 @@ public sealed class MulticastPredicate<T1, T2> : MulticastDelegate<Func<T1, T2, 
         i = 0;
         while (i < an) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                bool r = w.Get()(a, b);
+            var handler = this.Acquire(w);
+            if (handler != null) {
+                bool r = handler(a, b);
                 w.OnInvoked();
                 if (r) return true;
             }
@@ -390,8 +392,9 @@ public sealed class MulticastPredicate<T1, T2, T3> : MulticastDelegate<Func<T1, 
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    result[outIdx] = w.Get()(a, b, c);
+                var handler = this.Acquire(w);
+                if (handler != null) {
+                    result[outIdx] = handler(a, b, c);
                     w.OnInvoked();
                     outIdx = outIdx + 1;
                 }
@@ -416,21 +419,19 @@ public sealed class MulticastPredicate<T1, T2, T3> : MulticastDelegate<Func<T1, 
             outIdx = outIdx + 1;
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                try {
-                    result[outIdx] = w.Get()(a, b, c);
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    result[outIdx] = default(bool);
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, outIdx);
-                }
-                outIdx = outIdx + 1;
+            try {
+                var handler = this.Acquire(w);
+                if (handler == null) continue;
+                result[outIdx] = handler(a, b, c);
+                w.OnInvoked();
+            } catch (Exception e) {
+                result[outIdx] = default(bool);
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, outIdx);
             }
-            i = i + 1;
+            outIdx = outIdx + 1;
         }
 
         result = MulticastResults.Trim<bool>(result, outIdx);
@@ -457,8 +458,9 @@ public sealed class MulticastPredicate<T1, T2, T3> : MulticastDelegate<Func<T1, 
         i = 0;
         while (i < an) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                bool r = w.Get()(a, b, c);
+            var handler = this.Acquire(w);
+            if (handler != null) {
+                bool r = handler(a, b, c);
                 w.OnInvoked();
                 if (!r) return false;
             }
@@ -483,8 +485,9 @@ public sealed class MulticastPredicate<T1, T2, T3> : MulticastDelegate<Func<T1, 
         i = 0;
         while (i < an) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                bool r = w.Get()(a, b, c);
+            var handler = this.Acquire(w);
+            if (handler != null) {
+                bool r = handler(a, b, c);
                 w.OnInvoked();
                 if (r) return true;
             }
@@ -560,8 +563,9 @@ public sealed class MulticastPredicate<T1, T2, T3, T4> : MulticastDelegate<Func<
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    result[outIdx] = w.Get()(a, b, c, d);
+                var handler = this.Acquire(w);
+                if (handler != null) {
+                    result[outIdx] = handler(a, b, c, d);
                     w.OnInvoked();
                     outIdx = outIdx + 1;
                 }
@@ -586,21 +590,19 @@ public sealed class MulticastPredicate<T1, T2, T3, T4> : MulticastDelegate<Func<
             outIdx = outIdx + 1;
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                try {
-                    result[outIdx] = w.Get()(a, b, c, d);
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    result[outIdx] = default(bool);
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, outIdx);
-                }
-                outIdx = outIdx + 1;
+            try {
+                var handler = this.Acquire(w);
+                if (handler == null) continue;
+                result[outIdx] = handler(a, b, c, d);
+                w.OnInvoked();
+            } catch (Exception e) {
+                result[outIdx] = default(bool);
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, outIdx);
             }
-            i = i + 1;
+            outIdx = outIdx + 1;
         }
 
         result = MulticastResults.Trim<bool>(result, outIdx);
@@ -627,8 +629,9 @@ public sealed class MulticastPredicate<T1, T2, T3, T4> : MulticastDelegate<Func<
         i = 0;
         while (i < an) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                bool r = w.Get()(a, b, c, d);
+            var handler = this.Acquire(w);
+            if (handler != null) {
+                bool r = handler(a, b, c, d);
                 w.OnInvoked();
                 if (!r) return false;
             }
@@ -653,8 +656,9 @@ public sealed class MulticastPredicate<T1, T2, T3, T4> : MulticastDelegate<Func<
         i = 0;
         while (i < an) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                bool r = w.Get()(a, b, c, d);
+            var handler = this.Acquire(w);
+            if (handler != null) {
+                bool r = handler(a, b, c, d);
                 w.OnInvoked();
                 if (r) return true;
             }
