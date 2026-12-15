@@ -34,7 +34,7 @@ void _cmdWeb(ParseResult r, bool publish) {
 }
 
 void _webHost(ProjectManifest pm, string zpkg, string output, bool publish, string entry, bool offline,
-              string version, string mirror) {
+              string version, string mirror, string[] args = null) {
     var app = WasmExport.ReadApp(zpkg, entry);
     string ver = _platformVersion(version, offline);
     string sdk = _platformSdkDir("browser-wasm", ver);
@@ -46,8 +46,8 @@ void _webHost(ProjectManifest pm, string zpkg, string output, bool publish, stri
         throw new Exception("missing browser-wasm runtime or workload for " + ver);
     }
     string title = pm.Platform.HasWasm && pm.Platform.Wasm.HasTitle ? pm.Platform.Wasm.Title : pm.Project.Name;
-    WasmExport.Generate(output, title, entry, zpkg, app, sdk, workload, publish);
-    Console.WriteLine((publish ? "Published website: " : "Web project: ") + output);
+    WasmExport.Generate(output, title, entry, zpkg, app, sdk, workload, publish, args);
+    if (args == null) { Console.WriteLine((publish ? "Published website: " : "Web project: ") + output); }
 }
 
 string _platformVersion(string version, bool noInstall) {
@@ -214,8 +214,7 @@ string _platformPackage(string manifest, ProjectManifest pm, string bin, bool re
     if (name.Length == 0) { Environment.Exit(2); return ""; }
     string dir = Path.GetDirectoryName(manifest);
     BuildLayout layout = BuildLayout.Resolve(pm, dir.Length > 0 ? dir : ".", release);
-    string dist = layout.DistDir;
-    if (!release && !(pm.Project.HasPack && pm.Project.Pack)) { dist = Path.Join(layout.DistDir, "packed"); }
+    string dist = layout.PackedDistDir(pm);
     if (!reuse) {
         string[] build = release ? new string[]{ "build", manifest, "--release", "--quiet" }
             : new string[]{ "build", manifest, "--packed", "--output", dist, "--quiet" };
@@ -223,7 +222,6 @@ string _platformPackage(string manifest, ProjectManifest pm, string bin, bool re
         if (rc != 0) { Environment.Exit(rc); return ""; }
     }
     string app = Path.Join(dist, name + ".zpkg");
-    if (reuse && !release && !File.Exists(app)) { app = Path.Join(layout.DistDir, name + ".zpkg"); }
     if (!File.Exists(app)) {
         ConsoleError.WriteLine("z42: missing " + layout.Profile + " application package: " + app);
         Environment.Exit(1);

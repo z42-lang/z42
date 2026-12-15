@@ -1,0 +1,63 @@
+desc = "跨平台工程参数覆盖、空参数与 Web Debug 包复用"
+tags = ["launcher"]
+
+[[step]]
+args = ["run", "."]
+exit = 0
+stdout_equals = "alpha:base"
+exists = ["artifacts/debug/dist/src/Main.zbc"]
+
+[[step]]
+args = ["run", ".", "--no-build", "--rid", "host", "--set", 'run.args=["甲 乙","","--mode"]']
+exit = 0
+stdout_equals = "alpha:甲 乙,,--mode"
+
+[[step]]
+args = ["run", ".", "--no-build", "--set", 'run.args=["ignored"]', "--", "--set", "x y"]
+exit = 0
+stdout_equals = "alpha:--set,x y"
+
+[[step]]
+args = ["run", ".", "--no-build", "--"]
+exit = 0
+stdout_equals = "alpha:"
+
+[[step]]
+args = ["run", ".", "--set", "run.args=[1]"]
+exit = 2
+stderr_contains = ["run.args requires a JSON array of strings"]
+
+[[step]]
+args = ["run", ".", "--set", 'run.args=["a\u0000b"]']
+exit = 2
+stderr_contains = ["cannot contain NUL"]
+
+[[step]]
+args = ["run", ".", "--rid", "browser-wasm", "--no-install", "--no-build"]
+exit = 1
+stderr_contains = ["missing debug application package"]
+
+[[step]]
+args = ["build", ".", "--rid", "browser-wasm"]
+exit = 0
+exists = ["artifacts/debug/dist/alpha.zpkg", "artifacts/debug/dist/src/Main.zbc", "artifacts/debug/dist/packed/alpha.zpkg"]
+
+[[step]]
+args = ["run", ".", "--no-build"]
+exit = 0
+stdout_equals = "alpha:base"
+
+[[step]]
+tool = "copy"
+from = "target.toml"
+to = "z42.toml"
+
+[[step]]
+args = ["run", ".", "--no-build"]
+exit = 0
+stdout_equals = "alpha:desktop"
+
+[[step]]
+args = ["run", "bad/z42.toml", "--rid", "browser-wasm"]
+exit = 2
+stderr_contains = ["[run.browser-wasm]", "port must be an integer"]

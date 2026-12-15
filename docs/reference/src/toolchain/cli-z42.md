@@ -240,15 +240,16 @@ include = ["src/**/*.z42"]
 ## `z42 run [options] [<目标>] [-- <程序参数>]`
 
 默认在本机 VM 中运行。对工程使用 `--rid browser-wasm` 启动本地预览，`--rid android-arm64` 或 `android-x64` 使用 Gradle 与 adb，`iossim-arm64` 和 `ios-arm64` 使用 Xcode 与 xcrun。
-`--no-build` 复用所选配置的应用包，仍会准备宿主。移动端和 Web 要求 Packed 包；Debug 开发运行在 `dist/packed/` 单独生成该包。
+`--no-build` 复用所选配置的应用包，仍会准备宿主。移动端和 Web 要求 Packed 包。默认 Debug 下，`build --rid <目标>` 与 `run --rid <目标>` 使用 `dist/packed/`，保留 `dist/` 下的索引包。Release 或显式 `pack = true` 时共用 `dist/` 下的 Packed 包。
 `--no-install` 禁止自动安装浏览器组件。移动端需要预装相应 workload、Runtime Pack 和系统工具链。
 
 ```sh
-z42 run --rid browser-wasm --set run.port=8081
+z42 build --rid browser-wasm
+z42 run --rid browser-wasm --no-build --set run.port=8081 -- "hello world"
 z42 run --rid android-arm64 --set run.device=emulator-5554
 ```
 
-启动参数见[清单的运行设置](z42-toml.md#运行宿主设置)。以下 VM 专用选项与程序参数适用于本机运行。
+启动参数见[清单的运行设置](z42-toml.md#运行宿主设置)。所有平台都可使用 `--` 传递程序参数。以下 VM 专用选项适用于本机运行。
 
 
 目标可以是单个 `.z42` 源文件、工程目录、清单文件，或已编译的 `.zpkg`。
@@ -520,7 +521,7 @@ $ z42 doc --zdoc ./api/z42.random.zdoc Std.Random.Random --members
 
 | 旗标 | 作用 |
 |---|---|
-| `--rid <rid>` | `ios-*` / `iossim-*` / `android-*` / `browser-wasm` |
+| `--rid <rid>` | 桌面 RID / `ios-*` / `iossim-*` / `android-*` / `browser-wasm` |
 | `--output <dir>` | 输出目录（默认清单所在目录下的 `projects/<rid>/`，支持 `-o`） |
 | `--sdk-ver <ver>` | 使用哪个平台 SDK 版本 |
 | `--bundle-id <id>` | iOS `CFBundleIdentifier`（仅 ios） |

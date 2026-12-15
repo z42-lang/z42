@@ -189,7 +189,7 @@ BuildOutcome _buildProjectAt(ParseResult r, string mode, string outRoot, string 
     string sidecar;
     int rc = _orchestrate(m, t, sourceDir, "", closureDists, closureDistN, ref sidecar, 0, noIncr, quiet);
     if (rc != 0) { o.Rc = rc; return o; }
-    Dirs dirs = _computeDirs(m, sourceDir, t.Profile);
+    Dirs dirs = _computeDirs(m, sourceDir, t.Profile, t.Family);
     string builtZpkg = Path.Join(dirs.Intermediate, "app.zpkg");
     if (File.Exists(builtZpkg)) {
         Directory.Create(dirs.Dist);

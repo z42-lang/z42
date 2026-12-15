@@ -1,0 +1,18 @@
+[project]
+name = "alpha"
+version = "0.1.0"
+kind = "exe"
+
+[sources]
+include = ["src/**/*.z42"]
+
+[run]
+args = ["base"]
+[run.browser-wasm]
+args = ["web", "🦀"]
+port = "zero"
+[run.android-arm64]
+device = "abc"
+
+[run.iossim-arm64]
+device = "booted"

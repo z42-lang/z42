@@ -13,7 +13,7 @@ Process _adb(string device) {
     return p;
 }
 
-int _androidBuild(string dir, string output, string format, string device, bool release, string id) {
+int _androidBuild(string dir, string output, string format, string device, bool release, string id, string args) {
     if (format != "" && format != "apk" && format != "aab") { throw new Exception("expected --format apk or aab"); }
     bool bundle = format == "aab";
     string task = bundle ? ":app:bundleRelease" : (release ? ":app:assembleRelease" : ":app:assembleDebug");
@@ -36,10 +36,12 @@ int _androidBuild(string dir, string output, string format, string device, bool 
     if (path.EndsWith("-unsigned.apk")) { throw new Exception("device installation requires a signed APK"); }
     rc = _mobileExec(_adb(device).Arg("install").Arg("-r").Arg(path));
     if (rc != 0) { return rc; }
-    return _mobileExec(_adb(device).Arg("shell").Arg("am").Arg("start").Arg("-n").Arg(id + "/.MainActivity"));
+    var launch = _adb(device).Arg("shell").Arg("am").Arg("start").Arg("-S").Arg("-n").Arg(id + "/.MainActivity");
+    if (args.Length > 0) { launch = launch.Arg("--es").Arg("z42Args").Arg(args); }
+    return _mobileExec(launch);
 }
 
-int _iosBuild(ProjectManifest pm, string rid, string dir, string output, string format, string device, bool release, string id) {
+int _iosBuild(ProjectManifest pm, string rid, string dir, string output, string format, string device, bool release, string id, string args) {
     if (Platform.OS() != "macos") { throw new Exception("iOS builds require macOS and Xcode"); }
     bool simulator = rid == "iossim-arm64";
     string name = pm.Project.Name;
@@ -70,9 +72,14 @@ int _iosBuild(ProjectManifest pm, string rid, string dir, string output, string 
     if (simulator) {
         rc = _mobileExec(new Process("xcrun").Arg("simctl").Arg("install").Arg(device).Arg(app));
         if (rc != 0) { return rc; }
-        return _mobileExec(new Process("xcrun").Arg("simctl").Arg("launch").Arg(device).Arg(id));
+        var sim = new Process("xcrun").Arg("simctl").Arg("launch").Arg("--terminate-running-process").Arg(device).Arg(id);
+        if (args.Length > 0) { sim = sim.Arg("z42Args=" + args); }
+        return _mobileExec(sim);
     }
     rc = _mobileExec(new Process("xcrun").Arg("devicectl").Arg("device").Arg("install").Arg("app").Arg("--device").Arg(device).Arg(app));
     if (rc != 0) { return rc; }
-    return _mobileExec(new Process("xcrun").Arg("devicectl").Arg("device").Arg("process").Arg("launch").Arg("--device").Arg(device).Arg(id));
+    var launch = new Process("xcrun").Arg("devicectl").Arg("device").Arg("process").Arg("launch")
+        .Arg("--terminate-existing").Arg("--device").Arg(device).Arg(id);
+    if (args.Length > 0) { launch = launch.Arg("z42Args=" + args); }
+    return _mobileExec(launch);
 }

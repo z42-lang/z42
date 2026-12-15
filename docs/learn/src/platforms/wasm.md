@@ -25,7 +25,7 @@
 z42 run --rid browser-wasm
 ```
 
-可以在工程清单的 `[run]` 下设置 `port = 8081`，也可以用 `--set run.port=0` 让系统为这次运行选择空闲端口。
+可以在工程清单的 `[run.browser-wasm]` 下设置 `port = 8081` 和 `args = ["hello"]`，用 `z42 run --rid browser-wasm -- "hello web"` 临时替换参数。也可以用 `--set run.port=0` 让系统为这次运行选择空闲端口。
 
 打开命令打印的网址，默认是 `http://127.0.0.1:8080/`。页面标题下应显示：
 
