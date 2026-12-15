@@ -69,7 +69,6 @@ impl StaticFields<'_> {
 
     /// What JIT-compiled code bakes for an access to static field `id`: the cell's address (stable —
     /// `SegVec` never moves a cell) and the barrier epoch's. `None` for an id without a cell.
-    #[cfg(feature = "jit")]
     pub fn jit_cell(
         &self, id: u32,
     ) -> Option<(*const crate::metadata::statics::StaticCell, *const std::sync::atomic::AtomicU32)> {

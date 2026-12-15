@@ -14,7 +14,7 @@ use z42::zpkg::{self, BasicBlock, Instruction, Terminator};
 fn register_components() {
     use z42::components::abi::{register_static_component, JIT_COMPONENT};
     unsafe {
-        register_static_component(JIT_COMPONENT, z42_jit::jit::component::z42_jit_init).unwrap();
+        register_static_component(JIT_COMPONENT, z42_jit::z42_jit_init).unwrap();
     }
 }
 fn empty_zbc() -> Vec<u8> {
@@ -57,7 +57,7 @@ fn program(throws: bool) -> LoadedProgram {
     unsafe {
         test_bind_execution(
             &ctx,
-            Some((JIT_COMPONENT, z42_jit::jit::component::z42_jit_init)),
+            Some((JIT_COMPONENT, z42_jit::z42_jit_init)),
         ).unwrap();
     }
     z42::components::bridge::test_loaded_program(ctx, ExecMode::Jit, Some("Demo.Main".into())).unwrap()
@@ -96,7 +96,7 @@ fn jit_fallback_uses_the_bound_baseline_provider() {
     let ctx = VmContext::new();
     test_register_baseline_engine(&ctx, &BASELINE).unwrap();
     unsafe {
-        test_bind_execution(&ctx, Some((JIT_COMPONENT, z42_jit::jit::component::z42_jit_init))).unwrap();
+        test_bind_execution(&ctx, Some((JIT_COMPONENT, z42_jit::z42_jit_init))).unwrap();
     }
     let module = Module::new(zpkg::image::ModuleData {
         name: "Demo".into(), string_pool: Vec::new(), classes: Vec::new(), func_index: Default::default(),

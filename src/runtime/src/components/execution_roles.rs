@@ -1,5 +1,5 @@
 //! Immutable semantic-role bindings, validated before component instances exist.
-use crate::components::abi::{ComponentId, ComponentInterface, JitCompilerApi};
+use crate::components::abi::{ComponentId, ComponentInterface, OptimizingEngineApi};
 use super::catalog::Factory;
 use anyhow::{ensure, Result};
 use std::sync::Arc;
@@ -45,7 +45,7 @@ impl ExecutionBindings {
             Self::check::<z42_abi::component::InterpreterApi>(provider, factories, "interpreter")?;
         }
         if let Some(provider) = self.optimizing {
-            Self::check::<JitCompilerApi>(provider, factories, "JIT compiler")?;
+            Self::check::<OptimizingEngineApi>(provider, factories, "optimizing engine")?;
         }
         Ok(())
     }

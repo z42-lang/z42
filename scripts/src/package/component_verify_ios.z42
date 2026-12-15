@@ -11,7 +11,7 @@ int _componentIosVerifyExport(string root, string pkg, string zbc, string work) 
         "namespace ComponentExportProbe;\nusing Std.IO;\nusing Z42.Workload.Ios;\n"
         + "void Main() { string[] args = Environment.GetCommandLineArgs();\n"
         + "    IosExport.Generate(args[3], \"ComponentExport\", \"org.z42.component-export\", \"ComponentExport\", \"16.0\", args[1], args[2]);\n"
-        + "    IosExport.Generate(args[0], \"ComponentExport\", \"org.z42.component-export\", \"ComponentExport\", \"16.0\", args[1], args[2], false, true, false, true);\n"
+        + "    IosExport.Generate(args[0], \"ComponentExport\", \"org.z42.component-export\", \"ComponentExport\", \"16.0\", args[1], args[2], false, true, false, true, false);\n"
         + "}\n");
     string manifest = Path.Join(source, "z42.toml");
     File.WriteAllText(manifest,

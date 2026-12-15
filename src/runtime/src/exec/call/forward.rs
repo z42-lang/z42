@@ -61,7 +61,6 @@ pub fn try_direct_field_read(
 }
 
 /// Warm the native caller's field cache when its direct call takes the helper.
-#[cfg(feature = "jit")]
 #[inline]
 pub fn try_jit_direct_field_read(
     ctx: &VmContext, func: &Function, regs: &[Value], args: &[u32],
@@ -97,7 +96,6 @@ pub fn try_field_read_cached(
 }
 
 /// The caller can reserve this cache before the getter has its own resolved tokens.
-#[cfg(feature = "jit")]
 pub fn direct_reader_site(func: &Function) -> Option<&crate::metadata::dispatch::FieldICEntry> {
     if !*func.field_forward.get_or_init(|| is_field_reader(func)) {
         return None;

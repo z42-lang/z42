@@ -143,6 +143,8 @@ fn frame_array_object_and_codegen_services_round_trip_on_live_vm() {
                 AbiStr::EMPTY,
                 AbiOpaqueSpan::EMPTY,
                 AbiOpaqueSpan::EMPTY,
+                core::ptr::null(),
+                core::ptr::null_mut(),
                 0,
                 &mut eq_out,
             )
@@ -158,10 +160,14 @@ fn frame_array_object_and_codegen_services_round_trip_on_live_vm() {
         unsafe {
             (arr_svc.array_new)(
                 thread,
-                mod_handle,
+                AbiValue::from_i64(3),
                 type_tag::I64,
                 ElemType::empty().as_raw().cast(),
-                3,
+                -1,
+                0,
+                AbiStr::EMPTY,
+                AbiOpaqueSpan::EMPTY,
+                core::ptr::null(),
                 &mut arr,
             )
         },
@@ -171,12 +177,13 @@ fn frame_array_object_and_codegen_services_round_trip_on_live_vm() {
     assert_eq!(unsafe { (arr_svc.array_len)(thread, arr, &mut len) }, ComponentStatus::OK);
     assert_eq!(len, 3);
     assert_eq!(
-        unsafe { (arr_svc.array_set)(thread, mod_handle, arr, 1, AbiValue::from_i64(99)) },
+        unsafe { (arr_svc.array_set)(thread, arr, AbiValue::from_i64(1), AbiValue::from_i64(99)) },
         ComponentStatus::OK
     );
     let mut elem = AbiValue::NULL;
+    let mut frame_id = 0u32;
     assert_eq!(
-        unsafe { (arr_svc.array_get)(thread, mod_handle, arr, 1, 0, &mut elem) },
+        unsafe { (arr_svc.array_get)(thread, arr, AbiValue::from_i64(1), 0, &mut frame_id, &mut elem) },
         ComponentStatus::OK
     );
     assert_eq!(elem, AbiValue::from_i64(99));

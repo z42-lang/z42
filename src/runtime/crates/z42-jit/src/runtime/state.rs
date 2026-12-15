@@ -1,0 +1,556 @@
+//! `JitRuntime` — per-VM optimizing engine state owned entirely by `z42-jit`.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+use z42_abi::component::ComponentStatus;
+use z42_abi::ir::{IrCompilerConfig, IrFunction};
+use z42_abi::services::{AbiJitFuncInfo, AbiLoweredIr};
+use z42_abi::types::{
+    AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOsrState, AbiStr, AbiTierConfig,
+    AbiTierTargetKind, AbiTryStatus, FuncHandle, ModuleHandle, ThreadHandle,
+};
+
+use crate::compiler::LazyCompiler;
+use crate::helpers;
+
+use super::frame::{call_entry, enter_compiled, FnEntry, JitFrame};
+use super::seg_table::SparseSegTable;
+use super::services::ServiceBundle;
+
+const SLOT_UNTRIED: u8 = 0;
+const SLOT_REJECTED: u8 = 1;
+
+pub(crate) struct JitSlot {
+    entry: OnceLock<FnEntry>,
+    count: AtomicU32,
+    state: AtomicU8,
+}
+
+impl Default for JitSlot {
+    fn default() -> Self {
+        Self {
+            entry: OnceLock::new(),
+            count: AtomicU32::new(0),
+            state: AtomicU8::new(SLOT_UNTRIED),
+        }
+    }
+}
+
+pub(crate) struct JitRuntime {
+    pub(crate) services: ServiceBundle,
+    pub(crate) module: ModuleHandle,
+    slots: SparseSegTable<JitSlot>,
+    lazy: Mutex<LazyCompiler>,
+    pub(crate) jit_threshold: u32,
+    pub(crate) interp_tierup: u32,
+    osr_entries: Mutex<HashMap<(usize, usize), FnEntry>>,
+    pub(crate) osr_threshold: u32,
+    #[cfg(feature = "test-hooks")]
+    busy_deferrals_enabled: std::sync::atomic::AtomicBool,
+    #[cfg(feature = "test-hooks")]
+    busy_deferrals_count: std::sync::atomic::AtomicUsize,
+}
+
+unsafe impl Send for JitRuntime {}
+unsafe impl Sync for JitRuntime {}
+
+impl JitRuntime {
+    pub(crate) fn new(
+        services: ServiceBundle,
+        module: ModuleHandle,
+        config: AbiTierConfig,
+    ) -> Result<Self, String> {
+        let symbols = helpers::helper_symbols(&services);
+        let compiler_cfg = IrCompilerConfig {
+            profile: config.profile,
+            debug_promote: config.debug_promote,
+            _reserved: [0; 6],
+        };
+        let compiler = LazyCompiler::setup(services.layout, &symbols, compiler_cfg)?;
+        Ok(Self {
+            services,
+            module,
+            slots: SparseSegTable::new(),
+            lazy: Mutex::new(compiler),
+            jit_threshold: config.threshold.max(1),
+            interp_tierup: config.interp_tierup,
+            osr_entries: Mutex::new(HashMap::new()),
+            osr_threshold: config.osr_threshold.max(1),
+            #[cfg(feature = "test-hooks")]
+            busy_deferrals_enabled: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(feature = "test-hooks")]
+            busy_deferrals_count: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+
+    #[inline]
+    pub(crate) fn fn_of(&self, ctx: ThreadHandle, id: usize) -> Option<FuncHandle> {
+        let id_u32 = u32::try_from(id).ok()?;
+        let mut func: FuncHandle = core::ptr::null();
+        let st = unsafe { (self.services.dispatch.fn_by_id)(ctx, self.module, id_u32, &mut func) };
+        (st == ComponentStatus::OK && !func.is_null()).then_some(func)
+    }
+
+    #[inline]
+    pub(crate) fn id_of_func(&self, ctx: ThreadHandle, func: FuncHandle) -> Option<usize> {
+        let mut id = self.services.layout.unresolved_token;
+        let st =
+            unsafe { (self.services.dispatch.fn_id_of_func)(ctx, self.module, func, &mut id) };
+        (st == ComponentStatus::OK && id != self.services.layout.unresolved_token)
+            .then_some(id as usize)
+    }
+
+    #[inline]
+    pub(crate) fn resolve_fn_by_id(&self, ctx: ThreadHandle, id: usize) -> Option<&FnEntry> {
+        self.resolve_fn_by_id_thr(ctx, id, 0)
+    }
+
+    #[inline]
+    pub(crate) fn resolve_fn_by_id_tiered(&self, ctx: ThreadHandle, id: usize) -> Option<&FnEntry> {
+        self.resolve_fn_by_id_thr(ctx, id, self.jit_threshold)
+    }
+
+    #[inline]
+    pub(crate) fn resolve_fn_by_id_thr(
+        &self,
+        ctx: ThreadHandle,
+        id: usize,
+        thr: u32,
+    ) -> Option<&FnEntry> {
+        if let Some(e) = self.slots.get(id).and_then(|s| s.entry.get()) {
+            return Some(e);
+        }
+        self.resolve_slot_slow(ctx, id, thr)
+    }
+
+    #[inline]
+    pub(crate) fn peek_fn_by_id(&self, id: usize) -> Option<&FnEntry> {
+        self.slots.get(id)?.entry.get()
+    }
+
+    fn lock_compiler(&self) -> MutexGuard<'_, LazyCompiler> {
+        match self.lazy.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    fn lock_osr(&self) -> MutexGuard<'_, HashMap<(usize, usize), FnEntry>> {
+        match self.osr_entries.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    #[inline(never)]
+    fn resolve_slot_slow(&self, ctx: ThreadHandle, id: usize, thr: u32) -> Option<&FnEntry> {
+        let func = self.fn_of(ctx, id)?;
+        let slot = self.slots.get_or_init(id)?;
+        if let Some(e) = slot.entry.get() {
+            return Some(e);
+        }
+        if slot.state.load(Ordering::Relaxed) == SLOT_REJECTED {
+            return None;
+        }
+        if thr > 0 {
+            let n = slot.count.fetch_add(1, Ordering::Relaxed) + 1;
+            if n < thr {
+                return None;
+            }
+        }
+
+        #[cfg(feature = "test-hooks")]
+        let preparing = std::time::Instant::now();
+
+        // Prepare outside the compiler lock: token resolution may load packages.
+        let mut info = empty_func_info(self.services.layout.unresolved_token);
+        let prep_st = unsafe {
+            (self.services.dispatch.prepare_jit_unit)(ctx, self.module, func, &mut info)
+        };
+        if prep_st != ComponentStatus::OK {
+            slot.state.store(SLOT_REJECTED, Ordering::Relaxed);
+            return None;
+        }
+
+        #[cfg(feature = "test-hooks")]
+        let waiting = std::time::Instant::now();
+
+        // Lock without parking: callers (e.g. jit_obj_new) may hold unrooted local refs.
+        #[cfg(not(feature = "test-hooks"))]
+        let mut guard = self.lock_compiler();
+        #[cfg(feature = "test-hooks")]
+        let mut guard = if thr > 0 && self.busy_deferrals_enabled.load(Ordering::Relaxed) {
+            match self.lazy.try_lock() {
+                Ok(g) => g,
+                Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    self.busy_deferrals_count.fetch_add(1, Ordering::Relaxed);
+                    return slot.entry.get();
+                }
+            }
+        } else {
+            self.lock_compiler()
+        };
+
+        #[cfg(feature = "test-hooks")]
+        let mut sample = crate::test_hooks::FirstTouch {
+            prepare: waiting.duration_since(preparing),
+            wait: waiting.elapsed(),
+            compile: None,
+        };
+
+        if slot.entry.get().is_none() {
+            if slot.state.load(Ordering::Relaxed) == SLOT_REJECTED {
+                return None;
+            }
+            let t0 = std::time::Instant::now();
+            match compile_under_lock(&self.services, self.module, ctx, func, &mut guard, None) {
+                Ok(code_ptr) => {
+                    let forward = (info.forward_token != self.services.layout.unresolved_token)
+                        .then_some(info.forward_token);
+                    let entry = FnEntry {
+                        ptr: code_ptr,
+                        max_reg: info.max_reg as usize,
+                        param_count: info.param_count as usize,
+                        func,
+                        forward,
+                        has_direct_field_reader: info.has_direct_field_reader != 0,
+                        call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
+                        barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
+                    };
+                    let _ = slot.entry.set(entry);
+                    #[cfg(feature = "test-hooks")]
+                    {
+                        sample.compile = Some(t0.elapsed());
+                    }
+                    unsafe {
+                        (self.services.frame.record_compile_stats)(
+                            ctx,
+                            1,
+                            t0.elapsed().as_micros() as u64,
+                        );
+                    }
+                }
+                Err(_) => {
+                    slot.state.store(SLOT_REJECTED, Ordering::Relaxed);
+                    return None;
+                }
+            }
+        }
+        drop(guard);
+        #[cfg(feature = "test-hooks")]
+        crate::test_hooks::record_first_touch(sample);
+        slot.entry.get()
+    }
+
+    pub(crate) fn resolve_osr_entry(&self, ctx: ThreadHandle, id: usize, k: usize) -> Option<FnEntry> {
+        let cached = |map: &HashMap<(usize, usize), FnEntry>| {
+            map.get(&(id, k)).map(|e| {
+                if e.is_rejected() {
+                    None
+                } else {
+                    #[cfg(feature = "test-hooks")]
+                    crate::test_hooks::bump_osr_cache_hit();
+                    Some(e.clone())
+                }
+            })
+        };
+        if let Some(hit) = cached(&self.lock_osr()) {
+            return hit;
+        }
+        let func = self.fn_of(ctx, id)?;
+        let mut info = empty_func_info(self.services.layout.unresolved_token);
+        let prep_st = unsafe {
+            (self.services.dispatch.prepare_jit_unit)(ctx, self.module, func, &mut info)
+        };
+        let compiled = if prep_st != ComponentStatus::OK {
+            FnEntry::rejected()
+        } else {
+            let mut guard = self.lock_compiler();
+            if let Some(hit) = cached(&self.lock_osr()) {
+                return hit;
+            }
+            let e = match compile_under_lock(
+                &self.services,
+                self.module,
+                ctx,
+                func,
+                &mut guard,
+                Some(k),
+            ) {
+                Ok(code_ptr) => {
+                    unsafe { (self.services.frame.record_compile_stats)(ctx, 1, 0) };
+                    FnEntry {
+                        ptr: code_ptr,
+                        max_reg: info.max_reg as usize,
+                        param_count: info.param_count as usize,
+                        func,
+                        forward: None,
+                        has_direct_field_reader: false,
+                        call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
+                        barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
+                    }
+                }
+                Err(_) => FnEntry::rejected(),
+            };
+            let mut map = self.lock_osr();
+            let entry = map.entry((id, k)).or_insert(e);
+            return if entry.is_rejected() {
+                None
+            } else {
+                Some(entry.clone())
+            };
+        };
+        let mut map = self.lock_osr();
+        let entry = map.entry((id, k)).or_insert(compiled);
+        if entry.is_rejected() {
+            None
+        } else {
+            Some(entry.clone())
+        }
+    }
+
+    // ── OptimizingEngineApi entry points ────────────────────────────────────
+
+    pub(crate) unsafe fn invoke_entry(
+        &self,
+        ctx: ThreadHandle,
+        module: ModuleHandle,
+        func: FuncHandle,
+        args: &AbiCallArgs,
+    ) -> AbiExecOutcome {
+        if let Some(id) = self.id_of_func(ctx, func) {
+            if let Some(entry) = self.resolve_fn_by_id(ctx, id) {
+                let frame = match unsafe { JitFrame::prepare(entry.max_reg, args) } {
+                    Ok(f) => f,
+                    Err(msg) => {
+                        unsafe {
+                            (self.services.frame.report_internal_error)(ctx, AbiStr::from_str(&msg));
+                        }
+                        return AbiExecOutcome::INTERNAL_ERROR;
+                    }
+                };
+                let outcome = unsafe { call_entry(self, ctx, entry, frame) };
+                return unsafe { outcome.into_abi_outcome(self, ctx) };
+            }
+        }
+        // Fallback to baseline engine when entry function is untranslatable or has no FnId.
+        let mut out = AbiExecOutcome::VOID;
+        let st = unsafe {
+            (self.services.dispatch.invoke_baseline)(
+                ctx,
+                module,
+                func,
+                args,
+                AbiOpaqueSpan::EMPTY,
+                &mut out,
+            )
+        };
+        if st == ComponentStatus::OK {
+            out
+        } else {
+            AbiExecOutcome::INTERNAL_ERROR
+        }
+    }
+
+    pub(crate) unsafe fn try_invoke_tiered(
+        &self,
+        ctx: ThreadHandle,
+        target_kind: AbiTierTargetKind,
+        site_id: usize,
+        func: FuncHandle,
+        args: &AbiCallArgs,
+        mta: AbiOpaqueSpan,
+        out_outcome: &mut AbiExecOutcome,
+    ) -> AbiTryStatus {
+        let entry = match target_kind {
+            AbiTierTargetKind::SiteId => self.resolve_fn_by_id_tiered(ctx, site_id),
+            AbiTierTargetKind::ExistingFunc => {
+                let Some(id) = self.id_of_func(ctx, func) else {
+                    return AbiTryStatus::Fallthrough;
+                };
+                let dthr = self.interp_tierup;
+                if dthr == 0 {
+                    self.peek_fn_by_id(id)
+                } else {
+                    self.resolve_fn_by_id_thr(ctx, id, dthr)
+                }
+            }
+        };
+        let Some(entry) = entry else {
+            return AbiTryStatus::Fallthrough;
+        };
+        if let Some(fwd_id) = entry.forward {
+            if mta.len == 0
+                && args.kind == z42_abi::types::AbiCallArgsKind::Receiver
+                && args.indices_len + 1 == entry.param_count
+            {
+                let mut val = z42_abi::types::AbiValue::NULL;
+                let st = unsafe {
+                    (self.services.dispatch.call_forward)(
+                        ctx,
+                        self.module,
+                        entry.func,
+                        fwd_id,
+                        1,
+                        args.receiver,
+                        args.values_ptr,
+                        args.values_len,
+                        args.indices_ptr,
+                        args.indices_len,
+                        &mut val,
+                    )
+                };
+                *out_outcome = if st == ComponentStatus::OK {
+                    AbiExecOutcome::returned(val)
+                } else {
+                    let mut exc = z42_abi::types::AbiValue::NULL;
+                    let _ = unsafe { (self.services.frame.take_exception)(ctx, &mut exc) };
+                    AbiExecOutcome::thrown(exc)
+                };
+                return AbiTryStatus::Handled;
+            }
+        }
+        let mut callee = match unsafe { JitFrame::prepare(entry.max_reg, args) } {
+            Ok(f) => f,
+            Err(msg) => {
+                unsafe {
+                    (self.services.frame.report_internal_error)(ctx, AbiStr::from_str(&msg));
+                }
+                *out_outcome = AbiExecOutcome::INTERNAL_ERROR;
+                return AbiTryStatus::Handled;
+            }
+        };
+        callee.0.method_type_args = mta;
+        let outcome = unsafe { enter_compiled(self, ctx, entry.ptr, entry.func, callee) };
+        *out_outcome = unsafe { outcome.into_abi_outcome(self, ctx) };
+        AbiTryStatus::Handled
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) unsafe fn try_osr(
+        &self,
+        ctx: ThreadHandle,
+        func: FuncHandle,
+        header_block: usize,
+        state: &AbiOsrState,
+        out_outcome: &mut AbiExecOutcome,
+    ) -> AbiTryStatus {
+        if state.has_ref_writebacks != 0 {
+            return AbiTryStatus::Fallthrough;
+        }
+        let Some(id) = self.id_of_func(ctx, func) else {
+            return AbiTryStatus::Fallthrough;
+        };
+        let Some(entry) = self.resolve_osr_entry(ctx, id, header_block) else {
+            return AbiTryStatus::Fallthrough;
+        };
+        let regs_slice = if state.regs_ptr.is_null() || state.regs_len == 0 {
+            &[]
+        } else {
+            unsafe { core::slice::from_raw_parts(state.regs_ptr, state.regs_len) }
+        };
+        let mut osr_frame = JitFrame::from_values(entry.max_reg, regs_slice);
+        osr_frame.0.frame_id = state.frame_id;
+        osr_frame.0.method_type_args = state.method_type_args;
+        let outcome = unsafe { enter_compiled(self, ctx, entry.ptr, entry.func, osr_frame) };
+        *out_outcome = unsafe { outcome.into_abi_outcome(self, ctx) };
+        AbiTryStatus::Handled
+    }
+}
+
+fn empty_func_info(unresolved: u32) -> AbiJitFuncInfo {
+    AbiJitFuncInfo {
+        max_reg: 0,
+        param_count: 0,
+        forward_token: unresolved,
+        has_direct_field_reader: 0,
+        _pad: [0; 3],
+        call_init_ready_ptr: core::ptr::null(),
+        barrier_epoch_ptr: core::ptr::null(),
+    }
+}
+
+fn compile_under_lock(
+    services: &ServiceBundle,
+    module: ModuleHandle,
+    ctx: ThreadHandle,
+    func: FuncHandle,
+    compiler: &mut LazyCompiler,
+    osr_entry: Option<usize>,
+) -> Result<*const u8, String> {
+    let mut lowered = AbiLoweredIr {
+        handle: core::ptr::null_mut(),
+        ir: IrFunction {
+            abi_version: 0,
+            struct_size: 0,
+            name: AbiStr::EMPTY,
+            max_reg: 0,
+            reg_types_ptr: core::ptr::null(),
+            reg_types_len: 0,
+            blocks_ptr: core::ptr::null(),
+            blocks_len: 0,
+            insns_ptr: core::ptr::null(),
+            insns_len: 0,
+            exceptions_ptr: core::ptr::null(),
+            exceptions_len: 0,
+            barrier_mode_ptr: core::ptr::null(),
+            barrier_promo_ptr: core::ptr::null(),
+        },
+    };
+    let st = unsafe { (services.dispatch.lower_for_jit)(ctx, module, func, &mut lowered) };
+    if st != ComponentStatus::OK || lowered.handle.is_null() {
+        return Err(format!("lower_for_jit failed: status {}", st.0));
+    }
+    let res = compiler.compile_fn(&lowered.ir, osr_entry);
+    unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
+    res
+}
+
+#[cfg(feature = "test-hooks")]
+impl JitRuntime {
+    pub(crate) fn slot_probe(&self, id: usize) -> (u32, bool) {
+        match self.slots.get(id) {
+            Some(s) => (
+                s.count.load(Ordering::Relaxed),
+                s.state.load(Ordering::Relaxed) == SLOT_REJECTED,
+            ),
+            None => (0, false),
+        }
+    }
+
+    pub(crate) fn is_compiled(&self, id: usize) -> bool {
+        self.slots
+            .get(id)
+            .and_then(|s| s.entry.get())
+            .is_some_and(|e| !e.is_rejected())
+    }
+
+    pub(crate) fn compiled_code_addr(&self, id: usize) -> usize {
+        self.slots
+            .get(id)
+            .and_then(|s| s.entry.get())
+            .filter(|e| !e.is_rejected())
+            .map_or(0, |e| e.ptr as usize)
+    }
+
+    pub(crate) fn osr_entry_count(&self) -> usize {
+        self.osr_entries.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    pub(crate) fn enable_busy_deferrals(&self) {
+        self.busy_deferrals_enabled.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn busy_deferrals(&self) -> usize {
+        self.busy_deferrals_count.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn with_compiler_held(&self, f: impl FnOnce()) {
+        let _guard = self.lock_compiler();
+        f();
+    }
+}

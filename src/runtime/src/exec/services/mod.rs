@@ -19,18 +19,17 @@ use z42_abi::services::{
     ArrayService, CodegenService, DispatchService, FrameService, ObjectService, StructService,
 };
 use z42_abi::types::{
-    AbiCallArgs, AbiCallArgsKind, AbiExecOutcome, AbiStr, AbiValue, ModuleHandle, ThreadHandle,
+    AbiCallArgs, AbiCallArgsKind, AbiExecOutcome, AbiOpaqueSpan, AbiStr, AbiValue, ModuleHandle,
+    ThreadHandle,
 };
 
 use crate::exec::args::CallArgs;
+use crate::exec::builtin_abi::Raised;
 use crate::exec::ops::object::OpError;
 use crate::exec::outcome::ExecOutcome;
 use crate::metadata::Module;
 use crate::object::Value;
 use crate::vm::VmContext;
-
-#[cfg(feature = "jit")]
-pub(crate) use codegen::vm_layout;
 
 // Compile-time guarantee that `AbiValue` and Core `object::Value` share exact
 // 16-byte size and 8-byte alignment for zero-copy C ABI register exchange.
@@ -57,8 +56,13 @@ pub(crate) fn lookup(id: InterfaceId, version: u32) -> Option<*const ApiHeader> 
     }
 }
 
+#[cfg(test)]
+pub(crate) fn dispatch_vcall_slow_hits() -> u64 {
+    dispatch::vcall_slow_hits()
+}
+
 #[inline(always)]
-pub(super) fn val_to_abi(v: Value) -> AbiValue {
+pub(crate) fn val_to_abi(v: Value) -> AbiValue {
     match v {
         Value::I64(x) => AbiValue::from_i64(x),
         Value::F64(f) => AbiValue::from_f64(f),
@@ -87,7 +91,7 @@ pub(super) fn val_to_abi(v: Value) -> AbiValue {
 }
 
 #[inline(always)]
-pub(super) fn abi_to_val(v: AbiValue) -> Value {
+pub(crate) fn abi_to_val(v: AbiValue) -> Value {
     use z42_abi::types::value_tag;
     match v.tag {
         value_tag::I64 => Value::I64(v.payload as i64),
@@ -125,6 +129,96 @@ pub(super) unsafe fn abi_str<'a>(s: AbiStr) -> Option<&'a str> {
     unsafe { s.try_as_str() }
 }
 
+/// Zero-overhead borrow of an IR-baked UTF-8 string span (validated at `.zpkg` load time).
+#[inline(always)]
+pub(super) unsafe fn baked_str<'a>(ptr: *const u8, len: usize) -> &'a str {
+    if len == 0 || ptr.is_null() {
+        ""
+    } else {
+        unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(ptr, len)) }
+    }
+}
+
+/// Active module for a running thread: fast path from `ctx.module()`, falling back to
+/// the installed `OptimizingTier`'s module pointer (for bare `VmContext::new()` tests).
+#[inline(always)]
+pub(super) fn active_module(ctx: &VmContext) -> Option<&Module> {
+    if let Some(m) = ctx.module() {
+        return Some(&**m);
+    }
+    crate::exec::current_tier(ctx)
+        .and_then(crate::exec::TierApi::backend::<crate::exec::engine::OptimizingTier>)
+        .map(|tier| unsafe { &*tier.module_ptr() })
+}
+
+#[inline(always)]
+pub(super) unsafe fn native_regs<'a>(frame: *const z42_abi::layout::NativeFrame) -> &'a [Value] {
+    let buf = unsafe { (*frame).regs };
+    if buf.ptr.is_null() || buf.len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(buf.ptr.cast::<Value>(), buf.len) }
+    }
+}
+
+#[inline(always)]
+pub(super) unsafe fn native_regs_mut<'a>(
+    frame: *mut z42_abi::layout::NativeFrame,
+) -> &'a mut [Value] {
+    let buf = unsafe { (*frame).regs };
+    if buf.ptr.is_null() || buf.len == 0 {
+        &mut []
+    } else {
+        unsafe { core::slice::from_raw_parts_mut(buf.ptr.cast::<Value>(), buf.len) }
+    }
+}
+
+/// Borrow Core's `&[String]` passed opaquely through an [`AbiOpaqueSpan`].
+#[inline(always)]
+pub(super) unsafe fn opaque_mta<'a>(span: AbiOpaqueSpan) -> &'a [String] {
+    if span.ptr.is_null() || span.len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(span.ptr.cast::<String>(), span.len) }
+    }
+}
+
+/// Invoke `func` from a compiled native frame: prefers tiered optimizing dispatch when `id`
+/// is known and the optimizing tier is installed (without bumping `jit_native_from_interp`),
+/// falling back to Core's baseline engine.
+#[inline]
+pub(super) fn invoke_from_jit_or_baseline(
+    ctx: &VmContext,
+    module: &Module,
+    func: &crate::metadata::Function,
+    id: Option<usize>,
+    args: CallArgs<'_>,
+    mta: &[String],
+) -> anyhow::Result<ExecOutcome> {
+    if let Some(fn_id) = id {
+        if let Some(tier) = crate::exec::current_tier(ctx)
+            .and_then(crate::exec::TierApi::backend::<crate::exec::engine::OptimizingTier>)
+        {
+            if let Some(res) = tier.invoke_from_jit(ctx, fn_id, &args, mta) {
+                return res;
+            }
+        }
+    }
+    crate::exec::invoke_args(ctx, module, func, args, mta)
+}
+
+/// Lazily assign (and write back) an engine frame's monotonic struct-arena id.
+#[inline]
+pub(super) unsafe fn lazy_frame_id(ctx: &VmContext, frame_id_ptr: *mut u32) -> u32 {
+    let Some(slot) = (unsafe { frame_id_ptr.as_mut() }) else {
+        return ctx.exec().next_frame_id();
+    };
+    if *slot == 0 {
+        *slot = ctx.exec().next_frame_id();
+    }
+    *slot
+}
+
 /// Convert a borrowed [`AbiCallArgs`] view into Core's [`CallArgs`].
 #[inline]
 pub(super) unsafe fn decode_call_args<'a>(args: *const AbiCallArgs) -> Option<CallArgs<'a>> {
@@ -156,14 +250,60 @@ pub(super) unsafe fn decode_call_args<'a>(args: *const AbiCallArgs) -> Option<Ca
     })
 }
 
+/// Convert Core's [`CallArgs`] into a borrowed [`AbiCallArgs`] view.
+#[inline]
+pub(crate) fn encode_call_args(args: CallArgs<'_>) -> AbiCallArgs {
+    match args {
+        CallArgs::Values(values) => {
+            AbiCallArgs::values(values.as_ptr().cast::<AbiValue>(), values.len())
+        }
+        CallArgs::Registers { regs, indices } => AbiCallArgs::registers(
+            regs.as_ptr().cast::<AbiValue>(),
+            regs.len(),
+            indices.as_ptr(),
+            indices.len(),
+        ),
+        CallArgs::Receiver {
+            receiver,
+            regs,
+            indices,
+        } => AbiCallArgs::receiver(
+            val_to_abi(receiver),
+            regs.as_ptr().cast::<AbiValue>(),
+            regs.len(),
+            indices.as_ptr(),
+            indices.len(),
+        ),
+    }
+}
+
 /// Convert Core's [`ExecOutcome`] into [`AbiExecOutcome`].
 #[inline]
-pub(super) fn encode_outcome(outcome: ExecOutcome) -> AbiExecOutcome {
+pub(crate) fn encode_outcome(outcome: ExecOutcome) -> AbiExecOutcome {
     match outcome {
         ExecOutcome::Returned(None) => AbiExecOutcome::VOID,
         ExecOutcome::Returned(Some(v)) => AbiExecOutcome::returned(val_to_abi(v)),
         ExecOutcome::Thrown(v) => AbiExecOutcome::thrown(val_to_abi(v)),
         ExecOutcome::Suspended => AbiExecOutcome::SUSPENDED,
+    }
+}
+
+/// Convert an [`AbiExecOutcome`] returned by an external engine back into Core's `Result<ExecOutcome>`.
+#[inline]
+pub(crate) fn decode_outcome(ctx: &VmContext, outcome: AbiExecOutcome) -> anyhow::Result<ExecOutcome> {
+    use z42_abi::types::AbiOutcomeKind;
+    match outcome.kind {
+        AbiOutcomeKind::ReturnedVoid => Ok(ExecOutcome::Returned(None)),
+        AbiOutcomeKind::ReturnedValue => Ok(ExecOutcome::Returned(Some(abi_to_val(outcome.value)))),
+        AbiOutcomeKind::Thrown => Ok(ExecOutcome::Thrown(abi_to_val(outcome.value))),
+        AbiOutcomeKind::Suspended => Ok(ExecOutcome::Suspended),
+        AbiOutcomeKind::InternalError => {
+            let msg = match ctx.exec().take_exception() {
+                Some(Value::Str(s)) => s.as_str().to_owned(),
+                _ => "execution engine internal error".to_owned(),
+            };
+            Err(anyhow::anyhow!(msg))
+        }
     }
 }
 
@@ -183,16 +323,40 @@ pub(super) fn raise_op_error(
     ComponentStatus::THROWN
 }
 
+/// Convert a builtin [`Raised`] error into pending thread exception + [`ComponentStatus::THROWN`].
+#[cold]
+#[inline(never)]
+pub(super) fn raised_into_status(ctx: &VmContext, r: Raised) -> ComponentStatus {
+    let exc = match r {
+        Raised::Throw(v) => v,
+        Raised::Fatal(e) | Raised::Raw(e) => Value::Str(e.to_string().into()),
+    };
+    ctx.exec().set_exception(exc);
+    ComponentStatus::THROWN
+}
+
 /// Convert an internal `anyhow::Error` into fatal/pending thread error + [`ComponentStatus::ERROR`].
 #[cold]
 #[inline(never)]
 pub(super) fn record_internal_error(ctx: &VmContext, err: anyhow::Error) -> ComponentStatus {
     let msg = err.to_string();
-    let _ = crate::exec::stack_guard::fatal_error(ctx, &msg);
-    ctx.exec().set_exception(Value::Str(msg.into()));
+    let fatal = crate::exec::stack_guard::fatal_error(ctx, &msg);
+    ctx.exec().set_exception(Value::Str(fatal.to_string().into()));
     ComponentStatus::ERROR
 }
 
 #[cfg(test)]
 #[path = "services_tests.rs"]
 mod services_tests;
+
+#[cfg(test)]
+#[path = "array_tests.rs"]
+mod array_tests;
+
+#[cfg(test)]
+#[path = "object_field_tests.rs"]
+mod object_field_tests;
+
+#[cfg(test)]
+#[path = "struct_ops_tests.rs"]
+mod struct_ops_tests;

@@ -193,6 +193,21 @@ pub fn bit_binop(
 }
 
 #[inline(always)]
+pub fn bit_and(a: AbiValue, b: AbiValue) -> Result<AbiValue, ScalarError> {
+    bit_binop(a, b, |x, y| x & y)
+}
+
+#[inline(always)]
+pub fn bit_or(a: AbiValue, b: AbiValue) -> Result<AbiValue, ScalarError> {
+    bit_binop(a, b, |x, y| x | y)
+}
+
+#[inline(always)]
+pub fn bit_xor(a: AbiValue, b: AbiValue) -> Result<AbiValue, ScalarError> {
+    bit_binop(a, b, |x, y| x ^ y)
+}
+
+#[inline(always)]
 pub fn shl(a: AbiValue, b: AbiValue) -> Result<AbiValue, ScalarError> {
     bit_binop(a, b, shift_left)
 }
@@ -200,6 +215,22 @@ pub fn shl(a: AbiValue, b: AbiValue) -> Result<AbiValue, ScalarError> {
 #[inline(always)]
 pub fn shr(a: AbiValue, b: AbiValue, unsigned_lhs: bool) -> Result<AbiValue, ScalarError> {
     bit_binop(a, b, |x, y| shift_right(x, y, unsigned_lhs))
+}
+
+#[inline(always)]
+pub fn logical_and(a: AbiValue, b: AbiValue) -> Result<AbiValue, ScalarError> {
+    match (a.as_bool(), b.as_bool()) {
+        (Some(x), Some(y)) => Ok(AbiValue::from_bool(x && y)),
+        _ => Err(ScalarError::TypeMismatch),
+    }
+}
+
+#[inline(always)]
+pub fn logical_or(a: AbiValue, b: AbiValue) -> Result<AbiValue, ScalarError> {
+    match (a.as_bool(), b.as_bool()) {
+        (Some(x), Some(y)) => Ok(AbiValue::from_bool(x || y)),
+        _ => Err(ScalarError::TypeMismatch),
+    }
 }
 
 #[inline(always)]

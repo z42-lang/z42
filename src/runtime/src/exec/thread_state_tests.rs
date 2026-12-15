@@ -25,6 +25,7 @@ fn neutral_tier_pointer_preserves_compiled_context_head_layout() {
         stack_limit: std::sync::atomic::AtomicUsize,
         cctors: *const crate::metadata::statics::CctorRegistry,
         async_pending: std::sync::atomic::AtomicU8,
+        optimizing_engine: std::sync::atomic::AtomicPtr<core::ffi::c_void>,
         #[cfg(feature = "jit")]
         jit: std::sync::atomic::AtomicPtr<()>,
     }
@@ -35,6 +36,10 @@ fn neutral_tier_pointer_preserves_compiled_context_head_layout() {
     assert_eq!(std::mem::offset_of!(JitHead, async_pending), std::mem::offset_of!(ExpectedHead, async_pending));
     #[cfg(feature = "jit")]
     assert_eq!(std::mem::offset_of!(JitHead, jit), std::mem::offset_of!(ExpectedHead, jit));
+    assert_eq!(
+        std::mem::offset_of!(JitHead, optimizing_engine),
+        std::mem::offset_of!(ExpectedHead, optimizing_engine),
+    );
 }
 
 #[test]
@@ -49,12 +54,18 @@ fn frame_ids_are_never_zero() {
 
 #[test]
 fn compiled_context_offsets_address_the_live_thread_fields() {
-    use crate::vm::{VmContext, VM_CONTEXT_ASYNC_PENDING_OFFSET, VM_CONTEXT_CCTORS_OFFSET,
-        VM_CONTEXT_STACK_LIMIT_OFFSET};
+    use crate::vm::{
+        VmContext, VM_CONTEXT_ASYNC_PENDING_OFFSET, VM_CONTEXT_CCTORS_OFFSET,
+        VM_CONTEXT_OPTIMIZING_ENGINE_OFFSET, VM_CONTEXT_STACK_LIMIT_OFFSET,
+    };
     let ctx = VmContext::new();
     let base = std::ptr::from_ref(&*ctx).addr();
     let head = &ctx.exec().jit_head;
     assert_eq!(base + VM_CONTEXT_STACK_LIMIT_OFFSET, std::ptr::from_ref(&head.stack_limit).addr());
     assert_eq!(base + VM_CONTEXT_CCTORS_OFFSET, std::ptr::from_ref(&head.cctors).addr());
     assert_eq!(base + VM_CONTEXT_ASYNC_PENDING_OFFSET, std::ptr::from_ref(&head.async_pending).addr());
+    assert_eq!(
+        base + VM_CONTEXT_OPTIMIZING_ENGINE_OFFSET,
+        std::ptr::from_ref(&head.optimizing_engine).addr(),
+    );
 }

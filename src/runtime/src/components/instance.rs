@@ -269,8 +269,10 @@ impl VmComponents {
         }
         Ok(result)
     }
-    #[cfg(any(test, feature = "jit"))]
-    pub(super) fn jit_compiler(&self, core: Arc<VmCore>) -> Result<Option<ComponentLease<crate::components::abi::JitCompilerApi>>> {
+    pub(super) fn optimizing_engine(
+        &self,
+        core: Arc<VmCore>,
+    ) -> Result<Option<ComponentLease<crate::components::abi::OptimizingEngineApi>>> {
         match self.execution.provider(ExecutionRole::Optimizing) {
             Some(id) => self.lease(id, core),
             None => Ok(None),
@@ -313,7 +315,6 @@ impl VmComponents {
             _instance: Arc::clone(instance),
             _core: core,
             table,
-            #[cfg(test)]
             context: value.value.context,
             marker: PhantomData,
         }))
@@ -329,13 +330,11 @@ pub(crate) struct ComponentLease<T: ComponentInterface> {
     _instance: Arc<Instance>,
     _core: Arc<VmCore>,
     table: NonNull<T>,
-    #[cfg(test)]
     context: InstanceHandle,
     marker: PhantomData<T>,
 }
 unsafe impl<T: ComponentInterface> Send for ComponentLease<T> {}
 unsafe impl<T: ComponentInterface> Sync for ComponentLease<T> {}
-#[cfg(test)]
 impl<T: ComponentInterface> ComponentLease<T> {
     pub(crate) fn context(&self) -> InstanceHandle {
         self.context

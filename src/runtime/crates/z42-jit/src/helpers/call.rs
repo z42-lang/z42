@@ -1,0 +1,314 @@
+//! Direct call (`jit_call` / `jit_call_mta`), builtin (`jit_builtin`), and native module
+//! (`jit_native_module`) helpers inside `z42-jit`.
+
+use core::ffi::c_void;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use z42_abi::component::ComponentStatus;
+use z42_abi::layout::NativeFrame;
+use z42_abi::types::{
+    AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ThreadHandle,
+};
+
+use crate::runtime::frame::{frame_regs, frame_regs_mut, FnEntry};
+use crate::runtime::services::jit_rt;
+use crate::runtime::state::JitRuntime;
+
+use super::{call_with_args, store_abi_outcome, with_bound_mta};
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe extern "C" fn jit_call(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    method_id: u32,
+    fn_name_ptr: *const u8,
+    fn_name_len: usize,
+    args_ptr: *const u32,
+    argc: usize,
+    ic_ptr: *const AtomicU32,
+    caller_offset: u32,
+) -> u8 {
+    #[cfg(feature = "test-hooks")]
+    crate::test_hooks::bump_call_helper();
+    unsafe {
+        call_impl(
+            frame,
+            ctx,
+            dst,
+            method_id,
+            fn_name_ptr,
+            fn_name_len,
+            args_ptr,
+            argc,
+            ic_ptr,
+            caller_offset,
+            AbiOpaqueSpan::EMPTY,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe extern "C" fn jit_call_mta(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    method_id: u32,
+    fn_name_ptr: *const u8,
+    fn_name_len: usize,
+    args_ptr: *const u32,
+    argc: usize,
+    ic_ptr: *const AtomicU32,
+    caller_offset: u32,
+    mta_ptr: *const c_void,
+    mta_len: usize,
+) -> u8 {
+    let rt = unsafe { jit_rt(ctx) };
+    let site_mta = AbiOpaqueSpan {
+        ptr: mta_ptr,
+        len: mta_len,
+    };
+    unsafe {
+        with_bound_mta(rt, frame, ctx, site_mta, |bound_mta| {
+            call_impl(
+                frame,
+                ctx,
+                dst,
+                method_id,
+                fn_name_ptr,
+                fn_name_len,
+                args_ptr,
+                argc,
+                ic_ptr,
+                caller_offset,
+                bound_mta,
+            )
+        })
+    }
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn call_impl(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    method_id: u32,
+    fn_name_ptr: *const u8,
+    fn_name_len: usize,
+    args_ptr: *const u32,
+    argc: usize,
+    ic_ptr: *const AtomicU32,
+    caller_offset: u32,
+    mta: AbiOpaqueSpan,
+) -> u8 {
+    let rt = unsafe { jit_rt(ctx) };
+    let unresolved = rt.services.layout.unresolved_token;
+
+    let token = if method_id != unresolved {
+        method_id
+    } else if ic_ptr.is_null() {
+        unresolved
+    } else {
+        unsafe { (*ic_ptr).load(Ordering::Relaxed) }
+    };
+
+    if token != unresolved {
+        if let Some(entry) = rt.resolve_fn_by_id_tiered(ctx, token as usize) {
+            return unsafe {
+                call_compiled(rt, frame, ctx, dst, entry, args_ptr, argc, caller_offset, mta)
+            };
+        }
+        if let Some(callee) = rt.fn_of(ctx, token as usize) {
+            return unsafe {
+                call_interp(rt, frame, ctx, dst, callee, args_ptr, argc, caller_offset, mta)
+            };
+        }
+    }
+
+    // Tier 3 (first call through this site): bind by name via Core DispatchService.
+    let mut callee: FuncHandle = core::ptr::null();
+    let mut bound_id = unresolved;
+    let st = unsafe {
+        (rt.services.dispatch.bind_callee)(
+            ctx,
+            rt.module,
+            AbiStr {
+                ptr: fn_name_ptr,
+                len: fn_name_len,
+            },
+            argc,
+            ic_ptr.cast::<c_void>(),
+            &mut callee,
+            &mut bound_id,
+        )
+    };
+    if st != ComponentStatus::OK || callee.is_null() {
+        return 1;
+    }
+    if bound_id != unresolved {
+        if let Some(entry) = rt.resolve_fn_by_id_tiered(ctx, bound_id as usize) {
+            return unsafe {
+                call_compiled(rt, frame, ctx, dst, entry, args_ptr, argc, caller_offset, mta)
+            };
+        }
+    }
+    unsafe { call_interp(rt, frame, ctx, dst, callee, args_ptr, argc, caller_offset, mta) }
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+unsafe fn call_compiled(
+    rt: &JitRuntime,
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    entry: &FnEntry,
+    args_ptr: *const u32,
+    argc: usize,
+    caller_offset: u32,
+    mta: AbiOpaqueSpan,
+) -> u8 {
+    // Fast steady-state barrier check: 2 atomic loads inside `z42-jit` (0 FFI calls!).
+    let barrier_ready = !entry.call_init_ready_ptr.is_null()
+        && !entry.barrier_epoch_ptr.is_null()
+        && unsafe {
+            (*entry.call_init_ready_ptr).load(Ordering::Acquire)
+                == (*entry.barrier_epoch_ptr).load(Ordering::Relaxed)
+        };
+    if !barrier_ready {
+        let st =
+            unsafe { (rt.services.dispatch.run_call_barriers)(ctx, rt.module, entry.func, 0) };
+        if st != ComponentStatus::OK {
+            return 1;
+        }
+    }
+
+    unsafe { (rt.services.frame.set_top_frame_pc)(ctx, caller_offset) };
+
+    if let Some(forward_id) = entry.forward {
+        if mta.len == 0 && argc == entry.param_count {
+            let regs = unsafe { frame_regs(frame) };
+            let mut out = AbiValue::NULL;
+            let st = unsafe {
+                (rt.services.dispatch.call_forward)(
+                    ctx,
+                    rt.module,
+                    entry.func,
+                    forward_id,
+                    0,
+                    AbiValue::NULL,
+                    regs.as_ptr(),
+                    regs.len(),
+                    args_ptr,
+                    argc,
+                    &mut out,
+                )
+            };
+            if st == ComponentStatus::OK {
+                unsafe { frame_regs_mut(frame)[dst as usize] = out };
+                return 0;
+            }
+            return 1;
+        }
+    }
+
+    if entry.has_direct_field_reader && mta.len == 0 {
+        let regs = unsafe { frame_regs(frame) };
+        let mut hit = 0u8;
+        let mut out = AbiValue::NULL;
+        let st = unsafe {
+            (rt.services.dispatch.try_direct_field_read)(
+                ctx,
+                entry.func,
+                regs.as_ptr(),
+                regs.len(),
+                args_ptr,
+                argc,
+                &mut hit,
+                &mut out,
+            )
+        };
+        if st == ComponentStatus::OK && hit != 0 {
+            unsafe { frame_regs_mut(frame)[dst as usize] = out };
+            return 0;
+        }
+    }
+
+    let regs = unsafe { frame_regs(frame) };
+    let call_args = AbiCallArgs::registers(regs.as_ptr(), regs.len(), args_ptr, argc);
+    let outcome = unsafe { call_with_args(rt, ctx, entry, &call_args, mta) };
+    outcome.store_into(unsafe { frame_regs_mut(frame) }, dst)
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn call_interp(
+    rt: &JitRuntime,
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    callee: FuncHandle,
+    args_ptr: *const u32,
+    argc: usize,
+    caller_offset: u32,
+    mta: AbiOpaqueSpan,
+) -> u8 {
+    unsafe { (rt.services.frame.set_top_frame_pc)(ctx, caller_offset) };
+    let regs = unsafe { frame_regs(frame) };
+    let call_args = AbiCallArgs::registers(regs.as_ptr(), regs.len(), args_ptr, argc);
+    let mut out = AbiExecOutcome::VOID;
+    let st = unsafe {
+        (rt.services.dispatch.invoke_cold_call)(
+            ctx, rt.module, callee, &call_args, mta, 1, 1, &mut out,
+        )
+    };
+    if st != ComponentStatus::OK {
+        return 1;
+    }
+    unsafe { store_abi_outcome(rt, ctx, frame_regs_mut(frame), dst, out) }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe extern "C" fn jit_native_module(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    module_ptr: *const u8,
+    module_len: usize,
+    name_ptr: *const u8,
+    name_len: usize,
+    args_ptr: *const u32,
+    argc: usize,
+) -> u8 {
+    let rt = unsafe { jit_rt(ctx) };
+    let regs = unsafe { frame_regs(frame) };
+    let mut out = AbiValue::NULL;
+    let st = unsafe {
+        (rt.services.dispatch.call_native)(
+            ctx,
+            rt.module,
+            AbiStr {
+                ptr: module_ptr,
+                len: module_len,
+            },
+            AbiStr {
+                ptr: name_ptr,
+                len: name_len,
+            },
+            regs.as_ptr(),
+            regs.len(),
+            args_ptr,
+            argc,
+            &mut out,
+        )
+    };
+    if st == ComponentStatus::OK {
+        unsafe { frame_regs_mut(frame)[dst as usize] = out };
+        0
+    } else if st == ComponentStatus::UNAVAILABLE {
+        0
+    } else {
+        1
+    }
+}
