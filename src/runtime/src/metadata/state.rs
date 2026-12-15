@@ -139,13 +139,9 @@ impl TypeQueries {
         // Advance the generation before clearing the other tables. A miss may
         // re-enter the loader, so publication checks it under the table lock.
         self.instances.clear();
-        {
-            let mut memo = self.subclass_memo.lock();
-            *memo = Default::default();
-            self.isa_cache.clear();
-        }
-        *self.type_param_elem_memo.lock() = Default::default();
-        *self.array_elem_memo.lock() = Default::default();
+        QueryMemo::clear(&self.subclass_memo, || self.isa_cache.clear());
+        QueryMemo::clear(&self.type_param_elem_memo, || {});
+        QueryMemo::clear(&self.array_elem_memo, || {});
     }
 
     #[inline]
@@ -227,9 +223,10 @@ impl TypeQueries {
         }
         let generation = self.instances.generation();
         let bound = compute();
+        let stored_owner = owner.map(Box::from);
         let memo = self.type_param_elem_memo.lock();
         if generation == self.instances.generation() {
-            QueryMemo::publish(memo, key, (owner.map(Box::from), bound));
+            QueryMemo::publish(memo, key, (stored_owner, bound));
         }
         bound
     }

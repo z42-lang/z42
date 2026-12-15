@@ -185,3 +185,78 @@ fn query_bursts_keep_recent_answers_without_retaining_every_receiver() {
     assert_eq!(query_sizes(&state), [(0, 0); 4]);
     assert_eq!(query_wave(&state, 31_746, 1024, 1), [1024; 4]);
 }
+
+#[test]
+fn concurrent_last_slot_publications_keep_both_query_windows() {
+    let state = super::ThreadRuntimeState::new();
+    assert_eq!(query_wave(&state, 1, 16_383, 1), [16_383; 4]);
+    let q = state.queries();
+    let elem = crate::object::ElemType::intern("int");
+    let barrier = std::sync::Barrier::new(4);
+    // All four threads miss before any can publish the last entry. The other
+    // three answers must not evict the first window or count as new entries.
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let id = 16_384;
+                assert_eq!(q.cached_subclass(id, 7, || {
+                    barrier.wait();
+                    Some(false)
+                }), Some(false));
+                assert!(!q.cached_inst_isa(3, id, 7, || {
+                    barrier.wait();
+                    Some(false)
+                }));
+                assert_eq!(q.cached_array_elem(1, 3, id, || {
+                    barrier.wait();
+                    elem
+                }), elem);
+                assert_eq!(q.cached_type_param_elem(3, id, Some("Lib.Vector"), 0, || {
+                    barrier.wait();
+                    (None, None)
+                }), (None, None));
+            });
+        }
+    });
+    assert_eq!(query_sizes(&state).map(|(len, _)| len), [16_384; 4]);
+    assert_eq!(query_wave(&state, 1, 16_384, 4), [0; 4]);
+}
+
+#[test]
+fn late_publications_cannot_overwrite_a_reloaded_working_set() {
+    let state = super::ThreadRuntimeState::new();
+    let q = state.queries();
+    let ready = std::sync::Barrier::new(5);
+    let resume = std::sync::Barrier::new(5);
+    let pause = || {
+        ready.wait();
+        resume.wait();
+    };
+    let old = crate::object::ElemType::intern("string");
+    let new = crate::object::ElemType::intern("int");
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            q.cached_subclass(3, 7, || { pause(); Some(false) });
+            assert_eq!(q.isa_get(3, 7), Some(true));
+        });
+        scope.spawn(|| {
+            q.cached_inst_isa(3, 3, 7, || { pause(); Some(false) });
+            assert!(q.cached_inst_isa(3, 3, 7, || panic!("lost new generation")));
+        });
+        scope.spawn(|| {
+            q.cached_array_elem(1, 3, 3, || { pause(); old });
+            assert_eq!(q.cached_array_elem(1, 3, 3, || panic!("lost new element")), new);
+        });
+        scope.spawn(|| {
+            q.cached_type_param_elem(3, 3, Some("Lib.Vector"), 0, || { pause(); (None, Some(old)) });
+            let (_, elem) = q.cached_type_param_elem(3, 3, Some("Lib.Vector"), 0, || panic!("lost new owner"));
+            assert_eq!(elem, Some(new));
+        });
+        ready.wait();
+        state.invalidate_all();
+        let misses = query_wave(&state, 3, 1, 1);
+        resume.wait();
+        assert_eq!(misses, [1; 4]);
+    });
+    assert_eq!(query_sizes(&state).map(|(len, _)| len), [1; 4]);
+}
