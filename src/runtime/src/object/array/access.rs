@@ -264,8 +264,9 @@ impl ArrayObj {
     pub(crate) fn visit_elem_refs(&self, i: usize, n: usize, mut f: impl FnMut(usize, &Value)) {
         use std::sync::atomic::Ordering;
         let word = |f: &mut dyn FnMut(usize, &Value), k: usize, w: u64| if w & ref_word::KIND_MASK != 0 && ref_word::handle_bits(w) != 0 {
-            // SAFETY: a reference word of a live array names a live referent.
-            f(k, &unsafe { ref_word::decode_for_trace(w) });
+            // SAFETY: any heap referent in a live array is live. FuncRef encodes only a FnId.
+            let value = unsafe { ref_word::decode_for_trace(w) };
+            if value.is_heap_ref() { f(k, &value); }
         };
         let c = self.cells();
         match self.mode() {
