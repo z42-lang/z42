@@ -33,8 +33,16 @@ string[] _cargoArtifactSearchPaths(string json) {
 int _cargoBuildArtifactLog(Process build, string output) {
     string log = Path.Join(output, "cargo-artifacts.jsonl");
     if (File.Exists(log)) { File.Delete(log); }
-    ProcessResult result = build.Arg("--message-format=json-render-diagnostics")
+    ProcessResult result = build.Arg("--message-format=json")
         .Stdout(Stdio.Pipe()).Stderr(Stdio.Inherit()).Run();
+    string messages = File.Exists(log) ? File.ReadAllText(log) : result.Stdout;
+    foreach (var line in messages.Split("\n")) {
+        if (!line.StartsWith("{") || !line.Contains("compiler-message")) { continue; }
+        var record = JsonValue.Parse(line);
+        if (record.Get("reason").AsString() != "compiler-message") { continue; }
+        var message = record.Get("message");
+        if (message.Get("level").AsString() != "note") { ConsoleError.Write(message.Get("rendered").AsString()); }
+    }
     if (result.ExitCode != 0) { return result.ExitCode; }
     Directory.Create(output);
     // A Cargo plugin may consume stdout after the transparent Cargo proxy records it.
@@ -60,4 +68,24 @@ string[] _cargoRecordedSearchPaths(string output) {
     string[] paths = _cargoArtifactSearchPaths(File.ReadAllText(log));
     if (paths.Length == 0) { throw new CliException("Cargo produced no artifact search paths: " + log); }
     return paths;
+}
+
+// Cargo replays rustc notes for fresh targets too. Only the actual Core
+// staticlib describes its final native link closure, in linker order.
+string _cargoCoreLinkFlags(string output, string rid) {
+    if (rid == "browser-wasm") { return ""; }
+    string prefix = "native-static-libs:";
+    foreach (var line in File.ReadAllText(Path.Join(output, "cargo-artifacts.jsonl")).Split("\n")) {
+        if (!line.Contains(prefix)) { continue; }
+        var record = JsonValue.Parse(line);
+        if (record.Get("reason").AsString() != "compiler-message") { continue; }
+        var target = record.Get("target");
+        if (target.Get("name").AsString() != "z42" || target.Get("crate_types").At(0).AsString() != "staticlib") { continue; }
+        string message = record.Get("message").Get("message").AsString();
+        if (message.StartsWith(prefix)) {
+            string flags = message.Substring(prefix.Length).Trim();
+            if (flags.Length > 0) { return flags; }
+        }
+    }
+    throw new CliException("missing native-static-libs for Core staticlib: " + output);
 }

@@ -9,7 +9,10 @@ int _componentIosVerifyExport(string root, string pkg, string zbc, string work) 
     File.Copy(Path.Join(root, "src/toolchain/workload/ios/appbuilder/export.z42"), Path.Join(source, "export.z42"));
     File.WriteAllText(Path.Join(source, "probe.z42"),
         "namespace ComponentExportProbe;\nusing Std.IO;\nusing Z42.Workload.Ios;\n"
-        + "void Main() { string[] args = Environment.GetCommandLineArgs(); IosExport.Generate(args[0], \"ComponentExport\", \"org.z42.component-export\", \"ComponentExport\", \"16.0\", args[1], args[2], false, true, false, true, false); }\n");
+        + "void Main() { string[] args = Environment.GetCommandLineArgs();\n"
+        + "    IosExport.Generate(args[3], \"ComponentExport\", \"org.z42.component-export\", \"ComponentExport\", \"16.0\", args[1], args[2]);\n"
+        + "    IosExport.Generate(args[0], \"ComponentExport\", \"org.z42.component-export\", \"ComponentExport\", \"16.0\", args[1], args[2], false, true, false, true, false);\n"
+        + "}\n");
     string manifest = Path.Join(source, "z42.toml");
     File.WriteAllText(manifest,
         "[project]\nname=\"component.ios.export\"\nkind=\"exe\"\n"
@@ -18,9 +21,19 @@ int _componentIosVerifyExport(string root, string pkg, string zbc, string work) 
         .Arg("build").Arg(manifest));
     if (c != 0) { return c; }
     string project = Path.Join(work, "xcode-consumer");
+    string minimal = Path.Join(work, "xcode-default");
+    _resetDir(minimal);
+    _resetDir(project);
     c = _exec(_z42Proc(_builtVm(root, "release"), _libsDir(root)).Arg("--mode").Arg("interp")
-        .Arg(Path.Join(source, "build/dist/component.ios.export.zpkg")).Arg("--").Arg(project).Arg(zbc).Arg(pkg));
+        .Arg(Path.Join(source, "build/dist/component.ios.export.zpkg")).Arg("--").Arg(project).Arg(zbc).Arg(pkg).Arg(minimal));
     if (c != 0) { return c; }
+    string pbx = File.ReadAllText(Path.Join(minimal, "ComponentExport.xcodeproj/project.pbxproj"));
+    foreach (var diagnostic in new string[]{ "z42_profiler.framework", "z42_debugger.framework" }) {
+        if (Directory.Exists(Path.Join(minimal, diagnostic)) || pbx.Contains(diagnostic)) {
+            throw new CliException("default Xcode project unexpectedly includes " + diagnostic);
+        }
+    }
+    // Explicit inclusion embeds the profiler without eagerly linking it.
     foreach (var stem in _iosFrameworkStems("iossim-arm64")) {
         if (!File.Exists(Path.Join(project, stem + ".framework/" + stem))) {
             throw new CliException("exported Xcode project omitted runtime framework " + stem);

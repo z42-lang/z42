@@ -70,15 +70,16 @@ class PackageRuntimeCommand : Command {
 
     public override int Run() {
         _pkgCheckArchive(this.Archive, this.Profile);
+        string rid = _runtimeTargetRid(this.Rid);
         int c;
         if (this.Linkage == "dynamic") {
-            c = _pkgAfterAssemble(_packageDynamicRuntime(this.Rid, this.Profile, this.NoBuild, this.Verify), this.Archive, this.Label);
+            c = _pkgAfterAssemble(_packageDynamicRuntime(rid, this.Profile, this.NoBuild, this.Verify), this.Archive, this.Label);
         } else {
-            c = _packageRuntime(this.Rid, this.Profile, this.Variant, this.NoBuild);
-            if (c == 0 && this.Verify) { c = _componentVerifyBundle(_root(), this.Rid, this.Profile); }
+            c = _packageRuntime(rid, this.Profile, this.Variant, this.NoBuild);
+            if (c == 0 && this.Verify) { c = _componentVerifyBundle(_root(), rid, this.Profile); }
             c = _pkgAfterAssemble(c, this.Archive, this.Label);
         }
-        if (c == 0 && this.StageDir.Length > 0) { c = _stageRuntimePackDir(_root(), this.Rid, this.StageDir); }
+        if (c == 0 && this.StageDir.Length > 0) { c = _stageRuntimePackDir(_root(), rid, this.StageDir); }
         return c;
     }
 }

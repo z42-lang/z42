@@ -15,8 +15,9 @@ int _componentBuildStaticLibraries(string root, string rid, string profile) {
     Process build = _componentPlatformGraph(root, rid, profile, false);
     int c = _cargoBuildArtifactLog(build, output);
     if (c != 0) { return c; }
-    c = _componentRecordCoreLinkFlags(root, rid, profile);
-    if (c != 0) { return c; }
+    string flags = _cargoCoreLinkFlags(output, rid);
+    File.WriteAllText(Path.Join(output, "z42-link.txt"), flags);
+    _componentStageStaticImportLibs(output, flags);
     bool builtProviders = false;
     foreach (var lib in _rtLibsForRid(root, rid)) {
         if (lib.Kind == "core" || !_rtHasForm(lib, "static")) { continue; }
@@ -29,38 +30,6 @@ int _componentBuildStaticLibraries(string root, string rid, string profile) {
         c = _componentStaticArchiveFromRlib(root, rid, profile, lib.Stem, source);
         if (c != 0) { return c; }
     }
-    return 0;
-}
-
-// 从 libz42.rlib 经 rustc --print native-static-libs 采集 Core 静态归档所需的系统库与第三方导入库，
-// 写 <cargo>/z42-link.txt（由 manifest.toml 吸收）并暂存第三方导入库；产物不覆盖 examples/libz42.a。
-int _componentRecordCoreLinkFlags(string root, string rid, string profile) {
-    string cargo = _componentPlatformOut(root, rid, profile, false);
-    string rlib = Path.Join(cargo, "libz42.rlib");
-    if (!File.Exists(rlib)) { throw new CliException("static graph did not produce " + rlib); }
-    string work = _xtaskWork(root, "component-static-" + rid + "-" + profile);
-    Directory.Create(work);
-    string stub = Path.Join(work, "z42_link_probe.rs");
-    File.WriteAllText(stub, "pub use z42::*;\n");
-    Process p = new Process("rustc").WorkingDirectory(root)
-        .Arg("--edition=2021").Arg("--crate-name").Arg("z42_link_probe")
-        .Arg("--crate-type=staticlib").Arg("--target").Arg(_ridToCargo(rid))
-        .Arg("--extern").Arg("z42=" + rlib)
-        .Arg("-C").Arg("lto=no").Arg("-C").Arg("prefer-dynamic=no")
-        .Arg("--print").Arg("native-static-libs")
-        .Arg(stub).Arg("-o").Arg(Path.Join(work, _componentStaticName("z42_link_probe", rid))).Stderr(Stdio.Pipe());
-    foreach (var path in _cargoRecordedSearchPaths(cargo)) { p = p.Arg("-L").Arg(path); }
-    if (rid.StartsWith("ios")) { p = p.Env("IPHONEOS_DEPLOYMENT_TARGET", _vReadOr(root, "platform.ios.min_ios", "16.0")); }
-    ProcessResult result = p.Run();
-    Console.Write(result.Stdout); ConsoleError.Write(result.Stderr);
-    if (result.ExitCode != 0) { return result.ExitCode; }
-    string output = result.Stdout + "\n" + result.Stderr;
-    string prefix = "native-static-libs:";
-    int start = output.IndexOf(prefix);
-    string flags = start < 0 ? "" : output.Substring(start + prefix.Length).Split("\n")[0].Trim();
-    if (flags.Length == 0 && rid != "browser-wasm") { throw new CliException("rustc did not report native dependencies for z42"); }
-    File.WriteAllText(Path.Join(cargo, "z42-link.txt"), flags);
-    _componentStageStaticImportLibs(cargo, flags);
     return 0;
 }
 

@@ -24,7 +24,7 @@ class BuildRuntimeCommand : Command {
     public BuildRuntimeCommand() : base("runtime", "build bootstrap VM or native runtime for a RID") {}
     public override int Run() {
         if (this.Rid.Length == 0 && this.Linkage == "all") { return this.Profile == "release" ? _buildRuntime() : _buildRuntimeProfile(this.Profile); }
-        string rid = this.Rid == "host" || this.Rid.Length == 0 ? _detectHostRid() : this.Rid;
+        string rid = _runtimeTargetRid(this.Rid);
         return _buildRuntimeTarget(_root(), rid, this.Profile, this.Linkage);
     }
 }
