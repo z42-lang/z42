@@ -199,24 +199,6 @@ pub(super) fn run_ref_writebacks(frame: &Frame, ctx: &VmContext) -> Result<()> {
     frame.write_back(|kind, value| store_thru_ref(kind, value, ctx))
 }
 
-/// Find the index into `func.exception_table` of the first handler whose try
-/// region covers `block_idx` AND whose declared `catch_type` matches the thrown
-/// value's class (with subclass walk via the type registry).
-///
-/// catch-by-generic-type : catch_type semantics —
-///   None       — wildcard (user wrote `catch { }` / `catch (e)`); always matches.
-///   Some("*")  — synthetic finally fallthrough catchall (compiler-generated
-///                when there is no user catch but a finally block exists).
-///   Some(t)    — typed catch; matches when the thrown value is an instance of
-///                class `t` or any of its subclasses (sibling lineages skipped).
-///
-/// Source-order is preserved: exception_table entries are written in catch-clause
-/// order by FunctionEmitterStmts; this loop scans them in that order and returns
-/// the first match — matching C# / Java first-source-match-wins semantics.
-///
-/// `thrown` is expected to be a `Value::Object` (z42 throw is restricted to
-/// Exception-derived class instances); non-object throws fall through to the
-/// untyped catches via the wildcard branches above.
 pub(super) fn find_handler(
     ctx: &VmContext,
     func: &Function,
@@ -226,22 +208,13 @@ pub(super) fn find_handler(
     // Binds the type-parameter markers of a `catch (Err<T> e)` in a shared generic body.
     tp_env: crate::exec::type_param_env::TypeParamEnv<'_, '_>,
 ) -> Option<usize> {
-    // A fatal VM error (stack overflow) unwinds past every handler.
-    if crate::exec::stack_guard::is_fatal(ctx) { return None; }
-    for (i, entry) in func.exception_table().iter().enumerate() {
-        let Some(range) = crate::metadata::protected_range(func, entry) else { continue };
-        if !range.contains(&block_idx) { continue; }
-
-        match entry.catch_type.as_deref() {
-            None      => return Some(i),                   // user untyped catch
-            Some("*") => return Some(i),                   // synthetic finally fallthrough
-            Some(target) if crate::exec::ops::exception::matches_typed_catch(
-                ctx, type_registry, thrown, target, func.catch_key(i), tp_env,
-            ) => return Some(i),
-            Some(_) => continue,
-        }
-    }
-    None
+    z42_interp::unwind::handler(
+        func.exception_table(), block_idx, crate::exec::stack_guard::is_fatal(ctx),
+        |entry| crate::metadata::protected_range(func, entry),
+        |i, target| crate::exec::ops::exception::matches_typed_catch(
+            ctx, type_registry, thrown, target, func.catch_key(i), tp_env,
+        ),
+    )
 }
 
 #[cfg(all(test, z42_test_facade))]

@@ -8,6 +8,7 @@ pub mod activation;
 pub mod dispatch;
 pub mod frame;
 pub mod resume;
+pub mod unwind;
 
 
 #[cfg(any(test, feature = "dynamic"))]
@@ -16,7 +17,9 @@ mod component;
 
 /// A continuation may begin halfway through a block. Every subsequent
 /// transfer, including a backedge to that same block, starts at instruction 0.
-#[inline(always)]
+/// Keep a single loop per step type for entry and resume. The block callback
+/// can inline into that loop without duplicating it in the frame constructors.
+#[cfg_attr(not(debug_assertions), inline(never))]
 pub fn dispatch<T>(
     mut block: usize, mut offset: usize, mut step: impl FnMut(usize, usize) -> Result<usize, T>,
 ) -> T {

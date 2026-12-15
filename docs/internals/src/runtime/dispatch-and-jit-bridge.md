@@ -268,14 +268,10 @@ match callee_value {
 
 位置：`exec/call/entry.rs`、`exec/engine/` 与独立的 `z42-interp` / `z42-jit` 后端。
 
-- **interp**：`exec_function` → `exec_instr` match 分发到近 70 个 IR 指令
-  实现。`Value` 是 `Copy` 的 16B tagged enum（见 [object-abi.md](object-abi.md)）。
-  `exec_instr` 内联进执行循环 `exec_function_body`，内联进来的 helper 和分发循环共用一份寄存器分配与栈帧，
-  所以大而少见的分支都是 `#[inline(never)]` 的 helper（对象 / 数组分配、`is` / `as`、静态字段、取地址、
-  反射、值 struct、原生互操作、`Add` 的字符串分支），分支里只留操作数解码和一次直接调用；循环自己的慢路
-  （`ref` 参数 copy-in、异常回卷、内部错误定位、按标签跳转）在 `interp/run/exec_body_cold.rs`。留在内联里的
-  是算术 / 比较 / 拷贝、`Call` / `VCall` / `Builtin` 和字段 / 元素读写——字段与元素读写移出去实测更慢
-  （每次访问多一次调用，写密集循环的代价大于循环变紧的收益）。`func.resolved` 每次激活读一次，不是每条指令一次
+- **interp** 由 `z42-interp/src/activation.rs` 遍历基本块，`dispatch.rs` 按指令调用宿主操作。
+  `Value` 是可复制的 16 字节带标签枚举（见 [object-abi.md](object-abi.md)）。每次激活只读取一次 `func.resolved`。
+  `z42-interp/src/unwind.rs` 按源码顺序选择处理器，区分本地抛出和被调用方传播。只有异常离开当前帧时才写回引用参数。
+  Core 的 `components/bindings/run/exec_body_cold.rs` 提供类型匹配、异常记录、寄存器写入和标签解析。
 - **JIT**：Cranelift 后端把 `Function` **惰性逐函数**编译成 native code（见 [jit.md](jit.md)）；
   加载程序的执行模式由 `LoadOptions.mode` 指定。
   **z42vm CLI 默认 = jit**（built `--features jit`

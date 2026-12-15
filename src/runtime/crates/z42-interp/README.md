@@ -10,6 +10,7 @@
 
 启用 `driver` 时，[driver.rs](src/driver.rs) 管理组件回调、分批执行、单步与 panic 边界。只有 `dynamic` 提供动态组件入口。
 
+- [src/unwind.rs](src/unwind.rs) 按保护范围和声明顺序选择异常处理器，决定捕获深度和引用参数写回时机。
 - [src/control.rs](src/control.rs) 按终结指令选择跳转目标、返回寄存器或异常寄存器。条件读取和缺失标签解析由调用方提供。
 - [src/control_tests.rs](src/control_tests.rs) 覆盖索引命中、目标形态不匹配、错误传播和寄存器保留。
 - [src/lib.rs](src/lib.rs) 定义 `SuperInstr`、单块识别规则和按块排列的 `plan_tails`。无法解析跳转目标时保留空位，避免计划索引与基本块错位。

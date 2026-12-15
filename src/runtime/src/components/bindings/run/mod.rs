@@ -10,7 +10,8 @@ use crate::object::Value;
 use crate::vm::VmContext;
 use anyhow::Result;
 use crate::exec::outcome::ExecOutcome;
-use exec_body_cold::{callee_threw, instruction_exit, label_target, locate_error, throw_here, Unwind};
+use exec_body_cold::{instruction_exit, label_target, locate_error, transfer};
+use z42_interp::unwind::{Origin, Unwind};
 pub use entry::{run, run_returning};
 pub(crate) use exec_support::{exec_function, exec_function_with_type_args, exec_function_from_regs, exec_function_from_receiver_regs};
 use exec_support::{enter_frame, try_osr, run_ref_writebacks, find_handler};
@@ -41,7 +42,7 @@ pub(crate) fn resume_function_body(
     let (start_block, start_instr) = match entry {
         ResumeEntry::At { block_idx, instr_idx } => (block_idx, instr_idx),
         ResumeEntry::ThrowAt { block_idx, thrown } => {
-            match callee_threw(ctx, module, func, &mut frame, block_idx, thrown)? {
+            match transfer(ctx, module, func, &mut frame, Origin::Callee, block_idx, thrown)? {
                 Unwind::Catch(target) => (target, 0),
                 Unwind::Propagate(val) => return Ok(ExecOutcome::Thrown(val)),
             }
@@ -256,7 +257,7 @@ impl<const DEBUG: bool> z42_interp::activation::Host for Activation<'_, '_, '_, 
     }
     fn throw(&mut self, block: &mut usize, reg: u32) -> Result<Option<ExecOutcome>> {
         let value = *self.frame.get(reg)?;
-        Ok(throw_here(self.ctx, self.module, self.func, self.frame, *block, value)?.apply(block))
+        Ok(transfer(self.ctx, self.module, self.func, self.frame, Origin::Explicit, *block, value)?.apply(block, ExecOutcome::Thrown))
     }
     fn backedge(&mut self, target: usize) -> Option<Result<ExecOutcome>> {
         crate::threads::safepoint::check_safepoint(self.ctx);
