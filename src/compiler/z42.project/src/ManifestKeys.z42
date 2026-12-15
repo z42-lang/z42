@@ -43,10 +43,10 @@ public static class ManifestKeys {
     public static string RunTargetKeys() { return "name/include/test/dependencies"; }
     public static string NativeKeys()    { return "dir"; }
     public static string PlatformKeys()  { return "desktop/ios/android/wasm"; }
-    public static string DesktopKeys()   { return "apphost/publish_dir/icon/bundle_id/bin/payload/link"; }
-    public static string IOSKeys()       { return "bundle_id/display_name/version/min_ios/team_id/device_families/capabilities"; }
-    public static string AndroidKeys()   { return "app_id/display_name/version_code/version_name/min_sdk/target_sdk/permissions"; }
-    public static string WasmKeys()      { return "title"; }
+    public static string DesktopKeys()   { return "apphost/export_dir/publish_dir/icon/bundle_id/bin/payload/link"; }
+    public static string IOSKeys()       { return "export_dir/publish_dir/bundle_id/display_name/version/min_ios/team_id/device_families/capabilities"; }
+    public static string AndroidKeys()   { return "export_dir/publish_dir/app_id/display_name/version_code/version_name/min_sdk/target_sdk/permissions"; }
+    public static string WasmKeys()      { return "export_dir/publish_dir/title"; }
     public static string WsRootKeys()    { return "workspace"; }
     public static string WorkspaceKeys() { return "members/exclude/default_members/build/dependencies"; }
     public static string WsBuildKeys()   { return "output_dir/cache_dir/graph"; }
@@ -71,6 +71,7 @@ public static class ManifestKeys {
         ManifestKeys._array(a, root, "example", ManifestKeys.RunTargetKeys());
         TomlValue pf = null;
         if (root.TryGet("platform", ref pf) && pf.IsTable()) {
+            ManifestKeys._platformDirs(a, pf);
             a.Check(pf, "[platform]", ManifestKeys.PlatformKeys());
             a.CheckSub(pf, "desktop", ManifestKeys.DesktopKeys(), "platform.desktop");
             a.CheckSub(pf, "ios",     ManifestKeys.IOSKeys(),     "platform.ios");
@@ -84,6 +85,19 @@ public static class ManifestKeys {
 
     // [run] supplies defaults. A target table can only contain options
     // supported by that host. Audit all tables, including inactive targets.
+    private static void _platformDirs(KeyAudit a, TomlValue pf) {
+        foreach (var family in pf.Keys()) {
+            TomlValue row = pf.Get(family);
+            if (!row.IsTable()) { continue; }
+            foreach (var key in new string[]{ "export_dir", "publish_dir" }) {
+                TomlValue v = null;
+                if (row.TryGet(key, ref v) && !v.IsString()) {
+                    a.Add("[platform." + family + "] " + key + " must be a string");
+                }
+            }
+        }
+    }
+
     private static void _run(KeyAudit a, TomlValue root) {
         TomlValue run = null;
         if (!root.TryGet("run", ref run)) { return; }

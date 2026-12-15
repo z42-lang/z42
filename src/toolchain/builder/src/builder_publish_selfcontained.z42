@@ -46,7 +46,7 @@ int _pubDesktopSelfContained(ParseResult r, TomlValue toml, string tomlPath, str
     if (zpkgSrc.Length == 0) { return 1; }
     string distDir = Path.GetDirectoryName(zpkgSrc);
 
-    string appDir = _pubOutput(r, tomlPath, toml, rid);
+    string appDir = _pubOutput(r, tomlPath, rid);
     DeploymentCopies appPlan = _pubPlanApp(zpkgSrc, Path.Join(appDir, "app.zpkg"));
     string libsOut = Path.Join(appDir, "libs");
     DeploymentCopies depsPlan = null;

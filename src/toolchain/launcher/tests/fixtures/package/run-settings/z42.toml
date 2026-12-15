@@ -16,3 +16,7 @@ device = "abc"
 
 [run.iossim-arm64]
 device = "booted"
+
+[platform.desktop]
+export_dir = "desktop/${rid}"
+publish_dir = "bin/${rid}"

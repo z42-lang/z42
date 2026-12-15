@@ -45,6 +45,7 @@ public static class WasmExport {
                                 string zpkgSrc, ZpkgInfo app, string sdkDir, string workloadDir, bool publish, string[] args = null) {
         string entry = entryOverride.Length > 0 ? entryOverride : app.Entry;
         Directory.Create(outputDir);
+        if (!publish) { File.WriteAllText(Path.Join(outputDir, ".z42-web-project"), "browser-wasm\n"); }
         File.WriteAllBytes(Path.Join(outputDir, "app.zpkg"), app.Data);
         _copyWasmRuntimeConfig(zpkgSrc, outputDir);
         _copyWasmSdk(sdkDir, workloadDir, outputDir);

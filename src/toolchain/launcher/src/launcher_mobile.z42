@@ -10,20 +10,19 @@ using Z42.Workload.Ios;
 
 int _mobileCommand(ParseResult r, bool publish) {
     string rid = r.GetOption("rid");
-    string manifest = _resolveRunManifest(r.GetPositional(0), r.GetOption("package"));
+    string manifest = _resolveProjectManifest(r.GetPositional(0), r.GetOption("package"), publish ? "publish" : "export");
     if (manifest.Length == 0) { return 2; }
-    ProjectManifest pm = _expLoadManifest(rid, manifest);
+    ProjectManifest pm = _expLoadManifest(rid, manifest, publish);
     if (pm == null) { return 2; }
     bool skeleton = !publish && r.GetFlag("skeleton");
-    string root = r.GetOption("output");
-    if (root.Length == 0) { root = publish ? _platformDir(manifest, pm, true, "publish", rid) : _exportRoot(manifest, rid); }
+    string root = _deploymentOutput(pm, manifest, rid, publish, r.GetOption("output"));
     if (!publish && Directory.Exists(root) && Directory.Enumerate(root).Length > 0) {
         ConsoleError.WriteLine("z42 export: refusing to overwrite an existing project: " + root);
         return 2;
     }
     string app = "";
     if (!skeleton) {
-        app = _platformPackage(manifest, pm, r.GetOption("bin"), r.GetFlag("no-build"), true);
+        app = _platformPackage(manifest, pm, r.GetOption("bin"), r.GetFlag("no-build"), true, publish ? "publish" : "export");
         if (app.Length == 0) { return 1; }
     }
     try {
