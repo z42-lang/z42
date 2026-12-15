@@ -78,10 +78,11 @@ impl RuntimeLoader<'_> {
         // 旧槽位与 id 保留（id 永不复用），已缓存的 id 仍指向旧函数。
         self.metadata.funcs.reset_lazy_names();
         *state = Some(loader);
-        self.hooks.invalidate_lookups(self.cache);
+        let retired = self.hooks.invalidate_lookups(self.cache);
         drop(state);
         // cache-ctorless-objnew: a loader swap can make an absent ctor present.
         crate::metadata::dispatch::note_fn_registration();
+        drop(retired);
     }
 
     /// M1 no-eager-merge track: register an already-decoded dependency
@@ -113,9 +114,10 @@ impl RuntimeLoader<'_> {
         let mut state = self.state.lazy_loader.write();
         self.metadata.funcs.reset_lazy_names();
         *state = None;
-        self.hooks.invalidate_lookups(self.cache);
+        let retired = self.hooks.invalidate_lookups(self.cache);
         drop(state);
         crate::metadata::dispatch::note_fn_registration();
+        drop(retired);
     }
 
     /// fix-cross-pkg-subclass-fields : seed the lazy loader's
@@ -208,7 +210,7 @@ impl RuntimeLoader<'_> {
         // Resolution may run host callbacks. Only take the namespace lock afterwards.
         StaticFields::new(&self.metadata.statics, &self.metadata.cctors).forget_owners();
         let mut state = self.state.lazy_loader.write();
-        self.hooks.invalidate_lookups(self.cache);
+        let retired = self.hooks.invalidate_lookups(self.cache);
         let result = prepared.and_then(|prepared| {
             let loader = state.as_mut().ok_or_else(|| {
                 anyhow::anyhow!("{operation}: no lazy loader installed (cannot register loaded module)")
@@ -220,6 +222,7 @@ impl RuntimeLoader<'_> {
             }
         });
         drop(state);
+        drop(retired);
         // Pending type-owner loads can take the loader lock again.
         self.drain_pending_type_loads();
         result

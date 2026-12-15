@@ -51,14 +51,11 @@ impl<K: Eq + std::hash::Hash, V> QueryMemo<K, V> {
 
     /// Reset any front cache in the same critical section as its backing
     /// windows. Releasing owner strings can be much slower than detaching them.
-    pub(super) fn clear(table: &Mutex<Self>, reset_front: impl FnOnce()) {
-        let retired = {
-            let mut memo = table.lock();
-            let retired = std::mem::take(&mut *memo);
-            reset_front();
-            retired
-        };
-        drop(retired);
+    pub(super) fn detach(table: &Mutex<Self>, reset_front: impl FnOnce()) -> Self {
+        let mut memo = table.lock();
+        let retired = std::mem::take(&mut *memo);
+        reset_front();
+        retired
     }
 
     pub(super) fn len(&self) -> usize {
@@ -105,7 +102,10 @@ mod tests {
             put(key, key);
         }
         assert!(table.lock().get(&0).is_none(), "late write promoted a prior key");
-        QueryMemo::clear(&table, || assert!(table.try_lock().is_none()));
+        let retired = QueryMemo::detach(&table, || assert!(table.try_lock().is_none()));
+        assert_eq!(table.lock().len(), 0);
+        assert_eq!(retired.len(), WINDOW + 1);
+        drop(retired);
         assert_eq!(QueryMemo::usage(&table), Some((0, 0)));
     }
 }

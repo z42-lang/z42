@@ -48,10 +48,10 @@ impl InstanceIsa {
         self.generation.load(Ordering::Acquire)
     }
 
-    pub(in crate::metadata) fn clear(&self) {
-        QueryMemo::clear(&self.memo, || {
+    pub(in crate::metadata) fn detach(&self) -> QueryMemo<InstanceKey, bool> {
+        QueryMemo::detach(&self.memo, || {
             self.generation.store(next_generation(), Ordering::Release);
-        });
+        })
     }
 
     pub(in crate::metadata) fn usage(&self) -> Option<(usize, usize)> {

@@ -7,8 +7,10 @@ use crate::{loader::lazy::{LazyLoader, ZpkgCandidate}, metadata::{Function, Modu
 pub(crate) trait LoaderHooks {
     fn loaded(&self, name: String, byte_size: Option<u64>);
 
-    /// Called under the namespace write lock. Only clear synchronized caches.
-    fn invalidate_lookups(&self, local: &crate::metadata::ThreadRuntimeState);
+    /// Detach under the namespace write lock. Release storage after unlocking.
+    fn invalidate_lookups(
+        &self, local: &crate::metadata::ThreadRuntimeState,
+    ) -> Vec<crate::metadata::RetiredLookups>;
 }
 
 #[cfg(test)]
@@ -17,8 +19,10 @@ pub(crate) struct NoopLoadObserver;
 #[cfg(test)]
 impl LoaderHooks for NoopLoadObserver {
     fn loaded(&self, _name: String, _byte_size: Option<u64>) {}
-    fn invalidate_lookups(&self, local: &crate::metadata::ThreadRuntimeState) {
-        local.invalidate_all();
+    fn invalidate_lookups(
+        &self, local: &crate::metadata::ThreadRuntimeState,
+    ) -> Vec<crate::metadata::RetiredLookups> {
+        vec![local.invalidate_all()]
     }
 }
 

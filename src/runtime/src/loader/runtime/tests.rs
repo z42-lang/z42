@@ -13,7 +13,21 @@ fn lookup_and_queue_drain_need_no_vm_heap_or_execution_engine() {
         }),
     );
     let loader = RuntimeLoader::new(&state, &metadata, &cache, &NoopLoadObserver);
+    let seed = |id| {
+        cache.cache_fn_lookup("Pkg.Run", Arc::new(function("Pkg.Run")));
+        assert!(cache.queries().cached_inst_isa(3, id, 7, || Some(true)));
+    };
+    let check_reset = |id| {
+        assert!(cache.cached_fn_lookup("Pkg.Run").is_none());
+        assert_eq!(cache.query_cache_usage().inst_isa, Some((0, 0)));
+        assert!(!cache.queries().cached_inst_isa(3, id, 7, || Some(false)));
+    };
+    seed(1);
     loader.install_lazy_loader(None, 0);
+    check_reset(1);
+    seed(2);
+    assert!(loader.load_module_bytes_into_vm(b"invalid bytecode").is_err());
+    check_reset(2);
     assert!(loader.try_lookup_function("Missing.Run").is_none());
     assert!(loader.try_lookup_type("Missing.Type").is_none());
     loader.enqueue_type_load("Missing.Type");
@@ -21,7 +35,9 @@ fn lookup_and_queue_drain_need_no_vm_heap_or_execution_engine() {
     loader.drain_pending_type_loads();
     assert!(loader.type_load_drain_is_noop(&[]));
     assert!(!metadata.cctors.any_pending());
+    seed(3);
     loader.uninstall_lazy_loader();
+    check_reset(3);
     assert!(state.lazy_loader.read().is_none());
 }
 
@@ -65,11 +81,8 @@ fn context_load_registers_a_private_assembly_and_rejects_inactive_contexts() {
     assert_eq!(loader.context_assemblies(context), [assembly]);
 }
 
-/// A name the entry module defines resolves to that definition; one only a package has
-/// registered resolves to the loaded handle; anything else resolves to nothing.
-#[test]
-fn named_function_prefers_the_entry_module_then_packages() {
-    let function = |name: &str| crate::metadata::Function::new(crate::zpkg::ir::Function {
+fn function(name: &str) -> Function {
+    Function::new(crate::zpkg::ir::Function {
         name: name.to_string(),
         param_count: 0,
         ret_type: "void".to_string(),
@@ -90,7 +103,29 @@ fn named_function_prefers_the_entry_module_then_packages() {
         block_index: Default::default(),
         branch_targets: Vec::new(),
         frame_meta: None,
-    });
+    })
+}
+
+#[test]
+fn detached_bindings_cannot_shadow_or_release_the_next_generation() {
+    let cache = crate::metadata::ThreadRuntimeState::new();
+    let old = Arc::new(function("Pkg.Run"));
+    let witness = Arc::downgrade(&old);
+    cache.cache_fn_lookup("Pkg.Run", old);
+    let retired = NoopLoadObserver.invalidate_lookups(&cache);
+    assert!(cache.cached_fn_lookup("Pkg.Run").is_none());
+    assert!(witness.upgrade().is_some());
+    let current = Arc::new(function("Pkg.Run"));
+    cache.cache_fn_lookup("Pkg.Run", Arc::clone(&current));
+    drop(retired);
+    assert!(witness.upgrade().is_none());
+    assert!(Arc::ptr_eq(&cache.cached_fn_lookup("Pkg.Run").unwrap(), &current));
+}
+
+/// A name the entry module defines resolves to that definition; one only a package has
+/// registered resolves to the loaded handle; anything else resolves to nothing.
+#[test]
+fn named_function_prefers_the_entry_module_then_packages() {
     let entry = function("Entry.Run");
     let func_index = [("Entry.Run".to_string(), 0usize)].into_iter().collect();
     let module = crate::metadata::Module::new(
@@ -115,4 +150,68 @@ fn named_function_prefers_the_entry_module_then_packages() {
     };
     assert!(std::ptr::eq(&*f, &*loaded));
     assert!(ctx.loader().resolve_function("Missing.Run").is_none());
+}
+
+/// Race a namespace reader against repeated in-memory loads. Synchronize only
+/// after the writer acquired the namespace so the probe excludes setup time.
+#[test]
+#[ignore = "namespace contention probe; run alone with --ignored --nocapture"]
+fn namespace_read_wait_during_module_reload() {
+    use crate::metadata::ThreadRuntimeState;
+    use std::{sync::Barrier, time::Instant};
+
+    struct Probe(Barrier);
+    impl LoaderHooks for Probe {
+        fn loaded(&self, _: String, _: Option<u64>) {}
+        fn invalidate_lookups(&self, local: &ThreadRuntimeState) -> Vec<crate::metadata::RetiredLookups> {
+            self.0.wait();
+            vec![local.invalidate_all()]
+        }
+    }
+    static CATALOG: crate::metadata::builtins::BuiltinCatalog =
+        crate::metadata::builtins::BuiltinCatalog::new(&[]);
+    let metadata = crate::metadata::RuntimeState::new(None, &CATALOG);
+    let cache = ThreadRuntimeState::new();
+    let state = crate::loader::LoaderState::new(
+        Arc::new(crate::pal::fs::MemoryFs::new()), crate::loader::FUSION_INPUTS,
+    );
+    let bytes = include_bytes!(concat!(
+        env!("Z42_RUNTIME_DIR"),
+        "/../compiler/z42.package/tests/fixtures/zpkg-format/indexed-minimal/source.zbc"
+    ));
+    RuntimeLoader::new(&state, &metadata, &cache, &NoopLoadObserver).install_lazy_loader(None, 0);
+    let probe = Probe(Barrier::new(2));
+    let loader = RuntimeLoader::new(&state, &metadata, &cache, &probe);
+    let mut waits = Vec::new();
+    let mut loads = Vec::new();
+    for _ in 0..32 {
+        let q = cache.queries();
+        for id in 1..=16_384 {
+            q.cached_type_param_elem(3, id, Some("Lib.Vector"), 0, || (None, None));
+            q.cached_subclass(id, 7, || Some(false));
+            q.cached_inst_isa(3, id, 7, || Some(false));
+        }
+        assert_eq!(cache.query_cache_usage().type_param_elem.unwrap().0, 16_384);
+        let result = std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                probe.0.wait();
+                let start = Instant::now();
+                let guard = state.lazy_loader.read();
+                let wait = start.elapsed();
+                assert!(guard.is_some());
+                assert_eq!(cache.query_cache_usage().type_param_elem, Some((0, 0)));
+                wait
+            });
+            let start = Instant::now();
+            let result = loader.load_module_bytes_into_vm(bytes);
+            loads.push(start.elapsed());
+            waits.push(reader.join().unwrap());
+            result
+        });
+        result.unwrap();
+    }
+    waits.sort_unstable();
+    loads.sort_unstable();
+    println!("read wait p50={:?} p95={:?}, reload p50={:?} p95={:?}",
+        waits[15], waits[30], loads[15], loads[30]);
 }
