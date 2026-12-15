@@ -111,6 +111,8 @@ void _selfcheckRuntimeFixtures(string tree) {
 
 // Independent expectations catch a consistently wrong registry, build and pack.
 void _checkRuntimePlan(string tree) {
+    _gateAssert(_runtimeTargetRid("host") == _detectHostRid() && _runtimeTargetRid("") == _detectHostRid()
+        && _runtimeTargetRid("browser-wasm") == "browser-wasm", "build and package runtime target aliases");
     foreach (var rid in new string[]{ "android-arm64", "android-x64", "ios-arm64", "iossim-arm64", "browser-wasm" }) {
         int archives = 0;
         int providers = 0;

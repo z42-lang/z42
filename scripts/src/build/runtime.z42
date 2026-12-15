@@ -28,6 +28,8 @@ string _rtWasmHost(string root, string profile) {
     return Path.Join(_componentPlatformOut(root, "browser-wasm", profile, false), "host");
 }
 
+string _runtimeTargetRid(string rid) { return rid == "host" || rid.Length == 0 ? _detectHostRid() : rid; }
+
 void _rtCheckTarget(string rid) {
     string category = _ridCategory(rid);
     if (category == "unknown") { throw new CliException("unknown runtime RID: " + rid); }
