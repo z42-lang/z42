@@ -1,0 +1,41 @@
+namespace Z42Launcher;
+
+using Std.IO;
+using Z42.Project;
+using Z42.Build;
+
+// Only explicit publish may execute a user's project. The marker identifies the
+// template family and project, not a trust decision about build scripts.
+bool _checkHost(string dir, string rid, string name, bool publish, string output, bool skeleton) {
+    string verb = publish ? "publish" : "export";
+    if (!publish && (!Directory.Exists(dir) || Directory.Enumerate(dir).Length == 0)) { return true; }
+    string marker = Path.Join(dir, ".z42-project");
+    string[] lines = File.Exists(marker) ? File.ReadAllText(marker).Split("\n") : new string[0];
+    if (lines.Length < 4 || lines[0] != rid || lines[1] != name) {
+        ConsoleError.WriteLine("z42 " + verb + ": expected matching exported project for " + name + " (" + rid + "): " + dir);
+        return false;
+    }
+    if (skeleton && lines[2] != "skeleton") {
+        ConsoleError.WriteLine("z42 export: cannot replace a complete project with a skeleton");
+        return false;
+    }
+    if (publish && (BuildLayout.ContainsPath(dir, output) || BuildLayout.ContainsPath(output, dir))) {
+        ConsoleError.WriteLine("z42 publish: --project-dir and output must be separate");
+        return false;
+    }
+    return true;
+}
+
+// Plan from a fresh tree. Never enumerate the user's IDE caches or unmanaged files.
+void _refreshHost(string stage, string dir, string rid, string name, bool skeleton, string id = "") {
+    Directory.Create(dir);
+    var files = new DeploymentCopies(dir, "host", ".z42-templates-");
+    foreach (var relative in Directory.EnumerateRecursive(stage)) {
+        string source = Path.Join(stage, relative);
+        if (Directory.Exists(source)) { continue; }
+        files.Add(relative.Replace("\\", "/"), source, File.ReadAllBytes(source));
+    }
+    files.ApplyEditable();
+    File.WriteAllTextAtomic(Path.Join(dir, ".z42-project"),
+        rid + "\n" + name + "\n" + (skeleton ? "skeleton" : "complete") + "\n" + id + "\n");
+}

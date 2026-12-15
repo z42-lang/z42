@@ -122,6 +122,11 @@ void PrepareMobile(string sdk) {
         Directory.Create(Path.GetDirectoryName(path));
         File.WriteAllText(path, "fixture");
     }
+    // Stand in for Gradle and return the selected project's build script as the artifact.
+    File.WriteAllText(Path.Join(tooling, "gradlew"), "set -e\nmkdir -p app/build/outputs/apk/release\n"
+        + "cp app/build.gradle app/build/outputs/apk/release/app-release.apk\n");
+    File.WriteAllText(Path.Join(tooling, "gradlew.bat"), "@echo off\r\nmkdir app\\build\\outputs\\apk\\release\r\n"
+        + "copy /Y app\\build.gradle app\\build\\outputs\\apk\\release\\app-release.apk\r\n");
 }
 
 void Main() {

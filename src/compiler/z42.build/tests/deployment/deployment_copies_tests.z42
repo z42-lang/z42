@@ -256,3 +256,24 @@ void test_receipt_and_payload_match_with_and_without_memoized_digests() {
 }
 
 string _digest(byte[] bytes) { return Std.Crypto.Blake3.HashHex(bytes).Substring(0, 32); }
+
+[Test]
+void test_editable_templates_refresh_only_unchanged_files() {
+    string dir = File.CreateTempDir("deployment-editable");
+    try {
+        string source = Path.Join(dir, "source");
+        foreach (var version in new string[]{ "one", "two", "three" }) {
+            File.WriteAllText(source, version);
+            var plan = _plan(dir, "ide");
+            plan.Add("generated", source, Utf8.GetBytes(version));
+            plan.Add("custom", source, Utf8.GetBytes(version));
+            plan.ApplyEditable();
+            Assert.Equal(version, File.ReadAllText(Path.Join(dir, "generated")));
+            if (version == "one") { File.WriteAllText(Path.Join(dir, "custom"), "user"); }
+            Assert.Equal("user", File.ReadAllText(Path.Join(dir, "custom")));
+        }
+        _plan(dir, "ide").ApplyEditable();
+        Assert.False(File.Exists(Path.Join(dir, "generated")));
+        Assert.Equal("user", File.ReadAllText(Path.Join(dir, "custom")));
+    } finally { Directory.Delete(dir, true); }
+}

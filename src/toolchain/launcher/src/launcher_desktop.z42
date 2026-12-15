@@ -5,27 +5,46 @@ using Std.IO;
 using Z42.Project;
 
 // This editable host uses the installed SDK. CMake stages the complete private package directory.
-int _desktopProject(ParseResult r, string rid) {
-    string manifest = _resolveProjectManifest(r.GetPositional(0), r.GetOption("package"), "export");
+int _desktopProject(ParseResult r, string rid, bool publish = false) {
+    string verb = publish ? "publish" : "export";
+    string manifest = _resolveProjectManifest(r.GetPositional(0), r.GetOption("package"), verb);
     if (manifest.Length == 0) { return 2; }
-    ProjectManifest pm = _expLoadManifest("desktop", manifest, false);
+    ProjectManifest pm = _expLoadManifest("desktop", manifest, publish);
     if (pm == null) { return 2; }
-    string output = _deploymentOutput(pm, manifest, rid, false, r.GetOption("output"));
-    if (Directory.Exists(output) && Directory.Enumerate(output).Length > 0) {
-        ConsoleError.WriteLine("z42 export: refusing to overwrite an existing project: " + output);
-        return 2;
-    }
-    string app = _platformPackage(manifest, pm, rid, r.GetOption("bin"), r.GetFlag("no-build"), !r.GetFlag("debug"), "export");
+    string output = _deploymentOutput(pm, manifest, rid, publish, r.GetOption("output"));
+    string dir = publish ? r.GetOption("project-dir") : output;
+    if (!_checkHost(dir, rid, pm.Project.Name, publish, output, false)) { return 2; }
+    string app = _platformPackage(manifest, pm, rid, r.GetOption("bin"), r.GetFlag("no-build"), publish || !r.GetFlag("debug"), verb);
     if (app.Length == 0) { return 1; }
+    string stage = Directory.CreateTempDir("z42-cmake-");
     try {
-        var payload = new PlatformPayload(output, app, _home(), "payload", "payload", true);
+        var payload = new PlatformPayload(dir, app, _home(), "payload", "payload", true);
+        File.WriteAllText(Path.Join(stage, "CMakeLists.txt"), _desktopCmake());
+        File.WriteAllText(Path.Join(stage, "main.cpp"), _desktopSource());
+        _refreshHost(stage, dir, rid, pm.Project.Name, false);
         payload.Apply();
-        File.WriteAllText(Path.Join(output, "CMakeLists.txt"), _desktopCmake());
-        File.WriteAllText(Path.Join(output, "main.cpp"), _desktopSource());
-        File.WriteAllText(Path.Join(output, ".z42-project"), rid + "\n");
+        if (publish) { return _publishCmake(dir, output, stage, app); }
         Console.WriteLine("CMake project: " + output);
         return 0;
-    } catch (Exception e) { ConsoleError.WriteLine("z42 export: " + e.Message); return 1; }
+    } catch (Exception e) { ConsoleError.WriteLine("z42 " + verb + ": " + e.Message); return 1; }
+    finally { Directory.Delete(stage, true); }
+}
+
+int _publishCmake(string dir, string output, string stage, string app) {
+    string build = Path.Join(stage, "build");
+    string bin = Path.Join(stage, "bin");
+    int code = _hostExec(new Process("cmake").Arg("-S").Arg(BuildLayout.Absolute(dir)).Arg("-B").Arg(build)
+        .Arg("-DCMAKE_BUILD_TYPE=Release").Arg("-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=" + bin));
+    if (code != 0) { return code; }
+    code = _hostExec(new Process("cmake").Arg("--build").Arg(build).Arg("--config").Arg("Release").Arg("--target").Arg("app"));
+    if (code != 0) { return code; }
+    string exe = Platform.IsWindows() ? "app.exe" : "app";
+    Directory.Create(output);
+    File.Copy(Path.Join(bin, exe), Path.Join(output, exe));
+    var payload = new PlatformPayload(output, app, _home(), "payload", "payload", true);
+    payload.Apply();
+    Console.WriteLine("Published CMake host: " + output);
+    return 0;
 }
 
 string _desktopCmake() {
