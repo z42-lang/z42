@@ -259,6 +259,90 @@ fn strong_handle_targets_are_enumerated_as_roots() {
 }
 
 #[test]
+fn collector_collapses_adjacent_aliases_without_hiding_handle_slots() {
+    let heap = Heap::default();
+    let a = heap.alloc_array(vec![Value::I64(7)]);
+    let b = heap.alloc_array(vec![Value::I64(7)]);
+    let obj = heap.alloc_object(dummy_type_desc("RootAlias"), vec![], NativeData::None);
+    let targets = [a, a, b, obj, obj, a, Value::I64(7), Value::I64(7)];
+    let slots = targets.map(|target| heap.handle_alloc(&target, GcHandleKind::Strong));
+    let mut seen = Vec::new();
+    heap.for_each_root(&mut |v| seen.push(*v));
+    assert_eq!(seen, targets);
+    let copy = heap.snapshot_roots();
+    assert_eq!(copy, [a, b, obj, a, Value::I64(7), Value::I64(7)]);
+    let weak = [a, b, obj].map(|target| heap.handle_alloc(&target, GcHandleKind::Weak));
+    heap.force_collect();
+    assert!(weak.iter().all(|&s| heap.handle_target(s).is_some()));
+    for slot in slots { heap.handle_free(slot); }
+    heap.force_collect();
+    assert!(weak.iter().all(|&s| heap.handle_target(s).is_none()));
+}
+
+#[test]
+fn aliases_after_the_snapshot_probe_still_keep_the_target_alive() {
+    let heap = Heap::default();
+    for i in 0..12 { heap.handle_alloc(&Value::I64(i), GcHandleKind::Strong); }
+    let array = heap.alloc_array(vec![Value::I64(42)]);
+    let weak = heap.handle_alloc(&array, GcHandleKind::Weak);
+    let a = heap.handle_alloc(&array, GcHandleKind::Strong);
+    let b = heap.handle_alloc(&array, GcHandleKind::Strong);
+    heap.force_collect();
+    assert_eq!(heap.handle_target(weak), Some(array));
+    heap.handle_free(a);
+    heap.handle_free(b);
+    heap.force_collect();
+    assert!(heap.handle_target(weak).is_none());
+}
+
+#[test]
+fn sparse_handle_summary_tracks_word_boundaries_and_reuse() {
+    use GcHandleKind::{Strong, Weak};
+    let heap = Heap::default();
+    let array = heap.alloc_array(vec![Value::I64(42)]);
+    let slots: Vec<_> = (1..=8193).map(|_| heap.handle_alloc(&array, Weak)).collect();
+    let snapshot = || heap.inner.lock().copy_roots();
+    assert!(heap.inner.lock().handle_slab.strong_words.is_empty());
+    for slot in [1, 63, 64, 65, 4095, 4096, 8192] {
+        heap.handle_free(slots[slot - 1]);
+        assert_eq!(heap.handle_alloc(&Value::I64(slot as i64), Strong), slot as u64);
+    }
+    assert_eq!(snapshot(), [1, 63, 64, 65, 4095, 4096, 8192].map(Value::I64));
+    for slot in [64, 4095, 8192] {
+        heap.handle_free(slot);
+        heap.handle_free(slot);
+        assert_eq!(heap.handle_alloc(&array, Weak), slot);
+    }
+    assert_eq!(snapshot(), [1, 63, 65, 4096].map(Value::I64));
+    heap.handle_free(65);
+    assert_eq!(snapshot(), [1, 63, 4096].map(Value::I64));
+    assert_eq!(heap.handle_alloc(&array, Strong), 65);
+    heap.force_collect();
+    assert_eq!(heap.handle_target(8192), Some(array));
+    heap.handle_free(65);
+    heap.force_collect();
+    assert!(heap.handle_target(8192).is_none());
+}
+
+#[test]
+fn dense_handles_can_drain_to_one_high_slot_then_repopulate() {
+    let heap = Heap::default();
+    for i in 1..=4096 {
+        heap.handle_alloc(&Value::I64(i), GcHandleKind::Strong);
+    }
+    assert_eq!(heap.inner.lock().copy_roots().len(), 4096);
+    for i in 1..4096 { heap.handle_free(i); }
+    assert_eq!(heap.inner.lock().copy_roots(), [Value::I64(4096)]);
+    heap.handle_free(4096);
+    assert!(heap.inner.lock().copy_roots().is_empty());
+    for i in 1..=4096 {
+        heap.handle_alloc(&Value::I64(i), GcHandleKind::Strong);
+    }
+    let expected: Vec<_> = (1..=4096).rev().map(Value::I64).collect();
+    assert_eq!(heap.inner.lock().copy_roots(), expected);
+}
+
+#[test]
 fn reused_handle_slots_are_roots_only_while_strong() {
     use crate::gc::types::GcHandleKind::{Strong, Weak};
     let heap = Heap::default();

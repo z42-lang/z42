@@ -64,6 +64,9 @@ struct HandleSlab {
     entries:      Vec<Option<HandleEntry>>,
     free_list:    Vec<u64>,
     strong_slots: Vec<u64>,
+    // One bit per nonempty slot word beyond word zero. Small slabs only
+    // need the first slot word and allocate no summary.
+    strong_words: Vec<u64>,
     strong_count: usize,
 }
 
@@ -89,6 +92,14 @@ impl HandleSlab {
             if self.strong_slots.len() < words {
                 self.strong_slots.resize(words, 0);
             }
+            let word = index >> 6;
+            if word != 0 && self.strong_slots[word] == 0 {
+                let required = (word >> 6) + 1;
+                if self.strong_words.len() < required {
+                    self.strong_words.resize(required, 0);
+                }
+                side_bits::set(&mut self.strong_words, word);
+            }
             side_bits::set(&mut self.strong_slots, index);
         }
         slot
@@ -96,11 +107,22 @@ impl HandleSlab {
 
     /// Visit mark roots in slot order. Only occupied strong slots have a bit.
     fn for_each_strong_target(&self, mut visit: impl FnMut(&Value)) {
-        side_bits::for_each(&self.strong_slots, |index| match &self.entries[index] {
+        if self.strong_count == 0 { return; }
+        let mut target = |index: usize| match &self.entries[index] {
             Some(HandleEntry::StrongObject(g)) => visit(&Value::Object(*g)),
             Some(HandleEntry::StrongArray(g)) => visit(&Value::Array(*g)),
             Some(HandleEntry::StrongAtomic(v)) => visit(v),
             _ => unreachable!("strong handle bitmap contains a non-strong slot"),
+        };
+        // When there is at least one handle per word on average, a second
+        // lookup per occupied word is unlikely to pay for itself.
+        if self.strong_count >= self.strong_slots.len() {
+            side_bits::for_each(&self.strong_slots, target);
+            return;
+        }
+        side_bits::for_each(&self.strong_slots[..1], &mut target);
+        side_bits::for_each(&self.strong_words, |word| {
+            side_bits::for_each(&self.strong_slots[word..=word], |bit| target(word * 64 + bit));
         });
     }
 
@@ -116,6 +138,10 @@ impl HandleSlab {
             if matches!(entry.kind(), GcHandleKind::Strong) {
                 self.strong_count -= 1;
                 side_bits::clear(&mut self.strong_slots, idx);
+                let word = idx >> 6;
+                if word != 0 && self.strong_slots[word] == 0 {
+                    side_bits::clear(&mut self.strong_words, word);
+                }
             }
             self.free_list.push(slot);
         }
