@@ -14,7 +14,7 @@ int _desktopProject(ParseResult r, string rid, bool publish = false) {
     string output = _deploymentOutput(pm, manifest, rid, publish, r.GetOption("output"));
     string dir = publish ? r.GetOption("project-dir") : output;
     if (!_checkHost(dir, rid, pm.Project.Name, publish, output, false)) { return 2; }
-    string app = _platformPackage(manifest, pm, rid, r.GetOption("bin"), r.GetFlag("no-build"), true, verb);
+    string app = _platformPackage(manifest, pm, rid, r.GetOption("bin"), r.GetFlag("no-build"), publish || !r.GetFlag("debug"), verb);
     if (app.Length == 0) { return 1; }
     string stage = Directory.CreateTempDir("z42-cmake-");
     try {

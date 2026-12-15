@@ -335,6 +335,14 @@ CPU 采样和堆分析由可选的 profiler 组件提供。静态组装时按需
 
 ---
 
+## 浏览器与 Node 的源码断点
+
+浏览器运行时包的 `native/` 提供可重链接的静态归档。`link/link.mjs --debugger` 选择带探针的核心与独立调试组件。默认模块不导出 `z42_web_breakpoint`，也不导入 `z42.debug_stop`。
+
+在加载带符号的 Debug 应用前，向 `new Z42VM(options)` 传入 `breakpoints: [{file: "包名:/路径.z42", line: 3}]`。未链接调试组件时设置断点会抛出 `Z42VMFeatureOff`。断点只匹配行表中的准确文件和行号。使用 `onBreakpoint(stop)` 同步接收 `file`、`line`、`column`、`functionName`。省略回调时绑定层执行 JavaScript 的 `debugger` 语句。
+
+回调返回后解释器继续执行。不要在回调内重新进入虚拟机或销毁宿主。浏览器调试不启动 DAP 服务。
+
 ## 当前不支持
 
 这些是**现在就会碰到的边界**，不是路线图：

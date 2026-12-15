@@ -98,6 +98,21 @@ pub unsafe extern "C" fn z42_host_shutdown(host: *mut Z42Host) -> Z42HostStatus 
     })
 }
 
+/// Register a breakpoint before the Web host loads its applications.
+/// The JS adapter passes a NUL-terminated UTF-8 string valid for this call.
+#[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn z42_web_breakpoint(host: *mut Z42Host, file: *const c_char, line: u32) -> Z42HostStatus {
+    guard(|| {
+        if file.is_null() { return set_error(Z42HostStatus::BadConfig, "missing source file"); }
+        // SAFETY: The binding owns the input allocation until this function returns.
+        let Ok(file) = unsafe { std::ffi::CStr::from_ptr(file) }.to_str() else {
+            return set_error(Z42HostStatus::BadConfig, "invalid UTF-8 source file");
+        };
+        respond("z42_web_breakpoint", session::breakpoint(host as usize, file, line), |_| {})
+    })
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn z42_host_load_bytes(
     host: *mut Z42Host,

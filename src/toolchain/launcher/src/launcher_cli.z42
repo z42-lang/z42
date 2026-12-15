@@ -114,8 +114,8 @@ SubcommandRouter _launcherRoot() {
     exp.AddFlag("skeleton", "", "generate a mobile project without the runtime or app");
     exp.AddFlag("no-install", "", "use installed browser components or generate the project skeleton offline (wasm only)");
     exp.AddOption("base-url", "", "release mirror for browser components (wasm only)", "");
-    exp.AddFlag("no-build", "", "export the already-built zpkg as-is (default: compile release first, "
-        + "rebuilding only what changed)");
+    exp.AddFlag("debug", "", "export a packed Debug application with source locations (default: Release)");
+    exp.AddFlag("no-build", "", "reuse a packed application from the selected profile");
     root.Add("export", "generate a desktop, mobile or Web project", exp);
 
     root.AddRouter("workload", "install / list / uninstall platform workloads", _workloadRouter());

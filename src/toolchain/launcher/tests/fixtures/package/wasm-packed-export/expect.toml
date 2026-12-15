@@ -13,6 +13,30 @@ args = ["build", "app/z42.toml"]
 exit = 0
 
 [[step]]
+args = ["export", "app", "--rid", "browser-wasm", "--debug", "--no-build", "--no-install", "-o", "debug-missing"]
+exit = 1
+stderr_contains = ["missing debug application package"]
+absent = ["debug-missing"]
+
+[[step]]
+args = ["export", "app", "--rid", "browser-wasm", "--debug", "--no-install", "-o", "debug-web"]
+exit = 0
+same_bytes = [["app/build/debug/dist/packed/wasm-export.zpkg", "debug-web/app.zpkg"]]
+exists = ["app/build/debug/dist/Main.zbc"]
+absent = ["debug-web/app.runtimeconfig.toml", "app/build/release/dist/wasm-export.zpkg"]
+
+[[step]]
+args = ["export", "app", "--rid", "host", "--debug", "--no-build", "-o", "debug-host"]
+exit = 0
+same_bytes = [["debug-web/app.zpkg", "debug-host/payload/app.zpkg"]]
+
+[[step]]
+args = ["export", "app", "--rid", "android-arm64", "--debug", "--skeleton", "-o", "bad-skeleton"]
+exit = 2
+stderr_contains = ["--debug"]
+absent = ["bad-skeleton"]
+
+[[step]]
 args = ["export", "app/z42.toml", "--rid", "browser-wasm", "--output", "web-nobuild", "--no-build"]
 exit = 1
 stderr_contains = ["missing release application package"]

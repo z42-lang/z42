@@ -4,7 +4,7 @@ use core::ffi::c_void;
 
 type Entry = unsafe extern "C" fn() -> *const c_void;
 #[repr(C)]
-#[cfg(profiler)]
+#[cfg(any(profiler, debugger))]
 struct ComponentId([u8; 16]);
 
 extern "C" {
@@ -12,7 +12,9 @@ extern "C" {
     fn z42_native_register_static(name: *const u8, entry: Entry) -> u32;
     #[cfg(profiler)]
     fn z42_profiler_init() -> *const c_void;
-    #[cfg(profiler)]
+    #[cfg(debugger)]
+    fn z42_debugger_init() -> *const c_void;
+    #[cfg(any(profiler, debugger))]
     fn z42_component_register_static(id: ComponentId, init: Entry) -> u32;
 }
 
@@ -22,6 +24,10 @@ pub extern "C" fn z42_web_init() -> u32 {
     unsafe {
         #[cfg(profiler)]
         if z42_component_register_static(ComponentId(*b"z42.profiler.v1\0"), z42_profiler_init) != 0 {
+            return 1;
+        }
+        #[cfg(debugger)]
+        if z42_component_register_static(ComponentId(*b"z42.debugger.v1\0"), z42_debugger_init) != 0 {
             return 1;
         }
         z42_native_register_static(b"z42_compression\0".as_ptr(), z42_compression_module)

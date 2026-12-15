@@ -20,6 +20,10 @@ export type FileResolverFn = (fileName: string, kind: FileKind) => Uint8Array | 
 export type FileResolver = FileResolverFn | { resolve: FileResolverFn };
 
 export interface Z42VMOptions {
+    /** Requires --debugger and line information in the package. */
+    breakpoints?: { file: string; line: number }[];
+    /** Synchronous notification. Without a handler the adapter invokes debugger. */
+    onBreakpoint?: (stop: { file: string; line: number; column: number; functionName: string }) => void;
     /** Resolves stdlib + user zpkgs. See `stdlib-resolver.js` for built-ins. */
     fileResolver?: FileResolver;
     /** Receives `Console.WriteLine` output. Called once per write. */

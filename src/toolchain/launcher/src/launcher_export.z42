@@ -28,7 +28,7 @@ void _cmdWeb(ParseResult r, bool publish) {
             Environment.Exit(2); return;
         }
     }
-    string app = _platformPackage(manifest, pm, "browser-wasm", r.GetOption("bin"), r.GetFlag("no-build"), true, publish ? "publish" : "export");
+    string app = _platformPackage(manifest, pm, "browser-wasm", r.GetOption("bin"), r.GetFlag("no-build"), publish || !r.GetFlag("debug"), publish ? "publish" : "export");
     if (app.Length == 0) { return; }
     try {
         _webHost(pm, app, output, publish, r.GetOption("entry"), r.GetFlag("no-install"),
@@ -129,6 +129,7 @@ bool _deploymentOptions(ParseResult r, string cat, bool publish) {
         error = "--project-dir uses the exported host; omit --self-contained, --entry, --app-id and --bundle-id";
     }
     else if (publish && r.GetOption("rid") == "iossim-arm64") { error = "use ios-arm64 to archive a device application"; }
+    else if (!publish && r.GetFlag("skeleton") && r.GetFlag("debug")) { error = "--debug requires an application, not --skeleton"; }
     else if (!publish && r.GetFlag("skeleton") && (r.GetFlag("no-build") || r.GetOption("bin").Length > 0)) {
         error = "--skeleton cannot be combined with --no-build or --bin";
     }

@@ -927,8 +927,11 @@ fn no_mangle_attr(attrs: &[Attribute]) -> Option<bool> {
 
 /// Core/component C headers whose `z42_*` function declarations must match production exports 1:1.
 const CORE_C_HEADERS: &[&str] = &["z42_abi.h", "z42_host.h", "z42_native.h", "z42_components.h"];
-/// Private `z42_*` dynamic-load entry points that are intentionally omitted from public C headers.
-const INTERNAL_C_EXPORTS: &[(&str, &str)] = &[("src/cli.rs", "z42_main_v1")];
+/// Private `z42_*` adapter entry points that are intentionally omitted from public C headers.
+const INTERNAL_C_EXPORTS: &[(&str, &str)] = &[
+    ("src/cli.rs", "z42_main_v1"),
+    ("src/host/ffi.rs", "z42_web_breakpoint"),
+];
 
 fn strip_c_comments(src: &str) -> String {
     let bytes = src.as_bytes();

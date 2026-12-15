@@ -20,7 +20,7 @@ int _mobileCommand(ParseResult r, bool publish) {
     else if (!_checkHost(dir, rid, pm.Project.Name, publish, root, skeleton)) { return 2; }
     string app = "";
     if (!skeleton) {
-        app = _platformPackage(manifest, pm, rid, r.GetOption("bin"), r.GetFlag("no-build"), true, publish ? "publish" : "export");
+        app = _platformPackage(manifest, pm, rid, r.GetOption("bin"), r.GetFlag("no-build"), publish || !r.GetFlag("debug"), publish ? "publish" : "export");
         if (app.Length == 0) { return 1; }
     }
     try {
