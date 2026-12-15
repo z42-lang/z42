@@ -295,3 +295,22 @@ fn oversized_request_leaves_the_wide_pool_untouched() {
     pool.give(oversized);
     assert_eq!(idle(&pool), before);
 }
+
+#[test]
+fn gather_respects_frame_width_and_recycles_on_invalid_index() {
+    let pool = RegPool::default();
+    let values = [Value::I64(9)];
+    let args = CallArgs::Receiver { receiver: Value::Bool(true), regs: &values, indices: &[0, 0, 1] };
+    for width in 0..=3 {
+        let regs = pool.prepare(width, args).unwrap();
+        assert_eq!(regs, [Value::Bool(true), values[0], values[0]][..width]);
+        pool.give(regs);
+    }
+    for width in [4, SMALL + 1] {
+        pool.give(pool.take(width));
+        let before = idle(&pool);
+        assert_eq!(pool.prepare(width, args).unwrap_err().to_string(), "undefined register %1");
+        assert_eq!(idle(&pool), before);
+        assert_eq!(pool.take(width), vec![Value::Null; width]);
+    }
+}

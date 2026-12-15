@@ -92,26 +92,26 @@ impl RegPool {
     #[inline(always)]
     pub(crate) fn prepare(&self, need: usize, args: CallArgs<'_>) -> anyhow::Result<Vec<Value>> {
         let mut file = self.checkout(need);
+        file.reserve(need);
         match args {
             CallArgs::Values(values) => {
-                file.reserve(need);
                 file.extend_from_slice(&values[..need.min(values.len())]);
-                file.resize(need, Value::Null);
             }
             CallArgs::Registers { regs, indices } | CallArgs::Receiver { regs, indices, .. } => {
-                file.resize(need, Value::Null);
-                let mut destinations = file.iter_mut();
                 if let CallArgs::Receiver { receiver, .. } = args {
-                    if let Some(first) = destinations.next() { *first = receiver; }
+                    if need != 0 { file.push(receiver); }
                 }
-                for (dst, &r) in destinations.zip(indices) {
+                // OSR can truncate the arguments. Never read indices past its frame.
+                for &r in indices.iter().take(need - file.len()) {
                     let Some(&value) = regs.get(r as usize) else {
+                        self.give(file);
                         anyhow::bail!("undefined register %{r}");
                     };
-                    *dst = value;
+                    file.push(value);
                 }
             }
         };
+        file.resize(need, Value::Null);
         Ok(file)
     }
 
