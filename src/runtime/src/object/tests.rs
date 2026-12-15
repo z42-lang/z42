@@ -828,3 +828,55 @@ fn is_ctor_member_rejects_ordinary_methods() {
     // Nor is the enclosing type's name, for a nested type.
     assert!(!TypeDesc::is_ctor_member("Demo.Outer+Inner", "Outer"));
 }
+
+#[test]
+fn tracing_and_sweep_follow_the_same_active_union_edges() {
+    use crate::zpkg::ir::{UnionLayoutDesc, UnionLayoutEntry, UnionLayoutNode, CLASS_FLAG_STRUCT};
+    let plan = Arc::new(UnionLayoutDesc {
+        nodes: Box::new([UnionLayoutNode {
+            size: 16, align: 8, tag_bytes: 1, reference_count: 1,
+            cases: Box::new([Box::new([]), Box::new([UnionLayoutEntry { offset: 8, slot: 0, child: None }])]),
+        }]),
+    });
+    let leaf = Value::Object(ObjRef::leak(OwnedObject::new(dummy_type_desc("Leaf"), 0)));
+    for (shape, cold) in [
+        ("class", TypeDescCold {
+            composed_object_layout: Some(Arc::new(ObjectLayout {
+                size: 24, ref_cells: Box::new([0]), union_refs: Box::new([(8, plan.clone())]),
+                ..Default::default()
+            })), ..Default::default()
+        }),
+        ("embedded", TypeDescCold {
+            struct_layout: Some(Arc::new(StructTypeLayout {
+                size: 24, ref_offsets: Box::new([0]),
+                embedded_unions: Box::new([EmbeddedUnion { offset: 8, first_ref: 1, plan: plan.clone() }]),
+                ..Default::default()
+            })), ..Default::default()
+        }),
+        ("boxed", TypeDescCold {
+            struct_layout: Some(Arc::new(StructTypeLayout {
+                size: 16, ref_offsets: Box::new([8]), union_layout: Some(plan.clone()),
+                ..Default::default()
+            })), ..Default::default()
+        }),
+    ] {
+        let mut td = dummy_type_desc(shape);
+        let desc = Arc::get_mut(&mut td).unwrap();
+        if shape != "class" { desc.class_flags = CLASS_FLAG_STRUCT; }
+        desc.cold = Some(Box::new(cold));
+        let base = if shape == "boxed" { 0 } else { 8 };
+        let owner = OwnedObject::new(td, base + 16);
+        let cells = owner.cells();
+        for tag in [0, 1] {
+            assert!(cells.store_bits(base, 1, tag));
+            if base != 0 { value::ref_word::store(&cells, 0, &leaf).unwrap(); }
+            value::ref_word::store(&cells, base + 8, &leaf).unwrap();
+            let mut count = 0;
+            owner.visit_refs(&mut |_| count += 1);
+            assert_eq!(count, usize::from(base != 0) + tag as usize, "{shape}");
+            owner.clear_refs_for_sweep();
+            assert_eq!(cells.load_ref_word(base + 8) == 0, tag == 1, "{shape}");
+            owner.visit_refs(&mut |_| panic!("residual edge in {shape}"));
+        }
+    }
+}

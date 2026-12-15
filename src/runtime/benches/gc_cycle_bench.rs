@@ -44,35 +44,34 @@ fn make_type_desc(name: &str) -> Arc<TypeDesc> {
     })
 }
 
+fn link_type() -> Arc<TypeDesc> {
+    use z42::object::{FieldAccess, ObjectLayout, TypeDescCold, TAG_OBJECT};
+    let layout = Arc::new(ObjectLayout {
+        size: 8,
+        field_offsets: Box::new([0]),
+        field_sizes:   Box::new([8]),
+        field_kinds:   Box::new([2]), // StructLeafKind::GcRef
+        ref_cells:     Box::new([0]),
+        union_refs: Box::new([]),
+        tparam_cells:  Box::new([]),
+        field_access:  Box::new([FieldAccess::ref_word(0, TAG_OBJECT)]),
+    });
+    Arc::new(TypeDesc {
+        name: "Cycle".to_string(),
+        base_name: None,
+        class_flags: 0,
+        visibility: 0,
+        fields: Vec::new(),
+        field_index: z42_zpkg::NameIndex::new(),
+        vtable: Vec::new(),
+        vtable_index: z42_zpkg::NameIndex::new(),
+        cold: Some(Box::new(TypeDescCold { composed_object_layout: Some(layout), ..Default::default() })),
+        id: TypeId::UNRESOLVED,
+    })
+}
+
 fn build_cycle_heavy(heap: &Heap, num_cycles: usize) {
-    // unify-object-byte-layout (PR-2/PR-3): `ScriptObject` has no `slots`; a field is
-    // written via `set_field_value` against the type's composed layout. Give `Cycle` one
-    // reference field (slot 0, an 8 B reference word) so `a ⇄ b` forms a real traced cycle.
-    let td = {
-        use z42::object::{FieldAccess, ObjectLayout, TypeDescCold, TAG_OBJECT};
-        let layout = Arc::new(ObjectLayout {
-            size: 8,
-            field_offsets: Box::new([0]),
-            field_sizes:   Box::new([8]),
-            field_kinds:   Box::new([2]), // StructLeafKind::GcRef
-            ref_cells:     Box::new([0]),
-            union_refs: Box::new([]),
-            tparam_cells:  Box::new([]),
-            field_access:  Box::new([FieldAccess::ref_word(0, TAG_OBJECT)]),
-        });
-        Arc::new(TypeDesc {
-            name: "Cycle".to_string(),
-            base_name: None,
-            class_flags: 0,
-            visibility: 0,
-            fields: Vec::new(),
-            field_index: z42_zpkg::NameIndex::new(),
-            vtable: Vec::new(),
-            vtable_index: z42_zpkg::NameIndex::new(),
-            cold: Some(Box::new(TypeDescCold { composed_object_layout: Some(layout), ..Default::default() })),
-            id: TypeId::UNRESOLVED,
-        })
-    };
+    let td = link_type();
     for _ in 0..num_cycles {
         let a = heap.alloc_object(td.clone(), vec![Value::Null], NativeData::None);
         let b = heap.alloc_object(td.clone(), vec![Value::Null], NativeData::None);
@@ -294,14 +293,24 @@ fn bench_sweep_10k_garbage(c: &mut Criterion) {
 
 // Use the same setup and explicit one-shot collection for both modes.
 // A VM-driven request may escalate to a major, which would mix pause kinds.
-fn prepare_churn(mode: GcMode, pinned: usize) -> Heap {
+fn prepare_churn(mode: GcMode, pinned: usize, linked: bool) -> Heap {
     let mut config = z42::config::runtime_config().gc_config();
     config.mode = mode;
     let age = config.promotion_age();
     let heap = Heap::new(config);
     heap.pause();
+    let link = linked.then(link_type);
+    let mut previous = Value::Null;
     for _ in 0..pinned {
-        let v = heap.alloc_object(make_type_desc("OldPinned"), vec![], NativeData::None);
+        let v = if let Some(td) = &link {
+            let owner = heap.alloc_object(td.clone(), vec![Value::Null], NativeData::None);
+            let Value::Object(obj) = owner else { unreachable!() };
+            obj.borrow().set_field_value(0, &previous);
+            previous = owner;
+            owner
+        } else {
+            heap.alloc_object(make_type_desc("OldPinned"), vec![], NativeData::None)
+        };
         heap.pin_root(v);
     }
     heap.resume();
@@ -320,14 +329,15 @@ fn prepare_churn(mode: GcMode, pinned: usize) -> Heap {
 }
 
 fn bench_minor_pauses(c: &mut Criterion) {
-    for (name, mode, pinned, expected) in [
-        ("pure_young_churn_1k", GcMode::GenerationalMarkSweep, 0, GcKind::Minor),
-        ("1k_young_with_10k_pinned_old", GcMode::GenerationalMarkSweep, 10_000, GcKind::Minor),
-        ("baseline_full_collect_10k_old_1k_young", GcMode::StwMarkSweep, 10_000, GcKind::Major),
+    for (name, mode, pinned, linked, expected) in [
+        ("pure_young_churn_1k", GcMode::GenerationalMarkSweep, 0, false, GcKind::Minor),
+        ("1k_young_with_10k_pinned_old", GcMode::GenerationalMarkSweep, 10_000, false, GcKind::Minor),
+        ("1k_young_with_10k_pinned_links", GcMode::GenerationalMarkSweep, 10_000, true, GcKind::Minor),
+        ("baseline_full_collect_10k_old_1k_young", GcMode::StwMarkSweep, 10_000, false, GcKind::Major),
     ] {
         c.bench_function(&format!("gc_minor/{name}"), |b| {
             b.iter_batched_ref(
-                || prepare_churn(mode, pinned),
+                || prepare_churn(mode, pinned, linked),
                 |heap| {
                     let stats = heap.force_collect();
                     assert_eq!(stats.kind, Some(expected));
