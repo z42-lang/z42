@@ -686,5 +686,8 @@ fn fatal_reports_follow_vm_identity_across_workers_and_entries() {
     assert!(second.run_entry(None).unwrap_err().to_string().contains("second entry failure"));
     assert!(stack_guard::take_report(&worker).unwrap().contains("first worker failure"));
     assert!(stack_guard::take_report(first.context()).is_none());
+    assert!(stack_guard::is_fatal(&worker));
+    let _ = stack_guard::fatal_error(&worker, "after consumption");
+    assert!(stack_guard::report(first.context()).is_none());
     assert!(stack_guard::take_report(second.context()).unwrap().contains("second entry failure"));
 }

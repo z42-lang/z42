@@ -29,7 +29,7 @@ pub struct ThreadExecState {
     struct_len: AtomicUsize,
     transient_len: AtomicUsize,
     /// Owner-thread source; zero is reserved for a frame that has taken no id.
-    pub next_frame_id: AtomicU32,
+    next_frame_id: AtomicU32,
     /// True while executing inside an uninterruptible cancellation shield (`using` async Dispose).
     cancel_shield: AtomicBool,
     /// Strictly non-nested `TaskId` (`0` outside scheduler task quantum).
@@ -42,10 +42,33 @@ pub struct ThreadExecState {
     ambient_deadline_ns: AtomicI64,
     /// Active `CancelNodeId` (`0` = none) when `Cancellation` is used outside a scheduled `Task`.
     ambient_cancel_node: AtomicU64,
-    pub jit_head: JitHead,
+    jit_head: JitHead,
 }
 
 impl ThreadExecState {
+    pub(crate) const STACK_LIMIT_OFFSET: usize = std::mem::offset_of!(Self, jit_head.stack_limit);
+    pub(crate) const CCTORS_OFFSET: usize = std::mem::offset_of!(Self, jit_head.cctors);
+    pub(crate) const ASYNC_PENDING_OFFSET: usize = std::mem::offset_of!(Self, jit_head.async_pending);
+
+    pub(super) fn install_stack_limit(&self) {
+        self.jit_head.stack_limit.store(super::stack_guard::limit(), Ordering::Relaxed);
+    }
+
+    #[cfg(all(test, feature = "jit"))]
+    pub(super) fn stack_limit_for_test(&self) -> usize {
+        self.jit_head.stack_limit.load(Ordering::Relaxed)
+    }
+
+    #[cfg(all(test, feature = "jit"))]
+    pub(super) fn force_stack_overflow_for_test(&self) {
+        self.jit_head.stack_limit.store(usize::MAX, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(super) fn peek_frame_id_for_test(&self) -> u32 {
+        self.next_frame_id.load(Ordering::Relaxed)
+    }
+
     /// Take a register file of the requested length, initialized to `Null`.
     /// Call only from the thread driving this execution context.
     #[inline]
@@ -192,26 +215,26 @@ impl ThreadExecState {
 /// the context's ThreadLocalState (the interpreter decrements it too) and is
 /// addressed by [`crate::vm::VM_CONTEXT_SAFEPOINT_SKIP_OFFSET`].
 #[repr(C)]
-pub struct JitHead {
+struct JitHead {
     /// Lowest stack address a JIT function may start at: `exec::stack_guard::limit()`
     /// of the thread driving this context, stored at its bottom frame push
     /// (`push_frame` → `EngineGuards::install`), i.e. before any compiled code
     /// runs on it. `0` until then (`sp < 0` never holds: no check). Written and
     /// read by the owner thread only; atomic only to keep the context `Sync`.
-    pub stack_limit: std::sync::atomic::AtomicUsize,
+    stack_limit: std::sync::atomic::AtomicUsize,
     /// `Arc::as_ptr(cctors)` — stable for the core's life, set at
     /// construction.
-    pub cctors: *const crate::metadata::statics::CctorRegistry,
+    cctors: *const crate::metadata::statics::CctorRegistry,
     /// `1` while an async continuation chain is stored in `ThreadExecState::async_cont`;
     /// read directly by JIT-compiled `__async_suspend` / `__sync_await` fast paths.
-    pub async_pending: AtomicU8,
+    async_pending: AtomicU8,
     /// The registered neutral tier header (null until installed):
     /// taken at construction, published by the tier installer for the
     /// installing context, and refreshed at the bottom frame push for a context
     /// that existed before the install. Points into the core this context keeps
     /// alive. Published with release ordering and borrowed with acquire ordering.
     #[cfg(feature = "jit")]
-    pub(super) jit: std::sync::atomic::AtomicPtr<crate::exec::engine::TierApi>,
+    jit: std::sync::atomic::AtomicPtr<crate::exec::engine::TierApi>,
 }
 
 // SAFETY: `cctors` points into the `Arc<CctorRegistry>` the context's own core
