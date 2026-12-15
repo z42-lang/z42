@@ -29,6 +29,8 @@ int _selfcheckRuntimeCargo() {
         _runtimeCargoExpect(_componentAliasProc(tree, "z42-static-" + platform).Arg("--offline"), platform + " static");
     }
     _runtimeCargoExpect(_componentAliasProc(tree, "z42-static-wasm").Arg("--offline"), "wasm static");
+    _runtimeCargoExpect(_componentAliasProc(tree, "z42-static-wasm-debug").Arg("--offline"), "wasm debug core");
+    _runtimeCargoExpect(_componentAliasProc(tree, "z42-static-wasm-debugger").Arg("--offline"), "wasm debugger");
     int stat = _componentBuildStaticLibraries(tree, _detectHostRid(), "release");
     if (stat != 0) { throw new Exception("runtime Cargo aliases: static archive build failed"); }
     _runtimeCargoExpect(_componentAliasProc(tree, "z42-test-dyn").Arg("--workspace").Arg("--doc")
@@ -59,7 +61,7 @@ string _runtimeCargoFixture(string root, string tree) {
             "[package]\nname = \"" + name + "\"\nversion = \"0.0.0\"\nedition = \"2021\"\n"
             + "[features]\ndesktop-dynamic = []\ndesktop-static = []\nstatic-embedding = []\ndynamic = []\ncli = []\ninterp = []\nexternal-interp = []\njit = []\n"
             + ((name == "z42-compression" || name == "z42-crypto") ? "backend = []\n" : "")
-            + "android = []\nios = []\nandroid-static = []\nios-static = []\niossim-static = []\nwasm-static = []\nshared-core = []\nnative-interop = []\nnet = []\n"
+            + "android = []\nios = []\nandroid-static = []\nios-static = []\niossim-static = []\nwasm-static = []\ndebugger-hooks = []\nshared-core = []\nnative-interop = []\nnet = []\n"
             + (name == "z42" ? "[[example]]\nname = \"z42\"\npath = \"src/lib.rs\"\ncrate-type = [\"staticlib\"]\n" : "")
             + (name != "z42-interp" ? "[lib]\ncrate-type = [\"rlib\", \"cdylib\"]\n" : ""));
         File.WriteAllText(Path.Join(crate, "src/lib.rs"),

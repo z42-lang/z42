@@ -535,7 +535,8 @@ $ z42 doc --zdoc ./api/z42.random.zdoc Std.Random.Random --members
 | `--bundle-id <id>` | iOS `CFBundleIdentifier`（仅 ios） |
 | `--app-id <id>` | Android application ID（仅 android） |
 | `--entry <Type.Method>` | wasm 入口点，如 `Hello.Main`（仅 wasm） |
-| `--no-build` | 直接导出已构建的 zpkg（默认先执行一次 release 增量构建，与 `z42 publish` 一致） |
+| `--debug` | 导出带源码位置的 Debug Packed 应用，默认使用 Release。不能与 `--skeleton` 同用 |
+| `--no-build` | 复用所选配置的 Packed 包。默认 Debug 布局使用 `dist/packed/`，Release 或显式 `pack = true` 使用 `dist/` |
 | `--no-install` | 只使用本机已有的 Wasm 组件。组件缺失时生成可离线编辑的工程骨架（仅 wasm） |
 | `--base-url <url>` | 下载 Wasm 组件所用的发行索引根地址（仅 wasm） |
 
@@ -557,6 +558,8 @@ z42 export ios: bundle_id required — add [platform.ios] bundle_id in ./z42.tom
 
 浏览器导出默认选用当前 SDK 对应的 Wasm workload 和运行时，可用 `--sdk-ver` 指定版本。
 缺少组件时会自动下载，安装失败时导出报错。仅需工程骨架时用 `--no-install`。
+`--debug` 保留应用脚本行号。要启用浏览器断点，在导出目录运行 `node link/link.mjs <native目录> z42.wasm --debugger`。链接器使用调试版核心 `debug/libz42.a`、`debug/libz42_debugger.a` 和压缩组件，可同时指定 `--profiler`。默认链接使用 `libz42.a` 和压缩组件。运行时与归档应来自相同版本的 SDK。
+
 导出结果可用 [`z42d serve`](cli-z42c-z42b.md#z42d-serve-directory) 本地预览。
 
 ## `z42 workload install|list|uninstall`

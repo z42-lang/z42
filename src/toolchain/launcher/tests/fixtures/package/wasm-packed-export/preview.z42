@@ -137,6 +137,12 @@ void Main() {
     Export(sdk, args[1], "warm", mirror).Run().EnsureSuccess();
     Verify(File.Exists("warm/z42.wasm"), "export did not reuse installed components");
     Verify(File.Exists("warm/link/link.mjs") && File.Exists("warm/link/components.rs"), "missing linker inputs");
+    string link = Path.Join(sdk, "runtimes/1.2.3/workloads/wasm/link");
+    File.WriteAllText(Path.Join(link, "link.mjs"), "// upgraded");
+    File.WriteAllText("warm/link/components.rs", "// local");
+    Export(sdk, args[1], "warm", mirror).Run().EnsureSuccess();
+    Verify(File.ReadAllText("warm/link/link.mjs") == "// upgraded", "stale linker");
+    Verify(File.ReadAllText("warm/link/components.rs") == "// local", "overwrote local linker edits");
     VerifyPreview(sdk, args[1]);
     PrepareMobile(sdk);
     Console.WriteLine("browser export and preview passed");

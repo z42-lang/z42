@@ -47,30 +47,35 @@ public static class WasmExport {
         Directory.Create(outputDir);
         _copyWasmSdk(sdkDir, workloadDir, outputDir);
         string linker = Path.Join(workloadDir, "link");
-        if (!publish && Directory.Exists(linker)) {
-            string dest = Path.Join(outputDir, "link");
-            Directory.Create(dest);
-            foreach (var name in new string[]{ "link.mjs", "components.rs" }) {
-                string target = Path.Join(dest, name);
-                if (!File.Exists(target)) { File.Copy(Path.Join(linker, name), target); }
-            }
-        }
         Directory.Create(Path.Join(outputDir, "libs"));
         File.WriteAllTextAtomic(Path.Join(outputDir, "libs/files.json"), JsonValue.Stringify(libraries));
         bool config = File.Exists(Path.Join(outputDir, "app.runtimeconfig.toml"));
-        _writeWebPages(outputDir, publish, _wasmHtml(title), _wasmJs(entry, args, config), entry);
+        _writeWebPages(outputDir, publish, _wasmHtml(title), _wasmJs(entry, args, config), entry, linker);
     }
 }
 
-// Track the two templates independently. A legacy project has no fingerprints,
+// Track editable files independently. A legacy project has no fingerprints,
 // so existing pages must be treated as user-owned.
-void _writeWebPages(string dir, bool publish, string html, string js, string entry) {
+void _writeWebPages(string dir, bool publish, string html, string js, string entry, string linker) {
     string marker = Path.Join(dir, ".z42-web-project");
     string[] old = !publish && File.Exists(marker) ? File.ReadAllText(marker).Split("\n") : new string[0];
     bool known = old.Length >= 3 && old[0] == "browser-wasm";
     string page = _refreshWebFile(dir, "index.html", html, publish, known ? old[1] : "");
     string runner = _refreshWebFile(dir, "index.js", js, publish, known ? old[2] : "");
-    if (!publish) { File.WriteAllTextAtomic(marker, "browser-wasm\n" + page + "\n" + runner + "\n"); }
+    if (!publish) {
+        string hashes = "browser-wasm\n" + page + "\n" + runner + "\n";
+        int index = 3;
+        foreach (var name in new string[]{ "link.mjs", "components.rs" }) {
+            string hash = known && old.Length > index ? old[index] : "";
+            if (Directory.Exists(linker)) {
+                Directory.Create(Path.Join(dir, "link"));
+                hash = _refreshWebFile(dir, "link/" + name, File.ReadAllText(Path.Join(linker, name)), false, hash);
+            }
+            hashes = hashes + hash + "\n";
+            index++;
+        }
+        File.WriteAllTextAtomic(marker, hashes);
+    }
     if (runner.Length == 0) {
         Console.WriteLine("  ✓ app.zpkg  Check the entry in your index.js (requested: " + entry + ")");
     } else {

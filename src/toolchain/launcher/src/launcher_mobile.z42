@@ -21,7 +21,7 @@ int _mobileCommand(ParseResult r, bool publish) {
     string dir = publish ? _platformDir(manifest, pm, true, "projects", rid) : root;
     string app = "";
     if (!skeleton) {
-        app = _platformPackage(manifest, pm, r.GetOption("bin"), r.GetFlag("no-build"), true, publish ? "publish" : "export");
+        app = _platformPackage(manifest, pm, r.GetOption("bin"), r.GetFlag("no-build"), publish || !r.GetFlag("debug"), publish ? "publish" : "export");
         if (app.Length == 0) { return 1; }
     }
     try {
