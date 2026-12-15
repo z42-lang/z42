@@ -75,6 +75,12 @@ void _rtEmitRuntimeManifest(string pkgDir, string rid, string profile, string ve
         l.Add("");
     }
 
+    if (rid == "browser-wasm") {
+        l.Add("[link.debugger]");
+        l.Add("core = \"native/debug/libz42.a\"");
+        l.Add("component = \"native/debug/libz42_debugger.a\"");
+        l.Add("");
+    }
     l.Add("[assets]");
     List<string> headers = new List<string>();
     foreach (var h in _runtimePublicHeaders()) {

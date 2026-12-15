@@ -136,6 +136,24 @@ impl DebuggerBackend for CabiDebuggerBackend {
         decode_stop_reason(code)
     }
 
+    // No other thread can drive the controller on the single-threaded Web host.
+    // Deliver the owned snapshot synchronously and resume when JS returns.
+    #[cfg(target_arch = "wasm32")]
+    fn stopped(&self, _: DebugThread, _: DebugStopReason, snapshot: DebugSnapshot) {
+        #[link(wasm_import_module = "z42")]
+        unsafe extern "C" {
+            fn debug_stop(file: *const u8, size: usize, line: u32, column: u32, name: *const u8, len: usize);
+        }
+        if let Some(frame) = snapshot.stack.last() {
+            // SAFETY: JS copies both UTF-8 slices before returning.
+            unsafe {
+                debug_stop(frame.file.as_ptr(), frame.file.len(), frame.line, frame.column,
+                    frame.func_name.as_ptr(), frame.func_name.len());
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn stopped(&self, thread: DebugThread, reason: DebugStopReason, snapshot: DebugSnapshot) {
         let info = DebugThreadInfo {
             thread_id: thread.id.get(),

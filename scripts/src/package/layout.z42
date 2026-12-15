@@ -156,6 +156,8 @@ void _plRuntimeWasm(_PkgLayout L) {
     _plStaticComponents(L, "browser-wasm");
     _plRuntimeHeaders(L, "native/include");
     L.HasFile("native/z42.wasm");
+    L.HasFile("native/debug/libz42.a");
+    L.HasFile("native/debug/libz42_debugger.a");
     foreach (var host in new string[]{ "pkg-web", "pkg-nodejs" }) {
         L.HasFile(host + "/z42.js");
         L.HasFile(host + "/z42.wasm");
@@ -168,6 +170,7 @@ void _plRuntimeWasm(_PkgLayout L) {
     L.Expect(vc == 0, "z42.wasm 通过 wasm-tools validate",
         vc == 127 ? "wasm-tools 未安装（cargo install wasm-tools --locked）" : "exit " + vc.ToString());
     string moduleText = _cmdOut("wasm-tools", new string[]{ "print", wasm });
+    L.Expect(!moduleText.Contains("z42_web_breakpoint") && !moduleText.Contains("debug_stop"), "default Wasm excludes debugger hooks", "debug probe present");
     foreach (var symbol in new string[]{ "z42_host_initialize", "z42_host_run_app", "z42_host_invoke", "z42_host_shutdown" }) {
         L.Expect(moduleText.Contains("(export \"" + symbol + "\""), "Wasm C ABI " + symbol, "missing export");
     }

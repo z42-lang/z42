@@ -20,7 +20,7 @@ void _cmdWeb(ParseResult r, bool publish) {
     ProjectManifest pm = _expLoadManifest("wasm", manifest, publish);
     if (pm == null) { return; }
     string output = _deploymentOutput(pm, manifest, "browser-wasm", publish, r.GetOption("output"));
-    string app = _platformPackage(manifest, pm, "browser-wasm", r.GetOption("bin"), r.GetFlag("no-build"), true, publish ? "publish" : "export");
+    string app = _platformPackage(manifest, pm, "browser-wasm", r.GetOption("bin"), r.GetFlag("no-build"), publish || !r.GetFlag("debug"), publish ? "publish" : "export");
     if (app.Length == 0) { return; }
     try {
         _webHost(pm, app, output, publish, r.GetOption("entry"), r.GetFlag("no-install"),
@@ -110,6 +110,7 @@ bool _deploymentOptions(ParseResult r, string cat, bool publish) {
     string error = _sdkOptionError(cat, r.GetOption("sdk-ver"), r.GetOption("base-url"));
     if (error.Length > 0) { ConsoleError.WriteLine((publish ? "z42 publish: " : "z42 export: ") + error); return false; }
     if (publish && r.GetOption("rid") == "iossim-arm64") { error = "use ios-arm64 to archive a device application"; }
+    else if (!publish && r.GetFlag("skeleton") && r.GetFlag("debug")) { error = "--debug requires an application, not --skeleton"; }
     else if (!publish && r.GetFlag("skeleton") && (r.GetFlag("no-build") || r.GetOption("bin").Length > 0)) {
         error = "--skeleton cannot be combined with --no-build or --bin";
     }

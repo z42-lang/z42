@@ -33,6 +33,15 @@ int _componentWasmVerify(string root, string pkg, string zbc, string work) {
             .Arg(zbc).Arg(compression ? "true" : "false").Arg(profiler ? "true" : "false"));
         if (c != 0) { return c; }
     }
-    return _exec(new Process("node").Arg(fixture + ".mjs").Arg(Path.Join(pkg, "pkg-nodejs/z42.js"))
+    int rc = _exec(new Process("node").Arg(fixture + ".mjs").Arg(Path.Join(pkg, "pkg-nodejs/z42.js"))
         .Arg(Path.Join(pkg, "libs")).Arg(zbc).Arg("default"));
+    if (rc != 0) { return rc; }
+    string debug = Path.Join(work, "symbols");
+    Process compile = _z42cProcMode(_hostToolVm(root, "release"), _libsDir(root), _driverZpkg(root, "release"), "interp")
+        .Arg("build").Arg(Path.Join(root, "src/runtime/tests/data/engine_component/engine.z42.toml"))
+        .Arg("--packed").Arg("--output").Arg(debug);
+    rc = _exec(compile); if (rc != 0) { return rc; }
+    return _exec(new Process("node").Arg(Path.Join(root, "scripts/src/package/fixtures/wasm_debug.mjs"))
+        .Arg(pkg).Arg(Path.Join(root, "src/toolchain/workload/wasm/platform/link/link.mjs"))
+        .Arg(Path.Join(debug, "engine.zpkg")).Arg(work));
 }

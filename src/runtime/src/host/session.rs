@@ -84,6 +84,8 @@ struct Session {
     image_cache: Arc<ImageCache>,
     /// The host's output sinks; every VM the session loads holds a clone.
     sinks: HostSinks,
+    #[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
+    debug: WebDebug,
     modules: HashMap<Token, Arc<LoadedProgram>>,
     entries: HashMap<Token, Entry>,
 }
@@ -159,6 +161,8 @@ pub(super) fn initialize(config: SessionConfig, sinks: HostSinks) -> Result<Toke
         config,
         image_cache: Arc::new(ImageCache::default()),
         sinks,
+        #[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
+        debug: WebDebug::default(),
         modules: HashMap::new(),
         entries: HashMap::new(),
     });
@@ -178,6 +182,35 @@ pub(super) fn shutdown(token: Token) -> Result<()> {
     Ok(())
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
+#[derive(Default)]
+struct WebDebug {
+    lines: HashMap<String, Vec<u32>>,
+    // Keep each loaded module's controller alive until the session shuts down.
+    controllers: Vec<crate::vm::program::DebugSession>,
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
+pub(super) fn breakpoint(token: Token, file: &str, line: u32) -> Result<()> {
+    if file.is_empty() || line == 0 {
+        return Err(Failure::new(Status::BadConfig, "expected a source file and a positive line"));
+    }
+    let mut registry = write()?;
+    let session = registry.session_mut(token)?;
+    session.debug.lines.entry(file.to_owned()).or_default().push(line);
+    Ok(())
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
+fn attach(token: Token, program: &mut LoadedProgram) -> Result<Option<crate::vm::program::DebugSession>> {
+    let lines = read()?.session(token)?.debug.lines.clone();
+    if lines.is_empty() { return Ok(None); }
+    let controller = program.prepare_debugger()
+        .map_err(|e| Failure::new(Status::BadConfig, format!("preparing debugger: {e:#}")))?;
+    for (file, lines) in lines { controller.set_breakpoints(file, lines); }
+    Ok(Some(controller))
+}
+
 pub(super) fn load(token: Token, name: Option<&str>, bytes: &[u8]) -> Result<Token> {
     let (options, cache, sinks) = {
         let registry = read()?;
@@ -188,15 +221,22 @@ pub(super) fn load(token: Token, name: Option<&str>, bytes: &[u8]) -> Result<Tok
             session.sinks.clone(),
         )
     };
-    let program = Arc::new(
-        LoadedProgram::load_named_bytes_with_cache(bytes, name, options, &cache, &sinks)
-            .map_err(|error| Failure::new(Status::BadZbc, format!("{error:#}")))?,
-    );
+    let program = LoadedProgram::load_named_bytes_with_cache(bytes, name, options, &cache, &sinks)
+        .map_err(|error| Failure::new(Status::BadZbc, format!("{error:#}")))?;
+    #[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
+    let (program, controller) = {
+        let mut program = program;
+        let controller = attach(token, &mut program)?;
+        (program, controller)
+    };
 
     let mut registry = write()?;
     registry.session(token)?;
     let module = registry.allocate()?;
-    registry.session_mut(token)?.modules.insert(module, program);
+    let session = registry.session_mut(token)?;
+    #[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
+    session.debug.controllers.extend(controller);
+    session.modules.insert(module, Arc::new(program));
     Ok(module)
 }
 
@@ -220,6 +260,12 @@ pub(super) fn run_app(
     }
     let program = LoadedProgram::load_resolved_app(name, options, &cache, &sinks)
         .map_err(|error| Failure::new(Status::BadZbc, format!("{error:#}")))?;
+    #[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
+    let (program, _controller) = {
+        let mut program = program;
+        let controller = attach(token, &mut program)?;
+        (program, controller)
+    };
     let function = program.resolve_app_entry(entry)
         .map_err(|error| Failure::new(Status::EntryNotFound, format!("{error:#}")))?;
     program.set_program_args(arguments)

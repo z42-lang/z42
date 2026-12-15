@@ -64,4 +64,31 @@ node link/link.mjs "$NATIVE" z42.wasm --profiler
 
 去掉 `--profiler` 重新运行即可恢复默认组件。再次导出会更新运行时文件。发布命令使用 SDK 默认模块。
 
+## 在浏览器里设置源码断点
+
+先用 Debug 配置导出应用，保留脚本行号。沿用上面的 `NATIVE` 目录，在示例根目录执行以下命令。
+
+```sh
+z42 export --rid browser-wasm --debug -o debug-web
+cd debug-web
+node link/link.mjs "$NATIVE" z42.wasm --debugger
+```
+
+打开 `index.js`，把创建虚拟机的那行改成下面的代码。
+
+```js
+const vm = new Z42VM({
+  fileResolver, stdoutHandler,
+  breakpoints: [{ file: "hello-web:/src/Main.z42", line: 3 }],
+  onBreakpoint(stop) {
+    console.log(stop.functionName, stop.file, stop.line, stop.column);
+    debugger;
+  }
+});
+```
+
+运行 `z42d serve .`，打开浏览器开发者工具并刷新页面。程序执行到示例中的 `Console.WriteLine` 时会在 JavaScript 回调里暂停。查看 `stop` 后继续执行，页面就会显示问候语。文件名使用包名、`:/` 和相对工程目录的源码路径，行号从 1 开始。
+
+需要同时分析堆时，可以把 `--profiler` 和 `--debugger` 一起传给链接脚本。重导出会更新未改动的链接脚本，之后需重新链接。旧工程没有脚本指纹时会保留原文件，升级前请先备份并移走 `link/`，再重新导出。正式发布仍使用默认模块。
+
 下一章将程序导出为 [iOS 与 Android 工程](mobile.md)。

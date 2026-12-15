@@ -57,6 +57,16 @@ function sink(name) {
 }
 const imports = {z42: {
     stdout: sink('stdoutHandler'), stderr: sink('stderrHandler'),
+    debug_stop(file, size, line, column, name, len) {
+        const decode = (p, n) => decoder.decode(bytes().subarray(p, p + n));
+        const stop = {file: decode(file, size), line, column, functionName: decode(name, len)};
+        // A browser cannot park the interpreter waiting for another thread.
+        // Copy the location first. Never unwind a callback through the VM.
+        try {
+            if (options?.onBreakpoint) options.onBreakpoint(stop);
+            else { debugger; }
+        } catch (e) { console.error(e); }
+    },
     receive(p, n) { asset = bytes().slice(p, p + n); },
     resolve(req, writer) {
         try {
@@ -124,10 +134,25 @@ export class Z42VMEntry extends Handle {}
 export class Z42VM {
     constructor(config = {}) {
         if (!api) throw new Z42VMError(2, 'Call init() first');
-        this.host = frame(({alloc, check}) => {
+        const points = config.breakpoints ?? [];
+        if (!Array.isArray(points) || points.some(p => !p || typeof p.file !== 'string' || !p.file ||
+            p.file.includes('\0') || !Number.isInteger(p.line) || p.line <= 0 || p.line > 0xffffffff))
+            throw new Z42VMError(3, 'Expected breakpoints with a source file and a positive line');
+        if (points.length && !api.z42_web_breakpoint)
+            throw new Z42VMError(4, 'Relink z42.wasm with --debugger to use breakpoints');
+        if (config.onBreakpoint != null && typeof config.onBreakpoint !== 'function')
+            throw new Z42VMError(3, 'Expected an onBreakpoint callback');
+        this.host = frame(({alloc, text, check}) => {
             const out = alloc(4);
             check(api.z42_web_open(out));
-            return word(out);
+            const host = word(out);
+            try {
+                for (const p of points) check(api.z42_web_breakpoint(host, text(p.file), p.line), host);
+                return host;
+            } catch (e) {
+                api.z42_host_shutdown(host);
+                throw e;
+            }
         });
         options = config;
     }
