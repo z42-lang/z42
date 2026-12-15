@@ -24,3 +24,15 @@ target = "other/place/aexe{exe}"
 env = { Z42_HOME = "{sdk}" }
 exit = 0
 stdout_contains = ["A_OK"]
+
+[[step]]
+tool = "copy"
+from = "app/dist/aexe.zpkg"
+to = "app/dist/bexe.zpkg"
+
+[[step]]
+args = ["publish", "app", "-o", "invalid", "--no-build"]
+env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
+exit = 1
+stderr_contains = ["expected application bexe", "aexe"]
+absent = ["invalid"]
