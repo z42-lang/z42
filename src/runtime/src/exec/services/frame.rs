@@ -150,7 +150,7 @@ unsafe extern "C" fn probe_debugger(
             unsafe { core::slice::from_raw_parts(regs_ptr.cast::<Value>(), regs_len) }
         };
         let debug_thread = crate::exec::engine::DebugThread {
-            id: crate::exec::engine::DebugThreadId(ctx.threads.debug_id),
+            id: crate::exec::engine::DebugThreadId(ctx.threads().debug_id()),
             depth: ctx.exec().frame_stack_depth(),
         };
         crate::exec::engine::probe_debugger(ctx, backend, debug_thread, func, regs, block, instr);
