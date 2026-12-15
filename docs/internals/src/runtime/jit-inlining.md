@@ -1,12 +1,12 @@
 # JIT 内联与操作快路径
 
-> **代码** `src/runtime/crates/z42-jit/src/translate/` · `src/runtime/src/exec/jit_rt/`
+> **代码** `src/runtime/crates/z42-jit/src/translate/` · `src/runtime/crates/z42-jit/src/helpers/` · `src/runtime/src/exec/ir_lower/`
 >
 > **相关** [惰性逐函数 JIT](jit.md) · [方法派发、JIT 桥接与内建调用](dispatch-and-jit-bridge.md) · [解释器和 JIT 的共享语义](interp-jit-semantics.md)
 
 生成码在守卫成立时直接执行常见操作。守卫失败时交给运行时 helper，保持同一套派发、初始化和 GC 语义。
 
-## `[Native]` 包装函数短路（`exec/jit_rt/runtime/forward.rs`）
+## `[Native]` 包装函数短路（`exec/call/forward.rs` / `DispatchService::call_forward`）
 
 `[Native("__x")] extern` 方法的包装函数（`%d = builtin __x(%0, …); ret %d`）在两个引擎里都按函数折叠：
 调用解析到它时直接从调用者寄存器跑 builtin，不建包装函数的帧。识别规则、为什么在 VM 链接期而不在编译器里做、

@@ -18,8 +18,15 @@ class BuildCommand : Command {
 }
 
 class BuildRuntimeCommand : Command {
-    public BuildRuntimeCommand() : base("runtime", "cargo build z42vm + libz42 (--release)") {}
-    public override int Run() { return _buildRuntime(); }
+    [Option("runtime target RID (host for native package, omit for bootstrap)")] public string Rid = "";
+    [Option("build profile", choices: new string[]{ "release", "debug" })] public string Profile = "release";
+    [Option("component libraries", choices: new string[]{ "all", "static", "dynamic" })] public string Linkage = "all";
+    public BuildRuntimeCommand() : base("runtime", "build bootstrap VM or native runtime for a RID") {}
+    public override int Run() {
+        if (this.Rid.Length == 0 && this.Linkage == "all") { return this.Profile == "release" ? _buildRuntime() : _buildRuntimeProfile(this.Profile); }
+        string rid = this.Rid == "host" || this.Rid.Length == 0 ? _detectHostRid() : this.Rid;
+        return _buildRuntimeTarget(_root(), rid, this.Profile, this.Linkage);
+    }
 }
 
 class BuildCompilerCommand : Command {

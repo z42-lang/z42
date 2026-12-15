@@ -127,11 +127,8 @@ int _wasmBuildHosts(string root, string host, string profile) {
     string rid = "browser-wasm";
     int c = _componentBuildStaticLibraries(root, rid, profile);
     if (c != 0) { return c; }
-    string cargo = _componentPlatformOut(root, rid, profile, false);
     string native = Path.Join(host, "native");
-    Directory.Create(native);
-    File.Copy(Path.Join(cargo, "examples/libz42.a"), Path.Join(native, "libz42.a"));
-    _componentCopyStaticLibraries(root, native, rid, profile);
+    _rtInstallPortable(root, host, rid, profile);
     string src = _deviceHostSrc(root, "wasm");
     string local = Path.Join(_toolsDir(root), "node/bin/node");
     string node = File.Exists(local) ? local : "node";
@@ -154,6 +151,14 @@ int _wasmBuildHosts(string root, string host, string profile) {
         File.WriteAllText(Path.Join(dir, "package.json"), "{\"type\":\"module\"}\n");
         File.WriteAllText(Path.Join(dir, "z42.js"), js);
         File.Copy(wasm, Path.Join(dir, "z42.wasm"));
+        // Web Debug works without a local C toolchain. Only the selected
+        // module is deployed to an application.
+        if (target == "web") {
+            string dev = Path.Join(dir, "z42.debug.wasm");
+            c = _exec(new Process(node).Arg(Path.Join(src, "link/link.mjs")).Arg(native).Arg(dev)
+                .Arg("--debugger").Arg("--profiler"));
+            if (c != 0) { return c; }
+        }
     }
     return 0;
 }

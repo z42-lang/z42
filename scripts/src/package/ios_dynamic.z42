@@ -7,7 +7,7 @@ string[] _iosFrameworkStems(string rid) {
     return _rtPackStems(_root(), "ios", rid, "dynamic");
 }
 int _iosDynamicFramework(string root, string pkg, string rid, string profile, string version, string minimum) {
-    int c = _componentBuildPlatform(root, rid, profile); if (c != 0) { return c; }
+    int c;
     string target = _ridToCargo(rid);
     string cargo = _componentPlatformOut(root, rid, profile, true);
     string native = Path.Join(pkg, "native");

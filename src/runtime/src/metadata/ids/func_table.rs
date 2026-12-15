@@ -90,7 +90,6 @@ impl FuncTable {
         self.symbol_ambiguity.load(Ordering::Relaxed)
     }
 
-    #[cfg(feature = "jit")]
     pub(crate) fn symbol_ambiguity_ptr(&self) -> *const AtomicBool {
         &self.symbol_ambiguity
     }

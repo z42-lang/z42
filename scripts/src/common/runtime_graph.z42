@@ -1,14 +1,10 @@
-// xtask — runtime 组件图的定位与 cargo 配方（build / package / test / bench 共用）。
-//
-// runtime 的组件分几张构建图：workspace（z42vm、平台 crate、iOS / Android 的静态图）、动态、
-// 静态、单测。图落在哪由 packages.toml [runtime.output] 决定（runtime_index.z42 的
-// _rtTargetDir）；这里只回答两件事——某个 profile / RID 的产物目录在哪，以及启动这张图的
-// cargo 进程怎么拼。编译参数的家在 runtime 自身：rustflags 默认在 .cargo/config.toml，LTO 与
-// features 预设在 Cargo 的命名别名，xtask 只传名。实际执行在 runtime_build.z42 / runtime_static.z42。
+// Runtime 配方来自 src/runtime/runtime.toml，Cargo 别名提供通用链接参数。
+// packages.toml [runtime.output] 管理构建目录。
 namespace Z42Xtask;
 
 using Std.IO;
 using Std.Cli;
+using Std.Toml;
 
 string _componentBuildDir(string root) { return _rtTargetDir(root, "dynamic"); }
 // 命名归 [runtime.naming] 模板（packages.toml）；rid 空 = 宿主 RID。
@@ -16,8 +12,7 @@ string _componentLibrary(string stem, string rid = "") {
     if (rid.Length == 0) { rid = _detectHostRid(); }
     return _rtDynamicName(_root(), stem, rid);
 }
-// 编译参数的家在 runtime 自身：rustflags / LTO / features 预设统一在 src/runtime/.cargo/config.toml
-// 的 [alias] 配方中；xtask 只传别名与目标目录。alias 仅经目录发现生效，调用方 cwd 须在 src/runtime。
+// Cargo alias 仅经目录发现生效，调用方 cwd 须在 src/runtime。
 Process _componentAliasProc(string root, string alias) {
     return new Process("cargo").Arg(alias)
         .WorkingDirectory(Path.Join(root, "src/runtime"))
@@ -54,7 +49,7 @@ string _componentStaticArchive(string root, string cargo) {
 }
 
 // ── 按 RID 的图：预置、目录与 cargo 进程 ─────────────────────────────────────
-// jit 矩阵归 [runtime.lib.jit].rids（packages.toml 单一来源）。
+// jit 矩阵归 [runtime.lib.jit].rids（runtime.toml）。
 bool _componentTargetHasJit(string rid) {
     return _rtRidHasJit(_root(), rid);
 }
@@ -79,13 +74,36 @@ string _componentPlatformOut(string root, string rid, string profile, bool share
     return Path.Join(dir, _ridToCargo(rid) + "/" + dirProfile);
 }
 
-// Cargo owns the package lists, features, profiles and linker flags. cargo-ndk
-// forwards the alias from the runtime workspace and supplies the target triple.
+// The base alias owns rustflags and locking. Select only the crates which
+// produce this target and form. Never unify provider features with Core.
+Process _rtCargoArgs(Process build, string root, string rid, bool shared, bool providers = false) {
+    string platform = rid.StartsWith("iossim-") ? "iossim" : _ridCategory(rid);
+    var recipes = TomlValue.Parse(File.ReadAllText(Path.Join(root, "src/runtime/runtime.toml"))).Get("runtime").Get("build");
+    string group = providers ? "providers" : platform;
+    string form = shared ? "dynamic" : "static";
+    var recipe = recipes.Get(group);
+    string features = _rtStr(recipe, form, "");
+    if (features.Length == 0) { throw new CliException("missing runtime recipe: " + group + "/" + form); }
+    int count = 0;
+    foreach (var lib in _rtLibsForRid(root, rid)) {
+        if (lib.Provider != providers || !_rtHasForm(lib, form)) { continue; }
+        build = build.Arg("-p").Arg(lib.Cargo);
+        count = count + 1;
+    }
+    if (count == 0) { throw new CliException("empty runtime recipe: " + group + "/" + form); }
+    build = build.Arg("--lib");
+    if (!shared && !providers) { build = build.Arg("--examples"); }
+    if (!providers) { build = build.Arg("--no-default-features"); }
+    string config = _rtStr(recipe, form + "_config", "");
+    if (config.Length > 0) { build = build.Arg("--config").Arg(config); }
+    return build.Arg("--features").Arg(features);
+}
+
 Process _componentPlatformGraph(string root, string rid, string profile, bool shared, bool providers = false) {
     string platform = rid.StartsWith("iossim-") ? "iossim" : _ridCategory(rid);
-    string alias = (shared ? "z42-mobile-dynamic-" : "z42-static-") + platform;
+    string alias = shared ? "z42-dyn" : "z42-static";
     string dir = shared ? _componentBuildDir(root) : _componentStaticDir(root, rid);
-    if (providers) { dir = Path.Join(dir, "providers"); alias = "z42-static-providers"; }
+    if (providers) { dir = Path.Join(dir, "providers"); }
     Process build = _componentAliasProc(root, alias);
     if (platform == "android") {
         string ndk = _androidNdkDir(root);
@@ -106,6 +124,7 @@ Process _componentPlatformGraph(string root, string rid, string profile, bool sh
     } else if (platform != "desktop") {
         build = build.Arg("--target").Arg(_ridToCargo(rid));
     }
+    build = _rtCargoArgs(build, root, rid, shared, providers);
     if (rid.StartsWith("ios")) {
         build = build.Env("IPHONEOS_DEPLOYMENT_TARGET", _vReadOr(root, "platform.ios.min_ios", "16.0"));
         if (shared) { return build.Arg("--target-dir").Arg(dir).Arg("--profile").Arg(_componentCargoProfile(root, profile)); }

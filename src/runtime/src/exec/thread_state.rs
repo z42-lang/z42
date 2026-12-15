@@ -49,6 +49,7 @@ impl ThreadExecState {
     pub(crate) const STACK_LIMIT_OFFSET: usize = std::mem::offset_of!(Self, jit_head.stack_limit);
     pub(crate) const CCTORS_OFFSET: usize = std::mem::offset_of!(Self, jit_head.cctors);
     pub(crate) const ASYNC_PENDING_OFFSET: usize = std::mem::offset_of!(Self, jit_head.async_pending);
+    pub(crate) const OPTIMIZING_ENGINE_OFFSET: usize = std::mem::offset_of!(Self, jit_head.optimizing_engine);
 
     pub(super) fn install_stack_limit(&self) {
         self.jit_head.stack_limit.store(super::stack_guard::limit(), Ordering::Relaxed);
@@ -228,6 +229,10 @@ struct JitHead {
     /// `1` while an async continuation chain is stored in `ThreadExecState::async_cont`;
     /// read directly by JIT-compiled `__async_suspend` / `__sync_await` fast paths.
     async_pending: AtomicU8,
+    /// Opaque `EngineHandle` cached from `TierApi::raw_engine()` so external
+    /// optimizing engine helpers (`z42-jit`) load their shared per-VM state in one
+    /// Acquire load at `VmLayout::vm_optimizing_engine_offset`.
+    optimizing_engine: std::sync::atomic::AtomicPtr<core::ffi::c_void>,
     /// The registered neutral tier header (null until installed):
     /// taken at construction, published by the tier installer for the
     /// installing context, and refreshed at the bottom frame push for a context
@@ -244,15 +249,17 @@ unsafe impl Sync for JitHead {}
 
 impl JitHead {
     fn new(cctors: &Arc<crate::metadata::statics::CctorRegistry>, engines: &super::engine::EngineRegistry) -> Self {
-        #[cfg(not(feature = "jit"))]
-        let _ = engines;
+        let tier = engines.tier();
         JitHead {
             stack_limit: std::sync::atomic::AtomicUsize::new(0),
             cctors: Arc::as_ptr(cctors),
             async_pending: AtomicU8::new(0),
+            optimizing_engine: std::sync::atomic::AtomicPtr::new(
+                tier.map_or(std::ptr::null_mut(), |rt| rt.raw_engine().cast_mut()),
+            ),
             #[cfg(feature = "jit")]
             jit: std::sync::atomic::AtomicPtr::new(
-                engines.tier().map_or(std::ptr::null_mut(), |rt| rt as *const _ as *mut _)),
+                tier.map_or(std::ptr::null_mut(), |rt| rt as *const _ as *mut _)),
         }
     }
 }
@@ -768,17 +775,28 @@ pub fn current_tier(ctx: &crate::vm::VmContext) -> Option<&super::engine::TierAp
 /// Cache the tier from this context's own Core after attachment or at frame entry.
 #[inline]
 pub fn refresh_tier(ctx: &crate::vm::VmContext) {
+    use std::sync::atomic::Ordering::{Relaxed, Release};
+
+    let head = &ctx.exec().jit_head;
+    if head.optimizing_engine.load(Relaxed).is_null() {
+        if let Some(tier) = ctx.core().exec().engines.tier() {
+            let raw = tier.raw_engine().cast_mut();
+            if !raw.is_null() {
+                head.optimizing_engine.store(raw, Release);
+            }
+            #[cfg(feature = "jit")]
+            if head.jit.load(Relaxed).is_null() {
+                head.jit.store(std::ptr::from_ref(tier).cast_mut(), Release);
+            }
+        }
+    }
     #[cfg(feature = "jit")]
     {
-        use std::sync::atomic::Ordering::{Relaxed, Release};
-
-        let slot = &ctx.exec().jit_head.jit;
+        let slot = &head.jit;
         if slot.load(Relaxed).is_null() {
             if let Some(tier) = ctx.core().exec().engines.tier() {
                 slot.store(std::ptr::from_ref(tier).cast_mut(), Release);
             }
         }
     }
-    #[cfg(not(feature = "jit"))]
-    let _ = ctx;
 }

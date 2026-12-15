@@ -21,6 +21,7 @@ Tier 1 核心运行时（`z42` / `libz42`）与 Rust workspace 组合根，执�
 ## 基础用法
 
 ```bash
+xtask build runtime --rid host                       # 按 runtime.toml 构建宿主平台嵌入库
 xtask build runtime                                  # 构建 z42vm + libz42 + 独立后端组件（release）
 (cd src/runtime && cargo build --no-default-features --features interp-only)  # 仅解释器构建
 ```

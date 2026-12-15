@@ -42,9 +42,11 @@ pub(crate) fn prepare_program(
 
 /// Pure lookup: no discovery, loading, factory callbacks or instance creation.
 #[cfg(test)]
-pub(crate) fn jit_compiler(ctx: &VmContext) -> Result<Option<ComponentLease<crate::components::abi::JitCompilerApi>>> {
+pub(crate) fn optimizing_engine(
+    ctx: &VmContext,
+) -> Result<Option<ComponentLease<crate::components::abi::OptimizingEngineApi>>> {
     match ctx.core().components().get() {
-        Some(components) => components.jit_compiler(ctx.core_arc()),
+        Some(components) => components.optimizing_engine(ctx.core_arc()),
         None => Ok(None),
     }
 }
@@ -90,23 +92,16 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
     }
 
     if mode == ExecMode::Jit {
-        #[cfg(feature = "jit")]
-        {
-            let compiler = components.jit_compiler(ctx.core_arc())?
-                .ok_or_else(|| anyhow::anyhow!("JIT component does not provide its compiler interface"))?;
-            let code = components.execution_code(ExecutionRole::Optimizing)
-                .ok_or_else(|| anyhow::anyhow!("JIT component has no code lease"))?;
-            ctx.core().exec().engines.retain_code(code);
-            ctx.core().exec().engines.register_jit_compiler(
-                &crate::exec::jit_rt::engine::ENGINE, *compiler, compiler.context(), *cfg,
-            )?;
-            anyhow::ensure!(execution_registered(ctx, ExecMode::Jit), "JIT component did not register its execution engine");
-        }
-        #[cfg(not(feature = "jit"))]
-        {
-            let _ = (components, cfg);
-            anyhow::bail!("JIT execution is not compiled into this runtime");
-        }
+        let lease = components.optimizing_engine(ctx.core_arc())?
+            .ok_or_else(|| anyhow::anyhow!("optimizing component does not provide OptimizingEngineApi"))?;
+        let code = components.execution_code(ExecutionRole::Optimizing)
+            .ok_or_else(|| anyhow::anyhow!("optimizing component has no code lease"))?;
+        ctx.core().exec().engines.retain_code(code);
+        ctx.core().exec().engines.register_optimizing_engine(*lease, lease.context(), *cfg)?;
+        anyhow::ensure!(
+            execution_registered(ctx, ExecMode::Jit),
+            "optimizing component did not register its execution engine"
+        );
     }
     Ok(())
 }
@@ -154,21 +149,4 @@ pub(crate) unsafe fn prepare_observed_debugger(
     ctx.core().exec().engines.retain_code(code.clone());
     let controller = super::debugger_cabi::install(ctx, *interface, code.clone(), observer)?;
     Ok(DebugSession { controller, code })
-}
-
-/// White-box execution tests use the same service negotiation as a linked provider.
-#[cfg(all(test, feature = "jit"))]
-pub(crate) fn install_test_compiler(ctx: &VmContext) -> Result<()> {
-    use super::abi::JIT_COMPONENT;
-    if ctx.core().exec().engines.jit_compiler().is_ok() {
-        return Ok(());
-    }
-    let options = unsafe { ComponentOptions::default().with_static(JIT_COMPONENT, z42_jit::z42_jit_init) };
-    let bindings = ExecutionBindings::new([(ExecutionRole::Optimizing, JIT_COMPONENT)])?;
-    options.install_bound(ctx, bindings)?;
-    let compiler = jit_compiler(ctx)?.ok_or_else(|| anyhow::anyhow!("missing test compiler"))?;
-    ctx.core().exec().engines.register_jit_compiler(
-        &crate::exec::jit_rt::engine::ENGINE, *compiler, compiler.context(),
-        crate::config::runtime_config().jit_config(),
-    )
 }

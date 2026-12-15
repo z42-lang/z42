@@ -26,7 +26,7 @@ struct SharedServices {
 }
 struct ServiceContext {
     shared: Arc<SharedServices>,
-    component: ComponentId,
+    allow_exec_services: bool,
     #[cfg(test)]
     allowed: Vec<ComponentId>,
 }
@@ -44,24 +44,6 @@ static VM_INFO: VmInfoService = VmInfoService {
     header: ApiHeader::of::<VmInfoService>(1),
     vm_id,
 };
-#[cfg(feature = "jit")]
-unsafe extern "C" fn jit_symbols(out: *mut z42_abi::layout::HelperSymbolSpan) -> ComponentStatus {
-    let Some(out) = (unsafe { out.as_mut() }) else { return ComponentStatus::INVALID_ARGUMENT };
-    static SYMBOLS: std::sync::OnceLock<Vec<z42_abi::layout::HelperSymbol>> = std::sync::OnceLock::new();
-    let symbols = SYMBOLS.get_or_init(crate::exec::jit_rt::helpers::helper_symbols);
-    *out = z42_abi::layout::HelperSymbolSpan::from_slice(symbols);
-    ComponentStatus::OK
-}
-
-// Only the compiler receives native helper addresses. The interpreter keeps
-// the layout-only service, even in a process that also has a compiler.
-#[cfg(feature = "jit")]
-static JIT_CODEGEN: CodegenService = CodegenService {
-    header: ApiHeader::of::<CodegenService>(CodegenService::VERSION),
-    vm_layout: crate::exec::services::get_vm_layout,
-    helper_symbols: jit_symbols,
-};
-
 unsafe extern "C" fn get_service(
     vm: VmHandle,
     id: InterfaceId,
@@ -84,12 +66,7 @@ unsafe extern "C" fn get_service(
         return ComponentStatus::OK;
     }
     let ctx = unsafe { &*vm.cast::<ServiceContext>() };
-    #[cfg(feature = "jit")]
-    if ctx.component == JIT_COMPONENT && id == CodegenService::ID && version == CodegenService::VERSION {
-        unsafe { (*out).api = &JIT_CODEGEN.header; }
-        return ComponentStatus::OK;
-    }
-    if ctx.component == INTERP_COMPONENT || ctx.component == JIT_COMPONENT {
+    if ctx.allow_exec_services {
         if let Some(header) = crate::exec::services::lookup(id, version) {
             unsafe {
                 *out = InterfaceRef {
@@ -182,8 +159,10 @@ impl Drop for Instance {
 }
 impl Instance {
     fn create(factory: Arc<Factory>, shared: Arc<SharedServices>) -> Result<Arc<Self>> {
+        let allow_exec_services =
+            factory.id == INTERP_COMPONENT || factory.id == JIT_COMPONENT;
         let context = Arc::new(ServiceContext {
-            component: factory.id,
+            allow_exec_services,
             #[cfg(test)]
             allowed: factory.dependencies.clone(),
             shared,
@@ -290,8 +269,10 @@ impl VmComponents {
         }
         Ok(result)
     }
-    #[cfg(any(test, feature = "jit"))]
-    pub(super) fn jit_compiler(&self, core: Arc<VmCore>) -> Result<Option<ComponentLease<crate::components::abi::JitCompilerApi>>> {
+    pub(super) fn optimizing_engine(
+        &self,
+        core: Arc<VmCore>,
+    ) -> Result<Option<ComponentLease<crate::components::abi::OptimizingEngineApi>>> {
         match self.execution.provider(ExecutionRole::Optimizing) {
             Some(id) => self.lease(id, core),
             None => Ok(None),
@@ -334,7 +315,6 @@ impl VmComponents {
             _instance: Arc::clone(instance),
             _core: core,
             table,
-            #[cfg(any(test, feature = "jit"))]
             context: value.value.context,
             marker: PhantomData,
         }))
@@ -350,13 +330,11 @@ pub(crate) struct ComponentLease<T: ComponentInterface> {
     _instance: Arc<Instance>,
     _core: Arc<VmCore>,
     table: NonNull<T>,
-    #[cfg(any(test, feature = "jit"))]
     context: InstanceHandle,
     marker: PhantomData<T>,
 }
 unsafe impl<T: ComponentInterface> Send for ComponentLease<T> {}
 unsafe impl<T: ComponentInterface> Sync for ComponentLease<T> {}
-#[cfg(any(test, feature = "jit"))]
 impl<T: ComponentInterface> ComponentLease<T> {
     pub(crate) fn context(&self) -> InstanceHandle {
         self.context

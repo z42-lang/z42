@@ -82,7 +82,7 @@ VmCore.exec.engines 持有基线 Engine、JIT 模式 Engine、TierApi 和后端�
 注册表在任何 create_vm 之前核对绑定唯一性、提供方存在及 ExecutionApi 的版本/大小/对齐。实际接口查询仍校验返回表头。
 api 的装配协调按角色取得接口、验证核心身份后调用 ExecutionApi.attach；成功返回还须确认所需引擎已登记。core 只调用已注册能力。静态与动态后端使用同一 attach 路径，不依赖全局构造器。
 
-桌面解释器在装配时查询可选的 `InterpreterSlices` 接口。原有 `InterpreterApi` 的版本、布局和单块回调约定保持不变。
+解释器描述符同时声明 `InterpreterApi` 和 `InterpreterSlices`，桌面装配时仍单独协商可选的分批执行能力。原有 `InterpreterApi` 的版本、布局和单块回调约定保持不变。
 支持批量分派的组件接受一组基本块执行后的下一块编号，Core 在普通入口帧每次回调最多执行 64 块，以减少跨动态库调用。
 没有声明该能力的组件和调试会话保持逐块交接。恢复偏移仅用于第一块，后续块从指令零开始。
 逐块的异常处理、回边安全点和 OSR 检查仍在原位置执行，返回、挂起或抛出时立即结束本次分派。
@@ -140,9 +140,7 @@ ComponentOptions 将启用根与提供方来源分别保存。现有 with_static
 
 组件 init 返回不可变 ComponentDescriptor；其头检查协议版本、结构大小、构建身份和预期 ID。依赖先排序，拒绝重复、缺依赖和环；接口表检查版本、大小与对齐。组件全部创建成功后才发布注册表，失败按依赖反序回滚。
 
-构建身份来自 workspace Rust 源码、清单/锁文件、工具链、target 和 target features。ExecutionApi 还返回核心物理身份及编译期 Core ABI 摘要；摘要含核心布局、偏移和影响布局/行为的构建选项。传递借用的 VmContext 地址前必须全部匹配，拒绝把另一份静态 core 或不兼容 feature/profile 的 core 当作同一 VM。
-
-通用协议只传 C 布局、函数指针与不透明句柄，不跨边界传 Rust 容器所有权或 unwind。真实执行后端的 attach 使用同构建共享 core 的 Rust 内部契约：借用指针仅在 attach 调用期间有效，后端通过该 core 注册 Engine/TierApi。这不是第三方或跨 Rust 版本插件 ABI。身份校验不能使不可信原生代码安全，原生工厂注册入口为 unsafe。
+纯 C ABI 组件统一使用 `CABI_COMPONENT_BUILD_ID` 与 `InterfaceSpec`（版本/尺寸/对齐）核对二进制契约，不共享同构建 Rust 内部 ABI。通用协议只传 C 布局、函数指针与不透明句柄，不跨边界传 Rust 容器所有权或 unwind；`z42-jit` 经 `OptimizingEngineApi` 向 Core 暴露优化执行引擎，并通过 `ServiceLocator::get_service` 获取 6 张无状态域服务表与 `VmLayout`。身份校验不能使不可信原生代码安全，原生工厂注册入口为 unsafe。
 
 ## 4. 单份核心与动态构建
 
@@ -163,11 +161,8 @@ browser-wasm 默认最终模块显式启用 bundled-compression，保持现成 J
 
 ## 5. 每 VM 生命周期
 
-JIT 组件在 `create_vm` 通过 `ServiceLocator` 取得 `CodegenService`，检查服务版本和大小后，将表地址作为本实例的借用上下文。Core 将查询返回的上下文和 `JitCompilerApi` v4 一起绑定。编译器创建时由组件读取布局和原生辅助函数表，后续编译与销毁只使用编译器句柄。v3 的创建签名不同，部署时须同步更新 Core 和 JIT 库。
-
-解释器只获得布局，不获得 JIT 辅助函数地址。动态解释器同时登记 `InterpreterApi` 和 `InterpreterSlices`，调试模式保持单块回调，未登记分批能力的提供方仍可使用。
-
 工厂可在克隆的选项间共享缓存，每个 VM 的实例、JIT 状态和堆保持独立。create_vm 接收借用 ServiceLocator 和 VmHandle；执行域服务（FrameService/ObjectService/ArrayService/StructService/DispatchService/CodegenService）仅向执行组件按最小权限开放，依赖接口查询只允许已声明的依赖。注册表锁不跨组件回调持有，成功的无状态组件允许空实例。
+JIT 在创建 VM 实例时通过 `CodegenService` 获取布局，核对版本和大小后才复制完整布局。原生辅助函数由 JIT 自行绑定，Core 无需向组件提供函数地址表。
 
 worker 加入同一 Core，不重建组件或扩展。ComponentLease 保留 Core、实例、工厂和库，最后租约释放后才能销毁 VM。EngineRegistry 单独保留不反向持有 Core 的代码租约，避免循环引用；后端状态和代码页先于它们借用的模块/堆释放，代码租约最后释放。
 

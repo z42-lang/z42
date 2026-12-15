@@ -9,27 +9,59 @@ const FIRST: ComponentId = ComponentId::new(0xc001);
 const RENAMED: ComponentId = ComponentId::new(0xc002);
 const WRONG_VERSION: ComponentId = ComponentId::new(0xc003);
 
-unsafe extern "C" fn create_compiler(
+unsafe extern "C" fn create_engine(
     _: InstanceHandle,
-    _: z42_abi::ir::IrCompilerConfig,
-    _: *mut JitCompilerHandle,
+    _: ThreadHandle,
+    _: ModuleHandle,
+    _: z42_abi::types::AbiTierConfig,
+    _: *mut EngineHandle,
 ) -> ComponentStatus {
     ComponentStatus::OK
 }
-unsafe extern "C" fn compile_function(
-    _: JitCompilerHandle,
-    _: *const z42_abi::ir::IrFunction,
-    _: i32,
-    _: *mut *const u8,
+unsafe extern "C" fn destroy_engine(_: EngineHandle) {}
+unsafe extern "C" fn module_of(_: EngineHandle) -> ModuleHandle { core::ptr::null() }
+unsafe extern "C" fn osr_threshold(_: EngineHandle) -> u32 { 0 }
+unsafe extern "C" fn invoke_entry(
+    _: EngineHandle,
+    _: ThreadHandle,
+    _: ModuleHandle,
+    _: FuncHandle,
+    _: *const z42_abi::types::AbiCallArgs,
+    _: *mut z42_abi::types::AbiExecOutcome,
 ) -> ComponentStatus {
     ComponentStatus::OK
 }
-unsafe extern "C" fn destroy_compiler(_: JitCompilerHandle) {}
-static JIT_API: JitCompilerApi = JitCompilerApi {
-    header: ApiHeader::of::<JitCompilerApi>(JitCompilerApi::VERSION),
-    create: create_compiler,
-    compile_function,
-    destroy: destroy_compiler,
+unsafe extern "C" fn try_invoke_tiered(
+    _: EngineHandle,
+    _: ThreadHandle,
+    _: z42_abi::types::AbiTierTargetKind,
+    _: usize,
+    _: FuncHandle,
+    _: *const z42_abi::types::AbiCallArgs,
+    _: z42_abi::types::AbiOpaqueSpan,
+    _: *mut z42_abi::types::AbiExecOutcome,
+) -> z42_abi::types::AbiTryStatus {
+    z42_abi::types::AbiTryStatus::Fallthrough
+}
+unsafe extern "C" fn try_osr(
+    _: EngineHandle,
+    _: ThreadHandle,
+    _: FuncHandle,
+    _: usize,
+    _: *const z42_abi::types::AbiOsrState,
+    _: *mut z42_abi::types::AbiExecOutcome,
+) -> z42_abi::types::AbiTryStatus {
+    z42_abi::types::AbiTryStatus::Fallthrough
+}
+static JIT_API: OptimizingEngineApi = OptimizingEngineApi {
+    header: ApiHeader::of::<OptimizingEngineApi>(OptimizingEngineApi::VERSION),
+    create_engine,
+    destroy_engine,
+    module_of,
+    osr_threshold,
+    invoke_entry,
+    try_invoke_tiered,
+    try_osr,
 };
 unsafe extern "C" fn create(_: *const ServiceLocator, _: VmHandle, out: *mut InstanceHandle) -> ComponentStatus {
     CREATES.fetch_add(1, Ordering::SeqCst);
@@ -43,12 +75,12 @@ unsafe extern "C" fn destroy(state: InstanceHandle) {
 }
 unsafe extern "C" fn query(state: InstanceHandle, id: InterfaceId, version: u32, out: *mut InterfaceRef) -> ComponentStatus {
     unsafe { *out = InterfaceRef::NONE; }
-    if id != JitCompilerApi::ID || version != JitCompilerApi::VERSION { return ComponentStatus::UNAVAILABLE; }
+    if id != OptimizingEngineApi::ID || version != OptimizingEngineApi::VERSION { return ComponentStatus::UNAVAILABLE; }
     unsafe { *out = InterfaceRef { api: &JIT_API.header, context: state }; }
     ComponentStatus::OK
 }
-static SPEC: [InterfaceSpec; 1] = [InterfaceSpec::of::<JitCompilerApi>()];
-static BAD_SPEC: [InterfaceSpec; 1] = [InterfaceSpec { version: 1, ..InterfaceSpec::of::<JitCompilerApi>() }];
+static SPEC: [InterfaceSpec; 1] = [InterfaceSpec::of::<OptimizingEngineApi>()];
+static BAD_SPEC: [InterfaceSpec; 1] = [InterfaceSpec { version: 99, ..InterfaceSpec::of::<OptimizingEngineApi>() }];
 const fn descriptor(id: ComponentId, specs: &'static [InterfaceSpec]) -> ComponentDescriptor {
     ComponentDescriptor {
         header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION), build_id: CABI_COMPONENT_BUILD_ID,
@@ -64,8 +96,8 @@ unsafe extern "C" fn renamed() -> *const ComponentDescriptor { &REPLACEMENT }
 unsafe extern "C" fn wrong() -> *const ComponentDescriptor { &WRONG }
 
 fn consume(ctx: &VmContext) -> u32 {
-    let compiler = api::jit_compiler(ctx).unwrap().unwrap();
-    compiler.header.version
+    let engine = api::optimizing_engine(ctx).unwrap().unwrap();
+    engine.header.version
 }
 
 #[test]
@@ -74,11 +106,11 @@ fn changing_provider_identity_does_not_change_the_role_consumer() {
     CREATES.store(0, Ordering::SeqCst);
     for (id, init) in [(FIRST, first as ComponentInit), (RENAMED, renamed as ComponentInit)] {
         let ctx = VmContext::new();
-        assert!(api::jit_compiler(&ctx).unwrap().is_none());
+        assert!(api::optimizing_engine(&ctx).unwrap().is_none());
         let options = unsafe { ComponentOptions::default().with_static(id, init) };
         let bindings = ExecutionBindings::new([(api::ExecutionRole::Optimizing, id)]).unwrap();
         options.install_bound(&ctx, bindings).unwrap();
-        assert_eq!(consume(&ctx), JitCompilerApi::VERSION);
+        assert_eq!(consume(&ctx), OptimizingEngineApi::VERSION);
     }
     assert_eq!(CREATES.load(Ordering::SeqCst), 2);
     assert_eq!(LIVE.load(Ordering::SeqCst), 0);
@@ -101,7 +133,7 @@ fn invalid_or_ambiguous_bindings_fail_before_instances_are_created() {
         let bindings = ExecutionBindings::new([(api::ExecutionRole::Optimizing, requested)]).unwrap();
         assert!(options.install_bound(&ctx, bindings).is_err());
         assert!(ctx.core().components().get().is_none());
-        assert!(api::jit_compiler(&ctx).unwrap().is_none());
+        assert!(api::optimizing_engine(&ctx).unwrap().is_none());
     }
     for specs in [
         vec![],
@@ -121,18 +153,18 @@ fn role_queries_are_read_only_and_worker_leases_preserve_lifetime() {
     CREATES.store(0, Ordering::SeqCst);
     let ctx = VmContext::new();
     let options = unsafe { ComponentOptions::default().with_static(RENAMED, renamed) };
-    for _ in 0..4 { assert!(api::jit_compiler(&ctx).unwrap().is_none()); }
+    for _ in 0..4 { assert!(api::optimizing_engine(&ctx).unwrap().is_none()); }
     assert_eq!(CREATES.load(Ordering::SeqCst), 0);
     options.install_bound(&ctx, ExecutionBindings::new([(api::ExecutionRole::Optimizing, RENAMED)]).unwrap()).unwrap();
     let weak = std::sync::Arc::downgrade(ctx.core());
     let worker = VmContext::new_with_core(ctx.core_arc());
-    let lease = api::jit_compiler(&worker).unwrap().unwrap();
+    let lease = api::optimizing_engine(&worker).unwrap().unwrap();
     assert_eq!(consume(&ctx), consume(&worker));
     assert_eq!(CREATES.load(Ordering::SeqCst), 1);
     drop(ctx); drop(worker);
     assert!(weak.upgrade().is_some());
     assert_eq!(LIVE.load(Ordering::SeqCst), 1);
-    assert_eq!(lease.header.version, JitCompilerApi::VERSION);
+    assert_eq!(lease.header.version, OptimizingEngineApi::VERSION);
     drop(lease);
     assert!(weak.upgrade().is_none());
     assert_eq!(LIVE.load(Ordering::SeqCst), 0);

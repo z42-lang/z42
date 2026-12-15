@@ -277,9 +277,13 @@ device = "booted"
 ## L4 — 运行时 Profile
 
 `z42c build` 用 `debug` profile，`z42c build --release` 用 `release` profile。解释器或 JIT 由宿主选择，工程清单中的 `mode` 会报错。单次运行使用 `z42 run --mode interp` 或 `z42 run --mode jit`，也可在启动进程时设置 `Z42_MODE`。`[profile.<n>]` 本身
-**不接受任何直接写的键**，内容只能放进两个子表：
+**不接受任何直接写的键**，内容只能放进三个子表：
 
 ```toml
+[profile.release.components]
+debugger = "exclude"
+profiler = "include"
+
 [profile.release.runtime]
 gc-mode = "generational"
 
@@ -291,6 +295,11 @@ api-endpoint = "http://localhost:8080"
 |------|------|------|
 | `[profile.<n>.runtime]` | VM 运行时旋钮；构建期按 VM 登记表校验名字，未知名只警告 | [运行时设置 · 应用侧车](runtime-settings.md#应用侧车) |
 | `[profile.<n>.properties]` | 应用属性，运行时经 `Std.Runtime.AppProperties` 只读 | [AppProperties](../stdlib/core.AppProperties.md) |
+| `[profile.<n>.components]` | 选择随宿主交付的诊断组件 | 见下文 |
+
+`debugger` 和 `profiler` 默认取 `"auto"`。Debug 携带宿主支持的组件，Release 省略它们。`"include"` 要求组件可用，否则报错。`"exclude"` 强制省略。携带组件不会启动调试监听或性能采样。
+
+Web 优先使用 SDK 的预链接模块，单选组件时需要 Node 和 Emscripten 从静态库重链。Android 和 iOS 根据目标 ABI 的动态库或框架选择，桌面自包含发布按动态库选择。此表不修改共享 SDK 或预编译的静态宿主。
 
 在 `[profile.<n>]` 下直接写键（`mode` / `optimize` / `debug` / `strip` / `pack` …）是**致命的构建错误**，
 报错会指向该放进哪个子表。优化开关写 [`[optimize]`](project-extensions.md#optimize--逐-pass-优化开关)；`pack` 写

@@ -1,138 +1,168 @@
-//! Pure C ABI component entry point (`z42_jit_init`) exposing [`JitCompilerApi`].
+//! Pure C ABI component entry point (`z42_jit_init`) exposing [`OptimizingEngineApi`].
 
 use core::ffi::c_void;
+
 use z42_abi::component::{
-    ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, IdSpan, InstanceHandle,
-    InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, JitCompilerApi, JitCompilerHandle,
-    ServiceLocator, VmHandle, CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, JIT_COMPONENT,
+    ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, EngineHandle, FuncHandle,
+    IdSpan, InstanceHandle, InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, ModuleHandle,
+    OptimizingEngineApi, ServiceLocator, ThreadHandle, VmHandle, CABI_COMPONENT_BUILD_ID,
+    COMPONENT_ABI_VERSION, JIT_COMPONENT,
 };
-use z42_abi::layout::{HelperSymbolSpan, VmLayout, VM_LAYOUT_VERSION};
-use z42_abi::services::CodegenService;
-use z42_abi::ir::{IrCompilerConfig, IrFunction, IR_VERSION};
+use z42_abi::types::{
+    AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOsrState, AbiTierConfig, AbiTierTargetKind,
+    AbiTryStatus,
+};
 
-use crate::compiler::LazyCompiler;
+use crate::helpers::arith::init_str_eq_fn;
+use crate::runtime::services::ServiceBundle;
+use crate::runtime::state::JitRuntime;
 
-unsafe extern "C" fn create_compiler(
-    context: InstanceHandle,
-    config: IrCompilerConfig,
-    out_compiler: *mut JitCompilerHandle,
+unsafe extern "C" fn create_engine(
+    instance: InstanceHandle,
+    _thread: ThreadHandle,
+    module: ModuleHandle,
+    config: AbiTierConfig,
+    out_engine: *mut EngineHandle,
 ) -> ComponentStatus {
-    if out_compiler.is_null() {
+    if instance.is_null() || module.is_null() || out_engine.is_null() {
         return ComponentStatus::INVALID_ARGUMENT;
     }
-    unsafe { *out_compiler = core::ptr::null_mut(); }
-    // The locator supplies an immutable, header-checked table for this VM.
-    let Some(service) = (unsafe { context.cast::<CodegenService>().as_ref() }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
-    };
-    let layout = unsafe { (service.vm_layout)() };
-    if layout.is_null() {
-        return ComponentStatus::UNAVAILABLE;
-    }
-    // Inspect the prefix before copying the complete layout.
-    if unsafe { (*layout).abi_version } != VM_LAYOUT_VERSION
-        || unsafe { (*layout).struct_size } as usize != core::mem::size_of::<VmLayout>()
-    {
-        return ComponentStatus::INVALID_ARGUMENT;
-    }
-    let mut symbols = HelperSymbolSpan::EMPTY;
-    let status = unsafe { (service.helper_symbols)(&mut symbols) };
-    if status != ComponentStatus::OK {
-        return status;
-    }
-    if symbols.len == 0 || symbols.data.is_null()
-        || symbols.len > isize::MAX as usize / core::mem::size_of::<z42_abi::layout::HelperSymbol>()
-    {
-        return ComponentStatus::INVALID_ARGUMENT;
-    }
-    let sym_slice = unsafe { core::slice::from_raw_parts(symbols.data, symbols.len) };
-    match LazyCompiler::setup(unsafe { *layout }, sym_slice, config) {
-        Ok(compiler) => {
-            let raw = Box::into_raw(Box::new(compiler)).cast::<c_void>();
-            unsafe { *out_compiler = raw; }
+    unsafe { *out_engine = core::ptr::null_mut() };
+    let services = unsafe { *instance.cast::<ServiceBundle>() };
+    init_str_eq_fn(services.object.str_eq);
+    match JitRuntime::new(services, module, config) {
+        Ok(rt) => {
+            let raw = Box::into_raw(Box::new(rt)).cast::<c_void>();
+            unsafe { *out_engine = raw };
             ComponentStatus::OK
         }
         Err(_) => ComponentStatus::ERROR,
     }
 }
 
-unsafe extern "C" fn compile_function(
-    compiler: JitCompilerHandle,
-    func: *const IrFunction,
-    osr_entry: i32,
-    out_code_ptr: *mut *const u8,
-) -> ComponentStatus {
-    if compiler.is_null() || func.is_null() || out_code_ptr.is_null() {
-        return ComponentStatus::INVALID_ARGUMENT;
+unsafe extern "C" fn destroy_engine(engine: EngineHandle) {
+    if !engine.is_null() {
+        unsafe { drop(Box::from_raw(engine.cast::<JitRuntime>())) };
     }
-    unsafe { *out_code_ptr = core::ptr::null(); }
-    let func_ref = unsafe { &*func };
-    if func_ref.abi_version != IR_VERSION
-        || func_ref.struct_size as usize != core::mem::size_of::<IrFunction>()
+}
+
+unsafe extern "C" fn module_of(engine: EngineHandle) -> ModuleHandle {
+    if engine.is_null() {
+        return core::ptr::null();
+    }
+    unsafe { (*engine.cast::<JitRuntime>()).module }
+}
+
+unsafe extern "C" fn osr_threshold(engine: EngineHandle) -> u32 {
+    if engine.is_null() {
+        return 0;
+    }
+    unsafe { (*engine.cast::<JitRuntime>()).osr_threshold }
+}
+
+unsafe extern "C" fn invoke_entry(
+    engine: EngineHandle,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    func: FuncHandle,
+    args: *const AbiCallArgs,
+    out_outcome: *mut AbiExecOutcome,
+) -> ComponentStatus {
+    if engine.is_null() || thread.is_null() || module.is_null() || func.is_null() || out_outcome.is_null()
     {
         return ComponentStatus::INVALID_ARGUMENT;
     }
-    let osr = if osr_entry < 0 {
-        None
+    let rt = unsafe { &*engine.cast::<JitRuntime>() };
+    let call_args = if args.is_null() {
+        AbiCallArgs::values(core::ptr::null(), 0)
     } else {
-        Some(osr_entry as usize)
+        unsafe { *args }
     };
-    let compiler_ref = unsafe { &mut *compiler.cast::<LazyCompiler>() };
-    match compiler_ref.compile_fn(func_ref, osr) {
-        Ok(ptr) => {
-            unsafe { *out_code_ptr = ptr; }
-            ComponentStatus::OK
-        }
-        Err(_) => ComponentStatus::ERROR,
-    }
+    let outcome = unsafe { rt.invoke_entry(thread, module, func, &call_args) };
+    unsafe { *out_outcome = outcome };
+    ComponentStatus::OK
 }
 
-unsafe extern "C" fn destroy_compiler(compiler: JitCompilerHandle) {
-    if !compiler.is_null() {
-        unsafe { drop(Box::from_raw(compiler.cast::<LazyCompiler>())); }
+unsafe extern "C" fn try_invoke_tiered(
+    engine: EngineHandle,
+    thread: ThreadHandle,
+    target_kind: AbiTierTargetKind,
+    site_id: usize,
+    func: FuncHandle,
+    args: *const AbiCallArgs,
+    mta: AbiOpaqueSpan,
+    out_outcome: *mut AbiExecOutcome,
+) -> AbiTryStatus {
+    if engine.is_null() || thread.is_null() || out_outcome.is_null() {
+        return AbiTryStatus::Fallthrough;
     }
+    let rt = unsafe { &*engine.cast::<JitRuntime>() };
+    let call_args = if args.is_null() {
+        AbiCallArgs::values(core::ptr::null(), 0)
+    } else {
+        unsafe { *args }
+    };
+    let out = unsafe { &mut *out_outcome };
+    unsafe { rt.try_invoke_tiered(thread, target_kind, site_id, func, &call_args, mta, out) }
 }
 
-static API: JitCompilerApi = JitCompilerApi {
-    header: ApiHeader::of::<JitCompilerApi>(JitCompilerApi::VERSION),
-    create: create_compiler,
-    compile_function,
-    destroy: destroy_compiler,
+unsafe extern "C" fn try_osr(
+    engine: EngineHandle,
+    thread: ThreadHandle,
+    func: FuncHandle,
+    header_block: usize,
+    state: *const AbiOsrState,
+    out_outcome: *mut AbiExecOutcome,
+) -> AbiTryStatus {
+    if engine.is_null() || thread.is_null() || func.is_null() || state.is_null() || out_outcome.is_null()
+    {
+        return AbiTryStatus::Fallthrough;
+    }
+    let rt = unsafe { &*engine.cast::<JitRuntime>() };
+    let osr_state = unsafe { &*state };
+    let out = unsafe { &mut *out_outcome };
+    unsafe { rt.try_osr(thread, func, header_block, osr_state, out) }
+}
+
+static API: OptimizingEngineApi = OptimizingEngineApi {
+    header: ApiHeader::of::<OptimizingEngineApi>(OptimizingEngineApi::VERSION),
+    create_engine,
+    destroy_engine,
+    module_of,
+    osr_threshold,
+    invoke_entry,
+    try_invoke_tiered,
+    try_osr,
 };
 
 unsafe extern "C" fn create_vm(
-    runtime: *const ServiceLocator,
+    locator: *const ServiceLocator,
     vm: VmHandle,
     out: *mut InstanceHandle,
 ) -> ComponentStatus {
     if out.is_null() {
         return ComponentStatus::INVALID_ARGUMENT;
     }
-    unsafe { *out = core::ptr::null_mut(); }
-    if runtime.is_null() || vm.is_null() {
+    unsafe { *out = core::ptr::null_mut() };
+    if locator.is_null() {
         return ComponentStatus::INVALID_ARGUMENT;
     }
-    let header = unsafe { &(*runtime).header };
-    if header.version != COMPONENT_ABI_VERSION || header.size < core::mem::size_of::<ServiceLocator>() as u32 {
-        return ComponentStatus::UNAVAILABLE;
+    let locator_ref = unsafe { &*locator };
+    match unsafe { ServiceBundle::query_from(locator_ref, vm) } {
+        Ok(bundle) => {
+            let raw = Box::into_raw(Box::new(bundle)).cast::<c_void>();
+            unsafe { *out = raw };
+            ComponentStatus::OK
+        }
+        Err(st) => st,
     }
-    let mut service = InterfaceRef::NONE;
-    let status = unsafe { ((*runtime).get_service)(vm, CodegenService::ID, CodegenService::VERSION, &mut service) };
-    if status != ComponentStatus::OK {
-        return status;
-    }
-    let Some(header) = (unsafe { service.api.as_ref() }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
-    };
-    if header.version != CodegenService::VERSION || header.size as usize != core::mem::size_of::<CodegenService>() {
-        return ComponentStatus::UNAVAILABLE;
-    }
-    // Borrow the Core table, never the short-lived locator or a process-global VM.
-    unsafe { *out = service.api.cast_mut().cast(); }
-    ComponentStatus::OK
 }
 
-unsafe extern "C" fn destroy_vm(_state: InstanceHandle) {}
+unsafe extern "C" fn destroy_vm(state: InstanceHandle) {
+    if !state.is_null() {
+        unsafe { drop(Box::from_raw(state.cast::<ServiceBundle>())) };
+    }
+}
 
 unsafe extern "C" fn query(
     state: InstanceHandle,
@@ -143,8 +173,8 @@ unsafe extern "C" fn query(
     if out.is_null() {
         return ComponentStatus::INVALID_ARGUMENT;
     }
-    unsafe { *out = InterfaceRef::NONE; }
-    if id != JitCompilerApi::ID || version != JitCompilerApi::VERSION {
+    unsafe { *out = InterfaceRef::NONE };
+    if id != OptimizingEngineApi::ID || version != OptimizingEngineApi::VERSION {
         return ComponentStatus::UNAVAILABLE;
     }
     unsafe {
@@ -156,7 +186,7 @@ unsafe extern "C" fn query(
     ComponentStatus::OK
 }
 
-static INTERFACES: [InterfaceSpec; 1] = [InterfaceSpec::of::<JitCompilerApi>()];
+static INTERFACES: [InterfaceSpec; 1] = [InterfaceSpec::of::<OptimizingEngineApi>()];
 
 static DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
     header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),
@@ -182,42 +212,75 @@ mod tests {
     use super::*;
 
     #[test]
-    fn descriptor_advertises_cabi_build_id_and_jit_compiler_api() {
+    fn descriptor_advertises_cabi_build_id_and_optimizing_engine_api() {
         let desc = unsafe { &*z42_jit_init() };
         assert_eq!(desc.build_id, CABI_COMPONENT_BUILD_ID);
         assert_eq!(desc.id, JIT_COMPONENT);
         assert_eq!(desc.interfaces.len, 1);
         let iface = unsafe { *desc.interfaces.data };
-        assert_eq!(iface.id, JitCompilerApi::ID);
-        assert_eq!(iface.version, JitCompilerApi::VERSION);
+        assert_eq!(iface.id, OptimizingEngineApi::ID);
+        assert_eq!(iface.version, OptimizingEngineApi::VERSION);
     }
 
     #[test]
-    fn query_returns_jit_compiler_api_and_rejects_mismatched_version() {
+    fn query_returns_optimizing_engine_api_and_rejects_mismatched_version() {
         let mut iface = InterfaceRef::NONE;
-        let st = unsafe { query(core::ptr::null_mut(), JitCompilerApi::ID, JitCompilerApi::VERSION, &mut iface) };
+        let st = unsafe {
+            query(
+                core::ptr::null_mut(),
+                OptimizingEngineApi::ID,
+                OptimizingEngineApi::VERSION,
+                &mut iface,
+            )
+        };
         assert_eq!(st, ComponentStatus::OK);
         assert!(!iface.api.is_null());
 
-        for version in [1, 3, JitCompilerApi::VERSION + 1] {
-            let st_bad = unsafe { query(core::ptr::null_mut(), JitCompilerApi::ID, version, &mut iface) };
+        for version in [0, OptimizingEngineApi::VERSION + 1] {
+            let st_bad = unsafe {
+                query(
+                    core::ptr::null_mut(),
+                    OptimizingEngineApi::ID,
+                    version,
+                    &mut iface,
+                )
+            };
             assert_eq!(st_bad, ComponentStatus::UNAVAILABLE);
             assert!(iface.api.is_null());
         }
     }
 
     #[test]
-    fn create_rejects_missing_context_and_clears_output() {
-        let mut handle: JitCompilerHandle = core::ptr::dangling_mut();
+    fn create_engine_rejects_null_handles() {
+        let mut handle: EngineHandle = core::ptr::null_mut();
+        let cfg = AbiTierConfig {
+            threshold: 2,
+            osr_threshold: 1000,
+            interp_tierup: 0,
+            profile: 0,
+            debug_promote: 0,
+            _pad: [0; 2],
+        };
         let st = unsafe {
-            create_compiler(core::ptr::null_mut(), IrCompilerConfig::default(), &mut handle)
+            create_engine(
+                core::ptr::null_mut(),
+                core::ptr::null(),
+                core::ptr::null(),
+                cfg,
+                &mut handle,
+            )
         };
         assert_eq!(st, ComponentStatus::INVALID_ARGUMENT);
-        assert!(handle.is_null());
     }
 
     #[test]
     fn vm_rejects_wrong_or_truncated_codegen_table_before_binding() {
+        use z42_abi::services::CodegenService;
+        let mut state = core::ptr::dangling_mut();
+        let st = unsafe { create_vm(core::ptr::null(), core::ptr::null_mut(), &mut state) };
+        assert_eq!(st, ComponentStatus::INVALID_ARGUMENT);
+        assert!(state.is_null());
+
         unsafe extern "C" fn get(
             vm: VmHandle, id: InterfaceId, version: u32, out: *mut InterfaceRef,
         ) -> ComponentStatus {

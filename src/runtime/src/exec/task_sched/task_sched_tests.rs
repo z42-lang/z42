@@ -845,9 +845,18 @@ fn settlement_worker_throw_keeps_the_original_object_and_releases_the_root_once(
 #[cfg(feature = "jit")]
 #[test]
 fn jit_suspend_real_task_reuses_registers_and_retires_failed_wait() {
-    use crate::exec::{frames::VmFrame, jit_rt::{helpers::call::jit_builtin, runtime::{frame::JitFrame, invoke::JIT_STATUS_SUSPEND}}};
-    use crate::object::{Value, tokens::UNRESOLVED};
+    use crate::exec::frames::VmFrame;
+    use crate::object::tokens::UNRESOLVED;
     use crate::zpkg::ir::{BasicBlock, BuiltinInsn, Instruction, Terminator};
+    use z42_abi::component::ComponentInterface;
+    use z42_abi::services::{AbiRegBuffer, DispatchService};
+    use z42_abi::types::AbiValue;
+
+    let dispatch = unsafe {
+        &*crate::exec::services::lookup(DispatchService::ID, DispatchService::VERSION)
+            .expect("DispatchService")
+            .cast::<DispatchService>()
+    };
 
     for active in [true, false] {
         let ctx = crate::vm::VmContext::with_module(empty_module());
@@ -865,20 +874,35 @@ fn jit_suspend_real_task_reuses_registers_and_retires_failed_wait() {
                 terminator: Terminator::Ret { reg: Some(1) },
             });
         }
-        let mut frame = JitFrame::new(&ctx, 2, &[task, Value::Null]);
+        let mut regs = [crate::exec::services::val_to_abi(task), AbiValue::NULL];
+        let mut frame = z42_abi::layout::NativeFrame {
+            regs: AbiRegBuffer { ptr: regs.as_mut_ptr(), len: regs.len(), cap: regs.len() },
+            ret: AbiValue::NULL,
+            has_ret: 0,
+            _pad: [0; 3],
+            frame_id: 0,
+            method_type_args: z42_abi::types::AbiOpaqueSpan::EMPTY,
+        };
         if active {
-            crate::exec::push_frame(&ctx, VmFrame::new(&f, &frame.regs));
+            crate::exec::push_frame(&ctx, VmFrame::new_abi(&f, &frame.regs));
         }
         let baseline = ctx.heap().stats().roots_pinned;
         let Instruction::Builtin(site) = &f.blocks[1].instructions[0] else { unreachable!() };
-        // SAFETY: the function owns both spans for the duration of this call.
         let status = unsafe {
-            jit_builtin(&mut frame, &*ctx, 1, UNRESOLVED, site.name.as_ptr(), site.name.len(),
-                site.args.as_ptr(), site.args.len())
+            (dispatch.exec_builtin_frame)(
+                &mut frame,
+                (&*ctx as *const crate::vm::VmContext).cast(),
+                1,
+                UNRESOLVED,
+                site.name.as_ptr(),
+                site.name.len(),
+                site.args.as_ptr(),
+                site.args.len(),
+            )
         };
         if active {
             ctx.exec().pop_frame();
-            assert_eq!(status, JIT_STATUS_SUSPEND);
+            assert_eq!(status, 2);
             let (head, tail) = ctx.exec().take_async_cont().unwrap();
             let meta = crate::object::continuation_meta(&tail).unwrap();
             super::abandon_wait(&ctx, head);

@@ -1,19 +1,19 @@
-# z42-jit — 纯 C ABI Cranelift JIT 编译器组件
+# z42-jit — 纯 C ABI Cranelift JIT 优化执行引擎组件
 
 ## 职责
 
-crate 类型：component（纯 C ABI，Tier 2）。通过 `z42-abi` 的 `JitCompilerApi`（v4）、`CodegenService`、`VmLayout`、`HelperSymbolSpan` 与 `IrFunction` 为 `z42` Core 提供按需 Cranelift 机器码编译服务；生产依赖仅包含 `z42-abi` 与目标门控的 `cranelift-*`，不依赖 `z42` Core 或 `z42-zpkg`。
+crate 类型：component（纯 C ABI，Tier 2）。通过 `z42-abi` 的 `OptimizingEngineApi`（v1）为 `z42` Core 提供完整的 Cranelift JIT 优化执行引擎；生产依赖仅包含 `z42-abi` 与目标门控的 `cranelift-*`，不依赖 `z42` Core 或 `z42-zpkg`。
 
-运行时帧、helper、tier/OSR 调度与 IR 降级桥归属 Core `exec::jit_rt`，本 crate 仅负责把纯 C 布局 IR 翻译为目标机本地代码。
+本 crate 独立拥有完整的 JIT 运行时（`JitRuntime`、无锁分段函数槽位表 `SparseSegTable`、`JitFrame` + 线程局部寄存器池、分层与 OSR 调度、全部 `jit_*` 运行时 helper）以及 Cranelift 机器码翻译器。热路径纯标量语义直接内联执行 `z42_abi::scalar`，堆/对象/数组/结构体/帧/派发等 VM 原语通过 `ServiceLocator` 获取的 6 张无状态 C ABI 域服务表调用 Core。
 
 ## 功能索引
 
 同一 library target 产出 rlib 和 cdylib，仅导出一个 C 入口符号 `z42_jit_init`（`build_id = CABI_COMPONENT_BUILD_ID`）。静态宿主显式链接 rlib 并通过 `host` 登记；动态包通过 `host` 加载 `cdylib`，无需共享 Rust `libstd` 或同构建 `libz42` Rust ABI。
 
-- `src/component.rs`：导出 `z42_jit_init` 与 `JitCompilerApi`（`create` / `compile_function` / `destroy`）。
-- `src/compiler.rs`：每 VM `LazyCompiler`，管理 `JITModule`、helper 符号绑定与函数/OSR 编译。
-- `src/imports.rs`：将 Core 提供的 `HelperSymbolSpan` 绑定进 `JITBuilder` 并声明 Cranelift 导入签名。
-- `src/translate/`：消费 `z42_abi::ir::IrFunction` 与 `VmLayout` 的纯 Cranelift 翻译器。
+- `src/component.rs`：导出 `z42_jit_init` 与 `OptimizingEngineApi`（`create_engine` / `destroy_engine` / `module_of` / `osr_threshold` / `invoke_entry` / `try_invoke_tiered` / `try_osr`）。
+- `src/runtime/`：每 VM `JitRuntime`、分段无锁槽位表 `SparseSegTable`、`NativeFrame` 适配与 TLS 寄存器池、`ServiceBundle`（按 `VM_OPTIMIZING_ENGINE_OFFSET` 单次原子加载取回当前引擎）。
+- `src/helpers/`：全部直绑到 Cranelift `JITBuilder` 的 `jit_*` 运行时 helper（纯标量内联 `z42_abi::scalar`，VM 原语走域服务表）。
+- `src/compiler.rs` / `src/imports.rs` / `src/translate/`：每引擎 `LazyCompiler`、helper 符号绑定与消费 `IrFunction` / `VmLayout` 的 Cranelift 翻译器。
 
 ## 基础用法
 
@@ -21,7 +21,7 @@ crate 类型：component（纯 C ABI，Tier 2）。通过 `z42-abi` 的 `JitComp
 
 ## 如何测试验证
 
-独立编译器单测：
+独立引擎与编译器单测：
 
 ```bash
 cargo test --manifest-path src/runtime/Cargo.toml -p z42-jit
@@ -31,7 +31,7 @@ Linux 上可单独运行 `cargo test --manifest-path src/runtime/Cargo.toml -p z
 该测试记录普通函数与 OSR 入口的机器码长度，对两个编译器的代码所在页去重，并在依次销毁编译器后核对这些地址的可执行映射。
 范围仅限代码覆盖的页，不能用来推算 RSS 或整个后端的预留空间。
 
-完整端到端 JIT 执行与白盒回归测试位于 Core `exec::jit_rt::tests` 与 `tests/engine_components_static.rs`；架构门禁 `tests/architecture.rs` 锁定本 crate 保持在 `CABI_BACKENDS` 中，禁止任何对 `z42` Core 的生产依赖。
+端到端 JIT 执行、白盒回归测试与架构门禁位于 `src/runtime/tests/`（含 `engine_components_static.rs`、`engine_components.rs`、`architecture.rs`）；`tests/architecture.rs` 锁定本 crate 保持在 `CABI_BACKENDS` 中，禁止任何对 `z42` Core 的生产依赖。
 
 ## 关联文档
 
@@ -41,4 +41,4 @@ Linux 上可单独运行 `cargo test --manifest-path src/runtime/Cargo.toml -p z
 
 ## 核心文件
 
-`src/component.rs` 提供 `JitCompilerApi` 纯 C ABI 入口，`src/compiler.rs` 与 `src/translate/` 实现 Cranelift 编译与 IR 翻译。
+`src/component.rs` 提供 `OptimizingEngineApi` 纯 C ABI 入口，`src/runtime/` 与 `src/helpers/` 实现 JIT 运行时与 helper，`src/compiler.rs` 与 `src/translate/` 实现 Cranelift 编译与 IR 翻译。

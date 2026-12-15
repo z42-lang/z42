@@ -15,6 +15,7 @@ dynamic = ["jit"]
 default = ["jit"]
 shared-core = ["jit"]
 jit = ["dep:cranelift-codegen", "dep:cranelift-frontend", "dep:cranelift-jit", "dep:cranelift-module", "dep:cranelift-native"]
+test-hooks = []
 
 [target.'cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "windows", target_os = "android", all(target_os = "ios", target_abi = "sim"))))'.dependencies]
 cranelift-codegen = { version = "0.137", features = ["unwind"], optional = true }

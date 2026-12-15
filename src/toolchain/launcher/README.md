@@ -18,6 +18,7 @@ payload=`programs/launcher/launcher.zpkg`；本目录只有 launcher 核心的 z
 | `run`（工程 / 示例 / 单文件构建、`-p` 选成员、`--release` → z42vm） | `src/launcher_run.z42` 的 `_cmdRun` |
 | `version` | `src/launcher.z42` 的 `_cmdVersion` |
 | `publish` / `export`（含工程定位与 Wasm 组件准备） | `src/launcher_export.z42` |
+| `toolchain install / list / doctor / path / uninstall` | `src/launcher_toolchain.z42` |
 | `workload install / list / uninstall` | `src/launcher_workload.z42` |
 | workload 和 Runtime 的发行资产查询、下载与安装 | [distribution](../distribution/) |
 
