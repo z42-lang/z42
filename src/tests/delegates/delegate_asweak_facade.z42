@@ -39,6 +39,7 @@ void Main() {
     GC.ForceCollect();
     bus.Invoke(42);
     Assert.Equal(0, Listener.Calls);   // 0
+    Assert.Equal(0, bus.InvocationCapacity());
 
     // ── ③ AsOnceWeak：叠加 ────────────────────────────────────────────────
     var bus2 = new MulticastAction<int>();

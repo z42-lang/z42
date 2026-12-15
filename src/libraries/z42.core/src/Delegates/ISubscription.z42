@@ -2,13 +2,13 @@ namespace Std;
 
 /// 多播订阅策略包装器协议。
 ///
-/// `MulticastAction<T>.Subscribe(ISubscription<Action<T>>)` 走 advanced 路径；用户
+/// `MulticastAction<T>.SubscribeAdvanced(ISubscription<Action<T>>)` 走 advanced 路径；用户
 /// 可实现自己的包装器加入新策略（throttle / debounce / dispatcher 等）。
 public interface ISubscription<TD> {
-    /// 返回被包装的委托；仅在 IsAlive() 为 true 时有定义，调用方先检查 IsAlive。
+    /// 普通策略仅在 IsAlive() 为 true 时取委托。实现 ISubscriptionLifetime 时直接获取，不可调用则返回 null。
     TD Get();
     /// 是否仍活跃；invoke 循环据此短路。
     bool IsAlive();
-    /// 每次 invoke 后调用；包装器用它更新自身 latch 状态（无状态包装器为 nop）。
+    /// 处理器成功返回后调用；包装器用它更新自身 latch 状态（无状态包装器为 nop）。
     void OnInvoked();
 }

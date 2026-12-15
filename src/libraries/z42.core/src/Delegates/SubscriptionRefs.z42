@@ -4,8 +4,6 @@ namespace Std;
 public interface ISubscriptionLifetime {
     /// 在 Get 后、调用前更新状态，返回是否已永久失效。
     bool RetireAfterGet();
-    /// 是否已永久失效。
-    bool Expired();
 }
 
 /// CompositeRef 的 mode 标志常量。
@@ -78,9 +76,6 @@ public sealed class OnceRef<TD> : ISubscription<TD>, ISubscriptionLifetime {
 
     /// 在调用前更新订阅状态，返回是否需要清理。
     public bool RetireAfterGet() { this.Consume(); return true; }
-
-    /// 是否已经永久失效。
-    public bool Expired() { return this.consumed; }
 }
 
 /// 组合包装 —— mode flags 累加；融合后只分配一个 CompositeRef 实例。
@@ -167,9 +162,6 @@ public sealed class CompositeRef<TD> : ISubscription<TD>, ISubscriptionLifetime 
 
     /// 在调用前更新订阅状态，返回是否需要清理。
     public bool RetireAfterGet() { this.Consume(); return this.consumed || this.lost; }
-
-    /// 是否已经永久失效。
-    public bool Expired() { return this.consumed || this.lost; }
 }
 
 /// 弱引用包装。
@@ -226,9 +218,6 @@ public sealed class WeakRef<TD> : ISubscription<TD>, ISubscriptionLifetime {
 
     /// 在调用前更新订阅状态，返回是否需要清理。
     public bool RetireAfterGet() { return this.lost; }
-
-    /// 是否已经永久失效。
-    public bool Expired() { return this.lost; }
 }
 
 // ── 链式门面（feat/asweak-facade）───────────────────────────────────────────

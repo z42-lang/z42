@@ -8,7 +8,7 @@ namespace Std;
 /// 双 vec 通道：
 ///   - strong 通道 —— 直接持 Func<TArg, TResult>，裸 handler `Subscribe(...)` 走此路径。
 ///   - advanced 通道 —— 持 ISubscription<Func<TArg, TResult>> 包装器（OnceRef / CompositeRef /
-///     自定义），invoke 慢路径走 IsAlive + Get + OnInvoked。
+///     自定义），按订阅策略获取处理器并在成功后通知包装器。
 ///
 /// Invoke 时固定两通道的缓存快照。
 /// func 多播（TArg, TResult）：实现细节见 `MulticastDelegate<THandler>` 基类。
@@ -54,7 +54,7 @@ public sealed class MulticastFunc<TArg, TResult> : MulticastDelegate<Func<TArg, 
     }
 
     private int Dispatch(TResult[] result, Func<TArg, TResult>[] snapStrong,
-                         ISubscription<Func<TArg, TResult>>[] snapAdv, TArg arg, bool continueOnException) {
+                         SubscriptionEntry<Func<TArg, TResult>>[] snapAdv, TArg arg, bool continueOnException) {
         int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
@@ -62,7 +62,6 @@ public sealed class MulticastFunc<TArg, TResult> : MulticastDelegate<Func<TArg, 
 
         // ── fail-fast 路径（continueOnException=false）──
         if (!continueOnException) {
-            i = 0;
             while (i < sn) {
                 result[outIdx] = snapStrong[i](arg);
                 outIdx = outIdx + 1;
@@ -71,10 +70,10 @@ public sealed class MulticastFunc<TArg, TResult> : MulticastDelegate<Func<TArg, 
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                var handler = this.Acquire(w);
+                var handler = w.Acquire();
                 if (handler != null) {
                     result[outIdx] = handler(arg);
-                    w.OnInvoked();
+                    w.Wrapper.OnInvoked();
                     outIdx = outIdx + 1;
                 }
                 i = i + 1;
@@ -85,7 +84,6 @@ public sealed class MulticastFunc<TArg, TResult> : MulticastDelegate<Func<TArg, 
         // ── continueOnException=true 路径：累积失败 + 占位 default(TResult) ──
         MulticastFailures failures = null;
 
-        i = 0;
         while (i < sn) {
             try {
                 result[outIdx] = snapStrong[i](arg);
@@ -100,10 +98,10 @@ public sealed class MulticastFunc<TArg, TResult> : MulticastDelegate<Func<TArg, 
         for (i = 0; i < an; i++) {
             var w = snapAdv[i];
             try {
-                var handler = this.Acquire(w);
+                var handler = w.Acquire();
                 if (handler == null) continue;
                 result[outIdx] = handler(arg);
-                w.OnInvoked();
+                w.Wrapper.OnInvoked();
             } catch (Exception e) {
                 result[outIdx] = default(TResult);
                 if (failures == null) failures = new MulticastFailures(sn + an);
@@ -187,7 +185,7 @@ public sealed class MulticastFunc<T1, T2, TResult> : MulticastDelegate<Func<T1, 
     }
 
     private int Dispatch(TResult[] result, Func<T1, T2, TResult>[] snapStrong,
-                         ISubscription<Func<T1, T2, TResult>>[] snapAdv, T1 a, T2 b, bool continueOnException) {
+                         SubscriptionEntry<Func<T1, T2, TResult>>[] snapAdv, T1 a, T2 b, bool continueOnException) {
         int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
@@ -195,7 +193,6 @@ public sealed class MulticastFunc<T1, T2, TResult> : MulticastDelegate<Func<T1, 
 
         // ── fail-fast 路径（continueOnException=false）──
         if (!continueOnException) {
-            i = 0;
             while (i < sn) {
                 result[outIdx] = snapStrong[i](a, b);
                 outIdx = outIdx + 1;
@@ -204,10 +201,10 @@ public sealed class MulticastFunc<T1, T2, TResult> : MulticastDelegate<Func<T1, 
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                var handler = this.Acquire(w);
+                var handler = w.Acquire();
                 if (handler != null) {
                     result[outIdx] = handler(a, b);
-                    w.OnInvoked();
+                    w.Wrapper.OnInvoked();
                     outIdx = outIdx + 1;
                 }
                 i = i + 1;
@@ -218,7 +215,6 @@ public sealed class MulticastFunc<T1, T2, TResult> : MulticastDelegate<Func<T1, 
         // ── continueOnException=true 路径：累积失败 + 占位 default(TResult) ──
         MulticastFailures failures = null;
 
-        i = 0;
         while (i < sn) {
             try {
                 result[outIdx] = snapStrong[i](a, b);
@@ -233,10 +229,10 @@ public sealed class MulticastFunc<T1, T2, TResult> : MulticastDelegate<Func<T1, 
         for (i = 0; i < an; i++) {
             var w = snapAdv[i];
             try {
-                var handler = this.Acquire(w);
+                var handler = w.Acquire();
                 if (handler == null) continue;
                 result[outIdx] = handler(a, b);
-                w.OnInvoked();
+                w.Wrapper.OnInvoked();
             } catch (Exception e) {
                 result[outIdx] = default(TResult);
                 if (failures == null) failures = new MulticastFailures(sn + an);
@@ -320,7 +316,7 @@ public sealed class MulticastFunc<T1, T2, T3, TResult> : MulticastDelegate<Func<
     }
 
     private int Dispatch(TResult[] result, Func<T1, T2, T3, TResult>[] snapStrong,
-                         ISubscription<Func<T1, T2, T3, TResult>>[] snapAdv, T1 a, T2 b, T3 c, bool continueOnException) {
+                         SubscriptionEntry<Func<T1, T2, T3, TResult>>[] snapAdv, T1 a, T2 b, T3 c, bool continueOnException) {
         int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
@@ -328,7 +324,6 @@ public sealed class MulticastFunc<T1, T2, T3, TResult> : MulticastDelegate<Func<
 
         // ── fail-fast 路径（continueOnException=false）──
         if (!continueOnException) {
-            i = 0;
             while (i < sn) {
                 result[outIdx] = snapStrong[i](a, b, c);
                 outIdx = outIdx + 1;
@@ -337,10 +332,10 @@ public sealed class MulticastFunc<T1, T2, T3, TResult> : MulticastDelegate<Func<
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                var handler = this.Acquire(w);
+                var handler = w.Acquire();
                 if (handler != null) {
                     result[outIdx] = handler(a, b, c);
-                    w.OnInvoked();
+                    w.Wrapper.OnInvoked();
                     outIdx = outIdx + 1;
                 }
                 i = i + 1;
@@ -351,7 +346,6 @@ public sealed class MulticastFunc<T1, T2, T3, TResult> : MulticastDelegate<Func<
         // ── continueOnException=true 路径：累积失败 + 占位 default(TResult) ──
         MulticastFailures failures = null;
 
-        i = 0;
         while (i < sn) {
             try {
                 result[outIdx] = snapStrong[i](a, b, c);
@@ -366,10 +360,10 @@ public sealed class MulticastFunc<T1, T2, T3, TResult> : MulticastDelegate<Func<
         for (i = 0; i < an; i++) {
             var w = snapAdv[i];
             try {
-                var handler = this.Acquire(w);
+                var handler = w.Acquire();
                 if (handler == null) continue;
                 result[outIdx] = handler(a, b, c);
-                w.OnInvoked();
+                w.Wrapper.OnInvoked();
             } catch (Exception e) {
                 result[outIdx] = default(TResult);
                 if (failures == null) failures = new MulticastFailures(sn + an);
@@ -453,7 +447,7 @@ public sealed class MulticastFunc<T1, T2, T3, T4, TResult> : MulticastDelegate<F
     }
 
     private int Dispatch(TResult[] result, Func<T1, T2, T3, T4, TResult>[] snapStrong,
-                         ISubscription<Func<T1, T2, T3, T4, TResult>>[] snapAdv, T1 a, T2 b, T3 c, T4 d, bool continueOnException) {
+                         SubscriptionEntry<Func<T1, T2, T3, T4, TResult>>[] snapAdv, T1 a, T2 b, T3 c, T4 d, bool continueOnException) {
         int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
@@ -461,7 +455,6 @@ public sealed class MulticastFunc<T1, T2, T3, T4, TResult> : MulticastDelegate<F
 
         // ── fail-fast 路径（continueOnException=false）──
         if (!continueOnException) {
-            i = 0;
             while (i < sn) {
                 result[outIdx] = snapStrong[i](a, b, c, d);
                 outIdx = outIdx + 1;
@@ -470,10 +463,10 @@ public sealed class MulticastFunc<T1, T2, T3, T4, TResult> : MulticastDelegate<F
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                var handler = this.Acquire(w);
+                var handler = w.Acquire();
                 if (handler != null) {
                     result[outIdx] = handler(a, b, c, d);
-                    w.OnInvoked();
+                    w.Wrapper.OnInvoked();
                     outIdx = outIdx + 1;
                 }
                 i = i + 1;
@@ -484,7 +477,6 @@ public sealed class MulticastFunc<T1, T2, T3, T4, TResult> : MulticastDelegate<F
         // ── continueOnException=true 路径：累积失败 + 占位 default(TResult) ──
         MulticastFailures failures = null;
 
-        i = 0;
         while (i < sn) {
             try {
                 result[outIdx] = snapStrong[i](a, b, c, d);
@@ -499,10 +491,10 @@ public sealed class MulticastFunc<T1, T2, T3, T4, TResult> : MulticastDelegate<F
         for (i = 0; i < an; i++) {
             var w = snapAdv[i];
             try {
-                var handler = this.Acquire(w);
+                var handler = w.Acquire();
                 if (handler == null) continue;
                 result[outIdx] = handler(a, b, c, d);
-                w.OnInvoked();
+                w.Wrapper.OnInvoked();
             } catch (Exception e) {
                 result[outIdx] = default(TResult);
                 if (failures == null) failures = new MulticastFailures(sn + an);

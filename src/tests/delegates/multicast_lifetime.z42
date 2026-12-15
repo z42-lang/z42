@@ -70,6 +70,7 @@ void Cleanup() {
 
 void Main() {
     Reentrant();
+    ReentrantAggregate();
     Throwing();
     Cleanup();
     var bus = new MulticastPredicate<int>();
@@ -80,4 +81,24 @@ void Main() {
     Assert.Equal(1, bus.Count());
     Assert.True(bus.All(0));
     Assert.Equal(0, bus.Count());
+}
+
+void ReentrantAggregate() {
+    var bus = new MulticastAction<int>();
+    var calls = new int[1];
+    Action<int> once = (int x) => {
+        calls[0]++;
+        if (x == 0) bus.Invoke(1, true);
+        throw new Exception("once");
+    };
+    bus.SubscribeAdvanced(once.AsOnce());
+    bool caught = false;
+    try { bus.Invoke(0, true); } catch (MulticastException e) {
+        Assert.Equal(1, e.TotalHandlers);
+        Assert.Equal(0, e.FailureIndices[0]);
+        caught = true;
+    }
+    Assert.True(caught);
+    Assert.Equal(1, calls[0]);
+    Assert.Equal(0, bus.InvocationCapacity());
 }
