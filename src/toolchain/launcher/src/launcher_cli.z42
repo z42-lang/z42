@@ -218,7 +218,7 @@ int _buildCommand(string[] argv) {
         }
         if (a == "--workspace") { all = true; }
         if (!a.StartsWith("-") && target.Length == 0) { target = a; continue; }
-        args.Add(a);
+        args.Add(a == "--output-dir" ? "--output" : a);
         if (a == "--output" || a == "-o" || a == "--output-dir" || a == "--opt" || a == "--no-opt"
             || a == "--internal-of" || a == "--jobs" || a == "--package-jobs") {
             if (i + 1 < argv.Length) { i++; args.Add(argv[i]); }

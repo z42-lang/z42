@@ -225,9 +225,9 @@ include = ["src/**/*.z42"]
 | `--release` | release profile（默认 debug） |
 | `--workspace` | 构建工作区全部成员（缺省只建 `default_members`），见[工作区](#工作区) |
 | `-p, --package <member>` | 选择工作区成员，与 `--workspace` 互斥 |
-| `--rid <rid>` | 调用目标平台的构建编排，使用 z42b 的参数集 |
+| `--rid <rid>` | 调用目标平台的构建编排，使用 z42b 的参数集。可用 `-o` 指定单个工程的脚本产物目录。工作区请先用 `-p` 选择成员 |
 | `--packed` | 单工程使用 Packed 容器，保留当前编译配置 |
-| `-o, --output <dir>` 或 `--output-dir <dir>` | 产物（zpkg / zsym / 侧车）写到 `<dir>`，generator 生成的源码写到 `<dir>/generated/<name>`；单工程下**不写增量缓存**（该模式不读缓存）|
+| `-o, --output <dir>` 或 `--output-dir <dir>` | 产物（zpkg / zsym / 侧车）写到 `<dir>`，generator 生成的源码写到 `<dir>/generated/<name>`；未指定 `--rid` 时单工程下**不写增量缓存**（该模式不读缓存）|
 | `--no-incremental` | 全量重建（忽略构建缓存） |
 | `--opt <name>` | 开启一项优化（可重复） |
 | `--no-opt <name>` | 关闭一项优化（可重复） |

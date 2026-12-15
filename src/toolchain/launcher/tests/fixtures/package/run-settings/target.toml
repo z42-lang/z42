@@ -2,6 +2,7 @@
 name = "alpha"
 version = "0.1.0"
 kind = "exe"
+pack = false
 
 [sources]
 include = ["src/**/*.z42"]

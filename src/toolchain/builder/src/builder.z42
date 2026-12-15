@@ -20,7 +20,7 @@ using Z42.Project;
 // extraDepDirs：已建的父包或 path 依赖闭包的 dist，闭包成员按依赖在前排列。
 int _orchestrate(ProjectManifest manifest, Target target, string sourceDir,
                  string parentPkg, string[] extraDepDirs, int extraN, ref string sidecar, int preferredN = 0,
-                 bool noIncremental = false, bool quiet = false) {
+                 bool noIncremental = false, bool quiet = false, string output = "") {
     sidecar = "";
     Pipeline p = new Pipeline();
     p.WorkspaceDomain = BuilderWorkspaceState.Current();
@@ -30,7 +30,7 @@ int _orchestrate(ProjectManifest manifest, Target target, string sourceDir,
     p.Quiet = quiet;
     p.Workload = _selectWorkload(target.Family);   // 标准平台 workload 库
 
-    Dirs dirs = _computeDirs(manifest, sourceDir, target.Profile, target.Family);
+    Dirs dirs = _computeDirs(manifest, sourceDir, target.Profile, target.Family, output);
     // hook：[plugins] 里带 hook 位的插件，组合成一个（builder_hooks.z42）。
     HookLoad hl = _loadHooks(manifest, sourceDir, Path.Join(dirs.Intermediate, "hooks"), extraDepDirs, extraN);
     if (!hl.Ok) { return 1; }   // 诊断已打印；声明了 hook 却失败 ⇒ 构建失败（fail-build-on-hooks-error）
@@ -127,10 +127,12 @@ WorkloadBase _selectWorkload(string family) {
 // unify-build-layout：此前这里自持一套默认（`<src>/artifacts/<name>/<profile>/{.cache,build,dist}`、不认 workspace、
 // 模板只展开 `${profile}` / `${output_dir}`），与 z42c 的 `<src>/artifacts/<profile>` + `<src>/dist` 对不上 ——
 // 同一个工程 z42b 与 z42c 各编一份、放两处，launcher `z42 run` 只认后者。
-Dirs _computeDirs(ProjectManifest m, string sourceDir, string profile, string family = "") {
+Dirs _computeDirs(ProjectManifest m, string sourceDir, string profile, string family = "", string output = "") {
     BuildLayout l = BuildLayout.Resolve(m, sourceDir, profile == "release");
     bool host = family == "wasm" || family == "android" || family == "ios";
-    string dist = host && m.Project.Kind == "exe" ? l.PackedDistDir(m) : l.DistDir;
+    bool app = m.Project.Kind == "exe" || m.ExeCount > 0;
+    string dist = host && app ? l.PackedDistDir(m) : l.DistDir;
+    if (output.Length > 0) { dist = _builderAbsolute(output); }
     return new Dirs(sourceDir, l.CacheDir, Path.Join(l.OutputDir, "build"), dist);
 }
 

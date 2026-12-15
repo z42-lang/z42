@@ -61,3 +61,9 @@ stdout_equals = "alpha:desktop"
 args = ["run", "bad/z42.toml", "--rid", "browser-wasm"]
 exit = 2
 stderr_contains = ["[run.browser-wasm]", "port must be an integer"]
+
+[[step]]
+args = ["build", ".", "--rid", "android-arm64", "--output-dir", "custom"]
+exit = 0
+exists = ["custom/alpha.zpkg"]
+absent = ["custom/packed", "custom/src/Main.zbc"]

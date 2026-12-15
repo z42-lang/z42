@@ -84,6 +84,7 @@ SubcommandRouter _builderRoot() {
     build.AddOptionalPositional("project", "<manifest|dir> (default: the nearest manifest; a workspace builds its default_members)");
     build.AddFlag("workspace", "", "build every workspace member (default: default_members)");
     build.AddOption("rid", "", "target RID (default: host)", "");
+    build.AddOption("output", "o", "script package directory for one project", "");
     build.AddFlag("release", "", "release profile (default: debug)");
     build.AddFlag("no-incremental", "", "rebuild from scratch, ignoring build cache");
     build.AddFlag("quiet", "q", "suppress progress output (diagnostics are still printed)");
