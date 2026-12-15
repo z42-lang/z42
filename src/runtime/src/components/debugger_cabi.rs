@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::abi::{
     DebugSnapshotHandle, DebugSourceLine, DebugStepModeCode, DebugStopReasonCode, DebugThreadInfo,
-    DebuggerApi, DebuggerBackendHandle, DebuggerControllerHandle, DebuggerStopHandle,
+    DebuggerApi, DebuggerHandle, DebuggerControllerHandle, DebuggerStopHandle,
 };
 use crate::exec::engine::{
     DebugSnapshot, DebugStopReason, DebugThread, DebugThreadId, DebuggerBackend,
@@ -86,7 +86,7 @@ unsafe extern "C" fn collect_thread_id(ctx: *mut c_void, thread_id: u64) {
 
 struct CabiDebuggerBackend {
     api: DebuggerApi,
-    handle: DebuggerBackendHandle,
+    handle: DebuggerHandle,
     // Declared last so `Drop` releases `handle` while component code is still loaded.
     code: Arc<dyn Send + Sync>,
 }

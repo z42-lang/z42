@@ -1,34 +1,34 @@
 //! Per-function prescans: 2B cache participation + 2C promotable-reg residency.
 
 use super::*;
-use z42_abi::jit_ir::{JitBlock, JitInsn, JitIrType, JitTerminator};
+use z42_abi::ir::{IrBlock, IrInsn, IrType, IrTerm};
 
 /// Does this instruction participate in the block-local integer-scalar cache?
-pub(super) fn instr_uses_int_cache(rt: &[JitIrType], instr: &JitInsn) -> bool {
+pub(super) fn instr_uses_int_cache(rt: &[IrType], instr: &IrInsn) -> bool {
     match *instr {
-        JitInsn::Add { dst, a, b }
-        | JitInsn::Sub { dst, a, b }
-        | JitInsn::Mul { dst, a, b }
-        | JitInsn::BitAnd { dst, a, b }
-        | JitInsn::BitOr { dst, a, b }
-        | JitInsn::BitXor { dst, a, b }
-        | JitInsn::Shl { dst, a, b }
-        | JitInsn::Shr { dst, a, b } => is_int_typed(rt, dst, a, b),
+        IrInsn::Add { dst, a, b }
+        | IrInsn::Sub { dst, a, b }
+        | IrInsn::Mul { dst, a, b }
+        | IrInsn::BitAnd { dst, a, b }
+        | IrInsn::BitOr { dst, a, b }
+        | IrInsn::BitXor { dst, a, b }
+        | IrInsn::Shl { dst, a, b }
+        | IrInsn::Shr { dst, a, b } => is_int_typed(rt, dst, a, b),
 
-        JitInsn::Eq { a, b, .. }
-        | JitInsn::Ne { a, b, .. }
-        | JitInsn::Lt { a, b, .. }
-        | JitInsn::Le { a, b, .. }
-        | JitInsn::Gt { a, b, .. }
-        | JitInsn::Ge { a, b, .. } => is_int_cmp(rt, a, b),
+        IrInsn::Eq { a, b, .. }
+        | IrInsn::Ne { a, b, .. }
+        | IrInsn::Lt { a, b, .. }
+        | IrInsn::Le { a, b, .. }
+        | IrInsn::Gt { a, b, .. }
+        | IrInsn::Ge { a, b, .. } => is_int_cmp(rt, a, b),
 
-        JitInsn::Neg { dst, src } | JitInsn::BitNot { dst, src } => {
+        IrInsn::Neg { dst, src } | IrInsn::BitNot { dst, src } => {
             is_int_typed_unary(rt, dst, src)
         }
 
-        JitInsn::Convert { src, to_tag, .. } => {
-            let src_ty = rt.get(src as usize).copied().unwrap_or(JitIrType::Unknown);
-            (src_ty.is_integer() || src_ty == JitIrType::F64) && (0x02..=0x09).contains(&to_tag)
+        IrInsn::Convert { src, to_tag, .. } => {
+            let src_ty = rt.get(src as usize).copied().unwrap_or(IrType::Unknown);
+            (src_ty.is_integer() || src_ty == IrType::F64) && (0x02..=0x09).contains(&to_tag)
         }
 
         _ => false,
@@ -37,10 +37,10 @@ pub(super) fn instr_uses_int_cache(rt: &[JitIrType], instr: &JitInsn) -> bool {
 
 /// Compute which integer / F64 registers can be promoted to Cranelift `Variable`s.
 pub(super) fn compute_promotable_regs(
-    rt: &[JitIrType],
+    rt: &[IrType],
     max_reg: usize,
-    blocks: &[JitBlock],
-    insns: &[JitInsn],
+    blocks: &[IrBlock],
+    insns: &[IrInsn],
     enable: bool,
 ) -> Vec<bool> {
     let n = rt.len().max(max_reg + 1);
@@ -52,7 +52,7 @@ pub(super) fn compute_promotable_regs(
         let start = block.insns_start as usize;
         let end = start.saturating_add(block.insns_len as usize).min(insns.len());
         for instr in &insns[start..end] {
-            if let JitInsn::Builtin { name, .. } = *instr {
+            if let IrInsn::Builtin { name, .. } = *instr {
                 let s = unsafe { name.as_str() };
                 if s == "__async_suspend" || s == "__await_task" {
                     return ok;
@@ -61,11 +61,11 @@ pub(super) fn compute_promotable_regs(
         }
     }
     for r in 0..n {
-        let t = rt.get(r).copied().unwrap_or(JitIrType::Unknown);
-        ok[r] = t.is_integer() || t == JitIrType::F64;
+        let t = rt.get(r).copied().unwrap_or(IrType::Unknown);
+        ok[r] = t.is_integer() || t == IrType::F64;
     }
     let mut disq: Vec<u32> = Vec::new();
-    use JitInsn as I;
+    use IrInsn as I;
     for block in blocks {
         let start = block.insns_start as usize;
         let end = start.saturating_add(block.insns_len as usize).min(insns.len());
@@ -121,11 +121,11 @@ pub(super) fn compute_promotable_regs(
                     }
                 }
                 I::Convert { dst, src, to_tag } => {
-                    let src_ty = rt.get(src as usize).copied().unwrap_or(JitIrType::Unknown);
+                    let src_ty = rt.get(src as usize).copied().unwrap_or(IrType::Unknown);
                     let to_int = (0x02..=0x09).contains(&to_tag);
                     if src_ty.is_integer() && to_int {
                         // int -> int: both routed
-                    } else if src_ty == JitIrType::F64 && to_int {
+                    } else if src_ty == IrType::F64 && to_int {
                         disq.push(src);
                     } else {
                         disq.push(dst);
@@ -230,9 +230,32 @@ pub(super) fn compute_promotable_regs(
                     disq.push(val);
                 }
                 I::StaticSet { val, .. } => disq.push(val),
+                I::LoadLocalAddr { dst, slot } => {
+                    disq.push(dst);
+                    disq.push(slot);
+                }
+                I::LoadElemAddr { dst, arr, idx } => {
+                    disq.push(dst);
+                    disq.push(arr);
+                    disq.push(idx);
+                }
+                I::LoadFieldAddr { dst, obj, .. } => {
+                    disq.push(dst);
+                    disq.push(obj);
+                }
+                I::CallNativeVtable { dst, obj, args, .. } => {
+                    disq.push(dst);
+                    disq.push(obj);
+                    disq.extend_from_slice(unsafe { args.as_slice() });
+                }
+                I::PinPtr { dst, src } => {
+                    disq.push(dst);
+                    disq.push(src);
+                }
+                I::UnpinPtr { view } => disq.push(view),
             }
         }
-        if let JitTerminator::Throw { reg, .. } = block.terminator {
+        if let IrTerm::Throw { reg, .. } = block.terminator {
             disq.push(reg);
         }
     }

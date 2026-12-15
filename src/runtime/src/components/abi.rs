@@ -32,16 +32,22 @@
 pub use super::static_factories::{register_shared_component, register_static_component};
 
 pub use z42_abi::component::{
-    ApiHeader, ComponentDescriptor, ComponentId, ComponentInit, ComponentInterface,
-    ComponentStatus, CreateVm, DebugSnapshotDropFn, DebugSnapshotHandle, DebugSourceLine,
-    DebugStepModeCode, DebugStopReasonCode, DebugThreadInfo, DebugThreadVisitor, DebuggerApi,
-    DebuggerBackendHandle, DebuggerControllerHandle, DebuggerStopHandle, DestroyVm,
-    HeapSnapshotHandle, IdSpan, InstanceHandle, InterfaceId, InterfaceRef, InterfaceSpan,
-    InterfaceSpec, JitCompilerApi, JitCompilerHandle, ProfilerApi, ProfilerBackendHandle,
-    ProfilerEdgeKind, ProfilerErrorCallback, ProfilerNodeKind, ProfilerRetainerKind,
-    ProfilerRetainerVisitor, ProfilerRootKind, ProfilerRootVisitor, ProfilerStr, QueryInterface,
-    RetentionGraphHandle, RuntimeApi, VmHandle, VmInfoApi, CABI_COMPONENT_BUILD_ID,
-    COMPONENT_ABI_VERSION, DEBUGGER_COMPONENT, JIT_COMPONENT, PROFILER_COMPONENT,
+    AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOsrState, AbiStr, AbiTierConfig,
+    AbiTierTargetKind, AbiTryStatus, ApiHeader, BaselineEngineApi, ComponentDescriptor,
+    ComponentId, ComponentInit, ComponentInterface, ComponentStatus, CreateVm, DebugSnapshotDropFn,
+    DebugSnapshotHandle, DebugSourceLine, DebugStepModeCode, DebugStopReasonCode, DebugThreadInfo,
+    DebugThreadVisitor, DebuggerApi, DebuggerControllerHandle, DebuggerHandle, DebuggerStopHandle,
+    DestroyVm, EngineHandle, FuncHandle, HeapSnapshotHandle, IdSpan, InstanceHandle, InterfaceId,
+    InterfaceRef, InterfaceSpan, InterfaceSpec, JitCompilerApi, JitCompilerHandle, ModuleHandle,
+    OptimizingEngineApi, ProfilerApi, ProfilerEdgeKind, ProfilerErrorCallback, ProfilerHandle,
+    ProfilerNodeKind, ProfilerRetainerKind, ProfilerRetainerVisitor, ProfilerRootKind,
+    ProfilerRootVisitor, QueryInterface, RetentionGraphHandle, ServiceLocator, ThreadHandle,
+    VmHandle, VmInfoService, CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, DEBUGGER_COMPONENT,
+    INTERP_COMPONENT, JIT_COMPONENT, PROFILER_COMPONENT,
+};
+pub use z42_abi::services::{
+    AbiRegBuffer, ArrayService, CodegenService, DispatchService, FrameService, ObjectService,
+    PinOpKind, RefOpKind, StructService, TypeOpKind,
 };
 
 #[cfg(test)]

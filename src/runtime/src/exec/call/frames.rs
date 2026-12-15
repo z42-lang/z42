@@ -35,8 +35,11 @@ use crate::metadata::Function;
 pub struct VmFrame {
     /// The executing function — source of the frame's name, file and line table.
     pub func:      *const Function,
-    /// Pointer to the frame's register file. The Vec content is the
-    /// canonical place where this frame's z42 values live.
+    /// Tagged pointer to the frame's register file:
+    /// - bit 0 == 0: `*const Vec<Value>` (Core-owned frame, or null);
+    /// - bit 0 == 1: `*const AbiRegBuffer` with tag bit set (C-ABI engine frame).
+    /// Both targets have alignment >= 4, so bit 0 is always free and `VmFrame`
+    /// stays at 40 bytes.
     pub regs:      *const Vec<Value>,
     /// add-offline-symbolication: packed code offset of the frame's current
     /// site, `Function::linear_offset(block, instr)` = `block << 16 | instr`.
@@ -63,6 +66,10 @@ pub struct VmFrame {
     pub transient_base: u32,
 }
 
+const ABI_REGS_TAG: usize = 1;
+const _: () = assert!(core::mem::align_of::<Vec<Value>>() >= 2);
+const _: () = assert!(core::mem::align_of::<z42_abi::services::AbiRegBuffer>() >= 2);
+
 /// [`VmFrame::pc`] value of a frame that has not stamped a site yet.
 pub const PC_UNSET: u32 = u32::MAX;
 
@@ -78,6 +85,7 @@ unsafe impl Sync for VmFrame {}
 
 impl VmFrame {
     pub fn new(func: *const Function, regs: *const Vec<Value>) -> Self {
+        debug_assert_eq!(regs.addr() & ABI_REGS_TAG, 0);
         Self {
             func, regs,
             pc: Cell::new(PC_UNSET),
@@ -85,6 +93,63 @@ impl VmFrame {
             stack_obj_base: 0, stack_arr_base: 0,
             struct_base: 0, transient_base: 0,
         }
+    }
+
+    pub(crate) fn new_abi(
+        func: *const Function,
+        abi_regs: *const z42_abi::services::AbiRegBuffer,
+    ) -> Self {
+        let tagged = if abi_regs.is_null() {
+            std::ptr::null()
+        } else {
+            debug_assert_eq!(abi_regs.addr() & ABI_REGS_TAG, 0);
+            abi_regs.cast::<Vec<Value>>().map_addr(|a| a | ABI_REGS_TAG)
+        };
+        Self {
+            func,
+            regs: tagged,
+            pc: Cell::new(PC_UNSET),
+            stack_obj_base: 0,
+            stack_arr_base: 0,
+            struct_base: 0,
+            transient_base: 0,
+        }
+    }
+
+    /// Core-owned `*const Vec<Value>`, or null if this frame has no registers or
+    /// is backed by an engine-owned `AbiRegBuffer`.
+    #[inline]
+    pub(crate) fn regs_vec_ptr(&self) -> *const Vec<Value> {
+        if (self.regs.addr() & ABI_REGS_TAG) != 0 {
+            std::ptr::null()
+        } else {
+            self.regs
+        }
+    }
+
+    /// Borrow this frame's live register slice for GC root scanning.
+    ///
+    /// # Safety
+    /// Caller must hold owner-thread access or a GC safepoint pause while the
+    /// owning activation remains alive.
+    #[inline]
+    pub(crate) unsafe fn regs_slice(&self) -> &[Value] {
+        let raw = self.regs;
+        if raw.is_null() {
+            return &[];
+        }
+        if (raw.addr() & ABI_REGS_TAG) != 0 {
+            let abi_ptr = raw
+                .map_addr(|a| a & !ABI_REGS_TAG)
+                .cast::<z42_abi::services::AbiRegBuffer>();
+            let buf = unsafe { &*abi_ptr };
+            if !buf.ptr.is_null() && buf.len > 0 {
+                // SAFETY: `AbiValue` is asserted bit-identical in size/alignment/layout to `Value`.
+                return unsafe { std::slice::from_raw_parts(buf.ptr.cast::<Value>(), buf.len) };
+            }
+            return &[];
+        }
+        unsafe { &*raw }
     }
 
     /// The executing function.

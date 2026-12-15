@@ -4,7 +4,7 @@ use super::ctx::TxCtx;
 use super::*;
 use core::ffi::c_void;
 use cranelift_codegen::ir::{Block, Value as CValue};
-use z42_abi::jit_ir::{JitByteSpan, JitIrType};
+use z42_abi::ir::{AbiStr, IrType};
 
 const STATIC_INLINE_SUPPORTED: bool = cfg!(target_pointer_width = "64");
 
@@ -19,20 +19,20 @@ enum StaticStore {
 }
 
 impl StaticStore {
-    fn of_reg(rt: &[JitIrType], reg: u32) -> Option<StaticStore> {
+    fn of_reg(rt: &[IrType], reg: u32) -> Option<StaticStore> {
         let (reg_tag, kind, payload_ty) = match rt.get(reg as usize)? {
-            JitIrType::I8
-            | JitIrType::I16
-            | JitIrType::I32
-            | JitIrType::I64
-            | JitIrType::U8
-            | JitIrType::U16
-            | JitIrType::U32
-            | JitIrType::U64 => (TAG_I64, 1, types::I64),
-            JitIrType::F64 => (TAG_F64, 2, types::I64),
-            JitIrType::Bool => (TAG_BOOL, 3, types::I8),
-            JitIrType::Char => (TAG_CHAR, 4, types::I32),
-            JitIrType::Ref | JitIrType::Str => return Some(StaticStore::Ref),
+            IrType::I8
+            | IrType::I16
+            | IrType::I32
+            | IrType::I64
+            | IrType::U8
+            | IrType::U16
+            | IrType::U32
+            | IrType::U64 => (TAG_I64, 1, types::I64),
+            IrType::F64 => (TAG_F64, 2, types::I64),
+            IrType::Bool => (TAG_BOOL, 3, types::I8),
+            IrType::Char => (TAG_CHAR, 4, types::I32),
+            IrType::Ref | IrType::Str => return Some(StaticStore::Ref),
             _ => return None,
         };
         Some(StaticStore::Prim {
@@ -76,7 +76,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn emit_static_get(
         &mut self,
         dst: u32,
-        field: JitByteSpan,
+        field: AbiStr,
         field_id: u32,
         cell_ptr: *const c_void,
         epoch_ptr: *const c_void,
@@ -157,7 +157,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn emit_static_set(
         &mut self,
         val: u32,
-        field: JitByteSpan,
+        field: AbiStr,
         field_id: u32,
         cell_ptr: *const c_void,
         epoch_ptr: *const c_void,
@@ -212,7 +212,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let other_kind = self.builder.ins().icmp_imm_u(
             IntCC::NotEqual,
             w0,
-            z42_abi::jit::tparam_prim_word(kind) as i64,
+            z42_abi::layout::tparam_prim_word(kind) as i64,
         );
         self.continue_unless(other_kind, slow);
         let raw = load_payload(self.builder, val_addr, payload_ty);
@@ -277,7 +277,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.continue_unless(raced, slow);
     }
 
-    fn static_get_helper(&mut self, dst: u32, field: JitByteSpan, field_id: u32) {
+    fn static_get_helper(&mut self, dst: u32, field: AbiStr, field_id: u32) {
         let d = self.ri(dst);
         let (fp, fl) = self.span_val(field);
         let id_val = self.builder.ins().iconst(types::I32, field_id as i64);
@@ -289,7 +289,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.check(ret);
     }
 
-    fn static_set_helper(&mut self, val: u32, field: JitByteSpan, field_id: u32) {
+    fn static_set_helper(&mut self, val: u32, field: AbiStr, field_id: u32) {
         let v = self.ri(val);
         let (fp, fl) = self.span_val(field);
         let id_val = self.builder.ins().iconst(types::I32, field_id as i64);

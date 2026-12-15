@@ -100,7 +100,7 @@ pub(crate) use types::{
 pub use header::{ArrRef, ObjRef, VarGcRef, WeakArrRef, WeakObjRef};
 pub use storage::{NativeData, ScriptObject};
 pub use storage::ObjHeader;
-#[cfg(all(feature = "jit", target_pointer_width = "64"))]
+#[cfg(target_pointer_width = "64")]
 pub use storage::obj_jit_layout;
 pub use fields::FieldWrite;
 pub(crate) use heap_access::{store_field_access, store_field_slot, store_struct_leaf, store_struct_element_leaf, store_array_element, try_store_array_element, barrier_array_range};
@@ -123,7 +123,7 @@ pub(crate) use reflected_type::{
 pub(crate) use reflected_method::{MethodDeclarationKey, MethodProjectionKey};
 pub use array::{packed_array_data, reference_array_data, ArrayMode, ArrayObj};
 pub(crate) use array::{ArrayDesc, ElemKind, CELL_STRIDE, REF_STRIDE};
-#[cfg(all(feature = "jit", target_pointer_width = "64"))]
+#[cfg(target_pointer_width = "64")]
 pub use array::jit_layout;
 pub use string::Str;
 

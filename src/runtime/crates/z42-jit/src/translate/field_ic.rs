@@ -6,9 +6,9 @@ use super::reg_access::TAG_OBJECT;
 use super::*;
 use core::ffi::c_void;
 use cranelift_codegen::ir::{Block, BlockArg, Value as CValue};
-use z42_abi::jit::JitVmLayout;
-use z42_abi::jit_ir::{
-    JitByteSpan, JitDirectFieldReader, JitIrType, JitOpaqueSpan, JitRegSpan,
+use z42_abi::layout::VmLayout;
+use z42_abi::ir::{
+    AbiStr, IrDirectFieldReader, IrType, AbiOpaqueSpan, AbiU32Span,
 };
 
 pub(super) const FIELD_IC_SUPPORTED: bool = cfg!(target_pointer_width = "64");
@@ -20,7 +20,7 @@ pub(super) enum InlineCell {
 }
 
 impl InlineCell {
-    pub(super) fn ic_kind(self, layout: &JitVmLayout) -> u8 {
+    pub(super) fn ic_kind(self, layout: &VmLayout) -> u8 {
         match self {
             InlineCell::Prim(p) => p.field_tag,
             InlineCell::Ref => layout.field_loc_kind_ref,
@@ -28,9 +28,9 @@ impl InlineCell {
     }
 
     pub(super) fn of_reg(
-        rt: &[JitIrType],
+        rt: &[IrType],
         reg: u32,
-        layout: &JitVmLayout,
+        layout: &VmLayout,
     ) -> Option<InlineCell> {
         if !FIELD_IC_SUPPORTED {
             return None;
@@ -38,7 +38,7 @@ impl InlineCell {
         if let Some(p) = field_prim_kind(rt, reg, layout) {
             return Some(InlineCell::Prim(p));
         }
-        (is_typed(rt, reg, JitIrType::Ref) || is_typed(rt, reg, JitIrType::Str))
+        (is_typed(rt, reg, IrType::Ref) || is_typed(rt, reg, IrType::Str))
             .then_some(InlineCell::Ref)
     }
 }
@@ -48,7 +48,7 @@ pub(super) type HoistedFields = std::collections::HashMap<(u32, String, u8), (CV
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_guard(
     b: &mut FunctionBuilder,
-    layout: &JitVmLayout,
+    layout: &VmLayout,
     ptr: cranelift_codegen::ir::Type,
     regs_base: CValue,
     obj: u32,
@@ -107,7 +107,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         &mut self,
         dst: u32,
         obj: u32,
-        field_name: JitByteSpan,
+        field_name: AbiStr,
         ic: *const c_void,
     ) {
         let cell = InlineCell::of_reg(self.reg_types, dst, self.layout).filter(|_| !ic.is_null());
@@ -173,13 +173,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn emit_direct_field_read(
         &mut self,
         dst: u32,
-        func: JitByteSpan,
-        args: JitRegSpan,
-        mta: JitOpaqueSpan,
+        func: AbiStr,
+        args: AbiU32Span,
+        mta: AbiOpaqueSpan,
         method_id: u32,
         token_ptr: *const c_void,
         linear_offset: u32,
-        reader: JitDirectFieldReader,
+        reader: IrDirectFieldReader,
     ) {
         let args_slice = unsafe { args.as_slice() };
         let [obj] = args_slice else {
@@ -254,9 +254,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         &mut self,
         dst: u32,
         obj: u32,
-        method: JitByteSpan,
-        args: JitRegSpan,
-        mta: JitOpaqueSpan,
+        method: AbiStr,
+        args: AbiU32Span,
+        mta: AbiOpaqueSpan,
         ic_ptr: *const c_void,
         field_reader_entry_ptr: *const c_void,
         linear_offset: u32,
@@ -316,7 +316,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         &mut self,
         dst: u32,
         obj: u32,
-        field_name: JitByteSpan,
+        field_name: AbiStr,
         ic: *const c_void,
     ) {
         #[cfg(target_pointer_width = "64")]
@@ -332,7 +332,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         &mut self,
         obj: u32,
         val: u32,
-        field_name: JitByteSpan,
+        field_name: AbiStr,
         ic: *const c_void,
     ) {
         let barrier = self.barrier;
@@ -551,7 +551,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         &mut self,
         dst: u32,
         obj: u32,
-        field_name: JitByteSpan,
+        field_name: AbiStr,
         ic: *const c_void,
     ) {
         let d = self.ri(dst);
@@ -570,7 +570,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         &mut self,
         obj: u32,
         val: u32,
-        field_name: JitByteSpan,
+        field_name: AbiStr,
         ic: *const c_void,
     ) {
         let o = self.ri(obj);

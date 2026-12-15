@@ -14,9 +14,9 @@ pub(crate) use block::{
 };
 pub(crate) use block::{payload_ptr_of, BLOCK_ALIGN};
 pub use var_ref::VarGcRef;
-#[cfg(all(feature = "jit", target_pointer_width = "64"))]
+#[cfg(target_pointer_width = "64")]
 pub(crate) use block::{
     AGE_MASK, AGE_SHIFT, ASCII_STR_BIT, HEADER_SIZE_OFFSET, HEADER_TYPE_TAG_OFFSET, REMEMBERED_BIT,
 };
-#[cfg(all(feature = "jit", target_pointer_width = "64"))]
+#[cfg(target_pointer_width = "64")]
 pub(crate) use var_ref::{ADDR_BITS, HANDLE_ADDR_MASK};

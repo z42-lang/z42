@@ -99,7 +99,7 @@ const KIND_TAG_MASK: usize = 127;
 const MODE_MASK: usize = 15;
 
 /// Array header fields and mode encoding used by native array reads.
-#[cfg(all(feature = "jit", target_pointer_width = "64"))]
+#[cfg(target_pointer_width = "64")]
 pub mod jit_layout {
     use super::{ArrayMode, MODE_MASK};
     use crate::object::header;

@@ -185,7 +185,6 @@ pub fn marking_any() -> bool {
 
 /// Address of the counter [`marking_any`] reads, for JIT-compiled reference stores: a non-zero
 /// load sends the store to the helper, which records the overwritten value.
-#[cfg(feature = "jit")]
 pub fn marking_heaps_addr() -> *const AtomicUsize {
     &MARKING_HEAPS
 }

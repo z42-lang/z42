@@ -2,13 +2,13 @@
 
 use super::ctx::TxCtx;
 use super::*;
-use z42_abi::jit::JitPackedArrayMode;
-use z42_abi::jit_ir::JitInsn;
+use z42_abi::layout::PackedArrayMode;
+use z42_abi::ir::IrInsn;
 
 impl<'a, 'b> TxCtx<'a, 'b> {
-    pub(super) fn tr_array(&mut self, instr: &JitInsn) -> Result<(), String> {
+    pub(super) fn tr_array(&mut self, instr: &IrInsn) -> Result<(), String> {
         match *instr {
-            JitInsn::ArrayNew {
+            IrInsn::ArrayNew {
                 dst,
                 size,
                 elem_tag,
@@ -53,7 +53,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
             }
-            JitInsn::ArrayNewLit {
+            IrInsn::ArrayNewLit {
                 dst,
                 elems,
                 array_type_raw,
@@ -68,7 +68,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
             }
-            JitInsn::ArrayGet {
+            IrInsn::ArrayGet {
                 dst,
                 arr,
                 idx,
@@ -86,7 +86,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.array_get_helper(dst, arr, idx, erased_arg);
                 }
             }
-            JitInsn::ArraySet { arr, idx, val } => {
+            IrInsn::ArraySet { arr, idx, val } => {
                 if arr_prim_elem(self.reg_types, val).is_some() && idx_int_ok(self.reg_types, idx) {
                     let (data_ptr, len, width) = if let Some(&shape) = self.hoisted_arrays.get(&arr) {
                         shape
@@ -169,7 +169,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.check(ret);
                 }
             }
-            JitInsn::ArrayLen { dst, arr } => {
+            IrInsn::ArrayLen { dst, arr } => {
                 #[cfg(target_pointer_width = "64")]
                 self.emit_array_length(dst, arr, |cx| cx.array_len_helper(dst, arr));
                 #[cfg(not(target_pointer_width = "64"))]
@@ -186,7 +186,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         arr: u32,
         idx: u32,
         tag: u8,
-        mode: JitPackedArrayMode,
+        mode: PackedArrayMode,
         erased_arg: cranelift_codegen::ir::Value,
     ) {
         let slow = self.builder.create_block();

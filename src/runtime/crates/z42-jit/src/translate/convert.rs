@@ -2,12 +2,12 @@
 
 use super::ctx::TxCtx;
 use super::*;
-use z42_abi::jit_ir::{JitInsn, JitIrType};
+use z42_abi::ir::{IrInsn, IrType};
 
 impl<'a, 'b> TxCtx<'a, 'b> {
-    pub(super) fn tr_convert(&mut self, instr: &JitInsn) -> Result<(), String> {
+    pub(super) fn tr_convert(&mut self, instr: &IrInsn) -> Result<(), String> {
         match *instr {
-            JitInsn::Convert { dst, src, to_tag } => {
+            IrInsn::Convert { dst, src, to_tag } => {
                 const T_I8: u8 = 0x02;
                 const T_I16: u8 = 0x03;
                 const T_I32: u8 = 0x04;
@@ -22,14 +22,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     .reg_types
                     .get(src as usize)
                     .copied()
-                    .unwrap_or(JitIrType::Unknown);
+                    .unwrap_or(IrType::Unknown);
                 let src_is_int = src_ty.is_integer();
                 let inline_int = src_is_int
                     && matches!(
                         to_tag,
                         T_I8 | T_I16 | T_I32 | T_I64 | T_U8 | T_U16 | T_U32 | T_U64
                     );
-                let inline_f64_to_int = src_ty == JitIrType::F64
+                let inline_f64_to_int = src_ty == IrType::F64
                     && matches!(
                         to_tag,
                         T_I8 | T_I16 | T_I32 | T_I64 | T_U8 | T_U16 | T_U32 | T_U64
@@ -57,7 +57,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 } else if src_is_int && matches!(to_tag, T_F32 | T_F64) {
                     let src_signed = matches!(
                         src_ty,
-                        JitIrType::I8 | JitIrType::I16 | JitIrType::I32 | JitIrType::I64
+                        IrType::I8 | IrType::I16 | IrType::I32 | IrType::I64
                     );
                     emit_int_to_f64(self.builder, self.regs_base, dst, src, src_signed);
                 } else {

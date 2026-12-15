@@ -80,8 +80,8 @@ fn legacy_profiler_interface_is_rejected_before_attachment() {
     use abi::{
         ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, HeapSnapshotHandle,
         IdSpan, InstanceHandle, InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec,
-        ProfilerApi, ProfilerBackendHandle, ProfilerErrorCallback, ProfilerRetainerVisitor,
-        ProfilerRootVisitor, ProfilerStr, RetentionGraphHandle, RuntimeApi, VmHandle,
+        ProfilerApi, ProfilerHandle, ProfilerErrorCallback, ProfilerRetainerVisitor,
+        ProfilerRootVisitor, AbiStr, RetentionGraphHandle, ServiceLocator, VmHandle,
     };
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -92,15 +92,15 @@ fn legacy_profiler_interface_is_rejected_before_attachment() {
         version: LEGACY_VERSION,
         ..InterfaceSpec::of::<ProfilerApi>()
     }];
-    unsafe extern "C" fn create_backend(_: u32, _: u32) -> ProfilerBackendHandle {
+    unsafe extern "C" fn create_backend(_: u32, _: u32) -> ProfilerHandle {
         ATTACHED.store(true, Ordering::Relaxed);
         std::ptr::null_mut()
     }
-    unsafe extern "C" fn destroy_backend(_: ProfilerBackendHandle) {}
-    unsafe extern "C" fn should_sample(_: ProfilerBackendHandle) -> u8 { 0 }
-    unsafe extern "C" fn record_sample(_: ProfilerBackendHandle, _: *const ProfilerStr, _: usize) {}
+    unsafe extern "C" fn destroy_backend(_: ProfilerHandle) {}
+    unsafe extern "C" fn should_sample(_: ProfilerHandle) -> u8 { 0 }
+    unsafe extern "C" fn record_sample(_: ProfilerHandle, _: *const AbiStr, _: usize) {}
     unsafe extern "C" fn flush_noop(
-        _: ProfilerBackendHandle, _: *const u8, _: usize, _: ProfilerErrorCallback, _: *mut c_void,
+        _: ProfilerHandle, _: *const u8, _: usize, _: ProfilerErrorCallback, _: *mut c_void,
     ) -> ComponentStatus { ComponentStatus::ERROR }
     unsafe extern "C" fn snap_begin() -> HeapSnapshotHandle { std::ptr::null_mut() }
     unsafe extern "C" fn snap_node(_: HeapSnapshotHandle, _: usize, _: u8, _: *const u8, _: usize, _: u32) {}
@@ -139,7 +139,7 @@ fn legacy_profiler_interface_is_rejected_before_attachment() {
         retention_destroy: ret_destroy,
     };
     unsafe extern "C" fn create(
-        _: *const RuntimeApi, _: VmHandle, out: *mut InstanceHandle,
+        _: *const ServiceLocator, _: VmHandle, out: *mut InstanceHandle,
     ) -> ComponentStatus {
         unsafe { *out = std::ptr::null_mut(); }
         ComponentStatus::OK

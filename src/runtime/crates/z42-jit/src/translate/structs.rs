@@ -2,12 +2,12 @@
 
 use super::ctx::TxCtx;
 use super::*;
-use z42_abi::jit_ir::JitInsn;
+use z42_abi::ir::IrInsn;
 
 impl<'a, 'b> TxCtx<'a, 'b> {
-    pub(super) fn tr_structs(&mut self, instr: &JitInsn) -> Result<(), String> {
+    pub(super) fn tr_structs(&mut self, instr: &IrInsn) -> Result<(), String> {
         match *instr {
-            JitInsn::StructAlloc {
+            IrInsn::StructAlloc {
                 dst,
                 type_name,
                 size,
@@ -22,7 +22,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     &[self.frame_val, self.ctx_val, d, tp, tl, sz, sp],
                 );
             }
-            JitInsn::StructCopy { dst, src, size } => {
+            IrInsn::StructCopy { dst, src, size } => {
                 let d = self.ri(dst);
                 let s = self.ri(src);
                 let sz = self.builder.ins().iconst(types::I32, size as i64);
@@ -33,7 +33,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
             }
-            JitInsn::StructCopyDynamic { dst, src } => {
+            IrInsn::StructCopyDynamic { dst, src } => {
                 let dst = self.ri(dst);
                 let src = self.ri(src);
                 let call = self.builder.ins().call(
@@ -43,7 +43,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let status = self.builder.inst_results(call)[0];
                 self.check(status);
             }
-            JitInsn::StructFieldGetPrim {
+            IrInsn::StructFieldGetPrim {
                 dst,
                 base,
                 root_type,
@@ -62,7 +62,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
             }
-            JitInsn::StructFieldSetPrim {
+            IrInsn::StructFieldSetPrim {
                 base,
                 val,
                 root_type,
@@ -81,7 +81,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
             }
-            JitInsn::DefaultOf { dst, param_index } => {
+            IrInsn::DefaultOf { dst, param_index } => {
                 let d = self.ri(dst);
                 let pi = self.builder.ins().iconst(types::I32, param_index as i64);
                 let inst = self
@@ -91,7 +91,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
             }
-            JitInsn::MethodTypeArg { dst, param_index } => {
+            IrInsn::MethodTypeArg { dst, param_index } => {
                 let dst = self.ri(dst);
                 let index = self.builder.ins().iconst(types::I32, i64::from(param_index));
                 self.builder.ins().call(
@@ -99,7 +99,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     &[self.frame_val, self.ctx_val, dst, index],
                 );
             }
-            JitInsn::LoadMethodWitness { dst, slot } => {
+            IrInsn::LoadMethodWitness { dst, slot } => {
                 let dst = self.ri(dst);
                 let slot = self.builder.ins().iconst(types::I32, i64::from(slot));
                 let call = self.builder.ins().call(
@@ -109,7 +109,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let status = self.builder.inst_results(call)[0];
                 self.check(status);
             }
-            JitInsn::MethodStructAlloc { dst, param_index } => {
+            IrInsn::MethodStructAlloc { dst, param_index } => {
                 let dst = self.ri(dst);
                 let index = self.builder.ins().iconst(types::I32, i64::from(param_index));
                 let call = self.builder.ins().call(
@@ -119,7 +119,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let status = self.builder.inst_results(call)[0];
                 self.check(status);
             }
-            JitInsn::MethodDefault { dst, param_index } => {
+            IrInsn::MethodDefault { dst, param_index } => {
                 let dst = self.ri(dst);
                 let index = self.builder.ins().iconst(types::I32, i64::from(param_index));
                 self.builder.ins().call(

@@ -171,7 +171,7 @@ fn registrations_freeze_and_interface_leases_retain_the_vm() {
         .unwrap()
         .to_string()
         .contains("frozen"));
-    assert!(component_interface::<VmInfoApi>(program.context(), A)
+    assert!(component_interface::<VmInfoService>(program.context(), A)
         .unwrap()
         .is_none());
     let lease = component_interface::<CounterApi>(program.context(), A)
@@ -357,7 +357,7 @@ fn undeclared_dependency_is_not_exposed_even_when_its_provider_exists() {
 const TRANSITIVE: ComponentId = ComponentId::new(0x300);
 static TRANSITIVE_DEPS: [ComponentId; 1] = [B];
 static DEPS_LIVE_AT_DESTROY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-unsafe extern "C" fn create_transitive(runtime: *const RuntimeApi, vm: VmHandle, out: *mut InstanceHandle) -> ComponentStatus {
+unsafe extern "C" fn create_transitive(runtime: *const ServiceLocator, vm: VmHandle, out: *mut InstanceHandle) -> ComponentStatus {
     unsafe { *out = std::ptr::null_mut(); }
     let mut dependency = InterfaceRef::NONE;
     let status = unsafe { ((*runtime).query_component)(vm, B, CounterApi::ID, CounterApi::VERSION, &mut dependency) };
@@ -482,7 +482,7 @@ fn denied_linked_origins_do_not_initialize_or_poison_cached_factories() {
 fn cabi_component_build_id_is_accepted_by_catalog() {
     const CABI_TEST_ID: ComponentId = ComponentId::new(0x7a34322e636162692e746573742e7631);
     unsafe extern "C" fn create(
-        _: *const RuntimeApi,
+        _: *const ServiceLocator,
         _: VmHandle,
         out: *mut InstanceHandle,
     ) -> ComponentStatus {
@@ -515,3 +515,101 @@ fn cabi_component_build_id_is_accepted_by_catalog() {
     let instances = options.create(99, &Default::default()).unwrap();
     drop(instances);
 }
+
+#[test]
+fn exec_services_respect_least_privilege_gating() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    const NON_EXEC_ID: ComponentId = ComponentId::new(0x7a34322e746573742e6e6f6e65786563);
+    static NON_EXEC_STATUS: AtomicU32 = AtomicU32::new(u32::MAX);
+    static EXEC_MASK: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "C" fn create_non_exec(
+        locator: *const ServiceLocator,
+        vm: VmHandle,
+        out: *mut InstanceHandle,
+    ) -> ComponentStatus {
+        unsafe { *out = std::ptr::null_mut() };
+        let mut info = InterfaceRef::NONE;
+        let info_status = unsafe { ((*locator).get_service)(vm, VmInfoService::ID, VmInfoService::VERSION, &mut info) };
+        if info_status != ComponentStatus::OK || info.api.is_null() {
+            return ComponentStatus::ERROR;
+        }
+        let mut frame = InterfaceRef::NONE;
+        let status = unsafe { ((*locator).get_service)(vm, FrameService::ID, FrameService::VERSION, &mut frame) };
+        NON_EXEC_STATUS.store(status.0, Ordering::SeqCst);
+        ComponentStatus::OK
+    }
+
+    unsafe extern "C" fn create_exec(
+        locator: *const ServiceLocator,
+        vm: VmHandle,
+        out: *mut InstanceHandle,
+    ) -> ComponentStatus {
+        unsafe { *out = std::ptr::null_mut() };
+        let services = [
+            (FrameService::ID, FrameService::VERSION),
+            (ObjectService::ID, ObjectService::VERSION),
+            (ArrayService::ID, ArrayService::VERSION),
+            (StructService::ID, StructService::VERSION),
+            (DispatchService::ID, DispatchService::VERSION),
+            (CodegenService::ID, CodegenService::VERSION),
+        ];
+        let mut mask = 0u32;
+        for (bit, (id, version)) in services.into_iter().enumerate() {
+            let mut iface = InterfaceRef::NONE;
+            let status = unsafe { ((*locator).get_service)(vm, id, version, &mut iface) };
+            if status == ComponentStatus::OK && !iface.api.is_null() {
+                mask |= 1 << bit;
+            }
+            let mut bad = InterfaceRef::NONE;
+            let bad_status = unsafe { ((*locator).get_service)(vm, id, version + 1, &mut bad) };
+            if bad_status != ComponentStatus::UNAVAILABLE || !bad.api.is_null() {
+                return ComponentStatus::ERROR;
+            }
+        }
+        EXEC_MASK.store(mask, Ordering::SeqCst);
+        ComponentStatus::OK
+    }
+
+    unsafe extern "C" fn destroy(_: InstanceHandle) {}
+    unsafe extern "C" fn query(
+        _: InstanceHandle,
+        _: InterfaceId,
+        _: u32,
+        _: *mut InterfaceRef,
+    ) -> ComponentStatus {
+        ComponentStatus::UNAVAILABLE
+    }
+    static NON_EXEC_DESC: ComponentDescriptor = ComponentDescriptor {
+        header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),
+        build_id: CABI_COMPONENT_BUILD_ID,
+        id: NON_EXEC_ID,
+        dependencies: IdSpan::EMPTY,
+        interfaces: InterfaceSpan { data: std::ptr::null(), len: 0 },
+        create_vm: Some(create_non_exec),
+        destroy_vm: Some(destroy),
+        query_interface: Some(query),
+    };
+    static EXEC_DESC: ComponentDescriptor = ComponentDescriptor {
+        header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),
+        build_id: CABI_COMPONENT_BUILD_ID,
+        id: INTERP_COMPONENT,
+        dependencies: IdSpan::EMPTY,
+        interfaces: InterfaceSpan { data: std::ptr::null(), len: 0 },
+        create_vm: Some(create_exec),
+        destroy_vm: Some(destroy),
+        query_interface: Some(query),
+    };
+    unsafe extern "C" fn init_non_exec() -> *const ComponentDescriptor { &NON_EXEC_DESC }
+    unsafe extern "C" fn init_exec() -> *const ComponentDescriptor { &EXEC_DESC }
+
+    let non_exec = unsafe { ComponentOptions::default().with_static(NON_EXEC_ID, init_non_exec) };
+    let _g1 = non_exec.create(1, &Default::default()).unwrap();
+    assert_eq!(NON_EXEC_STATUS.load(Ordering::SeqCst), ComponentStatus::UNAVAILABLE.0);
+
+    let exec = unsafe { ComponentOptions::default().with_static(INTERP_COMPONENT, init_exec) };
+    let _g2 = exec.create(2, &Default::default()).unwrap();
+    assert_eq!(EXEC_MASK.load(Ordering::SeqCst), 0b11_1111);
+}
+

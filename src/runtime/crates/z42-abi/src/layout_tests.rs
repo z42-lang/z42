@@ -1,0 +1,21 @@
+use super::*;
+
+#[test]
+fn vm_layout_and_helper_symbol_invariants() {
+    extern "C" fn dummy() {}
+    let sym = HelperSymbol::new("jit_dummy", dummy as *const c_void);
+    assert_eq!(unsafe { sym.name() }, Some("jit_dummy"));
+    let slice = [sym];
+    let span = HelperSymbolSpan::from_slice(&slice);
+    assert_eq!(span.len, 1);
+    assert_eq!(HelperSymbolSpan::EMPTY.len, 0);
+    assert_eq!(core::mem::offset_of!(VmLayout, abi_version), 0);
+    assert_eq!(core::mem::offset_of!(VmLayout, struct_size), 4);
+    assert_eq!(PackedArrayMode::I32.shift(), 2);
+    assert_eq!(PackedArrayMode::Chars.shift(), 2);
+    assert_eq!(PackedArrayMode::I64.shift(), 3);
+    assert_eq!(PackedArrayMode::F64.shift(), 3);
+    assert_eq!(GET_BOOL_ERR, 255);
+    assert_eq!(tparam_prim_word(1), 16);
+    assert_eq!(tparam_prim_word(4), 64);
+}

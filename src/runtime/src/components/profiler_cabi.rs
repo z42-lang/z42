@@ -5,8 +5,8 @@ use std::io;
 use std::sync::Arc;
 
 use super::abi::{
-    ComponentStatus, HeapSnapshotHandle, ProfilerApi, ProfilerBackendHandle, ProfilerEdgeKind,
-    ProfilerNodeKind, ProfilerRetainerKind, ProfilerRootKind, ProfilerStr, RetentionGraphHandle,
+    ComponentStatus, HeapSnapshotHandle, ProfilerApi, ProfilerHandle, ProfilerEdgeKind,
+    ProfilerNodeKind, ProfilerRetainerKind, ProfilerRootKind, AbiStr, RetentionGraphHandle,
 };
 use crate::diagnostics::retention::{RetainerInfo, RetainerKind, RootInfo};
 use crate::diagnostics::sampling::{HeapSnapshotWriter, ProfilerBackend, SampleBackend};
@@ -228,7 +228,7 @@ fn build_retention_graph(api: &ProfilerApi, heap: PausedHeap<'_>) -> OwnedCabiRe
 
 struct CabiProfilerBackend {
     api: ProfilerApi,
-    handle: ProfilerBackendHandle,
+    handle: ProfilerHandle,
     // Declared last so `Drop` releases `handle` while component code is still loaded.
     code: Arc<dyn Send + Sync>,
 }
@@ -254,9 +254,9 @@ impl SampleBackend for CabiProfilerBackend {
         if names.is_empty() {
             return;
         }
-        let slices: Vec<ProfilerStr> = names
+        let slices: Vec<AbiStr> = names
             .iter()
-            .map(|name| ProfilerStr {
+            .map(|name| AbiStr {
                 ptr: name.as_ptr(),
                 len: name.len(),
             })

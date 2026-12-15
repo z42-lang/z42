@@ -3,7 +3,7 @@
 use core::ptr;
 use z42_abi::component::{
     ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, DebuggerApi, IdSpan,
-    InstanceHandle, InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, RuntimeApi, VmHandle,
+    InstanceHandle, InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, ServiceLocator, VmHandle,
     CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, DEBUGGER_COMPONENT,
 };
 
@@ -36,7 +36,7 @@ static API: DebuggerApi = DebuggerApi {
 };
 
 unsafe extern "C" fn create(
-    runtime: *const RuntimeApi,
+    runtime: *const ServiceLocator,
     _vm: VmHandle,
     out: *mut InstanceHandle,
 ) -> ComponentStatus {

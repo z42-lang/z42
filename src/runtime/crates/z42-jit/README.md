@@ -2,7 +2,7 @@
 
 ## 职责
 
-crate 类型：component（纯 C ABI，Tier 2）。通过 `z42-abi` 的 `JitCompilerApi`（v2，要求检查 `jit_as_cast_checked` 的返回状态，Core 与组件需配套更新）、`JitVmLayout`、`JitSymbolSpan` 与 `JitFunctionIr` 为 `z42` Core 提供按需 Cranelift 机器码编译服务；生产依赖仅包含 `z42-abi` 与目标门控的 `cranelift-*`，不依赖 `z42` Core 或 `z42-zpkg`。
+crate 类型：component（纯 C ABI，Tier 2）。通过 `z42-abi` 的 `JitCompilerApi`（v3）、`VmLayout`、`HelperSymbolSpan` 与 `IrFunction` 为 `z42` Core 提供按需 Cranelift 机器码编译服务；生产依赖仅包含 `z42-abi` 与目标门控的 `cranelift-*`，不依赖 `z42` Core 或 `z42-zpkg`。
 
 运行时帧、helper、tier/OSR 调度与 IR 降级桥归属 Core `exec::jit_rt`，本 crate 仅负责把纯 C 布局 IR 翻译为目标机本地代码。
 
@@ -12,8 +12,8 @@ crate 类型：component（纯 C ABI，Tier 2）。通过 `z42-abi` 的 `JitComp
 
 - `src/component.rs`：导出 `z42_jit_init` 与 `JitCompilerApi`（`create` / `compile_function` / `destroy`）。
 - `src/compiler.rs`：每 VM `LazyCompiler`，管理 `JITModule`、helper 符号绑定与函数/OSR 编译。
-- `src/imports.rs`：将 Core 提供的 `JitSymbolSpan` 绑定进 `JITBuilder` 并声明 Cranelift 导入签名。
-- `src/translate/`：消费 `z42_abi::jit_ir::JitFunctionIr` 与 `JitVmLayout` 的纯 Cranelift 翻译器。
+- `src/imports.rs`：将 Core 提供的 `HelperSymbolSpan` 绑定进 `JITBuilder` 并声明 Cranelift 导入签名。
+- `src/translate/`：消费 `z42_abi::ir::IrFunction` 与 `VmLayout` 的纯 Cranelift 翻译器。
 
 ## 基础用法
 

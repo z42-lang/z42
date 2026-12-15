@@ -139,6 +139,8 @@ pub(crate) use state::ExecState;
 mod thread_state;
 pub use thread_state::{ThreadExecState, current_tier, push_frame, refresh_tier};
 
+pub(crate) mod services;
+
 #[cfg(feature = "interp")]
 pub(crate) mod async_cont;
 #[cfg(feature = "interp")]

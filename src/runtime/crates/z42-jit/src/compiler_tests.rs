@@ -1,7 +1,7 @@
 //! Count finalized machine-code buffers separately from pages intersecting them.
 use super::*;
-use z42_abi::jit::JIT_VM_LAYOUT_VERSION;
-use z42_abi::jit_ir::{JitBlock, JitByteSpan, JitTerminator, JIT_IR_VERSION};
+use z42_abi::layout::VM_LAYOUT_VERSION;
+use z42_abi::ir::{IrBlock, AbiStr, IrTerm, IR_VERSION};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Body {
@@ -11,29 +11,29 @@ pub(super) struct Body {
 }
 
 fn compiler() -> LazyCompiler {
-    // SAFETY: JitVmLayout contains only integers and raw pointers. This RetVoid
+    // SAFETY: VmLayout contains only integers and raw pointers. This RetVoid
     // fixture needs no lookup tables. The generated code is never executed.
-    let mut layout: JitVmLayout = unsafe { std::mem::zeroed() };
-    layout.abi_version = JIT_VM_LAYOUT_VERSION;
-    layout.struct_size = std::mem::size_of::<JitVmLayout>() as u32;
+    let mut layout: VmLayout = unsafe { std::mem::zeroed() };
+    layout.abi_version = VM_LAYOUT_VERSION;
+    layout.struct_size = std::mem::size_of::<VmLayout>() as u32;
     layout.value_stride = 16;
     // The entry checks still need two symbols for relocation at finalize time.
     extern "C" fn unused(_: *mut u8, _: *const u8) {}
     let symbols = ["jit_stack_overflow", "jit_check_safepoint_slow"]
-        .map(|name| JitSymbol::new(name, unused as *const core::ffi::c_void));
-    LazyCompiler::setup(layout, &symbols, JitCompilerConfig::default()).unwrap()
+        .map(|name| HelperSymbol::new(name, unused as *const core::ffi::c_void));
+    LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap()
 }
 
 fn compile_pair(compiler: &mut LazyCompiler) {
-    let block = JitBlock {
+    let block = IrBlock {
         insns_start: 0,
         insns_len: 0,
-        terminator: JitTerminator::RetVoid,
+        terminator: IrTerm::RetVoid,
     };
-    let ir = JitFunctionIr {
-        abi_version: JIT_IR_VERSION,
-        struct_size: std::mem::size_of::<JitFunctionIr>() as u32,
-        name: JitByteSpan::from_str("test_body"),
+    let ir = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: std::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("test_body"),
         blocks_ptr: &block,
         blocks_len: 1,
         max_reg: 0,

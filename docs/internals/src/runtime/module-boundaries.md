@@ -129,8 +129,8 @@ C 适配归能力所有者转长期留档：C 适配五文件已拍平回 host �
 分域搬移的触发条件为出现第二个 C 面（per-domain 头文件）或适配规模显著超出五文件，届时随真实
 能力边界分域，不预做分散。
 
-协议内依赖身份已收口：`RuntimeApi::query_component` 的按 ID 查询在生产构建回答 UNAVAILABLE——
-组件依赖一律经描述符的依赖闭包由管理层解析（`get_service` 按语义服务获取不变）；真实现仅内部
+协议内依赖身份已收口：`ServiceLocator::query_component` 的按 ID 查询在生产构建回答 UNAVAILABLE——
+组件依赖一律经描述符的依赖闭包由管理层解析（`get_service` 按语义域服务获取并按组件角色实施最小权限隔离）；真实现仅内部
 测试构建注册。另清三处可见性收口遗留的孤儿再导出（object/header 的 marks glob、gc 的
 loh_bytes/VarChunkReclaim 测试专用项转 cfg(test) 门控）。
 会话内 zpkg 定义共享已落地（C# ALC「已加载即共享」规则）：`loader::ImageCache` 以内容哈希为键，

@@ -161,7 +161,7 @@ browser-wasm 默认最终模块显式启用 bundled-compression，保持现成 J
 
 ## 5. 每 VM 生命周期
 
-工厂可在克隆的选项间共享缓存，每个 VM 的实例、JIT 状态和堆保持独立。create_vm 接收借用 RuntimeApi 和 VmHandle；依赖接口查询只允许已声明的依赖。注册表锁不跨组件回调持有，成功的无状态组件允许空实例。
+工厂可在克隆的选项间共享缓存，每个 VM 的实例、JIT 状态和堆保持独立。create_vm 接收借用 ServiceLocator 和 VmHandle；执行域服务（FrameService/ObjectService/ArrayService/StructService/DispatchService/CodegenService）仅向执行组件按最小权限开放，依赖接口查询只允许已声明的依赖。注册表锁不跨组件回调持有，成功的无状态组件允许空实例。
 
 worker 加入同一 Core，不重建组件或扩展。ComponentLease 保留 Core、实例、工厂和库，最后租约释放后才能销毁 VM。EngineRegistry 单独保留不反向持有 Core 的代码租约，避免循环引用；后端状态和代码页先于它们借用的模块/堆释放，代码租约最后释放。
 

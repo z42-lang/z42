@@ -1,10 +1,18 @@
-//! Component protocol C ABI: stable `#[repr(C)]` descriptors, headers, IDs, and
-//! capability tables shared by Core and independent Tier 2 components.
+//! Component protocol C ABI: stable `#[repr(C)]` descriptors, headers, IDs,
+//! [`ServiceLocator`], and component-provided capability tables (`*Api` / `*EngineApi`)
+//! shared by Core and independent Tier 2 components.
 //!
 //! No owned Rust values or VM internals cross this ABI. Descriptors and tables
 //! remain immutable for the lifetime of the library that exports them.
 
 use core::ffi::c_void;
+
+pub use crate::services::VmInfoService;
+pub use crate::types::{
+    AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOsrState, AbiStr, AbiTierConfig,
+    AbiTierTargetKind, AbiTryStatus, DebuggerHandle, EngineHandle, FuncHandle, InstanceHandle,
+    JitCompilerHandle, ModuleHandle, ProfilerHandle, ThreadHandle, VmHandle,
+};
 
 pub const COMPONENT_ABI_VERSION: u32 = 1;
 
@@ -40,6 +48,10 @@ impl ComponentStatus {
     pub const UNAVAILABLE: Self = Self(1);
     pub const ERROR: Self = Self(2);
     pub const INVALID_ARGUMENT: Self = Self(3);
+    /// Managed exception was raised and placed in the thread's pending exception slot.
+    pub const THROWN: Self = Self(4);
+    /// Async frame captured its continuation and must unwind out of the active frame.
+    pub const SUSPENDED: Self = Self(5);
 }
 
 #[repr(C)]
@@ -85,9 +97,6 @@ impl InterfaceSpec {
     }
 }
 
-pub type VmHandle = *mut c_void;
-pub type InstanceHandle = *mut c_void;
-
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct InterfaceRef {
@@ -121,12 +130,17 @@ pub struct InterfaceSpan {
     pub len: usize,
 }
 
-/// Services live until every instance receiving this table has been destroyed.
-/// Production components resolve dependencies through the descriptor's
-/// dependency closure (owned by the management layer); by-ID queries are an
-/// internal test-build facility and return UNAVAILABLE otherwise.
+/// Core-provided service locator handed to components in `create_vm`.
+///
+/// Components query domain-scoped Core services (`VmInfoService`, `FrameService`,
+/// `ObjectService`, `ArrayService`, `StructService`, `DispatchService`,
+/// `CodegenService`) once during `create_vm`. Core enforces least privilege:
+/// non-execution components receive `UNAVAILABLE` for execution services.
+///
+/// By-ID peer lookup (`query_component`) is an internal test-build facility and
+/// returns `UNAVAILABLE` in production builds.
 #[repr(C)]
-pub struct RuntimeApi {
+pub struct ServiceLocator {
     pub header: ApiHeader,
     pub get_service:
         unsafe extern "C" fn(VmHandle, InterfaceId, u32, *mut InterfaceRef) -> ComponentStatus,
@@ -139,21 +153,9 @@ pub struct RuntimeApi {
     ) -> ComponentStatus,
 }
 
-/// Core-owned, immutable identity service. The supplied handle is borrowed, not owned.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct VmInfoApi {
-    pub header: ApiHeader,
-    pub vm_id: unsafe extern "C" fn(VmHandle, *mut u64) -> ComponentStatus,
-}
-unsafe impl ComponentInterface for VmInfoApi {
-    const ID: InterfaceId = InterfaceId::new(1);
-    const VERSION: u32 = 1;
-}
-
 pub type ComponentInit = unsafe extern "C" fn() -> *const ComponentDescriptor;
 pub type CreateVm =
-    unsafe extern "C" fn(*const RuntimeApi, VmHandle, *mut InstanceHandle) -> ComponentStatus;
+    unsafe extern "C" fn(*const ServiceLocator, VmHandle, *mut InstanceHandle) -> ComponentStatus;
 pub type DestroyVm = unsafe extern "C" fn(InstanceHandle);
 pub type QueryInterface =
     unsafe extern "C" fn(InstanceHandle, InterfaceId, u32, *mut InterfaceRef) -> ComponentStatus;
@@ -179,7 +181,98 @@ pub struct ComponentDescriptor {
 // spans/callbacks to satisfy the contract above. They retain no mutable VM state.
 unsafe impl Sync for ComponentDescriptor {}
 
+// ── Execution engine components & generic engine APIs ───────────────────────
+
 pub const INTERP_COMPONENT: ComponentId = ComponentId::new(0x7a34322e696e746572702e7631000000);
+pub const JIT_COMPONENT: ComponentId = ComponentId::new(0x7a34322e6a69742e7631000000000000);
+
+/// Generic optimizing-tier execution engine interface (maps 1:1 to `ExecutionRole::Optimizing`).
+///
+/// Implemented by `z42-jit` (Phase 2) and future optimizing/AOT backends so Core
+/// never links engine-specific runtime state.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OptimizingEngineApi {
+    pub header: ApiHeader,
+    pub create_engine: unsafe extern "C" fn(
+        config: AbiTierConfig,
+        out_engine: *mut EngineHandle,
+    ) -> ComponentStatus,
+    pub destroy_engine: unsafe extern "C" fn(engine: EngineHandle),
+    pub osr_threshold: unsafe extern "C" fn(engine: EngineHandle) -> u32,
+    pub invoke_entry: unsafe extern "C" fn(
+        engine: EngineHandle,
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        func: FuncHandle,
+        args: *const AbiCallArgs,
+        out_outcome: *mut AbiExecOutcome,
+    ) -> ComponentStatus,
+    pub try_invoke_tiered: unsafe extern "C" fn(
+        engine: EngineHandle,
+        thread: ThreadHandle,
+        target_kind: AbiTierTargetKind,
+        site_id: usize,
+        func: FuncHandle,
+        args: *const AbiCallArgs,
+        mta: AbiOpaqueSpan,
+        out_outcome: *mut AbiExecOutcome,
+    ) -> AbiTryStatus,
+    pub try_osr: unsafe extern "C" fn(
+        engine: EngineHandle,
+        thread: ThreadHandle,
+        func: FuncHandle,
+        header_block: usize,
+        state: *const AbiOsrState,
+        out_outcome: *mut AbiExecOutcome,
+    ) -> AbiTryStatus,
+}
+unsafe impl ComponentInterface for OptimizingEngineApi {
+    // ASCII "z42.eng.opt.v1\0\0"
+    const ID: InterfaceId = InterfaceId::new(0x7a34322e656e672e6f70742e76310000);
+    const VERSION: u32 = 1;
+}
+
+/// Generic baseline execution engine interface (maps 1:1 to `ExecutionRole::Baseline`).
+///
+/// Implemented by `z42-interp` (Phase 3) so Core drives all execution through a
+/// single engine-agnostic boundary.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct BaselineEngineApi {
+    pub header: ApiHeader,
+    pub invoke: unsafe extern "C" fn(
+        engine: EngineHandle,
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        func: FuncHandle,
+        args: *const AbiCallArgs,
+        mta: AbiOpaqueSpan,
+        out_outcome: *mut AbiExecOutcome,
+    ) -> ComponentStatus,
+    pub resume: unsafe extern "C" fn(
+        engine: EngineHandle,
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        continuation_ptr: *const c_void,
+        meta_ptr: *const c_void,
+        incoming_ptr: *const c_void,
+        out_outcome: *mut AbiExecOutcome,
+    ) -> ComponentStatus,
+    /// Optionally bind an optimizing engine so hot calls and loop back-edges can tier up / OSR.
+    pub attach_optimizing: unsafe extern "C" fn(
+        engine: EngineHandle,
+        opt_api: *const OptimizingEngineApi,
+        opt_handle: EngineHandle,
+    ) -> ComponentStatus,
+}
+unsafe impl ComponentInterface for BaselineEngineApi {
+    // ASCII "z42.eng.base.v1\0"
+    const ID: InterfaceId = InterfaceId::new(0x7a34322e656e672e626173652e763100);
+    const VERSION: u32 = 1;
+}
+
+// ── Transitional interpreter / JIT compiler APIs (retired in Phase 2 & 3) ───
 
 /// Execute one basic block in a borrowed activation. Return the next block
 /// or INTERP_STOP after storing an outcome (including errors) in the host.
@@ -211,25 +304,41 @@ unsafe impl ComponentInterface for InterpreterSlices {
     const VERSION: u32 = 1;
 }
 
-pub const JIT_COMPONENT: ComponentId = ComponentId::new(0x7a34322e6a69742e7631000000000000);
+/// Pure C ABI JIT compiler vtable (transitional; replaced by [`OptimizingEngineApi`] in Phase 2).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct JitCompilerApi {
+    pub header: ApiHeader,
+    pub create: unsafe extern "C" fn(
+        layout: *const crate::layout::VmLayout,
+        symbols: crate::layout::HelperSymbolSpan,
+        config: crate::ir::IrCompilerConfig,
+        out_compiler: *mut JitCompilerHandle,
+    ) -> ComponentStatus,
+    pub compile_function: unsafe extern "C" fn(
+        compiler: JitCompilerHandle,
+        func: *const crate::ir::IrFunction,
+        osr_entry: i32,
+        out_code_ptr: *mut *const u8,
+    ) -> ComponentStatus,
+    pub destroy: unsafe extern "C" fn(compiler: JitCompilerHandle),
+}
+unsafe impl ComponentInterface for JitCompilerApi {
+    // ASCII "z42.jit.compiler"
+    const ID: InterfaceId = InterfaceId::new(0x7a34322e6a69742e636f6d70696c6572);
+    // Version 3: consumes unified `IrFunction` (with complete opcode set) and `VmLayout`.
+    const VERSION: u32 = 3;
+}
+
+// ── Profiler component ──────────────────────────────────────────────────────
 
 /// Optional diagnostics implementation. Communicates with Core strictly over pure C ABI.
 pub const PROFILER_COMPONENT: ComponentId = ComponentId::new(0x7a34322e70726f66696c65722e763100);
 
-/// Opaque profiler backend handle owned by Core until `ProfilerApi::destroy_backend`.
-pub type ProfilerBackendHandle = *mut c_void;
 /// Opaque captured heap snapshot handle owned by Core until `ProfilerApi::snapshot_destroy`.
 pub type HeapSnapshotHandle = *mut c_void;
 /// Opaque retention graph handle owned by Core until `ProfilerApi::retention_destroy`.
 pub type RetentionGraphHandle = *mut c_void;
-
-/// Borrowed UTF-8 byte slice passed across `ProfilerApi`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct ProfilerStr {
-    pub ptr: *const u8,
-    pub len: usize,
-}
 
 /// Callback receiving a UTF-8 error message before an error status returns.
 pub type ProfilerErrorCallback =
@@ -283,23 +392,23 @@ pub enum ProfilerRootKind {
 #[derive(Clone, Copy)]
 pub struct ProfilerApi {
     pub header: ApiHeader,
-    pub create_backend: unsafe extern "C" fn(hz: u32, trace: u32) -> ProfilerBackendHandle,
-    pub destroy_backend: unsafe extern "C" fn(backend: ProfilerBackendHandle),
-    pub should_sample: unsafe extern "C" fn(backend: ProfilerBackendHandle) -> u8,
+    pub create_backend: unsafe extern "C" fn(hz: u32, trace: u32) -> ProfilerHandle,
+    pub destroy_backend: unsafe extern "C" fn(backend: ProfilerHandle),
+    pub should_sample: unsafe extern "C" fn(backend: ProfilerHandle) -> u8,
     pub record_sample: unsafe extern "C" fn(
-        backend: ProfilerBackendHandle,
-        frames_ptr: *const ProfilerStr,
+        backend: ProfilerHandle,
+        frames_ptr: *const AbiStr,
         frames_len: usize,
     ),
     pub flush_folded: unsafe extern "C" fn(
-        backend: ProfilerBackendHandle,
+        backend: ProfilerHandle,
         path_ptr: *const u8,
         path_len: usize,
         err_cb: ProfilerErrorCallback,
         err_ctx: *mut c_void,
     ) -> ComponentStatus,
     pub flush_trace: unsafe extern "C" fn(
-        backend: ProfilerBackendHandle,
+        backend: ProfilerHandle,
         path_ptr: *const u8,
         path_len: usize,
         err_cb: ProfilerErrorCallback,
@@ -371,11 +480,11 @@ unsafe impl ComponentInterface for ProfilerApi {
 /// same-build Rust-ABI layout.
 pub const CABI_COMPONENT_BUILD_ID: [u8; 32] = *b"z42.component.cabi.v1\0\0\0\0\0\0\0\0\0\0\0";
 
+// ── Debugger component ──────────────────────────────────────────────────────
+
 /// Optional debugger factory. Communicates with Core strictly over pure C ABI.
 pub const DEBUGGER_COMPONENT: ComponentId = ComponentId::new(0x7a34322e64656275676765722e763100);
 
-/// Opaque debugger backend owned by Core until `DebuggerApi::destroy_backend`.
-pub type DebuggerBackendHandle = *mut c_void;
 /// Opaque debugger controller owned by Core until `DebuggerApi::controller_destroy`.
 pub type DebuggerControllerHandle = *mut c_void;
 /// Opaque stop handle owned by Core until `DebuggerApi::stop_destroy`.
@@ -437,25 +546,25 @@ impl DebugSourceLine {
 #[derive(Clone, Copy)]
 pub struct DebuggerApi {
     pub header: ApiHeader,
-    pub create_backend: unsafe extern "C" fn() -> DebuggerBackendHandle,
-    pub destroy_backend: unsafe extern "C" fn(backend: DebuggerBackendHandle),
+    pub create_backend: unsafe extern "C" fn() -> DebuggerHandle,
+    pub destroy_backend: unsafe extern "C" fn(backend: DebuggerHandle),
     pub open_session:
-        unsafe extern "C" fn(backend: DebuggerBackendHandle) -> DebuggerControllerHandle,
-    pub is_enabled: unsafe extern "C" fn(backend: DebuggerBackendHandle) -> u8,
+        unsafe extern "C" fn(backend: DebuggerHandle) -> DebuggerControllerHandle,
+    pub is_enabled: unsafe extern "C" fn(backend: DebuggerHandle) -> u8,
     pub stop_reason: unsafe extern "C" fn(
-        backend: DebuggerBackendHandle,
+        backend: DebuggerHandle,
         thread: DebugThreadInfo,
         source_line: DebugSourceLine,
     ) -> u32,
     pub stopped: unsafe extern "C" fn(
-        backend: DebuggerBackendHandle,
+        backend: DebuggerHandle,
         thread: DebugThreadInfo,
         reason: u32,
         snapshot: DebugSnapshotHandle,
         drop_snapshot: DebugSnapshotDropFn,
     ),
-    pub execution_started: unsafe extern "C" fn(backend: DebuggerBackendHandle, thread_id: u64),
-    pub execution_finished: unsafe extern "C" fn(backend: DebuggerBackendHandle, thread_id: u64),
+    pub execution_started: unsafe extern "C" fn(backend: DebuggerHandle, thread_id: u64),
+    pub execution_finished: unsafe extern "C" fn(backend: DebuggerHandle, thread_id: u64),
 
     pub controller_destroy: unsafe extern "C" fn(controller: DebuggerControllerHandle),
     pub controller_set_breakpoints: unsafe extern "C" fn(
@@ -491,36 +600,6 @@ pub struct DebuggerApi {
 unsafe impl ComponentInterface for DebuggerApi {
     const ID: InterfaceId = InterfaceId::new(0x7a34322e64656275672e6170692e7631);
     const VERSION: u32 = 7;
-}
-
-/// Opaque per-VM Cranelift JIT compiler instance handle owned by Core's `JitRuntime`.
-pub type JitCompilerHandle = *mut c_void;
-
-/// Pure C ABI JIT compiler vtable (zero Rust-ABI dependency on `z42` Core).
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct JitCompilerApi {
-    pub header: ApiHeader,
-    pub create: unsafe extern "C" fn(
-        layout: *const crate::jit::JitVmLayout,
-        symbols: crate::jit::JitSymbolSpan,
-        config: crate::jit_ir::JitCompilerConfig,
-        out_compiler: *mut JitCompilerHandle,
-    ) -> ComponentStatus,
-    pub compile_function: unsafe extern "C" fn(
-        compiler: JitCompilerHandle,
-        func: *const crate::jit_ir::JitFunctionIr,
-        osr_entry: i32,
-        out_code_ptr: *mut *const u8,
-    ) -> ComponentStatus,
-    pub destroy: unsafe extern "C" fn(compiler: JitCompilerHandle),
-}
-unsafe impl ComponentInterface for JitCompilerApi {
-    // ASCII "z42.jit.compiler"
-    const ID: InterfaceId = InterfaceId::new(0x7a34322e6a69742e636f6d70696c6572);
-    // The helper span is part of the compiler contract. AsCast returns a
-    // status byte which generated code must check before using the result.
-    const VERSION: u32 = 2;
 }
 
 #[cfg(test)]

@@ -53,7 +53,7 @@ struct State {
     id: u64,
     value: AtomicU64,
     vm: VmHandle,
-    info: *const VmInfoApi,
+    info: *const VmInfoService,
 }
 unsafe extern "C" fn read(
     state: InstanceHandle,
@@ -92,7 +92,7 @@ static WRONG_COUNTER: CounterApi = CounterApi {
 };
 unsafe fn create(
     id: u64,
-    runtime: *const RuntimeApi,
+    runtime: *const ServiceLocator,
     vm: VmHandle,
     out: *mut InstanceHandle,
 ) -> ComponentStatus {
@@ -104,12 +104,12 @@ unsafe fn create(
     }
     let header = unsafe { &(*runtime).header };
     if header.version != COMPONENT_ABI_VERSION
-        || header.size as usize != std::mem::size_of::<RuntimeApi>()
+        || header.size as usize != std::mem::size_of::<ServiceLocator>()
     {
         return ComponentStatus::ERROR;
     }
     let mut info = InterfaceRef::NONE;
-    let status = unsafe { ((*runtime).get_service)(vm, VmInfoApi::ID, 1, &mut info) };
+    let status = unsafe { ((*runtime).get_service)(vm, VmInfoService::ID, 1, &mut info) };
     if status != ComponentStatus::OK || info.api.is_null() {
         return ComponentStatus::ERROR;
     }
@@ -138,21 +138,21 @@ unsafe fn create(
     ComponentStatus::OK
 }
 unsafe extern "C" fn create_a(
-    r: *const RuntimeApi,
+    r: *const ServiceLocator,
     vm: VmHandle,
     out: *mut InstanceHandle,
 ) -> ComponentStatus {
     unsafe { create(1, r, vm, out) }
 }
 unsafe extern "C" fn create_b(
-    r: *const RuntimeApi,
+    r: *const ServiceLocator,
     vm: VmHandle,
     out: *mut InstanceHandle,
 ) -> ComponentStatus {
     unsafe { create(2, r, vm, out) }
 }
 unsafe extern "C" fn create_failed(
-    r: *const RuntimeApi,
+    r: *const ServiceLocator,
     vm: VmHandle,
     out: *mut InstanceHandle,
 ) -> ComponentStatus {
@@ -164,7 +164,7 @@ unsafe extern "C" fn create_failed(
     }
 }
 unsafe extern "C" fn unknown_status(
-    _: *const RuntimeApi,
+    _: *const ServiceLocator,
     _: VmHandle,
     out: *mut InstanceHandle,
 ) -> ComponentStatus {

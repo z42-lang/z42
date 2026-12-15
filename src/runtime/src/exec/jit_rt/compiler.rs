@@ -1,13 +1,13 @@
 //! Core-side C ABI client wrapping [`z42_abi::component::JitCompilerApi`].
 //!
 //! Replaces direct in-process ownership of Cranelift's `JITModule`: Core lowers
-//! functions to [`z42_abi::jit_ir::JitFunctionIr`] and calls into the standalone
+//! functions to [`z42_abi::ir::IrFunction`] and calls into the standalone
 //! `z42-jit` component through the pure C ABI vtable.
 
 use anyhow::{bail, Result};
 use z42_abi::component::{ComponentStatus, JitCompilerApi, JitCompilerHandle};
-use z42_abi::jit::JitSymbolSpan;
-use z42_abi::jit_ir::JitCompilerConfig;
+use z42_abi::layout::HelperSymbolSpan;
+use z42_abi::ir::IrCompilerConfig;
 
 use crate::metadata::Function;
 
@@ -52,7 +52,7 @@ impl CabiCompiler {
             super::runtime::frame::JIT_FRAME_HAS_RET_OFFSET
         );
         let symbols = helper_symbols();
-        let cabi_cfg = JitCompilerConfig {
+        let cabi_cfg = IrCompilerConfig {
             profile: u8::from(config.profile),
             debug_promote: u8::from(config.debug_promote),
             _reserved: [0; 6],
@@ -61,7 +61,7 @@ impl CabiCompiler {
         let status = unsafe {
             (api.create)(
                 &layout,
-                JitSymbolSpan::from_slice(&symbols),
+                HelperSymbolSpan::from_slice(&symbols),
                 cabi_cfg,
                 &mut handle,
             )

@@ -6,9 +6,9 @@ use std::io::Write;
 use z42_abi::component::{
     ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, HeapSnapshotHandle,
     IdSpan, InstanceHandle, InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, ProfilerApi,
-    ProfilerBackendHandle, ProfilerEdgeKind, ProfilerErrorCallback, ProfilerNodeKind,
+    ProfilerHandle, ProfilerEdgeKind, ProfilerErrorCallback, ProfilerNodeKind,
     ProfilerRetainerKind, ProfilerRetainerVisitor, ProfilerRootKind, ProfilerRootVisitor,
-    ProfilerStr, RetentionGraphHandle, RuntimeApi, VmHandle, CABI_COMPONENT_BUILD_ID,
+    AbiStr, RetentionGraphHandle, ServiceLocator, VmHandle, CABI_COMPONENT_BUILD_ID,
     COMPONENT_ABI_VERSION, PROFILER_COMPONENT,
 };
 
@@ -31,7 +31,7 @@ unsafe fn str_from_raw<'a>(ptr: *const u8, len: usize) -> Option<&'a str> {
     core::str::from_utf8(bytes).ok()
 }
 
-unsafe extern "C" fn create_backend(hz: u32, trace: u32) -> ProfilerBackendHandle {
+unsafe extern "C" fn create_backend(hz: u32, trace: u32) -> ProfilerHandle {
     #[cfg(target_arch = "wasm32")]
     if hz != 0 {
         return ptr::null_mut();
@@ -44,13 +44,13 @@ unsafe extern "C" fn create_backend(hz: u32, trace: u32) -> ProfilerBackendHandl
     Box::into_raw(Box::new(sampler)).cast()
 }
 
-unsafe extern "C" fn destroy_backend(backend: ProfilerBackendHandle) {
+unsafe extern "C" fn destroy_backend(backend: ProfilerHandle) {
     if !backend.is_null() {
         drop(unsafe { Box::from_raw(backend.cast::<Sampler>()) });
     }
 }
 
-unsafe extern "C" fn should_sample(backend: ProfilerBackendHandle) -> u8 {
+unsafe extern "C" fn should_sample(backend: ProfilerHandle) -> u8 {
     if backend.is_null() {
         return 0;
     }
@@ -59,8 +59,8 @@ unsafe extern "C" fn should_sample(backend: ProfilerBackendHandle) -> u8 {
 }
 
 unsafe extern "C" fn record_sample(
-    backend: ProfilerBackendHandle,
-    frames_ptr: *const ProfilerStr,
+    backend: ProfilerHandle,
+    frames_ptr: *const AbiStr,
     frames_len: usize,
 ) {
     if backend.is_null() || frames_len == 0 || frames_ptr.is_null() {
@@ -78,7 +78,7 @@ unsafe extern "C" fn record_sample(
 }
 
 unsafe extern "C" fn flush_folded(
-    backend: ProfilerBackendHandle,
+    backend: ProfilerHandle,
     path_ptr: *const u8,
     path_len: usize,
     err_cb: ProfilerErrorCallback,
@@ -102,7 +102,7 @@ unsafe extern "C" fn flush_folded(
 }
 
 unsafe extern "C" fn flush_trace(
-    backend: ProfilerBackendHandle,
+    backend: ProfilerHandle,
     path_ptr: *const u8,
     path_len: usize,
     err_cb: ProfilerErrorCallback,
@@ -356,7 +356,7 @@ static API: ProfilerApi = ProfilerApi {
 };
 
 unsafe extern "C" fn create(
-    runtime: *const RuntimeApi,
+    runtime: *const ServiceLocator,
     _vm: VmHandle,
     out: *mut InstanceHandle,
 ) -> ComponentStatus {

@@ -6,10 +6,10 @@ fn wire_headers_and_ids_have_fixed_shapes() {
     assert_eq!(core::mem::size_of::<ComponentStatus>(), 4);
     assert_eq!(core::mem::size_of::<ApiHeader>(), 8);
     assert_eq!(core::mem::offset_of!(ComponentDescriptor, header), 0);
-    assert_eq!(core::mem::offset_of!(VmInfoApi, header), 0);
+    assert_eq!(core::mem::offset_of!(VmInfoService, header), 0);
     assert_eq!(
-        InterfaceSpec::of::<VmInfoApi>().size as usize,
-        core::mem::size_of::<VmInfoApi>()
+        InterfaceSpec::of::<VmInfoService>().size as usize,
+        core::mem::size_of::<VmInfoService>()
     );
     assert_eq!(ComponentId::new(1).0[15], 1);
 }

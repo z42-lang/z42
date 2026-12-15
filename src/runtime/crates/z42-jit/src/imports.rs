@@ -1,7 +1,7 @@
 //! Cranelift helper symbol binding and import signature declarations.
 //!
 //! Runtime helper addresses are supplied by Core at `JitCompilerApi::create`
-//! time via [`z42_abi::jit::JitSymbolSpan`]. This module binds those symbols
+//! time via [`z42_abi::layout::HelperSymbolSpan`]. This module binds those symbols
 //! into `JITBuilder` and declares their Cranelift `Signature`s.
 
 use cranelift_codegen::ir::{types, AbiParam};
@@ -104,8 +104,8 @@ pub(crate) struct ArithImports {
     pub add_str_u64: FuncId,
 }
 
-/// Bind a slice of [`z42_abi::jit::JitSymbol`] descriptors into a Cranelift `JITBuilder`.
-pub(crate) fn register_symbol_span(builder: &mut JITBuilder, symbols: &[z42_abi::jit::JitSymbol]) {
+/// Bind a slice of [`z42_abi::layout::HelperSymbol`] descriptors into a Cranelift `JITBuilder`.
+pub(crate) fn register_symbol_span(builder: &mut JITBuilder, symbols: &[z42_abi::layout::HelperSymbol]) {
     for sym in symbols {
         // SAFETY: entries come from Core's `helper_symbols()` (static UTF-8 names & function pointers).
         if let Some(name) = unsafe { sym.name() } {

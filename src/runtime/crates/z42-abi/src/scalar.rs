@@ -1,0 +1,461 @@
+//! Pure `no_std` scalar semantics single source of truth over [`AbiValue`] and [`IrType`].
+//!
+//! Shared directly by Core (`exec::ops::scalar`), `z42-interp`, and `z42-jit` so
+//! arithmetic, comparison, bitwise, logical, and primitive numeric conversion rules
+//! execute inline in every engine without crossing any FFI boundary.
+//!
+//! Heap-dependent cases (e.g. string concatenation in `Add`, reference/boxed equality
+//! in `Eq`/`Ne`, boxed-primitive unboxing in `Convert`) explicitly return
+//! [`ScalarError::FallbackToRuntime`] so the caller dispatches to Core's `ObjectService`.
+
+use crate::ir::IrType;
+use crate::types::{type_tag, value_tag, AbiValue};
+
+/// Low-6-bit shift count mask shared across interp, JIT helpers, and JIT inline codegen.
+pub const SHIFT_MASK: i64 = 63;
+
+/// Comparison opcode independent of the execution engine.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CmpOp {
+    Lt = 0,
+    Le = 1,
+    Gt = 2,
+    Ge = 3,
+    Eq = 4,
+    Ne = 5,
+}
+
+/// Outcome failure codes for pure scalar operations.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScalarError {
+    TypeMismatch = 1,
+    DivByZero = 2,
+    InvalidCast = 3,
+    NullUnbox = 4,
+    InvalidUnicodeScalar = 5,
+    UnknownTargetTag = 6,
+    /// Operation involves heap/boxed semantics that require Core's `ObjectService`.
+    FallbackToRuntime = 7,
+}
+
+/// True iff `types[r]` is statically `IrType::U64`.
+#[inline(always)]
+pub fn reg_is_u64(types: &[IrType], r: u32) -> bool {
+    types.get(r as usize).copied() == Some(IrType::U64)
+}
+
+/// True iff either operand is statically `IrType::U64`.
+#[inline(always)]
+pub fn pair_u64(types: &[IrType], a: u32, b: u32) -> bool {
+    reg_is_u64(types, a) || reg_is_u64(types, b)
+}
+
+#[inline(always)]
+pub const fn int_div(x: i64, y: i64) -> i64 {
+    x.wrapping_div(y)
+}
+
+#[inline(always)]
+pub const fn int_rem(x: i64, y: i64) -> i64 {
+    x.wrapping_rem(y)
+}
+
+#[inline(always)]
+pub const fn uint_div(x: i64, y: i64) -> i64 {
+    ((x as u64).wrapping_div(y as u64)) as i64
+}
+
+#[inline(always)]
+pub const fn uint_rem(x: i64, y: i64) -> i64 {
+    ((x as u64).wrapping_rem(y as u64)) as i64
+}
+
+#[inline(always)]
+pub const fn shift_left(x: i64, count: i64) -> i64 {
+    x << (count & SHIFT_MASK)
+}
+
+#[inline(always)]
+pub const fn uint_shr(x: i64, count: i64) -> i64 {
+    ((x as u64) >> ((count & SHIFT_MASK) as u64)) as i64
+}
+
+#[inline(always)]
+pub const fn shift_right(x: i64, count: i64, unsigned_lhs: bool) -> i64 {
+    if unsigned_lhs {
+        uint_shr(x, count)
+    } else {
+        x >> (count & SHIFT_MASK)
+    }
+}
+
+#[inline(always)]
+fn numeric_binop(
+    a: AbiValue,
+    b: AbiValue,
+    unsigned: bool,
+    int_op: impl FnOnce(i64, i64) -> i64,
+    float_op: impl FnOnce(f64, f64) -> f64,
+) -> Result<AbiValue, ScalarError> {
+    match (a.tag, b.tag) {
+        (value_tag::I64, value_tag::I64) => Ok(AbiValue::from_i64(int_op(a.payload as i64, b.payload as i64))),
+        (value_tag::F64, value_tag::F64) => Ok(AbiValue::from_f64(float_op(
+            f64::from_bits(a.payload),
+            f64::from_bits(b.payload),
+        ))),
+        (value_tag::F64, value_tag::I64) => {
+            let y = if unsigned { b.payload as f64 } else { (b.payload as i64) as f64 };
+            Ok(AbiValue::from_f64(float_op(f64::from_bits(a.payload), y)))
+        }
+        (value_tag::I64, value_tag::F64) => {
+            let x = if unsigned { a.payload as f64 } else { (a.payload as i64) as f64 };
+            Ok(AbiValue::from_f64(float_op(x, f64::from_bits(b.payload))))
+        }
+        _ => Err(ScalarError::TypeMismatch),
+    }
+}
+
+/// Wrapping numeric addition (`I64` / `F64` with mixed widening).
+/// String concatenation (`Str` on either side) returns [`ScalarError::FallbackToRuntime`].
+#[inline(always)]
+pub fn add_numeric(a: AbiValue, b: AbiValue, unsigned: bool) -> Result<AbiValue, ScalarError> {
+    if a.tag == value_tag::STR || b.tag == value_tag::STR {
+        return Err(ScalarError::FallbackToRuntime);
+    }
+    numeric_binop(a, b, unsigned, i64::wrapping_add, |x, y| x + y)
+}
+
+#[inline(always)]
+pub fn sub_numeric(a: AbiValue, b: AbiValue, unsigned: bool) -> Result<AbiValue, ScalarError> {
+    numeric_binop(a, b, unsigned, i64::wrapping_sub, |x, y| x - y)
+}
+
+#[inline(always)]
+pub fn mul_numeric(a: AbiValue, b: AbiValue, unsigned: bool) -> Result<AbiValue, ScalarError> {
+    numeric_binop(a, b, unsigned, i64::wrapping_mul, |x, y| x * y)
+}
+
+#[inline(always)]
+pub fn div_numeric(a: AbiValue, b: AbiValue, unsigned: bool) -> Result<AbiValue, ScalarError> {
+    if a.tag == value_tag::I64 && b.tag == value_tag::I64 && b.payload == 0 {
+        return Err(ScalarError::DivByZero);
+    }
+    if unsigned {
+        numeric_binop(a, b, true, uint_div, |x, y| x / y)
+    } else {
+        numeric_binop(a, b, false, int_div, |x, y| x / y)
+    }
+}
+
+#[inline(always)]
+pub fn rem_numeric(a: AbiValue, b: AbiValue, unsigned: bool) -> Result<AbiValue, ScalarError> {
+    if a.tag == value_tag::I64 && b.tag == value_tag::I64 && b.payload == 0 {
+        return Err(ScalarError::DivByZero);
+    }
+    if unsigned {
+        numeric_binop(a, b, true, uint_rem, |x, y| x % y)
+    } else {
+        numeric_binop(a, b, false, int_rem, |x, y| x % y)
+    }
+}
+
+#[inline(always)]
+pub fn neg_numeric(v: AbiValue) -> Result<AbiValue, ScalarError> {
+    match v.tag {
+        value_tag::I64 => Ok(AbiValue::from_i64((v.payload as i64).wrapping_neg())),
+        value_tag::F64 => Ok(AbiValue::from_f64(-f64::from_bits(v.payload))),
+        _ => Err(ScalarError::TypeMismatch),
+    }
+}
+
+#[inline(always)]
+pub fn bit_not(v: AbiValue) -> Result<AbiValue, ScalarError> {
+    if v.tag == value_tag::I64 {
+        Ok(AbiValue::from_i64(!(v.payload as i64)))
+    } else {
+        Err(ScalarError::TypeMismatch)
+    }
+}
+
+#[inline(always)]
+pub fn bit_binop(
+    a: AbiValue,
+    b: AbiValue,
+    op: impl FnOnce(i64, i64) -> i64,
+) -> Result<AbiValue, ScalarError> {
+    if a.tag == value_tag::I64 && b.tag == value_tag::I64 {
+        Ok(AbiValue::from_i64(op(a.payload as i64, b.payload as i64)))
+    } else {
+        Err(ScalarError::TypeMismatch)
+    }
+}
+
+#[inline(always)]
+pub fn shl(a: AbiValue, b: AbiValue) -> Result<AbiValue, ScalarError> {
+    bit_binop(a, b, shift_left)
+}
+
+#[inline(always)]
+pub fn shr(a: AbiValue, b: AbiValue, unsigned_lhs: bool) -> Result<AbiValue, ScalarError> {
+    bit_binop(a, b, |x, y| shift_right(x, y, unsigned_lhs))
+}
+
+#[inline(always)]
+pub fn logical_not(v: AbiValue) -> Result<AbiValue, ScalarError> {
+    match v.as_bool() {
+        Some(b) => Ok(AbiValue::from_bool(!b)),
+        None => Err(ScalarError::TypeMismatch),
+    }
+}
+
+#[inline(always)]
+fn ordered<const UNSIGNED: bool, const INCLUSIVE: bool>(
+    a: AbiValue,
+    b: AbiValue,
+) -> Result<bool, ScalarError> {
+    #[inline(always)]
+    fn cmp<T: PartialOrd>(x: T, y: T, inclusive: bool) -> bool {
+        if inclusive { x <= y } else { x < y }
+    }
+    let widen = |bits: u64| if UNSIGNED { bits as f64 } else { (bits as i64) as f64 };
+    match (a.tag, b.tag) {
+        (value_tag::I64, value_tag::I64) if UNSIGNED => Ok(cmp(a.payload, b.payload, INCLUSIVE)),
+        (value_tag::I64, value_tag::I64) => Ok(cmp(a.payload as i64, b.payload as i64, INCLUSIVE)),
+        (value_tag::F64, value_tag::F64) => Ok(cmp(
+            f64::from_bits(a.payload),
+            f64::from_bits(b.payload),
+            INCLUSIVE,
+        )),
+        (value_tag::F64, value_tag::I64) => Ok(cmp(
+            f64::from_bits(a.payload),
+            widen(b.payload),
+            INCLUSIVE,
+        )),
+        (value_tag::I64, value_tag::F64) => Ok(cmp(
+            widen(a.payload),
+            f64::from_bits(b.payload),
+            INCLUSIVE,
+        )),
+        (value_tag::CHAR, value_tag::CHAR) if !UNSIGNED => {
+            Ok(cmp(a.payload as u32, b.payload as u32, INCLUSIVE))
+        }
+        (value_tag::CHAR, value_tag::I64) if !UNSIGNED => {
+            Ok(cmp((a.payload as u32) as i64, b.payload as i64, INCLUSIVE))
+        }
+        (value_tag::I64, value_tag::CHAR) if !UNSIGNED => {
+            Ok(cmp(a.payload as i64, (b.payload as u32) as i64, INCLUSIVE))
+        }
+        _ => Err(ScalarError::TypeMismatch),
+    }
+}
+
+/// Equality over primitive / null / direct-handle pairs.
+/// Returns [`ScalarError::FallbackToRuntime`] when strings, boxed structs,
+/// interface projections, or stack/struct references need Core's `Value::PartialEq`.
+#[inline(always)]
+pub fn eval_eq_primitive(a: AbiValue, b: AbiValue, unsigned: bool) -> Result<bool, ScalarError> {
+    match (a.tag, b.tag) {
+        (value_tag::I64, value_tag::I64) => Ok(a.payload == b.payload),
+        (value_tag::F64, value_tag::F64) => {
+            Ok(f64::from_bits(a.payload) == f64::from_bits(b.payload))
+        }
+        (value_tag::BOOL, value_tag::BOOL) => Ok((a.payload as u8 != 0) == (b.payload as u8 != 0)),
+        (value_tag::CHAR, value_tag::CHAR) => Ok(a.payload as u32 == b.payload as u32),
+        (value_tag::NULL, value_tag::NULL) => Ok(true),
+        (value_tag::FUNC_REF, value_tag::FUNC_REF) => Ok(a.payload as u32 == b.payload as u32),
+        (value_tag::F64, value_tag::I64) => {
+            let y = if unsigned { b.payload as f64 } else { (b.payload as i64) as f64 };
+            Ok(f64::from_bits(a.payload) == y)
+        }
+        (value_tag::I64, value_tag::F64) => {
+            let x = if unsigned { a.payload as f64 } else { (a.payload as i64) as f64 };
+            Ok(x == f64::from_bits(b.payload))
+        }
+        (value_tag::CHAR, value_tag::I64) => Ok((a.payload as u32 as i64) == (b.payload as i64)),
+        (value_tag::I64, value_tag::CHAR) => Ok((a.payload as i64) == (b.payload as u32 as i64)),
+        (value_tag::OBJECT, value_tag::OBJECT)
+        | (value_tag::ARRAY, value_tag::ARRAY)
+        | (value_tag::CLOSURE, value_tag::CLOSURE) => Ok(a.payload == b.payload),
+        // Any pair involving Str, BoxedStruct, StructRef*, InterfaceRef, or Stack*
+        // delegates to Core's Value::PartialEq (which handles content/unboxed/projection equality).
+        (t1, t2)
+            if matches!(
+                t1,
+                value_tag::STR
+                    | value_tag::BOXED_STRUCT
+                    | value_tag::STRUCT_REF
+                    | value_tag::STRUCT_REF_HEAP
+                    | value_tag::INTERFACE_REF
+                    | value_tag::STACK_OBJECT
+                    | value_tag::STACK_ARRAY
+            ) || matches!(
+                t2,
+                value_tag::STR
+                    | value_tag::BOXED_STRUCT
+                    | value_tag::STRUCT_REF
+                    | value_tag::STRUCT_REF_HEAP
+                    | value_tag::INTERFACE_REF
+                    | value_tag::STACK_OBJECT
+                    | value_tag::STACK_ARRAY
+            ) =>
+        {
+            Err(ScalarError::FallbackToRuntime)
+        }
+        // Distinct non-widening primitive / null / handle tags are never equal.
+        _ => Ok(false),
+    }
+}
+
+/// Unified comparison evaluator over [`AbiValue`] for both signed and `U64` domains.
+#[inline(always)]
+pub fn eval_cmp_primitive(
+    op: CmpOp,
+    a: AbiValue,
+    b: AbiValue,
+    unsigned: bool,
+) -> Result<bool, ScalarError> {
+    match op {
+        CmpOp::Lt => {
+            if unsigned { ordered::<true, false>(a, b) } else { ordered::<false, false>(a, b) }
+        }
+        CmpOp::Le => {
+            if unsigned { ordered::<true, true>(a, b) } else { ordered::<false, true>(a, b) }
+        }
+        CmpOp::Gt => {
+            if unsigned { ordered::<true, false>(b, a) } else { ordered::<false, false>(b, a) }
+        }
+        CmpOp::Ge => {
+            if unsigned { ordered::<true, true>(b, a) } else { ordered::<false, true>(b, a) }
+        }
+        CmpOp::Eq => eval_eq_primitive(a, b, unsigned),
+        CmpOp::Ne => eval_eq_primitive(a, b, unsigned).map(|eq| !eq),
+    }
+}
+
+/// Fast unchecked comparison when static `reg_types` guarantee both operands are `I64`.
+#[inline(always)]
+pub const fn eval_cmp_i64(op: CmpOp, a: i64, b: i64, unsigned: bool) -> bool {
+    if unsigned {
+        let (x, y) = (a as u64, b as u64);
+        match op {
+            CmpOp::Lt => x < y,
+            CmpOp::Le => x <= y,
+            CmpOp::Gt => x > y,
+            CmpOp::Ge => x >= y,
+            CmpOp::Eq => x == y,
+            CmpOp::Ne => x != y,
+        }
+    } else {
+        match op {
+            CmpOp::Lt => a < b,
+            CmpOp::Le => a <= b,
+            CmpOp::Gt => a > b,
+            CmpOp::Ge => a >= b,
+            CmpOp::Eq => a == b,
+            CmpOp::Ne => a != b,
+        }
+    }
+}
+
+#[inline(always)]
+fn unicode_scalar(u: u32) -> Result<AbiValue, ScalarError> {
+    match char::from_u32(u) {
+        Some(c) => Ok(AbiValue::from_char(c)),
+        None => Err(ScalarError::InvalidUnicodeScalar),
+    }
+}
+
+#[inline(always)]
+fn known_type_tag(to_tag: u8) -> bool {
+    matches!(to_tag, type_tag::BOOL..=type_tag::STR | type_tag::OBJECT | type_tag::ARRAY)
+}
+
+#[inline(always)]
+fn convert_from_i64(x: i64, to_tag: u8, u64_src: bool) -> Result<AbiValue, ScalarError> {
+    Ok(match to_tag {
+        type_tag::I8 => AbiValue::from_i64((x as i8) as i64),
+        type_tag::I16 => AbiValue::from_i64((x as i16) as i64),
+        type_tag::I32 => AbiValue::from_i64((x as i32) as i64),
+        type_tag::I64 => AbiValue::from_i64(x),
+        type_tag::U8 => AbiValue::from_i64((x as u8) as i64),
+        type_tag::U16 => AbiValue::from_i64((x as u16) as i64),
+        type_tag::U32 => AbiValue::from_i64((x as u32) as i64),
+        type_tag::U64 => AbiValue::from_i64(x),
+        type_tag::F32 | type_tag::F64 => {
+            AbiValue::from_f64(if u64_src { (x as u64) as f64 } else { x as f64 })
+        }
+        type_tag::CHAR => return unicode_scalar(x as u32),
+        _ if known_type_tag(to_tag) => return Err(ScalarError::InvalidCast),
+        _ => return Err(ScalarError::UnknownTargetTag),
+    })
+}
+
+#[inline(always)]
+fn convert_from_f64(f: f64, to_tag: u8) -> Result<AbiValue, ScalarError> {
+    Ok(match to_tag {
+        type_tag::F32 | type_tag::F64 => AbiValue::from_f64(f),
+        type_tag::I8 => AbiValue::from_i64((f as i8) as i64),
+        type_tag::I16 => AbiValue::from_i64((f as i16) as i64),
+        type_tag::I32 => AbiValue::from_i64((f as i32) as i64),
+        type_tag::I64 => AbiValue::from_i64(f as i64),
+        type_tag::U8 => AbiValue::from_i64((f as u8) as i64),
+        type_tag::U16 => AbiValue::from_i64((f as u16) as i64),
+        type_tag::U32 => AbiValue::from_i64((f as u32) as i64),
+        type_tag::U64 => AbiValue::from_i64((f as u64) as i64),
+        type_tag::CHAR => return unicode_scalar(f as u32),
+        _ if known_type_tag(to_tag) => return Err(ScalarError::InvalidCast),
+        _ => return Err(ScalarError::UnknownTargetTag),
+    })
+}
+
+#[inline(always)]
+fn convert_from_char(u: u32, to_tag: u8) -> Result<AbiValue, ScalarError> {
+    Ok(match to_tag {
+        type_tag::I8 => AbiValue::from_i64((u as i8) as i64),
+        type_tag::I16 => AbiValue::from_i64((u as i16) as i64),
+        type_tag::I32 => AbiValue::from_i64((u as i32) as i64),
+        type_tag::I64 => AbiValue::from_i64(u as i64),
+        type_tag::U8 => AbiValue::from_i64((u as u8) as i64),
+        type_tag::U16 => AbiValue::from_i64((u as u16) as i64),
+        type_tag::U32 => AbiValue::from_i64(u as i64),
+        type_tag::U64 => AbiValue::from_i64(u as i64),
+        type_tag::F32 | type_tag::F64 => AbiValue::from_f64(u as f64),
+        type_tag::CHAR => return unicode_scalar(u),
+        _ if known_type_tag(to_tag) => return Err(ScalarError::InvalidCast),
+        _ => return Err(ScalarError::UnknownTargetTag),
+    })
+}
+
+/// Pure primitive & identity value conversion.
+/// Returns [`ScalarError::FallbackToRuntime`] for `BoxedStruct` so Core can unbox
+/// a boxed primitive before converting.
+#[inline(always)]
+pub fn convert_primitive(
+    v: AbiValue,
+    to_tag: u8,
+    u64_src: bool,
+) -> Result<AbiValue, ScalarError> {
+    match v.tag {
+        value_tag::I64 => return convert_from_i64(v.payload as i64, to_tag, u64_src),
+        value_tag::F64 => return convert_from_f64(f64::from_bits(v.payload), to_tag),
+        value_tag::CHAR => return convert_from_char(v.payload as u32, to_tag),
+        value_tag::BOXED_STRUCT => return Err(ScalarError::FallbackToRuntime),
+        _ => {}
+    }
+    match (v.tag, to_tag) {
+        (value_tag::STR, type_tag::STR)
+        | (value_tag::ARRAY, type_tag::ARRAY)
+        | (value_tag::OBJECT, type_tag::OBJECT)
+        | (value_tag::BOOL, type_tag::BOOL)
+        | (value_tag::NULL, type_tag::STR | type_tag::OBJECT | type_tag::ARRAY) => Ok(v),
+        _ if !known_type_tag(to_tag) => Err(ScalarError::UnknownTargetTag),
+        (value_tag::NULL, _) => Err(ScalarError::NullUnbox),
+        _ => Err(ScalarError::InvalidCast),
+    }
+}
+
+#[cfg(test)]
+#[path = "scalar_tests.rs"]
+mod tests;

@@ -178,7 +178,7 @@ pub(crate) unsafe extern "C" fn jit_to_str(
 
 /// `jit_get_bool`'s return value for a non-Bool condition (exception set).
 /// The BrCond translation tests for it before branching.
-pub(crate) use z42_abi::jit::JIT_GET_BOOL_ERR;
+pub(crate) use z42_abi::layout::GET_BOOL_ERR;
 
 pub(crate) unsafe extern "C" fn jit_get_bool(
     frame: *mut JitFrame, ctx: *const VmContext,
@@ -188,7 +188,7 @@ pub(crate) unsafe extern "C" fn jit_get_bool(
         Ok(value) => u8::from(value),
         Err(error) => {
             super::raise(ctx, error.into());
-            JIT_GET_BOOL_ERR
+            GET_BOOL_ERR
         }
     }
 }
