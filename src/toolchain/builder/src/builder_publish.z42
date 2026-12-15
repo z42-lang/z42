@@ -585,6 +585,9 @@ string _pubSrcRoot(string tomlPath) {
     return "";
 }
 
+// File.Exists 也会匹配目录，bundle-units/z42.toml 是标准库的缓存目录。
+bool _pubIsManifestFile(string path) { return File.Exists(path) && !Directory.Exists(path); }
+
 // 在 src 根下按名定位依赖 toml：先直查常见布局 <area>/<name>/<name>.z42.toml（libraries/compiler），
 // toolchain 的 z42.toml 按 [project].name 匹配；保留带包名清单的查找规则。
 string _pubLocateDepToml(string srcRoot, string name) {
@@ -593,7 +596,7 @@ string _pubLocateDepToml(string srcRoot, string name) {
     int a = 0;
     while (a < areas.Length) {
         string p = Path.Join(Path.Join(Path.Join(srcRoot, areas[a]), name), fname);
-        if (File.Exists(p)) { return p; }
+        if (_pubIsManifestFile(p)) { return p; }
         a = a + 1;
     }
     string r = _pubFindFileRec(Path.Join(srcRoot, "toolchain"), fname, name);
@@ -607,10 +610,10 @@ string _pubLocateDepToml(string srcRoot, string name) {
 string _pubFindFileRec(string dir, string fname, string projectName = "") {
     if (!Directory.Exists(dir)) { return ""; }
     string direct = Path.Join(dir, fname);
-    if (File.Exists(direct)) { return direct; }
+    if (_pubIsManifestFile(direct)) { return direct; }
     if (projectName.Length > 0) {
         string manifest = Path.Join(dir, "z42.toml");
-        if (File.Exists(manifest) && _pubTomlStr(TomlValue.Parse(File.ReadAllText(manifest)), "project", "name", "") == projectName) {
+        if (_pubIsManifestFile(manifest) && _pubTomlStr(TomlValue.Parse(File.ReadAllText(manifest)), "project", "name", "") == projectName) {
             return manifest;
         }
     }
