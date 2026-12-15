@@ -81,3 +81,67 @@ fn array_get_slow_path_handles_null_and_stack_array() {
     assert_eq!(unsafe { jit_array_get(&mut frame, ctx, 2, 0, 1, 0) }, 0);
     assert!(matches!(frame.regs[2], Value::I64(2)));
 }
+
+#[test]
+fn invalid_array_operands_are_fatal_before_managed_checks() {
+    let et = ElemType::intern("int").as_raw();
+    let elems = [0, 99, 98];
+    for case in 0..7 {
+        let vm = VmContext::new();
+        let mut frame = JitFrame::new(&vm, 3, &[Value::I64(42)]);
+        // SAFETY: the interned type, frame and literal slice stay live across the call.
+        let status = unsafe {
+            match case {
+                0 => jit_array_new(&mut frame, &*vm, 0, 99, 0, et, -1, 0, std::ptr::null(), 0),
+                1 => jit_array_new_lit(&mut frame, &*vm, 0, elems.as_ptr(), elems.len(), et),
+                2 => jit_array_get(&mut frame, &*vm, 0, 1, 99, 0),
+                3 => jit_array_set(&mut frame, &*vm, 98, 97, 99),
+                4 => jit_array_len(&mut frame, &*vm, 0, 99),
+                5 => jit_array_get(&mut frame, &*vm, 99, 1, 0, 0),
+                _ => jit_array_new_lit(&mut frame, &*vm, 99, elems.as_ptr(), 1, et),
+            }
+        };
+        assert_eq!(status, 1);
+        assert!(crate::exec::stack_guard::is_fatal(&vm));
+        assert!(matches!(vm.exec().take_exception(), Some(Value::Str(s)) if s.contains("undefined register %99")));
+        assert!(matches!(frame.regs[0], Value::I64(42)));
+    }
+}
+
+#[test]
+fn speculative_array_probes_do_not_raise_for_missing_registers() {
+    let vm = VmContext::new();
+    let mut frame = JitFrame::new(&vm, 1, &[]);
+    let (mut len, mut width) = (-1, -1);
+    let mut packed = std::ptr::dangling();
+    let mut refs = std::ptr::dangling();
+    // SAFETY: each output points to a distinct live local.
+    unsafe {
+        jit_array_data_opt(&mut frame, &*vm, 99, &mut packed, &mut len, &mut width);
+        assert_eq!((packed, len, width), (std::ptr::null(), 0, 0));
+        (len, width) = (-1, -1);
+        jit_array_ref_data_opt(&mut frame, &*vm, 99, &mut refs, &mut len, &mut width);
+        assert_eq!((refs, len, width), (std::ptr::null(), 0, 0));
+    }
+    assert!(!crate::exec::stack_guard::is_fatal(&vm));
+    assert!(vm.exec().take_exception().is_none());
+}
+
+#[test]
+fn literal_alias_and_managed_index_failure_allow_subsequent_read() {
+    let vm = VmContext::new();
+    let mut frame = JitFrame::new(&vm, 3, &[Value::I64(42), Value::I64(1), Value::I64(7)]);
+    let elems = [0];
+    // SAFETY: the register list and interned type outlive the literal construction.
+    unsafe {
+        assert_eq!(jit_array_new_lit(
+            &mut frame, &*vm, 0, elems.as_ptr(), elems.len(), ElemType::intern("int").as_raw(),
+        ), 0);
+        assert_eq!(jit_array_set(&mut frame, &*vm, 0, 1, 2), 1);
+        assert!(!crate::exec::stack_guard::is_fatal(&vm));
+        assert!(vm.exec().take_exception().is_some());
+        frame.regs[1] = Value::I64(0);
+        assert_eq!(jit_array_get(&mut frame, &*vm, 0, 0, 1, 0), 0);
+        assert!(matches!(frame.regs[0], Value::I64(42)));
+    }
+}

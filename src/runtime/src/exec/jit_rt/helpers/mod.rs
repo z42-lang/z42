@@ -197,9 +197,14 @@ fn fallback_outcome(
 
 #[cold]
 fn internal_failure(vm: &VmContext, error: anyhow::Error) -> NativeOutcome {
+    record_internal_failure(vm, error);
+    NativeOutcome::Threw
+}
+
+#[cold]
+fn record_internal_failure(vm: &VmContext, error: anyhow::Error) {
     let fatal = crate::exec::stack_guard::fatal_error(vm, &error.to_string());
     set_exception(vm, Value::Str(fatal.to_string().into()));
-    NativeOutcome::Threw
 }
 
 /// Fill the callee before entering native code. An invalid source register is

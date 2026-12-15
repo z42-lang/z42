@@ -58,18 +58,7 @@ pub(super) fn array_new_lit(
     ctx: &VmContext, module: &Module, frame: &mut Frame,
     dst: u32, elems: &[u32], element_type: ElemType, stack_alloc: bool,
 ) -> Result<Option<Value>> {
-    // Validate every source register up front (the error a bad register raises), so
-    // the build below can read them infallibly.
-    for r in elems {
-        let v = frame.get(*r)?;
-        // add-escape-analysis-stack-alloc (diagnostic #2): ArrayNewLit.Elems is an
-        // escape sink — a stored element must never be a stack handle.
-        debug_assert!(
-            !matches!(v, Value::StackObject { .. } | Value::StackArray { .. }),
-            "stack-alloc handle stored into an array literal — escape analysis unsound"
-        );
-    }
-    let vals = elems.iter().map(|r| frame.get(*r).copied().unwrap_or(Value::Null));
+    let vals = crate::exec::ops::scalar::array_literal_values(&frame.regs, elems)?;
     let element_type = crate::exec::ops::object::array_elem_for_activation(
         ctx, element_type, frame.method_type_args, || frame.get(0).ok(),
     );
