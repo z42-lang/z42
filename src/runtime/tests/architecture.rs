@@ -353,6 +353,10 @@ impl Collector<'_> {
             _ => {}
         }
         let [root, domain, rest @ ..] = path else { return };
+        // Scheduler children may import the VM types through their parent.
+        if self.in_scheduler && root == "super" && matches!(domain.as_str(), "VmContext" | "VmCore") {
+            self.refs.modules.insert("vm".into());
+        }
         if self.in_interop && matches!(root.as_str(), "self" | "super") && domain == "exports" {
             self.refs.legacy_interop_exports = true;
         }
@@ -615,6 +619,10 @@ fn check_forbidden_deps(files: &[(String, FileRefs)]) -> Vec<String> {
             }
         }
         for target in &refs.modules {
+            if rel == "src/exec/task_sched/scope.rs" && target == "vm" {
+                violations.push(format!("{rel}: scope joins must only borrow heap and execution state"));
+                continue;
+            }
             if rel.starts_with("src/exec/interp/frame/") && target == "vm" {
                 violations.push(format!("{rel}: interpreter frames must not depend on VM assembly"));
                 continue;
@@ -1154,6 +1162,8 @@ fn shared_operations_and_backends_use_the_engine_boundary() {
         ("src/exec/interp/frame/state.rs", "use super::super::super::super::vm::VmCore;"),
         ("src/exec/async_cont.rs", "use crate::exec::jit_rt::runtime::frame::JitFrame;"),
         ("src/exec/task_sched/wait.rs", "use crate::exec::jit_rt::runtime;"),
+        ("src/exec/task_sched/scope.rs", "use crate::vm::VmContext;"),
+        ("src/exec/task_sched/scope.rs", "use super::VmContext as Context;"),
         ("src/exec/ops/cast.rs", "use crate::interp::frame;"),
         ("src/exec/ops/object/array.rs", "use super::super::super::jit_rt::runtime;"),
         ("src/exec/call/args.rs", "use super::interp;"),
@@ -1169,6 +1179,7 @@ fn shared_operations_and_backends_use_the_engine_boundary() {
     }
     for (path, source) in [
         ("src/components/api.rs", "use crate::exec::{interp, jit_rt};"),
+        ("src/exec/task_sched/scope.rs", "use crate::{gc::Heap, exec::ThreadExecState};"),
         ("src/exec/interp/run/mod.rs", "use z42_interp::SuperInstr;"),
         ("src/exec/jit_rt/engine.rs", "use crate::exec::jit_rt::runtime;"),
         ("src/exec/engine.rs", "#[cfg(test)] use crate::exec::interp;"),
