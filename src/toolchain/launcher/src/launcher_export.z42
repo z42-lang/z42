@@ -51,12 +51,28 @@ void _webHost(ProjectManifest pm, string zpkg, string output, bool publish, stri
     if (args == null) { Console.WriteLine((publish ? "Published website: " : "Web project: ") + output); }
 }
 
-string _platformVersion(string version, bool noInstall) {
-    if (version.Length > 0) {
-        if (version.Contains("/") || version.Contains("\\") || version.Contains(":") || version.Contains("..")
-            || version == ".") { throw new Exception("invalid --sdk-ver"); }
-        return version;
+string _sdkOptionError(string family, string version, string mirror) {
+    if (family == "desktop" && version.Length > 0) { return "--sdk-ver requires Web or mobile"; }
+    if (family != "wasm" && mirror.Length > 0) { return "--base-url requires browser-wasm"; }
+    if (version.Contains("/") || version.Contains("\\") || version.Contains(":") || version.Contains("..")
+        || version == ".") { return "invalid --sdk-ver"; }
+    return "";
+}
+
+bool _deploymentValues(ParseResult r, string verb) {
+    string[] names = new string[]{ "rid", "package", "bin", "output", "sdk-ver", "base-url",
+                                   "app-id", "bundle-id", "entry", "format" };
+    foreach (var name in names) {
+        if (r.HasOption(name) && r.WasOptionSet(name) && !_optionValue(r.GetOption(name))) {
+            ConsoleError.WriteLine("z42 " + verb + ": --" + name + " requires a value");
+            return false;
+        }
     }
+    return true;
+}
+
+string _platformVersion(string version, bool noInstall) {
+    if (version.Length > 0) { return version; }
     string tag;
     try { tag = ReleaseDownload.SdkTag(_home()); }
     catch (Exception error) {
@@ -91,13 +107,12 @@ string _desktopApphostStub(string rid) {
 bool _deploymentOptions(ParseResult r, string cat, bool publish) {
     if (cat.Length == 0) { return true; }
     bool mobile = cat == "android" || cat == "ios";
-    string error = "";
+    string error = _sdkOptionError(cat, r.GetOption("sdk-ver"), r.GetOption("base-url"));
+    if (error.Length > 0) { ConsoleError.WriteLine((publish ? "z42 publish: " : "z42 export: ") + error); return false; }
     if (publish && r.GetOption("rid") == "iossim-arm64") { error = "use ios-arm64 to archive a device application"; }
-    else if (cat == "desktop" && r.GetOption("sdk-ver").Length > 0) { error = "--sdk-ver requires Web or mobile"; }
     else if (!publish && r.GetFlag("skeleton") && (r.GetFlag("no-build") || r.GetOption("bin").Length > 0)) {
         error = "--skeleton cannot be combined with --no-build or --bin";
     }
-    else if (cat != "wasm" && r.GetOption("base-url").Length > 0) { error = "--base-url requires browser-wasm"; }
     else if (cat != "wasm" && r.GetOption("entry").Length > 0) { error = "--entry requires browser-wasm"; }
     else if (cat != "ios" && r.GetOption("bundle-id").Length > 0) { error = "--bundle-id requires iOS"; }
     else if (cat != "android" && r.GetOption("app-id").Length > 0) { error = "--app-id requires Android"; }

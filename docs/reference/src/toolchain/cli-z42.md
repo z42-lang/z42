@@ -249,7 +249,7 @@ z42 run --rid browser-wasm --no-build --set run.port=8081 -- "hello world"
 z42 run --rid android-arm64 --set run.device=emulator-5554
 ```
 
-启动参数见[清单的运行设置](z42-toml.md#运行宿主设置)。所有平台都可使用 `--` 传递程序参数。以下 VM 专用选项适用于本机运行。
+启动参数见[清单的运行设置](z42-toml.md#运行宿主设置)。所有平台都可使用 `--` 传递程序参数。`--mode` 与 `--config` 仅适用于本机运行。
 
 
 目标可以是单个 `.z42` 源文件、工程目录、清单文件，或已编译的 `.zpkg`。
@@ -263,17 +263,22 @@ z42 run --rid android-arm64 --set run.device=emulator-5554
 
 | 旗标 | 作用 |
 |---|---|
+| `--rid <rid>` | 选择本机（`host`）、浏览器或移动端 |
+| `--no-build` | 复用当前配置的工程产物 |
+| `--sdk-ver <ver>` | 选择 Web 或移动端 SDK 版本，与 `export` 和 `publish` 一致 |
+| `--base-url <url>` | 指定浏览器组件的下载镜像 |
+| `--no-install` | 禁止自动下载浏览器组件，缺少运行时会报错 |
 | `--bin <name>` | 工程声明了多个 `[[exe]]` 时选一个（**必须选**，否则在构建前报错退出 2 并列出目标）；单目标工程传不匹配的名字同样报错 |
 | `--example <name>` | 构建并运行工程的 `[examples]` / `[[example]]` 目标（与 `--bin` 互斥；支持 `-- <程序参数>` 与全部运行选项） |
 | `-p`, `--package <member>` | 在工作区（或其成员目录内）按成员包名或相对工作区目录选择一个成员运行 |
 | `--release` | 使用 release profile 构建并运行（默认 debug；单文件与 `--example` 均支持） |
 | `--mode <interp\|jit>` | 本次运行的执行模式 |
 | `--config <file>` | 用户运行时配置文件（TOML，`[runtime]` 表） |
-| `--set <key>=<value>` | 设一个运行时旋钮，可重复 |
+| `--set <key>=<value>` | 覆盖 `run.args`、Web 的 `run.port`、移动端的 `run.device` 或本机 VM 设置，可重复 |
 
-`--mode` / `--config` / `--set` 直接交给 z42vm；旋钮名与取值见[运行时设置](runtime-settings.md)。
+本机运行时，`--mode`、`--config` 和 `--set` 中的非 `run.*` 设置交给 z42vm；旋钮名与取值见[运行时设置](runtime-settings.md)。
 `--mode` 的取值只有 `interp` 与 `jit`，传入其它值由 z42vm 报错退出。
-所有带值选项缺少参数值（或紧接 `--`）时立即报错退出 2；`--` 之后的参数全部原样透传给目标程序，不参与选项解析。
+所有带值选项缺少参数值（或紧接另一个选项或 `--`）时立即报错退出 2；`--` 之后的参数全部原样透传给目标程序，不参与选项解析。
 
 launcher 只透传，旋钮名校验归 z42vm：
 

@@ -105,12 +105,12 @@ int _runPlatform(RunOptions opt) {
     if (app.Length == 0) { return 1; }
     try {
         if (family != "wasm") {
-            var mobile = new MobileTarget(pm, opt.Rid, _platformVersion("", opt.Offline));
+            var mobile = new MobileTarget(pm, opt.Rid, _platformVersion(opt.SdkVersion, opt.Offline));
             mobile.Arguments = _deviceArgs(opt.AppArgs);
             mobile.Generate(app, output, "", false);
             return mobile.Build(output, "", "", settings.Device, opt.Release);
         }
-        _webHost(pm, app, output, true, "", opt.Offline, "", "", opt.AppArgs);
+        _webHost(pm, app, output, true, "", opt.Offline, opt.SdkVersion, opt.Mirror, opt.AppArgs);
         return _forwardZ42d(new string[]{ "serve", output, "--port", settings.Port });
     } catch (Exception e) { ConsoleError.WriteLine("z42 run: " + e.Message); return 1; }
 }
