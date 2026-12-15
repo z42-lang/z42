@@ -44,9 +44,9 @@ public static class ManifestKeys {
     public static string NativeKeys()    { return "dir"; }
     public static string PlatformKeys()  { return "desktop/ios/android/wasm"; }
     public static string DesktopKeys()   { return "apphost/export_dir/publish_dir/icon/bundle_id/bin/payload/link"; }
-    public static string IOSKeys()       { return "export_dir/publish_dir/bundle_id/display_name/version/min_ios/team_id/device_families/capabilities"; }
-    public static string AndroidKeys()   { return "export_dir/publish_dir/app_id/display_name/version_code/version_name/min_sdk/target_sdk/permissions"; }
-    public static string WasmKeys()      { return "export_dir/publish_dir/title"; }
+    public static string IOSKeys()       { return "link/export_dir/publish_dir/bundle_id/display_name/version/min_ios/team_id/device_families/capabilities"; }
+    public static string AndroidKeys()   { return "link/export_dir/publish_dir/app_id/display_name/version_code/version_name/min_sdk/target_sdk/permissions"; }
+    public static string WasmKeys()      { return "link/export_dir/publish_dir/title"; }
     public static string WsRootKeys()    { return "workspace"; }
     public static string WorkspaceKeys() { return "members/exclude/default_members/build/dependencies"; }
     public static string WsBuildKeys()   { return "output_dir/cache_dir/graph"; }

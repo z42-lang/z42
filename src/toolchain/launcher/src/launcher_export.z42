@@ -234,6 +234,7 @@ string[] _publishForwardArgv(string tomlPath, string rid, string output, bool no
 
 // export: generate a native IDE project. `--rid`'s category selects the platform.
 void _cmdExport(ParseResult r) {
+    if (r.GetOption("ide").Length > 0) { Environment.Exit(_exportIde(r)); return; }
     string rid = _targetRid(r.GetOption("rid"));
     if (rid.Length == 0) {
         ConsoleError.WriteLine("z42 export: --rid required (host / desktop RID / ios-arm64 / android-arm64 / browser-wasm)");

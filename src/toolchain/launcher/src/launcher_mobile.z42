@@ -78,9 +78,12 @@ sealed class MobileTarget {
             string title = ios != null && ios.DisplayName.Length > 0 ? ios.DisplayName : name;
             string min = ios != null && ios.MinIOS.Length > 0 ? ios.MinIOS : "16.0";
             var policy = ComponentPolicy.ForProject(this.Manifest, this.Debug);
-            bool profiler = !skeleton && policy.Select("profiler", Directory.Exists(Path.Join(sdk, "native/z42_profiler.framework")), this.Rid);
-            bool debugger = !skeleton && policy.Select("debugger", Directory.Exists(Path.Join(sdk, "native/z42_debugger.framework")), this.Rid);
-            IosExport.Generate(target, name, this.Id, title, min, app, sdk, this.Arguments.Length > 0, false, config.Length > 0, profiler, debugger);
+            bool useStatic = !skeleton && this.Manifest.Platform.Link("ios") == "static";
+            string[] stems = null;
+            if (useStatic) { stems = _mobileStatic(Path.Join(target, "runtime"), sdk, this.Rid, policy); }
+            bool profiler = !skeleton && !useStatic && policy.Select("profiler", Directory.Exists(Path.Join(sdk, "native/z42_profiler.framework")), this.Rid);
+            bool debugger = !skeleton && !useStatic && policy.Select("debugger", Directory.Exists(Path.Join(sdk, "native/z42_debugger.framework")), this.Rid);
+            IosExport.Generate(target, name, this.Id, title, min, app, sdk, this.Arguments.Length > 0, false, config.Length > 0, profiler, debugger, stems);
         }
         if (stage.Length > 0) { _refreshHost(stage, dir, this.Rid, name, skeleton, this.Id); }
         if (payload != null) { payload.Apply(); }
@@ -106,14 +109,24 @@ sealed class MobileTarget {
             File.Copy(Path.Join(workload, file), Path.Join(dir, file));
         }
         Directory.Copy(Path.Join(workload, "gradle"), Path.Join(dir, "gradle"), true);
+        bool useStatic = this.Manifest.Platform.Link("android") == "static";
+        var policy = ComponentPolicy.ForProject(this.Manifest, this.Debug);
         _copyAndroidModule(Path.Join(workload, "z42vm"), Path.Join(dir, "z42vm"), _androidAbi(this.Rid),
-            ComponentPolicy.ForProject(this.Manifest, this.Debug));
+            policy, useStatic);
         Directory.Copy(Path.Join(sdk, "native/include"), Path.Join(dir, "include"), true);
         File.WriteAllText(Path.Join(dir, "runtime-include.txt"), "../include");
         string library = Path.Join(dir, "z42vm/build.gradle.kts");
         string abi = _androidAbi(this.Rid);
         string script = File.ReadAllText(library).Replace("listOf(\"arm64-v8a\", \"x86_64\")", "listOf(\"" + abi + "\")");
         File.WriteAllText(library, script);
+        if (useStatic) {
+            string root = Path.Join(dir, "z42vm/static/" + abi);
+            string[] stems = _mobileStatic(root, sdk, this.Rid, policy);
+            string libs = "";
+            foreach (var stem in stems) { libs = libs + " " + stem; }
+            File.WriteAllText(Path.Join(root, "components.cmake"), "set(Z42_COMPONENTS" + libs + ")\n");
+            return;
+        }
         string jni = Path.Join(dir, "z42vm/src/main/jniLibs/" + _androidAbi(this.Rid));
         if (!File.Exists(Path.Join(jni, "libz42.so"))) { throw new Exception("missing Android runtime: " + jni); }
     }
@@ -129,16 +142,16 @@ sealed class MobileTarget {
 
 // The workload also serves standalone AAR consumers. An application supplies
 // its own dependency closure and only needs the selected ABI.
-void _copyAndroidModule(string source, string destination, string abi, ComponentPolicy policy) {
+void _copyAndroidModule(string source, string destination, string abi, ComponentPolicy policy, bool useStatic) {
     string jni = "src/main/jniLibs/" + abi + "/";
     string dbg = jni + "libz42_debugger.so";
     string prof = jni + "libz42_profiler.so";
-    bool debugger = policy.Select("debugger", File.Exists(Path.Join(source, dbg)), abi);
-    bool profiler = policy.Select("profiler", File.Exists(Path.Join(source, prof)), abi);
+    bool debugger = !useStatic && policy.Select("debugger", File.Exists(Path.Join(source, dbg)), abi);
+    bool profiler = !useStatic && policy.Select("profiler", File.Exists(Path.Join(source, prof)), abi);
     foreach (var relative in Directory.EnumerateRecursive(source)) {
         string path = relative.Replace("\\", "/");
         if (path.StartsWith("src/main/assets/stdlib/")) { continue; }
-        if (path.StartsWith("src/main/jniLibs/") && !path.StartsWith(jni)) { continue; }
+        if (path.StartsWith("src/main/jniLibs/") && (useStatic || !path.StartsWith(jni))) { continue; }
         if ((path == dbg && !debugger) || (path == prof && !profiler)) { continue; }
         string src = Path.Join(source, relative);
         if (Directory.Exists(src)) { continue; }
@@ -146,4 +159,12 @@ void _copyAndroidModule(string source, string destination, string abi, Component
         Directory.Create(Path.GetDirectoryName(dst));
         File.Copy(src, dst);
     }
+}
+
+string[] _mobileStatic(string destination, string sdk, string rid, ComponentPolicy policy) {
+    string native = Path.Join(sdk, "native");
+    bool profiler = policy.Select("profiler", File.Exists(Path.Join(native, "libz42_profiler.a")), rid);
+    bool debugger = policy.Select("debugger", File.Exists(Path.Join(native, "libz42_debugger.a"))
+        && File.Exists(Path.Join(native, "libz42_interp.a")), rid);
+    return MobileArchives.Stage(destination, sdk, rid, profiler, debugger);
 }

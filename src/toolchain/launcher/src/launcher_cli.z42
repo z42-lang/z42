@@ -104,6 +104,7 @@ SubcommandRouter _launcherRoot() {
     ArgParser exp = new ArgParser("z42 export", "generate an editable host project (--rid selects the platform)");
     exp.AddOptionalPositional("project", "<manifest> (default: the nearest z42.toml)");
     exp.AddOption("rid", "", "target RID (host / desktop / iOS / Android / browser-wasm)", "");
+    exp.AddOption("ide", "", "export a source workspace instead of a native host (vscode)", "");
     exp.AddOption("package", "p", "workspace member", "");
     exp.AddOption("bin", "", "select an executable target", "");
     exp.AddOption("output", "o", "output directory (overrides [platform.*].export_dir)", "");

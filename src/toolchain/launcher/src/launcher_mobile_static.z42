@@ -1,0 +1,41 @@
+// Static mobile hosts use the same registration order and component closure.
+// The JNI bridge / Swift bridging header calls the initializer before host creation.
+namespace Z42Launcher;
+
+using Std.IO;
+using Std.Collections;
+
+public static class MobileArchives {
+    public static string[] Stage(string destination, string sdk, string rid, bool profiler, bool debugger) {
+        string native = Path.Join(sdk, "native");
+        var stems = new List<string>();
+        stems.Add("z42_compression");
+        stems.Add("z42_crypto");
+        if (rid.StartsWith("android-") || rid.StartsWith("iossim-")) { stems.Add("z42_jit"); }
+        string init = "#pragma once\n#include \"include/z42.h\"\nstatic inline int z42_selected_init(void) {\n"
+            + "    if (z42_linked_components_init()) return 1;\n"
+            + "    if (z42_native_register_static(\"z42_compression\", z42_compression_module)) return 1;\n"
+            + "    if (z42_native_register_static(\"z42_crypto\", z42_crypto_module)) return 1;\n";
+        if (debugger) {
+            stems.Add("z42_interp");
+            stems.Add("z42_debugger");
+            init = init + "    if (z42_component_register_static(Z42_COMPONENT_INTERP, z42_interp_init)) return 1;\n"
+                + "    if (z42_component_register_static(Z42_COMPONENT_DEBUGGER, z42_debugger_init)) return 1;\n";
+        }
+        if (profiler) {
+            stems.Add("z42_profiler");
+            init = init + "    if (z42_component_register_static(Z42_COMPONENT_PROFILER, z42_profiler_init)) return 1;\n";
+        }
+        stems.Add("z42");
+        Directory.Create(destination);
+        foreach (var stem in stems.ToArray()) {
+            string file = "lib" + stem + ".a";
+            string source = Path.Join(native, file);
+            if (!File.Exists(source)) { throw new Exception("missing " + rid + " static runtime: " + source); }
+            File.Copy(source, Path.Join(destination, file));
+        }
+        Directory.Copy(Path.Join(native, "include"), Path.Join(destination, "include"), true);
+        File.WriteAllText(Path.Join(destination, "z42_selected.h"), init + "    return 0;\n}\n");
+        return stems.ToArray();
+    }
+}

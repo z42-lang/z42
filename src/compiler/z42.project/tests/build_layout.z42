@@ -107,3 +107,19 @@ void test_component_profiles() {
         Assert.True(error.Contains("components"));
     }
 }
+
+[Test]
+void test_platform_link_defaults_and_overrides() {
+    var defaults = _pm("").Platform;
+    foreach (var family in new string[]{ "desktop", "android", "ios" }) {
+        Assert.Equal("dynamic", defaults.Link(family));
+        Assert.Equal("static", _pm("[platform." + family + "]\nlink = \"static\"\n").Platform.Link(family));
+    }
+    Assert.Equal("static", defaults.Link("wasm"));
+    foreach (var bad in new string[]{ "[platform.wasm]\nlink = \"dynamic\"", "[platform.android]\nlink = 1",
+                                     "[platform.ios]\nlink = \"auto\"" }) {
+        bool rejected = false;
+        try { _pm(bad); } catch (Exception e) { rejected = e.Message.Contains("link"); }
+        Assert.True(rejected);
+    }
+}

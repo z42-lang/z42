@@ -633,6 +633,18 @@ public static class ManifestLoader {
         return new PlatformSet(hasIOS, ios, hasAndroid, android, hasDesktop, desktop, hasWasm, wasm);
     }
 
+    private static string _platformLink(TomlValue table, string family) {
+        if (!table.ContainsKey("link")) { return PlatformSet.DefaultLink(family); }
+        string value = "";
+        if (!table.TryGetValue<string>("link", ref value) || (value != "static" && value != "dynamic")) {
+            throw new TomlException("[platform." + family + "] link must be static or dynamic");
+        }
+        if (family == "wasm" && value != "static") {
+            throw new TomlException("[platform.wasm] only supports link = \"static\"");
+        }
+        return value;
+    }
+
     private static DesktopConfig _parseDesktop(TomlValue d) {
         bool apphost = false;
         string publishDir = ManifestLoader._platformDir(d, "publish_dir");
@@ -645,8 +657,7 @@ public static class ManifestLoader {
         d.TryGetValue<string>("bin",     ref bin);
         d.TryGetValue<string>("payload", ref payload);
         DesktopConfig dc = new DesktopConfig(apphost, publishDir, hasIcon, icon, hasBundleId, bundleId, bin, payload);
-        string link = "";
-        if (d.TryGetValue<string>("link", ref link)) { dc.Link = link; }   // 未命中保留默认 "static"
+        dc.Link = ManifestLoader._platformLink(d, "desktop");
         dc.ExportDir = ManifestLoader._platformDir(d, "export_dir");
         return dc;
     }
@@ -668,6 +679,7 @@ public static class ManifestLoader {
         if (d.TryGet("capabilities",    ref arr2)) { caps = ManifestLoader._strArray(arr2); }
         iOSConfig config = new iOSConfig(bundleId, displayName, hasVersion, version, minIOS, hasTeamId, teamId,
                              fams, fams.Length, caps, caps.Length);
+        config.Link = ManifestLoader._platformLink(d, "ios");
         config.ExportDir = ManifestLoader._platformDir(d, "export_dir");
         config.PublishDir = ManifestLoader._platformDir(d, "publish_dir");
         return config;
@@ -690,6 +702,7 @@ public static class ManifestLoader {
         if (d.TryGet("permissions", ref permsv)) { perms = ManifestLoader._strArray(permsv); }
         AndroidConfig config = new AndroidConfig(appId, displayName, versionCode, versionName, minSdk, targetSdk,
                                  perms, perms.Length);
+        config.Link = ManifestLoader._platformLink(d, "android");
         config.ExportDir = ManifestLoader._platformDir(d, "export_dir");
         config.PublishDir = ManifestLoader._platformDir(d, "publish_dir");
         return config;
@@ -699,6 +712,7 @@ public static class ManifestLoader {
         bool hasTitle = false; string title = "";
         hasTitle = d.TryGetValue<string>("title", ref title);
         WasmConfig config = new WasmConfig(hasTitle, title);
+        config.Link = ManifestLoader._platformLink(d, "wasm");
         config.ExportDir = ManifestLoader._platformDir(d, "export_dir");
         config.PublishDir = ManifestLoader._platformDir(d, "publish_dir");
         return config;

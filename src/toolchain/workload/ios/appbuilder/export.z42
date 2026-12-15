@@ -14,15 +14,15 @@ using Std.Collections;
 public static class IosExport {
     public static void Generate(string outputDir, string name, string bundleId,
                                 string displayName, string minIos, string zpkgSrc, string sdkDir, bool launchArgs = false, bool copyPayload = true,
-                                bool stagedConfig = false, bool profiler = false, bool debugger = false) {
-        _generateIosProject(outputDir, name, bundleId, displayName, minIos, zpkgSrc, sdkDir, launchArgs, copyPayload, stagedConfig, profiler, debugger);
+                                bool stagedConfig = false, bool profiler = false, bool debugger = false, string[] archives = null) {
+        _generateIosProject(outputDir, name, bundleId, displayName, minIos, zpkgSrc, sdkDir, launchArgs, copyPayload, stagedConfig, profiler, debugger, archives);
     }
 }
 
 // Generate the full iOS project tree under outputDir.
 void _generateIosProject(string outputDir, string name, string bundleId,
                          string displayName, string minIos, string zpkgSrc, string sdkDir, bool launchArgs, bool copyPayload, bool stagedConfig,
-                         bool profiler, bool debugger) {
+                         bool profiler, bool debugger, string[] archives) {
     string projDir  = Path.Join(outputDir, name + ".xcodeproj");
     string srcDir   = Path.Join(outputDir, name);
     Directory.Create(projDir);
@@ -31,29 +31,32 @@ void _generateIosProject(string outputDir, string name, string bundleId,
     bool hasConfig = copyPayload ? _iosCopyApplication(zpkgSrc, srcDir)
         : stagedConfig || zpkgSrc.Length > 0 && File.Exists(zpkgSrc.Substring(0, zpkgSrc.Length - 5) + ".runtimeconfig.toml");
 
-    string framework = Path.Join(sdkDir, "native/z42.framework");
-    if (!Directory.Exists(framework)) { framework = Path.Join(sdkDir, "z42.framework"); }
-    if (zpkgSrc.Length > 0 && Directory.Exists(framework)) { _iosCopyTree(framework, Path.Join(outputDir, "z42.framework")); }
-    else if (zpkgSrc.Length > 0) { throw new Exception("missing iOS runtime framework: " + framework); }
-    string native = Directory.Exists(Path.Join(sdkDir, "native")) ? Path.Join(sdkDir, "native") : sdkDir;
-    var selected = new List<string>();
-    if (Directory.Exists(Path.Join(native, "z42_jit.framework"))) { selected.Add("z42_jit"); }
-    if (profiler) { selected.Add("z42_profiler"); }
-    if (debugger) { selected.Add("z42_debugger"); }
-    selected.Add("z42_compression");
-    selected.Add("z42_crypto");
-    string[] components = selected.ToArray();
-    foreach (var component in components) {
-        string source = Path.Join(native, component + ".framework");
-        if (zpkgSrc.Length == 0) { continue; }
-        if (!Directory.Exists(source)) { throw new Exception("runtime framework is missing: " + source); }
-        _iosCopyTree(source, Path.Join(outputDir, component + ".framework"));
+    string[] components = new string[0];
+    if (archives == null) {
+        string framework = Path.Join(sdkDir, "native/z42.framework");
+        if (!Directory.Exists(framework)) { framework = Path.Join(sdkDir, "z42.framework"); }
+        if (zpkgSrc.Length > 0 && Directory.Exists(framework)) { _iosCopyTree(framework, Path.Join(outputDir, "z42.framework")); }
+        else if (zpkgSrc.Length > 0) { throw new Exception("missing iOS runtime framework: " + framework); }
+        string native = Directory.Exists(Path.Join(sdkDir, "native")) ? Path.Join(sdkDir, "native") : sdkDir;
+        var selected = new List<string>();
+        if (Directory.Exists(Path.Join(native, "z42_jit.framework"))) { selected.Add("z42_jit"); }
+        if (profiler) { selected.Add("z42_profiler"); }
+        if (debugger) { selected.Add("z42_debugger"); }
+        selected.Add("z42_compression");
+        selected.Add("z42_crypto");
+        components = selected.ToArray();
+        foreach (var component in components) {
+            string source = Path.Join(native, component + ".framework");
+            if (zpkgSrc.Length == 0) { continue; }
+            if (!Directory.Exists(source)) { throw new Exception("runtime framework is missing: " + source); }
+            _iosCopyTree(source, Path.Join(outputDir, component + ".framework"));
+        }
     }
     string libs = Path.Join(sdkDir, "libs");
     if (copyPayload && zpkgSrc.Length > 0 && Directory.Exists(libs)) { _iosCopyTree(libs, Path.Join(srcDir, "libs")); }
 
-    File.WriteAllText(Path.Join(projDir, "project.pbxproj"),   _iosPbxproj(name, bundleId, minIos, components, hasConfig));
-    File.WriteAllText(Path.Join(srcDir,  "AppDelegate.swift"),         _iosAppDelegateSwift(launchArgs));
+    File.WriteAllText(Path.Join(projDir, "project.pbxproj"),   _iosPbxproj(name, bundleId, minIos, components, hasConfig, archives));
+    File.WriteAllText(Path.Join(srcDir,  "AppDelegate.swift"),         _iosAppDelegateSwift(launchArgs, archives == null));
     File.WriteAllText(Path.Join(srcDir,  "Info.plist"),         _iosInfoPlist(bundleId, displayName));
 
     string assetsDir = Path.Join(srcDir, "Assets.xcassets");
@@ -76,7 +79,8 @@ bool _iosCopyApplication(string source, string destination) {
 
 // Generate project.pbxproj with fixed deterministic 24-char hex object IDs.
 [Suppress("style.fnLinesHard", "单个 project.pbxproj 模板，对象引用集中维护")]
-string _iosPbxproj(string name, string bundleId, string minIos, string[] components, bool hasConfig) {
+string _iosPbxproj(string name, string bundleId, string minIos, string[] components, bool hasConfig, string[] archives) {
+    bool shared = archives == null;
     // Object IDs (deterministic, fixed — single target, single framework)
     string iBfMain = "A1000000000000000000000A"; string iBfZpkg = "A1000000000000000000000B";
     string iBfXcfw = "A1000000000000000000000C"; string iFrMain = "A10000000000000000000006";
@@ -107,8 +111,8 @@ string _iosPbxproj(string name, string bundleId, string minIos, string[] compone
     b = b + "/* Begin PBXBuildFile section */\n";
     b = b + "\t\t" + iBfMain + " = {isa = PBXBuildFile; fileRef = " + iFrMain + "; settings = {}; };\n";
     b = b + "\t\t" + iBfZpkg + " = {isa = PBXBuildFile; fileRef = " + iFrZpkg + "; settings = {}; };\n";
-    b = b + "\t\t" + iBfXcfw + " = {isa = PBXBuildFile; fileRef = " + iFrXcfw + "; settings = {ATTRIBUTES = (Required,); }; };\n";
-    b = b + "\t\t" + iBfEmbed + " = {isa = PBXBuildFile; fileRef = " + iFrXcfw + "; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }; };\n";
+    if (shared) { b = b + "\t\t" + iBfXcfw + " = {isa = PBXBuildFile; fileRef = " + iFrXcfw + "; settings = {ATTRIBUTES = (Required,); }; };\n"; }
+    if (shared) { b = b + "\t\t" + iBfEmbed + " = {isa = PBXBuildFile; fileRef = " + iFrXcfw + "; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }; };\n"; }
     b = b + "\t\t" + iBfLibs + " = {isa = PBXBuildFile; fileRef = " + iFrLibs + "; };\n";
     if (hasConfig) { b = b + "\t\t" + iBfConfig + " = {isa = PBXBuildFile; fileRef = " + iFrConfig + "; };\n"; }
     for (int i = 0; i < components.Length; i++) {
@@ -120,7 +124,7 @@ string _iosPbxproj(string name, string bundleId, string minIos, string[] compone
     b = b + "\t\t" + iFrMain + " = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = \"<group>\"; };\n";
     b = b + "\t\t" + iFrZpkg + " = {isa = PBXFileReference; lastKnownFileType = file; path = app.zpkg; sourceTree = \"<group>\"; };\n";
     if (hasConfig) { b = b + "\t\t" + iFrConfig + " = {isa = PBXFileReference; lastKnownFileType = text; path = app.runtimeconfig.toml; sourceTree = \"<group>\"; };\n"; }
-    b = b + "\t\t" + iFrXcfw + " = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = z42.framework; sourceTree = \"<group>\"; };\n";
+    if (shared) { b = b + "\t\t" + iFrXcfw + " = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = z42.framework; sourceTree = \"<group>\"; };\n"; }
     b = b + "\t\t" + iFrApp + " = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = " + name + ".app; sourceTree = BUILT_PRODUCTS_DIR; };\n";
     b = b + "\t\t" + iFrLibs + " = {isa = PBXFileReference; lastKnownFileType = folder; path = libs; sourceTree = \"<group>\"; };\n";
     for (int i = 0; i < components.Length; i++) {
@@ -129,11 +133,11 @@ string _iosPbxproj(string name, string bundleId, string minIos, string[] compone
     b = b + "/* End PBXFileReference section */\n\n";
 
     b = b + "/* Begin PBXCopyFilesBuildPhase section */\n";
-    b = b + "\t\t" + iPhEmbed + " = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = \"\"; dstSubfolderSpec = 10; files = (" + iBfEmbed + "," + componentEmbeds + "); name = \"Embed Frameworks\"; runOnlyForDeploymentPostprocessing = 0; };\n";
+    b = b + "\t\t" + iPhEmbed + " = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = \"\"; dstSubfolderSpec = 10; files = (" + (shared ? iBfEmbed + "," : "") + componentEmbeds + "); name = \"Embed Frameworks\"; runOnlyForDeploymentPostprocessing = 0; };\n";
     b = b + "/* End PBXCopyFilesBuildPhase section */\n\n";
     b = b + "/* Begin PBXFrameworksBuildPhase section */\n";
     b = b + "\t\t" + iPhFwk + " = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647;\n";
-    b = b + "\t\t\tfiles = (" + iBfXcfw + ",); runOnlyForDeploymentPostprocessing = 0; };\n";
+    b = b + "\t\t\tfiles = (" + (shared ? iBfXcfw + "," : "") + "); runOnlyForDeploymentPostprocessing = 0; };\n";
     b = b + "/* End PBXFrameworksBuildPhase section */\n\n";
 
     b = b + "/* Begin PBXGroup section */\n";
@@ -141,7 +145,7 @@ string _iosPbxproj(string name, string bundleId, string minIos, string[] compone
     b = b + iSrcGrp + "," + iFwkGrp + "," + iProdGrp + ",); sourceTree = \"<group>\"; };\n";
     b = b + "\t\t" + iSrcGrp + " = {isa = PBXGroup; children = (";
     b = b + iFrMain + "," + iFrZpkg + "," + iFrLibs + "," + (hasConfig ? iFrConfig + "," : "") + "); path = " + name + "; sourceTree = \"<group>\"; };\n";
-    b = b + "\t\t" + iFwkGrp + " = {isa = PBXGroup; children = (" + iFrXcfw + "," + componentFiles + "); name = Frameworks; sourceTree = \"<group>\"; };\n";
+    b = b + "\t\t" + iFwkGrp + " = {isa = PBXGroup; children = (" + (shared ? iFrXcfw + "," : "") + componentFiles + "); name = Frameworks; sourceTree = \"<group>\"; };\n";
     b = b + "\t\t" + iProdGrp + " = {isa = PBXGroup; children = (" + iFrApp + ",); name = Products; sourceTree = \"<group>\"; };\n";
     b = b + "/* End PBXGroup section */\n\n";
 
@@ -184,6 +188,13 @@ string _iosPbxproj(string name, string bundleId, string minIos, string[] compone
                    + "PRODUCT_NAME = \"$(TARGET_NAME)\"; SWIFT_VERSION = 5.0; FRAMEWORK_SEARCH_PATHS = \"$(inherited) $(PROJECT_DIR)\"; LD_RUNPATH_SEARCH_PATHS = \"$(inherited) @executable_path/Frameworks\"; "
                    + "TARGETED_DEVICE_FAMILY = \"1,2\"; " + dep;
 
+    if (!shared) {
+        string flags = "";
+        foreach (var stem in archives) { flags = flags + " -l" + stem; }
+        tgtCfg = tgtCfg + " SWIFT_OBJC_BRIDGING_HEADER = \"runtime/z42_selected.h\";"
+            + " LIBRARY_SEARCH_PATHS = (\"$(inherited)\", \"$(PROJECT_DIR)/runtime\",);"
+            + " OTHER_LDFLAGS = \"$(inherited)" + flags + " -liconv -lresolv -framework Security -framework SystemConfiguration\";";
+    }
     b = b + "/* Begin XCBuildConfiguration section */\n";
     b = b + "\t\t" + iCDbgP + " = {isa = XCBuildConfiguration; buildSettings = {" + projCfg + "}; name = Debug; };\n";
     b = b + "\t\t" + iCRelP + " = {isa = XCBuildConfiguration; buildSettings = {" + projCfg + "}; name = Release; };\n";
@@ -204,9 +215,9 @@ string _iosPbxproj(string name, string bundleId, string minIos, string[] compone
     return b;
 }
 
-string _iosAppDelegateSwift(bool launchArgs) {
+string _iosAppDelegateSwift(bool launchArgs, bool shared) {
     string c = "import UIKit\n";
-    c = c + "import z42\n\n";
+    if (shared) { c = c + "import z42\n\n"; }
     c = c + "private func resolveAppFile(_ request: UnsafePointer<Z42FileRequest>?, _ writer: OpaquePointer?, _ data: UnsafeMutableRawPointer?) -> Int32 {\n";
     c = c + "    guard let file = request?.pointee.file_name else { return Int32(Z42_FILE_ERROR) }\n";
     c = c + "    let name = String(cString: file)\n";
@@ -224,7 +235,7 @@ string _iosAppDelegateSwift(bool launchArgs) {
     c = c + "    func application(_ application: UIApplication,\n";
     c = c + "                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {\n";
     c = c + "        DispatchQueue.global(qos: .userInitiated).async {\n";
-    c = c + "            guard z42_linked_components_init() == 0 else { return }\n";
+    c = c + "            guard " + (shared ? "z42_linked_components_init" : "z42_selected_init") + "() == 0 else { return }\n";
     c = c + "            var config = Z42HostConfig()\n";
     c = c + "            config.abi_version = UInt32(Z42_HOST_ABI_VERSION)\n";
     c = c + "            config.struct_size = UInt32(MemoryLayout<Z42HostConfig>.stride)\n";

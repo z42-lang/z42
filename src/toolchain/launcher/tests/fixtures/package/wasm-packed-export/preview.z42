@@ -105,6 +105,8 @@ void VerifyPreview(string sdk, string exe) {
 // Minimal runtime and workload trees. These checks exercise the files staged
 // for the device, without invoking Xcode, Gradle or a device installer.
 void PrepareMobile(string sdk) {
+    File.WriteAllText("static.toml", File.ReadAllText("app/z42.toml")
+        + "\n[platform.android]\nlink = \"static\"\n[platform.ios]\nlink = \"static\"\n");
     foreach (var rid in new string[]{ "android-arm64", "ios-arm64" }) {
         string root = Path.Join(sdk, "runtimes/" + rid + "/1.2.3");
         Directory.Create(Path.Join(root, "libs"));
@@ -112,7 +114,11 @@ void PrepareMobile(string sdk) {
         File.WriteAllText(Path.Join(root, "libs/unused.zpkg"), "unreachable");
         File.WriteAllText(Path.Join(root, "libs/z42.core.zsym"), "not a runtime dependency");
         Directory.Create(Path.Join(root, "native/include"));
-        foreach (var stem in new string[]{ "z42", "z42_profiler", "z42_compression", "z42_crypto" }) {
+        File.WriteAllText(Path.Join(root, "native/include/z42.h"), "// fixture");
+        foreach (var lib in new string[]{ "z42", "z42_interp", "z42_debugger", "z42_profiler", "z42_crypto", "z42_compression", "z42_jit" }) {
+            File.WriteAllText(Path.Join(root, "native/lib" + lib + ".a"), lib);
+        }
+        foreach (var stem in new string[]{ "z42", "z42_debugger", "z42_profiler", "z42_compression", "z42_crypto" }) {
             Directory.Create(Path.Join(root, "native/" + stem + ".framework"));
             File.WriteAllText(Path.Join(root, "native/" + stem + ".framework/" + stem), stem);
         }
@@ -121,6 +127,7 @@ void PrepareMobile(string sdk) {
     foreach (var file in new string[]{ "gradlew", "gradlew.bat", "gradle.properties", "gradle/wrapper/test",
             "z42vm/build.gradle.kts", "z42vm/src/main/assets/stdlib/unused.zpkg",
             "z42vm/src/main/jniLibs/arm64-v8a/libz42_profiler.so",
+            "z42vm/src/main/jniLibs/arm64-v8a/libz42_debugger.so",
             "z42vm/src/main/jniLibs/arm64-v8a/libz42.so", "z42vm/src/main/jniLibs/x86_64/libz42.so" }) {
         string path = Path.Join(tooling, file);
         Directory.Create(Path.GetDirectoryName(path));

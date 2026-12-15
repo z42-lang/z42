@@ -28,7 +28,7 @@
 | `z42 repl` | 交互式 REPL | 转发 z42i |
 | `z42 doc` | 按名字查符号的签名、doc 注释与位置 | 转发 z42d |
 | `z42 publish` | 产出可部署应用 | launcher → z42b |
-| `z42 export` | 生成原生 IDE 工程 | launcher |
+| `z42 export` | 生成平台工程或 VS Code 工作区 | launcher |
 | `z42 toolchain` | 安装与检查 Web C 链接工具链 | launcher |
 | `z42 workload` | 安装 / 列出 / 卸载平台 workload | launcher |
 | `z42 --version` | 打印版本 | launcher |
@@ -531,7 +531,33 @@ $ z42 doc --zdoc ./api/z42.random.zdoc Std.Random.Random --members
 发布先为应用主包、侧车与选中依赖构建复制计划，并检查源文件内容和其他项目归属冲突；校验失败时不替换已有发布产物。该预检不锁定文件系统，也不保证回滚之后发生的 I/O 或签名失败。
 清单不再需要运行旋钮、应用属性和 SDK probing 时，构建会移除之前生成的运行侧车，发布目录也会清除其已登记副本。用户手写的运行侧车会保留。
 
-## `z42 export --rid <rid> [options] [<manifest>]`
+## `z42 export [--rid <rid>] [--ide vscode] [options] [<manifest>]`
+
+### VS Code 工作区
+
+```sh
+z42 export --ide vscode -o editor
+code editor/z42.code-workspace
+```
+
+工作区引用原始源码，推荐安装 `z42.z42-lang` 扩展。导出时无需编译、安装目标平台 SDK 或启动编辑器。省略 `--rid` 时使用本机，默认写入 Debug 输出目录的 `ide/<rid>/`。再次导出会保留手工修改的工作区文件。
+
+任务通过 PATH 中的 `z42` 执行。库工程提供构建任务，可执行工程还提供运行、导出原生工程和发布任务（iOS 模拟器省略发布）。本机可执行工程按 F5 会先构建，再由扩展调试 Debug 目录中的应用包。跨平台任务仍需对应工具链。
+
+### 桌面原生 IDE 工程
+
+在 Windows 上安装 Visual Studio 2022 的 C++ 桌面开发工具和 CMake 3.21 或更高版本。运行以下命令后，可以打开 `out/vs2022/z42_host.sln`。
+
+```sh
+z42 export --rid windows-x64 -o desktop
+cd desktop
+cmake --preset vs2022
+cmake --build --preset vs2022-debug
+```
+
+macOS 桌面使用 `macos-arm64`，在导出目录执行 `cmake --preset xcode` 和 `cmake --build --preset xcode-debug`。也可以在各桌面平台使用通用的 `debug` 或 `release` 预设。CMake 管理原生宿主，宿主运行时需要在 PATH 中找到 `z42`。修改脚本后需重新导出载荷，CMake 的构建配置只控制原生代码，脚本调试信息由导出时的 `--debug` 控制。
+
+### 平台工程
 
 生成可编辑的 CMake、Xcode、Gradle 或 Web 工程。`--rid` **必给**。目标是工作区时同 `publish`，
 取 `default_members` 选中的那一个成员。

@@ -6,16 +6,16 @@ static = "z42/desktop-static,z42-jit/jit,backend"
 
 [runtime.build.android]
 static = "z42/android-static,z42-jit/jit,backend"
-dynamic = "z42/android,z42/shared-core,z42-jit/shared-core,backend"
+dynamic = "z42/android,z42/shared-core,z42/debugger-hooks,z42-jit/shared-core,backend"
 dynamic_config = "profile.release.lto=false"
 
 [runtime.build.ios]
 static = "z42/ios-static,backend"
-dynamic = "z42/ios,z42/shared-core,backend"
+dynamic = "z42/ios,z42/shared-core,z42/debugger-hooks,backend"
 
 [runtime.build.iossim]
 static = "z42/iossim-static,z42-jit/jit,backend"
-dynamic = "z42/ios,z42/jit,z42/shared-core,z42-jit/shared-core,backend"
+dynamic = "z42/ios,z42/jit,z42/shared-core,z42/debugger-hooks,z42-jit/shared-core,backend"
 
 [runtime.build.wasm]
 static = "z42/wasm-static,backend"
@@ -71,6 +71,7 @@ rids = ["desktop", "ios", "iossim", "android"]
 
 # tool 不进入默认运行时闭包，由 SDK 组件或工具自己声明安装位置。
 [runtime.lib.debugger]
+mobile_dynamic = true
 provider = true
 requires = ["host"]
 cargo = "z42-debugger"
