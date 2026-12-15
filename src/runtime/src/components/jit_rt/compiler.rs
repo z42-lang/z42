@@ -1,8 +1,6 @@
 //! Core metadata adapter for the provider-independent compiler client.
 //!
-//! Replaces direct in-process ownership of Cranelift's `JITModule`: Core lowers
-//! functions to [`z42_abi::jit_ir::JitFunctionIr`] and calls into the standalone
-//! `z42-jit` component through the pure C ABI vtable.
+//! The client lowers functions with metadata supplied by Core and calls the standalone compiler via C ABI.
 
 use anyhow::Result;
 use z42_abi::component::JitCompilerApi;

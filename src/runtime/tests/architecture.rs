@@ -1246,7 +1246,7 @@ fn core_enables_only_the_jit_client() {
     assert_eq!(features(&dep["features"]), ["client"]);
     assert_eq!(features(&core["features"]["jit"]), ["dep:z42-jit"]);
     let jit: toml::Table = include_str!("../crates/z42-jit/Cargo.toml").parse().unwrap();
-    assert!(features(&jit["features"]["client"]).is_empty());
+    assert_eq!(features(&jit["features"]["client"]), ["dep:z42-zpkg", "dep:anyhow"]);
     assert_eq!(features(&jit["lib"]["crate-type"]), ["rlib"]);
     let config: toml::Table = include_str!("../.cargo/config.toml").parse().unwrap();
     for alias in ["z42-dynamic", "z42-mobile-dynamic-iossim", "z42-mobile-dynamic-android"] {

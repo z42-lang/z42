@@ -34,7 +34,7 @@
 //! indices are ids and lazily loaded functions have none — they run on the
 //! interpreter, exactly as the interp token rule (`FuncTable::is_entry`).
 
-use std::collections::HashMap;
+use z42_jit::client::osr::OsrCache;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -100,9 +100,8 @@ pub struct JitRuntime {
     /// too because a function with two loops can OSR at different headers — a K1
     /// entry must not be reused for a K2 hand-off. Filled under the compiler lock,
     /// at most once per key (OSR is rare); the `FnEntry` is cloned out (owned) so
-    /// callers don't hold the lock across the native call. `rejected()` marks
-    /// untranslatable / compile-failed.
-    osr_entries: Mutex<HashMap<(usize, usize), FnEntry>>,
+    /// callers never hold a lock across a native call.
+    osr_entries: OsrCache<FnEntry>,
     /// OSR trigger threshold (loop back-edges in the interp).
     /// From `Z42_OSR_THRESHOLD`, clamped ≥ 1.
     pub(crate) osr_threshold: u32,
@@ -167,7 +166,7 @@ impl JitRuntime {
             busy_deferrals: None,
             jit_threshold: config.threshold,
             interp_tierup: config.interp_tierup,
-            osr_entries: Mutex::new(HashMap::new()),
+            osr_entries: OsrCache::default(),
             osr_threshold: config.osr_threshold,
         })
     }
@@ -377,46 +376,18 @@ impl JitRuntime {
     /// loop, on any thread, reuses it. The cache is checked again and filled under
     /// the compiler lock, so racing threads compile a variant once.
     pub fn resolve_osr_entry(&self, vm: &VmContext, id: usize, k: usize) -> Option<FnEntry> {
-        let cached = |map: &HashMap<(usize, usize), FnEntry>| {
-            map.get(&(id, k)).map(|e| {
-                if e.is_rejected() { return None; }
-                #[cfg(test)]
-                crate::exec::engine::osr_trace::record(crate::exec::engine::osr_trace::Event::CacheHit);
-                Some(e.clone())
-            })
-        };
-        if let Some(hit) = cached(&self.lock_osr()) {
-            return hit;
-        }
-        // Not cached — compile the OSR variant (translatable check first).
-        let func = self.fn_of(id)?;
-        let compiled: FnEntry = if crate::components::jit_rt::unsupported::jit_unsupported_reason(func).is_some() {
-            FnEntry::rejected()
-        } else {
-            let mut guard = self.lock_compiler();
-            if let Some(hit) = cached(&self.lock_osr()) {
-                return hit;
-            }
+        self.osr_entries.resolve((id, k), &self.lazy, || {
+            let func = self.fn_of(id)?;
+            Some((func, super::unsupported::jit_unsupported_reason(func).is_none()))
+        }, |compiler, func| {
             let lookup = CompileLookup { rt: self, vm };
-            let e = match guard.compile_fn_osr(func, k, &lookup) {
-                Ok(e) => {
-                    vm.counters().jit_methods_compiled.fetch_add(1, Ordering::Relaxed);
-                    e
-                }
-                Err(_) => FnEntry::rejected(),
-            };
-            // Published before the compiler lock drops (lock order: compiler → cache).
-            let mut map = self.lock_osr();
-            let e = map.entry((id, k)).or_insert(e);
-            return if e.is_rejected() { None } else { Some(e.clone()) };
-        };
-        let mut map = self.lock_osr();
-        let e = map.entry((id, k)).or_insert(compiled);
-        if e.is_rejected() { None } else { Some(e.clone()) }
-    }
-
-    fn lock_osr(&self) -> MutexGuard<'_, HashMap<(usize, usize), FnEntry>> {
-        match self.osr_entries.lock() { Ok(g) => g, Err(p) => p.into_inner() }
+            let entry = compiler.compile_fn_osr(func, k, &lookup).ok()?;
+            vm.counters().jit_methods_compiled.fetch_add(1, Ordering::Relaxed);
+            Some(entry)
+        }, || {
+            #[cfg(test)]
+            crate::exec::engine::osr_trace::record(crate::exec::engine::osr_trace::Event::CacheHit);
+        })
     }
 }
 

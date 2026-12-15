@@ -231,9 +231,9 @@ fn static_call_with_a_pending_package_init_keeps_the_barrier_path() {
 #[test]
 fn recognition_is_by_forwarded_builtin() {
     let id = |n| test_catalog().id_of(n).expect("builtin").0;
-    assert_eq!(StrIntrinsic::of_builtin(id("__str_length"), test_catalog()), Some(StrIntrinsic::Length));
-    assert_eq!(StrIntrinsic::of_builtin(id("__str_char_at"), test_catalog()), Some(StrIntrinsic::CharAt));
-    assert_eq!(StrIntrinsic::of_builtin(id("__str_byte_length"), test_catalog()), None);
+    assert_eq!(super::super::lookup::string_builtin(id("__str_length"), test_catalog()), Some(StrIntrinsic::Length));
+    assert_eq!(super::super::lookup::string_builtin(id("__str_char_at"), test_catalog()), Some(StrIntrinsic::CharAt));
+    assert_eq!(super::super::lookup::string_builtin(id("__str_byte_length"), test_catalog()), None);
 }
 
 /// The native view of a handle (`object::string::jit_layout`) reads what the Rust accessors do.

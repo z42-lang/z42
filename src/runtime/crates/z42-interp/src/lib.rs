@@ -4,6 +4,9 @@
 #[allow(unsafe_code)]
 pub mod driver;
 pub mod engine;
+pub mod activation;
+pub mod dispatch;
+pub mod frame;
 pub mod resume;
 
 

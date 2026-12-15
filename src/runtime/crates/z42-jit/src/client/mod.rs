@@ -1,5 +1,10 @@
 //! A compiler handle owned by one VM. Only the provider links a code generator.
 //! The caller controls the provider lease and the lifetime of VM metadata.
+pub mod lowering;
+pub mod frame;
+pub mod invoke;
+pub mod osr;
+pub mod unsupported;
 mod slot;
 pub mod engine;
 pub use slot::JitSlot;

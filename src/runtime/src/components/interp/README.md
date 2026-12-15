@@ -1,7 +1,7 @@
-# interp — 字节码解释器
+# interp — 解释器宿主
 
 ## 职责
-执行 IR 指令的解释器后端。逐块遍历、逐指令 dispatch，支持异常处理和虚方法分发。
+为 `z42-interp` 提供 VM 值操作、调用、异常和调试能力。基本块执行、指令分派和通用帧属于解释器 crate。
 
 ## 核心文件
 
@@ -9,12 +9,12 @@
 |------|------|
 | `mod.rs` | 后端模块表与公开执行 API |
 | `engine.rs` | 注册到 VM 的基线 Engine，将参数视图交给 `run` 构造激活帧 |
-| `run/mod.rs` | 基本块与指令主循环、分支、返回、safepoint 与 OSR 交接 |
+| `run/mod.rs` | 实现激活帧宿主，提供返回、safepoint 与 OSR 交接 |
 | `run/entry.rs` | 公开执行入口与静态初始化入口 |
 | `run/exec_support.rs` | 帧登记守卫、callee 帧入口、原生分流、异常事件及 ref 写回 |
 | `run/exec_body_cold.rs` | 参数 copy-in、异常回卷、错误位置与标签跳转 |
 | `ops/mod.rs` | 寄存器操作、参数视图、标量求值与错误映射 |
-| `ops/exec_instr.rs` | 穷尽指令分派 |
+| `ops/exec_instr.rs` | 实现 dispatch::Operations，向解释器提供 VM 操作 |
 | `ops/exec_value.rs` / `exec_address.rs` | 常量、算术、比较、字符串、地址和泛型默认值适配 |
 | `ops/exec_call.rs` / `exec_vcall.rs` | 直接、间接、闭包与虚调用的寄存器适配 |
 | `ops/exec_array.rs` / `exec_object.rs` / `exec_struct.rs` | 数组、对象、静态字段和值 struct 的寄存器适配 |

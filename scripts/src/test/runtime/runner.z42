@@ -112,6 +112,12 @@ int _runtimeTestRunHarnesses(bool libOnly) {
         .Arg("--message-format=json-render-diagnostics").Stderr(Stdio.Inherit()).Run();
     if (build.ExitCode != 0) { return build.ExitCode; }
     string native = Path.Join(_runtimeTestTarget(), "debug");
+    // Subprocess tests start the VM from this directory. Build its engine
+    // providers explicitly, just as for a packaged dynamic runtime.
+    if (!libOnly) {
+        int providers = _componentBuildDesktopAux(_root(), "debug", native);
+        if (providers != 0) { return providers; }
+    }
     List<string> executables = new List<string>();
     List<string> directories = new List<string>();
     bool architectureFound = false;

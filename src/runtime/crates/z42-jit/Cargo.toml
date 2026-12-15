@@ -7,10 +7,12 @@ edition = "2021"
 crate-type = ["rlib"]
 
 [dependencies]
+anyhow = { version = "1", optional = true }
+z42-zpkg = { path = "../z42-zpkg", optional = true }
 z42-abi = { path = "../z42-abi" }
 
 [features]
-client = []
+client = ["dep:z42-zpkg", "dep:anyhow"]
 # 桌面动态图在 jit 上需要的转发特性聚合（xtask 传 z42-jit/dynamic）。
 dynamic = ["jit"]
 default = ["jit"]

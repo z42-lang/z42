@@ -146,10 +146,6 @@ pub(super) fn take_exception(ctx: &VmContext) -> Option<Value> {
 }
 
 
-// ─── JIT function type alias ────────────────────────────────────────────────
-
-pub type JitFn = unsafe extern "C" fn(frame: *mut JitFrame, ctx: *const VmContext) -> u8;
-
 // ─── Shared numeric helpers ─────────────────────────────────────────────────
 //
 // converge-vm-arith-semantics (H3): the scalar rules formerly duplicated here

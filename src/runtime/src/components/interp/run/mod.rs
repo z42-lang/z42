@@ -5,9 +5,8 @@ mod exec_body_cold;
 
 use super::frame::Frame;
 use super::ops::{self, exec_instr};
-use crate::metadata::{Function, Module, SuperInstr};
+use crate::metadata::{Function, Module};
 use crate::object::Value;
-use z42_interp::BlockExit;
 use crate::vm::VmContext;
 use anyhow::Result;
 use crate::exec::outcome::ExecOutcome;
@@ -180,19 +179,10 @@ fn execute_blocks<const DEBUG: bool>(
         crate::exec::engine::DebugThread,
     )>,
 ) -> Result<ExecOutcome> {
-    // The resolved metadata is fixed for this activation.
-    let resolved = func.resolved.get();
-    let step = |mut pc: usize, offset: usize| {
-        match execute_block::<DEBUG>(
-            ctx, module, func, frame, resolved, &mut pc, offset,
-            #[cfg(feature = "debugger-hooks")]
-            debugger,
-        ) {
-            Ok(None) => Ok(pc),
-            Ok(Some(done)) => Err(Ok(done)),
-            Err(err) => Err(Err(err)),
-        }
-    };
+    let step = z42_interp::activation::activation::<DEBUG, _>(func, &func.fused_tails, Activation::<DEBUG> {
+        ctx, module, func, frame, resolved: func.resolved.get(),
+        #[cfg(feature = "debugger-hooks")] debugger,
+    });
     // The desktop component drives the entry frame. Nested calls already
     // execute inside its activation: inline the same loop without crossing
     // the C boundary again on every recursive call.
@@ -208,136 +198,69 @@ fn execute_blocks<const DEBUG: bool>(
     z42_interp::dispatch(block_idx, start_instr, step)
 }
 
-// Inline both callers so a normal block entry specializes start_instr to zero.
-#[inline(always)]
-fn execute_block<const DEBUG: bool>(
-    ctx: &VmContext,
-    module: &Module,
-    func: &Function,
-    frame: &mut Frame,
-    resolved: Option<&crate::metadata::resolve::ResolvedTokens>,
-    next_block: &mut usize,
-    start_instr: usize,
-    #[cfg(feature = "debugger-hooks")] debugger: Option<(
-        &dyn crate::exec::engine::DebuggerBackend,
-        crate::exec::engine::DebugThread,
-    )>,
-) -> Result<Option<ExecOutcome>> {
-    let block_idx = *next_block;
-    let block = func.blocks.get(block_idx).ok_or_else(|| block_out_of_range(block_idx))?;
-    use z42_interp::engine::{instructions, BlockStep};
-    let step = instructions::<DEBUG, _, _>(block, &func.fused_tails, block_idx, start_instr, |instr_idx, instr| {
-        #[cfg(feature = "debugger-hooks")]
-        if DEBUG {
-            let (backend, thread) = debugger.expect("debug execution requires an attached backend");
-            crate::exec::engine::probe_debugger(ctx, backend, thread, func, &frame.regs, block_idx as u32, instr_idx as u32);
-        }
-        exec_instr::exec_instr(ctx, module, frame, func, resolved, block_idx, instr_idx, instr)
-    });
-    let (end, fused) = match step {
-        Ok(BlockStep::Exit(value)) => return instruction_exit(ctx, module, func, frame, next_block, value),
-        Ok(BlockStep::Tail { offset, fused }) => (offset, fused),
-        Err((pc, error)) => return Err(locate_error(error, func, block_idx, pc)),
-    };
-    step_block_tail::<DEBUG>(
-        ctx, module, func, frame, block, fused, end, next_block,
-        #[cfg(feature = "debugger-hooks")]
-        debugger,
-    )
-}
-
-/// Commit the tail's result before a back-edge can hand the frame to OSR.
-#[cfg_attr(not(debug_assertions), inline(always))]
-fn step_fused<const DEBUG: bool>(
-    ctx: &VmContext, module: &Module, func: &Function, frame: &mut Frame,
-    tail: &SuperInstr, block_idx: &mut usize,
-) -> Result<Option<ExecOutcome>> {
-    let target = match *tail {
-        SuperInstr::CmpBr { op, a, b, dst, t_blk, f_blk, typed, unsigned } => {
-            let cond = if typed {
-                ops::eval_cmp_i64(op, &frame.regs, a, b, unsigned)
-            } else if unsigned {
-                ops::eval_cmp_u64(op, &frame.regs, a, b)?
-            } else {
-                ops::eval_cmp(op, &frame.regs, a, b)?
-            };
-            frame.set(dst, Value::Bool(cond));
-            if cond { t_blk } else { f_blk }
-        }
-        SuperInstr::AddBr { dst, a, b, target } => {
-            if let (Some(Value::I64(x)), Some(Value::I64(y))) =
-                (frame.regs.get(a as usize), frame.regs.get(b as usize))
-            {
-                frame.set(dst, Value::I64(x.wrapping_add(*y)));
-            } else if let Some(thrown) = exec_body_cold::retry_add(ctx, module, func, frame, *block_idx)? {
-                return instruction_exit(ctx, module, func, frame, block_idx, thrown);
-            }
-            target
-        }
-    };
-    take_branch::<DEBUG>(ctx, frame, func, block_idx, target)
-}
-
-/// Poll and offer OSR only on back-edges, after the branch operands are committed.
-#[inline(always)]
-fn take_branch<const DEBUG: bool>(
-    ctx: &VmContext, frame: &mut Frame, func: &Function, block_idx: &mut usize, target: usize,
-) -> Result<Option<ExecOutcome>> {
-    z42_interp::engine::branch(block_idx, target, || {
-        crate::threads::safepoint::check_safepoint(ctx);
-        try_osr::<DEBUG>(ctx, frame, func, target)
-    }).transpose()
-}
-
-#[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(debug_assertions), inline(always))]
-#[cfg_attr(debug_assertions, inline(never))]
-fn step_block_tail<const DEBUG: bool>(
-    ctx: &VmContext,
-    module: &Module,
-    func: &Function,
-    frame: &mut Frame,
-    block: &crate::zpkg::BasicBlock,
-    fused: Option<&SuperInstr>,
-    #[allow(unused_variables)] n_instr: usize,
-    block_idx: &mut usize,
-    #[cfg(feature = "debugger-hooks")] debugger: Option<(
-        &dyn crate::exec::engine::DebuggerBackend,
-        crate::exec::engine::DebugThread,
-    )>,
-) -> Result<Option<ExecOutcome>> {
-    let cur_block = *block_idx;
-    if let Some(tail) = fused {
-        return step_fused::<DEBUG>(ctx, module, func, frame, tail, block_idx);
-    }
-
+struct Activation<'vm, 'frame, 'args, const DEBUG: bool> {
+    ctx: &'vm VmContext,
+    module: &'vm Module,
+    func: &'vm Function,
+    frame: &'frame mut Frame<'args>,
+    resolved: Option<&'vm crate::metadata::resolve::ResolvedTokens>,
     #[cfg(feature = "debugger-hooks")]
-    if DEBUG {
-        let (backend, thread) = debugger.expect("debug execution requires an attached backend");
-        crate::exec::engine::probe_debugger(ctx, backend, thread, func, &frame.regs, cur_block as u32, n_instr as u32);
+    debugger: Option<(&'vm dyn crate::exec::engine::DebuggerBackend, crate::exec::engine::DebugThread)>,
+}
+
+impl<const DEBUG: bool> z42_interp::activation::Host for Activation<'_, '_, '_, DEBUG> {
+    type Value = Value;
+    type Outcome = ExecOutcome;
+    type Error = anyhow::Error;
+
+    fn bad_block(&self, block: usize) -> anyhow::Error { block_out_of_range(block) }
+    fn locate(&self, error: anyhow::Error, block: usize, pc: usize) -> anyhow::Error {
+        locate_error(error, self.func, block, pc)
     }
-    let exit = z42_interp::decode_exit(
-        &block.terminator, &func.branch_targets, cur_block,
-        |cond| match frame.get(cond)? {
+    #[allow(unused_variables)]
+    fn probe(&self, block: usize, pc: usize) {
+        #[cfg(feature = "debugger-hooks")]
+        {
+            let (backend, thread) = self.debugger.expect("debug execution requires an attached backend");
+            crate::exec::engine::probe_debugger(self.ctx, backend, thread, self.func, &self.frame.regs, block as u32, pc as u32);
+        }
+    }
+    #[inline(always)]
+    fn instruction(&mut self, block: usize, pc: usize, op: &crate::zpkg::Instruction) -> Result<Option<Value>> {
+        exec_instr::exec_instr(self.ctx, self.module, self.frame, self.func, self.resolved, block, pc, op)
+    }
+    fn exit(&mut self, block: &mut usize, value: Value) -> Result<Option<ExecOutcome>> {
+        instruction_exit(self.ctx, self.module, self.func, self.frame, block, value)
+    }
+    #[inline]
+    fn compare(&self, op: crate::metadata::CmpOp, a: u32, b: u32, typed: bool, unsigned: bool) -> Result<bool> {
+        if typed { Ok(ops::eval_cmp_i64(op, &self.frame.regs, a, b, unsigned)) }
+        else if unsigned { ops::eval_cmp_u64(op, &self.frame.regs, a, b) }
+        else { ops::eval_cmp(op, &self.frame.regs, a, b) }
+    }
+    fn set_bool(&mut self, dst: u32, value: bool) { self.frame.set(dst, Value::Bool(value)); }
+    fn get_i64(&self, reg: u32) -> Option<i64> {
+        match self.frame.regs.get(reg as usize) { Some(Value::I64(x)) => Some(*x), _ => None }
+    }
+    fn set_i64(&mut self, dst: u32, value: i64) { self.frame.set(dst, Value::I64(value)); }
+    fn condition(&self, reg: u32) -> Result<bool> {
+        match self.frame.get(reg)? {
             Value::Bool(b) => Ok(*b),
             other => Err(brcond_type_error(other)),
-        },
-        |label| label_target(func, label),
-    )?;
-    match exit {
-        BlockExit::ReturnVoid => {
-            run_ref_writebacks(frame, ctx)?;
-            Ok(Some(ExecOutcome::Returned(None)))
         }
-        BlockExit::Return(reg) => {
-            let value = *frame.get(reg)?;
-            run_ref_writebacks(frame, ctx)?;
-            Ok(Some(ExecOutcome::Returned(Some(value))))
-        }
-        BlockExit::Branch(target) => take_branch::<DEBUG>(ctx, frame, func, block_idx, target),
-        BlockExit::Throw(reg) => {
-            let val = *frame.get(reg)?;
-            Ok(throw_here(ctx, module, func, frame, cur_block, val)?.apply(block_idx))
-        }
+    }
+    fn label(&self, label: &str) -> Result<usize> { label_target(self.func, label) }
+    fn finish(&mut self, result: Option<u32>) -> Result<ExecOutcome> {
+        let value = result.map(|reg| self.frame.get(reg).copied()).transpose()?;
+        run_ref_writebacks(self.frame, self.ctx)?;
+        Ok(ExecOutcome::Returned(value))
+    }
+    fn throw(&mut self, block: &mut usize, reg: u32) -> Result<Option<ExecOutcome>> {
+        let value = *self.frame.get(reg)?;
+        Ok(throw_here(self.ctx, self.module, self.func, self.frame, *block, value)?.apply(block))
+    }
+    fn backedge(&mut self, target: usize) -> Option<Result<ExecOutcome>> {
+        crate::threads::safepoint::check_safepoint(self.ctx);
+        try_osr::<DEBUG>(self.ctx, self.frame, self.func, target)
     }
 }

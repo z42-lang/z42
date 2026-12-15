@@ -4,8 +4,8 @@
 //!
 //! Generic sites bind class and method markers from the current activation.
 
-use crate::metadata::Function;
-use crate::zpkg::Instruction;
+use z42_zpkg::Function;
+use z42_zpkg::Instruction;
 
 /// Return `Some(reason)` if `func` contains an opcode the JIT cannot yet
 /// translate, otherwise `None`. Keep this list in lock-step with the `bail!`
@@ -19,7 +19,7 @@ use crate::zpkg::Instruction;
 /// `out`/`ref` params (`LoadLocalAddr`) or native interop (`CallNative`). Those
 /// must degrade per-function to interp (the slot is cached as Rejected and the
 /// calling helper runs the bytecode on the interpreter), not fail the program.
-pub(crate) fn jit_unsupported_reason(func: &Function) -> Option<&'static str> {
+pub fn jit_unsupported_reason(func: &Function) -> Option<&'static str> {
     for block in &func.blocks {
         for instr in &block.instructions {
             if let Some(reason) = unsupported_reason(instr) {
@@ -37,7 +37,7 @@ pub(crate) fn jit_unsupported_reason(func: &Function) -> Option<&'static str> {
 /// the `bail!` arms in `translate_instr`. The prescan loops over this; each
 /// `bail!` arm sources its message from here (`unsupported_reason(instr).expect(..)`),
 /// so the two checkpoints can never drift.
-pub(crate) fn unsupported_reason(instr: &Instruction) -> Option<&'static str> {
+pub fn unsupported_reason(instr: &Instruction) -> Option<&'static str> {
     Some(match instr {
         Instruction::CallNative(insn) if !insn.type_name.is_empty() => "CallNative typed",
         Instruction::CallNativeVtable { .. } => "CallNativeVtable",

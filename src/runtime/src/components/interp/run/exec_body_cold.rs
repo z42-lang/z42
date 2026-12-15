@@ -133,16 +133,3 @@ pub(super) fn locate_error(e: anyhow::Error, func: &Function, block_idx: usize, 
 pub(super) fn label_target(func: &Function, label: &str) -> Result<usize> {
     crate::metadata::block_position(func, label).with_context(|| format!("undefined block `{label}`"))
 }
-
-/// The values did not match the integer type hints. Use the original Add,
-/// including string conversion, user exceptions and precise error location.
-#[cold]
-#[inline(never)]
-pub(super) fn retry_add(
-    ctx: &VmContext, module: &Module, func: &Function, frame: &mut Frame, block_idx: usize,
-) -> Result<Option<Value>> {
-    let instructions = &func.blocks[block_idx].instructions;
-    let i = instructions.len() - 1;
-    super::exec_instr::exec_instr(ctx, module, frame, func, func.resolved.get(), block_idx, i, &instructions[i])
-        .map_err(|e| locate_error(e, func, block_idx, i))
-}

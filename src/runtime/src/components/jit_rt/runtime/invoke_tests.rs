@@ -40,7 +40,7 @@ fn osr_registers_are_recycled_after_return_and_throw() {
     let parent_regs = vec![Value::I64(42)];
     crate::exec::push_frame(&vm, VmFrame::new(&function, &parent_regs));
 
-    let cases: [(JitFn, bool); 2] = [(return_first, false), (throw_first, true)];
+    let cases: [(JitFn<VmContext>, bool); 2] = [(return_first, false), (throw_first, true)];
     for (entry, throws) in cases {
         let frame = JitFrame::from_interp_regs(&vm, &parent_regs, 3);
         let buffer = frame.regs.as_ptr();
@@ -48,7 +48,7 @@ fn osr_registers_are_recycled_after_return_and_throw() {
         assert_eq!(frame.regs, [Value::I64(42), Value::Null, Value::Null, Value::Null]);
         // SAFETY: the test entry has the JitFn ABI, and the frame, function and
         // context remain live on the driving thread throughout the call.
-        let outcome = unsafe { enter_compiled(&vm, entry as *const u8, &function, frame) };
+        let outcome = unsafe { enter_compiled(&*vm, entry as *const u8, &function, frame) };
         if throws {
             assert!(matches!(outcome, NativeOutcome::Threw));
             assert_eq!(vm.exec().take_exception(), Some(Value::I64(42)));

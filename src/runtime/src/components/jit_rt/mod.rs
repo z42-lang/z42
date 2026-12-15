@@ -1,5 +1,4 @@
-//! Core-side JIT runtime: frame activation, `extern "C"` runtime helpers,
-//! tier/OSR slot tables, IR lowering, and C ABI client for `z42-jit`.
+//! VM services for native execution, including linkage, GC roots and C ABI helpers.
 
 pub(crate) mod compiler;
 pub(crate) mod engine;
@@ -9,7 +8,7 @@ pub(crate) mod layout;
 pub(crate) mod lookup;
 pub(crate) mod runtime;
 pub(crate) mod state;
-pub(crate) mod unsupported;
+pub(crate) use z42_jit::client::unsupported;
 pub(crate) mod vm_interface;
 
 #[cfg(all(

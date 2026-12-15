@@ -5,38 +5,15 @@ use crate::vm::VmContext;
 use super::state::JitRuntime;
 use crate::exec::forward::{builtin_forward, chained_forward};
 
-// ── Translate-time view (perf-str-jit-intrinsics) ────────────────────────────
+pub(crate) use z42_jit::client::lowering::StrIntrinsic;
 
-/// A string builtin the JIT emits inline at a call site instead of dispatching
-/// (`translate::str_intrinsics`). Recognised by the builtin the call target
-/// forwards to — the same identification as [`builtin_forward`] /
-/// [`chained_forward`] — never by the callee's name alone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StrIntrinsic {
-    /// `__str_length` — `string.Length` (receiver only).
-    Length,
-    /// `__str_char_at` — `string.CharAt(i)` and the indexer `s[i]` (receiver + index).
-    CharAt,
+pub(super) fn string_builtin(id: u32, builtins: &crate::metadata::builtins::BuiltinCatalog) -> Option<StrIntrinsic> {
+    let is = |name| builtins.id_of(name).is_some_and(|b| b.0 == id);
+    if is("__str_length") { Some(StrIntrinsic::Length) }
+    else if is("__str_char_at") { Some(StrIntrinsic::CharAt) }
+    else { None }
 }
 
-impl StrIntrinsic {
-    /// The intrinsic builtin `id` implements, if any.
-    pub(crate) fn of_builtin(id: u32, builtins: &crate::metadata::builtins::BuiltinCatalog) -> Option<Self> {
-        let is = |name| builtins.id_of(name).is_some_and(|b| b.0 == id);
-        if is("__str_length") { Some(Self::Length) }
-        else if is("__str_char_at") { Some(Self::CharAt) }
-        else { None }
-    }
-
-    /// Argument count of the forwarded builtin, receiver included.
-    pub(crate) fn argc(self) -> usize {
-        match self { Self::Length => 1, Self::CharAt => 2 }
-    }
-}
-
-/// What the translator may ask about the VM while compiling a function: call targets,
-/// and the heap's write-barrier gate. Implemented by [`CompileLookup`]; never loads a
-/// package or binds a site.
 /// Stable VM linkage addresses used by the caller's native field-reader guard.
 pub(crate) struct DirectFieldReader {
     pub entry: *const crate::metadata::dispatch::FieldICEntry,

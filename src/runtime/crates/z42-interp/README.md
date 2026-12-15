@@ -2,7 +2,7 @@
 
 ## 职责
 
-根据已解码的字节码和跳转目标，在加载期为解释器生成块尾融合计划，在执行期解码未融合的终结指令。默认只依赖 `z42-zpkg`，不持有 VM、堆、寄存器或线程状态。桌面动态库通过 [同一 crate 的可选 ABI 入口](src/component.rs) 驱动基本块循环，静态和移动端直接调用同一分派函数。帧访问仍在 [components/interp](../../src/components/interp/README.md)。
+本 crate 通过 [activation](src/activation.rs) 驱动基本块、融合分支、返回和回边，通过 [dispatch](src/dispatch.rs) 分派指令，通过 [frame](src/frame.rs) 管理寄存器帧。Core 通过宿主接口提供值操作、异常处理和安全点。默认仅依赖 `z42-zpkg`。桌面动态库通过 [可选 ABI 入口](src/component.rs) 驱动循环。
 
 桌面组件通过可选的 `InterpreterSlices` 声明支持一次回调执行一组基本块。普通入口每次最多执行 64 块，调试会话和只提供 `InterpreterApi` 的组件仍一次执行一块。嵌套调用直接使用进程内循环。两种分派都只在恢复后的第一块使用指令偏移，回边仍逐次检查安全点和 OSR。
 

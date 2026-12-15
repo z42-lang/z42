@@ -1,5 +1,6 @@
 //! Tests for interpreter support helpers on hand-built IR.
 
+use crate::metadata::SuperInstr;
 use super::*;
 use crate::zpkg::ir::{BasicBlock, ExceptionEntry, FunctionCold, Instruction, Terminator};
 use crate::zpkg::ir::ExecMode;
@@ -271,4 +272,32 @@ fn component_dispatch_preserves_single_step_and_stops_on_suspend() {
         });
         assert_eq!(result.unwrap_err().downcast_ref::<&str>(), Some(&"host panic"));
     }
+}
+
+#[test]
+fn integer_dispatch_preserves_aliases_wraparound_and_mixed_fallback() {
+    use crate::exec::stack::stack_tests::test_function;
+    let mut body = block("entry");
+    body.instructions = vec![
+        Instruction::Add { dst: 1, a: 0, b: 1 },
+        Instruction::ConstI32 { dst: 0, val: -1 },
+        Instruction::Mul { dst: 1, a: 1, b: 0 },
+        Instruction::ConstI64 { dst: 0, val: 1 },
+        Instruction::Sub { dst: 0, a: 1, b: 0 },
+    ];
+    body.terminator = Terminator::Ret { reg: Some(0) };
+    let mut f = test_function("T.Arithmetic", &["long", "long"], vec![]);
+    f.ret_type = "long".into();
+    f.blocks = vec![body];
+    f.prepare();
+    let module = Module::new(crate::zpkg::image::ModuleData {
+        name: "T".into(), string_pool: vec![], classes: vec![], func_index: Default::default(),
+    }, vec![f], Default::default());
+    let ctx = VmContext::new();
+    let call = |a| exec_function(&ctx, &module, &module.functions[0], &[a, Value::I64(1)]);
+    assert!(matches!(call(Value::I64(i64::MAX)).unwrap(),
+        ExecOutcome::Returned(Some(Value::I64(i64::MAX)))));
+    assert!(matches!(call(Value::F64(1.5)).unwrap(),
+        ExecOutcome::Returned(Some(Value::F64(-3.5)))));
+    assert!(call(Value::Null).unwrap_err().to_string().contains("at T.Arithmetic"));
 }

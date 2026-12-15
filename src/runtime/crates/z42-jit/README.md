@@ -2,9 +2,9 @@
 
 ## 职责
 
-crate 类型：component（纯 C ABI，Tier 2）。通过 `z42-abi` 的 `JitCompilerApi`（v2，要求检查 `jit_as_cast_checked` 的返回状态，Core 与组件需配套更新）、`JitVmLayout`、`JitSymbolSpan` 与 `JitFunctionIr` 为 `z42` Core 提供按需 Cranelift 机器码编译服务；生产依赖仅包含 `z42-abi` 与目标门控的 `cranelift-*`，不依赖 `z42` Core 或 `z42-zpkg`。
+独立编译器通过 `z42-abi` 的 `JitCompilerApi`（v2）、`JitVmLayout`、`JitSymbolSpan` 与 `JitFunctionIr` 提供按需编译。启用 `jit` 时使用 Cranelift，编译器与 Core 需配套更新。
 
-运行时帧、helper、tier/OSR 调度与 IR 降级桥归属 Core `components::jit_rt`，本 crate 的 `client` 特性提供编译器句柄、分层阈值、入口发布和回退策略，仅需 `z42-abi`。独立构建的 `jit` 特性负责机器码生成。
+同一 crate 的 `client` 特性管理原生帧、入口调用、编译器句柄、分层阈值、OSR 缓存和回退策略。[指令转换](src/client/lowering.rs) 通过 Linkage 接口读取宿主元数据。客户端依赖 `z42-abi`、`z42-zpkg` 和 `anyhow`，不依赖 Core 或 Cranelift。
 
 ## 功能索引
 

@@ -165,13 +165,15 @@ fn tiering_cold_jit_call_callee_stays_interp() {
 }
 
 #[test]
-fn tiering_rejected_marker_is_negative_cache() {
-    // The OSR entry cache's negative marker: a null-ptr FnEntry means "no OSR
-    // variant" (untranslatable / compile-failed), cached so it isn't re-attempted.
-    // (Per-function slots: see `lazy_load_tests::*_is_negative_cached`.)
-    let r = crate::components::jit_rt::runtime::frame::FnEntry::rejected();
-    assert!(r.is_rejected(), "null-ptr FnEntry is the Rejected marker");
-    assert!(r.ptr.is_null());
+fn tiering_compile_failure_is_negative_cached() {
+    let cache = z42_jit::client::osr::OsrCache::<usize>::default();
+    let compiler = std::sync::Mutex::new(0);
+    for _ in 0..2 {
+        let result = cache.resolve((0, 1), &compiler, || Some(((), true)),
+            |count, ()| { *count += 1; None }, || panic!("negative entry counted as a hit"));
+        assert!(result.is_none());
+    }
+    assert_eq!(*compiler.lock().unwrap(), 1);
 }
 
 #[test]
