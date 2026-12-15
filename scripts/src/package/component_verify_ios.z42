@@ -9,7 +9,7 @@ int _componentIosVerifyExport(string root, string pkg, string zbc, string work) 
     File.Copy(Path.Join(root, "src/toolchain/workload/ios/appbuilder/export.z42"), Path.Join(source, "export.z42"));
     File.WriteAllText(Path.Join(source, "probe.z42"),
         "namespace ComponentExportProbe;\nusing Std.IO;\nusing Z42.Workload.Ios;\n"
-        + "void Main() { string[] args = Environment.GetCommandLineArgs(); IosExport.Generate(args[0], \"ComponentExport\", \"org.z42.component-export\", \"ComponentExport\", \"16.0\", args[1], args[2]); }\n");
+        + "void Main() { string[] args = Environment.GetCommandLineArgs(); IosExport.Generate(args[0], \"ComponentExport\", \"org.z42.component-export\", \"ComponentExport\", \"16.0\", args[1], args[2], false, true, false, true, false); }\n");
     string manifest = Path.Join(source, "z42.toml");
     File.WriteAllText(manifest,
         "[project]\nname=\"component.ios.export\"\nkind=\"exe\"\n"
