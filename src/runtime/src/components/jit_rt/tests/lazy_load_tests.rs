@@ -262,7 +262,7 @@ fn lazy_string_override_is_shared_by_formatting_and_both_engines() {
     let baseline = super::test_support::invoke_baseline(&vm, m, &m.functions[0], &[obj]).unwrap();
     let rt = jit_for(&vm);
     assert!(rt.resolve_fn_by_name(&vm, "App.Format").is_some());
-    let native = crate::components::jit_rt::invoke_host(&vm, m, &m.functions[0], &[obj],
+    let native = crate::components::jit_rt::invoke_host(&vm, m, &m.functions[0], crate::exec::args::CallArgs::Values(&[obj]), &[],
         crate::config::runtime_config().jit_config()).unwrap();
     for outcome in [native, baseline] {
         assert!(matches!(outcome, ExecOutcome::Returned(Some(Value::Str(s))) if &*s == "rendered"), "{outcome:?}");
@@ -281,7 +281,7 @@ fn lazy_string_override_preserves_thrown_receiver() {
     let rt = jit_for(&vm);
     assert!(rt.resolve_fn_by_name(&vm, "App.Format").is_some());
     let Value::Object(expected) = obj else { unreachable!() };
-    let native = crate::components::jit_rt::invoke_host(&vm, m, &m.functions[0], &[obj],
+    let native = crate::components::jit_rt::invoke_host(&vm, m, &m.functions[0], crate::exec::args::CallArgs::Values(&[obj]), &[],
         crate::config::runtime_config().jit_config()).unwrap();
     for outcome in [native, baseline] {
         assert!(matches!(outcome, ExecOutcome::Thrown(Value::Object(o)) if ObjRef::ptr_eq(&o, &expected)), "{outcome:?}");
@@ -320,7 +320,7 @@ fn lazy_callable_interpolation_agrees_with_concatenation() {
         let baseline = super::test_support::invoke_baseline(&vm, m, &m.functions[0], &[value]).unwrap();
         let rt = jit_for(&vm);
         assert!(rt.resolve_fn_by_name(&vm, "App.Format").is_some());
-        let native = crate::components::jit_rt::invoke_host(&vm, m, &m.functions[0], &[value],
+        let native = crate::components::jit_rt::invoke_host(&vm, m, &m.functions[0], crate::exec::args::CallArgs::Values(&[value]), &[],
             crate::config::runtime_config().jit_config()).unwrap();
         assert_eq!(stringify::stringify_dispatch(&vm, &value).unwrap(), text);
         assert_eq!(&*stringify::concat_scalar(&vm, Some(m), vm.heap().alloc_str(""), &value, false, false).unwrap(), text);

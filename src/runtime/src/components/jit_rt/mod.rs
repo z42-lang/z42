@@ -59,7 +59,8 @@ pub(crate) fn invoke_host(
     ctx: &VmContext,
     module: &Module,
     func: &crate::metadata::Function,
-    args: &[crate::object::Value],
+    args: crate::exec::args::CallArgs<'_>,
+    type_args: &[String],
     config: JitConfig,
 ) -> Result<crate::exec::outcome::ExecOutcome> {
     let first_install = state::runtime(ctx).is_none();
@@ -74,9 +75,10 @@ pub(crate) fn invoke_host(
     }
     let rt = state::runtime(ctx).ok_or_else(|| anyhow::anyhow!("JIT was not installed"))?;
     if let Some(entry) = rt.resolve_fn_by_name(ctx, &func.name) {
-        let frame = JitFrame::new(ctx, entry.max_reg, args);
+        let mut frame = JitFrame::prepare(ctx.exec(), entry.max_reg, args)?;
+        frame.method_type_args = type_args;
         Ok(unsafe { invoke::call_entry(ctx, entry, frame) }.into_exec(ctx))
     } else {
-        crate::exec::invoke(ctx, module, func, args)
+        crate::exec::invoke_args(ctx, module, func, args, type_args)
     }
 }

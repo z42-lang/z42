@@ -65,8 +65,6 @@ pub struct JitEngine;
 impl crate::exec::Engine for JitEngine {
     fn invoke(&self, ctx: &VmContext, module: &crate::metadata::Module, func: &Function,
         args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome> {
-        let CallArgs::Values(values) = args else { anyhow::bail!("JIT mode entry requires value arguments"); };
-        anyhow::ensure!(type_args.is_empty(), "JIT mode entry does not accept open method type arguments");
-        super::invoke_host(ctx, module, func, values, ctx.core().execution_bindings().compiler()?.config)
+        super::invoke_host(ctx, module, func, args, type_args, ctx.core().execution_bindings().compiler()?.config)
     }
 }

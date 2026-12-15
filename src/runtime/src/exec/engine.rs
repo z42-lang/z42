@@ -281,13 +281,13 @@ impl EngineRegistry {
         self.baseline.get().copied().ok_or_else(|| anyhow::anyhow!("no baseline engine registered on this VM"))
     }
     fn invoke_mode(&self, mode: ExecMode, ctx: &VmContext, module: &Module,
-        func: &Function, args: &[Value]) -> Result<ExecOutcome> {
+        func: &Function, args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome> {
         let engine = self.engine(mode).ok_or_else(|| anyhow::anyhow!(match mode {
             ExecMode::Interp => "no baseline engine registered on this VM",
             ExecMode::Jit => "JIT backend unavailable on this VM",
             ExecMode::Aot => "AOT mode is not implemented yet",
         }))?;
-        engine.invoke(ctx, module, func, CallArgs::Values(args), &[])
+        engine.invoke(ctx, module, func, args, type_args)
     }
     pub fn tier(&self) -> Option<&TierApi> { self.tier.get() }
     pub fn install_tier(&self, tier: TierApi) -> Result<(), TierApi> { self.tier.set(tier) }
@@ -307,7 +307,14 @@ pub(super) fn baseline(ctx: &VmContext) -> Result<&'static dyn BaselineEngine> {
 pub fn invoke_mode(
     ctx: &VmContext, mode: ExecMode, module: &Module, func: &Function, args: &[Value],
 ) -> Result<ExecOutcome> {
-    ctx.core().exec().engines.invoke_mode(mode, ctx, module, func, args)
+    invoke_mode_args(ctx, mode, module, func, CallArgs::Values(args), &[])
+}
+
+pub(crate) fn invoke_mode_args(
+    ctx: &VmContext, mode: ExecMode, module: &Module, func: &Function,
+    args: CallArgs<'_>, type_args: &[String],
+) -> Result<ExecOutcome> {
+    ctx.core().exec().engines.invoke_mode(mode, ctx, module, func, args, type_args)
 }
 
 pub fn invoke(ctx: &VmContext, module: &Module, func: &Function, args: &[Value]) -> Result<ExecOutcome> {

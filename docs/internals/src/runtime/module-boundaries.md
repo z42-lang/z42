@@ -46,6 +46,7 @@ VM 程序准备、执行角色查询和分析请求通过内部 `components::api
 引擎注册表及共享执行状态仅在 Runtime crate 内可见。桌面动态构建由 `z42-interp` 通过 C ABI 驱动基本块循环，Core 的 `components::interp` 保管活动帧并执行块内操作。Cranelift 编译器位于独立的 `z42-jit`，通过 `z42-abi` 与 Core 交互。只有 Core 的 JIT 适配层读取原生挂起帧，共享续体代码禁止依赖 `jit_rt`。解释器、JIT 通过同构建桥登记引擎和 tier，桥要求后端代码覆盖 VM 的使用期。
 `components::api` 在装配时选择解释器和 JIT 适配器，向注册表传入引擎接口。
 `exec` 中的生产代码只依赖执行协议。两种模式通过同一个 `Engine::invoke` 调用，基线引擎还提供挂起恢复。解释器驱动表和 JIT 编译器接口由每个 VM 的 `components::api::BackendInterfaces` 保存。编译器接口与配置一次发布，再登记优化引擎。两侧适配器分别位于 `components::interp` 和 `components::jit_rt`，不能互相引用。
+两种引擎都接受连续的值、按索引借用的寄存器和带接收者的寄存器。调用方可传入当前方法的类型实参。JIT 将实参绑定到本次调用帧，遇到无法编译的函数时，把原始参数和类型实参一起交给基线引擎。
 `tests/architecture.rs` 检查共享执行代码和两个适配器之间的依赖方向。
 `exec::invoke_mode` 按当前上下文取引擎。托管平台能力通过 `components::api` 查询注册和来源状态。
 续体链由 `exec::async_cont` 推进。每个挂起帧交给本 VM 注册的基线引擎恢复，包括由 JIT 捕获的帧。

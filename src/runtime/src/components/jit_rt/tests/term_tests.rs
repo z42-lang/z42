@@ -278,8 +278,7 @@ fn unindexed_catch_skips_missing_ranges_in_both_engines() {
 }
 
 fn check_typed_catch(indexed: bool) {
-    use crate::components::jit_rt::runtime::frame::JitFrame;
-    use crate::components::jit_rt::runtime::invoke::{call_entry, NativeOutcome};
+    use crate::exec::{args::CallArgs, engine::invoke_mode_args};
     use crate::exec::outcome::ExecOutcome;
     use crate::object::{NativeData, TypeDesc, Value};
     use crate::object::tokens::{alloc_type_id_block, TypeId};
@@ -321,7 +320,7 @@ fn check_typed_catch(indexed: bool) {
     let baseline = VmContext::new();
     let native = VmContext::new();
     let rt = install(&native, &m, crate::config::runtime_config().jit_config()).unwrap();
-    let entry = rt.resolve_fn_by_name(&native, "f").expect("typed catch must compile without fallback");
+    rt.resolve_fn_by_name(&native, "f").expect("typed catch must compile without fallback");
     let interp_events = observe(&baseline);
     let jit_events = observe(&native);
     let exception = |vm: &VmContext| {
@@ -331,14 +330,14 @@ fn check_typed_catch(indexed: bool) {
     for (target, expected) in [("Std.Exception", 1), ("Demo.Other", 0), ("Std.Exception", 1)] {
         let types = [target.to_owned()];
         let arg = exception(&baseline);
-        let result = crate::exec::engine::invoke_args(&baseline, &m, &m.functions[0],
+        let result = invoke_mode_args(&baseline, ExecMode::Interp, &m, &m.functions[0],
             crate::exec::args::CallArgs::Values(&[arg]), &types).unwrap();
         assert!(matches!(result, ExecOutcome::Returned(Some(Value::I64(v))) if v == expected));
         let arg = exception(&native);
-        let mut frame = JitFrame::new(&native, entry.max_reg, &[arg]);
-        frame.method_type_args = &types;
-        let result = unsafe { call_entry(&native, entry, frame) };
-        assert!(matches!(result, NativeOutcome::Returned(Some(Value::I64(v))) if v == expected));
+        let result = invoke_mode_args(
+            &native, ExecMode::Jit, &m, &m.functions[0], CallArgs::Values(&[arg]), &types,
+        ).unwrap();
+        assert!(matches!(result, ExecOutcome::Returned(Some(Value::I64(v))) if v == expected));
         assert!(native.exec().peek_exception().is_none());
         let expected_events = ["throw Std.Exception:出错", "catch Std.Exception 0"];
         assert_eq!(std::mem::take(&mut *interp_events.0.lock()), expected_events);

@@ -258,7 +258,7 @@ fn busy_tiered_call_interprets_then_retries() {
     assert!(rt.resolve_fn_by_id(&vm, 0).is_some());
     let invoke = || {
         let outcome = crate::components::jit_rt::invoke_host(
-            &vm, &module, &module.functions[0], &[], crate::config::runtime_config().jit_config(),
+            &vm, &module, &module.functions[0], crate::exec::args::CallArgs::Values(&[]), &[], crate::config::runtime_config().jit_config(),
         ).expect("execute A");
         assert!(matches!(outcome, ExecOutcome::Thrown(Value::I64(13))), "{outcome:?}");
         assert_eq!(vm.exec().frame_stack_depth(), 0);
@@ -305,7 +305,7 @@ fn busy_tiered_call_profile() {
 
     fn check_score(vm: &VmContext, module: &Module, slot: usize) {
         let outcome = crate::components::jit_rt::invoke_host(
-            vm, module, &module.functions[slot], &[], crate::config::runtime_config().jit_config(),
+            vm, module, &module.functions[slot], crate::exec::args::CallArgs::Values(&[]), &[], crate::config::runtime_config().jit_config(),
         ).expect("execute caller");
         assert!(matches!(outcome, ExecOutcome::Returned(Some(Value::I64(n))) if n == 42 + slot as i64),
             "slot={slot} outcome={outcome:?}");
@@ -388,4 +388,39 @@ fn busy_tiered_call_profile() {
             }
         }
     }
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn engine_preserves_borrowed_arguments_across_native_entry_and_fallback() {
+    use crate::exec::{args::CallArgs, engine::invoke_mode_args, outcome::ExecOutcome};
+    use crate::object::Value;
+    let mut echo = empty_fn("Echo");
+    echo.param_count = 2;
+    echo.max_reg = 2;
+    echo.ret_type = "long".into();
+    echo.blocks[0].terminator = Terminator::Ret { reg: Some(1) };
+    let mut fallback = interp_only_fn("Fallback");
+    fallback.param_count = 2;
+    fallback.max_reg = 2;
+    fallback.ret_type = "long".into();
+    fallback.blocks[0].instructions = vec![Instruction::LoadLocalAddr { dst: 2, slot: 0 }];
+    fallback.blocks[0].terminator = Terminator::Ret { reg: Some(1) };
+    let m = module_of("M", vec![echo, fallback]);
+    let vm = VmContext::new();
+    let rt = install(&vm, &m, crate::config::runtime_config().jit_config()).unwrap();
+    let regs = [Value::I64(42), Value::I64(7)];
+    for func in &m.functions {
+        let run = |args| invoke_mode_args(&vm, ExecMode::Jit, &m, func, args, &[]);
+        assert!(run(CallArgs::Registers { regs: &regs, indices: &[0, 3] }).is_err());
+        for args in [
+            CallArgs::Registers { regs: &regs, indices: &[1, 0] },
+            CallArgs::Receiver { receiver: regs[1], regs: &regs, indices: &[0] },
+        ] {
+            assert!(matches!(run(args).unwrap(), ExecOutcome::Returned(Some(Value::I64(42)))));
+        }
+        assert_eq!(vm.exec().frame_stack_depth(), 0);
+    }
+    assert!(rt.peek_fn_by_id(0).is_some());
+    assert!(rt.peek_fn_by_id(1).is_none());
 }

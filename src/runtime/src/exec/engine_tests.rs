@@ -47,11 +47,11 @@ fn absent_registered_backend_is_an_explicit_error() {
     let m = module(false); let ctx = VmContext::new(); let registry = EngineRegistry::new(None);
     assert!(registry.invoke(&ctx, &m, &m.functions[0], CallArgs::Values(&[]), &[])
         .unwrap_err().to_string().contains("no baseline engine"));
-    assert!(registry.invoke_mode(ExecMode::Interp, &ctx, &m, &m.functions[0], &[])
+    assert!(registry.invoke_mode(ExecMode::Interp, &ctx, &m, &m.functions[0], CallArgs::Values(&[]), &[])
         .unwrap_err().to_string().contains("no baseline engine"));
-    assert!(registry.invoke_mode(ExecMode::Jit, &ctx, &m, &m.functions[0], &[])
+    assert!(registry.invoke_mode(ExecMode::Jit, &ctx, &m, &m.functions[0], CallArgs::Values(&[]), &[])
         .unwrap_err().to_string().contains("JIT backend unavailable"));
-    assert!(registry.invoke_mode(ExecMode::Aot, &ctx, &m, &m.functions[0], &[])
+    assert!(registry.invoke_mode(ExecMode::Aot, &ctx, &m, &m.functions[0], CallArgs::Values(&[]), &[])
         .unwrap_err().to_string().contains("not implemented"));
 }
 
