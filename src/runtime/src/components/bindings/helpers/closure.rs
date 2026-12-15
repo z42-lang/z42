@@ -1,0 +1,162 @@
+#![allow(dangerous_implicit_autorefs)]
+//! L3 closure JIT helpers — `LoadFn` / `MkClos` / `CallIndirect`.
+//!
+//! Behaviour mirrors `interp::ops::exec_call` / `exec_instr` (impl-closure-l3-core);
+//! see `docs/internals/src/runtime/escape-analysis.md`（闭包栈分配）+ `变更 impl-closure-l3-jit-complete/`.
+//!
+//! Convention follows the rest of `jit/helpers/`:
+//!   • Every helper takes `frame: *mut JitFrame, ctx: *const VmContext` first.
+//!   • Returns `u8`: 0 on success, 1 on exception (set via `set_exception`).
+//!   • Strings / register-index slices are passed as `(ptr, len)` pairs whose
+//!     storage lives inside the `Module` bytecode (lifetime ≥ the compiled code).
+//!   • P1-2 PR 8: `LoadFn` / `MkClos` bind the target's `FnId` when the value is created
+//!     (site token, shared with the interpreter); `CallIndirect` dispatches on that id
+//!     through the slot table — no name on the call path.
+
+use crate::object::tokens::FnId;
+use crate::object::Value;
+
+use crate::components::bindings::runtime::frame::JitFrame;
+use crate::vm::VmContext;
+use crate::exec::args::CallArgs;
+use super::{set_exception, vm_ctx_ref};
+
+// ── LoadFn ────────────────────────────────────────────────────────────────────
+
+/// Bind a function reference's target (P1-2 PR 8): the site token when bound, else
+/// `exec::ops::call::bind_fn_ref` (loads the target's package if needed and stores the
+/// token). `tok` is the site's `ResolvedTokens::fn_ref_tokens` cell, or null when the
+/// function was compiled without a token table (then binding runs on every execution).
+/// `Err(())` = the exception is already set.
+#[inline]
+unsafe fn bind_target(
+    ctx: *const VmContext, name_ptr: *const u8, name_len: usize,
+    tok: *const std::sync::atomic::AtomicU32,
+) -> Result<FnId, ()> {
+    let vm_ctx = vm_ctx_ref(ctx);
+    let module = super::jit_module(ctx);
+    let name = super::baked_str(name_ptr, name_len);
+    crate::exec::ops::call::fn_ref_id(vm_ctx, module, name, tok.as_ref())
+        .map_err(|exc| set_exception(vm_ctx, exc))
+}
+
+/// `frame.regs[dst] = FuncRef(target)`. No-capture lambdas / free-function method groups
+/// lower to this; a site whose token is already bound when the function is translated
+/// stores the `FuncRef` inline instead (`translate::call`). Returns 1 when the target
+/// cannot be bound (exception set). See closure.md §6 + L3-C-2.
+pub(crate) unsafe fn jit_load_fn(
+    frame: *mut JitFrame, ctx: *const VmContext,
+    dst: u32,
+    name_ptr: *const u8, name_len: usize,
+    tok: *const std::sync::atomic::AtomicU32,
+) -> u8 {
+    match bind_target(ctx, name_ptr, name_len, tok) {
+        Ok(id) => { (*frame).regs[dst as usize] = Value::FuncRef(id); 0 }
+        Err(()) => 1,
+    }
+}
+
+// ── MkClos ────────────────────────────────────────────────────────────────────
+
+/// Allocate a heap env from `captures` registers and write a heap
+/// `Value::Closure` to `frame.regs[dst]`. Mirrors `interp::ops::exec_call::mk_clos`.
+/// `baked` is the target id when the site was already bound at translate time
+/// (`UNRESOLVED` otherwise → [`bind_target`]).
+pub(crate) unsafe fn jit_mk_clos(
+    frame: *mut JitFrame, ctx: *const VmContext,
+    dst: u32,
+    baked: u32,
+    name_ptr: *const u8, name_len: usize,
+    tok: *const std::sync::atomic::AtomicU32,
+    caps_ptr: *const u32, caps_len: usize,
+) -> u8 {
+    let fn_id = if baked != crate::object::tokens::UNRESOLVED {
+        FnId(baked)
+    } else {
+        match bind_target(ctx, name_ptr, name_len, tok) {
+            Ok(id) => id,
+            Err(()) => return 1,
+        }
+    };
+    let frame_ref = &mut *frame;
+    let cap_regs = std::slice::from_raw_parts(caps_ptr, caps_len);
+    // The environment array and the closure block are both allocated on the GC heap; a
+    // strict heap limit turns either refusal into an exception, as in the interpreter.
+    let vm = vm_ctx_ref(ctx);
+    let fn_name = super::baked_str(name_ptr, name_len);
+    let value = match crate::exec::ops::call::make_closure_from_regs(
+        vm, super::jit_module(ctx), fn_name, fn_id, &frame_ref.regs, cap_regs,
+    ) {
+        Ok(value) => value,
+        Err(error) => return super::raise(ctx, error),
+    };
+    frame_ref.regs[dst as usize] = value;
+    0
+}
+
+// ── CallIndirect ──────────────────────────────────────────────────────────────
+
+/// Invoke whatever callable lives in `frame.regs[callee]`:
+///   • `Value::FuncRef(id)` → static call (parameters as-is)
+///   • `Value::Closure { env, fn_id }` → prepend env as implicit first arg
+/// Anything else → exception. See closure.md §6 + L3-C-6.
+pub(crate) unsafe fn jit_call_indirect(
+    frame: *mut JitFrame, ctx: *const VmContext,
+    dst: u32, callee: u32,
+    args_ptr: *const u32, args_len: usize,
+    caller_offset: u32, // packed code offset of the call site (jit-stack-trace)
+) -> u8 {
+    let frame_ref = &mut *frame;
+    let rt        = super::jit_rt(ctx);
+    let vm_ctx    = vm_ctx_ref(ctx);
+
+    let target = match super::argument(&frame_ref.regs, callee) {
+        Ok(value) => value,
+        Err(error) => return super::raise(ctx, error.into()),
+    };
+    let (id, env_val_opt) = match crate::exec::ops::call::indirect_target(target) {
+        Ok(target) => target,
+        Err(error) => return super::raise(ctx, error),
+    };
+
+    let user_regs = std::slice::from_raw_parts(args_ptr, args_len);
+    if let Some(function) = rt.fn_of(id.0 as usize) {
+        let count = args_len + usize::from(env_val_opt.is_some());
+        if crate::exec::indirect_return::needs_boxed_return(function, count)
+            || crate::exec::indirect_return::has_caller_return_slot(function, count)
+            || user_regs.iter().enumerate().any(|(position, &index)| frame_ref.regs.get(index as usize)
+                .is_some_and(|value| crate::exec::indirect_return::has_declared_boxed_argument(
+                    function, position + usize::from(env_val_opt.is_some()), value,
+                )))
+        {
+            let mut values = Vec::with_capacity(count);
+            values.extend(env_val_opt);
+            for &index in user_regs {
+                match super::argument(&frame_ref.regs, index) {
+                    Ok(value) => values.push(*value),
+                    Err(error) => return super::raise(ctx, error.into()),
+                }
+            }
+            vm_ctx.exec().set_top_frame_pc(caller_offset);
+            let frame_id = super::struct_ops::frame_id_of(frame_ref, ctx);
+            let result = crate::exec::indirect_return::invoke(
+                vm_ctx, super::jit_module(ctx), function, id.0 as usize, frame_id, values,
+            );
+            return super::store_fallback(vm_ctx, &mut frame_ref.regs, dst, result);
+        }
+    }
+
+    let args = match env_val_opt {
+        Some(receiver) => CallArgs::Receiver { receiver, regs: &frame_ref.regs, indices: user_regs },
+        None => CallArgs::Registers { regs: &frame_ref.regs, indices: user_regs },
+    };
+    vm_ctx.exec().set_top_frame_pc(caller_offset);
+    let Some(entry) = rt.resolve_fn_by_id_tiered(&*ctx, id.0 as usize) else {
+        let Some(callee) = rt.fn_of(id.0 as usize) else {
+            return super::raise(ctx, crate::exec::ops::call::unregistered_target(id));
+        };
+        let result = crate::exec::invoke_args(vm_ctx, super::jit_module(ctx), callee, args, &[]);
+        return super::store_fallback(vm_ctx, &mut frame_ref.regs, dst, result);
+    };
+    super::call_with_args(vm_ctx, entry, args, &[]).store_into(&mut frame_ref.regs, dst)
+}

@@ -31,7 +31,7 @@ VM 消费者通过内部 `components::api` 准备和查询执行角色。分析�
 独立组件通过 Tier 0 `z42-abi`（或 `z42::components::abi`）使用组件协议。桌面动态构建装配必需的解释器分派组件，静态和移动端链接分派函数。可选组件按需装配；`components::bridge` 保留调试会话封装与内部测试验证钩子。
 最终 Rust 组合根使用 `abi::register_static_component` 或 `abi::register_shared_component`；C 声明在 `include/z42_components.h` 维护，由 native 聚合进既有的 `z42.h` 发布；调用方不单独包含组件头。两者仅登记工厂，不调用工厂或创建 VM。
 
-全部 Tier 2 组件后端（`z42-profiler`、`z42-debugger`、`z42-jit`）均采用纯 C ABI（`CABI_COMPONENT_BUILD_ID` + `InterfaceSpec` 版本/尺寸校验），不依赖 `z42` Core；Core 侧 `profiler_cabi.rs` / `debugger_cabi.rs` 与 `components::jit_rt` 分别通过纯 C ABI 能力表调用组件算法与 Cranelift 编译器。
+全部 Tier 2 组件后端（`z42-profiler`、`z42-debugger`、`z42-jit`）均采用纯 C ABI（`CABI_COMPONENT_BUILD_ID` + `InterfaceSpec` 版本/尺寸校验），不依赖 `z42` Core；Core 侧 `profiler_cabi.rs` / `debugger_cabi.rs` 与 `components::bindings` 分别通过纯 C ABI 能力表调用组件算法与 Cranelift 编译器。
 
 装配按每 VM 策略分别检查静态链接、共享链接和运行时装入，详见
 [组件三种使用形态](../../../../docs/internals/src/runtime/componentized-runtime.md#组件三种使用形态)。

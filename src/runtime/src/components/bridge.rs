@@ -103,7 +103,7 @@ pub fn test_ensure_builtin_baseline(ctx: &VmContext) -> anyhow::Result<()> {
     if crate::components::api::execution_registered(ctx, crate::zpkg::ExecMode::Interp) {
         return Ok(());
     }
-    ctx.core().exec().engines.register_baseline(&crate::components::interp::engine::ENGINE)
+    ctx.core().exec().engines.register_baseline(&crate::components::bindings::baseline::ENGINE)
 }
 
 #[cfg(feature = "interp")]
@@ -114,7 +114,7 @@ pub fn test_interp_run(
     func: &crate::metadata::Function,
     args: &[crate::object::Value],
 ) -> anyhow::Result<()> {
-    crate::components::interp::run(ctx, module, func, args)
+    crate::components::bindings::run(ctx, module, func, args)
 }
 
 #[cfg(feature = "interp")]
@@ -125,7 +125,7 @@ pub fn test_interp_run_returning(
     func: &crate::metadata::Function,
     args: &[crate::object::Value],
 ) -> anyhow::Result<Option<crate::object::Value>> {
-    crate::components::interp::run_returning(ctx, module, func, args)
+    crate::components::bindings::run_returning(ctx, module, func, args)
 }
 
 #[cfg(feature = "jit-test-support")]

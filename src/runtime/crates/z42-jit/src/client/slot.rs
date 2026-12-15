@@ -127,3 +127,56 @@ mod tests {
         assert!(slot.entry().is_none());
     }
 }
+
+use std::sync::{Mutex, MutexGuard, TryLockError};
+use super::osr::OsrCache;
+
+/// VM-supplied sparse storage. A lookup must never allocate a segment.
+pub trait Slots<E> {
+    fn lookup(&self, id: usize) -> Option<&JitSlot<E>>;
+    fn reserve(&self, id: usize) -> Option<&JitSlot<E>>;
+}
+
+/// Ordinary and OSR entries share the same compiler lease. Drop both caches
+/// before the compiler releases executable memory.
+pub struct Compilation<E, S, C> {
+    slots: S,
+    osr: OsrCache<E>,
+    compiler: Mutex<C>,
+}
+
+impl<E: Clone, S: Slots<E>, C> Compilation<E, S, C> {
+    pub fn new(slots: S, compiler: C) -> Self {
+        Self { slots, osr: OsrCache::default(), compiler: Mutex::new(compiler) }
+    }
+
+    #[inline]
+    pub fn peek(&self, id: usize) -> Option<&E> {
+        self.slots.lookup(id)?.entry()
+    }
+
+    #[inline]
+    pub fn resolve<'a>(&'a self, id: usize, cold: impl FnOnce() -> Option<&'a E>) -> Option<&'a E> {
+        self.peek(id).or_else(cold)
+    }
+
+    pub fn slot(&self, id: usize) -> Option<&JitSlot<E>> { self.slots.reserve(id) }
+    pub fn probe(&self, id: usize) -> Option<&JitSlot<E>> { self.slots.lookup(id) }
+
+    pub fn lock(&self) -> MutexGuard<'_, C> {
+        self.compiler.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn try_lock(&self) -> Option<MutexGuard<'_, C>> {
+        match self.compiler.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(TryLockError::Poisoned(p)) => Some(p.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
+    pub fn osr<F>(&self, key: (usize, usize), prepare: impl FnOnce() -> Option<(F, bool)>,
+        compile: impl FnOnce(&mut C, F) -> Option<E>, hit: impl Fn()) -> Option<E> {
+        self.osr.resolve(key, &self.compiler, prepare, compile, hit)
+    }
+}

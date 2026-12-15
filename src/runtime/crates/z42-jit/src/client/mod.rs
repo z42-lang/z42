@@ -2,12 +2,13 @@
 //! The caller controls the provider lease and the lifetime of VM metadata.
 pub mod lowering;
 pub mod frame;
+pub mod helpers;
 pub mod invoke;
 pub mod osr;
 pub mod unsupported;
 mod slot;
 pub mod engine;
-pub use slot::JitSlot;
+pub use slot::{Compilation, JitSlot, Slots};
 
 use std::{ffi::c_void, ptr::NonNull};
 use z42_abi::component::{ComponentStatus, JitCompilerApi};

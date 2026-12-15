@@ -17,7 +17,7 @@
 | 层级 | 面向谁 | 可见性 | 允许的接口形式 | 自动化门禁 |
 |---|---|---|---|---|
 | **L1 宿主契约** | 外部嵌入方（Rust / C） | `host::*`、`include/z42_*.h` | 不透明句柄 + 纯值/错误 DTO + 动词入口；禁止暴露 `VmContext`、GC、组件 ID/注册表、内部锁/字段 | `tests/architecture.rs` C 导出 ↔ `.h` 1:1 对账 + 链接器导出白名单 |
-| **L2 同构建组件桥** | Core 内置的 `components::interp` 与组件装配层 | `components::{abi,bridge}` 及各域根具名 `pub use` | 最多两级路径（`z42::<domain>::<item>` 或语义子模块 `z42::<domain>::<sub>::<item>`）；标注 `#[doc(hidden)]` 与 L1 区分 | 各域 `mod.rs` 正向 + `compile_fail` doctest |
+| **L2 同构建组件桥** | Core 内置的 `components::bindings` 与组件装配层 | `components::{abi,bridge}` 及各域根具名 `pub use` | 最多两级路径（`z42::<domain>::<item>` 或语义子模块 `z42::<domain>::<sub>::<item>`）；标注 `#[doc(hidden)]` 与 L1 区分 | 各域 `mod.rs` 正向 + `compile_fail` doctest |
 | **L3 Crate 内域契约** | `z42` 内部跨模块 | `pub(crate)` | 各域 `mod.rs` 为唯一域索引，显式具名 `pub(crate) use`；遵循 `FORBIDDEN_RULES` 单向分层 | `tests/architecture.rs` 静态禁止边表 |
 | **L4 域内实现** | 本域私有 | 默认私有 / `pub(super)` | 实现文件默认私有；禁止 `pub use inner::*` 通配再导出；禁止 `pub` 字段暴露可变内部锁 | `tests/architecture.rs`（禁 `pub use *`）+ Rust 编译期 |
 
@@ -43,9 +43,9 @@ components 命名空间只公开同构建必需的 abi/bridge 子模块，内部
 VM 程序准备、执行角色查询和分析请求通过内部 `components::api`。基线/优化角色绑定由每 VM 的组件注册表保存，
 先验证提供方存在、角色唯一及接口版本/大小/对齐，再创建实例；消费者不传 interp/JIT 的组件 ID。
 附着返回成功但未登记所需引擎仍失败。执行循环继续使用准备时注册的引擎，不逐指令查询组件表。
-引擎注册表及共享执行状态仅在 Runtime crate 内可见。桌面动态构建由 `z42-interp` 通过 C ABI 驱动基本块循环，Core 的 `components::interp` 通过宿主接口提供值操作和调用服务。Cranelift 编译器位于独立的 `z42-jit`，通过 `z42-abi` 与 Core 交互。只有 Core 的 JIT 适配层读取原生挂起帧，共享续体代码禁止依赖 `jit_rt`。解释器、JIT 通过同构建桥登记引擎和 tier，桥要求后端代码覆盖 VM 的使用期。
+引擎注册表及共享执行状态仅在 Runtime crate 内可见。桌面动态构建由 `z42-interp` 通过 C ABI 驱动基本块循环，Core 的 `components::bindings` 通过宿主接口提供值操作和调用服务。Cranelift 编译器位于独立的 `z42-jit`，通过 `z42-abi` 与 Core 交互。只有 Core 的 JIT 适配层读取原生挂起帧，共享续体代码禁止依赖 `jit_rt`。解释器、JIT 通过同构建桥登记引擎和 tier，桥要求后端代码覆盖 VM 的使用期。
 `components::api` 在装配时选择解释器和 JIT 适配器，向注册表传入引擎接口。
-`exec` 中的生产代码只依赖执行协议。两种模式通过同一个 `Engine::invoke` 调用，基线引擎还提供挂起恢复。解释器驱动表和 JIT 编译器接口由每个 VM 的 `components::api::BackendInterfaces` 保存。编译器接口与配置一次发布，再登记优化引擎。两侧适配器分别位于 `components::interp` 和 `components::jit_rt`，不能互相引用。
+`exec` 中的生产代码只依赖执行协议。两种模式通过同一个 `Engine::invoke` 调用，基线引擎还提供挂起恢复。解释器驱动表和 JIT 编译器接口由每个 VM 的 `components::api::BackendInterfaces` 保存。编译器接口与配置一次发布，再登记优化引擎。两侧适配器分别位于 `components::bindings::baseline` 和 `components::bindings::optimizing`，不能互相引用。
 Core 的 `exec::Engine` 定义统一调用接口。借用参数、续体输入和分层调用目标由 Core 持有。两个适配器直接为各自后端类型实现该接口。`z42-interp` 通过回调遍历指令和恢复寄存器，`z42-jit::client` 通过回调请求安装并选择编译入口。只有入口未命中时才将原参数和类型实参转交基线引擎。Core 适配器提供帧、根和代码租约。Rust 接口限于同一构建，跨库仍走 C ABI。
 
 解释器回调驱动属于 `z42-interp` 的 `driver` 特性。JIT 的编译阈值、结果发布和句柄由 `z42-jit::client` 管理，只有启用 JIT 时才引入。客户端通过 Linkage 接口读取元数据并转换指令，依赖 `z42-abi`、`z42-zpkg` 和 `anyhow`，不会把 Cranelift 链接进 Core。
@@ -54,8 +54,8 @@ Core 的 `exec::Engine` 定义统一调用接口。借用参数、续体输入�
 `exec::invoke_mode` 按当前上下文取引擎。托管平台能力通过 `components::api` 查询注册和来源状态。
 续体链由 `exec::async_cont` 推进。每个挂起帧交给本 VM 注册的基线引擎恢复，包括由 JIT 捕获的帧。
 后端定位挂起指令，`exec::async_cont` 统一确定异常回溯位置与结构体返回槽。调用优先采用帧上记录的调用点，缺失时回退到挂起指令的前一条指令。等待任务使用等待指令本身，结果由后续转换解箱。
-解释器在 `components::interp::resume` 中还原活跃寄存器、结构体别名和异常入口。恢复接口仅限运行时内部使用。
-解释器帧从 `ThreadExecState` 借用寄存器池并按需领取帧编号。`components::interp::frame` 不依赖 VM 装配层。
+解释器在 `z42_interp::resume` 中还原活跃寄存器、结构体别名和异常入口。恢复接口仅限运行时内部使用。
+解释器帧从 `ThreadExecState` 借用寄存器池并按需领取帧编号。`components::bindings::frame` 不依赖 VM 装配层。
 引用参数由函数入口读入，退出时通过共享引用操作写回，帧只保存寄存器和写回位置。
 
 支持性查询只核对目标能力，候选查询只读路径与已装入映像缓存；Android 未知的裸库名不会因查询触发装入。

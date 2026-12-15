@@ -74,3 +74,14 @@ mod tests {
         assert_eq!(osr_entry(false, || Some(4), Some), Some(4));
     }
 }
+
+/// Borrowed module metadata. Function order is the module-local slot order.
+/// Type lookup is local only. Loading another package is a separate VM service.
+pub trait JitVm {
+    type Function;
+    type Type;
+    fn functions(&self) -> &[Self::Function];
+    fn string_pool(&self) -> &[String];
+    fn module_name(&self) -> &str;
+    fn type_lookup(&self, class_name: &str) -> Option<&Self::Type>;
+}

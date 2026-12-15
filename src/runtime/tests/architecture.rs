@@ -248,6 +248,7 @@ fn scan_with_imports(rel: &str, src: &str, imports: &[Import]) -> FileRefs {
             if file == "lib.rs" { 0 } else { file.strip_suffix("/mod.rs").unwrap_or(file).split('/').count() }
         }),
         in_interop: owner_of(rel) == "interop",
+        in_bindings: rel.starts_with("src/components/bindings/"),
         in_scheduler: rel.starts_with("src/exec/task_sched/"),
         refs: FileRefs::default(),
     };
@@ -307,6 +308,7 @@ struct Collector<'a> {
     kind: Kind,
     depth: usize,
     in_interop: bool,
+    in_bindings: bool,
     in_scheduler: bool,
     refs: FileRefs,
 }
@@ -374,6 +376,15 @@ impl Collector<'_> {
                 Some(name) if name == "exec" || name == "components" => relative.next(),
                 name => name,
             };
+            if leaf.is_some_and(|name| name == "bindings") {
+                let backend = relative.next().and_then(|s| binding_owner(s)).unwrap_or("bindings");
+                if !self.in_bindings || backend != "bindings" { self.refs.backends.insert(backend.into()); }
+            } else if self.in_bindings && root == "super"
+                && self.depth == 2 + path.iter().take_while(|s| s.as_str() == "super").count() {
+                if let Some(owner) = leaf.and_then(|s| binding_owner(s)) {
+                    self.refs.backends.insert(owner.into());
+                }
+            }
             if let Some(name) = leaf.filter(|s| matches!(s.as_str(), "interp" | "jit_rt")) {
                 self.refs.backends.insert(name.clone());
             }
@@ -615,14 +626,24 @@ fn production() -> Vec<(String, FileRefs)> {
     scan_tree(Path::new(env!("CARGO_MANIFEST_DIR")))
 }
 
+fn binding_owner(name: &str) -> Option<&'static str> {
+    match name.trim_end_matches(".rs") {
+        "baseline" | "frame" | "ops" | "resume" | "run" | "run_returning" | "call_probe" => Some("interp"),
+        "compiler" | "optimizing" | "helpers" | "ir_bridge" | "layout" | "lookup" |
+        "runtime" | "state" | "unsupported" | "vm_interface" => Some("jit_rt"),
+        _ => None,
+    }
+}
+
 fn check_forbidden_deps(files: &[(String, FileRefs)]) -> Vec<String> {
     let mut violations = Vec::new();
     for (rel, refs) in files {
         let owner = owner_of(rel);
         for backend in &refs.backends {
             // No shared code owns a concrete backend. Each adapter can only use its own.
-            let adapter = rel.starts_with("src/components/interp/") || rel.starts_with("src/components/jit_rt/");
-            if rel.starts_with("src/exec/") || (adapter && !rel.starts_with(&format!("src/components/{backend}/"))) {
+            let adapter = rel.strip_prefix("src/components/bindings/")
+                .and_then(|p| p.split('/').next()).and_then(binding_owner);
+            if rel.starts_with("src/exec/") || adapter.is_some_and(|owner| owner != backend) {
                 violations.push(format!("{rel}: concrete backend dependency on {backend}"));
             }
         }
@@ -631,7 +652,7 @@ fn check_forbidden_deps(files: &[(String, FileRefs)]) -> Vec<String> {
                 violations.push(format!("{rel}: scope joins must only borrow heap and execution state"));
                 continue;
             }
-            if rel.starts_with("src/components/interp/frame/") && target == "vm" {
+            if rel.starts_with("src/components/bindings/frame/") && target == "vm" {
                 violations.push(format!("{rel}: interpreter frames must not depend on VM assembly"));
                 continue;
             }
@@ -1165,19 +1186,26 @@ fn pure_cabi_crates_have_no_production_dependency_on_core() {
 
 #[test]
 fn shared_operations_and_backends_use_the_engine_boundary() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/components");
+    for name in ["interp", "jit_rt"] {
+        assert!(!root.join(name).exists(), "backend implementations belong in their Cargo crates");
+    }
     for (path, source) in [
+        ("src/components/bindings/run/mod.rs", "use super::runtime::frame;"),
+        ("src/components/bindings/helpers/call.rs", "use crate::components::bindings::ops;"),
+        ("src/exec/engine.rs", "use crate::components::bindings::baseline;"),
         ("src/exec/task_sched/scope.rs", "use crate::vm::VmContext;"),
         ("src/exec/task_sched/scope.rs", "use super::VmContext as Context;"),
-        ("src/components/interp/frame/mod.rs", "use crate::vm::VmContext;"),
-        ("src/components/interp/frame/state.rs", "use super::super::super::super::vm::VmCore;"),
+        ("src/components/bindings/frame/mod.rs", "use crate::vm::VmContext;"),
+        ("src/components/bindings/frame/state.rs", "use super::super::super::super::vm::VmCore;"),
         ("src/exec/async_cont.rs", "use crate::components::jit_rt::runtime::frame::JitFrame;"),
         ("src/exec/task_sched/wait.rs", "use crate::components::jit_rt::runtime;"),
         ("src/exec/ops/cast.rs", "use crate::interp::frame;"),
         ("src/exec/ops/object/array.rs", "use super::super::super::jit_rt::runtime;"),
         ("src/exec/call/args.rs", "use super::interp;"),
         ("src/exec/async_cont.rs", "use super::interp::frame::Frame;"),
-        ("src/components/interp/run/mod.rs", "use crate::components::{jit_rt, api};"),
-        ("src/components/jit_rt/helpers/call.rs", "use crate::components::interp;"),
+        ("src/components/bindings/run/mod.rs", "use crate::components::{jit_rt, api};"),
+        ("src/components/bindings/helpers/call.rs", "use crate::components::interp;"),
         ("src/exec/engine.rs", "use super::jit_rt::engine::ENGINE;"),
         ("src/exec/engine.rs", "use crate::components::interp as local;"),
         ("src/exec/engine.rs", "use z42_abi::component::InterpreterApi as Driver;"),
@@ -1185,7 +1213,7 @@ fn shared_operations_and_backends_use_the_engine_boundary() {
         ("src/exec/interp/future.rs", "use z42_interp::SuperInstr;"),
         ("src/exec/exception.rs", "use z42_interp as plans;"),
         ("src/exec/future/dispatch.rs", "fn f() { run!(z42_jit::entry()); }"),
-        ("src/components/jit_rt/engine.rs", "use z42_interp::SuperInstr;"),
+        ("src/components/bindings/optimizing.rs", "use z42_interp::SuperInstr;"),
     ] {
         let violations = check_forbidden_deps(&[(path.into(), scan_source(path, source))]);
         // A concrete adapter import from exec also violates the domain-level ban.
@@ -1195,8 +1223,8 @@ fn shared_operations_and_backends_use_the_engine_boundary() {
     for (path, source) in [
         ("src/exec/task_sched/scope.rs", "use crate::{gc::Heap, exec::ThreadExecState};"),
         ("src/components/api.rs", "use crate::components::{interp, jit_rt};"),
-        ("src/components/interp/run/mod.rs", "use z42_interp::SuperInstr;"),
-        ("src/components/jit_rt/engine.rs", "use crate::components::jit_rt::runtime;"),
+        ("src/components/bindings/run/mod.rs", "use z42_interp::SuperInstr;"),
+        ("src/components/bindings/optimizing.rs", "use crate::components::jit_rt::runtime;"),
         ("src/exec/engine.rs", "#[cfg(test)] use crate::components::interp;"),
     ] {
         assert!(check_forbidden_deps(&[(path.into(), scan_source(path, source))]).is_empty(), "{path}");

@@ -176,6 +176,23 @@ mod tests {
     }
 
     #[test]
+    fn suspended_destination_preserves_only_struct_slots() {
+        let mut frame = Frame::new(&TestPool, &[7, 8], 2);
+        for dst in 0..3 { frame.suspend_at(dst, |v| *v == 7); }
+        assert_eq!(frame.regs, [7, 0, 0]);
+    }
+
+    #[test]
+    fn stack_failure_releases_roots_before_returning() {
+        let mut frame = Frame::new(&TestPool, &[7], 1);
+        let events = std::cell::RefCell::new(Vec::new());
+        let result = super::Entered::enter(&mut frame, |_| events.borrow_mut().push(1),
+            |_| events.borrow_mut().push(3), || { events.borrow_mut().push(2); Err(5) });
+        assert!(matches!(result, Err(5)));
+        assert_eq!(*events.borrow(), [1, 2, 3]);
+    }
+
+    #[test]
     fn receiver_and_indexed_args_survive_undersized_register_hint() {
         let mut frame = Frame::new_from_receiver_regs(&TestPool, &7, &[11, 12], &[1, 0], 1).unwrap();
         assert_eq!(frame.regs, [7, 12, 11]);
@@ -184,5 +201,82 @@ mod tests {
         frame.set(4, 99);
         assert_eq!(frame.regs, [7, 12, 11, 0, 99]);
         assert!(matches!(Frame::new_from_regs(&TestPool, &[11], &[1], 4), Err(1)));
+    }
+}
+
+impl<P: Pool> Frame<'_, P> {
+    /// Only formal parameters participate in copy-in. Remember the original
+    /// location for each successful read, in parameter order.
+    #[inline]
+    pub fn bind_refs(&mut self, count: usize,
+        mut read: impl FnMut(P::Value) -> Result<Option<(P::Reference, P::Value)>, P::Error>,
+    ) -> Result<(), P::Error> {
+        for (index, reg) in self.regs.iter_mut().take(count).enumerate() {
+            if let Some((location, value)) = read(*reg)? {
+                *reg = value;
+                self.ref_writebacks.push((index as u32, location));
+            }
+        }
+        Ok(())
+    }
+
+    #[inline(always)]
+    pub fn write_back(&self, store: impl FnMut(&P::Reference, P::Value) -> Result<(), P::Error>)
+        -> Result<(), P::Error> {
+        if self.ref_writebacks.is_empty() { return Ok(()); }
+        self.store_refs(store)
+    }
+
+    #[inline(never)]
+    fn store_refs(&self, mut store: impl FnMut(&P::Reference, P::Value) -> Result<(), P::Error>)
+        -> Result<(), P::Error> {
+        for (index, location) in &self.ref_writebacks {
+            store(location, self.regs.get(*index as usize).copied().unwrap_or_else(P::null))?;
+        }
+        Ok(())
+    }
+
+    /// A suspended struct return keeps the caller's destination slot alive.
+    /// Ordinary destinations must stop rooting their previous value.
+    #[inline]
+    pub fn suspend_at(&mut self, dst: u32, is_slot: impl FnOnce(&P::Value) -> bool) {
+        if !self.regs.get(dst as usize).is_some_and(is_slot) {
+            self.set(dst, P::null());
+        }
+    }
+
+    /// A failed handoff must not request compilation again on every iteration.
+    #[inline(always)]
+    pub fn reaches_threshold(&mut self, threshold: u32) -> bool {
+        self.back_edge_count = self.back_edge_count.wrapping_add(1);
+        self.back_edge_count == threshold
+    }
+}
+
+/// A live activation borrows its frame, preventing moves during registration.
+/// Remove the stack root before handing its storage back to the pool.
+pub struct Entered<'f, 'a, P: Pool, F: FnOnce(&mut Vec<P::Value>)> {
+    frame: &'f mut Frame<'a, P>,
+    leave: Option<F>,
+}
+
+impl<'f, 'a, P: Pool, F: FnOnce(&mut Vec<P::Value>)> Entered<'f, 'a, P, F> {
+    pub fn frame(&mut self) -> &mut Frame<'a, P> { self.frame }
+
+    pub fn enter(frame: &'f mut Frame<'a, P>, push: impl FnOnce(&Vec<P::Value>),
+        leave: F, check: impl FnOnce() -> Result<(), P::Error>) -> Result<Self, P::Error> {
+        push(&frame.regs);
+        let guard = Self { frame, leave: Some(leave) };
+        // Stack overflow diagnostics include the newly entered frame.
+        check()?;
+        Ok(guard)
+    }
+}
+
+impl<P: Pool, F: FnOnce(&mut Vec<P::Value>)> Drop for Entered<'_, '_, P, F> {
+    fn drop(&mut self) {
+        if let Some(leave) = self.leave.take() {
+            leave(&mut self.frame.regs);
+        }
     }
 }

@@ -279,7 +279,7 @@ void _checkSelectionGapPlans(FlowConfig cfg) {
     }
     // 同级单测与组件 crate 的集成测试只在 cfg(test) 下编译，不触发 z42 消费者。
     foreach (var file in new string[]{ "src/runtime/src/threads/roots_tests.rs", "src/runtime/src/gc/heap_tests/finalization.rs",
-        "src/runtime/src/gc/heap_tests/mod.rs", "src/runtime/src/components/jit_rt/tests/mod.rs",
+        "src/runtime/src/gc/heap_tests/mod.rs", "src/runtime/src/components/bindings/tests/mod.rs",
         "src/runtime/src/corelib/tests.rs", "src/runtime/src/loader/runtime/tests.rs",
         "src/runtime/src/object/tests.rs", "src/runtime/src/pal/fs/tests.rs",
         "src/runtime/src/vm/tests.rs", "src/runtime/src/loader/test_support.rs",

@@ -846,7 +846,7 @@ fn settlement_worker_throw_keeps_the_original_object_and_releases_the_root_once(
 #[test]
 fn jit_suspend_real_task_reuses_registers_and_retires_failed_wait() {
     use crate::exec::frames::VmFrame;
-    use crate::components::jit_rt::{helpers::call::jit_builtin, runtime::{frame::JitFrame, invoke::JIT_STATUS_SUSPEND}};
+    use crate::components::bindings::{helpers::call::jit_builtin, runtime::{frame::JitFrame, invoke::JIT_STATUS_SUSPEND}};
     use crate::object::{Value, tokens::UNRESOLVED};
     use crate::zpkg::ir::{BasicBlock, BuiltinInsn, Instruction, Terminator};
 

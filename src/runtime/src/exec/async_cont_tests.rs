@@ -143,7 +143,7 @@ fn inner_loop_yields_preserve_outer_continuation_pointer_o1() {
 
     let m = build_module(vec![inner, outer]);
     let vm = VmContext::new();
-    let initial = crate::components::interp::run::exec_function(&vm, &m, &m.functions[1], &[]).unwrap();
+    let initial = crate::components::bindings::run::exec_function(&vm, &m, &m.functions[1], &[]).unwrap();
     assert!(matches!(initial, ExecOutcome::Suspended));
 
     // Chain on first suspend: sentinel -> Inner -> Outer
@@ -176,13 +176,13 @@ fn inner_loop_yields_preserve_outer_continuation_pointer_o1() {
 ))]
 #[test]
 fn jit_suspend_inside_try_catch_bypasses_catch_and_resumes_cleanly() {
-    use crate::components::jit_rt::runtime::{
+    use crate::components::bindings::runtime::{
         frame::JitFrame,
         invoke::{call_entry, NativeOutcome},
     };
 
     fn ensure_jit(vm: &VmContext) {
-        crate::components::jit_rt::tests::test_support::ensure_baseline(vm).unwrap();
+        crate::components::bindings::tests::test_support::ensure_baseline(vm).unwrap();
     }
 
     // GuardedAsync(): inside a `try` block with a wildcard `catch` returning -999,
@@ -238,7 +238,7 @@ fn jit_suspend_inside_try_catch_bypasses_catch_and_resumes_cleanly() {
     let m = build_module(vec![guarded]);
     let vm = VmContext::new();
     ensure_jit(&vm);
-    let rt = crate::components::jit_rt::state::install(
+    let rt = crate::components::bindings::state::install(
         &vm,
         &m,
         crate::config::runtime_config().jit_config(),
@@ -316,9 +316,9 @@ fn fatal_boundary_rejects_both_interpreter_entry_forms() {
     let module = build_module(vec![function]);
     let f = &module.functions[0];
     let _ = crate::exec::stack_guard::fatal_error(&vm, "stop before invoke");
-    let error = crate::components::interp::run_returning(&vm, &module, f, &[]).unwrap_err();
+    let error = crate::components::bindings::run_returning(&vm, &module, f, &[]).unwrap_err();
     assert!(error.to_string().contains("stop before invoke"));
-    assert!(crate::components::interp::run(&vm, &module, f, &[]).is_err());
+    assert!(crate::components::bindings::run(&vm, &module, f, &[]).is_err());
 }
 
 #[test]

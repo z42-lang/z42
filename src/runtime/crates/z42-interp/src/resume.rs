@@ -15,7 +15,48 @@ pub struct ResumeSite<'a> {
     pub instruction: u32,
 }
 
+use crate::frame::{Frame, Pool};
+
+/// The host owns object identity, arena allocation and the inline cache storage.
+/// Aliasing is scoped to a single restoration, including its return destination.
+pub trait RestoreHost {
+    type P: Pool;
+    type Key: Copy;
+    type Cache: Default + AsRef<[(Self::Key, <Self::P as Pool>::Value)]>
+        + Extend<(Self::Key, <Self::P as Pool>::Value)>;
+    fn pool(&self) -> &Self::P;
+    fn boxed(value: <Self::P as Pool>::Value) -> Result<Option<Self::Key>, <Self::P as Pool>::Error>;
+    fn same(a: Self::Key, b: Self::Key) -> bool;
+    fn unbox(&self, frame: u32, key: Self::Key) -> Result<<Self::P as Pool>::Value, <Self::P as Pool>::Error>;
+}
+
 impl ResumeSite<'_> {
+    pub fn frame<'a, P: Pool, H: RestoreHost<P = P>>(
+        &self, host: &H, max_reg: u32, types: &'a [String],
+        live: &[P::Value], incoming: Result<P::Value, P::Value>,
+    ) -> Result<(Frame<'a, P>, ResumeEntry<P::Value>), P::Error> {
+        let mut frame = Frame::new(host.pool(), &[], max_reg);
+        frame.method_type_args = types;
+        let mut cache = H::Cache::default();
+        let entry = self.restore(live, P::null(), incoming, |reg, mut value, unbox| {
+            if unbox {
+                if let Some(key) = H::boxed(value)? {
+                    value = match cache.as_ref().iter().find(|&&(k, _)| H::same(k, key)) {
+                        Some(&(_, slot)) => slot,
+                        None => {
+                            let slot = host.unbox(frame.frame_id(host.pool()), key)?;
+                            cache.extend([(key, slot)]);
+                            slot
+                        }
+                    };
+                }
+            }
+            frame.set(reg, value);
+            Ok::<_, P::Error>(())
+        })?;
+        Ok((frame, entry))
+    }
+
     /// Restore live registers before delivering the completion. A thrown
     /// completion enters handler lookup without overwriting the destination.
     pub fn restore<V: Copy, E>(&self, live: &[V], null: V, incoming: Result<V, V>,

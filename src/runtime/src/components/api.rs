@@ -73,7 +73,7 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
                 ctx.core().execution_bindings().interpreter.set(driver)
                     .map_err(|_| anyhow::anyhow!("interpreter already attached"))?;
             }
-            ctx.core().exec().engines.register_baseline(&crate::components::interp::engine::ENGINE)?;
+            ctx.core().exec().engines.register_baseline(&crate::components::bindings::baseline::ENGINE)?;
         }
         #[cfg(not(feature = "interp"))]
         {
@@ -103,7 +103,7 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
 
 pub(crate) fn engine_registry() -> crate::exec::EngineRegistry {
     #[cfg(all(test, feature = "interp"))]
-    let baseline = Some(&crate::components::interp::engine::ENGINE as &'static dyn crate::exec::engine::BaselineEngine);
+    let baseline = Some(&crate::components::bindings::baseline::ENGINE as &'static dyn crate::exec::engine::BaselineEngine);
     #[cfg(not(all(test, feature = "interp")))]
     let baseline = None;
     crate::exec::EngineRegistry::new(baseline)
@@ -170,5 +170,5 @@ pub(crate) fn bind_compiler(
 ) -> Result<()> {
     ctx.core().execution_bindings().compiler.set(CompilerBinding { api: compiler, config })
         .map_err(|_| anyhow::anyhow!("JIT compiler already registered"))?;
-    ctx.core().exec().engines.register_optimizing(&super::jit_rt::engine::ENGINE)
+    ctx.core().exec().engines.register_optimizing(&super::bindings::optimizing::ENGINE)
 }
