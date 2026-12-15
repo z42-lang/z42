@@ -66,28 +66,21 @@ void _componentCopyStaticFiles(string cargo, string native, string rid) {
     _rtCopyThirdPartyLibs(cargo, native, stems.ToArray());
 }
 
-// SDK-only archives. Keep the probe-enabled Core separate from normal Core,
-// and build the interpreter factory outside Core's Cargo feature graph.
-string _portableCargo(string root, string rid, string profile, string variant) {
-    return Path.Join(_componentStaticDir(root, rid), variant + "/" + _ridToCargo(rid) + "/" + profile);
+// Compile the factories outside Core's Cargo graph to keep registration optional.
+string _providerCargo(string root, string rid, string profile) {
+    return Path.Join(_componentStaticDir(root, rid), "providers/" + _ridToCargo(rid) + "/" + profile);
 }
 
 int _portableArchives(string root, string native, string rid, string profile) {
-    string providers = _portableCargo(root, rid, profile, "providers");
-    string instrumented = _portableCargo(root, rid, profile, "instrumented");
-    foreach (var variant in new string[]{ "providers", "instrumented" }) {
-        var build = _componentPlatformGraph(root, rid, profile, false, variant);
-        int rc = _cargoBuildArtifactLog(build, variant == "providers" ? providers : instrumented);
-        if (rc != 0) { return rc; }
-    }
-    string debug = Path.Join(native, "debug");
-    Directory.Create(debug);
+    string providers = _providerCargo(root, rid, profile);
+    var build = _componentPlatformGraph(root, rid, profile, false, true);
+    int code = _cargoBuildArtifactLog(build, providers);
+    if (code != 0) { return code; }
     foreach (var stem in new string[]{ "z42_interp", "z42_debugger" }) {
         int rc = _componentStaticArchiveFromRlib(root, rid, profile, stem, providers);
         if (rc != 0) { return rc; }
         string file = _componentStaticName(stem, rid);
-        File.Copy(Path.Join(providers, file), Path.Join(stem == "z42_interp" ? native : debug, file));
+        File.Copy(Path.Join(providers, file), Path.Join(native, file));
     }
-    File.Copy(Path.Join(instrumented, "examples/libz42.a"), Path.Join(debug, "libz42.a"));
     return 0;
 }

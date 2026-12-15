@@ -69,8 +69,7 @@ string _componentCBuild(string root, string pkg, string rid, string work, bool d
         }
         linked.Add(core);
         foreach (var stem in linked) {
-            string dir = debug && (stem == core || stem == "z42_debugger") ? Path.Join(native, "debug") : native;
-            p = p.Arg(Path.Join(dir, _componentStaticName(stem, rid)));
+            p = p.Arg(Path.Join(native, _componentStaticName(stem, rid)));
         }
         if (Platform.IsWindows()) {
             // 第三方导入库（windows.0.52.0.lib 等）已随档案进 native/；给链接器加该搜索路径。

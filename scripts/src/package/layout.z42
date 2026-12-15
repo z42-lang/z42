@@ -9,6 +9,7 @@
 namespace Z42Xtask;
 
 using Std.IO;
+using Std.Toml;
 
 // kind：sdk（桌面 SDK）| runtime（嵌入用 runtime 包，桌面或平台）| tooling（ios / android / wasm 的 workload
 // tooling 包）| workload-desktop（per-RID 桌面 workload）。返回 0 = 全过，1 = 有不符。
@@ -260,13 +261,19 @@ class _PkgLayout {
 void _plStaticComponents(_PkgLayout L, string rid) {
     bool portable = _ridCategory(rid) != "desktop";
     if (portable) {
-        L.HasFile("native/debug/libz42.a");
-        L.HasFile("native/debug/libz42_debugger.a");
+        var manifest = TomlValue.Parse(File.ReadAllText(L.P("manifest.toml")));
+        var components = manifest.Get("components");
+        L.Expect(components.Get("z42").Get("static").AsString() == "native/libz42.a"
+            && components.Get("z42_debugger").Get("static").AsString() == "native/libz42_debugger.a",
+            "portable Core and debugger paths", "expected sibling static archives under native");
+        L.Absent("native/debug", "portable components share one Core");
+        L.Expect(Path.GlobRecursive(L.P("native"), "libz42.a").Length == 1,
+            "one static Core", "expected exactly one libz42.a under native");
     }
     foreach (var lib in _rtLibs(_root())) {
         string file = "native/" + _componentStaticName(lib.Stem, rid);
         bool available = lib.Kind != "tool" && _rtAvailable(lib, rid);
-        if (portable && lib.Stem == "z42_interp") { L.HasFile(file); }
+        if (portable && (lib.Stem == "z42_interp" || lib.Stem == "z42_debugger")) { L.HasFile(file); }
         else if (!available || !_rtHasForm(lib, "static")) { L.Absent(file, "no standalone static library for " + lib.Name); }
         else { L.HasFile(file); }
         if (!available) {

@@ -567,7 +567,7 @@ z42 export ios: bundle_id required — add [platform.ios] bundle_id in ./z42.tom
 
 浏览器导出默认选用当前 SDK 对应的 Wasm workload 和运行时，可用 `--sdk-ver` 指定版本。
 缺少组件时会自动下载，安装失败时导出报错。仅需工程骨架时用 `--no-install`。
-`--debug` 保留应用脚本行号。要启用浏览器断点，在导出目录运行 `node link/link.mjs <native目录> z42.wasm --debugger`。链接器使用调试版核心 `debug/libz42.a`、`debug/libz42_debugger.a` 和压缩组件，可同时指定 `--profiler`。默认链接使用 `libz42.a` 和压缩组件。可加 `--interp` 登记独立解释器归档，或加 `--emcc` 使用已激活的 emsdk 从 C 入口生成模块。运行时与归档应来自相同版本的 SDK。
+`--debug` 保留应用脚本行号。要启用浏览器断点，在导出目录运行 `node link/link.mjs <native目录> z42.wasm --debugger`。所有组合共用 `native/libz42.a` 和压缩组件。`--debugger` 额外链接同级的 `libz42_debugger.a`，可同时指定 `--profiler`。可加 `--interp` 登记独立解释器归档，或加 `--emcc` 使用已激活的 emsdk 从 C 入口生成模块。运行时与归档应来自相同版本的 SDK。
 
 导出结果可用 [`z42d serve`](cli-z42c-z42b.md#z42d-serve-directory) 本地预览。
 

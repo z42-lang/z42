@@ -81,12 +81,11 @@ string _componentPlatformOut(string root, string rid, string profile, bool share
 
 // Cargo owns the package lists, features, profiles and linker flags. cargo-ndk
 // forwards the alias from the runtime workspace and supplies the target triple.
-Process _componentPlatformGraph(string root, string rid, string profile, bool shared, string variant = "") {
+Process _componentPlatformGraph(string root, string rid, string profile, bool shared, bool providers = false) {
     string platform = rid.StartsWith("iossim-") ? "iossim" : _ridCategory(rid);
     string alias = (shared ? "z42-mobile-dynamic-" : "z42-static-") + platform;
     string dir = shared ? _componentBuildDir(root) : _componentStaticDir(root, rid);
-    if (variant.Length > 0) { dir = Path.Join(dir, variant); }
-    if (variant == "providers") { alias = "z42-static-providers"; }
+    if (providers) { dir = Path.Join(dir, "providers"); alias = "z42-static-providers"; }
     Process build = _componentAliasProc(root, alias);
     if (platform == "android") {
         string ndk = _androidNdkDir(root);
@@ -111,7 +110,6 @@ Process _componentPlatformGraph(string root, string rid, string profile, bool sh
         build = build.Env("IPHONEOS_DEPLOYMENT_TARGET", _vReadOr(root, "platform.ios.min_ios", "16.0"));
         if (shared) { return build.Arg("--target-dir").Arg(dir).Arg("--profile").Arg(_componentCargoProfile(root, profile)); }
     }
-    if (variant == "instrumented") { build = build.Arg("--features").Arg("z42/debugger-hooks"); }
     if (profile == "release") { build = build.Arg("--release"); }
     return build.Arg("--target-dir").Arg(dir);
 }

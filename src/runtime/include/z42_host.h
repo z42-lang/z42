@@ -155,7 +155,7 @@ Z42HostStatus z42_host_initialize(const Z42HostConfig* cfg,
                                   Z42HostRef* out_host);
 
 #ifdef Z42_STATIC_DEBUG
-/* Only the instrumented static Core supplies this API. Register the debugger
+/* Portable static Core supplies this API. Register the debugger
  * factory and select interpreter mode. Set all breakpoints before loading.
  * A host uses one thread-safe callback/cookie pair until shutdown and all
  * invocations finish. UTF-8 slices are borrowed during the callback only.
