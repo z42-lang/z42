@@ -225,24 +225,20 @@ fn execute_block<const DEBUG: bool>(
 ) -> Result<Option<ExecOutcome>> {
     let block_idx = *next_block;
     let block = func.blocks.get(block_idx).ok_or_else(|| block_out_of_range(block_idx))?;
-    let (range, fused) = z42_interp::dispatch_range::<DEBUG>(block, &func.fused_tails, block_idx, start_instr);
-    let first = range.start;
-    let end = range.end;
-    for (offset, instr) in block.instructions[range].iter().enumerate() {
-        let instr_idx = first + offset;
+    use z42_interp::engine::{instructions, BlockStep};
+    let step = instructions::<DEBUG, _, _>(block, &func.fused_tails, block_idx, start_instr, |instr_idx, instr| {
         #[cfg(feature = "debugger-hooks")]
         if DEBUG {
             let (backend, thread) = debugger.expect("debug execution requires an attached backend");
             crate::exec::engine::probe_debugger(ctx, backend, thread, func, &frame.regs, block_idx as u32, instr_idx as u32);
         }
-        match exec_instr::exec_instr(ctx, module, frame, func, resolved, block_idx, instr_idx, instr) {
-            Ok(None) => {}
-            Ok(Some(value)) => {
-                return instruction_exit(ctx, module, func, frame, next_block, value);
-            }
-            Err(e) => return Err(locate_error(e, func, block_idx, instr_idx)),
-        }
-    }
+        exec_instr::exec_instr(ctx, module, frame, func, resolved, block_idx, instr_idx, instr)
+    });
+    let (end, fused) = match step {
+        Ok(BlockStep::Exit(value)) => return instruction_exit(ctx, module, func, frame, next_block, value),
+        Ok(BlockStep::Tail { offset, fused }) => (offset, fused),
+        Err((pc, error)) => return Err(locate_error(error, func, block_idx, pc)),
+    };
     step_block_tail::<DEBUG>(
         ctx, module, func, frame, block, fused, end, next_block,
         #[cfg(feature = "debugger-hooks")]
@@ -287,14 +283,10 @@ fn step_fused<const DEBUG: bool>(
 fn take_branch<const DEBUG: bool>(
     ctx: &VmContext, frame: &mut Frame, func: &Function, block_idx: &mut usize, target: usize,
 ) -> Result<Option<ExecOutcome>> {
-    if target <= *block_idx {
+    z42_interp::engine::branch(block_idx, target, || {
         crate::threads::safepoint::check_safepoint(ctx);
-        if let Some(outcome) = try_osr::<DEBUG>(ctx, frame, func, target) {
-            return outcome.map(Some);
-        }
-    }
-    *block_idx = target;
-    Ok(None)
+        try_osr::<DEBUG>(ctx, frame, func, target)
+    }).transpose()
 }
 
 #[allow(clippy::too_many_arguments)]

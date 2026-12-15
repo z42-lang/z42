@@ -33,3 +33,10 @@ pub enum StepInput<V> {
     Value(V),
     Thrown(V),
 }
+
+/// A site is the primary call. An existing function may have already been
+/// counted by that site before control fell back to the baseline engine.
+pub enum TierTarget<'a, F> {
+    Site(usize),
+    Existing(&'a F),
+}

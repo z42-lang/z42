@@ -172,7 +172,7 @@ pub trait DebuggerStop: Send {
 
 /// A call-site resolve counts toward tier-up; an existing-function divert uses
 /// the backend's configured peek policy. Keeping these distinct prevents double counting.
-pub enum TierTarget<'a> { Site(usize), Existing(&'a Function) }
+pub type TierTarget<'a> = z42_engine::TierTarget<'a, Function>;
 
 pub struct OsrState<'a> {
     pub regs: &'a [Value],

@@ -161,3 +161,20 @@ fn fused_order_preserves_u64_without_typed_integer_loads() {
         assert!(matches!(plan, Some(SuperInstr::CmpBr { typed: false, unsigned: true, .. })));
     }
 }
+
+#[test]
+fn resumed_block_stops_on_exit_or_error_and_keeps_original_positions() {
+    use crate::engine::{instructions, BlockStep};
+    let mut block = cmp_br_block(2, 0, 1);
+    block.instructions = vec![block.instructions[0].clone(); 3];
+    let run = |result: Result<Option<u32>, u32>| {
+        instructions::<false, _, _>(&block, &[], 0, 1, |pc, _| {
+            assert_eq!(pc, 1);
+            result
+        })
+    };
+    assert!(matches!(run(Ok(Some(7))), Ok(BlockStep::Exit(7))));
+    assert!(matches!(run(Err(42)), Err((1, 42))));
+    let tail = instructions::<true, (), ()>(&block, &[], 0, 3, |_, _| panic!("replay"));
+    assert!(matches!(tail, Ok(BlockStep::Tail { offset: 3, fused: None })));
+}

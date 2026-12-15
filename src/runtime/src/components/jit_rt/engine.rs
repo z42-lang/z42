@@ -10,15 +10,12 @@ impl TierBackend for JitRuntime {
     fn osr_threshold(&self) -> u32 { self.osr_threshold }
     fn invoke(&self, ctx: &VmContext, target: TierTarget<'_>, args: CallArgs<'_>, method_type_args: &[String])
         -> Option<Result<ExecOutcome>> {
-        let entry = match target {
-            TierTarget::Site(id) => self.resolve_fn_by_id_tiered(ctx, id)?,
-            TierTarget::Existing(func) => {
-                let dthr = self.interp_tierup;
-                let id = self.id_of_func(func)?;
-                if dthr == 0 { self.peek_fn_by_id(id)? }
-                else { self.resolve_fn_by_id_thr(ctx, id, dthr)? }
-            }
-        };
+        let entry = z42_jit_client::engine::tier_entry(
+            target, self.jit_threshold, self.interp_tierup,
+            |func| self.id_of_func(func),
+            |id| self.peek_fn_by_id(id),
+            |id, threshold| self.resolve_fn_by_id_thr(ctx, id, threshold),
+        )?;
         let (max_reg, ptr, callee_fn) = (entry.max_reg, entry.ptr, entry.func);
         let mut callee = match JitFrame::prepare(ctx.exec(), max_reg, args) {
             Ok(frame) => frame,
@@ -33,15 +30,16 @@ impl TierBackend for JitRuntime {
     #[inline(never)]
     fn osr(&self, ctx: &VmContext, func: &Function, header: usize, state: OsrState<'_>)
         -> Option<Result<ExecOutcome>> {
-        if state.has_ref_writebacks { return None; }
-        let id = self.id_of_func(func)?;
         #[cfg(test)]
         use crate::exec::engine::osr_trace::{record, Event};
-        let Some(entry) = self.resolve_osr_entry(ctx, id, header) else {
-            #[cfg(test)]
-            record(Event::Rejected);
-            return None;
-        };
+        let entry = z42_jit_client::engine::osr_entry(
+            state.has_ref_writebacks, || self.id_of_func(func), |id| {
+                let entry = self.resolve_osr_entry(ctx, id, header);
+                #[cfg(test)]
+                if entry.is_none() { record(Event::Rejected); }
+                entry
+            },
+        )?;
         ctx.counters().jit_native_from_interp.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut osr = JitFrame::from_interp_regs(ctx, state.regs, entry.max_reg);
         osr.frame_id = state.frame_id;

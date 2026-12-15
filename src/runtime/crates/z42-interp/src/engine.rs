@@ -28,3 +28,60 @@ impl<H: InterpreterHost> Engine<H> for Interpreter {
         }
     }
 }
+
+use crate::{dispatch_range, SuperInstr};
+use z42_zpkg::ir::{BasicBlock, Instruction};
+
+/// An early instruction exit skips the terminator, even if the host subsequently
+/// catches the exception and transfers to a different block.
+pub enum BlockStep<'a, V> {
+    Exit(V),
+    Tail { offset: usize, fused: Option<&'a SuperInstr> },
+}
+
+#[inline(always)]
+pub fn instructions<'a, const DEBUG: bool, V, E>(
+    block: &BasicBlock, tails: &'a [Option<SuperInstr>], index: usize, start: usize,
+    mut step: impl FnMut(usize, &Instruction) -> Result<Option<V>, E>,
+) -> Result<BlockStep<'a, V>, (usize, E)> {
+    let (range, fused) = dispatch_range::<DEBUG>(block, tails, index, start);
+    let first = range.start;
+    let end = range.end;
+    for (offset, instruction) in block.instructions[range].iter().enumerate() {
+        let pc = first + offset;
+        if let Some(exit) = step(pc, instruction).map_err(|error| (pc, error))? {
+            return Ok(BlockStep::Exit(exit));
+        }
+    }
+    Ok(BlockStep::Tail { offset: end, fused })
+}
+
+/// Poll after committing branch operands. A successful handoff finishes this
+/// activation without changing its suspended bytecode position.
+#[inline(always)]
+pub fn branch<T>(block: &mut usize, target: usize, poll: impl FnOnce() -> Option<T>) -> Option<T> {
+    if target <= *block {
+        if let Some(done) = poll() {
+            return Some(done);
+        }
+    }
+    *block = target;
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_backedges_poll_and_handoff_preserves_the_source() {
+        let mut pc = 1;
+        assert_eq!(branch::<u8>(&mut pc, 5, || panic!("forward")), None);
+        assert_eq!(pc, 5);
+        assert_eq!(branch(&mut pc, 5, || Some(1)), Some(1));
+        assert_eq!(branch(&mut pc, 2, || Some(2)), Some(2));
+        assert_eq!(pc, 5);
+        assert_eq!(branch::<u8>(&mut pc, 2, || None), None);
+        assert_eq!(pc, 2);
+    }
+}
