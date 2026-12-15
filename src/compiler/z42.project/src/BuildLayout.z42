@@ -51,6 +51,22 @@ public sealed class BuildLayout {
     }
 
     /// Web 和移动宿主只接收 packed 包，保留默认 Debug 的索引与分片。
+    public static string Absolute(string path) {
+        string abs = Path.Normalize(Path.IsRooted(path) ? path : Path.Join(Environment.GetCurrentDirectory(), path));
+        return Platform.IsWindows() ? abs.ToLower() : abs;
+    }
+
+    public static bool ContainsPath(string parent, string child) {
+        if (parent.Length == 0 || child.Length == 0) { return false; }
+        string root = BuildLayout.Absolute(parent);
+        string path = BuildLayout.Absolute(child);
+        return path == root || path.StartsWith(root.EndsWith("/") ? root : root + "/");
+    }
+
+    public static bool IsProjectMarker(string name) {
+        return name == ".z42-project" || name == ".z42-web-project";
+    }
+
     public string PackedDistDir(ProjectManifest pm) {
         if (this.Profile == "release" || (pm.Project.HasPack && pm.Project.Pack)) { return this.DistDir; }
         return Path.Join(this.DistDir, "packed");

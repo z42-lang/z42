@@ -1,0 +1,8 @@
+[project]
+name = "app"
+version = "0.1.0"
+kind = "exe"
+[sources]
+include = ["*.z42"]
+[build]
+dist_dir = "./sub/.."

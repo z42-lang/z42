@@ -10,6 +10,8 @@ sealed class RunOptions {
     public string Rid = "";
     public bool Reuse = false;
     public bool Offline = false;
+    public string SdkVersion = "";
+    public string Mirror = "";
     public string Bin = "";
     public string Example = "";
     public string Package = "";
@@ -53,6 +55,8 @@ void _printRunHelp() {
     Console.WriteLine("  -p, --package <member>   select a workspace member by name or relative dir");
     Console.WriteLine("  --rid <target>           host, browser-wasm, Android or iOS");
     Console.WriteLine("  --no-build               reuse the selected profile");
+    Console.WriteLine("  --sdk-ver <version>      select Web or mobile SDK version");
+    Console.WriteLine("  --base-url <url>         release mirror for browser components");
     Console.WriteLine("  --no-install             require installed platform components");
     Console.WriteLine("  --set run.device=<id>    override [run].device for a mobile host");
     Console.WriteLine("  --set run.args=<json>    replace [run].args with a JSON array of strings");
@@ -75,6 +79,8 @@ void _cmdRun(string[] rest) {
     if (vrc != 0) { Environment.Exit(vrc); return; }
 
     opt.Rid = opt.Rid.Length == 0 ? _hostRid() : _targetRid(opt.Rid);
+    string error = _sdkOptionError(_ridCategory(opt.Rid), opt.SdkVersion, opt.Mirror);
+    if (error.Length > 0) { ConsoleError.WriteLine("z42 run: " + error); Environment.Exit(2); return; }
     if (opt.Rid != _hostRid()) {
         Environment.Exit(_runPlatform(opt)); return;
     }
@@ -98,13 +104,15 @@ int _parseRunArgs(string[] rest, RunOptions opt) {
         if (a == "--no-install") { opt.Offline = true; i++; continue; }
         if (a == "--release") { opt.Release = true; i = i + 1; continue; }
         if (a == "--rid" || a == "--bin" || a == "--example" || a == "-p" || a == "--package"
-            || a == "--config" || a == "--mode" || a == "--set") {
-            if (i + 1 >= rest.Length || rest[i + 1] == "--") {
+            || a == "--sdk-ver" || a == "--base-url" || a == "--config" || a == "--mode" || a == "--set") {
+            if (i + 1 >= rest.Length || !_optionValue(rest[i + 1])) {
                 ConsoleError.WriteLine("z42 run: option `" + a + "` requires a value");
                 return 2;
             }
             string v = rest[i + 1];
             if (a == "--rid") { opt.Rid = v; }
+            else if (a == "--sdk-ver") { opt.SdkVersion = v; }
+            else if (a == "--base-url") { opt.Mirror = v; }
             else if (a == "--bin") { opt.Bin = v; }
             else if (a == "--example") { opt.Example = v; }
             else if (a == "-p" || a == "--package") { opt.Package = v; }

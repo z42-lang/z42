@@ -1,0 +1,84 @@
+desc = "清理前检查整个工作区、工程根目录和导出标记"
+tags = ["launcher"]
+
+[[step]]
+args = ["clean", "app"]
+exit = 2
+stderr_contains = ["refusing to delete"]
+exists = ["app/Main.z42", "app/z42.toml"]
+
+[[step]]
+args = ["build", "ws/a"]
+exit = 0
+exists = ["ws/artifacts/a/debug/dist/a.zpkg"]
+
+[[step]]
+args = ["clean", "ws", "--workspace"]
+exit = 2
+stderr_contains = ["refusing to delete"]
+exists = ["ws/a/Main.z42", "ws/artifacts/a/debug/dist/a.zpkg"]
+
+[[step]]
+args = ["export", "ws/a", "--rid", "android-arm64", "--skeleton", "--app-id", "org.example.demo", "-o", "ws/artifacts/a/debug/dist/ide"]
+exit = 2
+stderr_contains = ["script"]
+
+[[step]]
+args = ["new", "demo"]
+exit = 0
+
+[[step]]
+args = ["build", "demo", "--rid", "host", "--jobs", "1"]
+exit = 0
+exists = ["demo/artifacts/debug/dist/src/Main.zbc"]
+
+[[step]]
+args = ["export", "demo", "--rid", "android-arm64", "--skeleton", "--app-id", "org.example.demo", "-o", "demo/artifacts/local/ide"]
+exit = 0
+exists = ["demo/artifacts/local/ide/.z42-project"]
+
+[[step]]
+args = ["publish", "demo", "--rid", "host", "-o", "demo/artifacts/local/ide"]
+exit = 2
+stderr_contains = ["editable"]
+
+[[step]]
+args = ["clean", "demo"]
+exit = 2
+stderr_contains = ["refusing to delete"]
+exists = ["demo/artifacts/local/ide/.z42-project", "demo/artifacts/debug/dist/src/Main.zbc"]
+
+[[step]]
+args = ["build", "demo", "-o"]
+exit = 2
+stderr_contains = ["missing value for -o"]
+
+[[step]]
+args = ["build", "demo", "--rid", "--release"]
+exit = 2
+stderr_contains = ["missing value for --rid"]
+
+[[step]]
+args = ["build", "demo", "--rid", "browser-wasm", "--packed", "--jobs", "1"]
+exit = 0
+exists = ["demo/artifacts/debug/dist/packed/demo.zpkg", "demo/artifacts/debug/dist/src/Main.zbc"]
+
+[[step]]
+args = ["export", "demo", "--rid", "android-arm64", "--skeleton", "--app-id", "org.example.demo", "-o", "demo/artifacts/debug/run/android-arm64"]
+exit = 0
+
+[[step]]
+args = ["run", "demo", "--rid", "android-arm64", "--no-build", "--no-install"]
+exit = 2
+stderr_contains = ["editable project"]
+exists = ["demo/artifacts/debug/run/android-arm64/.z42-project"]
+
+[[step]]
+args = ["export", "demo", "--rid", "android-arm64", "--skeleton", "--app-id", "org.example.demo", "-o", "demo/artifacts/release/projects/android-arm64"]
+exit = 0
+
+[[step]]
+args = ["publish", "demo", "--rid", "android-arm64", "--no-build", "--no-install"]
+exit = 2
+stderr_contains = ["editable project"]
+exists = ["demo/artifacts/release/projects/android-arm64/.z42-project"]

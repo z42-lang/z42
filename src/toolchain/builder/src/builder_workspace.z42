@@ -66,7 +66,7 @@ int _wsDispatch(ParseResult r, string verb) {
 
 // 逐成员跑 `verb`（计划按拓扑序，依赖在前）。计划里「只因被依赖而入」的成员（Selected = false）：
 // build / test / bench 先把它建出来（后续成员按名依赖它），clean 跳过。build 遇到失败即停（后续成员
-// 可能依赖它）；test / bench / clean 跑完全部目标、任一非零即非零。
+// 可能依赖它）；test / bench 跑完全部目标、任一非零即非零。clean 统一预检。
 int _wsRunVerb(ParseResult r, string verb, string wsToml) {
     WorkspaceLayout.SelectWorkspace(wsToml);
     // clean 不分 profile（两个都删），没注册 --release；只有 test / bench 注册了 --format。
@@ -90,6 +90,7 @@ int _wsRunVerb(ParseResult r, string verb, string wsToml) {
     string[] wsWarns = WorkspaceMemberDeps.RedundantDepWarnings(wsToml);
     int wi = 0;
     while (wi < wsWarns.Length) { ConsoleError.WriteLine(wsWarns[wi]); wi = wi + 1; }
+    if (verb == "clean") { return _cleanWorkspace(plan); }
     string format = (verb == "test" || verb == "bench") ? r.GetOption("format") : "";
     if (format.Length == 0) { format = "pretty"; }
     // `--format json` 的契约是 stdout 只有一份机器可读报告 ⇒ 多个目标拼不成一份，直接拒绝。
@@ -116,14 +117,12 @@ int _wsRunVerb(ParseResult r, string verb, string wsToml) {
         string line = "[" + (i + 1).ToString() + "/" + plan.Count.ToString() + "] " + name
             + (target ? "" : " (dependency)");
         i = i + 1;
-        if (verb == "clean" && !target) { continue; }
         if (!suppressProgress) {
             if (quietOut) { ConsoleError.WriteLine(line); } else { Console.WriteLine(line); }
         }
         int rc;
-        if (verb == "clean")                    { rc = _cleanAt(toml); }
-        else if (verb == "build" || !target)    { rc = _buildProjectAt(r, "", "", toml).Rc; }
-        else                                    { rc = _runMemberDevTargets(r, verb, format, toml, multipleProjects); }
+        if (verb == "build" || !target) { rc = _buildProjectAt(r, "", "", toml).Rc; }
+        else                            { rc = _runMemberDevTargets(r, verb, format, toml, multipleProjects); }
         if (rc == 0) { continue; }
         if (verb == "build" || !target) {
             ConsoleError.WriteLine("z42 " + verb + ": member `" + name + "` failed to build; stopping");
@@ -132,4 +131,12 @@ int _wsRunVerb(ParseResult r, string verb, string wsToml) {
         if (worst == 0) { worst = rc; }
     }
     return worst;
+}
+
+int _cleanWorkspace(WorkspaceLayoutPlan plan) {
+    var clean = new CleanPlan();
+    for (int i = 0; i < plan.Count; i++) {
+        if (plan.Selected[i]) { clean.Add(plan.Tomls[i]); }
+    }
+    return clean.Execute();
 }
