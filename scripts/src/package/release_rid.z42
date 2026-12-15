@@ -33,6 +33,7 @@ string[] _releaseRidSteps(string root, string rid) {
 int _packageReleaseRid(string rid, string label, bool noBuild, bool verify) {
     string root = _root();
     string actualRid = rid.Length > 0 ? rid : _detectHostRid();
+    // release-rid --no-build reuses the compiler and stdlib only. Native targets are runner-specific.
     string[] steps = _releaseRidSteps(root, actualRid);
     foreach (var step in steps) {
         int rc;
@@ -40,7 +41,7 @@ int _packageReleaseRid(string rid, string label, bool noBuild, bool verify) {
             rc = _pkgAfterAssemble(_packageSdk("release", "", noBuild, label), true, label);
             if (rc == 0 && verify) { rc = _packageVerify(PackageOutputs.All()[0]); }
         } else if (step == "runtime") {
-            rc = _packageRuntime("", "release", "", noBuild);
+            rc = _packageRuntime("", "release", "", false);
             if (rc == 0 && verify) { rc = _componentVerifyBundle(root, "", "release"); }
             rc = _pkgAfterAssemble(rc, true, label);
         } else if (step == "workload") {
@@ -49,7 +50,7 @@ int _packageReleaseRid(string rid, string label, bool noBuild, bool verify) {
             rc = _pkgAfterAssemble(_buildTestWorkload(root, _versionsGet(root), "release"), true, label);
         } else {
             string platRid = step.Substring("runtime:".Length);
-            rc = _packageRuntime(platRid, "release", "", noBuild);
+            rc = _packageRuntime(platRid, "release", "", false);
             if (rc == 0 && verify) { rc = _componentVerifyBundle(root, platRid, "release"); }
             rc = _pkgAfterAssemble(rc, true, label);
         }

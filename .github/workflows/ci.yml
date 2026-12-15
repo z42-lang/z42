@@ -267,6 +267,7 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y gdb
           fi
+          xtask build runtime --rid host --linkage dynamic --profile debug
           xtask package runtime --linkage dynamic --profile debug --no-build --verify
 
       - name: Package host runtime and workloads
@@ -274,6 +275,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          xtask build runtime --rid host --linkage static
           xtask package runtime --no-build --archive --label nightly --verify
           xtask package workload --archive --label nightly
           # test workload = payload-only, platform-agnostic → build once on macos-arm64
@@ -776,11 +778,13 @@ jobs:
       - name: Package browser-wasm (xtask package)
         run: xtask package runtime --rid browser-wasm --archive --label nightly --verify --stage-dir "${{ runner.temp }}/runtime-pack-browser-wasm"
 
-      # 每个 push / PR 真跑一次 wasm VM（上面只编译、校验、打包；真执行的 test-wasm-browser 只在 nightly）——
-      # 第一次 loadZbc 就 trap 的 VM 能一路打包通过。静态组件构建落在独立 target-dir（static/），
-      # 不会改写已编好的 host/pkg-nodejs，直接复用上面的产物即可。
+      # 从待上传的包暂存宿主，避免读取本地测试目录里其他 profile 的旧模块。
       - name: pkg-nodejs smoke (load + invoke Hello.Main in Node, no browser)
-        run: xtask test app wasm smoke
+        env:
+          Z42_RUNTIME_DIR: ${{ runner.temp }}/runtime-pack-browser-wasm
+        run: |
+          xtask test app wasm build
+          xtask test app wasm smoke
 
       - name: Upload browser-wasm runtime pack
         uses: actions/upload-artifact@v7

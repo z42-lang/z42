@@ -5,7 +5,6 @@
 // 组件、静态归档与它们点名的第三方导入库。
 namespace Z42Xtask;
 
-using Std.Collections;
 using Std.IO;
 using Std.Cli;
 
@@ -16,8 +15,10 @@ int _packageDynamicRuntime(string rid, string profile, bool noBuild, bool verify
     if (rid != host || _ridCategory(rid) != "desktop") {
         throw new CliException("dynamic runtime components require a native desktop build on the target RID");
     }
+    if (noBuild) { _rtRequirePrebuilt(root, rid, profile, true); }
     if (!noBuild) { int seed = _buildStdlib(); if (seed != 0) { return seed; } }
-    int c = _componentBuild(root, profile); if (c != 0) { return c; }
+    int c = 0;
+    if (!noBuild) { c = _buildRuntimeTarget(root, rid, profile, "dynamic"); if (c != 0) { return c; } }
     string version = _versionsGet(root);
     string name = "z42-runtime-" + version + "-" + rid + "-dynamic" + (profile == "release" ? "" : "-" + profile);
     string pkg = Path.Join(_packagesDir(root), name);
@@ -46,41 +47,45 @@ void _componentInstallPlatform(string root, string native, string rid, string pr
     }
 }
 
-void _componentCopyStaticLibraries(string root, string native, string rid, string profile) {
-    _componentCopyStaticFiles(_componentPlatformOut(root, rid, profile, false), native, rid);
+// Framework binaries are converted and signed by the iOS adapter.
+_RtCopy[] _rtPackageInputs(string root, string rid, string profile, bool dynamicOnly = false) {
+    string pack = _ridCategory(rid);
+    if (pack == "desktop") { pack = dynamicOnly ? "desktop_dynamic" : "desktop_runtime"; }
+    string shared = _componentPlatformOut(root, rid, profile, true);
+    string archives = _componentPlatformOut(root, rid, profile, false);
+    return _rtResolveCopies(root, pack, rid, shared, archives, _providerCargo(root, rid, profile));
 }
 
-// R1：stem 集归 [runtime.lib]（jit 自动进出）；第三方导入库名单归统一复制器。
-// link.txt 不再随包：flags 由 _rtEmitRuntimeManifest 写进包内 manifest.toml 的
-// [components.<stem>].link_flags。
-void _componentCopyStaticFiles(string cargo, string native, string rid) {
-    List<string> stems = new List<string>();
-    foreach (var lib in _rtLibsForRid(_root(), rid)) {
-        if (!_rtHasForm(lib, "static")) { continue; }
-        string stem = lib.Stem;
-        stems.Add(stem);
-        if (lib.Kind == "core") { continue; }
-        string name = _componentStaticName(stem, rid);
-        _componentCopyRequired(Path.Join(cargo, name), Path.Join(native, name));
+void _rtInstallPortable(string root, string pkg, string rid, string profile) {
+    _rtExecuteCopies(_rtPackageInputs(root, rid, profile), pkg, true);
+}
+
+// Fail before clearing a previously assembled package. Empty flag files are valid for Wasm.
+void _rtRequirePrebuilt(string root, string rid, string profile, bool dynamicOnly = false) {
+    foreach (var file in _rtPackageInputs(root, rid, profile, dynamicOnly)) {
+        _rtRequireFile(file.Source, rid, profile);
+        if (file.Form == "static") {
+            string dir = Path.GetDirectoryName(file.Source);
+            if (Path.GetFileName(dir) == "examples") { dir = Path.GetDirectoryName(dir); }
+            _rtRequireFile(Path.Join(dir, file.Stem + "-link.txt"), rid, profile);
+        }
     }
-    _rtCopyThirdPartyLibs(cargo, native, stems.ToArray());
-}
-
-// Compile the factories outside Core's Cargo graph to keep registration optional.
-string _providerCargo(string root, string rid, string profile) {
-    return Path.Join(_componentStaticDir(root, rid), "providers/" + _ridToCargo(rid) + "/" + profile);
-}
-
-int _portableArchives(string root, string native, string rid, string profile) {
-    string providers = _providerCargo(root, rid, profile);
-    var build = _componentPlatformGraph(root, rid, profile, false, true);
-    int code = _cargoBuildArtifactLog(build, providers);
-    if (code != 0) { return code; }
-    foreach (var stem in new string[]{ "z42_interp", "z42_debugger" }) {
-        int rc = _componentStaticArchiveFromRlib(root, rid, profile, stem, providers);
-        if (rc != 0) { return rc; }
-        string file = _componentStaticName(stem, rid);
-        File.Copy(Path.Join(providers, file), Path.Join(native, file));
+    if (_ridCategory(rid) == "ios") {
+        foreach (var stem in _iosFrameworkStems(rid)) {
+            _rtRequireFile(Path.Join(_componentPlatformOut(root, rid, profile, true), _componentLibrary(stem, rid)), rid, profile);
+        }
     }
-    return 0;
+    if (rid == "browser-wasm") {
+        foreach (var target in new string[]{ "web", "nodejs" }) {
+            foreach (var name in new string[]{ "z42.wasm", "z42.js", "package.json" }) {
+                _rtRequireFile(Path.Join(_rtWasmHost(root, profile), "pkg-" + target + "/" + name), rid, profile);
+            }
+        }
+    }
+}
+
+void _rtRequireFile(string path, string rid, string profile) {
+    if (!File.Exists(path)) {
+        throw new CliException("--no-build: missing " + path + ". Run xtask build runtime --rid " + rid + " --profile " + profile);
+    }
 }

@@ -34,3 +34,23 @@ stderr_contains = ["unknown command"]
 args = ["new", "Bad_Name"]
 exit = 2
 stderr_contains = ["invalid project name"]
+
+[[step]]
+args = ["toolchain", "--help"]
+exit = 0
+stdout_contains = ["doctor", "install", "path", "list", "uninstall"]
+
+[[step]]
+args = ["toolchain", "install", "--tool-version", "latest"]
+exit = 1
+stderr_contains = ["supported tool version: 4.0.15"]
+
+[[step]]
+args = ["toolchain", "install", "--from", "missing.zip", "--base-url", "https://example.invalid"]
+exit = 1
+stderr_contains = ["mutually exclusive"]
+
+[[step]]
+args = ["toolchain", "doctor", "--rid", "ios-arm64"]
+exit = 1
+stderr_contains = ["--rid browser-wasm"]

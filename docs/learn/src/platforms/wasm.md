@@ -66,7 +66,7 @@ node link/link.mjs "$NATIVE" z42.wasm --profiler
 
 ## 用 C 入口重链接
 
-如果已经安装并激活 emsdk，可用 `emcc` 编译导出工程的 `link/components.c`，复用 SDK 的 C 头和静态库。先用 `emcc --version` 检查当前环境。下面的命令选择独立解释器分派库，生成可供当前 JS 宿主加载的独立 Wasm 模块。
+普通运行只需预链接模块。要用 C 入口重链，请先准备 Python 3 和 Node.js，然后运行 `z42 toolchain install --rid browser-wasm` 和 `z42 toolchain doctor`。如果已经激活自己的 emsdk，可直接用 `emcc --version` 检查环境，跳过托管安装。下面的命令编译 `link/components.c`，复用 SDK 的 C 头和静态库，选择独立解释器分派库。
 
 ```sh
 node link/link.mjs "$NATIVE" z42.wasm --emcc --interp

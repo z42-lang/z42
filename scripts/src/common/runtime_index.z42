@@ -1,7 +1,4 @@
-// runtime 域读取器：packages.toml [runtime] 是 runtime 组件打包知识的单一来源
-// （R1）。xtask 的 stem 清单 / 命名分叉 / jit 矩阵 / 各构建图的 target-dir 全部经这里取，
-// 不再各处手抄。
-// 旧树（bench base-src 等）没有该域 —— 回落到与既有硬编码逐字节一致的内置默认。
+// Runtime 组件来自 src/runtime/runtime.toml。包布局由 scripts/packages.toml 定义。
 namespace Z42Xtask;
 
 using Std.Collections;
@@ -17,12 +14,18 @@ class _RtLib {
     public string[] Rids;    // 可用目标（类别名或 rid）
     public string[] Requires;
     public string[] Forms;
+    public bool Provider;
+    public bool Optional;
+    public bool BuiltinFallback;
     public string DynamicAlias;
 }
 
-// 注册键顺序 = 声明序（packages.toml 文件序），构建顺序由 requires 推导。
-_RtLib[] _rtLibs(string root) {
-    string path = Path.Join(root, "scripts/packages.toml");
+// Benchmark comparisons may read an older source tree with an inline registry.
+_RtLib[] _rtLibs(string root, string rid = "") {
+    string path = Path.Join(root, "src/runtime/runtime.toml");
+    bool current = File.Exists(path);
+    if (!current) { path = Path.Join(root, "scripts/packages.toml"); }
+    bool portable = rid.Length > 0 && !_rtRidMatch("desktop", rid);
     TomlValue doc = TomlValue.Parse(File.Exists(path) ? File.ReadAllText(path) : "");
     List<_RtLib> xs = new List<_RtLib>();
     if (doc.ContainsKey("runtime") && doc.Get("runtime").ContainsKey("lib")) {
@@ -42,7 +45,16 @@ _RtLib[] _rtLibs(string root) {
             x.Requires = _rtStrArr(n, "requires", new string[0]);
             x.Forms = _rtStrArr(n, "forms", new string[]{ "static", "dynamic" });
             x.DynamicAlias = _rtStr(n, "dynamic_alias", "");
-            if (configDoc.ContainsKey("alias") && x.DynamicAlias.Length == 0 && x.Kind == "module"
+            x.Provider = portable && n.ContainsKey("provider") && n.Get("provider").AsBool();
+            x.Optional = x.Provider || (portable && n.ContainsKey("portable_optional") && n.Get("portable_optional").AsBool());
+            x.BuiltinFallback = x.Provider && n.ContainsKey("builtin_fallback") && n.Get("builtin_fallback").AsBool();
+            if (x.Provider) {
+                x.Kind = "provider";
+                x.Rids = new string[]{ "*" };
+                x.Forms = new string[]{ "static" };
+                x.DynamicAlias = "";
+            }
+            if (!current && configDoc.ContainsKey("alias") && x.DynamicAlias.Length == 0 && x.Kind == "module"
                 && !n.ContainsKey("forms") && configDoc.Get("alias").ContainsKey(x.Cargo + "-dynamic")) {
                 x.DynamicAlias = x.Cargo + "-dynamic";
             }
@@ -63,6 +75,11 @@ _RtLib[] _rtLibs(string root) {
         }
     }
     if (xs.Count > 0) { return xs.ToArray(); }
+    // Bench invokes the current runner with cwd inside the base tree. Only
+    // pre-registry workspaces can lack both files' component declarations.
+    if (current || (doc.ContainsKey("runtime") && doc.Get("runtime").ContainsKey("pack"))) {
+        throw new CliException("missing or empty src/runtime/runtime.toml under " + root);
+    }
     // 旧树回退：与 R1 前的硬编码一致。
     List<_RtLib> d = new List<_RtLib>();
     d.Add(_rtMk("host", "z42", "z42", "core", new string[]{ "*" }, new string[0]));
@@ -126,7 +143,7 @@ string _rtToolFile(string root, string name, string rid) {
 
 // 某 rid 实际装配的库组件（tool/host-only 除外），拓扑序（requires 满足者优先）。
 _RtLib[] _rtLibsForRid(string root, string rid) {
-    _RtLib[] all = _rtLibs(root);
+    _RtLib[] all = _rtLibs(root, rid);
     List<_RtLib> picked = new List<_RtLib>();
     foreach (var x in all) {
         if (x.Kind != "tool" && _rtAvailable(x, rid)) { picked.Add(x); }
@@ -209,6 +226,7 @@ string _rtImportLibName(string root, string stem) {
 class _RtPack {
     public string Name;
     public string RidClass;     // desktop | ios | android | wasm
+    public bool AllComponents;
     public string[] Components; // lib 键名（host/interp/...）
     public string[] Forms;      // static | dynamic | framework
     public bool Headers;
@@ -226,6 +244,7 @@ _RtPack[] _rtPacks(string root) {
             _RtPack x = new _RtPack();
             x.Name = name;
             x.RidClass = _rtStr(n, "rid_class", "desktop");
+            x.AllComponents = n.ContainsKey("all_components") && n.Get("all_components").AsBool();
             x.Components = _rtStrArr(n, "components", new string[0]);
             x.Forms = _rtStrArr(n, "forms", new string[]{ "static" });
             x.Headers = n.ContainsKey("headers") && n.Get("headers").AsBool();
@@ -243,7 +262,8 @@ _RtPack _rtPack(string root, string name) {
 }
 
 _RtLib[] _rtPackLibs(string root, _RtPack pack, string rid) {
-    _RtLib[] libs = _rtLibs(root);
+    if (pack.AllComponents) { return _rtLibsForRid(root, rid); }
+    _RtLib[] libs = _rtLibs(root, rid);
     List<_RtLib> xs = new List<_RtLib>();
     List<string> seen = new List<string>();
     foreach (var key in pack.Components) {
