@@ -2,7 +2,7 @@
 
 ## 职责
 
-Tier 1 核心运行时（`z42` / `libz42`）与 Rust workspace 组合根，执行 `.zbc` / `.zpkg` 编译产物；提供解释器帧和块内操作（桌面动态构建由 `z42_interp` 驱动分派）、分代/增量 GC、宿主 C/Rust 嵌入 API 与平台抽象层（PAL），并按需装配纯 C ABI 外部组件（Cranelift JIT `z42-jit`、采样器 `z42-profiler`、调试器 `z42-debugger`；生产运行时不链接具体外部组件）。不含编译器（`src/compiler/`）与标准库（`src/libraries/`）。
+Tier 1 核心运行时（`z42` / `libz42`）与 Rust workspace 组合根，执行 `.zbc` / `.zpkg` 编译产物；提供共享执行语义、域服务表、分代/增量 GC、宿主 C/Rust 嵌入 API 与平台抽象层（PAL），并按需装配纯 C ABI 外部组件（基线解释器 `z42-interp`、Cranelift JIT `z42-jit`、采样器 `z42-profiler`、调试器 `z42-debugger`；生产运行时不链接任何具体执行或观测组件）。不含编译器（`src/compiler/`）与标准库（`src/libraries/`）。
 
 四层制品分级（Tier 0–4）、可见性契约（L1–L4）与跨平台链接模型统一见[组件化运行时](../../docs/internals/src/runtime/componentized-runtime.md)与[运行时模块边界](../../docs/internals/src/runtime/module-boundaries.md)。
 
@@ -12,8 +12,8 @@ Tier 1 核心运行时（`z42` / `libz42`）与 Rust workspace 组合根，执�
 |---|---|
 | 进程启动与 CLI | `src/main.rs`（唯一 `z42vm` 动态加载入口）、`src/cli.rs`（Core `cli` feature 私有入口 `z42_main_v1`） |
 | VM 组合根与宿主嵌入 | `src/lib.rs`、[`src/vm/`](src/vm/README.md)、[`src/host/`](src/host/README.md)、[`include/`](include/README.md)（C ABI 聚合头 `z42.h`） |
-| 组件门面与独立 crate | [`src/components/`](src/components/README.md)、[`crates/`](crates/README.md)（纯 C ABI 组件 `z42-jit` / `z42-profiler` / `z42-debugger`；解释器计划 `z42-interp`；配套 `z42-zpkg` / `z42-abi` / `z42-rs` / `z42-macros`；独立原生库 `z42-compression` / `z42-crypto` / `z42-repl`） |
-| 执行（含解释器适配层与 JIT 运行时）、对象、元数据与加载 | [`src/exec/`](src/exec/README.md)（`src/exec/interp/`、`src/exec/jit_rt/`）、[`src/object/`](src/object/README.md)、[`src/metadata/`](src/metadata/README.md)、[`src/loader/`](src/loader/README.md) |
+| 组件门面与独立 crate | [`src/components/`](src/components/README.md)、[`crates/`](crates/README.md)（纯 C ABI 组件 `z42-interp` / `z42-jit` / `z42-profiler` / `z42-debugger`；配套 `z42-zpkg` / `z42-abi` / `z42-rs` / `z42-macros`；独立原生库 `z42-compression` / `z42-crypto` / `z42-repl`） |
+| 共享执行、对象、元数据与加载 | [`src/exec/`](src/exec/README.md)（`ir_lower/`、`services/`、`ops/`、`call/`）、[`src/object/`](src/object/README.md)、[`src/metadata/`](src/metadata/README.md)、[`src/loader/`](src/loader/README.md) |
 | GC、线程、原生互操作与核心内置 | [`src/gc/`](src/gc/README.md)、[`src/threads/`](src/threads/README.md)、[`src/interop/`](src/interop/README.md)、[`src/corelib/`](src/corelib/README.md) |
 | 运行时配置、诊断与 PAL | [`src/config/`](src/config/README.md)、[`src/diagnostics/`](src/diagnostics/README.md)、[`src/pal/`](src/pal/README.md) |
 | 架构不变量门禁 | `tests/architecture.rs`（根目录布局、静态分层禁止边、禁 `pub use *`、C ABI ↔ `.h` 1:1 对账） |

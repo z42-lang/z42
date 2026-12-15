@@ -21,7 +21,6 @@
 | `native_paths.rs` | 组件和独立运行时库共用的通用搜索目录策略；运行时目录在前，程序私有 native 目录排最后 |
 | `linked_modules.rs` | 任意合法逻辑库名的已链接自注册模块入口（`NativeModuleEntry`）与组合根入口查询及 `z42_<short>_module` 命名规则，先于动态候选；不维护具体库白名单 |
 | `state.rs` | `LoaderState`：每 VM 惰性加载器、上下文、初始化队列与 VFS 依赖 |
-| `fusion_inputs.rs` | 私有融合输入与惰性输入来源 |
 | `package/` | VFS 读取、DecodedProgram、模块合并和执行索引准备 |
 | `locate/` | namespace 候选索引、依赖定位及 probing 展开 |
 | `lazy/` | 惰性包加载、符号路由、注册和调试符号 |

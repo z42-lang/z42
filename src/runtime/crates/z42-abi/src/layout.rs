@@ -188,6 +188,7 @@ pub struct VmLayout {
     pub arr_mode_i64: u8,
     pub arr_mode_chars: u8,
     pub arr_mode_f64: u8,
+    pub arr_mode_ref: u8,
 
     // ── Heap string layout (`string::jit_layout`) ───────────────────────────
     pub str_handle_addr_mask: u64,

@@ -46,7 +46,18 @@ fn build_module(name: &str, instructions: Vec<Instruction>, terminator: Terminat
     }, vec![func], rustc_hash::FxHashMap::default())
 }
 
+fn register_interp() {
+    unsafe {
+        z42::components::abi::register_static_component(
+            z42::components::abi::INTERP_COMPONENT,
+            z42_interp::z42_interp_init,
+        )
+        .unwrap();
+    }
+}
+
 fn run_returning(module: &Module) -> anyhow::Result<Option<Value>> {
+    register_interp();
     let ctx = VmContext::new();
     let func = &module.functions[0];
     z42::components::bridge::test_interp_run_returning(&ctx, module, func, &[] as &[Value])
@@ -70,6 +81,7 @@ fn pin_str_then_field_len_returns_byte_length() {
 
 #[test]
 fn pin_view_slot_is_reclaimed_on_frame_exit() {
+    register_interp();
     let ctx = VmContext::new();
     let module = build_module(
         "pin_frame_exit",
@@ -153,6 +165,7 @@ fn pin_empty_array_returns_zero_length_view() {
 
 #[test]
 fn pin_array_u8_snapshots_bytes() {
+    register_interp();
     // Spec C10 — Array of I64 in 0..=255 pins as a byte buffer.
     use z42::vm::VmContext;
     let ctx = VmContext::new();

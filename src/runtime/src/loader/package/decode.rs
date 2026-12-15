@@ -26,10 +26,10 @@ pub struct DecodedProgram {
     pub content_id: Option<String>,
 }
 
-pub fn decode_program_file_with_fusion(fs: &dyn Vfs, path: &str, fusion_inputs: FusionInputSource) -> Result<DecodedProgram> {
+pub fn decode_program_file(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
     match Path::new(path).extension().and_then(|e| e.to_str()) {
-        Some("zbc")  => load_zbc(fs, path, fusion_inputs),
-        Some("zpkg") => load_zpkg(fs, path, fusion_inputs),
+        Some("zbc")  => load_zbc(fs, path),
+        Some("zpkg") => load_zpkg(fs, path),
         ext => bail!(
             "unrecognised program extension {:?} in `{}`; expected .zbc or .zpkg",
             ext, path
@@ -37,15 +37,15 @@ pub fn decode_program_file_with_fusion(fs: &dyn Vfs, path: &str, fusion_inputs: 
     }
 }
 
-pub fn decode_program_bytes_with_fusion(raw: &[u8], fusion_inputs: FusionInputSource) -> Result<DecodedProgram> {
+pub fn decode_program_bytes(raw: &[u8]) -> Result<DecodedProgram> {
     if raw.len() < 4 {
         bail!("program byte buffer is too short ({} bytes); expected at least 4 magic bytes", raw.len());
     }
     let magic = &raw[0..4];
     if magic == ZBC_MAGIC {
-        load_zbc_bytes(raw, fusion_inputs)
+        load_zbc_bytes(raw)
     } else if magic == ZPKG_MAGIC {
-        load_zpkg_bytes(raw, fusion_inputs)
+        load_zpkg_bytes(raw)
     } else {
         bail!(
             "unrecognised program magic {:02x?}; expected ZBC ({:02x?}) or ZPKG ({:02x?})",
@@ -58,9 +58,9 @@ pub fn decode_program_bytes_with_fusion(raw: &[u8], fusion_inputs: FusionInputSo
 
 // ── Format-specific loaders ───────────────────────────────────────────────────
 
-fn load_zbc(fs: &dyn Vfs, path: &str, fusion_inputs: FusionInputSource) -> Result<DecodedProgram> {
+fn load_zbc(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
     let raw = fs.read(path).with_context(|| format!("cannot read `{path}`"))?;
-    let mut decoded = load_zbc_bytes(&raw, fusion_inputs).with_context(|| format!("cannot parse binary zbc `{path}`"))?;
+    let mut decoded = load_zbc_bytes(&raw).with_context(|| format!("cannot parse binary zbc `{path}`"))?;
 
     // 1.2 split-debug-symbols: probe `<basename>.zsym` adjacent to the main file
     // and merge debug info when build_id matches.
@@ -68,7 +68,7 @@ fn load_zbc(fs: &dyn Vfs, path: &str, fusion_inputs: FusionInputSource) -> Resul
     if let Some(sp) = sidecar_path.to_str() {
         if let Ok(sym_raw) = fs.read(sp) {
             apply_zbc_sidecar(&mut decoded.module, &raw, &sym_raw, &sidecar_path);
-            build_block_indices_with_fusion(&mut decoded.module, fusion_inputs);
+            build_block_indices(&mut decoded.module);
         }
     }
 
@@ -126,14 +126,14 @@ fn apply_zbc_sidecar(
     }
 }
 
-fn load_zbc_bytes(raw: &[u8], fusion_inputs: FusionInputSource) -> Result<DecodedProgram> {
+fn load_zbc_bytes(raw: &[u8]) -> Result<DecodedProgram> {
     if raw.len() < 4 || &raw[0..4] != ZBC_MAGIC {
         bail!("not a binary zbc payload: expected ZBC magic bytes");
     }
 
     let mut module = Module::from_ir(read_zbc(raw).context("cannot parse binary zbc")?);
 
-    prepare_module(&mut module, fusion_inputs)
+    prepare_module(&mut module)
         .with_context(|| format!("constraint verification failed for module `{}`", module.name))?;
 
     let import_namespaces = extract_import_namespaces_from_module(&module);
@@ -149,7 +149,7 @@ fn load_zbc_bytes(raw: &[u8], fusion_inputs: FusionInputSource) -> Result<Decode
     })
 }
 
-fn load_zpkg(fs: &dyn Vfs, path: &str, fusion_inputs: FusionInputSource) -> Result<DecodedProgram> {
+fn load_zpkg(fs: &dyn Vfs, path: &str) -> Result<DecodedProgram> {
     let raw = fs.read(path).with_context(|| format!("cannot read `{path}`"))?;
 
     // add-indexed-zpkg-min-patch (zpkg 0.24): indexed main file (flags bit0
@@ -158,7 +158,7 @@ fn load_zpkg(fs: &dyn Vfs, path: &str, fusion_inputs: FusionInputSource) -> Resu
     if raw.len() >= 10 {
         let flags = u16::from_le_bytes([raw[8], raw[9]]);
         if (flags & 0x01) == 0 && (flags & 0x04) == 0 {
-            return load_zpkg_indexed(fs, path, &raw, fusion_inputs)
+            return load_zpkg_indexed(fs, path, &raw)
                 .with_context(|| format!("cannot load indexed zpkg `{path}`"));
         }
     }
@@ -170,7 +170,7 @@ fn load_zpkg(fs: &dyn Vfs, path: &str, fusion_inputs: FusionInputSource) -> Resu
     let sidecar_path = Path::new(path).with_extension("zsym");
     let sidecar_raw = sidecar_path.to_str().and_then(|sp| fs.read(sp).ok());
 
-    load_zpkg_bytes_with_sidecar(&raw, sidecar_raw.as_deref(), Some(&sidecar_path), fusion_inputs)
+    load_zpkg_bytes_with_sidecar(&raw, sidecar_raw.as_deref(), Some(&sidecar_path))
         .with_context(|| format!("cannot parse zpkg `{path}`"))
 }
 
@@ -179,7 +179,7 @@ fn load_zpkg(fs: &dyn Vfs, path: &str, fusion_inputs: FusionInputSource) -> Resu
 /// main file's directory, verify its BLAKE3-128 content hash against the
 /// index, then run the same aggregation pipeline as packed. No `.zsym`
 /// pairing — indexed is dev-mode (DBUG inline in each scattered zbc).
-fn load_zpkg_indexed(fs: &dyn Vfs, path: &str, raw: &[u8], fusion_inputs: FusionInputSource) -> Result<DecodedProgram> {
+fn load_zpkg_indexed(fs: &dyn Vfs, path: &str, raw: &[u8]) -> Result<DecodedProgram> {
     let mut package = ZpkgReader::new(raw).context("cannot read zpkg metadata")?;
     let meta = package.metadata().context("cannot read zpkg metadata")?;
     let entries = package.file_entries().context("cannot read indexed FILE directory")?;
@@ -217,7 +217,7 @@ fn load_zpkg_indexed(fs: &dyn Vfs, path: &str, raw: &[u8], fusion_inputs: Fusion
     drop(package);
     assemble_zpkg_program(meta.entry, meta.dependencies, module_pairs,
         impl_pairs,
-        Some(meta.name), fusion_inputs).map(|mut decoded| {
+        Some(meta.name)).map(|mut decoded| {
         decoded.content_id = Some(crate::loader::content_id(raw));
         decoded
     })
@@ -235,7 +235,6 @@ fn load_zpkg_bytes_with_sidecar(
     raw: &[u8],
     sym_raw: Option<&[u8]>,
     sym_path: Option<&Path>,
-    fusion_inputs: FusionInputSource,
 ) -> Result<DecodedProgram> {
     if raw.len() < 4 || &raw[0..4] != ZPKG_MAGIC {
         bail!("not a binary zpkg payload: expected ZPKG magic bytes");
@@ -256,7 +255,7 @@ fn load_zpkg_bytes_with_sidecar(
     drop(package);
     assemble_zpkg_program(meta.entry, meta.dependencies, module_pairs,
         impl_pairs,
-        Some(meta.name), fusion_inputs).map(|mut decoded| {
+        Some(meta.name)).map(|mut decoded| {
         decoded.content_id = Some(crate::loader::content_id(raw));
         decoded
     })
@@ -271,12 +270,11 @@ fn assemble_zpkg_program(
     module_pairs: Vec<(Module, String)>,
     impl_pairs: Vec<(String, String)>,
     package_name: Option<String>,
-    fusion_inputs: FusionInputSource,
 ) -> Result<DecodedProgram> {
     let modules: Vec<Module> = module_pairs.into_iter().map(|(m, _)| m).collect();
     let mut module = merge_modules(modules).context("merging zpkg modules")?;
 
-    prepare_module(&mut module, fusion_inputs)
+    prepare_module(&mut module)
         .with_context(|| format!("constraint verification failed for module `{}`", module.name))?;
 
     Ok(DecodedProgram {
@@ -351,6 +349,6 @@ fn apply_zpkg_sidecar(
     }
 }
 
-fn load_zpkg_bytes(raw: &[u8], fusion_inputs: FusionInputSource) -> Result<DecodedProgram> {
-    load_zpkg_bytes_with_sidecar(raw, None, None, fusion_inputs)
+fn load_zpkg_bytes(raw: &[u8]) -> Result<DecodedProgram> {
+    load_zpkg_bytes_with_sidecar(raw, None, None)
 }

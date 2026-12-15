@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::metadata::dispatch::ctor::site_for;
-use crate::interp::frame::Frame;
 use crate::zpkg::ir::{BasicBlock, Instruction, ObjNewInsn, Terminator};
 use crate::zpkg::index::name::NameIndex;
 use crate::object::tokens::{alloc_type_id_block, FnId, TypeId};
@@ -130,16 +129,45 @@ fn lazy_class_and_ctor_are_cached_by_identity() {
 /// ctor — also once neither name resolves any more.
 #[test]
 fn interp_obj_new_hits_the_site_cache() {
+    use z42_abi::component::ComponentInterface;
+    use z42_abi::layout::NativeFrame;
+    use z42_abi::services::{AbiRegBuffer, ObjectService};
+    use z42_abi::types::{AbiOpaqueSpan, AbiValue};
     let (ctx, td, _f) = lazy_pkg_ctx();
-    let entry = Arc::clone(ctx.module().unwrap());
     let site = ObjNewSite::default();
+    let obj_svc = unsafe {
+        &*crate::exec::services::lookup(ObjectService::ID, ObjectService::VERSION)
+            .expect("ObjectService")
+            .cast::<ObjectService>()
+    };
     let run = |ctx: &VmContext| {
-        let mut frame = Frame::new(ctx.exec(), &[], 4);
-        let thrown = crate::interp::ops::exec_object::obj_new(
-            ctx, &entry, &mut frame, 1, "Pkg.Foo", "Pkg.Foo..ctor$0", &[], crate::object::TypeArgs::empty(), Some(&site), false, true,
-        ).unwrap();
-        assert!(thrown.is_none());
-        match frame.get(1).unwrap() {
+        let mut regs = [Value::Null; 4];
+        let mut nf = NativeFrame {
+            regs: AbiRegBuffer { ptr: regs.as_mut_ptr().cast(), len: regs.len(), cap: regs.len() },
+            ret: AbiValue::NULL,
+            has_ret: 0,
+            _pad: [0; 3],
+            frame_id: 0,
+            method_type_args: AbiOpaqueSpan::EMPTY,
+        };
+        let rc = unsafe {
+            (obj_svc.obj_new_frame)(
+                &mut nf,
+                (ctx as *const VmContext).cast(),
+                1,
+                "Pkg.Foo".as_ptr(),
+                "Pkg.Foo".len(),
+                "Pkg.Foo..ctor$0".as_ptr(),
+                "Pkg.Foo..ctor$0".len(),
+                std::ptr::null(),
+                0,
+                crate::object::TypeArgs::empty().as_raw().cast(),
+                (&site as *const ObjNewSite).cast(),
+                1,
+            )
+        };
+        assert_eq!(rc, 0);
+        match regs[1] {
             Value::Object(rc) => assert!(std::ptr::eq(rc.type_desc(), td.as_ref())),
             other => panic!("expected an object, got {other:?}"),
         }

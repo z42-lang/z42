@@ -201,7 +201,6 @@ struct RuntimeInputs {
     engines: crate::exec::EngineRegistry,
     builtins: &'static [crate::exec::builtin_abi::BuiltinDesc],
     catalog: &'static crate::metadata::builtins::BuiltinCatalog,
-    fusion: crate::loader::fusion_inputs::FusionInputSource,
     sampler: crate::diagnostics::Sampling,
     host_sinks: crate::pal::console::HostSinks,
 }
@@ -212,7 +211,7 @@ impl VmContext {
         inputs: RuntimeInputs,
     ) -> std::pin::Pin<Box<Self>> {
         let RuntimeInputs { extensions: ext_state, config, object_protocol, engines,
-            builtins, catalog, fusion, sampler, host_sinks } = inputs;
+            builtins, catalog, sampler, host_sinks } = inputs;
         // Construct VmCore with heap embedded; scanner is installed AFTER
         // wrapping in Arc so the closure can capture Weak<VmCore> (cycle
         // avoidance: heap owns the scanner, scanner refs core, core owns
@@ -224,7 +223,7 @@ impl VmContext {
                 config.safepoint_throttle, crate::diagnostics::poll_sampling,
             ),
             vm_thread_stack_size: config.vm_thread_stack_size,
-            loader: crate::loader::LoaderState::new(vfs, fusion),
+            loader: crate::loader::LoaderState::new(vfs),
             heap:                 Box::new(Heap::new(config.gc)),
             runtime: crate::metadata::RuntimeState::new(module, catalog),
 

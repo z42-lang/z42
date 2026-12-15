@@ -99,10 +99,21 @@ impl FrameStack {
     }
 
     /// Owner only. The register file of frame `idx` (0 = outermost).
+    #[cfg(test)]
     #[inline]
     pub(crate) fn regs_at(&self, idx: usize) -> Option<*const Vec<Value>> {
         // SAFETY: owner-thread access; the pointer is copied out.
         unsafe { &*self.frames.get() }.get(idx).map(VmFrame::regs_vec_ptr)
+    }
+
+    /// Owner only. Raw `(ptr, len)` to the register buffer of frame `idx` (0 = outermost),
+    /// supporting both Core `Vec<Value>` and C-ABI `AbiRegBuffer` frames.
+    #[inline]
+    pub(crate) fn regs_slice_at(&self, idx: usize) -> Option<(*mut Value, usize)> {
+        // SAFETY: owner-thread access; the target frame is alive on the call stack.
+        unsafe { &*self.frames.get() }
+            .get(idx)
+            .map(|f| unsafe { f.regs_ptr_len() })
     }
 
     /// Owner only. Run `f` over the frames, outermost first. `f` must not

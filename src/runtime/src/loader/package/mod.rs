@@ -10,7 +10,6 @@ use anyhow::{bail, Context, Result};
 // wasm host that mounts test zbcs / stdlib zpkgs into a `MemoryFs` loads them exactly
 // as files on disk.
 use crate::pal::fs::Vfs;
-use super::fusion_inputs::FusionInputSource;
 
 use crate::metadata::Module;
 use crate::loader::locate::namespace::extract_import_namespaces_from_module;
@@ -33,19 +32,16 @@ mod union_layout;
 
 pub use decode::DecodedProgram;
 pub use indices::build_func_index;
-pub use decode::{decode_program_file_with_fusion, decode_program_bytes_with_fusion};
-pub use indices::build_block_indices_with_fusion;
+pub use decode::{decode_program_file, decode_program_bytes};
+pub use indices::build_block_indices;
 
 
 /// Build the type registry, validate it, then prepare execution indices.
-fn prepare_module(
-    module: &mut Module,
-    fusion_inputs: FusionInputSource,
-) -> Result<()> {
+fn prepare_module(module: &mut Module) -> Result<()> {
     union_layout::validate_fields(&module.classes)?;
     build_package_type_registry(module)?;
     verify_constraints(module)?;
-    build_block_indices_with_fusion(module, fusion_inputs);
+    build_block_indices(module);
     build_func_index(module);
     Ok(())
 }

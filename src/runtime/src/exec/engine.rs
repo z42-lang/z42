@@ -588,10 +588,399 @@ pub(crate) trait BaselineEngine: Engine {
     ) -> Result<ExecOutcome>;
 }
 
-#[cfg(feature = "component-interp")]
-pub(crate) struct InterpreterDriver {
-    pub api: z42_abi::component::InterpreterApi,
-    pub slices: bool,
+/// Engine-agnostic baseline tier client wrapping a pure C ABI [`BaselineEngineApi`]
+/// instance (e.g. `z42-interp`). Core holds no interpreter dispatch loop or frame internals.
+pub(crate) struct BaselineTier {
+    api: z42_abi::component::BaselineEngineApi,
+    handle: z42_abi::types::EngineHandle,
+}
+
+// SAFETY: `BaselineEngineApi` contract requires thread-safe concurrent access on `handle`;
+// `EngineRegistry` keeps the component's `code_leases` alive until after `baseline` drops.
+unsafe impl Send for BaselineTier {}
+unsafe impl Sync for BaselineTier {}
+
+impl Drop for BaselineTier {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            unsafe { (self.api.destroy_engine)(self.handle) };
+            self.handle = core::ptr::null_mut();
+        }
+    }
+}
+
+impl BaselineTier {
+    pub(crate) fn create(
+        api: z42_abi::component::BaselineEngineApi,
+        instance: z42_abi::types::InstanceHandle,
+    ) -> Result<Self> {
+        let mut handle: z42_abi::types::EngineHandle = core::ptr::null_mut();
+        let st = unsafe { (api.create_engine)(instance, &mut handle) };
+        if st != z42_abi::component::ComponentStatus::OK || handle.is_null() {
+            bail!("baseline engine create_engine failed: status {}", st.0);
+        }
+        Ok(Self { api, handle })
+    }
+}
+
+struct ActiveModuleGuard<'a> {
+    ctx: &'a VmContext,
+    prev: Option<*mut Module>,
+}
+
+impl<'a> ActiveModuleGuard<'a> {
+    #[inline(always)]
+    fn enter(ctx: &'a VmContext, module: &Module) -> Self {
+        let prev = if ctx.module().is_none() {
+            Some(ctx.exec().swap_active_module_override(module as *const Module))
+        } else {
+            None
+        };
+        Self { ctx, prev }
+    }
+}
+
+impl Drop for ActiveModuleGuard<'_> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        if let Some(prev) = self.prev {
+            self.ctx.exec().swap_active_module_override(prev);
+        }
+    }
+}
+
+impl Engine for BaselineTier {
+    fn invoke(
+        &self,
+        ctx: &VmContext,
+        module: &Module,
+        func: &Function,
+        args: CallArgs<'_>,
+        type_args: &[String],
+    ) -> Result<ExecOutcome> {
+        let _mod_guard = ActiveModuleGuard::enter(ctx, module);
+        let abi_args = super::services::encode_call_args(args);
+        let mta = z42_abi::types::AbiOpaqueSpan {
+            ptr: type_args.as_ptr().cast::<core::ffi::c_void>(),
+            len: type_args.len(),
+        };
+        let mut out = z42_abi::types::AbiExecOutcome::VOID;
+        let st = unsafe {
+            (self.api.invoke)(
+                self.handle,
+                (ctx as *const VmContext).cast::<core::ffi::c_void>(),
+                (module as *const Module).cast::<core::ffi::c_void>(),
+                (func as *const Function).cast::<core::ffi::c_void>(),
+                &abi_args,
+                mta,
+                &mut out,
+            )
+        };
+        if st != z42_abi::component::ComponentStatus::OK {
+            bail!("baseline engine invoke failed: status {}", st.0);
+        }
+        super::services::decode_outcome(ctx, out)
+    }
+}
+
+impl BaselineEngine for BaselineTier {
+    #[cfg(feature = "interp")]
+    fn resume(
+        &self,
+        ctx: &VmContext,
+        module: &Module,
+        cur: &crate::object::ObjRef,
+        meta: &crate::object::ContinuationMeta,
+        incoming: super::async_cont::StepInput,
+    ) -> Result<ExecOutcome> {
+        super::indirect_return::with_struct_scratch(ctx, || {
+            self.restore_and_resume(ctx, module, cur, meta, incoming)
+        })
+    }
+}
+
+#[cfg(feature = "interp")]
+impl BaselineTier {
+    fn restore_and_resume(
+        &self,
+        ctx: &VmContext,
+        module: &Module,
+        cur: &crate::object::ObjRef,
+        meta: &crate::object::ContinuationMeta,
+        incoming: super::async_cont::StepInput,
+    ) -> Result<ExecOutcome> {
+        use super::async_cont::{resolve_continuation_fn, StepInput};
+        use crate::object::{continuation_live_values, ObjRef};
+        use smallvec::SmallVec;
+
+        let mut pins = ctx.heap().pinned_roots();
+        pins.pin(Value::Object(*cur));
+        let (StepInput::Value(v) | StepInput::Thrown(v)) = incoming;
+        pins.pin(v);
+
+        let mut lazy_holder = None;
+        let func = resolve_continuation_fn(ctx, module, meta, &mut lazy_holder)?;
+        let mut restored_len = func.max_reg as usize;
+        if let Some(&max_live) = meta.live_regs.iter().max() {
+            restored_len = restored_len.max(max_live as usize + 1);
+        }
+        restored_len = restored_len.max(meta.dst_reg as usize + 1);
+        let mut regs = vec![z42_abi::types::AbiValue::NULL; restored_len];
+        let mut frame_id: u32 = 0;
+
+        let mut unboxed_cache: SmallVec<[(ObjRef, Value); 4]> = SmallVec::new();
+        let unbox_for_resume = |val: Value,
+                                fid: &mut u32,
+                                cache: &mut SmallVec<[(ObjRef, Value); 4]>|
+         -> Result<Value> {
+            match val {
+                Value::BoxedStruct(gc) | Value::Object(gc) => {
+                    if let Some(&(_, existing)) =
+                        cache.iter().find(|&&(k, _)| ObjRef::ptr_eq(&k, &gc))
+                    {
+                        return Ok(existing);
+                    }
+                    if *fid == 0 {
+                        *fid = ctx.exec().next_frame_id();
+                    }
+                    let slot = super::ops::structs::unbox_struct(ctx, *fid, &gc)?;
+                    cache.push((gc, slot));
+                    Ok(slot)
+                }
+                Value::StructRef { .. } => Ok(val),
+                other => bail!("expected boxed struct in resumed continuation, got {other:?}"),
+            }
+        };
+
+        let live_vals = continuation_live_values(cur);
+        for (i, &reg_u16) in meta.live_regs.iter().enumerate() {
+            let val = live_vals.get(i).copied().unwrap_or(Value::Null);
+            let is_struct = meta.struct_flags.get(i).copied().unwrap_or(false);
+            let placed = if is_struct {
+                unbox_for_resume(val, &mut frame_id, &mut unboxed_cache)?
+            } else {
+                val
+            };
+            regs[reg_u16 as usize] = super::services::val_to_abi(placed);
+        }
+
+        let (start_block, start_instr, is_throw, thrown_val) = match incoming {
+            StepInput::Value(v) => {
+                let delivered = if meta.expects_sret {
+                    unbox_for_resume(v, &mut frame_id, &mut unboxed_cache)?
+                } else {
+                    v
+                };
+                regs[meta.dst_reg as usize] = super::services::val_to_abi(delivered);
+                (
+                    meta.resume_block,
+                    meta.resume_instr,
+                    0u8,
+                    z42_abi::types::AbiValue::NULL,
+                )
+            }
+            StepInput::Thrown(exc) => (
+                meta.resume_block,
+                0u32,
+                1u8,
+                super::services::val_to_abi(exc),
+            ),
+        };
+        drop(pins);
+
+        let mta = z42_abi::types::AbiOpaqueSpan {
+            ptr: meta.method_type_args.as_ptr().cast::<core::ffi::c_void>(),
+            len: meta.method_type_args.len(),
+        };
+        let _mod_guard = ActiveModuleGuard::enter(ctx, module);
+        let mut out = z42_abi::types::AbiExecOutcome::VOID;
+        let st = unsafe {
+            (self.api.resume_frame)(
+                self.handle,
+                (ctx as *const VmContext).cast::<core::ffi::c_void>(),
+                (module as *const Module).cast::<core::ffi::c_void>(),
+                (func as *const Function).cast::<core::ffi::c_void>(),
+                regs.as_ptr(),
+                regs.len(),
+                frame_id,
+                mta,
+                start_block,
+                start_instr,
+                is_throw,
+                thrown_val,
+                &mut out,
+            )
+        };
+        if st != z42_abi::component::ComponentStatus::OK {
+            bail!("baseline engine resume_frame failed: status {}", st.0);
+        }
+        super::services::decode_outcome(ctx, out)
+    }
+}
+
+/// Owned per-`EngineRegistry` baseline engine for Core unit tests (`VmContext::new()` without
+/// `prepare_program`), backed by `z42_interp::z42_interp_init` over Core services.
+/// Each VM gets its own `BaselineEngine` instance (distinct monotonic `engine_id`) so TLS plan
+/// caches never alias stack-allocated test modules across separate `VmContext`s.
+#[cfg(all(test, feature = "interp"))]
+struct TestBaselineHolder {
+    // Field order matters: `tier` destroys the engine before `Drop` destroys `instance`.
+    tier: Option<BaselineTier>,
+    instance: z42_abi::types::InstanceHandle,
+    destroy: Option<z42_abi::component::DestroyVm>,
+}
+
+#[cfg(all(test, feature = "interp"))]
+unsafe impl Send for TestBaselineHolder {}
+#[cfg(all(test, feature = "interp"))]
+unsafe impl Sync for TestBaselineHolder {}
+
+#[cfg(all(test, feature = "interp"))]
+impl Drop for TestBaselineHolder {
+    fn drop(&mut self) {
+        self.tier.take();
+        if let Some(destroy) = self.destroy {
+            if !self.instance.is_null() {
+                unsafe { destroy(self.instance) };
+            }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "interp"))]
+impl TestBaselineHolder {
+    fn new() -> Self {
+        use z42_abi::component::{
+            ApiHeader, BaselineEngineApi, ComponentInterface, ComponentStatus, InterfaceId,
+            InterfaceRef, ServiceLocator,
+        };
+        use z42_abi::types::{InstanceHandle, VmHandle};
+
+        unsafe extern "C" fn test_get_service(
+            _vm: VmHandle,
+            id: InterfaceId,
+            version: u32,
+            out: *mut InterfaceRef,
+        ) -> ComponentStatus {
+            if out.is_null() {
+                return ComponentStatus::INVALID_ARGUMENT;
+            }
+            unsafe { *out = InterfaceRef::NONE };
+            match super::services::lookup(id, version) {
+                Some(api) => {
+                    unsafe {
+                        *out = InterfaceRef {
+                            api,
+                            context: core::ptr::null_mut(),
+                        };
+                    }
+                    ComponentStatus::OK
+                }
+                None => ComponentStatus::UNAVAILABLE,
+            }
+        }
+
+        unsafe extern "C" fn test_query_component(
+            _vm: VmHandle,
+            _component: z42_abi::component::ComponentId,
+            _id: InterfaceId,
+            _version: u32,
+            out: *mut InterfaceRef,
+        ) -> ComponentStatus {
+            if !out.is_null() {
+                unsafe { *out = InterfaceRef::NONE };
+            }
+            ComponentStatus::UNAVAILABLE
+        }
+
+        static TEST_LOCATOR: ServiceLocator = ServiceLocator {
+            header: ApiHeader::of::<ServiceLocator>(1),
+            get_service: test_get_service,
+            query_component: test_query_component,
+        };
+
+        unsafe {
+            let desc = &*z42_interp::z42_interp_init();
+            let mut instance: InstanceHandle = core::ptr::null_mut();
+            let create = desc.create_vm.expect("z42_interp create_vm");
+            assert_eq!(
+                create(&TEST_LOCATOR, core::ptr::null_mut(), &mut instance),
+                ComponentStatus::OK
+            );
+            let query = desc.query_interface.expect("z42_interp query_interface");
+            let mut iface = InterfaceRef::NONE;
+            assert_eq!(
+                query(
+                    instance,
+                    BaselineEngineApi::ID,
+                    BaselineEngineApi::VERSION,
+                    &mut iface
+                ),
+                ComponentStatus::OK
+            );
+            let api = *iface.api.cast::<BaselineEngineApi>();
+            let tier = BaselineTier::create(api, iface.context).expect("test BaselineTier::create");
+            Self {
+                tier: Some(tier),
+                instance,
+                destroy: desc.destroy_vm,
+            }
+        }
+    }
+
+    fn tier(&self) -> &BaselineTier {
+        self.tier.as_ref().expect("TestBaselineHolder live")
+    }
+}
+
+#[cfg(all(test, feature = "interp"))]
+pub(crate) fn test_baseline_tier(ctx: &VmContext) -> &BaselineTier {
+    ctx.core()
+        .exec()
+        .engines
+        .test_baseline
+        .get_or_init(TestBaselineHolder::new)
+        .tier()
+}
+
+#[cfg(all(test, feature = "interp"))]
+impl BaselineTier {
+    pub(crate) fn resume_raw(
+        &self,
+        ctx: &VmContext,
+        module: &Module,
+        func: &Function,
+        regs: &[z42_abi::types::AbiValue],
+        mta: z42_abi::types::AbiOpaqueSpan,
+        start_block: u32,
+        start_instr: u32,
+        is_throw: u8,
+        thrown_val: z42_abi::types::AbiValue,
+    ) -> Result<ExecOutcome> {
+        let _mod_guard = ActiveModuleGuard::enter(ctx, module);
+        let mut out = z42_abi::types::AbiExecOutcome::VOID;
+        let st = unsafe {
+            (self.api.resume_frame)(
+                self.handle,
+                (ctx as *const VmContext).cast::<core::ffi::c_void>(),
+                (module as *const Module).cast::<core::ffi::c_void>(),
+                (func as *const Function).cast::<core::ffi::c_void>(),
+                regs.as_ptr(),
+                regs.len(),
+                0,
+                mta,
+                start_block,
+                start_instr,
+                is_throw,
+                thrown_val,
+                &mut out,
+            )
+        };
+        if st != z42_abi::component::ComponentStatus::OK {
+            bail!("baseline engine resume_frame failed: status {}", st.0);
+        }
+        super::services::decode_outcome(ctx, out)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -605,9 +994,11 @@ unsafe impl Send for OptimizingFactory {}
 unsafe impl Sync for OptimizingFactory {}
 
 pub(crate) struct EngineRegistry {
-    #[cfg(feature = "component-interp")]
-    pub(crate) interpreter: OnceLock<InterpreterDriver>,
-    baseline: OnceLock<&'static dyn BaselineEngine>,
+    baseline: OnceLock<Box<dyn BaselineEngine>>,
+    #[cfg(all(test, feature = "interp"))]
+    test_baseline_enabled: bool,
+    #[cfg(all(test, feature = "interp"))]
+    test_baseline: OnceLock<TestBaselineHolder>,
     jit_engine: OnceLock<&'static dyn Engine>,
     jit_config: OnceLock<JitConfig>,
     optimizing_factory: OnceLock<OptimizingFactory>,
@@ -617,13 +1008,13 @@ pub(crate) struct EngineRegistry {
 }
 
 impl EngineRegistry {
-    pub fn new(baseline: Option<&'static dyn BaselineEngine>) -> Self {
-        let baseline_cell = OnceLock::new();
-        if let Some(engine) = baseline { let _ = baseline_cell.set(engine); }
+    pub fn new() -> Self {
         Self {
-            #[cfg(feature = "component-interp")]
-            interpreter: OnceLock::new(),
-            baseline: baseline_cell,
+            baseline: OnceLock::new(),
+            #[cfg(all(test, feature = "interp"))]
+            test_baseline_enabled: false,
+            #[cfg(all(test, feature = "interp"))]
+            test_baseline: OnceLock::new(),
             jit_engine: OnceLock::new(),
             jit_config: OnceLock::new(),
             optimizing_factory: OnceLock::new(),
@@ -631,8 +1022,21 @@ impl EngineRegistry {
             code_leases: Default::default(),
         }
     }
-    pub(crate) fn register_baseline(&self, engine: &'static dyn BaselineEngine) -> Result<()> {
-        self.baseline.set(engine).map_err(|_| anyhow::anyhow!("interpreter already registered"))
+    #[cfg(all(test, feature = "interp"))]
+    pub(crate) fn with_test_baseline() -> Self {
+        let mut reg = Self::new();
+        reg.test_baseline_enabled = true;
+        reg
+    }
+    pub(crate) fn register_baseline_engine(
+        &self,
+        api: z42_abi::component::BaselineEngineApi,
+        instance: z42_abi::types::InstanceHandle,
+    ) -> Result<()> {
+        let tier = BaselineTier::create(api, instance)?;
+        self.baseline
+            .set(Box::new(tier))
+            .map_err(|_| anyhow::anyhow!("interpreter already registered"))
     }
     pub(crate) fn register_jit(&self, engine: &'static dyn Engine, config: JitConfig) -> Result<()> {
         self.jit_config.set(config).map_err(|_| anyhow::anyhow!("JIT policy already registered"))?;
@@ -668,8 +1072,15 @@ impl EngineRegistry {
         self.jit_config.get().copied().ok_or_else(|| anyhow::anyhow!("JIT policy not registered"))
     }
     pub(crate) fn retain_code(&self, code: std::sync::Arc<dyn Send + Sync>) { self.code_leases.lock().push(code); }
-    fn baseline(&self) -> Result<&'static dyn BaselineEngine> {
-        self.baseline.get().copied().ok_or_else(|| anyhow::anyhow!("no baseline engine registered on this VM"))
+    fn baseline(&self) -> Result<&dyn BaselineEngine> {
+        if let Some(engine) = self.baseline.get() {
+            return Ok(engine.as_ref());
+        }
+        #[cfg(all(test, feature = "interp"))]
+        if self.test_baseline_enabled {
+            return Ok(self.test_baseline.get_or_init(TestBaselineHolder::new).tier());
+        }
+        bail!("no baseline engine registered on this VM")
     }
     fn invoke_mode(&self, mode: ExecMode, ctx: &VmContext, module: &Module,
         func: &Function, args: &[Value]) -> Result<ExecOutcome> {
@@ -690,8 +1101,23 @@ impl EngineRegistry {
 }
 
 #[cfg(feature = "interp")]
-pub(super) fn baseline(ctx: &VmContext) -> Result<&'static dyn BaselineEngine> {
+pub(super) fn baseline(ctx: &VmContext) -> Result<&dyn BaselineEngine> {
     ctx.core().exec().engines.baseline()
+}
+
+/// Run a function on the VM's baseline engine and discard the return value.
+pub fn run(ctx: &VmContext, module: &Module, func: &Function, args: &[Value]) -> Result<()> {
+    run_returning(ctx, module, func, args).map(drop)
+}
+
+/// Run a function on the VM's baseline engine with diagnostic top-level framing.
+pub fn run_returning(
+    ctx: &VmContext,
+    module: &Module,
+    func: &Function,
+    args: &[Value],
+) -> Result<Option<Value>> {
+    super::outcome::diagnostic_entry(ctx, module, &func.name, || invoke(ctx, module, func, args))
 }
 
 /// Invoke a function in the requested mode using this VM's registered engine.

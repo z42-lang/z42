@@ -319,6 +319,170 @@ unsafe extern "C" fn probe_debugger(
     }
 }
 
+unsafe extern "C" fn enter_interp_frame(
+    thread: ThreadHandle,
+    func: FuncHandle,
+    regs_buf: *const AbiRegBuffer,
+    caller_pc: u32,
+    out_dbg_depth: *mut usize,
+) -> u8 {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 3;
+    };
+    if caller_pc != u32::MAX {
+        ctx.exec().set_top_frame_pc(caller_pc);
+    }
+    crate::exec::push_frame(ctx, VmFrame::new_abi(func.cast::<Function>(), regs_buf));
+    if let Err(err) = crate::exec::stack_guard::check(ctx) {
+        ctx.exec().set_exception(Value::Str(err.to_string().into()));
+        return 2;
+    }
+    #[cfg(feature = "debugger-hooks")]
+    {
+        if let Some(backend) = crate::exec::engine::debugger_backend(ctx) {
+            if backend.is_enabled() {
+                let depth = ctx.exec().frame_stack_depth();
+                if depth == 1 {
+                    backend.execution_started(crate::exec::engine::DebugThreadId(
+                        ctx.threads().debug_id(),
+                    ));
+                }
+                if let Some(slot) = unsafe { out_dbg_depth.as_mut() } {
+                    *slot = depth;
+                }
+                return 1;
+            }
+        }
+    }
+    #[cfg(not(feature = "debugger-hooks"))]
+    let _ = out_dbg_depth;
+    0
+}
+
+unsafe extern "C" fn populate_stack_trace(
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    exc: AbiValue,
+) {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return;
+    };
+    let Some(module) = (unsafe { module_ref(module) }).or_else(|| ctx.module().map(|m| &**m)) else {
+        return;
+    };
+    let v = abi_to_val(exc);
+    crate::exec::exception::populate_stack_trace(&v, ctx, module);
+}
+
+unsafe extern "C" fn debugger_leave(thread: ThreadHandle, depth: usize) {
+    #[cfg(feature = "debugger-hooks")]
+    {
+        if depth != 1 {
+            return;
+        }
+        let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+            return;
+        };
+        if let Some(backend) = crate::exec::engine::debugger_backend(ctx) {
+            backend.execution_finished(crate::exec::engine::DebugThreadId(ctx.threads().debug_id()));
+        }
+    }
+    #[cfg(not(feature = "debugger-hooks"))]
+    {
+        let _ = (thread, depth);
+    }
+}
+
+unsafe extern "C" fn locate_error(
+    thread: ThreadHandle,
+    func: FuncHandle,
+    block: u32,
+    instr: u32,
+    msg: AbiStr,
+) {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return;
+    };
+    let text = unsafe { abi_str(msg) }.unwrap_or("internal VM error");
+    let formatted = if let Some(func) = unsafe { func.cast::<Function>().as_ref() } {
+        let (line, col) = crate::zpkg::debug::resolve_line(func.line_table(), block, instr);
+        let loc_str = if col > 0 {
+            format!("line {line}, col {col}")
+        } else {
+            format!("line {line}")
+        };
+        format!("{text}\n  at {} ({loc_str})", func.name)
+    } else {
+        text.to_owned()
+    };
+    let fatal = crate::exec::stack_guard::fatal_error(ctx, &formatted);
+    ctx.exec().set_exception(Value::Str(fatal.to_string().into()));
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn capture_suspend(
+    thread: ThreadHandle,
+    func: FuncHandle,
+    block: u32,
+    instr: u32,
+    dst: u32,
+    is_await_task: u8,
+    args_ptr: *const u32,
+    args_len: usize,
+    regs_ptr: *const AbiValue,
+    regs_len: usize,
+    mta: AbiOpaqueSpan,
+) -> ComponentStatus {
+    #[cfg(feature = "interp")]
+    {
+        let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+            return ComponentStatus::INVALID_ARGUMENT;
+        };
+        let Some(func) = (unsafe { func.cast::<Function>().as_ref() }) else {
+            return ComponentStatus::INVALID_ARGUMENT;
+        };
+        let arg_regs: &[u32] = if args_ptr.is_null() || args_len == 0 {
+            &[]
+        } else {
+            unsafe { core::slice::from_raw_parts(args_ptr, args_len) }
+        };
+        let regs: &[Value] = if regs_ptr.is_null() || regs_len == 0 {
+            &[]
+        } else {
+            unsafe { core::slice::from_raw_parts(regs_ptr.cast::<Value>(), regs_len) }
+        };
+        let mta_slice = unsafe { opaque_mta(mta) };
+        let (suspension, stamp) = if is_await_task != 0 {
+            (crate::exec::async_cont::Suspension::AwaitTask, u32::MAX)
+        } else {
+            let pc = ctx.exec().top_vm_frame_site().map_or(u32::MAX, |(_, pc)| pc);
+            (crate::exec::async_cont::Suspension::Call(arg_regs), pc)
+        };
+        match crate::exec::async_cont::capture_frame(
+            ctx,
+            func,
+            block as usize,
+            instr as usize,
+            stamp,
+            dst,
+            suspension,
+            regs,
+            mta_slice,
+        ) {
+            Ok(()) => ComponentStatus::SUSPENDED,
+            Err(err) => {
+                crate::exec::outcome::discard_suspension(ctx);
+                record_internal_error(ctx, err)
+            }
+        }
+    }
+    #[cfg(not(feature = "interp"))]
+    {
+        let _ = (thread, func, block, instr, dst, is_await_task, args_ptr, args_len, regs_ptr, regs_len, mta);
+        ComponentStatus::UNAVAILABLE
+    }
+}
+
 pub(super) static SERVICE: FrameService = FrameService {
     header: ApiHeader::of::<FrameService>(FrameService::VERSION),
     prepare_regs,
@@ -341,4 +505,9 @@ pub(super) static SERVICE: FrameService = FrameService {
     match_catch_type,
     record_compile_stats,
     probe_debugger,
+    enter_interp_frame,
+    populate_stack_trace,
+    debugger_leave,
+    locate_error,
+    capture_suspend,
 };

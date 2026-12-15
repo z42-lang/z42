@@ -299,13 +299,14 @@ fn eval_cmp_ne_nan_is_true() {
 
 #[test]
 fn only_integer_pairs_throw_on_zero_divisors() {
-    use crate::exec::ops::object::OpError;
+    use z42_abi::scalar::{div_numeric, rem_numeric, ScalarError};
+    use z42_abi::types::AbiValue;
     for unsigned in [false, true] {
-        for op in [DivRem::Div, DivRem::Rem] {
-            assert!(matches!(op.eval(&Value::I64(1), &Value::I64(0), unsigned), Err(OpError::Throw(_))));
-            assert!(matches!(op.eval(&Value::F64(1.0), &Value::I64(0), unsigned), Ok(Value::F64(_))));
-            assert!(matches!(op.eval(&Value::I64(1), &Value::F64(0.0), unsigned), Ok(Value::F64(_))));
-            assert!(matches!(op.eval(&Value::Null, &Value::I64(0), unsigned), Err(OpError::Internal(_))));
+        for eval in [div_numeric, rem_numeric] {
+            assert_eq!(eval(AbiValue::from_i64(1), AbiValue::from_i64(0), unsigned), Err(ScalarError::DivByZero));
+            assert!(eval(AbiValue::from_f64(1.0), AbiValue::from_i64(0), unsigned).is_ok());
+            assert!(eval(AbiValue::from_i64(1), AbiValue::from_f64(0.0), unsigned).is_ok());
+            assert_eq!(eval(AbiValue::NULL, AbiValue::from_i64(0), unsigned), Err(ScalarError::TypeMismatch));
         }
     }
     assert!(!is_int_div_by_zero(&Value::I64(0), &Value::I64(1)));

@@ -140,11 +140,15 @@ pub(super) unsafe fn baked_str<'a>(ptr: *const u8, len: usize) -> &'a str {
 }
 
 /// Active module for a running thread: fast path from `ctx.module()`, falling back to
-/// the installed `OptimizingTier`'s module pointer (for bare `VmContext::new()` tests).
+/// the per-thread `active_module_override` or installed `OptimizingTier`'s module pointer
+/// (for bare `VmContext::new()` tests).
 #[inline(always)]
 pub(super) fn active_module(ctx: &VmContext) -> Option<&Module> {
     if let Some(m) = ctx.module() {
         return Some(&**m);
+    }
+    if let Some(m) = ctx.exec().active_module_override() {
+        return Some(m);
     }
     crate::exec::current_tier(ctx)
         .and_then(crate::exec::TierApi::backend::<crate::exec::engine::OptimizingTier>)
@@ -307,7 +311,21 @@ pub(crate) fn decode_outcome(ctx: &VmContext, outcome: AbiExecOutcome) -> anyhow
     }
 }
 
-/// Convert an [`OpError`] into pending thread exception + [`ComponentStatus::THROWN`].
+/// Map a `ComponentStatus` into the compact `u8` return code used by direct-bound `*_frame`
+/// helpers (`0 = ok, 1 = thrown, 2 = suspended, 4 = fatal/raw internal error`).
+#[inline(always)]
+pub(super) fn status_to_frame_rc(status: ComponentStatus) -> u8 {
+    match status {
+        ComponentStatus::OK => 0,
+        ComponentStatus::THROWN => 1,
+        ComponentStatus::SUSPENDED => 2,
+        _ => 4,
+    }
+}
+
+/// Convert an [`OpError`] into pending thread exception + [`ComponentStatus::THROWN`],
+/// or a non-catchable error text + [`ComponentStatus::ERROR`] when the error is internal
+/// or the stdlib exception class is unavailable.
 #[cold]
 #[inline(never)]
 pub(super) fn raise_op_error(
@@ -315,24 +333,33 @@ pub(super) fn raise_op_error(
     module: Option<&Module>,
     err: OpError,
 ) -> ComponentStatus {
-    let exc = match err.into_exception(ctx, module) {
-        Ok(v) => v,
-        Err(inner) => Value::Str(inner.to_string().into()),
-    };
-    ctx.exec().set_exception(exc);
-    ComponentStatus::THROWN
+    match err.into_exception(ctx, module) {
+        Ok(v) => {
+            ctx.exec().set_exception(v);
+            ComponentStatus::THROWN
+        }
+        Err(inner) => {
+            ctx.exec().set_exception(Value::Str(inner.to_string().into()));
+            ComponentStatus::ERROR
+        }
+    }
 }
 
-/// Convert a builtin [`Raised`] error into pending thread exception + [`ComponentStatus::THROWN`].
+/// Convert a builtin [`Raised`] error into pending thread exception + [`ComponentStatus::THROWN`],
+/// or non-catchable error text + [`ComponentStatus::ERROR`] for fatal/raw errors.
 #[cold]
 #[inline(never)]
 pub(super) fn raised_into_status(ctx: &VmContext, r: Raised) -> ComponentStatus {
-    let exc = match r {
-        Raised::Throw(v) => v,
-        Raised::Fatal(e) | Raised::Raw(e) => Value::Str(e.to_string().into()),
-    };
-    ctx.exec().set_exception(exc);
-    ComponentStatus::THROWN
+    match r {
+        Raised::Throw(v) => {
+            ctx.exec().set_exception(v);
+            ComponentStatus::THROWN
+        }
+        Raised::Fatal(e) | Raised::Raw(e) => {
+            ctx.exec().set_exception(Value::Str(e.to_string().into()));
+            ComponentStatus::ERROR
+        }
+    }
 }
 
 /// Convert an internal `anyhow::Error` into fatal/pending thread error + [`ComponentStatus::ERROR`].

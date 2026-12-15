@@ -143,7 +143,7 @@ fn inner_loop_yields_preserve_outer_continuation_pointer_o1() {
 
     let m = build_module(vec![inner, outer]);
     let vm = VmContext::new();
-    let initial = crate::exec::interp::run::exec_function(&vm, &m, &m.functions[1], &[]).unwrap();
+    let initial = crate::exec::engine::invoke(&vm, &m, &m.functions[1], &[]).unwrap();
     assert!(matches!(initial, ExecOutcome::Suspended));
 
     // Chain on first suspend: sentinel -> Inner -> Outer
@@ -315,9 +315,9 @@ fn fatal_boundary_rejects_both_interpreter_entry_forms() {
     let module = build_module(vec![function]);
     let f = &module.functions[0];
     let _ = crate::exec::stack_guard::fatal_error(&vm, "stop before invoke");
-    let error = crate::exec::interp::run_returning(&vm, &module, f, &[]).unwrap_err();
+    let error = crate::exec::engine::run_returning(&vm, &module, f, &[]).unwrap_err();
     assert!(error.to_string().contains("stop before invoke"));
-    assert!(crate::exec::interp::run(&vm, &module, f, &[]).is_err());
+    assert!(crate::exec::engine::run(&vm, &module, f, &[]).is_err());
 }
 
 #[test]

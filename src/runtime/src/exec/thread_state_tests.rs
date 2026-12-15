@@ -4,7 +4,7 @@ use std::sync::Arc;
 #[test]
 fn exception_handoff_needs_only_thread_execution_state() {
     let cctors = Arc::new(CctorRegistry::default());
-    let engines = EngineRegistry::new(None);
+    let engines = EngineRegistry::new();
     let first = ThreadExecState::new(&cctors, &engines);
     let second = ThreadExecState::new(&cctors, &engines);
 
@@ -45,7 +45,7 @@ fn neutral_tier_pointer_preserves_compiled_context_head_layout() {
 #[test]
 fn frame_ids_are_never_zero() {
     let cctors = Arc::new(CctorRegistry::default());
-    let engines = EngineRegistry::new(None);
+    let engines = EngineRegistry::new();
     let exec = ThreadExecState::new(&cctors, &engines);
     exec.next_frame_id.store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
     assert_eq!(exec.next_frame_id(), u32::MAX);

@@ -15,6 +15,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 array_type_raw,
                 type_param_index,
                 type_param_kind,
+                ..
             } => {
                 let d = self.ri(dst);
                 let s = self.ri(size);
@@ -57,6 +58,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 dst,
                 elems,
                 array_type_raw,
+                ..
             } => {
                 let d = self.ri(dst);
                 let (ep, el) = self.reg_span_val(elems);

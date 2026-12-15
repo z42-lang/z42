@@ -82,12 +82,9 @@ VmCore.exec.engines 持有基线 Engine、JIT 模式 Engine、TierApi 和后端�
 注册表在任何 create_vm 之前核对绑定唯一性、提供方存在及 ExecutionApi 的版本/大小/对齐。实际接口查询仍校验返回表头。
 api 的装配协调按角色取得接口、验证核心身份后调用 ExecutionApi.attach；成功返回还须确认所需引擎已登记。core 只调用已注册能力。静态与动态后端使用同一 attach 路径，不依赖全局构造器。
 
-解释器描述符同时声明 `InterpreterApi` 和 `InterpreterSlices`，桌面装配时仍单独协商可选的分批执行能力。原有 `InterpreterApi` 的版本、布局和单块回调约定保持不变。
-支持批量分派的组件接受一组基本块执行后的下一块编号，Core 在普通入口帧每次回调最多执行 64 块，以减少跨动态库调用。
-没有声明该能力的组件和调试会话保持逐块交接。恢复偏移仅用于第一块，后续块从指令零开始。
-逐块的异常处理、回边安全点和 OSR 检查仍在原位置执行，返回、挂起或抛出时立即结束本次分派。
+基线解释器 `z42-interp` 通过 `BaselineEngineApi`（`create_engine` / `destroy_engine` / `invoke` / `resume_frame`）与 Core 交互，经 `ServiceLocator::get_service` 获取 6 张无状态域服务表与 `VmLayout`。解释器自身维护基于扁平 `IrFunction` 的 `SuperInstr` 块尾融合、TLS 计划缓存与寄存器池，单次调用内完全在组件内完成热路径分发，仅在需要 Core 能力（GC 帧登记、堆分配、慢路径派发等）时调用域服务。普通运行、JIT 回落、断点调试、OSR 升级与异步续体恢复共用同一套引擎实现。
 
-interp 的静态、虚、闭包和混合调用通过共享参数视图进入 Engine；JIT 的冷/不可翻译调用通过注册的基线 Engine 回落。解释器热循环保留 OSR 计数及阈值比较，交接经 TierApi。两个后端不互相引用实现，不使用进程全局 JIT 单例。
+interp 的静态、虚、闭包和混合调用通过共享参数视图与域服务执行；JIT 的冷/不可翻译调用通过注册的基线 Engine 回落。解释器热循环保留 OSR 计数及阈值比较，交接经 `DispatchService::try_tier_osr` / `try_tier_invoke`。两个后端完全独立、仅依赖 Tier 0 `z42-abi`，不互相引用实现，不使用进程全局单例。
 
 LoadOptions.mode 表达执行模式，native 表达搜索目录与静态/共享链接/运行时装入许可，allow_profiling 控制可选分析能力。私有装配优先使用允许的已链接提供方，再按允许策略搜索运行时库；JIT 请求仍同时需要基线解释器，缺失或不支持时明确报错。
 
@@ -98,16 +95,16 @@ C 宿主初始化核对 JIT 的构建/目标支持，不探测来源；缺库、
 
 | 构建 | 后端可用集 | 运行时选择 |
 |---|---|---|
-| 桌面 SDK / xtask build runtime | 动态解释器和动态 JIT | 解释器必需，JIT 模式额外加载 JIT |
-| Rust 静态宿主 / C 静态归档 | 内置解释器，可登记 JIT | 按链接组合选择 |
-| iOS 真机 runtime 包 | Core 内置解释器，提供静态归档和 Framework | 不编入 JIT，显式请求时报错 |
-| iOS simulator runtime 包 | Core 内置解释器，另有 JIT | 默认 interp，可显式选择 JIT |
-| Android arm64/x64 runtime 包 | Core 内置解释器，另有 JIT | 默认 interp，显式选择 JIT 时加载组件 |
-| browser-wasm runtime 包 | 最终 WASM 内置解释器，另提供静态归档 | 链接时选择组件 |
+| 桌面 SDK / xtask build runtime | 动态解释器（`z42_interp`）与动态 JIT（`z42_jit`） | 解释器必需，JIT 模式额外加载 JIT |
+| Rust 静态宿主 / C 静态归档 | 独立静态归档 `libz42_interp.a`，可选链接 `libz42_jit.a` | `z42_linked_components_init` 或显式 `z42_component_register_static` 登记 |
+| iOS 真机 runtime 包 | 独立 `libz42_interp.a` / `z42_interp.framework` | 不编入 JIT，显式请求时报错 |
+| iOS simulator runtime 包 | 独立 `z42_interp` + `z42_jit`（静态归档与 Framework） | 默认 interp，可显式选择 JIT |
+| Android arm64/x64 runtime 包 | 独立 `z42_interp` + `z42_jit`（静态归档与 `.so`） | 默认 interp，显式选择 JIT 时加载组件 |
+| browser-wasm runtime 包 | 最终 WASM 静态链接 `libz42_interp.a`，另提供独立静态归档 | 链接时选择组件 |
 
 JIT 的依赖仅在 Linux/macOS/Windows/Android 的 x64/arm64 target 与 iOS simulator（target_abi=sim） 选择；即便不支持的平台误传 jit feature，也不引入 Cranelift 实现。iOS 的 Core 和各动态组件分别封装为 Framework。WASM 没有原生 dlopen，只提供最终模块和可重链静态库。
 
-移动和浏览器 SDK 的静态 Core 启用 `component-interp`，在创建程序时选择已显式登记的解释器工厂。没有登记时继续使用内置分派。桌面动态图的 `external-interp` 仍要求有可用提供方。静态分派归档在独立 Cargo 构建中启用 ABI 导出，防止工厂符号泄漏到普通 Core。`portable-static` 在同一份 Core 中提供调试钩子，调试器工厂来自同级的 `libz42_debugger.a`。只有显式登记组件并配置断点的宿主才启用调试会话。原生宿主与 Web 都通过同步回调接收断点，桌面调试控制器仍保留停驻与恢复协议。
+`z42-interp` 与 `z42-jit` 均作为纯 C ABI 外部组件独立交付，不再作为 Core 的生产依赖；`portable-static` 在同一份 Core 中提供调试钩子，调试器工厂来自同级的 `libz42_debugger.a`。只有显式登记组件并配置断点的宿主才启用调试会话。原生宿主与 Web 都通过同步回调接收断点，桌面调试控制器仍保留停驻与恢复协议。
 
 ### 跨平台编译与链接模型
 
@@ -140,11 +137,11 @@ ComponentOptions 将启用根与提供方来源分别保存。现有 with_static
 
 组件 init 返回不可变 ComponentDescriptor；其头检查协议版本、结构大小、构建身份和预期 ID。依赖先排序，拒绝重复、缺依赖和环；接口表检查版本、大小与对齐。组件全部创建成功后才发布注册表，失败按依赖反序回滚。
 
-纯 C ABI 组件统一使用 `CABI_COMPONENT_BUILD_ID` 与 `InterfaceSpec`（版本/尺寸/对齐）核对二进制契约，不共享同构建 Rust 内部 ABI。通用协议只传 C 布局、函数指针与不透明句柄，不跨边界传 Rust 容器所有权或 unwind；`z42-jit` 经 `OptimizingEngineApi` 向 Core 暴露优化执行引擎，并通过 `ServiceLocator::get_service` 获取 6 张无状态域服务表与 `VmLayout`。身份校验不能使不可信原生代码安全，原生工厂注册入口为 unsafe。
+纯 C ABI 组件统一使用 `CABI_COMPONENT_BUILD_ID` 与 `InterfaceSpec`（版本/尺寸/对齐）核对二进制契约，不共享同构建 Rust 内部 ABI。通用协议只传 C 布局、函数指针与不透明句柄，不跨边界传 Rust 容器所有权或 unwind；`z42-interp` 与 `z42-jit` 分别经 `BaselineEngineApi` 与 `OptimizingEngineApi` 向 Core 暴露执行引擎，并通过 `ServiceLocator::get_service` 获取 6 张无状态域服务表与 `VmLayout`。身份校验不能使不可信原生代码安全，原生工厂注册入口为 unsafe。
 
 ## 4. 单份核心与动态构建
 
-Core 提供 Rust 宿主使用的 rlib 和动态发行使用的 cdylib。桌面动态 Core 在执行前装配 `z42_interp`，校验组件标识、接口版本和表布局，并随 VM 持有代码。普通运行、JIT 回退、断点调试与续体恢复共享一套分派逻辑。入口帧由组件控制基本块执行顺序和首次恢复偏移，嵌套调用内联同一分派循环，避免递归反复跨库，Core 回调保管帧、指令操作和异常对象。跨库只传不透明的同步调用上下文、块号与偏移。静态和移动端构建直接链接同一分派实现。JIT、profiler 和 debugger 通过各自的入口装配。动态组件静态链接 Rust std，发行时无需共享 libstd。静态归档提供 `z42_linked_components_init`，自定义组合可通过 `z42_component_register_static` 登记实际链接的后端。静态登记只保留进程寿命工厂。
+Core 提供 Rust 宿主使用的 rlib 和动态发行使用的 cdylib。Core 在执行前通过 `BaselineEngineApi` 装配 `z42_interp`（动态发现或静态登记），校验组件标识、接口版本和表布局，并随 VM 持有代码。普通运行、JIT 回退、断点调试与续体恢复共享同一套基线引擎。JIT、profiler 和 debugger 同样通过各自的纯 C ABI 入口装配。动态组件静态链接 Rust std，发行时无需共享 libstd。静态归档提供 `z42_linked_components_init`，自定义组合可通过 `z42_component_register_static` 登记实际链接的后端。静态登记只保留进程寿命工厂。
 
 桌面 SDK 的 native/ 包含Core、解释器、调试器、JIT、profiler、compression 和 crypto。嵌入 runtime 包按目标平台提供动态库或静态归档与 C 头文件，Windows 另含导入库。
 桌面 SDK 只安装 bin/z42vm[.exe]，它使用静态 std，native/ 不包含另一个 z42vm。显式 Z42_RUNTIME_LIBRARY 优先，否则定位可执行文件相对 native/ 或同目录 Core；不查 cwd/artifacts。Windows 以 DLL_LOAD_DIR 和 DEFAULT_DIRS 解析库旁依赖。Core 保活至进程退出，不创建转发子进程。Windows runtime 导入库仍供嵌入者动态链接使用。
@@ -153,11 +150,11 @@ Core 提供 Rust 宿主使用的 rlib 和动态发行使用的 cdylib。桌面�
 
 compression 不属于核心的必需依赖。原生包中的独立动态库在首次调用压缩内置函数时才加载；单纯初始化 VM 或执行其他代码不会装载它。静态宿主链接 libz42_compression.a 后，通过 z42_native_register_static("z42_compression", z42_compression_module) 登记模块入口；内部登记实现归 loader::linked_modules。未链接或未部署时，实际压缩调用返回明确的组件不可用错误。
 
-browser-wasm 默认最终模块显式启用 bundled-compression，保持现成 JavaScript 门面的能力。最终 WASM 的 Cargo 输出与静态组件图隔离，避免不同 workspace 的 LTO / bitcode 产物相互覆盖。随包提供的 libz42.a、libz42_profiler.a、libz42_compression.a 则用于项目自行组合：选择需要的库，在最终链接阶段登记组件，生成另一份 .wasm。运行时开关只能选择已链接能力，不能凭空加载未链接的原生库。每个组件的原生链接参数记录在包内 manifest.toml 的 [components.<stem>].link_flags（静态链接配方含 init 调用与归档顺序）；静态库必须使用同一批发布产物。
+browser-wasm 默认最终模块显式链接 `libz42_interp.a` 与 `libz42_compression.a`，保持现成 JavaScript 门面的能力。最终 WASM 的 Cargo 输出与静态组件图隔离，避免不同 workspace 的 LTO / bitcode 产物相互覆盖。随包提供的 `libz42.a`、`libz42_interp.a`、`libz42_profiler.a`、`libz42_compression.a` 则用于项目自行组合：选择需要的库，在最终链接阶段登记组件，生成另一份 .wasm。运行时开关只能选择已链接能力，不能凭空加载未链接的原生库。每个组件的原生链接参数记录在包内 manifest.toml 的 [components.<stem>].link_flags（静态链接配方含 init 调用与归档顺序）；静态库必须使用同一批发布产物。
 
-生产与开发使用相同组合方式：开发构建可以显式加入 profiler 或 debugger。profiler 提供 rlib、cdylib 和发布用静态归档。debugger 提供独立的 rlib 和 cdylib，桌面动态 Core 在进入或恢复帧时选择普通或调试循环。只有已安装调试器时才查询会话状态，普通循环在编译期消除逐指令探针。
+生产与开发使用相同组合方式：开发构建可以显式加入 profiler 或 debugger。profiler 提供 rlib、cdylib 和发布用静态归档。debugger 提供独立的 rlib 和 cdylib，`z42-interp` 在进入或恢复帧时按是否已安装调试器选择普通或调试循环，普通循环在编译期消除逐指令探针。
 
-桌面构建通过 `cargo z42-dynamic` 生成 Core 和其他组件，再用 `cargo z42-interp` 从同一解释器 crate 生成动态库。两次调用隔离 Cargo 特性，确保只有解释器库导出 `z42_interp_init`。日常构建由 `xtask build runtime` 执行这两步。
+桌面构建通过单次 `cargo z42-dynamic` 统一生成 Core 与全部独立组件（`z42_interp`、`z42_jit`、`z42_debugger`、`z42_profiler`、`z42_compression`、`z42_crypto`）。由于 Core 生产依赖中不包含任何具体执行后端，不会产生 Cargo 特性合并导致的入口符号泄漏。日常构建由 `xtask build runtime` 驱动。
 
 ## 5. 每 VM 生命周期
 

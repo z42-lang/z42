@@ -60,8 +60,8 @@ impl RuntimeLoader<'_> {
         declared: Vec<(String, ZpkgCandidate)>,
         initially_loaded: Vec<String>,
     ) {
-        let mut loader = LazyLoader::with_fusion_inputs(
-            search_dirs, main_pool_len, declared, initially_loaded, self.state.fusion_inputs,
+        let mut loader = LazyLoader::new(
+            search_dirs, main_pool_len, declared, initially_loaded,
         );
         // fix-crosspkg-static-call-cctor：加载器在类型入表时登记 cctor，须持有同一份 registry。
         loader.set_cctor_registry(Arc::clone(&self.metadata.cctors));
@@ -171,7 +171,7 @@ impl RuntimeLoader<'_> {
         self.reload_module(
             "LoadModule",
             |loader| loader.load_module_from_path(path),
-            || package::decode_program_file_with_fusion(&*self.state.vfs, path, self.state.fusion_inputs),
+            || package::decode_program_file(&*self.state.vfs, path),
         )
     }
 
@@ -181,7 +181,7 @@ impl RuntimeLoader<'_> {
         self.reload_module(
             "LoadBytecodeInMemory",
             |loader| loader.load_module_from_bytes(raw),
-            || package::decode_program_bytes_with_fusion(raw, self.state.fusion_inputs),
+            || package::decode_program_bytes(raw),
         )
     }
 
@@ -202,7 +202,7 @@ impl RuntimeLoader<'_> {
             let module = decode()?;
             // Host callbacks can re-enter the runtime. Resolve without its registry lock.
             let dependencies = eager::load_resolved_dependencies(
-                &**resolver, &module, None, &mut loaded_names, self.state.fusion_inputs,
+                &**resolver, &module, None, &mut loaded_names,
             )?;
             Ok::<_, anyhow::Error>((module, dependencies))
         }).transpose();

@@ -16,6 +16,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 object_args_raw,
                 site_ptr,
                 ctor_known,
+                ..
             } => {
                 let d = self.ri(dst);
                 let (cp, cl) = self.span_val(class_name);
@@ -79,6 +80,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 field_reader_entry_ptr,
                 linear_offset,
                 str_intrinsic,
+                ..
             } => {
                 let args_slice = unsafe { args.as_slice() };
                 if let Some(k) = self.str_intrinsic_of_vcall(str_intrinsic, obj, mta, args_slice) {
@@ -139,6 +141,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 field_id,
                 cell_ptr,
                 epoch_ptr,
+                ..
             } => self.emit_static_get(dst, field, field_id, cell_ptr, epoch_ptr),
             IrInsn::StaticSet {
                 val,
@@ -146,6 +149,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 field_id,
                 cell_ptr,
                 epoch_ptr,
+                ..
             } => self.emit_static_set(val, field, field_id, cell_ptr, epoch_ptr),
             _ => return Err("tr_object: unexpected opcode in category dispatch".to_string()),
         }

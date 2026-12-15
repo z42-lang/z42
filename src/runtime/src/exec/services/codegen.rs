@@ -123,6 +123,7 @@ pub(crate) fn vm_layout() -> &'static VmLayout {
         arr_mode_i64: ArrayMode::I64 as u8,
         arr_mode_chars: ArrayMode::Chars as u8,
         arr_mode_f64: ArrayMode::F64 as u8,
+        arr_mode_ref: ArrayMode::Ref as u8,
 
         str_handle_addr_mask: str_layout::HANDLE_ADDR_MASK,
         str_len_offset: str_layout::LEN_OFFSET,

@@ -18,17 +18,17 @@ pub(crate) fn prepare_program(
 ) -> Result<()> {
     let selected = backends.components(mode, components, ctx.loader().native_loading())?;
     let mut roles = Vec::new();
-    #[cfg(feature = "component-interp")]
+    #[cfg(feature = "interp")]
     let selected = {
         use z42_abi::component::INTERP_COMPONENT;
-        // Desktop requires a provider. Portable archives keep their built-in
-        // fallback and must never probe the filesystem for an optional interpreter.
-        if cfg!(feature = "external-interp") || super::static_factories::find(INTERP_COMPONENT).is_some() {
-            roles.push((ExecutionRole::Baseline, INTERP_COMPONENT));
-            super::backends::select(selected, &BackendSource::Auto, INTERP_COMPONENT, "interpreter", ctx.loader().native_loading())?
-        } else {
-            selected
-        }
+        roles.push((ExecutionRole::Baseline, INTERP_COMPONENT));
+        super::backends::select(
+            selected,
+            &BackendSource::Auto,
+            INTERP_COMPONENT,
+            "interpreter",
+            ctx.loader().native_loading(),
+        )?
     };
     if mode == ExecMode::Jit {
         roles.push((ExecutionRole::Optimizing, crate::components::abi::JIT_COMPONENT));
@@ -72,18 +72,12 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
     if !execution_registered(ctx, ExecMode::Interp) {
         #[cfg(feature = "interp")]
         {
-            #[cfg(feature = "component-interp")]
-            if let Some(code) = components.execution_code(ExecutionRole::Baseline) {
-                use z42_abi::component::{InterpreterApi, InterpreterSlices, INTERP_COMPONENT};
-                let api = components.lease::<InterpreterApi>(INTERP_COMPONENT, ctx.core_arc())?
-                    .ok_or_else(|| anyhow::anyhow!("missing interpreter interface"))?;
-                ctx.core().exec().engines.retain_code(code);
-                let slices = components.lease::<InterpreterSlices>(INTERP_COMPONENT, ctx.core_arc())?.is_some();
-                let driver = crate::exec::engine::InterpreterDriver { api: *api, slices };
-                ctx.core().exec().engines.interpreter.set(driver)
-                    .map_err(|_| anyhow::anyhow!("interpreter already attached"))?;
-            }
-            ctx.core().exec().engines.register_baseline(&crate::exec::interp::engine::ENGINE)?;
+            let lease = components.baseline_engine(ctx.core_arc())?
+                .ok_or_else(|| anyhow::anyhow!("baseline component does not provide BaselineEngineApi"))?;
+            let code = components.execution_code(ExecutionRole::Baseline)
+                .ok_or_else(|| anyhow::anyhow!("baseline component has no code lease"))?;
+            ctx.core().exec().engines.retain_code(code);
+            ctx.core().exec().engines.register_baseline_engine(*lease, lease.context())?;
         }
         #[cfg(not(feature = "interp"))]
         {
@@ -108,10 +102,13 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
 
 pub(crate) fn engine_registry() -> crate::exec::EngineRegistry {
     #[cfg(all(test, feature = "interp"))]
-    let baseline = Some(&crate::exec::interp::engine::ENGINE as &'static dyn crate::exec::engine::BaselineEngine);
+    {
+        crate::exec::EngineRegistry::with_test_baseline()
+    }
     #[cfg(not(all(test, feature = "interp")))]
-    let baseline = None;
-    crate::exec::EngineRegistry::new(baseline)
+    {
+        crate::exec::EngineRegistry::new()
+    }
 }
 /// Resolve an explicitly registered debugger or load the colocated component.
 ///

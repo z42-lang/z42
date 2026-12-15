@@ -24,6 +24,7 @@ int _componentWasmVerify(string root, string pkg, string zbc, string work) {
             .Arg("--allow-undefined").Arg("-z").Arg("stack-size=16777216").Arg(obj);
         if (compression) { link = link.Arg(Path.Join(native, "libz42_compression.a")); }
         if (profiler) { link = link.Arg(Path.Join(native, "libz42_profiler.a")); }
+        link = link.Arg(Path.Join(native, "libz42_interp.a"));
         link = link.Arg(Path.Join(native, "libz42.a")).Arg("-o").Arg(wasm);
         // rustc normally supplies this for its bundled linker on macOS.
         if (Platform.IsMacOS()) { link = link.Env("DYLD_LIBRARY_PATH", Path.Join(sysroot, "lib")); }

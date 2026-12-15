@@ -438,4 +438,8 @@ fn resolve_struct_path_on_owner(
     resolve_struct_path(ctx, &actual_name, path, project).or(declared)
 }
 
+#[cfg(all(test, z42_test_facade))]
+#[path = "structs_tests.rs"]
+mod structs_tests;
+
 

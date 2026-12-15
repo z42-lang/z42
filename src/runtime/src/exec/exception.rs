@@ -135,8 +135,8 @@ pub fn read_stack_trace(value: &Value, ctx: &VmContext, module: &Module) -> Opti
 /// thrown value's display form with its `StackTrace` field if it's an
 /// Exception subclass that has one populated.
 ///
-/// Used by [`crate::interp::run`] / [`crate::interp::run_returning`] /
-/// [`crate::interp::run_with_static_init`] in their `Thrown` arm so all
+/// Used by [`crate::exec::engine::run`] / [`crate::exec::engine::run_returning`]
+/// in their `Thrown` arm so all
 /// three entry points produce consistent uncaught output.
 pub fn format_uncaught(value: &Value, ctx: &VmContext, module: &Module) -> String {
     let header = match read_message(value, ctx, module) {

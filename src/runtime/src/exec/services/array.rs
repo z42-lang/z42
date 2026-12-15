@@ -16,10 +16,13 @@ use super::{
     raise_op_error, record_internal_error, val_to_abi, vm_ref,
 };
 
+#[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn array_new(
     thread: ThreadHandle,
     size_val: AbiValue,
     elem_tag: u8,
+    stack_alloc: u8,
+    frame_id_ptr: *mut u32,
     elem_type_raw: *const c_void,
     tp_index: i32,
     tp_kind: u8,
@@ -51,6 +54,8 @@ unsafe extern "C" fn array_new(
         _ => (None, None),
     };
     let len = abi_to_val(size_val);
+    let stack_frame = (stack_alloc != 0 && crate::exec::stack_alloc::stack_alloc_enabled(ctx))
+        .then(|| move || unsafe { lazy_frame_id(ctx, frame_id_ptr) });
     match objops::array_new(
         ctx,
         &len,
@@ -59,7 +64,7 @@ unsafe extern "C" fn array_new(
         tp_kind != 0,
         tp_prim,
         bound,
-        None::<fn() -> u32>,
+        stack_frame,
     ) {
         Ok(arr) => {
             *out_val = val_to_abi(arr);
@@ -69,12 +74,15 @@ unsafe extern "C" fn array_new(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn array_new_lit(
     thread: ThreadHandle,
     regs_ptr: *const AbiValue,
     regs_len: usize,
     elems_ptr: *const u32,
     elems_len: usize,
+    stack_alloc: u8,
+    frame_id_ptr: *mut u32,
     elem_type_raw: *const c_void,
     mta: AbiOpaqueSpan,
     recv0: *const AbiValue,
@@ -108,7 +116,9 @@ unsafe extern "C" fn array_new_lit(
     let mta_slice = unsafe { opaque_mta(mta) };
     let recv_ref = unsafe { recv0.cast::<Value>().as_ref() };
     let element_type = objops::array_elem_for_activation(ctx, raw_et, mta_slice, || recv_ref);
-    match objops::array_new_lit(ctx, vals, element_type, None::<fn() -> u32>) {
+    let stack_frame = (stack_alloc != 0 && crate::exec::stack_alloc::stack_alloc_enabled(ctx))
+        .then(|| move || unsafe { lazy_frame_id(ctx, frame_id_ptr) });
+    match objops::array_new_lit(ctx, vals, element_type, stack_frame) {
         Ok(arr) => {
             *out_val = val_to_abi(arr);
             ComponentStatus::OK
@@ -190,10 +200,7 @@ unsafe extern "C" fn array_get_frame(
             unsafe { native_regs_mut(frame)[dst as usize] = v };
             0
         }
-        Err(err) => {
-            let _ = raise_op_error(ctx, active_module(ctx), err);
-            1
-        }
+        Err(err) => super::status_to_frame_rc(raise_op_error(ctx, active_module(ctx), err)),
     }
 }
 
@@ -221,14 +228,11 @@ unsafe extern "C" fn array_set_frame(
             val
         };
         let _ = record_internal_error(ctx, anyhow::anyhow!("undefined register %{missing}"));
-        return 1;
+        return 4;
     };
     match objops::array_set(ctx, a, i, v) {
         Ok(()) => 0,
-        Err(err) => {
-            let _ = raise_op_error(ctx, active_module(ctx), err);
-            1
-        }
+        Err(err) => super::status_to_frame_rc(raise_op_error(ctx, active_module(ctx), err)),
     }
 }
 
@@ -288,10 +292,7 @@ unsafe extern "C" fn array_new_frame(
             unsafe { native_regs_mut(frame)[dst as usize] = arr };
             0
         }
-        Err(err) => {
-            let _ = raise_op_error(ctx, active_module(ctx), err);
-            1
-        }
+        Err(err) => super::status_to_frame_rc(raise_op_error(ctx, active_module(ctx), err)),
     }
 }
 

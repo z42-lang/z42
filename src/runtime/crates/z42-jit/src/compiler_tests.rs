@@ -36,15 +36,7 @@ fn compile_pair(compiler: &mut LazyCompiler) {
         name: AbiStr::from_str("test_body"),
         blocks_ptr: &block,
         blocks_len: 1,
-        max_reg: 0,
-        reg_types_ptr: std::ptr::null(),
-        reg_types_len: 0,
-        insns_ptr: std::ptr::null(),
-        insns_len: 0,
-        exceptions_ptr: std::ptr::null(),
-        exceptions_len: 0,
-        barrier_mode_ptr: std::ptr::null(),
-        barrier_promo_ptr: std::ptr::null(),
+        ..IrFunction::EMPTY
     };
     assert!(compiler.compile_fn(&ir, Some(1)).is_err());
     assert!(compiler.finalized.is_empty());

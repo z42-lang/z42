@@ -241,12 +241,18 @@ unsafe impl ComponentInterface for OptimizingEngineApi {
 
 /// Generic baseline execution engine interface (maps 1:1 to `ExecutionRole::Baseline`).
 ///
-/// Implemented by `z42-interp` (Phase 3) so Core drives all execution through a
-/// single engine-agnostic boundary.
+/// Implemented by `z42-interp` so Core drives all execution through a single
+/// engine-agnostic C ABI boundary.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct BaselineEngineApi {
     pub header: ApiHeader,
+    /// Create one baseline engine state bound to this VM's component `instance`.
+    pub create_engine: unsafe extern "C" fn(
+        instance: InstanceHandle,
+        out_engine: *mut EngineHandle,
+    ) -> ComponentStatus,
+    pub destroy_engine: unsafe extern "C" fn(engine: EngineHandle),
     pub invoke: unsafe extern "C" fn(
         engine: EngineHandle,
         thread: ThreadHandle,
@@ -256,57 +262,29 @@ pub struct BaselineEngineApi {
         mta: AbiOpaqueSpan,
         out_outcome: *mut AbiExecOutcome,
     ) -> ComponentStatus,
-    pub resume: unsafe extern "C" fn(
+    /// Resume a suspended activation whose registers were restored by Core.
+    ///
+    /// When `is_throw == 0`, execution resumes at `(start_block, start_instr)`.
+    /// When `is_throw != 0`, `thrown_val` is dispatched to exception handlers at `start_block`.
+    pub resume_frame: unsafe extern "C" fn(
         engine: EngineHandle,
         thread: ThreadHandle,
         module: ModuleHandle,
-        continuation_ptr: *const c_void,
-        meta_ptr: *const c_void,
-        incoming_ptr: *const c_void,
+        func: FuncHandle,
+        regs_ptr: *const crate::types::AbiValue,
+        regs_len: usize,
+        frame_id: u32,
+        mta: AbiOpaqueSpan,
+        start_block: u32,
+        start_instr: u32,
+        is_throw: u8,
+        thrown_val: crate::types::AbiValue,
         out_outcome: *mut AbiExecOutcome,
-    ) -> ComponentStatus,
-    /// Optionally bind an optimizing engine so hot calls and loop back-edges can tier up / OSR.
-    pub attach_optimizing: unsafe extern "C" fn(
-        engine: EngineHandle,
-        opt_api: *const OptimizingEngineApi,
-        opt_handle: EngineHandle,
     ) -> ComponentStatus,
 }
 unsafe impl ComponentInterface for BaselineEngineApi {
     // ASCII "z42.eng.base.v1\0"
     const ID: InterfaceId = InterfaceId::new(0x7a34322e656e672e626173652e763100);
-    const VERSION: u32 = 1;
-}
-
-// ── Transitional interpreter / JIT compiler APIs (retired in Phase 2 & 3) ───
-
-/// Execute one basic block in a borrowed activation. Return the next block
-/// or INTERP_STOP after storing an outcome (including errors) in the host.
-/// The driver calls synchronously on the same thread and retains no pointers.
-pub type InterpBlock = unsafe extern "C" fn(*mut c_void, usize, usize) -> usize;
-pub const INTERP_STOP: usize = usize::MAX;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct InterpreterApi {
-    pub header: ApiHeader,
-    pub execute: unsafe extern "C" fn(*mut c_void, usize, usize, InterpBlock),
-}
-unsafe impl ComponentInterface for InterpreterApi {
-    const ID: InterfaceId = InterfaceId::new(0x7a34322e696e746572702e6c6f6f7000);
-    const VERSION: u32 = 1;
-}
-
-/// Optional interpreter capability. The driver accepts the next PC after a
-/// bounded sequence of blocks. Without this opt-in, InterpBlock stays single-step.
-/// The host may always execute fewer blocks (e.g. while debugging).
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct InterpreterSlices {
-    pub header: ApiHeader,
-}
-unsafe impl ComponentInterface for InterpreterSlices {
-    const ID: InterfaceId = InterfaceId::new(0x7a34322e696e746572702e736c696365);
     const VERSION: u32 = 1;
 }
 

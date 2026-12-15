@@ -24,10 +24,9 @@ impl RuntimeLoader<'_> {
         if self.state.context_registry.lock().context_state(context) != Some(ContextState::Active) {
             return Err(ContextLoadError::Inactive);
         }
-        let decoded = crate::loader::package::decode_program_file_with_fusion(
+        let decoded = crate::loader::package::decode_program_file(
             self.state.vfs.as_ref(),
             path,
-            self.state.fusion_inputs,
         )
         .map_err(ContextLoadError::Decode)?;
         let name = std::path::Path::new(path)

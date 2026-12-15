@@ -292,6 +292,7 @@ pub(crate) unsafe extern "C" fn jit_native_module(
                 ptr: module_ptr,
                 len: module_len,
             },
+            AbiStr::EMPTY,
             AbiStr {
                 ptr: name_ptr,
                 len: name_len,

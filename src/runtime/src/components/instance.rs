@@ -269,6 +269,15 @@ impl VmComponents {
         }
         Ok(result)
     }
+    pub(super) fn baseline_engine(
+        &self,
+        core: Arc<VmCore>,
+    ) -> Result<Option<ComponentLease<z42_abi::component::BaselineEngineApi>>> {
+        match self.execution.provider(ExecutionRole::Baseline) {
+            Some(id) => self.lease(id, core),
+            None => Ok(None),
+        }
+    }
     pub(super) fn optimizing_engine(
         &self,
         core: Arc<VmCore>,

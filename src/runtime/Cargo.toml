@@ -25,7 +25,6 @@ crate-type = ["rlib", "cdylib"]
 cc = "1"
 
 [dependencies]
-z42-interp = { path = "crates/z42-interp" }
 z42-zpkg = { path = "crates/z42-zpkg" }
 # Custom allocators belong to final static embedding executables.
 mimalloc = { version = "0.1", optional = true }
@@ -61,7 +60,7 @@ cli = []
 desktop-dynamic = ["desktop-debugger", "jit", "shared-core", "repl"]
 desktop-static  = ["static-embedding", "interp", "jit", "native-interop", "net"]
 # One portable Core supports both ordinary execution and an explicitly registered debugger.
-portable-static = ["static-embedding", "component-interp", "debugger-hooks"]
+portable-static = ["static-embedding", "interp", "debugger-hooks"]
 ios-static      = ["portable-static", "ios"]
 iossim-static   = ["portable-static", "ios", "jit"]
 android-static  = ["portable-static", "android"]
@@ -76,8 +75,6 @@ z42-test-fixtures    = []
 jit-test-support     = []
 static-embedding = []
 interp = []
-component-interp = ["interp"]
-external-interp = ["component-interp", "component-loading"]
 shared-core = ["component-loading"]
 jit                  = ["z42-jit/jit"]
 component-loading    = ["dep:libloading"]
@@ -102,6 +99,7 @@ signal-hook-registry = "1.4"
 # Backends depend on this runtime. Only final examples/tests link their rlibs here;
 # the production runtime has no dependency on a concrete execution backend.
 [dev-dependencies]
+z42-interp = { path = "crates/z42-interp" }
 z42-compression = { path = "crates/z42-compression", default-features = false }
 # Tests audit the script descriptors of the independent libraries in every feature graph.
 z42-crypto = { path = "crates/z42-crypto", default-features = false }

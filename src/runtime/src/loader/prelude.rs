@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use super::{
     decode::decode_program_file_cached, dependency_candidates::version_mismatch_hint,
-    fusion_inputs::FusionInputSource, ImageCache, DecodedProgram,
+    ImageCache, DecodedProgram,
 };
 use crate::pal::fs::Vfs;
 
@@ -31,7 +31,6 @@ pub(crate) fn load_prelude(
     search_dirs: &[PathBuf],
     cache: Option<&ImageCache>,
     entry_is_prelude: bool,
-    fusion: FusionInputSource,
 ) -> anyhow::Result<Option<LoadedPrelude>> {
     if entry_is_prelude {
         return Ok(None);
@@ -42,7 +41,7 @@ pub(crate) fn load_prelude(
         tried_candidate = true;
         let canonical_path = path.canonicalize().unwrap_or_else(|_| path.clone());
         let path_str = path.to_string_lossy();
-        match decode_program_file_cached(fs, &path_str, cache, fusion) {
+        match decode_program_file_cached(fs, &path_str, cache) {
             Ok(decoded) => {
                 crate::tracing::debug!("loaded stdlib z42.core from {path_str}");
                 return Ok(Some(LoadedPrelude {

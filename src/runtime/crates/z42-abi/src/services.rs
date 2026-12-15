@@ -140,11 +140,53 @@ pub struct FrameService {
         block: u32,
         instr: u32,
     ),
+    /// Combined baseline-frame prologue: stamps `caller_pc` (when `!= u32::MAX`) onto the
+    /// caller's top frame, pushes the callee frame, checks the native stack guard, and probes
+    /// whether a debugger is active (writing `out_dbg_depth` if active).
+    /// Returns `0` = ok (no debugger), `1` = ok (debugger active), `2` = stack overflow
+    /// (frame was pushed and must still be popped), `3` = invalid argument.
+    pub enter_interp_frame: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        func: FuncHandle,
+        regs_buf: *const AbiRegBuffer,
+        caller_pc: u32,
+        out_dbg_depth: *mut usize,
+    ) -> u8,
+    /// Populate managed stack trace on a thrown exception object (idempotent).
+    pub populate_stack_trace: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        exc: AbiValue,
+    ),
+    /// Pair of `enter_interp_frame` when it returned `1`; calls `execution_finished` when `depth == 1`.
+    pub debugger_leave: unsafe extern "C" fn(thread: ThreadHandle, depth: usize),
+    /// Format an internal error with source location `(func, block, instr)` into the thread's pending fatal error.
+    pub locate_error: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        func: FuncHandle,
+        block: u32,
+        instr: u32,
+        msg: AbiStr,
+    ),
+    /// Capture an async suspension frame (`__async_suspend` when `is_await_task == 0`, `__await_task` when `!= 0`).
+    pub capture_suspend: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        func: FuncHandle,
+        block: u32,
+        instr: u32,
+        dst: u32,
+        is_await_task: u8,
+        args_ptr: *const u32,
+        args_len: usize,
+        regs_ptr: *const AbiValue,
+        regs_len: usize,
+        mta: AbiOpaqueSpan,
+    ) -> ComponentStatus,
 }
 unsafe impl ComponentInterface for FrameService {
     // ASCII "z42.svc.frame.v1"
     const ID: InterfaceId = InterfaceId::new(0x7a34322e7376632e6672616d652e7631);
-    const VERSION: u32 = 2;
+    const VERSION: u32 = 3;
 }
 
 // ── 3. ObjectService ────────────────────────────────────────────────────────
@@ -317,6 +359,8 @@ pub struct ArrayService {
         thread: ThreadHandle,
         size_val: AbiValue,
         elem_tag: u8,
+        stack_alloc: u8,
+        frame_id_ptr: *mut u32,
         elem_type_raw: *const c_void,
         tp_index: i32,
         tp_kind: u8,
@@ -331,6 +375,8 @@ pub struct ArrayService {
         regs_len: usize,
         elems_ptr: *const u32,
         elems_len: usize,
+        stack_alloc: u8,
+        frame_id_ptr: *mut u32,
         elem_type_raw: *const c_void,
         mta: AbiOpaqueSpan,
         recv0: *const AbiValue,
@@ -407,7 +453,7 @@ pub struct ArrayService {
 unsafe impl ComponentInterface for ArrayService {
     // ASCII "z42.svc.array.v1"
     const ID: InterfaceId = InterfaceId::new(0x7a34322e7376632e61727261792e7631);
-    const VERSION: u32 = 2;
+    const VERSION: u32 = 3;
 }
 
 // ── 5. StructService ────────────────────────────────────────────────────────
@@ -500,7 +546,7 @@ pub struct StructService {
         thread: ThreadHandle,
         module: ModuleHandle,
         op: RefOpKind,
-        frame_id: u32,
+        frame_id_ptr: *mut u32,
         a: AbiValue,
         b: AbiValue,
         slot_or_idx: u32,
@@ -511,7 +557,7 @@ pub struct StructService {
 unsafe impl ComponentInterface for StructService {
     // ASCII "z42.svc.struct.1"
     const ID: InterfaceId = InterfaceId::new(0x7a34322e7376632e7374727563742e31);
-    const VERSION: u32 = 2;
+    const VERSION: u32 = 3;
 }
 
 // ── 6. DispatchService ──────────────────────────────────────────────────────
@@ -551,7 +597,7 @@ pub struct AbiLoweredIr {
 }
 
 /// Core-side function IR lowering/preparation, call/vcall resolution, barriers,
-/// forwarder folding, builtins, native FFI, and baseline fallback.
+/// forwarder folding, builtins, native FFI, tier handoff, and baseline fallback.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct DispatchService {
@@ -682,6 +728,26 @@ pub struct DispatchService {
         mta_ptr: *const c_void,
         mta_len: usize,
     ) -> u8,
+    /// Baseline-engine `VCall` resolver/dispatcher: handles field-reader cache, `VCallIC`,
+    /// immediates, `StructValueEq`, `[Native]` forwarder fold, and optimizing-tier handoff
+    /// in one call; returns `0` = done (`frame.regs[dst]` written, including when a callee
+    /// suspended so the caller proceeds to `__async_suspend`), `1` = exception pending,
+    /// `3` = invoke local baseline callee (`out_callee` + `out_this` set), `4` = fatal error.
+    pub vcall_interp: unsafe extern "C" fn(
+        frame: *mut NativeFrame,
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        dst: u32,
+        obj: u32,
+        method: AbiStr,
+        args_ptr: *const u32,
+        argc: usize,
+        ic_ptr: *const c_void,
+        caller_offset: u32,
+        mta: AbiOpaqueSpan,
+        out_callee: *mut FuncHandle,
+        out_this: *mut AbiValue,
+    ) -> u8,
     /// Decode a `FuncRef` or `Closure` value for `CallIndirect`.
     pub decode_indirect: unsafe extern "C" fn(
         thread: ThreadHandle,
@@ -719,11 +785,13 @@ pub struct DispatchService {
         args_ptr: *const u32,
         argc: usize,
     ) -> u8,
-    /// Dispatch a native module function (`CallNative`) from caller registers.
+    /// Dispatch a native module function (`type_name.is_empty()`) or typed libffi C ABI call
+    /// (`!type_name.is_empty()`) from caller registers.
     pub call_native: unsafe extern "C" fn(
         thread: ThreadHandle,
         module: ModuleHandle,
         mod_name: AbiStr,
+        type_name: AbiStr,
         symbol: AbiStr,
         regs_ptr: *const AbiValue,
         regs_len: usize,
@@ -731,14 +799,40 @@ pub struct DispatchService {
         arg_indices_len: usize,
         out_val: *mut AbiValue,
     ) -> ComponentStatus,
+    /// Report unimplemented `CallNativeVtable` opcode (sets fatal internal error).
+    pub call_native_vtable: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        vtable_slot: u32,
+    ) -> ComponentStatus,
     /// Pin or unpin a managed `String` / `Array<u8>` view for native FFI.
     pub pin_op: unsafe extern "C" fn(
         thread: ThreadHandle,
+        module: ModuleHandle,
         op: PinOpKind,
-        frame_id: u32,
+        frame_id_ptr: *mut u32,
         val: AbiValue,
         out_val: *mut AbiValue,
     ) -> ComponentStatus,
+    /// Return the installed optimizing tier's OSR threshold (`0` if no optimizing tier is active).
+    pub tier_osr_threshold: unsafe extern "C" fn(thread: ThreadHandle) -> u32,
+    /// Speculatively hand off a call from baseline to the installed optimizing tier (if any).
+    pub try_tier_invoke: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        target_kind: crate::types::AbiTierTargetKind,
+        site_id: usize,
+        func: FuncHandle,
+        args: *const AbiCallArgs,
+        mta: AbiOpaqueSpan,
+        out_outcome: *mut AbiExecOutcome,
+    ) -> crate::types::AbiTryStatus,
+    /// Speculatively hand off a hot loop back-edge from baseline to the installed optimizing tier (OSR).
+    pub try_tier_osr: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        func: FuncHandle,
+        loop_header: usize,
+        state: *const crate::types::AbiOsrState,
+        out_outcome: *mut AbiExecOutcome,
+    ) -> crate::types::AbiTryStatus,
     /// Invoke a function directly on this VM's registered baseline engine.
     pub invoke_baseline: unsafe extern "C" fn(
         thread: ThreadHandle,
@@ -764,7 +858,7 @@ pub struct DispatchService {
 unsafe impl ComponentInterface for DispatchService {
     // ASCII "z42.svc.disp.v1\0"
     const ID: InterfaceId = InterfaceId::new(0x7a34322e7376632e646973702e763100);
-    const VERSION: u32 = 2;
+    const VERSION: u32 = 3;
 }
 
 // ── 7. CodegenService ───────────────────────────────────────────────────────

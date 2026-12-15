@@ -82,8 +82,8 @@ Process _rtCargoArgs(Process build, string root, string rid, bool shared, bool p
     string group = providers ? "providers" : platform;
     string form = shared ? "dynamic" : "static";
     var recipe = recipes.Get(group);
+    if (!recipe.ContainsKey(form)) { throw new CliException("missing runtime recipe: " + group + "/" + form); }
     string features = _rtStr(recipe, form, "");
-    if (features.Length == 0) { throw new CliException("missing runtime recipe: " + group + "/" + form); }
     int count = 0;
     foreach (var lib in _rtLibsForRid(root, rid)) {
         if ((!shared && lib.Provider != providers) || !_rtHasForm(lib, form)) { continue; }
@@ -96,7 +96,8 @@ Process _rtCargoArgs(Process build, string root, string rid, bool shared, bool p
     if (!providers) { build = build.Arg("--no-default-features"); }
     string config = _rtStr(recipe, form + "_config", "");
     if (config.Length > 0) { build = build.Arg("--config").Arg(config); }
-    return build.Arg("--features").Arg(features);
+    if (features.Length > 0) { build = build.Arg("--features").Arg(features); }
+    return build;
 }
 
 Process _componentPlatformGraph(string root, string rid, string profile, bool shared, bool providers = false) {

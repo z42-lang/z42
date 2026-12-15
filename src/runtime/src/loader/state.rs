@@ -2,13 +2,12 @@
 use parking_lot::{Mutex, RwLock};
 use std::sync::{Arc, atomic::AtomicUsize};
 use crate::pal::fs::Vfs;
-use super::{LazyLoader, contexts::ContextRegistry, fusion_inputs::FusionInputSource};
+use super::{LazyLoader, contexts::ContextRegistry};
 
 pub struct LoaderState {
     native_loading: std::sync::OnceLock<super::NativeLoading>,
     pub(super) file_resolver: std::sync::OnceLock<Arc<dyn super::FileResolver>>,
     pub(super) missing_sdk_hint: std::sync::OnceLock<Box<str>>,
-    pub(crate) fusion_inputs: FusionInputSource,
     /// Shared reads are sufficient after symbol registration; loading takes the write lock.
     pub lazy_loader: RwLock<Option<LazyLoader>>,
     /// Owner type names queued by resolution, drained before use.
@@ -31,12 +30,11 @@ impl LoaderState {
         self.native_loading.get_or_init(Default::default)
     }
 
-    pub(crate) fn new(vfs: Arc<dyn Vfs>, fusion_inputs: FusionInputSource) -> Self {
+    pub(crate) fn new(vfs: Arc<dyn Vfs>) -> Self {
         Self {
             native_loading: Default::default(),
             file_resolver: Default::default(),
             missing_sdk_hint: Default::default(),
-            fusion_inputs,
             lazy_loader: RwLock::new(None),
             pending_type_loads: Mutex::new(Vec::new()),
             pending_type_load_count: AtomicUsize::new(0),

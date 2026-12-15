@@ -112,6 +112,7 @@ fn literal_alias_and_managed_index_failure_allow_subsequent_read() {
     let regs = [AbiValue::from_i64(42), AbiValue::from_i64(1), AbiValue::from_i64(7)];
     let elems = [0u32];
     let mut arr = AbiValue::NULL;
+    let mut frame_id = 0u32;
     let st = unsafe {
         (arr_svc().array_new_lit)(
             thread,
@@ -119,6 +120,8 @@ fn literal_alias_and_managed_index_failure_allow_subsequent_read() {
             regs.len(),
             elems.as_ptr(),
             elems.len(),
+            0,
+            &mut frame_id,
             ElemType::intern("int").as_raw().cast(),
             AbiOpaqueSpan::EMPTY,
             core::ptr::null(),
@@ -134,7 +137,6 @@ fn literal_alias_and_managed_index_failure_allow_subsequent_read() {
     assert!(!crate::exec::stack_guard::is_fatal(&vm));
     assert!(vm.exec().take_exception().is_some());
 
-    let mut frame_id = 0u32;
     let mut out = AbiValue::NULL;
     let st_get = unsafe {
         (arr_svc().array_get)(thread, arr, AbiValue::from_i64(0), 0, &mut frame_id, &mut out)
@@ -147,12 +149,15 @@ fn literal_alias_and_managed_index_failure_allow_subsequent_read() {
 fn array_new_invalid_size_raises_managed_exception() {
     let vm = VmContext::new();
     let thread = (&*vm as *const VmContext).cast();
+    let mut frame_id = 0u32;
     let mut out = AbiValue::NULL;
     let st = unsafe {
         (arr_svc().array_new)(
             thread,
             AbiValue::from_i64(-1),
             0,
+            0,
+            &mut frame_id,
             ElemType::intern("int").as_raw().cast(),
             -1,
             0,

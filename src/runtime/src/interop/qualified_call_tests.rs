@@ -126,7 +126,7 @@ fn interpreter_module_calls_preserve_provider_void_and_null_without_typed_ffi() 
     ] {
         let module = script(provider, name);
         let ctx = VmContext::new(); register(&ctx);
-        assert_eq!(crate::interp::run_returning(&ctx, &module, &module.functions[0], &[]).unwrap(), Some(expected));
+        assert_eq!(crate::exec::engine::run_returning(&ctx, &module, &module.functions[0], &[]).unwrap(), Some(expected));
         assert_eq!(ctx.counters().native_calls.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 }

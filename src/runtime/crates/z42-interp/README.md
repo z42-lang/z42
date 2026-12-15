@@ -2,29 +2,28 @@
 
 ## 职责
 
-根据已解码的字节码和跳转目标，在加载期为解释器生成块尾融合计划，在执行期解码未融合的终结指令。默认只依赖 `z42-zpkg`，不持有 VM、堆、寄存器或线程状态。桌面动态库通过 [同一 crate 的可选 ABI 入口](src/component.rs) 驱动基本块循环，移动和浏览器静态宿主可通过 `libz42_interp.a` 登记同一 ABI 工厂，默认使用内置分派函数。帧访问仍在 [exec/interp](../../src/exec/interp/README.md)。
+独立 Tier 2 纯 C ABI 基线字节码解释器组件，仅依赖 `z42-abi`（零 `z42` Core 或 `z42-zpkg` 依赖）。通过单入口 `z42_interp_init` 暴露 `BaselineEngineApi`，在装配时向 Core 查询 6 张无状态域服务表（`FrameService` / `ObjectService` / `ArrayService` / `StructService` / `DispatchService` / `CodegenService`），并直接共享 `z42_abi::scalar` 与共享扁平 IR（`IrFunction` / `IrInsn`）。
 
-桌面组件通过可选的 `InterpreterSlices` 声明支持一次回调执行一组基本块。普通入口每次最多执行 64 块，调试会话和只提供 `InterpreterApi` 的组件仍一次执行一块。嵌套调用直接使用进程内循环。两种分派都只在恢复后的第一块使用指令偏移，回边仍逐次检查安全点和 OSR。
+普通运行、JIT 回落、OSR / 分层升级、断点调试与异步续体恢复共享同一套执行引擎，支持所有平台（桌面动态/静态、Android、iOS、iOS Sim、browser-wasm）。
 
 ## 功能索引
 
-- [src/control.rs](src/control.rs) 按终结指令选择跳转目标、返回寄存器或异常寄存器。条件读取和缺失标签解析由调用方提供。
-- [src/control_tests.rs](src/control_tests.rs) 覆盖索引命中、目标形态不匹配、错误传播和寄存器保留。
-- [src/lib.rs](src/lib.rs) 定义 `SuperInstr`、单块识别规则和按块排列的 `plan_tails`。无法解析跳转目标时保留空位，避免计划索引与基本块错位。
-- [src/fusion_tests.rs](src/fusion_tests.rs) 覆盖比较与加法融合、无符号数、缺失类型和未解析的分支。
-- 配置开关和诊断输出归加载器，链接后的函数持有计划，执行器决定是否使用融合路径。
+- [src/lib.rs](src/lib.rs) 与 [src/component.rs](src/component.rs)：导出 `z42_interp_init`，提供 `BaselineEngineApi`（`create_engine` / `destroy_engine` / `invoke` / `resume_frame`）。
+- [src/fusion.rs](src/fusion.rs) 与 [src/fusion_tests.rs](src/fusion_tests.rs)：直接基于扁平 `IrFunction` 生成 `SuperInstr` 块尾融合计划（`CmpBr` / `AddBr`），支持 `Z42_NO_FUSION` / `Z42_NO_TYPED_FUSION` / `Z42_FUSION_DEBUG`。
+- [src/runtime/mod.rs](src/runtime/mod.rs) 与 [src/runtime/frame.rs](src/runtime/frame.rs)：`ServiceBundle`、`BaselineEngine`（单调 `engine_id` + 无锁 TLS 计划缓存）与 `InterpFrame`（TLS 寄存器池 + GC 根帧同步 + 调试/MTA 守卫）。
+- [src/exec/mod.rs](src/exec/mod.rs) 与 [src/exec/instr.rs](src/exec/instr.rs)：完整 68-opcode 执行循环、`execute_blocks::<DEBUG>`、零 FFI 热路径直接调用、异步挂起与 `resume_entry`、`ref`/`out` 写回及异常处理。
 
 ## 如何测试验证
 
-在 `src/runtime` 下运行以下命令。
+在 `src/runtime` 下运行以下命令：
 
 ```bash
-cargo test --locked -p z42-interp --features dynamic
-cargo z42-interp --profile release-dynamic
+cargo test --locked -p z42-interp
 cargo tree --locked -p z42-interp --depth 1
 ```
 
 ## 关联文档
 
 - [运行时 crate 索引](../README.md)
+- [组件化运行时](../../../../docs/internals/src/runtime/componentized-runtime.md)
 - [超级指令融合](../../../../docs/internals/src/runtime/superinstr-fusion.md)

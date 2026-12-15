@@ -12,8 +12,9 @@ use z42::metadata::Module;
 use z42::zpkg::{self, BasicBlock, Instruction, Terminator};
 
 fn register_components() {
-    use z42::components::abi::{register_static_component, JIT_COMPONENT};
+    use z42::components::abi::{register_static_component, INTERP_COMPONENT, JIT_COMPONENT};
     unsafe {
+        register_static_component(INTERP_COMPONENT, z42_interp::z42_interp_init).unwrap();
         register_static_component(JIT_COMPONENT, z42_jit::z42_jit_init).unwrap();
     }
 }
@@ -46,6 +47,7 @@ fn demo_function(throws: bool) -> z42::metadata::Function {
 }
 
 fn program(throws: bool) -> LoadedProgram {
+    register_components();
     let module = Module::new(zpkg::image::ModuleData { name: "Demo".into(), string_pool: Vec::new(), classes: Vec::new(),
         func_index: [("Demo.Main".into(), 0)].into_iter().collect() }, vec![demo_function(throws)], Default::default());
     let ctx = VmContext::with_module(module);
@@ -53,7 +55,7 @@ fn program(throws: bool) -> LoadedProgram {
         abi::JIT_COMPONENT,
         bridge::test_bind_execution,
     };
-    // Built-in baseline interpreter plus statically linked JIT compiler.
+    // Statically linked baseline interpreter plus statically linked JIT compiler.
     unsafe {
         test_bind_execution(
             &ctx,
