@@ -100,7 +100,7 @@ public Attribute[] GetCachedAttributes() {
 
 ## 标准库里标了 `?` 的 API
 
-下面列出常见示例，完整签名见[标准库](../stdlib/README.md)。
+下面列出常见示例，完整签名见[标准库](../stdlib/index.md)。
 
 | 包 | API | `null` 的含义 |
 |---|---|---|

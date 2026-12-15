@@ -36,4 +36,4 @@ void Main() {
 
 - [特性](attributes.md)说明怎样声明和读取附加元数据。
 - [泛型方法](generic-methods.md)说明怎样构造并调用闭合泛型方法。
-- [标准库](../stdlib/README.md)收录 `Std.Type` 及 `Std.Reflection` 各成员的完整签名。
+- [标准库](../stdlib/index.md)收录 `Std.Type` 及 `Std.Reflection` 各成员的完整签名。
