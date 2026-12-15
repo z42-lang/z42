@@ -20,7 +20,7 @@
 | 命令 | 作用 | 谁执行 |
 |---|---|---|
 | `z42 new` | 创建工程 | 转发 z42b |
-| `z42 build` | 编译工程 | z42c，指定 RID 的工作区和插件工程由 z42b 编排 |
+| `z42 build` | 编译工程 | z42c 编译，z42b 编排应用钩子和平台工作区 |
 | `z42 run` | 构建并运行 | launcher |
 | `z42 test` | 运行 `[Test]` | 转发 z42b |
 | `z42 bench` | 运行 `[Benchmark]` | 转发 z42b |
@@ -225,7 +225,7 @@ include = ["src/**/*.z42"]
 | `--release` | release profile（默认 debug） |
 | `--workspace` | 构建工作区全部成员（缺省只建 `default_members`），见[工作区](#工作区) |
 | `-p, --package <member>` | 选择工作区成员，与 `--workspace` 互斥 |
-| `--rid <rid>` | `host` 解析为本机 RID。普通单工程沿用同一套编译选项。桌面保留原有包格式，移动端和 Web 应用强制 Packed。指定 RID 的工作区和插件工程使用 z42b 的参数集。工作区指定输出目录前请用 `-p` 选择成员 |
+| `--rid <rid>` | `host` 解析为本机 RID。普通单工程沿用同一套编译选项。桌面保留原有包格式，移动端和 Web 应用强制 Packed。普通桌面工作区显式指定 RID 时沿用默认成员选择与 z42c 编译选项。指定 RID 的插件工作区和非桌面工作区仍使用 z42b 的参数集。工作区指定输出目录前请用 `-p` 选择成员 |
 | `--packed` | 单工程使用 Packed 容器，保留当前编译配置 |
 | `-o, --output <dir>` 或 `--output-dir <dir>` | 产物（zpkg / zsym / 侧车）写到 `<dir>`，generator 生成的源码写到 `<dir>/generated/<name>`；由 z42c 编译的单工程**不写增量缓存**（该模式不读缓存）|
 | `--no-incremental` | 全量重建（忽略构建缓存） |
@@ -234,6 +234,8 @@ include = ["src/**/*.z42"]
 | `--jobs <n>` | 包内文件级并行编译度（默认 `min(4, CPU 核数)`；`1` = 串行）。产物与并行度无关、逐字节一致 |
 | `--fix` | 把 analyzer 携带的代码修复**就地写回**源文件 |
 | `-q` / `--quiet` | 不输出进度（诊断照常打印） |
+
+单入口应用显式声明 `[plugins]` 时，`build`、工程 `run`、`export` 和普通 `publish` 在 z42b 的构建钩子中调用 SDK 编译器。指定 RID 和省略 RID 都保留编译器的索引包、优化与并行选项。多入口和独立运行时发布有各自的宿主流程。使用 `--no-build` 跳过脚本编译，桌面发布仍可使用原生宿主钩子提供 apphost。
 
 优化名与 profile 默认见 [z42c 与 z42b](cli-z42c-z42b.md)。未识别的选项报错退出 2。
 
@@ -249,7 +251,11 @@ z42 run --rid browser-wasm --no-build --set run.port=8081 -- "hello world"
 z42 run --rid android-arm64 --set run.device=emulator-5554
 ```
 
-启动参数见[清单的运行设置](z42-toml.md#运行宿主设置)。所有平台都可使用 `--` 传递程序参数。`--mode` 与 `--config` 仅适用于本机运行。
+启动参数见[清单的运行设置](z42-toml.md#运行宿主设置)。所有平台都可使用 `--` 传递程序参数。`--mode` 仅适用于本机运行。
+
+Web、Android 和 iOS 支持通过 `--config local.toml` 中的 `[runtime]` 或 `--set gc-mode=stw` 临时选择垃圾回收模式。优先级从高到低为 `--set`、`--config`、应用自带的 runtimeconfig。当前跨平台覆盖只接受 `gc-mode`，其他运行时键会报错。覆盖值写入本次运行的宿主目录，保留应用的其他设置，下一次运行重新生成。编译产物及导出、发布目录不受影响。
+
+使用 `--no-build` 复用工程产物时，启动器检查包头、可执行标记、目标名称及索引包所需的模块文件。桌面发布多个入口时先检查所有选中包。检查不比较源码时间，也不会自动重新编译。
 
 
 目标可以是单个 `.z42` 源文件、工程目录、清单文件，或已编译的 `.zpkg`。
@@ -273,8 +279,8 @@ z42 run --rid android-arm64 --set run.device=emulator-5554
 | `-p`, `--package <member>` | 在工作区（或其成员目录内）按成员包名或相对工作区目录选择一个成员运行 |
 | `--release` | 使用 release profile 构建并运行（默认 debug；单文件与 `--example` 均支持） |
 | `--mode <interp\|jit>` | 本次运行的执行模式 |
-| `--config <file>` | 用户运行时配置文件（TOML，`[runtime]` 表） |
-| `--set <key>=<value>` | 覆盖 `run.args`、Web 的 `run.port`、移动端的 `run.device` 或本机 VM 设置，可重复 |
+| `--config <file>` | 用户运行时配置文件（TOML，`[runtime]` 表，Web 和移动端仅支持 `gc-mode`） |
+| `--set <key>=<value>` | 覆盖 `run.args`、Web 的 `run.port`、移动端的 `run.device`、跨平台 `gc-mode` 或本机 VM 设置，可重复 |
 
 本机运行时，`--mode`、`--config` 和 `--set` 中的非 `run.*` 设置交给 z42vm；旋钮名与取值见[运行时设置](runtime-settings.md)。
 `--mode` 的取值只有 `interp` 与 `jit`，传入其它值由 z42vm 报错退出。
