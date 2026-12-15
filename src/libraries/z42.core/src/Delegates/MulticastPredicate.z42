@@ -24,151 +24,78 @@ public sealed class MulticastPredicate<T> : MulticastDelegate<Predicate<T>> {
 
     }
 
-    /// 订阅处理器并返回退订凭据。
-    /// @hidden
-    public IDisposable operator +=(Predicate<T> handler) { return this.Subscribe(handler); }
-
-    /// 按处理器身份退订。
-    /// @hidden
-    public void operator -=(Predicate<T> handler) { this.Unsubscribe(handler); }
-
-
-
-    [Suppress("style.fnLinesHard", "132 body lines；拆分见 code-organization.md")]
     /// 触发所有活跃 handler，收集返回值进 bool[]（strong-first / advanced-after 顺序）。
     ///
     /// `continueOnException = false`（默认）走 fail-fast：首个抛出的异常直接传播。
     /// `continueOnException = true` 时失败位置占 default(bool) = false，多失败聚合抛
     /// MulticastException<bool>。
     public bool[] Invoke(T arg, bool continueOnException = false) {
-        Predicate<T>[] snapStrong = this.StrongSnapshot();
-        bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        int an = this.AdvancedSlotCount();
-        ISubscription<Predicate<T>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
-        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
+        Predicate<T>[] snapStrong = this.ActiveStrong();
+        ISubscription<Predicate<T>>[] snapAdv = this.ActiveAdvanced();
+        int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
 
-        int total = 0;
-        i = 0;
-        while (i < sn) {
-            if (snapStrongAlive[i]) total = total + 1;
-            i = i + 1;
-        }
-        i = 0;
-        while (i < an) {
-            if (snapAdvAlive[i] && snapAdv[i].IsAlive()) total = total + 1;
-            i = i + 1;
-        }
-
-        bool[] result = new bool[total];
+        bool[] result = new bool[sn + an];
         int outIdx = 0;
 
         // ── fail-fast 路径（continueOnException=false）──
         if (!continueOnException) {
             i = 0;
             while (i < sn) {
-                if (snapStrongAlive[i]) {
-                    result[outIdx] = snapStrong[i](arg);
-                    outIdx = outIdx + 1;
-                }
+                result[outIdx] = snapStrong[i](arg);
+                outIdx = outIdx + 1;
                 i = i + 1;
             }
             i = 0;
             while (i < an) {
-                if (snapAdvAlive[i]) {
-                    var w = snapAdv[i];
-                    if (w.IsAlive()) {
-                        result[outIdx] = w.Get()(arg);
-                        w.OnInvoked();
-                        outIdx = outIdx + 1;
-                    }
+                var w = snapAdv[i];
+                if (w.IsAlive()) {
+                    result[outIdx] = w.Get()(arg);
+                    w.OnInvoked();
+                    outIdx = outIdx + 1;
                 }
                 i = i + 1;
             }
-            return result;
+            return MulticastResults.Trim<bool>(result, outIdx);
         }
 
         // ── continueOnException=true 路径 ──
         // 失败位置占 default(bool) = false；多失败聚合抛 MulticastException<bool>。
-        Exception[] failExns = new Exception[8];
-        int[] failIdx = new int[8];
-        int failCap = 8;
-        int failCount = 0;
+        MulticastFailures failures = null;
 
         i = 0;
         while (i < sn) {
-            if (snapStrongAlive[i]) {
+            try {
+                result[outIdx] = snapStrong[i](arg);
+            } catch (Exception e) {
+                result[outIdx] = default(bool);
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, outIdx);
+            }
+            outIdx = outIdx + 1;
+            i = i + 1;
+        }
+        i = 0;
+        while (i < an) {
+            var w = snapAdv[i];
+            if (w.IsAlive()) {
                 try {
-                    result[outIdx] = snapStrong[i](arg);
+                    result[outIdx] = w.Get()(arg);
+                    w.OnInvoked();
                 } catch (Exception e) {
                     result[outIdx] = default(bool);
-                    if (failCount == failCap) {
-                        int newCap = failCap * 2;
-                        Exception[] biggerE = new Exception[newCap];
-                        int[] biggerI = new int[newCap];
-                        int k = 0;
-                        while (k < failCount) {
-                            biggerE[k] = failExns[k];
-                            biggerI[k] = failIdx[k];
-                            k = k + 1;
-                        }
-                        failExns = biggerE;
-                        failIdx = biggerI;
-                        failCap = newCap;
-                    }
-                    failExns[failCount] = e;
-                    failIdx[failCount] = outIdx;
-                    failCount = failCount + 1;
+                    if (failures == null) failures = new MulticastFailures(sn + an);
+                    failures.Add(e, outIdx);
                 }
                 outIdx = outIdx + 1;
             }
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
-            if (snapAdvAlive[i]) {
-                var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    try {
-                        result[outIdx] = w.Get()(arg);
-                        w.OnInvoked();
-                    } catch (Exception e) {
-                        result[outIdx] = default(bool);
-                        if (failCount == failCap) {
-                            int newCap = failCap * 2;
-                            Exception[] biggerE = new Exception[newCap];
-                            int[] biggerI = new int[newCap];
-                            int k = 0;
-                            while (k < failCount) {
-                                biggerE[k] = failExns[k];
-                                biggerI[k] = failIdx[k];
-                                k = k + 1;
-                            }
-                            failExns = biggerE;
-                            failIdx = biggerI;
-                            failCap = newCap;
-                        }
-                        failExns[failCount] = e;
-                        failIdx[failCount] = outIdx;
-                        failCount = failCount + 1;
-                    }
-                    outIdx = outIdx + 1;
-                }
-            }
-            i = i + 1;
-        }
 
-        if (failCount > 0) {
-            Exception[] trimE = new Exception[failCount];
-            int[] trimI = new int[failCount];
-            int j = 0;
-            while (j < failCount) {
-                trimE[j] = failExns[j];
-                trimI[j] = failIdx[j];
-                j = j + 1;
-            }
-            throw new MulticastException<bool>(trimE, trimI, total, result);
+        result = MulticastResults.Trim<bool>(result, outIdx);
+        if (failures != null) {
+            throw new MulticastException<bool>(failures.Errors(), failures.Indices(), outIdx, result);
         }
         return result;
     }
@@ -178,30 +105,22 @@ public sealed class MulticastPredicate<T> : MulticastDelegate<Predicate<T>> {
     /// 一旦遇 false 立即返回 false（短路），后续 handler 不调用。空 bus 返回 true
     /// （vacuous truth）。
     public bool All(T arg) {
-        Predicate<T>[] snapStrong = this.StrongSnapshot();
-        bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        int an = this.AdvancedSlotCount();
-        ISubscription<Predicate<T>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
-        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
+        Predicate<T>[] snapStrong = this.ActiveStrong();
+        ISubscription<Predicate<T>>[] snapAdv = this.ActiveAdvanced();
+        int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
-
-        i = 0;
         while (i < sn) {
-            if (snapStrongAlive[i]) {
-                if (!snapStrong[i](arg)) return false;
-            }
+            if (!snapStrong[i](arg)) return false;
             i = i + 1;
         }
         i = 0;
         while (i < an) {
-            if (snapAdvAlive[i]) {
-                var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    bool r = w.Get()(arg);
-                    w.OnInvoked();
-                    if (!r) return false;
-                }
+            var w = snapAdv[i];
+            if (w.IsAlive()) {
+                bool r = w.Get()(arg);
+                w.OnInvoked();
+                if (!r) return false;
             }
             i = i + 1;
         }
@@ -212,30 +131,22 @@ public sealed class MulticastPredicate<T> : MulticastDelegate<Predicate<T>> {
     ///
     /// 一旦遇 true 立即返回 true（短路）。空 bus 返回 false（vacuous existential）。
     public bool Any(T arg) {
-        Predicate<T>[] snapStrong = this.StrongSnapshot();
-        bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        int an = this.AdvancedSlotCount();
-        ISubscription<Predicate<T>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
-        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
+        Predicate<T>[] snapStrong = this.ActiveStrong();
+        ISubscription<Predicate<T>>[] snapAdv = this.ActiveAdvanced();
+        int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
-
-        i = 0;
         while (i < sn) {
-            if (snapStrongAlive[i]) {
-                if (snapStrong[i](arg)) return true;
-            }
+            if (snapStrong[i](arg)) return true;
             i = i + 1;
         }
         i = 0;
         while (i < an) {
-            if (snapAdvAlive[i]) {
-                var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    bool r = w.Get()(arg);
-                    w.OnInvoked();
-                    if (r) return true;
-                }
+            var w = snapAdv[i];
+            if (w.IsAlive()) {
+                bool r = w.Get()(arg);
+                w.OnInvoked();
+                if (r) return true;
             }
             i = i + 1;
         }
@@ -244,7 +155,7 @@ public sealed class MulticastPredicate<T> : MulticastDelegate<Predicate<T>> {
 
 }
 
-/// 内部订阅 token —— Subscribe 返回它，Dispose 把对应通道的 alive[idx] 置 false。
+/// 内部订阅 token —— Subscribe 返回它，Dispose 按编号移除本次订阅。
 public sealed class MulticastPredicateSubscription<T> : IDisposable {
     MulticastPredicate<T> bus;
     int idx;
@@ -257,11 +168,12 @@ public sealed class MulticastPredicateSubscription<T> : IDisposable {
         this.isAdvanced = isAdvanced;
     }
 
-    /// 取消订阅：把对应通道的 alive[idx] 置 false。
+    /// 取消订阅：按编号移除本次订阅。
     public void Dispose() {
         if (this.idx >= 0) {
             this.bus.RemoveAt(this.idx, this.isAdvanced);
             this.idx = -1;
+            this.bus = null;
         }
     }
 }
@@ -282,151 +194,78 @@ public sealed class MulticastPredicate<T1, T2> : MulticastDelegate<Func<T1, T2, 
 
     }
 
-    /// 订阅处理器并返回退订凭据。
-    /// @hidden
-    public IDisposable operator +=(Func<T1, T2, bool> handler) { return this.Subscribe(handler); }
-
-    /// 按处理器身份退订。
-    /// @hidden
-    public void operator -=(Func<T1, T2, bool> handler) { this.Unsubscribe(handler); }
-
-
-
-    [Suppress("style.fnLinesHard", "132 body lines；拆分见 code-organization.md")]
     /// 触发所有活跃 handler，收集返回值进 bool[]（strong-first / advanced-after 顺序）。
     ///
     /// `continueOnException = false`（默认）走 fail-fast：首个抛出的异常直接传播。
     /// `continueOnException = true` 时失败位置占 default(bool) = false，多失败聚合抛
     /// MulticastException<bool>。
     public bool[] Invoke(T1 a, T2 b, bool continueOnException = false) {
-        Func<T1, T2, bool>[] snapStrong = this.StrongSnapshot();
-        bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        int an = this.AdvancedSlotCount();
-        ISubscription<Func<T1, T2, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
-        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
+        Func<T1, T2, bool>[] snapStrong = this.ActiveStrong();
+        ISubscription<Func<T1, T2, bool>>[] snapAdv = this.ActiveAdvanced();
+        int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
 
-        int total = 0;
-        i = 0;
-        while (i < sn) {
-            if (snapStrongAlive[i]) total = total + 1;
-            i = i + 1;
-        }
-        i = 0;
-        while (i < an) {
-            if (snapAdvAlive[i] && snapAdv[i].IsAlive()) total = total + 1;
-            i = i + 1;
-        }
-
-        bool[] result = new bool[total];
+        bool[] result = new bool[sn + an];
         int outIdx = 0;
 
         // ── fail-fast 路径（continueOnException=false）──
         if (!continueOnException) {
             i = 0;
             while (i < sn) {
-                if (snapStrongAlive[i]) {
-                    result[outIdx] = snapStrong[i](a, b);
-                    outIdx = outIdx + 1;
-                }
+                result[outIdx] = snapStrong[i](a, b);
+                outIdx = outIdx + 1;
                 i = i + 1;
             }
             i = 0;
             while (i < an) {
-                if (snapAdvAlive[i]) {
-                    var w = snapAdv[i];
-                    if (w.IsAlive()) {
-                        result[outIdx] = w.Get()(a, b);
-                        w.OnInvoked();
-                        outIdx = outIdx + 1;
-                    }
+                var w = snapAdv[i];
+                if (w.IsAlive()) {
+                    result[outIdx] = w.Get()(a, b);
+                    w.OnInvoked();
+                    outIdx = outIdx + 1;
                 }
                 i = i + 1;
             }
-            return result;
+            return MulticastResults.Trim<bool>(result, outIdx);
         }
 
         // ── continueOnException=true 路径 ──
         // 失败位置占 default(bool) = false；多失败聚合抛 MulticastException<bool>。
-        Exception[] failExns = new Exception[8];
-        int[] failIdx = new int[8];
-        int failCap = 8;
-        int failCount = 0;
+        MulticastFailures failures = null;
 
         i = 0;
         while (i < sn) {
-            if (snapStrongAlive[i]) {
+            try {
+                result[outIdx] = snapStrong[i](a, b);
+            } catch (Exception e) {
+                result[outIdx] = default(bool);
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, outIdx);
+            }
+            outIdx = outIdx + 1;
+            i = i + 1;
+        }
+        i = 0;
+        while (i < an) {
+            var w = snapAdv[i];
+            if (w.IsAlive()) {
                 try {
-                    result[outIdx] = snapStrong[i](a, b);
+                    result[outIdx] = w.Get()(a, b);
+                    w.OnInvoked();
                 } catch (Exception e) {
                     result[outIdx] = default(bool);
-                    if (failCount == failCap) {
-                        int newCap = failCap * 2;
-                        Exception[] biggerE = new Exception[newCap];
-                        int[] biggerI = new int[newCap];
-                        int k = 0;
-                        while (k < failCount) {
-                            biggerE[k] = failExns[k];
-                            biggerI[k] = failIdx[k];
-                            k = k + 1;
-                        }
-                        failExns = biggerE;
-                        failIdx = biggerI;
-                        failCap = newCap;
-                    }
-                    failExns[failCount] = e;
-                    failIdx[failCount] = outIdx;
-                    failCount = failCount + 1;
+                    if (failures == null) failures = new MulticastFailures(sn + an);
+                    failures.Add(e, outIdx);
                 }
                 outIdx = outIdx + 1;
             }
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
-            if (snapAdvAlive[i]) {
-                var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    try {
-                        result[outIdx] = w.Get()(a, b);
-                        w.OnInvoked();
-                    } catch (Exception e) {
-                        result[outIdx] = default(bool);
-                        if (failCount == failCap) {
-                            int newCap = failCap * 2;
-                            Exception[] biggerE = new Exception[newCap];
-                            int[] biggerI = new int[newCap];
-                            int k = 0;
-                            while (k < failCount) {
-                                biggerE[k] = failExns[k];
-                                biggerI[k] = failIdx[k];
-                                k = k + 1;
-                            }
-                            failExns = biggerE;
-                            failIdx = biggerI;
-                            failCap = newCap;
-                        }
-                        failExns[failCount] = e;
-                        failIdx[failCount] = outIdx;
-                        failCount = failCount + 1;
-                    }
-                    outIdx = outIdx + 1;
-                }
-            }
-            i = i + 1;
-        }
 
-        if (failCount > 0) {
-            Exception[] trimE = new Exception[failCount];
-            int[] trimI = new int[failCount];
-            int j = 0;
-            while (j < failCount) {
-                trimE[j] = failExns[j];
-                trimI[j] = failIdx[j];
-                j = j + 1;
-            }
-            throw new MulticastException<bool>(trimE, trimI, total, result);
+        result = MulticastResults.Trim<bool>(result, outIdx);
+        if (failures != null) {
+            throw new MulticastException<bool>(failures.Errors(), failures.Indices(), outIdx, result);
         }
         return result;
     }
@@ -436,30 +275,22 @@ public sealed class MulticastPredicate<T1, T2> : MulticastDelegate<Func<T1, T2, 
     /// 一旦遇 false 立即返回 false（短路），后续 handler 不调用。空 bus 返回 true
     /// （vacuous truth）。
     public bool All(T1 a, T2 b) {
-        Func<T1, T2, bool>[] snapStrong = this.StrongSnapshot();
-        bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        int an = this.AdvancedSlotCount();
-        ISubscription<Func<T1, T2, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
-        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
+        Func<T1, T2, bool>[] snapStrong = this.ActiveStrong();
+        ISubscription<Func<T1, T2, bool>>[] snapAdv = this.ActiveAdvanced();
+        int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
-
-        i = 0;
         while (i < sn) {
-            if (snapStrongAlive[i]) {
-                if (!snapStrong[i](a, b)) return false;
-            }
+            if (!snapStrong[i](a, b)) return false;
             i = i + 1;
         }
         i = 0;
         while (i < an) {
-            if (snapAdvAlive[i]) {
-                var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    bool r = w.Get()(a, b);
-                    w.OnInvoked();
-                    if (!r) return false;
-                }
+            var w = snapAdv[i];
+            if (w.IsAlive()) {
+                bool r = w.Get()(a, b);
+                w.OnInvoked();
+                if (!r) return false;
             }
             i = i + 1;
         }
@@ -470,30 +301,22 @@ public sealed class MulticastPredicate<T1, T2> : MulticastDelegate<Func<T1, T2, 
     ///
     /// 一旦遇 true 立即返回 true（短路）。空 bus 返回 false（vacuous existential）。
     public bool Any(T1 a, T2 b) {
-        Func<T1, T2, bool>[] snapStrong = this.StrongSnapshot();
-        bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        int an = this.AdvancedSlotCount();
-        ISubscription<Func<T1, T2, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
-        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
+        Func<T1, T2, bool>[] snapStrong = this.ActiveStrong();
+        ISubscription<Func<T1, T2, bool>>[] snapAdv = this.ActiveAdvanced();
+        int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
-
-        i = 0;
         while (i < sn) {
-            if (snapStrongAlive[i]) {
-                if (snapStrong[i](a, b)) return true;
-            }
+            if (snapStrong[i](a, b)) return true;
             i = i + 1;
         }
         i = 0;
         while (i < an) {
-            if (snapAdvAlive[i]) {
-                var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    bool r = w.Get()(a, b);
-                    w.OnInvoked();
-                    if (r) return true;
-                }
+            var w = snapAdv[i];
+            if (w.IsAlive()) {
+                bool r = w.Get()(a, b);
+                w.OnInvoked();
+                if (r) return true;
             }
             i = i + 1;
         }
@@ -502,7 +325,7 @@ public sealed class MulticastPredicate<T1, T2> : MulticastDelegate<Func<T1, T2, 
 
 }
 
-/// 内部订阅 token —— Subscribe 返回它，Dispose 把对应通道的 alive[idx] 置 false。
+/// 内部订阅 token —— Subscribe 返回它，Dispose 按编号移除本次订阅。
 public sealed class MulticastPredicateSubscription<T1, T2> : IDisposable {
     MulticastPredicate<T1, T2> bus;
     int idx;
@@ -515,11 +338,12 @@ public sealed class MulticastPredicateSubscription<T1, T2> : IDisposable {
         this.isAdvanced = isAdvanced;
     }
 
-    /// 取消订阅：把对应通道的 alive[idx] 置 false。
+    /// 取消订阅：按编号移除本次订阅。
     public void Dispose() {
         if (this.idx >= 0) {
             this.bus.RemoveAt(this.idx, this.isAdvanced);
             this.idx = -1;
+            this.bus = null;
         }
     }
 }
@@ -540,151 +364,78 @@ public sealed class MulticastPredicate<T1, T2, T3> : MulticastDelegate<Func<T1, 
 
     }
 
-    /// 订阅处理器并返回退订凭据。
-    /// @hidden
-    public IDisposable operator +=(Func<T1, T2, T3, bool> handler) { return this.Subscribe(handler); }
-
-    /// 按处理器身份退订。
-    /// @hidden
-    public void operator -=(Func<T1, T2, T3, bool> handler) { this.Unsubscribe(handler); }
-
-
-
-    [Suppress("style.fnLinesHard", "132 body lines；拆分见 code-organization.md")]
     /// 触发所有活跃 handler，收集返回值进 bool[]（strong-first / advanced-after 顺序）。
     ///
     /// `continueOnException = false`（默认）走 fail-fast：首个抛出的异常直接传播。
     /// `continueOnException = true` 时失败位置占 default(bool) = false，多失败聚合抛
     /// MulticastException<bool>。
     public bool[] Invoke(T1 a, T2 b, T3 c, bool continueOnException = false) {
-        Func<T1, T2, T3, bool>[] snapStrong = this.StrongSnapshot();
-        bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        int an = this.AdvancedSlotCount();
-        ISubscription<Func<T1, T2, T3, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
-        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
+        Func<T1, T2, T3, bool>[] snapStrong = this.ActiveStrong();
+        ISubscription<Func<T1, T2, T3, bool>>[] snapAdv = this.ActiveAdvanced();
+        int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
 
-        int total = 0;
-        i = 0;
-        while (i < sn) {
-            if (snapStrongAlive[i]) total = total + 1;
-            i = i + 1;
-        }
-        i = 0;
-        while (i < an) {
-            if (snapAdvAlive[i] && snapAdv[i].IsAlive()) total = total + 1;
-            i = i + 1;
-        }
-
-        bool[] result = new bool[total];
+        bool[] result = new bool[sn + an];
         int outIdx = 0;
 
         // ── fail-fast 路径（continueOnException=false）──
         if (!continueOnException) {
             i = 0;
             while (i < sn) {
-                if (snapStrongAlive[i]) {
-                    result[outIdx] = snapStrong[i](a, b, c);
-                    outIdx = outIdx + 1;
-                }
+                result[outIdx] = snapStrong[i](a, b, c);
+                outIdx = outIdx + 1;
                 i = i + 1;
             }
             i = 0;
             while (i < an) {
-                if (snapAdvAlive[i]) {
-                    var w = snapAdv[i];
-                    if (w.IsAlive()) {
-                        result[outIdx] = w.Get()(a, b, c);
-                        w.OnInvoked();
-                        outIdx = outIdx + 1;
-                    }
+                var w = snapAdv[i];
+                if (w.IsAlive()) {
+                    result[outIdx] = w.Get()(a, b, c);
+                    w.OnInvoked();
+                    outIdx = outIdx + 1;
                 }
                 i = i + 1;
             }
-            return result;
+            return MulticastResults.Trim<bool>(result, outIdx);
         }
 
         // ── continueOnException=true 路径 ──
         // 失败位置占 default(bool) = false；多失败聚合抛 MulticastException<bool>。
-        Exception[] failExns = new Exception[8];
-        int[] failIdx = new int[8];
-        int failCap = 8;
-        int failCount = 0;
+        MulticastFailures failures = null;
 
         i = 0;
         while (i < sn) {
-            if (snapStrongAlive[i]) {
+            try {
+                result[outIdx] = snapStrong[i](a, b, c);
+            } catch (Exception e) {
+                result[outIdx] = default(bool);
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, outIdx);
+            }
+            outIdx = outIdx + 1;
+            i = i + 1;
+        }
+        i = 0;
+        while (i < an) {
+            var w = snapAdv[i];
+            if (w.IsAlive()) {
                 try {
-                    result[outIdx] = snapStrong[i](a, b, c);
+                    result[outIdx] = w.Get()(a, b, c);
+                    w.OnInvoked();
                 } catch (Exception e) {
                     result[outIdx] = default(bool);
-                    if (failCount == failCap) {
-                        int newCap = failCap * 2;
-                        Exception[] biggerE = new Exception[newCap];
-                        int[] biggerI = new int[newCap];
-                        int k = 0;
-                        while (k < failCount) {
-                            biggerE[k] = failExns[k];
-                            biggerI[k] = failIdx[k];
-                            k = k + 1;
-                        }
-                        failExns = biggerE;
-                        failIdx = biggerI;
-                        failCap = newCap;
-                    }
-                    failExns[failCount] = e;
-                    failIdx[failCount] = outIdx;
-                    failCount = failCount + 1;
+                    if (failures == null) failures = new MulticastFailures(sn + an);
+                    failures.Add(e, outIdx);
                 }
                 outIdx = outIdx + 1;
             }
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
-            if (snapAdvAlive[i]) {
-                var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    try {
-                        result[outIdx] = w.Get()(a, b, c);
-                        w.OnInvoked();
-                    } catch (Exception e) {
-                        result[outIdx] = default(bool);
-                        if (failCount == failCap) {
-                            int newCap = failCap * 2;
-                            Exception[] biggerE = new Exception[newCap];
-                            int[] biggerI = new int[newCap];
-                            int k = 0;
-                            while (k < failCount) {
-                                biggerE[k] = failExns[k];
-                                biggerI[k] = failIdx[k];
-                                k = k + 1;
-                            }
-                            failExns = biggerE;
-                            failIdx = biggerI;
-                            failCap = newCap;
-                        }
-                        failExns[failCount] = e;
-                        failIdx[failCount] = outIdx;
-                        failCount = failCount + 1;
-                    }
-                    outIdx = outIdx + 1;
-                }
-            }
-            i = i + 1;
-        }
 
-        if (failCount > 0) {
-            Exception[] trimE = new Exception[failCount];
-            int[] trimI = new int[failCount];
-            int j = 0;
-            while (j < failCount) {
-                trimE[j] = failExns[j];
-                trimI[j] = failIdx[j];
-                j = j + 1;
-            }
-            throw new MulticastException<bool>(trimE, trimI, total, result);
+        result = MulticastResults.Trim<bool>(result, outIdx);
+        if (failures != null) {
+            throw new MulticastException<bool>(failures.Errors(), failures.Indices(), outIdx, result);
         }
         return result;
     }
@@ -694,30 +445,22 @@ public sealed class MulticastPredicate<T1, T2, T3> : MulticastDelegate<Func<T1, 
     /// 一旦遇 false 立即返回 false（短路），后续 handler 不调用。空 bus 返回 true
     /// （vacuous truth）。
     public bool All(T1 a, T2 b, T3 c) {
-        Func<T1, T2, T3, bool>[] snapStrong = this.StrongSnapshot();
-        bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        int an = this.AdvancedSlotCount();
-        ISubscription<Func<T1, T2, T3, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
-        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
+        Func<T1, T2, T3, bool>[] snapStrong = this.ActiveStrong();
+        ISubscription<Func<T1, T2, T3, bool>>[] snapAdv = this.ActiveAdvanced();
+        int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
-
-        i = 0;
         while (i < sn) {
-            if (snapStrongAlive[i]) {
-                if (!snapStrong[i](a, b, c)) return false;
-            }
+            if (!snapStrong[i](a, b, c)) return false;
             i = i + 1;
         }
         i = 0;
         while (i < an) {
-            if (snapAdvAlive[i]) {
-                var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    bool r = w.Get()(a, b, c);
-                    w.OnInvoked();
-                    if (!r) return false;
-                }
+            var w = snapAdv[i];
+            if (w.IsAlive()) {
+                bool r = w.Get()(a, b, c);
+                w.OnInvoked();
+                if (!r) return false;
             }
             i = i + 1;
         }
@@ -728,30 +471,22 @@ public sealed class MulticastPredicate<T1, T2, T3> : MulticastDelegate<Func<T1, 
     ///
     /// 一旦遇 true 立即返回 true（短路）。空 bus 返回 false（vacuous existential）。
     public bool Any(T1 a, T2 b, T3 c) {
-        Func<T1, T2, T3, bool>[] snapStrong = this.StrongSnapshot();
-        bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        int an = this.AdvancedSlotCount();
-        ISubscription<Func<T1, T2, T3, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
-        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
+        Func<T1, T2, T3, bool>[] snapStrong = this.ActiveStrong();
+        ISubscription<Func<T1, T2, T3, bool>>[] snapAdv = this.ActiveAdvanced();
+        int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
-
-        i = 0;
         while (i < sn) {
-            if (snapStrongAlive[i]) {
-                if (snapStrong[i](a, b, c)) return true;
-            }
+            if (snapStrong[i](a, b, c)) return true;
             i = i + 1;
         }
         i = 0;
         while (i < an) {
-            if (snapAdvAlive[i]) {
-                var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    bool r = w.Get()(a, b, c);
-                    w.OnInvoked();
-                    if (r) return true;
-                }
+            var w = snapAdv[i];
+            if (w.IsAlive()) {
+                bool r = w.Get()(a, b, c);
+                w.OnInvoked();
+                if (r) return true;
             }
             i = i + 1;
         }
@@ -760,7 +495,7 @@ public sealed class MulticastPredicate<T1, T2, T3> : MulticastDelegate<Func<T1, 
 
 }
 
-/// 内部订阅 token —— Subscribe 返回它，Dispose 把对应通道的 alive[idx] 置 false。
+/// 内部订阅 token —— Subscribe 返回它，Dispose 按编号移除本次订阅。
 public sealed class MulticastPredicateSubscription<T1, T2, T3> : IDisposable {
     MulticastPredicate<T1, T2, T3> bus;
     int idx;
@@ -773,11 +508,12 @@ public sealed class MulticastPredicateSubscription<T1, T2, T3> : IDisposable {
         this.isAdvanced = isAdvanced;
     }
 
-    /// 取消订阅：把对应通道的 alive[idx] 置 false。
+    /// 取消订阅：按编号移除本次订阅。
     public void Dispose() {
         if (this.idx >= 0) {
             this.bus.RemoveAt(this.idx, this.isAdvanced);
             this.idx = -1;
+            this.bus = null;
         }
     }
 }
@@ -798,151 +534,78 @@ public sealed class MulticastPredicate<T1, T2, T3, T4> : MulticastDelegate<Func<
 
     }
 
-    /// 订阅处理器并返回退订凭据。
-    /// @hidden
-    public IDisposable operator +=(Func<T1, T2, T3, T4, bool> handler) { return this.Subscribe(handler); }
-
-    /// 按处理器身份退订。
-    /// @hidden
-    public void operator -=(Func<T1, T2, T3, T4, bool> handler) { this.Unsubscribe(handler); }
-
-
-
-    [Suppress("style.fnLinesHard", "132 body lines；拆分见 code-organization.md")]
     /// 触发所有活跃 handler，收集返回值进 bool[]（strong-first / advanced-after 顺序）。
     ///
     /// `continueOnException = false`（默认）走 fail-fast：首个抛出的异常直接传播。
     /// `continueOnException = true` 时失败位置占 default(bool) = false，多失败聚合抛
     /// MulticastException<bool>。
     public bool[] Invoke(T1 a, T2 b, T3 c, T4 d, bool continueOnException = false) {
-        Func<T1, T2, T3, T4, bool>[] snapStrong = this.StrongSnapshot();
-        bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        int an = this.AdvancedSlotCount();
-        ISubscription<Func<T1, T2, T3, T4, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
-        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
+        Func<T1, T2, T3, T4, bool>[] snapStrong = this.ActiveStrong();
+        ISubscription<Func<T1, T2, T3, T4, bool>>[] snapAdv = this.ActiveAdvanced();
+        int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
 
-        int total = 0;
-        i = 0;
-        while (i < sn) {
-            if (snapStrongAlive[i]) total = total + 1;
-            i = i + 1;
-        }
-        i = 0;
-        while (i < an) {
-            if (snapAdvAlive[i] && snapAdv[i].IsAlive()) total = total + 1;
-            i = i + 1;
-        }
-
-        bool[] result = new bool[total];
+        bool[] result = new bool[sn + an];
         int outIdx = 0;
 
         // ── fail-fast 路径（continueOnException=false）──
         if (!continueOnException) {
             i = 0;
             while (i < sn) {
-                if (snapStrongAlive[i]) {
-                    result[outIdx] = snapStrong[i](a, b, c, d);
-                    outIdx = outIdx + 1;
-                }
+                result[outIdx] = snapStrong[i](a, b, c, d);
+                outIdx = outIdx + 1;
                 i = i + 1;
             }
             i = 0;
             while (i < an) {
-                if (snapAdvAlive[i]) {
-                    var w = snapAdv[i];
-                    if (w.IsAlive()) {
-                        result[outIdx] = w.Get()(a, b, c, d);
-                        w.OnInvoked();
-                        outIdx = outIdx + 1;
-                    }
+                var w = snapAdv[i];
+                if (w.IsAlive()) {
+                    result[outIdx] = w.Get()(a, b, c, d);
+                    w.OnInvoked();
+                    outIdx = outIdx + 1;
                 }
                 i = i + 1;
             }
-            return result;
+            return MulticastResults.Trim<bool>(result, outIdx);
         }
 
         // ── continueOnException=true 路径 ──
         // 失败位置占 default(bool) = false；多失败聚合抛 MulticastException<bool>。
-        Exception[] failExns = new Exception[8];
-        int[] failIdx = new int[8];
-        int failCap = 8;
-        int failCount = 0;
+        MulticastFailures failures = null;
 
         i = 0;
         while (i < sn) {
-            if (snapStrongAlive[i]) {
+            try {
+                result[outIdx] = snapStrong[i](a, b, c, d);
+            } catch (Exception e) {
+                result[outIdx] = default(bool);
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, outIdx);
+            }
+            outIdx = outIdx + 1;
+            i = i + 1;
+        }
+        i = 0;
+        while (i < an) {
+            var w = snapAdv[i];
+            if (w.IsAlive()) {
                 try {
-                    result[outIdx] = snapStrong[i](a, b, c, d);
+                    result[outIdx] = w.Get()(a, b, c, d);
+                    w.OnInvoked();
                 } catch (Exception e) {
                     result[outIdx] = default(bool);
-                    if (failCount == failCap) {
-                        int newCap = failCap * 2;
-                        Exception[] biggerE = new Exception[newCap];
-                        int[] biggerI = new int[newCap];
-                        int k = 0;
-                        while (k < failCount) {
-                            biggerE[k] = failExns[k];
-                            biggerI[k] = failIdx[k];
-                            k = k + 1;
-                        }
-                        failExns = biggerE;
-                        failIdx = biggerI;
-                        failCap = newCap;
-                    }
-                    failExns[failCount] = e;
-                    failIdx[failCount] = outIdx;
-                    failCount = failCount + 1;
+                    if (failures == null) failures = new MulticastFailures(sn + an);
+                    failures.Add(e, outIdx);
                 }
                 outIdx = outIdx + 1;
             }
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
-            if (snapAdvAlive[i]) {
-                var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    try {
-                        result[outIdx] = w.Get()(a, b, c, d);
-                        w.OnInvoked();
-                    } catch (Exception e) {
-                        result[outIdx] = default(bool);
-                        if (failCount == failCap) {
-                            int newCap = failCap * 2;
-                            Exception[] biggerE = new Exception[newCap];
-                            int[] biggerI = new int[newCap];
-                            int k = 0;
-                            while (k < failCount) {
-                                biggerE[k] = failExns[k];
-                                biggerI[k] = failIdx[k];
-                                k = k + 1;
-                            }
-                            failExns = biggerE;
-                            failIdx = biggerI;
-                            failCap = newCap;
-                        }
-                        failExns[failCount] = e;
-                        failIdx[failCount] = outIdx;
-                        failCount = failCount + 1;
-                    }
-                    outIdx = outIdx + 1;
-                }
-            }
-            i = i + 1;
-        }
 
-        if (failCount > 0) {
-            Exception[] trimE = new Exception[failCount];
-            int[] trimI = new int[failCount];
-            int j = 0;
-            while (j < failCount) {
-                trimE[j] = failExns[j];
-                trimI[j] = failIdx[j];
-                j = j + 1;
-            }
-            throw new MulticastException<bool>(trimE, trimI, total, result);
+        result = MulticastResults.Trim<bool>(result, outIdx);
+        if (failures != null) {
+            throw new MulticastException<bool>(failures.Errors(), failures.Indices(), outIdx, result);
         }
         return result;
     }
@@ -952,30 +615,22 @@ public sealed class MulticastPredicate<T1, T2, T3, T4> : MulticastDelegate<Func<
     /// 一旦遇 false 立即返回 false（短路），后续 handler 不调用。空 bus 返回 true
     /// （vacuous truth）。
     public bool All(T1 a, T2 b, T3 c, T4 d) {
-        Func<T1, T2, T3, T4, bool>[] snapStrong = this.StrongSnapshot();
-        bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        int an = this.AdvancedSlotCount();
-        ISubscription<Func<T1, T2, T3, T4, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
-        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
+        Func<T1, T2, T3, T4, bool>[] snapStrong = this.ActiveStrong();
+        ISubscription<Func<T1, T2, T3, T4, bool>>[] snapAdv = this.ActiveAdvanced();
+        int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
-
-        i = 0;
         while (i < sn) {
-            if (snapStrongAlive[i]) {
-                if (!snapStrong[i](a, b, c, d)) return false;
-            }
+            if (!snapStrong[i](a, b, c, d)) return false;
             i = i + 1;
         }
         i = 0;
         while (i < an) {
-            if (snapAdvAlive[i]) {
-                var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    bool r = w.Get()(a, b, c, d);
-                    w.OnInvoked();
-                    if (!r) return false;
-                }
+            var w = snapAdv[i];
+            if (w.IsAlive()) {
+                bool r = w.Get()(a, b, c, d);
+                w.OnInvoked();
+                if (!r) return false;
             }
             i = i + 1;
         }
@@ -986,30 +641,22 @@ public sealed class MulticastPredicate<T1, T2, T3, T4> : MulticastDelegate<Func<
     ///
     /// 一旦遇 true 立即返回 true（短路）。空 bus 返回 false（vacuous existential）。
     public bool Any(T1 a, T2 b, T3 c, T4 d) {
-        Func<T1, T2, T3, T4, bool>[] snapStrong = this.StrongSnapshot();
-        bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        int an = this.AdvancedSlotCount();
-        ISubscription<Func<T1, T2, T3, T4, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
-        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
+        Func<T1, T2, T3, T4, bool>[] snapStrong = this.ActiveStrong();
+        ISubscription<Func<T1, T2, T3, T4, bool>>[] snapAdv = this.ActiveAdvanced();
+        int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
-
-        i = 0;
         while (i < sn) {
-            if (snapStrongAlive[i]) {
-                if (snapStrong[i](a, b, c, d)) return true;
-            }
+            if (snapStrong[i](a, b, c, d)) return true;
             i = i + 1;
         }
         i = 0;
         while (i < an) {
-            if (snapAdvAlive[i]) {
-                var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    bool r = w.Get()(a, b, c, d);
-                    w.OnInvoked();
-                    if (r) return true;
-                }
+            var w = snapAdv[i];
+            if (w.IsAlive()) {
+                bool r = w.Get()(a, b, c, d);
+                w.OnInvoked();
+                if (r) return true;
             }
             i = i + 1;
         }
@@ -1018,7 +665,7 @@ public sealed class MulticastPredicate<T1, T2, T3, T4> : MulticastDelegate<Func<
 
 }
 
-/// 内部订阅 token —— Subscribe 返回它，Dispose 把对应通道的 alive[idx] 置 false。
+/// 内部订阅 token —— Subscribe 返回它，Dispose 按编号移除本次订阅。
 public sealed class MulticastPredicateSubscription<T1, T2, T3, T4> : IDisposable {
     MulticastPredicate<T1, T2, T3, T4> bus;
     int idx;
@@ -1031,11 +678,12 @@ public sealed class MulticastPredicateSubscription<T1, T2, T3, T4> : IDisposable
         this.isAdvanced = isAdvanced;
     }
 
-    /// 取消订阅：把对应通道的 alive[idx] 置 false。
+    /// 取消订阅：按编号移除本次订阅。
     public void Dispose() {
         if (this.idx >= 0) {
             this.bus.RemoveAt(this.idx, this.isAdvanced);
             this.idx = -1;
+            this.bus = null;
         }
     }
 }

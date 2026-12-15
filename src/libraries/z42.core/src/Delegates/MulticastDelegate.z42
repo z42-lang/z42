@@ -1,205 +1,141 @@
 namespace Std;
 
-// ── 多播总线泛型基类（feat/multicast-base-class）──────────────────────────────
-/// 多播总线的公共实现：双通道存储 + 订阅 / 退订 / 计数 / 快照 / 遍历骨架。
-///
-/// 通道与快照语义（与历史上的 1 参原版逐位一致）：
-///   - strong 通道 —— 直持 THandler，裸 handler `Subscribe` 走此路径，零包装开销；
-///   - advanced 通道 —— 持 ISubscription<THandler>（OnceRef / WeakRef / 自定义包装器），
-///     遍历慢路径走 IsAlive + Get + OnInvoked。
-/// Invoke 时拷贝当前数组遍历副本（COW snapshot）：触发期间 Subscribe / Dispose 影响
-/// 下次触发，不影响本次。
-/// `MulticastAction<..>` / `MulticastFunc<..>` / `MulticastPredicate<..>` 继承本类，
-/// 只各自提供 Invoke（经 `Walk` 回调适配参数表与结果收集）与族特有成员（All / Any）。
-public class MulticastDelegate<THandler> where THandler : Delegate {
-    // ── strong fast path ──
-    THandler[] strong;
-    bool[] strongAlive;
-    int strongCount;
-    int strongCapacity;
-
-    // ── advanced slow path ──
-    ISubscription<THandler>[] advanced;
-    bool[] advancedAlive;
-    int advancedCount;
-    int advancedCapacity;
+/// 普通订阅和高级订阅分别保持注册顺序。每次调用在首个回调前固定两个通道的快照。
+public class MulticastDelegate<THandler> : IEnumerable<THandler> where THandler : Delegate {
+    // 仅追加的普通订阅直接存入数组，首次退订或扩容时再建立槽位管理结构。
+    THandler[] initial;
+    int initialCount;
+    THandler[] initialSnapshot;
+    SubscriptionChannel<THandler> strong;
+    SubscriptionChannel<ISubscription<THandler>> advanced;
 
     /// 构造空的多播总线。
     public MulticastDelegate() {
-        this.strongCapacity = 4;
-        this.strong = new THandler[4];
-        this.strongAlive = new bool[4];
-        this.strongCount = 0;
-
-        this.advancedCapacity = 4;
-        this.advanced = new ISubscription<THandler>[4];
-        this.advancedAlive = new bool[4];
-        this.advancedCount = 0;
+        this.initial = new THandler[4];
     }
 
-    /// 裸 handler 订阅 → strong 快路径，返回退订凭据。
+    private void PromoteStrong() {
+        if (this.strong != null) return;
+        this.strong = new SubscriptionChannel<THandler>();
+        this.strong.Items = this.initial;
+        this.strong.Used = this.initialCount;
+        this.strong.Live = this.initialCount;
+        this.strong.InitializeSlots();
+        this.initial = null;
+        this.initialSnapshot = null;
+    }
+
+    /// 订阅处理器并返回单次注册的退订凭据。
+    public IDisposable operator +=(THandler handler) { return this.Subscribe(handler); }
+
+    /// 退订同一处理器的全部普通订阅。
+    public void operator -=(THandler handler) { this.Unsubscribe(handler); }
+
+    /// 注册普通处理器。
     public IDisposable Subscribe(THandler handler) {
-        if (this.strongCount == this.strongCapacity) this.GrowStrong();
-        int idx = this.strongCount;
-        this.strong[idx] = handler;
-        this.strongAlive[idx] = true;
-        this.strongCount = this.strongCount + 1;
-        return this.NewSubscription(idx, false);
+        if (this.initial != null && this.initialCount < this.initial.Length) {
+            int index = this.initialCount;
+            this.initial[index] = handler;
+            this.initialCount = index + 1;
+            this.initialSnapshot = null;
+            return this.NewSubscription(index, false);
+        }
+        this.PromoteStrong();
+        SubscriptionChannel<THandler> channel = this.strong;
+        int id = channel.Reserve();
+        channel.Items[channel.Used - 1] = handler;
+        return this.NewSubscription(id, false);
     }
 
-    /// ISubscription 包装器订阅 → advanced 慢路径。
+    /// 注册需要检查 IsAlive 和通知 OnInvoked 的包装器。
     public IDisposable SubscribeAdvanced(ISubscription<THandler> wrapper) {
-        if (this.advancedCount == this.advancedCapacity) this.GrowAdvanced();
-        int idx = this.advancedCount;
-        this.advanced[idx] = wrapper;
-        this.advancedAlive[idx] = true;
-        this.advancedCount = this.advancedCount + 1;
-        return this.NewSubscription(idx, true);
+        if (this.advanced == null) {
+            this.advanced = new SubscriptionChannel<ISubscription<THandler>>();
+        }
+        SubscriptionChannel<ISubscription<THandler>> channel = this.advanced;
+        int id = channel.Reserve();
+        channel.Items[channel.Used - 1] = wrapper;
+        return this.NewSubscription(id, true);
     }
 
-    /// 当前活跃订阅总数（strong + advanced）。
+    /// 当前活跃订阅总数，包含高级订阅。
     public int Count() {
-        int c = 0;
-        int i = 0;
-        while (i < this.strongCount) {
-            if (this.strongAlive[i]) c = c + 1;
-            i = i + 1;
+        int count = this.strong == null ? this.initialCount : this.strong.Live;
+        if (this.advanced == null) return count;
+        var wrappers = this.ActiveAdvanced();
+        if (wrappers != null) {
+            for (int i = 0; i < wrappers.Length; i++) {
+                if (wrappers[i].IsAlive()) count = count + 1;
+            }
         }
-        i = 0;
-        while (i < this.advancedCount) {
-            if (this.advancedAlive[i] && this.advanced[i].IsAlive()) c = c + 1;
-            i = i + 1;
-        }
-        return c;
+        return count;
     }
 
-    /// strong 通道处理器的快照（COW：取之后再订阅 / 退订不影响本数组）。
-    ///
-    /// advanced 包装通道（OnceRef / WeakRef / 自定义 ISubscription）语义上不可材料化，
-    /// 不在列表内——需要枚举包装订阅时在 SubscribeAdvanced 侧自行记账。
+    /// 以注册顺序枚举普通订阅。后续增删不影响已经取得的迭代器。
+    public MulticastEnumerator<THandler> GetEnumerator() {
+        return new MulticastEnumerator<THandler>(this.ActiveStrong());
+    }
+
+    /// 返回普通订阅的独立副本，调用者可以修改数组。
     public THandler[] GetInvocationList() {
-        int n = 0;
-        int i = 0;
-        while (i < this.strongCount) { if (this.strongAlive[i]) { n = n + 1; } i = i + 1; }
-        THandler[] outA = new THandler[n];
-        int k = 0;
-        i = 0;
-        while (i < this.strongCount) {
-            if (this.strongAlive[i]) { outA[k] = this.strong[i]; k = k + 1; }
-            i = i + 1;
-        }
-        return outA;
+        if (this.strong != null) return this.strong.CopyLive();
+        return MulticastResults.Copy<THandler>(this.initial, this.initialCount);
     }
 
-    /// 按 handler 取消订阅（仅扫 strong 通道；advanced 通道用 token-based dispose）。
-    ///
-    /// 线性扫描，每个 alive 槽与 handler 比委托引用相等，命中置 alive=false；不 break ——
-    /// 同 handler 多次 Subscribe 一次 Unsubscribe 全清。未订阅 handler 是 no-op。
+    /// 按委托身份移除全部匹配的普通订阅。
     public void Unsubscribe(THandler handler) {
-        int i = 0;
-        while (i < this.strongCount) {
-            if (this.strongAlive[i]) {
-                if (Delegate.ReferenceEquals(this.strong[i], handler)) {
-                    this.strongAlive[i] = false;
-                }
+        this.PromoteStrong();
+        for (int i = 0; i < this.strong.Used; i++) {
+            if (this.strong.Alive[i] && Delegate.ReferenceEquals(this.strong.Items[i], handler)) {
+                this.strong.ClearSlot(i);
             }
-            i = i + 1;
         }
     }
 
-    /// 内部：dispose token 入口，把对应通道的 alive[idx] 置 false。
+    /// 根据凭据持有的稳定编号退订。重复退订无效。
     public void RemoveAt(int idx, bool isAdvanced) {
-        if (isAdvanced) {
-            if (idx >= 0 && idx < this.advancedCount) {
-                this.advancedAlive[idx] = false;
-            }
-        } else {
-            if (idx >= 0 && idx < this.strongCount) {
-                this.strongAlive[idx] = false;
-            }
+        if (!isAdvanced) {
+            this.PromoteStrong();
+            this.strong.Remove(idx);
         }
+        else if (this.advanced != null) this.advanced.Remove(idx);
     }
 
-    // ── 遍历快照（Invoke 的公共前置）─────────────────────────────────────────
-    // 各族 Invoke 的循环体（fail-fast / 聚合 / 结果收集 / All/Any 短路）语义逐族不同，
-    // 留在具体类；这里只提供 COW 快照的统一取法。在首个回调前固定两通道的边界，
-    // 高级通道没有槽位时，内部遍历无需创建两个空快照。
-
-    /// strong 通道 handler 快照。
-    public THandler[] StrongSnapshot() {
-        int sn = this.strongCount;
-        THandler[] snap = new THandler[sn];
-        int i = 0;
-        while (i < sn) { snap[i] = this.strong[i]; i = i + 1; }
-        return snap;
+    // 内部数组只读。当前调用持有旧数组，重入调用可取得新快照。
+    internal THandler[] ActiveStrong() {
+        if (this.strong != null) return this.strong.Snapshot();
+        if (this.initialSnapshot == null) this.initialSnapshot = this.GetInvocationList();
+        return this.initialSnapshot;
     }
 
-    /// strong 通道 alive 位图快照（与 StrongSnapshot 同长同时点）。
-    public bool[] StrongAliveSnapshot() {
-        int sn = this.strongCount;
-        bool[] snap = new bool[sn];
-        int i = 0;
-        while (i < sn) { snap[i] = this.strongAlive[i]; i = i + 1; }
-        return snap;
+    internal ISubscription<THandler>[] ActiveAdvanced() {
+        if (this.advanced == null || this.advanced.Live == 0) return null;
+        return this.advanced.Snapshot();
     }
 
-    // 退订会留下空位。这里需要物理槽数，不能用活跃订阅数替代。
-    internal int AdvancedSlotCount() { return this.advancedCount; }
+    /// 普通订阅槽位的独立副本，含已清空的槽位。
+    public THandler[] StrongSnapshot() { this.PromoteStrong(); return this.strong.CopySlots(); }
 
-    /// advanced 通道包装器快照。
+    /// 与 StrongSnapshot 对应的有效位图。
+    public bool[] StrongAliveSnapshot() { this.PromoteStrong(); return this.strong.CopyAlive(); }
+
+    /// 高级订阅槽位的独立副本。
     public ISubscription<THandler>[] AdvancedSnapshot() {
-        int an = this.advancedCount;
-        ISubscription<THandler>[] snap = new ISubscription<THandler>[an];
-        int i = 0;
-        while (i < an) { snap[i] = this.advanced[i]; i = i + 1; }
-        return snap;
+        if (this.advanced == null) return new ISubscription<THandler>[0];
+        return this.advanced.CopySlots();
     }
 
-    /// advanced 通道 alive 位图快照（与 AdvancedSnapshot 同长同时点）。
+    /// 与 AdvancedSnapshot 对应的有效位图。
     public bool[] AdvancedAliveSnapshot() {
-        int an = this.advancedCount;
-        bool[] snap = new bool[an];
-        int i = 0;
-        while (i < an) { snap[i] = this.advancedAlive[i]; i = i + 1; }
-        return snap;
+        if (this.advanced == null) return new bool[0];
+        return this.advanced.CopyAlive();
     }
 
     /// 退订凭据构造点——各族覆写为自己的 Subscription token 类型（保持既有公开类型不变）。
     protected virtual IDisposable NewSubscription(int idx, bool isAdvanced) {
         return new MulticastDelegateSubscription<THandler>(this, idx, isAdvanced);
     }
-
-    void GrowStrong() {
-        int newCap = this.strongCapacity * 2;
-        THandler[] biggerH = new THandler[newCap];
-        bool[] biggerA = new bool[newCap];
-        int i = 0;
-        while (i < this.strongCount) {
-            biggerH[i] = this.strong[i];
-            biggerA[i] = this.strongAlive[i];
-            i = i + 1;
-        }
-        this.strong = biggerH;
-        this.strongAlive = biggerA;
-        this.strongCapacity = newCap;
-    }
-
-    void GrowAdvanced() {
-        int newCap = this.advancedCapacity * 2;
-        ISubscription<THandler>[] biggerH = new ISubscription<THandler>[newCap];
-        bool[] biggerA = new bool[newCap];
-        int i = 0;
-        while (i < this.advancedCount) {
-            biggerH[i] = this.advanced[i];
-            biggerA[i] = this.advancedAlive[i];
-            i = i + 1;
-        }
-        this.advanced = biggerH;
-        this.advancedAlive = biggerA;
-        this.advancedCapacity = newCap;
-    }
 }
-
 /// 基类默认退订凭据：各族覆写 `NewSubscription` 后通常不可达，留作兜底。
 public sealed class MulticastDelegateSubscription<THandler> : IDisposable where THandler : Delegate {
     MulticastDelegate<THandler> bus;
@@ -213,11 +149,187 @@ public sealed class MulticastDelegateSubscription<THandler> : IDisposable where 
         this.isAdvanced = isAdvanced;
     }
 
-    /// 置对应通道 alive[idx] = false。
+    /// 移除本次订阅。
     public void Dispose() {
         if (this.bus != null) {
             this.bus.RemoveAt(this.idx, this.isAdvanced);
             this.bus = null;
         }
     }
+}
+
+/// 普通委托快照的前向迭代器。
+public struct MulticastEnumerator<T> : IEnumerator<T> {
+    T[] items;
+    int position;
+
+    /// 从快照的第一个元素之前开始。
+    public MulticastEnumerator(T[] items) {
+        this.items = items;
+        this.position = 0;
+    }
+
+    /// 推进到下一个处理器。
+    public bool MoveNext() {
+        if (this.position >= this.items.Length) return false;
+        this.position = this.position + 1;
+        return true;
+    }
+
+    /// 当前处理器。
+    public T Current { get { return this.items[this.position - 1]; } }
+
+    /// 迭代器不持有需要释放的资源。
+    public void Dispose() { }
+}
+
+// 编号按注册顺序递增，压缩只移动物理槽位。旧凭据不能命中新注册的处理器。
+internal sealed class SubscriptionChannel<T> {
+    internal T[] Items;
+    internal bool[] Alive;
+    internal int Used;
+    internal int Live;
+    int[] ids;
+    int nextId;
+    T[] cached;
+
+    internal void InitializeSlots() {
+        this.ids = new int[this.Items.Length];
+        this.Alive = new bool[this.Items.Length];
+        this.nextId = this.Used;
+        for (int i = 0; i < this.Used; i++) {
+            this.ids[i] = i;
+            this.Alive[i] = true;
+        }
+    }
+
+    internal int Reserve() {
+        if (this.nextId == 2147483647) throw new InvalidOperationException("Subscription ID exhausted");
+        if (this.Items == null) this.Resize(4);
+        else if (this.Used == this.Items.Length) {
+            if (this.Live <= this.Used / 2) this.Compact();
+            else this.Resize(this.Used * 2);
+        }
+        int id = this.nextId;
+        this.nextId = id + 1;
+        this.ids[this.Used] = id;
+        this.Alive[this.Used] = true;
+        this.Used = this.Used + 1;
+        this.Live = this.Live + 1;
+        this.cached = null;
+        return id;
+    }
+
+    void Resize(int capacity) {
+        T[] items = new T[capacity];
+        bool[] alive = new bool[capacity];
+        int[] keys = new int[capacity];
+        for (int i = 0; i < this.Used; i++) {
+            items[i] = this.Items[i];
+            alive[i] = this.Alive[i];
+            keys[i] = this.ids[i];
+        }
+        this.Items = items;
+        this.Alive = alive;
+        this.ids = keys;
+    }
+
+    void Compact() {
+        int dest = 0;
+        for (int i = 0; i < this.Used; i++) {
+            if (this.Alive[i]) {
+                this.Items[dest] = this.Items[i];
+                this.ids[dest] = this.ids[i];
+                this.Alive[dest] = true;
+                dest++;
+            }
+        }
+        for (int i = dest; i < this.Used; i++) {
+            this.Items[i] = default(T);
+            this.Alive[i] = false;
+        }
+        this.Used = dest;
+    }
+
+    internal void Remove(int id) {
+        int lo = 0;
+        int hi = this.Used;
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            if (this.ids[mid] < id) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo < this.Used && this.ids[lo] == id && this.Alive[lo]) this.ClearSlot(lo);
+    }
+
+    internal void ClearSlot(int i) {
+        this.Items[i] = default(T);
+        this.Alive[i] = false;
+        this.Live = this.Live - 1;
+        this.cached = null;
+    }
+
+    internal T[] Snapshot() {
+        if (this.cached == null) this.cached = this.CopyLive();
+        return this.cached;
+    }
+
+    internal T[] CopyLive() {
+        T[] result = new T[this.Live];
+        int dest = 0;
+        for (int i = 0; i < this.Used; i++) {
+            if (this.Alive[i]) {
+                result[dest] = this.Items[i];
+                dest++;
+            }
+        }
+        return result;
+    }
+
+    internal T[] CopySlots() {
+        T[] result = new T[this.Used];
+        for (int i = 0; i < this.Used; i++) { result[i] = this.Items[i]; }
+        return result;
+    }
+
+    internal bool[] CopyAlive() {
+        bool[] result = new bool[this.Used];
+        for (int i = 0; i < this.Used; i++) { result[i] = this.Alive[i]; }
+        return result;
+    }
+}
+
+// 高级订阅的存活状态可在回调中变化，只在即将调用时检查一次。
+internal static class MulticastResults {
+    internal static T[] Trim<T>(T[] result, int count) {
+        if (count == result.Length) return result;
+        return MulticastResults.Copy<T>(result, count);
+    }
+
+    internal static T[] Copy<T>(T[] result, int count) {
+        T[] trimmed = new T[count];
+        for (int i = 0; i < count; i++) { trimmed[i] = result[i]; }
+        return trimmed;
+    }
+}
+
+// 每个处理器最多报告一次失败。首次失败后才分配，抛出时只保留已写入的部分。
+internal sealed class MulticastFailures {
+    Exception[] errors;
+    int[] indices;
+    int count;
+
+    public MulticastFailures(int capacity) {
+        this.errors = new Exception[capacity];
+        this.indices = new int[capacity];
+    }
+
+    internal void Add(Exception error, int index) {
+        this.errors[this.count] = error;
+        this.indices[this.count] = index;
+        this.count = this.count + 1;
+    }
+
+    internal Exception[] Errors() { return MulticastResults.Trim<Exception>(this.errors, this.count); }
+    internal int[] Indices() { return MulticastResults.Trim<int>(this.indices, this.count); }
 }
