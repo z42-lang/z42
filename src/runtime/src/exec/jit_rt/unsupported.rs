@@ -2,9 +2,7 @@
 //!
 //! Split out of `translate/mod.rs` by refactor-jit-translate-split (H2).
 //!
-//! Compiled frames carry bound method arguments for MethodTypeArg and MethodDefault.
-//! Static and virtual calls also substitute method markers from the caller frame.
-//! Other operations still fall back until their helpers use the same carrier.
+//! Generic sites bind class and method markers from the current activation.
 
 use crate::metadata::Function;
 use crate::zpkg::Instruction;
@@ -39,9 +37,6 @@ pub(crate) fn jit_unsupported_reason(func: &Function) -> Option<&'static str> {
 /// the `bail!` arms in `translate_instr`. The prescan loops over this; each
 /// `bail!` arm sources its message from here (`unsupported_reason(instr).expect(..)`),
 /// so the two checkpoints can never drift.
-///
-/// The instruction's operands decide whether operations such as array allocation
-/// and type tests need unsupported method-parameter handling.
 pub(crate) fn unsupported_reason(instr: &Instruction) -> Option<&'static str> {
     Some(match instr {
         Instruction::CallNative(insn) if !insn.type_name.is_empty() => "CallNative typed",
@@ -52,15 +47,6 @@ pub(crate) fn unsupported_reason(instr: &Instruction) -> Option<&'static str> {
         Instruction::LoadElemAddr { .. }     => "LoadElemAddr",
         Instruction::LoadFieldAddr(_)        => "LoadFieldAddr",
         Instruction::ArrayNew(insn) if insn.type_param_kind > 2 => "unknown ArrayNew type-param kind",
-        // `o is T` / `o as T` / `new List<T>()` on a method-level `T` in a shared generic body:
-        // the target / arguments carry `$mta:N` markers bound from method_type_args. Class-level
-        // markers (`$cta:`) JIT — they bind from the receiver in reg 0.
-        Instruction::IsInstance(insn) if has_method_markers(&insn.class_name) => "type test on a method type parameter ($mta:)",
-        Instruction::AsCast(insn) if has_method_markers(&insn.class_name) => "type test on a method type parameter ($mta:)",
-        Instruction::ObjNew(insn) if insn.type_args.iter().any(|a| has_method_markers(a))
-            => "new of a generic over a method type parameter ($mta:)",
         _ => return None,
     })
 }
-
-use crate::zpkg::index::type_param_markers::has_method_markers;

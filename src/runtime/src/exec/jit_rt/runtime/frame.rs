@@ -52,6 +52,12 @@ pub struct JitFrame<'a> {
 }
 
 impl<'a> JitFrame<'a> {
+    /// Bind at execution time: the same compiled entry serves many instantiations.
+    #[inline]
+    pub(crate) fn type_param_env(&self) -> crate::exec::type_param_env::TypeParamEnv<'a, '_> {
+        crate::exec::type_param_env::TypeParamEnv::new(self.method_type_args, self.regs.first())
+    }
+
     /// Allocate a new frame with `max_reg + 1` register slots from `vm`'s register
     /// pool (all `Null`). The first `args.len()` registers are initialised with
     /// the call arguments.
