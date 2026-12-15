@@ -1,44 +1,19 @@
-# 类型转换分类器（Conversion classifier）
+# 类型转换
 
-> 代码：`src/compiler/z42c.symbols/src/TypeModel/Conversion.z42` + `TypeChecker.z42`
+赋值、传参和返回时，编译器检查表达式能否隐式转换到目标类型。需要显式转换时写 `(T)expr`。二元算术、比较的共同类型另见[运算符语义](operators.md#二元数值提升)。
 
-z42 的类型转换体系借鉴 C#（隐式 / 显式），但**比 C# 更严、更可预测**：隐式只允许**绝对无损**
-的转换，任何可能丢信息或丢精度的转换都要求显式 `(T)` cast。本页描述承载这套规则的**分类器**
-机制。
+| 场景 | 隐式转换 | 显式转换 |
+|---|---|---|
+| 数值 | 无损拓宽，如 `int → long` | 窄化或可能丢失精度，如 `long → double` |
+| 引用 | 派生类到基类、类到已实现接口、接口到祖先接口 | 基类到派生类，需要运行时检查 |
+| 值类型与引用类型 | [装箱](#装箱与拆箱) | 拆箱，目标类型必须匹配 |
+| 用户定义 | `implicit operator` | `implicit operator` 或 `explicit operator` |
 
-## 为什么要一个分类器
+`null` 可以赋给引用类型。标记 `?` 的检查见[可空标记与空值检查](null-checks.md)。
 
-可赋性判定若散在一堆返回 `bool` 的谓词里（`TypeFactsTc._isAssignable`、
-`Z42Type.IsAssignableTo`、cast 绑定、`BoxIfNeeded`），只回答"能不能转"，**不携带**"这是哪种
-转换 / 隐式还是显式 / 该调哪个转换方法"。收紧规则和用户自定义转换都需要这条
-信息。分类器把判定集中到一处，并给每种转换打上**语义正确**的种类标签。
+## 数值转换
 
-## 分类种类（`ConvKind`）
-
-`Conversion.Classify(from, to, symbols)` 返回 `ConvResult{Kind, Method}`。`Kind` 取自：
-
-| 种类 | 含义 | 隐式可赋|
-|------|------|:---:|
-| `None` | 不存在任何转换 | ✗ |
-| `Absorb` | 任一侧 error/unknown（防级联报错）| ✓ |
-| `GenericErase` | 恰一侧泛型形参（类型擦除）| ✓ |
-| `Identity` | 规范化同型（剥 `?` + 别名后名等价）| ✓ |
-| `ImplicitNumeric` | 无损数值拓宽 | ✓ |
-| `ExplicitNumeric` | 数值窄化 **或** 有损浮点 | ✗（要求 `(T)`）|
-| `Boxing` | 值类型 → `object`/接口 | ✓ |
-| `Unboxing` | `object`/接口 → 值类型 | ✗（要求 `(T)`）|
-| `ImplicitRef` | 引用上转（派生→基、类→接口、**接口→祖先接口**、`null`→引用、任意→`object`）| ✓ |
-| `ExplicitRef` | 引用下转（基→派生）| ✗（要求 `(T)`）|
-| `UserImplicit` / `UserExplicit` | 用户自定义转换运算符| 隐式 ✓ / 显式 ✗ |
-
-> **执行门**：`ConvResult.ImplicitOk()` 是隐式可赋白名单——`{Absorb, GenericErase,
-> Identity, ImplicitNumeric, Boxing, ImplicitRef, UserImplicit}`，**剔除 `ExplicitNumeric`**（`Unboxing`/
-> `ExplicitRef` 本就不在）。`TypeFactsTc._isAssignable` 即其薄封装。窄化 / 有损浮点在隐式上下文由此
-> 拒绝。`ImplicitOkPermissive()`（含 `ExplicitNumeric`）仅作参照，不用于执行门。
-
-## 隐式数值矩阵（比 C# 严）
-
-采用 C# 的隐式数值转换矩阵，但**剔除会丢尾数精度的整数→浮点项**，令其归为 `ExplicitNumeric`：
+整数转浮点数时，按源类型的整个取值范围判断能否无损表示。
 
 | 转换 | z42 | C# | 理由 |
 |------|-----|----|----|
@@ -51,15 +26,22 @@ z42 的类型转换体系借鉴 C#（隐式 / 显式），但**比 C# 更严、�
 | **`long→double`、`ulong→double`** | **显式** | 隐式 | 64 位 > double 53 位尾数，**丢精度** |
 | `long→int`、`int→byte`、`double→int` … | 显式 | 显式 | 窄化 |
 
-> 这堵住了 C# 一个公认暗坑：`long l = 9007199254740993; double d = l;` 在 C# 里隐式且**静默失真**。
-> z42 要求 `double d = (double)l;`，把"我知道这里会丢精度"显式化。
+## 整数常量
 
-判定实现：`Conversion._widensLossless(fromCanon, toCanon)` 是这张无损表；不在表中且非同型的
-数值对 → `ExplicitNumeric`。
+整数常量在目标整型范围内时允许直接赋值。变量即使在运行时恰好有相同的值，也仍按声明类型判断。
+
+```z42
+byte a = 48;      // 合法，48 在 0 到 255 之间
+sbyte b = -1;     // 合法
+byte c = 300;     // E0439，超出 byte 范围
+int n = 48;
+byte d = n;       // E0439，int 到 byte 需要显式转换
+byte e = (byte)n;
+```
 
 ## 装箱与拆箱
 
-`Boxing` / `Unboxing` 这两种分类对应的完整规则：
+装箱与拆箱的适用场景如下。
 
 | 方向 | 规则 |
 |------|------|
@@ -67,7 +49,7 @@ z42 的类型转换体系借鉴 C#（隐式 / 显式），但**比 C# 更严、�
 | 具体枚举 → `Std.Enum` | **隐式**装箱 |
 | 装箱基类引用或接口 → 具体值类型 | **显式**：`(T)o` 或 `o as T`，运行期受检 |
 | `object[]` 的元素 | `a[i] = 5` 逐元素装箱；`(int)a[i]` 逐元素拆箱 |
-| 引用类型 → `object` | 引用上转（归 `ImplicitRef`），不是装箱 |
+| 引用类型 → `object` | 引用上转，不是装箱 |
 | 数组协变 | **不支持** `int[] <: object[]`（避免 store-hole）|
 
 **保留精确类型**是这套规则里唯一需要记住的东西：装箱**不会**把 `int` 悄悄变宽成 `long`。
@@ -75,7 +57,7 @@ z42 的类型转换体系借鉴 C#（隐式 / 显式），但**比 C# 更严、�
 ```z42
 object a = 5;      // int
 object b = 9L;     // long
-a is long          // false   ← 不是 C# 那种「反正都是整数」
+a is long          // false
 b is long          // true
 a.GetType().Name   // "Int32"
 b.GetType().Name   // "Int64"
@@ -187,7 +169,7 @@ catch (Exception e) { Console.WriteLine(e.GetType().Name); }   // InvalidCastExc
 
 ## 用户自定义转换（User-defined conversions）
 
-用户可用 C# 同款语法声明转换运算符，**并修掉 C# 的几处设计硬伤，令 z42 更严更可预测**：
+转换运算符声明为 `public static`，与其他形式的签名对照见[运算符重载](operator-overloading.md)。
 
 ```z42
 class Celsius {
@@ -203,32 +185,14 @@ Celsius c2 = (Celsius)30;  // 显式：(T)x 调 op_Explicit → Celsius(30)
 int y = (int)c2;           // (T)x 亦接受 implicit → 30
 ```
 
-### 比 C# 更好的三处（z42 改进）
+### 匹配与冲突
 
-| # | C# 的坑 | z42 的改进 | 落点 |
-|---|---------|-----------|------|
-| ① | 隐式转换 `(T)x` 语义不对称 | `(T)x` 同时接受 implicit 与 explicit 用户转换；隐式上下文只接受 implicit，explicit-only 报 E0439「缺 cast？」 | `_bindCastExpr` / `CheckImplicitConvert` |
-| ② | 转换冲突推迟到**调用点**才报 | **声明期**冲突检测（E0440）：同 (源→目标) 重复、或 implicit+explicit 同对 → 声明处即报错 | `SymbolCollector`（`convSeen` 表） |
-| ③ | 多跳转换不提示中间类型 | A→C 无直接转换但 A→B→C 存在 → 报错追加「a conversion through 'B' exists — write (C)(B)x」 | `TypeChecker._suggestVia` |
-
-**v1 精确匹配、不组合链（比 C# 更可预测）**：用户转换要求 (源,目标) 与运算符签名逐字匹配，**不做** C# 的
-「标准转换 + 一个用户转换 + 标准转换」组合链——消除 C# 里「到底走哪条链」的不确定，多跳由 ③ 诊断引导手写。
-
-### Deferred
-
-- `as` / `is` / 模式匹配接入用户转换（可失败语义，`user-conversions-future-as-is`）。
-- 标准转换 + 用户转换的组合链（`user-conversions-future-conversion-chain`）。
-
-## 验证
-
-- **单测** `src/compiler/z42c.semantics/tests/conversion/`：分类器种类标签 + 收紧门布尔投影
-  `ImplicitOk()` + E0439 拒绝（非常量窄化 / `long→int` / 有损浮点）+ 常量例外接受/越界拒绝
-  （`byte b=48` ✓ / `byte b=300` ✗ / `sbyte s=-1` ✓）+ 拓宽插 `(convert …)` 节点。
-- **自举字节不动点**：`ConvertIfNeeded` 不触达 z42c 自身 codegen（其源无隐式 int↔float 拓宽），
-  gen1==gen2 逐字节相同；全 golden / stdlib / cross-zpkg 绿。
+- 隐式上下文只接受 `implicit`。若只有 `explicit`，省略显式转换会报 E0439。`(T)x` 可以使用两种声明。
+- 同一对源类型与目标类型只能声明一次转换。即使一次写 `implicit`、另一次写 `explicit`，仍会在声明处报 E0440。
+- 用户转换要求源类型和目标类型精确匹配。不会自动串联多个转换，也不会自动在用户转换前后插入标准转换。若只有 `A → B` 和 `B → C`，显式写出 `(C)(B)x`。
+- `as`、`is` 和模式匹配不调用用户转换。
 
 ## 关联文档
 
 - [enum](enums.md)——枚举值装箱后的类型身份
 - [结构体](structs.md)——值类型的复制语义
-- 承载代码：[`z42c.semantics/README.md`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.semantics/README.md)

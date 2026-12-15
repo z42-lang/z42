@@ -1,5 +1,4 @@
 using Std.IO;
-using Std.Reflection;
 
 class Holder {
     public static void Helper() { }
@@ -7,11 +6,7 @@ class Holder {
 
 void Main() {
     // ANCHOR: code
-    // 没有「按名字取一个成员」的方法，只能枚举后自己筛
-    MethodInfo found = null;
-    foreach (MethodInfo m in typeof(Holder).GetMethods()) {
-        if (m.Name == "Helper") { found = m; }
-    }
-    Console.WriteLine(found == null ? "没找到" : "自己筛出来了：" + found.Name);
+    var found = typeof(Holder).GetMethod("Helper").Expect("Holder 必须提供 Helper()");
+    Console.WriteLine(found.Name);
     // ANCHOR_END: code
 }

@@ -33,6 +33,7 @@
 | 13 | 继承与多态 | `types/inheritance` | `virtual`/`override`、多态按运行时派发、构造顺序与 `base`、`abstract`（**不能 new**）、`sealed`、无 `new` 方法隐藏 | 🟢 |
 | 14 | 接口 | `types/interfaces` | 声明与实现（E0412）、多接口、`is`/`as`、接口属性（get/set 两份契约）、接口继承与向上转换、接口 vs 抽象类 | 🟢 |
 | 15 | 值类型与记录 | `types/structs-records` | `struct` 值语义与不参与继承（**字段数无关**）、`[Record]` 四样合成、`with`（仅 record class）、🔴 表达式体构造器里的元组赋值不动字段（报 E0482）、打印 struct 走 `ToString` | 🟢 |
+| 15a | 运算符重载 | `types/operator-overloading` | 计数器的静态 `+`、实例 `+=`、返回值与写回 | 🟢 |
 | 16 | 枚举、具名联合与模式匹配 | `types/patterns` | `enum`、具名 `union` 与载荷、`switch` 的覆盖检查、位置与属性解构、守卫、组合子和解构声明 | 🟢 |
 | 17 | 泛型基础 | `types/generics` | 类型参数与类型实参、泛型类与泛型方法、类型推断、`typeof(T)` | 🟢 |
 | 18 | 异常处理 | `types/exceptions` | 抛出与捕获，`finally` 与调用栈，自定义异常，`using` 与 `IDisposable` | 🟢 |
@@ -89,6 +90,18 @@
 | CLI 速查 | `appendix/cli` | 从 `z42 --help` 输出生成的 transcript |
 | 写给 C# 开发者 | `appendix/from-csharp` | 相同 / 不同之处对照 |
 | 常见编译错误 | `appendix/errors` | 高频错误码 + 触发示例（transcript 带 `[exit: 1]`），深入解释链接知识库错误码页 |
+
+## 语言教程待补主题
+
+对照 [Reference 语言目录](https://z42-lang.github.io/z42/reference/language/) 和现有教程，优先补能让读者独立完成一项任务的示例。索引器、命名实参、资源释放已有「类与对象」「函数」「异常处理」中的示例，保留在原章。
+
+| 顺序 | 建议落点 | 可重放的学习任务 | 对应参考页 |
+|---|---|---|---|
+| 1 | 新章 `types/conversions` | 给温度类型定义双向转换，比较赋值与显式转换，再演示拆箱失败 | `conversions` |
+| 2 | 新章 `types/iteration` | 让自定义集合支持 `foreach`，比较下标和枚举器路径的选择顺序 | `iteration` |
+| 3 | 新章 `advanced/initialization` | 打印包初始化、静态构造器和实例构造器的执行顺序，验证多次创建对象的结果 | `module-initializers`、`static-constructors` |
+| 4 | 扩写 `types/attributes-reflection` | 用 `fieldof` 和 `propertyof` 取得成员，再读写同一对象 | `fieldof` |
+| 5 | 扩写 `types/classes` | 用 `const` 和 `readonly` 表达共享常量和构造时确定的字段，展示非法写入诊断 | `const`、`readonly-fields` |
 
 ## 写作批次
 

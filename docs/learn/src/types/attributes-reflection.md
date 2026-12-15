@@ -332,10 +332,9 @@
 `.Expect("理由")` 带着理由做**真检查**：值非空原样通过，为 null 当场抛出、
 理由进消息——等于一行完成「我确信它非空，错了你来找我」。
 
-## 没有「按名字取一个成员」的方法
+## 按签名查找方法
 
-`GetMethod("Foo")` / `GetField("x")` 这类便利方法都不存在，只能枚举后自己筛
-（`GetInterface(name)` 是唯一的例外）：
+知道方法名和参数类型时，可以用 `GetMethod`。下面查找 `Holder` 的无参方法 `Helper`。如果方法带参数，在名字后面依次传入 `typeof(int)` 这样的类型。匹配失败会返回 `null`。要按自己的条件筛选多个候选时，仍可枚举 `GetMethods()`。
 
 ```z42
 // examples/types/attributes-reflection/lookup/lookup.z42

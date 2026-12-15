@@ -14,6 +14,8 @@
 
 第一次使用 z42，可以先[安装工具链](https://z42-lang.github.io/z42/learn/getting-started/install.html)，再[运行第一个程序](https://z42-lang.github.io/z42/learn/getting-started/hello-world.html)。接下来的章节用示例介绍语言基础、文件和数据处理，以及工程构建与测试。准备交付应用时，可跟着对应章节发布桌面应用、导出移动端或浏览器工程，或把 z42 嵌入 C / Rust 宿主。
 
+想给自己的类型定义 `+` 和 `+=`，可以[动手写一个计数器](https://z42-lang.github.io/z42/learn/types/operator-overloading.html)，也可以[查哪些运算符要写成静态方法](https://z42-lang.github.io/z42/reference/language/operator-overloading.html)。
+
 跟着做时，可以在仓库的 `examples/` 找到示例源码和可重放的终端会话。持续集成会校验这些会话的输出。
 
 **[打开学习手册 →](https://z42-lang.github.io/z42/learn/)**

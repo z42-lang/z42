@@ -3,23 +3,9 @@
 > 与 [`typeof(T)`](#与-typeof-的对称性) 对称：`typeof` 指代一个**类型**，`methodof` 指代一个**方法**。
 > 求值为 `Std.Reflection.MethodInfo`。
 
-## 它解决什么
+## 编译时引用和运行时查询
 
-没有 `methodof` 时，z42 没有任何**在代码里精确指代一个方法**的手段。想拿到一个 `MethodInfo`，只能
-`typeof(X).GetMethods()` 再按字符串名筛——重载还筛不开：
-
-```z42
-// 没有 methodof：手写循环按名字筛，两个 Log 重载根本分不开
-MethodInfo find(Type t, string name) {
-    MethodInfo[] ms = t.GetMethods();
-    int i = 0;
-    while (i < ms.Length) { if (ms[i].Name == name) { return ms[i]; } i = i + 1; }
-    return null;
-}
-```
-
-痛点在 attribute 场景最尖锐——想让 attribute 记录「这个声明关联哪个函数」（路由表、事件
-注册、序列化字段选择器、测试桩），只能塞字符串：
+方法名和参数类型在编译时已知时，`methodof` 可以直接检查签名。需要根据运行时输入选择方法时，用 [`Type.GetMethod`](reflection.md#按签名查找)。如果只保存方法名字符串，无法区分同名重载。
 
 | | `[Route("HandleGet")]` 字符串 | `[Route(methodof(Api.HandleGet(string)))]` |
 |---|---|---|

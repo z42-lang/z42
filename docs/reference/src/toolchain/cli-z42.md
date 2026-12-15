@@ -447,7 +447,7 @@ stderr 提示重建，查询照常进行。
 退出码：`0` 找到；`1` 没有匹配；`2` 用法错误（既没给名字也没给 `--search`，或 `--root` 不是目录）。
 
 **生成 reference 包页**：`z42 doc --format mdbook --out <目录> --pkg <包名>` 把该包渲染成
-`<目录>/<包名>.md`（页面结构见[标准库](../stdlib/index.md)各页）。`@param` / `@throws` 等标记会渲染成
+`<目录>/<包名>.md`（页面结构见[标准库](../stdlib/README.md)各页）。`@param` / `@throws` 等标记会渲染成
 参数表与异常条目，private 成员不进页。仓库内批量重生成由 `xtask build docs` 驱动。
 
 **无源码查询**。先导出一个包的文档，再将旁挂文件交给需要查询的人。
