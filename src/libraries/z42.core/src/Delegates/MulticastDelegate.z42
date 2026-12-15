@@ -319,6 +319,7 @@ internal sealed class MulticastFailures {
     int[] indices;
     int count;
 
+    /// 按本次调用的处理器数量上限预分配异常和调用索引数组。
     public MulticastFailures(int capacity) {
         this.errors = new Exception[capacity];
         this.indices = new int[capacity];
