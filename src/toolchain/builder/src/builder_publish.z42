@@ -105,7 +105,7 @@ int _pubDesktop(ParseResult r, string rid) {
         return 1;
     }
 
-    string root = _pubOutput(r, tomlPath, toml, rid);
+    string root = _pubOutput(r, tomlPath, rid);
     bool noBuild = r.GetFlag("no-build");
     bool isWin = rid.StartsWith("windows-");
     if (exeNames.Length > 1 && chosen.Length == 0) {
@@ -235,13 +235,8 @@ BuildLayout _pubLayout(string tomlPath) {
     return BuildLayout.Resolve(ManifestLoader.Load(tomlPath), projDir, true);
 }
 
-string _pubOutput(ParseResult r, string tomlPath, TomlValue toml, string rid) {
-    string cli = r.GetOption("output");
-    if (cli.Length > 0) { return cli; }
-    string configured = _pubPlatform(toml, "desktop", "publish_dir", "");
-    if (configured.Length == 0) { return Path.Join(_pubLayout(tomlPath).OutputDir, "publish/" + rid); }
-    if (Path.IsRooted(configured)) { return configured; }
-    return Path.Join(Path.GetDirectoryName(tomlPath), configured);
+string _pubOutput(ParseResult r, string tomlPath, string rid) {
+    return BuildLayout.DeploymentDir(ManifestLoader.Load(tomlPath), tomlPath, rid, true, r.GetOption("output"));
 }
 
 string _pubStage(string source, string target, string name, string manifest, TomlValue toml, string rid) {

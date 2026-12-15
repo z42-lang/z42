@@ -188,7 +188,7 @@ pack = false           # 可选；省略 → debug 为 indexed、release 为 pac
 # output_dir  = "/build/myproj"      # 顶层根目录（单工程默认 <清单目录>/artifacts/<profile>；workspace 成员见下表）
 # cache_dir   = "/dev/shm/cache"     # 中间产物（默认 ${output_dir}/.cache）
 # dist_dir    = "/build/dist"        # 最终产物（默认见下表：单工程未配 output_dir 时是 <清单目录>/dist）
-# （发布目录是 [platform.desktop].publish_dir，默认 ${output_dir}/publish/<rid>）
+# （发布目录是 [platform.*].publish_dir，默认 ${output_dir}/publish/<rid>）
 incremental = true     # 启用增量编译，默认 true
 ```
 
@@ -201,7 +201,7 @@ incremental = true     # 启用增量编译，默认 true
 | `dist_dir` | string? | `${output_dir}/dist` | `${output_dir}/dist` | 脚本编译结果（应用包、依赖、调试符号及运行配置）。 |
 | `generated_dir` | string? | `${output_dir}/generated`（显式 `""` = 不落盘） | 同左 | generator 生成的源码。 |
 | `incremental` | bool | `true` | `true` | 基于 source hash 跳过未改动文件。CLI `--no-incremental` 是一次性覆盖，**永远压过本键**；两者任一为「关」即关。 |
-发布目录不在 `[build]`：它是 `[platform.desktop].publish_dir`，可由 `z42 publish --output` 覆盖。
+在[平台配置](platform-manifest.md)中用 `export_dir` 和 `publish_dir` 分别指定导出工程和发布目录。两者都支持 `${rid}`，也可以用对应命令的 `--output` 临时覆盖。
 
 **模板变量（`${...}`）**：
 

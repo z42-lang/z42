@@ -2,6 +2,8 @@ namespace Z42.Project;
 
 /// `[platform.android]` 段。固定字段。
 public sealed class AndroidConfig {
+    public string ExportDir = "";
+    public string PublishDir = "";
     public string   AppId;
     public string   DisplayName;
     public int      VersionCode;

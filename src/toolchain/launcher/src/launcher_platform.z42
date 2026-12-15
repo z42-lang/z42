@@ -95,7 +95,7 @@ int _runPlatform(RunOptions opt) {
         ConsoleError.WriteLine("z42 run: specify a project and supported launch settings for " + opt.Rid);
         return 2;
     }
-    string manifest = _resolveRunManifest(opt.App, opt.Package);
+    string manifest = _resolveProjectManifest(opt.App, opt.Package);
     if (manifest.Length == 0) { return 2; }
     var settings = new LaunchSettings();
     if (!_loadLaunchSettings(manifest, opt, settings)) { return 2; }
