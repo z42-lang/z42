@@ -4,7 +4,7 @@ using Std.Toml;
 
 /// `[profile.<name>]` 段。Name ∈ "debug" | "release"。
 ///
-/// **它本身只是命名空间**——内容是两个具名子表，与产物侧车的两段 1:1：
+/// 宿主组件选择只在部署时生效，另外两个子表进入运行时配置。
 ///
 ///     [profile.release.runtime]      → <app>.runtimeconfig.toml 的 [runtime]
 ///     [profile.release.properties]   → 同上的 [properties]
@@ -28,16 +28,62 @@ public sealed class Profile {
     /// TOML 类型（数组 / 嵌套表）。与 `Knobs` 的扁平字符串形态不同，因为属性不参与
     /// 分层解析、不过 VM 的旋钮管道，只需原样送到侧车。
     public TomlValue Properties;
+    public ComponentPolicy Components;
 
     /// `[profile.<n>]` 下直接写的键——**一个都不合法**，但校验归消费方
     /// （仓内约定：z42.project 只搬运；报错在 z42c driver，同 `[[exe]]` 缺 entry 的处理）。
     /// 非空即表示 manifest 用了旧形状，driver 会指出该写进哪个子表。
     public string[] BadKeys;
 
-    public Profile(string name, string[] knobs, TomlValue properties, string[] badKeys) {
+    public Profile(string name, string[] knobs, TomlValue properties, string[] badKeys, ComponentPolicy components) {
+        this.Components = components;
         this.Name = name;
         this.Knobs = knobs;
         this.Properties = properties;
         this.BadKeys = badKeys;
+    }
+}
+
+/// Diagnostic availability is independent of enabling a listener or sampling.
+public sealed class ComponentPolicy {
+    public string Debugger = "auto";
+    public string Profiler = "auto";
+    public bool Debug;
+
+    public ComponentPolicy(bool debug) { this.Debug = debug; }
+
+    public static ComponentPolicy Read(TomlValue profile, string name) {
+        var policy = new ComponentPolicy(name == "debug");
+        if (!profile.ContainsKey("components")) { return policy; }
+        var table = profile.Get("components");
+        string section = "[profile." + name + ".components]";
+        if (!table.IsTable()) { throw new TomlException("expected table " + section); }
+        foreach (var key in table.Keys()) {
+            if (key != "debugger" && key != "profiler") { throw new TomlException(section + " unknown component " + key); }
+            var node = table.Get(key);
+            string mode = node.IsString() ? node.AsString() : "";
+            if (mode != "auto" && mode != "include" && mode != "exclude") {
+                throw new TomlException(section + " " + key + " must be auto, include or exclude");
+            }
+            if (key == "debugger") { policy.Debugger = mode; }
+            else { policy.Profiler = mode; }
+        }
+        return policy;
+    }
+
+    public static ComponentPolicy ForProject(ProjectManifest pm, bool debug) {
+        string name = debug ? "debug" : "release";
+        foreach (var profile in pm.Profiles) {
+            if (profile.Name == name) { return profile.Components; }
+        }
+        return new ComponentPolicy(debug);
+    }
+
+    public bool Select(string name, bool available, string target) {
+        string mode = name == "debugger" ? this.Debugger : this.Profiler;
+        if (mode == "include" && !available) {
+            throw new Exception(target + " cannot provide requested component: " + name);
+        }
+        return available && (mode == "include" || (mode == "auto" && this.Debug));
     }
 }

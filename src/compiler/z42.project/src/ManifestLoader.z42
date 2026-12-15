@@ -342,7 +342,7 @@ public static class ManifestLoader {
             int d = 0;
             while (d < direct.Length) {
                 string dk = direct[d];
-                if (dk != "runtime" && dk != "properties") { bad[badN] = dk; badN = badN + 1; }
+                if (dk != "runtime" && dk != "properties" && dk != "components") { bad[badN] = dk; badN = badN + 1; }
                 d = d + 1;
             }
             string[] knobs = new string[0];
@@ -354,7 +354,7 @@ public static class ManifestLoader {
             string[] badKeys = new string[badN];
             int bi = 0;
             while (bi < badN) { badKeys[bi] = bad[bi]; bi = bi + 1; }
-            r[i] = new Profile(names[i], knobs, props, badKeys);
+            r[i] = new Profile(names[i], knobs, props, badKeys, ComponentPolicy.Read(pv, names[i]));
             i = i + 1;
         }
         return r;
