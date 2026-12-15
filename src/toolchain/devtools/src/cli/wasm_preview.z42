@@ -30,8 +30,9 @@ public static class WasmPreview {
     static Dictionary<string, string> _loadAssets(string root) {
         if (!Directory.Exists(root)) { throw new Exception("directory not found: " + root); }
         var assets = new Dictionary<string, string>();
+        bool published = File.Exists(Path.Join(root, "z42.wasm"));
         string[] required = new string[]{
-            "index.html", "index.js", "z42_wasm.js", "z42_wasm_bg.wasm",
+            "index.html", "index.js", published ? "z42.js" : "z42_wasm.js", published ? "z42.wasm" : "z42_wasm_bg.wasm",
             "stdlib-resolver.js", "app.zpkg", "libs/files.json"
         };
         foreach (var name in required) { _addAsset(assets, root, name); }

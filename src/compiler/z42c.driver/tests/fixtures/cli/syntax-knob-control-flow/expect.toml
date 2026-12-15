@@ -6,7 +6,7 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "dist/*"
+from = "artifacts/debug/dist/*"
 to = "snap/base/"
 exists = ["snap/base/syntax.cf.zpkg", "snap/base/m.zbc"]
 
@@ -40,4 +40,4 @@ to = "syntax.cf.z42.toml"
 args = ["build", "syntax.cf.z42.toml"]
 exit = 0
 stderr_contains = ["cached: 0/"]
-same_bytes = [["dist/m.zbc", "snap/base/m.zbc"], ["dist/syntax.cf.zpkg", "snap/base/syntax.cf.zpkg"]]
+same_bytes = [["artifacts/debug/dist/m.zbc", "snap/base/m.zbc"], ["artifacts/debug/dist/syntax.cf.zpkg", "snap/base/syntax.cf.zpkg"]]

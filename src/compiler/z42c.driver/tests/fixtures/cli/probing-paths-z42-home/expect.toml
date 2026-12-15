@@ -14,12 +14,12 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "fx/dist/probefx.zpkg"
+from = "fx/artifacts/release/dist/probefx.zpkg"
 to = "libs/"
 
 [[step]]
 tool = "copy"
-from = "fx/dist/probefx.zpkg"
+from = "fx/artifacts/release/dist/probefx.zpkg"
 to = "sdkroot/programs/z42c/"
 
 # 编译输出里不许出现具体路径 —— 侧车必须逐字保留占位符
@@ -27,8 +27,8 @@ to = "sdkroot/programs/z42c/"
 args = ["build", "app/probeapp.z42.toml", "--release"]
 libs = "libs"
 exit = 0
-file_contains = [["app/dist/probeapp.runtimeconfig.toml", "${Z42_HOME}"]]
-file_not_contains = [["app/dist/probeapp.runtimeconfig.toml", "{case}/sdkroot"]]
+file_contains = [["app/artifacts/release/dist/probeapp.runtimeconfig.toml", "${Z42_HOME}"]]
+file_not_contains = [["app/artifacts/release/dist/probeapp.runtimeconfig.toml", "{case}/sdkroot"]]
 
 # 目标机的 libs/ 里没有它
 [[step]]
@@ -38,14 +38,14 @@ paths = ["libs/probefx.zpkg"]
 # 负对照：不设 Z42_HOME ⇒ 必须跑不起来
 [[step]]
 tool = "run"
-target = "app/dist/probeapp.zpkg"
+target = "app/artifacts/release/dist/probeapp.zpkg"
 libs = "libs"
 env = { Z42_HOME = "" }
 exit = "nonzero"
 
 [[step]]
 tool = "run"
-target = "app/dist/probeapp.zpkg"
+target = "app/artifacts/release/dist/probeapp.zpkg"
 libs = "libs"
 env = { Z42_HOME = "{case}/sdkroot" }
 exit = 0

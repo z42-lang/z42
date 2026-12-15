@@ -173,7 +173,7 @@ BuildOutcome _buildProjectAt(ParseResult r, string mode, string outRoot, string 
     string sourceDir = Path.GetDirectoryName(tomlPath);
     if (sourceDir.Length == 0) { sourceDir = "."; }
     Target t = _makeTarget(r, mode);
-    if (t.Rid.Length == 0) {
+    if (t.Rid.Length == 0 || t.Family.Length == 0) {
         ConsoleError.WriteLine("z42b: unsupported host (" + Platform.OS() + "/" + Platform.Arch() + "); pass --rid");
         o.Rc = 2;
         return o;

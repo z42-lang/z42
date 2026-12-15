@@ -15,6 +15,7 @@ pack    = true
 include = ["src/*.z42"]
 
 [dependencies]
+"z42.package" = { version = "0.1.0", deploy = "shared" }
 "z42.distribution" = { path = "../distribution", deploy = "shared" }
 "z42.project"     = { version = "0.1.0", deploy = "shared" }   # ManifestLocator / ManifestLoader / BuildLayout: `z42 run` / publish / export（SDK 库：不复制，运行期经 probing-paths "../z42c"）
 # 🔴 三个 workload 包走 **path 依赖**（2026-09-28）：它们不在任何 `libs/` 里。

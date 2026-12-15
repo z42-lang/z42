@@ -10,4 +10,4 @@ include = ["*.z42"]
 "probefx" = "0.1.0"
 
 [profile.release.runtime]
-probing-paths = "../../CHANGED"
+probing-paths = "../../../../CHANGED"

@@ -14,12 +14,12 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "fx/dist/probefx.zpkg"
+from = "fx/artifacts/release/dist/probefx.zpkg"
 to = "libs/"
 
 [[step]]
 tool = "copy"
-from = "fx/dist/probefx.zpkg"
+from = "fx/artifacts/release/dist/probefx.zpkg"
 to = "shared/"
 
 # ① 不配 probing-paths；目标机的 libs/ 里没有该依赖 ⇒ 必须跑不起来（对照：证明 ② 是 probing-paths 起的作用）
@@ -34,11 +34,11 @@ paths = ["libs/probefx.zpkg"]
 
 [[step]]
 tool = "run"
-target = "app/dist/probeapp.zpkg"
+target = "app/artifacts/release/dist/probeapp.zpkg"
 libs = "libs"
 exit = "nonzero"
 
-# ② 配上（相对 entry zpkg 所在目录 app/dist/）⇒ 跑得起来
+# ② 配上（相对 entry zpkg 所在目录 app/artifacts/release/dist/）⇒ 跑得起来
 [[step]]
 tool = "copy"
 from = "variants/probeapp.shared.z42.toml"
@@ -60,7 +60,7 @@ paths = ["libs/probefx.zpkg"]
 
 [[step]]
 tool = "run"
-target = "app/dist/probeapp.zpkg"
+target = "app/artifacts/release/dist/probeapp.zpkg"
 libs = "libs"
 exit = 0
 stdout_equals = "99"
@@ -80,4 +80,4 @@ to = "app/probeapp.z42.toml"
 args = ["build", "app/probeapp.z42.toml", "--release"]
 libs = "libs"
 exit = 0
-file_contains = [["app/dist/probeapp.runtimeconfig.toml", "CHANGED"]]
+file_contains = [["app/artifacts/release/dist/probeapp.runtimeconfig.toml", "CHANGED"]]

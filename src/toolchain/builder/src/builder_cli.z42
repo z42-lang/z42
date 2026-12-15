@@ -73,7 +73,8 @@ SubcommandRouter _builderRoot() {
     ArgParser pub = new ArgParser("z42b publish", "produce a release deployable (desktop apphost)");
     pub.AddOptionalPositional("project", "<project.z42.toml>");
     pub.AddOption("rid", "", "target RID (desktop; run via `z42 publish` to default to host)", "");
-    pub.AddOption("output", "", "output dir (overrides [platform.desktop].publish_dir)", "");
+    pub.AddOption("bin", "", "select an executable target", "");
+    pub.AddOption("output", "o", "output dir (overrides [platform.desktop].publish_dir)", "");
     pub.AddFlag("self-contained", "", "embed the z42 runtime (self-contained app; no external z42vm); "
         + "static/dynamic link via [platform.desktop] link");
     pub.AddFlag("no-build", "", "deploy the already-built zpkg as-is (default: run z42c first, "

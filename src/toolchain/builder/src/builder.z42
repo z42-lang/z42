@@ -212,13 +212,4 @@ string _hostRid() {
     return "";
 }
 
-// RID 前缀 → 平台族（TargetFamily.*）；未知返 ""。
-string _familyOfRid(string rid) {
-    if (rid.StartsWith("macos-") || rid.StartsWith("linux-") || rid.StartsWith("windows-")) {
-        return TargetFamily.Desktop;
-    }
-    if (rid.StartsWith("ios-") || rid.StartsWith("iossim-")) { return TargetFamily.iOS; }
-    if (rid.StartsWith("android-")) { return TargetFamily.Android; }
-    if (rid == "browser-wasm") { return TargetFamily.Wasm; }
-    return "";
-}
+string _familyOfRid(string rid) { return RuntimeTarget.Family(rid); }

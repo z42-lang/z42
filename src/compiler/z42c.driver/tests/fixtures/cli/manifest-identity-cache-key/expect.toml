@@ -6,7 +6,7 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "dist/*"
+from = "artifacts/debug/dist/*"
 to = "snap/v1/"
 exists = ["snap/v1/mf.identity.zpkg"]
 
@@ -19,8 +19,8 @@ to = "mf.identity.z42.toml"
 [[step]]
 args = ["build", "mf.identity.z42.toml"]
 exit = 0
-exists = ["dist/mf.identity.zpkg"]
-diff_bytes = [["dist/mf.identity.zpkg", "snap/v1/mf.identity.zpkg"]]
+exists = ["artifacts/debug/dist/mf.identity.zpkg"]
+diff_bytes = [["artifacts/debug/dist/mf.identity.zpkg", "snap/v1/mf.identity.zpkg"]]
 
 [[step]]
 tool = "copy"
@@ -30,7 +30,7 @@ to = "mf.identity.z42.toml"
 [[step]]
 args = ["build", "mf.identity.z42.toml"]
 exit = 0
-same_bytes = [["dist/mf.identity.zpkg", "snap/v1/mf.identity.zpkg"]]
+same_bytes = [["artifacts/debug/dist/mf.identity.zpkg", "snap/v1/mf.identity.zpkg"]]
 
 # ② 声明依赖名单：判的是红没红，不是字节
 [[step]]

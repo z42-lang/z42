@@ -3,13 +3,13 @@ desc = "exe 按名引用 SDK 库：z42c.pipeline 连同它在 SDK 库内的依�
 [[step]]
 args = ["build", "app/sdkexe.z42.toml", "--release"]
 exit = 0
-exists = ["app/dist/z42c.pipeline.zpkg", "app/dist/z42c.semantics.zpkg"]
-absent = ["app/dist/z42.core.zpkg"]
+exists = ["app/artifacts/release/dist/z42c.pipeline.zpkg", "app/artifacts/release/dist/z42c.semantics.zpkg"]
+absent = ["app/artifacts/release/dist/z42.core.zpkg"]
 
 # 只有 runtime（纯 stdlib），不指 SDK
 [[step]]
 tool = "run"
-target = "app/dist/sdkexe.zpkg"
+target = "app/artifacts/release/dist/sdkexe.zpkg"
 env_remove = ["Z42_HOME"]
 exit = 0
 stdout_equals = "sdkexe ok"

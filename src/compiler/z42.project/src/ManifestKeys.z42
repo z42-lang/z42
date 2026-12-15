@@ -28,7 +28,7 @@ public static class ManifestKeys {
 
     // 各段合法键（`/` 分隔）。改这里 = 改清单契约：同步 docs/reference/src/toolchain/z42-toml.md。
     public static string RootKeys() {
-        return "project/sources/build/dependencies/profile/exe/platform/tests/benches/examples/test/bench/example"
+        return "project/sources/build/run/dependencies/profile/exe/platform/tests/benches/examples/test/bench/example"
             + "/optimize/syntax/plugins/lints/native/properties";
     }
     public static string ProjectKeys()   { return "name/version/kind/pack/description/authors/license"; }
@@ -57,6 +57,7 @@ public static class ManifestKeys {
         a.Check(root, "top level", ManifestKeys.RootKeys());
         ManifestKeys._project(a, root);
         a.CheckSub(root, "sources", ManifestKeys.SourcesKeys());
+        a.CheckSub(root, "run", "port/device");
         a.CheckSub(root, "build",   ManifestKeys.BuildKeys());
         ManifestKeys._deps(a, root, "dependencies", "dependencies");
         ManifestKeys._plugins(a, root);

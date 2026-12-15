@@ -60,6 +60,6 @@ bin = "bin/myapp"
 payload = "programs/myapp/myapp.zpkg"
 ```
 
-`apphost = true` 启用桌面启动器发布。`publish_dir` 相对工程目录解析，命令行的 `--output` 优先。`bin` 和 `payload` 是发布目录内的相对路径，分别指定启动器和程序包的位置。自包含发布使用 `link = "static"` 或 `"dynamic"` 选择运行时链接方式。 [发布命令](cli-z42.md)
+可执行工程默认启用桌面启动器发布，`apphost = false` 可关闭。`publish_dir` 相对工程目录解析，命令行的 `--output` 优先。`bin` 和 `payload` 是发布目录内的相对路径，分别指定启动器和程序包的位置。自包含发布使用 `link = "static"` 或 `"dynamic"` 选择运行时链接方式。 [发布命令](cli-z42.md)
 
 发布当前平台的桌面程序可以用 `z42 publish`。导出其他平台的工程时，用 `--rid` 指定目标，例如 `z42 export --rid browser-wasm --output web`。 [平台导出](cli-z42.md)

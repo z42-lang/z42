@@ -93,7 +93,7 @@
 刚才 `z42 run` 已经构建过一次了，源代码又没有改动，所以这次什么都不用做：
 
 - `cached: 2/2 files` 说明两个源文件全部命中缓存，一个都不必重新编译；
-- `no changes; preserved -> ./dist/greeter.zpkg` 说明**产物**原样保留。产物是一个 `.zpkg` 包，里面是编译好的字节码。
+- `no changes; preserved -> ./artifacts/debug/dist/greeter.zpkg` 说明**产物**原样保留。产物是一个 `.zpkg` 包，里面是编译好的字节码。
 
 改动任意一个源文件再构建，只有改过的那个（以及依赖它的部分）会重编——这就是构建越到后面越快的原因。
 
@@ -103,12 +103,11 @@
 z42 build --release
 ```
 
-**缓存**按配置分开（`artifacts/debug/` 与 `artifacts/release/`），所以在两种配置之间来回切换
-不会互相作废对方的缓存；但**产物共用 `dist/`**——后构建的那次会覆盖前一次。
+缓存和脚本编译结果都按配置隔离。调试版位于 `artifacts/debug/`，发布版位于 `artifacts/release/`。
 
 ## 运行构建产物
 
-`dist/` 下的 `.zpkg` 就是构建结果，可以直接交给 `z42 run`：
+`artifacts/debug/dist/` 下的 `.zpkg` 就是构建结果，可以直接交给 `z42 run`：
 
 ```console
 {{#include ../../../../examples/getting-started/projects/greeter/run.console:run-artifact}}
@@ -117,7 +116,7 @@ z42 build --release
 和在工程目录里跑 `z42 run` 的效果一样——区别只是**不需要源代码和清单**，把这个 `.zpkg`
 拷到别的机器上（装了 z42 的），照样能跑。
 
-debug 构建还会在 `dist/src/` 下留一份每个源文件单独编译出的 `.zbc`：
+debug 构建还会在 `artifacts/debug/dist/src/` 下留一份每个源文件单独编译出的 `.zbc`：
 
 ```
 dist/
@@ -135,15 +134,14 @@ dist/
 
 ## 输出目录
 
-构建会在工程根下产生两个目录：
+每个配置目录都有两个常用子目录。下表以调试版为例。
 
-| 目录 | 装什么 | 要提交到版本库吗 |
-|------|--------|-----------------|
-| `dist/` | **交付产物**——拿去运行或分发的东西 | 不要 |
-| `artifacts/` | **增量编译缓存**，按配置分子目录（`debug/`、`release/`） | 不要 |
+| 目录 | 内容 |
+|---|---|
+| `artifacts/debug/dist/` | 应用包、脚本依赖及运行配置 |
+| `artifacts/debug/.cache/` | 增量编译缓存 |
 
-两个都是**可重生的**：删掉之后重新构建一遍就回来了，区别只是删了 `artifacts/` 下次要全量重编。
-`z42 new` 生成的工程自带 `.gitignore`，已经把它们排除在外。
+这两类文件都可以重新构建，无需提交到版本库。原生宿主工程和平台发布物各有自己的目录。
 
 `dist/` 里具体有什么，两种配置不一样：
 

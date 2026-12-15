@@ -1,20 +1,12 @@
-$ z42 build --release --quiet
-$ z42 export --rid android-arm64 --no-build --output android-app
-z42 export android → android-app
+$ z42 export --rid android-arm64 --skeleton --output android-app
 ...
-# ANCHOR: android-layout
 $ ls android-app
 app/
 build.gradle
 gradle/
 settings.gradle
-$ ls android-app/app/src/main/assets
-app.zpkg
-# ANCHOR_END: android-layout
-# ANCHOR: ios
-$ z42 export --rid ios-arm64 --no-build --sdk-ver nightly --output ios-app
-z42 export ios → ios-app
-  z42.framework missing: install the iOS runtime pack before building this project
-z42 export ios: runtime framework is missing: [..]z42_profiler.framework
-[exit: 1]
-# ANCHOR_END: ios
+$ z42 export --rid ios-arm64 --skeleton --output ios-app
+...
+$ ls ios-app
+hello-mobile/
+hello-mobile.xcodeproj/

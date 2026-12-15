@@ -59,7 +59,7 @@
 {{#include ../../../../examples/practice/plugins/noemptycatch/app/src/Main.z42}}
 ```
 
-构建它。`z42 build` 先替你把插件工程编出来（第一行 `wrote -> ../plugin/dist/…`），再加载进编译器
+构建它。`z42 build` 先替你把插件工程编出来（第一行 `wrote -> ../plugin/artifacts/debug/dist/…`），再加载进编译器
 编 `app`，于是那条规则响了：
 
 ```console

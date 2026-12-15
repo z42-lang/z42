@@ -64,7 +64,7 @@ string Quote(string value) { return JsonValue.Stringify(JsonValue.OfString(value
 void Configure(DapClient client, string root) {
     client.Request("initialize", "{\"adapterID\":\"z42\",\"linesStartAt1\":true,\"columnsStartAt1\":true}");
     client.Request("launch", "{\"cwd\":" + Quote(root) + ",\"sourceRoot\":" + Quote(root)
-        + ",\"program\":\"dist/debug-app.zpkg\"}");
+        + ",\"program\":\"artifacts/debug/dist/debug-app.zpkg\"}");
     client.Event("initialized");
     string first = Quote(Path.Join(root, "src/first/Value.z42"));
     string second = Quote(Path.Join(root, "src/second/Value.z42"));

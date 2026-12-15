@@ -15,7 +15,7 @@ exit = 0
 # 产物拷到别处：间接依赖 ncleaf 必须在
 [[step]]
 tool = "copy"
-from = "app/dist/*.zpkg"
+from = "app/artifacts/release/dist/*.zpkg"
 to = "run/"
 exists = ["run/ncapp.zpkg", "run/ncmid.zpkg", "run/ncleaf.zpkg"]
 

@@ -38,7 +38,7 @@ stdout_equals = "Hello, World!"
 args = ["build"]
 cwd = "hello"
 exit = 0
-exists = ["hello/dist/hello.zpkg"]
+exists = ["hello/artifacts/debug/dist/hello.zpkg"]
 output_contains = ["-> ./"]
 output_not_contains = ["{case}", "/./"]
 
@@ -47,7 +47,7 @@ args = ["clean"]
 cwd = "hello"
 exit = 0
 absent = ["hello/dist", "hello/artifacts"]
-stdout_contains = ["removed ./dist", "removed ./artifacts"]
+stdout_contains = ["removed ./artifacts/debug/dist", "removed ./artifacts"]
 stdout_not_contains = ["{case}", "/./"]
 
 [[step]]
@@ -65,3 +65,30 @@ stderr_contains = ["multiple manifests found", "../alternative.z42.toml", "../z4
 args = ["run", "hello/alternative.z42.toml"]
 exit = 0
 stdout_equals = "Hello, World!"
+
+[[step]]
+args = ["run", "hello/z42.toml", "--no-build", "--release"]
+exit = 1
+stderr_contains = ["release", "hello.zpkg"]
+
+[[step]]
+args = ["build", "hello/z42.toml", "--release"]
+exit = 0
+exists = ["hello/artifacts/debug/dist/hello.zpkg", "hello/artifacts/release/dist/hello.zpkg"]
+absent = ["hello/dist", "hello/artifacts/release/dist/src/Main.zbc"]
+
+[[step]]
+args = ["run", "hello/z42.toml", "--no-build", "--release"]
+exit = 0
+stdout_equals = "Hello, World!"
+
+[[step]]
+args = ["export", "hello/z42.toml", "--rid", "{rid}", "--no-build"]
+exit = 0
+exists = ["hello/projects/{rid}/CMakeLists.txt", "hello/projects/{rid}/main.cpp", "hello/projects/{rid}/payload/app.zpkg"]
+
+[[step]]
+args = ["clean", "hello/z42.toml"]
+exit = 0
+exists = ["hello/projects/{rid}/main.cpp"]
+absent = ["hello/artifacts"]

@@ -4,15 +4,15 @@ desc = "多个可执行目标以共享源码中的不同文件选择入口，在
 args = ["build", "ambiguous.toml"]
 exit = 1
 stderr_contains = ["[[exe]] `both`", "multiple Main candidates"]
-absent = ["dist/a.zpkg", "dist/both.zpkg"]
+absent = ["artifacts/debug/dist/a.zpkg", "artifacts/debug/dist/both.zpkg"]
 
 [[step]]
 args = ["build", "empty.toml"]
 exit = 1
 stderr_contains = ["[[exe]] `empty`", "no Main candidate"]
-absent = ["dist/empty.zpkg"]
+absent = ["artifacts/debug/dist/empty.zpkg"]
 
 [[step]]
 args = ["build", "cache.multi.z42.toml"]
 exit = 0
-exists = ["artifacts/debug/.cache/package.meta", "dist/a.zpkg", "dist/b.zpkg"]
+exists = ["artifacts/debug/.cache/package.meta", "artifacts/debug/dist/a.zpkg", "artifacts/debug/dist/b.zpkg"]

@@ -76,10 +76,17 @@ int _build(string tomlPath, bool isRelease, string outputDirOverride, string cac
 
 int _build(string tomlPath, bool isRelease, string outputDirOverride, string cacheDirOverride, string[] libsDirsOverride, int libsDirsCount,
            bool noIncremental, int cliAdd, int cliRemove, bool fix, WsTier tier, string internalOf, BundleDomain memberDomain, bool inProcessGraph) {
+    return _buildWithLayout(tomlPath, isRelease, outputDirOverride, cacheDirOverride, libsDirsOverride,
+        libsDirsCount, noIncremental, cliAdd, cliRemove, fix, tier, internalOf, memberDomain, inProcessGraph, false);
+}
+
+int _buildWithLayout(string tomlPath, bool isRelease, string outputDirOverride, string cacheDirOverride, string[] libsDirsOverride, int libsDirsCount,
+           bool noIncremental, int cliAdd, int cliRemove, bool fix, WsTier tier, string internalOf, BundleDomain memberDomain, bool inProcessGraph, bool forcePacked) {
     // ── ① manifest 校验 + 源发现（旋钮 / deploy 清单级 fail-fast 都在编译前）──
     BuildSourcesOut sr = _resolveBuildSources(tomlPath, memberDomain == null ? null : memberDomain.Manifest);
     if (sr.Rc != 0) { return sr.Rc; }
     ProjectManifest pm = sr.Pm; string[] srcs = sr.Srcs; string[] dispSrcs = sr.DispSrcs; string projectDir = sr.ProjectDir;
+    if (forcePacked) { pm.Project.HasPack = true; pm.Project.Pack = true; }
     // ── ② 依赖域组装（Z42_LIBS / path 闭包 / vendored zpkg / SDK 库可见性 → 扫描档）──
     LibsDomainOut ld = _resolveLibsDomain(pm, tomlPath, projectDir, isRelease, noIncremental, cliAdd, cliRemove,
         libsDirsOverride, libsDirsCount, tier, memberDomain);

@@ -3,8 +3,8 @@ desc = "deploy = \"sdk\"：SDK 库不复制进产物、侧车补 ${Z42_HOME}/pro
 [[step]]
 args = ["build", "app/sdkdeploy.z42.toml", "--release"]
 exit = 0
-absent = ["app/dist/z42c.pipeline.zpkg", "app/dist/z42c.semantics.zpkg"]
-file_contains = [["app/dist/sdkdeploy.runtimeconfig.toml", "${Z42_HOME}/programs/z42c"]]
+absent = ["app/artifacts/release/dist/z42c.pipeline.zpkg", "app/artifacts/release/dist/z42c.semantics.zpkg"]
+file_contains = [["app/artifacts/release/dist/sdkdeploy.runtimeconfig.toml", "${Z42_HOME}/programs/z42c"]]
 
 # 最小「SDK」：只有 programs/z42c 里那两个包（取自编译器目录）
 [[step]]
@@ -19,7 +19,7 @@ to = "fakesdk/programs/z42c/"
 
 [[step]]
 tool = "run"
-target = "app/dist/sdkdeploy.zpkg"
+target = "app/artifacts/release/dist/sdkdeploy.zpkg"
 env = { Z42_HOME = "{case}/fakesdk" }
 exit = 0
 stdout_equals = "sdkdeploy ok"

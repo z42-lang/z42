@@ -21,7 +21,7 @@
 {{#include ../../../../examples/platforms/embedding/run.console}}
 ```
 
-接下来的两个宿主都需要刚构建的 `dist/hello-host.zpkg`，以及同一 SDK 的标准库 `libs/z42.core.zpkg`。在示例目录的终端设置 SDK 路径。若 SDK 装在其他目录，把 `sdk` 设为实际路径。
+接下来的两个宿主都需要刚构建的 `artifacts/release/dist/hello-host.zpkg`，以及同一 SDK 的标准库 `libs/z42.core.zpkg`。在示例目录的终端设置 SDK 路径。若 SDK 装在其他目录，把 `sdk` 设为实际路径。
 
 ```sh
 sdk="${Z42_HOME:-$HOME/.z42}"
@@ -42,7 +42,7 @@ sdk="${Z42_HOME:-$HOME/.z42}"
 ```sh
 cc -std=c11 -I ../../../src/runtime/include host.c -L "$sdk/native" \
   -Wl,-rpath,"$sdk/native" -lz42 -o embed-c
-./embed-c dist/hello-host.zpkg "$sdk/libs/z42.core.zpkg"
+./embed-c artifacts/release/dist/hello-host.zpkg "$sdk/libs/z42.core.zpkg"
 ```
 
 看到 `Hello from the host!` 表示包入口已在 C 宿主内运行。初始化或执行失败时，程序会在关闭会话前读取本线程的错误。[嵌入 C ABI](https://z42-lang.github.io/z42/reference/embedding/c-abi.html)
@@ -65,7 +65,7 @@ cc -std=c11 -I ../../../src/runtime/include host.c -L "$sdk/native" \
 
 ```sh
 cargo run --manifest-path rust-host/Cargo.toml -- \
-  dist/hello-host.zpkg "$sdk/libs/z42.core.zpkg"
+  artifacts/release/dist/hello-host.zpkg "$sdk/libs/z42.core.zpkg"
 ```
 
 看到 `Hello from the host!` 表示包入口已在 Rust 宿主内运行。若报错提示字节码版本不匹配，用与当前源码匹配的 SDK 重建应用包。

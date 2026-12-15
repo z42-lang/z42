@@ -14,7 +14,7 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "vendorsrc/dist/zrefvendor.zpkg"
+from = "vendorsrc/artifacts/release/dist/zrefvendor.zpkg"
 to = "vendor/"
 
 # ① 引用得到 + 自动复制进 dist + 跑得起来
@@ -22,11 +22,11 @@ to = "vendor/"
 args = ["build", "app/zrefapp.z42.toml", "--release"]
 libs = "libs"
 exit = 0
-exists = ["app/dist/zrefvendor.zpkg"]
+exists = ["app/artifacts/release/dist/zrefvendor.zpkg"]
 
 [[step]]
 tool = "run"
-target = "app/dist/zrefapp.zpkg"
+target = "app/artifacts/release/dist/zrefapp.zpkg"
 libs = "libs"
 exit = 0
 stdout_equals = "vendored"

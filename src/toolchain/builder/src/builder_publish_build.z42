@@ -32,15 +32,18 @@ using Std.IO;
 using Std.Toml;
 
 // 确保 `tomlPath` 的 zpkg **已构建且为最新**，返回其路径（失败返 ""）。
-// z42c 可定位 → 无条件 `z42c build <toml> --release`（增量，未变即空转）。
-// z42c 不可定位（或 noBuild）→ 只能用现成的：有就用，没有就给出 build-first 提示。
+// 只有显式 --no-build 可以信任已经生成的主包。
 string _pubEnsureBuilt(string tomlPath, TomlValue toml, string projName, bool noBuild) {
     string zpkgSrc = _pubResolveZpkg(tomlPath, toml, projName);
     string z42c = noBuild ? "" : _pubFindZ42c();
-    if (z42c.Length == 0) {
+    if (!noBuild && z42c.Length == 0) {
+        ConsoleError.WriteLine("z42 publish: compiler unavailable; use --no-build to reuse a release build");
+        return "";
+    }
+    if (noBuild) {
         if (File.Exists(zpkgSrc)) { return zpkgSrc; }
         ConsoleError.WriteLine("z42b publish: built zpkg not found: " + zpkgSrc
-            + "  (build it first: z42 build " + tomlPath + ")");
+            + "  (build it first: z42 build --release " + tomlPath + ")");
         return "";
     }
     ProcessResult pr = new Process(z42c).Arg("build").Arg(tomlPath).Arg("--release")
@@ -57,8 +60,7 @@ string _pubEnsureBuilt(string tomlPath, TomlValue toml, string projName, bool no
 }
 
 // Locate the SDK's `bin/z42c` apphost from Z42_PORTABLE_VM (<home>/bin/z42vm →
-// <home>/bin/z42c). "" if not resolvable (then publish degrades to publishing
-// whatever is already built, or a build-first hint). The apphost colocates the
+// <home>/bin/z42c). "" if not resolvable (reuse requires --no-build). The apphost colocates the
 // driver's siblings + resolves stdlib itself.
 string _pubFindZ42c() {
     string vm = Environment.GetEnvironmentVariable("Z42_PORTABLE_VM", "");

@@ -33,7 +33,7 @@ exit = 0
 
 [[step]]
 tool = "copy"
-from = "plug/dist/e2e.bgen.zpkg"
+from = "plug/artifacts/release/dist/e2e.bgen.zpkg"
 to = "plugins/"
 
 # ③ 阳性：Z42_PLUGINS 指向它 → 按名解析成功、generator 产的符号可用
@@ -45,6 +45,6 @@ exit = 0
 
 [[step]]
 tool = "run"
-target = "app/dist/e2e.bapp.zpkg"
+target = "app/artifacts/release/dist/e2e.bapp.zpkg"
 exit = 0
 stdout_equals = "42"

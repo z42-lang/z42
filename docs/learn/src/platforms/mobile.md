@@ -20,32 +20,17 @@
 
 ## Android
 
-先安装 Android Studio。下面以 macOS 或 Linux 终端为例，从示例工程根目录安装 workload 并导出 Android 工程。自定义安装位置时，将 `sdk` 设成实际的 z42 SDK 目录。
+先安装 Android Studio、SDK 和 NDK。导出的工程引用随工程复制的 `z42vm` Gradle 模块。
 
 ```sh
-sdk="${Z42_HOME:-$HOME/.z42}"
 z42 workload install android --version nightly
-z42 export --rid android-arm64 --sdk-ver nightly --output android-app
-workload="$sdk/runtimes/nightly/workloads/android"
+z42 export --rid android-arm64 -o android-app
+z42 run --rid android-arm64 --set run.device=emulator-5554
+z42 publish --rid android-arm64 --format apk -o publish
 ```
 
-查看 `$workload/z42vm/build.gradle.kts` 中声明的 Android SDK、NDK 和 CMake 版本，在 Android Studio 的 SDK Manager 安装。
-将下面的路径换成 SDK Manager 显示的 Android SDK 根目录和 Android Studio 所选的 Gradle JDK。然后在同一终端构建 AAR 并复制到导出目录。
-
-```sh
-export ANDROID_HOME="/path/to/android-sdk"
-export JAVA_HOME="/path/to/gradle-jdk"
-"$workload/gradlew" -p "$workload" :z42vm:assembleRelease
-cp "$workload/z42vm/build/outputs/aar/z42vm-release.aar" android-app/app/libs/
-```
-
-导出目录应该包含 Gradle 工程和 `app/src/main/assets/app.zpkg`：
-
-```console
-{{#include ../../../../examples/platforms/mobile/run.console:android-layout}}
-```
-
-用 Android Studio 打开 `android-app/` 并同步 Gradle。选择与 AAR 中 ABI 匹配的设备或模拟器，确认应用能启动。运行出错时，在 Logcat 过滤 `z42` 标签查看异常。
+设备标识用 `adb devices` 查询，也可写入清单的 `[run]` 表，字段为 `device`。真机和模拟器需匹配目标架构。
+未签名的 APK 仍需签名后安装。只想查看工程结构时，可使用 `--skeleton`。
 
 ## iOS
 
@@ -58,6 +43,15 @@ z42 export --rid ios-arm64 --sdk-ver nightly --output ios-app
 
 用 Xcode 打开 `ios-app/hello-mobile.xcodeproj`，给应用目标设置签名团队，再选择已连接的 iPhone 运行。Xcode 的调试控制台会显示 `Hello from the mobile!`。
 
-模拟器需要 `iossim-arm64` Runtime。导出器优先选择同版本的真机 Runtime；要生成模拟器工程，请使用该版本下只装有模拟器 Runtime 的 SDK 环境。
+模拟器使用 `iossim-arm64` 及同架构 Runtime。启动模拟器后可以运行 `z42 run --rid iossim-arm64`。
+在 macOS 上使用 `z42 publish --rid ios-arm64 --format archive` 生成 Xcode 归档。
 
 自定义包标识、平台字段和更多导出选项，见 [平台配置](https://z42-lang.github.io/z42/reference/toolchain/platform-manifest.html) 和 [导出命令参考](https://z42-lang.github.io/z42/reference/toolchain/cli-z42.html#z42-export---rid-rid-options-manifest)。如果已有自己的原生宿主，可以在其中直接[嵌入 z42](embedding.md)。
+
+## 离线查看工程结构
+
+没有安装平台工具链时，可以先生成两个不带应用包和运行时的骨架。正式导出请选择空目录。
+
+```console
+{{#include ../../../../examples/platforms/mobile/run.console}}
+```

@@ -42,15 +42,20 @@ public static class WasmExport {
     }
 
     public static void Generate(string outputDir, string title, string entryOverride,
-                                string zpkgSrc, ZpkgInfo app, string sdkDir, string workloadDir) {
+                                string zpkgSrc, ZpkgInfo app, string sdkDir, string workloadDir, bool publish) {
         string entry = entryOverride.Length > 0 ? entryOverride : app.Entry;
         Directory.Create(outputDir);
         File.WriteAllBytes(Path.Join(outputDir, "app.zpkg"), app.Data);
         _copyWasmRuntimeConfig(zpkgSrc, outputDir);
-        _copyWasmSdk(sdkDir, workloadDir, outputDir);
-        _writeWasmLibraries(app, Path.GetDirectoryName(zpkgSrc), Path.Join(sdkDir, "libs"), outputDir);
-        File.WriteAllText(Path.Join(outputDir, "index.html"), _wasmHtml(title));
-        File.WriteAllText(Path.Join(outputDir, "index.js"), _wasmJs(entry));
+        _copyWasmSdk(sdkDir, workloadDir, outputDir, publish);
+        _writeWasmLibraries(app, Path.GetDirectoryName(zpkgSrc), Path.Join(sdkDir, "libs"), outputDir, publish);
+        string html = Path.Join(outputDir, "index.html");
+        string js = Path.Join(outputDir, "index.js");
+        if (publish || !File.Exists(html)) { File.WriteAllText(html, _wasmHtml(title)); }
+        if (publish || !File.Exists(js)) {
+            string runner = _wasmJs(entry);
+            File.WriteAllText(js, publish ? runner.Replace("./z42_wasm.js", "./z42.js") : runner);
+        }
         Console.WriteLine("  ✓ app.zpkg  index.html  index.js  (entry: " + entry + ")");
     }
 }
@@ -63,13 +68,18 @@ void _copyWasmRuntimeConfig(string zpkgSrc, string outputDir) {
     } else if (File.Exists(target)) { File.Delete(target); }
 }
 
-void _copyWasmSdk(string sdkDir, string workloadDir, string outputDir) {
+void _copyWasmSdk(string sdkDir, string workloadDir, string outputDir, bool publish) {
     string js = Path.Join(sdkDir, "pkg-web/z42_wasm.js");
     string wasm = Path.Join(sdkDir, "pkg-web/z42_wasm_bg.wasm");
     string resolver = Path.Join(workloadDir, "js/stdlib-resolver.js");
     if (WasmExport.HasSdk(sdkDir, workloadDir)) {
-        File.Copy(js, Path.Join(outputDir, "z42_wasm.js"));
-        File.Copy(wasm, Path.Join(outputDir, "z42_wasm_bg.wasm"));
+        if (publish) {
+            File.WriteAllText(Path.Join(outputDir, "z42.js"), File.ReadAllText(js).Replace("z42_wasm_bg.wasm", "z42.wasm"));
+            File.Copy(wasm, Path.Join(outputDir, "z42.wasm"));
+        } else {
+            File.Copy(js, Path.Join(outputDir, "z42_wasm.js"));
+            File.Copy(wasm, Path.Join(outputDir, "z42_wasm_bg.wasm"));
+        }
         File.Copy(resolver, Path.Join(outputDir, "stdlib-resolver.js"));
         return;
     }
@@ -77,7 +87,7 @@ void _copyWasmSdk(string sdkDir, string workloadDir, string outputDir) {
     Console.WriteLine("     Run z42 export --rid browser-wasm without --no-install to prepare a runnable export.");
 }
 
-void _writeWasmLibraries(ZpkgInfo app, string distDir, string sdkLibs, string outputDir) {
+void _writeWasmLibraries(ZpkgInfo app, string distDir, string sdkLibs, string outputDir, bool strict) {
     string target = Path.Join(outputDir, "libs");
     Directory.Create(target);
     JsonValue names = JsonValue.OfArray();
@@ -97,7 +107,10 @@ void _writeWasmLibraries(ZpkgInfo app, string distDir, string sdkLibs, string ou
         if (!seen.Add(name)) { continue; }
         string source = Path.Join(distDir, name);
         if (!File.Exists(source)) { source = Path.Join(sdkLibs, name); }
-        if (!File.Exists(source)) { continue; }
+        if (!File.Exists(source)) {
+            if (strict) { throw new Exception("missing browser dependency: " + name); }
+            continue;
+        }
         byte[] bytes = File.ReadAllBytes(source);
         ZpkgInfo dependency = ZpkgReader.Open(bytes, source);
         if (dependency == null || !dependency.Packed) {

@@ -187,7 +187,7 @@ int _reconcileDeclTouch(string vm, string driver, string libs, string projDir, s
 // 捷径，必须拿**全部 cached IrModule** 重新装配 dist，且与全量逐字节相同。这条路径若悄悄退化成
 // 「整包重编」结果照样对，逐文件 touch 那轮抓不到。
 int _reconcileDistWiped(string vm, string driver, string libs, string projDir, string toml) {
-    string dist = Path.Join(projDir, "dist");
+    string dist = Path.Join(projDir, "artifacts/debug/dist");
     // 基线：全量重建一次 dist（源未动）。
     if (_incrBuild(vm, driver, libs, toml, true) != 0) { ConsoleError.WriteLine("  ✗ dist-wiped: full baseline build failed"); return 1; }
     DistSnapZ full = _distSnapshot(projDir);
@@ -223,7 +223,7 @@ public sealed class DistSnapZ {
 }
 
 DistSnapZ _distSnapshot(string projDir) {
-    string dist = Path.Join(projDir, "dist");
+    string dist = Path.Join(projDir, "artifacts/debug/dist");
     List<string> files = new List<string>();
     files.AddRange(Path.GlobRecursive(dist, "*.zpkg"));
     files.AddRange(Path.GlobRecursive(dist, "*.zbc"));

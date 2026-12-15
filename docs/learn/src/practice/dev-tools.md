@@ -33,7 +33,7 @@ z42d install vscode
 {{#include ../../../../examples/practice/dev-tools/debugging/run.console}}
 ```
 
-示例的 `.vscode/launch.json` 指向构建产物 `dist/debug-demo.zpkg`，源码根目录是当前工作区。
+示例的 `.vscode/launch.json` 指向构建产物 `artifacts/debug/dist/debug-demo.zpkg`，源码根目录是当前工作区。
 
 ```json
 {{#include ../../../../examples/practice/dev-tools/debugging/.vscode/launch.json}}

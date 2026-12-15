@@ -4,7 +4,7 @@ tags = ["launcher"]
 [[step]]
 args = ["build", "app"]
 exit = 0
-exists = ["app/dist/debug-app.zpkg"]
+exists = ["app/artifacts/debug/dist/debug-app.zpkg"]
 
 [[step]]
 tool = "copy"
@@ -32,6 +32,6 @@ stderr_contains = ["desktop SDK debug host is missing"]
 [[step]]
 tool = "exec"
 target = "relocated sdk/bin/z42vm{exe}"
-args = ["--mode", "interp", "{case}/app/dist/debug-app.zpkg"]
+args = ["--mode", "interp", "{case}/app/artifacts/debug/dist/debug-app.zpkg"]
 exit = 0
 stdout_contains = ["2 界"]

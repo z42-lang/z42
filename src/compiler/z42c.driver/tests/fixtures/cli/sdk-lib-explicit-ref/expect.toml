@@ -58,8 +58,8 @@ libs = "shipped"
 env = { Z42_HOME = "{case}/sdk" }
 env_remove = ["Z42_PORTABLE_VM"]
 exit = 0
-exists = ["decl/dist/z42c.syntax.zpkg"]
-absent = ["decl/dist/z42.core.zpkg"]
+exists = ["decl/artifacts/release/dist/z42c.syntax.zpkg"]
+absent = ["decl/artifacts/release/dist/z42.core.zpkg"]
 
 # ③ 已删除的 ${compiler_libs} 路径宏 ⇒ 当场报「已删除」并给出按名写法
 [[step]]
