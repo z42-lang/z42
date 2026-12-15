@@ -7,6 +7,7 @@ namespace Z42Builder;
 
 using Std.IO;
 using Std.Cli;
+using Std.Collections;
 using Std.Toml;
 using Z42.Project;   // ManifestLoader / BuildLayout（clean）
 
@@ -163,87 +164,95 @@ ArgParser _benchArgParser() {
 // output_dir 未显式配置时它是工程独占的 `<工程>/artifacts/`，整个删除（`z42b test|bench` 的目标产物
 // 在里面的 `<kind>-targets/`，一并清掉）。显式配置的 output_dir 可能与别的工程共享（如仓库级
 // artifacts/），只删解析出的子目录，不删 output_dir 本身；这种布局下目标产物另在 `<output_dir>/tests` |
-// `benches`，由 `_cleanDevTargets` 清。
+// `benches`，由 CleanPlan 按目标收集。
 int _cmdClean(ParseResult r) {
     int wrc = _wsDispatch(r, "clean");
     if (wrc >= 0) { return wrc; }
     string toml = _locateManifest("clean", r.GetPositional(0));
     if (toml.Length == 0) { return 2; }
-    return _cleanAt(toml);
+    var plan = new CleanPlan();
+    plan.Add(toml);
+    return plan.Execute();
 }
 
-int _cleanAt(string toml) {
-    ProjectManifest pm = ManifestLoader.Load(toml);
-    string projDir = Path.GetDirectoryName(toml);
-    if (projDir.Length == 0) { projDir = "."; }
-    string[] dirs = new string[8];
-    int n = 0;
-    int removed = 0;
-    bool[] profiles = new bool[2];
-    profiles[0] = false; profiles[1] = true;
-    int pi = 0;
-    while (pi < 2) {
-        BuildLayout l = BuildLayout.Resolve(pm, projDir, profiles[pi]);
-        n = _cleanAdd(dirs, n, l.DistDir);
-        if (l.OutputDirConfigured) {
-            n = _cleanAdd(dirs, n, l.CacheDir);
-            n = _cleanAdd(dirs, n, l.GeneratedDir);
-            removed = removed + _cleanDevTargets(pm, l);
-        } else {
-            n = _cleanAdd(dirs, n, Path.Join(l.ProjectDir, "artifacts"));
+// Collect both profiles and all selected members before the first deletion.
+sealed class CleanPlan {
+    private List<string> _dirs = new List<string>();
+    private List<string> _roots = new List<string>();
+    private List<string> _projects = new List<string>();
+
+    public void Add(string toml) {
+        ProjectManifest pm = ManifestLoader.Load(toml);
+        string dir = Path.GetDirectoryName(toml);
+        if (dir.Length == 0) { dir = "."; }
+        this._projects.Add(dir);
+        for (int i = 0; i < 2; i++) {
+            BuildLayout l = BuildLayout.Resolve(pm, dir, i == 1);
+            this._addDir(l.DistDir);
+            if (l.OutputDirConfigured) {
+                this._addDir(l.CacheDir);
+                this._addDir(l.GeneratedDir);
+                this._devTargets(pm, l);
+            } else {
+                this._addDir(Path.Join(l.ProjectDir, "artifacts"));
+            }
         }
-        pi = pi + 1;
     }
-    int i = 0;
-    while (i < n) {
-        removed = removed + _cleanRm(dirs[i]);
-        i = i + 1;
-    }
-    if (removed == 0) { Console.WriteLine("nothing to clean"); }
-    return 0;
-}
 
-// 布局是配置来的（显式 output_dir / workspace 成员）时，`z42b test|bench` 的默认产物根是
-// `<output_dir>/tests` | `benches` | `examples`（builder_test.z42 的 `_devTargetRoot`）。这几个名字也是常见的**源码**
-// 目录名，所以不整目录删，只删 z42b 自己建的两处，根目录空了才连根删：
-//   · `<kind>-targets/`：目标产物；
-//   · `<包名>/`：挪过来的父包（每个 profile 一个子目录）—— 只在清单没显式配 output_dir 时才挪到这里；
-//     显式配了的父包在正式 dist 里，上面已经删了。
-// 返回删掉的目录数。
-int _cleanDevTargets(ProjectManifest pm, BuildLayout l) {
-    string[] kinds = new string[]{ "test", "bench", "example" };
-    int removed = 0;
-    int i = 0;
-    while (i < kinds.Length) {
-        string root = Path.Join(l.OutputDir, kinds[i] + "s");
-        int n = _cleanRm(Path.Join(root, kinds[i] + "-targets"));
-        if (!pm.Build.HasOutputDir) {
-            n = n + _cleanRm(Path.Join(root, pm.Project.Name));
+    private void _addDir(string dir) {
+        if (dir.Length > 0 && !this._dirs.Contains(dir)) { this._dirs.Add(dir); }
+    }
+
+    // tests/benches/examples can contain sources. Only remove empty parents of removed targets.
+    private void _devTargets(ProjectManifest pm, BuildLayout l) {
+        string[] kinds = new string[]{ "test", "bench", "example" };
+        for (int i = 0; i < kinds.Length; i++) {
+            string root = Path.Join(l.OutputDir, kinds[i] + "s");
+            string targets = Path.Join(root, kinds[i] + "-targets");
+            string parent = Path.Join(root, pm.Project.Name);
+            this._addDir(targets);
+            if (!pm.Build.HasOutputDir) { this._addDir(parent); }
+            if (Directory.Exists(targets) || (!pm.Build.HasOutputDir && Directory.Exists(parent))) {
+                this._roots.Add(root);
+            }
         }
-        if (n > 0 && Directory.Exists(root) && Directory.Enumerate(root).Length == 0) {
-            Directory.Delete(root, false);
-        }
-        removed = removed + n;
-        i = i + 1;
     }
-    return removed;
-}
 
-// 目录存在就整个删掉并打印一行；返回删了几个（0 / 1）。
-int _cleanRm(string dir) {
-    if (!Directory.Exists(dir)) { return 0; }
-    Directory.Delete(dir, true);
-    Console.WriteLine("removed " + BuildLayout.Display(dir));
-    return 1;
-}
+    private bool _safe(string dir) {
+        for (int i = 0; i < this._projects.Count; i++) {
+            if (BuildLayout.ContainsPath(dir, this._projects[i])) { return false; }
+        }
+        if (!Directory.Exists(dir)) { return true; }
+        string[] entries = Directory.EnumerateRecursive(dir);
+        for (int i = 0; i < entries.Length; i++) {
+            string name = Path.GetFileName(entries[i]);
+            if (BuildLayout.IsProjectMarker(name) || name == "z42.toml" || name.EndsWith(".z42.toml")) { return false; }
+        }
+        return true;
+    }
 
-// 去重追加（"" 跳过）。
-int _cleanAdd(string[] dirs, int n, string d) {
-    if (d.Length == 0) { return n; }
-    int i = 0;
-    while (i < n) { if (dirs[i] == d) { return n; } i = i + 1; }
-    dirs[n] = d;
-    return n + 1;
+    public int Execute() {
+        for (int i = 0; i < this._dirs.Count; i++) {
+            if (!this._safe(this._dirs[i])) {
+                ConsoleError.WriteLine("z42 clean: refusing to delete a project directory: " + this._dirs[i]);
+                return 2;
+            }
+        }
+        int removed = 0;
+        for (int i = 0; i < this._dirs.Count; i++) {
+            string dir = this._dirs[i];
+            if (!Directory.Exists(dir)) { continue; }
+            Directory.Delete(dir, true);
+            Console.WriteLine("removed " + BuildLayout.Display(dir));
+            removed++;
+        }
+        for (int i = 0; i < this._roots.Count; i++) {
+            string root = this._roots[i];
+            if (Directory.Exists(root) && Directory.Enumerate(root).Length == 0) { Directory.Delete(root, false); }
+        }
+        if (removed == 0) { Console.WriteLine("nothing to clean"); }
+        return 0;
+    }
 }
 
 // ── dispatch ──────────────────────────────────────────────────────────────
