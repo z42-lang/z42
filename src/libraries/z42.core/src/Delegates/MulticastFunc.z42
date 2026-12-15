@@ -38,6 +38,11 @@ public sealed class MulticastFunc<TArg, TResult> : MulticastDelegate<Func<TArg, 
         var wrappers = this.ActiveAdvanced();
         int capacity = handlers.Length + (wrappers == null ? 0 : wrappers.Length);
         var result = new TResult[capacity];
+        // 普通订阅逐项填满结果数组，无需跟踪写入数或裁剪。
+        if (wrappers == null && !continueOnException) {
+            for (int i = 0; i < capacity; i++) result[i] = handlers[i](arg);
+            return result;
+        }
         int count = this.Dispatch(result, handlers, wrappers, arg, continueOnException);
         return MulticastResults.Trim<TResult>(result, count);
     }
@@ -63,10 +68,10 @@ public sealed class MulticastFunc<TArg, TResult> : MulticastDelegate<Func<TArg, 
         // ── fail-fast 路径（continueOnException=false）──
         if (!continueOnException) {
             while (i < sn) {
-                result[outIdx] = snapStrong[i](arg);
-                outIdx = outIdx + 1;
+                result[i] = snapStrong[i](arg);
                 i = i + 1;
             }
+            outIdx = sn;
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
@@ -169,6 +174,11 @@ public sealed class MulticastFunc<T1, T2, TResult> : MulticastDelegate<Func<T1, 
         var wrappers = this.ActiveAdvanced();
         int capacity = handlers.Length + (wrappers == null ? 0 : wrappers.Length);
         var result = new TResult[capacity];
+        // 普通订阅逐项填满结果数组，无需跟踪写入数或裁剪。
+        if (wrappers == null && !continueOnException) {
+            for (int i = 0; i < capacity; i++) result[i] = handlers[i](a, b);
+            return result;
+        }
         int count = this.Dispatch(result, handlers, wrappers, a, b, continueOnException);
         return MulticastResults.Trim<TResult>(result, count);
     }
@@ -194,10 +204,10 @@ public sealed class MulticastFunc<T1, T2, TResult> : MulticastDelegate<Func<T1, 
         // ── fail-fast 路径（continueOnException=false）──
         if (!continueOnException) {
             while (i < sn) {
-                result[outIdx] = snapStrong[i](a, b);
-                outIdx = outIdx + 1;
+                result[i] = snapStrong[i](a, b);
                 i = i + 1;
             }
+            outIdx = sn;
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
@@ -300,6 +310,11 @@ public sealed class MulticastFunc<T1, T2, T3, TResult> : MulticastDelegate<Func<
         var wrappers = this.ActiveAdvanced();
         int capacity = handlers.Length + (wrappers == null ? 0 : wrappers.Length);
         var result = new TResult[capacity];
+        // 普通订阅逐项填满结果数组，无需跟踪写入数或裁剪。
+        if (wrappers == null && !continueOnException) {
+            for (int i = 0; i < capacity; i++) result[i] = handlers[i](a, b, c);
+            return result;
+        }
         int count = this.Dispatch(result, handlers, wrappers, a, b, c, continueOnException);
         return MulticastResults.Trim<TResult>(result, count);
     }
@@ -325,10 +340,10 @@ public sealed class MulticastFunc<T1, T2, T3, TResult> : MulticastDelegate<Func<
         // ── fail-fast 路径（continueOnException=false）──
         if (!continueOnException) {
             while (i < sn) {
-                result[outIdx] = snapStrong[i](a, b, c);
-                outIdx = outIdx + 1;
+                result[i] = snapStrong[i](a, b, c);
                 i = i + 1;
             }
+            outIdx = sn;
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
@@ -431,6 +446,11 @@ public sealed class MulticastFunc<T1, T2, T3, T4, TResult> : MulticastDelegate<F
         var wrappers = this.ActiveAdvanced();
         int capacity = handlers.Length + (wrappers == null ? 0 : wrappers.Length);
         var result = new TResult[capacity];
+        // 普通订阅逐项填满结果数组，无需跟踪写入数或裁剪。
+        if (wrappers == null && !continueOnException) {
+            for (int i = 0; i < capacity; i++) result[i] = handlers[i](a, b, c, d);
+            return result;
+        }
         int count = this.Dispatch(result, handlers, wrappers, a, b, c, d, continueOnException);
         return MulticastResults.Trim<TResult>(result, count);
     }
@@ -456,10 +476,10 @@ public sealed class MulticastFunc<T1, T2, T3, T4, TResult> : MulticastDelegate<F
         // ── fail-fast 路径（continueOnException=false）──
         if (!continueOnException) {
             while (i < sn) {
-                result[outIdx] = snapStrong[i](a, b, c, d);
-                outIdx = outIdx + 1;
+                result[i] = snapStrong[i](a, b, c, d);
                 i = i + 1;
             }
+            outIdx = sn;
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];

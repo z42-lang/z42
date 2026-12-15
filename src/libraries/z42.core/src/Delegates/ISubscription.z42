@@ -7,7 +7,7 @@ namespace Std;
 public interface ISubscription<TD> {
     /// 普通策略仅在 IsAlive() 为 true 时取委托。实现 ISubscriptionLifetime 时直接获取，不可调用则返回 null。
     TD Get();
-    /// 是否仍活跃；invoke 循环据此短路。
+    /// 查询是否活跃，不消费订阅。Count() 也会调用此方法。
     bool IsAlive();
     /// 处理器成功返回后调用；包装器用它更新自身 latch 状态（无状态包装器为 nop）。
     void OnInvoked();

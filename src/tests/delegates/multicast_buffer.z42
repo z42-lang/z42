@@ -32,7 +32,28 @@ void Main() {
         caught = true;
     }
     Assert.True(caught);
+    SnapshotDuringInvoke();
     MoreArities();
+}
+
+void SnapshotDuringInvoke() {
+    var bus = new MulticastFunc<int, int>();
+    Assert.Equal(0, bus.Invoke(0).Length);
+    Func<int, int> original = (int x) => x + 10;
+    Func<int, int> replacement = (int x) => x + 20;
+    bus.Subscribe((int x) => {
+        if (x == 1) {
+            bus.Unsubscribe(original);
+            bus.Subscribe(replacement);
+            Assert.ArrayEqual<int>(new int[]{2, 22}, bus.Invoke(2));
+        }
+        return x;
+    });
+    bus.Subscribe(original);
+    var outer = bus.Invoke(1);
+    Assert.ArrayEqual<int>(new int[]{1, 11}, outer);
+    outer[0] = 99;
+    Assert.ArrayEqual<int>(new int[]{3, 23}, bus.Invoke(3));
 }
 
 void MoreArities() {
