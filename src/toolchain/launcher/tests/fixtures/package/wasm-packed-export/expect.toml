@@ -80,6 +80,30 @@ args = ["run", "preview.z42", "--", "{sdk}", "{exe}"]
 env = { Z42_CACHE_DIR = "{case}/cache" }
 exit = 0
 stdout_contains = ["browser export and preview passed"]
+[[step]]
+args = ["export", "app", "--rid", "browser-wasm", "--debug", "--no-build", "--no-install", "--sdk-ver", "1.2.3", "-o", "selected"]
+env = { Z42_HOME = "{case}/sdk" }
+exit = 0
+same_bytes = [["sdk/runtimes/browser-wasm/1.2.3/pkg-web/z42.debug.wasm", "selected/z42.wasm"]]
+
+[[step]]
+args = ["export", "app", "--rid", "browser-wasm", "--no-build", "--no-install", "--sdk-ver", "1.2.3", "-o", "selected"]
+env = { Z42_HOME = "{case}/sdk" }
+exit = 0
+same_bytes = [["sdk/runtimes/browser-wasm/1.2.3/pkg-web/z42.wasm", "selected/z42.wasm"]]
+
+[[step]]
+args = ["export", "app", "--rid", "android-arm64", "--debug", "--no-build", "--no-install", "--sdk-ver", "1.2.3", "--app-id", "org.example.demo", "-o", "android"]
+env = { Z42_HOME = "{case}/sdk" }
+exit = 0
+exists = ["android/z42vm/src/main/jniLibs/arm64-v8a/libz42_profiler.so"]
+
+[[step]]
+args = ["export", "app", "--rid", "ios-arm64", "--debug", "--no-build", "--no-install", "--sdk-ver", "1.2.3", "--bundle-id", "org.example.demo", "-o", "ios"]
+env = { Z42_HOME = "{case}/sdk" }
+exit = 0
+exists = ["ios/z42_profiler.framework/z42_profiler"]
+
 
 [[step]]
 args = ["run", "app", "--rid", "browser-wasm", "--set", "run.port=65536"]
@@ -168,7 +192,7 @@ args = ["export", "app", "--rid", "android-arm64", "--no-build", "--no-install",
 env = { Z42_HOME = "{case}/sdk" }
 exit = 0
 exists = ["android/app/src/main/assets/app.runtimeconfig.toml", "android/app/src/main/assets/z42.core.zpkg", "android/z42vm/src/main/jniLibs/arm64-v8a/libz42.so"]
-absent = ["android/z42vm/src/main/assets/stdlib/unused.zpkg", "android/z42vm/src/main/jniLibs/x86_64/libz42.so", "android/app/src/main/assets/z42.core.zsym"]
+absent = ["android/z42vm/src/main/jniLibs/arm64-v8a/libz42_profiler.so", "android/z42vm/src/main/assets/stdlib/unused.zpkg", "android/z42vm/src/main/jniLibs/x86_64/libz42.so", "android/app/src/main/assets/z42.core.zsym"]
 same_bytes = [["published/libs/wasm-export-helper.zpkg", "android/app/src/main/assets/wasm-export-helper.zpkg"]]
 
 [[step]]
@@ -176,7 +200,7 @@ args = ["export", "app", "--rid", "ios-arm64", "--no-build", "--no-install", "--
 env = { Z42_HOME = "{case}/sdk" }
 exit = 0
 exists = ["ios/wasm-export/app.runtimeconfig.toml", "ios/wasm-export/libs/z42.core.zpkg"]
-absent = ["ios/wasm-export/libs/unused.zpkg", "ios/wasm-export/libs/z42.core.zsym"]
+absent = ["ios/z42_profiler.framework/z42_profiler", "ios/wasm-export/libs/unused.zpkg", "ios/wasm-export/libs/z42.core.zsym"]
 same_bytes = [["published/libs/wasm-export-helper.zpkg", "ios/wasm-export/libs/wasm-export-helper.zpkg"]]
 
 [[step]]

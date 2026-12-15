@@ -28,6 +28,7 @@ string InstallAndExport(string sdk, string exe) {
     byte[] runtime = Zip.Write(new ZipEntry[]{
         new ZipEntry("pkg-web/z42.js", Utf8.GetBytes("export {};"), 0),
         new ZipEntry("pkg-web/z42.wasm", new byte[]{0, 97, 115, 109, 1, 0, 0, 0}, 0),
+        new ZipEntry("pkg-web/z42.debug.wasm", new byte[]{0, 97, 115, 109, 1, 0, 0, 0, 0, 1, 0}, 0),
         new ZipEntry("libs/z42.core.zpkg", File.ReadAllBytes(Path.Join(sdk, "libs/z42.core.zpkg")), 0)
     });
     string index = "{\"tag\":\"v1.2.3\",\"workloads\":{\"wasm\":{\"archive\":\"tooling.tar.gz\",\"sha256\":\""
@@ -113,11 +114,13 @@ void PrepareMobile(string sdk) {
         Directory.Create(Path.Join(root, "native/include"));
         foreach (var stem in new string[]{ "z42", "z42_profiler", "z42_compression", "z42_crypto" }) {
             Directory.Create(Path.Join(root, "native/" + stem + ".framework"));
+            File.WriteAllText(Path.Join(root, "native/" + stem + ".framework/" + stem), stem);
         }
     }
     string tooling = Path.Join(sdk, "runtimes/1.2.3/workloads/android");
     foreach (var file in new string[]{ "gradlew", "gradlew.bat", "gradle.properties", "gradle/wrapper/test",
             "z42vm/build.gradle.kts", "z42vm/src/main/assets/stdlib/unused.zpkg",
+            "z42vm/src/main/jniLibs/arm64-v8a/libz42_profiler.so",
             "z42vm/src/main/jniLibs/arm64-v8a/libz42.so", "z42vm/src/main/jniLibs/x86_64/libz42.so" }) {
         string path = Path.Join(tooling, file);
         Directory.Create(Path.GetDirectoryName(path));

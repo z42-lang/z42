@@ -25,11 +25,10 @@ int _mobileCommand(ParseResult r, bool publish) {
     }
     try {
         var mobile = new MobileTarget(pm, rid, _platformVersion(r.GetOption("sdk-ver"), skeleton || r.GetFlag("no-install")));
+        mobile.Debug = !publish && r.GetFlag("debug");
         string id = r.GetOption(_ridCategory(rid) == "ios" ? "bundle-id" : "app-id");
-        if (editable) {
-            if (publish) { id = File.ReadAllText(Path.Join(dir, ".z42-project")).Split("\n")[3]; }
-            mobile.Refresh(app, dir, id, skeleton);
-        } else { mobile.Generate(app, dir, id, skeleton); }
+        if (editable && publish) { id = File.ReadAllText(Path.Join(dir, ".z42-project")).Split("\n")[3]; }
+        mobile.Refresh(app, dir, id, skeleton);
         if (publish) { return mobile.Build(dir, root, r.GetOption("format"), "", true); }
         Console.WriteLine((skeleton ? "Project skeleton: " : "Project: ") + dir);
         return 0;
@@ -37,6 +36,7 @@ int _mobileCommand(ParseResult r, bool publish) {
 }
 
 sealed class MobileTarget {
+    public bool Debug;
     public string Arguments = "";
     public ProjectManifest Manifest;
     public string Rid;
@@ -49,9 +49,9 @@ sealed class MobileTarget {
         this.Version = version;
     }
 
-    public void Refresh(string app, string dir, string id, bool skeleton) {
+    public void Refresh(string app, string dir, string id, bool skeleton, string config = "") {
         string stage = Directory.CreateTempDir("z42-mobile-");
-        try { this.Generate(app, dir, id, skeleton, "", stage); }
+        try { this.Generate(app, dir, id, skeleton, config, stage); }
         finally { Directory.Delete(stage, true); }
     }
 
@@ -77,7 +77,10 @@ sealed class MobileTarget {
             if (this.Id.Length == 0) { throw new Exception("bundle_id required: set [platform.ios] bundle_id or --bundle-id"); }
             string title = ios != null && ios.DisplayName.Length > 0 ? ios.DisplayName : name;
             string min = ios != null && ios.MinIOS.Length > 0 ? ios.MinIOS : "16.0";
-            IosExport.Generate(target, name, this.Id, title, min, app, sdk, this.Arguments.Length > 0, false, config.Length > 0);
+            var policy = ComponentPolicy.ForProject(this.Manifest, this.Debug);
+            bool profiler = !skeleton && policy.Select("profiler", Directory.Exists(Path.Join(sdk, "native/z42_profiler.framework")), this.Rid);
+            bool debugger = !skeleton && policy.Select("debugger", Directory.Exists(Path.Join(sdk, "native/z42_debugger.framework")), this.Rid);
+            IosExport.Generate(target, name, this.Id, title, min, app, sdk, this.Arguments.Length > 0, false, config.Length > 0, profiler, debugger);
         }
         if (stage.Length > 0) { _refreshHost(stage, dir, this.Rid, name, skeleton, this.Id); }
         if (payload != null) { payload.Apply(); }
@@ -103,7 +106,8 @@ sealed class MobileTarget {
             File.Copy(Path.Join(workload, file), Path.Join(dir, file));
         }
         Directory.Copy(Path.Join(workload, "gradle"), Path.Join(dir, "gradle"), true);
-        _copyAndroidModule(Path.Join(workload, "z42vm"), Path.Join(dir, "z42vm"), _androidAbi(this.Rid));
+        _copyAndroidModule(Path.Join(workload, "z42vm"), Path.Join(dir, "z42vm"), _androidAbi(this.Rid),
+            ComponentPolicy.ForProject(this.Manifest, this.Debug));
         Directory.Copy(Path.Join(sdk, "native/include"), Path.Join(dir, "include"), true);
         File.WriteAllText(Path.Join(dir, "runtime-include.txt"), "../include");
         string library = Path.Join(dir, "z42vm/build.gradle.kts");
@@ -125,11 +129,17 @@ sealed class MobileTarget {
 
 // The workload also serves standalone AAR consumers. An application supplies
 // its own dependency closure and only needs the selected ABI.
-void _copyAndroidModule(string source, string destination, string abi) {
+void _copyAndroidModule(string source, string destination, string abi, ComponentPolicy policy) {
+    string jni = "src/main/jniLibs/" + abi + "/";
+    string dbg = jni + "libz42_debugger.so";
+    string prof = jni + "libz42_profiler.so";
+    bool debugger = policy.Select("debugger", File.Exists(Path.Join(source, dbg)), abi);
+    bool profiler = policy.Select("profiler", File.Exists(Path.Join(source, prof)), abi);
     foreach (var relative in Directory.EnumerateRecursive(source)) {
         string path = relative.Replace("\\", "/");
         if (path.StartsWith("src/main/assets/stdlib/")) { continue; }
-        if (path.StartsWith("src/main/jniLibs/") && !path.StartsWith("src/main/jniLibs/" + abi + "/")) { continue; }
+        if (path.StartsWith("src/main/jniLibs/") && !path.StartsWith(jni)) { continue; }
+        if ((path == dbg && !debugger) || (path == prof && !profiler)) { continue; }
         string src = Path.Join(source, relative);
         if (Directory.Exists(src)) { continue; }
         string dst = Path.Join(destination, relative);

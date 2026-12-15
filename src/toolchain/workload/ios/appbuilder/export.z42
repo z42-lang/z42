@@ -8,18 +8,21 @@
 namespace Z42.Workload.Ios;
 
 using Std.IO;
+using Std.Collections;
 
 // Public cross-package entry — `z42 export ios` (launcher_export.z42) delegates here.
 public static class IosExport {
     public static void Generate(string outputDir, string name, string bundleId,
-                                string displayName, string minIos, string zpkgSrc, string sdkDir, bool launchArgs = false, bool copyPayload = true, bool stagedConfig = false) {
-        _generateIosProject(outputDir, name, bundleId, displayName, minIos, zpkgSrc, sdkDir, launchArgs, copyPayload, stagedConfig);
+                                string displayName, string minIos, string zpkgSrc, string sdkDir, bool launchArgs = false, bool copyPayload = true,
+                                bool stagedConfig = false, bool profiler = false, bool debugger = false) {
+        _generateIosProject(outputDir, name, bundleId, displayName, minIos, zpkgSrc, sdkDir, launchArgs, copyPayload, stagedConfig, profiler, debugger);
     }
 }
 
 // Generate the full iOS project tree under outputDir.
 void _generateIosProject(string outputDir, string name, string bundleId,
-                         string displayName, string minIos, string zpkgSrc, string sdkDir, bool launchArgs, bool copyPayload, bool stagedConfig) {
+                         string displayName, string minIos, string zpkgSrc, string sdkDir, bool launchArgs, bool copyPayload, bool stagedConfig,
+                         bool profiler, bool debugger) {
     string projDir  = Path.Join(outputDir, name + ".xcodeproj");
     string srcDir   = Path.Join(outputDir, name);
     Directory.Create(projDir);
@@ -33,9 +36,13 @@ void _generateIosProject(string outputDir, string name, string bundleId,
     if (zpkgSrc.Length > 0 && Directory.Exists(framework)) { _iosCopyTree(framework, Path.Join(outputDir, "z42.framework")); }
     else if (zpkgSrc.Length > 0) { throw new Exception("missing iOS runtime framework: " + framework); }
     string native = Directory.Exists(Path.Join(sdkDir, "native")) ? Path.Join(sdkDir, "native") : sdkDir;
-    string[] components = Directory.Exists(Path.Join(native, "z42_jit.framework"))
-        ? new string[]{ "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }
-        : new string[]{ "z42_profiler", "z42_compression", "z42_crypto" };
+    var selected = new List<string>();
+    if (Directory.Exists(Path.Join(native, "z42_jit.framework"))) { selected.Add("z42_jit"); }
+    if (profiler) { selected.Add("z42_profiler"); }
+    if (debugger) { selected.Add("z42_debugger"); }
+    selected.Add("z42_compression");
+    selected.Add("z42_crypto");
+    string[] components = selected.ToArray();
     foreach (var component in components) {
         string source = Path.Join(native, component + ".framework");
         if (zpkgSrc.Length == 0) { continue; }

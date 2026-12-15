@@ -145,11 +145,12 @@ int _runPlatform(RunOptions opt) {
         try {
             string config = settings.StageConfig(app, temp);
             if (family == "wasm") {
-                _webHost(pm, app, output, true, "", opt.Offline, opt.SdkVersion, opt.Mirror, opt.AppArgs, config);
+                _webHost(pm, app, output, true, "", opt.Offline, opt.SdkVersion, opt.Mirror, !opt.Release, opt.AppArgs, config);
             } else {
                 mobile = new MobileTarget(pm, opt.Rid, _platformVersion(opt.SdkVersion, opt.Offline));
+                mobile.Debug = !opt.Release;
                 mobile.Arguments = _deviceArgs(opt.AppArgs);
-                mobile.Generate(app, output, "", false, config);
+                mobile.Refresh(app, output, "", false, config);
             }
         } finally {
             if (temp.Length > 0) { Directory.Delete(temp, true); }

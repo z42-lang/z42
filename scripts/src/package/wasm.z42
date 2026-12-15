@@ -24,7 +24,9 @@ int _buildRuntimePackageWasm(string root, string rid, string version, string pro
     if (c != 0) { return c; }
     File.Copy(Path.Join(hostRoot, "native/libz42.a"), Path.Join(nativeOut, "libz42.a"));
     _componentCopyStaticLibraries(root, nativeOut, rid, profile);
-    c = _portableArchives(root, nativeOut, rid, profile); if (c != 0) { return c; }
+    foreach (var file in new string[]{ "libz42_interp.a", "libz42_debugger.a" }) {
+        File.Copy(Path.Join(hostRoot, "native/" + file), Path.Join(nativeOut, file));
+    }
 
     // z42.wasm (the wasm runtime module) + C ABI headers
     Console.WriteLine("  [2/4] z42.wasm + headers");

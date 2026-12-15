@@ -85,3 +85,25 @@ void test_resolve_normalizes_dot_project_dir() {
     Assert.True(!l.CacheDir.Contains("/./"));
     Assert.True(!l.ProjectDir.EndsWith("/."));
 }
+
+[Test]
+void test_component_profiles() {
+    var defaults = _pm("");
+    Assert.True(ComponentPolicy.ForProject(defaults, true).Select("debugger", true, "web"));
+    Assert.False(ComponentPolicy.ForProject(defaults, true).Select("debugger", false, "ios"));
+    Assert.False(ComponentPolicy.ForProject(defaults, false).Select("profiler", true, "web"));
+    var pm = _pm("[profile.release.components]\nprofiler = \"include\"\n[profile.debug.components]\ndebugger = \"exclude\"\n");
+    Assert.False(ComponentPolicy.ForProject(pm, true).Select("debugger", true, "web"));
+    var release = ComponentPolicy.ForProject(pm, false);
+    Assert.True(release.Select("profiler", true, "web"));
+    string error = "";
+    try { release.Select("profiler", false, "ios"); }
+    catch (Exception e) { error = e.Message; }
+    Assert.True(error.Contains("profiler"));
+    foreach (var bad in new string[]{ "debugger = true", "profiler = \"yes\"", "unused = \"auto\"" }) {
+        error = "";
+        try { _pm("[profile.debug.components]\n" + bad); }
+        catch (Exception e) { error = e.Message; }
+        Assert.True(error.Contains("components"));
+    }
+}
