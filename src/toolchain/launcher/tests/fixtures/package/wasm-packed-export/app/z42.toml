@@ -23,5 +23,6 @@ device = "local-only"
 args = ["local-only"]
 
 [platform.wasm]
+title = "茶 & <demo> &amp;"
 export_dir = "edit/${rid}"
 publish_dir = "site/${rid}"
