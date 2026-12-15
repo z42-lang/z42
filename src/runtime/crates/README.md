@@ -10,8 +10,7 @@
 |---|---|---|
 | z42-profiler | component | CPU 采样与堆分析（纯 C ABI，零 Core 依赖）；通过 components::api 按需准备 |
 | z42-debugger | component | 调试器后端（纯 C ABI，零 Core 依赖）；通过 components::api 按需准备 |
-| z42-jit | component | Cranelift JIT 编译器（纯 C ABI，零 Core 依赖）；通过 components::api 按需准备 |
-| [z42-jit-client](z42-jit-client/README.md) | JIT 客户端 | 编译器句柄、调用阈值、入口与拒绝结果发布。只依赖 z42-abi |
+| [z42-jit](z42-jit/README.md) | component | 可选客户端及 Cranelift JIT 编译器（纯 C ABI，零 Core 依赖）；通过 components::api 按需准备 |
 | z42-interp | 解释器 | 融合计划、终结指令解码与块分派，桌面通过同一 crate 的 C ABI 入口驱动，普通和调试会话共用 |
 | z42-zpkg | VM 模块 | 直接 Rust 引用的 zpkg/zbc/zsym、静态 IR 和 PackageImage；无 VM 依赖 |
 | z42-abi | 配套协议模块 | 直接引用的 no_std C ABI 布局、模块描述符和值；不执行注册 |

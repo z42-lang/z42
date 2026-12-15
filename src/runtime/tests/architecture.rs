@@ -25,9 +25,9 @@ const CORE_MODULES: &[&str] = &[
     "metadata", "object", "pal", "threads", "vm",
 ];
 /// Tier 2 backend crates, including the provider-independent JIT client.
-const BACKENDS: &[&str] = &["z42-interp", "z42-jit", "z42-jit-client", "z42-profiler", "z42-debugger"];
+const BACKENDS: &[&str] = &["z42-interp", "z42-jit", "z42-profiler", "z42-debugger"];
 /// Tier 2 pure C-ABI component crates (must stay completely decoupled from `z42` Core).
-const CABI_BACKENDS: &[&str] = &["z42-debugger", "z42-profiler", "z42-interp", "z42-jit", "z42-jit-client"];
+const CABI_BACKENDS: &[&str] = &["z42-debugger", "z42-profiler", "z42-interp", "z42-jit"];
 /// Tier 3 independent C-ABI native module crates (must stay completely decoupled from `z42` Core).
 const NATIVE_MODULES: &[&str] = &["z42-compression", "z42-repl", "z42-crypto"];
 
@@ -122,7 +122,7 @@ const FORBIDDEN_RULES: &[ForbiddenRule] = &[
         owners: &[
             "components", "config", "corelib", "diagnostics", "exec", "gc", "host", "interop",
             "loader", "metadata", "object", "pal", "threads", "vm",
-            "z42-interp", "z42-jit", "z42-jit-client", "z42-profiler", "z42-debugger",
+            "z42-interp", "z42-jit", "z42-profiler", "z42-debugger",
         ],
         targets: &["cli"],
         reason: "cli is a top-level process entry point only",
@@ -1235,15 +1235,21 @@ fn interpreter_planning_only_depends_on_decoded_ir() {
 }
 
 #[test]
-fn compiler_client_is_optional_and_cannot_link_a_provider() {
+fn core_enables_only_the_jit_client() {
     let core: toml::Table = include_str!("../Cargo.toml").parse().unwrap();
-    let deps = core["dependencies"].as_table().unwrap();
-    assert_eq!(deps["z42-jit-client"]["optional"].as_bool(), Some(true));
-    assert!(!deps.contains_key("z42-jit"));
-    let client: toml::Table = include_str!("../crates/z42-jit-client/Cargo.toml").parse().unwrap();
-    assert!(!client.contains_key("target") && !client.contains_key("build-dependencies"));
-    let deps = client["dependencies"].as_table().unwrap();
-    assert_eq!(deps.len(), 1);
-    assert_eq!(deps["z42-abi"]["path"].as_str(), Some("../z42-abi"));
-    assert!(deps["z42-abi"].get("package").is_none());
+    let dep = &core["dependencies"]["z42-jit"];
+    assert_eq!(dep["optional"].as_bool(), Some(true));
+    assert_eq!(dep["default-features"].as_bool(), Some(false));
+    let features = |v: &toml::Value| {
+        v.as_array().unwrap().iter().map(|f| f.as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(features(&dep["features"]), ["client"]);
+    assert_eq!(features(&core["features"]["jit"]), ["dep:z42-jit"]);
+    let jit: toml::Table = include_str!("../crates/z42-jit/Cargo.toml").parse().unwrap();
+    assert!(features(&jit["features"]["client"]).is_empty());
+    assert_eq!(features(&jit["lib"]["crate-type"]), ["rlib"]);
+    let config: toml::Table = include_str!("../.cargo/config.toml").parse().unwrap();
+    for alias in ["z42-dynamic", "z42-mobile-dynamic-iossim", "z42-mobile-dynamic-android"] {
+        assert!(features(&config["alias"][alias]).iter().all(|arg| !arg.contains("z42-jit")));
+    }
 }

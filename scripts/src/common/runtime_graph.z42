@@ -81,9 +81,10 @@ string _componentPlatformOut(string root, string rid, string profile, bool share
 
 // Cargo owns the package lists, features, profiles and linker flags. cargo-ndk
 // forwards the alias from the runtime workspace and supplies the target triple.
-Process _componentPlatformGraph(string root, string rid, string profile, bool shared) {
+Process _componentPlatformGraph(string root, string rid, string profile, bool shared, string auxiliary = "") {
     string platform = rid.StartsWith("iossim-") ? "iossim" : _ridCategory(rid);
     string alias = (shared ? "z42-mobile-dynamic-" : "z42-static-") + platform;
+    if (auxiliary.Length > 0) { alias = auxiliary; }
     string dir = shared ? _componentBuildDir(root) : _componentStaticDir(root, rid);
     Process build = _componentAliasProc(root, alias);
     if (platform == "android") {

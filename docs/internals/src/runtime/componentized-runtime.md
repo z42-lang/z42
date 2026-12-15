@@ -157,7 +157,7 @@ browser-wasm 默认最终模块显式启用 bundled-compression，保持现成 J
 
 生产与开发使用相同组合方式：开发构建可以显式加入 profiler 或 debugger。profiler 提供 rlib、cdylib 和发布用静态归档。debugger 提供独立的 rlib 和 cdylib，桌面动态 Core 在进入或恢复帧时选择普通或调试循环。只有已安装调试器时才查询会话状态，普通循环在编译期消除逐指令探针。
 
-桌面构建通过 `cargo z42-dynamic` 生成 Core 和其他组件，再用 `cargo z42-interp` 从同一解释器 crate 生成动态库。两次调用隔离 Cargo 特性，确保只有解释器库导出 `z42_interp_init`。日常构建由 `xtask build runtime` 执行这两步。
+桌面构建通过 `cargo z42-dynamic` 生成 Core 和其他组件，再用 `cargo z42-interp` 和 `cargo z42-jit` 分别生成两个引擎动态库。独立调用隔离 Cargo 特性，确保 Core 不导出引擎入口。日常构建由 `xtask build runtime` 执行这三步。
 
 ## 5. 每 VM 生命周期
 

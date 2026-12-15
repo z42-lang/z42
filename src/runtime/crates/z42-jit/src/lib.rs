@@ -4,6 +4,9 @@
 //! `JitVmLayout`, `JitFunctionIr`, `JitSymbolSpan`). Carries zero Rust-ABI
 //! dependency on `z42` Core.
 
+#[cfg(feature = "client")]
+pub mod client;
+
 #[cfg(all(
     feature = "jit",
     any(target_arch = "x86_64", target_arch = "aarch64"),

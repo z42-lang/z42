@@ -4,12 +4,13 @@
 
 crate 类型：component（纯 C ABI，Tier 2）。通过 `z42-abi` 的 `JitCompilerApi`（v2，要求检查 `jit_as_cast_checked` 的返回状态，Core 与组件需配套更新）、`JitVmLayout`、`JitSymbolSpan` 与 `JitFunctionIr` 为 `z42` Core 提供按需 Cranelift 机器码编译服务；生产依赖仅包含 `z42-abi` 与目标门控的 `cranelift-*`，不依赖 `z42` Core 或 `z42-zpkg`。
 
-运行时帧、helper、tier/OSR 调度与 IR 降级桥归属 Core `components::jit_rt`，本 crate 仅负责把纯 C 布局 IR 翻译为目标机本地代码。
+运行时帧、helper、tier/OSR 调度与 IR 降级桥归属 Core `components::jit_rt`，本 crate 的 `client` 特性提供编译器句柄、分层阈值、入口发布和回退策略，仅需 `z42-abi`。独立构建的 `jit` 特性负责机器码生成。
 
 ## 功能索引
 
-同一 library target 产出 rlib 和 cdylib，仅导出一个 C 入口符号 `z42_jit_init`（`build_id = CABI_COMPONENT_BUILD_ID`）。静态宿主显式链接 rlib 并通过 `host` 登记；动态包通过 `host` 加载 `cdylib`，无需共享 Rust `libstd` 或同构建 `libz42` Rust ABI。
+默认产出 rlib。在 src/runtime 下执行 `cargo z42-jit` 生成编译器 cdylib，仅导出一个 C 入口符号 `z42_jit_init`（`build_id = CABI_COMPONENT_BUILD_ID`）。静态宿主显式链接 rlib 并通过 `host` 登记；动态包通过 `host` 加载 `cdylib`，无需共享 Rust `libstd` 或同构建 `libz42` Rust ABI。
 
+- `src/client/` 管理编译请求和入口，不依赖 Core。
 - `src/component.rs`：导出 `z42_jit_init` 与 `JitCompilerApi`（`create` / `compile_function` / `destroy`）。
 - `src/compiler.rs`：每 VM `LazyCompiler`，管理 `JITModule`、helper 符号绑定与函数/OSR 编译。
 - `src/imports.rs`：将 Core 提供的 `JitSymbolSpan` 绑定进 `JITBuilder` 并声明 Cranelift 导入签名。

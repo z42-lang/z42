@@ -412,7 +412,7 @@ CI 在规划时导出 `bench_owners`，本地可用 `--plan <plan.json>` 在主�
 workflow，外加每周一次与手动触发）。原因是 GitHub 的缓存作用域：PR 分支上存的缓存**只有这个 PR 自己**能读，
 main 上存的才对所有 PR 可见。若让 PR 自己存，每个新 PR 都冷编一轮，同一个 key 每个 PR 各存一份 172 MB，
 还挤占仓库 10 GB 的缓存配额。所以 PR 侧 `save-if: false` 只读；预热 job 编的东西与门禁实际会编的一致
-（`z42-dynamic` / `z42-interp` 与 `cargo bench --locked --no-run`），
+（`z42-dynamic` / `z42-interp` / `z42-jit` 与 `cargo bench --locked --no-run`），
 Rust 配置逐字相同，key（`bench-ab-v2`）才对得上。
 
 ### 第 3 步自检守的是什么

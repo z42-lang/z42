@@ -65,7 +65,7 @@ thread_local! {
     pub(super) static FIRST_TOUCH: std::cell::Cell<Option<FirstTouch>> = const { std::cell::Cell::new(None) };
 }
 
-use z42_jit_client::JitSlot;
+use z42_jit::client::JitSlot;
 // ── JitRuntime ───────────────────────────────────────────────────────────────
 
 /// The VM's JIT (see the module docs).

@@ -16,7 +16,7 @@ use super::lookup::ForwardLookup;
 use super::runtime::frame::FnEntry;
 
 /// Convert VM metadata to the compiler protocol and restore entry metadata.
-pub(crate) struct CabiCompiler(z42_jit_client::Compiler);
+pub(crate) struct CabiCompiler(z42_jit::client::Compiler);
 
 impl CabiCompiler {
     pub(crate) fn setup(api: JitCompilerApi, config: crate::exec::JitConfig) -> Result<Self> {
@@ -41,7 +41,7 @@ impl CabiCompiler {
         };
         // SAFETY: EngineRegistry retains the provider past tier destruction. The
         // VM supplies its own layout and symbols and serializes calls under its mutex.
-        unsafe { z42_jit_client::Compiler::create(api, &layout, &symbols, cabi_cfg) }
+        unsafe { z42_jit::client::Compiler::create(api, &layout, &symbols, cabi_cfg) }
             .map(Self)
             .map_err(|s| anyhow::anyhow!("z42-jit compiler create failed: status {}", s.0))
     }

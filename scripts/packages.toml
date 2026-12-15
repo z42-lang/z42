@@ -150,7 +150,7 @@ kind = "core"
 # interpreter directly, so there is no separate static archive to install.
 [runtime.lib.interp]
 forms = ["dynamic"]
-# Only this ABI export needs a separate Cargo feature graph.
+# This ABI export needs a separate Cargo feature graph.
 dynamic_alias = "z42-interp"
 cargo = "z42-interp"
 stem = "z42_interp"
@@ -159,6 +159,7 @@ requires = ["host"]
 rids = ["desktop"]
 
 [runtime.lib.jit]
+dynamic_alias = "z42-jit"
 cargo = "z42-jit"
 stem = "z42_jit"
 kind = "engine"

@@ -59,20 +59,21 @@ z42-test-dyn = [
 # 桌面动态组件图（z42vm 同图）。--profile 由调用方追加（release → release-dynamic）。
 # 只在生成独立 cdylib 时启用 ABI 导出，避免特性合并把入口也导出到 Core。
 z42-interp = ["rustc", "--locked", "-p", "z42-interp", "--lib", "--features", "dynamic", "--crate-type=cdylib"]
-z42-dynamic = ["z42-dyn", "-p", "z42", "-p", "z42-debugger", "-p", "z42-profiler", "-p", "z42-jit",
+z42-jit = ["rustc", "--locked", "-p", "z42-jit", "--lib", "--no-default-features", "--features", "dynamic", "--crate-type=cdylib"]
+z42-dynamic = ["z42-dyn", "-p", "z42", "-p", "z42-debugger", "-p", "z42-profiler",
     "-p", "z42-compression", "-p", "z42-crypto", "--no-default-features",
-    "--features", "z42/desktop-dynamic,z42-jit/dynamic,z42/external-interp,backend"]
+    "--features", "z42/desktop-dynamic,z42/external-interp,backend"]
 # cargo ndk -t <abi> 和 cargo ... --target <triple> 均可直接使用移动端配方。
 z42-mobile-dynamic-ios = ["z42-dyn", "-p", "z42", "-p", "z42-profiler",
     "-p", "z42-compression", "-p", "z42-crypto", "--lib", "--no-default-features",
     "--features", "z42/ios,z42/shared-core,backend"]
-z42-mobile-dynamic-iossim = ["z42-dyn", "-p", "z42", "-p", "z42-profiler", "-p", "z42-jit",
+z42-mobile-dynamic-iossim = ["z42-dyn", "-p", "z42", "-p", "z42-profiler",
     "-p", "z42-compression", "-p", "z42-crypto", "--lib", "--no-default-features",
-    "--features", "z42/ios,z42/jit,z42/shared-core,z42-jit/shared-core,backend"]
-z42-mobile-dynamic-android = ["z42-dyn", "-p", "z42", "-p", "z42-profiler", "-p", "z42-jit",
+    "--features", "z42/ios,z42/jit,z42/shared-core,backend"]
+z42-mobile-dynamic-android = ["z42-dyn", "-p", "z42", "-p", "z42-profiler",
     "-p", "z42-compression", "-p", "z42-crypto", "--lib", "--no-default-features",
     "--config", "profile.release.lto=false",
-    "--features", "z42/android,z42/shared-core,z42-jit/shared-core,backend"]
+    "--features", "z42/android,z42/shared-core,backend"]
 
 # 静态基座：显式 prefer-dynamic=no + release 关 LTO（profile 名不变，输出目录不动）。
 z42-static = [

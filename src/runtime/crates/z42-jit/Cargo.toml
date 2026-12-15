@@ -4,12 +4,13 @@ version.workspace = true
 edition = "2021"
 
 [lib]
-crate-type = ["rlib", "cdylib"]
+crate-type = ["rlib"]
 
 [dependencies]
 z42-abi = { path = "../z42-abi" }
 
 [features]
+client = []
 # 桌面动态图在 jit 上需要的转发特性聚合（xtask 传 z42-jit/dynamic）。
 dynamic = ["jit"]
 default = ["jit"]

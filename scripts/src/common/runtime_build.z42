@@ -25,20 +25,21 @@ string _componentArtifactExecutable(string json) {
 }
 
 int _componentBuild(string root, string profile) {
-    // One graph unifies the shared core's features for both dynamic backends and host.
+    // Static test factories enable the compiler through dev-dependencies.
+    // Build the probe separately so those features never enter the packaged Core.
     Process build = _componentCargo(root, profile)
-        .Arg("--all-targets").Arg("--message-format=json-render-diagnostics");
-    // Development targets and every library are in one graph, so transitive
-    // dependency features cannot produce a second, incompatible core image.
+        .Arg("--test").Arg("engine_components").Arg("--message-format=json-render-diagnostics");
     ProcessResult result = build.Stderr(Stdio.Inherit()).Run();
     if (result.ExitCode != 0) { return result.ExitCode; }
+    int code = _componentCargo(root, profile).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
+    if (code != 0) { return code; }
     string outDir = _componentCargoOut(root, profile);
     File.WriteAllText(Path.Join(outDir, "component-test-executable.txt"),
         _componentArtifactExecutable(result.Stdout));
     return _componentBuildDesktopAux(root, profile, outDir);
 }
 
-// The interpreter ABI must not be exported by Core. A separate cargo rustc
+// Engine providers must not be exported by Core. A separate cargo rustc
 // invocation emits it into the same profile directory, without staging copies.
 int _componentBuildDesktopAux(string root, string profile, string output) {
     foreach (var lib in _rtLibsForRid(root, _detectHostRid())) {
@@ -71,6 +72,13 @@ int _componentBuildStatic(string root, string profile) {
 int _componentBuildPlatform(string root, string rid, string profile) {
     if (_ridCategory(rid) == "desktop") { return _componentBuild(root, profile); }
     if (rid == "browser-wasm") { throw new CliException("browser WASM uses static components; native dynamic loading is unavailable"); }
-    Process build = _componentPlatformGraph(root, rid, profile, true);
-    return _execIn(build, Path.Join(root, "src/runtime"));
+    string runtime = Path.Join(root, "src/runtime");
+    int code = _execIn(_componentPlatformGraph(root, rid, profile, true), runtime);
+    if (code != 0) { return code; }
+    foreach (var lib in _rtLibsForRid(root, rid)) {
+        if (lib.DynamicAlias.Length == 0 || !_rtHasForm(lib, "dynamic")) { continue; }
+        code = _execIn(_componentPlatformGraph(root, rid, profile, true, lib.DynamicAlias), runtime);
+        if (code != 0) { return code; }
+    }
+    return 0;
 }

@@ -12,7 +12,7 @@ impl TierBackend for JitRuntime {
         -> Option<Result<ExecOutcome>> {
         let entry = match target {
             TierTarget::Site(id) => self.resolve_fn_by_id_tiered(ctx, id),
-            TierTarget::Existing(func) => z42_jit_client::engine::existing_entry(
+            TierTarget::Existing(func) => z42_jit::client::engine::existing_entry(
                 self.interp_tierup, || self.id_of_func(func),
                 |id| self.peek_fn_by_id(id),
                 |id, threshold| self.resolve_fn_by_id_thr(ctx, id, threshold),
@@ -34,7 +34,7 @@ impl TierBackend for JitRuntime {
         -> Option<Result<ExecOutcome>> {
         #[cfg(test)]
         use crate::exec::engine::osr_trace::{record, Event};
-        let entry = z42_jit_client::engine::osr_entry(
+        let entry = z42_jit::client::engine::osr_entry(
             state.has_ref_writebacks, || self.id_of_func(func), |id| {
                 let entry = self.resolve_osr_entry(ctx, id, header);
                 #[cfg(test)]
@@ -63,7 +63,7 @@ impl TierBackend for JitRuntime {
 use crate::exec::{Engine, JitConfig};
 use crate::metadata::Module;
 use super::{state, vm_interface::JitVm};
-use z42_jit_client::engine::JitEngine;
+use z42_jit::client::engine::JitEngine;
 
 pub static ENGINE: JitEngine = JitEngine;
 

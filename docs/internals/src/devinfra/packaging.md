@@ -33,7 +33,7 @@ z42vm 是薄启动器，通过 dlopen/LoadLibrary 加载统一 libz42，并解�
 
 运行时组件在 `scripts/packages.toml` 的 `[runtime.lib.*]` 中登记。`rids` 限定目标，`requires` 声明同包依赖，`forms` 指定独立交付的库形态，默认包括静态库和动态库。构建目标、特性和链接参数归 `src/runtime/.cargo/config.toml` 管理。
 
-在 `src/runtime` 直接执行 `cargo z42-dynamic --profile release-dynamic`，即可在同一目录得到启动器、Core、JIT、调试器、分析器、压缩库和加密库。再执行 `cargo z42-interp --profile release-dynamic`，补齐同目录下的解释器。在裸构建目录运行依赖脚本标准库的程序时，将 `Z42_LIBS` 指向已编译的标准库目录。完整 SDK 按部署布局自动发现标准库。单独的 Cargo 调用避免特性合并导致 Core 重复导出解释器入口。只有这种需要隔离特性的组件才声明 `dynamic_alias`。Android 通过 `cargo ndk -t arm64-v8a z42-mobile-dynamic-android --release` 或 `cargo ndk -t arm64-v8a z42-static-android --release` 使用同一工程的配方。
+在 `src/runtime` 直接执行 `cargo z42-dynamic --profile release-dynamic`，即可在同一目录得到启动器、Core、调试器、分析器、压缩库和加密库。再执行 `cargo z42-interp --profile release-dynamic` 和 `cargo z42-jit --profile release-dynamic`，补齐同目录下的解释器和 JIT。在裸构建目录运行依赖脚本标准库的程序时，将 `Z42_LIBS` 指向已编译的标准库目录。完整 SDK 按部署布局自动发现标准库。单独的 Cargo 调用避免特性合并导致 Core 重复导出引擎入口。只有这种需要隔离特性的组件才声明 `dynamic_alias`。Android 通过 `cargo ndk -t arm64-v8a z42-mobile-dynamic-android --release` 加 `cargo ndk -t arm64-v8a z42-jit --release` 或 `cargo ndk -t arm64-v8a z42-static-android --release` 使用同一工程的配方。
 
 `[runtime.pack.*]` 选择组件和交付形态。复制、链接清单和布局检查都按目标与库形态筛选。`component.z42vm.runtime_pack` 引用桌面动态包，SDK 只取其中的动态库。标为 `tool` 的库不自动进入运行时包。SDK 组件可通过 `kind = "runtime-library"` 指定库和安装目录，应用私有库则由应用构建钩子发布，按项目的 `platform.desktop.payload` 所在目录校验。
 

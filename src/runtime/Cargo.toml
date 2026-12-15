@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "tests/data/component", "crates/z42-profiler", "crates/z42-debugger", "crates/z42-jit", "crates/z42-jit-client", "crates/z42-zpkg", "crates/z42-interp", "crates/z42-abi", "crates/z42-rs", "crates/z42-macros", "crates/z42-compression", "crates/z42-repl", "crates/z42-crypto"]
+members = [".", "tests/data/component", "crates/z42-profiler", "crates/z42-debugger", "crates/z42-jit", "crates/z42-zpkg", "crates/z42-interp", "crates/z42-abi", "crates/z42-rs", "crates/z42-macros", "crates/z42-compression", "crates/z42-repl", "crates/z42-crypto"]
 default-members = [".", "crates/z42-zpkg", "crates/z42-interp", "crates/z42-compression"]
 
 [workspace.package]
@@ -25,7 +25,7 @@ crate-type = ["rlib", "cdylib"]
 cc = "1"
 
 [dependencies]
-z42-jit-client = { path = "crates/z42-jit-client", optional = true }
+z42-jit = { path = "crates/z42-jit", optional = true, default-features = false, features = ["client"] }
 z42-interp = { path = "crates/z42-interp" }
 z42-zpkg = { path = "crates/z42-zpkg" }
 # Custom allocators belong to final static embedding executables.
@@ -77,7 +77,7 @@ static-embedding = []
 interp = []
 external-interp = ["interp", "component-loading", "z42-interp/driver"]
 shared-core = ["component-loading"]
-jit                  = ["dep:z42-jit-client", "z42-jit/jit"]
+jit                  = ["dep:z42-jit"]
 component-loading    = ["dep:libloading"]
 native-interop       = ["dep:libffi", "component-loading"]
 net                  = ["dep:socket2"]
@@ -126,7 +126,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)', 'cfg(z42_test_faca
 
 [target.'cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "windows", target_os = "android", all(target_os = "ios", target_abi = "sim"))))'.dev-dependencies]
 
-z42-jit = { path = "crates/z42-jit", default-features = false }
+z42-jit = { path = "crates/z42-jit", default-features = false, features = ["jit"] }
 
 [[test]]
 name = "cross_thread_smoke"

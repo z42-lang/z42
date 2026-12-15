@@ -151,6 +151,8 @@ fn packaged_c_embedding_host_loads_components_and_shuts_down() {
         #[cfg(feature = "external-interp")]
         assert!(library.symbol::<extern "C" fn()>("z42_interp_init").is_err(),
             "the interpreter component entry belongs only to the interpreter library");
+        assert!(library.symbol::<extern "C" fn()>("z42_jit_init").is_err(),
+            "the compiler entry belongs only to the JIT library");
         let initialize = library.symbol::<Initialize>("z42_host_initialize").unwrap();
         let load = library.symbol::<Load>("z42_host_load_bytes").unwrap();
         let resolve = library.symbol::<Resolve>("z42_host_resolve_entry").unwrap();
