@@ -96,7 +96,7 @@ macro_rules! match_instr_with_call_arms {
         match $instr {
             $($call_arms)*
             // ── Constants ────────────────────────────────────────────────────
-            Instruction::ConstStr  { dst, idx } => exec_value::const_str($ctx, $module, $frame, *dst, *idx)?,
+            Instruction::ConstStr  { dst, idx } => return exec_value::const_str($ctx, $module, $frame, *dst, *idx),
             Instruction::ConstI32  { dst, val } => exec_value::const_i32($frame, *dst, *val),
             Instruction::ConstI64  { dst, val } => exec_value::const_i64($frame, *dst, *val),
             Instruction::ConstF64  { dst, val } => exec_value::const_f64($frame, *dst, *val),

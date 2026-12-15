@@ -9,7 +9,7 @@ use crate::metadata::dispatch::fn_by_id;
 use crate::metadata::{Function, Module};
 use crate::object::Value;
 use crate::vm::VmContext;
-use anyhow::{bail, Result};
+use anyhow::Result;
 use std::sync::Arc;
 
 use super::collect_args;
@@ -378,7 +378,7 @@ pub(super) fn call_indirect(
         Err(error) => return super::raise(ctx, module, error),
     };
     let Some(cfn) = fn_by_id((ctx).funcs(), module, id.0) else {
-        bail!("CallIndirect: function id {} is not registered in this VM", id.0);
+        return super::raise(ctx, module, crate::exec::ops::call::unregistered_target(id));
     };
     let physical_count = args.len() + usize::from(env_val_opt.is_some());
     if crate::exec::indirect_return::needs_boxed_return(cfn, physical_count)

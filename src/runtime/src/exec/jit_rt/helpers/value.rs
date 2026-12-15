@@ -8,7 +8,7 @@ use crate::object::Value;
 use crate::exec::jit_rt::runtime::frame::JitFrame;
 use crate::vm::VmContext;
 use crate::exec::jit_rt::runtime::invoke::{call_entry, NativeOutcome};
-use super::{set_exception, vm_ctx_ref};
+use super::vm_ctx_ref;
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -66,8 +66,7 @@ pub(crate) unsafe extern "C" fn jit_const_str(
         (*frame).regs[dst as usize] = Value::Str(s);
         return 0;
     }
-    set_exception(vm, Value::Str(format!("string pool index {} out of range", idx).into()));
-    1
+    super::raise(ctx, crate::exec::ops::const_string::invalid_index(idx))
 }
 
 // ── Copy ─────────────────────────────────────────────────────────────────────
