@@ -419,10 +419,6 @@ unsafe fn execute_blocks<const DEBUG: bool>(
                 StepResult::Suspended => return AbiExecOutcome::SUSPENDED,
                 StepResult::InternalError => return AbiExecOutcome::INTERNAL_ERROR,
             }
-            // If `break` above jumped to a catch handler, continue outer loop.
-            if ii == run_end {
-                break;
-            }
         }
         // Check if we broke early due to a catch jump.
         if ii < run_end {

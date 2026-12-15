@@ -687,6 +687,16 @@ pub struct DispatchService {
         arg_indices_len: usize,
         out_val: *mut AbiValue,
     ) -> ComponentStatus,
+    /// Zero-spill fast path for 0-argument receiver `[Native]` forwarders
+    /// (e.g. `GetHashCode()`, `ToString()`): all 6 arguments fit in registers.
+    pub call_forward_unary: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        wrapper_func: FuncHandle,
+        forward_token: u32,
+        this_val: *const AbiValue,
+        out_val: *mut AbiValue,
+    ) -> ComponentStatus,
     /// Fast direct scalar field-reader check on a compiled direct call (`out_hit = 1` + `out_val`).
     pub try_direct_field_read: unsafe extern "C" fn(
         thread: ThreadHandle,

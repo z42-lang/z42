@@ -203,22 +203,104 @@ pub(crate) unsafe fn exec_instr(
             linear_offset,
             ..
         } => {
-            if args.len == 0 && mta.len == 0 && !field_reader_entry_ptr.is_null() {
+            if has_forwarded_mta == 0 && mta.len == 0 {
                 if let Ok(ov) = frame.get(obj) {
-                    if let Some(val) = unsafe {
-                        fast_mem::try_inline_field_get(
-                            &engine.services.layout,
-                            ov,
-                            field_reader_entry_ptr,
-                        )
-                    } {
-                        frame.set(dst, val);
-                        return StepResult::Continue;
+                    if args.len == 0
+                        && ov.tag == value_tag::OBJECT
+                        && !field_reader_entry_ptr.is_null()
+                    {
+                        if let Some(val) = unsafe {
+                            fast_mem::try_inline_field_get(
+                                &engine.services.layout,
+                                ov,
+                                field_reader_entry_ptr,
+                            )
+                        } {
+                            frame.set(dst, val);
+                            return StepResult::Continue;
+                        }
+                    }
+                    if !ic_ptr.is_null() {
+                        if let Some(fn_id) = unsafe {
+                            fast_mem::try_inline_vcall_ic(&engine.services.layout, ov, ic_ptr)
+                        } {
+                            if let Some(target_plan) =
+                                unsafe { engine.plan_by_fn_id(thread, module, fn_id) }
+                            {
+                                let unresolved = engine.services.layout.unresolved_token;
+                                if target_plan.has_direct_field_reader == 0 {
+                                    if target_plan.forward_token != unresolved
+                                        && args.len + 1 == target_plan.param_count as usize
+                                    {
+                                        let mut out = AbiValue::NULL;
+                                        let st = if args.len == 0 {
+                                            unsafe {
+                                                (engine.services.dispatch.call_forward_unary)(
+                                                    thread,
+                                                    module,
+                                                    target_plan.func,
+                                                    target_plan.forward_token,
+                                                    &ov,
+                                                    &mut out,
+                                                )
+                                            }
+                                        } else {
+                                            unsafe {
+                                                (engine.services.dispatch.call_forward)(
+                                                    thread,
+                                                    module,
+                                                    target_plan.func,
+                                                    target_plan.forward_token,
+                                                    1,
+                                                    ov,
+                                                    frame.regs().as_ptr(),
+                                                    frame.regs().len(),
+                                                    args.ptr,
+                                                    args.len,
+                                                    &mut out,
+                                                )
+                                            }
+                                        };
+                                        if st == ComponentStatus::OK {
+                                            frame.set(dst, out);
+                                            return StepResult::Continue;
+                                        }
+                                        return unsafe {
+                                            take_exception_or_fatal(
+                                                engine,
+                                                thread,
+                                                plan.func,
+                                                block_idx,
+                                                instr_idx,
+                                                st,
+                                            )
+                                        };
+                                    }
+                                    if !unsafe { engine.services.has_optimizing_engine(thread) } {
+                                        let args_slice = unsafe { args.as_slice() };
+                                        let outcome = unsafe {
+                                            exec_function_from_receiver_regs(
+                                                engine,
+                                                thread,
+                                                module,
+                                                target_plan,
+                                                ov,
+                                                frame.regs(),
+                                                args_slice,
+                                                mta,
+                                                linear_offset,
+                                            )
+                                        };
+                                        return apply_call_outcome(frame, dst, outcome);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
             unsafe {
-                exec_vcall(
+                exec_vcall_slow(
                     engine,
                     thread,
                     module,
@@ -1935,8 +2017,9 @@ unsafe fn exec_obj_new(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[inline]
-unsafe fn exec_vcall(
+#[cold]
+#[inline(never)]
+unsafe fn exec_vcall_slow(
     engine: &BaselineEngine,
     thread: ThreadHandle,
     module: ModuleHandle,
@@ -1976,74 +2059,6 @@ unsafe fn exec_vcall(
         site_mta
     };
     let _mta_guard = BoundMtaGuard::new(engine.services.object.drop_bound_mta, mta_guard_handle);
-
-    // Inline polymorphic VCallIC hit (Object & BoxedStruct): zero `vcall_interp` FFI
-    // and O(1) `plan_by_fn_id` lookup when dispatching to baseline or `[Native]` forwarder.
-    if !ic_ptr.is_null() {
-        if let Ok(ov) = frame.get(obj) {
-            if let Some(fn_id) =
-                unsafe { fast_mem::try_inline_vcall_ic(&engine.services.layout, ov, ic_ptr) }
-            {
-                if let Some(target_plan) = unsafe { engine.plan_by_fn_id(thread, module, fn_id) } {
-                    let callee_ir = unsafe { target_plan.ir() };
-                    let unresolved = engine.services.layout.unresolved_token;
-                    let args_slice = unsafe { args.as_slice() };
-                    if effective_mta.len == 0 && callee_ir.has_direct_field_reader == 0 {
-                        if callee_ir.forward_token != unresolved
-                            && args_slice.len() + 1 == callee_ir.param_count as usize
-                        {
-                            let mut out = AbiValue::NULL;
-                            let st = unsafe {
-                                (engine.services.dispatch.call_forward)(
-                                    thread,
-                                    module,
-                                    target_plan.func,
-                                    callee_ir.forward_token,
-                                    1,
-                                    ov,
-                                    frame.regs().as_ptr(),
-                                    frame.regs().len(),
-                                    args.ptr,
-                                    args.len,
-                                    &mut out,
-                                )
-                            };
-                            if st == ComponentStatus::OK {
-                                frame.set(dst, out);
-                                return StepResult::Continue;
-                            }
-                            return unsafe {
-                                take_exception_or_fatal(
-                                    engine,
-                                    thread,
-                                    caller_func,
-                                    block_idx,
-                                    instr_idx,
-                                    st,
-                                )
-                            };
-                        }
-                        if !unsafe { engine.services.has_optimizing_engine(thread) } {
-                            let outcome = unsafe {
-                                exec_function_from_receiver_regs(
-                                    engine,
-                                    thread,
-                                    module,
-                                    target_plan,
-                                    ov,
-                                    frame.regs(),
-                                    args_slice,
-                                    effective_mta,
-                                    linear_offset,
-                                )
-                            };
-                            return apply_call_outcome(frame, dst, outcome);
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     frame.ensure_reg(dst);
     let mut callee: FuncHandle = core::ptr::null();

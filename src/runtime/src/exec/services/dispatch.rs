@@ -399,6 +399,50 @@ unsafe extern "C" fn call_forward(
     }
 }
 
+unsafe extern "C" fn call_forward_unary(
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    wrapper_func: FuncHandle,
+    forward_token: u32,
+    this_val: *const AbiValue,
+    out_val: *mut AbiValue,
+) -> ComponentStatus {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let Some(module) = (unsafe { module_ref(module) }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let Some(wrapper) = (unsafe { wrapper_func.cast::<Function>().as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let Some(this_ref) = (unsafe { this_val.as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let Some(out_val) = (unsafe { out_val.as_mut() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    match crate::exec::forward::run_folded(
+        ctx,
+        wrapper,
+        forward_token,
+        Some(abi_to_val(*this_ref)),
+        &[],
+        &[],
+        || module,
+    ) {
+        Ok(Some(v)) => {
+            *out_val = val_to_abi(v);
+            ComponentStatus::OK
+        }
+        Ok(None) => {
+            *out_val = AbiValue::NULL;
+            ComponentStatus::OK
+        }
+        Err(f) => raised_into_status(ctx, f.raise(ctx, module, wrapper)),
+    }
+}
+
 unsafe extern "C" fn try_direct_field_read(
     thread: ThreadHandle,
     func: FuncHandle,
@@ -1822,6 +1866,7 @@ pub(super) static SERVICE: DispatchService = DispatchService {
     bind_callee,
     run_call_barriers,
     call_forward,
+    call_forward_unary,
     try_direct_field_read,
     vcall_frame,
     vcall_mta_frame,

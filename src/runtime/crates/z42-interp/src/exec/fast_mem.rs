@@ -85,6 +85,38 @@ pub(crate) unsafe fn try_inline_vcall_ic(
         let entries = ic_ptr.cast::<AtomicU64>();
         let unresolved = layout.unresolved_token;
         let slots = layout.vcall_ic_slots as usize;
+        if slots >= 2 {
+            let w0 = unsafe { (&*entries).load(Ordering::Relaxed) };
+            let t0 = (w0 >> 32) as u32;
+            if t0 == tid {
+                let fn_id = w0 as u32;
+                return (fn_id != unresolved).then_some(fn_id);
+            }
+            if t0 == unresolved {
+                return None;
+            }
+            let w1 = unsafe { (&*entries.add(1)).load(Ordering::Relaxed) };
+            let t1 = (w1 >> 32) as u32;
+            if t1 == tid {
+                let fn_id = w1 as u32;
+                return (fn_id != unresolved).then_some(fn_id);
+            }
+            if t1 == unresolved {
+                return None;
+            }
+            for i in 2..slots {
+                let word = unsafe { (&*entries.add(i)).load(Ordering::Relaxed) };
+                let slot_tid = (word >> 32) as u32;
+                if slot_tid == tid {
+                    let fn_id = word as u32;
+                    return (fn_id != unresolved).then_some(fn_id);
+                }
+                if slot_tid == unresolved {
+                    return None;
+                }
+            }
+            return None;
+        }
         for i in 0..slots {
             let word = unsafe { (&*entries.add(i)).load(Ordering::Relaxed) };
             let slot_tid = (word >> 32) as u32;
