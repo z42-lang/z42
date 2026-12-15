@@ -47,6 +47,22 @@ fn array_access_keeps_typed_and_untyped_contracts_without_vm() {
 }
 
 #[test]
+fn array_range_barrier_skips_function_ids_but_keeps_heap_edges() {
+    let heap = Heap::default();
+    let child = heap.alloc_object(fields(), vec![], NativeData::None);
+    let function = Value::FuncRef(crate::object::tokens::FnId(3));
+    for kind in [ElemKind::Ref, ElemKind::Mixed] {
+        let Value::Array(array) = ArrayObj::alloc_from_iter(&heap, ElemType::intern("object"), kind, 3,
+            [function, Value::Null, child].into_iter()) else { panic!("array") };
+        let observer = Arc::new(BarrierObserver::new());
+        heap.install_barrier_observer(observer.clone());
+        barrier_array_range(&heap, &array, 0, 3);
+        assert!(matches!(observer.events().as_slice(),
+            [BarrierEvent::ArrayElem { idx: 2, new_is_heap: true, .. }]));
+    }
+}
+
+#[test]
 fn struct_copy_tracks_leaves_and_snapshots_independent_storage_without_vm() {
     let heap = Heap::default();
     let observer = Arc::new(BarrierObserver::new());

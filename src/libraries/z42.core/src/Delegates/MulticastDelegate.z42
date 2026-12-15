@@ -224,10 +224,11 @@ internal sealed class SubscriptionChannel<T> {
         T[] items = new T[capacity];
         bool[] alive = new bool[capacity];
         int[] keys = new int[capacity];
-        for (int i = 0; i < this.Used; i++) {
-            items[i] = this.Items[i];
-            alive[i] = this.Alive[i];
-            keys[i] = this.ids[i];
+        // 高级通道首次分配时还没有源数组。
+        if (this.Used > 0) {
+            Array.CopyRange(this.Items, 0, items, 0, this.Used);
+            Array.CopyRange(this.Alive, 0, alive, 0, this.Used);
+            Array.CopyRange(this.ids, 0, keys, 0, this.Used);
         }
         this.Items = items;
         this.Alive = alive;
@@ -275,9 +276,13 @@ internal sealed class SubscriptionChannel<T> {
     }
 
     internal T[] CopyLive() {
+        // 对外快照始终返回独立数组。缓存已压紧，可以直接复制。
+        if (this.cached != null) return MulticastResults.Copy<T>(this.cached, this.Live);
+        if (this.Live == this.Used) return this.CopySlots();
         T[] result = new T[this.Live];
         int dest = 0;
-        for (int i = 0; i < this.Used; i++) {
+        // 恰有 Live 个有效槽位，最后一个之后的空槽无需扫描。
+        for (int i = 0; dest < this.Live; i++) {
             if (this.Alive[i]) {
                 result[dest] = this.Items[i];
                 dest++;
@@ -287,15 +292,11 @@ internal sealed class SubscriptionChannel<T> {
     }
 
     internal T[] CopySlots() {
-        T[] result = new T[this.Used];
-        for (int i = 0; i < this.Used; i++) { result[i] = this.Items[i]; }
-        return result;
+        return MulticastResults.Copy<T>(this.Items, this.Used);
     }
 
     internal bool[] CopyAlive() {
-        bool[] result = new bool[this.Used];
-        for (int i = 0; i < this.Used; i++) { result[i] = this.Alive[i]; }
-        return result;
+        return MulticastResults.Copy<bool>(this.Alive, this.Used);
     }
 }
 
@@ -308,7 +309,7 @@ internal static class MulticastResults {
 
     internal static T[] Copy<T>(T[] result, int count) {
         T[] trimmed = new T[count];
-        for (int i = 0; i < count; i++) { trimmed[i] = result[i]; }
+        if (count > 0) Array.CopyRange(result, 0, trimmed, 0, count);
         return trimmed;
     }
 }

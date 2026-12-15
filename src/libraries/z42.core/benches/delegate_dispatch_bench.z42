@@ -159,3 +159,41 @@ void multicast_foreach(Bencher b) {
         Assert.Equal(2L * n * n, sink.Total);
     });
 }
+
+// Take a fresh public copy on every round, independent of the Invoke cache.
+void CopyHandlers(Bencher b, int live) {
+    var sink = new Sink();
+    var bus = new MulticastAction<long>();
+    Action<long> handler = sink.Add;
+    var tokens = new IDisposable[128];
+    for (int i = 0; i < 128; i++) { tokens[i] = bus.Subscribe(handler); }
+    for (int i = live; i < 128; i++) { tokens[i].Dispose(); }
+    long n = Rounds();
+    b.iter(() => {
+        sink.Total = 0L;
+        for (long i = 0L; i < n; i++) {
+            var handlers = bus.GetInvocationList();
+            handlers[handlers.Length - 1](i);
+        }
+        Assert.Equal(n * n, sink.Total);
+    });
+}
+
+[Benchmark]
+void multicast_copy_dense(Bencher b) { CopyHandlers(b, 128); }
+
+[Benchmark]
+void multicast_copy_sparse(Bencher b) { CopyHandlers(b, 4); }
+
+[Benchmark]
+void multicast_first_foreach(Bencher b) {
+    var sink = new Sink();
+    Action<long> handler = sink.Add;
+    b.iter(() => {
+        var bus = new MulticastAction<long>();
+        for (int i = 0; i < 128; i++) { bus.Subscribe(handler); }
+        sink.Total = 0L;
+        foreach (var h in bus) { h(1L); }
+        Assert.Equal(384L, sink.Total);
+    });
+}
