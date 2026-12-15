@@ -315,11 +315,11 @@ impl<'a> Cells<'a> {
         true
     }
 
-    /// Clear a checked range of contiguous reference cells. The caller records the
+    /// Clear a checked range of contiguous reference cells. The decoder reads the
     /// replaced words while marking and does not enter a safepoint inside the range.
-    pub(crate) fn clear_ref_words(&self, index: usize, n: usize, record_old: impl FnMut(u64)) -> bool {
+    pub(crate) fn clear_ref_words(&self, index: usize, n: usize, decode: impl Fn(u64) -> Value) -> bool {
         let Some(words) = self.word_range(index, n) else { return false };
-        Self::zero_ref_words(words, record_old);
+        Self::zero_ref_words(words, decode);
         true
     }
 
@@ -327,9 +327,9 @@ impl<'a> Cells<'a> {
     ///
     /// # Safety
     /// Each `base + row * stride + offset` must be an aligned reference word
-    /// fully inside this view. `record_old` must not enter a safepoint.
+    /// fully inside this view. `decode` must not enter a safepoint.
     pub(crate) unsafe fn clear_strided_ref_words(&self, base: usize, count: usize, stride: usize,
-        ref_offsets: &[u32], record_old: impl FnMut(u64)) {
+        ref_offsets: &[u32], decode: impl Fn(u64) -> Value) {
         if count == 0 || ref_offsets.is_empty() { return; }
         let word_at = |offset| {
             // SAFETY: each slot passed to this closure is in bounds and aligned by the caller.
@@ -337,29 +337,50 @@ impl<'a> Cells<'a> {
         };
         if let &[offset] = ref_offsets {
             let start = base + offset as usize;
-            Self::zero_ref_words((0..count).map(|row| word_at(start + row * stride)), record_old);
+            Self::zero_ref_words((0..count).map(|row| word_at(start + row * stride)), decode);
             return;
         }
         let words = (0..count).flat_map(|row| {
             let start = base + row * stride;
             ref_offsets.iter().map(move |&offset| word_at(start + offset as usize))
         });
-        Self::zero_ref_words(words, record_old);
+        Self::zero_ref_words(words, decode);
     }
 
-    fn zero_ref_words<'w>(words: impl IntoIterator<Item = &'w AtomicU64>, mut record_old: impl FnMut(u64)) {
+    fn zero_ref_words<'w>(words: impl IntoIterator<Item = &'w AtomicU64>, decode: impl Fn(u64) -> Value) {
         // The owning heap starts marking only at a safepoint pause. The loop
         // cannot park, so a mark cannot begin for these cells partway through it.
         if crate::gc::satb::marking_any() {
-            for word in words {
-                let old = word.swap(0, Ordering::AcqRel);
-                if old != 0 { record_old(old); }
-            }
+            Self::clear_during_mark(words, decode);
         } else {
             for word in words {
                 word.store(0, Ordering::Release);
             }
         }
+    }
+
+    /// Keep the scratch space off the unmarked path. The decoder receives
+    /// only the reference words returned by the swaps, never primitive gaps.
+    #[cold]
+    #[inline(never)]
+    fn clear_during_mark<'w>(words: impl IntoIterator<Item = &'w AtomicU64>, decode: impl Fn(u64) -> Value) {
+        let mut batch = [Value::Null; 32];
+        let mut used = 0;
+        for word in words {
+            // A null cell is already clear at this acquire load. A later
+            // concurrent store may win, just as it could after a swap. Never
+            // decode the probe: only the swap tells us which edge we removed.
+            if word.load(Ordering::Acquire) == 0 { continue; }
+            let old = word.swap(0, Ordering::AcqRel);
+            if old == 0 { continue; }
+            batch[used] = decode(old);
+            used += 1;
+            if used == batch.len() {
+                crate::gc::satb::record_overwrite_all(&batch);
+                used = 0;
+            }
+        }
+        if used != 0 { crate::gc::satb::record_overwrite_all(&batch[..used]); }
     }
 
     /// Element-wise move of `n` packed `w`-byte primitives from `src` (element `si` on) into this
