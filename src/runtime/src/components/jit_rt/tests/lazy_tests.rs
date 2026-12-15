@@ -414,10 +414,15 @@ fn engine_preserves_borrowed_arguments_across_native_entry_and_fallback() {
         let run = |args| invoke_mode_args(&vm, ExecMode::Jit, &m, func, args, &[]);
         assert!(run(CallArgs::Registers { regs: &regs, indices: &[0, 3] }).is_err());
         for args in [
+            CallArgs::Values(&[regs[1], regs[0]]),
             CallArgs::Registers { regs: &regs, indices: &[1, 0] },
             CallArgs::Receiver { receiver: regs[1], regs: &regs, indices: &[0] },
         ] {
             assert!(matches!(run(args).unwrap(), ExecOutcome::Returned(Some(Value::I64(42)))));
+            for mode in [ExecMode::Interp, ExecMode::Jit] {
+                let outcome = invoke_mode_args(&vm, mode, &m, func, args, &["Int64".into()]).unwrap();
+                assert!(matches!(outcome, ExecOutcome::Returned(Some(Value::I64(42)))));
+            }
         }
         assert_eq!(vm.exec().frame_stack_depth(), 0);
     }

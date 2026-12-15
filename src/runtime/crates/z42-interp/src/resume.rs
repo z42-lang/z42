@@ -1,5 +1,4 @@
 //! Restore a bytecode activation. The host owns the frame and its GC roots.
-use z42_engine::StepInput;
 
 #[derive(Debug, PartialEq)]
 pub enum ResumeEntry<V> {
@@ -19,7 +18,7 @@ pub struct ResumeSite<'a> {
 impl ResumeSite<'_> {
     /// Restore live registers before delivering the completion. A thrown
     /// completion enters handler lookup without overwriting the destination.
-    pub fn restore<V: Copy, E>(&self, live: &[V], null: V, incoming: StepInput<V>,
+    pub fn restore<V: Copy, E>(&self, live: &[V], null: V, incoming: Result<V, V>,
         mut write: impl FnMut(u32, V, bool) -> Result<(), E>) -> Result<ResumeEntry<V>, E> {
         for (i, &reg) in self.live_regs.iter().enumerate() {
             let value = live.get(i).copied().unwrap_or(null);
@@ -27,11 +26,11 @@ impl ResumeSite<'_> {
         }
         let block_idx = self.block as usize;
         match incoming {
-            StepInput::Value(value) => {
+            Ok(value) => {
                 write(self.dst_reg, value, self.expects_sret)?;
                 Ok(ResumeEntry::At { block_idx, instr_idx: self.instruction as usize })
             }
-            StepInput::Thrown(thrown) => Ok(ResumeEntry::ThrowAt { block_idx, thrown }),
+            Err(thrown) => Ok(ResumeEntry::ThrowAt { block_idx, thrown }),
         }
     }
 }
@@ -48,8 +47,8 @@ mod tests {
     #[test]
     fn destination_is_written_last_only_for_normal_completion() {
         for (input, expected, count) in [
-            (StepInput::Value(11), ResumeEntry::At { block_idx: 2, instr_idx: 8 }, 3),
-            (StepInput::Thrown(11), ResumeEntry::ThrowAt { block_idx: 2, thrown: 11 }, 2),
+            (Ok(11), ResumeEntry::At { block_idx: 2, instr_idx: 8 }, 3),
+            (Err(11), ResumeEntry::ThrowAt { block_idx: 2, thrown: 11 }, 2),
         ] {
             let mut writes = Vec::new();
             let entry = SITE.restore(&[9], 0, input, |reg, value, unbox| {
@@ -63,7 +62,7 @@ mod tests {
 
     #[test]
     fn a_failed_live_write_aborts_delivery() {
-        let result = SITE.restore(&[9], 0, StepInput::Value(11), |reg, _, _| Err(reg));
+        let result = SITE.restore(&[9], 0, Ok(11), |reg, _, _| Err(reg));
         assert_eq!(result, Err(7));
     }
 }

@@ -1,5 +1,0 @@
-[package]
-name = "z42-engine"
-version.workspace = true
-edition = "2021"
-description = "Host-independent contracts for z42 execution engines"

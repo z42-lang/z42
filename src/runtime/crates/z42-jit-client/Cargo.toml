@@ -5,5 +5,4 @@ edition = "2021"
 description = "Host-side ownership and calls for a leased z42 JIT compiler"
 
 [dependencies]
-z42-engine = { path = "../z42-engine" }
 z42-abi = { path = "../z42-abi" }

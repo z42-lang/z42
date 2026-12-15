@@ -10,12 +10,14 @@ impl TierBackend for JitRuntime {
     fn osr_threshold(&self) -> u32 { self.osr_threshold }
     fn invoke(&self, ctx: &VmContext, target: TierTarget<'_>, args: CallArgs<'_>, method_type_args: &[String])
         -> Option<Result<ExecOutcome>> {
-        let entry = z42_jit_client::engine::tier_entry(
-            target, self.jit_threshold, self.interp_tierup,
-            |func| self.id_of_func(func),
-            |id| self.peek_fn_by_id(id),
-            |id, threshold| self.resolve_fn_by_id_thr(ctx, id, threshold),
-        )?;
+        let entry = match target {
+            TierTarget::Site(id) => self.resolve_fn_by_id_tiered(ctx, id),
+            TierTarget::Existing(func) => z42_jit_client::engine::existing_entry(
+                self.interp_tierup, || self.id_of_func(func),
+                |id| self.peek_fn_by_id(id),
+                |id, threshold| self.resolve_fn_by_id_thr(ctx, id, threshold),
+            ),
+        }?;
         let (max_reg, ptr, callee_fn) = (entry.max_reg, entry.ptr, entry.func);
         let mut callee = match JitFrame::prepare(ctx.exec(), max_reg, args) {
             Ok(frame) => frame,
@@ -58,48 +60,45 @@ impl TierBackend for JitRuntime {
     }
 }
 
-use crate::exec::{engine::Core, JitConfig};
+use crate::exec::{Engine, JitConfig};
 use crate::metadata::Module;
-use super::{runtime::frame::FnEntry, state, vm_interface::JitVm};
-use z42_jit_client::engine::{JitEngine, JitHost};
+use super::{state, vm_interface::JitVm};
+use z42_jit_client::engine::JitEngine;
 
 pub static ENGINE: JitEngine = JitEngine;
 
-impl JitHost for Core {
-    type Config = JitConfig;
-    type Runtime = JitRuntime;
-    type Entry = FnEntry;
-
-    fn config(ctx: &VmContext) -> Result<JitConfig> {
-        Ok(ctx.core().execution_bindings().compiler()?.config)
-    }
-
-    fn install<'a>(ctx: &'a VmContext, module: &Module, config: JitConfig) -> Result<&'a JitRuntime> {
-        let first_install = state::runtime(ctx).is_none();
-        let start = std::time::Instant::now();
-        let runtime = state::install(ctx, module, config)?;
-        if first_install {
-            ctx.emit_jit_module_compiled(
-                module.module_name(),
-                module.functions().len() as u32,
-                start.elapsed().as_micros() as u64,
-            );
-        }
-        Ok(runtime)
-    }
-
-    fn resolve<'a>(ctx: &VmContext, runtime: &'a JitRuntime, func: &Function) -> Option<&'a FnEntry> {
-        runtime.resolve_fn_by_name(ctx, &func.name)
-    }
-
-    fn enter(ctx: &VmContext, entry: &FnEntry, args: CallArgs<'_>, types: &[String]) -> Result<ExecOutcome> {
-        let mut frame = JitFrame::prepare(ctx.exec(), entry.max_reg, args)?;
-        frame.method_type_args = types;
-        Ok(unsafe { super::runtime::invoke::call_entry(ctx, entry, frame) }.into_exec(ctx))
-    }
-
-    fn baseline(ctx: &VmContext, module: &Module, func: &Function,
+impl Engine for JitEngine {
+    fn invoke(&self, ctx: &VmContext, module: &Module, func: &Function,
         args: CallArgs<'_>, types: &[String]) -> Result<ExecOutcome> {
-        crate::exec::invoke_args(ctx, module, func, args, types)
+        let config = ctx.core().execution_bindings().compiler()?.config;
+        invoke_host(ctx, module, func, args, types, config)
     }
+}
+
+pub(crate) fn invoke_host(ctx: &VmContext, module: &Module, func: &Function,
+    args: CallArgs<'_>, types: &[String], config: JitConfig) -> Result<ExecOutcome> {
+    ENGINE.invoke_with(
+        || install(ctx, module, config),
+        |runtime| runtime.resolve_fn_by_name(ctx, &func.name),
+        |entry| {
+            let mut frame = JitFrame::prepare(ctx.exec(), entry.max_reg, args)?;
+            frame.method_type_args = types;
+            Ok(unsafe { super::runtime::invoke::call_entry(ctx, entry, frame) }.into_exec(ctx))
+        },
+        || crate::exec::invoke_args(ctx, module, func, args, types),
+    )
+}
+
+fn install<'a>(ctx: &'a VmContext, module: &Module, config: JitConfig) -> Result<&'a JitRuntime> {
+    let first_install = state::runtime(ctx).is_none();
+    let start = std::time::Instant::now();
+    let runtime = state::install(ctx, module, config)?;
+    if first_install {
+        ctx.emit_jit_module_compiled(
+            module.module_name(),
+            module.functions().len() as u32,
+            start.elapsed().as_micros() as u64,
+        );
+    }
+    Ok(runtime)
 }

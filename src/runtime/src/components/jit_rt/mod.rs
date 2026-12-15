@@ -28,7 +28,7 @@ pub(crate) mod tests;
 #[cfg(test)]
 use self::runtime::{frame::JitFrame, invoke};
 #[cfg(test)]
-use {crate::{exec::JitConfig, metadata::Module, vm::VmContext}, anyhow::Result};
+use {crate::vm::VmContext, anyhow::Result};
 
 /// Run entry function `entry_name` on the JIT installed on `ctx`'s VM (no
 /// static-init). The calling thread's `ctx` is the compiled code's context
@@ -53,14 +53,4 @@ pub(crate) fn run_fn(ctx: &VmContext, entry_name: &str) -> Result<()> {
 }
 
 #[cfg(test)]
-/// Execute a host call with arguments and a returned value on this VM's JIT.
-pub(crate) fn invoke_host(
-    ctx: &VmContext,
-    module: &Module,
-    func: &crate::metadata::Function,
-    args: crate::exec::args::CallArgs<'_>,
-    type_args: &[String],
-    config: JitConfig,
-) -> Result<crate::exec::outcome::ExecOutcome> {
-    z42_jit_client::engine::invoke_with::<crate::exec::engine::Core>(ctx, module, func, args, type_args, config)
-}
+pub(crate) use engine::invoke_host;

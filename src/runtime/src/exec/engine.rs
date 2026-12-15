@@ -7,29 +7,8 @@ use crate::object::Value;
 use crate::metadata::{Function, Module};
 use crate::vm::VmContext;
 use super::call::{args::CallArgs, outcome::ExecOutcome};
-/// Private capability token. Only Core can select these host implementations.
-pub(crate) struct Core;
 
-impl z42_engine::Host for Core {
-    type Context = VmContext;
-    type Module = Module;
-    type Function = Function;
-    type Value = Value;
-    type TypeArg = String;
-    type Outcome = ExecOutcome;
-    type Error = anyhow::Error;
-}
-
-// Keep the public, object-safe VM interface for existing embedders.
-impl<T: z42_engine::Engine<Core>> Engine for T {
-    #[inline]
-    fn invoke(&self, ctx: &VmContext, module: &Module, func: &Function,
-        args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome> {
-        z42_engine::Engine::<Core>::invoke(self, ctx, module, func, args, type_args)
-    }
-}
-
-
+/// The per-VM entry point shared by all execution backends.
 pub trait Engine: Send + Sync {
     fn invoke(&self, ctx: &VmContext, module: &Module, func: &Function,
         args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome>;
@@ -172,7 +151,7 @@ pub trait DebuggerStop: Send {
 
 /// A call-site resolve counts toward tier-up; an existing-function divert uses
 /// the backend's configured peek policy. Keeping these distinct prevents double counting.
-pub type TierTarget<'a> = z42_engine::TierTarget<'a, Function>;
+pub enum TierTarget<'a> { Site(usize), Existing(&'a Function) }
 
 pub struct OsrState<'a> {
     pub regs: &'a [Value],

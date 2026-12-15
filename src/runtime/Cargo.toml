@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "tests/data/component", "crates/z42-profiler", "crates/z42-debugger", "crates/z42-jit", "crates/z42-jit-client", "crates/z42-engine", "crates/z42-zpkg", "crates/z42-interp", "crates/z42-abi", "crates/z42-rs", "crates/z42-macros", "crates/z42-compression", "crates/z42-repl", "crates/z42-crypto"]
+members = [".", "tests/data/component", "crates/z42-profiler", "crates/z42-debugger", "crates/z42-jit", "crates/z42-jit-client", "crates/z42-zpkg", "crates/z42-interp", "crates/z42-abi", "crates/z42-rs", "crates/z42-macros", "crates/z42-compression", "crates/z42-repl", "crates/z42-crypto"]
 default-members = [".", "crates/z42-zpkg", "crates/z42-interp", "crates/z42-compression"]
 
 [workspace.package]
@@ -25,7 +25,6 @@ crate-type = ["rlib", "cdylib"]
 cc = "1"
 
 [dependencies]
-z42-engine = { path = "crates/z42-engine" }
 z42-jit-client = { path = "crates/z42-jit-client", optional = true }
 z42-interp = { path = "crates/z42-interp" }
 z42-zpkg = { path = "crates/z42-zpkg" }

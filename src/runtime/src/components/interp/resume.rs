@@ -37,8 +37,12 @@ fn restore_and_run(
 ) -> Result<ExecOutcome> {
     let mut pins = ctx.heap().pinned_roots();
     pins.pin(Value::Object(*cur));
-    let (StepInput::Value(v) | StepInput::Thrown(v)) = incoming;
-    pins.pin(v);
+    let (StepInput::Value(value) | StepInput::Thrown(value)) = incoming;
+    pins.pin(value);
+    let completion = match incoming {
+        StepInput::Value(value) => Ok(value),
+        StepInput::Thrown(thrown) => Err(thrown),
+    };
 
     let mut lazy_holder = None;
     let func = resolve_continuation_fn(ctx, module, meta, &mut lazy_holder)?;
@@ -55,7 +59,7 @@ fn restore_and_run(
         block: meta.resume_block,
         instruction: meta.resume_instr,
     };
-    let entry = site.restore(&live_vals, Value::Null, incoming, |reg, value, unbox| -> Result<()> {
+    let entry = site.restore(&live_vals, Value::Null, completion, |reg, value, unbox| -> Result<()> {
         let value = if unbox {
             unbox_for_frame(ctx, &mut frame, value, &mut unboxed_cache)?
         } else {

@@ -2184,7 +2184,6 @@ dependencies = [
  "z42-abi",
  "z42-compression",
  "z42-crypto",
- "z42-engine",
  "z42-interp",
  "z42-jit",
  "z42-jit-client",
@@ -2240,15 +2239,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "z42-engine"
-version = "0.8.0"
-
-[[package]]
 name = "z42-interp"
 version = "0.8.0"
 dependencies = [
  "z42-abi",
- "z42-engine",
  "z42-zpkg",
 ]
 
@@ -2269,7 +2263,6 @@ name = "z42-jit-client"
 version = "0.8.0"
 dependencies = [
  "z42-abi",
- "z42-engine",
 ]
 
 [[package]]

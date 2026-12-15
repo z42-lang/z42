@@ -1,58 +1,34 @@
 //! Host entry policy. A missing entry permits fallback. An error never does.
-use z42_engine::{CallArgs, Engine, Host, Outcome};
-
 pub struct JitEngine;
 
-pub trait JitHost: Host {
-    type Config;
-    type Runtime;
-    type Entry;
-
-    fn config(ctx: &Self::Context) -> Result<Self::Config, Self::Error>;
-    fn install<'a>(ctx: &'a Self::Context, module: &Self::Module,
-        config: Self::Config) -> Result<&'a Self::Runtime, Self::Error>;
-    fn resolve<'a>(ctx: &Self::Context, runtime: &'a Self::Runtime,
-        func: &Self::Function) -> Option<&'a Self::Entry>;
-    fn enter(ctx: &Self::Context, entry: &Self::Entry, args: CallArgs<'_, Self::Value>,
-        types: &[Self::TypeArg]) -> Outcome<Self>;
-    fn baseline(ctx: &Self::Context, module: &Self::Module, func: &Self::Function,
-        args: CallArgs<'_, Self::Value>, types: &[Self::TypeArg]) -> Outcome<Self>;
-}
-
-impl<H: JitHost> Engine<H> for JitEngine {
-    fn invoke(&self, ctx: &H::Context, module: &H::Module, func: &H::Function,
-        args: CallArgs<'_, H::Value>, types: &[H::TypeArg]) -> Outcome<H> {
-        invoke_with::<H>(ctx, module, func, args, types, H::config(ctx)?)
+impl JitEngine {
+    /// The caller keeps the runtime lease, roots and borrowed arguments alive.
+    #[inline]
+    pub fn invoke_with<R, T, V, E>(
+        &self,
+        install: impl FnOnce() -> Result<R, E>,
+        resolve: impl FnOnce(R) -> Option<T>,
+        enter: impl FnOnce(T) -> Result<V, E>,
+        baseline: impl FnOnce() -> Result<V, E>,
+    ) -> Result<V, E> {
+        match resolve(install()?) {
+            Some(entry) => enter(entry),
+            None => baseline(),
+        }
     }
 }
 
-pub fn invoke_with<H: JitHost>(ctx: &H::Context, module: &H::Module, func: &H::Function,
-    args: CallArgs<'_, H::Value>, types: &[H::TypeArg], config: H::Config) -> Outcome<H> {
-    let runtime = H::install(ctx, module, config)?;
-    match H::resolve(ctx, runtime, func) {
-        Some(entry) => H::enter(ctx, entry, args, types),
-        None => H::baseline(ctx, module, func, args, types),
-    }
-}
-
-/// Zero at a primary site means compile now. Zero at the fallback entry means
-/// peek only, so a miss cannot advance the same counter twice.
+/// A primary call site already counted this call. With fallback tiering
+/// disabled, inspect the published entry without counting or compiling.
 #[inline]
-pub fn tier_entry<F, E>(
-    target: z42_engine::TierTarget<'_, F>,
-    site_threshold: u32,
-    fallback_threshold: u32,
-    identify: impl FnOnce(&F) -> Option<usize>,
+pub fn existing_entry<E>(
+    threshold: u32,
+    identify: impl FnOnce() -> Option<usize>,
     peek: impl FnOnce(usize) -> Option<E>,
     resolve: impl FnOnce(usize, u32) -> Option<E>,
 ) -> Option<E> {
-    match target {
-        z42_engine::TierTarget::Site(id) => resolve(id, site_threshold),
-        z42_engine::TierTarget::Existing(func) => {
-            let id = identify(func)?;
-            if fallback_threshold == 0 { peek(id) } else { resolve(id, fallback_threshold) }
-        }
-    }
+    let id = identify()?;
+    if threshold == 0 { peek(id) } else { resolve(id, threshold) }
 }
 
 /// A native continuation cannot perform the baseline frame's pending copy-out.
@@ -70,18 +46,25 @@ pub fn osr_entry<E>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use z42_engine::TierTarget::{Existing, Site};
 
     #[test]
-    fn primary_and_fallback_zero_have_distinct_meanings() {
-        let lookup = |target, threshold| {
-            tier_entry(target, 0, threshold, |id: &usize| Some(*id),
-                |id| Some((id, None)), |id, n| Some((id, Some(n))))
-        };
-        assert_eq!(lookup(Site(3), 7), Some((3, Some(0))));
-        assert_eq!(lookup(Existing(&3), 0), Some((3, None)));
-        assert_eq!(lookup(Existing(&3), 7), Some((3, Some(7))));
-        assert_eq!(tier_entry(Existing(&3), 1, 1, |_| None, |_| panic!(), |_, _| panic!()), None::<()>);
+    fn fallback_only_runs_on_a_missing_entry() {
+        let call = |install, entry, native| JitEngine.invoke_with(
+            || install, |()| entry, |()| native, || Ok(42),
+        );
+        assert_eq!(call(Ok(()), None, Ok(7)), Ok(42));
+        assert_eq!(call(Ok(()), Some(()), Ok(7)), Ok(7));
+        assert_eq!(call(Ok(()), Some(()), Err("native")), Err("native"));
+        assert_eq!(call(Err("install"), None, Ok(7)), Err("install"));
+    }
+
+    #[test]
+    fn fallback_peeks_without_recounting_unless_configured() {
+        let lookup = |threshold| existing_entry(threshold, || Some(3),
+            |id| Some((id, None)), |id, n| Some((id, Some(n))));
+        assert_eq!(lookup(0), Some((3, None)));
+        assert_eq!(lookup(7), Some((3, Some(7))));
+        assert_eq!(existing_entry(1, || None, |_| panic!(), |_, _| panic!()), None::<()>);
     }
 
     #[test]
