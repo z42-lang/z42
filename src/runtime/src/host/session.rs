@@ -187,7 +187,7 @@ pub(super) fn shutdown(token: Token) -> Result<()> {
 struct WebDebug {
     lines: HashMap<String, Vec<u32>>,
     // Keep each loaded module's controller alive until the session shuts down.
-    controllers: Vec<crate::components::bridge::DebugSession>,
+    controllers: Vec<crate::vm::program::DebugSession>,
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
@@ -202,7 +202,7 @@ pub(super) fn breakpoint(token: Token, file: &str, line: u32) -> Result<()> {
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
-fn attach(token: Token, program: &mut LoadedProgram) -> Result<Option<crate::components::bridge::DebugSession>> {
+fn attach(token: Token, program: &mut LoadedProgram) -> Result<Option<crate::vm::program::DebugSession>> {
     let lines = read()?.session(token)?.debug.lines.clone();
     if lines.is_empty() { return Ok(None); }
     let controller = program.prepare_debugger()

@@ -30,7 +30,7 @@ components 命名空间只公开同构建必需的 abi/bridge 子模块，内部
 由 `tests/architecture.rs` 静态锁定：
 
 1. **命名与类型**：Core、Tier 2 组件与 Tier 3 独立原生模块的全部生产 `no_mangle` 函数必须以 `z42_` 开头（公开函数遵循 `z42_<domain>_<verb>` `snake_case`），类型遵循 `Z42<PascalCase>`，句柄一律为不透明指针（`typedef struct Z42Xxx Z42Xxx;`），禁止跨 C ABI 传 Rust trait object、`String` 或 `Vec`。
-2. **落点与属性**：统一使用 `#[unsafe(no_mangle)]`；Core 公开 `z42_*` 符号只能落在 `src/<domain>/ffi.rs` 并由领域根具名再导出，Tier 2 独立组件落在 `crates/<comp>/src/component.rs`（仅单入口 `z42_<name>_init`），公开集合与 `include/{z42_abi,z42_host,z42_native,z42_components}.h` 1:1 对账；Tier 3 独立原生模块导出符号须带所属模块前缀（如 `z42_compression_`、`z42_crypto_`、`z42_repl_`）。私有动态入口（仅 `cli.rs` 的 `z42_main_v1`）单独登记白名单。
+2. **落点与属性**：统一使用 `#[unsafe(no_mangle)]`；Core 公开 `z42_*` 符号只能落在 `src/<domain>/ffi.rs` 并由领域根具名再导出，Tier 2 独立组件落在 `crates/<comp>/src/component.rs`（仅单入口 `z42_<name>_init`），公开集合与 `include/{z42_abi,z42_host,z42_native,z42_components}.h` 1:1 对账；Tier 3 独立原生模块导出符号须带所属模块前缀（如 `z42_compression_`、`z42_crypto_`、`z42_repl_`）。私有入口单独登记在 `INTERNAL_C_EXPORTS`，包括 `cli.rs` 的 `z42_main_v1` 和仅在 Wasm 调试构建中供 JS 适配器使用的 `host/ffi.rs` 的 `z42_web_breakpoint`。
 3. **错误与生命周期**：可失败函数一律返回 `Z42Status` / `Z42HostStatus` / `Z42Error`（配合线程局部错误槽），`create` / `load` / `open` 必须成对提供 `destroy` / `free` / `close`，所有权在 `.h` 头注明示。
 
 收口保持 GC 根、写屏障、暂停协议、

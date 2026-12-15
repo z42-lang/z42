@@ -2,7 +2,9 @@
 #[cfg(feature = "debugger-hooks")]
 pub use crate::components::bridge::{DebugRegisterValue, DebugRegisters, DebugStopReason, DebugThreadId, StepMode};
 #[cfg(feature = "desktop-debugger")]
-pub(crate) use crate::components::bridge::{DebugSession, DebugStop};
+pub(crate) use crate::components::bridge::DebugStop;
+#[cfg(feature = "debugger-hooks")]
+pub(crate) use crate::components::bridge::DebugSession;
 use crate::components::api::BackendSource;
 use super::{
     assembly::{self, ComponentInputs},
@@ -316,7 +318,7 @@ impl LoadedProgram {
 
     /// Prepare a debugger before running an interpreter-mode program.
     #[cfg(feature = "debugger-hooks")]
-    pub fn prepare_debugger(&mut self) -> Result<crate::components::bridge::DebugSession> {
+    pub fn prepare_debugger(&mut self) -> Result<DebugSession> {
         anyhow::ensure!(self.mode == ExecMode::Interp, "debugging requires interpreter mode");
         anyhow::ensure!(self.initialized.get().is_none(), "prepare the debugger before executing the program");
         // This program is exclusively borrowed and managed code has not run.
