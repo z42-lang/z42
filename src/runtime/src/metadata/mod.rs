@@ -34,6 +34,7 @@ pub use z42_interp::SuperInstr;
 mod runtime_tests;
 
 pub(crate) mod reflection;
+mod query_memo;
 mod state;
 pub use state::RuntimeState;
 pub(crate) use state::{QueryCacheUsage, ThreadRuntimeState, TypeQueries};
