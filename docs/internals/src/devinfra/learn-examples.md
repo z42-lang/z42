@@ -7,6 +7,15 @@
 学习手册里的每段 z42 代码、每条命令及其输出都 include 自仓库根 `examples/`，由 `xtask test docs examples`
 用真实 SDK 重放校验。这页讲会话脚本的格式、沙箱语义和本地怎么校验。
 
+## Reference 完整示例
+
+语言参考中，独立可运行的正例可以在围栏前单独写一行 `<!-- z42-check -->`，后面依次放 `z42` 源码块和 `text` 预期输出块，两块间仅留空白。参照 [泛型类型](https://z42-lang.github.io/z42/reference/language/generic-types.html)。片段、伪代码和故意报错的示例不标记。
+
+- `xtask test docs examples reference --sdk <目录>` 只重放这些程序。无筛选的 `xtask test docs examples` 也会运行它们。`--book-only` 只检查 Learn 引用。
+- 每个程序使用独立临时目录和 HOME，固定执行 `z42 run main.z42`。退出码非零、超时、标准错误非空、输出不符均失败。只统一换行符。预期块按文本比较，不解析成命令，也不随 `--bless` 改写。
+- `xtask check docs` 比较词法器的关键字注册项、解析器与协议表中的符号和方法名，对照 Reference 中的关键字与重载表。检查读取当前源码的词法记号。若改变注册方式或表格布局，需要同步调整 `scripts/src/test/docs/reference.z42` 和测试。
+- 同一检查写出 `artifacts/reports/language-coverage.md`，按语言参考页列出 Learn 章节中的直接站点链接。不含代码块和侧栏。缺少链接只提示阅读路径可能有缺口，不据此判断教程是否讲过该主题，也不阻断构建。
+
 ## 会话脚本（`*.console`）
 
 文件内容就是书上渲染的终端画面：

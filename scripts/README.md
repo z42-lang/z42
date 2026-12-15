@@ -166,6 +166,7 @@ scripts/
     │   │   ├── embedded_selfcheck.z42  bundle 回归：RID 类别采样与分片全覆盖随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑；编译失败与旧 manifest 的回归要 release VM，随 manifest targets 跑
     │   │   └── platform_selfcheck.z42  JUnit 报告的属性转义回归，随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑
     │   ├── docs/                 `test docs`
+    │   │   ├── reference.z42           关键字与运算符表核对、章节覆盖报告和参考程序重放
     │   │   ├── links.z42               相对链接死链 + 文档分层 / README 关联文档检查
     │   │   ├── examples.z42            `test docs examples`：学习手册配套示例门
     │   │   ├── examples_{book,run,transcript}.z42  书↔examples 引用校验、`*.console` 会话重放与改写

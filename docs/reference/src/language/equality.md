@@ -11,6 +11,8 @@
 
 ## 两个对象可以有相同的值
 
+<!-- z42-check -->
+
 ```z42
 using Std.IO;
 
@@ -32,6 +34,15 @@ void Main() {
     Console.WriteLine(x.Equals(y));
     Console.WriteLine(Object.ReferenceEquals(x, y));
 }
+```
+
+```text
+false
+false
+true
+true
+true
+false
 ```
 
 前三行输出 `false`、`false`、`true`。`a` 与 `b` 的字段虽然都是零，却是分别创建的对象。`alias` 和 `a` 指向同一个对象。

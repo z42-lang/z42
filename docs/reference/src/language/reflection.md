@@ -16,6 +16,8 @@
 
 `GetMethod` 按名称和确切参数类型查找。省略类型列表表示查无参方法。没有匹配时返回 `null`，有多个匹配时抛出 `InvalidOperationException`。它不执行普通调用的[重载决议](overload-resolution.md)。
 
+<!-- z42-check -->
+
 ```z42
 using Std.IO;
 
@@ -28,6 +30,11 @@ void Main() {
     Console.WriteLine(m.Name);
     Console.WriteLine(t.GetMethod("Format", typeof(string)) == null);
 }
+```
+
+```text
+Format
+true
 ```
 
 第一行输出 `Format`。程序要求这个签名一定存在，因此用 [`Expect`](null-checks.md) 检查结果。第二行输出 `true`，因为没有接收 `string` 的重载。

@@ -8,6 +8,12 @@ using Std.Json;
 void _flowScopeChecks(FlowConfig cfg) {
     string root = _root();
     _flowReleasePreparationChecks(cfg, root);
+    foreach (var path in new string[]{ "docs/reference/src/language/types.md", "scripts/src/test/docs/reference.z42" }) {
+        var check = _flowSelect(cfg, new string[]{ path }, root);
+        var outputs = _flowOutputs(cfg, check);
+        _gateAssert(!check.Full && !check.Publish && _strIn(outputs, "examples") && _strIn(outputs, "docs_checks"),
+            "language reference selects static and executable checks: " + path);
+    }
     _flowUnownedChecks(cfg, root);
     _flowHelperCoverageChecks(cfg, root);
     FlowPlan process = _flowSelect(cfg, new string[]{ "scripts/src/common/process.z42" }, root);

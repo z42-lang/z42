@@ -36,6 +36,7 @@ int _testDocs(string root) {
     if (_checkBookBoundaries(root, false) != 0) { return 1; }
     // ⑤ 目录完整性与手写页登记。
     if (_checkBookSummaries(root, false) != 0) { return 1; }
+    if (!_checkLanguageReference(root)) { return 1; }
     Console.WriteLine("✔ test docs");
     return 0;
 }

@@ -4,6 +4,8 @@
 
 ## 声明与使用
 
+<!-- z42-check -->
+
 ```z42
 using Std.IO;
 
@@ -28,8 +30,6 @@ void Main() {
     Console.WriteLine(o is Box<string>);
 }
 ```
-
-输出为：
 
 ```text
 3
