@@ -77,3 +77,33 @@ same_bytes = [["web/app.zpkg", "published/app.zpkg"]]
 args = ["publish", "app", "--rid", "browser-wasm", "--format", "apk"]
 exit = 2
 stderr_contains = ["--format requires Android or iOS"]
+
+[[step]]
+args = ["export", "app", "--rid", "browser-wasm", "--no-build", "--no-install"]
+exit = 0
+exists = ["app/edit/browser-wasm/index.js", "app/edit/browser-wasm/.z42-web-project"]
+absent = ["edit", "app/site"]
+
+[[step]]
+tool = "copy"
+from = "raw.z42"
+to = "app/edit/browser-wasm/index.js"
+
+[[step]]
+args = ["export", "app", "--rid", "browser-wasm", "--no-build", "--no-install"]
+exit = 0
+same_bytes = [["raw.z42", "app/edit/browser-wasm/index.js"]]
+
+[[step]]
+args = ["publish", "app", "--rid", "browser-wasm", "-o", "app/edit/browser-wasm"]
+exit = 2
+stderr_contains = ["refusing to overwrite an editable Web project"]
+same_bytes = [["raw.z42", "app/edit/browser-wasm/index.js"]]
+
+[[step]]
+args = ["publish", "app", "--rid", "browser-wasm", "--no-build", "--no-install", "--sdk-ver", "1.2.3"]
+env = { Z42_HOME = "{case}/sdk" }
+exit = 0
+exists = ["app/site/browser-wasm/index.js", "app/site/browser-wasm/z42.wasm"]
+absent = ["app/site/browser-wasm/link", "app/site/browser-wasm/.z42-web-project"]
+same_bytes = [["published/index.js", "app/site/browser-wasm/index.js"]]

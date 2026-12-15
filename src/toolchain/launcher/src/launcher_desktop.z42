@@ -6,17 +6,16 @@ using Z42.Project;
 
 // This editable host uses the installed SDK. CMake stages the complete private package directory.
 int _desktopProject(ParseResult r, string rid) {
-    string manifest = _resolveRunManifest(r.GetPositional(0), r.GetOption("package"));
+    string manifest = _resolveProjectManifest(r.GetPositional(0), r.GetOption("package"), "export");
     if (manifest.Length == 0) { return 2; }
-    ProjectManifest pm = _expLoadManifest("desktop", manifest);
+    ProjectManifest pm = _expLoadManifest("desktop", manifest, false);
     if (pm == null) { return 2; }
-    string output = r.GetOption("output");
-    if (output.Length == 0) { output = _exportRoot(manifest, rid); }
+    string output = _deploymentOutput(pm, manifest, rid, false, r.GetOption("output"));
     if (Directory.Exists(output) && Directory.Enumerate(output).Length > 0) {
         ConsoleError.WriteLine("z42 export: refusing to overwrite an existing project: " + output);
         return 2;
     }
-    string app = _platformPackage(manifest, pm, r.GetOption("bin"), r.GetFlag("no-build"), true);
+    string app = _platformPackage(manifest, pm, r.GetOption("bin"), r.GetFlag("no-build"), true, "export");
     if (app.Length == 0) { return 1; }
     try {
         string payload = Path.Join(output, "payload");
@@ -47,8 +46,4 @@ string _desktopSource() {
         + "    args.insert(args.end(), argv + 1, argv + argc);\n    args.push_back(nullptr);\n"
         + "#ifdef _WIN32\n    return _spawnvp(_P_WAIT, args[0], args.data());\n#else\n"
         + "    execvp(args[0], const_cast<char**>(args.data()));\n    return 127;\n#endif\n}\n";
-}
-
-string _exportRoot(string manifest, string rid) {
-    return Path.Join(Path.GetDirectoryName(manifest), "projects/" + rid);
 }

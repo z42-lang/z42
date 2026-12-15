@@ -11,6 +11,14 @@ public sealed class PlatformSet {
     public DesktopConfig Desktop;
     public bool          HasWasm;
     public WasmConfig    Wasm;
+    public string OutputDir(string family, bool publish) {
+        if (family == "desktop" && this.HasDesktop) { return publish ? this.Desktop.PublishDir : this.Desktop.ExportDir; }
+        if (family == "ios" && this.HasIOS) { return publish ? this.IOS.PublishDir : this.IOS.ExportDir; }
+        if (family == "android" && this.HasAndroid) { return publish ? this.Android.PublishDir : this.Android.ExportDir; }
+        if (family == "wasm" && this.HasWasm) { return publish ? this.Wasm.PublishDir : this.Wasm.ExportDir; }
+        return "";
+    }
+
     public PlatformSet(bool hasIOS, iOSConfig ios, bool hasAndroid, AndroidConfig android,
                        bool hasDesktop, DesktopConfig desktop, bool hasWasm, WasmConfig wasm) {
         this.HasIOS = hasIOS; this.IOS = ios;

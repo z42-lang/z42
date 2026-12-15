@@ -44,7 +44,12 @@ z42d serve web
 
 上传整个 `web/`，保留 `index.html`、`index.js`、`app.zpkg`、`z42.js`、`z42.wasm` 和依赖的相对路径。
 需要自行修改 HTML 和启动脚本时，用 `z42 export --rid browser-wasm -o web-project` 生成可编辑工程。
-请将编辑中的工程与发布目录分开。省略 `-o` 时，导出工程位于 `projects/browser-wasm/`。
+请将编辑中的工程与发布目录分开。默认导出到 `projects/browser-wasm/`。如果每次都用相同的目录，可以在清单已有的 `[platform.wasm]` 表里加上这两行，之后省略 `-o`。
+
+```toml
+export_dir = "projects/browser-wasm"
+publish_dir = "web"
+```
 
 ## 可选的本地堆分析
 

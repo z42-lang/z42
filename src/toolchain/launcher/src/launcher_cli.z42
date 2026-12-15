@@ -100,12 +100,12 @@ SubcommandRouter _launcherRoot() {
         + "static/dynamic link via [platform.desktop] link");
     root.Add("publish", "produce a deployable app", pub);
 
-    ArgParser exp = new ArgParser("z42 export", "generate a native IDE project (--rid selects the platform)");
+    ArgParser exp = new ArgParser("z42 export", "generate an editable host project (--rid selects the platform)");
     exp.AddOptionalPositional("project", "<manifest> (default: the nearest z42.toml)");
-    exp.AddOption("rid", "", "target RID (e.g. ios-arm64 / android-arm64 / browser-wasm)", "");
+    exp.AddOption("rid", "", "target RID (host / desktop / iOS / Android / browser-wasm)", "");
     exp.AddOption("package", "p", "workspace member", "");
     exp.AddOption("bin", "", "select an executable target", "");
-    exp.AddOption("output", "o", "output directory", "");
+    exp.AddOption("output", "o", "output directory (overrides [platform.*].export_dir)", "");
     exp.AddOption("sdk-ver", "", "platform SDK version to use", "");
     exp.AddOption("bundle-id", "", "iOS CFBundleIdentifier (ios only)", "");
     exp.AddOption("app-id", "", "Android application ID (android only)", "");
@@ -213,7 +213,7 @@ int _buildCommand(string[] argv) {
         }
         if (a == "-p" || a == "--package" || a == "--rid") {
             i++; if (i >= argv.Length) { ConsoleError.WriteLine("z42 build: missing value for " + a); return 2; }
-            if (a == "--rid") { rid = argv[i]; } else { package = argv[i]; }
+            if (a == "--rid") { rid = _targetRid(argv[i]); } else { package = argv[i]; }
             continue;
         }
         if (a == "--workspace") { all = true; }
@@ -226,7 +226,7 @@ int _buildCommand(string[] argv) {
     }
     if (package.Length > 0) {
         if (all) { ConsoleError.WriteLine("z42 build: --package and --workspace conflict"); return 2; }
-        target = _resolveRunManifest(target, package);
+        target = _resolveProjectManifest(target, package, "build");
         if (target.Length == 0) { return 2; }
     }
     if (target.Length > 0) { args.Add(target); }

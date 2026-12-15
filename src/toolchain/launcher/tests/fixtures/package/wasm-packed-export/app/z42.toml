@@ -21,3 +21,7 @@ device = "local-only"
 
 [run.browser-wasm]
 args = ["local-only"]
+
+[platform.wasm]
+export_dir = "edit/${rid}"
+publish_dir = "site/${rid}"

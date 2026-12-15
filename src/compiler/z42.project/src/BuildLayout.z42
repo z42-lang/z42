@@ -36,6 +36,20 @@ public sealed class BuildLayout {
         this.OutputDirConfigured = outputDirConfigured;
     }
 
+    /// CLI 路径相对调用目录。清单路径相对工程目录，同一平台的不同架构可用 RID 分隔。
+    public static string DeploymentDir(ProjectManifest pm, string manifest, string rid, bool publish, string cli) {
+        if (cli.Length > 0) { return cli; }
+        string dir = Path.GetDirectoryName(manifest);
+        if (dir.Length == 0) { dir = "."; }
+        string configured = pm.Platform.OutputDir(RuntimeTarget.Family(rid), publish);
+        if (configured.Length > 0) {
+            string path = configured.Replace("${rid}", rid);
+            return Path.IsRooted(path) ? path : Path.Join(dir, path);
+        }
+        if (!publish) { return Path.Join(dir, "projects/" + rid); }
+        return Path.Join(BuildLayout.Resolve(pm, dir, true).OutputDir, "publish/" + rid);
+    }
+
     /// Web 和移动宿主只接收 packed 包，保留默认 Debug 的索引与分片。
     public string PackedDistDir(ProjectManifest pm) {
         if (this.Profile == "release" || (pm.Project.HasPack && pm.Project.Pack)) { return this.DistDir; }

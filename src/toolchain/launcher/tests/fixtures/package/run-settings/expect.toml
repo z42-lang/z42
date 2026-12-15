@@ -48,6 +48,27 @@ exit = 0
 stdout_equals = "alpha:base"
 
 [[step]]
+args = ["build", ".", "--release", "--rid", "host"]
+exit = 0
+exists = ["artifacts/release/dist/alpha.zpkg"]
+
+[[step]]
+args = ["export", ".", "--rid", "host", "--no-build"]
+exit = 0
+exists = ["desktop/{rid}/CMakeLists.txt", "desktop/{rid}/payload/app.zpkg"]
+
+[[step]]
+args = ["publish", ".", "--rid", "host", "--no-build"]
+env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
+exit = 0
+exists = ["bin/{rid}/alpha{exe}"]
+
+[[step]]
+args = ["publish", ".", "--rid", "host", "--sdk-ver", "1.0.0"]
+exit = 2
+stderr_contains = ["--sdk-ver requires"]
+
+[[step]]
 tool = "copy"
 from = "target.toml"
 to = "z42.toml"
