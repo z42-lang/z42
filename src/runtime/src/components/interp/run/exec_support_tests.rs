@@ -254,20 +254,20 @@ fn component_dispatch_preserves_single_step_and_stops_on_suspend() {
     for slices in [false, true] {
         CALLS.with(|count| count.set(0));
         let mut trace = Vec::new();
-        let outcome = dynamic_dispatch(&api, 9, 3, |pc, offset| {
+        let outcome = unsafe { z42_interp::driver::dispatch(&api, 9, 3, |pc, offset| {
             trace.push((pc, offset));
             match trace.len() {
                 1 => Ok(2),
                 2 => Ok(9),
-                _ => Err(Ok(ExecOutcome::Suspended)),
+                _ => Err(ExecOutcome::Suspended),
             }
-        }, slices).unwrap();
+        }, slices) }.unwrap();
         assert!(matches!(outcome, ExecOutcome::Suspended));
         assert_eq!(trace, [(9, 3), (2, 0), (9, 0)]);
         assert_eq!(CALLS.with(Cell::get), if slices { 1 } else { 3 });
 
         let result = std::panic::catch_unwind(|| {
-            let _ = dynamic_dispatch(&api, 0, 0, |_, _| panic!("host panic"), slices);
+            let _: Option<()> = unsafe { z42_interp::driver::dispatch(&api, 0, 0, |_, _| panic!("host panic"), slices) };
         });
         assert_eq!(result.unwrap_err().downcast_ref::<&str>(), Some(&"host panic"));
     }

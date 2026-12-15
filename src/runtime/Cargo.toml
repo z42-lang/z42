@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "tests/data/component", "crates/z42-profiler", "crates/z42-debugger", "crates/z42-jit", "crates/z42-zpkg", "crates/z42-interp", "crates/z42-abi", "crates/z42-rs", "crates/z42-macros", "crates/z42-compression", "crates/z42-repl", "crates/z42-crypto"]
+members = [".", "tests/data/component", "crates/z42-profiler", "crates/z42-debugger", "crates/z42-jit", "crates/z42-jit-client", "crates/z42-zpkg", "crates/z42-interp", "crates/z42-abi", "crates/z42-rs", "crates/z42-macros", "crates/z42-compression", "crates/z42-repl", "crates/z42-crypto"]
 default-members = [".", "crates/z42-zpkg", "crates/z42-interp", "crates/z42-compression"]
 
 [workspace.package]
@@ -25,6 +25,7 @@ crate-type = ["rlib", "cdylib"]
 cc = "1"
 
 [dependencies]
+z42-jit-client = { path = "crates/z42-jit-client", optional = true }
 z42-interp = { path = "crates/z42-interp" }
 z42-zpkg = { path = "crates/z42-zpkg" }
 # Custom allocators belong to final static embedding executables.
@@ -74,9 +75,9 @@ z42-test-fixtures    = []
 jit-test-support     = []
 static-embedding = []
 interp = []
-external-interp = ["interp", "component-loading"]
+external-interp = ["interp", "component-loading", "z42-interp/driver"]
 shared-core = ["component-loading"]
-jit                  = ["z42-jit/jit"]
+jit                  = ["dep:z42-jit-client", "z42-jit/jit"]
 component-loading    = ["dep:libloading"]
 native-interop       = ["dep:libffi", "component-loading"]
 net                  = ["dep:socket2"]
@@ -99,6 +100,7 @@ signal-hook-registry = "1.4"
 # Backends depend on this runtime. Only final examples/tests link their rlibs here;
 # the production runtime has no dependency on a concrete execution backend.
 [dev-dependencies]
+z42-interp = { path = "crates/z42-interp", features = ["driver"] }
 z42-compression = { path = "crates/z42-compression", default-features = false }
 # Tests audit the script descriptors of the independent libraries in every feature graph.
 z42-crypto = { path = "crates/z42-crypto", default-features = false }

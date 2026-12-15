@@ -1,5 +1,9 @@
 //! Interpreter execution plans and control flow over decoded bytecode.
 #![deny(unsafe_code)]
+#[cfg(any(test, feature = "driver"))]
+#[allow(unsafe_code)]
+pub mod driver;
+
 
 #[cfg(any(test, feature = "dynamic"))]
 #[allow(unsafe_code)]

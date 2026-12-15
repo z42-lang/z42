@@ -12,7 +12,7 @@ Tier 1 核心运行时（`z42` / `libz42`）与 Rust workspace 组合根，执�
 |---|---|
 | 进程启动与 CLI | `src/main.rs`（唯一 `z42vm` 动态加载入口）、`src/cli.rs`（Core `cli` feature 私有入口 `z42_main_v1`） |
 | VM 组合根与宿主嵌入 | `src/lib.rs`、[`src/vm/`](src/vm/README.md)、[`src/host/`](src/host/README.md)、[`include/`](include/README.md)（C ABI 聚合头 `z42.h`） |
-| 组件门面与独立 crate | [`src/components/`](src/components/README.md)、[`crates/`](crates/README.md)（纯 C ABI 组件 `z42-jit` / `z42-profiler` / `z42-debugger`；解释器计划 `z42-interp`；配套 `z42-zpkg` / `z42-abi` / `z42-rs` / `z42-macros`；独立原生库 `z42-compression` / `z42-crypto` / `z42-repl`） |
+| 组件门面与独立 crate | [`src/components/`](src/components/README.md)、[`crates/`](crates/README.md)（纯 C ABI 组件 `z42-jit` / `z42-profiler` / `z42-debugger`；解释器计划与驱动 `z42-interp`、可选编译客户端 `z42-jit-client`；配套 `z42-zpkg` / `z42-abi` / `z42-rs` / `z42-macros`；独立原生库 `z42-compression` / `z42-crypto` / `z42-repl`） |
 | 执行（含解释器适配层与 JIT 运行时）、对象、元数据与加载 | [`src/exec/`](src/exec/README.md)（`src/components/interp/`、`src/components/jit_rt/`）、[`src/object/`](src/object/README.md)、[`src/metadata/`](src/metadata/README.md)、[`src/loader/`](src/loader/README.md) |
 | GC、线程、原生互操作与核心内置 | [`src/gc/`](src/gc/README.md)、[`src/threads/`](src/threads/README.md)、[`src/interop/`](src/interop/README.md)、[`src/corelib/`](src/corelib/README.md) |
 | 运行时配置、诊断与 PAL | [`src/config/`](src/config/README.md)、[`src/diagnostics/`](src/diagnostics/README.md)、[`src/pal/`](src/pal/README.md) |

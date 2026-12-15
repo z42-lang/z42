@@ -2186,6 +2186,7 @@ dependencies = [
  "z42-crypto",
  "z42-interp",
  "z42-jit",
+ "z42-jit-client",
  "z42-macros",
  "z42-profiler",
  "z42-repl",
@@ -2254,6 +2255,13 @@ dependencies = [
  "cranelift-jit",
  "cranelift-module",
  "cranelift-native",
+ "z42-abi",
+]
+
+[[package]]
+name = "z42-jit-client"
+version = "0.8.0"
+dependencies = [
  "z42-abi",
 ]
 

@@ -35,8 +35,8 @@
 //! interpreter, exactly as the interp token rule (`FuncTable::is_entry`).
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::Result;
 
@@ -65,37 +65,7 @@ thread_local! {
     pub(super) static FIRST_TOUCH: std::cell::Cell<Option<FirstTouch>> = const { std::cell::Cell::new(None) };
 }
 
-// ── JitSlot ──────────────────────────────────────────────────────────────────
-
-/// [`JitSlot::state`]: not decided yet (cold, or never reached the threshold).
-const SLOT_UNTRIED: u8 = 0;
-/// [`JitSlot::state`]: untranslatable or compile failed — stays on the interpreter.
-/// Compilation is deterministic, so the verdict is final.
-const SLOT_REJECTED: u8 = 1;
-
-/// Per-function JIT state, one per JIT id (see [`JitRuntime::slots`]).
-///
-/// Lifecycle: `Untried` (counting calls) → `entry` filled (compiled) or
-/// `state = Rejected`. Both outcomes are final; neither re-scans nor recompiles.
-pub struct JitSlot {
-    /// Compiled native entry. Set once, under the compiler lock; read lock-free
-    /// by every thread (`OnceLock` publishes with release / acquire).
-    entry: OnceLock<FnEntry>,
-    /// Tier-up counter: tiered resolves count calls while the slot is untried and
-    /// compile at `jit_threshold`. Frozen once the slot is decided. Threads count
-    /// together (relaxed — a lost increment only delays the tier-up by one call).
-    count: AtomicU32,
-    /// `SLOT_UNTRIED` / `SLOT_REJECTED` (negative cache). A racing reader may miss
-    /// a fresh `Rejected` and redo the (deterministic) verdict — harmless.
-    state: AtomicU8,
-}
-
-impl Default for JitSlot {
-    fn default() -> Self {
-        JitSlot { entry: OnceLock::new(), count: AtomicU32::new(0), state: AtomicU8::new(SLOT_UNTRIED) }
-    }
-}
-
+use z42_jit_client::JitSlot;
 // ── JitRuntime ───────────────────────────────────────────────────────────────
 
 /// The VM's JIT (see the module docs).
@@ -104,7 +74,7 @@ pub struct JitRuntime {
     /// is allocated on first touch and never moves), so a compiled call is one
     /// `get` + one `OnceLock::get`. Slots live as long as the compiler whose
     /// code they point at (both are fields of this struct).
-    slots:       SparseSegTable<JitSlot>,
+    slots:       SparseSegTable<JitSlot<FnEntry>>,
     /// The bytecode module JIT ids are relative to (see the module docs). In
     /// production the VM's own `VmCore::module`; a unit test may install the JIT
     /// over a module it owns, which must then outlive the JIT's use.
@@ -272,7 +242,7 @@ impl JitRuntime {
     /// [`Self::resolve_fn_by_id`] with an explicit threshold (`0` = compile now).
     #[inline]
     pub fn resolve_fn_by_id_thr(&self, vm: &VmContext, id: usize, thr: u32) -> Option<&FnEntry> {
-        if let Some(e) = self.slots.get(id).and_then(|s| s.entry.get()) {
+        if let Some(e) = self.slots.get(id).and_then(|s| s.entry()) {
             return Some(e);
         }
         self.resolve_slot_slow(vm, id, thr)
@@ -284,7 +254,7 @@ impl JitRuntime {
     /// primary call sites (a cold callee's interp fallback must not count it twice).
     #[inline]
     pub fn peek_fn_by_id(&self, id: usize) -> Option<&FnEntry> {
-        self.slots.get(id)?.entry.get()
+        self.slots.get(id)?.entry()
     }
 
     /// The compiler, locked. A thread that finds it busy blocks without parking:
@@ -315,12 +285,7 @@ impl JitRuntime {
         // allocates a slot segment.
         let func = self.fn_of(id)?;
         let slot = self.slots.get_or_init(id)?;
-        if let Some(e) = slot.entry.get() { return Some(e); }
-        if slot.state.load(Ordering::Relaxed) == SLOT_REJECTED { return None; }
-        if thr > 0 {
-            let n = slot.count.fetch_add(1, Ordering::Relaxed) + 1;
-            if n < thr { return None; }
-        }
+        if !slot.should_compile(thr) { return slot.entry(); }
         #[cfg(test)]
         let preparing = std::time::Instant::now();
         // fix-jit-first-compile-unresolved-builtin: populate the function's token
@@ -334,8 +299,7 @@ impl JitRuntime {
             crate::metadata::resolve::resolve_function_tokens(func, self.module(), &vm.resolve_services());
         }
         if crate::components::jit_rt::unsupported::jit_unsupported_reason(func).is_some() {
-            slot.state.store(SLOT_REJECTED, Ordering::Relaxed);
-            return None;
+            return slot.publish(None);
         }
         // `[Native]` forwarder? (Shared with the interpreter and the cold call paths;
         // the probe never loads anything.)
@@ -353,7 +317,7 @@ impl JitRuntime {
                 Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
                 Err(std::sync::TryLockError::WouldBlock) => {
                     count.fetch_add(1, Ordering::Relaxed);
-                    return slot.entry.get();
+                    return slot.entry();
                 }
             },
             _ => self.lock_compiler(),
@@ -362,26 +326,25 @@ impl JitRuntime {
         let mut sample = FirstTouch {
             prepare: waiting.duration_since(preparing), wait: waiting.elapsed(), compile: None,
         };
-        if slot.entry.get().is_none() {
-            if slot.state.load(Ordering::Relaxed) == SLOT_REJECTED { return None; }
+        if !slot.decided() {
             let t0 = std::time::Instant::now();
             let lookup = CompileLookup { rt: self, vm };
             match guard.compile_fn(func, &lookup) {
                 Ok(mut entry) => {
                     entry.forward = forward;
-                    let _ = slot.entry.set(entry);
+                    slot.publish(Some(entry));
                     #[cfg(test)]
                     { sample.compile = Some(t0.elapsed()); }
                     bump_compile_counters(vm, t0);
                 }
                 // Compilation is deterministic → never re-attempt.
-                Err(_) => { slot.state.store(SLOT_REJECTED, Ordering::Relaxed); return None; }
+                Err(_) => return slot.publish(None),
             }
         }
         drop(guard);
         #[cfg(test)]
         FIRST_TOUCH.set(Some(sample));
-        slot.entry.get()
+        slot.entry()
     }
 
     /// Test probe: `(call count, rejected?)` of JIT id `id`'s slot (`(0, false)`
@@ -389,7 +352,7 @@ impl JitRuntime {
     #[cfg(test)]
     pub(crate) fn slot_probe(&self, id: usize) -> (u32, bool) {
         self.slots.get(id).map_or((0, false), |s| {
-            (s.count.load(Ordering::Relaxed), s.state.load(Ordering::Relaxed) == SLOT_REJECTED)
+            (s.calls(), s.decided() && s.entry().is_none())
         })
     }
 

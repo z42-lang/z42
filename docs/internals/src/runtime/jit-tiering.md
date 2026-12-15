@@ -11,7 +11,7 @@
 调用未达阈值时继续解释执行，减少一次性函数的编译时间和代码页开销。
 
 **机制**（`components/jit_rt/state.rs`）：
-- **调用计数**：`JitSlot.count`（lock-free `fetch_add`，零 per-call 堆分配），入口函数与惰性函数同一套。
+- **调用计数**：`JitSlot.calls`（lock-free `fetch_add`，零 per-call 堆分配），入口函数与惰性函数同一套。
 - **三态槽**：`entry` 已填 = Compiled；`state == Rejected` = 不可编 / 编译失败的负缓存；其余 = Untried。
   Rejected 一次判定后缓存 → **不可编函数不再每次调用重扫 `jit_unsupported_reason`**（整函数指令走一遍），
   编译失败的函数也不会每次调用重编。

@@ -21,8 +21,8 @@ VmCore（每 VM 一份，所有线程共享）
 └── engines: EngineRegistry
     └── tier: OnceLock<TierApi>
         └── JitRuntime                                // 后端拥有代码，随 VmCore 一起释放
-        ├── slots: SparseSegTable<JitSlot>             // 按 JIT id 索引
-        │        └─ JitSlot { entry: OnceLock<FnEntry>, count: AtomicU32, state: Untried | Rejected }
+        ├── slots: SparseSegTable<JitSlot<FnEntry>>             // 按 JIT id 索引
+        │        └─ JitSlot { decision: OnceLock<Option<FnEntry>>, calls: AtomicU32 }
         ├── module: *const Module                      // JIT id 相对的模块（生产即 VmCore.module）
         ├── funcs: Arc<FuncTable>                      // 惰性函数按 FnId 取
         ├── lazy: Mutex<CabiCompiler>                  // 持有组件 ABI 的编译器句柄
@@ -151,7 +151,7 @@ VM 的每条线程都跑 JIT 代码：主线程和 `__thread_spawn` 的 worker�
 | 决策 | 选择 | 理由 |
 |------|------|------|
 | eager vs lazy | **彻底 lazy**，无 eager 全量循环 | 不留兼容路径；AOT 若需 eager，随 AOT 再引入策略分叉 |
-| 槽结构 | `SparseSegTable<JitSlot>`，按 `FnId` 索引 | 入口函数与惰性函数一张表；热路径零锁 + 地址稳定（借用长期有效） |
+| 槽结构 | `SparseSegTable<JitSlot<FnEntry>>`，按 `FnId` 索引 | 入口函数与惰性函数一张表；热路径零锁 + 地址稳定（借用长期有效） |
 | id 空间 | 复用 FnId，不另编号 | interp token、JIT 烘焙常量、站点缓存三者同值；惰性函数也能烘焙 |
 | by-name 表 | 无，冷路径经 `id_by_name` 路由回 by-id | 消除第二套内部可变结构 |
 | 计数器 | `jit_methods_compiled` = **实际编译数** | 更真实；`JitModuleCompiled` 事件仍每模块一次（报模块规模 + setup 耗时） |

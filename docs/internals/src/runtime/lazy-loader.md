@@ -221,7 +221,7 @@ stdlib 里必然含有 JIT 尚未支持的 opcode —— `out`/`ref`/`in` 参数
 
 1. **首编前判定**（`jit_unsupported_reason`，[jit/translate/unsupported.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/crates/z42-jit/src/jit/translate/unsupported.rs)；
    调用点 `JitRuntime::resolve_fn_by_id_thr`）：函数达到编译条件时先扫描一次，含不可翻译 opcode 的
-   **不编译**：槽位记为 Rejected（`JitSlot.state` 负缓存，此后不再重扫；编译失败同样记 Rejected、不重编），
+   **不编译**：槽位记为 Rejected（`JitSlot.decision` 负缓存，此后不再重扫；编译失败同样记 Rejected、不重编），
    入口函数与惰性函数一样。名单由 `unsupported_reason(instr)`
    单一来源给出，`translate_function` 里的 `bail!` 分支也取自它，两处不会漂移。
 

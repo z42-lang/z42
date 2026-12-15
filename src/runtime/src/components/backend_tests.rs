@@ -51,3 +51,15 @@ fn absent_static_jit_is_an_error_without_fallback() {
     let error = failure(ExecMode::Jit, options);
     assert!(error.contains(if super::backends::jit_supported() { "not statically linked" } else { "unsupported on this target" }), "{error}");
 }
+
+#[cfg(not(feature = "external-interp"))]
+#[test]
+fn interpreter_does_not_probe_an_unavailable_compiler_source() {
+    let missing = std::env::temp_dir().join("z42-backend-missing-test").join("never-created.so");
+    let program = load(ExecMode::Interp, BackendOptions { jit: BackendSource::Dynamic(missing) }).unwrap();
+    let vm = program.context();
+    assert!(execution_registered(vm, ExecMode::Interp));
+    assert!(!execution_registered(vm, ExecMode::Jit));
+    assert!(jit_compiler(vm).unwrap().is_none());
+    assert!(crate::exec::current_tier(vm).is_none());
+}
