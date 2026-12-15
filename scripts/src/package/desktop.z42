@@ -202,9 +202,6 @@ int _buildRuntimePackage(string root, string rid, string version, string profile
     if (Directory.Exists(pkgDir)) { Directory.Delete(pkgDir, true); }
     Directory.Create(pkgDir);
 
-    int build = _pkgBuildRuntime(rid, profile); if (build != 0) { return build; }
-    build = _componentBuildStatic(root, profile); if (build != 0) { return build; }
-
     // libs/ + native/ (embed libs + include/ headers) per packages.toml
     // `[package.runtime].include = ["native", "stdlib"]`, installed straight from the build outputs.
     _PackagesConfig cfg = _pkgcfgLoad(root);

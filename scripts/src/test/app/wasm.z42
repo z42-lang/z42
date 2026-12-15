@@ -127,11 +127,8 @@ int _wasmBuildHosts(string root, string host, string profile) {
     string rid = "browser-wasm";
     int c = _componentBuildStaticLibraries(root, rid, profile);
     if (c != 0) { return c; }
-    string cargo = _componentPlatformOut(root, rid, profile, false);
     string native = Path.Join(host, "native");
-    Directory.Create(native);
-    File.Copy(Path.Join(cargo, "examples/libz42.a"), Path.Join(native, "libz42.a"));
-    _componentCopyStaticLibraries(root, native, rid, profile);
+    _rtInstallPortable(root, host, rid, profile);
     string src = _deviceHostSrc(root, "wasm");
     string local = Path.Join(_toolsDir(root), "node/bin/node");
     string node = File.Exists(local) ? local : "node";

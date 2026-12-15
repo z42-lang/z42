@@ -6,6 +6,10 @@ using Std.Collections;
 using Std.IO;
 using Std.Cli;
 
+string _providerCargo(string root, string rid, string profile) {
+    return Path.Join(_componentStaticDir(root, rid), "providers/" + _ridToCargo(rid) + "/" + profile);
+}
+
 int _componentBuildStaticLibraries(string root, string rid, string profile) {
     string output = _componentPlatformOut(root, rid, profile, false);
     Process build = _componentPlatformGraph(root, rid, profile, false);
@@ -13,9 +17,16 @@ int _componentBuildStaticLibraries(string root, string rid, string profile) {
     if (c != 0) { return c; }
     c = _componentRecordCoreLinkFlags(root, rid, profile);
     if (c != 0) { return c; }
+    bool builtProviders = false;
     foreach (var lib in _rtLibsForRid(root, rid)) {
         if (lib.Kind == "core" || !_rtHasForm(lib, "static")) { continue; }
-        c = _componentStaticArchiveFromRlib(root, rid, profile, lib.Stem);
+        string source = lib.Provider ? _providerCargo(root, rid, profile) : output;
+        if (lib.Provider && !builtProviders) {
+            c = _cargoBuildArtifactLog(_componentPlatformGraph(root, rid, profile, false, true), source);
+            if (c != 0) { return c; }
+            builtProviders = true;
+        }
+        c = _componentStaticArchiveFromRlib(root, rid, profile, lib.Stem, source);
         if (c != 0) { return c; }
     }
     return 0;
@@ -53,8 +64,7 @@ int _componentRecordCoreLinkFlags(string root, string rid, string profile) {
     return 0;
 }
 
-int _componentStaticArchiveFromRlib(string root, string rid, string profile, string stem, string cargo = "") {
-    if (cargo.Length == 0) { cargo = _componentPlatformOut(root, rid, profile, false); }
+int _componentStaticArchiveFromRlib(string root, string rid, string profile, string stem, string cargo) {
     string rlib = Path.Join(cargo, "lib" + stem + ".rlib");
     if (!File.Exists(rlib)) { throw new CliException("static graph did not produce " + rlib); }
     string work = _xtaskWork(root, "component-static-" + rid + "-" + profile);
@@ -165,7 +175,7 @@ string _componentArTool() {
 // MSVC 目标的 native-static-libs 可能点名第三方导入库（如 windows-sys 的 windows.0.52.0.lib）——
 // 它们不在系统 LIB 搜索路径里：cargo 既可能写进 <cargo>/deps/，也可能只在 registry 的
 // windows-targets 家族 crate（windows_x86_64_msvc-* 等）源码 lib/ 下。静态档案的嵌入方需要它们，
-// 故定位后暂存到 <cargo>/ 根（随档案一起进包；_componentCopyStaticFiles 按 link.txt 名单拷贝）。
+// 故定位后暂存到 <cargo>/ 根（随档案一起进包；_rtCopyThirdPartyLibs 按 link.txt 名单拷贝）。
 // 系统库（kernel32.lib 等）永远不在这两处，因此不会进包。
 void _componentStageStaticImportLibs(string cargo, string flags) {
     foreach (var flag in flags.Split(" ")) {

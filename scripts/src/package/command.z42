@@ -59,7 +59,7 @@ class PackageRuntimeCommand : Command {
     [Option("target RID (default: host)")] public string Rid = "";
     [Option("build profile", choices: new string[]{ "release", "debug" })] public string Profile = "release";
     [Option("package variant suffix")] public string Variant = "";
-    [Option("assemble from existing z42c+stdlib artifacts (CI warm)")] public bool NoBuild;
+    [Option("reuse prebuilt runtime and stdlib without compiling")] public bool NoBuild;
     [Option("also write the release archive next to the package dir; release profile only")] public bool Archive;
     [Option("--archive: version label in archive names (default: versions.toml version)")] public string Label = "";
 

@@ -10,6 +10,7 @@ int _selfcheckRuntimeCargo() {
     string tree = Path.Join(dir, "aliases");
     string runtime = _runtimeCargoFixture(root, tree);
     _selfcheckRuntimeFixtures(tree);
+    _checkRuntimePlan(tree);
     _runtimeCargoExpect(new Process("cargo").Arg("generate-lockfile").Arg("--offline")
         .WorkingDirectory(runtime), "aliases lockfile");
     _runtimeCargoExpect(_componentCargo(tree, "release").Arg("--offline"), "aliases runtime build");
@@ -24,12 +25,13 @@ int _selfcheckRuntimeCargo() {
     }
     // Resolve mobile feature and package lists with real Cargo on a tiny
     // host-only workspace. Device compilation is covered by platform CI.
-    foreach (var platform in new string[]{ "android", "ios", "iossim" }) {
-        _runtimeCargoExpect(_componentAliasProc(tree, "z42-mobile-dynamic-" + platform).Arg("--offline"), platform + " dynamic");
-        _runtimeCargoExpect(_componentAliasProc(tree, "z42-static-" + platform).Arg("--offline"), platform + " static");
+    foreach (var rid in new string[]{ "android-arm64", "ios-arm64", "iossim-arm64", "browser-wasm" }) {
+        if (rid != "browser-wasm") {
+            _runtimeCargoExpect(_rtCargoArgs(_componentAliasProc(tree, "z42-dyn"), tree, rid, true).Arg("--offline"), rid + " dynamic");
+        }
+        _runtimeCargoExpect(_rtCargoArgs(_componentAliasProc(tree, "z42-static"), tree, rid, false).Arg("--offline"), rid + " static");
     }
-    _runtimeCargoExpect(_componentAliasProc(tree, "z42-static-wasm").Arg("--offline"), "wasm static");
-    _runtimeCargoExpect(_componentAliasProc(tree, "z42-static-providers").Arg("--offline"), "portable providers");
+    _runtimeCargoExpect(_rtCargoArgs(_componentAliasProc(tree, "z42-static"), tree, "browser-wasm", false, true).Arg("--offline"), "portable providers");
     int stat = _componentBuildStaticLibraries(tree, _detectHostRid(), "release");
     if (stat != 0) { throw new Exception("runtime Cargo aliases: static archive build failed"); }
     _runtimeCargoExpect(_componentAliasProc(tree, "z42-test-dyn").Arg("--workspace").Arg("--doc")
@@ -46,6 +48,7 @@ string _runtimeCargoFixture(string root, string tree) {
     Directory.Create(Path.Join(tree, "scripts"));
     File.Copy(Path.Join(root, "scripts/packages.toml"), Path.Join(tree, "scripts/packages.toml"));
     Directory.Create(Path.Join(runtime, ".cargo"));
+    File.Copy(Path.Join(root, "src/runtime/runtime.toml"), Path.Join(runtime, "runtime.toml"));
     string config = File.ReadAllText(Path.Join(root, _runtimeCargoConfig()));
     File.WriteAllText(Path.Join(runtime, ".cargo/config.toml"), config
         + "\n[env]\nZ42_RUNTIME_CARGO_FIXTURE = \"configured\"\n");
@@ -97,4 +100,32 @@ void _selfcheckRuntimeFixtures(string tree) {
     try { _emitRuntimeFixture(tree, "missing", stale); }
     catch (CliException e) { rejected = e.Message.Contains("missing runtime fixture"); }
     _gateAssert(rejected, "a stale artifact cannot replace missing fixture source");
+}
+
+// Independent expectations catch a consistently wrong registry, build and pack.
+void _checkRuntimePlan(string tree) {
+    foreach (var rid in new string[]{ "android-arm64", "android-x64", "ios-arm64", "iossim-arm64", "browser-wasm" }) {
+        int archives = 0;
+        int providers = 0;
+        bool jit = false;
+        bool crypto = false;
+        foreach (var file in _rtPackageInputs(tree, rid, "release")) {
+            if (file.Form != "static") { continue; }
+            archives = archives + 1;
+            if (file.Stem == "z42_jit") { jit = true; }
+            if (file.Stem == "z42_crypto") { crypto = true; }
+            if (file.Stem == "z42_interp" || file.Stem == "z42_debugger") {
+                providers = providers + 1;
+                _gateAssert(Path.GetDirectoryName(file.Source) == _providerCargo(tree, rid, "release")
+                    && file.DestRelative == "native/lib" + file.Stem + ".a", "isolated provider " + rid);
+            }
+        }
+        bool hasJit = rid.StartsWith("android-") || rid.StartsWith("iossim-");
+        _gateAssert(jit == hasJit && crypto == (rid != "browser-wasm") && providers == 2
+            && archives == (hasJit ? 7 : (crypto ? 6 : 5)), "static runtime plan " + rid);
+    }
+    bool rejected = false;
+    try { _rtRequirePrebuilt(tree, "browser-wasm", "debug"); }
+    catch (CliException e) { rejected = e.Message.Contains("--no-build"); }
+    _gateAssert(rejected, "--no-build rejects missing runtime artifacts");
 }

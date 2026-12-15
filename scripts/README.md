@@ -2,7 +2,7 @@
 
 ## 职责
 
-仓库的开发 CLI（**xtask**，自举 z42 程序，构建为仓库根原生 apphost `./xtask`）与冷启动安装脚本（`install-z42.{sh,ps1,bat,command}`）所在地。所有版本号单一来源为 `versions.toml`，包内容与 runtime 构建图单一来源为 `packages.toml`，按改动选测/CI 路由单一来源为 `flows.toml`。
+仓库的开发 CLI（**xtask**，自举 z42 程序，构建为仓库根原生 apphost `./xtask`）与冷启动安装脚本（`install-z42.{sh,ps1,bat,command}`）所在地。所有版本号单一来源为 `versions.toml`，包布局由 `packages.toml` 定义，运行时组件与编译配方由 `src/runtime/runtime.toml` 定义，按改动选测/CI 路由单一来源为 `flows.toml`。
 
 自举破环原理、三层委派原则（CI → xtask → SDK）、`--toolchain`/`Z42_HOME` 机制、构建输出布局与 CI 控制策略均在实现内幕中维护，本页只保留命令入口、验证方式与源码树索引（`## 源码结构` 由 `xtask check readme-tree` 强校验）。
 
