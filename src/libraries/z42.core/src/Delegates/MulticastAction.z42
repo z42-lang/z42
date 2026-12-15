@@ -5,7 +5,7 @@ namespace Std;
 /// 双 vec 通道：
 ///   - strong 通道 —— 直接持 Action<T>，裸 handler `Subscribe(Action<T>)` 走此路径，零包装开销。
 ///   - advanced 通道 —— 持 ISubscription<Action<T>> 接口（含 OnceRef / CompositeRef / 用户自定义
-///     包装器），invoke 慢路径走 IsAlive + Get + OnInvoked。
+///     包装器），按订阅策略获取处理器并在成功后通知包装器。
 ///
 /// Invoke 时固定两通道的缓存快照：触发期间 Subscribe / Dispose 影响下次触发，
 /// 不影响本次。
@@ -33,14 +33,13 @@ public sealed class MulticastAction<T> : MulticastDelegate<Action<T>> {
     /// 最终抛 MulticastException 聚合诊断。
     public void Invoke(T arg, bool continueOnException = false) {
         Action<T>[] snapStrong = this.ActiveStrong();
-        ISubscription<Action<T>>[] snapAdv = this.ActiveAdvanced();
+        SubscriptionEntry<Action<T>>[] snapAdv = this.ActiveAdvanced();
         int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
 
         if (!continueOnException) {
             // fail-fast 路径
-            i = 0;
             while (i < sn) {
                 snapStrong[i](arg);
                 i = i + 1;
@@ -48,9 +47,10 @@ public sealed class MulticastAction<T> : MulticastDelegate<Action<T>> {
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    w.Get()(arg);
-                    w.OnInvoked();
+                var handler = w.Acquire();
+                if (handler != null) {
+                    handler(arg);
+                    w.Wrapper.OnInvoked();
                 }
                 i = i + 1;
             }
@@ -61,7 +61,6 @@ public sealed class MulticastAction<T> : MulticastDelegate<Action<T>> {
         MulticastFailures failures = null;
         int totalCalled = 0;
 
-        i = 0;
         while (i < sn) {
             totalCalled = totalCalled + 1;
             try {
@@ -72,20 +71,18 @@ public sealed class MulticastAction<T> : MulticastDelegate<Action<T>> {
             }
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                totalCalled = totalCalled + 1;
-                try {
-                    w.Get()(arg);
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, totalCalled - 1);
-                }
+            try {
+                var handler = w.Acquire();
+                if (handler == null) continue;
+                handler(arg);
+                w.Wrapper.OnInvoked();
+            } catch (Exception e) {
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, totalCalled);
             }
-            i = i + 1;
+            totalCalled = totalCalled + 1;
         }
 
         if (failures != null) {
@@ -141,14 +138,13 @@ public sealed class MulticastAction : MulticastDelegate<Action> {
     /// 最终抛 MulticastException 聚合诊断。
     public void Invoke(bool continueOnException = false) {
         Action[] snapStrong = this.ActiveStrong();
-        ISubscription<Action>[] snapAdv = this.ActiveAdvanced();
+        SubscriptionEntry<Action>[] snapAdv = this.ActiveAdvanced();
         int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
 
         if (!continueOnException) {
             // fail-fast 路径
-            i = 0;
             while (i < sn) {
                 snapStrong[i]();
                 i = i + 1;
@@ -156,9 +152,10 @@ public sealed class MulticastAction : MulticastDelegate<Action> {
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    w.Get()();
-                    w.OnInvoked();
+                var handler = w.Acquire();
+                if (handler != null) {
+                    handler();
+                    w.Wrapper.OnInvoked();
                 }
                 i = i + 1;
             }
@@ -169,7 +166,6 @@ public sealed class MulticastAction : MulticastDelegate<Action> {
         MulticastFailures failures = null;
         int totalCalled = 0;
 
-        i = 0;
         while (i < sn) {
             totalCalled = totalCalled + 1;
             try {
@@ -180,20 +176,18 @@ public sealed class MulticastAction : MulticastDelegate<Action> {
             }
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                totalCalled = totalCalled + 1;
-                try {
-                    w.Get()();
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, totalCalled - 1);
-                }
+            try {
+                var handler = w.Acquire();
+                if (handler == null) continue;
+                handler();
+                w.Wrapper.OnInvoked();
+            } catch (Exception e) {
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, totalCalled);
             }
-            i = i + 1;
+            totalCalled = totalCalled + 1;
         }
 
         if (failures != null) {
@@ -249,14 +243,13 @@ public sealed class MulticastAction<T1, T2> : MulticastDelegate<Action<T1, T2>> 
     /// 最终抛 MulticastException 聚合诊断。
     public void Invoke(T1 a, T2 b, bool continueOnException = false) {
         Action<T1, T2>[] snapStrong = this.ActiveStrong();
-        ISubscription<Action<T1, T2>>[] snapAdv = this.ActiveAdvanced();
+        SubscriptionEntry<Action<T1, T2>>[] snapAdv = this.ActiveAdvanced();
         int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
 
         if (!continueOnException) {
             // fail-fast 路径
-            i = 0;
             while (i < sn) {
                 snapStrong[i](a, b);
                 i = i + 1;
@@ -264,9 +257,10 @@ public sealed class MulticastAction<T1, T2> : MulticastDelegate<Action<T1, T2>> 
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    w.Get()(a, b);
-                    w.OnInvoked();
+                var handler = w.Acquire();
+                if (handler != null) {
+                    handler(a, b);
+                    w.Wrapper.OnInvoked();
                 }
                 i = i + 1;
             }
@@ -277,7 +271,6 @@ public sealed class MulticastAction<T1, T2> : MulticastDelegate<Action<T1, T2>> 
         MulticastFailures failures = null;
         int totalCalled = 0;
 
-        i = 0;
         while (i < sn) {
             totalCalled = totalCalled + 1;
             try {
@@ -288,20 +281,18 @@ public sealed class MulticastAction<T1, T2> : MulticastDelegate<Action<T1, T2>> 
             }
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                totalCalled = totalCalled + 1;
-                try {
-                    w.Get()(a, b);
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, totalCalled - 1);
-                }
+            try {
+                var handler = w.Acquire();
+                if (handler == null) continue;
+                handler(a, b);
+                w.Wrapper.OnInvoked();
+            } catch (Exception e) {
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, totalCalled);
             }
-            i = i + 1;
+            totalCalled = totalCalled + 1;
         }
 
         if (failures != null) {
@@ -357,14 +348,13 @@ public sealed class MulticastAction<T1, T2, T3> : MulticastDelegate<Action<T1, T
     /// 最终抛 MulticastException 聚合诊断。
     public void Invoke(T1 a, T2 b, T3 c, bool continueOnException = false) {
         Action<T1, T2, T3>[] snapStrong = this.ActiveStrong();
-        ISubscription<Action<T1, T2, T3>>[] snapAdv = this.ActiveAdvanced();
+        SubscriptionEntry<Action<T1, T2, T3>>[] snapAdv = this.ActiveAdvanced();
         int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
 
         if (!continueOnException) {
             // fail-fast 路径
-            i = 0;
             while (i < sn) {
                 snapStrong[i](a, b, c);
                 i = i + 1;
@@ -372,9 +362,10 @@ public sealed class MulticastAction<T1, T2, T3> : MulticastDelegate<Action<T1, T
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    w.Get()(a, b, c);
-                    w.OnInvoked();
+                var handler = w.Acquire();
+                if (handler != null) {
+                    handler(a, b, c);
+                    w.Wrapper.OnInvoked();
                 }
                 i = i + 1;
             }
@@ -385,7 +376,6 @@ public sealed class MulticastAction<T1, T2, T3> : MulticastDelegate<Action<T1, T
         MulticastFailures failures = null;
         int totalCalled = 0;
 
-        i = 0;
         while (i < sn) {
             totalCalled = totalCalled + 1;
             try {
@@ -396,20 +386,18 @@ public sealed class MulticastAction<T1, T2, T3> : MulticastDelegate<Action<T1, T
             }
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                totalCalled = totalCalled + 1;
-                try {
-                    w.Get()(a, b, c);
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, totalCalled - 1);
-                }
+            try {
+                var handler = w.Acquire();
+                if (handler == null) continue;
+                handler(a, b, c);
+                w.Wrapper.OnInvoked();
+            } catch (Exception e) {
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, totalCalled);
             }
-            i = i + 1;
+            totalCalled = totalCalled + 1;
         }
 
         if (failures != null) {
@@ -465,14 +453,13 @@ public sealed class MulticastAction<T1, T2, T3, T4> : MulticastDelegate<Action<T
     /// 最终抛 MulticastException 聚合诊断。
     public void Invoke(T1 a, T2 b, T3 c, T4 d, bool continueOnException = false) {
         Action<T1, T2, T3, T4>[] snapStrong = this.ActiveStrong();
-        ISubscription<Action<T1, T2, T3, T4>>[] snapAdv = this.ActiveAdvanced();
+        SubscriptionEntry<Action<T1, T2, T3, T4>>[] snapAdv = this.ActiveAdvanced();
         int an = snapAdv == null ? 0 : snapAdv.Length;
         int sn = snapStrong.Length;
         int i = 0;
 
         if (!continueOnException) {
             // fail-fast 路径
-            i = 0;
             while (i < sn) {
                 snapStrong[i](a, b, c, d);
                 i = i + 1;
@@ -480,9 +467,10 @@ public sealed class MulticastAction<T1, T2, T3, T4> : MulticastDelegate<Action<T
             i = 0;
             while (i < an) {
                 var w = snapAdv[i];
-                if (w.IsAlive()) {
-                    w.Get()(a, b, c, d);
-                    w.OnInvoked();
+                var handler = w.Acquire();
+                if (handler != null) {
+                    handler(a, b, c, d);
+                    w.Wrapper.OnInvoked();
                 }
                 i = i + 1;
             }
@@ -493,7 +481,6 @@ public sealed class MulticastAction<T1, T2, T3, T4> : MulticastDelegate<Action<T
         MulticastFailures failures = null;
         int totalCalled = 0;
 
-        i = 0;
         while (i < sn) {
             totalCalled = totalCalled + 1;
             try {
@@ -504,20 +491,18 @@ public sealed class MulticastAction<T1, T2, T3, T4> : MulticastDelegate<Action<T
             }
             i = i + 1;
         }
-        i = 0;
-        while (i < an) {
+        for (i = 0; i < an; i++) {
             var w = snapAdv[i];
-            if (w.IsAlive()) {
-                totalCalled = totalCalled + 1;
-                try {
-                    w.Get()(a, b, c, d);
-                    w.OnInvoked();
-                } catch (Exception e) {
-                    if (failures == null) failures = new MulticastFailures(sn + an);
-                    failures.Add(e, totalCalled - 1);
-                }
+            try {
+                var handler = w.Acquire();
+                if (handler == null) continue;
+                handler(a, b, c, d);
+                w.Wrapper.OnInvoked();
+            } catch (Exception e) {
+                if (failures == null) failures = new MulticastFailures(sn + an);
+                failures.Add(e, totalCalled);
             }
-            i = i + 1;
+            totalCalled = totalCalled + 1;
         }
 
         if (failures != null) {

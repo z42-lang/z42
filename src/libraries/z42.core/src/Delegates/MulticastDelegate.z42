@@ -7,7 +7,9 @@ public class MulticastDelegate<THandler> : IEnumerable<THandler> where THandler 
     int initialCount;
     THandler[] initialSnapshot;
     SubscriptionChannel<THandler> strong;
-    SubscriptionChannel<ISubscription<THandler>> advanced;
+    SubscriptionChannel<SubscriptionEntry<THandler>> advanced;
+
+    bool prunePending;
 
     /// 构造空的多播总线。
     public MulticastDelegate() {
@@ -47,14 +49,19 @@ public class MulticastDelegate<THandler> : IEnumerable<THandler> where THandler 
         return this.NewSubscription(id, false);
     }
 
-    /// 注册需要检查 IsAlive 和通知 OnInvoked 的包装器。
+    /// 注册带有存活或调用策略的订阅包装器。
     public IDisposable SubscribeAdvanced(ISubscription<THandler> wrapper) {
+        if (this.prunePending) this.PruneExpired();
         if (this.advanced == null) {
-            this.advanced = new SubscriptionChannel<ISubscription<THandler>>();
+            this.advanced = new SubscriptionChannel<SubscriptionEntry<THandler>>();
         }
-        SubscriptionChannel<ISubscription<THandler>> channel = this.advanced;
+        SubscriptionChannel<SubscriptionEntry<THandler>> channel = this.advanced;
         int id = channel.Reserve();
-        channel.Items[channel.Used - 1] = wrapper;
+        var entry = new SubscriptionEntry<THandler>();
+        entry.Owner = this;
+        entry.Wrapper = wrapper;
+        entry.Lifetime = wrapper as ISubscriptionLifetime;
+        channel.Items[channel.Used - 1] = entry;
         return this.NewSubscription(id, true);
     }
 
@@ -65,15 +72,43 @@ public class MulticastDelegate<THandler> : IEnumerable<THandler> where THandler 
         var wrappers = this.ActiveAdvanced();
         if (wrappers != null) {
             for (int i = 0; i < wrappers.Length; i++) {
-                if (wrappers[i].IsAlive()) count = count + 1;
+                if (wrappers[i].Wrapper.IsAlive()) count = count + 1;
             }
         }
         return count;
     }
 
+    /// 当前注册的处理器数量上限，包含暂时停用的高级订阅。可用于预分配结果缓冲区。
+    public int InvocationCapacity() {
+        if (this.prunePending) this.PruneExpired();
+        int count = this.strong == null ? this.initialCount : this.strong.Live;
+        return this.advanced == null ? count : count + this.advanced.Live;
+    }
+
     /// 以注册顺序枚举普通订阅。后续增删不影响已经取得的迭代器。
     public MulticastEnumerator<THandler> GetEnumerator() {
         return new MulticastEnumerator<THandler>(this.ActiveStrong());
+    }
+
+    /// 依次访问普通和高级订阅。visitor 返回 false 时停止，未访问的一次性订阅保持活跃。
+    /// 返回 true 表示遍历完成。回调抛出的异常直接传播。
+    protected bool VisitHandlers(Func<THandler, bool> visitor) {
+        var handlers = this.ActiveStrong();
+        var wrappers = this.ActiveAdvanced();
+        for (int i = 0; i < handlers.Length; i++) {
+            if (!visitor(handlers[i])) return false;
+        }
+        if (wrappers == null) return true;
+        for (int i = 0; i < wrappers.Length; i++) {
+            var entry = wrappers[i];
+            var handler = entry.Acquire();
+            if (handler != null) {
+                bool proceed = visitor(handler);
+                entry.Wrapper.OnInvoked();
+                if (!proceed) return false;
+            }
+        }
+        return true;
     }
 
     /// 返回普通订阅的独立副本，调用者可以修改数组。
@@ -108,9 +143,22 @@ public class MulticastDelegate<THandler> : IEnumerable<THandler> where THandler 
         return this.initialSnapshot;
     }
 
-    internal ISubscription<THandler>[] ActiveAdvanced() {
+    internal SubscriptionEntry<THandler>[] ActiveAdvanced() {
+        if (this.prunePending) this.PruneExpired();
         if (this.advanced == null || this.advanced.Live == 0) return null;
         return this.advanced.Snapshot();
+    }
+
+    internal void MarkExpired() { this.prunePending = true; }
+
+    // 批量清理当前存储，已经开始的遍历仍保留自己的快照。
+    // 自定义策略的 IsAlive 可能暂时为 false，不能据此移除。
+    void PruneExpired() {
+        this.prunePending = false;
+        var channel = this.advanced;
+        for (int i = 0; i < channel.Used; i++) {
+            if (channel.Alive[i] && channel.Items[i].Retired) channel.ClearSlot(i);
+        }
     }
 
     /// 普通订阅槽位的独立副本，含已清空的槽位。
@@ -121,12 +169,18 @@ public class MulticastDelegate<THandler> : IEnumerable<THandler> where THandler 
 
     /// 高级订阅槽位的独立副本。
     public ISubscription<THandler>[] AdvancedSnapshot() {
+        if (this.prunePending) this.PruneExpired();
         if (this.advanced == null) return new ISubscription<THandler>[0];
-        return this.advanced.CopySlots();
+        var slots = new ISubscription<THandler>[this.advanced.Used];
+        for (int i = 0; i < slots.Length; i++) {
+            if (this.advanced.Alive[i]) slots[i] = this.advanced.Items[i].Wrapper;
+        }
+        return slots;
     }
 
     /// 与 AdvancedSnapshot 对应的有效位图。
     public bool[] AdvancedAliveSnapshot() {
+        if (this.prunePending) this.PruneExpired();
         if (this.advanced == null) return new bool[0];
         return this.advanced.CopyAlive();
     }
@@ -166,21 +220,45 @@ public struct MulticastEnumerator<T> : IEnumerator<T> {
     /// 从快照的第一个元素之前开始。
     public MulticastEnumerator(T[] items) {
         this.items = items;
-        this.position = 0;
+        this.position = -1;
     }
 
     /// 推进到下一个处理器。
     public bool MoveNext() {
-        if (this.position >= this.items.Length) return false;
-        this.position = this.position + 1;
+        int next = this.position + 1;
+        if (next >= this.items.Length) return false;
+        this.position = next;
         return true;
     }
 
     /// 当前处理器。
-    public T Current { get { return this.items[this.position - 1]; } }
+    public T Current { get { return this.items[this.position]; } }
 
     /// 迭代器不持有需要释放的资源。
     public void Dispose() { }
+}
+
+// 只在注册时解析可选协议。快照与原始槽位共享同一个注册项。
+internal sealed class SubscriptionEntry<T> where T : Delegate {
+    internal MulticastDelegate<T> Owner;
+    internal ISubscription<T> Wrapper;
+    internal ISubscriptionLifetime Lifetime;
+    internal bool Retired;
+
+    // 先保存委托，再消费一次性包装器。重入时不可再次取得同一处理器。
+    internal T Acquire() {
+        if (this.Retired) return default(T);
+        if (this.Lifetime == null) {
+            if (!this.Wrapper.IsAlive()) return default(T);
+            return this.Wrapper.Get();
+        }
+        T handler = this.Wrapper.Get();
+        if (this.Lifetime.RetireAfterGet()) {
+            this.Retired = true;
+            this.Owner.MarkExpired();
+        }
+        return handler;
+    }
 }
 
 // 编号按注册顺序递增，压缩只移动物理槽位。旧凭据不能命中新注册的处理器。

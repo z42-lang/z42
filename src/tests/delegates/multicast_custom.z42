@@ -18,6 +18,7 @@ public sealed class Signal<T> : MulticastDelegate<Action<T>> {
 }
 
 void Main() {
+    VisitChecks();
     SnapshotChecks();
     var pipeline = new Pipeline();
     Modifier add = (int x) => x + 3;
@@ -75,4 +76,37 @@ void SnapshotChecks() {
     copy[0] = add;
     Assert.Equal(5, bus.Invoke(2));
     Assert.True(bus.StrongSnapshot().Length <= 8);
+}
+
+public sealed class Visitor : MulticastDelegate<Modifier> {
+    public Visitor() : base() { }
+
+    public bool Walk(Func<Modifier, bool> visitor) {
+        return this.VisitHandlers(visitor);
+    }
+}
+
+void VisitChecks() {
+    var bus = new Visitor();
+    Modifier add = (int x) => x + 1;
+    Modifier doubleValue = (int x) => 2 * x;
+    bus += add;
+    bus.SubscribeAdvanced(doubleValue.AsOnce());
+    Assert.True(!bus.Walk((Modifier h) => false));
+    Assert.Equal(2, bus.Count());
+    var state = new int[]{2};
+    Assert.True(bus.Walk((Modifier h) => {
+        state[0] = h(state[0]);
+        return true;
+    }));
+    Assert.Equal(6, state[0]);
+    Assert.Equal(1, bus.Count());
+    var it = bus.GetEnumerator();
+    bus -= add;
+    Assert.True(it.MoveNext());
+    Modifier f = it.Current;
+    Assert.Equal(4, f(3));
+    Assert.True(!it.MoveNext());
+    Assert.True(!it.MoveNext());
+    it.Dispose();
 }
