@@ -21,3 +21,15 @@ impl Engine for Interpreter {
         }
     }
 }
+
+/// The VM owns the lifetime. Only this binding produces and reads the payload.
+/// A hand-built function with no loader settings remains unfused.
+#[inline]
+pub(super) fn tails(func: &Function) -> &[Option<z42_interp::SuperInstr>] {
+    let Some(options) = func.fusion_inputs else { return &[] };
+    if options.no_fusion { return &[]; }
+    func.baseline_plan.get_or_init(|| {
+        Box::new(z42_interp::prepare_tails(func, !options.no_typed_fusion, options.fusion_debug))
+    }).downcast_ref::<Vec<Option<z42_interp::SuperInstr>>>()
+        .expect("baseline plan must belong to the registered interpreter")
+}

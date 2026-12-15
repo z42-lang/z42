@@ -34,7 +34,7 @@ type Step<H> = Result<usize, Result<<H as Host>::Outcome, <H as Host>::Error>>;
 pub fn activation<'a, const DEBUG: bool, H: Host + 'a>(
     body: &'a Function, tails: &'a [Option<SuperInstr>], mut host: H,
 ) -> impl FnMut(usize, usize) -> Step<H> + 'a {
-    #[cfg_attr(not(debug_assertions), inline(always))]
+    #[cfg_attr(not(debug_assertions), inline(never))]
     move |mut block, offset| {
         match execute_block::<DEBUG, H>(body, tails, &mut host, &mut block, offset) {
             Ok(None) => Ok(block),

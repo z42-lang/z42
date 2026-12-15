@@ -374,12 +374,9 @@ fn every_thread_of_a_vm_writes_the_host_sinks() {
     assert_eq!(&*received.lock().unwrap(), b"17\n23\n29\n37\n", "a replaced slot reaches a loaded VM");
 }
 
-/// A program decoded through the session cache carries its superinstruction tails on every
-/// handout: the image shares the function definitions, and the per-VM side tables the decode
-/// computed (the fused tails) do not travel with it. Without them a dependency package
-/// registered straight from a cache handout runs unfused.
+/// Cache handouts share bytecode, but each captures its own VM options.
 #[test]
-fn cached_decodes_hand_out_functions_with_their_fused_tails() {
+fn cached_decodes_capture_options_without_building_backend_plans() {
     let bytes = PACKED_FIXTURE;
     let cache = crate::loader::ImageCache::default();
     for round in 0..2 {
@@ -387,7 +384,8 @@ fn cached_decodes_hand_out_functions_with_their_fused_tails() {
             .expect("decode through the cache");
         assert!(!decoded.module.functions.is_empty(), "fixture carries functions");
         for f in &decoded.module.functions {
-            assert_eq!(f.fused_tails.len(), f.blocks.len(), "round {round}: one tail slot per block");
+            assert!(f.fusion_inputs.is_some(), "round {round}");
+            assert!(f.baseline_plan.get().is_none());
         }
     }
     assert_eq!(cache.len(), 1, "the second round is a cache hit");

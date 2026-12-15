@@ -1,9 +1,7 @@
 # 超级指令融合（super-instruction fusion）
 
-> 代码：`crates/z42-interp/src/lib.rs`（识别规则和缓存形态）、`interp/ops/mod.rs`（`eval_cmp` 共享原语）、
-> `interp/run/mod.rs`（exec 循环消费）、`interp/frame/mod.rs`（帧预分配）、`z42-zpkg/src/ir/function.rs`
-> （静态 `Function::reg_file_len` / `Instruction::written_reg`）、`metadata/function.rs`（`Function.fused_tails` 缓存）、
-> `loader/package/indices.rs`（`build_block_indices_with_fusion` 准备融合计划）。
+> 代码见 `crates/z42-interp/src/{lib,activation}.rs`、`components/bindings/baseline.rs`、
+> `metadata/function.rs` 和 `loader/package/indices.rs`。加载器只保存配置，解释器首次执行时生成计划。
 
 ## 为什么
 
@@ -25,25 +23,25 @@ crates/z42-interp/src/lib.rs
 └── SuperInstr::recognize(block, targets, reg_types, typing_enabled) -> Option<SuperInstr>
 
 loader/package/indices.rs
-└── compute_fused_tails(blocks, branch_targets, reg_types, fusion_inputs) -> Vec<Option<SuperInstr>>   // load 期一次性识别
+└── build_block_indices_with_fusion   // 准备分支目标并保存 VM 的融合配置
 ```
 
-比较操作符 `CmpOp` 由 `z42-zpkg::ir` 定义，供解释器计划和运行时标量操作共用。配置读取、诊断输出和缓存归运行时。
+比较操作符 `CmpOp` 由 `z42-zpkg::ir` 定义。解释器拥有融合规则、计划类型和诊断输出。
 
-- **识别一次，热路径零成本**：`compute_fused_tails` 在 load 期（`loader/package/indices.rs`，紧挨 `branch_targets`
-  之后）算好，存进 `Function.fused_tails`（运行期缓存，**无 zbc/格式影响**）。exec
-  循环只读 `fused_tails[block_idx]`（O(1)），不做 per-iteration 识别。
+- 每个 VM 的 `Function` 用 `OnceLock` 保存基线后端的私有计划。首次非调试解释执行调用
+  `prepare_tails`，并发调用共享同一份结果。关闭融合时不分配计划。修改 IR 会清除计划和配置。
+  计划只在进入执行循环时取一次，块内按下标读取。共享镜像和 zbc 不保存计划。
 - **加新规则** = ① 加一个 `SuperInstr` variant；② `recognize` 加一条 arm；③ 后端加一个 handler。
   框架、缓存、load 接线都不动。候选：`load+arith`、`arith+store`、`cmp+cmp&&` 等。
 
 ## 后端 + 共享
 
-普通入口和异步恢复共用 Core 的 `execute_block`。`z42-interp::dispatch_range` 只读取基本块和加载期计划。
+普通入口和异步恢复共用 `z42_interp::activation` 的块执行逻辑。`z42-interp::dispatch_range` 只读取基本块和当前函数的计划。
 从块首进入且未启用调试探针时，融合尾可以接管最后一条指令。调试模式逐条执行。
 从块内恢复时按原始下标执行剩余指令，起点已到块尾时只执行终结子，避免重复写寄存器。
 跳到下一个块后重新按块首规则选择。探针、异常定位和寄存器读写仍由 Core 处理。
 
-- **解释器**：exec 循环里，若 `fused_tails[block_idx]` 命中 `CmpBr`，执行 block
+- **解释器**：exec 循环里，若 `tails[block_idx]` 命中 `CmpBr`，执行 block
   的**前 n-1 条**指令，然后跑融合步——经**共享原语 `ops::eval_cmp`**（同一个函数也被独立的
   `Lt`/`Le`/…/`Eq`/`Ne` handler 调用，比较逻辑只有一处）算 bool、分支，**保留回边 safepoint + OSR
   交接**（与 `BrCond` 终结子逐一对齐）。跳过一次指令 dispatch + bool 重读。
@@ -71,21 +69,17 @@ loader/package/indices.rs
 
 ## CmpBr 类型化维度
 
-融合识别接入编译器 emit 的 `reg_types`（`compute_fused_tails` 收 `&func.reg_types`）：`CmpBr` 的
-两操作数若 `reg_types` 确认为**整型**（`is_integer()`：I8..U64——运行期都存成 `Value::I64`）则置
-`typed: true`，interp 用 `ops::eval_cmp_i64` 做 **unchecked i64 比较**，跳过 `Value` 判别分支
-（`Value::as_i64_unchecked`：index 仍 bounds-checked，只 type 提取 unchecked，靠与 JIT
-`is_i64_typed` 同源的 reg_types 不变量）。循环条件 `i<n` 是这条的热路径。
+解释器依据 `reg_types` 识别整数比较。执行时先检查两个寄存器的实际值，只有两者都是
+`Value::I64` 才进入整数比较，其他值交给宿主的通用比较逻辑。
 
 - **为什么用 `is_integer` 而非 `is_i64`**：编译器把 loop counter emit 成 **I32**，用 I64-only 门
   会让 typed 永不触发（实测：先 `0 typed`，改后每循环 `1 typed`）。narrow int 运行期均 `Value::I64`，
   任一操作数标为 `U64` 时按无符号域比较。关闭 typed 优化只改变取值方式，保留比较域。
-- **诚实边界**：interp 的 `Value` 是 tagged 枚举，拿不到 JIT「丢 tag、裸 i64」的大头；typed 只省掉
-  可预测的判别分支，故是 single-digit% 量级。移动端（iOS/Android/WASM 纯 interp）是主要受益方。
+- 整数路径仍需读取值标签。下列历史数据来自原有实现，不能据此推算当前收益。
 - **实测**（`04_c2_p1_arith_loop`，interp，同二进制 best-of-7，macOS aarch64）：typed **337.7→327.5ms
   ≈ 3%**（最热的紧算术循环，最有利场景）；整个融合框架（untyped + typed）vs 无融合 = 368.0→
   327.5ms ≈ 11%。一般代码循环更少更冷，收益低于此。
-- **调试 / A-B**：`Z42_FUSION_DEBUG=1` 打印 `N typed i64` 计数；`Z42_NO_TYPED_FUSION=1` 强制走
+- **调试 / A-B**：`Z42_FUSION_DEBUG=1` 在首次生成计划时打印 `N typed i64` 计数；`Z42_NO_TYPED_FUSION=1` 强制走
   untyped 路径（load 期读一次，与 `Z42_NO_FUSION` 平行），用于同二进制测 typed 净收益。
 
 > **算术链融合（deferred）**：把 `t=a+b; d=t*c`（`t` 单用）这类中间值链融成一步——需把 per-block
@@ -97,7 +91,7 @@ loader/package/indices.rs
 - A/B（同二进制，`Z42_NO_FUSION` 开关，`--mode interp`，best of 7）：**04_arith 504→477ms（~5.4%）**、
   05_poly 2978→2931ms（~1.6%）。紧凑数值循环收益最明显；arith 本身算术受限，故 ~5% 已是这类的合理量级。
 - 正确性：`test e2e`（含 jit 模式）输出与融合前**逐字节一致**——融合不改可观察语义。
-- 调试：`Z42_FUSION_DEBUG=1` 打印每函数融合的 block 数；`Z42_NO_FUSION=1` 关闭融合走原路（A/B 用）。
+- 调试：`Z42_FUSION_DEBUG=1` 在首次生成计划时打印每函数融合的 block 数；`Z42_NO_FUSION=1` 关闭融合走原路（A/B 用）。
 
 ## 相关机制：寄存器文件预分配
 
@@ -118,7 +112,7 @@ Function::reg_file_len()  ← 权威计数（单一真相），纯函数、不�
        max(instr.written_reg() for 所有指令))  // 每条指令的 dst
 ```
 
-- `build_block_indices` 在 block_index / branch_targets / fused_tails 之后追加
+- `build_block_indices` 在 block_index / branch_targets 之后追加
   `func.max_reg = func.reg_file_len()`，**所有构建配置**（含 interp-only / wasm，无 jit feature）
   均生效——计数逻辑在始终编译的 `z42-zpkg/src/ir/function.rs`，不依赖 JIT。
 - `Frame::new*` 恒走 `max_reg > 0` 预分配分支，一次 `resize` 到位，热路径不再触发 `set_grow`。

@@ -260,7 +260,8 @@ fn debug_overlay_reprepares_static_metadata_without_mutating_the_image() {
     assert!(module.functions[0].branch_targets.is_empty());
     crate::loader::build_block_indices(&mut module);
     assert_eq!(module.functions[0].branch_targets.len(), 1);
-    assert_eq!(module.functions[0].fused_tails.len(), 1);
+    assert!(module.functions[0].fusion_inputs.is_some());
+    assert!(module.functions[0].baseline_plan.get().is_none());
     assert_eq!(module.functions[0].max_reg, 1);
     assert_eq!(&*module.functions[0].frame_name_file().1, "overlay.z42");
     assert!(original.function(0).unwrap().line_table().is_empty());

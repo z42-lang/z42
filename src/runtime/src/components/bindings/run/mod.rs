@@ -179,7 +179,7 @@ fn execute_blocks<const DEBUG: bool>(
         crate::exec::engine::DebugThread,
     )>,
 ) -> Result<ExecOutcome> {
-    let step = z42_interp::activation::activation::<DEBUG, _>(func, &func.fused_tails, Activation::<DEBUG> {
+    let step = z42_interp::activation::activation::<DEBUG, _>(func, if DEBUG { &[] } else { super::baseline::tails(func) }, Activation::<DEBUG> {
         ctx, module, func, frame, resolved: func.resolved.get(),
         #[cfg(feature = "debugger-hooks")] debugger,
     });

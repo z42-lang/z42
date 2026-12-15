@@ -1,11 +1,5 @@
-//! Load preparation samples these inputs only when computing fused tails.
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FusionInputs {
-    pub(crate) no_fusion: bool,
-    pub(crate) no_typed_fusion: bool,
-    pub(crate) fusion_debug: bool,
-}
+//! The loader snapshots VM options without constructing a backend plan.
+pub(crate) use crate::metadata::FusionInputs;
 
 #[derive(Clone, Copy)]
 pub(crate) enum FusionInputSource {

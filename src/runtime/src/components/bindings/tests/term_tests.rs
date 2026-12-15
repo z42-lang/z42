@@ -225,7 +225,7 @@ mod osr {
 
     #[test]
     fn add_br_hands_the_incremented_counter_to_osr() {
-        use crate::metadata::SuperInstr;
+        use z42_interp::SuperInstr;
         use crate::zpkg::IrType;
 
         let mut f = br_cond_loop();
@@ -247,7 +247,8 @@ mod osr {
         let func = &mut module.functions[0];
         let tail = SuperInstr::recognize(&func.blocks[3], &func.branch_targets[3], &func.reg_types, true);
         assert!(matches!(tail, Some(SuperInstr::AddBr { target: 1, .. })));
-        func.fused_tails[3] = tail;
+        func.fusion_inputs = Some(crate::metadata::FusionInputs { no_fusion: false, no_typed_fusion: false, fusion_debug: false });
+        assert!(matches!(crate::components::bindings::baseline::tails(func)[3], Some(SuperInstr::AddBr { .. })));
         let vm = tiered(&module, 2);
         assert_eq!(run(&vm, &module, false), [Request { header: 1, back_edges: 2 }, Handoff]);
     }
@@ -475,7 +476,7 @@ fn propagated_exception_emits_one_throw_and_one_caller_catch() {
 #[test]
 fn fused_arithmetic_rechecks_runtime_values_before_integer_operations() {
     use crate::exec::outcome::ExecOutcome;
-    use crate::metadata::SuperInstr;
+    use z42_interp::SuperInstr;
     use crate::object::Value;
     use crate::zpkg::IrType;
 
@@ -495,11 +496,10 @@ fn fused_arithmetic_rechecks_runtime_values_before_integer_operations() {
     let mut m = module(f);
     crate::loader::build_block_indices(&mut m);
     let f = &mut m.functions[0];
-    for i in 0..2 {
-        f.fused_tails[i] = SuperInstr::recognize(&f.blocks[i], &f.branch_targets[i], &f.reg_types, true);
-    }
-    assert!(matches!(f.fused_tails[0], Some(SuperInstr::AddBr { .. })));
-    assert!(matches!(f.fused_tails[1], Some(SuperInstr::CmpBr { typed: true, .. })));
+    f.fusion_inputs = Some(crate::metadata::FusionInputs { no_fusion: false, no_typed_fusion: false, fusion_debug: false });
+    let tails = crate::components::bindings::baseline::tails(f);
+    assert!(matches!(tails[0], Some(SuperInstr::AddBr { .. })));
+    assert!(matches!(tails[1], Some(SuperInstr::CmpBr { typed: true, .. })));
     let result = invoke_baseline(&VmContext::new(), &m, &m.functions()[0], &[]).unwrap();
     assert!(matches!(result, ExecOutcome::Returned(Some(Value::F64(3.75)))));
 }
