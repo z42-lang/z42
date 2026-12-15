@@ -29,6 +29,9 @@ same_bytes = [
 file_contains = [
     ["web/index.js", '"ExportedApp.Main", []'],
     ["web/index.js", "app.zpkg"],
+    ["web/index.js", "undefined, true)"],
+    ["web/index.html", "<title>茶 &amp; &lt;demo&gt; &amp;amp;</title>"],
+    ["web/index.html", "<h1>茶 &amp; &lt;demo&gt; &amp;amp;</h1>"],
     ["web/libs/files.json", "wasm-export-helper.zpkg"],
 ]
 absent = ["web/app.zbc", "web/app.zbc.deps"]
@@ -87,11 +90,39 @@ absent = ["edit", "app/site"]
 [[step]]
 tool = "copy"
 from = "raw.z42"
+to = "app/edit/browser-wasm/index.html"
+
+[[step]]
+args = ["export", "app", "--rid", "browser-wasm", "--entry", "Next.Main", "--no-build", "--no-install"]
+exit = 0
+same_bytes = [["raw.z42", "app/edit/browser-wasm/index.html"]]
+file_contains = [["app/edit/browser-wasm/index.js", '"Next.Main", []']]
+
+[[step]]
+tool = "remove"
+paths = ["app/edit/browser-wasm/index.html"]
+
+[[step]]
+tool = "copy"
+from = "raw.z42"
 to = "app/edit/browser-wasm/index.js"
 
 [[step]]
 args = ["export", "app", "--rid", "browser-wasm", "--no-build", "--no-install"]
 exit = 0
+stdout_contains = ["Preserved existing index.js"]
+same_bytes = [["raw.z42", "app/edit/browser-wasm/index.js"]]
+exists = ["app/edit/browser-wasm/index.html"]
+
+[[step]]
+tool = "copy"
+from = "raw.z42"
+to = "app/edit/browser-wasm/.z42-web-project"
+
+[[step]]
+args = ["export", "app", "--rid", "browser-wasm", "--entry", "Another.Main", "--no-build", "--no-install"]
+exit = 0
+stdout_contains = ["Preserved existing index.js", "Preserved existing index.html"]
 same_bytes = [["raw.z42", "app/edit/browser-wasm/index.js"]]
 
 [[step]]
@@ -176,4 +207,4 @@ env = { Z42_HOME = "{case}/sdk" }
 exit = 0
 absent = ["ready/app.runtimeconfig.toml"]
 same_bytes = [["raw.z42", "ready/libs/wasm-export-helper.zpkg"]]
-file_contains = [["ready/libs/files.json", '["z42.core.zpkg"]']]
+file_contains = [["ready/index.js", "undefined, false)"], ["ready/libs/files.json", '["z42.core.zpkg"]']]

@@ -44,6 +44,8 @@ z42d serve web
 
 上传 `web/` 中的网站文件，保留 `index.html`、`index.js`、`app.zpkg`、`z42.js`、`z42.wasm`、`stdlib-resolver.js` 和 `libs/` 的相对路径。若有 `app.runtimeconfig.toml` 也请上传。`libs/files.json` 列出本次应用需要加载的包。以 `.z42-platform-` 开头的文件用于本地重复发布，可在上传时排除。
 需要自行修改 HTML 和启动脚本时，用 `z42 export --rid browser-wasm -o web-project` 生成可编辑工程。
+再次导出时，工具会更新未手改的 `index.html` 和 `index.js`。如果你改过启动脚本，请在切换入口或增删运行配置后检查脚本中的入口和配置加载选项。
+
 请将编辑中的工程与发布目录分开。默认导出到 `projects/browser-wasm/`。如果每次都用相同的目录，可以在清单已有的 `[platform.wasm]` 表里加上这两行，之后省略 `-o`。
 
 ```toml
