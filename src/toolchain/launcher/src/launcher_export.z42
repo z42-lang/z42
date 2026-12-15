@@ -6,6 +6,7 @@
 namespace Z42Launcher;
 
 using Std.IO;
+using Std.Crypto;
 using Std.Cli;
 using Std.Collections;
 using Z42.Project;      // ManifestLocator / ManifestLoader / BuildLayout / PlatformSet
@@ -32,7 +33,7 @@ void _cmdWeb(ParseResult r, bool publish) {
     if (app.Length == 0) { return; }
     try {
         _webHost(pm, app, output, publish, r.GetOption("entry"), r.GetFlag("no-install"),
-            r.GetOption("sdk-ver"), r.GetOption("base-url"));
+            r.GetOption("sdk-ver"), r.GetOption("base-url"), !publish && r.GetFlag("debug"));
         if (!publish) {
             File.WriteAllTextAtomic(Path.Join(output, ".z42-project"), "browser-wasm\n" + pm.Project.Name + "\ncomplete\n\n");
         } else if (project.Length > 0) {
@@ -47,7 +48,7 @@ void _cmdWeb(ParseResult r, bool publish) {
 }
 
 void _webHost(ProjectManifest pm, string zpkg, string output, bool publish, string entry, bool offline,
-              string version, string mirror, string[] args = null, string config = "") {
+              string version, string mirror, bool debug, string[] args = null, string config = "") {
     var app = WasmExport.ReadApp(zpkg, entry);
     string ver = _platformVersion(version, offline);
     string sdk = _platformSdkDir("browser-wasm", ver);
@@ -61,9 +62,35 @@ void _webHost(ProjectManifest pm, string zpkg, string output, bool publish, stri
     string title = pm.Platform.HasWasm && pm.Platform.Wasm.HasTitle ? pm.Platform.Wasm.Title : pm.Project.Name;
     bool skeleton = !publish && offline && !WasmExport.HasSdk(sdk, workload);
     var payload = new PlatformPayload(output, zpkg, sdk, "", "libs", false, skeleton, app, config);
+    string module = skeleton ? "" : _webModule(ComponentPolicy.ForProject(pm, debug), sdk, workload);
     payload.Apply();
-    WasmExport.Generate(output, title, entry, app, sdk, workload, publish, payload.Libraries, args);
+    WasmExport.Generate(output, title, entry, app, sdk, workload, publish, payload.Libraries, args, module);
     if (args == null) { Console.WriteLine((publish ? "Published website: " : "Web project: ") + output); }
+}
+
+string _webModule(ComponentPolicy policy, string sdk, string workload) {
+    string dev = Path.Join(sdk, "pkg-web/z42.debug.wasm");
+    string native = Path.Join(sdk, "native");
+    string script = Path.Join(workload, "link/link.mjs");
+    bool prelinked = File.Exists(dev);
+    bool canLink = File.Exists(script) && File.Exists(Path.Join(native, "libz42.a"));
+    bool debugger = policy.Select("debugger", prelinked || (canLink && File.Exists(Path.Join(native, "libz42_debugger.a"))), "browser-wasm");
+    bool profiler = policy.Select("profiler", prelinked || (canLink && File.Exists(Path.Join(native, "libz42_profiler.a"))), "browser-wasm");
+    if (!debugger && !profiler) { return Path.Join(sdk, "pkg-web/z42.wasm"); }
+    if (debugger && profiler && prelinked) { return dev; }
+    if (!canLink) { throw new Exception("custom components require Web static archives and a linker workload"); }
+    string dir = Path.Join(_cacheRoot(), "wasm/" + Sha256.HashStringHex(sdk + "|" + workload));
+    Directory.Create(dir);
+    string module = Path.Join(dir, (debugger ? "debugger" : "") + (profiler ? "profiler" : "") + ".wasm");
+    var link = new Process("node").Arg(script).Arg(native).Arg(module).Arg("--emcc")
+        .Env("Z42_HOME", _home()).Env("Z42_WASM_LINK_CACHE", "1");
+    if (debugger) { link = link.Arg("--debugger"); }
+    if (profiler) { link = link.Arg("--profiler"); }
+    var result = link.Run();
+    if (result.ExitCode != 0) {
+        throw new Exception("Web component link failed. Check z42 toolchain doctor: " + result.Stderr);
+    }
+    return module;
 }
 
 string _sdkOptionError(string family, string version, string mirror) {

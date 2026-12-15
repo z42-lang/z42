@@ -4,6 +4,8 @@ import {existsSync, mkdtempSync, readFileSync, renameSync, rmSync} from 'node:fs
 import {homedir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
+import {readdirSync, writeFileSync} from 'node:fs';
 
 const [native, output, ...flags] = process.argv.slice(2);
 const components = ['interp', 'profiler', 'debugger'].filter(c => flags.includes('--' + c));
@@ -37,31 +39,58 @@ function linkRust() {
             ? {...process.env, DYLD_LIBRARY_PATH:join(root, 'lib')} : process.env});
 }
 
-function linkC() {
-    const args = [fileURLToPath(new URL('components.c', import.meta.url)), '-I' + join(native, 'include'),
-        '-Oz', '--no-entry', '-sSTACK_SIZE=16777216', '-sINITIAL_MEMORY=33554432', '-sALLOW_MEMORY_GROWTH=1',
-        ...symbols.map(s => '-Wl,--export=z42_' + s),
-        ...components.map(c => '-DZ42_LINK_' + c.toUpperCase()), ...archives, '-o', out];
+function compiler() {
     const os = {darwin:'macos', win32:'windows', linux:'linux'}[process.platform];
     const home = process.env.Z42_HOME || join(homedir(), '.z42');
     const root = process.env.Z42_EMSCRIPTEN_ROOT || join(home, 'toolchains/emscripten/4.0.15', os + '-' + process.arch);
     if (process.env.Z42_EMSCRIPTEN_ROOT || (!process.env.EMSDK && existsSync(join(root, '.z42-sha256')))) {
         const env = {...process.env, EM_CONFIG:resolve(root, 'emscripten_config'), EM_NODE_JS:process.execPath};
         for (const key of ['EM_CACHE', 'EM_LLVM_ROOT', 'EM_BINARYEN_ROOT']) delete env[key];
-        execFileSync(process.platform === 'win32' ? 'python' : 'python3',
-            [resolve(root, 'emscripten/emcc.py'), ...args], {stdio:'inherit', env});
-    } else if (process.platform === 'win32') {
-        if (!process.env.EMSDK) throw Error('Activate emsdk before using --emcc');
-        execFileSync('python', [join(process.env.EMSDK, 'upstream/emscripten/emcc.py'), ...args], {stdio:'inherit'});
-    } else {
-        execFileSync('emcc', args, {stdio:'inherit'});
+        return [process.platform === 'win32' ? 'python' : 'python3', [resolve(root, 'emscripten/emcc.py')], env];
     }
+    if (process.platform === 'win32') {
+        if (!process.env.EMSDK) throw Error('Activate emsdk before using --emcc');
+        return ['python', [join(process.env.EMSDK, 'upstream/emscripten/emcc.py')], process.env];
+    }
+    return ['emcc', [], process.env];
+}
+
+function linkC([exe, prefix, env]) {
+    const args = [fileURLToPath(new URL('components.c', import.meta.url)), '-I' + join(native, 'include'),
+        '-Oz', '--no-entry', '-sSTACK_SIZE=16777216', '-sINITIAL_MEMORY=33554432', '-sALLOW_MEMORY_GROWTH=1',
+        ...symbols.map(s => '-Wl,--export=z42_' + s),
+        ...components.map(c => '-DZ42_LINK_' + c.toUpperCase()), ...archives, '-o', out];
+    execFileSync(exe, [...prefix, ...args], {stdio:'inherit', env});
+}
+
+function digest(file) {
+    return createHash('sha256').update(readFileSync(file)).digest('hex');
+}
+
+function cacheKey([exe, prefix, env]) {
+    const version = execFileSync(exe, [...prefix, '--version'], {env, encoding:'utf8'});
+    const include = join(native, 'include');
+    const headers = readdirSync(include).filter(f => f.endsWith('.h')).sort();
+    const inputs = [new URL(import.meta.url), new URL('components.c', import.meta.url),
+        ...headers.map(f => join(include, f)), ...archives];
+    return createHash('sha256').update(JSON.stringify([exe, prefix, version, components,
+        headers, inputs.map(digest)])).digest('hex');
+}
+
+function cached(key) {
+    try { return readFileSync(output + '.sha256', 'utf8') === key + ' ' + digest(output); }
+    catch (e) { if (e.code !== 'ENOENT') throw e; return false; }
 }
 
 try {
-    if (emcc) linkC();
-    else linkRust();
-    const module = new WebAssembly.Module(readFileSync(out));
+    const tool = emcc && compiler();
+    const key = emcc && process.env.Z42_WASM_LINK_CACHE === '1' && cacheKey(tool);
+    const hit = key && cached(key);
+    if (!hit) {
+        if (emcc) linkC(tool);
+        else linkRust();
+    }
+    const module = new WebAssembly.Module(readFileSync(hit ? output : out));
     const exports = new Set(WebAssembly.Module.exports(module).map(x => x.name));
     const allowed = new Set(['resolve', 'receive', 'stderr', 'stdout']);
     if (debug) allowed.add('debug_stop');
@@ -71,5 +100,9 @@ try {
         || imports.some(x => x.module !== 'z42' || x.kind !== 'function' || !allowed.has(x.name))
         || imports.some(x => x.name === 'debug_stop') !== debug)
         throw Error('Module imports or exports do not match the selected z42 Web host');
-    renameSync(out, output);
+    if (!hit) {
+        if (key) writeFileSync(out + '.sha256', key + ' ' + digest(out));
+        renameSync(out, output);
+        if (key) renameSync(out + '.sha256', output + '.sha256');
+    }
 } finally { rmSync(work, {recursive:true, force:true}); }

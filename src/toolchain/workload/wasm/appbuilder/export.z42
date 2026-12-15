@@ -42,10 +42,10 @@ public static class WasmExport {
     }
 
     public static void Generate(string outputDir, string title, string entryOverride,
-                                ZpkgInfo app, string sdkDir, string workloadDir, bool publish, JsonValue libraries, string[] args = null) {
+                                ZpkgInfo app, string sdkDir, string workloadDir, bool publish, JsonValue libraries, string[] args = null, string module = "") {
         string entry = entryOverride.Length > 0 ? entryOverride : app.Entry;
         Directory.Create(outputDir);
-        _copyWasmSdk(sdkDir, workloadDir, outputDir);
+        _copyWasmSdk(sdkDir, workloadDir, outputDir, module);
         string linker = Path.Join(workloadDir, "link");
         Directory.Create(Path.Join(outputDir, "libs"));
         File.WriteAllTextAtomic(Path.Join(outputDir, "libs/files.json"), JsonValue.Stringify(libraries));
@@ -95,9 +95,9 @@ string _refreshWebFile(string dir, string name, string content, bool publish, st
     return Sha256.HashStringHex(content);
 }
 
-void _copyWasmSdk(string sdkDir, string workloadDir, string outputDir) {
+void _copyWasmSdk(string sdkDir, string workloadDir, string outputDir, string module) {
     string js = Path.Join(sdkDir, "pkg-web/z42.js");
-    string wasm = Path.Join(sdkDir, "pkg-web/z42.wasm");
+    string wasm = module.Length > 0 ? module : Path.Join(sdkDir, "pkg-web/z42.wasm");
     string resolver = Path.Join(workloadDir, "js/stdlib-resolver.js");
     if (WasmExport.HasSdk(sdkDir, workloadDir)) {
         File.Copy(js, Path.Join(outputDir, "z42.js"));

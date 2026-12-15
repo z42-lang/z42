@@ -4,6 +4,7 @@ using Std.IO;
 using Std.Cli;
 using Std.Toml;
 using Z42.Build;
+using Z42.Project;
 
 int _pubDesktopSelfContained(ParseResult r, TomlValue toml, string tomlPath, string projName, string rid) {
     bool isWin = rid.StartsWith("windows-");
@@ -47,6 +48,14 @@ int _pubDesktopSelfContained(ParseResult r, TomlValue toml, string tomlPath, str
     string distDir = Path.GetDirectoryName(zpkgSrc);
 
     string appDir = _pubOutput(r, tomlPath, rid);
+    DeploymentCopies diagnostics;
+    try {
+        var policy = ComponentPolicy.ForProject(ManifestLoader.Load(tomlPath), false);
+        diagnostics = _pubDiagnostics(policy, link == "dynamic" ? Path.GetDirectoryName(dylibSrc) : "", appDir, rid);
+    } catch (Exception error) {
+        ConsoleError.WriteLine("z42 publish: " + error.Message);
+        return 1;
+    }
     DeploymentCopies appPlan = _pubPlanApp(zpkgSrc, Path.Join(appDir, "app.zpkg"));
     string libsOut = Path.Join(appDir, "libs");
     DeploymentCopies depsPlan = null;
@@ -63,9 +72,25 @@ int _pubDesktopSelfContained(ParseResult r, TomlValue toml, string tomlPath, str
     if (link == "dynamic") {
         _pubCopyRuntimeClosure(dylibSrc, appDir, rid);
     }
+    diagnostics.Apply();
     Console.WriteLine("z42 publish (" + rid + ", self-contained/" + link + ") → " + appDir);
     Console.WriteLine("✅ self-contained app ready: " + exe);
     return 0;
+}
+
+DeploymentCopies _pubDiagnostics(ComponentPolicy policy, string source, string appDir, string rid) {
+    string prefix = rid.StartsWith("windows-") ? "" : "lib";
+    string suffix = rid.StartsWith("windows-") ? ".dll" : (rid.StartsWith("macos-") ? ".dylib" : ".so");
+    var plan = new DeploymentCopies(appDir, "runtime", ".z42-diagnostics-");
+    foreach (var component in new string[]{ "debugger", "profiler" }) {
+        string name = prefix + "z42_" + component + suffix;
+        string path = Path.Join(source, name);
+        if (policy.Select(component, source.Length > 0 && File.Exists(path), rid)) {
+            plan.Add(name, path, File.ReadAllBytes(path));
+        }
+    }
+    plan.Validate();
+    return plan;
 }
 
 
