@@ -2,6 +2,8 @@ namespace Demo;
 class Trace { public int Calls; }
 
 void Main() {
+    SnapshotCopies();
+    AdvancedGrowth();
     AdvancedCompaction();
     var bus = new MulticastAction<int>();
     var trace = new Trace();
@@ -57,4 +59,69 @@ void AdvancedCompaction() {
     bus.Invoke(1);
     keep.Dispose();
     Assert.Equal(0, bus.Count());
+}
+
+void SnapshotCopies() {
+    var bus = new MulticastFunc<int, int>();
+    Func<int, int> first = (int x) => x + 1;
+    Func<int, int> other = (int x) => x + 2;
+    var keep = bus.Subscribe(first);
+    var removed = bus.Subscribe(other);
+    bus.Subscribe(first);
+    bus.Subscribe(other);
+    bus.Subscribe(first);
+    var tail = bus.Subscribe(other);
+    var dense = bus.GetInvocationList();
+    Assert.Equal(6, dense.Length);
+    dense[0] = other;
+    removed.Dispose();
+    tail.Dispose();
+
+    var sparse = bus.GetInvocationList();
+    Assert.Equal(4, sparse.Length);
+    Assert.Equal(1, sparse[0](0));
+    Assert.Equal(2, sparse[2](0));
+    var expected = new int[]{1, 1, 2, 1};
+    Assert.ArrayEqual<int>(expected, bus.Invoke(0));
+
+    // 修改公开副本后，缓存和原始槽位均保持不变。
+    var cached = bus.GetInvocationList();
+    cached[0] = other;
+    var slots = bus.StrongSnapshot();
+    var alive = bus.StrongAliveSnapshot();
+    Assert.Equal(6, slots.Length);
+    Assert.True(slots[1] == null);
+    Assert.True(!alive[5]);
+    slots[0] = other;
+    alive[0] = false;
+    Assert.ArrayEqual<int>(expected, bus.Invoke(0));
+    keep.Dispose();
+    Assert.ArrayEqual<int>(new int[]{1, 2, 1}, bus.Invoke(0));
+    bus -= first;
+    bus -= other;
+    Assert.Equal(0, bus.GetInvocationList().Length);
+    Assert.Equal(0, bus.Invoke(0).Length);
+}
+
+void AdvancedGrowth() {
+    var bus = new MulticastAction<int>();
+    var trace = new Trace();
+    Action<int> add = (int x) => { trace.Calls = trace.Calls + x; };
+    var wrapper = new StrongRef<Action<int>>(add);
+    var keep = bus.SubscribeAdvanced(wrapper);
+    var removed = bus.SubscribeAdvanced(wrapper);
+    removed.Dispose();
+    for (int i = 0; i < 7; i++) { bus.SubscribeAdvanced(wrapper); }
+    var slots = bus.AdvancedSnapshot();
+    var alive = bus.AdvancedAliveSnapshot();
+    Assert.Equal(9, slots.Length);
+    Assert.True(slots[1] == null);
+    Assert.True(!alive[1]);
+    slots[0] = null;
+    alive[0] = false;
+    bus.Invoke(1);
+    Assert.Equal(8, trace.Calls);
+    keep.Dispose();
+    bus.Invoke(1);
+    Assert.Equal(15, trace.Calls);
 }
