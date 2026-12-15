@@ -4,7 +4,10 @@ use core::ffi::c_void;
 use std::sync::OnceLock;
 
 use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus};
-use z42_abi::layout::{HelperSymbolSpan, VmLayout, VM_LAYOUT_VERSION};
+use z42_abi::layout::{
+    HelperSymbolSpan, VmLayout, NATIVE_FRAME_HAS_RET_OFFSET, NATIVE_FRAME_REGS_PTR_OFFSET,
+    NATIVE_FRAME_RET_OFFSET, VM_LAYOUT_VERSION,
+};
 use z42_abi::services::CodegenService;
 
 use crate::gc::{satb, GcMode};
@@ -23,7 +26,8 @@ use crate::object::{
     TAG_U16, TAG_U32, TAG_U64, TAG_U8,
 };
 use crate::vm::{
-    VM_CONTEXT_ASYNC_PENDING_OFFSET, VM_CONTEXT_CCTORS_OFFSET, VM_CONTEXT_SAFEPOINT_SKIP_OFFSET,
+    VM_CONTEXT_ASYNC_PENDING_OFFSET, VM_CONTEXT_CCTORS_OFFSET,
+    VM_CONTEXT_OPTIMIZING_ENGINE_OFFSET, VM_CONTEXT_SAFEPOINT_SKIP_OFFSET,
     VM_CONTEXT_STACK_LIMIT_OFFSET,
 };
 
@@ -61,11 +65,6 @@ mod str_layout {
     pub const DATA_OFFSET: i32 = 0;
 }
 
-/// Fixed `#[repr(C)]` `JitFrame` head offsets (`regs_ptr: *mut Value`, `ret: Value`, `has_ret: u8`).
-const JIT_FRAME_REGS_PTR_OFFSET: i32 = 0;
-const JIT_FRAME_RET_OFFSET: i32 = 8;
-const JIT_FRAME_HAS_RET_OFFSET: i32 = 24;
-
 static VM_LAYOUT: OnceLock<VmLayout> = OnceLock::new();
 
 /// Build or borrow Core's process-constant [`VmLayout`].
@@ -78,9 +77,10 @@ pub(crate) fn vm_layout() -> &'static VmLayout {
         vm_safepoint_skip_offset: VM_CONTEXT_SAFEPOINT_SKIP_OFFSET as i32,
         vm_cctors_offset: VM_CONTEXT_CCTORS_OFFSET as i32,
         vm_async_pending_offset: VM_CONTEXT_ASYNC_PENDING_OFFSET as i32,
-        jit_frame_regs_ptr_offset: JIT_FRAME_REGS_PTR_OFFSET,
-        jit_frame_ret_offset: JIT_FRAME_RET_OFFSET,
-        jit_frame_has_ret_offset: JIT_FRAME_HAS_RET_OFFSET,
+        vm_optimizing_engine_offset: VM_CONTEXT_OPTIMIZING_ENGINE_OFFSET as i32,
+        jit_frame_regs_ptr_offset: NATIVE_FRAME_REGS_PTR_OFFSET as i32,
+        jit_frame_ret_offset: NATIVE_FRAME_RET_OFFSET as i32,
+        jit_frame_has_ret_offset: NATIVE_FRAME_HAS_RET_OFFSET as i32,
 
         value_stride: core::mem::size_of::<Value>() as i64,
         value_tag_offset: 0,

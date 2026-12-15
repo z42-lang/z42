@@ -181,7 +181,6 @@ impl CctorRegistry {
     pub fn barrier_epoch_acquire(&self) -> u32 { self.barrier_epoch.load(Ordering::Acquire) }
 
     /// 纪元字的地址：JIT 内联的静态字段快路把它烘焙进生成码（registry 与 JIT 同属 VmCore）。
-    #[cfg(feature = "jit")]
     pub fn barrier_epoch_ptr(&self) -> *const AtomicU32 { &self.barrier_epoch }
 
     /// 让所有已记下的「屏障已放行」失效。在引发它的状态变化**之后**调用（release）：读到新纪元的线程

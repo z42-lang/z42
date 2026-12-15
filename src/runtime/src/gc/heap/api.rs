@@ -222,7 +222,6 @@ impl Heap {
 
     /// `write_barrier_field` acts only in generational mode, for an owner at least
     /// `promotion_age` old that is not yet remembered (`barrier.rs`).
-    #[cfg(feature = "jit")]
     pub fn jit_barrier_bytes(&self) -> Option<(*const std::sync::atomic::AtomicU8, *const std::sync::atomic::AtomicU8)> {
         Some((&self.mode, &self.promotion_age))
     }

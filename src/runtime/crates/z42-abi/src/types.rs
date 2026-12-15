@@ -25,8 +25,6 @@ pub type EngineHandle = *mut c_void;
 pub type ProfilerHandle = *mut c_void;
 /// Opaque debugger instance owned by Core until `DebuggerApi::destroy_backend`.
 pub type DebuggerHandle = *mut c_void;
-/// Opaque JIT compiler instance owned by Core until `JitCompilerApi::destroy` (retired in Phase 2).
-pub type JitCompilerHandle = *mut c_void;
 
 // ── Borrowed C-layout spans ─────────────────────────────────────────────────
 

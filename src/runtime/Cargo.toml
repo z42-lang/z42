@@ -127,7 +127,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)', 'cfg(z42_test_faca
 
 [target.'cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "windows", target_os = "android", all(target_os = "ios", target_abi = "sim"))))'.dev-dependencies]
 
-z42-jit = { path = "crates/z42-jit", default-features = false }
+z42-jit = { path = "crates/z42-jit", default-features = false, features = ["test-hooks"] }
 
 [[test]]
 name = "cross_thread_smoke"

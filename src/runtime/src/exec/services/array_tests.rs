@@ -1,0 +1,167 @@
+//! Unit tests for `ArrayService` fast-path probes and slow-path access/error contracts.
+
+use super::*;
+use crate::object::{ElemType, Value};
+use crate::vm::VmContext;
+use z42_abi::component::{ComponentInterface, ComponentStatus};
+use z42_abi::services::ArrayService;
+use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue};
+
+fn arr_svc() -> &'static ArrayService {
+    unsafe { &*lookup(ArrayService::ID, ArrayService::VERSION).unwrap().cast::<ArrayService>() }
+}
+
+fn stack_int_array(vm: &VmContext, frame_id: u32, elems: Vec<i64>) -> AbiValue {
+    let v = crate::exec::ops::object::array_new_lit(
+        vm,
+        elems.into_iter().map(Value::I64),
+        ElemType::intern("int"),
+        Some(|| frame_id),
+    )
+    .unwrap();
+    val_to_abi(v)
+}
+
+fn probe_packed(vm: &VmContext, val: AbiValue) -> (*const u8, i64, i64) {
+    let mut regs = [val];
+    let mut frame = z42_abi::layout::NativeFrame {
+        regs: z42_abi::services::AbiRegBuffer {
+            ptr: regs.as_mut_ptr(),
+            len: regs.len(),
+            cap: regs.len(),
+        },
+        ret: AbiValue::NULL,
+        has_ret: 0,
+        _pad: [0; 3],
+        frame_id: 0,
+        method_type_args: AbiOpaqueSpan::EMPTY,
+    };
+    let mut ptr: *const u8 = 1usize as *const u8;
+    let mut len: i64 = -1;
+    let mut width: i64 = -1;
+    unsafe {
+        (arr_svc().packed_data_frame)(
+            &mut frame,
+            (vm as *const VmContext).cast(),
+            0,
+            &mut ptr,
+            &mut len,
+            &mut width,
+        );
+    }
+    (ptr, len, width)
+}
+
+#[test]
+fn packed_data_on_stack_array_reports_no_fastpath() {
+    let vm = VmContext::new();
+    let arr = stack_int_array(&vm, 7, vec![10, 20, 30]);
+    let (ptr, _len, width) = probe_packed(&vm, arr);
+    assert!(ptr.is_null(), "StackArray must report null packed pointer");
+    assert_eq!(width, 0, "width=0 signals inline fallback to slow path");
+}
+
+#[test]
+fn packed_data_on_null_or_non_array_never_throws() {
+    let vm = VmContext::new();
+    for v in [AbiValue::NULL, AbiValue::from_i64(42)] {
+        let (ptr, _len, width) = probe_packed(&vm, v);
+        assert!(ptr.is_null());
+        assert_eq!(width, 0);
+        assert!(vm.exec().take_exception().is_none());
+    }
+}
+
+#[test]
+fn array_get_slow_path_handles_null_and_stack_array() {
+    let vm = VmContext::new();
+    let thread = (&*vm as *const VmContext).cast();
+    let mut frame_id = 0u32;
+    let mut out = AbiValue::NULL;
+
+    let st = unsafe {
+        (arr_svc().array_get)(
+            thread,
+            AbiValue::NULL,
+            AbiValue::from_i64(0),
+            0,
+            &mut frame_id,
+            &mut out,
+        )
+    };
+    assert_ne!(st, ComponentStatus::OK);
+    match vm.exec().take_exception() {
+        Some(Value::Str(s)) => {
+            assert_eq!(&*s, "Std.NullReferenceException: cannot read an element of a null array")
+        }
+        other => panic!("expected string exception, got {other:?}"),
+    }
+
+    let arr = stack_int_array(&vm, 9, vec![1, 2]);
+    let st2 = unsafe {
+        (arr_svc().array_get)(thread, arr, AbiValue::from_i64(1), 0, &mut frame_id, &mut out)
+    };
+    assert_eq!(st2, ComponentStatus::OK);
+    assert_eq!(out, AbiValue::from_i64(2));
+}
+
+#[test]
+fn literal_alias_and_managed_index_failure_allow_subsequent_read() {
+    let vm = VmContext::new();
+    let thread = (&*vm as *const VmContext).cast();
+    let regs = [AbiValue::from_i64(42), AbiValue::from_i64(1), AbiValue::from_i64(7)];
+    let elems = [0u32];
+    let mut arr = AbiValue::NULL;
+    let st = unsafe {
+        (arr_svc().array_new_lit)(
+            thread,
+            regs.as_ptr(),
+            regs.len(),
+            elems.as_ptr(),
+            elems.len(),
+            ElemType::intern("int").as_raw().cast(),
+            AbiOpaqueSpan::EMPTY,
+            core::ptr::null(),
+            &mut arr,
+        )
+    };
+    assert_eq!(st, ComponentStatus::OK);
+
+    let st_set = unsafe {
+        (arr_svc().array_set)(thread, arr, AbiValue::from_i64(1), AbiValue::from_i64(7))
+    };
+    assert_ne!(st_set, ComponentStatus::OK);
+    assert!(!crate::exec::stack_guard::is_fatal(&vm));
+    assert!(vm.exec().take_exception().is_some());
+
+    let mut frame_id = 0u32;
+    let mut out = AbiValue::NULL;
+    let st_get = unsafe {
+        (arr_svc().array_get)(thread, arr, AbiValue::from_i64(0), 0, &mut frame_id, &mut out)
+    };
+    assert_eq!(st_get, ComponentStatus::OK);
+    assert_eq!(out, AbiValue::from_i64(42));
+}
+
+#[test]
+fn array_new_invalid_size_raises_managed_exception() {
+    let vm = VmContext::new();
+    let thread = (&*vm as *const VmContext).cast();
+    let mut out = AbiValue::NULL;
+    let st = unsafe {
+        (arr_svc().array_new)(
+            thread,
+            AbiValue::from_i64(-1),
+            0,
+            ElemType::intern("int").as_raw().cast(),
+            -1,
+            0,
+            AbiStr::EMPTY,
+            AbiOpaqueSpan::EMPTY,
+            core::ptr::null(),
+            &mut out,
+        )
+    };
+    assert_ne!(st, ComponentStatus::OK);
+    assert!(vm.exec().take_exception().is_some());
+}

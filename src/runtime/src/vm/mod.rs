@@ -110,6 +110,10 @@ pub const VM_CONTEXT_CCTORS_OFFSET: usize =
 pub const VM_CONTEXT_ASYNC_PENDING_OFFSET: usize =
     std::mem::offset_of!(VmContext, exec) + crate::exec::ThreadExecState::ASYNC_PENDING_OFFSET;
 
+/// Per-thread cached `EngineHandle` (`AtomicPtr<c_void>`) of the VM's active optimizing engine.
+pub const VM_CONTEXT_OPTIMIZING_ENGINE_OFFSET: usize =
+    std::mem::offset_of!(VmContext, exec) + crate::exec::ThreadExecState::OPTIMIZING_ENGINE_OFFSET;
+
 impl VmContext {
     #[inline] pub fn core(&self) -> &Arc<VmCore> { &self.core }
     pub(crate) fn query_cache_usage(&self) -> crate::metadata::QueryCacheUsage {
@@ -316,7 +320,6 @@ impl VmContext {
     #[inline]
     pub fn counters(&self) -> &crate::diagnostics::RuntimeCounters { self.diagnostics.counters() }
 
-    #[cfg(feature = "jit")]
     pub(crate) fn emit_jit_module_compiled(&self, module_name: &str, function_count: u32, duration_us: u64) {
         crate::diagnostics::emit_runtime_event(self, || {
             crate::diagnostics::RuntimeEvent::JitModuleCompiled {

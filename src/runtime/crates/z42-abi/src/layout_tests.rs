@@ -18,4 +18,7 @@ fn vm_layout_and_helper_symbol_invariants() {
     assert_eq!(GET_BOOL_ERR, 255);
     assert_eq!(tparam_prim_word(1), 16);
     assert_eq!(tparam_prim_word(4), 64);
+    assert_eq!(NATIVE_FRAME_REGS_PTR_OFFSET, 0);
+    assert_eq!(NATIVE_FRAME_RET_OFFSET % 8, 0);
+    assert!(NATIVE_FRAME_HAS_RET_OFFSET >= NATIVE_FRAME_RET_OFFSET + 16);
 }

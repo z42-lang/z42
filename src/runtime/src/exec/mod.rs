@@ -139,6 +139,7 @@ pub(crate) use state::ExecState;
 mod thread_state;
 pub use thread_state::{ThreadExecState, current_tier, push_frame, refresh_tier};
 
+pub(crate) mod ir_lower;
 pub(crate) mod services;
 
 #[cfg(feature = "interp")]
@@ -149,5 +150,10 @@ pub(crate) mod task_sched;
 #[cfg(feature = "interp")]
 pub(crate) mod interp;
 
-#[cfg(feature = "jit")]
-pub(crate) mod jit_rt;
+#[cfg(all(
+    test,
+    feature = "jit",
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+mod jit_tests;

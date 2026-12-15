@@ -4,17 +4,38 @@ use core::ffi::c_void;
 use std::sync::atomic::AtomicU32;
 
 use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus};
+use z42_abi::layout::NativeFrame;
 use z42_abi::services::{ObjectService, TypeOpKind};
 use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, ModuleHandle, ThreadHandle};
 
-use crate::exec::ops::object::OpError;
-use crate::metadata::dispatch::{FieldIC, ObjNewSite};
-use crate::object::tokens::{TypeKeyCell, UNRESOLVED};
+use crate::exec::args::CallArgs;
+use crate::exec::ops::{cast, const_string, obj_new as obj_new_ops, object as objops, scalar, stringify};
+use crate::exec::outcome::ExecOutcome;
+use crate::exec::type_param_env::{
+    class_default_value, method_default_value, method_type_value, TypeParamEnv,
+};
+use crate::metadata::dispatch::{instance_type_args, site_for, FieldIC, ObjNewSite};
+use crate::object::tokens::{FnId, TypeKeyCell, UNRESOLVED};
+use crate::object::value::format::{with_value_str, with_value_str_u64};
 use crate::object::{TypeArgs, TypeArgsInfo, Value};
+use crate::vm::VmContext;
 
 use super::{
-    abi_str, abi_to_val, module_ref, raise_op_error, record_internal_error, val_to_abi, vm_ref,
+    abi_str, abi_to_val, active_module, baked_str, invoke_from_jit_or_baseline, lazy_frame_id,
+    module_ref, native_regs, native_regs_mut, opaque_mta, raise_op_error, record_internal_error,
+    val_to_abi, vm_ref,
 };
+
+#[cold]
+fn stringify_error(ctx: &VmContext, module: Option<&crate::metadata::Module>, err: anyhow::Error) -> ComponentStatus {
+    match stringify::thrown(err) {
+        Ok(value) => {
+            ctx.exec().set_exception(value);
+            ComponentStatus::THROWN
+        }
+        Err(internal) => raise_op_error(ctx, module, internal.into()),
+    }
+}
 
 unsafe extern "C" fn const_str(
     thread: ThreadHandle,
@@ -31,16 +52,12 @@ unsafe extern "C" fn const_str(
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    match crate::exec::ops::const_string::load(ctx, module, str_idx) {
+    match const_string::load(ctx, module, str_idx) {
         Some(s) => {
             *out_val = val_to_abi(Value::Str(s));
             ComponentStatus::OK
         }
-        None => raise_op_error(
-            ctx,
-            Some(module),
-            crate::exec::ops::const_string::invalid_index(str_idx),
-        ),
+        None => raise_op_error(ctx, Some(module), const_string::invalid_index(str_idx)),
     }
 }
 
@@ -56,14 +73,54 @@ unsafe extern "C" fn str_concat(
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let va = abi_to_val(a);
-    let vb = abi_to_val(b);
-    match crate::exec::ops::stringify::concat_strings(ctx.heap(), &va, &vb) {
+    let av = abi_to_val(a);
+    let bv = abi_to_val(b);
+    match stringify::concat_strings(ctx.heap(), &av, &bv) {
         Ok(v) => {
             *out_val = val_to_abi(v);
             ComponentStatus::OK
         }
-        Err(err) => record_internal_error(ctx, err),
+        Err(err) => raise_op_error(ctx, ctx.module().map(|m| &**m), err.into()),
+    }
+}
+
+unsafe extern "C" fn str_add(
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    a: AbiValue,
+    b: AbiValue,
+    u64_flags: u8,
+    out_val: *mut AbiValue,
+) -> ComponentStatus {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let Some(out_val) = (unsafe { out_val.as_mut() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let module_opt = unsafe { module_ref(module) }.or_else(|| ctx.module().map(|m| &**m));
+    let av = abi_to_val(a);
+    let bv = abi_to_val(b);
+    let res = match (&av, &bv) {
+        (Value::Str(sa), Value::Str(sb)) => Ok(Value::Str(ctx.heap().alloc_str_concat2(sa, sb))),
+        (Value::Str(sa), other) => {
+            let unsigned = (u64_flags & 2) != 0 && matches!(other, Value::I64(_));
+            let m = stringify::needs_module(other).then_some(module_opt).flatten();
+            stringify::concat_scalar(ctx, m, *sa, other, unsigned, false).map(Value::Str)
+        }
+        (other, Value::Str(sb)) => {
+            let unsigned = (u64_flags & 1) != 0 && matches!(other, Value::I64(_));
+            let m = stringify::needs_module(other).then_some(module_opt).flatten();
+            stringify::concat_scalar(ctx, m, *sb, other, unsigned, true).map(Value::Str)
+        }
+        _ => Err(anyhow::anyhow!("str_add: expected at least one Str operand")),
+    };
+    match res {
+        Ok(v) => {
+            *out_val = val_to_abi(v);
+            ComponentStatus::OK
+        }
+        Err(err) => stringify_error(ctx, module_opt, err),
     }
 }
 
@@ -77,126 +134,164 @@ unsafe extern "C" fn to_str(
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let Some(module) = (unsafe { module_ref(module) }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
-    };
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
     let v = abi_to_val(val);
+    let heap = ctx.heap();
     if u64_src != 0 && matches!(v, Value::I64(_)) {
-        let s = crate::object::value::format::with_value_str_u64(&v, |text| {
-            ctx.heap().alloc_str(text)
-        });
-        *out_val = val_to_abi(Value::Str(s));
+        *out_val = val_to_abi(Value::Str(with_value_str_u64(&v, |t| heap.alloc_str(t))));
         return ComponentStatus::OK;
     }
-    match crate::exec::ops::stringify::obj_to_gc_str(ctx, module, &v) {
-        Ok(s) => {
-            *out_val = val_to_abi(Value::Str(s));
-            ComponentStatus::OK
-        }
-        Err(err) => match crate::exec::ops::stringify::thrown(err) {
-            Ok(exc) => {
-                ctx.exec().set_exception(exc);
-                ComponentStatus::THROWN
+    let module_opt = unsafe { module_ref(module) }.or_else(|| ctx.module().map(|m| &**m));
+    if stringify::needs_module(&v) {
+        if let Some(m) = module_opt {
+            match stringify::obj_to_gc_str(ctx, m, &v) {
+                Ok(s) => {
+                    *out_val = val_to_abi(Value::Str(s));
+                    return ComponentStatus::OK;
+                }
+                Err(err) => return stringify_error(ctx, Some(m), err),
             }
-            Err(internal) => record_internal_error(ctx, internal),
-        },
+        }
     }
+    *out_val = val_to_abi(Value::Str(with_value_str(&v, |t| heap.alloc_str(t))));
+    ComponentStatus::OK
 }
 
-unsafe extern "C" fn obj_new(
+unsafe extern "C" fn alloc_str(
     thread: ThreadHandle,
-    module: ModuleHandle,
-    site_ptr: *const c_void,
-    class_name: AbiStr,
-    ctor_name: AbiStr,
-    object_args_raw: *const c_void,
-    args_ptr: *const AbiValue,
-    args_len: usize,
+    text: AbiStr,
     out_val: *mut AbiValue,
 ) -> ComponentStatus {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let Some(module) = (unsafe { module_ref(module) }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
-    };
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let Some(class_name) = (unsafe { abi_str(class_name) }) else {
+    let Some(s) = (unsafe { abi_str(text) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let Some(ctor_name) = (unsafe { abi_str(ctor_name) }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
+    *out_val = val_to_abi(Value::Str(ctx.heap().alloc_str(s)));
+    ComponentStatus::OK
+}
+
+unsafe extern "C" fn str_eq(a: AbiValue, b: AbiValue) -> u8 {
+    let av = abi_to_val(a);
+    let bv = abi_to_val(b);
+    match (&av, &bv) {
+        (Value::Str(sa), Value::Str(sb)) => u8::from(sa == sb),
+        _ => u8::from(scalar::numeric_eq(&av, &bv)),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn obj_new_frame(
+    frame: *mut NativeFrame,
+    thread: ThreadHandle,
+    dst: u32,
+    cls_ptr: *const u8,
+    cls_len: usize,
+    ctor_ptr: *const u8,
+    ctor_len: usize,
+    args_ptr: *const u32,
+    argc: usize,
+    type_args: *const c_void,
+    site_ptr: *const c_void,
+    ctor_known: u8,
+) -> u8 {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 1;
     };
-    let site = unsafe { site_ptr.cast::<ObjNewSite>().as_ref() };
-    let td = match crate::exec::ops::obj_new::resolve_class(ctx, module, class_name, site) {
+    let Some(module) = active_module(ctx) else {
+        let _ = record_internal_error(ctx, anyhow::anyhow!("ObjNew: missing active module"));
+        return 1;
+    };
+    let cls = unsafe { baked_str(cls_ptr, cls_len) };
+    let ctor_str = unsafe { baked_str(ctor_ptr, ctor_len) };
+    let site_opt = unsafe { site_ptr.cast::<ObjNewSite>().as_ref() };
+    let site = site_for(ctx.funcs(), module, site_opt);
+
+    let type_desc = match obj_new_ops::resolve_class(ctx, module, cls, site) {
         Ok(td) => td,
         Err(exc) => {
             ctx.exec().set_exception(exc);
-            return ComponentStatus::THROWN;
+            return 1;
         }
     };
-    let mut holder = None;
-    let ctor = match crate::exec::ops::obj_new::prepare_ctor(
+    let mut lazy_holder = None;
+    let ctor = match obj_new_ops::prepare_ctor(
         ctx,
         module,
-        &td,
-        class_name,
-        ctor_name,
-        args_len + 1,
-        !ctor_name.is_empty(),
+        &type_desc,
+        cls,
+        ctor_str,
+        argc + 1,
+        ctor_known != 0,
         site,
-        &mut holder,
+        &mut lazy_holder,
     ) {
-        Ok(ctor) => ctor,
+        Ok(c) => c,
         Err(exc) => {
             ctx.exec().set_exception(exc);
-            return ComponentStatus::THROWN;
+            return 1;
         }
     };
-    let type_args = if object_args_raw.is_null() {
+
+    let site_args = if type_args.is_null() {
         TypeArgs::default()
     } else {
-        unsafe { TypeArgs::from_raw(object_args_raw.cast::<TypeArgsInfo>()) }
+        unsafe { TypeArgs::from_raw(type_args.cast::<TypeArgsInfo>()) }
     };
-    let instance = match crate::exec::ops::obj_new::alloc_heap_instance(
-        ctx, module, class_name, td, type_args,
-    ) {
-        Ok(val) => val,
+    let mta_slice = unsafe { opaque_mta((*frame).method_type_args) };
+    let recv_ref = unsafe { native_regs(frame) }.first();
+    let env = TypeParamEnv::new(mta_slice, recv_ref);
+    let site_args = env.instantiate(ctx, site_args);
+    let inst_args = instance_type_args(site_args, &type_desc);
+    let obj_val = match obj_new_ops::alloc_heap_instance(ctx, module, cls, type_desc, inst_args) {
+        Ok(v) => v,
         Err(exc) => {
             ctx.exec().set_exception(exc);
-            return ComponentStatus::THROWN;
+            return 1;
         }
     };
-    if let Some((ctor_fn, _)) = ctor {
-        let arg_slice: &[Value] = if args_len == 0 {
+
+    if let Some((func, id)) = ctor {
+        let regs = unsafe { native_regs(frame) };
+        let arg_regs: &[u32] = if args_ptr.is_null() || argc == 0 {
             &[]
-        } else if args_ptr.is_null() {
-            return ComponentStatus::INVALID_ARGUMENT;
         } else {
-            unsafe { core::slice::from_raw_parts(args_ptr.cast::<Value>(), args_len) }
+            unsafe { core::slice::from_raw_parts(args_ptr, argc) }
         };
-        let mut call_args = Vec::with_capacity(args_len + 1);
-        call_args.push(instance);
-        call_args.extend_from_slice(arg_slice);
-        match crate::exec::invoke(ctx, module, ctor_fn, &call_args) {
-            Ok(crate::exec::outcome::ExecOutcome::Thrown(exc)) => {
+        let args = CallArgs::Receiver {
+            receiver: obj_val,
+            regs,
+            indices: arg_regs,
+        };
+        match invoke_from_jit_or_baseline(ctx, module, func, id, args, &[]) {
+            Ok(ExecOutcome::Returned(_)) => {}
+            Ok(ExecOutcome::Thrown(exc)) => {
                 ctx.exec().set_exception(exc);
-                return ComponentStatus::THROWN;
+                return 1;
             }
-            Ok(crate::exec::outcome::ExecOutcome::Suspended) => {
-                return ComponentStatus::SUSPENDED;
+            Ok(ExecOutcome::Suspended) => {
+                let _ = raise_op_error(
+                    ctx,
+                    Some(module),
+                    crate::exec::outcome::reject_suspension(ctx, "constructor").into(),
+                );
+                return 1;
             }
-            Ok(crate::exec::outcome::ExecOutcome::Returned(_)) => {}
-            Err(err) => return record_internal_error(ctx, err),
+            Err(err) => {
+                let _ = record_internal_error(ctx, err);
+                return 1;
+            }
         }
     }
-    *out_val = val_to_abi(instance);
-    ComponentStatus::OK
+
+    unsafe { native_regs_mut(frame)[dst as usize] = obj_val };
+    0
 }
 
 unsafe extern "C" fn field_get(
@@ -213,17 +308,18 @@ unsafe extern "C" fn field_get(
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let Some(field_name) = (unsafe { abi_str(field_name) }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
-    };
-    let recv = abi_to_val(obj);
+    let name = unsafe { abi_str(field_name) }.unwrap_or("<invalid>");
     let ic = unsafe { ic_ptr.cast::<FieldIC>().as_ref() };
-    match crate::exec::ops::object::field_get(ctx, &recv, field_name, ic) {
+    let recv = abi_to_val(obj);
+    match objops::field_get(ctx, &recv, name, ic) {
         Ok(v) => {
             *out_val = val_to_abi(v);
             ComponentStatus::OK
         }
-        Err(err) => raise_op_error(ctx, unsafe { module_ref(module) }, err),
+        Err(err) => {
+            let m = unsafe { module_ref(module) }.or_else(|| ctx.module().map(|m| &**m));
+            raise_op_error(ctx, m, err)
+        }
     }
 }
 
@@ -238,15 +334,16 @@ unsafe extern "C" fn field_set(
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let Some(field_name) = (unsafe { abi_str(field_name) }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
-    };
-    let recv = abi_to_val(obj);
-    let v = abi_to_val(val);
+    let name = unsafe { abi_str(field_name) }.unwrap_or("<invalid>");
     let ic = unsafe { ic_ptr.cast::<FieldIC>().as_ref() };
-    match crate::exec::ops::object::field_set(ctx, &recv, field_name, &v, ic) {
+    let recv = abi_to_val(obj);
+    let value = abi_to_val(val);
+    match objops::field_set(ctx, &recv, name, &value, ic) {
         Ok(()) => ComponentStatus::OK,
-        Err(err) => raise_op_error(ctx, unsafe { module_ref(module) }, err),
+        Err(err) => {
+            let m = unsafe { module_ref(module) }.or_else(|| ctx.module().map(|m| &**m));
+            raise_op_error(ctx, m, err)
+        }
     }
 }
 
@@ -266,11 +363,9 @@ unsafe extern "C" fn static_get(
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let Some(field_name) = (unsafe { abi_str(field_name) }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
-    };
+    let name = unsafe { abi_str(field_name) }.unwrap_or("<invalid>");
     let id = (field_id != UNRESOLVED).then_some(field_id);
-    match crate::exec::ops::object::static_get(ctx, module, field_name, id) {
+    match objops::static_get(ctx, module, name, id) {
         Ok(v) => {
             *out_val = val_to_abi(v);
             ComponentStatus::OK
@@ -292,11 +387,10 @@ unsafe extern "C" fn static_set(
     let Some(module) = (unsafe { module_ref(module) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let Some(field_name) = (unsafe { abi_str(field_name) }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
-    };
+    let name = unsafe { abi_str(field_name) }.unwrap_or("<invalid>");
     let id = (field_id != UNRESOLVED).then_some(field_id);
-    match crate::exec::ops::object::static_set(ctx, module, field_name, id, abi_to_val(val)) {
+    let value = abi_to_val(val);
+    match objops::static_set(ctx, module, name, id, value) {
         Ok(()) => ComponentStatus::OK,
         Err(err) => raise_op_error(ctx, Some(module), err),
     }
@@ -310,101 +404,155 @@ unsafe extern "C" fn type_op(
     val: AbiValue,
     aux_val: AbiValue,
     target_name: AbiStr,
-    _type_args: AbiOpaqueSpan,
+    type_args: AbiOpaqueSpan,
     mta: AbiOpaqueSpan,
+    recv0: *const AbiValue,
+    frame_id_ptr: *mut u32,
     arg_u32: u32,
     out_val: *mut AbiValue,
 ) -> ComponentStatus {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let Some(module) = (unsafe { module_ref(module) }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
-    };
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let Some(target) = (unsafe { abi_str(target_name) }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
-    };
-    let mta_slice: &[String] = if mta.ptr.is_null() || mta.len == 0 {
-        &[]
-    } else {
-        unsafe { core::slice::from_raw_parts(mta.ptr.cast::<String>(), mta.len) }
-    };
-    let v = abi_to_val(val);
-    let aux = abi_to_val(aux_val);
+    let mta_slice = unsafe { opaque_mta(mta) };
+    let recv_ref = unsafe { recv0.cast::<Value>().as_ref() };
+    let module_opt = unsafe { module_ref(module) }.or_else(|| ctx.module().map(|m| &**m));
+
     match op {
         TypeOpKind::ValueEqFallback => {
-            *out_val = val_to_abi(Value::Bool(crate::exec::ops::scalar::numeric_eq(&v, &aux)));
+            let a = abi_to_val(val);
+            let b = abi_to_val(aux_val);
+            *out_val = AbiValue::from_bool(scalar::numeric_eq(&a, &b));
             ComponentStatus::OK
         }
         TypeOpKind::ConvertFallback => {
-            match crate::exec::ops::scalar::convert_value(v, arg_u32 as u8) {
+            let v = abi_to_val(val);
+            match scalar::convert_value(v, arg_u32 as u8) {
                 Ok(res) => {
                     *out_val = val_to_abi(res);
                     ComponentStatus::OK
                 }
-                Err(err) => raise_op_error(ctx, Some(module), err),
+                Err(err) => raise_op_error(ctx, module_opt, err),
             }
         }
         TypeOpKind::IsInstance => {
-            let fresh = TypeKeyCell::new();
-            let key = unsafe { site_ptr.cast::<TypeKeyCell>().as_ref() }.unwrap_or(&fresh);
-            let recv = (!matches!(aux, Value::Null)).then_some(&aux);
-            let bound = crate::exec::ops::cast::bind_target(ctx, target, key, mta_slice, || recv);
-            let matched = crate::exec::ops::cast::is_instance(
-                ctx,
-                module,
-                &v,
-                target,
-                key,
-                bound.as_deref(),
-            );
-            *out_val = val_to_abi(Value::Bool(matched));
+            let Some(m) = module_opt else {
+                return ComponentStatus::INVALID_ARGUMENT;
+            };
+            let class_name = unsafe { abi_str(target_name) }.unwrap_or("<invalid>");
+            let fallback_key = TypeKeyCell::default();
+            let key = unsafe { site_ptr.cast::<TypeKeyCell>().as_ref() }.unwrap_or(&fallback_key);
+            let dynamic = cast::bind_target(ctx, class_name, key, mta_slice, || recv_ref);
+            let v = abi_to_val(val);
+            let ok = cast::is_instance(ctx, m, &v, class_name, key, dynamic.as_deref());
+            *out_val = AbiValue::from_bool(ok);
             ComponentStatus::OK
         }
         TypeOpKind::AsCast => {
-            let fresh = TypeKeyCell::new();
-            let key = unsafe { site_ptr.cast::<TypeKeyCell>().as_ref() }.unwrap_or(&fresh);
-            let recv = (!matches!(aux, Value::Null)).then_some(&aux);
-            let bound = crate::exec::ops::cast::bind_target(ctx, target, key, mta_slice, || recv);
-            match crate::exec::ops::cast::as_cast(
-                ctx,
-                module,
-                v,
-                target,
-                key,
-                bound.as_deref(),
-                || ctx.exec().next_frame_id(),
-            ) {
+            let Some(m) = module_opt else {
+                return ComponentStatus::INVALID_ARGUMENT;
+            };
+            let class_name = unsafe { abi_str(target_name) }.unwrap_or("<invalid>");
+            let fallback_key = TypeKeyCell::default();
+            let key = unsafe { site_ptr.cast::<TypeKeyCell>().as_ref() }.unwrap_or(&fallback_key);
+            let dynamic = cast::bind_target(ctx, class_name, key, mta_slice, || recv_ref);
+            let v = abi_to_val(val);
+            match cast::as_cast(ctx, m, v, class_name, key, dynamic.as_deref(), || unsafe {
+                lazy_frame_id(ctx, frame_id_ptr)
+            }) {
                 Ok(res) => {
                     *out_val = val_to_abi(res);
                     ComponentStatus::OK
                 }
-                Err(err) => record_internal_error(ctx, err),
+                Err(err) => raise_op_error(ctx, Some(m), err.into()),
             }
         }
+        TypeOpKind::Typeof => {
+            let name = unsafe { abi_str(target_name) }.unwrap_or("<invalid>");
+            let ta_slice = unsafe { opaque_mta(type_args) };
+            let env = TypeParamEnv::new(mta_slice, recv_ref);
+            *out_val = val_to_abi(env.reflect_type(ctx, name, ta_slice));
+            ComponentStatus::OK
+        }
+        TypeOpKind::DefaultOf => {
+            let result = recv_ref.map_or(Value::Null, |recv| {
+                class_default_value(ctx, recv, arg_u32 as usize, None)
+            });
+            *out_val = val_to_abi(result);
+            ComponentStatus::OK
+        }
+        TypeOpKind::MethodTypeArg => {
+            *out_val = val_to_abi(method_type_value(ctx, mta_slice, arg_u32 as usize));
+            ComponentStatus::OK
+        }
         TypeOpKind::LoadMethodWitness => {
-            match crate::exec::ops::call::load_method_witness(ctx, module, mta_slice, arg_u32 as usize) {
-                Ok(res) => {
-                    *out_val = val_to_abi(res);
+            let Some(m) = module_opt else {
+                return ComponentStatus::INVALID_ARGUMENT;
+            };
+            match crate::exec::ops::call::load_method_witness(ctx, m, mta_slice, arg_u32 as usize) {
+                Ok(v) => {
+                    *out_val = val_to_abi(v);
                     ComponentStatus::OK
                 }
-                Err(exc) => {
-                    ctx.exec().set_exception(exc);
+                Err(thrown) => {
+                    ctx.exec().set_exception(thrown);
                     ComponentStatus::THROWN
                 }
             }
         }
-        TypeOpKind::Typeof
-        | TypeOpKind::DefaultOf
-        | TypeOpKind::MethodTypeArg
-        | TypeOpKind::MethodDefault => raise_op_error(
-            ctx,
-            Some(module),
-            OpError::internal(format!("ObjectService::type_op `{op:?}` requires full activation context")),
-        ),
+        TypeOpKind::MethodDefault => {
+            *out_val = val_to_abi(method_default_value(ctx, mta_slice, arg_u32 as usize));
+            ComponentStatus::OK
+        }
+    }
+}
+
+unsafe extern "C" fn bind_forwarded_mta(
+    thread: ThreadHandle,
+    site_mta: AbiOpaqueSpan,
+    caller_mta: AbiOpaqueSpan,
+    recv0: *const AbiValue,
+    out_handle: *mut *mut c_void,
+    out_bound: *mut AbiOpaqueSpan,
+) -> ComponentStatus {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let Some(out_handle) = (unsafe { out_handle.as_mut() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let Some(out_bound) = (unsafe { out_bound.as_mut() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let mta = unsafe { opaque_mta(site_mta) };
+    if !mta
+        .iter()
+        .any(|s| crate::zpkg::index::type_param_markers::has_markers(s))
+    {
+        *out_handle = core::ptr::null_mut();
+        *out_bound = site_mta;
+        return ComponentStatus::OK;
+    }
+    let caller_slice = unsafe { opaque_mta(caller_mta) };
+    let recv_ref = unsafe { recv0.cast::<Value>().as_ref() };
+    let env = TypeParamEnv::new(caller_slice, recv_ref);
+    let bound: Vec<String> = mta.iter().map(|s| env.substitute(ctx, s)).collect();
+    let boxed = Box::new(bound);
+    *out_bound = AbiOpaqueSpan {
+        ptr: boxed.as_ptr().cast::<c_void>(),
+        len: boxed.len(),
+    };
+    *out_handle = Box::into_raw(boxed).cast::<c_void>();
+    ComponentStatus::OK
+}
+
+unsafe extern "C" fn drop_bound_mta(handle: *mut c_void) {
+    if !handle.is_null() {
+        // SAFETY: produced by `bind_forwarded_mta` via `Box::into_raw(Box<Vec<String>>)`.
+        unsafe { drop(Box::from_raw(handle.cast::<Vec<String>>())) };
     }
 }
 
@@ -425,24 +573,21 @@ unsafe extern "C" fn load_fn(
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    if baked_id != UNRESOLVED {
-        *out_val = val_to_abi(Value::FuncRef(crate::object::tokens::FnId(baked_id)));
-        return ComponentStatus::OK;
-    }
-    let Some(name) = (unsafe { abi_str(fn_name) }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
+    let fn_id = if baked_id != UNRESOLVED {
+        FnId(baked_id)
+    } else {
+        let name = unsafe { abi_str(fn_name) }.unwrap_or("<invalid>");
+        let tok = unsafe { token_ptr.cast::<AtomicU32>().as_ref() };
+        match crate::exec::ops::call::fn_ref_id(ctx, module, name, tok) {
+            Ok(id) => id,
+            Err(exc) => {
+                ctx.exec().set_exception(exc);
+                return ComponentStatus::THROWN;
+            }
+        }
     };
-    let token = unsafe { token_ptr.cast::<AtomicU32>().as_ref() };
-    match crate::exec::ops::call::fn_ref_id(ctx, module, name, token) {
-        Ok(id) => {
-            *out_val = val_to_abi(Value::FuncRef(id));
-            ComponentStatus::OK
-        }
-        Err(exc) => {
-            ctx.exec().set_exception(exc);
-            ComponentStatus::THROWN
-        }
-    }
+    *out_val = val_to_abi(Value::FuncRef(fn_id));
+    ComponentStatus::OK
 }
 
 unsafe extern "C" fn mk_closure(
@@ -451,8 +596,10 @@ unsafe extern "C" fn mk_closure(
     baked_id: u32,
     token_ptr: *const c_void,
     fn_name: AbiStr,
-    captures_ptr: *const AbiValue,
-    captures_len: usize,
+    regs_ptr: *const AbiValue,
+    regs_len: usize,
+    cap_indices_ptr: *const u32,
+    cap_indices_len: usize,
     out_val: *mut AbiValue,
 ) -> ComponentStatus {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
@@ -464,12 +611,12 @@ unsafe extern "C" fn mk_closure(
     let Some(out_val) = (unsafe { out_val.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let name = unsafe { abi_str(fn_name) }.unwrap_or("");
+    let name = unsafe { abi_str(fn_name) }.unwrap_or("<invalid>");
     let fn_id = if baked_id != UNRESOLVED {
-        crate::object::tokens::FnId(baked_id)
+        FnId(baked_id)
     } else {
-        let token = unsafe { token_ptr.cast::<AtomicU32>().as_ref() };
-        match crate::exec::ops::call::fn_ref_id(ctx, module, name, token) {
+        let tok = unsafe { token_ptr.cast::<AtomicU32>().as_ref() };
+        match crate::exec::ops::call::fn_ref_id(ctx, module, name, tok) {
             Ok(id) => id,
             Err(exc) => {
                 ctx.exec().set_exception(exc);
@@ -477,17 +624,19 @@ unsafe extern "C" fn mk_closure(
             }
         }
     };
-    let caps: &[Value] = if captures_len == 0 {
+    let regs: &[Value] = if regs_ptr.is_null() || regs_len == 0 {
         &[]
-    } else if captures_ptr.is_null() {
-        return ComponentStatus::INVALID_ARGUMENT;
     } else {
-        unsafe { core::slice::from_raw_parts(captures_ptr.cast::<Value>(), captures_len) }
+        unsafe { core::slice::from_raw_parts(regs_ptr.cast::<Value>(), regs_len) }
     };
-    let cap_indices: Vec<u32> = (0..caps.len() as u32).collect();
-    match crate::exec::ops::call::make_closure_from_regs(ctx, module, name, fn_id, caps, &cap_indices) {
-        Ok(clos) => {
-            *out_val = val_to_abi(clos);
+    let caps: &[u32] = if cap_indices_ptr.is_null() || cap_indices_len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(cap_indices_ptr, cap_indices_len) }
+    };
+    match crate::exec::ops::call::make_closure_from_regs(ctx, module, name, fn_id, regs, caps) {
+        Ok(val) => {
+            *out_val = val_to_abi(val);
             ComponentStatus::OK
         }
         Err(err) => raise_op_error(ctx, Some(module), err),
@@ -498,13 +647,18 @@ pub(super) static SERVICE: ObjectService = ObjectService {
     header: ApiHeader::of::<ObjectService>(ObjectService::VERSION),
     const_str,
     str_concat,
+    str_add,
     to_str,
-    obj_new,
+    alloc_str,
+    str_eq,
+    obj_new_frame,
     field_get,
     field_set,
     static_get,
     static_set,
     type_op,
+    bind_forwarded_mta,
+    drop_bound_mta,
     load_fn,
     mk_closure,
 };

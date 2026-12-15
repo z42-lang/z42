@@ -8,10 +8,36 @@
 use core::ffi::c_void;
 
 /// Current wire version of [`VmLayout`].
-pub const VM_LAYOUT_VERSION: u32 = 1;
+pub const VM_LAYOUT_VERSION: u32 = 2;
 
 /// Sentinel returned by `jit_get_bool` when condition evaluation threw an exception.
 pub const GET_BOOL_ERR: u8 = 255;
+
+/// Pure `#[repr(C)]` native JIT activation frame shared by `z42-jit` compiled code,
+/// `z42-jit` runtime helpers, and Core's GC root scanner (via `regs: AbiRegBuffer`).
+///
+/// Field layout invariants (enforced at compile time):
+/// - `regs.ptr` is at byte offset `0` (`NATIVE_FRAME_REGS_PTR_OFFSET`) — loaded by
+///   every compiled function prologue without extra offset arithmetic.
+/// - `ret` is at byte offset `24` (`NATIVE_FRAME_RET_OFFSET`, 8-byte aligned) — written
+///   directly by compiled `Ret %r` as two 8-byte stores.
+/// - `has_ret` is at byte offset `40` (`NATIVE_FRAME_HAS_RET_OFFSET`).
+#[repr(C)]
+pub struct NativeFrame {
+    pub regs: crate::services::AbiRegBuffer,
+    pub ret: crate::types::AbiValue,
+    pub has_ret: u8,
+    pub _pad: [u8; 3],
+    pub frame_id: u32,
+    pub method_type_args: crate::types::AbiOpaqueSpan,
+}
+
+pub const NATIVE_FRAME_REGS_PTR_OFFSET: usize = core::mem::offset_of!(NativeFrame, regs);
+pub const NATIVE_FRAME_RET_OFFSET: usize = core::mem::offset_of!(NativeFrame, ret);
+pub const NATIVE_FRAME_HAS_RET_OFFSET: usize = core::mem::offset_of!(NativeFrame, has_ret);
+
+const _: () = assert!(NATIVE_FRAME_REGS_PTR_OFFSET == 0);
+const _: () = assert!(NATIVE_FRAME_RET_OFFSET % 8 == 0);
 
 /// Encode a `tparam_cell` primitive marker word (`PRIM(k) = k << 4`).
 #[inline(always)]
@@ -105,11 +131,14 @@ pub struct VmLayout {
     pub abi_version: u32,
     pub struct_size: u32,
 
-    // ── VmContext / JitHead / JitFrame offsets ──────────────────────────────
+    // ── VmContext / JitHead / NativeFrame offsets ───────────────────────────
     pub vm_stack_limit_offset: i32,
     pub vm_safepoint_skip_offset: i32,
     pub vm_cctors_offset: i32,
     pub vm_async_pending_offset: i32,
+    /// Byte offset inside `VmContext` (`ThreadHandle`) of the cached `EngineHandle`
+    /// (`AtomicPtr<c_void>`) pointing at the VM's active optimizing engine.
+    pub vm_optimizing_engine_offset: i32,
     pub jit_frame_regs_ptr_offset: i32,
     pub jit_frame_ret_offset: i32,
     pub jit_frame_has_ret_offset: i32,

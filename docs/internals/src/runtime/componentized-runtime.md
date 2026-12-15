@@ -140,9 +140,7 @@ ComponentOptions 将启用根与提供方来源分别保存。现有 with_static
 
 组件 init 返回不可变 ComponentDescriptor；其头检查协议版本、结构大小、构建身份和预期 ID。依赖先排序，拒绝重复、缺依赖和环；接口表检查版本、大小与对齐。组件全部创建成功后才发布注册表，失败按依赖反序回滚。
 
-构建身份来自 workspace Rust 源码、清单/锁文件、工具链、target 和 target features。ExecutionApi 还返回核心物理身份及编译期 Core ABI 摘要；摘要含核心布局、偏移和影响布局/行为的构建选项。传递借用的 VmContext 地址前必须全部匹配，拒绝把另一份静态 core 或不兼容 feature/profile 的 core 当作同一 VM。
-
-通用协议只传 C 布局、函数指针与不透明句柄，不跨边界传 Rust 容器所有权或 unwind。真实执行后端的 attach 使用同构建共享 core 的 Rust 内部契约：借用指针仅在 attach 调用期间有效，后端通过该 core 注册 Engine/TierApi。这不是第三方或跨 Rust 版本插件 ABI。身份校验不能使不可信原生代码安全，原生工厂注册入口为 unsafe。
+纯 C ABI 组件统一使用 `CABI_COMPONENT_BUILD_ID` 与 `InterfaceSpec`（版本/尺寸/对齐）核对二进制契约，不共享同构建 Rust 内部 ABI。通用协议只传 C 布局、函数指针与不透明句柄，不跨边界传 Rust 容器所有权或 unwind；`z42-jit` 经 `OptimizingEngineApi` 向 Core 暴露优化执行引擎，并通过 `ServiceLocator::get_service` 获取 6 张无状态域服务表与 `VmLayout`。身份校验不能使不可信原生代码安全，原生工厂注册入口为 unsafe。
 
 ## 4. 单份核心与动态构建
 

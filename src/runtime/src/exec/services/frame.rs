@@ -1,16 +1,27 @@
 //! Core implementation of [`z42_abi::services::FrameService`].
 
+use core::ffi::c_void;
 use std::mem::ManuallyDrop;
+use std::sync::atomic::Ordering;
 
 use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus};
 use z42_abi::services::{AbiRegBuffer, FrameService};
-use z42_abi::types::{AbiCallArgs, AbiValue, FuncHandle, ThreadHandle};
+use z42_abi::types::{
+    AbiCallArgs, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle,
+};
 
+use crate::exec::args::CallArgs;
 use crate::exec::frames::VmFrame;
+use crate::exec::ops::object::OpError;
+use crate::exec::type_param_env::TypeParamEnv;
 use crate::metadata::Function;
+use crate::object::tokens::TypeKeyCell;
 use crate::object::Value;
 
-use super::{abi_to_val, decode_call_args, record_internal_error, val_to_abi, vm_ref};
+use super::{
+    abi_str, abi_to_val, decode_call_args, module_ref, opaque_mta, raise_op_error,
+    record_internal_error, val_to_abi, vm_ref,
+};
 
 unsafe extern "C" fn prepare_regs(
     thread: ThreadHandle,
@@ -24,20 +35,26 @@ unsafe extern "C" fn prepare_regs(
     let Some(out_buf) = (unsafe { out_buf.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    let Some(call_args) = (unsafe { decode_call_args(args) }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
+    let call_args = if args.is_null() {
+        CallArgs::Values(&[])
+    } else {
+        let Some(decoded) = (unsafe { decode_call_args(args) }) else {
+            return ComponentStatus::INVALID_ARGUMENT;
+        };
+        decoded
     };
-    let regs = match ctx.exec().prepare_registers(min_len, call_args) {
-        Ok(regs) => regs,
-        Err(err) => return record_internal_error(ctx, err),
-    };
-    let mut md = ManuallyDrop::new(regs);
-    *out_buf = AbiRegBuffer {
-        ptr: md.as_mut_ptr().cast::<AbiValue>(),
-        len: md.len(),
-        cap: md.capacity(),
-    };
-    ComponentStatus::OK
+    match ctx.exec().prepare_registers(min_len, call_args) {
+        Ok(vec) => {
+            let mut md = ManuallyDrop::new(vec);
+            *out_buf = AbiRegBuffer {
+                ptr: md.as_mut_ptr().cast::<AbiValue>(),
+                len: md.len(),
+                cap: md.capacity(),
+            };
+            ComponentStatus::OK
+        }
+        Err(err) => record_internal_error(ctx, err),
+    }
 }
 
 unsafe extern "C" fn recycle_regs(thread: ThreadHandle, buf: AbiRegBuffer) {
@@ -47,9 +64,10 @@ unsafe extern "C" fn recycle_regs(thread: ThreadHandle, buf: AbiRegBuffer) {
     if buf.ptr.is_null() && buf.cap == 0 {
         return;
     }
-    // SAFETY: `buf` was returned by `prepare_regs` on this Core's allocator and is no longer rooted.
-    let regs = unsafe { Vec::from_raw_parts(buf.ptr.cast::<Value>(), buf.len, buf.cap) };
-    ctx.exec().recycle_registers(regs);
+    // SAFETY: `buf` was produced by `prepare_regs` from a `Vec<Value>` with identical
+    // element size/alignment (`AbiValue` == `Value`).
+    let vec = unsafe { Vec::from_raw_parts(buf.ptr.cast::<Value>(), buf.len, buf.cap) };
+    ctx.exec().recycle_registers(vec);
 }
 
 unsafe extern "C" fn push_frame(
@@ -60,50 +78,103 @@ unsafe extern "C" fn push_frame(
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
-    if func.is_null() || regs_buf.is_null() {
-        return ComponentStatus::INVALID_ARGUMENT;
-    }
     crate::exec::push_frame(ctx, VmFrame::new_abi(func.cast::<Function>(), regs_buf));
     ComponentStatus::OK
 }
 
 unsafe extern "C" fn pop_frame(thread: ThreadHandle) {
-    if let Some(ctx) = unsafe { vm_ref(thread) } {
-        ctx.exec().pop_frame();
-    }
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return;
+    };
+    ctx.exec().pop_frame();
+}
+
+unsafe extern "C" fn set_top_frame_pc(thread: ThreadHandle, pc: u32) {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return;
+    };
+    ctx.exec().set_top_frame_pc(pc);
 }
 
 unsafe extern "C" fn next_frame_id(thread: ThreadHandle) -> u32 {
-    match unsafe { vm_ref(thread) } {
-        Some(ctx) => ctx.exec().next_frame_id(),
-        None => 0,
-    }
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 0;
+    };
+    ctx.exec().next_frame_id()
 }
 
 unsafe extern "C" fn check_safepoint_slow(thread: ThreadHandle) {
-    if let Some(ctx) = unsafe { vm_ref(thread) } {
-        crate::threads::safepoint::check_safepoint_slow(ctx);
-    }
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return;
+    };
+    crate::threads::safepoint::check_safepoint_slow(ctx);
 }
 
 unsafe extern "C" fn report_stack_overflow(thread: ThreadHandle) {
-    if let Some(ctx) = unsafe { vm_ref(thread) } {
-        let err = crate::exec::stack_guard::overflow(ctx);
-        ctx.exec().set_exception(Value::Str(err.to_string().into()));
-    }
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return;
+    };
+    let err = crate::exec::stack_guard::overflow(ctx);
+    ctx.exec().set_exception(Value::Str(err.to_string().into()));
+}
+
+unsafe extern "C" fn report_internal_error(thread: ThreadHandle, msg: AbiStr) {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return;
+    };
+    let text = unsafe { abi_str(msg) }.unwrap_or("internal VM error");
+    let fatal = crate::exec::stack_guard::fatal_error(ctx, text);
+    ctx.exec().set_exception(Value::Str(fatal.to_string().into()));
+}
+
+unsafe extern "C" fn reject_suspension(thread: ThreadHandle, context: AbiStr) {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return;
+    };
+    let where_str = unsafe { abi_str(context) }.unwrap_or("native");
+    let err = crate::exec::outcome::reject_suspension(ctx, where_str);
+    let _ = raise_op_error(ctx, ctx.module().map(|m| &**m), err.into());
+}
+
+unsafe extern "C" fn raise_divide_by_zero(thread: ThreadHandle, module: ModuleHandle, is_rem: u8) {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return;
+    };
+    let module = unsafe { module_ref(module) }.or_else(|| ctx.module().map(|m| &**m));
+    let op = if is_rem != 0 { "%" } else { "/" };
+    let _ = raise_op_error(
+        ctx,
+        module,
+        OpError::throw(
+            crate::exec::ops::scalar::DIV_BY_ZERO_EXC,
+            crate::exec::ops::scalar::div_by_zero_msg(op),
+        ),
+    );
+}
+
+unsafe extern "C" fn top_frame_reg_is_u64(thread: ThreadHandle, reg: u32) -> u8 {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 0;
+    };
+    let is_u64 = ctx.exec().top_vm_frame_site().is_some_and(|(func, _)| {
+        unsafe { func.as_ref() }
+            .is_some_and(|f| crate::exec::ops::scalar::reg_is_u64(&f.reg_types, reg))
+    });
+    u8::from(is_u64)
 }
 
 unsafe extern "C" fn is_fatal(thread: ThreadHandle) -> u8 {
-    match unsafe { vm_ref(thread) } {
-        Some(ctx) => u8::from(crate::exec::stack_guard::is_fatal(ctx)),
-        None => 0,
-    }
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 0;
+    };
+    u8::from(crate::exec::stack_guard::is_fatal(ctx))
 }
 
 unsafe extern "C" fn set_exception(thread: ThreadHandle, exc: AbiValue) {
-    if let Some(ctx) = unsafe { vm_ref(thread) } {
-        ctx.exec().set_exception(abi_to_val(exc));
-    }
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return;
+    };
+    ctx.exec().set_exception(abi_to_val(exc));
 }
 
 unsafe extern "C" fn take_exception(thread: ThreadHandle, out_exc: *mut AbiValue) -> u8 {
@@ -114,11 +185,98 @@ unsafe extern "C" fn take_exception(thread: ThreadHandle, out_exc: *mut AbiValue
         return 0;
     };
     match ctx.exec().take_exception() {
-        Some(v) => {
-            *out_exc = val_to_abi(v);
+        Some(exc) => {
+            *out_exc = val_to_abi(exc);
             1
         }
         None => 0,
+    }
+}
+
+unsafe extern "C" fn record_throw(
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    exc: AbiValue,
+    throw_offset: u32,
+) {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return;
+    };
+    let Some(module) = (unsafe { module_ref(module) }) else {
+        return;
+    };
+    let v = abi_to_val(exc);
+    crate::exec::exception::record_throw(ctx, module, &v, throw_offset);
+    ctx.exec().set_exception(v);
+}
+
+unsafe extern "C" fn install_catch(
+    thread: ThreadHandle,
+    frames_unwound: u32,
+    out_exc: *mut AbiValue,
+) {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return;
+    };
+    let pending = ctx.exec().take_exception();
+    if let Some(value) = &pending {
+        crate::exec::exception::record_catch(ctx, value, frames_unwound);
+    }
+    if let Some(out) = unsafe { out_exc.as_mut() } {
+        *out = pending.map_or(AbiValue::NULL, val_to_abi);
+    }
+}
+
+unsafe extern "C" fn match_catch_type(
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    target: AbiStr,
+    key_ptr: *const c_void,
+    mta: AbiOpaqueSpan,
+    recv0: *const AbiValue,
+) -> u8 {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 0;
+    };
+    let Some(module) = (unsafe { module_ref(module) }) else {
+        return 0;
+    };
+    let Some(target) = (unsafe { abi_str(target) }) else {
+        return 0;
+    };
+    let Some(key) = (unsafe { key_ptr.cast::<TypeKeyCell>().as_ref() }) else {
+        return 0;
+    };
+    let Some(exc) = ctx.exec().peek_exception() else {
+        return 0;
+    };
+    let mta_slice = unsafe { opaque_mta(mta) };
+    let recv_val = unsafe { recv0.cast::<Value>().as_ref() };
+    let env = TypeParamEnv::new(mta_slice, recv_val);
+    u8::from(crate::exec::ops::exception::matches_typed_catch(
+        ctx,
+        &module.type_registry,
+        &exc,
+        target,
+        key,
+        env,
+    ))
+}
+
+unsafe extern "C" fn record_compile_stats(
+    thread: ThreadHandle,
+    compiled_delta: u64,
+    elapsed_us: u64,
+) {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return;
+    };
+    let c = ctx.counters();
+    if compiled_delta != 0 {
+        c.jit_methods_compiled.fetch_add(compiled_delta, Ordering::Relaxed);
+    }
+    if elapsed_us != 0 {
+        c.jit_compile_us_total.fetch_add(elapsed_us, Ordering::Relaxed);
     }
 }
 
@@ -167,11 +325,20 @@ pub(super) static SERVICE: FrameService = FrameService {
     recycle_regs,
     push_frame,
     pop_frame,
+    set_top_frame_pc,
     next_frame_id,
     check_safepoint_slow,
     report_stack_overflow,
+    report_internal_error,
+    reject_suspension,
+    raise_divide_by_zero,
+    top_frame_reg_is_u64,
     is_fatal,
     set_exception,
     take_exception,
+    record_throw,
+    install_catch,
+    match_catch_type,
+    record_compile_stats,
     probe_debugger,
 };
