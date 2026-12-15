@@ -119,6 +119,7 @@ SubcommandRouter _launcherRoot() {
     root.Add("export", "generate a desktop, mobile or Web project", exp);
 
     root.AddRouter("workload", "install / list / uninstall platform workloads", _workloadRouter());
+    root.AddRouter("toolchain", "manage external build tools", _toolchainRouter());
 
     return root;
 }
@@ -156,6 +157,7 @@ void _dispatchLauncher(CommandResolution res) {
     if (p.Length == 0) { return; }
     ParseResult r = res.Result();
     string top = p[0];
+    if (top == "toolchain" && p.Length == 2) { _cmdToolchain(p[1], r); return; }
     if (top == "publish" || top == "export") {
         if (!_deploymentValues(r, top)) { Environment.Exit(2); return; }
     }
