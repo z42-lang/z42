@@ -1,4 +1,4 @@
-//! Synchronous block dispatch for desktop dynamic VMs. No Rust value crosses the ABI.
+//! Synchronous block dispatch for dynamic and statically registered providers. No Rust value crosses the ABI.
 use core::ffi::c_void;
 use z42_abi::component::{
     ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, IdSpan, InstanceHandle,

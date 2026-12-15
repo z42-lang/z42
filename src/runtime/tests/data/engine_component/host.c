@@ -74,6 +74,20 @@ static int failure(struct Api* api, Z42HostRef host, int expect_missing) {
     if (host) api->shutdown(host);
     return missing ? 0 : 1;
 }
+#ifdef Z42_STATIC_DEBUG
+static int interpreter_selected, observed;
+static const Z42ComponentDescriptor* tracked_interp(void) {
+    interpreter_selected = 1;
+    return z42_interp_init();
+}
+static void breakpoint(uintptr_t cookie, const uint8_t* file, size_t len, uint32_t line,
+                       uint32_t column, const uint8_t* name, size_t name_len) {
+    const char expected[] = "engine:/source.z42";
+    if (cookie == 42 && line == 9 && column && name_len && name
+        && len == sizeof(expected) - 1 && !memcmp(file, expected, len)) observed++;
+}
+#endif
+
 int main(int argc, char** argv) {
     if (argc < 5) return 2; /* core path, bytecode, libs, mode, [expect-missing] */
     int expect_missing = argc > 5 && strcmp(argv[5], "expect-missing") == 0;
@@ -120,7 +134,10 @@ int main(int argc, char** argv) {
     api = (struct Api){ z42_native_register_static, z42_host_initialize, z42_host_load_bytes, z42_host_resolve_entry,
         z42_host_invoke, z42_host_shutdown, z42_host_last_error, z42_component_register_static, z42_file_write };
     (void)conflicting_factory;
-#ifdef Z42_COMPONENT_HAS_INTERP
+#ifdef Z42_STATIC_DEBUG
+    REQUIRE(api.reg(Z42_COMPONENT_INTERP, tracked_interp) == Z42_COMPONENT_OK);
+    REQUIRE(api.reg(Z42_COMPONENT_DEBUGGER, z42_debugger_init) == Z42_COMPONENT_OK);
+#elif defined(Z42_COMPONENT_HAS_INTERP)
     REQUIRE(api.reg(Z42_COMPONENT_INTERP, z42_interp_init) == Z42_COMPONENT_OK);
 #endif
 #ifdef Z42_COMPONENT_HAS_JIT
@@ -156,6 +173,10 @@ int main(int argc, char** argv) {
     cfg.file_resolver_user_data = &files;
     Z42HostRef host = NULL;
     if (api.initialize(&cfg, &host) != Z42_HOST_OK) return failure(&api, host, expect_missing);
+#ifdef Z42_STATIC_DEBUG
+    REQUIRE(z42_host_add_breakpoint(host, "engine:/source.z42", 0, breakpoint, 42) == Z42_HOST_ERR_BAD_CONFIG);
+    REQUIRE(z42_host_add_breakpoint(host, "engine:/source.z42", 9, breakpoint, 42) == Z42_HOST_OK);
+#endif
     FILE* file = fopen(argv[2], "rb");
     if (!file || fseek(file, 0, SEEK_END)) return 1;
     long length = ftell(file);
@@ -166,12 +187,19 @@ int main(int argc, char** argv) {
     Z42ModuleRef module = NULL;
     if (api.load(host, argv[2], bytes, (size_t)length, &module) != Z42_HOST_OK) return failure(&api, host, expect_missing);
     if (expect_missing == 1 || expect_missing == 3 || expect_missing == 4) { fprintf(stderr, "missing component unexpectedly loaded\n"); return 1; }
+#ifdef Z42_STATIC_DEBUG
+    REQUIRE(interpreter_selected);
+    REQUIRE(z42_host_add_breakpoint(host, "engine:/source.z42", 10, breakpoint, 42) == Z42_HOST_ERR_BAD_CONFIG);
+#endif
     Z42EntryRef entry = NULL;
     if (api.resolve(host, module, "EngineComponentProbe.Echo", &entry) != Z42_HOST_OK) return failure(&api, host, 0);
     for (uint64_t i = 40; i < 43; ++i) {
         Z42Value arg = { Z42_VALUE_TAG_I64, 0, i }, result = {0};
         if (api.invoke(entry, &arg, 1, &result) != Z42_HOST_OK) return failure(&api, host, 0);
         REQUIRE(result.tag == Z42_VALUE_TAG_I64 && result.payload == i + (i - 39));
+#ifdef Z42_STATIC_DEBUG
+        REQUIRE(observed == (int)i - 39);
+#endif
     }
 #ifdef Z42_COMPONENT_DYNAMIC
     if (argc > 6) REQUIRE(!module_loaded(argv[6]));

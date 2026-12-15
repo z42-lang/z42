@@ -198,21 +198,23 @@ fn execute_blocks<const DEBUG: bool>(
             Err(err) => Err(Err(err)),
         }
     };
-    // The desktop component drives the entry frame. Nested calls already
+    // A registered component drives the entry frame. Nested calls already
     // execute inside its activation: inline the same loop without crossing
     // the C boundary again on every recursive call.
-    #[cfg(feature = "external-interp")]
+    #[cfg(feature = "component-interp")]
     if ctx.exec().frame_stack_depth() == 1 {
-        let driver = ctx.core().exec().engines.interpreter.get()
-            .ok_or_else(|| anyhow::anyhow!("interpreter component not attached"))?;
-        return dynamic_dispatch(&driver.api, block_idx, start_instr, step, driver.slices && !DEBUG);
+        if let Some(driver) = ctx.core().exec().engines.interpreter.get() {
+            return dynamic_dispatch(&driver.api, block_idx, start_instr, step, driver.slices && !DEBUG);
+        }
+        #[cfg(feature = "external-interp")]
+        anyhow::bail!("interpreter component not attached");
     }
     z42_interp::dispatch(block_idx, start_instr, step)
 }
 
 // The component controls the PC. Frame references and errors stay on the Core
 // stack. Even an unexpected host panic must not unwind across the C boundary.
-#[cfg(any(feature = "external-interp", all(test, z42_test_facade)))]
+#[cfg(any(feature = "component-interp", all(test, z42_test_facade)))]
 fn dynamic_dispatch<F>(
     api: &z42_abi::component::InterpreterApi, pc: usize, offset: usize, step: F, slices: bool,
 ) -> Result<ExecOutcome>

@@ -18,8 +18,18 @@ pub(crate) fn prepare_program(
 ) -> Result<()> {
     let selected = backends.components(mode, components, ctx.loader().native_loading())?;
     let mut roles = Vec::new();
-    #[cfg(feature = "external-interp")]
-    roles.push((ExecutionRole::Baseline, z42_abi::component::INTERP_COMPONENT));
+    #[cfg(feature = "component-interp")]
+    let selected = {
+        use z42_abi::component::INTERP_COMPONENT;
+        // Desktop requires a provider. Portable archives keep their built-in
+        // fallback and must never probe the filesystem for an optional interpreter.
+        if cfg!(feature = "external-interp") || super::static_factories::find(INTERP_COMPONENT).is_some() {
+            roles.push((ExecutionRole::Baseline, INTERP_COMPONENT));
+            super::backends::select(selected, &BackendSource::Auto, INTERP_COMPONENT, "interpreter", ctx.loader().native_loading())?
+        } else {
+            selected
+        }
+    };
     if mode == ExecMode::Jit {
         roles.push((ExecutionRole::Optimizing, crate::components::abi::JIT_COMPONENT));
     }
@@ -60,13 +70,11 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
     if !execution_registered(ctx, ExecMode::Interp) {
         #[cfg(feature = "interp")]
         {
-            #[cfg(feature = "external-interp")]
-            {
+            #[cfg(feature = "component-interp")]
+            if let Some(code) = components.execution_code(ExecutionRole::Baseline) {
                 use z42_abi::component::{InterpreterApi, InterpreterSlices, INTERP_COMPONENT};
                 let api = components.lease::<InterpreterApi>(INTERP_COMPONENT, ctx.core_arc())?
                     .ok_or_else(|| anyhow::anyhow!("missing interpreter interface"))?;
-                let code = components.execution_code(ExecutionRole::Baseline)
-                    .ok_or_else(|| anyhow::anyhow!("missing interpreter code lease"))?;
                 ctx.core().exec().engines.retain_code(code);
                 let slices = components.lease::<InterpreterSlices>(INTERP_COMPONENT, ctx.core_arc())?.is_some();
                 let driver = crate::exec::engine::InterpreterDriver { api: *api, slices };
@@ -116,6 +124,17 @@ pub(crate) fn engine_registry() -> crate::exec::EngineRegistry {
 /// The caller must ensure that managed execution and VM workers have not started.
 #[cfg(feature = "debugger-hooks")]
 pub unsafe fn prepare_debugger(ctx: &VmContext) -> anyhow::Result<super::bridge::DebugSession> {
+    unsafe { prepare_observed_debugger(ctx, None) }
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub(crate) type StopObserver = std::sync::Arc<dyn Fn(&str, u32, u32, &str) + Send + Sync>;
+
+/// As for prepare_debugger, install before managed execution starts.
+#[cfg(feature = "debugger-hooks")]
+pub(crate) unsafe fn prepare_observed_debugger(
+    ctx: &VmContext, observer: Option<StopObserver>,
+) -> anyhow::Result<super::bridge::DebugSession> {
     use super::abi::{DebuggerApi, DEBUGGER_COMPONENT};
     use super::backends::{select, BackendSource};
     use super::bridge::{debugger_backend, DebugSession};
@@ -133,6 +152,6 @@ pub unsafe fn prepare_debugger(ctx: &VmContext) -> anyhow::Result<super::bridge:
     let code = components.code_lease(DEBUGGER_COMPONENT)
         .ok_or_else(|| anyhow::anyhow!("debugger component has no code lease"))?;
     ctx.core().exec().engines.retain_code(code.clone());
-    let controller = super::debugger_cabi::install(ctx, *interface, code.clone())?;
+    let controller = super::debugger_cabi::install(ctx, *interface, code.clone(), observer)?;
     Ok(DebugSession { controller, code })
 }

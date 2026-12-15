@@ -65,9 +65,9 @@ void _writeWebPages(string dir, bool publish, string html, string js, string ent
     if (!publish) {
         string hashes = "browser-wasm\n" + page + "\n" + runner + "\n";
         int index = 3;
-        foreach (var name in new string[]{ "link.mjs", "components.rs" }) {
+        foreach (var name in new string[]{ "link.mjs", "components.rs", "components.c" }) {
             string hash = known && old.Length > index ? old[index] : "";
-            if (Directory.Exists(linker)) {
+            if (File.Exists(Path.Join(linker, name))) {
                 Directory.Create(Path.Join(dir, "link"));
                 hash = _refreshWebFile(dir, "link/" + name, File.ReadAllText(Path.Join(linker, name)), false, hash);
             }

@@ -97,7 +97,6 @@ z42-static-wasm   = ["z42-static", "-p", "z42", "-p", "z42-profiler",
     "-p", "z42-compression", "--lib", "--examples", "--no-default-features",
     "--features", "z42/wasm-static,backend"]
 
-# Web debug archives are built separately: --examples on the debugger crate
-# would enable its desktop-only dev dependency on dynamic component loading.
-z42-static-wasm-debug = ["z42-static-wasm", "--features", "z42/debugger-hooks"]
-z42-static-wasm-debugger = ["z42-static", "-p", "z42-debugger", "--lib"]
+# Build providers independently so their dev dependencies cannot change Core.
+z42-static-providers = ["z42-static", "-p", "z42-debugger", "-p", "z42-interp",
+    "--lib", "--features", "z42-interp/dynamic"]

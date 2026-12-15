@@ -79,8 +79,6 @@ impl BackendOptions {
         } else {
             ComponentOptions::default()
         };
-        #[cfg(feature = "external-interp")]
-        let extra = select(extra, &BackendSource::Auto, z42_abi::component::INTERP_COMPONENT, "interpreter", policy)?;
         Ok(user.merged(&extra))
     }
 }

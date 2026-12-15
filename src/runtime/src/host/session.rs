@@ -84,8 +84,8 @@ struct Session {
     image_cache: Arc<ImageCache>,
     /// The host's output sinks; every VM the session loads holds a clone.
     sinks: HostSinks,
-    #[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
-    debug: WebDebug,
+    #[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
+    debug: HostDebug,
     modules: HashMap<Token, Arc<LoadedProgram>>,
     entries: HashMap<Token, Entry>,
 }
@@ -161,8 +161,8 @@ pub(super) fn initialize(config: SessionConfig, sinks: HostSinks) -> Result<Toke
         config,
         image_cache: Arc::new(ImageCache::default()),
         sinks,
-        #[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
-        debug: WebDebug::default(),
+        #[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
+        debug: HostDebug::default(),
         modules: HashMap::new(),
         entries: HashMap::new(),
     });
@@ -182,30 +182,50 @@ pub(super) fn shutdown(token: Token) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
+#[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
 #[derive(Default)]
-struct WebDebug {
+struct HostDebug {
+    callback: Option<(BreakpointCallback, usize)>,
     lines: HashMap<String, Vec<u32>>,
     // Keep each loaded module's controller alive until the session shuts down.
     controllers: Vec<crate::vm::program::DebugSession>,
 }
 
-#[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
-pub(super) fn breakpoint(token: Token, file: &str, line: u32) -> Result<()> {
+#[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
+pub(super) type BreakpointCallback = unsafe extern "C" fn(usize, *const u8, usize, u32, u32, *const u8, usize);
+
+#[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
+pub(super) fn breakpoint(token: Token, file: &str, line: u32, callback: BreakpointCallback, cookie: usize) -> Result<()> {
     if file.is_empty() || line == 0 {
         return Err(Failure::new(Status::BadConfig, "expected a source file and a positive line"));
     }
     let mut registry = write()?;
     let session = registry.session_mut(token)?;
+    if !session.modules.is_empty() {
+        return Err(Failure::new(Status::BadConfig, "register breakpoints before loading modules"));
+    }
+    if let Some((prev, context)) = session.debug.callback {
+        if context != cookie || !std::ptr::fn_addr_eq(prev, callback) {
+            return Err(Failure::new(Status::BadConfig, "use one breakpoint callback per host"));
+        }
+    }
+    session.debug.callback = Some((callback, cookie));
     session.debug.lines.entry(file.to_owned()).or_default().push(line);
     Ok(())
 }
 
-#[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
+#[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
 fn attach(token: Token, program: &mut LoadedProgram) -> Result<Option<crate::vm::program::DebugSession>> {
-    let lines = read()?.session(token)?.debug.lines.clone();
-    if lines.is_empty() { return Ok(None); }
-    let controller = program.prepare_debugger()
+    let (lines, callback, cookie) = {
+        let registry = read()?;
+        let debug = &registry.session(token)?.debug;
+        let Some((callback, cookie)) = debug.callback else { return Ok(None); };
+        (debug.lines.clone(), callback, cookie)
+    };
+    let controller = program.observe_breakpoints(Arc::new(move |file, line, column, name| {
+        // SAFETY: the host guarantees callback lifetime and borrows both slices only for this call.
+        unsafe { callback(cookie, file.as_ptr(), file.len(), line, column, name.as_ptr(), name.len()); }
+    }))
         .map_err(|e| Failure::new(Status::BadConfig, format!("preparing debugger: {e:#}")))?;
     for (file, lines) in lines { controller.set_breakpoints(file, lines); }
     Ok(Some(controller))
@@ -223,7 +243,7 @@ pub(super) fn load(token: Token, name: Option<&str>, bytes: &[u8]) -> Result<Tok
     };
     let program = LoadedProgram::load_named_bytes_with_cache(bytes, name, options, &cache, &sinks)
         .map_err(|error| Failure::new(Status::BadZbc, format!("{error:#}")))?;
-    #[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
+    #[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
     let (program, controller) = {
         let mut program = program;
         let controller = attach(token, &mut program)?;
@@ -234,7 +254,7 @@ pub(super) fn load(token: Token, name: Option<&str>, bytes: &[u8]) -> Result<Tok
     registry.session(token)?;
     let module = registry.allocate()?;
     let session = registry.session_mut(token)?;
-    #[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
+    #[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
     session.debug.controllers.extend(controller);
     session.modules.insert(module, Arc::new(program));
     Ok(module)
@@ -260,7 +280,7 @@ pub(super) fn run_app(
     }
     let program = LoadedProgram::load_resolved_app(name, options, &cache, &sinks)
         .map_err(|error| Failure::new(Status::BadZbc, format!("{error:#}")))?;
-    #[cfg(all(target_arch = "wasm32", feature = "debugger-hooks"))]
+    #[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
     let (program, _controller) = {
         let mut program = program;
         let controller = attach(token, &mut program)?;

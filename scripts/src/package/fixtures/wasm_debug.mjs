@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-const [pkg, linker, probe, work] = process.argv.slice(2);
+const [pkg, linker, probe, work, ...backend] = process.argv.slice(2);
 const native = join(pkg, 'native');
 const binding = pathToFileURL(join(pkg, 'pkg-web/z42.js'));
 const app = readFileSync(probe);
@@ -14,11 +14,12 @@ const fileResolver = name => {
     try { return readFileSync(join(pkg, 'libs', name)); }
     catch (e) { if (e.code !== 'ENOENT') throw e; return null; }
 };
-for (const flags of [[], ['--profiler'], ['--debugger'], ['--profiler', '--debugger']]) {
+for (const flags of [[], ['--profiler'], ['--debugger'], ['--profiler', '--debugger'],
+    ['--interp'], ['--interp', '--debugger', '--profiler']]) {
     const debug = flags.includes('--debugger');
     const profiler = flags.includes('--profiler');
     const output = join(work, 'linked.wasm');
-    execFileSync(process.execPath, [linker, native, output, ...flags], {stdio: 'inherit'});
+    execFileSync(process.execPath, [linker, native, output, ...flags, ...backend], {stdio: 'inherit'});
     const bytes = readFileSync(output);
     const module = new WebAssembly.Module(bytes);
     assert.equal(WebAssembly.Module.exports(module).some(e => e.name === 'z42_web_breakpoint'), debug);

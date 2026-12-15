@@ -316,6 +316,16 @@ impl LoadedProgram {
         self.resolve_entry(entry)
     }
 
+    #[cfg(all(feature = "debugger-hooks", feature = "static-embedding"))]
+    pub(crate) fn observe_breakpoints(
+        &mut self, observer: crate::components::api::StopObserver,
+    ) -> Result<DebugSession> {
+        anyhow::ensure!(self.mode == ExecMode::Interp, "debugging requires interpreter mode");
+        anyhow::ensure!(self.initialized.get().is_none(), "debugging must start before execution");
+        // SAFETY: the caller holds exclusive access before publishing the program.
+        unsafe { crate::components::api::prepare_observed_debugger(&self.ctx, Some(observer)) }
+    }
+
     /// Prepare a debugger before running an interpreter-mode program.
     #[cfg(feature = "debugger-hooks")]
     pub fn prepare_debugger(&mut self) -> Result<DebugSession> {
