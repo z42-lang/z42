@@ -43,6 +43,10 @@
 
 # 语言进阶
 
+- [自定义转换与拆箱](types/conversions.md)
+- [让自己的集合支持 foreach](types/iteration.md)
+- [相等性、哈希与字典键](types/equality.md)
+- [观察包、类型与对象的初始化](advanced/initialization.md)
 - [泛型约束与接口](types/generic-constraints.md)
 - [反射入门](types/attributes-reflection.md)
     - [自定义特性](types/attributes.md)
@@ -77,3 +81,11 @@
 - [在浏览器中运行 z42](platforms/wasm.md)
 - [导出 iOS 与 Android 工程](platforms/mobile.md)
 - [在 C 或 Rust 宿主中嵌入 z42](platforms/embedding.md)
+
+---
+
+# 附录
+
+- [从 C# 迁移](appendix/from-csharp.md)
+- [从 Rust 迁移](appendix/from-rust.md)
+- [读懂常见编译错误](appendix/errors.md)

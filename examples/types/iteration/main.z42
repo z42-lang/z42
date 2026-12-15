@@ -1,0 +1,25 @@
+using Std.IO;
+
+class Cursor {
+    private int n = 0;
+    public bool MoveNext() { this.n += 1; return this.n <= 3; }
+    public int Current { get { return this.n * 10; } }
+    public void Dispose() { Console.WriteLine("closed"); }
+}
+
+class Series {
+    public Cursor GetEnumerator() { return new Cursor(); }
+}
+
+class Indexed : Series {
+    public int Count = 2;
+    public int this[int i] { get { return i + 1; } }
+}
+
+void Main() {
+    foreach (var n in new Series()) {
+        Console.WriteLine(n);
+        if (n == 20) { break; }
+    }
+    foreach (var n in new Indexed()) { Console.WriteLine(n); }
+}

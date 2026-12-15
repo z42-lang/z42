@@ -1,0 +1,12 @@
+using Std.IO;
+
+int Size(string? text) {
+    if (text == null) { return 0; }
+    return text.Length;
+}
+
+void Main() {
+    Console.WriteLine(Size(null));
+    Console.WriteLine(Size("abc"));
+    if (Int32.TryParse("42", ref var value)) { Console.WriteLine(value); }
+}

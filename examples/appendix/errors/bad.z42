@@ -1,0 +1,12 @@
+class Ticket {
+    public readonly int Id;
+    public Ticket(int id) { this.Id = id; }
+    public void Reset() { this.Id = 0; }
+}
+
+int Size(string? s) { return s.Length; }
+
+void Main() {
+    int n = 10;
+    byte b = n;
+}

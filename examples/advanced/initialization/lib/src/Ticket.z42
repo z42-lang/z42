@@ -1,0 +1,14 @@
+namespace Booking;
+using Std.IO;
+
+[ModuleInit]
+void Start() { Console.WriteLine("module"); }
+
+public class Ticket {
+    public static int Count;
+    static Ticket() { Console.WriteLine("type"); }
+    public Ticket() {
+        Count += 1;
+        Console.WriteLine($"ticket {Count}");
+    }
+}

@@ -14,6 +14,11 @@ z42 的语法规则：每页讲完一个主题，可跳读。
 | 为什么检查了字段仍然报 E0484？ | [可空标记与空值检查](null-checks.md#字段与属性) |
 | `Box<int>` 和 `Box<string>` 是否共享计数器？ | [泛型类型与静态字段](generic-types.md#静态字段) |
 | 为什么 `byte b = 48;` 可以，换成变量却报 E0439？ | [整数常量](conversions.md#整数常量) |
+| 名字在当前块里能否使用，是否已经赋值？ | [作用域](scope.md) |
+| 参数的书写顺序会不会影响副作用？ | [表达式求值](evaluation.md) |
+| 为什么调用选中了基类签名，却执行了子类代码？ | [方法调用与分派](dispatch.md) |
+| 目标类型从哪里来，值能否传入？ | [推断](inference.md)与[兼容性](compatibility.md) |
+| 语法不支持时怎么改？ | [常见限制](limits.md)与[错误码](../appendix/error-codes.md) |
 
 ## 各页
 
@@ -21,12 +26,18 @@ z42 的语法规则：每页讲完一个主题，可跳读。
 
 - [源文件的顶层结构](syntax.md)
 - [关键字与上下文用词](keywords.md)
+- [标识符、空白与字面量](lexical.md)
+- [核心语法索引（EBNF）](grammar.md)
 - [doc 注释](doc-comments.md)
 - [基本类型与字面量](types.md)
+- [局部变量、作用域与生命周期](scope.md)
+- [类型推断与目标类型](inference.md)
 - [可空标记与空值检查](null-checks.md)
 - [类型转换](conversions.md)
+- [类型兼容性与可赋值性](compatibility.md)
 - [运算符](operators.md)
     - [运算符重载](operator-overloading.md)
+- [表达式与求值顺序](evaluation.md)
 - [控制流](control-flow.md)
 - [字符串](strings.md)
 - [数组](arrays.md)
@@ -37,6 +48,7 @@ z42 的语法规则：每页讲完一个主题，可跳读。
 
 - [函数与方法](functions.md)
 - [重载决议](overload-resolution.md)
+- [方法调用与分派](dispatch.md)
 - [异步函数与调用](async.md)
 - [参数修饰符（`ref` / `params`）](parameter-modifiers.md)
 - [命名实参](named-arguments.md)
@@ -93,9 +105,11 @@ z42 的语法规则：每页讲完一个主题，可跳读。
 
 - [Namespace 与 Using](namespaces.md)
 - [访问权限控制](access-control.md)
+- [声明修饰符速查](modifiers.md)
 
 **元数据**
 
 - [特性（Attributes）](attributes.md)
 - [反射与类型元数据](reflection.md)
 - [`available!()` 符号可用性探测](available-macro.md)
+- [常见限制与替代写法](limits.md)

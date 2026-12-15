@@ -1,0 +1,16 @@
+using Std.IO;
+
+class Card {
+    public int Id;
+    public string Name { get; set; }
+}
+
+void Main() {
+    Card card = new Card();
+    var id = fieldof(Card.Id);
+    var name = propertyof(Card.Name);
+    id.SetValue(card, 7);
+    name.SetValue(card, "Lin");
+    Console.WriteLine(id.GetValue(card));
+    Console.WriteLine(name.GetValue(card));
+}
