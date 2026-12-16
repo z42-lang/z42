@@ -87,7 +87,11 @@ JsonValue CheckStop(DapClient client, string reason, int line) {
     Verify(stopped.Get("reason").AsString() == reason, "incorrect stop reason");
     string thread = stopped.Get("threadId").AsLong().ToString();
     var threads = client.Request("threads", "{}").Get("threads");
-    Verify(threads.At(0).Get("id").AsLong().ToString() == thread, "stopped thread is missing");
+    bool hasThread = false;
+    for (int i = 0; i < threads.Length(); i++) {
+        if (threads.At(i).Get("id").AsLong().ToString() == thread) { hasThread = true; }
+    }
+    Verify(hasThread, "stopped thread is missing");
     var stack = client.Request("stackTrace", "{\"threadId\":" + thread + "}").Get("stackFrames");
     string task = stopped.Get("z42TaskId").AsString();
     var tasks = client.Request("z42/tasks", "{}").Get("tasks");
