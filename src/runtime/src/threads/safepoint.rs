@@ -65,13 +65,14 @@ pub(crate) fn throttle_n(ctx: &VmContext) -> u32 {
 ///                       │ (mutators parked throughout Marking)
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub(super) enum GcPhase {
     /// No GC in progress; mutators run normally.
-    Idle,
+    Idle = 0,
     /// Collector has requested a pause; mutators must park at the next safepoint.
-    Requested,
+    Requested = 1,
     /// The collector holds the pause and does its work; mutators parked.
-    Marking,
+    Marking = 2,
 }
 
 /// Fast-path safepoint check called from interp hot path.
@@ -117,8 +118,7 @@ pub fn check_safepoint(ctx: &VmContext) {
 #[inline(never)]
 pub(crate) fn check_safepoint_slow(ctx: &VmContext) {
     ctx.threads().safepoint_skip.store(throttle_n(ctx), Ordering::Relaxed);
-    let phase = *ctx.core().threads().gc_phase.lock();
-    if matches!(phase, GcPhase::Requested | GcPhase::Marking) {
+    if !ctx.core().threads().gc_phase_is_idle_fast() {
         park_until_idle(ctx);
         return;
     }
@@ -360,7 +360,7 @@ pub fn request_gc_pause(ctx: &VmContext) -> Option<GcPauseGuard<'_>> {
         return None;
     }
 
-    *phase = GcPhase::Requested;
+    ctx.core().threads().set_gc_phase_locked(&mut phase, GcPhase::Requested);
 
     // Wait for everyone-but-self to park. Re-read vm_contexts.len() on
     // each wakeup so a freshly-registered VmContext doesn't strand us.
@@ -373,7 +373,7 @@ pub fn request_gc_pause(ctx: &VmContext) -> Option<GcPauseGuard<'_>> {
         poke_safepoints(&ctx.core);
         ctx.core().threads().gc_phase_cv.wait_for(&mut phase, REPOKE_INTERVAL);
     }
-    *phase = GcPhase::Marking;
+    ctx.core().threads().set_gc_phase_locked(&mut phase, GcPhase::Marking);
     drop(phase);
 
     // Native-parked threads set their TLAB claims aside instead of retiring them
@@ -389,7 +389,7 @@ pub fn request_gc_pause(ctx: &VmContext) -> Option<GcPauseGuard<'_>> {
 impl Drop for GcPauseGuard<'_> {
     fn drop(&mut self) {
         let mut phase = self.ctx.core().threads().gc_phase.lock();
-        *phase = GcPhase::Idle;
+        self.ctx.core().threads().set_gc_phase_locked(&mut phase, GcPhase::Idle);
         // Clear `collector_active` under `gc_phase` BEFORE notifying waiters so
         // `park_until_idle` / `publish_native_unpark` observe both `Idle` and
         // `!collector_active` on wakeup.

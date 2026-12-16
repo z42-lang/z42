@@ -50,17 +50,46 @@ pub(crate) struct Tlab {
     pub(crate) holes: VarHoleStash,
     /// Heap epoch the current claims belong to; `0` = unbound (no live claims).
     pub(crate) heap_epoch: u64,
+    /// Thread-local allocation count buffered until the next flush to `Heap::allocations`.
+    pub(crate) pending_allocs: u64,
+    /// Thread-local allocated bytes buffered until the next flush to `Heap::used_bytes`.
+    pub(crate) pending_bytes: u64,
+    /// Byte budget before the next counter flush (capped to keep auto-collect thresholds accurate).
+    pub(crate) flush_budget: u64,
 }
+
+/// Maximum buffered allocation bytes per thread before flushing counters to `Heap`.
+pub(crate) const TLAB_COUNTER_FLUSH_BYTES: u64 = 16 * 1024;
 
 impl Tlab {
     const fn empty() -> Self {
-        Self { var: None, holes: VarHoleStash::new(), heap_epoch: 0 }
+        Self {
+            var: None,
+            holes: VarHoleStash::new(),
+            heap_epoch: 0,
+            pending_allocs: 0,
+            pending_bytes: 0,
+            flush_budget: 0,
+        }
     }
 
-    /// True when the TLAB holds no live claims (safe to (re)bind to any heap).
+    /// True when the TLAB holds no live claims or unflushed counters (safe to (re)bind to any heap).
     #[inline]
     pub(crate) fn is_unbound(&self) -> bool {
-        self.var.is_none() && !self.holes.holds_slots()
+        self.var.is_none()
+            && !self.holes.holds_slots()
+            && self.pending_allocs == 0
+            && self.pending_bytes == 0
+    }
+
+    /// Take any buffered counters, resetting local accumulators to zero.
+    #[inline]
+    pub(crate) fn take_pending_counters(&mut self) -> (u64, u64) {
+        let a = self.pending_allocs;
+        let b = self.pending_bytes;
+        self.pending_allocs = 0;
+        self.pending_bytes = 0;
+        (a, b)
     }
 }
 
@@ -141,11 +170,18 @@ pub(crate) fn disarm() {
     TLAB.with(|c| unsafe { (*c.get()).armed = (*c.get()).armed.saturating_sub(1) });
 }
 
-/// True when this thread has an active `VmContext` and should use the TLAB.
+/// Run `f` with a mutable reference to the current thread's TLAB only if armed,
+/// combining the arm check and TLAB access into a single TLS lookup.
 #[inline]
-pub(crate) fn is_armed() -> bool {
-    // SAFETY: plain read of this thread's own cell.
-    TLAB.with(|c| unsafe { (*c.get()).armed > 0 })
+pub(crate) fn try_with_armed_tlab<R>(f: impl FnOnce(&mut Tlab) -> Option<R>) -> Option<R> {
+    // SAFETY: owner-thread-exclusive, non-reentrant (see the `TLAB` docs).
+    TLAB.with(|c| unsafe {
+        let cell = &mut *c.get();
+        if cell.armed == 0 {
+            return None;
+        }
+        f(&mut cell.tlab)
+    })
 }
 
 /// Run `f` with a mutable reference to the current thread's TLAB. Non-reentrant

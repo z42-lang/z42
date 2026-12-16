@@ -39,9 +39,29 @@ impl crate::gc::Heap {
         }
     }
 
+    /// Flush any thread-local buffered TLAB allocation counts into this heap's atomic counters.
+    #[inline]
+    pub(super) fn flush_thread_tlab_counters(&self) {
+        use std::sync::atomic::Ordering;
+        let (allocs, bytes) = crate::gc::tlab::with_current_tlab(|tlab| {
+            if tlab.heap_epoch == self.epoch && (tlab.pending_allocs != 0 || tlab.pending_bytes != 0) {
+                tlab.take_pending_counters()
+            } else {
+                (0, 0)
+            }
+        });
+        if allocs != 0 {
+            self.allocations.fetch_add(allocs, Ordering::Relaxed);
+        }
+        if bytes != 0 {
+            self.used_bytes.fetch_add(bytes, Ordering::Relaxed);
+        }
+    }
+
     /// **add-gc-tlab (option B)**: read the lock-free live `used_bytes` counter.
     #[inline]
     pub(super) fn used_bytes_atomic(&self) -> u64 {
+        self.flush_thread_tlab_counters();
         self.used_bytes.load(std::sync::atomic::Ordering::Relaxed)
     }
 
@@ -67,31 +87,65 @@ impl crate::gc::Heap {
     }
 
     /// **add-gc-tlab (stage 2/3)**: the lock-free counterpart of [`record_alloc`]
-    /// for the TLAB fast path. Bumps the atomic stat counters and (only when a
-    /// sampler is installed, gated by `sampler_active`) fires the alloc sampler.
+    /// for the TLAB fast path. Buffers allocation count and bytes in thread-local
+    /// storage and flushes to the shared atomic counters in batches to eliminate
+    /// cross-core cache-line bouncing on every allocation.
     ///
-    /// **Pressure / auto-collect (fix cross_thread_smoke regression)**: when the
-    /// heap is **unbounded** (`max_bytes` unset — the common production case, and
-    /// the `Heap::default()` scaling benchmark) this stays fully lock-free — no
-    /// pressure work at all. When a heap **limit is set**, it does the accurate
-    /// **per-object** pressure check + deferred-collect arming (same as the locked
-    /// `record_alloc` path). A retire-granularity check alone would miss the
-    /// threshold — small allocs may never fill a chunk nor GC-park, so a bounded
-    /// heap would never auto-collect (regressed `cross_thread_smoke`'s
-    /// `auto_collect_triggers_via_safepoint_no_race`). `max_bytes_atomic` gates
-    /// this lock-free, so the zero-lock fast path is preserved for unbounded heaps.
-    ///
-    /// MUST be called **outside** the TLAB borrow (`with_current_tlab`): the
-    /// bounded path may run `maybe_auto_collect`, whose (unwired) inline-collect
-    /// branch retires the thread TLAB → would re-enter the borrow. Armed heaps are
-    /// always wired (defer, no inline collect), but calling from outside keeps it
-    /// sound regardless.
+    /// MUST be called **outside** the TLAB borrow (`with_current_tlab`).
     pub(super) fn record_alloc_fast(&self, kind_fn: impl FnOnce() -> AllocKind, size: usize) {
         use std::sync::atomic::Ordering;
         crate::gc::to_vm::debug_assert_not_native_parked();
-        self.allocations.fetch_add(1, Ordering::Relaxed);
-        self.used_bytes.fetch_add(size as u64, Ordering::Relaxed);
-        if self.sampler_active.load(Ordering::Relaxed) {
+        let size_u64 = size as u64;
+        let bounded = self.max_bytes_atomic.load(Ordering::Relaxed) != u64::MAX;
+        let sampled = self.sampler_active.load(Ordering::Relaxed);
+
+        if !bounded && !sampled {
+            // Fast path: accumulate into TLS and flush only when `flush_budget` is reached.
+            let flushed = crate::gc::tlab::with_current_tlab(|tlab| {
+                if tlab.heap_epoch != self.epoch {
+                    return Some((1u64, size_u64));
+                }
+                tlab.pending_allocs += 1;
+                tlab.pending_bytes += size_u64;
+                if tlab.pending_bytes < tlab.flush_budget {
+                    return None;
+                }
+                Some(tlab.take_pending_counters())
+            });
+            let Some((allocs, bytes)) = flushed else {
+                return;
+            };
+            self.allocations.fetch_add(allocs, Ordering::Relaxed);
+            let new_used = self.used_bytes.fetch_add(bytes, Ordering::Relaxed) + bytes;
+            let next_at = self.next_collect_at.load(Ordering::Relaxed);
+            let next_budget = next_at
+                .saturating_sub(new_used)
+                .clamp(1, crate::gc::tlab::TLAB_COUNTER_FLUSH_BYTES);
+            crate::gc::tlab::with_current_tlab(|tlab| {
+                if tlab.heap_epoch == self.epoch {
+                    tlab.flush_budget = next_budget;
+                }
+            });
+            if new_used >= next_at {
+                self.maybe_auto_collect();
+            }
+            return;
+        }
+
+        // Bounded heap or active sampler: flush pending counts immediately for exact tracking.
+        let (pending_a, pending_b) = crate::gc::tlab::with_current_tlab(|tlab| {
+            if tlab.heap_epoch == self.epoch {
+                tlab.flush_budget = 0;
+                tlab.take_pending_counters()
+            } else {
+                (0, 0)
+            }
+        });
+        self.allocations.fetch_add(pending_a + 1, Ordering::Relaxed);
+        let new_used = self.used_bytes.fetch_add(pending_b + size_u64, Ordering::Relaxed)
+            + pending_b
+            + size_u64;
+        if sampled {
             let sampler = self.inner.lock().alloc_sampler.clone();
             if let Some(s) = sampler {
                 s(&AllocSample {
@@ -101,13 +155,10 @@ impl crate::gc::Heap {
                 });
             }
         }
-        // Pressure *events* still need a budget to be a fraction of; auto-collect no longer
-        // does (arm-gc-by-default). The gate below is one relaxed load + compare — see
-        // `Heap::next_collect_at` for why it has to be that cheap.
-        if self.max_bytes_atomic.load(Ordering::Relaxed) != u64::MAX {
-            self.check_pressure(size as u64);
+        if bounded {
+            self.check_pressure(size_u64);
         }
-        if self.used_bytes.load(Ordering::Relaxed) >= self.next_collect_at.load(Ordering::Relaxed) {
+        if new_used >= self.next_collect_at.load(Ordering::Relaxed) {
             self.maybe_auto_collect();
         }
     }
@@ -116,7 +167,8 @@ impl crate::gc::Heap {
     /// closures / var blocks). Bump-fills the calling thread's TLAB var claim
     /// lock-free; borrows a fresh chunk (retiring the full one) when needed.
     /// Called for a block whose size class fits a bump chunk. Returns `None` when
-    /// this thread's TLAB holds foreign-heap claims.
+    /// unarmed or when this thread's TLAB holds foreign-heap claims.
+    #[inline]
     fn tlab_alloc_var(
         &self,
         payload: usize,
@@ -124,10 +176,11 @@ impl crate::gc::Heap {
         footprint: usize,
         size_class: u8,
     ) -> Option<crate::object::header::VarGcRef> {
-        crate::gc::tlab::with_current_tlab(|tlab| {
+        crate::gc::tlab::try_with_armed_tlab(|tlab| {
             if tlab.heap_epoch != self.epoch {
                 if tlab.is_unbound() {
                     tlab.heap_epoch = self.epoch;
+                    tlab.flush_budget = 0;
                     tlab.holes.forget_dry();
                 } else {
                     return None;
@@ -157,7 +210,7 @@ impl crate::gc::Heap {
             // A fresh chunk (cap == CHUNK_BYTES) fits any non-oversized footprint,
             // so fill only returns None on a genuinely full reused claim — which
             // the has_room check above already excluded.
-            tlab.var.as_mut().unwrap().fill(payload, footprint, size_class, block_type)
+            tlab.var.as_mut().and_then(|c| c.fill(payload, footprint, size_class, block_type))
         })
     }
 
@@ -176,7 +229,6 @@ impl crate::gc::Heap {
     ) -> (crate::object::header::VarGcRef, bool) {
         let (footprint, size_class) = crate::gc::var_region::class_for_with_limit(payload, self.loh_bytes);
         if size_class != crate::gc::var_region::OVERSIZED_CLASS
-            && crate::gc::tlab::is_armed()
             && !self.strict_oom_atomic.load(std::sync::atomic::Ordering::Relaxed)
         {
             if let Some(vref) = self.tlab_alloc_var(payload, block_type, footprint, size_class) {
@@ -210,11 +262,13 @@ impl crate::gc::Heap {
     pub fn retire_thread_tlab(&self) {
         // add-incremental-major-gc M2a: hand this thread's SATB records to its heap (see gc::satb).
         self.flush_thread_satb();
-        crate::gc::tlab::with_current_tlab(|tlab| {
+        let (pending_a, pending_b) = crate::gc::tlab::with_current_tlab(|tlab| {
             if tlab.heap_epoch != self.epoch {
                 // Not bound to this heap (or already unbound) → nothing of ours.
-                return;
+                return (0, 0);
             }
+            let flushed = tlab.take_pending_counters();
+            tlab.flush_budget = 0;
             let claim = tlab.var.take();
             let holes = Some(&mut tlab.holes).filter(|h| !h.is_empty());
             if claim.is_some() || holes.is_some() {
@@ -228,7 +282,14 @@ impl crate::gc::Heap {
                 }
             }
             tlab.heap_epoch = 0; // unbound
+            flushed
         });
+        if pending_a != 0 {
+            self.allocations.fetch_add(pending_a, std::sync::atomic::Ordering::Relaxed);
+        }
+        if pending_b != 0 {
+            self.used_bytes.fetch_add(pending_b, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// Set the calling thread's TLAB aside in `slot` (native park; see
@@ -236,16 +297,30 @@ impl crate::gc::Heap {
     /// thread-local cell, which is left unbound. The SATB buffer is handed over as on retire.
     pub(crate) fn park_thread_tlab(&self, slot: &crate::gc::tlab::ParkedTlabSlot) {
         self.flush_thread_satb();
-        let parked = crate::gc::tlab::with_current_tlab(|tlab| {
-            if tlab.heap_epoch != self.epoch || (tlab.is_unbound() && tlab.holes.is_empty()) { return None; }
+        let (parked, pending_a, pending_b) = crate::gc::tlab::with_current_tlab(|tlab| {
+            if tlab.heap_epoch != self.epoch {
+                return (None, 0, 0);
+            }
+            let (pa, pb) = tlab.take_pending_counters();
+            tlab.flush_budget = 0;
+            if tlab.var.is_none() && tlab.holes.is_empty() {
+                tlab.heap_epoch = 0;
+                return (None, pa, pb);
+            }
             let p = crate::gc::tlab::ParkedTlab {
                 var: tlab.var.take(),
                 holes: std::mem::take(&mut tlab.holes),
                 heap_epoch: tlab.heap_epoch,
             };
             tlab.heap_epoch = 0; // unbound while parked
-            Some(p)
+            (Some(p), pa, pb)
         });
+        if pending_a != 0 {
+            self.allocations.fetch_add(pending_a, std::sync::atomic::Ordering::Relaxed);
+        }
+        if pending_b != 0 {
+            self.used_bytes.fetch_add(pending_b, std::sync::atomic::Ordering::Relaxed);
+        }
         if let Some(p) = parked {
             // A slot still holding a parked TLAB cannot happen (parks do not nest past the
             // outermost); retire defensively rather than lose it.

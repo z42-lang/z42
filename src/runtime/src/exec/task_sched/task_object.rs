@@ -2,8 +2,21 @@
 use super::{BuiltinError, ObjRef, TaskRuntime, Value};
 use crate::object::store_field_slot;
 
+#[inline]
+fn find_task_field_slot(desc: &crate::object::TypeDesc, name: &str) -> Option<usize> {
+    if desc.fields.len() <= 4 {
+        for (idx, field) in desc.fields.iter().enumerate() {
+            if field.name.as_ref() == name {
+                return Some(idx);
+            }
+        }
+        return None;
+    }
+    desc.field_index.get(name).copied()
+}
+
 pub(super) fn write_task_field(heap: &crate::gc::Heap, task_obj: &ObjRef, name: &str, val: &Value) {
-    let slot = task_obj.type_desc().field_index.get(name).copied();
+    let slot = find_task_field_slot(task_obj.type_desc(), name);
     if let Some(slot) = slot {
         let _ = store_field_slot(heap, task_obj, slot, val);
     }
@@ -11,10 +24,8 @@ pub(super) fn write_task_field(heap: &crate::gc::Heap, task_obj: &ObjRef, name: 
 
 pub(crate) fn read_task_field(task_obj: &ObjRef, name: &str) -> Value {
     let b = task_obj.borrow();
-    b.type_desc
-        .field_index
-        .get(name)
-        .map(|&s| b.field_value(s))
+    find_task_field_slot(&b.type_desc, name)
+        .map(|s| b.field_value(s))
         .unwrap_or(Value::Null)
 }
 
@@ -38,7 +49,7 @@ impl TaskIds {
             let desc = obj.type_desc();
             let slot = match self.layout {
                 Some((prior, slot)) if std::ptr::eq(prior, desc) => Some(slot),
-                _ => desc.field_index.get("_id").copied(),
+                _ => find_task_field_slot(desc, "_id"),
             };
             if let Some(slot) = slot {
                 self.layout = Some((desc, slot));

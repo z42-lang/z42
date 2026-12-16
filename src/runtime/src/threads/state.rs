@@ -1,7 +1,7 @@
 //! Shared mutator coordination state for one VM.
 use parking_lot::{Condvar, Mutex};
 use std::pin::Pin;
-use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize}};
+use std::sync::{Arc, atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering}};
 use crate::vm::VmContext;
 use super::safepoint::GcPhase;
 
@@ -16,6 +16,8 @@ pub struct ThreadState {
     vm_contexts: Mutex<Vec<VmContextPtr>>,
     /// Registration and collector transitions follow the same phase-lock protocol.
     pub(super) gc_phase: Mutex<GcPhase>,
+    /// Lock-free mirror of `gc_phase` (`GcPhase as u8`), updated under `gc_phase` lock.
+    pub(super) gc_phase_fast: AtomicU8,
     pub(super) gc_phase_cv: Condvar,
     /// Parked mutators, excluding the active collector.
     pub(super) parked_count: AtomicUsize,
@@ -29,6 +31,17 @@ pub struct ThreadState {
 }
 
 impl ThreadState {
+    #[inline]
+    pub(super) fn set_gc_phase_locked(&self, guard: &mut GcPhase, next: GcPhase) {
+        *guard = next;
+        self.gc_phase_fast.store(next as u8, Ordering::Release);
+    }
+
+    #[inline]
+    pub(super) fn gc_phase_is_idle_fast(&self) -> bool {
+        self.gc_phase_fast.load(Ordering::Acquire) == GcPhase::Idle as u8
+    }
+
     /// Publish the flag under the report lock so readers wait for the first trace.
     /// Taking the report never reopens this VM for execution.
     pub(crate) fn record_fatal(&self, report: impl FnOnce() -> String) {
@@ -59,6 +72,7 @@ impl ThreadState {
             fatal_report: Mutex::new(None),
             vm_contexts: Mutex::new(Vec::new()),
             gc_phase: Mutex::new(GcPhase::Idle),
+            gc_phase_fast: AtomicU8::new(GcPhase::Idle as u8),
             gc_phase_cv: Condvar::new(),
             parked_count: AtomicUsize::new(0),
             collector_active: AtomicBool::new(false),

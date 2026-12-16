@@ -125,3 +125,43 @@ fn pulse_and_release_one_wake_single_waiter_without_starving_selector_observers(
     drop((w1, w2, w_sel));
 }
 
+
+#[test]
+fn thin_lock_contention_and_async_signal_no_lost_wakeups() {
+    let monitor = Arc::new(Monitor::new());
+    let shared_counter = Arc::new(AtomicUsize::new(0));
+    let threads = 4;
+    let iters = 500;
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            let m = Arc::clone(&monitor);
+            let c = Arc::clone(&shared_counter);
+            s.spawn(move || {
+                let me = ExecOwner::OsThread(std::thread::current().id());
+                for _ in 0..iters {
+                    if m.acquire(me) != super::Acquired::Taken {
+                        m.park_until_held(me);
+                    }
+                    assert_eq!(m.acquire(me), super::Acquired::HeldByCaller);
+                    c.fetch_add(1, Ordering::Relaxed);
+                    assert!(m.release_unchanged(me));
+                }
+            });
+        }
+    });
+    assert_eq!(shared_counter.load(Ordering::Relaxed), threads * iters);
+    assert_eq!(monitor.signal_epoch(), 0);
+
+    // Signal release must bump signal_epoch and wake subscribed waker without lost wakeups.
+    let woken = Arc::new(AtomicUsize::new(0));
+    let waker: Arc<dyn MonitorWaker> = Arc::new(Counter(woken.clone()));
+    let weak = Arc::downgrade(&waker);
+    let epoch = monitor.signal_epoch();
+    assert!(monitor.subscribe_signal_if_epoch(epoch, &weak));
+    let task = ExecOwner::Task(7);
+    assert!(monitor.try_enter_owner(task));
+    assert!(monitor.release(task));
+    assert_eq!(monitor.signal_epoch(), epoch + 1);
+    assert_eq!(woken.load(Ordering::Relaxed), 1);
+    assert!(!monitor.subscribe_signal_if_epoch(epoch, &weak));
+}

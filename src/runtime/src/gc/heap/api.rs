@@ -136,6 +136,13 @@ impl Heap {
     // ── 2. Roots ─────────────────────────────────────────────────────────────
 
     pub fn pin_root(&self, value: Value) -> RootHandle {
+        if self
+            .frame_pin_depth
+            .load(std::sync::atomic::Ordering::Acquire)
+            == 0
+        {
+            return self.persistent_roots.insert(value);
+        }
         let mut i = self.inner.lock();
         let handle = RootHandle(i.next_root_id);
         i.next_root_id += 1;
@@ -198,6 +205,8 @@ impl Heap {
         let mut i = self.inner.lock();
         let depth = i.frame_pins.len() as u32;
         i.frame_pins.push(Vec::new());
+        self.frame_pin_depth
+            .store(i.frame_pins.len() as u32, std::sync::atomic::Ordering::Release);
         FrameMark(depth)
     }
 
@@ -212,6 +221,8 @@ impl Heap {
                 }
             }
         }
+        self.frame_pin_depth
+            .store(i.frame_pins.len() as u32, std::sync::atomic::Ordering::Release);
     }
 
     /// Every root the collector marks first: pinned roots and the targets of strong

@@ -78,7 +78,7 @@ fn pause_guard_drop_notifies_waiters() {
     // next time it checks. (We do it inside a scope so we don't hold the
     // lock when the mutator tries to take it.)
     {
-        *collector.core().threads().gc_phase.lock() = GcPhase::Marking;
+        { let mut g = collector.core().threads().gc_phase.lock(); collector.core().threads().set_gc_phase_locked(&mut g, GcPhase::Marking); }
     }
     go_tx.send(()).expect("go");
 
@@ -95,7 +95,7 @@ fn pause_guard_drop_notifies_waiters() {
     }
 
     // Release.
-    *collector.core().threads().gc_phase.lock() = GcPhase::Idle;
+    { let mut g = collector.core().threads().gc_phase.lock(); collector.core().threads().set_gc_phase_locked(&mut g, GcPhase::Idle); }
     collector.core().threads().gc_phase_cv.notify_all();
     worker.join().expect("worker panicked");
     assert_eq!(collector.core().threads().parked_count.load(Ordering::Acquire), 0);
@@ -173,7 +173,7 @@ fn request_pause_waits_for_other_mutators_to_park() {
     let core2 = collector.core_arc();
 
     // Pre-set phase to Requested so workers see it on first check.
-    *collector.core().threads().gc_phase.lock() = GcPhase::Requested;
+    { let mut g = collector.core().threads().gc_phase.lock(); collector.core().threads().set_gc_phase_locked(&mut g, GcPhase::Requested); }
 
     let w1 = std::thread::spawn(move || {
         let m = VmContext::new_with_core(core1);
@@ -199,7 +199,7 @@ fn request_pause_waits_for_other_mutators_to_park() {
     }
 
     // Release.
-    *collector.core().threads().gc_phase.lock() = GcPhase::Idle;
+    { let mut g = collector.core().threads().gc_phase.lock(); collector.core().threads().set_gc_phase_locked(&mut g, GcPhase::Idle); }
     collector.core().threads().gc_phase_cv.notify_all();
     w1.join().expect("w1 panicked");
     w2.join().expect("w2 panicked");
@@ -329,7 +329,7 @@ fn second_collector_falls_back_to_mutator_park_returns_none() {
 
     // Simulate "another collector is active":
     collector.core().threads().collector_active.store(true, Ordering::Release);
-    *collector.core().threads().gc_phase.lock() = GcPhase::Marking;
+    { let mut g = collector.core().threads().gc_phase.lock(); collector.core().threads().set_gc_phase_locked(&mut g, GcPhase::Marking); }
     go_tx.send(()).expect("go");
 
     // Wait until the worker has parked.
@@ -343,7 +343,7 @@ fn second_collector_falls_back_to_mutator_park_returns_none() {
 
     // Release: clear collector_active + phase = Idle + notify.
     collector.core().threads().collector_active.store(false, Ordering::Release);
-    *collector.core().threads().gc_phase.lock() = GcPhase::Idle;
+    { let mut g = collector.core().threads().gc_phase.lock(); collector.core().threads().set_gc_phase_locked(&mut g, GcPhase::Idle); }
     collector.core().threads().gc_phase_cv.notify_all();
 
     let got_some = worker.join().expect("worker panicked");
@@ -359,7 +359,7 @@ fn requested_phase_parks_mutators() {
     let collector = VmContext::new();
     let _mutator = VmContext::new_with_core(collector.core_arc());
 
-    *collector.core().threads().gc_phase.lock() = GcPhase::Requested;
+    { let mut g = collector.core().threads().gc_phase.lock(); collector.core().threads().set_gc_phase_locked(&mut g, GcPhase::Requested); }
 
     let core = collector.core_arc();
     let handle = std::thread::spawn(move || {
@@ -378,7 +378,7 @@ fn requested_phase_parks_mutators() {
         }
     }
 
-    *collector.core().threads().gc_phase.lock() = GcPhase::Idle;
+    { let mut g = collector.core().threads().gc_phase.lock(); collector.core().threads().set_gc_phase_locked(&mut g, GcPhase::Idle); }
     collector.core().threads().gc_phase_cv.notify_all();
     handle.join().expect("worker panicked");
 }
@@ -555,7 +555,7 @@ fn a_new_context_waits_out_a_stop_the_world_pause() {
 #[test]
 fn a_new_context_may_join_while_a_pause_is_only_requested() {
     let primary = VmContext::new();
-    *primary.core().threads().gc_phase.lock() = GcPhase::Requested;
+    { let mut g = primary.core().threads().gc_phase.lock(); primary.core().threads().set_gc_phase_locked(&mut g, GcPhase::Requested); }
     let core = primary.core_arc();
     std::thread::spawn(move || {
         let ctx = VmContext::new_with_core(core);
@@ -563,7 +563,7 @@ fn a_new_context_may_join_while_a_pause_is_only_requested() {
     })
     .join()
     .expect("registration during Requested must not block");
-    *primary.core().threads().gc_phase.lock() = GcPhase::Idle;
+    { let mut g = primary.core().threads().gc_phase.lock(); primary.core().threads().set_gc_phase_locked(&mut g, GcPhase::Idle); }
 }
 
 // ── P0-16 (gc-strategy-stopgap): a GC request is sticky and reaches every thread ─────────────

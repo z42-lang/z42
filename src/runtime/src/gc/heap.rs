@@ -445,6 +445,7 @@ pub struct Heap {
     loh_bytes: usize,
     inner: Mutex<RcHeapInner>,
     persistent_roots: PersistentRootTable,
+    frame_pin_depth: std::sync::atomic::AtomicU32,
     external_root_scanner: Mutex<Option<ExternalRootScanner>>,
     /// **add-lazy-context-unload**: collectible-context reclaimer hook. `None`
     /// until wired by `VmCore` (tests leave it None → no context reclamation).

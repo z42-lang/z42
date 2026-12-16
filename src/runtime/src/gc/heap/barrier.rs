@@ -199,7 +199,7 @@ mod remembered {
                 if let Some(sample) = sample { sample.finish(set.len(), 0); }
                 return;
             }
-            let dead: std::collections::HashSet<usize> = dead.iter().copied().collect();
+            let dead: rustc_hash::FxHashSet<usize> = dead.iter().copied().collect();
             set.retain(|b| !dead.contains(&b.addr()));
             #[cfg(all(test, z42_test_facade))]
             if let Some(sample) = sample {
