@@ -6,10 +6,29 @@ const { connect } = require('./connection');
 
 let server;
 
+async function showTasks() {
+    const session = vscode.debug.activeDebugSession;
+    if (!vscode.workspace.isTrusted || session?.type !== 'z42' || session.configuration.request !== 'launch') {
+        return vscode.window.showInformationMessage('Start a local z42 debug session to inspect tasks.');
+    }
+    const { tasks, truncated } = await session.customRequest('z42/tasks');
+    if (!tasks.length) return vscode.window.showInformationMessage('No tasks are registered.');
+    return vscode.window.showQuickPick(tasks.map(task => ({
+        label: 'Task ' + task.id,
+        description: task.state + (task.cancelRequested ? ' (cancel requested)' : ''),
+        detail: 'Scope ' + task.scopeId + ' · Waiters ' + task.waiters,
+    })), { title: truncated ? 'z42 tasks (partial snapshot)' : 'z42 tasks', matchOnDescription: true });
+}
+
 function activate(context) {
+    context.subscriptions.push(vscode.commands.registerCommand('z42.showTasks', showTasks));
     context.subscriptions.push(vscode.debug.registerDebugAdapterDescriptorFactory('z42', {
         createDebugAdapterDescriptor(session) {
             if (!vscode.workspace.isTrusted) throw new Error('z42 debugging requires a trusted workspace.');
+            if (session.configuration.request === 'attach') {
+                return new vscode.DebugAdapterExecutable(process.execPath,
+                    [context.asAbsolutePath('remote-dap.js')], { env: { ELECTRON_RUN_AS_NODE: '1' } });
+            }
             const folder = session.workspaceFolder && session.workspaceFolder.uri;
             const executable = vscode.workspace.getConfiguration('z42', folder).get('serverPath', 'z42d');
             return new vscode.DebugAdapterExecutable(executable, ['dbg', '--dap']);

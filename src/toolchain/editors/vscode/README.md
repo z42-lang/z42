@@ -22,6 +22,10 @@ VS Code 扩展提供语法高亮、语言编辑配置、未保存文档的编译
 
 在可信工作区先用 `z42 build` 生成工程的 `.zpkg`。在 **运行和调试** 中选用 z42 调试配置，将 `program` 指向该产物，将 `sourceRoot` 指向工程清单所在目录。使用与构建产物匹配的桌面 SDK。
 
+本地会话通过命令面板的 `z42: Show Tasks` 查看任务 ID、作用域、状态、取消请求与等待者数量。快照最多显示 1024 条记录。异步断点可在调用栈中查看挂起的父帧，在已停线程名中查看当前任务 ID。
+
+远程会话使用 `request: "attach"`，通过随扩展提供的 `remote-dap.js` 接入浏览器 Worker 或原生静态调试宿主。配置和限制见[远程调试指南](https://github.com/z42-lang/z42/tree/main/src/toolchain/editors/remote)。
+
 ## 安装与打包
 
 SDK 用户联网运行 `z42d install vscode`，下载后重启 VS Code。拿到独立 VSIX 后，也可以在 VS Code 的扩展菜单选择 **Install from VSIX…**，或在终端运行以下命令。
