@@ -314,8 +314,7 @@ pub struct DispatchService {
     ) -> ComponentStatus,
 }
 unsafe impl ComponentInterface for DispatchService {
-    // ASCII "z42.svc.disp.v1\0"
-    const ID: InterfaceId = InterfaceId::new(0x7a34322e7376632e646973702e763100);
+    const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.disp.v1");
     const VERSION: u32 = 3;
 }
 

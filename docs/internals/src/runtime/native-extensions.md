@@ -52,6 +52,6 @@ Repl 区分 console 输入与交互终端。PAL 每次调用检查平台和标�
 ### runtime-tier1-registration-table: Tier 1 注册函数表
 
 `interop::install::load_library` 调用无参数的注册入口。Tier 1 类型库在该入口中调用核心导出的
-`z42_register_type`。未向库提供这组符号的宿主可使用自描述模块协议交付兼容的功能。
+`z42_type_register`。未向库提供这组符号的宿主可使用自描述模块协议交付兼容的功能。
 若需支持这种宿主的 Tier 1 类型注册，应先定义可供扩展调用的版本化注册函数表，验证库与宿主的
 符号边界、错误传播和注册上下文，并覆盖现有库的兼容路径。

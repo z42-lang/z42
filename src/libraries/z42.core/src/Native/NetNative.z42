@@ -14,6 +14,14 @@ public static class TcpSocketNative {
     [Native("__tcp_connect")]
     public static extern long Connect(string host, int port, int timeoutMs);
 
+    /// 发起非阻塞连接，返回非阻塞 socket 槽位。
+    [Native("__tcp_connect_start")]
+    public static extern long ConnectStart(string host, int port);
+
+    /// 检查非阻塞连接结果：1 = 已连接，0 = 连接中；失败抛 SocketException。
+    [Native("__tcp_connect_finish")]
+    public static extern int ConnectFinish(long slotId);
+
     /// 绑定并监听，返回监听槽位。reuseAddress → bind 之前设 SO_REUSEADDR。
     [Native("__tcp_listen")]
     public static extern long Listen(string host, int port, bool reuseAddress);
@@ -26,13 +34,34 @@ public static class TcpSocketNative {
     [Native("__tcp_accept")]
     public static extern long Accept(long listenerSlotId);
 
+    /// 非阻塞接受连接：返回新非阻塞 socket 槽位（> 0），无就绪连接返回 -1。
+    [Native("__tcp_listener_try_accept")]
+    public static extern long ListenerTryAccept(long listenerSlotId);
+
+    /// 异步挂起当前任务，等待监听 socket 可读（1）或已关闭（0）。
+    [Native("__tcp_listener_wait_readable")]
+    public static extern async int ListenerWaitReadable(long listenerSlotId);
+
     /// 读入 buffer，返回读到的字节数（0 = 对端已关闭）。
     [Native("__tcp_read")]
     public static extern int Read(long slotId, byte[] buffer, int offset, int count);
 
+    /// 非阻塞读入 buffer：返回读到的字节数（0 = EOF），无数据可读返回 -1。
+    [Native("__tcp_try_read")]
+    public static extern int TryRead(long slotId, byte[] buffer, int offset, int count);
+
     /// 写出 buffer。
     [Native("__tcp_write")]
     public static extern void Write(long slotId, byte[] buffer, int offset, int count);
+
+    /// 非阻塞写出 buffer：返回写出的字节数，发送缓冲满返回 -1。
+    [Native("__tcp_try_write")]
+    public static extern int TryWrite(long slotId, byte[] buffer, int offset, int count);
+
+    /// 异步挂起当前任务，等待 socket 满足 interest（1 = 可读，2 = 可写，3 = 读写）：
+    /// 返回 1 = 就绪，0 = 已关闭，-1 = 超时。
+    [Native("__tcp_wait_io")]
+    public static extern async int WaitIo(long slotId, int interest, int timeoutMs);
 
     /// 关闭 socket。
     [Native("__tcp_close")]
@@ -85,15 +114,35 @@ public static class UdpSocketNative {
     [Native("__udp_send")]
     public static extern int Send(long slotId, byte[] buf, int offset, int count, string remoteHost, int remotePort);
 
+    /// 非阻塞发送数据报：返回发送字节数，WouldBlock 返回 -1。
+    [Native("__udp_try_send")]
+    public static extern int TrySend(long slotId, byte[] buf, int offset, int count, string remoteHost, int remotePort);
+
     /// 收一个数据报，返回 `[byte[] datagram, string remoteHost, long remotePort]`。
     [Native("__udp_recv")]
     public static extern object[] Receive(long slotId);
+
+    /// 非阻塞收一个数据报，返回 `[byte[] datagram, string remoteHost, long remotePort]`，无数据返回 null。
+    [Native("__udp_try_recv")]
+    public static extern object[]? TryReceive(long slotId);
 
     /// 收进调用方缓冲，返回 `[long bytesWritten, string remoteHost, long remotePort]`。
     ///
     /// 超出 `count` 的部分截断。
     [Native("__udp_recv_into")]
     public static extern object[] ReceiveInto(long slotId, byte[] buf, int offset, int count);
+
+    /// 非阻塞收进调用方缓冲；无数据返回 null。
+    ///
+    /// 成功返回 `[long bytesWritten, string remoteHost, long remotePort]`。
+    [Native("__udp_try_recv_into")]
+    public static extern object[]? TryReceiveInto(long slotId, byte[] buf, int offset, int count);
+
+    /// 异步等待 UDP socket 满足指定 I/O 事件。
+    ///
+    /// interest：1 = 可读，2 = 可写，3 = 读写；返回 1 = 就绪，0 = 已关闭，-1 = 超时。
+    [Native("__udp_wait_io")]
+    public static extern async int WaitIo(long slotId, int interest, int timeoutMs);
 
     /// 关闭 socket。
     [Native("__udp_close")]

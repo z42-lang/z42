@@ -9,38 +9,36 @@ using Std.Harness;
 [Test]
 void test_single_send_then_recv_same_thread() {
     var c = new Channel<long>();
-    c.Send(42);
-    long v = c.Recv();
+    sync c.Send(42);
+    long v = sync c.Recv();
     Assert.Equal((long)42, v);
 }
 
 [Test]
 void test_multi_send_recv_fifo_order() {
     var c = new Channel<long>();
-    c.Send(1);
-    c.Send(2);
-    c.Send(3);
-    Assert.Equal((long)1, c.Recv());
-    Assert.Equal((long)2, c.Recv());
-    Assert.Equal((long)3, c.Recv());
+    sync c.Send(1);
+    sync c.Send(2);
+    sync c.Send(3);
+    Assert.Equal((long)1, sync c.Recv());
+    Assert.Equal((long)2, sync c.Recv());
+    Assert.Equal((long)3, sync c.Recv());
 }
 
 [Test]
-void test_try_recv_empty_returns_discriminator_1() {
+void test_try_recv_empty_returns_false() {
     var c = new Channel<long>();
-    object[] result = c.TryRecv();
-    long kind = (long)result[0];
-    Assert.Equal((long)1, kind);  // 1 = empty
+    long v = -1;
+    Assert.False(c.TryRecv(ref v));
+    Assert.False(c.IsClosed());
 }
 
 [Test]
 void test_try_recv_with_pending_returns_value() {
     var c = new Channel<long>();
-    c.Send(99);
-    object[] result = c.TryRecv();
-    long kind = (long)result[0];
-    Assert.Equal((long)0, kind);  // 0 = ok
-    long v = (long)result[1];
+    sync c.Send(99);
+    long v = 0;
+    Assert.True(c.TryRecv(ref v));
     Assert.Equal((long)99, v);
 }
 
@@ -54,7 +52,7 @@ void test_producer_consumer_hand_off_across_threads() {
     Thread producer = Thread.Start(() => {
         int i = 0;
         while (i < 5) {
-            HandOff.Pipe.Send((long)i);
+            sync HandOff.Pipe.Send((long)i);
             i = i + 1;
         }
     });
@@ -62,7 +60,7 @@ void test_producer_consumer_hand_off_across_threads() {
     long sum = 0;
     int j = 0;
     while (j < 5) {
-        sum = sum + HandOff.Pipe.Recv();
+        sum = sum + sync HandOff.Pipe.Recv();
         j = j + 1;
     }
     producer.Join();

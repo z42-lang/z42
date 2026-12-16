@@ -240,3 +240,55 @@ pub(crate) mod time {
         TICK.fetch_add(1, Ordering::Relaxed)
     }
 }
+
+#[cfg(not(any(all(unix, not(target_arch = "wasm32")), windows)))]
+pub(crate) mod io {
+    use std::io;
+    use std::net::{TcpListener, TcpStream, UdpSocket};
+    use std::time::Duration;
+
+    use crate::pal::io::{Interest, IoEvent, RawIoHandle};
+
+    pub(crate) fn is_supported() -> bool {
+        false
+    }
+
+    pub(crate) fn tcp_stream_handle(_: &TcpStream) -> RawIoHandle {
+        RawIoHandle(0)
+    }
+
+    pub(crate) fn tcp_listener_handle(_: &TcpListener) -> RawIoHandle {
+        RawIoHandle(0)
+    }
+
+    pub(crate) fn udp_socket_handle(_: &UdpSocket) -> RawIoHandle {
+        RawIoHandle(0)
+    }
+
+    pub(crate) struct OsPoller;
+
+    impl OsPoller {
+        pub(crate) fn new() -> io::Result<Self> {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "non-blocking I/O poller is not supported on this platform",
+            ))
+        }
+
+        pub(crate) fn arm(&self, _: RawIoHandle, _: u64, _: Interest) -> io::Result<()> {
+            Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
+        }
+
+        pub(crate) fn deregister(&self, _: RawIoHandle) -> io::Result<()> {
+            Ok(())
+        }
+
+        pub(crate) fn wake(&self) -> io::Result<()> {
+            Ok(())
+        }
+
+        pub(crate) fn poll(&self, _: &mut Vec<IoEvent>, _: Option<Duration>) -> io::Result<usize> {
+            Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
+        }
+    }
+}

@@ -46,7 +46,7 @@ typedef enum Z42ExecMode {
     Z42_EXEC_MODE_AOT     = 3
 } Z42ExecMode;
 
-typedef void (*Z42WriteSink)(const char* bytes, size_t length, void* user_data);
+typedef void (*Z42WriteSinkFn)(const char* bytes, size_t length, void* user_data);
 
 typedef struct Z42HostConfig {
     uint32_t      abi_version;        /* 必须 == Z42_HOST_ABI_VERSION */
@@ -54,8 +54,8 @@ typedef struct Z42HostConfig {
 
     Z42ExecMode   exec_mode;
 
-    Z42WriteSink  stdout_sink;        /* NULL = 真 stdout */
-    Z42WriteSink  stderr_sink;        /* NULL = 真 stderr */
+    Z42WriteSinkFn  stdout_sink;        /* NULL = 真 stdout */
+    Z42WriteSinkFn  stderr_sink;        /* NULL = 真 stderr */
     void*         sink_user_data;
 
     Z42FileResolverFn file_resolver;
@@ -237,8 +237,8 @@ Z42HostStatus z42_host_shutdown(Z42HostRef host);
 iOS / Android / wasm 没有真 stdout，必须重定向。
 
 ```c
-Z42HostStatus z42_host_set_stdout_sink(Z42HostRef host, Z42WriteSink sink, void* user_data);
-Z42HostStatus z42_host_set_stderr_sink(Z42HostRef host, Z42WriteSink sink, void* user_data);
+Z42HostStatus z42_host_set_stdout_sink(Z42HostRef host, Z42WriteSinkFn sink, void* user_data);
+Z42HostStatus z42_host_set_stderr_sink(Z42HostRef host, Z42WriteSinkFn sink, void* user_data);
 ```
 
 对外行为：
@@ -263,12 +263,12 @@ Z42HostStatus z42_host_set_stderr_sink(Z42HostRef host, Z42WriteSink sink, void*
 
 | 请求类型 | 示例 |
 |---|---|
-| `Z42_FILE_ZPKG` | `z42.core.zpkg`、包依赖清单指定的 `.zpkg` |
-| `Z42_FILE_ZBC` | 依赖清单指定的 `.zbc` |
-| `Z42_FILE_RUNTIME_CONFIG` | `app.runtimeconfig.toml` |
+| `Z42_FILE_KIND_ZPKG` | `z42.core.zpkg`、包依赖清单指定的 `.zpkg` |
+| `Z42_FILE_KIND_ZBC` | 依赖清单指定的 `.zbc` |
+| `Z42_FILE_KIND_RUNTIME_CONFIG` | `app.runtimeconfig.toml` |
 
-回调同步使用借用的 request 和 writer。启动请求在调用线程上执行，运行期加载包的依赖时可在 VM 执行线程上调用。找到文件时调用一次 `z42_file_write`，它在返回前复制字节。
-写入成功后返回 `Z42_FILE_FOUND`，找不到返回 `Z42_FILE_NOT_FOUND`，读取或写入失败返回 `Z42_FILE_ERROR`。
+回调同步使用借用的 request 和 writer。启动请求在调用线程上执行，运行期加载包的依赖时可在 VM 执行线程上调用。找到文件时调用一次 `z42_host_file_write`，它在返回前复制字节。
+写入成功后返回 `Z42_FILE_STATUS_FOUND`，找不到返回 `Z42_FILE_STATUS_NOT_FOUND`，读取或写入失败返回 `Z42_FILE_STATUS_ERROR`。
 回调负责来源及搜索顺序。回调报告缺失时，该文件保持未解析。读取失败或无效字节会使当前加载失败。
 
 每次按名称加载程序都会在装配前读取对应的应用侧车。侧车的 `[runtime]` 和 `[properties]` 属于这次创建的 VM，并由它的 worker 共享。
@@ -311,11 +311,11 @@ static int32_t resolve_file(const Z42FileRequest* request,
     const HostFile* files = user_data;  /* 以 name == NULL 结束 */
     for (; files->name != NULL; ++files) {
         if (strcmp(request->file_name, files->name) == 0) {
-            return z42_file_write(writer, files->bytes, files->length) == Z42_HOST_OK
-                ? Z42_FILE_FOUND : Z42_FILE_ERROR;
+            return z42_host_file_write(writer, files->bytes, files->length) == Z42_HOST_OK
+                ? Z42_FILE_STATUS_FOUND : Z42_FILE_STATUS_ERROR;
         }
     }
-    return Z42_FILE_NOT_FOUND;
+    return Z42_FILE_STATUS_NOT_FOUND;
 }
 ```
 
@@ -327,26 +327,26 @@ static int32_t resolve_file(const Z42FileRequest* request,
 
 选择目标 Runtime 包，按包内 `manifest.toml` 提供的归档顺序、链接参数和初始化入口链接。组件、核心和共享库使用同一构建的产物。各平台的链接方式、文件名和可用组件见 [workload 文档](https://github.com/z42-lang/z42/blob/main/src/toolchain/workload/README.md)。
 
-桌面动态 Core 需要同包的 `z42_interp`。直接链接共享库时，加载程序前通过 `z42_component_register_shared(Z42_COMPONENT_INTERP, z42_interp_init)` 登记。桌面静态归档、移动端及 WASM 的 Core 提供内置解释执行。移动端及 WASM 的静态 Core 也可登记独立的解释器分派组件。静态宿主在加载程序前调用 `z42_linked_components_init()` 登记归档携带的后端。自行组合时，若目标支持 JIT 且已链接 JIT 归档，可显式登记其工厂。
+桌面动态 Core 需要同包的 `z42_interp`。直接链接共享库时，加载程序前通过 `z42_component_register_shared(Z42_COMPONENT_ID_INTERP, z42_interp_init)` 登记。桌面静态归档、移动端及 WASM 的 Core 提供内置解释执行。移动端及 WASM 的静态 Core 也可登记独立的解释器分派组件。静态宿主在加载程序前调用 `z42_component_init_linked()` 登记归档携带的后端。自行组合时，若目标支持 JIT 且已链接 JIT 归档，可显式登记其工厂。
 
 ```c
 #include <z42.h>
 uint32_t status = z42_component_register_static(
-    Z42_COMPONENT_JIT, z42_jit_init);
+    Z42_COMPONENT_ID_JIT, z42_jit_init);
 ```
 
-直接链接共享组件时使用 `z42_component_register_shared`。组件工厂及其回调须在整个进程期间有效。空工厂返回 `Z42_COMPONENT_INVALID_ARGUMENT`，冲突登记返回 `Z42_COMPONENT_ERROR`，重复登记同一个工厂返回 `Z42_COMPONENT_OK`。登记不改写宿主错误槽，运行时在装配时校验构建身份和 ABI。默认静态组合的初始化入口由包清单给出。
+直接链接共享组件时使用 `z42_component_register_shared`。组件工厂及其回调须在整个进程期间有效。空工厂返回 `Z42_COMPONENT_STATUS_INVALID_ARGUMENT`，冲突登记返回 `Z42_COMPONENT_STATUS_ERROR`，重复登记同一个工厂返回 `Z42_COMPONENT_STATUS_OK`。登记不改写宿主错误槽，运行时在装配时校验构建身份和 ABI。默认静态组合的初始化入口由包清单给出。
 
-原生模块通过 `z42_native_register_static` 或 `z42_native_register_shared` 登记模块自注册入口（`Z42NativeModuleEntry`）。下面以静态组装的压缩模块为例。
+原生模块通过 `z42_native_register_static` 或 `z42_native_register_shared` 登记模块自注册入口（`Z42NativeModuleEntryFn`）。下面以静态组装的压缩模块为例。
 
 ```c
 uint32_t status = z42_native_register_static(
     "z42_compression", z42_compression_module);
 ```
 
-入口函数无参返回模块自身的 `const Z42NativeModule*` 描述符（动态库按统一命名 `z42_<short>_module` 导出同名入口，与静态链接共用同一自注册协议）。入口及其返回的描述符与函数表须在整个进程期间有效。登记时只记录入口指针而不立即调用，运行时在每个 VM 首次激活模块时调用入口并检查来源策略和 ABI。逻辑库名为空、包含路径分隔符、入口为空或登记冲突返回 `Z42_NATIVE_ERROR`。相同提供方重复登记返回 `Z42_NATIVE_OK`。原生模块的状态码独立于宿主错误槽。
+入口函数无参返回模块自身的 `const Z42NativeModule*` 描述符（动态库按统一命名 `z42_<short>_module` 导出同名入口，与静态链接共用同一自注册协议）。入口及其返回的描述符与函数表须在整个进程期间有效。登记时只记录入口指针而不立即调用，运行时在每个 VM 首次激活模块时调用入口并检查来源策略和 ABI。逻辑库名为空、包含路径分隔符、入口为空或登记冲突返回 `Z42_NATIVE_STATUS_ERROR`。相同提供方重复登记返回 `Z42_NATIVE_STATUS_OK`。原生模块的状态码独立于宿主错误槽。
 
-CPU 采样和堆分析由可选的 profiler 组件提供。静态组装时按需调用 `z42_component_register_static(Z42_COMPONENT_PROFILER, z42_profiler_init)`。CPU 采样在执行前检查组件，堆快照和保留查询在首次使用时检查。组件缺失或不兼容时报告错误。普通执行、GC 控制和运行时计数可以独立使用。
+CPU 采样和堆分析由可选的 profiler 组件提供。静态组装时按需调用 `z42_component_register_static(Z42_COMPONENT_ID_PROFILER, z42_profiler_init)`。CPU 采样在执行前检查组件，堆快照和保留查询在首次使用时检查。组件缺失或不兼容时报告错误。普通执行、GC 控制和运行时计数可以独立使用。
 
 ---
 
@@ -358,9 +358,9 @@ iOS、iOS 模拟器、Android 和 browser-wasm 运行时包提供以下组合。
 
 | 组件 | 可选归档 | 静态登记 |
 |---|---|---|
-| 解释器分派 | `native/libz42_interp.a` | `Z42_COMPONENT_INTERP`、`z42_interp_init` |
-| 堆分析 | `native/libz42_profiler.a` | `Z42_COMPONENT_PROFILER`、`z42_profiler_init` |
-| 调试 | `native/libz42_debugger.a` | `Z42_COMPONENT_DEBUGGER`、`z42_debugger_init` |
+| 解释器分派 | `native/libz42_interp.a` | `Z42_COMPONENT_ID_INTERP`、`z42_interp_init` |
+| 堆分析 | `native/libz42_profiler.a` | `Z42_COMPONENT_ID_PROFILER`、`z42_profiler_init` |
+| 调试 | `native/libz42_debugger.a` | `Z42_COMPONENT_ID_DEBUGGER`、`z42_debugger_init` |
 
 在创建宿主前调用 `z42_component_register_static` 登记选中的工厂。注册解释器后，顶层解释帧通过该组件调度，执行状态和指令实现由 Core 管理。未注册时使用内置分派。SDK 的开发归档无需复制进应用。
 

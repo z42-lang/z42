@@ -16,8 +16,7 @@ pub struct CodegenService {
         unsafe extern "C" fn(out_span: *mut HelperSymbolSpan) -> ComponentStatus,
 }
 unsafe impl ComponentInterface for CodegenService {
-    // ASCII "z42.svc.codegen1"
-    const ID: InterfaceId = InterfaceId::new(0x7a34322e7376632e636f646567656e31);
+    const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.cgen.v1");
     const VERSION: u32 = 1;
 }
 

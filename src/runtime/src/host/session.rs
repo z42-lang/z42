@@ -193,7 +193,7 @@ struct HostDebug {
 }
 
 #[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
-pub(super) type BreakpointCallback = unsafe extern "C" fn(usize, *const u8, usize, u32, u32, *const u8, usize);
+pub(super) type BreakpointCallback = z42_abi::host::Z42BreakpointFn;
 
 #[cfg(all(feature = "static-embedding", feature = "debugger-hooks", not(target_arch = "wasm32")))]
 pub(super) fn remote_debug(token: Token, config: crate::vm::program::RemoteDebug) -> Result<()> {

@@ -5,7 +5,7 @@ use core::ffi::c_void;
 use z42_abi::component::{
     ApiHeader, BaselineEngineApi, ComponentDescriptor, ComponentInterface, ComponentStatus,
     IdSpan, InterfaceId, AbiInterfaceRef, InterfaceSpan, InterfaceSpec, ServiceLocator,
-    CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, INTERP_COMPONENT,
+    CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, Z42_COMPONENT_ID_INTERP,
 };
 use z42_abi::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiValue, EngineHandle, FuncHandle, InstanceHandle,
@@ -166,7 +166,7 @@ static INTERFACES: [InterfaceSpec; 1] = [InterfaceSpec::of::<BaselineEngineApi>(
 static DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
     header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),
     build_id: CABI_COMPONENT_BUILD_ID,
-    id: INTERP_COMPONENT,
+    id: Z42_COMPONENT_ID_INTERP,
     dependencies: IdSpan::EMPTY,
     interfaces: InterfaceSpan {
         data: INTERFACES.as_ptr(),

@@ -357,3 +357,129 @@ fn os_errors_map_to_dotnet_socket_error_codes() {
     let os_timeout = crate::pal::net::timed_out_error().unwrap();
     assert_eq!(socket_error_code(&os_timeout), code::TIMED_OUT);
 }
+
+#[test]
+fn nonblocking_tcp_and_udp_try_ops_round_trip() {
+    let ctx = ctx();
+    let (l, port) = listen(&ctx);
+    // Listener has no pending connection yet -> -1 (WouldBlock).
+    assert_eq!(int(&ctx, "__tcp_listener_try_accept", &[Value::I64(l)]), -1);
+
+    let c = int(&ctx, "__tcp_connect_start", &[s("127.0.0.1"), Value::I64(port)]);
+    assert!(c > 0);
+    let mut a = -1;
+    assert!(wait_until(|| {
+        a = int(&ctx, "__tcp_listener_try_accept", &[Value::I64(l)]);
+        a > 0
+    }));
+    assert!(wait_until(|| int(&ctx, "__tcp_connect_finish", &[Value::I64(c)]) == 1));
+
+    // Nothing written yet -> TryRead returns -1 (WouldBlock).
+    let rbuf = bytes(&ctx, 16);
+    let _pin_r = ctx.heap().pin_root(rbuf);
+    assert_eq!(int(&ctx, "__tcp_try_read", &[Value::I64(a), rbuf, Value::I64(0), Value::I64(16)]), -1);
+
+    let wbuf = ctx.heap().alloc_bytes(b"hello".to_vec());
+    let _pin_w = ctx.heap().pin_root(wbuf);
+    assert_eq!(int(&ctx, "__tcp_try_write", &[Value::I64(c), wbuf, Value::I64(0), Value::I64(5)]), 5);
+
+    let mut got = -1;
+    assert!(wait_until(|| {
+        got = int(&ctx, "__tcp_try_read", &[Value::I64(a), rbuf, Value::I64(0), Value::I64(16)]);
+        got > 0
+    }));
+    assert_eq!(got, 5);
+    call(&ctx, "__tcp_close", &[Value::I64(c)]).unwrap();
+    call(&ctx, "__tcp_close", &[Value::I64(a)]).unwrap();
+    call(&ctx, "__tcp_listener_close", &[Value::I64(l)]).unwrap();
+
+    // UDP non-blocking TryReceive / TryReceiveInto / TrySend round-trip.
+    let rx = int(&ctx, "__udp_bind", &[s("127.0.0.1"), Value::I64(0)]);
+    let tx = int(&ctx, "__udp_bind", &[s("127.0.0.1"), Value::I64(0)]);
+    let uport = int(&ctx, "__udp_local_port", &[Value::I64(rx)]);
+    assert_eq!(val(&ctx, "__udp_try_recv", &[Value::I64(rx)]), Value::Null);
+    assert_eq!(
+        val(&ctx, "__udp_try_recv_into", &[Value::I64(rx), rbuf, Value::I64(0), Value::I64(16)]),
+        Value::Null
+    );
+
+    assert_eq!(
+        int(&ctx, "__udp_try_send", &[Value::I64(tx), wbuf, Value::I64(0), Value::I64(5), s("127.0.0.1"), Value::I64(uport)]),
+        5
+    );
+    let mut recvd = Value::Null;
+    assert!(wait_until(|| {
+        recvd = val(&ctx, "__udp_try_recv_into", &[Value::I64(rx), rbuf, Value::I64(0), Value::I64(16)]);
+        !matches!(recvd, Value::Null)
+    }));
+    let Value::Array(arr) = recvd else { panic!("expected udp recv_into array") };
+    assert_eq!(arr.borrow().get_boxed(0), Value::I64(5));
+    call(&ctx, "__udp_close", &[Value::I64(rx)]).unwrap();
+    call(&ctx, "__udp_close", &[Value::I64(tx)]).unwrap();
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn task_runtime_wait_io_wakes_on_readiness_close_and_timeout() {
+    use crate::exec::async_cont::StepInput;
+    use crate::metadata::Module;
+    use crate::pal::io::{tcp_listener_handle, Interest};
+    use std::net::{TcpListener, TcpStream};
+
+    let ctx = ctx();
+    let module = Module::new(
+        crate::zpkg::image::ModuleData {
+            name: "io_wait_test".into(),
+            string_pool: vec![],
+            classes: vec![],
+            func_index: Default::default(),
+        },
+        vec![],
+        Default::default(),
+    );
+    let rt = Arc::clone(&ctx.core().exec().task_runtime);
+    let reactor = Arc::clone(&ctx.core().exec().io_reactor);
+
+    // 1. Readiness wakeup via WaitSlot.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let reg = reactor.register(tcp_listener_handle(&listener)).unwrap();
+
+    assert_eq!(rt.wait_io(&ctx, &module, &reg, Interest::READABLE, 0).unwrap(), 1);
+    let (parked_cont, _) = ctx.exec().take_async_cont().expect("should have parked WaitSlot");
+    let slot_id = crate::object::continuation_meta(&parked_cont).unwrap().wait_slot_id;
+    assert!(slot_id != 0);
+
+    let _client = TcpStream::connect(addr).unwrap();
+    assert!(wait_until(|| {
+        matches!(
+            rt.resolve_wait_slot_input_for_test(&ctx, &module, slot_id),
+            Some(StepInput::Value(Value::I64(1)))
+        )
+    }));
+    let _ = listener.accept();
+
+    // 2. Per-operation socket timeout returns -1 (not ambient TimeoutException).
+    assert_eq!(rt.wait_io(&ctx, &module, &reg, Interest::READABLE, 25).unwrap(), 1);
+    let (parked_to, _) = ctx.exec().take_async_cont().expect("should have parked timed WaitSlot");
+    let to_slot = crate::object::continuation_meta(&parked_to).unwrap().wait_slot_id;
+    assert!(wait_until(|| {
+        rt.poll_timers();
+        matches!(
+            rt.resolve_wait_slot_input_for_test(&ctx, &module, to_slot),
+            Some(StepInput::Value(Value::I64(-1)))
+        )
+    }));
+
+    // 3. Handle close while waiting returns 0 immediately.
+    assert_eq!(rt.wait_io(&ctx, &module, &reg, Interest::READABLE, 0).unwrap(), 1);
+    let (parked_cl, _) = ctx.exec().take_async_cont().expect("should have parked close WaitSlot");
+    let cl_slot = crate::object::continuation_meta(&parked_cl).unwrap().wait_slot_id;
+    reg.close();
+    assert!(matches!(
+        rt.resolve_wait_slot_input_for_test(&ctx, &module, cl_slot),
+        Some(StepInput::Value(Value::I64(0)))
+    ));
+}
+

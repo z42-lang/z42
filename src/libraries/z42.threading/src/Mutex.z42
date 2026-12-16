@@ -1,9 +1,10 @@
 namespace Std.Threading;
 
 
-/// 锁包着数据的互斥原语：被保护的值放在 Mutex<T> 内部，经 Lock / Read / Update 回调访问。
+/// 锁包着数据的异步互斥原语：被保护的值放在 Mutex<T> 内部，经 Lock / Read / Update 回调访问。
 ///
-/// 没有 Acquire / Release，Lock 自己配对；不可重入，重入抛 LockRecursionException。
+/// 无争用时零分配同步快路径直过，有争用时挂起当前异步任务而不阻塞载体线程；
+/// 同步代码可用 `sync m.Lock(...)` 或非阻塞 `TryLock`。不可重入，同任务/同线程重入抛 LockRecursionException。
 public class Mutex<T> {
     private object _mon;
     // 值存在普通字段 _value 里（对 GC 可见）；运行时只提供锁（MonitorNative），不存值。
@@ -15,29 +16,40 @@ public class Mutex<T> {
         this._value = initial;
     }
 
-    /// 取锁 → 用当前值调用 body → 把 body 的返回值写回 → 放锁。
+    /// 异步取锁 → 用当前值调用 body → 把返回值写回 → 放锁。
     ///
-    /// 整段对其他线程的 Lock / Read / Update 是原子的。
-    /// 需要带出结果时使用 Read 或 Update。
-    public void Lock(Func<T, T> body) {
-        // try/finally：body 抛异常时写回被跳过（值不变），锁照样释放。
-        MonitorNative.Enter(this._mon);
+    /// 整段对其他任务/线程的 Lock / Read / Update 互斥；body 抛异常时值不变且照常放锁。
+    public async void Lock(Func<T, T> body) {
+        await MonitorNative.EnterAsync(this._mon);
         try {
             this._value = body(this._value);
         } finally {
-            MonitorNative.Exit(this._mon);
+            MonitorNative.ExitOne(this._mon);
         }
+    }
+
+    /// 非阻塞尝试取锁并执行 body；锁被占用时立刻返回 false 且不调用 body。
+    public bool TryLock(Func<T, T> body) {
+        if (!MonitorNative.TryEnter(this._mon)) {
+            return false;
+        }
+        try {
+            this._value = body(this._value);
+        } finally {
+            MonitorNative.ExitOne(this._mon);
+        }
+        return true;
     }
 
     /// 在排他锁内读取当前值并返回 body 的结果，不替换被保护的值。
     ///
     /// 引用类型的内部修改不会被限制；body 抛异常时仍释放锁并传播原异常。
-    public TResult Read<TResult>(Func<T, TResult> body) {
-        MonitorNative.Enter(this._mon);
+    public async TResult Read<TResult>(Func<T, TResult> body) {
+        await MonitorNative.EnterAsync(this._mon);
         try {
             return body(this._value);
         } finally {
-            MonitorNative.Exit(this._mon);
+            MonitorNative.ExitUnchanged(this._mon);
         }
     }
 
@@ -45,14 +57,14 @@ public class Mutex<T> {
     ///
     /// body 返回二元组 (新状态, 结果)，将 Item1 写回并返回 Item2。
     /// body 抛异常时不执行字段写回，释放锁并传播原异常；已发生的引用对象内部修改不回滚。
-    public TResult Update<TResult>(Func<T, (T, TResult)> body) {
-        MonitorNative.Enter(this._mon);
+    public async TResult Update<TResult>(Func<T, (T, TResult)> body) {
+        await MonitorNative.EnterAsync(this._mon);
         try {
             (next, result) = body(this._value);
             this._value = next;
             return result;
         } finally {
-            MonitorNative.Exit(this._mon);
+            MonitorNative.ExitOne(this._mon);
         }
     }
 }

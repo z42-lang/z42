@@ -232,7 +232,7 @@ fn jit_suspend_inside_try_catch_bypasses_catch_and_resumes_cleanly() {
     unsafe {
         crate::components::bridge::test_bind_execution(
             &vm,
-            Some((crate::components::abi::JIT_COMPONENT, z42_jit::z42_jit_init)),
+            Some((crate::components::abi::Z42_COMPONENT_ID_JIT, z42_jit::z42_jit_init)),
         )
         .expect("bind optimizing engine");
     }
@@ -566,7 +566,7 @@ fn jit_promoted_int_and_float_regs_survive_async_suspend_and_copy() {
     unsafe {
         crate::components::bridge::test_bind_execution(
             &vm,
-            Some((crate::components::abi::JIT_COMPONENT, z42_jit::z42_jit_init)),
+            Some((crate::components::abi::Z42_COMPONENT_ID_JIT, z42_jit::z42_jit_init)),
         )
         .expect("bind optimizing engine");
     }
@@ -680,7 +680,7 @@ fn jit_resume_entry_handles_multi_site_loop_and_re_suspend() {
     unsafe {
         crate::components::bridge::test_bind_execution(
             &vm,
-            Some((crate::components::abi::JIT_COMPONENT, z42_jit::z42_jit_init)),
+            Some((crate::components::abi::Z42_COMPONENT_ID_JIT, z42_jit::z42_jit_init)),
         )
         .expect("bind optimizing engine");
     }

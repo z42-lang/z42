@@ -406,7 +406,7 @@ blob）、`transient_arena`（`Ref`/`PinnedView`/`StructRefHeap` 的 payload）�
 **Native interop 入口**：`interop::register_native_type(ctx, Arc<RegisteredType>)` /
 `resolve_native_type(ctx, module, name)` / `loader::load_library(ctx, path)`；后者打开 `.dylib`
 /`.so`/`.dll` 并调用其 `<basename>_register` 入口（约定）让 native 库通过
-`z42_register_type` 把类型推入 `native_types`。栈底帧 push 时安装 thread-local
+`z42_type_register` 把类型推入 `native_types`。栈底帧 push 时安装 thread-local
 `CURRENT_VM`（见上「寄存器池、引擎入口 guard、frame_id」）让 native callback 能找回 VM；详见 `exec::VmGuard`。
 
 ---
@@ -603,13 +603,13 @@ LoadedProgram::invoke_index → exec::invoke_mode（按宿主选择的执行模�
 | host 模块 ↔ `VmContext` | `host::session` 持有宿主会话配置与句柄注册表；每个模块句柄拥有一个 `LoadedProgram` 及其独立 `VmContext`。`SessionConfig::load_options` 传入 VFS、resolver、预加载策略与执行模式，经 `LoadedProgram::load_bytes` → `load::prepare` → `program_builder::build` 完成装配。首次调用准备与执行访问屏障由程序调用入口统一负责，实际后端由 `exec::invoke_mode` 按加载时选定的模式分发 |
 | stdout / stderr | C 函数指针或 Rust 闭包装进会话持有的 `pal::console::HostSinks`，会话加载的每个 `VmCore` 克隆同一单元；`corelib/io` 按 VM 取 sink 路由输出，运行该 VM 的任何线程都写同一组回调，`set_*_sink` 替换槽位即对已加载程序生效 |
 | panic 隔离 | 每个 `extern "C"` 入口经 `host::guard()` `catch_unwind` 兜底，panic → `Z42_HOST_ERR_INTERNAL` |
-| 错误诊断 | 宿主 C 适配层维护本线程的错误槽，消费入口为 `host::z42_host_last_error`。Tier 1 原生调用通过 `z42_last_error` 读取自己的错误槽。 |
+| 错误诊断 | 宿主 C 适配层维护本线程的错误槽，消费入口为 `host::z42_host_last_error`。Tier 1 原生调用通过 `z42_type_last_error` 读取自己的错误槽。 |
 
 ### 与 `crate::interop` 的边界
 
 | 方向 | 模块 | 解决问题 |
 |------|------|---------|
-| native 代码 → 注册类型/方法 | `crate::interop` (`z42_register_type` 等) | 扩展语言（CPython C 扩展类比） |
+| native 代码 → 注册类型/方法 | `crate::interop` (`z42_type_register` 等) | 扩展语言（CPython C 扩展类比） |
 | 宿主 app → 启动 VM | `crate::host` (`z42_host_initialize` 等) | 嵌入运行时（CoreCLR `coreclrhost.h` 类比） |
 
 两者复用 `z42_abi::Z42Value` / `Z42Args` / `Z42Error` 类型，互不调用对方。

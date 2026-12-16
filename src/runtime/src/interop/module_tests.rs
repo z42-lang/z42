@@ -21,8 +21,8 @@ fn competing_state_destructors_run_outside_the_instance_registry_lock() {
         drop(unsafe { Box::from_raw(value.cast::<u8>()) });
         DROPS.fetch_add(1, Ordering::SeqCst);
     }
-    static ENTRIES: &[abi::Function] = &[function("__race", &[], abi::VOID, 0, void)];
-    static RACE: abi::Module = abi::Module { name: abi::Text::new("native.race"), functions: ENTRIES.as_ptr(),
+    static ENTRIES: &[abi::Z42NativeFunction] = &[function("__race", &[], abi::Z42_NATIVE_VALUE_VOID, 0, void)];
+    static RACE: abi::Z42NativeModule = abi::Z42NativeModule { name: abi::Z42NativeText::new("native.race"), functions: ENTRIES.as_ptr(),
         function_count: 1, create_state: Some(create), destroy_state: Some(destroy), ..MODULE };
     let ctx = VmContext::new();
     unsafe { crate::interop::register_native_module(&ctx, &RACE) }.unwrap();
@@ -50,7 +50,7 @@ unsafe extern "C" fn destroy(state: *mut c_void) {
     drop(unsafe { Box::from_raw(state.cast::<AtomicI64>()) });
     DROPPED.fetch_add(1, Ordering::SeqCst);
 }
-unsafe extern "C" fn count(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn count(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe {
         sdk::dispatch(raw, |call| {
             Ok(NativeValue::I64(
@@ -59,25 +59,25 @@ unsafe extern "C" fn count(raw: *mut abi::Call) -> u32 {
         })
     }
 }
-unsafe extern "C" fn echo(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn echo(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe { sdk::dispatch(raw, |call| Ok(NativeValue::Str(call.text(0)?))) }
 }
-unsafe extern "C" fn void(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn void(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe { sdk::dispatch(raw, |_| Ok(NativeValue::Void)) }
 }
-unsafe extern "C" fn null(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn null(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe { sdk::dispatch(raw, |_| Ok(NativeValue::Null)) }
 }
-unsafe extern "C" fn error(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn error(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe {
         sdk::dispatch(raw, |_| {
             Err(sdk::Error::new("Std.IO.IOException", "owned native error"))
         })
     }
 }
-unsafe extern "C" fn parked(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn parked(raw: *mut abi::Z42NativeCall) -> u32 {
     let Some(frame) = (unsafe { frame(raw) }) else {
-        return abi::ERROR;
+        return abi::Z42_NATIVE_STATUS_ERROR;
     };
     let parked = frame.ctx.core().threads().parked_mutator_count();
     unsafe { sdk::dispatch(raw, |_| Ok(NativeValue::I64(parked as i64))) }
@@ -88,38 +88,38 @@ const fn function(
     parameters: &'static [u32],
     result: u32,
     flags: u32,
-    invoke: abi::Invoke,
-) -> abi::Function {
-    abi::Function {
-        name: abi::Text::new(name),
-        parameters: abi::Parameters::new(parameters),
+    invoke: abi::Z42NativeInvokeFn,
+) -> abi::Z42NativeFunction {
+    abi::Z42NativeFunction {
+        name: abi::Z42NativeText::new(name),
+        parameters: abi::Z42NativeParameters::new(parameters),
         result,
         flags,
         invoke: Some(invoke),
     }
 }
-static COUNT_FUNCTIONS: &[abi::Function] = &[function("__native_count", &[], abi::I64, 0, count)];
-static COUNT: abi::Module = abi::Module {
-    version: 1,
-    size: std::mem::size_of::<abi::Module>() as u32,
-    name: abi::Text::new("native.count"),
+static COUNT_FUNCTIONS: &[abi::Z42NativeFunction] = &[function("__native_count", &[], abi::Z42_NATIVE_VALUE_I64, 0, count)];
+static COUNT: abi::Z42NativeModule = abi::Z42NativeModule {
+    abi_version: 1,
+    struct_size: std::mem::size_of::<abi::Z42NativeModule>() as u32,
+    name: abi::Z42NativeText::new("native.count"),
     functions: COUNT_FUNCTIONS.as_ptr(),
     function_count: COUNT_FUNCTIONS.len(),
     create_state: Some(create),
     destroy_state: Some(destroy),
 };
-static FUNCTIONS: &[abi::Function] = &[
-    function("__native_echo", &[abi::STR], abi::STR, 0, echo),
-    function("__native_void", &[], abi::VOID, 0, void),
-    function("__native_null", &[], abi::OPT_STR, 0, null),
-    function("__native_error", &[], abi::VOID, 0, error),
-    function("__native_parked", &[], abi::I64, abi::BLOCKING, parked),
-    function("__native_unparked", &[], abi::I64, 0, parked),
+static FUNCTIONS: &[abi::Z42NativeFunction] = &[
+    function("__native_echo", &[abi::Z42_NATIVE_VALUE_STR], abi::Z42_NATIVE_VALUE_STR, 0, echo),
+    function("__native_void", &[], abi::Z42_NATIVE_VALUE_VOID, 0, void),
+    function("__native_null", &[], abi::Z42_NATIVE_VALUE_OPT_STR, 0, null),
+    function("__native_error", &[], abi::Z42_NATIVE_VALUE_VOID, 0, error),
+    function("__native_parked", &[], abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_FLAG_BLOCKING, parked),
+    function("__native_unparked", &[], abi::Z42_NATIVE_VALUE_I64, 0, parked),
 ];
-static MODULE: abi::Module = abi::Module {
-    version: 1,
-    size: std::mem::size_of::<abi::Module>() as u32,
-    name: abi::Text::new("native.test"),
+static MODULE: abi::Z42NativeModule = abi::Z42NativeModule {
+    abi_version: 1,
+    struct_size: std::mem::size_of::<abi::Z42NativeModule>() as u32,
+    name: abi::Z42NativeText::new("native.test"),
     functions: FUNCTIONS.as_ptr(),
     function_count: FUNCTIONS.len(),
     create_state: None,
@@ -196,10 +196,10 @@ fn module_state_is_per_vm_shared_with_workers_and_destroyed_once() {
 #[test]
 fn malformed_registration_does_not_publish_partial_exports() {
     let ctx = VmContext::new();
-    let bad = abi::Module {
-        version: 999,
-        size: std::mem::size_of::<abi::Module>() as u32,
-        name: abi::Text::new("native.test"),
+    let bad = abi::Z42NativeModule {
+        abi_version: 999,
+        struct_size: std::mem::size_of::<abi::Z42NativeModule>() as u32,
+        name: abi::Z42NativeText::new("native.test"),
         functions: FUNCTIONS.as_ptr(),
         function_count: FUNCTIONS.len(),
         create_state: None,
@@ -243,13 +243,13 @@ fn blocking_native_calls_park_and_restore_the_mutator() {
 fn invalid_signatures_and_interface_conflicts_leave_registration_unchanged() {
     let ctx = VmContext::new();
     let bad_signatures = [
-        function("__invalid", &[abi::VOID], abi::VOID, 0, void),
-        function("__invalid", &[], abi::NULL, 0, void),
-        function("__invalid", &[], abi::VOID, 128, void),
-        function("__str_length", &[], abi::VOID, 0, void),
+        function("__invalid", &[abi::Z42_NATIVE_VALUE_VOID], abi::Z42_NATIVE_VALUE_VOID, 0, void),
+        function("__invalid", &[], abi::Z42_NATIVE_VALUE_NULL, 0, void),
+        function("__invalid", &[], abi::Z42_NATIVE_VALUE_VOID, 128, void),
+        function("__str_length", &[], abi::Z42_NATIVE_VALUE_VOID, 0, void),
     ];
     for entry in &bad_signatures {
-        let descriptor = abi::Module {
+        let descriptor = abi::Z42NativeModule {
             functions: entry,
             function_count: 1,
             ..MODULE
@@ -262,7 +262,7 @@ fn invalid_signatures_and_interface_conflicts_leave_registration_unchanged() {
         );
     }
     unsafe { crate::interop::register_native_module(&ctx, &MODULE) }.unwrap();
-    let incompatible = abi::Module {
+    let incompatible = abi::Z42NativeModule {
         functions: std::ptr::null(),
         function_count: 0,
         ..MODULE
@@ -283,29 +283,29 @@ fn declaration_loads_once_on_first_call_and_rejects_mismatched_implementations_a
     use std::sync::atomic::AtomicUsize;
     static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
     static READY: AtomicUsize = AtomicUsize::new(0);
-    static IMPLEMENTATIONS: &[abi::Function] =
-        &[function("__lazy_echo", &[abi::STR], abi::STR, 0, echo)];
-    static DECLARATIONS: &[abi::Function] = &[abi::Function {
+    static IMPLEMENTATIONS: &[abi::Z42NativeFunction] =
+        &[function("__lazy_echo", &[abi::Z42_NATIVE_VALUE_STR], abi::Z42_NATIVE_VALUE_STR, 0, echo)];
+    static DECLARATIONS: &[abi::Z42NativeFunction] = &[abi::Z42NativeFunction {
         invoke: None,
-        ..function("__lazy_echo", &[abi::STR], abi::STR, 0, echo)
+        ..function("__lazy_echo", &[abi::Z42_NATIVE_VALUE_STR], abi::Z42_NATIVE_VALUE_STR, 0, echo)
     }];
-    static DECLARATION: abi::Module = abi::Module {
-        name: abi::Text::new("native.lazy.test"),
+    static DECLARATION: abi::Z42NativeModule = abi::Z42NativeModule {
+        name: abi::Z42NativeText::new("native.lazy.test"),
         functions: DECLARATIONS.as_ptr(),
         function_count: 1,
         ..MODULE
     };
-    static GOOD: abi::Module = abi::Module {
-        name: abi::Text::new("native.lazy.test"),
+    static GOOD: abi::Z42NativeModule = abi::Z42NativeModule {
+        name: abi::Z42NativeText::new("native.lazy.test"),
         functions: IMPLEMENTATIONS.as_ptr(),
         function_count: 1,
         ..MODULE
     };
-    static BAD: abi::Module = abi::Module {
+    static BAD: abi::Z42NativeModule = abi::Z42NativeModule {
         function_count: 0,
         ..GOOD
     };
-    unsafe extern "C" fn entry() -> *const abi::Module {
+    unsafe extern "C" fn entry() -> *const abi::Z42NativeModule {
         LOOKUPS.fetch_add(1, Ordering::SeqCst);
         if READY.load(Ordering::SeqCst) == 0 {
             &BAD
@@ -436,7 +436,7 @@ fn blocking_provider_reenters_the_interpreter_and_copies_callback_results() {
         Default::default(),
     ));
     ctx.loader().install_lazy_loader(None, 0);
-    unsafe extern "C" fn callback(raw: *mut abi::Call) -> u32 {
+    unsafe extern "C" fn callback(raw: *mut abi::Z42NativeCall) -> u32 {
         let ctx = unsafe { frame(raw) }.unwrap().ctx;
         assert_eq!(ctx.core().threads().parked_mutator_count(), 1);
         unsafe {
@@ -454,15 +454,15 @@ fn blocking_provider_reenters_the_interpreter_and_copies_callback_results() {
             })
         }
     }
-    static CALLBACKS: &[abi::Function] = &[function(
+    static CALLBACKS: &[abi::Z42NativeFunction] = &[function(
         "__callback",
         &[],
-        abi::STR_ARRAY,
-        abi::BLOCKING | abi::REENTERS,
+        abi::Z42_NATIVE_VALUE_STR_ARRAY,
+        abi::Z42_NATIVE_FLAG_BLOCKING | abi::Z42_NATIVE_FLAG_REENTERS,
         callback,
     )];
-    static CALLBACK: abi::Module = abi::Module {
-        name: abi::Text::new("native.callback"),
+    static CALLBACK: abi::Z42NativeModule = abi::Z42NativeModule {
+        name: abi::Z42NativeText::new("native.callback"),
         functions: CALLBACKS.as_ptr(),
         function_count: 1,
         ..MODULE
@@ -472,7 +472,7 @@ fn blocking_provider_reenters_the_interpreter_and_copies_callback_results() {
         .unwrap()
         .unwrap()
         .unwrap();
-    let copied = native_value::from_vm(&returned, abi::STR_ARRAY, "callback", 0).unwrap();
+    let copied = native_value::from_vm(&returned, abi::Z42_NATIVE_VALUE_STR_ARRAY, "callback", 0).unwrap();
     assert!(matches!(copied, NativeValue::Strings(values) if values == ["中文", ""]));
     assert_eq!(ctx.core().threads().parked_mutator_count(), 0);
 }
@@ -482,8 +482,8 @@ fn blocking_provider_reenters_the_interpreter_and_copies_callback_results() {
 fn undeclared_linked_module_is_untouched_until_called_and_shared_only_within_its_vm() {
     use std::sync::atomic::AtomicUsize;
     static ENTRIES: AtomicUsize = AtomicUsize::new(0);
-    static AUTO: abi::Module = abi::Module { name: abi::Text::new("independent.auto.example"), ..MODULE };
-    unsafe extern "C" fn entry() -> *const abi::Module {
+    static AUTO: abi::Z42NativeModule = abi::Z42NativeModule { name: abi::Z42NativeText::new("independent.auto.example"), ..MODULE };
+    unsafe extern "C" fn entry() -> *const abi::Z42NativeModule {
         ENTRIES.fetch_add(1, Ordering::SeqCst);
         &AUTO
     }
@@ -507,9 +507,9 @@ fn undeclared_linked_module_is_untouched_until_called_and_shared_only_within_its
 
 #[test]
 fn automatic_module_rejects_bad_abi_or_name_without_publishing_any_module() {
-    static BAD_ABI: abi::Module = abi::Module { version: 0, ..MODULE };
-    unsafe extern "C" fn wrong_name() -> *const abi::Module { &MODULE }
-    unsafe extern "C" fn bad_abi() -> *const abi::Module { &BAD_ABI }
+    static BAD_ABI: abi::Z42NativeModule = abi::Z42NativeModule { abi_version: 0, ..MODULE };
+    unsafe extern "C" fn wrong_name() -> *const abi::Z42NativeModule { &MODULE }
+    unsafe extern "C" fn bad_abi() -> *const abi::Z42NativeModule { &BAD_ABI }
     for (name, entry) in [
         ("independent.wrong.name", wrong_name as crate::loader::linked_modules::NativeModuleEntry),
         ("independent.bad.abi", bad_abi as crate::loader::linked_modules::NativeModuleEntry),

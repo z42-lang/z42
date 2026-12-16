@@ -76,7 +76,7 @@ const imports = {z42: {
             const data = typeof resolver === 'function' ? resolver(name, kind) : resolver.resolve(name, kind);
             if (data == null) return 0;
             if (!(data instanceof Uint8Array)) return -1;
-            return frame(({copy}) => api.z42_file_write(writer, copy(data), data.length) ? -1 : 1);
+            return frame(({copy}) => api.z42_host_file_write(writer, copy(data), data.length) ? -1 : 1);
         } catch { return -1; }
     }
 }};

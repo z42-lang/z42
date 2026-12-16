@@ -49,7 +49,7 @@ void Main() {
     Thread[] ts = new Thread[nthreads];
     for (int k = 0; k < nthreads; k = k + 1) {
         ts[k] = Thread.Start(() => {
-            Shared.Out.Send(Work(Shared.Iters));
+            sync Shared.Out.Send(Work(Shared.Iters));
         });
     }
     for (int k = 0; k < nthreads; k = k + 1) {
@@ -58,7 +58,7 @@ void Main() {
 
     long total = 0;
     for (int k = 0; k < nthreads; k = k + 1) {
-        total = total + Shared.Out.Recv();
+        total = total + sync Shared.Out.Recv();
     }
     Console.WriteLine(total);
 }

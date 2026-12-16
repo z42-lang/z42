@@ -61,8 +61,7 @@ static int exe_dir(char *dir, size_t n) {
 
 int main(int argc, char **argv) {
 #ifdef Z42_STATIC_LINK
-    extern int z42_linked_components_init(void);
-    if (z42_linked_components_init() != 0) { return 1; }
+    if (z42_component_init_linked() != Z42_COMPONENT_STATUS_OK) { return 1; }
 #endif
 
     char dir[PATH_MAX];

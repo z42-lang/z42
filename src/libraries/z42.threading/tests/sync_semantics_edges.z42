@@ -31,9 +31,9 @@ public static class Obs {
 void test_mutex_reentrant_lock_throws_and_outer_still_commits() {
     var m = new Mutex<long>(1);
     Obs.Caught = false;
-    m.Lock((long v) => {
+    sync m.Lock((long v) => {
         try {
-            m.Lock((long w) => w + 100);
+            sync m.Lock((long w) => w + 100);
         } catch (Exception e) {
             Obs.Caught = true;
         }
@@ -41,7 +41,7 @@ void test_mutex_reentrant_lock_throws_and_outer_still_commits() {
     });
     Assert.True(Obs.Caught);
     Obs.Flag = -1;
-    m.Lock((long v) => { Obs.Flag = v; return v; });
+    sync m.Lock((long v) => { Obs.Flag = v; return v; });
     Assert.Equal((long)2, Obs.Flag);   // 外层写回生效，内层没有
 }
 
@@ -49,9 +49,9 @@ void test_mutex_reentrant_lock_throws_and_outer_still_commits() {
 void test_rwlock_write_inside_write_throws() {
     var l = new RwLock<long>(5);
     Obs.Caught = false;
-    l.Write((long v) => {
+    sync l.Write((long v) => {
         try {
-            l.Write((long w) => w + 100);
+            sync l.Write((long w) => w + 100);
         } catch (Exception e) {
             Obs.Caught = true;
         }
@@ -59,7 +59,7 @@ void test_rwlock_write_inside_write_throws() {
     });
     Assert.True(Obs.Caught);
     Obs.Flag = -1;
-    l.Read((long v) => { Obs.Flag = v; });
+    sync l.Read((long v) => { Obs.Flag = v; });
     Assert.Equal((long)6, Obs.Flag);
 }
 
@@ -67,9 +67,9 @@ void test_rwlock_write_inside_write_throws() {
 void test_rwlock_read_inside_write_throws() {
     var l = new RwLock<long>(5);
     Obs.Caught = false;
-    l.Write((long v) => {
+    sync l.Write((long v) => {
         try {
-            l.Read((long w) => { Obs.Flag = w; });
+            sync l.Read((long w) => { Obs.Flag = w; });
         } catch (Exception e) {
             Obs.Caught = true;
         }
@@ -86,7 +86,7 @@ void test_send_after_close_throws_channel_disconnected() {
     c.Close();
     bool caught = false;
     try {
-        c.Send(1);
+        sync c.Send(1);
     } catch (ChannelDisconnectedException e) {
         caught = true;
     }
@@ -111,12 +111,12 @@ void test_rendezvous_send_blocks_until_received() {
     Obs.Longs = new Channel<long>(0);
     Obs.Flag = 0;
     Thread sender = Thread.Start(() => {
-        Obs.Longs.Send((long)42);
+        sync Obs.Longs.Send((long)42);
         Obs.Flag = 1;                 // 只有被取走之后才走到这里
     });
     Thread.Sleep(80);
     Assert.Equal((long)0, Obs.Flag);  // 没有接收者 ⇒ Send 仍阻塞
-    Assert.Equal((long)42, Obs.Longs.Recv());
+    Assert.Equal((long)42, sync Obs.Longs.Recv());
     sender.Join();
     Assert.Equal((long)1, Obs.Flag);
 }
@@ -125,8 +125,9 @@ void test_rendezvous_send_blocks_until_received() {
 void test_rendezvous_try_send_without_receiver_fails() {
     var c = new Channel<long>(0);
     Assert.True(!c.TrySend(7));
-    object[] r = c.TryRecv();
-    Assert.Equal((long)1, (long)r[0]);   // 没有被偷偷塞进缓冲区
+    long v = -1;
+    Assert.False(c.TryRecv(ref v));   // 没有被偷偷塞进缓冲区
+    Assert.False(c.IsClosed());
 }
 
 // ── Channel：无界扩容跨越环形回绕仍保序 ────────────────────────────────────────
@@ -137,15 +138,16 @@ void test_unbounded_growth_across_wraparound_preserves_order() {
     long next = 0;
     long expect = 0;
     int i = 0;
-    while (i < 10) { c.Send(next); next = next + 1; i = i + 1; }
+    while (i < 10) { sync c.Send(next); next = next + 1; i = i + 1; }
     i = 0;
-    while (i < 7) { Assert.Equal(expect, c.Recv()); expect = expect + 1; i = i + 1; }
+    while (i < 7) { Assert.Equal(expect, sync c.Recv()); expect = expect + 1; i = i + 1; }
     // 此刻 head 已前移，再塞 100 个 ⇒ 在回绕状态下多次扩容。
     i = 0;
-    while (i < 100) { c.Send(next); next = next + 1; i = i + 1; }
-    while (expect < next) { Assert.Equal(expect, c.Recv()); expect = expect + 1; }
-    object[] r = c.TryRecv();
-    Assert.Equal((long)1, (long)r[0]);
+    while (i < 100) { sync c.Send(next); next = next + 1; i = i + 1; }
+    while (expect < next) { Assert.Equal(expect, sync c.Recv()); expect = expect + 1; }
+    long v = -1;
+    Assert.False(c.TryRecv(ref v));
+    Assert.False(c.IsClosed());
 }
 
 // ── 跨线程在 GC 压力下传对象 ───────────────────────────────────────────────────
@@ -170,7 +172,7 @@ void test_cross_thread_objects_survive_gc_pressure() {
             var it = new Item();
             it.Seq = s;
             it.Tag = "item" + s.ToString();
-            Obs.Items.Send(it);
+            sync Obs.Items.Send(it);
             churn(200);
             s = s + 1;
         }
@@ -180,7 +182,7 @@ void test_cross_thread_objects_survive_gc_pressure() {
     bool done = false;
     while (!done) {
         try {
-            Item got = Obs.Items.Recv();
+            Item got = sync Obs.Items.Recv();
             Assert.Equal(expect, got.Seq);
             Assert.Equal("item" + expect.ToString(), got.Tag);
             expect = expect + 1;
@@ -204,7 +206,7 @@ void test_close_releases_all_blocked_receivers() {
     while (i < 3) {
         rs[i] = Thread.Start(() => {
             try {
-                Obs.Longs.Recv();
+                sync Obs.Longs.Recv();
             } catch (ChannelDisconnectedException e) {
                 // 期望路径：被 Close 放出。没被放出 ⇒ 下面的 Join 挂住 ⇒ gate 超时。
             }
@@ -218,8 +220,9 @@ void test_close_releases_all_blocked_receivers() {
         rs[j].Join();
         j = j + 1;
     }
-    object[] r = Obs.Longs.TryRecv();
-    Assert.Equal((long)2, (long)r[0]);   // 已关闭且空
+    long v = -1;
+    Assert.False(Obs.Longs.TryRecv(ref v));
+    Assert.True(Obs.Longs.IsClosed());
 }
 
 [Test]
@@ -228,7 +231,7 @@ void test_rendezvous_close_wakes_blocked_send_with_disconnected() {
     bool[] disconnected = new bool[1];
     Thread sender = Thread.Start(() => {
         try {
-            ch.Send((long)99);
+            sync ch.Send((long)99);
         } catch (ChannelDisconnectedException e) {
             disconnected[0] = true;
         }
@@ -237,8 +240,9 @@ void test_rendezvous_close_wakes_blocked_send_with_disconnected() {
     ch.Close();
     sender.Join();
     Assert.True(disconnected[0]);
-    object[] r = ch.TryRecv();
-    Assert.Equal((long)2, (long)r[0]);
+    long v = -1;
+    Assert.False(ch.TryRecv(ref v));
+    Assert.True(ch.IsClosed());
 }
 
 [Test]

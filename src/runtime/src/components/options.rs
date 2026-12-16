@@ -28,12 +28,12 @@ impl ComponentOptions {
     /// init and every returned descriptor span/table/callback must satisfy the
     /// component ABI, concurrency and lifetime contracts. No unwinding is allowed.
     #[cfg(test)]
-    pub(crate) unsafe fn with_static(mut self, id: ComponentId, init: ComponentInit) -> Self {
+    pub(crate) unsafe fn with_static(mut self, id: ComponentId, init: ComponentInitFn) -> Self {
         self = unsafe { self.with_static_provider(id, init) };
         self.roots.push(id);
         self
     }
-    pub(super) unsafe fn with_linked(mut self, id: ComponentId, init: ComponentInit, origin: crate::loader::NativeOrigin) -> Self {
+    pub(super) unsafe fn with_linked(mut self, id: ComponentId, init: ComponentInitFn, origin: crate::loader::NativeOrigin) -> Self {
         self.registrations.push(Registration::Linked { id, init, origin, cache: Default::default() });
         self.roots.push(id);
         self
@@ -44,7 +44,7 @@ impl ComponentOptions {
     /// # Safety
     /// The factory obeys the same ABI and lifetime contract as [`Self::with_static`].
     #[cfg(test)]
-    pub(crate) unsafe fn with_static_provider(mut self, id: ComponentId, init: ComponentInit) -> Self {
+    pub(crate) unsafe fn with_static_provider(mut self, id: ComponentId, init: ComponentInitFn) -> Self {
         self.registrations.push(Registration::Linked { id, init, origin: crate::loader::NativeOrigin::StaticLink, cache: Default::default() });
         self
     }

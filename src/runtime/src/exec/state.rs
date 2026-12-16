@@ -11,6 +11,7 @@ pub(crate) struct ExecState {
     pub engines: EngineRegistry,
     #[cfg(feature = "interp")]
     pub task_runtime: std::sync::Arc<super::task_sched::TaskRuntime>,
+    pub io_reactor: std::sync::Arc<super::io_reactor::IoReactor>,
 }
 
 impl ExecState {
@@ -29,6 +30,7 @@ impl ExecState {
             debugger: std::sync::OnceLock::new(),
             #[cfg(feature = "interp")]
             task_runtime: std::sync::Arc::new(super::task_sched::TaskRuntime::new()),
+            io_reactor: std::sync::Arc::new(super::io_reactor::IoReactor::new()),
         }
     }
 }

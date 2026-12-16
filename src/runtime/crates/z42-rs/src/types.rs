@@ -10,4 +10,4 @@ pub use z42_abi::{Z42Args, Z42Error, Z42TypeRef, Z42Value};
 ///
 /// User code generally does not construct this directly; the C3 derive macro
 /// produces a `static` of this type for each `#[derive(Z42Type)]`.
-pub type Descriptor = z42_abi::Z42TypeDescriptor_v1;
+pub type Descriptor = z42_abi::Z42TypeDescriptor;

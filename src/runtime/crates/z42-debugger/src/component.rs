@@ -4,7 +4,7 @@ use core::ptr;
 use z42_abi::component::{
     ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, DebuggerApi, IdSpan,
     InstanceHandle, InterfaceId, AbiInterfaceRef, InterfaceSpan, InterfaceSpec, ServiceLocator, VmHandle,
-    CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, DEBUGGER_COMPONENT,
+    CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, Z42_COMPONENT_ID_DEBUGGER,
 };
 
 use super::session;
@@ -15,7 +15,7 @@ static API: DebuggerApi = DebuggerApi {
     connect_remote: session::connect_remote,
     remote_stop: session::remote_stop,
     destroy_backend: session::destroy_backend,
-    open_session: session::open_session,
+    controller_create: session::open_session,
     is_enabled: session::is_enabled,
     stop_reason: session::stop_reason,
     stopped: session::stopped,
@@ -77,7 +77,7 @@ static INTERFACES: [InterfaceSpec; 1] = [InterfaceSpec::of::<DebuggerApi>()];
 static DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
     header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),
     build_id: CABI_COMPONENT_BUILD_ID,
-    id: DEBUGGER_COMPONENT,
+    id: Z42_COMPONENT_ID_DEBUGGER,
     dependencies: IdSpan {
         data: ptr::null(),
         len: 0,

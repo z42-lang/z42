@@ -17,5 +17,6 @@ pub(crate) mod threading;
 #[cfg(feature = "interp")]
 pub(crate) mod task;
 pub(crate) mod monitor;
+pub(crate) mod atomic;
 pub(crate) mod crypto;
 pub(crate) mod symavail;

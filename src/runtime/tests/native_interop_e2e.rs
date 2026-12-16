@@ -27,7 +27,7 @@ use z42::vm::VmContext;
 // links it itself.
 #[link(name = "numz42_c", kind = "static")]
 extern "C" {
-    /// Linked statically from `libnumz42_c.a`. Calls `z42_register_type`
+    /// Linked statically from `libnumz42_c.a`. Calls `z42_type_register`
     /// for the Counter type. Must run with a `VmGuard` active so the
     /// `CURRENT_VM` thread-local has a valid pointer.
     fn numz42_register_static();
@@ -73,11 +73,11 @@ fn host_c_header_matches_rust_layout() {
 fn native_module_c_header_matches_rust_layout() {
     use std::mem::{size_of, offset_of};
     use z42_abi::module::*;
-    let fields = [size_of::<Text>(), size_of::<z42_abi::module::Value>(), size_of::<Parameters>(),
-        size_of::<Call>(), size_of::<z42_abi::module::Function>(), size_of::<z42_abi::module::Module>(), size_of::<HostApi>(),
-        offset_of!(z42_abi::module::Value, bits), offset_of!(z42_abi::module::Value, data),
-        offset_of!(z42_abi::module::Module, name), offset_of!(z42_abi::module::Module, create_state),
-        offset_of!(z42_abi::module::Function, invoke), offset_of!(HostApi, argument)];
+    let fields = [size_of::<Z42NativeText>(), size_of::<Z42NativeValue>(), size_of::<Z42NativeParameters>(),
+        size_of::<Z42NativeCall>(), size_of::<Z42NativeFunction>(), size_of::<Z42NativeModule>(), size_of::<Z42NativeHostApi>(),
+        offset_of!(Z42NativeValue, bits), offset_of!(Z42NativeValue, data),
+        offset_of!(Z42NativeModule, name), offset_of!(Z42NativeModule, create_state),
+        offset_of!(Z42NativeFunction, invoke), offset_of!(Z42NativeHostApi, argument)];
     for (index, expected) in fields.into_iter().enumerate() {
         assert_eq!(unsafe { z42_native_layout(index) }, expected, "C/Rust layout field {index}");
     }
@@ -86,7 +86,7 @@ fn native_module_c_header_matches_rust_layout() {
 // ── Rust-side PoC (spec C3) ────────────────────────────────────────────────
 //
 // Mirrors `tests/data/numz42-c/numz42.c` but uses the C3 ergonomic macros
-// from `z42-rs` instead of hand-writing a `Z42TypeDescriptor_v1` literal.
+// from `z42-rs` instead of hand-writing a `Z42TypeDescriptor` literal.
 
 mod numz42_rs {
     #[allow(unused_imports)]
@@ -152,7 +152,7 @@ fn build_module(name: &str, instructions: Vec<Instruction>, terminator: Terminat
 /// Bring up a VmContext with `numz42::Counter` registered.
 ///
 /// The register entry point requires `CURRENT_VM` to be set so the
-/// `z42_register_type` extern function can find the active VM. We install
+/// `z42_type_register` extern function can find the active VM. We install
 /// the same `VmGuard` the interpreter uses, call the C entry, then drop
 /// the guard before handing the VM to the test body.
 fn vm_with_counter_registered() -> std::pin::Pin<Box<VmContext>> {
@@ -167,7 +167,7 @@ fn vm_with_counter_registered() -> std::pin::Pin<Box<VmContext>> {
 fn invoke_with_vm_guard<R>(ctx: &VmContext, f: impl FnOnce() -> R) -> R {
     unsafe {
         z42::components::abi::register_static_component(
-            z42::components::abi::INTERP_COMPONENT,
+            z42::components::abi::Z42_COMPONENT_ID_INTERP,
             z42_interp::z42_interp_init,
         )
         .unwrap();
@@ -378,7 +378,7 @@ fn z42_source_calls_numz42_via_native_attr() {
         .unwrap_or_else(|e| panic!("decode_program_file({zbc_str}) failed: {e}"));
     let module = artifact.module;
 
-    // Pre-register Counter inside a VmGuard scope so `z42_register_type`
+    // Pre-register Counter inside a VmGuard scope so `z42_type_register`
     // can locate the active VM. The VM owns the type table; the call has
     // to happen on this thread before we run any IR that references it.
     let ctx = VmContext::new();

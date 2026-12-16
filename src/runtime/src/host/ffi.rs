@@ -7,25 +7,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 
 use super::c_error::{clear_error, set_error, snapshot_last_error};
-use super::{Z42Error, Z42FileWriter, Z42HostConfig, Z42HostStatus, Z42Value, Z42WriteSink};
-
-/// Opaque token for the currently initialized embedding session.
-#[repr(C)]
-pub struct Z42Host {
-    _private: [u8; 0],
-}
-
-/// Opaque module token; its backing record belongs to the host session's module table.
-#[repr(C)]
-pub struct Z42Module {
-    _private: [u8; 0],
-}
-
-/// Opaque resolved-entry token; its backing record belongs to the host session's entry table.
-#[repr(C)]
-pub struct Z42Entry {
-    _private: [u8; 0],
-}
+use super::{
+    Z42Entry, Z42Error, Z42FileWriter, Z42Host, Z42HostConfig, Z42HostStatus, Z42Module, Z42Value,
+    Z42WriteSinkFn,
+};
 
 /// Wrap an extern "C" function body so a Rust panic becomes
 /// `Z42_HOST_ERR_INTERNAL` with a stable message rather than UB.
@@ -195,12 +180,12 @@ pub unsafe extern "C" fn z42_host_load_bytes(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn z42_file_write(
+pub unsafe extern "C" fn z42_host_file_write(
     writer: *mut Z42FileWriter,
     bytes: *const u8,
     length: usize,
 ) -> Z42HostStatus {
-    let Some(writer) = (unsafe { writer.as_mut() }) else {
+    let Some(writer) = (unsafe { writer.cast::<c_config::HostFileWriter>().as_mut() }) else {
         return Z42HostStatus::BadConfig;
     };
     let bytes = if length == 0 {
@@ -337,7 +322,7 @@ pub unsafe extern "C" fn z42_host_poll(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn z42_host_set_stdout_sink(
     host: *mut Z42Host,
-    sink: Z42WriteSink,
+    sink: Z42WriteSinkFn,
     user_data: *mut c_void,
 ) -> Z42HostStatus {
     guard(|| {
@@ -352,7 +337,7 @@ pub unsafe extern "C" fn z42_host_set_stdout_sink(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn z42_host_set_stderr_sink(
     host: *mut Z42Host,
-    sink: Z42WriteSink,
+    sink: Z42WriteSinkFn,
     user_data: *mut c_void,
 ) -> Z42HostStatus {
     guard(|| {

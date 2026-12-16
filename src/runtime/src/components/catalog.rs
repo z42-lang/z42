@@ -11,9 +11,9 @@ pub(crate) struct Factory {
     pub(crate) id: ComponentId,
     pub(crate) dependencies: Vec<ComponentId>,
     pub(crate) interfaces: Vec<InterfaceSpec>,
-    pub(crate) create: CreateVm,
-    pub(crate) destroy: DestroyVm,
-    pub(crate) query: QueryInterface,
+    pub(crate) create: CreateVmFn,
+    pub(crate) destroy: DestroyVmFn,
+    pub(crate) query: QueryInterfaceFn,
     #[cfg(feature = "component-loading")]
     pub(crate) library: Option<Arc<crate::loader::code::CodeImage>>,
 }
@@ -50,7 +50,7 @@ pub(super) enum Registration {
     Linked {
         origin: crate::loader::NativeOrigin,
         id: ComponentId,
-        init: ComponentInit,
+        init: ComponentInitFn,
         cache: Arc<OnceLock<Result<Arc<Factory>, String>>>,
     },
     Runtime {
@@ -78,14 +78,14 @@ unsafe fn copy_span<T: Copy>(data: *const T, len: usize) -> Result<Vec<T>> {
     }
     Ok(unsafe { std::slice::from_raw_parts(data, len) }.to_vec())
 }
-unsafe fn read_descriptor(id: ComponentId, init: ComponentInit) -> Result<Factory> {
+unsafe fn read_descriptor(id: ComponentId, init: ComponentInitFn) -> Result<Factory> {
     let ptr = unsafe { init() };
     if ptr.is_null() || (ptr as usize) % std::mem::align_of::<ComponentDescriptor>() != 0 {
         bail!("component {id} returned a null or misaligned descriptor");
     }
     let header = unsafe { ptr.cast::<ApiHeader>().read() };
-    if header.version != COMPONENT_ABI_VERSION
-        || header.size as usize != std::mem::size_of::<ComponentDescriptor>()
+    if header.abi_version != COMPONENT_ABI_VERSION
+        || header.struct_size as usize != std::mem::size_of::<ComponentDescriptor>()
     {
         bail!("component {id} descriptor ABI version/size mismatch");
     }
@@ -128,7 +128,7 @@ fn load(registration: &Registration, policy: &crate::loader::NativeLoading) -> R
             #[cfg(feature = "component-loading")]
             {
                 let library = unsafe { crate::loader::code::open(path, policy) }?;
-                let init = unsafe { library.symbol::<ComponentInit>(symbol) }?;
+                let init = unsafe { library.symbol::<ComponentInitFn>(symbol) }?;
                 let factory = unsafe { read_descriptor(*id, init) }?;
                 Ok(unsafe { factory.with_library(library) })
             }

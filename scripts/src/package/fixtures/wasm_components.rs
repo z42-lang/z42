@@ -24,7 +24,7 @@ extern "C" {
     fn z42_profiler_init() -> *const c_void;
     fn z42_component_register_static(id: ComponentId, init: unsafe extern "C" fn() -> *const c_void) -> u32;
     fn z42_host_initialize(config: *const Config, host: *mut *mut c_void) -> i32;
-    fn z42_file_write(writer: *mut c_void, bytes: *const u8, length: usize) -> i32;
+    fn z42_host_file_write(writer: *mut c_void, bytes: *const u8, length: usize) -> i32;
     fn z42_host_load_bytes(host: *mut c_void, name: *const u8, bytes: *const u8, length: usize, module: *mut *mut c_void) -> i32;
     fn z42_host_resolve_entry(host: *mut c_void, module: *mut c_void, name: *const u8, entry: *mut *mut c_void) -> i32;
     fn z42_host_invoke(entry: *mut c_void, args: *const Value, length: usize, result: *mut Value) -> i32;
@@ -44,7 +44,7 @@ unsafe extern "C" fn resolve_file(request: *const FileRequest, writer: *mut c_vo
     let mut bytes = ptr::null();
     let mut length = 0;
     let status = unsafe { resolve(request.name, request.kind, &mut bytes, &mut length) };
-    if status == 1 && unsafe { z42_file_write(writer, bytes, length) } != 0 {
+    if status == 1 && unsafe { z42_host_file_write(writer, bytes, length) } != 0 {
         return -1;
     }
     status

@@ -45,7 +45,7 @@ pub struct VmInfoService {
     pub vm_id: unsafe extern "C" fn(vm: VmHandle, out_id: *mut u64) -> ComponentStatus,
 }
 unsafe impl ComponentInterface for VmInfoService {
-    const ID: InterfaceId = InterfaceId::new(1);
+    const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.vm.v1");
     const VERSION: u32 = 1;
 }
 
@@ -83,7 +83,7 @@ pub unsafe fn query_service<T: ComponentInterface>(
         });
     }
     let hdr = unsafe { *iref.api };
-    if hdr.version != T::VERSION || hdr.size as usize != core::mem::size_of::<T>() {
+    if hdr.abi_version != T::VERSION || hdr.struct_size as usize != core::mem::size_of::<T>() {
         return Err(ComponentStatus::UNAVAILABLE);
     }
     Ok(unsafe { *iref.api.cast::<T>() })

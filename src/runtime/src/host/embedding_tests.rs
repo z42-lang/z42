@@ -211,7 +211,7 @@ fn struct_size_smaller_than_required_prefix_returns_bad_config() {
     reset_host();
 
     let mut cfg = default_config();
-    cfg.struct_size = c_config::MIN_CONFIG_SIZE as u32 - 1;
+    cfg.struct_size = Z42_HOST_CONFIG_MIN_SIZE as u32 - 1;
 
     let mut handle: *mut Z42Host = ptr::null_mut();
     let status = unsafe { z42_host_initialize(&cfg, &mut handle) };
@@ -229,14 +229,14 @@ fn initialize_from_required_config_prefix() {
     reset_host();
 
     let mut cfg = default_config();
-    cfg.struct_size = c_config::MIN_CONFIG_SIZE as u32;
+    cfg.struct_size = Z42_HOST_CONFIG_MIN_SIZE as u32;
     // Use an actual prefix-sized, pointer-aligned buffer, including its padding.
     let mut prefix = [MaybeUninit::<usize>::uninit();
-        c_config::MIN_CONFIG_SIZE / size_of::<usize>()];
+        Z42_HOST_CONFIG_MIN_SIZE / size_of::<usize>()];
     let prefix_bytes = prefix.as_mut_ptr().cast::<u8>();
     unsafe {
         ptr::copy_nonoverlapping(
-            ptr::from_ref(&cfg).cast::<u8>(), prefix_bytes, c_config::MIN_CONFIG_SIZE,
+            ptr::from_ref(&cfg).cast::<u8>(), prefix_bytes, Z42_HOST_CONFIG_MIN_SIZE,
         );
     }
     let mut handle = ptr::null_mut();
@@ -433,7 +433,7 @@ fn fixture_file_resolver() -> *mut c_void {
     static SOURCE: OnceLock<file_resolver::TestFileResolver> = OnceLock::new();
     let source = SOURCE.get_or_init(|| file_resolver::TestFileResolver {
         directory: env!("Z42_EMBEDDING_TEST_LIBS").into(),
-        write: z42_file_write,
+        write: z42_host_file_write,
     });
     ptr::from_ref(source).cast_mut().cast()
 }
@@ -1186,7 +1186,7 @@ fn file_resolver_loads_configs_and_same_namespace_packages_by_name() {
             "bad.runtimeconfig.toml" => vec![0xff],
             _ => return 0,
         };
-        let write = unsafe { z42_file_write(writer, bytes.as_ptr(), bytes.len()) };
+        let write = unsafe { z42_host_file_write(writer, bytes.as_ptr(), bytes.len()) };
         bytes.fill(0);
         std::hint::black_box(bytes);
         if write == Z42HostStatus::Ok { 1 } else { -1 }
@@ -1262,7 +1262,7 @@ fn resolver_sidecars_belong_to_each_vm() {
             }
             _ => return 0,
         };
-        if unsafe { super::z42_file_write(writer, data.as_ptr(), data.len()) } == Z42HostStatus::Ok { 1 } else { -1 }
+        if unsafe { super::z42_host_file_write(writer, data.as_ptr(), data.len()) } == Z42HostStatus::Ok { 1 } else { -1 }
     }
 
     const CHILD: &str = "Z42_EMBEDDED_SIDECAR_TEST_CHILD";

@@ -55,7 +55,7 @@ impl RegistryBuilder {
     #[cfg(test)]
     pub(crate) unsafe fn register_module(
         &mut self,
-        descriptor: *const z42_abi::module::Module,
+        descriptor: *const z42_abi::module::Z42NativeModule,
     ) -> Result<()> {
         let module = unsafe { super::module::NativeModule::parse(descriptor)? };
         self.register_parsed(module)
@@ -66,7 +66,7 @@ impl RegistryBuilder {
     #[cfg(test)]
     pub(crate) unsafe fn register_declaration(
         &mut self,
-        descriptor: *const z42_abi::module::Module,
+        descriptor: *const z42_abi::module::Z42NativeModule,
     ) -> Result<()> {
         let module = unsafe { super::module::NativeModule::declaration(descriptor)? };
         self.register_parsed(module)

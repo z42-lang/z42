@@ -22,7 +22,7 @@
 
 ## 依赖关系
 
-全部 Tier 2 组件（`z42-interp`、`z42-jit`、`z42-profiler`、`z42-debugger`）均通过 `z42-abi` 的纯 C ABI 协议表与 Core 交互，不依赖 `z42`；动态宿主按需从 native 加载独立 `cdylib`，静态宿主通过 `z42_linked_components_init` 或 `z42_component_register_static` 显式登记所选静态归档。
+全部 Tier 2 组件（`z42-interp`、`z42-jit`、`z42-profiler`、`z42-debugger`）均通过 `z42-abi` 的纯 C ABI 协议表与 Core 交互，不依赖 `z42`；动态宿主按需从 native 加载独立 `cdylib`，静态宿主通过 `z42_component_init_linked` 或 `z42_component_register_static` 显式登记所选静态归档。
 
 后端 crate 之间禁止直接 Cargo 依赖，范围包括 `dev-dependencies`。后端单测通过 Core 接口注入测试实现，真实的跨后端对照测试由 Runtime 集成测试装配组件，再通过 Core 接口调用。
 

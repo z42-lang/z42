@@ -1,0 +1,129 @@
+namespace Std.Threading;
+
+
+/// 异步计数信号量：限制同时访问有限资源或并发度的任务/线程数。
+///
+/// 有可用许可时零分配直过，许可耗尽时挂起当前任务而不阻塞载体线程，并自动响应取消与超时。
+public sealed class Semaphore {
+    private readonly object _mon;
+    private int _count;
+    private readonly int _maxCount;
+
+    /// 构造无上限的计数信号量，初始许可数为 `initialCount`。
+    /// @throws ArgumentOutOfRangeException `initialCount < 0` 时。
+    public Semaphore(int initialCount) {
+        if (initialCount < 0) {
+            throw new ArgumentOutOfRangeException("initialCount");
+        }
+        this._mon = MonitorNative.New();
+        this._count = initialCount;
+        this._maxCount = 2147483647;
+    }
+
+    /// 构造带上限的计数信号量，初始许可数为 `initialCount`，上限为 `maxCount`。
+    /// @throws ArgumentOutOfRangeException 参数越界时。
+    public Semaphore(int initialCount, int maxCount) {
+        if (initialCount < 0) {
+            throw new ArgumentOutOfRangeException("initialCount");
+        }
+        if (maxCount < 1 || initialCount > maxCount) {
+            throw new ArgumentOutOfRangeException("maxCount");
+        }
+        this._mon = MonitorNative.New();
+        this._count = initialCount;
+        this._maxCount = maxCount;
+    }
+
+    /// 查询当前可用许可数的瞬时快照。
+    public int CurrentCount() {
+        MonitorNative.Enter(this._mon);
+        try {
+            return this._count;
+        } finally {
+            MonitorNative.ExitUnchanged(this._mon);
+        }
+    }
+
+    /// 非阻塞尝试获取一个许可；无可用许可时立即返回 false。
+    public bool TryWait() {
+        MonitorNative.Enter(this._mon);
+        bool ok = false;
+        try {
+            if (this._count > 0) {
+                this._count = this._count - 1;
+                ok = true;
+            }
+        } finally {
+            MonitorNative.ExitUnchanged(this._mon);
+        }
+        return ok;
+    }
+
+    /// 异步等待并获取一个许可；等待期间响应当前任务取消与外层超时。
+    public async void Wait() {
+        await MonitorNative.EnterAsync(this._mon);
+        try {
+            while (this._count == 0) {
+                await MonitorNative.WaitAsync(this._mon);
+            }
+            this._count = this._count - 1;
+        } finally {
+            MonitorNative.ExitUnchanged(this._mon);
+        }
+    }
+
+    /// 带超时异步等待并获取一个许可；成功返回 true，超时返回 false。
+    /// @throws ArgumentOutOfRangeException `timeoutMs < 0` 时。
+    public async bool Wait(long timeoutMs) {
+        if (timeoutMs < 0) {
+            throw new ArgumentOutOfRangeException("timeoutMs");
+        }
+        long deadline = timeoutMs == 0 ? 0L : TaskNative.MonotonicNs() + timeoutMs * 1000000L;
+        await MonitorNative.EnterAsync(this._mon);
+        try {
+            while (this._count == 0) {
+                if (timeoutMs == 0) { return false; }
+                long now = TaskNative.MonotonicNs();
+                if (now >= deadline) { return false; }
+                long remMs = (deadline - now + 999999L) / 1000000L;
+                await MonitorNative.WaitAsync(this._mon, remMs);
+            }
+            this._count = this._count - 1;
+            return true;
+        } finally {
+            MonitorNative.ExitUnchanged(this._mon);
+        }
+    }
+
+    /// 归还一个许可并唤醒一个等待者。
+    /// @throws InvalidOperationException 超过 `maxCount` 上限时。
+    public void Release() {
+        this.Release(1);
+    }
+
+    /// 归还 `releaseCount` 个许可并唤醒等待者。
+    /// @throws ArgumentOutOfRangeException `releaseCount < 1` 时。
+    /// @throws InvalidOperationException 超过 `maxCount` 上限时。
+    public void Release(int releaseCount) {
+        if (releaseCount < 1) {
+            throw new ArgumentOutOfRangeException("releaseCount");
+        }
+        MonitorNative.Enter(this._mon);
+        bool updated = false;
+        try {
+            if (releaseCount > this._maxCount - this._count) {
+                throw new InvalidOperationException("Semaphore.Release would exceed maxCount.");
+            }
+            this._count = this._count + releaseCount;
+            updated = true;
+        } finally {
+            if (!updated) {
+                MonitorNative.ExitUnchanged(this._mon);
+            } else if (releaseCount == 1) {
+                MonitorNative.ExitOne(this._mon);
+            } else {
+                MonitorNative.Exit(this._mon);
+            }
+        }
+    }
+}

@@ -1,15 +1,15 @@
 //! Colocated library names, entry symbols and platform-specific path selection.
 use std::path::{Path, PathBuf};
 use anyhow::{bail, Result};
-use super::abi::{ComponentId, DEBUGGER_COMPONENT, PROFILER_COMPONENT};
+use super::abi::{ComponentId, Z42_COMPONENT_ID_DEBUGGER, Z42_COMPONENT_ID_PROFILER};
 use crate::pal::dynlib;
 
 fn library(id: ComponentId) -> (&'static str, &'static str) {
-    if id == z42_abi::component::INTERP_COMPONENT {
+    if id == z42_abi::component::Z42_COMPONENT_ID_INTERP {
         ("z42_interp", "z42_interp_init")
-    } else if id == PROFILER_COMPONENT {
+    } else if id == Z42_COMPONENT_ID_PROFILER {
         ("z42_profiler", "z42_profiler_init")
-    } else if id == DEBUGGER_COMPONENT {
+    } else if id == Z42_COMPONENT_ID_DEBUGGER {
         ("z42_debugger", "z42_debugger_init")
     } else {
         ("z42_jit", "z42_jit_init")

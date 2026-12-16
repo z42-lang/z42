@@ -16,16 +16,30 @@ pub(crate) mod net {
 
     #[builtin(name = "__tcp_connect")]
     pub(crate) fn tcp_connect(_a0: &Value, _a1: &Value, _a2: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
+    #[builtin(name = "__tcp_connect_start")]
+    pub(crate) fn tcp_connect_start(_a0: &Value, _a1: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
+    #[builtin(name = "__tcp_connect_finish")]
+    pub(crate) fn tcp_connect_finish(_a0: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
     #[builtin(name = "__tcp_listen")]
     pub(crate) fn tcp_listen(_a0: &Value, _a1: &Value, _a2: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
     #[builtin(name = "__tcp_listener_port")]
     pub(crate) fn tcp_listener_port(_a0: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
     #[builtin(name = "__tcp_accept")]
     pub(crate) fn tcp_accept(_a0: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
+    #[builtin(name = "__tcp_listener_try_accept")]
+    pub(crate) fn tcp_listener_try_accept(_a0: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
+    #[builtin(name = "__tcp_listener_wait_readable")]
+    pub(crate) fn tcp_listener_wait_readable(_a0: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
     #[builtin(name = "__tcp_read")]
     pub(crate) fn tcp_read(_a0: &Value, _a1: &Value, _a2: &Value, _a3: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
+    #[builtin(name = "__tcp_try_read")]
+    pub(crate) fn tcp_try_read(_a0: &Value, _a1: &Value, _a2: &Value, _a3: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
     #[builtin(name = "__tcp_write")]
     pub(crate) fn tcp_write(_a0: &Value, _a1: &Value, _a2: &Value, _a3: &Value) -> Result<(), BuiltinError> { Err(unsupported()) }
+    #[builtin(name = "__tcp_try_write")]
+    pub(crate) fn tcp_try_write(_a0: &Value, _a1: &Value, _a2: &Value, _a3: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
+    #[builtin(name = "__tcp_wait_io")]
+    pub(crate) fn tcp_wait_io(_a0: &Value, _a1: &Value, _a2: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
     #[builtin(name = "__tcp_close")]
     pub(crate) fn tcp_close(_a0: &Value) {}
     #[builtin(name = "__tcp_listener_close")]
@@ -50,10 +64,18 @@ pub(crate) mod net {
     pub(crate) fn udp_local_port(_a0: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
     #[builtin(name = "__udp_send")]
     pub(crate) fn udp_send(_a0: &Value, _a1: &Value, _a2: &Value, _a3: &Value, _a4: &Value, _a5: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
+    #[builtin(name = "__udp_try_send")]
+    pub(crate) fn udp_try_send(_a0: &Value, _a1: &Value, _a2: &Value, _a3: &Value, _a4: &Value, _a5: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
     #[builtin(name = "__udp_recv")]
     pub(crate) fn udp_recv(_a0: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
+    #[builtin(name = "__udp_try_recv")]
+    pub(crate) fn udp_try_recv(_a0: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
     #[builtin(name = "__udp_recv_into")]
     pub(crate) fn udp_recv_into(_a0: &Value, _a1: &Value, _a2: &Value, _a3: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
+    #[builtin(name = "__udp_try_recv_into")]
+    pub(crate) fn udp_try_recv_into(_a0: &Value, _a1: &Value, _a2: &Value, _a3: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
+    #[builtin(name = "__udp_wait_io")]
+    pub(crate) fn udp_wait_io(_a0: &Value, _a1: &Value, _a2: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
     #[builtin(name = "__udp_close")]
     pub(crate) fn udp_close(_a0: &Value) {}
     #[builtin(name = "__udp_join_multicast")]

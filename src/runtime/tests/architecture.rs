@@ -1004,6 +1004,8 @@ fn c_exports_follow_layout_and_match_headers() {
     let mut bad_native_prefix = Vec::new();
     let mut rust_public = BTreeSet::new();
     let mut rust_private = BTreeSet::new();
+    let mut native_exports: std::collections::BTreeMap<&str, BTreeSet<String>> =
+        std::collections::BTreeMap::new();
 
     for (rel, refs) in &files {
         for export in &refs.c_exports {
@@ -1021,6 +1023,12 @@ fn c_exports_follow_layout_and_match_headers() {
                         "{rel}: {} (expected `{expected_prefix}*`)",
                         export.name
                     ));
+                }
+                if export.public {
+                    native_exports
+                        .entry(native_crate)
+                        .or_default()
+                        .insert(export.name.clone());
                 }
                 continue;
             }
@@ -1062,6 +1070,19 @@ fn c_exports_follow_layout_and_match_headers() {
     }
     assert_eq!(rust_public, header_fns,
         "public `z42_*` C exports must match declarations in {CORE_C_HEADERS:?}");
+
+    for &native_crate in NATIVE_MODULES {
+        let header_name = format!("{}.h", native_crate.replace('-', "_"));
+        let path = root.join("include").join(&header_name);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+        let declared = parse_header_z42_fns(&text);
+        let exported = native_exports.remove(native_crate).unwrap_or_default();
+        assert_eq!(
+            exported, declared,
+            "Tier 3 native module `{native_crate}` C exports must match declarations in include/{header_name}"
+        );
+    }
 }
 
 #[test]
@@ -1084,11 +1105,11 @@ fn c_export_scanner_distinguishes_attr_style_and_parses_headers() {
         // line comment z42_also_not_real(void)
         #define Z42_MACRO(x) z42_macro_call(x)
         typedef void (*z42_cb_t)(void);
-        Z42Error z42_last_error(void);
+        Z42Error z42_type_last_error(void);
         Z42HostStatus z42_host_initialize(const Z42HostConfig* cfg);
     "#;
     let parsed: Vec<_> = parse_header_z42_fns(header).into_iter().collect();
-    assert_eq!(parsed, vec!["z42_host_initialize", "z42_last_error"]);
+    assert_eq!(parsed, vec!["z42_host_initialize", "z42_type_last_error"]);
 }
 
 #[test]

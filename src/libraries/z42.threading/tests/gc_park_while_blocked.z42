@@ -32,10 +32,10 @@ void test_channel_recv_parks_while_producer_allocates() {
     var c = new Channel<long>();
     Thread.Start(() => {
         _churn(20000);          // 先把 GC 惹出来，再发
-        c.Send(7);
+        sync c.Send(7);
         c.Close();
     });
-    long v = c.Recv();          // 阻塞期间必须让出 safepoint
+    long v = sync c.Recv();     // 阻塞期间必须让出 safepoint
     Assert.Equal((long)7, v);
 }
 
@@ -52,10 +52,10 @@ void test_thread_join_parks_while_worker_allocates() {
 void test_mutex_acquire_parks_while_holder_allocates() {
     var m = new Mutex<long>(0);
     var t = Thread.Start(() => {
-        m.Lock((long v) => v + _churn(8000));
+        sync m.Lock((long v) => v + _churn(8000));
     });
     Thread.Sleep(5);                       // 让对方先拿到锁
-    m.Lock((long v) => v + 1);             // 争用 → 阻塞 → 必须 park
+    sync m.Lock((long v) => v + 1);        // 争用 → 阻塞 → 必须 park
     t.Join();
     Assert.True(true);
 }

@@ -322,7 +322,7 @@ pub(super) struct TestBaselineHolder {
     // Field order matters: `tier` destroys the engine before `Drop` destroys `instance`.
     tier: Option<BaselineTier>,
     instance: z42_abi::types::InstanceHandle,
-    destroy: Option<z42_abi::component::DestroyVm>,
+    destroy: Option<z42_abi::component::DestroyVmFn>,
 }
 
 #[cfg(all(test, feature = "interp"))]

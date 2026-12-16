@@ -153,7 +153,11 @@ fn cyclic_join_is_rejected_and_released_edges_can_be_reused() {
 fn tracked_thread_handle_releases_unjoined_slot_on_gc() {
     let ctx = VmContext::new();
     let st = state(&ctx).unwrap();
-    let slot = st.slots.insert_new(std::thread::spawn(|| Ok(())));
+    let done = std::sync::Arc::new((parking_lot::Mutex::new(false), parking_lot::Condvar::new()));
+    let slot = st.slots.insert_new(ThreadSlot {
+        handle: std::thread::spawn(|| Ok(())),
+        done,
+    });
     assert_eq!(st.slots.count(), 1);
     {
         let handle = ctx.heap().alloc_array(vec![Value::I64(slot as i64)]);
@@ -161,4 +165,14 @@ fn tracked_thread_handle_releases_unjoined_slot_on_gc() {
     }
     ctx.heap().collect_full();
     assert_eq!(st.slots.count(), 0);
+}
+
+#[test]
+fn processor_count_and_current_thread_id_are_valid() {
+    assert!(typed::thread_processor_count() >= 1);
+    let main_id = typed::thread_current_id();
+    assert!(main_id >= 1);
+    assert_eq!(typed::thread_current_id(), main_id);
+    let worker_id = std::thread::spawn(typed::thread_current_id).join().unwrap();
+    assert_ne!(worker_id, main_id);
 }

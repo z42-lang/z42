@@ -158,8 +158,7 @@ pub struct ObjectService {
     ) -> ComponentStatus,
 }
 unsafe impl ComponentInterface for ObjectService {
-    // ASCII "z42.svc.obj.v1\0\0"
-    const ID: InterfaceId = InterfaceId::new(0x7a34322e7376632e6f626a2e76310000);
+    const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.obj.v1");
     const VERSION: u32 = 2;
 }
 

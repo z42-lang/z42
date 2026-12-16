@@ -20,7 +20,7 @@ unsafe extern "C" fn destroy_state(state: *mut c_void) {
 macro_rules! function {
     ($entry:ident, $body:expr) => {
         #[cfg(feature = "backend")]
-        unsafe extern "C" fn $entry(call: *mut abi::Call) -> u32 {
+        unsafe extern "C" fn $entry(call: *mut abi::Z42NativeCall) -> u32 {
             unsafe { sdk::dispatch(call, $body) }
         }
     };
@@ -76,17 +76,17 @@ function!(tls_last_error, |_call| {
 
 macro_rules! descriptors {
     ($($entry:ident => ($name:literal, [$($parameter:expr),*], $result:expr, $flags:expr)),* $(,)?) => {
-        static DECLARATION_FUNCTIONS: &[abi::Function] = &[$(abi::Function {
-            name: abi::Text::new($name),
-            parameters: abi::Parameters::new(&[$($parameter),*]),
+        static DECLARATION_FUNCTIONS: &[abi::Z42NativeFunction] = &[$(abi::Z42NativeFunction {
+            name: abi::Z42NativeText::new($name),
+            parameters: abi::Z42NativeParameters::new(&[$($parameter),*]),
             result: $result,
             flags: $flags,
             invoke: None,
         }),*];
         #[cfg(feature = "backend")]
-        static IMPLEMENTATION_FUNCTIONS: &[abi::Function] = &[$(abi::Function {
-            name: abi::Text::new($name),
-            parameters: abi::Parameters::new(&[$($parameter),*]),
+        static IMPLEMENTATION_FUNCTIONS: &[abi::Z42NativeFunction] = &[$(abi::Z42NativeFunction {
+            name: abi::Z42NativeText::new($name),
+            parameters: abi::Z42NativeParameters::new(&[$($parameter),*]),
             result: $result,
             flags: $flags,
             invoke: Some($entry),
@@ -95,19 +95,19 @@ macro_rules! descriptors {
 }
 
 descriptors! {
-    tls_connect           => ("__tls_connect",           [abi::STR, abi::I64, abi::I64], abi::I64,   abi::BLOCKING),
-    tls_read              => ("__tls_read",              [abi::I64, abi::I64],           abi::BYTES, abi::BLOCKING),
-    tls_write             => ("__tls_write",             [abi::I64, abi::BYTES],         abi::VOID,  abi::BLOCKING),
-    tls_close             => ("__tls_close",             [abi::I64],                     abi::VOID,  0),
-    tls_set_read_timeout  => ("__tls_set_read_timeout",  [abi::I64, abi::I64],           abi::I64,   0),
-    tls_set_write_timeout => ("__tls_set_write_timeout", [abi::I64, abi::I64],           abi::I64,   0),
-    tls_last_error        => ("__tls_last_error",        [],                             abi::STR,   0),
+    tls_connect           => ("__tls_connect",           [abi::Z42_NATIVE_VALUE_STR, abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64], abi::Z42_NATIVE_VALUE_I64,   abi::Z42_NATIVE_FLAG_BLOCKING),
+    tls_read              => ("__tls_read",              [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_FLAG_BLOCKING),
+    tls_write             => ("__tls_write",             [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_BYTES],         abi::Z42_NATIVE_VALUE_VOID,  abi::Z42_NATIVE_FLAG_BLOCKING),
+    tls_close             => ("__tls_close",             [abi::Z42_NATIVE_VALUE_I64],                     abi::Z42_NATIVE_VALUE_VOID,  0),
+    tls_set_read_timeout  => ("__tls_set_read_timeout",  [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_I64,   0),
+    tls_set_write_timeout => ("__tls_set_write_timeout", [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_I64,   0),
+    tls_last_error        => ("__tls_last_error",        [],                             abi::Z42_NATIVE_VALUE_STR,   0),
 }
 
-static DECLARATION: abi::Module = abi::Module {
-    version: abi::MODULE_ABI_VERSION,
-    size: std::mem::size_of::<abi::Module>() as u32,
-    name: abi::Text::new("z42_crypto"),
+static DECLARATION: abi::Z42NativeModule = abi::Z42NativeModule {
+    abi_version: abi::Z42_NATIVE_MODULE_ABI_VERSION,
+    struct_size: std::mem::size_of::<abi::Z42NativeModule>() as u32,
+    name: abi::Z42NativeText::new("z42_crypto"),
     functions: DECLARATION_FUNCTIONS.as_ptr(),
     function_count: DECLARATION_FUNCTIONS.len(),
     create_state: None,
@@ -115,10 +115,10 @@ static DECLARATION: abi::Module = abi::Module {
 };
 
 #[cfg(feature = "backend")]
-static IMPLEMENTATION: abi::Module = abi::Module {
-    version: abi::MODULE_ABI_VERSION,
-    size: std::mem::size_of::<abi::Module>() as u32,
-    name: abi::Text::new("z42_crypto"),
+static IMPLEMENTATION: abi::Z42NativeModule = abi::Z42NativeModule {
+    abi_version: abi::Z42_NATIVE_MODULE_ABI_VERSION,
+    struct_size: std::mem::size_of::<abi::Z42NativeModule>() as u32,
+    name: abi::Z42NativeText::new("z42_crypto"),
     functions: IMPLEMENTATION_FUNCTIONS.as_ptr(),
     function_count: IMPLEMENTATION_FUNCTIONS.len(),
     create_state: Some(create_state),
@@ -126,13 +126,13 @@ static IMPLEMENTATION: abi::Module = abi::Module {
 };
 
 /// Declaration-only descriptor (matching signatures, no invoke pointers).
-pub fn declaration() -> &'static abi::Module {
+pub fn declaration() -> &'static abi::Z42NativeModule {
     &DECLARATION
 }
 
 /// Unified native module self-registration entry (`z42_<short>_module`).
 #[cfg(feature = "backend")]
 #[unsafe(no_mangle)]
-pub extern "C" fn z42_crypto_module() -> *const abi::Module {
+pub extern "C" fn z42_crypto_module() -> *const abi::Z42NativeModule {
     &IMPLEMENTATION
 }

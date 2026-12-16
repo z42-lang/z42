@@ -254,7 +254,27 @@ impl TaskRuntime {
                 WAIT_TIMEOUT => StepInput::Thrown(make_timeout_exception(ctx, module)),
                 _ => StepInput::Value(Value::Bool(ready_value)),
             },
+            WaitKind::IoWait { .. } => match winner {
+                WAIT_CANCELED => StepInput::Thrown(make_canceled_exception(ctx, module)),
+                WAIT_TIMEOUT if hint == 1 => StepInput::Value(Value::I64(-1)),
+                WAIT_TIMEOUT => StepInput::Thrown(make_timeout_exception(ctx, module)),
+                WAIT_READY if hint == 1 => StepInput::Value(Value::I64(0)),
+                _ => StepInput::Value(Value::I64(1)),
+            },
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn resolve_wait_slot_input_for_test(
+        &self,
+        ctx: &VmContext,
+        module: &Module,
+        slot_id: u64,
+    ) -> Option<StepInput> {
+        if !self.wait_slots.ready(slot_id) {
+            return None;
+        }
+        Some(self.resolve_wait_slot_input(ctx, module, slot_id))
     }
 
     pub(crate) fn deliver_awaited_task_value(

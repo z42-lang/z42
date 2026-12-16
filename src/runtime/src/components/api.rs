@@ -20,18 +20,18 @@ pub(crate) fn prepare_program(
     let mut roles = Vec::new();
     #[cfg(feature = "interp")]
     let selected = {
-        use z42_abi::component::INTERP_COMPONENT;
-        roles.push((ExecutionRole::Baseline, INTERP_COMPONENT));
+        use z42_abi::component::Z42_COMPONENT_ID_INTERP;
+        roles.push((ExecutionRole::Baseline, Z42_COMPONENT_ID_INTERP));
         super::backends::select(
             selected,
             &BackendSource::Auto,
-            INTERP_COMPONENT,
+            Z42_COMPONENT_ID_INTERP,
             "interpreter",
             ctx.loader().native_loading(),
         )?
     };
     if mode == ExecMode::Jit {
-        roles.push((ExecutionRole::Optimizing, crate::components::abi::JIT_COMPONENT));
+        roles.push((ExecutionRole::Optimizing, crate::components::abi::Z42_COMPONENT_ID_JIT));
     }
     let bindings = ExecutionBindings::new(roles)?;
     ctx.core().profiling().set_source(profiler.clone())?;
@@ -165,7 +165,7 @@ pub(crate) enum DebugTarget {
 pub(crate) unsafe fn prepare_observed_debugger(
     ctx: &VmContext, target: DebugTarget,
 ) -> anyhow::Result<DebugSession> {
-    use super::abi::{DebuggerApi, DEBUGGER_COMPONENT};
+    use super::abi::{DebuggerApi, Z42_COMPONENT_ID_DEBUGGER};
     use super::backends::{select, BackendSource};
     use super::bridge::debugger_backend;
     anyhow::ensure!(debugger_backend(ctx).is_none(), "debugger backend already installed");
@@ -173,13 +173,13 @@ pub(crate) unsafe fn prepare_observed_debugger(
     let components = select(
         super::options::ComponentOptions::default(),
         &BackendSource::Auto,
-        DEBUGGER_COMPONENT,
+        Z42_COMPONENT_ID_DEBUGGER,
         "debugger",
         policy,
     )?.create(ctx.heap().heap_epoch(), policy)?;
-    let interface = components.lease::<DebuggerApi>(DEBUGGER_COMPONENT, ctx.core_arc())?
+    let interface = components.lease::<DebuggerApi>(Z42_COMPONENT_ID_DEBUGGER, ctx.core_arc())?
         .ok_or_else(|| anyhow::anyhow!("debugger component does not provide its debugging interface"))?;
-    let code = components.code_lease(DEBUGGER_COMPONENT)
+    let code = components.code_lease(Z42_COMPONENT_ID_DEBUGGER)
         .ok_or_else(|| anyhow::anyhow!("debugger component has no code lease"))?;
     ctx.core().exec().engines.retain_code(code.clone());
     let controller = super::debugger_abi::install(ctx, *interface, code.clone(), target)?;

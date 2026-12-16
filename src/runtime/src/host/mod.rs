@@ -82,9 +82,9 @@
 //! use z42::host::write_heap_snapshot;
 //! ```
 //! ```
-//! use z42::host::{z42_host_last_error, z42_host_set_stdout_sink, Z42Error, Z42Host, Z42HostStatus, Z42WriteSink};
+//! use z42::host::{z42_host_last_error, z42_host_set_stdout_sink, Z42Error, Z42Host, Z42HostStatus, Z42WriteSinkFn};
 //! use std::ffi::c_void;
-//! let _: unsafe extern "C" fn(*mut Z42Host, Z42WriteSink, *mut c_void) -> Z42HostStatus = z42_host_set_stdout_sink;
+//! let _: unsafe extern "C" fn(*mut Z42Host, Z42WriteSinkFn, *mut c_void) -> Z42HostStatus = z42_host_set_stdout_sink;
 //! let _: unsafe extern "C" fn(*mut Z42Host) -> Z42Error = z42_host_last_error;
 //! ```
 mod c_config;
@@ -94,40 +94,8 @@ mod c_marshal;
 mod session;
 
 pub mod error {
-    //! Host ABI status codes returned to C callers.
-
-    /// Status code returned from every `z42_host_*` entry point.
-    ///
-    /// Layout: `i32` to match a plain C enum.
-    #[repr(i32)]
-    #[derive(Debug, Copy, Clone, PartialEq, Eq)]
-    pub enum Z42HostStatus {
-        Ok = 0,
-
-        AlreadyInit = 1,
-        NotInit = 2,
-        BadConfig = 3,
-        FeatureOff = 4,
-
-        BadZbc = 10,
-
-        EntryNotFound = 20,
-        ArgMismatch = 21,
-
-        VmException = 30,
-        /// Fatal VM error (stack overflow): not catchable by z42 code; the VM must
-        /// be shut down. Message = the fatal report with the z42 call stack.
-        Fatal = 31,
-
-        Internal = 99,
-    }
-
-    impl Z42HostStatus {
-        /// Numeric code surfaced through `Z42Error.code`.
-        pub fn as_code(self) -> u32 {
-            self as i32 as u32
-        }
-    }
+    //! Host ABI status codes returned to C callers (canonical definition in `z42_abi::host`).
+    pub use z42_abi::host::Z42HostStatus;
 }
 /// Rust embedding handles and operations over the shared host session.
 pub mod rust;
@@ -166,19 +134,21 @@ pub fn install_vfs(vfs: std::sync::Arc<dyn crate::pal::fs::Vfs>) -> Z42HostStatu
 }
 
 // C embedding declarations: src/runtime/include/z42_host.h, included by z42.h.
-pub use c_config::{
-    Z42ExecMode, Z42FileRequest, Z42FileResolverFn, Z42FileWriter, Z42HostConfig, Z42WriteSink,
-    Z42_HOST_ABI_VERSION,
+pub use z42_abi::host::{
+    Z42BreakpointFn, Z42Entry, Z42EntryRef, Z42ExecMode, Z42FileRequest, Z42FileResolverFn,
+    Z42FileWriter, Z42Host, Z42HostConfig, Z42HostRef, Z42HostStatus, Z42Module, Z42ModuleRef,
+    Z42WriteSinkFn, Z42_FILE_KIND_RUNTIME_CONFIG, Z42_FILE_KIND_ZBC, Z42_FILE_KIND_ZPKG,
+    Z42_FILE_STATUS_ERROR, Z42_FILE_STATUS_FOUND, Z42_FILE_STATUS_NOT_FOUND,
+    Z42_HOST_ABI_VERSION, Z42_HOST_CONFIG_MIN_SIZE,
 };
-pub use error::Z42HostStatus;
 #[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
 pub use ffi::z42_host_add_breakpoint;
 #[cfg(all(feature = "static-embedding", feature = "debugger-hooks", not(target_arch = "wasm32")))]
 pub use ffi::z42_host_debug_connect;
 pub use ffi::{
-    Z42Entry, Z42Host, Z42Module, z42_file_write, z42_host_initialize, z42_host_invoke,
-    z42_host_last_error, z42_host_load_bytes, z42_host_poll, z42_host_resolve_entry,
-    z42_host_run_app, z42_host_set_stderr_sink, z42_host_set_stdout_sink, z42_host_shutdown,
+    z42_host_file_write, z42_host_initialize, z42_host_invoke, z42_host_last_error,
+    z42_host_load_bytes, z42_host_poll, z42_host_resolve_entry, z42_host_run_app,
+    z42_host_set_stderr_sink, z42_host_set_stdout_sink, z42_host_shutdown,
 };
 pub use z42_abi::{Z42Error, Z42Value, Z42_VALUE_TAG_I64};
 

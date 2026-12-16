@@ -88,6 +88,6 @@ unsafe extern "C" fn resolve_file(
     writer: *mut Z42FileWriter,
     ctx: *mut c_void,
 ) -> i32 {
-    // SAFETY: The JS resolver forwards this opaque writer only to z42_file_write.
+    // SAFETY: The JS resolver forwards this opaque writer only to z42_host_file_write.
     unsafe { resolve(req, writer.cast(), ctx) }
 }

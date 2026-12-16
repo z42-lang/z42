@@ -1,11 +1,11 @@
 //! Process-wide static factory selection. VM state belongs to component instances.
-use crate::components::abi::{ComponentId, ComponentInit};
+use crate::components::abi::{ComponentId, ComponentInitFn};
 use anyhow::{ensure, Result};
 use parking_lot::RwLock;
 use std::{collections::BTreeMap, sync::OnceLock};
 
-fn providers() -> &'static RwLock<BTreeMap<ComponentId, (ComponentInit, crate::loader::NativeOrigin)>> {
-    static PROVIDERS: OnceLock<RwLock<BTreeMap<ComponentId, (ComponentInit, crate::loader::NativeOrigin)>>> = OnceLock::new();
+fn providers() -> &'static RwLock<BTreeMap<ComponentId, (ComponentInitFn, crate::loader::NativeOrigin)>> {
+    static PROVIDERS: OnceLock<RwLock<BTreeMap<ComponentId, (ComponentInitFn, crate::loader::NativeOrigin)>>> = OnceLock::new();
     PROVIDERS.get_or_init(Default::default)
 }
 
@@ -14,18 +14,18 @@ fn providers() -> &'static RwLock<BTreeMap<ComponentId, (ComponentInit, crate::l
 ///
 /// # Safety
 /// The factory must implement the component protocol and remain valid until process exit.
-pub unsafe fn register_static_component(id: ComponentId, init: ComponentInit) -> Result<()> {
+pub unsafe fn register_static_component(id: ComponentId, init: ComponentInitFn) -> Result<()> {
     unsafe { register(id, init, crate::loader::NativeOrigin::StaticLink) }
 }
 
 /// Register a provider linked as a shared-library dependency.
 /// # Safety
 /// The provider and its shared library remain valid through process exit.
-pub unsafe fn register_shared_component(id: ComponentId, init: ComponentInit) -> Result<()> {
+pub unsafe fn register_shared_component(id: ComponentId, init: ComponentInitFn) -> Result<()> {
     unsafe { register(id, init, crate::loader::NativeOrigin::SharedLink) }
 }
 
-unsafe fn register(id: ComponentId, init: ComponentInit, origin: crate::loader::NativeOrigin) -> Result<()> {
+unsafe fn register(id: ComponentId, init: ComponentInitFn, origin: crate::loader::NativeOrigin) -> Result<()> {
     let mut providers = providers().write();
     if let Some(previous) = providers.get(&id) {
         ensure!(std::ptr::fn_addr_eq(previous.0, init) && previous.1 == origin, "component {id} already has a different static provider");
@@ -35,16 +35,16 @@ unsafe fn register(id: ComponentId, init: ComponentInit, origin: crate::loader::
     Ok(())
 }
 
-pub(super) fn find(id: ComponentId) -> Option<ComponentInit> {
+pub(super) fn find(id: ComponentId) -> Option<ComponentInitFn> {
     providers().read().get(&id).map(|p| p.0)
 }
 
-pub(super) fn backend(id: ComponentId) -> Option<ComponentInit> {
+pub(super) fn backend(id: ComponentId) -> Option<ComponentInitFn> {
     if let Some(init) = find(id) { return Some(init); }
     #[cfg(test)]
     {
-        use super::abi::PROFILER_COMPONENT;
-        if id == PROFILER_COMPONENT { return Some(z42_profiler::component::z42_profiler_init); }
+        use super::abi::Z42_COMPONENT_ID_PROFILER;
+        if id == Z42_COMPONENT_ID_PROFILER { return Some(z42_profiler::component::z42_profiler_init); }
     }
     None
 }
