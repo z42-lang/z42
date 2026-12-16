@@ -354,24 +354,22 @@ public sealed class ConstructTyper {
                 OverloadResult orr = OverloadResolver.Resolve(cands, cands.Length, argTs, argc, env.Symbols);
                 // 只在**决议成功**时改写；无匹配/歧义仍走既有路径（诊断由下方 arity 校验与
                 // 实参类型检查给出，措辞不变）。
-                if (orr.IsResolved()) { ctorName = orr.Key; resolvedByType = true; }
+                if (orr is OverloadResult.Resolved(exact)) { ctorName = exact.RegKey; resolvedByType = true; }
             }
         }
         // fix-overload-defaults-named-args：精确 arity 的类型决议没选出来（少给实参靠默认值、params 展开、同 arity 候选
         // 类型不适用），或用了命名实参 ⇒ 按「实参映射」决议。此前这里只剩 `_ctorKey` 的 arity 回落（找不到就取裸名
         // = primary）⇒ `new C("a")` 对 `C()` + `C(string a, int n = 2)` **编译通过、运行期选中无参构造器**；
         // 命名实参则在上面被当成普通表达式绑定，报 `undefined: a`。
-        OverloadResult mr = null;
+        OverloadResult mr = OverloadResult.NoMatch;
         if (cands.Length > 1 && !resolvedByType) {
             mr = OverloadResolver.ResolveMapped(cands, cands.Length, this._tc._overload._argShape(null, rawArgs, argc, env), env.Symbols);
         }
         this._tc._diags.TruncateTo(specMark);   // 试探段结束：丢弃其间诊断（最终绑定会重报）
-        if (mr != null) {
-            if (mr.IsResolved()) { ctorName = mr.Key; }
-            else if (mr.IsAmbiguous()) {
-                this._tc._diags.Error(DiagnosticCodes.AmbiguousOverload,
-                    "ambiguous call to overloaded constructor `" + cls.Name() + "`; add an explicit cast to disambiguate", sp);
-            }
+        if (mr is OverloadResult.Resolved(mapped)) { ctorName = mapped.RegKey; }
+        else if (mr is OverloadResult.Ambiguous) {
+            this._tc._diags.Error(DiagnosticCodes.AmbiguousOverload,
+                "ambiguous call to overloaded constructor `" + cls.Name() + "`; add an explicit cast to disambiguate", sp);
         }
         // GS1/named-arg：命名实参重排 + 可选参数默认值填充（镜像 C#——工厂体 `new Route("/u", method:"POST")`
         // 及省略可选实参 `new Route("/h")` 须在调用点解析为完整位置实参序）。仅本地有 Decl 的 ctor 适配。

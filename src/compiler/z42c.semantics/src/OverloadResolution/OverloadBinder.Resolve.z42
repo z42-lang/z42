@@ -84,8 +84,8 @@ public sealed partial class OverloadBinder {
                 }
                 OverloadResult mr = OverloadResolver.ResolveMapped(pool, pn, this._argShape(args, rawArgs, argCount, env),
                                                                    env == null ? null : env.Symbols);
-                if (mr.IsResolved()) { return mr.Method; }
-                if (mr.IsAmbiguous()) {
+                if (mr is OverloadResult.Resolved(selected)) { return selected; }
+                if (mr is OverloadResult.Ambiguous) {
                     this._tc._diags.Error(DiagnosticCodes.AmbiguousOverload,
                         "ambiguous call to overloaded `" + name + "`; add an explicit cast to disambiguate", sp);
                     return null;
@@ -112,8 +112,8 @@ public sealed partial class OverloadBinder {
         int k = 0;
         while (k < argCount) { argTypes[k] = args[k].Type(); k = k + 1; }
         OverloadResult res = OverloadResolver.Resolve(byArity, na, argTypes, argCount, symbols);
-        if (res.IsResolved()) { return res.Method; }
-        if (res.IsAmbiguous()) {
+        if (res is OverloadResult.Resolved(selected)) { return selected; }
+        if (res is OverloadResult.Ambiguous) {
             this._tc._diags.Error(DiagnosticCodes.AmbiguousOverload,
                 "ambiguous call to overloaded `" + name + "`; add an explicit cast to disambiguate", sp);
             this.LastReported = true;
