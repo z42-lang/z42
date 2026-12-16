@@ -60,7 +60,7 @@ VS Code 扩展用 `z42d dbg --dap` 启动单会话适配器。命令复用 SDK �
 
 ## 远程调试
 
-IDE 通过标准输入输出向 `z42d dbg --dap --remote` 发起 DAP `attach`。Z42 实现的适配器只在回环地址监听。原生宿主经 TCP 连接，浏览器宿主经 WebSocket 连接并校验 Origin。两者通过 `z42_host_add_breakpoint` 接入同一调试组件。宿主加载前取得行断点，首次命中后发送 `breakpoint` 事件确认绑定。
+IDE 通过标准输入输出向 `z42d dbg --dap --remote` 发起 DAP `attach`。Z42 实现的适配器只在回环地址监听。原生宿主经 TCP 连接，浏览器宿主经 WebSocket 连接并校验 Origin。原生宿主通过 `z42_host_debug_connect` 或 `z42vm --debug` 将配置交给调试组件。WASM 由 `Z42VM.create` 建立连接并通过 `z42_web_breakpoint` 注册停点。两者复用调试组件的行断点匹配和同一套会话消息。宿主加载前取得行断点，首次命中后发送 `breakpoint` 事件确认绑定。
 
 一条持久连接复用多个停点。首条消息为 `Z42/1` 与令牌，适配器依次发送 `BREAK` 和 `READY`。宿主的 `STOP` 携带停点 ID、行、列、文件和函数名。`CONTINUE` 按 ID 释放停点，全部继续逐个释放。原生记录以 LF 结束，WebSocket 每个文本消息承载一条记录，字段以制表符分隔。适配器每秒发送 `PING`，宿主回复 `PONG`。断开、超时或 `DISCONNECT` 释放所有等待，宿主退出发送 `EXIT`。
 

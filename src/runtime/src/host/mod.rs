@@ -173,6 +173,8 @@ pub use c_config::{
 pub use error::Z42HostStatus;
 #[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
 pub use ffi::z42_host_add_breakpoint;
+#[cfg(all(feature = "static-embedding", feature = "debugger-hooks", not(target_arch = "wasm32")))]
+pub use ffi::z42_host_debug_connect;
 pub use ffi::{
     Z42Entry, Z42Host, Z42Module, z42_file_write, z42_host_initialize, z42_host_invoke,
     z42_host_last_error, z42_host_load_bytes, z42_host_poll, z42_host_resolve_entry,

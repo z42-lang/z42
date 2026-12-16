@@ -24,7 +24,7 @@ VS Code 扩展提供语法高亮、语言编辑配置、未保存文档的编译
 
 本地会话通过命令面板的 `z42: Show Tasks` 查看任务 ID、作用域、状态、取消请求与等待者数量。快照最多显示 1024 条记录。异步断点可在调用栈中查看挂起的父帧，在已停线程名中查看当前任务 ID。
 
-远程会话使用 `request: "attach"`，通过 SDK 的 `z42d dbg --dap --remote` 接入浏览器 Worker 或原生静态调试宿主。配置和限制见[远程调试指南](https://github.com/z42-lang/z42/tree/main/src/runtime/crates/z42-debugger/remote)。
+远程会话使用 `request: "attach"`，通过 SDK 的 `z42d dbg --dap --remote` 接入浏览器 Worker 或原生静态调试宿主。配置和限制见[远程调试指南](https://github.com/z42-lang/z42/tree/main/src/runtime/crates/z42-debugger#远程调试)。
 
 ## 安装与打包
 

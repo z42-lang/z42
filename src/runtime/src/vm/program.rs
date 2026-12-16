@@ -318,7 +318,16 @@ impl LoadedProgram {
         anyhow::ensure!(self.mode == ExecMode::Interp, "debugging requires interpreter mode");
         anyhow::ensure!(self.initialized.get().is_none(), "debugging must start before execution");
         // SAFETY: the caller holds exclusive access before publishing the program.
-        unsafe { crate::components::api::prepare_observed_debugger(&self.ctx, Some(observer)) }
+        unsafe { crate::components::api::prepare_observed_debugger(&self.ctx, crate::components::api::DebugTarget::Observer(observer)) }
+    }
+
+    #[cfg(feature = "debugger-hooks")]
+    pub(crate) fn prepare_remote_debugger(&mut self, config: crate::components::api::RemoteDebug) -> Result<DebugSession> {
+        use crate::components::api::{prepare_observed_debugger, DebugTarget};
+        anyhow::ensure!(self.mode == ExecMode::Interp, "debugging requires interpreter mode");
+        anyhow::ensure!(self.initialized.get().is_none(), "debugging must start before execution");
+        // Exclusive access before the program is published to the host.
+        unsafe { prepare_observed_debugger(&self.ctx, DebugTarget::Remote(config)) }
     }
 
     /// Prepare a debugger before running an interpreter-mode program.

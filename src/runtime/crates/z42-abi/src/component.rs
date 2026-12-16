@@ -530,6 +530,9 @@ impl DebugSourceLine {
 pub struct DebuggerApi {
     pub header: ApiHeader,
     pub create_backend: unsafe extern "C" fn() -> DebuggerHandle,
+    /// Configure once before publishing the backend. Strings are borrowed UTF-8.
+    pub connect_remote: unsafe extern "C" fn(DebuggerHandle, u16, u32, *const u8, usize) -> u8,
+    pub remote_stop: unsafe extern "C" fn(DebuggerHandle, DebugSourceLine, u32, *const u8, usize),
     pub destroy_backend: unsafe extern "C" fn(backend: DebuggerHandle),
     pub open_session:
         unsafe extern "C" fn(backend: DebuggerHandle) -> DebuggerControllerHandle,
@@ -582,7 +585,7 @@ pub struct DebuggerApi {
 }
 unsafe impl ComponentInterface for DebuggerApi {
     const ID: InterfaceId = InterfaceId::new(0x7a34322e64656275672e6170692e7631);
-    const VERSION: u32 = 7;
+    const VERSION: u32 = 8;
 }
 
 #[cfg(test)]

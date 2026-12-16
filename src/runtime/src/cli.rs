@@ -34,6 +34,10 @@ fn run_process() -> Result<()> {
 
 #[derive(Default)]
 struct Cli {
+    debug: bool,
+    debug_port: Option<u16>,
+    debug_timeout_ms: Option<u32>,
+    debug_transport: Option<String>,
     /// 要执行的字节码：`.zbc`（单文件）或 `.zpkg`（工程包）。自省命令下可省。
     file: Option<String>,
     /// 入口函数名，覆盖 zpkg 里烤好的 `Entry`。
@@ -72,6 +76,12 @@ enum ParseExit {
 impl Cli {
     fn help_text() -> String {
         let modes = "interp, jit";
+        let debug = if cfg!(feature = "debugger-hooks") {
+            "      --debug                连接本机远程调试适配器，使用解释器和 Z42_DEBUG_TOKEN\n\
+             --debug-port <PORT>    调试端口，默认 4711\n\
+             --debug-transport tcp  原生调试传输\n\
+             --debug-timeout-ms <MS> 读写超时，默认 15000\n"
+        } else { "" };
         format!(
             "z42 Virtual Machine\n\
 \n\
@@ -84,7 +94,7 @@ Arguments:\n\
 \n\
 执行:\n\
       --mode <MODE>        执行模式，覆盖本次运行的默认值 [possible values: {modes}]\n\
-  -v, --verbose            详细日志（等价于 `--set log=z42=info`）\n\
+{debug}  -v, --verbose            详细日志（等价于 `--set log=z42=info`）\n\
 \n\
 运行时配置:\n\
       --set <KEY=VALUE>    为本次运行设置一个运行时旋钮，可重复：`--set gc-mode=stw`\n\
@@ -140,6 +150,12 @@ Options:\n\
                 "--all" => cli.all = true,
                 "--json" => cli.json = true,
                 "--stats" => cli.stats = Some(StatsFormat::Text),
+                "--debug" => cli.debug = true,
+                "--debug-port" => cli.debug_port = Some(next_value(&mut raw, &s)?.parse()
+                    .map_err(|_| ParseExit::Error("invalid --debug-port".into()))?),
+                "--debug-timeout-ms" => cli.debug_timeout_ms = Some(next_value(&mut raw, &s)?.parse()
+                    .map_err(|_| ParseExit::Error("invalid --debug-timeout-ms".into()))?),
+                "--debug-transport" => cli.debug_transport = Some(next_value(&mut raw, &s)?),
                 "--mode" => {
                     let value = next_value(&mut raw, "--mode")?;
                     cli.mode = Some(parse_cli_exec_mode(&value)?);
@@ -172,6 +188,22 @@ Options:\n\
             return Err(ParseExit::Error(format!(
                 "error: unexpected argument '{extra}' found\n\nUsage: z42vm [OPTIONS] [FILE] [ENTRY] [-- <ARGS>...]\n\nFor more information, try '--help'."
             )));
+        }
+        if cli.debug {
+            if !cfg!(feature = "debugger-hooks") {
+                return Err(ParseExit::Error("this runtime has no debugger hooks".into()));
+            }
+            if cli.debug_transport.as_deref().unwrap_or("tcp") != "tcp"
+                || cli.debug_port == Some(0)
+                || !(3000..=120000).contains(&cli.debug_timeout_ms.unwrap_or(15000)) {
+                return Err(ParseExit::Error("expected tcp, port 1..65535 and timeout 3000..120000 ms".into()));
+            }
+            if cli.mode.as_ref().is_some_and(|mode| exec_mode_name(mode) != "interp") {
+                return Err(ParseExit::Error("--debug requires interpreter mode".into()));
+            }
+            cli.mode = Some(crate::host::ExecMode::Interp);
+        } else if cli.debug_port.is_some() || cli.debug_timeout_ms.is_some() || cli.debug_transport.is_some() {
+            return Err(ParseExit::Error("debug options require --debug".into()));
         }
         Ok(cli)
     }
@@ -462,6 +494,16 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
             ..Default::default()
         },
     ).and_then(|program| {
+        #[cfg(feature = "debugger-hooks")]
+        let mut program = program;
+        #[cfg(feature = "debugger-hooks")]
+        let _remote = if cli.debug {
+            let token = getenv("Z42_DEBUG_TOKEN").ok_or_else(|| anyhow::anyhow!("missing Z42_DEBUG_TOKEN"))?;
+            let options = crate::components::api::RemoteDebug::new(
+                cli.debug_port.unwrap_or(4711), cli.debug_timeout_ms.unwrap_or(15000), token,
+            )?;
+            Some(program.prepare_remote_debugger(options)?)
+        } else { None };
         program.set_program_args(cli.args.clone())?;
         program.configure_exit_report(cli.stats.is_some(), cli.stats == Some(StatsFormat::Json));
         let result = program.run_with_exit_report(|| program.run_entry(cli.entry.as_deref()));
@@ -696,6 +738,24 @@ mod tests {
         assert!(help.contains("提 bug 时贴这个"), "--info 该说清它的用途");
         assert!(help.contains("有哪些旋钮"), "--list-knobs 该说清它列的是 schema");
         assert!(help.contains("当前是什么值"), "--show-config 该说清它列的是生效值");
+    }
+
+    #[test]
+    #[cfg(feature = "debugger-hooks")]
+    fn debug_flags_require_explicit_opt_in_and_preserve_app_args() {
+        let cli = Cli::try_parse_from(["z42vm", "app.zpkg", "--debug", "--debug-port", "5012",
+            "--debug-transport", "tcp", "--debug-timeout-ms", "4000", "--", "--debug"]).unwrap();
+        assert_eq!(cli.debug_port, Some(5012));
+        assert_eq!(cli.debug_timeout_ms, Some(4000));
+        assert!(matches!(cli.mode, Some(ExecMode::Interp)));
+        assert_eq!(cli.args, ["--debug"]);
+        for args in [
+            vec!["--debug-port", "1234"], vec!["--debug", "--debug-port", "0"],
+            vec!["--debug", "--debug-transport", "udp"], vec!["--debug", "--mode", "jit"],
+            vec!["--debug", "--debug-timeout-ms", "1"],
+        ] {
+            assert!(Cli::try_parse_from(std::iter::once("z42vm").chain(args)).is_err());
+        }
     }
 
     #[test]

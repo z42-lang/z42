@@ -128,16 +128,42 @@ pub(crate) use super::debugger_abi::DebugStop;
 /// The caller must ensure that managed execution and VM workers have not started.
 #[cfg(feature = "debugger-hooks")]
 pub unsafe fn prepare_debugger(ctx: &VmContext) -> anyhow::Result<DebugSession> {
-    unsafe { prepare_observed_debugger(ctx, None) }
+    unsafe { prepare_observed_debugger(ctx, DebugTarget::Local) }
 }
 
 #[cfg(feature = "debugger-hooks")]
 pub(crate) type StopObserver = std::sync::Arc<dyn Fn(&str, u32, u32, &str) + Send + Sync>;
 
+#[cfg(feature = "debugger-hooks")]
+#[derive(Clone)]
+pub(crate) struct RemoteDebug {
+    pub port: u16,
+    pub timeout_ms: u32,
+    pub token: String,
+}
+
+#[cfg(feature = "debugger-hooks")]
+impl RemoteDebug {
+    pub fn new(port: u16, timeout_ms: u32, token: String) -> anyhow::Result<Self> {
+        anyhow::ensure!(port != 0 && (3000..=120000).contains(&timeout_ms), "invalid debug port or timeout");
+        anyhow::ensure!((32..=128).contains(&token.len()) && token.bytes().all(|c| c.is_ascii_hexdigit()),
+            "expected a 32–128 digit hex debug token");
+        Ok(Self { port, timeout_ms, token })
+    }
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub(crate) enum DebugTarget {
+    Local,
+    #[cfg(feature = "static-embedding")]
+    Observer(StopObserver),
+    Remote(RemoteDebug),
+}
+
 /// As for prepare_debugger, install before managed execution starts.
 #[cfg(feature = "debugger-hooks")]
 pub(crate) unsafe fn prepare_observed_debugger(
-    ctx: &VmContext, observer: Option<StopObserver>,
+    ctx: &VmContext, target: DebugTarget,
 ) -> anyhow::Result<DebugSession> {
     use super::abi::{DebuggerApi, DEBUGGER_COMPONENT};
     use super::backends::{select, BackendSource};
@@ -156,7 +182,7 @@ pub(crate) unsafe fn prepare_observed_debugger(
     let code = components.code_lease(DEBUGGER_COMPONENT)
         .ok_or_else(|| anyhow::anyhow!("debugger component has no code lease"))?;
     ctx.core().exec().engines.retain_code(code.clone());
-    let controller = super::debugger_abi::install(ctx, *interface, code.clone(), observer)?;
+    let controller = super::debugger_abi::install(ctx, *interface, code.clone(), target)?;
     Ok(DebugSession {
         controller, code,
         #[cfg(feature = "desktop-debugger")]

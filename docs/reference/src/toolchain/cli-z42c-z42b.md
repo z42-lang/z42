@@ -226,6 +226,8 @@ stdout 返回 JSON 数组，每项含本地文件的 `uri` 与标识符的 `rang
 
 ## `z42d dbg --dap`
 
+在启用调试钩子的原生运行时上，先启动 IDE 远程附加会话，再执行 `z42vm app.zpkg --debug --debug-transport tcp --debug-port 4711 --debug-timeout-ms 15000`。令牌取自 `Z42_DEBUG_TOKEN`，调试模式使用解释器，应用参数放在 `--` 后。
+
 远程附加使用 `z42d dbg --dap --remote`。客户端经标准输入输出发送 DAP `attach`，提供 `sourceRoot`、`packageName`、`port` 与一次性十六进制 `token`（32 至 128 位）。提供精确的 `browserOrigin` 时使用 WebSocket，省略时使用 TCP。监听地址固定为 `127.0.0.1`。完成断点配置后再启动调试宿主。
 
 桌面 SDK 提供本地源码调试。先在工程目录运行 `z42 build`，再用 VS Code 的 **运行和调试** 选择 z42 启动配置。扩展通过 `z42.serverPath` 查找 SDK 的 `z42d`。

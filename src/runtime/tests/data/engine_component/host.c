@@ -176,6 +176,9 @@ int main(int argc, char** argv) {
 #ifdef Z42_STATIC_DEBUG
     REQUIRE(z42_host_add_breakpoint(host, "engine:/source.z42", 0, breakpoint, 42) == Z42_HOST_ERR_BAD_CONFIG);
     REQUIRE(z42_host_add_breakpoint(host, "engine:/source.z42", 9, breakpoint, 42) == Z42_HOST_OK);
+#ifndef __wasm__
+    REQUIRE(z42_host_debug_connect(host, 4711, 15000, "0123456789abcdef0123456789abcdef") == Z42_HOST_ERR_BAD_CONFIG);
+#endif
 #endif
     FILE* file = fopen(argv[2], "rb");
     if (!file || fseek(file, 0, SEEK_END)) return 1;

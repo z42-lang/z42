@@ -14,7 +14,7 @@
 
 `z42d install vscode` 下载并安装 SDK 对应版本的扩展。仓库内用 `xtask setup vscode` 生成语法文件并链接工作区扩展。
 
-支持 DAP 的编辑器可通过标准输入输出启动 `z42d dbg --dap`，在 `launch` 请求的 `program` 字段中指定编译好的包。远程 `attach` 使用 `z42d dbg --dap --remote`，连接参数见[远程源码调试](../../runtime/crates/z42-debugger/remote/README.md)。
+支持 DAP 的编辑器可通过标准输入输出启动 `z42d dbg --dap`，在 `launch` 请求的 `program` 字段中指定编译好的包。远程 `attach` 使用 `z42d dbg --dap --remote`，连接参数见[远程源码调试](../../runtime/crates/z42-debugger/README.md#远程调试)。
 
 ## 如何测试验证
 
