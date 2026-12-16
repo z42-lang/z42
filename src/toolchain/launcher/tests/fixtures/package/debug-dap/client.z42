@@ -82,16 +82,19 @@ void Configure(DapClient client, string root) {
     client.Request("configurationDone", "{}");
 }
 
+bool HasThread(JsonValue threads, long id) {
+    for (int i = 0; i < threads.Length(); i++) {
+        if (threads.At(i).Get("id").AsLong() == id) { return true; }
+    }
+    return false;
+}
+
 JsonValue CheckStop(DapClient client, string reason, int line) {
     var stopped = client.Event("stopped");
     Verify(stopped.Get("reason").AsString() == reason, "incorrect stop reason");
     string thread = stopped.Get("threadId").AsLong().ToString();
     var threads = client.Request("threads", "{}").Get("threads");
-    bool hasThread = false;
-    for (int i = 0; i < threads.Length(); i++) {
-        if (threads.At(i).Get("id").AsLong().ToString() == thread) { hasThread = true; }
-    }
-    Verify(hasThread, "stopped thread is missing");
+    Verify(HasThread(threads, stopped.Get("threadId").AsLong()), "stopped thread is missing");
     var stack = client.Request("stackTrace", "{\"threadId\":" + thread + "}").Get("stackFrames");
     string task = stopped.Get("z42TaskId").AsString();
     var tasks = client.Request("z42/tasks", "{}").Get("tasks");
@@ -197,12 +200,14 @@ void CheckRemote(string exe, string root) {
         client.Event("thread");
         Verify(client.Event("stopped").Get("threadId").AsLong() == i, "stop ID mismatch");
     }
-    Verify(client.Request("threads", "{}").Get("threads").Length() == 2, "missing threads");
+    var threads = client.Request("threads", "{}").Get("threads");
+    Verify(threads.Length() == 2 && HasThread(threads, 1) && HasThread(threads, 2), "missing threads");
     var frame = client.Request("stackTrace", "{\"threadId\":2}").Get("stackFrames").At(0);
     Verify(frame.Get("name").AsString() == "Second" && frame.Get("line").AsLong() == 2, "wrong frame");
     client.Request("continue", "{\"threadId\":1,\"singleThread\":true}");
     Verify(ReadRow(stream) == "CONTINUE\t1", "wrong thread resumed");
-    Verify(client.Request("threads", "{}").Get("threads").Length() == 1, "lost second stop");
+    var remaining = client.Request("threads", "{}").Get("threads");
+    Verify(remaining.Length() == 1 && HasThread(remaining, 2) && !HasThread(remaining, 1), "wrong remaining thread");
     client.Request("disconnect", "{}");
     Verify(ReadRow(stream) == "DISCONNECT", "did not release pending stop");
     peer.Close();
