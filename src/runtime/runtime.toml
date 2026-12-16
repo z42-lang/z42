@@ -6,7 +6,7 @@ static = "z42/desktop-static,z42-jit/jit,backend"
 
 [runtime.build.android]
 static = "z42/android-static,z42-jit/jit,backend"
-dynamic = "z42/android,z42/shared-core,z42/debugger-hooks,z42-jit/shared-core,backend"
+dynamic = "z42/android,z42/shared-core,z42/debugger-hooks,z42-jit/jit,backend"
 dynamic_config = "profile.release.lto=false"
 
 [runtime.build.ios]
@@ -15,7 +15,7 @@ dynamic = "z42/ios,z42/shared-core,z42/debugger-hooks,backend"
 
 [runtime.build.iossim]
 static = "z42/iossim-static,z42-jit/jit,backend"
-dynamic = "z42/ios,z42/jit,z42/shared-core,z42/debugger-hooks,z42-jit/shared-core,backend"
+dynamic = "z42/ios,z42/jit,z42/shared-core,z42/debugger-hooks,z42-jit/jit,backend"
 
 [runtime.build.wasm]
 static = "z42/wasm-static,backend"

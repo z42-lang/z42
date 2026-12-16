@@ -7,13 +7,22 @@ use crate::metadata::Module;
 use crate::object::Value;
 use crate::vm::VmContext;
 
-pub(crate) const NULL_REF_EXC: &str = crate::exec::ops::scalar::NULL_REF_EXC;
-pub(crate) const INVALID_CAST_EXC: &str = crate::exec::ops::scalar::INVALID_CAST_EXC;
+pub(crate) const NULL_REF_EXC: &str = "Std.NullReferenceException";
+pub(crate) const INVALID_CAST_EXC: &str = "Std.InvalidCastException";
+pub(crate) const DIV_BY_ZERO_EXC: &str = "Std.DivideByZeroException";
 pub(crate) const INDEX_OOR_EXC: &str = "Std.IndexOutOfRangeException";
 pub(crate) const OVERFLOW_EXC: &str = "Std.OverflowException";
 pub(crate) const OOM_EXC: &str = "Std.OutOfMemoryException";
 pub(crate) const ARRAY_TYPE_MISMATCH_EXC: &str = "Std.ArrayTypeMismatchException";
 pub(crate) const ARGUMENT_EXC: &str = "Std.ArgumentException";
+
+pub(crate) fn div_by_zero_msg(op: &str) -> String {
+    format!("integer {op} by zero")
+}
+
+pub(crate) fn null_invoke_msg() -> String {
+    "cannot invoke a null function value (an unassigned delegate field)".to_string()
+}
 
 pub(crate) type OpResult<T> = Result<T, OpError>;
 

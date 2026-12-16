@@ -8,13 +8,26 @@ use z42_abi::services::ArrayService;
 use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
 
 use crate::exec::ops::object as objops;
-use crate::exec::ops::scalar::array_literal_values;
 use crate::object::{ElemType, ElemTypeInfo, Value};
 
 use super::{
     abi_str, abi_to_val, active_module, lazy_frame_id, native_regs, native_regs_mut, opaque_mta,
-    raise_op_error, record_internal_error, val_to_abi, vm_ref,
+    raise_op_error, record_internal_error, reg_ref, val_to_abi, vm_ref,
 };
+
+fn array_literal_values<'a>(
+    regs: &'a [Value],
+    elems: &'a [u32],
+) -> anyhow::Result<impl ExactSizeIterator<Item = Value> + 'a> {
+    for &r in elems {
+        let value = reg_ref(regs, r)?;
+        debug_assert!(
+            !matches!(value, Value::StackObject { .. } | Value::StackArray { .. }),
+            "stack-alloc handle stored into an array literal — escape analysis unsound"
+        );
+    }
+    Ok(elems.iter().map(|&r| regs[r as usize]))
+}
 
 #[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn array_new(

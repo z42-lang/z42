@@ -210,15 +210,15 @@ fn actual_dynamic_profiler_is_lazy_isolated_and_releases_its_core() {
     let a = load(ExecMode::Interp, native_loading()).unwrap();
     let b = load(ExecMode::Interp, native_loading()).unwrap();
     let ctx = verification_context(&a);
-    assert!(!z42::host::profiler_loaded(ctx));
+    assert!(!z42::components::bridge::profiler_loaded(ctx));
     assert_eq!(echo(&a, 40), 41);
-    assert!(!z42::host::profiler_loaded(ctx));
+    assert!(!z42::components::bridge::profiler_loaded(ctx));
     let weak = Arc::downgrade(ctx.core());
     assert!(matches!(a.invoke("EngineComponentProbe.HeapInspection", &[]).unwrap(), Some(Value::I64(42))));
-    assert!(z42::host::profiler_loaded(ctx));
-    assert!(!z42::host::profiler_loaded(verification_context(&b)));
+    assert!(z42::components::bridge::profiler_loaded(ctx));
+    assert!(!z42::components::bridge::profiler_loaded(verification_context(&b)));
     let file = input("Z42_TEST_ENGINE_BYTECODE").with_extension("heapsnapshot");
-    let bytes = z42::host::write_heap_snapshot(ctx, file.to_str().unwrap()).unwrap();
+    let bytes = z42::components::bridge::write_heap_snapshot(ctx, file.to_str().unwrap()).unwrap();
     assert!(bytes > 0);
     let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert!(json.get("snapshot").is_some());
@@ -233,6 +233,6 @@ fn disabled_profiler_fails_only_when_requested() {
         ..Default::default()
     }).unwrap();
     assert_eq!(echo(&program, 40), 41);
-    let error = z42::host::prepare_profiler(verification_context(&program)).unwrap_err().to_string();
+    let error = z42::components::bridge::prepare_profiler(verification_context(&program)).unwrap_err().to_string();
     assert!(error.contains("profiler") && error.contains("disabled"), "{error}");
 }

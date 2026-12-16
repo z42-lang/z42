@@ -1,0 +1,203 @@
+//! Per-VM backend contracts. Compilers, code pages and backend frames stay in engines.
+
+mod baseline;
+mod debug;
+mod tier;
+
+pub(crate) use baseline::{BaselineEngine, BaselineTier};
+#[cfg(all(test, feature = "interp"))]
+pub(crate) use baseline::test_baseline_tier;
+#[cfg(all(test, feature = "interp"))]
+use baseline::TestBaselineHolder;
+
+#[cfg(feature = "debugger-hooks")]
+pub use debug::{
+    debugger_activation, debugger_backend, probe_debugger, DebugRegisterValue, DebugRegisters,
+    DebugSnapshot, DebugStopReason, DebugThread, DebugThreadId, DebuggerActivation,
+    DebuggerBackend, DebuggerController, DebuggerStop, StepMode,
+};
+
+pub use tier::{JitConfig, OsrState, TierApi, TierBackend, TierTarget};
+#[cfg(all(test, feature = "jit"))]
+pub(crate) use tier::osr_trace;
+pub(crate) use tier::OptimizingTier;
+#[cfg(test)]
+pub(crate) use tier::install_optimizing_tier;
+use tier::OPTIMIZING_ENGINE;
+
+use std::sync::OnceLock;
+use anyhow::{bail, Result};
+use crate::zpkg::ExecMode;
+use crate::object::Value;
+use crate::metadata::{Function, Module};
+use crate::vm::VmContext;
+use super::call::{args::CallArgs, outcome::ExecOutcome};
+
+pub trait Engine: Send + Sync {
+    fn invoke(&self, ctx: &VmContext, module: &Module, func: &Function,
+        args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome>;
+}
+
+#[derive(Clone, Copy)]
+struct OptimizingFactory {
+    api: z42_abi::component::OptimizingEngineApi,
+    instance: z42_abi::types::InstanceHandle,
+}
+
+// SAFETY: `OptimizingEngineApi` and `InstanceHandle` are thread-safe by component contract.
+unsafe impl Send for OptimizingFactory {}
+unsafe impl Sync for OptimizingFactory {}
+
+pub(crate) struct EngineRegistry {
+    baseline: OnceLock<Box<dyn BaselineEngine>>,
+    #[cfg(all(test, feature = "interp"))]
+    test_baseline_enabled: bool,
+    #[cfg(all(test, feature = "interp"))]
+    test_baseline: OnceLock<TestBaselineHolder>,
+    jit_engine: OnceLock<&'static dyn Engine>,
+    jit_config: OnceLock<JitConfig>,
+    optimizing_factory: OnceLock<OptimizingFactory>,
+    tier: OnceLock<TierApi>,
+    // Backend code must survive the trait objects and compiled-code owners above.
+    code_leases: parking_lot::Mutex<Vec<std::sync::Arc<dyn Send + Sync>>>,
+}
+
+impl EngineRegistry {
+    pub fn new() -> Self {
+        Self {
+            baseline: OnceLock::new(),
+            #[cfg(all(test, feature = "interp"))]
+            test_baseline_enabled: false,
+            #[cfg(all(test, feature = "interp"))]
+            test_baseline: OnceLock::new(),
+            jit_engine: OnceLock::new(),
+            jit_config: OnceLock::new(),
+            optimizing_factory: OnceLock::new(),
+            tier: OnceLock::new(),
+            code_leases: Default::default(),
+        }
+    }
+    #[cfg(all(test, feature = "interp"))]
+    pub(crate) fn with_test_baseline() -> Self {
+        let mut reg = Self::new();
+        reg.test_baseline_enabled = true;
+        reg
+    }
+    pub(crate) fn register_baseline_engine(
+        &self,
+        api: z42_abi::component::BaselineEngineApi,
+        instance: z42_abi::types::InstanceHandle,
+        config: z42_abi::component::AbiBaselineConfig,
+    ) -> Result<()> {
+        let tier = BaselineTier::create(api, instance, config)?;
+        self.baseline
+            .set(Box::new(tier))
+            .map_err(|_| anyhow::anyhow!("interpreter already registered"))
+    }
+    #[cfg(feature = "jit-test-support")]
+    pub(crate) fn register_baseline(&self, engine: Box<dyn BaselineEngine>) -> Result<()> {
+        self.baseline
+            .set(engine)
+            .map_err(|_| anyhow::anyhow!("interpreter already registered"))
+    }
+    pub(crate) fn register_jit(&self, engine: &'static dyn Engine, config: JitConfig) -> Result<()> {
+        self.jit_config.set(config).map_err(|_| anyhow::anyhow!("JIT policy already registered"))?;
+        self.jit_engine.set(engine).map_err(|_| anyhow::anyhow!("JIT already registered"))
+    }
+    pub(crate) fn register_optimizing_engine(
+        &self,
+        api: z42_abi::component::OptimizingEngineApi,
+        instance: z42_abi::types::InstanceHandle,
+        config: JitConfig,
+    ) -> Result<()> {
+        self.optimizing_factory
+            .set(OptimizingFactory { api, instance })
+            .map_err(|_| anyhow::anyhow!("optimizing engine already registered"))?;
+        self.register_jit(&OPTIMIZING_ENGINE, config)
+    }
+    pub(crate) fn optimizing_factory(
+        &self,
+    ) -> Result<(z42_abi::component::OptimizingEngineApi, z42_abi::types::InstanceHandle)> {
+        self.optimizing_factory
+            .get()
+            .map(|f| (f.api, f.instance))
+            .ok_or_else(|| anyhow::anyhow!("optimizing engine not registered on this VM"))
+    }
+    pub(crate) fn is_registered(&self, mode: ExecMode) -> bool {
+        match mode {
+            ExecMode::Interp => self.baseline.get().is_some(),
+            ExecMode::Jit => self.jit_engine.get().is_some(),
+            ExecMode::Aot => false,
+        }
+    }
+    pub fn jit_config(&self) -> Result<JitConfig> {
+        self.jit_config.get().copied().ok_or_else(|| anyhow::anyhow!("JIT policy not registered"))
+    }
+    pub(crate) fn retain_code(&self, code: std::sync::Arc<dyn Send + Sync>) { self.code_leases.lock().push(code); }
+    fn baseline(&self) -> Result<&dyn BaselineEngine> {
+        if let Some(engine) = self.baseline.get() {
+            return Ok(engine.as_ref());
+        }
+        #[cfg(all(test, feature = "interp"))]
+        if self.test_baseline_enabled {
+            return Ok(self.test_baseline.get_or_init(TestBaselineHolder::new).tier());
+        }
+        bail!("no baseline engine registered on this VM")
+    }
+    fn invoke_mode(&self, mode: ExecMode, ctx: &VmContext, module: &Module,
+        func: &Function, args: &[Value]) -> Result<ExecOutcome> {
+        match mode {
+            ExecMode::Interp => self.invoke(ctx, module, func, CallArgs::Values(args), &[]),
+            ExecMode::Jit => self.jit_engine.get().ok_or_else(|| anyhow::anyhow!("JIT backend unavailable on this VM"))?
+                .invoke(ctx, module, func, CallArgs::Values(args), &[]),
+            ExecMode::Aot => bail!("AOT mode is not implemented yet"),
+        }
+    }
+    pub fn tier(&self) -> Option<&TierApi> { self.tier.get() }
+    pub fn install_tier(&self, tier: TierApi) -> Result<(), TierApi> { self.tier.set(tier) }
+    fn invoke(&self, ctx: &VmContext, module: &Module, func: &Function,
+        args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome> {
+        self.baseline()?
+            .invoke(ctx, module, func, args, type_args)
+    }
+}
+
+#[cfg(feature = "interp")]
+pub(super) fn baseline(ctx: &VmContext) -> Result<&dyn BaselineEngine> {
+    ctx.core().exec().engines.baseline()
+}
+
+/// Run a function on the VM's baseline engine and discard the return value.
+pub fn run(ctx: &VmContext, module: &Module, func: &Function, args: &[Value]) -> Result<()> {
+    run_returning(ctx, module, func, args).map(drop)
+}
+
+/// Run a function on the VM's baseline engine with diagnostic top-level framing.
+pub fn run_returning(
+    ctx: &VmContext,
+    module: &Module,
+    func: &Function,
+    args: &[Value],
+) -> Result<Option<Value>> {
+    super::outcome::diagnostic_entry(ctx, module, &func.name, || invoke(ctx, module, func, args))
+}
+
+/// Invoke a function in the requested mode using this VM's registered engine.
+pub fn invoke_mode(
+    ctx: &VmContext, mode: ExecMode, module: &Module, func: &Function, args: &[Value],
+) -> Result<ExecOutcome> {
+    ctx.core().exec().engines.invoke_mode(mode, ctx, module, func, args)
+}
+
+pub fn invoke(ctx: &VmContext, module: &Module, func: &Function, args: &[Value]) -> Result<ExecOutcome> {
+    invoke_args(ctx, module, func, CallArgs::Values(args), &[])
+}
+pub fn invoke_args(ctx: &VmContext, module: &Module, func: &Function,
+    args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome> {
+    ctx.core().exec().engines.invoke(ctx, module, func, args, type_args)
+}
+
+
+#[cfg(all(test, z42_test_facade))]
+#[path = "engine_tests.rs"]
+mod engine_tests;

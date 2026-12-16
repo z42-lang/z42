@@ -12,7 +12,7 @@
 | P1a | `ProfileSnapshot`：counter 快照 + 堆派生 allocations + GC 分代 | `diagnostics/counters.rs`、`gc/types.rs` |
 | P1b | 并发探针：safepoint park 直方图（常开）+ 用户锁争用（feature-gated）| `threads/safepoint.rs`、`corelib/core/monitor.rs` |
 | P1c | `Std.Diagnostics.RuntimeStats.Counters()` 暴露给 z42 脚本 | `corelib/core/diagnostics.rs`、`z42.diagnostics` |
-| **P2** | **safepoint 采样 profiler：z42 火焰图 + perfetto 采样 trace** | **`crates/z42-profiler/src/profiler/cpu.rs`** |
+| **P2** | **safepoint 采样 profiler：z42 火焰图 + perfetto 采样 trace** | **`crates/z42-profiler/src/cpu.rs`** |
 
 ---
 

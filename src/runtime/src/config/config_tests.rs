@@ -509,7 +509,7 @@ fn feature_table_covers_cargo_features() {
     // Cargo.toml gains a feature → this test goes red until KNOWN_FEATURES + the
     // feature_enabled match are updated in lockstep.
     let expected = [
-        "android", "aot", "bundled-compression", "dhat-heap", "interp-only", "ios",
+        "android", "bundled-compression", "dhat-heap", "interp-only", "ios",
         "jit", "mimalloc-alloc", "native-interop", "profile-contention", "wasm",
     ];
     assert_eq!(

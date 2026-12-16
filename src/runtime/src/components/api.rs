@@ -117,12 +117,17 @@ pub(crate) fn engine_registry() -> crate::exec::EngineRegistry {
         crate::exec::EngineRegistry::new()
     }
 }
+#[cfg(feature = "debugger-hooks")]
+pub use super::debugger_cabi::DebugSession;
+#[cfg(feature = "desktop-debugger")]
+pub(crate) use super::debugger_cabi::DebugStop;
+
 /// Resolve an explicitly registered debugger or load the colocated component.
 ///
 /// # Safety
 /// The caller must ensure that managed execution and VM workers have not started.
 #[cfg(feature = "debugger-hooks")]
-pub unsafe fn prepare_debugger(ctx: &VmContext) -> anyhow::Result<super::bridge::DebugSession> {
+pub unsafe fn prepare_debugger(ctx: &VmContext) -> anyhow::Result<DebugSession> {
     unsafe { prepare_observed_debugger(ctx, None) }
 }
 
@@ -133,10 +138,10 @@ pub(crate) type StopObserver = std::sync::Arc<dyn Fn(&str, u32, u32, &str) + Sen
 #[cfg(feature = "debugger-hooks")]
 pub(crate) unsafe fn prepare_observed_debugger(
     ctx: &VmContext, observer: Option<StopObserver>,
-) -> anyhow::Result<super::bridge::DebugSession> {
+) -> anyhow::Result<DebugSession> {
     use super::abi::{DebuggerApi, DEBUGGER_COMPONENT};
     use super::backends::{select, BackendSource};
-    use super::bridge::{debugger_backend, DebugSession};
+    use super::bridge::debugger_backend;
     anyhow::ensure!(debugger_backend(ctx).is_none(), "debugger backend already installed");
     let policy = ctx.loader().native_loading();
     let components = select(

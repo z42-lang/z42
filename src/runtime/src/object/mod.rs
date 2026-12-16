@@ -72,7 +72,6 @@ mod monitor;
 #[cfg_attr(not(feature = "interp"), allow(dead_code))]
 mod continuation;
 mod reflected_type;
-mod reflected_method;
 pub mod array;
 pub mod string;
 
@@ -120,7 +119,7 @@ pub(crate) use monitor::{Acquired, ExecOwner, MonitorWaker};
 pub(crate) use reflected_type::{
     ReflectedTypeHandle, ReflectedTypeKey, ReflectedTypeShape, TypeDescriptorTable,
 };
-pub(crate) use reflected_method::{MethodDeclarationKey, MethodProjectionKey};
+pub(crate) use reflected_type::{MethodDeclarationKey, MethodProjectionKey};
 pub use array::{packed_array_data, reference_array_data, ArrayMode, ArrayObj};
 pub(crate) use array::{ArrayDesc, ElemKind, CELL_STRIDE, REF_STRIDE};
 #[cfg(target_pointer_width = "64")]

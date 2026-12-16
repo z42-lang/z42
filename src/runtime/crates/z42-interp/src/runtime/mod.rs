@@ -7,13 +7,11 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 use std::sync::RwLock;
 
-use z42_abi::component::{
-    ComponentInterface, ComponentStatus, InterfaceRef, ServiceLocator,
-};
+use z42_abi::component::{ComponentStatus, ServiceLocator};
 use z42_abi::ir::IrFunction;
-use z42_abi::layout::{VmLayout, VM_LAYOUT_VERSION};
+use z42_abi::layout::VmLayout;
 use z42_abi::services::{
-    ArrayService, CodegenService, DispatchService, FrameService, ObjectService, StructService,
+    ArrayService, DispatchService, EngineServices, FrameService, ObjectService, StructService,
 };
 use z42_abi::types::{FuncHandle, ModuleHandle, ThreadHandle, VmHandle};
 
@@ -27,7 +25,7 @@ pub(crate) struct ServiceBundle {
     pub(crate) array: ArrayService,
     pub(crate) structs: StructService,
     pub(crate) dispatch: DispatchService,
-    pub(crate) layout: &'static VmLayout,
+    pub(crate) layout: VmLayout,
 }
 
 unsafe impl Send for ServiceBundle {}
@@ -36,29 +34,14 @@ unsafe impl Sync for ServiceBundle {}
 impl ServiceBundle {
     pub(crate) unsafe fn query(locator: *const ServiceLocator, vm: VmHandle) -> Option<Self> {
         let loc = unsafe { locator.as_ref()? };
-        let frame = unsafe { query_table::<FrameService>(loc, vm)? };
-        let object = unsafe { query_table::<ObjectService>(loc, vm)? };
-        let array = unsafe { query_table::<ArrayService>(loc, vm)? };
-        let structs = unsafe { query_table::<StructService>(loc, vm)? };
-        let dispatch = unsafe { query_table::<DispatchService>(loc, vm)? };
-        let codegen = unsafe { query_table::<CodegenService>(loc, vm)? };
-        let layout_ptr = unsafe { (codegen.vm_layout)() };
-        if layout_ptr.is_null() {
-            return None;
-        }
-        let layout = unsafe { &*layout_ptr };
-        if layout.abi_version != VM_LAYOUT_VERSION
-            || layout.struct_size as usize != core::mem::size_of::<VmLayout>()
-        {
-            return None;
-        }
+        let svc = unsafe { EngineServices::query(loc, vm) }.ok()?;
         Some(Self {
-            frame,
-            object,
-            array,
-            structs,
-            dispatch,
-            layout,
+            frame: svc.frame,
+            object: svc.object,
+            array: svc.array,
+            structs: svc.structs,
+            dispatch: svc.dispatch,
+            layout: svc.layout,
         })
     }
 
@@ -103,22 +86,6 @@ impl ServiceBundle {
 
 #[repr(transparent)]
 struct AtomicU8Like(std::sync::atomic::AtomicU8);
-
-unsafe fn query_table<T: ComponentInterface>(
-    locator: &ServiceLocator,
-    vm: VmHandle,
-) -> Option<T> {
-    let mut iface = InterfaceRef::NONE;
-    let status = unsafe { (locator.get_service)(vm, T::ID, T::VERSION, &mut iface) };
-    if status != ComponentStatus::OK || iface.api.is_null() {
-        return None;
-    }
-    let header = unsafe { *iface.api };
-    if header.version != T::VERSION || header.size as usize != core::mem::size_of::<T>() {
-        return None;
-    }
-    Some(unsafe { *iface.api.cast::<T>() })
-}
 
 /// Prepared interpreter execution plan for one Core `Function`.
 ///

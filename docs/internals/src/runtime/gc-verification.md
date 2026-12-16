@@ -150,7 +150,7 @@ diff `RecentPauses()` 与上次调用结果也能算 incremental
 [heapviewer.com](https://heapviewer.com) 都能直接打开。
 
 诊断层在一个 VM 暂停窗口内将堆视图交给
-`crates/z42-profiler/src/profiler/heap/snapshot.rs`。采集保留增量 GC 的存活筛选，
+`crates/z42-profiler/src/heap/snapshot.rs`。采集保留增量 GC 的存活筛选，
 直接从该窗口内的对象、数组和宿主 pin 根构建图。
 
 ```

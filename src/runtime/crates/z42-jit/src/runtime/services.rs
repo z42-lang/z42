@@ -3,15 +3,12 @@
 use core::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, AtomicPtr, Ordering};
 
-use z42_abi::component::{
-    ComponentInterface, ComponentStatus, InterfaceRef, ServiceLocator, VmHandle,
-};
+use z42_abi::component::{ComponentStatus, ServiceLocator, VmHandle};
 use z42_abi::layout::{
     VmLayout, NATIVE_FRAME_HAS_RET_OFFSET, NATIVE_FRAME_REGS_PTR_OFFSET, NATIVE_FRAME_RET_OFFSET,
-    VM_LAYOUT_VERSION,
 };
 use z42_abi::services::{
-    ArrayService, CodegenService, DispatchService, FrameService, ObjectService, StructService,
+    ArrayService, DispatchService, EngineServices, FrameService, ObjectService, StructService,
 };
 use z42_abi::types::{AbiValue, ThreadHandle};
 
@@ -58,57 +55,21 @@ pub(crate) struct ServiceBundle {
 unsafe impl Send for ServiceBundle {}
 unsafe impl Sync for ServiceBundle {}
 
-unsafe fn fetch_service<T: ComponentInterface>(
-    locator: &ServiceLocator,
-    vm: VmHandle,
-) -> Result<T, ComponentStatus> {
-    let mut iref = InterfaceRef::NONE;
-    let st = unsafe { (locator.get_service)(vm, T::ID, T::VERSION, &mut iref) };
-    if st != ComponentStatus::OK || iref.api.is_null() {
-        return Err(if st == ComponentStatus::OK {
-            ComponentStatus::UNAVAILABLE
-        } else {
-            st
-        });
-    }
-    let hdr = unsafe { *iref.api };
-    if hdr.version != T::VERSION || hdr.size as usize != core::mem::size_of::<T>() {
-        return Err(ComponentStatus::UNAVAILABLE);
-    }
-    Ok(unsafe { *iref.api.cast::<T>() })
-}
-
 impl ServiceBundle {
     /// Query all 6 domain execution service tables and [`VmLayout`] from Core.
     pub(crate) unsafe fn query_from(
         locator: &ServiceLocator,
         vm: VmHandle,
     ) -> Result<Self, ComponentStatus> {
-        let codegen = unsafe { fetch_service::<CodegenService>(locator, vm)? };
-        let frame = unsafe { fetch_service::<FrameService>(locator, vm)? };
-        let object = unsafe { fetch_service::<ObjectService>(locator, vm)? };
-        let array = unsafe { fetch_service::<ArrayService>(locator, vm)? };
-        let structs = unsafe { fetch_service::<StructService>(locator, vm)? };
-        let dispatch = unsafe { fetch_service::<DispatchService>(locator, vm)? };
-        let layout_ptr = unsafe { (codegen.vm_layout)() };
-        if layout_ptr.is_null() {
-            return Err(ComponentStatus::UNAVAILABLE);
-        }
-        // Read only the ABI prefix until the provider confirms the full layout.
-        if unsafe { (*layout_ptr).abi_version } != VM_LAYOUT_VERSION
-            || unsafe { (*layout_ptr).struct_size } as usize != core::mem::size_of::<VmLayout>()
-        {
-            return Err(ComponentStatus::UNAVAILABLE);
-        }
-        let layout = unsafe { *layout_ptr };
-        bind_layout(&VM_OPTIMIZING_ENGINE_OFFSET, &layout)?;
+        let svc = unsafe { EngineServices::query(locator, vm)? };
+        bind_layout(&VM_OPTIMIZING_ENGINE_OFFSET, &svc.layout)?;
         Ok(Self {
-            frame,
-            object,
-            array,
-            structs,
-            dispatch,
-            layout,
+            frame: svc.frame,
+            object: svc.object,
+            array: svc.array,
+            structs: svc.structs,
+            dispatch: svc.dispatch,
+            layout: svc.layout,
         })
     }
 }

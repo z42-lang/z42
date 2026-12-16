@@ -10,10 +10,7 @@ crate-type = ["rlib", "cdylib"]
 z42-abi = { path = "../z42-abi" }
 
 [features]
-# 桌面动态图在 jit 上需要的转发特性聚合（xtask 传 z42-jit/dynamic）。
-dynamic = ["jit"]
 default = ["jit"]
-shared-core = ["jit"]
 jit = ["dep:cranelift-codegen", "dep:cranelift-frontend", "dep:cranelift-jit", "dep:cranelift-module", "dep:cranelift-native"]
 test-hooks = []
 

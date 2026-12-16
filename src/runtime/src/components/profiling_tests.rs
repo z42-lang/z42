@@ -10,22 +10,22 @@ fn unused_profiler_has_no_backend_and_disabled_source_fails_on_demand() {
     let non_heap = crate::object::Value::Null;
     assert!(crate::diagnostics::retention::direct_referrers(&ctx, &non_heap).unwrap().is_empty());
     assert!(crate::diagnostics::retention::retaining_roots(&ctx, &non_heap).unwrap().is_empty());
-    assert!(!host::profiler_loaded(&ctx));
+    assert!(!crate::diagnostics::profiler_loaded(&ctx));
     assert!(matches!(
         crate::corelib::core::gc::typed::write_heap_snapshot(&ctx, "unused"),
         Err(crate::exec::builtin_abi::BuiltinError::NotSupported(_)),
     ));
-    let error = host::prepare_profiler(&ctx).unwrap_err().to_string();
+    let error = crate::diagnostics::prepare_profiler(&ctx).unwrap_err().to_string();
     assert!(error.contains("profiler") && error.contains("disabled"), "{error}");
-    assert_eq!(host::prepare_profiler(&ctx).unwrap_err().to_string(), error);
-    assert!(!host::profiler_loaded(&ctx));
+    assert_eq!(crate::diagnostics::prepare_profiler(&ctx).unwrap_err().to_string(), error);
+    assert!(!crate::diagnostics::profiler_loaded(&ctx));
 }
 #[test]
 fn missing_profiler_is_an_error_without_changing_normal_execution() {
     let ctx = VmContext::new();
     ctx.core().profiling().set_source(BackendSource::Dynamic(std::path::PathBuf::from("/missing/z42-profiler"))).unwrap();
-    assert!(!host::profiler_loaded(&ctx));
-    let error = host::prepare_profiler(&ctx).unwrap_err().to_string();
+    assert!(!crate::diagnostics::profiler_loaded(&ctx));
+    let error = crate::diagnostics::prepare_profiler(&ctx).unwrap_err().to_string();
     assert!(error.contains("profiler") && error.contains("not found"), "{error}");
 }
 #[test]
@@ -34,16 +34,12 @@ fn linked_profiler_is_lazy_per_core_and_does_not_retain_the_vm() {
     let b = VmContext::new();
     a.core().profiling().set_source(BackendSource::Linked).unwrap();
     let weak = std::sync::Arc::downgrade(a.core());
-    assert!(!host::profiler_loaded(&a));
-    host::prepare_profiler(&a).unwrap();
-    host::prepare_profiler(&a).unwrap();
-    assert!(host::profiler_loaded(&a));
-    assert!(!host::profiler_loaded(&b));
-    assert!(api::component_ids(&a).contains(&abi::PROFILER_COMPONENT));
-    let lease = api::component_interface::<abi::ProfilerApi>(&a, abi::PROFILER_COMPONENT).unwrap().unwrap();
+    assert!(!crate::diagnostics::profiler_loaded(&a));
+    crate::diagnostics::prepare_profiler(&a).unwrap();
+    crate::diagnostics::prepare_profiler(&a).unwrap();
+    assert!(crate::diagnostics::profiler_loaded(&a));
+    assert!(!crate::diagnostics::profiler_loaded(&b));
     drop(a);
-    assert!(weak.upgrade().is_some(), "public interface lease keeps the VM alive");
-    drop(lease);
     assert!(weak.upgrade().is_none(), "profiler must not create a Core lease cycle");
 }
 
@@ -54,8 +50,8 @@ fn explicitly_selected_profiler_uses_the_existing_component_registry() {
     let program = host::LoadedProgram::load_bytes_with_components(&crate::loader::test_support::empty_zbc(), host::LoadOptions {
         mode: host::ExecMode::Interp, ..Default::default()
     }, crate::vm::assembly::ComponentInputs { components, ..Default::default() }).unwrap();
-    assert!(!host::profiler_loaded(program.context()));
-    host::prepare_profiler(program.context()).unwrap();
+    assert!(!crate::diagnostics::profiler_loaded(program.context()));
+    crate::diagnostics::prepare_profiler(program.context()).unwrap();
     assert_eq!(api::component_ids(program.context()).iter().filter(|&&id| id == abi::PROFILER_COMPONENT).count(), 1);
 }
 
@@ -69,10 +65,10 @@ fn loaded_program_applies_profiler_source_without_eager_attachment() {
             ..Default::default()
         },
     ).unwrap();
-    assert!(!host::profiler_loaded(program.context()));
-    let error = host::prepare_profiler(program.context()).unwrap_err().to_string();
+    assert!(!crate::diagnostics::profiler_loaded(program.context()));
+    let error = crate::diagnostics::prepare_profiler(program.context()).unwrap_err().to_string();
     assert!(error.contains("profiler") && error.contains("disabled"), "{error}");
-    assert!(!host::profiler_loaded(program.context()));
+    assert!(!crate::diagnostics::profiler_loaded(program.context()));
 }
 
 #[test]
@@ -177,8 +173,8 @@ fn legacy_profiler_interface_is_rejected_before_attachment() {
         crate::vm::assembly::ComponentInputs { components, ..Default::default() },
     ).unwrap();
     let ctx = program.context();
-    let error = host::prepare_profiler(ctx).unwrap_err().to_string();
+    let error = crate::diagnostics::prepare_profiler(ctx).unwrap_err().to_string();
     assert!(error.contains("does not match requested table"), "{error}");
     assert!(!ATTACHED.load(Ordering::Relaxed));
-    assert!(!host::profiler_loaded(ctx));
+    assert!(!crate::diagnostics::profiler_loaded(ctx));
 }

@@ -1,0 +1,696 @@
+//! Call-class instruction handlers (`Call`, `Builtin`, `CallIndirect`, `ObjNew`, `VCall`).
+
+use core::ffi::c_void;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use z42_abi::component::ComponentStatus;
+use z42_abi::ir::IR_METHOD_FLAG_SRET;
+use z42_abi::types::{
+    value_tag, AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind, AbiStr,
+    AbiTierTargetKind, AbiTryStatus, AbiU32Span, AbiValue, FuncHandle, ModuleHandle, ThreadHandle,
+};
+
+use crate::exec::{
+    exec_function_from_receiver_regs, exec_function_from_regs, frame_call_failed, locate_error,
+    report_error, take_exception_or_fatal,
+};
+use crate::runtime::frame::{BoundMtaGuard, InterpFrame};
+use crate::runtime::{BaselineEngine, PreparedPlan};
+
+use super::{get_reg, StepResult};
+
+#[inline(always)]
+pub(super) fn apply_call_outcome(frame: &mut InterpFrame, dst: u32, outcome: AbiExecOutcome) -> StepResult {
+    match outcome.kind {
+        AbiOutcomeKind::ReturnedVoid => {
+            frame.set(dst, AbiValue::NULL);
+            StepResult::Continue
+        }
+        AbiOutcomeKind::ReturnedValue => {
+            frame.set(dst, outcome.value);
+            StepResult::Continue
+        }
+        AbiOutcomeKind::Suspended => {
+            if frame
+                .regs()
+                .get(dst as usize)
+                .is_none_or(|v| v.tag != value_tag::STRUCT_REF)
+            {
+                frame.set(dst, AbiValue::NULL);
+            }
+            StepResult::Continue
+        }
+        AbiOutcomeKind::Thrown => StepResult::Thrown(outcome.value),
+        AbiOutcomeKind::InternalError => StepResult::InternalError,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(super) unsafe fn exec_call(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    caller_func: FuncHandle,
+    frame: &mut InterpFrame,
+    block_idx: usize,
+    instr_idx: usize,
+    dst: u32,
+    fname: AbiStr,
+    args: AbiU32Span,
+    site_mta: AbiOpaqueSpan,
+    has_forwarded_mta: u8,
+    baked_method_id: u32,
+    token_ptr: *const c_void,
+    linear_offset: u32,
+) -> StepResult {
+    let mut mta_guard_handle: *mut c_void = core::ptr::null_mut();
+    let effective_mta = if has_forwarded_mta != 0 {
+        let mut bound = site_mta;
+        let st = unsafe {
+            (engine.services.object.bind_forwarded_mta)(
+                thread,
+                site_mta,
+                frame.native.method_type_args,
+                frame.recv0_ptr(),
+                &mut mta_guard_handle,
+                &mut bound,
+            )
+        };
+        if st != ComponentStatus::OK {
+            return unsafe {
+                take_exception_or_fatal(engine, thread, caller_func, block_idx, instr_idx, st)
+            };
+        }
+        bound
+    } else {
+        site_mta
+    };
+    let _mta_guard = BoundMtaGuard::new(engine.services.object.drop_bound_mta, mta_guard_handle);
+
+    let unresolved = engine.services.layout.unresolved_token;
+    let token = if !token_ptr.is_null() {
+        unsafe { &*token_ptr.cast::<AtomicU32>() }.load(Ordering::Relaxed)
+    } else {
+        baked_method_id
+    };
+    let args_slice = unsafe { args.as_slice() };
+
+    let (target_plan, callee_id) = if token != unresolved {
+        if let Some(p) = unsafe { engine.plan_by_fn_id(thread, module, token) } {
+            (p, Some(token as usize))
+        } else {
+            unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
+            match unsafe { bind_call_slow(engine, thread, module, fname, args_slice.len(), token_ptr) } {
+                Ok(pair) => pair,
+                Err(res) => return res,
+            }
+        }
+    } else {
+        unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
+        match unsafe { bind_call_slow(engine, thread, module, fname, args_slice.len(), token_ptr) } {
+            Ok(pair) => pair,
+            Err(res) => return res,
+        }
+    };
+
+    // Fast path: barriers settled & no symbol ambiguity -> zero Core FFI!
+    if !unsafe { target_plan.call_barriers_clear() } {
+        unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
+        let st = unsafe {
+            (engine.services.dispatch.run_call_barriers)(thread, module, target_plan.func, 1)
+        };
+        if st != ComponentStatus::OK {
+            return unsafe {
+                take_exception_or_fatal(engine, thread, caller_func, block_idx, instr_idx, st)
+            };
+        }
+    }
+
+    if effective_mta.len == 0 {
+        if target_plan.has_direct_field_reader != 0 {
+            unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
+            let mut hit: u8 = 0;
+            let mut out = AbiValue::NULL;
+            let st = unsafe {
+                (engine.services.dispatch.try_direct_field_read)(
+                    thread,
+                    target_plan.func,
+                    frame.regs().as_ptr(),
+                    frame.regs().len(),
+                    args.ptr,
+                    args.len,
+                    &mut hit,
+                    &mut out,
+                )
+            };
+            if st != ComponentStatus::OK {
+                return unsafe {
+                    take_exception_or_fatal(engine, thread, caller_func, block_idx, instr_idx, st)
+                };
+            }
+            if hit != 0 {
+                frame.set(dst, out);
+                return StepResult::Continue;
+            }
+        }
+        if target_plan.forward_token != unresolved
+            && args_slice.len() == target_plan.param_count as usize
+        {
+            unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
+            let mut out = AbiValue::NULL;
+            let st = if args_slice.len() == 1 {
+                let arg0 = match frame.get(args_slice[0]) {
+                    Ok(v) => v,
+                    Err(msg) => {
+                        unsafe { locate_error(engine, thread, caller_func, block_idx, instr_idx, &msg) };
+                        return StepResult::InternalError;
+                    }
+                };
+                unsafe {
+                    (engine.services.dispatch.call_forward_unary)(
+                        thread,
+                        module,
+                        target_plan.func,
+                        target_plan.forward_token,
+                        &arg0,
+                        &mut out,
+                    )
+                }
+            } else {
+                unsafe {
+                    (engine.services.dispatch.call_forward)(
+                        thread,
+                        module,
+                        target_plan.func,
+                        target_plan.forward_token,
+                        0,
+                        AbiValue::NULL,
+                        frame.regs().as_ptr(),
+                        frame.regs().len(),
+                        args.ptr,
+                        args.len,
+                        &mut out,
+                    )
+                }
+            };
+            if st == ComponentStatus::OK {
+                frame.set(dst, out);
+                return StepResult::Continue;
+            }
+            return unsafe {
+                take_exception_or_fatal(engine, thread, caller_func, block_idx, instr_idx, st)
+            };
+        }
+    }
+
+    // Speculative tier-up into optimizing engine (1 inline null check when JIT is not active).
+    if unsafe { engine.services.has_optimizing_engine(thread) } {
+        if let Some(id) = callee_id {
+            let has_ref = args_slice
+                .iter()
+                .any(|&r| frame.regs().get(r as usize).is_some_and(|v| v.tag == value_tag::REF));
+            if !has_ref {
+                unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
+                let call_args = AbiCallArgs::registers(
+                    frame.regs().as_ptr(),
+                    frame.regs().len(),
+                    args.ptr,
+                    args.len,
+                );
+                let mut out = AbiExecOutcome::VOID;
+                let st = unsafe {
+                    (engine.services.dispatch.try_tier_invoke)(
+                        thread,
+                        AbiTierTargetKind::SiteId,
+                        id,
+                        core::ptr::null(),
+                        &call_args,
+                        effective_mta,
+                        &mut out,
+                    )
+                };
+                if st == AbiTryStatus::Handled {
+                    return apply_call_outcome(frame, dst, out);
+                }
+            }
+        }
+    }
+
+    let outcome = unsafe {
+        exec_function_from_regs(
+            engine,
+            thread,
+            module,
+            target_plan,
+            frame.regs(),
+            args_slice,
+            effective_mta,
+            linear_offset,
+        )
+    };
+    apply_call_outcome(frame, dst, outcome)
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn bind_call_slow<'a>(
+    engine: &'a BaselineEngine,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    fname: AbiStr,
+    argc: usize,
+    token_ptr: *const c_void,
+) -> Result<(&'a PreparedPlan, Option<usize>), StepResult> {
+    let mut func: FuncHandle = core::ptr::null();
+    let mut fn_id: u32 = engine.services.layout.unresolved_token;
+    let st = unsafe {
+        (engine.services.dispatch.bind_callee)(
+            thread, module, fname, argc, token_ptr, &mut func, &mut fn_id,
+        )
+    };
+    if st != ComponentStatus::OK || func.is_null() {
+        return Err(unsafe { take_exception_or_fatal(engine, thread, core::ptr::null(), 0, 0, st) });
+    }
+    let Some(plan) = (unsafe { engine.plan_of(thread, module, func) }) else {
+        unsafe { report_error(engine, thread, "failed to prepare bound callee IR") };
+        return Err(StepResult::InternalError);
+    };
+    let id = (fn_id != engine.services.layout.unresolved_token).then_some(fn_id as usize);
+    Ok((plan, id))
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(super) unsafe fn exec_builtin(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    func: FuncHandle,
+    frame: &mut InterpFrame,
+    block_idx: usize,
+    instr_idx: usize,
+    dst: u32,
+    name: AbiStr,
+    args: AbiU32Span,
+    builtin_id: u32,
+) -> StepResult {
+    let name_str = unsafe { name.as_str() };
+    if unsafe { engine.services.has_async_cont(thread) } && name_str == "__async_suspend" {
+        let st = unsafe {
+            (engine.services.frame.capture_suspend)(
+                thread,
+                func,
+                block_idx as u32,
+                instr_idx as u32,
+                dst,
+                0,
+                args.ptr,
+                args.len,
+                frame.regs().as_ptr(),
+                frame.regs().len(),
+                frame.native.method_type_args,
+            )
+        };
+        return if st == ComponentStatus::SUSPENDED {
+            StepResult::Suspended
+        } else {
+            StepResult::InternalError
+        };
+    }
+
+    frame.ensure_reg(dst);
+    let rc = unsafe {
+        (engine.services.dispatch.exec_builtin_frame)(
+            &mut frame.native,
+            thread,
+            dst,
+            builtin_id,
+            name.ptr,
+            name.len,
+            args.ptr,
+            args.len,
+        )
+    };
+    if rc == 0 {
+        if name_str == "__await_task" && unsafe { engine.services.has_async_cont(thread) } {
+            let st = unsafe {
+                (engine.services.frame.capture_suspend)(
+                    thread,
+                    func,
+                    block_idx as u32,
+                    instr_idx as u32,
+                    dst,
+                    1,
+                    args.ptr,
+                    args.len,
+                    frame.regs().as_ptr(),
+                    frame.regs().len(),
+                    frame.native.method_type_args,
+                )
+            };
+            return if st == ComponentStatus::SUSPENDED {
+                StepResult::Suspended
+            } else {
+                StepResult::InternalError
+            };
+        }
+        StepResult::Continue
+    } else {
+        unsafe { frame_call_failed(engine, thread, func, block_idx, instr_idx, rc) }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(super) unsafe fn exec_call_indirect(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    caller_func: FuncHandle,
+    frame: &mut InterpFrame,
+    block_idx: usize,
+    instr_idx: usize,
+    dst: u32,
+    callee: u32,
+    args: AbiU32Span,
+    linear_offset: u32,
+) -> StepResult {
+    let target = get_reg!(engine, thread, caller_func, block_idx, instr_idx, frame, callee);
+    let args_slice = unsafe { args.as_slice() };
+
+    // Fast path for non-capturing `FuncRef` delegates: skips `set_top_frame_pc`,
+    // `decode_indirect`, and `try_indirect_boxed` (3 Core FFI calls) when the callee is
+    // non-sret, arity matches exactly (no caller return slot), and no arg is a `BoxedStruct`.
+    if target.tag == value_tag::FUNC_REF {
+        let fn_id = target.payload as u32;
+        if fn_id != engine.services.layout.unresolved_token {
+            if let Some(target_plan) = unsafe { engine.plan_by_fn_id(thread, module, fn_id) } {
+                let no_sret = (target_plan.method_flags & IR_METHOD_FLAG_SRET) == 0;
+                let exact_arity = args_slice.len() == target_plan.param_count as usize;
+                let no_boxed_arg = !args_slice.iter().any(|&r| {
+                    frame
+                        .regs()
+                        .get(r as usize)
+                        .is_some_and(|v| v.tag == value_tag::BOXED_STRUCT)
+                });
+                if no_sret
+                    && exact_arity
+                    && no_boxed_arg
+                    && !unsafe { engine.services.has_optimizing_engine(thread) }
+                {
+                    let outcome = unsafe {
+                        exec_function_from_regs(
+                            engine,
+                            thread,
+                            module,
+                            target_plan,
+                            frame.regs(),
+                            args_slice,
+                            AbiOpaqueSpan::EMPTY,
+                            linear_offset,
+                        )
+                    };
+                    return apply_call_outcome(frame, dst, outcome);
+                }
+            }
+        }
+    }
+
+    unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
+    let mut fn_id: u32 = engine.services.layout.unresolved_token;
+    let mut has_env: u8 = 0;
+    let mut env_val = AbiValue::NULL;
+    if target.tag == value_tag::FUNC_REF && target.payload as u32 != engine.services.layout.unresolved_token {
+        fn_id = target.payload as u32;
+    } else {
+        let st = unsafe {
+            (engine.services.dispatch.decode_indirect)(
+                thread,
+                module,
+                target,
+                &mut fn_id,
+                &mut has_env,
+                &mut env_val,
+            )
+        };
+        if st != ComponentStatus::OK {
+            return unsafe {
+                take_exception_or_fatal(engine, thread, caller_func, block_idx, instr_idx, st)
+            };
+        }
+    }
+
+    // Check special indirect-return / boxed-argument protocol first.
+    let mut handled: u8 = 0;
+    let mut boxed_outcome = AbiExecOutcome::VOID;
+    let st = unsafe {
+        (engine.services.dispatch.try_indirect_boxed)(
+            thread,
+            module,
+            fn_id,
+            &mut frame.native.frame_id,
+            has_env,
+            env_val,
+            frame.regs().as_ptr(),
+            frame.regs().len(),
+            args.ptr,
+            args.len,
+            linear_offset,
+            &mut handled,
+            &mut boxed_outcome,
+        )
+    };
+    if st != ComponentStatus::OK {
+        return unsafe {
+            take_exception_or_fatal(engine, thread, caller_func, block_idx, instr_idx, st)
+        };
+    }
+    if handled != 0 {
+        return apply_call_outcome(frame, dst, boxed_outcome);
+    }
+
+    if unsafe { engine.services.has_optimizing_engine(thread) } {
+        let has_ref = args_slice
+            .iter()
+            .any(|&r| frame.regs().get(r as usize).is_some_and(|v| v.tag == value_tag::REF));
+        if !has_ref {
+            let call_args = if has_env != 0 {
+                AbiCallArgs::receiver(
+                    env_val,
+                    frame.regs().as_ptr(),
+                    frame.regs().len(),
+                    args.ptr,
+                    args.len,
+                )
+            } else {
+                AbiCallArgs::registers(
+                    frame.regs().as_ptr(),
+                    frame.regs().len(),
+                    args.ptr,
+                    args.len,
+                )
+            };
+            let mut out = AbiExecOutcome::VOID;
+            let st = unsafe {
+                (engine.services.dispatch.try_tier_invoke)(
+                    thread,
+                    AbiTierTargetKind::SiteId,
+                    fn_id as usize,
+                    core::ptr::null(),
+                    &call_args,
+                    AbiOpaqueSpan::EMPTY,
+                    &mut out,
+                )
+            };
+            if st == AbiTryStatus::Handled {
+                return apply_call_outcome(frame, dst, out);
+            }
+        }
+    }
+
+    let Some(target_plan) = (unsafe { engine.plan_by_fn_id(thread, module, fn_id) }) else {
+        unsafe {
+            locate_error(
+                engine,
+                thread,
+                caller_func,
+                block_idx,
+                instr_idx,
+                &format!("function id {fn_id} is not registered"),
+            );
+        }
+        return StepResult::InternalError;
+    };
+    let outcome = if has_env != 0 {
+        unsafe {
+            exec_function_from_receiver_regs(
+                engine,
+                thread,
+                module,
+                target_plan,
+                env_val,
+                frame.regs(),
+                args_slice,
+                AbiOpaqueSpan::EMPTY,
+                u32::MAX,
+            )
+        }
+    } else {
+        unsafe {
+            exec_function_from_regs(
+                engine,
+                thread,
+                module,
+                target_plan,
+                frame.regs(),
+                args_slice,
+                AbiOpaqueSpan::EMPTY,
+                u32::MAX,
+            )
+        }
+    };
+    apply_call_outcome(frame, dst, outcome)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(super) unsafe fn exec_obj_new(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    caller_func: FuncHandle,
+    frame: &mut InterpFrame,
+    block_idx: usize,
+    instr_idx: usize,
+    dst: u32,
+    class_name: AbiStr,
+    ctor_name: AbiStr,
+    args: AbiU32Span,
+    object_args_raw: *const c_void,
+    site_ptr: *const c_void,
+    ctor_known: u8,
+    stack_alloc: u8,
+) -> StepResult {
+    frame.ensure_reg(dst);
+    let flags = (ctor_known & 1) | ((stack_alloc & 1) << 1);
+    let rc = unsafe {
+        (engine.services.object.obj_new_frame)(
+            &mut frame.native,
+            thread,
+            dst,
+            class_name.ptr,
+            class_name.len,
+            ctor_name.ptr,
+            ctor_name.len,
+            args.ptr,
+            args.len,
+            object_args_raw,
+            site_ptr,
+            flags,
+        )
+    };
+    if rc == 0 {
+        StepResult::Continue
+    } else {
+        unsafe { frame_call_failed(engine, thread, caller_func, block_idx, instr_idx, rc) }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cold]
+#[inline(never)]
+pub(super) unsafe fn exec_vcall_slow(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    caller_func: FuncHandle,
+    frame: &mut InterpFrame,
+    block_idx: usize,
+    instr_idx: usize,
+    dst: u32,
+    obj: u32,
+    method: AbiStr,
+    args: AbiU32Span,
+    site_mta: AbiOpaqueSpan,
+    has_forwarded_mta: u8,
+    ic_ptr: *const c_void,
+    linear_offset: u32,
+) -> StepResult {
+    let mut mta_guard_handle: *mut c_void = core::ptr::null_mut();
+    let effective_mta = if has_forwarded_mta != 0 {
+        let mut bound = site_mta;
+        let st = unsafe {
+            (engine.services.object.bind_forwarded_mta)(
+                thread,
+                site_mta,
+                frame.native.method_type_args,
+                frame.recv0_ptr(),
+                &mut mta_guard_handle,
+                &mut bound,
+            )
+        };
+        if st != ComponentStatus::OK {
+            return unsafe {
+                take_exception_or_fatal(engine, thread, caller_func, block_idx, instr_idx, st)
+            };
+        }
+        bound
+    } else {
+        site_mta
+    };
+    let _mta_guard = BoundMtaGuard::new(engine.services.object.drop_bound_mta, mta_guard_handle);
+
+    frame.ensure_reg(dst);
+    let mut callee: FuncHandle = core::ptr::null();
+    let mut this_val = AbiValue::NULL;
+    let rc = unsafe {
+        (engine.services.dispatch.vcall_interp)(
+            &mut frame.native,
+            thread,
+            module,
+            dst,
+            obj,
+            method,
+            args.ptr,
+            args.len,
+            ic_ptr,
+            linear_offset,
+            effective_mta,
+            &mut callee,
+            &mut this_val,
+        )
+    };
+    match rc {
+        0 => StepResult::Continue,
+        3 => {
+            let Some(target_plan) = (unsafe { engine.plan_of(thread, module, callee) }) else {
+                unsafe {
+                    locate_error(
+                        engine,
+                        thread,
+                        caller_func,
+                        block_idx,
+                        instr_idx,
+                        "failed to prepare VCall target IR",
+                    );
+                }
+                return StepResult::InternalError;
+            };
+            let args_slice = unsafe { args.as_slice() };
+            let outcome = unsafe {
+                exec_function_from_receiver_regs(
+                    engine,
+                    thread,
+                    module,
+                    target_plan,
+                    this_val,
+                    frame.regs(),
+                    args_slice,
+                    effective_mta,
+                    u32::MAX,
+                )
+            };
+            apply_call_outcome(frame, dst, outcome)
+        }
+        other => unsafe { frame_call_failed(engine, thread, caller_func, block_idx, instr_idx, other) },
+    }
+}

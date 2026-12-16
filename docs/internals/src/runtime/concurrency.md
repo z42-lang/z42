@@ -285,5 +285,5 @@ M2 的 `TaskRuntime` 使用载体本地就绪队列启动子任务，使用共�
 - **来源**：并发与异步架构设计审定
 - **触发原因**：M3 首期 Unix 统一采用就绪式 `kqueue` / `epoll` 模型即可覆盖跨平台非阻塞网络，`io_uring` 属于完成式缓冲区所有权模型，需单独适配缓冲借用生命周期
 - **前置依赖**：`pal/io.rs` 就绪式 Reactor（M3）稳定运行并建立高并发网络/磁盘基准基线
-- **触发条件**：Linux 服务端高吞吐基准证明 `epoll` 系统调用或阻塞池文件 I/O 成为瓶颈时扩展 `pal/sys/unix` 后端
+- **触发条件**：Linux 服务端高吞吐基准证明 `epoll` 系统调用或阻塞池文件 I/O 成为瓶颈时扩展 `pal/sys/unix.rs` 后端
 - **当前 workaround**：Linux 网络走 `epoll`，大文件流走 `FileStream` 阻塞卸载池

@@ -559,13 +559,7 @@ impl std::fmt::Debug for Heap {
 // 每个子模块以 `impl Heap` 承载一组职责的 inherent 方法；跨模块调用的方法标
 // `pub(super)`（heap 子树内可见）。公开操作在 `api.rs`，同名方法直接由 concern 实现。
 mod alloc;
-mod alloc_black;
-mod alloc_object;
 mod barrier;
-mod remembered;
-mod side_tables;
-mod card_verify;
-mod construct;
 mod auto_collect;
 mod collect;
 mod control;
@@ -581,8 +575,6 @@ mod observe;
 mod api;
 pub use api::PinnedRoots;
 pub(crate) use api::PersistentRoot;
-#[cfg(any(all(test, z42_test_facade), debug_assertions))]
-mod debug;
 mod footprint;
 
 impl Heap {

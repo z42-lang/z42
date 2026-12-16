@@ -15,14 +15,14 @@
 | `catalog.rs` | 按启用根准备工厂依赖闭包、缓存与描述符校验、实例依赖排序和 loader 代码句柄 |
 | `options.rs` | 启用根与可用提供方配置、事务装配入口和带租约的只读查询 |
 | `instance.rs` | 每 VM 创建/销毁、核心与依赖服务、接口租约和反序清理 |
-| `profiling.rs` / `profiler_cabi.rs` | profiler 按需装配、代码寿命与 `ProfilerApi` 纯 C ABI 适配（采样栈名、`PausedHeap` 遍历与保留图桥接） |
-| `debugger_cabi.rs` | `DebuggerApi` 纯 C ABI 适配（源码行起点解析与停点快照桥接） |
+| `profiling.rs` / `profiler_cabi.rs` | profiler 按需装配、`ProfilerApi` 纯 C ABI 适配（采样栈名、`PausedHeap` 遍历与保留图桥接）并直接持有组件实例与代码租约 |
+| `debugger_cabi.rs` | `DebuggerApi` 纯 C ABI 适配（`DebugSession` / `DebugStop`、源码行起点解析与停点快照桥接） |
 | `backends.rs` | JIT 来源选择、目标能力和执行模式所需组件 |
 | `backend_library.rs` | 各可选组件（JIT / profiler / debugger）的动态库名称、入口符号与候选路径 |
 | `ffi.rs` | 最终链接组合的 C 登记契约（声明在 `../../include/z42_components.h`，经 `components` 根再导出）；返回组件状态，不访问 host 错误槽 |
 | `static_factories.rs` | 进程寿命的静态链接与共享链接工厂登记；不保存 VM 实例 |
 | `execution_roles.rs` | 优化角色（`ExecutionRole::Optimizing`）到 `OptimizingEngineApi` 提供方的不可变绑定，实例创建前验证接口 |
-| `abi.rs` / `bridge.rs` | `z42-abi` 组件协议再导出、调试会话封装及测试验证钩子 |
+| `abi.rs` / `bridge.rs` | `z42-abi` 组件协议再导出与内部测试验证钩子 |
 
 ## 基础用法
 

@@ -1,10 +1,10 @@
 //! Program lifetime, loading and first-call preparation.
 #[cfg(feature = "debugger-hooks")]
-pub use crate::components::bridge::{DebugRegisterValue, DebugRegisters, DebugStopReason, DebugThreadId, StepMode};
+pub use crate::exec::engine::{DebugRegisterValue, DebugRegisters, DebugStopReason, DebugThreadId, StepMode};
 #[cfg(feature = "desktop-debugger")]
-pub(crate) use crate::components::bridge::DebugStop;
+pub(crate) use crate::components::api::DebugStop;
 #[cfg(feature = "debugger-hooks")]
-pub(crate) use crate::components::bridge::DebugSession;
+pub(crate) use crate::components::api::DebugSession;
 use crate::components::api::BackendSource;
 use super::{
     assembly::{self, ComponentInputs},

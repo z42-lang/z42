@@ -1,0 +1,165 @@
+//! Core-side string, object, field, static field, type-op, and closure service table.
+
+use core::ffi::c_void;
+
+use crate::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
+use crate::layout::NativeFrame;
+use crate::types::{AbiOpaqueSpan, AbiStr, AbiValue, ModuleHandle, ThreadHandle};
+
+/// Tagged sub-operations merged under [`ObjectService::type_op`].
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypeOpKind {
+    IsInstance = 0,
+    AsCast = 1,
+    Typeof = 2,
+    DefaultOf = 3,
+    MethodTypeArg = 4,
+    LoadMethodWitness = 5,
+    MethodDefault = 6,
+    ConvertFallback = 7,
+    ValueEqFallback = 8,
+}
+
+/// Core-side string, heap object, field, static field, type check/cast, and closure primitives.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ObjectService {
+    pub header: ApiHeader,
+    pub const_str: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        str_idx: u32,
+        out_val: *mut AbiValue,
+    ) -> ComponentStatus,
+    pub str_concat: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        a: AbiValue,
+        b: AbiValue,
+        out_val: *mut AbiValue,
+    ) -> ComponentStatus,
+    /// String-involved `+` (`u64_flags`: bit 0 = `a` is static u64, bit 1 = `b` is static u64).
+    pub str_add: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        a: AbiValue,
+        b: AbiValue,
+        u64_flags: u8,
+        out_val: *mut AbiValue,
+    ) -> ComponentStatus,
+    pub to_str: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        val: AbiValue,
+        u64_src: u8,
+        out_val: *mut AbiValue,
+    ) -> ComponentStatus,
+    /// Allocate a GC string from a UTF-8 byte slice.
+    pub alloc_str: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        text: AbiStr,
+        out_val: *mut AbiValue,
+    ) -> ComponentStatus,
+    /// Exact UTF-8 equality of two `Value::Str` values (`1` = equal, `0` = not equal).
+    pub str_eq: unsafe extern "C" fn(a: AbiValue, b: AbiValue) -> u8,
+    /// Direct-bind `ObjNew` on a [`NativeFrame`]: resolves class + ctor (via site cache),
+    /// allocates the zeroed heap instance, invokes any constructor (tiered or baseline),
+    /// and writes the result directly into `frame.regs[dst]` (`0` = ok, `1` = exception pending).
+    pub obj_new_frame: unsafe extern "C" fn(
+        frame: *mut NativeFrame,
+        thread: ThreadHandle,
+        dst: u32,
+        cls_ptr: *const u8,
+        cls_len: usize,
+        ctor_ptr: *const u8,
+        ctor_len: usize,
+        args_ptr: *const u32,
+        argc: usize,
+        type_args: *const c_void,
+        site_ptr: *const c_void,
+        ctor_known: u8,
+    ) -> u8,
+    pub field_get: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        ic_ptr: *const c_void,
+        obj: AbiValue,
+        field_name: AbiStr,
+        out_val: *mut AbiValue,
+    ) -> ComponentStatus,
+    pub field_set: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        ic_ptr: *const c_void,
+        obj: AbiValue,
+        field_name: AbiStr,
+        val: AbiValue,
+    ) -> ComponentStatus,
+    pub static_get: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        field_id: u32,
+        field_name: AbiStr,
+        out_val: *mut AbiValue,
+    ) -> ComponentStatus,
+    pub static_set: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        field_id: u32,
+        field_name: AbiStr,
+        val: AbiValue,
+    ) -> ComponentStatus,
+    pub type_op: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        op: TypeOpKind,
+        site_ptr: *const c_void,
+        val: AbiValue,
+        aux_val: AbiValue,
+        target_name: AbiStr,
+        type_args: AbiOpaqueSpan,
+        mta: AbiOpaqueSpan,
+        recv0: *const AbiValue,
+        frame_id_ptr: *mut u32,
+        arg_u32: u32,
+        out_val: *mut AbiValue,
+    ) -> ComponentStatus,
+    /// Substitute forwarded class/method type markers in `site_mta` against the caller's frame.
+    /// If no substitution is needed, writes `out_handle = null` and `out_bound = site_mta`.
+    /// When `out_handle` is non-null, caller must free it via `drop_bound_mta` after the call returns.
+    pub bind_forwarded_mta: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        site_mta: AbiOpaqueSpan,
+        caller_mta: AbiOpaqueSpan,
+        recv0: *const AbiValue,
+        out_handle: *mut *mut c_void,
+        out_bound: *mut AbiOpaqueSpan,
+    ) -> ComponentStatus,
+    pub drop_bound_mta: unsafe extern "C" fn(handle: *mut c_void),
+    pub load_fn: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        baked_id: u32,
+        token_ptr: *const c_void,
+        fn_name: AbiStr,
+        out_val: *mut AbiValue,
+    ) -> ComponentStatus,
+    pub mk_closure: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        baked_id: u32,
+        token_ptr: *const c_void,
+        fn_name: AbiStr,
+        regs_ptr: *const AbiValue,
+        regs_len: usize,
+        cap_indices_ptr: *const u32,
+        cap_indices_len: usize,
+        out_val: *mut AbiValue,
+    ) -> ComponentStatus,
+}
+unsafe impl ComponentInterface for ObjectService {
+    // ASCII "z42.svc.obj.v1\0\0"
+    const ID: InterfaceId = InterfaceId::new(0x7a34322e7376632e6f626a2e76310000);
+    const VERSION: u32 = 2;
+}
+

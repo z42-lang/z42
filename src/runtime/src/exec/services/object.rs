@@ -9,7 +9,7 @@ use z42_abi::services::{ObjectService, TypeOpKind};
 use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, ModuleHandle, ThreadHandle};
 
 use crate::exec::args::CallArgs;
-use crate::exec::ops::{cast, const_string, obj_new as obj_new_ops, object as objops, scalar, stringify};
+use crate::exec::ops::{cast, const_string, convert, obj_new as obj_new_ops, object as objops, stringify};
 use crate::exec::outcome::ExecOutcome;
 use crate::exec::type_param_env::{
     class_default_value, method_default_value, method_type_value, TypeParamEnv,
@@ -182,7 +182,7 @@ unsafe extern "C" fn str_eq(a: AbiValue, b: AbiValue) -> u8 {
     let bv = abi_to_val(b);
     match (&av, &bv) {
         (Value::Str(sa), Value::Str(sb)) => u8::from(sa == sb),
-        _ => u8::from(scalar::numeric_eq(&av, &bv)),
+        _ => u8::from(convert::numeric_eq(&av, &bv)),
     }
 }
 
@@ -439,12 +439,12 @@ unsafe extern "C" fn type_op(
         TypeOpKind::ValueEqFallback => {
             let a = abi_to_val(val);
             let b = abi_to_val(aux_val);
-            *out_val = AbiValue::from_bool(scalar::numeric_eq(&a, &b));
+            *out_val = AbiValue::from_bool(convert::numeric_eq(&a, &b));
             ComponentStatus::OK
         }
         TypeOpKind::ConvertFallback => {
             let v = abi_to_val(val);
-            match scalar::convert_value(v, arg_u32 as u8) {
+            match convert::convert_value(v, arg_u32 as u8) {
                 Ok(res) => {
                     *out_val = val_to_abi(res);
                     ComponentStatus::OK
