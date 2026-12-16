@@ -355,6 +355,31 @@ impl LoadedProgram {
             });
         })
     }
+
+    /// Non-blocking bounded poll of ready async tasks and due timers on this loaded program.
+    pub(crate) fn poll_tasks(&self, budget: u32) -> Result<u32, EntryError> {
+        #[cfg(feature = "interp")]
+        {
+            let ctx = &self.ctx;
+            let _guard = crate::gc::ambient::HeapGuard::enter(ctx.heap());
+            ctx.core()
+                .exec()
+                .task_runtime
+                .poll_budget(ctx, self.module(), budget)
+                .map_err(|err| {
+                    if crate::exec::stack_guard::is_fatal(ctx) {
+                        EntryError::Fatal(err.to_string())
+                    } else {
+                        EntryError::Internal(err)
+                    }
+                })
+        }
+        #[cfg(not(feature = "interp"))]
+        {
+            let _ = budget;
+            Ok(0)
+        }
+    }
 }
 
 /// Look up a fully-qualified function name in the program module's function

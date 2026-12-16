@@ -174,10 +174,12 @@ pub(crate) mod typed {
         scope_id: i64,
         callable: &Value,
     ) -> Result<i64, BuiltinError> {
-        ctx.core()
+        let id = ctx.core()
             .exec()
             .task_runtime
-            .spawn_task(ctx.heap(), ctx.exec(), task, scope_id.max(0) as u64, callable, false)
+            .spawn_task(ctx.heap(), ctx.exec(), task, scope_id.max(0) as u64, callable, false)?;
+        ctx.counters().tasks_spawned.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(id)
     }
 
     #[builtin(name = "__task_detach")]
@@ -186,10 +188,12 @@ pub(crate) mod typed {
         task: &Value,
         callable: &Value,
     ) -> Result<i64, BuiltinError> {
-        ctx.core()
+        let id = ctx.core()
             .exec()
             .task_runtime
-            .spawn_task(ctx.heap(), ctx.exec(), task, 0, callable, true)
+            .spawn_task(ctx.heap(), ctx.exec(), task, 0, callable, true)?;
+        ctx.counters().tasks_spawned.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(id)
     }
 
     #[builtin(name = "__task_promise_new")]

@@ -44,6 +44,10 @@ fn emit_report<'a>(
     if let Some(report) = report.filter(|report| report.print_stats) {
         eprintln!("{}", render_stats(&capture_stats(ctx), report.stats_json));
     }
+    #[cfg(feature = "interp")]
+    if crate::config::runtime_config().task_dump {
+        eprintln!("{}", ctx.core().exec().task_runtime.format_task_dump());
+    }
 
     // Sampling output is independent of counter reporting.
     if diagnostics.sampler.enabled() {

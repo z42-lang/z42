@@ -112,6 +112,26 @@ impl TaskRuntime {
          self.cancellation.diagnostic_len(), self.wait_slots.diagnostic_len()]
     }
 
+    /// Format a non-blocking human-readable task scheduler dump for `Z42_TASK_DUMP`.
+    pub(crate) fn format_task_dump(&self) -> String {
+        use std::fmt::Write;
+        let [records, scopes, nodes, slots] = self.diagnostic_counts();
+        let detached = self.active_detached.load(Ordering::Acquire);
+        let opt = |v: Option<usize>| match v {
+            Some(n) => n.to_string(),
+            None => "busy".to_string(),
+        };
+        let mut out = String::new();
+        let _ = writeln!(out, "--- z42 task runtime dump ---");
+        let _ = writeln!(out, "task_records:    {}", opt(records));
+        let _ = writeln!(out, "active_detached: {detached}");
+        let _ = writeln!(out, "task_scopes:     {}", opt(scopes));
+        let _ = writeln!(out, "cancel_nodes:    {}", opt(nodes));
+        let _ = writeln!(out, "wait_slots:      {}", opt(slots));
+        let _ = write!(out, "---");
+        out
+    }
+
     pub(crate) fn cancellation(&self) -> &CancellationRegistry {
         &self.cancellation
     }

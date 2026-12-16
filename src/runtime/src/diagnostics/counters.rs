@@ -73,6 +73,18 @@ pub struct RuntimeCounters {
     /// User exceptions caught by `try { ... } catch` blocks.
     /// Count entry into the selected handler, not each candidate match.
     pub exceptions_caught:    AtomicU64,
+
+    /// Async task suspensions (parked continuations / yields).
+    pub async_suspensions:    AtomicU64,
+
+    /// Async tasks spawned via `Task.Run` / `TaskScope.Spawn` / `Task.Detach`.
+    pub tasks_spawned:        AtomicU64,
+
+    /// Cross-worker task steals performed by the work-stealing scheduler.
+    pub work_steals:          AtomicU64,
+
+    /// Blocking-call carrier compensations spawned or woken by the scheduler.
+    pub carrier_compensations: AtomicU64,
 }
 
 impl RuntimeCounters {
@@ -91,6 +103,10 @@ impl RuntimeCounters {
         self.jit_native_from_interp.fetch_add(s.jit_native_from_interp, Ordering::Relaxed);
         self.exceptions_thrown.fetch_add(s.exceptions_thrown, Ordering::Relaxed);
         self.exceptions_caught.fetch_add(s.exceptions_caught, Ordering::Relaxed);
+        self.async_suspensions.fetch_add(s.async_suspensions, Ordering::Relaxed);
+        self.tasks_spawned.fetch_add(s.tasks_spawned, Ordering::Relaxed);
+        self.work_steals.fetch_add(s.work_steals, Ordering::Relaxed);
+        self.carrier_compensations.fetch_add(s.carrier_compensations, Ordering::Relaxed);
     }
 
     /// Capture a frozen snapshot of all counters. See module doc for note
@@ -104,6 +120,10 @@ impl RuntimeCounters {
             jit_native_from_interp: self.jit_native_from_interp.load(Ordering::Relaxed),
             exceptions_thrown:    self.exceptions_thrown.load(Ordering::Relaxed),
             exceptions_caught:    self.exceptions_caught.load(Ordering::Relaxed),
+            async_suspensions:    self.async_suspensions.load(Ordering::Relaxed),
+            tasks_spawned:        self.tasks_spawned.load(Ordering::Relaxed),
+            work_steals:          self.work_steals.load(Ordering::Relaxed),
+            carrier_compensations: self.carrier_compensations.load(Ordering::Relaxed),
         }
     }
 }
@@ -120,6 +140,10 @@ pub struct Snapshot {
     pub jit_native_from_interp: u64,
     pub exceptions_thrown:    u64,
     pub exceptions_caught:    u64,
+    pub async_suspensions:    u64,
+    pub tasks_spawned:        u64,
+    pub work_steals:          u64,
+    pub carrier_compensations: u64,
 }
 
 impl Snapshot {
@@ -133,6 +157,10 @@ impl Snapshot {
             jit_native_from_interp: self.jit_native_from_interp + o.jit_native_from_interp,
             exceptions_thrown:      self.exceptions_thrown + o.exceptions_thrown,
             exceptions_caught:      self.exceptions_caught + o.exceptions_caught,
+            async_suspensions:      self.async_suspensions + o.async_suspensions,
+            tasks_spawned:          self.tasks_spawned + o.tasks_spawned,
+            work_steals:            self.work_steals + o.work_steals,
+            carrier_compensations:  self.carrier_compensations + o.carrier_compensations,
         }
     }
 
@@ -150,7 +178,11 @@ impl Snapshot {
 \"jit_compile_us_total\":{},\
 \"jit_native_from_interp\":{},\
 \"exceptions_thrown\":{},\
-\"exceptions_caught\":{}}}",
+\"exceptions_caught\":{},\
+\"async_suspensions\":{},\
+\"tasks_spawned\":{},\
+\"work_steals\":{},\
+\"carrier_compensations\":{}}}",
             self.builtin_calls,
             self.native_calls,
             self.jit_methods_compiled,
@@ -158,6 +190,10 @@ impl Snapshot {
             self.jit_native_from_interp,
             self.exceptions_thrown,
             self.exceptions_caught,
+            self.async_suspensions,
+            self.tasks_spawned,
+            self.work_steals,
+            self.carrier_compensations,
         )
     }
 }
@@ -173,7 +209,11 @@ impl Snapshot {
         writeln!(f, "jit_compile_us_total: {}", self.jit_compile_us_total)?;
         writeln!(f, "jit_native_from_interp: {}", self.jit_native_from_interp)?;
         writeln!(f, "exceptions_thrown:    {}", self.exceptions_thrown)?;
-        writeln!(f, "exceptions_caught:    {}", self.exceptions_caught)
+        writeln!(f, "exceptions_caught:    {}", self.exceptions_caught)?;
+        writeln!(f, "async_suspensions:    {}", self.async_suspensions)?;
+        writeln!(f, "tasks_spawned:        {}", self.tasks_spawned)?;
+        writeln!(f, "work_steals:          {}", self.work_steals)?;
+        writeln!(f, "carrier_compensations: {}", self.carrier_compensations)
     }
 }
 

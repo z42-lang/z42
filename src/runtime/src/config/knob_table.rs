@@ -511,6 +511,15 @@ pub(crate) const KNOWN_KNOBS: &[KnobSpec] = &[
         ..PUBLIC
     },
     KnobSpec {
+        name: "Z42_TASK_DUMP",
+        toml_key: "task-dump",
+        value: ValueKind::Bool,
+        description: "dump live async task scheduler counts and counters to stderr on exit",
+        default_hint: "unset; no task dump",
+        consumed_by: "diagnostics/exit_report.rs",
+        ..DEBUG_KNOB
+    },
+    KnobSpec {
         name: "Z42_THREAD_STACK_BYTES",
         toml_key: "thread-stack-bytes",
         // 同 Z42_GC_MAX_BYTES：接受带单位后缀的写法。

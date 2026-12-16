@@ -202,6 +202,16 @@ Z42HostStatus z42_host_invoke(Z42EntryRef entry,
                               Z42Value* out_result);
 
 /*
+ * Non-blocking bounded poll of pending async tasks and due timers on `module`.
+ * Runs due timers and up to `budget` ready task quanta without blocking for
+ * future timers or external I/O. `out_processed` may be NULL.
+ */
+Z42HostStatus z42_host_poll(Z42HostRef host,
+                            Z42ModuleRef module,
+                            uint32_t budget,
+                            uint32_t* out_processed);
+
+/*
  * Replace stdout / stderr sink at runtime. NULL clears the callback.
  * user_data is passed to subsequent callbacks.
  */

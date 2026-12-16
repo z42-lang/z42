@@ -950,3 +950,25 @@ fn observe_terminal_with_first_marks_first_observer_once() {
     assert_eq!(rt.tasks.observe_terminal_with_first(id), Some((super::TASK_FAULTED, false)));
     assert_eq!(rt.tasks.observe_terminal_with_first(id), Some((super::TASK_FAULTED, false)));
 }
+
+#[test]
+fn poll_budget_is_nonblocking_and_format_task_dump_reports_counts() {
+    let ctx = crate::vm::VmContext::new();
+    let rt = Arc::new(TaskRuntime::new());
+    let module = empty_module();
+
+    // Empty scheduler: poll_budget returns 0 immediately without blocking.
+    assert_eq!(rt.poll_budget(&ctx, &module, 16).unwrap(), 0);
+
+    // With a pending promise task and scope, dump reports non-zero counts cleanly.
+    let scope = rt.scope_new(ctx.exec(), false) as u64;
+    let task = task_fixture(&ctx, 0);
+    let _id = rt.promise_new(ctx.heap(), &task, false).unwrap();
+    let dump = rt.format_task_dump();
+    assert!(dump.contains("--- z42 task runtime dump ---"), "{dump}");
+    assert!(dump.contains("task_records:    1"), "{dump}");
+    assert!(dump.contains("task_scopes:     1"), "{dump}");
+    let _ = scope;
+    assert_eq!(rt.poll_budget(&ctx, &module, 0).unwrap(), 0);
+}
+

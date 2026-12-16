@@ -529,6 +529,27 @@ fn load_invoke_hello_world() {
     );
 }
 
+#[test]
+fn host_poll_validates_session_and_module_handles() {
+    let _guard = HOST_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut processed = 99u32;
+    assert_eq!(
+        unsafe { z42_host_poll(ptr::null_mut(), ptr::null_mut(), 8, &mut processed) },
+        Z42HostStatus::NotInit
+    );
+    assert_eq!(processed, 0);
+
+    let cfg = default_config();
+    let mut host: *mut Z42Host = ptr::null_mut();
+    assert_eq!(unsafe { z42_host_initialize(&cfg, &mut host) }, Z42HostStatus::Ok);
+    assert_eq!(
+        unsafe { z42_host_poll(host, ptr::null_mut(), 8, &mut processed) },
+        Z42HostStatus::EntryNotFound
+    );
+    assert_eq!(processed, 0);
+    assert_eq!(unsafe { z42_host_shutdown(host) }, Z42HostStatus::Ok);
+}
+
 // ── H3 error-path coverage ──────────────────────────────────────────────
 
 /// Helper: run a host session against the embedding_hello fixture and
