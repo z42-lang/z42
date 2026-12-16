@@ -126,7 +126,7 @@ public sealed partial class MemberResolver {
             BoundExpr[] fa = this._tc._overload._withDefaults(adapted, args, rawArgs, argCount, env, sp, true);
             BoundCall bc = BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, ct.Name(), ms.CallKey(), fa, fa.Length, adapted.Signature.Ret, sp), ms.Signature), ct);
             bc.StaticOwnerInstance = instance;
-            if (instance != null && !ct.IsImported && ms.TypeParamCount == 0) {
+            if (instance != null && !ct.IsImported && (ms.TypeParamCount == 0 || adapted != ms)) {
                 Z42FuncType signature = MemberResolver._substGenericSig(ms.Signature, instance);
                 this._tc._overload.CheckSubstitutedArgs(fa, rawArgs, argCount, ms.Signature, signature, env, adapted != ms);
                 if (ms.Signature.Ret is Z42GenericParamType) {
@@ -139,7 +139,7 @@ public sealed partial class MemberResolver {
                     bc.Retype(signature.Ret);
                 }
             }
-            return this._applyMethodTypeArgs(bc, call, ms, env);   // add-generic-methods：静态泛型方法（serde 招牌路径）
+            return this._applyMethodTypeArgs(bc, call, ms, env, adapted != ms ? instance : null);
         }
         BoundExpr dsc = this.TryBindDelegateMemberCall(mem, ct, true, args, argCount, rawArgs, env, sp); if (dsc != null) { return dsc; }   // 委托静态字段 / 属性
         return this.NoStaticMethod(ct, recvName, mem.Name, args, argCount, rawArgs, env, sp);

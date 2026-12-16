@@ -283,7 +283,8 @@ internal static class PackedUnion {
         foreach (var name in methods.Keys()) {
             var method = methods.Get(name) as MethodSymbol;
             if (method == null || !PackedUnion.Contains(method.Signature)) { continue; }
-            bool specializeHost = needsMetadata && method.CanSpecializeUnionHostSignature(owner);
+            bool specializeHost = needsMetadata && (method.CanSpecializeUnionHostSignature(owner)
+                || (method.CanSpecializeUnionMember(owner) && UnionCaseSymbol.HasOpenSignature(method.Signature)));
             bool specialize = specializeHost || (!needsMetadata && (owner == null ? method.CanSpecializeUnionFunction()
                 : method.CanSpecializeUnionMember(owner) && UnionCaseSymbol.HasOpenSignature(method.Signature)));
             if ((PackedUnion._exported(method.Visibility) && (needsMetadata || !PackedUnion._canExportMethod(owner, method)
@@ -538,5 +539,22 @@ internal static class PackedUnion {
 
     private static bool _isUnionArray(Z42Type type) {
         return type is Z42ArrayType array && UnionCaseSymbol.UnionOf(array.Elem) != null;
+    }
+}
+
+internal sealed class UnionMethodMap : ITypeParamMap {
+    private ITypeParamMap _method;
+    private ClassArgsMap _host;
+    internal Z42InstantiatedType Receiver;
+
+    public UnionMethodMap(ITypeParamMap method, Z42InstantiatedType host) {
+        this._method = method;
+        this.Receiver = host;
+        this._host = new ClassArgsMap(host);
+    }
+
+    public Z42Type Map(Z42GenericParamType param) {
+        Z42Type value = this._method.Map(param);
+        return value != null ? value : this._host.Map(param);
     }
 }

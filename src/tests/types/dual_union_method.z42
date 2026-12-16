@@ -1,0 +1,47 @@
+namespace DualUnionMethod;
+
+union Pair<A, B> { Empty, Data(A, B) }
+
+class Holder<T> {
+    internal T Current;
+    internal Pair<T, R> Wrap<R>(R value) => Pair<T, R>.Data(Current, value);
+    internal Pair<T, R> Make<R>(T first, R second) => Pair<T, R>.Data(first, second);
+    internal Pair<T, R> Echo<R>(Pair<T, R> input) => input;
+    internal Pair<T, R>[] Share<R>(Pair<T, R>[] values) => values;
+    internal static Pair<T, R> Build<R>(T first, R second) => Pair<T, R>.Data(first, second);
+}
+
+struct Slot<T> {
+    internal T Current;
+    internal Pair<T, R> Wrap<R>(R value) => Pair<T, R>.Data(Current, value);
+}
+
+void Main() {
+    var slot = new Slot<int>();
+    slot.Current = 8;
+    Assert.True(slot.Wrap<string>("s") is Pair.Data(8, "s"));
+    var other = new Slot<string>();
+    other.Current = "text";
+    Assert.True(other.Wrap<int>(1) is Pair.Data("text", 1));
+    var ints = new Holder<int>();
+    ints.Current = 9;
+    Assert.True(ints.Wrap<string>("x") is Pair.Data(9, "x"));
+    var texts = new Holder<string>();
+    var one = ints.Make(41, 42);
+    var two = texts.Make<int>("item", 42);
+    var three = ints.Make<string>(42, "test");
+    var four = texts.Make<string>("a", "b");
+    var another = Holder<string>.Build<int>("value", 2);
+    Assert.True(another is Pair.Data("value", 2));
+    GC.Collect();
+    Assert.True(one is Pair.Data(41, 42));
+    Assert.True(two is Pair.Data("item", 42));
+    Assert.True(three is Pair.Data(42, "test"));
+    Assert.True(four is Pair.Data("a", "b"));
+    Assert.True(ints.Echo(three) is Pair.Data(42, "test"));
+    var array = new Pair<string, int>[1];
+    var result = texts.Share<int>(array);
+    result[0] = two;
+    Assert.True(array[0] is Pair.Data("item", 42));
+    Assert.True(Holder<int>.Build<string>(1, "a") is Pair.Data(1, "a"));
+}

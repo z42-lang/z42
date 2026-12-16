@@ -266,6 +266,10 @@ public sealed partial class CallEmitter {
                 TypedReg srecv = objectMethod ? this._ee.Emit(c.Receiver) : this._ee._emitStructReceiver(c.Receiver);
                 string sname = this._ee._blobStructName(c.Receiver.Type());
                 string fqm = this._ctx.QualifyLayout(sname) + "." + c.MethodName;
+                if (c.MethodTypeArgCount > 0 && c.Receiver.Type() is Z42InstantiatedType inst) {
+                    string declaration = inst.Def.Fqn() + "." + c.MethodName;
+                    if (this._needsUnionBody(declaration)) { fqm = declaration; }
+                }
                 if (this._needsUnionBody(fqm)) {
                     return this._emitCallSretAwareG(this._specializeGenericBody(fqm, c), srecv, sargs, c.ArgCount,
                         c.Type(), this._methodTypeArgNames(c), c.MethodTypeArgCount);

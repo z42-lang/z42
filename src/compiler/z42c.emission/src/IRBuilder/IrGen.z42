@@ -599,6 +599,20 @@ public sealed class IrGen {
     internal string NoteUnionFunctionCall(string name, BoundCall call, GenericBodySrc body, ITypeParamMap currentArgs) {
         Z42Type[] args = new Z42Type[call.MethodTypeArgCount];
         string key = name;
+        Z42InstantiatedType host = null;
+        if (body.OwnerFq != "") {
+            var owner = body.Model.Symbols.ClassesByFqn.Get(body.OwnerFq) as Z42ClassType;
+            if (owner != null && owner.GenericParamCount > 0) {
+                Z42Type receiver = call.Receiver != null ? call.Receiver.Type() : call.StaticOwnerInstance;
+                if (currentArgs != null && !IfaceSlotKeys.IsClosed(receiver)) { receiver = TypeSubst.Apply(receiver, currentArgs); }
+                host = receiver as Z42InstantiatedType;
+                if (host == null || host.Def != owner || !IfaceSlotKeys.IsClosed(host)) {
+                    this.Diags.Error(DiagnosticCodes.UnsupportedSyntax, "union member calls require a concrete generic host", call.Span);
+                    return name;
+                }
+                key = key + "$host$" + LayoutKey.Of(host);
+            }
+        }
         for (int i = 0; i < args.Length; i = i + 1) {
             Z42Type arg = call.MethodTypeArgs[i];
             if (currentArgs != null && !IfaceSlotKeys.IsClosed(arg)) { arg = TypeSubst.Apply(arg, currentArgs); }
@@ -614,7 +628,9 @@ public sealed class IrGen {
         if (!this.GenericFnInsts.ContainsKey(key)) {
             var decl = DeclFacts._unwrap(body.Raw) as MethodDecl;
             if (this._unionFunctionArgs == null) { this._unionFunctionArgs = new StrMap(); }
-            this._unionFunctionArgs.Put(key, new NameListMap(decl.TypeParams.Names, decl.TypeParams.Count, args));
+            ITypeParamMap mapping = new NameListMap(decl.TypeParams.Names, decl.TypeParams.Count, args);
+            if (host != null) { mapping = new UnionMethodMap(mapping, host); }
+            this._unionFunctionArgs.Put(key, mapping);
             this.GenericFnInsts.Put(key, new StrBox(name));
         }
         return key;
@@ -640,6 +656,16 @@ public sealed class IrGen {
         ITypeParamMap unionArgs = this._unionFunctionArgs == null ? null
             : this._unionFunctionArgs.Get(specName) as ITypeParamMap;
         StrMap m = new StrMap();
+        string savedInst = this.SpecInstName;
+        string savedOwner = this.SpecOwnerName;
+        if (unionArgs is UnionMethodMap combined && combined.Receiver.Def.IsStruct) {
+            var host = combined.Receiver;
+            this.SpecInstName = LayoutKey.Of(host);
+            this.SpecOwnerName = LayoutKey.OfClass(host.Def);
+            for (int j = 0; j < host.ArgCount; j = j + 1) {
+                m.Put(host.Def.GenericParamNames[j], new StrBox(LayoutKey.Of(host.TypeArgs[j])));
+            }
+        }
         int i = 0;
         while (i < md.TypeParams.Count) { m.Put(md.TypeParams.Names[i], new StrBox(targs[i])); i = i + 1; }
         this.SpecTypeArgs = m;
@@ -665,6 +691,8 @@ public sealed class IrGen {
         sink.AddFunc(irf);
 
         this.SpecTypeArgs = saved;
+        this.SpecInstName = savedInst;
+        this.SpecOwnerName = savedOwner;
     }
 
 

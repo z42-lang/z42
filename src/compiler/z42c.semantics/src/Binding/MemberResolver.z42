@@ -231,7 +231,7 @@ public sealed partial class MemberResolver {
                 : this._tc._overload._resolveOverload(env.Symbols, itDef2, mem.Name, args, argCount,
                     MethodTypeArgSubst.ExplicitTypeArgs(call, env), sp, rawArgs, env, instRecv);
             if (itms != null) {
-                itms = MethodTypeArgSubst.ForExplicitTypeArgs(itms, call, env);   // 显式 `<T>` → 先代换签名再绑实参
+                itms = MethodTypeArgSubst.ForDirectCall(itms, call, args, argCount, env);
                 Z42Type itRet = MemberResolver._substGeneric(itms.Signature.Ret, instRecv);
                 // Type deferred operator operands from the concrete receiver. Argument adaptation
                 // below still uses the declared signature for conversions and the erased ABI.
