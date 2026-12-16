@@ -209,6 +209,9 @@ unsafe fn call_compiled(
                 unsafe { frame_regs_mut(frame)[dst as usize] = out };
                 return 0;
             }
+            if st == ComponentStatus::SUSPENDED {
+                return crate::runtime::frame::JIT_STATUS_SUSPEND;
+            }
             return 1;
         }
     }
@@ -311,5 +314,39 @@ pub(crate) unsafe extern "C" fn jit_native_module(
         0
     } else {
         1
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) unsafe extern "C" fn jit_capture_direct_suspend(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    block_idx: u32,
+    instr_idx: u32,
+    dst: u32,
+) -> u8 {
+    let rt = unsafe { jit_rt(ctx) };
+    let regs = unsafe { frame_regs(frame) };
+    let mta = unsafe { (*frame).method_type_args };
+    let st = unsafe {
+        (rt.services.frame.capture_suspend)(
+            ctx,
+            core::ptr::null(),
+            block_idx,
+            instr_idx,
+            dst,
+            2,
+            core::ptr::null(),
+            0,
+            regs.as_ptr(),
+            regs.len(),
+            mta,
+        )
+    };
+    if st == ComponentStatus::SUSPENDED {
+        crate::runtime::frame::JIT_STATUS_SUSPEND
+    } else {
+        crate::runtime::frame::JIT_STATUS_INTERNAL_ERROR
     }
 }

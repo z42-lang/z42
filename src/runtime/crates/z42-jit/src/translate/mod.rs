@@ -57,14 +57,35 @@ pub(crate) enum EntryMode {
     AsyncResume,
 }
 
-fn is_suspend_builtin(instr: &IrInsn, aux_sites: &[IrAuxSite]) -> bool {
-    if let IrInsn::Builtin { site, .. } = *instr {
-        if let IrAuxSite::Builtin { name, .. } = aux_sites[site as usize] {
+fn is_legacy_suspend_follower(next: Option<&IrInsn>, aux_sites: &[IrAuxSite]) -> bool {
+    if let Some(IrInsn::Builtin { site, .. }) = next {
+        if let IrAuxSite::Builtin { name, .. } = aux_sites[*site as usize] {
             let s = unsafe { name.as_str() };
-            return s == "__async_suspend" || s == "__await_task";
+            return s == "__async_suspend" || s == "__sync_await";
         }
     }
     false
+}
+
+fn is_resume_site(instr: &IrInsn, next: Option<&IrInsn>, aux_sites: &[IrAuxSite]) -> bool {
+    match *instr {
+        IrInsn::Builtin { site, .. } => {
+            if let IrAuxSite::Builtin { name, .. } = aux_sites[site as usize] {
+                let s = unsafe { name.as_str() };
+                if s == "__async_suspend" || s == "__await_task" {
+                    return true;
+                }
+                if s == "__sync_await" {
+                    return false;
+                }
+            }
+            !is_legacy_suspend_follower(next, aux_sites)
+        }
+        IrInsn::Call { .. } | IrInsn::VCall { .. } | IrInsn::CallIndirect { .. } => {
+            !is_legacy_suspend_follower(next, aux_sites)
+        }
+        _ => false,
+    }
 }
 
 pub(crate) fn translate_function(
@@ -108,8 +129,9 @@ pub(crate) fn translate_function(
         for (bi, block) in blocks.iter().enumerate() {
             let start = block.insns_start as usize;
             let end = start.saturating_add(block.insns_len as usize).min(insns.len());
-            for (local_i, instr) in insns[start..end].iter().enumerate() {
-                if is_suspend_builtin(instr, aux_sites) {
+            let slice = &insns[start..end];
+            for (local_i, instr) in slice.iter().enumerate() {
+                if is_resume_site(instr, slice.get(local_i + 1), aux_sites) {
                     resume_sites.push((bi as u32, (local_i + 1) as u32));
                 }
             }
@@ -365,6 +387,10 @@ pub(crate) fn translate_function(
     let hr_call = imp_if!(F_CALL, helper_ids.call);
     let hr_call_mta = imp_if!(F_CALL, helper_ids.call_mta);
     let hr_builtin = imp_if!(F_BUILTIN, helper_ids.builtin);
+    let hr_capture_direct_suspend = imp_if!(
+        F_CALL | F_VCALL | F_CALL_INDIRECT | F_BUILTIN,
+        helper_ids.capture_direct_suspend
+    );
     let hr_native_module = imp_if!(F_NATIVE_MODULE, helper_ids.native_module);
     let hr_array_new = imp_if!(F_ARRAY_NEW, helper_ids.array_new);
     let hr_array_new_lit = imp_if!(F_ARRAY_NEW_LIT, helper_ids.array_new_lit);
@@ -590,6 +616,7 @@ pub(crate) fn translate_function(
             hr_call,
             hr_call_mta,
             hr_builtin,
+            hr_capture_direct_suspend,
             hr_native_module,
             hr_array_new,
             hr_array_new_lit,
@@ -628,6 +655,8 @@ pub(crate) fn translate_function(
             hr_convert,
             hr_check_safepoint_slow,
             hr_fatal_pending,
+            local_i: 0,
+            next_is_legacy_suspend: false,
         };
 
         let start = block.insns_start as usize;
@@ -639,7 +668,11 @@ pub(crate) fn translate_function(
             ));
         }
 
-        for instr in &insns[start..end] {
+        let slice = &insns[start..end];
+        for (local_i, instr) in slice.iter().enumerate() {
+            let next_instr = slice.get(local_i + 1);
+            cx.local_i = local_i;
+            cx.next_is_legacy_suspend = is_legacy_suspend_follower(next_instr, aux_sites);
             if !instr_uses_int_cache(reg_types, instr) {
                 cx.cache.flush(cx.builder, cx.regs_base);
             }
@@ -728,7 +761,7 @@ pub(crate) fn translate_function(
                     return Err(format!("JIT: unsupported baseline-only opcode in `{func_name}`"));
                 }
             }
-            if entry_mode == EntryMode::AsyncResume && is_suspend_builtin(instr, aux_sites) {
+            if entry_mode == EntryMode::AsyncResume && is_resume_site(instr, next_instr, aux_sites) {
                 let after_blk = resume_after_blocks[next_resume_site];
                 next_resume_site += 1;
                 cx.cache.flush(cx.builder, cx.regs_base);

@@ -118,11 +118,18 @@ pub(super) unsafe extern "C" fn exec_builtin_frame(
                         other => status_to_frame_rc(other),
                     };
                 }
+                return 2;
             }
             unsafe { native_regs_mut(frame)[dst as usize] = v };
             0
         }
-        Ok(None) => 0,
+        Ok(None) => {
+            #[cfg(feature = "interp")]
+            if ctx.exec().has_async_cont() {
+                return 2;
+            }
+            0
+        }
         Err(err) => {
             let Some(m) = active_module(ctx) else {
                 let _ = record_internal_error(ctx, anyhow::anyhow!("{err:?}"));

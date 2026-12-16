@@ -262,12 +262,14 @@ fn call_uses_stamp_or_previous_instruction_and_first_argument_only() {
     let regs = [Value::Null, Value::StructRef { idx: 0, frame_id: 1 }];
     let offset = |i: usize| 100 + i as u32;
     let call = Suspension::Call(&[1]);
-    assert_eq!(call.resume_info(0, 4, &regs, |_| unreachable!()), (0, true));
-    assert_eq!(call.resume_info(u32::MAX, 4, &regs, offset), (103, true));
+    assert_eq!(call.resume_info(0, 4, 0, &regs, |_| unreachable!()), (0, true));
+    assert_eq!(call.resume_info(u32::MAX, 4, 0, &regs, offset), (103, true));
     for args in [&[][..], &[0, 1], &[2]] {
-        assert_eq!(Suspension::Call(args).resume_info(u32::MAX, 0, &regs, offset), (100, false));
+        assert_eq!(Suspension::Call(args).resume_info(u32::MAX, 0, 0, &regs, offset), (100, false));
     }
-    assert_eq!(Suspension::AwaitTask.resume_info(7, 4, &regs, offset), (104, false));
+    assert_eq!(Suspension::AwaitTask.resume_info(7, 4, 0, &regs, offset), (104, false));
+    assert_eq!(Suspension::DirectCall.resume_info(u32::MAX, 4, 1, &regs, offset), (104, true));
+    assert_eq!(Suspension::DirectCall.resume_info(u32::MAX, 4, 0, &regs, offset), (104, false));
 }
 
 #[test]
@@ -705,5 +707,230 @@ fn jit_resume_entry_handles_multi_site_loop_and_re_suspend() {
     assert!(
         compiled_after > compiled_before,
         "expected native resume_entry to compile during repeated resumes ({compiled_before} -> {compiled_after})"
+    );
+}
+
+#[test]
+fn colorless_direct_call_and_builtin_suspend_without_async_suspend_interp() {
+    use crate::zpkg::ir::CallInsn;
+
+    // Leaf(x): directly executes `__async_yield` with NO `__async_suspend` follower, then returns x + 10.
+    let mut leaf = crate::zpkg::ir::Function {
+        name: "Demo.ColorlessLeaf".to_string(),
+        param_count: 1,
+        ret_type: "long".to_string(),
+        exec_mode: ExecMode::Interp,
+        blocks: vec![BasicBlock {
+            label: "entry".into(),
+            instructions: vec![
+                Instruction::Builtin(Box::new(BuiltinInsn {
+                    dst: 1,
+                    name: "__async_yield".into(),
+                    args: Box::new([]),
+                })),
+                Instruction::ConstI64 { dst: 2, val: 10 },
+                Instruction::Add { dst: 3, a: 0, b: 2 },
+            ],
+            terminator: Terminator::Ret { reg: Some(3) },
+        }],
+        is_static: true,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 1,
+        params_from: 0xFF,
+        max_reg: 3,
+        cold: None,
+        reg_types: Box::new([]),
+        block_index: std::collections::HashMap::new(),
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    };
+    leaf.prepare();
+
+    // Caller(x): calls Demo.ColorlessLeaf(x) directly with NO `__async_suspend`, then adds x.
+    let mut caller = crate::zpkg::ir::Function {
+        name: "Demo.ColorlessCaller".to_string(),
+        param_count: 1,
+        ret_type: "long".to_string(),
+        exec_mode: ExecMode::Interp,
+        blocks: vec![BasicBlock {
+            label: "entry".into(),
+            instructions: vec![
+                Instruction::Call(Box::new(CallInsn {
+                    dst: 1,
+                    func: "Demo.ColorlessLeaf".into(),
+                    args: Box::new([0]),
+                    method_type_args: Box::new([]),
+                })),
+                Instruction::Add { dst: 2, a: 1, b: 0 },
+            ],
+            terminator: Terminator::Ret { reg: Some(2) },
+        }],
+        is_static: true,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 1,
+        params_from: 0xFF,
+        max_reg: 2,
+        cold: None,
+        reg_types: Box::new([]),
+        block_index: std::collections::HashMap::new(),
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    };
+    caller.prepare();
+
+    let m = build_module(vec![Function::new(leaf), Function::new(caller)]);
+    let vm = VmContext::new();
+    let out = crate::exec::invoke_mode(&vm, ExecMode::Interp, &m, &m.functions[1], &[Value::I64(7)])
+        .expect("invoke ColorlessCaller");
+    assert!(matches!(out, ExecOutcome::Suspended), "expected Suspended, got {out:?}");
+    let resumed = super::block_on_continuation(&vm, &m).expect("resume to completion");
+    // (7 + 10) + 7 = 24
+    assert!(
+        matches!(resumed, ExecOutcome::Returned(Some(Value::I64(24)))),
+        "expected 24, got {resumed:?}"
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn colorless_jit_call_and_loop_resume_entry_without_async_suspend() {
+    use crate::zpkg::ir::reg_type::IrType;
+    use crate::zpkg::ir::CallInsn;
+
+    // ColorlessLeaf(x): directly executes `__async_yield` with NO `__async_suspend`, returns x * 2.
+    let mut leaf = crate::zpkg::ir::Function {
+        name: "Demo.JitColorlessLeaf".to_string(),
+        param_count: 1,
+        ret_type: "long".to_string(),
+        exec_mode: ExecMode::Jit,
+        blocks: vec![BasicBlock {
+            label: "entry".into(),
+            instructions: vec![
+                Instruction::Builtin(Box::new(BuiltinInsn {
+                    dst: 1,
+                    name: "__async_yield".into(),
+                    args: Box::new([]),
+                })),
+                Instruction::Add { dst: 2, a: 0, b: 0 },
+            ],
+            terminator: Terminator::Ret { reg: Some(2) },
+        }],
+        is_static: true,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 1,
+        params_from: 0xFF,
+        max_reg: 2,
+        cold: None,
+        reg_types: Box::new([IrType::I64, IrType::Unknown, IrType::I64]),
+        block_index: std::collections::HashMap::new(),
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    };
+    leaf.prepare();
+
+    // Loops `rounds` (r0) times, calling ColorlessLeaf(i) directly (NO `__async_suspend`)
+    // while keeping promoted accumulator (r1) and loop index (r2) in Cranelift variables.
+    let mut loop_fn = crate::zpkg::ir::Function {
+        name: "Demo.JitColorlessLoop".to_string(),
+        param_count: 1,
+        ret_type: "long".to_string(),
+        exec_mode: ExecMode::Jit,
+        blocks: vec![
+            BasicBlock {
+                label: "entry".into(),
+                instructions: vec![
+                    Instruction::ConstI64 { dst: 1, val: 0 }, // acc
+                    Instruction::ConstI64 { dst: 2, val: 0 }, // i
+                    Instruction::ConstI64 { dst: 3, val: 1 }, // one
+                ],
+                terminator: Terminator::Br { label: "cond".into() },
+            },
+            BasicBlock {
+                label: "cond".into(),
+                instructions: vec![Instruction::Lt { dst: 4, a: 2, b: 0 }],
+                terminator: Terminator::BrCond {
+                    cond: 4,
+                    true_label: "body".into(),
+                    false_label: "exit".into(),
+                },
+            },
+            BasicBlock {
+                label: "body".into(),
+                instructions: vec![
+                    Instruction::Copy { dst: 5, src: 2 },
+                    Instruction::Call(Box::new(CallInsn {
+                        dst: 6,
+                        func: "Demo.JitColorlessLeaf".into(),
+                        args: Box::new([5]),
+                        method_type_args: Box::new([]),
+                    })),
+                    Instruction::Add { dst: 1, a: 1, b: 6 },
+                    Instruction::Add { dst: 2, a: 2, b: 3 },
+                ],
+                terminator: Terminator::Br { label: "cond".into() },
+            },
+            BasicBlock {
+                label: "exit".into(),
+                instructions: vec![],
+                terminator: Terminator::Ret { reg: Some(1) },
+            },
+        ],
+        is_static: true,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 1,
+        params_from: 0xFF,
+        max_reg: 6,
+        cold: None,
+        reg_types: Box::new([
+            IrType::I64,
+            IrType::I64,
+            IrType::I64,
+            IrType::I64,
+            IrType::Bool,
+            IrType::I64,
+            IrType::I64,
+        ]),
+        block_index: std::collections::HashMap::new(),
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    };
+    loop_fn.prepare();
+
+    let m = build_module(vec![Function::new(leaf), Function::new(loop_fn)]);
+    let vm = VmContext::new();
+    unsafe {
+        crate::components::bridge::test_bind_execution(
+            &vm,
+            Some((crate::components::abi::Z42_COMPONENT_ID_JIT, z42_jit::z42_jit_init)),
+        )
+        .expect("bind optimizing engine");
+    }
+    let tier = crate::exec::engine::install_optimizing_tier(
+        &vm,
+        &m,
+        crate::config::runtime_config().jit_config(),
+    )
+    .expect("install jit");
+    // 6 iterations: sum_{i=0..6} (2*i) = 30.
+    let out = tier
+        .invoke_entry(&vm, &m, &m.functions[1], &[Value::I64(6)])
+        .expect("invoke JitColorlessLoop");
+    assert!(matches!(out, ExecOutcome::Suspended), "expected Suspended, got {out:?}");
+    let compiled_before =
+        vm.counters().jit_methods_compiled.load(std::sync::atomic::Ordering::Relaxed);
+    let resumed = super::block_on_continuation(&vm, &m).expect("resumes to completion");
+    let compiled_after =
+        vm.counters().jit_methods_compiled.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(
+        matches!(resumed, ExecOutcome::Returned(Some(Value::I64(30)))),
+        "expected 30, got {resumed:?}"
+    );
+    assert!(
+        compiled_after > compiled_before,
+        "expected native resume_entry to compile during repeated colorless resumes ({compiled_before} -> {compiled_after})"
     );
 }

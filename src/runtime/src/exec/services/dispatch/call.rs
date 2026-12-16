@@ -149,10 +149,18 @@ pub(super) unsafe extern "C" fn call_forward(
         || module,
     ) {
         Ok(Some(v)) => {
+            #[cfg(feature = "interp")]
+            if ctx.exec().has_async_cont() {
+                return ComponentStatus::SUSPENDED;
+            }
             *out_val = val_to_abi(v);
             ComponentStatus::OK
         }
         Ok(None) => {
+            #[cfg(feature = "interp")]
+            if ctx.exec().has_async_cont() {
+                return ComponentStatus::SUSPENDED;
+            }
             *out_val = AbiValue::NULL;
             ComponentStatus::OK
         }
@@ -193,10 +201,18 @@ pub(super) unsafe extern "C" fn call_forward_unary(
         || module,
     ) {
         Ok(Some(v)) => {
+            #[cfg(feature = "interp")]
+            if ctx.exec().has_async_cont() {
+                return ComponentStatus::SUSPENDED;
+            }
             *out_val = val_to_abi(v);
             ComponentStatus::OK
         }
         Ok(None) => {
+            #[cfg(feature = "interp")]
+            if ctx.exec().has_async_cont() {
+                return ComponentStatus::SUSPENDED;
+            }
             *out_val = AbiValue::NULL;
             ComponentStatus::OK
         }
