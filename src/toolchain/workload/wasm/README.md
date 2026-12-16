@@ -16,6 +16,7 @@
 | stdlib resolver（`bundleStdlibNode` / `bundleStdlibBrowser` / `bundleApplicationBrowser`） | `platform/js/stdlib-resolver.js` |
 | 发布 / 导出管线（`: WorkloadBase`） | `appbuilder/WasmWorkload.z42`、`appbuilder/export.z42` |
 | 嵌入测试宿主 | `testhost/{index.html,run.js}` |
+| 发行包验证 | [platform/tests/fixtures](platform/tests/fixtures) 中的 Rust 和 Node.js 宿主验证组件链接、断点与堆分析，由 `xtask package runtime --rid browser-wasm --verify` 调用 |
 | Playwright R1–R7 + 嵌入语料 | `platform/tests/` |
 
 ## 基础用法

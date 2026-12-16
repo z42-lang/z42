@@ -206,10 +206,6 @@ scripts/
     │   ├── manifest.z42          runtime 包的 manifest.toml（嵌入者可机读的链接配方）
     │   ├── component_link.z42    同构建共享库闭包的重定位与签名
     │   ├── component_verify{,_c,_ios,_wasm}.z42  组件校验：Rust 宿主 / 纯 C 宿主 / iOS 导出 / WASM 重链接（`--verify` 与 bundle 校验）
-    │   ├── fixtures/             组件校验用的 WASM 宿主夹具
-    │   │   ├── wasm_components.rs    链接发行 .a 的 C-ABI 消费者（no_std，不经 Cargo 依赖）
-    │   │   ├── wasm_components.mjs   Node 侧加载 wasm 组件并执行探针的驱动脚本
-    │   │   └── wasm_debug.mjs        验证静态重链接、源断点和堆分析组件组合
     │   ├── test_workload.z42     **`package workload test`**：打 payload-only 的 test workload（`test` 是 workload 名，不是「测试」）
     │   ├── release.z42           `--archive`（包目录 → 归档）/ `package release`（合并桌面零件、打包扩展、生成校验清单与索引）
     │   └── release_rid.z42       `package release-rid`（单 RID 发布归档编排）、`--stage-dir` 暂存与已打包宿主 SDK/runtime 定位
