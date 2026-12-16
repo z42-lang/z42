@@ -1,0 +1,48 @@
+namespace UnionRefMethods;
+
+union Choice<T> { Empty, Item(T) }
+union Pair<A, B> { Empty, Both(A, B) }
+
+void Replace<T>(ref Choice<T> dst, T value) { dst = Choice<T>.Item(value); }
+void Forward<T>(ref Choice<T> dst, T value) { Replace<T>(ref dst, value); }
+
+class Editor {
+    internal void Put(ref Choice<int> dst) { dst = Choice<int>.Item(11); }
+    internal static void Clear(ref Choice<string> dst) { dst = Choice<string>.Empty; }
+    internal void Set<T>(ref Choice<T> dst, T value) { Forward<T>(ref dst, value); }
+}
+
+struct Writer<T> {
+    internal void Fill<R>(ref Pair<T, R> dst, T first, R second) { dst = Pair<T, R>.Both(first, second); }
+    internal static void Reset<R>(ref Pair<T, R> dst) { dst = Pair<T, R>.Empty; }
+}
+
+void Main() {
+    var editor = new Editor();
+    var number = Choice<int>.Empty;
+    var text = Choice<string>.Item("before");
+    var original = text;
+    editor.Put(ref number);
+    Assert.True(number is Choice.Item(11));
+    editor.Set(ref number, 77);
+    editor.Set<string>(ref text, "after");
+    GC.Collect();
+    Assert.True(number is Choice.Item(77));
+    Assert.True(original is Choice.Item("before"));
+    Assert.True(text is Choice.Item("after"));
+    Editor.Clear(ref text);
+    Assert.True(text is Choice.Empty);
+
+    var writer = new Writer<string>();
+    var pair = Pair<string, int>.Empty;
+    writer.Fill<int>(ref pair, "first", 10);
+    var copy = pair;
+    Writer<string>.Reset<int>(ref pair);
+    GC.Collect();
+    Assert.True(pair is Pair.Empty);
+    Assert.True(copy is Pair.Both("first", 10));
+    var other = Pair<int, string>.Empty;
+    var writer2 = new Writer<int>();
+    writer2.Fill(ref other, 12, "second");
+    Assert.True(other is Pair.Both(12, "second"));
+}
