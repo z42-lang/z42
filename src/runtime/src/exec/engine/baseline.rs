@@ -262,7 +262,7 @@ impl BaselineTier {
                     .exec()
                     .engines
                     .tier()
-                    .and_then(super::TierApi::backend::<super::tier::OptimizingTier>)
+                    .and_then(super::ActiveTier::backend::<super::tier::OptimizingTier>)
                 {
                     if std::ptr::eq(tier.module_ptr(), module) {
                         if let Some(res) = tier.try_resume_frame(
