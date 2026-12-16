@@ -81,7 +81,7 @@ byte[] _DrainInSteps(Stream dec, int expectedLen, int step) {
     int total = 0;
     byte[] tmp = new byte[step];
     while (true) {
-        int got = dec.Read(tmp, 0, step);
+        int got = sync dec.Read(tmp, 0, step);
         if (got <= 0) { break; }
         int k = 0;
         while (k < got) { result[total + k] = tmp[k]; k = k + 1; }
@@ -146,7 +146,7 @@ void test_streaming_empty_input() {
     MemoryStream src = new MemoryStream(Gzip.Compress(new byte[0]));
     Stream dec = Gzip.WrapRead(src);
     byte[] tmp = new byte[16];
-    int got = dec.Read(tmp, 0, 16);
+    int got = sync dec.Read(tmp, 0, 16);
     Assert.Equal(0, got);
 }
 
@@ -157,9 +157,9 @@ void test_streaming_count_larger_than_remaining() {
     MemoryStream src = new MemoryStream(Gzip.Compress(plain));
     Stream dec = Gzip.WrapRead(src);
     byte[] buf = new byte[plain.Length + 1000];
-    int got = dec.Read(buf, 0, plain.Length + 1000);
+    int got = sync dec.Read(buf, 0, plain.Length + 1000);
     Assert.Equal(plain.Length, got);
-    int eof = dec.Read(buf, 0, 100);
+    int eof = sync dec.Read(buf, 0, 100);
     Assert.Equal(0, eof);
 }
 
@@ -170,11 +170,11 @@ void test_streaming_read_after_close_throws() {
     MemoryStream src = new MemoryStream(Gzip.Compress(plain));
     Stream dec = Gzip.WrapRead(src);
     byte[] tmp = new byte[10];
-    dec.Read(tmp, 0, 10);   // partial read — slot still held
+    sync dec.Read(tmp, 0, 10);   // partial read — slot still held
     dec.Close();
     bool caught = false;
     try {
-        dec.Read(tmp, 0, 10);
+        sync dec.Read(tmp, 0, 10);
     } catch (InvalidOperationException e) {
         caught = true;
     }

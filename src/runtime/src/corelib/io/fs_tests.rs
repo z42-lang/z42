@@ -297,3 +297,29 @@ fn file_close_removes_slot_entry_from_registry() {
     assert_eq!(super::state(&c).unwrap().slots.count(), 0);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn file_open_read_write_preserves_and_mutates_in_place() {
+    let c = VmContext::new();
+    let d = temp_dir("read-write-mode");
+    let f = d.join("rw.bin");
+    std::fs::write(&f, b"abcdef").unwrap();
+
+    let Value::I64(slot) = exec_builtin_value(&c, "__file_open", &[str_v(f.to_str().unwrap()), Value::I64(3)]).unwrap()
+        else { panic!("expected integer slot") };
+    // Seek to offset 2, overwrite 2 bytes, then seek to 0 and read all 6 bytes.
+    let Value::I64(pos) = exec_builtin_value(&c, "__file_seek", &[Value::I64(slot), Value::I64(2), Value::I64(0)]).unwrap()
+        else { panic!("expected seek pos") };
+    assert_eq!(pos, 2);
+    let patch = c.heap().alloc_bytes(b"XY".to_vec());
+    crate::exec::builtin_dispatch::exec_builtin(&c, "__file_write", &[Value::I64(slot), patch, Value::I64(0), Value::I64(2)]).unwrap();
+    crate::exec::builtin_dispatch::exec_builtin(&c, "__file_seek", &[Value::I64(slot), Value::I64(0), Value::I64(0)]).unwrap();
+    let buf = c.heap().alloc_bytes(vec![0u8; 6]);
+    let Value::I64(n) = exec_builtin_value(&c, "__file_read", &[Value::I64(slot), buf.clone(), Value::I64(0), Value::I64(6)]).unwrap()
+        else { panic!("expected read count") };
+    assert_eq!(n, 6);
+    let arr = super::super::buffer::byte_array(&buf, "buf").unwrap();
+    assert_eq!(super::super::buffer::read_byte_range(&arr.borrow(), 0, 6).unwrap(), b"abXYef");
+    crate::exec::builtin_dispatch::exec_builtin(&c, "__file_close", &[Value::I64(slot)]).unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+}

@@ -162,7 +162,7 @@ public class _HttpBodyStream : Stream {
         _LineReader lr = (_LineReader)this._lr;
         int filled = lr.DrainBuffered(buffer, offset, count);
         if (filled >= count) { return filled; }
-        int more = this._stream.Read(buffer, offset + filled, count - filled);
+        int more = sync this._stream.Read(buffer, offset + filled, count - filled);
         return filled + more;
     }
 

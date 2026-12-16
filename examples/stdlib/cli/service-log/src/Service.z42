@@ -59,7 +59,7 @@ public sealed class Service {
         if (this._output == null) { Log.Info("completed", fields); return; }
         string line = Log.FormatHeader(LogLevel.Info, DateTime.UtcNow()) + " completed" + fields.Format() + "\n";
         sync this._output.Lock((TextWriter writer) => {
-            writer.Write(line);
+            sync writer.Write(line);
             return writer;
         });
     }

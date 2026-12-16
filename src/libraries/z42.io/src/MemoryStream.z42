@@ -47,13 +47,18 @@ public class MemoryStream : Stream {
         if (available <= 0) { return 0; }  // EOF
         int n = count;
         if (n > available) { n = available; }
-        int i = 0;
-        while (i < n) {
-            buffer[offset + i] = this._buffer[this._position + i];
-            i = i + 1;
-        }
+        if (n > 0) { Array.CopyRange(this._buffer, this._position, buffer, offset, n); }
         this._position = this._position + n;
         return n;
+    }
+
+    /// 同步读取一个字节，返回 0..255；EOF 返回 -1。
+    public override int ReadByte() {
+        if (this._buffer == null) throw new InvalidOperationException("MemoryStream: stream is closed");
+        if (this._position >= this._length) { return -1; }
+        int b = (int)this._buffer[this._position] & 0xFF;
+        this._position = this._position + 1;
+        return b;
     }
 
     // ── 写 ─────────────────────────────────────────────────────
@@ -71,12 +76,25 @@ public class MemoryStream : Stream {
         if (writeEnd > this._buffer.Length) {
             this._EnsureCapacity(writeEnd);
         }
-        int i = 0;
-        while (i < count) {
-            this._buffer[this._position + i] = buffer[offset + i];
-            i = i + 1;
-        }
+        if (count > 0) { Array.CopyRange(buffer, offset, this._buffer, this._position, count); }
         this._position = this._position + count;
+        if (this._position > this._length) {
+            this._length = this._position;
+        }
+    }
+
+    /// 同步写入一个字节；只读视图抛 NotSupportedException。
+    public override void WriteByte(byte b) {
+        if (this._buffer == null) throw new InvalidOperationException("MemoryStream: stream is closed");
+        if (!this._writable) {
+            throw new NotSupportedException("Write: MemoryStream is read-only");
+        }
+        int writeEnd = this._position + 1;
+        if (writeEnd > this._buffer.Length) {
+            this._EnsureCapacity(writeEnd);
+        }
+        this._buffer[this._position] = b;
+        this._position = writeEnd;
         if (this._position > this._length) {
             this._length = this._position;
         }
@@ -143,11 +161,7 @@ public class MemoryStream : Stream {
     public byte[] ToArray() {
         if (this._buffer == null) throw new InvalidOperationException("MemoryStream: stream is closed");
         byte[] result = new byte[this._length];
-        int i = 0;
-        while (i < this._length) {
-            result[i] = this._buffer[i];
-            i = i + 1;
-        }
+        if (this._length > 0) { Array.CopyRange(this._buffer, 0, result, 0, this._length); }
         return result;
     }
 
@@ -159,11 +173,7 @@ public class MemoryStream : Stream {
         if (newCap < 16) { newCap = 16; }
         while (newCap < needed) { newCap = newCap * 2; }
         byte[] grown = new byte[newCap];
-        int i = 0;
-        while (i < this._length) {
-            grown[i] = this._buffer[i];
-            i = i + 1;
-        }
+        if (this._length > 0) { Array.CopyRange(this._buffer, 0, grown, 0, this._length); }
         this._buffer = grown;
     }
 }

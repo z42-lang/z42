@@ -16,12 +16,12 @@ void test_base_capability_flags_default_false() {
 }
 
 [Test]
-void test_base_read_throws() {
+async void test_base_read_throws() {
     Stream s = new Stream();
     bool caught = false;
     try {
         byte[] buf = new byte[4];
-        s.Read(buf, 0, 4);
+        await s.Read(buf, 0, 4);
     } catch (NotSupportedException e) {
         caught = true;
     }
@@ -29,11 +29,11 @@ void test_base_read_throws() {
 }
 
 [Test]
-void test_base_write_throws() {
+async void test_base_write_throws() {
     Stream s = new Stream();
     bool caught = false;
     try {
-        s.Write(new byte[] { (byte)1 }, 0, 1);
+        await s.Write(new byte[] { (byte)1 }, 0, 1);
     } catch (NotSupportedException e) {
         caught = true;
     }
@@ -77,11 +77,11 @@ void test_base_position_throws() {
 }
 
 [Test]
-void test_base_flush_default_is_noop() {
+async void test_base_flush_default_is_noop() {
     Stream s = new Stream();
     // Should NOT throw — base class default for Flush is a no-op
     // (streams without buffering have nothing to flush).
-    s.Flush();
+    await s.Flush();
 }
 
 [Test]

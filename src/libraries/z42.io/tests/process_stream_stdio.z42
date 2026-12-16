@@ -21,7 +21,7 @@ byte[] _bytes_of(int[] xs) {
 // ── stdin: write through Stream API ─────────────────────────────────────
 
 [Test]
-void test_stdin_stream_write_through_then_wait() {
+async void test_stdin_stream_write_through_then_wait() {
     var h = new Process("cat")
         .Stdin(Stdio.Pipe())
         .Stdout(Stdio.Pipe())
@@ -32,8 +32,8 @@ void test_stdin_stream_write_through_then_wait() {
     Assert.False(sin.CanRead());
     Assert.False(sin.CanSeek());
 
-    sin.Write(_bytes_of(new int[] { 65, 66, 67 }), 0, 3);  // "ABC"
-    sin.Write(_bytes_of(new int[] { 10 }), 0, 1);           // "\n"
+    await sin.Write(_bytes_of(new int[] { 65, 66, 67 }), 0, 3);  // "ABC"
+    await sin.Write(_bytes_of(new int[] { 10 }), 0, 1);           // "\n"
     sin.Close();  // closes stdin → cat sees EOF
 
     ProcessResult r = h.Wait();
@@ -42,14 +42,14 @@ void test_stdin_stream_write_through_then_wait() {
 }
 
 [Test]
-void test_stdin_stream_close_idempotent() {
+async void test_stdin_stream_close_idempotent() {
     var h = new Process("cat")
         .Stdin(Stdio.Pipe())
         .Stdout(Stdio.Pipe())
         .Spawn();
 
     ProcessStdinStream sin = h.GetStdinStream();
-    sin.Write(_bytes_of(new int[] { 88 }), 0, 1);  // "X"
+    await sin.Write(_bytes_of(new int[] { 88 }), 0, 1);  // "X"
     sin.Close();
     sin.Close();  // second close = no-op
     sin.Close();  // third too
@@ -60,7 +60,7 @@ void test_stdin_stream_close_idempotent() {
 }
 
 [Test]
-void test_stdin_stream_write_after_close_throws() {
+async void test_stdin_stream_write_after_close_throws() {
     var h = new Process("cat")
         .Stdin(Stdio.Pipe())
         .Stdout(Stdio.Pipe())
@@ -70,7 +70,7 @@ void test_stdin_stream_write_after_close_throws() {
     sin.Close();
     bool threw = false;
     try {
-        sin.Write(_bytes_of(new int[] { 1 }), 0, 1);
+        await sin.Write(_bytes_of(new int[] { 1 }), 0, 1);
     } catch (InvalidOperationException e) {
         threw = true;
     }
@@ -81,7 +81,7 @@ void test_stdin_stream_write_after_close_throws() {
 // ── stdout: read via Stream API ─────────────────────────────────────────
 
 [Test]
-void test_stdout_stream_read_via_helpers() {
+async void test_stdout_stream_read_via_helpers() {
     var h = new Process("printf")
         .Arg("hello")
         .Stdout(Stdio.Pipe())
@@ -92,7 +92,7 @@ void test_stdout_stream_read_via_helpers() {
     Assert.False(sout.CanWrite());
     Assert.False(sout.CanSeek());
 
-    byte[] all = sout.ReadAllBytes();
+    byte[] all = await sout.ReadAllBytes();
     Assert.Equal(5, all.Length);
     Assert.Equal(104, (int)all[0]);  // 'h'
     Assert.Equal(111, (int)all[4]);  // 'o'
@@ -105,7 +105,7 @@ void test_stdout_stream_read_via_helpers() {
 }
 
 [Test]
-void test_stdout_stream_read_buffered_chunks() {
+async void test_stdout_stream_read_buffered_chunks() {
     var h = new Process("printf")
         .Arg("0123456789")
         .Stdout(Stdio.Pipe())
@@ -114,13 +114,13 @@ void test_stdout_stream_read_buffered_chunks() {
     ProcessOutputStream sout = h.GetStdoutStream();
     byte[] buf = new byte[4];
     // First chunk: 4 bytes.
-    int n1 = sout.Read(buf, 0, 4);
+    int n1 = await sout.Read(buf, 0, 4);
     Assert.True(n1 > 0);
     // Drain the rest into a MemoryStream.
     MemoryStream ms = new MemoryStream();
     ms.Write(buf, 0, n1);
     while (true) {
-        int n = sout.Read(buf, 0, 4);
+        int n = await sout.Read(buf, 0, 4);
         if (n <= 0) { break; }
         ms.Write(buf, 0, n);
     }
@@ -135,7 +135,7 @@ void test_stdout_stream_read_buffered_chunks() {
 // ── stderr: read via Stream API ─────────────────────────────────────────
 
 [Test]
-void test_stderr_stream_read() {
+async void test_stderr_stream_read() {
     var h = new Process("sh")
         .Arg("-c")
         .Arg("printf err 1>&2")
@@ -144,7 +144,7 @@ void test_stderr_stream_read() {
         .Spawn();
 
     ProcessOutputStream serr = h.GetStderrStream();
-    byte[] all = serr.ReadAllBytes();
+    byte[] all = await serr.ReadAllBytes();
     Assert.Equal(3, all.Length);
     Assert.Equal(101, (int)all[0]);  // 'e'
     Assert.Equal(114, (int)all[1]);  // 'r'
@@ -156,7 +156,7 @@ void test_stderr_stream_read() {
 // ── pipeline composition (MemoryStream → Process stdin) ─────────────────
 
 [Test]
-void test_pipeline_memorystream_into_process_stdin() {
+async void test_pipeline_memorystream_into_process_stdin() {
     // Pre-load a MemoryStream with bytes, then pipe them into `cat`'s
     // stdin via ProcessStdinStream — using only the Stream base API.
     byte[] src = _bytes_of(new int[] { 80, 105, 112, 101, 33 });  // "Pipe!"
@@ -173,7 +173,7 @@ void test_pipeline_memorystream_into_process_stdin() {
     while (true) {
         int n = ms.Read(chunk, 0, 2);
         if (n <= 0) { break; }
-        sin.Write(chunk, 0, n);
+        await sin.Write(chunk, 0, n);
     }
     sin.Close();
     ProcessResult r = h.Wait();
@@ -184,7 +184,7 @@ void test_pipeline_memorystream_into_process_stdin() {
 // ── caching: GetXxxStream returns same instance ─────────────────────────
 
 [Test]
-void test_get_stdin_stream_caches() {
+async void test_get_stdin_stream_caches() {
     // Cache test via observable state: mutate s1 (close it) and check
     // that a fresh GetStdinStream() returns the same already-closed
     // instance (CanWrite reflects _closed = true).
@@ -197,7 +197,7 @@ void test_get_stdin_stream_caches() {
 }
 
 [Test]
-void test_get_stdout_stream_caches() {
+async void test_get_stdout_stream_caches() {
     var h = new Process("printf").Arg("ok").Stdout(Stdio.Pipe()).Spawn();
     ProcessOutputStream s1 = h.GetStdoutStream();
     s1.Close();
@@ -207,7 +207,7 @@ void test_get_stdout_stream_caches() {
 }
 
 [Test]
-void test_process_output_stream_bad_fd_throws() {
+async void test_process_output_stream_bad_fd_throws() {
     var h = new Process("printf").Arg("x").Stdout(Stdio.Pipe()).Spawn();
     bool threw = false;
     try {

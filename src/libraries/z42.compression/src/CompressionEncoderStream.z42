@@ -36,7 +36,7 @@ public sealed class CompressionEncoderStream : Stream {
     // ── Write — feed plaintext, forward compressed bytes to dest ─────────
 
     /// 写入明文；压缩后即时转发给 `dest`。
-    override void Write(byte[] buffer, int offset, int count) {
+    override async void Write(byte[] buffer, int offset, int count) {
         if (this._closed) {
             throw new InvalidOperationException("CompressionEncoderStream: stream is closed");
         }
@@ -52,15 +52,11 @@ public sealed class CompressionEncoderStream : Stream {
             chunk = buffer;
         } else {
             chunk = new byte[count];
-            int i = 0;
-            while (i < count) {
-                chunk[i] = buffer[offset + i];
-                i = i + 1;
-            }
+            Array.CopyRange(buffer, offset, chunk, 0, count);
         }
         byte[] compressed = CompressionEncoderStream._CompressorFeed(this._slotId, chunk);
         if (compressed.Length > 0) {
-            this._dest.Write(compressed, 0, compressed.Length);
+            await this._dest.Write(compressed, 0, compressed.Length);
         }
     }
 
@@ -78,7 +74,7 @@ public sealed class CompressionEncoderStream : Stream {
         // Drain and emit the codec's footer / final flush bytes.
         byte[] tail = CompressionEncoderStream._CompressorFinish(this._slotId);
         if (tail.Length > 0) {
-            this._dest.Write(tail, 0, tail.Length);
+            sync this._dest.Write(tail, 0, tail.Length);
         }
         // `_finish` already removed the slot on the cdylib side; calling
         // `_dispose` is idempotent and just confirms the cleanup. Done

@@ -1,0 +1,116 @@
+// requires-caps: fs,threads
+namespace Z42IoAsyncStreamsTests;
+
+using Std.IO;
+using Std.IO.Binary;
+using Std.Threading;
+using Std.Harness;
+
+[Test]
+async void test_filestream_static_async_roundtrip_and_cancel_before_submit() {
+    string path = File.CreateTempFile("z42-async-fs", ".txt");
+    try {
+        await FileStream.WriteAllText(path, "z42-io");
+        Assert.Equal("z42-io", await FileStream.ReadAllText(path));
+        byte[] bytes = await FileStream.ReadAllBytes(path);
+        Assert.Equal(6, bytes.Length);
+        Assert.Equal((byte)'z', bytes[0]);
+
+        byte[] bin = new byte[]{ (byte)1, (byte)2, (byte)3, (byte)4 };
+        await FileStream.WriteAllBytes(path, bin);
+        byte[] readBack = await FileStream.ReadAllBytes(path);
+        Assert.Equal(4, readBack.Length);
+        Assert.Equal((byte)4, readBack[3]);
+
+        var cts = new CancellationSource();
+        cts.Cancel();
+        bool canceled = false;
+        using (Cancellation.Bind(cts.Token)) {
+            try {
+                await FileStream.WriteAllText(path, "should-not-write");
+            } catch (OperationCanceledException e) {
+                canceled = true;
+            }
+        }
+        Assert.True(canceled);
+        byte[] untouched = await FileStream.ReadAllBytes(path);
+        Assert.Equal(4, untouched.Length);
+    } finally {
+        File.Delete(path);
+    }
+}
+
+[Test]
+async void test_filestream_read_write_mode_in_place_seek_and_buffer() {
+    string path = File.CreateTempFile("z42-rw-mode", ".bin");
+    try {
+        await FileStream.WriteAllText(path, "hello world");
+        using var fs = new FileStream(path, FileMode.ReadWrite);
+        Assert.True(fs.CanRead());
+        Assert.True(fs.CanWrite());
+        Assert.True(fs.CanSeek());
+
+        fs.Seek(6L, SeekOrigin.Begin);
+        byte[] patch = new byte[]{ (byte)'Z', (byte)'4', (byte)'2', (byte)'!', (byte)'!' };
+        await fs.Write(patch, 0, patch.Length);
+        await fs.Flush();
+
+        fs.Seek(0L, SeekOrigin.Begin);
+        using var bs = new BufferedStream(fs, 8);
+        using var sr = new StreamReader(bs);
+        Assert.Equal("hello Z42!!", await sr.ReadToEnd());
+    } finally {
+        File.Delete(path);
+    }
+}
+
+[Test]
+async void test_streamwriter_is_textwriter_and_disposable() {
+    var ms = new MemoryStream();
+    TextWriter tw;
+    using (var sw = new StreamWriter(ms)) {
+        tw = sw;
+        await tw.Write("line1\n");
+        await sw.WriteLine("line2");
+        await sw.Flush();
+    }
+    ms.Seek(0L, SeekOrigin.Begin);
+    using var sr = new StreamReader(ms);
+    Assert.Equal("line1", await sr.ReadLine());
+    Assert.Equal("line2", await sr.ReadLine());
+    Assert.True(await sr.ReadLine() == null);
+}
+
+[Test]
+async void test_async_binary_reader_writer_zero_alloc_primitives() {
+    var ms = new MemoryStream();
+    var bw = BinaryWriter.OverStream(ms);
+    await bw.WriteByte(0xAB);
+    await bw.WriteInt16LE(-1234);
+    await bw.WriteInt32BE(0x12345678);
+    await bw.WriteInt64LE(-9876543210123L);
+    await bw.WriteVarSInt64(-42L);
+    await bw.WriteString("hello");
+
+    ms.Seek(0L, SeekOrigin.Begin);
+    var br = BinaryReader.OverStream(ms);
+    Assert.Equal(0xAB, await br.ReadByte());
+    Assert.Equal(-1234, await br.ReadInt16LE());
+    Assert.Equal(0x12345678, await br.ReadInt32BE());
+    Assert.Equal(-9876543210123L, await br.ReadInt64LE());
+    Assert.Equal(-42L, await br.ReadVarSInt64());
+    Assert.Equal("hello", await br.ReadString(5));
+}
+
+[Test]
+void test_memory_stream_monotonic_sync_narrowing() {
+    // MemoryStream 覆写保持同步，静态类型调用无需 sync / await。
+    var ms = new MemoryStream();
+    ms.WriteByte((byte)7);
+    ms.WriteByte((byte)9);
+    ms.Flush();
+    ms.Seek(0L, SeekOrigin.Begin);
+    Assert.Equal(7, ms.ReadByte());
+    Assert.Equal(9, ms.ReadByte());
+    Assert.Equal(-1, ms.ReadByte());
+}

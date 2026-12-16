@@ -2,8 +2,8 @@ namespace Std.IO;
 
 using Std.Encoding;
 
-/// 字节流 ↔ 字符的桥；每次 Write 立即编码并推给目标流，默认 UTF-8。
-public class StreamWriter {
+/// 字节流 ↔ 字符的桥；继承 `TextWriter`（可 `using`），默认 UTF-8。
+public class StreamWriter : TextWriter {
     private Stream   _dest;
     private Encoding _encoding;
     private bool     _closed;
@@ -25,15 +25,15 @@ public class StreamWriter {
     // ── 写 ───────────────────────────────────────────────────
 
     /// 编码并写入字符串。
-    public void Write(string s) {
+    public override async void Write(string s) {
         this.EnsureOpen();
         if (s.Length == 0) { return; }
         byte[] bytes = this._encoding.GetBytes(s);
-        this._dest.Write(bytes, 0, bytes.Length);
+        await this._dest.Write(bytes, 0, bytes.Length);
     }
 
     /// 编码并写入字符区间 buffer[offset..offset+count]。
-    public void Write(char[] buffer, int offset, int count) {
+    public async void Write(char[] buffer, int offset, int count) {
         this.EnsureOpen();
         if (offset < 0 || count < 0 || offset + count > buffer.Length) {
             throw new ArgumentException("Write: buffer / offset / count out of range");
@@ -47,18 +47,18 @@ public class StreamWriter {
             slice = new char[count];
             Array.CopyRange(buffer, offset, slice, 0, count);
         }
-        this.Write(String.FromChars(slice));
+        await this.Write(String.FromChars(slice));
     }
 
     // ── WriteLine ────────────────────────────────────────────
 
     /// 写 "\n"。
-    public void WriteLine() {
-        this.Write("\n");
+    public async void WriteLine() {
+        await this.Write("\n");
     }
 
     /// 写 s + "\n"。
-    public void WriteLine(string s) {
+    public async void WriteLine(string s) {
         this.EnsureOpen();
         string text = s == null ? "null" : s;
         int count = text.ByteLength;
@@ -66,21 +66,21 @@ public class StreamWriter {
         this._encoding.GetBytes(text, bytes, 0);
         // Encoding 当前只支持 UTF-8，LF 占一个字节。
         bytes[count] = (byte)10;
-        this._dest.Write(bytes, 0, bytes.Length);
+        await this._dest.Write(bytes, 0, bytes.Length);
     }
 
     // ── Flush / Close ────────────────────────────────────────
 
     /// 转发给 dest.Flush()。
-    public void Flush() {
+    public override async void Flush() {
         if (this._closed) { return; }
-        this._dest.Flush();
+        await this._dest.Flush();
     }
 
     /// 成功 Flush 后标记关闭并解除目标/编码引用；不关闭目标流，Flush 失败可重试。
-    public void Close() {
+    public override void Close() {
         if (this._closed) { return; }
-        this.Flush();
+        sync this.Flush();
         this._closed = true;
         this._dest = null;
         this._encoding = null;

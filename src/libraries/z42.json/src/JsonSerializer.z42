@@ -31,8 +31,8 @@ public static class JsonSerializer {
 
     private static void _serializeTo(Stream dest, object value, bool pretty) {
         byte[] bytes = JsonSerializer._prepare(value, pretty).FinishUtf8();
-        dest.Write(bytes, 0, bytes.Length);
-        dest.Flush();
+        sync dest.Write(bytes, 0, bytes.Length);
+        sync dest.Flush();
     }
 
     private static JsonWriteBuffer _prepare(object value, bool pretty) {

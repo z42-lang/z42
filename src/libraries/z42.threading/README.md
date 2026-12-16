@@ -19,7 +19,6 @@
 
 | 文件 | 类型 | 说明 |
 |------|------|------|
-| `AsyncFile.z42` | `Std.Threading.AsyncFile`，通过工作线程异步读文件、写文本，提交前检查取消 |
 | `Task.z42` / `TaskEach.z42` | `Std.Threading.Task` / `Task<T>` / `TaskEachSequence<T>` | 任务句柄、状态查询、`ResultOr`、`Scope`/`Supervise`/`Timeout`/`Delay`/`Yield`/`RunBlocking`/`BlockOn`/`Detach` 及四象限 `WhenAll*`/`WhenAny*`/`WhenEach` 组合子 |
 | `TaskScope.z42` / `ScopeGuard.z42` / `TaskStatus.z42` | `TaskScope` / `ScopeGuard` / `TaskStatus` | `[MustDispose]` 结构化并发作用域围栏与通用同步作用域守卫 |
 | `TaskLocal.z42` | `Std.Threading.TaskLocal<T>` | 随任务迁移、子任务写时复制继承的局部上下文槽位（未用时零开销） |

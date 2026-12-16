@@ -63,7 +63,7 @@ public sealed class StreamBufferWriter : IDisposable {
     public void Flush() {
         this.RequireWindow(false);
         this.Drain();
-        this._dest.Flush();
+        sync this._dest.Flush();
     }
 
     /// 放弃未提交段，刷新已提交字节并释放缓冲区，不关闭目标流。重复关闭安全。
@@ -92,7 +92,7 @@ public sealed class StreamBufferWriter : IDisposable {
         byte[] buffer = this._buffer;
         this._dest = null;
         this._buffer = null;
-        dest.Write(buffer, 0, this._used);
+        sync dest.Write(buffer, 0, this._used);
         this._used = 0;
         this._buffer = buffer;
         this._dest = dest;

@@ -91,7 +91,7 @@ public static class _HttpRequestParser {
         byte[] buf = new byte[n];
         int filled = lr.DrainBuffered(buf, 0, n);
         while (filled < n) {
-            int got = stream.Read(buf, filled, n - filled);
+            int got = sync stream.Read(buf, filled, n - filled);
             if (got == 0) {
                 throw new HttpProtocolException(
                     "unexpected EOF: needed " + Int32.ToString(n) + " bytes, got " + Int32.ToString(filled));
@@ -295,7 +295,7 @@ public class _ReqLineReader {
 
     private bool _refill() {
         this._bufStart = 0;
-        int got = this._stream.Read(this._buf, 0, this._buf.Length);
+        int got = sync this._stream.Read(this._buf, 0, this._buf.Length);
         this._bufEnd = got;
         return got > 0;
     }

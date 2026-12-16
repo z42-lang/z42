@@ -1,10 +1,11 @@
 namespace Std.IO.Binary;
 using Std.Encoding;
 
-/// 在 Std.IO.Stream 之上提供定长整数、IEEE-754 浮点、varint 与 UTF-8 字符串的显式字节序写入。
+/// 在 Std.IO.Stream 之上提供定长整数、IEEE-754 浮点、varint 与 UTF-8 字符串的显式字节序异步写入。
 public class BinaryWriter {
     private Stream _stream;
     private bool   _ownsStream;
+    private byte[] _scratch = new byte[10];
 
     /// 内部持有可增长 MemoryStream，ToArray() / Clear() 可用。
     public BinaryWriter() {
@@ -54,63 +55,63 @@ public class BinaryWriter {
     // ── 字节 ─────────────────────────────────────────────────
 
     /// 写 1 个字节，只写低 8 位。
-    public void WriteByte(int b) {
-        byte[] buf = new byte[1];
+    public async void WriteByte(int b) {
+        byte[] buf = this._scratch;
         buf[0] = (byte)(b & 0xFF);
-        this._stream.Write(buf, 0, 1);
+        await this._stream.Write(buf, 0, 1);
     }
 
     /// 写字节数组。
-    public void WriteBytes(byte[] data) {
+    public async void WriteBytes(byte[] data) {
         if (data.Length == 0) { return; }
-        this._stream.Write(data, 0, data.Length);
+        await this._stream.Write(data, 0, data.Length);
     }
 
     // ── Int16 ────────────────────────────────────────────────
 
     /// 写 2 字节小端 int16（高位按宽度截断）。
-    public void WriteInt16LE(int v) {
-        byte[] buf = new byte[2];
+    public async void WriteInt16LE(int v) {
+        byte[] buf = this._scratch;
         buf[0] = (byte)(v & 0xFF);
         buf[1] = (byte)((v >> 8) & 0xFF);
-        this._stream.Write(buf, 0, 2);
+        await this._stream.Write(buf, 0, 2);
     }
 
     /// 写 2 字节大端 int16（高位按宽度截断）。
-    public void WriteInt16BE(int v) {
-        byte[] buf = new byte[2];
+    public async void WriteInt16BE(int v) {
+        byte[] buf = this._scratch;
         buf[0] = (byte)((v >> 8) & 0xFF);
         buf[1] = (byte)(v & 0xFF);
-        this._stream.Write(buf, 0, 2);
+        await this._stream.Write(buf, 0, 2);
     }
 
     // ── Int32 ────────────────────────────────────────────────
 
     /// 写 4 字节小端 int32。
-    public void WriteInt32LE(int v) {
-        byte[] buf = new byte[4];
+    public async void WriteInt32LE(int v) {
+        byte[] buf = this._scratch;
         buf[0] = (byte)(v & 0xFF);
         buf[1] = (byte)((v >> 8) & 0xFF);
         buf[2] = (byte)((v >> 16) & 0xFF);
         buf[3] = (byte)((v >> 24) & 0xFF);
-        this._stream.Write(buf, 0, 4);
+        await this._stream.Write(buf, 0, 4);
     }
 
     /// 写 4 字节大端 int32。
-    public void WriteInt32BE(int v) {
-        byte[] buf = new byte[4];
+    public async void WriteInt32BE(int v) {
+        byte[] buf = this._scratch;
         buf[0] = (byte)((v >> 24) & 0xFF);
         buf[1] = (byte)((v >> 16) & 0xFF);
         buf[2] = (byte)((v >> 8) & 0xFF);
         buf[3] = (byte)(v & 0xFF);
-        this._stream.Write(buf, 0, 4);
+        await this._stream.Write(buf, 0, 4);
     }
 
     // ── Int64 ────────────────────────────────────────────────
 
     /// 写 8 字节小端 int64。
-    public void WriteInt64LE(long v) {
-        byte[] buf = new byte[8];
+    public async void WriteInt64LE(long v) {
+        byte[] buf = this._scratch;
         long mask = 255;
         buf[0] = (byte)(int)(v & mask);
         buf[1] = (byte)(int)((v >> 8) & mask);
@@ -120,12 +121,12 @@ public class BinaryWriter {
         buf[5] = (byte)(int)((v >> 40) & mask);
         buf[6] = (byte)(int)((v >> 48) & mask);
         buf[7] = (byte)(int)((v >> 56) & mask);
-        this._stream.Write(buf, 0, 8);
+        await this._stream.Write(buf, 0, 8);
     }
 
     /// 写 8 字节大端 int64。
-    public void WriteInt64BE(long v) {
-        byte[] buf = new byte[8];
+    public async void WriteInt64BE(long v) {
+        byte[] buf = this._scratch;
         long mask = 255;
         buf[0] = (byte)(int)((v >> 56) & mask);
         buf[1] = (byte)(int)((v >> 48) & mask);
@@ -135,25 +136,26 @@ public class BinaryWriter {
         buf[5] = (byte)(int)((v >> 16) & mask);
         buf[6] = (byte)(int)((v >> 8) & mask);
         buf[7] = (byte)(int)(v & mask);
-        this._stream.Write(buf, 0, 8);
+        await this._stream.Write(buf, 0, 8);
     }
 
     // ── 浮点（IEEE-754）──────────────────────────────────────
 
     // Single 接受 double（宽入窄线），写为 4 字节 f32；超出 f32 精度 / 范围的值在此舍入。
     /// 写 4 字节小端 f32。
-    public void WriteSingleLE(double v) { this.WriteInt32LE(BitConverter.SingleToBits(v)); }
+    public async void WriteSingleLE(double v) { await this.WriteInt32LE(BitConverter.SingleToBits(v)); }
     /// 写 4 字节大端 f32。
-    public void WriteSingleBE(double v) { this.WriteInt32BE(BitConverter.SingleToBits(v)); }
+    public async void WriteSingleBE(double v) { await this.WriteInt32BE(BitConverter.SingleToBits(v)); }
     /// 写 8 字节小端 f64。
-    public void WriteDoubleLE(double v) { this.WriteInt64LE(BitConverter.DoubleToBits(v)); }
+    public async void WriteDoubleLE(double v) { await this.WriteInt64LE(BitConverter.DoubleToBits(v)); }
     /// 写 8 字节大端 f64。
-    public void WriteDoubleBE(double v) { this.WriteInt64BE(BitConverter.DoubleToBits(v)); }
+    public async void WriteDoubleBE(double v) { await this.WriteInt64BE(BitConverter.DoubleToBits(v)); }
 
     // ── Varint（protobuf 式 7 位）────────────────────────────
 
     /// 写 varint 编码的 i64；正数按 ⌈bits/7⌉ 字节，负数固定 10 字节，返回写入字节数。
-    public int WriteVarInt64(long v) {
+    public async int WriteVarInt64(long v) {
+        byte[] buf = this._scratch;
         long u = v;
         long mask7 = 127;     // 0x7F
         long mask8 = 128;     // 0x80
@@ -170,32 +172,33 @@ public class BinaryWriter {
                 rest = u >> 7;
             }
             if (rest == 0L) {
-                this.WriteByte((int)lo);
+                buf[n] = (byte)(int)lo;
                 done = true;
             } else {
-                this.WriteByte((int)(lo | mask8));
+                buf[n] = (byte)(int)(lo | mask8);
                 u = rest;
             }
             n = n + 1;
         }
+        await this._stream.Write(buf, 0, n);
         return n;
     }
 
     /// 先 ZigZag 编码再写 varint，小负数保持紧凑（如 -1 / -64 都只占 1 字节），返回写入字节数。
-    public int WriteVarSInt64(long v) {
+    public async int WriteVarSInt64(long v) {
         // ZigZag：(v << 1) XOR (v >> 63 算术)。
         long shifted = v << 1;
         long signExt = v >> 63;
         long u = shifted ^ signExt;
-        return this.WriteVarInt64(u);
+        return await this.WriteVarInt64(u);
     }
 
     // ── 字符串（UTF-8）──────────────────────────────────────
 
     /// 编码 s 为 UTF-8 字节并写入，返回写入的字节数。
-    public int WriteString(string s) {
+    public async int WriteString(string s) {
         byte[] bytes = Utf8.GetBytes(s);
-        this.WriteBytes(bytes);
+        await this.WriteBytes(bytes);
         return bytes.Length;
     }
 }

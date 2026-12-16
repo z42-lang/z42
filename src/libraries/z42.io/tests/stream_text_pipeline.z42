@@ -9,36 +9,36 @@ using Std.Harness;
 // ── StreamWriter → MemoryStream → StreamReader round-trip ───────────────
 
 [Test]
-void test_writer_to_reader_via_memory_stream() {
+async void test_writer_to_reader_via_memory_stream() {
     MemoryStream ms = new MemoryStream();
     StreamWriter w = new StreamWriter(ms);
-    w.WriteLine("alpha");
-    w.WriteLine("beta");
-    w.WriteLine("gamma");
+    await w.WriteLine("alpha");
+    await w.WriteLine("beta");
+    await w.WriteLine("gamma");
     w.Close();
 
     // Read back via a fresh reader over the produced bytes.
     MemoryStream ms2 = new MemoryStream(ms.ToArray());
     StreamReader r = new StreamReader(ms2);
-    Assert.Equal("alpha", r.ReadLine());
-    Assert.Equal("beta",  r.ReadLine());
-    Assert.Equal("gamma", r.ReadLine());
-    Assert.True(r.ReadLine() == null);
+    Assert.Equal("alpha", await r.ReadLine());
+    Assert.Equal("beta",  await r.ReadLine());
+    Assert.Equal("gamma", await r.ReadLine());
+    Assert.True(await r.ReadLine() == null);
 }
 
 // ── StreamWriter → FileStream → StreamReader pipeline ───────────────────
 
 [Test]
-void test_writer_to_filestream_then_read_back() {
+async void test_writer_to_filestream_then_read_back() {
     string path = File.CreateTempFile("z42_streamtxt_", ".txt");
     try {
         // Write text via StreamWriter on top of FileStream.
         FileStream wfs = new FileStream(path, FileMode.Write);
         StreamWriter w = new StreamWriter(wfs);
         try {
-            w.WriteLine("line 1");
-            w.WriteLine("line 2");
-            w.Write("trailing-no-newline");
+            await w.WriteLine("line 1");
+            await w.WriteLine("line 2");
+            await w.Write("trailing-no-newline");
             w.Close();
         } finally {
             wfs.Close();
@@ -47,10 +47,10 @@ void test_writer_to_filestream_then_read_back() {
         FileStream rfs = new FileStream(path);
         StreamReader r = new StreamReader(rfs);
         try {
-            Assert.Equal("line 1",              r.ReadLine());
-            Assert.Equal("line 2",              r.ReadLine());
-            Assert.Equal("trailing-no-newline", r.ReadLine());
-            Assert.True(r.ReadLine() == null);
+            Assert.Equal("line 1",              await r.ReadLine());
+            Assert.Equal("line 2",              await r.ReadLine());
+            Assert.Equal("trailing-no-newline", await r.ReadLine());
+            Assert.True(await r.ReadLine() == null);
         } finally {
             r.Close();
             rfs.Close();
@@ -63,13 +63,13 @@ void test_writer_to_filestream_then_read_back() {
 // ── Multibyte content survives byte ↔ char hop ──────────────────────────
 
 [Test]
-void test_multibyte_round_trip_via_filestream() {
+async void test_multibyte_round_trip_via_filestream() {
     string path = File.CreateTempFile("z42_streamtxt_mb_", ".txt");
     try {
         FileStream wfs = new FileStream(path, FileMode.Write);
         StreamWriter w = new StreamWriter(wfs);
         try {
-            w.WriteLine("héllo ✓ 中文");
+            await w.WriteLine("héllo ✓ 中文");
             w.Close();
         } finally {
             wfs.Close();
@@ -77,7 +77,7 @@ void test_multibyte_round_trip_via_filestream() {
         FileStream rfs = new FileStream(path);
         StreamReader r = new StreamReader(rfs);
         try {
-            Assert.Equal("héllo ✓ 中文", r.ReadLine());
+            Assert.Equal("héllo ✓ 中文", await r.ReadLine());
         } finally {
             r.Close();
             rfs.Close();
@@ -90,7 +90,7 @@ void test_multibyte_round_trip_via_filestream() {
 // ── ReadToEnd on a freshly drained FileStream ───────────────────────────
 
 [Test]
-void test_read_to_end_from_filestream() {
+async void test_read_to_end_from_filestream() {
     string path = File.CreateTempFile("z42_streamtxt_rte_", ".txt");
     try {
         // Write some bytes via direct File API.
@@ -98,7 +98,7 @@ void test_read_to_end_from_filestream() {
         FileStream fs = new FileStream(path);
         StreamReader r = new StreamReader(fs);
         try {
-            Assert.Equal("raw payload", r.ReadToEnd());
+            Assert.Equal("raw payload", await r.ReadToEnd());
         } finally {
             r.Close();
             fs.Close();

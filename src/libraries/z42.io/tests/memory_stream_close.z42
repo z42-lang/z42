@@ -126,20 +126,20 @@ void test_close_releases_the_borrowed_backing_array() {
 }
 
 [Test]
-void test_writer_close_keeps_underlying_memory_stream_open() {
+async void test_writer_close_keeps_underlying_memory_stream_open() {
     var stream = new MemoryStream();
     var writer = new StreamWriter(stream);
-    writer.Write("hello");
+    await writer.Write("hello");
     writer.Close();
     Assert.True(stream.CanWrite());
     Assert.Equal(5, stream.ToArray().Length);
 }
 
 [Test]
-void test_buffered_close_keeps_underlying_memory_stream_open() {
+async void test_buffered_close_keeps_underlying_memory_stream_open() {
     var stream = new MemoryStream();
     var buffered = new BufferedStream(stream, 4);
-    buffered.Write(new byte[2], 0, 2);
+    await buffered.Write(new byte[2], 0, 2);
     buffered.Close();
     Assert.True(stream.CanWrite());
     Assert.Equal(2L, stream.Length());

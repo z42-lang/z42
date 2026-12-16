@@ -1,7 +1,8 @@
 namespace Std.IO;
 
+using Std.Threading;
 
-/// 对活子进程 stdout / stderr 管道的只读 Stream 包装（fd 1 = stdout，2 = stderr）。
+/// 对活子进程 stdout / stderr 管道的只读异步 Stream 包装（fd 1 = stdout，2 = stderr）。
 public class ProcessOutputStream : Stream {
     /// stdout 的文件描述符编号。
     public static int Stdout = 1;
@@ -33,8 +34,8 @@ public class ProcessOutputStream : Stream {
 
     // ── 读 ─────────────────────────────────────────────────────
 
-    /// 阻塞读，直到至少一个字节或管道关闭（EOF 返回 0）。
-    public override int Read(byte[] buffer, int offset, int count) {
+    /// 异步读，直到至少一个字节或管道关闭（EOF 返回 0）。
+    public override async int Read(byte[] buffer, int offset, int count) {
         if (this._closed) {
             throw new InvalidOperationException("ProcessOutputStream: stream is closed");
         }
@@ -42,10 +43,13 @@ public class ProcessOutputStream : Stream {
             throw new ArgumentException("Read: buffer / offset / count out of range");
         }
         if (count == 0) { return 0; }
-        if (this._fd == 1) {
-            return this._handle.ReadStdout(buffer, offset, count);
-        }
-        return this._handle.ReadStderr(buffer, offset, count);
+        Cancellation.ThrowIfRequested();
+        ProcessHandle h = this._handle;
+        int fd = this._fd;
+        return await Task.RunBlocking(() => {
+            if (fd == 1) { return h.ReadStdout(buffer, offset, count); }
+            return h.ReadStderr(buffer, offset, count);
+        });
     }
 
     // ── Flush / Close ─────────────────────────────────────────

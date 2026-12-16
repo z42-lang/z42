@@ -105,7 +105,7 @@ public class YamlValue {
     /// 从 UTF-8 字节流解析 YAML。独立命名（非 `Parse` 的重载），不关闭传入的流。
     public static YamlValue ParseStream(Stream source) {
         StreamReader r = new StreamReader(source);
-        string text = r.ReadToEnd();
+        string text = sync r.ReadToEnd();
         YamlParser parser = new YamlParser(text);
         return (YamlValue)parser.ParseDocument();
     }
@@ -113,7 +113,7 @@ public class YamlValue {
     /// 从 UTF-8 字节流解析多文档 YAML 为值数组。不关闭传入的流。
     public static YamlValue[] ParseAllStream(Stream source) {
         StreamReader r = new StreamReader(source);
-        string text = r.ReadToEnd();
+        string text = sync r.ReadToEnd();
         YamlParser parser = new YamlParser(text);
         return (YamlValue[])parser.ParseAllDocuments();
     }
@@ -121,8 +121,8 @@ public class YamlValue {
     /// 把值树序列化为 UTF-8 字节写入 `dest`。不关闭 `dest`。
     public static void WriteTo(Stream dest, YamlValue root) {
         StreamWriter w = new StreamWriter(dest);
-        w.Write(YamlValue.Stringify(root));
-        w.Flush();
+        sync w.Write(YamlValue.Stringify(root));
+        sync w.Flush();
     }
 
     // ── Factories ────────────────────────────────────────────────────────

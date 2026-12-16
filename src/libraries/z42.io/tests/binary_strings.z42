@@ -5,51 +5,51 @@ using Std.IO.Binary;
 using Std.Harness;
 
 [Test]
-void test_ascii_string_round_trip() {
+async void test_ascii_string_round_trip() {
     var w = new BinaryWriter();
-    int n = w.WriteString("hello");
+    int n = await w.WriteString("hello");
     Assert.Equal(5, n);
     Assert.Equal(5, w.GetLength());
 
     var r = new BinaryReader(w.ToArray());
-    Assert.Equal("hello", r.ReadString(5));
+    Assert.Equal("hello", await r.ReadString(5));
     Assert.True(r.EndOfStream());
 }
 
 [Test]
-void test_utf8_string_round_trip() {
+async void test_utf8_string_round_trip() {
     var w = new BinaryWriter();
-    int n = w.WriteString("hello 中文");  // 6 ASCII + 6 UTF-8 (3 bytes each) = 12 bytes
+    int n = await w.WriteString("hello 中文");  // 6 ASCII + 6 UTF-8 (3 bytes each) = 12 bytes
     Assert.Equal(12, n);
 
     var r = new BinaryReader(w.ToArray());
-    Assert.Equal("hello 中文", r.ReadString(12));
+    Assert.Equal("hello 中文", await r.ReadString(12));
 }
 
 [Test]
-void test_length_prefixed_string() {
+async void test_length_prefixed_string() {
     // 自定义 framing：u16-LE length + utf8 bytes
     var w = new BinaryWriter();
     string s = "z42 binary stream";
-    w.WriteInt16LE(s.Length);    // ASCII so char count == byte count
-    int written = w.WriteString(s);
+    await w.WriteInt16LE(s.Length);    // ASCII so char count == byte count
+    int written = await w.WriteString(s);
     Assert.Equal(s.Length, written);
 
     var r = new BinaryReader(w.ToArray());
-    int len = r.ReadInt16LE();
+    int len = await r.ReadInt16LE();
     Assert.Equal(s.Length, len);
-    Assert.Equal(s, r.ReadString(len));
+    Assert.Equal(s, await r.ReadString(len));
 }
 
 [Test]
-void test_read_bytes_returns_copy() {
+async void test_read_bytes_returns_copy() {
     var w = new BinaryWriter();
-    w.WriteByte(0xAA);
-    w.WriteByte(0xBB);
-    w.WriteByte(0xCC);
+    await w.WriteByte(0xAA);
+    await w.WriteByte(0xBB);
+    await w.WriteByte(0xCC);
 
     var r = new BinaryReader(w.ToArray());
-    byte[] chunk = r.ReadBytes(3);
+    byte[] chunk = await r.ReadBytes(3);
     Assert.Equal(3,    chunk.Length);
     Assert.Equal(0xAA, (int)chunk[0]);
     Assert.Equal(0xBB, (int)chunk[1]);
@@ -58,7 +58,7 @@ void test_read_bytes_returns_copy() {
 }
 
 [Test]
-void test_write_bytes_appends_in_order() {
+async void test_write_bytes_appends_in_order() {
     byte[] payload = new byte[4];
     payload[0] = (byte)1;
     payload[1] = (byte)2;
@@ -66,9 +66,9 @@ void test_write_bytes_appends_in_order() {
     payload[3] = (byte)4;
 
     var w = new BinaryWriter();
-    w.WriteByte(0);
-    w.WriteBytes(payload);
-    w.WriteByte(9);
+    await w.WriteByte(0);
+    await w.WriteBytes(payload);
+    await w.WriteByte(9);
 
     byte[] result = w.ToArray();
     Assert.Equal(6, result.Length);
@@ -81,13 +81,13 @@ void test_write_bytes_appends_in_order() {
 }
 
 [Test]
-void test_empty_string() {
+async void test_empty_string() {
     var w = new BinaryWriter();
-    int n = w.WriteString("");
+    int n = await w.WriteString("");
     Assert.Equal(0, n);
     Assert.Equal(0, w.GetLength());
 
     var r = new BinaryReader(w.ToArray());
-    Assert.Equal("", r.ReadString(0));
+    Assert.Equal("", await r.ReadString(0));
     Assert.True(r.EndOfStream());
 }

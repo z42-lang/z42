@@ -70,7 +70,7 @@ public class TomlValue {
     /// 从 UTF-8 字节流解析 TOML，读到 EOF，不关闭流。独立命名（非 `Parse` 重载）。
     public static TomlValue ParseStream(Stream source) {
         StreamReader r = new StreamReader(source);
-        string text = r.ReadToEnd();
+        string text = sync r.ReadToEnd();
         TomlParser parser = new TomlParser(text);
         return (TomlValue)parser.ParseDocument();
     }
@@ -78,8 +78,8 @@ public class TomlValue {
     /// 把 canonical TOML 以 UTF-8 写入流，不关闭 `dest`。`root` 必须是 table。
     public static void WriteTo(Stream dest, TomlValue root) {
         StreamWriter w = new StreamWriter(dest);
-        w.Write(TomlValue.Stringify(root));
-        w.Flush();
+        sync w.Write(TomlValue.Stringify(root));
+        sync w.Flush();
     }
 
     // ── 构造 ────────────────────────────────────────────────────────────

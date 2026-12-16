@@ -29,7 +29,7 @@ void MeasureCharacters(Bencher b, int count, bool slice, bool unicode) {
     b.iter(() => {
         long beforeBytes = sink.Bytes;
         int beforeWrites = sink.Writes;
-        for (int i = 0; i < 128; i++) { writer.Write(chars, offset, count); }
+        for (int i = 0; i < 128; i++) { sync writer.Write(chars, offset, count); }
         Assert.Equal(128, sink.Writes - beforeWrites);
         Assert.Equal(128L * perWrite, sink.Bytes - beforeBytes);
     });
@@ -58,7 +58,7 @@ void text_writer_chars_slice(Bencher b) {
     var target = new CountingTextTarget();
     b.iter(() => {
         int before = target.Writes;
-        for (int i = 0; i < 128; i++) { target.WriteCharsBase(chars, 1, 4096); }
+        for (int i = 0; i < 128; i++) { sync target.WriteCharsBase(chars, 1, 4096); }
         Assert.Equal(128, target.Writes - before);
     });
 }
