@@ -18,7 +18,7 @@ z42 Tier 2 native interop API（用户面向）。Rust 库作者通过实现这�
 | `Z42Traceable` | 类型持有其他 GC 引用时实现（参与循环检测） |
 | `Visitor` | trace 回调 |
 | `Z42Args` / `Z42Value` / `Z42TypeRef` / `Z42Error` | 跨界数据类型 |
-| `Descriptor` | `Z42TypeDescriptor_v1` 的别名 |
+| `Descriptor` | `Z42TypeDescriptor` 的别名 |
 
 ## 待办
 

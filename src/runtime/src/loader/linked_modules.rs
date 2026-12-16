@@ -2,7 +2,7 @@
 use anyhow::{Result, bail};
 use parking_lot::RwLock;
 use std::{collections::HashMap, sync::OnceLock};
-pub use z42_abi::module::ModuleEntry as NativeModuleEntry;
+pub use z42_abi::module::Z42NativeModuleEntryFn as NativeModuleEntry;
 
 #[derive(Default)]
 struct Providers(RwLock<HashMap<String, (NativeModuleEntry, super::NativeOrigin)>>);

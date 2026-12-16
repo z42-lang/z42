@@ -23,7 +23,7 @@
 //! ```
 //!
 //! After expansion the module exposes a `demo_register()` symbol the VM
-//! invokes to register `Counter` via Tier 1 `z42_register_type`.
+//! invokes to register `Counter` via Tier 1 `z42_type_register`.
 //!
 //! Note: `z42-rs` requires `std`. The lower-level `z42-abi` mirror crate
 //! stays `no_std` for embedded users.

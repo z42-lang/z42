@@ -55,7 +55,7 @@ typedef enum Z42ExecMode {
  * Threading: callback runs on whichever thread emitted the output. Hosts
  * are responsible for thread-safe handling of `user_data`.
  */
-typedef void (*Z42WriteSink)(const char* bytes, size_t length, void* user_data);
+typedef void (*Z42WriteSinkFn)(const char* bytes, size_t length, void* user_data);
 
 /*
  * Read program code, package dependencies and application configuration by
@@ -64,12 +64,13 @@ typedef void (*Z42WriteSink)(const char* bytes, size_t length, void* user_data);
  * execution thread. Keep user_data alive until host shutdown.
  * Implementations must synchronize shared state.
  */
-#define Z42_FILE_ZPKG           1
-#define Z42_FILE_ZBC            2
-#define Z42_FILE_RUNTIME_CONFIG 3
-#define Z42_FILE_ERROR          (-1)
-#define Z42_FILE_NOT_FOUND      0
-#define Z42_FILE_FOUND          1
+#define Z42_FILE_KIND_ZPKG           1u
+#define Z42_FILE_KIND_ZBC            2u
+#define Z42_FILE_KIND_RUNTIME_CONFIG 3u
+
+#define Z42_FILE_STATUS_ERROR        (-1)
+#define Z42_FILE_STATUS_NOT_FOUND    0
+#define Z42_FILE_STATUS_FOUND        1
 
 typedef struct Z42FileRequest {
     uint32_t struct_size;
@@ -80,9 +81,9 @@ typedef struct Z42FileRequest {
 typedef struct Z42FileWriter Z42FileWriter;
 
 /*
- * On success call z42_file_write once and return Z42_FILE_FOUND.
- * Return Z42_FILE_NOT_FOUND without writing if the file is missing.
- * A read or submission failure returns Z42_FILE_ERROR.
+ * On success call z42_host_file_write once and return Z42_FILE_STATUS_FOUND.
+ * Return Z42_FILE_STATUS_NOT_FOUND without writing if the file is missing.
+ * A read or submission failure returns Z42_FILE_STATUS_ERROR.
  */
 typedef int32_t (*Z42FileResolverFn)(const Z42FileRequest* request,
                                     Z42FileWriter* writer, void* user_data);
@@ -90,13 +91,13 @@ typedef int32_t (*Z42FileResolverFn)(const Z42FileRequest* request,
 /* ── Configuration ───────────────────────────────────────────────────────── */
 
 typedef struct Z42HostConfig {
-    uint32_t      abi_version;        /* MUST equal Z42_HOST_ABI_VERSION */
-    uint32_t      struct_size;        /* MUST be sizeof(Z42HostConfig) */
+    uint32_t       abi_version;        /* MUST equal Z42_HOST_ABI_VERSION */
+    uint32_t       struct_size;        /* MUST be sizeof(Z42HostConfig) */
 
-    Z42ExecMode   exec_mode;
-    Z42WriteSink  stdout_sink;        /* NULL = real stdout */
-    Z42WriteSink  stderr_sink;        /* NULL = real stderr */
-    void*         sink_user_data;
+    Z42ExecMode    exec_mode;
+    Z42WriteSinkFn stdout_sink;        /* NULL = real stdout */
+    Z42WriteSinkFn stderr_sink;        /* NULL = real stderr */
+    void*          sink_user_data;
 
     /* Optional exact-name resolver and its callback context. */
     Z42FileResolverFn file_resolver;
@@ -160,18 +161,18 @@ Z42HostStatus z42_host_initialize(const Z42HostConfig* cfg,
  * A host uses one thread-safe callback/cookie pair until shutdown and all
  * invocations finish. UTF-8 slices are borrowed during the callback only.
  * Execution resumes on return. Do not reenter the VM from the callback. */
-typedef void (*Z42BreakpointCallback)(uintptr_t cookie, const uint8_t* file, size_t file_len,
+typedef void (*Z42BreakpointFn)(uintptr_t cookie, const uint8_t* file, size_t file_len,
     uint32_t line, uint32_t column, const uint8_t* function_name, size_t function_len);
 Z42HostStatus z42_host_add_breakpoint(Z42HostRef host, const char* file, uint32_t line,
-    Z42BreakpointCallback callback, uintptr_t cookie);
+    Z42BreakpointFn callback, uintptr_t cookie);
 #endif
 
 /*
  * Copy bytes during a file resolver callback. bytes is borrowed until
  * this function returns. A zero-length buffer may use a NULL pointer.
  */
-Z42HostStatus z42_file_write(Z42FileWriter* writer,
-                            const uint8_t* bytes, size_t length);
+Z42HostStatus z42_host_file_write(Z42FileWriter* writer,
+                                  const uint8_t* bytes, size_t length);
 
 /*
  * Load program code in either Z42 format. file_name is optional. A
@@ -216,9 +217,9 @@ Z42HostStatus z42_host_poll(Z42HostRef host,
  * user_data is passed to subsequent callbacks.
  */
 Z42HostStatus z42_host_set_stdout_sink(Z42HostRef host,
-                                       Z42WriteSink sink, void* user_data);
+                                       Z42WriteSinkFn sink, void* user_data);
 Z42HostStatus z42_host_set_stderr_sink(Z42HostRef host,
-                                       Z42WriteSink sink, void* user_data);
+                                       Z42WriteSinkFn sink, void* user_data);
 
 /*
  * Last error from the calling thread (TLS). On success Z42HostStatus

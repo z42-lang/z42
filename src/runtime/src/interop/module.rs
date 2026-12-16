@@ -5,8 +5,8 @@ use z42_abi::module as abi;
 
 pub struct NativeModule {
     pub name: &'static str,
-    pub(crate) functions: HashMap<&'static str, &'static abi::Function>,
-    descriptor: &'static abi::Module,
+    pub(crate) functions: HashMap<&'static str, &'static abi::Z42NativeFunction>,
+    descriptor: &'static abi::Z42NativeModule,
     pub(crate) deferred: bool,
 }
 
@@ -16,7 +16,7 @@ impl NativeModule {
     /// # Safety
     /// The entry and descriptor spans must be readable, immutable, and retained for
     /// the process lifetime. Callback state must support concurrent calls in one VM.
-    pub unsafe fn parse(pointer: *const abi::Module) -> Result<Self> {
+    pub unsafe fn parse(pointer: *const abi::Z42NativeModule) -> Result<Self> {
         unsafe { Self::parse_descriptor(pointer, false) }
     }
 
@@ -24,17 +24,17 @@ impl NativeModule {
     ///
     /// # Safety
     /// The descriptor and spans must remain immutable for the process lifetime.
-    pub unsafe fn declaration(pointer: *const abi::Module) -> Result<Self> {
+    pub unsafe fn declaration(pointer: *const abi::Z42NativeModule) -> Result<Self> {
         unsafe { Self::parse_descriptor(pointer, true) }
     }
 
-    unsafe fn parse_descriptor(pointer: *const abi::Module, deferred: bool) -> Result<Self> {
-        if pointer.is_null() || pointer as usize % std::mem::align_of::<abi::Module>() != 0 {
+    unsafe fn parse_descriptor(pointer: *const abi::Z42NativeModule, deferred: bool) -> Result<Self> {
+        if pointer.is_null() || pointer as usize % std::mem::align_of::<abi::Z42NativeModule>() != 0 {
             bail!("invalid native module descriptor pointer");
         }
         let version = unsafe { pointer.cast::<u32>().read() };
         let size = unsafe { pointer.cast::<u32>().add(1).read() };
-        if version != abi::MODULE_ABI_VERSION || size < std::mem::size_of::<abi::Module>() as u32 {
+        if version != abi::Z42_NATIVE_MODULE_ABI_VERSION || size < std::mem::size_of::<abi::Z42NativeModule>() as u32 {
             bail!("native module ABI mismatch: version {version}, size {size}");
         }
         let descriptor = unsafe { &*pointer };
@@ -66,31 +66,31 @@ impl NativeModule {
             for kind in unsafe { span(function.parameters.data, function.parameters.len)? } {
                 if !matches!(
                     *kind,
-                    abi::I64
-                        | abi::F64
-                        | abi::BOOL
-                        | abi::STR
-                        | abi::OPT_STR
-                        | abi::BYTES
-                        | abi::STR_ARRAY
+                    abi::Z42_NATIVE_VALUE_I64
+                        | abi::Z42_NATIVE_VALUE_F64
+                        | abi::Z42_NATIVE_VALUE_BOOL
+                        | abi::Z42_NATIVE_VALUE_STR
+                        | abi::Z42_NATIVE_VALUE_OPT_STR
+                        | abi::Z42_NATIVE_VALUE_BYTES
+                        | abi::Z42_NATIVE_VALUE_STR_ARRAY
                 ) {
                     bail!("unsupported native parameter kind {kind} in `{name}::{function_name}`");
                 }
             }
             if !matches!(
                 function.result,
-                abi::I64
-                    | abi::F64
-                    | abi::BOOL
-                    | abi::STR
-                    | abi::OPT_STR
-                    | abi::BYTES
-                    | abi::STR_ARRAY
-                    | abi::VOID
+                abi::Z42_NATIVE_VALUE_I64
+                    | abi::Z42_NATIVE_VALUE_F64
+                    | abi::Z42_NATIVE_VALUE_BOOL
+                    | abi::Z42_NATIVE_VALUE_STR
+                    | abi::Z42_NATIVE_VALUE_OPT_STR
+                    | abi::Z42_NATIVE_VALUE_BYTES
+                    | abi::Z42_NATIVE_VALUE_STR_ARRAY
+                    | abi::Z42_NATIVE_VALUE_VOID
             ) {
                 bail!("unsupported native result kind in `{name}::{function_name}`");
             }
-            if function.flags & !(abi::PURE | abi::BLOCKING | abi::REENTERS) != 0 {
+            if function.flags & !(abi::Z42_NATIVE_FLAG_PURE | abi::Z42_NATIVE_FLAG_BLOCKING | abi::Z42_NATIVE_FLAG_REENTERS) != 0 {
                 bail!("unknown native flags in `{name}::{function_name}`");
             }
         }
@@ -102,7 +102,7 @@ impl NativeModule {
         })
     }
 
-    pub fn function(&self, name: &str) -> Option<&'static abi::Function> {
+    pub fn function(&self, name: &str) -> Option<&'static abi::Z42NativeFunction> {
         self.functions.get(name).copied()
     }
     pub fn function_count(&self) -> usize {
@@ -111,7 +111,7 @@ impl NativeModule {
     pub(crate) fn has_state(&self) -> bool {
         self.descriptor.create_state.is_some()
     }
-    pub fn functions(&self) -> impl Iterator<Item = (&'static str, &'static abi::Function)> + '_ {
+    pub fn functions(&self) -> impl Iterator<Item = (&'static str, &'static abi::Z42NativeFunction)> + '_ {
         self.functions
             .iter()
             .map(|(&name, &function)| (name, function))
@@ -142,7 +142,7 @@ impl NativeModule {
 /// The descriptor must satisfy NativeModule::parse, including process-lifetime code/data.
 pub unsafe fn register_native_module(
     ctx: &crate::vm::VmContext,
-    descriptor: *const abi::Module,
+    descriptor: *const abi::Z42NativeModule,
 ) -> Result<()> {
     let module = unsafe { NativeModule::parse(descriptor)? };
     let state = super::native_resources::state(ctx)?;
@@ -252,7 +252,7 @@ impl Drop for ModuleInstance {
 pub(crate) unsafe fn span<'a, T>(data: *const T, len: usize) -> Result<&'a [T]> {
     unsafe { abi::checked_span(data, len) }.map_err(|_| anyhow!("invalid native descriptor span"))
 }
-pub(crate) unsafe fn text<'a>(value: abi::Text) -> Result<&'a str> {
+pub(crate) unsafe fn text<'a>(value: abi::Z42NativeText) -> Result<&'a str> {
     std::str::from_utf8(unsafe { span(value.data, value.len)? }).map_err(|error| anyhow!(error))
 }
 

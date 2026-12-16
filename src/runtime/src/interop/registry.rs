@@ -1,7 +1,7 @@
 //! Per-VM native-type registry.
 //!
-//! `z42_register_type` builds a [`RegisteredType`] from the caller's
-//! [`Z42TypeDescriptor_v1`], then hands it to [`crate::vm::VmContext`]
+//! `z42_type_register` builds a [`RegisteredType`] from the caller's
+//! [`Z42TypeDescriptor`], then hands it to [`crate::vm::VmContext`]
 //! for storage. Each method's signature is parsed into [`SigType`]s and a
 //! libffi `Cif` is prebuilt so per-call dispatch is just `cif.call`.
 
@@ -12,7 +12,7 @@ use std::os::raw::c_void;
 use anyhow::{anyhow, Result};
 use libffi::middle::Cif;
 use z42_abi::{
-    Z42MethodDesc, Z42TypeDescriptor_v1, Z42_ABI_VERSION,
+    Z42MethodDesc, Z42TypeDescriptor, Z42_ABI_VERSION,
 };
 
 use super::dispatch::{self, SigType};
@@ -61,7 +61,7 @@ pub struct RegisteredType {
     instance_align: usize,
     /// Raw pointer to caller's static descriptor; kept for diagnostic /
     /// future use only (we never re-read fields after registration).
-    descriptor_ptr: *const Z42TypeDescriptor_v1,
+    descriptor_ptr: *const Z42TypeDescriptor,
     methods: HashMap<String, MethodEntry>,
 }
 
@@ -79,16 +79,16 @@ impl RegisteredType {
     pub fn instance_size(&self) -> usize { self.instance_size }
     pub fn instance_align(&self) -> usize { self.instance_align }
     pub fn method(&self, name: &str) -> Option<&MethodEntry> { self.methods.get(name) }
-    pub fn descriptor_ptr(&self) -> *const Z42TypeDescriptor_v1 { self.descriptor_ptr }
+    pub fn descriptor_ptr(&self) -> *const Z42TypeDescriptor { self.descriptor_ptr }
     pub fn method_count(&self) -> usize { self.methods.len() }
 
     /// Build a [`RegisteredType`] from a caller-supplied descriptor.
     ///
     /// # Safety
     /// Caller guarantees that `desc` is a valid pointer to a
-    /// `Z42TypeDescriptor_v1` whose strings live for the duration of the
+    /// `Z42TypeDescriptor` whose strings live for the duration of the
     /// VM (typically `static` storage in the native library).
-    pub unsafe fn from_descriptor(desc: *const Z42TypeDescriptor_v1) -> Result<Self> {
+    pub unsafe fn from_descriptor(desc: *const Z42TypeDescriptor) -> Result<Self> {
         if desc.is_null() {
             return Err(anyhow!("null descriptor"));
         }
@@ -98,6 +98,13 @@ impl RegisteredType {
                 "ABI version mismatch: expected {}, got {}",
                 Z42_ABI_VERSION,
                 d.abi_version
+            ));
+        }
+        if (d.struct_size as usize) < std::mem::size_of::<Z42TypeDescriptor>() {
+            return Err(anyhow!(
+                "descriptor struct_size mismatch: expected >= {}, got {}",
+                std::mem::size_of::<Z42TypeDescriptor>(),
+                d.struct_size
             ));
         }
         if d.module_name.is_null() {

@@ -248,7 +248,7 @@ pub(crate) fn z42_bool(v: bool) -> Z42Value {
     Z42Value { tag: Z42_VALUE_TAG_BOOL, reserved: 0, payload: if v { 1 } else { 0 } }
 }
 pub(crate) fn z42_native_ptr(v: *mut c_void) -> Z42Value {
-    Z42Value { tag: Z42_VALUE_TAG_NATIVEPTR, reserved: 0, payload: v as usize as u64 }
+    Z42Value { tag: Z42_VALUE_TAG_NATIVE_PTR, reserved: 0, payload: v as usize as u64 }
 }
 
 // ── Frozen Z42Value tag values ──────────────────────────────────────────
@@ -258,6 +258,6 @@ pub(crate) fn z42_native_ptr(v: *mut c_void) -> Z42Value {
 // directly.
 
 pub(crate) use z42_abi::{
-    Z42_VALUE_TAG_BOOL, Z42_VALUE_TAG_F64, Z42_VALUE_TAG_I64, Z42_VALUE_TAG_NATIVEPTR,
+    Z42_VALUE_TAG_BOOL, Z42_VALUE_TAG_F64, Z42_VALUE_TAG_I64, Z42_VALUE_TAG_NATIVE_PTR,
     Z42_VALUE_TAG_NULL,
 };

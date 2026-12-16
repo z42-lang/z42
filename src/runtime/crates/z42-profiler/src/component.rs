@@ -6,17 +6,17 @@ use std::io::Write;
 use z42_abi::component::{
     ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, HeapSnapshotHandle,
     IdSpan, InstanceHandle, InterfaceId, AbiInterfaceRef, InterfaceSpan, InterfaceSpec, ProfilerApi,
-    ProfilerHandle, ProfilerEdgeKind, ProfilerErrorCallback, ProfilerNodeKind,
-    ProfilerRetainerKind, ProfilerRetainerVisitor, ProfilerRootKind, ProfilerRootVisitor,
+    ProfilerHandle, ProfilerEdgeKind, ProfilerErrorFn, ProfilerNodeKind,
+    ProfilerRetainerKind, ProfilerRetainerFn, ProfilerRootKind, ProfilerRootFn,
     AbiStr, RetentionGraphHandle, ServiceLocator, VmHandle, CABI_COMPONENT_BUILD_ID,
-    COMPONENT_ABI_VERSION, PROFILER_COMPONENT,
+    COMPONENT_ABI_VERSION, Z42_COMPONENT_ID_PROFILER,
 };
 
 use crate::cpu::Sampler;
 use crate::heap::retention::{RetainerInfo, RetainerKind, RetentionGraph, RootKind};
 use crate::heap::snapshot::{serialize_v8_heapsnapshot_to, GraphSnapshotBuilder, NodeType};
 
-fn report_error(cb: ProfilerErrorCallback, ctx: *mut c_void, msg: &str) {
+fn report_error(cb: ProfilerErrorFn, ctx: *mut c_void, msg: &str) {
     unsafe { cb(ctx, msg.as_ptr(), msg.len()) };
 }
 
@@ -81,7 +81,7 @@ unsafe extern "C" fn flush_folded(
     backend: ProfilerHandle,
     path_ptr: *const u8,
     path_len: usize,
-    err_cb: ProfilerErrorCallback,
+    err_cb: ProfilerErrorFn,
     err_ctx: *mut c_void,
 ) -> ComponentStatus {
     if backend.is_null() {
@@ -105,7 +105,7 @@ unsafe extern "C" fn flush_trace(
     backend: ProfilerHandle,
     path_ptr: *const u8,
     path_len: usize,
-    err_cb: ProfilerErrorCallback,
+    err_cb: ProfilerErrorFn,
     err_ctx: *mut c_void,
 ) -> ComponentStatus {
     if backend.is_null() {
@@ -125,7 +125,7 @@ unsafe extern "C" fn flush_trace(
     }
 }
 
-unsafe extern "C" fn snapshot_begin() -> HeapSnapshotHandle {
+unsafe extern "C" fn snapshot_create() -> HeapSnapshotHandle {
     Box::into_raw(Box::new(GraphSnapshotBuilder::new())).cast()
 }
 
@@ -190,7 +190,7 @@ unsafe extern "C" fn snapshot_write(
     path_ptr: *const u8,
     path_len: usize,
     out_bytes: *mut i64,
-    err_cb: ProfilerErrorCallback,
+    err_cb: ProfilerErrorFn,
     err_ctx: *mut c_void,
 ) -> ComponentStatus {
     if snapshot.is_null() || out_bytes.is_null() {
@@ -227,7 +227,7 @@ unsafe extern "C" fn snapshot_destroy(snapshot: HeapSnapshotHandle) {
     }
 }
 
-unsafe extern "C" fn retention_begin() -> RetentionGraphHandle {
+unsafe extern "C" fn retention_create() -> RetentionGraphHandle {
     Box::into_raw(Box::new(RetentionGraph::new())).cast()
 }
 
@@ -283,7 +283,7 @@ unsafe extern "C" fn retention_add_root(
 unsafe extern "C" fn retention_direct_referrers(
     graph: RetentionGraphHandle,
     target_id: usize,
-    visitor: ProfilerRetainerVisitor,
+    visitor: ProfilerRetainerFn,
     visitor_ctx: *mut c_void,
 ) {
     if graph.is_null() {
@@ -310,7 +310,7 @@ unsafe extern "C" fn retention_direct_referrers(
 unsafe extern "C" fn retention_retaining_roots(
     graph: RetentionGraphHandle,
     target_id: usize,
-    visitor: ProfilerRootVisitor,
+    visitor: ProfilerRootFn,
     visitor_ctx: *mut c_void,
 ) {
     if graph.is_null() {
@@ -341,13 +341,13 @@ static API: ProfilerApi = ProfilerApi {
     record_sample,
     flush_folded,
     flush_trace,
-    snapshot_begin,
+    snapshot_create,
     snapshot_add_node,
     snapshot_add_edge,
     snapshot_add_pinned_root,
     snapshot_write,
     snapshot_destroy,
-    retention_begin,
+    retention_create,
     retention_add_edge,
     retention_add_root,
     retention_direct_referrers,
@@ -395,7 +395,7 @@ static INTERFACES: [InterfaceSpec; 1] = [InterfaceSpec::of::<ProfilerApi>()];
 static DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
     header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),
     build_id: CABI_COMPONENT_BUILD_ID,
-    id: PROFILER_COMPONENT,
+    id: Z42_COMPONENT_ID_PROFILER,
     dependencies: IdSpan {
         data: ptr::null(),
         len: 0,

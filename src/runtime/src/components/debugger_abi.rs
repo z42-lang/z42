@@ -106,7 +106,7 @@ impl Drop for CabiDebuggerBackend {
 
 impl DebuggerBackend for CabiDebuggerBackend {
     fn open_session(&self) -> Option<Box<dyn DebuggerController>> {
-        let handle = unsafe { (self.api.open_session)(self.handle) };
+        let handle = unsafe { (self.api.controller_create)(self.handle) };
         if handle.is_null() {
             return None;
         }

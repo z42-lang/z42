@@ -12,10 +12,10 @@ use z42::metadata::Module;
 use z42::zpkg::{self, BasicBlock, Instruction, Terminator};
 
 fn register_components() {
-    use z42::components::abi::{register_static_component, INTERP_COMPONENT, JIT_COMPONENT};
+    use z42::components::abi::{register_static_component, Z42_COMPONENT_ID_INTERP, Z42_COMPONENT_ID_JIT};
     unsafe {
-        register_static_component(INTERP_COMPONENT, z42_interp::z42_interp_init).unwrap();
-        register_static_component(JIT_COMPONENT, z42_jit::z42_jit_init).unwrap();
+        register_static_component(Z42_COMPONENT_ID_INTERP, z42_interp::z42_interp_init).unwrap();
+        register_static_component(Z42_COMPONENT_ID_JIT, z42_jit::z42_jit_init).unwrap();
     }
 }
 fn empty_zbc() -> Vec<u8> {
@@ -52,14 +52,14 @@ fn program(throws: bool) -> LoadedProgram {
         func_index: [("Demo.Main".into(), 0)].into_iter().collect() }, vec![demo_function(throws)], Default::default());
     let ctx = VmContext::with_module(module);
     use z42::components::{
-        abi::JIT_COMPONENT,
+        abi::Z42_COMPONENT_ID_JIT,
         bridge::test_bind_execution,
     };
     // Statically linked baseline interpreter plus statically linked JIT compiler.
     unsafe {
         test_bind_execution(
             &ctx,
-            Some((JIT_COMPONENT, z42_jit::z42_jit_init)),
+            Some((Z42_COMPONENT_ID_JIT, z42_jit::z42_jit_init)),
         ).unwrap();
     }
     z42::components::bridge::test_loaded_program(ctx, ExecMode::Jit, Some("Demo.Main".into())).unwrap()
@@ -79,7 +79,7 @@ fn jit_host_calls_return_values_compile_and_preserve_static_state() {
 #[test]
 fn jit_fallback_uses_the_bound_baseline_provider() {
     use z42::components::{
-        abi::JIT_COMPONENT,
+        abi::Z42_COMPONENT_ID_JIT,
         bridge::test_bind_execution,
     };
     use z42::exec::{args::CallArgs, outcome::ExecOutcome, Engine};
@@ -99,7 +99,7 @@ fn jit_fallback_uses_the_bound_baseline_provider() {
     let ctx = VmContext::new();
     test_register_baseline_engine(&ctx, &BASELINE).unwrap();
     unsafe {
-        test_bind_execution(&ctx, Some((JIT_COMPONENT, z42_jit::z42_jit_init))).unwrap();
+        test_bind_execution(&ctx, Some((Z42_COMPONENT_ID_JIT, z42_jit::z42_jit_init))).unwrap();
     }
     let module = Module::new(zpkg::image::ModuleData {
         name: "Demo".into(), string_pool: Vec::new(), classes: Vec::new(), func_index: Default::default(),
@@ -123,7 +123,7 @@ fn c_host_jit_mode_uses_the_shared_engine_and_returns_values() {
     let output = Mutex::new(Vec::new());
     let mut files = file_resolver::TestFileResolver {
         directory: libs.into(),
-        write: host::z42_file_write,
+        write: host::z42_host_file_write,
     };
     // SAFETY: Zero is valid for every field in the C config, including the
     // optional byte-sink resolver callback.

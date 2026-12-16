@@ -103,8 +103,8 @@ unsafe fn create(
         *out = std::ptr::null_mut();
     }
     let header = unsafe { &(*runtime).header };
-    if header.version != COMPONENT_ABI_VERSION
-        || header.size as usize != std::mem::size_of::<ServiceLocator>()
+    if header.abi_version != COMPONENT_ABI_VERSION
+        || header.struct_size as usize != std::mem::size_of::<ServiceLocator>()
     {
         return ComponentStatus::ERROR;
     }
@@ -229,7 +229,7 @@ static INTERFACES: [InterfaceSpec; 1] = [InterfaceSpec::of::<CounterApi>()];
 const fn descriptor(
     id: ComponentId,
     dependencies: IdSpan,
-    create: CreateVm,
+    create: CreateVmFn,
 ) -> ComponentDescriptor {
     ComponentDescriptor {
         header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),

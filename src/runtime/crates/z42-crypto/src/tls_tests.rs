@@ -46,8 +46,8 @@ fn self_signed_server() -> (std::thread::JoinHandle<()>, u16) {
 fn module_descriptor_matches_declaration_and_uses_unified_name() {
     let decl = crate::registration::declaration();
     let imp = unsafe { &*crate::z42_crypto_module() };
-    assert_eq!(imp.version, abi::MODULE_ABI_VERSION);
-    assert_eq!(decl.version, abi::MODULE_ABI_VERSION);
+    assert_eq!(imp.abi_version, abi::Z42_NATIVE_MODULE_ABI_VERSION);
+    assert_eq!(decl.abi_version, abi::Z42_NATIVE_MODULE_ABI_VERSION);
     assert_eq!(imp.name.len, b"z42_crypto".len());
     assert_eq!(imp.function_count, 7);
     assert_eq!(decl.function_count, imp.function_count);

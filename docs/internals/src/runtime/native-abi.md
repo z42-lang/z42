@@ -12,7 +12,7 @@
 
 | 页 | 讲的是 |
 |---|---|
-| **本页** | **typed native type** 通路：`Z42TypeDescriptor_v1` 注册 → `CallNative` → libffi |
+| **本页** | **typed native type** 通路：`Z42TypeDescriptor` 注册 → `CallNative` → libffi |
 | [native-extensions.md](native-extensions.md) | 独立 cdylib 的 C ABI 范式（compression / repl 两个实例、回调 trampoline） |
 | [native-ext-loader.md](native-ext-loader.md) | 那些 cdylib 怎么被发现、符号怎么绑定 |
 | [native-libraries.md](native-libraries.md) | native 库住哪个目录、发布期怎么拍平 |
@@ -39,7 +39,7 @@
 │    proc macro 展开出 Tier 1 描述符 + extern "C" 壳           │
 ├──────────────────────────────────────────────────────────────┤
 │  Tier 1: C ABI（稳定基座）                  —— 可用          │
-│    Z42TypeDescriptor_v1 + z42_register_type                 │
+│    Z42TypeDescriptor + z42_type_register                 │
 │    跨语言可移植；上面两层最终都落到这里                        │
 └──────────────────────────────────────────────────────────────┘
                               ↓
@@ -61,7 +61,7 @@
 | native 实现脚本侧接口 | ✓（鸭子类型） | ✗ | 目标 ✓（vtable，未实现） |
 | ABI 稳定性 | ⚠ 偶有破坏 | N/A | ✓ 版本化 |
 
-`Z42TypeDescriptor_v1` 从一开始就带 `fields` / `trait_impls` 两段，就是为这个目标留的位置。今天 VM
+`Z42TypeDescriptor` 从一开始就带 `fields` / `trait_impls` 两段，就是为这个目标留的位置。今天 VM
 **解析它们但不消费**（`RegisteredType` 只存 `methods`），实际可用的仍是句柄模式——差距的形状见 §8.5。
 
 ### 1.2 为什么定编译期解析
@@ -105,8 +105,8 @@ feature 集里）。关闭该 feature 后，`interop::register_native_type` / `r
 
 | 宏 | 展开产物 |
 |---|---|
-| `#[z42::methods(module=, name=)]` | 每方法一个 `extern "C"` 壳 + `Z42MethodDesc` 条目；合成 `alloc` / `dealloc` / `ctor` / `dtor`；拼出 `static Z42TypeDescriptor_v1` |
-| `z42::module! { name:, types: [..] }` | `#[no_mangle] extern "C" fn <name>_register()`，逐个调 `z42_register_type(<T as Z42Type>::descriptor())` |
+| `#[z42::methods(module=, name=)]` | 每方法一个 `extern "C"` 壳 + `Z42MethodDesc` 条目；合成 `alloc` / `dealloc` / `ctor` / `dtor`；拼出 `static Z42TypeDescriptor` |
+| `z42::module! { name:, types: [..] }` | `#[no_mangle] extern "C" fn <name>_register()`，逐个调 `z42_type_register(<T as Z42Type>::descriptor())` |
 | `#[derive(Z42Type)]` | **占位**：展开成 `compile_error!` |
 | `#[z42::trait_impl]` | **占位**：展开成 `compile_error!` |
 
@@ -121,7 +121,7 @@ token 的 `syn::Error`。渲染出的签名串必须与 `dispatch::parse_signatu
 
 ```
 native 库                      z42vm
-  <libname>_register()  ──▶  exports::z42_register_type
+  <libname>_register()  ──▶  exports::z42_type_register
                                ↓  校验 abi_version
                              registry::RegisteredType::from_descriptor
                                ↓  读 methods[]，逐个 parse_signature
@@ -133,7 +133,7 @@ native 库                      z42vm
 
 要点：
 
-- **签名在注册期就解析完**。签名串写错在 `z42_register_type` 处失败（返回 `NULL` + 写 thread-local
+- **签名在注册期就解析完**。签名串写错在 `z42_type_register` 处失败（返回 `NULL` + 写 thread-local
   last-error 槽），不会拖到调用时才炸。`Cif` 预建也让调用路径上没有签名解析开销。
 - **`(module, type)` 重复注册直接拒绝**（返回 `false`），不做覆盖——避免"后注册的静默赢"。
 - **描述符指针只留作诊断**。`RegisteredType` 注册完就不再回读 `descriptor_ptr` 指向的内存；调用方必须

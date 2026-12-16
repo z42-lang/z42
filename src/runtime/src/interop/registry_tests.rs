@@ -5,7 +5,7 @@ use std::os::raw::c_void;
 use std::ptr;
 
 use z42_abi::{
-    Z42MethodDesc, Z42TypeDescriptor_v1, Z42_ABI_VERSION, Z42_METHOD_FLAG_VIRTUAL,
+    Z42MethodDesc, Z42TypeDescriptor, Z42_ABI_VERSION, Z42_METHOD_FLAG_VIRTUAL,
 };
 
 use super::registry::RegisteredType;
@@ -28,7 +28,7 @@ struct DescStorage {
     methods: Vec<Z42MethodDesc>,
 }
 
-fn build_descriptor() -> (Z42TypeDescriptor_v1, Box<DescStorage>) {
+fn build_descriptor() -> (Z42TypeDescriptor, Box<DescStorage>) {
     let mut storage = Box::new(DescStorage {
         module:    CString::new("tests").unwrap(),
         type_name: CString::new("Probe").unwrap(),
@@ -43,9 +43,12 @@ fn build_descriptor() -> (Z42TypeDescriptor_v1, Box<DescStorage>) {
         flags: Z42_METHOD_FLAG_VIRTUAL,
         reserved: 0,
     });
-    let desc = Z42TypeDescriptor_v1 {
+    let desc = Z42TypeDescriptor {
         abi_version:    Z42_ABI_VERSION,
+        struct_size: std::mem::size_of::<Z42TypeDescriptor>() as u32,
         flags:          0,
+
+        reserved: 0,
         module_name:    storage.module.as_ptr(),
         type_name:      storage.type_name.as_ptr(),
         instance_size:  8,

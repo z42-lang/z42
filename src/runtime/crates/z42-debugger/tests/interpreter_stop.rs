@@ -2,7 +2,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::time::Duration;
-use z42::components::abi::{register_static_component, DEBUGGER_COMPONENT};
+use z42::components::abi::{register_static_component, Z42_COMPONENT_ID_DEBUGGER};
 use z42::components::bridge::{debugger_backend, prepare_debugger, VmContext};
 use z42::host::{DebugRegisterValue, DebugStopReason, LoadOptions, LoadedProgram, DebugStepMode};
 use z42::metadata::{Function, Module};
@@ -459,12 +459,12 @@ fn register_debugger() {
     static REGISTRATION: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     REGISTRATION.get_or_init(|| unsafe {
         register_static_component(
-            z42::components::abi::INTERP_COMPONENT,
+            z42::components::abi::Z42_COMPONENT_ID_INTERP,
             z42_interp::z42_interp_init,
         )
         .unwrap();
         register_static_component(
-            DEBUGGER_COMPONENT,
+            Z42_COMPONENT_ID_DEBUGGER,
             z42_debugger::component::z42_debugger_init,
         )
         .unwrap();

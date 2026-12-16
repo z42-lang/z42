@@ -13,11 +13,11 @@ fn failure(mode: ExecMode, options: BackendOptions) -> String {
 #[test]
 fn interpreter_mode_installs_only_the_baseline_and_workers_share_it() {
     let program = load(ExecMode::Interp, BackendOptions::default()).unwrap();
-    assert_eq!(component_ids(program.context()), [INTERP_COMPONENT]);
+    assert_eq!(component_ids(program.context()), [Z42_COMPONENT_ID_INTERP]);
     assert!(execution_registered(program.context(), ExecMode::Interp));
     assert!(crate::exec::current_tier(program.context()).is_none());
     let worker = VmContext::new_with_core(program.context().core_arc());
-    assert_eq!(component_ids(&worker), [INTERP_COMPONENT]);
+    assert_eq!(component_ids(&worker), [Z42_COMPONENT_ID_INTERP]);
     assert!(execution_registered(&worker, ExecMode::Interp));
     assert!(crate::exec::current_tier(&worker).is_none());
 }
@@ -38,7 +38,7 @@ fn missing_debugger_library_reports_the_debugger_source() {
     let error = super::backends::select(
         ComponentOptions::default(),
         &BackendSource::Dynamic(missing),
-        DEBUGGER_COMPONENT,
+        Z42_COMPONENT_ID_DEBUGGER,
         "debugger",
         &Default::default(),
     ).err().expect("missing debugger must fail");

@@ -62,9 +62,9 @@ typedef struct {
 static int32_t resolve_smoke_file(const Z42FileRequest* request,
                                   Z42FileWriter* writer, void* user_data) {
     SmokeFiles* files = user_data;
-    if (request->kind == Z42_FILE_ZPKG && strcmp(request->file_name, "hello.zpkg") == 0) {
-        return z42_file_write(writer, files->app, files->size) == Z42_HOST_OK
-            ? Z42_FILE_FOUND : Z42_FILE_ERROR;
+    if (request->kind == Z42_FILE_KIND_ZPKG && strcmp(request->file_name, "hello.zpkg") == 0) {
+        return z42_host_file_write(writer, files->app, files->size) == Z42_HOST_OK
+            ? Z42_FILE_STATUS_FOUND : Z42_FILE_STATUS_ERROR;
     }
     return test_resolve_file(request, writer, &files->libraries);
 }
@@ -82,7 +82,7 @@ static Z42HostConfig mkcfg(TestFileResolver* files) {
 
 int main(int argc, char** argv) {
 #ifdef Z42_STATIC_LINK
-    if (z42_linked_components_init() != 0) { return 1; }
+    if (z42_component_init_linked() != Z42_COMPONENT_STATUS_OK) { return 1; }
 #endif
 
     if (argc != 4) {
@@ -92,7 +92,7 @@ int main(int argc, char** argv) {
     const char* hello_path = argv[1];
     const char* multi_path = argv[2];
     const char* libs_dir   = argv[3];
-    TestFileResolver files = { libs_dir, z42_file_write };
+    TestFileResolver files = { libs_dir, z42_host_file_write };
 
     long hl = 0, ml = 0;
     unsigned char* hb = read_file(hello_path, &hl);

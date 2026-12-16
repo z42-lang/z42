@@ -13,7 +13,7 @@ use z42_abi::Z42Value;
 use crate::object::Value;
 use super::dispatch::{
     self, SigType, Z42_VALUE_TAG_BOOL, Z42_VALUE_TAG_F64, Z42_VALUE_TAG_I64,
-    Z42_VALUE_TAG_NATIVEPTR, Z42_VALUE_TAG_NULL,
+    Z42_VALUE_TAG_NATIVE_PTR, Z42_VALUE_TAG_NULL,
 };
 
 pub(crate) use crate::exec::native_call_services::NativeCallError as MarshalErr;
@@ -129,7 +129,7 @@ pub(crate) fn z42_to_value(z: &Z42Value, source: &SigType) -> Result<Value> {
         (Z42_VALUE_TAG_I64, _) => Ok(Value::I64(z.payload as i64)),
         (Z42_VALUE_TAG_F64, _) => Ok(Value::F64(f64::from_bits(z.payload))),
         (Z42_VALUE_TAG_BOOL, _) => Ok(Value::Bool(z.payload != 0)),
-        (Z42_VALUE_TAG_NATIVEPTR, _) => {
+        (Z42_VALUE_TAG_NATIVE_PTR, _) => {
             // C2 stores native pointers as Value::I64; C5 will introduce
             // a typed wrapper.
             Ok(Value::I64(z.payload as i64))

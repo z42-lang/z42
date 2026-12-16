@@ -5,7 +5,7 @@ use std::os::raw::c_void;
 
 use super::dispatch::{
     self, build_cif, parse_signature, SigType, Z42_VALUE_TAG_BOOL, Z42_VALUE_TAG_F64,
-    Z42_VALUE_TAG_I64, Z42_VALUE_TAG_NATIVEPTR, Z42_VALUE_TAG_NULL,
+    Z42_VALUE_TAG_I64, Z42_VALUE_TAG_NATIVE_PTR, Z42_VALUE_TAG_NULL,
 };
 use z42_abi::Z42Value;
 
@@ -125,7 +125,7 @@ fn pointer_return_yields_native_ptr_tag() {
         dispatch::call(&cif, returns_ptr as *mut c_void, &args, &[SigType::I64], &SigType::Ptr)
     }
     .unwrap();
-    assert_eq!(r.tag, Z42_VALUE_TAG_NATIVEPTR);
+    assert_eq!(r.tag, Z42_VALUE_TAG_NATIVE_PTR);
     assert_eq!(r.payload, 0xDEAD_BEEF);
 }
 

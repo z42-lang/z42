@@ -48,7 +48,7 @@ owned pin buffer 在非 native 平台也保留，native 库句柄则活到其他
 │    Host::new() / load_zbc / resolve_entry / invoke          │
 ├─────────────────────────────────────────────────────────────┤
 │  C 宿主 ABI（z42_host.h）                                 │
-│    z42_host_* 与 z42_file_write │
+│    z42_host_* 与 z42_host_file_write │
 └─────────────────────────────────────────────────────────────┘
                               ↓
                           z42 VM
@@ -88,7 +88,7 @@ Rust 和 C 两个适配层共用宿主的私有会话。两者在入口将执行
 `Z42HostRef`、`Z42ModuleRef` 和 `Z42EntryRef` 都是不透明的非零标识，运行时不会解引用它们。
 进程内发出的标识不会复用。即使关闭后马上建立新会话，原句柄也返回 `ERR_NOT_INIT`。
 
-Rust 消费宿主 C 接口时，从 `z42::host` 导入函数及签名中的类型，包括 `Z42HostStatus`、`Z42WriteSink` 和 `Z42Error`。C 调用方通过 `z42_host_last_error` 读取本线程的宿主错误，组件和 native 库的注册操作各自返回登记结果。
+Rust 消费宿主 C 接口时，从 `z42::host` 导入函数及签名中的类型，包括 `Z42HostStatus`、`Z42WriteSinkFn` 和 `Z42Error`。C 调用方通过 `z42_host_last_error` 读取本线程的宿主错误，组件和 native 库的注册操作各自返回登记结果。
 
 - 加载程序、验证新 VFS 时先取得会话快照，再在锁外执行 I/O 和回调。取回写锁时只有当前会话仍匹配才发布结果。
 - 入口查找与登记在同一临界区完成，仅检查已装配程序的入口索引。

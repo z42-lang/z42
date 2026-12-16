@@ -25,6 +25,17 @@ macro_rules! id_type {
             pub const fn new(value: u128) -> Self {
                 Self(value.to_be_bytes())
             }
+            /// Construct a NUL-padded 16-byte ASCII identifier at compile time.
+            pub const fn from_ascii(tag: &[u8]) -> Self {
+                assert!(tag.len() <= 16, "ABI identifier tag exceeds 16 bytes");
+                let mut bytes = [0u8; 16];
+                let mut i = 0;
+                while i < tag.len() {
+                    bytes[i] = tag[i];
+                    i += 1;
+                }
+                Self(bytes)
+            }
         }
         impl core::fmt::Display for $name {
             fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -57,14 +68,14 @@ impl ComponentStatus {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ApiHeader {
-    pub version: u32,
-    pub size: u32,
+    pub abi_version: u32,
+    pub struct_size: u32,
 }
 impl ApiHeader {
-    pub const fn of<T>(version: u32) -> Self {
+    pub const fn of<T>(abi_version: u32) -> Self {
         Self {
-            version,
-            size: core::mem::size_of::<T>() as u32,
+            abi_version,
+            struct_size: core::mem::size_of::<T>() as u32,
         }
     }
 }
@@ -153,11 +164,11 @@ pub struct ServiceLocator {
     ) -> ComponentStatus,
 }
 
-pub type ComponentInit = unsafe extern "C" fn() -> *const ComponentDescriptor;
-pub type CreateVm =
+pub type ComponentInitFn = unsafe extern "C" fn() -> *const ComponentDescriptor;
+pub type CreateVmFn =
     unsafe extern "C" fn(*const ServiceLocator, VmHandle, *mut InstanceHandle) -> ComponentStatus;
-pub type DestroyVm = unsafe extern "C" fn(InstanceHandle);
-pub type QueryInterface =
+pub type DestroyVmFn = unsafe extern "C" fn(InstanceHandle);
+pub type QueryInterfaceFn =
     unsafe extern "C" fn(InstanceHandle, InterfaceId, u32, *mut AbiInterfaceRef) -> ComponentStatus;
 
 /// Immutable factory descriptor exported by `z42_<name>_init`. All pointer spans
@@ -173,9 +184,9 @@ pub struct ComponentDescriptor {
     pub id: ComponentId,
     pub dependencies: IdSpan,
     pub interfaces: InterfaceSpan,
-    pub create_vm: Option<CreateVm>,
-    pub destroy_vm: Option<DestroyVm>,
-    pub query_interface: Option<QueryInterface>,
+    pub create_vm: Option<CreateVmFn>,
+    pub destroy_vm: Option<DestroyVmFn>,
+    pub query_interface: Option<QueryInterfaceFn>,
 }
 // Descriptors are immutable; registering their factories is unsafe and requires all
 // spans/callbacks to satisfy the contract above. They retain no mutable VM state.
@@ -183,8 +194,8 @@ unsafe impl Sync for ComponentDescriptor {}
 
 // ── Execution engine components & generic engine APIs ───────────────────────
 
-pub const INTERP_COMPONENT: ComponentId = ComponentId::new(0x7a34322e696e746572702e7631000000);
-pub const JIT_COMPONENT: ComponentId = ComponentId::new(0x7a34322e6a69742e7631000000000000);
+pub const Z42_COMPONENT_ID_INTERP: ComponentId = ComponentId::from_ascii(b"z42.interp.v1");
+pub const Z42_COMPONENT_ID_JIT: ComponentId = ComponentId::from_ascii(b"z42.jit.v1");
 
 /// Generic optimizing-tier execution engine interface (maps 1:1 to `ExecutionRole::Optimizing`).
 ///
@@ -243,8 +254,7 @@ pub struct OptimizingEngineApi {
     ) -> AbiTryStatus,
 }
 unsafe impl ComponentInterface for OptimizingEngineApi {
-    // ASCII "z42.eng.opt.v1\0\0"
-    const ID: InterfaceId = InterfaceId::new(0x7a34322e656e672e6f70742e76310000);
+    const ID: InterfaceId = InterfaceId::from_ascii(b"z42.eng.opt.v1");
     const VERSION: u32 = 1;
 }
 
@@ -308,15 +318,14 @@ pub struct BaselineEngineApi {
     ) -> ComponentStatus,
 }
 unsafe impl ComponentInterface for BaselineEngineApi {
-    // ASCII "z42.eng.base.v1\0"
-    const ID: InterfaceId = InterfaceId::new(0x7a34322e656e672e626173652e763100);
+    const ID: InterfaceId = InterfaceId::from_ascii(b"z42.eng.base.v1");
     const VERSION: u32 = 2;
 }
 
 // ── Profiler component ──────────────────────────────────────────────────────
 
 /// Optional diagnostics implementation. Communicates with Core strictly over pure C ABI.
-pub const PROFILER_COMPONENT: ComponentId = ComponentId::new(0x7a34322e70726f66696c65722e763100);
+pub const Z42_COMPONENT_ID_PROFILER: ComponentId = ComponentId::from_ascii(b"z42.profiler.v1");
 
 /// Opaque captured heap snapshot handle owned by Core until `ProfilerApi::snapshot_destroy`.
 pub type HeapSnapshotHandle = *mut c_void;
@@ -324,10 +333,10 @@ pub type HeapSnapshotHandle = *mut c_void;
 pub type RetentionGraphHandle = *mut c_void;
 
 /// Callback receiving a UTF-8 error message before an error status returns.
-pub type ProfilerErrorCallback =
+pub type ProfilerErrorFn =
     unsafe extern "C" fn(ctx: *mut c_void, msg_ptr: *const u8, msg_len: usize);
 /// Callback receiving each direct retainer from `ProfilerApi::retention_direct_referrers`.
-pub type ProfilerRetainerVisitor = unsafe extern "C" fn(
+pub type ProfilerRetainerFn = unsafe extern "C" fn(
     ctx: *mut c_void,
     kind: u8,
     type_name_ptr: *const u8,
@@ -335,7 +344,7 @@ pub type ProfilerRetainerVisitor = unsafe extern "C" fn(
     id: usize,
 );
 /// Callback receiving each retaining root kind from `ProfilerApi::retention_retaining_roots`.
-pub type ProfilerRootVisitor = unsafe extern "C" fn(ctx: *mut c_void, root_kind: u8);
+pub type ProfilerRootFn = unsafe extern "C" fn(ctx: *mut c_void, root_kind: u8);
 
 /// Wire node kind for `ProfilerApi::snapshot_add_node`.
 #[repr(u8)]
@@ -387,18 +396,18 @@ pub struct ProfilerApi {
         backend: ProfilerHandle,
         path_ptr: *const u8,
         path_len: usize,
-        err_cb: ProfilerErrorCallback,
+        err_cb: ProfilerErrorFn,
         err_ctx: *mut c_void,
     ) -> ComponentStatus,
     pub flush_trace: unsafe extern "C" fn(
         backend: ProfilerHandle,
         path_ptr: *const u8,
         path_len: usize,
-        err_cb: ProfilerErrorCallback,
+        err_cb: ProfilerErrorFn,
         err_ctx: *mut c_void,
     ) -> ComponentStatus,
 
-    pub snapshot_begin: unsafe extern "C" fn() -> HeapSnapshotHandle,
+    pub snapshot_create: unsafe extern "C" fn() -> HeapSnapshotHandle,
     pub snapshot_add_node: unsafe extern "C" fn(
         snapshot: HeapSnapshotHandle,
         heap_id: usize,
@@ -423,12 +432,12 @@ pub struct ProfilerApi {
         path_ptr: *const u8,
         path_len: usize,
         out_bytes: *mut i64,
-        err_cb: ProfilerErrorCallback,
+        err_cb: ProfilerErrorFn,
         err_ctx: *mut c_void,
     ) -> ComponentStatus,
     pub snapshot_destroy: unsafe extern "C" fn(snapshot: HeapSnapshotHandle),
 
-    pub retention_begin: unsafe extern "C" fn() -> RetentionGraphHandle,
+    pub retention_create: unsafe extern "C" fn() -> RetentionGraphHandle,
     pub retention_add_edge: unsafe extern "C" fn(
         graph: RetentionGraphHandle,
         child_id: usize,
@@ -442,19 +451,19 @@ pub struct ProfilerApi {
     pub retention_direct_referrers: unsafe extern "C" fn(
         graph: RetentionGraphHandle,
         target_id: usize,
-        visitor: ProfilerRetainerVisitor,
+        visitor: ProfilerRetainerFn,
         visitor_ctx: *mut c_void,
     ),
     pub retention_retaining_roots: unsafe extern "C" fn(
         graph: RetentionGraphHandle,
         target_id: usize,
-        visitor: ProfilerRootVisitor,
+        visitor: ProfilerRootFn,
         visitor_ctx: *mut c_void,
     ),
     pub retention_destroy: unsafe extern "C" fn(graph: RetentionGraphHandle),
 }
 unsafe impl ComponentInterface for ProfilerApi {
-    const ID: InterfaceId = InterfaceId::new(0x7a34322e70726f66696c652e61706900);
+    const ID: InterfaceId = InterfaceId::from_ascii(b"z42.prof.api.v1");
     const VERSION: u32 = 4;
 }
 
@@ -466,7 +475,7 @@ pub const CABI_COMPONENT_BUILD_ID: [u8; 32] = *b"z42.component.cabi.v1\0\0\0\0\0
 // ── Debugger component ──────────────────────────────────────────────────────
 
 /// Optional debugger factory. Communicates with Core strictly over pure C ABI.
-pub const DEBUGGER_COMPONENT: ComponentId = ComponentId::new(0x7a34322e64656275676765722e763100);
+pub const Z42_COMPONENT_ID_DEBUGGER: ComponentId = ComponentId::from_ascii(b"z42.debugger.v1");
 
 /// Opaque debugger controller owned by Core until `DebuggerApi::controller_destroy`.
 pub type DebuggerControllerHandle = *mut c_void;
@@ -477,7 +486,7 @@ pub type DebugSnapshotHandle = *mut c_void;
 /// Destructor callback supplied by Core to release a `DebugSnapshotHandle`.
 pub type DebugSnapshotDropFn = unsafe extern "C" fn(DebugSnapshotHandle);
 /// Callback invoked once per active thread ID inside `DebuggerApi::controller_threads`.
-pub type DebugThreadVisitor = unsafe extern "C" fn(ctx: *mut c_void, thread_id: u64);
+pub type DebugThreadFn = unsafe extern "C" fn(ctx: *mut c_void, thread_id: u64);
 
 /// Wire encoding for stop reasons returned across `DebuggerApi` (`0` = no stop).
 #[repr(u32)]
@@ -531,7 +540,7 @@ pub struct DebuggerApi {
     pub header: ApiHeader,
     pub create_backend: unsafe extern "C" fn() -> DebuggerHandle,
     pub destroy_backend: unsafe extern "C" fn(backend: DebuggerHandle),
-    pub open_session:
+    pub controller_create:
         unsafe extern "C" fn(backend: DebuggerHandle) -> DebuggerControllerHandle,
     pub is_enabled: unsafe extern "C" fn(backend: DebuggerHandle) -> u8,
     pub stop_reason: unsafe extern "C" fn(
@@ -564,7 +573,7 @@ pub struct DebuggerApi {
     pub controller_resume_all: unsafe extern "C" fn(controller: DebuggerControllerHandle),
     pub controller_threads: unsafe extern "C" fn(
         controller: DebuggerControllerHandle,
-        visitor: DebugThreadVisitor,
+        visitor: DebugThreadFn,
         visitor_ctx: *mut c_void,
     ),
     pub controller_request_thread_pause:
@@ -581,7 +590,7 @@ pub struct DebuggerApi {
     pub stop_arm_step: unsafe extern "C" fn(stop: DebuggerStopHandle, mode: u32),
 }
 unsafe impl ComponentInterface for DebuggerApi {
-    const ID: InterfaceId = InterfaceId::new(0x7a34322e64656275672e6170692e7631);
+    const ID: InterfaceId = InterfaceId::from_ascii(b"z42.debug.api.v1");
     const VERSION: u32 = 7;
 }
 

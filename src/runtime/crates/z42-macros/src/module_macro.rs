@@ -1,5 +1,5 @@
 //! `z42::module! { name: "...", types: [T1, T2, ...] }` — emits a
-//! `<name>_register()` function that calls `z42_register_type` per type.
+//! `<name>_register()` function that calls `z42_type_register` per type.
 
 use proc_macro::TokenStream;
 use proc_macro2::Span;
@@ -75,7 +75,7 @@ pub fn expand(input: TokenStream) -> TokenStream {
     let calls = parsed.types.iter().map(|ty| {
         quote! {
             unsafe {
-                ::z42_abi::z42_register_type(
+                ::z42_abi::z42_type_register(
                     <#ty as ::z42_rs::traits::Z42Type>::descriptor()
                 );
             }

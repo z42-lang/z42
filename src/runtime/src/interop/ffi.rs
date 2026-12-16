@@ -11,7 +11,7 @@ use std::os::raw::c_char;
 use std::ptr;
 use std::sync::Arc;
 
-use z42_abi::{Z42Error, Z42TypeDescriptor_v1, Z42TypeOpaque, Z42TypeRef};
+use z42_abi::{Z42Error, Z42Type, Z42TypeDescriptor, Z42TypeRef};
 
 use super::error::{self, TYPE_REGISTRATION_FAILURE};
 use super::registry::RegisteredType;
@@ -24,43 +24,41 @@ use crate::exec::current_vm;
 
 const NULL_TYPE_REF: Z42TypeRef = Z42TypeRef(ptr::null_mut());
 
-/// `Z42TypeRef` is a stable handle. We treat the raw pointer as a key into
-/// a per-VM type table; for C2 we just leak `Rc::into_raw(ty)` so the
-/// pointer stays alive as long as the VM holds the `Rc` clone.
+/// `Z42TypeRef` is a stable handle pointing to the VM-owned `Arc<RegisteredType>`.
 fn type_ref_from_rc(ty: &Arc<RegisteredType>) -> Z42TypeRef {
-    let ptr = Arc::as_ptr(ty) as *mut Z42TypeOpaque;
+    let ptr = Arc::as_ptr(ty) as *mut Z42Type;
     Z42TypeRef(ptr)
 }
 
-// ── z42_register_type ────────────────────────────────────────────────────
+// ── z42_type_register ────────────────────────────────────────────────────
 
 /// Register a native type with the currently active VM. Returns a non-NULL
 /// [`Z42TypeRef`] on success or `NULL` on failure (consult
-/// [`z42_last_error`]).
+/// [`z42_type_last_error`]).
 ///
 /// # Safety
 /// Caller must guarantee `desc` is a valid pointer to a
-/// `Z42TypeDescriptor_v1` whose strings live for the VM's lifetime.
+/// `Z42TypeDescriptor` whose strings live for the VM's lifetime.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn z42_register_type(
-    desc: *const Z42TypeDescriptor_v1,
+pub unsafe extern "C" fn z42_type_register(
+    desc: *const Z42TypeDescriptor,
 ) -> Z42TypeRef {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
         register_type_inner(desc)
     })) {
         Ok(r) => r,
         Err(_) => {
-            error::set(TYPE_REGISTRATION_FAILURE, "panic across z42_register_type FFI boundary");
+            error::set(TYPE_REGISTRATION_FAILURE, "panic across z42_type_register FFI boundary");
             NULL_TYPE_REF
         }
     }
 }
 
-unsafe fn register_type_inner(desc: *const Z42TypeDescriptor_v1) -> Z42TypeRef {
+unsafe fn register_type_inner(desc: *const Z42TypeDescriptor) -> Z42TypeRef {
     error::clear();
 
     let Some(vm) = current_vm() else {
-        error::set(TYPE_REGISTRATION_FAILURE, "z42_register_type called outside an active z42 VM context");
+        error::set(TYPE_REGISTRATION_FAILURE, "z42_type_register called outside an active z42 VM context");
         return NULL_TYPE_REF;
     };
 
@@ -101,10 +99,10 @@ unsafe fn register_type_inner(desc: *const Z42TypeDescriptor_v1) -> Z42TypeRef {
     type_ref_from_rc(&arc)
 }
 
-// ── z42_resolve_type ─────────────────────────────────────────────────────
+// ── z42_type_resolve ─────────────────────────────────────────────────────
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn z42_resolve_type(
+pub unsafe extern "C" fn z42_type_resolve(
     module: *const c_char,
     type_name: *const c_char,
 ) -> Z42TypeRef {
@@ -113,7 +111,7 @@ pub unsafe extern "C" fn z42_resolve_type(
     })) {
         Ok(r) => r,
         Err(_) => {
-            error::set(TYPE_REGISTRATION_FAILURE, "panic across z42_resolve_type FFI boundary");
+            error::set(TYPE_REGISTRATION_FAILURE, "panic across z42_type_resolve FFI boundary");
             NULL_TYPE_REF
         }
     }
@@ -143,15 +141,15 @@ unsafe fn resolve_type_inner(module: *const c_char, type_name: *const c_char) ->
     }
 }
 
-// ── z42_last_error ───────────────────────────────────────────────────────
+// ── z42_type_last_error ──────────────────────────────────────────────────
 
 #[unsafe(no_mangle)]
-pub extern "C" fn z42_last_error() -> Z42Error {
+pub extern "C" fn z42_type_last_error() -> Z42Error {
     match std::panic::catch_unwind(error::last) {
         Ok(e) => e,
         Err(_) => Z42Error {
             code: TYPE_REGISTRATION_FAILURE,
-            message: c"panic across z42_last_error FFI boundary".as_ptr(),
+            message: c"panic across z42_type_last_error FFI boundary".as_ptr(),
         },
     }
 }

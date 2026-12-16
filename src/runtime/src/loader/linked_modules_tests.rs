@@ -1,10 +1,10 @@
 use super::*;
 use z42_abi::module as abi;
 
-extern "C" fn first() -> *const abi::Module {
+extern "C" fn first() -> *const abi::Z42NativeModule {
     std::ptr::null()
 }
-extern "C" fn second() -> *const abi::Module {
+extern "C" fn second() -> *const abi::Z42NativeModule {
     std::ptr::null()
 }
 
@@ -30,7 +30,7 @@ fn static_module_registration_is_lazy_idempotent_and_rejects_conflicts() {
 fn linked_source_policy_is_checked_without_invoking_module_entry() {
     use super::super::{NativeLoading, NativeOrigin};
     static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    extern "C" fn counted() -> *const abi::Module {
+    extern "C" fn counted() -> *const abi::Z42NativeModule {
         CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         std::ptr::null()
     }

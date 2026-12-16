@@ -3,7 +3,7 @@
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
-use super::abi::{ComponentInterface, AbiInterfaceRef, ProfilerApi, PROFILER_COMPONENT};
+use super::abi::{ComponentInterface, AbiInterfaceRef, ProfilerApi, Z42_COMPONENT_ID_PROFILER};
 use crate::diagnostics::retention::{direct_referrers, retaining_roots, RetainerKind};
 use crate::exec::frames::VmFrame;
 use crate::gc::walk::RootKind;
@@ -153,7 +153,7 @@ fn cabi_profiler_reports_direct_referrers_and_retaining_roots() {
 #[test]
 fn cabi_profiler_samples_call_stack_and_flushes_folded_and_trace() {
     let desc = unsafe { &*z42_profiler::component::z42_profiler_init() };
-    assert_eq!(desc.id, PROFILER_COMPONENT);
+    assert_eq!(desc.id, Z42_COMPONENT_ID_PROFILER);
     let query = desc.query_interface.unwrap();
     let mut iref = AbiInterfaceRef::NONE;
     let status = unsafe { query(std::ptr::null_mut(), ProfilerApi::ID, ProfilerApi::VERSION, &mut iref) };

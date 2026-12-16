@@ -43,9 +43,9 @@ typedef Z42HostStatus (*Resolve)(Z42HostRef, Z42ModuleRef, const char*, Z42Entry
 typedef Z42HostStatus (*Invoke)(Z42EntryRef, const Z42Value*, size_t, Z42Value*);
 typedef Z42HostStatus (*Shutdown)(Z42HostRef);
 typedef Z42Error (*LastError)(Z42HostRef);
-typedef uint32_t (*Register)(Z42ComponentId, Z42ComponentInit);
+typedef Z42ComponentStatus (*Register)(Z42ComponentId, Z42ComponentInitFn);
 #define REQUIRE(condition) do { if (!(condition)) { fprintf(stderr, "C host check failed at line %d: %s\n", __LINE__, #condition); return 1; } } while (0)
-typedef uint32_t (*RegisterNative)(const char*, Z42NativeModuleEntry);
+typedef Z42NativeStatus (*RegisterNative)(const char*, Z42NativeModuleEntryFn);
 struct Api { RegisterNative native; Initialize initialize; Load load; Resolve resolve; Invoke invoke;
     Shutdown shutdown; LastError error; Register reg; TestFileWrite write; };
 static const Z42ComponentDescriptor* conflicting_factory(void) { return NULL; }
@@ -119,7 +119,7 @@ int main(int argc, char** argv) {
 #define BIND(field, type, name) api.field = (type)SYMBOL(library, name); if (!api.field) return 1
     REQUIRE(SYMBOL(library, "z42_host_register_static_component") == NULL);
     BIND(native, RegisterNative, "z42_native_register_static");
-    BIND(write, TestFileWrite, "z42_file_write");
+    BIND(write, TestFileWrite, "z42_host_file_write");
     BIND(initialize, Initialize, "z42_host_initialize");
     BIND(load, Load, "z42_host_load_bytes");
     BIND(resolve, Resolve, "z42_host_resolve_entry");
@@ -127,44 +127,44 @@ int main(int argc, char** argv) {
     BIND(shutdown, Shutdown, "z42_host_shutdown");
     BIND(error, LastError, "z42_host_last_error");
     BIND(reg, Register, "z42_component_register_static");
-    typedef int (*LinkedInit)(void);
-    LinkedInit linked_init = (LinkedInit)SYMBOL(library, "z42_linked_components_init");
-    if (!linked_init || linked_init() != 0) return 1;
+    typedef Z42ComponentStatus (*LinkedInit)(void);
+    LinkedInit linked_init = (LinkedInit)SYMBOL(library, "z42_component_init_linked");
+    if (!linked_init || linked_init() != Z42_COMPONENT_STATUS_OK) return 1;
 #else
     api = (struct Api){ z42_native_register_static, z42_host_initialize, z42_host_load_bytes, z42_host_resolve_entry,
-        z42_host_invoke, z42_host_shutdown, z42_host_last_error, z42_component_register_static, z42_file_write };
+        z42_host_invoke, z42_host_shutdown, z42_host_last_error, z42_component_register_static, z42_host_file_write };
     (void)conflicting_factory;
 #ifdef Z42_STATIC_DEBUG
-    REQUIRE(api.reg(Z42_COMPONENT_INTERP, tracked_interp) == Z42_COMPONENT_OK);
-    REQUIRE(api.reg(Z42_COMPONENT_DEBUGGER, z42_debugger_init) == Z42_COMPONENT_OK);
+    REQUIRE(api.reg(Z42_COMPONENT_ID_INTERP, tracked_interp) == Z42_COMPONENT_STATUS_OK);
+    REQUIRE(api.reg(Z42_COMPONENT_ID_DEBUGGER, z42_debugger_init) == Z42_COMPONENT_STATUS_OK);
 #elif defined(Z42_COMPONENT_HAS_INTERP)
-    REQUIRE(api.reg(Z42_COMPONENT_INTERP, z42_interp_init) == Z42_COMPONENT_OK);
+    REQUIRE(api.reg(Z42_COMPONENT_ID_INTERP, z42_interp_init) == Z42_COMPONENT_STATUS_OK);
 #endif
 #ifdef Z42_COMPONENT_HAS_JIT
-    if (api.reg(Z42_COMPONENT_JIT, NULL) != Z42_COMPONENT_INVALID_ARGUMENT) return 1;
-    if (api.reg(Z42_COMPONENT_JIT, z42_jit_init) != Z42_COMPONENT_OK) return 1;
-    if (api.reg(Z42_COMPONENT_JIT, z42_jit_init) != Z42_COMPONENT_OK) return 1;
-    if (api.reg(Z42_COMPONENT_JIT, conflicting_factory) != Z42_COMPONENT_ERROR) return 1;
+    if (api.reg(Z42_COMPONENT_ID_JIT, NULL) != Z42_COMPONENT_STATUS_INVALID_ARGUMENT) return 1;
+    if (api.reg(Z42_COMPONENT_ID_JIT, z42_jit_init) != Z42_COMPONENT_STATUS_OK) return 1;
+    if (api.reg(Z42_COMPONENT_ID_JIT, z42_jit_init) != Z42_COMPONENT_STATUS_OK) return 1;
+    if (api.reg(Z42_COMPONENT_ID_JIT, conflicting_factory) != Z42_COMPONENT_STATUS_ERROR) return 1;
 #endif
 #ifdef Z42_COMPONENT_HAS_PROFILER
-    REQUIRE(api.reg(Z42_COMPONENT_PROFILER, NULL) == Z42_COMPONENT_INVALID_ARGUMENT);
-    REQUIRE(api.reg(Z42_COMPONENT_PROFILER, z42_profiler_init) == Z42_COMPONENT_OK);
-    REQUIRE(api.reg(Z42_COMPONENT_PROFILER, z42_profiler_init) == Z42_COMPONENT_OK);
-    REQUIRE(api.reg(Z42_COMPONENT_PROFILER, conflicting_factory) == Z42_COMPONENT_ERROR);
+    REQUIRE(api.reg(Z42_COMPONENT_ID_PROFILER, NULL) == Z42_COMPONENT_STATUS_INVALID_ARGUMENT);
+    REQUIRE(api.reg(Z42_COMPONENT_ID_PROFILER, z42_profiler_init) == Z42_COMPONENT_STATUS_OK);
+    REQUIRE(api.reg(Z42_COMPONENT_ID_PROFILER, z42_profiler_init) == Z42_COMPONENT_STATUS_OK);
+    REQUIRE(api.reg(Z42_COMPONENT_ID_PROFILER, conflicting_factory) == Z42_COMPONENT_STATUS_ERROR);
 #endif
 #ifdef Z42_COMPONENT_HAS_COMPRESSION
-    REQUIRE(api.native("z42_compression", z42_compression_module) == Z42_NATIVE_OK);
-    REQUIRE(api.native("z42_compression", z42_compression_module) == Z42_NATIVE_OK);
-    REQUIRE(api.native("z42_compression", empty_module) == Z42_NATIVE_ERROR);
+    REQUIRE(api.native("z42_compression", z42_compression_module) == Z42_NATIVE_STATUS_OK);
+    REQUIRE(api.native("z42_compression", z42_compression_module) == Z42_NATIVE_STATUS_OK);
+    REQUIRE(api.native("z42_compression", empty_module) == Z42_NATIVE_STATUS_ERROR);
 #endif
 #endif
 #ifdef Z42_COMPONENT_DYNAMIC
     if (argc > 6) REQUIRE(!module_loaded(argv[6]));
     if (argc > 7) REQUIRE(!module_loaded(argv[7]));
 #endif
-    REQUIRE(api.native(NULL, empty_module) == Z42_NATIVE_ERROR);
-    REQUIRE(api.native("z42_compression", NULL) == Z42_NATIVE_ERROR);
-    REQUIRE(api.native("../invalid_library", empty_module) == Z42_NATIVE_ERROR);
+    REQUIRE(api.native(NULL, empty_module) == Z42_NATIVE_STATUS_ERROR);
+    REQUIRE(api.native("z42_compression", NULL) == Z42_NATIVE_STATUS_ERROR);
+    REQUIRE(api.native("../invalid_library", empty_module) == Z42_NATIVE_STATUS_ERROR);
     TestFileResolver files = { argv[3], api.write };
     Z42HostConfig cfg = {0};
     cfg.abi_version = Z42_HOST_ABI_VERSION; cfg.struct_size = sizeof(cfg);

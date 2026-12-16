@@ -5,44 +5,44 @@ struct Host {
     result: Option<Value>,
     error: Option<(String, String)>,
 }
-unsafe fn host<'a>(call: *mut abi::Call) -> &'a mut Host {
+unsafe fn host<'a>(call: *mut abi::Z42NativeCall) -> &'a mut Host {
     unsafe { &mut *(*call).context.cast() }
 }
-unsafe extern "C" fn argument(_: *mut abi::Call, _: usize, _: *mut abi::Value) -> u32 {
-    abi::ERROR
+unsafe extern "C" fn argument(_: *mut abi::Z42NativeCall, _: usize, _: *mut abi::Z42NativeValue) -> u32 {
+    abi::Z42_NATIVE_STATUS_ERROR
 }
-unsafe extern "C" fn returned(call: *mut abi::Call, value: *const abi::Value) -> u32 {
+unsafe extern "C" fn returned(call: *mut abi::Z42NativeCall, value: *const abi::Z42NativeValue) -> u32 {
     unsafe { host(call) }.result = Some(unsafe { decode(&*value) }.unwrap());
-    abi::OK
+    abi::Z42_NATIVE_STATUS_OK
 }
-unsafe extern "C" fn raised(call: *mut abi::Call, class: abi::Text, message: abi::Text) -> u32 {
-    let text = |value: abi::Text| {
+unsafe extern "C" fn raised(call: *mut abi::Z42NativeCall, class: abi::Z42NativeText, message: abi::Z42NativeText) -> u32 {
+    let text = |value: abi::Z42NativeText| {
         String::from_utf8(unsafe { span(value.data, value.len) }.unwrap().to_vec()).unwrap()
     };
     unsafe { host(call) }.error = Some((text(class), text(message)));
-    abi::ERROR
+    abi::Z42_NATIVE_STATUS_ERROR
 }
 unsafe extern "C" fn invoke(
-    _: *mut abi::Call,
-    _: abi::Text,
-    _: *const abi::Value,
+    _: *mut abi::Z42NativeCall,
+    _: abi::Z42NativeText,
+    _: *const abi::Z42NativeValue,
     _: usize,
-    _: *mut abi::Value,
+    _: *mut abi::Z42NativeValue,
 ) -> u32 {
-    abi::THROWN
+    abi::Z42_NATIVE_STATUS_THROWN
 }
 unsafe extern "C" fn resolve(
-    _: *mut abi::Call,
-    _: abi::Text,
-    _: abi::Text,
+    _: *mut abi::Z42NativeCall,
+    _: abi::Z42NativeText,
+    _: abi::Z42NativeText,
     _: *mut *mut c_void,
 ) -> u32 {
-    abi::ERROR
+    abi::Z42_NATIVE_STATUS_ERROR
 }
-const fn api() -> abi::HostApi {
-    abi::HostApi {
-        version: 1,
-        size: std::mem::size_of::<abi::HostApi>() as u32,
+const fn api() -> abi::Z42NativeHostApi {
+    abi::Z42NativeHostApi {
+        abi_version: 1,
+        struct_size: std::mem::size_of::<abi::Z42NativeHostApi>() as u32,
         capabilities: 0,
         argument,
         return_value: returned,
@@ -51,9 +51,9 @@ const fn api() -> abi::HostApi {
         resolve_symbol: resolve,
     }
 }
-static API: abi::HostApi = api();
-fn call(host: &mut Host) -> abi::Call {
-    abi::Call {
+static API: abi::Z42NativeHostApi = api();
+fn call(host: &mut Host) -> abi::Z42NativeCall {
+    abi::Z42NativeCall {
         host: &API,
         context: (host as *mut Host).cast(),
         state: std::ptr::null_mut(),
@@ -69,7 +69,7 @@ fn dispatch_copies_owned_results_and_preserves_unicode_and_scalar_bits() {
             Ok(Value::Strings(vec!["中文".into(), "".into()]))
         })
     };
-    assert_eq!(status, abi::OK);
+    assert_eq!(status, abi::Z42_NATIVE_STATUS_OK);
     assert!(matches!(host.result.take(), Some(Value::Strings(values)) if values == ["中文", ""]));
     for value in [
         Value::Void,
@@ -94,7 +94,7 @@ fn dispatch_copies_owned_results_and_preserves_unicode_and_scalar_bits() {
 
 #[test]
 fn malformed_values_are_rejected_without_reading_bad_spans() {
-    let mut raw = abi::Value::scalar(abi::STR, 0);
+    let mut raw = abi::Z42NativeValue::scalar(abi::Z42_NATIVE_VALUE_STR, 0);
     raw.len = 1;
     assert!(unsafe { decode(&raw) }.is_err());
     raw.len = usize::MAX;
@@ -102,9 +102,9 @@ fn malformed_values_are_rejected_without_reading_bad_spans() {
     raw.data = [0xff].as_ptr();
     raw.len = 1;
     assert!(unsafe { decode(&raw) }.is_err());
-    let nested = abi::Value::scalar(abi::STR_ARRAY, 0);
-    raw.kind = abi::STR_ARRAY;
-    raw.data = (&nested as *const abi::Value).cast();
+    let nested = abi::Z42NativeValue::scalar(abi::Z42_NATIVE_VALUE_STR_ARRAY, 0);
+    raw.kind = abi::Z42_NATIVE_VALUE_STR_ARRAY;
+    raw.data = (&nested as *const abi::Z42NativeValue).cast();
     assert!(
         unsafe { decode(&raw) }.is_err(),
         "nested arrays must be rejected before recursion"
@@ -119,7 +119,7 @@ fn dispatch_contains_panics_preserves_script_exceptions_and_validates_host_abi()
     let mut raw = call(&mut host);
     assert_eq!(
         unsafe { dispatch(&mut raw, |_| panic!("provider panic")) },
-        abi::ERROR
+        abi::Z42_NATIVE_STATUS_ERROR
     );
     assert_eq!(host.error.take().unwrap().1, "panic in native module");
     assert_eq!(
@@ -128,7 +128,7 @@ fn dispatch_contains_panics_preserves_script_exceptions_and_validates_host_abi()
                 Err(Error::new("Std.IO.IOException", "native error"))
             })
         },
-        abi::ERROR
+        abi::Z42_NATIVE_STATUS_ERROR
     );
     assert_eq!(
         host.error.take().unwrap(),
@@ -136,19 +136,19 @@ fn dispatch_contains_panics_preserves_script_exceptions_and_validates_host_abi()
     );
     assert_eq!(
         unsafe { dispatch(&mut raw, |call| call.invoke("Script.Throw", &[])) },
-        abi::THROWN
+        abi::Z42_NATIVE_STATUS_THROWN
     );
     let mut invalid = api();
-    invalid.version = 999;
+    invalid.abi_version = 999;
     raw.host = &invalid;
     assert_eq!(
         unsafe { dispatch(&mut raw, |_| panic!("must not invoke")) },
-        abi::ERROR
+        abi::Z42_NATIVE_STATUS_ERROR
     );
     let prefix = [999_u32, 8];
     raw.host = prefix.as_ptr().cast();
     assert_eq!(
         unsafe { dispatch(&mut raw, |_| panic!("truncated host must be rejected")) },
-        abi::ERROR
+        abi::Z42_NATIVE_STATUS_ERROR
     );
 }
