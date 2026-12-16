@@ -35,7 +35,7 @@ L2 retaining_roots(target)  = 从 target 沿 rev 反向 BFS，收集途经对象
 ```
 
 对象身份用块头地址（`ObjRef::as_ptr` / `ArrRef::as_ptr` as usize）作 key。反向 BFS 用 `visited` 集处理环。
-图构建、查询与纯图逻辑在 `crates/z42-profiler/src/profiler/heap/retention.rs`（`RetentionGraph`）。
+图构建、查询与纯图逻辑在 `crates/z42-profiler/src/heap/retention.rs`（`RetentionGraph`）。
 `PausedHeap` 提供对象、数组和类别根遍历。区域回调在锁内执行，不得重入堆。
 对象和数组分两遍枚举，直接借用区域内的值。
 

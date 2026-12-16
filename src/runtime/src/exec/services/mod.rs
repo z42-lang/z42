@@ -311,6 +311,13 @@ pub(crate) fn decode_outcome(ctx: &VmContext, outcome: AbiExecOutcome) -> anyhow
     }
 }
 
+/// Borrow register `r` from a native frame slice or return an internal error.
+#[inline]
+pub(super) fn reg_ref(regs: &[Value], r: u32) -> anyhow::Result<&Value> {
+    regs.get(r as usize)
+        .ok_or_else(|| anyhow::anyhow!("undefined register %{r}"))
+}
+
 /// Map a `ComponentStatus` into the compact `u8` return code used by direct-bound `*_frame`
 /// helpers (`0 = ok, 1 = thrown, 2 = suspended, 4 = fatal/raw internal error`).
 #[inline(always)]

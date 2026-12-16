@@ -72,6 +72,15 @@
 //! ```compile_fail
 //! use z42::host::module::Z42Module;
 //! ```
+//! ```compile_fail
+//! use z42::host::prepare_profiler;
+//! ```
+//! ```compile_fail
+//! use z42::host::profiler_loaded;
+//! ```
+//! ```compile_fail
+//! use z42::host::write_heap_snapshot;
+//! ```
 //! ```
 //! use z42::host::{z42_host_last_error, z42_host_set_stdout_sink, Z42Error, Z42Host, Z42HostStatus, Z42WriteSink};
 //! use std::ffi::c_void;
@@ -84,7 +93,42 @@ mod c_error;
 mod c_marshal;
 mod session;
 
-pub mod error;
+pub mod error {
+    //! Host ABI status codes returned to C callers.
+
+    /// Status code returned from every `z42_host_*` entry point.
+    ///
+    /// Layout: `i32` to match a plain C enum.
+    #[repr(i32)]
+    #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+    pub enum Z42HostStatus {
+        Ok = 0,
+
+        AlreadyInit = 1,
+        NotInit = 2,
+        BadConfig = 3,
+        FeatureOff = 4,
+
+        BadZbc = 10,
+
+        EntryNotFound = 20,
+        ArgMismatch = 21,
+
+        VmException = 30,
+        /// Fatal VM error (stack overflow): not catchable by z42 code; the VM must
+        /// be shut down. Message = the fatal report with the z42 call stack.
+        Fatal = 31,
+
+        Internal = 99,
+    }
+
+    impl Z42HostStatus {
+        /// Numeric code surfaced through `Z42Error.code`.
+        pub fn as_code(self) -> u32 {
+            self as i32 as u32
+        }
+    }
+}
 /// Rust embedding handles and operations over the shared host session.
 pub mod rust;
 
@@ -97,7 +141,6 @@ pub mod signal {
 }
 
 pub use crate::config::{RuntimeConfig, VmConfig};
-pub use crate::diagnostics::{prepare_profiler, profiler_loaded, write_heap_snapshot};
 pub use crate::loader::{FileKind, FileResolver};
 pub use crate::metadata::Module;
 pub use crate::object::Value;
@@ -108,9 +151,19 @@ pub use crate::vm::program::{default_mode, execution_available, LoadOptions, Loa
 pub use crate::vm::program::{DebugRegisterValue, DebugRegisters, DebugStopReason, DebugThreadId, StepMode};
 pub use crate::vm::VmExtensions;
 pub use z42_zpkg::{image::PackageImage, ExecMode};
-pub use ffi::install_vfs;
 #[cfg(test)]
 pub(crate) use ffi::assert_preserves_last_error;
+
+/// Replace the application's VFS for subsequent loads.
+pub fn install_vfs(vfs: std::sync::Arc<dyn crate::pal::fs::Vfs>) -> Z42HostStatus {
+    match session::current().and_then(|token| session::set_vfs(token, vfs)) {
+        Ok(()) => {
+            c_error::clear_error();
+            Z42HostStatus::Ok
+        }
+        Err(failure) => c_error::set_error(failure.status, format!("install_vfs: {}", failure.message)),
+    }
+}
 
 // C embedding declarations: src/runtime/include/z42_host.h, included by z42.h.
 pub use c_config::{
@@ -118,6 +171,8 @@ pub use c_config::{
     Z42_HOST_ABI_VERSION,
 };
 pub use error::Z42HostStatus;
+#[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
+pub use ffi::z42_host_add_breakpoint;
 pub use ffi::{
     Z42Entry, Z42Host, Z42Module, z42_file_write, z42_host_initialize, z42_host_invoke,
     z42_host_last_error, z42_host_load_bytes, z42_host_resolve_entry, z42_host_run_app,

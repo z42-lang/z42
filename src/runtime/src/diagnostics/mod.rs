@@ -28,10 +28,18 @@
 //! ```compile_fail
 //! use z42::diagnostics::RuntimeObserverRegistry;
 //! ```
+//! ```compile_fail
+//! use z42::diagnostics::retention;
+//! ```
+//! ```compile_fail
+//! fn snap(ctx: &z42::vm::VmContext) { let _ = z42::diagnostics::write_heap_snapshot(ctx, "x"); }
+//! ```
 mod counters;
 pub use counters::{RuntimeCounters, Snapshot as CounterSnapshot, ProfileSnapshot};
 mod crash_report;
 pub(crate) use crash_report::install as install_crash_report;
+#[cfg(feature = "cli")]
+pub(crate) mod log_filter;
 #[cfg(feature = "cli")]
 mod panic_report;
 #[cfg(feature = "cli")]
@@ -43,7 +51,7 @@ pub(crate) use observer::{ModuleLoadEvents, RuntimeObserverRegistry};
 pub use observer::{RuntimeEvent, RuntimeObserver};
 pub(crate) mod sampling;
 pub(crate) use sampling::Sampling;
-pub mod retention;
+pub(crate) mod retention;
 
 use crate::gc::types::PauseHistogram;
 use crate::threads::safepoint::NativeParkGuard;
@@ -151,7 +159,8 @@ pub(crate) fn install_profiler_backend(
 }
 
 /// Check whether this VM already has a profiler installed.
-pub fn profiler_loaded(ctx: &VmContext) -> bool {
+#[cfg(any(test, feature = "shared-core", feature = "jit-test-support"))]
+pub(crate) fn profiler_loaded(ctx: &VmContext) -> bool {
     ctx.core().diagnostics().sampler.is_loaded()
 }
 
@@ -160,7 +169,8 @@ fn profiler(ctx: &VmContext) -> anyhow::Result<&dyn sampling::ProfilerBackend> {
 }
 
 /// Resolve the configured profiler, validating its build and Core identity.
-pub fn prepare_profiler(ctx: &VmContext) -> anyhow::Result<()> {
+#[cfg(any(test, feature = "shared-core", feature = "jit-test-support"))]
+pub(crate) fn prepare_profiler(ctx: &VmContext) -> anyhow::Result<()> {
     profiler(ctx).map(|_| ())
 }
 
@@ -184,7 +194,8 @@ pub(crate) enum HeapSnapshotError {
 }
 
 /// Write a heap snapshot with the configured profiler and return its byte size.
-pub fn write_heap_snapshot(ctx: &VmContext, path: &str) -> anyhow::Result<i64> {
+#[cfg(any(test, feature = "shared-core", feature = "jit-test-support"))]
+pub(crate) fn write_heap_snapshot(ctx: &VmContext, path: &str) -> anyhow::Result<i64> {
     try_write_heap_snapshot(ctx, path).map_err(|error| match error {
         HeapSnapshotError::Unavailable(cause) | HeapSnapshotError::Write(cause) => cause,
     })

@@ -24,10 +24,8 @@ const CORE_MODULES: &[&str] = &[
     "cli", "components", "config", "corelib", "diagnostics", "exec", "gc", "host", "interop", "loader",
     "metadata", "object", "pal", "threads", "vm",
 ];
-/// Tier 2 component crates (export `z42_<name>_init` in `component.rs`).
+/// Tier 2 pure C-ABI component crates (export `z42_<name>_init` in `component.rs`, decoupled from Core & z42-zpkg).
 const BACKENDS: &[&str] = &["z42-interp", "z42-jit", "z42-profiler", "z42-debugger"];
-/// Tier 2 pure C-ABI component crates (must stay completely decoupled from `z42` Core).
-const CABI_BACKENDS: &[&str] = &["z42-debugger", "z42-profiler", "z42-interp", "z42-jit"];
 /// Tier 3 independent C-ABI native module crates (must stay completely decoupled from `z42` Core).
 const NATIVE_MODULES: &[&str] = &["z42-compression", "z42-repl", "z42-crypto"];
 
@@ -99,14 +97,9 @@ const FORBIDDEN_RULES: &[ForbiddenRule] = &[
     },
     ForbiddenRule {
         owners: BACKENDS,
-        targets: &["vm", "host", "cli", "corelib", "interop", "loader", "config"],
-        reason: "component backends access Core through components::bridge and domain contracts only",
-    },
-    ForbiddenRule {
-        owners: CABI_BACKENDS,
         targets: &[
             "cli", "components", "config", "corelib", "diagnostics", "exec", "gc", "host",
-            "interop", "loader", "metadata", "object", "pal", "threads", "vm",
+            "interop", "loader", "metadata", "object", "pal", "threads", "vm", "z42-zpkg",
         ],
         reason: "pure C-ABI component backends communicate with Core strictly over z42-abi",
     },
@@ -145,8 +138,6 @@ struct FileRefs {
     backends: BTreeSet<String>,
     /// Core modules (and `z42-zpkg`) named through crate paths.
     modules: BTreeSet<String>,
-    /// A caller reached through the compatibility namespace for Tier 1 C exports.
-    legacy_interop_exports: bool,
     /// Production `no_mangle` functions exported from this file.
     c_exports: Vec<CExport>,
     /// Public glob re-exports (`pub use ...::*`) found in production code.
@@ -188,8 +179,8 @@ fn native_module_of(rel: &str) -> Option<&'static str> {
 enum Kind {
     /// The core crate: `crate` and the `extern crate self as z42` alias name Core.
     Core,
-    /// A backend crate: `z42::<module>`, or `crate::<module>` through the crate-root rebinding.
-    Backend(&'static str),
+    /// A pure C-ABI backend crate: `crate::*` is local, only `z42::*` names Core.
+    Backend,
     /// An independent Tier 3 native module crate: any `z42::<module>` reference is forbidden.
     NativeModule,
     /// `src/main.rs` is a bin of its own: its `crate::` names nothing of the core.
@@ -198,8 +189,8 @@ enum Kind {
 
 impl Kind {
     fn of(rel: &str) -> Option<Kind> {
-        if let Some(b) = backend_of(rel) {
-            return Some(Kind::Backend(b.strip_prefix("z42-")?));
+        if backend_of(rel).is_some() {
+            return Some(Kind::Backend);
         }
         if native_module_of(rel).is_some() {
             return Some(Kind::NativeModule);
@@ -215,12 +206,7 @@ impl Kind {
     fn target(&self, [root, second]: [&str; 2]) -> Option<&'static str> {
         let names_core = match self {
             Kind::Core => matches!(root, "crate" | "z42"),
-            // Pure C ABI engine crates (`z42-interp`, `z42-jit`) have no Core crate-root rebinding:
-            // their own `crate::*` modules are local, only `z42::*` would name Core.
-            Kind::Backend("interp" | "jit") => root == "z42",
-            // Other backend crates still using crate-root rebinding: `crate::<own>` is local.
-            Kind::Backend(own) => root == "z42" || (root == "crate" && second != *own),
-            Kind::NativeModule => root == "z42",
+            Kind::Backend | Kind::NativeModule => root == "z42",
             Kind::Bin => false,
         };
         if !names_core {
@@ -250,7 +236,6 @@ fn scan_with_imports(rel: &str, src: &str, imports: &[Import]) -> FileRefs {
         depth: rel.strip_prefix("src/").map_or(0, |file| {
             if file == "lib.rs" { 0 } else { file.strip_suffix("/mod.rs").unwrap_or(file).split('/').count() }
         }),
-        in_interop: owner_of(rel) == "interop",
         in_scheduler: rel.starts_with("src/exec/task_sched/"),
         refs: FileRefs::default(),
     };
@@ -309,7 +294,6 @@ struct Collector<'a> {
     imports: &'a [Import],
     kind: Kind,
     depth: usize,
-    in_interop: bool,
     in_scheduler: bool,
     refs: FileRefs,
 }
@@ -355,13 +339,10 @@ impl Collector<'_> {
             Some("z42_jit") => { self.refs.backends.insert("jit_rt".into()); }
             _ => {}
         }
-        let [root, domain, rest @ ..] = path else { return };
+        let [root, domain, ..] = path else { return };
         // Scheduler children may import the VM types through their parent.
         if self.in_scheduler && root == "super" && matches!(domain.as_str(), "VmContext" | "VmCore") {
             self.refs.modules.insert("vm".into());
-        }
-        if self.in_interop && matches!(root.as_str(), "self" | "super") && domain == "exports" {
-            self.refs.legacy_interop_exports = true;
         }
         if matches!(root.as_str(), "crate" | "z42" | "super" | "self") {
             // A nested implementation can reach exec through repeated super segments.
@@ -375,9 +356,6 @@ impl Collector<'_> {
             }
         }
         if let Some(t) = self.kind.target([root, domain]) {
-            if t == "interop" && rest.first().map(String::as_str) == Some("exports") {
-                self.refs.legacy_interop_exports = true;
-            }
             self.refs.modules.insert(t.to_owned());
         }
     }
@@ -854,30 +832,6 @@ fn execution_dependencies_include_macro_paths_and_arguments() {
 }
 
 #[test]
-fn interop_consumers_name_the_domain_api() {
-    let offenders: Vec<_> = production().into_iter()
-        .filter_map(|(path, refs)| refs.legacy_interop_exports.then_some(path))
-        .collect();
-    assert!(offenders.is_empty(),
-        "use interop for native C entries and exec for VmGuard: {offenders:?}");
-}
-
-#[test]
-fn interop_path_check_distinguishes_compatibility_imports_from_the_domain_api() {
-    let file = "crates/z42-debugger/src/lib.rs";
-    for source in [
-        "use z42::{interop::{exports as native}};",
-        "fn f() { crate::interop::exports::z42_last_error(); }",
-        "macro_rules! read { () => { z42::interop::exports::z42_last_error() }; }",
-    ] {
-        assert!(scan_source(file, source).legacy_interop_exports, "{source}");
-    }
-    assert!(scan_source("src/interop/install.rs", "use super::exports::VmGuard;").legacy_interop_exports);
-    assert!(!scan_source("src/host/ffi.rs", "use super::exports::host;").legacy_interop_exports);
-    assert!(!scan_source(file, "use z42::{interop::z42_last_error, exec::VmGuard};").legacy_interop_exports);
-}
-
-#[test]
 fn test_only_items_are_not_production_code() {
     let src = r#"
         #[cfg(test)] use crate::gc::Heap;
@@ -905,7 +859,7 @@ fn backends_and_the_launcher_name_the_core_by_their_own_rules() {
     assert_eq!(names("crates/z42-interp/src/exec/x.rs", src), ["object"]);
     let debugger = "use z42::components::bridge; use crate::debugger::x; use crate::metadata::Function;";
     assert_eq!(owner_of("crates/z42-debugger/src/component.rs"), "z42-debugger");
-    assert_eq!(names("crates/z42-debugger/src/component.rs", debugger), ["components", "metadata"]);
+    assert_eq!(names("crates/z42-debugger/src/component.rs", debugger), ["components"]);
     let launcher = "fn f() { crate::vm::x(); z42::gc::Heap::new(); }";
     assert!(names("src/main.rs", launcher).is_empty());
 }
@@ -1142,7 +1096,7 @@ fn c_export_scanner_distinguishes_attr_style_and_parses_headers() {
 fn pure_cabi_crates_have_no_production_dependency_on_core() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut offenders = Vec::new();
-    for &krate in CABI_BACKENDS.iter().chain(NATIVE_MODULES.iter()) {
+    for &krate in BACKENDS.iter().chain(NATIVE_MODULES.iter()) {
         let manifest = root.join("crates").join(krate).join("Cargo.toml");
         let text = std::fs::read_to_string(&manifest)
             .unwrap_or_else(|e| panic!("cannot read {}: {e}", manifest.display()));
@@ -1158,7 +1112,7 @@ fn pure_cabi_crates_have_no_production_dependency_on_core() {
                 continue;
             }
             if let Some((key, _)) = trimmed.split_once('=') {
-                if key.trim() == "z42" {
+                if matches!(key.trim(), "z42" | "z42-zpkg") {
                     offenders.push(format!("crates/{krate}/Cargo.toml: {trimmed}"));
                 }
             }

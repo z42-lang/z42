@@ -328,6 +328,98 @@ pub(super) fn install(
     Ok(controller)
 }
 
+/// Rust control connection for an installed debugger. Keep the code alive for
+/// the controller's destructor and for any stops retained by the tool.
+pub struct DebugSession {
+    #[cfg(feature = "desktop-debugger")]
+    pub(crate) scheduler: std::sync::Weak<crate::exec::task_sched::TaskRuntime>,
+    pub(super) controller: Box<dyn DebuggerController>,
+    pub(super) code: Arc<dyn Send + Sync>,
+}
+
+impl DebugSession {
+    /// Request a stop at the next bytecode boundary reached by an interpreter thread.
+    /// Multiple outstanding requests coalesce into one stop.
+    pub fn request_pause(&self) {
+        self.controller.request_pause();
+    }
+
+    /// Ask each active or newly entering interpreter thread to park at a bytecode boundary.
+    pub fn request_pause_all(&self) {
+        self.controller.request_pause_all();
+    }
+
+    /// Wait for all active interpreter threads to park or finish. An armed
+    /// pause with no active threads is complete and still holds future entrants.
+    pub fn wait_until_all_paused(&self, timeout: Duration) -> bool {
+        self.controller.wait_until_all_paused(timeout)
+    }
+
+    /// Release all stopped interpreter threads and cancel outstanding pause requests.
+    pub fn resume_all(&self) {
+        self.controller.resume_all();
+    }
+
+    /// Snapshot of the interpreter threads currently executing or stopped.
+    pub fn threads(&self) -> Vec<DebugThreadId> {
+        self.controller.threads()
+    }
+
+    /// Pause this active thread at its next bytecode boundary. Returns false
+    /// for an unknown or finished thread.
+    pub fn request_thread_pause(&self, thread: DebugThreadId) -> bool {
+        self.controller.request_thread_pause(thread)
+    }
+
+    pub fn set_breakpoints(&self, file: String, lines: impl IntoIterator<Item = u32>) {
+        self.controller.set_breakpoints(file, lines.into_iter().collect());
+    }
+
+    pub fn wait_for_stop(&self, timeout: Duration) -> Option<DebugStop> {
+        Some(DebugStop {
+            stop: self.controller.wait_for_stop(timeout)?,
+            _code: self.code.clone(),
+        })
+    }
+}
+
+pub struct DebugStop {
+    stop: Box<dyn DebuggerStop>,
+    _code: Arc<dyn Send + Sync>,
+}
+
+impl DebugStop {
+    pub fn thread_id(&self) -> DebugThreadId {
+        self.stop.thread_id()
+    }
+
+    /// Scheduler identity at the stop, absent for ordinary thread execution.
+    pub fn task_id(&self) -> Option<u64> {
+        self.stop.snapshot().task_id
+    }
+
+    pub fn reason(&self) -> DebugStopReason {
+        self.stop.reason()
+    }
+
+    pub fn stack(&self) -> &[crate::exec::stack::FrameSnapshot] {
+        &self.stop.snapshot().stack
+    }
+
+    /// The raw bytecode registers of the innermost frame at this stop.
+    pub fn registers(&self) -> &crate::exec::engine::DebugRegisters {
+        &self.stop.snapshot().registers
+    }
+
+    /// Release the stopped mutator. Dropping this handle has the same effect.
+    pub fn resume(self) {}
+
+    /// Resume this thread and stop at the next source position selected by the mode.
+    pub fn step(mut self, mode: StepMode) {
+        self.stop.arm_step(mode);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

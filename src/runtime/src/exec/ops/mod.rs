@@ -1,6 +1,6 @@
 //! Engine-independent instruction operations.
 pub mod object;
-pub mod scalar;
+pub(crate) mod convert;
 pub mod structs;
 pub(crate) mod union_frame;
 pub(crate) mod union_heap;

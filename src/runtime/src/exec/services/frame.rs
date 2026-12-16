@@ -146,8 +146,8 @@ unsafe extern "C" fn raise_divide_by_zero(thread: ThreadHandle, module: ModuleHa
         ctx,
         module,
         OpError::throw(
-            crate::exec::ops::scalar::DIV_BY_ZERO_EXC,
-            crate::exec::ops::scalar::div_by_zero_msg(op),
+            crate::exec::ops::object::error::DIV_BY_ZERO_EXC,
+            crate::exec::ops::object::error::div_by_zero_msg(op),
         ),
     );
 }
@@ -157,8 +157,9 @@ unsafe extern "C" fn top_frame_reg_is_u64(thread: ThreadHandle, reg: u32) -> u8 
         return 0;
     };
     let is_u64 = ctx.exec().top_vm_frame_site().is_some_and(|(func, _)| {
-        unsafe { func.as_ref() }
-            .is_some_and(|f| crate::exec::ops::scalar::reg_is_u64(&f.reg_types, reg))
+        unsafe { func.as_ref() }.is_some_and(|f| {
+            f.reg_types.get(reg as usize).copied() == Some(crate::zpkg::IrType::U64)
+        })
     });
     u8::from(is_u64)
 }

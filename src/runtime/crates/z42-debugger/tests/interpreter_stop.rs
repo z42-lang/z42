@@ -8,9 +8,9 @@ use z42::host::{DebugRegisterValue, DebugStopReason, LoadOptions, LoadedProgram,
 use z42::metadata::{Function, Module};
 use z42::object::Value;
 use z42::threads::safepoint::request_gc_pause;
-use z42_zpkg::debug::LineEntry;
-use z42_zpkg::ir::{ArrayNewLitInsn, FunctionCold};
-use z42_zpkg::{BasicBlock, CallInsn, ExecMode, Instruction, Terminator};
+use z42::zpkg::debug::LineEntry;
+use z42::zpkg::ir::{ArrayNewLitInsn, FunctionCold};
+use z42::zpkg::{BasicBlock, CallInsn, ExecMode, Instruction, Terminator};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -212,7 +212,7 @@ fn interpreter_runs_in_a_debugger_capable_build_without_a_session() {
 
 #[test]
 fn interpreter_program_explicitly_prepares_one_debugger() {
-    use z42_zpkg::format::{ZBC_MAGIC, ZBC_VERSION_MAJOR, ZBC_VERSION_MINOR};
+    use z42::zpkg::format::{ZBC_MAGIC, ZBC_VERSION_MAJOR, ZBC_VERSION_MINOR};
     register_debugger();
     let mut bytes = [0; 16];
     bytes[..4].copy_from_slice(&ZBC_MAGIC);
@@ -486,7 +486,7 @@ fn function(
     lines: &[(u32, u32)],
     max_reg: u32,
 ) -> Function {
-    Function::new(z42_zpkg::ir::Function {
+    Function::new(z42::zpkg::ir::Function {
         name: name.into(),
         param_count: 0,
         ret_type: "i64".into(),
@@ -533,7 +533,7 @@ fn module_with_strings(functions: Vec<Function>, string_pool: Vec<String>) -> Mo
         .map(|(index, function)| (function.name.clone(), index))
         .collect();
     Module::new(
-        z42_zpkg::image::ModuleData {
+        z42::zpkg::image::ModuleData {
             name: "Demo".into(),
             string_pool,
             classes: Vec::new(),

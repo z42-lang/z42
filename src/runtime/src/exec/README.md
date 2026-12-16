@@ -18,9 +18,9 @@
 | `state.rs` | `ExecState` 组合每 VM 引擎注册表、builtin 目录与栈分配策略；对象协议由 Core 单独持有 |
 | `native.rs` | native 调用与 owned pin 提供方契约；门面在创建 VM 前登记，worker 共享 |
 | `active_vm.rs` | native-interop 回调的活动 VM TLS 与激活 guard；底帧与宿主重入共用，退出时恢复前一上下文 |
-| `engine.rs` | Engine / TierApi 注册、`BaselineTier` 与 `OptimizingTier` 纯 C ABI 适配、共享调用边界与 OSR 交接；门面按 feature 装配，后端持有代码及激活；corelib 的反射、attribute 和线程回调也经此入口 |
+| `engine/` | Engine / TierApi 注册、`BaselineTier` 与 `OptimizingTier` 纯 C ABI 适配、调试挂钩与 OSR 交接；门面按 feature 装配，后端持有代码及激活；corelib 的反射、attribute 和线程回调也经此入口 |
 | `ir_lower/` | 引擎中立的 IR 降级桥（`IrFunction` + `CachedIrFunction` + 静态符号/内建/direct-reader 查询），供 `DispatchService::prepare_function`（`z42-interp`）与 `DispatchService::lower_for_jit`（`z42-jit`）共享 |
-| `services/` | Core 暴露给执行组件的 6 张纯 C ABI 域服务表（`FrameService` / `ObjectService` / `ArrayService` / `StructService` / `DispatchService` / `CodegenService`）及进程常量 `VmLayout` |
+| `services/` | Core 暴露给执行组件的 6 张纯 C ABI 域服务表（`FrameService` / `ObjectService` / `ArrayService` / `StructService` / `DispatchService`（拆分为 `dispatch/{lower,call,vcall,native,tier}`） / `CodegenService`）及进程常量 `VmLayout` |
 | `ops/call.rs` / `ops/stringify.rs` | 冷 Call/FnRef 绑定及 ToString 协议执行，调用经已注册 Engine |
 | `call/entry.rs` | 程序入口参数校验、GC 根保护、引擎派发与类型化调用失败 |
 | `call/engine_guards.rs` | 栈底激活安装 VM / heap TLS，最后一帧退出恢复；支持嵌套宿主重入 |
@@ -32,7 +32,7 @@
 | `stack.rs` | 栈快照、栈迹格式与根遍历；沿用所属线程 / 暂停所属线程的读取约束 |
 | `ops/vcall.rs` / `ops/obj_new.rs` / `ops/cast.rs` | 共享派发、构造与类型判定的加载/初始化/异常编排，纯事实查询来自 runtime/dispatch |
 | `ops/references.rs` | ref 位置的读取与写回；解释器和 builtin ABI 共用，数组/字段委托 objops 屏障 |
-| `ops/scalar.rs` | 值级算术、比较、整数除余、数值转换与错误判据 |
+| `ops/convert.rs` | 值级数值转换入口（委托 `z42-abi::scalar::convert_primitive`） |
 | `engine_parity_tests/` | 跨引擎白盒一致性测试（`baseline_tests.rs` 覆盖 `z42-interp` 基线路径，其余子模块覆盖 `z42-interp` / `z42-jit` 双引擎语义与分层对账） |
 
 ## 基础用法
@@ -48,7 +48,7 @@
 
 两个引擎通过 `ThreadExecState::prepare_registers` 填入参数并将其余寄存器置为 `Null`。帧退出根栈后，经 `recycle_registers` 归还。
 
-解释器和 JIT helper 从 `z42::exec::ops::scalar` 调用共享函数；JIT 内联发码遵循相同规则，由双模式 golden 验证。异常对象的构造和传播由调用方处理。
+解释器和 JIT helper 直接从 `z42_abi::scalar` 调用共享纯标量原语；Core 的 `ops/convert.rs` 提供 `Value` 级转换桥接。异常对象的构造和传播由调用方处理。
 
 JIT 通过 `ThreadExecState` 交接异常。原生回调在返回宿主前固定托管异常，由当前原生调用帧在消费或退出时释放根。
 
@@ -60,7 +60,7 @@ JIT 通过 `ThreadExecState` 交接异常。原生回调在返回宿主前固定
 仓库根运行 `./xtask test runtime` 与 `./xtask test e2e`。定向验证：
 
 ```bash
-(cd src/runtime && cargo test --workspace exec::ops::scalar:: -- --test-threads=1)
+(cd src/runtime && cargo test --workspace exec::ops::convert:: -- --test-threads=1)
 ```
 
 ## 关联文档
@@ -69,6 +69,6 @@ JIT 通过 `ThreadExecState` 交接异常。原生回调在返回宿主前固定
 
 ## 核心文件
 
-`mod.rs` 汇总 call、stack 与 ops；`ops/scalar.rs` 与同目录的 `scalar_tests.rs` 保存实现和原有边界测试。
+`mod.rs` 汇总 call、stack 与 ops；`ops/convert.rs` 与同目录的 `convert_tests.rs` 保存转换桥接与测试；纯标量算术/比较/除余/位运算规则单一归属于 `crates/z42-abi/src/scalar.rs`。
 
 栈分配开关由门面构造时提供的每 VM 策略决定。Rust 辅助函数 `exec::stack_alloc::stack_alloc_enabled` 与 `stats_enabled` 显式接收 `&VmContext`；worker 复用 Core 的策略，执行层不解析配置字符串。

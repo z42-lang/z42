@@ -120,7 +120,6 @@ pub(crate) fn platform_exec_modes(ctx: &VmContext) -> Value {
     let mut modes: Vec<&str> = Vec::new();
     if interp_available(ctx) { modes.push("interp"); }
     if jit_available(ctx) { modes.push("jit"); }
-    #[cfg(feature = "aot")] modes.push("aot");
     let list: Vec<Value> = modes.into_iter().map(|s| Value::Str(s.to_string().into())).collect();
     ctx.heap().alloc_array(list)
 }

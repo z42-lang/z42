@@ -12,9 +12,6 @@ z42-abi = { path = "../z42-abi" }
 
 [features]
 default = []
-# Retained as no-op feature names so existing build recipes transition cleanly.
-dynamic = []
-shared-core = []
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(z42_test_facade)", "cfg(loom)"] }

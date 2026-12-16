@@ -1,16 +1,11 @@
 //! Minimal component bridge for debugger sessions and test verification hooks.
 //!
-//! ```
-//! use z42::components::bridge::installed_tier;
-//! let _: fn(&z42::vm::VmContext) -> Option<&z42::exec::TierApi> = installed_tier;
-//! ```
 //! ```compile_fail
 //! fn sampler(ctx: &z42::vm::VmContext) {
 //!     let _ = &ctx.core().diagnostics().sampler;
 //! }
 //! ```
 pub use crate::vm::VmContext;
-use crate::exec::TierApi;
 #[cfg(feature = "debugger-hooks")]
 pub use crate::exec::engine::{
     debugger_activation, debugger_backend, probe_debugger, DebugRegisterValue, DebugRegisters,
@@ -21,8 +16,28 @@ pub use crate::exec::engine::{
 pub use super::api::prepare_debugger;
 
 /// Borrow the tier installed on this VM, even before this thread's cache is refreshed.
-pub fn installed_tier(ctx: &VmContext) -> Option<&TierApi> {
+#[cfg(feature = "jit-test-support")]
+#[doc(hidden)]
+pub fn installed_tier(ctx: &VmContext) -> Option<&crate::exec::TierApi> {
     ctx.core().exec().engines.tier()
+}
+
+#[cfg(any(feature = "shared-core", feature = "jit-test-support"))]
+#[doc(hidden)]
+pub fn prepare_profiler(ctx: &VmContext) -> anyhow::Result<()> {
+    crate::diagnostics::prepare_profiler(ctx)
+}
+
+#[cfg(any(feature = "shared-core", feature = "jit-test-support"))]
+#[doc(hidden)]
+pub fn profiler_loaded(ctx: &VmContext) -> bool {
+    crate::diagnostics::profiler_loaded(ctx)
+}
+
+#[cfg(any(feature = "shared-core", feature = "jit-test-support"))]
+#[doc(hidden)]
+pub fn write_heap_snapshot(ctx: &VmContext, path: &str) -> anyhow::Result<i64> {
+    crate::diagnostics::write_heap_snapshot(ctx, path)
 }
 
 #[cfg(feature = "jit-test-support")]
@@ -239,98 +254,5 @@ pub fn test_host_jit_compiled() -> bool {
     })
 }
 
-/// Rust control connection for an installed debugger. Keep the code alive for
-/// the controller's destructor and for any stops retained by the tool.
 #[cfg(feature = "debugger-hooks")]
-pub struct DebugSession {
-    #[cfg(feature = "desktop-debugger")]
-    pub(crate) scheduler: std::sync::Weak<crate::exec::task_sched::TaskRuntime>,
-    pub(super) controller: Box<dyn DebuggerController>,
-    pub(super) code: std::sync::Arc<dyn Send + Sync>,
-}
-
-#[cfg(feature = "debugger-hooks")]
-impl DebugSession {
-    /// Request a stop at the next bytecode boundary reached by an interpreter thread.
-    /// Multiple outstanding requests coalesce into one stop.
-    pub fn request_pause(&self) {
-        self.controller.request_pause();
-    }
-
-    /// Ask each active or newly entering interpreter thread to park at a bytecode boundary.
-    pub fn request_pause_all(&self) {
-        self.controller.request_pause_all();
-    }
-
-    /// Wait for all active interpreter threads to park or finish. An armed
-    /// pause with no active threads is complete and still holds future entrants.
-    pub fn wait_until_all_paused(&self, timeout: std::time::Duration) -> bool {
-        self.controller.wait_until_all_paused(timeout)
-    }
-
-    /// Release all stopped interpreter threads and cancel outstanding pause requests.
-    pub fn resume_all(&self) {
-        self.controller.resume_all();
-    }
-
-    /// Snapshot of the interpreter threads currently executing or stopped.
-    pub fn threads(&self) -> Vec<DebugThreadId> {
-        self.controller.threads()
-    }
-
-    /// Pause this active thread at its next bytecode boundary. Returns false
-    /// for an unknown or finished thread.
-    pub fn request_thread_pause(&self, thread: DebugThreadId) -> bool {
-        self.controller.request_thread_pause(thread)
-    }
-
-    pub fn set_breakpoints(&self, file: String, lines: impl IntoIterator<Item = u32>) {
-        self.controller.set_breakpoints(file, lines.into_iter().collect());
-    }
-
-    pub fn wait_for_stop(&self, timeout: std::time::Duration) -> Option<DebugStop> {
-        Some(DebugStop {
-            stop: self.controller.wait_for_stop(timeout)?,
-            _code: self.code.clone(),
-        })
-    }
-}
-
-#[cfg(feature = "debugger-hooks")]
-pub struct DebugStop {
-    stop: Box<dyn DebuggerStop>,
-    _code: std::sync::Arc<dyn Send + Sync>,
-}
-
-#[cfg(feature = "debugger-hooks")]
-impl DebugStop {
-    pub fn thread_id(&self) -> DebugThreadId {
-        self.stop.thread_id()
-    }
-
-    /// Scheduler identity at the stop, absent for ordinary thread execution.
-    pub fn task_id(&self) -> Option<u64> {
-        self.stop.snapshot().task_id
-    }
-
-    pub fn reason(&self) -> DebugStopReason {
-        self.stop.reason()
-    }
-
-    pub fn stack(&self) -> &[crate::exec::stack::FrameSnapshot] {
-        &self.stop.snapshot().stack
-    }
-
-    /// The raw bytecode registers of the innermost frame at this stop.
-    pub fn registers(&self) -> &DebugRegisters {
-        &self.stop.snapshot().registers
-    }
-
-    /// Release the stopped mutator. Dropping this handle has the same effect.
-    pub fn resume(self) {}
-
-    /// Resume this thread and stop at the next source position selected by the mode.
-    pub fn step(mut self, mode: StepMode) {
-        self.stop.arm_step(mode);
-    }
-}
+pub use super::debugger_cabi::{DebugSession, DebugStop};

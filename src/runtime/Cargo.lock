@@ -2235,7 +2235,6 @@ dependencies = [
  "z42",
  "z42-abi",
  "z42-interp",
- "z42-zpkg",
 ]
 
 [[package]]

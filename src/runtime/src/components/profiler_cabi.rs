@@ -229,7 +229,9 @@ fn build_retention_graph(api: &ProfilerApi, heap: PausedHeap<'_>) -> OwnedCabiRe
 struct CabiProfilerBackend {
     api: ProfilerApi,
     handle: ProfilerHandle,
-    // Declared last so `Drop` releases `handle` while component code is still loaded.
+    // Declared after `handle` so Drop destroys `handle` while the component instance
+    // and library code lease remain alive.
+    _components: Option<super::api::VmComponents>,
     code: Arc<dyn Send + Sync>,
 }
 
@@ -474,6 +476,7 @@ impl ProfilerBackend for CabiProfilerBackend {
 pub(super) fn install(
     ctx: &VmContext,
     api: ProfilerApi,
+    components: super::api::VmComponents,
     code: Arc<dyn Send + Sync>,
     hz: u32,
     trace: bool,
@@ -486,6 +489,7 @@ pub(super) fn install(
     let backend = Box::new(CabiProfilerBackend {
         api,
         handle,
+        _components: Some(components),
         code,
     });
     crate::diagnostics::install_profiler_backend(ctx, backend)
@@ -502,6 +506,7 @@ pub(super) fn create_for_test(
     Ok(Box::new(CabiProfilerBackend {
         api,
         handle,
+        _components: None,
         code: Arc::new(()),
     }))
 }

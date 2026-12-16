@@ -29,9 +29,9 @@ pub use z42_zpkg as zpkg;
 pub(crate) mod tracing {
     macro_rules! log_event {
         ($level:ident, $($tt:tt)*) => {{
-            let level = crate::cli::LogLevel::$level;
-            if crate::cli::log_enabled(level, module_path!()) {
-                crate::cli::log_emit(level, module_path!(), format_args!($($tt)*));
+            let level = crate::diagnostics::log_filter::LogLevel::$level;
+            if crate::diagnostics::log_filter::log_enabled(level, module_path!()) {
+                crate::diagnostics::log_filter::log_emit(level, module_path!(), format_args!($($tt)*));
             }
         }};
     }

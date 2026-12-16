@@ -7,15 +7,11 @@ use anyhow::{ensure, Result};
 #[derive(Default)]
 pub(crate) struct ProfilingState {
     source: std::sync::OnceLock<BackendSource>,
-    // Owned by components, dropped after diagnostics releases its backend.
-    code: std::sync::OnceLock<super::api::VmComponents>,
 }
 impl ProfilingState {
     pub(crate) fn set_source(&self, source: BackendSource) -> Result<()> {
         self.source.set(source).map_err(|_| anyhow::anyhow!("profiler source is already configured"))
     }
-    #[cfg(test)]
-    pub(crate) fn components(&self) -> Option<&super::api::VmComponents> { self.code.get() }
 }
 
 pub(crate) fn prepare(ctx: &VmContext, hz: u32, trace: bool) -> Result<()> {
@@ -39,7 +35,5 @@ pub(crate) fn attach(ctx: &VmContext, source: &BackendSource, hz: u32, trace: bo
         .ok_or_else(|| anyhow::anyhow!("profiler component has no code lease"))?;
     let api = *interface;
     drop(interface);
-    ctx.core().profiling().code.set(components)
-        .map_err(|_| anyhow::anyhow!("profiler code is already retained"))?;
-    super::profiler_cabi::install(ctx, api, code, hz, trace)
+    super::profiler_cabi::install(ctx, api, components, code, hz, trace)
 }

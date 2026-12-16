@@ -59,7 +59,7 @@ z42-test-dyn = [
 # 桌面动态组件图（z42vm 同图）。--profile 由调用方追加（release → release-dynamic）。
 z42-dynamic = ["z42-dyn", "-p", "z42", "-p", "z42-debugger", "-p", "z42-profiler", "-p", "z42-interp", "-p", "z42-jit",
     "-p", "z42-compression", "-p", "z42-crypto", "--no-default-features",
-    "--features", "z42/desktop-dynamic,z42-jit/dynamic,backend"]
+    "--features", "z42/desktop-dynamic,z42-jit/jit,backend"]
 # 静态基座：显式 prefer-dynamic=no + release 关 LTO（profile 名不变，输出目录不动）。
 z42-static = [
     "build", "--locked",

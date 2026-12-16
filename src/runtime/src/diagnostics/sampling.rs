@@ -48,6 +48,7 @@ impl Sampling {
         self.backend.get().map(|b| b.as_ref())
             .ok_or_else(|| anyhow::anyhow!("profiler component did not install its provider"))
     }
+    #[cfg(any(test, feature = "shared-core", feature = "jit-test-support"))]
     pub(super) fn is_loaded(&self) -> bool {
         self.initialized.get().is_some_and(|result| result.is_ok()) && self.backend.get().is_some()
     }

@@ -12,9 +12,9 @@ crate 类型：纯 C ABI VM component（仅依赖 Tier 0 `z42-abi`，生产代�
 
 | 入口 | 职责 |
 |---|---|
-| `src/profiler/component.rs` | 静态和动态共用的纯 C ABI 组件工厂（`CABI_COMPONENT_BUILD_ID` + `ProfilerApi` v4） |
-| `src/profiler/cpu.rs` | CPU 采样器、栈聚合及 folded / trace 输出 |
-| `src/profiler/heap/` | 堆摘要、V8 图构建器与流式序列化、反向保留图算法 |
+| `src/component.rs` | 静态和动态共用的纯 C ABI 组件工厂（`CABI_COMPONENT_BUILD_ID` + `ProfilerApi` v4） |
+| `src/cpu.rs` | CPU 采样器、栈聚合及 folded / trace 输出 |
+| `src/heap/` | 堆摘要、V8 图构建器与流式序列化、反向保留图算法 |
 
 独立实现仅通过 `z42-abi::component` 使用描述符与纯 C ABI 能力表（由 `CABI_COMPONENT_BUILD_ID` + `InterfaceSpec` 版本与尺寸校验），不依赖 `z42` Core 或共享核心 Rust 布局。
 

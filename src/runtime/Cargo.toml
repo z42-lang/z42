@@ -80,14 +80,13 @@ jit                  = ["z42-jit/jit"]
 component-loading    = ["dep:libloading"]
 native-interop       = ["dep:libffi", "component-loading"]
 net                  = ["dep:socket2"]
-aot                  = []
 interp-only          = ["interp"]
 bundled-compression  = ["z42-compression/backend"]
 # 静态链接 REPL 脚本模块（z42i 用）；没有 REPL 的移动端 / wasm 图不启用。
 repl                 = ["dep:z42-repl"]
 wasm                 = ["interp", "interp-only"]
-ios                  = ["interp", "aot", "native-interop", "net"]
-android              = ["interp", "jit", "aot", "native-interop", "net"]
+ios                  = ["interp", "native-interop", "net"]
+android              = ["interp", "jit", "native-interop", "net"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 getrandom = "0.4"

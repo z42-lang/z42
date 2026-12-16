@@ -1,0 +1,110 @@
+//! Core-side value-type struct arena, boxing, and `ref`/`out`/`in` lvalue service table.
+
+use core::ffi::c_void;
+
+use crate::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
+use crate::layout::NativeFrame;
+use crate::types::{AbiOpaqueSpan, AbiStr, AbiU16Span, AbiValue, ModuleHandle, ThreadHandle};
+
+/// Tagged sub-operations for `ref` / `out` / `in` lvalue addressing under [`StructService::ref_op`].
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefOpKind {
+    LoadLocalAddr = 0,
+    LoadElemAddr = 1,
+    LoadFieldAddr = 2,
+    CopyIn = 3,
+    WriteBack = 4,
+}
+
+/// Core-side value-type struct arena, primitive field access, boxing, and `ref` primitives.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct StructService {
+    pub header: ApiHeader,
+    pub struct_alloc: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        site_ptr: *const c_void,
+        type_name: AbiStr,
+        size: u32,
+        frame_id_ptr: *mut u32,
+        out_val: *mut AbiValue,
+    ) -> ComponentStatus,
+    /// Direct-bind `StructAlloc` on a [`NativeFrame`].
+    pub struct_alloc_frame: unsafe extern "C" fn(
+        frame: *mut NativeFrame,
+        thread: ThreadHandle,
+        dst: u32,
+        type_ptr: *const u8,
+        type_len: usize,
+        size: u32,
+        site_ptr: *const c_void,
+    ),
+    pub method_struct_alloc: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        frame_id_ptr: *mut u32,
+        mta: AbiOpaqueSpan,
+        param_index: u32,
+        out_val: *mut AbiValue,
+    ) -> ComponentStatus,
+    pub struct_copy: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        dst: AbiValue,
+        src: AbiValue,
+        size: u32,
+    ) -> ComponentStatus,
+    /// Direct-bind `StructCopy` on a [`NativeFrame`] (`0` = ok, `1` = exception pending).
+    pub struct_copy_frame: unsafe extern "C" fn(
+        frame: *mut NativeFrame,
+        thread: ThreadHandle,
+        dst: u32,
+        src: u32,
+        size: u32,
+    ) -> u8,
+    pub struct_copy_dynamic: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        dst: AbiValue,
+        src: AbiValue,
+    ) -> ComponentStatus,
+    pub struct_field_get_prim: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        base: AbiValue,
+        root_type: AbiStr,
+        path: AbiU16Span,
+        kind: u8,
+        out_val: *mut AbiValue,
+    ) -> ComponentStatus,
+    pub struct_field_set_prim: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        base: AbiValue,
+        root_type: AbiStr,
+        path: AbiU16Span,
+        kind: u8,
+        val: AbiValue,
+    ) -> ComponentStatus,
+    pub box_struct_slot: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        slot_idx: u32,
+        owner_frame_id: u32,
+        out_val: *mut AbiValue,
+    ) -> ComponentStatus,
+    pub ref_op: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        module: ModuleHandle,
+        op: RefOpKind,
+        frame_id_ptr: *mut u32,
+        a: AbiValue,
+        b: AbiValue,
+        slot_or_idx: u32,
+        name: AbiStr,
+        out_val: *mut AbiValue,
+    ) -> ComponentStatus,
+}
+unsafe impl ComponentInterface for StructService {
+    // ASCII "z42.svc.struct.1"
+    const ID: InterfaceId = InterfaceId::new(0x7a34322e7376632e7374727563742e31);
+    const VERSION: u32 = 3;
+}
+

@@ -37,7 +37,27 @@ pub(crate) use composition::resolve_package_search;
 pub(crate) use composition::{core_catalog, core_functions, core_registry, freeze};
 mod extensions;
 pub(crate) mod registry;
-mod wiring;
+mod wiring {
+    //! Connect VM-owned services after the core has a stable shared owner.
+    use std::sync::Arc;
+    use super::VmCore;
+
+    pub(super) fn wire(core: &Arc<VmCore>, config: &crate::config::VmConfig) {
+        super::registry::register(core);
+        crate::threads::wire_gc_pressure(core);
+
+        core.heap().configure_vm_collection(config.gc_max_bytes, config.gc_trace);
+
+        crate::threads::install_vm_roots(core);
+        let weak = Arc::downgrade(core);
+        core.heap().set_context_reclaimer(core.loader().context_reclaimer(Arc::new(move |assemblies, types| {
+            if let Some(core) = weak.upgrade() {
+                core.runtime().reflection_members.reclaim(assemblies, types);
+                core.runtime().reflection_types.reclaim(types);
+            }
+        })));
+    }
+}
 pub use extensions::{ExtensionState, VmExtensions};
 
 
@@ -72,7 +92,7 @@ pub struct VmCore {
 
     /// Observation state shared by this VM; per-thread counters stay on each context.
     diagnostics: crate::diagnostics::DiagnosticsState,
-    // The backend in diagnostics must drop before its owning profiler instance.
+    /// Configured profiler backend source; loaded backend owns its own component/code leases.
     profiling: crate::components::api::ProfilingState,
 
     /// Released after the heap and engines so extension-owned resources outlive them.
@@ -95,23 +115,23 @@ pub struct VmContext {
 
 /// Actual nested offset of the per-thread safepoint throttle in the context.
 /// Generated code must use this constant instead of assuming Rust field order.
-pub const VM_CONTEXT_SAFEPOINT_SKIP_OFFSET: usize =
+pub(crate) const VM_CONTEXT_SAFEPOINT_SKIP_OFFSET: usize =
     std::mem::offset_of!(VmContext, threads) + crate::threads::SAFEPOINT_SKIP_OFFSET;
 
 /// Stack bound read directly by every compiled prologue.
-pub const VM_CONTEXT_STACK_LIMIT_OFFSET: usize =
+pub(crate) const VM_CONTEXT_STACK_LIMIT_OFFSET: usize =
     std::mem::offset_of!(VmContext, exec) + crate::exec::ThreadExecState::STACK_LIMIT_OFFSET;
 
 /// Registry pointer read by inline string intrinsics' package-init gate.
-pub const VM_CONTEXT_CCTORS_OFFSET: usize =
+pub(crate) const VM_CONTEXT_CCTORS_OFFSET: usize =
     std::mem::offset_of!(VmContext, exec) + crate::exec::ThreadExecState::CCTORS_OFFSET;
 
 /// Per-thread `AtomicU8` flag (`1` while an async continuation is unwinding).
-pub const VM_CONTEXT_ASYNC_PENDING_OFFSET: usize =
+pub(crate) const VM_CONTEXT_ASYNC_PENDING_OFFSET: usize =
     std::mem::offset_of!(VmContext, exec) + crate::exec::ThreadExecState::ASYNC_PENDING_OFFSET;
 
 /// Per-thread cached `EngineHandle` (`AtomicPtr<c_void>`) of the VM's active optimizing engine.
-pub const VM_CONTEXT_OPTIMIZING_ENGINE_OFFSET: usize =
+pub(crate) const VM_CONTEXT_OPTIMIZING_ENGINE_OFFSET: usize =
     std::mem::offset_of!(VmContext, exec) + crate::exec::ThreadExecState::OPTIMIZING_ENGINE_OFFSET;
 
 impl VmContext {

@@ -18,7 +18,7 @@ pub(crate) fn indirect_target(callee: &Value) -> Result<(FnId, Option<Value>), O
             let data = crate::object::closure_data_of(c);
             Ok((data.fn_id, Some(Value::Array(data.env))))
         }
-        Value::Null => Err(OpError::throw(super::scalar::NULL_REF_EXC, super::scalar::null_invoke_msg())),
+        Value::Null => Err(OpError::throw(super::object::error::NULL_REF_EXC, super::object::error::null_invoke_msg())),
         other => Err(OpError::internal(format!("CallIndirect: expected FuncRef / Closure, got {other:?}"))),
     }
 }

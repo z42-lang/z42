@@ -10,9 +10,10 @@
 | 入口 | 职责 |
 |---|---|
 | `counters.rs` | 每线程原子计数、聚合快照与格式化 |
+| `log_filter.rs` | 零依赖 `Z42_LOG` 过滤规则与 stderr 日志输出 |
 | `sampling.rs` | 采样状态、惰性后端准备及输出委托 |
-| `prepare_profiler` / `profiler_loaded` / `write_heap_snapshot` | Rust 宿主功能入口，宿主根直接导出 |
-| `retention.rs` | 堆引用和保活根查询、目标识别与 GC 暂停 |
+| `prepare_profiler` / `profiler_loaded` / `write_heap_snapshot` | crate 内分析验证入口（不经 `host` 对外泄露 `&VmContext`） |
+| `retention.rs` | crate 内堆引用和保活根查询、目标识别与 GC 暂停 |
 | `observer.rs` | 运行时事件、观察者注册及回调快照 |
 | `exit_report.rs` | 普通返回和托管退出共享的进程级统计输出与采样刷盘 |
 | `install_panic_report` | CLI 在配置解析后安装 Rust panic hook，诊断模块负责 stderr 输出及可选的报告文件 |

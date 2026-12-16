@@ -15,7 +15,7 @@
 | 直接加载并持有程序 | `host::{LoadOptions, LoadedProgram, execution_available}`。程序实现见 [`vm/program.rs`](../vm/program.rs) |
 | 桌面源码调试 | `desktop_debug` 负责专用调试子进程的 DAP 会话、停点和程序输出 |
 | 文件读取 | `host::{FileResolver, FileKind}`。loader 请求文件名与类型，C 入口适配 writer 与线程局部错误 |
-| 崩溃报告和 profiler | `host::signal::install`。profiler 的准备、查询和快照函数由 [diagnostics](../diagnostics/README.md) 提供，经宿主根导出 |
+| 崩溃报告 | `host::signal::install`（profiler 验证钩子保留在内部 `diagnostics` / `components::bridge`，不向宿主泄露 `&VmContext`） |
 
 ## 基础用法
 
@@ -54,12 +54,11 @@
 
 | 文件 | 职责 |
 |---|---|
-| [`mod.rs`](mod.rs) | 宿主根导出，包括 VM 程序接口、文件回调和 `signal` |
+| [`mod.rs`](mod.rs) | 宿主根导出（含 `Z42HostStatus`）、VM 程序接口、文件回调、`install_vfs` 与 `signal` |
 | [`rust.rs`](rust.rs) | 安全 Rust 宿主接口、类型化错误与内置包解析器 |
 | [`ffi.rs`](ffi.rs) | C 导出函数、指针校验与不透明句柄 |
 | [`c_error.rs`](c_error.rs) | 保存当前线程最近一次宿主错误 |
 | [`c_config.rs`](c_config.rs) | C 配置布局、校验和回调适配 |
 | [`session.rs`](session.rs) | 共享会话、句柄注册表和加载、解析、调用事务 |
 | [`c_marshal.rs`](c_marshal.rs) | 宿主值与运行时值转换 |
-| [`error.rs`](error.rs) | 宿主 C 状态码及其数值 |
 | [`embedding_tests.rs`](embedding_tests.rs) | 嵌入接口、共享会话和一次性启动 |

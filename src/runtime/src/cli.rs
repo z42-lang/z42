@@ -3,8 +3,6 @@
 use anyhow::Result;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::OnceLock;
 use crate::config::KNOWN_KNOBS;
 use crate::tracing;
 
@@ -41,7 +39,7 @@ struct Cli {
     /// 入口函数名，覆盖 zpkg 里烤好的 `Entry`。
     entry: Option<String>,
     /// 执行模式，覆盖本次运行的默认值。
-    mode: Option<ExecMode>,
+    mode: Option<crate::host::ExecMode>,
     /// 详细日志（等价于 `--set log=z42=info`）。
     verbose: bool,
     /// 为本次运行设置一个运行时旋钮，可重复：`--set gc-mode=stw`。
@@ -73,9 +71,6 @@ enum ParseExit {
 
 impl Cli {
     fn help_text() -> String {
-        #[cfg(feature = "aot")]
-        let modes = "interp, jit, aot";
-        #[cfg(not(feature = "aot"))]
         let modes = "interp, jit";
         format!(
             "z42 Virtual Machine\n\
@@ -147,7 +142,7 @@ Options:\n\
                 "--stats" => cli.stats = Some(StatsFormat::Text),
                 "--mode" => {
                     let value = next_value(&mut raw, "--mode")?;
-                    cli.mode = Some(ExecMode::parse(&value)?);
+                    cli.mode = Some(parse_cli_exec_mode(&value)?);
                 }
                 "--set" => {
                     let value = next_value(&mut raw, "--set")?;
@@ -155,7 +150,7 @@ Options:\n\
                 }
                 other => {
                     if let Some(value) = other.strip_prefix("--mode=") {
-                        cli.mode = Some(ExecMode::parse(value)?);
+                        cli.mode = Some(parse_cli_exec_mode(value)?);
                     } else if let Some(value) = other.strip_prefix("--set=") {
                         cli.set.push(value.to_owned());
                     } else if let Some(value) = other.strip_prefix("--stats=") {
@@ -209,62 +204,41 @@ impl StatsFormat {
     }
 }
 
-#[derive(Clone, Debug)]
-enum ExecMode {
-    Interp,
-    Jit,
-    #[cfg(feature = "aot")]
-    Aot,
-}
-
-impl ExecMode {
-    fn parse(s: &str) -> std::result::Result<Self, ParseExit> {
-        match s {
-            "interp" => Ok(Self::Interp),
-            "jit" => Ok(Self::Jit),
-            #[cfg(feature = "aot")]
-            "aot" => Ok(Self::Aot),
-            other => {
-                #[cfg(feature = "aot")]
-                let possible = "interp, jit, aot";
-                #[cfg(not(feature = "aot"))]
-                let possible = "interp, jit";
-                Err(ParseExit::Error(format!(
-                    "error: invalid value '{other}' for '--mode <MODE>' [possible values: {possible}]"
-                )))
-            }
-        }
+fn parse_cli_exec_mode(s: &str) -> std::result::Result<crate::host::ExecMode, ParseExit> {
+    match s {
+        "interp" => Ok(crate::host::ExecMode::Interp),
+        "jit" => Ok(crate::host::ExecMode::Jit),
+        other => Err(ParseExit::Error(format!(
+            "error: invalid value '{other}' for '--mode <MODE>' [possible values: interp, jit]"
+        ))),
     }
 }
 
 /// `--mode` value as the knob's string form — used to report a `--mode` /
 /// `--set mode=` conflict in the user's own words.
-fn exec_mode_name(m: &ExecMode) -> &'static str {
+fn exec_mode_name(m: &crate::host::ExecMode) -> &'static str {
     match m {
-        ExecMode::Interp => "interp",
-        ExecMode::Jit => "jit",
-        #[cfg(feature = "aot")]
-        ExecMode::Aot => "aot",
+        crate::host::ExecMode::Interp => "interp",
+        crate::host::ExecMode::Jit => "jit",
+        crate::host::ExecMode::Aot => "aot",
     }
 }
 
 /// Resolve the config-driven default execution mode (`Z42_MODE` / `[runtime].mode`).
 /// Sits below the `--mode` CLI flag and above the build default. Returns `None` to fall
-/// through to the build default when: unset, an unrecognized value, or AOT not compiled
-/// into this build — each non-empty invalid case warns once on stderr so it isn't silent.
+/// through to the build default when unset, unrecognized, or unsupported — each non-empty
+/// invalid case warns once on stderr so it isn't silent.
 fn resolve_config_mode(mode: Option<&str>) -> Option<crate::host::ExecMode> {
     match mode {
         None => None,
         Some("interp") => Some(crate::host::ExecMode::Interp),
         Some("jit") => Some(crate::host::ExecMode::Jit),
         Some("aot") => {
-            #[cfg(feature = "aot")]
-            { Some(crate::host::ExecMode::Aot) }
-            #[cfg(not(feature = "aot"))]
-            { eprintln!("z42: Z42_MODE/[runtime].mode=aot but this build has no aot feature; using build default"); None }
+            eprintln!("z42: Z42_MODE/[runtime].mode=aot is not supported in this build; using build default");
+            None
         }
         Some(other) => {
-            eprintln!("z42: Z42_MODE/[runtime].mode={other:?} not recognized (interp/jit/aot); using build default");
+            eprintln!("z42: Z42_MODE/[runtime].mode={other:?} not recognized (interp/jit); using build default");
             None
         }
     }
@@ -392,7 +366,7 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
         eprintln!("z42: runtime config already initialised before main(); [runtime] layer may be ignored");
     }
 
-    init_tracing(cli.verbose, &cfg);
+    crate::diagnostics::log_filter::init_tracing(cli.verbose, cfg.log_filter.as_deref());
     install_crash_reports();
 
     // Verbose-mode startup banner (docs/review.md D5 item 2).
@@ -466,19 +440,15 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
     // config-driven (`Z42_MODE` / `[runtime].mode`, unify-run-modes P2); else the
     // build default (jit if compiled in, else interp). Feature-gated arms must
     // themselves be gated (constructor absent when the feature is off).
-    let effective_mode: crate::host::ExecMode = match cli.mode {
-        Some(ExecMode::Jit) => crate::host::ExecMode::Jit,
-        #[cfg(feature = "aot")]
-        Some(ExecMode::Aot) => crate::host::ExecMode::Aot,
-        Some(ExecMode::Interp) => crate::host::ExecMode::Interp,
-        None => resolve_config_mode(crate::config::runtime_config().mode.as_deref())
-            .unwrap_or_else(|| {
-                #[cfg(all(feature = "jit", z42_jit_supported))]
-                { crate::host::ExecMode::Jit }
-                #[cfg(not(all(feature = "jit", z42_jit_supported)))]
-                { crate::host::ExecMode::Interp }
-            }),
-    };
+    let effective_mode: crate::host::ExecMode = cli
+        .mode
+        .or_else(|| resolve_config_mode(crate::config::runtime_config().mode.as_deref()))
+        .unwrap_or_else(|| {
+            #[cfg(all(feature = "jit", z42_jit_supported))]
+            { crate::host::ExecMode::Jit }
+            #[cfg(not(all(feature = "jit", z42_jit_supported)))]
+            { crate::host::ExecMode::Interp }
+        });
 
     use crate::vm::program::{LoadOptions, LoadedProgram};
     let vfs = crate::pal::fs::default_vfs();
@@ -569,191 +539,12 @@ fn log_libs(libs_dir: &Path) {
     }
 }
 
-/// Initialize the tracing subscriber. Precedence (highest wins):
-///   1. `cfg.log_filter` (sourced from `Z42_LOG` env var via `RuntimeConfig`)
-///      — comma-separated `target=level` directives
-///      (e.g. `Z42_LOG=z42::jit=debug,z42::gc=trace,z42=warn`); a string `LogFilter`
-///      cannot read falls back to 2 / 3 and says so
-///   2. `--verbose` CLI flag — defaults to `z42=info`
-///   3. Otherwise: `z42=warn` (errors + warnings only; quiet boot)
-///
-/// docs/review.md Part 4 D2  + D1 RuntimeConfig migration
-/// : env var consumed via `RuntimeConfig` not inline read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[allow(dead_code)]
-#[repr(u8)]
-pub(crate) enum LogLevel {
-    Error = 1,
-    Warn = 2,
-    Info = 3,
-    Debug = 4,
-    Trace = 5,
-}
-
-impl LogLevel {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Error => "ERROR",
-            Self::Warn => "WARN",
-            Self::Info => "INFO",
-            Self::Debug => "DEBUG",
-            Self::Trace => "TRACE",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[repr(u8)]
-enum LevelFilter {
-    Off = 0,
-    Error = 1,
-    Warn = 2,
-    Info = 3,
-    Debug = 4,
-    Trace = 5,
-}
-
-impl std::str::FromStr for LevelFilter {
-    type Err = ();
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-        if s.eq_ignore_ascii_case("off") || s == "0" {
-            Ok(Self::Off)
-        } else if s.eq_ignore_ascii_case("error") || s == "1" {
-            Ok(Self::Error)
-        } else if s.eq_ignore_ascii_case("warn") || s == "2" {
-            Ok(Self::Warn)
-        } else if s.eq_ignore_ascii_case("info") || s == "3" {
-            Ok(Self::Info)
-        } else if s.eq_ignore_ascii_case("debug") || s == "4" {
-            Ok(Self::Debug)
-        } else if s.eq_ignore_ascii_case("trace") || s == "5" {
-            Ok(Self::Trace)
-        } else {
-            Err(())
-        }
-    }
-}
-
-static MAX_LOG_LEVEL: AtomicU8 = AtomicU8::new(0);
-static INSTALLED_FILTER: OnceLock<LogFilter> = OnceLock::new();
-
-#[inline]
-pub(crate) fn log_enabled(level: LogLevel, target: &str) -> bool {
-    if (level as u8) > MAX_LOG_LEVEL.load(Ordering::Relaxed) {
-        return false;
-    }
-    INSTALLED_FILTER.get().is_some_and(|filter| filter.allows(target, level))
-}
-
-pub(crate) fn log_emit(level: LogLevel, target: &str, args: std::fmt::Arguments<'_>) {
-    use std::io::Write;
-    let mut stderr = std::io::stderr().lock();
-    let _ = writeln!(stderr, "{:>5} {target}: {args}", level.label());
-}
-
-fn init_tracing(verbose: bool, cfg: &crate::config::RuntimeConfig) {
-    let (filter, rejected) = log_filter_for(verbose, cfg.log_filter.as_deref());
-    let max_level = filter.max_level() as u8;
-    if INSTALLED_FILTER.set(filter).is_ok() {
-        MAX_LOG_LEVEL.store(max_level, Ordering::Relaxed);
-    }
-    if let Some(s) = rejected {
-        tracing::warn!("Z42_LOG `{s}` is not a `target=level` list; using {} instead", default_filter(verbose));
-    }
-}
-
-/// The filter to install, and the `Z42_LOG` it replaces when that string cannot be read.
-fn log_filter_for(verbose: bool, log_filter: Option<&str>) -> (LogFilter, Option<&str>) {
-    let fallback = || LogFilter {
-        directives: vec![(
-            Some("z42".to_owned()),
-            if verbose { LevelFilter::Info } else { LevelFilter::Warn },
-        )],
-    };
-    match log_filter.map(LogFilter::parse) {
-        Some(Ok(filter)) => (filter, None),
-        Some(Err(_)) => (fallback(), log_filter),
-        None => (fallback(), None),
-    }
-}
-
-fn default_filter(verbose: bool) -> &'static str {
-    if verbose { "z42=info" } else { "z42=warn" }
-}
-
-/// The `target=level` directives of `Z42_LOG`, read the way tracing-subscriber's `EnvFilter`
-/// reads them. Span and field filters are rejected so the library ships without a regex parser.
-#[derive(Debug)]
-struct LogFilter {
-    /// Longest target first, because the first one that prefixes an event's target decides;
-    /// the directive without a target is the default and comes last.
-    directives: Vec<(Option<String>, LevelFilter)>,
-}
-
-impl LogFilter {
-    fn parse(directives: &str) -> Result<Self, &'static str> {
-        let mut parsed: Vec<(Option<String>, LevelFilter)> = Vec::new();
-        for directive in directives.split(',').filter(|s| !s.is_empty()) {
-            let directive = Self::directive(directive)?;
-            match parsed.iter_mut().find(|(target, _)| *target == directive.0) {
-                // A later directive for the same target replaces the earlier one.
-                Some(earlier) => *earlier = directive,
-                None => parsed.push(directive),
-            }
-        }
-        // Longest target first; the directive without a target has length zero and comes last.
-        let length = |target: &Option<String>| target.as_ref().map_or(0, String::len);
-        parsed.sort_by(|(a, _), (b, _)| length(b).cmp(&length(a)));
-        Ok(Self { directives: parsed })
-    }
-
-    fn directive(directive: &str) -> Result<(Option<String>, LevelFilter), &'static str> {
-        let first = directive.chars().next();
-        if first.is_some_and(|c| !c.is_alphanumeric() && !matches!(c, '-' | ':' | '_')) {
-            return Err("a directive starts with a target or a level");
-        }
-        if directive.contains('[') {
-            return Err("span and field filters are not supported");
-        }
-        let mut parts = directive.split('=');
-        let head = parts.next().unwrap_or("");
-        match (parts.next(), parts.next()) {
-            (Some(level), None) if !head.is_empty() => {
-                let level = if level.is_empty() { Ok(LevelFilter::Trace) } else { level.parse() };
-                Ok((Some(head.to_owned()), level.map_err(|_| "unknown level")?))
-            }
-            (None, None) => Ok(match head.parse() {
-                Ok(level) => (None, level),
-                // A bare word that is not a level is a target opened to `trace`.
-                Err(_) => (Some(head.to_owned()), LevelFilter::Trace),
-            }),
-            _ => Err("a directive is `target=level` or a level"),
-        }
-    }
-
-    /// The level a target may log at; `None` silences it.
-    fn limit(&self, target: &str) -> Option<LevelFilter> {
-        self.directives.iter()
-            .find(|(prefix, _)| prefix.as_ref().map_or(true, |prefix| target.starts_with(prefix)))
-            .map(|(_, level)| *level)
-    }
-
-    fn allows(&self, target: &str, level: LogLevel) -> bool {
-        self.limit(target).is_some_and(|limit| (level as u8) <= (limit as u8))
-    }
-
-    fn max_level(&self) -> LevelFilter {
-        self.directives.iter().map(|(_, level)| *level).max().unwrap_or(LevelFilter::Off)
-    }
-}
-
 /// Compact comma-separated list of enabled build features for the verbose
 /// startup banner — e.g. `"interp"`, `"interp,jit"`, `"interp,jit,native"`.
 /// Mirrors the `features:` line in `--info` but in one short tag.
 fn build_feature_tag() -> String {
     let mut tags: Vec<&str> = vec!["interp"];
     #[cfg(all(feature = "jit", z42_jit_supported))]            tags.push("jit");
-    #[cfg(feature = "aot")]            tags.push("aot");
     #[cfg(feature = "native-interop")] tags.push("native");
     tags.join(",")
 }
@@ -772,7 +563,6 @@ fn print_build_info(resolution: &crate::config::Resolution, ctx: &crate::config:
     // Enabled feature flags
     let mut features: Vec<&str> = Vec::new();
     #[cfg(all(feature = "jit", z42_jit_supported))]            features.push("jit");
-    #[cfg(feature = "aot")]            features.push("aot");
     #[cfg(feature = "native-interop")] features.push("native-interop");
     println!("features: {}", if features.is_empty() { "(none)".to_string() } else { features.join(", ") });
 
@@ -780,7 +570,6 @@ fn print_build_info(resolution: &crate::config::Resolution, ctx: &crate::config:
     let mut modes: Vec<&str> = Vec::new();
     if crate::host::execution_available(crate::host::ExecMode::Interp) { modes.push("interp"); }
     if crate::host::execution_available(crate::host::ExecMode::Jit) { modes.push("jit"); }
-    #[cfg(feature = "aot")] modes.push("aot");
     println!("exec modes: {}", modes.join(", "));
 
     // Config-file layers actually in play.
@@ -821,9 +610,10 @@ fn install_crash_reports() {
 #[cfg(test)]
 mod tests {
     use super::{
-        libs_env_to_publish, log_filter_for, resolve_config_mode, resolve_libs_dir_from,
-        Cli, ExecMode, LevelFilter, LogFilter, LogLevel, ParseExit, StatsFormat,
+        libs_env_to_publish, resolve_config_mode, resolve_libs_dir_from,
+        Cli, ParseExit, StatsFormat,
     };
+    use crate::host::ExecMode;
     use std::path::Path;
 
     #[test]
@@ -1026,153 +816,5 @@ mod tests {
         assert!(report.contains(&format!("payload: {PAYLOAD}")));
         assert!(report.contains("panic location:"));
         assert!(report.contains("rust backtrace:"));
-    }
-
-    #[test]
-    fn log_filter_keeps_the_most_specific_directive_per_target() {
-        use LevelFilter as L;
-        let filter = LogFilter::parse("z42=info,z42::jit=debug,z42=debug,warn").unwrap();
-        assert_eq!(filter.directives, [
-            (Some("z42::jit".to_owned()), L::Debug),
-            (Some("z42".to_owned()), L::Debug),
-            (None, L::Warn),
-        ]);
-        assert_eq!(filter.limit("z42::jit::compile"), Some(L::Debug));
-        assert_eq!(filter.limit("z42::gc"), Some(L::Debug));
-        assert_eq!(filter.limit("other"), Some(L::Warn));
-        assert_eq!(filter.max_level(), L::Debug);
-        // A bare word that is not a level is a target opened to `trace`.
-        assert_eq!(LogFilter::parse("warn,z42::gc").unwrap().directives, [
-            (Some("z42::gc".to_owned()), L::Trace),
-            (None, L::Warn),
-        ]);
-        // An empty string silences everything, as `EnvFilter::try_new("")` does.
-        let empty = LogFilter::parse("").unwrap();
-        assert_eq!(empty.limit("z42"), None);
-        assert_eq!(empty.max_level(), L::Off);
-    }
-
-    #[test]
-    fn log_filter_rejects_what_it_cannot_read() {
-        use LevelFilter as L;
-        for directives in ["z42[mark]=debug", "[{field=value}]=debug", "=warn", "z42=a=b", "z42=nope", "=debug"] {
-            assert!(!LogFilter::parse(directives).unwrap_err().is_empty(), "{directives}");
-        }
-        // A level left empty is `trace`, and whitespace is part of the target, as in `EnvFilter`.
-        assert_eq!(LogFilter::parse("z42=").unwrap().limit("z42::gc"), Some(L::Trace));
-        assert_eq!(LogFilter::parse("z42 =debug").unwrap().limit("z42"), None);
-        assert_eq!(LogFilter::parse("z42=OFF,z42::gc=2").unwrap().limit("z42::gc"), Some(L::Warn));
-    }
-
-    #[test]
-    fn unreadable_log_filter_falls_back_to_the_default() {
-        use LevelFilter as L;
-        let (filter, rejected) = log_filter_for(true, Some("z42[mark]=debug"));
-        assert_eq!(rejected, Some("z42[mark]=debug"));
-        assert_eq!(filter.directives, [(Some("z42".to_owned()), L::Info)]);
-        let (filter, rejected) = log_filter_for(false, Some("z42::gc"));
-        assert_eq!(rejected, None);
-        assert_eq!(filter.directives, [(Some("z42::gc".to_owned()), L::Trace)]);
-        let (filter, rejected) = log_filter_for(false, None);
-        assert_eq!(rejected, None);
-        assert_eq!(filter.directives, [(Some("z42".to_owned()), L::Warn)]);
-    }
-
-    /// Captures what one reference subscriber writes, so a probe event can be observed.
-    #[derive(Clone, Default)]
-    struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Sink {
-        type Writer = &'a Sink;
-        fn make_writer(&'a self) -> Self::Writer { self }
-    }
-
-    impl std::io::Write for &Sink {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
-    }
-
-    /// Emits one probe under a scoped reference dispatcher and reports whether the sink got it.
-    macro_rules! lets_through {
-        ($subscriber:expr, $target:literal, $level:ident, $sink:expr) => {{
-            $sink.0.lock().unwrap().clear();
-            ::tracing::subscriber::with_default($subscriber.clone(), || {
-                ::tracing::event!(target: $target, ::tracing::Level::$level, "probe")
-            });
-            !$sink.0.lock().unwrap().is_empty()
-        }};
-    }
-
-    /// Compares our LogFilter against `tracing_subscriber::EnvFilter` on one level at every target.
-    macro_rules! compare_target {
-        ($directives:literal, $level:ident, $our_level:ident, $reference:expr, $ours:expr, $theirs:expr,
-         $compared:expr, $passed:expr; [$($target:literal),*]) => {{
-            $(
-                {
-                    let expected = lets_through!($reference, $target, $level, $theirs);
-                    let actual = $ours.allows($target, LogLevel::$our_level);
-                    assert_eq!(actual, expected, "{} @ {} {}", $directives, $target, stringify!($level));
-                    $compared += 1;
-                    $passed += expected as usize;
-                }
-            )*
-        }};
-    }
-
-    /// Compares the two filters on every target and level.
-    macro_rules! compare_on {
-        ($directives:literal, $reference:expr, $ours:expr, $theirs:expr,
-         $compared:expr, $passed:expr; $targets:tt, [$(($level:ident, $our_level:ident)),*]) => {
-            $(compare_target!($directives, $level, $our_level, $reference, $ours, $theirs,
-                             $compared, $passed; $targets);)*
-        };
-    }
-
-    /// `Z42_LOG` used to be handed to `EnvFilter` verbatim. For the `target=level` part of its
-    /// syntax our zero-dep `LogFilter` must keep making the same decisions.
-    #[test]
-    fn log_filter_agrees_with_env_filter() {
-        use tracing_subscriber::layer::SubscriberExt;
-        type Shared = std::sync::Arc<dyn ::tracing::Subscriber + Send + Sync>;
-        let (mut compared, mut passed) = (0, 0);
-        macro_rules! agree {
-            ($directives:literal) => {{
-                let ours = LogFilter::parse($directives).unwrap();
-                let theirs = Sink::default();
-                let reference: Shared = std::sync::Arc::new(
-                    tracing_subscriber::fmt()
-                        .with_max_level(::tracing::level_filters::LevelFilter::TRACE)
-                        .with_writer(theirs.clone())
-                        .finish()
-                        .with(tracing_subscriber::EnvFilter::try_new($directives).unwrap()));
-                compare_on!($directives, reference, ours, theirs, compared, passed;
-                    ["z42", "z42::jit", "z42::jit::compile", "z42::jitty", "z42::gc", "z42::gc::mark", "z42_zpkg",
-                     "z42_zpkg::index", "other", "a"],
-                    [(TRACE, Trace), (DEBUG, Debug), (INFO, Info), (WARN, Warn), (ERROR, Error)]);
-            }};
-        }
-        agree!("z42::jit=debug,z42=warn");
-        agree!("z42=debug");
-        agree!("z42::gc=trace,z42=off");
-        agree!("warn");
-        agree!("z42::jit");
-        agree!("z42=info,z42=debug");
-        agree!("z42=");
-        agree!("3");
-        agree!("z42::gc=off,z42=trace");
-        agree!("z42_zpkg=debug,z42=off");
-        agree!("z42::a=debug,z42::a::b=off");
-        agree!("z42=OFF");
-        agree!("z42::jit=Debug,z42=INFO");
-        agree!("z42=debug,,z42::gc=info");
-        agree!("");
-        agree!("a=debug");
-        agree!("z42 =debug");
-        agree!("z42=0");
-        assert_eq!(compared, 18 * 10 * 5);
-        assert!(passed > 100, "the probes must reach both filters: {passed}");
     }
 }

@@ -1,6 +1,6 @@
 # 解释器 / JIT 标量语义的单一真相源
 
-> 代码：`src/runtime/crates/z42-abi/src/scalar.rs` + `src/runtime/src/exec/ops/scalar.rs`（标量真相源）、`src/runtime/src/exec/ops/object/`（对象操作真相源）、`src/runtime/crates/z42-interp/src/exec/instr.rs`
+> 代码：`src/runtime/crates/z42-abi/src/scalar.rs`（标量真相源）+ `src/runtime/src/exec/ops/convert.rs`、`src/runtime/src/exec/ops/object/`（对象操作真相源）、`src/runtime/crates/z42-interp/src/exec/instr/`
 > （interp 消费）、`src/runtime/crates/z42-jit/src/helpers/arith.rs` +
 > `helpers/object.rs`（JIT helper 消费）、`src/runtime/crates/z42-jit/src/translate/emit_int.rs` +
 > `emit_fc.rs`（JIT 内联镜像）。
@@ -21,7 +21,7 @@ z42 的算术 / 比较 / 数值转换语义，运行时有**三条执行路径**
 
 ### 路径 1 + 2：真共享（运行期同一 Rust 函数）
 
-`exec/ops/scalar.rs`（exec/ops，interp / jit / 未来 AOT **对称依赖**）持**值级标量规则**：
+`z42-abi::scalar`（Tier 0，interp / jit / Core **对称依赖**）持**值级标量规则**：
 
 ```
 int_binop(va, vb, int_op, float_op)   numeric_lt(va, vb)   eval_cmp(op, va, vb)
@@ -263,7 +263,7 @@ sealed 类去虚化后的调用）发的是 `Call`，接收者只是第 0 个实
 （`src/tests/operators/arith_semantics_edge.z42`，在 interp 与 `--mode jit` 下各跑一遍、
 断言 byte-identical）把「注释担保」升级为「测试担保」。
 
-`exec/ops/scalar.rs` 模块文档以一张表钉住**七个易漂移的载重决策**，三路共同引用：
+`z42-abi/src/scalar.rs` 模块文档以一张表钉住**七个易漂移的载重决策**，三路共同引用：
 
 | 决策 | 规则 | 内联镜像 |
 |------|------|---------|

@@ -5,7 +5,6 @@ use super::{c_config, c_marshal, session};
 use std::os::raw::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
-use std::sync::Arc;
 
 use super::c_error::{clear_error, set_error, snapshot_last_error};
 use super::{Z42Error, Z42FileWriter, Z42HostConfig, Z42HostStatus, Z42Value, Z42WriteSink};
@@ -329,15 +328,6 @@ pub(crate) fn assert_preserves_last_error(operation: impl FnOnce()) {
     let after = unsafe { z42_host_last_error(ptr::null_mut()) };
     assert_eq!((after.code, after.message), (before.code, before.message));
     clear_error();
-}
-
-/// Replace the application's VFS for subsequent loads.
-pub fn install_vfs(vfs: Arc<dyn crate::pal::fs::Vfs>) -> Z42HostStatus {
-    respond(
-        "install_vfs",
-        session::current().and_then(|token| session::set_vfs(token, vfs)),
-        |_| {},
-    )
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────

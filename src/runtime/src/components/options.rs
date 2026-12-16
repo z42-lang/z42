@@ -126,11 +126,7 @@ pub(crate) fn component_interface<T: ComponentInterface>(
     ctx: &VmContext,
     id: ComponentId,
 ) -> Result<Option<ComponentLease<T>>> {
-    if let Some(components) = ctx.core().components().get() {
-        let interface = components.lease(id, ctx.core_arc())?;
-        if interface.is_some() { return Ok(interface); }
-    }
-    match ctx.core().profiling().components() {
+    match ctx.core().components().get() {
         Some(components) => components.lease(id, ctx.core_arc()),
         None => Ok(None),
     }
@@ -138,9 +134,5 @@ pub(crate) fn component_interface<T: ComponentInterface>(
 /// Registered components in deterministic dependency order. Disabled components are absent.
 #[cfg(test)]
 pub(crate) fn component_ids(ctx: &VmContext) -> Vec<ComponentId> {
-    let mut ids = ctx.core().components().get().map_or_else(Vec::new, VmComponents::ids);
-    if let Some(components) = ctx.core().profiling().components() {
-        for id in components.ids() { if !ids.contains(&id) { ids.push(id); } }
-    }
-    ids
+    ctx.core().components().get().map_or_else(Vec::new, VmComponents::ids)
 }
