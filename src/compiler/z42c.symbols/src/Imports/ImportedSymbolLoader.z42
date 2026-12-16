@@ -575,7 +575,10 @@ private static string _fqTrimTypeArgs(string fq) {
                 if (!fd.IsStatic) {
                     Z42Type storage = fsym.FieldType;
                     string spelling = fd.TypeName;
-                    if (fd.StorageTypeName != null && fd.StorageTypeName != "") {
+                    // $union.X identifies the VM descriptor. StructLayout needs the
+                    // declared X symbol to recover its inline size and active references.
+                    if (fd.StorageTypeName != null && fd.StorageTypeName != ""
+                        && !(ct.IsStruct && fsym.RequiredUnionType != null && fsym.RequiredUnionType != "")) {
                         spelling = fd.StorageTypeName;
                         storage = ImportedSymbolLoader._resolve(r, spelling, tps, tpc);
                         fsym.StorageType = storage;

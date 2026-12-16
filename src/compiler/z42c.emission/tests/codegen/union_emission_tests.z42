@@ -172,8 +172,7 @@ void test_public_union_autoproperty_uses_inline_backing_and_signature_dependency
 void test_union_exports_require_metadata() {
     string prefix = "public union U { End, Bytes(int) } ";
     var structField = IrDump.BuildModuleD(prefix + "public struct S { public U Field; }", "field.z42", null, null);
-    Assert.Equal(1, structField.ErrorCount);
-    Assert.True(structField.DiagMsgs()[0].Contains("E0501"));
+    Assert.Equal(0, structField.ErrorCount);
     var hiddenField = IrDump.BuildModuleD("union U { End, Bytes(int) } public class C { public U Field; }",
         "hidden-field.z42", null, null);
     Assert.Equal(1, hiddenField.ErrorCount);
@@ -187,7 +186,9 @@ void test_union_exports_require_metadata() {
     string refMethod = prefix + "public class C { public virtual U Read(ref U value) => value; }";
     Assert.True(IrDump.BuildModuleD(refMethod, "virtual.z42", null, null).DiagMsgs()[0].Contains("E0501"));
     string genericInterface = prefix + "public interface I<T> { U Read(); }";
-    Assert.True(IrDump.BuildModuleD(genericInterface, "interface.z42", null, null).DiagMsgs()[0].Contains("E0501"));
+    Assert.Equal(0, IrDump.BuildModuleD(genericInterface, "interface.z42", null, null).ErrorCount);
+    string byRef = prefix + "public interface I<T> { void Write(ref U input); }";
+    Assert.True(IrDump.BuildModuleD(byRef, "ref.z42", null, null).DiagMsgs()[0].Contains("E0501"));
     string refCtor = prefix + "public class C { public C(ref U value) {} }";
     Assert.True(IrDump.BuildModuleD(refCtor, "ctor.z42", null, null).DiagMsgs()[0].Contains("E0501"));
 }

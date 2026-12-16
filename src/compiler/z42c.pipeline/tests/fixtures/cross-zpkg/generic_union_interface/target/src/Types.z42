@@ -1,0 +1,10 @@
+namespace Demo;
+
+public union Value<T> { Empty, Item(T) }
+
+public interface IStore<T> {
+    Value<T> Current { get; set; }
+    Value<T> Get(T input);
+    Value<T> Echo(Value<T> input);
+    Value<T>[] Share(Value<T>[] input);
+}

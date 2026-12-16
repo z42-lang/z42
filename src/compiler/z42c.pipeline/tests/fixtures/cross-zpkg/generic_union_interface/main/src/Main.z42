@@ -1,0 +1,20 @@
+using Demo;
+using Stores;
+
+void Main() {
+    ITextStore texts = new TextStore();
+    IStore<int> numbers = new NumberStore();
+    var first = texts.Echo(texts.Get("ok"));
+    var second = numbers.Echo(numbers.Get(42));
+    texts.Current = first;
+    numbers.Current = second;
+    Assert.True(texts.Current is Value.Item("ok"));
+    Assert.True(numbers.Current is Value.Item(42));
+    GC.Collect();
+    Assert.True(first is Value.Item("ok"));
+    Assert.True(second is Value.Item(42));
+    var values = new Value<string>[1];
+    var shared = texts.Share(values);
+    shared[0] = first;
+    Assert.True(values[0] is Value.Item("ok"));
+}

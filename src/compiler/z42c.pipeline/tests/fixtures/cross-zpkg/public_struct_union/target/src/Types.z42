@@ -1,0 +1,25 @@
+namespace Demo;
+
+public union Message { Empty, Text(string), Range(long, long) }
+public union Code { None, Number(int) }
+
+public struct Packet {
+    public byte Prefix;
+    public Message Body;
+    public Code Status;
+    public int Tail;
+}
+
+public Packet Create(string text) {
+    var packet = new Packet();
+    packet.Prefix = (byte)7;
+    packet.Body = Message.Text(text);
+    packet.Status = Code.Number(42);
+    packet.Tail = 99;
+    return packet;
+}
+
+public bool Check(Packet packet) {
+    return packet.Body is Message.Range(3L, 5L) && packet.Status is Code.None
+        && packet.Prefix == 7 && packet.Tail == 99;
+}
