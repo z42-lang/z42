@@ -1,4 +1,6 @@
 //! Unix backend for the PAL concern interfaces.
+#[path = "unix_io.rs"]
+pub(crate) mod io;
 pub(crate) mod fs {
     use std::io::Result;
 

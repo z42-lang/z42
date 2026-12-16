@@ -1,72 +1,124 @@
-//! 监听槽位与可中断的 accept 等待，供 `net/tcp.rs`（ABI v2）的 accept 使用。
-//! 等待函数只碰纯 Rust 数据，可以在 park 状态下运行。
+//! 监听槽位与事件驱动的可中断 accept 等待，供 `net/tcp.rs`（ABI v2）使用。
+//! 同步 accept 经 [`crate::exec::io_reactor::IoReactor`] 阻塞等待，关闭时即时唤醒；
+//! 异步 accept 复用同一个 [`IoRegistration`] 通过 `WaitSlot` 非阻塞挂起。
 
-/// fix-accept-not-interruptible：监听槽位 = 共享的 listener + 一个关闭标志。
-///
-/// accept 若在阻塞前把 `TcpListener` **从表里摘走**，drop 就在表里找不到它 ⇒
-/// `TcpListener.Stop()` 退化成空操作，连 fd 都没关；而 macOS 上即便关了 fd 也唤不醒
-/// 阻塞中的 `accept`。两者叠加的结果是
-/// `HttpServer` 只能靠一次性自连探针唤醒 accept，探针一漏就**永久死锁**
-/// （实测：整包工作台挂过 44 小时）。
-///
-/// 现在 accept **不摘表**、只克隆 `Arc`（与 #648 给子进程管道用的手法同构）；
-/// `drop` 先置 `closed` 再摘表，真正的 fd 关闭发生在最后一个 `Arc` 放手时
-/// —— 也就是 Go 的 netpoll 用引用计数做的那件事：**不在别人用着 fd 的时候关它**。
+use std::io;
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+
+use crate::exec::io_reactor::{IoReactor, IoRegistration};
+use crate::pal::io::{tcp_listener_handle, Interest};
+
+/// 仅当平台无非阻塞 I/O poller 时退化使用的轮询周期。
+pub(crate) const ACCEPT_POLL_MS: i32 = 100;
+
+struct ListenerInner {
+    // 声明在 `listener` 之前：Drop 按声明顺序执行，确保先从 OS poller 注销再关闭 fd。
+    io_reg: Mutex<Option<Arc<IoRegistration>>>,
+    listener: TcpListener,
+    closed: AtomicBool,
+    nonblocking: AtomicBool,
+}
+
 #[derive(Clone)]
 pub(crate) struct ListenerSlot {
-    pub(crate) listener: std::sync::Arc<std::net::TcpListener>,
-    pub(crate) closed:   std::sync::Arc<std::sync::atomic::AtomicBool>,
+    inner: Arc<ListenerInner>,
 }
 
 impl ListenerSlot {
-    pub(crate) fn new(listener: std::net::TcpListener) -> Self {
+    pub(crate) fn new(listener: TcpListener) -> Self {
         Self {
-            listener: std::sync::Arc::new(listener),
-            closed:   std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            inner: Arc::new(ListenerInner {
+                io_reg: Mutex::new(None),
+                listener,
+                closed: AtomicBool::new(false),
+                nonblocking: AtomicBool::new(false),
+            }),
         }
     }
 
+    #[inline]
+    pub(crate) fn listener(&self) -> &TcpListener {
+        &self.inner.listener
+    }
+
+    #[inline]
     pub(crate) fn is_closed(&self) -> bool {
-        self.closed.load(std::sync::atomic::Ordering::Acquire)
+        self.inner.closed.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn ensure_nonblocking(&self) -> io::Result<()> {
+        if !self.inner.nonblocking.load(Ordering::Acquire) {
+            self.inner.listener.set_nonblocking(true)?;
+            self.inner.nonblocking.store(true, Ordering::Release);
+        }
+        Ok(())
+    }
+
+    /// 懒注册到 VM 的 [`IoReactor`]；若已关闭则返回 `Ok(None)`，避免关闭后漏注册。
+    pub(crate) fn registration(&self, reactor: &IoReactor) -> io::Result<Option<Arc<IoRegistration>>> {
+        if self.is_closed() {
+            return Ok(None);
+        }
+        let mut guard = self.inner.io_reg.lock();
+        if self.is_closed() {
+            return Ok(None);
+        }
+        if let Some(reg) = guard.as_ref() {
+            return Ok(Some(Arc::clone(reg)));
+        }
+        let reg = reactor.register(tcp_listener_handle(&self.inner.listener))?;
+        *guard = Some(Arc::clone(&reg));
+        Ok(Some(reg))
+    }
+
+    /// 标记关闭并立即唤醒所有挂起中的同步与异步 accept 等待者。
+    pub(crate) fn close(&self) {
+        self.inner.closed.store(true, Ordering::Release);
+        if let Some(reg) = self.inner.io_reg.lock().take() {
+            reg.close();
+        }
     }
 }
-
-/// accept 的轮询周期。关闭延迟上限 = 这个值；空闲监听 socket 每秒醒 1000/这个值 次。
-pub(crate) const ACCEPT_POLL_MS: i32 = 100;
 
 /// accept 等待的结束原因 —— 区分「listener 被关了」与真 I/O 错误。
 pub(crate) enum AcceptWait {
     Closed,
-    Io(std::io::Error),
+    Io(io::Error),
 }
 
-/// 等一个连接进来：把监听 socket 设成非阻塞，循环 `accept` + [`crate::pal::net::wait_readable`]
-/// （Unix `poll` / Windows `WSAPoll`，带超时；`EINTR` 按超时处理），每轮先看
-/// 关闭标志（drop 先置标志再摘表，≤ [`ACCEPT_POLL_MS`] 内返回 `Closed`）。纯 Rust，park 中调用。
-/// 接来的连接已恢复成阻塞模式（它在 macOS / Linux 上继承监听 socket 的 `O_NONBLOCK`，而读写按阻塞语义写）。
-///
-/// **为什么必须轮询**：Unix 上没有可移植的手段中断阻塞中的 `accept`——
-/// `shutdown()` 在 Linux 能唤醒、**macOS 返回 ENOTCONN 且不唤醒**；
-/// 关 fd 属未定义行为；`SO_RCVTIMEO` 实测在 macOS 上**对 accept 不生效**
-/// （150ms 超时的 accept 跑满 10 分钟没返回）。
-/// Go / libuv 的做法是「非阻塞 fd + 中央事件循环 + 显式唤醒」，那等于给运行时引入事件循环；
-/// 在没有事件循环的前提下，带超时的 `poll` 是唯一一条不用为每个平台写一套唤醒通道的路。
-/// 代价是每个**监听** socket 每秒 10 次空转唤醒（一个进程通常只有一两个监听 socket）。
-/// Deferred：将来运行时真需要事件循环时，换成 eventfd / `EVFILT_USER` / 自管道显式唤醒。
-pub(crate) fn accept_wait(slot: &ListenerSlot) -> Result<(std::net::TcpStream, std::net::SocketAddr), AcceptWait> {
-    slot.listener.set_nonblocking(true).map_err(AcceptWait::Io)?;
+/// 同步阻塞等待一个连接进来（供 park 状态调用）：
+/// 优先注册到 [`IoReactor`] 做事件驱动等待（0 空转轮询、关闭即时唤醒）；
+/// 仅在不支持 OS poller 的目标上退化到 `pal::net::wait_readable`。
+pub(crate) fn accept_wait(
+    slot: &ListenerSlot,
+    reactor: &IoReactor,
+) -> Result<(TcpStream, SocketAddr), AcceptWait> {
+    slot.ensure_nonblocking().map_err(AcceptWait::Io)?;
     loop {
         if slot.is_closed() {
             return Err(AcceptWait::Closed);
         }
-        match slot.listener.accept() {
+        match slot.listener().accept() {
             Ok((stream, peer)) => {
                 stream.set_nonblocking(false).map_err(AcceptWait::Io)?;
                 return Ok((stream, peer));
             }
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                // 就绪或超时，都回到循环顶部复查 closed
-                crate::pal::net::wait_readable(&slot.listener, ACCEPT_POLL_MS).map_err(AcceptWait::Io)?;
+            Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {
+                if reactor.is_supported() {
+                    let Some(reg) = slot.registration(reactor).map_err(AcceptWait::Io)? else {
+                        return Err(AcceptWait::Closed);
+                    };
+                    if !reg.wait_sync(Interest::READABLE).map_err(AcceptWait::Io)? {
+                        return Err(AcceptWait::Closed);
+                    }
+                } else {
+                    crate::pal::net::wait_readable(slot.listener(), ACCEPT_POLL_MS)
+                        .map_err(AcceptWait::Io)?;
+                }
             }
             Err(e) => return Err(AcceptWait::Io(e)),
         }

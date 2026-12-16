@@ -22,6 +22,19 @@ impl MonitorWaker for SlotMonitorWaker {
     }
 }
 
+struct SlotIoWaker {
+    rt: Weak<TaskRuntime>,
+    slot_id: u64,
+}
+
+impl crate::exec::io_reactor::IoTaskWaker for SlotIoWaker {
+    fn wake_io(&self, closed: bool) {
+        if let Some(rt) = self.rt.upgrade() {
+            rt.win_wait_slot(self.slot_id, WAIT_READY, if closed { 1 } else { 0 });
+        }
+    }
+}
+
 /// A single cutoff for the whole scan. Only an earlier completion can
 /// replace a winner, so equal IDs keep their first array position.
 struct FirstCompletion {
@@ -847,5 +860,59 @@ impl TaskRuntime {
         self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, ambient_dl);
         self.park_task_wait(ctx.heap(), ctx.exec(), slot_id)?;
         Ok(true)
+    }
+
+    /// Suspend the current task until `reg` reports `interest` ready, closes, hits `op_timeout_ms`,
+    /// or the ambient task is canceled/timed out.
+    ///
+    /// Return values (both synchronous fast path and resumed continuation value):
+    /// - `1`: handle ready for I/O
+    /// - `0`: handle closed
+    /// - `-1`: per-operation timeout elapsed
+    pub(crate) fn wait_io(
+        self: &Arc<Self>,
+        ctx: &VmContext,
+        module: &Module,
+        reg: &crate::exec::io_reactor::IoRegistration,
+        interest: crate::pal::io::Interest,
+        op_timeout_ms: i64,
+    ) -> Result<i32, BuiltinError> {
+        crate::exec::stack_guard::ensure_running(ctx).map_err(BuiltinError::Internal)?;
+        if let Some(exc) = self.check_pre_wait_cancel_or_timeout(ctx, module) {
+            return Err(BuiltinError::Thrown(exc));
+        }
+
+        let slot_id = self.alloc_id();
+        let (waiter_tid, cancel_nid, ambient_dl) = self.wait_context(ctx.exec());
+
+        let waker: Arc<dyn crate::exec::io_reactor::IoTaskWaker> = Arc::new(SlotIoWaker {
+            rt: Arc::downgrade(self),
+            slot_id,
+        });
+        let weak_waker = Arc::downgrade(&waker);
+        self.wait_slots.insert(
+            slot_id,
+            WaitSlot::new(waiter_tid, WaitKind::IoWait { _waker: waker }, cancel_nid),
+        );
+
+        match reg.register_waiter(interest, crate::exec::io_reactor::IoWaker::Task(weak_waker)) {
+            Ok(crate::exec::io_reactor::IoRegisterOutcome::Closed) => {
+                drop(self.retire_wait(ctx.heap(), slot_id));
+                return Ok(0);
+            }
+            Ok(crate::exec::io_reactor::IoRegisterOutcome::Parked) => {}
+            Err(e) => {
+                drop(self.retire_wait(ctx.heap(), slot_id));
+                return Err(BuiltinError::Internal(format!("io_reactor wait failed: {e}")));
+            }
+        }
+
+        if op_timeout_ms > 0 {
+            let op_dl = monotonic_ns().saturating_add(op_timeout_ms.saturating_mul(1_000_000));
+            self.schedule_slot_timer(slot_id, op_dl, WAIT_TIMEOUT, 1);
+        }
+        self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, ambient_dl);
+        self.park_task_wait(ctx.heap(), ctx.exec(), slot_id)?;
+        Ok(1)
     }
 }

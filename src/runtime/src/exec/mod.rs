@@ -141,6 +141,7 @@ pub use thread_state::{ThreadExecState, current_tier, push_frame, refresh_tier};
 
 pub(crate) mod ir_lower;
 pub(crate) mod services;
+pub(crate) mod io_reactor;
 
 #[cfg(feature = "interp")]
 pub(crate) mod async_cont;
