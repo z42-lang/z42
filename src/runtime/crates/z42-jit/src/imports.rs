@@ -36,6 +36,7 @@ pub(crate) struct HelperIds {
     pub call: FuncId,
     pub call_mta: FuncId,
     pub builtin: FuncId,
+    pub capture_direct_suspend: FuncId,
     pub native_module: FuncId,
     // array
     pub array_new: FuncId,
@@ -147,6 +148,7 @@ pub(crate) fn declare_imports(jit: &mut JITModule) -> Result<HelperIds, String> 
         call: decl!("jit_call", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t], [i8t]),
         call_mta: decl!("jit_call_mta", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t, ptr, i64t], [i8t]),
         builtin: decl!("jit_builtin", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t], [i8t]),
+        capture_direct_suspend: decl!("jit_capture_direct_suspend", [ptr, ptr, i32t, i32t, i32t], [i8t]),
         native_module: decl!("jit_native_module", [ptr, ptr, i32t, ptr, i64t, ptr, i64t, ptr, i64t], [i8t]),
         array_new: decl!("jit_array_new", [ptr, ptr, i32t, i32t, i8t, ptr, i32t, i8t, ptr, i64t], [i8t]),
         array_new_lit: decl!("jit_array_new_lit", [ptr, ptr, i32t, ptr, i64t, ptr], [i8t]),

@@ -151,3 +151,38 @@ void test_sync_when_all_and_when_any_accept_direct_async_calls() {
         + "    return xs[0];\n"
         + "}\n");
 }
+
+[Test]
+void test_scope_block_and_spawn_expression_desugar_and_reject_outside_scope() {
+    TaskStub.NoError(
+          "int Double(int x) { return x * 2; }\n"
+        + "void SideEffect() {}\n"
+        + "async int RunScope() {\n"
+        + "    int total = 0;\n"
+        + "    scope {\n"
+        + "        Task<int> t = spawn Double(21);\n"
+        + "        spawn SideEffect();\n"
+        + "        spawn { SideEffect(); }\n"
+        + "        total = await t;\n"
+        + "    }\n"
+        + "    return total;\n"
+        + "}\n");
+
+    TaskStub.Expect("E0517",
+          "int Double(int x) { return x * 2; }\n"
+        + "void BadSpawnOutsideScope() {\n"
+        + "    var t = spawn Double(1);\n"
+        + "}\n");
+}
+
+[Test]
+void test_colorless_shielded_using_works_in_plain_function() {
+    TaskStub.NoError(
+          "[MustDispose] class ColorlessScope : IDisposable {\n"
+        + "    public void Cancel() {}\n"
+        + "    public void Dispose() {}\n"
+        + "}\n"
+        + "void Run() {\n"
+        + "    using var s = new ColorlessScope();\n"
+        + "}\n");
+}

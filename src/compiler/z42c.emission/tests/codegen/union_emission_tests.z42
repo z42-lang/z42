@@ -870,3 +870,38 @@ void test_union_method_rejects_wrong_host_payload_and_open_host() {
         "open.z42", null, null);
     Assert.True(open.DiagMsgs()[0].Contains("E0501"));
 }
+
+[Test]
+void test_exported_struct_static_union_storage_is_not_part_of_the_instance() {
+    string prefix = "namespace Demo; public union U { Empty, Text(string) } ";
+    var result = IrDump.BuildModuleD(prefix + "public struct S { public long Id; "
+        + "public static U Last; public static U[] History { get; set; } }", "static.z42", null, null);
+    Assert.Equal(0, result.ErrorCount);
+    var owner = result.Module.Classes[2];
+    Assert.Equal("Demo.S", owner.Name);
+    Assert.Equal(8, owner.StructSize);
+    Assert.Equal(0, owner.StructRefCount);
+    Assert.Equal(2, owner.StaticFieldCount);
+    Assert.Equal("$union.Demo.U", owner.StaticFields[0].Type);
+    Assert.Equal("$union.Demo.U[]", owner.StaticFields[1].Type);
+    foreach (var member in new string[] {
+        "public struct S<T> { public static U Last; }",
+        "public struct S { public U Value { get; set; } }"
+    }) {
+        var rejected = IrDump.BuildModuleD(prefix + member, "unsupported.z42", null, null);
+        Assert.True(rejected.ErrorCount > 0);
+        Assert.True(rejected.DiagMsgs()[0].Contains("E0501"));
+    }
+}
+
+[Test]
+void test_readonly_struct_union_getter_rejects_writes() {
+    string prefix = "public union U { Empty, Text(string) } public struct S { public U Body; "
+        + "public U Current { get { return this.Body; } } ";
+    foreach (var lhs in new string[] { "Current", "this.Current" }) {
+        var result = IrDump.BuildModuleD(prefix + "public void Reset() { " + lhs + " = U.Empty; } }",
+            "readonly.z42", null, null);
+        Assert.True(result.ErrorCount > 0);
+        Assert.True(result.DiagMsgs()[0].Contains("E0452"));
+    }
+}

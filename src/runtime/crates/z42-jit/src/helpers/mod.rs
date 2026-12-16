@@ -90,7 +90,7 @@ pub(crate) unsafe fn store_abi_outcome(
                     *slot = AbiValue::NULL;
                 }
             }
-            0
+            JIT_STATUS_SUSPEND
         }
         AbiOutcomeKind::Thrown => {
             unsafe { (rt.services.frame.set_exception)(ctx, outcome.value) };
@@ -242,6 +242,7 @@ pub(crate) fn helper_symbols(services: &ServiceBundle) -> Vec<HelperSymbol> {
     sym!("jit_call", call::jit_call);
     sym!("jit_call_mta", call::jit_call_mta);
     sym!("jit_builtin", services.dispatch.exec_builtin_frame);
+    sym!("jit_capture_direct_suspend", call::jit_capture_direct_suspend);
     sym!("jit_native_module", call::jit_native_module);
     // array
     sym!("jit_array_new", services.array.array_new_frame);

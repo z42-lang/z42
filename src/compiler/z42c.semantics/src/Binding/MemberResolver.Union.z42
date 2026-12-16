@@ -10,6 +10,18 @@ public sealed partial class MemberResolver {
         return UnionCaseSymbol.UnionOf(value) != null;
     }
 
+    // A computed struct property has no field offset. Bind its accessors even in the defining package.
+    internal static bool IsComputedStructUnionProperty(Z42ClassType owner, FieldSymbol field) {
+        return owner != null && owner.IsStruct && owner.GenericParamCount == 0 && field != null
+            && field.IsProp && !field.IsStatic && field.PropBackingName == ""
+            && MemberResolver.IsUnionPropertyType(field.FieldType);
+    }
+
+    internal static MemberExpr ImplicitStructUnionProperty(IdentExpr id, FieldSymbol field, TypeEnv env) {
+        if (!MemberResolver.IsComputedStructUnionProperty(env.LookupVar("this") as Z42ClassType, field)) { return null; }
+        return new MemberExpr(new IdentExpr("this", id.Span), id.Name, id.Span);
+    }
+
     internal MemberExpr ImportedUnionPropertyAccess(IdentExpr id, TypeEnv env) {
         if (!env.HasClass()) { return null; }
         Z42Type receiver = env.LookupVar("this");

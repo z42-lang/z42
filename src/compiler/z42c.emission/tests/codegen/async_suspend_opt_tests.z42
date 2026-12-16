@@ -212,3 +212,33 @@ bool _blockHasObjNew(IrBlock blk) {
     }
     return false;
 }
+
+[Test]
+void test_colorless_no_suspend_preserves_stack_alloc_and_vcall_blocks_it() {
+    string src = "class Box { public int V; public Box(int v) { this.V = v; } }\n"
+        + "class Worker { public virtual int Step(int x) { return x + 1; } }\n"
+        + "[MethodImpl(MethodImplOptions.NoInlining)] int PureLeaf(int x) { return x + 2; }\n"
+        + "int LocalLeaf(int x) { return x * 3; }\n"
+        + "int LiveAcrossLocalLeaf(int x) {\n"
+        + "    Box b = new Box(x);\n"
+        + "    int y = LocalLeaf(x);\n"
+        + "    return b.V + y;\n"
+        + "}\n"
+        + "int LiveAcrossVCall(Worker w, int x) {\n"
+        + "    Box b = new Box(x);\n"
+        + "    int y = w.Step(x);\n"
+        + "    return b.V + y;\n"
+        + "}\n"
+        + "int LiveAcrossOpaque(int x) {\n"
+        + "    Box b = new Box(x);\n"
+        + "    int y = PureLeaf(x);\n"
+        + "    return b.V + y;\n"
+        + "}\n";
+    IrModule m = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.StackAlloc).Module;
+    IrFunction fLeaf = _findIrFunc(m, "LiveAcrossLocalLeaf");
+    IrFunction fVCall = _findIrFunc(m, "LiveAcrossVCall");
+    IrFunction fOpaque = _findIrFunc(m, "LiveAcrossOpaque");
+    Assert.Equal(true, fLeaf != null && _firstObjNewStackAlloc(fLeaf));
+    Assert.Equal(true, fVCall != null && !_firstObjNewStackAlloc(fVCall));
+    Assert.Equal(true, fOpaque != null && !_firstObjNewStackAlloc(fOpaque));
+}

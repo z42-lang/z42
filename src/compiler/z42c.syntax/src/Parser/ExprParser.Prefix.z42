@@ -235,7 +235,27 @@ public sealed partial class ExprParser {
         if (t.Text == "sync" && ExprParser._isSyncOperandStart(this._p, this._p._peek().Kind)) {
             return new UnaryExpr("sync", this._parseExpr(ParseTable.UnaryBp()), t.Span);
         }
+        // 上下文并发派生操作符 `spawn expr` / `spawn { ... }`：零新 token / 零新 AST 节点。
+        if (t.Text == "spawn") {
+            int nk = this._p._peek().Kind;
+            if (nk == TokenKind.LBrace) {
+                Stmt blk = this._p._stmtP._parseBlock();
+                return new UnaryExpr("spawn", new LambdaExpr(new LambdaParam[0], 0, true, null, blk, t.Span), t.Span);
+            }
+            if (ExprParser._isSpawnOperandStart(this._p, nk)) {
+                return new UnaryExpr("spawn", this._parseExpr(ParseTable.UnaryBp()), t.Span);
+            }
+        }
         return new IdentExpr(t.Text, t.Span);
+    }
+
+    private static bool _isSpawnOperandStart(Parser p, int k) {
+        if (ExprParser._isSyncOperandStart(p, k)) { return true; }
+        if (k == TokenKind.Async) { return true; }
+        if (k == TokenKind.LParen && p._peekAt(1).Kind == TokenKind.RParen && p._peekAt(2).Kind == TokenKind.FatArrow) {
+            return true;
+        }
+        return false;
     }
 
     private static bool _isSyncOperandStart(Parser p, int k) {

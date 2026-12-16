@@ -4,8 +4,22 @@ public union Message { Empty, Text(string), Range(long, long) }
 public union Code { None, Number(int) }
 
 public struct Packet {
+    public static Code Last;
+    public static Message Current { get; set; }
+    public static Message[] History;
+    public static Code StatusCode { get { return Last; } set { Last = value; } }
     public byte Prefix;
     public Message Body;
+    public Message Content { get { return this.Body; } set { this.Body = value; } }
+    public Message Replace(Message next) {
+        var old = Content;
+        Content = next;
+        return old;
+    }
+    public Message Shadow(Message Content) {
+        Content = Message.Empty;
+        return this.Content;
+    }
     public Code Status;
     public int Tail;
 }
@@ -13,7 +27,7 @@ public struct Packet {
 public Packet Create(string text) {
     var packet = new Packet();
     packet.Prefix = (byte)7;
-    packet.Body = Message.Text(text);
+    packet.Content = Message.Text(text);
     packet.Status = Code.Number(42);
     packet.Tail = 99;
     return packet;

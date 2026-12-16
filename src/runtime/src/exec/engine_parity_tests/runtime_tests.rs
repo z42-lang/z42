@@ -469,7 +469,7 @@ fn fallback_preserves_struct_slot_only_on_suspension() {
                 AbiExecOutcome::SUSPENDED,
             )
         };
-        assert_eq!(status, 0);
+        assert_eq!(status, z42_jit::test_hooks::helpers::JIT_STATUS_SUSPEND);
     }
     assert!(matches!(abi_to_val(regs[0]), Value::StructRef { idx: 5, frame_id: 9 }));
     assert!(matches!(abi_to_val(regs[1]), Value::Null));

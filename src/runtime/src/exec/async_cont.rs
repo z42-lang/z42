@@ -72,6 +72,7 @@ pub(crate) fn push_park_sentinel(
 pub(crate) enum Suspension<'a> {
     Call(&'a [u32]),
     AwaitTask,
+    DirectCall,
 }
 
 impl Suspension<'_> {
@@ -79,6 +80,7 @@ impl Suspension<'_> {
         &self,
         stamp: u32,
         instruction: usize,
+        dst_reg: u32,
         regs: &[Value],
         offset: impl FnOnce(usize) -> u32,
     ) -> (u32, bool) {
@@ -94,6 +96,10 @@ impl Suspension<'_> {
             }
             // BoundConvert unboxes the awaited result, even if a prior call stamped the frame.
             Self::AwaitTask => (offset(instruction), false),
+            Self::DirectCall => {
+                let raw = regs.get(dst_reg as usize);
+                (offset(instruction), matches!(raw, Some(Value::StructRef { .. })))
+            }
         }
     }
 }
@@ -119,7 +125,7 @@ pub(crate) fn capture_frame(
     pins.pin(Value::Object(head));
 
     let (call_site_offset, expects_sret) = suspension.resume_info(
-        stamp, suspend_instr_idx, regs, |i| func.linear_offset(block_idx as u32, i as u32),
+        stamp, suspend_instr_idx, dst_reg, regs, |i| func.linear_offset(block_idx as u32, i as u32),
     );
     let return_sret_reg =
         (func.method_flags & METHOD_FLAG_SRET != 0).then_some(func.param_count as u32);
