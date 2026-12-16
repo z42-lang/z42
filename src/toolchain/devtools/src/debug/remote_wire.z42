@@ -31,7 +31,7 @@ internal sealed class RemoteWire {
         string text = row + "\n";
         byte[] bytes = new byte[text.ByteLength];
         text.CopyUtf8To(0, bytes, 0, bytes.Length);
-        this._stream.Write(bytes, 0, bytes.Length);
+        sync this._stream.Write(bytes, 0, bytes.Length);
     }
 
     public string Read() {
@@ -46,7 +46,7 @@ internal sealed class RemoteWire {
         int used = 0;
         while (true) {
             if (this._pos == this._end) {
-                this._end = this._stream.Read(this._buffer, 0, this._buffer.Length);
+                this._end = sync this._stream.Read(this._buffer, 0, this._buffer.Length);
                 if (this._end == 0) { throw new IOException("Debug host disconnected"); }
                 this._pos = 0;
             }
