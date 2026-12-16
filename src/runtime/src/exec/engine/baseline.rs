@@ -143,7 +143,7 @@ impl BaselineTier {
         incoming: crate::exec::async_cont::StepInput,
     ) -> Result<ExecOutcome> {
         use crate::exec::async_cont::{resolve_continuation_fn, StepInput};
-        use crate::object::{continuation_live_values, ObjRef};
+        use crate::object::{for_each_continuation_live_value, ObjRef};
         use smallvec::SmallVec;
 
         let mut pins = ctx.heap().pinned_roots();
@@ -158,7 +158,8 @@ impl BaselineTier {
             restored_len = restored_len.max(max_live as usize + 1);
         }
         restored_len = restored_len.max(meta.dst_reg as usize + 1);
-        let mut regs = vec![z42_abi::types::AbiValue::NULL; restored_len];
+        let mut regs: SmallVec<[z42_abi::types::AbiValue; 32]> =
+            smallvec::smallvec![z42_abi::types::AbiValue::NULL; restored_len];
         let mut frame_id: u32 = 0;
 
         let mut unboxed_cache: SmallVec<[(ObjRef, Value); 4]> = SmallVec::new();
@@ -185,42 +186,49 @@ impl BaselineTier {
             }
         };
 
-        let live_vals = continuation_live_values(cur);
-        for (i, &reg_u16) in meta.live_regs.iter().enumerate() {
-            let val = live_vals.get(i).copied().unwrap_or(Value::Null);
-            let is_struct = meta.struct_flags.get(i).copied().unwrap_or(false);
-            let placed = if is_struct {
+        let has_structs = meta.has_struct_regs();
+        let has_struct_views = meta.struct_views.is_some();
+        for_each_continuation_live_value(cur, |i, val| {
+            let Some(&reg_u16) = meta.live_regs.get(i) else {
+                return Ok(());
+            };
+            let placed = if has_structs && meta.is_struct_reg(i) {
                 unbox_for_resume(val, &mut frame_id, &mut unboxed_cache)?
-            } else if let Some(Some(view)) = meta.struct_views.get(i) {
-                if frame_id == 0 {
-                    frame_id = ctx.exec().next_frame_id();
-                }
-                match view {
-                    crate::object::ResumedStructView::Element { index } => {
-                        let Value::Array(arr) = val else {
-                            bail!("expected backing array for resumed StructRefHeap, got {val:?}");
-                        };
-                        ctx.exec().alloc_struct_elem(
-                            frame_id,
-                            crate::object::StructArrayElem { arr, index: *index },
-                        )
+            } else if has_struct_views {
+                if let Some(view) = meta.struct_view(i) {
+                    if frame_id == 0 {
+                        frame_id = ctx.exec().next_frame_id();
                     }
-                    crate::object::ResumedStructView::Inline { offset, descriptor } => {
-                        ctx.exec().alloc_struct_view(
-                            frame_id,
-                            crate::exec::call::transient_arena::StructView::Inline {
-                                owner: val,
-                                offset: *offset,
-                                descriptor: std::sync::Arc::clone(descriptor),
-                            },
-                        )
+                    match view {
+                        crate::object::ResumedStructView::Element { index } => {
+                            let Value::Array(arr) = val else {
+                                bail!("expected backing array for resumed StructRefHeap, got {val:?}");
+                            };
+                            ctx.exec().alloc_struct_elem(
+                                frame_id,
+                                crate::object::StructArrayElem { arr, index: *index },
+                            )
+                        }
+                        crate::object::ResumedStructView::Inline { offset, descriptor } => {
+                            ctx.exec().alloc_struct_view(
+                                frame_id,
+                                crate::exec::call::transient_arena::StructView::Inline {
+                                    owner: val,
+                                    offset: *offset,
+                                    descriptor: std::sync::Arc::clone(descriptor),
+                                },
+                            )
+                        }
                     }
+                } else {
+                    val
                 }
             } else {
                 val
             };
             regs[reg_u16 as usize] = crate::exec::services::val_to_abi(placed);
-        }
+            Ok(())
+        })?;
 
         let (start_block, start_instr, is_throw, thrown_val) = match incoming {
             StepInput::Value(v) => {

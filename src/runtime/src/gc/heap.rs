@@ -293,11 +293,158 @@ unsafe fn var_drop_glue(bt: BlockType, header: std::ptr::NonNull<crate::object::
     }
 }
 
+const PERSISTENT_ROOT_BIT: u64 = 1u64 << 63;
+pub(super) const PERSISTENT_ROOT_SHARDS: usize = 16;
+
+/// Sharded table for persistent roots (`TaskRuntime` handles/continuations) and
+/// scope-pinned [`PinnedRoots`] guards, keeping high-frequency root churn off `Heap.inner`.
+pub(super) struct PersistentRootTable {
+    next_id: std::sync::atomic::AtomicU64,
+    count: std::sync::atomic::AtomicU64,
+    shards: [Mutex<rustc_hash::FxHashMap<u64, Value>>; PERSISTENT_ROOT_SHARDS],
+}
+
+impl PersistentRootTable {
+    pub(super) fn new() -> Self {
+        Self {
+            next_id: std::sync::atomic::AtomicU64::new(1),
+            count: std::sync::atomic::AtomicU64::new(0),
+            shards: std::array::from_fn(|_| Mutex::new(rustc_hash::FxHashMap::default())),
+        }
+    }
+
+    #[inline]
+    pub(super) fn is_persistent(handle: RootHandle) -> bool {
+        (handle.0 & PERSISTENT_ROOT_BIT) != 0
+    }
+
+    #[inline]
+    fn shard_idx(id: u64) -> usize {
+        (id as usize) & (PERSISTENT_ROOT_SHARDS - 1)
+    }
+
+    #[inline]
+    pub(super) fn insert(&self, value: Value) -> RootHandle {
+        let seq = self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let shard = (seq as usize) & (PERSISTENT_ROOT_SHARDS - 1);
+        let id = PERSISTENT_ROOT_BIT | (seq << 4) | (shard as u64);
+        self.shards[shard].lock().insert(id, value);
+        self.count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        RootHandle(id)
+    }
+
+    #[inline]
+    pub(super) fn insert_in_shard(&self, shard: usize, value: Value) -> RootHandle {
+        let shard = shard & (PERSISTENT_ROOT_SHARDS - 1);
+        let seq = self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = PERSISTENT_ROOT_BIT | (seq << 4) | (shard as u64);
+        self.shards[shard].lock().insert(id, value);
+        self.count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        RootHandle(id)
+    }
+
+    pub(super) fn insert_batch_in_shard(
+        &self,
+        shard: usize,
+        values: impl IntoIterator<Item = Value>,
+        out: &mut smallvec::SmallVec<[RootHandle; 8]>,
+    ) {
+        let shard = shard & (PERSISTENT_ROOT_SHARDS - 1);
+        let mut iter = values.into_iter().filter(Value::is_heap_ref).peekable();
+        if iter.peek().is_none() {
+            return;
+        }
+        let mut map = self.shards[shard].lock();
+        let mut added = 0u64;
+        for value in iter {
+            let seq = self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let id = PERSISTENT_ROOT_BIT | (seq << 4) | (shard as u64);
+            map.insert(id, value);
+            out.push(RootHandle(id));
+            added += 1;
+        }
+        drop(map);
+        if added != 0 {
+            self.count.fetch_add(added, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    #[inline]
+    pub(super) fn get(&self, handle: RootHandle) -> Option<Value> {
+        self.shards[Self::shard_idx(handle.0)].lock().get(&handle.0).copied()
+    }
+
+    #[inline]
+    pub(super) fn replace(&self, handle: RootHandle, value: Value) {
+        if let Some(slot) = self.shards[Self::shard_idx(handle.0)].lock().get_mut(&handle.0) {
+            *slot = value;
+        }
+    }
+
+    #[inline]
+    pub(super) fn remove(&self, handle: RootHandle) -> bool {
+        if self.shards[Self::shard_idx(handle.0)].lock().remove(&handle.0).is_some() {
+            self.count.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn remove_batch_in_shard(&self, shard: usize, handles: &[RootHandle]) {
+        if handles.is_empty() {
+            return;
+        }
+        let shard = shard & (PERSISTENT_ROOT_SHARDS - 1);
+        let mut removed = 0u64;
+        {
+            let mut map = self.shards[shard].lock();
+            for h in handles {
+                if map.remove(&h.0).is_some() {
+                    removed += 1;
+                }
+            }
+        }
+        if removed != 0 {
+            self.count.fetch_sub(removed, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    #[inline]
+    pub(super) fn count(&self) -> u64 {
+        self.count.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(super) fn visit_all(&self, visit: &mut dyn FnMut(&Value)) {
+        for shard in &self.shards {
+            let map = shard.lock();
+            for value in map.values() {
+                visit(value);
+            }
+        }
+    }
+
+    pub(super) fn copy_all(&self, out: &mut Vec<Value>) {
+        let approx = self.count.load(std::sync::atomic::Ordering::Relaxed) as usize;
+        if approx == 0 {
+            return;
+        }
+        out.reserve(approx);
+        for shard in &self.shards {
+            let map = shard.lock();
+            for value in map.values() {
+                out.push(*value);
+            }
+        }
+    }
+}
+
 pub struct Heap {
     config: crate::gc::GcConfig,
     /// Resolved once at construction for variable-sized allocation and string cache misses.
     loh_bytes: usize,
     inner: Mutex<RcHeapInner>,
+    persistent_roots: PersistentRootTable,
     external_root_scanner: Mutex<Option<ExternalRootScanner>>,
     /// **add-lazy-context-unload**: collectible-context reclaimer hook. `None`
     /// until wired by `VmCore` (tests leave it None → no context reclamation).

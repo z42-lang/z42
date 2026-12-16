@@ -56,7 +56,11 @@ pub(crate) fn push_yield_sentinel(ctx: &VmContext) -> Result<()> {
 pub(crate) fn push_park_sentinel(
     heap: &crate::gc::Heap, exec: &crate::exec::ThreadExecState, wait_slot_id: u64,
 ) -> Result<()> {
-    let meta = Arc::new(ContinuationInfo::park_sentinel(wait_slot_id));
+    let meta = if wait_slot_id == 0 {
+        ContinuationInfo::yield_sentinel_arc()
+    } else {
+        Arc::new(ContinuationInfo::park_sentinel(wait_slot_id))
+    };
     let val = alloc_continuation(heap, meta, &[]);
     let Value::Object(obj) = val else {
         bail!("push_park_sentinel: alloc_continuation did not return an object");
@@ -119,15 +123,20 @@ pub(crate) fn capture_frame(
     );
     let return_sret_reg =
         (func.method_flags & METHOD_FLAG_SRET != 0).then_some(func.param_count as u32);
-    let live_regs = func.live_regs_after_suspend(block_idx, suspend_instr_idx);
+    let (cached_func_name, cached_display_name, cached_file, site_opt) =
+        func.suspend_site(block_idx, suspend_instr_idx);
+    let live_regs: Arc<[u16]> = match site_opt {
+        Some(site) => Arc::clone(&site.live_regs),
+        None => Arc::from([]),
+    };
 
-    let mut live_values = Vec::with_capacity(live_regs.len());
-    let mut struct_flags = Vec::with_capacity(live_regs.len());
-    let mut struct_views: Vec<Option<crate::object::ResumedStructView>> =
-        Vec::with_capacity(live_regs.len());
+    let mut live_values: SmallVec<[Value; 16]> = SmallVec::with_capacity(live_regs.len());
+    let mut struct_bits: u64 = 0;
+    let mut struct_overflow: Option<Vec<bool>> = None;
+    let mut struct_views: Option<Vec<Option<crate::object::ResumedStructView>>> = None;
     let mut boxed_cache: SmallVec<[((u32, u32), Value); 4]> = SmallVec::new();
 
-    for &reg_u16 in live_regs {
+    for (idx_in_live, &reg_u16) in live_regs.iter().enumerate() {
         let val = regs.get(reg_u16 as usize).copied().unwrap_or(Value::Null);
         match val {
             Value::StructRef { idx, frame_id } => {
@@ -144,39 +153,37 @@ pub(crate) fn capture_frame(
                     b
                 };
                 live_values.push(boxed);
-                struct_flags.push(true);
-                struct_views.push(None);
+                if idx_in_live < 64 {
+                    struct_bits |= 1u64 << idx_in_live;
+                } else {
+                    let ov = struct_overflow
+                        .get_or_insert_with(|| vec![false; live_regs.len() - 64]);
+                    ov[idx_in_live - 64] = true;
+                }
             }
             Value::StructRefHeap { idx, frame_id } => {
                 let view = ctx.exec().struct_view(idx, frame_id).inspect_err(|_| {
                     super::task_sched::abandon_wait(ctx, head);
                 })?;
+                let views = struct_views.get_or_insert_with(|| vec![None; live_regs.len()]);
                 match view {
                     crate::exec::call::transient_arena::StructView::Element(elem) => {
                         let backing = Value::Array(elem.arr);
-                        pins.pin(backing);
                         live_values.push(backing);
-                        struct_flags.push(false);
-                        struct_views.push(Some(
-                            crate::object::ResumedStructView::Element {
-                                index: elem.index,
-                            },
-                        ));
+                        views[idx_in_live] = Some(crate::object::ResumedStructView::Element {
+                            index: elem.index,
+                        });
                     }
                     crate::exec::call::transient_arena::StructView::Inline {
                         owner,
                         offset,
                         descriptor,
                     } => {
-                        pins.pin(owner);
                         live_values.push(owner);
-                        struct_flags.push(false);
-                        struct_views.push(Some(
-                            crate::object::ResumedStructView::Inline {
-                                offset,
-                                descriptor,
-                            },
-                        ));
+                        views[idx_in_live] = Some(crate::object::ResumedStructView::Inline {
+                            offset,
+                            descriptor,
+                        });
                     }
                 }
             }
@@ -191,39 +198,59 @@ pub(crate) fn capture_frame(
                 );
             }
             other => {
-                pins.pin(other);
                 live_values.push(other);
-                struct_flags.push(false);
-                struct_views.push(None);
             }
         }
     }
+    if !live_values.is_empty() {
+        pins.extend(live_values.iter().copied());
+    }
 
-    let (display_name, file) = func.frame_name_file();
-    let (line, column) = if call_site_offset != u32::MAX {
+    let (line, column) = if call_site_offset == u32::MAX {
+        (0, 0)
+    } else if let Some(site) = site_opt {
+        let default_call_off =
+            func.linear_offset(block_idx as u32, suspend_instr_idx.saturating_sub(1) as u32);
+        let default_await_off = func.linear_offset(block_idx as u32, suspend_instr_idx as u32);
+        if call_site_offset == default_call_off {
+            (site.call_line, site.call_col)
+        } else if call_site_offset == default_await_off {
+            (site.await_line, site.await_col)
+        } else {
+            crate::zpkg::debug::resolve_line(
+                func.line_table(),
+                call_site_offset >> 16,
+                call_site_offset & 0xffff,
+            )
+        }
+    } else {
         crate::zpkg::debug::resolve_line(
             func.line_table(),
             call_site_offset >> 16,
             call_site_offset & 0xffff,
         )
+    };
+    let mta_boxed = if method_type_args.is_empty() {
+        Box::new([])
     } else {
-        (0, 0)
+        method_type_args.to_vec().into_boxed_slice()
     };
     let meta = ContinuationInfo::new_frame(
         func.id.get(),
-        Arc::from(func.name.as_str()),
+        Arc::clone(cached_func_name),
         block_idx as u32,
         (suspend_instr_idx + 1) as u32,
         dst_reg,
         call_site_offset,
         expects_sret,
         return_sret_reg,
-        live_regs.into(),
-        struct_flags.into_boxed_slice(),
-        method_type_args.to_vec().into_boxed_slice(),
+        live_regs,
+        struct_bits,
+        struct_overflow.map(Vec::into_boxed_slice),
+        mta_boxed,
     )
-    .with_struct_views(struct_views.into_boxed_slice())
-    .with_location(display_name, file, line, column);
+    .with_struct_views(struct_views.map(Vec::into_boxed_slice))
+    .with_location(Arc::clone(cached_display_name), Arc::clone(cached_file), line, column);
 
     let cont_val = alloc_continuation(ctx.heap(), Arc::new(meta), &live_values);
     let Value::Object(caller_cont) = cont_val else {
@@ -326,9 +353,6 @@ pub(crate) fn resume_continuation_with_input(
                     bail!("resumed frame returned Suspended without pending continuation");
                 };
                 if let Some(parent) = parent_opt {
-                    let _pins = ctx
-                        .heap()
-                        .pin_all([Value::Object(new_head), Value::Object(parent)]);
                     set_continuation_next(ctx.heap(), &new_tail, Some(parent));
                 }
                 return Ok(ContinuationStep::Yielded { head: new_head });

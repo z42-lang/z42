@@ -110,6 +110,7 @@ impl crate::gc::Heap {
         s.pooled_bytes = self.footprint.pooled().min(s.committed_bytes);
         s.occupied_bytes = s.committed_bytes - s.pooled_bytes;
         s.allocations = self.allocations.load(std::sync::atomic::Ordering::Relaxed);
+        s.roots_pinned = s.roots_pinned.saturating_add(self.persistent_roots.count());
         s.finalizers_pending = pending;
         s.pause_histogram = self.pause_histogram.lock().clone();
         s
