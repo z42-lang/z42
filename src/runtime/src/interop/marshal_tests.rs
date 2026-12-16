@@ -1,7 +1,7 @@
 //! Round-trip tests for [`super::marshal`].
 
 use super::dispatch::SigType;
-use super::marshal::{value_to_z42, z42_to_value, Arena};
+use super::marshal::{value_to_z42, z42_to_value, MarshalArena as Arena};
 use crate::object::Value;
 
 fn arena() -> Arena { Arena::new() }

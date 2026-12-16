@@ -44,7 +44,7 @@ pub const ZBC_VERSION_MAJOR: u16 = 1;
 // attr-ref block (param_count blocks of u16 count + (type, factory) pairs).
 // add-reflection-array-element-type: bumped to 1.16 — ArrayNew /
 // ArrayNewLit append an element-type-name string-pool index (`element_type`),
-// stored on the runtime ArrayObj so arr.GetType().GetElementType() is non-erased.
+// stored on the runtime ArrayObject so arr.GetType().GetElementType() is non-erased.
 // add-reflection-get-interfaces: bumped to 1.17 — TYPE section appends
 // a per-class interface block (u16 count + name str idx[]) after the static-fields
 // block. Loaded into TypeDescCold.interfaces; surfaced by Type.GetInterfaces().

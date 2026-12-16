@@ -30,11 +30,11 @@
 //! ```compile_fail
 //! use z42::interop::providers::NativeRegistry;
 //! ```
-mod state;
-pub use state::{pin_owned_buffer, release_owned_buffer, pinned_owned_buffer_count};
-pub(crate) use state::release_owned_buffer_on_core;
+mod native_resources;
+pub use native_resources::{pin_owned_buffer, release_owned_buffer, pinned_owned_buffer_count};
+pub(crate) use native_resources::release_owned_buffer_on_core;
 #[cfg(feature = "native-interop")]
-pub use state::{register_native_type, resolve_native_type, native_type_count};
+pub use native_resources::{register_native_type, resolve_native_type, native_type_count};
 
 // C ABI declarations: src/runtime/include/z42_abi.h, included by z42.h.
 #[cfg(feature = "native-interop")]
@@ -70,7 +70,7 @@ mod registry_tests;
 #[cfg(test)]
 mod state_tests;
 
-pub(crate) fn state_for_vm(providers: &'static providers::NativeRegistry) -> state::State { state::State::new(providers) }
+pub(crate) fn state_for_vm(providers: &'static providers::NativeRegistry) -> native_resources::NativeResourceState { native_resources::NativeResourceState::new(providers) }
 
 pub(crate) mod providers;
 pub(crate) mod module;

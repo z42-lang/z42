@@ -29,7 +29,7 @@ pub(crate) fn byte_array(v: &crate::object::Value, param: &str) -> Result<crate:
 }
 
 /// `buf[off..off + n]` copied out (packed `byte[]`: one atomic chunked copy).
-pub(crate) fn read_byte_range(arr: &crate::object::ArrayObj, off: usize, n: usize) -> Result<Vec<u8>, BuiltinError> {
+pub(crate) fn read_byte_range(arr: &crate::object::ArrayObject, off: usize, n: usize) -> Result<Vec<u8>, BuiltinError> {
     if let Some(b) = arr.byte_range(off, n) { return Ok(b); }
     (off..off + n).map(|i| match arr.get_boxed(i) {
         crate::object::Value::I64(b) if (0..=255).contains(&b) => Ok(b as u8),
@@ -39,7 +39,7 @@ pub(crate) fn read_byte_range(arr: &crate::object::ArrayObj, off: usize, n: usiz
 }
 
 /// Store `bytes` into `buf` from `off` on.
-pub(crate) fn write_byte_range(arr: &crate::object::ArrayObj, off: usize, bytes: &[u8]) {
+pub(crate) fn write_byte_range(arr: &crate::object::ArrayObject, off: usize, bytes: &[u8]) {
     if !arr.write_byte_range(off, bytes) {
         for (i, b) in bytes.iter().enumerate() {
             arr.set_boxed(off + i, crate::object::Value::I64(*b as i64));

@@ -1,4 +1,4 @@
-//! ArrayObj 视图 / GC 遍历 / 批量拷贝 / 深拷贝 / JIT 快路数据（构造在 `storage.rs`，元素读写在
+//! ArrayObject 视图 / GC 遍历 / 批量拷贝 / 深拷贝 / JIT 快路数据（构造在 `storage.rs`，元素读写在
 //! `elements.rs`）。
 
 #![allow(unused_imports)]
@@ -8,7 +8,7 @@ use crate::gc::Heap;
 use crate::object::value::union_blob;
 
 // ── 批量拷贝 ──
-impl ArrayObj {
+impl ArrayObject {
     /// Clear a checked range. MIXED and FROZEN use the caller's ordinary stores.
     pub(crate) fn try_clear_elems(&self, index: usize, length: usize) -> anyhow::Result<bool> {
         let mode = self.mode();
@@ -79,7 +79,7 @@ impl ArrayObj {
     /// different mode needs boxing / unboxing and type checks — the heap-aware bulk path's job
     /// (debug-asserted here). Caller bounds-checks both ranges and fires the write barrier over
     /// the written range.
-    pub(crate) fn copy_elems_from(&self, src: &ArrayObj, si: usize, di: usize, n: usize) {
+    pub(crate) fn copy_elems_from(&self, src: &ArrayObject, si: usize, di: usize, n: usize) {
         let (sm, dm) = (src.mode(), self.mode());
         // Same packed mode: element-wise relaxed atomics of exactly the element width (no plain
         // `memcpy` — another thread may be writing either array).
@@ -166,7 +166,7 @@ impl ArrayObj {
         }
     }
 
-    fn copy_embedded_elements(&self, src: &ArrayObj, si: usize, di: usize, n: usize, layout: &crate::object::StructTypeLayout) {
+    fn copy_embedded_elements(&self, src: &ArrayObject, si: usize, di: usize, n: usize, layout: &crate::object::StructTypeLayout) {
         let (source, target) = (src.cells(), self.cells());
         let mut image = smallvec::SmallVec::<[u8; 64]>::new();
         image.resize(layout.size, 0);
@@ -179,7 +179,7 @@ impl ArrayObj {
 }
 
 // ── GC：引用遍历 ──
-impl ArrayObj {
+impl ArrayObject {
     /// Visit every reference edge this array holds (decoded for tracing — a boxed value yields
     /// its box): REF words, MIXED tag words holding a reference, FROZEN `Value`s, and each
     /// `struct[]` element's reference leaves. The one traversal GC marking, the remembered set
@@ -299,7 +299,7 @@ impl ArrayObj {
 }
 
 // ── 深拷贝 / 字节区间 / JIT 快路数据 ──
-impl ArrayObj {
+impl ArrayObject {
     /// An independent heap copy (`__array_clone`): a fresh block with the same descriptor and
     /// bytes — reference words copied verbatim share their referents, exactly a shallow element
     /// copy. The source is read with atomic chunked loads (another thread may be writing it); the

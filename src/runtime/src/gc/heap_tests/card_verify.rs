@@ -93,19 +93,19 @@ fn non_generational_modes_always_pass() {
     assert_eq!(heap.verify_card_invariant(), Ok(()));
 }
 
-/// Object model R3: the verifier walks every array mode through `ArrayObj::visit_refs` — REF
+/// Object model R3: the verifier walks every array mode through `ArrayObject::visit_refs` — REF
 /// reference words, MIXED type-parameter cells and `struct[]` reference leaves inside the blob.
 /// Each mode on its own heap: an unbarriered old→young store is reported, the barrier for what
 /// landed satisfies it.
 #[test]
 fn every_array_mode_is_checked() {
-    use crate::object::{ArrayObj, ElemKind, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
+    use crate::object::{ArrayObject, ElemKind, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
     for mode in ["REF", "MIXED", "STRUCT"] {
         let heap = gen_heap();
         let a = match mode {
-            "REF" => ArrayObj::alloc_filled(&heap, ElemType::intern("object"), ElemKind::Ref, 2, Value::Null),
-            "MIXED" => ArrayObj::alloc_filled(&heap, ElemType::intern("T"), ElemKind::Mixed, 2, Value::Null),
-            _ => ArrayObj::alloc_struct(&heap, ElemType::intern("Demo.S"), 2, std::sync::Arc::new(StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
+            "REF" => ArrayObject::alloc_filled(&heap, ElemType::intern("object"), ElemKind::Ref, 2, Value::Null),
+            "MIXED" => ArrayObject::alloc_filled(&heap, ElemType::intern("T"), ElemKind::Mixed, 2, Value::Null),
+            _ => ArrayObject::alloc_struct(&heap, ElemType::intern("Demo.S"), 2, std::sync::Arc::new(StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
                 size: 16, ref_offsets: Box::new([8]), ref_kinds: Box::new([STRUCT_REF_GCREF]), fields: Box::new([]),
             })),
         };
@@ -135,10 +135,10 @@ fn every_array_mode_is_checked() {
 /// `double`, which is no heap reference and would skip the card).
 #[test]
 fn a_mixed_cells_kind7_box_is_checked() {
-    use crate::object::{ArrayObj, ElemKind, ElemType};
+    use crate::object::{ArrayObject, ElemKind, ElemType};
     let heap = gen_heap();
     let _g = crate::gc::ambient::HeapGuard::enter(&heap); // the box is allocated on the ambient heap
-    let arr = ArrayObj::alloc_filled(&heap, ElemType::intern("T"), ElemKind::Mixed, 1, Value::Null);
+    let arr = ArrayObject::alloc_filled(&heap, ElemType::intern("T"), ElemKind::Mixed, 1, Value::Null);
     let _pin = heap.pin_root(arr.clone());
     let Value::Array(g) = &arr else { panic!() };
     let _ = g.borrow().set_boxed(0, Value::I64(7));

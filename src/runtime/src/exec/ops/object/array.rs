@@ -1,12 +1,12 @@
 //! 数组：分配、元素读写、长度的唯一实现，外加 ref 解引用与 JIT 打包快路用的原语。
 //!
 //! 数组形态：堆数组 `Array`（变长区里的一块：头 + 元素；REF / MIXED / PRIM / STRUCT / FROZEN，见
-//! `object::ArrayObj`）、栈数组 `StackArray`（逃逸分析，经 per-context 栈 arena）。模式在分配时由元素类型定
+//! `object::ArrayObject`）、栈数组 `StackArray`（逃逸分析，经 per-context 栈 arena）。模式在分配时由元素类型定
 //! （[`elem_mode`]）。`Null` → `NullReferenceException`；
 //! 下标越界（含负数）→ `IndexOutOfRangeException`；长度为负 → `OverflowException`。
 
 use crate::object::{
-    default_value_for_tag, ArrayMode, ArrayObj, ElemKind, ElemType, StructArrayElem,
+    default_value_for_tag, ArrayMode, ArrayObject, ElemKind, ElemType, StructArrayElem,
     StructTypeLayout,
 };
 use crate::object::Value;
@@ -186,7 +186,7 @@ pub fn array_new<F: FnOnce() -> u32>(
     if type_param && tp_prim.is_none() {
         if let Some(elem) = bound {
             if let ElemMode::Struct(layout) = elem_mode(ctx, elem, false) {
-                return alloc(ArrayObj::alloc_struct(ctx.heap(), elem, n, layout), || format!("struct array[{n}]"));
+                return alloc(ArrayObject::alloc_struct(ctx.heap(), elem, n, layout), || format!("struct array[{n}]"));
             }
         }
     }
@@ -194,7 +194,7 @@ pub fn array_new<F: FnOnce() -> u32>(
         Some(p) => p.kind, // M13: 基元实参按其宽度打包,element_type 名字保持擦除（反射读 "T"）
         None => match elem_mode(ctx, element_type, type_param) {
             ElemMode::Struct(layout) =>
-                return alloc(ArrayObj::alloc_struct(ctx.heap(), element_type, n, layout), || format!("struct array[{n}]")),
+                return alloc(ArrayObject::alloc_struct(ctx.heap(), element_type, n, layout), || format!("struct array[{n}]")),
             ElemMode::Kind(k) => k,
         },
     };
@@ -207,7 +207,7 @@ pub fn array_new<F: FnOnce() -> u32>(
         ));
     }
     // 默认值直接填进 GC 块，不经 `vec![default; n]` 中转。
-    alloc(ArrayObj::alloc_filled(ctx.heap(), bound.unwrap_or(element_type), kind, n, default), || format!("array[{n}]"))
+    alloc(ArrayObject::alloc_filled(ctx.heap(), bound.unwrap_or(element_type), kind, n, default), || format!("array[{n}]"))
 }
 
 /// Bind parameters inside a constructed element name using the current activation.
@@ -327,7 +327,7 @@ pub fn array_new_lit<F: FnOnce() -> u32>(
     let n = elems.len();
     let kind = match elem_mode(ctx, element_type, false) {
         ElemMode::Struct(layout) => {
-            let arr = alloc(ArrayObj::alloc_struct(ctx.heap(), element_type, n, layout), || format!("struct array literal[{n}]"))?;
+            let arr = alloc(ArrayObject::alloc_struct(ctx.heap(), element_type, n, layout), || format!("struct array literal[{n}]"))?;
             if let Value::Array(a) = &arr {
                 let can_box_union = a.borrow().inline_union_layout().is_some_and(|l| l.ref_count() != 0);
                 let mut roots = crate::exec::ops::union_heap::PinnedValues::new(ctx.heap());
@@ -344,7 +344,7 @@ pub fn array_new_lit<F: FnOnce() -> u32>(
     if let Some(frame_id) = stack {
         return Ok(ctx.exec().alloc_typed_stack_array(frame_id(), element_type, elems.collect()));
     }
-    alloc(ArrayObj::alloc_from_iter(ctx.heap(), element_type, kind, n, elems), || format!("array literal[{n}]"))
+    alloc(ArrayObject::alloc_from_iter(ctx.heap(), element_type, kind, n, elems), || format!("array literal[{n}]"))
 }
 
 /// A type parameter resolved to a primitive argument; defined beside the element kinds.
@@ -408,7 +408,7 @@ pub(crate) fn elem_mode(ctx: &VmContext, element_type: ElemType, type_param: boo
 
 /// 把一个 struct 值打包进刚分配的 `struct[]` 的第 `i` 个元素（`new P[]{ p1, p2 }`）。
 /// 源是 arena `StructRef` 或装箱 `BoxedStruct`；`Null` = 默认值（元素保持零初始化）。
-pub(crate) fn pack_struct_elem(ctx: &VmContext, arr: &ArrayObj, i: usize, v: &Value) -> OpResult<()> {
+pub(crate) fn pack_struct_elem(ctx: &VmContext, arr: &ArrayObject, i: usize, v: &Value) -> OpResult<()> {
     if let Some(layout) = arr.inline_union_layout() {
         return write_inline_union(ctx, arr, i, v, layout);
     }
@@ -432,7 +432,7 @@ pub(crate) fn pack_struct_elem(ctx: &VmContext, arr: &ArrayObj, i: usize, v: &Va
     Ok(())
 }
 
-fn write_inline_union(ctx: &VmContext, arr: &ArrayObj, index: usize, value: &Value, layout: &StructTypeLayout) -> OpResult<()> {
+fn write_inline_union(ctx: &VmContext, arr: &ArrayObject, index: usize, value: &Value, layout: &StructTypeLayout) -> OpResult<()> {
     crate::exec::ops::union_heap::with_encoded(ctx, value, &arr.element_type(), layout.size,
         layout.union_layout.as_deref(),
         |bytes| arr.write_inline_union_encoded(index, bytes))?;

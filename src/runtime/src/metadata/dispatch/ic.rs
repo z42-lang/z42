@@ -1,4 +1,4 @@
-//! 内联缓存（PIC）—— `VCallIC` / `FieldIC` 的槽位布局与查找/安装协议。
+//! 内联缓存（PIC）—— `VCallIc` / `FieldIc` 的槽位布局与查找/安装协议。
 //!
 //! review.md C4 P2 + C5 P2（jit-polymorphic-ic）：4 槽多态内联缓存。
 //! 与「token 解析」是两件事：token 解析是**每函数一次**的冷路径，PIC 是**每次派发**
@@ -28,11 +28,11 @@ pub const IC_SLOTS: usize = 4;
 /// `exec::ops::vcall::vcall_ic_hit` 写的是 `let (_slot, fn_id) = …`，
 /// JIT 侧共用同一个 `vcall_ic_hit`。留着它就得凑 96 位、没法单原子发布。
 #[derive(Debug)]
-pub struct VCallICEntry {
+pub struct VCallIcEntry {
     pub packed: AtomicU64,
 }
 
-impl Default for VCallICEntry {
+impl Default for VCallIcEntry {
     fn default() -> Self {
         Self { packed: AtomicU64::new(pack(UNRESOLVED, UNRESOLVED)) }
     }
@@ -56,14 +56,14 @@ impl Default for VCallICEntry {
 ///
 /// A site whose key is a template (`IFoo<@$mta:0>#Get`: its type arguments are bound from the
 /// caller's activation) installs neither a receiver entry nor a field reader — the callee
-/// depends on the binding too. Its cell is made with [`VCallIC::for_template_site`] and
+/// depends on the binding too. Its cell is made with [`VCallIc::for_template_site`] and
 /// remembers its dispatches separately, per (receiver type, bound arguments).
 #[derive(Debug)]
 #[repr(C)]
-pub struct VCallIC {
-    pub entries:     [VCallICEntry; IC_SLOTS],
+pub struct VCallIc {
+    pub entries:     [VCallIcEntry; IC_SLOTS],
     // Independent of the dispatch entries: one complete (TypeId, FieldLoc) word.
-    pub field_reader: FieldICEntry,
+    pub field_reader: FieldIcEntry,
     pub round_robin: AtomicU32,
     template_site: bool,
     /// The template site's remembered dispatches. Locked, unlike the entries: each one owns
@@ -81,11 +81,11 @@ struct TemplateDispatch {
 /// Bindings remembered per template site.
 const TEMPLATE_SLOTS: usize = 8;
 
-impl Default for VCallIC {
+impl Default for VCallIc {
     fn default() -> Self {
         Self {
-            entries:     std::array::from_fn(|_| VCallICEntry::default()),
-            field_reader: FieldICEntry::default(),
+            entries:     std::array::from_fn(|_| VCallIcEntry::default()),
+            field_reader: FieldIcEntry::default(),
             round_robin: AtomicU32::new(0),
             template_site: false,
             template:    parking_lot::Mutex::new(TemplateDispatch::default()),
@@ -93,7 +93,7 @@ impl Default for VCallIC {
     }
 }
 
-impl VCallIC {
+impl VCallIc {
     /// The cell of a site whose key is a template.
     pub(crate) fn for_template_site() -> Self {
         Self { template_site: true, ..Self::default() }
@@ -132,7 +132,7 @@ impl VCallIC {
 }
 
 /// Single Field PIC entry — (TypeId, [`FieldLoc`]) packed into **one** atomic
-/// （理由同 [`VCallICEntry`]）：高 32 位 TypeId，低 32 位 `offset:16 | width:8 | kind:8`
+/// （理由同 [`VCallIcEntry`]）：高 32 位 TypeId，低 32 位 `offset:16 | width:8 | kind:8`
 /// （`FieldLoc::to_bits`）。命中即知单元的字节偏移与种类，不查名字、不走布局。
 ///
 /// JIT 生成码直接读 `entries[0]`（单态内联 IC，`jit::translate::field_ic`）：按
@@ -140,34 +140,34 @@ impl VCallIC {
 /// `FieldLoc::KIND_NONE`，与任何真实种类都不等，所以 TypeId 为 `UNRESOLVED` 的接收者也不会误中。
 #[derive(Debug)]
 #[repr(transparent)]
-pub struct FieldICEntry {
+pub struct FieldIcEntry {
     pub packed: AtomicU64,
 }
 
-/// The bits of a packed [`FieldICEntry`] an inline guard compares: the TypeId and the kind byte.
+/// The bits of a packed [`FieldIcEntry`] an inline guard compares: the TypeId and the kind byte.
 pub const FIELD_IC_GUARD_MASK: u64 = 0xFFFF_FFFF_0000_00FF;
 
-impl Default for FieldICEntry {
+impl Default for FieldIcEntry {
     fn default() -> Self {
         Self { packed: AtomicU64::new(pack(UNRESOLVED, UNRESOLVED)) }
     }
 }
 
 /// Polymorphic inline cache for `FieldGet` / `FieldSet` sites. Mirrors
-/// `VCallIC` PIC layout but caches (TypeId, [`FieldLoc`]). See
-/// [`VCallIC`] for the linear-scan + round-robin-eviction protocol.
+/// `VCallIc` PIC layout but caches (TypeId, [`FieldLoc`]). See
+/// [`VCallIc`] for the linear-scan + round-robin-eviction protocol.
 /// `#[repr(C)]`: `entries[0]` sits at offset 0 — the address the JIT's inline guard loads.
 #[derive(Debug)]
 #[repr(C)]
-pub struct FieldIC {
-    pub entries:     [FieldICEntry; IC_SLOTS],
+pub struct FieldIc {
+    pub entries:     [FieldIcEntry; IC_SLOTS],
     pub round_robin: AtomicU32,
 }
 
-impl Default for FieldIC {
+impl Default for FieldIc {
     fn default() -> Self {
         Self {
-            entries:     std::array::from_fn(|_| FieldICEntry::default()),
+            entries:     std::array::from_fn(|_| FieldIcEntry::default()),
             round_robin: AtomicU32::new(0),
         }
     }
@@ -183,8 +183,8 @@ impl Default for FieldIC {
 // 此前是两个独立的 `AtomicU32` + 两次 `Relaxed` 存储，install 注释写着 "write
 // type_id LAST"。**这在 ARM 上不构成发布顺序**：读者可以看到新 TypeId 配上还没写入的
 // slot（`UNRESOLVED` = `u32::MAX`），`field_value(u32::MAX)` 越界后**静默返回 Null**。
-// 旧注释断言这个撕裂"无害、会收敛"——对 `VCallIC` 碰巧成立（`vcall_ic_hit` 有
-// `fn_idx == UNRESOLVED` 哨兵回落），对 `FieldIC` 不成立：它把错槽位直接交给调用方，
+// 旧注释断言这个撕裂"无害、会收敛"——对 `VCallIc` 碰巧成立（`vcall_ic_hit` 有
+// `fn_idx == UNRESOLVED` 哨兵回落），对 `FieldIc` 不成立：它把错槽位直接交给调用方，
 // 于是多线程首次走到同一字段访问点时静默读错字段。实测 2400 次进程冷启动命中 67 次
 // （关掉 PIC 则 0 次），debug 断言 `assert_field_ic_slot` 抓到的形态 100% 是
 // `cached at slot 4294967295`。驱逐方向同样会撕裂（先覆盖 slot 再改 TypeId，找旧
@@ -201,10 +201,10 @@ const fn unpack(v: u64) -> (u32, u32) {
     ((v >> 32) as u32, v as u32)
 }
 
-/// PIC lookup for `FieldIC`. Returns the cached cell on hit; `None` on miss
+/// PIC lookup for `FieldIc`. Returns the cached cell on hit; `None` on miss
 /// (caller resolves through `field_index` + the layout, then `field_ic_install`).
 #[inline]
-pub(crate) fn field_ic_lookup(ic: &FieldIC, recv_type: u32) -> Option<FieldLoc> {
+pub(crate) fn field_ic_lookup(ic: &FieldIc, recv_type: u32) -> Option<FieldLoc> {
     use std::sync::atomic::Ordering::Relaxed;
     if recv_type == UNRESOLVED { return None; }
     for entry in &ic.entries {
@@ -215,7 +215,7 @@ pub(crate) fn field_ic_lookup(ic: &FieldIC, recv_type: u32) -> Option<FieldLoc> 
     None
 }
 
-impl FieldICEntry {
+impl FieldIcEntry {
     /// The scalar coordinate, but only for the receiver type published with it.
     #[inline]
     pub fn reader_location(&self, recv_type: u32) -> Option<FieldLoc> {
@@ -225,7 +225,7 @@ impl FieldICEntry {
 
     /// Copy a scalar field coordinate from a getter's ordinary FieldGet cache.
     /// The first valid receiver stays the native path. Other types keep using the VCall PIC.
-    pub(crate) fn remember_reader(&self, recv_type: u32, getter_ic: &FieldIC) {
+    pub(crate) fn remember_reader(&self, recv_type: u32, getter_ic: &FieldIc) {
         use std::sync::atomic::Ordering::Relaxed;
         let empty = pack(UNRESOLVED, UNRESOLVED);
         if self.packed.load(Relaxed) != empty { return; }
@@ -235,11 +235,11 @@ impl FieldICEntry {
     }
 }
 
-/// PIC install for `FieldIC`. Finds the first `UNRESOLVED` slot; if all
+/// PIC install for `FieldIc`. Finds the first `UNRESOLVED` slot; if all
 /// filled, picks the round-robin victim. Idempotent for the same
 /// `(recv_type, loc)` pair (just re-writes the same data).
 #[inline]
-pub(crate) fn field_ic_install(ic: &FieldIC, recv_type: u32, loc: FieldLoc) {
+pub(crate) fn field_ic_install(ic: &FieldIc, recv_type: u32, loc: FieldLoc) {
     use std::sync::atomic::Ordering::Relaxed;
     if recv_type == UNRESOLVED { return; }
     let packed = pack(recv_type, loc.to_bits());
@@ -256,7 +256,7 @@ pub(crate) fn field_ic_install(ic: &FieldIC, recv_type: u32, loc: FieldLoc) {
     ic.entries[victim].packed.store(packed, Relaxed);
 }
 
-/// PIC lookup for `VCallIC`. Returns `Some(fn_id)` on hit.
+/// PIC lookup for `VCallIc`. Returns `Some(fn_id)` on hit.
 ///
 /// P1-2 PR 4: `Relaxed` is enough for a lazily loaded `FnId` too. The id is only ever
 /// dereferenced through `FuncTable::get`, whose Acquire loads (published length, slot
@@ -264,7 +264,7 @@ pub(crate) fn field_ic_install(ic: &FieldIC, recv_type: u32, loc: FieldLoc) {
 /// contents. A reader that sees the id before the registration is visible gets `None`
 /// from the table and takes the slow path. Keep `FuncTable::get` Acquire.
 #[inline]
-pub(crate) fn vcall_ic_lookup(ic: &VCallIC, recv_type: u32) -> Option<u32> {
+pub(crate) fn vcall_ic_lookup(ic: &VCallIc, recv_type: u32) -> Option<u32> {
     use std::sync::atomic::Ordering::Relaxed;
     if recv_type == UNRESOLVED { return None; }
     for entry in &ic.entries {
@@ -275,9 +275,9 @@ pub(crate) fn vcall_ic_lookup(ic: &VCallIC, recv_type: u32) -> Option<u32> {
     None
 }
 
-/// PIC install for `VCallIC`. Same protocol as [`field_ic_install`].
+/// PIC install for `VCallIc`. Same protocol as [`field_ic_install`].
 #[inline]
-pub(crate) fn vcall_ic_install(ic: &VCallIC, recv_type: u32, fn_id: u32) {
+pub(crate) fn vcall_ic_install(ic: &VCallIc, recv_type: u32, fn_id: u32) {
     use std::sync::atomic::Ordering::Relaxed;
     if recv_type == UNRESOLVED { return; }
     for entry in &ic.entries {
@@ -396,7 +396,7 @@ pub(crate) fn ctorless_note(mark: Option<&std::sync::atomic::AtomicUsize>, mark_
 // mis-dispatch. Debug builds only (`cargo test` carries them); compiled out of
 // release, so the hot path is byte-identical to before.
 
-/// Assert a `FieldIC` hit resolved to the cell this receiver really holds under
+/// Assert a `FieldIc` hit resolved to the cell this receiver really holds under
 /// `field_name` (`expected` = what `field_index` + the layout resolve to now).
 ///
 /// 两种已知成因：① 两个不同类型共用一个 `TypeId`（#535 已把 `TypeId` 全局唯一化）；
@@ -411,7 +411,7 @@ pub(crate) fn assert_field_ic_loc(
         return;
     }
     panic!(
-        "FieldIC mis-hit: receiver `{}` (TypeId {}) field `{}` cached as {:?}, \
+        "FieldIc mis-hit: receiver `{}` (TypeId {}) field `{}` cached as {:?}, \
          but its layout says {:?}. 要么两个类型共用了 TypeId（见 \
          tokens::alloc_type_id_block），要么 PIC entry 的 (TypeId, 载荷) 被拆开发布了 \
          （kind 为 0xff = UNRESOLVED 即是后者）。",

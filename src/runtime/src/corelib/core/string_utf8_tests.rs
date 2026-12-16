@@ -1,9 +1,9 @@
 use super::*;
-use crate::object::{ArrayObj, ElemType, Value};
-use crate::exec::builtins::{exec_builtin, exec_builtin_value};
+use crate::object::{ArrayObject, ElemType, Value};
+use crate::exec::builtin_dispatch::{exec_builtin, exec_builtin_value};
 
 fn bytes(ctx: &VmContext, data: &[u8]) -> Value {
-    ArrayObj::alloc_typed_iter(ctx.heap(), ElemType::intern("byte"), data.len(),
+    ArrayObject::alloc_typed_iter(ctx.heap(), ElemType::intern("byte"), data.len(),
         data.iter().map(|b| Value::I64(*b as i64)))
 }
 fn decode(ctx: &VmContext, array: Value, offset: i64, count: i64) -> anyhow::Result<Value> {
@@ -74,7 +74,7 @@ fn typed_abi_rejects_null_wrong_kinds_and_other_array_storage() {
     assert!(decode(&ctx, Value::I64(1), 0, 0).unwrap_err().to_string().contains("InvalidCastException"));
     assert!(copy(&ctx, Value::Null, 0, src, 0, 0).unwrap_err().to_string().contains("NullReferenceException"));
     assert!(copy(&ctx, Value::Str("a".into()), 0, Value::Null, 0, 0).unwrap_err().to_string().contains("ArgumentNullException"));
-    let ints = ArrayObj::alloc_typed_filled(ctx.heap(), ElemType::intern("int"), 1, Value::I64(65));
+    let ints = ArrayObject::alloc_typed_filled(ctx.heap(), ElemType::intern("int"), 1, Value::I64(65));
     assert!(decode(&ctx, ints, 0, 1).unwrap_err().to_string().contains("InvalidCastException"));
     assert!(copy(&ctx, Value::Str("a".into()), 0, ints, 0, 1).unwrap_err().to_string().contains("InvalidCastException"));
     let Value::Array(a) = ints else { panic!("expected array") };

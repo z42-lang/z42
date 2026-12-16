@@ -1,7 +1,7 @@
 //! [`ArrRef`] — the handle of an array (`Value::Array`), object model R9.
 //!
 //! An array is one block of the heap's variable-length region (one 16 B header — GC word +
-//! descriptor word — then the elements, `object::ArrayObj`), so the handle is a
+//! descriptor word — then the elements, `object::ArrayObject`), so the handle is a
 //! [`VarGcRef`] — the 8-byte tagged pointer (low 48 bits block-header address, high 16 bits the
 //! generation snapshot) — typed as "this block is an array". Same bits for everything that stores
 //! a handle: an array reference word (`ref_word` kinds 2 / 7) and the JIT's `Value` payload are
@@ -13,7 +13,7 @@
 #[cfg(test)]
 use crate::object::header::marks::MarkKind;
 use crate::object::header::VarGcRef;
-use crate::object::ArrayObj;
+use crate::object::ArrayObject;
 
 /// Handle of an array — see the module docs. `Copy`, 8 bytes, `Option<ArrRef>` too.
 #[derive(Clone, Copy)]
@@ -43,14 +43,14 @@ impl ArrRef {
     /// taken) — the backstop against reading another block's memory as this array. One relaxed
     /// load, like `ObjRef::borrow`.
     #[inline(always)]
-    pub fn borrow(&self) -> &ArrayObj {
+    pub fn borrow(&self) -> &ArrayObject {
         if !self.0.generation_matches() {
             stale_borrow();
         }
         // SAFETY: a live array block holds a written descriptor and `payload_size` bytes of
         // payload; the pointer is the block header pointer (whole-block provenance); the block
         // stays mapped while the handle is reachable (the GC keeps it alive).
-        unsafe { &*ArrayObj::from_block(self.0.header_raw(), self.0.payload_size()) }
+        unsafe { &*ArrayObject::from_block(self.0.header_raw(), self.0.payload_size()) }
     }
 
     /// Identity: same block **and** same generation.

@@ -1,11 +1,11 @@
 use super::*;
 
-fn arr(elems: Vec<Value>) -> &'static ArrayObj {
-    let r: &'static crate::object::ArrRef = Box::leak(Box::new(ArrayObj::leaked(elems)));
+fn arr(elems: Vec<Value>) -> &'static ArrayObject {
+    let r: &'static crate::object::ArrRef = Box::leak(Box::new(ArrayObject::leaked(elems)));
     r.borrow()
 }
 
-fn ints(a: &ArrayObj) -> Vec<i64> {
+fn ints(a: &ArrayObject) -> Vec<i64> {
     a.iter_boxed().map(|v| match v { Value::I64(x) => x, other => panic!("not int: {other:?}") }).collect()
 }
 

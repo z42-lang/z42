@@ -38,7 +38,7 @@ pub use z42_abi::component::{
     DebugSnapshotHandle, DebugSourceLine, DebugStepModeCode, DebugStopReasonCode, DebugThreadInfo,
     DebugThreadVisitor, DebuggerApi, DebuggerControllerHandle, DebuggerHandle, DebuggerStopHandle,
     DestroyVm, EngineHandle, FuncHandle, HeapSnapshotHandle, IdSpan, InstanceHandle, InterfaceId,
-    InterfaceRef, InterfaceSpan, InterfaceSpec, ModuleHandle, OptimizingEngineApi, ProfilerApi,
+    AbiInterfaceRef, InterfaceSpan, InterfaceSpec, ModuleHandle, OptimizingEngineApi, ProfilerApi,
     ProfilerEdgeKind, ProfilerErrorCallback, ProfilerHandle, ProfilerNodeKind,
     ProfilerRetainerKind, ProfilerRetainerVisitor, ProfilerRootKind, ProfilerRootVisitor,
     QueryInterface, RetentionGraphHandle, ServiceLocator, ThreadHandle, VmHandle, VmInfoService,

@@ -148,7 +148,7 @@ pub struct VmLayout {
     pub value_tag_offset: i32,
     pub value_payload_offset: i32,
 
-    // ── ScriptObject header & field layout (`obj_jit_layout`) ───────────────
+    // ── ScriptObject header & field layout (`object_jit_layout`) ───────────────
     pub obj_handle_addr_mask: u64,
     pub obj_type_desc_offset: i32,
     pub obj_type_id_offset: i32,
@@ -158,7 +158,7 @@ pub struct VmLayout {
     pub obj_age_shift: i64,
     pub obj_age_mask: i64,
 
-    // ── FieldIC & FieldLoc encoding ─────────────────────────────────────────
+    // ── FieldIc & FieldLoc encoding ─────────────────────────────────────────
     pub field_ic_guard_mask: u64,
     pub field_loc_kind_ref: u8,
     pub field_loc_offset_shift: u32,
@@ -217,7 +217,7 @@ pub struct VmLayout {
     pub satb_marking_heaps_addr: *const c_void,
     pub gc_mode_generational: u8,
 
-    // ── VCallIC inline PIC layout ───────────────────────────────────────────
+    // ── VCallIc inline PIC layout ───────────────────────────────────────────
     pub vcall_ic_slots: u32,
     pub vcall_boxed_id_limit: u32,
     pub vcall_boxed_id_or: u32,

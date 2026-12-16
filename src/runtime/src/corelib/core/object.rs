@@ -162,7 +162,7 @@ pub(crate) fn make_closure(ctx: &VmContext, fn_name: &Value, env: &Value) -> Res
     // 把 Array 里的元素拷贝到 Vec<Value>，再走 heap.alloc_array 拿到新的 ArrRef。
     // 与 jit_mk_clos 同款路径：env 是 GC 管理的 Array → Closure 持其 ArrRef。
     let env_vec: Vec<Value> = env_arr.borrow().iter_boxed().collect();
-    let Value::Array(env) = crate::object::ArrayObj::alloc_frozen(ctx.heap(), &env_vec) else {
+    let Value::Array(env) = crate::object::ArrayObject::alloc_frozen(ctx.heap(), &env_vec) else {
         return Ok(Value::Null);  // unreachable but lenient
     };
     // unify-gc-heap PR-2: the ClosureData lives in the GC variable-length region.

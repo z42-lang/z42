@@ -253,7 +253,7 @@ fn interface_view_survives_roots_fields_and_array_elements() {
         let _guard = crate::gc::ambient::HeapGuard::enter(&heap);
 
         let holder = heap.alloc_object(ref_cell_td(1), vec![], NativeData::None);
-        let array = ArrayObj::alloc_typed(&heap, "object", vec![Value::Null]);
+        let array = ArrayObject::alloc_typed(&heap, "object", vec![Value::Null]);
         let (Value::Object(field_owner), Value::Array(array_owner)) = (holder, array) else {
             panic!("reference storage must allocate");
         };

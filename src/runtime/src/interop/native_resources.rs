@@ -6,7 +6,7 @@ use crate::vm::VmContext;
 #[cfg(feature = "native-interop")]
 use std::sync::Arc;
 
-pub(crate) struct State {
+pub(crate) struct NativeResourceState {
     pub(super) providers: &'static super::providers::NativeRegistry,
     pub(super) external_modules: parking_lot::RwLock<HashMap<&'static str, std::sync::Arc<super::module::NativeModule>>>,
     pub(super) instances: parking_lot::RwLock<HashMap<&'static str, std::sync::Arc<super::module::ModuleInstance>>>,
@@ -15,8 +15,8 @@ pub(crate) struct State {
     pinned_owned_buffers: Mutex<HashMap<u64, Box<[u8]>>>,
 }
 
-pub(super) fn state(ctx: &VmContext) -> Result<&State> {
-    ctx.ext::<State>().ok_or_else(|| anyhow!("missing interop VM state"))
+pub(super) fn state(ctx: &VmContext) -> Result<&NativeResourceState> {
+    ctx.ext::<NativeResourceState>().ok_or_else(|| anyhow!("missing interop VM state"))
 }
 
 /// Register a type once per (module, name), preserving the original on duplicate.
@@ -55,7 +55,7 @@ pub fn release_owned_buffer(ctx: &VmContext, ptr: u64) -> Result<()> {
 
 /// Core-level release used by frame-unwind cleanups that only retain a `Weak<VmCore>`.
 pub(crate) fn release_owned_buffer_on_core(core: &crate::vm::VmCore, ptr: u64) -> Result<()> {
-    let st = core.ext_state().get::<State>().ok_or_else(|| anyhow!("missing interop VM state"))?;
+    let st = core.ext_state().get::<NativeResourceState>().ok_or_else(|| anyhow!("missing interop VM state"))?;
     let _ = st.pinned_owned_buffers.lock().remove(&ptr);
     Ok(())
 }
@@ -64,7 +64,7 @@ pub fn pinned_owned_buffer_count(ctx: &VmContext) -> Result<usize> {
     Ok(state(ctx)?.pinned_owned_buffers.lock().len())
 }
 
-impl State {
+impl NativeResourceState {
     pub(super) fn new(providers: &'static super::providers::NativeRegistry) -> Self {
         Self { providers, external_modules: Default::default(), instances: Default::default(), pinned_owned_buffers: Default::default(),
             #[cfg(feature = "native-interop")]

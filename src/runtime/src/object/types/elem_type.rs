@@ -1,6 +1,6 @@
 //! perf-array-elem-type-intern：数组元素类型名的**驻留句柄**。
 //!
-//! 每个 `ArrayObj` 都要记住元素类型的 FQ 名（`arr.GetType().GetElementType()` 不擦除），
+//! 每个 `ArrayObject` 都要记住元素类型的 FQ 名（`arr.GetType().GetElementType()` 不擦除），
 //! 此前是每个数组一份 `Arc::from(element_type)` —— 建一个 `long[8]` 就多一次 ~24 B 的
 //! malloc，外加头里 16 B 的胖指针。元素类型名是**有限集**（来自已加载代码的 `ArrayNew` /
 //! `ArrayNewLit` 指令，加上少量反射 / 内建名），于是进程级驻留一次、永不释放：
@@ -197,22 +197,5 @@ impl std::fmt::Display for ElemType {
 }
 
 #[cfg(all(test, z42_test_facade))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn intern_is_idempotent_and_thin() {
-        let a = ElemType::intern("geometry.Point");
-        let b = ElemType::intern(&String::from("geometry.Point"));
-        assert!(std::ptr::eq(a.as_raw(), b.as_raw()), "same name ⇒ same entry");
-        assert_eq!(&*a, "geometry.Point");
-        assert_eq!(a.kind(), ElemKind::Mixed);
-        assert_eq!(ElemType::intern("int").kind(), ElemKind::I32);
-        assert_eq!(ElemType::byte().kind(), ElemKind::Bytes);
-        assert_eq!(&*ElemType::empty(), "");
-        assert_eq!(std::mem::size_of::<ElemType>(), 8);
-        // SAFETY: round-trips a pointer obtained from `as_raw`.
-        let c = unsafe { ElemType::from_raw(a.as_raw()) };
-        assert_eq!(c, a);
-    }
-}
+#[path = "elem_type_tests.rs"]
+mod tests;

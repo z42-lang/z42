@@ -40,18 +40,18 @@ pub(crate) fn properties(ctx: &VmContext) -> Option<&toml::Table> {
 }
 
 #[derive(Default)]
-pub(crate) struct State {
+pub(crate) struct AppState {
     args: Mutex<Vec<String>>,
 }
 
-impl crate::corelib::io::ProgramArgs for State {
+impl crate::corelib::io::ProgramArgs for AppState {
     fn program_args(&self) -> Vec<String> { self.args.lock().clone() }
 }
 
-pub(crate) fn state_for_vm() -> Arc<State> { Arc::new(State::default()) }
+pub(crate) fn state_for_vm() -> Arc<AppState> { Arc::new(AppState::default()) }
 
-fn state(ctx: &VmContext) -> Result<&State> {
-    ctx.ext::<Arc<State>>().map(Arc::as_ref)
+fn state(ctx: &VmContext) -> Result<&AppState> {
+    ctx.ext::<Arc<AppState>>().map(Arc::as_ref)
         .ok_or_else(|| anyhow!("application arguments are not installed for this VM"))
 }
 

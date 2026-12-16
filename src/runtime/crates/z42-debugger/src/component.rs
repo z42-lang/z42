@@ -3,7 +3,7 @@
 use core::ptr;
 use z42_abi::component::{
     ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, DebuggerApi, IdSpan,
-    InstanceHandle, InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, ServiceLocator, VmHandle,
+    InstanceHandle, InterfaceId, AbiInterfaceRef, InterfaceSpan, InterfaceSpec, ServiceLocator, VmHandle,
     CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, DEBUGGER_COMPONENT,
 };
 
@@ -53,17 +53,17 @@ unsafe extern "C" fn query(
     _state: InstanceHandle,
     id: InterfaceId,
     version: u32,
-    out: *mut InterfaceRef,
+    out: *mut AbiInterfaceRef,
 ) -> ComponentStatus {
     if out.is_null() {
         return ComponentStatus::INVALID_ARGUMENT;
     }
-    unsafe { *out = InterfaceRef::NONE };
+    unsafe { *out = AbiInterfaceRef::NONE };
     if id != DebuggerApi::ID || version != DebuggerApi::VERSION {
         return ComponentStatus::UNAVAILABLE;
     }
     unsafe {
-        *out = InterfaceRef {
+        *out = AbiInterfaceRef {
             api: &API.header,
             context: ptr::null_mut(),
         }

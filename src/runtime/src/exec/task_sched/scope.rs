@@ -1,5 +1,5 @@
 //! Scope membership and settlement. Release the scope shard before cancellation or wakeup.
-use super::{ArrayObj, BuiltinError, ShardedTable, TaskRuntime, Value, WaitKind, WaitSlot,
+use super::{ArrayObject, BuiltinError, ShardedTable, TaskRuntime, Value, WaitKind, WaitSlot,
             WAIT_READY, TASK_FAULTED};
 
 use crate::gc::{Heap, RootHandle};
@@ -191,7 +191,7 @@ impl TaskRuntime {
         if unobserved.is_empty() {
             return Value::Null;
         }
-        ArrayObj::alloc_typed(heap, "Std.Exception", unobserved)
+        ArrayObject::alloc_typed(heap, "Std.Exception", unobserved)
     }
 
     pub(crate) fn scope_cleanup_error_count(&self, scope_id: u64) -> i64 {

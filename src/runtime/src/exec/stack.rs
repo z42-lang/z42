@@ -112,4 +112,4 @@ pub(crate) unsafe fn visit_roots(frames: &[VmFrame], mut visit: impl FnMut(&Valu
 
 #[cfg(all(test, z42_test_facade))]
 #[path = "stack_tests.rs"]
-pub mod stack_tests;
+pub(crate) mod stack_tests;

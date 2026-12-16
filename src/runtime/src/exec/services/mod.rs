@@ -151,7 +151,7 @@ pub(super) fn active_module(ctx: &VmContext) -> Option<&Module> {
         return Some(m);
     }
     crate::exec::current_tier(ctx)
-        .and_then(crate::exec::TierApi::backend::<crate::exec::engine::OptimizingTier>)
+        .and_then(crate::exec::ActiveTier::backend::<crate::exec::engine::OptimizingTier>)
         .map(|tier| unsafe { &*tier.module_ptr() })
 }
 
@@ -201,7 +201,7 @@ pub(super) fn invoke_from_jit_or_baseline(
 ) -> anyhow::Result<ExecOutcome> {
     if let Some(fn_id) = id {
         if let Some(tier) = crate::exec::current_tier(ctx)
-            .and_then(crate::exec::TierApi::backend::<crate::exec::engine::OptimizingTier>)
+            .and_then(crate::exec::ActiveTier::backend::<crate::exec::engine::OptimizingTier>)
         {
             if let Some(res) = tier.invoke_from_jit(ctx, fn_id, &args, mta) {
                 return res;

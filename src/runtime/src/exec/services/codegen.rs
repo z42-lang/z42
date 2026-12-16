@@ -16,7 +16,7 @@ use crate::metadata::statics::{CctorRegistry, StaticCell};
 #[cfg(target_pointer_width = "64")]
 use crate::object::array::jit_layout as arr_layout;
 #[cfg(target_pointer_width = "64")]
-use crate::object::obj_jit_layout as obj_layout;
+use crate::object::object_jit_layout as obj_layout;
 #[cfg(target_pointer_width = "64")]
 use crate::object::string::jit_layout as str_layout;
 use crate::object::tokens::UNRESOLVED;

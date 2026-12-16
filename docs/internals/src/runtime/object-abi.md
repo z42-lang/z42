@@ -260,7 +260,7 @@ ObjectHeader {
 - 名→字段下标由 `TypeDesc.field_index`（类级共享）。**继承：基类字段在前、子类追加**，子类区从 `align_up(base.size, 8)` 开始，
   基类部分的单元归属原样继承。
 - 访问 `obj.f` = 按字段下标查 `ObjectLayout.field_access[i]`（`{offset, width, tag, cell, aux}`，加载期算好），按单元读写
-  （`object/fields.rs`：`load_access` / `store_access`）。站点的 `FieldIC` 把解析结果缓存成
+  （`object/fields.rs`：`load_access` / `store_access`）。站点的 `FieldIc` 把解析结果缓存成
   `TypeId | FieldLoc`（`FieldLoc` = 单元字节偏移 16 位 + 基元宽度 + 种类：基元的精确 `TAG_*` / 引用字 / 型参单元（偏移位存字段下标）/
   struct 根），命中只比较一次 `TypeId` 就做单元访问，不查名字、不读布局（只有型参单元回布局取第二个坐标）。`Value` ↔ 单元的转换只在这里、
   `ref_word` 与 `tparam_cell`；两个引擎经 [objops](interp-jit-semantics.md#对象操作objops) 调到它们。JIT 生成码直接读站点 IC 的
@@ -302,7 +302,7 @@ ObjectHeader {
 ### 数组元素
 
 一个数组是**一个变长块**（对象模型 R9）：16 B 头——GC 字 + 种类字——之后紧跟元素，与对象同一个头、同一种句柄（`ArrRef`）。
-`&ArrayObj` 是盖住整块的胖引用（元数据 = payload 长度），元素访问从不越出它的范围。
+`&ArrayObject` 是盖住整块的胖引用（元数据 = payload 长度），元素访问从不越出它的范围。
 
 ```text
   GcWord (8 B) │ &ArrayDesc (8 B) │ elements …                       (every mode but STRUCT)
@@ -350,7 +350,7 @@ MIXED 的零种类（3 位）：读写元素、求长度、JIT 取元素基址�
 - **写屏障**：元素写返回 `FieldWrite`，屏障拿的是真正落进单元的引用（装箱时是盒子）；整元素 `struct[]` 写与批量写
   （`Array.Copy` / 排序）之后按 `elem_ref_slots` 对区间内每个引用槽发 `write_barrier_array_elem`（`objops::array_bulk`）。
   被覆盖的旧引用由各写原语交给 SATB。
-- **GC** 只经 `ArrayObj::visit_refs` 遍历一个数组的出边（标记、记忆集、保留图共用）；数组块与对象块一样标记、清扫、进记忆集。
+- **GC** 只经 `ArrayObject::visit_refs` 遍历一个数组的出边（标记、记忆集、保留图共用）；数组块与对象块一样标记、清扫、进记忆集。
 - **JIT**：PRIM 的读写按 `object::packed_array_data` 内联；从不被重赋值的 REF / MIXED 数组读进整 `Value` 寄存器（`Ref` / `Str` / 擦除的 `T`）时按
   `object::reference_array_data`（基址、长度、步长 8 / 16，入口块取一次）内联：acquire 读元素的（标签）字、按 `KIND_TO_VALUE_TAG` 查表打 tag；
   种类 7 盒子与 MIXED 的基元标记字（低 3 位 0、整字非 0）回落 helper。引用写一律走 helper（要写屏障）。
@@ -373,7 +373,7 @@ MIXED 的零种类（3 位）：读写元素、求长度、JIT 取元素基址�
 - **型参单元**：标签字 release 写 / acquire 读，负载字 relaxed；负载字只在标签字为 `PRIM(k)` 时才被读，
   而它一生只装 `k` 种位（见上「型参单元」），所以两个字分开读写也不会读到「一半标签 + 一半负载」。
 
-**没有每对象锁**（对象模型 R4）：`ObjRef::borrow()` 给 `&ScriptObject`、`ArrRef::borrow()` 给 `&ArrayObj`，对象与数组跨线程共享，
+**没有每对象锁**（对象模型 R4）：`ObjRef::borrow()` 给 `&ScriptObject`、`ArrRef::borrow()` 给 `&ArrayObject`，对象与数组跨线程共享，
 字段 / 元素的读写全部是 `&self` 上的原子单元访问（`object/value/cells.rs` 的 `Cells`，读写都经同一个视图）。
 堆上没有 16 B 的可变 `Value` 单元（FROZEN 数组发布前写一次、之后只读，发布后的写入报错）。
 
@@ -433,7 +433,7 @@ MIXED 的零种类（3 位）：读写元素、求长度、JIT 取元素基址�
 |---|---|---|
 | 基元值字段（int/bool/char/double/long…） | 字节零 ⇒ `0` / `false` / `'\0'` / `0.0` | 值落在 bytes 区 |
 | 引用字段 | 引用字为 0 | `null` 本就是引用类型的零值；整字 0 就是 `null` 的编码 |
-| 数组元素 | `default_value_for_tag(elem_tag)` | `ArrayNew`（interp + JIT 两份）按元素 tag 取；`ArrayObj::alloc_filled` 直接写进 GC 块（是该模式的零 —— 基元 0 / REF 与 MIXED 的 `null` —— 就不逐元素写；MIXED 的基元 `T` 记作描述符的零种类，未写过的单元读作它）|
+| 数组元素 | `default_value_for_tag(elem_tag)` | `ArrayNew`（interp + JIT 两份）按元素 tag 取；`ArrayObject::alloc_filled` 直接写进 GC 块（是该模式的零 —— 基元 0 / REF 与 MIXED 的 `null` —— 就不逐元素写；MIXED 的基元 `T` 记作描述符的零种类，未写过的单元读作它）|
 | **型参字段**（`class GBox<T> { T V; }`） | 按**实例化**取：`default_value_for(type_args[i])` | 见下 |
 | **静态字段** | 按声明类型取：基元 / 枚举的标量零，值 struct 是一个全零的盒子 | 单元按名字登记、登记时不知道声明类型，所以在**第一次读**（唯一的读漏斗 `static_get`）上一次性装入（CAS，先到者胜），见 [缺失符号](missing-symbol.md)「静态字段」一节 |
 

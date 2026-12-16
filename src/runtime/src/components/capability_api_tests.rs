@@ -73,10 +73,10 @@ unsafe extern "C" fn destroy(state: InstanceHandle) {
     unsafe { drop(Box::from_raw(state.cast::<u8>())); }
     LIVE.fetch_sub(1, Ordering::SeqCst);
 }
-unsafe extern "C" fn query(state: InstanceHandle, id: InterfaceId, version: u32, out: *mut InterfaceRef) -> ComponentStatus {
-    unsafe { *out = InterfaceRef::NONE; }
+unsafe extern "C" fn query(state: InstanceHandle, id: InterfaceId, version: u32, out: *mut AbiInterfaceRef) -> ComponentStatus {
+    unsafe { *out = AbiInterfaceRef::NONE; }
     if id != OptimizingEngineApi::ID || version != OptimizingEngineApi::VERSION { return ComponentStatus::UNAVAILABLE; }
-    unsafe { *out = InterfaceRef { api: &JIT_API.header, context: state }; }
+    unsafe { *out = AbiInterfaceRef { api: &JIT_API.header, context: state }; }
     ComponentStatus::OK
 }
 static SPEC: [InterfaceSpec; 1] = [InterfaceSpec::of::<OptimizingEngineApi>()];

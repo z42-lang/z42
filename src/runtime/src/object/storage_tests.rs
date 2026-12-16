@@ -140,12 +140,12 @@ fn object_type_word_owns_one_strong_reference() {
     assert!(weak.upgrade().is_none());
 }
 
-/// What compiled field access reads off a handle (`obj_jit_layout`): the descriptor pointer
+/// What compiled field access reads off a handle (`object_jit_layout`): the descriptor pointer
 /// and its TypeId, the field cells, and the age / remembered bits of the block header.
 #[cfg(all(feature = "jit", target_pointer_width = "64"))]
 #[test]
 fn jit_layout_matches_the_accessors() {
-    use super::obj_jit_layout as ol;
+    use super::object_jit_layout as ol;
     let mut d = (*td("Demo.Pin")).clone();
     d.id = crate::object::tokens::TypeId(0x5151_0001);
     let r = crate::object::ObjRef::leak(OwnedObject::new(Arc::new(d), 16));

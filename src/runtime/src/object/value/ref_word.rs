@@ -23,7 +23,7 @@
 //!
 //! GC 追踪用 [`decode_for_trace`]：种类 7 交出盒子本身（`Value::Array`），盒子再交出里面的值。
 
-use crate::object::{ArrayObj, Cells, FieldWrite, Value};
+use crate::object::{ArrayObject, Cells, FieldWrite, Value};
 use crate::object::ObjRef;
 use crate::object::header::VarGcRef;
 use crate::object::ArrRef;
@@ -100,7 +100,7 @@ pub(crate) fn alloc_box_ambient(v: &Value) -> anyhow::Result<ArrRef> {
     let heap = crate::gc::ambient::current_heap().ok_or_else(|| {
         anyhow::anyhow!("cannot store {v:?} into a reference cell: no active heap to box it")
     })?;
-    match ArrayObj::alloc_frozen(heap, std::slice::from_ref(v)) {
+    match ArrayObject::alloc_frozen(heap, std::slice::from_ref(v)) {
         Value::Array(r) => Ok(r),
         other => anyhow::bail!("boxing a cell value: heap returned {other:?}"),
     }
@@ -248,4 +248,4 @@ pub(crate) fn clear(c: &Cells, off: usize) {
 
 #[cfg(all(test, z42_test_facade))]
 #[path = "ref_word_tests.rs"]
-pub mod ref_word_tests;
+pub(crate) mod ref_word_tests;

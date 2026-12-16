@@ -128,5 +128,5 @@ pub(crate) mod typed {
 }
 
 #[cfg(test)]
-#[path = "config_tests.rs"]
+#[path = "runtime_config_tests.rs"]
 mod tests;

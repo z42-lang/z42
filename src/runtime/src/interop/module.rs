@@ -145,7 +145,7 @@ pub unsafe fn register_native_module(
     descriptor: *const abi::Module,
 ) -> Result<()> {
     let module = unsafe { NativeModule::parse(descriptor)? };
-    let state = super::state::state(ctx)?;
+    let state = super::native_resources::state(ctx)?;
     if state.providers.provider_functions(module.name).is_some() {
         bail!(
             "native module `{}` conflicts with a builtin provider",
@@ -210,7 +210,7 @@ pub fn resolve_native_module(
     ctx: &crate::vm::VmContext,
     name: &str,
 ) -> Result<Option<Arc<NativeModule>>> {
-    let state = super::state::state(ctx)?;
+    let state = super::native_resources::state(ctx)?;
     Ok(state
         .external_modules
         .read()

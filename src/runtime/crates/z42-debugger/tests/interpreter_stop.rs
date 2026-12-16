@@ -4,7 +4,7 @@
 use std::time::Duration;
 use z42::components::abi::{register_static_component, DEBUGGER_COMPONENT};
 use z42::components::bridge::{debugger_backend, prepare_debugger, VmContext};
-use z42::host::{DebugRegisterValue, DebugStopReason, LoadOptions, LoadedProgram, StepMode};
+use z42::host::{DebugRegisterValue, DebugStopReason, LoadOptions, LoadedProgram, DebugStepMode};
 use z42::metadata::{Function, Module};
 use z42::object::Value;
 use z42::threads::safepoint::request_gc_pause;
@@ -106,7 +106,7 @@ fn pause_all_holds_existing_stops_and_threads_that_enter_later() {
         assert_eq!(session.threads().len(), 2);
         assert!(session.wait_until_all_paused(TIMEOUT));
         breakpoint.resume();
-        entrant.step(StepMode::Into);
+        entrant.step(DebugStepMode::Into);
         assert_eq!(session.threads().len(), 2);
         assert!(session.wait_until_all_paused(Duration::ZERO));
         assert_eq!(
@@ -291,7 +291,7 @@ fn dropping_session_resumes_all_workers_and_disarms_later_breakpoints() {
         assert_ne!(first.thread_id(), second.thread_id());
         assert_eq!(first.task_id(), None);
         let stepping = first.thread_id();
-        first.step(StepMode::Into);
+        first.step(DebugStepMode::Into);
         let next = session.wait_for_stop(TIMEOUT).unwrap();
         assert_eq!(next.stack()[0].line, 11);
         assert_eq!(next.thread_id(), stepping);
@@ -350,9 +350,9 @@ fn steps_into_out_of_and_over_calls() {
             done.send(result).unwrap();
         });
         for (line, depth, mode) in [
-            (10, 1, StepMode::Into),
-            (20, 2, StepMode::Out),
-            (11, 1, StepMode::Over),
+            (10, 1, DebugStepMode::Into),
+            (20, 2, DebugStepMode::Out),
+            (11, 1, DebugStepMode::Over),
         ] {
             let stop = session.wait_for_stop(TIMEOUT).unwrap();
             assert_eq!(stop.stack().len(), depth);
@@ -363,7 +363,7 @@ fn steps_into_out_of_and_over_calls() {
         assert_eq!(stop.stack()[0].line, 12);
         assert_eq!(stop.reason(), DebugStopReason::Step);
         session.set_breakpoints("demo.z42".into(), [20]);
-        stop.step(StepMode::Over);
+        stop.step(DebugStepMode::Over);
         let stop = session.wait_for_stop(TIMEOUT).unwrap();
         assert_eq!(stop.stack()[1].line, 20);
         assert_eq!(stop.reason(), DebugStopReason::Breakpoint);
@@ -444,7 +444,7 @@ fn finished_execution_clears_the_step_before_the_next_invocation() {
         let stop = session.wait_for_stop(TIMEOUT).unwrap();
         assert_eq!(stop.stack()[0].line, 11);
         session.set_breakpoints("demo.z42".into(), []);
-        stop.step(StepMode::Into);
+        stop.step(DebugStepMode::Into);
         for _ in 0..2 {
             assert_eq!(results.recv_timeout(TIMEOUT).unwrap(), Some(Value::I64(42)));
         }

@@ -242,7 +242,7 @@ pub(crate) const DESCS: &[abi::BuiltinDesc] = &JOINED; // provider descriptors
 - 名字唯一：同一个名字只能在表里出现一次（`abi_tests::typed_builtins_are_in_the_table_once`）。
 - 名字 → id 的索引由 `metadata/builtins.rs::BuiltinCatalog` 首次查询时初始化。`interop/providers.rs` 从 host 注册的各提供方描述符按序派生名称/frameless 记录，查询目录与 callable 表编号一致。
 
-每 VM 的 RuntimeState 接收不可变目录，ExecState 接收匹配的 callable 描述符表；默认装配共享进程内只读数据。runtime 不保存执行 ABI 类型，也不依赖 corelib；实际调用和错误映射属于 exec。
+每 VM 的 MetadataState 接收不可变目录，ExecState 接收匹配的 callable 描述符表；默认装配共享进程内只读数据。runtime 不保存执行 ABI 类型，也不依赖 corelib；实际调用和错误映射属于 exec。
 
 加载期 `metadata::resolve` 从当前 VM 的目录解析 BuiltinId。未知名称保留 UNRESOLVED，真正调用时按名再查；未命中内部 builtin 时，由 interop 查询唯一的 native 模块导出并经通用 C ABI 调用，仍缺失则抛 Std.MissingSymbolException。动态注册不能遮蔽已存在的内部 builtin。
 

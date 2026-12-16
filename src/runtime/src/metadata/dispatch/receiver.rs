@@ -43,7 +43,7 @@ pub(crate) fn primitive_class_name(obj: &Value) -> Option<&'static str> {
 
 /// refactor-vcall-ic-primitives : synthetic TypeId for IC keying.
 /// Primitives don't have a real `TypeDesc.id` (they're built-in runtime values,
-/// not user-defined classes). Returning a stable `PRIM_TYPE_*` lets `VCallIC`
+/// not user-defined classes). Returning a stable `PRIM_TYPE_*` lets `VCallIc`
 /// cache them with the same `cached_type_id` mechanism used for object
 /// receivers — no extra slot, no separate cache path.
 ///

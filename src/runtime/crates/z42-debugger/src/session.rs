@@ -116,13 +116,13 @@ impl State {
 }
 
 #[derive(Clone, Copy)]
-enum StepMode {
+enum DebugStepMode {
     Into,
     Over,
     Out,
 }
 
-impl StepMode {
+impl DebugStepMode {
     fn from_code(code: u32) -> Option<Self> {
         if code == DebugStepModeCode::Into as u32 {
             Some(Self::Into)
@@ -137,16 +137,16 @@ impl StepMode {
 }
 
 struct StepPlan {
-    mode: StepMode,
+    mode: DebugStepMode,
     depth: usize,
 }
 
 impl StepPlan {
     fn stops_at(&self, depth: usize) -> bool {
         match self.mode {
-            StepMode::Into => true,
-            StepMode::Over => depth <= self.depth,
-            StepMode::Out => depth < self.depth,
+            DebugStepMode::Into => true,
+            DebugStepMode::Over => depth <= self.depth,
+            DebugStepMode::Out => depth < self.depth,
         }
     }
 }
@@ -504,7 +504,7 @@ pub(super) unsafe extern "C" fn stop_arm_step(stop: DebuggerStopHandle, mode: u3
     if stop.is_null() {
         return;
     }
-    let Some(mode) = StepMode::from_code(mode) else {
+    let Some(mode) = DebugStepMode::from_code(mode) else {
         return;
     };
     let stop = unsafe { &*stop.cast::<Stop>() };

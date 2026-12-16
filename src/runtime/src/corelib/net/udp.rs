@@ -1,16 +1,16 @@
 //! `Std.Net.Sockets` UDP + DNS builtins (builtin ABI v2): `UdpSocketNative` /
 //! `DnsNative.Resolve` in z42.core, used by z42.net's `UdpClient` / `Dns`.
 //!
-//! Same shape as `net/tcp.rs`: slot ids into `udp::State`, the `Arc` cloned
+//! Same shape as `net/tcp.rs`: slot ids into `udp::UdpState`, the `Arc` cloned
 //! out of the table, failures thrown from Rust (`net/error.rs`), every call that can
 //! block (resolution, send, receive) parked, results built after unparking.
 
 #[derive(Default)]
-pub(crate) struct State {
+pub(crate) struct UdpState {
     slots: crate::corelib::resource_registry::ResourceRegistry<Arc<UdpSocket>>,
 }
 
-pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&State, crate::exec::builtin_abi::BuiltinError> {
+pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&UdpState, crate::exec::builtin_abi::BuiltinError> {
     crate::corelib::resource_registry::state(ctx)
 }
 

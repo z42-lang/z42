@@ -1,7 +1,7 @@
 //! Bytecode superinstruction recognition over flat [`z42_abi::ir::IrFunction`].
 //!
-//! Recognizes hot block-tail pairs (`Cmp + BrCond` → [`SuperInstr::CmpBr`],
-//! integer `Add + Br` → [`SuperInstr::AddBr`]) once per function without touching
+//! Recognizes hot block-tail pairs (`Cmp + BrCond` → [`SuperInsn::CmpBr`],
+//! integer `Add + Br` → [`SuperInsn::AddBr`]) once per function without touching
 //! `z42-zpkg`.
 
 use z42_abi::component::AbiBaselineConfig;
@@ -10,7 +10,7 @@ use z42_abi::scalar::CmpOp;
 
 /// Fused block-tail operation replacing the last instruction + terminator of an [`IrBlock`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SuperInstr {
+pub enum SuperInsn {
     /// Fused `Add { dst, a, b }` + unconditional `Br { target }` when both operands are
     /// statically integer (loop counter increment + jump).
     AddBr {
@@ -61,7 +61,7 @@ impl From<AbiBaselineConfig> for FusionKnobs {
 
 /// Plan fused block tails for every block in `ir` using per-VM [`FusionKnobs`]
 /// supplied by Core's `RuntimeConfig`.
-pub(crate) fn plan_ir_tails_with(ir: &IrFunction, cfg: FusionKnobs) -> Box<[Option<SuperInstr>]> {
+pub(crate) fn plan_ir_tails_with(ir: &IrFunction, cfg: FusionKnobs) -> Box<[Option<SuperInsn>]> {
     let blocks = unsafe { ir.blocks() };
     if cfg.no_fusion {
         return vec![None; blocks.len()].into_boxed_slice();
@@ -74,11 +74,11 @@ pub(crate) fn plan_ir_tails_with(ir: &IrFunction, cfg: FusionKnobs) -> Box<[Opti
         if n > 0 {
             let typed = out
                 .iter()
-                .filter(|o| matches!(o, Some(SuperInstr::CmpBr { typed: true, .. })))
+                .filter(|o| matches!(o, Some(SuperInsn::CmpBr { typed: true, .. })))
                 .count();
             let adds = out
                 .iter()
-                .filter(|o| matches!(o, Some(SuperInstr::AddBr { .. })))
+                .filter(|o| matches!(o, Some(SuperInsn::AddBr { .. })))
                 .count();
             eprintln!(
                 "[FUSION] {} of {} blocks fused (CmpBr: {} typed i64; AddBr: {})",
@@ -93,7 +93,7 @@ pub(crate) fn plan_ir_tails_with(ir: &IrFunction, cfg: FusionKnobs) -> Box<[Opti
 }
 
 /// Plan fused block tails for every block in `ir` using default fusion settings.
-pub fn plan_ir_tails(ir: &IrFunction) -> Box<[Option<SuperInstr>]> {
+pub fn plan_ir_tails(ir: &IrFunction) -> Box<[Option<SuperInsn>]> {
     plan_ir_tails_with(ir, FusionKnobs::default())
 }
 
@@ -103,7 +103,7 @@ pub fn plan_tails_slice(
     insns: &[IrInsn],
     reg_types: &[IrType],
     typing_enabled: bool,
-) -> Box<[Option<SuperInstr>]> {
+) -> Box<[Option<SuperInsn>]> {
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {
         let start = block.insns_start as usize;
@@ -120,7 +120,7 @@ pub fn recognize(
     term: IrTerm,
     reg_types: &[IrType],
     typing_enabled: bool,
-) -> Option<SuperInstr> {
+) -> Option<SuperInsn> {
     let last = block_insns.last()?;
     match term {
         IrTerm::BrCond {
@@ -134,7 +134,7 @@ pub fn recognize(
             }
             let typed = typing_enabled && is_int(reg_types, a) && is_int(reg_types, b);
             let unsigned = is_u64(reg_types, a) || is_u64(reg_types, b);
-            Some(SuperInstr::CmpBr {
+            Some(SuperInsn::CmpBr {
                 op,
                 a,
                 b,
@@ -148,7 +148,7 @@ pub fn recognize(
         IrTerm::Br { target } if target != u32::MAX => {
             if let IrInsn::Add { dst, a, b } = *last {
                 if typing_enabled && is_int(reg_types, a) && is_int(reg_types, b) {
-                    return Some(SuperInstr::AddBr {
+                    return Some(SuperInsn::AddBr {
                         dst,
                         a,
                         b,

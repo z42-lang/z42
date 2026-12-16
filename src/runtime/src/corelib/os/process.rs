@@ -7,7 +7,7 @@
 //!
 //! z42 `Process` is a pure facade: builder methods accumulate fields, `Run()` / `Spawn()`
 //! make a single `[Native]` call that decodes the field bundle ([`CommandSpec`]) into a
-//! `Command`. Live children launched by `Spawn` are kept in `process::State` keyed by a
+//! `Command`. Live children launched by `Spawn` are kept in `process::ProcessState` keyed by a
 //! monotonic slot id; the z42 `ProcessHandle` holds only that id.
 //!
 //! - **Failures throw from Rust** (the `typed` module) — no `[KIND, …]` arrays. The
@@ -32,11 +32,11 @@
 //!
 
 #[derive(Default)]
-pub(crate) struct State {
+pub(crate) struct ProcessState {
     slots: crate::corelib::resource_registry::ResourceRegistry<ProcessSlot>,
 }
 
-pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&State, crate::exec::builtin_abi::BuiltinError> {
+pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&ProcessState, crate::exec::builtin_abi::BuiltinError> {
     crate::corelib::resource_registry::state(ctx)
 }
 

@@ -25,8 +25,8 @@
 //! use z42::exec::call::frames::VmFrame;
 //! ```
 //! ```
-//! use z42::{exec::{current_tier, TierApi}, vm::VmContext};
-//! fn active_tier(ctx: &VmContext) -> Option<&TierApi> { current_tier(ctx) }
+//! use z42::{exec::{current_tier, ActiveTier}, vm::VmContext};
+//! fn active_tier(ctx: &VmContext) -> Option<&ActiveTier> { current_tier(ctx) }
 //! ```
 //! ```compile_fail
 //! use z42::exec::EngineRegistry;
@@ -102,7 +102,7 @@ pub mod symbol_resolution;
 pub mod stack_guard;
 pub mod ops;
 #[cfg(feature = "native-interop")]
-pub mod native;
+pub mod native_call_services;
 #[cfg(feature = "native-interop")]
 pub mod active_vm;
 #[cfg(feature = "native-interop")]
@@ -119,13 +119,13 @@ pub(crate) use call::{invoke_entry, EntryError};
 #[cfg(any(test, feature = "jit-test-support"))]
 pub(crate) use call::builtin_abi::test_builtins::DESCS as TEST_BUILTIN_DESCS;
 pub use call::{
-    args, builtin_abi, builtins, forward, frames, indirect_return,
+    args, builtin_abi, builtin_dispatch, forward, frames, indirect_return,
     outcome, stack_alloc, type_param_env,
 };
 pub mod stack;
 pub(crate) mod engine;
 pub(crate) use engine::EngineRegistry;
-pub use engine::{Engine, JitConfig, OsrState, TierApi, TierBackend, TierTarget,
+pub use engine::{Engine, JitConfig, OsrState, ActiveTier, TierBackend, TierTarget,
     invoke, invoke_args, invoke_mode};
 
 mod init;

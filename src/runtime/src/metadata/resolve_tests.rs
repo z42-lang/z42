@@ -17,7 +17,7 @@ fn resolved_tokens_default_is_empty() {
 
 #[test]
 fn vcall_ic_default_all_slots_unresolved() {
-    let ic = VCallIC::default();
+    let ic = VCallIc::default();
     use std::sync::atomic::Ordering;
     for entry in &ic.entries {
         // 空 entry = (UNRESOLVED, UNRESOLVED) 打包后的 u64（见 ic.rs `pack`）。
@@ -28,7 +28,7 @@ fn vcall_ic_default_all_slots_unresolved() {
 
 #[test]
 fn field_ic_default_all_slots_unresolved() {
-    let ic = FieldIC::default();
+    let ic = FieldIc::default();
     use std::sync::atomic::Ordering;
     for entry in &ic.entries {
         assert_eq!(entry.packed.load(Ordering::Relaxed), u64::MAX);
@@ -45,14 +45,14 @@ fn loc(n: u32) -> crate::object::FieldLoc {
 
 #[test]
 fn field_ic_mono_hit() {
-    let ic = FieldIC::default();
+    let ic = FieldIc::default();
     field_ic_install(&ic, 1, loc(7));
     assert_eq!(field_ic_lookup(&ic, 1), Some(loc(7)));
 }
 
 #[test]
 fn field_ic_poly_two_types_both_hit() {
-    let ic = FieldIC::default();
+    let ic = FieldIc::default();
     field_ic_install(&ic, 1, loc(7));
     field_ic_install(&ic, 2, loc(9));
     assert_eq!(field_ic_lookup(&ic, 1), Some(loc(7)));
@@ -61,14 +61,14 @@ fn field_ic_poly_two_types_both_hit() {
 
 #[test]
 fn field_ic_poly_four_types_all_hit() {
-    let ic = FieldIC::default();
+    let ic = FieldIc::default();
     for t in 1..=4 { field_ic_install(&ic, t, loc(t * 10)); }
     for t in 1..=4 { assert_eq!(field_ic_lookup(&ic, t), Some(loc(t * 10))); }
 }
 
 #[test]
 fn field_ic_megamorphic_evicts_via_round_robin() {
-    let ic = FieldIC::default();
+    let ic = FieldIc::default();
     for t in 1..=4 { field_ic_install(&ic, t, loc(t * 10)); }
     // 5th type triggers round-robin eviction (victim = slot 0).
     field_ic_install(&ic, 5, loc(50));
@@ -87,7 +87,7 @@ fn field_ic_guard_word_matches_only_installed_pairs() {
     use crate::object::FieldLoc;
     use std::sync::atomic::Ordering;
     let want = |tid: u32, kind: u8| ((tid as u64) << 32) | kind as u64;
-    let ic = FieldIC::default();
+    let ic = FieldIc::default();
     let empty = ic.entries[0].packed.load(Ordering::Relaxed);
     assert_eq!((empty & FIELD_IC_GUARD_MASK) as u8, FieldLoc::KIND_NONE);
     for kind in [FieldLoc::KIND_REF, crate::object::TAG_I64, crate::object::TAG_BOOL] {
@@ -102,14 +102,14 @@ fn field_ic_guard_word_matches_only_installed_pairs() {
 
 #[test]
 fn field_ic_unresolved_recv_type_returns_none() {
-    let ic = FieldIC::default();
+    let ic = FieldIc::default();
     field_ic_install(&ic, 1, loc(7));
     assert_eq!(field_ic_lookup(&ic, UNRESOLVED), None);
 }
 
 #[test]
 fn field_ic_install_unresolved_is_noop() {
-    let ic = FieldIC::default();
+    let ic = FieldIc::default();
     field_ic_install(&ic, UNRESOLVED, loc(7));
     // Should not poison the first slot — subsequent install must still hit it.
     field_ic_install(&ic, 1, loc(9));
@@ -118,14 +118,14 @@ fn field_ic_install_unresolved_is_noop() {
 
 #[test]
 fn vcall_ic_mono_hit() {
-    let ic = VCallIC::default();
+    let ic = VCallIc::default();
     vcall_ic_install(&ic, 1, 100);
     assert_eq!(vcall_ic_lookup(&ic, 1), Some(100));
 }
 
 #[test]
 fn vcall_ic_poly_four_types() {
-    let ic = VCallIC::default();
+    let ic = VCallIc::default();
     for t in 1..=4 { vcall_ic_install(&ic, t, t * 100); }
     for t in 1..=4 { assert_eq!(vcall_ic_lookup(&ic, t), Some(t * 100)); }
 }
@@ -168,7 +168,7 @@ fn note_fn_registration_strictly_advances_the_mark() {
 
 #[test]
 fn ic_reinstall_same_type_updates_slot_in_place() {
-    let ic = FieldIC::default();
+    let ic = FieldIc::default();
     field_ic_install(&ic, 1, loc(7));
     // Reinstall with the same type should not consume another slot.
     field_ic_install(&ic, 1, loc(99));
@@ -195,7 +195,7 @@ fn concurrent_install_never_publishes_a_mismatched_payload() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     // 约定：type t 的载荷恒为 t * 1000 —— 于是「载荷 != tid * 1000」就是撕裂。
-    let ic = Arc::new(FieldIC::default());
+    let ic = Arc::new(FieldIc::default());
     let stop = Arc::new(AtomicBool::new(false));
     let mut writers = Vec::new();
     for t in 1..=8u32 {
@@ -234,7 +234,7 @@ fn vcall_concurrent_install_never_publishes_a_mismatched_payload() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    let ic = Arc::new(VCallIC::default());
+    let ic = Arc::new(VCallIc::default());
     let stop = Arc::new(AtomicBool::new(false));
     let mut hs = Vec::new();
     for t in 1..=8u32 {
@@ -261,5 +261,5 @@ fn vcall_concurrent_install_never_publishes_a_mismatched_payload() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     stop.store(true, Ordering::Relaxed);
     let torn: u64 = hs.into_iter().map(|h| h.join().unwrap()).sum();
-    assert_eq!(torn, 0, "VCallIC 命中拿到了不属于该 TypeId 的 fn_idx");
+    assert_eq!(torn, 0, "VCallIc 命中拿到了不属于该 TypeId 的 fn_idx");
 }

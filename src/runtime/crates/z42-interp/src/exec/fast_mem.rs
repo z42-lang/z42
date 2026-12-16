@@ -1,6 +1,6 @@
 //! Inline `VmLayout`-driven memory fast paths for `z42-interp` (zero Core FFI).
 //!
-//! Mirrors the exact object, `FieldIC`, write-barrier, and heap-array layouts published
+//! Mirrors the exact object, `FieldIc`, write-barrier, and heap-array layouts published
 //! by Core in [`z42_abi::layout::VmLayout`] (the same contract `z42-jit` emits native
 //! code against). Every fast path validates its guards before touching memory and returns
 //! `None` / `false` on any miss, polymorphic IC, write-barrier trigger, or 32-bit target
@@ -13,7 +13,7 @@ use z42_abi::ir::IrFunction;
 use z42_abi::layout::VmLayout;
 use z42_abi::types::{value_tag, AbiValue};
 
-/// Decode a `FieldICEntry` monomorphic hit on a heap `Object` receiver.
+/// Decode a `FieldIcEntry` monomorphic hit on a heap `Object` receiver.
 ///
 /// Returns `(hdr_ptr, kind, byte_offset_from_fields)` when `ic_ptr`'s slot 0 matches
 /// `obj`'s `TypeId`.
@@ -46,10 +46,10 @@ unsafe fn guard_field_ic(
     }
 }
 
-/// Inline polymorphic `VCallIC` lookup for heap `Object` and `BoxedStruct` receivers.
+/// Inline polymorphic `VCallIc` lookup for heap `Object` and `BoxedStruct` receivers.
 ///
 /// Matches Core's `metadata::dispatch::vcall::vcall_ic_hit` + `receiver_type_id` exactly:
-/// scans `VCallIC::entries` (at offset 0) with early exit on `unresolved_token` and returns
+/// scans `VCallIc::entries` (at offset 0) with early exit on `unresolved_token` and returns
 /// the cached callee `FnId` without crossing Core FFI.
 #[inline(always)]
 pub(crate) unsafe fn try_inline_vcall_ic(

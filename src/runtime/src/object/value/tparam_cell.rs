@@ -362,4 +362,4 @@ pub(crate) fn clear(st: &Cells, w0_off: usize) {
 
 #[cfg(all(test, z42_test_facade))]
 #[path = "tparam_cell_tests.rs"]
-pub mod tparam_cell_tests;
+pub(crate) mod tparam_cell_tests;

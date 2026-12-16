@@ -7,7 +7,7 @@
 //!
 //! # Increment sites (current)
 //!
-//! - `builtin_calls`         ← `exec::call::builtins::exec_builtin`
+//! - `builtin_calls`         ← `exec::call::builtin_dispatch::exec_builtin`
 //! - `native_calls`          ← `interp::ops::exec_ffi::ffi_call`
 //! - `jit_methods_compiled`  ← successful ordinary and OSR compiles via `FrameService::record_compile_stats`
 //! - `jit_compile_us_total`  ← successful ordinary compiles after taking the compiler lock,
@@ -45,7 +45,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[derive(Debug, Default)]
 pub struct RuntimeCounters {
     /// Builtin functions invoked (e.g. `__str_length`, `__print`, ...).
-    /// Incremented at top of `exec::call::builtins::exec_builtin`.
+    /// Incremented at top of `exec::call::builtin_dispatch::exec_builtin`.
     pub builtin_calls:        AtomicU64,
 
     /// Native FFI calls dispatched (e.g. user `[Native("...")]` extern methods).

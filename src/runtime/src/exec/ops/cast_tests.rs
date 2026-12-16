@@ -352,7 +352,7 @@ fn bound_parameter_extra_matches() {
     assert!(array_isa("int", "Std.Array"));
     assert!(!array_isa("int", "string[]"));
     // A bound parameter does not bypass the ordinary array check.
-    let arr = crate::object::ArrayObj::alloc_typed_filled(ctx.heap(),
+    let arr = crate::object::ArrayObject::alloc_typed_filled(ctx.heap(),
         crate::object::ElemType::intern("int"), 1, Value::I64(0));
     assert!(!bound_param_extra_isa(&ctx, &registry, &arr, "string[]"));
     assert!(!bound_param_extra_isa(&ctx, &registry, &arr, "Demo.Entry"));
@@ -473,14 +473,14 @@ fn checked_struct_cast_uses_the_same_closed_target_as_is() {
 
 #[test]
 fn checked_struct_cast_checks_array_element_before_allocating_a_copy() {
-    use crate::object::{ArrayObj, StructArrayElem, StructTypeLayout};
+    use crate::object::{ArrayObject, StructArrayElem, StructTypeLayout};
     let ctx = setup();
     let module = ctx.module().unwrap();
     let layout = Arc::new(StructTypeLayout {
         union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
         size: 8, ref_offsets: Box::new([]), ref_kinds: Box::new([]), fields: Box::new([]),
     });
-    let arr = ArrayObj::struct_leaked("Pkg.Box<int>", 1, layout);
+    let arr = ArrayObject::struct_leaked("Pkg.Box<int>", 1, layout);
     let view = ctx.exec().alloc_struct_elem(7, StructArrayElem { arr, index: 0 });
     let key = TypeKeyCell::new();
     assert!(!is_instance(&ctx, module, &view, "Pkg.Box<string>", &key, None));

@@ -17,15 +17,15 @@
 
 ```
 crates/z42-interp/src/lib.rs
-├── enum SuperInstr        // 融合形态，一个 pattern 一个 variant
+├── enum SuperInsn        // 融合形态，一个 pattern 一个 variant
 │     ├── CmpBr { op,a,b,dst,t_blk,f_blk,typed,unsigned }   // cmp + BrCond
 │     └── AddBr { dst,a,b,target }                          // 整型 add + Br
 ├── plan_tails             // 按块生成计划，未解析目标的块保留空位
 ├── dispatch_range         // 根据起点和调试模式选择原始指令区间与融合尾
-└── SuperInstr::recognize(block, targets, reg_types, typing_enabled) -> Option<SuperInstr>
+└── SuperInsn::recognize(block, targets, reg_types, typing_enabled) -> Option<SuperInsn>
 
 loader/package/indices.rs
-└── compute_fused_tails(blocks, branch_targets, reg_types, fusion_inputs) -> Vec<Option<SuperInstr>>   // load 期一次性识别
+└── compute_fused_tails(blocks, branch_targets, reg_types, fusion_inputs) -> Vec<Option<SuperInsn>>   // load 期一次性识别
 ```
 
 比较操作符 `CmpOp` 由 `z42-zpkg::ir` 定义，供解释器计划和运行时标量操作共用。配置读取、诊断输出和缓存归运行时。
@@ -33,7 +33,7 @@ loader/package/indices.rs
 - **识别一次，热路径零成本**：`compute_fused_tails` 在 load 期（`loader/package/indices.rs`，紧挨 `branch_targets`
   之后）算好，存进 `Function.fused_tails`（运行期缓存，**无 zbc/格式影响**）。exec
   循环只读 `fused_tails[block_idx]`（O(1)），不做 per-iteration 识别。
-- **加新规则** = ① 加一个 `SuperInstr` variant；② `recognize` 加一条 arm；③ 后端加一个 handler。
+- **加新规则** = ① 加一个 `SuperInsn` variant；② `recognize` 加一条 arm；③ 后端加一个 handler。
   框架、缓存、load 接线都不动。候选：`load+arith`、`arith+store`、`cmp+cmp&&` 等。
 
 ## 后端 + 共享

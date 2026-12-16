@@ -72,7 +72,7 @@ pub fn try_jit_direct_field_read(
 #[inline(always)]
 pub fn try_field_read_cached(
     ctx: &VmContext, func: &Function, recv: &Value,
-    site: Option<&crate::metadata::dispatch::FieldICEntry>,
+    site: Option<&crate::metadata::dispatch::FieldIcEntry>,
 ) -> Option<Value> {
     let Value::Object(object) = recv else { return None };
     if !*func.field_forward.get_or_init(|| is_field_reader(func)) {
@@ -96,7 +96,7 @@ pub fn try_field_read_cached(
 }
 
 /// The caller can reserve this cache before the getter has its own resolved tokens.
-pub fn direct_reader_site(func: &Function) -> Option<&crate::metadata::dispatch::FieldICEntry> {
+pub fn direct_reader_site(func: &Function) -> Option<&crate::metadata::dispatch::FieldIcEntry> {
     if !*func.field_forward.get_or_init(|| is_field_reader(func)) {
         return None;
     }
@@ -119,7 +119,7 @@ fn is_field_reader(func: &Function) -> bool {
 /// The builtin id `func` forwards to, if `func` is exactly
 /// `%d = builtin __x(%0, …, %{n-1}); ret %d` (or `ret` void) over all of its
 /// parameters in order, with no exception table and no generic parameters.
-pub fn builtin_forward(func: &Function, builtins: &crate::metadata::builtins::BuiltinCatalog) -> Option<u32> {
+pub fn builtin_forward(func: &Function, builtins: &crate::metadata::builtin_catalog::BuiltinCatalog) -> Option<u32> {
     if func.blocks.len() != 1 || !func.exception_table().is_empty() || !func.type_params().is_empty() {
         return None;
     }
@@ -266,7 +266,7 @@ pub fn run_folded<'m>(
 ) -> Result<Option<Value>, FoldFault> {
     let id = token & !FRAMED;
     if token & FRAMED == 0 {
-        return match crate::exec::call::builtins::invoke_builtin_id(ctx, id, this, regs, args) {
+        return match crate::exec::call::builtin_dispatch::invoke_builtin_id(ctx, id, this, regs, args) {
             Ok(v) => Ok(v),
             Err(fault) => Err(FoldFault(Box::new(Failure::Unraised { id, fault }))),
         };
@@ -283,7 +283,7 @@ fn run_framed<'m>(
 ) -> Result<Option<Value>, FoldFault> {
     crate::exec::push_frame(ctx, VmFrame::new(wrapper, &NO_REGS));
     let _frame = LightFrame(ctx);
-    match crate::exec::call::builtins::invoke_builtin_id(ctx, id, this, regs, args) {
+    match crate::exec::call::builtin_dispatch::invoke_builtin_id(ctx, id, this, regs, args) {
         Ok(v) => Ok(v),
         // The exception is built (and its trace taken) while the wrapper's frame is
         // still on the stack — no synthesized rows needed.

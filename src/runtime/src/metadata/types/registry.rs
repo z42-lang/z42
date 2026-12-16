@@ -75,7 +75,7 @@ fn build_registry(module: &mut Module, regions: &super::embedded_unions::Regions
     let order = topo_sort_classes(module);
     let mut registry: FxHashMap<String, Arc<TypeDesc>> = FxHashMap::default();
     // introduce-method-token: assign TypeId in topo order so that
-    // each TypeDesc has a stable id. VCallIC / FieldIC compare receiver TypeId
+    // each TypeDesc has a stable id. VCallIc / FieldIc compare receiver TypeId
     // via single u32 equality (no name hash).
     //
     // fix-crosspkg-typeid-collision: the block is drawn from the

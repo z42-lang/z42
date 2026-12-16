@@ -7,14 +7,14 @@
 //!
 //! ```no_run
 //! use std::sync::Arc;
-//! use z42::host::rust::{Host, HostConfig, ExecMode, MapResolver};
+//! use z42::host::rust::{Host, HostConfig, HostExecMode, MapResolver};
 //!
 //! # fn run() -> anyhow::Result<()> {
 //! let files = Arc::new(MapResolver::new());
 //! files.insert("hello.zpkg", std::fs::read("hello.zpkg")?);
 //! files.insert("z42.core.zpkg", std::fs::read("libs/z42.core.zpkg")?);
 //! let host = Host::new(HostConfig {
-//!     exec_mode: ExecMode::Interp,
+//!     exec_mode: HostExecMode::Interp,
 //!     file_resolver: Some(files),
 //!     ..Default::default()
 //! })?;
@@ -48,7 +48,7 @@ pub use z42::pal::fs::Vfs;
 /// runtime was built without that feature (see
 /// `docs/internals/src/runtime/cross-platform.md`).
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
-pub enum ExecMode {
+pub enum HostExecMode {
     #[default]
     Default,
     Interp,
@@ -56,7 +56,7 @@ pub enum ExecMode {
     Aot,
 }
 
-impl ExecMode {
+impl HostExecMode {
     fn session_mode(self) -> Option<super::ExecMode> {
         match self {
             Self::Default => None,
@@ -69,7 +69,7 @@ impl ExecMode {
 
 /// Configuration handed to [`Host::new`].
 pub struct HostConfig {
-    pub exec_mode: ExecMode,
+    pub exec_mode: HostExecMode,
     pub stdout: Option<Box<dyn Fn(&[u8]) + Send + Sync + 'static>>,
     pub stderr: Option<Box<dyn Fn(&[u8]) + Send + Sync + 'static>>,
     pub file_resolver: Option<Arc<dyn FileResolver>>,
@@ -80,7 +80,7 @@ pub struct HostConfig {
 impl Default for HostConfig {
     fn default() -> Self {
         Self {
-            exec_mode: ExecMode::Default,
+            exec_mode: HostExecMode::Default,
             stdout: None,
             stderr: None,
             file_resolver: None,
@@ -172,9 +172,9 @@ impl std::error::Error for HostError {}
 /// A primitive value crossing the host ABI. H2 only supports null + i64
 /// + f64 + bool; strings / objects / arrays land in H3.
 #[derive(Debug, Copy, Clone)]
-pub struct Value(Z42Value);
+pub struct HostValue(Z42Value);
 
-impl Value {
+impl HostValue {
     pub fn null() -> Self {
         Self(super::c_marshal::raw_value(Z42_VALUE_TAG_NULL, 0))
     }
@@ -229,7 +229,7 @@ pub struct Host {
 }
 
 /// Loaded program in the embedding session.
-pub struct Module {
+pub struct HostModule {
     token: usize,
     _not_sync: PhantomData<Cell<()>>,
 }
@@ -269,18 +269,18 @@ impl Host {
         session_call("z42_host_run_app", || session::run_app(self.token, name, entry, args))
     }
 
-    pub fn load_zbc(&self, bytes: &[u8]) -> Result<Module, HostError> {
+    pub fn load_zbc(&self, bytes: &[u8]) -> Result<HostModule, HostError> {
         self.load_bytes(None, bytes)
     }
 
-    pub fn load_bytes(&self, name: Option<&str>, bytes: &[u8]) -> Result<Module, HostError> {
-        session_call("z42_host_load_bytes", || session::load(self.token, name, bytes)).map(|token| Module {
+    pub fn load_bytes(&self, name: Option<&str>, bytes: &[u8]) -> Result<HostModule, HostError> {
+        session_call("z42_host_load_bytes", || session::load(self.token, name, bytes)).map(|token| HostModule {
             token,
             _not_sync: PhantomData,
         })
     }
 
-    pub fn resolve_entry(&self, module: &Module, fqn: &str) -> Result<Entry, HostError> {
+    pub fn resolve_entry(&self, module: &HostModule, fqn: &str) -> Result<Entry, HostError> {
         if fqn.as_bytes().contains(&0) {
             return Err(HostError::BadConfig("fqn contains NUL".into()));
         }
@@ -293,11 +293,11 @@ impl Host {
         })
     }
 
-    pub fn invoke(&self, entry: &Entry, args: &[Value]) -> Result<Value, HostError> {
+    pub fn invoke(&self, entry: &Entry, args: &[HostValue]) -> Result<HostValue, HostError> {
         session_call("z42_host_invoke", || {
             c_marshal::invoke(self.token, entry.token, args.iter().map(|value| &value.0))
         })
-        .map(Value)
+        .map(HostValue)
     }
 }
 

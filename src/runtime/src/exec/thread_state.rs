@@ -254,7 +254,7 @@ struct JitHead {
     /// `1` while an async continuation chain is stored in `ThreadExecState::async_cont`;
     /// read directly by JIT-compiled `__async_suspend` / `__sync_await` fast paths.
     async_pending: AtomicU8,
-    /// Opaque `EngineHandle` cached from `TierApi::raw_engine()` so external
+    /// Opaque `EngineHandle` cached from `ActiveTier::raw_engine()` so external
     /// optimizing engine helpers (`z42-jit`) load their shared per-VM state in one
     /// Acquire load at `VmLayout::vm_optimizing_engine_offset`.
     optimizing_engine: std::sync::atomic::AtomicPtr<core::ffi::c_void>,
@@ -264,7 +264,7 @@ struct JitHead {
     /// that existed before the install. Points into the core this context keeps
     /// alive. Published with release ordering and borrowed with acquire ordering.
     #[cfg(feature = "jit")]
-    jit: std::sync::atomic::AtomicPtr<crate::exec::engine::TierApi>,
+    jit: std::sync::atomic::AtomicPtr<crate::exec::engine::ActiveTier>,
 }
 
 // SAFETY: `cctors` points into the `Arc<CctorRegistry>` the context's own core
@@ -832,7 +832,7 @@ pub fn push_frame(ctx: &crate::vm::VmContext, mut frame: crate::exec::frames::Vm
 
 /// Borrow the active tier from the running context.
 #[inline]
-pub fn current_tier(ctx: &crate::vm::VmContext) -> Option<&super::engine::TierApi> {
+pub fn current_tier(ctx: &crate::vm::VmContext) -> Option<&super::engine::ActiveTier> {
     #[cfg(feature = "jit")]
     {
         let pointer = ctx.exec().jit_head.jit.load(std::sync::atomic::Ordering::Acquire);

@@ -4,7 +4,7 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::object::{ArrRef, ArrayObj, ObjRef, ScriptObject, Value, VarGcRef, WeakArrRef, WeakObjRef};
+use crate::object::{ArrRef, ArrayObject, ObjRef, ScriptObject, Value, VarGcRef, WeakArrRef, WeakObjRef};
 use crate::object::header::BlockType;
 use super::var_region::VarRegion;
 use super::side_bits;
@@ -280,7 +280,7 @@ unsafe fn var_drop_glue(bt: BlockType, header: std::ptr::NonNull<crate::object::
                 if header.as_ref().kind_word().is_null() {
                     return 0;
                 }
-                ArrayObj::destroy_struct(ArrayObj::from_block(header.cast(), size));
+                ArrayObject::destroy_struct(ArrayObject::from_block(header.cast(), size));
                 header.as_ref().clear_kind_word();
             }
             0

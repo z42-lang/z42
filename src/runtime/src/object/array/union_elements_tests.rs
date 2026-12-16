@@ -11,7 +11,7 @@ fn inline_union_stride_is_exact_and_copy_and_clear_change_only_the_selected_elem
             }]),
         });
         let layout = Arc::new(StructTypeLayout { size, union_layout: Some(union_layout), ..Default::default() });
-        let backing = ArrayObj::struct_leaked("$union.Example", 4, layout);
+        let backing = ArrayObject::struct_leaked("$union.Example", 4, layout);
         let array = backing.borrow();
         assert_eq!(array.elem_storage_bytes(), 4 * size);
         let value = vec![0x7a; size];
@@ -41,7 +41,7 @@ fn a_wide_union_read_matches_one_complete_concurrent_write() {
         })),
         ..Default::default()
     });
-    let array = ArrayObj::struct_leaked("$union.Test", 1, layout);
+    let array = ArrayObject::struct_leaked("$union.Test", 1, layout);
     let zero = [0; SIZE];
     let one = [1; SIZE];
     std::thread::scope(|scope| {

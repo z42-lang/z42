@@ -120,8 +120,8 @@ fn module() -> Module {
     )
 }
 
-fn test_catalog() -> &'static crate::metadata::builtins::BuiltinCatalog {
-    static CATALOG: std::sync::OnceLock<&'static crate::metadata::builtins::BuiltinCatalog> =
+fn test_catalog() -> &'static crate::metadata::builtin_catalog::BuiltinCatalog {
+    static CATALOG: std::sync::OnceLock<&'static crate::metadata::builtin_catalog::BuiltinCatalog> =
         std::sync::OnceLock::new();
     CATALOG.get_or_init(|| crate::vm::VmContext::new().core().runtime().builtins)
 }

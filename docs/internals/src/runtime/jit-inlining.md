@@ -131,18 +131,18 @@ Str+int 拼接、Str 与 int 排序比较）逐例双引擎对照。
 ## 字段访问：原生单态字段 IC
 
 > `translate/field_ic.rs`（守卫、读写、引用写的屏障判定）+ `translate/hoist.rs`（循环内的守卫 hoist）+
-> `metadata/dispatch/ic.rs`（`FieldIC` 载荷）+ `object/storage.rs`（`obj_jit_layout`）+
+> `metadata/dispatch/ic.rs`（`FieldIc` 载荷）+ `object/storage.rs`（`obj_jit_layout`）+
 > `object/value/ref_word.rs`（种类表）。慢路径：`crates/z42-jit/src/helpers/object_field.rs`（`jit_field_get` / `jit_field_set`，
 > 经 [objops](interp-jit-semantics.md#对象操作objops) 与解释器同一份语义）。
 
 ### 为什么
 
 字段读写若每次走 helper，就是一次 native→Rust 调用 + 名字 / IC 解析 + 单元分派；字段密集的代码（z42c 的语义分析、
-对象图遍历）里这层桥是 JIT 的主开销。站点的 `FieldIC` 本来就缓存了「这个类型的这个字段在哪」，生成码直接读它即可。
+对象图遍历）里这层桥是 JIT 的主开销。站点的 `FieldIc` 本来就缓存了「这个类型的这个字段在哪」，生成码直接读它即可。
 
 ### IC 载荷
 
-`FieldIC` 每个 entry 是一个 `AtomicU64`：高 32 位接收者的 `TypeId`，低 32 位 `FieldLoc` = `offset:16 | width:8 | kind:8`。
+`FieldIc` 每个 entry 是一个 `AtomicU64`：高 32 位接收者的 `TypeId`，低 32 位 `FieldLoc` = `offset:16 | width:8 | kind:8`。
 `kind` 是基元的精确 `TAG_*`（宽度随之确定）、`KIND_REF`（8 B 引用字）、`KIND_TPARAM`（型参单元，`offset` 存字段下标——
 它有两个坐标）或 `KIND_STRUCT`（内联 struct 根）；空 entry 的 kind 字节是 `KIND_NONE`（0xFF）。一次安装、一次读取，
 (TypeId, 载荷) 永远成对。解释器与 helper 共用同一组 entry：命中直接得到单元，不查名字、不走布局；未命中按名字解析、
@@ -157,7 +157,7 @@ Str+int 拼接、Str 与 int 排序比较）逐例双引擎对照。
   tag(regs[obj]) == Object ?                          ─ 否 → helper（null、string、栈对象……）
   hdr  = payload & HANDLE_ADDR_MASK                     对象块头
   tid  = load32 [load64 [hdr + 16] + type_id_offset]    对象头的 Arc<TypeDesc> → TypeDesc::id
-  e    = load64 [ic]                                    站点 FieldIC 的 entry 0
+  e    = load64 [ic]                                    站点 FieldIc 的 entry 0
   (e & GUARD_MASK) == tid << 32 | kind ?              ─ 否 → helper（别的类型 / 种类、空 entry）
   cell = hdr + 32 + (e >> 16 & 0xFFFF)                  字段单元
 ```

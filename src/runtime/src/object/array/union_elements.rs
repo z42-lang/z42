@@ -1,9 +1,9 @@
 //! Whole-value access to inline union array elements.
-use crate::object::{ArrayObj, Cells, StructTypeLayout, Value};
+use crate::object::{ArrayObject, Cells, StructTypeLayout, Value};
 use crate::object::value::union_blob;
 use anyhow::{ensure, Result};
 
-impl ArrayObj {
+impl ArrayObject {
     pub(crate) fn inline_union_layout(&self) -> Option<&StructTypeLayout> {
         self.struct_layout_ref().filter(|layout| layout.union_layout.is_some())
     }

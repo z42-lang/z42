@@ -156,7 +156,7 @@ pub struct DispatchService {
         out_hit: *mut u8,
         out_val: *mut AbiValue,
     ) -> ComponentStatus,
-    /// Direct-bind `VCall` on a [`NativeFrame`]: stamps caller PC, probes `VCallIC`,
+    /// Direct-bind `VCall` on a [`NativeFrame`]: stamps caller PC, probes `VCallIc`,
     /// handles immediates / field-readers / `StructValueEq` inline, and invokes local methods
     /// via tiered optimizing engine or baseline fallback (`0` = ok, `1` = exception pending).
     pub vcall_frame: unsafe extern "C" fn(
@@ -186,7 +186,7 @@ pub struct DispatchService {
         mta_ptr: *const c_void,
         mta_len: usize,
     ) -> u8,
-    /// Baseline-engine `VCall` resolver/dispatcher: handles field-reader cache, `VCallIC`,
+    /// Baseline-engine `VCall` resolver/dispatcher: handles field-reader cache, `VCallIc`,
     /// immediates, `StructValueEq`, `[Native]` forwarder fold, and optimizing-tier handoff
     /// in one call; returns `0` = done (`frame.regs[dst]` written, including when a callee
     /// suspended so the caller proceeds to `__async_suspend`), `1` = exception pending,

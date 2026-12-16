@@ -19,7 +19,7 @@ pub(crate) enum StrIntrinsic {
 impl StrIntrinsic {
     pub(crate) fn of_builtin(
         id: u32,
-        builtins: &crate::metadata::builtins::BuiltinCatalog,
+        builtins: &crate::metadata::builtin_catalog::BuiltinCatalog,
     ) -> Option<Self> {
         let is = |name| builtins.id_of(name).is_some_and(|b| b.0 == id);
         if is("__str_length") {
@@ -41,7 +41,7 @@ impl StrIntrinsic {
 
 /// Stable VM linkage addresses used by a caller's native direct field-reader guard.
 pub(crate) struct DirectFieldReader {
-    pub entry: *const crate::metadata::dispatch::FieldICEntry,
+    pub entry: *const crate::metadata::dispatch::FieldIcEntry,
     pub ready: *const std::sync::atomic::AtomicU32,
     pub epoch: *const std::sync::atomic::AtomicU32,
     pub ambiguous: *const std::sync::atomic::AtomicBool,
@@ -52,7 +52,7 @@ pub(crate) trait ForwardLookup {
         None
     }
 
-    fn builtins(&self) -> &crate::metadata::builtins::BuiltinCatalog;
+    fn builtins(&self) -> &crate::metadata::builtin_catalog::BuiltinCatalog;
 
     fn barrier_bytes(
         &self,
@@ -140,7 +140,7 @@ impl ForwardLookup for CompileLookup<'_> {
         })
     }
 
-    fn builtins(&self) -> &crate::metadata::builtins::BuiltinCatalog {
+    fn builtins(&self) -> &crate::metadata::builtin_catalog::BuiltinCatalog {
         self.vm.core().runtime().builtins
     }
 

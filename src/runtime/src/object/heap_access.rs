@@ -84,7 +84,7 @@ pub(crate) fn barrier_array_element(heap: &Heap, arr: &ArrRef, i: usize, wrote: 
 
 /// 批量写入 `dst[di..di+n]` **之后**的写屏障：区间内每个引用槽（REF / MIXED / FROZEN 的元素、
 /// struct[] 元素的每个引用叶子）里的堆引用各发一次 `write_barrier_array_elem`——槽里实际落下的引用，
-/// 装箱的值给盒子（`ArrayObj::visit_elem_refs`；只收集真正的引用，`List<int>` 的扩容拷贝不分配）。
+/// 装箱的值给盒子（`ArrayObject::visit_elem_refs`；只收集真正的引用，`List<int>` 的扩容拷贝不分配）。
 /// 并发模式要逐个染色新值，所以不能只发一次。调用时数组的借用必须已经放掉。
 pub(crate) fn barrier_array_range(heap: &Heap, dst: &ArrRef, di: usize, n: usize) {
     let mut hits: Vec<(usize, Value)> = Vec::new();

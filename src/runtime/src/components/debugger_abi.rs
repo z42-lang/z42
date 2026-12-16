@@ -10,7 +10,7 @@ use super::abi::{
 };
 use crate::exec::engine::{
     DebugSnapshot, DebugStopReason, DebugThread, DebugThreadId, DebuggerBackend,
-    DebuggerController, DebuggerStop, StepMode,
+    DebuggerController, DebuggerStop, DebugStepMode,
 };
 use crate::vm::VmContext;
 use crate::zpkg::debug::LineEntry;
@@ -38,11 +38,11 @@ fn decode_stop_reason(code: u32) -> Option<DebugStopReason> {
     }
 }
 
-fn encode_step_mode(mode: StepMode) -> u32 {
+fn encode_step_mode(mode: DebugStepMode) -> u32 {
     match mode {
-        StepMode::Into => DebugStepModeCode::Into as u32,
-        StepMode::Over => DebugStepModeCode::Over as u32,
-        StepMode::Out => DebugStepModeCode::Out as u32,
+        DebugStepMode::Into => DebugStepModeCode::Into as u32,
+        DebugStepMode::Over => DebugStepModeCode::Over as u32,
+        DebugStepMode::Out => DebugStepModeCode::Out as u32,
     }
 }
 
@@ -294,7 +294,7 @@ impl DebuggerStop for CabiDebuggerStop {
         self.thread_id
     }
 
-    fn arm_step(&mut self, mode: StepMode) {
+    fn arm_step(&mut self, mode: DebugStepMode) {
         unsafe { (self.api.stop_arm_step)(self.handle, encode_step_mode(mode)) };
     }
 }
@@ -415,48 +415,11 @@ impl DebugStop {
     pub fn resume(self) {}
 
     /// Resume this thread and stop at the next source position selected by the mode.
-    pub fn step(mut self, mode: StepMode) {
+    pub fn step(mut self, mode: DebugStepMode) {
         self.stop.arm_step(mode);
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn entry(block: u32, instr: u32, line: u32, file: Option<&str>) -> LineEntry {
-        LineEntry {
-            block,
-            instr,
-            line,
-            file: file.map(str::to_owned),
-            column: 1,
-        }
-    }
-
-    #[test]
-    fn resolve_source_line_matches_line_starts_and_last_duplicate() {
-        let table = vec![
-            entry(0, 0, 10, Some("a.z42")),
-            entry(0, 0, 12, Some("a.z42")),
-            entry(0, 1, 12, Some("a.z42")),
-            entry(0, 2, 0, Some("a.z42")),
-            entry(0, 3, 15, Some("a.z42")),
-        ];
-        let hit = resolve_source_line(&table, 0, 0);
-        assert_eq!(hit.line, 12);
-        let file = unsafe {
-            core::str::from_utf8(core::slice::from_raw_parts(hit.file_ptr, hit.file_len)).unwrap()
-        };
-        assert_eq!(file, "a.z42");
-
-        // Continuation of line 12 at instr 1 is not a new line start.
-        assert_eq!(resolve_source_line(&table, 0, 1).line, 0);
-        // Line 0 is ignored.
-        assert_eq!(resolve_source_line(&table, 0, 2).line, 0);
-        // Line 15 starts a new run.
-        assert_eq!(resolve_source_line(&table, 0, 3).line, 15);
-        // Absent bytecode position returns NONE.
-        assert_eq!(resolve_source_line(&table, 1, 0).line, 0);
-    }
-}
+#[path = "debugger_abi_tests.rs"]
+mod tests;

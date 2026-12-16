@@ -12,7 +12,7 @@
 //! use z42::metadata::ids::func_table;
 //! ```
 //! ```compile_fail
-//! use z42::metadata::ThreadRuntimeState;
+//! use z42::metadata::ThreadMetadataState;
 //! ```
 pub mod ids;
 pub(crate) mod types;
@@ -36,8 +36,8 @@ mod runtime_tests;
 pub(crate) mod reflection;
 mod query_memo;
 mod state;
-pub use state::RuntimeState;
-pub(crate) use state::{QueryCacheUsage, RetiredLookups, ThreadRuntimeState, TypeQueries};
+pub use state::MetadataState;
+pub(crate) use state::{QueryCacheUsage, RetiredLookups, ThreadMetadataState, TypeQueries};
 
 pub mod statics;
-pub mod builtins;
+pub mod builtin_catalog;

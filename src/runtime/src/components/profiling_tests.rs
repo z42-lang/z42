@@ -75,7 +75,7 @@ fn loaded_program_applies_profiler_source_without_eager_attachment() {
 fn legacy_profiler_interface_is_rejected_before_attachment() {
     use abi::{
         ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, HeapSnapshotHandle,
-        IdSpan, InstanceHandle, InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec,
+        IdSpan, InstanceHandle, InterfaceId, AbiInterfaceRef, InterfaceSpan, InterfaceSpec,
         ProfilerApi, ProfilerHandle, ProfilerErrorCallback, ProfilerRetainerVisitor,
         ProfilerRootVisitor, AbiStr, RetentionGraphHandle, ServiceLocator, VmHandle,
     };
@@ -142,12 +142,12 @@ fn legacy_profiler_interface_is_rejected_before_attachment() {
     }
     unsafe extern "C" fn destroy(_: InstanceHandle) {}
     unsafe extern "C" fn query(
-        _: InstanceHandle, id: InterfaceId, version: u32, out: *mut InterfaceRef,
+        _: InstanceHandle, id: InterfaceId, version: u32, out: *mut AbiInterfaceRef,
     ) -> ComponentStatus {
         if out.is_null() || id != ProfilerApi::ID || version != LEGACY_VERSION {
             return ComponentStatus::UNAVAILABLE;
         }
-        unsafe { *out = InterfaceRef { api: &LEGACY_API.header, context: std::ptr::null_mut() }; }
+        unsafe { *out = AbiInterfaceRef { api: &LEGACY_API.header, context: std::ptr::null_mut() }; }
         ComponentStatus::OK
     }
     unsafe extern "C" fn old_profiler() -> *const ComponentDescriptor {

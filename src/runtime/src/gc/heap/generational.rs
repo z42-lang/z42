@@ -7,7 +7,7 @@ use crate::object::Value;
 /// What one minor collection reclaimed. `reclaimed_entries` is what the escalation heuristic
 /// needs: **the number of young blocks the sweep actually tombstoned**. Survival can only be read off that — see `collect_cycles_with_vm`.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct MinorSweepResult {
+pub struct MinorSweepStats {
     pub freed_bytes: u64,
     pub reclaimed_entries: usize,
 }
@@ -347,7 +347,7 @@ grey {grey_n} (skipped old {grey_old})"));
     ///
     /// Old blocks are not visited — a major handles them. The remembered set is left alone (a
     /// stable old→young reference keeps its owner remembered until the child is promoted).
-    pub(super) fn sweep_phase_young_only(&self) -> MinorSweepResult {
+    pub(super) fn sweep_phase_young_only(&self) -> MinorSweepStats {
         let mut freed_bytes: u64 = 0;
         let mut reclaimed_entries: usize = 0;
         let mut promoted_bytes: u64 = 0;
@@ -407,12 +407,12 @@ grey {grey_n} (skipped old {grey_old})"));
         self.promotion_policy.settle();
         self.promoted_bytes_since_major
             .fetch_add(promoted_bytes, std::sync::atomic::Ordering::Relaxed);
-        MinorSweepResult { freed_bytes, reclaimed_entries }
+        MinorSweepStats { freed_bytes, reclaimed_entries }
     }
 
     /// **add-generational-gc P2 **: full minor GC cycle.
     /// Mark phase (young + remembered set) → sweep phase (young only) → returns the freed bytes.
-    pub(super) fn run_cycle_collection_minor(&self) -> MinorSweepResult {
+    pub(super) fn run_cycle_collection_minor(&self) -> MinorSweepStats {
         // add-gc-tlab (stage 2, D5): retire the collecting thread's own TLAB so
         // its freshly-allocated (young, still-borrowed) chunk is merged into the
         // region before the minor mark/sweep — otherwise those young objects sit

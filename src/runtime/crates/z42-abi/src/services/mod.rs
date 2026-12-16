@@ -73,7 +73,7 @@ pub unsafe fn query_service<T: ComponentInterface>(
     locator: &crate::component::ServiceLocator,
     vm: VmHandle,
 ) -> Result<T, ComponentStatus> {
-    let mut iref = crate::component::InterfaceRef::NONE;
+    let mut iref = crate::component::AbiInterfaceRef::NONE;
     let st = unsafe { (locator.get_service)(vm, T::ID, T::VERSION, &mut iref) };
     if st != ComponentStatus::OK || iref.api.is_null() {
         return Err(if st == ComponentStatus::OK {

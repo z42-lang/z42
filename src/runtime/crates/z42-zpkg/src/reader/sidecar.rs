@@ -7,7 +7,7 @@ use super::*;
 #[derive(Debug)]
 pub struct ZbcSidecarData {
     pub build_id: [u8; crate::format::build_id::SIZE],
-    pub functions: Vec<DbugFuncEntry>,
+    pub functions: Vec<DebugFuncEntry>,
 }
 
 /// Decoded contents of a `.zpkg` sidecar (zpkg with `FlagSymOnly` set).
@@ -16,7 +16,7 @@ pub struct ZbcSidecarData {
 pub struct ZpkgSidecarData {
     pub build_id: [u8; crate::format::build_id::SIZE],
     /// (namespace, per-function debug). Order matches main zpkg's MODS section.
-    pub modules: Vec<(String, Vec<DbugFuncEntry>)>,
+    pub modules: Vec<(String, Vec<DebugFuncEntry>)>,
 }
 
 /// Reads only the BLID section (16-byte build_id) from any zbc or zpkg.
@@ -117,7 +117,7 @@ pub fn parse_zpkg_sidecar(data: &[u8]) -> Result<ZpkgSidecarData> {
     Ok(ZpkgSidecarData { build_id, modules })
 }
 
-pub(super) fn read_mdbg_section(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<(String, Vec<DbugFuncEntry>)>> {
+pub(super) fn read_mdbg_section(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<(String, Vec<DebugFuncEntry>)>> {
     let mut c = Cursor::new(sec);
     let mod_count = c.read_u32()? as usize;
     let mut result = Vec::with_capacity(mod_count);

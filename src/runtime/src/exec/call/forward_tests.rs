@@ -295,10 +295,10 @@ fn field_read_fold_loads_current_value_and_rejects_ineligible_calls() {
 #[test]
 fn virtual_field_reader_cache_keeps_the_first_scalar_receiver() {
     use crate::object::{FieldLoc, TAG_I32};
-    use crate::metadata::dispatch::ic::{FieldIC, VCallIC, field_ic_install};
+    use crate::metadata::dispatch::ic::{FieldIc, VCallIc, field_ic_install};
 
-    let fields = FieldIC::default();
-    let site = VCallIC::default();
+    let fields = FieldIc::default();
+    let site = VCallIc::default();
     let reference = FieldLoc { offset: 0, width: 8, kind: FieldLoc::KIND_REF };
     let first = FieldLoc { offset: 8, width: 4, kind: TAG_I32 };
     let second = FieldLoc { offset: 16, width: 4, kind: TAG_I32 };

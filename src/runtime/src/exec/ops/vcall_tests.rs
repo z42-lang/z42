@@ -20,7 +20,7 @@ fn test_vcall(
     obj: u32,
     method: &str,
     args: &[u32],
-    ic: Option<&VCallIC>,
+    ic: Option<&VCallIc>,
     call_mta: &[String],
 ) -> anyhow::Result<Option<Value>> {
     use z42_abi::component::ComponentInterface;
@@ -52,7 +52,7 @@ fn test_vcall(
             AbiStr::from_str(method),
             args.as_ptr(),
             args.len(),
-            ic.map_or(std::ptr::null(), |c| (c as *const VCallIC).cast()),
+            ic.map_or(std::ptr::null(), |c| (c as *const VCallIc).cast()),
             0,
             AbiOpaqueSpan { ptr: call_mta.as_ptr().cast(), len: call_mta.len() },
             &mut out_callee,
@@ -176,7 +176,7 @@ fn lazy_target_is_installed_in_the_pic_by_fn_id() {
     assert_eq!(id, 1, "lazy ids follow the entry module's");
     let entry = Arc::clone(ctx.module().unwrap());
     let obj = object(&ctx, "Pkg.Foo", "Run$0", "Pkg.Foo.Run$0");
-    let ic = VCallIC::default();
+    let ic = VCallIc::default();
 
     let r = resolve_vcall(&ctx, &entry, &obj, "Run$0", 0, Some(&ic)).unwrap();
     assert_eq!(local(&r.target), (Arc::as_ptr(&run), Some(id)));
@@ -195,7 +195,7 @@ fn interp_vcall_hits_the_pic_for_a_lazy_target() {
     register_lazy(&ctx, method("Pkg.Foo.Run$0", 7));
     let entry = Arc::clone(ctx.module().unwrap());
     let obj = object(&ctx, "Pkg.Foo", "Run$0", "Pkg.Foo.Run$0");
-    let ic = VCallIC::default();
+    let ic = VCallIc::default();
 
     let mut regs = [Value::Null; 4];
     regs[0] = obj.clone();
@@ -223,7 +223,7 @@ fn entry_target_payload_is_its_index() {
     ]));
     let entry = Arc::clone(ctx.module().unwrap());
     let obj = object(&ctx, "Entry.Foo", "Run$0", "Entry.Foo.Run$0");
-    let ic = VCallIC::default();
+    let ic = VCallIc::default();
     let r = resolve_vcall(&ctx, &entry, &obj, "Run$0", 0, Some(&ic)).unwrap();
     assert_eq!(local(&r.target), (&entry.functions[1] as *const Function, Some(1)));
     assert_eq!(vcall_ic_hit(Some(&ic), &obj), Some(1));
@@ -239,7 +239,7 @@ fn arity_mismatch_is_not_cached() {
     register_lazy(&ctx, method("Pkg.Foo.Run$0", 7));   // takes the receiver only
     let entry = Arc::clone(ctx.module().unwrap());
     let obj = object(&ctx, "Pkg.Foo", "Run$0", "Pkg.Foo.Run$0");
-    let ic = VCallIC::default();
+    let ic = VCallIc::default();
     let r = resolve_vcall(&ctx, &entry, &obj, "Run$0", 2, Some(&ic)).unwrap();
     assert!(matches!(r.target, VCallTarget::Thrown(_)));
     assert_eq!(vcall_ic_hit(Some(&ic), &obj), None);
@@ -256,7 +256,7 @@ fn non_entry_module_never_caches_a_lazy_target() {
     assert_eq!(run.id.get(), Some(FnId(0)), "same number as the module's first function");
     let m = module("M", vec![method("M.Other.Run$0", 1)]);
     let obj = object(&ctx, "Pkg.Foo", "Run$0", "Pkg.Foo.Run$0");
-    let ic = VCallIC::default();
+    let ic = VCallIc::default();
 
     let r = resolve_vcall(&ctx, &m, &obj, "Run$0", 0, Some(&ic)).unwrap();
     assert_eq!(local(&r.target), (Arc::as_ptr(&run), None));
@@ -276,7 +276,7 @@ fn non_entry_module_never_caches_a_lazy_target() {
 fn null_receiver_is_a_null_reference_and_not_cached() {
     let ctx = VmContext::with_module(module("Entry", vec![method("Entry.Foo.Run$0", 1)]));
     let entry = Arc::clone(ctx.module().unwrap());
-    let ic = VCallIC::default();
+    let ic = VCallIc::default();
     let err = match resolve_vcall(&ctx, &entry, &Value::Null, "get_Name", 0, Some(&ic)) {
         Err(e) => e,
         Ok(_) => panic!("a null receiver must not resolve"),
@@ -387,7 +387,7 @@ fn interface_view_uses_its_exact_source_slot_with_or_without_a_target_slot() {
     assert!(crate::corelib::core::object::obj_ref_eq(&left, &object));
     assert!(crate::corelib::core::object::obj_ref_eq(&object, &right));
 
-    let ic = VCallIC::default();
+    let ic = VCallIc::default();
     vcall_ic_install(&ic, receiver.type_desc().id.0, 0);
     assert!(vcall_ic_hit(Some(&ic), &object).is_some());
     assert!(vcall_ic_hit(Some(&ic), &right).is_none());
@@ -425,7 +425,7 @@ fn template_slot_dispatch_is_remembered_per_binding() {
     let entry = Arc::clone(ctx.module().unwrap());
     let obj = w_object(&ctx, &[("Demo.IFoo<@int>#Get", 0), ("Demo.IFoo<@string>#Get", 1)]);
     let receiver = receiver_type_id(&obj).unwrap();
-    let ic = VCallIC::default();
+    let ic = VCallIc::default();
     let site = "Demo.IFoo<@$mta:0>#Get";
     let ints = ["int".to_string()];
     let strings = ["string".to_string()];
@@ -456,7 +456,7 @@ fn template_slot_dispatch_binds_class_arguments_from_the_caller() {
     let obj = w_object(&ctx, &[("Demo.IFoo<@string>#Get", 1)]);
     let receiver = receiver_type_id(&obj).unwrap();
     let owner = w_object_with(&ctx, &[], &["string"]);
-    let ic = VCallIC::default();
+    let ic = VCallIc::default();
     let site = "Demo.IFoo<@$cta:0@Demo.W>#Get";
 
     let r = resolve_frame_vcall(&ctx, &entry, &obj, site, 1, Some(&ic), &[], Some(&owner)).unwrap();
@@ -471,7 +471,7 @@ fn template_slot_dispatch_remembers_only_a_plain_target() {
     let entry = Arc::clone(ctx.module().unwrap());
     let obj = w_object(&ctx, &[("Demo.IFoo<@int>#Get", 0)]);
     let receiver = receiver_type_id(&obj).unwrap();
-    let ic = VCallIC::default();
+    let ic = VCallIc::default();
     let ints = ["int".to_string()];
 
     let r = resolve_frame_vcall(&ctx, &entry, &obj, "Demo.IFoo<@$mta:0>#Get", 2, Some(&ic), &ints, None).unwrap();
@@ -485,7 +485,7 @@ fn template_slot_dispatch_remembers_only_a_plain_target() {
 /// The site keeps a bounded number of bindings; past it the oldest-chosen one gives way.
 #[test]
 fn template_slot_memory_is_bounded() {
-    let ic = VCallIC::default();
+    let ic = VCallIc::default();
     for i in 0..8 {
         ic.template_install(7, &format!("a{i}"), i);
     }
@@ -604,7 +604,7 @@ fn template_slot_dispatch_remembers_an_interface_reference_by_its_source() {
         let key = ctx.heap().alloc_str(source);
         Value::InterfaceRef(crate::object::InterfaceRef::new(ctx.heap(), receiver, key).unwrap())
     };
-    let ic = VCallIC::default();
+    let ic = VCallIc::default();
     let site = "Demo.IFoo<@$mta:0>#Get";
     let id = receiver.type_desc().id.0;
 

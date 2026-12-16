@@ -19,7 +19,7 @@ JIT 接收核心库的 `exec::JitConfig`（经 `z42_abi::types::AbiTierConfig` �
 ```
 VmCore（每 VM 一份，所有线程共享）
 └── engines: EngineRegistry
-    └── tier: OnceLock<TierApi>
+    └── tier: OnceLock<ActiveTier>
         └── OptimizingTier                            // Core 侧纯 C ABI 句柄，析构时调 destroy_engine
             └── z42-jit::JitRuntime                   // 后端拥有代码与槽位，随 VmCore 一起释放
                 ├── services: ServiceBundle           // 6 张 Core 域服务表副本 + VmLayout
@@ -33,7 +33,7 @@ VmContext（每线程一份）
 ├── exec.jit_head: JitHead (#[repr(C)])               // 生成码按偏移读
 │        ├── stack_limit                              // 驱动本 ctx 的线程的栈下限，栈底帧 push 时写入
 │        ├── cctors                                   // VM 的 CctorRegistry（包初始化门计数）
-│        ├── jit                                      // 缓存的 &TierApi（未装 JIT 时为空）
+│        ├── jit                                      // 缓存的 &ActiveTier（未装 JIT 时为空）
 │        └── optimizing_engine                        // 缓存的 EngineHandle，z42-jit helper 单次原子加载取 JitRuntime
 └── threads.safepoint_skip                            // safepoint 节流计数，生成码按偏移读写
 ```
@@ -136,7 +136,7 @@ VM 的每条线程都跑 JIT 代码：主线程和 `__thread_spawn` 的 worker�
   总数看 `counters_snapshot`。
 - **负缓存**：`state` 用 Relaxed 读写；竞争中的读者偶尔没看到刚写下的 Rejected，只会把（确定性的）判定再做一遍。
 - **OSR 缓存**：在编译锁内再查一次、编完在锁内写入（锁序：编译锁 → `osr_entries`），同一 `(id, K)` 只编一次。
-- **调用点缓存**：生成码烘焙的可变单元全在 `Function.resolved` 里（`method_tokens` / `VCallIC` / `FieldIC` / `ObjNew`
+- **调用点缓存**：生成码烘焙的可变单元全在 `Function.resolved` 里（`method_tokens` / `VCallIc` / `FieldIc` / `ObjNew`
   站点），本就由解释器的多线程共用、原子读写；JIT 没有私有的可变缓存。
 - **GC**：worker 的 JIT 帧经 `enter_compiled` 压进 worker 自己的帧栈，safepoint 计数与慢路径都用 worker 自己的上下文，
   park 后由回收线程经 `scan_frames_parked` 扫描——与主线程完全相同。

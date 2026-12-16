@@ -14,10 +14,10 @@ use baseline::TestBaselineHolder;
 pub use debug::{
     debugger_activation, debugger_backend, probe_debugger, DebugRegisterValue, DebugRegisters,
     DebugSnapshot, DebugStopReason, DebugThread, DebugThreadId, DebuggerActivation,
-    DebuggerBackend, DebuggerController, DebuggerStop, StepMode,
+    DebuggerBackend, DebuggerController, DebuggerStop, DebugStepMode,
 };
 
-pub use tier::{JitConfig, OsrState, TierApi, TierBackend, TierTarget};
+pub use tier::{JitConfig, OsrState, ActiveTier, TierBackend, TierTarget};
 #[cfg(all(test, feature = "jit"))]
 pub(crate) use tier::osr_trace;
 pub(crate) use tier::OptimizingTier;
@@ -57,7 +57,7 @@ pub(crate) struct EngineRegistry {
     jit_engine: OnceLock<&'static dyn Engine>,
     jit_config: OnceLock<JitConfig>,
     optimizing_factory: OnceLock<OptimizingFactory>,
-    tier: OnceLock<TierApi>,
+    tier: OnceLock<ActiveTier>,
     // Backend code must survive the trait objects and compiled-code owners above.
     code_leases: parking_lot::Mutex<Vec<std::sync::Arc<dyn Send + Sync>>>,
 }
@@ -153,8 +153,8 @@ impl EngineRegistry {
             ExecMode::Aot => bail!("AOT mode is not implemented yet"),
         }
     }
-    pub fn tier(&self) -> Option<&TierApi> { self.tier.get() }
-    pub fn install_tier(&self, tier: TierApi) -> Result<(), TierApi> { self.tier.set(tier) }
+    pub fn tier(&self) -> Option<&ActiveTier> { self.tier.get() }
+    pub fn install_tier(&self, tier: ActiveTier) -> Result<(), ActiveTier> { self.tier.set(tier) }
     fn invoke(&self, ctx: &VmContext, module: &Module, func: &Function,
         args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome> {
         self.baseline()?

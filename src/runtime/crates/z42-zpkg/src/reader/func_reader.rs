@@ -80,7 +80,7 @@ pub(super) fn assemble_function(
     index: usize,
     body: FuncBody,
     signature: Option<FuncSig>,
-    debug: DbugFuncEntry,
+    debug: DebugFuncEntry,
     reg_types: Box<[IrType]>,
 ) -> Function {
     let signature = signature.unwrap_or_else(|| FuncSig {
@@ -305,7 +305,7 @@ pub(super) fn block_label(idx: usize) -> Cow<'static, str> {
 
 // ── DBUG section (delta-encoded source locations and local variables) ───────
 
-pub(super) fn read_dbug(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<DbugFuncEntry>> {
+pub(super) fn read_dbug(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<DebugFuncEntry>> {
     let mut c = Cursor::new(sec);
     let func_count = c.read_u32()? as usize;
     let mut result = Vec::with_capacity(func_count.min(c.remaining() / 2));
@@ -340,7 +340,7 @@ pub(super) fn read_dbug(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<Dbug
             local_vars.push(crate::debug::LocalVar { name, reg });
         }
 
-        result.push(DbugFuncEntry { line_table, local_vars });
+        result.push(DebugFuncEntry { line_table, local_vars });
     }
     Ok(result)
 }

@@ -8,7 +8,7 @@
 
 use crate::gc::Heap;
 use crate::object::{
-    store_field_slot, synthesize_object_layout, tokens::FnId, ArrayObj, FieldSlot, NativeData,
+    store_field_slot, synthesize_object_layout, tokens::FnId, ArrayObject, FieldSlot, NativeData,
     ObjRef, TypeDesc, TypeDescCold, Value,
 };
 use std::sync::{
@@ -24,7 +24,7 @@ pub const CONTINUATION_SLOT_VALUES: usize = 1;
 /// The backing GC handle (`Value::Array` for `Element`, or the owning object
 /// `Value` for `Inline`) lives in the continuation's traced `values` array slot
 /// at the same index, keeping it rooted across GC without storing `Value` inside
-/// `ContinuationMeta`.
+/// `ContinuationInfo`.
 #[derive(Debug, Clone)]
 pub enum ResumedStructView {
     Element { index: u32 },
@@ -36,7 +36,7 @@ pub enum ResumedStructView {
 /// Holds no [`Value`]s; all GC-managed references live in the object's traced
 /// field slots (`next` and `values`).
 #[derive(Debug)]
-pub struct ContinuationMeta {
+pub struct ContinuationInfo {
     /// True for a leaf yield/park sentinel that has no z42 activation frame to
     /// reconstruct (e.g. `__async_yield` or `WaitSlot` park sentinel).
     pub is_yield_sentinel: bool,
@@ -66,7 +66,7 @@ pub struct ContinuationMeta {
 }
 
 #[cfg_attr(not(feature = "interp"), allow(dead_code))]
-impl ContinuationMeta {
+impl ContinuationInfo {
     #[allow(clippy::too_many_arguments)]
     pub fn new_frame(
         func_id: Option<FnId>,
@@ -197,11 +197,11 @@ pub fn continuation_type_desc() -> Arc<TypeDesc> {
 
 /// Allocate a managed `Continuation` object on `heap`, rooting intermediate
 /// allocations (`ArrayValue`) across the object header allocation.
-pub fn alloc_continuation(heap: &Heap, meta: Arc<ContinuationMeta>, live_values: &[Value]) -> Value {
+pub fn alloc_continuation(heap: &Heap, meta: Arc<ContinuationInfo>, live_values: &[Value]) -> Value {
     let values_arr = if live_values.is_empty() {
         Value::Null
     } else {
-        ArrayObj::alloc_frozen(heap, live_values)
+        ArrayObject::alloc_frozen(heap, live_values)
     };
     let pinned_arr = heap.pin_root(values_arr);
     let cont = heap.alloc_object(
@@ -214,7 +214,7 @@ pub fn alloc_continuation(heap: &Heap, meta: Arc<ContinuationMeta>, live_values:
 }
 
 #[inline]
-pub fn continuation_meta(obj: &ObjRef) -> Option<Arc<ContinuationMeta>> {
+pub fn continuation_meta(obj: &ObjRef) -> Option<Arc<ContinuationInfo>> {
     match obj.borrow().native() {
         NativeData::Continuation(meta) => Some(Arc::clone(meta)),
         _ => None,

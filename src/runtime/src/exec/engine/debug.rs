@@ -26,7 +26,7 @@ impl DebugThreadId {
 
 #[cfg(feature = "debugger-hooks")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StepMode {
+pub enum DebugStepMode {
     Into,
     Over,
     Out,
@@ -138,7 +138,7 @@ pub trait DebuggerStop: Send {
     fn snapshot(&self) -> &DebugSnapshot;
     fn reason(&self) -> DebugStopReason;
     fn thread_id(&self) -> DebugThreadId;
-    fn arm_step(&mut self, mode: StepMode);
+    fn arm_step(&mut self, mode: DebugStepMode);
 }
 
 #[cfg(feature = "debugger-hooks")]

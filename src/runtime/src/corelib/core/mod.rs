@@ -9,7 +9,7 @@ pub(crate) mod assemblyloadcontext;
 pub(crate) mod diagnostics;
 pub(crate) mod appprops;
 pub(crate) mod array;
-pub(crate) mod config;
+pub(crate) mod runtime_config;
 pub(crate) mod char;
 pub(crate) mod gc;
 pub(crate) mod bench;

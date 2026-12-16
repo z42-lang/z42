@@ -150,7 +150,7 @@ fn without_satb_an_overwritten_type_parameter_cell_loses_its_referent() {
     assert!(!run_type_param_overwrite(false, true));
 }
 
-/// Array elements go through `ArrayObj::set_boxed`.
+/// Array elements go through `ArrayObject::set_boxed`.
 #[test]
 fn satb_records_an_overwritten_array_element() {
     let heap = Heap::default();
@@ -285,7 +285,7 @@ fn close_major_marking_marks_recorded_values_with_the_cycle_epoch() {
     assert!(crate::gc::satb::heap_is_marking(heap.heap_epoch()).is_none(), "recording stopped");
 }
 
-/// `ArrayObj::copy_elems_from` (the `Array.Copy` bulk path) overwrites references in one clone —
+/// `ArrayObject::copy_elems_from` (the `Array.Copy` bulk path) overwrites references in one clone —
 /// it must record them like `set_boxed` does. Missed by the first barrier audit; found by the
 /// `Z42_GC_SLICE_MS=0.05` stress run of the incremental major as a SIGSEGV in the compiler.
 fn run_bulk_copy_over_live_element(barrier_on: bool) -> bool {
@@ -329,7 +329,7 @@ fn without_satb_a_bulk_array_copy_loses_the_overwritten_reference() {
 /// elements' **reference leaves**, which must be recorded — between two arrays (`copy_elems_from`)
 /// and within one (`copy_elems_within`, the overlapping `Array.Copy`).
 fn run_struct_copy_over_live_leaf(barrier_on: bool, within: bool) -> bool {
-    use crate::object::{ArrayObj, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
+    use crate::object::{ArrayObject, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
     let heap = Heap::default();
     heap.set_mode(GcMode::StwMarkSweep);
     let _bound = Bound::to(&heap);
@@ -339,7 +339,7 @@ fn run_struct_copy_over_live_leaf(barrier_on: bool, within: bool) -> bool {
     let layout = std::sync::Arc::new(StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
         size: 16, ref_offsets: Box::new([8]), ref_kinds: Box::new([STRUCT_REF_GCREF]), fields: Box::new([]),
     });
-    let new_arr = |len| ArrayObj::alloc_struct(&heap, ElemType::intern("Demo.S"), len, layout.clone());
+    let new_arr = |len| ArrayObject::alloc_struct(&heap, ElemType::intern("Demo.S"), len, layout.clone());
     let x = heap.alloc_object(dummy_type_desc("X"), vec![], NativeData::None);
     let dst = new_arr(2);
     let src = new_arr(2);
@@ -1016,7 +1016,7 @@ fn a_minor_inside_a_cycle_reclaims_what_was_born_dead_in_it() {
 
 /// Clear nine distinct references before the grey array is scanned.
 fn run_bulk_reference_clear(barrier_on: bool, ref_offsets: &[u32]) -> usize {
-    use crate::object::{ArrayObj, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
+    use crate::object::{ArrayObject, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
     use std::sync::Arc;
 
     let heap = Heap::default();
@@ -1037,7 +1037,7 @@ fn run_bulk_reference_clear(barrier_on: bool, ref_offsets: &[u32]) -> usize {
             ..Default::default()
         });
         let length = objects.len() / ref_offsets.len();
-        let holder = ArrayObj::alloc_struct(&heap, ElemType::intern("StructRefs"), length, layout);
+        let holder = ArrayObject::alloc_struct(&heap, ElemType::intern("StructRefs"), length, layout);
         let Value::Array(array) = holder else { panic!("struct array") };
         // Primitive gaps are not tagged reference words, even during marking.
         let bytes = vec![0xa5; size];
@@ -1089,7 +1089,7 @@ fn reference_union_clear_plan(size: u32) -> std::sync::Arc<crate::zpkg::ir::Unio
 
 #[test]
 fn clearing_inline_union_elements_preserves_active_references_during_a_major_snapshot() {
-    use crate::object::{ArrayObj, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
+    use crate::object::{ArrayObject, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
     use crate::object::value::{ref_word, union_blob};
     use std::sync::Arc;
 
@@ -1103,7 +1103,7 @@ fn clearing_inline_union_elements_preserves_active_references_during_a_major_sna
         union_layout: Some(reference_union_clear_plan(16)),
         ..Default::default()
     });
-    let owner = ArrayObj::alloc_struct(&heap, ElemType::intern("$union.Test"), 2, layout);
+    let owner = ArrayObject::alloc_struct(&heap, ElemType::intern("$union.Test"), 2, layout);
     let Value::Array(array) = owner else { panic!("array allocation") };
     let _root = heap.pin_root(owner);
     let active = heap.alloc_object(dummy_type_desc("Active"), vec![], NativeData::None);
@@ -1158,7 +1158,7 @@ fn clearing_inline_union_elements_preserves_active_references_during_a_major_sna
 
 #[test]
 fn clearing_structs_with_embedded_unions_records_only_live_reference_slots() {
-    use crate::object::{ArrayObj, ElemType, EmbeddedUnion, StructTypeLayout, STRUCT_REF_GCREF};
+    use crate::object::{ArrayObject, ElemType, EmbeddedUnion, StructTypeLayout, STRUCT_REF_GCREF};
     use crate::object::value::ref_word;
     use std::sync::Arc;
 
@@ -1174,7 +1174,7 @@ fn clearing_structs_with_embedded_unions_records_only_live_reference_slots() {
         }]),
         ..Default::default()
     });
-    let owner = ArrayObj::alloc_struct(&heap, ElemType::intern("EmbeddedUnionEntry"), 3, layout);
+    let owner = ArrayObject::alloc_struct(&heap, ElemType::intern("EmbeddedUnionEntry"), 3, layout);
     let Value::Array(array) = owner else { panic!("struct array") };
     let _root = heap.pin_root(owner);
     let active = obj(&heap, "Active");
@@ -1382,7 +1382,7 @@ fn nested_satb_detaching_an_older_context_keeps_the_remaining_binding() {
 /// Reuse the heap across bursts. The foreign heap parks before the owner
 /// publishes its records. No root is allowed to rescue a missed deletion.
 fn clear_snapshot_wave(heap: &Heap, other: &Heap, offsets: &[u32], rows: usize, step: usize) -> u128 {
-    use crate::object::{ArrayObj, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
+    use crate::object::{ArrayObject, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
 
     let width = offsets.len().max(1);
     let values: Vec<_> = (0..rows * width).map(|i| {
@@ -1398,7 +1398,7 @@ fn clear_snapshot_wave(heap: &Heap, other: &Heap, offsets: &[u32], rows: usize, 
             ref_kinds: vec![STRUCT_REF_GCREF; width].into_boxed_slice(),
             ..Default::default()
         });
-        let holder = ArrayObj::alloc_struct(heap, ElemType::intern("Wave"), rows, layout);
+        let holder = ArrayObject::alloc_struct(heap, ElemType::intern("Wave"), rows, layout);
         let Value::Array(array) = holder else { panic!("expected struct array") };
         let bytes = vec![0x55; size];
         for (i, refs) in values.chunks_exact(width).enumerate() {

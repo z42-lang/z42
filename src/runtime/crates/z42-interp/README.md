@@ -9,7 +9,7 @@
 ## 功能索引
 
 - [src/lib.rs](src/lib.rs) 与 [src/component.rs](src/component.rs)：导出 `z42_interp_init`，提供 `BaselineEngineApi`（`create_engine` / `destroy_engine` / `invoke` / `resume_frame`）。
-- [src/fusion.rs](src/fusion.rs) 与 [src/fusion_tests.rs](src/fusion_tests.rs)：直接基于扁平 `IrFunction` 生成 `SuperInstr` 块尾融合计划（`CmpBr` / `AddBr`），支持 `Z42_NO_FUSION` / `Z42_NO_TYPED_FUSION` / `Z42_FUSION_DEBUG`。
+- [src/fusion.rs](src/fusion.rs) 与 [src/fusion_tests.rs](src/fusion_tests.rs)：直接基于扁平 `IrFunction` 生成 `SuperInsn` 块尾融合计划（`CmpBr` / `AddBr`），支持 `Z42_NO_FUSION` / `Z42_NO_TYPED_FUSION` / `Z42_FUSION_DEBUG`。
 - [src/runtime/mod.rs](src/runtime/mod.rs) 与 [src/runtime/frame.rs](src/runtime/frame.rs)：`ServiceBundle`、`BaselineEngine`（单调 `engine_id` + 无锁 TLS 计划缓存）与 `InterpFrame`（TLS 寄存器池 + GC 根帧同步 + 调试/MTA 守卫）。
 - [src/exec/mod.rs](src/exec/mod.rs) 与 [src/exec/instr/mod.rs](src/exec/instr/mod.rs)：完整 68-opcode 执行循环、`execute_blocks::<DEBUG>`、零 FFI 热路径直接调用、异步挂起与 `resume_entry`、`ref`/`out` 写回及异常处理。
 

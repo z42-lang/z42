@@ -133,7 +133,7 @@ if let Some(&slot) = type_desc.vtable_index.get(method) {
 ```
 
 解析到的函数（本模块的或惰性加载的）有 `FnId`、且实参个数匹配时，把 `(type_id, FnId)` 写回该站点的
-`VCallIC`（见下「Method token system」）。命中时 `exec_call::fn_by_id` 按 id 无锁取回函数（入口函数直接
+`VCallIc`（见下「Method token system」）。命中时 `exec_call::fn_by_id` 按 id 无锁取回函数（入口函数直接
 下标，惰性函数经 `FuncTable::get`），整条命中路径不碰名字。
 
 **关键不变量**：`type_desc.name` 必须是 FQ 名（否则 4b/4c 生成的候选名是 bare 名 → miss）。
@@ -174,7 +174,7 @@ if let Some(&slot) = type_desc.vtable_index.get(method) {
 - **共享泛型调用**：类型实参可带激活占位符，例如 `Demo.IRoute<@$mta:0[],string>#Pick`。
   解释器和 JIT 共用代换逻辑：读取当前帧的实参或声明类的实参，按名义全名及基元关键字归一整个实参列表，
   再查限定的精确槽。未绑定的形参或找不到限定槽时沿用擦除查找。同一接收类型可以随调用帧的实参选择不同实现，
-  所以这类调用点的站点单元（`VCallIC`，解析器用 `for_template_site` 建）里按接收类型索引的条目和字段读取器
+  所以这类调用点的站点单元（`VCallIc`，解析器用 `for_template_site` 建）里按接收类型索引的条目和字段读取器
   始终为空；它记住的是每一对（接收者类型，绑定后的实参文本）解析到的被调方（`template_hit` /
   `template_install`，每站点最多 8 对）。同一对再次出现时不再拼槽键、不再查槽表，只按 `FnId` 取回函数。
 
@@ -515,8 +515,8 @@ pub struct ResolvedTokens {
     pub method_tokens:        Vec<AtomicU32>,   // Call 站点：被调函数的 FnId（未加载的包留 UNRESOLVED；JIT 共用）
     pub builtin_tokens:       Vec<u32>,         // Builtin 站点（100% 命中）
     pub obj_new:              Vec<ObjNewSite>,  // ObjNew 站点：类描述符 + ctor 的 FnId + 「该类无 ctor」标记
-    pub vcall_ic:             Vec<VCallIC>,     // VCall 多态 IC（4 槽）
-    pub field_ic:             Vec<FieldIC>,     // FieldGet/Set 多态 IC（4 槽，载荷 FieldLoc）
+    pub vcall_ic:             Vec<VCallIc>,     // VCall 多态 IC（4 槽）
+    pub field_ic:             Vec<FieldIc>,     // FieldGet/Set 多态 IC（4 槽，载荷 FieldLoc）
     pub static_field_tokens:  Vec<AtomicU32>,   // StaticGet/Set 站点
     pub site_index:           Vec<Vec<u32>>,    // (block, instr) → per-kind site_idx
 }
@@ -560,8 +560,8 @@ pub struct ResolvedTokens {
 `VmContext::try_lookup_type` **原样返回**、保留外来模块的号，则不同 zpkg 的两个类会共号，任何**跨 zpkg 多态**的站点都会把
 后到的 receiver 误命中先到者的缓存条目：
 
-- `VCallIC` 撞键 → **调用另一个类的方法**，`this` 却是本类对象 ⇒ 按错误的字段布局解释内存
-- `FieldIC` 撞键 → **读写错误的字段槽**，不崩不报错，**静默数据损坏**
+- `VCallIc` 撞键 → **调用另一个类的方法**，`this` 却是本类对象 ⇒ 按错误的字段布局解释内存
+- `FieldIc` 撞键 → **读写错误的字段槽**，不崩不报错，**静默数据损坏**
 
 典型现场：`Z42.Package.ParallelFor.Run` 的 `body.Run(i)`（`IParallelTask` 接口调用）同时
 接 `CompileCuTask`（z42c.emission）与 `SrcReadHashTask`（z42c.driver）。两者共号 139 时，

@@ -5,7 +5,7 @@
 
 use anyhow::{bail, Result};
 
-use crate::metadata::dispatch::{vcall_ic_install, VCallIC};
+use crate::metadata::dispatch::{vcall_ic_install, VCallIc};
 use crate::metadata::{Function, Module};
 use crate::object::Value;
 use crate::vm::VmContext;
@@ -88,7 +88,7 @@ pub fn assert_pic_target(
 /// class or method type parameter. Ordinary call sites need no name allocation.
 pub fn resolve_frame_vcall<'a>(
     ctx: &'a VmContext, module: &'a Module, obj_val: &Value, method: &str, arity: usize,
-    ic: Option<&VCallIC>, caller_type_args: &[String], caller_this: Option<&Value>,
+    ic: Option<&VCallIc>, caller_type_args: &[String], caller_this: Option<&Value>,
 ) -> Result<ResolvedVCall<'a>> {
     if let Some((interface, arguments, member)) = iface_slot_method_template(method) {
         let env = crate::exec::type_param_env::TypeParamEnv::new(caller_type_args, caller_this);
@@ -172,7 +172,7 @@ fn same_interface(source: &str, interface: &str) -> bool {
 /// also refused by `install_ic`, so it can never be cached and bypass this check next time.
 pub fn resolve_vcall<'a>(
     ctx: &'a VmContext, module: &'a Module, obj_val: &Value, method: &str, arity: usize,
-    ic: Option<&VCallIC>,
+    ic: Option<&VCallIc>,
 ) -> Result<ResolvedVCall<'a>> {
     if let Value::InterfaceRef(view) = obj_val {
         return resolve_interface_ref_vcall(ctx, module, *view, method, arity);
@@ -228,7 +228,7 @@ fn resolve_interface_ref_vcall<'a>(
 
 fn resolve_checked_vcall<'a>(
     ctx: &'a VmContext, module: &'a Module, obj_val: &Value, method: &str, arity: usize,
-    ic: Option<&VCallIC>,
+    ic: Option<&VCallIc>,
 ) -> Result<ResolvedVCall<'a>> {
     let resolved = resolve_vcall_unchecked(ctx, module, obj_val, method, arity, ic)?;
     let phys = arity + 1;   // + receiver
@@ -283,7 +283,7 @@ fn null_receiver<'a>(ctx: &VmContext, module: &Module, method: &str) -> Result<R
 
 fn resolve_vcall_unchecked<'a>(
     ctx: &'a VmContext, module: &'a Module, obj_val: &Value, method: &str, arity: usize,
-    ic: Option<&VCallIC>,
+    ic: Option<&VCallIc>,
 ) -> Result<ResolvedVCall<'a>> {
     // ── 1. boxed primitive (add-primitive-value-boxing → unify Phase 2 R3) ────────────────
     // `boxed_scalar` splits the scalar back out; methods run against the primitive struct
@@ -499,7 +499,7 @@ fn try_erased_level<'a>(
 /// `ic_key` (synthetic receiver id) is given; cross-zpkg hits resolve through the lazy loader.
 fn resolve_by_candidates<'a>(
     ctx: &'a VmContext, module: &'a Module, class_name: &str, method: &str, arity: usize,
-    arity_first: bool, ic_key: Option<u32>, ic: Option<&VCallIC>,
+    arity_first: bool, ic_key: Option<u32>, ic: Option<&VCallIc>,
 ) -> Option<VCallTarget<'a>> {
     let bare = method.split_once('$').map(|(b, _)| b);
     let mut candidates: Vec<String> = Vec::with_capacity(6);
@@ -553,7 +553,7 @@ fn target_by_name<'a>(ctx: &'a VmContext, module: &'a Module, name: &str) -> Opt
 /// dispatched straight from the PIC on every later call, bypassing the check in
 /// [`resolve_vcall`].
 #[inline]
-fn install_ic(ic: Option<&VCallIC>, arity: usize, recv_type: u32, target: &VCallTarget<'_>) {
+fn install_ic(ic: Option<&VCallIc>, arity: usize, recv_type: u32, target: &VCallTarget<'_>) {
     let (Some(ic), VCallTarget::Local { func, id: Some(id) }) = (ic, target) else { return };
     if crate::metadata::dispatch::call_arity(func).accepts(arity + 1) {
         vcall_ic_install(ic, recv_type, *id as u32);

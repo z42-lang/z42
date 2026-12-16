@@ -11,14 +11,14 @@ use crate::pal::fs::Vfs;
 pub(crate) fn core_registry() -> &'static crate::interop::providers::NativeRegistry {
     static REGISTRY: std::sync::OnceLock<crate::interop::providers::NativeRegistry> =
         std::sync::OnceLock::new();
-    REGISTRY.get_or_init(|| crate::interop::providers::freeze_providers(corelib::builtins::PROVIDERS))
+    REGISTRY.get_or_init(|| crate::interop::providers::freeze_providers(corelib::builtin_registry::PROVIDERS))
 }
 
 pub(crate) fn core_functions() -> &'static [crate::exec::builtin_abi::BuiltinDesc] {
     core_registry().functions()
 }
 
-pub(crate) fn core_catalog() -> &'static crate::metadata::builtins::BuiltinCatalog {
+pub(crate) fn core_catalog() -> &'static crate::metadata::builtin_catalog::BuiltinCatalog {
     core_registry().catalog()
 }
 
@@ -41,9 +41,9 @@ pub(crate) fn freeze(extensions: VmExtensions) -> ExtensionState {
     add(&mut defaults, Libraries::default());
     // Interop providers must outlive heap, engines, user state and core-library resources.
     add(&mut defaults, crate::interop::state_for_vm(core_registry()));
-    add(&mut defaults, crate::exec::builtins::NativeProviderServices { invoke: crate::interop::invoke_export });
+    add(&mut defaults, crate::exec::builtin_dispatch::NativeProviderServices { invoke: crate::interop::invoke_export });
     #[cfg(feature = "native-interop")]
-    add(&mut defaults, crate::exec::native::NativeServices {
+    add(&mut defaults, crate::exec::native_call_services::NativeServices {
         call: crate::interop::call_registered,
         pin_owned_buffer: crate::interop::pin_owned_buffer,
         release_owned_buffer: crate::interop::release_owned_buffer,
@@ -60,13 +60,13 @@ pub(crate) fn freeze(extensions: VmExtensions) -> ExtensionState {
     // The service owns only Rust arguments, never the core, so this sharing cannot form a cycle.
     let application = super::app_state::state_for_vm();
     add(&mut defaults, application.clone());
-    add(&mut defaults, corelib::os::process::State::default());
-    add(&mut defaults, corelib::core::threading::State::default());
-    add(&mut defaults, corelib::io::fs::State::new(application));
+    add(&mut defaults, corelib::os::process::ProcessState::default());
+    add(&mut defaults, corelib::core::threading::ThreadingState::default());
+    add(&mut defaults, corelib::io::fs::FsState::new(application));
     #[cfg(feature = "net")]
     {
-        add(&mut defaults, corelib::net::tcp::State::default());
-        add(&mut defaults, corelib::net::udp::State::default());
+        add(&mut defaults, corelib::net::tcp::TcpState::default());
+        add(&mut defaults, corelib::net::udp::UdpState::default());
     }
     extensions.with_defaults(defaults).freeze()
 }

@@ -442,7 +442,7 @@ fn reflected_member_retains_its_assembly_context() {
 fn reflection_scope_never_rebinds_a_private_declaration_to_the_entry_module() {
     use crate::loader::{LoaderState, RuntimeLoader};
     use crate::loader::runtime::NoopLoadObserver;
-    use crate::metadata::{builtins::BuiltinCatalog, RuntimeState, ThreadRuntimeState};
+    use crate::metadata::{builtin_catalog::BuiltinCatalog, MetadataState, ThreadMetadataState};
 
     static CATALOG: BuiltinCatalog = BuiltinCatalog::new(&[]);
     let module = |names: &[&str]| {
@@ -452,8 +452,8 @@ fn reflection_scope_never_rebinds_a_private_declaration_to_the_entry_module() {
         module
     };
     let state = LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
-    let metadata = RuntimeState::new(Some(Arc::new(module(&["Demo.A", "Demo.RootOnly"]))), &CATALOG);
-    let cache = ThreadRuntimeState::new();
+    let metadata = MetadataState::new(Some(Arc::new(module(&["Demo.A", "Demo.RootOnly"]))), &CATALOG);
+    let cache = ThreadMetadataState::new();
     let scope = |assembly| RuntimeLoader::new(&state, &metadata, &cache, &NoopLoadObserver)
         .reflection_scope(assembly);
     let root = scope(AssemblyId::ROOT);

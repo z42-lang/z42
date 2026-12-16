@@ -11,7 +11,7 @@
 //! | 引用数组 → struct[] | 先逐元素校验是该 struct 的装箱，再逐元素拆进去 | 数组类型不兼容 → `ArrayTypeMismatchException`；某个元素不是（含 null）→ `InvalidCastException` |
 //! | struct[] ↔ 基元数组 | — | `ArrayTypeMismatchException` |
 //! | 引用数组窄化或接口转换 | 校验并拷贝同一份值快照 | 类型不兼容或元素不可转换 |
-//! | 其余（基元 / 引用之间） | `ArrayObj::copy_elems_from`（同种 PRIM backing 一次切片拷贝，REF → REF 逐字） | 元素种类不符 → `InvalidCastException` |
+//! | 其余（基元 / 引用之间） | `ArrayObject::copy_elems_from`（同种 PRIM backing 一次切片拷贝，REF → REF 逐字） | 元素种类不符 → `InvalidCastException` |
 //!
 //! 抛异常时目的数组不动。写入之后对写入区间里**每个引用槽**（REF / MIXED / FROZEN 的元素、struct[] 元素的每个
 //! 引用叶子）里的堆引用发 `write_barrier_array_elem`；覆盖前的旧引用由各写入原语交给 SATB。
@@ -23,7 +23,7 @@ use crate::exec::ops::cast::{
 };
 use crate::metadata::dispatch::{has_erased_array_type_argument, prim_isa, primitive_class_name};
 use crate::object::tokens::TypeKeyCell;
-use crate::object::{ArrayMode, ArrayObj, ElemType};
+use crate::object::{ArrayMode, ArrayObject, ElemType};
 use crate::object::Value;
 use crate::vm::VmContext;
 
@@ -92,7 +92,7 @@ pub(crate) fn elem_get_boxed(ctx: &VmContext, arr: &ArrRef, i: usize) -> OpResul
 /// 无类型写入（`Array.SetValue`）前的校验，不符 → `InvalidCastException`（同 C#），数组不动：
 /// 值 struct 数组只收该 struct 的装箱（null 也不行）；基元数组只收同种值（`prim_backing_accepts`，
 /// 不拓宽）；引用数组按声明的元素类型校验。
-pub(crate) fn check_untyped_store(ctx: &VmContext, arr: &ArrayObj, v: &Value) -> OpResult<()> {
+pub(crate) fn check_untyped_store(ctx: &VmContext, arr: &ArrayObject, v: &Value) -> OpResult<()> {
     if arr.struct_layout_ref().is_some() {
         return check_struct_box(arr, v);
     }
@@ -120,7 +120,7 @@ struct Shape {
 }
 
 impl Shape {
-    fn of(a: &ArrayObj) -> Self {
+    fn of(a: &ArrayObject) -> Self {
         Shape {
             len: a.len(),
             elem: a.element_type(),
@@ -246,7 +246,7 @@ fn holds_box_of(ctx: &VmContext, holder: &str, strukt: &str) -> bool {
 }
 
 /// 值必须是元素类型 `elem` 的装箱 struct。
-fn check_struct_box(array: &ArrayObj, v: &Value) -> OpResult<()> {
+fn check_struct_box(array: &ArrayObject, v: &Value) -> OpResult<()> {
     let elem = array.element_type();
     let accepts = if array.struct_layout_ref().is_some_and(|layout| layout.size == 0) {
         array.accepts_empty_struct(v)
@@ -280,7 +280,7 @@ fn copy_checked(
     let snapshot = if direct_refs {
         source.snapshot_ref_range(heap, si, n)
     } else {
-        ArrayObj::alloc_frozen_from(heap, n, |i| source.get_boxed(si + i))
+        ArrayObject::alloc_frozen_from(heap, n, |i| source.get_boxed(si + i))
     };
     let Value::Array(values) = snapshot else {
         return Err(OpError::oom("Array.CopyRange snapshot".into()));

@@ -7,8 +7,8 @@
 //! use z42::gc::footprint;
 //! ```
 
-pub(crate) mod config;
-pub use config::GcConfig;
+pub(crate) mod gc_config;
+pub use gc_config::GcConfig;
 pub(crate) mod to_vm;
 pub mod ambient;
 pub(crate) mod heap;

@@ -101,7 +101,7 @@ pub(crate) fn check_closure_limits(
     invoke: impl Fn(&VmContext, &crate::metadata::Module, &[u32]) -> (Value, Option<Value>),
 ) {
     use crate::gc::{GcEvent, GcMode, GcObserver};
-    use crate::object::ArrayObj;
+    use crate::object::ArrayObject;
     use std::sync::{Arc, Mutex};
 
     #[derive(Debug, Default)]
@@ -129,7 +129,7 @@ pub(crate) fn check_closure_limits(
             let _guard = crate::gc::ambient::HeapGuard::enter(heap);
             heap.set_strict_oom(true);
             heap.set_max_heap_bytes(None);
-            let seed = || ArrayObj::alloc_frozen_from(heap, captures.len(), |_| Value::I64(29));
+            let seed = || ArrayObject::alloc_frozen_from(heap, captures.len(), |_| Value::I64(29));
             let baseline = heap.stats().occupied_bytes;
             let mut sample = seed();
             if heap.stats().occupied_bytes == baseline { sample = seed(); }

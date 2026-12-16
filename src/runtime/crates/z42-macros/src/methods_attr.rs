@@ -11,7 +11,7 @@ use syn::{
 
 use crate::shim;
 use crate::signature;
-use crate::util;
+use crate::emit_util;
 
 /// Parse `module = "...", name = "..."` from the attribute argument list.
 struct MethodsArgs {
@@ -85,16 +85,16 @@ fn parse_args(attr: TokenStream) -> Result<MethodsArgs, syn::Error> {
 pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
     let args = match parse_args(attr) {
         Ok(a) => a,
-        Err(e) => return util::err_to_tokens(e),
+        Err(e) => return emit_util::err_to_tokens(e),
     };
 
     let mut input = match syn::parse::<ItemImpl>(item) {
         Ok(i) => i,
-        Err(e) => return util::err_to_tokens(e),
+        Err(e) => return emit_util::err_to_tokens(e),
     };
 
     if let Err(e) = validate_impl(&input) {
-        return util::err_to_tokens(e);
+        return emit_util::err_to_tokens(e);
     }
 
     // Resolve the impl target type as an Ident (only `impl T { ... }` for
@@ -103,14 +103,14 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
         syn::Type::Path(p) if p.qself.is_none() => match p.path.get_ident() {
             Some(id) => id.clone(),
             None => {
-                return util::err_to_tokens(syn::Error::new(
+                return emit_util::err_to_tokens(syn::Error::new(
                     p.span(),
                     "z42::methods: impl target must be a single identifier (no generics in C3)",
                 ))
             }
         },
         other => {
-            return util::err_to_tokens(syn::Error::new(
+            return emit_util::err_to_tokens(syn::Error::new(
                 other.span(),
                 "z42::methods: impl target must be a simple type identifier",
             ))
@@ -120,8 +120,8 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
     let module_str = args.module.value();
     let name_str = args.name.value();
 
-    if let Err(e) = util::validate_module_name(&module_str, args.module.span()) {
-        return util::err_to_tokens(e);
+    if let Err(e) = emit_util::validate_module_name(&module_str, args.module.span()) {
+        return emit_util::err_to_tokens(e);
     }
 
     // Walk methods, building shim TokenStreams and method-desc tuples.
@@ -131,11 +131,11 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
     for it in input.items.iter() {
         if let ImplItem::Fn(m) = it {
             if let Err(e) = check_method(m) {
-                return util::err_to_tokens(e);
+                return emit_util::err_to_tokens(e);
             }
             let (recv, params, ret) = match signature::parse_method_signature(&m.sig) {
                 Ok(t) => t,
-                Err(e) => return util::err_to_tokens(e),
+                Err(e) => return emit_util::err_to_tokens(e),
             };
 
             let sig_str = signature::render_signature(recv.as_ref(), &params, &ret);
@@ -145,8 +145,8 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
 
             shims.push(shim_ts);
 
-            let name_c = util::c_string_literal(&method_lit);
-            let sig_c = util::c_string_literal(&sig_str);
+            let name_c = emit_util::c_string_literal(&method_lit);
+            let sig_c = emit_util::c_string_literal(&sig_str);
             let flags = if recv.is_some() {
                 quote! { ::z42_abi::Z42_METHOD_FLAG_VIRTUAL }
             } else {
@@ -165,15 +165,15 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
         }
     }
 
-    let methods_static = util::private_ident("", &type_ident, "_METHODS");
-    let desc_static = util::private_ident("", &type_ident, "_DESC");
+    let methods_static = emit_util::private_ident("", &type_ident, "_METHODS");
+    let desc_static = emit_util::private_ident("", &type_ident, "_DESC");
     let alloc_fn = format_ident!("__z42_alloc_{}", type_ident);
     let dealloc_fn = format_ident!("__z42_dealloc_{}", type_ident);
     let ctor_fn = format_ident!("__z42_ctor_{}", type_ident);
     let dtor_fn = format_ident!("__z42_dtor_{}", type_ident);
 
-    let module_c = util::c_string_literal(&module_str);
-    let name_c = util::c_string_literal(&name_str);
+    let module_c = emit_util::c_string_literal(&module_str);
+    let name_c = emit_util::c_string_literal(&name_str);
 
     let n = method_desc_entries.len();
     let methods_array = if n == 0 {

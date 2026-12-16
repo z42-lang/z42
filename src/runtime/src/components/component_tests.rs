@@ -359,7 +359,7 @@ static TRANSITIVE_DEPS: [ComponentId; 1] = [B];
 static DEPS_LIVE_AT_DESTROY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 unsafe extern "C" fn create_transitive(runtime: *const ServiceLocator, vm: VmHandle, out: *mut InstanceHandle) -> ComponentStatus {
     unsafe { *out = std::ptr::null_mut(); }
-    let mut dependency = InterfaceRef::NONE;
+    let mut dependency = AbiInterfaceRef::NONE;
     let status = unsafe { ((*runtime).query_component)(vm, B, CounterApi::ID, CounterApi::VERSION, &mut dependency) };
     if status != ComponentStatus::OK { return status; }
     let api = unsafe { &*dependency.api.cast::<CounterApi>() };
@@ -368,7 +368,7 @@ unsafe extern "C" fn create_transitive(runtime: *const ServiceLocator, vm: VmHan
 unsafe extern "C" fn destroy_transitive(_: InstanceHandle) {
     DEPS_LIVE_AT_DESTROY.store(probe::probe_live(), std::sync::atomic::Ordering::SeqCst);
 }
-unsafe extern "C" fn query_transitive(_: InstanceHandle, _: InterfaceId, _: u32, _: *mut InterfaceRef) -> ComponentStatus {
+unsafe extern "C" fn query_transitive(_: InstanceHandle, _: InterfaceId, _: u32, _: *mut AbiInterfaceRef) -> ComponentStatus {
     ComponentStatus::UNAVAILABLE
 }
 static TRANSITIVE_DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
@@ -494,7 +494,7 @@ fn cabi_component_build_id_is_accepted_by_catalog() {
         _: InstanceHandle,
         _: InterfaceId,
         _: u32,
-        _: *mut InterfaceRef,
+        _: *mut AbiInterfaceRef,
     ) -> ComponentStatus {
         ComponentStatus::UNAVAILABLE
     }
@@ -530,12 +530,12 @@ fn exec_services_respect_least_privilege_gating() {
         out: *mut InstanceHandle,
     ) -> ComponentStatus {
         unsafe { *out = std::ptr::null_mut() };
-        let mut info = InterfaceRef::NONE;
+        let mut info = AbiInterfaceRef::NONE;
         let info_status = unsafe { ((*locator).get_service)(vm, VmInfoService::ID, VmInfoService::VERSION, &mut info) };
         if info_status != ComponentStatus::OK || info.api.is_null() {
             return ComponentStatus::ERROR;
         }
-        let mut frame = InterfaceRef::NONE;
+        let mut frame = AbiInterfaceRef::NONE;
         let status = unsafe { ((*locator).get_service)(vm, FrameService::ID, FrameService::VERSION, &mut frame) };
         NON_EXEC_STATUS.store(status.0, Ordering::SeqCst);
         ComponentStatus::OK
@@ -557,12 +557,12 @@ fn exec_services_respect_least_privilege_gating() {
         ];
         let mut mask = 0u32;
         for (bit, (id, version)) in services.into_iter().enumerate() {
-            let mut iface = InterfaceRef::NONE;
+            let mut iface = AbiInterfaceRef::NONE;
             let status = unsafe { ((*locator).get_service)(vm, id, version, &mut iface) };
             if status == ComponentStatus::OK && !iface.api.is_null() {
                 mask |= 1 << bit;
             }
-            let mut bad = InterfaceRef::NONE;
+            let mut bad = AbiInterfaceRef::NONE;
             let bad_status = unsafe { ((*locator).get_service)(vm, id, version + 1, &mut bad) };
             if bad_status != ComponentStatus::UNAVAILABLE || !bad.api.is_null() {
                 return ComponentStatus::ERROR;
@@ -577,7 +577,7 @@ fn exec_services_respect_least_privilege_gating() {
         _: InstanceHandle,
         _: InterfaceId,
         _: u32,
-        _: *mut InterfaceRef,
+        _: *mut AbiInterfaceRef,
     ) -> ComponentStatus {
         ComponentStatus::UNAVAILABLE
     }

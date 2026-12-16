@@ -118,9 +118,9 @@ pub(crate) fn engine_registry() -> crate::exec::EngineRegistry {
     }
 }
 #[cfg(feature = "debugger-hooks")]
-pub use super::debugger_cabi::DebugSession;
+pub use super::debugger_abi::DebugSession;
 #[cfg(feature = "desktop-debugger")]
-pub(crate) use super::debugger_cabi::DebugStop;
+pub(crate) use super::debugger_abi::DebugStop;
 
 /// Resolve an explicitly registered debugger or load the colocated component.
 ///
@@ -156,7 +156,7 @@ pub(crate) unsafe fn prepare_observed_debugger(
     let code = components.code_lease(DEBUGGER_COMPONENT)
         .ok_or_else(|| anyhow::anyhow!("debugger component has no code lease"))?;
     ctx.core().exec().engines.retain_code(code.clone());
-    let controller = super::debugger_cabi::install(ctx, *interface, code.clone(), observer)?;
+    let controller = super::debugger_abi::install(ctx, *interface, code.clone(), observer)?;
     Ok(DebugSession {
         controller, code,
         #[cfg(feature = "desktop-debugger")]

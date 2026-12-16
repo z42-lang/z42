@@ -75,7 +75,7 @@ done
 调用的所有子函数——**即便已编译为原生**——也全在 interp 跑。混合模式打破它:**interp 的调用分发也路由到
 已编译的原生码**。
 
-**结构**：interp 帧经 `VmContext::tier()` 读取中立 TierApi，静态/虚/闭包调用向其传入借用参数视图。TierBackend 的 JIT 实现选择原来的 tiered/peek 路径并构造自己的 JitFrame；interp 不认识 JitRuntime。没有已安装 tier 时继续解释执行。
+**结构**：interp 帧经 `VmContext::tier()` 读取中立 ActiveTier，静态/虚/闭包调用向其传入借用参数视图。TierBackend 的 JIT 实现选择原来的 tiered/peek 路径并构造自己的 JitFrame；interp 不认识 JitRuntime。没有已安装 tier 时继续解释执行。
 
 **分发 hook**（`crates/z42-interp/src/exec/instr.rs` 经 `DispatchService::try_tier_invoke`）：解析出 callee 的 JIT id（`Call` 的 token；VCall 的 PIC 载荷或解析结果里的
 `FnId`；`CallIndirect` 是 `FuncRef` / 闭包值里创建时绑定的 `FnId`，闭包的 env 作 reg 0）后，若 VM 装了 JIT
@@ -102,7 +102,7 @@ interp 的**静态 Call、`CallIndirect` 与 IC 虚 VCall 热路径**。「inter
 **builtin 回调**（传给 stdlib 原生方法的比较器/谓词，被调够多次编译后又经 `invoke_entry` 解释执行）。
 
 只靠逐点补全，「已编译函数永不被 interp 执行」这条前提**不成立**——任何新增调用点都可能重开缺口。
-解法是**单一 choke point**：`z42-interp` 的外部入口 `invoke_entry` 先经 `try_native_existing` 查已注册 TierApi
+解法是**单一 choke point**：`z42-interp` 的外部入口 `invoke_entry` 先经 `try_native_existing` 查已注册 ActiveTier
 （JIT 内部 `id_of_func` → `peek_fn_by_id`，已编译即建 `JitFrame` 调原生、marshal 成
 `ExecOutcome`；只看不计数，计数归各主调用点），**一拦对所有路径成立**。
 两 `_from_regs` 内部变体只被已 hook 的热路径以**冷 callee** 调用（compiled 的先被 per-site hook 拦走），故

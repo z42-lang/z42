@@ -219,7 +219,7 @@ arena 索引在子帧里无意义。每个线程的 `ThreadExecState` 持有自�
   > `stack_object_inline_struct_field_roundtrips`。两个 ref 分支都实测过是活码
   > （逐个插 `bail!` 确认被触达，不是写了不跑的代码）。
   **字段访问接单态 inline cache**：栈对象 FieldGet/FieldSet **复用堆路径同款
-  `FieldIC`**（缓存 `TypeId→slot`）——`type_desc.id` 已解析、`field_index` 按类型定 slot，故 `(TypeId→slot)`
+  `FieldIc`**（缓存 `TypeId→slot`）——`type_desc.id` 已解析、`field_index` 按类型定 slot，故 `(TypeId→slot)`
   缓存对堆/栈**同一份有效**。命中即直接 `slots[slot]`，跳过每访问一次的 `field_index` 字符串哈希查找。
   > 栈访问并非「非热路径、直接 hashmap 即可」：对象**传进 callee 反复读字段**时哈希查找主导，使
   > 栈分配在该模式下反被堆（有 IC）反超；接 IC 后栈字段访问≈堆。实测密集字段访问 8M：**interp +5%**（jit
@@ -242,7 +242,7 @@ arena 索引在子帧里无意义。每个线程的 `ThreadExecState` 持有自�
   句柄"：**OSR 是函数中途 interp→JIT 切换**（`from_interp_regs` 拷
   `frame.regs`）。若 interp 段在**循环外**已栈分配一个对象/数组（`Value::StackObject/StackArray` 存于
   `frame.regs`），回边 OSR 进 JIT 后 JIT 代码会**继承并访问**该句柄。故 JIT 的字段/元素 helper
-  **必须**镜像 interp 处理栈句柄：`jit_field_get`/`jit_field_set`（对象，复用 FieldIC、栈槽无 write
+  **必须**镜像 interp 处理栈句柄：`jit_field_get`/`jit_field_set`（对象，复用 FieldIc、栈槽无 write
   barrier）与 `jit_array_get`/`jit_array_set`/`jit_array_len`（数组）各带一条 `StackObject`/`StackArray`
   臂，经执行层的共享字段和数组操作解析。原生字段 IC 的守卫（接收者不是 `Value::Object` → 慢路）与元素快路径的 hoist
   （`jit_array_data_opt`，对非堆 receiver 返回 `ptr=null`）都把栈句柄路由到冷 helper，故修 helper 即全覆盖。**漏这条 = OSR 下 `FieldGet/FieldSet/ArraySet…: expected object/array, got Stack*`

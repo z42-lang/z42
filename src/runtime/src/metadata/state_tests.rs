@@ -59,7 +59,7 @@ fn vm_cost_generic_stride() {
 
 #[test]
 fn cache_usage_samples_independently_and_releases_capacity_on_reload() {
-    let state = super::ThreadRuntimeState::new();
+    let state = super::ThreadMetadataState::new();
     let queries = state.queries();
     for id in 0..4096 {
         queries.cached_inst_isa(1, id, 7, || Some(false));
@@ -104,7 +104,7 @@ fn namespace_reload_during_resolution_cannot_republish_old_answers() {
 
 /// Each worker has its own receiver range and shares the same VM query tables.
 /// Count actual computations, including the misses that return a negative answer.
-fn query_wave(state: &super::ThreadRuntimeState, start: u32, count: u32, workers: u32) -> [usize; 4] {
+fn query_wave(state: &super::ThreadMetadataState, start: u32, count: u32, workers: u32) -> [usize; 4] {
     let q = state.queries();
     let elem = crate::object::ElemType::intern("int");
     std::thread::scope(|scope| {
@@ -141,7 +141,7 @@ fn query_wave(state: &super::ThreadRuntimeState, start: u32, count: u32, workers
     })
 }
 
-fn query_sizes(state: &super::ThreadRuntimeState) -> [(usize, usize); 4] {
+fn query_sizes(state: &super::ThreadMetadataState) -> [(usize, usize); 4] {
     let u = state.query_cache_usage();
     [u.subclass, u.inst_isa, u.array_elem, u.type_param_elem].map(Option::unwrap)
 }
@@ -149,7 +149,7 @@ fn query_sizes(state: &super::ThreadRuntimeState) -> [(usize, usize); 4] {
 #[test]
 #[ignore = "high-cardinality VM query retention probe; run with --ignored --nocapture"]
 fn query_residency_across_bursts_and_reload() {
-    let state = super::ThreadRuntimeState::new();
+    let state = super::ThreadMetadataState::new();
     for epoch in 0..3 {
         for wave in 0..4 {
             let start = 1 + wave * 65_536;
@@ -172,7 +172,7 @@ fn query_residency_across_bursts_and_reload() {
 
 #[test]
 fn query_bursts_keep_recent_answers_without_retaining_every_receiver() {
-    let state = super::ThreadRuntimeState::new();
+    let state = super::ThreadMetadataState::new();
     query_wave(&state, 1, 32_769, 1);
     for (entries, _) in query_sizes(&state) {
         assert!(entries <= 16_384, "retained {entries} results");
@@ -188,7 +188,7 @@ fn query_bursts_keep_recent_answers_without_retaining_every_receiver() {
 
 #[test]
 fn concurrent_last_slot_publications_keep_both_query_windows() {
-    let state = super::ThreadRuntimeState::new();
+    let state = super::ThreadMetadataState::new();
     assert_eq!(query_wave(&state, 1, 16_383, 1), [16_383; 4]);
     let q = state.queries();
     let elem = crate::object::ElemType::intern("int");
@@ -224,7 +224,7 @@ fn concurrent_last_slot_publications_keep_both_query_windows() {
 
 #[test]
 fn late_publications_cannot_overwrite_a_reloaded_working_set() {
-    let state = super::ThreadRuntimeState::new();
+    let state = super::ThreadMetadataState::new();
     let q = state.queries();
     let ready = std::sync::Barrier::new(5);
     let resume = std::sync::Barrier::new(5);

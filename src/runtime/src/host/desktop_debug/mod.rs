@@ -12,7 +12,7 @@ use std::time::Duration;
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 
-use crate::host::{DebugRegisterValue, DebugStopReason, DebugThreadId, StepMode};
+use crate::host::{DebugRegisterValue, DebugStopReason, DebugThreadId, DebugStepMode};
 use crate::vm::program::{DebugSession, DebugStop};
 use target::{Launch, Ready};
 use wire::{Output, Request};
@@ -228,9 +228,9 @@ impl<W: Write> Adapter<W> {
                 Ok(json!({}))
             }
             "continue" => self.resume(arguments, None),
-            "next" => self.resume(arguments, Some(StepMode::Over)),
-            "stepIn" => self.resume(arguments, Some(StepMode::Into)),
-            "stepOut" => self.resume(arguments, Some(StepMode::Out)),
+            "next" => self.resume(arguments, Some(DebugStepMode::Over)),
+            "stepIn" => self.resume(arguments, Some(DebugStepMode::Into)),
+            "stepOut" => self.resume(arguments, Some(DebugStepMode::Out)),
             command => bail!("unsupported debug request: {command}"),
         }
     }
@@ -438,7 +438,7 @@ impl<W: Write> Adapter<W> {
         Ok(json!({ "variables": variables }))
     }
 
-    fn resume(&mut self, arguments: &Value, step: Option<StepMode>) -> Result<Value> {
+    fn resume(&mut self, arguments: &Value, step: Option<DebugStepMode>) -> Result<Value> {
         let id = id(arguments, "threadId")?;
         let single = arguments["singleThread"].as_bool() == Some(true);
         let stopped = self.stops.remove(&id).context("thread is not stopped")?;

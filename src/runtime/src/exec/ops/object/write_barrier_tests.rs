@@ -17,7 +17,7 @@ use crate::{gc::GcMode, object::ArrRef};
 use crate::metadata::Module;
 use crate::zpkg::ir::CLASS_FLAG_STRUCT;
 use crate::object::{
-    ArrayObj, ElemType, FieldSlot, NativeData, StructTypeLayout, TypeDesc, TypeDescCold,
+    ArrayObject, ElemType, FieldSlot, NativeData, StructTypeLayout, TypeDesc, TypeDescCold,
     STRUCT_REF_GCREF, TAG_OBJECT,
 };
 use crate::object::Value;
@@ -170,7 +170,7 @@ fn a_boxed_struct_copied_into_an_old_struct_array_keeps_its_young_leaf_alive() {
     let ctx = gen_ctx();
     let (s_td, layout) = struct_s();
     let arr = 
-        ArrayObj::alloc_struct(ctx.heap(), ElemType::intern("Demo.S"), 1, layout);
+        ArrayObject::alloc_struct(ctx.heap(), ElemType::intern("Demo.S"), 1, layout);
     let Value::Object(box_gc) = ctx.heap().alloc_object(s_td, vec![], NativeData::None) else {
         panic!("box allocates")
     };
@@ -183,7 +183,7 @@ fn a_boxed_struct_copied_into_an_old_struct_array_keeps_its_young_leaf_alive() {
     super::struct_leaf::struct_field_set_val(&ctx, &boxed, 0, TAG_OBJECT, &young).expect("leaf write");
 
     // `arr.SetValue(box, 0)`：叶子被拷进老数组。
-    crate::exec::builtins::exec_builtin(&ctx, "__array_set", &[arr.clone(), boxed.clone(), Value::I64(0)])
+    crate::exec::builtin_dispatch::exec_builtin(&ctx, "__array_set", &[arr.clone(), boxed.clone(), Value::I64(0)])
         .expect("SetValue ok");
     assert_cards_hold(&ctx, "Array.SetValue(boxed struct → struct[])");
 

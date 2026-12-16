@@ -63,7 +63,7 @@ mod interface_ref {
     //! A managed reference to an object through a particular closed interface slot table.
 
     use crate::gc::Heap;
-    use crate::object::{ArrRef, ArrayObj, ObjRef, Str, Value};
+    use crate::object::{ArrRef, ArrayObject, ObjRef, Str, Value};
 
     /// A source interface and its receiver share an immutable GC backing allocation.
     /// Keeping a single handle in a register preserves the `Value` stride and lets
@@ -96,7 +96,7 @@ mod interface_ref {
             heap: &Heap, receiver: Value, source: Str, legacy: Value, target: Value, previous: Value,
         ) -> Option<Self> {
             let values = [receiver, Value::Str(source), legacy, target, previous];
-            match ArrayObj::alloc_frozen(heap, &values) {
+            match ArrayObject::alloc_frozen(heap, &values) {
                 Value::Array(backing) => Some(Self(backing)),
                 _ => None,
             }

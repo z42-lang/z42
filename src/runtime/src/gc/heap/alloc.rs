@@ -453,7 +453,7 @@ impl crate::gc::Heap {
         desc: &'static crate::object::ArrayDesc,
         len: usize,
         layout: Option<std::sync::Arc<crate::object::StructTypeLayout>>,
-        init: &mut dyn FnMut(&crate::object::ArrayObj),
+        init: &mut dyn FnMut(&crate::object::ArrayObject),
     ) -> Value {
         let Some(payload) = desc.payload_bytes(len, layout.as_deref()) else {
             let requested = (len as u64).saturating_mul(desc.width() as u64);
@@ -462,7 +462,7 @@ impl crate::gc::Heap {
         };
         let (vref, fast) = self.acquire_var_block(payload, desc.block_type());
         // SAFETY: a fresh, zeroed block of exactly `payload` bytes nothing else can reach.
-        let arr = unsafe { crate::object::ArrayObj::install(vref.header_raw(), payload, desc, layout) };
+        let arr = unsafe { crate::object::ArrayObject::install(vref.header_raw(), payload, desc, layout) };
         init(arr);
         // Built: from here a heap walk may see it (M12 — a reused slot is born not alive).
         vref.publish();
