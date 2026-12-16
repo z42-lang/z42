@@ -145,5 +145,9 @@ pub(crate) unsafe fn prepare_observed_debugger(
         .ok_or_else(|| anyhow::anyhow!("debugger component has no code lease"))?;
     ctx.core().exec().engines.retain_code(code.clone());
     let controller = super::debugger_cabi::install(ctx, *interface, code.clone(), observer)?;
-    Ok(DebugSession { controller, code })
+    Ok(DebugSession {
+        controller, code,
+        #[cfg(feature = "desktop-debugger")]
+        scheduler: std::sync::Arc::downgrade(&ctx.core().exec().task_runtime),
+    })
 }

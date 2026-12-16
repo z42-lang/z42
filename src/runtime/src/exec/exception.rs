@@ -95,11 +95,7 @@ pub(crate) fn populate_stack_trace_with(value: &Value, ctx: &VmContext, module: 
 
     // Snapshot the owner thread's frames after releasing the exception borrow,
     // splicing any suspended async parent continuation chains at their exact call-stack split depths.
-    let mut frames = ctx.exec().snapshot_call_stack();
-    for (segment, split_depth) in ctx.exec().snapshot_async_parents().into_iter().rev() {
-        let pos = split_depth.min(frames.len());
-        frames.splice(pos..pos, segment);
-    }
+    let mut frames = ctx.exec().logical_stack();
     frames.extend_from_slice(extra);
     let trace  = format_stack_trace(&frames);
 

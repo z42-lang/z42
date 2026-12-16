@@ -659,10 +659,23 @@ impl ThreadExecState {
         self.call_stack.with_frames(crate::exec::stack::snapshots)
     }
 
+    /// Reconstruct suspended callers on the owning mutator before it parks.
+    pub(crate) fn logical_stack(&self) -> Vec<crate::exec::stack::FrameSnapshot> {
+        let mut frames = self.snapshot_call_stack();
+        for (segment, depth) in self.snapshot_async_parents().into_iter().rev() {
+            let pos = depth.min(frames.len());
+            frames.splice(pos..pos, segment);
+        }
+        frames
+    }
+
     /// Capture owned names for the safepoint sampler, outermost first.
     pub(crate) fn sample_frame_names(&self) -> Vec<Arc<str>> {
         if !self.call_stack.owned_by_current_thread() {
             return Vec::new();
+        }
+        if !self.active_async_parents.lock().is_empty() {
+            return self.logical_stack().into_iter().map(|frame| frame.func_name).collect();
         }
         self.call_stack.with_frames(|frames| {
             frames.iter().map(|frame| frame.func().frame_name_file().0).collect()

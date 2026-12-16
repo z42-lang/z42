@@ -100,6 +100,7 @@ impl DebugRegisters {
 
 #[cfg(feature = "debugger-hooks")]
 pub struct DebugSnapshot {
+    pub task_id: Option<u64>,
     pub stack: Vec<super::stack::FrameSnapshot>,
     pub registers: DebugRegisters,
 }
@@ -1216,7 +1217,8 @@ pub fn probe_debugger(
         ctx.exec()
             .set_top_frame_pc(function.linear_offset(block, instruction));
         let snapshot = DebugSnapshot {
-            stack: ctx.exec().snapshot_call_stack(),
+            task_id: std::num::NonZeroU64::new(ctx.exec().current_task_id()).map(|id| id.get()),
+            stack: ctx.exec().logical_stack(),
             registers: DebugRegisters::capture(registers),
         };
         let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);

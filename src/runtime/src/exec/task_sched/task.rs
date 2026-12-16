@@ -195,3 +195,40 @@ impl Drop for Claim<'_> {
         }
     }
 }
+
+#[cfg(feature = "desktop-debugger")]
+pub(crate) struct DebugTask {
+    pub id: u64,
+    pub scope_id: u64,
+    pub state: &'static str,
+    pub cancel_requested: bool,
+    pub waiters: usize,
+}
+
+#[cfg(feature = "desktop-debugger")]
+impl super::TaskRuntime {
+    pub(crate) fn debug_tasks(&self, limit: usize) -> (Vec<DebugTask>, bool) {
+        use super::types::{TASK_COMPLETED, TASK_FAULTED};
+        let (mut rows, truncated) = self.tasks.records.debug_rows(limit, |id, task| {
+            let state = match task.status {
+                TASK_COMPLETED => "succeeded",
+                TASK_FAULTED => "faulted",
+                TASK_CANCELED => "canceled",
+                _ if task.completing => "completing",
+                _ => match task.entry {
+                    TaskEntry::InitialCallable { .. } => "queued",
+                    TaskEntry::Continuation { wait_slot_id: 0, .. } => "yielded",
+                    TaskEntry::Continuation { .. } => "suspended",
+                    TaskEntry::Promise => "promise",
+                    TaskEntry::None => "running",
+                },
+            };
+            DebugTask {
+                id, scope_id: task.scope_id, state, cancel_requested: task.cancel_requested,
+                waiters: task.waiters.len(),
+            }
+        });
+        rows.sort_unstable_by_key(|row| row.id);
+        (rows, truncated)
+    }
+}
