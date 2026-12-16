@@ -53,6 +53,17 @@ unsafe extern "C" fn try_osr(
 ) -> z42_abi::types::AbiTryStatus {
     z42_abi::types::AbiTryStatus::Fallthrough
 }
+unsafe extern "C" fn try_resume_frame(
+    _: EngineHandle,
+    _: ThreadHandle,
+    _: FuncHandle,
+    _: u32,
+    _: u32,
+    _: *const z42_abi::types::AbiOsrState,
+    _: *mut z42_abi::types::AbiExecOutcome,
+) -> z42_abi::types::AbiTryStatus {
+    z42_abi::types::AbiTryStatus::Fallthrough
+}
 static JIT_API: OptimizingEngineApi = OptimizingEngineApi {
     header: ApiHeader::of::<OptimizingEngineApi>(OptimizingEngineApi::VERSION),
     create_engine,
@@ -62,6 +73,7 @@ static JIT_API: OptimizingEngineApi = OptimizingEngineApi {
     invoke_entry,
     try_invoke_tiered,
     try_osr,
+    try_resume_frame,
 };
 unsafe extern "C" fn create(_: *const ServiceLocator, _: VmHandle, out: *mut InstanceHandle) -> ComponentStatus {
     CREATES.fetch_add(1, Ordering::SeqCst);

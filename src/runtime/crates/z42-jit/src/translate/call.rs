@@ -72,6 +72,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         .brif(pending, slow_blk, &[], fast_blk, &[]);
 
                     self.builder.switch_to_block(slow_blk);
+                    if name_str == "__async_suspend" {
+                        self.spill_promoted_regs();
+                    }
                     let d = self.ri(dst);
                     let (np, nl) = self.span_val(name);
                     let (ap, al) = self.reg_span_val(args);
@@ -86,10 +89,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
                     self.builder.switch_to_block(fast_blk);
                     if dst != src {
-                        if is_drop_free_primitive(self.reg_types, dst)
-                            && is_drop_free_primitive(self.reg_types, src)
-                        {
-                            emit_primitive_copy(self.builder, self.regs_base, dst, src);
+                        if dst <= self.max_reg && src <= self.max_reg {
+                            emit_value_copy(self.builder, self.regs_base, dst, src);
                         } else {
                             let d2 = self.ri(dst);
                             let s2 = self.ri(src);
@@ -102,6 +103,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
                     self.builder.switch_to_block(done_blk);
                     return Ok(());
+                }
+                if name_str == "__async_suspend" || name_str == "__await_task" {
+                    self.spill_promoted_regs();
                 }
                 let d = self.ri(dst);
                 let (np, nl) = self.span_val(name);

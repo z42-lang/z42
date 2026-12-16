@@ -23,6 +23,10 @@ pub(crate) const JIT_STATUS_INTERNAL_ERROR: u8 = 4;
 /// Native compiled function entry signature.
 pub(crate) type JitFn = unsafe extern "C" fn(frame: *mut NativeFrame, ctx: ThreadHandle) -> u8;
 
+/// Native compiled async-continuation resume entry signature (`site_idx` selects the post-suspend target).
+pub(crate) type JitResumeFn =
+    unsafe extern "C" fn(frame: *mut NativeFrame, ctx: ThreadHandle, site_idx: i32) -> u8;
+
 // ── Thread-local register pool ──────────────────────────────────────────────
 // Keeps JIT→JIT call frame allocation 100% in-crate (zero FFI calls for acquire/recycle).
 // Buffers are cleared to `AbiValue::NULL` before reuse; while active on the call stack,
@@ -307,6 +311,53 @@ pub(crate) unsafe fn enter_compiled(
     let jit_fn: JitFn = unsafe { core::mem::transmute(code) };
     let _ = unsafe { (rt.services.frame.push_frame)(ctx, func, &frame.0.regs) };
     let r = unsafe { jit_fn(&mut frame.0, ctx) };
+    unsafe { (rt.services.frame.pop_frame)(ctx) };
+    let outcome = if r == 0 {
+        NativeOutcome::Returned(frame.take_ret())
+    } else if r == JIT_STATUS_SUSPEND {
+        NativeOutcome::Suspended
+    } else if r == JIT_STATUS_INTERNAL_ERROR {
+        NativeOutcome::InternalError
+    } else {
+        NativeOutcome::Threw
+    };
+    frame.recycle();
+    outcome
+}
+
+/// Compiled native async-resume entry owned by a [`JitSlot`].
+pub(crate) struct ResumeEntry {
+    pub ptr: *const u8,
+    pub max_reg: usize,
+    pub func: FuncHandle,
+    /// Ordered `(resume_block, resume_instr)` table indexed by `site_idx`.
+    pub sites: Box<[(u32, u32)]>,
+}
+
+unsafe impl Send for ResumeEntry {}
+unsafe impl Sync for ResumeEntry {}
+
+impl ResumeEntry {
+    #[inline]
+    pub(crate) fn site_index(&self, resume_block: u32, resume_instr: u32) -> Option<i32> {
+        self.sites
+            .iter()
+            .position(|&(b, i)| b == resume_block && i == resume_instr)
+            .and_then(|idx| i32::try_from(idx).ok())
+    }
+}
+
+/// Native activation sequence for resuming an async continuation directly at `site_idx`.
+pub(crate) unsafe fn enter_compiled_resume(
+    rt: &JitRuntime,
+    ctx: ThreadHandle,
+    entry: &ResumeEntry,
+    mut frame: JitFrame,
+    site_idx: i32,
+) -> NativeOutcome {
+    let resume_fn: JitResumeFn = unsafe { core::mem::transmute(entry.ptr) };
+    let _ = unsafe { (rt.services.frame.push_frame)(ctx, entry.func, &frame.0.regs) };
+    let r = unsafe { resume_fn(&mut frame.0, ctx, site_idx) };
     unsafe { (rt.services.frame.pop_frame)(ctx) };
     let outcome = if r == 0 {
         NativeOutcome::Returned(frame.take_ret())

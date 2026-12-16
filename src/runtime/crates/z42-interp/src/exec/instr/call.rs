@@ -295,27 +295,43 @@ pub(super) unsafe fn exec_builtin(
     builtin_id: u32,
 ) -> StepResult {
     let name_str = unsafe { name.as_str() };
-    if unsafe { engine.services.has_async_cont(thread) } && name_str == "__async_suspend" {
-        let st = unsafe {
-            (engine.services.frame.capture_suspend)(
-                thread,
-                func,
-                block_idx as u32,
-                instr_idx as u32,
-                dst,
-                0,
-                args.ptr,
-                args.len,
-                frame.regs().as_ptr(),
-                frame.regs().len(),
-                frame.native.method_type_args,
-            )
-        };
-        return if st == ComponentStatus::SUSPENDED {
-            StepResult::Suspended
-        } else {
-            StepResult::InternalError
-        };
+    let is_async_suspend = name_str == "__async_suspend";
+    if is_async_suspend || name_str == "__sync_await" {
+        if !unsafe { engine.services.has_async_cont(thread) } {
+            if args.len == 1 && !args.ptr.is_null() {
+                let src = unsafe { *args.ptr };
+                if dst != src {
+                    let v = frame
+                        .regs()
+                        .get(src as usize)
+                        .copied()
+                        .unwrap_or(AbiValue::NULL);
+                    frame.set(dst, v);
+                }
+                return StepResult::Continue;
+            }
+        } else if is_async_suspend {
+            let st = unsafe {
+                (engine.services.frame.capture_suspend)(
+                    thread,
+                    func,
+                    block_idx as u32,
+                    instr_idx as u32,
+                    dst,
+                    0,
+                    args.ptr,
+                    args.len,
+                    frame.regs().as_ptr(),
+                    frame.regs().len(),
+                    frame.native.method_type_args,
+                )
+            };
+            return if st == ComponentStatus::SUSPENDED {
+                StepResult::Suspended
+            } else {
+                StepResult::InternalError
+            };
+        }
     }
 
     frame.ensure_reg(dst);

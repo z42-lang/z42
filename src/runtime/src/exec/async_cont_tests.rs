@@ -492,3 +492,213 @@ fn logical_stack_and_samples_include_only_active_async_parents() {
     vm.exec().pop_frame();
     assert!(vm.exec().logical_stack().is_empty());
 }
+
+#[cfg(feature = "jit")]
+#[test]
+fn jit_promoted_int_and_float_regs_survive_async_suspend_and_copy() {
+    use crate::zpkg::ir::reg_type::IrType;
+
+    // Function with typed I64 & F64 registers (promoted by 2C) plus Copy:
+    // r0 = 10L; r1 = r0 (Copy); r0 = r0 + r1 (20L);
+    // r2 = 2.5; r3 = r2 (Copy); r2 = r2 + r3 (5.0);
+    // r4 = __async_yield(); r5 = __async_suspend(r4);
+    // r0 = r0 + r1 (30L); r2 = r2 + r3 (7.5);
+    // r6 = (long)r2 (7L); r0 = r0 + r6 (37L); return r0.
+    let mut def = crate::zpkg::ir::Function {
+        name: "Demo.PromotedSuspend".to_string(),
+        param_count: 0,
+        ret_type: "long".to_string(),
+        exec_mode: ExecMode::Jit,
+        blocks: vec![BasicBlock {
+            label: "entry".into(),
+            instructions: vec![
+                Instruction::ConstI64 { dst: 0, val: 10 },
+                Instruction::Copy { dst: 1, src: 0 },
+                Instruction::Add { dst: 0, a: 0, b: 1 },
+                Instruction::ConstF64 { dst: 2, val: 2.5 },
+                Instruction::Copy { dst: 3, src: 2 },
+                Instruction::Add { dst: 2, a: 2, b: 3 },
+                Instruction::Builtin(Box::new(BuiltinInsn {
+                    dst: 4,
+                    name: "__async_yield".into(),
+                    args: Box::new([]),
+                })),
+                Instruction::Builtin(Box::new(BuiltinInsn {
+                    dst: 5,
+                    name: "__async_suspend".into(),
+                    args: Box::new([4]),
+                })),
+                Instruction::Add { dst: 0, a: 0, b: 1 },
+                Instruction::Add { dst: 2, a: 2, b: 3 },
+                Instruction::Convert { dst: 6, src: 2, to_tag: 0x05 },
+                Instruction::Add { dst: 0, a: 0, b: 6 },
+            ],
+            terminator: Terminator::Ret { reg: Some(0) },
+        }],
+        is_static: true,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 0,
+        params_from: 0xFF,
+        max_reg: 6,
+        cold: None,
+        reg_types: Box::new([
+            IrType::I64,
+            IrType::I64,
+            IrType::F64,
+            IrType::F64,
+            IrType::Unknown,
+            IrType::Unknown,
+            IrType::I64,
+        ]),
+        block_index: std::collections::HashMap::new(),
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    };
+    def.prepare();
+    let m = build_module(vec![Function::new(def)]);
+    let vm = VmContext::new();
+    unsafe {
+        crate::components::bridge::test_bind_execution(
+            &vm,
+            Some((crate::components::abi::JIT_COMPONENT, z42_jit::z42_jit_init)),
+        )
+        .expect("bind optimizing engine");
+    }
+    let tier = crate::exec::engine::install_optimizing_tier(
+        &vm,
+        &m,
+        crate::config::runtime_config().jit_config(),
+    )
+    .expect("install jit");
+    let out = tier
+        .invoke_entry(&vm, &m, &m.functions[0], &[])
+        .expect("invoke PromotedSuspend");
+    assert!(matches!(out, ExecOutcome::Suspended));
+    let resumed = super::block_on_continuation(&vm, &m).expect("resumes to completion");
+    assert!(
+        matches!(resumed, ExecOutcome::Returned(Some(Value::I64(37)))),
+        "expected 37 (30L + (long)7.5), got {resumed:?}"
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn jit_resume_entry_handles_multi_site_loop_and_re_suspend() {
+    use crate::zpkg::ir::reg_type::IrType;
+
+    // Loops `rounds` times (r0), suspending at TWO distinct __async_suspend sites per iteration
+    // so the Cranelift `Switch` (br_table) resume entry is exercised across both sites while
+    // keeping promoted integer accumulator (r1) and loop index (r2) intact across every resume.
+    let mut def = crate::zpkg::ir::Function {
+        name: "Demo.MultiSiteResume".to_string(),
+        param_count: 1,
+        ret_type: "long".to_string(),
+        exec_mode: ExecMode::Jit,
+        blocks: vec![
+            BasicBlock {
+                label: "entry".into(),
+                instructions: vec![
+                    Instruction::ConstI64 { dst: 1, val: 0 }, // acc
+                    Instruction::ConstI64 { dst: 2, val: 0 }, // i
+                    Instruction::ConstI64 { dst: 3, val: 1 }, // one
+                ],
+                terminator: Terminator::Br { label: "cond".into() },
+            },
+            BasicBlock {
+                label: "cond".into(),
+                instructions: vec![Instruction::Lt { dst: 4, a: 2, b: 0 }],
+                terminator: Terminator::BrCond {
+                    cond: 4,
+                    true_label: "body".into(),
+                    false_label: "exit".into(),
+                },
+            },
+            BasicBlock {
+                label: "body".into(),
+                instructions: vec![
+                    Instruction::Builtin(Box::new(BuiltinInsn {
+                        dst: 5,
+                        name: "__async_yield".into(),
+                        args: Box::new([]),
+                    })),
+                    Instruction::Builtin(Box::new(BuiltinInsn {
+                        dst: 6,
+                        name: "__async_suspend".into(),
+                        args: Box::new([5]),
+                    })),
+                    Instruction::Add { dst: 1, a: 1, b: 2 },
+                    Instruction::Builtin(Box::new(BuiltinInsn {
+                        dst: 5,
+                        name: "__async_yield".into(),
+                        args: Box::new([]),
+                    })),
+                    Instruction::Builtin(Box::new(BuiltinInsn {
+                        dst: 6,
+                        name: "__async_suspend".into(),
+                        args: Box::new([5]),
+                    })),
+                    Instruction::Add { dst: 2, a: 2, b: 3 },
+                    Instruction::Add { dst: 1, a: 1, b: 2 },
+                ],
+                terminator: Terminator::Br { label: "cond".into() },
+            },
+            BasicBlock {
+                label: "exit".into(),
+                instructions: vec![],
+                terminator: Terminator::Ret { reg: Some(1) },
+            },
+        ],
+        is_static: true,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 1,
+        params_from: 0xFF,
+        max_reg: 6,
+        cold: None,
+        reg_types: Box::new([
+            IrType::I64,
+            IrType::I64,
+            IrType::I64,
+            IrType::I64,
+            IrType::Bool,
+            IrType::Unknown,
+            IrType::Unknown,
+        ]),
+        block_index: std::collections::HashMap::new(),
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    };
+    def.prepare();
+    let m = build_module(vec![Function::new(def)]);
+    let vm = VmContext::new();
+    unsafe {
+        crate::components::bridge::test_bind_execution(
+            &vm,
+            Some((crate::components::abi::JIT_COMPONENT, z42_jit::z42_jit_init)),
+        )
+        .expect("bind optimizing engine");
+    }
+    let tier = crate::exec::engine::install_optimizing_tier(
+        &vm,
+        &m,
+        crate::config::runtime_config().jit_config(),
+    )
+    .expect("install jit");
+    // 5 iterations: for i in 0..5, acc += i + (i + 1) = sum(2i+1) = 25.
+    let out = tier
+        .invoke_entry(&vm, &m, &m.functions[0], &[Value::I64(5)])
+        .expect("invoke MultiSiteResume");
+    assert!(matches!(out, ExecOutcome::Suspended));
+    let compiled_before = vm.counters().jit_methods_compiled.load(std::sync::atomic::Ordering::Relaxed);
+    let resumed = super::block_on_continuation(&vm, &m).expect("resumes to completion");
+    let compiled_after = vm.counters().jit_methods_compiled.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(
+        matches!(resumed, ExecOutcome::Returned(Some(Value::I64(25)))),
+        "expected 25, got {resumed:?}"
+    );
+    assert!(
+        compiled_after > compiled_before,
+        "expected native resume_entry to compile during repeated resumes ({compiled_before} -> {compiled_after})"
+    );
+}

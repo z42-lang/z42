@@ -50,16 +50,32 @@ use predicates::*;
 use emit_int::*;
 use emit_fc::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EntryMode {
+    Normal,
+    Osr(usize),
+    AsyncResume,
+}
+
+fn is_suspend_builtin(instr: &IrInsn) -> bool {
+    if let IrInsn::Builtin { name, .. } = *instr {
+        let s = unsafe { name.as_str() };
+        s == "__async_suspend" || s == "__await_task"
+    } else {
+        false
+    }
+}
+
 pub(crate) fn translate_function(
     jit: &mut JITModule,
     helper_ids: &HelperIds,
     layout: &VmLayout,
     func: &IrFunction,
     func_id: FuncId,
-    osr_entry: Option<usize>,
+    entry_mode: EntryMode,
     debug_promote: bool,
     #[cfg(test)] body_len: &mut usize,
-) -> Result<(), String> {
+) -> Result<Vec<(u32, u32)>, String> {
     debug_assert_eq!(layout.value_stride, reg_access::VALUE_STRIDE);
 
     let func_name = unsafe { func.name.as_str() };
@@ -71,12 +87,28 @@ pub(crate) fn translate_function(
     if blocks.is_empty() {
         return Err(format!("JIT: function `{func_name}` has zero blocks"));
     }
-    if let Some(k) = osr_entry {
+    if let EntryMode::Osr(k) = entry_mode {
         if k >= blocks.len() {
             return Err(format!(
                 "JIT: OSR entry block {k} out of range (blocks={})",
                 blocks.len()
             ));
+        }
+    }
+
+    let mut resume_sites: Vec<(u32, u32)> = Vec::new();
+    if entry_mode == EntryMode::AsyncResume {
+        for (bi, block) in blocks.iter().enumerate() {
+            let start = block.insns_start as usize;
+            let end = start.saturating_add(block.insns_len as usize).min(insns.len());
+            for (local_i, instr) in insns[start..end].iter().enumerate() {
+                if is_suspend_builtin(instr) {
+                    resume_sites.push((bi as u32, (local_i + 1) as u32));
+                }
+            }
+        }
+        if resume_sites.is_empty() {
+            return Err(format!("JIT: async resume for `{func_name}` has zero suspend sites"));
         }
     }
 
@@ -91,6 +123,9 @@ pub(crate) fn translate_function(
     let mut cl_sig = jit.make_signature();
     cl_sig.params.push(AbiParam::new(ptr));
     cl_sig.params.push(AbiParam::new(ptr));
+    if entry_mode == EntryMode::AsyncResume {
+        cl_sig.params.push(AbiParam::new(types::I32));
+    }
     cl_sig.returns.push(AbiParam::new(types::I8));
 
     let mut ctx = Context::new();
@@ -101,16 +136,23 @@ pub(crate) fn translate_function(
 
     let cl_blocks: Vec<cranelift_codegen::ir::Block> =
         (0..blocks.len()).map(|_| builder.create_block()).collect();
+    let resume_after_blocks: Vec<cranelift_codegen::ir::Block> =
+        (0..resume_sites.len()).map(|_| builder.create_block()).collect();
 
-    let entry_blk = match osr_entry {
-        None => cl_blocks[0],
-        Some(_) => builder.create_block(),
+    let entry_blk = match entry_mode {
+        EntryMode::Normal => cl_blocks[0],
+        EntryMode::Osr(_) | EntryMode::AsyncResume => builder.create_block(),
     };
     builder.append_block_params_for_function_params(entry_blk);
     builder.switch_to_block(entry_blk);
 
     let frame_val = builder.block_params(entry_blk)[0];
     let ctx_val = builder.block_params(entry_blk)[1];
+    let site_idx_val = if entry_mode == EntryMode::AsyncResume {
+        Some(builder.block_params(entry_blk)[2])
+    } else {
+        None
+    };
 
     macro_rules! imp {
         ($id:expr) => {
@@ -212,11 +254,11 @@ pub(crate) fn translate_function(
     if debug_promote {
         let cnt = promoted.iter().filter(|&&p| p).count();
         eprintln!(
-            "[2C] {} promoted {}/{} int regs (osr={})",
+            "[2C] {} promoted {}/{} int regs (mode={:?})",
             func_name,
             cnt,
             promoted.len(),
-            osr_entry.is_some()
+            entry_mode
         );
     }
     if any_promoted {
@@ -252,12 +294,33 @@ pub(crate) fn translate_function(
         barrier.is_some(),
     );
 
-    if let Some(k) = osr_entry {
-        builder.ins().jump(cl_blocks[k], &[]);
+    match entry_mode {
+        EntryMode::Normal => {}
+        EntryMode::Osr(k) => {
+            builder.ins().jump(cl_blocks[k], &[]);
+        }
+        EntryMode::AsyncResume => {
+            if let Some(site_val) = site_idx_val {
+                if resume_after_blocks.len() == 1 {
+                    builder.ins().jump(resume_after_blocks[0], &[]);
+                } else {
+                    let default_blk = builder.create_block();
+                    let mut switch = cranelift_frontend::Switch::new();
+                    for (idx, &target_blk) in resume_after_blocks.iter().enumerate() {
+                        switch.set_entry(idx as u128, target_blk);
+                    }
+                    switch.emit(&mut builder, site_val, default_blk);
+                    builder.switch_to_block(default_blk);
+                    let four = builder.ins().iconst(types::I8, 4);
+                    builder.ins().return_(&[four]);
+                }
+            }
+        }
     }
 
+    let mut next_resume_site = 0usize;
     for (block_idx, block) in blocks.iter().enumerate() {
-        if block_idx != 0 || osr_entry.is_some() {
+        if block_idx != 0 || entry_mode != EntryMode::Normal {
             builder.switch_to_block(cl_blocks[block_idx]);
         }
 
@@ -296,6 +359,7 @@ pub(crate) fn translate_function(
             layout,
             barrier,
             promoted: &promoted,
+            max_reg: func.max_reg,
             cl_blocks: &cl_blocks,
             regs_base,
             frame_val,
@@ -484,6 +548,13 @@ pub(crate) fn translate_function(
                     return Err(format!("JIT: unsupported baseline-only opcode in `{func_name}`"));
                 }
             }
+            if entry_mode == EntryMode::AsyncResume && is_suspend_builtin(instr) {
+                let after_blk = resume_after_blocks[next_resume_site];
+                next_resume_site += 1;
+                cx.cache.flush(cx.builder, cx.regs_base);
+                cx.builder.ins().jump(after_blk, &[]);
+                cx.builder.switch_to_block(after_blk);
+            }
         }
         cx.tr_terminator(block.terminator)?;
     }
@@ -499,5 +570,5 @@ pub(crate) fn translate_function(
         *body_len = ctx.compiled_code().unwrap().code_buffer().len();
     }
     jit.clear_context(&mut ctx);
-    Ok(())
+    Ok(resume_sites)
 }

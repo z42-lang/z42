@@ -31,11 +31,19 @@ pub(super) fn instr_uses_int_cache(rt: &[IrType], instr: &IrInsn) -> bool {
             (src_ty.is_integer() || src_ty == IrType::F64) && (0x02..=0x09).contains(&to_tag)
         }
 
+        IrInsn::Copy { dst, src } => {
+            let dt = rt.get(dst as usize).copied().unwrap_or(IrType::Unknown);
+            let st = rt.get(src as usize).copied().unwrap_or(IrType::Unknown);
+            dt.is_integer() && st.is_integer()
+        }
+
         _ => false,
     }
 }
 
 /// Compute which integer / F64 registers can be promoted to Cranelift `Variable`s.
+/// Async suspend points (`__async_suspend` slow path and `__await_task`) materialize
+/// promoted registers into `frame.regs` before continuation capture.
 pub(super) fn compute_promotable_regs(
     rt: &[IrType],
     max_reg: usize,
@@ -47,18 +55,6 @@ pub(super) fn compute_promotable_regs(
     let mut ok = vec![false; n];
     if !enable {
         return ok;
-    }
-    for block in blocks {
-        let start = block.insns_start as usize;
-        let end = start.saturating_add(block.insns_len as usize).min(insns.len());
-        for instr in &insns[start..end] {
-            if let IrInsn::Builtin { name, .. } = *instr {
-                let s = unsafe { name.as_str() };
-                if s == "__async_suspend" || s == "__await_task" {
-                    return ok;
-                }
-            }
-        }
     }
     for r in 0..n {
         let t = rt.get(r).copied().unwrap_or(IrType::Unknown);
@@ -148,8 +144,18 @@ pub(super) fn compute_promotable_regs(
                 | I::StaticGet { dst, .. }
                 | I::StructAlloc { dst, .. } => disq.push(dst),
 
-                I::Copy { dst, src }
-                | I::Not { dst, src }
+                I::Copy { dst, src } => {
+                    let dt = rt.get(dst as usize).copied().unwrap_or(IrType::Unknown);
+                    let st = rt.get(src as usize).copied().unwrap_or(IrType::Unknown);
+                    if !((dt.is_integer() && st.is_integer())
+                        || (dt == IrType::F64 && st == IrType::F64))
+                    {
+                        disq.push(dst);
+                        disq.push(src);
+                    }
+                }
+
+                I::Not { dst, src }
                 | I::ToStr { dst, src }
                 | I::StructCopy { dst, src, .. }
                 | I::StructCopyDynamic { dst, src } => {
@@ -265,4 +271,65 @@ pub(super) fn compute_promotable_regs(
         }
     }
     ok
+}
+
+#[cfg(test)]
+mod analysis_tests {
+    use super::*;
+    use z42_abi::ir::{AbiStr, AbiU32Span};
+
+    #[test]
+    fn promotes_int_and_f64_across_async_suspend_await_task_and_typed_copy() {
+        let rt = [
+            IrType::I64,     // r0: promoted loop counter
+            IrType::I64,     // r1: promoted copy target
+            IrType::F64,     // r2: promoted float accumulator
+            IrType::F64,     // r3: promoted float copy target
+            IrType::Unknown, // r4: __async_suspend arg
+            IrType::Unknown, // r5: __async_suspend dst
+            IrType::I64,     // r6: disqualified (builtin arg)
+        ];
+        let suspend_args = [4u32];
+        let await_args = [6u32];
+        let insns = [
+            IrInsn::ConstI64 { dst: 0, val: 1 },
+            IrInsn::Copy { dst: 1, src: 0 },
+            IrInsn::Add { dst: 0, a: 0, b: 1 },
+            IrInsn::ConstF64 { dst: 2, val: 1.5 },
+            IrInsn::Copy { dst: 3, src: 2 },
+            IrInsn::Builtin {
+                dst: 5,
+                name: AbiStr::from_str("__async_suspend"),
+                args: AbiU32Span {
+                    ptr: suspend_args.as_ptr(),
+                    len: suspend_args.len(),
+                },
+                builtin_id: u32::MAX,
+            },
+            IrInsn::Builtin {
+                dst: 5,
+                name: AbiStr::from_str("__await_task"),
+                args: AbiU32Span {
+                    ptr: await_args.as_ptr(),
+                    len: await_args.len(),
+                },
+                builtin_id: u32::MAX,
+            },
+        ];
+        let blocks = [IrBlock {
+            insns_start: 0,
+            insns_len: insns.len() as u32,
+            terminator: IrTerm::RetVal { reg: 0 },
+        }];
+        let ok = compute_promotable_regs(&rt, 6, &blocks, &insns, true);
+        assert!(ok[0], "int counter should be promoted");
+        assert!(ok[1], "int Copy target should be promoted");
+        assert!(ok[2], "f64 accumulator should be promoted");
+        assert!(ok[3], "f64 Copy target should be promoted");
+        assert!(!ok[4], "suspend arg must stay in frame.regs");
+        assert!(!ok[5], "suspend dst must stay in frame.regs");
+        assert!(!ok[6], "await_task arg must stay in frame.regs");
+        assert!(instr_uses_int_cache(&rt, &insns[1]));
+        assert!(!instr_uses_int_cache(&rt, &insns[4]));
+    }
 }

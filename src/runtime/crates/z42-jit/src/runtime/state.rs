@@ -15,7 +15,7 @@ use z42_abi::types::{
 use crate::compiler::LazyCompiler;
 use crate::helpers;
 
-use super::frame::{call_entry, enter_compiled, FnEntry, JitFrame};
+use super::frame::{call_entry, enter_compiled, enter_compiled_resume, FnEntry, JitFrame, ResumeEntry};
 use super::seg_table::SparseSegTable;
 use super::services::ServiceBundle;
 
@@ -26,6 +26,9 @@ pub(crate) struct JitSlot {
     entry: OnceLock<FnEntry>,
     count: AtomicU32,
     state: AtomicU8,
+    resume_entry: OnceLock<ResumeEntry>,
+    resume_count: AtomicU32,
+    resume_state: AtomicU8,
 }
 
 impl Default for JitSlot {
@@ -34,6 +37,9 @@ impl Default for JitSlot {
             entry: OnceLock::new(),
             count: AtomicU32::new(0),
             state: AtomicU8::new(SLOT_UNTRIED),
+            resume_entry: OnceLock::new(),
+            resume_count: AtomicU32::new(0),
+            resume_state: AtomicU8::new(SLOT_UNTRIED),
         }
     }
 }
@@ -462,6 +468,112 @@ impl JitRuntime {
         *out_outcome = unsafe { outcome.into_abi_outcome(self, ctx) };
         AbiTryStatus::Handled
     }
+
+    #[inline]
+    fn resolve_resume_entry(&self, ctx: ThreadHandle, id: usize) -> Option<&ResumeEntry> {
+        if let Some(e) = self.slots.get(id).and_then(|s| s.resume_entry.get()) {
+            return Some(e);
+        }
+        self.resolve_resume_slow(ctx, id)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn resolve_resume_slow(&self, ctx: ThreadHandle, id: usize) -> Option<&ResumeEntry> {
+        let slot = self.slots.get_or_init(id)?;
+        if let Some(e) = slot.resume_entry.get() {
+            return Some(e);
+        }
+        if slot.resume_state.load(Ordering::Relaxed) == SLOT_REJECTED {
+            return None;
+        }
+        let thr = self.jit_threshold.min(2);
+        let n = slot.resume_count.fetch_add(1, Ordering::Relaxed) + 1;
+        if n < thr {
+            return None;
+        }
+        let func = self.fn_of(ctx, id)?;
+        let mut info = empty_func_info(self.services.layout.unresolved_token);
+        let prep_st = unsafe {
+            (self.services.dispatch.prepare_jit_unit)(ctx, self.module, func, &mut info)
+        };
+        if prep_st != ComponentStatus::OK {
+            slot.resume_state.store(SLOT_REJECTED, Ordering::Relaxed);
+            return None;
+        }
+        let mut guard = match self.lazy.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return slot.resume_entry.get(),
+        };
+        if slot.resume_entry.get().is_none() {
+            if slot.resume_state.load(Ordering::Relaxed) == SLOT_REJECTED {
+                return None;
+            }
+            let t0 = std::time::Instant::now();
+            match compile_resume_under_lock(&self.services, self.module, ctx, func, &mut guard) {
+                Ok((code_ptr, sites)) => {
+                    let entry = ResumeEntry {
+                        ptr: code_ptr,
+                        max_reg: info.max_reg as usize,
+                        func,
+                        sites,
+                    };
+                    let _ = slot.resume_entry.set(entry);
+                    unsafe {
+                        (self.services.frame.record_compile_stats)(
+                            ctx,
+                            1,
+                            t0.elapsed().as_micros() as u64,
+                        );
+                    }
+                }
+                Err(_) => {
+                    slot.resume_state.store(SLOT_REJECTED, Ordering::Relaxed);
+                    return None;
+                }
+            }
+        }
+        drop(guard);
+        slot.resume_entry.get()
+    }
+
+    pub(crate) unsafe fn try_resume_frame(
+        &self,
+        ctx: ThreadHandle,
+        func: FuncHandle,
+        resume_block: u32,
+        resume_instr: u32,
+        state: &AbiOsrState,
+        out_outcome: &mut AbiExecOutcome,
+    ) -> AbiTryStatus {
+        if state.has_ref_writebacks != 0 {
+            return AbiTryStatus::Fallthrough;
+        }
+        let Some(id) = self.id_of_func(ctx, func) else {
+            return AbiTryStatus::Fallthrough;
+        };
+        let Some(entry) = self.resolve_resume_entry(ctx, id) else {
+            return AbiTryStatus::Fallthrough;
+        };
+        let Some(site_idx) = entry.site_index(resume_block, resume_instr) else {
+            return AbiTryStatus::Fallthrough;
+        };
+        let regs_slice = if state.regs_ptr.is_null() || state.regs_len == 0 {
+            &[]
+        } else {
+            unsafe { core::slice::from_raw_parts(state.regs_ptr, state.regs_len) }
+        };
+        if regs_slice.len() > entry.max_reg + 1 {
+            return AbiTryStatus::Fallthrough;
+        }
+        let mut frame = JitFrame::from_values(entry.max_reg, regs_slice);
+        frame.0.frame_id = state.frame_id;
+        frame.0.method_type_args = state.method_type_args;
+        let outcome = unsafe { enter_compiled_resume(self, ctx, entry, frame, site_idx) };
+        *out_outcome = unsafe { outcome.into_abi_outcome(self, ctx) };
+        AbiTryStatus::Handled
+    }
 }
 
 fn empty_func_info(unresolved: u32) -> AbiJitFuncInfo {
@@ -493,6 +605,26 @@ fn compile_under_lock(
         return Err(format!("lower_for_jit failed: status {}", st.0));
     }
     let res = compiler.compile_fn(&lowered.ir, osr_entry);
+    unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
+    res
+}
+
+fn compile_resume_under_lock(
+    services: &ServiceBundle,
+    module: ModuleHandle,
+    ctx: ThreadHandle,
+    func: FuncHandle,
+    compiler: &mut LazyCompiler,
+) -> Result<(*const u8, Box<[(u32, u32)]>), String> {
+    let mut lowered = AbiLoweredIr {
+        handle: core::ptr::null_mut(),
+        ir: IrFunction::EMPTY,
+    };
+    let st = unsafe { (services.dispatch.lower_for_jit)(ctx, module, func, &mut lowered) };
+    if st != ComponentStatus::OK || lowered.handle.is_null() {
+        return Err(format!("lower_for_jit failed: status {}", st.0));
+    }
+    let res = compiler.compile_resume_fn(&lowered.ir);
     unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
     res
 }

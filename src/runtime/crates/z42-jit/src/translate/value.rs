@@ -101,10 +101,20 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 self.check(ret);
             }
             IrInsn::Copy { dst, src } => {
-                if is_drop_free_primitive(self.reg_types, dst)
-                    && is_drop_free_primitive(self.reg_types, src)
+                let dt = self.reg_types.get(dst as usize).copied().unwrap_or(IrType::Unknown);
+                let st = self.reg_types.get(src as usize).copied().unwrap_or(IrType::Unknown);
+                if dt.is_integer() && st.is_integer() {
+                    let v = load_int(self.builder, self.cache, self.promoted, self.regs_base, src);
+                    store_int(self.builder, self.cache, self.promoted, dst, v);
+                } else if dt == IrType::F64
+                    && st == IrType::F64
+                    && (self.promoted.get(dst as usize).copied().unwrap_or(false)
+                        || self.promoted.get(src as usize).copied().unwrap_or(false))
                 {
-                    emit_primitive_copy(self.builder, self.regs_base, dst, src);
+                    let v = load_f64(self.builder, self.promoted, self.regs_base, src);
+                    store_f64(self.builder, self.promoted, self.regs_base, dst, v);
+                } else if dst <= self.max_reg && src <= self.max_reg {
+                    emit_value_copy(self.builder, self.regs_base, dst, src);
                 } else {
                     let d = self.ri(dst);
                     let s = self.ri(src);

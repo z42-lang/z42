@@ -251,6 +251,35 @@ impl BaselineTier {
             len: meta.method_type_args.len(),
         };
         let _mod_guard = ActiveModuleGuard::enter(ctx, module);
+        if is_throw == 0 && meta.return_sret_reg().is_none() {
+            #[cfg(feature = "debugger-hooks")]
+            let debug_active = super::debug::debugger_backend(ctx).is_some_and(|d| d.is_enabled());
+            #[cfg(not(feature = "debugger-hooks"))]
+            let debug_active = false;
+            if !debug_active {
+                if let Some(tier) = ctx
+                    .core()
+                    .exec()
+                    .engines
+                    .tier()
+                    .and_then(super::TierApi::backend::<super::tier::OptimizingTier>)
+                {
+                    if std::ptr::eq(tier.module_ptr(), module) {
+                        if let Some(res) = tier.try_resume_frame(
+                            ctx,
+                            func,
+                            start_block,
+                            start_instr,
+                            &regs,
+                            frame_id,
+                            mta,
+                        ) {
+                            return res;
+                        }
+                    }
+                }
+            }
+        }
         let mut out = z42_abi::types::AbiExecOutcome::VOID;
         let st = unsafe {
             (self.api.resume_frame)(
