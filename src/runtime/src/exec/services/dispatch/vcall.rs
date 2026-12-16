@@ -177,6 +177,10 @@ unsafe fn invoke_vcall_local(
                 || module,
             ) {
                 Ok(v) => {
+                    #[cfg(feature = "interp")]
+                    if ctx.exec().has_async_cont() {
+                        return 2;
+                    }
                     if let Some(slot) = unsafe { native_regs_mut(frame) }.get_mut(dst as usize) {
                         *slot = v.unwrap_or(Value::Null);
                     }
@@ -223,7 +227,7 @@ unsafe fn invoke_vcall_local(
                     *slot = Value::Null;
                 }
             }
-            0
+            2
         }
         Ok(ExecOutcome::Thrown(exc)) => {
             ctx.exec().set_exception(exc);
@@ -442,6 +446,10 @@ pub(super) unsafe extern "C" fn vcall_interp(
                                 || module,
                             ) {
                                 Ok(ret) => {
+                                    #[cfg(feature = "interp")]
+                                    if ctx.exec().has_async_cont() {
+                                        return 2;
+                                    }
                                     native_regs_mut(frame)[dst as usize] =
                                         ret.unwrap_or(Value::Null);
                                     0
@@ -486,7 +494,7 @@ pub(super) unsafe extern "C" fn vcall_interp(
                                         if !matches!(dst_slot, Value::StructRef { .. }) {
                                             *dst_slot = Value::Null;
                                         }
-                                        0
+                                        2
                                     }
                                     Ok(ExecOutcome::Thrown(exc)) => {
                                         ctx.exec().set_exception(exc);

@@ -276,7 +276,7 @@ impl NativeOutcome {
                         *slot = AbiValue::NULL;
                     }
                 }
-                0
+                JIT_STATUS_SUSPEND
             }
             NativeOutcome::Threw => 1,
             NativeOutcome::InternalError => JIT_STATUS_INTERNAL_ERROR,

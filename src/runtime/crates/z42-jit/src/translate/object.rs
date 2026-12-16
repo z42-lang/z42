@@ -238,6 +238,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             )
         };
         let ret = self.builder.inst_results(inst)[0];
-        self.check(ret);
+        self.check_call_site(ret, dst);
     }
 }

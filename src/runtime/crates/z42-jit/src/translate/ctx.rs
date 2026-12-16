@@ -72,6 +72,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_call: FuncRef,
     pub(super) hr_call_mta: FuncRef,
     pub(super) hr_builtin: FuncRef,
+    pub(super) hr_capture_direct_suspend: FuncRef,
     pub(super) hr_native_module: FuncRef,
     pub(super) hr_array_new: FuncRef,
     pub(super) hr_array_new_lit: FuncRef,
@@ -110,6 +111,8 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_convert: FuncRef,
     pub(super) hr_check_safepoint_slow: FuncRef,
     pub(super) hr_fatal_pending: FuncRef,
+    pub(super) local_i: usize,
+    pub(super) next_is_legacy_suspend: bool,
 }
 
 impl<'a, 'b> TxCtx<'a, 'b> {
@@ -186,6 +189,52 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.switch_to_block(susp_blk);
         let two = self.builder.ins().iconst(types::I8, 2);
         self.builder.ins().return_(&[two]);
+        self.builder.switch_to_block(err_or_catch_blk);
+        let is_internal = self.builder.ins().icmp_imm_s(IntCC::Equal, ret, 4);
+        let internal_blk = self.builder.create_block();
+        let catch_blk = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(is_internal, internal_blk, &[], catch_blk, &[]);
+        self.builder.switch_to_block(internal_blk);
+        let four = self.builder.ins().iconst(types::I8, 4);
+        self.builder.ins().return_(&[four]);
+        self.builder.switch_to_block(catch_blk);
+        self.dispatch_to_catch_or_return(self.hr_install_catch);
+        self.builder.switch_to_block(ok_blk);
+    }
+
+    /// Check status returned by `Call`, `VCall`, `CallIndirect`, or non-legacy `Builtin`.
+    /// When `next_is_legacy_suspend` is true, status `2` falls through to the adjacent
+    /// `__async_suspend`/`__sync_await`; otherwise the cold `ret == 2` block spills promoted
+    /// registers and captures the frame directly before unwinding with `JIT_STATUS_SUSPEND`.
+    #[inline]
+    pub(super) fn check_call_site(&mut self, ret: Value, dst: u32) {
+        let ok_blk = self.builder.create_block();
+        let exc_blk = self.builder.create_block();
+        self.builder.ins().brif(ret, exc_blk, &[], ok_blk, &[]);
+        self.builder.switch_to_block(exc_blk);
+        let is_suspend = self.builder.ins().icmp_imm_s(IntCC::Equal, ret, 2);
+        let susp_blk = self.builder.create_block();
+        let err_or_catch_blk = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(is_suspend, susp_blk, &[], err_or_catch_blk, &[]);
+        self.builder.switch_to_block(susp_blk);
+        if self.next_is_legacy_suspend {
+            self.builder.ins().jump(ok_blk, &[]);
+        } else {
+            self.spill_promoted_regs();
+            let b_val = self.builder.ins().iconst(types::I32, self.block_idx as i64);
+            let i_val = self.builder.ins().iconst(types::I32, self.local_i as i64);
+            let d_val = self.ri(dst);
+            let inst = self.builder.ins().call(
+                self.hr_capture_direct_suspend,
+                &[self.frame_val, self.ctx_val, b_val, i_val, d_val],
+            );
+            let cap_rc = self.builder.inst_results(inst)[0];
+            self.builder.ins().return_(&[cap_rc]);
+        }
         self.builder.switch_to_block(err_or_catch_blk);
         let is_internal = self.builder.ins().icmp_imm_s(IntCC::Equal, ret, 4);
         let internal_blk = self.builder.create_block();

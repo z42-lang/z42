@@ -439,7 +439,14 @@ unsafe extern "C" fn capture_suspend(
         let Some(ctx) = (unsafe { vm_ref(thread) }) else {
             return ComponentStatus::INVALID_ARGUMENT;
         };
-        let Some(func) = (unsafe { func.cast::<Function>().as_ref() }) else {
+        let func = if let Some(f) = unsafe { func.cast::<Function>().as_ref() } {
+            f
+        } else if let Some((func_ptr, _)) = ctx.exec().top_vm_frame_site() {
+            let Some(f) = (unsafe { func_ptr.as_ref() }) else {
+                return ComponentStatus::INVALID_ARGUMENT;
+            };
+            f
+        } else {
             return ComponentStatus::INVALID_ARGUMENT;
         };
         let arg_regs: &[u32] = if args_ptr.is_null() || args_len == 0 {
@@ -453,11 +460,13 @@ unsafe extern "C" fn capture_suspend(
             unsafe { core::slice::from_raw_parts(regs_ptr.cast::<Value>(), regs_len) }
         };
         let mta_slice = unsafe { opaque_mta(mta) };
-        let (suspension, stamp) = if is_await_task != 0 {
-            (crate::exec::async_cont::Suspension::AwaitTask, u32::MAX)
-        } else {
-            let pc = ctx.exec().top_vm_frame_site().map_or(u32::MAX, |(_, pc)| pc);
-            (crate::exec::async_cont::Suspension::Call(arg_regs), pc)
+        let (suspension, stamp) = match is_await_task {
+            1 => (crate::exec::async_cont::Suspension::AwaitTask, u32::MAX),
+            2 => (crate::exec::async_cont::Suspension::DirectCall, u32::MAX),
+            _ => {
+                let pc = ctx.exec().top_vm_frame_site().map_or(u32::MAX, |(_, pc)| pc);
+                (crate::exec::async_cont::Suspension::Call(arg_regs), pc)
+            }
         };
         match crate::exec::async_cont::capture_frame(
             ctx,
