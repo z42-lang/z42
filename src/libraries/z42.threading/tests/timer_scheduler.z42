@@ -23,7 +23,7 @@ void test_new_earlier_deadline_wakes_existing_wait() {
 void test_blocked_callback_does_not_block_another_timer() {
     bool[] entered = new bool[1]; bool[] finished = new bool[1];
     Channel<int> release = new Channel<int>(1);
-    Timer first = Timer.StartOnce(0, () => { entered[0] = true; release.Recv(); finished[0] = true; });
+    Timer first = Timer.StartOnce(0, () => { entered[0] = true; sync release.Recv(); finished[0] = true; });
     bool started = awaitFlag(entered);
     Timer second = Timer.StartOnce(0, () => { release.TrySend(1); });
     bool progressed = awaitFlag(finished);
@@ -39,12 +39,12 @@ void test_many_waiting_callbacks_can_all_enter() {
     Channel<int> release = new Channel<int>(count);
     Timer[] timers = new Timer[count];
     for (int i = 0; i < count; i++) {
-        timers[i] = Timer.StartOnce(0, () => { entered.Send(1); release.Recv(); });
+        timers[i] = Timer.StartOnce(0, () => { sync entered.Send(1); sync release.Recv(); });
     }
     int seen = 0;
     for (int i = 0; i < 1000 && seen < count; i++) {
-        object[] result = entered.TryRecv();
-        if ((long)result[0] == 0) { seen = seen + 1; } else { Thread.Sleep(5); }
+        int val = 0;
+        if (entered.TryRecv(ref val)) { seen = seen + 1; } else { Thread.Sleep(5); }
     }
     for (int i = 0; i < count; i++) { release.TrySend(1); }
     for (int i = 0; i < count; i++) { timers[i].StopAndJoin(); }
@@ -60,7 +60,7 @@ void test_periodic_delay_starts_after_completion_without_overlap() {
         calls[0] = calls[0] + 1;
         if (calls[0] == 1) {
             entered[0] = true;
-            release.Recv();
+            sync release.Recv();
             stamps[0] = Clock.MonoNanos();
         } else if (calls[0] == 2) { stamps[1] = Clock.MonoNanos(); second[0] = true; }
     });

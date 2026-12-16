@@ -60,7 +60,7 @@ Channel<Box> fillChannel(int n) {
     var ch = new Channel<Box>(16);
     int i = 0;
     while (i < n) {
-        ch.Send(mk((long)(1000 + i)));
+        sync ch.Send(mk((long)(1000 + i)));
         i = i + 1;
     }
     return ch;
@@ -72,7 +72,7 @@ void test_channel_queued_values_survive_collection() {
     collectHard();
     int j = 0;
     while (j < 8) {
-        assertBox(ch.Recv(), (long)(1000 + j));
+        assertBox(sync ch.Recv(), (long)(1000 + j));
         j = j + 1;
     }
 }
@@ -81,7 +81,7 @@ Channel<Box> fillUnbounded(int n) {
     var ch = new Channel<Box>();
     int i = 0;
     while (i < n) {
-        ch.Send(mk((long)(2000 + i)));
+        sync ch.Send(mk((long)(2000 + i)));
         i = i + 1;
     }
     return ch;
@@ -93,7 +93,7 @@ void test_unbounded_channel_queued_values_survive_collection() {
     collectHard();
     int j = 0;
     while (j < 40) {
-        assertBox(ch.Recv(), (long)(2000 + j));
+        assertBox(sync ch.Recv(), (long)(2000 + j));
         j = j + 1;
     }
 }
@@ -107,12 +107,12 @@ void test_mutex_value_survives_collection() {
     Mutex<Box> m = mkMutex();
     collectHard();
     Seen.Got = null;
-    m.Lock((Box b) => { Seen.Got = b; return b; });
+    sync m.Lock((Box b) => { Seen.Got = b; return b; });
     assertBox(Seen.Got, 7);
 }
 
 void replaceMutexValue(Mutex<Box> m) {
-    m.Lock((Box b) => mk(8));
+    sync m.Lock((Box b) => mk(8));
 }
 
 [Test]
@@ -121,7 +121,7 @@ void test_mutex_stored_value_survives_collection() {
     replaceMutexValue(m);
     collectHard();
     Seen.Got = null;
-    m.Lock((Box b) => { Seen.Got = b; return b; });
+    sync m.Lock((Box b) => { Seen.Got = b; return b; });
     assertBox(Seen.Got, 8);
 }
 
@@ -134,7 +134,7 @@ void test_rwlock_value_survives_collection_read() {
     RwLock<Box> rw = mkRw();
     collectHard();
     Seen.Got = null;
-    rw.Read((Box b) => { Seen.Got = b; });
+    sync rw.Read((Box b) => { Seen.Got = b; });
     assertBox(Seen.Got, 9);
 }
 
@@ -143,12 +143,12 @@ void test_rwlock_value_survives_collection_write() {
     RwLock<Box> rw = mkRw();
     collectHard();
     Seen.Got = null;
-    rw.Write((Box b) => { Seen.Got = b; return b; });
+    sync rw.Write((Box b) => { Seen.Got = b; return b; });
     assertBox(Seen.Got, 9);
 }
 
 void replaceRwValue(RwLock<Box> rw) {
-    rw.Write((Box b) => mk(10));
+    sync rw.Write((Box b) => mk(10));
 }
 
 [Test]
@@ -157,7 +157,7 @@ void test_rwlock_stored_value_survives_collection() {
     replaceRwValue(rw);
     collectHard();
     Seen.Got = null;
-    rw.Read((Box b) => { Seen.Got = b; });
+    sync rw.Read((Box b) => { Seen.Got = b; });
     assertBox(Seen.Got, 10);
 }
 

@@ -1,0 +1,252 @@
+// requires-caps: threads
+namespace Z42ThreadingAsyncSyncPrimitivesTests;
+
+using Std.Threading;
+using Std.Harness;
+
+[Test]
+void test_async_mutex_contention_and_try_lock() {
+    sync _runAsyncMutex();
+}
+
+async void _runAsyncMutex() {
+    var m = new Mutex<int>(0);
+    Assert.True(m.TryLock((int v) => v + 10));
+    Assert.Equal(10, await m.Read<int>((int v) => v));
+    int prev = await m.Update<int>((int v) => (v + 5, v));
+    Assert.Equal(10, prev);
+    Assert.Equal(15, await m.Read<int>((int v) => v));
+
+    {
+        using var scope = Task.Scope();
+        int i = 0;
+        while (i < 8) {
+            scope.Spawn(async () => {
+                int k = 0;
+                while (k < 25) {
+                    await m.Lock((int v) => v + 1);
+                    await Task.Yield();
+                    k = k + 1;
+                }
+            });
+            i = i + 1;
+        }
+    }
+    Assert.Equal(15 + 8 * 25, await m.Read<int>((int v) => v));
+}
+
+[Test]
+void test_async_rwlock_read_result_and_update() {
+    sync _runAsyncRwLock();
+}
+
+async void _runAsyncRwLock() {
+    var rw = new RwLock<int>(10);
+    int r0 = await rw.Read<int>((int v) => v * 2);
+    Assert.Equal(20, r0);
+    int oldVal = await rw.Update<int>((int v) => (v + 7, v));
+    Assert.Equal(10, oldVal);
+    Assert.Equal(17, await rw.Read<int>((int v) => v));
+
+    {
+        using var scope = Task.Scope();
+        int i = 0;
+        while (i < 4) {
+            scope.Spawn(async () => {
+                int k = 0;
+                while (k < 10) {
+                    await rw.Write((int v) => v + 1);
+                    int seen = await rw.Read<int>((int v) => v);
+                    Assert.True(seen >= 18);
+                    k = k + 1;
+                }
+            });
+            i = i + 1;
+        }
+    }
+    Assert.Equal(17 + 40, await rw.Read<int>((int v) => v));
+}
+
+[Test]
+void test_async_channel_foreach_metadata_and_try_recv() {
+    sync _runAsyncChannel();
+}
+
+async void _runAsyncChannel() {
+    var ch = new Channel<int>(2);
+    Assert.Equal(2, ch.Capacity());
+    Assert.Equal(0, ch.Count());
+    Assert.True(!ch.IsClosed());
+
+    int emptyVal = -1;
+    Assert.True(!ch.TryRecv(ref emptyVal));
+
+    Assert.True(ch.TrySend(100));
+    Assert.Equal(1, ch.Count());
+    int got = 0;
+    Assert.True(ch.TryRecv(ref got));
+    Assert.Equal(100, got);
+    Assert.Equal(0, ch.Count());
+
+    int sum = 0;
+    {
+        using var scope = Task.Scope();
+        scope.Spawn(async () => {
+            int i = 1;
+            while (i <= 10) {
+                await ch.Send(i);
+                i = i + 1;
+            }
+            ch.Close();
+        });
+
+        foreach (int item in ch) {
+            sum = sum + item;
+        }
+    }
+    Assert.Equal(55, sum);
+    Assert.True(ch.IsClosed());
+    Assert.Equal(0, ch.Count());
+}
+
+[Test]
+void test_selector_disable_disarm_stop_and_try_wait() {
+    sync _runSelectorControls();
+}
+
+async void _runSelectorControls() {
+    var c1 = new Channel<int>(4);
+    var c2 = new Channel<int>(4);
+    var sel = new Selector();
+    var r1 = sel.Recv(c1);
+    var r2 = sel.Recv(c2);
+    var s2 = sel.Send(c2);
+    var tm = sel.After(5000);
+    tm.Stop();
+
+    Assert.Equal(-1, sel.TryWait());
+
+    c1.Close();
+    Assert.Equal(r1.CaseId, sel.TryWait());
+    Assert.True(r1.IsClosed());
+
+    // 禁用已关闭的 r1 后不再反复触发，转而等待 c2。
+    r1.Disable();
+    Assert.True(!r1.IsEnabled());
+    Assert.Equal(-1, sel.TryWait());
+
+    s2.Arm(42);
+    Assert.True(s2.IsArmed());
+    s2.Disarm();
+    Assert.True(!s2.IsArmed());
+    Assert.Equal(-1, sel.TryWait());
+
+    Assert.True(c2.TrySend(77));
+    int hit = await sel.Wait();
+    Assert.Equal(r2.CaseId, hit);
+    Assert.Equal(77, r2.Value());
+
+    r1.Enable();
+    Assert.True(r1.IsEnabled());
+}
+
+[Test]
+void test_semaphore_limits_concurrency_and_supports_timeout() {
+    sync _runSemaphore();
+}
+
+async void _runSemaphore() {
+    var sem = new Semaphore(2, 2);
+    Assert.Equal(2, sem.CurrentCount());
+    Assert.True(sem.TryWait());
+    Assert.True(sem.TryWait());
+    Assert.True(!sem.TryWait());
+    Assert.True(!await sem.Wait(15));
+    sem.Release(2);
+    Assert.Equal(2, sem.CurrentCount());
+
+    var active = new AtomicInt(0);
+    var maxSeen = new AtomicInt(0);
+    var completed = new AtomicInt(0);
+
+    {
+        using var scope = Task.Scope();
+        int i = 0;
+        while (i < 6) {
+            scope.Spawn(async () => {
+                await sem.Wait();
+                try {
+                    int cur = active.Increment();
+                    while (true) {
+                        int prevMax = maxSeen.Load();
+                        if (cur <= prevMax) { break; }
+                        if (maxSeen.CompareExchange(prevMax, cur) == prevMax) { break; }
+                    }
+                    await Task.Delay(15);
+                    completed.Increment();
+                } finally {
+                    active.Decrement();
+                    sem.Release();
+                }
+            });
+            i = i + 1;
+        }
+    }
+    Assert.Equal(6, completed.Load());
+    Assert.True(maxSeen.Load() <= 2);
+    Assert.Equal(2, sem.CurrentCount());
+}
+
+[Test]
+void test_atomics_interlocked_and_thread_metadata() {
+    Assert.True(Thread.ProcessorCount() >= 1);
+    long mainTid = Thread.CurrentThreadId();
+    Assert.True(mainTid >= 1L);
+    Assert.Equal(mainTid, Thread.CurrentThreadId());
+
+    var ai = new AtomicInt(0);
+    var al = new AtomicLong(10L);
+    var ab = new AtomicBool(false);
+
+    Assert.Equal(false, ab.CompareExchange(false, true));
+    Assert.Equal(true, ab.Load());
+    Assert.Equal(true, ab.Exchange(false));
+    Assert.Equal(false, ab.Load());
+
+    Assert.Equal(11L, Interlocked.Increment(al));
+    Assert.Equal(10L, Interlocked.Decrement(al));
+    Assert.Equal(15L, Interlocked.Add(al, 5L));
+    Assert.Equal(15L, Interlocked.CompareExchange(al, 99L, 15L));
+    Assert.Equal(99L, Interlocked.Read(al));
+
+    var workerTid = new AtomicLong(0L);
+    Thread t1 = Thread.Start(() => {
+        workerTid.Store(Thread.CurrentThreadId());
+        int k = 0;
+        while (k < 200) {
+            ai.Increment();
+            k = k + 1;
+        }
+    });
+    Thread t2 = Thread.Start(() => {
+        int k = 0;
+        while (k < 200) {
+            Interlocked.Increment(ai);
+            k = k + 1;
+        }
+    });
+    t1.Join();
+    t2.Join();
+    Assert.Equal(400, ai.Load());
+    Assert.True(workerTid.Load() >= 1L && workerTid.Load() != mainTid);
+}
+
+[Test]
+void test_thread_join_timeout() {
+    Thread slow = Thread.Start(() => {
+        Thread.Sleep(80);
+    });
+    // 极短超时返回 false，且不消耗句柄，后续可继续 Join 成功。
+    Assert.True(!slow.Join(1));
+    Assert.True(slow.Join(2000));
+}

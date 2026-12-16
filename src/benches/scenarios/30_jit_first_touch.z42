@@ -40,14 +40,14 @@ int Call(int id, int x) {
 }
 
 long Batch(int width, bool same, bool prime) {
-    for (int i = 0; i < width; i++) { Shared.Ready.Recv(); }
+    for (int i = 0; i < width; i++) { sync Shared.Ready.Recv(); }
     long start = Clock.MonoNanos();
-    for (int i = 0; i < width; i++) { Shared.Start.Send(prime ? -1 : (same ? 0 : i)); }
+    for (int i = 0; i < width; i++) { sync Shared.Start.Send(prime ? -1 : (same ? 0 : i)); }
     int sum = 0;
-    for (int i = 0; i < width; i++) { sum += Shared.Done.Recv(); }
+    for (int i = 0; i < width; i++) { sum += sync Shared.Done.Recv(); }
     long elapsed = Clock.MonoNanos() - start;
     // A fast worker must not consume another worker's dispatch in this round.
-    for (int i = 0; i < width; i++) { Shared.Release.Send(1); }
+    for (int i = 0; i < width; i++) { sync Shared.Release.Send(1); }
     if (sum != 22 * width) { throw new Exception("wrong batch checksum"); }
     return elapsed;
 }
@@ -67,10 +67,10 @@ void Main() {
     for (int i = 0; i < n; i++) {
         workers[i] = Thread.Start(() => {
             for (int round = 0; round < 4; round++) {
-                Shared.Ready.Send(1);
-                int id = Shared.Start.Recv();
-                Shared.Done.Send(Call(id, Call(id, 2)));
-                Shared.Release.Recv();
+                sync Shared.Ready.Send(1);
+                int id = sync Shared.Start.Recv();
+                sync Shared.Done.Send(Call(id, Call(id, 2)));
+                sync Shared.Release.Recv();
             }
         });
     }

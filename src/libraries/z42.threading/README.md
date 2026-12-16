@@ -2,9 +2,9 @@
 
 ## 职责
 
-提供 OS 线程原语（`Thread.Start(Action) / Join()`）、基于 Task-aware `MonitorNative` 的跨线程/跨任务同步原语（`Mutex<T>` / `RwLock<T>` / `Channel<T>`）、以及 `AsyncRuntime2` 结构化并发任务体系（`Task` / `Task<T>` / `TaskScope` / `ScopeGuard` / `TaskLocal<T>` / `TaskPromise<T>` / 四象限组合子 / `Cancellation` & `CancellationSource` / `Selector`）。
+提供 OS 线程原语（`Thread.Start(Action) / Join() / Join(timeoutMs) / ProcessorCount() / CurrentThreadId()`）、基于 Task-aware `MonitorNative` 的跨线程/跨任务异步同步原语（`Mutex<T>` / `RwLock<T>` / `Channel<T>` / `Semaphore`）、无锁原子原语（`AtomicInt` / `AtomicLong` / `AtomicBool` / `Interlocked`），以及 `AsyncRuntime2` 结构化并发任务体系（`Task` / `Task<T>` / `TaskScope` / `ScopeGuard` / `TaskLocal<T>` / `TaskPromise<T>` / 四象限组合子 / `Cancellation` & `CancellationSource` / `Selector`）。
 
-`Mutex<T>`、`RwLock<T>`、`Channel<T>`、任务结果及 `TaskLocal<T>` 快照通过托管对象字段供 GC 追踪。原生层维护 `ExecOwner`、任务及作用域状态、`WaitSlot` 仲裁和运行中对象的 GC 根句柄。机制见
+`Mutex<T>`、`RwLock<T>`、`Channel<T>`、`Semaphore`、任务结果及 `TaskLocal<T>` 快照通过托管对象字段供 GC 追踪。原生层维护 `ExecOwner`、任务及作用域状态、`WaitSlot` 仲裁和运行中对象的 GC 根句柄。机制见
 [docs/internals/src/runtime/sync-primitives.md](../../../docs/internals/src/runtime/sync-primitives.md) 与 [docs/internals/src/runtime/concurrency.md](../../../docs/internals/src/runtime/concurrency.md)。
 
 定时器的失败日志由 `z42.core` 写入 stderr，并遵循 `Std.Diagnostics.Log` 设置的进程级阈值。
@@ -13,7 +13,7 @@
 
 ## 功能索引
 
-公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/threading.md)（由源码 `///` 生成）；核心入口为 `Std.Threading.{Task,Task<T>,TaskScope,ScopeGuard,TaskStatus,TaskLocal<T>,TaskPromise<T>,TaskEachSequence<T>,Cancellation,CancellationSource,CancellationToken,Selector,Thread,Mutex<T>,RwLock<T>,Channel<T>,Timer}` 与 `Std.{ThreadException,ChannelDisconnectedException}`。
+公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/threading.md)（由源码 `///` 生成）；核心入口为 `Std.Threading.{Task,Task<T>,TaskScope,ScopeGuard,TaskStatus,TaskLocal<T>,TaskPromise<T>,TaskEachSequence<T>,Cancellation,CancellationSource,CancellationToken,Selector,Thread,Mutex<T>,RwLock<T>,Channel<T>,ChannelEnumerator<T>,Semaphore,AtomicInt,AtomicLong,AtomicBool,Interlocked,Timer}` 与 `Std.{ThreadException,ChannelDisconnectedException}`。
 
 ## 核心文件
 
@@ -25,12 +25,14 @@
 | `TaskLocal.z42` | `Std.Threading.TaskLocal<T>` | 随任务迁移、子任务写时复制继承的局部上下文槽位（未用时零开销） |
 | `TaskPromise.z42` | `Std.Threading.TaskPromise<T>` | 外部回调驱动 `Task<T>` 完成的手动承诺桥接器 |
 | `Cancellation.z42` | `Cancellation` / `CancellationSource` / `CancellationToken` | 分层取消查询、外部令牌动态绑定、`Shield()` 清理屏蔽与 `Register(Action)` 回调 |
-| `Selector.z42` | `Selector` / `SelectRecv<T>` / `SelectSend<T>` / `SelectTimer` | 循环内零闭包、零分配的多 `Channel` 收发与超时公平多路复用 |
-| `Thread.z42` | `Std.Threading.Thread` | OS 线程句柄；`Start(Action)` 工厂 + `Join()` 同步等待 + 静态 `Sleep(long millis)` 阻塞当前线程 |
+| `Selector.z42` | `Selector` / `SelectRecv<T>` / `SelectSend<T>` / `SelectTimer` | 循环内零闭包、零分配的多 `Channel` 收发与超时公平多路复用；支持 `TryWait()` 与 `Disable`/`Disarm`/`Stop` |
+| `Thread.z42` | `Std.Threading.Thread` | OS 线程句柄；`Start(Action)`、`Join()`、`Join(timeoutMs)`、`Sleep(millis)`、`ProcessorCount()`、`CurrentThreadId()` |
 | `ThreadException.z42` | `Std.ThreadException` | 跨线程异常封装（worker `throw` 或 Rust panic 经由 Join 透传） |
-| `Mutex.z42` | `Std.Threading.Mutex<T>` | 排他互斥；`Lock` 写回状态，`Read` 返回读取结果，`Update` 同时写回状态并返回结果；同线程重入抛异常 |
-| `RwLock.z42` | `Std.Threading.RwLock<T>` | 多读单写 lock；`Read(Action<T>)` 多 reader 并发 + `Write(Func<T,T>)` 单 writer 排他、写者优先 |
-| `Channel.z42` | `Std.Threading.Channel<T>` | 多生产者多消费者 FIFO：unbounded (`new Channel<T>()`)、bounded with back-pressure (`new Channel<T>(N)`) 或会合 (`new Channel<T>(0)`)；`Send` / `Recv` / `TryRecv` / `TrySend` / `Close` |
+| `Mutex.z42` | `Std.Threading.Mutex<T>` | 异步排他互斥；`async Lock/Read/Update` 与同步 `TryLock`；同执行体不可重入 |
+| `RwLock.z42` | `Std.Threading.RwLock<T>` | 异步多读单写锁；`async Read/Write/Update` 与同步 `TryRead/TryWrite`；写者优先 |
+| `Channel.z42` | `Std.Threading.Channel<T>` / `ChannelEnumerator<T>` | 异步 MPMC FIFO：无界、有界与会合；`async Send/Recv`、零分配 `TryRecv(ref T)`、`TrySend`、`Count/IsClosed/Capacity` 与异步 `foreach` |
+| `Semaphore.z42` | `Std.Threading.Semaphore` | 异步计数信号量；`async Wait()`/`Wait(timeoutMs)`、`TryWait()`、`Release()`、`CurrentCount()` |
+| `Atomic.z42` | `AtomicInt` / `AtomicLong` / `AtomicBool` / `Interlocked` | 顺序一致无锁原子原语（Load/Store/Exchange/CompareExchange/FetchAdd） |
 | `Timer.z42` | `Std.Threading.Timer` | 定时器：共享最小堆等待与按需增长的回调工作线程；固定延时、不重叠，取消可唤醒 |
 | `TimerScheduler.z42` / `TimerScheduler.Heap.z42` | 内部调度器 | 托管截止时间堆、通知等待、工作线程分派和回收 |
 | `TimerWorker.z42` | 内部回调工作线程 | 并发回调、闲置退出与每 Timer 完成协议 |
@@ -42,22 +44,23 @@
 ```z42
 using Std.Threading;
 
-// Spawn / Join
-var t = Thread.Start(() => {
-    Console.WriteLine("hello from worker");
-});
-t.Join();
+// 异步 Mutex / Channel 与结构化并发
+async void RunPipeline() {
+    var counter = new Mutex<long>(0);
+    await counter.Lock((long v) => v + 1);
+    long previous = await counter.Update<long>((long v) => (v + 1, v));
+    long current = await counter.Read<long>((long v) => v);
 
-// Mutex — RAII callback；锁内 (long v) => v + 1 读改写自动 unlock
-var counter = new Mutex<long>(0);
-counter.Lock((long v) => v + 1);
-long previous = counter.Update<long>((long v) => (v + 1, v));
-long current = counter.Read<long>((long v) => v);
-
-// Channel — 跨线程 FIFO 队列
-var c = new Channel<long>();
-Thread.Start(() => { c.Send(42); c.Close(); });
-long v = c.Recv();
+    var ch = new Channel<long>(8);
+    using var scope = Task.Scope();
+    scope.Spawn(async () => {
+        await ch.Send(42);
+        ch.Close();
+    });
+    foreach (var v in ch) {
+        Console.WriteLine(v);
+    }
+}
 ```
 
 ## 依赖关系

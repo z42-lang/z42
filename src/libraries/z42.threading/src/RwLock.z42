@@ -1,10 +1,10 @@
 namespace Std.Threading;
 
 
-/// 多读单写的读写锁，同样是「锁包着数据」的回调形态。读者并发跑，写者独占，写者优先。
+/// 多读单写的异步读写锁（锁包着数据的回调形态）：读者并发、写者独占、写者优先。
 ///
-/// 不可重入：Write 里套 Write、Write 里套 Read 抛 LockRecursionException；Read 里套 Write、
-/// 以及夹在写者后面的 Read 里套 Read 会自死锁——不要在同一个 RwLock 上嵌套获取。
+/// 无争用时零分配直过，争用时挂起当前任务而不阻塞载体线程；同步代码可用 `sync` 或 TryRead/TryWrite。
+/// 不可重入：Write 内重入 Write/Read 抛 LockRecursionException；不要在同一个 RwLock 上嵌套获取。
 public class RwLock<T> {
     // 读者只在进出增减 _readers 时短暂持锁，回调体不持锁 → 读者并发跑；写者等读者归零后独占；
     // 有写者排队（_writersWaiting > 0）时新读者也等，避免读多写少饿死写者。
@@ -21,41 +21,71 @@ public class RwLock<T> {
         this._writersWaiting = 0;
     }
 
-    /// 共享获取：body 拿到当前值的一份快照。body 没有返回值，改不了存储的值。
-    public void Read(Action<T> body) {
-        MonitorNative.Enter(this._mon);
-        T snapshot;
-        try {
-            while (this._writersWaiting > 0) {
-                MonitorNative.Wait(this._mon);
-            }
-            this._readers = this._readers + 1;
-            snapshot = this._value;
-        } finally {
-            MonitorNative.Exit(this._mon);
-        }
+    /// 异步共享获取：body 拿到当前值的一份快照，不替换存储值。
+    public async void Read(Action<T> body) {
+        T snapshot = await this._enterRead();
         try {
             body(snapshot);
         } finally {
-            this._leaveRead();
+            this._leaveReadSync();
         }
     }
 
-    /// 独占获取（挡住所有读者和其他写者）：body 的返回值成为新的存储值。
-    public void Write(Func<T, T> body) {
-        MonitorNative.Enter(this._mon);
+    /// 异步共享获取并直接返回 body 的计算结果，不替换存储值。
+    public async TResult Read<TResult>(Func<T, TResult> body) {
+        T snapshot = await this._enterRead();
+        try {
+            return body(snapshot);
+        } finally {
+            this._leaveReadSync();
+        }
+    }
+
+    /// 异步独占获取（挡住所有读者和其他写者）：body 的返回值成为新的存储值。
+    public async void Write(Func<T, T> body) {
+        await MonitorNative.EnterAsync(this._mon);
         try {
             this._writersWaiting = this._writersWaiting + 1;
             try {
                 while (this._readers > 0) {
-                    MonitorNative.Wait(this._mon);
+                    await MonitorNative.WaitAsync(this._mon);
                 }
             } finally {
                 this._writersWaiting = this._writersWaiting - 1;
             }
             this._value = body(this._value);
         } finally {
-            MonitorNative.Exit(this._mon);
+            if (this._writersWaiting > 0) {
+                MonitorNative.ExitOne(this._mon);
+            } else {
+                MonitorNative.Exit(this._mon);
+            }
+        }
+    }
+
+    /// 异步独占获取并更新状态，同时返回独立结果。
+    ///
+    /// body 返回二元组 (新状态, 结果)，将 Item1 写回并返回 Item2；body 抛异常时不写回。
+    public async TResult Update<TResult>(Func<T, (T, TResult)> body) {
+        await MonitorNative.EnterAsync(this._mon);
+        try {
+            this._writersWaiting = this._writersWaiting + 1;
+            try {
+                while (this._readers > 0) {
+                    await MonitorNative.WaitAsync(this._mon);
+                }
+            } finally {
+                this._writersWaiting = this._writersWaiting - 1;
+            }
+            (next, result) = body(this._value);
+            this._value = next;
+            return result;
+        } finally {
+            if (this._writersWaiting > 0) {
+                MonitorNative.ExitOne(this._mon);
+            } else {
+                MonitorNative.Exit(this._mon);
+            }
         }
     }
 
@@ -73,7 +103,7 @@ public class RwLock<T> {
                 ok = true;
             }
         } finally {
-            MonitorNative.Exit(this._mon);
+            MonitorNative.ExitUnchanged(this._mon);
         }
         if (!ok) {
             return false;
@@ -81,7 +111,7 @@ public class RwLock<T> {
         try {
             body(snapshot);
         } finally {
-            this._leaveRead();
+            this._leaveReadSync();
         }
         return true;
     }
@@ -98,17 +128,40 @@ public class RwLock<T> {
                 this._value = body(this._value);
             }
         } finally {
-            MonitorNative.Exit(this._mon);
+            if (ok) {
+                MonitorNative.Exit(this._mon);
+            } else {
+                MonitorNative.ExitUnchanged(this._mon);
+            }
         }
         return ok;
     }
 
-    private void _leaveRead() {
+    private async T _enterRead() {
+        await MonitorNative.EnterAsync(this._mon);
+        try {
+            while (this._writersWaiting > 0) {
+                await MonitorNative.WaitAsync(this._mon);
+            }
+            this._readers = this._readers + 1;
+            return this._value;
+        } finally {
+            MonitorNative.ExitUnchanged(this._mon);
+        }
+    }
+
+    private void _leaveReadSync() {
         MonitorNative.Enter(this._mon);
+        bool wakeWriter = false;
         try {
             this._readers = this._readers - 1;
+            wakeWriter = this._readers == 0 && this._writersWaiting > 0;
         } finally {
-            MonitorNative.Exit(this._mon);    // 唤醒一个等待读者归零的写者
+            if (wakeWriter) {
+                MonitorNative.ExitOne(this._mon);
+            } else {
+                MonitorNative.ExitUnchanged(this._mon);
+            }
         }
     }
 }

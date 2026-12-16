@@ -1,7 +1,34 @@
 namespace Std.Threading;
 
 
-/// 多生产者 / 多消费者 FIFO 队列。三种容量形态（无界 / 有界 / 会合）由构造器决定，之后不能改。
+/// `Channel<T>` 的异步迭代枚举器，支持在 `async` 函数中直接 `foreach (var x in ch)`。
+public sealed class ChannelEnumerator<T> {
+    private readonly Channel<T> _ch;
+    private T _current;
+
+    internal ChannelEnumerator(Channel<T> ch) {
+        this._ch = ch;
+        this._current = default(T);
+    }
+
+    /// 推进到通道中的下一项；通道关闭且排空时返回 false。
+    public async bool MoveNext() {
+        (ok, val) = await this._ch._recvOrClosed();
+        if (ok) {
+            this._current = val;
+            return true;
+        }
+        this._current = default(T);
+        return false;
+    }
+
+    /// 最近一次 `MoveNext()` 读到的元素值。
+    public T Current => this._current;
+}
+
+/// 多生产者 / 多消费者 FIFO 异步通道。三种容量形态（无界 / 有界 / 会合）由构造器决定，之后不能改。
+///
+/// 无争用时零分配直过，空/满等待时挂起当前任务而不阻塞载体线程；支持在 `async` 函数内直接 `foreach` 消费。
 public class Channel<T> {
     private object _mon;
     private T[] _buf;          // 环形缓冲；存活项是 _buf[(_head + i) % _buf.Length]，i < _count
@@ -11,7 +38,7 @@ public class Channel<T> {
     private bool _closed;
     private long _sent;        // 已入队总数
     private long _taken;       // 已出队总数（会合通道的发送者等自己的值被取走）
-    private int _recvWaiting;  // 阻塞在 Recv 里的接收者数（会合通道 TrySend 只交接给一个）
+    private int _recvWaiting;  // 等待在 Recv 里的接收者数（会合通道 TrySend 只交接给一个）
 
     /// 无界构造器（默认）。队列按需扩容，没有上限；要背压用有界构造器。
     public Channel() {
@@ -20,8 +47,8 @@ public class Channel<T> {
 
     /// 有界构造器。
     ///
-    /// capacity > 0 有界（Send 在队列满时阻塞直到腾出位置）；capacity == 0 会合
-    /// （每个 Send 阻塞直到这个值被另一条线程取走）。
+    /// capacity > 0 有界（Send 在队列满时挂起直到腾出位置）；capacity == 0 会合
+    /// （每个 Send 挂起直到这个值被另一个任务或线程取走）。
     /// @throws ArgumentException capacity < 0 时。
     public Channel(int capacity) {
         if (capacity < 0) {
@@ -44,86 +71,123 @@ public class Channel<T> {
         this._recvWaiting = 0;
     }
 
-    /// 按容量形态阻塞地发送 v。通道已关闭、或等待期间被关闭 → 抛 ChannelDisconnectedException("channel closed")。
-    /// @throws ChannelDisconnectedException 通道已关闭或等待期间被关闭时。
-    public void Send(T v) {
+    /// 当前队列中已入队、尚未取出的元素个数（瞬时快照）。
+    public int Count() {
         MonitorNative.Enter(this._mon);
+        try {
+            return this._count;
+        } finally {
+            MonitorNative.ExitUnchanged(this._mon);
+        }
+    }
+
+    /// 通道是否已调用 `Close()` 关闭（瞬时快照）。
+    public bool IsClosed() {
+        MonitorNative.Enter(this._mon);
+        try {
+            return this._closed;
+        } finally {
+            MonitorNative.ExitUnchanged(this._mon);
+        }
+    }
+
+    /// 通道容量配置：`-1` 表示无界，`0` 表示会合，`> 0` 表示有界容量上限。
+    public int Capacity() {
+        return this._cap;
+    }
+
+    /// 返回异步枚举器，供 `async` 函数内的 `foreach (var v in ch)` 持续消费直至关闭且排空。
+    public ChannelEnumerator<T> GetEnumerator() {
+        return new ChannelEnumerator<T>(this);
+    }
+
+    /// 按容量形态异步发送 v；通道已关闭或等待期间被关闭抛 ChannelDisconnectedException。
+    /// @throws ChannelDisconnectedException 通道已关闭或等待期间被关闭时。
+    public async void Send(T v) {
+        await MonitorNative.EnterAsync(this._mon);
+        bool signaled = false;
         try {
             if (this._closed) {
                 throw new ChannelDisconnectedException("channel closed");
             }
             while (this._isFull()) {
-                MonitorNative.Wait(this._mon);
+                await MonitorNative.WaitAsync(this._mon);
                 if (this._closed) {
                     throw new ChannelDisconnectedException("channel closed");
                 }
             }
             long mine = this._enqueue(v);
+            signaled = true;
             if (this._cap == 0) {
+                // 会合通道：在释放锁等待接收者前主动唤醒一个等待中的接收者，避免双方互等死锁。
+                MonitorNative.Pulse(this._mon);
                 while (this._taken < mine) {
                     if (this._closed) {
                         this._dequeue();
                         throw new ChannelDisconnectedException("channel closed");
                     }
-                    MonitorNative.Wait(this._mon);
+                    await MonitorNative.WaitAsync(this._mon);
                 }
             }
         } finally {
-            MonitorNative.Exit(this._mon);
+            if (signaled) { MonitorNative.ExitOne(this._mon); }
+            else { MonitorNative.ExitUnchanged(this._mon); }
         }
     }
 
-    /// 阻塞到有值可取。
-    ///
-    /// 通道已关闭且队列已空时抛 ChannelDisconnectedException("channel
-    /// disconnected")；队列里还有值就照常取，关闭不丢数据。
+    /// 异步等待直到有值可取；通道已关闭且队列已空时抛 ChannelDisconnectedException。
     /// @throws ChannelDisconnectedException 通道已关闭且队列已空时。
-    public T Recv() {
-        T v;
-        MonitorNative.Enter(this._mon);
-        try {
-            this._recvWaiting = this._recvWaiting + 1;
-            try {
-                while (this._count == 0 && !this._closed) {
-                    MonitorNative.Wait(this._mon);
-                }
-            } finally {
-                this._recvWaiting = this._recvWaiting - 1;
-            }
-            if (this._count == 0) {
-                throw new ChannelDisconnectedException("channel disconnected");
-            }
-            v = this._dequeue();
-        } finally {
-            MonitorNative.Exit(this._mon);
+    public async T Recv() {
+        (ok, v) = await this._recvOrClosed();
+        if (!ok) {
+            throw new ChannelDisconnectedException("channel disconnected");
         }
         return v;
     }
 
-    /// 不阻塞。返回判别式数组：[0, value]（取到值）/ [1]（暂时没值）/ [2]（已关闭且空）。
-    /// 判别位是 long，用 (long)r[0] 取。
-    public object[] TryRecv() {
-        object[] result;
+    internal async (bool, T) _recvOrClosed() {
+        T v = default(T);
+        bool got = false;
+        await MonitorNative.EnterAsync(this._mon);
+        try {
+            this._recvWaiting = this._recvWaiting + 1;
+            try {
+                while (this._count == 0 && !this._closed) {
+                    await MonitorNative.WaitAsync(this._mon);
+                }
+            } finally {
+                this._recvWaiting = this._recvWaiting - 1;
+            }
+            if (this._count > 0) {
+                v = this._dequeue();
+                got = true;
+            }
+        } finally {
+            if (got) { MonitorNative.ExitOne(this._mon); }
+            else { MonitorNative.ExitUnchanged(this._mon); }
+        }
+        return (got, v);
+    }
+
+    /// 非阻塞零分配尝试接收：取到值写入 `value` 并返回 true，空或已关闭且空时返回 false。
+    public bool TryRecv(ref T value) {
+        T got = default(T);
+        bool ok = false;
         MonitorNative.Enter(this._mon);
         try {
             if (this._count > 0) {
-                result = new object[2];
-                result[0] = (long)0;
-                result[1] = this._dequeue();
-            } else if (this._closed) {
-                result = new object[1];
-                result[0] = (long)2;
-            } else {
-                result = new object[1];
-                result[0] = (long)1;
+                got = this._dequeue();
+                ok = true;
             }
         } finally {
-            MonitorNative.Exit(this._mon);
+            if (ok) { MonitorNative.ExitOne(this._mon); }
+            else { MonitorNative.ExitUnchanged(this._mon); }
         }
-        return result;
+        value = got;
+        return ok;
     }
 
-    /// 幂等关闭通道，不可撤销。已入队的值仍可取完；唤醒阻塞中的 Recv 和等位置的 Send。
+    /// 幂等关闭通道，不可撤销。已入队的值仍可取完；广播唤醒所有阻塞中的 Recv 和 Send。
     public void Close() {
         MonitorNative.Enter(this._mon);
         try {
@@ -133,8 +197,7 @@ public class Channel<T> {
         }
     }
 
-    /// 不阻塞发送，不抛异常。有界满、通道已关闭返回 false；会合通道只有在已有接收者阻塞在
-    /// Recv 上时才返回 true。
+    /// 不阻塞发送，不抛异常。有界满或通道已关闭返回 false；会合通道仅在已有接收者等待时返回 true。
     public bool TrySend(T v) {
         bool ok = false;
         MonitorNative.Enter(this._mon);
@@ -146,7 +209,7 @@ public class Channel<T> {
                 }
             }
         } finally {
-            if (ok) { MonitorNative.Exit(this._mon); }
+            if (ok) { MonitorNative.ExitOne(this._mon); }
             else { MonitorNative.ExitUnchanged(this._mon); }
         }
         return ok;
@@ -160,7 +223,7 @@ public class Channel<T> {
         try {
             this._recvWaiting = this._recvWaiting + 1;
         } finally {
-            MonitorNative.Exit(this._mon);
+            MonitorNative.ExitOne(this._mon);
         }
     }
 
@@ -186,7 +249,7 @@ public class Channel<T> {
                 code = 2;
             }
         } finally {
-            if (code == 1) { MonitorNative.Exit(this._mon); }
+            if (code == 1) { MonitorNative.ExitOne(this._mon); }
             else { MonitorNative.ExitUnchanged(this._mon); }
         }
         value = got;

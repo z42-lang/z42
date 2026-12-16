@@ -10,14 +10,14 @@ using Std.Harness;
 void test_bounded_basic_send_recv() {
     // capacity=2; send 2 + recv 2 + close + recv throws disconnected.
     var c = new Channel<long>(2);
-    c.Send(10);
-    c.Send(20);
-    Assert.Equal((long)10, c.Recv());
-    Assert.Equal((long)20, c.Recv());
+    sync c.Send(10);
+    sync c.Send(20);
+    Assert.Equal((long)10, sync c.Recv());
+    Assert.Equal((long)20, sync c.Recv());
     c.Close();
     bool caught = false;
     try {
-        c.Recv();
+        sync c.Recv();
     } catch (ChannelDisconnectedException e) {
         caught = true;
     }
@@ -42,7 +42,7 @@ void test_bounded_back_pressure_with_slow_consumer() {
     Thread producer = Thread.Start(() => {
         int i = 0;
         while (i < 5) {
-            Pipe.Q.Send((long)i);
+            sync Pipe.Q.Send((long)i);
             i = i + 1;
         }
     });
@@ -53,7 +53,7 @@ void test_bounded_back_pressure_with_slow_consumer() {
     long sum = 0;
     int j = 0;
     while (j < 5) {
-        long v = Pipe.Q.Recv();
+        long v = sync Pipe.Q.Recv();
         sum = sum + v;
         j = j + 1;
     }

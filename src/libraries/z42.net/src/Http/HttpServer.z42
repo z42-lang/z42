@@ -158,7 +158,7 @@ public class HttpServer : IDisposable {
                 while (true) {
                     TcpClient peer;
                     try {
-                        peer = queue.Recv();
+                        peer = sync queue.Recv();
                     } catch (ChannelDisconnectedException e) {
                         return;
                     } catch (Exception e) {

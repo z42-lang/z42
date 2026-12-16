@@ -1,0 +1,199 @@
+namespace Std.Threading;
+
+
+/// 硬件无锁 32 位原子整数（顺序一致语义）。
+public sealed class AtomicInt {
+    private readonly object _handle;
+
+    /// 以 `initial` 初始化原子整数。
+    public AtomicInt(int initial = 0) {
+        this._handle = AtomicNative.New((long)initial);
+    }
+
+    /// 原子读取当前值。
+    public int Load() {
+        return (int)AtomicNative.Load(this._handle);
+    }
+
+    /// 原子写入新值。
+    public void Store(int value) {
+        AtomicNative.Store(this._handle, (long)value);
+    }
+
+    /// 原子交换为 `value` 并返回旧值。
+    public int Exchange(int value) {
+        return (int)AtomicNative.Exchange(this._handle, (long)value);
+    }
+
+    /// 原子比较并交换：当前值等于 `expected` 时写入 `desired`，返回操作前的旧值。
+    public int CompareExchange(int expected, int desired) {
+        return (int)AtomicNative.CompareExchange(this._handle, (long)expected, (long)desired);
+    }
+
+    /// 原子加 `delta` 并返回加法后的新值。
+    public int Add(int delta) {
+        return (int)(AtomicNative.FetchAdd(this._handle, (long)delta) + (long)delta);
+    }
+
+    /// 原子自增 1 并返回自增后的新值。
+    public int Increment() {
+        return this.Add(1);
+    }
+
+    /// 原子自减 1 并返回自减后的新值。
+    public int Decrement() {
+        return this.Add(-1);
+    }
+}
+
+/// 硬件无锁 64 位原子整数（顺序一致语义）。
+public sealed class AtomicLong {
+    private readonly object _handle;
+
+    /// 以 `initial` 初始化原子长整数。
+    public AtomicLong(long initial = 0L) {
+        this._handle = AtomicNative.New(initial);
+    }
+
+    /// 原子读取当前值。
+    public long Load() {
+        return AtomicNative.Load(this._handle);
+    }
+
+    /// 原子写入新值。
+    public void Store(long value) {
+        AtomicNative.Store(this._handle, value);
+    }
+
+    /// 原子交换为 `value` 并返回旧值。
+    public long Exchange(long value) {
+        return AtomicNative.Exchange(this._handle, value);
+    }
+
+    /// 原子比较并交换：当前值等于 `expected` 时写入 `desired`，返回操作前的旧值。
+    public long CompareExchange(long expected, long desired) {
+        return AtomicNative.CompareExchange(this._handle, expected, desired);
+    }
+
+    /// 原子加 `delta` 并返回加法后的新值。
+    public long Add(long delta) {
+        return AtomicNative.FetchAdd(this._handle, delta) + delta;
+    }
+
+    /// 原子自增 1 并返回自增后的新值。
+    public long Increment() {
+        return this.Add(1L);
+    }
+
+    /// 原子自减 1 并返回自减后的新值。
+    public long Decrement() {
+        return this.Add(-1L);
+    }
+}
+
+/// 硬件无锁原子布尔值（顺序一致语义）。
+public sealed class AtomicBool {
+    private readonly object _handle;
+
+    /// 以 `initial` 初始化原子布尔值。
+    public AtomicBool(bool initial = false) {
+        this._handle = AtomicNative.New(initial ? 1L : 0L);
+    }
+
+    /// 原子读取当前值。
+    public bool Load() {
+        return AtomicNative.Load(this._handle) != 0L;
+    }
+
+    /// 原子写入新值。
+    public void Store(bool value) {
+        AtomicNative.Store(this._handle, value ? 1L : 0L);
+    }
+
+    /// 原子交换为 `value` 并返回旧值。
+    public bool Exchange(bool value) {
+        return AtomicNative.Exchange(this._handle, value ? 1L : 0L) != 0L;
+    }
+
+    /// 原子比较并交换：当前等于 `expected` 时写入 `desired`，返回操作前的旧值。
+    public bool CompareExchange(bool expected, bool desired) {
+        long e = expected ? 1L : 0L;
+        long d = desired ? 1L : 0L;
+        return AtomicNative.CompareExchange(this._handle, e, d) != 0L;
+    }
+}
+
+/// 面向 `AtomicInt` / `AtomicLong` 的静态无锁原子操作入口。
+public static class Interlocked {
+    /// 原子读取 `location`。
+    public static int Read(AtomicInt location) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Load();
+    }
+
+    /// 原子读取 `location`。
+    public static long Read(AtomicLong location) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Load();
+    }
+
+    /// 原子自增 1 并返回新值。
+    public static int Increment(AtomicInt location) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Increment();
+    }
+
+    /// 原子自增 1 并返回新值。
+    public static long Increment(AtomicLong location) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Increment();
+    }
+
+    /// 原子自减 1 并返回新值。
+    public static int Decrement(AtomicInt location) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Decrement();
+    }
+
+    /// 原子自减 1 并返回新值。
+    public static long Decrement(AtomicLong location) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Decrement();
+    }
+
+    /// 原子加 `delta` 并返回新值。
+    public static int Add(AtomicInt location, int delta) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Add(delta);
+    }
+
+    /// 原子加 `delta` 并返回新值。
+    public static long Add(AtomicLong location, long delta) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Add(delta);
+    }
+
+    /// 原子交换为 `value` 并返回旧值。
+    public static int Exchange(AtomicInt location, int value) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Exchange(value);
+    }
+
+    /// 原子交换为 `value` 并返回旧值。
+    public static long Exchange(AtomicLong location, long value) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Exchange(value);
+    }
+
+    /// 原子比较并交换：当前等于 `comparand` 时写入 `value`，返回原值。
+    public static int CompareExchange(AtomicInt location, int value, int comparand) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.CompareExchange(comparand, value);
+    }
+
+    /// 原子比较并交换：当前等于 `comparand` 时写入 `value`，返回原值。
+    public static long CompareExchange(AtomicLong location, long value, long comparand) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.CompareExchange(comparand, value);
+    }
+}

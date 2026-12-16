@@ -324,16 +324,16 @@ async void test_task_promise_publishes_the_winning_worker_result() {
     bool[] won = new bool[2];
     var start = new Channel<int>();
     Thread first = Thread.Start(() => {
-        start.Recv();
+        sync start.Recv();
         won[0] = promise.TrySetResult(11);
     });
     Thread second = Thread.Start(() => {
-        start.Recv();
+        sync start.Recv();
         won[1] = promise.TrySetResult(22);
     });
 
-    start.Send(0);
-    start.Send(0);
+    await start.Send(0);
+    await start.Send(0);
     int result = await promise.Task;
     first.Join();
     second.Join();

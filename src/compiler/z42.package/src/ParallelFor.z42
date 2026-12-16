@@ -68,7 +68,7 @@ public static class ParallelFor {
         }
         int grain = n / (w * 8);
         if (grain < 1) { grain = 1; }
-        Mutex<int> next = new Mutex<int>(0);
+        _WorkCursor next = new _WorkCursor();
         Thread[] ts = new Thread[w - 1];
         int started = 0;
         Exception firstErr = null;
@@ -101,10 +101,10 @@ public static class ParallelFor {
     }
 
     // 领取 [s, s+grain) 并执行，直到耗尽。
-    private static void _drain(IParallelTask body, Mutex<int> next, int n, int grain) {
+    private static void _drain(IParallelTask body, _WorkCursor next, int n, int grain) {
         bool more = true;
         while (more) {
-            int s = next.Update<int>((int c) => (c + grain, c));
+            int s = next.Claim(grain);
             if (s >= n) { more = false; }
             else {
                 int e = s + grain;
@@ -116,7 +116,23 @@ public static class ParallelFor {
     }
 
     // 闭包经方法参数捕获（z42 局部变量非块作用域，见 compiler-z42c.md）。
-    private static Thread _spawnWorker(IParallelTask body, Mutex<int> next, int n, int grain) {
+    private static Thread _spawnWorker(IParallelTask body, _WorkCursor next, int n, int grain) {
         return Thread.Start(() => { ParallelFor._drain(body, next, n, grain); });
+    }
+}
+
+class _WorkCursor {
+    private object _mon = MonitorNative.New();
+    private int _value = 0;
+
+    public int Claim(int step) {
+        MonitorNative.Enter(this._mon);
+        try {
+            int cur = this._value;
+            this._value = cur + step;
+            return cur;
+        } finally {
+            MonitorNative.Exit(this._mon);
+        }
     }
 }

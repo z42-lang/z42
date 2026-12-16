@@ -60,7 +60,7 @@ TimerSample startBlockedTimer(bool[] entered, Channel<int> proceed, bool[] finis
     bool[] callbackFinished = finished;
     sample.Worker = Timer.StartOnce(0, () => {
         callbackEntered[0] = true;
-        callbackProceed.Recv();
+        sync callbackProceed.Recv();
         payload.Calls = payload.Calls + 1;
         callbackFinished[0] = payload.Calls == 1;
     });
@@ -83,7 +83,7 @@ void test_stop_releases_callback_after_inflight_call_finishes() {
         GC.ForceCollect();
         Assert.True(targetAlive(sample.Target));
     } finally {
-        proceed.Send(1);
+        sync proceed.Send(1);
         sample.Worker.StopAndJoin();
     }
     Assert.True(finished[0]);
