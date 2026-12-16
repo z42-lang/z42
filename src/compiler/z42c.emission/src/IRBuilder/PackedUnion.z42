@@ -289,7 +289,9 @@ internal static class PackedUnion {
                 : method.CanSpecializeUnionMember(owner) && UnionCaseSymbol.HasOpenSignature(method.Signature)));
             if ((PackedUnion._exported(method.Visibility) && (needsMetadata || !PackedUnion._canExportMethod(owner, method)
                     || !PackedUnion._canExportSignature(method.Signature)))
-                || (method.TypeParamCount > 0 && !specialize)
+                || (method.TypeParamCount > 0 && !specialize
+                    && (needsMetadata || UnionCaseSymbol.HasOpenSignature(method.Signature)
+                        || !PackedUnion._isDirectMethod(method)))
                 || (method.Decl != null && Mod.Has(method.Decl.ModFlags, Mod.Extern))
                 || (method.Property != null && Mod.Has(method.Property.ModFlags, Mod.Extern))) { return true; }
             if (needsMetadata && !specializeHost) {
@@ -309,13 +311,16 @@ internal static class PackedUnion {
         return false;
     }
 
+    private static bool _isDirectMethod(MethodSymbol method) {
+        if (!method.HasDecl && method.Decl == null) { return method.ContainingTypeName == ""; }
+        return method.Decl != null && method.Decl.HasBody && !method.Decl.IsCtor
+            && !Mod.Has(method.Decl.ModFlags, Mod.Virtual | Mod.Override | Mod.Abstract);
+    }
+
     private static bool _canPassUnionRef(MethodSymbol method, Z42Type type, bool specialize) {
         // Imported free functions carry ref slots in the package signature, without a local declaration.
-        if (!method.HasDecl && method.Decl == null && method.ContainingTypeName == "") {
-            return method.Signature.HasRefInfo() && PackedUnion.HasInlineStorage(type);
-        }
-        if (method.Decl == null || !method.Decl.HasBody || method.Decl.IsCtor
-            || Mod.Has(method.Decl.ModFlags, Mod.Virtual | Mod.Override | Mod.Abstract)) { return false; }
+        if (!PackedUnion._isDirectMethod(method)) { return false; }
+        if (method.Decl == null) { return method.Signature.HasRefInfo() && PackedUnion.HasInlineStorage(type); }
         return PackedUnion.HasInlineStorage(type) || (specialize && UnionCaseSymbol.UnionOf(type) != null);
     }
 
