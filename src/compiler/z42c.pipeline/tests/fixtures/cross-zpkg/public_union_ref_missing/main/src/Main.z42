@@ -1,0 +1,8 @@
+namespace Demo.RefUnionApp;
+
+using Demo.RefUnion;
+
+void Main() {
+    var value = U.Empty;
+    Reset(value);
+}
