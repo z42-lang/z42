@@ -404,71 +404,33 @@ public class Task {
     }
 
     private static async void _whenAllCore(Task[] tasks) {
-        int n = tasks.Length;
-        bool[] done = new bool[n];
-        int rem = n;
-        while (rem > 0) {
-            int i = 0;
-            while (i < n) {
-                if (!done[i] && tasks[i].IsCompleted) {
-                    done[i] = true;
-                    rem = rem - 1;
-                    if (!tasks[i].IsCompletedSuccessfully) {
-                        long first = TaskNative.FindFirstCompleted(tasks, false);
-                        await tasks[first >= 0 ? (int)first : i];
-                    }
-                }
-                i = i + 1;
-            }
-            if (rem > 0) {
-                Task[] pending = Task._packPending(tasks, done, rem);
-                Task._checkAnyWaitCode(await TaskNative.WaitAnySettled(pending));
-            }
+        long res = await TaskNative.WaitAllOrFail(tasks);
+        Task._checkAnyWaitCode(res);
+        if (res >= 0) {
+            await tasks[(int)res];
         }
     }
 
     private static async int _whenAnyCore(Task[] tasks) {
-        int n = tasks.Length;
-        bool[] done = new bool[n];
-        Exception[] errs = new Exception[n];
-        int errCount = 0;
-        int rem = n;
-        while (rem > 0) {
-            int win = Task._scanWhenAnyProgress(tasks, done, errs, ref errCount, ref rem);
-            if (win >= 0) {
-                return win;
-            }
-            if (rem > 0) {
-                Task[] pending = Task._packPending(tasks, done, rem);
-                Task._checkAnyWaitCode(await TaskNative.WaitAnySettled(pending));
-            }
+        long res = await TaskNative.WaitAnySuccess(tasks);
+        Task._checkAnyWaitCode(res);
+        if (res >= 0) {
+            Task._observeSettledFailures(tasks);
+            return (int)res;
         }
-        throw new AggregateException(errs);
-    }
-
-    private static int _scanWhenAnyProgress(Task[] tasks, bool[] done, Exception[] errs,
-                                            ref int errCount, ref int rem) {
+        int n = tasks.Length;
+        Exception[] errs = new Exception[n];
         int i = 0;
-        while (i < tasks.Length) {
-            if (!done[i] && tasks[i].IsCompleted) {
-                if (tasks[i].IsCompletedSuccessfully) {
-                    long first = TaskNative.FindFirstCompleted(tasks, true);
-                    Task._observeSettledFailures(tasks);
-                    return first >= 0 ? (int)first : i;
-                }
-                done[i] = true;
-                rem = rem - 1;
-                Exception ex = tasks[i].Exception;
-                if (ex == null) {
-                    TaskNative.MarkObserved(tasks[i]._id);
-                    ex = new OperationCanceledException();
-                }
-                errs[errCount] = ex;
-                errCount = errCount + 1;
+        while (i < n) {
+            Exception ex = tasks[i].Exception;
+            if (ex == null) {
+                TaskNative.MarkObserved(tasks[i]._id);
+                ex = new OperationCanceledException();
             }
+            errs[i] = ex;
             i = i + 1;
         }
-        return -1;
+        throw new AggregateException(errs);
     }
 
     private static void _observeSettledFailures(Task[] tasks) {
@@ -479,20 +441,6 @@ public class Task {
             }
             i = i + 1;
         }
-    }
-
-    private static Task[] _packPending(Task[] tasks, bool[] done, int rem) {
-        Task[] pending = new Task[rem];
-        int k = 0;
-        int i = 0;
-        while (i < tasks.Length && k < rem) {
-            if (!done[i]) {
-                pending[k] = tasks[i];
-                k = k + 1;
-            }
-            i = i + 1;
-        }
-        return pending;
     }
 }
 

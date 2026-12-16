@@ -128,6 +128,14 @@ public static class TaskNative {
     [Native("__task_wait_any_settled")]
     public static extern async long WaitAnySettled(object tasks);
 
+    /// O(N) 一败即停地等待数组全部任务成功（返回 `-1`），或首个非成功任务下标（`>= 0`）、`-2`（取消）、`-3`（超时）。
+    [Native("__task_wait_all")]
+    public static extern async long WaitAllOrFail(object tasks);
+
+    /// O(N) 等待数组中首个成功完成的任务下标（`>= 0`），全部失败返回 `-1`，`-2`（取消）、`-3`（超时）。
+    [Native("__task_wait_any_success")]
+    public static extern async long WaitAnySuccess(object tasks);
+
     /// 查询最早成功或未成功完成的任务下标，无匹配时返回 `-1`。
     [Native("__task_find_first_completed")]
     public static extern long FindFirstCompleted(object tasks, bool successful);

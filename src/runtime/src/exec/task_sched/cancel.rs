@@ -9,6 +9,7 @@ use super::types::ShardedTable;
 #[derive(Default)]
 pub(crate) struct CancellationRegistry {
     nodes: ShardedTable<CancelNode>,
+    timers: Option<std::sync::Arc<super::timer::TimerDriver>>,
 }
 
 /// Detached work. No node lock may survive into wait arbitration.
@@ -18,6 +19,7 @@ pub(super) struct Cascade {
     pub(super) slots: Vec<u64>,
     pub(super) callbacks: Vec<i64>,
     pub(super) retired: Vec<u64>,
+    pub(super) timers: Vec<u64>,
 }
 
 /// Hierarchical cancellation tree node (`CancellationSource`, `TaskScope`, or child `Task`).
@@ -29,6 +31,7 @@ struct CancelNode {
     children: IndexSet<u64, FxBuildHasher>,
     bound_wait_slots: SmallVec<[u64; 2]>,
     callback_ids: SmallVec<[i64; 2]>,
+    timer_ids: SmallVec<[u64; 1]>,
 }
 
 impl CancelNode {
@@ -42,6 +45,13 @@ impl CancelNode {
 }
 
 impl CancellationRegistry {
+    pub(super) fn with_timers(timers: std::sync::Arc<super::timer::TimerDriver>) -> Self {
+        Self {
+            nodes: ShardedTable::default(),
+            timers: Some(timers),
+        }
+    }
+
     pub(super) fn diagnostic_len(&self) -> Option<usize> {
         self.nodes.diagnostic_len()
     }
@@ -67,8 +77,27 @@ impl CancellationRegistry {
                 children: Default::default(),
                 bound_wait_slots: SmallVec::new(),
                 callback_ids: SmallVec::new(),
+                timer_ids: SmallVec::new(),
             },
         );
+    }
+
+    /// Attach a `CancelAfter` timer ID to `node_id`. Returns `false` if the node is
+    /// already canceled or reclaimed (caller should immediately cancel `timer_id`).
+    pub(super) fn attach_timer(&self, node_id: u64, timer_id: u64) -> bool {
+        if node_id == 0 || timer_id == 0 {
+            return false;
+        }
+        self.nodes
+            .with_mut(node_id, |node| {
+                if node.canceled {
+                    false
+                } else {
+                    node.timer_ids.push(timer_id);
+                    true
+                }
+            })
+            .unwrap_or(false)
     }
 
     // One hold per CurrentToken read. Value copies share the same GC handle.
@@ -91,20 +120,30 @@ impl CancellationRegistry {
     }
 
     /// Drop retired leaves and follow their primary edges upwards. Bound nodes detach
-    /// their secondary edge before retirement. No two node shards are locked together.
+    /// their secondary edge before retirement. No two node shards are locked together,
+    /// and any attached timers are canceled only after all shard locks are released.
     fn reclaim_cancel_nodes(&self, mut node_id: u64, mut release_owner: bool) {
+        let mut timers: SmallVec<[u64; 2]> = SmallVec::new();
         while node_id != 0 {
             let Some(node) = self.nodes.remove_if(node_id, |node| {
                 node.owner_released |= release_owner;
                 node.reclaimable()
             }) else {
-                return;
+                break;
             };
+            timers.extend(node.timer_ids);
             if !self.remove_cancel_child(node.parent_id, node_id) {
-                return;
+                break;
             }
             node_id = node.parent_id;
             release_owner = false;
+        }
+        if !timers.is_empty() {
+            if let Some(driver) = &self.timers {
+                for tid in timers {
+                    driver.cancel(tid);
+                }
+            }
         }
     }
 
@@ -241,15 +280,17 @@ impl CancellationRegistry {
                 let children: Vec<u64> = node.children.iter().copied().collect();
                 let slots: Vec<u64> = node.bound_wait_slots.drain(..).collect();
                 let mut cbs: Vec<i64> = node.callback_ids.drain(..).collect();
+                let timers: SmallVec<[u64; 1]> = node.timer_ids.drain(..).collect();
                 cbs.reverse();
-                Some((children, slots, cbs, node.reclaimable()))
+                Some((children, slots, cbs, timers, node.reclaimable()))
             });
-            if let Some(Some((children, slots, cbs, reclaimable))) = step {
+            if let Some(Some((children, slots, cbs, timers, reclaimable))) = step {
                 for child in children {
                     stack.push(child);
                 }
                 work.slots.extend(slots);
                 work.callbacks.extend(cbs);
+                work.timers.extend(timers);
                 if reclaimable {
                     work.retired.push(nid);
                 }
