@@ -1,0 +1,40 @@
+// tier: full
+// Exercises high-frequency async suspend/resume ping-pong across two tasks via TaskPromise.
+// Expected output: 20000.
+namespace Bench.AsyncPingPong;
+
+using Std.IO;
+using Std.Threading;
+
+async int Run() {
+    int rounds = 20000;
+    var slotsA = new TaskPromise<int>[rounds];
+    var slotsB = new TaskPromise<int>[rounds];
+    for (int i = 0; i < rounds; i++) {
+        slotsA[i] = new TaskPromise<int>();
+        slotsB[i] = new TaskPromise<int>();
+    }
+    using var scope = Task.Scope();
+    Task<int> ping = scope.Spawn(async () => {
+        int sum = 0;
+        for (int i = 0; i < rounds; i++) {
+            slotsA[i].TrySetResult(i + 1);
+            sum = await slotsB[i].Task;
+        }
+        return sum;
+    });
+    Task<int> pong = scope.Spawn(async () => {
+        int last = 0;
+        for (int i = 0; i < rounds; i++) {
+            last = await slotsA[i].Task;
+            slotsB[i].TrySetResult(last);
+        }
+        return last;
+    });
+    var pair = await Task.WhenAll(ping, pong);
+    return pair.Item1 == pair.Item2 ? pair.Item1 : -1;
+}
+
+void Main() {
+    Console.WriteLine(Task.BlockOn(async () => { return await Run(); }));
+}

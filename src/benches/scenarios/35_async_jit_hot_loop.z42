@@ -1,0 +1,25 @@
+// tier: full
+// Exercises a hot numeric loop inside an async function interleaved with real suspend/resume points.
+// Sensitive to JIT register promotion across suspend points and native JIT resumption.
+namespace Bench.AsyncJitHotLoop;
+
+using Std.IO;
+using Std.Threading;
+
+async long HotAsyncCompute(int slices, int innerIters) {
+    long acc = 1L;
+    for (int s = 0; s < slices; s++) {
+        await Task.Yield();
+        long local = acc;
+        for (int i = 0; i < innerIters; i++) {
+            local = (local * 1103515245L + 12345L) & 0x7fffffffL;
+        }
+        acc = local ^ (long)s;
+    }
+    return acc;
+}
+
+void Main() {
+    long res = Task.BlockOn(async () => { return await HotAsyncCompute(120, 20000); });
+    Console.WriteLine(res);
+}
