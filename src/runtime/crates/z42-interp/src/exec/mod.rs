@@ -214,6 +214,9 @@ unsafe fn exec_function_body(
     caller_pc: u32,
 ) -> AbiExecOutcome {
     let ir = unsafe { plan.ir() };
+    // Bind `native.regs` to `frame`'s final stack address BEFORE `copy_in_ref_params` reads
+    // `frame.regs()` — inline frames construct with `AbiRegBuffer::EMPTY` until pinned here.
+    frame.sync_native_regs();
     // Entry copy-in of `ref` / `out` params BEFORE pushing callee frame so `RefKind::Stack`
     // resolves against the caller's stack depth.
     if !unsafe { copy_in_ref_params(engine, thread, module, ir.param_count as usize, &mut frame) } {

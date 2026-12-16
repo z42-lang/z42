@@ -288,6 +288,10 @@ impl InterpFrame {
 
     #[inline(always)]
     pub(crate) fn regs(&self) -> &[AbiValue] {
+        debug_assert!(
+            self.inline_len == 0 || self.native.regs.len == self.inline_len,
+            "InterpFrame::sync_native_regs must be called before regs()"
+        );
         let len = self.native.regs.len;
         if len == 0 {
             return &[];
@@ -298,6 +302,10 @@ impl InterpFrame {
 
     #[inline(always)]
     pub(crate) fn recv0_ptr(&self) -> *const AbiValue {
+        debug_assert!(
+            self.inline_len == 0 || self.native.regs.len == self.inline_len,
+            "InterpFrame::sync_native_regs must be called before recv0_ptr()"
+        );
         if self.native.regs.len == 0 {
             core::ptr::null()
         } else {
@@ -307,6 +315,10 @@ impl InterpFrame {
 
     #[inline(always)]
     pub(crate) fn get(&self, reg: u32) -> Result<AbiValue, String> {
+        debug_assert!(
+            self.inline_len == 0 || self.native.regs.len == self.inline_len,
+            "InterpFrame::sync_native_regs must be called before get()"
+        );
         let idx = reg as usize;
         if idx < self.native.regs.len {
             debug_assert!(!self.native.regs.ptr.is_null());
@@ -318,6 +330,10 @@ impl InterpFrame {
 
     #[inline(always)]
     pub(crate) fn set(&mut self, reg: u32, val: AbiValue) {
+        debug_assert!(
+            self.inline_len == 0 || self.native.regs.len == self.inline_len,
+            "InterpFrame::sync_native_regs must be called before set()"
+        );
         let idx = reg as usize;
         if idx < self.native.regs.len {
             debug_assert!(!self.native.regs.ptr.is_null());
@@ -330,6 +346,10 @@ impl InterpFrame {
     /// Ensure `reg` is in bounds before invoking a direct-bound `*_frame` Core service.
     #[inline(always)]
     pub(crate) fn ensure_reg(&mut self, reg: u32) {
+        debug_assert!(
+            self.inline_len == 0 || self.native.regs.len == self.inline_len,
+            "InterpFrame::sync_native_regs must be called before ensure_reg()"
+        );
         let idx = reg as usize;
         if idx >= self.native.regs.len {
             self.grow_to(idx + 1);
