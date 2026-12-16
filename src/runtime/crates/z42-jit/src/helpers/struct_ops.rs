@@ -62,6 +62,7 @@ pub(crate) unsafe extern "C" fn jit_struct_field_get_prim(
     path_ptr: *const u16,
     path_len: u64,
     kind: u8,
+    cache_ptr: *const core::ffi::c_void,
 ) -> u8 {
     let rt = unsafe { jit_rt(ctx) };
     let regs = unsafe { frame_regs(frame) };
@@ -83,6 +84,7 @@ pub(crate) unsafe extern "C" fn jit_struct_field_get_prim(
                 len: path_len as usize,
             },
             kind,
+            cache_ptr,
             &mut out,
         )
     };
@@ -104,6 +106,7 @@ pub(crate) unsafe extern "C" fn jit_struct_field_set_prim(
     path_ptr: *const u16,
     path_len: u64,
     kind: u8,
+    cache_ptr: *const core::ffi::c_void,
     val: u32,
 ) -> u8 {
     let rt = unsafe { jit_rt(ctx) };
@@ -125,6 +128,7 @@ pub(crate) unsafe extern "C" fn jit_struct_field_set_prim(
                 len: path_len as usize,
             },
             kind,
+            cache_ptr,
             val_v,
         )
     };

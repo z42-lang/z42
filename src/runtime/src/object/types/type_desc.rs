@@ -209,9 +209,20 @@ pub struct TypeDescCold {
     /// 残缺的基类拷来的。由 `build_type_registry` 置位、`try_fixup_inheritance` 在整条基链都可
     /// 解析时清位。
     pub base_unmerged: bool,
+    /// Lazily-cached `Arc<str>` spelling of `TypeDesc::name` so struct allocations and
+    /// views share the type name with a refcount bump instead of allocating per slot.
+    pub shared_name: std::sync::OnceLock<Arc<str>>,
 }
 
 impl TypeDesc {
+    #[inline]
+    pub fn shared_name(&self) -> Arc<str> {
+        match self.cold.as_ref() {
+            Some(c) => Arc::clone(c.shared_name.get_or_init(|| Arc::from(self.name.as_str()))),
+            None => Arc::from(self.name.as_str()),
+        }
+    }
+
     #[inline]
     fn cold_slice<T, F: FnOnce(&TypeDescCold) -> &[T]>(&self, f: F) -> &[T] {
         match self.cold.as_ref() {

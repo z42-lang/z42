@@ -10,8 +10,9 @@ use std::sync::atomic::Ordering;
 
 use anyhow::{bail, Result};
 use z42_abi::ir::{
-    AbiOpaqueSpan, AbiStr, AbiU16Span, AbiU32Span, IrBlock, IrDirectFieldReader, IrException,
-    IrInsn, IrStrIntrinsic, IrTerm, IrType as AbiIrType,
+    AbiOpaqueSpan, AbiStr, AbiU16Span, AbiU32Span, IrAuxSite, IrBlock, IrCallSite,
+    IrDirectFieldReader, IrException, IrInsn, IrStrIntrinsic, IrTerm, IrType as AbiIrType,
+    IrVCallSite,
 };
 
 pub(crate) use crate::metadata::lowered_ir::{CachedIrFunction, LoweredFunction};
@@ -19,7 +20,7 @@ use crate::metadata::Function;
 use crate::object::tokens::UNRESOLVED;
 use crate::zpkg::{BranchTargets, Instruction, IrType, Terminator};
 
-use self::lookup::{ForwardLookup, StrIntrinsic};
+use self::lookup::{CompileLookup, ForwardLookup, StrIntrinsic};
 
 #[inline]
 fn to_abi_ir_type(ty: IrType) -> AbiIrType {
@@ -110,6 +111,16 @@ fn field_ic_ptr_at(func: &Function, bi: usize, ii: usize) -> *const c_void {
         .map_or(ptr::null(), |ic| ptr::from_ref(ic).cast::<c_void>())
 }
 
+fn struct_field_ic_ptr_at(func: &Function, bi: usize, ii: usize) -> *const c_void {
+    func.resolved
+        .get()
+        .and_then(|r| {
+            let site = *r.site_index.get(bi)?.get(ii)?;
+            r.struct_field_ic.get(site as usize)
+        })
+        .map_or(ptr::null(), |ic| ptr::from_ref(ic).cast::<c_void>())
+}
+
 fn obj_new_site_ptr_at(func: &Function, bi: usize, ii: usize) -> *const c_void {
     func.resolved
         .get()
@@ -196,18 +207,69 @@ fn has_forwarded_mta_flag(mta: &[String]) -> u8 {
     )
 }
 
+struct LowerTables {
+    call_sites: Vec<IrCallSite>,
+    vcall_sites: Vec<IrVCallSite>,
+    aux_sites: Vec<IrAuxSite>,
+    strs: Vec<AbiStr>,
+    jit_valid: bool,
+    has_unresolved_jit_sites: bool,
+}
+
+impl LowerTables {
+    fn new() -> Self {
+        Self {
+            call_sites: Vec::new(),
+            vcall_sites: Vec::new(),
+            aux_sites: Vec::new(),
+            strs: Vec::new(),
+            jit_valid: true,
+            has_unresolved_jit_sites: false,
+        }
+    }
+
+    #[inline]
+    fn push_call(&mut self, site: IrCallSite) -> u32 {
+        let idx = self.call_sites.len() as u32;
+        self.call_sites.push(site);
+        idx
+    }
+
+    #[inline]
+    fn push_vcall(&mut self, site: IrVCallSite) -> u32 {
+        let idx = self.vcall_sites.len() as u32;
+        self.vcall_sites.push(site);
+        idx
+    }
+
+    #[inline]
+    fn push_aux(&mut self, site: IrAuxSite) -> u32 {
+        let idx = self.aux_sites.len() as u32;
+        self.aux_sites.push(site);
+        idx
+    }
+
+    #[inline]
+    fn push_str(&mut self, s: AbiStr) -> u32 {
+        let idx = self.strs.len() as u32;
+        self.strs.push(s);
+        idx
+    }
+}
+
 /// Lower `func` and all compile-time lookup facts into [`LoweredFunction`] for JIT compilation.
 pub(crate) fn lower_function(
     func: &Function,
     max_reg: usize,
     callees: &dyn ForwardLookup,
 ) -> Result<LoweredFunction> {
-    lower_function_inner(func, max_reg, Some(callees), None, None, true)
+    lower_function_inner(func, max_reg, max_reg, Some(callees), None, None, true)
 }
 
 /// Lower `func` into a long-lived [`CachedIrFunction`] covering the entire bytecode opcode set
-/// for the baseline execution engine (`z42-interp`). Never rejects baseline-only opcodes or
-/// hand-built test functions with out-of-range registers or unresolved labels.
+/// for the baseline execution engine (`z42-interp`) and reusable by `z42-jit` when valid.
+/// Never rejects baseline-only opcodes or hand-built test functions with out-of-range registers
+/// or unresolved labels.
 pub(crate) fn lower_function_for_interp(
     ctx: &crate::vm::VmContext,
     module: &crate::metadata::Module,
@@ -216,21 +278,25 @@ pub(crate) fn lower_function_for_interp(
     if func.resolved.get().is_none() {
         crate::metadata::resolve::resolve_function_tokens(func, module, &ctx.resolve_services());
     }
+    let lookup = CompileLookup { vm: ctx, module };
+    let jit_max_r = (func.reg_file_len() as usize).saturating_sub(1);
     let lowered = lower_function_inner(
         func,
         func.max_reg as usize,
-        None,
+        jit_max_r,
+        Some(&lookup),
         Some(ctx),
         Some(module),
         false,
     )
     .unwrap_or_else(|_| unreachable!("interp IR lowering is infallible"));
-    CachedIrFunction::new(lowered)
+    CachedIrFunction::new(ctx.core().id(), lowered)
 }
 
 fn lower_function_inner(
     func: &Function,
     max_reg: usize,
+    jit_max_reg: usize,
     callees: Option<&dyn ForwardLookup>,
     ctx: Option<&crate::vm::VmContext>,
     module: Option<&crate::metadata::Module>,
@@ -240,19 +306,20 @@ fn lower_function_inner(
     let total_insns: usize = func.blocks.iter().map(|b| b.instructions.len()).sum();
     let mut blocks = Vec::with_capacity(func.blocks.len());
     let mut insns = Vec::with_capacity(total_insns);
+    let mut tables = LowerTables::new();
 
-    // Native guards and hoisted probes may read operands before any helper.
-    // Type hints do not allocate slots. Null and type checks stay at execution.
-    let source = |reg: u32| -> Result<u32> {
-        if strict_jit && reg as usize > max_reg {
-            bail!("JIT: source register %{reg} outside frame of `{}`", func.name);
-        }
-        Ok(reg)
-    };
     for (bi, block) in func.blocks.iter().enumerate() {
         let start = insns.len() as u32;
         for (ii, instr) in block.instructions.iter().enumerate() {
-            insns.push(lower_insn(func, callees, bi, ii, instr, &source, strict_jit)?);
+            insns.push(lower_insn(
+                func,
+                callees,
+                (bi, ii),
+                instr,
+                jit_max_reg,
+                strict_jit,
+                &mut tables,
+            )?);
         }
         let len = (insns.len() as u32) - start;
         let term = lower_terminator(
@@ -260,8 +327,9 @@ fn lower_function_inner(
             bi,
             block.instructions.len(),
             &block.terminator,
-            &source,
+            jit_max_reg,
             strict_jit,
+            &mut tables,
         )?;
         blocks.push(IrBlock {
             insns_start: start,
@@ -276,7 +344,10 @@ fn lower_function_inner(
         let catch_block = match resolve_label(func, &entry.catch_label) {
             Ok(b) => b,
             Err(e) if strict_jit => return Err(e),
-            Err(_) => u32::MAX,
+            Err(_) => {
+                tables.jit_valid = false;
+                u32::MAX
+            }
         };
         let (catch_type, catch_key_ptr) = match entry.catch_type.as_deref() {
             None | Some("*") => (AbiStr::EMPTY, ptr::null()),
@@ -325,10 +396,16 @@ fn lower_function_inner(
         method_flags: u32::from(func.method_flags),
         forward_token,
         has_direct_field_reader,
+        jit_valid: tables.jit_valid,
+        has_unresolved_jit_sites: tables.has_unresolved_jit_sites,
         reg_types,
         blocks,
         insns,
         exceptions,
+        call_sites: tables.call_sites,
+        vcall_sites: tables.vcall_sites,
+        aux_sites: tables.aux_sites,
+        strs: tables.strs,
         call_init_ready_ptr,
         barrier_epoch_ptr,
         symbol_ambiguity_ptr,
@@ -337,24 +414,60 @@ fn lower_function_inner(
     })
 }
 
+#[inline]
+fn check_source(
+    func: &Function,
+    reg: u32,
+    jit_max_reg: usize,
+    strict_jit: bool,
+    tables: &mut LowerTables,
+) -> Result<u32> {
+    if reg as usize > jit_max_reg {
+        if strict_jit {
+            bail!("JIT: source register %{reg} outside frame of `{}`", func.name);
+        }
+        tables.jit_valid = false;
+    }
+    Ok(reg)
+}
+
+fn check_sources(
+    func: &Function,
+    regs: &[u32],
+    jit_max_reg: usize,
+    strict_jit: bool,
+    tables: &mut LowerTables,
+) -> Result<AbiU32Span> {
+    for &reg in regs {
+        check_source(func, reg, jit_max_reg, strict_jit, tables)?;
+    }
+    Ok(AbiU32Span::from_slice(regs))
+}
+
 fn lower_terminator(
     func: &Function,
     bi: usize,
     block_instr_count: usize,
     term: &Terminator,
-    source: &impl Fn(u32) -> Result<u32>,
+    jit_max_reg: usize,
     strict_jit: bool,
+    tables: &mut LowerTables,
 ) -> Result<IrTerm> {
-    let resolve = |label: &str| -> Result<u32> {
+    let mut resolve = |label: &str| -> Result<u32> {
         match resolve_label(func, label) {
             Ok(b) => Ok(b),
             Err(e) if strict_jit => Err(e),
-            Err(_) => Ok(u32::MAX),
+            Err(_) => {
+                tables.jit_valid = false;
+                Ok(u32::MAX)
+            }
         }
     };
     Ok(match term {
         Terminator::Ret { reg: None } => IrTerm::RetVoid,
-        Terminator::Ret { reg: Some(reg) } => IrTerm::RetVal { reg: source(*reg)? },
+        Terminator::Ret { reg: Some(reg) } => IrTerm::RetVal {
+            reg: check_source(func, *reg, jit_max_reg, strict_jit, tables)?,
+        },
         Terminator::Br { label } => {
             let target = match func.branch_targets.get(bi) {
                 Some(BranchTargets::Br(t)) => *t as u32,
@@ -372,13 +485,13 @@ fn lower_terminator(
                 _ => (resolve(true_label)?, resolve(false_label)?),
             };
             IrTerm::BrCond {
-                cond: source(*cond)?,
+                cond: check_source(func, *cond, jit_max_reg, strict_jit, tables)?,
                 true_target,
                 false_target,
             }
         }
         Terminator::Throw { reg } => IrTerm::Throw {
-            reg: source(*reg)?,
+            reg: check_source(func, *reg, jit_max_reg, strict_jit, tables)?,
             linear_offset: func.linear_offset(bi as u32, block_instr_count as u32),
         },
     })
@@ -387,18 +500,22 @@ fn lower_terminator(
 fn lower_insn(
     func: &Function,
     callees: Option<&dyn ForwardLookup>,
-    bi: usize,
-    ii: usize,
+    (bi, ii): (usize, usize),
     instr: &Instruction,
-    source: &impl Fn(u32) -> Result<u32>,
+    jit_max_reg: usize,
     strict_jit: bool,
+    tables: &mut LowerTables,
 ) -> Result<IrInsn> {
-    let sources = |regs: &[u32]| -> Result<AbiU32Span> {
-        for &reg in regs {
-            source(reg)?;
-        }
-        Ok(AbiU32Span::from_slice(regs))
-    };
+    macro_rules! src {
+        ($r:expr) => {
+            check_source(func, $r, jit_max_reg, strict_jit, tables)?
+        };
+    }
+    macro_rules! srcs {
+        ($rs:expr) => {
+            check_sources(func, $rs, jit_max_reg, strict_jit, tables)?
+        };
+    }
     Ok(match instr {
         Instruction::ConstStr { dst, idx } => IrInsn::ConstStr { dst: *dst, idx: *idx },
         Instruction::ConstI32 { dst, val } => IrInsn::ConstI32 { dst: *dst, val: *val },
@@ -413,42 +530,45 @@ fn lower_insn(
             val: *val as u32,
         },
         Instruction::ConstNull { dst } => IrInsn::ConstNull { dst: *dst },
-        Instruction::Copy { dst, src } => IrInsn::Copy { dst: *dst, src: source(*src)? },
-        Instruction::StrConcat { dst, a, b } => IrInsn::StrConcat { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::ToStr { dst, src } => IrInsn::ToStr { dst: *dst, src: source(*src)? },
+        Instruction::Copy { dst, src } => IrInsn::Copy { dst: *dst, src: src!(*src) },
+        Instruction::StrConcat { dst, a, b } => IrInsn::StrConcat { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::ToStr { dst, src } => IrInsn::ToStr { dst: *dst, src: src!(*src) },
 
-        Instruction::Add { dst, a, b } => IrInsn::Add { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::Sub { dst, a, b } => IrInsn::Sub { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::Mul { dst, a, b } => IrInsn::Mul { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::Div { dst, a, b } => IrInsn::Div { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::Rem { dst, a, b } => IrInsn::Rem { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::And { dst, a, b } => IrInsn::And { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::Or { dst, a, b } => IrInsn::Or { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::Not { dst, src } => IrInsn::Not { dst: *dst, src: source(*src)? },
-        Instruction::Neg { dst, src } => IrInsn::Neg { dst: *dst, src: source(*src)? },
-        Instruction::BitAnd { dst, a, b } => IrInsn::BitAnd { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::BitOr { dst, a, b } => IrInsn::BitOr { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::BitXor { dst, a, b } => IrInsn::BitXor { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::BitNot { dst, src } => IrInsn::BitNot { dst: *dst, src: source(*src)? },
-        Instruction::Shl { dst, a, b } => IrInsn::Shl { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::Shr { dst, a, b } => IrInsn::Shr { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::Add { dst, a, b } => IrInsn::Add { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::Sub { dst, a, b } => IrInsn::Sub { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::Mul { dst, a, b } => IrInsn::Mul { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::Div { dst, a, b } => IrInsn::Div { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::Rem { dst, a, b } => IrInsn::Rem { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::And { dst, a, b } => IrInsn::And { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::Or { dst, a, b } => IrInsn::Or { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::Not { dst, src } => IrInsn::Not { dst: *dst, src: src!(*src) },
+        Instruction::Neg { dst, src } => IrInsn::Neg { dst: *dst, src: src!(*src) },
+        Instruction::BitAnd { dst, a, b } => IrInsn::BitAnd { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::BitOr { dst, a, b } => IrInsn::BitOr { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::BitXor { dst, a, b } => IrInsn::BitXor { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::BitNot { dst, src } => IrInsn::BitNot { dst: *dst, src: src!(*src) },
+        Instruction::Shl { dst, a, b } => IrInsn::Shl { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::Shr { dst, a, b } => IrInsn::Shr { dst: *dst, a: src!(*a), b: src!(*b) },
 
-        Instruction::Eq { dst, a, b } => IrInsn::Eq { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::Ne { dst, a, b } => IrInsn::Ne { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::Lt { dst, a, b } => IrInsn::Lt { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::Le { dst, a, b } => IrInsn::Le { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::Gt { dst, a, b } => IrInsn::Gt { dst: *dst, a: source(*a)?, b: source(*b)? },
-        Instruction::Ge { dst, a, b } => IrInsn::Ge { dst: *dst, a: source(*a)?, b: source(*b)? },
+        Instruction::Eq { dst, a, b } => IrInsn::Eq { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::Ne { dst, a, b } => IrInsn::Ne { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::Lt { dst, a, b } => IrInsn::Lt { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::Le { dst, a, b } => IrInsn::Le { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::Gt { dst, a, b } => IrInsn::Gt { dst: *dst, a: src!(*a), b: src!(*b) },
+        Instruction::Ge { dst, a, b } => IrInsn::Ge { dst: *dst, a: src!(*a), b: src!(*b) },
 
         Instruction::Convert { dst, src, to_tag } => IrInsn::Convert {
             dst: *dst,
-            src: source(*src)?,
+            src: src!(*src),
             to_tag: *to_tag,
         },
 
         Instruction::Call(insn) => {
             let tok = method_token_at(func, bi, ii);
             let method_id = tok.map_or(UNRESOLVED, |a| a.load(Ordering::Relaxed));
+            if method_id == UNRESOLVED {
+                tables.has_unresolved_jit_sites = true;
+            }
             let token_ptr = tok.map_or(ptr::null(), |a| ptr::from_ref(a).cast::<c_void>());
             let str_intrinsic = callees.map_or(IrStrIntrinsic::None, |c| {
                 str_intrinsic_of_call(func, c, method_id, insn)
@@ -472,21 +592,23 @@ fn lower_insn(
             } else {
                 IrDirectFieldReader::NONE
             };
-            IrInsn::Call {
-                dst: insn.dst,
+            let args = srcs!(&insn.args);
+            let site = tables.push_call(IrCallSite {
                 func: AbiStr::from_str(&insn.func),
-                args: sources(&insn.args)?,
+                args,
                 mta: AbiOpaqueSpan {
                     ptr: insn.method_type_args.as_ptr().cast::<c_void>(),
                     len: insn.method_type_args.len(),
                 },
-                has_forwarded_mta: has_forwarded_mta_flag(&insn.method_type_args),
-                method_id,
                 token_ptr,
-                linear_offset: func.linear_offset(bi as u32, ii as u32),
-                str_intrinsic,
                 direct_reader,
-            }
+                method_id,
+                linear_offset: func.linear_offset(bi as u32, ii as u32),
+                has_forwarded_mta: has_forwarded_mta_flag(&insn.method_type_args),
+                str_intrinsic,
+                _pad: [0; 6],
+            });
+            IrInsn::Call { dst: insn.dst, site }
         }
         Instruction::Builtin(insn) => {
             let builtin_id = func
@@ -499,111 +621,155 @@ fn lower_insn(
                 .filter(|&id| id != UNRESOLVED)
                 .or_else(|| callees.and_then(|c| c.builtins().id_of(&insn.name).map(|b| b.0)))
                 .unwrap_or(UNRESOLVED);
-            IrInsn::Builtin {
-                dst: insn.dst,
+            let args = srcs!(&insn.args);
+            let site = tables.push_aux(IrAuxSite::Builtin {
                 name: AbiStr::from_str(&insn.name),
-                args: sources(&insn.args)?,
+                args,
                 builtin_id,
-            }
+            });
+            IrInsn::Builtin { dst: insn.dst, site }
         }
         Instruction::CallNative(insn) if !strict_jit || insn.type_name.is_empty() => {
-            IrInsn::CallNative {
-                dst: insn.dst,
+            if !insn.type_name.is_empty() {
+                tables.jit_valid = false;
+            }
+            let args = srcs!(&insn.args);
+            let site = tables.push_aux(IrAuxSite::CallNative {
                 module: AbiStr::from_str(&insn.module),
                 type_name: AbiStr::from_str(&insn.type_name),
                 symbol: AbiStr::from_str(&insn.symbol),
-                args: sources(&insn.args)?,
-            }
+                args,
+            });
+            IrInsn::CallNative { dst: insn.dst, site }
         }
         Instruction::LoadFn(insn) => {
             let tok = fn_ref_token_at(func, bi, ii);
             let baked_id = tok.map_or(UNRESOLVED, |a| a.load(Ordering::Relaxed));
+            if baked_id == UNRESOLVED {
+                tables.has_unresolved_jit_sites = true;
+            }
             let token_ptr = tok.map_or(ptr::null(), |a| ptr::from_ref(a).cast::<c_void>());
-            IrInsn::LoadFn {
-                dst: insn.dst,
+            let site = tables.push_aux(IrAuxSite::LoadFn {
                 func: AbiStr::from_str(&insn.func),
                 baked_id,
                 token_ptr,
-            }
+            });
+            IrInsn::LoadFn { dst: insn.dst, site }
         }
         Instruction::MkClos(insn) => {
             let tok = fn_ref_token_at(func, bi, ii);
             let baked_id = tok.map_or(UNRESOLVED, |a| a.load(Ordering::Relaxed));
+            if baked_id == UNRESOLVED {
+                tables.has_unresolved_jit_sites = true;
+            }
             let token_ptr = tok.map_or(ptr::null(), |a| ptr::from_ref(a).cast::<c_void>());
-            IrInsn::MkClos {
-                dst: insn.dst,
+            let captures = srcs!(&insn.captures);
+            let site = tables.push_aux(IrAuxSite::MkClos {
                 fn_name: AbiStr::from_str(&insn.fn_name),
-                captures: sources(&insn.captures)?,
+                captures,
                 baked_id,
                 token_ptr,
+            });
+            IrInsn::MkClos { dst: insn.dst, site }
+        }
+        Instruction::CallIndirect { dst, callee, args } => {
+            let callee = src!(*callee);
+            let args = srcs!(args);
+            let site = tables.push_aux(IrAuxSite::CallIndirect {
+                args,
+                linear_offset: func.linear_offset(bi as u32, ii as u32),
+            });
+            IrInsn::CallIndirect {
+                dst: *dst,
+                callee,
+                site,
             }
         }
-        Instruction::CallIndirect { dst, callee, args } => IrInsn::CallIndirect {
-            dst: *dst,
-            callee: source(*callee)?,
-            args: sources(args)?,
-            linear_offset: func.linear_offset(bi as u32, ii as u32),
-        },
 
-        Instruction::ArrayNew(insn) => IrInsn::ArrayNew {
-            dst: insn.dst,
-            size: source(insn.size)?,
-            elem_tag: insn.elem_tag,
-            stack_alloc: u8::from(insn.stack_alloc),
-            array_type_raw: func.array_type(bi, ii).as_raw().cast::<c_void>(),
-            type_param_index: insn.type_param_index,
-            type_param_kind: insn.type_param_kind,
-        },
-        Instruction::ArrayNewLit(insn) => IrInsn::ArrayNewLit {
-            dst: insn.dst,
-            elems: sources(&insn.elems)?,
-            stack_alloc: u8::from(insn.stack_alloc),
-            array_type_raw: func.array_type(bi, ii).as_raw().cast::<c_void>(),
-        },
+        Instruction::ArrayNew(insn) => {
+            let size = src!(insn.size);
+            let site = tables.push_aux(IrAuxSite::ArrayNew {
+                elem_tag: insn.elem_tag,
+                stack_alloc: u8::from(insn.stack_alloc),
+                type_param_kind: insn.type_param_kind,
+                type_param_index: insn.type_param_index,
+                array_type_raw: func.array_type(bi, ii).as_raw().cast::<c_void>(),
+            });
+            IrInsn::ArrayNew {
+                dst: insn.dst,
+                size,
+                site,
+            }
+        }
+        Instruction::ArrayNewLit(insn) => {
+            let elems = srcs!(&insn.elems);
+            let site = tables.push_aux(IrAuxSite::ArrayNewLit {
+                elems,
+                stack_alloc: u8::from(insn.stack_alloc),
+                array_type_raw: func.array_type(bi, ii).as_raw().cast::<c_void>(),
+            });
+            IrInsn::ArrayNewLit { dst: insn.dst, site }
+        }
         Instruction::ArrayGet { dst, arr, idx } => IrInsn::ArrayGet {
             dst: *dst,
-            arr: source(*arr)?,
-            idx: source(*idx)?,
+            arr: src!(*arr),
+            idx: src!(*idx),
             erased: u8::from(func.array_get_erased(*dst)),
         },
         Instruction::ArraySet { arr, idx, val } => IrInsn::ArraySet {
-            arr: source(*arr)?,
-            idx: source(*idx)?,
-            val: source(*val)?,
+            arr: src!(*arr),
+            idx: src!(*idx),
+            val: src!(*val),
         },
-        Instruction::ArrayLen { dst, arr } => IrInsn::ArrayLen { dst: *dst, arr: source(*arr)? },
+        Instruction::ArrayLen { dst, arr } => IrInsn::ArrayLen { dst: *dst, arr: src!(*arr) },
 
-        Instruction::ObjNew(insn) => IrInsn::ObjNew {
-            dst: insn.dst,
-            class_name: AbiStr::from_str(&insn.class_name),
-            ctor_name: AbiStr::from_str(&insn.ctor_name),
-            args: sources(&insn.args)?,
-            object_args_raw: func.object_args(bi, ii).as_raw().cast::<c_void>(),
-            site_ptr: obj_new_site_ptr_at(func, bi, ii),
-            ctor_known: u8::from(insn.ctor_known),
-            stack_alloc: u8::from(insn.stack_alloc),
-        },
-        Instruction::Typeof(insn) => IrInsn::Typeof {
-            dst: insn.dst,
-            type_name: AbiStr::from_str(&insn.type_name),
-            type_args: AbiOpaqueSpan {
-                ptr: insn.type_args.as_ptr().cast::<c_void>(),
-                len: insn.type_args.len(),
-            },
-        },
-        Instruction::FieldGet(insn) => IrInsn::FieldGet {
-            dst: insn.dst,
-            obj: source(insn.obj)?,
-            field_name: AbiStr::from_str(&insn.field_name),
-            ic_ptr: field_ic_ptr_at(func, bi, ii),
-        },
-        Instruction::FieldSet(insn) => IrInsn::FieldSet {
-            obj: source(insn.obj)?,
-            val: source(insn.val)?,
-            field_name: AbiStr::from_str(&insn.field_name),
-            ic_ptr: field_ic_ptr_at(func, bi, ii),
-        },
+        Instruction::ObjNew(insn) => {
+            let args = srcs!(&insn.args);
+            let site = tables.push_aux(IrAuxSite::ObjNew {
+                class_name: AbiStr::from_str(&insn.class_name),
+                ctor_name: AbiStr::from_str(&insn.ctor_name),
+                args,
+                object_args_raw: func.object_args(bi, ii).as_raw().cast::<c_void>(),
+                site_ptr: obj_new_site_ptr_at(func, bi, ii),
+                ctor_known: u8::from(insn.ctor_known),
+                stack_alloc: u8::from(insn.stack_alloc),
+            });
+            IrInsn::ObjNew { dst: insn.dst, site }
+        }
+        Instruction::Typeof(insn) => {
+            let site = tables.push_aux(IrAuxSite::Typeof {
+                type_name: AbiStr::from_str(&insn.type_name),
+                type_args: AbiOpaqueSpan {
+                    ptr: insn.type_args.as_ptr().cast::<c_void>(),
+                    len: insn.type_args.len(),
+                },
+            });
+            IrInsn::Typeof { dst: insn.dst, site }
+        }
+        Instruction::FieldGet(insn) => {
+            let obj = src!(insn.obj);
+            let name_idx = tables.push_str(AbiStr::from_str(&insn.field_name));
+            IrInsn::FieldGet {
+                dst: insn.dst,
+                obj,
+                ic_ptr: field_ic_ptr_at(func, bi, ii),
+                name_idx,
+            }
+        }
+        Instruction::FieldSet(insn) => {
+            let obj = src!(insn.obj);
+            let val = src!(insn.val);
+            let name_idx = tables.push_str(AbiStr::from_str(&insn.field_name));
+            IrInsn::FieldSet {
+                obj,
+                val,
+                ic_ptr: field_ic_ptr_at(func, bi, ii),
+                name_idx,
+            }
+        }
         Instruction::VCall(insn) => {
+            let obj = src!(insn.obj);
+            let args = srcs!(&insn.args);
             let ic = vcall_ic_at(func, bi, ii);
             let ic_ptr = ic.map_or(ptr::null(), |c| ptr::from_ref(c).cast::<c_void>());
             let field_reader_entry_ptr = ic
@@ -616,42 +782,62 @@ fn lower_insn(
                 .map_or(ptr::null(), |c| {
                     ptr::from_ref(&c.field_reader).cast::<c_void>()
                 });
-            IrInsn::VCall {
-                dst: insn.dst,
-                obj: source(insn.obj)?,
+            let str_intrinsic = callees.map_or(IrStrIntrinsic::None, |c| {
+                str_intrinsic_of_vcall(func, c, insn)
+            });
+            let site = tables.push_vcall(IrVCallSite {
                 method: AbiStr::from_str(&insn.method),
-                args: sources(&insn.args)?,
+                args,
                 mta: AbiOpaqueSpan {
                     ptr: insn.method_type_args.as_ptr().cast::<c_void>(),
                     len: insn.method_type_args.len(),
                 },
-                has_forwarded_mta: has_forwarded_mta_flag(&insn.method_type_args),
                 ic_ptr,
                 field_reader_entry_ptr,
                 linear_offset: func.linear_offset(bi as u32, ii as u32),
-                str_intrinsic: callees.map_or(IrStrIntrinsic::None, |c| {
-                    str_intrinsic_of_vcall(func, c, insn)
-                }),
+                has_forwarded_mta: has_forwarded_mta_flag(&insn.method_type_args),
+                str_intrinsic,
+                _pad: [0; 2],
+            });
+            IrInsn::VCall {
+                dst: insn.dst,
+                obj,
+                site,
             }
         }
-        Instruction::IsInstance(insn) => IrInsn::IsInstance {
-            dst: insn.dst,
-            obj: source(insn.obj)?,
-            class_name: AbiStr::from_str(&insn.class_name),
-            type_key_ptr: ptr::from_ref(func.type_key(bi, ii)).cast::<c_void>(),
-        },
-        Instruction::AsCast(insn) => IrInsn::AsCast {
-            dst: insn.dst,
-            obj: source(insn.obj)?,
-            class_name: AbiStr::from_str(&insn.class_name),
-            type_key_ptr: ptr::from_ref(func.type_key(bi, ii)).cast::<c_void>(),
-        },
+        Instruction::IsInstance(insn) => {
+            let obj = src!(insn.obj);
+            let site = tables.push_aux(IrAuxSite::TypeCheck {
+                class_name: AbiStr::from_str(&insn.class_name),
+                type_key_ptr: ptr::from_ref(func.type_key(bi, ii)).cast::<c_void>(),
+            });
+            IrInsn::IsInstance {
+                dst: insn.dst,
+                obj,
+                site,
+            }
+        }
+        Instruction::AsCast(insn) => {
+            let obj = src!(insn.obj);
+            let site = tables.push_aux(IrAuxSite::TypeCheck {
+                class_name: AbiStr::from_str(&insn.class_name),
+                type_key_ptr: ptr::from_ref(func.type_key(bi, ii)).cast::<c_void>(),
+            });
+            IrInsn::AsCast {
+                dst: insn.dst,
+                obj,
+                site,
+            }
+        }
         Instruction::StaticGet(insn) => {
             let tok = static_field_token_at(func, bi, ii);
             let field_id = tok
                 .map(|a| a.load(Ordering::Relaxed))
                 .filter(|&id| id != UNRESOLVED)
                 .unwrap_or(UNRESOLVED);
+            if field_id == UNRESOLVED {
+                tables.has_unresolved_jit_sites = true;
+            }
             let token_ptr = tok.map_or(ptr::null(), |a| ptr::from_ref(a).cast::<c_void>());
             let (cell_ptr, epoch_ptr) = if let Some(c) = callees {
                 if cfg!(target_pointer_width = "64") && field_id != UNRESOLVED {
@@ -665,21 +851,28 @@ fn lower_insn(
             } else {
                 (ptr::null(), ptr::null())
             };
-            IrInsn::StaticGet {
-                dst: insn.dst,
+            let site = tables.push_aux(IrAuxSite::StaticField {
                 field: AbiStr::from_str(&insn.field),
                 field_id,
                 token_ptr,
+            });
+            IrInsn::StaticGet {
+                dst: insn.dst,
+                site,
                 cell_ptr,
                 epoch_ptr,
             }
         }
         Instruction::StaticSet(insn) => {
+            let val = src!(insn.val);
             let tok = static_field_token_at(func, bi, ii);
             let field_id = tok
                 .map(|a| a.load(Ordering::Relaxed))
                 .filter(|&id| id != UNRESOLVED)
                 .unwrap_or(UNRESOLVED);
+            if field_id == UNRESOLVED {
+                tables.has_unresolved_jit_sites = true;
+            }
             let token_ptr = tok.map_or(ptr::null(), |a| ptr::from_ref(a).cast::<c_void>());
             let (cell_ptr, epoch_ptr) = if let Some(c) = callees {
                 if cfg!(target_pointer_width = "64") && field_id != UNRESOLVED {
@@ -693,46 +886,62 @@ fn lower_insn(
             } else {
                 (ptr::null(), ptr::null())
             };
-            IrInsn::StaticSet {
-                val: source(insn.val)?,
+            let site = tables.push_aux(IrAuxSite::StaticField {
                 field: AbiStr::from_str(&insn.field),
                 field_id,
                 token_ptr,
+            });
+            IrInsn::StaticSet {
+                val,
+                site,
                 cell_ptr,
                 epoch_ptr,
             }
         }
 
-        Instruction::StructAlloc(insn) => IrInsn::StructAlloc {
-            dst: insn.dst,
-            type_name: AbiStr::from_str(&insn.type_name),
-            size: insn.size,
-            site_ptr: ptr::from_ref(func.struct_type_site(bi, ii)).cast::<c_void>(),
-        },
+        Instruction::StructAlloc(insn) => {
+            let site = tables.push_aux(IrAuxSite::StructAlloc {
+                type_name: AbiStr::from_str(&insn.type_name),
+                size: insn.size,
+                site_ptr: ptr::from_ref(func.struct_type_site(bi, ii)).cast::<c_void>(),
+            });
+            IrInsn::StructAlloc { dst: insn.dst, site }
+        }
         Instruction::StructCopy { dst, src, size } => IrInsn::StructCopy {
             dst: *dst,
-            src: source(*src)?,
+            src: src!(*src),
             size: *size,
         },
         Instruction::StructCopyDynamic { dst, src } => IrInsn::StructCopyDynamic {
             // The target is an existing struct handle, not a register definition.
-            dst: source(*dst)?,
-            src: source(*src)?,
+            dst: src!(*dst),
+            src: src!(*src),
         },
-        Instruction::StructFieldGetPrim(i) => IrInsn::StructFieldGetPrim {
-            dst: i.dst,
-            base: source(i.base)?,
-            root_type: AbiStr::from_str(&i.root_type),
-            path: AbiU16Span::from_slice(&i.path),
-            kind: i.kind,
-        },
-        Instruction::StructFieldSetPrim(i) => IrInsn::StructFieldSetPrim {
-            base: source(i.base)?,
-            val: source(i.val)?,
-            root_type: AbiStr::from_str(&i.root_type),
-            path: AbiU16Span::from_slice(&i.path),
-            kind: i.kind,
-        },
+        Instruction::StructFieldGetPrim(i) => {
+            let base = src!(i.base);
+            let site = tables.push_aux(IrAuxSite::StructFieldPrim {
+                root_type: AbiStr::from_str(&i.root_type),
+                path: AbiU16Span::from_slice(&i.path),
+                cache_ptr: struct_field_ic_ptr_at(func, bi, ii),
+                kind: i.kind,
+            });
+            IrInsn::StructFieldGetPrim {
+                dst: i.dst,
+                base,
+                site,
+            }
+        }
+        Instruction::StructFieldSetPrim(i) => {
+            let base = src!(i.base);
+            let val = src!(i.val);
+            let site = tables.push_aux(IrAuxSite::StructFieldPrim {
+                root_type: AbiStr::from_str(&i.root_type),
+                path: AbiU16Span::from_slice(&i.path),
+                cache_ptr: struct_field_ic_ptr_at(func, bi, ii),
+                kind: i.kind,
+            });
+            IrInsn::StructFieldSetPrim { base, val, site }
+        }
         Instruction::DefaultOf { dst, param_index } => IrInsn::DefaultOf {
             dst: *dst,
             param_index: *param_index,
@@ -755,36 +964,58 @@ fn lower_insn(
         },
 
         // ── Baseline-only opcodes ───────────────────────────────────────────
-        Instruction::LoadLocalAddr { dst, slot } if !strict_jit => IrInsn::LoadLocalAddr {
-            dst: *dst,
-            slot: *slot,
-        },
-        Instruction::LoadElemAddr { dst, arr, idx } if !strict_jit => IrInsn::LoadElemAddr {
-            dst: *dst,
-            arr: *arr,
-            idx: *idx,
-        },
-        Instruction::LoadFieldAddr(insn) if !strict_jit => IrInsn::LoadFieldAddr {
-            dst: insn.dst,
-            obj: insn.obj,
-            field: AbiStr::from_str(&insn.field_name),
-        },
+        Instruction::LoadLocalAddr { dst, slot } if !strict_jit => {
+            tables.jit_valid = false;
+            IrInsn::LoadLocalAddr {
+                dst: *dst,
+                slot: *slot,
+            }
+        }
+        Instruction::LoadElemAddr { dst, arr, idx } if !strict_jit => {
+            tables.jit_valid = false;
+            IrInsn::LoadElemAddr {
+                dst: *dst,
+                arr: *arr,
+                idx: *idx,
+            }
+        }
+        Instruction::LoadFieldAddr(insn) if !strict_jit => {
+            tables.jit_valid = false;
+            let name_idx = tables.push_str(AbiStr::from_str(&insn.field_name));
+            IrInsn::LoadFieldAddr {
+                dst: insn.dst,
+                obj: insn.obj,
+                name_idx,
+            }
+        }
         Instruction::CallNativeVtable {
             dst,
             recv,
             vtable_slot,
             args,
-        } if !strict_jit => IrInsn::CallNativeVtable {
-            dst: *dst,
-            obj: *recv,
-            slot: u32::from(*vtable_slot),
-            args: AbiU32Span::from_slice(args),
-        },
-        Instruction::PinPtr { dst, src } if !strict_jit => IrInsn::PinPtr {
-            dst: *dst,
-            src: *src,
-        },
-        Instruction::UnpinPtr { pinned } if !strict_jit => IrInsn::UnpinPtr { view: *pinned },
+        } if !strict_jit => {
+            tables.jit_valid = false;
+            let site = tables.push_aux(IrAuxSite::CallNativeVtable {
+                slot: u32::from(*vtable_slot),
+                args: AbiU32Span::from_slice(args),
+            });
+            IrInsn::CallNativeVtable {
+                dst: *dst,
+                obj: *recv,
+                site,
+            }
+        }
+        Instruction::PinPtr { dst, src } if !strict_jit => {
+            tables.jit_valid = false;
+            IrInsn::PinPtr {
+                dst: *dst,
+                src: *src,
+            }
+        }
+        Instruction::UnpinPtr { pinned } if !strict_jit => {
+            tables.jit_valid = false;
+            IrInsn::UnpinPtr { view: *pinned }
+        }
 
         other => {
             let reason = self::unsupported::unsupported_reason(other).unwrap_or("unsupported opcode");

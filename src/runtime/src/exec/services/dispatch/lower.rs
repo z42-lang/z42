@@ -190,6 +190,19 @@ pub(super) unsafe extern "C" fn lower_for_jit(
         return ComponentStatus::INVALID_ARGUMENT;
     };
     let max_r = (func.reg_file_len() as usize).saturating_sub(1);
+    let core_id = ctx.core().id();
+    let cached = func
+        .lowered_ir
+        .get_or_init(|| crate::exec::ir_lower::lower_function_for_interp(ctx, module, func));
+    if cached.is_reusable_for_jit(core_id) {
+        let mut ir = unsafe { *cached.ir_ptr() };
+        ir.max_reg = max_r as u32;
+        *out_lowered = AbiLoweredIr {
+            handle: core::ptr::null_mut(),
+            ir,
+        };
+        return ComponentStatus::OK;
+    }
     let lookup = CompileLookup { vm: ctx, module };
     match crate::exec::ir_lower::lower_function(func, max_r, &lookup) {
         Ok(lowered) => {
@@ -234,10 +247,18 @@ pub(super) unsafe extern "C" fn prepare_function(
     let Some(out_ir) = (unsafe { out_ir.as_mut() }) else {
         return ComponentStatus::INVALID_ARGUMENT;
     };
+    let core_id = ctx.core().id();
     let cached = func
         .lowered_ir
         .get_or_init(|| crate::exec::ir_lower::lower_function_for_interp(ctx, module, func));
-    *out_ir = cached.ir_ptr();
+    if cached.owner_core_id() == core_id {
+        *out_ir = cached.ir_ptr();
+        return ComponentStatus::OK;
+    }
+    *out_ir = ctx.core().runtime().get_or_insert_shared_ir(
+        func as *const Function as usize,
+        || crate::exec::ir_lower::lower_function_for_interp(ctx, module, func),
+    );
     ComponentStatus::OK
 }
 

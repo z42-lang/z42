@@ -1,7 +1,7 @@
 //! Per-function prescans: 2B cache participation + 2C promotable-reg residency.
 
 use super::*;
-use z42_abi::ir::{IrBlock, IrInsn, IrType, IrTerm};
+use z42_abi::ir::{IrAuxSite, IrBlock, IrCallSite, IrInsn, IrTerm, IrType, IrVCallSite};
 
 /// Does this instruction participate in the block-local integer-scalar cache?
 pub(super) fn instr_uses_int_cache(rt: &[IrType], instr: &IrInsn) -> bool {
@@ -49,6 +49,9 @@ pub(super) fn compute_promotable_regs(
     max_reg: usize,
     blocks: &[IrBlock],
     insns: &[IrInsn],
+    call_sites: &[IrCallSite],
+    vcall_sites: &[IrVCallSite],
+    aux_sites: &[IrAuxSite],
     enable: bool,
 ) -> Vec<bool> {
     let n = rt.len().max(max_reg + 1);
@@ -128,6 +131,16 @@ pub(super) fn compute_promotable_regs(
                         disq.push(src);
                     }
                 }
+                I::Copy { dst, src } => {
+                    let dt = rt.get(dst as usize).copied().unwrap_or(IrType::Unknown);
+                    let st = rt.get(src as usize).copied().unwrap_or(IrType::Unknown);
+                    let same_promotable_kind =
+                        (dt.is_integer() && st.is_integer()) || (dt == IrType::F64 && st == IrType::F64);
+                    if !same_promotable_kind {
+                        disq.push(dst);
+                        disq.push(src);
+                    }
+                }
 
                 // Non-routed (memory-backed)
                 I::ConstStr { dst, .. }
@@ -143,17 +156,6 @@ pub(super) fn compute_promotable_regs(
                 | I::LoadFn { dst, .. }
                 | I::StaticGet { dst, .. }
                 | I::StructAlloc { dst, .. } => disq.push(dst),
-
-                I::Copy { dst, src } => {
-                    let dt = rt.get(dst as usize).copied().unwrap_or(IrType::Unknown);
-                    let st = rt.get(src as usize).copied().unwrap_or(IrType::Unknown);
-                    if !((dt.is_integer() && st.is_integer())
-                        || (dt == IrType::F64 && st == IrType::F64))
-                    {
-                        disq.push(dst);
-                        disq.push(src);
-                    }
-                }
 
                 I::Not { dst, src }
                 | I::ToStr { dst, src }
@@ -173,14 +175,30 @@ pub(super) fn compute_promotable_regs(
                 }
 
                 I::ArrayGet { dst, arr, idx, .. } => {
-                    disq.push(dst);
                     disq.push(arr);
-                    disq.push(idx);
+                    if arr_prim_elem(rt, dst).is_some() && idx_int_ok(rt, idx) {
+                        let dt = rt.get(dst as usize).copied().unwrap_or(IrType::Unknown);
+                        if !(dt.is_integer() || dt == IrType::F64) {
+                            disq.push(dst);
+                        }
+                    } else if arr_ref_elem(rt, dst) && idx_int_ok(rt, idx) {
+                        disq.push(dst);
+                    } else {
+                        disq.push(dst);
+                        disq.push(idx);
+                    }
                 }
                 I::ArraySet { arr, idx, val } => {
                     disq.push(arr);
-                    disq.push(idx);
-                    disq.push(val);
+                    if arr_prim_elem(rt, val).is_some() && idx_int_ok(rt, idx) {
+                        let vt = rt.get(val as usize).copied().unwrap_or(IrType::Unknown);
+                        if !(vt.is_integer() || vt == IrType::F64) {
+                            disq.push(val);
+                        }
+                    } else {
+                        disq.push(idx);
+                        disq.push(val);
+                    }
                 }
                 I::ArrayLen { dst, arr } => {
                     disq.push(dst);
@@ -190,9 +208,11 @@ pub(super) fn compute_promotable_regs(
                     disq.push(dst);
                     disq.push(size);
                 }
-                I::ArrayNewLit { dst, elems, .. } => {
+                I::ArrayNewLit { dst, site } => {
                     disq.push(dst);
-                    disq.extend_from_slice(unsafe { elems.as_slice() });
+                    if let IrAuxSite::ArrayNewLit { elems, .. } = aux_sites[site as usize] {
+                        disq.extend_from_slice(unsafe { elems.as_slice() });
+                    }
                 }
 
                 I::StructFieldGetPrim { dst, base, .. } => {
@@ -204,26 +224,45 @@ pub(super) fn compute_promotable_regs(
                     disq.push(val);
                 }
 
-                I::CallIndirect { dst, callee, args, .. } => {
+                I::CallIndirect { dst, callee, site } => {
                     disq.push(dst);
                     disq.push(callee);
-                    disq.extend_from_slice(unsafe { args.as_slice() });
+                    if let IrAuxSite::CallIndirect { args, .. } = aux_sites[site as usize] {
+                        disq.extend_from_slice(unsafe { args.as_slice() });
+                    }
                 }
-                I::Call { dst, args, .. }
-                | I::Builtin { dst, args, .. }
-                | I::CallNative { dst, args, .. }
-                | I::ObjNew { dst, args, .. } => {
+                I::Call { dst, site } => {
                     disq.push(dst);
-                    disq.extend_from_slice(unsafe { args.as_slice() });
+                    disq.extend_from_slice(unsafe { call_sites[site as usize].args.as_slice() });
                 }
-                I::VCall { dst, obj, args, .. } => {
+                I::Builtin { dst, site } => {
+                    disq.push(dst);
+                    if let IrAuxSite::Builtin { args, .. } = aux_sites[site as usize] {
+                        disq.extend_from_slice(unsafe { args.as_slice() });
+                    }
+                }
+                I::CallNative { dst, site } => {
+                    disq.push(dst);
+                    if let IrAuxSite::CallNative { args, .. } = aux_sites[site as usize] {
+                        disq.extend_from_slice(unsafe { args.as_slice() });
+                    }
+                }
+                I::ObjNew { dst, site } => {
+                    disq.push(dst);
+                    if let IrAuxSite::ObjNew { args, .. } = aux_sites[site as usize] {
+                        disq.extend_from_slice(unsafe { args.as_slice() });
+                    }
+                }
+                I::VCall { dst, obj, site } => {
                     disq.push(dst);
                     disq.push(obj);
-                    disq.extend_from_slice(unsafe { args.as_slice() });
+                    disq.extend_from_slice(unsafe { vcall_sites[site as usize].args.as_slice() });
                 }
-                I::MkClos { dst, captures, .. } => {
+                I::MkClos { dst, site } => {
                     disq.push(dst);
-                    disq.extend_from_slice(unsafe { captures.as_slice() });
+                    if let IrAuxSite::MkClos { captures, .. } = aux_sites[site as usize] {
+                        disq.extend_from_slice(unsafe { captures.as_slice() });
+                    }
                 }
                 I::FieldGet { dst, obj, .. }
                 | I::IsInstance { dst, obj, .. }
@@ -249,10 +288,12 @@ pub(super) fn compute_promotable_regs(
                     disq.push(dst);
                     disq.push(obj);
                 }
-                I::CallNativeVtable { dst, obj, args, .. } => {
+                I::CallNativeVtable { dst, obj, site } => {
                     disq.push(dst);
                     disq.push(obj);
-                    disq.extend_from_slice(unsafe { args.as_slice() });
+                    if let IrAuxSite::CallNativeVtable { args, .. } = aux_sites[site as usize] {
+                        disq.extend_from_slice(unsafe { args.as_slice() });
+                    }
                 }
                 I::PinPtr { dst, src } => {
                     disq.push(dst);
@@ -291,14 +332,8 @@ mod analysis_tests {
         ];
         let suspend_args = [4u32];
         let await_args = [6u32];
-        let insns = [
-            IrInsn::ConstI64 { dst: 0, val: 1 },
-            IrInsn::Copy { dst: 1, src: 0 },
-            IrInsn::Add { dst: 0, a: 0, b: 1 },
-            IrInsn::ConstF64 { dst: 2, val: 1.5 },
-            IrInsn::Copy { dst: 3, src: 2 },
-            IrInsn::Builtin {
-                dst: 5,
+        let aux_sites = [
+            IrAuxSite::Builtin {
                 name: AbiStr::from_str("__async_suspend"),
                 args: AbiU32Span {
                     ptr: suspend_args.as_ptr(),
@@ -306,8 +341,7 @@ mod analysis_tests {
                 },
                 builtin_id: u32::MAX,
             },
-            IrInsn::Builtin {
-                dst: 5,
+            IrAuxSite::Builtin {
                 name: AbiStr::from_str("__await_task"),
                 args: AbiU32Span {
                     ptr: await_args.as_ptr(),
@@ -316,12 +350,21 @@ mod analysis_tests {
                 builtin_id: u32::MAX,
             },
         ];
+        let insns = [
+            IrInsn::ConstI64 { dst: 0, val: 1 },
+            IrInsn::Copy { dst: 1, src: 0 },
+            IrInsn::Add { dst: 0, a: 0, b: 1 },
+            IrInsn::ConstF64 { dst: 2, val: 1.5 },
+            IrInsn::Copy { dst: 3, src: 2 },
+            IrInsn::Builtin { dst: 5, site: 0 },
+            IrInsn::Builtin { dst: 5, site: 1 },
+        ];
         let blocks = [IrBlock {
             insns_start: 0,
             insns_len: insns.len() as u32,
             terminator: IrTerm::RetVal { reg: 0 },
         }];
-        let ok = compute_promotable_regs(&rt, 6, &blocks, &insns, true);
+        let ok = compute_promotable_regs(&rt, 6, &blocks, &insns, &[], &[], &aux_sites, true);
         assert!(ok[0], "int counter should be promoted");
         assert!(ok[1], "int Copy target should be promoted");
         assert!(ok[2], "f64 accumulator should be promoted");

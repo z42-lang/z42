@@ -4,7 +4,7 @@
 //! 与「token 解析」是两件事：token 解析是**每函数一次**的冷路径，PIC 是**每次派发**
 //! 的热路径。父模块 `resolver` 只负责前者。
 
-use std::sync::atomic::{AtomicU32, AtomicU64};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
 use crate::object::tokens::UNRESOLVED;
 use crate::object::FieldLoc;
 
@@ -61,14 +61,26 @@ impl Default for VCallIcEntry {
 #[derive(Debug)]
 #[repr(C)]
 pub struct VCallIc {
-    pub entries:     [VCallIcEntry; IC_SLOTS],
+    pub entries:      [VCallIcEntry; IC_SLOTS],
     // Independent of the dispatch entries: one complete (TypeId, FieldLoc) word.
     pub field_reader: FieldIcEntry,
-    pub round_robin: AtomicU32,
-    template_site: bool,
-    /// The template site's remembered dispatches. Locked, unlike the entries: each one owns
-    /// the spelling of the arguments it was resolved under.
-    template:    parking_lot::Mutex<TemplateDispatch>,
+    pub round_robin:  AtomicU32,
+    template_site:    bool,
+    /// Lazily allocated out-of-line cache for template-key sites (`IFoo<@$mta:0>#Get`).
+    template:         AtomicPtr<parking_lot::Mutex<TemplateDispatch>>,
+}
+
+const _: () = assert!(core::mem::size_of::<VCallIc>() <= 56);
+
+impl Drop for VCallIc {
+    fn drop(&mut self) {
+        let ptr = *self.template.get_mut();
+        if !ptr.is_null() {
+            // SAFETY: allocated via `Box::into_raw` in `template_lock_or_init`; exclusive `&mut self`
+            // guarantees no concurrent reader/writer.
+            unsafe { drop(Box::from_raw(ptr)) };
+        }
+    }
 }
 
 /// Bindings remembered per template site: `(receiver type, bound arguments, callee FnId)`.
@@ -84,11 +96,11 @@ const TEMPLATE_SLOTS: usize = 8;
 impl Default for VCallIc {
     fn default() -> Self {
         Self {
-            entries:     std::array::from_fn(|_| VCallIcEntry::default()),
-            field_reader: FieldIcEntry::default(),
-            round_robin: AtomicU32::new(0),
+            entries:       std::array::from_fn(|_| VCallIcEntry::default()),
+            field_reader:  FieldIcEntry::default(),
+            round_robin:   AtomicU32::new(0),
             template_site: false,
-            template:    parking_lot::Mutex::new(TemplateDispatch::default()),
+            template:      AtomicPtr::new(core::ptr::null_mut()),
         }
     }
 }
@@ -96,7 +108,9 @@ impl Default for VCallIc {
 impl VCallIc {
     /// The cell of a site whose key is a template.
     pub(crate) fn for_template_site() -> Self {
-        Self { template_site: true, ..Self::default() }
+        let mut ic = Self::default();
+        ic.template_site = true;
+        ic
     }
 
     /// Whether the site's key is a template, bound from the caller's activation on every call.
@@ -105,9 +119,39 @@ impl VCallIc {
         self.template_site
     }
 
+    fn template_lock_or_init(&self) -> &parking_lot::Mutex<TemplateDispatch> {
+        let ptr = self.template.load(Ordering::Acquire);
+        if !ptr.is_null() {
+            // SAFETY: published via Release CAS and kept alive until `VCallIc::drop`.
+            return unsafe { &*ptr };
+        }
+        let fresh = Box::into_raw(Box::new(parking_lot::Mutex::new(TemplateDispatch::default())));
+        match self.template.compare_exchange(
+            core::ptr::null_mut(),
+            fresh,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => unsafe { &*fresh },
+            Err(existing) => {
+                // SAFETY: `fresh` was never published; `existing` is live until `VCallIc::drop`.
+                unsafe {
+                    drop(Box::from_raw(fresh));
+                    &*existing
+                }
+            }
+        }
+    }
+
     /// The callee remembered for a template-key site: this receiver type, these bound arguments.
     pub(crate) fn template_hit(&self, receiver: u32, bound: &str) -> Option<usize> {
-        self.template.lock().entries.iter()
+        let ptr = self.template.load(Ordering::Acquire);
+        if ptr.is_null() {
+            return None;
+        }
+        // SAFETY: published via Release CAS and kept alive until `VCallIc::drop`.
+        let lock = unsafe { &*ptr };
+        lock.lock().entries.iter()
             .find(|(r, b, _)| *r == receiver && b.as_ref() == bound)
             .map(|(_, _, id)| *id)
     }
@@ -115,7 +159,7 @@ impl VCallIc {
     /// Remember a template-key dispatch. A binding seen again replaces its entry; past
     /// `TEMPLATE_SLOTS` the oldest-chosen one is reused, round-robin like the receiver entries.
     pub(crate) fn template_install(&self, receiver: u32, bound: &str, fn_id: usize) {
-        let mut cache = self.template.lock();
+        let mut cache = self.template_lock_or_init().lock();
         if let Some((_, _, id)) = cache.entries.iter_mut().find(|(r, b, _)| *r == receiver && b.as_ref() == bound) {
             *id = fn_id;
             return;

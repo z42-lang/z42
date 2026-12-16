@@ -11,7 +11,12 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 if self.promoted.get(dst as usize).copied().unwrap_or(false) {
                     let v = self.builder.ins().iconst(types::I64, val as i64);
                     self.builder.def_var(Variable::from_u32(dst), v);
-                } else if is_typed(self.reg_types, dst, IrType::I64) {
+                } else if self
+                    .reg_types
+                    .get(dst as usize)
+                    .copied()
+                    .is_some_and(IrType::is_integer)
+                {
                     emit_const_i64(self.builder, self.regs_base, dst, val as i64);
                 } else {
                     let d = self.ri(dst);
@@ -25,7 +30,12 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 if self.promoted.get(dst as usize).copied().unwrap_or(false) {
                     let v = self.builder.ins().iconst(types::I64, val);
                     self.builder.def_var(Variable::from_u32(dst), v);
-                } else if is_typed(self.reg_types, dst, IrType::I64) {
+                } else if self
+                    .reg_types
+                    .get(dst as usize)
+                    .copied()
+                    .is_some_and(IrType::is_integer)
+                {
                     emit_const_i64(self.builder, self.regs_base, dst, val);
                 } else {
                     let d = self.ri(dst);
@@ -39,7 +49,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 if self.promoted.get(dst as usize).copied().unwrap_or(false) {
                     let v = self.builder.ins().f64const(val);
                     self.builder.def_var(Variable::from_u32(dst), v);
-                } else if is_typed(self.reg_types, dst, IrType::F64) {
+                } else if is_typed(self.reg_types, dst, IrType::F64)
+                    || is_typed(self.reg_types, dst, IrType::F32)
+                {
                     emit_const_f64(self.builder, self.regs_base, dst, val);
                 } else {
                     let d = self.ri(dst);

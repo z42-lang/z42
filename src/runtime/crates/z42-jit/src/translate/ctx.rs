@@ -4,13 +4,19 @@ use super::*;
 use core::ffi::c_void;
 use cranelift_codegen::ir::{Block, FuncRef, Value};
 use z42_abi::layout::VmLayout;
-use z42_abi::ir::{AbiStr, IrType, AbiOpaqueSpan, AbiU16Span, AbiU32Span};
+use z42_abi::ir::{
+    AbiOpaqueSpan, AbiStr, AbiU16Span, AbiU32Span, IrAuxSite, IrCallSite, IrType, IrVCallSite,
+};
 
 pub(super) struct TxCtx<'a, 'b> {
     pub(super) builder: &'a mut FunctionBuilder<'b>,
     pub(super) cache: &'a mut RegCache,
     pub(super) func_name: &'a str,
     pub(super) reg_types: &'a [IrType],
+    pub(super) call_sites: &'a [IrCallSite],
+    pub(super) vcall_sites: &'a [IrVCallSite],
+    pub(super) aux_sites: &'a [IrAuxSite],
+    pub(super) strs: &'a [AbiStr],
     pub(super) layout: &'a VmLayout,
     pub(super) barrier: Option<(*const c_void, *const c_void)>,
     pub(super) promoted: &'a [bool],

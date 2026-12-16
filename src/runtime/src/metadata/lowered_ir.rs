@@ -7,7 +7,8 @@ use core::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use z42_abi::ir::{
-    AbiStr, IrBlock, IrException, IrFunction, IrInsn, IrType as AbiIrType, IR_VERSION,
+    AbiStr, IrAuxSite, IrBlock, IrCallSite, IrException, IrFunction, IrInsn, IrType as AbiIrType,
+    IrVCallSite, IR_VERSION,
 };
 
 /// Backing buffers for a lowered [`IrFunction`].
@@ -19,10 +20,16 @@ pub(crate) struct LoweredFunction {
     pub(crate) method_flags: u32,
     pub(crate) forward_token: u32,
     pub(crate) has_direct_field_reader: u8,
+    pub(crate) jit_valid: bool,
+    pub(crate) has_unresolved_jit_sites: bool,
     pub(crate) reg_types: Vec<AbiIrType>,
     pub(crate) blocks: Vec<IrBlock>,
     pub(crate) insns: Vec<IrInsn>,
     pub(crate) exceptions: Vec<IrException>,
+    pub(crate) call_sites: Vec<IrCallSite>,
+    pub(crate) vcall_sites: Vec<IrVCallSite>,
+    pub(crate) aux_sites: Vec<IrAuxSite>,
+    pub(crate) strs: Vec<AbiStr>,
     pub(crate) call_init_ready_ptr: *const c_void,
     pub(crate) barrier_epoch_ptr: *const c_void,
     pub(crate) symbol_ambiguity_ptr: *const c_void,
@@ -52,6 +59,14 @@ impl LoweredFunction {
             insns_len: self.insns.len(),
             exceptions_ptr: self.exceptions.as_ptr(),
             exceptions_len: self.exceptions.len(),
+            call_sites_ptr: self.call_sites.as_ptr(),
+            call_sites_len: self.call_sites.len(),
+            vcall_sites_ptr: self.vcall_sites.as_ptr(),
+            vcall_sites_len: self.vcall_sites.len(),
+            aux_sites_ptr: self.aux_sites.as_ptr(),
+            aux_sites_len: self.aux_sites.len(),
+            strs_ptr: self.strs.as_ptr(),
+            strs_len: self.strs.len(),
             call_init_ready_ptr: self.call_init_ready_ptr,
             barrier_epoch_ptr: self.barrier_epoch_ptr,
             symbol_ambiguity_ptr: self.symbol_ambiguity_ptr,
@@ -62,21 +77,24 @@ impl LoweredFunction {
     }
 }
 
-/// Long-lived lowered IR stored inside [`crate::metadata::Function::lowered_ir`] so baseline
-/// engines (`z42-interp`) borrow a stable `*const IrFunction` with zero per-call lowering.
+/// Long-lived lowered IR stored inside [`crate::metadata::Function::lowered_ir`] so both
+/// baseline (`z42-interp`) and optimizing (`z42-jit`) engines borrow a stable `*const IrFunction`
+/// without redundant lowering.
 pub(crate) struct CachedIrFunction {
-    _backing: LoweredFunction,
+    owner_core_id: u64,
+    backing: LoweredFunction,
     ir: IrFunction,
 }
 
 // SAFETY: `CachedIrFunction` stores immutable backing slices and pointers into the owning
-// immutable `Function` / process-stable Core atomics; it is published once in a `OnceLock`.
+// immutable `Function` / owning `VmCore`; readers verify `owner_core_id` matches the live VM.
 unsafe impl Send for CachedIrFunction {}
 unsafe impl Sync for CachedIrFunction {}
 
 impl core::fmt::Debug for CachedIrFunction {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("CachedIrFunction")
+            .field("owner_core_id", &self.owner_core_id)
             .field("blocks", &self.ir.blocks_len)
             .field("insns", &self.ir.insns_len)
             .finish()
@@ -86,17 +104,31 @@ impl core::fmt::Debug for CachedIrFunction {
 static NEXT_IR_ID: AtomicU64 = AtomicU64::new(1);
 
 impl CachedIrFunction {
-    pub(crate) fn new(backing: LoweredFunction) -> Box<Self> {
+    pub(crate) fn new(owner_core_id: u64, backing: LoweredFunction) -> Box<Self> {
         let mut ir = backing.as_ir();
         ir.ir_id = NEXT_IR_ID.fetch_add(1, Ordering::Relaxed);
         Box::new(Self {
-            _backing: backing,
+            owner_core_id,
+            backing,
             ir,
         })
     }
 
     #[inline(always)]
+    pub(crate) fn owner_core_id(&self) -> u64 {
+        self.owner_core_id
+    }
+
+    #[inline(always)]
     pub(crate) fn ir_ptr(&self) -> *const IrFunction {
         &self.ir as *const IrFunction
+    }
+
+    /// True when this cached IR belongs to `core_id` and can be handed directly to `z42-jit`.
+    #[inline(always)]
+    pub(crate) fn is_reusable_for_jit(&self, core_id: u64) -> bool {
+        self.owner_core_id == core_id
+            && self.backing.jit_valid
+            && !self.backing.has_unresolved_jit_sites
     }
 }

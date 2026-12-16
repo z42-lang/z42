@@ -166,10 +166,20 @@ pub(super) fn idx_int_ok(rt: &[IrType], reg: u32) -> bool {
 pub(super) fn is_drop_free_primitive(rt: &[IrType], reg: u32) -> bool {
     matches!(
         rt.get(reg as usize).copied(),
-        Some(IrType::I64)
-            | Some(IrType::F64)
-            | Some(IrType::Bool)
-            | Some(IrType::Char)
+        Some(
+            IrType::I8
+                | IrType::I16
+                | IrType::I32
+                | IrType::I64
+                | IrType::U8
+                | IrType::U16
+                | IrType::U32
+                | IrType::U64
+                | IrType::F32
+                | IrType::F64
+                | IrType::Bool
+                | IrType::Char
+        )
     )
 }
 

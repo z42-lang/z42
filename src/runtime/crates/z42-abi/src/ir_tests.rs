@@ -4,6 +4,7 @@ use super::*;
 fn ir_layout_and_helpers() {
     assert_eq!(core::mem::offset_of!(IrFunction, abi_version), 0);
     assert_eq!(core::mem::offset_of!(IrFunction, struct_size), 4);
+    assert!(core::mem::size_of::<IrInsn>() <= 32, "IrInsn must fit in 32 bytes");
     assert!(IrType::I32.is_integer());
     assert!(IrType::U64.is_integer());
     assert!(!IrType::F64.is_integer());

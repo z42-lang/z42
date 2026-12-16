@@ -12,7 +12,7 @@ use core::ffi::c_void;
 pub use crate::types::{AbiOpaqueSpan, AbiStr, AbiU16Span, AbiU32Span};
 
 /// Current wire version of [`IrFunction`].
-pub const IR_VERSION: u32 = 3;
+pub const IR_VERSION: u32 = 4;
 
 /// Exact mirror of `z42_zpkg::ir::METHOD_FLAG_SRET`: function returns a value struct
 /// via hidden sret slot at register `param_count`.
@@ -88,6 +88,118 @@ impl IrDirectFieldReader {
     };
 }
 
+/// Out-of-line metadata for [`IrInsn::Call`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct IrCallSite {
+    pub func: AbiStr,
+    pub args: AbiU32Span,
+    pub mta: AbiOpaqueSpan,
+    pub token_ptr: *const c_void,
+    pub direct_reader: IrDirectFieldReader,
+    pub method_id: u32,
+    pub linear_offset: u32,
+    pub has_forwarded_mta: u8,
+    pub str_intrinsic: IrStrIntrinsic,
+    pub _pad: [u8; 6],
+}
+
+/// Out-of-line metadata for [`IrInsn::VCall`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct IrVCallSite {
+    pub method: AbiStr,
+    pub args: AbiU32Span,
+    pub mta: AbiOpaqueSpan,
+    pub ic_ptr: *const c_void,
+    pub field_reader_entry_ptr: *const c_void,
+    pub linear_offset: u32,
+    pub has_forwarded_mta: u8,
+    pub str_intrinsic: IrStrIntrinsic,
+    pub _pad: [u8; 2],
+}
+
+/// Out-of-line metadata for cold/wide instructions whose payloads exceed 24 bytes.
+#[repr(C, u8)]
+#[derive(Clone, Copy, Debug)]
+pub enum IrAuxSite {
+    Builtin {
+        name: AbiStr,
+        args: AbiU32Span,
+        builtin_id: u32,
+    } = 0,
+    CallNative {
+        module: AbiStr,
+        type_name: AbiStr,
+        symbol: AbiStr,
+        args: AbiU32Span,
+    } = 1,
+    LoadFn {
+        func: AbiStr,
+        baked_id: u32,
+        token_ptr: *const c_void,
+    } = 2,
+    MkClos {
+        fn_name: AbiStr,
+        captures: AbiU32Span,
+        baked_id: u32,
+        token_ptr: *const c_void,
+    } = 3,
+    CallIndirect {
+        args: AbiU32Span,
+        linear_offset: u32,
+    } = 4,
+    ArrayNew {
+        elem_tag: u8,
+        stack_alloc: u8,
+        type_param_kind: u8,
+        type_param_index: i32,
+        array_type_raw: *const c_void,
+    } = 5,
+    ArrayNewLit {
+        elems: AbiU32Span,
+        stack_alloc: u8,
+        array_type_raw: *const c_void,
+    } = 6,
+    ObjNew {
+        class_name: AbiStr,
+        ctor_name: AbiStr,
+        args: AbiU32Span,
+        object_args_raw: *const c_void,
+        site_ptr: *const c_void,
+        ctor_known: u8,
+        stack_alloc: u8,
+    } = 7,
+    Typeof {
+        type_name: AbiStr,
+        type_args: AbiOpaqueSpan,
+    } = 8,
+    TypeCheck {
+        class_name: AbiStr,
+        type_key_ptr: *const c_void,
+    } = 9,
+    StaticField {
+        field: AbiStr,
+        field_id: u32,
+        token_ptr: *const c_void,
+    } = 10,
+    StructAlloc {
+        type_name: AbiStr,
+        size: u32,
+        site_ptr: *const c_void,
+    } = 11,
+    StructFieldPrim {
+        root_type: AbiStr,
+        path: AbiU16Span,
+        cache_ptr: *const c_void,
+        kind: u8,
+    } = 12,
+    CallNativeVtable {
+        slot: u32,
+        args: AbiU32Span,
+    } = 13,
+}
+
 /// Compiler options passed when creating a native compiler instance.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -97,8 +209,12 @@ pub struct IrCompilerConfig {
     pub _reserved: [u8; 6],
 }
 
-/// One SSA instruction in flat `#[repr(C, u8)]` layout covering the complete
+/// One SSA instruction in compact 32-byte `#[repr(C, u8)]` layout covering the complete
 /// z42 bytecode opcode set (consumed by both `z42-interp` and `z42-jit`).
+///
+/// Hot inline operands (`dst`, source regs, `ic_ptr`, `cell_ptr`/`epoch_ptr`) stay directly
+/// inside the 32-byte instruction; cold or wide payloads live in typed side tables on
+/// [`IrFunction`] indexed by `site` / `name_idx`.
 #[repr(C, u8)]
 #[derive(Clone, Copy, Debug)]
 pub enum IrInsn {
@@ -143,172 +259,37 @@ pub enum IrInsn {
     Convert { dst: u32, src: u32, to_tag: u8 } = 31,
 
     // ── Call / Builtin / Native / Closure ───────────────────────────────────
-    Call {
-        dst: u32,
-        func: AbiStr,
-        args: AbiU32Span,
-        mta: AbiOpaqueSpan,
-        has_forwarded_mta: u8,
-        method_id: u32,
-        token_ptr: *const c_void,
-        linear_offset: u32,
-        str_intrinsic: IrStrIntrinsic,
-        direct_reader: IrDirectFieldReader,
-    } = 32,
-    Builtin {
-        dst: u32,
-        name: AbiStr,
-        args: AbiU32Span,
-        builtin_id: u32,
-    } = 33,
-    CallNative {
-        dst: u32,
-        module: AbiStr,
-        type_name: AbiStr,
-        symbol: AbiStr,
-        args: AbiU32Span,
-    } = 34,
-    LoadFn {
-        dst: u32,
-        func: AbiStr,
-        baked_id: u32,
-        token_ptr: *const c_void,
-    } = 35,
-    MkClos {
-        dst: u32,
-        fn_name: AbiStr,
-        captures: AbiU32Span,
-        baked_id: u32,
-        token_ptr: *const c_void,
-    } = 36,
-    CallIndirect {
-        dst: u32,
-        callee: u32,
-        args: AbiU32Span,
-        linear_offset: u32,
-    } = 37,
+    Call { dst: u32, site: u32 } = 32,
+    Builtin { dst: u32, site: u32 } = 33,
+    CallNative { dst: u32, site: u32 } = 34,
+    LoadFn { dst: u32, site: u32 } = 35,
+    MkClos { dst: u32, site: u32 } = 36,
+    CallIndirect { dst: u32, callee: u32, site: u32 } = 37,
 
     // ── Array ───────────────────────────────────────────────────────────────
-    ArrayNew {
-        dst: u32,
-        size: u32,
-        elem_tag: u8,
-        stack_alloc: u8,
-        array_type_raw: *const c_void,
-        type_param_index: i32,
-        type_param_kind: u8,
-    } = 38,
-    ArrayNewLit {
-        dst: u32,
-        elems: AbiU32Span,
-        stack_alloc: u8,
-        array_type_raw: *const c_void,
-    } = 39,
-    ArrayGet {
-        dst: u32,
-        arr: u32,
-        idx: u32,
-        erased: u8,
-    } = 40,
-    ArraySet {
-        arr: u32,
-        idx: u32,
-        val: u32,
-    } = 41,
+    ArrayNew { dst: u32, size: u32, site: u32 } = 38,
+    ArrayNewLit { dst: u32, site: u32 } = 39,
+    ArrayGet { dst: u32, arr: u32, idx: u32, erased: u8 } = 40,
+    ArraySet { arr: u32, idx: u32, val: u32 } = 41,
     ArrayLen { dst: u32, arr: u32 } = 42,
 
     // ── Object / Field / VCall / Static ─────────────────────────────────────
-    ObjNew {
-        dst: u32,
-        class_name: AbiStr,
-        ctor_name: AbiStr,
-        args: AbiU32Span,
-        object_args_raw: *const c_void,
-        site_ptr: *const c_void,
-        ctor_known: u8,
-        stack_alloc: u8,
-    } = 43,
-    Typeof {
-        dst: u32,
-        type_name: AbiStr,
-        type_args: AbiOpaqueSpan,
-    } = 44,
-    FieldGet {
-        dst: u32,
-        obj: u32,
-        field_name: AbiStr,
-        ic_ptr: *const c_void,
-    } = 45,
-    FieldSet {
-        obj: u32,
-        val: u32,
-        field_name: AbiStr,
-        ic_ptr: *const c_void,
-    } = 46,
-    VCall {
-        dst: u32,
-        obj: u32,
-        method: AbiStr,
-        args: AbiU32Span,
-        mta: AbiOpaqueSpan,
-        has_forwarded_mta: u8,
-        ic_ptr: *const c_void,
-        field_reader_entry_ptr: *const c_void,
-        linear_offset: u32,
-        str_intrinsic: IrStrIntrinsic,
-    } = 47,
-    IsInstance {
-        dst: u32,
-        obj: u32,
-        class_name: AbiStr,
-        type_key_ptr: *const c_void,
-    } = 48,
-    AsCast {
-        dst: u32,
-        obj: u32,
-        class_name: AbiStr,
-        type_key_ptr: *const c_void,
-    } = 49,
-    StaticGet {
-        dst: u32,
-        field: AbiStr,
-        field_id: u32,
-        token_ptr: *const c_void,
-        cell_ptr: *const c_void,
-        epoch_ptr: *const c_void,
-    } = 50,
-    StaticSet {
-        val: u32,
-        field: AbiStr,
-        field_id: u32,
-        token_ptr: *const c_void,
-        cell_ptr: *const c_void,
-        epoch_ptr: *const c_void,
-    } = 51,
+    ObjNew { dst: u32, site: u32 } = 43,
+    Typeof { dst: u32, site: u32 } = 44,
+    FieldGet { dst: u32, obj: u32, ic_ptr: *const c_void, name_idx: u32 } = 45,
+    FieldSet { obj: u32, val: u32, ic_ptr: *const c_void, name_idx: u32 } = 46,
+    VCall { dst: u32, obj: u32, site: u32 } = 47,
+    IsInstance { dst: u32, obj: u32, site: u32 } = 48,
+    AsCast { dst: u32, obj: u32, site: u32 } = 49,
+    StaticGet { dst: u32, site: u32, cell_ptr: *const c_void, epoch_ptr: *const c_void } = 50,
+    StaticSet { val: u32, site: u32, cell_ptr: *const c_void, epoch_ptr: *const c_void } = 51,
 
     // ── Structs & Generics ──────────────────────────────────────────────────
-    StructAlloc {
-        dst: u32,
-        type_name: AbiStr,
-        size: u32,
-        site_ptr: *const c_void,
-    } = 52,
+    StructAlloc { dst: u32, site: u32 } = 52,
     StructCopy { dst: u32, src: u32, size: u32 } = 53,
     StructCopyDynamic { dst: u32, src: u32 } = 54,
-    StructFieldGetPrim {
-        dst: u32,
-        base: u32,
-        root_type: AbiStr,
-        path: AbiU16Span,
-        kind: u8,
-    } = 55,
-    StructFieldSetPrim {
-        base: u32,
-        val: u32,
-        root_type: AbiStr,
-        path: AbiU16Span,
-        kind: u8,
-    } = 56,
+    StructFieldGetPrim { dst: u32, base: u32, site: u32 } = 55,
+    StructFieldSetPrim { base: u32, val: u32, site: u32 } = 56,
     DefaultOf { dst: u32, param_index: u8 } = 57,
     MethodTypeArg { dst: u32, param_index: u8 } = 58,
     LoadMethodWitness { dst: u32, slot: u16 } = 59,
@@ -318,11 +299,13 @@ pub enum IrInsn {
     // ── Address-of & Native Pinning (baseline engine) ───────────────────────
     LoadLocalAddr { dst: u32, slot: u32 } = 62,
     LoadElemAddr { dst: u32, arr: u32, idx: u32 } = 63,
-    LoadFieldAddr { dst: u32, obj: u32, field: AbiStr } = 64,
-    CallNativeVtable { dst: u32, obj: u32, slot: u32, args: AbiU32Span } = 65,
+    LoadFieldAddr { dst: u32, obj: u32, name_idx: u32 } = 64,
+    CallNativeVtable { dst: u32, obj: u32, site: u32 } = 65,
     PinPtr { dst: u32, src: u32 } = 66,
     UnpinPtr { view: u32 } = 67,
 }
+
+const _: () = assert!(core::mem::size_of::<IrInsn>() <= 32);
 
 impl IrInsn {
     /// Register written by this instruction (`dst`), or `None` for store-only opcodes.
@@ -462,6 +445,14 @@ pub struct IrFunction {
     pub insns_len: usize,
     pub exceptions_ptr: *const IrException,
     pub exceptions_len: usize,
+    pub call_sites_ptr: *const IrCallSite,
+    pub call_sites_len: usize,
+    pub vcall_sites_ptr: *const IrVCallSite,
+    pub vcall_sites_len: usize,
+    pub aux_sites_ptr: *const IrAuxSite,
+    pub aux_sites_len: usize,
+    pub strs_ptr: *const AbiStr,
+    pub strs_len: usize,
     /// Process-stable `*const AtomicU32` (`Function::call_init_ready`) for inline barrier skip.
     pub call_init_ready_ptr: *const c_void,
     /// Process-stable `*const AtomicU32` (`CctorRegistry::barrier_epoch`) for inline barrier skip.
@@ -495,6 +486,14 @@ impl IrFunction {
         insns_len: 0,
         exceptions_ptr: core::ptr::null(),
         exceptions_len: 0,
+        call_sites_ptr: core::ptr::null(),
+        call_sites_len: 0,
+        vcall_sites_ptr: core::ptr::null(),
+        vcall_sites_len: 0,
+        aux_sites_ptr: core::ptr::null(),
+        aux_sites_len: 0,
+        strs_ptr: core::ptr::null(),
+        strs_len: 0,
         call_init_ready_ptr: core::ptr::null(),
         barrier_epoch_ptr: core::ptr::null(),
         symbol_ambiguity_ptr: core::ptr::null(),
@@ -549,6 +548,54 @@ impl IrFunction {
             return &[];
         }
         unsafe { core::slice::from_raw_parts(self.exceptions_ptr, self.exceptions_len) }
+    }
+
+    /// Borrow the out-of-line `Call` site table.
+    ///
+    /// # Safety
+    /// `call_sites_ptr` must be valid for `call_sites_len` elements if non-null.
+    #[inline]
+    pub unsafe fn call_sites(&self) -> &[IrCallSite] {
+        if self.call_sites_ptr.is_null() || self.call_sites_len == 0 {
+            return &[];
+        }
+        unsafe { core::slice::from_raw_parts(self.call_sites_ptr, self.call_sites_len) }
+    }
+
+    /// Borrow the out-of-line `VCall` site table.
+    ///
+    /// # Safety
+    /// `vcall_sites_ptr` must be valid for `vcall_sites_len` elements if non-null.
+    #[inline]
+    pub unsafe fn vcall_sites(&self) -> &[IrVCallSite] {
+        if self.vcall_sites_ptr.is_null() || self.vcall_sites_len == 0 {
+            return &[];
+        }
+        unsafe { core::slice::from_raw_parts(self.vcall_sites_ptr, self.vcall_sites_len) }
+    }
+
+    /// Borrow the out-of-line auxiliary site table.
+    ///
+    /// # Safety
+    /// `aux_sites_ptr` must be valid for `aux_sites_len` elements if non-null.
+    #[inline]
+    pub unsafe fn aux_sites(&self) -> &[IrAuxSite] {
+        if self.aux_sites_ptr.is_null() || self.aux_sites_len == 0 {
+            return &[];
+        }
+        unsafe { core::slice::from_raw_parts(self.aux_sites_ptr, self.aux_sites_len) }
+    }
+
+    /// Borrow the out-of-line field/member name table.
+    ///
+    /// # Safety
+    /// `strs_ptr` must be valid for `strs_len` elements if non-null.
+    #[inline]
+    pub unsafe fn strs(&self) -> &[AbiStr] {
+        if self.strs_ptr.is_null() || self.strs_len == 0 {
+            return &[];
+        }
+        unsafe { core::slice::from_raw_parts(self.strs_ptr, self.strs_len) }
     }
 }
 

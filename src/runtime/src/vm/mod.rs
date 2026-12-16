@@ -75,6 +75,8 @@ mod program_tests;
 /// frames, pending exceptions and allocation arenas. Concrete core-library and
 /// interop resources live in frozen extension state.
 pub struct VmCore {
+    /// Process-unique monotonic VM identity used to scope per-VM cached IR safely across shared modules.
+    id: u64,
     /// Instances stop before heap/engine teardown; their library leases outlive callbacks.
     pub(crate) components: std::sync::OnceLock<crate::components::api::VmComponents>,
     threads: crate::threads::ThreadState,
@@ -146,6 +148,7 @@ impl VmContext {
     #[inline] pub fn threads(&self) -> &crate::threads::ThreadLocalState { &self.threads }
 }
 impl VmCore {
+    #[inline] pub(crate) fn id(&self) -> u64 { self.id }
     #[inline] pub(crate) fn object_protocol(&self) -> &crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError> { &self.object_protocol }
     #[inline] pub(crate) fn profiling(&self) -> &crate::components::api::ProfilingState { &self.profiling }
     #[inline] pub(crate) fn components(&self) -> &std::sync::OnceLock<crate::components::api::VmComponents> { &self.components }
@@ -236,7 +239,9 @@ impl VmContext {
         // wrapping in Arc so the closure can capture Weak<VmCore> (cycle
         // avoidance: heap owns the scanner, scanner refs core, core owns
         // heap → strong-Arc loop = leak). Weak.upgrade() per call.
+        static NEXT_CORE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let core: Arc<VmCore> = Arc::new(VmCore {
+            id: NEXT_CORE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             components: std::sync::OnceLock::new(),
             profiling: Default::default(),
             threads: crate::threads::ThreadState::new(

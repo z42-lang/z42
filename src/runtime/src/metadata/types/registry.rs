@@ -197,6 +197,7 @@ fn build_registry(module: &mut Module, regions: &super::embedded_unions::Regions
         let cold_inner = crate::object::TypeDescCold {
             // unify-static-init-into-cctor（7.3）：初始为 0（未知）；慢路确认 Done 后置 1。
             init_gen:               Default::default(),
+            shared_name:            std::sync::OnceLock::new(),
             own_fields:             own_fields.into(),
             inherited_generic_zeros: None,
             own_methods:            own_methods.into(),

@@ -14,20 +14,30 @@ pub(super) fn compute_hoists(
     rt: &[IrType],
     blocks: &[IrBlock],
     insns: &[IrInsn],
+    strs: &[AbiStr],
     exceptions: &[IrException],
     layout: &VmLayout,
     ptr: cranelift_codegen::ir::Type,
     frame_val: Value,
     ctx_val: Value,
     regs_base: Value,
-    hr_array_data_opt: FuncRef,
-    hr_array_ref_data: FuncRef,
+    hr_array_data_opt: Option<FuncRef>,
+    hr_array_ref_data: Option<FuncRef>,
     ref_stores_inline: bool,
 ) -> (
     HashMap<u32, (Value, Value, Value)>,
     super::field_ic::HoistedFields,
     HashMap<u32, (Value, Value, Value)>,
 ) {
+    let in_loop = loop_blocks(blocks);
+    if !in_loop.iter().any(|&b| b) {
+        return (
+            HashMap::new(),
+            super::field_ic::HoistedFields::new(),
+            HashMap::new(),
+        );
+    }
+
     let written: HashSet<u32> = {
         let mut w = HashSet::new();
         for ins in insns {
@@ -39,26 +49,33 @@ pub(super) fn compute_hoists(
         w
     };
 
-    let hoisted_arrays: HashMap<u32, (Value, Value, Value)> = {
+    let hoisted_arrays: HashMap<u32, (Value, Value, Value)> = if let Some(hr_opt) = hr_array_data_opt {
         let mut candidates: Vec<u32> = Vec::new();
         let consider = |arr: u32, ok: bool, candidates: &mut Vec<u32>| {
             if ok && !written.contains(&arr) && !candidates.contains(&arr) {
                 candidates.push(arr);
             }
         };
-        for ins in insns {
-            match *ins {
-                IrInsn::ArrayGet { dst, arr, idx, .. } => consider(
-                    arr,
-                    arr_prim_elem(rt, dst).is_some() && idx_int_ok(rt, idx),
-                    &mut candidates,
-                ),
-                IrInsn::ArraySet { arr, idx, val } => consider(
-                    arr,
-                    arr_prim_elem(rt, val).is_some() && idx_int_ok(rt, idx),
-                    &mut candidates,
-                ),
-                _ => {}
+        for (bi, b) in blocks.iter().enumerate() {
+            if !in_loop[bi] {
+                continue;
+            }
+            let start = b.insns_start as usize;
+            let end = start.saturating_add(b.insns_len as usize).min(insns.len());
+            for ins in &insns[start..end] {
+                match *ins {
+                    IrInsn::ArrayGet { dst, arr, idx, .. } => consider(
+                        arr,
+                        arr_prim_elem(rt, dst).is_some() && idx_int_ok(rt, idx),
+                        &mut candidates,
+                    ),
+                    IrInsn::ArraySet { arr, idx, val } => consider(
+                        arr,
+                        arr_prim_elem(rt, val).is_some() && idx_int_ok(rt, idx),
+                        &mut candidates,
+                    ),
+                    _ => {}
+                }
             }
         }
         candidates.sort_unstable();
@@ -76,7 +93,7 @@ pub(super) fn compute_hoists(
             let width_addr = builder.ins().stack_addr(ptr, ss_width, 0);
             let a_c = builder.ins().iconst(types::I32, arr as i64);
             builder.ins().call(
-                hr_array_data_opt,
+                hr_opt,
                 &[frame_val, ctx_val, a_c, ptr_addr, len_addr, width_addr],
             );
             let dptr = builder.ins().stack_load(ptr, ptr, ss_ptr, 0);
@@ -85,13 +102,17 @@ pub(super) fn compute_hoists(
             map.insert(arr, (dptr, dlen, dwidth));
         }
         map
+    } else {
+        HashMap::new()
     };
 
     let hoisted_fields = hoist_fields(
         builder,
         rt,
         blocks,
+        &in_loop,
         insns,
+        strs,
         layout,
         ptr,
         regs_base,
@@ -99,17 +120,24 @@ pub(super) fn compute_hoists(
         ref_stores_inline,
     );
 
-    let hoisted_ref_arrays: HashMap<u32, (Value, Value, Value)> = {
+    let hoisted_ref_arrays: HashMap<u32, (Value, Value, Value)> = if let Some(hr_ref) = hr_array_ref_data {
         let mut cands: Vec<u32> = Vec::new();
-        for ins in insns {
-            if let IrInsn::ArrayGet { dst, arr, idx, .. } = *ins {
-                if arr_prim_elem(rt, dst).is_none()
-                    && arr_ref_elem(rt, dst)
-                    && idx_int_ok(rt, idx)
-                    && !written.contains(&arr)
-                    && !cands.contains(&arr)
-                {
-                    cands.push(arr);
+        for (bi, b) in blocks.iter().enumerate() {
+            if !in_loop[bi] {
+                continue;
+            }
+            let start = b.insns_start as usize;
+            let end = start.saturating_add(b.insns_len as usize).min(insns.len());
+            for ins in &insns[start..end] {
+                if let IrInsn::ArrayGet { dst, arr, idx, .. } = *ins {
+                    if arr_prim_elem(rt, dst).is_none()
+                        && arr_ref_elem(rt, dst)
+                        && idx_int_ok(rt, idx)
+                        && !written.contains(&arr)
+                        && !cands.contains(&arr)
+                    {
+                        cands.push(arr);
+                    }
                 }
             }
         }
@@ -118,10 +146,12 @@ pub(super) fn compute_hoists(
         for arr in cands {
             map.insert(
                 arr,
-                ref_array_data(builder, ptr, frame_val, ctx_val, hr_array_ref_data, arr),
+                ref_array_data(builder, ptr, frame_val, ctx_val, hr_ref, arr),
             );
         }
         map
+    } else {
+        HashMap::new()
     };
     (hoisted_arrays, hoisted_fields, hoisted_ref_arrays)
 }
@@ -156,7 +186,9 @@ fn hoist_fields(
     builder: &mut FunctionBuilder,
     rt: &[IrType],
     blocks: &[IrBlock],
+    in_loop: &[bool],
     insns: &[IrInsn],
+    strs: &[AbiStr],
     layout: &VmLayout,
     ptr: cranelift_codegen::ir::Type,
     regs_base: Value,
@@ -168,7 +200,6 @@ fn hoist_fields(
     if !super::field_ic::FIELD_IC_SUPPORTED {
         return map;
     }
-    let in_loop = loop_blocks(blocks);
     let mut cands: Vec<(u32, &str, u8, *const c_void)> = Vec::new();
     for (bi, b) in blocks.iter().enumerate() {
         if !in_loop[bi] {
@@ -181,22 +212,22 @@ fn hoist_fields(
                 IrInsn::FieldGet {
                     dst,
                     obj,
-                    field_name,
                     ic_ptr,
+                    name_idx,
                 } => (
                     obj,
-                    unsafe { field_name.as_str() },
+                    unsafe { strs[name_idx as usize].as_str() },
                     InlineCell::of_reg(rt, dst, layout),
                     ic_ptr,
                 ),
                 IrInsn::FieldSet {
                     obj,
                     val,
-                    field_name,
                     ic_ptr,
+                    name_idx,
                 } => (
                     obj,
-                    unsafe { field_name.as_str() },
+                    unsafe { strs[name_idx as usize].as_str() },
                     InlineCell::of_reg(rt, val, layout)
                         .filter(|c| matches!(c, InlineCell::Prim(_)) || ref_stores_inline),
                     ic_ptr,

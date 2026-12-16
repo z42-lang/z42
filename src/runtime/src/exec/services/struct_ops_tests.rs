@@ -78,6 +78,7 @@ fn set_prim(vm: &VmContext, base: AbiValue, path: &[u16], kind: u8, val: AbiValu
             AbiStr::from_str(PAIR),
             z42_abi::types::AbiU16Span { ptr: path.as_ptr(), len: path.len() },
             kind,
+            core::ptr::null(),
             val,
         )
     }
@@ -92,10 +93,52 @@ fn get_prim(vm: &VmContext, base: AbiValue, path: &[u16], kind: u8) -> (Componen
             AbiStr::from_str(PAIR),
             z42_abi::types::AbiU16Span { ptr: path.as_ptr(), len: path.len() },
             kind,
+            core::ptr::null(),
             &mut out,
         )
     };
     (st, out)
+}
+
+#[test]
+fn struct_field_cache_populates_and_reuses_offset() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let vm = VmContext::new();
+    register_pair(&vm);
+    let mut frame_id = 0u32;
+    let s = alloc_pair(&vm, &mut frame_id);
+    let cache = AtomicU64::new(0);
+    let path = [1u16];
+    let st = unsafe {
+        (struct_svc().struct_field_set_prim)(
+            (&*vm as *const VmContext).cast(),
+            s,
+            AbiStr::from_str(PAIR),
+            z42_abi::types::AbiU16Span { ptr: path.as_ptr(), len: path.len() },
+            TAG_I32,
+            (&cache as *const AtomicU64).cast(),
+            AbiValue::from_i64(99),
+        )
+    };
+    assert_eq!(st, ComponentStatus::OK);
+    let cached_word = cache.load(Ordering::Relaxed);
+    assert_ne!(cached_word & (1u64 << 63), 0, "cache valid bit must be set");
+    assert_eq!(cached_word as u32, 4, "second i32 field offset must be 4");
+
+    let mut out = AbiValue::NULL;
+    let st = unsafe {
+        (struct_svc().struct_field_get_prim)(
+            (&*vm as *const VmContext).cast(),
+            s,
+            AbiStr::from_str(PAIR),
+            z42_abi::types::AbiU16Span { ptr: path.as_ptr(), len: path.len() },
+            TAG_I32,
+            (&cache as *const AtomicU64).cast(),
+            &mut out,
+        )
+    };
+    assert_eq!(st, ComponentStatus::OK);
+    assert_eq!(out.payload as i64, 99);
 }
 
 #[test]
