@@ -133,3 +133,21 @@ void test_must_dispose_enforced_on_task_scope_and_scope_guard() {
           "async int A() { return 1; }\n"
         + "async int Bad() { var t = Task.Scope().Spawn(A()); return await t; }\n");
 }
+
+[Test]
+void test_sync_when_all_and_when_any_accept_direct_async_calls() {
+    TaskStub.NoError(
+          "async int A(int x) { return x + 1; }\n"
+        + "int RunSync() {\n"
+        + "    int[] xs = sync Task.WhenAll(A(10), A(20), A(30));\n"
+        + "    int w = sync Task.WhenAny(A(1), A(2));\n"
+        + "    return xs[0] + xs[1] + w;\n"
+        + "}\n");
+
+    TaskStub.Expect("E0516",
+          "async int A(int x) { return x; }\n"
+        + "async int BadInAsync() {\n"
+        + "    int[] xs = sync Task.WhenAll(A(1), A(2), A(3));\n"
+        + "    return xs[0];\n"
+        + "}\n");
+}

@@ -229,6 +229,29 @@ void test_passthrough_async_inference_and_callsite_narrowing() {
     string nonPassthroughSyncArg = header
         + "int BadSyncCaller() { return NotPassthrough(5, v => v * 2); }\n";
     Assert.Equal("E0514", SemanticDump.FirstErrorCode(nonPassthroughSyncArg));
+
+    // 解构声明、is 模式或 switch 模式绑定遮蔽 async 委托形参名时，不得误推 $PassthroughAsync。
+    string shadowedHeader = header
+        + "[Record] class Wrap(async (int) -> int F, int Tag);\n"
+        + "async int ShadowByDeconstruct(int x, async (int) -> int fn) {\n"
+        + "    Wrap w = new Wrap(async v => await TrueAsync(v), x);\n"
+        + "    { Wrap(fn, _) = w; return await fn(x); }\n"
+        + "}\n"
+        + "async int ShadowByIsPattern(int x, async (int) -> int fn) {\n"
+        + "    object box = new Wrap(async v => await TrueAsync(v), x);\n"
+        + "    if (box is Wrap(fn, _)) { return await fn(x); }\n"
+        + "    return await fn(x);\n"
+        + "}\n"
+        + "async int ShadowBySwitch(int x, async (int) -> int fn) {\n"
+        + "    object box = new Wrap(async v => await TrueAsync(v), x);\n"
+        + "    switch (box) {\n"
+        + "        case Wrap(fn, _): return await fn(x);\n"
+        + "        default: return await fn(x);\n"
+        + "    }\n"
+        + "}\n";
+    Assert.Equal(true, SemanticDump.HasErrorCode(shadowedHeader + "int C1() { return ShadowByDeconstruct(5, v => v); }\n", "E0514"));
+    Assert.Equal(true, SemanticDump.HasErrorCode(shadowedHeader + "int C2() { return ShadowByIsPattern(5, v => v); }\n", "E0514"));
+    Assert.Equal(true, SemanticDump.HasErrorCode(shadowedHeader + "int C3() { return ShadowBySwitch(5, v => v); }\n", "E0514"));
 }
 
 [Test]

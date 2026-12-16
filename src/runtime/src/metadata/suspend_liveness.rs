@@ -75,7 +75,14 @@ impl SuspendLiveness {
             );
             for (i, ins) in block.instructions.iter().enumerate().rev() {
                 if let Some(dst) = suspend_dst(ins) {
-                    let regs = collect_live_after(&cur, dst, pin_this, pin_sret, num_regs);
+                    let regs = collect_live_after(
+                        &cur,
+                        &exc_live[b * words..(b + 1) * words],
+                        dst,
+                        pin_this,
+                        pin_sret,
+                        num_regs,
+                    );
                     let key = ((b as u32) << 16) | ((i as u32) & 0xffff);
                     sites.push((key, regs));
                 }
@@ -398,6 +405,7 @@ fn visit_used_regs(ins: &Instruction, mut f: impl FnMut(Reg)) {
 
 fn collect_live_after(
     bits: &[u64],
+    exc_bits: &[u64],
     dst: Reg,
     pin_this: bool,
     pin_sret: Option<usize>,
@@ -405,11 +413,12 @@ fn collect_live_after(
 ) -> Box<[u16]> {
     let mut out = Vec::new();
     for r in 0..num_regs.min(u16::MAX as usize) {
-        if r as u32 == dst {
+        let is_exc_live = (exc_bits[r / 64] & (1u64 << (r % 64))) != 0;
+        if r as u32 == dst && !is_exc_live {
             continue;
         }
         let is_set = (bits[r / 64] & (1u64 << (r % 64))) != 0;
-        if is_set || (pin_this && r == 0) || pin_sret == Some(r) {
+        if is_set || is_exc_live || (pin_this && r == 0) || pin_sret == Some(r) {
             out.push(r as u16);
         }
     }

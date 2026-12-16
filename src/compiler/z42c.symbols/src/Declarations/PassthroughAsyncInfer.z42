@@ -231,7 +231,64 @@ public static class PassthroughAsyncInfer {
             if (this._isAsyncParam(n.Name)) { return true; }
             return this._e(n.Init);
         }
-        public bool VisitDeconstructDeclStmt(DeconstructDeclStmt n, PassthroughUnit d) { return this._e(n.Init); }
+        private bool _patShadowsAsyncParam(Pattern pat) {
+            if (pat == null) { return false; }
+            if (pat is NamePattern) {
+                NamePattern np = pat as NamePattern;
+                if (np.Bind != "") { return this._isAsyncParam(np.Bind); }
+                if (np.Type is NamedType) {
+                    NamedType nt = np.Type as NamedType;
+                    if (nt.ArgCount == 0 && this._isAsyncParam(nt.Name)) { return true; }
+                }
+                return false;
+            }
+            if (pat is AtPattern) {
+                AtPattern ap = pat as AtPattern;
+                return this._isAsyncParam(ap.Name) || this._patShadowsAsyncParam(ap.Sub);
+            }
+            if (pat is PositionalPattern) {
+                PositionalPattern pp = pat as PositionalPattern;
+                int i = 0;
+                while (i < pp.ElemCount) {
+                    if (this._patShadowsAsyncParam(pp.Elems[i])) { return true; }
+                    i = i + 1;
+                }
+                return false;
+            }
+            if (pat is PropertyPattern) {
+                PropertyPattern pr = pat as PropertyPattern;
+                int i = 0;
+                while (i < pr.FieldCount) {
+                    if (this._patShadowsAsyncParam(pr.FieldPats[i])) { return true; }
+                    i = i + 1;
+                }
+                return false;
+            }
+            if (pat is TuplePattern) {
+                TuplePattern tp = pat as TuplePattern;
+                int i = 0;
+                while (i < tp.Count) {
+                    if (this._patShadowsAsyncParam(tp.Elems[i])) { return true; }
+                    i = i + 1;
+                }
+                return false;
+            }
+            if (pat is OrPattern) {
+                OrPattern op = pat as OrPattern;
+                int i = 0;
+                while (i < op.Count) {
+                    if (this._patShadowsAsyncParam(op.Alts[i])) { return true; }
+                    i = i + 1;
+                }
+                return false;
+            }
+            return false;
+        }
+
+        public bool VisitDeconstructDeclStmt(DeconstructDeclStmt n, PassthroughUnit d) {
+            if (this._patShadowsAsyncParam(n.Pat)) { return true; }
+            return this._e(n.Init);
+        }
         public bool VisitIfStmt(IfStmt n, PassthroughUnit d) {
             if (this._e(n.Cond) || this._s(n.Then)) { return true; }
             return n.HasElse ? this._s(n.Else) : false;
@@ -257,6 +314,7 @@ public static class PassthroughAsyncInfer {
             int i = 0;
             while (i < n.CaseCount) {
                 SwitchCase c = n.Cases[i];
+                if (c.HasPattern && this._patShadowsAsyncParam(c.Pattern)) { return true; }
                 if (this._e(c.Guard)) { return true; }
                 int j = 0;
                 while (j < c.BodyCount) { if (this._s(c.Body[j])) { return true; } j = j + 1; }
@@ -294,7 +352,10 @@ public static class PassthroughAsyncInfer {
         }
         public bool VisitLambdaExpr(LambdaExpr n, PassthroughUnit d) { return false; }
         public bool VisitCallExpr(CallExpr n, PassthroughUnit d) { return this._e(n.Callee) || this._es(n.Args, n.ArgCount); }
-        public bool VisitRefArgExpr(RefArgExpr n, PassthroughUnit d) { return this._e(n.Inner); }
+        public bool VisitRefArgExpr(RefArgExpr n, PassthroughUnit d) {
+            if (n.IsVarDecl && !n.IsDiscard && this._isAsyncParam(n.VarName)) { return true; }
+            return this._e(n.Inner);
+        }
         public bool VisitBinaryExpr(BinaryExpr n, PassthroughUnit d) { return this._e(n.Left) || this._e(n.Right); }
         public bool VisitAssignExpr(AssignExpr n, PassthroughUnit d) {
             // 若对 async 委托形参重新赋值，后续 await fn(...) 不再必定对应调用点传入的实参 ⇒ 拒绝透传。
@@ -307,11 +368,15 @@ public static class PassthroughAsyncInfer {
         public bool VisitIsExpr(IsExpr n, PassthroughUnit d) { return this._e(n.E); }
         public bool VisitAsExpr(AsExpr n, PassthroughUnit d) { return this._e(n.E); }
         public bool VisitCastExpr(CastExpr n, PassthroughUnit d) { return this._e(n.E); }
-        public bool VisitIsPatternExpr(IsPatternExpr n, PassthroughUnit d) { return this._e(n.E); }
+        public bool VisitIsPatternExpr(IsPatternExpr n, PassthroughUnit d) {
+            if (this._patShadowsAsyncParam(n.Pat)) { return true; }
+            return this._e(n.E);
+        }
         public bool VisitSwitchExpr(SwitchExpr n, PassthroughUnit d) {
             if (this._e(n.Subject)) { return true; }
             int i = 0;
             while (i < n.ArmCount) {
+                if (n.Arms[i].HasPattern && this._patShadowsAsyncParam(n.Arms[i].Pattern)) { return true; }
                 if (this._e(n.Arms[i].Guard) || this._e(n.Arms[i].Body)) { return true; }
                 i = i + 1;
             }

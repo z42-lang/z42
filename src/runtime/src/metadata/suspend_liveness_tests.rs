@@ -115,3 +115,53 @@ fn instance_method_pins_receiver_reg_zero() {
     let lv = SuspendLiveness::compute(&f);
     assert_eq!(lv.live_after(0, 0), &[0]);
 }
+
+#[test]
+fn preserves_suspend_dst_when_live_in_catch_handler() {
+    // Models `x = await FailingAsync()` after IrCopyProp retargets suspend dst directly into `x` (r1),
+    // while the enclosing `catch` handler still reads `x`'s pre-await value on exception.
+    let b_try = BasicBlock {
+        label: Cow::Borrowed("try_start"),
+        instructions: vec![
+            Instruction::ConstI64 { dst: 1, val: 42 },
+            Instruction::Call(Box::new(CallInsn {
+                dst: 2,
+                func: "FailingAsync".to_string(),
+                args: Box::new([]),
+                method_type_args: Box::new([]),
+            })),
+            Instruction::Builtin(Box::new(BuiltinInsn {
+                dst: 1,
+                name: "__async_suspend".to_string(),
+                args: Box::new([2]),
+            })),
+        ],
+        terminator: Terminator::Br { label: Cow::Borrowed("try_end") },
+    };
+    let b_end = BasicBlock {
+        label: Cow::Borrowed("try_end"),
+        instructions: vec![],
+        terminator: Terminator::Ret { reg: Some(1) },
+    };
+    let b_catch = BasicBlock {
+        label: Cow::Borrowed("catch_blk"),
+        instructions: vec![],
+        terminator: Terminator::Ret { reg: Some(1) },
+    };
+
+    let mut f = blank_fn(0, true, vec![b_try, b_end, b_catch]);
+    f.cold = Some(Box::new(FunctionCold {
+        exception_table: Box::new([ExceptionEntry {
+            try_start: "try_start".to_string(),
+            try_end: "try_end".to_string(),
+            catch_label: "catch_blk".to_string(),
+            catch_type: None,
+            catch_reg: 3,
+        }]),
+        ..Default::default()
+    }));
+    f.prepare();
+
+    let lv = SuspendLiveness::compute(&f);
+    assert_eq!(lv.live_after(0, 2), &[1]);
+}

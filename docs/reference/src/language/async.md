@@ -36,7 +36,7 @@ int Main() {
 
 `Task<T>` 表示并发任务的句柄。用 `await task` 或 `sync task` 等待结果。离开 `using` 时，作用域会等待已派生的子任务结束。
 
-`await Task.WhenAll(A(), B())` 和 `await Task.WhenAny(A(), B())` 可以直接接收异步调用。`WhenAny` 返回成功结果前会取消并收尾由该表达式创建的其他任务。传入已有句柄时，句柄仍归原作用域管理。`WhenAllSettled`、`WhenAnySettled` 和 `WhenEach` 需要已有句柄。
+`await Task.WhenAll(A(), B())`、`await Task.WhenAny(A(), B())` 以及同步代码中的 `sync Task.WhenAll(A(), B())`、`sync Task.WhenAny(A(), B())` 可以直接接收异步调用。`WhenAny` 返回成功结果前会取消并收尾由该表达式创建的其他任务。传入已有句柄时，句柄仍归原作用域管理。`WhenAllSettled`、`WhenAnySettled` 和 `WhenEach` 需要已有句柄。
 
 ## 诊断与限制
 
