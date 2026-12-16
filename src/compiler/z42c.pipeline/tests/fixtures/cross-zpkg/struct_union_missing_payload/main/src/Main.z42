@@ -1,0 +1,6 @@
+using Demo.UnionFacade;
+
+void Main() {
+    var packet = new Packet();
+    var copy = packet;
+}

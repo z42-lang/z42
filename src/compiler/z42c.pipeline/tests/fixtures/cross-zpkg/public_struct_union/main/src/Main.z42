@@ -1,0 +1,18 @@
+using Demo;
+
+void Main() {
+    var packet = Create("item" + 42.ToString());
+    var copy = packet;
+    packet.Body = Message.Range(3L, 5L);
+    packet.Status = Code.None;
+    GC.Collect();
+    Assert.True(copy.Body is Message.Text("item42"));
+    Assert.True(copy.Status is Code.Number(42));
+    Assert.True(Check(packet));
+    var values = new Packet[2];
+    values[0] = copy;
+    copy.Body = Message.Empty;
+    GC.Collect();
+    Assert.True(values[0].Body is Message.Text("item42"));
+    Assert.True(values[1].Body is Message.Empty);
+}

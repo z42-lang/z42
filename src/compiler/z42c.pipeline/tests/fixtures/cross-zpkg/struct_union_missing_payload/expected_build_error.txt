@@ -1,0 +1,1 @@
+E0511: field `Body` requires the layout of union `Demo.UnionFacade.Result`

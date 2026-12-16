@@ -530,3 +530,53 @@ fn vm_cost_root_snapshot() {
         println!("roots {count} {:?}", start.elapsed());
     }
 }
+
+#[test]
+fn pinned_roots_skips_non_heap_primitives_and_preserves_heap_refs() {
+    let heap = Heap::default();
+    let arr = heap.alloc_array(vec![Value::I64(7)]);
+    {
+        let mut guard = heap.pinned_roots();
+        guard.pin(Value::Null);
+        guard.pin(Value::I64(123));
+        guard.pin(Value::Bool(true));
+        assert_eq!(heap.stats().roots_pinned, 0, "primitives require no GC root");
+        guard.pin(arr);
+        assert_eq!(heap.stats().roots_pinned, 1);
+        guard.extend([Value::I64(9), arr, Value::F64(1.5)]);
+        assert_eq!(heap.stats().roots_pinned, 2);
+    }
+    assert_eq!(heap.stats().roots_pinned, 0);
+}
+
+#[test]
+fn sharded_persistent_roots_survive_concurrent_churn_and_collection() {
+    let heap = std::sync::Arc::new(Heap::default());
+    let mut threads = Vec::new();
+    for t in 0..4usize {
+        let h = std::sync::Arc::clone(&heap);
+        threads.push(std::thread::spawn(move || {
+            let mut handles = Vec::with_capacity(64);
+            for i in 0..64i64 {
+                let v = h.alloc_array(vec![Value::I64(i + (t as i64) * 1000)]);
+                let root = h.pin_persistent_root(v);
+                assert_eq!(h.read_root(root), Some(v));
+                handles.push(root);
+            }
+            for (idx, &root) in handles.iter().enumerate() {
+                if idx % 2 == 0 {
+                    h.replace_root(root, Value::I64(idx as i64));
+                    assert_eq!(h.read_root(root), Some(Value::I64(idx as i64)));
+                }
+            }
+            for root in handles {
+                h.unpin_root(root);
+                assert_eq!(h.read_root(root), None);
+            }
+        }));
+    }
+    for th in threads {
+        th.join().unwrap();
+    }
+    assert_eq!(heap.stats().roots_pinned, 0);
+}

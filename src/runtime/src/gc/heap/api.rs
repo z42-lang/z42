@@ -6,7 +6,7 @@ use crate::object::OwnedObject;
 use crate::object::ClosureData;
 use crate::gc::types::{AllocSamplerFn, FinalizerFn, FrameMark, GcHandleKind, GcObserver, ObserverId, RootHandle, WeakRef, WeakRefInner};
 
-use crate::gc::heap::{Heap, HandleEntry};
+use crate::gc::heap::{HandleEntry, Heap, PersistentRootTable, PERSISTENT_ROOT_SHARDS};
 use crate::gc::to_vm::{ContextReclaimHook, ExternalRootScanner};
 
 impl Heap {
@@ -150,21 +150,23 @@ impl Heap {
     /// Pin a GC root whose lifetime is independent of C-ABI `enter_frame`/`leave_frame` scopes
     /// (e.g. active `Task` handles and suspended continuations managed by `TaskRuntime`).
     pub fn pin_persistent_root(&self, value: Value) -> RootHandle {
-        let mut i = self.inner.lock();
-        let handle = RootHandle(i.next_root_id);
-        i.next_root_id += 1;
-        i.roots.insert(handle, value);
-        i.stats.roots_pinned += 1;
-        handle
+        self.persistent_roots.insert(value)
     }
 
     /// Read the current `Value` stored under a pinned [`RootHandle`] (updated in place by moving GC).
     pub fn read_root(&self, handle: RootHandle) -> Option<Value> {
+        if PersistentRootTable::is_persistent(handle) {
+            return self.persistent_roots.get(handle);
+        }
         self.inner.lock().roots.get(&handle).copied()
     }
 
     /// Replace the `Value` stored under an existing [`RootHandle`].
     pub fn replace_root(&self, handle: RootHandle, value: Value) {
+        if PersistentRootTable::is_persistent(handle) {
+            self.persistent_roots.replace(handle, value);
+            return;
+        }
         let mut i = self.inner.lock();
         if let Some(slot) = i.roots.get_mut(&handle) {
             *slot = value;
@@ -172,6 +174,10 @@ impl Heap {
     }
 
     pub fn unpin_root(&self, handle: RootHandle) {
+        if PersistentRootTable::is_persistent(handle) {
+            let _ = self.persistent_roots.remove(handle);
+            return;
+        }
         let mut i = self.inner.lock();
         if i.roots.remove(&handle).is_some() {
             i.stats.roots_pinned = i.stats.roots_pinned.saturating_sub(1);
@@ -211,7 +217,8 @@ impl Heap {
     /// Every root the collector marks first: pinned roots and the targets of strong
     /// handles. The caller must hold a VM pause throughout the visit.
     pub fn for_each_root(&self, visitor: &mut dyn FnMut(&Value)) {
-        self.inner.lock().visit_roots(visitor);
+        self.inner.lock().visit_roots(&mut *visitor);
+        self.persistent_roots.visit_all(visitor);
     }
 
     // ── 3. Write barriers ────────────────────────────────────────────────────
@@ -512,12 +519,13 @@ impl Drop for PersistentRoot<'_> {
 #[must_use = "the values stay pinned only while the guard lives"]
 pub struct PinnedRoots<'a> {
     heap: &'a Heap,
-    handles: Vec<RootHandle>,
+    shard: usize,
+    handles: smallvec::SmallVec<[RootHandle; 8]>,
 }
 
 impl<'a> PinnedRoots<'a> {
     fn new(heap: &'a Heap) -> Self {
-        Self { heap, handles: Vec::new() }
+        Self { heap, shard: usize::MAX, handles: smallvec::SmallVec::new() }
     }
 
     fn all(heap: &'a Heap, values: impl IntoIterator<Item = Value>) -> Self {
@@ -526,22 +534,49 @@ impl<'a> PinnedRoots<'a> {
         roots
     }
 
-    /// Pin `value` until the guard drops.
+    /// Pin `value` until the guard drops. Non-heap primitives need no GC root.
     #[inline]
     pub fn pin(&mut self, value: Value) {
-        self.handles.push(self.heap.pin_root(value));
+        if !value.is_heap_ref() {
+            return;
+        }
+        let handle = if self.shard == usize::MAX {
+            let h = self.heap.persistent_roots.insert(value);
+            self.shard = (h.0 as usize) & (PERSISTENT_ROOT_SHARDS - 1);
+            h
+        } else {
+            self.heap.persistent_roots.insert_in_shard(self.shard, value)
+        };
+        self.handles.push(handle);
     }
 
-    /// Pin every value until the guard drops.
+    /// Pin every heap-reference value until the guard drops.
     pub fn extend(&mut self, values: impl IntoIterator<Item = Value>) {
-        self.handles.extend(values.into_iter().map(|value| self.heap.pin_root(value)));
+        if self.shard == usize::MAX {
+            let mut iter = values.into_iter().filter(Value::is_heap_ref);
+            let Some(first) = iter.next() else {
+                return;
+            };
+            let h = self.heap.persistent_roots.insert(first);
+            self.shard = (h.0 as usize) & (PERSISTENT_ROOT_SHARDS - 1);
+            self.handles.push(h);
+            self.heap
+                .persistent_roots
+                .insert_batch_in_shard(self.shard, iter, &mut self.handles);
+        } else {
+            self.heap
+                .persistent_roots
+                .insert_batch_in_shard(self.shard, values, &mut self.handles);
+        }
     }
 }
 
 impl Drop for PinnedRoots<'_> {
     fn drop(&mut self) {
-        for root in self.handles.drain(..) {
-            self.heap.unpin_root(root);
+        if !self.handles.is_empty() {
+            self.heap
+                .persistent_roots
+                .remove_batch_in_shard(self.shard, &self.handles);
         }
     }
 }

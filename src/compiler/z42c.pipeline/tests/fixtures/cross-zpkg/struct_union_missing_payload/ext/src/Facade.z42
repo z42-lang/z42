@@ -1,0 +1,6 @@
+namespace Demo.UnionFacade;
+
+using Demo.UnionLayout;
+
+public union Result { Empty, Data(Payload) }
+public struct Packet { public Result Body; }

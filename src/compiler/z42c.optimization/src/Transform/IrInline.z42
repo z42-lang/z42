@@ -122,7 +122,8 @@ public sealed class IrInline {
             int ii = 0;
             while (ii < blk.InstrCount) {
                 IrInstr ins = blk.Instrs[ii];
-                IrFunction callee = IrInline._eligibleCallee(m, caller, ins, st.Budget, addrRegs, callees);
+                IrFunction callee = IrInline._eligibleCallee(
+                    m, caller, ins, st.Budget, addrRegs, callees, IrInline._hasFollowingSuspendBarrier(blk, ii));
                 if (callee != null && callee.BlockCount == 1) {
                     CallInstr call = ins as CallInstr;
                     IrBlock cb = callee.Blocks[0];
@@ -175,7 +176,8 @@ public sealed class IrInline {
                 IrBlock blk = caller.Blocks[bi];
                 int ii = 0;
                 while (ii < blk.InstrCount && !progress) {
-                    IrFunction callee = IrInline._eligibleCallee(m, caller, blk.Instrs[ii], st.Budget, addrRegs, callees);
+                    IrFunction callee = IrInline._eligibleCallee(
+                        m, caller, blk.Instrs[ii], st.Budget, addrRegs, callees, IrInline._hasFollowingSuspendBarrier(blk, ii));
                     if (callee != null && callee.BlockCount > 1) {
                         IrInline._spliceMultiBlock(caller, bi, ii, blk.Instrs[ii] as CallInstr, callee, st);
                         progress = true;
@@ -346,7 +348,15 @@ public sealed class IrInline {
         return false;
     }
 
-    private static IrFunction _eligibleCallee(IrModule m, IrFunction caller, IrInstr ins, int budget, bool[] addrRegs, InlineCallees callees) {
+    private static bool _hasFollowingSuspendBarrier(IrBlock blk, int ii) {
+        if (ii + 1 >= blk.InstrCount) { return false; }
+        IrInstr next = blk.Instrs[ii + 1];
+        if (!(next is BuiltinInstr)) { return false; }
+        string nm = (next as BuiltinInstr).Name;
+        return nm == "__async_suspend" || nm == "__sync_await";
+    }
+
+    private static IrFunction _eligibleCallee(IrModule m, IrFunction caller, IrInstr ins, int budget, bool[] addrRegs, InlineCallees callees, bool hasAsyncBarrier) {
         if (budget >= IrInline.INLINE_CALLER_BUDGET) { return null; }   // ⑦ 预算耗尽
         if (!(ins is CallInstr)) { return null; }                        // ① 仅直接调用
         CallInstr call = ins as CallInstr;
@@ -356,7 +366,7 @@ public sealed class IrInline {
         if (callee.Name == caller.Name) { return null; }                 // ③ 非递归（curated 体无嵌套调用 → 无间接递归）
         if (callee.BlockCount < 1) { return null; }
         if (IrMethodImpl.Has(callee, IrMethodImpl.NoInlining)) { return null; }   // ⑨ 调用方当黑盒
-        if (IrAsync.Has(callee, IrAsync.Sentinel)) { return null; }               // async 调用须保持 Call 与 __async_suspend 紧邻
+        if (IrAsync.Has(callee, IrAsync.Sentinel) && hasAsyncBarrier) { return null; }   // 紧邻 __async_suspend/__sync_await 须保持调用指令
         if (callee.ExcCount != 0) { return null; }                       // ⑤ 无异常表
         if (callee.ParamsFrom != 255) { return null; }                   // ⑤ 无 varargs
         if (call.ArgCount != callee.ParamCount) { return null; }         // ⑤ 精确 arity

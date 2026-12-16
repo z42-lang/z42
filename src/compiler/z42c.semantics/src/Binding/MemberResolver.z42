@@ -187,7 +187,6 @@ public sealed partial class MemberResolver {
                         + "`: a `Self` parameter has no safe bound here — use a type parameter instead, e.g. `where T : "
                         + it.Name() + "`", sp);
                 }
-                this._tc._overload.CheckUnionSignature(ims, env.Symbols, sp);
                 var iRecv = iown as Z42InstantiatedInterfaceType;
                 Z42Type[] explicitArgs = MethodTypeArgSubst.ExplicitTypeArgs(call, env);
                 var declaration = ims.Signature;
@@ -197,6 +196,8 @@ public sealed partial class MemberResolver {
                     checkSig = TypeSubst.ApplySig(declaration,
                         new IfaceCallArgsMap(iRecv, ims.TypeParamNames, explicitArgs));
                 }
+                // The dependency names the definition, but the layout belongs to the closed slot.
+                this._tc._overload.CheckUnionSignature(ims, env.Symbols, sp, checkSig);
                 args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, checkSig, env);
                 RefArgCheck.CheckResolvedGenericSlots(this._tc, args, argCount, ims.MethodErasedSig, checkSig);
                 // The declaration determines boxing and the interface slot.
@@ -230,7 +231,7 @@ public sealed partial class MemberResolver {
                 : this._tc._overload._resolveOverload(env.Symbols, itDef2, mem.Name, args, argCount,
                     MethodTypeArgSubst.ExplicitTypeArgs(call, env), sp, rawArgs, env, instRecv);
             if (itms != null) {
-                itms = MethodTypeArgSubst.ForExplicitTypeArgs(itms, call, env);   // 显式 `<T>` → 先代换签名再绑实参
+                itms = MethodTypeArgSubst.ForDirectCall(itms, call, args, argCount, env);
                 Z42Type itRet = MemberResolver._substGeneric(itms.Signature.Ret, instRecv);
                 // Type deferred operator operands from the concrete receiver. Argument adaptation
                 // below still uses the declared signature for conversions and the erased ABI.
@@ -383,7 +384,11 @@ public sealed partial class MemberResolver {
             Z42InterfaceType gown = it;   // 代换基准 = 归属接口（同方法那条路，见其注释）
             if (ghit != null) { ig = ghit.Sym; gown = ghit.Owner; }
             if (ig != null && ig.Signature != null) {
-                if (!this._tc._overload.CheckUnionSignature(ig, env.Symbols, m.Span)) {
+                var slot = ig.Signature;
+                if (ig.RequiredUnionTypes != null && gown is Z42InstantiatedInterfaceType instance) {
+                    slot = TypeSubst.ApplySig(slot, new IfaceArgsMap(instance));
+                }
+                if (!this._tc._overload.CheckUnionSignature(ig, env.Symbols, m.Span, slot)) {
                     return new BoundError("unavailable getter layout", new Z42ErrorType(), m.Span);
                 }
                 // self-return-type-substitution：属性 getter 同款（`interface IBox { Self Inner { get; } }`）；

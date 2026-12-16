@@ -34,7 +34,8 @@ public sealed partial class MemberResolver {
 
     // Only union slots use the closed ABI. Other generic slots keep their erased argument adaptation.
     internal static MethodSymbol ProjectUnionHostSignature(MethodSymbol method, Z42InstantiatedType receiver) {
-        if (receiver == null || method == null || !method.CanSpecializeUnionHostSignature(receiver.Def)) {
+        if (receiver == null || method == null || (!method.CanSpecializeUnionHostSignature(receiver.Def)
+            && !(method.CanSpecializeUnionMember(receiver.Def) && UnionCaseSymbol.HasOpenSignature(method.Signature)))) {
             return method;
         }
         Z42FuncType signature = method.Signature;

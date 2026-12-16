@@ -5,6 +5,7 @@ namespace Z42cPipelinePkgCompileTests;
 
 using Std.Harness;
 using Std.IO;
+using Z42.Emission;
 using Z42.Package;
 using Z42.Pipeline;
 using Z42.Symbols;
@@ -172,3 +173,106 @@ void test_cross_package_async_enforcement_and_passthrough_narrowing() {
         if (File.Exists(zpkgPath)) { File.Delete(zpkgPath); }
     }
 }
+
+[Test]
+void test_passthrough_async_sync_using_member_foreach_and_transitive_inference() {
+    string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    if (libs == "") { return; }
+    string[] baseDirs = _depDirs(libs);
+    CompileInputs cin = _mdInputsTwoFiles(
+        "namespace PassthroughRelaxFixture;\n"
+        + "public sealed class SyncGuard : IDisposable {\n"
+        + "    public void Dispose() { }\n"
+        + "}\n"
+        + "public sealed class AsyncGuard {\n"
+        + "    public async void Dispose() { }\n"
+        + "}\n",
+        "namespace PassthroughRelaxFixture;\n"
+        + "public sealed class Bag {\n"
+        + "    public int[] Items;\n"
+        + "    public Bag(int[] items) { this.Items = items; }\n"
+        + "    public async int SumWithUsing(int x, async (int) -> int step) {\n"
+        + "        using (SyncGuard g = new SyncGuard()) {\n"
+        + "            return await step(x);\n"
+        + "        }\n"
+        + "    }\n"
+        + "    public async int BadAsyncUsing(int x, async (int) -> int step) {\n"
+        + "        using (AsyncGuard g = new AsyncGuard()) {\n"
+        + "            return await step(x);\n"
+        + "        }\n"
+        + "    }\n"
+        + "    public async int ForEachMember(async (int) -> int step) {\n"
+        + "        int acc = 0;\n"
+        + "        foreach (int v in this.Items) {\n"
+        + "            acc = acc + await step(v);\n"
+        + "        }\n"
+        + "        return acc;\n"
+        + "    }\n"
+        + "    // Declared BEFORE Inner to verify fixed-point order independence.\n"
+        + "    public static async int Outer(int x, async (int) -> int step) {\n"
+        + "        return await Bag.Inner(x, step);\n"
+        + "    }\n"
+        + "    public static async int Inner(int x, async (int) -> int step) {\n"
+        + "        return await step(x + 1);\n"
+        + "    }\n"
+        + "    public static int NarrowedSyncCall() {\n"
+        + "        int a = Bag.Outer(5, v => v * 2);\n"
+        + "        Bag b = new Bag(new int[] { 1, 2, 3 });\n"
+        + "        int s = b.SumWithUsing(a, v => v + 1);\n"
+        + "        return b.ForEachMember(v => v + s);\n"
+        + "    }\n"
+        + "}\n",
+        "lib");
+    cin.LibsDirs = baseDirs;
+    cin.LibsDirsN = baseDirs.Length;
+    var art = PackageCompile.Compile(cin);
+    if (art.ErrorCount != 0) {
+        string dmsg = "";
+        int ci = 0;
+        while (ci < art.CmCount) {
+            CompiledModuleZ cm = art.Cms[ci];
+            int di = 0;
+            while (di < cm.DiagCount) {
+                dmsg = dmsg + " | " + cm.DiagMsgs()[di];
+                di = di + 1;
+            }
+            ci = ci + 1;
+        }
+        _reqAsyncMeta(false, "compile_errors=" + art.ErrorCount.ToString() + dmsg);
+    }
+
+    var pkg = ZpkgReader.Open(ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+    string[] dirs = new string[]{""};
+    var world = new LazyReconWorld(new ZpkgInfo[]{pkg}, dirs, 1);
+    var modules = TsigReconcile.Rebuild(pkg, "", world);
+    string[] pkgNames = new string[modules.Length];
+    int i = 0;
+    while (i < modules.Length) { pkgNames[i] = "guard.relax"; i = i + 1; }
+    var imported = ImportedSymbolLoader.Load(modules, pkgNames, modules.Length,
+                                             new string[]{"PassthroughRelaxFixture"}, 1);
+    var bag = imported.ClassesByFqn.Get("PassthroughRelaxFixture.Bag") as Z42ClassType;
+    _reqAsyncMeta(bag != null, "bag");
+
+    var mSyncUsing = _findMethodByName(bag, "SumWithUsing");
+    _reqAsyncMeta(mSyncUsing != null && mSyncUsing.Signature.IsPassthroughAsync, "SumWithUsing");
+    var mAsyncUsing = _findMethodByName(bag, "BadAsyncUsing");
+    _reqAsyncMeta(mAsyncUsing != null && !mAsyncUsing.Signature.IsPassthroughAsync, "BadAsyncUsing");
+    var mForEach = _findMethodByName(bag, "ForEachMember");
+    _reqAsyncMeta(mForEach != null && mForEach.Signature.IsPassthroughAsync, "ForEachMember");
+    var mOuter = _findMethodByName(bag, "Outer");
+    _reqAsyncMeta(mOuter != null && mOuter.Signature.IsPassthroughAsync, "Outer");
+    var mInner = _findMethodByName(bag, "Inner");
+    _reqAsyncMeta(mInner != null && mInner.Signature.IsPassthroughAsync, "Inner");
+}
+
+MethodSymbol _findMethodByName(Z42ClassType ct, string name) {
+    string[] keys = ct.Methods.Keys();
+    int i = 0;
+    while (i < keys.Length) {
+        MethodSymbol ms = ct.Methods.Get(keys[i]) as MethodSymbol;
+        if (ms != null && ms.Name == name) { return ms; }
+        i = i + 1;
+    }
+    return null;
+}
+
