@@ -140,9 +140,20 @@ impl TaskRuntime {
         scope_id as i64
     }
 
+    #[cfg(test)]
     pub(crate) fn scope_cancel(&self, scope_id: u64) {
         if let Some(nid) = self.scopes.request_cancel(scope_id) {
             self.cancel_node_cascade(nid);
+        }
+    }
+
+    pub(crate) fn scope_cancel_sync(
+        &self,
+        exec: &crate::exec::ThreadExecState,
+        scope_id: u64,
+    ) {
+        if let Some(nid) = self.scopes.request_cancel(scope_id) {
+            self.cancel_node_cascade_sync(exec, nid);
         }
     }
 

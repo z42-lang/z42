@@ -2,6 +2,7 @@
 //! hierarchical cancellation trees, single-winner `WaitSlot` arbitration, and timers.
 
 mod ambient;
+pub(crate) mod blocking_pool;
 mod cancel;
 mod driver;
 mod ready_queue;
@@ -10,6 +11,7 @@ mod task;
 mod task_object;
 mod wait;
 mod timer;
+mod worker_pool;
 pub(crate) mod types;
 
 use crate::exec::async_cont::{push_park_sentinel, StepInput};
@@ -47,6 +49,8 @@ pub(crate) struct TaskRuntime {
     cancellation: CancellationRegistry,
     wait_slots: wait::WaitRegistry,
     ready: ready_queue::ReadyQueue,
+    worker_pool: worker_pool::WorkerPool,
+    blocking_pool: Arc<blocking_pool::BlockingPool>,
     active_detached: AtomicUsize,
     timers: Arc<TimerDriver>,
     fired_callbacks: Mutex<VecDeque<i64>>,
@@ -82,6 +86,9 @@ impl TimerTarget for TaskRuntime {
 
 impl Drop for TaskRuntime {
     fn drop(&mut self) {
+        self.worker_pool.shutdown();
+        self.ready.shutdown();
+        self.blocking_pool.shutdown();
         self.timers.shutdown();
     }
 }
@@ -97,10 +104,92 @@ impl TaskRuntime {
             cancellation: CancellationRegistry::with_timers(Arc::clone(&timers)),
             wait_slots: Default::default(),
             ready: Default::default(),
+            worker_pool: worker_pool::WorkerPool::default(),
+            blocking_pool: Arc::new(blocking_pool::BlockingPool::new()),
             active_detached: AtomicUsize::new(0),
             timers,
             fired_callbacks: Mutex::new(VecDeque::new()),
             has_fired_callbacks: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// Bind this scheduler to its owning `VmCore` and configure M:N worker concurrency.
+    pub(crate) fn bind_vm(
+        self: &Arc<Self>,
+        core: Weak<crate::vm::VmCore>,
+        target_concurrency: usize,
+    ) {
+        self.ready.bind_vm_core(core.clone());
+        self.worker_pool
+            .bind_vm(core, Arc::downgrade(self), target_concurrency);
+        #[cfg(not(target_arch = "wasm32"))]
+        if target_concurrency >= 2 {
+            self.ready.init_worker_deques(target_concurrency.min(256));
+        }
+    }
+
+    pub(crate) fn blocking_pool(&self) -> &Arc<blocking_pool::BlockingPool> {
+        &self.blocking_pool
+    }
+
+    pub(crate) fn schedule_local(&self, exec: &crate::exec::ThreadExecState, task_id: u64) {
+        let multi = self.worker_pool.is_multi_worker();
+        if self.ready.enqueue_local(exec, task_id, multi) {
+            self.worker_pool.ensure_worker();
+        }
+    }
+
+    /// Batch-publish any excess live local tasks to stealable/shared queues at a quantum boundary.
+    #[inline]
+    pub(super) fn publish_local_excess(&self, exec: &crate::exec::ThreadExecState) {
+        if !self.worker_pool.is_multi_worker() || exec.local_ready_count() == 0 {
+            return;
+        }
+        if self.ready.publish_local_batch(exec, |id| {
+            self.tasks
+                .with(id, |r| !is_terminal_status(r.status))
+                .unwrap_or(false)
+        }) {
+            self.worker_pool.ensure_worker();
+        }
+    }
+
+    pub(crate) fn flush_thread_ready(&self, exec: &crate::exec::ThreadExecState) {
+        let mut leaked_cbs = Vec::new();
+        exec.drain_sync_fired_callbacks(&mut leaked_cbs);
+        if !leaked_cbs.is_empty() {
+            let mut q = self.fired_callbacks.lock();
+            q.extend(leaked_cbs);
+            self.has_fired_callbacks.store(true, Ordering::Release);
+            drop(q);
+            self.ready.publish(None);
+        }
+        if self.ready.flush_local(exec) {
+            self.worker_pool.ensure_worker();
+        }
+    }
+
+    pub(crate) fn on_mutator_park_enter(&self, exec: &crate::exec::ThreadExecState) {
+        if self.ready.flush_local(exec) {
+            self.worker_pool.ensure_worker();
+        }
+        if exec.scheduler_worker_id().is_some() && !exec.is_scheduler_idle_park() {
+            self.worker_pool.on_worker_blocking_enter();
+        }
+    }
+
+    pub(crate) fn on_mutator_park_exit(&self, exec: &crate::exec::ThreadExecState) {
+        if exec.scheduler_worker_id().is_some() && !exec.is_scheduler_idle_park() {
+            self.worker_pool.on_worker_blocking_exit();
+        }
+    }
+
+    /// Wake warm-parked pool workers when a non-worker VmContext detaches so the last
+    /// user context drop releases VmCore immediately without waiting for the 5ms grace timer.
+    pub(crate) fn on_user_context_detached(&self, core: &crate::vm::VmCore) {
+        let attached = self.worker_pool.attached_workers();
+        if attached > 0 && core.threads().registered_context_count() <= attached {
+            self.ready.notify_all_workers();
         }
     }
 
@@ -152,24 +241,49 @@ impl TaskRuntime {
 
     pub(crate) fn cancel_node_cascade(&self, root_node_id: u64) -> Vec<i64> {
         let work = self.cancellation.cascade(root_node_id);
-        self.deliver_cancellation(work)
+        self.deliver_cancellation_with(None, work)
     }
 
+    /// Synchronous cancellation initiated by a mutator thread that will immediately call
+    /// `Cancellation.DrainFiredCallbacks()` before returning. Routing callbacks to the
+    /// caller's thread-local queue prevents worker threads from stealing them mid-cancel.
+    pub(crate) fn cancel_node_cascade_sync(
+        &self,
+        exec: &crate::exec::ThreadExecState,
+        root_node_id: u64,
+    ) -> Vec<i64> {
+        let work = self.cancellation.cascade(root_node_id);
+        self.deliver_cancellation_with(Some(exec), work)
+    }
+
+    #[cfg(test)]
     fn deliver_cancellation(&self, work: cancel::Cascade) -> Vec<i64> {
+        self.deliver_cancellation_with(None, work)
+    }
+
+    fn deliver_cancellation_with(
+        &self,
+        sync_caller: Option<&crate::exec::ThreadExecState>,
+        work: cancel::Cascade,
+    ) -> Vec<i64> {
         // Publish callbacks before waking tasks. Release the queue lock before re-entry.
         let has_cbs = !work.callbacks.is_empty();
         if has_cbs {
-            let mut q = self.fired_callbacks.lock();
-            q.extend(work.callbacks.iter().copied());
-            self.has_fired_callbacks.store(true, Ordering::Release);
+            if let Some(exec) = sync_caller {
+                exec.push_sync_fired_callbacks(&work.callbacks);
+            } else {
+                let mut q = self.fired_callbacks.lock();
+                q.extend(work.callbacks.iter().copied());
+                self.has_fired_callbacks.store(true, Ordering::Release);
+            }
         }
         for timer_id in work.timers {
             self.timers.cancel(timer_id);
         }
         for slot_id in work.slots {
-            self.win_wait_slot(slot_id, WAIT_CANCELED, 0);
+            self.win_wait_slot_from(sync_caller, slot_id, WAIT_CANCELED, 0);
         }
-        if has_cbs {
+        if has_cbs && sync_caller.is_none() {
             self.ready.publish(None);
         }
         self.cancellation.reclaim_retired(work.retired);
@@ -184,6 +298,14 @@ impl TaskRuntime {
             self.has_fired_callbacks.store(false, Ordering::Release);
         }
         next
+    }
+
+    /// Pop caller-local synchronous callbacks first, then shared asynchronous callbacks.
+    pub(crate) fn pop_fired_callback_for(&self, exec: &crate::exec::ThreadExecState) -> i64 {
+        if let Some(id) = exec.pop_sync_fired_callback() {
+            return id;
+        }
+        self.pop_fired_callback()
     }
 
     #[inline]
@@ -307,8 +429,7 @@ impl TaskRuntime {
         );
         self.track_task_handle(heap, task_val, task_id);
 
-        // Queued Start: push onto worker-local ready queue without preempting caller!
-        exec.push_local_ready(task_id);
+        self.schedule_local(exec, task_id);
         Ok(task_id as i64)
     }
 
@@ -349,9 +470,68 @@ impl TaskRuntime {
         Ok(task_id as i64)
     }
 
+    /// Create a worker-owned promise backing `Task.RunBlocking` that inherits the caller's
+    /// cancellation subtree, deadline, and `TaskLocal` snapshot.
+    pub(crate) fn promise_new_blocking(
+        self: &Arc<Self>,
+        heap: &crate::gc::Heap,
+        exec: &crate::exec::ThreadExecState,
+        task_val: &Value,
+    ) -> Result<u64, BuiltinError> {
+        let Value::Object(task_obj) = task_val else {
+            return Err(BuiltinError::Argument(
+                "__task_run_blocking: expected Task object".to_string(),
+            ));
+        };
+        let task_id = self.alloc_id();
+        write_task_field(heap, task_obj, "_id", &Value::I64(task_id as i64));
+
+        let locals = self.get_current_locals(exec, heap);
+        if !matches!(locals, Value::Null) {
+            write_task_field(heap, task_obj, "_locals", &locals);
+        }
+
+        let parent_cancel = self.current_cancel_node(exec);
+        let cancel_node_id = if parent_cancel != 0 {
+            self.new_cancel_node(parent_cancel)
+        } else {
+            0
+        };
+        let cancel_requested = cancel_node_id != 0 && self.cancellation.is_canceled(cancel_node_id);
+        let deadline_ns = self.current_deadline_ns(exec);
+
+        let task_obj_root = Some(heap.pin_persistent_root(*task_val));
+        self.tasks.insert(
+            task_id,
+            TaskRecord {
+                scope_id: 0,
+                cancel_node_id,
+                active_cancel_node_id: cancel_node_id,
+                deadline_ns,
+                status: TASK_RUNNING,
+                completion_order: 0,
+                detached: false,
+                exception_observed: false,
+                handle_collected: false,
+                cancel_requested,
+                completing: false,
+                task_obj_root,
+                entry: TaskEntry::Promise,
+                waiters: SmallVec::new(),
+            },
+        );
+        self.track_task_handle(heap, task_val, task_id);
+        Ok(task_id)
+    }
+
     pub(crate) fn abandon_worker_promise(&self, heap: &crate::gc::Heap, task_id: u64) {
-        if let Some(root) = self.tasks.abandon_worker(task_id) {
-            heap.unpin_root(root);
+        if let Some((root, cancel_node_id)) = self.tasks.abandon_worker(task_id) {
+            if cancel_node_id != 0 {
+                self.cancellation.release_owner(cancel_node_id);
+            }
+            if let Some(root) = root {
+                heap.unpin_root(root);
+            }
         }
     }
 
@@ -406,7 +586,7 @@ impl TaskRuntime {
         let Some(target) = target else {
             return Err(BuiltinError::Internal("promise completion has no live task handle".into()));
         };
-        Ok(self.publish_completion(ctx.heap(), claim, Some(target), target_status, val_to_write))
+        Ok(self.publish_completion(ctx.heap(), Some(ctx.exec()), claim, Some(target), target_status, val_to_write))
     }
 
     /// The single winner writes the managed payload before publishing terminal status.
@@ -414,6 +594,7 @@ impl TaskRuntime {
     fn publish_completion(
         &self,
         heap: &crate::gc::Heap,
+        caller: Option<&crate::exec::ThreadExecState>,
         claim: task::Claim<'_>,
         target: Option<ObjRef>,
         status: u8,
@@ -432,7 +613,7 @@ impl TaskRuntime {
             self.active_detached.fetch_sub(1, Ordering::AcqRel);
         }
         for (slot_id, hint) in waiters {
-            self.notify_task_waiter(slot_id, hint, status);
+            self.notify_task_waiter_from(caller, slot_id, hint, status);
         }
         if scope_id != 0 {
             let fault = if status == TASK_COMPLETED { Value::Null } else { payload };
@@ -441,7 +622,6 @@ impl TaskRuntime {
         if let Some(root) = root {
             heap.unpin_root(root);
         }
-        self.ready.publish(None);
         true
     }
 
@@ -449,6 +629,17 @@ impl TaskRuntime {
         let nid = self.tasks.request_cancel(task_id);
         if nid != 0 {
             self.cancel_node_cascade(nid);
+        }
+    }
+
+    pub(crate) fn cancel_single_task_sync(
+        &self,
+        exec: &crate::exec::ThreadExecState,
+        task_id: u64,
+    ) {
+        let nid = self.tasks.request_cancel(task_id);
+        if nid != 0 {
+            self.cancel_node_cascade_sync(exec, nid);
         }
     }
 

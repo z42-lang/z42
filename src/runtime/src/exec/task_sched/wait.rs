@@ -70,8 +70,10 @@ pub(super) struct WaitRegistry {
     slots: ShardedTable<WaitSlot>,
 }
 
-struct Wake {
-    task: Option<u64>,
+enum Wake {
+    Task(u64),
+    RootDriver,
+    UnparkedTask,
 }
 
 impl WaitRegistry {
@@ -122,9 +124,13 @@ impl WaitRegistry {
                 return None;
             }
             let parked = slot.park_state.swap(PARK_WOKEN_BEFORE_PARK, Ordering::AcqRel) == PARK_PARKED;
-            Some(Wake {
-                task: (parked && slot.waiter_task_id != 0).then_some(slot.waiter_task_id),
-            })
+            if slot.waiter_task_id == 0 {
+                Some(Wake::RootDriver)
+            } else if parked {
+                Some(Wake::Task(slot.waiter_task_id))
+            } else {
+                Some(Wake::UnparkedTask)
+            }
         })?
     }
 
@@ -157,9 +163,13 @@ impl WaitRegistry {
                 return None;
             }
             let parked = slot.park_state.swap(PARK_WOKEN_BEFORE_PARK, Ordering::AcqRel) == PARK_PARKED;
-            Some(Wake {
-                task: (parked && slot.waiter_task_id != 0).then_some(slot.waiter_task_id),
-            })
+            if slot.waiter_task_id == 0 {
+                Some(Wake::RootDriver)
+            } else if parked {
+                Some(Wake::Task(slot.waiter_task_id))
+            } else {
+                Some(Wake::UnparkedTask)
+            }
         })?
     }
 }
@@ -174,20 +184,59 @@ pub(super) struct RetiredWait<'a> {
 impl TaskRuntime {
     /// Deliver the winning notification after releasing the slot's shard.
     pub(crate) fn win_wait_slot(&self, slot_id: u64, winner: u8, hint: u32) -> bool {
+        self.win_wait_slot_from(None, slot_id, winner, hint)
+    }
+
+    /// Like `win_wait_slot`, but when called from a thread actively driving the scheduler,
+    /// hands the woken task off via the lock-free local `runnext` slot (spilling to global
+    /// only on excess parallelism) to keep sequential ping-pong chains L1-hot with zero futexes.
+    pub(crate) fn win_wait_slot_from(
+        &self,
+        caller: Option<&crate::exec::ThreadExecState>,
+        slot_id: u64,
+        winner: u8,
+        hint: u32,
+    ) -> bool {
         let Some(wake) = self.wait_slots.win(slot_id, winner, hint) else {
             return false;
         };
-        self.ready.publish(wake.task);
+        self.deliver_wake(caller, wake);
         true
     }
 
     /// Deliver one task completion event to a subscribed wait slot (supporting O(N) `AllTasks`/`AnySuccess`).
-    pub(super) fn notify_task_waiter(&self, slot_id: u64, hint: u32, task_status: u8) -> bool {
+    pub(super) fn notify_task_waiter_from(
+        &self,
+        caller: Option<&crate::exec::ThreadExecState>,
+        slot_id: u64,
+        hint: u32,
+        task_status: u8,
+    ) -> bool {
         let Some(wake) = self.wait_slots.notify_task(slot_id, hint, task_status) else {
             return false;
         };
-        self.ready.publish(wake.task);
+        self.deliver_wake(caller, wake);
         true
+    }
+
+    #[inline]
+    fn deliver_wake(&self, caller: Option<&crate::exec::ThreadExecState>, wake: Wake) {
+        match wake {
+            Wake::Task(tid) => {
+                if let Some(exec) = caller {
+                    if exec.is_driving_scheduler() {
+                        self.schedule_local(exec, tid);
+                        return;
+                    }
+                }
+                self.ready.publish(Some(tid));
+                self.worker_pool.ensure_worker();
+            }
+            Wake::RootDriver => {
+                self.ready.publish(None);
+            }
+            Wake::UnparkedTask => {}
+        }
     }
 
     fn schedule_slot_timer(self: &Arc<Self>, slot_id: u64, deadline_ns: i64, winner: u8, hint: u32) {

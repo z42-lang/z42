@@ -121,8 +121,9 @@ impl TaskRegistry {
         self.records.collect_ids(|r| r.detached && !is_terminal_status(r.status))
     }
 
-    pub(super) fn abandon_worker(&self, id: u64) -> Option<RootHandle> {
-        self.records.remove(id)?.task_obj_root
+    pub(super) fn abandon_worker(&self, id: u64) -> Option<(Option<RootHandle>, u64)> {
+        let rec = self.records.remove(id)?;
+        Some((rec.task_obj_root, rec.cancel_node_id))
     }
 
     pub(super) fn handle_collected(&self, id: u64) {

@@ -147,41 +147,7 @@ pub(crate) fn thread_spawn(ctx: &VmContext, action: &Value) -> Result<i64, crate
     Ok(id as i64)
 }
 
-/// The worker shares this heap but may register after the caller's ABI frame
-/// has exited. Transfer only a persistent root, never an untraced Value.
-pub(super) struct SpawnedEnvRoot {
-    core: Arc<crate::vm::VmCore>,
-    handle: crate::gc::RootHandle,
-}
-
-impl SpawnedEnvRoot {
-    pub(super) fn capture(ctx: &VmContext, source: crate::object::ArrRef) -> Result<Self, BuiltinError> {
-        let heap = ctx.heap();
-        let len = source.borrow().len();
-        let frozen = crate::object::ArrayObject::alloc_frozen_from(heap, len, |i| source.borrow().get_boxed(i));
-        if matches!(frozen, Value::Null) {
-            return Err(BuiltinError::Exception {
-                class: "Std.OutOfMemoryException",
-                message: "cannot allocate worker closure environment".into(),
-            });
-        }
-        Ok(Self {
-            core: Arc::clone(ctx.core()),
-            handle: heap.pin_persistent_root(frozen),
-        })
-    }
-
-    pub(super) fn read(&self) -> Result<Value> {
-        self.core.heap().read_root(self.handle)
-            .ok_or_else(|| anyhow!("missing worker closure environment root"))
-    }
-}
-
-impl Drop for SpawnedEnvRoot {
-    fn drop(&mut self) {
-        self.core.heap().unpin_root(self.handle);
-    }
-}
+pub(super) use crate::exec::task_sched::blocking_pool::SpawnedEnvRoot;
 
 /// The blocking thread builtins (builtin ABI v2): their waits run with the context
 /// parked, so a collection another thread starts meanwhile does not wait for them.

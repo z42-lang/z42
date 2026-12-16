@@ -56,6 +56,8 @@ mod vm_config {
         /// z42 recursion on the native stack is fatal, so spawned workers take this
         /// instead of std's 2 MiB default).
         pub vm_thread_stack_size: usize,
+        /// Target concurrency for the M:N async work-stealing pool (`0`/`1` = single-threaded).
+        pub async_workers: usize,
     }
 }
 
@@ -159,6 +161,10 @@ pub struct RuntimeConfig {
     /// `Z42_THREAD_STACK_BYTES` — stack size of VM-created threads; `None` = 16 MiB.
     /// Read through [`RuntimeConfig::vm_thread_stack_size`].
     pub thread_stack_bytes: Option<u64>,
+    /// `Z42_ASYNC_WORKERS` — target concurrency for the M:N async work-stealing pool;
+    /// `None` = available CPU cores, `0`/`1` = single-threaded cooperative mode.
+    /// Read through [`RuntimeConfig::async_workers`].
+    pub async_workers: Option<usize>,
     /// `Z42_GC_ADAPTIVE_PROMOTION` — whether the minor sweep may lower the promotion age by
     /// one tier when that tier is measured to reclaim nothing (adaptive-promotion).
     /// Default on; `0` pins the configured age. See
@@ -314,6 +320,7 @@ impl Default for RuntimeConfig {
             gc_promotion_age: gc.promotion_age,
             gc_loh_bytes: None,
             thread_stack_bytes: None,
+            async_workers: None,
             gc_adaptive_promotion: gc.adaptive_promotion,
             gc_incremental: gc.incremental,
             gc_pause_target_ms: gc.pause_target_ms,
@@ -352,6 +359,25 @@ impl RuntimeConfig {
     pub fn vm_thread_stack_size(&self) -> usize {
         const DEFAULT: usize = 16 * 1024 * 1024;
         self.thread_stack_bytes.map_or(DEFAULT, |b| b as usize)
+    }
+
+    /// Target concurrency for the M:N async task work-stealing pool.
+    /// `0` or `1` runs cooperatively on the caller thread without spawning worker threads.
+    pub fn async_workers(&self) -> usize {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = self.async_workers;
+            0
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.async_workers.unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(1)
+                    .clamp(1, 64)
+            })
+        }
     }
 
     /// Build from the process environment: env vars **plus** the two config-file
@@ -446,6 +472,7 @@ impl RuntimeConfig {
             gc_promotion_age:    parse_gc_promotion_age(&get),
             gc_loh_bytes:        parse_gc_loh_bytes(&get),
             thread_stack_bytes:  parse_thread_stack_bytes(&get),
+            async_workers:       parse_async_workers(&get),
             gc_near_limit_ratio: parse_gc_ratio(&get, "Z42_GC_NEAR_LIMIT_RATIO", 0.90),
             gc_pressure_ratio:   parse_gc_ratio(&get, "Z42_GC_PRESSURE_RATIO",   0.75),
             gc_throttle_ratio:   parse_gc_ratio(&get, "Z42_GC_THROTTLE_RATIO",   0.10),

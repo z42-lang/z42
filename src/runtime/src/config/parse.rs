@@ -261,6 +261,20 @@ where F: Fn(&str) -> Option<String> {
     parse_byte_size(get, "Z42_THREAD_STACK_BYTES")
 }
 
+/// `Z42_ASYNC_WORKERS` — target concurrency for the M:N async work-stealing pool.
+/// `None` = auto (`available_parallelism`); `0` / `1` = single-threaded cooperative mode.
+pub(super) fn parse_async_workers<F>(get: &F) -> Option<usize>
+where F: Fn(&str) -> Option<String> {
+    let raw = get("Z42_ASYNC_WORKERS").filter(|s| !s.trim().is_empty())?;
+    match raw.trim().parse::<i64>() {
+        Ok(v) => Some(v.clamp(0, 256) as usize),
+        Err(_) => {
+            eprintln!("z42: invalid Z42_ASYNC_WORKERS={raw:?}, falling back to default");
+            None
+        }
+    }
+}
+
 /// `Z42_GC_LOH_BYTES` — block-footprint threshold for the dedicated-chunk (large object) path
 /// (add-loh-bytes-knob). `None` = the bump-chunk size, which is also the ceiling.
 /// Same syntax as `Z42_GC_MAX_BYTES`.

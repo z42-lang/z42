@@ -447,7 +447,7 @@ async void test_completed_detached_handle_keeps_its_failure() {
     Task task = Task.Detach(async () => {
         throw new InvalidOperationException("detached failure");
     });
-    await Task.Yield();
+    await Task.WhenAllSettled(task);
     GC.ForceCollect();
     Assert.True(task.IsFaulted);
     string message = "";
@@ -506,3 +506,50 @@ void test_cancellation_callback_exception_is_isolated_and_does_not_abort_others(
     Assert.Equal(11, ran[0]);
     Assert.True(Cancellation.IsRequested);
 }
+
+[Test]
+async void test_run_blocking_inherits_cancel_deadline_and_task_local() {
+    var local = new TaskLocal<string>();
+    var src = new CancellationSource();
+    var started = new TaskPromise<int>();
+    var done = new TaskPromise<string>();
+
+    using var scopeLocal = local.With("req-42");
+    using var binding = Cancellation.Bind(src);
+    using var deadline = Task.Timeout(3000L);
+    using var scope = Task.Supervise();
+
+    Task<string> blocking = scope.Spawn(Task.RunBlocking(() => {
+        string inherited = local.Value;
+        started.TrySetResult(1);
+        long deadlineEnd = Clock.MonoNanos() + 2000000000L;
+        while (!Cancellation.IsRequested && Clock.MonoNanos() < deadlineEnd) {
+            Thread.Sleep(2);
+        }
+        string observed = inherited + ":" + (Cancellation.IsRequested ? "canceled" : "alive");
+        done.TrySetResult(observed);
+        return observed;
+    }));
+
+    Assert.Equal(1, await started.Task);
+    src.Cancel();
+    using var shield = Cancellation.Shield();
+    Assert.Equal("req-42:canceled", await done.Task);
+    await Task.WhenAllSettled(blocking);
+    await blocking.ResultOr("");
+}
+
+[Test]
+async void test_cross_thread_spawn_is_never_orphaned_after_spawner_exits() {
+    using var deadline = Task.Timeout(3000L);
+    var resultPromise = new TaskPromise<int>();
+    var t = Thread.Start(() => {
+        Task.Detach(async () => {
+            await Task.Yield();
+            resultPromise.TrySetResult(99);
+        });
+    });
+    t.Join();
+    Assert.Equal(99, await resultPromise.Task);
+}
+
