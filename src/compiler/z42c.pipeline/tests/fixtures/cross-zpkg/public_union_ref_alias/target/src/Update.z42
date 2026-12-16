@@ -1,0 +1,4 @@
+namespace Demo.RefUnion;
+
+public union U { Empty, Text(string) }
+public class Editor { public static void Update(ref U a, ref U b) { a = b; } }
