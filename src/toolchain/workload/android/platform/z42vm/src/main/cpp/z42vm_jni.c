@@ -30,7 +30,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
 #ifdef Z42_STATIC_RUNTIME
     if (z42_selected_init() != 0) { return JNI_ERR; }
 #else
-    if (z42_linked_components_init() != 0) { return JNI_ERR; }
+    if (z42_component_init_linked() != Z42_COMPONENT_STATUS_OK) { return JNI_ERR; }
 #endif
     g_jvm = vm;
     return JNI_VERSION_1_6;
@@ -88,13 +88,13 @@ static int32_t file_resolver_trampoline(
     const Z42FileRequest* request, Z42FileWriter* writer, void* user_data
 ) {
     JniContext* ctx = (JniContext*)user_data;
-    if (!g_jvm || !ctx || !ctx->resolver_global) return Z42_FILE_ERROR;
+    if (!g_jvm || !ctx || !ctx->resolver_global) return Z42_FILE_STATUS_ERROR;
 
     int attached;
     JNIEnv* env = callback_env(&attached);
-    if (!env) return Z42_FILE_ERROR;
+    if (!env) return Z42_FILE_STATUS_ERROR;
 
-    int32_t result_code = Z42_FILE_ERROR;
+    int32_t result_code = Z42_FILE_STATUS_ERROR;
     jstring name = (*env)->NewStringUTF(env, request->file_name);
     if (name) {
         jbyteArray result = (jbyteArray)(*env)->CallObjectMethod(
@@ -102,13 +102,13 @@ static int32_t file_resolver_trampoline(
         (*env)->DeleteLocalRef(env, name);
         if (!(*env)->ExceptionCheck(env)) {
             if (!result) {
-                result_code = Z42_FILE_NOT_FOUND;
+                result_code = Z42_FILE_STATUS_NOT_FOUND;
             } else {
                 jsize length = (*env)->GetArrayLength(env, result);
                 jbyte* bytes = length > 0 ? (*env)->GetByteArrayElements(env, result, NULL) : NULL;
                 if ((length == 0 || bytes) &&
-                    z42_file_write(writer, (const uint8_t*)bytes, (size_t)length) == Z42_HOST_OK) {
-                    result_code = Z42_FILE_FOUND;
+                    z42_host_file_write(writer, (const uint8_t*)bytes, (size_t)length) == Z42_HOST_OK) {
+                    result_code = Z42_FILE_STATUS_FOUND;
                 }
                 if (bytes) (*env)->ReleaseByteArrayElements(env, result, bytes, JNI_ABORT);
             }

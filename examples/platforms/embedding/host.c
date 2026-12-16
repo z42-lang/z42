@@ -12,36 +12,36 @@ static int32_t resolve_file(const Z42FileRequest *request,
                             Z42FileWriter *writer, void *data) {
     const AppFiles *files = data;
     const char *path = NULL;
-    if (request->kind == Z42_FILE_ZPKG &&
+    if (request->kind == Z42_FILE_KIND_ZPKG &&
         strcmp(request->file_name, "hello-host.zpkg") == 0) {
         path = files->app;
     }
-    if (request->kind == Z42_FILE_ZPKG &&
+    if (request->kind == Z42_FILE_KIND_ZPKG &&
         strcmp(request->file_name, "z42.core.zpkg") == 0) {
         path = files->core;
     }
     if (path == NULL) {
-        return Z42_FILE_NOT_FOUND;
+        return Z42_FILE_STATUS_NOT_FOUND;
     }
     FILE *file = fopen(path, "rb");
     if (file == NULL) {
-        return Z42_FILE_ERROR;
+        return Z42_FILE_STATUS_ERROR;
     }
     if (fseek(file, 0, SEEK_END) != 0) {
         fclose(file);
-        return Z42_FILE_ERROR;
+        return Z42_FILE_STATUS_ERROR;
     }
     long length = ftell(file);
     if (length <= 0 || fseek(file, 0, SEEK_SET) != 0) {
         fclose(file);
-        return Z42_FILE_ERROR;
+        return Z42_FILE_STATUS_ERROR;
     }
     size_t size = (size_t)length;
     uint8_t *bytes = malloc(size);
-    int32_t result = Z42_FILE_ERROR;
+    int32_t result = Z42_FILE_STATUS_ERROR;
     if (bytes != NULL && fread(bytes, 1, size, file) == size &&
-        z42_file_write(writer, bytes, size) == Z42_HOST_OK) {
-        result = Z42_FILE_FOUND;
+        z42_host_file_write(writer, bytes, size) == Z42_HOST_OK) {
+        result = Z42_FILE_STATUS_FOUND;
     }
     free(bytes);
     fclose(file);

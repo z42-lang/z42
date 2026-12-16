@@ -10,5 +10,5 @@ fn static_providers_are_idempotent_and_conflicting_replacement_is_rejected() {
         register_static_component(id, first).unwrap();
         assert!(register_static_component(id, second).unwrap_err().to_string().contains("different static provider"));
     }
-    assert!(std::ptr::fn_addr_eq(find(id).unwrap(), first as ComponentInit));
+    assert!(std::ptr::fn_addr_eq(find(id).unwrap(), first as ComponentInitFn));
 }

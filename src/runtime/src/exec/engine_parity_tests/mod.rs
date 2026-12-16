@@ -13,7 +13,7 @@ mod baseline_tests;
 pub(super) mod test_support {
     use core::ffi::c_void;
 
-    use z42_abi::component::JIT_COMPONENT;
+    use z42_abi::component::Z42_COMPONENT_ID_JIT;
     use z42_abi::types::{EngineHandle, FuncHandle, ThreadHandle};
 
     use crate::exec::args::CallArgs;
@@ -36,7 +36,7 @@ pub(super) mod test_support {
             unsafe {
                 crate::components::bridge::test_bind_execution(
                     vm,
-                    Some((JIT_COMPONENT, z42_jit::z42_jit_init)),
+                    Some((Z42_COMPONENT_ID_JIT, z42_jit::z42_jit_init)),
                 )?;
             }
         }

@@ -17,7 +17,7 @@ const debug = components.includes('debugger');
 const work = mkdtempSync(join(dirname(resolve(output)), '.z42-link-'));
 const symbols = ['web_init', 'web_open', 'web_alloc', 'web_free', 'web_asset',
     'host_initialize', 'host_load_bytes', 'host_resolve_entry', 'host_invoke',
-    'host_last_error', 'host_run_app', 'host_shutdown', 'file_write',
+    'host_last_error', 'host_run_app', 'host_shutdown', 'host_file_write',
     'host_set_stdout_sink', 'host_set_stderr_sink'];
 if (debug) symbols.push('web_breakpoint');
 const lib = name => join(native, 'libz42' + name + '.a');

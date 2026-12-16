@@ -96,7 +96,7 @@ C 宿主初始化核对 JIT 的构建/目标支持，不探测来源；缺库、
 | 构建 | 后端可用集 | 运行时选择 |
 |---|---|---|
 | 桌面 SDK / xtask build runtime | 动态解释器（`z42_interp`）与动态 JIT（`z42_jit`） | 解释器必需，JIT 模式额外加载 JIT |
-| Rust 静态宿主 / C 静态归档 | 独立静态归档 `libz42_interp.a`，可选链接 `libz42_jit.a` | `z42_linked_components_init` 或显式 `z42_component_register_static` 登记 |
+| Rust 静态宿主 / C 静态归档 | 独立静态归档 `libz42_interp.a`，可选链接 `libz42_jit.a` | `z42_component_init_linked` 或显式 `z42_component_register_static` 登记 |
 | iOS 真机 runtime 包 | 独立 `libz42_interp.a` / `z42_interp.framework` | 不编入 JIT，显式请求时报错 |
 | iOS simulator runtime 包 | 独立 `z42_interp` + `z42_jit`（静态归档与 Framework） | 默认 interp，可显式选择 JIT |
 | Android arm64/x64 runtime 包 | 独立 `z42_interp` + `z42_jit`（静态归档与 `.so`） | 默认 interp，显式选择 JIT 时加载组件 |
@@ -141,7 +141,7 @@ ComponentOptions 将启用根与提供方来源分别保存。现有 with_static
 
 ## 4. 单份核心与动态构建
 
-Core 提供 Rust 宿主使用的 rlib 和动态发行使用的 cdylib。Core 在执行前通过 `BaselineEngineApi` 装配 `z42_interp`（动态发现或静态登记），校验组件标识、接口版本和表布局，并随 VM 持有代码。普通运行、JIT 回退、断点调试与续体恢复共享同一套基线引擎。JIT、profiler 和 debugger 同样通过各自的纯 C ABI 入口装配。动态组件静态链接 Rust std，发行时无需共享 libstd。静态归档提供 `z42_linked_components_init`，自定义组合可通过 `z42_component_register_static` 登记实际链接的后端。静态登记只保留进程寿命工厂。
+Core 提供 Rust 宿主使用的 rlib 和动态发行使用的 cdylib。Core 在执行前通过 `BaselineEngineApi` 装配 `z42_interp`（动态发现或静态登记），校验组件标识、接口版本和表布局，并随 VM 持有代码。普通运行、JIT 回退、断点调试与续体恢复共享同一套基线引擎。JIT、profiler 和 debugger 同样通过各自的纯 C ABI 入口装配。动态组件静态链接 Rust std，发行时无需共享 libstd。静态归档提供 `z42_component_init_linked`，自定义组合可通过 `z42_component_register_static` 登记实际链接的后端。静态登记只保留进程寿命工厂。
 
 桌面 SDK 的 native/ 包含Core、解释器、调试器、JIT、profiler、compression 和 crypto。嵌入 runtime 包按目标平台提供动态库或静态归档与 C 头文件，Windows 另含导入库。
 桌面 SDK 只安装 bin/z42vm[.exe]，它使用静态 std，native/ 不包含另一个 z42vm。显式 Z42_RUNTIME_LIBRARY 优先，否则定位可执行文件相对 native/ 或同目录 Core；不查 cwd/artifacts。Windows 以 DLL_LOAD_DIR 和 DEFAULT_DIRS 解析库旁依赖。Core 保活至进程退出，不创建转发子进程。Windows runtime 导入库仍供嵌入者动态链接使用。

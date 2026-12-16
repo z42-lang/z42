@@ -3,21 +3,23 @@
 //! This crate is the canonical Rust definition of the stable C ABI types and
 //! function declarations. It is `no_std` so it can be embedded in any context.
 //!
-//! The root types mirror `include/z42_abi.h`; [`module`] mirrors
-//! `include/z42_native.h`; [`component`] defines the `#[repr(C)]` component
-//! descriptor and capability tables shared by Core and Tier 2 components.
+//! The root types mirror `include/z42_abi.h`; [`host`] mirrors
+//! `include/z42_host.h`; [`module`] mirrors `include/z42_native.h`;
+//! [`component`] defines the `#[repr(C)]` component descriptor and capability
+//! tables mirroring `include/z42_components.h` and internal Tier 2 protocols.
 //! Implementations and VM registration live elsewhere.
 //!
 //! # Layout invariants
 //!
 //! - Every struct mirrors the C header with `#[repr(C)]` exact-layout ABI.
-//! - [`Z42TypeDescriptor_v1`] keeps `abi_version` at offset 0 across versions.
+//! - [`Z42TypeDescriptor`] keeps `abi_version` at offset 0 and `struct_size` at offset 4.
 //! - Field order is **frozen**; new fields append only on a major version bump.
 
 #![no_std]
 
 use core::ffi::{c_char, c_void};
 pub mod component;
+pub mod host;
 pub mod ir;
 pub mod layout;
 pub mod module;
@@ -52,20 +54,19 @@ pub const Z42_FIELD_FLAG_INTERNAL: u32 = 1 << 1;
 
 /// Opaque registered-type handle.
 ///
-/// Returned by [`z42_register_type`] / [`z42_resolve_type`]. `None` represents
-/// the C-side `NULL` (invalid / not found).
+/// Returned by [`z42_type_register`] / [`z42_type_resolve`]. Null represents
+/// invalid / not found.
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub struct Z42TypeRef(pub *mut Z42TypeOpaque);
+pub struct Z42TypeRef(pub *mut Z42Type);
 
 /// Forward-declared opaque struct corresponding to `struct Z42Type` in C.
 #[repr(C)]
-pub struct Z42TypeOpaque {
+pub struct Z42Type {
     _private: [u8; 0],
 }
 
-/// Tagged value crossing the ABI boundary. Internal layout of `payload` is
-/// stabilised by C2; for C1 it is treated as opaque bits.
+/// Tagged value crossing the ABI boundary.
 #[repr(C)]
 #[derive(Copy, Clone, Debug)]
 pub struct Z42Value {
@@ -91,7 +92,7 @@ pub struct Z42Error {
 
 // ── Method / field / trait descriptors ──────────────────────────────────────
 
-/// Native lifecycle hook signatures (Rust-side aliases for C function pointers).
+/// Native lifecycle hook signatures (1:1 with `include/z42_abi.h`).
 pub type Z42AllocFn = unsafe extern "C" fn() -> *mut c_void;
 pub type Z42CtorFn = unsafe extern "C" fn(this: *mut c_void, args: *const Z42Args);
 pub type Z42DtorFn = unsafe extern "C" fn(this: *mut c_void);
@@ -130,16 +131,18 @@ pub struct Z42TraitImpl {
     pub methods: *const Z42MethodImpl,
 }
 
-// ── Type descriptor v1 (frozen layout) ──────────────────────────────────────
+// ── Type descriptor (frozen layout) ─────────────────────────────────────────
 
-/// Native type descriptor. **Field order is frozen for ABI v1.**
+/// Native type descriptor (`Z42TypeDescriptor`).
 ///
-/// `abi_version` MUST be the first field (offset 0) and MUST equal
-/// [`Z42_ABI_VERSION`] when registering.
+/// `abi_version` is fixed at offset 0 and MUST equal [`Z42_ABI_VERSION`];
+/// `struct_size` is fixed at offset 4 and MUST equal `size_of::<Z42TypeDescriptor>()`.
 #[repr(C)]
-pub struct Z42TypeDescriptor_v1 {
+pub struct Z42TypeDescriptor {
     pub abi_version: u32,
+    pub struct_size: u32,
     pub flags: u32,
+    pub reserved: u32,
     pub module_name: *const c_char,
     pub type_name: *const c_char,
     pub instance_size: usize,
@@ -173,27 +176,19 @@ pub const Z42_VALUE_TAG_F64:         u32 = 2;
 pub const Z42_VALUE_TAG_BOOL:        u32 = 3;
 pub const Z42_VALUE_TAG_STR:         u32 = 4;
 pub const Z42_VALUE_TAG_OBJECT:      u32 = 5;
-pub const Z42_VALUE_TAG_TYPEREF:     u32 = 6;
-pub const Z42_VALUE_TAG_NATIVEPTR:   u32 = 7;
-/// Spec C4 — `Value::PinnedView` (z42 String/Array borrowed for FFI).
+pub const Z42_VALUE_TAG_TYPE_REF:    u32 = 6;
+pub const Z42_VALUE_TAG_NATIVE_PTR:  u32 = 7;
+/// `Value::PinnedView` (z42 String/Array borrowed for FFI).
 pub const Z42_VALUE_TAG_PINNED_VIEW: u32 = 8;
 
 // ── Sync promises ─────────────────────────────────────────────────────────
-//
-// These descriptor types contain raw pointers (`*const c_char`,
-// `*const Z42MethodDesc`, etc.) so they're `!Sync` by default. In every
-// supported usage (including the C3 derive-macro expansion) the targets
-// of those pointers live in `'static` storage — string literals,
-// compile-time-built static arrays, `extern "C" fn` items, etc. We
-// therefore promise `Sync` at the crate level so descriptors can be
-// declared `static`.
 //
 // SAFETY: holders of these structs must guarantee every pointer field
 // references `'static` immutable data. Violating this contract will be
 // caught by the registry path (`registry::RegisteredType::from_descriptor`)
 // when CStrings cannot be read or signatures fail to parse.
 
-unsafe impl Sync for Z42TypeDescriptor_v1 {}
+unsafe impl Sync for Z42TypeDescriptor {}
 unsafe impl Sync for Z42MethodDesc {}
 unsafe impl Sync for Z42FieldDesc {}
 unsafe impl Sync for Z42MethodImpl {}
@@ -202,12 +197,12 @@ unsafe impl Sync for Z42TraitImpl {}
 // ── VM-exposed API (resolved at link time against z42_vm) ───────────────────
 
 unsafe extern "C" {
-    pub fn z42_register_type(desc: *const Z42TypeDescriptor_v1) -> Z42TypeRef;
+    pub fn z42_type_register(desc: *const Z42TypeDescriptor) -> Z42TypeRef;
 
-    pub fn z42_resolve_type(
+    pub fn z42_type_resolve(
         module: *const c_char,
         type_name: *const c_char,
     ) -> Z42TypeRef;
 
-    pub fn z42_last_error() -> Z42Error;
+    pub fn z42_type_last_error() -> Z42Error;
 }

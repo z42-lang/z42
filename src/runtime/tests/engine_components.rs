@@ -156,7 +156,7 @@ fn packaged_c_embedding_host_loads_components_and_shuts_down() {
         let shutdown = library.symbol::<Shutdown>("z42_host_shutdown").unwrap();
         let mut files = file_resolver::TestFileResolver {
             directory: input("Z42_TEST_ENGINE_LIBS"),
-            write: library.symbol::<unsafe extern "C" fn(*mut Z42FileWriter, *const u8, usize) -> Z42HostStatus>("z42_file_write").unwrap(),
+            write: library.symbol::<unsafe extern "C" fn(*mut Z42FileWriter, *const u8, usize) -> Z42HostStatus>("z42_host_file_write").unwrap(),
         };
         let cfg = Z42HostConfig {
             abi_version: Z42_HOST_ABI_VERSION, struct_size: std::mem::size_of::<Z42HostConfig>() as u32,

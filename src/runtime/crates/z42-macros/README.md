@@ -6,7 +6,7 @@ crate 类型：直接编译引用的配套构建模块。proc-macro 由 Rust 编
 
 z42 的 proc macro，两组互不相干的用户：
 
-- **Tier 2 ergonomic Rust API**：让 Rust 用户不必手写 `Z42TypeDescriptor_v1` 字面量即可把任意 Rust 类型暴露给 z42；
+- **Tier 2 ergonomic Rust API**：让 Rust 用户不必手写 `Z42TypeDescriptor` 字面量即可把任意 Rust 类型暴露给 z42；
 - **VM 自己的 builtin ABI v2**（`#[builtins]` / `#[builtin]`）：z42 VM（`z42` crate）的 builtin 写成类型化 Rust
   函数，宏生成从寄存器读参的包装器、描述符与模块的 `DESCS`。展开按 `crate::` 路径引用 VM 内部类型，只供 `z42`
   crate 使用。机制见 internals「native ABI §6」。

@@ -37,33 +37,33 @@ fn configured(name: String) -> Option<String> {
 }
 
 fn terminal_supported(call: &sdk::Call<'_>) -> bool {
-    call.capabilities() & abi::CAP_CONSOLE_INPUT != 0
-        && call.capabilities() & abi::CAP_TERMINAL != 0
-        && (cfg!(feature = "backend") || call.capabilities() & abi::CAP_NATIVE_LOADING != 0)
+    call.capabilities() & abi::Z42_NATIVE_CAP_CONSOLE_INPUT != 0
+        && call.capabilities() & abi::Z42_NATIVE_CAP_TERMINAL != 0
+        && (cfg!(feature = "backend") || call.capabilities() & abi::Z42_NATIVE_CAP_LOADING != 0)
 }
-unsafe extern "C" fn supports_console(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn supports_console(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe {
         sdk::dispatch(raw, |call| {
             Ok(Value::Bool(
-                call.capabilities() & abi::CAP_CONSOLE_INPUT != 0,
+                call.capabilities() & abi::Z42_NATIVE_CAP_CONSOLE_INPUT != 0,
             ))
         })
     }
 }
-unsafe extern "C" fn supports_terminal(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn supports_terminal(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe { sdk::dispatch(raw, |call| Ok(Value::Bool(terminal_supported(call)))) }
 }
-unsafe extern "C" fn supports_history(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn supports_history(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe {
         sdk::dispatch(raw, |call| {
             Ok(Value::Bool(
-                terminal_supported(call) && call.capabilities() & abi::CAP_FILESYSTEM != 0,
+                terminal_supported(call) && call.capabilities() & abi::Z42_NATIVE_CAP_FILESYSTEM != 0,
             ))
         })
     }
 }
 
-unsafe extern "C" fn set_completer(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn set_completer(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe {
         sdk::dispatch(raw, |call| {
             let name = call.text(0)?;
@@ -72,7 +72,7 @@ unsafe extern "C" fn set_completer(raw: *mut abi::Call) -> u32 {
         })
     }
 }
-unsafe extern "C" fn set_key_editor(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn set_key_editor(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe {
         sdk::dispatch(raw, |call| {
             let name = call.text(0)?;
@@ -81,7 +81,7 @@ unsafe extern "C" fn set_key_editor(raw: *mut abi::Call) -> u32 {
         })
     }
 }
-unsafe extern "C" fn set_keywords(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn set_keywords(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe {
         sdk::dispatch(raw, |call| {
             let words = call.text(0)?;
@@ -95,7 +95,7 @@ unsafe extern "C" fn set_keywords(raw: *mut abi::Call) -> u32 {
         })
     }
 }
-unsafe extern "C" fn complete_probe(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn complete_probe(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe {
         sdk::dispatch(raw, |call| {
             let name = call.text(0)?;
@@ -168,10 +168,10 @@ fn editor(call: &mut sdk::Call<'_>) -> sdk::Result<Editor> {
         .ok_or_else(|| Error::new("Std.Exception", "REPL editor publication failed"))
 }
 
-unsafe extern "C" fn readline(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn readline(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe {
         sdk::dispatch(raw, |call| {
-            if call.capabilities() & abi::CAP_CONSOLE_INPUT == 0 {
+            if call.capabilities() & abi::Z42_NATIVE_CAP_CONSOLE_INPUT == 0 {
                 return Err(Error::new(
                     "Std.NotSupportedException",
                     "REPL console input is unavailable; the host must provide its own input and scripting evaluation loop",
@@ -329,72 +329,72 @@ extern "C" fn free_str(value: *mut c_char) {
 
 macro_rules! descriptor {
     ($name:literal, [$($parameter:expr),*], $result:expr, $flags:expr, $invoke:ident) => {
-        abi::Function { name: abi::Text::new($name), parameters: abi::Parameters::new(&[$($parameter),*]),
+        abi::Z42NativeFunction { name: abi::Z42NativeText::new($name), parameters: abi::Z42NativeParameters::new(&[$($parameter),*]),
             result: $result, flags: $flags, invoke: Some($invoke) }
     };
 }
-static FUNCTIONS: &[abi::Function] = &[
+static FUNCTIONS: &[abi::Z42NativeFunction] = &[
     descriptor!(
         "__repl_console_supported",
         [],
-        abi::BOOL,
+        abi::Z42_NATIVE_VALUE_BOOL,
         0,
         supports_console
     ),
     descriptor!(
         "__repl_terminal_supported",
         [],
-        abi::BOOL,
+        abi::Z42_NATIVE_VALUE_BOOL,
         0,
         supports_terminal
     ),
     descriptor!(
         "__repl_history_supported",
         [],
-        abi::BOOL,
+        abi::Z42_NATIVE_VALUE_BOOL,
         0,
         supports_history
     ),
     descriptor!(
         "__repl_set_completer",
-        [abi::STR],
-        abi::VOID,
+        [abi::Z42_NATIVE_VALUE_STR],
+        abi::Z42_NATIVE_VALUE_VOID,
         0,
         set_completer
     ),
     descriptor!(
         "__repl_set_key_editor",
-        [abi::STR],
-        abi::VOID,
+        [abi::Z42_NATIVE_VALUE_STR],
+        abi::Z42_NATIVE_VALUE_VOID,
         0,
         set_key_editor
     ),
     descriptor!(
         "__repl_set_keywords",
-        [abi::STR],
-        abi::VOID,
+        [abi::Z42_NATIVE_VALUE_STR],
+        abi::Z42_NATIVE_VALUE_VOID,
         0,
         set_keywords
     ),
     descriptor!(
         "__repl_complete_probe",
-        [abi::STR, abi::STR, abi::I64],
-        abi::STR_ARRAY,
-        abi::REENTERS,
+        [abi::Z42_NATIVE_VALUE_STR, abi::Z42_NATIVE_VALUE_STR, abi::Z42_NATIVE_VALUE_I64],
+        abi::Z42_NATIVE_VALUE_STR_ARRAY,
+        abi::Z42_NATIVE_FLAG_REENTERS,
         complete_probe
     ),
     descriptor!(
         "__repl_readline",
-        [abi::OPT_STR],
-        abi::OPT_STR,
-        abi::BLOCKING | abi::REENTERS,
+        [abi::Z42_NATIVE_VALUE_OPT_STR],
+        abi::Z42_NATIVE_VALUE_OPT_STR,
+        abi::Z42_NATIVE_FLAG_BLOCKING | abi::Z42_NATIVE_FLAG_REENTERS,
         readline
     ),
 ];
-static MODULE: abi::Module = abi::Module {
-    version: abi::MODULE_ABI_VERSION,
-    size: std::mem::size_of::<abi::Module>() as u32,
-    name: abi::Text::new("z42_repl"),
+static MODULE: abi::Z42NativeModule = abi::Z42NativeModule {
+    abi_version: abi::Z42_NATIVE_MODULE_ABI_VERSION,
+    struct_size: std::mem::size_of::<abi::Z42NativeModule>() as u32,
+    name: abi::Z42NativeText::new("z42_repl"),
     functions: FUNCTIONS.as_ptr(),
     function_count: FUNCTIONS.len(),
     create_state: Some(create),
@@ -402,7 +402,7 @@ static MODULE: abi::Module = abi::Module {
 };
 
 #[unsafe(no_mangle)]
-pub extern "C" fn z42_repl_module() -> *const abi::Module {
+pub extern "C" fn z42_repl_module() -> *const abi::Z42NativeModule {
     &MODULE
 }
 

@@ -6,11 +6,11 @@
 use core::mem::{align_of, offset_of, size_of};
 use z42_abi::*;
 
-// ── Z42TypeDescriptor_v1 ────────────────────────────────────────────────────
+// ── Z42TypeDescriptor ───────────────────────────────────────────────────────
 
 #[test]
 fn abi_version_is_first_field() {
-    assert_eq!(offset_of!(Z42TypeDescriptor_v1, abi_version), 0,
+    assert_eq!(offset_of!(Z42TypeDescriptor, abi_version), 0,
         "abi_version MUST be at offset 0 across all ABI versions");
 }
 
@@ -18,30 +18,29 @@ fn abi_version_is_first_field() {
 fn type_descriptor_head_layout() {
     // Head fields are fixed at well-known offsets so older VMs can still read
     // a newer descriptor's basic identity even when trailing fields differ.
-    assert_eq!(offset_of!(Z42TypeDescriptor_v1, abi_version), 0);
-    assert_eq!(offset_of!(Z42TypeDescriptor_v1, flags), 4);
-    // After two u32 fields we expect natural alignment for a pointer.
-    assert_eq!(offset_of!(Z42TypeDescriptor_v1, module_name), 8);
+    assert_eq!(offset_of!(Z42TypeDescriptor, abi_version), 0);
+    assert_eq!(offset_of!(Z42TypeDescriptor, struct_size), 4);
+    assert_eq!(offset_of!(Z42TypeDescriptor, flags), 8);
+    assert_eq!(offset_of!(Z42TypeDescriptor, reserved), 12);
+    // After four u32 fields we expect natural alignment for a pointer.
+    assert_eq!(offset_of!(Z42TypeDescriptor, module_name), 16);
 }
 
 #[test]
 fn type_descriptor_size_matches_field_sum_64bit() {
-    // On 64-bit platforms the descriptor is two u32 + 4 size_t/pointers in the
-    // header + 6 fn-pointer slots + 3 (count, ptr) pairs = predictable size.
-    // We assert here only on 64-bit targets; 32-bit support deferred.
     if size_of::<usize>() == 8 {
-        // 4 + 4 + 8 (modname) + 8 (typename) + 8 + 8        = 40 (head)
-        // + 6 * 8 (alloc..release fn ptrs)                  = 88
-        // + 8 + 8 (method_count, methods)                   = 104
-        // + 8 + 8 (field_count, fields)                     = 120
-        // + 8 + 8 (trait_impl_count, trait_impls)           = 136
-        assert_eq!(size_of::<Z42TypeDescriptor_v1>(), 136);
+        // 4 * 4 (abi_version, struct_size, flags, reserved) + 4 * 8 = 48 (head)
+        // + 6 * 8 (alloc..release fn ptrs)                          = 96
+        // + 8 + 8 (method_count, methods)                           = 112
+        // + 8 + 8 (field_count, fields)                             = 128
+        // + 8 + 8 (trait_impl_count, trait_impls)                   = 144
+        assert_eq!(size_of::<Z42TypeDescriptor>(), 144);
     }
 }
 
 #[test]
 fn type_descriptor_align_is_pointer_sized() {
-    assert_eq!(align_of::<Z42TypeDescriptor_v1>(), align_of::<usize>());
+    assert_eq!(align_of::<Z42TypeDescriptor>(), align_of::<usize>());
 }
 
 // ── Z42Value ────────────────────────────────────────────────────────────────
@@ -101,11 +100,8 @@ fn abi_version_constant() {
 
 #[test]
 fn descriptor_types_are_sync() {
-    // C3 ergonomic macros emit `static` Z42TypeDescriptor_v1 / *MethodDesc /
-    // *TraitImpl literals. The crate-level `unsafe impl Sync` makes that
-    // work; this test pins the promise.
     fn assert_sync<T: Sync>() {}
-    assert_sync::<Z42TypeDescriptor_v1>();
+    assert_sync::<Z42TypeDescriptor>();
     assert_sync::<Z42MethodDesc>();
     assert_sync::<Z42FieldDesc>();
     assert_sync::<Z42MethodImpl>();
@@ -114,7 +110,6 @@ fn descriptor_types_are_sync() {
 
 #[test]
 fn flag_bits_pinned() {
-    // Frozen wire values; do not change without bumping ABI version.
     assert_eq!(Z42_TYPE_FLAG_VALUE_TYPE, 1);
     assert_eq!(Z42_TYPE_FLAG_SEALED, 2);
     assert_eq!(Z42_TYPE_FLAG_ABSTRACT, 4);
@@ -131,14 +126,13 @@ fn flag_bits_pinned() {
 
 #[test]
 fn value_tag_constants_pinned() {
-    // Frozen wire values — entries appended only across ABI versions.
     assert_eq!(Z42_VALUE_TAG_NULL,        0);
     assert_eq!(Z42_VALUE_TAG_I64,         1);
     assert_eq!(Z42_VALUE_TAG_F64,         2);
     assert_eq!(Z42_VALUE_TAG_BOOL,        3);
     assert_eq!(Z42_VALUE_TAG_STR,         4);
     assert_eq!(Z42_VALUE_TAG_OBJECT,      5);
-    assert_eq!(Z42_VALUE_TAG_TYPEREF,     6);
-    assert_eq!(Z42_VALUE_TAG_NATIVEPTR,   7);
+    assert_eq!(Z42_VALUE_TAG_TYPE_REF,    6);
+    assert_eq!(Z42_VALUE_TAG_NATIVE_PTR,  7);
     assert_eq!(Z42_VALUE_TAG_PINNED_VIEW, 8);
 }

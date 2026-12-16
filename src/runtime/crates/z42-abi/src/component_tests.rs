@@ -47,3 +47,36 @@ fn component_wire_headers_and_ids_have_fixed_shapes() {
     assert_ne!(ComponentStatus::THROWN, ComponentStatus::OK);
     assert_ne!(ComponentStatus::SUSPENDED, ComponentStatus::THROWN);
 }
+
+#[test]
+fn all_component_and_interface_ids_are_uniform_ascii_v1() {
+    use crate::services::{
+        ArrayService, CodegenService, DispatchService, FrameService, ObjectService, StructService,
+        VmInfoService,
+    };
+    let assert_v1 = |bytes: [u8; 16]| {
+        let len = bytes.iter().position(|&b| b == 0).unwrap_or(16);
+        assert!(bytes[len..].iter().all(|&b| b == 0), "non-zero trailing padding: {bytes:?}");
+        let s = core::str::from_utf8(&bytes[..len]).expect("ASCII tag");
+        assert!(s.starts_with("z42.") && s.ends_with(".v1"), "non-uniform ABI tag: {s:?}");
+    };
+    for id in [
+        Z42_COMPONENT_ID_INTERP.0,
+        Z42_COMPONENT_ID_JIT.0,
+        Z42_COMPONENT_ID_PROFILER.0,
+        Z42_COMPONENT_ID_DEBUGGER.0,
+        VmInfoService::ID.0,
+        FrameService::ID.0,
+        ObjectService::ID.0,
+        ArrayService::ID.0,
+        StructService::ID.0,
+        DispatchService::ID.0,
+        CodegenService::ID.0,
+        OptimizingEngineApi::ID.0,
+        BaselineEngineApi::ID.0,
+        ProfilerApi::ID.0,
+        DebuggerApi::ID.0,
+    ] {
+        assert_v1(id);
+    }
+}

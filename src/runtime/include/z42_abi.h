@@ -50,11 +50,16 @@ extern "C" {
 /* Stable handle to a registered type. NULL = invalid / not found. */
 typedef struct Z42Type* Z42TypeRef;
 
-/* Scalar value tags shared by native interop and the host API. */
-#define Z42_VALUE_TAG_NULL 0u
-#define Z42_VALUE_TAG_I64  1u
-#define Z42_VALUE_TAG_F64  2u
-#define Z42_VALUE_TAG_BOOL 3u
+/* Value tags shared by native interop and the host API. */
+#define Z42_VALUE_TAG_NULL        0u
+#define Z42_VALUE_TAG_I64         1u
+#define Z42_VALUE_TAG_F64         2u
+#define Z42_VALUE_TAG_BOOL        3u
+#define Z42_VALUE_TAG_STR         4u
+#define Z42_VALUE_TAG_OBJECT      5u
+#define Z42_VALUE_TAG_TYPE_REF    6u
+#define Z42_VALUE_TAG_NATIVE_PTR  7u
+#define Z42_VALUE_TAG_PINNED_VIEW 8u
 
 /* Tagged value crossing the ABI. Scalars use integer bits, double bits,
  * or 0/1 for bool as their payload.
@@ -71,13 +76,20 @@ typedef struct Z42Args {
     const Z42Value* items;
 } Z42Args;
 
-/* Error sentinel returned from z42_last_error(). Tag 0 = no error. */
+/* Error sentinel returned from z42_type_last_error() / z42_host_last_error(). Tag 0 = no error. */
 typedef struct Z42Error {
     uint32_t code;          /* Z0905..Z0910 (semantics by C2..C5) */
     const char* message;    /* static string or VM-owned; do not free */
 } Z42Error;
 
-/* ── Method / field / trait descriptors ──────────────────────────────────── */
+/* ── Lifecycle callbacks & method / field / trait descriptors ────────────── */
+
+typedef void* (*Z42AllocFn)(void);
+typedef void  (*Z42CtorFn)(void* self, const Z42Args* args);
+typedef void  (*Z42DtorFn)(void* self);
+typedef void  (*Z42DeallocFn)(void* self);
+typedef void  (*Z42RetainFn)(void* self);
+typedef void  (*Z42ReleaseFn)(void* self);
 
 typedef struct Z42MethodDesc {
     const char* name;
@@ -106,23 +118,25 @@ typedef struct Z42TraitImpl {
     const Z42MethodImpl* methods;
 } Z42TraitImpl;
 
-/* ── Type descriptor (versioned; first field is abi_version) ─────────────── */
+/* ── Type descriptor (abi_version at offset 0, struct_size at offset 4) ──── */
 
-typedef struct Z42TypeDescriptor_v1 {
+typedef struct Z42TypeDescriptor {
     uint32_t  abi_version;          /* MUST equal Z42_ABI_VERSION */
+    uint32_t  struct_size;          /* MUST equal sizeof(Z42TypeDescriptor) */
     uint32_t  flags;                /* Z42_TYPE_FLAG_* */
+    uint32_t  reserved;             /* MUST be 0 */
     const char* module_name;
     const char* type_name;
     size_t    instance_size;
     size_t    instance_align;
 
     /* Lifecycle */
-    void*   (*alloc)(void);
-    void    (*ctor)(void* self, const Z42Args* args);
-    void    (*dtor)(void* self);
-    void    (*dealloc)(void* self);
-    void    (*retain)(void* self);
-    void    (*release)(void* self);
+    Z42AllocFn   alloc;
+    Z42CtorFn    ctor;
+    Z42DtorFn    dtor;
+    Z42DeallocFn dealloc;
+    Z42RetainFn  retain;
+    Z42ReleaseFn release;
 
     /* Methods */
     size_t                method_count;
@@ -135,19 +149,19 @@ typedef struct Z42TypeDescriptor_v1 {
     /* Trait implementations */
     size_t                trait_impl_count;
     const Z42TraitImpl*   trait_impls;
-} Z42TypeDescriptor_v1;
+} Z42TypeDescriptor;
 
 /* ── VM-exposed API (implemented by z42_vm) ──────────────────────────────── */
 
 /* Register a native type with the VM. Returns NULL on failure;
- * call z42_last_error() to get the reason. */
-Z42TypeRef z42_register_type(const Z42TypeDescriptor_v1* desc);
+ * call z42_type_last_error() to get the reason. */
+Z42TypeRef z42_type_register(const Z42TypeDescriptor* desc);
 
 /* Resolve a previously registered type. NULL if not found. */
-Z42TypeRef z42_resolve_type(const char* module, const char* type_name);
+Z42TypeRef z42_type_resolve(const char* module, const char* type_name);
 
 /* Last error encountered on the calling thread. code=0 means no error. */
-Z42Error z42_last_error(void);
+Z42Error z42_type_last_error(void);
 
 #ifdef __cplusplus
 } /* extern "C" */

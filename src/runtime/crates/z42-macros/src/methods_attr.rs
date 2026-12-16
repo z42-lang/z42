@@ -232,9 +232,11 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
         }
 
         #[allow(non_upper_case_globals)]
-        static #desc_static: ::z42_abi::Z42TypeDescriptor_v1 = ::z42_abi::Z42TypeDescriptor_v1 {
+        static #desc_static: ::z42_abi::Z42TypeDescriptor = ::z42_abi::Z42TypeDescriptor {
             abi_version:    ::z42_abi::Z42_ABI_VERSION,
+            struct_size:    ::core::mem::size_of::<::z42_abi::Z42TypeDescriptor>() as u32,
             flags:          ::z42_abi::Z42_TYPE_FLAG_SEALED,
+            reserved:       0,
             module_name:    #module_c,
             type_name:      #name_c,
             instance_size:  ::core::mem::size_of::<#type_ident>(),
@@ -256,7 +258,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
         impl ::z42_rs::traits::Z42Type for #type_ident {
             const MODULE: &'static str = #module_str;
             const NAME:   &'static str = #name_str;
-            fn descriptor() -> *const ::z42_abi::Z42TypeDescriptor_v1 {
+            fn descriptor() -> *const ::z42_abi::Z42TypeDescriptor {
                 &#desc_static
             }
         }

@@ -49,7 +49,7 @@ fn build_module(name: &str, instructions: Vec<Instruction>, terminator: Terminat
 fn register_interp() {
     unsafe {
         z42::components::abi::register_static_component(
-            z42::components::abi::INTERP_COMPONENT,
+            z42::components::abi::Z42_COMPONENT_ID_INTERP,
             z42_interp::z42_interp_init,
         )
         .unwrap();

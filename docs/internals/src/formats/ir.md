@@ -226,7 +226,7 @@ dispatch is not yet implemented.
 | `unpin` | `0x91` | pinned:reg (no dst) | implemented |
 
 `call.native` is the direct-symbol path used to call functions registered
-through `z42_register_type` (Tier 1 C ABI). `call.native.vt` is the
+through `z42_type_register` (Tier 1 C ABI). `call.native.vt` is the
 vtable-indexed path: the source generator picks `vtable_slot` at compile
 time so no name lookup happens at runtime, matching C# 11+
 `[LibraryImport]` semantics.

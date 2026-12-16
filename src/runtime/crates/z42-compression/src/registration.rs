@@ -19,7 +19,7 @@ fn result<T>(name: &str, value: Result<T, (i32, String)>) -> sdk::Result<T> {
 macro_rules! function {
     ($entry:ident, $body:expr) => {
         #[cfg(feature = "backend")]
-        unsafe extern "C" fn $entry(call: *mut abi::Call) -> u32 {
+        unsafe extern "C" fn $entry(call: *mut abi::Z42NativeCall) -> u32 {
             unsafe { sdk::dispatch(call, $body) }
         }
     };
@@ -119,67 +119,67 @@ function!(compressor_dispose, |call| {
 macro_rules! descriptors {
     ($($entry:ident => ($name:literal, [$($parameter:expr),*], $result:expr)),* $(,)?) => {
         #[cfg(feature = "backend")]
-        static FUNCTIONS: &[abi::Function] = &[$(abi::Function {
-            name: abi::Text::new($name), parameters: abi::Parameters::new(&[$($parameter),*]),
+        static FUNCTIONS: &[abi::Z42NativeFunction] = &[$(abi::Z42NativeFunction {
+            name: abi::Z42NativeText::new($name), parameters: abi::Z42NativeParameters::new(&[$($parameter),*]),
             result: $result, flags: 0, invoke: Some($entry),
         }),*];
-        static DECLARATIONS: &[abi::Function] = &[$(abi::Function {
-            name: abi::Text::new($name), parameters: abi::Parameters::new(&[$($parameter),*]),
+        static DECLARATIONS: &[abi::Z42NativeFunction] = &[$(abi::Z42NativeFunction {
+            name: abi::Z42NativeText::new($name), parameters: abi::Z42NativeParameters::new(&[$($parameter),*]),
             result: $result, flags: 0, invoke: None,
         }),*];
     };
 }
 descriptors! {
 deflate_compress => ("__deflate_compress",
-        [abi::BYTES, abi::I64, abi::I64],
-        abi::BYTES),
+        [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],
+        abi::Z42_NATIVE_VALUE_BYTES),
 deflate_decompress => ("__deflate_decompress",
-        [abi::BYTES, abi::I64],
-        abi::BYTES),
+        [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64],
+        abi::Z42_NATIVE_VALUE_BYTES),
 zstd_compress => ("__zstd_compress",
-        [abi::BYTES, abi::I64],
-        abi::BYTES),
+        [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64],
+        abi::Z42_NATIVE_VALUE_BYTES),
 zstd_decompress => ("__zstd_decompress",
-        [abi::BYTES],
-        abi::BYTES),
+        [abi::Z42_NATIVE_VALUE_BYTES],
+        abi::Z42_NATIVE_VALUE_BYTES),
 brotli_compress => ("__brotli_compress",
-        [abi::BYTES, abi::I64],
-        abi::BYTES),
+        [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64],
+        abi::Z42_NATIVE_VALUE_BYTES),
 brotli_decompress => ("__brotli_decompress",
-        [abi::BYTES],
-        abi::BYTES),
+        [abi::Z42_NATIVE_VALUE_BYTES],
+        abi::Z42_NATIVE_VALUE_BYTES),
 lz4_compress => ("__lz4_compress",
-        [abi::BYTES, abi::I64],
-        abi::BYTES),
-lz4_decompress => ("__lz4_decompress", [abi::BYTES], abi::BYTES),
+        [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64],
+        abi::Z42_NATIVE_VALUE_BYTES),
+lz4_decompress => ("__lz4_decompress", [abi::Z42_NATIVE_VALUE_BYTES], abi::Z42_NATIVE_VALUE_BYTES),
 compressor_begin => ("__compressor_begin",
-        [abi::I64, abi::I64, abi::BOOL],
-        abi::I64),
+        [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_BOOL],
+        abi::Z42_NATIVE_VALUE_I64),
 compressor_feed => ("__compressor_feed",
-        [abi::I64, abi::BYTES],
-        abi::BYTES),
+        [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_BYTES],
+        abi::Z42_NATIVE_VALUE_BYTES),
 compressor_finish => ("__compressor_finish",
-        [abi::I64],
-        abi::BYTES),
+        [abi::Z42_NATIVE_VALUE_I64],
+        abi::Z42_NATIVE_VALUE_BYTES),
 compressor_dispose => ("__compressor_dispose",
-        [abi::I64],
-        abi::VOID)
+        [abi::Z42_NATIVE_VALUE_I64],
+        abi::Z42_NATIVE_VALUE_VOID)
 }
 #[cfg(feature = "backend")]
-static MODULE: abi::Module = abi::Module {
-    version: abi::MODULE_ABI_VERSION,
-    size: std::mem::size_of::<abi::Module>() as u32,
-    name: abi::Text::new("z42_compression"),
+static MODULE: abi::Z42NativeModule = abi::Z42NativeModule {
+    abi_version: abi::Z42_NATIVE_MODULE_ABI_VERSION,
+    struct_size: std::mem::size_of::<abi::Z42NativeModule>() as u32,
+    name: abi::Z42NativeText::new("z42_compression"),
     functions: FUNCTIONS.as_ptr(),
     function_count: FUNCTIONS.len(),
     create_state: None,
     destroy_state: None,
 };
 
-static DECLARATION: abi::Module = abi::Module {
-    version: abi::MODULE_ABI_VERSION,
-    size: std::mem::size_of::<abi::Module>() as u32,
-    name: abi::Text::new("z42_compression"),
+static DECLARATION: abi::Z42NativeModule = abi::Z42NativeModule {
+    abi_version: abi::Z42_NATIVE_MODULE_ABI_VERSION,
+    struct_size: std::mem::size_of::<abi::Z42NativeModule>() as u32,
+    name: abi::Z42NativeText::new("z42_compression"),
     functions: DECLARATIONS.as_ptr(),
     function_count: DECLARATIONS.len(),
     create_state: None,
@@ -187,14 +187,14 @@ static DECLARATION: abi::Module = abi::Module {
 };
 
 /// Immutable signatures for lazy loading. No function wrappers or algorithm state.
-pub fn declaration() -> *const abi::Module {
+pub fn declaration() -> *const abi::Z42NativeModule {
     &DECLARATION
 }
 
 /// Identical registration entry for cdylib discovery and static/shared linkage.
 #[cfg(feature = "backend")]
 #[unsafe(no_mangle)]
-pub extern "C" fn z42_compression_module() -> *const abi::Module {
+pub extern "C" fn z42_compression_module() -> *const abi::Z42NativeModule {
     &MODULE
 }
 

@@ -32,9 +32,12 @@ fn worker_can_release_a_parent_buffer_and_core_keeps_state_alive() {
 }
 
 #[cfg(feature = "native-interop")]
-fn descriptor() -> Box<z42_abi::Z42TypeDescriptor_v1> {
-    Box::new(z42_abi::Z42TypeDescriptor_v1 {
-        abi_version: z42_abi::Z42_ABI_VERSION, flags: 0,
+fn descriptor() -> Box<z42_abi::Z42TypeDescriptor> {
+    Box::new(z42_abi::Z42TypeDescriptor {
+        abi_version: z42_abi::Z42_ABI_VERSION,
+        struct_size: std::mem::size_of::<z42_abi::Z42TypeDescriptor>() as u32,
+        flags: 0,
+        reserved: 0,
         module_name: b"state-test\0".as_ptr().cast(), type_name: b"Probe\0".as_ptr().cast(),
         instance_size: 0, instance_align: 1,
         alloc: None, ctor: None, dtor: None, dealloc: None, retain: None, release: None,
@@ -71,9 +74,9 @@ fn c_abi_duplicate_registration_retains_its_error_contract() {
     let desc = descriptor();
     let ctx = VmContext::new();
     let _guard = crate::exec::VmGuard::enter(&ctx);
-    let first = unsafe { super::z42_register_type(&*desc) };
+    let first = unsafe { super::z42_type_register(&*desc) };
     assert!(!first.0.is_null());
-    let duplicate = unsafe { super::z42_register_type(&*desc) };
+    let duplicate = unsafe { super::z42_type_register(&*desc) };
     assert!(duplicate.0.is_null());
     let error = super::error::last();
     assert_eq!(error.code, 905);

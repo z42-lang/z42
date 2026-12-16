@@ -3,9 +3,9 @@
 //! Public C registration entries are re-exported at the domain root while `ffi` stays private:
 //! ```
 //! use z42::components::{abi, z42_component_register_shared, z42_component_register_static};
-//! let _: unsafe extern "C" fn(abi::ComponentId, Option<abi::ComponentInit>) -> abi::ComponentStatus =
+//! let _: unsafe extern "C" fn(abi::ComponentId, Option<abi::ComponentInitFn>) -> abi::ComponentStatus =
 //!     z42_component_register_static;
-//! let _: unsafe extern "C" fn(abi::ComponentId, Option<abi::ComponentInit>) -> abi::ComponentStatus =
+//! let _: unsafe extern "C" fn(abi::ComponentId, Option<abi::ComponentInitFn>) -> abi::ComponentStatus =
 //!     z42_component_register_shared;
 //! ```
 //! ```compile_fail
@@ -38,4 +38,4 @@ mod execution_roles;
 mod ffi;
 pub use ffi::{z42_component_register_shared, z42_component_register_static};
 #[cfg(not(feature = "static-embedding"))]
-pub use ffi::z42_linked_components_init;
+pub use ffi::z42_component_init_linked;

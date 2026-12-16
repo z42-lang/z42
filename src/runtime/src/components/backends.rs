@@ -3,7 +3,7 @@ use super::{backend_library, options::ComponentOptions, static_factories};
 use anyhow::{bail, Result};
 #[cfg(test)]
 use std::path::PathBuf;
-use super::abi::{ComponentId, JIT_COMPONENT};
+use super::abi::{ComponentId, Z42_COMPONENT_ID_JIT};
 use crate::zpkg::ExecMode;
 
 #[derive(Clone, Debug, Default)]
@@ -30,7 +30,7 @@ pub(crate) fn jit_supported() -> bool {
 fn auto_available(id: ComponentId) -> bool {
     if static_factories::backend(id).is_some() { return true; }
     #[cfg(all(test, feature = "interp"))]
-    if id == z42_abi::component::INTERP_COMPONENT { return true; }
+    if id == z42_abi::component::Z42_COMPONENT_ID_INTERP { return true; }
     cfg!(feature = "component-loading")
         && backend_library::candidates(id, crate::loader::NativeLoading::default().search_dirs)
             .iter().any(|path| known_source(path))
@@ -42,9 +42,9 @@ pub(super) fn known_source(path: &std::path::Path) -> bool {
     false
 }
 /// Default sources present in this runtime pack; actual loading still validates ABI and identity.
-pub(crate) fn jit_available() -> bool { cfg!(feature = "jit") && jit_supported() && interp_available() && auto_available(JIT_COMPONENT) }
+pub(crate) fn jit_available() -> bool { cfg!(feature = "jit") && jit_supported() && interp_available() && auto_available(Z42_COMPONENT_ID_JIT) }
 pub(crate) fn interp_available() -> bool {
-    cfg!(feature = "interp") && auto_available(z42_abi::component::INTERP_COMPONENT)
+    cfg!(feature = "interp") && auto_available(z42_abi::component::Z42_COMPONENT_ID_INTERP)
 }
 pub(super) fn select(options: ComponentOptions, source: &BackendSource, id: ComponentId, name: &str, policy: &crate::loader::NativeLoading) -> Result<ComponentOptions> {
     let init = static_factories::backend(id);
@@ -61,7 +61,7 @@ pub(super) fn select(options: ComponentOptions, source: &BackendSource, id: Comp
         }
         #[cfg(all(test, feature = "interp"))]
         BackendSource::Auto
-            if id == z42_abi::component::INTERP_COMPONENT
+            if id == z42_abi::component::Z42_COMPONENT_ID_INTERP
                 && policy.allows(crate::loader::NativeOrigin::StaticLink) =>
         {
             Ok(unsafe {
@@ -89,7 +89,7 @@ impl BackendOptions {
         if mode == ExecMode::Aot { bail!("AOT mode is not implemented yet"); }
         if mode == ExecMode::Jit && !jit_supported() { bail!("JIT backend is unsupported on this target"); }
         let extra = if mode == ExecMode::Jit {
-            select(ComponentOptions::default(), &self.jit, JIT_COMPONENT, "JIT", policy)?
+            select(ComponentOptions::default(), &self.jit, Z42_COMPONENT_ID_JIT, "JIT", policy)?
         } else {
             ComponentOptions::default()
         };

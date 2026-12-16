@@ -111,7 +111,7 @@ fn spawn_via_builtin_then_join_runs_action_on_worker_thread() {
     // threads registry.
     let module = make_void_action_module("TestVoidAction");
     let ctx = VmContext::with_module(module);
-    unsafe { z42::components::abi::register_static_component(z42::components::abi::INTERP_COMPONENT, z42_interp::z42_interp_init).unwrap(); }
+    unsafe { z42::components::abi::register_static_component(z42::components::abi::Z42_COMPONENT_ID_INTERP, z42_interp::z42_interp_init).unwrap(); }
     z42::components::bridge::test_ensure_builtin_baseline(&ctx).unwrap();
 
     // P1-2 PR 8: a `FuncRef` holds its target's `FnId` — the entry module's index 0.

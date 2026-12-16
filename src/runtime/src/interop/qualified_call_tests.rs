@@ -4,35 +4,35 @@ use crate::exec::{builtin_dispatch::invoke_module, builtin_abi::BuiltinError};
 use z42_abi::module as abi;
 use z42_rs::module::{self as sdk, Value as NativeValue};
 
-unsafe extern "C" fn first(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn first(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe { sdk::dispatch(raw, |_| Ok(NativeValue::I64(11))) }
 }
-unsafe extern "C" fn second(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn second(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe { sdk::dispatch(raw, |_| Ok(NativeValue::I64(22))) }
 }
-unsafe extern "C" fn void(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn void(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe { sdk::dispatch(raw, |_| Ok(NativeValue::Void)) }
 }
-unsafe extern "C" fn null(raw: *mut abi::Call) -> u32 {
+unsafe extern "C" fn null(raw: *mut abi::Z42NativeCall) -> u32 {
     unsafe { sdk::dispatch(raw, |_| Ok(NativeValue::Null)) }
 }
-const fn function(name: &'static str, result: u32, invoke: abi::Invoke) -> abi::Function {
-    abi::Function { name: abi::Text::new(name), parameters: abi::Parameters::new(&[]),
+const fn function(name: &'static str, result: u32, invoke: abi::Z42NativeInvokeFn) -> abi::Z42NativeFunction {
+    abi::Z42NativeFunction { name: abi::Z42NativeText::new(name), parameters: abi::Z42NativeParameters::new(&[]),
         result, flags: 0, invoke: Some(invoke) }
 }
-static FIRST_FUNCTIONS: &[abi::Function] = &[
-    function("__qualified_same", abi::I64, first),
-    function("__qualified_void", abi::VOID, void),
-    function("__qualified_null", abi::OPT_STR, null),
+static FIRST_FUNCTIONS: &[abi::Z42NativeFunction] = &[
+    function("__qualified_same", abi::Z42_NATIVE_VALUE_I64, first),
+    function("__qualified_void", abi::Z42_NATIVE_VALUE_VOID, void),
+    function("__qualified_null", abi::Z42_NATIVE_VALUE_OPT_STR, null),
 ];
-static SECOND_FUNCTIONS: &[abi::Function] = &[function("__qualified_same", abi::I64, second)];
-static FIRST: abi::Module = abi::Module {
-    version: abi::MODULE_ABI_VERSION, size: std::mem::size_of::<abi::Module>() as u32,
-    name: abi::Text::new("qualified.first"), functions: FIRST_FUNCTIONS.as_ptr(),
+static SECOND_FUNCTIONS: &[abi::Z42NativeFunction] = &[function("__qualified_same", abi::Z42_NATIVE_VALUE_I64, second)];
+static FIRST: abi::Z42NativeModule = abi::Z42NativeModule {
+    abi_version: abi::Z42_NATIVE_MODULE_ABI_VERSION, struct_size: std::mem::size_of::<abi::Z42NativeModule>() as u32,
+    name: abi::Z42NativeText::new("qualified.first"), functions: FIRST_FUNCTIONS.as_ptr(),
     function_count: FIRST_FUNCTIONS.len(), create_state: None, destroy_state: None,
 };
-static SECOND: abi::Module = abi::Module {
-    name: abi::Text::new("qualified.second"), functions: SECOND_FUNCTIONS.as_ptr(),
+static SECOND: abi::Z42NativeModule = abi::Z42NativeModule {
+    name: abi::Z42NativeText::new("qualified.second"), functions: SECOND_FUNCTIONS.as_ptr(),
     function_count: SECOND_FUNCTIONS.len(), ..FIRST
 };
 fn register(ctx: &VmContext) {

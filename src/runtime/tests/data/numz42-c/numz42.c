@@ -164,9 +164,11 @@ static const Z42MethodDesc COUNTER_METHODS[] = {
     },
 };
 
-static const Z42TypeDescriptor_v1 COUNTER_DESC = {
+static const Z42TypeDescriptor COUNTER_DESC = {
     .abi_version    = Z42_ABI_VERSION,
+    .struct_size    = sizeof(Z42TypeDescriptor),
     .flags          = Z42_TYPE_FLAG_SEALED,
+    .reserved       = 0,
     .module_name    = "numz42",
     .type_name      = "Counter",
     .instance_size  = sizeof(Counter),
@@ -188,7 +190,7 @@ static const Z42TypeDescriptor_v1 COUNTER_DESC = {
 /* Standard convention used by `loader::guess_register_symbol` when this
  * library is dlopened from a separate .dylib. */
 void numz42_c_register(void) {
-    z42_register_type(&COUNTER_DESC);
+    z42_type_register(&COUNTER_DESC);
 }
 
 /* Stable alias the static-link integration test calls directly. */

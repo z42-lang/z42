@@ -18,30 +18,30 @@ static int32_t resolve_app_file(const Z42FileRequest* request, Z42FileWriter* wr
         if (!root || !*root) continue;
         size_t length = strlen(root) + strlen(request->file_name) + 2;
         char* path = malloc(length);
-        if (!path) return Z42_FILE_ERROR;
+        if (!path) return Z42_FILE_STATUS_ERROR;
         snprintf(path, length, "%s/%s", root, request->file_name);
         FILE* file = fopen(path, "rb");
         int open_error = errno;
         free(path);
         if (!file) {
             if (open_error == ENOENT) continue;
-            return Z42_FILE_ERROR;
+            return Z42_FILE_STATUS_ERROR;
         }
 
         long size = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
-        int32_t result = Z42_FILE_ERROR;
+        int32_t result = Z42_FILE_STATUS_ERROR;
         if (size >= 0 && fseek(file, 0, SEEK_SET) == 0) {
             uint8_t* bytes = malloc(size ? (size_t)size : 1);
             if (bytes && fread(bytes, 1, (size_t)size, file) == (size_t)size &&
-                z42_file_write(writer, bytes, (size_t)size) == Z42_HOST_OK) {
-                result = Z42_FILE_FOUND;
+                z42_host_file_write(writer, bytes, (size_t)size) == Z42_HOST_OK) {
+                result = Z42_FILE_STATUS_FOUND;
             }
             free(bytes);
         }
         fclose(file);
         return result;
     }
-    return Z42_FILE_NOT_FOUND;
+    return Z42_FILE_STATUS_NOT_FOUND;
 }
 
 static int run_embedded_app(const char* path, const char* libraries, int argc, const char* const* argv) {

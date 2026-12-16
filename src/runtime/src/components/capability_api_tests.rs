@@ -109,14 +109,14 @@ unsafe extern "C" fn wrong() -> *const ComponentDescriptor { &WRONG }
 
 fn consume(ctx: &VmContext) -> u32 {
     let engine = api::optimizing_engine(ctx).unwrap().unwrap();
-    engine.header.version
+    engine.header.abi_version
 }
 
 #[test]
 fn changing_provider_identity_does_not_change_the_role_consumer() {
     let _guard = LOCK.lock().unwrap();
     CREATES.store(0, Ordering::SeqCst);
-    for (id, init) in [(FIRST, first as ComponentInit), (RENAMED, renamed as ComponentInit)] {
+    for (id, init) in [(FIRST, first as ComponentInitFn), (RENAMED, renamed as ComponentInitFn)] {
         let ctx = VmContext::new();
         assert!(api::optimizing_engine(&ctx).unwrap().is_none());
         let options = unsafe { ComponentOptions::default().with_static(id, init) };
@@ -139,8 +139,8 @@ fn invalid_or_ambiguous_bindings_fail_before_instances_are_created() {
         (api::ExecutionRole::Optimizing, FIRST), (api::ExecutionRole::Optimizing, RENAMED),
     ]).is_err());
     for (id, init, requested) in [
-        (FIRST, first as ComponentInit, RENAMED),
-        (WRONG_VERSION, wrong as ComponentInit, WRONG_VERSION),
+        (FIRST, first as ComponentInitFn, RENAMED),
+        (WRONG_VERSION, wrong as ComponentInitFn, WRONG_VERSION),
     ] {
         let ctx = VmContext::new();
         let options = unsafe { ComponentOptions::default().with_static(id, init) };
@@ -178,7 +178,7 @@ fn role_queries_are_read_only_and_worker_leases_preserve_lifetime() {
     drop(ctx); drop(worker);
     assert!(weak.upgrade().is_some());
     assert_eq!(LIVE.load(Ordering::SeqCst), 1);
-    assert_eq!(lease.header.version, OptimizingEngineApi::VERSION);
+    assert_eq!(lease.header.abi_version, OptimizingEngineApi::VERSION);
     drop(lease);
     assert!(weak.upgrade().is_none());
     assert_eq!(LIVE.load(Ordering::SeqCst), 0);

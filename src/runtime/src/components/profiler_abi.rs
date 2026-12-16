@@ -158,7 +158,7 @@ impl Drop for OwnedCabiRetentionGraph {
 }
 
 fn build_retention_graph(api: &ProfilerApi, heap: PausedHeap<'_>) -> OwnedCabiRetentionGraph {
-    let handle = unsafe { (api.retention_begin)() };
+    let handle = unsafe { (api.retention_create)() };
     if handle.is_null() {
         return OwnedCabiRetentionGraph {
             api: *api,
@@ -317,7 +317,7 @@ impl SampleBackend for CabiProfilerBackend {
 
 impl ProfilerBackend for CabiProfilerBackend {
     fn capture_heap_snapshot(&self, heap: PausedHeap<'_>) -> HeapSnapshotWriter {
-        let handle = unsafe { (self.api.snapshot_begin)() };
+        let handle = unsafe { (self.api.snapshot_create)() };
         if !handle.is_null() {
             // Pass 1: collect alive objects/arrays and emit nodes.
             let mut alive: Vec<Value> = Vec::new();

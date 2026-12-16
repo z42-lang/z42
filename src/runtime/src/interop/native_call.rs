@@ -156,25 +156,25 @@ pub(crate) fn invoke_export(
             arena: NativeValueArena::default(),
             result: None,
             error: None,
-            blocking: function.flags & abi::BLOCKING != 0,
-            reenters: function.flags & abi::REENTERS != 0,
+            blocking: function.flags & abi::Z42_NATIVE_FLAG_BLOCKING != 0,
+            reenters: function.flags & abi::Z42_NATIVE_FLAG_REENTERS != 0,
         };
         let console = crate::pal::console::capabilities();
-        let host = abi::HostApi {
+        let host = abi::Z42NativeHostApi {
             capabilities: HOST.capabilities
                 | if console.input {
-                    abi::CAP_CONSOLE_INPUT
+                    abi::Z42_NATIVE_CAP_CONSOLE_INPUT
                 } else {
                     0
                 }
                 | if console.terminal {
-                    abi::CAP_TERMINAL
+                    abi::Z42_NATIVE_CAP_TERMINAL
                 } else {
                     0
                 },
             ..HOST
         };
-        let mut call = abi::Call {
+        let mut call = abi::Z42NativeCall {
             host: &host,
             context: (&mut frame as *mut Frame<'_>).cast(),
             state: instance
@@ -186,13 +186,13 @@ pub(crate) fn invoke_export(
             .then(|| NativeParkGuard::enter(ctx));
         let status = match function.invoke {
             Some(invoke) => unsafe { invoke(&mut call) },
-            None => abi::ERROR,
+            None => abi::Z42_NATIVE_STATUS_ERROR,
         };
         drop(park);
         // Native code can return OK even after a callback terminated the VM.
         crate::exec::stack_guard::ensure_running(ctx)
             .map_err(|message| Box::new(BuiltinError::Internal(message)))?;
-        if status == abi::THROWN {
+        if status == abi::Z42_NATIVE_STATUS_THROWN {
             return Err(Box::new(match frame.exception.read() {
                 Some(value) => BuiltinError::Thrown(value),
                 None => BuiltinError::Internal(
@@ -200,7 +200,7 @@ pub(crate) fn invoke_export(
                 ),
             }));
         }
-        if status != abi::OK {
+        if status != abi::Z42_NATIVE_STATUS_OK {
             return Err(Box::new(frame.error.unwrap_or_else(|| {
                 BuiltinError::Internal("native module failed without an error".into())
             })));
@@ -212,18 +212,18 @@ pub(crate) fn invoke_export(
             ))
         })?;
         let kind = match &result {
-            Owned::Void => abi::VOID,
-            Owned::Null => abi::NULL,
-            Owned::I64(_) => abi::I64,
-            Owned::F64(_) => abi::F64,
-            Owned::Bool(_) => abi::BOOL,
-            Owned::Str(_) => abi::STR,
-            Owned::Bytes(_) => abi::BYTES,
-            Owned::Strings(_) => abi::STR_ARRAY,
+            Owned::Void => abi::Z42_NATIVE_VALUE_VOID,
+            Owned::Null => abi::Z42_NATIVE_VALUE_NULL,
+            Owned::I64(_) => abi::Z42_NATIVE_VALUE_I64,
+            Owned::F64(_) => abi::Z42_NATIVE_VALUE_F64,
+            Owned::Bool(_) => abi::Z42_NATIVE_VALUE_BOOL,
+            Owned::Str(_) => abi::Z42_NATIVE_VALUE_STR,
+            Owned::Bytes(_) => abi::Z42_NATIVE_VALUE_BYTES,
+            Owned::Strings(_) => abi::Z42_NATIVE_VALUE_STR_ARRAY,
         };
         let compatible = kind == function.result
-            || function.result == abi::OPT_STR && matches!(kind, abi::NULL | abi::STR)
-            || kind == abi::NULL && function.result == abi::STR_ARRAY;
+            || function.result == abi::Z42_NATIVE_VALUE_OPT_STR && matches!(kind, abi::Z42_NATIVE_VALUE_NULL | abi::Z42_NATIVE_VALUE_STR)
+            || kind == abi::Z42_NATIVE_VALUE_NULL && function.result == abi::Z42_NATIVE_VALUE_STR_ARRAY;
         if !compatible {
             return Err(Box::new(BuiltinError::Internal(format!(
                 "native result kind {kind} does not match declared kind {}",
@@ -234,47 +234,47 @@ pub(crate) fn invoke_export(
     })())
 }
 
-unsafe fn frame<'a>(call: *mut abi::Call) -> Option<&'a mut Frame<'a>> {
+unsafe fn frame<'a>(call: *mut abi::Z42NativeCall) -> Option<&'a mut Frame<'a>> {
     let call = unsafe { call.as_ref()? };
     unsafe { call.context.cast::<Frame<'a>>().as_mut() }
 }
 
-unsafe extern "C" fn argument(call: *mut abi::Call, index: usize, output: *mut abi::Value) -> u32 {
+unsafe extern "C" fn argument(call: *mut abi::Z42NativeCall, index: usize, output: *mut abi::Z42NativeValue) -> u32 {
     let (Some(frame), Some(output)) = (unsafe { frame(call) }, unsafe { output.as_mut() }) else {
-        return abi::ERROR;
+        return abi::Z42_NATIVE_STATUS_ERROR;
     };
     match frame.arguments.get(index) {
         Some(value) => {
             *output = frame.arena.view(value);
-            abi::OK
+            abi::Z42_NATIVE_STATUS_OK
         }
         None => {
             frame.error = Some(BuiltinError::ArgumentOutOfRange(
                 "native argument index is out of range".into(),
             ));
-            abi::ERROR
+            abi::Z42_NATIVE_STATUS_ERROR
         }
     }
 }
-unsafe extern "C" fn return_value(call: *mut abi::Call, value: *const abi::Value) -> u32 {
+unsafe extern "C" fn return_value(call: *mut abi::Z42NativeCall, value: *const abi::Z42NativeValue) -> u32 {
     let (Some(frame), Some(value)) = (unsafe { frame(call) }, unsafe { value.as_ref() }) else {
-        return abi::ERROR;
+        return abi::Z42_NATIVE_STATUS_ERROR;
     };
     match unsafe { z42_rs::module::decode(value) } {
         Ok(value) => {
             frame.result = Some(value);
             frame.error = None;
-            abi::OK
+            abi::Z42_NATIVE_STATUS_OK
         }
         Err(error) => {
             frame.error = Some(native_value::error(error));
-            abi::ERROR
+            abi::Z42_NATIVE_STATUS_ERROR
         }
     }
 }
-unsafe extern "C" fn raise(call: *mut abi::Call, class: abi::Text, message: abi::Text) -> u32 {
+unsafe extern "C" fn raise(call: *mut abi::Z42NativeCall, class: abi::Z42NativeText, message: abi::Z42NativeText) -> u32 {
     let Some(frame) = (unsafe { frame(call) }) else {
-        return abi::ERROR;
+        return abi::Z42_NATIVE_STATUS_ERROR;
     };
     let error = match (unsafe { module::text(class) }, unsafe {
         module::text(message)
@@ -288,30 +288,30 @@ unsafe extern "C" fn raise(call: *mut abi::Call, class: abi::Text, message: abi:
     if frame.error.is_none() {
         frame.error = Some(error);
     }
-    abi::ERROR
+    abi::Z42_NATIVE_STATUS_ERROR
 }
 
 unsafe extern "C" fn invoke_script(
-    call: *mut abi::Call,
-    name: abi::Text,
-    arguments: *const abi::Value,
+    call: *mut abi::Z42NativeCall,
+    name: abi::Z42NativeText,
+    arguments: *const abi::Z42NativeValue,
     count: usize,
-    output: *mut abi::Value,
+    output: *mut abi::Z42NativeValue,
 ) -> u32 {
     let (Some(frame), Some(output)) = (unsafe { frame(call) }, unsafe { output.as_mut() }) else {
-        return abi::ERROR;
+        return abi::Z42_NATIVE_STATUS_ERROR;
     };
     if !frame.reenters {
         frame.error = Some(BuiltinError::Internal(
             "native callback requires the reenters flag".into(),
         ));
-        return abi::ERROR;
+        return abi::Z42_NATIVE_STATUS_ERROR;
     }
     let resume = frame
         .blocking
         .then(|| NativeUnparkGuard::exit(frame.ctx));
     let result =
-        (|| -> Result<abi::Value, BuiltinError> {
+        (|| -> Result<abi::Z42NativeValue, BuiltinError> {
             crate::exec::stack_guard::ensure_running(frame.ctx).map_err(BuiltinError::Internal)?;
             let name = unsafe { module::text(name) }
                 .map_err(|error| BuiltinError::Argument(error.to_string()))?;
@@ -368,24 +368,24 @@ unsafe extern "C" fn invoke_script(
     match result {
         Ok(value) => {
             *output = value;
-            abi::OK
+            abi::Z42_NATIVE_STATUS_OK
         }
-        Err(BuiltinError::Thrown(_)) => abi::THROWN,
+        Err(BuiltinError::Thrown(_)) => abi::Z42_NATIVE_STATUS_THROWN,
         Err(error) => {
             frame.error = Some(error);
-            abi::ERROR
+            abi::Z42_NATIVE_STATUS_ERROR
         }
     }
 }
 
 unsafe extern "C" fn resolve_symbol(
-    call: *mut abi::Call,
-    library: abi::Text,
-    symbol: abi::Text,
+    call: *mut abi::Z42NativeCall,
+    library: abi::Z42NativeText,
+    symbol: abi::Z42NativeText,
     output: *mut *mut c_void,
 ) -> u32 {
     let (Some(frame), Some(output)) = (unsafe { frame(call) }, unsafe { output.as_mut() }) else {
-        return abi::ERROR;
+        return abi::Z42_NATIVE_STATUS_ERROR;
     };
     let result = (|| -> anyhow::Result<*mut c_void> {
         let library = unsafe { module::text(library)? };
@@ -395,24 +395,24 @@ unsafe extern "C" fn resolve_symbol(
     match result {
         Ok(symbol) => {
             *output = symbol;
-            abi::OK
+            abi::Z42_NATIVE_STATUS_OK
         }
         Err(error) => {
             frame.error = Some(BuiltinError::NotSupported(format!("{error:#}")));
-            abi::ERROR
+            abi::Z42_NATIVE_STATUS_ERROR
         }
     }
 }
 
-static HOST: abi::HostApi = abi::HostApi {
-    version: abi::MODULE_ABI_VERSION,
-    size: std::mem::size_of::<abi::HostApi>() as u32,
+static HOST: abi::Z42NativeHostApi = abi::Z42NativeHostApi {
+    abi_version: abi::Z42_NATIVE_MODULE_ABI_VERSION,
+    struct_size: std::mem::size_of::<abi::Z42NativeHostApi>() as u32,
     capabilities: (if crate::pal::dynlib::is_supported() {
-        abi::CAP_NATIVE_LOADING
+        abi::Z42_NATIVE_CAP_LOADING
     } else {
         0
     }) | (if crate::pal::fs::HAS_FS {
-        abi::CAP_FILESYSTEM
+        abi::Z42_NATIVE_CAP_FILESYSTEM
     } else {
         0
     }),

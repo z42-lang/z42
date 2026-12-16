@@ -5,18 +5,18 @@
 //! ```
 //! # #[cfg(feature = "native-interop")] {
 //! use std::ffi::c_char;
-//! use z42::interop::{z42_last_error, z42_register_type, z42_resolve_type,
-//!     Z42Error, Z42TypeDescriptor_v1, Z42TypeRef};
-//! let _: unsafe extern "C" fn(*const Z42TypeDescriptor_v1) -> Z42TypeRef = z42_register_type;
-//! let _: unsafe extern "C" fn(*const c_char, *const c_char) -> Z42TypeRef = z42_resolve_type;
-//! let _: extern "C" fn() -> Z42Error = z42_last_error;
+//! use z42::interop::{z42_type_last_error, z42_type_register, z42_type_resolve,
+//!     Z42Error, Z42TypeDescriptor, Z42TypeRef};
+//! let _: unsafe extern "C" fn(*const Z42TypeDescriptor) -> Z42TypeRef = z42_type_register;
+//! let _: unsafe extern "C" fn(*const c_char, *const c_char) -> Z42TypeRef = z42_type_resolve;
+//! let _: extern "C" fn() -> Z42Error = z42_type_last_error;
 //! # }
 //! ```
 //! ```compile_fail
-//! use z42::interop::ffi::z42_last_error;
+//! use z42::interop::ffi::z42_type_last_error;
 //! ```
 //! ```compile_fail
-//! use z42::interop::exports::z42_last_error;
+//! use z42::interop::exports::z42_type_last_error;
 //! ```
 //! ```compile_fail
 //! use z42::interop::dispatch::SigType;
@@ -40,9 +40,9 @@ pub use native_resources::{register_native_type, resolve_native_type, native_typ
 #[cfg(feature = "native-interop")]
 mod ffi;
 #[cfg(feature = "native-interop")]
-pub use ffi::{z42_last_error, z42_register_type, z42_resolve_type};
+pub use ffi::{z42_type_last_error, z42_type_register, z42_type_resolve};
 #[cfg(feature = "native-interop")]
-pub use z42_abi::{Z42Error, Z42TypeDescriptor_v1, Z42TypeRef};
+pub use z42_abi::{Z42Error, Z42TypeDescriptor, Z42TypeRef};
 
 #[cfg(feature = "native-interop")]
 pub(crate) mod dispatch;

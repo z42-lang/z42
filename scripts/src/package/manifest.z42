@@ -58,7 +58,7 @@ void _rtEmitRuntimeManifest(string pkgDir, string rid, string profile, string ve
     }
     if (coreArchive.Length > 0) { archives.Add(coreArchive); }
     l.Add("[link.static]");
-    l.Add("init = \"z42_linked_components_init\"");
+    l.Add("init = \"z42_component_init_linked\"");
     l.Add("archives = [" + _rtQuoteJoin(archives) + "]");
     l.Add("");
     foreach (var lib in libs) {

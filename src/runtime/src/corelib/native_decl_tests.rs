@@ -191,7 +191,7 @@ fn registered_functions() -> Vec<(&'static str, bool)> {
     let mut functions: Vec<_> = registry.functions().iter()
         .map(|function| (function.name, function.ret == crate::exec::builtin_abi::RetKind::Void)).collect();
     for module in registry.modules() {
-        functions.extend(module.functions().map(|(name, function)| (name, function.result == z42_abi::module::VOID)));
+        functions.extend(module.functions().map(|(name, function)| (name, function.result == z42_abi::module::Z42_NATIVE_VALUE_VOID)));
     }
     // Test the libraries' own descriptors directly. Runtime Core initialization
     // must not pre-register independent modules just to support this audit.
@@ -199,7 +199,7 @@ fn registered_functions() -> Vec<(&'static str, bool)> {
     let compression = unsafe { crate::interop::module::NativeModule::declaration(z42_compression::registration::declaration()) }.unwrap();
     let crypto = unsafe { crate::interop::module::NativeModule::declaration(z42_crypto::registration::declaration()) }.unwrap();
     for module in [&repl, &compression, &crypto] {
-        functions.extend(module.functions().map(|(name, function)| (name, function.result == z42_abi::module::VOID)));
+        functions.extend(module.functions().map(|(name, function)| (name, function.result == z42_abi::module::Z42_NATIVE_VALUE_VOID)));
     }
     functions
 }

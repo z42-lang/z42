@@ -57,8 +57,8 @@ fn lookup_returns_all_six_services_and_rejects_wrong_versions() {
     for (id, version, expected_size) in cases {
         let header = lookup(id, version).expect("service must be registered");
         let h = unsafe { &*header };
-        assert_eq!(h.version, version);
-        assert_eq!(h.size as usize, expected_size);
+        assert_eq!(h.abi_version, version);
+        assert_eq!(h.struct_size as usize, expected_size);
         assert!(lookup(id, version + 1).is_none());
     }
     assert!(lookup(InterfaceId::new(0xdead_beef), 1).is_none());

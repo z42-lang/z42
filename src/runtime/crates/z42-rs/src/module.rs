@@ -38,16 +38,16 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Valid only inside dispatch. Providers must not save this object or its raw pointer.
 pub struct Call<'a> {
-    raw: &'a mut abi::Call,
+    raw: &'a mut abi::Z42NativeCall,
 }
 impl Call<'_> {
     pub fn capabilities(&self) -> u64 {
         unsafe { (*self.raw.host).capabilities }
     }
     pub fn argument(&mut self, index: usize) -> Result<Value> {
-        let mut value = abi::Value::null();
+        let mut value = abi::Z42NativeValue::null();
         let status = unsafe { ((*self.raw.host).argument)(self.raw, index, &mut value) };
-        if status != abi::OK {
+        if status != abi::Z42_NATIVE_STATUS_OK {
             return Err(Error::invalid(format!(
                 "cannot read native argument {index}"
             )));
@@ -87,7 +87,7 @@ impl Call<'_> {
     }
 
     /// Borrow this call only while invoking an existing synchronous C callback API.
-    pub fn raw(&mut self) -> *mut abi::Call {
+    pub fn raw(&mut self) -> *mut abi::Z42NativeCall {
         self.raw
     }
 
@@ -101,19 +101,19 @@ impl Call<'_> {
     pub fn invoke(&mut self, name: &str, arguments: &[Value]) -> Result<Value> {
         let encoded: Vec<_> = arguments.iter().map(Encoded::new).collect();
         let raw: Vec<_> = encoded.iter().map(|value| value.raw).collect();
-        let mut output = abi::Value::null();
+        let mut output = abi::Z42NativeValue::null();
         let status = unsafe {
             ((*self.raw.host).invoke_script)(
                 self.raw,
-                abi::Text::new(name),
+                abi::Z42NativeText::new(name),
                 raw.as_ptr(),
                 raw.len(),
                 &mut output,
             )
         };
         match status {
-            abi::OK => unsafe { decode(&output) },
-            abi::THROWN => Err(Error::ScriptThrown),
+            abi::Z42_NATIVE_STATUS_OK => unsafe { decode(&output) },
+            abi::Z42_NATIVE_STATUS_THROWN => Err(Error::ScriptThrown),
             _ => Err(Error::new(
                 "Std.Exception",
                 format!("native callback `{name}` failed"),
@@ -131,12 +131,12 @@ impl Call<'_> {
         let status = unsafe {
             ((*self.raw.host).resolve_symbol)(
                 self.raw,
-                abi::Text::new(library),
-                abi::Text::new(symbol),
+                abi::Z42NativeText::new(library),
+                abi::Z42NativeText::new(symbol),
                 &mut pointer,
             )
         };
-        if status != abi::OK || pointer.is_null() {
+        if status != abi::Z42_NATIVE_STATUS_OK || pointer.is_null() {
             return Err(Error::new(
                 "Std.NotSupportedException",
                 format!("native entry `{library}::{symbol}` is unavailable"),
@@ -151,19 +151,19 @@ impl Call<'_> {
 /// # Safety
 /// raw must refer to a live host call using the matching ABI for this synchronous span.
 pub unsafe fn dispatch(
-    raw: *mut abi::Call,
+    raw: *mut abi::Z42NativeCall,
     body: impl FnOnce(&mut Call<'_>) -> Result<Value>,
 ) -> u32 {
     let Some(raw) = (unsafe { raw.as_mut() }) else {
-        return abi::ERROR;
+        return abi::Z42_NATIVE_STATUS_ERROR;
     };
     if raw.host.is_null() {
-        return abi::ERROR;
+        return abi::Z42_NATIVE_STATUS_ERROR;
     }
     let version = unsafe { raw.host.cast::<u32>().read() };
     let size = unsafe { raw.host.cast::<u32>().add(1).read() };
-    if version != abi::MODULE_ABI_VERSION || size < std::mem::size_of::<abi::HostApi>() as u32 {
-        return abi::ERROR;
+    if version != abi::Z42_NATIVE_MODULE_ABI_VERSION || size < std::mem::size_of::<abi::Z42NativeHostApi>() as u32 {
+        return abi::Z42_NATIVE_STATUS_ERROR;
     }
     let host = unsafe { &*raw.host };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(&mut Call { raw })));
@@ -172,16 +172,16 @@ pub unsafe fn dispatch(
             let encoded = Encoded::new(&value);
             unsafe { (host.return_value)(raw, &encoded.raw) }
         }
-        Ok(Err(Error::ScriptThrown)) => abi::THROWN,
-        Ok(Err(Error::Host)) => abi::ERROR,
+        Ok(Err(Error::ScriptThrown)) => abi::Z42_NATIVE_STATUS_THROWN,
+        Ok(Err(Error::Host)) => abi::Z42_NATIVE_STATUS_ERROR,
         Ok(Err(Error::Exception { class, message })) => unsafe {
-            (host.raise)(raw, abi::Text::new(class), abi::Text::new(&message))
+            (host.raise)(raw, abi::Z42NativeText::new(class), abi::Z42NativeText::new(&message))
         },
         Err(_) => unsafe {
             (host.raise)(
                 raw,
-                abi::Text::new("Std.Exception"),
-                abi::Text::new("panic in native module"),
+                abi::Z42NativeText::new("Std.Exception"),
+                abi::Z42NativeText::new("panic in native module"),
             )
         },
     }
@@ -190,37 +190,37 @@ pub unsafe fn dispatch(
 /// Encode a value into its ABI wire form plus the backing STR_ARRAY elements.
 /// The returned vector must stay alive while `raw` is read (its buffer must not
 /// be dropped or reallocated); `raw` borrows from both the input and it.
-pub fn encode_parts(value: &Value) -> (abi::Value, Vec<abi::Value>) {
+pub fn encode_parts(value: &Value) -> (abi::Z42NativeValue, Vec<abi::Z42NativeValue>) {
     let mut strings = Vec::new();
-    let mut raw = abi::Value::null();
+    let mut raw = abi::Z42NativeValue::null();
     match value {
-        Value::Void => raw.kind = abi::VOID,
+        Value::Void => raw.kind = abi::Z42_NATIVE_VALUE_VOID,
         Value::Null => {}
-        Value::I64(value) => raw = abi::Value::scalar(abi::I64, *value as u64),
-        Value::F64(value) => raw = abi::Value::scalar(abi::F64, value.to_bits()),
-        Value::Bool(value) => raw = abi::Value::scalar(abi::BOOL, u64::from(*value)),
+        Value::I64(value) => raw = abi::Z42NativeValue::scalar(abi::Z42_NATIVE_VALUE_I64, *value as u64),
+        Value::F64(value) => raw = abi::Z42NativeValue::scalar(abi::Z42_NATIVE_VALUE_F64, value.to_bits()),
+        Value::Bool(value) => raw = abi::Z42NativeValue::scalar(abi::Z42_NATIVE_VALUE_BOOL, u64::from(*value)),
         Value::Str(value) => {
-            raw.kind = abi::STR;
+            raw.kind = abi::Z42_NATIVE_VALUE_STR;
             raw.data = value.as_ptr();
             raw.len = value.len();
         }
         Value::Bytes(value) => {
-            raw.kind = abi::BYTES;
+            raw.kind = abi::Z42_NATIVE_VALUE_BYTES;
             raw.data = value.as_ptr();
             raw.len = value.len();
         }
         Value::Strings(values) => {
             strings = values
                 .iter()
-                .map(|value| abi::Value {
-                    kind: abi::STR,
+                .map(|value| abi::Z42NativeValue {
+                    kind: abi::Z42_NATIVE_VALUE_STR,
                     reserved: 0,
                     bits: 0,
                     data: value.as_ptr(),
                     len: value.len(),
                 })
                 .collect();
-            raw.kind = abi::STR_ARRAY;
+            raw.kind = abi::Z42_NATIVE_VALUE_STR_ARRAY;
             raw.data = strings.as_ptr().cast();
             raw.len = strings.len();
         }
@@ -229,9 +229,9 @@ pub fn encode_parts(value: &Value) -> (abi::Value, Vec<abi::Value>) {
 }
 
 struct Encoded {
-    raw: abi::Value,
+    raw: abi::Z42NativeValue,
     // Keep the C array backing alive while the host copies it.
-    _strings: Vec<abi::Value>,
+    _strings: Vec<abi::Z42NativeValue>,
 }
 impl Encoded {
     fn new(value: &Value) -> Self {
@@ -248,25 +248,25 @@ unsafe fn span<'a, T>(data: *const T, len: usize) -> Result<&'a [T]> {
 ///
 /// # Safety
 /// Every nonempty span must point to live readable data for its declared kind.
-pub unsafe fn decode(value: &abi::Value) -> Result<Value> {
+pub unsafe fn decode(value: &abi::Z42NativeValue) -> Result<Value> {
     match value.kind {
-        abi::VOID => Ok(Value::Void),
-        abi::NULL => Ok(Value::Null),
-        abi::I64 => Ok(Value::I64(value.bits as i64)),
-        abi::F64 => Ok(Value::F64(f64::from_bits(value.bits))),
-        abi::BOOL => Ok(Value::Bool(value.bits != 0)),
-        abi::STR => Ok(Value::Str(
+        abi::Z42_NATIVE_VALUE_VOID => Ok(Value::Void),
+        abi::Z42_NATIVE_VALUE_NULL => Ok(Value::Null),
+        abi::Z42_NATIVE_VALUE_I64 => Ok(Value::I64(value.bits as i64)),
+        abi::Z42_NATIVE_VALUE_F64 => Ok(Value::F64(f64::from_bits(value.bits))),
+        abi::Z42_NATIVE_VALUE_BOOL => Ok(Value::Bool(value.bits != 0)),
+        abi::Z42_NATIVE_VALUE_STR => Ok(Value::Str(
             std::str::from_utf8(unsafe { span(value.data, value.len)? })
                 .map_err(|_| Error::invalid("native string is not UTF-8"))?
                 .to_owned(),
         )),
-        abi::BYTES => Ok(Value::Bytes(
+        abi::Z42_NATIVE_VALUE_BYTES => Ok(Value::Bytes(
             unsafe { span(value.data, value.len)? }.to_vec(),
         )),
-        abi::STR_ARRAY => {
+        abi::Z42_NATIVE_VALUE_STR_ARRAY => {
             let mut output = Vec::new();
-            for item in unsafe { span(value.data.cast::<abi::Value>(), value.len)? } {
-                if item.kind != abi::STR {
+            for item in unsafe { span(value.data.cast::<abi::Z42NativeValue>(), value.len)? } {
+                if item.kind != abi::Z42_NATIVE_VALUE_STR {
                     return Err(Error::invalid("expected string array element"));
                 }
                 match unsafe { decode(item)? } {

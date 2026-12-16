@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 use z42_abi::component::{
     DebugSnapshotDropFn, DebugSnapshotHandle, DebugSourceLine, DebugStepModeCode,
-    DebugStopReasonCode, DebugThreadInfo, DebugThreadVisitor, DebuggerHandle,
+    DebugStopReasonCode, DebugThreadInfo, DebugThreadFn, DebuggerHandle,
     DebuggerControllerHandle, DebuggerStopHandle,
 };
 
@@ -411,7 +411,7 @@ pub(super) unsafe extern "C" fn controller_resume_all(controller: DebuggerContro
 
 pub(super) unsafe extern "C" fn controller_threads(
     controller: DebuggerControllerHandle,
-    visitor: DebugThreadVisitor,
+    visitor: DebugThreadFn,
     visitor_ctx: *mut c_void,
 ) {
     if controller.is_null() {

@@ -12,7 +12,7 @@ VM。模块函数协议使用 `z42_native.h`，类型方法协议使用 `z42_abi
 |---|---|---|
 | 调用 z42vm 内置的原生函数 | `extern` + `[Native("__name")]` | 只有 `z42.core` 能这样写；其余包写了报 `E0919`，改调 core 的公开 API |
 | 调用随 SDK 分发的 native 扩展库（如压缩） | `[Native(lib="z42_x", entry="__y")]` | interp/JIT 可用；按 `(lib, entry)` 精确查询，缺失抛 `MissingSymbolException` |
-| 调用**自己**用 C / Rust 写的 native 类型的方法 | `[Native(lib=, type=, entry=)]` + `z42_register_type` 注册 | 可用，**仅解释器**；类型须由宿主或静态链接注册 |
+| 调用**自己**用 C / Rust 写的 native 类型的方法 | `[Native(lib=, type=, entry=)]` + `z42_type_register` 注册 | 可用，**仅解释器**；类型须由宿主或静态链接注册 |
 | 在宿主程序里启动 z42 VM | `z42.h` | 见 [C ABI 契约](c-abi.md) |
 
 模块函数通过 C 描述符声明参数与返回类型，支持标量、字符串、字节数组和字符串数组的复制。typed native 类型方法只接收下文定义的 blittable 标量与指针；托管 class 实例不会自动转换成 C 对象。
@@ -39,7 +39,7 @@ VM。模块函数协议使用 `z42_native.h`，类型方法协议使用 `z42_abi
 namespace Demo;
 
 public static class NumZ42 {
-    // ① 带 type= —— 原生类型方法调用，经 z42_register_type 注册的类型分派
+    // ① 带 type= —— 原生类型方法调用，经 z42_type_register 注册的类型分派
     [Native(lib = "numz42", type = "Counter", entry = "__alloc__")]
     public static extern long CounterAlloc();
 
@@ -60,7 +60,7 @@ public static class Console {
 |---|---|---|
 | `[Native("__name")]` / `[Native(entry="__name")]` | VM 内置函数表，未命中再查 native 扩展表 | — |
 | `[Native(lib="L", entry="__name")]` | 模块函数：精确查询 `L::__name`，缺失抛 `MissingSymbolException` | 必须与注册的提供方名称一致，不回落其他模块 |
-| `[Native(lib="L", type="T", entry="E")]` | 原生类型方法 `L::T::E`，经 `z42_register_type` 注册的方法表 | 参与解析，必须与注册时的 `module_name` 一致 |
+| `[Native(lib="L", type="T", entry="E")]` | 原生类型方法 `L::T::E`，经 `z42_type_register` 注册的方法表 | 参与解析，必须与注册时的 `module_name` 一致 |
 
 第三种形态是扩展作者真正会用的：`lib` 对应描述符的 `module_name`，`type` 对应 `type_name`，`entry`
 对应 `Z42MethodDesc.name`。三者任一对不上，调用在运行时报 `CallNative: unknown native type ...` /
@@ -95,21 +95,23 @@ public static class Console {
 ### 3.1 类型描述符
 
 ```c
-typedef struct Z42TypeDescriptor_v1 {
+typedef struct Z42TypeDescriptor {
     uint32_t  abi_version;          /* 必须等于 Z42_ABI_VERSION（= 1） */
+    uint32_t  struct_size;          /* 必须等于 sizeof(Z42TypeDescriptor) */
     uint32_t  flags;                /* Z42_TYPE_FLAG_* */
+    uint32_t  reserved;             /* 必须为 0 */
     const char* module_name;        /* 对应 [Native(lib=…)] */
     const char* type_name;          /* 对应 [Native(type=…)] */
     size_t    instance_size;
     size_t    instance_align;
 
     /* 生命周期回调 */
-    void*   (*alloc)(void);
-    void    (*ctor)(void* self, const Z42Args* args);
-    void    (*dtor)(void* self);
-    void    (*dealloc)(void* self);
-    void    (*retain)(void* self);
-    void    (*release)(void* self);
+    Z42AllocFn   alloc;
+    Z42CtorFn    ctor;
+    Z42DtorFn    dtor;
+    Z42DeallocFn dealloc;
+    Z42RetainFn  retain;
+    Z42ReleaseFn release;
 
     size_t                method_count;
     const Z42MethodDesc*  methods;
@@ -119,7 +121,7 @@ typedef struct Z42TypeDescriptor_v1 {
 
     size_t                trait_impl_count;
     const Z42TraitImpl*   trait_impls;
-} Z42TypeDescriptor_v1;
+} Z42TypeDescriptor;
 
 typedef struct Z42MethodDesc {
     const char* name;       /* 对应 [Native(entry=…)] */
@@ -184,21 +186,21 @@ tag 值已冻结，只能追加：`NULL=0` `I64=1` `F64=2` `BOOL=3` `STR=4` `OBJ
 ### 3.4 VM 暴露的 C 函数
 
 ```c
-Z42TypeRef z42_register_type(const Z42TypeDescriptor_v1* desc);
-Z42TypeRef z42_resolve_type(const char* module, const char* type_name);
-Z42Error   z42_last_error(void);
+Z42TypeRef z42_type_register(const Z42TypeDescriptor* desc);
+Z42TypeRef z42_type_resolve(const char* module, const char* type_name);
+Z42Error   z42_type_last_error(void);
 ```
 
-`z42_register_type`、`z42_resolve_type` 和 `z42_last_error` 用于类型登记和查询。
+`z42_type_register`、`z42_type_resolve` 和 `z42_type_last_error` 用于类型登记和查询。
 原生模块通过 `Z42NativeHostApi.invoke_script` 调用脚本，见 §6.2。
 
-`z42_register_type` 返回 `NULL` 即失败，原因经 `z42_last_error()` 取。注册会校验 `abi_version`、
+`z42_type_register` 返回 `NULL` 即失败，原因经 `z42_type_last_error()` 取。注册会校验 `abi_version`、
 读出全部方法描述符并解析签名串，因此**签名写错在注册时就失败**，不会拖到调用时。
 
 ### 3.5 native 库怎么被装进来
 
 注册入口按文件名约定：库文件 `libnumz42.dylib` ⇒ VM 查找并调用符号 **`numz42_register`**
-（`void(void)`），由它在内部对每个类型调 `z42_register_type`。
+（`void(void)`），由它在内部对每个类型调 `z42_type_register`。
 
 ⚠️ **VM 没有任何自动 `dlopen` 这类库的路径**。类型注册有两种入口：
 
@@ -251,7 +253,7 @@ z42::module! {
 
 - `#[z42::methods]` 的两个键 **`module` 与 `name` 都必填**；impl 目标必须是**无泛型的单个类型名**。
 - 宏为每个方法生成 `extern "C"` 壳 + `Z42MethodDesc` 条目，并合成 `alloc` / `dealloc` / `ctor` / `dtor`
-  生命周期回调，拼出一个 `static Z42TypeDescriptor_v1`。
+  生命周期回调，拼出一个 `static Z42TypeDescriptor`。
 - `z42::module!` 只接受 `name:` 与 `types:` 两个字段，展开成 **`#[no_mangle] extern "C" fn <name>_register()`**
   ——即 §3.5 要的那个入口。它**不会**自动在库加载时运行，也**不产出任何 manifest 文件**。
 
@@ -360,7 +362,7 @@ C 宿主使用 `z42_host_resolve_entry` 和 `z42_host_invoke` 调用已加载程
 
 | 情况 | 表现 |
 |---|---|
-| 签名串非法 / `abi_version` 不符 | `z42_register_type` 返回 `NULL`，原因经 `z42_last_error()` |
+| 签名串非法 / `abi_version` 不符 | `z42_type_register` 返回 `NULL`，原因经 `z42_type_last_error()` |
 | `lib` / `type` / `entry` 对不上已注册项 | 运行时错误 `CallNative: unknown native type …` / `unknown method …` |
 | 实参个数与签名不符 | 运行时错误 `arity mismatch` |
 | 值不在 §5.1 集合内 | 运行时错误 `marshal: cannot pass …` |

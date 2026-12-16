@@ -1,4 +1,4 @@
-//! Thread-local last-error slot for `z42_last_error()`.
+//! Thread-local last-error slot for `z42_type_last_error()`.
 //!
 //! Each `z42_*` ABI entry point clears the slot on entry, then either
 //! succeeds (slot stays cleared) or stores a `Z42Error` describing the

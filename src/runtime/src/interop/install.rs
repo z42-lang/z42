@@ -57,8 +57,8 @@ pub fn load_library(ctx: &VmContext, path: &Path) -> Result<()> {
             e
         })?;
 
-    // Call the entry. The library is expected to invoke `z42_register_type`
-    // for each of its types; those calls flow through `interop::z42_register_type`
+    // Call the entry. The library is expected to invoke `z42_type_register`
+    // for each of its types; those calls flow through `interop::z42_type_register`
     // → `interop::register_native_type` on the current thread.
     let _guard = crate::exec::VmGuard::enter(ctx);
     unsafe { register() };
@@ -93,7 +93,7 @@ pub fn load_native_module(ctx: &VmContext, path: &Path) -> Result<()> {
     let entry_name = crate::loader::linked_modules::module_entry_symbol(
         stem.strip_prefix("lib").unwrap_or(stem),
     );
-    let entry: z42_abi::module::ModuleEntry = unsafe { image.symbol(&entry_name)? };
+    let entry: z42_abi::module::Z42NativeModuleEntryFn = unsafe { image.symbol(&entry_name)? };
     let descriptor = unsafe { entry() };
     let module = unsafe { super::module::NativeModule::parse(descriptor)? };
     unsafe { super::register_native_module(ctx, descriptor)? };

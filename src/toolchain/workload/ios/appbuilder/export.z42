@@ -220,15 +220,15 @@ string _iosAppDelegateSwift(bool launchArgs, bool shared) {
     string c = "import UIKit\n";
     if (shared) { c = c + "import z42\n\n"; }
     c = c + "private func resolveAppFile(_ request: UnsafePointer<Z42FileRequest>?, _ writer: OpaquePointer?, _ data: UnsafeMutableRawPointer?) -> Int32 {\n";
-    c = c + "    guard let file = request?.pointee.file_name else { return Int32(Z42_FILE_ERROR) }\n";
+    c = c + "    guard let file = request?.pointee.file_name else { return Int32(Z42_FILE_STATUS_ERROR) }\n";
     c = c + "    let name = String(cString: file)\n";
     c = c + "    let bundle = Bundle.main\n";
-    c = c + "    guard let url = bundle.url(forResource: name, withExtension: nil) ?? bundle.url(forResource: name, withExtension: nil, subdirectory: \"libs\") else { return Int32(Z42_FILE_NOT_FOUND) }\n";
+    c = c + "    guard let url = bundle.url(forResource: name, withExtension: nil) ?? bundle.url(forResource: name, withExtension: nil, subdirectory: \"libs\") else { return Int32(Z42_FILE_STATUS_NOT_FOUND) }\n";
     c = c + "    do {\n";
     c = c + "        let bytes = try Data(contentsOf: url)\n";
-    c = c + "        let status = bytes.withUnsafeBytes { z42_file_write(writer, $0.baseAddress?.assumingMemoryBound(to: UInt8.self), $0.count) }\n";
-    c = c + "        return status == Z42_HOST_OK ? Int32(Z42_FILE_FOUND) : Int32(Z42_FILE_ERROR)\n";
-    c = c + "    } catch { return Int32(Z42_FILE_ERROR) }\n";
+    c = c + "        let status = bytes.withUnsafeBytes { z42_host_file_write(writer, $0.baseAddress?.assumingMemoryBound(to: UInt8.self), $0.count) }\n";
+    c = c + "        return status == Z42_HOST_OK ? Int32(Z42_FILE_STATUS_FOUND) : Int32(Z42_FILE_STATUS_ERROR)\n";
+    c = c + "    } catch { return Int32(Z42_FILE_STATUS_ERROR) }\n";
     c = c + "}\n\n";
     c = c + "@UIApplicationMain\n";
     c = c + "class AppDelegate: UIResponder, UIApplicationDelegate {\n";
@@ -236,7 +236,7 @@ string _iosAppDelegateSwift(bool launchArgs, bool shared) {
     c = c + "    func application(_ application: UIApplication,\n";
     c = c + "                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {\n";
     c = c + "        DispatchQueue.global(qos: .userInitiated).async {\n";
-    c = c + "            guard " + (shared ? "z42_linked_components_init" : "z42_selected_init") + "() == 0 else { return }\n";
+    c = c + "            guard " + (shared ? "z42_component_init_linked" : "z42_selected_init") + "() == 0 else { return }\n";
     c = c + "            var config = Z42HostConfig()\n";
     c = c + "            config.abi_version = UInt32(Z42_HOST_ABI_VERSION)\n";
     c = c + "            config.struct_size = UInt32(MemoryLayout<Z42HostConfig>.stride)\n";

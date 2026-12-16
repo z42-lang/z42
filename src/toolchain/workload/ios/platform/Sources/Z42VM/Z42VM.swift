@@ -24,14 +24,14 @@ public final class Z42VM {
     }
 
     static func registerLinkedComponents() throws {
-        guard z42_linked_components_init() == 0 else {
+        guard z42_component_init_linked() == Z42_COMPONENT_STATUS_OK else {
             throw Self.lastError(prefix: "register execution components")
         }
         #if !Z42_NO_COMPRESSION
         let status = "z42_compression".withCString {
             z42_native_register_static($0, z42_compression_module)
         }
-        guard status == Z42_NATIVE_OK else {
+        guard status == Z42_NATIVE_STATUS_OK else {
             throw Z42VMError.internal("register compression provider failed: \(status)")
         }
         #endif
@@ -39,7 +39,7 @@ public final class Z42VM {
         let cryptoStatus = "z42_crypto".withCString {
             z42_native_register_static($0, z42_crypto_module)
         }
-        guard cryptoStatus == Z42_NATIVE_OK else {
+        guard cryptoStatus == Z42_NATIVE_STATUS_OK else {
             throw Z42VMError.internal("register crypto provider failed: \(cryptoStatus)")
         }
         #endif
@@ -259,14 +259,14 @@ func fileResolverTrampoline(
         }
         return data.withUnsafeBytes { buffer in
             let bytes = buffer.bindMemory(to: UInt8.self)
-            return z42_file_write(writer, bytes.baseAddress, bytes.count) == Z42_HOST_OK ? 1 : -1
+            return z42_host_file_write(writer, bytes.baseAddress, bytes.count) == Z42_HOST_OK ? 1 : -1
         }
     } catch {
         return -1
     }
 }
 
-/// Trampoline matching the C `Z42WriteSink` signature.
+/// Trampoline matching the C `Z42WriteSinkFn` signature.
 func sinkTrampoline(
     bytes: UnsafePointer<CChar>?,
     length: Int,

@@ -149,8 +149,7 @@ pub struct FrameService {
     ) -> ComponentStatus,
 }
 unsafe impl ComponentInterface for FrameService {
-    // ASCII "z42.svc.frame.v1"
-    const ID: InterfaceId = InterfaceId::new(0x7a34322e7376632e6672616d652e7631);
+    const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.frame.v1");
     const VERSION: u32 = 3;
 }
 

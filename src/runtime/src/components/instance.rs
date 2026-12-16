@@ -160,7 +160,7 @@ impl Drop for Instance {
 impl Instance {
     fn create(factory: Arc<Factory>, shared: Arc<SharedServices>) -> Result<Arc<Self>> {
         let allow_exec_services =
-            factory.id == INTERP_COMPONENT || factory.id == JIT_COMPONENT;
+            factory.id == Z42_COMPONENT_ID_INTERP || factory.id == Z42_COMPONENT_ID_JIT;
         let context = Arc::new(ServiceContext {
             allow_exec_services,
             #[cfg(test)]
@@ -213,7 +213,7 @@ impl Instance {
                 );
             }
             let header = unsafe { &*value.api };
-            if header.version != spec.version || header.size != spec.size {
+            if header.abi_version != spec.version || header.struct_size != spec.size {
                 bail!(
                     "component {} interface {} version/size mismatch",
                     instance.factory.id,

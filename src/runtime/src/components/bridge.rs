@@ -125,7 +125,7 @@ pub fn test_loaded_program(ctx: std::pin::Pin<Box<VmContext>>, mode: crate::zpkg
 #[doc(hidden)]
 pub unsafe fn test_bind_execution(
     ctx: &VmContext,
-    optimizing: Option<(super::abi::ComponentId, super::abi::ComponentInit)>,
+    optimizing: Option<(super::abi::ComponentId, super::abi::ComponentInitFn)>,
 ) -> anyhow::Result<()> {
     use super::{api::ExecutionRole, execution_roles::ExecutionBindings};
     use crate::{loader::NativeOrigin::StaticLink, zpkg::ExecMode};
@@ -141,23 +141,23 @@ pub unsafe fn test_bind_execution(
     };
     #[cfg(feature = "interp")]
     {
-        use z42_abi::component::INTERP_COMPONENT;
-        if let Some(init) = super::static_factories::find(INTERP_COMPONENT) {
-            roles.push((ExecutionRole::Baseline, INTERP_COMPONENT));
+        use z42_abi::component::Z42_COMPONENT_ID_INTERP;
+        if let Some(init) = super::static_factories::find(Z42_COMPONENT_ID_INTERP) {
+            roles.push((ExecutionRole::Baseline, Z42_COMPONENT_ID_INTERP));
             components = unsafe {
                 components.with_linked(
-                    INTERP_COMPONENT,
+                    Z42_COMPONENT_ID_INTERP,
                     init,
-                    super::static_factories::origin(INTERP_COMPONENT),
+                    super::static_factories::origin(Z42_COMPONENT_ID_INTERP),
                 )
             };
         } else {
             #[cfg(test)]
             {
-                roles.push((ExecutionRole::Baseline, INTERP_COMPONENT));
+                roles.push((ExecutionRole::Baseline, Z42_COMPONENT_ID_INTERP));
                 components = unsafe {
                     components.with_linked(
-                        INTERP_COMPONENT,
+                        Z42_COMPONENT_ID_INTERP,
                         z42_interp::z42_interp_init,
                         StaticLink,
                     )
@@ -179,11 +179,11 @@ pub unsafe fn test_bind_execution(
 #[doc(hidden)]
 pub unsafe fn test_bind_baseline(
     ctx: &VmContext,
-    init: super::abi::ComponentInit,
+    init: super::abi::ComponentInitFn,
 ) -> anyhow::Result<()> {
     use super::{api::ExecutionRole, execution_roles::ExecutionBindings};
     use crate::{loader::NativeOrigin::StaticLink, zpkg::ExecMode};
-    use z42_abi::component::INTERP_COMPONENT;
+    use z42_abi::component::Z42_COMPONENT_ID_INTERP;
     if crate::components::api::execution_registered(ctx, ExecMode::Interp) {
         return Ok(());
     }
@@ -193,9 +193,9 @@ pub unsafe fn test_bind_baseline(
         return Ok(());
     }
     let components = unsafe {
-        super::api::ComponentOptions::default().with_linked(INTERP_COMPONENT, init, StaticLink)
+        super::api::ComponentOptions::default().with_linked(Z42_COMPONENT_ID_INTERP, init, StaticLink)
     };
-    components.install_bound(ctx, ExecutionBindings::new(vec![(ExecutionRole::Baseline, INTERP_COMPONENT)])?)?;
+    components.install_bound(ctx, ExecutionBindings::new(vec![(ExecutionRole::Baseline, Z42_COMPONENT_ID_INTERP)])?)?;
     super::api::attach_execution(
         ctx, ExecMode::Interp, &crate::vm::app_state::runtime_config(ctx).jit_config(),
     )
@@ -207,7 +207,7 @@ pub fn test_ensure_builtin_baseline(ctx: &VmContext) -> anyhow::Result<()> {
     if crate::components::api::execution_registered(ctx, crate::zpkg::ExecMode::Interp) {
         return Ok(());
     }
-    if let Some(init) = super::static_factories::find(z42_abi::component::INTERP_COMPONENT) {
+    if let Some(init) = super::static_factories::find(z42_abi::component::Z42_COMPONENT_ID_INTERP) {
         return unsafe { test_bind_baseline(ctx, init) };
     }
     anyhow::bail!("no static baseline interpreter registered")

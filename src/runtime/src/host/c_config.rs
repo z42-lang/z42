@@ -1,45 +1,27 @@
-//! Host configuration: C ABI struct layout + validation.
+//! Host configuration: C ABI validation over `z42_abi::host` types.
 //!
-//! Mirrors `Z42HostConfig` / `Z42WriteSink` / `Z42ExecMode` from
-//! `src/runtime/include/z42_host.h`. Spec: docs/internals/src/runtime/embedding.md §4.2.
+//! Spec: docs/internals/src/runtime/embedding.md §4.2.
 
 use crate::pal::console::HostSinks;
 use std::ffi::CString;
-use std::os::raw::{c_char, c_void};
+use std::os::raw::c_void;
 use std::sync::Arc;
+use z42_abi::host::{
+    Z42ExecMode, Z42FileRequest, Z42FileResolverCallbackFn, Z42FileWriter, Z42HostConfig,
+    Z42WriteSinkFn, Z42_FILE_STATUS_ERROR, Z42_FILE_STATUS_FOUND, Z42_FILE_STATUS_NOT_FOUND,
+    Z42_HOST_ABI_VERSION, Z42_HOST_CONFIG_MIN_SIZE,
+};
 
 use super::{ExecMode, FileKind, FileResolver, session::{self, SessionConfig}};
 
-/// Wire-compatible version of `Z42_HOST_ABI_VERSION` from the C header.
-pub const Z42_HOST_ABI_VERSION: u32 = 5;
-
-/// `Z42WriteSink` callback. `Option` so a null function pointer maps to
-/// "use the configured default" (real stdout / accumulating sink / etc.).
-pub type Z42WriteSink =
-    Option<unsafe extern "C" fn(bytes: *const c_char, length: usize, user_data: *mut c_void)>;
-
-#[repr(C)]
-pub struct Z42FileRequest {
-    pub struct_size: u32,
-    pub kind: u32,
-    pub file_name: *const c_char,
-}
-
-pub type Z42FileResolverFn = Option<FileResolverCallback>;
-
-type FileResolverCallback = unsafe extern "C" fn(
-    request: *const Z42FileRequest,
-    writer: *mut Z42FileWriter,
-    user_data: *mut c_void,
-) -> i32;
-
-/// Stack-owned byte destination valid for one synchronous callback.
-pub struct Z42FileWriter {
+/// Stack-owned byte destination backing an opaque `*mut Z42FileWriter` for one
+/// synchronous file-resolver callback.
+pub(super) struct HostFileWriter {
     bytes: Option<Vec<u8>>,
     failed: bool,
 }
 
-impl Z42FileWriter {
+impl HostFileWriter {
     pub(super) fn submit(&mut self, bytes: Option<Vec<u8>>) -> bool {
         if self.failed || self.bytes.is_some() || bytes.is_none() {
             self.failed = true;
@@ -51,7 +33,7 @@ impl Z42FileWriter {
 }
 
 struct CFileResolver {
-    callback: FileResolverCallback,
+    callback: Z42FileResolverCallbackFn,
     user_data: usize,
 }
 
@@ -63,13 +45,14 @@ impl FileResolver for CFileResolver {
             kind: kind as u32,
             file_name: name.as_ptr(),
         };
-        let mut writer = Z42FileWriter { bytes: None, failed: false };
+        let mut writer = HostFileWriter { bytes: None, failed: false };
+        let opaque_writer = (&mut writer as *mut HostFileWriter).cast::<Z42FileWriter>();
         // SAFETY: request and writer are valid through the synchronous callback.
-        let result = unsafe { (self.callback)(&request, &mut writer, self.user_data as *mut c_void) };
+        let result = unsafe { (self.callback)(&request, opaque_writer, self.user_data as *mut c_void) };
         match (result, writer.bytes, writer.failed) {
-            (1, Some(bytes), false) => Ok(Some(bytes)),
-            (0, None, false) => Ok(None),
-            (-1, _, _) => anyhow::bail!("host file resolver failed"),
+            (Z42_FILE_STATUS_FOUND, Some(bytes), false) => Ok(Some(bytes)),
+            (Z42_FILE_STATUS_NOT_FOUND, None, false) => Ok(None),
+            (Z42_FILE_STATUS_ERROR, _, _) => anyhow::bail!("host file resolver failed"),
             _ => anyhow::bail!("host file resolver returned an invalid status or byte submission"),
         }
     }
@@ -85,60 +68,14 @@ pub(super) unsafe fn copy_resolver_bytes(bytes: *const u8, length: usize) -> Opt
     Some(copy)
 }
 
-/// `Z42ExecMode` — must stay in sync with the C enum.
-#[repr(i32)]
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum Z42ExecMode {
-    Default = 0,
-    Interp = 1,
-    Jit = 2,
-    Aot = 3,
-}
-
-impl Z42ExecMode {
-    fn session_mode(self) -> Option<ExecMode> {
-        match self {
-            Self::Default => None,
-            Self::Interp => Some(ExecMode::Interp),
-            Self::Jit => Some(ExecMode::Jit),
-            Self::Aot => Some(ExecMode::Aot),
-        }
-    }
-
-    /// Convert from a raw C enum value (`i32`). Unknown values → `None`.
-    pub fn from_raw(raw: i32) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Default),
-            1 => Some(Self::Interp),
-            2 => Some(Self::Jit),
-            3 => Some(Self::Aot),
-            _ => None,
-        }
+fn session_mode(mode: Z42ExecMode) -> Option<ExecMode> {
+    match mode {
+        Z42ExecMode::Default => None,
+        Z42ExecMode::Interp => Some(ExecMode::Interp),
+        Z42ExecMode::Jit => Some(ExecMode::Jit),
+        Z42ExecMode::Aot => Some(ExecMode::Aot),
     }
 }
-
-/// C ABI layout of `Z42HostConfig`. `#[repr(C)]` keeps field order +
-/// alignment compatible with the C struct in `z42_host.h`.
-///
-/// `struct_size` is `sizeof(Z42HostConfig)` as the caller compiled it.
-/// The required fields end at `sink_user_data`. Optional callbacks are read
-/// only when both the function and its context are present.
-#[repr(C)]
-pub struct Z42HostConfig {
-    pub abi_version: u32,
-    pub struct_size: u32,
-
-    pub exec_mode: i32, // Z42ExecMode wire form (avoid Rust enum UB on bad input)
-    pub stdout_sink: Z42WriteSink,
-    pub stderr_sink: Z42WriteSink,
-    pub sink_user_data: *mut c_void,
-
-    pub file_resolver: Z42FileResolverFn,
-    pub file_resolver_user_data: *mut c_void,
-}
-
-/// Size of the required prefix, excluding the optional file resolver.
-pub(super) const MIN_CONFIG_SIZE: usize = std::mem::offset_of!(Z42HostConfig, file_resolver);
 
 /// Validation outcome. Caller maps `Err` to a `Z42HostStatus`.
 #[derive(Debug)]
@@ -172,14 +109,17 @@ pub(super) unsafe fn validate(
         });
     }
     let struct_size = unsafe { addr_of!((*cfg).struct_size).read() };
-    if (struct_size as usize) < MIN_CONFIG_SIZE {
-        return Err(ConfigError::StructTooSmall { min: MIN_CONFIG_SIZE, got: struct_size });
+    if (struct_size as usize) < Z42_HOST_CONFIG_MIN_SIZE {
+        return Err(ConfigError::StructTooSmall {
+            min: Z42_HOST_CONFIG_MIN_SIZE,
+            got: struct_size,
+        });
     }
     let raw = unsafe { addr_of!((*cfg).exec_mode).read() };
     let exec_mode = Z42ExecMode::from_raw(raw)
         .ok_or(ConfigError::UnknownExecMode { raw })?;
 
-    let mode = exec_mode.session_mode();
+    let mode = session_mode(exec_mode);
     if !session::mode_supported(mode) {
         return Err(ConfigError::FeatureOff { mode: exec_mode });
     }
@@ -210,7 +150,7 @@ pub(super) unsafe fn validate(
 }
 
 pub(super) fn output_sink(
-    callback: Z42WriteSink, user_data: *mut c_void,
+    callback: Z42WriteSinkFn, user_data: *mut c_void,
 ) -> Option<crate::pal::console::OutputSink> {
     use crate::pal::console::{HostSink, OutputSink};
     callback.map(|callback| OutputSink::c(HostSink { callback, user_data }))

@@ -4,7 +4,7 @@ use super::*;
 fn descriptor_advertises_cabi_build_id_and_baseline_engine_api() {
     let desc = unsafe { &*z42_interp_init() };
     assert_eq!(desc.build_id, CABI_COMPONENT_BUILD_ID);
-    assert_eq!(desc.id, INTERP_COMPONENT);
+    assert_eq!(desc.id, Z42_COMPONENT_ID_INTERP);
     assert_eq!(desc.interfaces.len, INTERFACES.len());
     let spec = unsafe { &*desc.interfaces.data };
     assert_eq!(spec.id, BaselineEngineApi::ID);

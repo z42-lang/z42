@@ -107,8 +107,7 @@ pub struct ArrayService {
     ),
 }
 unsafe impl ComponentInterface for ArrayService {
-    // ASCII "z42.svc.array.v1"
-    const ID: InterfaceId = InterfaceId::new(0x7a34322e7376632e61727261792e7631);
+    const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.array.v1");
     const VERSION: u32 = 3;
 }
 

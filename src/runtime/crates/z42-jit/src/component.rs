@@ -6,7 +6,7 @@ use z42_abi::component::{
     ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, EngineHandle, FuncHandle,
     IdSpan, InstanceHandle, InterfaceId, AbiInterfaceRef, InterfaceSpan, InterfaceSpec, ModuleHandle,
     OptimizingEngineApi, ServiceLocator, ThreadHandle, VmHandle, CABI_COMPONENT_BUILD_ID,
-    COMPONENT_ABI_VERSION, JIT_COMPONENT,
+    COMPONENT_ABI_VERSION, Z42_COMPONENT_ID_JIT,
 };
 use z42_abi::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOsrState, AbiTierConfig, AbiTierTargetKind,
@@ -209,7 +209,7 @@ static INTERFACES: [InterfaceSpec; 1] = [InterfaceSpec::of::<OptimizingEngineApi
 static DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
     header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),
     build_id: CABI_COMPONENT_BUILD_ID,
-    id: JIT_COMPONENT,
+    id: Z42_COMPONENT_ID_JIT,
     dependencies: IdSpan::EMPTY,
     interfaces: InterfaceSpan {
         data: INTERFACES.as_ptr(),
