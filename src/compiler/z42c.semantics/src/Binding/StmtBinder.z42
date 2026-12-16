@@ -39,15 +39,28 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
     // 不另写一份 —— `class A : B` 而 `B : IDisposable` 时 `A` 也可 dispose。
     private BoundStmt _bindUsing(UsingStmt us, Stmt rest, TypeEnv env, Z42Type ret) {
             Span sp = us.Span;
+            bool isScopeBlock = (us.Init is IdentExpr) && (us.Init as IdentExpr).Name == "$scope_init";
+            string scopeName = "";
+            if (isScopeBlock) {
+                Expr taskType = new MemberExpr(new MemberExpr(new IdentExpr("Std", sp), "Threading", sp), "Task", sp);
+                Expr scopeCall = new CallExpr(new MemberExpr(taskType, "Scope", sp), new Expr[0], 0, sp);
+                scopeName = "$scope_" + this._tc._scopeSeq.ToString();
+                this._tc._scopeSeq = this._tc._scopeSeq + 1;
+                us = new UsingStmt(true, us.Type, scopeName, scopeCall, false, us.Body, sp);
+            }
             TypeEnv uScope = env.PushScope();
             int diagMark = this._tc._diags.Count();
             int seqMark = this._tc._awaitSeq;
             BoundExpr uInit = this._tc._expr._bindExpr(us.Init, uScope);
             Z42Type rt = uInit.Type();
-            if (AsyncSemantics.HasAsyncDispose(uScope.Symbols, rt)) {
+            bool isAsyncDisp = AsyncSemantics.HasAsyncDispose(uScope.Symbols, rt);
+            if (isAsyncDisp || AsyncSemantics.HasZeroArgSyncCancel(uScope.Symbols, rt)) {
                 this._tc._diags.TruncateTo(diagMark);
                 this._tc._awaitSeq = seqMark;
-                return AsyncSemantics.BindAsyncUsing(this._tc, us, rest, env, ret, rt);
+                if (isScopeBlock) { this._tc.PushScopeVar(scopeName); }
+                BoundStmt res = AsyncSemantics.BindShieldedUsing(this._tc, us, rest, env, ret, rt, isAsyncDisp);
+                if (isScopeBlock) { this._tc.PopScopeVar(); }
+                return res;
             }
             if (!StmtBinder._isDisposable(uScope.Symbols, rt)) {
                 this._tc._diags.Error(DiagnosticCodes.UsingTargetNotDisposable,

@@ -27,18 +27,19 @@ public sealed class IrEscapeAnalysis {
 
     // 模块级入口：先算跨过程参数逃逸摘要（模块不动点），再逐函数用摘要标不逃逸分配。
     public static void Run(IrModule m) {
-        ParamEscapeTable table = IrEscapeSummary.Compute(m);
+        NoSuspendTable noSuspend = IrNoSuspendTable.Compute(m);
+        ParamEscapeTable table = IrEscapeSummary.Compute(m, noSuspend);
         int fi = 0;
         while (fi < m.FuncCount) {
             // `[MethodImpl(NoOptimization)]`：体原样保留，不标栈上分配。
-            if (!IrMethodImpl.Has(m.Functions[fi], IrMethodImpl.NoOptimization)) { IrEscapeAnalysis._markFunc(m, m.Functions[fi], table); }
+            if (!IrMethodImpl.Has(m.Functions[fi], IrMethodImpl.NoOptimization)) { IrEscapeAnalysis._markFunc(m, m.Functions[fi], table, noSuspend); }
             fi = fi + 1;
         }
     }
 
     // 对一个函数：算逃逸集（用摘要解析 call 实参）+ 单赋值集，给不逃逸的分配置 StackAlloc。
-    private static void _markFunc(IrModule m, IrFunction f, ParamEscapeTable table) {
-        bool[] esc  = IrEscapeAnalysis.ComputeEscapedRegs(m, f, table, true);
+    private static void _markFunc(IrModule m, IrFunction f, ParamEscapeTable table, NoSuspendTable noSuspend) {
+        bool[] esc  = IrEscapeAnalysis.ComputeEscapedRegs(m, f, table, true, noSuspend);
         int[]  defs = IrRegCounts.Defs(f);
         int bi = 0;
         while (bi < f.BlockCount) {
@@ -79,8 +80,12 @@ public sealed class IrEscapeAnalysis {
     // 传 true；IrEscapeSummary 的摘要不动点传 false —— 摘要问的是「**传进来的那个值**是否逃逸」，
     // 参数槽被重新赋值不代表入参值逃逸，传 true 会把「循环里推进参数」这类常见写法误判成参数逃逸，
     // 白白让所有调用方的实参丢掉栈分配。
-    [Suppress("style.fnLinesHard", "62 body lines；拆分见 code-organization.md")]
     public static bool[] ComputeEscapedRegs(IrModule m, IrFunction f, ParamEscapeTable table, bool markRefWriteback) {
+        return IrEscapeAnalysis.ComputeEscapedRegs(m, f, table, markRefWriteback, null);
+    }
+
+    [Suppress("style.fnLinesHard", "62 body lines；拆分见 code-organization.md")]
+    public static bool[] ComputeEscapedRegs(IrModule m, IrFunction f, ParamEscapeTable table, bool markRefWriteback, NoSuspendTable noSuspend) {
         int n = f.MaxReg + 2;
         bool[] esc = new bool[n];
         // Pass A：逐指令 / 终结子标记 escaping-角色操作数。
@@ -139,7 +144,7 @@ public sealed class IrEscapeAnalysis {
             }
         }
         // 跨挂起位点存活的寄存器（及形参摘要）一律标逃逸：挂起时栈帧弹出，帧内 StackAlloc 将悬垂。
-        IrSuspendLiveness.MarkLiveAcrossSuspend(f, esc);
+        IrSuspendLiveness.MarkLiveAcrossSuspend(f, esc, noSuspend);
         // Pass B：copy 传递闭包 —— dst 逃逸 ⇒ src 逃逸（链式，跑到不动点）。
         bool changed = true;
         while (changed) {

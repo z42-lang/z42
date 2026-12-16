@@ -362,8 +362,12 @@ public static partial class AsyncSemantics {
     }
 
     public static BoundStmt BindAsyncUsing(TypeChecker tc, UsingStmt us, Stmt rest, TypeEnv env, Z42Type ret, Z42Type probedRt) {
+        return AsyncSemantics.BindShieldedUsing(tc, us, rest, env, ret, probedRt, true);
+    }
+
+    public static BoundStmt BindShieldedUsing(TypeChecker tc, UsingStmt us, Stmt rest, TypeEnv env, Z42Type ret, Z42Type probedRt, bool isAsyncDispose) {
         Span sp = us.Span;
-        if (!tc._inAsyncFn) {
+        if (isAsyncDispose && !tc._inAsyncFn) {
             tc._diags.Error(DiagnosticCodes.AwaitOutsideAsync,
                 "`using` on async disposable type `" + Z42Type.DiagName(probedRt)
                 + "` requires an `async` function because its `Dispose()` is `async`", sp);
@@ -379,11 +383,11 @@ public static partial class AsyncSemantics {
 
         BoundStmt boundTryBody = tc._stmt.BindStmt(rest, bScope, ret);
 
-        Expr disposeCall = new UnaryExpr("await",
-            new CallExpr(new MemberExpr(new IdentExpr(rname, sp), ProtocolNames.Dispose, sp), new Expr[0], 0, sp), sp);
+        Expr rawDispose = new CallExpr(new MemberExpr(new IdentExpr(rname, sp), ProtocolNames.Dispose, sp), new Expr[0], 0, sp);
+        Expr disposeCall = isAsyncDispose ? new UnaryExpr("await", rawDispose, sp) : rawDispose;
         Stmt disposeStmt = AsyncSemantics._guardNotNullStmt(rname, rt, new ExprStmt(disposeCall, sp), sp);
         bool savedAsync = tc._inAsyncFn;
-        tc._inAsyncFn = true;
+        if (isAsyncDispose) { tc._inAsyncFn = true; }
         BoundStmt boundDispose = tc._stmt.BindStmt(disposeStmt, bScope, ret);
         tc._inAsyncFn = savedAsync;
         BoundStmt shieldedFinally = AsyncSemantics.WrapShieldedStmt(tc, boundDispose, sp);
@@ -401,6 +405,49 @@ public static partial class AsyncSemantics {
         outStmts[0] = boundDecl;
         outStmts[1] = bt;
         return new BoundBlock(outStmts, 2, sp);
+    }
+
+    public static BoundExpr BindSpawn(TypeChecker tc, Expr rawOperand, Span sp, TypeEnv env) {
+        if (tc._scopeVarDepth <= 0) {
+            tc._diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                "`spawn` can only be used inside a `scope { ... }` block", sp);
+            return new BoundError("spawn outside scope", new Z42ErrorType(), sp);
+        }
+        string scopeVar = tc._scopeVarStack[tc._scopeVarDepth - 1];
+        Expr spawnCallee = new MemberExpr(new IdentExpr(scopeVar, sp), "Spawn", sp);
+        if (rawOperand is LambdaExpr) {
+            Expr[] largs = new Expr[1];
+            largs[0] = rawOperand;
+            return tc._expr._bindExpr(new CallExpr(spawnCallee, largs, 1, sp), env);
+        }
+        int diagMark = tc._diags.Count();
+        int seqMark = tc._awaitSeq;
+        Expr savedTarget = tc._asyncConsumeTarget;
+        int savedMode = tc._asyncConsumeMode;
+        int savedRes = tc._asyncConsumeResult;
+        tc._asyncConsumeTarget = rawOperand;
+        tc._asyncConsumeMode = 1;
+        tc._asyncConsumeResult = 0;
+        BoundExpr probed = tc._expr._bindExpr(rawOperand, env);
+        int asyncRes = tc._asyncConsumeResult;
+        tc._asyncConsumeTarget = savedTarget;
+        tc._asyncConsumeMode = savedMode;
+        tc._asyncConsumeResult = savedRes;
+        tc._diags.TruncateTo(diagMark);
+        tc._awaitSeq = seqMark;
+
+        Expr bodyExpr = asyncRes == 1 ? new UnaryExpr("await", rawOperand, sp) : rawOperand;
+        Expr argExpr = null;
+        if (probed.Type() is Z42VoidType) {
+            Stmt[] bstmts = new Stmt[1];
+            bstmts[0] = new ExprStmt(bodyExpr, sp);
+            argExpr = new LambdaExpr(new LambdaParam[0], 0, true, null, new BlockStmt(bstmts, 1, sp), sp);
+        } else {
+            argExpr = new LambdaExpr(new LambdaParam[0], 0, false, bodyExpr, null, sp);
+        }
+        Expr[] args = new Expr[1];
+        args[0] = argExpr;
+        return tc._expr._bindExpr(new CallExpr(spawnCallee, args, 1, sp), env);
     }
 
     private static Stmt _guardNotNullStmt(string rname, Z42Type rt, Stmt action, Span sp) {

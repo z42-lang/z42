@@ -18,6 +18,29 @@ public static class IrSuspendLiveness {
         return nm == "__async_suspend" || nm == "__await_task";
     }
 
+    public static bool IsSuspendingBuiltinName(string nm) {
+        if (nm == null || nm == "") { return false; }
+        if (nm == "__async_suspend" || nm == "__await_task" || nm == "__sync_await" || nm == "__sync_task") { return true; }
+        if (nm == "__async_yield" || nm == "__task_delay" || nm == "__task_scope_join") { return true; }
+        if (nm.StartsWith("__task_wait") || nm.StartsWith("__net_")) { return true; }
+        if (nm == "__monitor_enter_async" || nm == "__monitor_wait_async" || nm == "__monitor_select_wait") { return true; }
+        return false;
+    }
+
+    public static bool MaySuspend(IrInstr ins, NoSuspendTable noSuspend) {
+        if (ins is BuiltinInstr) {
+            return IrSuspendLiveness.IsSuspendingBuiltinName((ins as BuiltinInstr).Name);
+        }
+        if (noSuspend == null) { return false; }
+        if (ins is VCallInstr || ins is CallIndirectInstr) { return true; }
+        if (ins is CallInstr) {
+            string fn = (ins as CallInstr).Func;
+            if (noSuspend.IsNoSuspend(fn) || IrNoSuspendTable.IsKnownNoSuspendCallee(fn)) { return false; }
+            return true;
+        }
+        return false;
+    }
+
     public static bool IsSuspendOrSyncBarrier(IrInstr ins) {
         if (!(ins is BuiltinInstr)) { return false; }
         string nm = (ins as BuiltinInstr).Name;
@@ -33,12 +56,16 @@ public static class IrSuspendLiveness {
     }
 
     public static bool HasAnySuspend(IrFunction f) {
+        return IrSuspendLiveness.HasAnySuspend(f, null);
+    }
+
+    public static bool HasAnySuspend(IrFunction f, NoSuspendTable noSuspend) {
         int bi = 0;
         while (bi < f.BlockCount) {
             IrBlock blk = f.Blocks[bi];
             int ii = 0;
             while (ii < blk.InstrCount) {
-                if (IrSuspendLiveness.IsSuspendBuiltin(blk.Instrs[ii])) { return true; }
+                if (IrSuspendLiveness.MaySuspend(blk.Instrs[ii], noSuspend)) { return true; }
                 ii = ii + 1;
             }
             bi = bi + 1;
@@ -47,13 +74,17 @@ public static class IrSuspendLiveness {
     }
 
     public static bool LoopHasSuspend(IrFunction f, bool[] inLoop) {
+        return IrSuspendLiveness.LoopHasSuspend(f, inLoop, null);
+    }
+
+    public static bool LoopHasSuspend(IrFunction f, bool[] inLoop, NoSuspendTable noSuspend) {
         int b = 0;
         while (b < f.BlockCount) {
             if (inLoop[b]) {
                 IrBlock blk = f.Blocks[b];
                 int ii = 0;
                 while (ii < blk.InstrCount) {
-                    if (IrSuspendLiveness.IsSuspendOrSyncBarrier(blk.Instrs[ii])) { return true; }
+                    if (IrSuspendLiveness.MaySuspend(blk.Instrs[ii], noSuspend)) { return true; }
                     ii = ii + 1;
                 }
             }
@@ -64,7 +95,11 @@ public static class IrSuspendLiveness {
 
     // 把跨挂起位点存活的全部寄存器置 `esc[r] = true`。位图采用 16 bit/int（规避 packed i32[] 符号位）。
     public static void MarkLiveAcrossSuspend(IrFunction f, bool[] esc) {
-        if (!IrSuspendLiveness.HasAnySuspend(f)) { return; }
+        IrSuspendLiveness.MarkLiveAcrossSuspend(f, esc, null);
+    }
+
+    public static void MarkLiveAcrossSuspend(IrFunction f, bool[] esc, NoSuspendTable noSuspend) {
+        if (!IrSuspendLiveness.HasAnySuspend(f, noSuspend)) { return; }
         int n = f.BlockCount;
         int rc = f.MaxReg + 2;
         int rw = (rc + 15) / 16;
@@ -94,8 +129,8 @@ public static class IrSuspendLiveness {
 
         b = 0;
         while (b < n) {
-            if (IrSuspendLiveness._blockHasSuspend(f.Blocks[b])) {
-                IrSuspendLiveness._scanSuspendBlock(f.Blocks[b], b, rc, rw, ec, excStart, excEnd, excHandler, liveIn, liveOut, esc);
+            if (IrSuspendLiveness._blockHasSuspend(f.Blocks[b], noSuspend)) {
+                IrSuspendLiveness._scanSuspendBlock(f.Blocks[b], b, rc, rw, ec, excStart, excEnd, excHandler, liveIn, liveOut, esc, noSuspend);
             }
             b = b + 1;
         }
@@ -176,7 +211,7 @@ public static class IrSuspendLiveness {
 
     private static void _scanSuspendBlock(IrBlock blk, int b, int rc, int rw, int ec,
                                           int[] excStart, int[] excEnd, int[] excHandler,
-                                          int[] liveIn, int[] liveOut, bool[] esc) {
+                                          int[] liveIn, int[] liveOut, bool[] esc, NoSuspendTable noSuspend) {
         int[] cur = new int[rw];
         int[] excFloor = new int[rw];
         int baseOff = b * rw;
@@ -196,7 +231,7 @@ public static class IrSuspendLiveness {
             }
             int wf = 0;
             while (wf < rw) { cur[wf] = cur[wf] | excFloor[wf]; wf = wf + 1; }
-            if (IrSuspendLiveness.IsSuspendBuiltin(ins)) {
+            if (IrSuspendLiveness.MaySuspend(ins, noSuspend)) {
                 IrSuspendLiveness._flushBitsToEsc(cur, rw, esc);
             }
             int nr = ins.ReadCount();
@@ -212,10 +247,10 @@ public static class IrSuspendLiveness {
         }
     }
 
-    private static bool _blockHasSuspend(IrBlock blk) {
+    private static bool _blockHasSuspend(IrBlock blk, NoSuspendTable noSuspend) {
         int i = 0;
         while (i < blk.InstrCount) {
-            if (IrSuspendLiveness.IsSuspendBuiltin(blk.Instrs[i])) { return true; }
+            if (IrSuspendLiveness.MaySuspend(blk.Instrs[i], noSuspend)) { return true; }
             i = i + 1;
         }
         return false;
