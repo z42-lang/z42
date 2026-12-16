@@ -128,3 +128,22 @@ void test_grow_beyond_initial_capacity() {
     Assert.True(r.Has("cmd0"));
     Assert.True(r.Has("cmd9"));
 }
+
+[Test]
+void test_resolution_constructor_and_factories_preserve_outcomes() {
+    var path = new string[]{ "build" };
+    var failure = new CommandResolution(2, path, null, "usage", "bad argument");
+    Assert.True(failure.IsUnknown());
+    Assert.Equal("build", failure.Path()[0]);
+    Assert.Equal("usage", failure.HelpText());
+    Assert.Equal("bad argument", failure.ErrorMessage());
+    var help = CommandResolution.Help("options");
+    Assert.True(help.IsHelp());
+    Assert.Equal("options", help.HelpText());
+    Assert.Equal("", help.ErrorMessage());
+    Assert.True(help.Result() == null);
+    var version = new CommandResolution(3, path, null, "", "");
+    Assert.True(version.IsVersion());
+    var invalid = new CommandResolution(4, path, null, "", "");
+    Assert.False(invalid.IsMatch() || invalid.IsHelp() || invalid.IsUnknown() || invalid.IsVersion());
+}
