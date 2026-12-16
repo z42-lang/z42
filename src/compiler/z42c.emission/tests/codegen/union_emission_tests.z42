@@ -772,3 +772,23 @@ void test_instance_union_body_rejects_erased_calls_and_method_groups() {
         "group.z42", null, null);
     Assert.True(group.DiagMsgs()[0].Contains("this union function needs concrete type arguments"));
 }
+
+[Test]
+void test_union_switch_masks_snapshot_once_per_switch() {
+    string source = "union U { End, Pair(string), Other } "
+        + "int Read(U u) => u switch { U.End => 0, U.Pair(_) => 1, U.Other => 2 }; "
+        + "void Check(U u) { switch (u) { case U.End: break; case U.Pair(_): break; default: break; } }";
+    var result = IrDump.BuildModuleD(source, "union.z42", null, null);
+    Assert.Equal(0, result.ErrorCount);
+    int masks = 0;
+    for (int f = 0; f < result.Module.FuncCount; f = f + 1) {
+        IrFunction fn = result.Module.Functions[f];
+        for (int b = 0; b < fn.BlockCount; b = b + 1) {
+            IrBlock block = fn.Blocks[b];
+            for (int i = 0; i < block.InstrCount; i = i + 1) {
+                if (block.Instrs[i] is BitAndInstr) { masks = masks + 1; }
+            }
+        }
+    }
+    Assert.Equal(2, masks);
+}

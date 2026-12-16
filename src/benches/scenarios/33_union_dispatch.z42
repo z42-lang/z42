@@ -1,0 +1,37 @@
+// tier: full
+// Wide tag dispatch, with a repeated tag and a guard. Expected sum is 1800000.
+namespace Bench.UnionDispatch;
+
+using Std.IO;
+
+union Token { End, Space, Name, Number, Plus, Minus, Text(string), Other }
+
+int Score(Token token, bool allow) {
+    return token switch {
+        Token.End => 1,
+        Token.Space => 2,
+        Token.Name => 3,
+        Token.Number => 4,
+        Token.Plus => 5,
+        Token.Minus => 6,
+        Token.Text(_) if allow => 7,
+        Token.Text(_) => 0,
+        Token.Other => 8,
+    };
+}
+
+void Main() {
+    var tokens = new Token[8];
+    tokens[1] = Token.Space;
+    tokens[2] = Token.Name;
+    tokens[3] = Token.Number;
+    tokens[4] = Token.Plus;
+    tokens[5] = Token.Minus;
+    tokens[6] = Token.Text("hello");
+    tokens[7] = Token.Other;
+    int sum = 0;
+    for (int i = 0; i < 400000; i = i + 1) {
+        sum = sum + Score(tokens[i % 8], i >= 0);
+    }
+    Console.WriteLine(sum.ToString());
+}

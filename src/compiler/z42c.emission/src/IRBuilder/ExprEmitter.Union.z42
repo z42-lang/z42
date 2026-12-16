@@ -27,9 +27,21 @@ public sealed partial class ExprEmitter {
         return this._materializeUnion(parts, type, layout, storage);
     }
 
-    internal TypedReg _emitUnionTagMatch(TypedReg packed, Z42Type type, UnionStorageLayout layout, int tag) {
+    // The switch snapshot dominates every arm. Payload subpatterns use their own subject.
+    internal TypedReg _switchUnionTag(TypedReg packed, Z42Type type, int count) {
+        if (count < 2 || UnionCaseSymbol.UnionOf(type) == null) { return null; }
+        type = this._ctx.ConcreteUnionType(type);
+        UnionStorageLayout layout = UnionStorageLayout.For(type);
+        if (layout == null || !layout.SupportsInlineStorage()) { return null; }
+        return this._unionTag(packed, type, layout);
+    }
+
+    internal TypedReg _unionTag(TypedReg packed, Z42Type type, UnionStorageLayout layout) {
         TypedReg word = layout.Size > 8 ? this._readUnionCell(packed, type, layout, 0) : packed;
-        TypedReg actual = this._unionMask(word, layout.TagBytes);
+        return this._unionMask(word, layout.TagBytes);
+    }
+
+    internal TypedReg _emitUnionTagMatch(TypedReg actual, int tag) {
         TypedReg result = this._ctx.Alloc(IrType.Bool);
         this._ctx.Emit(new EqInstr(result, actual, this._unionI64((long)tag)));
         return result;
