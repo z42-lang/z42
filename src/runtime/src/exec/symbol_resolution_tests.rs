@@ -380,6 +380,26 @@ fn entry_inline_union() -> std::pin::Pin<Box<VmContext>> {
 }
 
 #[test]
+fn boxed_union_array_element_is_a_typed_snapshot() {
+    use crate::exec::ops::{check_untyped_store, elem_get_boxed, object::array};
+    let vm = entry_inline_union();
+    let _heap = crate::gc::ambient::HeapGuard::enter(vm.heap());
+    let elem = crate::object::ElemType::intern("$union.Choice");
+    let Value::Array(arr) = array::array_new::<fn() -> u32>(
+        &vm, &Value::I64(2), 0, elem, false, None, None, None,
+    ).unwrap() else { panic!() };
+    arr.borrow().write_inline_union_encoded(0, &[1, 42, 0, 0]).unwrap();
+    let saved = elem_get_boxed(&vm, &arr, 0).unwrap();
+    arr.borrow().write_inline_union_encoded(0, &[0; 4]).unwrap();
+    assert!(check_untyped_store(&vm, &arr.borrow(), &Value::Null).is_err());
+    assert!(check_untyped_store(&vm, &arr.borrow(), &Value::I64(1)).is_err());
+    check_untyped_store(&vm, &arr.borrow(), &saved).unwrap();
+    crate::object::try_store_array_element(vm.heap(), &arr, 1, &saved).unwrap();
+    assert_eq!(arr.borrow().struct_elem(0).unwrap().0, [0; 4]);
+    assert_eq!(arr.borrow().struct_elem(1).unwrap().0, [1, 42, 0, 0]);
+}
+
+#[test]
 fn entry_only_nested_union_field_in_a_frame() {
     use crate::exec::ops::{object::union_struct, structs};
     let vm = entry_inline_union();

@@ -17,6 +17,23 @@ union Other {
     Empty,
 }
 
+void CheckBoxed() {
+    var packed = new Tiny[] { Tiny.Bytes(11, 31), Tiny.Empty };
+    object snapshot = packed.GetValue(0);
+    packed[0] = Tiny.Empty;
+    packed.SetValue(snapshot, 1);
+    Assert.True(packed[1] is Tiny.Bytes(11, 31));
+
+    var values = new Wide[] { Wide.Pair(19L, 23), Wide.Empty };
+    Array wide = values;
+    Array wrong = new Other[] { Other.Pair(19L, 23) };
+    object other = wrong.GetValue(0);
+    Assert.Throws("InvalidCastException", () => wide.SetValue(other, 1));
+    Assert.True(values[1] is Wide.Empty);
+    wide.SetValue(wide.GetValue(0), 1);
+    Assert.True(values[1] is Wide.Pair(19L, 23));
+}
+
 void CheckPacked() {
     var values = new Tiny[4];
     Assert.True(values[0] is Tiny.Empty);
@@ -71,6 +88,7 @@ void CheckWide() {
 }
 
 void Main() {
+    CheckBoxed();
     CheckPacked();
     CheckWide();
 }

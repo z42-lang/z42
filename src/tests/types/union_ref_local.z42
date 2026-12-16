@@ -1,0 +1,29 @@
+union Small { Empty, Number(int) }
+union Large { Empty, Pair(int, int), Value(string) }
+
+void SetSmall(ref Small value) { value = Small.Number(42); }
+void SetLarge(ref Large value) { value = Large.Value("updated"); }
+void Replace(ref Large value) {
+    var fresh = Large.Value("fresh");
+    value = fresh;
+    fresh = Large.Empty;
+}
+
+void Forward(ref Large value) { SetLarge(ref value); }
+void Main() {
+    Small empty;
+    SetSmall(ref empty);
+    Assert.True(empty is Small.Number(42));
+    Small count = Small.Empty;
+    SetSmall(ref count);
+    Assert.True(count is Small.Number(42));
+    Large item = Large.Pair(1, 2);
+    var copy = item;
+    Forward(ref item);
+    GC.Collect();
+    Assert.True(item is Large.Value("updated"));
+    Assert.True(copy is Large.Pair(1, 2));
+    Replace(ref item);
+    GC.Collect();
+    Assert.True(item is Large.Value("fresh"));
+}

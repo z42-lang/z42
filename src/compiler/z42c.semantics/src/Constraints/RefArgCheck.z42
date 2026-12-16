@@ -22,7 +22,7 @@ public static class RefArgCheck {
         bool paramRef = sig.IsRefParam(i);
         bool argRef = args[i] is BoundRefArg;
         if (paramRef && argRef) {
-            RefArgCheck.CheckStorage(tc, args[i] as BoundRefArg, sig.ParamTypes[i], false);
+            RefArgCheck.CheckSlot(tc, args, i, sig.ParamTypes[i]);
             return;
         }
         if (!paramRef && !argRef) { return; }
@@ -42,9 +42,28 @@ public static class RefArgCheck {
         int i = 0;
         while (i < args.Length && i < sig.ParamCount) {
             if (sig.IsRefParam(i) && args[i] is BoundRefArg) {
-                RefArgCheck.CheckStorage(tc, args[i] as BoundRefArg, sig.ParamTypes[i], false);
+                RefArgCheck.CheckSlot(tc, args, i, sig.ParamTypes[i]);
             }
             i = i + 1;
+        }
+    }
+
+    private static void CheckSlot(TypeChecker tc, BoundExpr[] args, int i, Z42Type type) {
+        var arg = args[i] as BoundRefArg;
+        RefArgCheck.CheckStorage(tc, arg, type, false);
+        if (UnionCaseSymbol.UnionOf(type) == null) { return; }
+        var local = arg.Inner as BoundIdent;
+        if (local == null || arg.IsVarDecl || arg.IsDiscard) {
+            tc._diags.Error(DiagnosticCodes.UnsupportedSyntax, "a ref union requires an existing local variable", arg.Span);
+            return;
+        }
+        // A packed register copies out on return, while wide values share frame storage.
+        for (int j = 0; j < i; j = j + 1) {
+            var previous = args[j] as BoundRefArg;
+            if (previous != null && previous.Inner is BoundIdent prior && prior.Name == local.Name) {
+                tc._diags.Error(DiagnosticCodes.UnsupportedSyntax, "cannot pass the same union local twice by ref", arg.Span);
+                return;
+            }
         }
     }
 

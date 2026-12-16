@@ -42,6 +42,9 @@ fn obj_get_type_impl(ctx: &VmContext, this: &Value) -> Result<Value> {
         }
         // add-struct-object-boxing → unify Phase 2 R3: 装箱值类型（struct 或基元）→ 其**精确类型**
         // （type_desc.name：struct 类型 / 基元 wrapper 如 Std.Int64——两者统一为 BoxedStruct）。
+        Value::BoxedStruct(b) if b.type_desc().name.starts_with("$union.") => {
+            Ok(make_type_from_name(ctx, &b.type_desc().name["$union.".len()..]))
+        }
         Value::BoxedStruct(b) => Ok(instance_type(ctx, b.clone_type_desc(), b.type_args())),
         // 未装箱裸基元 → canonical stdlib 类（I64→Std.Int32；装箱后走上面精确类）。
         v @ (Value::I64(_) | Value::F64(_) | Value::Bool(_) | Value::Char(_)) => {

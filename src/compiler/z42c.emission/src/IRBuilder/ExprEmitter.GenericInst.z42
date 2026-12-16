@@ -241,6 +241,7 @@ public sealed partial class ExprEmitter {
     // 算不出实例化身份（内建类 / 跨包泛型 / 开放泛型）→ 回落 AST 名，那正是 `TypeName`
     // 当初存在的理由（`ResolveType` 得 Unknown → `<unknown>` 会失配）。
     internal string _typeTestName(Z42Type resolved, string astName) {
+        if (UnionCaseSymbol.UnionOf(resolved) != null) { return PackedUnion.ValueStorageName(resolved); }
         if (resolved is Z42GenericParamType) {
             string pn = this._typeParamTestName(resolved);
             if (pn != "") { return pn; }

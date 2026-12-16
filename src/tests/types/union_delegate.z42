@@ -1,0 +1,29 @@
+union Flag { Off, On(int) }
+union Message<T> { None, Some(T), Pair(long, long) }
+union Other { Off, On(int) }
+
+Flag Echo(Flag value) => value;
+Message<string> Copy(Message<string> value) => value;
+class Reader {
+    internal bool Check(Message<string> value) => value is Message.Some("ok");
+}
+
+void Main() {
+    (Flag) -> Flag echo = Echo;
+    Assert.True(echo(Flag.On(7)) is Flag.On(7));
+    (Message<string>) -> Message<string> copy = Copy;
+    var value = Message<string>.Some("ok");
+    var saved = copy(value);
+    value = Message<string>.None;
+    GC.Collect();
+    Assert.True(saved is Message.Some("ok"));
+    var reader = new Reader();
+    (Message<string>) -> bool check = reader.Check;
+    Assert.True(check(saved));
+    (Message<string>) -> Message<string> lambda = (Message<string> x) => x;
+    var pair = lambda(Message<string>.Pair(3L, 9L));
+    Assert.True(pair is Message.Pair(3L, 9L));
+    Assert.True(typeof(Flag) != typeof(Other));
+    Assert.Equal("Flag", typeof(Flag).Name);
+    Assert.True(typeof(Message<int>) != typeof(Message<string>));
+}

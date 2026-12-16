@@ -537,14 +537,7 @@ public sealed class FunctionEmitter {
         fe2.SeedMethodTp(this._ctx.MethodTpNames, this._ctx.MethodTpCount);
         IrFunction lf = fe2.EmitLambdaLifted(lifted, synth);
         this._gen.AddLifted(lf);
-        TypedReg[] caps = new TypedReg[lfn.CaptureCount];
-        int ci = 0;
-        while (ci < lfn.CaptureCount) {
-            string cn = lfn.Captures[ci].Name;
-            int _sl0 = this._ctx.Locals.Find(cn); if (_sl0 >= 0) { caps[ci] = this._ctx.Locals.ValAt(_sl0) as TypedReg; }
-            else { TypedReg ph = this._ctx.Alloc(IrType.Ref); this._ctx.Emit(new ConstNullInstr(ph)); caps[ci] = ph; }
-            ci = ci + 1;
-        }
+        TypedReg[] caps = this._expr._emitCaptures(lfn.Captures, lfn.CaptureCount);
         TypedReg clos = this._ctx.Alloc(IrType.Ref);
         this._ctx.Emit(new MkClosInstr(clos, lifted, caps, lfn.CaptureCount));
         this._ctx.Locals.Put(lfn.Name, clos);
