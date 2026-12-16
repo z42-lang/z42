@@ -62,21 +62,21 @@ public static class MonitorNative {
     public static extern async bool ReleaseAndWait(object monitor, long timeoutMs);
     /// 异步非阻塞获取 monitor：无争用零分配直过，有争用挂起当前任务而非阻塞载体线程。
     public static async void EnterAsync(object monitor) {
-        while (!TryEnterOrWait(monitor)) {
+        while (!await TryEnterOrWait(monitor)) {
         }
     }
     /// 异步非阻塞条件等待：原子释放 → 挂起等信号或超时 → 在取消屏蔽下重新获锁后返回。
     public static async bool WaitAsync(object monitor, long timeoutMs = -1) {
         bool signaled = false;
         try {
-            signaled = ReleaseAndWait(monitor, timeoutMs);
+            signaled = await ReleaseAndWait(monitor, timeoutMs);
         } finally {
-            bool prev = TaskNative.CancelShieldPush();
+            bool prev = TaskNative.CancelShieldEnter();
             try {
-                while (!TryEnterOrWait(monitor)) {
+                while (!await TryEnterOrWait(monitor)) {
                 }
             } finally {
-                TaskNative.CancelShieldPop(prev);
+                TaskNative.CancelShieldExit(prev);
             }
         }
         return signaled;
