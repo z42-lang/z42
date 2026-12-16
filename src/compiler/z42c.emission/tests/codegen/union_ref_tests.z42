@@ -26,3 +26,22 @@ void test_union_ref_requires_direct_dispatch_and_value_storage() {
         Assert.True(result.DiagMsgs()[0].Contains("E0501"));
     }
 }
+
+[Test]
+void test_generic_union_exports_require_fixed_storage() {
+    string prefix = "public union U<T> { Empty, Item(T) } ";
+    var direct = IrDump.BuildModuleD(prefix
+        + "public T Reset<T>(ref U<string> dst, T next) { dst = U<string>.Empty; return next; } "
+        + "public U<int> Copy<T>(U<int> src, T tag) => src;",
+        "fixed.z42", null, null);
+    Assert.Equal(0, direct.ErrorCount);
+    foreach (var member in new string[] {
+        "public void Reset<T>(ref U<T> dst) {}",
+        "public void Mix<T>(ref U<int> dst, U<T> src) {}",
+        "public class C { public virtual void Reset<T>(ref U<int> dst, T tag) {} }"
+    }) {
+        var result = IrDump.BuildModuleD(prefix + member, "unsupported.z42", null, null);
+        Assert.True(result.ErrorCount > 0);
+        Assert.True(result.DiagMsgs()[0].Contains("E0501"));
+    }
+}
