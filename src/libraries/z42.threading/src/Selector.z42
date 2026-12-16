@@ -6,14 +6,18 @@ internal abstract class SelectArmNode {
     internal abstract int    ArmCaseId();
     internal abstract object ArmMonitor();
     internal abstract bool   TryClaim();
+    internal virtual void    BeginRecvWait() {}
+    internal virtual void    EndRecvWait() {}
 }
 
 internal sealed class RecvArmNode<T> : SelectArmNode {
     private readonly SelectRecv<T> _arm;
     internal RecvArmNode(SelectRecv<T> arm) { this._arm = arm; }
-    internal override int    ArmCaseId()  { return this._arm.CaseId; }
-    internal override object ArmMonitor() { return this._arm.ArmMonitor(); }
-    internal override bool   TryClaim()   { return this._arm.TryClaim(); }
+    internal override int    ArmCaseId()     { return this._arm.CaseId; }
+    internal override object ArmMonitor()    { return this._arm.ArmMonitor(); }
+    internal override bool   TryClaim()      { return this._arm.TryClaim(); }
+    internal override void   BeginRecvWait() { this._arm.BeginRecvWait(); }
+    internal override void   EndRecvWait()   { this._arm.EndRecvWait(); }
 }
 
 internal sealed class SendArmNode<T> : SelectArmNode {
@@ -59,6 +63,14 @@ public sealed class SelectRecv<T> {
 
     internal object ArmMonitor() {
         return this._ch.MonitorHandle;
+    }
+
+    internal void BeginRecvWait() {
+        this._ch.BeginSelectRecvWait();
+    }
+
+    internal void EndRecvWait() {
+        this._ch.EndSelectRecvWait();
     }
 
     internal bool TryClaim() {
@@ -211,13 +223,38 @@ public sealed class Selector {
 
         while (true) {
             TaskNative.CancelThrowIfRequested();
-            this._snapshotEpochs(mons, epochs, n);
             int hit = this._tryClaimFair(n);
             if (hit >= 0) {
                 return hit;
             }
-            long earliestTimer = this._earliestTimerDeadline();
-            await TaskNative.WaitSignals(mons, epochs, earliestTimer);
+            this._beginRecvWaits(n);
+            try {
+                this._snapshotEpochs(mons, epochs, n);
+                hit = this._tryClaimFair(n);
+                if (hit >= 0) {
+                    return hit;
+                }
+                long earliestTimer = this._earliestTimerDeadline();
+                await TaskNative.WaitSignals(mons, epochs, earliestTimer);
+            } finally {
+                this._endRecvWaits(n);
+            }
+        }
+    }
+
+    private void _beginRecvWaits(int n) {
+        int i = 0;
+        while (i < n) {
+            this._arms[i].BeginRecvWait();
+            i = i + 1;
+        }
+    }
+
+    private void _endRecvWaits(int n) {
+        int i = 0;
+        while (i < n) {
+            this._arms[i].EndRecvWait();
+            i = i + 1;
         }
     }
 

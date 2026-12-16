@@ -476,6 +476,7 @@ impl TaskRuntime {
                 return Err(anyhow::Error::msg(report));
             }
             self.poll_timers();
+            let can_drain_cbs = self.drain_fired_callbacks(ctx, module);
 
             let root_ready = self.wait_slots.ready(root_slot_id);
 
@@ -519,8 +520,29 @@ impl TaskRuntime {
 
             // Nothing ready right now: park at GC safepoint until either a ready task is enqueued,
             // a timer fires, or the root slot settles.
-            self.wait_for_activity(ctx, root_slot_id);
+            self.wait_for_activity(ctx, root_slot_id, can_drain_cbs);
         }
+    }
+
+    /// Drive any queued cancellation callbacks triggered asynchronously (e.g. `CancelAfter`).
+    /// Returns `false` only when callbacks are pending but no managed drainer exists in `module`,
+    /// so wait loops avoid busy-spinning in bare runtime unit tests.
+    fn drain_fired_callbacks(&self, ctx: &VmContext, module: &Module) -> bool {
+        const DRAIN_FN: &str = "Std.Threading.Cancellation.DrainFiredCallbacks$0";
+        if !self.has_pending_callbacks() {
+            return true;
+        }
+        let lazy_holder;
+        let func = if let Some((_, f)) = module.function_row(DRAIN_FN) {
+            f
+        } else if let Some(lazy) = ctx.loader().try_lookup_function(DRAIN_FN) {
+            lazy_holder = lazy;
+            &*lazy_holder
+        } else {
+            return false;
+        };
+        let _ = crate::exec::invoke(ctx, module, func, &[]);
+        true
     }
 
     /// Synchronous bridge for `sync <task>` / `Task.BlockOn(task)`.
@@ -536,6 +558,7 @@ impl TaskRuntime {
             loop {
                 crate::exec::stack_guard::ensure_running(ctx).map_err(anyhow::Error::msg)?;
                 self.poll_timers();
+                let can_drain_cbs = self.drain_fired_callbacks(ctx, module);
                 let done = self
                     .tasks
                     .with(target_task_id, |r| is_terminal_status(r.status))
@@ -547,7 +570,7 @@ impl TaskRuntime {
                     self.run_task_quantum(ctx, module, tid)?;
                     continue;
                 }
-                self.wait_for_task_or_activity(ctx, target_task_id);
+                self.wait_for_task_or_activity(ctx, target_task_id, can_drain_cbs);
             }
         })();
         ctx.exec().set_current_task_id(saved_task);
@@ -571,6 +594,7 @@ impl TaskRuntime {
             && monotonic_ns() < grace_deadline
         {
             self.poll_timers();
+            let _ = self.drain_fired_callbacks(ctx, module);
             if let Some(tid) = self.ready.next(ctx.exec()) {
                 if self.run_task_quantum(ctx, module, tid).is_err() {
                     // run_task_quantum published the fatal report. Restore the carrier below.
@@ -583,15 +607,24 @@ impl TaskRuntime {
         ctx.exec().set_current_task_id(saved_task);
     }
 
-    fn wait_for_activity(&self, ctx: &VmContext, root_slot_id: u64) {
-        let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
-        self.ready.wait_if_idle(|| self.wait_slots.ready(root_slot_id));
-    }
-
-    fn wait_for_task_or_activity(&self, ctx: &VmContext, target_task_id: u64) {
+    fn wait_for_activity(&self, ctx: &VmContext, root_slot_id: u64, can_drain_cbs: bool) {
         let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
         self.ready.wait_if_idle(|| {
-            self.tasks.with(target_task_id, |r| is_terminal_status(r.status)).unwrap_or(true)
+            self.wait_slots.ready(root_slot_id)
+                || (can_drain_cbs && self.has_pending_callbacks())
+        });
+    }
+
+    fn wait_for_task_or_activity(
+        &self,
+        ctx: &VmContext,
+        target_task_id: u64,
+        can_drain_cbs: bool,
+    ) {
+        let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
+        self.ready.wait_if_idle(|| {
+            (can_drain_cbs && self.has_pending_callbacks())
+                || self.tasks.with(target_task_id, |r| is_terminal_status(r.status)).unwrap_or(true)
         });
     }
 }

@@ -49,8 +49,7 @@
 //! - 没有 sender / receiver 分离句柄：谁拿到通道谁都能收发，也就没有「最后一个 sender 析构
 //!   即自动断开」——只有显式 Close() 能让接收方收工。
 //! - 无界通道没有内存上限：生产快于消费就一直扩容。要背压就用有界构造器。
-//! - 会合通道（capacity == 0）上已经阻塞的 Send 不会被 Close() 唤醒：那个值必须被某个
-//!   接收者取走，Send 才会返回，否则该线程一直挂着。关闭会合通道前要先确保在途的值有人接。
+//! - 会合通道（capacity == 0）上阻塞等待配对的 Send 在 Close() 时会被唤醒并抛 ChannelDisconnectedException。
 //!
 //! 定时器：
 //!
@@ -78,7 +77,9 @@ public class Thread {
     /// @param action 只能是无参无返回的 Action——不能带参数、不能返回值。
     public static Thread Start(Action action) {
         long slot = ThreadNative.Spawn(action);
-        return new Thread(slot);
+        Thread t = new Thread(slot);
+        ThreadNative.Track(t, slot);
+        return t;
     }
 
     /// 阻塞直到 worker 结束。

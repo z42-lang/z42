@@ -454,3 +454,55 @@ async void test_completed_detached_handle_keeps_its_failure() {
     try { await task; } catch (InvalidOperationException err) { message = err.Message; }
     Assert.Equal("detached failure", message);
 }
+
+[Test]
+async void test_task_local_with_does_not_clobber_other_slots() {
+    var other = new TaskLocal<string>();
+    Locals.Name.Value = "outer";
+    other.Value = "initial";
+    {
+        using var g = Locals.Name.With("inner");
+        other.Value = "mutated-inside";
+        Assert.Equal("inner", await ReadName());
+        Assert.Equal("mutated-inside", other.Value);
+    }
+    Assert.Equal("outer", Locals.Name.Value);
+    Assert.Equal("mutated-inside", other.Value);
+
+    var fresh = new TaskLocal<string>();
+    {
+        using var g = fresh.With("temp");
+        other.Value = "mutated-again";
+        Assert.Equal("temp", fresh.Value);
+    }
+    Assert.True(fresh.Value == null);
+    Assert.Equal("mutated-again", other.Value);
+}
+
+[Test]
+async void test_cancel_after_drives_registered_callback_automatically() {
+    var src = new CancellationSource();
+    var fired = new TaskPromise<int>();
+    using var b = Cancellation.Bind(src);
+    using var reg = Cancellation.Register(() => {
+        fired.TrySetResult(7);
+    });
+    src.CancelAfter(15);
+    {
+        using var shield = Cancellation.Shield();
+        Assert.Equal(7, await fired.Task);
+    }
+}
+
+[Test]
+void test_cancellation_callback_exception_is_isolated_and_does_not_abort_others() {
+    var src = new CancellationSource();
+    int[] ran = new int[1];
+    using var b = Cancellation.Bind(src);
+    using var r1 = Cancellation.Register(() => { ran[0] = ran[0] + 1; });
+    using var r2 = Cancellation.Register(() => { throw new InvalidOperationException("cb-boom"); });
+    using var r3 = Cancellation.Register(() => { ran[0] = ran[0] + 10; });
+    src.Cancel();
+    Assert.Equal(11, ran[0]);
+    Assert.True(Cancellation.IsRequested);
+}

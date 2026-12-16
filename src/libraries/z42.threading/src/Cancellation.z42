@@ -145,7 +145,12 @@ public static class Cancellation {
                 MonitorNative.Exit(Cancellation._cbLock);
             }
             if (cb != null) {
-                cb();
+                try {
+                    cb();
+                } catch (Exception ex) {
+                    try { RuntimeErrorLog.Write("Cancellation: callback threw: " + ex.Message); }
+                    catch (Exception e) {}
+                }
             }
         }
     }

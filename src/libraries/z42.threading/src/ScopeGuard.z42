@@ -37,11 +37,11 @@ public sealed class ScopeGuard : IDisposable {
         return new ScopeGuard(3, prevNodeId, sourceNodeId, boundNodeId, null, false);
     }
 
-    internal static ScopeGuard ForTaskLocal(object prevSnapshot) {
-        return new ScopeGuard(4, 0, 0, 0, prevSnapshot, false);
+    internal static ScopeGuard ForTaskLocal(long key, bool hadPrev, object prevValue) {
+        return new ScopeGuard(4, key, 0, 0, prevValue, hadPrev);
     }
 
-    /// 退出作用域时幂等恢复进入前的超时、取消屏蔽、取消节点绑定或 `TaskLocal` 快照。
+    /// 退出作用域时幂等恢复进入前的超时、取消屏蔽、取消节点绑定或 `TaskLocal` 槽位。
     public void Dispose() {
         int k = this._kind;
         if (k == 0) { return; }
@@ -53,9 +53,18 @@ public sealed class ScopeGuard : IDisposable {
         } else if (k == 3) {
             TaskNative.CancelBindExit(this._a, this._b, this._c);
         } else if (k == 4) {
-            object snap = this._obj;
+            long key = this._a;
+            bool hadPrev = this._flag;
+            object prevVal = this._obj;
             this._obj = null;
-            TaskNative.SetLocals(snap);
+            object raw = TaskNative.GetLocals();
+            TaskLocalSnap cur = raw == null ? null : (TaskLocalSnap)raw;
+            TaskLocalSnap next = hadPrev
+                ? TaskLocalSnap.PutCow(cur, key, prevVal)
+                : TaskLocalSnap.RemoveCow(cur, key);
+            if ((object)next != raw) {
+                TaskNative.SetLocals(next);
+            }
         }
     }
 }

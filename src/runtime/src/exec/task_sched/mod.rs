@@ -50,6 +50,7 @@ pub(crate) struct TaskRuntime {
     active_detached: AtomicUsize,
     timers: Arc<TimerDriver>,
     fired_callbacks: Mutex<VecDeque<i64>>,
+    has_fired_callbacks: std::sync::atomic::AtomicBool,
 }
 
 impl Default for TaskRuntime {
@@ -98,6 +99,7 @@ impl TaskRuntime {
             active_detached: AtomicUsize::new(0),
             timers: Arc::new(TimerDriver::new()),
             fired_callbacks: Mutex::new(VecDeque::new()),
+            has_fired_callbacks: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -134,11 +136,17 @@ impl TaskRuntime {
 
     fn deliver_cancellation(&self, work: cancel::Cascade) -> Vec<i64> {
         // Publish callbacks before waking tasks. Release the queue lock before re-entry.
-        if !work.callbacks.is_empty() {
-            self.fired_callbacks.lock().extend(work.callbacks.iter().copied());
+        let has_cbs = !work.callbacks.is_empty();
+        if has_cbs {
+            let mut q = self.fired_callbacks.lock();
+            q.extend(work.callbacks.iter().copied());
+            self.has_fired_callbacks.store(true, Ordering::Release);
         }
         for slot_id in work.slots {
             self.win_wait_slot(slot_id, WAIT_CANCELED, 0);
+        }
+        if has_cbs {
+            self.ready.publish(None);
         }
         self.cancellation.reclaim_retired(work.retired);
         work.callbacks
@@ -146,7 +154,17 @@ impl TaskRuntime {
 
     /// Pop one queued managed cancellation callback ID (`0` when empty).
     pub(crate) fn pop_fired_callback(&self) -> i64 {
-        self.fired_callbacks.lock().pop_front().unwrap_or(0)
+        let mut q = self.fired_callbacks.lock();
+        let next = q.pop_front().unwrap_or(0);
+        if q.is_empty() {
+            self.has_fired_callbacks.store(false, Ordering::Release);
+        }
+        next
+    }
+
+    #[inline]
+    pub(super) fn has_pending_callbacks(&self) -> bool {
+        self.has_fired_callbacks.load(Ordering::Acquire)
     }
 
     #[inline]

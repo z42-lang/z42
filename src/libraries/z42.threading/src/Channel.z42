@@ -61,6 +61,10 @@ public class Channel<T> {
             long mine = this._enqueue(v);
             if (this._cap == 0) {
                 while (this._taken < mine) {
+                    if (this._closed) {
+                        this._dequeue();
+                        throw new ChannelDisconnectedException("channel closed");
+                    }
                     MonitorNative.Wait(this._mon);
                 }
             }
@@ -149,6 +153,26 @@ public class Channel<T> {
     }
 
     internal object MonitorHandle => this._mon;
+
+    internal void BeginSelectRecvWait() {
+        if (this._cap != 0) { return; }
+        MonitorNative.Enter(this._mon);
+        try {
+            this._recvWaiting = this._recvWaiting + 1;
+        } finally {
+            MonitorNative.Exit(this._mon);
+        }
+    }
+
+    internal void EndSelectRecvWait() {
+        if (this._cap != 0) { return; }
+        MonitorNative.Enter(this._mon);
+        try {
+            this._recvWaiting = this._recvWaiting - 1;
+        } finally {
+            MonitorNative.ExitUnchanged(this._mon);
+        }
+    }
 
     internal int TrySelectRecv(ref T value) {
         int code = 0;
