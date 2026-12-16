@@ -248,6 +248,12 @@ impl TaskRuntime {
                 WAIT_TIMEOUT => StepInput::Thrown(make_timeout_exception(ctx, module)),
                 _ => StepInput::Value(Value::I64(1)),
             },
+            WaitKind::MonitorWait { ready_value, .. } => match winner {
+                WAIT_CANCELED => StepInput::Thrown(make_canceled_exception(ctx, module)),
+                WAIT_TIMEOUT if hint == 1 => StepInput::Value(Value::Bool(false)),
+                WAIT_TIMEOUT => StepInput::Thrown(make_timeout_exception(ctx, module)),
+                _ => StepInput::Value(Value::Bool(ready_value)),
+            },
         }
     }
 

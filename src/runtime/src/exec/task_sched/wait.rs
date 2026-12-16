@@ -721,4 +721,131 @@ impl TaskRuntime {
         self.park_task_wait(ctx.heap(), ctx.exec(), slot_id)?;
         Ok(1)
     }
+
+    /// Non-blocking async monitor acquire for tasks: returns `Ok(true)` immediately if the
+    /// monitor is acquired without suspension; otherwise subscribes to `async_entry_waiters`
+    /// and parks the task, resuming with `false` so the caller loops and retries acquisition.
+    pub(crate) fn monitor_try_enter_or_wait(
+        self: &Arc<Self>,
+        ctx: &VmContext,
+        module: &Module,
+        monitor: &crate::object::Monitor,
+        owner: crate::object::ExecOwner,
+    ) -> Result<bool, BuiltinError> {
+        use crate::object::Acquired;
+
+        crate::exec::stack_guard::ensure_running(ctx).map_err(BuiltinError::Internal)?;
+        if let Some(exc) = self.check_pre_wait_cancel_or_timeout(ctx, module) {
+            return Err(BuiltinError::Thrown(exc));
+        }
+
+        match monitor.acquire(owner) {
+            Acquired::Taken => return Ok(true),
+            Acquired::HeldByCaller => {
+                return Err(BuiltinError::Exception {
+                    class: "Std.Threading.LockRecursionException",
+                    message: "Recursive lock acquisition is not allowed: the calling task already holds this lock.".into(),
+                });
+            }
+            Acquired::HeldByAnother => {}
+        }
+
+        let slot_id = self.alloc_id();
+        let (waiter_tid, cancel_nid, ambient_dl) = self.wait_context(ctx.exec());
+        let waker: Arc<dyn MonitorWaker> = Arc::new(SlotMonitorWaker {
+            rt: Arc::downgrade(self),
+            slot_id,
+        });
+        let subscription = Arc::downgrade(&waker);
+        self.wait_slots.insert(
+            slot_id,
+            WaitSlot::new(
+                waiter_tid,
+                WaitKind::MonitorWait {
+                    _waker: waker,
+                    ready_value: false,
+                },
+                cancel_nid,
+            ),
+        );
+
+        match monitor.try_enter_or_subscribe_entry(owner, &subscription) {
+            Acquired::Taken => {
+                drop(self.retire_wait(ctx.heap(), slot_id));
+                return Ok(true);
+            }
+            Acquired::HeldByCaller => {
+                drop(self.retire_wait(ctx.heap(), slot_id));
+                return Err(BuiltinError::Exception {
+                    class: "Std.Threading.LockRecursionException",
+                    message: "Recursive lock acquisition is not allowed: the calling task already holds this lock.".into(),
+                });
+            }
+            Acquired::HeldByAnother => {}
+        }
+
+        self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, ambient_dl);
+        self.park_task_wait(ctx.heap(), ctx.exec(), slot_id)?;
+        Ok(false)
+    }
+
+    /// Atomically release `monitor` and suspend the current task until signaled or `timeout_ms`
+    /// elapses (`timeout_ms < 0` = infinite, `0` = release and return `false` immediately).
+    /// Callers must re-acquire `monitor` after return (even on cancel/timeout if `finally` exits).
+    pub(crate) fn monitor_release_and_wait(
+        self: &Arc<Self>,
+        ctx: &VmContext,
+        module: &Module,
+        monitor: &crate::object::Monitor,
+        owner: crate::object::ExecOwner,
+        timeout_ms: i64,
+    ) -> Result<bool, BuiltinError> {
+        crate::exec::stack_guard::ensure_running(ctx).map_err(BuiltinError::Internal)?;
+        let not_held = || BuiltinError::Exception {
+            class: "Std.Threading.SynchronizationLockException",
+            message: "Object synchronization method was called from an unsynchronized block of code.".into(),
+        };
+
+        if let Some(exc) = self.check_pre_wait_cancel_or_timeout(ctx, module) {
+            monitor.release_and_subscribe_wait(owner, None).map_err(|()| not_held())?;
+            return Err(BuiltinError::Thrown(exc));
+        }
+
+        if timeout_ms == 0 {
+            monitor.release_and_subscribe_wait(owner, None).map_err(|()| not_held())?;
+            return Ok(false);
+        }
+
+        let slot_id = self.alloc_id();
+        let (waiter_tid, cancel_nid, ambient_dl) = self.wait_context(ctx.exec());
+        let waker: Arc<dyn MonitorWaker> = Arc::new(SlotMonitorWaker {
+            rt: Arc::downgrade(self),
+            slot_id,
+        });
+        let subscription = Arc::downgrade(&waker);
+        self.wait_slots.insert(
+            slot_id,
+            WaitSlot::new(
+                waiter_tid,
+                WaitKind::MonitorWait {
+                    _waker: waker,
+                    ready_value: true,
+                },
+                cancel_nid,
+            ),
+        );
+
+        if monitor.release_and_subscribe_wait(owner, Some(&subscription)).is_err() {
+            drop(self.retire_wait(ctx.heap(), slot_id));
+            return Err(not_held());
+        }
+
+        if timeout_ms > 0 {
+            let dl = monotonic_ns().saturating_add(timeout_ms.saturating_mul(1_000_000));
+            self.schedule_slot_timer(slot_id, dl, WAIT_TIMEOUT, 1);
+        }
+        self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, ambient_dl);
+        self.park_task_wait(ctx.heap(), ctx.exec(), slot_id)?;
+        Ok(true)
+    }
 }

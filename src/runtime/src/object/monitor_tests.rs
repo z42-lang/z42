@@ -43,3 +43,85 @@ fn retries_on_a_quiet_monitor_reuse_space_without_evicting_live_waiters() {
     assert_eq!(count.load(Ordering::Relaxed), 2);
     drop((first, previous));
 }
+
+#[test]
+fn async_entry_waiters_wake_fifo_and_skip_canceled_entries() {
+    let monitor = Monitor::new();
+    let t1 = ExecOwner::Task(1);
+    let t2 = ExecOwner::Task(2);
+    let t3 = ExecOwner::Task(3);
+    assert!(monitor.try_enter_owner(t1));
+
+    let c_dead = Arc::new(AtomicUsize::new(0));
+    let c2 = Arc::new(AtomicUsize::new(0));
+    let c3 = Arc::new(AtomicUsize::new(0));
+
+    let w_dead: Arc<dyn MonitorWaker> = Arc::new(Counter(c_dead.clone()));
+    let w2: Arc<dyn MonitorWaker> = Arc::new(Counter(c2.clone()));
+    let w3: Arc<dyn MonitorWaker> = Arc::new(Counter(c3.clone()));
+
+    assert_eq!(
+        monitor.try_enter_or_subscribe_entry(t2, &Arc::downgrade(&w_dead)),
+        super::Acquired::HeldByAnother
+    );
+    assert_eq!(
+        monitor.try_enter_or_subscribe_entry(t2, &Arc::downgrade(&w2)),
+        super::Acquired::HeldByAnother
+    );
+    assert_eq!(
+        monitor.try_enter_or_subscribe_entry(t3, &Arc::downgrade(&w3)),
+        super::Acquired::HeldByAnother
+    );
+    // Cancel/drop the first waiter before release.
+    drop(w_dead);
+
+    // Releasing t1 must skip the dropped waker and wake ONLY w2 (FIFO).
+    assert!(monitor.release_unchanged(t1));
+    assert_eq!(c_dead.load(Ordering::Relaxed), 0);
+    assert_eq!(c2.load(Ordering::Relaxed), 1);
+    assert_eq!(c3.load(Ordering::Relaxed), 0);
+
+    // t2 acquires and releases -> now w3 wakes.
+    assert!(monitor.try_enter_owner(t2));
+    assert!(monitor.release_unchanged(t2));
+    assert_eq!(c3.load(Ordering::Relaxed), 1);
+    drop((w2, w3));
+}
+
+#[test]
+fn pulse_and_release_one_wake_single_waiter_without_starving_selector_observers() {
+    let monitor = Monitor::new();
+    let t1 = ExecOwner::Task(10);
+    let t2 = ExecOwner::Task(20);
+    let t3 = ExecOwner::Task(30);
+
+    let c1 = Arc::new(AtomicUsize::new(0));
+    let c2 = Arc::new(AtomicUsize::new(0));
+    let c_sel = Arc::new(AtomicUsize::new(0));
+    let w1: Arc<dyn MonitorWaker> = Arc::new(Counter(c1.clone()));
+    let w2: Arc<dyn MonitorWaker> = Arc::new(Counter(c2.clone()));
+    let w_sel: Arc<dyn MonitorWaker> = Arc::new(Counter(c_sel.clone()));
+
+    let ep0 = monitor.signal_epoch();
+    assert!(monitor.subscribe_signal_if_epoch(ep0, &Arc::downgrade(&w_sel)));
+
+    // t1 and t2 enter then release_and_subscribe_wait.
+    assert!(monitor.try_enter_owner(t1));
+    assert!(monitor.release_and_subscribe_wait(t1, Some(&Arc::downgrade(&w1))).is_ok());
+    assert!(monitor.try_enter_owner(t2));
+    assert!(monitor.release_and_subscribe_wait(t2, Some(&Arc::downgrade(&w2))).is_ok());
+
+    // t3 holds monitor and calls pulse(): wakes ONLY w1 (not w2) AND wakes Selector w_sel!
+    assert!(monitor.try_enter_owner(t3));
+    assert!(monitor.pulse(t3));
+    assert_eq!(c1.load(Ordering::Relaxed), 1);
+    assert_eq!(c2.load(Ordering::Relaxed), 0);
+    assert_eq!(c_sel.load(Ordering::Relaxed), 1);
+
+    // release_one() wakes the remaining waiter w2.
+    assert!(monitor.release_one(t3));
+    assert_eq!(c2.load(Ordering::Relaxed), 1);
+    assert!(monitor.signal_epoch() > ep0);
+    drop((w1, w2, w_sel));
+}
+
