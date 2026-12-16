@@ -30,3 +30,23 @@ fn inline_frame_grows_and_spills_to_heap_seamlessly() {
     assert_eq!(frame.get(10).ok().map(|v| v.payload), Some(99));
     assert_eq!(frame.get(40).ok().map(|v| v.payload), Some(777));
 }
+
+#[test]
+fn inline_frame_from_receiver_regs_exposes_ref_arg_after_sync() {
+    let caller_regs = [AbiValue::from_i64(7), AbiValue { tag: z42_abi::types::value_tag::REF, _pad: [0; 7], payload: 0x1234 }];
+    let mut frame = InterpFrame::from_receiver_regs(
+        AbiValue::from_i64(99),
+        &caller_regs,
+        &[0, 1],
+        4,
+        AbiOpaqueSpan::EMPTY,
+    )
+    .expect("inline frame");
+    frame.sync_native_regs();
+    assert!(frame.uses_inline());
+    assert_eq!(frame.regs().len(), 4);
+    assert_eq!(frame.regs()[0].payload, 99);
+    assert_eq!(frame.regs()[1].payload, 7);
+    assert_eq!(frame.regs()[2].tag, z42_abi::types::value_tag::REF);
+    assert_eq!(frame.regs()[2].payload, 0x1234);
+}
