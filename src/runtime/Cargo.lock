@@ -2155,7 +2155,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "z42"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -2195,7 +2195,7 @@ dependencies = [
 
 [[package]]
 name = "z42-abi"
-version = "0.8.0"
+version = "0.9.0"
 
 [[package]]
 name = "z42-component-probe"
@@ -2230,7 +2230,7 @@ dependencies = [
 
 [[package]]
 name = "z42-debugger"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "z42",
  "z42-abi",
@@ -2240,14 +2240,14 @@ dependencies = [
 
 [[package]]
 name = "z42-interp"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "z42-abi",
 ]
 
 [[package]]
 name = "z42-jit"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -2259,7 +2259,7 @@ dependencies = [
 
 [[package]]
 name = "z42-macros"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2269,7 +2269,7 @@ dependencies = [
 
 [[package]]
 name = "z42-profiler"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "z42-abi",
 ]
@@ -2284,7 +2284,7 @@ dependencies = [
 
 [[package]]
 name = "z42-rs"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "z42-abi",
  "z42-macros",
@@ -2292,7 +2292,7 @@ dependencies = [
 
 [[package]]
 name = "z42-zpkg"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "rustc-hash 2.1.3",

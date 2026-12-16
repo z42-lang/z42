@@ -36,6 +36,7 @@ pub struct ThreadExecState {
     current_task: AtomicU64,
     /// Worker-local Queued Start deque for newly spawned or locally unparked tasks.
     local_ready_queue: Mutex<VecDeque<u64>>,
+    ready_turn: AtomicUsize,
     /// GC-rooted `TaskLocalSnap` when `TaskLocal<T>` is used outside a scheduled `Task`.
     ambient_task_locals: Mutex<Value>,
     /// Monotonic deadline (`ns`, `0` = none) when `Task.Timeout` is used outside a scheduled `Task`.
@@ -125,6 +126,7 @@ impl ThreadExecState {
             next_frame_id: AtomicU32::new(1),
             cancel_shield: AtomicBool::new(false),
             current_task: AtomicU64::new(0),
+            ready_turn: AtomicUsize::new(0),
             local_ready_queue: Mutex::new(VecDeque::new()),
             ambient_task_locals: Mutex::new(Value::Null),
             ambient_deadline_ns: AtomicI64::new(0),
@@ -165,6 +167,13 @@ impl ThreadExecState {
     }
 
     #[inline]
+    pub(crate) fn next_ready_turn(&self) -> usize {
+        // Only the owning driver advances this counter.
+        let turn = self.ready_turn.load(Ordering::Relaxed);
+        self.ready_turn.store(turn.wrapping_add(1), Ordering::Relaxed);
+        turn
+    }
+
     pub(crate) fn pop_local_ready(&self) -> Option<u64> {
         self.local_ready_queue.lock().pop_front()
     }

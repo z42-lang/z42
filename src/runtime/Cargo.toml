@@ -3,7 +3,7 @@ members = [".", "tests/data/component", "crates/z42-profiler", "crates/z42-debug
 default-members = [".", "crates/z42-zpkg", "crates/z42-interp", "crates/z42-compression"]
 
 [workspace.package]
-version = "0.8.0"
+version = "0.9.0"
 
 [package]
 name = "z42"
