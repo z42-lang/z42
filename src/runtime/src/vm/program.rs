@@ -4,7 +4,7 @@ pub use crate::exec::engine::{DebugRegisterValue, DebugRegisters, DebugStopReaso
 #[cfg(feature = "desktop-debugger")]
 pub(crate) use crate::components::api::DebugStop;
 #[cfg(feature = "debugger-hooks")]
-pub(crate) use crate::components::api::DebugSession;
+pub(crate) use crate::components::api::{DebugSession, RemoteDebug};
 use crate::components::api::BackendSource;
 use super::{
     assembly::{self, ComponentInputs},
@@ -322,7 +322,7 @@ impl LoadedProgram {
     }
 
     #[cfg(feature = "debugger-hooks")]
-    pub(crate) fn prepare_remote_debugger(&mut self, config: crate::components::api::RemoteDebug) -> Result<DebugSession> {
+    pub(crate) fn prepare_remote_debugger(&mut self, config: RemoteDebug) -> Result<DebugSession> {
         use crate::components::api::{prepare_observed_debugger, DebugTarget};
         anyhow::ensure!(self.mode == ExecMode::Interp, "debugging requires interpreter mode");
         anyhow::ensure!(self.initialized.get().is_none(), "debugging must start before execution");

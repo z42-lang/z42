@@ -122,7 +122,7 @@ pub unsafe extern "C" fn z42_host_debug_connect(
         let Ok(secret) = unsafe { std::ffi::CStr::from_ptr(token) }.to_str() else {
             return set_error(Z42HostStatus::BadConfig, "invalid debug token");
         };
-        let Ok(config) = crate::components::api::RemoteDebug::new(port, timeout_ms, secret.to_owned()) else {
+        let Ok(config) = crate::vm::program::RemoteDebug::new(port, timeout_ms, secret.to_owned()) else {
             return set_error(Z42HostStatus::BadConfig, "invalid debug port, timeout or token");
         };
         respond("z42_host_debug_connect", session::remote_debug(host as usize, config), |_| {})

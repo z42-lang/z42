@@ -499,7 +499,7 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
         #[cfg(feature = "debugger-hooks")]
         let _remote = if cli.debug {
             let token = getenv("Z42_DEBUG_TOKEN").ok_or_else(|| anyhow::anyhow!("missing Z42_DEBUG_TOKEN"))?;
-            let options = crate::components::api::RemoteDebug::new(
+            let options = crate::vm::program::RemoteDebug::new(
                 cli.debug_port.unwrap_or(4711), cli.debug_timeout_ms.unwrap_or(15000), token,
             )?;
             Some(program.prepare_remote_debugger(options)?)

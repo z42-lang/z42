@@ -185,7 +185,7 @@ pub(super) fn shutdown(token: Token) -> Result<()> {
 #[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
 #[derive(Default)]
 struct HostDebug {
-    remote: Option<crate::components::api::RemoteDebug>,
+    remote: Option<crate::vm::program::RemoteDebug>,
     callback: Option<(BreakpointCallback, usize)>,
     lines: HashMap<String, Vec<u32>>,
     // Keep each loaded module's controller alive until the session shuts down.
@@ -196,7 +196,7 @@ struct HostDebug {
 pub(super) type BreakpointCallback = unsafe extern "C" fn(usize, *const u8, usize, u32, u32, *const u8, usize);
 
 #[cfg(all(feature = "static-embedding", feature = "debugger-hooks", not(target_arch = "wasm32")))]
-pub(super) fn remote_debug(token: Token, config: crate::components::api::RemoteDebug) -> Result<()> {
+pub(super) fn remote_debug(token: Token, config: crate::vm::program::RemoteDebug) -> Result<()> {
     let mut registry = write()?;
     let session = registry.session_mut(token)?;
     if !session.modules.is_empty() || session.debug.callback.is_some() || session.debug.remote.is_some() {
