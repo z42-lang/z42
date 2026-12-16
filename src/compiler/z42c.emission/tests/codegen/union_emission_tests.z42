@@ -172,8 +172,7 @@ void test_public_union_autoproperty_uses_inline_backing_and_signature_dependency
 void test_union_exports_require_metadata() {
     string prefix = "public union U { End, Bytes(int) } ";
     var structField = IrDump.BuildModuleD(prefix + "public struct S { public U Field; }", "field.z42", null, null);
-    Assert.Equal(1, structField.ErrorCount);
-    Assert.True(structField.DiagMsgs()[0].Contains("E0501"));
+    Assert.Equal(0, structField.ErrorCount);
     var hiddenField = IrDump.BuildModuleD("union U { End, Bytes(int) } public class C { public U Field; }",
         "hidden-field.z42", null, null);
     Assert.Equal(1, hiddenField.ErrorCount);
@@ -187,7 +186,9 @@ void test_union_exports_require_metadata() {
     string refMethod = prefix + "public class C { public virtual U Read(ref U value) => value; }";
     Assert.True(IrDump.BuildModuleD(refMethod, "virtual.z42", null, null).DiagMsgs()[0].Contains("E0501"));
     string genericInterface = prefix + "public interface I<T> { U Read(); }";
-    Assert.True(IrDump.BuildModuleD(genericInterface, "interface.z42", null, null).DiagMsgs()[0].Contains("E0501"));
+    Assert.Equal(0, IrDump.BuildModuleD(genericInterface, "interface.z42", null, null).ErrorCount);
+    string byRef = prefix + "public interface I<T> { void Write(ref U input); }";
+    Assert.True(IrDump.BuildModuleD(byRef, "ref.z42", null, null).DiagMsgs()[0].Contains("E0501"));
     string refCtor = prefix + "public class C { public C(ref U value) {} }";
     Assert.True(IrDump.BuildModuleD(refCtor, "ctor.z42", null, null).DiagMsgs()[0].Contains("E0501"));
 }
@@ -833,4 +834,37 @@ void test_union_ref_rejects_repeated_locals_and_array_addresses() {
     var declare = IrDump.BuildModuleD(prefix + "void Run(U a) { Swap(ref a, ref var b); }",
         "inline.z42", null, null);
     Assert.True(declare.DiagMsgs()[0].Contains("E0501"));
+}
+
+[Test]
+void test_union_method_layout_keeps_both_generic_scopes() {
+    string[] sources = new string[]{
+        "namespace Data; union Pair<A, B> { Empty, Data(A, B) } class Holder<T> { "
+            + "internal Pair<T, R> Make<R>(T a, R b) => Pair<T, R>.Data(a, b); }",
+        "namespace Use; using Data; void Run() { var a = new Holder<int>(); var b = new Holder<string>(); "
+            + "var x = a.Make(1, 2); var y = b.Make<int>(\"item\", 2); }"
+    };
+    string[] files = new string[]{ "data.z42", "use.z42" };
+    var units = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    foreach (var unit in units) { Assert.Equal(0, unit.ErrorCount); }
+    string ir = units[1].Module.Dump();
+    Assert.True(ir.Contains("fn @Data.Holder.Make$host$Data.Holder<int>:int("));
+    Assert.True(ir.Contains("fn @Data.Holder.Make$host$Data.Holder<string>:int("));
+}
+
+[Test]
+void test_union_method_rejects_wrong_host_payload_and_open_host() {
+    string prefix = "union Pair<A, B> { Empty, Data(A, B) } class Holder<T> { "
+        + "internal Pair<T, R> Echo<R>(Pair<T, R> value) => value; "
+        + "internal static Pair<T, R> Build<R>(T a, R b) => Pair<T, R>.Data(a, b); "
+        + "internal bool Read<R>() { return Pair<T, R>.Empty is Pair.Empty; } } ";
+    var wrong = IrDump.BuildModuleD(prefix + "void Run() { var h = new Holder<int>(); "
+        + "var value = h.Echo<string>(Pair<string, string>.Empty); }", "wrong.z42", null, null);
+    Assert.True(wrong.DiagMsgs()[0].Contains("E0402"));
+    var wrongStatic = IrDump.BuildModuleD(prefix + "void Run() { var x = Holder<int>.Build<string>(\"bad\", \"s\"); }",
+        "static.z42", null, null);
+    Assert.True(wrongStatic.DiagMsgs()[0].Contains("E0402"));
+    var open = IrDump.BuildModuleD(prefix + "bool Run<T>(Holder<T> h) => h.Read<int>();",
+        "open.z42", null, null);
+    Assert.True(open.DiagMsgs()[0].Contains("E0501"));
 }

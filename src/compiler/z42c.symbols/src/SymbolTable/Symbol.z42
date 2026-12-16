@@ -65,7 +65,8 @@ public sealed class MethodSymbol {
             && (this.Visibility == "internal" || this.Visibility == "private");
     }
     public bool CanSpecializeUnionMember(Z42ClassType owner) {
-        return owner != null && owner.GenericParamCount == 0 && !owner.IsImported
+        return owner != null && !owner.IsImported
+            && (owner.GenericParamCount == 0 || (owner.Visibility != "public" && owner.Visibility != "protected"))
             && !owner.IsPartial && owner.Name().IndexOf('+') < 0 && this.CanSpecializeUnionFunction();
     }
     public bool CanSpecializeUnionHostSignature(Z42ClassType owner) {

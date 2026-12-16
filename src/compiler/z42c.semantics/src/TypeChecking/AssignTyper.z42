@@ -210,10 +210,14 @@ public sealed class AssignTyper {
 
     private BoundExpr _bindUnionSetter(AssignExpr a, BoundExpr receiver, string owner, MethodSymbol setter,
                                       TypeEnv env, Z42InterfaceType ifaceOwner = null) {
-        if (!this._tc._overload.CheckUnionSignature(setter, env.Symbols, a.Span)) {
+        var slot = setter.Signature;
+        if (ifaceOwner is Z42InstantiatedInterfaceType instance) {
+            slot = TypeSubst.ApplySig(slot, new IfaceArgsMap(instance));
+        }
+        if (!this._tc._overload.CheckUnionSignature(setter, env.Symbols, a.Span, slot)) {
             return new BoundError("unavailable setter layout", new Z42ErrorType(), a.Span);
         }
-        Z42Type type = setter.Signature.ParamTypes[0];
+        Z42Type type = slot.ParamTypes[0];
         BoundExpr value = this._et.BindWithTarget(a.Value, type, env);
         this._rejectMustDisposeValue(value, a.Value.Span, env);
         value = this._finishValue(value, type, a.Value.Span, env);

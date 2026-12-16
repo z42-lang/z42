@@ -1,0 +1,21 @@
+namespace Stores;
+
+using Demo;
+
+public interface ITextStore : IStore<string> {}
+
+public class TextStore : ITextStore {
+    private Value<string> _current;
+    public Value<string> Current { get { return _current; } set { _current = value; } }
+    public Value<string> Get(string input) => Value<string>.Item(input);
+    public Value<string> Echo(Value<string> input) => input;
+    public Value<string>[] Share(Value<string>[] input) => input;
+}
+
+public class NumberStore : IStore<int> {
+    private Value<int> _current;
+    public Value<int> Current { get { return _current; } set { _current = value; } }
+    public Value<int> Get(int input) => Value<int>.Item(input);
+    public Value<int> Echo(Value<int> input) => input;
+    public Value<int>[] Share(Value<int>[] input) => input;
+}
