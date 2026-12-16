@@ -310,8 +310,11 @@ internal static class PackedUnion {
     }
 
     private static bool _canPassUnionRef(MethodSymbol method, Z42Type type, bool specialize) {
+        // Imported free functions carry ref slots in the package signature, without a local declaration.
+        if (!method.HasDecl && method.Decl == null && method.ContainingTypeName == "") {
+            return method.Signature.HasRefInfo() && PackedUnion.HasInlineStorage(type);
+        }
         if (method.Decl == null || !method.Decl.HasBody || method.Decl.IsCtor
-            || PackedUnion._exported(method.Visibility)
             || Mod.Has(method.Decl.ModFlags, Mod.Virtual | Mod.Override | Mod.Abstract)) { return false; }
         return PackedUnion.HasInlineStorage(type) || (specialize && UnionCaseSymbol.UnionOf(type) != null);
     }

@@ -1,0 +1,4 @@
+namespace Demo.RefUnion;
+
+public union U { Empty, Text(string) }
+public class Editor { public void Reset(ref U item) { item = U.Empty; } }

@@ -1,0 +1,26 @@
+namespace Demo.RefUnionApp;
+
+using Demo.RefUnion;
+
+void Forward(ref Wide x) { Editor.Fill(ref x); }
+
+void Main() {
+    var small = Small.Empty;
+    Assign(ref small);
+    Assert.True(small is Small.Id(42));
+    var wide = Wide.Pair(4, 2);
+    var before = wide;
+    Forward(ref wide);
+    GC.Collect();
+    Assert.True(before is Wide.Pair(4, 2));
+    Assert.True(wide is Wide.Text("changed"));
+    var editor = new Editor();
+    var copy = wide;
+    editor.Clear(ref wide);
+    Assert.True(wide is Wide.Empty);
+    Assert.True(copy is Wide.Text("changed"));
+    var choice = Choice<string>.Empty;
+    editor.Replace(ref choice, "ready");
+    GC.Collect();
+    Assert.True(choice is Choice.Some("ready"));
+}

@@ -105,7 +105,7 @@ void test_wide_union_allocates_exact_layout_slots_at_function_entry() {
 void test_package_union_rejects_emission_before_compiling_consumers() {
     string[] sources = new string[]{
         "U Make() => U.End;",
-        "public union U { End, Bytes(string) } public void Exported(ref U value) {}",
+        "public union U { End, Bytes(string) } public void Exported(ref U[] values) {}",
     };
     string[] files = new string[]{ "consumer.z42", "union.z42" };
     CompiledModuleZ[] result = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
