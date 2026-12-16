@@ -11,6 +11,8 @@ int Read(Outcome<int, string> item) => item switch {
 };
 
 void Main() {
+    Assert.True(Convert(.Ok(42)) is Outcome.Err(42L));
+    Assert.True(Convert(.Err("ok")) is Outcome.Ok("ok"));
     Assert.Equal(42, Read(.Ok(42)));
     Assert.Equal(4, Read(.Err("oops")));
     var items = new Outcome<string, long>[2];

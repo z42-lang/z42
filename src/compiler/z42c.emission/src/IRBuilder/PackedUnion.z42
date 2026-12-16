@@ -358,8 +358,8 @@ internal static class PackedUnion {
     private static bool _canExportValue(Z42Type type) {
         if (!PackedUnion.Contains(type)) { return true; }
         var owner = UnionCaseSymbol.UnionOf(PackedUnion._elementOrValue(type));
-        return owner != null && owner.Visibility == "public" && owner.GenericParamCount == 0
-            && PackedUnion.HasInlineStorage(owner);
+        return owner != null && owner.Visibility == "public"
+            && PackedUnion.HasInlineStorage(PackedUnion._elementOrValue(type));
     }
 
     private static bool _unsupportedValueSignature(Z42Type type, bool specialize) {

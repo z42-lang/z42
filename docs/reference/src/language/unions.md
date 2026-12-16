@@ -88,7 +88,7 @@ int count = result switch {
 
 ## 泛型联合
 
-闭合泛型 union 支持构造、默认值、复制、按值传参与返回、匹配以及数组元素。不同实参产生独立的类型和布局。定义包可导出 `public union Outcome<T, E> { Empty, Ok(T value), Err(E error) }`。消费包读取分支、形参及约束，按具体实参计算布局。匹配时从被匹配值取得类型实参。
+闭合泛型 union 支持构造、默认值、复制、按值传参与返回、匹配以及数组元素。不同实参产生独立的类型和布局。定义包可导出 `public union Outcome<T, E> { Empty, Ok(T value), Err(E error) }`。消费包读取分支、形参及约束，按具体实参计算布局。公开的非泛型函数可以将闭合联合用作按值参数和返回值，同一签名可以包含同一定义的多个实例，例如 `Outcome<string, long> Convert(Outcome<int, string> input)`。匹配时从被匹配值取得类型实参。
 
 ```z42
 union Result<T, E> { Missing, Ok(T), Error(E) }

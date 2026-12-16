@@ -181,7 +181,7 @@ void test_union_exports_require_metadata() {
     string hidden = "union U { End, Bytes(int) } public U Make() => U.End;";
     Assert.True(IrDump.BuildModuleD(hidden, "hidden.z42", null, null).DiagMsgs()[0].Contains("E0501"));
     string generic = "public union G<T> { End, Data(T) } public union U { End, Data(G<int>) }";
-    Assert.True(IrDump.BuildModuleD(generic, "generic.z42", null, null).DiagMsgs()[0].Contains("E0501"));
+    Assert.Equal(0, IrDump.BuildModuleD(generic, "generic.z42", null, null).ErrorCount);
     string nested = prefix + "public struct S { internal U Field; } public union V { Data(S) }";
     Assert.True(IrDump.BuildModuleD(nested, "nested.z42", null, null).DiagMsgs()[0].Contains("E0501"));
     string refMethod = prefix + "public class C { public virtual U Read(ref U value) => value; }";
