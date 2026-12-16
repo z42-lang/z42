@@ -22,7 +22,7 @@
 //! - **Host re-entry**: `exec::invoke_entry` installs one unconditionally —
 //!   the one way another VM's code can run on a thread whose stack already
 //!   holds this context's frames.
-//! - **Optimizing tier entry**: `OptimizingTier::invoke_entry` / `jit_tests::run_fn` installs one before its first push,
+//! - **Optimizing tier entry**: `OptimizingTier::invoke_entry` / `engine_parity_tests::run_fn` installs one before its first push,
 //!   so the entry's lazy compile is covered too.
 //! - **Heap-less contexts** (unit tests without a VM, and — before lazy interning
 //!   — module load): [`current_heap`] returns `None`; `Str::new` falls back to a

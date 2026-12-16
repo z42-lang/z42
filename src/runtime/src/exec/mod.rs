@@ -147,13 +147,5 @@ pub(crate) mod async_cont;
 #[cfg(feature = "interp")]
 pub(crate) mod task_sched;
 
-#[cfg(all(test, feature = "interp", z42_test_facade))]
-mod interp_tests;
-
-#[cfg(all(
-    test,
-    feature = "jit",
-    any(target_arch = "x86_64", target_arch = "aarch64"),
-    any(target_os = "linux", target_os = "macos", target_os = "windows")
-))]
-mod jit_tests;
+#[cfg(test)]
+mod engine_parity_tests;

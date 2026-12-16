@@ -1224,3 +1224,66 @@ fn interpreter_component_only_depends_on_z42_abi() {
         }
     }
 }
+
+#[test]
+fn core_has_no_production_dependency_on_execution_engines() {
+    let manifest: toml::Table =
+        toml::from_str(include_str!("../Cargo.toml")).expect("core Cargo.toml");
+    let check = |table: &toml::Table| {
+        for group in ["dependencies", "build-dependencies"] {
+            if let Some(deps) = table.get(group) {
+                for (name, spec) in deps.as_table().expect("dependency table") {
+                    let package = spec.get("package").and_then(toml::Value::as_str).unwrap_or(name);
+                    assert!(
+                        package != "z42-interp"
+                            && package != "z42-jit"
+                            && !package.starts_with("cranelift"),
+                        "z42 Core must not depend on execution engine `{package}` in production {group} (`{name}`)"
+                    );
+                }
+            }
+        }
+    };
+    check(&manifest);
+    if let Some(targets) = manifest.get("target") {
+        for target in targets.as_table().expect("target table").values() {
+            check(target.as_table().expect("target configuration"));
+        }
+    }
+}
+
+#[test]
+fn jit_component_has_no_production_dependency_on_core_or_zpkg() {
+    let manifest: toml::Table =
+        toml::from_str(include_str!("../crates/z42-jit/Cargo.toml")).expect("z42-jit Cargo.toml");
+    let check = |table: &toml::Table| {
+        for group in ["dependencies", "build-dependencies"] {
+            if let Some(deps) = table.get(group) {
+                for (name, spec) in deps.as_table().expect("dependency table") {
+                    let package = spec.get("package").and_then(toml::Value::as_str).unwrap_or(name);
+                    assert!(
+                        package != "z42" && package != "z42-zpkg",
+                        "z42-jit must not depend on `{package}` in production {group} (`{name}`)"
+                    );
+                }
+            }
+        }
+    };
+    check(&manifest);
+    if let Some(targets) = manifest.get("target") {
+        for target in targets.as_table().expect("target table").values() {
+            check(target.as_table().expect("target configuration"));
+        }
+    }
+}
+
+#[test]
+fn exec_contains_no_concrete_engine_implementations() {
+    let exec_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/exec");
+    for forbidden in ["interp", "jit_rt", "jit_tests"] {
+        assert!(
+            !exec_dir.join(forbidden).exists(),
+            "src/exec/{forbidden} must not exist in Core; concrete engines live in crates/z42-interp and crates/z42-jit"
+        );
+    }
+}
