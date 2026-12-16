@@ -112,8 +112,8 @@ pub use monitor::Monitor;
 pub use continuation::ContinuationInfo;
 #[cfg_attr(not(feature = "interp"), allow(unused_imports))]
 pub(crate) use continuation::{
-    alloc_continuation, continuation_live_values, continuation_meta, continuation_next,
-    set_continuation_next, ResumedStructView,
+    alloc_continuation, continuation_meta, continuation_next,
+    for_each_continuation_live_value, set_continuation_next, ResumedStructView,
 };
 pub(crate) use monitor::{Acquired, ExecOwner, MonitorWaker};
 pub(crate) use reflected_type::{

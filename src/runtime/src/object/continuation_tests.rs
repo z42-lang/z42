@@ -51,8 +51,9 @@ fn continuation_chain_survives_minor_promotion_write_barrier_and_major_gc() {
         (1u32 << 16) | 2,
         false,
         None,
-        Box::new([3, 7]),
-        Box::new([false, false]),
+        Arc::from([3, 7]),
+        0,
+        None,
         Box::new(["Std.Int32".to_string()]),
     ));
     let inner_val = alloc_continuation(&heap, inner_meta, &[inner_payload, Value::I64(99)]);
@@ -82,8 +83,9 @@ fn continuation_chain_survives_minor_promotion_write_barrier_and_major_gc() {
         5,
         true,
         Some(0),
-        Box::new([1]),
-        Box::new([false]),
+        Arc::from([1]),
+        0,
+        None,
         Box::new([]),
     ));
     let outer_val = alloc_continuation(&heap, outer_meta, &[outer_payload]);
@@ -129,4 +131,35 @@ fn continuation_chain_survives_minor_promotion_write_barrier_and_major_gc() {
     assert!(meta.expects_sret);
 
     heap.unpin_root(root);
+}
+
+#[test]
+fn continuation_meta_tracks_struct_bits_and_overflow_beyond_64_regs() {
+    let mut overflow = vec![false; 10];
+    overflow[3] = true; // index 67
+    let meta = ContinuationInfo::new_frame(
+        None,
+        Arc::from("Demo.Wide"),
+        0,
+        1,
+        0,
+        0,
+        false,
+        None,
+        (0u16..74).collect(),
+        (1u64 << 2) | (1u64 << 63),
+        Some(overflow.into_boxed_slice()),
+        Box::new([]),
+    );
+    assert!(meta.has_struct_regs());
+    assert!(!meta.is_struct_reg(0));
+    assert!(meta.is_struct_reg(2));
+    assert!(meta.is_struct_reg(63));
+    assert!(!meta.is_struct_reg(64));
+    assert!(meta.is_struct_reg(67));
+    assert!(!meta.is_struct_reg(73));
+
+    let y1 = ContinuationInfo::yield_sentinel_arc();
+    let y2 = ContinuationInfo::yield_sentinel_arc();
+    assert!(Arc::ptr_eq(&y1, &y2));
 }

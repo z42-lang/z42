@@ -5,20 +5,54 @@
 //! completions pay zero memory and zero analysis time.
 
 use crate::zpkg::ir::{BranchTargets, Function as IrFunction, Instruction, Reg, Terminator};
+use std::sync::{Arc, OnceLock};
 
-/// Compact per-suspend-site live register indices for one function.
-#[derive(Debug, Default)]
+/// Cached static metadata for one suspend site `(block, instr)` in a function.
+#[derive(Debug)]
+pub struct SuspendSiteInfo {
+    pub key: u32,
+    pub live_regs: Arc<[u16]>,
+    pub call_line: u32,
+    pub call_col: u32,
+    pub await_line: u32,
+    pub await_col: u32,
+}
+
+fn empty_arc_str() -> Arc<str> {
+    static EMPTY: OnceLock<Arc<str>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::from("")))
+}
+
+/// Compact per-suspend-site live register indices and cached location metadata for one function.
+#[derive(Debug)]
 pub struct SuspendLiveness {
+    func_name: Arc<str>,
+    display_name: Arc<str>,
+    file: Arc<str>,
     /// Sorted by packed `(block << 16) | instr` site key.
-    sites: Box<[(u32, Box<[u16]>)]>,
+    sites: Box<[SuspendSiteInfo]>,
+}
+
+impl Default for SuspendLiveness {
+    fn default() -> Self {
+        let empty = empty_arc_str();
+        Self {
+            func_name: Arc::clone(&empty),
+            display_name: Arc::clone(&empty),
+            file: empty,
+            sites: Box::new([]),
+        }
+    }
 }
 
 impl SuspendLiveness {
     pub fn compute(func: &IrFunction) -> Self {
+        let func_name: Arc<str> = Arc::from(func.name.as_str());
+        let (display_name, file) = func.frame_name_file();
         let num_blocks = func.blocks.len();
         let num_regs = func.reg_file_len() as usize;
         if num_blocks == 0 || num_regs == 0 || !has_suspend_site(func) {
-            return Self::default();
+            return Self { func_name, display_name, file, sites: Box::new([]) };
         }
 
         let words = num_regs.div_ceil(64);
@@ -57,6 +91,7 @@ impl SuspendLiveness {
         let pin_this = !func.is_static && func.param_count > 0;
         let pin_sret = (func.method_flags & crate::zpkg::ir::METHOD_FLAG_SRET != 0)
             .then_some(func.param_count);
+        let line_table = func.line_table();
         let mut sites = Vec::new();
         for b in 0..num_blocks {
             let block = &func.blocks[b];
@@ -75,36 +110,63 @@ impl SuspendLiveness {
             );
             for (i, ins) in block.instructions.iter().enumerate().rev() {
                 if let Some(dst) = suspend_dst(ins) {
-                    let regs = collect_live_after(
+                    let regs: Arc<[u16]> = Arc::from(collect_live_after(
                         &cur,
                         &exc_live[b * words..(b + 1) * words],
                         dst,
                         pin_this,
                         pin_sret,
                         num_regs,
-                    );
+                    ));
                     let key = ((b as u32) << 16) | ((i as u32) & 0xffff);
-                    sites.push((key, regs));
+                    let (call_line, call_col) = crate::zpkg::debug::resolve_line(
+                        line_table,
+                        b as u32,
+                        i.saturating_sub(1) as u32,
+                    );
+                    let (await_line, await_col) =
+                        crate::zpkg::debug::resolve_line(line_table, b as u32, i as u32);
+                    sites.push(SuspendSiteInfo {
+                        key,
+                        live_regs: regs,
+                        call_line,
+                        call_col,
+                        await_line,
+                        await_col,
+                    });
                 }
                 step_backward(ins, &exc_live[b * words..(b + 1) * words], num_regs, &mut cur);
             }
         }
-        sites.sort_unstable_by_key(|&(k, _)| k);
-        Self { sites: sites.into_boxed_slice() }
+        sites.sort_unstable_by_key(|s| s.key);
+        Self { func_name, display_name, file, sites: sites.into_boxed_slice() }
     }
 
     pub(super) fn offsets(&self) -> impl Iterator<Item = u32> + '_ {
-        self.sites.iter().map(|(offset, _)| *offset)
+        self.sites.iter().map(|s| s.key)
+    }
+
+    #[inline]
+    pub fn names(&self) -> (&Arc<str>, &Arc<str>, &Arc<str>) {
+        (&self.func_name, &self.display_name, &self.file)
+    }
+
+    #[inline]
+    pub fn site_info(&self, block: usize, instr: usize) -> Option<&SuspendSiteInfo> {
+        let key = ((block as u32) << 16) | ((instr as u32) & 0xffff);
+        self.sites
+            .binary_search_by_key(&key, |s| s.key)
+            .ok()
+            .map(|idx| &self.sites[idx])
     }
 
     /// Return the sorted register indices live right after suspend site `(block, instr)`
     /// (excluding the suspend instruction's own `dst`, which receives the resumed value).
     #[inline]
     pub fn live_after(&self, block: usize, instr: usize) -> &[u16] {
-        let key = ((block as u32) << 16) | ((instr as u32) & 0xffff);
-        match self.sites.binary_search_by_key(&key, |&(k, _)| k) {
-            Ok(idx) => &self.sites[idx].1,
-            Err(_) => &[],
+        match self.site_info(block, instr) {
+            Some(site) => &site.live_regs,
+            None => &[],
         }
     }
 }

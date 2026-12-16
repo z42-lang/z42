@@ -59,10 +59,26 @@ pub struct ContinuationInfo {
     /// `u32::MAX` = `None`; otherwise the `SretReg` index in this frame whose
     /// `StructRef` must be boxed and handed to the waiting caller on `Ret void`.
     return_sret_reg: AtomicU32,
-    pub live_regs: Box<[u16]>,
-    pub struct_flags: Box<[bool]>,
-    pub struct_views: Box<[Option<ResumedStructView>]>,
+    pub live_regs: Arc<[u16]>,
+    struct_bits: u64,
+    struct_flags_overflow: Option<Box<[bool]>>,
+    pub struct_views: Option<Box<[Option<ResumedStructView>]>>,
     pub method_type_args: Box<[String]>,
+}
+
+fn static_yield_name() -> Arc<str> {
+    static NAME: OnceLock<Arc<str>> = OnceLock::new();
+    Arc::clone(NAME.get_or_init(|| Arc::from("$async_yield")))
+}
+
+fn static_empty_str() -> Arc<str> {
+    static EMPTY: OnceLock<Arc<str>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::from("")))
+}
+
+fn static_empty_u16s() -> Arc<[u16]> {
+    static EMPTY: OnceLock<Arc<[u16]>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::from([])))
 }
 
 #[cfg_attr(not(feature = "interp"), allow(dead_code))]
@@ -77,19 +93,19 @@ impl ContinuationInfo {
         call_site_offset: u32,
         expects_sret: bool,
         return_sret_reg: Option<u32>,
-        live_regs: Box<[u16]>,
-        struct_flags: Box<[bool]>,
+        live_regs: Arc<[u16]>,
+        struct_bits: u64,
+        struct_flags_overflow: Option<Box<[bool]>>,
         method_type_args: Box<[String]>,
     ) -> Self {
         let display_name = Arc::clone(&func_name);
-        let struct_views = vec![None; live_regs.len()].into_boxed_slice();
         Self {
             is_yield_sentinel: false,
             wait_slot_id: 0,
             func_id,
             func_name,
             display_name,
-            file: Arc::from(""),
+            file: static_empty_str(),
             line: 0,
             column: 0,
             resume_block,
@@ -99,29 +115,64 @@ impl ContinuationInfo {
             expects_sret,
             return_sret_reg: AtomicU32::new(return_sret_reg.unwrap_or(u32::MAX)),
             live_regs,
-            struct_flags,
-            struct_views,
+            struct_bits,
+            struct_flags_overflow,
+            struct_views: None,
             method_type_args,
         }
     }
 
-    pub fn with_struct_views(mut self, views: Box<[Option<ResumedStructView>]>) -> Self {
+    #[inline]
+    pub fn with_struct_views(
+        mut self,
+        views: Option<Box<[Option<ResumedStructView>]>>,
+    ) -> Self {
         self.struct_views = views;
         self
+    }
+
+    #[inline]
+    pub fn has_struct_regs(&self) -> bool {
+        self.struct_bits != 0 || self.struct_flags_overflow.is_some()
+    }
+
+    #[inline]
+    pub fn is_struct_reg(&self, idx: usize) -> bool {
+        if idx < 64 {
+            (self.struct_bits & (1u64 << idx)) != 0
+        } else {
+            self.struct_flags_overflow
+                .as_ref()
+                .and_then(|s| s.get(idx - 64).copied())
+                .unwrap_or(false)
+        }
+    }
+
+    #[inline]
+    pub fn struct_view(&self, idx: usize) -> Option<&ResumedStructView> {
+        self.struct_views.as_deref()?.get(idx)?.as_ref()
     }
 
     pub fn yield_sentinel() -> Self {
         Self::park_sentinel(0)
     }
 
+    /// Shared immutable `Arc<ContinuationMeta>` for plain cooperative `Task.Yield()` (`wait_slot_id == 0`).
+    #[inline]
+    pub fn yield_sentinel_arc() -> Arc<Self> {
+        static YIELD: OnceLock<Arc<ContinuationInfo>> = OnceLock::new();
+        Arc::clone(YIELD.get_or_init(|| Arc::new(Self::park_sentinel(0))))
+    }
+
     pub fn park_sentinel(wait_slot_id: u64) -> Self {
+        let name = static_yield_name();
         Self {
             is_yield_sentinel: true,
             wait_slot_id,
             func_id: None,
-            func_name: Arc::from("$async_yield"),
-            display_name: Arc::from("$async_yield"),
-            file: Arc::from(""),
+            func_name: Arc::clone(&name),
+            display_name: name,
+            file: static_empty_str(),
             line: 0,
             column: 0,
             resume_block: 0,
@@ -130,9 +181,10 @@ impl ContinuationInfo {
             call_site_offset: u32::MAX,
             expects_sret: false,
             return_sret_reg: AtomicU32::new(u32::MAX),
-            live_regs: Box::new([]),
-            struct_flags: Box::new([]),
-            struct_views: Box::new([]),
+            live_regs: static_empty_u16s(),
+            struct_bits: 0,
+            struct_flags_overflow: None,
+            struct_views: None,
             method_type_args: Box::new([]),
         }
     }
@@ -198,18 +250,23 @@ pub fn continuation_type_desc() -> Arc<TypeDesc> {
 /// Allocate a managed `Continuation` object on `heap`, rooting intermediate
 /// allocations (`ArrayValue`) across the object header allocation.
 pub fn alloc_continuation(heap: &Heap, meta: Arc<ContinuationInfo>, live_values: &[Value]) -> Value {
-    let values_arr = if live_values.is_empty() {
-        Value::Null
-    } else {
-        ArrayObject::alloc_frozen(heap, live_values)
-    };
-    let pinned_arr = heap.pin_root(values_arr);
-    let cont = heap.alloc_object(
+    if live_values.is_empty() {
+        return heap.alloc_native_object_with_slots(
+            continuation_type_desc(),
+            &[Value::Null, Value::Null],
+            NativeData::Continuation(meta),
+        );
+    }
+    let values_arr = ArrayObject::alloc_frozen(heap, live_values);
+    let pinned_arr = values_arr.is_heap_ref().then(|| heap.pin_root(values_arr));
+    let cont = heap.alloc_native_object_with_slots(
         continuation_type_desc(),
-        vec![Value::Null, values_arr],
+        &[Value::Null, values_arr],
         NativeData::Continuation(meta),
     );
-    heap.unpin_root(pinned_arr);
+    if let Some(pin) = pinned_arr {
+        heap.unpin_root(pin);
+    }
     cont
 }
 
@@ -235,6 +292,20 @@ pub fn set_continuation_next(heap: &Heap, obj: &ObjRef, next: Option<ObjRef>) {
     let _ = store_field_slot(heap, obj, CONTINUATION_SLOT_NEXT, &val);
 }
 
+#[inline]
+pub fn for_each_continuation_live_value(
+    obj: &ObjRef,
+    mut f: impl FnMut(usize, Value) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    if let Value::Array(arr) = obj.borrow().field_value(CONTINUATION_SLOT_VALUES) {
+        for (i, val) in arr.borrow().iter_boxed().enumerate() {
+            f(i, val)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn continuation_live_values(obj: &ObjRef) -> Vec<Value> {
     match obj.borrow().field_value(CONTINUATION_SLOT_VALUES) {
         Value::Array(arr) => arr.borrow().iter_boxed().collect(),

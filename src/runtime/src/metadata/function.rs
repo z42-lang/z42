@@ -116,6 +116,16 @@ impl Function {
     pub fn live_regs_after_suspend(&self, block: usize, instr: usize) -> &[u16] {
         self.suspend_liveness().live_after(block, instr)
     }
+
+    pub fn suspend_site(
+        &self,
+        block: usize,
+        instr: usize,
+    ) -> (&Arc<str>, &Arc<str>, &Arc<str>, Option<&super::suspend_liveness::SuspendSiteInfo>) {
+        let liveness = self.suspend_liveness();
+        let (func_name, display_name, file) = liveness.names();
+        (func_name, display_name, file, liveness.site_info(block, instr))
+    }
     pub fn clear_link_state(&mut self) {
         self.resolved.take();
         if self.owner_init.get().is_some() {

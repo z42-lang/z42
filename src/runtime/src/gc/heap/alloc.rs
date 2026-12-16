@@ -689,6 +689,31 @@ mod alloc_object {
             })
         }
 
+        /// Direct TLAB/region allocation for an object carrying native metadata and pre-encoded
+        /// heap-reference slot values (never triggers primitive boxing during field writes).
+        pub(crate) fn alloc_native_object_with_slots(
+            &self,
+            type_desc: Arc<TypeDesc>,
+            slots: &[Value],
+            native: crate::object::NativeData,
+        ) -> Value {
+            let meta = !matches!(native, crate::object::NativeData::None);
+            let payload = type_desc.object_bytes_len() + if meta { META_BYTES } else { 0 };
+            self.alloc_object_block(payload, meta, |hdr, p| {
+                // SAFETY: `hdr` / `p` are the unpublished block with meta word reserved when `meta`.
+                unsafe {
+                    ObjHeader::install(hdr, type_desc);
+                    let obj = &mut *p;
+                    if meta {
+                        obj.set_native(native);
+                    }
+                    for (i, v) in slots.iter().enumerate() {
+                        obj.set_field_value(i, v);
+                    }
+                }
+            })
+        }
+
         /// Move an object built outside the heap into a fresh block: the type word (with its
         /// `Arc<TypeDesc>`) and the payload (fields and meta word, with its extras) are copied
         /// bitwise, then the detached block's memory is freed without dropping what it no longer owns.

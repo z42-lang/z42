@@ -32,6 +32,7 @@ impl crate::gc::Heap {
     /// Missed aliases are harmless: marking already handles duplicate roots.
     pub(super) fn snapshot_roots(&self) -> Vec<Value> {
         let mut roots = self.inner.lock().copy_roots();
+        self.persistent_roots.copy_all(&mut roots);
         if roots.windows(2).take(8).any(|pair| same_target(&pair[0], &pair[1])) {
             roots.dedup_by(|a, b| same_target(a, b));
         }
