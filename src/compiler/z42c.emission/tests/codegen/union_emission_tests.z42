@@ -609,14 +609,15 @@ void test_union_free_function_signatures_specialize_with_declaration_types() {
 }
 
 [Test]
-void test_union_generic_signatures_reject_indirect_and_ref_uses() {
+void test_union_generic_signatures_reject_exported_and_indirect_uses() {
     string prefix = "union U<T> { Empty, Item(T) } ";
     var exported = IrDump.BuildModuleD(prefix + "public U<T> Echo<T>(U<T> value) => value;",
         "exported.z42", null, null);
     Assert.True(exported.DiagMsgs()[0].Contains("E0501"));
-    var byref = IrDump.BuildModuleD(prefix + "void Reset<T>(ref U<T> value) {}",
+    var byref = IrDump.BuildModuleD(prefix + "void Reset<T>(ref U<T> value) { value = U<T>.Empty; } "
+        + "void Run() { var u = U<int>.Empty; Reset<int>(ref u); }",
         "byref.z42", null, null);
-    Assert.True(byref.DiagMsgs()[0].Contains("E0501"));
+    Assert.Equal(0, byref.ErrorCount);
     var nested = IrDump.BuildModuleD(prefix + "void Reset<T>((U<T>) -> void value) {}",
         "indirect.z42", null, null);
     Assert.True(nested.DiagMsgs()[0].Contains("E0501"));
@@ -812,11 +813,12 @@ void test_generic_member_union_signatures_keep_declaration_types() {
 }
 
 [Test]
-void test_generic_member_union_signatures_reject_open_and_ref_calls() {
+void test_generic_member_union_signatures_require_closed_ref_storage() {
     string prefix = "union U<T> { Empty, Item(T) } class Tool { ";
-    var byref = IrDump.BuildModuleD(prefix + "internal void Reset<T>(ref U<T> item) {} }",
+    var byref = IrDump.BuildModuleD(prefix + "internal void Reset<T>(ref U<T> item) { item = U<T>.Empty; } } "
+        + "void Run() { var t = new Tool(); var u = U<string>.Empty; t.Reset<string>(ref u); }",
         "ref.z42", null, null);
-    Assert.True(byref.DiagMsgs()[0].Contains("E0501"));
+    Assert.Equal(0, byref.ErrorCount);
     var open = IrDump.BuildModuleD(prefix + "internal bool Has<T>(U<T>[] values) => values != null; } "
         + "bool Run() { var t = new Tool(); return t.Has(null); }", "open.z42", null, null);
     Assert.True(open.DiagMsgs()[0].Contains("cannot infer all type arguments"));

@@ -1,0 +1,28 @@
+namespace UnionRefTests;
+
+using Std.Harness;
+using Z42.Emission;
+
+[Test]
+void test_union_ref_rejects_incompatible_closed_slots() {
+    string prefix = "union U<T> { Empty, Item(T) } class Edit { "
+        + "internal void Write<T>(ref U<T> dst, T value) { dst = U<T>.Item(value); } } ";
+    var result = IrDump.BuildModuleD(prefix + "void Run() { var e = new Edit(); var u = U<int>.Empty; "
+        + "e.Write<string>(ref u, \"text\"); }", "mismatch.z42", null, null);
+    Assert.True(result.ErrorCount > 0);
+    Assert.True(result.DiagMsgs()[0].Contains("E0402"));
+}
+
+[Test]
+void test_union_ref_requires_direct_dispatch_and_value_storage() {
+    string prefix = "union U { Empty, Item(string) } class Edit { ";
+    foreach (var member in new string[] {
+        "internal virtual void Reset(ref U x) {}",
+        "internal Edit(ref U x) {}",
+        "internal static void Reset(ref U[] values) {}"
+    }) {
+        var result = IrDump.BuildModuleD(prefix + member + " }", "unsupported.z42", null, null);
+        Assert.True(result.ErrorCount > 0);
+        Assert.True(result.DiagMsgs()[0].Contains("E0501"));
+    }
+}

@@ -61,7 +61,8 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
     public TypedReg Emit(BoundExpr e) {
         this._ctx.TrackLine(e.Span);
         if (this._ctx.Symbols.HasUnions()) {
-            Z42Type type = e.Type();
+            // A ref argument has an untyped address. Project the writable slot in the active specialization.
+            Z42Type type = e is BoundRefArg reference ? reference.Inner.Type() : e.Type();
             if (this._ctx.UnionTypeArgs != null && this._canProjectUnion(e)) {
                 type = this._ctx.ConcreteUnionType(type);
             }
