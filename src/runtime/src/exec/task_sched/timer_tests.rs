@@ -93,8 +93,8 @@ fn timer_occupancy(rt: &TaskRuntime, batches: usize, phase: &str) -> (usize, usi
     let timers = rt.timers.inner.lock();
     let mut delays = 0;
     let mut cancellations = 0;
-    for entry in &timers.heap {
-        match entry.0.action {
+    for action in timers.iter_actions() {
+        match action {
             TimerAction::WinSlot { slot_id, .. } => {
                 if !rt.wait_slots.ready(slot_id) {
                     delays += 1;
@@ -248,4 +248,32 @@ fn background_worker_delivers_without_holding_timer_lock() {
     probe.driver.shutdown();
     probe.driver.worker.lock().take().unwrap().join().unwrap();
     assert_eq!(result, Ok(true));
+}
+
+#[test]
+fn canceled_wait_and_cancel_after_timers_are_removed_from_heap_immediately() {
+    let rt = manual_runtime();
+    for _ in 0..128 {
+        let owner = rt.new_cancel_node(0);
+        let (_task, slot_id) = park_delay(&rt, owner);
+        let tid = rt.schedule_timer(
+            i64::MAX,
+            TimerAction::WinSlot { slot_id, winner: WAIT_TIMEOUT, hint: 0 },
+        );
+        assert!(rt.wait_slots.attach_timer(slot_id, tid));
+        assert!(rt.win_wait_slot(slot_id, WAIT_READY, 0));
+        let _ = rt.take_and_cleanup_wait_slot(slot_id);
+        rt.cancellation.release_owner(owner);
+    }
+    assert!(rt.timers.inner.lock().heap.is_empty());
+
+    for _ in 0..128 {
+        let src = rt.new_cancel_node(0);
+        rt.schedule_cancel_after(src, 60_000);
+        assert_eq!(rt.timers.inner.lock().heap.len(), 1);
+        rt.cancel_node_cascade(src);
+        assert!(rt.timers.inner.lock().heap.is_empty());
+        rt.cancellation.release_owner(src);
+    }
+    assert!(rt.timers.inner.lock().heap.is_empty());
 }

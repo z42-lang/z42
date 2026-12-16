@@ -178,17 +178,25 @@ impl JitRuntime {
         let waiting = std::time::Instant::now();
 
         // Lock without parking: callers (e.g. jit_obj_new) may hold unrooted local refs.
-        #[cfg(not(feature = "test-hooks"))]
-        let mut guard = self.lock_compiler();
-        #[cfg(feature = "test-hooks")]
-        let mut guard = if thr > 0 && self.busy_deferrals_enabled.load(Ordering::Relaxed) {
-            match self.lazy.try_lock() {
-                Ok(g) => g,
-                Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
-                Err(std::sync::TryLockError::WouldBlock) => {
-                    self.busy_deferrals_count.fetch_add(1, Ordering::Relaxed);
-                    return slot.entry.get();
+        // For tiered calls (`thr > 0`), defer back to the interpreter when another thread
+        // currently holds the compiler lock rather than blocking without a GC safepoint.
+        let mut guard = if thr > 0 {
+            #[cfg(feature = "test-hooks")]
+            let allow_defer = self.busy_deferrals_enabled.load(Ordering::Relaxed);
+            #[cfg(not(feature = "test-hooks"))]
+            let allow_defer = true;
+            if allow_defer {
+                match self.lazy.try_lock() {
+                    Ok(g) => g,
+                    Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        #[cfg(feature = "test-hooks")]
+                        self.busy_deferrals_count.fetch_add(1, Ordering::Relaxed);
+                        return slot.entry.get();
+                    }
                 }
+            } else {
+                self.lock_compiler()
             }
         } else {
             self.lock_compiler()

@@ -209,6 +209,30 @@ impl TaskRuntime {
                 };
                 StepInput::Value(Value::I64(code))
             }
+            WaitKind::AllTasks { targets, .. } => {
+                let code = match winner {
+                    WAIT_READY if hint == 0 => -1,
+                    WAIT_READY => self
+                        .first_settled(&targets, |s| is_terminal_status(s) && s != TASK_COMPLETED)
+                        .map_or((hint - 1) as i64, |idx| idx as i64),
+                    WAIT_CANCELED => -2,
+                    WAIT_TIMEOUT => -3,
+                    _ => -1,
+                };
+                StepInput::Value(Value::I64(code))
+            }
+            WaitKind::AnySuccess { targets, .. } => {
+                let code = match winner {
+                    WAIT_READY if hint == 0 => -1,
+                    WAIT_READY => self
+                        .first_settled(&targets, |s| s == TASK_COMPLETED)
+                        .map_or((hint - 1) as i64, |idx| idx as i64),
+                    WAIT_CANCELED => -2,
+                    WAIT_TIMEOUT => -3,
+                    _ => -1,
+                };
+                StepInput::Value(Value::I64(code))
+            }
             WaitKind::Delay => match winner {
                 WAIT_CANCELED => StepInput::Thrown(make_canceled_exception(ctx, module)),
                 WAIT_TIMEOUT => StepInput::Thrown(make_timeout_exception(ctx, module)),

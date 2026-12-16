@@ -192,6 +192,16 @@ pub(crate) enum WaitKind {
     },
     /// `__task_wait_any_settled(tasks)`: returns winning task index (`0..N`) or negative code.
     AnyTask(Arc<[u64]>),
+    /// `__task_wait_all(tasks)`: O(N) fail-fast wait until all succeed (`-1`) or first fails (`0..N`).
+    AllTasks {
+        targets: Arc<[u64]>,
+        remaining: Arc<std::sync::atomic::AtomicUsize>,
+    },
+    /// `__task_wait_any_success(tasks)`: O(N) wait until first succeeds (`0..N`) or all fail (`-1`).
+    AnySuccess {
+        targets: Arc<[u64]>,
+        remaining: Arc<std::sync::atomic::AtomicUsize>,
+    },
     /// `Task.Delay(ms)` suspension: returns `Null` on `WAIT_READY`, throws on cancel/timeout.
     Delay,
     /// `TaskScope.Dispose()` join barrier: returns `Null` when `active_children == 0`.
@@ -214,6 +224,8 @@ pub(crate) struct WaitSlot {
     pub(crate) cancel_node_id: u64,
     /// Retains the task or task array consumed by this suspended wait.
     pub(super) target_root: Option<RootHandle>,
+    /// Up to 2 cancellable timer IDs attached to this wait (primary delay/select timer + ambient deadline).
+    timer_ids: [AtomicU64; 2],
 }
 
 impl WaitSlot {
@@ -229,7 +241,40 @@ impl WaitSlot {
             kind,
             cancel_node_id,
             target_root: None,
+            timer_ids: [AtomicU64::new(0), AtomicU64::new(0)],
         }
+    }
+
+    /// Record a timer ID attached to this wait slot so retirement cancels it in O(log N).
+    /// Returns `false` if the wait has already settled or no slot was free.
+    #[inline]
+    pub(crate) fn attach_timer(&self, timer_id: u64) -> bool {
+        if timer_id == 0 || self.winner_word.load(Ordering::Acquire) != 0 {
+            return false;
+        }
+        for cell in &self.timer_ids {
+            if cell
+                .compare_exchange(0, timer_id, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                if self.winner_word.load(Ordering::Acquire) != 0 {
+                    return cell
+                        .compare_exchange(timer_id, 0, Ordering::AcqRel, Ordering::Acquire)
+                        .is_err();
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Detach all attached timer IDs once when retiring the slot.
+    #[inline]
+    pub(crate) fn take_timers(&self) -> [u64; 2] {
+        [
+            self.timer_ids[0].swap(0, Ordering::AcqRel),
+            self.timer_ids[1].swap(0, Ordering::AcqRel),
+        ]
     }
 
     /// Attempt to claim this `WaitSlot` as the sole winner. Returns `true` iff this call won.

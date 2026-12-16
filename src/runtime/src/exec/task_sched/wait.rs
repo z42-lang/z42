@@ -97,9 +97,50 @@ impl WaitRegistry {
         id == 0 || !matches!(self.outcome(id), Some((WAIT_WAITING, _)))
     }
 
+    pub(super) fn attach_timer(&self, id: u64, timer_id: u64) -> bool {
+        self.slots
+            .with(id, |slot| slot.attach_timer(timer_id))
+            .unwrap_or(false)
+    }
+
     fn win(&self, id: u64, winner: u8, hint: u32) -> Option<Wake> {
         self.slots.with(id, |slot| {
             if !slot.try_win(winner, hint) {
+                return None;
+            }
+            let parked = slot.park_state.swap(PARK_WOKEN_BEFORE_PARK, Ordering::AcqRel) == PARK_PARKED;
+            Some(Wake {
+                task: (parked && slot.waiter_task_id != 0).then_some(slot.waiter_task_id),
+            })
+        })?
+    }
+
+    /// Evaluate a task completion notification against `slot_id` without holding
+    /// the wait-slot shard during `ready.publish`.
+    fn notify_task(&self, id: u64, hint: u32, task_status: u8) -> Option<Wake> {
+        self.slots.with(id, |slot| {
+            let (win_now, win_hint) = match &slot.kind {
+                WaitKind::AllTasks { remaining, .. } => {
+                    if task_status != TASK_COMPLETED {
+                        (true, hint.saturating_add(1))
+                    } else if remaining.fetch_sub(1, Ordering::AcqRel) == 1 {
+                        (true, 0)
+                    } else {
+                        (false, 0)
+                    }
+                }
+                WaitKind::AnySuccess { remaining, .. } => {
+                    if task_status == TASK_COMPLETED {
+                        (true, hint.saturating_add(1))
+                    } else if remaining.fetch_sub(1, Ordering::AcqRel) == 1 {
+                        (true, 0)
+                    } else {
+                        (false, 0)
+                    }
+                }
+                _ => (true, hint),
+            };
+            if !win_now || !slot.try_win(WAIT_READY, win_hint) {
                 return None;
             }
             let parked = slot.park_state.swap(PARK_WOKEN_BEFORE_PARK, Ordering::AcqRel) == PARK_PARKED;
@@ -127,6 +168,25 @@ impl TaskRuntime {
         true
     }
 
+    /// Deliver one task completion event to a subscribed wait slot (supporting O(N) `AllTasks`/`AnySuccess`).
+    pub(super) fn notify_task_waiter(&self, slot_id: u64, hint: u32, task_status: u8) -> bool {
+        let Some(wake) = self.wait_slots.notify_task(slot_id, hint, task_status) else {
+            return false;
+        };
+        self.ready.publish(wake.task);
+        true
+    }
+
+    fn schedule_slot_timer(self: &Arc<Self>, slot_id: u64, deadline_ns: i64, winner: u8, hint: u32) {
+        let timer_id = self.schedule_timer(
+            deadline_ns,
+            TimerAction::WinSlot { slot_id, winner, hint },
+        );
+        if timer_id != 0 && !self.wait_slots.attach_timer(slot_id, timer_id) {
+            self.timers.cancel(timer_id);
+        }
+    }
+
     pub(super) fn retire_wait<'a>(&self, heap: &'a Heap, slot_id: u64) -> Option<RetiredWait<'a>> {
         let mut slot = self.wait_slots.take(slot_id)?;
         let target = PersistentRoot::adopt(heap, slot.target_root.take());
@@ -143,12 +203,19 @@ impl TaskRuntime {
     }
 
     fn unsubscribe(&self, slot_id: u64, slot: &WaitSlot) {
+        for timer_id in slot.take_timers() {
+            if timer_id != 0 {
+                self.timers.cancel(timer_id);
+            }
+        }
         if slot.cancel_node_id != 0 {
             self.cancellation.unbind_wait(slot.cancel_node_id, slot_id);
         }
         let targets: &[u64] = match &slot.kind {
             WaitKind::SingleTask { target_task_id, .. } => std::slice::from_ref(target_task_id),
-            WaitKind::AnyTask(targets) => targets,
+            WaitKind::AnyTask(targets)
+            | WaitKind::AllTasks { targets, .. }
+            | WaitKind::AnySuccess { targets, .. } => targets,
             _ => &[],
         };
         for &target in targets {
@@ -196,14 +263,7 @@ impl TaskRuntime {
             if monotonic_ns() >= deadline_ns {
                 self.win_wait_slot(slot_id, WAIT_TIMEOUT, 0);
             } else {
-                self.schedule_timer(
-                    deadline_ns,
-                    TimerAction::WinSlot {
-                        slot_id,
-                        winner: WAIT_TIMEOUT,
-                        hint: 0,
-                    },
-                );
+                self.schedule_slot_timer(slot_id, deadline_ns, WAIT_TIMEOUT, 0);
             }
         }
     }
@@ -367,6 +427,161 @@ impl TaskRuntime {
         Ok(-1)
     }
 
+    /// `__task_wait_all(tasks)`: O(N) fail-fast wait until all tasks succeed (`-1`),
+    /// any task fails/cancels (`0..N` = earliest failed index), `-2` (outer cancel), or `-3` (outer timeout).
+    pub(crate) fn wait_all_or_fail(
+        self: &Arc<Self>,
+        ctx: &VmContext,
+        tasks_arr: &Value,
+    ) -> Result<i64, BuiltinError> {
+        if self.is_current_canceled(ctx.exec()) {
+            return Ok(-2);
+        }
+        if self.is_current_timed_out(ctx.exec()) {
+            return Ok(-3);
+        }
+        let ids = Self::extract_task_ids(tasks_arr)?;
+        if ids.is_empty() {
+            return Ok(-1);
+        }
+        if let Some(failed) =
+            self.first_settled(&ids, |s| is_terminal_status(s) && s != TASK_COMPLETED)
+        {
+            return Ok(failed as i64);
+        }
+        let mut all_done = true;
+        for &tid in &ids {
+            if self.tasks.with(tid, |r| r.status != TASK_COMPLETED).unwrap_or(false) {
+                all_done = false;
+                break;
+            }
+        }
+        if all_done {
+            return Ok(-1);
+        }
+
+        let ids: Arc<[u64]> = ids.into();
+        let remaining = Arc::new(std::sync::atomic::AtomicUsize::new(ids.len() + 1));
+        let slot_id = self.alloc_id();
+        let (waiter_tid, cancel_nid, deadline_ns) = self.wait_context(ctx.exec());
+
+        let mut slot = WaitSlot::new(
+            waiter_tid,
+            WaitKind::AllTasks {
+                targets: Arc::clone(&ids),
+                remaining: Arc::clone(&remaining),
+            },
+            cancel_nid,
+        );
+        slot.target_root = Some(ctx.heap().pin_persistent_root(*tasks_arr));
+        self.wait_slots.insert(slot_id, slot);
+
+        let mut already_won = false;
+        for (idx, &tid) in ids.iter().enumerate() {
+            let idx = idx as u32;
+            if !self.tasks.subscribe(tid, slot_id, idx) {
+                let status = self
+                    .tasks
+                    .with(tid, |r| r.status)
+                    .unwrap_or(TASK_COMPLETED);
+                if status != TASK_COMPLETED {
+                    self.win_wait_slot(slot_id, WAIT_READY, idx.saturating_add(1));
+                    already_won = true;
+                    break;
+                }
+                remaining.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        if !already_won {
+            // Release the +1 registration guard; if all tasks finished during registration, win now.
+            if remaining.fetch_sub(1, Ordering::AcqRel) == 1 {
+                self.win_wait_slot(slot_id, WAIT_READY, 0);
+            } else {
+                self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, deadline_ns);
+            }
+        }
+        self.park_task_wait(ctx.heap(), ctx.exec(), slot_id)?;
+        Ok(-1)
+    }
+
+    /// `__task_wait_any_success(tasks)`: O(N) wait until the first task succeeds (`0..N`),
+    /// all tasks fail/cancel (`-1`), `-2` (outer cancel), or `-3` (outer timeout).
+    pub(crate) fn wait_any_success(
+        self: &Arc<Self>,
+        ctx: &VmContext,
+        tasks_arr: &Value,
+    ) -> Result<i64, BuiltinError> {
+        if self.is_current_canceled(ctx.exec()) {
+            return Ok(-2);
+        }
+        if self.is_current_timed_out(ctx.exec()) {
+            return Ok(-3);
+        }
+        let ids = Self::extract_task_ids(tasks_arr)?;
+        if ids.is_empty() {
+            return Ok(-1);
+        }
+        if let Some(win) = self.first_settled(&ids, |s| s == TASK_COMPLETED) {
+            return Ok(win as i64);
+        }
+        let mut all_settled = true;
+        for &tid in &ids {
+            if !self
+                .tasks
+                .with(tid, |r| is_terminal_status(r.status))
+                .unwrap_or(true)
+            {
+                all_settled = false;
+                break;
+            }
+        }
+        if all_settled {
+            return Ok(-1);
+        }
+
+        let ids: Arc<[u64]> = ids.into();
+        let remaining = Arc::new(std::sync::atomic::AtomicUsize::new(ids.len() + 1));
+        let slot_id = self.alloc_id();
+        let (waiter_tid, cancel_nid, deadline_ns) = self.wait_context(ctx.exec());
+
+        let mut slot = WaitSlot::new(
+            waiter_tid,
+            WaitKind::AnySuccess {
+                targets: Arc::clone(&ids),
+                remaining: Arc::clone(&remaining),
+            },
+            cancel_nid,
+        );
+        slot.target_root = Some(ctx.heap().pin_persistent_root(*tasks_arr));
+        self.wait_slots.insert(slot_id, slot);
+
+        let mut already_won = false;
+        for (idx, &tid) in ids.iter().enumerate() {
+            let idx = idx as u32;
+            if !self.tasks.subscribe(tid, slot_id, idx) {
+                let status = self
+                    .tasks
+                    .with(tid, |r| r.status)
+                    .unwrap_or(TASK_COMPLETED);
+                if status == TASK_COMPLETED {
+                    self.win_wait_slot(slot_id, WAIT_READY, idx.saturating_add(1));
+                    already_won = true;
+                    break;
+                }
+                remaining.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        if !already_won {
+            if remaining.fetch_sub(1, Ordering::AcqRel) == 1 {
+                self.win_wait_slot(slot_id, WAIT_READY, 0);
+            } else {
+                self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, deadline_ns);
+            }
+        }
+        self.park_task_wait(ctx.heap(), ctx.exec(), slot_id)?;
+        Ok(-1)
+    }
+
     pub(crate) fn find_first_completed(
         &self,
         tasks: &Value,
@@ -433,14 +648,7 @@ impl TaskRuntime {
             slot_id,
             WaitSlot::new(waiter_tid, WaitKind::Delay, cancel_nid),
         );
-        self.schedule_timer(
-            delay_dl,
-            TimerAction::WinSlot {
-                slot_id,
-                winner: WAIT_READY,
-                hint: 0,
-            },
-        );
+        self.schedule_slot_timer(slot_id, delay_dl, WAIT_READY, 0);
         self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, ambient_dl);
         self.park_task_wait(ctx.heap(), ctx.exec(), slot_id)?;
         Ok(())
@@ -507,14 +715,7 @@ impl TaskRuntime {
         }
 
         if selector_deadline_ns > 0 {
-            self.schedule_timer(
-                selector_deadline_ns,
-                TimerAction::WinSlot {
-                    slot_id,
-                    winner: WAIT_TIMEOUT,
-                    hint: 1,
-                },
-            );
+            self.schedule_slot_timer(slot_id, selector_deadline_ns, WAIT_TIMEOUT, 1);
         }
         self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, ambient_dl);
         self.park_task_wait(ctx.heap(), ctx.exec(), slot_id)?;

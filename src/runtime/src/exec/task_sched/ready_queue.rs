@@ -39,7 +39,11 @@ impl ReadyQueue {
     pub(super) fn wait_if_idle(&self, finished: impl FnOnce() -> bool) {
         let mut queue = self.shared.lock();
         if queue.is_empty() && !finished() {
-            self.activity.wait_for(&mut queue, Duration::from_millis(2));
+            #[cfg(target_arch = "wasm32")]
+            let fallback = Duration::from_millis(2);
+            #[cfg(not(target_arch = "wasm32"))]
+            let fallback = Duration::from_millis(50);
+            self.activity.wait_for(&mut queue, fallback);
         }
     }
 

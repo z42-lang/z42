@@ -259,6 +259,24 @@ pub(crate) mod typed {
         rt.wait_any_settled(ctx, tasks)
     }
 
+    #[builtin(name = "__task_wait_all")]
+    pub(crate) fn task_wait_all(
+        ctx: &VmContext,
+        tasks: &Value,
+    ) -> Result<i64, BuiltinError> {
+        let rt = &ctx.core().exec().task_runtime;
+        rt.wait_all_or_fail(ctx, tasks)
+    }
+
+    #[builtin(name = "__task_wait_any_success")]
+    pub(crate) fn task_wait_any_success(
+        ctx: &VmContext,
+        tasks: &Value,
+    ) -> Result<i64, BuiltinError> {
+        let rt = &ctx.core().exec().task_runtime;
+        rt.wait_any_success(ctx, tasks)
+    }
+
     #[builtin(name = "__task_find_first_completed")]
     pub(crate) fn task_find_first_completed(
         ctx: &VmContext,

@@ -88,16 +88,17 @@ impl Drop for TaskRuntime {
 
 impl TaskRuntime {
     pub(crate) fn new() -> Self {
+        let timers = Arc::new(TimerDriver::new());
         Self {
             next_id: AtomicU64::new(1),
             next_local_key: AtomicI64::new(1),
             tasks: task::TaskRegistry::new(),
             scopes: Default::default(),
-            cancellation: Default::default(),
+            cancellation: CancellationRegistry::with_timers(Arc::clone(&timers)),
             wait_slots: Default::default(),
             ready: Default::default(),
             active_detached: AtomicUsize::new(0),
-            timers: Arc::new(TimerDriver::new()),
+            timers,
             fired_callbacks: Mutex::new(VecDeque::new()),
             has_fired_callbacks: std::sync::atomic::AtomicBool::new(false),
         }
@@ -141,6 +142,9 @@ impl TaskRuntime {
             let mut q = self.fired_callbacks.lock();
             q.extend(work.callbacks.iter().copied());
             self.has_fired_callbacks.store(true, Ordering::Release);
+        }
+        for timer_id in work.timers {
+            self.timers.cancel(timer_id);
         }
         for slot_id in work.slots {
             self.win_wait_slot(slot_id, WAIT_CANCELED, 0);
@@ -408,7 +412,7 @@ impl TaskRuntime {
             self.active_detached.fetch_sub(1, Ordering::AcqRel);
         }
         for (slot_id, hint) in waiters {
-            self.win_wait_slot(slot_id, WAIT_READY, hint);
+            self.notify_task_waiter(slot_id, hint, status);
         }
         if scope_id != 0 {
             let fault = if status == TASK_COMPLETED { Value::Null } else { payload };
@@ -447,7 +451,10 @@ impl TaskRuntime {
             return;
         }
         let dl = monotonic_ns().saturating_add(millis.saturating_mul(1_000_000));
-        self.schedule_timer(dl, TimerAction::CancelNode { node_id });
+        let timer_id = self.schedule_timer(dl, TimerAction::CancelNode { node_id });
+        if timer_id != 0 && !self.cancellation.attach_timer(node_id, timer_id) {
+            self.timers.cancel(timer_id);
+        }
     }
 }
 

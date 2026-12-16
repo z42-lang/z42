@@ -263,3 +263,42 @@ void test_sync_when_all_and_when_any_direct_async_calls() {
     Assert.True(caught);
     Assert.Equal(1, failCleaned[0]);
 }
+
+[Test]
+async void test_when_all_and_when_any_large_fanout_and_duplicate_handles() {
+    using (var s = Task.Scope()) {
+        Task<int>[] many = new Task<int>[128];
+        for (int i = 0; i < many.Length; i = i + 1) {
+            int v = i;
+            many[i] = s.Spawn(Add(v, 1));
+        }
+        int[] vals = await Task.WhenAll(many);
+        Assert.Equal(128, vals.Length);
+        int sum = 0;
+        for (int i = 0; i < vals.Length; i = i + 1) {
+            Assert.Equal(i + 1, vals[i]);
+            sum = sum + vals[i];
+        }
+        Assert.Equal(128 * 129 / 2, sum);
+    }
+
+    using (var s = Task.Scope()) {
+        Task<int> dup = s.Spawn(Add(20, 22));
+        int[] res = await Task.WhenAll(new Task<int>[] { dup, dup, dup });
+        Assert.Equal(3, res.Length);
+        Assert.Equal(42, res[0]);
+        Assert.Equal(42, res[1]);
+        Assert.Equal(42, res[2]);
+    }
+
+    using (var s = Task.Supervise()) {
+        Task<int> failDup = s.Spawn(Fail("dup-err"));
+        int errCount = 0;
+        try {
+            await Task.WhenAny(new Task<int>[] { failDup, failDup });
+        } catch (AggregateException ae) {
+            errCount = ae.InnerExceptions.Length;
+        }
+        Assert.Equal(2, errCount);
+    }
+}
