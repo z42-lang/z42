@@ -19,18 +19,18 @@ void test_jar_round_trip_against_server() {
         // Handle 2 requests:
         // 1) /login — set session cookie
         // 2) /me — read Cookie header and echo back the session value
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             var resp = new HttpResponse(200, "OK", new HttpHeaders(), Utf8.GetBytes("welcome"));
             resp.Headers.Set("Content-Type", "text/plain");
             resp.Headers.Add("Set-Cookie", "session=tok42; Path=/; Max-Age=3600");
-            ctx.Send(resp);
+            sync ctx.Send(resp);
         });
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             string cookieHdr = ctx.Request.Headers.Get("Cookie");
             string body;
             if (cookieHdr == null) { body = "no-cookie"; }
             else { body = "cookie:" + cookieHdr; }
-            ctx.SendText(200, body);
+            sync ctx.SendText(200, body);
         });
     });
 
@@ -39,7 +39,7 @@ void test_jar_round_trip_against_server() {
     long now = 1700000000L;
 
     // Login
-    HttpResponse loginResp = client.Get(url + "login");
+    HttpResponse loginResp = sync client.Get(url + "login");
     Assert.Equal(200, loginResp.StatusCode);
     jar.IngestFromResponse(loginResp, "127.0.0.1", "/login", now);
     Assert.Equal(1, jar.LiveCount(now));
@@ -51,7 +51,7 @@ void test_jar_round_trip_against_server() {
 
     var meReq = new HttpRequest(HttpMethod.Get, url + "me");
     meReq.SetHeader("Cookie", cookieHdr);
-    HttpResponse meResp = client.Send(meReq);
+    HttpResponse meResp = sync client.Send(meReq);
     Assert.Equal("cookie:session=tok42", meResp.BodyAsString());
 
     srv.Join();

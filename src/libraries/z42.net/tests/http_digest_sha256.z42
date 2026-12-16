@@ -15,7 +15,7 @@ static byte[] _drainHttpRequest(NetworkStream s) {
     byte[] buf = new byte[4096];
     int total = 0;
     while (true) {
-        int got = s.Read(buf, total, buf.Length - total);
+        int got = sync s.Read(buf, total, buf.Length - total);
         if (got == 0) break;
         total = total + got;
         if (total >= 4
@@ -73,7 +73,7 @@ void test_digest_sha256_round_trip_uses_sha256_hash_chain() {
 
     Thread srv = Thread.Start(() => {
         // First request: 401 + SHA-256 challenge.
-        var peer1 = server.AcceptTcpClient();
+        var peer1 = sync server.AcceptTcpClient();
         var s1 = peer1.GetStream();
         _drainHttpRequest(s1);
         // RFC 7616 §3.9.1 example values (nonce / opaque).
@@ -85,24 +85,24 @@ void test_digest_sha256_round_trip_uses_sha256_hash_chain() {
             + " opaque=\"FQhe/qaU925kfnzjCev0ciny7QMkPqMAFRtzCUYo5tdS\"\r\n"
             + "Content-Length: 0\r\nConnection: close\r\n\r\n";
         byte[] rb1 = Utf8.GetBytes(resp1);
-        s1.Write(rb1, 0, rb1.Length);
+        sync s1.Write(rb1, 0, rb1.Length);
         peer1.Dispose();
 
-        var peer2 = server.AcceptTcpClient();
+        var peer2 = sync server.AcceptTcpClient();
         var s2 = peer2.GetStream();
         byte[] req2 = _drainHttpRequest(s2);
         authLine[0] = _bytesToAscii(req2);
         string resp2 = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
             + "Connection: close\r\n\r\nok";
         byte[] rb2 = Utf8.GetBytes(resp2);
-        s2.Write(rb2, 0, rb2.Length);
+        sync s2.Write(rb2, 0, rb2.Length);
         peer2.Dispose();
     });
 
     var client = new HttpClient();
     var req = new HttpRequest("GET", url)
         .WithDigestAuth("Mufasa", "Circle of Life");
-    HttpResponse r = client.Send(req);
+    HttpResponse r = sync client.Send(req);
     srv.Join();
     server.Stop();
 
@@ -149,7 +149,7 @@ void test_digest_unsupported_algorithm_throws() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         _drainHttpRequest(s);
         string resp = "HTTP/1.1 401 Unauthorized\r\n"
@@ -158,7 +158,7 @@ void test_digest_unsupported_algorithm_throws() {
             + " algorithm=SHA-512-256\r\n"
             + "Content-Length: 0\r\nConnection: close\r\n\r\n";
         byte[] rb = Utf8.GetBytes(resp);
-        s.Write(rb, 0, rb.Length);
+        sync s.Write(rb, 0, rb.Length);
         peer.Dispose();
     });
 
@@ -166,7 +166,7 @@ void test_digest_unsupported_algorithm_throws() {
     var req = new HttpRequest("GET", url).WithDigestAuth("alice", "pwd");
     bool threw = false;
     try {
-        client.Send(req);
+        sync client.Send(req);
     } catch (HttpProtocolException e) {
         threw = e.Message.Contains("sha-512-256");
     }

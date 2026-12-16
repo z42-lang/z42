@@ -8,12 +8,12 @@ using Std.IO;
 public static class _HttpRequestParser {
 
     [Suppress("style.fnLinesHard", "64 body lines；拆分见 code-organization.md")]
-    /// 从流解析完整请求；线上格式错误 / 中途 EOF 抛 `HttpProtocolException`。
+    /// 异步从流解析完整请求；线上格式错误 / 中途 EOF 抛 `HttpProtocolException`。
     ///
     /// 请求体按 `Transfer-Encoding: chunked` 或 `Content-Length` 读取，两者都没有则为空。
-    public static HttpRequest ReadRequest(Stream stream) {
+    public static async HttpRequest ReadRequest(Stream stream) {
         var lr = new _ReqLineReader(stream);
-        string requestLine = lr.ReadLine();
+        string requestLine = await lr.ReadLine();
         if (requestLine == null) {
             throw new HttpProtocolException("EOF reading request line");
         }
@@ -36,7 +36,7 @@ public static class _HttpRequestParser {
         // Headers
         var headers = new HttpHeaders();
         while (true) {
-            string line = lr.ReadLine();
+            string line = await lr.ReadLine();
             if (line == null) {
                 throw new HttpProtocolException("EOF in headers");
             }
@@ -55,7 +55,7 @@ public static class _HttpRequestParser {
         byte[] body = new byte[0];
         string te = headers.Get("Transfer-Encoding");
         if (te != null && te.ToLower() == "chunked") {
-            body = _HttpRequestParser._readChunkedBody(stream, lr);
+            body = await _HttpRequestParser._readChunkedBody(stream, lr);
         } else {
             string cl = headers.Get("Content-Length");
             if (cl != null) {
@@ -66,7 +66,7 @@ public static class _HttpRequestParser {
                     throw new HttpProtocolException("invalid Content-Length: '" + cl + "'");
                 }
                 if (len > 0) {
-                    body = _HttpRequestParser._readExactly(stream, lr, len);
+                    body = await _HttpRequestParser._readExactly(stream, lr, len);
                 }
             }
         }
@@ -87,11 +87,11 @@ public static class _HttpRequestParser {
         return req;
     }
 
-    static byte[] _readExactly(Stream stream, _ReqLineReader lr, int n) {
+    static async byte[] _readExactly(Stream stream, _ReqLineReader lr, int n) {
         byte[] buf = new byte[n];
         int filled = lr.DrainBuffered(buf, 0, n);
         while (filled < n) {
-            int got = sync stream.Read(buf, filled, n - filled);
+            int got = await stream.Read(buf, filled, n - filled);
             if (got == 0) {
                 throw new HttpProtocolException(
                     "unexpected EOF: needed " + Int32.ToString(n) + " bytes, got " + Int32.ToString(filled));
@@ -101,11 +101,11 @@ public static class _HttpRequestParser {
         return buf;
     }
 
-    static byte[] _readChunkedBody(Stream stream, _ReqLineReader lr) {
+    static async byte[] _readChunkedBody(Stream stream, _ReqLineReader lr) {
         byte[] body = new byte[4096];
         int used = 0;
         while (true) {
-            string sizeLine = lr.ReadLine();
+            string sizeLine = await lr.ReadLine();
             if (sizeLine == null) {
                 throw new HttpProtocolException("EOF in chunked body");
             }
@@ -120,7 +120,7 @@ public static class _HttpRequestParser {
             if (size == 0) {
                 // Trailers
                 while (true) {
-                    string t = lr.ReadLine();
+                    string t = await lr.ReadLine();
                     if (t == null || t.Length == 0) break;
                 }
                 break;
@@ -129,22 +129,16 @@ public static class _HttpRequestParser {
                 int newCap = body.Length * 2;
                 if (newCap < used + size) newCap = used + size;
                 byte[] grown = new byte[newCap];
-                int j = 0;
-                while (j < used) { grown[j] = body[j]; j = j + 1; }
+                Array.CopyRange(body, 0, grown, 0, used);
                 body = grown;
             }
-            byte[] chunk = _HttpRequestParser._readExactly(stream, lr, size);
-            int k = 0;
-            while (k < size) {
-                body[used + k] = chunk[k];
-                k = k + 1;
-            }
+            byte[] chunk = await _HttpRequestParser._readExactly(stream, lr, size);
+            Array.CopyRange(chunk, 0, body, used, size);
             used = used + size;
-            lr.ReadLine();   // trailing CRLF
+            await lr.ReadLine();   // trailing CRLF
         }
         byte[] result = new byte[used];
-        int i = 0;
-        while (i < used) { result[i] = body[i]; i = i + 1; }
+        if (used > 0) { Array.CopyRange(body, 0, result, 0, used); }
         return result;
     }
 
@@ -239,15 +233,15 @@ public class _ReqLineReader {
         this._lineLen  = 0;
     }
 
-    /// 读一行，行尾 CRLF / LF 均剥除；起点即 EOF 返回 null。
+    /// 异步读一行，行尾 CRLF / LF 均剥除；起点即 EOF 返回 null。
     ///
     /// EOF 落在行中时返回已积累的残行（不含行尾符）。
-    public string ReadLine() {
+    public async string ReadLine() {
         this._lineLen = 0;
         bool any = false;
         while (true) {
             if (this._bufStart >= this._bufEnd) {
-                if (!this._refill()) {
+                if (!(await this._refill())) {
                     if (!any) return null;
                     return this._finish();
                 }
@@ -260,7 +254,7 @@ public class _ReqLineReader {
             }
             if (b == 13) {
                 if (this._bufStart >= this._bufEnd) {
-                    this._refill();
+                    await this._refill();
                 }
                 if (this._bufStart < this._bufEnd && (int)this._buf[this._bufStart] == 10) {
                     this._bufStart = this._bufStart + 1;
@@ -269,8 +263,7 @@ public class _ReqLineReader {
             }
             if (this._lineLen == this._line.Length) {
                 char[] grown = new char[this._line.Length * 2];
-                int i = 0;
-                while (i < this._lineLen) { grown[i] = this._line[i]; i = i + 1; }
+                Array.CopyRange(this._line, 0, grown, 0, this._lineLen);
                 this._line = grown;
             }
             this._line[this._lineLen] = (char)b;
@@ -284,18 +277,16 @@ public class _ReqLineReader {
         int available = this._bufEnd - this._bufStart;
         int toCopy;
         if (available < count) { toCopy = available; } else { toCopy = count; }
-        int i = 0;
-        while (i < toCopy) {
-            dest[offset + i] = this._buf[this._bufStart + i];
-            i = i + 1;
+        if (toCopy > 0) {
+            Array.CopyRange(this._buf, this._bufStart, dest, offset, toCopy);
         }
         this._bufStart = this._bufStart + toCopy;
         return toCopy;
     }
 
-    private bool _refill() {
+    private async bool _refill() {
         this._bufStart = 0;
-        int got = sync this._stream.Read(this._buf, 0, this._buf.Length);
+        int got = await this._stream.Read(this._buf, 0, this._buf.Length);
         this._bufEnd = got;
         return got > 0;
     }

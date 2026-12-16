@@ -5,7 +5,7 @@ using Std.Crypto;
 using Std.Encoding;
 using Std.Net.Sockets;
 
-/// WebSocket 服务端：绑定 TCP listener、accept、完成 RFC 6455 握手，返回 `WebSocketConnection`。
+/// 异步 WebSocket 服务端：监听 TCP、完成 RFC 6455 握手并返回 `WebSocketConnection`。
 public class WebSocketServer {
     private TcpListener _listener;
     private bool _running;
@@ -25,21 +25,24 @@ public class WebSocketServer {
         this._running = true;
     }
 
-    /// 接受一个连接、完成 RFC 6455 握手，返回 `WebSocketConnection`；阻塞直到有客户端连接。
-    public WebSocketConnection Accept() {
+    /// 异步接受一个连接、完成 RFC 6455 握手，返回 `WebSocketConnection`。
+    public async WebSocketConnection Accept() {
         if (!this._running) {
             throw new InvalidOperationException("WebSocketServer not bound — call Bind first");
         }
-        TcpClient tcp = this._listener.AcceptTcpClient();
-        try { return WebSocketServer.Upgrade(tcp, ""); }
-        catch (Exception e) { tcp.Close(); throw e; }
+        TcpClient tcp = await this._listener.AcceptTcpClient();
+        try { return await WebSocketServer.Upgrade(tcp, ""); }
+        catch (Exception e) {
+            try { tcp.Dispose(); } catch (Exception e2) { /* swallow */ }
+            throw e;
+        }
     }
 
-    /// 将已接受的 TCP 连接升级为 WebSocket。非空 expectedOrigin 要求唯一且完全匹配的 Origin。
-    public static WebSocketConnection Upgrade(TcpClient tcp, string expectedOrigin) {
-        Stream stream = tcp.GetStream();
-        WebSocketServer._performHandshake(stream, expectedOrigin);
-        return new WebSocketConnection(tcp, stream);
+    /// 异步将已接受的 TCP 连接升级为 WebSocket；非空 `expectedOrigin` 要求唯一且完全匹配的 Origin。
+    public static async WebSocketConnection Upgrade(TcpClient tcp, string expectedOrigin) {
+        Stream buffered = new BufferedStream(tcp.GetStream(), 4096);
+        await WebSocketServer._performHandshake(buffered, expectedOrigin);
+        return new WebSocketConnection(tcp, buffered);
     }
 
     /// 本地绑定端口（用 port 0 绑定时查询 OS 分配到的端口）。
@@ -59,10 +62,9 @@ public class WebSocketServer {
 
     // ── Internal: handshake ────────────────────────────────────────────
 
-    static void _performHandshake(Stream stream, string expectedOrigin) {
-        // 读请求行直到空行（头结束）。
+    static async void _performHandshake(Stream stream, string expectedOrigin) {
         _WsLineReader reader = new _WsLineReader(stream);
-        string requestLine = reader.ReadLine();
+        string requestLine = await reader.ReadLine();
         if (requestLine == null || requestLine.Length == 0) {
             throw new WebSocketProtocolException("handshake: empty request line");
         }
@@ -70,7 +72,6 @@ public class WebSocketServer {
             throw new WebSocketProtocolException(
                 "handshake: expected GET request, got '" + requestLine + "'");
         }
-
         string clientKey = "";
         string upgrade   = "";
         string connection_ = "";
@@ -78,14 +79,13 @@ public class WebSocketServer {
         string origin = null;
         int remaining = 16384;
         while (true) {
-            string line = reader.ReadLine();
+            string line = await reader.ReadLine();
             if (line == null) {
                 throw new WebSocketProtocolException("handshake: stream closed mid-headers");
             }
-            if (line.Length == 0) break;  // 空行结束头
+            if (line.Length == 0) break;
             remaining -= line.Length;
             if (remaining < 0) { throw new WebSocketProtocolException("headers too large"); }
-
             int colon = WebSocketServer._indexOfChar(line, ':');
             if (colon < 0) continue;
             string name  = WebSocketServer._lower(line.Substring(0, colon));
@@ -102,12 +102,15 @@ public class WebSocketServer {
         if (expectedOrigin != "" && origin != expectedOrigin) {
             throw new WebSocketProtocolException("unexpected Origin");
         }
+        WebSocketServer._validateHeaders(upgrade, connection_, clientKey, wsVersion);
+        await WebSocketServer._reply(stream, clientKey);
+    }
 
+    static void _validateHeaders(string upgrade, string connection_, string clientKey, string wsVersion) {
         if (upgrade != "websocket") {
             throw new WebSocketProtocolException(
                 "handshake: missing or wrong Upgrade header (got '" + upgrade + "')");
         }
-        // Connection 头可能含其它 token；只查 "upgrade"。
         if (!connection_.Contains("upgrade")) {
             throw new WebSocketProtocolException(
                 "handshake: Connection header lacks 'upgrade'");
@@ -119,11 +122,9 @@ public class WebSocketServer {
             throw new WebSocketProtocolException(
                 "handshake: only WebSocket version 13 supported (got '" + wsVersion + "')");
         }
-
-        WebSocketServer._reply(stream, clientKey);
     }
 
-    static void _reply(Stream stream, string clientKey) {
+    static async void _reply(Stream stream, string clientKey) {
         string accept = WebSocketServer._computeAccept(clientKey);
         string response = "HTTP/1.1 101 Switching Protocols\r\n"
             + "Upgrade: websocket\r\n"
@@ -131,18 +132,15 @@ public class WebSocketServer {
             + "Sec-WebSocket-Accept: " + accept + "\r\n"
             + "\r\n";
         byte[] respBytes = Utf8.GetBytes(response);
-        sync stream.Write(respBytes, 0, respBytes.Length);
+        await stream.Write(respBytes, 0, respBytes.Length);
+        await stream.Flush();
     }
 
-    // 按 RFC 6455 §4.2.2 计算 Sec-WebSocket-Accept：
-    // base64(SHA-1(clientKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))。
     static string _computeAccept(string clientKey) {
         string magic = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
         byte[] digest = Sha1.HashString(clientKey + magic);
         return Base64.Encode(digest);
     }
-
-    // ── String helpers (z42.text not imported here; keep inline) ──────
 
     static int _indexOfChar(string s, char c) {
         int i = 0;

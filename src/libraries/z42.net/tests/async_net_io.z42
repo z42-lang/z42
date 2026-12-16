@@ -1,0 +1,186 @@
+// requires-caps: socket-listen
+namespace Z42NetAsyncIoTests;
+
+using Std.Encoding;
+using Std.Harness;
+using Std.Net.Http;
+using Std.Net.Sockets;
+using Std.Net.WebSockets;
+using Std.Threading;
+
+static string _utf8Prefix(byte[] buf, int count) {
+    byte[] slice = new byte[count];
+    Array.CopyRange(buf, 0, slice, 0, count);
+    return Utf8.GetString(slice);
+}
+
+[Test]
+async void test_tcp_async_echo_and_accept_cancellation() {
+    using var listener = TcpListener.Create("127.0.0.1", 0);
+    int port = listener.LocalPort();
+
+    using (var scope = Task.Scope()) {
+        Task<string> serverTask = scope.Spawn(async () => {
+            using var peer = await listener.AcceptTcpClient();
+            var stream = peer.GetStream();
+            byte[] buf = new byte[64];
+            int n = await stream.Read(buf, 0, buf.Length);
+            await stream.Write(buf, 0, n);
+            return _utf8Prefix(buf, n);
+        });
+
+        using var client = await TcpClient.ConnectTo("127.0.0.1", port);
+        var stream = client.GetStream();
+        byte[] msg = Utf8.GetBytes("hello-async-reactor");
+        await stream.Write(msg, 0, msg.Length);
+        byte[] reply = new byte[64];
+        int got = await stream.Read(reply, 0, reply.Length);
+        Assert.Equal("hello-async-reactor", _utf8Prefix(reply, got));
+        Assert.Equal("hello-async-reactor", await serverTask);
+    }
+
+    // Cancellation interrupts an idle async AcceptTcpClient cleanly.
+    bool canceled = false;
+    try {
+        using var _ = Task.Timeout(60);
+        await listener.AcceptTcpClient();
+    } catch (TimeoutException) {
+        canceled = true;
+    } catch (OperationCanceledException) {
+        canceled = true;
+    }
+    Assert.True(canceled);
+}
+
+[Test]
+async void test_udp_async_roundtrip_and_receive_cancellation() {
+    using var receiver = new UdpClient();
+    receiver.Bind("127.0.0.1", 0);
+    int port = receiver.LocalPort();
+
+    using var sender = new UdpClient();
+    sender.Connect("127.0.0.1", port);
+
+    using (var scope = Task.Scope()) {
+        Task<string> recvTask = scope.Spawn(async () => {
+            UdpReceiveResult res = await receiver.Receive();
+            return Utf8.GetString(res.Buffer);
+        });
+
+        byte[] payload = Utf8.GetBytes("udp-async-ping");
+        int sent = await sender.SendConnected(payload);
+        Assert.Equal(payload.Length, sent);
+        Assert.Equal("udp-async-ping", await recvTask);
+    }
+
+    bool canceled = false;
+    try {
+        using var _ = Task.Timeout(60);
+        await receiver.Receive();
+    } catch (TimeoutException) {
+        canceled = true;
+    } catch (OperationCanceledException) {
+        canceled = true;
+    }
+    Assert.True(canceled);
+}
+
+[Test]
+async void test_http_server_async_serve_semaphore_and_keepalive_pool() {
+    using var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    int port = server.LocalPort();
+    string baseUrl = "http://127.0.0.1:" + Int32.ToString(port) + "/";
+
+    var active = new AtomicInt(0);
+    var maxObserved = new AtomicInt(0);
+
+    using var scope = Task.Scope();
+    Task srvTask = scope.Spawn(async () => {
+        await server.Serve(async (HttpServerContext ctx) => {
+            int cur = active.Increment();
+            int prevMax = maxObserved.Load();
+            while (cur > prevMax && maxObserved.CompareExchange(prevMax, cur) != prevMax) {
+                prevMax = maxObserved.Load();
+            }
+            try {
+                await Task.Delay(15);
+                await ctx.SendText(200, "ok:" + ctx.Request.Url);
+            } finally {
+                active.Decrement();
+            }
+        }, 3);
+    });
+
+    using var client = new HttpClient();
+    client.SetKeepAlive(true);
+    Task<string>[] reqs = new Task<string>[6];
+    for (int i = 0; i < 6; i = i + 1) {
+        int id = i;
+        reqs[i] = scope.Spawn(async () => {
+            HttpResponse r = await client.Get(baseUrl + "req-" + Int32.ToString(id));
+            Assert.Equal(200, r.StatusCode);
+            return r.BodyAsString();
+        });
+    }
+    string[] bodies = await Task.WhenAll(reqs);
+    for (int i = 0; i < 6; i = i + 1) {
+        Assert.Equal("ok:/req-" + Int32.ToString(i), bodies[i]);
+    }
+    Assert.True(maxObserved.Load() <= 3);
+
+    server.Stop();
+    await srvTask;
+}
+
+[Test]
+async void test_websocket_server_receives_masked_client_frames_e2e() {
+    var server = new WebSocketServer();
+    server.Bind("127.0.0.1", 0);
+    int port = server.LocalPort();
+    string url = "ws://127.0.0.1:" + Int32.ToString(port) + "/chat";
+
+    using var scope = Task.Scope();
+    Task srvTask = scope.Spawn(async () => {
+        using var conn = await server.Accept();
+        WebSocketMessage msg1 = await conn.Receive();
+        Assert.True(msg1.IsText());
+        Assert.Equal("hello masked server", msg1.AsString());
+        await conn.SendText("echo:" + msg1.AsString());
+
+        WebSocketMessage msg2 = await conn.Receive();
+        Assert.True(msg2.IsBinary());
+        Assert.Equal(4, msg2.Buffer.Length);
+        Assert.Equal(0xAB, (int)msg2.Buffer[0] & 0xFF);
+        Assert.Equal(0xCD, (int)msg2.Buffer[3] & 0xFF);
+        await conn.SendBinary(msg2.Buffer, msg2.Buffer.Length);
+        await conn.Close(1000, "done");
+    });
+
+    using var client = new WebSocketClient();
+    await client.Connect(url);
+    await client.SendText("hello masked server");
+    WebSocketMessage reply1 = await client.Receive();
+    Assert.True(reply1.IsText());
+    Assert.Equal("echo:hello masked server", reply1.AsString());
+
+    byte[] bin = new byte[]{ (byte)0xAB, (byte)0x12, (byte)0x34, (byte)0xCD };
+    await client.SendBinary(bin, bin.Length);
+    WebSocketMessage reply2 = await client.Receive();
+    Assert.True(reply2.IsBinary());
+    Assert.Equal(4, reply2.Buffer.Length);
+    Assert.Equal(0xAB, (int)reply2.Buffer[0] & 0xFF);
+    Assert.Equal(0xCD, (int)reply2.Buffer[3] & 0xFF);
+
+    WebSocketMessage closeMsg = await client.Receive();
+    Assert.True(closeMsg.IsClose());
+    await srvTask;
+    server.Stop();
+}
+
+[Test]
+async void test_dns_async_loopback_resolve() {
+    IPAddress[] addrs = await Dns.GetHostAddresses("127.0.0.1");
+    Assert.True(addrs.Length >= 1);
+    Assert.Equal("127.0.0.1", addrs[0].ToString());
+}

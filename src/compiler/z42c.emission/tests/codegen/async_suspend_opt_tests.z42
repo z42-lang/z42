@@ -105,6 +105,24 @@ void test_async_using_emits_fault_cancel_and_cancel_shield() {
 }
 
 [Test]
+void test_async_using_multiple_early_returns_preserve_finally_stack() {
+    string src = "class Res {\n"
+        + "    public async void Dispose() { }\n"
+        + "}\n"
+        + "async int Work(int k) {\n"
+        + "    using var r = new Res();\n"
+        + "    if (k == 1) { return 10; }\n"
+        + "    if (k == 2) { return 20; }\n"
+        + "    return 30;\n"
+        + "}\n";
+    IrModule m = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.None).Module;
+    IrFunction f = _findIrFunc(m, "Work");
+    Assert.Equal(true, f != null);
+    Assert.Equal(true, _countBuiltin(f, "__cancel_shield_enter") >= 4);
+    Assert.Equal(true, _countBuiltin(f, "__async_suspend") >= 4);
+}
+
+[Test]
 void test_escape_analysis_prevents_stack_alloc_across_await_and_interprocedurally() {
     string src = "class Box { public int V; public Box(int v) { this.V = v; } }\n"
         + "async int Tick(int x) { return x + 1; }\n"

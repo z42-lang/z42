@@ -20,14 +20,14 @@ void test_post_string_body_with_json_content_type() {
     string contentType  = "application/json";
 
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         // Read until headers complete
         byte[] buf = new byte[4096];
         int total = 0;
         int headerEnd = -1;
         while (true) {
-            int got = s.Read(buf, total, buf.Length - total);
+            int got = sync s.Read(buf, total, buf.Length - total);
             if (got == 0) break;
             total = total + got;
             // Find \r\n\r\n
@@ -44,7 +44,7 @@ void test_post_string_body_with_json_content_type() {
         }
         // Continue reading body
         while (total < headerEnd + requestLen) {
-            int got = s.Read(buf, total, buf.Length - total);
+            int got = sync s.Read(buf, total, buf.Length - total);
             if (got == 0) break;
             total = total + got;
         }
@@ -58,13 +58,13 @@ void test_post_string_body_with_json_content_type() {
             + "Connection: close\r\n"
             + "\r\n";
         byte[] respHead = Utf8.GetBytes(resp);
-        s.Write(respHead, 0, respHead.Length);
-        s.Write(echo, 0, requestLen);
+        sync s.Write(respHead, 0, respHead.Length);
+        sync s.Write(echo, 0, requestLen);
         peer.Dispose();
     });
 
     var client = new HttpClient();
-    HttpResponse r = client.PostString(url, requestBody, contentType);
+    HttpResponse r = sync client.PostString(url, requestBody, contentType);
 
     Assert.Equal(200, r.StatusCode);
     Assert.Equal(contentType, r.Headers.Get("Content-Type"));

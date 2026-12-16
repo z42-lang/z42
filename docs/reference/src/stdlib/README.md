@@ -31,7 +31,7 @@
 | [z42.crypto](crypto.md) | `Std.Crypto` | 加密原语。 |
 | [z42.compression](compression.md) | `Std.Compression` | 压缩算法与归档格式。 |
 | [z42.yaml](yaml.md) | `Std.Yaml` | YAML 读写。 |
-| [z42.net](net.md) | `Std.Net.Sockets` | 同步阻塞的网络类型。 |
+| [z42.net](net.md) | `Std.Net.Sockets` | 异步非阻塞的网络类型。 |
 | [z42.harness](harness.md) | `Std.Harness` | 测试框架：声明（attribute）、发现（反射）、运行与报告。 |
 <!-- z42-doc:stdlib-overview-end -->
 

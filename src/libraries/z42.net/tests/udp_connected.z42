@@ -26,7 +26,7 @@ void test_send_connected_before_connect_throws() {
     var u = new UdpClient();
     bool caught = false;
     try {
-        u.SendConnected(new byte[]{ (byte)1, (byte)2 });
+        sync u.SendConnected(new byte[]{ (byte)1, (byte)2 });
     } catch (InvalidOperationException e) {
         caught = true;
     }
@@ -54,10 +54,10 @@ void test_connect_send_receive_roundtrip() {
     var client = new UdpClient();
     client.Connect("127.0.0.1", serverPort);
     byte[] msg = Utf8.GetBytes("hello-connected");
-    int sent = client.SendConnected(msg);
+    int sent = sync client.SendConnected(msg);
     Assert.Equal(msg.Length, sent);
 
-    UdpReceiveResult rx = server.Receive();
+    UdpReceiveResult rx = sync server.Receive();
     Assert.Equal("hello-connected", Utf8.GetString(rx.Buffer));
 
     client.Dispose();
@@ -76,12 +76,12 @@ void test_retarget_via_connect() {
 
     var c = new UdpClient();
     c.Connect("127.0.0.1", p1);
-    c.SendConnected(Utf8.GetBytes("to-s1"));
-    Assert.Equal("to-s1", Utf8.GetString(s1.Receive().Buffer));
+    sync c.SendConnected(Utf8.GetBytes("to-s1"));
+    Assert.Equal("to-s1", Utf8.GetString((sync s1.Receive()).Buffer));
 
     c.Connect("127.0.0.1", p2);
-    c.SendConnected(Utf8.GetBytes("to-s2"));
-    Assert.Equal("to-s2", Utf8.GetString(s2.Receive().Buffer));
+    sync c.SendConnected(Utf8.GetBytes("to-s2"));
+    Assert.Equal("to-s2", Utf8.GetString((sync s2.Receive()).Buffer));
 
     c.Dispose();
     s1.Dispose();
@@ -97,10 +97,10 @@ void test_send_connected_full_array_overload() {
     var c = new UdpClient();
     c.Connect("127.0.0.1", port);
     byte[] full = Utf8.GetBytes("entire-array");
-    int sent = c.SendConnected(full);  // 1-arg overload
+    int sent = sync c.SendConnected(full);  // 1-arg overload
     Assert.Equal(full.Length, sent);
 
-    UdpReceiveResult rx = server.Receive();
+    UdpReceiveResult rx = sync server.Receive();
     Assert.Equal("entire-array", Utf8.GetString(rx.Buffer));
 
     c.Dispose();

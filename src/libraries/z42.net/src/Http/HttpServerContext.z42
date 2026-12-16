@@ -18,8 +18,8 @@ public class HttpServerContext {
         this._stream      = stream;
     }
 
-    /// 把任意 HttpResponse 写到线上。
-    public void Send(HttpResponse response) {
+    /// 异步把任意 HttpResponse 写到线上。
+    public async void Send(HttpResponse response) {
         if (this.ResponseSent) {
             throw new InvalidOperationException(
                 "HttpServerContext: response already sent");
@@ -46,35 +46,35 @@ public class HttpServerContext {
         }
         head = head + "\r\n";
         byte[] headBytes = Utf8.GetBytes(head);
-        this._stream.Write(headBytes, 0, headBytes.Length);
+        await this._stream.Write(headBytes, 0, headBytes.Length);
         if (response.Body != null && response.Body.Length > 0) {
-            this._stream.Write(response.Body, 0, response.Body.Length);
+            await this._stream.Write(response.Body, 0, response.Body.Length);
         }
         this.ResponseSent = true;
     }
 
-    /// 用基础字段构造并发送响应（指定 Content-Type）。
-    public void SendBytes(int statusCode, string reasonPhrase, byte[] body, string contentType) {
+    /// 异步用基础字段构造并发送响应（指定 Content-Type）。
+    public async void SendBytes(int statusCode, string reasonPhrase, byte[] body, string contentType) {
         var resp = new HttpResponse(statusCode, reasonPhrase, new HttpHeaders(), body);
         resp.Headers.Set("Content-Type", contentType);
-        this.Send(resp);
+        await this.Send(resp);
     }
 
-    /// 发送 UTF-8 文本响应（text/plain; charset=utf-8）。
-    public void SendText(int statusCode, string text) {
+    /// 异步发送 UTF-8 文本响应（text/plain; charset=utf-8）。
+    public async void SendText(int statusCode, string text) {
         byte[] body = Utf8.GetBytes(text);
-        this.SendBytes(statusCode, _reasonFor(statusCode), body, "text/plain; charset=utf-8");
+        await this.SendBytes(statusCode, _reasonFor(statusCode), body, "text/plain; charset=utf-8");
     }
 
-    /// 发送 JSON 响应（application/json; charset=utf-8）；调用方负责 body 是合法 JSON。
-    public void SendJson(int statusCode, string jsonBody) {
+    /// 异步发送 JSON 响应（application/json; charset=utf-8）；调用方负责 body 是合法 JSON。
+    public async void SendJson(int statusCode, string jsonBody) {
         byte[] body = Utf8.GetBytes(jsonBody);
-        this.SendBytes(statusCode, _reasonFor(statusCode), body, "application/json; charset=utf-8");
+        await this.SendBytes(statusCode, _reasonFor(statusCode), body, "application/json; charset=utf-8");
     }
 
-    /// 发送空 body 的状态响应。
-    public void SendStatus(int statusCode) {
-        this.SendBytes(statusCode, _reasonFor(statusCode), new byte[0], "text/plain");
+    /// 异步发送空 body 的状态响应。
+    public async void SendStatus(int statusCode) {
+        await this.SendBytes(statusCode, _reasonFor(statusCode), new byte[0], "text/plain");
     }
 
     static string _reasonFor(int code) {

@@ -16,7 +16,7 @@ static NetworkStream _completeHandshakeServerSide(NetworkStream s) {
     byte[] buf = new byte[4096];
     int total = 0;
     while (true) {
-        int got = s.Read(buf, total, buf.Length - total);
+        int got = sync s.Read(buf, total, buf.Length - total);
         if (got == 0) break;
         total = total + got;
         if (total >= 4
@@ -33,7 +33,7 @@ static NetworkStream _completeHandshakeServerSide(NetworkStream s) {
         + "Sec-WebSocket-Accept: " + accept + "\r\n"
         + "\r\n";
     byte[] rb = Utf8.GetBytes(resp);
-    s.Write(rb, 0, rb.Length);
+    sync s.Write(rb, 0, rb.Length);
     return s;
 }
 
@@ -125,7 +125,7 @@ static _SrvFrame _readClientFrame(NetworkStream s) {
     byte[] hdr = new byte[2];
     int got = 0;
     while (got < 2) {
-        int n = s.Read(hdr, got, 2 - got);
+        int n = sync s.Read(hdr, got, 2 - got);
         if (n == 0) throw new Exception("EOF reading frame header");
         got = got + n;
     }
@@ -140,7 +140,7 @@ static _SrvFrame _readClientFrame(NetworkStream s) {
         byte[] ext = new byte[extLen];
         int eg = 0;
         while (eg < extLen) {
-            int n = s.Read(ext, eg, extLen - eg);
+            int n = sync s.Read(ext, eg, extLen - eg);
             if (n == 0) throw new Exception("EOF reading ext len");
             eg = eg + n;
         }
@@ -156,14 +156,14 @@ static _SrvFrame _readClientFrame(NetworkStream s) {
     byte[] mask = new byte[4];
     int mg = 0;
     while (mg < 4) {
-        int n = s.Read(mask, mg, 4 - mg);
+        int n = sync s.Read(mask, mg, 4 - mg);
         if (n == 0) throw new Exception("EOF reading mask");
         mg = mg + n;
     }
     byte[] payload = new byte[payloadLen];
     int pg = 0;
     while (pg < payloadLen) {
-        int n = s.Read(payload, pg, payloadLen - pg);
+        int n = sync s.Read(payload, pg, payloadLen - pg);
         if (n == 0) throw new Exception("EOF reading payload");
         pg = pg + n;
     }
@@ -184,7 +184,7 @@ void test_text_echo_round_trip() {
     string url = "ws://127.0.0.1:" + Int32.ToString(port) + "/echo";
 
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         _completeHandshakeServerSide(s);
         // Read client's text frame
@@ -192,19 +192,19 @@ void test_text_echo_round_trip() {
         Assert.Equal(1, f.Opcode);   // text
         // Echo back as text (unmasked server frame)
         byte[] reply = _serverFrame(1, f.Payload, f.Payload.Length);
-        s.Write(reply, 0, reply.Length);
+        sync s.Write(reply, 0, reply.Length);
         // Wait for close frame from client
         _readClientFrame(s);
         peer.Dispose();
     });
 
     var ws = new WebSocketClient();
-    ws.Connect(url);
-    ws.SendText("hello, websocket");
-    WebSocketMessage msg = ws.Receive();
+    sync ws.Connect(url);
+    sync ws.SendText("hello, websocket");
+    WebSocketMessage msg = sync ws.Receive();
     Assert.True(msg.IsText());
     Assert.Equal("hello, websocket", msg.AsString());
-    ws.Close(1000, "");
+    sync ws.Close(1000, "");
 
     srv.Join();
     server.Stop();
@@ -218,32 +218,32 @@ void test_binary_echo_round_trip() {
     string url = "ws://127.0.0.1:" + Int32.ToString(port) + "/echo";
 
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         _completeHandshakeServerSide(s);
         _SrvFrame f = _readClientFrame(s);
         Assert.Equal(2, f.Opcode);   // binary
         byte[] reply = _serverFrame(2, f.Payload, f.Payload.Length);
-        s.Write(reply, 0, reply.Length);
+        sync s.Write(reply, 0, reply.Length);
         _readClientFrame(s);
         peer.Dispose();
     });
 
     var ws = new WebSocketClient();
-    ws.Connect(url);
+    sync ws.Connect(url);
     byte[] data = new byte[5];
     data[0] = (byte)0xDE;
     data[1] = (byte)0xAD;
     data[2] = (byte)0xBE;
     data[3] = (byte)0xEF;
     data[4] = (byte)0x42;
-    ws.SendBinary(data, 5);
-    WebSocketMessage msg = ws.Receive();
+    sync ws.SendBinary(data, 5);
+    WebSocketMessage msg = sync ws.Receive();
     Assert.True(msg.IsBinary());
     Assert.Equal(5, msg.Buffer.Length);
     Assert.Equal((byte)0xDE, msg.Buffer[0]);
     Assert.Equal((byte)0x42, msg.Buffer[4]);
-    ws.Close(1000, "");
+    sync ws.Close(1000, "");
 
     srv.Join();
     server.Stop();
@@ -258,27 +258,27 @@ void test_large_payload_uses_16bit_length() {
     string url = "ws://127.0.0.1:" + Int32.ToString(port) + "/echo";
 
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         _completeHandshakeServerSide(s);
         _SrvFrame f = _readClientFrame(s);
         byte[] reply = _serverFrame(2, f.Payload, f.Payload.Length);
-        s.Write(reply, 0, reply.Length);
+        sync s.Write(reply, 0, reply.Length);
         _readClientFrame(s);
         peer.Dispose();
     });
 
     var ws = new WebSocketClient();
-    ws.Connect(url);
+    sync ws.Connect(url);
     byte[] big = new byte[200];
     int i = 0;
     while (i < 200) { big[i] = (byte)(i & 0xFF); i = i + 1; }
-    ws.SendBinary(big, 200);
-    WebSocketMessage msg = ws.Receive();
+    sync ws.SendBinary(big, 200);
+    WebSocketMessage msg = sync ws.Receive();
     Assert.Equal(200, msg.Buffer.Length);
     Assert.Equal((byte)0, msg.Buffer[0]);
     Assert.Equal((byte)199, msg.Buffer[199]);
-    ws.Close(1000, "");
+    sync ws.Close(1000, "");
 
     srv.Join();
     server.Stop();

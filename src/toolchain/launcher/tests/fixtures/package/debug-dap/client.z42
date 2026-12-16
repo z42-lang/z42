@@ -87,7 +87,11 @@ JsonValue CheckStop(DapClient client, string reason, int line) {
     Verify(stopped.Get("reason").AsString() == reason, "incorrect stop reason");
     string thread = stopped.Get("threadId").AsLong().ToString();
     var threads = client.Request("threads", "{}").Get("threads");
-    Verify(threads.At(0).Get("id").AsLong().ToString() == thread, "stopped thread is missing");
+    bool hasThread = false;
+    for (int i = 0; i < threads.Length(); i++) {
+        if (threads.At(i).Get("id").AsLong().ToString() == thread) { hasThread = true; }
+    }
+    Verify(hasThread, "stopped thread is missing");
     var stack = client.Request("stackTrace", "{\"threadId\":" + thread + "}").Get("stackFrames");
     string task = stopped.Get("z42TaskId").AsString();
     var tasks = client.Request("z42/tasks", "{}").Get("tasks");
@@ -177,11 +181,11 @@ void CheckRemote(string exe, string root) {
     client.Event("initialized");
     client.Request("setBreakpoints", "{\"source\":{\"path\":\"src/Main.z42\"},\"breakpoints\":[{\"line\":2}]}");
     client.Request("configurationDone", "{}");
-    using var bad = TcpClient.ConnectTo("127.0.0.1", port);
+    using var bad = sync TcpClient.ConnectTo("127.0.0.1", port);
     bad.SetReadTimeout(4000);
     SendRow(bad.GetStream(), "Z42/1\tinvalid");
     Verify((sync bad.GetStream().ReadByte()) < 0, "invalid token accepted");
-    using var peer = TcpClient.ConnectTo("127.0.0.1", port);
+    using var peer = sync TcpClient.ConnectTo("127.0.0.1", port);
     peer.SetReadTimeout(4000);
     var stream = peer.GetStream();
     SendRow(stream, "Z42/1\t" + token);
@@ -224,11 +228,11 @@ void CheckWebSocket(string exe, string root) {
         + ",\"sourceRoot\":" + Quote(root) + ",\"token\":" + Quote(token) + ",\"browserOrigin\":\"https://localhost\"}");
     client.Event("initialized");
     client.Request("configurationDone", "{}");
-    using var bad = TcpClient.ConnectTo("127.0.0.1", port);
+    using var bad = sync TcpClient.ConnectTo("127.0.0.1", port);
     bad.SetReadTimeout(4000);
     Handshake(bad.GetStream(), "https://localhost.invalid");
     Verify((sync bad.GetStream().ReadByte()) < 0, "unexpected browser origin accepted");
-    using var peer = TcpClient.ConnectTo("127.0.0.1", port);
+    using var peer = sync TcpClient.ConnectTo("127.0.0.1", port);
     peer.SetReadTimeout(4000);
     Stream stream = peer.GetStream();
     Handshake(stream, "https://localhost");
@@ -237,8 +241,8 @@ void CheckWebSocket(string exe, string root) {
     byte[] data = Utf8.GetBytes("Z42/1\t" + token);
     byte[] frame = _FrameCodec.EncodeFrame(_FrameCodec.OpText, data, data.Length, new byte[]{1,2,3,4});
     sync stream.Write(frame, 0, frame.Length);
-    Verify(Utf8.GetString(_FrameCodec.ReadFrame(stream).Payload) == "READY", "missing ready");
-    Verify(Utf8.GetString(_FrameCodec.ReadFrame(stream).Payload) == "PING", "missing heartbeat");
+    Verify(Utf8.GetString((sync _FrameCodec.ReadFrame(stream)).Payload) == "READY", "missing ready");
+    Verify(Utf8.GetString((sync _FrameCodec.ReadFrame(stream)).Payload) == "PING", "missing heartbeat");
     peer.Close();
     client.Event("terminated");
     client.Request("disconnect", "{}");

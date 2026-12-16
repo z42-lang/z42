@@ -14,14 +14,14 @@ static TcpClient _connectedPeer(TcpListener server) {
     int port = server.LocalPort();
     Thread t = Thread.Start(() => {
         var c = new TcpClient();
-        c.Connect("127.0.0.1", port);
+        sync c.Connect("127.0.0.1", port);
         // hold open until joined
         var s = c.GetStream();
         byte[] buf = new byte[1];
-        int n = s.Read(buf, 0, 1);  // wait for any byte from server (or EOF)
+        int n = sync s.Read(buf, 0, 1);  // wait for any byte from server (or EOF)
         c.Dispose();
     });
-    return server.AcceptTcpClient();
+    return sync server.AcceptTcpClient();
 }
 
 [Test]
@@ -37,7 +37,7 @@ void test_can_read_can_write_true_can_seek_false() {
     // Wake the client thread so it can exit.
     byte[] wake = new byte[1];
     wake[0] = (byte)42;
-    s.Write(wake, 0, 1);
+    sync s.Write(wake, 0, 1);
 
     peer.Dispose();
     server.Stop();
@@ -60,7 +60,7 @@ void test_read_after_close_throws() {
     bool threw = false;
     try {
         byte[] buf = new byte[16];
-        s.Read(buf, 0, 16);
+        sync s.Read(buf, 0, 16);
     } catch (SocketClosedException e) {
         threw = true;
     }
@@ -82,7 +82,7 @@ void test_write_after_close_throws() {
     bool threw = false;
     try {
         byte[] buf = new byte[2];
-        s.Write(buf, 0, 2);
+        sync s.Write(buf, 0, 2);
     } catch (SocketClosedException e) {
         threw = true;
     }
@@ -102,7 +102,7 @@ void test_get_stream_returns_cached_instance() {
     Assert.True(s1 == s2);
 
     byte[] wake = new byte[1];
-    s1.Write(wake, 0, 1);
+    sync s1.Write(wake, 0, 1);
     peer.Dispose();
     server.Stop();
 }

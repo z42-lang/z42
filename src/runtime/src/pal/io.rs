@@ -74,6 +74,13 @@ pub(crate) fn udp_socket_handle(socket: &UdpSocket) -> RawIoHandle {
     super::sys::io::udp_socket_handle(socket)
 }
 
+/// Check whether a non-blocking TCP `connect()` has completed its handshake.
+/// Returns `Ok(true)` if connected, `Ok(false)` if still in progress.
+#[inline]
+pub(crate) fn tcp_is_connected(stream: &TcpStream) -> io::Result<bool> {
+    super::sys::io::tcp_is_connected(stream)
+}
+
 /// OS readiness poller with explicit cross-thread wakeup and one-shot arming.
 pub(crate) struct Poller {
     inner: super::sys::io::OsPoller,

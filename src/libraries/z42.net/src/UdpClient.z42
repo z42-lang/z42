@@ -1,7 +1,8 @@
 namespace Std.Net.Sockets;
 
+using Std.Threading;
 
-/// 同步阻塞的 UDP（数据报）socket，对应 .NET 的 `UdpClient`。
+/// 异步非阻塞的 UDP（数据报）socket，对应 .NET 的 `UdpClient`。
 public class UdpClient : IDisposable {
     private long   _slotId;
     private bool   _bound;
@@ -45,10 +46,10 @@ public class UdpClient : IDisposable {
         this._bound     = true;
     }
 
-    /// 向 `remoteHost:remotePort` 发送 `data[0..length]` 的数据报，返回发送字节数。
+    /// 异步向 `remoteHost:remotePort` 发送 `data[0..length]` 的数据报，返回发送字节数。
     ///
     /// 若尚未 Bind，则自动绑定到 ("0.0.0.0", 0)。
-    public int Send(byte[] data, int length, string remoteHost, int remotePort) {
+    public async int Send(byte[] data, int length, string remoteHost, int remotePort) {
         if (this._disposed) {
             throw new SocketClosedException();
         }
@@ -56,24 +57,49 @@ public class UdpClient : IDisposable {
             // 首次 Send 自动绑定到临时端口。
             this.Bind("0.0.0.0", 0);
         }
-        return UdpSocketNative.Send(this._slotId, data, 0, length, remoteHost, remotePort);
+        while (true) {
+            Cancellation.ThrowIfRequested();
+            int n = UdpSocketNative.TrySend(this._slotId, data, 0, length, remoteHost, remotePort);
+            if (n >= 0) {
+                return n;
+            }
+            int r = await UdpSocketNative.WaitIo(this._slotId, 2, 0);
+            if (r == 0) {
+                throw new SocketClosedException();
+            }
+            if (r < 0) {
+                throw new SocketException((int)SocketError.TimedOut, "The operation timed out");
+            }
+        }
     }
 
-    /// 阻塞直到收到一个数据报，返回数据报及其发送方地址。
-    public UdpReceiveResult Receive() {
+    /// 异步等待收到一个数据报，返回数据报及其发送方地址。
+    public async UdpReceiveResult Receive() {
         if (this._disposed) {
             throw new SocketClosedException();
         }
         if (!this._bound) {
             throw new InvalidOperationException("UdpClient.Receive() called before Bind()");
         }
-        object[] raw = UdpSocketNative.Receive(this._slotId);
-        // `new UdpReceiveResult(...)` 必须与返回类型声明在同一文件里，
-        // 否则 z42 的跨文件类型解析会产生两个不同的类 token。
-        byte[] buf  = (byte[])raw[0];
-        string host = (string)raw[1];
-        int    port = (int)(long)raw[2];
-        return new UdpReceiveResult(buf, host, port);
+        while (true) {
+            Cancellation.ThrowIfRequested();
+            object[]? raw = UdpSocketNative.TryReceive(this._slotId);
+            if (raw != null) {
+                // `new UdpReceiveResult(...)` 必须与返回类型声明在同一文件里，
+                // 否则 z42 的跨文件类型解析会产生两个不同的类 token。
+                byte[] buf  = (byte[])raw[0];
+                string host = (string)raw[1];
+                int    port = (int)(long)raw[2];
+                return new UdpReceiveResult(buf, host, port);
+            }
+            int r = await UdpSocketNative.WaitIo(this._slotId, 1, 0);
+            if (r == 0) {
+                throw new SocketClosedException();
+            }
+            if (r < 0) {
+                throw new SocketException((int)SocketError.TimedOut, "The operation timed out");
+            }
+        }
     }
 
     /// 设置默认远端地址，供后续 `SendConnected` 使用；不调用 OS 的 connect(2)。
@@ -98,8 +124,8 @@ public class UdpClient : IDisposable {
         return this._connected;
     }
 
-    /// 向 `Connect` 设置的远端发送 `data[0..length]`；未 Connect 抛 `InvalidOperationException`。
-    public int SendConnected(byte[] data, int length) {
+    /// 异步向 `Connect` 设置的远端发送 `data[0..length]`；未 Connect 抛 `InvalidOperationException`。
+    public async int SendConnected(byte[] data, int length) {
         if (this._disposed) {
             throw new SocketClosedException();
         }
@@ -107,34 +133,46 @@ public class UdpClient : IDisposable {
             throw new InvalidOperationException(
                 "UdpClient.SendConnected called before Connect()");
         }
-        return this.Send(data, length, this._remoteHost, this._remotePort);
+        return await this.Send(data, length, this._remoteHost, this._remotePort);
     }
 
-    /// 向已连接的远端发送整个 `data` 数组。
-    public int SendConnected(byte[] data) {
-        return this.SendConnected(data, data.Length);
+    /// 异步向已连接的远端发送整个 `data` 数组。
+    public async int SendConnected(byte[] data) {
+        return await this.SendConnected(data, data.Length);
     }
 
-    /// 把数据报收进调用方缓冲 `buf[offset..offset+count)`，省一次分配。
+    /// 异步把数据报收进调用方缓冲 `buf[offset..offset+count)`，省一次分配。
     ///
     /// 返回写入字节数。对端地址通过 `LastReceiveHost` / `LastReceivePort` 读取。
-    public int ReceiveInto(byte[] buf, int offset, int count) {
+    public async int ReceiveInto(byte[] buf, int offset, int count) {
         if (this._disposed) {
             throw new SocketClosedException();
         }
         if (!this._bound) {
             throw new InvalidOperationException("UdpClient.ReceiveInto() called before Bind()");
         }
-        object[] raw = UdpSocketNative.ReceiveInto(this._slotId, buf, offset, count);
-        int n = (int)(long)raw[0];
-        this._lastRxHost = (string)raw[1];
-        this._lastRxPort = (int)(long)raw[2];
-        return n;
+        while (true) {
+            Cancellation.ThrowIfRequested();
+            object[]? raw = UdpSocketNative.TryReceiveInto(this._slotId, buf, offset, count);
+            if (raw != null) {
+                int n = (int)(long)raw[0];
+                this._lastRxHost = (string)raw[1];
+                this._lastRxPort = (int)(long)raw[2];
+                return n;
+            }
+            int r = await UdpSocketNative.WaitIo(this._slotId, 1, 0);
+            if (r == 0) {
+                throw new SocketClosedException();
+            }
+            if (r < 0) {
+                throw new SocketException((int)SocketError.TimedOut, "The operation timed out");
+            }
+        }
     }
 
-    /// 把数据报收满整个 `buf`（offset 0、count buf.Length）。
-    public int ReceiveIntoFull(byte[] buf) {
-        return this.ReceiveInto(buf, 0, buf.Length);
+    /// 异步把数据报收满整个 `buf`（offset 0、count buf.Length）。
+    public async int ReceiveIntoFull(byte[] buf) {
+        return await this.ReceiveInto(buf, 0, buf.Length);
     }
 
     /// 最近一次 `ReceiveInto*` 的对端主机（成功接收前为空）。

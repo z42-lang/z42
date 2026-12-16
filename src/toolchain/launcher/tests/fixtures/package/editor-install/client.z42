@@ -20,7 +20,7 @@ byte[] Extension(string text) {
 
 void Serve(TcpListener server, byte[] index, string archive, byte[] payload) {
     while (true) {
-        using (var peer = server.AcceptTcpClient()) {
+        using (var peer = sync server.AcceptTcpClient()) {
             peer.SetReadTimeout(5000);
             Stream stream = peer.GetStream();
             var reader = new StreamReader(stream);
@@ -58,7 +58,7 @@ ProcessResult Install(string exe, string home, string tag, byte[] archive, bool 
             return new Process(exe).Arg("install").Arg("vscode").Arg("--base-url")
                 .Arg("http://127.0.0.1:" + port.ToString()).Env("HOME", home).Env("USERPROFILE", home).Run();
         } finally {
-            using (var stop = new TcpClient()) { stop.Connect("127.0.0.1", port); }
+            using (var stop = new TcpClient()) { sync stop.Connect("127.0.0.1", port); }
             worker.Join();
         }
     }

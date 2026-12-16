@@ -1,18 +1,18 @@
 namespace Std.Net.Http;
-using Std.Encoding;
 
+using Std.Encoding;
 using Std.IO;
 using Std.Threading;
 using Std.Net.Sockets;
 
-/// HTTP/1.1 服务端（纯脚本，基于 `TcpListener`）；提供串行、每连接一线程、线程池三种入口。
+/// 异步并发 HTTP/1.1 服务端（基于非阻塞 `TcpListener` + `Task.Scope` + `Semaphore`）。
 public class HttpServer : IDisposable {
     private TcpListener _listener;
     private bool        _stopped;
     private int         _localPort;
     private string      _bindHost;
 
-    /// 构造未绑定状态；先 `Bind(host, port)` 再进各 Serve 入口。
+    /// 构造未绑定状态；先 `Bind(host, port)` 再调用 `HandleNext` 或 `Serve`。
     public HttpServer() {
         this._listener  = null;
         this._stopped   = false;
@@ -48,170 +48,102 @@ public class HttpServer : IDisposable {
         return this._bindHost;
     }
 
-    /// 只处理一个请求：阻塞直到有客户端连接，分发给 handler，发完响应并关连接后返回。
-    public void HandleNext(Action<HttpServerContext> handler) {
+    /// 异步只处理一个请求：等待客户端连接，分发给 handler，发完响应并关连接后返回。
+    public async void HandleNext(async Action<HttpServerContext> handler) {
         if (this._listener == null) {
             throw new InvalidOperationException("HttpServer not bound");
         }
         if (this._stopped) {
             throw new SocketClosedException();
         }
-        TcpClient peer = this._listener.AcceptTcpClient();
+        TcpClient peer = await this._listener.AcceptTcpClient();
         // Stop() 可能与这次 accept 并发：accept 在置位前刚好收下一个真实连接，此时丢弃并退出。
         if (this._stopped) {
             try { peer.Dispose(); } catch (Exception e) { }
             throw new SocketClosedException();
         }
-        // 用 `using` 让原异常原样传播，栈指回真正出错的地方（而非手工重抛的那一行）。
         using (peer) {
             NetworkStream stream = peer.GetStream();
-            this._dispatchOne(stream, handler);
+            await this._dispatchOne(stream, handler);
         }
     }
 
-    // 解析一个请求并调用 handler；用 var 推断 ReadRequest 的返回类型，避免跨类类型对象不匹配。
-    private void _dispatchOne(NetworkStream stream, Action<HttpServerContext> handler) {
+    private async void _dispatchOne(NetworkStream stream, async Action<HttpServerContext> handler) {
         HttpServerContext ctx = null;
         bool parsed = false;
         try {
-            var req = _HttpRequestParser.ReadRequest(stream);
+            var req = await _HttpRequestParser.ReadRequest(stream);
             parsed = true;
             ctx = new HttpServerContext(req, stream);
-            handler(ctx);
+            await handler(ctx);
             if (!ctx.ResponseSent) {
-                this._tryEmitErrorResponse(stream, 500, "Internal Server Error",
+                await this._tryEmitErrorResponse(stream, 500, "Internal Server Error",
                     "Handler did not call ctx.Send*");
             }
         } catch (Exception e) {
             if (!parsed) {
-                this._tryEmitErrorResponse(stream, 400, "Bad Request",
+                await this._tryEmitErrorResponse(stream, 400, "Bad Request",
                     "Malformed request: " + e.Message);
             } else if (ctx != null && !ctx.ResponseSent) {
-                this._tryEmitErrorResponse(stream, 500, "Internal Server Error",
+                await this._tryEmitErrorResponse(stream, 500, "Internal Server Error",
                     "Handler threw: " + e.Message);
             }
         }
     }
 
-    /// 串行循环：一次处理一个请求，直到另一个线程调用 `Stop()`。
-    public void Serve(Action<HttpServerContext> handler) {
-        while (!this._stopped) {
-            try {
-                this.HandleNext(handler);
-            } catch (SocketClosedException e) {
-                // Stop() 已调用 —— listener 在 accept 中被关，正常退出路径。
-                return;
-            } catch (Exception e) {
-                // 单次迭代错误 —— 记录并继续。
-                ConsoleError.WriteLine("HttpServer.Serve: error: " + e.Message);
-            }
-        }
+    /// 异步并发 accept 循环（默认并发上限 1024），持续处理连接直到 `Stop()` 或取消。
+    public async void Serve(async Action<HttpServerContext> handler) {
+        await this.Serve(handler, 1024);
     }
 
-    /// 每连接一线程的 accept 循环。
-    ///
-    /// 主循环立即继续 accept 而不等待 worker。handler 必须线程安全；`Stop()` 只关
-    /// listener，不 join 在途 worker。
-    public void ServeThreaded(Action<HttpServerContext> handler) {
-        while (!this._stopped) {
-            if (this._listener == null) return;
-            TcpClient peer;
-            try {
-                peer = this._listener.AcceptTcpClient();
-            } catch (SocketClosedException e) {
-                return;
-            } catch (Exception e) {
-                ConsoleError.WriteLine("HttpServer.ServeThreaded: accept error: " + e.Message);
-                continue;
-            }
-            // Stop() 与 accept 之间仍有竞态窗口：accept 可能在置位前刚好收下一个连接，丢弃并退出。
-            if (this._stopped) {
-                try { peer.Dispose(); } catch (Exception e) { }
-                return;
-            }
-            // 把 peer 交给 worker 线程，主循环继续。
-            TcpClient workerPeer = peer;
-            Thread.Start(() => {
-                this._workerHandle(workerPeer, handler);
-            });
-        }
-    }
-
-    /// 带有限 worker 池的 accept 循环。
-    ///
-    /// 预起 `workerCount` 个 worker，从容量 `queueSize` 的有界通道取连接；队列满时
-    /// accept 循环直接丢弃连接（立即 Dispose）。`Stop()` 关闭通道。
-    public void ServeWithPool(Action<HttpServerContext> handler, int workerCount, int queueSize) {
-        if (workerCount < 1) {
+    /// 带最大并发数限制的异步 accept 循环；退出前自动等待在途请求完成。
+    public async void Serve(async Action<HttpServerContext> handler, int maxConcurrency) {
+        if (maxConcurrency < 1) {
             throw new ArgumentException(
-                "HttpServer.ServeWithPool: workerCount must be ≥ 1, got " + workerCount.ToString());
+                "HttpServer.Serve: maxConcurrency must be ≥ 1, got " + maxConcurrency.ToString());
         }
-        if (queueSize < 1) {
-            throw new ArgumentException(
-                "HttpServer.ServeWithPool: queueSize must be ≥ 1, got " + queueSize.ToString());
-        }
-        var queue = new Channel<TcpClient>(queueSize);
-        // 起 worker 池：每个 worker 循环 Recv → handle，直到通道被关（Stop 路径）。
-        int w = 0;
-        while (w < workerCount) {
-            Thread.Start(() => {
-                while (true) {
-                    TcpClient peer;
-                    try {
-                        peer = sync queue.Recv();
-                    } catch (ChannelDisconnectedException e) {
-                        return;
-                    } catch (Exception e) {
-                        ConsoleError.WriteLine("HttpServer.ServeWithPool: worker recv error: " + e.Message);
-                        return;
-                    }
-                    if (peer != null) {
-                        this._workerHandle(peer, handler);
-                    }
-                }
-            });
-            w = w + 1;
-        }
-        // 调用线程上跑 accept 循环：入队；池饱和时丢弃。
+        var gate = new Semaphore(maxConcurrency);
+        using var scope = Task.Scope();
         while (!this._stopped) {
             if (this._listener == null) {
-                queue.Close();
                 return;
             }
-            TcpClient peer;
+            await gate.Wait();
+            TcpClient peer = null;
             try {
-                peer = this._listener.AcceptTcpClient();
+                peer = await this._listener.AcceptTcpClient();
             } catch (SocketClosedException e) {
-                queue.Close();
+                gate.Release();
                 return;
             } catch (Exception e) {
-                ConsoleError.WriteLine("HttpServer.ServeWithPool: accept error: " + e.Message);
+                gate.Release();
+                if (this._stopped || Cancellation.IsRequested) {
+                    return;
+                }
+                ConsoleError.WriteLine("HttpServer.Serve: accept error: " + e.Message);
                 continue;
             }
             if (this._stopped) {
+                gate.Release();
                 try { peer.Dispose(); } catch (Exception e) { }
-                queue.Close();
                 return;
             }
-            // 用 TrySend 而非 Send：池饱和时 accept 循环不阻塞，直接丢弃连接。
-            bool enqueued = queue.TrySend(peer);
-            if (!enqueued) {
-                try { peer.Dispose(); } catch (Exception e) { }
-            }
+            TcpClient workerPeer = peer;
+            scope.Spawn(async () => {
+                try {
+                    await this._workerHandle(workerPeer, handler);
+                } finally {
+                    gate.Release();
+                }
+            });
         }
-        queue.Close();
     }
 
     /// 通知 serve 循环退出并关掉 listener；幂等。
-    ///
-    /// 关掉 listener 就足以唤醒另一线程里阻塞的 AcceptTcpClient（它抛
-    /// SocketClosedException，三个 serve 循环都 catch 它）。此前用一次性自连探针
-    /// 唤醒 accept，现已无必要，整段删除。
     public void Stop() {
         if (this._stopped) return;
         this._stopped = true;
         if (this._listener != null) {
-            // 用显式类型的局部变量规避名称解析冲突，确保路由到 TcpListener.Stop。
             TcpListener lst = this._listener;
             lst.Stop();
             this._listener = null;
@@ -225,19 +157,18 @@ public class HttpServer : IDisposable {
 
     // ── Internal helpers ─────────────────────────────────────────────────
 
-    // worker 主体：处理一个已接受的连接后丢弃；用 `using` 释放连接，内层 catch 只管不让错误外溢。
-    private void _workerHandle(TcpClient workerPeer, Action<HttpServerContext> handler) {
+    private async void _workerHandle(TcpClient workerPeer, async Action<HttpServerContext> handler) {
         using (workerPeer) {
             try {
                 NetworkStream stream = workerPeer.GetStream();
-                this._dispatchOne(stream, handler);
+                await this._dispatchOne(stream, handler);
             } catch (Exception e) {
-                // 单 worker 错误 —— 吞掉；记录会与其他 worker 竞争。
+                // 单连接错误不外溢，避免取消整个服务 scope。
             }
         }
     }
 
-    private void _tryEmitErrorResponse(NetworkStream stream, int code, string reason, string body) {
+    private async void _tryEmitErrorResponse(NetworkStream stream, int code, string reason, string body) {
         try {
             byte[] bb = Utf8.GetBytes(body);
             string head = "HTTP/1.1 " + Int32.ToString(code) + " " + reason + "\r\n"
@@ -246,10 +177,10 @@ public class HttpServer : IDisposable {
                 + "Connection: close\r\n"
                 + "\r\n";
             byte[] hb = Utf8.GetBytes(head);
-            stream.Write(hb, 0, hb.Length);
-            stream.Write(bb, 0, bb.Length);
+            await stream.Write(hb, 0, hb.Length);
+            await stream.Write(bb, 0, bb.Length);
         } catch (Exception e) {
-            // 尽力而为 —— 连接可能已断开。
+            // 连接可能已由客户端关闭 —— 吞掉。
         }
     }
 }

@@ -13,6 +13,8 @@ const POLLWRNORM: i16 = 0x0010;
 const POLLERR: i16 = 0x0001;
 const POLLHUP: i16 = 0x0002;
 const POLLNVAL: i16 = 0x0004;
+const SOL_SOCKET: i32 = 0xFFFF;
+const SO_CONNECT_TIME: i32 = 0x700C;
 
 #[repr(C)]
 struct WsaPollFd {
@@ -23,6 +25,7 @@ struct WsaPollFd {
 
 extern "system" {
     fn WSAPoll(fdarray: *mut WsaPollFd, fds: u32, timeout: i32) -> i32;
+    fn getsockopt(s: usize, level: i32, optname: i32, optval: *mut u8, optlen: *mut i32) -> i32;
 }
 
 pub(crate) fn is_supported() -> bool {
@@ -42,6 +45,27 @@ pub(crate) fn tcp_listener_handle(listener: &TcpListener) -> RawIoHandle {
 #[inline]
 pub(crate) fn udp_socket_handle(socket: &UdpSocket) -> RawIoHandle {
     RawIoHandle(socket.as_raw_socket() as usize)
+}
+
+/// On Windows `getpeername()` succeeds while a non-blocking `connect()` is still
+/// in progress; `SO_CONNECT_TIME` returns `u32::MAX` until the handshake completes.
+pub(crate) fn tcp_is_connected(stream: &TcpStream) -> io::Result<bool> {
+    let mut secs: u32 = u32::MAX;
+    let mut len: i32 = std::mem::size_of::<u32>() as i32;
+    // SAFETY: valid Winsock handle and initialized 4-byte out buffer.
+    let rc = unsafe {
+        getsockopt(
+            stream.as_raw_socket() as usize,
+            SOL_SOCKET,
+            SO_CONNECT_TIME,
+            (&mut secs as *mut u32).cast::<u8>(),
+            &mut len,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(secs != u32::MAX)
 }
 
 pub(crate) struct OsPoller {

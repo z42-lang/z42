@@ -32,7 +32,7 @@ void test_set_timeout_round_trip() {
 // try/catch inside a lambda body (CopyInstr register-before-define).
 void _SilentAccept(TcpListener listener) {
     try {
-        var conn = listener.AcceptTcpClient();
+        var conn = sync listener.AcceptTcpClient();
         int i = 0;
         while (i < 30000000) { i = i + 1; }
         conn.Dispose();
@@ -55,7 +55,7 @@ void test_timeout_fires_on_silent_server() {
     long t0 = DateTime.UtcNow().UnixMs();
     bool caught = false;
     try {
-        c.Get("http://127.0.0.1:" + port.ToString() + "/");
+        sync c.Get("http://127.0.0.1:" + port.ToString() + "/");
     } catch (Exception e) {
         caught = true;
     }

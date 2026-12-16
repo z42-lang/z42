@@ -37,7 +37,7 @@ async void test_send_streaming_content_length_incremental_read() {
 
     string body = "Hello, streaming HTTP world!";   // 28 bytes
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         _drainReq(s);
         string resp = "HTTP/1.1 200 OK\r\n"
@@ -47,12 +47,12 @@ async void test_send_streaming_content_length_incremental_read() {
             + "\r\n"
             + body;
         byte[] rb = Utf8.GetBytes(resp);
-        s.Write(rb, 0, rb.Length);
+        sync s.Write(rb, 0, rb.Length);
         peer.Dispose();
     });
 
     var c = new HttpClient();
-    HttpResponse r = c.SendStreaming(new HttpRequest(HttpMethod.Get, url));
+    HttpResponse r = await c.SendStreaming(new HttpRequest(HttpMethod.Get, url));
     Assert.Equal(200, r.StatusCode);
     Assert.Equal(0, r.Body.Length);   // empty — body in stream
     Assert.True(r.BodyStream != null);
@@ -88,7 +88,7 @@ async void test_send_streaming_chunked_decode() {
 
     // 3 chunks: "Hello, " (7) + "chunked " (8) + "world!" (6) = 21 bytes total
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         _drainReq(s);
         string resp = "HTTP/1.1 200 OK\r\n"
@@ -101,12 +101,12 @@ async void test_send_streaming_chunked_decode() {
             + "6\r\nworld!\r\n"
             + "0\r\n\r\n";
         byte[] rb = Utf8.GetBytes(resp);
-        s.Write(rb, 0, rb.Length);
+        sync s.Write(rb, 0, rb.Length);
         peer.Dispose();
     });
 
     var c = new HttpClient();
-    HttpResponse r = c.SendStreaming(new HttpRequest(HttpMethod.Get, url));
+    HttpResponse r = await c.SendStreaming(new HttpRequest(HttpMethod.Get, url));
     Assert.Equal(200, r.StatusCode);
     Assert.True(r.BodyStream != null);
 
@@ -138,7 +138,7 @@ async void test_send_streaming_chunked_read_across_chunk_boundaries() {
 
     // Two 4-byte chunks: "AAAA" + "BBBB" = 8 bytes total
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         _drainReq(s);
         string resp = "HTTP/1.1 200 OK\r\n"
@@ -149,12 +149,12 @@ async void test_send_streaming_chunked_read_across_chunk_boundaries() {
             + "4\r\nBBBB\r\n"
             + "0\r\n\r\n";
         byte[] rb = Utf8.GetBytes(resp);
-        s.Write(rb, 0, rb.Length);
+        sync s.Write(rb, 0, rb.Length);
         peer.Dispose();
     });
 
     var c = new HttpClient();
-    HttpResponse r = c.SendStreaming(new HttpRequest(HttpMethod.Get, url));
+    HttpResponse r = await c.SendStreaming(new HttpRequest(HttpMethod.Get, url));
     // Read 3 bytes at a time — forces reads to span chunk boundaries.
     byte[] buf = new byte[3];
     byte[] accum = new byte[16];
@@ -185,7 +185,7 @@ async void test_send_streaming_zero_content_length_empty_body() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/empty";
 
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         _drainReq(s);
         string resp = "HTTP/1.1 204 No Content\r\n"
@@ -193,12 +193,12 @@ async void test_send_streaming_zero_content_length_empty_body() {
             + "Connection: close\r\n"
             + "\r\n";
         byte[] rb = Utf8.GetBytes(resp);
-        s.Write(rb, 0, rb.Length);
+        sync s.Write(rb, 0, rb.Length);
         peer.Dispose();
     });
 
     var c = new HttpClient();
-    HttpResponse r = c.SendStreaming(new HttpRequest(HttpMethod.Get, url));
+    HttpResponse r = await c.SendStreaming(new HttpRequest(HttpMethod.Get, url));
     Assert.Equal(204, r.StatusCode);
     byte[] buf = new byte[16];
     int got = await r.BodyStream.Read(buf, 0, buf.Length);
@@ -219,7 +219,7 @@ async void test_send_streaming_eof_framing() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/eof";
 
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         _drainReq(s);
         string resp = "HTTP/1.1 200 OK\r\n"
@@ -227,12 +227,12 @@ async void test_send_streaming_eof_framing() {
             + "\r\n"
             + "until-eof";
         byte[] rb = Utf8.GetBytes(resp);
-        s.Write(rb, 0, rb.Length);
+        sync s.Write(rb, 0, rb.Length);
         peer.Dispose();   // close the socket → EOF signal
     });
 
     var c = new HttpClient();
-    HttpResponse r = c.SendStreaming(new HttpRequest(HttpMethod.Get, url));
+    HttpResponse r = await c.SendStreaming(new HttpRequest(HttpMethod.Get, url));
     byte[] buf = new byte[32];
     int total = 0;
     while (true) {
@@ -253,16 +253,16 @@ async void test_send_streaming_eof_framing() {
 // Keep the peer open so only the client can produce EOF. A bounded read
 // distinguishes a leaked socket from successful cleanup without a sleep.
 void _observeClose(TcpListener listener, string response, bool[] closed) {
-    using var peer = listener.AcceptTcpClient();
+    using var peer = sync listener.AcceptTcpClient();
     peer.SetReadTimeout(2000);
     var stream = peer.GetStream();
     _drainReq(stream);
     if (response.Length > 0) {
         byte[] bytes = Utf8.GetBytes(response);
-        stream.Write(bytes, 0, bytes.Length);
+        sync stream.Write(bytes, 0, bytes.Length);
     }
     try {
-        closed[0] = stream.Read(new byte[1], 0, 1) == 0;
+        closed[0] = sync stream.Read(new byte[1], 0, 1) == 0;
     } catch (IOException e) {
         closed[0] = false;
     }
@@ -279,7 +279,7 @@ async void _checkFailedStream(string response) {
     Thread worker = Thread.Start(() => _observeClose(listener, response, closed));
     bool expected = false;
     try {
-        client.SendStreaming(new HttpRequest(HttpMethod.Get, url));
+        await client.SendStreaming(new HttpRequest(HttpMethod.Get, url));
     } catch (HttpProtocolException e) {
         expected = response.Length > 0;
     } catch (IOException e) {
@@ -295,7 +295,7 @@ async void _checkFailedStream(string response) {
     bool[] released = new bool[1];
     string ok = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nok";
     Thread retry = Thread.Start(() => _observeClose(listener, ok, released));
-    var r = client.SendStreaming(new HttpRequest(HttpMethod.Get, url));
+    var r = await client.SendStreaming(new HttpRequest(HttpMethod.Get, url));
     byte[] prefix = new byte[1];
     int got = await r.BodyStream.Read(prefix, 0, 1);
     r.BodyStream.Close();
@@ -329,13 +329,13 @@ async void _checkFraming(string method, string status, string framing, string bo
     using var client = new HttpClient();
     client.SetTimeout(2000);
     Thread worker = Thread.Start(() => {
-        using var peer = listener.AcceptTcpClient();
+        using var peer = sync listener.AcceptTcpClient();
         var stream = peer.GetStream();
         _drainReq(stream);
         byte[] bytes = Utf8.GetBytes("HTTP/1.1 " + status + "\r\n" + framing + "\r\n\r\n" + body);
-        stream.Write(bytes, 0, bytes.Length);
+        sync stream.Write(bytes, 0, bytes.Length);
     });
-    var response = client.SendStreaming(new HttpRequest(method, url));
+    var response = await client.SendStreaming(new HttpRequest(method, url));
     var input = response.BodyStream;
     bool rejected = false;
     byte[] buf = new byte[1];
@@ -399,7 +399,7 @@ async void streaming_read_error_closes_socket_before_caller_cleanup() {
     // 分块数据后的首字节就不对。服务端不发换行，等待客户端主动关闭。
     string invalid = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\naX";
     Thread worker = Thread.Start(() => _observeClose(listener, invalid, closed));
-    var response = client.SendStreaming(new HttpRequest(HttpMethod.Get, url));
+    var response = await client.SendStreaming(new HttpRequest(HttpMethod.Get, url));
     bool rejected = false;
     try {
         await response.BodyStream.Read(new byte[1], 0, 1);
