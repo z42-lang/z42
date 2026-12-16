@@ -78,9 +78,6 @@ pub(crate) fn copy_range(
 pub(crate) fn elem_get_boxed(ctx: &VmContext, arr: &ArrRef, i: usize) -> OpResult<Value> {
     let (et, elem) = {
         let a = arr.borrow();
-        if a.inline_union_layout().is_some() {
-            return Err(OpError::untyped_union_element("GetValue"));
-        }
         if a.struct_layout_ref().is_some_and(|layout| layout.size == 0) {
             return new_empty_struct(ctx, a.element_type());
         }
@@ -96,9 +93,6 @@ pub(crate) fn elem_get_boxed(ctx: &VmContext, arr: &ArrRef, i: usize) -> OpResul
 /// 值 struct 数组只收该 struct 的装箱（null 也不行）；基元数组只收同种值（`prim_backing_accepts`，
 /// 不拓宽）；引用数组按声明的元素类型校验。
 pub(crate) fn check_untyped_store(ctx: &VmContext, arr: &ArrayObj, v: &Value) -> OpResult<()> {
-    if arr.inline_union_layout().is_some() {
-        return Err(OpError::untyped_union_element("SetValue"));
-    }
     if arr.struct_layout_ref().is_some() {
         return check_struct_box(arr, v);
     }

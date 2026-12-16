@@ -411,8 +411,10 @@ internal static class PackedUnion {
         if (expr is BoundMethodOf methodRef) { return PackedUnion.Contains(methodRef.Method.Signature); }
         if (expr is BoundCall) {
             var call = expr as BoundCall;
-            return (call.Receiver != null && PackedUnion.Contains(call.Receiver.Type()))
-                || PackedUnion._any(call.MethodTypeArgs, call.MethodTypeArgCount);
+            if (PackedUnion._any(call.MethodTypeArgs, call.MethodTypeArgCount)) { return true; }
+            if (call.Receiver == null || !PackedUnion.Contains(call.Receiver.Type())) { return false; }
+            return !PackedUnion._isUnionArray(call.Receiver.Type())
+                || (call.MethodName != "GetValue" && call.MethodName != "SetValue");
         }
         if (expr is BoundTypeof) {
             Z42Type target = (expr as BoundTypeof).Target;

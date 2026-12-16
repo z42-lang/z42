@@ -30,6 +30,15 @@ void CheckLive(Envelope[] values, Watch watch) {
     }
 }
 
+void RoundTrip(Envelope[] values, Watch watch) {
+    Fill(values, watch);
+    Array array = values;
+    var saved = array.GetValue(0);
+    values[0] = Envelope.Empty;
+    GC.ForceCollect();
+    array.SetValue(saved, 1);
+}
+
 void Main() {
     var watch = new Watch();
     var values = new Envelope[2];
@@ -44,15 +53,19 @@ void Main() {
     Assert.True(values[1] is Envelope.Nested(Payload.Number(-1L), "number"));
 
     Array untyped = values;
-    bool untypedReadRejected = false;
-    try { untyped.GetValue(1); }
-    catch (NotSupportedException) { untypedReadRejected = true; }
-    Assert.True(untypedReadRejected);
-    bool untypedWriteRejected = false;
-    try { untyped.SetValue(null, 1); }
-    catch (NotSupportedException) { untypedWriteRejected = true; }
-    Assert.True(untypedWriteRejected);
+    object saved = untyped.GetValue(1);
+    values[1] = Envelope.Empty;
+    untyped.SetValue(saved, 1);
+    Assert.Throws("InvalidCastException", () => untyped.SetValue(null, 1));
+    Assert.Throws("InvalidCastException", () => untyped.SetValue(new Item(4), 1));
+    Assert.Throws("IndexOutOfRangeException", () => untyped.GetValue(2));
     Assert.True(values[1] is Envelope.Nested(Payload.Number(-1L), "number"));
+
+    RoundTrip(values, watch);
+    CheckLive(values, watch);
+    values[1] = Envelope.Empty;
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
 
     var boxed = new Payload[] { Payload.Box(true), Payload.Empty };
     GC.ForceCollect();

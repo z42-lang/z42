@@ -48,6 +48,20 @@ pub(crate) fn store_array_element(heap: &Heap, array: &ArrRef, index: usize, val
 /// Store an untyped element; representation rejection leaves storage unchanged.
 /// Language-level assignability and index validation remain the caller's policy.
 pub(crate) fn try_store_array_element(heap: &Heap, array: &ArrRef, index: usize, value: &Value) -> anyhow::Result<()> {
+    if let Value::BoxedStruct(boxed) = value {
+        let layout = array.borrow().struct_layout();
+        if let Some(plan) = layout.as_ref().and_then(|layout| layout.union_layout.as_deref()) {
+            let elem = array.borrow().element_type();
+            anyhow::ensure!(*boxed.type_desc().name == *elem, "inline union element type mismatch");
+            let (mut bytes, refs) = boxed.borrow().boxed_blob();
+            // Publish the active case as one complete image before marking the array's new edges.
+            super::value::union_blob::with_encoded_payload(Some(heap), plan, &mut bytes, &refs, |encoded| {
+                array.borrow().write_inline_union_encoded(index, encoded)
+            })?;
+            barrier_array_range(heap, array, index, 1);
+            return Ok(());
+        }
+    }
     let wrote = array.borrow().try_set_boxed(index, *value)?;
     barrier_array_element(heap, array, index, wrote, value);
     Ok(())
