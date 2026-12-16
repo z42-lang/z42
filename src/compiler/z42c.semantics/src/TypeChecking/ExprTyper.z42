@@ -98,6 +98,8 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
             Z42Type t = binding as Z42Type;
             if (t == null && binding != null) {
                 var field = binding as FieldSymbol;
+                var access = MemberResolver.ImplicitStructUnionProperty(id, field, env);
+                if (access != null) { return this._tc._member._bindMember(access, env, writing); }
                 if (!this._tc._overload.CheckUnionField(field, env.Symbols, id.Span)) {
                     return new BoundError("unavailable union field layout", new Z42ErrorType(), id.Span);
                 }

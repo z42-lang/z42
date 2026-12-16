@@ -17,10 +17,13 @@ public sealed class AssignTyper {
     internal BoundExpr _bindAssign(AssignExpr a, TypeEnv env) {
             if (a.Op == "=" && a.Target is IdentExpr) {
                 var id = a.Target as IdentExpr;
-                if (env.LookupVar(id.Name) == null) {
-                    MemberExpr inherited = this._tc._member.ImportedUnionPropertyAccess(id, env);
-                    if (inherited != null) { a = new AssignExpr(a.Op, inherited, a.Value, a.Span); }
+                object binding = env.LookupVarBinding(id.Name);
+                MemberExpr access = null;
+                if (binding == null) { access = this._tc._member.ImportedUnionPropertyAccess(id, env); }
+                else if (binding is FieldSymbol field) {
+                    access = MemberResolver.ImplicitStructUnionProperty(id, field, env);
                 }
+                if (access != null) { a = new AssignExpr(a.Op, access, a.Value, a.Span); }
             }
             // 类索引器写 obj[i] = v → set_Item(i, v) 虚调用（仅简单 `=`；否则落普通路径）。
             if (a.Op == "=" && a.Target is IndexExpr) {
@@ -129,7 +132,8 @@ public sealed class AssignTyper {
                 Z42ClassType pcls = null;
                 if (prt is Z42ClassType) { pcls = prt as Z42ClassType; }
                 else if (prt is Z42InstantiatedType) { pcls = (prt as Z42InstantiatedType).Def; }
-                if (pcls != null && !pcls.Fields.ContainsKey(pmt.Name)) {
+                var property = pcls == null ? null : pcls.Fields.Get(pmt.Name) as FieldSymbol;
+                if (pcls != null && (property == null || MemberResolver.IsComputedStructUnionProperty(pcls, property))) {
                     MethodSymbol setter = this._tc._overload._findMethod(env.Symbols, pcls, "set_" + pmt.Name);
                     if (setter != null && setter.Signature != null) {
                         this._tc._access.CheckAccess(setter.Visibility, setter.ContainingTypeName, env, env.Symbols, "property", pmt.Name, a.Span);   // enforce-access-control
