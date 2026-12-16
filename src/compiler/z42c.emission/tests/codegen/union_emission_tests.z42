@@ -820,3 +820,17 @@ void test_generic_member_union_signatures_reject_open_and_ref_calls() {
         + "bool Run() { var t = new Tool(); return t.Has(null); }", "open.z42", null, null);
     Assert.True(open.DiagMsgs()[0].Contains("cannot infer all type arguments"));
 }
+
+[Test]
+void test_union_ref_rejects_repeated_locals_and_array_addresses() {
+    string prefix = "union U { Empty, Item(int) } void Swap(ref U a, ref U b) {} ";
+    var repeat = IrDump.BuildModuleD(prefix + "void Run() { var u = U.Empty; Swap(ref u, ref u); }",
+        "alias.z42", null, null);
+    Assert.True(repeat.DiagMsgs()[0].Contains("E0501"));
+    var element = IrDump.BuildModuleD(prefix + "void Run(U[] a) { Swap(ref a[0], ref a[1]); }",
+        "element.z42", null, null);
+    Assert.True(element.DiagMsgs()[0].Contains("E0501"));
+    var declare = IrDump.BuildModuleD(prefix + "void Run(U a) { Swap(ref a, ref var b); }",
+        "inline.z42", null, null);
+    Assert.True(declare.DiagMsgs()[0].Contains("E0501"));
+}
