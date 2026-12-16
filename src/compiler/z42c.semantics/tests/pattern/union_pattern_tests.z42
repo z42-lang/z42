@@ -90,7 +90,8 @@ void test_union_case_pattern_checks_arity_and_literal_type() {
 void test_union_requires_explicit_case_construction() {
     const string prefix = "union U { End, Number(int) } ";
     Assert.Equal("E0402", SemanticDump.FirstErrorCode(prefix + "U F() => 1;"));
-    Assert.Equal("E0402", SemanticDump.FirstErrorCode(prefix + "object F() => U.End;"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(prefix + "object F() => U.End;"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(prefix + "U F<T>(T value) => value;"));
     Assert.Equal("E0475", SemanticDump.FirstErrorCode(prefix + "U F() => null;"));
 }
 
@@ -170,4 +171,12 @@ void test_union_arm_subsumption_respects_prior_guards() {
         + "void F(U u) { switch (u) { default: break; case U.End: break; } }"));
     Assert.Equal("W0703", SemanticDump.FirstErrorCode(start
         + "void F(U u) { switch (u) { default: break; case U.End: break; case U.End: break; } }"));
+}
+
+[Test]
+void test_union_argument_keeps_nominal_type_after_generic_boxing() {
+    string prefix = "union U { Empty, Item(int) } union V { Empty, Item(int) } "
+        + "class Store<T> { public void Add(T value) {} } void Run() { var store = new Store<U>(); ";
+    Assert.Equal("", SemanticDump.FirstErrorCode(prefix + "store.Add(U.Item(1)); }"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(prefix + "store.Add(V.Item(1)); }"));
 }

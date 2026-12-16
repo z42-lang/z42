@@ -1,0 +1,66 @@
+using Std.Collections;
+
+union Flag { Empty, Item(int) }
+union Small { Empty, Item(byte) }
+union Other { Empty, Item(int) }
+union Choice<T> { Empty, Item(T) }
+union Wide { Empty, Pair(long, long), Text(string) }
+
+void Boxes() {
+    object tiny = Small.Item((byte)7);
+    Assert.True((Small)tiny is Small.Item(7));
+    object packed = Flag.Item(77);
+    Assert.True(packed.GetType() == typeof(Flag));
+    Assert.True(packed is Flag);
+    Assert.False(packed is Other);
+    if (packed is Flag match) { Assert.True(match is Flag.Item(77)); } else { Assert.True(false); }
+    bool result = packed switch { Flag f => f is Flag.Item(77), _ => false };
+    Assert.True(result);
+    Assert.True((Flag)packed is Flag.Item(77));
+    Assert.Throws("InvalidCastException", () => { var bad = (Other)packed; });
+    object missing = null;
+    Assert.Throws("NullReferenceException", () => { var bad = (Flag)missing; });
+    var source = Wide.Text("before");
+    object wide = source;
+    source = Wide.Empty;
+    GC.Collect();
+    Assert.True((Wide)wide is Wide.Text("before"));
+    object generic = Choice<string>.Item("ok");
+    Assert.True(generic.GetType() == typeof(Choice<string>));
+    Assert.True((Choice<string>)generic is Choice.Item("ok"));
+    Assert.Throws("InvalidCastException", () => { var bad = (Choice<int>)generic; });
+    var array = new Flag[1];
+    array.SetValue(packed, 0);
+    Assert.True((Flag)array.GetValue(0) is Flag.Item(77));
+}
+
+void Main() {
+    Boxes();
+    var list = new List<Flag>();
+    var nested = new List<List<Flag>>();
+    nested.Add(list);
+    var values = new List<Wide>();
+    var map = new Dictionary<int, Wide>();
+    var flags = new Dictionary<int, Flag>();
+    for (int i = 0; i < 40; i = i + 1) {
+        list.Add(Flag.Item(i));
+        var entry = Wide.Text("item" + i.ToString());
+        map[i] = entry;
+        values.Add(entry);
+        flags[i] = list[i];
+        entry = Wide.Empty;
+    }
+    GC.Collect();
+    Assert.True(list[31] is Flag.Item(31));
+    Assert.True(nested[0][31] is Flag.Item(31));
+    Assert.True(flags[32] is Flag.Item(32));
+    Assert.True(map[31] is Wide.Text("item31"));
+    Assert.True(values[1] is Wide.Text("item1"));
+    var saved = values[1];
+    values[1] = Wide.Pair(1L, 2L);
+    map[31] = Wide.Empty;
+    GC.Collect();
+    Assert.True(saved is Wide.Text("item1"));
+    Assert.True(values[1] is Wide.Pair(1L, 2L));
+    Assert.True(map[31] is Wide.Empty);
+}

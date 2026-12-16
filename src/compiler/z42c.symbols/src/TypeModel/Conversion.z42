@@ -148,6 +148,8 @@ public static class Conversion {
         if ((to is Z42ErrorType) || (to is Z42UnknownType)) { return new ConvResult(ConvKind.Absorb); }
         if (symbols != null && symbols.HasUnions()
             && (UnionCaseSymbol.UnionOf(from) != null || UnionCaseSymbol.UnionOf(to) != null)) {
+            if (Conversion._isObjectBuiltin(to)) { return new ConvResult(ConvKind.Boxing); }
+            if (Conversion._isObjectBuiltin(from)) { return new ConvResult(ConvKind.Unboxing); }
             if (from != null && to != null && from.IsAssignableTo(to)) { return new ConvResult(ConvKind.Identity); }
             return new ConvResult(ConvKind.None);
         }

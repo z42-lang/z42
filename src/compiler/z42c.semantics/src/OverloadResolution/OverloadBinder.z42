@@ -133,6 +133,13 @@ public sealed partial class OverloadBinder {
 
     private BoundExpr _checkAndProjectArg(BoundExpr a, Z42Type pt, Span sp, TypeEnv env) {
         if (a == null || pt == null) { return a; }
+        // The erased collection signature is checked again after substitution.
+        // Do not allow an arbitrary T to convert to a union in a generic body.
+        if (pt is Z42GenericParamType && UnionCaseSymbol.UnionOf(a.Type()) != null) { return a; }
+        if (a is BoundBox box && a.Type() is Z42GenericParamType && UnionCaseSymbol.UnionOf(pt) != null) {
+            this._tc.CheckImplicitConvert(box.E, pt, env.Symbols, sp, "argument");
+            return a;
+        }
         BoundExpr projected = this._tc.ConvertInterfaceVariance(a, pt, env.Symbols);
         this._tc.CheckImplicitConvert(projected, pt, env.Symbols, sp, "argument");
         return projected;

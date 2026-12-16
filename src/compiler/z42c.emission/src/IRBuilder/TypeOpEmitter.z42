@@ -28,7 +28,7 @@ public sealed class TypeOpEmitter {
         TypedReg obj = this._ee.Emit(e.E);
         bool subjectUnion = UnionCaseSymbol.UnionOf(e.E.Type()) != null;
         bool targetUnion = UnionCaseSymbol.UnionOf(e.TargetType) != null;
-        if (subjectUnion || targetUnion) {
+        if (subjectUnion || (targetUnion && !Conversion._isObjectPrim(e.E.Type()))) {
             bool matches = subjectUnion && targetUnion && e.E.Type().IsAssignableTo(e.TargetType);
             if (e.BindName != "") {
                 TypedReg value = matches ? this._ee._snapshotUnion(obj, e.TargetType) : obj;
@@ -39,6 +39,18 @@ public sealed class TypeOpEmitter {
             return result;
         }
         string qn = this._typeOpTargetName(e.TargetType, e.TypeName);
+        if (targetUnion && e.BindName != "") {
+            TypedReg test = this._ctx.Alloc(IrType.Bool);
+            this._ctx.Emit(new IsInstanceInstr(test, obj, qn));
+            string bind = this._ctx.Fresh("is_union_bind");
+            string end = this._ctx.Fresh("is_union_end");
+            this._ctx.EndBlock(new BrCondTerm(test, bind, end));
+            this._ctx.StartBlock(bind);
+            this._ctx.Locals.Put(e.BindName, this._ee._emitCastWithLayout(obj, e.TargetType, qn));
+            this._ctx.EndBlock(new BrTerm(end));
+            this._ctx.StartBlock(end);
+            return test;
+        }
         if (e.BindName != "") {
             TypedReg vReg = this._emitCastWithLayout(obj, IrType.Ref, e.TargetType, qn);
             this._ctx.Locals.Put(e.BindName, vReg);
@@ -253,6 +265,18 @@ public sealed class TypeOpEmitter {
     // add-primitive-value-boxing: 整数→object/接口 装箱 → `__box_prim(value, primFQ)` builtin。
     // 复用现有 ConstStr + Builtin opcode，无新 IR opcode（不改 zbc 格式）。
     internal TypedReg _emitBox(BoundBox b) {
+        if (PackedUnion.HasInlineStorage(b.E.Type())) {
+            Z42Type type = b.E.Type();
+            TypedReg value = this._ee.Emit(b.E);
+            if (UnionStorageLayout.WideFor(type) == null) {
+                TypedReg slot = this._ee._allocWideUnion(type, UnionStorageLayout.For(type));
+                this._ctx.Emit(new BuiltinInstr(this._ctx.Alloc(IrType.Void), "__union_pack_slot", new TypedReg[] { slot, value }, 2));
+                value = slot;
+            }
+            TypedReg boxed = this._ctx.Alloc(IrType.Ref);
+            this._ctx.Emit(new BuiltinInstr(boxed, "__box_struct", new TypedReg[] { value }, 1));
+            return boxed;
+        }
         // add-struct-object-boxing: blob 值 struct → `__box_struct`（把帧 arena blob 拷到堆，type_name
         // 运行时从 arena slot 取，无需 class 参数）。复用 Builtin opcode，无格式 bump。
         if (this._ee._isBlobStruct(b.E.Type())) {
@@ -449,6 +473,11 @@ public sealed class TypeOpEmitter {
 
     internal TypedReg _emitConvert(BoundConvert c) {
         TypedReg src = this._ee.Emit(c.E);
+        if (PackedUnion.HasInlineStorage(c.Type()) && !PackedUnion.HasInlineStorage(c.E.Type())) {
+            string name = PackedUnion.ValueStorageName(c.Type());
+            TypedReg slot = this._emitStructUnbox(src, c.Type(), name);
+            return this._ee._unpackUnionSlot(slot, c.Type());
+        }
         if (c.InterfaceProjection) { return this._emitInterfaceProjection(c, src); }
         // add-struct-object-boxing (PR2a)：`(P)o`（object/接口 → blob 值 struct 的 C 风格强转）= **拆箱**。
         // 源不是值 struct（是 object/boxed）、目标是 blob 值 struct → 发 AsCast（VM 对 BoxedStruct 精确

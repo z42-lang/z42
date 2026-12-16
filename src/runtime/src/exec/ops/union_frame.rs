@@ -43,6 +43,16 @@ fn check_slot(slot: &StructSlot) -> Result<()> {
     Ok(())
 }
 
+// A packed union uses an integer in registers, but its nominal box must
+// carry exactly the layout bytes (including non-power-of-two sizes).
+fn check_packed(slot: &StructSlot) -> Result<()> {
+    if !slot.type_name.starts_with("$union.") || !slot.refs.is_empty()
+        || !(1..=WORD_BYTES).contains(&slot.bytes.len()) {
+        bail!("invalid packed union storage for `{}`", slot.type_name);
+    }
+    Ok(())
+}
+
 fn valid_reference_payload(value: &Value) -> bool {
     // Values of type object also use these self-describing scalar representations.
     matches!(value, Value::Bool(_) | Value::Char(_) | Value::F64(_)
@@ -90,6 +100,28 @@ fn fault(err: anyhow::Error) -> crate::exec::builtin_abi::BuiltinError {
 pub(crate) mod typed {
     use super::*;
     use crate::exec::builtin_abi as abi;
+
+    #[builtin(name = "__union_pack_slot")]
+    pub(crate) fn pack_slot(ctx: &VmContext, target: &Value, word: i64) -> Result<(), abi::BuiltinError> {
+        let (slot, frame) = as_struct_ref(target, "packed union").map_err(fault)?;
+        ctx.exec().with_struct_slot_mut(slot, frame, |slot| {
+            check_packed(slot)?;
+            let size = slot.bytes.len();
+            slot.bytes.copy_from_slice(&word.to_le_bytes()[..size]);
+            Ok(())
+        }).map_err(fault)?.map_err(fault)
+    }
+
+    #[builtin(name = "__union_unpack_slot")]
+    pub(crate) fn unpack_slot(ctx: &VmContext, source: &Value) -> Result<i64, abi::BuiltinError> {
+        let (slot, frame) = as_struct_ref(source, "packed union").map_err(fault)?;
+        ctx.exec().with_struct_slot(slot, frame, |slot| {
+            check_packed(slot)?;
+            let mut bytes = [0; WORD_BYTES];
+            bytes[..slot.bytes.len()].copy_from_slice(&slot.bytes);
+            Ok(i64::from_le_bytes(bytes))
+        }).map_err(fault)?.map_err(fault)
+    }
 
     #[builtin(name = "__union_cell")]
     pub(crate) fn cell(ctx: &VmContext, value: &Value, index: i64) -> Result<i64, abi::BuiltinError> {
