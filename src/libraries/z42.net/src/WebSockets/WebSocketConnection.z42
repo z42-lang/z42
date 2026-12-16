@@ -83,11 +83,17 @@ public class WebSocketConnection : IDisposable {
 
     /// 阻塞读下一个入站消息；Ping 自动回 Pong，Close 切状态并返回 Close 类型消息。
     public WebSocketMessage Receive() {
+        return this.Receive(2147483640);
+    }
+
+    /// 在分配前限制单帧的线上载荷长度，不含掩码。
+    public WebSocketMessage Receive(int maxFrameBytes) {
         if (this._state == WebSocketState.Closed) {
             throw new InvalidOperationException("WebSocketConnection already closed");
         }
         while (true) {
-            _DecodedFrame f = _FrameCodec.ReadFrame(this._stream);
+            _DecodedFrame f = _FrameCodec._readFrame(this._stream, true, maxFrameBytes);
+            if (!f.Fin) { throw new WebSocketProtocolException("fragmented messages unsupported"); }
             int op = f.Opcode;
             if (op == _FrameCodec.OpText) {
                 byte[] payload = f.Payload;

@@ -29,6 +29,7 @@ VM 装配调试组件后，解释器在进入函数时选择带停点的执行�
 | 功能 | 入口 / 文件 |
 |---|---|
 | 纯 C ABI 组件入口 | `z42_debugger_init`（`src/component.rs`） |
+| [远程宿主](remote/README.md) | 原生 TCP 与浏览器 WebSocket 接入，复用静态宿主断点回调 |
 | 断点绑定与调试会话 | `DebugSession` / `DebugStop`（行断点、单步 `DebugStepMode`、单线程与全线程暂停、寄存器与栈快照） |
 
 ## 如何测试验证

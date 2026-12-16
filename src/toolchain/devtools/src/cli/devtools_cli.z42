@@ -55,8 +55,9 @@ SubcommandRouter _devtoolsRoot() {
     doc.AddOption("docs", "", "reverse lookup: which book pages / READMEs reference this symbol", "");
     root.Add("doc", "look up symbols and their documentation", doc);
 
-    ArgParser dbg = new ArgParser("z42d dbg", "start a local source debugging session");
+    ArgParser dbg = new ArgParser("z42d dbg", "start a source debugging session");
     dbg.AddFlag("dap", "", "serve the Debug Adapter Protocol over stdio");
+    dbg.AddFlag("remote", "", "accept a remote debug host over loopback");
     root.Add("dbg", "debug a built z42 program", dbg);
 
     // prof — profiler front-end（planned）。
@@ -107,7 +108,7 @@ int _dispatchDevtools(CommandResolution res) {
         return Symbolicate.Run(trace, syms, syms.Length);
     }
     if (top == "doc") { return DocCommand.Run(res.Result()); }
-    if (top == "dbg") { return DebugCommand.Run(res.Result().GetFlag("dap")); }
+    if (top == "dbg") { return DebugCommand.Run(res.Result().GetFlag("dap"), res.Result().GetFlag("remote")); }
     if (top == "install") {
         return EditorInstall.Run(res.Result().GetPositional(0), res.Result().GetOption("base-url"));
     }

@@ -10,6 +10,7 @@
 | `query definition`、`query references` | 按文件与光标查询同一工程中静态与实例方法的定义和引用，按接收者类型和重载区分调用点 |
 | `lsp` | 同步打开的文档，推送语法诊断，响应标准定义与引用请求 |
 | `dbg --dap` | 启动桌面 SDK 的本地源码调试会话 |
+| `dbg --dap --remote` | 通过 DAP 附加原生 TCP 或浏览器 WebSocket 宿主 |
 | `serve <directory>` | 在本地浏览器中预览导出的 z42 网页 |
 | `doc` | 按名字查符号：签名、doc 注释、`file:line`（`z42 doc` 转发到这里；引擎在 `z42.doc`）|
 | `symbolicate` | 离线还原剥离档崩溃栈（`at <fn> +0x<off>` + `.zsym` → `file:line:col`）|
@@ -24,7 +25,7 @@
 （`z42 doc` → `z42d doc`，同 `z42 test` → `z42b`）。
 
 ```
-src/toolchain/devtools/src/{cli,core,lsp}/*.z42  →  z42.devtools.zpkg  →  apphost z42d
+src/toolchain/devtools/src/{cli,core,debug,lsp}/*.z42  →  z42.devtools.zpkg  →  apphost z42d
 （对照 builder/src/*.z42 → z42.builder.zpkg → z42b）
 ```
 
@@ -38,6 +39,7 @@ src/toolchain/devtools/src/{cli,core,lsp}/*.z42  →  z42.devtools.zpkg  →  ap
 |---|---|
 | `src/core/` | 查询语法诊断和包内静态与实例方法的位置，统一生成 UTF-16 区间。CLI 与 LSP 都调用这一层 |
 | `src/cli/` | `z42d` 入口、一次性 JSON 查询、文档查询、符号化和编辑器安装 |
+| `src/debug/` | 远程 DAP 会话、断点与宿主传输 |
 | `src/lsp/` | stdio JSON-RPC、会话协商、文档版本和诊断通知 |
 | [../editors/](../editors) | 各宿主的扩展源码、配置和测试 |
 | [rust-index/](rust-index) | 构建 Rust 文档索引的仓库工具 |

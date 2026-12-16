@@ -25,13 +25,11 @@ function activate(context) {
     context.subscriptions.push(vscode.debug.registerDebugAdapterDescriptorFactory('z42', {
         createDebugAdapterDescriptor(session) {
             if (!vscode.workspace.isTrusted) throw new Error('z42 debugging requires a trusted workspace.');
-            if (session.configuration.request === 'attach') {
-                return new vscode.DebugAdapterExecutable(process.execPath,
-                    [context.asAbsolutePath('remote-dap.js')], { env: { ELECTRON_RUN_AS_NODE: '1' } });
-            }
             const folder = session.workspaceFolder && session.workspaceFolder.uri;
             const executable = vscode.workspace.getConfiguration('z42', folder).get('serverPath', 'z42d');
-            return new vscode.DebugAdapterExecutable(executable, ['dbg', '--dap']);
+            const args = ['dbg', '--dap'];
+            if (session.configuration.request === 'attach') args.push('--remote');
+            return new vscode.DebugAdapterExecutable(executable, args);
         }
     }));
     if (vscode.workspace.isTrusted) return start(context);

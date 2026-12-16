@@ -1,0 +1,250 @@
+namespace Z42Devtools;
+
+using Std.Collections;
+using Std.IO;
+using Std.Json;
+using Std.Net.Sockets;
+using Std.Threading;
+
+internal sealed class RemoteSession {
+    private Mutex<int> _gate = new Mutex<int>(0);
+    private TcpListener _listener;
+    private RemoteWire _wire;
+    private Thread _reader;
+    private Timer _heartbeat;
+    private bool _done;
+    private bool _initialized;
+    private string _root;
+    private string _prefix;
+    private string _token;
+    private string _origin = "";
+    private int _seq;
+    private int _line;
+    private int _column;
+    private int _point;
+    private Dictionary<string, Dictionary<long, int>> _files = new Dictionary<string, Dictionary<long, int>>();
+    private Dictionary<long, string> _frames = new Dictionary<long, string>();
+
+    public int Run() {
+        var input = new LspTransport();
+        try {
+            while (true) {
+                string raw = input.ReadMessage();
+                if (raw == null) { break; }
+                var request = JsonValue.Parse(raw);
+                if (request.Get("type").AsString() != "request") { continue; }
+                this._gate.Lock(n => { this.Request(request); return n; });
+                if (request.Get("command").AsString() == "disconnect") { break; }
+            }
+        } catch (Exception e) {
+            ConsoleError.WriteLine("z42d remote: " + e.Message);
+            return 1;
+        } finally {
+            this._gate.Lock(n => { this.Close(); return n; });
+            if (this._reader != null) { this._reader.Join(); }
+        }
+        return 0;
+    }
+
+    private static string Quote(string value) { return JsonValue.Stringify(JsonValue.OfString(value)); }
+
+    private void Send(string fields) {
+        this._seq++;
+        LspTransport.Send("{\"seq\":" + this._seq.ToString() + "," + fields + "}");
+    }
+
+    private void Event(string name, string body) {
+        this.Send("\"type\":\"event\",\"event\":" + Quote(name) + ",\"body\":" + body);
+    }
+
+    private void Request(JsonValue msg) {
+        string cmd = msg.Get("command").AsString();
+        string reply = "\"type\":\"response\",\"command\":" + Quote(cmd) + ",\"request_seq\":" + msg.Get("seq").AsLong().ToString();
+        var a = msg.ContainsKey("arguments") ? msg.Get("arguments") : JsonValue.OfObject();
+        string body;
+        try { body = this.Dispatch(cmd, a); }
+        catch (Exception e) {
+            this.Send(reply + ",\"success\":false,\"message\":" + Quote(e.Message));
+            return;
+        }
+        this.Send(reply + ",\"success\":true,\"body\":" + body);
+        if (cmd == "attach") { this.Event("initialized", "{}"); }
+        if (cmd == "disconnect") { this.Close(); }
+    }
+
+    private string Dispatch(string cmd, JsonValue a) {
+        if (cmd == "disconnect") { return "{}"; }
+        if (this._done) { throw new Exception("Session ended"); }
+        if (cmd == "initialize" && !this._initialized) {
+            this._line = a.ContainsKey("linesStartAt1") && !a.Get("linesStartAt1").AsBool() ? 1 : 0;
+            this._column = a.ContainsKey("columnsStartAt1") && !a.Get("columnsStartAt1").AsBool() ? 1 : 0;
+            this._initialized = true;
+            return "{\"supportsConfigurationDoneRequest\":true,\"supportsSingleThreadExecutionRequests\":true}";
+        }
+        if (!this._initialized) { throw new Exception("Initialize first"); }
+        if (cmd == "attach" && this._listener == null) { return this.Bind(a); }
+        if (this._listener == null) { throw new Exception("Attach first"); }
+        if (cmd == "setBreakpoints") { return this.Breakpoints(a); }
+        if (cmd == "setExceptionBreakpoints") { return "{\"breakpoints\":[]}"; }
+        if (cmd == "configurationDone" && this._reader == null) {
+            this._reader = Thread.Start(() => { this.Listen(); });
+            return "{}";
+        }
+        if (cmd == "threads") {
+            string rows = "";
+            foreach (long id in this._frames.Keys()) {
+                if (rows != "") { rows += ","; }
+                rows += "{\"id\":" + id.ToString() + ",\"name\":\"Paused callback " + id.ToString() + "\"}";
+            }
+            return "{\"threads\":[" + rows + "]}";
+        }
+        if (cmd == "scopes") { return "{\"scopes\":[]}"; }
+        if (cmd == "stackTrace" || cmd == "continue") {
+            long id = a.Get("threadId").AsLong();
+            if (!this._frames.ContainsKey(id)) { throw new Exception("Thread is not stopped"); }
+            if (cmd == "stackTrace") {
+                bool skip = a.ContainsKey("startFrame") && a.Get("startFrame").AsLong() > 0;
+                return "{\"totalFrames\":1,\"stackFrames\":[" + (skip ? "" : this._frames[id]) + "]}";
+            }
+            bool single = a.ContainsKey("singleThread") && a.Get("singleThread").AsBool();
+            foreach (long key in this._frames.Keys()) {
+                if (!single || key == id) {
+                    this._wire.Send("CONTINUE\t" + key.ToString());
+                    this._frames.Remove(key);
+                    this.Event("thread", "{\"reason\":\"exited\",\"threadId\":" + key.ToString() + "}");
+                }
+            }
+            return single ? "{\"allThreadsContinued\":false}" : "{\"allThreadsContinued\":true}";
+        }
+        throw new Exception("Unsupported remote request");
+    }
+
+    private string Bind(JsonValue a) {
+        long port = a.Get("port").AsLong();
+        string token = a.Get("token").AsString();
+        string name = a.Get("packageName").AsString();
+        string root = Path.Normalize(a.Get("sourceRoot").AsString());
+        if (port < 1 || port > 65535 || !Path.IsRooted(root) || token.Length < 32 || token.Length > 128 || name == "") {
+            throw new Exception("Expected loopback port, hex token, absolute sourceRoot and packageName");
+        }
+        foreach (char c in token.ToLower().ToCharArray()) {
+            if (!"0123456789abcdef".Contains(c.ToString())) { throw new Exception("Invalid hex token"); }
+        }
+        foreach (char c in name.ToLower().ToCharArray()) {
+            if (!"abcdefghijklmnopqrstuvwxyz0123456789._-".Contains(c.ToString())) { throw new Exception("Invalid package name"); }
+        }
+        this._root = root.EndsWith("/") ? root : root + "/";
+        this._prefix = name + ":/";
+        this._token = token;
+        this._origin = a.ContainsKey("browserOrigin") ? a.Get("browserOrigin").AsString() : "";
+        if (this._origin != "" && !this._origin.StartsWith("http://") && !this._origin.StartsWith("https://")) {
+            throw new Exception("Expected an exact browser origin");
+        }
+        this._listener = TcpListener.Create("127.0.0.1", (int)port);
+        return "{}";
+    }
+
+    private string Breakpoints(JsonValue a) {
+        if (this._wire != null) { throw new Exception("Set breakpoints before loading the target"); }
+        string path = Path.Normalize(Path.Join(this._root, a.Get("source").Get("path").AsString()));
+        if (!path.StartsWith(this._root) || path.Contains("\t") || path.Contains("\r") || path.Contains("\n")) {
+            throw new Exception("Invalid source path");
+        }
+        string file = this._prefix + path.Substring(this._root.Length);
+        var lines = new Dictionary<long, int>();
+        var points = a.ContainsKey("breakpoints") ? a.Get("breakpoints") : JsonValue.OfArray();
+        string rows = "";
+        for (int i = 0; i < points.Length(); i++) {
+            if (i > 0) { rows += ","; }
+            var p = points.At(i);
+            long line = p.Get("line").AsLong() + this._line;
+            if (line < 1 || line > 4294967295L || p.ContainsKey("condition") || p.ContainsKey("hitCondition")
+                || p.ContainsKey("logMessage") || (a.ContainsKey("sourceModified") && a.Get("sourceModified").AsBool())) {
+                rows += "{\"verified\":false,\"message\":\"Expected an unconditional source line\"}";
+                continue;
+            }
+            if (!lines.ContainsKey(line)) { this._point++; lines[line] = this._point; }
+            rows += "{\"verified\":false,\"id\":" + lines[line].ToString() + ",\"line\":" + (line - this._line).ToString() + "}";
+        }
+        this._files[file] = lines;
+        return "{\"breakpoints\":[" + rows + "]}";
+    }
+
+    private void Stop(string row) {
+        string[] fields = row.Split("\t");
+        if (fields.Length != 6 || fields[0] != "STOP" || fields[5] == "") { throw new Exception("Invalid stop"); }
+        long id = Int64.Parse(fields[1]);
+        long line = Int64.Parse(fields[2]);
+        long col = Int64.Parse(fields[3]);
+        string file = fields[4];
+        if (id < 1 || id > 2147483647 || this._frames.ContainsKey(id) || col < 0 || !this._files.ContainsKey(file)
+            || !this._files[file].ContainsKey(line)) { throw new Exception("Unexpected stop"); }
+        string path = this._root + file.Substring(this._prefix.Length);
+        string source = "{\"path\":" + Quote(path) + ",\"name\":" + Quote(Path.GetFileName(path)) + "}";
+        string location = "\"source\":" + source + ",\"line\":" + (line - this._line).ToString();
+        int point = this._files[file][line];
+        if (point > 0) {
+            this._files[file][line] = -point;
+            this.Event("breakpoint", "{\"reason\":\"changed\",\"breakpoint\":{\"verified\":true,\"id\":" + point.ToString() + "," + location + "}}");
+        } else { point = -point; }
+        if (col > 0) { col -= this._column; }
+        this._frames[id] = "{\"id\":" + id.ToString() + ",\"name\":" + Quote(fields[5]) + ",\"column\":" + col.ToString() + "," + location + "}";
+        this.Event("thread", "{\"reason\":\"started\",\"threadId\":" + id.ToString() + "}");
+        this.Event("stopped", "{\"reason\":\"breakpoint\",\"threadId\":" + id.ToString()
+            + ",\"hitBreakpointIds\":[" + point.ToString() + "],\"allThreadsStopped\":false}");
+    }
+
+    private void Start(RemoteWire peer) {
+        if (this._done) { throw new Exception("Closed"); }
+        this._wire = peer;
+        foreach (string file in this._files.Keys()) {
+            foreach (long line in this._files[file].Keys()) {
+                peer.Send("BREAK\t" + line.ToString() + "\t" + file);
+            }
+        }
+        peer.Send("READY");
+        this._heartbeat = Timer.StartPeriodic(1000, () => {
+            this._gate.Lock(n => {
+                if (!this._done) {
+                    try { peer.Send("PING"); } catch (Exception e) { this.Close(); }
+                }
+                return n;
+            });
+        });
+    }
+
+    private void Listen() {
+        try {
+            while (true) {
+                TcpClient client = this._listener.AcceptTcpClient();
+                try {
+                    var peer = new RemoteWire(client, this._origin);
+                    if (peer.Read() != "Z42/1\t" + this._token) { continue; }
+                    this._gate.Lock(n => { this.Start(peer); return n; });
+                    while (true) {
+                        string row = peer.Read();
+                        if (row == "EXIT") { return; }
+                        if (row != "PONG") { this._gate.Lock(n => { this.Stop(row); return n; }); }
+                    }
+                } catch (Exception e) {
+                    if (this._wire != null) { return; }
+                } finally { client.Close(); }
+            }
+        } catch (Exception e) {
+            // Stopping the listener also wakes an in-flight accept.
+        } finally { this._gate.Lock(n => { this.Close(); return n; }); }
+    }
+
+    private void Close() {
+        if (this._done) { return; }
+        this._done = true;
+        if (this._heartbeat != null) { this._heartbeat.Stop(); }
+        if (this._listener != null) { this._listener.Stop(); }
+        if (this._wire != null) {
+            try { this._wire.Send("DISCONNECT"); } catch (Exception e) {}
+            this._wire.Close();
+        }
+        this._frames.Clear();
+        this.Event("terminated", "{}");
+    }
+}

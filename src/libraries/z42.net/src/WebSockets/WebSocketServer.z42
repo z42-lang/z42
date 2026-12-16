@@ -31,8 +31,14 @@ public class WebSocketServer {
             throw new InvalidOperationException("WebSocketServer not bound — call Bind first");
         }
         TcpClient tcp = this._listener.AcceptTcpClient();
+        try { return WebSocketServer.Upgrade(tcp, ""); }
+        catch (Exception e) { tcp.Close(); throw e; }
+    }
+
+    /// 将已接受的 TCP 连接升级为 WebSocket。非空 expectedOrigin 要求唯一且完全匹配的 Origin。
+    public static WebSocketConnection Upgrade(TcpClient tcp, string expectedOrigin) {
         Stream stream = tcp.GetStream();
-        WebSocketServer._performHandshake(stream);
+        WebSocketServer._performHandshake(stream, expectedOrigin);
         return new WebSocketConnection(tcp, stream);
     }
 
@@ -53,7 +59,7 @@ public class WebSocketServer {
 
     // ── Internal: handshake ────────────────────────────────────────────
 
-    static void _performHandshake(Stream stream) {
+    static void _performHandshake(Stream stream, string expectedOrigin) {
         // 读请求行直到空行（头结束）。
         _WsLineReader reader = new _WsLineReader(stream);
         string requestLine = reader.ReadLine();
@@ -69,12 +75,16 @@ public class WebSocketServer {
         string upgrade   = "";
         string connection_ = "";
         string wsVersion = "";
+        string origin = null;
+        int remaining = 16384;
         while (true) {
             string line = reader.ReadLine();
             if (line == null) {
                 throw new WebSocketProtocolException("handshake: stream closed mid-headers");
             }
             if (line.Length == 0) break;  // 空行结束头
+            remaining -= line.Length;
+            if (remaining < 0) { throw new WebSocketProtocolException("headers too large"); }
 
             int colon = WebSocketServer._indexOfChar(line, ':');
             if (colon < 0) continue;
@@ -84,6 +94,13 @@ public class WebSocketServer {
             else if (name == "upgrade")          { upgrade     = WebSocketServer._lower(value); }
             else if (name == "connection")       { connection_ = WebSocketServer._lower(value); }
             else if (name == "sec-websocket-version") { wsVersion = value; }
+            else if (name == "origin") {
+                if (origin != null) { throw new WebSocketProtocolException("duplicate Origin"); }
+                origin = value;
+            }
+        }
+        if (expectedOrigin != "" && origin != expectedOrigin) {
+            throw new WebSocketProtocolException("unexpected Origin");
         }
 
         if (upgrade != "websocket") {
@@ -103,6 +120,10 @@ public class WebSocketServer {
                 "handshake: only WebSocket version 13 supported (got '" + wsVersion + "')");
         }
 
+        WebSocketServer._reply(stream, clientKey);
+    }
+
+    static void _reply(Stream stream, string clientKey) {
         string accept = WebSocketServer._computeAccept(clientKey);
         string response = "HTTP/1.1 101 Switching Protocols\r\n"
             + "Upgrade: websocket\r\n"

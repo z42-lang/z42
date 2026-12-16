@@ -8,13 +8,13 @@
 
 | 入口 | 用途 |
 |---|---|
-| [remote-dap.js](../vscode/remote-dap.js) | 任意 stdio DAP 客户端可通过 Node.js 22 启动 |
+| `z42d dbg --dap --remote` | 由 SDK 提供的标准输入输出 DAP 适配器 |
 | [browser.mjs](browser.mjs) | 浏览器独立 Worker 内的 WASM 调试回调 |
 | [portable.hpp](portable.hpp) | Android NDK、iOS 和提供 POSIX 套接字的嵌入式 C++17 调试宿主 |
 
 ## 基础用法
 
-用 `openssl rand -hex 32` 生成一次性令牌。通过环境变量 `Z42_DEBUG_TOKEN` 传给 IDE，通过调试宿主自己的私密配置传给设备。勿将令牌写入源码。适配器仅监听开发机的 IPv4 回环地址，HTTP 明文仅用于本机或受信任的加密隧道。
+用 `openssl rand -hex 32` 生成一次性令牌。通过环境变量 `Z42_DEBUG_TOKEN` 传给 IDE，通过调试宿主自己的私密配置传给设备。勿将令牌写入源码。适配器仅监听开发机的 IPv4 回环地址，TCP 和 WebSocket 明文仅用于本机或受信任的加密隧道。
 
 在 VS Code 的 `launch.json` 中加入以下配置，替换包名和源码根目录。非浏览器目标删去 `browserOrigin`。
 
@@ -35,11 +35,11 @@
 
 ### Browser
 
-用 `--debugger` 链接 WASM，保留行表，允许 Worker 的 CSP 连接适配器端口。网页与适配器位于同一台开发机，网页源必须与 `browserOrigin` 完全相同。在独立 Worker 内执行以下代码，`token`、`fileResolver` 和已初始化的 `Z42VM` 由应用提供。
+用 `--debugger` 链接 WASM，保留行表，允许 CSP 创建同源子 Worker 并连接适配器端口。页面需在安全上下文中启用跨源隔离（`Cross-Origin-Opener-Policy: same-origin` 和 `Cross-Origin-Embedder-Policy: require-corp`）。通信 Worker 使用共享内存唤醒执行 Worker，暂停期间仍可回复心跳。网页与适配器位于同一台开发机，网页源必须与 `browserOrigin` 完全相同。在独立 Worker 内执行以下代码，`token`、`fileResolver` 和已初始化的 `Z42VM` 由应用提供。
 
 ```js
 import { remoteDebugger } from './browser.mjs';
-const debug = remoteDebugger(4711, token);
+const debug = await remoteDebugger({port: 4711, token, timeoutMs: 15000});
 try {
     const vm = new Z42VM({ fileResolver, ...debug.options });
     vm.runApp('demo.zpkg', undefined, []);
@@ -52,12 +52,19 @@ try {
 
 使用 `portable-static` 核心并登记解释器与调试组件，开启 `Z42_STATIC_DEBUG` 头文件声明。默认移动端发布包缺少该静态调试入口。Android 调试应用需要网络权限，运行 `adb reverse tcp:4711 tcp:4711`。iOS 模拟器可直接使用开发机回环地址。真机或嵌入式宿主需要将设备端回环端口反向转发到开发机，支持 SSH 的目标可以从开发机运行 `ssh -N -R 127.0.0.1:4711:127.0.0.1:4711 device`。
 
+调试构建启用 C++17 和线程支持。向应用传入 `--debug-port 4711 --debug-timeout-ms 15000`，分别为默认端口与默认读写超时（范围 3000 至 120000 毫秒）。解析器在 `--` 处停止。令牌从环境变量 `Z42_DEBUG_TOKEN` 读取，无环境变量时通过 `parse` 的第四个参数传入。没有命令行的宿主可以直接填写 `RemoteOptions`。两端均固定使用 IPv4 回环地址。
+
 ```cpp
 #define Z42_STATIC_DEBUG
 #include "portable.hpp"
 
 // Initialize the interpreter host before attaching.
-z42::RemoteDebugger debug(4711, token);
+z42::RemoteOptions options;
+if (!z42::RemoteOptions::parse(argc, argv, options)) {
+    z42_host_shutdown(host);
+    return 1;
+}
+z42::RemoteDebugger debug(options);
 if (!debug.attach(host)) {
     z42_host_shutdown(host);
     return 1;
@@ -71,9 +78,9 @@ debug.finish();
 
 ## 如何测试验证
 
-在仓库根执行 `node --test src/toolchain/editors/vscode/tests/remote-dap.js`。设备验收时在两个线程同时会到达的位置下断点，分别检查源码位置、单线程继续、断开释放和进程退出。
+运行 `xtask test toolchain` 中的 `debug-dap` 夹具。设备验收时在两个线程同时会到达的位置下断点，分别检查源码位置、单线程继续、断开释放和进程退出。
 
 ## 关联文档
 
-- [编辑器集成](../../../../docs/internals/src/toolchain/editor-integration.md)
-- [嵌入 C ABI](../../../../docs/reference/src/embedding/c-abi.md)
+- [编辑器集成](../../../../../docs/internals/src/toolchain/editor-integration.md)
+- [嵌入 C ABI](../../../../../docs/reference/src/embedding/c-abi.md)
