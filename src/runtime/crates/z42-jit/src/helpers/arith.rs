@@ -4,8 +4,6 @@
 //! String addition, string/object equality fallback, U64 domain inspection, and
 //! managed `DivideByZeroException` delegate to Core's `ObjectService` / `FrameService`.
 
-use core::ffi::c_void;
-
 use z42_abi::component::ComponentStatus;
 use z42_abi::layout::NativeFrame;
 use z42_abi::scalar::{self, CmpOp, ScalarError};
@@ -372,26 +370,15 @@ pub(crate) unsafe extern "C" fn jit_ge(
 
 // ── Guard-specialized narrow helpers ────────────────────────────────────────
 
-pub(crate) unsafe extern "C" fn jit_eq_str(pa: *const AbiValue, pb: *const AbiValue) -> u8 {
+pub(crate) unsafe extern "C" fn jit_eq_str(
+    ctx: ThreadHandle,
+    pa: *const AbiValue,
+    pb: *const AbiValue,
+) -> u8 {
     let a = unsafe { *pa };
     let b = unsafe { *pb };
-    if a == b {
-        return 1;
-    }
-    if let Some(f) = STR_EQ_FN.load(std::sync::atomic::Ordering::Acquire).cast::<c_void>().as_ref() {
-        let eq_fn: unsafe extern "C" fn(AbiValue, AbiValue) -> u8 =
-            unsafe { core::mem::transmute(f as *const c_void) };
-        return unsafe { eq_fn(a, b) };
-    }
-    0
-}
-
-static STR_EQ_FN: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
-
-/// Cache Core's stateless `ObjectService::str_eq` pointer once for `jit_eq_str`.
-pub(crate) fn init_str_eq_fn(f: unsafe extern "C" fn(AbiValue, AbiValue) -> u8) {
-    STR_EQ_FN.store(f as *mut c_void, std::sync::atomic::Ordering::Release);
+    let rt = unsafe { jit_rt(ctx) };
+    unsafe { (rt.services.object.str_eq)(a, b) }
 }
 
 pub(crate) unsafe extern "C" fn jit_add_str(

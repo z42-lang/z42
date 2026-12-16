@@ -95,7 +95,20 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             let both_str = self.builder.ins().band(a_str, b_str);
             self.builder.ins().brif(both_str, fast_str, &[], next2_blk, &[]);
             self.builder.switch_to_block(fast_str);
-            let inst = self.builder.ins().call(self.hr_eq_str, &[a_addr, b_addr]);
+            // Identical string handles need neither a helper call nor a Core lookup.
+            let same = self.builder.create_block();
+            let compare_contents = self.builder.create_block();
+            let lhs = load_payload_i64(self.builder, a_addr);
+            let rhs = load_payload_i64(self.builder, b_addr);
+            let identical = self.builder.ins().icmp(IntCC::Equal, lhs, rhs);
+            self.builder.ins().brif(identical, same, &[], compare_contents, &[]);
+            self.builder.switch_to_block(same);
+            let result = self.builder.ins().iconst(types::I8, i64::from(kind == CmpKind::Eq));
+            store_const_tag(self.builder, d_addr, TAG_BOOL, result);
+            self.builder.ins().jump(done_blk, &[]);
+
+            self.builder.switch_to_block(compare_contents);
+            let inst = self.builder.ins().call(self.hr_eq_str, &[self.ctx_val, a_addr, b_addr]);
             let mut r = self.builder.inst_results(inst)[0];
             if kind == CmpKind::Ne {
                 let one = self.builder.ins().iconst(types::I8, 1);
