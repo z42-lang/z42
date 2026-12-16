@@ -156,22 +156,24 @@ pub(super) fn emit_f64_to_int(
     store_int(builder, cache, promoted, dst, result);
 }
 
-/// Emit native `frame.regs[dst] = frame.regs[src]` for drop-free primitive
-/// slots (I64 / F64 / Bool / Char). Copies the 1 B tag at offset 0 plus
-/// the 8 B payload at offset 8 — heap-ref payloads keep the helper path
-/// because they need Arc::clone. Caller verified `is_drop_free_primitive`
-/// on both dst and src so neither side has Drop work (review.md C2 P1
-/// follow-up).
-pub(super) fn emit_primitive_copy(
+/// Emit native `frame.regs[dst] = frame.regs[src]` as a full 16-byte `AbiValue` copy.
+/// Valid for every `Value` variant under tracing GC (`AbiValue` is `Copy`, no drop/refcount work).
+pub(super) fn emit_value_copy(
     builder: &mut FunctionBuilder,
     regs_base: cranelift_codegen::ir::Value,
-    dst: u32, src: u32,
+    dst: u32,
+    src: u32,
 ) {
+    if dst == src {
+        return;
+    }
+    let flags = MemFlagsData::trusted();
     let addr_src = reg_addr(builder, regs_base, src);
     let addr_dst = reg_addr(builder, regs_base, dst);
-    let tag      = load_tag(builder, addr_src);
-    let payload  = load_payload_i64(builder, addr_src);
-    store_tagged(builder, addr_dst, tag, payload);
+    let lo = builder.ins().load(types::I64, flags, addr_src, 0);
+    let hi = builder.ins().load(types::I64, flags, addr_src, 8);
+    builder.ins().store(flags, lo, addr_dst, 0);
+    builder.ins().store(flags, hi, addr_dst, 8);
 }
 
 /// jit-native-float: emit `frame.regs[dst] = Value::F64(a OP b)` with native

@@ -14,6 +14,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) layout: &'a VmLayout,
     pub(super) barrier: Option<(*const c_void, *const c_void)>,
     pub(super) promoted: &'a [bool],
+    pub(super) max_reg: u32,
     pub(super) cl_blocks: &'a [Block],
     pub(super) regs_base: Value,
     pub(super) frame_val: Value,
@@ -137,6 +138,25 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let optr = self.builder.ins().iconst(self.ptr, o.ptr as i64);
         let olen = self.builder.ins().iconst(types::I64, o.len as i64);
         (optr, olen)
+    }
+
+    /// Materialize all 2C-promoted Cranelift `Variable`s into `frame.regs` so
+    /// continuation capture (`capture_native_suspend`) sees current scalar values.
+    pub(super) fn spill_promoted_regs(&mut self) {
+        for (reg, &is_promoted) in self.promoted.iter().enumerate() {
+            if !is_promoted {
+                continue;
+            }
+            let r = reg as u32;
+            let val = self.builder.use_var(Variable::from_u32(r));
+            let addr = reg_addr(self.builder, self.regs_base, r);
+            let tag = if self.reg_types.get(reg).copied() == Some(IrType::F64) {
+                TAG_F64
+            } else {
+                TAG_I64
+            };
+            store_const_tag(self.builder, addr, tag, val);
+        }
     }
 
     pub(super) fn continue_if(&mut self, cond: Value, otherwise: Block) {

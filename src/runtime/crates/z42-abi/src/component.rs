@@ -232,6 +232,15 @@ pub struct OptimizingEngineApi {
         state: *const AbiOsrState,
         out_outcome: *mut AbiExecOutcome,
     ) -> AbiTryStatus,
+    pub try_resume_frame: unsafe extern "C" fn(
+        engine: EngineHandle,
+        thread: ThreadHandle,
+        func: FuncHandle,
+        resume_block: u32,
+        resume_instr: u32,
+        state: *const AbiOsrState,
+        out_outcome: *mut AbiExecOutcome,
+    ) -> AbiTryStatus,
 }
 unsafe impl ComponentInterface for OptimizingEngineApi {
     // ASCII "z42.eng.opt.v1\0\0"

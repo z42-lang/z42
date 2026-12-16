@@ -122,6 +122,25 @@ unsafe extern "C" fn try_osr(
     unsafe { rt.try_osr(thread, func, header_block, osr_state, out) }
 }
 
+unsafe extern "C" fn try_resume_frame(
+    engine: EngineHandle,
+    thread: ThreadHandle,
+    func: FuncHandle,
+    resume_block: u32,
+    resume_instr: u32,
+    state: *const AbiOsrState,
+    out_outcome: *mut AbiExecOutcome,
+) -> AbiTryStatus {
+    if engine.is_null() || thread.is_null() || func.is_null() || state.is_null() || out_outcome.is_null()
+    {
+        return AbiTryStatus::Fallthrough;
+    }
+    let rt = unsafe { &*engine.cast::<JitRuntime>() };
+    let osr_state = unsafe { &*state };
+    let out = unsafe { &mut *out_outcome };
+    unsafe { rt.try_resume_frame(thread, func, resume_block, resume_instr, osr_state, out) }
+}
+
 static API: OptimizingEngineApi = OptimizingEngineApi {
     header: ApiHeader::of::<OptimizingEngineApi>(OptimizingEngineApi::VERSION),
     create_engine,
@@ -131,6 +150,7 @@ static API: OptimizingEngineApi = OptimizingEngineApi {
     invoke_entry,
     try_invoke_tiered,
     try_osr,
+    try_resume_frame,
 };
 
 unsafe extern "C" fn create_vm(

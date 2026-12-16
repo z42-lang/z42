@@ -102,15 +102,19 @@ impl LazyCompiler {
             }
         }
 
+        let entry_mode = match osr_entry {
+            None => translate::EntryMode::Normal,
+            Some(k) => translate::EntryMode::Osr(k),
+        };
         #[cfg(test)]
         let mut body_len = 0;
-        translate::translate_function(
+        let _ = translate::translate_function(
             &mut self.jit,
             &self.helper_ids,
             &self.layout,
             func,
             func_id,
-            osr_entry,
+            entry_mode,
             self.debug_promote,
             #[cfg(test)]
             &mut body_len,
@@ -123,6 +127,55 @@ impl LazyCompiler {
         #[cfg(test)]
         self.finalized.push(tests::Body { osr_entry, start: ptr as usize, len: body_len });
         Ok(ptr)
+    }
+
+    pub(crate) fn compile_resume_fn(
+        &mut self,
+        func: &IrFunction,
+    ) -> Result<(*const u8, Box<[(u32, u32)]>), String> {
+        let name = unsafe { func.name.as_str() };
+        let ptr = self.jit.target_config().pointer_type();
+        let mut sig = self.jit.make_signature();
+        sig.params.push(AbiParam::new(ptr));
+        sig.params.push(AbiParam::new(ptr));
+        sig.params.push(AbiParam::new(types::I32));
+        sig.returns.push(AbiParam::new(types::I8));
+
+        let sym_name = format!("{name}$resume");
+        let func_id = self
+            .jit
+            .declare_function(&sym_name, Linkage::Local, &sig)
+            .map_err(|e| format!("declare {sym_name}: {e}"))?;
+
+        if self.profile {
+            eprintln!("[JIT PROFILE] async-resume-compile {name}");
+        }
+
+        #[cfg(test)]
+        let mut body_len = 0;
+        let sites = translate::translate_function(
+            &mut self.jit,
+            &self.helper_ids,
+            &self.layout,
+            func,
+            func_id,
+            translate::EntryMode::AsyncResume,
+            self.debug_promote,
+            #[cfg(test)]
+            &mut body_len,
+        )?;
+        self.jit
+            .finalize_definitions()
+            .map_err(|e| format!("finalize {sym_name}: {e}"))?;
+
+        let code_ptr = self.jit.get_finalized_function(func_id);
+        #[cfg(test)]
+        self.finalized.push(tests::Body {
+            osr_entry: None,
+            start: code_ptr as usize,
+            len: body_len,
+        });
+        Ok((code_ptr, sites.into_boxed_slice()))
     }
 }
 

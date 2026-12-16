@@ -233,6 +233,46 @@ impl OptimizingTier {
             z42_abi::types::AbiTryStatus::Handled => Some(crate::exec::services::decode_outcome(ctx, out)),
         }
     }
+
+    /// Resume a suspended async frame directly in native JIT code via its `resume_entry` jump table.
+    #[inline]
+    pub(crate) fn try_resume_frame(
+        &self,
+        ctx: &VmContext,
+        func: &Function,
+        resume_block: u32,
+        resume_instr: u32,
+        regs: &[z42_abi::types::AbiValue],
+        frame_id: u32,
+        mta: z42_abi::types::AbiOpaqueSpan,
+    ) -> Option<Result<ExecOutcome>> {
+        let abi_state = z42_abi::types::AbiOsrState {
+            regs_ptr: regs.as_ptr(),
+            regs_len: regs.len(),
+            method_type_args: mta,
+            frame_id,
+            has_ref_writebacks: 0,
+            _pad: [0; 3],
+        };
+        let mut out = z42_abi::types::AbiExecOutcome::VOID;
+        let status = unsafe {
+            (self.api.try_resume_frame)(
+                self.handle,
+                (ctx as *const VmContext).cast::<core::ffi::c_void>(),
+                (func as *const Function).cast::<core::ffi::c_void>(),
+                resume_block,
+                resume_instr,
+                &abi_state,
+                &mut out,
+            )
+        };
+        match status {
+            z42_abi::types::AbiTryStatus::Fallthrough => None,
+            z42_abi::types::AbiTryStatus::Handled => {
+                Some(crate::exec::services::decode_outcome(ctx, out))
+            }
+        }
+    }
 }
 
 impl TierBackend for OptimizingTier {
