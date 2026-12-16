@@ -233,7 +233,9 @@ unsafe fn fill_hole(slot: NonNull<GcBlockHeader>, payload: usize, block_type: Bl
         h.size.store(payload as u32, Ordering::Relaxed);
         h.marked.store(0, Ordering::Relaxed);
         h.type_tag.store(GcWord::pack_tag(block_type, 0), Ordering::Relaxed);
-        std::ptr::write_bytes(payload_ptr_of(slot), 0, payload);
+        if block_type != BlockType::Str {
+            std::ptr::write_bytes(payload_ptr_of(slot), 0, payload);
+        }
         VarGcRef::pack(slot, dead.wrapping_add(1))
     }
 }

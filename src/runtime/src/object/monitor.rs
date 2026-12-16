@@ -2,11 +2,15 @@
 //! The state tracks [`ExecOwner`] identities (`OsThread` or async `Task`), OS-thread condvar
 //! waiters, and non-GC async task wakers for both lock entry (`async_entry_waiters`),
 //! condition wait (`async_wait_wakers`), and epoch observers (`async_signal_wakers`, e.g. `Selector`).
+//! Uncontended acquire/release/pulse/epoch reads execute lock-free via atomic CAS (`thin_owner`)
+//! and a SeqCst Dekker barrier against `slow_waiters`.
 //! Contention reporting, GC parking and managed exceptions are supplied by `threads` and `corelib`.
 
 use parking_lot::{Condvar, Mutex};
-use std::collections::VecDeque;
-use std::sync::{Arc, Weak};
+use smallvec::SmallVec;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, Weak};
 use std::thread::ThreadId;
 use std::time::Duration;
 
@@ -26,6 +30,13 @@ pub trait MonitorWaker: Send + Sync + std::fmt::Debug {
 
 #[derive(Debug, Default)]
 pub struct Monitor {
+    /// Authoritative owner tag (`0` = unlocked; non-zero even = OS thread; odd = async task).
+    thin_owner: AtomicU64,
+    /// Exact count of OS waiters (`entry_waiters + signal_waiters`) plus queued async wakers
+    /// (`async_entry_waiters + async_wait_wakers + async_signal_wakers`).
+    slow_waiters: AtomicU32,
+    /// Monotonic signal epoch bumped on every signaling release or pulse.
+    signal_epoch: AtomicU64,
     state: Mutex<MonitorState>,
     entry_cv: Condvar,
     signal_cv: Condvar,
@@ -33,10 +44,8 @@ pub struct Monitor {
 
 #[derive(Debug, Default)]
 struct MonitorState {
-    owner: Option<ExecOwner>,
     entry_waiters: u32,
     signal_waiters: u32,
-    signal_epoch: u64,
     /// FIFO async tasks waiting to acquire ownership (`Monitor.EnterAsync`).
     async_entry_waiters: VecDeque<Weak<dyn MonitorWaker>>,
     /// FIFO async tasks waiting inside `Monitor.WaitAsync` for a condition signal.
@@ -65,20 +74,69 @@ fn os_me() -> ExecOwner {
     ExecOwner::OsThread(std::thread::current().id())
 }
 
-fn pop_live(queue: &mut VecDeque<Weak<dyn MonitorWaker>>) -> Option<Arc<dyn MonitorWaker>> {
-    while let Some(w) = queue.pop_front() {
-        if let Some(strong) = w.upgrade() {
-            return Some(strong);
-        }
-    }
-    None
+static NEXT_OS_OWNER_TAG: AtomicU64 = AtomicU64::new(1);
+static FOREIGN_OS_OWNERS: OnceLock<Mutex<HashMap<ThreadId, u64>>> = OnceLock::new();
+
+thread_local! {
+    static CURRENT_OS_OWNER_PAIR: (ThreadId, u64) = {
+        let tid = std::thread::current().id();
+        let tag = alloc_os_owner_tag(tid);
+        (tid, tag)
+    };
 }
 
-fn push_bounded_deque(queue: &mut VecDeque<Weak<dyn MonitorWaker>>, waker: &Weak<dyn MonitorWaker>) {
+fn alloc_os_owner_tag(tid: ThreadId) -> u64 {
+    let map = FOREIGN_OS_OWNERS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock();
+    *guard.entry(tid).or_insert_with(|| {
+        // Non-zero even tag (`id << 1`, with `id >= 1`), disjoint from `0` and odd task tags.
+        NEXT_OS_OWNER_TAG.fetch_add(1, Ordering::Relaxed) << 1
+    })
+}
+
+#[inline]
+fn owner_bits(owner: ExecOwner) -> u64 {
+    match owner {
+        ExecOwner::Task(id) => (id << 1) | 1,
+        ExecOwner::OsThread(tid) => {
+            let fast = CURRENT_OS_OWNER_PAIR.with(|&(cur_tid, tag)| {
+                if cur_tid == tid { tag } else { 0 }
+            });
+            if fast != 0 {
+                fast
+            } else {
+                alloc_os_owner_tag(tid)
+            }
+        }
+    }
+}
+
+/// Pop until a live waker is found; returns `(live_waker, total_entries_popped)`.
+fn pop_live(queue: &mut VecDeque<Weak<dyn MonitorWaker>>) -> (Option<Arc<dyn MonitorWaker>>, u32) {
+    let mut popped = 0u32;
+    while let Some(w) = queue.pop_front() {
+        popped += 1;
+        if let Some(strong) = w.upgrade() {
+            return (Some(strong), popped);
+        }
+    }
+    (None, popped)
+}
+
+/// Push `waker` onto a bounded deque, reclaiming dead entries when full.
+/// Returns the number of dead entries dropped by compaction.
+fn push_bounded_deque(
+    queue: &mut VecDeque<Weak<dyn MonitorWaker>>,
+    waker: &Weak<dyn MonitorWaker>,
+) -> u32 {
+    let mut removed = 0u32;
     if queue.len() >= 8 && queue.len() == queue.capacity() {
+        let before = queue.len();
         queue.retain(|w| w.strong_count() != 0);
+        removed = (before - queue.len()) as u32;
     }
     queue.push_back(waker.clone());
+    removed
 }
 
 impl Monitor {
@@ -97,16 +155,17 @@ impl Monitor {
     }
 
     /// Take the monitor if it is free, or say who holds it, without blocking.
+    #[inline]
     pub(crate) fn acquire(&self, me: ExecOwner) -> Acquired {
-        let mut st = self.state.lock();
-        if st.owner == Some(me) {
-            return Acquired::HeldByCaller;
+        let bits = owner_bits(me);
+        match self
+            .thin_owner
+            .compare_exchange(0, bits, Ordering::Acquire, Ordering::Relaxed)
+        {
+            Ok(_) => Acquired::Taken,
+            Err(cur) if cur == bits => Acquired::HeldByCaller,
+            Err(_) => Acquired::HeldByAnother,
         }
-        if st.owner.is_some() {
-            return Acquired::HeldByAnother;
-        }
-        st.owner = Some(me);
-        Acquired::Taken
     }
 
     /// Atomically acquire ownership if free, detect recursion, or enqueue `waker` on
@@ -116,27 +175,51 @@ impl Monitor {
         me: ExecOwner,
         waker: &Weak<dyn MonitorWaker>,
     ) -> Acquired {
+        let fast = self.acquire(me);
+        if fast != Acquired::HeldByAnother {
+            return fast;
+        }
+        let bits = owner_bits(me);
         let mut st = self.state.lock();
-        if st.owner == Some(me) {
-            return Acquired::HeldByCaller;
+        // Publish slow-waiter visibility before re-trying `thin_owner` (SeqCst Dekker barrier).
+        self.slow_waiters.fetch_add(1, Ordering::SeqCst);
+        match self
+            .thin_owner
+            .compare_exchange(0, bits, Ordering::SeqCst, Ordering::SeqCst)
+        {
+            Ok(_) => {
+                self.slow_waiters.fetch_sub(1, Ordering::Relaxed);
+                return Acquired::Taken;
+            }
+            Err(cur) if cur == bits => {
+                self.slow_waiters.fetch_sub(1, Ordering::Relaxed);
+                return Acquired::HeldByCaller;
+            }
+            Err(_) => {}
         }
-        if st.owner.is_none() {
-            st.owner = Some(me);
-            return Acquired::Taken;
+        let dropped = push_bounded_deque(&mut st.async_entry_waiters, waker);
+        if dropped > 0 {
+            self.slow_waiters.fetch_sub(dropped, Ordering::Relaxed);
         }
-        push_bounded_deque(&mut st.async_entry_waiters, waker);
         Acquired::HeldByAnother
     }
 
     /// Park until the monitor is free, then hold it for `me`.
     pub(crate) fn park_until_held(&self, me: ExecOwner) {
+        let bits = owner_bits(me);
         let mut st = self.state.lock();
         st.entry_waiters += 1;
-        while st.owner.is_some() {
+        // Publish slow-waiter presence before re-trying CAS (SeqCst Dekker barrier with release).
+        self.slow_waiters.fetch_add(1, Ordering::SeqCst);
+        while self
+            .thin_owner
+            .compare_exchange(0, bits, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
             self.entry_cv.wait(&mut st);
         }
         st.entry_waiters -= 1;
-        st.owner = Some(me);
+        self.slow_waiters.fetch_sub(1, Ordering::Relaxed);
     }
 
     /// Release the monitor and wake all signal waiters (OS + async + Selector); `false` if not held.
@@ -165,31 +248,44 @@ impl Monitor {
     }
 
     fn pulse_with(&self, me: ExecOwner, all: bool) -> bool {
-        let (wait_waker_one, wait_wakers_all, signal_wakers) = {
+        let bits = owner_bits(me);
+        if self.thin_owner.load(Ordering::Relaxed) != bits {
+            return false;
+        }
+        self.signal_epoch.fetch_add(1, Ordering::SeqCst);
+        if self.slow_waiters.load(Ordering::SeqCst) == 0 {
+            return true;
+        }
+        let mut wait_waker_one: Option<Arc<dyn MonitorWaker>> = None;
+        let mut wait_wakers_all: SmallVec<[Weak<dyn MonitorWaker>; 4]> = SmallVec::new();
+        let mut signal_wakers: SmallVec<[Weak<dyn MonitorWaker>; 4]> = SmallVec::new();
+        {
             let mut st = self.state.lock();
-            if st.owner != Some(me) {
-                return false;
-            }
-            st.signal_epoch = st.signal_epoch.wrapping_add(1);
-            let one = if all {
+            let mut removed = 0u32;
+            if all {
                 if st.signal_waiters > 0 {
                     self.signal_cv.notify_all();
                 }
-                None
+                if !st.async_wait_wakers.is_empty() {
+                    removed += st.async_wait_wakers.len() as u32;
+                    wait_wakers_all.extend(st.async_wait_wakers.drain(..));
+                }
             } else {
                 if st.signal_waiters > 0 {
                     self.signal_cv.notify_one();
                 }
-                pop_live(&mut st.async_wait_wakers)
-            };
-            let all_waiters = if all {
-                std::mem::take(&mut st.async_wait_wakers)
-            } else {
-                VecDeque::new()
-            };
-            let sig = std::mem::take(&mut st.async_signal_wakers);
-            (one, all_waiters, sig)
-        };
+                let (one, popped) = pop_live(&mut st.async_wait_wakers);
+                wait_waker_one = one;
+                removed += popped;
+            }
+            if !st.async_signal_wakers.is_empty() {
+                removed += st.async_signal_wakers.len() as u32;
+                signal_wakers.extend(st.async_signal_wakers.drain(..));
+            }
+            if removed > 0 {
+                self.slow_waiters.fetch_sub(removed, Ordering::Relaxed);
+            }
+        }
         if let Some(w) = wait_waker_one {
             w.wake();
         }
@@ -207,38 +303,63 @@ impl Monitor {
     }
 
     fn release_with(&self, me: ExecOwner, wake: SignalWake) -> bool {
-        let (entry_waker, wait_one, wait_all, signal_wakers) = {
+        let bits = owner_bits(me);
+        if self.thin_owner.load(Ordering::Relaxed) != bits {
+            return false;
+        }
+        if wake != SignalWake::None {
+            self.signal_epoch.fetch_add(1, Ordering::SeqCst);
+        }
+        // Release ownership before checking `slow_waiters` (SeqCst Dekker barrier prevents lost wakeups).
+        self.thin_owner.store(0, Ordering::SeqCst);
+        if self.slow_waiters.load(Ordering::SeqCst) == 0 {
+            return true;
+        }
+        let entry_waker;
+        let mut wait_one: Option<Arc<dyn MonitorWaker>> = None;
+        let mut wait_all: SmallVec<[Weak<dyn MonitorWaker>; 4]> = SmallVec::new();
+        let mut signal_wakers: SmallVec<[Weak<dyn MonitorWaker>; 4]> = SmallVec::new();
+        {
             let mut st = self.state.lock();
-            if st.owner != Some(me) {
-                return false;
-            }
-            st.owner = None;
+            let mut removed = 0u32;
             if st.entry_waiters > 0 {
                 self.entry_cv.notify_one();
             }
-            let entry_waker = pop_live(&mut st.async_entry_waiters);
+            let (ew, popped) = pop_live(&mut st.async_entry_waiters);
+            entry_waker = ew;
+            removed += popped;
             match wake {
-                SignalWake::None => (entry_waker, None, VecDeque::new(), Vec::new()),
+                SignalWake::None => {}
                 SignalWake::One => {
-                    st.signal_epoch = st.signal_epoch.wrapping_add(1);
                     if st.signal_waiters > 0 {
                         self.signal_cv.notify_one();
                     }
-                    let wait_one = pop_live(&mut st.async_wait_wakers);
-                    let sig = std::mem::take(&mut st.async_signal_wakers);
-                    (entry_waker, wait_one, VecDeque::new(), sig)
+                    let (one, wpop) = pop_live(&mut st.async_wait_wakers);
+                    wait_one = one;
+                    removed += wpop;
+                    if !st.async_signal_wakers.is_empty() {
+                        removed += st.async_signal_wakers.len() as u32;
+                        signal_wakers.extend(st.async_signal_wakers.drain(..));
+                    }
                 }
                 SignalWake::All => {
-                    st.signal_epoch = st.signal_epoch.wrapping_add(1);
                     if st.signal_waiters > 0 {
                         self.signal_cv.notify_all();
                     }
-                    let wait_all = std::mem::take(&mut st.async_wait_wakers);
-                    let sig = std::mem::take(&mut st.async_signal_wakers);
-                    (entry_waker, None, wait_all, sig)
+                    if !st.async_wait_wakers.is_empty() {
+                        removed += st.async_wait_wakers.len() as u32;
+                        wait_all.extend(st.async_wait_wakers.drain(..));
+                    }
+                    if !st.async_signal_wakers.is_empty() {
+                        removed += st.async_signal_wakers.len() as u32;
+                        signal_wakers.extend(st.async_signal_wakers.drain(..));
+                    }
                 }
             }
-        };
+            if removed > 0 {
+                self.slow_waiters.fetch_sub(removed, Ordering::Relaxed);
+            }
+        }
         if let Some(w) = entry_waker {
             w.wake();
         }
@@ -265,19 +386,30 @@ impl Monitor {
         me: ExecOwner,
         waker: Option<&Weak<dyn MonitorWaker>>,
     ) -> Result<(), ()> {
+        let bits = owner_bits(me);
+        if self.thin_owner.load(Ordering::Relaxed) != bits {
+            return Err(());
+        }
         let entry_waker = {
             let mut st = self.state.lock();
-            if st.owner != Some(me) {
-                return Err(());
+            if let Some(w) = waker {
+                let dropped = push_bounded_deque(&mut st.async_wait_wakers, w);
+                if dropped == 0 {
+                    self.slow_waiters.fetch_add(1, Ordering::SeqCst);
+                } else if dropped > 1 {
+                    self.slow_waiters.fetch_sub(dropped - 1, Ordering::SeqCst);
+                }
             }
-            st.owner = None;
+            // Subscribe wait waker before releasing ownership so a subsequent acquire+signal sees it.
+            self.thin_owner.store(0, Ordering::SeqCst);
             if st.entry_waiters > 0 {
                 self.entry_cv.notify_one();
             }
-            if let Some(w) = waker {
-                push_bounded_deque(&mut st.async_wait_wakers, w);
+            let (ew, popped) = pop_live(&mut st.async_entry_waiters);
+            if popped > 0 {
+                self.slow_waiters.fetch_sub(popped, Ordering::Relaxed);
             }
-            pop_live(&mut st.async_entry_waiters)
+            ew
         };
         if let Some(w) = entry_waker {
             w.wake();
@@ -286,8 +418,9 @@ impl Monitor {
     }
 
     /// Current monotonic signal epoch bumped on every signaling [`Monitor::release`] / [`Monitor::pulse`].
+    #[inline]
     pub(crate) fn signal_epoch(&self) -> u64 {
-        self.state.lock().signal_epoch
+        self.signal_epoch.load(Ordering::Acquire)
     }
 
     /// Atomically subscribe `waker` iff `signal_epoch == expected_epoch`; returns `false` if a signal
@@ -298,23 +431,33 @@ impl Monitor {
         waker: &Weak<dyn MonitorWaker>,
     ) -> bool {
         let mut st = self.state.lock();
-        if st.signal_epoch != expected_epoch {
+        // Publish slow-waiter visibility before re-checking `signal_epoch` (SeqCst Dekker barrier).
+        self.slow_waiters.fetch_add(1, Ordering::SeqCst);
+        if self.signal_epoch.load(Ordering::SeqCst) != expected_epoch {
+            self.slow_waiters.fetch_sub(1, Ordering::Relaxed);
             return false;
         }
         let queue = &mut st.async_signal_wakers;
         // Check the epoch even for repeated branches. Keep the common retry path O(1).
         if let Some(last) = queue.last_mut() {
             if last.ptr_eq(waker) {
+                self.slow_waiters.fetch_sub(1, Ordering::Relaxed);
                 return true;
             }
             if last.strong_count() == 0 {
                 *last = waker.clone();
+                self.slow_waiters.fetch_sub(1, Ordering::Relaxed);
                 return true;
             }
         }
         // A quiet monitor may never signal. Reclaim retired slots before growing its queue.
         if queue.len() == queue.capacity() {
+            let before = queue.len();
             queue.retain(|entry| entry.strong_count() != 0);
+            let removed = (before - queue.len()) as u32;
+            if removed > 0 {
+                self.slow_waiters.fetch_sub(removed, Ordering::Relaxed);
+            }
         }
         queue.push(waker.clone());
         true
@@ -322,35 +465,39 @@ impl Monitor {
 
     /// Release, wait for one signal, then hold the monitor again.
     pub(crate) fn release_wait_reacquire(&self, me: ExecOwner, timeout: Option<Duration>) -> Result<bool, ()> {
-        let mut st = self.state.lock();
-        if st.owner != Some(me) {
+        let bits = owner_bits(me);
+        if self.thin_owner.load(Ordering::Relaxed) != bits {
             return Err(());
         }
-        st.owner = None;
+        let mut st = self.state.lock();
+        // Snapshot epoch and register waiter BEFORE clearing `thin_owner` so no signal can be missed.
+        let epoch_before = self.signal_epoch.load(Ordering::SeqCst);
+        st.signal_waiters += 1;
+        self.slow_waiters.fetch_add(1, Ordering::SeqCst);
+        self.thin_owner.store(0, Ordering::SeqCst);
         if st.entry_waiters > 0 {
             self.entry_cv.notify_one();
         }
-        let entry_waker = pop_live(&mut st.async_entry_waiters);
-        st.signal_waiters += 1;
+        let (entry_waker, popped) = pop_live(&mut st.async_entry_waiters);
+        if popped > 0 {
+            self.slow_waiters.fetch_sub(popped, Ordering::Relaxed);
+        }
         if let Some(w) = entry_waker {
-            // Wake async entry waiter outside the mutex only if we didn't have to hold st across wait;
-            // wait_for / wait immediately releases `st` on entry, and `w.wake()` only touches TaskRuntime.
-            // To preserve strict lock ordering (never call TaskRuntime under MonitorState lock),
-            // drop `st` briefly? No — dropping `st` before `signal_waiters += 1` would miss a signal;
-            // instead `signal_waiters` is already incremented, wait: we need `signal_cv.wait` atomically.
-            // So deferring isn't possible without releasing st; wake AFTER re-check of signal_epoch!
-            let epoch_before = st.signal_epoch;
             drop(st);
             w.wake();
             st = self.state.lock();
-            if st.signal_epoch != epoch_before {
+            if self.signal_epoch.load(Ordering::SeqCst) != epoch_before {
                 st.signal_waiters -= 1;
                 st.entry_waiters += 1;
-                while st.owner.is_some() {
+                while self
+                    .thin_owner
+                    .compare_exchange(0, bits, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_err()
+                {
                     self.entry_cv.wait(&mut st);
                 }
                 st.entry_waiters -= 1;
-                st.owner = Some(me);
+                self.slow_waiters.fetch_sub(1, Ordering::Relaxed);
                 return Ok(true);
             }
         }
@@ -366,11 +513,15 @@ impl Monitor {
         };
         st.signal_waiters -= 1;
         st.entry_waiters += 1;
-        while st.owner.is_some() {
+        while self
+            .thin_owner
+            .compare_exchange(0, bits, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
             self.entry_cv.wait(&mut st);
         }
         st.entry_waiters -= 1;
-        st.owner = Some(me);
+        self.slow_waiters.fetch_sub(1, Ordering::Relaxed);
         Ok(signalled)
     }
 }

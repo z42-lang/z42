@@ -554,3 +554,24 @@ fn tlab_claim_pressure_probe() {
         }
     }
 }
+
+#[test]
+fn tlab_batched_counters_flush_on_stats_and_retire() {
+    let heap = Heap::default();
+    let _g = ArmGuard::new(&heap);
+    for _ in 0..17 {
+        let _ = heap.alloc_str("short-tlab-str");
+    }
+    // `stats()` must flush the calling thread's buffered TLAB counts immediately.
+    let s1 = heap.stats();
+    assert_eq!(s1.allocations, 17);
+    assert!(s1.used_bytes >= 17 * (16 + 14) as u64);
+
+    // Allocate across multiple 16 KiB flush thresholds and retire cleanly.
+    for _ in 0..500 {
+        let _ = heap.alloc_str("0123456789abcdef0123456789abcdef0123456789abcdef");
+    }
+    heap.retire_thread_tlab();
+    let s2 = heap.stats();
+    assert_eq!(s2.allocations, 517);
+}

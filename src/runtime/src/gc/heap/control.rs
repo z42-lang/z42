@@ -480,6 +480,7 @@ mod construct {
                 loh_bytes: crate::gc::var_region::resolve_loh_bytes(config.loh_bytes),
                 inner: Mutex::new(RcHeapInner::default()),
                 persistent_roots: crate::gc::heap::PersistentRootTable::new(),
+                frame_pin_depth: std::sync::atomic::AtomicU32::new(0),
                 external_root_scanner: Mutex::new(None),
                 context_reclaimer: Mutex::new(None),
                 external_needs_collect: Mutex::new(None),

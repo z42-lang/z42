@@ -341,10 +341,13 @@ impl VarChunkClaim {
         let raw = unsafe { self.base.add(off) };
         let header_ptr = unsafe { NonNull::new_unchecked(raw as *mut GcBlockHeader) };
         // SAFETY: fresh space large enough for header + payload; write header + zero payload.
+        // `BlockType::Str` is immediately overwritten with all UTF-8 bytes before publication.
         unsafe {
             header_ptr.as_ptr().write(GcBlockHeader::fresh(self.base_gen, payload, block_type));
-            let data = payload_ptr_of(header_ptr);
-            std::ptr::write_bytes(data, 0, payload);
+            if block_type != BlockType::Str {
+                let data = payload_ptr_of(header_ptr);
+                std::ptr::write_bytes(data, 0, payload);
+            }
         }
         self.off += footprint;
         self.starts[off >> 9] |= 1u64 << ((off >> 3) & 63);
