@@ -12,7 +12,7 @@ use std::ffi::CStr;
 use std::ffi::CString;
 use std::os::raw::{c_char, c_void};
 use std::ptr;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 #[cfg(feature = "z42-test-fixtures")]
 #[path = "../../tests/data/file_resolver.rs"]
 mod file_resolver;

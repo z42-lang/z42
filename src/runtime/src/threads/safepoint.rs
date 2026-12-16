@@ -139,11 +139,6 @@ pub(crate) fn check_safepoint_slow(ctx: &VmContext) {
 /// Slow path — the mutator parks on the Condvar until the collector
 /// releases the world (phase back to `Idle`).
 fn park_until_idle(ctx: &VmContext) {
-    // add-concurrency-probes (script-profiling P1b): time how long
-    // this mutator stays parked (STW stall as seen by the stopped thread). This
-    // runs ONLY on the park slow path (an actual GC pause), never on the hot
-    // `check_safepoint` fast path — so it's free to leave always-on.
-    let park_start = std::time::Instant::now();
     // add-gc-tlab (stage 2, D5): retire this thread's TLAB BEFORE signalling
     // parked — the collector proceeds to mark/sweep once parked_count reaches
     // its target, and must see a fully-merged region with no chunk still
@@ -152,7 +147,7 @@ fn park_until_idle(ctx: &VmContext) {
     // so no deadlock. Idempotent when the TLAB is already unbound.
     ctx.heap().retire_thread_tlab();
     let phase = ctx.core().threads().gc_phase.lock();
-    park_until_idle_locked(ctx, phase, park_start);
+    park_until_idle_locked(ctx, phase);
 }
 
 /// Completes parking once the caller has already retired its TLAB and acquired
@@ -162,8 +157,12 @@ fn park_until_idle(ctx: &VmContext) {
 fn park_until_idle_locked(
     ctx: &VmContext,
     mut phase: parking_lot::MutexGuard<'_, GcPhase>,
-    park_start: std::time::Instant,
 ) {
+    // add-concurrency-probes (script-profiling P1b): time how long
+    // this mutator stays parked (STW stall as seen by the stopped thread).
+    // On wasm32, `std::time::Instant::now()` panics unconditionally.
+    #[cfg(not(target_arch = "wasm32"))]
+    let park_start = std::time::Instant::now();
     ctx.core().threads().parked_count.fetch_add(1, Ordering::AcqRel);
     ctx.core().threads().gc_phase_cv.notify_all();
     while matches!(*phase, GcPhase::Requested | GcPhase::Marking) {
@@ -174,6 +173,7 @@ fn park_until_idle_locked(
     // Record park duration AFTER releasing the phase lock (park_histogram is a
     // distinct lock; recording here can't deadlock the collector). Saturating
     // µs cast is fine — a single park never approaches u64 µs.
+    #[cfg(not(target_arch = "wasm32"))]
     ctx.core().diagnostics()
         .park_histogram
         .lock()
@@ -335,7 +335,6 @@ impl GcPauseGuard<'_> {
 /// Returns `Option<GcPauseGuard>`: `Some(guard)` for the winning collector,
 /// `None` for a racing caller after it has parked through the active cycle.
 pub fn request_gc_pause(ctx: &VmContext) -> Option<GcPauseGuard<'_>> {
-    let park_start = std::time::Instant::now();
     // Retire this thread's own borrowed TLAB before taking `gc_phase`: needed
     // whether we win (so our mid-fill chunk is visible to sweep) or lose and
     // park as a mutator.
@@ -353,7 +352,7 @@ pub fn request_gc_pause(ctx: &VmContext) -> Option<GcPauseGuard<'_>> {
         // Another collector is active. Park-as-mutator under the same phase lock
         // so the active collector's `parked_count` target is reached and we do
         // not return until that collection finishes.
-        park_until_idle_locked(ctx, phase, park_start);
+        park_until_idle_locked(ctx, phase);
         return None;
     }
 
