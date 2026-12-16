@@ -1,6 +1,15 @@
-//! End-to-end white-box JIT tests exercising `OptimizingEngineApi` + `ServiceLocator`
-//! + `z42_jit::test_hooks`.
+//! White-box cross-engine execution tests (baseline interpreter + optimizing JIT parity)
+//! exercising Core's `BaselineEngineApi` / `OptimizingEngineApi` and `ServiceLocator`
+//! against internal Core fixtures (`VmContext`, `Module`, `Function`).
 
+#[cfg(all(feature = "interp", z42_test_facade))]
+mod baseline_tests;
+
+#[cfg(all(
+    feature = "jit",
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 pub(super) mod test_support {
     use core::ffi::c_void;
 
@@ -216,15 +225,30 @@ pub(super) mod test_support {
     }
 }
 
-mod arith_guard_tests;
-mod closure_tests;
-mod field_ic_tests;
-mod forward_cross_tests;
-mod generic_call_tests;
-mod lazy_load_tests;
-mod lazy_tests;
-mod qualified_cross_tests;
-mod runtime_tests;
-mod static_field_tests;
-mod str_intrinsics_tests;
-mod term_tests;
+macro_rules! jit_parity_mods {
+    ($($m:ident),* $(,)?) => {
+        $(
+            #[cfg(all(
+                feature = "jit",
+                any(target_arch = "x86_64", target_arch = "aarch64"),
+                any(target_os = "linux", target_os = "macos", target_os = "windows")
+            ))]
+            mod $m;
+        )*
+    };
+}
+
+jit_parity_mods!(
+    arith_guard_tests,
+    closure_tests,
+    field_ic_tests,
+    forward_cross_tests,
+    generic_call_tests,
+    lazy_load_tests,
+    lazy_tests,
+    qualified_cross_tests,
+    runtime_tests,
+    static_field_tests,
+    str_intrinsics_tests,
+    term_tests,
+);

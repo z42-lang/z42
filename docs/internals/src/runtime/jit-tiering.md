@@ -1,6 +1,6 @@
 # JIT 分层与 OSR
 
-> **代码** `src/runtime/crates/z42-jit/src/runtime/state.rs` · `src/runtime/src/exec/interp/run/exec_support.rs` · `src/runtime/crates/z42-jit/src/translate/`
+> **代码** `src/runtime/crates/z42-jit/src/runtime/state.rs` · `src/runtime/crates/z42-interp/src/exec/mod.rs` · `src/runtime/crates/z42-jit/src/translate/`
 >
 > **相关** [惰性逐函数 JIT](jit.md) · [引擎内分层的后续设计](tiered-execution.md)
 
@@ -20,7 +20,7 @@
 **各调用点接入阈值**：阈值需要调用点的 `None`-臂能健壮 interp 任意冷 callee。
 - **`jit_call`（静态/自由）**：按 id 取到被调函数，冷 / 不可编时直接从调用方寄存器填 interp 帧解释执行，直接 tiered。
   id 依次来自：烘焙常量（翻译时站点 token 已绑定）→ 站点 `method_tokens` 单元（之后由任一后端绑定）→
-  按名绑定（`interp::bind_callee`：解析、签名判定、写回 token；只有这里解码名字）。包级 / 类型初始化屏障
+  按名绑定（`DispatchService::bind_callee`：解析、签名判定、写回 token；只有这里解码名字）。包级 / 类型初始化屏障
   用被调函数自己的名字（`FnEntry.func`），热路径不做 `from_utf8`。
 - **`jit_vcall`/`jit_call_indirect`/`jit_obj_new`（方法/闭包/构造）**：把**所有**冷函数→`None`
   要求这三者的兜底健壮。各自如下：
@@ -66,7 +66,7 @@ done
 ### 阈值对惰性函数同样生效
 
 惰性加载包的函数与入口模块函数共用一张 `slots` 表、同一个计数器和阈值：从 JIT 调用（`jit_call` /
-`jit_vcall`）和从解释器调用（`try_native_static_call` / `try_native_method_call`，见下节）都计数，到阈值
+`jit_vcall`）和从解释器调用（`DispatchService::try_tier_invoke`，见下节）都计数，到阈值
 编译。静态初始化器已并入每类型的类型初始化器、按首次使用触发，跑一次即止，阈值 2 下不会被编译。
 
 ## 混合模式：interp 帧回跳 JIT
@@ -77,12 +77,11 @@ done
 
 **结构**：interp 帧经 `VmContext::tier()` 读取中立 TierApi，静态/虚/闭包调用向其传入借用参数视图。TierBackend 的 JIT 实现选择原来的 tiered/peek 路径并构造自己的 JitFrame；interp 不认识 JitRuntime。没有已安装 tier 时继续解释执行。
 
-**分发 hook**（`interp/ops/exec_call.rs::try_native_static_call` / `try_native_indirect_call` /
-`exec_vcall.rs::try_native_method_call`）：解析出 callee 的 JIT id（`Call` 的 token；VCall 的 PIC 载荷或解析结果里的
+**分发 hook**（`crates/z42-interp/src/exec/instr.rs` 经 `DispatchService::try_tier_invoke`）：解析出 callee 的 JIT id（`Call` 的 token；VCall 的 PIC 载荷或解析结果里的
 `FnId`；`CallIndirect` 是 `FuncRef` / 闭包值里创建时绑定的 `FnId`，闭包的 env 作 reg 0）后，若 VM 装了 JIT
 且 `resolve_fn_by_id_tiered(id)` 返回已编译 entry → 建 `JitFrame`
 （`JitFrame::prepare`）并调用原生代码，转换返回结果；否则(冷/不可编)
-返回 None → 原样走 interp。这一步也计数：从解释器调的函数（入口与惰性一样）照样到阈值升层。GC 统一帧链类型无关（interp `Frame` 与 `JitFrame` 都暴露 `regs`），
+返回 None → 原样走 interp。这一步也计数：从解释器调的函数（入口与惰性一样）照样到阈值升层。GC 统一帧链类型无关（interp `InterpFrame` 与 `JitFrame` 都暴露 `NativeFrame`），
 push/pop_frame 复制即安全。
 
 混合入口与原生调用共用寄存器池的参数检查。源寄存器不存在时，混合入口返回执行错误，不进入原生代码。原生调用通过致命错误标记和待处理异常槽退出，跳过托管 catch。
@@ -96,29 +95,28 @@ push/pop_frame 复制即安全。
 
 ### 集中拦截 backstop（保证「已编译函数永不被 interp 执行」）
 
-上面的 per-site hook（`try_native_static_call` / `try_native_indirect_call` / `try_native_method_call`）只覆盖
-interp 的**静态 Call、`CallIndirect` 与 IC 虚 VCall 热路径**。「interp 会执行函数体」的入口里还有多条绕过它们、直接经 `exec_function`
-跑函数体：**构造函数**（`exec_object`）、**`ToString` 派发**
+上面的 per-site hook（`try_tier_invoke`）只覆盖
+interp 的**静态 Call、`CallIndirect` 与 IC 虚 VCall 热路径**。「interp 会执行函数体」的入口里还有多条绕过它们、直接经 `invoke_entry`
+跑函数体：**构造函数**（`ObjNew`）、**`ToString` 派发**
 （`exec/ops/stringify.rs`）、**非 IC / vtable / base-fallback 的虚调用路径**、**跨包静态调用**、以及最隐蔽的
-**builtin 回调**（传给 stdlib 原生方法的比较器/谓词，被调够多次编译后又经 `exec_function` 解释执行）。
+**builtin 回调**（传给 stdlib 原生方法的比较器/谓词，被调够多次编译后又经 `invoke_entry` 解释执行）。
 
 只靠逐点补全，「已编译函数永不被 interp 执行」这条前提**不成立**——任何新增调用点都可能重开缺口。
-解法是**单一 choke point**：三个入口变体（`exec_function` / `exec_function_from_regs` /
-`exec_function_from_receiver_regs`）都汇到 `exec_function_body`。故在 `exec_function` 入口经注册 TierApi 执行
-`try_native_exec`（JIT 内部 `id_of_func` → `peek_fn_by_id`，已编译即建 `JitFrame::new` 调原生、marshal 成
+解法是**单一 choke point**：`z42-interp` 的外部入口 `invoke_entry` 先经 `try_native_existing` 查已注册 TierApi
+（JIT 内部 `id_of_func` → `peek_fn_by_id`，已编译即建 `JitFrame` 调原生、marshal 成
 `ExecOutcome`；只看不计数，计数归各主调用点），**一拦对所有路径成立**。
-两 `_from_regs` 变体只被已 hook 的热路径以**冷 callee** 调用（compiled 的先被 per-site hook 拦走），故
+两 `_from_regs` 内部变体只被已 hook 的热路径以**冷 callee** 调用（compiled 的先被 per-site hook 拦走），故
 backstop 完备。同样带 `Ref(Stack)` 守卫（arg 为 Ref → 不路由）。
 
-- **代价**：每次经 `exec_function` 进入函数体多一次地址比较 / `FnId` 读和一次槽读，不哈希。
-- **分工**：per-site hook = 热路径快车道；`exec_function` backstop = 其余全部路径 +
-  不变量保证。二者对同一调用互斥（hook 命中即 return，不到 `exec_function`），无重复执行。
+- **代价**：每次经 `invoke_entry` 进入函数体多一次地址比较 / `FnId` 读和一次槽读，不哈希。
+- **分工**：per-site hook = 热路径快车道；`invoke_entry` backstop = 其余全部路径 +
+  不变量保证。二者对同一调用互斥（hook 命中即 return，不到 `invoke_entry`），无重复执行。
 
 ## OSR / 循环回边分层
 
-> 代码：`interp/run/exec_support.rs`（`try_osr`）与 `interp/frame/mod.rs`（`Frame.back_edge_count`）、
-> `z42-jit/src/translate/mod.rs`（`osr_entry`）、`z42-jit/src/compiler.rs`（`compile_fn_osr`）、
-> `exec/jit_rt/runtime/frame.rs`（`from_interp_regs`）、`exec/jit_rt/state.rs`（`resolve_osr_entry`）。
+> 代码：`crates/z42-interp/src/exec/mod.rs`（`try_osr_cold`）与 `crates/z42-interp/src/runtime/frame.rs`（`InterpFrame.back_edge_count`）、
+> `crates/z42-jit/src/translate/mod.rs`（`osr_entry`）、`crates/z42-jit/src/compiler.rs`（`compile_fn_osr`）、
+> `crates/z42-jit/src/runtime/frame.rs`（`from_interp_regs`）、`crates/z42-jit/src/runtime/state.rs`（`resolve_osr_entry`）。
 
 ### 为什么 z42 做 OSR 特别简单
 

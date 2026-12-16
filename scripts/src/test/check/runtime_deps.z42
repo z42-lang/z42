@@ -1,4 +1,4 @@
-// xtask — `check runtime-deps`：校验 interp-only 与 wasm32 发布依赖图不含 cranelift / z42-jit。
+// xtask — `check runtime-deps`：校验 Core（interp-only / wasm32）发布依赖图不含执行引擎（cranelift / z42-jit / z42-interp）与 wasm-bindgen。
 // 同步承接 ci.yml `package-wasm` 的依赖图守门，本地可运行 `xtask check runtime-deps`。
 namespace Z42Xtask;
 
@@ -8,7 +8,7 @@ using Std.IO;
 string[] _runtimeDepsForbiddenLines(string treeOut) {
     List<string> bad = new List<string>();
     foreach (var raw in treeOut.Replace("\r\n", "\n").Split("\n")) {
-        if (raw.Contains("cranelift") || raw.Contains("z42-jit") || raw.Contains("wasm-bindgen")) {
+        if (raw.Contains("cranelift") || raw.Contains("z42-jit") || raw.Contains("z42-interp") || raw.Contains("wasm-bindgen")) {
             bad.Add(raw);
         }
     }
@@ -49,21 +49,23 @@ int _checkRuntimeDeps() {
     if (badInterp.Length > 0 || badWasm.Length > 0) {
         foreach (var line in badInterp) { ConsoleError.WriteLine("  [interp-only] " + line); }
         foreach (var line in badWasm) { ConsoleError.WriteLine("  [wasm32]      " + line); }
-        ConsoleError.WriteLine("ERROR: JIT or wasm-bindgen dependency present in interpreter publication graph");
+        ConsoleError.WriteLine("ERROR: execution engine or wasm-bindgen dependency present in z42 Core publication graph");
         return 1;
     }
 
-    Console.WriteLine("  ✓ runtime-deps: cranelift and z42-jit excluded from interp-only and wasm32 dependency graphs");
+    Console.WriteLine("  ✓ runtime-deps: cranelift, z42-jit and z42-interp excluded from Core interp-only and wasm32 dependency graphs");
     return 0;
 }
 
 int _selfcheckRuntimeDeps() {
-    string clean = "z42 v0.1.0\n├── z42-core v0.1.0\n└── z42-interp v0.1.0\n";
-    _gateAssert(_runtimeDepsForbiddenLines(clean).Length == 0, "clean interp-only tree passes");
+    string clean = "z42 v0.1.0\n├── z42-abi v0.1.0\n└── z42-zpkg v0.1.0\n";
+    _gateAssert(_runtimeDepsForbiddenLines(clean).Length == 0, "clean Core tree passes");
     string dirtyCranelift = "z42 v0.1.0\n└── cranelift-codegen v0.118.0\n";
     _gateAssert(_runtimeDepsForbiddenLines(dirtyCranelift).Length == 1, "cranelift dependency is flagged");
     string dirtyJit = "z42-platform-wasm v0.1.0\n└── z42-jit v0.1.0\n";
     _gateAssert(_runtimeDepsForbiddenLines(dirtyJit).Length == 1, "z42-jit dependency is flagged");
-    Console.WriteLine("  ✓ runtime-deps scanner: clean tree passes, cranelift and z42-jit flagged");
+    string dirtyInterp = "z42 v0.1.0\n└── z42-interp v0.1.0\n";
+    _gateAssert(_runtimeDepsForbiddenLines(dirtyInterp).Length == 1, "z42-interp dependency is flagged");
+    Console.WriteLine("  ✓ runtime-deps scanner: clean Core tree passes, cranelift, z42-jit and z42-interp flagged");
     return 0;
 }

@@ -1,7 +1,7 @@
 # 解释器 / JIT 标量语义的单一真相源
 
-> 代码：`src/runtime/crates/z42-abi/src/scalar.rs` + `src/runtime/src/exec/ops/scalar.rs`（标量真相源）、`src/runtime/src/exec/ops/object/`（对象操作真相源）、`src/runtime/src/exec/interp/ops/mod.rs` +
-> `interp/ops/exec_value.rs`（interp 消费）、`src/runtime/crates/z42-jit/src/helpers/arith.rs` +
+> 代码：`src/runtime/crates/z42-abi/src/scalar.rs` + `src/runtime/src/exec/ops/scalar.rs`（标量真相源）、`src/runtime/src/exec/ops/object/`（对象操作真相源）、`src/runtime/crates/z42-interp/src/exec/instr.rs`
+> （interp 消费）、`src/runtime/crates/z42-jit/src/helpers/arith.rs` +
 > `helpers/object.rs`（JIT helper 消费）、`src/runtime/crates/z42-jit/src/translate/emit_int.rs` +
 > `emit_fc.rs`（JIT 内联镜像）。
 
