@@ -58,9 +58,11 @@ internal static class UnionCoverage {
         int i = 0;
         while (i < owner.UnionCases.Length) {
             UnionCaseSymbol branch = owner.UnionCases[i];
-            if (branch != null && !UnionCoverage.CoversCase(subject, null, rows, branch)) {
+            if (branch == null) { i = i + 1; continue; }
+            var example = UnionCoverage.MissingCase(subject, null, rows, branch);
+            if (example != null) {
                 if (missing != "") { missing = missing + ", "; }
-                missing = missing + owner.Name() + "." + branch.Name;
+                missing = missing + example[0];
             }
             i = i + 1;
         }
@@ -69,46 +71,68 @@ internal static class UnionCoverage {
         }
     }
 
-    private static bool Covers(UnionCoverageColumn columns, List<UnionCoverageRow> rows) {
-        if (rows.Count == 0) { return false; }
-        if (columns == null) { return true; }
+    // A null result means exhaustive. Otherwise the last item describes the first
+    // uncovered column, so a nested case can consume its own fields in order.
+    private static List<string> Missing(UnionCoverageColumn columns, List<UnionCoverageRow> rows) {
+        if (rows.Count == 0) {
+            var empty = new List<string>();
+            while (columns != null) { empty.Add("_"); columns = columns.Tail; }
+            return empty;
+        }
+        if (columns == null) { return null; }
 
-        // Drop a column covered by a wildcard when those rows alone already cover the remaining columns.
-        List<UnionCoverageRow> defaults = UnionCoverage.Specialize(rows, columns.Type, null, null, 0);
-        if (UnionCoverage.Covers(columns.Tail, defaults)) { return true; }
-        bool hasRefutableHead = false;
+        var defaults = UnionCoverage.Specialize(rows, columns.Type, null, null, 0);
+        var rest = UnionCoverage.Missing(columns.Tail, defaults);
+        if (rest == null) { return null; }
+        bool refutable = false;
         foreach (var row in rows) {
-            if (!UnionCoverage.IsTotal(row.Head, columns.Type)) { hasRefutableHead = true; break; }
+            if (!UnionCoverage.IsTotal(row.Head, columns.Type)) { refutable = true; break; }
         }
-        if (!hasRefutableHead) { return false; }
-
-        Z42ClassType owner = UnionCaseSymbol.UnionOf(columns.Type);
-        if (owner != null) {
-            int i = 0;
-            while (i < owner.UnionCases.Length) {
-                UnionCaseSymbol branch = owner.UnionCases[i];
-                if (branch == null || !UnionCoverage.CoversCase(columns.Type, columns.Tail, rows, branch)) { return false; }
-                i = i + 1;
+        if (refutable) {
+            Z42ClassType owner = UnionCaseSymbol.UnionOf(columns.Type);
+            if (owner != null && owner.UnionCases.Length > 0) {
+                foreach (var branch in owner.UnionCases) {
+                    if (branch == null) { rest.Add("_"); return rest; }
+                    var example = UnionCoverage.MissingCase(columns.Type, columns.Tail, rows, branch);
+                    if (example != null) { return example; }
+                }
+                return null;
             }
-            return owner.UnionCases.Length > 0;
+            if (columns.Type.CanonName() == "bool") {
+                foreach (var value in new string[]{ "true", "false" }) {
+                    var selected = UnionCoverage.Specialize(rows, columns.Type, null, value, 0);
+                    var example = UnionCoverage.Missing(columns.Tail, selected);
+                    if (example != null) { example.Add(value); return example; }
+                }
+                return null;
+            }
         }
-        if (columns.Type.CanonName() != "bool") { return false; }
-        return UnionCoverage.Covers(columns.Tail, UnionCoverage.Specialize(rows, columns.Type, null, "true", 0))
-            && UnionCoverage.Covers(columns.Tail, UnionCoverage.Specialize(rows, columns.Type, null, "false", 0));
+        rest.Add("_");
+        return rest;
     }
 
-    private static bool CoversCase(Z42Type subject, UnionCoverageColumn tail, List<UnionCoverageRow> rows, UnionCaseSymbol branch) {
+    private static List<string> MissingCase(Z42Type subject, UnionCoverageColumn tail, List<UnionCoverageRow> rows, UnionCaseSymbol branch) {
         int arity = branch.Signature.ParamCount;
-        List<UnionCoverageRow> selected = UnionCoverage.Specialize(rows, subject, branch, null, arity);
-        if (selected.Count == 0) { return false; }
+        var selected = UnionCoverage.Specialize(rows, subject, branch, null, arity);
         Z42FuncType signature = branch.ForType(subject);
         var columns = tail;
-        int i = arity - 1;
-        while (i >= 0) {
+        for (int i = arity - 1; i >= 0; i = i - 1) {
             columns = new UnionCoverageColumn(signature.ParamTypes[i], columns);
-            i = i - 1;
         }
-        return UnionCoverage.Covers(columns, selected);
+        var example = UnionCoverage.Missing(columns, selected);
+        if (example == null) { return null; }
+        string name = UnionCaseSymbol.UnionOf(subject).Name() + "." + branch.Name;
+        if (arity > 0) {
+            name = name + "(";
+            for (int i = 0; i < arity; i = i + 1) {
+                if (i > 0) { name = name + ", "; }
+                name = name + example[example.Count - 1];
+                example.RemoveAt(example.Count - 1);
+            }
+            name = name + ")";
+        }
+        example.Add(name);
+        return example;
     }
 
     private static List<UnionCoverageRow> Specialize(List<UnionCoverageRow> rows, Z42Type type, UnionCaseSymbol branch, string boolean, int arity) {

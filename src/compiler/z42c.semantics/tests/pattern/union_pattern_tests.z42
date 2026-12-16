@@ -99,3 +99,14 @@ void test_closed_union_arguments_are_part_of_value_identity() {
     Assert.Equal("E0402", SemanticDump.FirstErrorCode(
         "union U<T> { Empty, Item(T) } U<long> F() => U<int>.Item(1);"));
 }
+
+[Test]
+void test_union_missing_pattern_reports_nested_payload_in_source_order() {
+    string prefix = "union Part { Empty, Flag(bool) } union U { End, Pair(Part, bool) } ";
+    string message = SemanticDump.FirstErrorMessage(prefix
+        + "int F(U u) => u switch { U.End => 0, U.Pair(Part.Empty, _) => 1,"
+        + " U.Pair(Part.Flag(false), _) => 2, U.Pair(Part.Flag(true), true) => 3 };");
+    Assert.Equal("switch on union is not exhaustive: missing U.Pair(Part.Flag(true), false)", message);
+    Assert.Equal("switch on union is not exhaustive: missing U.End, U.Pair(_, _)",
+        SemanticDump.FirstErrorMessage(prefix + "void F(U u) { switch (u) { case U.End if false: break; } }"));
+}
