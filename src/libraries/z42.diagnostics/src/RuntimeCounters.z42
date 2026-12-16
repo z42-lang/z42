@@ -25,6 +25,18 @@ public class RuntimeCounters {
     /// 被 `try/catch` 捕获的异常数。
     public long ExceptionsCaught    { get; }
 
+    /// 异步任务挂起次数（含 `Task.Yield` / 等待阻塞挂起）。
+    public long AsyncSuspensions    { get; }
+
+    /// 通过 `Task.Run` / `TaskScope.Spawn` / `Task.Detach` 派生的任务数。
+    public long TasksSpawned        { get; }
+
+    /// 工作窃取调度器跨 worker 窃取任务的次数。
+    public long WorkSteals          { get; }
+
+    /// 阻塞调用触发载体线程补偿的次数。
+    public long CarrierCompensations { get; }
+
     // ── 堆派生（gc::HeapStats） ──
 
     /// 自堆创建以来累计的对象 alloc 次数（HeapStats.allocations SoT）。

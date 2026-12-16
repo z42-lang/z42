@@ -352,6 +352,22 @@ pub(super) fn invoke(
     program.invoke_index(function, &args).map_err(|error| invocation_failure(&program, error))
 }
 
+pub(super) fn poll(token: Token, module: Token, budget: u32) -> Result<u32> {
+    let program = {
+        let registry = read()?;
+        let session = registry.session(token)?;
+        if module < session.token {
+            return Err(Failure::not_initialized());
+        }
+        Arc::clone(session.modules.get(&module).ok_or_else(|| {
+            Failure::new(Status::EntryNotFound, "module handle is stale or invalid")
+        })?)
+    };
+    program
+        .poll_tasks(budget)
+        .map_err(|error| invocation_failure(&program, error))
+}
+
 fn invocation_failure(program: &LoadedProgram, error: EntryError) -> Failure {
     let status = match &error {
         EntryError::ArgMismatch(_) => Status::ArgMismatch,

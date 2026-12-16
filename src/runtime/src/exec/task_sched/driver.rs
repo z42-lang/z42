@@ -386,6 +386,7 @@ impl TaskRuntime {
                 self.complete_task(ctx, module, task_id, outcome);
             }
             ContinuationStep::Yielded { head } => {
+                ctx.counters().async_suspensions.fetch_add(1, Ordering::Relaxed);
                 let Some((slot_id, rem_head)) = self.take_parked_frame(ctx.heap(), head)? else {
                     self.complete_task(ctx, module, task_id, ExecOutcome::Returned(None));
                     return Ok(());
@@ -637,6 +638,37 @@ impl TaskRuntime {
             }
         }
         ctx.exec().set_current_task_id(saved_task);
+    }
+
+    /// Non-blocking bounded poll for embedded hosts (`z42_host_poll`):
+    /// polls due timers, drains fired cancellation callbacks, and executes up to `budget`
+    /// ready task quanta without blocking for future timers or I/O.
+    pub(crate) fn poll_budget(
+        &self,
+        ctx: &VmContext,
+        module: &Module,
+        budget: u32,
+    ) -> Result<u32> {
+        crate::exec::stack_guard::ensure_running(ctx).map_err(anyhow::Error::msg)?;
+        let saved_task = ctx.exec().set_current_task_id(0);
+        let res = (|| -> Result<u32> {
+            self.poll_timers();
+            let _ = self.drain_fired_callbacks(ctx, module);
+            let mut processed = 0u32;
+            while processed < budget {
+                crate::exec::stack_guard::ensure_running(ctx).map_err(anyhow::Error::msg)?;
+                let Some(tid) = self.ready.next(ctx.exec()) else {
+                    break;
+                };
+                self.run_task_quantum(ctx, module, tid)?;
+                processed += 1;
+                self.poll_timers();
+                let _ = self.drain_fired_callbacks(ctx, module);
+            }
+            Ok(processed)
+        })();
+        ctx.exec().set_current_task_id(saved_task);
+        res
     }
 
     fn wait_for_activity(&self, ctx: &VmContext, root_slot_id: u64, can_drain_cbs: bool) {

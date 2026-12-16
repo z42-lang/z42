@@ -284,6 +284,8 @@ pub struct RuntimeConfig {
     pub no_typed_fusion: bool,
     /// `Z42_FUSION_DEBUG` — 把融合识别结果打到 stderr。
     pub fusion_debug: bool,
+    /// `Z42_TASK_DUMP` — 退出时向 stderr 输出异步任务调度器状态摘要。
+    pub task_dump: bool,
     /// `Z42_STACKALLOC` — 逃逸分析栈上分配的开关 / 统计。原样存字符串，五路 match
     /// 留在消费点（`exec/call/stack_alloc.rs`），那里还有一层 `AtomicU32` 缓存。
     pub stackalloc: Option<String>,
@@ -337,6 +339,7 @@ impl Default for RuntimeConfig {
             no_fusion: false,
             no_typed_fusion: false,
             fusion_debug: false,
+            task_dump: false,
             stackalloc: None,
             resolved: Vec::new(),
         }
@@ -482,6 +485,7 @@ impl RuntimeConfig {
             no_fusion:           parse_bool_knob(&get, "Z42_NO_FUSION"),
             no_typed_fusion:     parse_bool_knob(&get, "Z42_NO_TYPED_FUSION"),
             fusion_debug:        parse_bool_knob(&get, "Z42_FUSION_DEBUG"),
+            task_dump:           parse_bool_knob(&get, "Z42_TASK_DUMP"),
             stackalloc:          get("Z42_STACKALLOC"),
 
             resolved: res.knobs.clone(),

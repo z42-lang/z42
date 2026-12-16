@@ -45,6 +45,10 @@ fn display_lists_all_fields() {
         jit_native_from_interp: 42,
         exceptions_thrown:    5,
         exceptions_caught:    3,
+        async_suspensions:    11,
+        tasks_spawned:        7,
+        work_steals:          2,
+        carrier_compensations: 1,
     };
     let out = format!("{s}");
     // Every field name appears, every value appears.
@@ -55,6 +59,10 @@ fn display_lists_all_fields() {
         "jit_compile_us_total: 12345",
         "exceptions_thrown:    5",
         "exceptions_caught:    3",
+        "async_suspensions:    11",
+        "tasks_spawned:        7",
+        "work_steals:          2",
+        "carrier_compensations: 1",
     ] {
         assert!(out.contains(needle), "Snapshot display missing `{needle}`; got:\n{out}");
     }
@@ -70,6 +78,10 @@ fn to_json_is_single_line_with_all_fields() {
         jit_native_from_interp: 42,
         exceptions_thrown:    5,
         exceptions_caught:    3,
+        async_suspensions:    11,
+        tasks_spawned:        7,
+        work_steals:          2,
+        carrier_compensations: 1,
     };
     let j = s.to_json();
     assert!(!j.contains('\n'), "JSON stats must be single-line; got:\n{j}");
@@ -82,6 +94,10 @@ fn to_json_is_single_line_with_all_fields() {
         "\"jit_native_from_interp\":42",
         "\"exceptions_thrown\":5",
         "\"exceptions_caught\":3",
+        "\"async_suspensions\":11",
+        "\"tasks_spawned\":7",
+        "\"work_steals\":2",
+        "\"carrier_compensations\":1",
     ] {
         assert!(j.contains(needle), "JSON stats missing `{needle}`; got:\n{j}");
     }
@@ -119,6 +135,10 @@ fn sample_counters() -> Snapshot {
         jit_native_from_interp: 42,
         exceptions_thrown:    5,
         exceptions_caught:    3,
+        async_suspensions:    11,
+        tasks_spawned:        7,
+        work_steals:          2,
+        carrier_compensations: 1,
     }
 }
 
@@ -142,6 +162,10 @@ fn profile_snapshot_json_is_superset_of_counters_json() {
         "\"jit_native_from_interp\":42",
         "\"exceptions_thrown\":5",
         "\"exceptions_caught\":3",
+        "\"async_suspensions\":11",
+        "\"tasks_spawned\":7",
+        "\"work_steals\":2",
+        "\"carrier_compensations\":1",
     ] {
         assert!(j.contains(needle), "profile JSON missing counter key `{needle}`; got:\n{j}");
     }

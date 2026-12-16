@@ -175,8 +175,8 @@ pub use error::Z42HostStatus;
 pub use ffi::z42_host_add_breakpoint;
 pub use ffi::{
     Z42Entry, Z42Host, Z42Module, z42_file_write, z42_host_initialize, z42_host_invoke,
-    z42_host_last_error, z42_host_load_bytes, z42_host_resolve_entry, z42_host_run_app,
-    z42_host_set_stderr_sink, z42_host_set_stdout_sink, z42_host_shutdown,
+    z42_host_last_error, z42_host_load_bytes, z42_host_poll, z42_host_resolve_entry,
+    z42_host_run_app, z42_host_set_stderr_sink, z42_host_set_stdout_sink, z42_host_shutdown,
 };
 pub use z42_abi::{Z42Error, Z42Value, Z42_VALUE_TAG_I64};
 

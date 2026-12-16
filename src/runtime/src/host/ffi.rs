@@ -284,6 +284,38 @@ pub unsafe extern "C" fn z42_host_invoke(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn z42_host_poll(
+    host: *mut Z42Host,
+    module: *mut Z42Module,
+    budget: u32,
+    out_processed: *mut u32,
+) -> Z42HostStatus {
+    guard(|| {
+        if !out_processed.is_null() {
+            unsafe { *out_processed = 0 };
+        }
+        let token = host as usize;
+        if !matches!(session::current(), Ok(current) if current == token) {
+            return set_error(
+                Z42HostStatus::NotInit,
+                "z42_host_poll: VM is not initialized",
+            );
+        }
+        if module.is_null() {
+            return set_error(
+                Z42HostStatus::EntryNotFound,
+                "z42_host_poll: module handle is NULL",
+            );
+        }
+        respond("z42_host_poll", session::poll(token, module as usize, budget), |n| {
+            if !out_processed.is_null() {
+                unsafe { *out_processed = n };
+            }
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn z42_host_set_stdout_sink(
     host: *mut Z42Host,
     sink: Z42WriteSink,

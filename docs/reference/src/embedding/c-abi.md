@@ -193,6 +193,21 @@ Z42HostStatus z42_host_invoke(Z42EntryRef entry,
 第一次对某个 module 的入口 invoke 时，会先跑一遍该模块合并后的静态初始化；
 静态初始化失败是**粘性**的——之后每次 invoke 都报同一个 `ERR_VM_EXCEPTION`，不会拿半初始化的静态字段继续跑。
 
+### `z42_host_poll`
+
+```c
+Z42HostStatus z42_host_poll(Z42HostRef host, Z42ModuleRef module,
+                            uint32_t budget, uint32_t* out_processed);
+```
+
+非阻塞推进指定模块所属 VM 的异步任务调度器：最多处理 `budget` 个已就绪的任务续体与到期定时器，
+绝不阻塞调用线程。适合需要每帧在宿主事件循环（如游戏循环、UI 主线程、WASM 宿主）中按预算推进
+异步任务的场景。
+
+- `budget == 0` 表示不限制单次排空上限，将当前所有已就绪任务一次跑完。
+- `out_processed` 不为 NULL 时写入本轮实际推进的任务步数；为 NULL 时忽略该输出。
+- `host` 或 `module` 无效 / 为 NULL 时分别返回 `ERR_NOT_INIT` / `ERR_ENTRY_NOT_FOUND`。
+
 ### `z42_host_shutdown`
 
 ```c
