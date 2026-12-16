@@ -36,6 +36,9 @@ public static class WasmPreview {
         };
         foreach (var name in required) { _addAsset(assets, root, name); }
         assets["/"] = assets["/index.html"];
+        if (File.Exists(Path.Join(root, "native/z42.debugger.mjs"))) {
+            _addAsset(assets, root, "native/z42.debugger.mjs");
+        }
         if (File.Exists(Path.Join(root, "app.runtimeconfig.toml"))) {
             _addAsset(assets, root, "app.runtimeconfig.toml");
         }
@@ -94,6 +97,11 @@ public static class WasmPreview {
         var headers = new HttpHeaders();
         headers.Set("Content-Type", _contentType(file));
         headers.Set("Cache-Control", "no-store");
+        // Only remote debug exports need SharedArrayBuffer between Workers.
+        if (assets.ContainsKey("/native/z42.debugger.mjs")) {
+            headers.Set("Cross-Origin-Opener-Policy", "same-origin");
+            headers.Set("Cross-Origin-Embedder-Policy", "require-corp");
+        }
         byte[] body = new byte[0];
         if (method == "HEAD") { headers.Set("Content-Length", File.GetSize(file).ToString()); }
         else { body = File.ReadAllBytes(file); }
@@ -103,7 +111,7 @@ public static class WasmPreview {
     static string _contentType(string file) {
         string ext = Path.GetExtension(file);
         if (ext == "html") { return "text/html; charset=utf-8"; }
-        if (ext == "js") { return "text/javascript; charset=utf-8"; }
+        if (ext == "js" || ext == "mjs") { return "text/javascript; charset=utf-8"; }
         if (ext == "wasm") { return "application/wasm"; }
         if (ext == "json") { return "application/json"; }
         if (ext == "toml") { return "application/toml"; }
