@@ -74,11 +74,18 @@ internal static class UnionCoverage {
     internal static void CheckStmt(BoundSwitch sw, Z42ClassType owner, DiagnosticBag diags, SymbolTable symbols) {
         var rows = new List<UnionCoverageRow>();
         int i = 0;
+        bool hasDefault = false;
         while (i < sw.CaseCount) {
             BoundSwitchCase arm = sw.Cases[i];
-            UnionCoverage.CheckArm(rows, arm.HasPattern ? arm.Pattern : null, arm.Guard, sw.Subject.Type(), diags, arm.Span);
+            // Statement default is the fallback even when written before a case.
+            if (arm.HasPattern) {
+                UnionCoverage.CheckArm(rows, arm.Pattern, arm.Guard, sw.Subject.Type(), diags, arm.Span);
+            } else {
+                hasDefault = true;
+            }
             i = i + 1;
         }
+        if (hasDefault) { return; }
         UnionCoverage.ReportMissing(sw.Subject.Type(), owner, rows, diags, sw.Span, symbols);
     }
 

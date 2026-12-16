@@ -166,4 +166,8 @@ void test_union_arm_subsumption_respects_prior_guards() {
         + "void F(U u) { switch (u) { case U.End: break; case U.End: break; default: break; } }"));
     Assert.Equal("", SemanticDump.FirstErrorCode(start
         + "int F(U u, bool ok) => u switch { U.Item(_) if ok => 0, U.Item(1) => 1, _ => 2 };"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "void F(U u) { switch (u) { default: break; case U.End: break; } }"));
+    Assert.Equal("W0703", SemanticDump.FirstErrorCode(start
+        + "void F(U u) { switch (u) { default: break; case U.End: break; case U.End: break; } }"));
 }
