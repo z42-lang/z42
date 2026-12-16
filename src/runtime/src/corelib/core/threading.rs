@@ -252,8 +252,10 @@ pub(crate) mod typed {
         }
         #[cfg(not(feature = "interp"))]
         {
-            let _ = ctx;
-            Ok(task.clone())
+            let _ = (ctx, task);
+            Err(BuiltinError::Internal(
+                "__await_task: async suspension requires baseline engine support".into(),
+            ))
         }
     }
 
@@ -265,20 +267,27 @@ pub(crate) mod typed {
         ctx: &VmContext,
         value: &crate::object::Value,
     ) -> std::result::Result<crate::object::Value, BuiltinError> {
-        #[cfg(feature = "interp")]
         if ctx.exec().has_async_cont() {
-            let module_arc = ctx
-                .core()
-                .runtime()
-                .module
-                .as_ref()
-                .ok_or_else(|| BuiltinError::Internal("__sync_await: VmCore.module is None".into()))?
-                .clone();
-            let outcome = crate::exec::async_cont::block_on_continuation(ctx, module_arc.as_ref())
-                .map_err(|e| BuiltinError::Internal(e.to_string()))?;
-            return crate::exec::async_cont::deliver_sync_await_result(ctx, value, outcome);
+            #[cfg(feature = "interp")]
+            {
+                let module_arc = ctx
+                    .core()
+                    .runtime()
+                    .module
+                    .as_ref()
+                    .ok_or_else(|| BuiltinError::Internal("__sync_await: VmCore.module is None".into()))?
+                    .clone();
+                let outcome = crate::exec::async_cont::block_on_continuation(ctx, module_arc.as_ref())
+                    .map_err(|e| BuiltinError::Internal(e.to_string()))?;
+                return crate::exec::async_cont::deliver_sync_await_result(ctx, value, outcome);
+            }
+            #[cfg(not(feature = "interp"))]
+            {
+                return Err(BuiltinError::Internal(
+                    "__sync_await: async continuation resumption requires baseline engine support".into(),
+                ));
+            }
         }
-        let _ = ctx;
         Ok(value.clone())
     }
 
@@ -295,7 +304,9 @@ pub(crate) mod typed {
         #[cfg(not(feature = "interp"))]
         {
             let _ = ctx;
-            Ok(())
+            Err(BuiltinError::Internal(
+                "__async_yield: async suspension requires baseline engine support".into(),
+            ))
         }
     }
 
@@ -322,8 +333,10 @@ pub(crate) mod typed {
         }
         #[cfg(not(feature = "interp"))]
         {
-            let _ = ctx;
-            Ok(task.clone())
+            let _ = (ctx, task);
+            Err(BuiltinError::Internal(
+                "__sync_task: async task driving requires baseline engine support".into(),
+            ))
         }
     }
 

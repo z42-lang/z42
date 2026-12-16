@@ -241,3 +241,25 @@ async void test_when_each_orders_tasks_that_completed_before_iteration() {
     }
     Assert.Equal(231, order);
 }
+
+[Test]
+void test_sync_when_all_and_when_any_direct_async_calls() {
+    (a, b) = sync Task.WhenAll(Add(10, 20), Add(3, 4));
+    Assert.Equal(30, a);
+    Assert.Equal(7, b);
+
+    int[] cleaned = new int[1];
+    int winner = sync Task.WhenAny(SlowValue(99, 5), WaitForCancellation(cleaned));
+    Assert.Equal(99, winner);
+    Assert.Equal(1, cleaned[0]);
+
+    int[] failCleaned = new int[1];
+    bool caught = false;
+    try {
+        sync Task.WhenAll(Fail("sync-boom"), WaitForCancellation(failCleaned));
+    } catch (InvalidOperationException ex) {
+        caught = ex.Message == "sync-boom";
+    }
+    Assert.True(caught);
+    Assert.Equal(1, failCleaned[0]);
+}

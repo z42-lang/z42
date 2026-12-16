@@ -53,7 +53,7 @@ public static partial class AsyncSemantics {
             tc._diags.Error(DiagnosticCodes.AwaitOutsideAsync,
                 "`await` can only be used inside an `async` function, method, or lambda", sp);
         }
-        BoundExpr combExpr = AsyncSemantics.TryBindAwaitedCombinator(tc, rawOperand, sp, env);
+        BoundExpr combExpr = AsyncSemantics.TryBindCombinator(tc, rawOperand, 1, sp, env);
         if (combExpr != null) {
             tc._awaitSeq = tc._awaitSeq + 1;
             return combExpr;
@@ -96,6 +96,14 @@ public static partial class AsyncSemantics {
     }
 
     public static BoundExpr BindSync(TypeChecker tc, Expr rawOperand, Span sp, TypeEnv env) {
+        if (tc._inAsyncFn) {
+            tc._diags.Error(DiagnosticCodes.SyncInsideAsync,
+                "`sync` bridge operator cannot be used inside an `async` function — use `await` instead", sp);
+        }
+        BoundExpr combExpr = AsyncSemantics.TryBindCombinator(tc, rawOperand, 2, sp, env);
+        if (combExpr != null) {
+            return combExpr;
+        }
         Expr savedTarget = tc._asyncConsumeTarget;
         int savedMode = tc._asyncConsumeMode;
         int savedRes = tc._asyncConsumeResult;
@@ -108,10 +116,6 @@ public static partial class AsyncSemantics {
         tc._asyncConsumeMode = savedMode;
         tc._asyncConsumeResult = savedRes;
 
-        if (tc._inAsyncFn) {
-            tc._diags.Error(DiagnosticCodes.SyncInsideAsync,
-                "`sync` bridge operator cannot be used inside an `async` function — use `await` instead", sp);
-        }
         if (res == 1) {
             return new BoundUnary("sync", operand, operand.Type(), sp);
         }

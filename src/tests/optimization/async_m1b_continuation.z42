@@ -202,6 +202,31 @@ void VerifyExceptionsUsingAndStackTrace() {
     int idxMid = trace.IndexOf("MidCatchOrRethrow");
     int idxOuter = trace.IndexOf("OuterTraceCaller");
     Assert.Equal(true, idxLeaf < idxMid && idxMid < idxOuter);
+
+    // Pre-await local reassigned directly by `x = await FailingAsync()` must keep its pre-await
+    // value in `catch` even after IrCopyProp retargets `__async_suspend` dst directly into `x`.
+    Assert.Equal("123:before-tag", sync PreserveCatchLiveDstAcrossThrow());
+}
+
+async string LeafThrowStringAfterYield() {
+    await YieldPrim.Yield();
+    throw new InvalidOperationException("str-boom");
+}
+
+async string PreserveCatchLiveDstAcrossThrow() {
+    int kept = 123;
+    string label = "before-tag";
+    try {
+        kept = await LeafThrowAfterYield();
+    } catch (InvalidOperationException ex) {
+        Assert.Equal("deep-async-boom", ex.Message);
+    }
+    try {
+        label = await LeafThrowStringAfterYield();
+    } catch (InvalidOperationException ex) {
+        Assert.Equal("str-boom", ex.Message);
+    }
+    return kept.ToString() + ":" + label;
 }
 
 void Main() {
