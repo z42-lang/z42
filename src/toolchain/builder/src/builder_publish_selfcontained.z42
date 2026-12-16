@@ -8,7 +8,7 @@ using Z42.Project;
 
 int _pubDesktopSelfContained(ParseResult r, TomlValue toml, string tomlPath, string projName, string rid) {
     bool isWin = rid.StartsWith("windows-");
-    string link = _pubPlatform(toml, "desktop", "link", "static");
+    string link = _pubPlatform(toml, "desktop", "link", PlatformSet.DefaultLink("desktop"));
     if (link != "static" && link != "dynamic") {
         ConsoleError.WriteLine("z42b publish: [platform.desktop] link must be static|dynamic (got '" + link + "')");
         return 2;
@@ -48,10 +48,10 @@ int _pubDesktopSelfContained(ParseResult r, TomlValue toml, string tomlPath, str
     string distDir = Path.GetDirectoryName(zpkgSrc);
 
     string appDir = _pubOutput(r, tomlPath, rid);
-    DeploymentCopies diagnostics;
+    DeploymentCopies runtimePlan;
     try {
         var policy = ComponentPolicy.ForProject(ManifestLoader.Load(tomlPath), false);
-        diagnostics = _pubDiagnostics(policy, link == "dynamic" ? Path.GetDirectoryName(dylibSrc) : "", appDir, rid);
+        runtimePlan = _pubRuntimePlan(policy, link == "dynamic" ? Path.GetDirectoryName(dylibSrc) : "", appDir, rid);
     } catch (Exception error) {
         ConsoleError.WriteLine("z42 publish: " + error.Message);
         return 1;
@@ -69,19 +69,24 @@ int _pubDesktopSelfContained(ParseResult r, TomlValue toml, string tomlPath, str
 
     // exe = prebuilt embed apphost; app.zpkg + libs/ beside it
     string exe = _pubInstallEmbeddedApp(isWin, projName, appDir, host, libsSrc, libsOut, appPlan, depsPlan);
-    if (link == "dynamic") {
-        _pubCopyRuntimeClosure(dylibSrc, appDir, rid);
-    }
-    diagnostics.Apply();
+    runtimePlan.Apply();
     Console.WriteLine("z42 publish (" + rid + ", self-contained/" + link + ") → " + appDir);
     Console.WriteLine("✅ self-contained app ready: " + exe);
     return 0;
 }
 
-DeploymentCopies _pubDiagnostics(ComponentPolicy policy, string source, string appDir, string rid) {
+DeploymentCopies _pubRuntimePlan(ComponentPolicy policy, string source, string appDir, string rid) {
     string prefix = rid.StartsWith("windows-") ? "" : "lib";
     string suffix = rid.StartsWith("windows-") ? ".dll" : (rid.StartsWith("macos-") ? ".dylib" : ".so");
     var plan = new DeploymentCopies(appDir, "runtime", ".z42-diagnostics-");
+    if (source.Length > 0) {
+        foreach (var stem in new string[]{ "z42", "z42_interp", "z42_jit", "z42_compression", "z42_crypto" }) {
+            string name = prefix + stem + suffix;
+            string file = Path.Join(source, name);
+            if (!File.Exists(file)) { throw new Exception("runtime dependency missing: " + file); }
+            plan.Add(name, file, File.ReadAllBytes(file));
+        }
+    }
     foreach (var component in new string[]{ "debugger", "profiler" }) {
         string name = prefix + "z42_" + component + suffix;
         string path = Path.Join(source, name);
@@ -93,18 +98,6 @@ DeploymentCopies _pubDiagnostics(ComponentPolicy policy, string source, string a
     return plan;
 }
 
-
-void _pubCopyRuntimeClosure(string runtime, string appDir, string rid) {
-    string source = Path.GetDirectoryName(runtime);
-    string prefix = rid.StartsWith("windows-") ? "" : "lib";
-    string suffix = rid.StartsWith("windows-") ? ".dll" : (rid.StartsWith("macos-") ? ".dylib" : ".so");
-    foreach (var stem in new string[]{ "z42", "z42_interp", "z42_jit", "z42_compression", "z42_crypto" }) {
-        string name = prefix + stem + suffix;
-        string file = Path.Join(source, name);
-        if (!File.Exists(file)) { throw new Exception("runtime dependency missing: " + file); }
-        File.Copy(file, Path.Join(appDir, name));
-    }
-}
 
 string _pubInstallEmbeddedApp(bool isWin, string projName, string appDir, string host, string libsSrc, string libsOut, DeploymentCopies appPlan, DeploymentCopies depsPlan) {
     string exe = Path.Join(appDir, isWin ? (projName + ".exe") : projName);

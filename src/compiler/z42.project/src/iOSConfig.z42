@@ -2,6 +2,7 @@ namespace Z42.Project;
 
 /// `[platform.ios]` 段。固定字段 —— 工程配置确定，不开放任意键。
 public sealed class iOSConfig {
+    public string Link = "dynamic";
     public string ExportDir = "";
     public string PublishDir = "";
     public string   BundleId;

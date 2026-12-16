@@ -86,7 +86,7 @@ Process _rtCargoArgs(Process build, string root, string rid, bool shared, bool p
     if (features.Length == 0) { throw new CliException("missing runtime recipe: " + group + "/" + form); }
     int count = 0;
     foreach (var lib in _rtLibsForRid(root, rid)) {
-        if (lib.Provider != providers || !_rtHasForm(lib, form)) { continue; }
+        if ((!shared && lib.Provider != providers) || !_rtHasForm(lib, form)) { continue; }
         build = build.Arg("-p").Arg(lib.Cargo);
         count = count + 1;
     }

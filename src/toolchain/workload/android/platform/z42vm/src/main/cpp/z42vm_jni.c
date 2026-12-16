@@ -17,6 +17,9 @@
 #include <string.h>
 
 #include "z42.h"
+#ifdef Z42_STATIC_RUNTIME
+#include "z42_selected.h"
+#endif
 
 /* ── Cached JavaVM + Kotlin class / method IDs ────────────────────────── */
 
@@ -24,7 +27,11 @@ static JavaVM* g_jvm = NULL;
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     (void)reserved;
+#ifdef Z42_STATIC_RUNTIME
+    if (z42_selected_init() != 0) { return JNI_ERR; }
+#else
     if (z42_linked_components_init() != 0) { return JNI_ERR; }
+#endif
     g_jvm = vm;
     return JNI_VERSION_1_6;
 }

@@ -31,9 +31,25 @@ publish_dir = "packages/${rid}"
 | 段 | 发布或导出使用 | 接受但当前未读取 |
 |---|---|---|
 | `[platform.desktop]` | `apphost`、`bin`、`payload`、`link` | `icon`、`bundle_id` |
-| `[platform.ios]` | `bundle_id`、`display_name`、`min_ios`、`team_id` | `version`、`device_families`、`capabilities` |
-| `[platform.android]` | `app_id`、`display_name`、`version_code`、`version_name`、`min_sdk`、`target_sdk` | `permissions` |
-| `[platform.wasm]` | `title` | |
+| `[platform.ios]` | `link`、`bundle_id`、`display_name`、`min_ios`、`team_id` | `version`、`device_families`、`capabilities` |
+| `[platform.android]` | `link`、`app_id`、`display_name`、`version_code`、`version_name`、`min_sdk`、`target_sdk` | `permissions` |
+| `[platform.wasm]` | `link`、`title` | |
+
+### 运行时链接方式
+
+`link` 按平台设置。Android 默认使用共享库，iOS 默认使用动态 Framework，桌面自包含发布默认使用动态库。将对应平台的 `link` 设为 `"static"` 可选择静态链接。Web 只支持 `"static"`。
+
+```toml
+[platform.android]
+link = "static"
+
+[platform.ios]
+link = "dynamic"
+```
+
+移动端静态工程从目标 SDK 复制归档和头文件，由 Android NDK 或 Xcode 链接。Android 的 JNI 桥仍是共享库。缺少必需的归档时导出会报错。桌面 `publish --self-contained` 需要提供匹配的预编译宿主，普通桌面 CMake 工程继续使用本机 SDK。
+
+`[profile.debug.components]` 和 `[profile.release.components]` 分别控制诊断组件的包含策略。Debug 默认包含可用的 debugger 和 profiler，Release 默认省略，包含组件不会自动启动调试会话。
 
 ### `[platform.ios]`
 

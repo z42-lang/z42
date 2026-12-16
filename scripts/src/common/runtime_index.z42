@@ -51,7 +51,8 @@ _RtLib[] _rtLibs(string root, string rid = "") {
             if (x.Provider) {
                 x.Kind = "provider";
                 x.Rids = new string[]{ "*" };
-                x.Forms = new string[]{ "static" };
+                bool mobileDynamic = rid != "browser-wasm" && n.ContainsKey("mobile_dynamic") && n.Get("mobile_dynamic").AsBool();
+                x.Forms = mobileDynamic ? new string[]{ "static", "dynamic" } : new string[]{ "static" };
                 x.DynamicAlias = "";
             }
             if (!current && configDoc.ContainsKey("alias") && x.DynamicAlias.Length == 0 && x.Kind == "module"

@@ -20,6 +20,7 @@ int _desktopProject(ParseResult r, string rid, bool publish = false) {
     try {
         var payload = new PlatformPayload(dir, app, _home(), "payload", "payload", true);
         File.WriteAllText(Path.Join(stage, "CMakeLists.txt"), _desktopCmake());
+        File.WriteAllText(Path.Join(stage, "CMakePresets.json"), _desktopPresets(rid));
         File.WriteAllText(Path.Join(stage, "main.cpp"), _desktopSource());
         _refreshHost(stage, dir, rid, pm.Project.Name, false);
         payload.Apply();
@@ -50,6 +51,9 @@ int _publishCmake(string dir, string output, string stage, string app) {
 string _desktopCmake() {
     return "cmake_minimum_required(VERSION 3.18)\nproject(z42_host LANGUAGES CXX)\n"
         + "add_executable(app main.cpp)\ntarget_compile_features(app PRIVATE cxx_std_17)\n"
+        + "set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT app)\n"
+        + "set_target_properties(app PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY \"$<TARGET_FILE_DIR:app>\" "
+        + "XCODE_GENERATE_SCHEME TRUE XCODE_SCHEME_WORKING_DIRECTORY \"$<TARGET_FILE_DIR:app>\")\n"
         + "add_custom_command(TARGET app POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory "
         + "\"$" + "{CMAKE_CURRENT_SOURCE_DIR}/payload\" \"$<TARGET_FILE_DIR:app>/payload\" VERBATIM)\n";
 }
@@ -62,4 +66,32 @@ string _desktopSource() {
         + "    args.insert(args.end(), argv + 1, argv + argc);\n    args.push_back(nullptr);\n"
         + "#ifdef _WIN32\n    return _spawnvp(_P_WAIT, args[0], args.data());\n#else\n"
         + "    execvp(args[0], const_cast<char**>(args.data()));\n    return 127;\n#endif\n}\n";
+}
+
+// CMake owns IDE project files. Keep each generator in its own build tree.
+string _desktopPresets(string rid) {
+    string configure = "";
+    string build = "";
+    foreach (var mode in new string[]{ "Debug", "Release" }) {
+        string label = mode.ToLower();
+        if (configure.Length > 0) { configure = configure + ",\n"; build = build + ",\n"; }
+        configure = configure + "    {\"name\":\"" + label + "\",\"binaryDir\":\"$" + "{sourceDir}/out/" + label
+            + "\",\"cacheVariables\":{\"CMAKE_BUILD_TYPE\":\"" + mode + "\"}}";
+        build = build + _desktopBuildPreset(label, label, mode);
+    }
+    if (rid.StartsWith("windows-") || rid.StartsWith("macos-")) {
+        bool windows = rid.StartsWith("windows-");
+        string generator = windows ? "Visual Studio 17 2022" : "Xcode";
+        string label = windows ? "vs2022" : "xcode";
+        string arch = windows ? ",\"architecture\":\"" + (rid == "windows-arm64" ? "ARM64" : "x64") + "\"" : "";
+        configure = configure + ",\n    {\"name\":\"" + label + "\",\"generator\":\"" + generator + "\"" + arch
+            + ",\"binaryDir\":\"$" + "{sourceDir}/out/" + label + "\"}";
+        build = build + ",\n" + _desktopBuildPreset(label + "-debug", label, "Debug")
+            + ",\n" + _desktopBuildPreset(label + "-release", label, "Release");
+    }
+    return "{\n  \"version\":3,\n  \"configurePresets\":[\n" + configure + "\n  ],\n  \"buildPresets\":[\n" + build + "\n  ]\n}\n";
+}
+
+string _desktopBuildPreset(string name, string configure, string mode) {
+    return "    {\"name\":\"" + name + "\",\"configurePreset\":\"" + configure + "\",\"configuration\":\"" + mode + "\",\"targets\":[\"app\"]}";
 }

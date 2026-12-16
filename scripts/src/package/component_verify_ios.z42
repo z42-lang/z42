@@ -6,12 +6,15 @@ using Std.Cli;
 int _componentIosVerifyExport(string root, string pkg, string zbc, string work) {
     string source = Path.Join(work, "export-probe");
     Directory.Create(source);
+    File.Copy(Path.Join(root, "src/toolchain/launcher/src/launcher_mobile_static.z42"), Path.Join(source, "archives.z42"));
     File.Copy(Path.Join(root, "src/toolchain/workload/ios/appbuilder/export.z42"), Path.Join(source, "export.z42"));
     File.WriteAllText(Path.Join(source, "probe.z42"),
-        "namespace ComponentExportProbe;\nusing Std.IO;\nusing Z42.Workload.Ios;\n"
+        "namespace ComponentExportProbe;\nusing Std.IO;\nusing Z42.Workload.Ios;\nusing Z42Launcher;\n"
         + "void Main() { string[] args = Environment.GetCommandLineArgs();\n"
         + "    IosExport.Generate(args[3], \"ComponentExport\", \"org.z42.component-export\", \"ComponentExport\", \"16.0\", args[1], args[2]);\n"
-        + "    IosExport.Generate(args[0], \"ComponentExport\", \"org.z42.component-export\", \"ComponentExport\", \"16.0\", args[1], args[2], false, true, false, true, false);\n"
+        + "    IosExport.Generate(args[0], \"ComponentExport\", \"org.z42.component-export\", \"ComponentExport\", \"16.0\", args[1], args[2], false, true, false, true, true);\n"
+        + "    var archives = MobileArchives.Stage(Path.Join(args[4], \"runtime\"), args[2], \"iossim-arm64\", true, true);\n"
+        + "    IosExport.Generate(args[4], \"ComponentExport\", \"org.z42.component-export\", \"ComponentExport\", \"16.0\", args[1], args[2], false, true, false, false, false, archives);\n"
         + "}\n");
     string manifest = Path.Join(source, "z42.toml");
     File.WriteAllText(manifest,
@@ -24,8 +27,10 @@ int _componentIosVerifyExport(string root, string pkg, string zbc, string work) 
     string minimal = Path.Join(work, "xcode-default");
     _resetDir(minimal);
     _resetDir(project);
+    string linked = Path.Join(work, "xcode-static");
+    _resetDir(linked);
     c = _exec(_z42Proc(_builtVm(root, "release"), _libsDir(root)).Arg("--mode").Arg("interp")
-        .Arg(Path.Join(source, "build/dist/component.ios.export.zpkg")).Arg("--").Arg(project).Arg(zbc).Arg(pkg).Arg(minimal));
+        .Arg(Path.Join(source, "build/dist/component.ios.export.zpkg")).Arg("--").Arg(project).Arg(zbc).Arg(pkg).Arg(minimal).Arg(linked));
     if (c != 0) { return c; }
     string pbx = File.ReadAllText(Path.Join(minimal, "ComponentExport.xcodeproj/project.pbxproj"));
     foreach (var diagnostic in new string[]{ "z42_profiler.framework", "z42_debugger.framework" }) {
@@ -33,28 +38,41 @@ int _componentIosVerifyExport(string root, string pkg, string zbc, string work) 
             throw new CliException("default Xcode project unexpectedly includes " + diagnostic);
         }
     }
-    // Explicit inclusion embeds the profiler without eagerly linking it.
+    // Explicit inclusion embeds diagnostics without eagerly linking them.
     foreach (var stem in _iosFrameworkStems("iossim-arm64")) {
         if (!File.Exists(Path.Join(project, stem + ".framework/" + stem))) {
             throw new CliException("exported Xcode project omitted runtime framework " + stem);
         }
     }
-    string build = Path.Join(work, "xcode-build");
-    c = _exec(new Process("xcodebuild")
+    c = _componentIosBuildExport(linked, Path.Join(work, "xcode-static-build"), true);
+    if (c != 0) { return c; }
+    return _componentIosBuildExport(project, Path.Join(work, "xcode-build"), false);
+}
+
+int _componentIosBuildExport(string project, string build, bool linked) {
+    int c = _exec(new Process("xcodebuild")
         .Arg("-project").Arg(Path.Join(project, "ComponentExport.xcodeproj"))
         .Arg("-scheme").Arg("ComponentExport").Arg("-configuration").Arg("Release")
         .Arg("-sdk").Arg("iphonesimulator").Arg("-arch").Arg("arm64")
         .Arg("-derivedDataPath").Arg(build).Arg("CODE_SIGNING_ALLOWED=NO").Arg("build"));
     if (c != 0) { return c; }
     string app = Path.Join(build, "Build/Products/Release-iphonesimulator/ComponentExport.app");
+    string dependencies = _cmdOut("otool", new string[]{ "-L", Path.Join(app, "ComponentExport") });
+    if (linked) {
+        foreach (var stem in _iosFrameworkStems("iossim-arm64")) {
+            if (dependencies.Contains(stem + ".framework") || Directory.Exists(Path.Join(app, "Frameworks/" + stem + ".framework"))) {
+                throw new CliException("static Xcode app still uses " + stem + ".framework");
+            }
+        }
+        return 0;
+    }
     foreach (var stem in _iosFrameworkStems("iossim-arm64")) {
         if (!File.Exists(Path.Join(app, "Frameworks/" + stem + ".framework/" + stem))) {
             throw new CliException("built Xcode app omitted runtime framework " + stem);
         }
     }
-    string dependencies = _cmdOut("otool", new string[]{ "-L", Path.Join(app, "ComponentExport") });
-    if (dependencies.Contains("z42_profiler.framework")) {
-        throw new CliException("Xcode app eagerly links the optional profiler");
+    if (dependencies.Contains("z42_profiler.framework") || dependencies.Contains("z42_debugger.framework")) {
+        throw new CliException("Xcode app eagerly links a diagnostic framework");
     }
     return 0;
 }

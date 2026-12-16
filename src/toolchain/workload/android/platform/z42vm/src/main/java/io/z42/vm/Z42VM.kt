@@ -116,7 +116,6 @@ class Z42VM(
 
     companion object {
         init {
-            System.loadLibrary("z42")
             System.loadLibrary("z42vm_jni")
         }
     }

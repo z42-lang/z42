@@ -63,6 +63,8 @@ README）：新手路径（new → run → build → clean / 版本 / 帮助 / �
 | `src/launcher_run.z42` | `run` 参数解析、单文件清单合成、工程 / 示例构建与 VM 启动 |
 | `src/launcher_cli.z42` | 命令树、路由、转发 |
 | `src/launcher_export.z42` | `publish` / `export` |
+| `src/launcher_ide.z42` | VS Code 源码工作区、任务和调试配置 |
+| `src/launcher_mobile_static.z42` | 移动端静态库与组件注册头文件 |
 | `src/launcher_workload.z42` | `workload` 子命令 |
 | `z42.toml` | launcher 工程清单（产出 `launcher.zpkg` + 根 `z42` apphost） |
 | `tests/fixtures/package/` | 发行包夹具（`xtask package sdk --verify` 在打包出的 SDK 上跑；格式见该目录 README） |
