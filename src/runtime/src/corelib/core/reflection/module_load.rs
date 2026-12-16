@@ -133,13 +133,10 @@ pub(crate) fn run_goldens_isolated(
                 }
                 let entry = entries.get(i).map(|s| s.as_str()).filter(|s| !s.is_empty());
                 let cap = run_one_golden_isolated(services, &paths[i], entry, (*libs).clone(), &vfs);
-                *slots[i].lock().unwrap() = cap;
+                *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = cap;
             }));
         }
-        // fix-park-blocking-natives : the join blocks for the whole batch ⇒ parked.
-        // The workers run their own isolated VmContexts, so nothing here touches this ctx's
-        // heap. The sequential branch above can't park: its nested VM allocates on this very
-        // thread, and the park tripwire (`debug_assert_not_native_parked`) is per-thread.
+        // The join blocks for the whole batch; workers run isolated VmContexts.
         {
             let _park = NativeParkGuard::enter(ctx);
             for h in handles {
@@ -147,9 +144,13 @@ pub(crate) fn run_goldens_isolated(
             }
         }
         Arc::try_unwrap(slots)
-            .unwrap_or_else(|a| (*a).iter().map(|m| Mutex::new(m.lock().unwrap().clone())).collect())
+            .unwrap_or_else(|a| {
+                (*a).iter()
+                    .map(|m| Mutex::new(m.lock().unwrap_or_else(|e| e.into_inner()).clone()))
+                    .collect()
+            })
             .into_iter()
-            .map(|m| m.into_inner().unwrap())
+            .map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner()))
             .collect()
     };
 

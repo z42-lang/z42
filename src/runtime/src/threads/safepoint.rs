@@ -139,11 +139,6 @@ pub(crate) fn check_safepoint_slow(ctx: &VmContext) {
 /// Slow path — the mutator parks on the Condvar until the collector
 /// releases the world (phase back to `Idle`).
 fn park_until_idle(ctx: &VmContext) {
-    // add-concurrency-probes (script-profiling P1b): time how long
-    // this mutator stays parked (STW stall as seen by the stopped thread). This
-    // runs ONLY on the park slow path (an actual GC pause), never on the hot
-    // `check_safepoint` fast path — so it's free to leave always-on.
-    let park_start = std::time::Instant::now();
     // add-gc-tlab (stage 2, D5): retire this thread's TLAB BEFORE signalling
     // parked — the collector proceeds to mark/sweep once parked_count reaches
     // its target, and must see a fully-merged region with no chunk still
@@ -151,42 +146,34 @@ fn park_until_idle(ctx: &VmContext) {
     // the collector is only waiting on parked_count here (holds no region lock),
     // so no deadlock. Idempotent when the TLAB is already unbound.
     ctx.heap().retire_thread_tlab();
+    let phase = ctx.core().threads().gc_phase.lock();
+    park_until_idle_locked(ctx, phase);
+}
+
+/// Completes parking once the caller has already retired its TLAB and acquired
+/// `gc_phase`. Holding `gc_phase` before `notify_all` prevents lost wakeups with
+/// `parking_lot::Condvar`, and decrementing `parked_count` before dropping the
+/// lock serializes resume against the next collector's check.
+fn park_until_idle_locked(
+    ctx: &VmContext,
+    mut phase: parking_lot::MutexGuard<'_, GcPhase>,
+) {
+    // add-concurrency-probes (script-profiling P1b): time how long
+    // this mutator stays parked (STW stall as seen by the stopped thread).
+    // On wasm32, `std::time::Instant::now()` panics unconditionally.
+    #[cfg(not(target_arch = "wasm32"))]
+    let park_start = std::time::Instant::now();
     ctx.core().threads().parked_count.fetch_add(1, Ordering::AcqRel);
-    // Acquire the phase lock BEFORE calling notify_all.
-    //
-    // parking_lot::Condvar does NOT buffer notifications: if notify_all
-    // is sent when no thread is sleeping in wait(), the wake is lost.
-    // Sending without the lock opens this window:
-    //
-    //   Worker: fetch_add → notify_all (no lock) → [blocked on lock]
-    //   Collector: [checks condition — unsatisfied] → wait()  ← sleeps forever
-    //
-    // By acquiring the lock first, either:
-    //   (a) Collector is in wait() (lock released) → we acquire it, notify,
-    //       wake the collector correctly.
-    //   (b) Collector holds the lock (in its loop body) → we block here.
-    //       The collector will next call wait() or break. If it breaks
-    //       (condition satisfied), our block ends when it releases the lock
-    //       and we enter the wait loop, which exits immediately (Idle).
-    //       If it calls wait(), we acquire the lock, notify, and wake it.
-    //
-    // In both cases the notification is never lost.
-    let mut phase = ctx.core().threads().gc_phase.lock();
     ctx.core().threads().gc_phase_cv.notify_all();
     while matches!(*phase, GcPhase::Requested | GcPhase::Marking) {
         ctx.core().threads().gc_phase_cv.wait(&mut phase);
     }
-    // Decrement BEFORE releasing the phase lock. Decrementing after
-    // drop(phase) would let the next collector's `request_gc_pause` observe
-    // a stale elevated parked_count and break out of its wait loop while
-    // this thread is still resuming (between drop and fetch_sub).
-    // Decrementing under the lock serializes the count update against the
-    // collector's next re-check.
     ctx.core().threads().parked_count.fetch_sub(1, Ordering::AcqRel);
     drop(phase);
     // Record park duration AFTER releasing the phase lock (park_histogram is a
     // distinct lock; recording here can't deadlock the collector). Saturating
     // µs cast is fine — a single park never approaches u64 µs.
+    #[cfg(not(target_arch = "wasm32"))]
     ctx.core().diagnostics()
         .park_histogram
         .lock()
@@ -220,21 +207,12 @@ pub(crate) fn debug_assert_frame_change_not_parked() {
     }
 }
 
-/// Enter the parked state: count this ctx toward `parked_count` and wake any
-/// collector waiting for its target. Caller must NOT mutate z42 roots or
-/// allocate until the matching [`native_park_decr`] — enforced in debug builds by
-/// [`crate::gc::to_vm::debug_assert_not_native_parked`].
-fn native_park_incr(ctx: &VmContext) {
-    // add-gc-tlab (stage 2, D5): a collector that runs while this thread sits in native
-    // code must see no chunk borrowed by it. The claims are set aside rather than retired
-    // (`Heap::park_thread_tlab`): retiring on every blocking call burned a half-filled
-    // chunk per call — a loop of parked builtins grew the heap by a chunk per iteration
-    // (`Thread.Sleep(0)` + one allocation, 100 000 times: 1.8 GB RSS) without ever looking
-    // used enough to collect. A collector beginning meanwhile retires them on our behalf
-    // (`request_gc_pause`); otherwise `native_park_decr` takes them back. (The thread won't
-    // allocate again until native_park_decr.)
+/// Publish the 0 -> >0 native-park transition: set aside TLAB claims, bump
+/// `parked_count` exactly once for this thread, and wake any waiting collector.
+fn publish_native_park(ctx: &VmContext) {
+    // Set TLAB claims aside rather than retiring on every blocking call; a collector
+    // starting while we are parked retires them on our behalf (`request_gc_pause`).
     ctx.heap().park_thread_tlab(&ctx.threads().parked_tlab);
-    crate::gc::to_vm::suspend_allocations();
     ctx.core().threads().parked_count.fetch_add(1, Ordering::AcqRel);
     // Hold the phase lock across notify_all — same lost-wakeup discipline as
     // park_until_idle: a collector spinning in its wait loop must observe our
@@ -243,11 +221,10 @@ fn native_park_incr(ctx: &VmContext) {
     ctx.core().threads().gc_phase_cv.notify_all();
 }
 
-/// Leave the parked state. If a STW window is in progress, wait it out BEFORE
-/// resuming mutation (else we'd race the collector scanning our roots), then
-/// drop our parked count. Decrement under the phase lock closes the same
-/// stale-count race documented in `park_until_idle`.
-fn native_park_decr(ctx: &VmContext) {
+/// Publish the >0 -> 0 native-unpark transition: wait out any active GC pause
+/// before resuming mutation, reclaim any unretired TLAB claims, and decrement
+/// `parked_count` under the phase lock.
+fn publish_native_unpark(ctx: &VmContext) {
     let mut phase = ctx.core().threads().gc_phase.lock();
     while matches!(*phase, GcPhase::Requested | GcPhase::Marking) {
         ctx.core().threads().gc_phase_cv.wait(&mut phase);
@@ -257,14 +234,37 @@ fn native_park_decr(ctx: &VmContext) {
     ctx.heap().unpark_thread_tlab(&ctx.threads().parked_tlab);
     ctx.core().threads().parked_count.fetch_sub(1, Ordering::AcqRel);
     drop(phase);
+}
+
+/// Enter the parked state: tracks per-thread nesting depth so nested guards count
+/// this mutator at most once in `parked_count`. Caller must NOT mutate z42 roots
+/// or allocate until the matching [`native_park_decr`] — enforced in debug builds
+/// by [`crate::gc::to_vm::debug_assert_not_native_parked`].
+fn native_park_incr(ctx: &VmContext) {
+    let prev = ctx.threads().park_depth.fetch_add(1, Ordering::Relaxed);
+    crate::gc::to_vm::suspend_allocations();
+    if prev == 0 {
+        publish_native_park(ctx);
+    }
+}
+
+/// Leave one nesting level of the parked state. Only the outermost `1 -> 0`
+/// transition waits out any in-flight STW window and decrements `parked_count`.
+fn native_park_decr(ctx: &VmContext) {
+    let prev = ctx.threads().park_depth.load(Ordering::Relaxed);
+    debug_assert!(prev > 0, "unbalanced native_park_decr");
+    if prev == 0 {
+        return;
+    }
+    ctx.threads().park_depth.store(prev - 1, Ordering::Relaxed);
+    if prev == 1 {
+        publish_native_unpark(ctx);
+    }
     crate::gc::to_vm::resume_allocations();
 }
 
 /// RAII: marks the calling `VmContext` GC-safe for the duration of a blocking
-/// native call. Wrap the outermost native read (`builtin_repl_readline`) so a
-/// background prewarm thread's GC can proceed while the main thread blocks on
-/// stdin. Drop restores the running-mutator
-/// state, waiting out any in-flight STW pause first.
+/// native call. Nested guards are safe and contribute at most 1 to `parked_count`.
 pub(crate) struct NativeParkGuard<'a> {
     ctx: &'a VmContext,
 }
@@ -283,25 +283,31 @@ impl Drop for NativeParkGuard<'_> {
 }
 
 /// RAII inverse of [`NativeParkGuard`]: temporarily leaves the parked state so a
-/// ctx already inside a `NativeParkGuard` region can re-enter the VM. Used for
-/// the REPL Tab-completer, which rustyline fires synchronously from inside the
-/// blocking `readline` — the completer runs z42 as a normal mutator (parking at
-/// its own safepoints if a GC is requested), then Drop re-parks for the
-/// remaining blocking read.
+/// ctx already inside one or more `NativeParkGuard` regions can re-enter the VM.
+/// Drop restores the full prior nesting depth and re-parks once.
 pub(crate) struct NativeUnparkGuard<'a> {
     ctx: &'a VmContext,
+    saved_depth: u32,
 }
 
 impl<'a> NativeUnparkGuard<'a> {
     pub(crate) fn exit(ctx: &'a VmContext) -> Self {
-        native_park_decr(ctx);
-        NativeUnparkGuard { ctx }
+        let saved_depth = ctx.threads().park_depth.swap(0, Ordering::Relaxed);
+        if saved_depth > 0 {
+            publish_native_unpark(ctx);
+            crate::gc::to_vm::resume_allocations_by(saved_depth);
+        }
+        NativeUnparkGuard { ctx, saved_depth }
     }
 }
 
 impl Drop for NativeUnparkGuard<'_> {
     fn drop(&mut self) {
-        native_park_incr(self.ctx);
+        if self.saved_depth > 0 {
+            self.ctx.threads().park_depth.store(self.saved_depth, Ordering::Relaxed);
+            crate::gc::to_vm::suspend_allocations_by(self.saved_depth);
+            publish_native_park(self.ctx);
+        }
     }
 }
 
@@ -326,55 +332,34 @@ impl GcPauseGuard<'_> {
 /// and returns the guard. Caller does mark+sweep, then drops the guard to
 /// transition `Marking → Idle` and notify all parked mutators.
 ///
-/// **add-multi-collector-arbitration **: returns
-/// `Option<GcPauseGuard>`. The leading CAS on `collector_active` ensures
-/// only one thread can be the active collector at a time:
-///
-/// - `Some(guard)` — we claimed the collector role; caller proceeds with
-///   `collect_cycles()` / `force_collect()`
-/// - `None` — another collector is active. We've already parked-as-mutator
-///   inside this call (contributing to the active collector's
-///   `parked_count` target). Caller skips its collect.
-///
-/// The collector itself is **never** counted in `parked_count`; only other
-/// VmContexts are waited for. If the collector is the only live VmContext
-/// (`vm_contexts.len() == 1`), the wait condition `need_parked == 0` is
-/// satisfied immediately.
+/// Returns `Option<GcPauseGuard>`: `Some(guard)` for the winning collector,
+/// `None` for a racing caller after it has parked through the active cycle.
 pub fn request_gc_pause(ctx: &VmContext) -> Option<GcPauseGuard<'_>> {
-    // Atomic CAS: claim the unique collector role. Acquire side pairs
-    // with the previous collector's `Release` store in GcPauseGuard::drop
-    // (so we see its heap changes); Release side pairs with our
-    // subsequent `gc_phase = Requested` store (so workers seeing
-    // Requested also see our collector_active = true).
-    if ctx.core().threads().collector_active
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
-        .is_err()
+    // Retire this thread's own borrowed TLAB before taking `gc_phase`: needed
+    // whether we win (so our mid-fill chunk is visible to sweep) or lose and
+    // park as a mutator.
+    ctx.heap().retire_thread_tlab();
+
+    // Acquire `gc_phase` before claiming `collector_active` so `collector_active`
+    // and `*phase != GcPhase::Idle` transition atomically with respect to racing
+    // callers and unparking mutators.
+    let mut phase = ctx.core().threads().gc_phase.lock();
+    if *phase != GcPhase::Idle
+        || ctx.core().threads().collector_active
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .is_err()
     {
-        // Another collector is active. Park-as-mutator so the active
-        // collector's `parked_count` target is reached faster; return
-        // None so caller skips its own collect.
-        park_until_idle(ctx);
+        // Another collector is active. Park-as-mutator under the same phase lock
+        // so the active collector's `parked_count` target is reached and we do
+        // not return until that collection finishes.
+        park_until_idle_locked(ctx, phase);
         return None;
     }
 
-    // add-gc-tlab (stage 2, D5): the collector itself may hold a borrowed chunk
-    // from its own prior allocations. Retire it now, before marking — otherwise
-    // its mid-fill chunk stays invisible to sweep (borrowed) and its objects'
-    // mark bits would not be cleared for the next cycle. Other mutators retire
-    // when they park (park_until_idle) below.
-    ctx.heap().retire_thread_tlab();
-
-    *ctx.core().threads().gc_phase.lock() = GcPhase::Requested;
+    *phase = GcPhase::Requested;
 
     // Wait for everyone-but-self to park. Re-read vm_contexts.len() on
-    // each wakeup so a freshly-registered VmContext (which will see
-    // Requested at its first safepoint check and park itself) doesn't
-    // strand us with a stale threshold.
-    //
-    // P0-16: every mutator is poked into its slow path first, and again each
-    // `REPOKE_INTERVAL` the wait goes on — a poke can be lost to a racing
-    // decrement, and a newcomer registers with a full throttle counter.
-    let mut phase = ctx.core().threads().gc_phase.lock();
+    // each wakeup so a freshly-registered VmContext doesn't strand us.
     loop {
         let total = ctx.core().threads().registered_context_count();
         let need  = total.saturating_sub(1);
@@ -389,8 +374,7 @@ pub fn request_gc_pause(ctx: &VmContext) -> Option<GcPauseGuard<'_>> {
 
     // Native-parked threads set their TLAB claims aside instead of retiring them
     // (`native_park_incr`): retire those now, before marking, as their owners would have
-    // at a safepoint park. Safepoint-parked threads retired their own already (their slot
-    // is empty), and none of them can unpark before the pause ends.
+    // at a safepoint park.
     ctx.core().threads().visit_contexts(|other| {
         ctx.heap().retire_parked_tlab(&other.threads().parked_tlab);
     });
@@ -400,12 +384,14 @@ pub fn request_gc_pause(ctx: &VmContext) -> Option<GcPauseGuard<'_>> {
 
 impl Drop for GcPauseGuard<'_> {
     fn drop(&mut self) {
-        *self.ctx.core().threads().gc_phase.lock() = GcPhase::Idle;
-        self.ctx.core().threads().gc_phase_cv.notify_all();
-        // add-multi-collector-arbitration : release the
-        // exclusive collector claim. Release ordering so the next
-        // collector's compare_exchange Acquire sees our final heap state.
+        let mut phase = self.ctx.core().threads().gc_phase.lock();
+        *phase = GcPhase::Idle;
+        // Clear `collector_active` under `gc_phase` BEFORE notifying waiters so
+        // `park_until_idle` / `publish_native_unpark` observe both `Idle` and
+        // `!collector_active` on wakeup.
         self.ctx.core().threads().collector_active.store(false, Ordering::Release);
+        self.ctx.core().threads().gc_phase_cv.notify_all();
+        drop(phase);
     }
 }
 

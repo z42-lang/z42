@@ -23,7 +23,7 @@ use crate::vm::VmContext;
 use super::{
     abi_str, abi_to_val, active_module, baked_str, invoke_from_jit_or_baseline, lazy_frame_id,
     module_ref, native_regs, native_regs_mut, opaque_mta, raise_op_error, record_internal_error,
-    val_to_abi, vm_ref,
+    status_to_frame_rc, val_to_abi, vm_ref,
 };
 
 #[cold]
@@ -202,11 +202,11 @@ unsafe extern "C" fn obj_new_frame(
     ctor_known: u8,
 ) -> u8 {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
-        return 1;
+        return 4;
     };
     let Some(module) = active_module(ctx) else {
         let _ = record_internal_error(ctx, anyhow::anyhow!("ObjNew: missing active module"));
-        return 1;
+        return 4;
     };
     let cls = unsafe { baked_str(cls_ptr, cls_len) };
     let ctor_str = unsafe { baked_str(ctor_ptr, ctor_len) };
@@ -266,6 +266,8 @@ unsafe extern "C" fn obj_new_frame(
     };
 
     if let Some((func, id)) = ctor {
+        let mut pins = ctx.heap().pinned_roots();
+        pins.pin(obj_val);
         let regs = unsafe { native_regs(frame) };
         let arg_regs: &[u32] = if args_ptr.is_null() || argc == 0 {
             &[]
@@ -284,21 +286,25 @@ unsafe extern "C" fn obj_new_frame(
                 return 1;
             }
             Ok(ExecOutcome::Suspended) => {
-                let _ = raise_op_error(
+                let st = raise_op_error(
                     ctx,
                     Some(module),
                     crate::exec::outcome::reject_suspension(ctx, "constructor").into(),
                 );
-                return 1;
+                return status_to_frame_rc(st);
             }
             Err(err) => {
-                let _ = record_internal_error(ctx, err);
-                return 1;
+                let st = record_internal_error(ctx, err);
+                return status_to_frame_rc(st);
             }
         }
     }
 
-    unsafe { native_regs_mut(frame)[dst as usize] = obj_val };
+    let Some(slot) = (unsafe { native_regs_mut(frame) }).get_mut(dst as usize) else {
+        let st = record_internal_error(ctx, anyhow::anyhow!("obj_new_frame: dst reg {dst} out of bounds"));
+        return status_to_frame_rc(st);
+    };
+    *slot = obj_val;
     0
 }
 

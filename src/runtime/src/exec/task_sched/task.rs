@@ -51,13 +51,20 @@ impl TaskRegistry {
     }
 
     /// Probing a pending task must not hide a future unobserved fault.
+    #[cfg(test)]
     pub(super) fn observe_terminal(&self, id: u64) -> Option<u8> {
+        self.observe_terminal_with_first(id).map(|(status, _)| status)
+    }
+
+    /// Observe a terminal task and report whether this caller was the first to
+    /// observe it (`first == true`), so shared faulted exceptions only stitch once.
+    pub(super) fn observe_terminal_with_first(&self, id: u64) -> Option<(u8, bool)> {
         self.records.with_mut(id, |task| {
             if !is_terminal_status(task.status) {
                 return None;
             }
-            task.exception_observed = true;
-            Some(task.status)
+            let first = !std::mem::replace(&mut task.exception_observed, true);
+            Some((task.status, first))
         })?
     }
 

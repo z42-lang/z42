@@ -434,12 +434,30 @@ impl ThreadExecState {
         Value::StackObject { idx, frame_id }
     }
 
+    #[cfg(test)]
     pub(super) fn alloc_stack_array(&self, frame_id: u32, elems: Vec<Value>) -> Value {
+        self.alloc_typed_stack_array(frame_id, crate::object::ElemType::empty(), elems)
+    }
+
+    pub(super) fn alloc_typed_stack_array(
+        &self,
+        frame_id: u32,
+        elem_type: crate::object::ElemType,
+        elems: Vec<Value>,
+    ) -> Value {
         use std::sync::atomic::Ordering::Relaxed;
         let mut a = self.stack_arena.lock();
-        let idx = a.alloc_arr(frame_id, elems);
+        let idx = a.alloc_typed_arr(frame_id, elem_type, elems);
         self.stack_arr_len.store(idx as usize + 1, Relaxed);
         Value::StackArray { idx, frame_id }
+    }
+
+    pub(super) fn stack_array_elem_type(
+        &self,
+        idx: u32,
+        frame_id: u32,
+    ) -> anyhow::Result<crate::object::ElemType> {
+        self.stack_arena.lock().arr_elem_type(idx, frame_id)
     }
 
     /// Borrow the stack object under the arena lock. The callback must not
@@ -560,9 +578,19 @@ impl ThreadExecState {
         Value::Ref { idx, frame_id }
     }
 
-    /// Register a borrowed native view on the current frame.
-    pub fn alloc_pinned_view(&self, frame_id: u32, view: PinnedViewData) -> Value {
-        let idx = self.transient_alloc(frame_id, TransientPayload::PinView(view));
+    /// Register a borrowed native view on the current frame, keeping `owner` rooted
+    /// across GC and running optional `cleanup` if the frame unwinds before `UnpinPtr`.
+    pub(crate) fn alloc_pinned_view(
+        &self,
+        frame_id: u32,
+        data: PinnedViewData,
+        owner: Value,
+        cleanup: Option<crate::exec::call::transient_arena::PinCleanup>,
+    ) -> Value {
+        let idx = self.transient_alloc(
+            frame_id,
+            TransientPayload::PinView { data, owner, cleanup },
+        );
         Value::PinnedView { idx, frame_id }
     }
 
@@ -583,6 +611,11 @@ impl ThreadExecState {
     /// Copy the pinned view after validating the handle's type and frame.
     pub fn pinned_view(&self, idx: u32, frame_id: u32) -> anyhow::Result<PinnedViewData> {
         self.transient_arena.lock().pinned_view(idx, frame_id)
+    }
+
+    /// Disarm the unwind cleanup for a pinned view on explicit `UnpinPtr` and return its metadata.
+    pub(crate) fn release_pinned_view(&self, idx: u32, frame_id: u32) -> anyhow::Result<PinnedViewData> {
+        self.transient_arena.lock().release_pinned_view(idx, frame_id)
     }
 
     /// Copy the projection metadata after validating the handle's type and frame.
@@ -610,11 +643,7 @@ impl ThreadExecState {
         if let Some(f) = popped {
             let (obj_base, arr_base) = (f.stack_obj_base as usize, f.stack_arr_base as usize);
             let (struct_base, transient_base) = (f.struct_base as usize, f.transient_base as usize);
-            // perf interp-frame-lock-slim: for each arena, lock + truncate ONLY when
-            // this frame actually grew it (published len ≠ stamped base). The
-            // call-heavy common case allocates nothing on these arenas, so all three
-            // comparisons short-circuit and pop_frame takes no lock at all.
-            // Re-publish the post-truncate length under the arena lock.
+            // For each arena, lock + truncate only when this frame actually grew it.
             if self.stack_obj_len.load(Relaxed) != obj_base
                 || self.stack_arr_len.load(Relaxed) != arr_base
             {
@@ -630,9 +659,15 @@ impl ThreadExecState {
                 self.struct_len.store(a.base(), Relaxed);
             }
             if self.transient_len.load(Relaxed) != transient_base {
-                let mut a = self.transient_arena.lock();
-                a.truncate(transient_base);
-                self.transient_len.store(a.base(), Relaxed);
+                let cleanups = {
+                    let mut a = self.transient_arena.lock();
+                    let cleanups = a.truncate(transient_base);
+                    self.transient_len.store(a.base(), Relaxed);
+                    cleanups
+                };
+                for cleanup in cleanups {
+                    cleanup();
+                }
             }
             if self.call_stack.depth() == 0 {
                 self.engine_guards.release();

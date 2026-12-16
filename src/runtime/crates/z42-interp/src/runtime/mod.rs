@@ -17,7 +17,7 @@ use z42_abi::services::{
 };
 use z42_abi::types::{FuncHandle, ModuleHandle, ThreadHandle, VmHandle};
 
-use crate::fusion::{plan_ir_tails, SuperInstr};
+use crate::fusion::SuperInstr;
 
 /// Bundle of Core's 6 stateless `'static` domain service vtables plus [`VmLayout`].
 #[derive(Clone, Copy)]
@@ -319,6 +319,7 @@ impl FastIdTable {
 /// Per-VM baseline interpreter engine instance owned behind `EngineHandle`.
 pub(crate) struct BaselineEngine {
     pub(crate) services: ServiceBundle,
+    fusion: crate::fusion::FusionKnobs,
     plans: RwLock<HashMap<u64, Box<PreparedPlan>>>,
     fast_ir_ids: SegPlanTable,
     fast_ids: FastIdTable,
@@ -328,9 +329,10 @@ unsafe impl Send for BaselineEngine {}
 unsafe impl Sync for BaselineEngine {}
 
 impl BaselineEngine {
-    pub(crate) fn new(services: ServiceBundle) -> Self {
+    pub(crate) fn new(services: ServiceBundle, fusion: crate::fusion::FusionKnobs) -> Self {
         Self {
             services,
+            fusion,
             plans: RwLock::new(HashMap::new()),
             fast_ir_ids: SegPlanTable::new(),
             fast_ids: FastIdTable::new(),
@@ -378,7 +380,7 @@ impl BaselineEngine {
             }
         }
         let ir_ref = unsafe { &*ir_ptr };
-        let fused_tails = plan_ir_tails(ir_ref);
+        let fused_tails = crate::fusion::plan_ir_tails_with(ir_ref, self.fusion);
         let built = Box::new(PreparedPlan {
             func,
             ir: ir_ptr,

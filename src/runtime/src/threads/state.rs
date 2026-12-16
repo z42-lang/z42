@@ -91,6 +91,7 @@ impl ThreadState {
 pub struct ThreadLocalState {
     pub(super) parked_tlab: crate::gc::tlab::ParkedTlabSlot,
     pub(super) safepoint_skip: std::sync::atomic::AtomicU32,
+    pub(super) park_depth: std::sync::atomic::AtomicU32,
     #[cfg(feature = "debugger-hooks")]
     debug_id: u64,
 }
@@ -108,6 +109,7 @@ impl ThreadLocalState {
         Self {
             parked_tlab: Default::default(),
             safepoint_skip: std::sync::atomic::AtomicU32::new(safepoint_throttle),
+            park_depth: std::sync::atomic::AtomicU32::new(0),
             #[cfg(feature = "debugger-hooks")]
             debug_id: NEXT_DEBUG_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }

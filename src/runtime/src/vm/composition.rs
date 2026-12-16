@@ -47,6 +47,7 @@ pub(crate) fn freeze(extensions: VmExtensions) -> ExtensionState {
         call: crate::interop::call_registered,
         pin_owned_buffer: crate::interop::pin_owned_buffer,
         release_owned_buffer: crate::interop::release_owned_buffer,
+        release_owned_buffer_on_core: crate::interop::release_owned_buffer_on_core,
     });
     #[cfg(any(feature = "native-interop", feature = "component-loading"))]
     add(&mut defaults, crate::loader::native_library::SearchPaths(crate::loader::native_paths::candidates));

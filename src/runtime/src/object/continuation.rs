@@ -19,6 +19,18 @@ use std::sync::{
 pub const CONTINUATION_SLOT_NEXT: usize = 0;
 pub const CONTINUATION_SLOT_VALUES: usize = 1;
 
+/// Heap-backed struct view captured across an `await` suspension point.
+///
+/// The backing GC handle (`Value::Array` for `Element`, or the owning object
+/// `Value` for `Inline`) lives in the continuation's traced `values` array slot
+/// at the same index, keeping it rooted across GC without storing `Value` inside
+/// `ContinuationMeta`.
+#[derive(Debug, Clone)]
+pub enum ResumedStructView {
+    Element { index: u32 },
+    Inline { offset: u32, descriptor: Arc<TypeDesc> },
+}
+
 /// Non-GC metadata attached to a managed `Continuation` object.
 ///
 /// Holds no [`Value`]s; all GC-managed references live in the object's traced
@@ -49,6 +61,7 @@ pub struct ContinuationMeta {
     return_sret_reg: AtomicU32,
     pub live_regs: Box<[u16]>,
     pub struct_flags: Box<[bool]>,
+    pub struct_views: Box<[Option<ResumedStructView>]>,
     pub method_type_args: Box<[String]>,
 }
 
@@ -69,6 +82,7 @@ impl ContinuationMeta {
         method_type_args: Box<[String]>,
     ) -> Self {
         let display_name = Arc::clone(&func_name);
+        let struct_views = vec![None; live_regs.len()].into_boxed_slice();
         Self {
             is_yield_sentinel: false,
             wait_slot_id: 0,
@@ -86,8 +100,14 @@ impl ContinuationMeta {
             return_sret_reg: AtomicU32::new(return_sret_reg.unwrap_or(u32::MAX)),
             live_regs,
             struct_flags,
+            struct_views,
             method_type_args,
         }
+    }
+
+    pub fn with_struct_views(mut self, views: Box<[Option<ResumedStructView>]>) -> Self {
+        self.struct_views = views;
+        self
     }
 
     pub fn yield_sentinel() -> Self {
@@ -112,6 +132,7 @@ impl ContinuationMeta {
             return_sret_reg: AtomicU32::new(u32::MAX),
             live_regs: Box::new([]),
             struct_flags: Box::new([]),
+            struct_views: Box::new([]),
             method_type_args: Box::new([]),
         }
     }

@@ -110,7 +110,15 @@ pub(crate) fn value_to_z42(v: &Value, target: &SigType, arena: &mut Arena) -> Re
 }
 
 fn truncate_for_msg(s: &str) -> String {
-    if s.len() <= 32 { s.to_string() } else { format!("{}…", &s[..32]) }
+    if s.len() <= 32 {
+        s.to_string()
+    } else {
+        let mut end = 32;
+        while end > 0 && !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}…", &s[..end])
+    }
 }
 
 /// Convert the [`Z42Value`] returned from a native method into a z42 [`Value`].

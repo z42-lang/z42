@@ -202,13 +202,13 @@ unsafe extern "C" fn struct_copy_frame(
     size: u32,
 ) -> u8 {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
-        return 1;
+        return 4;
     };
     let regs = unsafe { native_regs(frame) };
     let (Some(d), Some(s)) = (regs.get(dst as usize), regs.get(src as usize)) else {
         let missing = if regs.get(dst as usize).is_none() { dst } else { src };
         let _ = super::record_internal_error(ctx, anyhow::anyhow!("undefined register %{missing}"));
-        return 1;
+        return 4;
     };
     match structs::struct_copy_val(ctx, d, s, size) {
         Ok(()) => 0,

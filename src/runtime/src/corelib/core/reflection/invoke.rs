@@ -280,6 +280,40 @@ pub(super) fn invoke_function(
     invoke_function_mode(ctx, func, call_args, method_type_args, false)
 }
 
+fn ensure_callee_inits(
+    ctx: &VmContext,
+    module: &crate::metadata::Module,
+    func: &crate::metadata::Function,
+) -> Result<(), BuiltinError> {
+    let init = crate::exec::Initialization::new(ctx);
+    if let Err(msg) = init
+        .ensure_module_inits(Some(&func.name))
+        .and_then(|()| init.ensure_callee_owner_init(&func.name, &func.owner_init))
+    {
+        return Err(BuiltinError::Thrown(
+            crate::exec::make_type_init_exception(ctx, module, &msg),
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_type_inits(
+    ctx: &VmContext,
+    module: &crate::metadata::Module,
+    td: &crate::object::TypeDesc,
+) -> Result<(), BuiltinError> {
+    let init = crate::exec::Initialization::new(ctx);
+    if let Err(msg) = init
+        .ensure_module_inits(Some(&td.name))
+        .and_then(|()| init.ensure_type_init(td))
+    {
+        return Err(BuiltinError::Thrown(
+            crate::exec::make_type_init_exception(ctx, module, &msg),
+        ));
+    }
+    Ok(())
+}
+
 fn invoke_function_mode(
     ctx: &VmContext,
     func: &crate::metadata::Function,
@@ -296,6 +330,7 @@ fn invoke_function_mode(
     let module = module_arc.as_ref();
 
     invoke_arity_check(&func.name, func.param_count, call_args.len()).map_err(BuiltinError::from_exception)?;
+    ensure_callee_inits(ctx, module, func)?;
 
     let invoke = |args: &[Value]| {
         exec::invoke_args(ctx, module, func, CallArgs::Values(args), method_type_args)
@@ -356,6 +391,7 @@ pub(crate) fn invoke_static(ctx: &VmContext, fqn: &crate::object::Str) -> Result
     })?;
     let f = f.as_ref();
     invoke_arity_check(&qualified, f.param_count, 0).map_err(BuiltinError::from_exception)?;
+    ensure_callee_inits(ctx, module, f)?;
     let outcome = exec::outcome::invoke_blocking(ctx, module, || {
         exec::invoke(ctx, module, f, &[])
     }).map_err(BuiltinError::from_exception)?;
@@ -459,11 +495,6 @@ pub(crate) fn activator_create(ctx: &VmContext, t: &Value) -> Result<Value, Buil
         None => (td, crate::object::TypeArgs::empty()),
     };
     let class_name = td.name.clone();
-    let obj = alloc_default(ctx, &td, type_args);
-    if matches!(obj, Value::Null) {
-        return Err(BuiltinError::from_exception(anyhow::anyhow!("Activator.CreateInstance: allocation failed for `{class_name}`")));
-    }
-
     let module_arc = ctx
         .core()
         .runtime().module
@@ -471,36 +502,21 @@ pub(crate) fn activator_create(ctx: &VmContext, t: &Value) -> Result<Value, Buil
         .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("Activator.CreateInstance: VmCore.module is None")))?
         .clone();
     let module = module_arc.as_ref();
+    ensure_type_inits(ctx, module, &td)?;
 
-    // No-arg ctor function name = "<FQClass>.<SimpleName>" (ctors are named like
-    // the class, same scheme as methods: Demo.Counter.Counter), with "$0" when the
-    // ctor is overload-mangled. A class with no explicit ctor has neither → the
-    // default-field alloc IS construction.
-    // fix-nested-ctor-key: `TypeDesc::ctor_member_name` is the single spelling of "what is
-    // this class's ctor called". The local `rsplit('.')` it replaces left a nested type's
-    // `+` declaring-type prefix attached, so neither candidate key existed and
-    // `Activator.CreateInstance(typeof(Outer.Inner))` silently fell through to the
-    // default-field allocation — object handed back with its constructor never run.
+    let obj = alloc_default(ctx, &td, type_args);
+    if matches!(obj, Value::Null) {
+        return Err(BuiltinError::from_exception(anyhow::anyhow!("Activator.CreateInstance: allocation failed for `{class_name}`")));
+    }
+    let mut pins = ctx.heap().pinned_roots();
+    pins.pin(obj);
+
     let simple = crate::object::TypeDesc::ctor_member_name(class_name.as_str());
-    // An instantiation descriptor (`Demo.Box<int>`) has its own constructor only when its layout
-    // differs from the definition's; otherwise it shares the definition's (what `new` calls).
     let def_name = crate::zpkg::index::type_names::erased(&class_name);
     let cands = [
         format!("{class_name}.{simple}"), format!("{class_name}.{simple}$0"),
         format!("{def_name}.{simple}"), format!("{def_name}.{simple}$0"),
     ];
-    // fix-activator-arity: **the bare candidate is not necessarily parameterless.**
-    // A type whose *only* constructor takes arguments registers it under the bare name
-    // (single/primary-ctor convention, `OverloadBinder._ctorKey`), so `<Class>.<Simple>`
-    // happily resolves to `Vec2(int, int)` — and we would then call it with one argument
-    // (`this`), leaving every parameter `Null`. Measured: `new T()` with `T = Vec2` died as
-    // `struct field: expected an integer value, got Null` **inside the constructor**, which
-    // points at the callee and says nothing about the real cause.
-    //
-    // The non-generic path already rejects this at compile time (`new Vec2()` → E0426), but
-    // `new T()` cannot: `T` is only known here. So replicate the arity requirement — and when
-    // nothing satisfies it, the default-field allocation IS the construction (exactly what the
-    // comment above says for a type with no constructor at all, and what C# gives a struct).
     run_first_noarg_ctor(ctx, module, &cands, &obj)?;
     Ok(boxed_if_struct(&td, obj))
 }
@@ -593,10 +609,19 @@ pub(crate) fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> Resu
     let function = specialized.as_ref().map(AsRef::as_ref).or(linked)
         .or_else(|| fallback.as_ref().map(AsRef::as_ref))
         .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: constructor `{qualified}` not found")))?;
+    let module_arc = ctx
+        .core()
+        .runtime().module
+        .as_ref()
+        .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: VmCore.module is None")))?
+        .clone();
+    ensure_type_inits(ctx, module_arc.as_ref(), &td)?;
     let obj = alloc_default(ctx, &td, type_args);
     if matches!(obj, Value::Null) {
         return Err(BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: allocation failed for `{class_name}`")));
     }
+    let mut pins = ctx.heap().pinned_roots();
+    pins.pin(obj);
     // Assemble call args: new object as reg-0 receiver, then the object[] elements.
     let mut call_args: Vec<Value> = vec![obj.clone()];
     if let Value::Array(rc) = &args_arr {

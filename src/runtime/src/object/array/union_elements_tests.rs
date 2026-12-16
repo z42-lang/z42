@@ -60,3 +60,34 @@ fn a_wide_union_read_matches_one_complete_concurrent_write() {
         }
     });
 }
+
+#[test]
+fn inline_union_reference_slot_accepts_i64_values() {
+    use crate::gc::{ambient::HeapGuard, GcConfig, Heap};
+    use crate::object::value::union_blob;
+    let heap = Heap::new(GcConfig::default());
+    let _guard = HeapGuard::enter(&heap);
+    let layout = crate::zpkg::ir::UnionLayoutDesc {
+        nodes: Box::new([crate::zpkg::ir::UnionLayoutNode {
+            size: 16,
+            align: 8,
+            tag_bytes: 1,
+            reference_count: 1,
+            cases: vec![Box::new([crate::zpkg::ir::UnionLayoutEntry {
+                offset: 8,
+                slot: 0,
+                child: None,
+            }]) as Box<[crate::zpkg::ir::UnionLayoutEntry]>]
+            .into_boxed_slice(),
+        }]),
+    };
+    let mut raw = [0u8; 16];
+    let refs = [Value::I64(123_456)];
+    let mut encoded = Vec::new();
+    union_blob::with_encoded_payload(Some(&heap), &layout, &mut raw, &refs, |bytes| {
+        encoded.extend_from_slice(bytes);
+        Ok(())
+    })
+    .expect("Value::I64 must encode into an inline union reference slot");
+    assert_eq!(encoded.len(), 16);
+}

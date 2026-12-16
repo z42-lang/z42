@@ -515,6 +515,7 @@ pub mod helpers {
             NativeOutcome::Returned(_) => 0,
             NativeOutcome::Threw => 1,
             NativeOutcome::Suspended => JIT_STATUS_SUSPEND,
+            NativeOutcome::InternalError => crate::runtime::frame::JIT_STATUS_INTERNAL_ERROR,
         }
     }
 

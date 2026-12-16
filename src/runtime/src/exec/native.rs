@@ -37,6 +37,7 @@ pub struct NativeServices {
         -> std::result::Result<Value, NativeCallError>,
     pub pin_owned_buffer: fn(&VmContext, Box<[u8]>) -> Result<u64>,
     pub release_owned_buffer: fn(&VmContext, u64) -> Result<()>,
+    pub release_owned_buffer_on_core: fn(&crate::vm::VmCore, u64) -> Result<()>,
 }
 
 pub fn services(ctx: &VmContext) -> Result<&NativeServices> {

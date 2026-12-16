@@ -59,12 +59,22 @@ thread_local! {
 
 #[inline]
 pub(crate) fn suspend_allocations() {
-    ALLOCATION_SUSPENSION_DEPTH.with(|d| d.set(d.get() + 1));
+    suspend_allocations_by(1);
 }
 
 #[inline]
 pub(crate) fn resume_allocations() {
-    ALLOCATION_SUSPENSION_DEPTH.with(|d| d.set(d.get() - 1));
+    resume_allocations_by(1);
+}
+
+#[inline]
+pub(crate) fn suspend_allocations_by(delta: u32) {
+    ALLOCATION_SUSPENSION_DEPTH.with(|d| d.set(d.get().saturating_add(delta)));
+}
+
+#[inline]
+pub(crate) fn resume_allocations_by(delta: u32) {
+    ALLOCATION_SUSPENSION_DEPTH.with(|d| d.set(d.get().saturating_sub(delta)));
 }
 
 #[cfg(debug_assertions)]

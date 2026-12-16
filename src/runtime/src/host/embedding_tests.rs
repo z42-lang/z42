@@ -12,7 +12,9 @@ use std::ffi::CStr;
 use std::ffi::CString;
 use std::os::raw::{c_char, c_void};
 use std::ptr;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
+#[cfg(feature = "z42-test-fixtures")]
+use std::sync::OnceLock;
 #[cfg(feature = "z42-test-fixtures")]
 #[path = "../../tests/data/file_resolver.rs"]
 mod file_resolver;
@@ -350,7 +352,7 @@ fn rust_and_c_accept_the_same_execution_modes() {
         (Z42ExecMode::Default, RustMode::Default, None, true),
         (Z42ExecMode::Interp, RustMode::Interp, Some(ExecMode::Interp), true),
         (Z42ExecMode::Jit, RustMode::Jit, Some(ExecMode::Jit), cfg!(all(feature = "jit", z42_jit_supported))),
-        (Z42ExecMode::Aot, RustMode::Aot, Some(ExecMode::Aot), cfg!(feature = "aot")),
+        (Z42ExecMode::Aot, RustMode::Aot, Some(ExecMode::Aot), false),
     ] {
         let mut config = default_config();
         config.exec_mode = wire as i32;
@@ -1313,4 +1315,9 @@ fn resolver_sidecars_belong_to_each_vm() {
         .output()
         .unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+}
+
+#[test]
+fn aot_exec_mode_is_reported_unsupported() {
+    assert!(!super::session::mode_supported(Some(super::ExecMode::Aot)));
 }

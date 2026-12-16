@@ -277,3 +277,23 @@ fn memory_fs_recursive_directory_listing_from_a_windows_drive_root() {
     let names = exec_builtin_value(&c, "__dir_enumerate_recursive", &[str_v(r"C:\")]).unwrap();
     assert_eq!(extract_strings(names), vec!["app", "app/data", "app/data/a.bin"]);
 }
+
+#[test]
+fn file_close_removes_slot_entry_from_registry() {
+    let c = VmContext::new();
+    let d = temp_dir("close-no-leak");
+    let f = d.join("sample.txt");
+    std::fs::write(&f, b"hello").unwrap();
+
+    let Value::I64(slot) = exec_builtin_value(&c, "__file_open", &[str_v(f.to_str().unwrap()), Value::I64(0)]).unwrap()
+        else { panic!("expected integer slot") };
+    assert_eq!(super::state(&c).unwrap().slots.count(), 1);
+
+    crate::exec::builtins::exec_builtin(&c, "__file_close", &[Value::I64(slot)]).unwrap();
+    assert_eq!(super::state(&c).unwrap().slots.count(), 0, "__file_close must remove the slot entry");
+
+    // Closing an already-closed slot remains idempotent and does not panic.
+    crate::exec::builtins::exec_builtin(&c, "__file_close", &[Value::I64(slot)]).unwrap();
+    assert_eq!(super::state(&c).unwrap().slots.count(), 0);
+    let _ = std::fs::remove_dir_all(&d);
+}

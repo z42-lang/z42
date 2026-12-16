@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Instant;
 
 /// 每个采样 = 后台线程置 flag、mutator 在下一个 safepoint 经 C ABI 上报一次栈帧名序列。
@@ -17,11 +17,11 @@ pub struct Sampler {
     enabled: bool,
     trace_enabled: bool,
     sample_pending: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
+    stop: Arc<(Mutex<bool>, Condvar)>,
     /// 采样时间戳基准 t0；`disabled()` 为 `None`（wasm32 上 `Instant::now()` 会 trap）。
     start: Option<Instant>,
     data: Mutex<SamplerData>,
-    _thread: Option<std::thread::JoinHandle<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 #[derive(Default)]
@@ -49,7 +49,7 @@ impl Sampler {
     pub fn start(hz: u32, trace_enabled: bool) -> Self {
         let hz = hz.max(1);
         let sample_pending = Arc::new(AtomicBool::new(false));
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new((Mutex::new(false), Condvar::new()));
         let interval = std::time::Duration::from_micros(1_000_000 / hz as u64);
         let thread = {
             let pending = Arc::clone(&sample_pending);
@@ -57,9 +57,16 @@ impl Sampler {
             std::thread::Builder::new()
                 .name("z42-sampler".into())
                 .spawn(move || {
-                    while !stop.load(Ordering::Relaxed) {
-                        std::thread::sleep(interval);
-                        pending.store(true, Ordering::Relaxed);
+                    let (lock, cv) = &*stop;
+                    let mut stopped = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    while !*stopped {
+                        let (guard, _) = cv
+                            .wait_timeout(stopped, interval)
+                            .unwrap_or_else(|e| e.into_inner());
+                        stopped = guard;
+                        if !*stopped {
+                            pending.store(true, Ordering::Release);
+                        }
                     }
                 })
                 .ok()
@@ -71,7 +78,7 @@ impl Sampler {
             stop,
             start: Some(Instant::now()),
             data: Mutex::new(SamplerData::default()),
-            _thread: thread,
+            thread,
         }
     }
 
@@ -81,10 +88,10 @@ impl Sampler {
             enabled: true,
             trace_enabled,
             sample_pending: Arc::new(AtomicBool::new(false)),
-            stop: Arc::new(AtomicBool::new(false)),
+            stop: Arc::new((Mutex::new(false), Condvar::new())),
             start: Some(Instant::now()),
             data: Mutex::new(SamplerData::default()),
-            _thread: None,
+            thread: None,
         }
     }
 
@@ -94,10 +101,10 @@ impl Sampler {
             enabled: false,
             trace_enabled: false,
             sample_pending: Arc::new(AtomicBool::new(false)),
-            stop: Arc::new(AtomicBool::new(false)),
+            stop: Arc::new((Mutex::new(false), Condvar::new())),
             start: None,
             data: Mutex::new(SamplerData::default()),
-            _thread: None,
+            thread: None,
         }
     }
 
@@ -207,7 +214,15 @@ impl Sampler {
 
 impl Drop for Sampler {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        {
+            let (lock, cv) = &*self.stop;
+            let mut stopped = lock.lock().unwrap_or_else(|e| e.into_inner());
+            *stopped = true;
+            cv.notify_all();
+        }
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
     }
 }
 

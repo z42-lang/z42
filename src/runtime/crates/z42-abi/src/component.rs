@@ -239,6 +239,20 @@ unsafe impl ComponentInterface for OptimizingEngineApi {
     const VERSION: u32 = 1;
 }
 
+/// Per-VM baseline interpreter configuration passed from Core's `RuntimeConfig`
+/// into [`BaselineEngineApi::create_engine`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AbiBaselineConfig {
+    /// Disable all block-tail superinstruction fusion (`Z42_NO_FUSION` / `no_fusion`).
+    pub no_fusion: u8,
+    /// Disable typed-i64 `CmpBr` specialization (`Z42_NO_TYPED_FUSION` / `no_typed_fusion`).
+    pub no_typed_fusion: u8,
+    /// Emit per-function fusion summary to stderr (`Z42_FUSION_DEBUG` / `fusion_debug`).
+    pub fusion_debug: u8,
+    pub _pad: u8,
+}
+
 /// Generic baseline execution engine interface (maps 1:1 to `ExecutionRole::Baseline`).
 ///
 /// Implemented by `z42-interp` so Core drives all execution through a single
@@ -248,8 +262,10 @@ unsafe impl ComponentInterface for OptimizingEngineApi {
 pub struct BaselineEngineApi {
     pub header: ApiHeader,
     /// Create one baseline engine state bound to this VM's component `instance`.
+    /// `config` may be null for default fusion settings.
     pub create_engine: unsafe extern "C" fn(
         instance: InstanceHandle,
+        config: *const AbiBaselineConfig,
         out_engine: *mut EngineHandle,
     ) -> ComponentStatus,
     pub destroy_engine: unsafe extern "C" fn(engine: EngineHandle),
@@ -285,7 +301,7 @@ pub struct BaselineEngineApi {
 unsafe impl ComponentInterface for BaselineEngineApi {
     // ASCII "z42.eng.base.v1\0"
     const ID: InterfaceId = InterfaceId::new(0x7a34322e656e672e626173652e763100);
-    const VERSION: u32 = 1;
+    const VERSION: u32 = 2;
 }
 
 // ── Profiler component ──────────────────────────────────────────────────────

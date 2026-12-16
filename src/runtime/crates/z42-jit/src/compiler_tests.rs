@@ -137,6 +137,17 @@ mod linux {
         assert_eq!(mapped(&live), live.len());
         println!("after_one_drop_rx_bytes={}", mapped(&all) * size);
         drop(b);
-        println!("after_both_drop_rx_bytes={}", mapped(&all) * size);
+        assert_eq!(mapped(&all), 0, "LazyCompiler::drop must unmap JIT executable pages");
+    }
+
+    #[test]
+    fn compiler_drop_frees_executable_pages() {
+        let mut c = compiler();
+        compile_pair(&mut c);
+        let size = page_size();
+        let body_pages = pages(&c.finalized, size);
+        assert_eq!(mapped(&body_pages), body_pages.len());
+        drop(c);
+        assert_eq!(mapped(&body_pages), 0, "dropping LazyCompiler must free JITModule RX pages");
     }
 }

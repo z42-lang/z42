@@ -100,7 +100,16 @@ fn reference_or_primitive_matches(
 ) -> bool {
     match value {
         Value::Object(rc) => isa_object(ctx, &module.type_registry, rc.type_desc(), rc.type_args_handle(), target, key),
+        Value::StackObject { idx, frame_id } => ctx.exec()
+            .with_stack_object(*idx, *frame_id, |o| {
+                isa_object(ctx, &module.type_registry, &o.type_desc, o.type_args_handle(), target, key)
+            })
+            .unwrap_or(false),
         Value::Array(rc) => array_isa_in_registry(ctx, Some(module), &rc.borrow().element_type(), target),
+        Value::StackArray { idx, frame_id } => ctx.exec()
+            .stack_array_elem_type(*idx, *frame_id)
+            .map(|et| array_isa_in_registry(ctx, Some(module), et.as_str(), target))
+            .unwrap_or(false),
         other => crate::metadata::dispatch::prim_isa(other, target),
     }
 }

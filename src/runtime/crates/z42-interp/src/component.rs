@@ -44,6 +44,7 @@ unsafe extern "C" fn destroy_vm(state: InstanceHandle) {
 
 unsafe extern "C" fn create_engine(
     instance: InstanceHandle,
+    config: *const z42_abi::component::AbiBaselineConfig,
     out_engine: *mut EngineHandle,
 ) -> ComponentStatus {
     if instance.is_null() || out_engine.is_null() {
@@ -51,7 +52,12 @@ unsafe extern "C" fn create_engine(
     }
     unsafe { *out_engine = core::ptr::null_mut() };
     let inst = unsafe { &*instance.cast::<InterpInstance>() };
-    let engine = Box::new(BaselineEngine::new(inst.services));
+    let fusion = if config.is_null() {
+        crate::fusion::FusionKnobs::default()
+    } else {
+        crate::fusion::FusionKnobs::from(unsafe { *config })
+    };
+    let engine = Box::new(BaselineEngine::new(inst.services, fusion));
     unsafe { *out_engine = Box::into_raw(engine).cast::<c_void>() };
     ComponentStatus::OK
 }
@@ -221,11 +227,11 @@ mod tests {
     fn create_engine_rejects_null_handles() {
         let mut out = core::ptr::null_mut();
         assert_eq!(
-            unsafe { create_engine(core::ptr::null_mut(), &mut out) },
+            unsafe { create_engine(core::ptr::null_mut(), core::ptr::null(), &mut out) },
             ComponentStatus::INVALID_ARGUMENT
         );
         assert_eq!(
-            unsafe { create_engine(1usize as InstanceHandle, core::ptr::null_mut()) },
+            unsafe { create_engine(1usize as InstanceHandle, core::ptr::null(), core::ptr::null_mut()) },
             ComponentStatus::INVALID_ARGUMENT
         );
     }

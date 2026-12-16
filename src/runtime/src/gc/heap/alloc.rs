@@ -380,41 +380,44 @@ impl crate::gc::Heap {
     /// record + auto-collect tail. No drop-glue / OOM-refund: a `Str` block is a POD leaf
     /// (`var_drop_glue` already treats `BlockType::Str` as nothing-to-drop). Exposed via the
     /// `Heap` trait (`alloc_str`) so ambient-heap callers (`Str::new`) reach it.
-    pub(super) fn alloc_str_in_region(&self, s: &str) -> crate::object::Str {
-        // add-gc-tlab (stage 3): lock-free var TLAB when armed; else locked path.
+    pub(super) fn try_alloc_str_in_region(&self, s: &str) -> Option<crate::object::Str> {
+        if s.len() > u32::MAX as usize {
+            return None;
+        }
         let (vref, fast) = self.acquire_var_block(s.len(), BlockType::Str);
         // SAFETY: fresh block sized for exactly `s.len()` bytes; write the UTF-8 bytes
-        // into the zeroed payload (derived from the raw block header, D8) before any read.
+        // into the zeroed payload before any read.
         unsafe {
             std::ptr::copy_nonoverlapping(s.as_ptr(), vref.payload_as_ptr::<u8>(), s.len());
         }
-        // `Length` / `CharAt` / `Substring` then index bytes directly (object::string::str_meta).
         if s.is_ascii() { vref.set_ascii_str(); }
         vref.publish();
         let size = GcBlockHeader::DATA_OFFSET + s.len();
-        // `record_alloc`'s `_value` is unused (only the sampler's lazy `kind_fn` matters), so
-        // pass `Null` rather than materialize a throwaway `Value::Str`.
         if fast {
             self.record_alloc_fast(|| AllocKind::Object { class: "<string>".to_string() }, size);
         } else {
             self.record_alloc(&Value::Null, || AllocKind::Object { class: "<string>".to_string() }, size);
             self.maybe_auto_collect();
         }
-        crate::object::Str::from_var_ref(vref)
+        Some(crate::object::Str::from_var_ref(vref))
     }
 
-    /// fuse-str-concat-alloc: region-alloc a `BlockType::Str` block sized
-    /// `a.len() + b.len()` and fill it by copying both segments back-to-back —
-    /// the fused counterpart of `alloc_str_in_region(&format!("{a}{b}"))` that
-    /// skips the intermediate `String`. Same `record_alloc` / `maybe_auto_collect`
-    /// bookkeeping as the single-string path (the concatenation is one block).
-    pub(super) fn alloc_str_concat2_in_region(&self, a: &str, b: &str) -> crate::object::Str {
-        let total = a.len() + b.len();
-        // add-gc-tlab (stage 3): lock-free var TLAB when armed; else locked path.
+    pub(super) fn alloc_str_in_region(&self, s: &str) -> crate::object::Str {
+        self.try_alloc_str_in_region(s)
+            .expect("string payload exceeds u32::MAX block limit")
+    }
+
+    /// Region-alloc a `BlockType::Str` block sized `a.len() + b.len()` and copy both
+    /// segments back-to-back without an intermediate `String`. Returns `None` if the
+    /// combined byte length exceeds `u32::MAX`.
+    pub(super) fn try_alloc_str_concat2_in_region(&self, a: &str, b: &str) -> Option<crate::object::Str> {
+        let total = a.len().checked_add(b.len())?;
+        if total > u32::MAX as usize {
+            return None;
+        }
         let (vref, fast) = self.acquire_var_block(total, BlockType::Str);
         // SAFETY: fresh block sized for exactly `total` bytes; write `a` then `b`
-        // into the zeroed payload (raw block header, D8) before any read. Both
-        // segments are valid UTF-8, so their concatenation is valid UTF-8.
+        // into the zeroed payload before any read. Both segments are valid UTF-8.
         unsafe {
             let dst = vref.payload_as_ptr::<u8>();
             std::ptr::copy_nonoverlapping(a.as_ptr(), dst, a.len());
@@ -429,7 +432,12 @@ impl crate::gc::Heap {
             self.record_alloc(&Value::Null, || AllocKind::Object { class: "<string>".to_string() }, size);
             self.maybe_auto_collect();
         }
-        crate::object::Str::from_var_ref(vref)
+        Some(crate::object::Str::from_var_ref(vref))
+    }
+
+    pub(super) fn alloc_str_concat2_in_region(&self, a: &str, b: &str) -> crate::object::Str {
+        self.try_alloc_str_concat2_in_region(a, b)
+            .expect("concatenated string payload exceeds u32::MAX block limit")
     }
 
     /// The array allocation funnel (object model R9 — `Heap::alloc_array_with`): one block of

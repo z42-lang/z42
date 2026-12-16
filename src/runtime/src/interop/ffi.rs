@@ -45,6 +45,18 @@ fn type_ref_from_rc(ty: &Arc<RegisteredType>) -> Z42TypeRef {
 pub unsafe extern "C" fn z42_register_type(
     desc: *const Z42TypeDescriptor_v1,
 ) -> Z42TypeRef {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        register_type_inner(desc)
+    })) {
+        Ok(r) => r,
+        Err(_) => {
+            error::set(TYPE_REGISTRATION_FAILURE, "panic across z42_register_type FFI boundary");
+            NULL_TYPE_REF
+        }
+    }
+}
+
+unsafe fn register_type_inner(desc: *const Z42TypeDescriptor_v1) -> Z42TypeRef {
     error::clear();
 
     let Some(vm) = current_vm() else {
@@ -55,10 +67,6 @@ pub unsafe extern "C" fn z42_register_type(
     let registered = match unsafe { RegisteredType::from_descriptor(desc) } {
         Ok(r) => r,
         Err(e) => {
-            // retire-z-codes: messages no longer carry `Z####:`
-            // prefixes; recover the categorical code from the human-readable
-            // text instead (only ABI mismatch carries a distinct surface
-            // marker — everything else falls under TYPE_REGISTRATION_FAILURE).
             let msg = format!("{e:#}");
             let code = if msg.contains("ABI version mismatch") {
                 ABI_VERSION_MISMATCH
@@ -100,6 +108,18 @@ pub unsafe extern "C" fn z42_resolve_type(
     module: *const c_char,
     type_name: *const c_char,
 ) -> Z42TypeRef {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        resolve_type_inner(module, type_name)
+    })) {
+        Ok(r) => r,
+        Err(_) => {
+            error::set(TYPE_REGISTRATION_FAILURE, "panic across z42_resolve_type FFI boundary");
+            NULL_TYPE_REF
+        }
+    }
+}
+
+unsafe fn resolve_type_inner(module: *const c_char, type_name: *const c_char) -> Z42TypeRef {
     error::clear();
     let Some(vm) = current_vm() else { return NULL_TYPE_REF; };
     if module.is_null() || type_name.is_null() { return NULL_TYPE_REF; }
@@ -127,5 +147,11 @@ pub unsafe extern "C" fn z42_resolve_type(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn z42_last_error() -> Z42Error {
-    error::last()
+    match std::panic::catch_unwind(error::last) {
+        Ok(e) => e,
+        Err(_) => Z42Error {
+            code: TYPE_REGISTRATION_FAILURE,
+            message: c"panic across z42_last_error FFI boundary".as_ptr(),
+        },
+    }
 }

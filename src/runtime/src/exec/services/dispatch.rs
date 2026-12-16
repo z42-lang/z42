@@ -603,11 +603,11 @@ unsafe fn vcall_frame_impl(
     #[cfg(test)]
     VCALL_SLOW_HITS.with(|c| c.set(c.get().wrapping_add(1)));
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
-        return 1;
+        return 4;
     };
     let Some(module) = active_module(ctx) else {
         let _ = record_internal_error(ctx, anyhow::anyhow!("VCall: missing active module"));
-        return 1;
+        return 4;
     };
     ctx.exec().set_top_frame_pc(caller_offset);
 
@@ -615,8 +615,7 @@ unsafe fn vcall_frame_impl(
     let obj_val = match reg_ref(regs, obj) {
         Ok(v) => *v,
         Err(err) => {
-            let _ = raise_op_error(ctx, Some(module), err.into());
-            return 1;
+            return super::status_to_frame_rc(raise_op_error(ctx, Some(module), err.into()));
         }
     };
     let arg_regs: &[u32] = if args_ptr.is_null() || argc == 0 {
@@ -657,8 +656,7 @@ unsafe fn vcall_frame_impl(
             return 1;
         }
         Err(err) => {
-            let _ = raise_op_error(ctx, Some(module), err.into());
-            return 1;
+            return super::status_to_frame_rc(raise_op_error(ctx, Some(module), err.into()));
         }
     };
 
@@ -673,13 +671,12 @@ unsafe fn vcall_frame_impl(
                     ctx,
                     anyhow::anyhow!("StructValueEq missing argument"),
                 );
-                return 1;
+                return 4;
             };
             let other = match reg_ref(regs, other_reg) {
                 Ok(v) => v,
                 Err(err) => {
-                    let _ = raise_op_error(ctx, Some(module), err.into());
-                    return 1;
+                    return super::status_to_frame_rc(raise_op_error(ctx, Some(module), err.into()));
                 }
             };
             match crate::exec::ops::object::struct_value_eq(ctx, &resolved.this, other) {
@@ -688,8 +685,7 @@ unsafe fn vcall_frame_impl(
                     0
                 }
                 Err(err) => {
-                    let _ = raise_op_error(ctx, Some(module), err.into());
-                    1
+                    super::status_to_frame_rc(raise_op_error(ctx, Some(module), err.into()))
                 }
             }
         }
@@ -829,11 +825,11 @@ unsafe extern "C" fn vcall_interp(
     out_this: *mut AbiValue,
 ) -> u8 {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
-        return 1;
+        return 4;
     };
     let Some(module) = (unsafe { module_ref(module) }).or_else(|| active_module(ctx)) else {
         let _ = record_internal_error(ctx, anyhow::anyhow!("VCall: missing active module"));
-        return 1;
+        return 4;
     };
     ctx.exec().set_top_frame_pc(caller_offset);
 
@@ -842,7 +838,7 @@ unsafe extern "C" fn vcall_interp(
         Ok(v) => *v,
         Err(err) => {
             let _ = record_internal_error(ctx, err);
-            return 1;
+            return 4;
         }
     };
     let arg_regs: &[u32] = if args_ptr.is_null() || argc == 0 {
@@ -997,13 +993,13 @@ unsafe extern "C" fn vcall_interp(
                     ctx,
                     anyhow::anyhow!("StructValueEq missing argument"),
                 );
-                return 1;
+                return 4;
             };
             let other = match reg_ref(regs, other_reg) {
                 Ok(v) => v,
                 Err(err) => {
                     let _ = record_internal_error(ctx, err);
-                    return 1;
+                    return 4;
                 }
             };
             match crate::exec::ops::object::struct_value_eq(ctx, &resolved.this, other) {
@@ -1013,7 +1009,7 @@ unsafe extern "C" fn vcall_interp(
                 }
                 Err(err) => {
                     let _ = record_internal_error(ctx, err);
-                    1
+                    4
                 }
             }
         }
@@ -1219,7 +1215,7 @@ unsafe extern "C" fn exec_builtin_frame(
     argc: usize,
 ) -> u8 {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
-        return 1;
+        return 4;
     };
     let regs = unsafe { native_regs(frame) };
     let arg_regs: &[u32] = if args_ptr.is_null() || argc == 0 {
@@ -1234,7 +1230,7 @@ unsafe extern "C" fn exec_builtin_frame(
             let mta_slice = unsafe { opaque_mta((*frame).method_type_args) };
             return match capture_native_suspend(ctx, dst, raw_name, arg_regs, regs, mta_slice) {
                 ComponentStatus::SUSPENDED => 2,
-                _ => 1,
+                other => super::status_to_frame_rc(other),
             };
         }
     }
@@ -1255,7 +1251,7 @@ unsafe extern "C" fn exec_builtin_frame(
                         ctx, dst, raw_name, arg_regs, regs, mta_slice,
                     ) {
                         ComponentStatus::SUSPENDED => 2,
-                        _ => 1,
+                        other => super::status_to_frame_rc(other),
                     };
                 }
             }
@@ -1266,7 +1262,7 @@ unsafe extern "C" fn exec_builtin_frame(
         Err(err) => {
             let Some(m) = active_module(ctx) else {
                 let _ = record_internal_error(ctx, anyhow::anyhow!("{err:?}"));
-                return 1;
+                return 4;
             };
             let who = if lookup_name.is_empty() {
                 ctx.core().runtime().builtins.name(builtin_id, "?")
@@ -1420,13 +1416,17 @@ unsafe extern "C" fn pin_op(
                     return ComponentStatus::INVALID_ARGUMENT;
                 };
                 let fid = unsafe { lazy_frame_id(ctx, frame_id_ptr) };
-                let make_view = |data| ctx.exec().alloc_pinned_view(fid, data);
                 let view = match v {
-                    Value::Str(s) => make_view(crate::object::PinnedViewData {
-                        ptr: s.as_ptr() as u64,
-                        len: s.len() as u64,
-                        kind: crate::object::PinSourceKind::Str,
-                    }),
+                    Value::Str(s) => ctx.exec().alloc_pinned_view(
+                        fid,
+                        crate::object::PinnedViewData {
+                            ptr: s.as_ptr() as u64,
+                            len: s.len() as u64,
+                            kind: crate::object::PinSourceKind::Str,
+                        },
+                        Value::Str(s),
+                        None,
+                    ),
                     Value::Array(arr) => {
                         let arr_ref = arr.borrow();
                         let bytes: Vec<u8> = if let Some(b) = arr_ref.byte_snapshot() {
@@ -1475,11 +1475,24 @@ unsafe extern "C" fn pin_op(
                             Ok(p) => p,
                             Err(err) => return record_internal_error(ctx, err),
                         };
-                        make_view(crate::object::PinnedViewData {
-                            ptr,
-                            len,
-                            kind: crate::object::PinSourceKind::ArrayU8,
-                        })
+                        let release_on_core = services.release_owned_buffer_on_core;
+                        let core_weak = std::sync::Arc::downgrade(ctx.core());
+                        let cleanup: crate::exec::call::transient_arena::PinCleanup =
+                            Box::new(move || {
+                                if let Some(core) = core_weak.upgrade() {
+                                    let _ = release_on_core(&core, ptr);
+                                }
+                            });
+                        ctx.exec().alloc_pinned_view(
+                            fid,
+                            crate::object::PinnedViewData {
+                                ptr,
+                                len,
+                                kind: crate::object::PinSourceKind::ArrayU8,
+                            },
+                            Value::Array(arr),
+                            Some(cleanup),
+                        )
                     }
                     other => {
                         let msg = format!(
@@ -1508,7 +1521,7 @@ unsafe extern "C" fn pin_op(
             }
             PinOpKind::UnpinPtr => match v {
                 Value::PinnedView { idx, frame_id } => {
-                    let view = match ctx.exec().pinned_view(idx, frame_id) {
+                    let view = match ctx.exec().release_pinned_view(idx, frame_id) {
                         Ok(pv) => pv,
                         Err(err) => return record_internal_error(ctx, err),
                     };
@@ -1793,10 +1806,15 @@ unsafe extern "C" fn invoke_cold_call(
                                 ComponentStatus::OK
                             }
                             Err(f) => {
-                                let _ = raised_into_status(ctx, f.raise(ctx, module, callee));
-                                let exc = ctx.exec().take_exception().unwrap_or(Value::Null);
-                                *out_outcome = AbiExecOutcome::thrown(val_to_abi(exc));
-                                ComponentStatus::OK
+                                let st = raised_into_status(ctx, f.raise(ctx, module, callee));
+                                if st == ComponentStatus::THROWN {
+                                    let exc = ctx.exec().take_exception().unwrap_or(Value::Null);
+                                    *out_outcome = AbiExecOutcome::thrown(val_to_abi(exc));
+                                    ComponentStatus::OK
+                                } else {
+                                    *out_outcome = AbiExecOutcome::INTERNAL_ERROR;
+                                    ComponentStatus::ERROR
+                                }
                             }
                         };
                     }
@@ -1832,10 +1850,15 @@ unsafe extern "C" fn invoke_cold_call(
                                 ComponentStatus::OK
                             }
                             Err(f) => {
-                                let _ = raised_into_status(ctx, f.raise(ctx, module, callee));
-                                let exc = ctx.exec().take_exception().unwrap_or(Value::Null);
-                                *out_outcome = AbiExecOutcome::thrown(val_to_abi(exc));
-                                ComponentStatus::OK
+                                let st = raised_into_status(ctx, f.raise(ctx, module, callee));
+                                if st == ComponentStatus::THROWN {
+                                    let exc = ctx.exec().take_exception().unwrap_or(Value::Null);
+                                    *out_outcome = AbiExecOutcome::thrown(val_to_abi(exc));
+                                    ComponentStatus::OK
+                                } else {
+                                    *out_outcome = AbiExecOutcome::INTERNAL_ERROR;
+                                    ComponentStatus::ERROR
+                                }
                             }
                         };
                     }

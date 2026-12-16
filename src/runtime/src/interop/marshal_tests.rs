@@ -132,3 +132,17 @@ fn str_marshal_empty_string_is_just_a_nul_byte() {
     let first = unsafe { *ptr };
     assert_eq!(first, 0, "empty CString starts with NUL");
 }
+
+#[test]
+fn str_with_multibyte_utf8_and_interior_nul_does_not_panic_on_truncation() {
+    use crate::interop::marshal::MarshalErr;
+    let mut a = arena();
+    // 11 3-byte Chinese chars (33 bytes) so byte 32 lands mid-codepoint, plus interior NUL.
+    let s = "一二三四五六七八九十甲\0尾";
+    let err = value_to_z42(&Value::Str(s.into()), &SigType::CStr, &mut a)
+        .expect_err("interior NUL rejected");
+    match err {
+        MarshalErr::InvalidMarshal(msg) => assert!(msg.contains("interior NUL"), "msg = {msg}"),
+        MarshalErr::Internal(e) => panic!("expected InvalidMarshal, got Internal: {e:#}"),
+    }
+}

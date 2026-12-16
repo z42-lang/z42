@@ -200,7 +200,11 @@ pub fn array_new<F: FnOnce() -> u32>(
     };
     let default = tp_prim.map(|p| p.zero).unwrap_or_else(|| default_value_for_tag(elem_tag));
     if let Some(frame_id) = stack {
-        return Ok(ctx.exec().alloc_stack_array(frame_id(), vec![default; n]));
+        return Ok(ctx.exec().alloc_typed_stack_array(
+            frame_id(),
+            bound.unwrap_or(element_type),
+            vec![default; n],
+        ));
     }
     // 默认值直接填进 GC 块，不经 `vec![default; n]` 中转。
     alloc(ArrayObj::alloc_filled(ctx.heap(), bound.unwrap_or(element_type), kind, n, default), || format!("array[{n}]"))
@@ -338,7 +342,7 @@ pub fn array_new_lit<F: FnOnce() -> u32>(
         ElemMode::Kind(k) => k,
     };
     if let Some(frame_id) = stack {
-        return Ok(ctx.exec().alloc_stack_array(frame_id(), elems.collect()));
+        return Ok(ctx.exec().alloc_typed_stack_array(frame_id(), element_type, elems.collect()));
     }
     alloc(ArrayObj::alloc_from_iter(ctx.heap(), element_type, kind, n, elems), || format!("array literal[{n}]"))
 }

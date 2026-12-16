@@ -223,8 +223,8 @@ impl TaskRuntime {
         let (task_obj, target_id) = Self::extract_task(task_val)?;
 
         // Fast path: check if already in a terminal state without allocating a WaitSlot!
-        if let Some(status) = self.tasks.observe_terminal(target_id) {
-            return Self::wait_result(Self::terminal_input(ctx, module, &task_obj, status));
+        if let Some((status, first_observer)) = self.tasks.observe_terminal_with_first(target_id) {
+            return Self::wait_result(Self::terminal_input(ctx, module, &task_obj, status, first_observer));
         }
 
         let slot_id = self.alloc_id();

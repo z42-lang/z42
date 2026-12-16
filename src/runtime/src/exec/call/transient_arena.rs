@@ -29,6 +29,7 @@
 //! arena is re-scanned as a root each collection.
 
 use crate::object::{PinnedViewData, RefKind, StructArrayElem, TypeDesc, Value};
+use smallvec::SmallVec;
 use std::sync::Arc;
 
 /// A live projection of a value struct stored outside the struct arena.
@@ -39,13 +40,24 @@ pub(crate) enum StructView {
 }
 use anyhow::Result;
 
-/// One transient payload. All are immutable after creation, so a `Value`
-/// handle sharing an entry (a cheap 8B copy) never observes a mutation.
+/// Frame-unwind cleanup for owned native buffers pinned via `PinPtr` when `UnpinPtr`
+/// is skipped (for example on exception or fatal unwind).
+pub(in crate::exec) type PinCleanup = Box<dyn FnOnce() + Send>;
+
+/// One transient payload. All are immutable after creation (except clearing a
+/// pin cleanup once `UnpinPtr` releases it), so a `Value` handle sharing an entry
+/// never observes a mutation of its target.
 pub(in crate::exec) enum TransientPayload {
     /// `Value::Ref` target descriptor (spec impl-ref-out-in-runtime).
     Ref(RefKind),
-    /// `Value::PinnedView` FFI view (raw ptr + len; no GC leaf).
-    PinView(PinnedViewData),
+    /// `Value::PinnedView` FFI view: keeps `owner` rooted across GC while the
+    /// pinned view lives in the frame, and runs `cleanup` on frame unwind if
+    /// `UnpinPtr` did not release an owned native buffer.
+    PinView {
+        data: PinnedViewData,
+        owner: Value,
+        cleanup: Option<PinCleanup>,
+    },
     /// `Value::StructRefHeap` — an array element or an inline class field.
     Struct(StructView),
 }
@@ -72,12 +84,20 @@ impl TransientArena {
         self.slots.len()
     }
 
-    /// LIFO free: drop every payload a frame allocated (called by `pop_frame`).
+    /// LIFO free: remove every payload a frame allocated (called by `pop_frame`)
+    /// and return any un-released pin cleanups so the caller can run them after
+    /// releasing the arena lock.
     #[inline]
-    pub(crate) fn truncate(&mut self, base: usize) {
+    pub(crate) fn truncate(&mut self, base: usize) -> SmallVec<[PinCleanup; 2]> {
+        let mut cleanups = SmallVec::new();
         if base < self.slots.len() {
-            self.slots.truncate(base);
+            for slot in self.slots.drain(base..) {
+                if let TransientPayload::PinView { cleanup: Some(c), .. } = slot.payload {
+                    cleanups.push(c);
+                }
+            }
         }
+        cleanups
     }
 
     /// Allocate a payload for `frame_id`; returns its arena index (paired with
@@ -111,9 +131,26 @@ impl TransientArena {
 
     pub(crate) fn pinned_view(&self, idx: u32, frame_id: u32) -> Result<PinnedViewData> {
         self.with(idx, frame_id, |payload| match payload {
-            TransientPayload::PinView(view) => Ok(view.clone()),
+            TransientPayload::PinView { data, .. } => Ok(data.clone()),
             _ => Err(stale_err(idx, frame_id)),
         })?
+    }
+
+    /// Mark a pinned view as explicitly released by `UnpinPtr`, disarming its
+    /// frame-unwind cleanup and returning the view metadata.
+    pub(crate) fn release_pinned_view(&mut self, idx: u32, frame_id: u32) -> Result<PinnedViewData> {
+        let slot = self.slots.get_mut(idx as usize)
+            .ok_or_else(|| stale_err(idx, frame_id))?;
+        if slot.frame_id != frame_id {
+            return Err(stale_err(idx, frame_id));
+        }
+        match &mut slot.payload {
+            TransientPayload::PinView { data, cleanup, .. } => {
+                *cleanup = None;
+                Ok(data.clone())
+            }
+            _ => Err(stale_err(idx, frame_id)),
+        }
     }
 
     /// Release the arena lock before touching the view's storage.
@@ -125,8 +162,8 @@ impl TransientArena {
     }
 
     /// GC root scan: visit every heap `Value` reachable from a live transient
-    /// payload (a `Ref`'s Array/Field target, a `StructRefHeap`'s backing array).
-    /// `Ref::Stack` / `PinView` hold no GC leaves.
+    /// payload (`Ref` targets, `StructRefHeap` backing storage, and `PinView`
+    /// owners such as pinned `Value::Str` / `Value::Array`).
     pub(crate) fn scan_roots(&self, visit: &mut dyn FnMut(&Value)) {
         for slot in &self.slots {
             match &slot.payload {
@@ -138,8 +175,18 @@ impl TransientArena {
                 }
                 TransientPayload::Struct(StructView::Element(e)) => visit(&Value::Array(e.arr)),
                 TransientPayload::Struct(StructView::Inline { owner, .. }) => visit(owner),
-                TransientPayload::Ref(RefKind::Stack { .. })
-                | TransientPayload::PinView(_) => {}
+                TransientPayload::PinView { owner, .. } => visit(owner),
+                TransientPayload::Ref(RefKind::Stack { .. }) => {}
+            }
+        }
+    }
+}
+
+impl Drop for TransientArena {
+    fn drop(&mut self) {
+        for slot in self.slots.drain(..) {
+            if let TransientPayload::PinView { cleanup: Some(c), .. } = slot.payload {
+                c();
             }
         }
     }

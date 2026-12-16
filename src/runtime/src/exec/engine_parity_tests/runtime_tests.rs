@@ -406,7 +406,7 @@ fn native_argument_failure_bypasses_managed_catches() {
             &abi_args,
         )
     };
-    assert_eq!(status, 1);
+    assert_eq!(status, 4);
     assert!(crate::exec::stack_guard::is_fatal(&vm));
     let Some(Value::Str(text)) = vm.exec().take_exception() else { panic!() };
     assert!(text.contains("undefined register %3"), "{text}");
@@ -503,7 +503,7 @@ fn fallback_internal_error_is_not_a_managed_throw() {
             AbiExecOutcome::INTERNAL_ERROR,
         )
     };
-    assert_eq!(status, 1);
+    assert_eq!(status, 4);
     assert!(crate::exec::stack_guard::is_fatal(&vm));
     assert!(matches!(abi_to_val(regs[0]), Value::I64(7)));
     let Some(Value::Str(text)) = vm.exec().take_exception() else { panic!() };
@@ -539,7 +539,7 @@ fn invalid_dispatch_targets_are_internal_but_null_calls_are_managed() {
                     jit_call_indirect(&mut frame, thread_handle(&vm), 1, register, &[], 0)
                 }
             };
-            assert_eq!(status, 1);
+            assert_eq!(status, if fatal { 4 } else { 1 });
             assert!(matches!(abi_to_val(frame.regs()[1]), Value::I64(42)));
             assert_eq!(
                 crate::exec::stack_guard::is_fatal(&vm),
@@ -579,7 +579,7 @@ fn jit_mk_clos_invalid_capture_is_internal_and_preserves_destination() {
             &[99],
         )
     };
-    assert_eq!(status, 1);
+    assert_eq!(status, 4);
     assert!(matches!(abi_to_val(frame.regs()[0]), Value::I64(42)));
     assert!(crate::exec::stack_guard::is_fatal(&vm));
     assert!(matches!(
@@ -645,7 +645,7 @@ fn jit_suspend_without_an_activation_discards_the_unowned_chain() {
     install(&vm, &module, default_config()).unwrap();
     let mut frame = TestFrame::new(2, &[val_to_abi(Value::I64(5)), val_to_abi(Value::Null)]);
     crate::exec::async_cont::push_yield_sentinel(&vm).unwrap();
-    assert_eq!(capture_pending_call(&vm, &mut frame, &suspend_op("__async_suspend")), 1);
+    assert_eq!(capture_pending_call(&vm, &mut frame, &suspend_op("__async_suspend")), 4);
     assert!(!vm.exec().has_async_cont());
     assert!(crate::exec::stack_guard::is_fatal(&vm));
 }

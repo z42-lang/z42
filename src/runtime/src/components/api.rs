@@ -76,8 +76,15 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
                 .ok_or_else(|| anyhow::anyhow!("baseline component does not provide BaselineEngineApi"))?;
             let code = components.execution_code(ExecutionRole::Baseline)
                 .ok_or_else(|| anyhow::anyhow!("baseline component has no code lease"))?;
+            let cfg = crate::vm::app_state::runtime_config(ctx);
+            let baseline_cfg = z42_abi::component::AbiBaselineConfig {
+                no_fusion: u8::from(cfg.no_fusion),
+                no_typed_fusion: u8::from(cfg.no_typed_fusion),
+                fusion_debug: u8::from(cfg.fusion_debug),
+                _pad: 0,
+            };
             ctx.core().exec().engines.retain_code(code);
-            ctx.core().exec().engines.register_baseline_engine(*lease, lease.context())?;
+            ctx.core().exec().engines.register_baseline_engine(*lease, lease.context(), baseline_cfg)?;
         }
         #[cfg(not(feature = "interp"))]
         {

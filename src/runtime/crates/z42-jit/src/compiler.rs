@@ -11,13 +11,26 @@ use crate::translate;
 
 /// Mutable Cranelift compilation state: compiles `IrFunction` to native code on demand.
 pub(crate) struct LazyCompiler {
-    jit: JITModule,
+    jit: std::mem::ManuallyDrop<JITModule>,
     helper_ids: HelperIds,
     layout: VmLayout,
     profile: bool,
     debug_promote: bool,
     #[cfg(test)]
     finalized: Vec<tests::Body>,
+}
+
+impl Drop for LazyCompiler {
+    fn drop(&mut self) {
+        // SAFETY: `LazyCompiler` is owned by `JitRuntime` and dropped only during
+        // `destroy_engine`, after no VM thread can execute code compiled by this module.
+        // `cranelift_jit::JITModule` does not unmap its executable pages on `Drop`;
+        // calling `free_memory()` prevents leaking RX mappings across VM lifecycles.
+        unsafe {
+            let jit = std::mem::ManuallyDrop::take(&mut self.jit);
+            jit.free_memory();
+        }
+    }
 }
 
 impl LazyCompiler {
@@ -47,7 +60,7 @@ impl LazyCompiler {
         let mut jit = JITModule::new(jit_builder);
         let helper_ids = declare_imports(&mut jit)?;
         Ok(Self {
-            jit,
+            jit: std::mem::ManuallyDrop::new(jit),
             helper_ids,
             layout,
             profile: config.profile != 0,

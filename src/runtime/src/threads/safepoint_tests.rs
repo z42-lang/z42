@@ -716,3 +716,62 @@ fn a_collection_during_a_native_park_retires_the_parked_claims() {
     to_worker.send(()).unwrap();
     worker.join().unwrap();
 }
+
+#[test]
+fn nested_native_park_guard_counts_thread_once_and_unparks_cleanly() {
+    let ctx = VmContext::new();
+    let threads = ctx.core().threads();
+    assert_eq!(threads.parked_mutator_count(), 0);
+    {
+        let _outer = NativeParkGuard::enter(&ctx);
+        assert_eq!(threads.parked_mutator_count(), 1);
+        {
+            let _inner = NativeParkGuard::enter(&ctx);
+            assert_eq!(threads.parked_mutator_count(), 1, "nested park must not double-count");
+            {
+                let _unpark = NativeUnparkGuard::exit(&ctx);
+                assert_eq!(threads.parked_mutator_count(), 0, "unpark must leave parked state completely");
+                let _s = ctx.heap().alloc_str("allocated while temporarily unparked");
+            }
+            assert_eq!(threads.parked_mutator_count(), 1, "dropping unpark restores parked state once");
+        }
+        assert_eq!(threads.parked_mutator_count(), 1, "inner drop keeps thread parked while outer is live");
+    }
+    assert_eq!(threads.parked_mutator_count(), 0, "outermost drop unparks thread");
+    let _s = ctx.heap().alloc_str("allocated after nested park ended");
+}
+
+#[test]
+fn losing_request_gc_pause_waits_for_active_collector_before_returning() {
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    let loser = VmContext::new();
+    let core = loser.core_arc();
+    let gc_finished = Arc::new(AtomicBool::new(false));
+    let gc_finished_winner = Arc::clone(&gc_finished);
+
+    // Winner thread claims the collector role and blocks in `Requested` until `loser` parks.
+    let winner_thread = std::thread::spawn(move || {
+        let winner = VmContext::new_with_core(core);
+        let guard = request_gc_pause(&winner).expect("winner thread must acquire collector guard");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        gc_finished_winner.store(true, Ordering::Release);
+        drop(guard);
+    });
+
+    // Wait until winner has transitioned phase to Requested.
+    let start = std::time::Instant::now();
+    while *loser.core().threads().gc_phase.lock() != GcPhase::Requested {
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "winner never requested pause");
+        std::thread::yield_now();
+    }
+
+    // Loser now calls request_gc_pause: it must park for the winner and only return None
+    // after winner finishes and drops GcPauseGuard.
+    let pause = request_gc_pause(&loser);
+    assert!(pause.is_none(), "losing thread must not acquire second collector guard");
+    assert!(
+        gc_finished.load(Ordering::Acquire),
+        "losing request_gc_pause must wait until the winning collection finishes"
+    );
+    winner_thread.join().unwrap();
+}

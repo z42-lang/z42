@@ -78,7 +78,7 @@ pub(crate) unsafe extern "C" fn jit_mk_clos(
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
         0
     } else {
-        1
+        super::status_to_jit_rc(st)
     }
 }
 
@@ -112,7 +112,7 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
         )
     };
     if st != ComponentStatus::OK {
-        return 1;
+        return super::status_to_jit_rc(st);
     }
 
     // Check whether the target requires boxed return / caller return slot / boxed arg coercion.
