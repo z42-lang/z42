@@ -235,6 +235,24 @@ public sealed class TypeChecker {
     internal int  _asyncConsumeResult;
     internal int  _shieldSeq;
     internal int  _taskSeq;
+    internal string[] _scopeVarStack;
+    internal int  _scopeVarDepth;
+    internal int  _scopeSeq;
+
+    internal void PushScopeVar(string name) {
+        if (this._scopeVarDepth == this._scopeVarStack.Length) {
+            string[] bigger = new string[this._scopeVarStack.Length * 2];
+            int i = 0;
+            while (i < this._scopeVarDepth) { bigger[i] = this._scopeVarStack[i]; i = i + 1; }
+            this._scopeVarStack = bigger;
+        }
+        this._scopeVarStack[this._scopeVarDepth] = name;
+        this._scopeVarDepth = this._scopeVarDepth + 1;
+    }
+
+    internal void PopScopeVar() {
+        if (this._scopeVarDepth > 0) { this._scopeVarDepth = this._scopeVarDepth - 1; }
+    }
 
     public TypeChecker(DiagnosticBag diags) {
         this._diags = diags;
@@ -245,6 +263,9 @@ public sealed class TypeChecker {
         this._asyncConsumeResult = 0;
         this._shieldSeq = 0;
         this._taskSeq = 0;
+        this._scopeVarStack = new string[4];
+        this._scopeVarDepth = 0;
+        this._scopeSeq = 0;
         this._loopDepth = 0;
         this._switchDepth = 0;
         this._lambdaActive = false;

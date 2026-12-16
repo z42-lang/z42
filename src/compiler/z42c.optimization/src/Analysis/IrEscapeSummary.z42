@@ -39,6 +39,10 @@ public sealed class IrEscapeSummary {
 
     // 模块入口：单调不动点算全模块参数逃逸摘要。
     public static ParamEscapeTable Compute(IrModule m) {
+        return IrEscapeSummary.Compute(m, IrNoSuspendTable.Compute(m));
+    }
+
+    public static ParamEscapeTable Compute(IrModule m, NoSuspendTable noSuspend) {
         ParamEscapeTable t = new ParamEscapeTable();
         // init：每个有体函数登记 bool[ParamCount]（全 false=乐观）。无体 stub（abstract/extern）与
         //   `[MethodImpl(NoInlining)]`（调用方当黑盒）**不登记** → Lookup 返回 null → 调用点保守全标。
@@ -61,7 +65,7 @@ public sealed class IrEscapeSummary {
                     if (pe != null) {
                         // markRefWriteback=false：摘要问「入参值是否逃逸」，参数槽被重新赋值与入参值无关
                         //（写回汇点只在 _markFunc 的本函数内判定里开，见 IrEscapeAnalysis Pass A′）。
-                        bool[] esc = IrEscapeAnalysis.ComputeEscapedRegs(m, f, t, false);
+                        bool[] esc = IrEscapeAnalysis.ComputeEscapedRegs(m, f, t, false, noSuspend);
                         int pi = 0;
                         while (pi < f.ParamCount) {
                             if (pi < esc.Length && esc[pi] && !pe[pi]) { pe[pi] = true; changed = true; }
