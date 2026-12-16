@@ -1,0 +1,10 @@
+namespace Demo.RefUnionApp;
+
+using Demo.RefUnion;
+
+union Other { Empty, Text(string) }
+
+void Main() {
+    var value = Other.Empty;
+    new Editor().Reset<int>(ref value, 1);
+}

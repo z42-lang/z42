@@ -109,6 +109,7 @@ pub(crate) unsafe fn exec_instr(
                     thread,
                     module,
                     plan.func,
+                    ir,
                     frame,
                     block_idx,
                     instr_idx,
@@ -141,6 +142,7 @@ pub(crate) unsafe fn exec_instr(
                     engine,
                     thread,
                     plan.func,
+                    ir,
                     frame,
                     block_idx,
                     instr_idx,
@@ -165,6 +167,7 @@ pub(crate) unsafe fn exec_instr(
                     thread,
                     module,
                     plan.func,
+                    ir,
                     frame,
                     block_idx,
                     instr_idx,
@@ -347,7 +350,10 @@ pub(crate) unsafe fn exec_instr(
                                                 )
                                             };
                                             if st == AbiTryStatus::Handled {
-                                                return apply_call_outcome(frame, dst, out);
+                                                return apply_call_outcome(
+                                                    engine, thread, plan.func, ir, frame,
+                                                    block_idx, instr_idx, dst, out,
+                                                );
                                             }
                                         }
                                     }
@@ -364,7 +370,10 @@ pub(crate) unsafe fn exec_instr(
                                             vs.linear_offset,
                                         )
                                     };
-                                    return apply_call_outcome(frame, dst, outcome);
+                                    return apply_call_outcome(
+                                        engine, thread, plan.func, ir, frame, block_idx,
+                                        instr_idx, dst, outcome,
+                                    );
                                 }
                             }
                         }
@@ -377,6 +386,7 @@ pub(crate) unsafe fn exec_instr(
                     thread,
                     module,
                     plan.func,
+                    ir,
                     frame,
                     block_idx,
                     instr_idx,

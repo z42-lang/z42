@@ -97,7 +97,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.builder.switch_to_block(done_blk);
                     return Ok(());
                 }
-                if name_str == "__async_suspend" || name_str == "__await_task" {
+                let is_legacy_capture = name_str == "__async_suspend" || name_str == "__await_task";
+                if is_legacy_capture {
                     self.spill_promoted_regs();
                 }
                 let d = self.ri(dst);
@@ -109,7 +110,11 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     &[self.frame_val, self.ctx_val, d, bid, np, nl, ap, al],
                 );
                 let ret = self.builder.inst_results(inst)[0];
-                self.check(ret);
+                if is_legacy_capture || name_str == "__sync_await" {
+                    self.check(ret);
+                } else {
+                    self.check_call_site(ret, dst);
+                }
             }
             IrInsn::CallNative { dst, site } => {
                 let IrAuxSite::CallNative {
@@ -203,7 +208,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     &[self.frame_val, self.ctx_val, d, c, ap, al, off_val],
                 );
                 let ret = self.builder.inst_results(inst)[0];
-                self.check(ret);
+                self.check_call_site(ret, dst);
                 emit_safepoint_check(
                     self.builder,
                     self.layout,
@@ -271,7 +276,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             )
         };
         let ret = self.builder.inst_results(inst)[0];
-        self.check(ret);
+        self.check_call_site(ret, dst);
         emit_safepoint_check(
             self.builder,
             self.layout,

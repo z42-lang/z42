@@ -1,0 +1,8 @@
+[project]
+name = "demo.refunionapp"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[dependencies]
+"demo.refunion" = "0.1.0"

@@ -171,15 +171,14 @@ impl SuspendLiveness {
     }
 }
 
-#[inline]
-pub(crate) fn is_suspend_builtin_name(name: &str) -> bool {
-    name == "__async_suspend" || name == "__await_task"
-}
 
 #[inline]
 fn suspend_dst(ins: &Instruction) -> Option<Reg> {
     match ins {
-        Instruction::Builtin(b) if is_suspend_builtin_name(&b.name) => Some(b.dst),
+        Instruction::Call(c) => Some(c.dst),
+        Instruction::VCall(v) => Some(v.dst),
+        Instruction::CallIndirect { dst, .. } => Some(*dst),
+        Instruction::Builtin(b) if b.name != "__sync_await" => Some(b.dst),
         _ => None,
     }
 }

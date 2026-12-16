@@ -4,7 +4,7 @@ use core::ffi::c_void;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::ir::IR_METHOD_FLAG_SRET;
+use z42_abi::ir::{IrAuxSite, IrFunction, IrInsn, IR_METHOD_FLAG_SRET};
 use z42_abi::types::{
     value_tag, AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind, AbiStr,
     AbiTierTargetKind, AbiTryStatus, AbiU32Span, AbiValue, FuncHandle, ModuleHandle, ThreadHandle,
@@ -19,8 +19,80 @@ use crate::runtime::{BaselineEngine, PreparedPlan};
 
 use super::{get_reg, StepResult};
 
+#[cold]
+#[inline(never)]
+pub(super) unsafe fn handle_call_suspended(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    caller_func: FuncHandle,
+    ir: &IrFunction,
+    frame: &mut InterpFrame,
+    block_idx: usize,
+    instr_idx: usize,
+    dst: u32,
+) -> StepResult {
+    let blocks = unsafe { ir.blocks() };
+    let insns = unsafe { ir.insns() };
+    let aux_sites = unsafe { ir.aux_sites() };
+    let next_is_legacy = blocks.get(block_idx).is_some_and(|blk| {
+        let next_local = instr_idx + 1;
+        if next_local >= blk.insns_len as usize {
+            return false;
+        }
+        let abs_idx = (blk.insns_start as usize) + next_local;
+        if let Some(IrInsn::Builtin { site, .. }) = insns.get(abs_idx) {
+            if let Some(IrAuxSite::Builtin { name, .. }) = aux_sites.get(*site as usize) {
+                let s = unsafe { name.as_str() };
+                return s == "__async_suspend" || s == "__sync_await";
+            }
+        }
+        false
+    });
+    if next_is_legacy {
+        if frame
+            .regs()
+            .get(dst as usize)
+            .is_none_or(|v| v.tag != value_tag::STRUCT_REF)
+        {
+            frame.set(dst, AbiValue::NULL);
+        }
+        return StepResult::Continue;
+    }
+    let st = unsafe {
+        (engine.services.frame.capture_suspend)(
+            thread,
+            caller_func,
+            block_idx as u32,
+            instr_idx as u32,
+            dst,
+            2,
+            core::ptr::null(),
+            0,
+            frame.regs().as_ptr(),
+            frame.regs().len(),
+            frame.native.method_type_args,
+        )
+    };
+    if st == ComponentStatus::SUSPENDED {
+        StepResult::Suspended
+    } else {
+        StepResult::InternalError
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 #[inline(always)]
-pub(super) fn apply_call_outcome(frame: &mut InterpFrame, dst: u32, outcome: AbiExecOutcome) -> StepResult {
+pub(super) fn apply_call_outcome(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    caller_func: FuncHandle,
+    ir: &IrFunction,
+    frame: &mut InterpFrame,
+    block_idx: usize,
+    instr_idx: usize,
+    dst: u32,
+    outcome: AbiExecOutcome,
+) -> StepResult {
     match outcome.kind {
         AbiOutcomeKind::ReturnedVoid => {
             frame.set(dst, AbiValue::NULL);
@@ -30,16 +102,9 @@ pub(super) fn apply_call_outcome(frame: &mut InterpFrame, dst: u32, outcome: Abi
             frame.set(dst, outcome.value);
             StepResult::Continue
         }
-        AbiOutcomeKind::Suspended => {
-            if frame
-                .regs()
-                .get(dst as usize)
-                .is_none_or(|v| v.tag != value_tag::STRUCT_REF)
-            {
-                frame.set(dst, AbiValue::NULL);
-            }
-            StepResult::Continue
-        }
+        AbiOutcomeKind::Suspended => unsafe {
+            handle_call_suspended(engine, thread, caller_func, ir, frame, block_idx, instr_idx, dst)
+        },
         AbiOutcomeKind::Thrown => StepResult::Thrown(outcome.value),
         AbiOutcomeKind::InternalError => StepResult::InternalError,
     }
@@ -52,6 +117,7 @@ pub(super) unsafe fn exec_call(
     thread: ThreadHandle,
     module: ModuleHandle,
     caller_func: FuncHandle,
+    ir: &IrFunction,
     frame: &mut InterpFrame,
     block_idx: usize,
     instr_idx: usize,
@@ -198,6 +264,13 @@ pub(super) unsafe fn exec_call(
                 frame.set(dst, out);
                 return StepResult::Continue;
             }
+            if st == ComponentStatus::SUSPENDED {
+                return unsafe {
+                    handle_call_suspended(
+                        engine, thread, caller_func, ir, frame, block_idx, instr_idx, dst,
+                    )
+                };
+            }
             return unsafe {
                 take_exception_or_fatal(engine, thread, caller_func, block_idx, instr_idx, st)
             };
@@ -231,7 +304,9 @@ pub(super) unsafe fn exec_call(
                     )
                 };
                 if st == AbiTryStatus::Handled {
-                    return apply_call_outcome(frame, dst, out);
+                    return apply_call_outcome(
+                        engine, thread, caller_func, ir, frame, block_idx, instr_idx, dst, out,
+                    );
                 }
             }
         }
@@ -249,7 +324,7 @@ pub(super) unsafe fn exec_call(
             linear_offset,
         )
     };
-    apply_call_outcome(frame, dst, outcome)
+    apply_call_outcome(engine, thread, caller_func, ir, frame, block_idx, instr_idx, dst, outcome)
 }
 
 #[cold]
@@ -286,6 +361,7 @@ pub(super) unsafe fn exec_builtin(
     engine: &BaselineEngine,
     thread: ThreadHandle,
     func: FuncHandle,
+    ir: &IrFunction,
     frame: &mut InterpFrame,
     block_idx: usize,
     instr_idx: usize,
@@ -371,6 +447,14 @@ pub(super) unsafe fn exec_builtin(
             };
         }
         StepResult::Continue
+    } else if rc == 2 {
+        if name_str == "__await_task" || name_str == "__async_suspend" {
+            StepResult::Suspended
+        } else {
+            unsafe {
+                handle_call_suspended(engine, thread, func, ir, frame, block_idx, instr_idx, dst)
+            }
+        }
     } else {
         unsafe { frame_call_failed(engine, thread, func, block_idx, instr_idx, rc) }
     }
@@ -383,6 +467,7 @@ pub(super) unsafe fn exec_call_indirect(
     thread: ThreadHandle,
     module: ModuleHandle,
     caller_func: FuncHandle,
+    ir: &IrFunction,
     frame: &mut InterpFrame,
     block_idx: usize,
     instr_idx: usize,
@@ -426,7 +511,9 @@ pub(super) unsafe fn exec_call_indirect(
                             linear_offset,
                         )
                     };
-                    return apply_call_outcome(frame, dst, outcome);
+                    return apply_call_outcome(
+                        engine, thread, caller_func, ir, frame, block_idx, instr_idx, dst, outcome,
+                    );
                 }
             }
         }
@@ -482,7 +569,17 @@ pub(super) unsafe fn exec_call_indirect(
         };
     }
     if handled != 0 {
-        return apply_call_outcome(frame, dst, boxed_outcome);
+        return apply_call_outcome(
+            engine,
+            thread,
+            caller_func,
+            ir,
+            frame,
+            block_idx,
+            instr_idx,
+            dst,
+            boxed_outcome,
+        );
     }
 
     if unsafe { engine.services.has_optimizing_engine(thread) } {
@@ -519,7 +616,9 @@ pub(super) unsafe fn exec_call_indirect(
                 )
             };
             if st == AbiTryStatus::Handled {
-                return apply_call_outcome(frame, dst, out);
+                return apply_call_outcome(
+                    engine, thread, caller_func, ir, frame, block_idx, instr_idx, dst, out,
+                );
             }
         }
     }
@@ -565,7 +664,7 @@ pub(super) unsafe fn exec_call_indirect(
             )
         }
     };
-    apply_call_outcome(frame, dst, outcome)
+    apply_call_outcome(engine, thread, caller_func, ir, frame, block_idx, instr_idx, dst, outcome)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -619,6 +718,7 @@ pub(super) unsafe fn exec_vcall_slow(
     thread: ThreadHandle,
     module: ModuleHandle,
     caller_func: FuncHandle,
+    ir: &IrFunction,
     frame: &mut InterpFrame,
     block_idx: usize,
     instr_idx: usize,
@@ -677,6 +777,9 @@ pub(super) unsafe fn exec_vcall_slow(
     };
     match rc {
         0 => StepResult::Continue,
+        2 => unsafe {
+            handle_call_suspended(engine, thread, caller_func, ir, frame, block_idx, instr_idx, dst)
+        },
         3 => {
             let Some(target_plan) = (unsafe { engine.plan_of(thread, module, callee) }) else {
                 unsafe {
@@ -705,7 +808,9 @@ pub(super) unsafe fn exec_vcall_slow(
                     u32::MAX,
                 )
             };
-            apply_call_outcome(frame, dst, outcome)
+            apply_call_outcome(
+                engine, thread, caller_func, ir, frame, block_idx, instr_idx, dst, outcome,
+            )
         }
         other => unsafe { frame_call_failed(engine, thread, caller_func, block_idx, instr_idx, other) },
     }

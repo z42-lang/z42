@@ -11,3 +11,29 @@ public class Editor {
     public void Clear(ref Wide value) { value = Wide.Empty; }
     public void Replace(ref Choice<string> value, string text) { value = Choice<string>.Some(text); }
 }
+
+public T Record<T>(ref Small dst, T result) {
+    dst = Small.Id(7);
+    return result;
+}
+
+public class Writer {
+    public static T Write<T>(ref Choice<string> dst, string text, T result) {
+        dst = Choice<string>.Some(text);
+        return result;
+    }
+
+    public T Reset<T>(ref Wide dst, T result) {
+        dst = Wide.Empty;
+        return result;
+    }
+}
+
+public Wide Snapshot<T>(Wide before, ref Wide dst, T tag) {
+    dst = Wide.Empty;
+    return before;
+}
+
+public void Store<T>(Wide[] items, Wide value, T tag) {
+    items[0] = value;
+}
