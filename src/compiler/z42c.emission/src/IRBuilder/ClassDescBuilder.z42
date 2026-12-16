@@ -478,17 +478,7 @@ public sealed partial class ClassDescBuilder {
             cd2.ObjRefOffsets = ol.RefLeafOffsets; cd2.ObjRefKinds = ol.RefLeafKinds; cd2.ObjRefCount = ol.RefLeafCount;
         }
         // TypeParams + constraint bundles（zbc L3-G1/G3a）
-        if (c.TypeParams.Count > 0) {
-            cd2.TypeParams = c.TypeParams.Names;
-            cd2.TypeParamCount = c.TypeParams.Count;
-            SymbolTable st = this._scope();
-            ConstraintSet cs = null;
-            if (st != null) {
-                string ck = st.ClassConstraintKey(this._g.Ns, c.Name, c.TypeParams.Count);
-                if (st.HasConstraints(ck)) { cs = st.GetConstraints(ck); }
-            }
-            cd2.TypeParamConstraints = this._constraintDescs(cs, c.TypeParams.Count);
-        }
+        this.AttachTypeParams(cd2, c.Name, c.TypeParams);
         // 类侧关联类型绑定（zbc 1.42，assoc-type-crosspkg）：`class IntBag : IEnum { type Item = int; }`
         // → TYPE 统一 assoc 块，类写 (Item, int)。从语义 Z42ClassType 取（MemberCollector._fillClass 已填），
         // 供跨包 ImportedSymbolLoader 恢复 AssocBinding、删 ConstraintChecker 使用点 IsImported 守卫。
@@ -515,6 +505,20 @@ public sealed partial class ClassDescBuilder {
         }
         cd.IfaceSlotKeys = keys; cd.IfaceSlotImpls = impls; cd.IfaceSlotCount = n;
         cd.Flags2 = cd.Flags2 | 2;
+    }
+
+    internal void AttachTypeParams(IrClassDesc desc, string name, TypeParamList parameters) {
+        if (parameters.Count > 0) {
+            desc.TypeParams = parameters.Names;
+            desc.TypeParamCount = parameters.Count;
+            SymbolTable st = this._scope();
+            ConstraintSet cs = null;
+            if (st != null) {
+                string ck = st.ClassConstraintKey(this._g.Ns, name, parameters.Count);
+                if (st.HasConstraints(ck)) { cs = st.GetConstraints(ck); }
+            }
+            desc.TypeParamConstraints = this._constraintDescs(cs, parameters.Count);
+        }
     }
 
     // ConstraintSet（语义侧，八类承载）→ IrConstraintDesc[]（IR 侧，与 zbc flag 位一一对应）。

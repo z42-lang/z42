@@ -1,0 +1,4 @@
+namespace Demo.GenericContract;
+
+public union Outcome<T, E> { Empty, Ok(T value), Err(E error) }
+public union RefValue<T> where T : class { Missing, Some(T) }

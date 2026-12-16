@@ -1,0 +1,8 @@
+[project]
+name = "demo.genericunionapp"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[dependencies]
+"demo.genericunioncontract" = "0.1.0"

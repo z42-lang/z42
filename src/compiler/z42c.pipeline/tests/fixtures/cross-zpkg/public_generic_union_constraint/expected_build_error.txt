@@ -1,0 +1,1 @@
+E0402: type argument `Int32` for `T` does not satisfy constraint `class` on `RefValue`

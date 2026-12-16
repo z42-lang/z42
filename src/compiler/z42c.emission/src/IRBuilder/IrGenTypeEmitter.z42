@@ -21,10 +21,14 @@ public sealed class IrGenTypeEmitter {
     }
 
     internal void EmitUnion(UnionDecl decl) {
-        string name = this._g._q(decl.Name);
+        string key = decl.Name;
+        if (decl.TypeParams.Count > 0 && this._model.Symbols.MultiArityNames.ContainsKey(key)) {
+            key = key + "$" + decl.TypeParams.Count.ToString();
+        }
+        string name = this._g._q(key);
         var owner = this._model.Symbols.ClassesByFqn.Get(name) as Z42ClassType;
         if (owner == null) { return; }
-        if (owner.Visibility == "public" && owner.GenericParamCount == 0) { this._emitPublicUnion(owner, decl); }
+        if (owner.Visibility == "public") { this._emitPublicUnion(owner, decl); }
         UnionStorageLayout layout = owner.UnionStorage;
         if (layout == null || !layout.SupportsInlineStorage()) { return; }
         IrClassDesc storage = layout.ReferenceCount > 0 || layout.Size <= 8
@@ -44,6 +48,7 @@ public sealed class IrGenTypeEmitter {
             branches[branch.Tag] = new IrUnionCaseSignature(branch.Name, signature.ParamNames, types);
         }
         var nominal = new IrClassDesc(owner.Fqn(), false, "", new IrFieldDesc[0], 0);
+        this._g._classDescB.AttachTypeParams(nominal, decl.Name, decl.TypeParams);
         nominal.Flags = 6;
         nominal.Visibility = DeclFacts.classVisCode(decl.ModFlags, false);
         nominal.Attrs = new IrAttrRef[] { IrUnionSignature.Encode(branches) };
