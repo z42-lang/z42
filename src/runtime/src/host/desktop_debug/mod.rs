@@ -206,6 +206,16 @@ impl<W: Write> Adapter<W> {
             "setBreakpoints" => self.set_breakpoints(arguments),
             "setExceptionBreakpoints" => Ok(json!({ "breakpoints": [] })),
             "threads" => self.list_threads(),
+            "z42/tasks" => {
+                let scheduler = self.session()?.scheduler.upgrade().context("target exited")?;
+                let (rows, truncated) = scheduler.debug_tasks(1024);
+                let tasks: Vec<_> = rows.iter().map(|task| json!({
+                    "id": task.id.to_string(), "scopeId": task.scope_id.to_string(),
+                    "state": task.state, "cancelRequested": task.cancel_requested,
+                    "waiters": task.waiters,
+                })).collect();
+                Ok(json!({ "tasks": tasks, "truncated": truncated }))
+            }
             "stackTrace" => self.stack(arguments),
             "scopes" => self.scopes(arguments),
             "variables" => self.variables(arguments),
@@ -311,7 +321,11 @@ impl<W: Write> Adapter<W> {
         let mut threads = Vec::with_capacity(active.len());
         for thread in active {
             let id = self.thread_id(thread)?;
-            threads.push(json!({ "id": id, "name": format!("z42 thread {id}") }));
+            let mut name = format!("z42 thread {id}");
+            if let Some(task) = self.stops.get(&id).and_then(|s| s.stop.task_id()) {
+                name.push_str(&format!(" (task {task})"));
+            }
+            threads.push(json!({ "id": id, "name": name }));
         }
         Ok(json!({ "threads": threads }))
     }
@@ -332,11 +346,13 @@ impl<W: Write> Adapter<W> {
             self.next_frame = first_frame
                 .checked_add(count)
                 .context("debug frame identifiers exhausted")?;
+            let mut body = json!({ "reason": reason, "threadId": id, "allThreadsStopped": false });
+            if let Some(task) = stop.task_id() {
+                body["description"] = json!(format!("{reason} in task {task}"));
+                body["z42TaskId"] = json!(task.to_string());
+            }
             self.stops.insert(id, Stopped { stop, first_frame });
-            self.output.event(
-                "stopped",
-                json!({ "reason": reason, "threadId": id, "allThreadsStopped": false }),
-            )?;
+            self.output.event("stopped", body)?;
         }
         Ok(())
     }

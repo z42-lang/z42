@@ -85,6 +85,20 @@ JsonValue CheckStop(DapClient client, string reason, int line) {
     var threads = client.Request("threads", "{}").Get("threads");
     Verify(threads.At(0).Get("id").AsLong().ToString() == thread, "stopped thread is missing");
     var stack = client.Request("stackTrace", "{\"threadId\":" + thread + "}").Get("stackFrames");
+    string task = stopped.Get("z42TaskId").AsString();
+    var tasks = client.Request("z42/tasks", "{}").Get("tasks");
+    bool found = false;
+    for (int i = 0; i < tasks.Length(); i++) {
+        if (tasks.At(i).Get("id").AsString() == task) {
+            found = tasks.At(i).Get("state").AsString() == "running";
+        }
+    }
+    Verify(found, "missing stopped task in scheduler snapshot");
+    bool parent = false;
+    for (int i = 0; i < stack.Length(); i++) {
+        if (stack.At(i).Get("name").AsString().Contains("AsyncParent")) { parent = true; }
+    }
+    Verify(parent, "missing suspended parent: " + JsonValue.Stringify(stack));
     var frame = stack.At(0);
     var path = frame.Get("source").Get("path").AsString().Replace("\\", "/");
     Verify(path.EndsWith("/src/second/Value.z42"), "stopped in the wrong same-named file: " + path);

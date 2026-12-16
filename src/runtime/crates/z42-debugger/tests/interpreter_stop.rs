@@ -288,9 +288,13 @@ fn dropping_session_resumes_all_workers_and_disarms_later_breakpoints() {
         let second = session.wait_for_stop(TIMEOUT).unwrap();
         assert_eq!(first.stack()[0].line, 10);
         assert_eq!(second.stack()[0].line, 10);
+        assert_ne!(first.thread_id(), second.thread_id());
+        assert_eq!(first.task_id(), None);
+        let stepping = first.thread_id();
         first.step(StepMode::Into);
         let next = session.wait_for_stop(TIMEOUT).unwrap();
         assert_eq!(next.stack()[0].line, 11);
+        assert_eq!(next.thread_id(), stepping);
         drop(session);
         assert!(!debugger_backend(&owner).unwrap().is_enabled());
         for worker in workers {

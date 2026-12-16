@@ -104,6 +104,23 @@ impl<V> ShardedTable<V> {
         }
     }
 
+    /// Copy scalar debugger data under one shard lock at a time. No heap
+    /// access, serialization or cross-shard consistency is required here.
+    #[cfg(feature = "desktop-debugger")]
+    pub(super) fn debug_rows<T>(&self, limit: usize, copy: impl Fn(u64, &V) -> T) -> (Vec<T>, bool) {
+        let mut rows = Vec::new();
+        for shard in self.shards.iter() {
+            let guard = shard.lock();
+            for (&id, value) in guard.iter() {
+                if rows.len() == limit {
+                    return (rows, true);
+                }
+                rows.push(copy(id, value));
+            }
+        }
+        (rows, false)
+    }
+
     pub(crate) fn collect_ids(&self, mut pred: impl FnMut(&V) -> bool) -> Vec<u64> {
         let mut out = Vec::new();
         for shard in self.shards.iter() {
