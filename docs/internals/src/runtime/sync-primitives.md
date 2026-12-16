@@ -20,8 +20,7 @@ static 字段、各线程帧寄存器和几个 arena，**看不见这些容器**
 | 数组 | `panic: ArrRef::borrow: generation mismatch — use-after-finalize` |
 
 这正是多线程代码里「本该有值处读到 `Null`」（`VCall: expected object, got Null`、`BrCond expects bool, got Null`）
-的一类成因：`z42.net` 的 `HttpServer.ServeWithPool` 经 `Channel<TcpClient>` 把连接交给工作线程，
-在队列里等待的 `TcpClient` 就处在无根状态。
+的一类成因：一旦 `Channel<T>` 在工作线程或任务间移交对象，队列里等待的托管对象就会处在无根状态。
 
 同类问题还有 `Thread.Start` 捕获的环境在 spawn 窗口里没有根（#617）。两者形状相同——
 **原生代码持有 `Value`，却不在根集里**。
@@ -245,7 +244,7 @@ O(1) 的 z42 片段，持有者通常转眼就释放，而 park 一次要拿全�
 锁类原语明显变快（旧实现每次加锁要跨 3 次 builtin 并在线程局部 map 里簿记守卫）。**跨线程高频争用的
 Channel 变慢**：旧实现底下是 `std::sync::mpsc`，生产者和消费者几乎不互相阻塞；新实现两者争同一个 Monitor。
 `enter` 加自旋前是 2.15 倍，加后 1.60 倍；再给 `Wait` 加自旋没有可测收益（已回退）。按每次操作折算约多 0.7 µs，
-对以 I/O 为主的使用方（如 `HttpServer.ServeWithPool`）可以忽略；若将来出现吞吐敏感的场景，方向是给 Channel
+对以 I/O 为主的使用方可以忽略；若将来出现吞吐敏感的场景，方向是给 Channel
 单独做无锁快路径，而不是退回把值存进原生容器。
 
 ## 测试

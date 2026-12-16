@@ -1,0 +1,31 @@
+using Std.IO;
+using Std.Threading;
+
+async void StreamNumbers() {
+    var ch = new Channel<int>(2);
+    using var scope = Task.Scope();
+    scope.Spawn(async () => {
+        for (int i = 1; i <= 3; i++) {
+            await ch.Send(i * 10);
+        }
+        ch.Close();
+    });
+
+    foreach (int value in ch) {
+        Console.WriteLine($"收到：{value}");
+    }
+}
+
+async void CheckTimeout() {
+    try {
+        using var _ = Task.Timeout(30);
+        await Task.Delay(500);
+    } catch (TimeoutException) {
+        Console.WriteLine("已按超时取消");
+    }
+}
+
+void Main() {
+    sync StreamNumbers();
+    sync CheckTimeout();
+}

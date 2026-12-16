@@ -1,14 +1,13 @@
 # 并发与异步（AsyncRuntime2）
 
-> 代码：`src/runtime/src/exec/task_sched/`、`src/runtime/src/corelib/core/task.rs`、`src/runtime/src/threads/`、`src/runtime/src/exec/async_cont.rs`、`src/runtime/src/object/continuation.rs`、`src/runtime/src/corelib/core/threading.rs`、`src/runtime/src/corelib/core/monitor.rs`、`src/libraries/z42.threading/`
+> 代码：`src/runtime/src/exec/task_sched/`、`src/runtime/src/exec/io_reactor.rs`、`src/runtime/src/pal/io.rs`、`src/runtime/src/corelib/core/task.rs`、`src/runtime/src/threads/`、`src/runtime/src/exec/async_cont.rs`、`src/runtime/src/object/continuation.rs`、`src/runtime/src/corelib/core/threading.rs`、`src/runtime/src/corelib/core/monitor.rs`、`src/libraries/z42.threading/`
 > 相关：[VM 总体架构](vm-architecture.md) · [JIT 后端](jit-design.md) · [同步原语](sync-primitives.md) · [GC 子系统](gc.md) · [逃逸分析](escape-analysis.md)
-> 状态：M0、M1 已落地。M2 已接入本地任务调度、结构化作用域与取消。计划在 M3 接入多核调度与非阻塞 Reactor。
 
-z42 的并发分两层：已落地的 **OS 线程 + 托管同步原语**，以及面向高并发 I/O 的 **改良版 `AsyncRuntime2` 异步机制**（运行时按需捕获 `Continuation` 堆链、同物理调用 ABI、显式 `async`/`await`/`sync`、结构化并发与任务树取消）。
+z42 的并发分两层：**OS 线程 + 同步内存锁 / 无锁原子**，以及面向高并发 I/O 的 **`AsyncRuntime2` 异步机制**（运行时按需捕获 `Continuation` 堆链、同物理调用 ABI、显式 `async`/`await`/`sync`、M:N Work-Stealing 调度器、PAL 非阻塞 Reactor、结构化并发与任务树取消）。
 
 ---
 
-JIT 的挂起捕获统一由 Core 的 `DispatchService::call_builtin`（`src/runtime/src/exec/services/dispatch.rs`）完成，在 `__async_suspend` / `__await_task` 挂起时调用共享 `async_cont::capture_frame` 并向 `z42-jit` 返回 `ComponentStatus::SUSPENDED`（对应机器码 `JIT_STATUS_SUSPEND = 2`）。共享捕获逻辑不依赖 JIT 帧类型，恢复仍经基线引擎执行。
+JIT 的挂起捕获统一由 Core 的 `DispatchService::call_builtin`（`src/runtime/src/exec/services/dispatch.rs`）完成，在 `__async_suspend` / `__await_task` 挂起时调用共享 `async_cont::capture_frame` 并向 `z42-jit` 返回 `ComponentStatus::SUSPENDED`（对应机器码 `JIT_STATUS_SUSPEND = 2`）。Cranelift 后端为含挂起点的函数生成原生 `resume_entry` 跳转表，恢复时直接写回活跃寄存器（2C 寄存器提升 + 内联拷贝），并在对应挂起点继续执行机器码；无 JIT 编译产物时回退至基线解释器恢复。
 
 ### 跨线程等待与调度公平性
 
@@ -180,24 +179,20 @@ sequenceDiagram
 
 ### 调度器、PAL Reactor、反射与可观测性
 
-- **PAL Reactor 与阻塞池**：在 `src/runtime/src/pal/` 新增 `pal/io.rs`（`sys/unix` 封装 `kqueue`/`epoll`，`sys/windows` 封装 `IOCP`，`sys/wasm` 对接宿主回调），非阻塞 TCP/UDP/TLS 与单调时间轮统一接入；CPU 重活与同步阻塞调用经 `Task.RunBlocking` 投递独立阻塞线程池；若异步 worker 线程因嵌套同步函数进入 `sync` 阻塞，调度器自动唤醒补偿 worker。`Monitor` 的持有者身份从 `ThreadId` 扩展为 `ExecOwner`（`OsThread | Task`），使 `Mutex<T>` / `RwLock<T>` / `Channel<T>` 在 OS 线程与异步任务间双向互通。
-- **宿主 C ABI、REPL 与反射**：`z42_host_invoke` 调 `async` 入口默认 `block_on` 兼容既有宿主，新增非阻塞 `z42_host_poll(vm, budget)` 服务游戏主循环与 `wasm32`；REPL 顶层支持直写 `await`；`MethodInfo` 新增 `IsAsync` 与 `InvokeAsync`（同步 `Invoke` 自动 `BlockOn` 解包），`z42.harness` 支持 `[Test] async void`。
-- **可观测性**：`exception.rs` 的 `populate_stack_trace` 在活跃帧之后沿当前任务的 `Continuation.next` 链拼接完整异步栈，跨子任务重抛时追加分隔行与父任务栈；采样 Profiler 同步遍历 `Continuation` 链输出不断裂火焰图；`RuntimeCounters` 统计 `async_suspensions`、`tasks_spawned`、`carrier_compensations`，`Z42_TASK_DUMP` 导出在途挂起任务。
+- **M:N 调度器、PAL Reactor 与阻塞池**：
+  - `WorkerPool` 按 `Z42_ASYNC_WORKERS` 维护多核载体工作线程与每线程无锁 Chase-Lev 工作窃取队列，并在量子边界批量将本地就绪任务发布到共享窃取结构、过滤已终止或已取消任务；同步桥接阻塞异步载体线程时自动唤醒补偿 worker。
+  - `src/runtime/src/pal/io.rs` 提供跨平台就绪式 Reactor（`sys/unix` 封装 `kqueue` / `epoll`，`sys/windows` 封装 `IOCP`，`sys/wasm` 对接宿主回调），统一驱动非阻塞 TCP / UDP 与单调时间轮。
+  - `BlockingPool`（上限由 `Z42_BLOCKING_MAX_THREADS` 控制）负责 `Task.RunBlocking`、文件流、DNS 与 TLS 阻塞卸载。
+  - `Monitor` 的持有者身份扩展为 `ExecOwner`（`OsThread | Task`），使 `Channel<T>`、`Semaphore` 与 `Selector` 在 OS 线程和异步任务间双向互通。
+- **宿主 C ABI、REPL 与反射**：`z42_host_invoke` 调 `async` 入口默认 `block_on` 兼容既有宿主，提供非阻塞 `z42_host_poll(vm, budget)` 服务游戏主循环与 `wasm32`；REPL 顶层支持直写 `await`；`MethodInfo` 提供 `IsAsync` 与 `InvokeAsync`（同步 `Invoke` 自动 `BlockOn` 解包），`z42.harness` 支持 `[Test] async void`。
+- **可观测性**：`exception.rs` 的 `populate_stack_trace` 在活跃帧之后沿当前任务的 `Continuation.next` 链拼接完整异步栈，跨子任务重抛时追加分隔行与父任务栈；采样 Profiler 遍历 `Continuation` 链输出不断裂火焰图；`RuntimeCounters` 统计 `async_suspensions`、`tasks_spawned`、`work_steals` 与 `carrier_compensations`，`Z42_TASK_DUMP` 导出在途挂起任务。
 
 ---
 
-### 标准库边界与分阶段路线
+### 标准库边界
 
-- **保持同步**：`Std.IDisposable`、`IEnumerable<T>` / `IEnumerator<T>`、`Stream.Close`/`Dispose`（TLS 优雅关闭改显式 `await tls.Shutdown()`）、`z42.core` 的 `File.*` 静态一次性 Vfs 辅助、`MemoryStream` / `StringReader` / `StringWriter`（单调收窄覆写）、`event` 与多播委托、非阻塞 `Try*` 方法。
-- **升级为 `async`**：`Stream.Read`/`Write`/`Flush`、`StreamReader`、`BinaryReader`、`JsonValue.ParseStream`、`z42.net` 全系网络 I/O、`Mutex`/`RwLock`/`Channel` 的等待型方法。
-
-| 阶段 | 范围 |
-|---|---|
-| **M0** | `Std.OperationCanceledException`、`AggregateException(Exception[])`、`Stream : IDisposable`、内建 `[MustDispose]` 编译期检查与 `$MustDispose` 跨包哨兵 |
-| **M1** | `async`/`await`/`sync` 前端绑定、单调收窄与透传收窄、泛型重载前置统一、`using`/`foreach` 异步形状、优化管线挂起屏障、CFG 惰性存活位图、Interp/JIT `status = 2` + `Continuation` 捕获恢复、异步 `StackTrace`、`MethodInfo.InvokeAsync`、REPL 顶层 `await` |
-| **M2** | `Task` / `Task<T>` / `TaskScope` / `ScopeGuard` / `TaskLocal<T>` / `TaskPromise<T>` / `TaskEachSequence<T>`、四象限组合子与临时任务降级、Queued Start 本地队列、`CancelNode` 树与 `Task.Timeout`、Task-aware `Monitor`、`Selector`、`[Test] async` |
-| **M3** | `pal/io.rs` Reactor、非阻塞网络与时间轮、Work-Stealing 多核池、`RunBlocking` 卸载池、`sync` 补偿线程、`z42_host_poll`、异步火焰图与 `Z42_TASK_DUMP` |
-| **M4** | `z42.io` / `z42.net` / `z42.threading` 签名升级与三本书参考/学习文档同步 |
+- **保持同步**：`Std.IDisposable`、`IEnumerable<T>` / `IEnumerator<T>`、`Stream.Close` / `Dispose`、`z42.core` 的 `File.*` 静态一次性 Vfs 辅助、`MemoryStream` / `StringReader` / `StringWriter`（单调收窄覆写）、短内存临界区锁 `Mutex<T>` / `RwLock<T>`、`event` 与多播委托、非阻塞 `Try*` 方法。
+- **异步（`async`）**：`Stream` / `FileStream` / `BufferedStream` / `TextReader` / `TextWriter` / `StreamReader` / `StreamWriter` / `BinaryReader` / `BinaryWriter`、`z42.net` 全系网络 I/O（TCP / UDP / TLS / DNS / HTTP / WebSocket）、无界等待与并发门控原语 `Channel<T>`（含 `foreach`）与 `Semaphore`（含 `[MustDispose]` `Acquire()` 守卫）。
 
 ---
 
@@ -208,13 +203,13 @@ sequenceDiagram
 工作线程不能异步挂起，发生挂起时先撤销等待，再尝试构造 `InvalidOperationException`。
 若构造失败或 VM 已有致命错误，保留首个致命诊断并将任务置为失败，避免任务永久等待。正常调度的挂起仍由续体处理。
 
-M2 的 `TaskRuntime` 使用载体本地就绪队列启动子任务，使用共享队列接收跨线程唤醒。两队列各自先进先出，本地优先。`ReadyQueue` 在共享队列锁下复查等待条件并进入条件变量等待。任务或等待槽的发布方先释放分片锁，再经共享队列锁同步并通知驱动，避免检查到休眠之间漏掉通知。任务先写托管结果或异常，再发布终态并唤醒等待者。`RunBlocking` 目前每次调用创建一条 OS 工作线程，并在托管回调退栈后保持活动堆，供结果装箱使用。M3 将接入独立阻塞线程池。
+`TaskRuntime` 结合载体线程本地就绪队列（LIFO `local_runnext` + FIFO 本地队列）、跨线程 Work-Stealing 窃取队列与全局溢出队列完成多核调度；量子结束时按批次向可窃取队列发布剩余本地任务并跳过已终止或已取消条目。`ReadyQueue` 在锁下复查等待条件并进入条件变量等待，任务或等待槽的发布方先释放分片锁再唤醒驱动，避免检查到休眠之间漏通知。`Task.RunBlocking` 投递至弹性 `BlockingPool` 复用工作线程，并在托管回调退栈后保持活动堆供结果装箱使用。
 
 定时队列和回调目标属于同一调度器。等待、延时、选择器与 `CancelAfter` 入口从同一份 `Arc<TaskRuntime>` 借用队列，调用方不能另传回调目标。定时驱动只依赖 `TimerTarget`，首次启动后台线程时保存目标的弱引用。后台线程和同步轮询均在队列锁内按截止时间、登记序号取出到期批次，释放锁后再交付。调度器关闭时清空队列，唤醒工作线程并拒绝新登记。
 
 `Thread` 与 `Task.RunBlocking` 的工作线程共享父线程的 VM 堆。启动方在闭包仍可达时生成一次冻结环境快照，用独立于 ABI 调用帧的持久根保活。工作线程注册后经根句柄读取快照，零捕获函数不传环境。线程启动失败、异常退出和正常返回都由守卫释放根。
 
-`Selector` 先读取各分支的通知纪元，再尝试认领并按原纪元订阅。通道的无状态变化探测只释放锁，避免选择器自己的探测使纪元失效并阻碍调度器运行待执行的生产者。普通通道、互斥锁和读写锁的阻塞方法仍使用 OS 等待，异步签名升级归 M4。
+`Selector` 先读取各分支的通知纪元，再尝试认领并按原纪元订阅。通道的无状态变化探测只释放锁，避免选择器自己的探测使纪元失效并阻碍调度器运行待执行的生产者。`Channel<T>` 与 `Semaphore` 通过 Task-aware `Monitor` 异步挂起等待；`Mutex<T>` 与 `RwLock<T>` 保持同步以服务短内存临界区并避免调用方着色。
 
 `WaitRegistry` 管理等待槽的登记、挂起、唤醒与移除。先唤醒时，执行驱动在退栈后将任务放回本地队列。先挂起时，只有胜出的通知方将任务放入全局队列。根驱动在分片锁内检查等待结果。已完成或已移除的槽均视为就绪，根任务无需进入共享队列。通知、入队和解除其他表的订阅均在释放分片锁后执行。
 
