@@ -1,11 +1,10 @@
-//! Per-VM baseline engine state, Core domain service bundle, and lock-free TLS plan caches.
+//! Per-VM baseline engine state, Core domain service bundle, and lock-free plan caches.
 
 pub(crate) mod frame;
 
 use core::ffi::c_void;
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 use std::sync::RwLock;
 
 use z42_abi::component::{
@@ -131,6 +130,7 @@ pub(crate) struct PreparedPlan {
     pub(crate) ir: *const IrFunction,
     pub(crate) forward_token: u32,
     pub(crate) param_count: u32,
+    pub(crate) method_flags: u32,
     pub(crate) has_direct_field_reader: u8,
     pub(crate) fused_tails: Box<[Option<SuperInstr>]>,
 }
@@ -166,22 +166,16 @@ impl PreparedPlan {
     }
 }
 
-static NEXT_ENGINE_ID: AtomicU64 = AtomicU64::new(1);
-
-use std::sync::atomic::AtomicUsize;
-
 const FAST_ID_SEG_SHIFT: u32 = 8;
 const FAST_ID_SEG_LEN: usize = 1 << FAST_ID_SEG_SHIFT;
 const FAST_ID_SEG_MASK: usize = FAST_ID_SEG_LEN - 1;
-/// 256 segments × 256 slots = 65_536 FnIds covered lock-free with zero TLS.
+/// 256 segments × 256 slots = 65_536 ids covered lock-free with zero TLS.
 const FAST_ID_EXTRA_SEGS: usize = 255;
 const FAST_ID_LIMIT: usize = (FAST_ID_EXTRA_SEGS + 1) * FAST_ID_SEG_LEN;
 
 type FastIdSeg = [AtomicPtr<PreparedPlan>; FAST_ID_SEG_LEN];
 
 fn alloc_empty_seg() -> Box<FastIdSeg> {
-    // SAFETY: `AtomicPtr<PreparedPlan>` has identical layout to `*mut PreparedPlan` and
-    // zeroed memory represents `AtomicPtr::new(null_mut())`.
     let mut v: Vec<AtomicPtr<PreparedPlan>> = Vec::with_capacity(FAST_ID_SEG_LEN);
     for _ in 0..FAST_ID_SEG_LEN {
         v.push(AtomicPtr::new(core::ptr::null_mut()));
@@ -192,17 +186,17 @@ fn alloc_empty_seg() -> Box<FastIdSeg> {
     }
 }
 
-/// Lock-free `FnId -> *const PreparedPlan` table owned by [`BaselineEngine`].
+/// Lock-free `usize -> *const PreparedPlan` segmented table owned by [`BaselineEngine`].
 ///
-/// Avoids `thread_local!` (`__tls_get_addr@PLT` in `cdylib`) and `RefCell` borrows on every
-/// hot `Call` / `VCall` site while sharing resolved plans across all mutator threads.
-struct FastIdTable {
-    primary_module: AtomicUsize,
+/// Used for both `ir_id` (process-unique) and `FnId` (primary-module-scoped) so hot
+/// `Call`, `VCall`, `CallIndirect`, and `invoke_entry` paths never hit `thread_local!`
+/// (`__tls_get_addr@PLT` in `cdylib`) or `RwLock` / `HashMap`.
+struct SegPlanTable {
     seg0: Box<FastIdSeg>,
     extra: Box<[AtomicPtr<FastIdSeg>; FAST_ID_EXTRA_SEGS]>,
 }
 
-impl FastIdTable {
+impl SegPlanTable {
     fn new() -> Self {
         let mut extra_vec: Vec<AtomicPtr<FastIdSeg>> = Vec::with_capacity(FAST_ID_EXTRA_SEGS);
         for _ in 0..FAST_ID_EXTRA_SEGS {
@@ -213,18 +207,13 @@ impl FastIdTable {
             Err(_) => unreachable!("Vec had exact length FAST_ID_EXTRA_SEGS"),
         };
         Self {
-            primary_module: AtomicUsize::new(0),
             seg0: alloc_empty_seg(),
             extra,
         }
     }
 
     #[inline(always)]
-    fn get(&self, module: ModuleHandle, fn_id: u32) -> Option<*const PreparedPlan> {
-        if self.primary_module.load(Ordering::Relaxed) != module as usize {
-            return None;
-        }
-        let idx = fn_id as usize;
+    fn get(&self, idx: usize) -> Option<*const PreparedPlan> {
         if idx < FAST_ID_SEG_LEN {
             // SAFETY: `idx < FAST_ID_SEG_LEN`.
             let p = unsafe { self.seg0.get_unchecked(idx) }.load(Ordering::Acquire);
@@ -244,24 +233,7 @@ impl FastIdTable {
         None
     }
 
-    fn insert(&self, module: ModuleHandle, fn_id: u32, plan: *const PreparedPlan) {
-        let m = module as usize;
-        if m == 0 {
-            return;
-        }
-        let cur = self.primary_module.load(Ordering::Relaxed);
-        if cur == 0 {
-            let _ = self.primary_module.compare_exchange(
-                0,
-                m,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            );
-        }
-        if self.primary_module.load(Ordering::Acquire) != m {
-            return;
-        }
-        let idx = fn_id as usize;
+    fn insert(&self, idx: usize, plan: *const PreparedPlan) {
         if idx < FAST_ID_SEG_LEN {
             self.seg0[idx].store(plan as *mut PreparedPlan, Ordering::Release);
             return;
@@ -293,7 +265,7 @@ impl FastIdTable {
     }
 }
 
-impl Drop for FastIdTable {
+impl Drop for SegPlanTable {
     fn drop(&mut self) {
         for slot in self.extra.iter_mut() {
             let p = *slot.get_mut();
@@ -305,54 +277,62 @@ impl Drop for FastIdTable {
     }
 }
 
+/// Primary-module-guarded `FnId -> *const PreparedPlan` table.
+struct FastIdTable {
+    primary_module: AtomicUsize,
+    slots: SegPlanTable,
+}
+
+impl FastIdTable {
+    fn new() -> Self {
+        Self {
+            primary_module: AtomicUsize::new(0),
+            slots: SegPlanTable::new(),
+        }
+    }
+
+    #[inline(always)]
+    fn get(&self, module: ModuleHandle, fn_id: u32) -> Option<*const PreparedPlan> {
+        if self.primary_module.load(Ordering::Relaxed) != module as usize {
+            return None;
+        }
+        self.slots.get(fn_id as usize)
+    }
+
+    fn insert(&self, module: ModuleHandle, fn_id: u32, plan: *const PreparedPlan) {
+        let m = module as usize;
+        if m == 0 {
+            return;
+        }
+        if self.primary_module.load(Ordering::Relaxed) == 0 {
+            let _ = self
+                .primary_module
+                .compare_exchange(0, m, Ordering::AcqRel, Ordering::Acquire);
+        }
+        if self.primary_module.load(Ordering::Acquire) != m {
+            return;
+        }
+        self.slots.insert(fn_id as usize, plan);
+    }
+}
+
 /// Per-VM baseline interpreter engine instance owned behind `EngineHandle`.
 pub(crate) struct BaselineEngine {
-    pub(crate) id: u64,
     pub(crate) services: ServiceBundle,
     plans: RwLock<HashMap<u64, Box<PreparedPlan>>>,
+    fast_ir_ids: SegPlanTable,
     fast_ids: FastIdTable,
 }
 
 unsafe impl Send for BaselineEngine {}
 unsafe impl Sync for BaselineEngine {}
 
-/// Thread-local fast lookup cache for `ir_id -> PreparedPlan` (used by `plan_of`).
-struct TlsPlanCache {
-    engine_id: u64,
-    module_ptr: usize,
-    by_ir_id: HashMap<u64, *const PreparedPlan>,
-}
-
-impl TlsPlanCache {
-    fn new() -> Self {
-        Self {
-            engine_id: 0,
-            module_ptr: 0,
-            by_ir_id: HashMap::new(),
-        }
-    }
-
-    #[inline(always)]
-    fn sync(&mut self, engine_id: u64, module: ModuleHandle) {
-        let m = module as usize;
-        if self.engine_id != engine_id || self.module_ptr != m {
-            self.by_ir_id.clear();
-            self.engine_id = engine_id;
-            self.module_ptr = m;
-        }
-    }
-}
-
-thread_local! {
-    static TLS_PLANS: RefCell<TlsPlanCache> = RefCell::new(TlsPlanCache::new());
-}
-
 impl BaselineEngine {
     pub(crate) fn new(services: ServiceBundle) -> Self {
         Self {
-            id: NEXT_ENGINE_ID.fetch_add(1, Ordering::Relaxed),
             services,
             plans: RwLock::new(HashMap::new()),
+            fast_ir_ids: SegPlanTable::new(),
             fast_ids: FastIdTable::new(),
         }
     }
@@ -360,8 +340,7 @@ impl BaselineEngine {
     /// Resolve or lazily build the [`PreparedPlan`] for `func`.
     ///
     /// Queries Core's cached `IrFunction` (`OnceLock::get`) and keys by its process-unique
-    /// monotonic `ir_id`, preventing stale pointers even if a test mutates or reallocates
-    /// a `Function` at the same address.
+    /// monotonic `ir_id` through a lock-free segmented table (zero TLS, zero `RwLock` on hit).
     #[inline]
     pub(crate) unsafe fn plan_of(
         &self,
@@ -375,22 +354,16 @@ impl BaselineEngine {
             return None;
         }
         let ir_id = unsafe { (*ir_ptr).ir_id };
-        let hit = TLS_PLANS.with(|cell| {
-            let mut cache = cell.borrow_mut();
-            cache.sync(self.id, module);
-            cache.by_ir_id.get(&ir_id).copied()
-        });
-        if let Some(ptr) = hit {
+        if let Some(ptr) = usize::try_from(ir_id).ok().and_then(|i| self.fast_ir_ids.get(i)) {
             return Some(unsafe { &*ptr });
         }
-        unsafe { self.plan_of_slow(module, func, ir_ptr, ir_id) }
+        unsafe { self.plan_of_slow(func, ir_ptr, ir_id) }
     }
 
     #[cold]
     #[inline(never)]
     unsafe fn plan_of_slow(
         &self,
-        module: ModuleHandle,
         func: FuncHandle,
         ir_ptr: *const IrFunction,
         ir_id: u64,
@@ -398,11 +371,9 @@ impl BaselineEngine {
         if let Ok(guard) = self.plans.read() {
             if let Some(existing) = guard.get(&ir_id) {
                 let ptr = (&**existing) as *const PreparedPlan;
-                TLS_PLANS.with(|cell| {
-                    let mut cache = cell.borrow_mut();
-                    cache.sync(self.id, module);
-                    cache.by_ir_id.insert(ir_id, ptr);
-                });
+                if let Ok(idx) = usize::try_from(ir_id) {
+                    self.fast_ir_ids.insert(idx, ptr);
+                }
                 return Some(unsafe { &*ptr });
             }
         }
@@ -413,6 +384,7 @@ impl BaselineEngine {
             ir: ir_ptr,
             forward_token: ir_ref.forward_token,
             param_count: ir_ref.param_count,
+            method_flags: ir_ref.method_flags,
             has_direct_field_reader: ir_ref.has_direct_field_reader,
             fused_tails,
         });
@@ -423,11 +395,9 @@ impl BaselineEngine {
             }
             Err(_) => return None,
         };
-        TLS_PLANS.with(|cell| {
-            let mut cache = cell.borrow_mut();
-            cache.sync(self.id, module);
-            cache.by_ir_id.insert(ir_id, ptr);
-        });
+        if let Ok(idx) = usize::try_from(ir_id) {
+            self.fast_ir_ids.insert(idx, ptr);
+        }
         Some(unsafe { &*ptr })
     }
 

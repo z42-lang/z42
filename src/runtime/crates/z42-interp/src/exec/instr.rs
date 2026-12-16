@@ -14,7 +14,7 @@ use core::ffi::c_void;
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::ir::{IrFunction, IrInsn, IrType};
+use z42_abi::ir::{IrFunction, IrInsn, IrType, IR_METHOD_FLAG_SRET};
 use z42_abi::scalar::{
     add_numeric, bit_and, bit_not, bit_or, bit_xor, convert_primitive, div_numeric,
     logical_not, mul_numeric, neg_numeric, pair_u64, reg_is_u64,
@@ -1612,9 +1612,8 @@ unsafe fn exec_call(
         }
     }
 
-    let callee_ir = unsafe { target_plan.ir() };
     if effective_mta.len == 0 {
-        if callee_ir.has_direct_field_reader != 0 {
+        if target_plan.has_direct_field_reader != 0 {
             unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
             let mut hit: u8 = 0;
             let mut out = AbiValue::NULL;
@@ -1640,23 +1639,45 @@ unsafe fn exec_call(
                 return StepResult::Continue;
             }
         }
-        if callee_ir.forward_token != unresolved && args_slice.len() == callee_ir.param_count as usize {
+        if target_plan.forward_token != unresolved
+            && args_slice.len() == target_plan.param_count as usize
+        {
             unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
             let mut out = AbiValue::NULL;
-            let st = unsafe {
-                (engine.services.dispatch.call_forward)(
-                    thread,
-                    module,
-                    target_plan.func,
-                    callee_ir.forward_token,
-                    0,
-                    AbiValue::NULL,
-                    frame.regs().as_ptr(),
-                    frame.regs().len(),
-                    args.ptr,
-                    args.len,
-                    &mut out,
-                )
+            let st = if args_slice.len() == 1 {
+                let arg0 = match frame.get(args_slice[0]) {
+                    Ok(v) => v,
+                    Err(msg) => {
+                        unsafe { locate_error(engine, thread, caller_func, block_idx, instr_idx, &msg) };
+                        return StepResult::InternalError;
+                    }
+                };
+                unsafe {
+                    (engine.services.dispatch.call_forward_unary)(
+                        thread,
+                        module,
+                        target_plan.func,
+                        target_plan.forward_token,
+                        &arg0,
+                        &mut out,
+                    )
+                }
+            } else {
+                unsafe {
+                    (engine.services.dispatch.call_forward)(
+                        thread,
+                        module,
+                        target_plan.func,
+                        target_plan.forward_token,
+                        0,
+                        AbiValue::NULL,
+                        frame.regs().as_ptr(),
+                        frame.regs().len(),
+                        args.ptr,
+                        args.len,
+                        &mut out,
+                    )
+                }
             };
             if st == ComponentStatus::OK {
                 frame.set(dst, out);
@@ -1825,7 +1846,7 @@ unsafe fn exec_builtin(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[inline(never)]
+#[inline]
 unsafe fn exec_call_indirect(
     engine: &BaselineEngine,
     thread: ThreadHandle,
@@ -1839,25 +1860,69 @@ unsafe fn exec_call_indirect(
     args: AbiU32Span,
     linear_offset: u32,
 ) -> StepResult {
-    unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
     let target = get_reg!(engine, thread, caller_func, block_idx, instr_idx, frame, callee);
+    let args_slice = unsafe { args.as_slice() };
+
+    // Fast path for non-capturing `FuncRef` delegates: skips `set_top_frame_pc`,
+    // `decode_indirect`, and `try_indirect_boxed` (3 Core FFI calls) when the callee is
+    // non-sret, arity matches exactly (no caller return slot), and no arg is a `BoxedStruct`.
+    if target.tag == value_tag::FUNC_REF {
+        let fn_id = target.payload as u32;
+        if fn_id != engine.services.layout.unresolved_token {
+            if let Some(target_plan) = unsafe { engine.plan_by_fn_id(thread, module, fn_id) } {
+                let no_sret = (target_plan.method_flags & IR_METHOD_FLAG_SRET) == 0;
+                let exact_arity = args_slice.len() == target_plan.param_count as usize;
+                let no_boxed_arg = !args_slice.iter().any(|&r| {
+                    frame
+                        .regs()
+                        .get(r as usize)
+                        .is_some_and(|v| v.tag == value_tag::BOXED_STRUCT)
+                });
+                if no_sret
+                    && exact_arity
+                    && no_boxed_arg
+                    && !unsafe { engine.services.has_optimizing_engine(thread) }
+                {
+                    let outcome = unsafe {
+                        exec_function_from_regs(
+                            engine,
+                            thread,
+                            module,
+                            target_plan,
+                            frame.regs(),
+                            args_slice,
+                            AbiOpaqueSpan::EMPTY,
+                            linear_offset,
+                        )
+                    };
+                    return apply_call_outcome(frame, dst, outcome);
+                }
+            }
+        }
+    }
+
+    unsafe { (engine.services.frame.set_top_frame_pc)(thread, linear_offset) };
     let mut fn_id: u32 = engine.services.layout.unresolved_token;
     let mut has_env: u8 = 0;
     let mut env_val = AbiValue::NULL;
-    let st = unsafe {
-        (engine.services.dispatch.decode_indirect)(
-            thread,
-            module,
-            target,
-            &mut fn_id,
-            &mut has_env,
-            &mut env_val,
-        )
-    };
-    if st != ComponentStatus::OK {
-        return unsafe {
-            take_exception_or_fatal(engine, thread, caller_func, block_idx, instr_idx, st)
+    if target.tag == value_tag::FUNC_REF && target.payload as u32 != engine.services.layout.unresolved_token {
+        fn_id = target.payload as u32;
+    } else {
+        let st = unsafe {
+            (engine.services.dispatch.decode_indirect)(
+                thread,
+                module,
+                target,
+                &mut fn_id,
+                &mut has_env,
+                &mut env_val,
+            )
         };
+        if st != ComponentStatus::OK {
+            return unsafe {
+                take_exception_or_fatal(engine, thread, caller_func, block_idx, instr_idx, st)
+            };
+        }
     }
 
     // Check special indirect-return / boxed-argument protocol first.
@@ -1889,7 +1954,6 @@ unsafe fn exec_call_indirect(
         return apply_call_outcome(frame, dst, boxed_outcome);
     }
 
-    let args_slice = unsafe { args.as_slice() };
     if unsafe { engine.services.has_optimizing_engine(thread) } {
         let has_ref = args_slice
             .iter()
