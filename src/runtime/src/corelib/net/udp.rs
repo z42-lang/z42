@@ -1,30 +1,104 @@
 //! `Std.Net.Sockets` UDP + DNS builtins (builtin ABI v2): `UdpSocketNative` /
 //! `DnsNative.Resolve` in z42.core, used by z42.net's `UdpClient` / `Dns`.
 //!
-//! Same shape as `net/tcp.rs`: slot ids into `udp::UdpState`, the `Arc` cloned
-//! out of the table, failures thrown from Rust (`net/error.rs`), every call that can
-//! block (resolution, send, receive) parked, results built after unparking.
+//! Both blocking sync builtins and non-blocking reactor-backed async builtins share
+//! the same `UdpSocketSlot` handles.
+
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+
+use super::error::code;
+use super::error::{check_port, check_ttl, closed, resolve, slot_id, socket_error, socket_exception, timeout};
+use crate::exec::builtin_abi::BuiltinError;
+use crate::exec::io_reactor::{IoReactor, IoRegistration};
+use crate::pal::io::{udp_socket_handle, Interest};
+use crate::vm::VmContext;
+
+pub(crate) struct UdpSocketSlot {
+    // Declared BEFORE `socket` so Drop deregisters from the OS poller before closing the fd.
+    io_reg: Mutex<Option<Arc<IoRegistration>>>,
+    socket: UdpSocket,
+    nonblocking: AtomicBool,
+    closed: AtomicBool,
+    read_timeout_ms: AtomicI64,
+    write_timeout_ms: AtomicI64,
+}
+
+impl UdpSocketSlot {
+    fn new(socket: UdpSocket) -> Arc<Self> {
+        Arc::new(Self {
+            io_reg: Mutex::new(None),
+            socket,
+            nonblocking: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            read_timeout_ms: AtomicI64::new(0),
+            write_timeout_ms: AtomicI64::new(0),
+        })
+    }
+
+    #[inline]
+    fn socket(&self) -> &UdpSocket {
+        &self.socket
+    }
+
+    #[inline]
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    fn ensure_nonblocking(&self, nb: bool) -> io::Result<()> {
+        if self.nonblocking.load(Ordering::Acquire) != nb {
+            self.socket.set_nonblocking(nb)?;
+            self.nonblocking.store(nb, Ordering::Release);
+        }
+        Ok(())
+    }
+
+    fn registration(&self, reactor: &IoReactor) -> io::Result<Option<Arc<IoRegistration>>> {
+        if self.is_closed() {
+            return Ok(None);
+        }
+        let mut guard = self.io_reg.lock();
+        if self.is_closed() {
+            return Ok(None);
+        }
+        if let Some(reg) = guard.as_ref() {
+            return Ok(Some(Arc::clone(reg)));
+        }
+        let reg = reactor.register(udp_socket_handle(&self.socket))?;
+        *guard = Some(Arc::clone(&reg));
+        Ok(Some(reg))
+    }
+
+    fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+        if let Some(reg) = self.io_reg.lock().take() {
+            reg.close();
+        }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct UdpState {
-    slots: crate::corelib::resource_registry::ResourceRegistry<Arc<UdpSocket>>,
+    slots: crate::corelib::resource_registry::ResourceRegistry<Arc<UdpSocketSlot>>,
 }
 
-pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&UdpState, crate::exec::builtin_abi::BuiltinError> {
+pub(super) fn state(ctx: &VmContext) -> Result<&UdpState, BuiltinError> {
     crate::corelib::resource_registry::state(ctx)
 }
-
-use super::error::{check_port, check_ttl, closed, resolve, slot_id, socket_error, socket_exception, timeout};
-use super::error::code;
-use crate::exec::builtin_abi::BuiltinError;
-use crate::vm::VmContext;
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
-use std::sync::Arc;
 
 /// Receive buffer for `Receive()`: room for any datagram (IPv4 / IPv6 payloads stay below 64 KiB).
 const MAX_DATAGRAM: usize = 65_536;
 
-fn socket(ctx: &VmContext, slot: i64) -> Result<Arc<UdpSocket>, BuiltinError> {
+thread_local! {
+    static UDP_SCRATCH: std::cell::RefCell<Vec<u8>> = std::cell::RefCell::new(vec![0u8; MAX_DATAGRAM]);
+}
+
+fn socket_slot(ctx: &VmContext, slot: i64) -> Result<Arc<UdpSocketSlot>, BuiltinError> {
     state(ctx)?.slots.get_cloned(slot_id(slot)?).ok_or_else(closed)
 }
 
@@ -49,11 +123,36 @@ fn multicast_group(group: &str) -> Result<Ipv4Addr, BuiltinError> {
     Ok(ip)
 }
 
+fn parse_interest(mask: i64) -> Result<Interest, BuiltinError> {
+    let mut out = Interest::EMPTY;
+    if (mask & 1) != 0 {
+        out = out.union(Interest::READABLE);
+    }
+    if (mask & 2) != 0 {
+        out = out.union(Interest::WRITABLE);
+    }
+    if out.is_empty() {
+        return Err(BuiltinError::ArgumentOutOfRange(
+            "interest must include readable (1) and/or writable (2)".into(),
+        ));
+    }
+    Ok(out)
+}
+
+fn module_arc(ctx: &VmContext) -> Result<Arc<crate::metadata::Module>, BuiltinError> {
+    ctx.core()
+        .runtime()
+        .module
+        .as_ref()
+        .cloned()
+        .ok_or_else(|| BuiltinError::Internal("UdpSocketNative: VmCore.module is None".into()))
+}
+
 #[z42_macros::builtins]
 pub(crate) mod typed {
     use super::*;
-    use crate::exec::builtin_abi::{Blocking, Then};
     use crate::corelib::io::buffer::{byte_array, check_buffer_range, read_byte_range, write_byte_range};
+    use crate::exec::builtin_abi::{Blocking, Then};
     use crate::object::Value;
 
     /// `Bind(host, port) -> slot` (port 0 = the OS picks).
@@ -63,13 +162,13 @@ pub(crate) mod typed {
         Ok(Blocking::new(move || {
             let addr = resolve(&host, port)?[0];
             UdpSocket::bind(addr).map_err(|e| socket_error(&e, None))
-        }).then(|ctx: &VmContext, s: UdpSocket| Ok(state(ctx)?.slots.insert_new(Arc::new(s)) as i64)))
+        }).then(|ctx: &VmContext, s: UdpSocket| Ok(state(ctx)?.slots.insert_new(UdpSocketSlot::new(s)) as i64)))
     }
 
     /// The port the socket is bound to.
     #[builtin(name = "__udp_local_port")]
     pub(crate) fn udp_local_port(ctx: &VmContext, slot: i64) -> Result<i64, BuiltinError> {
-        socket(ctx, slot)?.local_addr().map(|a| a.port() as i64).map_err(|e| socket_error(&e, None))
+        socket_slot(ctx, slot)?.socket().local_addr().map(|a| a.port() as i64).map_err(|e| socket_error(&e, None))
     }
 
     /// `Send(slot, buf, offset, count, host, port) -> bytes sent`.
@@ -84,20 +183,66 @@ pub(crate) mod typed {
             read_byte_range(&a, off, n)?
         };
         let port = check_port(port)?;
-        let s = socket(ctx, slot)?;
+        let s = socket_slot(ctx, slot)?;
+        Ok(Blocking::new(move || {
+            s.ensure_nonblocking(false).map_err(|e| socket_error(&e, None))?;
+            let to = resolve(&host, port)?[0];
+            s.socket().send_to(&bytes, to).map(|n| n as i64).map_err(|e| socket_error(&e, None))
+        }))
+    }
+
+    /// Non-blocking UDP send: returns bytes sent (`>= 0`), or `-1` on `WouldBlock`.
+    #[builtin(name = "__udp_try_send")]
+    pub(crate) fn udp_try_send(
+        ctx: &VmContext,
+        slot: i64,
+        buffer: &Value,
+        offset: i64,
+        count: i64,
+        host: String,
+        port: i64,
+    ) -> Result<Blocking<i64>, BuiltinError> {
+        let arr = byte_array(buffer, "buffer")?;
+        let bytes = {
+            let a = arr.borrow();
+            let (off, n) = check_buffer_range(offset, count, a.len())?;
+            read_byte_range(&a, off, n)?
+        };
+        let port = check_port(port)?;
+        let s = socket_slot(ctx, slot)?;
+        if s.is_closed() {
+            return Err(closed());
+        }
+        s.ensure_nonblocking(true).map_err(|e| socket_error(&e, None))?;
+        if let Ok(ip) = host.parse::<IpAddr>() {
+            let to = SocketAddr::new(ip, port);
+            let res = match s.socket().send_to(&bytes, to) {
+                Ok(n) => Ok(n as i64),
+                Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => Ok(-1),
+                Err(_) if s.is_closed() => Err(closed()),
+                Err(e) => Err(socket_error(&e, None)),
+            };
+            return Ok(Blocking::ready(res?));
+        }
         Ok(Blocking::new(move || {
             let to = resolve(&host, port)?[0];
-            s.send_to(&bytes, to).map(|n| n as i64).map_err(|e| socket_error(&e, None))
+            match s.socket().send_to(&bytes, to) {
+                Ok(n) => Ok(n as i64),
+                Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => Ok(-1),
+                Err(_) if s.is_closed() => Err(closed()),
+                Err(e) => Err(socket_error(&e, None)),
+            }
         }))
     }
 
     /// `Receive(slot) -> [byte[] datagram, remoteHost, remotePort]`.
     #[builtin(name = "__udp_recv")]
     pub(crate) fn udp_recv(ctx: &VmContext, slot: i64) -> Result<Then<Value>, BuiltinError> {
-        let s = socket(ctx, slot)?;
+        let s = socket_slot(ctx, slot)?;
         Ok(Blocking::new(move || {
+            s.ensure_nonblocking(false).map_err(|e| socket_error(&e, None))?;
             let mut tmp = vec![0u8; MAX_DATAGRAM];
-            let (n, peer) = s.recv_from(&mut tmp).map_err(|e| socket_error(&e, None))?;
+            let (n, peer) = s.socket().recv_from(&mut tmp).map_err(|e| socket_error(&e, None))?;
             tmp.truncate(n);
             Ok((tmp, peer))
         }).then(|ctx: &VmContext, (bytes, peer): (Vec<u8>, SocketAddr)| {
@@ -106,21 +251,40 @@ pub(crate) mod typed {
         }))
     }
 
+    /// Non-blocking UDP receive: returns `[byte[], remoteHost, remotePort]` or `null` on `WouldBlock`.
+    #[builtin(name = "__udp_try_recv")]
+    pub(crate) fn udp_try_recv(ctx: &VmContext, slot: i64) -> Result<Value, BuiltinError> {
+        let s = socket_slot(ctx, slot)?;
+        if s.is_closed() {
+            return Err(closed());
+        }
+        s.ensure_nonblocking(true).map_err(|e| socket_error(&e, None))?;
+        let res = UDP_SCRATCH.with_borrow_mut(|tmp| match s.socket().recv_from(tmp) {
+            Ok((n, peer)) => Ok(Some((tmp[..n].to_vec(), peer))),
+            Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
+            Err(_) if s.is_closed() => Err(closed()),
+            Err(e) => Err(socket_error(&e, None)),
+        })?;
+        match res {
+            Some((bytes, peer)) => {
+                let data = ctx.heap().alloc_bytes(bytes);
+                Ok(received(ctx, data, peer))
+            }
+            None => Ok(Value::Null),
+        }
+    }
+
     /// `ReceiveInto(slot, buf, offset, count) -> [n, remoteHost, remotePort]`; a datagram
-    /// longer than `count` is truncated to it. The OS receive always gets a full-datagram
-    /// buffer: into a short one, Unix truncates silently but Windows fails the receive
-    /// with `WSAEMSGSIZE` and drops the peer address.
+    /// longer than `count` is truncated to it.
     #[builtin(name = "__udp_recv_into")]
     pub(crate) fn udp_recv_into(ctx: &VmContext, slot: i64, buffer: Value, offset: i64, count: i64) -> Result<Then<Value>, BuiltinError> {
-        thread_local! {
-            static SCRATCH: std::cell::RefCell<Vec<u8>> = std::cell::RefCell::new(vec![0u8; MAX_DATAGRAM]);
-        }
         let arr = byte_array(&buffer, "buffer")?;
         let (off, n) = check_buffer_range(offset, count, arr.borrow().len())?;
-        let s = socket(ctx, slot)?;
+        let s = socket_slot(ctx, slot)?;
         Ok(Blocking::new(move || {
-            SCRATCH.with_borrow_mut(|tmp| {
-                let (got, peer) = s.recv_from(tmp).map_err(|e| socket_error(&e, None))?;
+            s.ensure_nonblocking(false).map_err(|e| socket_error(&e, None))?;
+            UDP_SCRATCH.with_borrow_mut(|tmp| {
+                let (got, peer) = s.socket().recv_from(tmp).map_err(|e| socket_error(&e, None))?;
                 Ok((tmp[..got.min(n)].to_vec(), peer))
             })
         }).then(move |ctx: &VmContext, (bytes, peer): (Vec<u8>, SocketAddr)| {
@@ -129,11 +293,93 @@ pub(crate) mod typed {
         }))
     }
 
-    /// Idempotent.
+    /// Non-blocking UDP receive into caller buffer: returns `[bytesWritten, remoteHost, remotePort]`
+    /// or `null` on `WouldBlock`.
+    #[builtin(name = "__udp_try_recv_into")]
+    pub(crate) fn udp_try_recv_into(
+        ctx: &VmContext,
+        slot: i64,
+        buffer: Value,
+        offset: i64,
+        count: i64,
+    ) -> Result<Value, BuiltinError> {
+        let arr = byte_array(&buffer, "buffer")?;
+        let (off, n) = check_buffer_range(offset, count, arr.borrow().len())?;
+        let s = socket_slot(ctx, slot)?;
+        if s.is_closed() {
+            return Err(closed());
+        }
+        s.ensure_nonblocking(true).map_err(|e| socket_error(&e, None))?;
+        let res = UDP_SCRATCH.with_borrow_mut(|tmp| match s.socket().recv_from(tmp) {
+            Ok((got, peer)) => {
+                let take = got.min(n);
+                write_byte_range(&arr.borrow(), off, &tmp[..take]);
+                Ok(Some((take as i64, peer)))
+            }
+            Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
+            Err(_) if s.is_closed() => Err(closed()),
+            Err(e) => Err(socket_error(&e, None)),
+        })?;
+        match res {
+            Some((written, peer)) => Ok(received(ctx, Value::I64(written), peer)),
+            None => Ok(Value::Null),
+        }
+    }
+
+    /// Suspend the current async task until UDP socket `slot` satisfies `interest`
+    /// (`1` = readable, `2` = writable, `3` = both). Returns `1` ready, `0` closed, `-1` timed out.
+    #[builtin(name = "__udp_wait_io")]
+    pub(crate) fn udp_wait_io(
+        ctx: &VmContext,
+        slot: i64,
+        interest_mask: i64,
+        timeout_ms: i64,
+    ) -> Result<i64, BuiltinError> {
+        #[cfg(feature = "interp")]
+        {
+            let interest = parse_interest(interest_mask)?;
+            let s = socket_slot(ctx, slot)?;
+            if s.is_closed() {
+                return Ok(0);
+            }
+            s.ensure_nonblocking(true).map_err(|e| socket_error(&e, None))?;
+            let eff_timeout = if timeout_ms > 0 {
+                timeout_ms
+            } else if interest == Interest::READABLE {
+                s.read_timeout_ms.load(Ordering::Relaxed)
+            } else if interest == Interest::WRITABLE {
+                s.write_timeout_ms.load(Ordering::Relaxed)
+            } else {
+                0
+            };
+            let reactor = &ctx.core().exec().io_reactor;
+            let Some(reg) = s.registration(reactor).map_err(|e| socket_error(&e, None))? else {
+                return Ok(0);
+            };
+            let module = module_arc(ctx)?;
+            let code = ctx.core().exec().task_runtime.wait_io(
+                ctx,
+                &module,
+                &reg,
+                interest,
+                eff_timeout,
+            )?;
+            Ok(code as i64)
+        }
+        #[cfg(not(feature = "interp"))]
+        {
+            let _ = (ctx, slot, interest_mask, timeout_ms);
+            Err(super::error::unsupported())
+        }
+    }
+
+    /// Idempotent. Marks closed and wakes reactor waiters immediately.
     #[builtin(name = "__udp_close")]
     pub(crate) fn udp_close(ctx: &VmContext, slot: i64) -> Result<(), BuiltinError> {
         if let Ok(id) = u64::try_from(slot) {
-            state(ctx)?.slots.lock().remove(&id);
+            if let Some(s) = state(ctx)?.slots.take(id) {
+                s.close();
+            }
         }
         Ok(())
     }
@@ -142,37 +388,41 @@ pub(crate) mod typed {
     #[builtin(name = "__udp_join_multicast")]
     pub(crate) fn udp_join_multicast(ctx: &VmContext, slot: i64, group: &str, iface: &str) -> Result<(), BuiltinError> {
         let (g, i) = (multicast_group(group)?, ipv4(iface)?);
-        socket(ctx, slot)?.join_multicast_v4(&g, &i).map_err(|e| socket_error(&e, None))
+        socket_slot(ctx, slot)?.socket().join_multicast_v4(&g, &i).map_err(|e| socket_error(&e, None))
     }
 
     #[builtin(name = "__udp_leave_multicast")]
     pub(crate) fn udp_leave_multicast(ctx: &VmContext, slot: i64, group: &str, iface: &str) -> Result<(), BuiltinError> {
         let (g, i) = (ipv4(group)?, ipv4(iface)?);
-        socket(ctx, slot)?.leave_multicast_v4(&g, &i).map_err(|e| socket_error(&e, None))
+        socket_slot(ctx, slot)?.socket().leave_multicast_v4(&g, &i).map_err(|e| socket_error(&e, None))
     }
 
     /// `IP_MULTICAST_LOOP`.
     #[builtin(name = "__udp_set_multicast_loop")]
     pub(crate) fn udp_set_multicast_loop(ctx: &VmContext, slot: i64, enable: bool) -> Result<(), BuiltinError> {
-        socket(ctx, slot)?.set_multicast_loop_v4(enable).map_err(|e| socket_error(&e, None))
+        socket_slot(ctx, slot)?.socket().set_multicast_loop_v4(enable).map_err(|e| socket_error(&e, None))
     }
 
     /// Unicast `IP_TTL` (0..=255).
     #[builtin(name = "__udp_set_ttl")]
     pub(crate) fn udp_set_ttl(ctx: &VmContext, slot: i64, ttl: i64) -> Result<(), BuiltinError> {
         let ttl = check_ttl(ttl)?;
-        socket(ctx, slot)?.set_ttl(ttl).map_err(|e| socket_error(&e, None))
+        socket_slot(ctx, slot)?.socket().set_ttl(ttl).map_err(|e| socket_error(&e, None))
     }
 
     /// `millis <= 0` clears the timeout.
     #[builtin(name = "__udp_set_read_timeout")]
     pub(crate) fn udp_set_read_timeout(ctx: &VmContext, slot: i64, millis: i64) -> Result<(), BuiltinError> {
-        socket(ctx, slot)?.set_read_timeout(timeout(millis)).map_err(|e| socket_error(&e, None))
+        let s = socket_slot(ctx, slot)?;
+        s.read_timeout_ms.store(millis.max(0), Ordering::Relaxed);
+        s.socket().set_read_timeout(timeout(millis)).map_err(|e| socket_error(&e, None))
     }
 
     #[builtin(name = "__udp_set_write_timeout")]
     pub(crate) fn udp_set_write_timeout(ctx: &VmContext, slot: i64, millis: i64) -> Result<(), BuiltinError> {
-        socket(ctx, slot)?.set_write_timeout(timeout(millis)).map_err(|e| socket_error(&e, None))
+        let s = socket_slot(ctx, slot)?;
+        s.write_timeout_ms.store(millis.max(0), Ordering::Relaxed);
+        s.socket().set_write_timeout(timeout(millis)).map_err(|e| socket_error(&e, None))
     }
 
     /// `Dns.GetHostAddresses(host)`: the addresses as text, in resolver order, without

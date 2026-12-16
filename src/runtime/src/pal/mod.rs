@@ -52,6 +52,7 @@ pub(crate) mod mem;
 pub(crate) mod thread;
 pub mod time;
 pub(crate) mod net;
+pub(crate) mod io;
 pub(crate) mod signal;
 pub(crate) mod process;
 pub(crate) mod random;

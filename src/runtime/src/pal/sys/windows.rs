@@ -1,4 +1,6 @@
 //! Windows backend for the PAL concern interfaces.
+#[path = "windows_io.rs"]
+pub(crate) mod io;
 pub(crate) mod fs {
     use std::io::Result;
 

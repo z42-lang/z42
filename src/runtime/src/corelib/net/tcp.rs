@@ -1,34 +1,99 @@
 //! `Std.Net.Sockets` TCP builtins (builtin ABI v2): `TcpSocketNative` in z42.core,
 //! used by z42.net's `TcpClient` / `TcpListener` / `NetworkStream`.
 //!
-//! Handles are registry slot ids (`tcp::TcpState.sockets` / `listeners`). A call clones
-//! the `Arc` out under the table lock and does the system call outside it, so a socket
-//! is full duplex and a read blocked on one thread does not stall another thread's
-//! write or close. Close = take the slot out + `shutdown`, which wakes a blocked read /
-//! write; the fd closes when the last `Arc` drops.
-//!
-//! - **Failures throw from Rust** — the mapping is in `net/error.rs`.
-//! - **Everything that can block runs parked** (name resolution, connect, accept, read,
-//!   write) — `Blocking::new(..).then(..)`: the parked part sees only Rust data; the
-//!   `then` step (register the new slot, copy into the caller's `byte[]`, notice a close
-//!   that happened meanwhile) runs unparked. Option setters (`setsockopt`) do not block.
+//! Handles are registry slot ids (`tcp::TcpState.sockets` / `listeners`). Both blocking
+//! sync builtins and non-blocking reactor-backed async builtins share the same
+//! `TcpSocketSlot` / `ListenerSlot` handles so full-duplex I/O and immediate close
+//! notification work uniformly across sync and async callers.
 
-#[derive(Default)]
-pub(crate) struct TcpState {
-    sockets: crate::corelib::resource_registry::ResourceRegistry<Arc<TcpStream>>,
-    listeners: crate::corelib::resource_registry::ResourceRegistry<ListenerSlot>,
-}
+use std::io;
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::Arc;
 
-pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&TcpState, crate::exec::builtin_abi::BuiltinError> {
-    crate::corelib::resource_registry::state(ctx)
-}
+use parking_lot::Mutex;
 
 use super::error::{check_port, check_ttl, closed, out_of_range, resolve, slot_id, socket_error, timeout};
 use super::listener::{accept_wait, AcceptWait, ListenerSlot};
 use crate::exec::builtin_abi::BuiltinError;
+use crate::exec::io_reactor::{IoReactor, IoRegistration};
+use crate::pal::io::{tcp_stream_handle, Interest};
 use crate::vm::VmContext;
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::Arc;
+
+pub(crate) struct TcpSocketSlot {
+    // Declared BEFORE `stream` so Drop deregisters from the OS poller before closing the fd.
+    io_reg: Mutex<Option<Arc<IoRegistration>>>,
+    stream: TcpStream,
+    nonblocking: AtomicBool,
+    closed: AtomicBool,
+    read_timeout_ms: AtomicI64,
+    write_timeout_ms: AtomicI64,
+}
+
+impl TcpSocketSlot {
+    fn new(stream: TcpStream, nonblocking: bool) -> Arc<Self> {
+        Arc::new(Self {
+            io_reg: Mutex::new(None),
+            stream,
+            nonblocking: AtomicBool::new(nonblocking),
+            closed: AtomicBool::new(false),
+            read_timeout_ms: AtomicI64::new(0),
+            write_timeout_ms: AtomicI64::new(0),
+        })
+    }
+
+    #[inline]
+    fn stream(&self) -> &TcpStream {
+        &self.stream
+    }
+
+    #[inline]
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    fn ensure_nonblocking(&self, nb: bool) -> io::Result<()> {
+        if self.nonblocking.load(Ordering::Acquire) != nb {
+            self.stream.set_nonblocking(nb)?;
+            self.nonblocking.store(nb, Ordering::Release);
+        }
+        Ok(())
+    }
+
+    fn registration(&self, reactor: &IoReactor) -> io::Result<Option<Arc<IoRegistration>>> {
+        if self.is_closed() {
+            return Ok(None);
+        }
+        let mut guard = self.io_reg.lock();
+        if self.is_closed() {
+            return Ok(None);
+        }
+        if let Some(reg) = guard.as_ref() {
+            return Ok(Some(Arc::clone(reg)));
+        }
+        let reg = reactor.register(tcp_stream_handle(&self.stream))?;
+        *guard = Some(Arc::clone(&reg));
+        Ok(Some(reg))
+    }
+
+    fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+        if let Some(reg) = self.io_reg.lock().take() {
+            reg.close();
+        }
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct TcpState {
+    sockets: crate::corelib::resource_registry::ResourceRegistry<Arc<TcpSocketSlot>>,
+    listeners: crate::corelib::resource_registry::ResourceRegistry<ListenerSlot>,
+}
+
+pub(super) fn state(ctx: &VmContext) -> Result<&TcpState, BuiltinError> {
+    crate::corelib::resource_registry::state(ctx)
+}
 
 /// Connect to the first address of `addrs` that accepts (as `TcpStream::connect` does),
 /// bounded by `limit` per address. The error is the last address's, with its endpoint.
@@ -49,10 +114,32 @@ fn connect_any(addrs: &[SocketAddr], limit: Option<std::time::Duration>) -> Resu
     Err(last.unwrap_or_else(|| BuiltinError::Internal("connect: no address to try".into())))
 }
 
+/// Start a non-blocking TCP connect to `addr` without blocking the calling thread.
+fn connect_nonblocking(addr: SocketAddr) -> Result<TcpStream, BuiltinError> {
+    let domain = if addr.is_ipv4() { socket2::Domain::IPV4 } else { socket2::Domain::IPV6 };
+    let sock = socket2::Socket::new(domain, socket2::Type::STREAM, Some(socket2::Protocol::TCP))
+        .map_err(|e| socket_error(&e, Some(&addr)))?;
+    sock.set_nonblocking(true)
+        .map_err(|e| socket_error(&e, Some(&addr)))?;
+    match sock.connect(&addr.into()) {
+        Ok(()) => Ok(sock.into()),
+        Err(ref e) if is_connect_in_progress(e) => Ok(sock.into()),
+        Err(e) => Err(socket_error(&e, Some(&addr))),
+    }
+}
+
+fn is_connect_in_progress(err: &io::Error) -> bool {
+    if err.kind() == io::ErrorKind::WouldBlock {
+        return true;
+    }
+    // EINPROGRESS (115 Linux / 36 macOS / 36 BSD) and WSAEWOULDBLOCK (10035) / WSAEINPROGRESS (10036)
+    matches!(err.raw_os_error(), Some(115 | 36 | 10035 | 10036))
+}
+
 /// Bind + listen on `addr`. `reuse_addr` sets `SO_REUSEADDR` before the bind (POSIX wants
 /// it pre-bind); without it this is std's `TcpListener::bind` (which itself sets the
 /// option on Unix, not on Windows).
-fn listen_on(addr: SocketAddr, reuse_addr: bool) -> std::io::Result<TcpListener> {
+fn listen_on(addr: SocketAddr, reuse_addr: bool) -> io::Result<TcpListener> {
     if !reuse_addr {
         return TcpListener::bind(addr);
     }
@@ -64,7 +151,7 @@ fn listen_on(addr: SocketAddr, reuse_addr: bool) -> std::io::Result<TcpListener>
     Ok(sock.into())
 }
 
-pub(crate) fn stream(ctx: &VmContext, slot: i64) -> Result<Arc<TcpStream>, BuiltinError> {
+fn socket_slot(ctx: &VmContext, slot: i64) -> Result<Arc<TcpSocketSlot>, BuiltinError> {
     state(ctx)?.sockets.get_cloned(slot_id(slot)?).ok_or_else(closed)
 }
 
@@ -78,11 +165,38 @@ fn still_open(ctx: &VmContext, id: u64) -> Result<(), BuiltinError> {
     if state(ctx)?.sockets.lock().contains_key(&id) { Ok(()) } else { Err(closed()) }
 }
 
+fn parse_interest(mask: i64) -> Result<Interest, BuiltinError> {
+    let mut out = Interest::EMPTY;
+    if (mask & 1) != 0 {
+        out = out.union(Interest::READABLE);
+    }
+    if (mask & 2) != 0 {
+        out = out.union(Interest::WRITABLE);
+    }
+    if out.is_empty() {
+        return Err(BuiltinError::ArgumentOutOfRange(
+            "interest must include readable (1) and/or writable (2)".into(),
+        ));
+    }
+    Ok(out)
+}
+
+fn module_arc(ctx: &VmContext) -> Result<Arc<crate::metadata::Module>, BuiltinError> {
+    ctx.core()
+        .runtime()
+        .module
+        .as_ref()
+        .cloned()
+        .ok_or_else(|| BuiltinError::Internal("TcpSocketNative: VmCore.module is None".into()))
+}
+
+const STACK_IO_BUF: usize = 16_384;
+
 #[z42_macros::builtins]
 pub(crate) mod typed {
     use super::*;
-    use crate::exec::builtin_abi::{Blocking, Then};
     use crate::corelib::io::buffer::{byte_array, check_buffer_range, read_byte_range, write_byte_range};
+    use crate::exec::builtin_abi::{Blocking, Then};
     use crate::object::Value;
     use std::io::{Read, Write};
 
@@ -92,7 +206,57 @@ pub(crate) mod typed {
         let port = check_port(port)?;
         let limit = timeout(timeout_ms);
         Ok(Blocking::new(move || connect_any(&resolve(&host, port)?, limit))
-            .then(|ctx: &VmContext, s: TcpStream| Ok(state(ctx)?.sockets.insert_new(Arc::new(s)) as i64)))
+            .then(|ctx: &VmContext, s: TcpStream| {
+                Ok(state(ctx)?.sockets.insert_new(TcpSocketSlot::new(s, false)) as i64)
+            }))
+    }
+
+    /// Non-blocking connect start: numeric IP fast-paths without thread parking;
+    /// hostnames resolve on a parked call, then initiate non-blocking `connect()`.
+    #[builtin(name = "__tcp_connect_start")]
+    pub(crate) fn tcp_connect_start(host: String, port: i64) -> Result<Then<i64>, BuiltinError> {
+        let port = check_port(port)?;
+        let start = if let Ok(ip) = host.parse::<IpAddr>() {
+            Blocking::ready(connect_nonblocking(SocketAddr::new(ip, port))?)
+        } else {
+            Blocking::new(move || {
+                let addrs = resolve(&host, port)?;
+                let mut last = None;
+                for addr in addrs {
+                    match connect_nonblocking(addr) {
+                        Ok(s) => return Ok(s),
+                        Err(e) => last = Some(e),
+                    }
+                }
+                Err(last.unwrap_or_else(|| BuiltinError::Internal("connect: no address to try".into())))
+            })
+        };
+        Ok(start.then(|ctx: &VmContext, s: TcpStream| {
+            Ok(state(ctx)?.sockets.insert_new(TcpSocketSlot::new(s, true)) as i64)
+        }))
+    }
+
+    /// Check completion of a non-blocking connect initiated by `__tcp_connect_start`.
+    /// Returns `1` when connected, `0` if still in progress, or throws `SocketException`.
+    #[builtin(name = "__tcp_connect_finish")]
+    pub(crate) fn tcp_connect_finish(ctx: &VmContext, slot: i64) -> Result<i64, BuiltinError> {
+        let s = socket_slot(ctx, slot)?;
+        if s.is_closed() {
+            return Err(closed());
+        }
+        if let Some(err) = s.stream().take_error().map_err(|e| socket_error(&e, None))? {
+            return Err(socket_error(&err, None));
+        }
+        match s.stream().peer_addr() {
+            Ok(_) => Ok(1),
+            Err(ref e)
+                if e.kind() == io::ErrorKind::NotConnected
+                    || e.kind() == io::ErrorKind::WouldBlock =>
+            {
+                Ok(0)
+            }
+            Err(e) => Err(socket_error(&e, None)),
+        }
     }
 
     /// `Listen(host, port, reuseAddress) -> listener slot` (port 0 = the OS picks).
@@ -109,19 +273,71 @@ pub(crate) mod typed {
     #[builtin(name = "__tcp_listener_port")]
     pub(crate) fn tcp_listener_port(ctx: &VmContext, slot: i64) -> Result<i64, BuiltinError> {
         let l = listener(ctx, slot)?;
-        l.listener.local_addr().map(|a| a.port() as i64).map_err(|e| socket_error(&e, None))
+        l.listener().local_addr().map(|a| a.port() as i64).map_err(|e| socket_error(&e, None))
     }
 
-    /// `Accept(listener) -> slot`. A listener closed while waiting → `SocketClosedException`
-    /// within the accept poll period (`net/listener.rs`).
+    /// `Accept(listener) -> slot`. Event-driven wait via [`IoReactor`]; close wakes immediately.
     #[builtin(name = "__tcp_accept")]
     pub(crate) fn tcp_accept(ctx: &VmContext, slot: i64) -> Result<Then<i64>, BuiltinError> {
         let l = listener(ctx, slot)?;
-        Ok(Blocking::new(move || match accept_wait(&l) {
+        let reactor = Arc::clone(&ctx.core().exec().io_reactor);
+        Ok(Blocking::new(move || match accept_wait(&l, &reactor) {
             Ok((s, _peer)) => Ok(s),
             Err(AcceptWait::Closed) => Err(closed()),
             Err(AcceptWait::Io(e)) => Err(socket_error(&e, None)),
-        }).then(|ctx: &VmContext, s: TcpStream| Ok(state(ctx)?.sockets.insert_new(Arc::new(s)) as i64)))
+        }).then(|ctx: &VmContext, s: TcpStream| {
+            Ok(state(ctx)?.sockets.insert_new(TcpSocketSlot::new(s, false)) as i64)
+        }))
+    }
+
+    /// Non-blocking accept: returns new non-blocking socket slot `> 0`, or `-1` on `WouldBlock`.
+    #[builtin(name = "__tcp_listener_try_accept")]
+    pub(crate) fn tcp_listener_try_accept(ctx: &VmContext, slot: i64) -> Result<i64, BuiltinError> {
+        let l = listener(ctx, slot)?;
+        if l.is_closed() {
+            return Err(closed());
+        }
+        l.ensure_nonblocking().map_err(|e| socket_error(&e, None))?;
+        match l.listener().accept() {
+            Ok((stream, _peer)) => {
+                stream.set_nonblocking(true).map_err(|e| socket_error(&e, None))?;
+                Ok(state(ctx)?.sockets.insert_new(TcpSocketSlot::new(stream, true)) as i64)
+            }
+            Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => Ok(-1),
+            Err(_) if l.is_closed() => Err(closed()),
+            Err(e) => Err(socket_error(&e, None)),
+        }
+    }
+
+    /// Suspend the current async task until the listener is readable (`1`) or closed (`0`).
+    #[builtin(name = "__tcp_listener_wait_readable")]
+    pub(crate) fn tcp_listener_wait_readable(ctx: &VmContext, slot: i64) -> Result<i64, BuiltinError> {
+        #[cfg(feature = "interp")]
+        {
+            let l = listener(ctx, slot)?;
+            if l.is_closed() {
+                return Ok(0);
+            }
+            l.ensure_nonblocking().map_err(|e| socket_error(&e, None))?;
+            let reactor = &ctx.core().exec().io_reactor;
+            let Some(reg) = l.registration(reactor).map_err(|e| socket_error(&e, None))? else {
+                return Ok(0);
+            };
+            let module = module_arc(ctx)?;
+            let code = ctx.core().exec().task_runtime.wait_io(
+                ctx,
+                &module,
+                &reg,
+                Interest::READABLE,
+                0,
+            )?;
+            Ok(code as i64)
+        }
+        #[cfg(not(feature = "interp"))]
+        {
+            let _ = (ctx, slot);
+            Err(super::error::unsupported())
+        }
     }
 
     /// `Read(slot, buffer, offset, count) -> n` (0 = the peer closed).
@@ -130,21 +346,68 @@ pub(crate) mod typed {
         let arr = byte_array(&buffer, "buffer")?;
         let (off, n) = check_buffer_range(offset, count, arr.borrow().len())?;
         let id = slot_id(slot)?;
-        let s = stream(ctx, slot)?;
+        let s = socket_slot(ctx, slot)?;
         let read = if n == 0 {
             Blocking::ready(Ok(Vec::new()))
         } else {
             Blocking::new(move || {
+                s.ensure_nonblocking(false).map_err(|e| socket_error(&e, None))?;
                 let mut tmp = vec![0u8; n];
-                Ok((&*s).read(&mut tmp).map(|got| { tmp.truncate(got); tmp }))
+                Ok(s.stream().read(&mut tmp).map(|got| { tmp.truncate(got); tmp }))
             })
         };
-        Ok(read.then(move |ctx: &VmContext, r: std::io::Result<Vec<u8>>| {
+        Ok(read.then(move |ctx: &VmContext, r: io::Result<Vec<u8>>| {
             still_open(ctx, id)?;
             let bytes = r.map_err(|e| socket_error(&e, None))?;
             write_byte_range(&arr.borrow(), off, &bytes);
             Ok(bytes.len() as i64)
         }))
+    }
+
+    /// Non-blocking read: returns bytes read (`0` = EOF), or `-1` on `WouldBlock`.
+    #[builtin(name = "__tcp_try_read")]
+    pub(crate) fn tcp_try_read(
+        ctx: &VmContext,
+        slot: i64,
+        buffer: Value,
+        offset: i64,
+        count: i64,
+    ) -> Result<i64, BuiltinError> {
+        let arr = byte_array(&buffer, "buffer")?;
+        let (off, n) = check_buffer_range(offset, count, arr.borrow().len())?;
+        let s = socket_slot(ctx, slot)?;
+        if s.is_closed() {
+            return Err(closed());
+        }
+        if n == 0 {
+            return Ok(0);
+        }
+        s.ensure_nonblocking(true).map_err(|e| socket_error(&e, None))?;
+        let res = if n <= STACK_IO_BUF {
+            let mut stack_buf = [0u8; STACK_IO_BUF];
+            match s.stream().read(&mut stack_buf[..n]) {
+                Ok(got) => {
+                    write_byte_range(&arr.borrow(), off, &stack_buf[..got]);
+                    Ok(got as i64)
+                }
+                Err(e) => Err(e),
+            }
+        } else {
+            let mut tmp = vec![0u8; n];
+            match s.stream().read(&mut tmp) {
+                Ok(got) => {
+                    write_byte_range(&arr.borrow(), off, &tmp[..got]);
+                    Ok(got as i64)
+                }
+                Err(e) => Err(e),
+            }
+        };
+        match res {
+            Ok(got) => Ok(got),
+            Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => Ok(-1),
+            Err(_) if s.is_closed() => Err(closed()),
+            Err(e) => Err(socket_error(&e, None)),
+        }
     }
 
     /// `Write(slot, buffer, offset, count)` — all of it (`write_all`).
@@ -157,76 +420,160 @@ pub(crate) mod typed {
             read_byte_range(&a, off, n)?
         };
         let id = slot_id(slot)?;
-        let s = stream(ctx, slot)?;
+        let s = socket_slot(ctx, slot)?;
         let write = if bytes.is_empty() {
             Blocking::ready(Ok(()))
         } else {
-            Blocking::new(move || Ok((&*s).write_all(&bytes)))
+            Blocking::new(move || {
+                s.ensure_nonblocking(false).map_err(|e| socket_error(&e, None))?;
+                Ok(s.stream().write_all(&bytes))
+            })
         };
-        Ok(write.then(move |ctx: &VmContext, r: std::io::Result<()>| {
+        Ok(write.then(move |ctx: &VmContext, r: io::Result<()>| {
             still_open(ctx, id)?;
             r.map_err(|e| socket_error(&e, None))
         }))
     }
 
-    /// Idempotent. Shuts the socket down so a blocked read / write wakes up.
+    /// Non-blocking write: returns bytes written (`>= 0`), or `-1` on `WouldBlock`.
+    #[builtin(name = "__tcp_try_write")]
+    pub(crate) fn tcp_try_write(
+        ctx: &VmContext,
+        slot: i64,
+        buffer: &Value,
+        offset: i64,
+        count: i64,
+    ) -> Result<i64, BuiltinError> {
+        let arr = byte_array(buffer, "buffer")?;
+        let bytes = {
+            let a = arr.borrow();
+            let (off, n) = check_buffer_range(offset, count, a.len())?;
+            if n == 0 {
+                return Ok(0);
+            }
+            read_byte_range(&a, off, n)?
+        };
+        let s = socket_slot(ctx, slot)?;
+        if s.is_closed() {
+            return Err(closed());
+        }
+        s.ensure_nonblocking(true).map_err(|e| socket_error(&e, None))?;
+        match s.stream().write(&bytes) {
+            Ok(wrote) => Ok(wrote as i64),
+            Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => Ok(-1),
+            Err(_) if s.is_closed() => Err(closed()),
+            Err(e) => Err(socket_error(&e, None)),
+        }
+    }
+
+    /// Suspend the current async task until TCP socket `slot` satisfies `interest`
+    /// (`1` = readable, `2` = writable, `3` = both). Returns `1` ready, `0` closed,
+    /// `-1` socket timeout; throws on ambient task cancel/timeout.
+    #[builtin(name = "__tcp_wait_io")]
+    pub(crate) fn tcp_wait_io(
+        ctx: &VmContext,
+        slot: i64,
+        interest_mask: i64,
+        timeout_ms: i64,
+    ) -> Result<i64, BuiltinError> {
+        #[cfg(feature = "interp")]
+        {
+            let interest = parse_interest(interest_mask)?;
+            let s = socket_slot(ctx, slot)?;
+            if s.is_closed() {
+                return Ok(0);
+            }
+            s.ensure_nonblocking(true).map_err(|e| socket_error(&e, None))?;
+            let eff_timeout = if timeout_ms > 0 {
+                timeout_ms
+            } else if interest == Interest::READABLE {
+                s.read_timeout_ms.load(Ordering::Relaxed)
+            } else if interest == Interest::WRITABLE {
+                s.write_timeout_ms.load(Ordering::Relaxed)
+            } else {
+                0
+            };
+            let reactor = &ctx.core().exec().io_reactor;
+            let Some(reg) = s.registration(reactor).map_err(|e| socket_error(&e, None))? else {
+                return Ok(0);
+            };
+            let module = module_arc(ctx)?;
+            let code = ctx.core().exec().task_runtime.wait_io(
+                ctx,
+                &module,
+                &reg,
+                interest,
+                eff_timeout,
+            )?;
+            Ok(code as i64)
+        }
+        #[cfg(not(feature = "interp"))]
+        {
+            let _ = (ctx, slot, interest_mask, timeout_ms);
+            Err(super::error::unsupported())
+        }
+    }
+
+    /// Idempotent. Marks closed, wakes reactor waiters, and shuts down the socket.
     #[builtin(name = "__tcp_close")]
     pub(crate) fn tcp_close(ctx: &VmContext, slot: i64) -> Result<(), BuiltinError> {
         if let Ok(id) = u64::try_from(slot) {
             if let Some(s) = state(ctx)?.sockets.take(id) {
-                let _ = s.shutdown(std::net::Shutdown::Both);
+                s.close();
             }
         }
         Ok(())
     }
 
-    /// Idempotent. Sets the closed flag first (a blocked accept sees it on its next poll),
-    /// then takes the slot out; the fd closes with the last `Arc`.
+    /// Idempotent. Marks closed and wakes reactor accept waiters immediately.
     #[builtin(name = "__tcp_listener_close")]
     pub(crate) fn tcp_listener_close(ctx: &VmContext, slot: i64) -> Result<(), BuiltinError> {
         let Ok(id) = u64::try_from(slot) else { return Ok(()) };
-        if let Some(l) = state(ctx)?.listeners.get_cloned(id) {
-            l.closed.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(l) = state(ctx)?.listeners.take(id) {
+            l.close();
         }
-        state(ctx)?.listeners.lock().remove(&id);
         Ok(())
     }
 
     /// `millis <= 0` clears the timeout (blocking again).
     #[builtin(name = "__tcp_set_read_timeout")]
     pub(crate) fn tcp_set_read_timeout(ctx: &VmContext, slot: i64, millis: i64) -> Result<(), BuiltinError> {
-        stream(ctx, slot)?.set_read_timeout(timeout(millis)).map_err(|e| socket_error(&e, None))
+        let s = socket_slot(ctx, slot)?;
+        s.read_timeout_ms.store(millis.max(0), Ordering::Relaxed);
+        s.stream().set_read_timeout(timeout(millis)).map_err(|e| socket_error(&e, None))
     }
 
     #[builtin(name = "__tcp_set_write_timeout")]
     pub(crate) fn tcp_set_write_timeout(ctx: &VmContext, slot: i64, millis: i64) -> Result<(), BuiltinError> {
-        stream(ctx, slot)?.set_write_timeout(timeout(millis)).map_err(|e| socket_error(&e, None))
+        let s = socket_slot(ctx, slot)?;
+        s.write_timeout_ms.store(millis.max(0), Ordering::Relaxed);
+        s.stream().set_write_timeout(timeout(millis)).map_err(|e| socket_error(&e, None))
     }
 
     /// `TCP_NODELAY` (disable Nagle).
     #[builtin(name = "__tcp_set_nodelay")]
     pub(crate) fn tcp_set_nodelay(ctx: &VmContext, slot: i64, enable: bool) -> Result<(), BuiltinError> {
-        stream(ctx, slot)?.set_nodelay(enable).map_err(|e| socket_error(&e, None))
+        socket_slot(ctx, slot)?.stream().set_nodelay(enable).map_err(|e| socket_error(&e, None))
     }
 
     /// `IP_TTL` (0..=255, else `ArgumentOutOfRangeException`, as .NET's `Socket.Ttl`).
     #[builtin(name = "__tcp_set_ttl")]
     pub(crate) fn tcp_set_ttl(ctx: &VmContext, slot: i64, ttl: i64) -> Result<(), BuiltinError> {
         let ttl = check_ttl(ttl)?;
-        stream(ctx, slot)?.set_ttl(ttl).map_err(|e| socket_error(&e, None))
+        socket_slot(ctx, slot)?.stream().set_ttl(ttl).map_err(|e| socket_error(&e, None))
     }
 
     #[builtin(name = "__tcp_listener_set_ttl")]
     pub(crate) fn tcp_listener_set_ttl(ctx: &VmContext, slot: i64, ttl: i64) -> Result<(), BuiltinError> {
         let ttl = check_ttl(ttl)?;
-        listener(ctx, slot)?.listener.set_ttl(ttl).map_err(|e| socket_error(&e, None))
+        listener(ctx, slot)?.listener().set_ttl(ttl).map_err(|e| socket_error(&e, None))
     }
 
     /// `SO_KEEPALIVE` with the OS's idle / interval / probe defaults.
     #[builtin(name = "__tcp_set_keepalive")]
     pub(crate) fn tcp_set_keepalive(ctx: &VmContext, slot: i64, enable: bool) -> Result<(), BuiltinError> {
-        let s = stream(ctx, slot)?;
-        socket2::SockRef::from(&*s).set_keepalive(enable).map_err(|e| socket_error(&e, None))
+        let s = socket_slot(ctx, slot)?;
+        socket2::SockRef::from(s.stream()).set_keepalive(enable).map_err(|e| socket_error(&e, None))
     }
 
     /// `SO_KEEPALIVE` + idle / interval / probe count (seconds, each `>= 1`, else
@@ -236,8 +583,8 @@ pub(crate) mod typed {
     pub(crate) fn tcp_set_keepalive_tuned(
         ctx: &VmContext, slot: i64, enable: bool, idle_secs: i64, interval_secs: i64, probes: i64,
     ) -> Result<(), BuiltinError> {
-        let s = stream(ctx, slot)?;
-        let sref = socket2::SockRef::from(&*s);
+        let s = socket_slot(ctx, slot)?;
+        let sref = socket2::SockRef::from(s.stream());
         if !enable {
             return sref.set_keepalive(false).map_err(|e| socket_error(&e, None));
         }
@@ -247,7 +594,7 @@ pub(crate) mod typed {
             }
         }
         let secs = std::time::Duration::from_secs;
-        crate::pal::net::set_tcp_keepalive(&s, secs(idle_secs as u64), secs(interval_secs as u64), probes as u32)
+        crate::pal::net::set_tcp_keepalive(s.stream(), secs(idle_secs as u64), secs(interval_secs as u64), probes as u32)
             .map_err(|e| socket_error(&e, None))
     }
 }
