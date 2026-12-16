@@ -265,6 +265,19 @@ pub(crate) mod io {
         RawIoHandle(0)
     }
 
+    pub(crate) fn tcp_is_connected(stream: &TcpStream) -> io::Result<bool> {
+        match stream.peer_addr() {
+            Ok(_) => Ok(true),
+            Err(ref e)
+                if e.kind() == io::ErrorKind::NotConnected
+                    || e.kind() == io::ErrorKind::WouldBlock =>
+            {
+                Ok(false)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     pub(crate) struct OsPoller;
 
     impl OsPoller {

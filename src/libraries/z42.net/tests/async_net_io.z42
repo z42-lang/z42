@@ -3,7 +3,6 @@ namespace Z42NetAsyncIoTests;
 
 using Std.Encoding;
 using Std.Harness;
-using Std.IO;
 using Std.Net.Http;
 using Std.Net.Sockets;
 using Std.Net.WebSockets;

@@ -247,14 +247,9 @@ pub(crate) mod typed {
         if let Some(err) = s.stream().take_error().map_err(|e| socket_error(&e, None))? {
             return Err(socket_error(&err, None));
         }
-        match s.stream().peer_addr() {
-            Ok(_) => Ok(1),
-            Err(ref e)
-                if e.kind() == io::ErrorKind::NotConnected
-                    || e.kind() == io::ErrorKind::WouldBlock =>
-            {
-                Ok(0)
-            }
+        match crate::pal::io::tcp_is_connected(s.stream()) {
+            Ok(true) => Ok(1),
+            Ok(false) => Ok(0),
             Err(e) => Err(socket_error(&e, None)),
         }
     }

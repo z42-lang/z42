@@ -20,6 +20,19 @@ pub(crate) fn udp_socket_handle(socket: &UdpSocket) -> RawIoHandle {
     RawIoHandle(socket.as_raw_fd() as usize)
 }
 
+pub(crate) fn tcp_is_connected(stream: &TcpStream) -> io::Result<bool> {
+    match stream.peer_addr() {
+        Ok(_) => Ok(true),
+        Err(ref e)
+            if e.kind() == io::ErrorKind::NotConnected
+                || e.kind() == io::ErrorKind::WouldBlock =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod imp {
     use super::*;
