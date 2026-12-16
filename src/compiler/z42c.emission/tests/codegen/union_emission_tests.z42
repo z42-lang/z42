@@ -792,3 +792,31 @@ void test_union_switch_masks_snapshot_once_per_switch() {
     }
     Assert.Equal(2, masks);
 }
+
+[Test]
+void test_generic_member_union_signatures_keep_declaration_types() {
+    string[] sources = new string[]{
+        "namespace Data; union U<T> { Empty, Item(T) } class Tool { "
+            + "internal U<T> Echo<T>(U<T> value) => value; "
+            + "internal static U<T> Make<T>(T value) => U<T>.Item(value); }",
+        "namespace App; using Data; union U<T> { Empty, Code(int) } "
+            + "void Run() { var t = new Tool(); var a = t.Echo(Tool.Make(1)); var b = t.Echo(Tool.Make(\"ok\")); }"
+    };
+    string[] files = new string[]{ "data.z42", "app.z42" };
+    var units = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    foreach (var unit in units) { Assert.Equal(0, unit.ErrorCount); }
+    string ir = units[1].Module.Dump();
+    Assert.True(ir.Contains("fn @Data.Tool.Echo:int("));
+    Assert.True(ir.Contains("fn @Data.Tool.Echo:string("));
+}
+
+[Test]
+void test_generic_member_union_signatures_reject_open_and_ref_calls() {
+    string prefix = "union U<T> { Empty, Item(T) } class Tool { ";
+    var byref = IrDump.BuildModuleD(prefix + "internal void Reset<T>(ref U<T> item) {} }",
+        "ref.z42", null, null);
+    Assert.True(byref.DiagMsgs()[0].Contains("E0501"));
+    var open = IrDump.BuildModuleD(prefix + "internal bool Has<T>(U<T>[] values) => values != null; } "
+        + "bool Run() { var t = new Tool(); return t.Has(null); }", "open.z42", null, null);
+    Assert.True(open.DiagMsgs()[0].Contains("cannot infer all type arguments"));
+}

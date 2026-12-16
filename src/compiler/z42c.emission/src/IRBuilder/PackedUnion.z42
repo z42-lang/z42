@@ -250,7 +250,8 @@ internal static class PackedUnion {
             var method = methods.Get(name) as MethodSymbol;
             if (method == null || !PackedUnion.Contains(method.Signature)) { continue; }
             bool specializeHost = needsMetadata && method.CanSpecializeUnionHostSignature(owner);
-            bool specialize = specializeHost || (!needsMetadata && owner == null && method.CanSpecializeUnionFunction());
+            bool specialize = specializeHost || (!needsMetadata && (owner == null ? method.CanSpecializeUnionFunction()
+                : method.CanSpecializeUnionMember(owner) && UnionCaseSymbol.HasOpenSignature(method.Signature)));
             if ((PackedUnion._exported(method.Visibility) && (needsMetadata || !PackedUnion._canExportMethod(owner, method)
                     || !PackedUnion._canExportSignature(method.Signature)))
                 || (method.TypeParamCount > 0 && !specialize)

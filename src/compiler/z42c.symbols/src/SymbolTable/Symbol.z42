@@ -60,9 +60,13 @@ public sealed class MethodSymbol {
     }
 
     public bool CanSpecializeUnionFunction() {
-        return this.ContainingTypeName == "" && this.TypeParamCount > 0 && this.Decl != null
-            && this.Decl.HasBody && !Mod.Has(this.Decl.ModFlags, Mod.Extern)
+        return this.TypeParamCount > 0 && this.Decl != null
+            && this.Decl.HasBody && !Mod.Has(this.Decl.ModFlags, Mod.Extern | Mod.Virtual | Mod.Override | Mod.Abstract)
             && (this.Visibility == "internal" || this.Visibility == "private");
+    }
+    public bool CanSpecializeUnionMember(Z42ClassType owner) {
+        return owner != null && owner.GenericParamCount == 0 && !owner.IsImported
+            && !owner.IsPartial && owner.Name().IndexOf('+') < 0 && this.CanSpecializeUnionFunction();
     }
     public bool CanSpecializeUnionHostSignature(Z42ClassType owner) {
         return owner != null && owner.GenericParamCount > 0 && !owner.IsImported && !owner.IsPartial

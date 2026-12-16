@@ -650,6 +650,10 @@ public sealed class IrGen {
         bool isStaticMethod = isMember && Mod.Has(md.ModFlags, Mod.Static);
         bool isInstance = isMember && !isStaticMethod;
         var symbol = !isMember && unionArgs != null ? bm.Symbols.FunctionsByFqn.Get(rk.Value) as MethodSymbol : null;
+        if (owner != null && unionArgs != null) {
+            var member = owner.Methods.Get(md.RegKey) as MethodSymbol;
+            if (member != null && UnionCaseSymbol.HasOpenSignature(member.Signature)) { symbol = member; }
+        }
         IrFunction irf = fe.EmitFunction(specName, md, bm.GetBody(src.BodyKey), isInstance, isStaticMethod,
                                          owner, new string[0], 0, unionArgs, symbol == null ? null : symbol.Signature);
         irf.Visibility = DeclFacts._visCode(md.ModFlags, isMember ? 1 : 3);

@@ -228,9 +228,10 @@ public sealed class DeclBinder {
                         env.Define("this", ct);
                         DeclBinder._defineInstanceFields(env, ct);
                     }
-                    bool genericUnionMethod = DeclBinder._tracksGenericUnionMethod(symbols, ct, ms);
+                    bool genericUnionMethod = symbols.HasUnions() && ms.CanSpecializeUnionMember(ct);
                     this._tc.StartUnionBody(genericUnionMethod || (trackUnionBody && mtpc == 0), !genericUnionMethod);
-                    if (trackUnionBody && ms.CanSpecializeUnionHostSignature(ct)) {
+                    if ((trackUnionBody && ms.CanSpecializeUnionHostSignature(ct))
+                        || (genericUnionMethod && UnionCaseSymbol.HasOpenSignature(ms.Signature))) {
                         this._tc.FoundOpenUnion = true;
                     }
                     BoundStmt body = this._bindMethodBody(symbols, env, md);
@@ -398,13 +399,6 @@ public sealed class DeclBinder {
             // free-function-overloads：体按 RegKey 存（primary=裸名→与旧键相同；重载各份键唯一，避免同名撞体）。
             model.AddBody(md.RegKey, body);
         }
-    }
-
-    private static bool _tracksGenericUnionMethod(SymbolTable symbols, Z42ClassType owner, MethodSymbol method) {
-        return symbols.HasUnions() && owner.GenericParamCount == 0
-            && !owner.IsPartial && owner.Name().IndexOf('+') < 0 && method.TypeParamCount > 0
-            && method.Decl != null && !Mod.Has(method.Decl.ModFlags, Mod.Virtual | Mod.Override | Mod.Abstract)
-            && (method.Visibility == "internal" || method.Visibility == "private");
     }
 
     private void _finishUnionHostBody(Z42ClassType owner) {

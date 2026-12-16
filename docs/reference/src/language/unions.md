@@ -148,7 +148,16 @@ internal bool HasValue<T>(T input) {
 bool found = HasValue<int>(42);
 ```
 
-同包顶层的非分部、非泛型类和结构体中，`internal` 或 `private` 静态泛型方法和非虚泛型实例方法也可在直接调用时使用依赖方法型参的联合局部值和数组。
+同包顶层的非分部、非泛型类和结构体中，`internal` 或 `private` 静态泛型方法和非虚泛型实例方法也可在直接调用时使用依赖方法型参的联合局部值、按值参数、返回值和一维数组。方法型参可以显式给出，也可以从联合实参推断。
+
+```z42
+class Cache {
+    internal Result<T, string> Echo<T>(Result<T, string> value) => value;
+}
+
+var cache = new Cache();
+var copy = cache.Echo(Result<int, string>.Ok(42));
+```
 
 上述泛型自由函数和支持联合值的泛型宿主成员体可以创建、遍历和按下标读写依赖型参的联合数组。每个元素采用具体联合的布局，读取元素得到独立的值。
 

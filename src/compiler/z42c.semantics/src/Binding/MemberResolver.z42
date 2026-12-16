@@ -140,7 +140,7 @@ public sealed partial class MemberResolver {
             if (_stub) { Z42ClassType fct = env.Symbols.GetClass(ct.Name()); if (fct != null) { ct = fct; _stub = false; } }
             MethodSymbol ms = this._tc._overload._resolveOverload(env.Symbols, ct, mem.Name, args, argCount, MethodTypeArgSubst.ExplicitTypeArgs(call, env), sp, rawArgs, env);
             if (ms != null) {
-                ms = MethodTypeArgSubst.ForExplicitTypeArgs(ms, call, env);   // 显式 `<T>` → 先代换签名再绑实参
+                ms = MethodTypeArgSubst.ForDirectCall(ms, call, args, argCount, env);
                 this._tc._access.CheckAccess(ms.Visibility, ms.ContainingTypeName, env, env.Symbols, "method", mem.Name, sp);   // enforce-access-control
                 this._tc._access.CheckDeprecatedM(ms, mem.Name, sp);   // add-deprecated-directive
                 BoundExpr[] fa = this._tc._overload._withDefaults(ms, args, rawArgs, argCount, env, sp, false);
