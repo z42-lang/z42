@@ -364,9 +364,13 @@ iOS、iOS 模拟器、Android 和 browser-wasm 运行时包提供以下组合。
 
 在创建宿主前调用 `z42_component_register_static` 登记选中的工厂。注册解释器后，顶层解释帧通过该组件调度，执行状态和指令实现由 Core 管理。未注册时使用内置分派。SDK 的开发归档无需复制进应用。
 
+原生远程调试在初始化后、模块加载前调用 `z42_host_debug_connect(host, port, timeout_ms, token)`。函数复制 32 至 128 个十六进制字符的令牌，要求端口非零且超时为 3000 至 120000 毫秒。加载时调试组件连接本机回环地址，握手失败会使加载失败。每个会话只调试一个应用，不能同时使用本地断点回调。
+
 原生静态调试宿主先定义 `Z42_STATIC_DEBUG` 再包含 `z42.h`，登记调试组件，选择解释模式，并使用带行号的应用包。完成初始化后、加载模块前，用 `z42_host_add_breakpoint(host, "engine:/source.z42", 9, callback, cookie)` 注册断点。同一宿主使用同一组回调和上下文。回调可能在执行线程中运行，文件与函数名为仅本次调用有效的 UTF-8 字节片段。回调返回后继续执行，请勿重入虚拟机。`Z42_STATIC_DEBUG` 仅控制头文件声明。Android 默认共享库和 iOS 默认 Framework 不提供此静态调试入口。
 
 浏览器运行时包的 `native/` 提供可重链接的静态归档。`link/link.mjs --debugger` 在同一份 Core 上链接并登记调试组件。默认模块不导出 `z42_web_breakpoint`，也不导入 `z42.debug_stop`。
+
+浏览器远程调试使用 `await Z42VM.create({fileResolver, debug: {transport: "websocket", port: 4711, token}})`。需要启用跨源隔离的独立 Worker，先启动 IDE 调试会话。调用 `vm.dispose()` 关闭连接。
 
 在加载带符号的 Debug 应用前，向 `new Z42VM(options)` 传入 `breakpoints: [{file: "包名:/路径.z42", line: 3}]`。未链接调试组件时设置断点会抛出 `Z42VMFeatureOff`。断点只匹配行表中的准确文件和行号。使用 `onBreakpoint(stop)` 同步接收 `file`、`line`、`column`、`functionName`。省略回调时绑定层执行 JavaScript 的 `debugger` 语句。
 

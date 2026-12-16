@@ -498,6 +498,7 @@ public class _WsLineReader {
     }
 
     private void _appendChar(char c) {
+        if (this._lineLen >= 16384) { throw new WebSocketProtocolException("handshake line too long"); }
         if (this._lineLen == this._line.Length) {
             char[] grown = new char[this._line.Length * 2];
             int i = 0;

@@ -1,3 +1,6 @@
+using Std.Net.WebSockets;
+using Std.Net.Sockets;
+using Std.Encoding;
 using Std.IO;
 using Std.Json;
 
@@ -42,6 +45,7 @@ sealed class DapClient {
             + ",\"arguments\":" + arguments + "}";
         this._process.WriteStdinString("Content-Length: " + body.ByteLength.ToString() + "\r\n\r\n" + body);
         var response = this.Read();
+        while (response.Get("type").AsString() == "event" && response.Get("event").AsString() == "thread") { response = this.Read(); }
         Verify(response.Get("type").AsString() == "response", "unexpected message for " + command);
         Verify(response.Get("request_seq").AsLong() == this._sequence, "wrong request sequence");
         Verify(response.Get("success").AsBool(), "failed request: " + JsonValue.Stringify(response));
@@ -133,7 +137,110 @@ void CheckSession(string exe, string root, bool disconnect) {
 
 void Main() {
     string[] args = Environment.GetCommandLineArgs();
+    CheckRemote(args[0], args[1]);
+    CheckWebSocket(args[0], args[1]);
     CheckSession(args[0], args[1], false);
     CheckSession(args[0], args[1], true);
     Console.WriteLine("DAP session passed");
+}
+
+void SendRow(Stream stream, string text) {
+    byte[] data = Utf8.GetBytes(text + "\n");
+    stream.Write(data, 0, data.Length);
+}
+
+string ReadRow(Stream stream) {
+    while (true) {
+        string row = "";
+        while (true) {
+            int ch = stream.ReadByte();
+            Verify(ch >= 0, "debug host disconnected");
+            if (ch == 10) { break; }
+            row += ((char)ch).ToString();
+        }
+        if (row != "PING") { return row; }
+        SendRow(stream, "PONG");
+    }
+}
+
+void CheckRemote(string exe, string root) {
+    var probe = TcpListener.Create("127.0.0.1", 0);
+    int port = probe.LocalPort();
+    probe.Stop();
+    using var process = new Process(exe).Arg("dbg").Arg("--dap").Arg("--remote")
+        .Stdin(Stdio.Pipe()).Stderr(Stdio.Inherit()).Spawn();
+    var client = new DapClient(process);
+    string token = "0123456789abcdef0123456789abcdef";
+    client.Request("initialize", "{\"linesStartAt1\":false}");
+    client.Request("attach", "{\"packageName\":\"demo\",\"port\":" + port.ToString()
+        + ",\"sourceRoot\":" + Quote(root) + ",\"token\":" + Quote(token) + "}");
+    client.Event("initialized");
+    client.Request("setBreakpoints", "{\"source\":{\"path\":\"src/Main.z42\"},\"breakpoints\":[{\"line\":2}]}");
+    client.Request("configurationDone", "{}");
+    using var bad = TcpClient.ConnectTo("127.0.0.1", port);
+    bad.SetReadTimeout(4000);
+    SendRow(bad.GetStream(), "Z42/1\tinvalid");
+    Verify(bad.GetStream().ReadByte() < 0, "invalid token accepted");
+    using var peer = TcpClient.ConnectTo("127.0.0.1", port);
+    peer.SetReadTimeout(4000);
+    var stream = peer.GetStream();
+    SendRow(stream, "Z42/1\t" + token);
+    Verify(ReadRow(stream) == "BREAK\t3\tdemo:/src/Main.z42", "wrong breakpoint");
+    Verify(ReadRow(stream) == "READY", "missing ready");
+    SendRow(stream, "STOP\t1\t3\t5\tdemo:/src/Main.z42\tFirst\nSTOP\t2\t3\t5\tdemo:/src/Main.z42\tSecond");
+    client.Event("breakpoint");
+    for (int i = 1; i <= 2; i++) {
+        client.Event("thread");
+        Verify(client.Event("stopped").Get("threadId").AsLong() == i, "stop ID mismatch");
+    }
+    Verify(client.Request("threads", "{}").Get("threads").Length() == 2, "missing threads");
+    var frame = client.Request("stackTrace", "{\"threadId\":2}").Get("stackFrames").At(0);
+    Verify(frame.Get("name").AsString() == "Second" && frame.Get("line").AsLong() == 2, "wrong frame");
+    client.Request("continue", "{\"threadId\":1,\"singleThread\":true}");
+    Verify(ReadRow(stream) == "CONTINUE\t1", "wrong thread resumed");
+    Verify(client.Request("threads", "{}").Get("threads").Length() == 1, "lost second stop");
+    client.Request("disconnect", "{}");
+    Verify(ReadRow(stream) == "DISCONNECT", "did not release pending stop");
+    peer.Close();
+    client.Event("terminated");
+    Verify(process.Wait().ExitCode == 0, "remote adapter failed");
+}
+
+void Handshake(Stream stream, string origin) {
+    SendRow(stream, "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        + "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nOrigin: " + origin + "\r\n\r");
+}
+
+void CheckWebSocket(string exe, string root) {
+    var probe = TcpListener.Create("127.0.0.1", 0);
+    int port = probe.LocalPort();
+    probe.Stop();
+    using var process = new Process(exe).Arg("dbg").Arg("--dap").Arg("--remote")
+        .Stdin(Stdio.Pipe()).Stderr(Stdio.Inherit()).Spawn();
+    var client = new DapClient(process);
+    string token = "0123456789abcdef0123456789abcdef";
+    client.Request("initialize", "{}");
+    client.Request("attach", "{\"packageName\":\"demo\",\"port\":" + port.ToString()
+        + ",\"sourceRoot\":" + Quote(root) + ",\"token\":" + Quote(token) + ",\"browserOrigin\":\"https://localhost\"}");
+    client.Event("initialized");
+    client.Request("configurationDone", "{}");
+    using var bad = TcpClient.ConnectTo("127.0.0.1", port);
+    bad.SetReadTimeout(4000);
+    Handshake(bad.GetStream(), "https://localhost.invalid");
+    Verify(bad.GetStream().ReadByte() < 0, "unexpected browser origin accepted");
+    using var peer = TcpClient.ConnectTo("127.0.0.1", port);
+    peer.SetReadTimeout(4000);
+    var stream = peer.GetStream();
+    Handshake(stream, "https://localhost");
+    Verify(ReadRow(stream).StartsWith("HTTP/1.1 101 "), "missing upgrade");
+    while (ReadRow(stream) != "\r") {}
+    byte[] data = Utf8.GetBytes("Z42/1\t" + token);
+    byte[] frame = _FrameCodec.EncodeFrame(_FrameCodec.OpText, data, data.Length, new byte[]{1,2,3,4});
+    stream.Write(frame, 0, frame.Length);
+    Verify(Utf8.GetString(_FrameCodec.ReadFrame(stream).Payload) == "READY", "missing ready");
+    Verify(Utf8.GetString(_FrameCodec.ReadFrame(stream).Payload) == "PING", "missing heartbeat");
+    peer.Close();
+    client.Event("terminated");
+    client.Request("disconnect", "{}");
+    Verify(process.Wait().ExitCode == 0, "adapter did not exit after peer loss");
 }

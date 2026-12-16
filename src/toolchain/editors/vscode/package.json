@@ -16,7 +16,6 @@
     "LICENSE",
     "extension.js",
     "connection.js",
-    "remote-dap.js",
     "language-configuration.json",
     "syntaxes/z42.tmLanguage.json"
   ],

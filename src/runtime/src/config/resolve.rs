@@ -191,7 +191,10 @@ where
         Layer::AppConfig => table_value(inputs.app_config, spec),
         Layer::Default => None,
     }?;
-    (!raw.trim().is_empty()).then_some(raw)
+    if raw.trim().is_empty() { return None; }
+    // Never retain a credential in the runtime snapshot, even as an ignored
+    // value. Only the opt-in debug connection reads the actual token.
+    Some(if spec.name == "Z42_DEBUG_TOKEN" { "[redacted]".into() } else { raw })
 }
 
 fn table_value(table: Option<&toml::Table>, spec: &KnobSpec) -> Option<String> {

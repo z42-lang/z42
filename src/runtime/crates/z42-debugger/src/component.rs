@@ -12,6 +12,8 @@ use super::session;
 static API: DebuggerApi = DebuggerApi {
     header: ApiHeader::of::<DebuggerApi>(DebuggerApi::VERSION),
     create_backend: session::create_backend,
+    connect_remote: session::connect_remote,
+    remote_stop: session::remote_stop,
     destroy_backend: session::destroy_backend,
     controller_create: session::open_session,
     is_enabled: session::is_enabled,

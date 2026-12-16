@@ -33,6 +33,10 @@ export interface Z42VMOptions {
 }
 
 export class Z42VM {
+    /** Remote debugging requires a cross-origin isolated dedicated Worker. */
+    static create(options?: Z42VMOptions & {
+        debug?: { transport?: 'websocket'; port?: number; token: string; timeoutMs?: number };
+    }): Promise<Z42VM>;
     constructor(options?: Z42VMOptions);
 
     /** Execute a packed application using the file resolver and package entry by default. */

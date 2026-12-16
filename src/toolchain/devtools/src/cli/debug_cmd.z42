@@ -3,11 +3,12 @@ namespace Z42Devtools;
 using Std.IO;
 
 internal static class DebugCommand {
-    public static int Run(bool dap) {
+    public static int Run(bool dap, bool remote) {
         if (!dap) {
             ConsoleError.WriteLine("z42d dbg: select --dap for a stdio debug adapter");
             return 2;
         }
+        if (remote) { return new RemoteSession().Run(); }
         string root = EditorInstall.SdkRoot();
         string debugDir = Path.Join(root, "native");
         string vm = Path.Join(root, Platform.IsWindows() ? "bin/z42vm.exe" : "bin/z42vm");

@@ -68,6 +68,15 @@ pub(crate) const KNOWN_KNOBS: &[KnobSpec] = &[
         ..PUBLIC
     },
     KnobSpec {
+        name: "Z42_DEBUG_TOKEN",
+        value: ValueKind::Str,
+        sources: LayerMask::ENV_ONLY,
+        description: "one-time remote debugger credential, redacted in configuration output",
+        default_hint: "unset; required by --debug",
+        consumed_by: "cli.rs",
+        ..META
+    },
+    KnobSpec {
         name: "Z42_FUSION_DEBUG",
         toml_key: "fusion-debug",
         value: ValueKind::Bool,

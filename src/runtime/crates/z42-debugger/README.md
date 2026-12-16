@@ -29,7 +29,65 @@ VM 装配调试组件后，解释器在进入函数时选择带停点的执行�
 | 功能 | 入口 / 文件 |
 |---|---|
 | 纯 C ABI 组件入口 | `z42_debugger_init`（`src/component.rs`） |
+| [远程调试](#远程调试) | 原生 TCP 会话（`src/transport.rs`）与浏览器 WebSocket 接入 |
 | 断点绑定与调试会话 | `DebugSession` / `DebugStop`（行断点、单步 `DebugStepMode`、单线程与全线程暂停、寄存器与栈快照） |
+
+## 远程调试
+
+用 `openssl rand -hex 32` 生成一次性令牌。通过环境变量 `Z42_DEBUG_TOKEN` 传给 IDE，通过调试宿主自己的私密配置传给设备。勿将令牌写入源码。适配器仅监听开发机的 IPv4 回环地址，TCP 和 WebSocket 明文仅用于本机或受信任的加密隧道。
+
+在 VS Code 的 `launch.json` 中加入以下配置，替换包名和源码根目录。非浏览器目标删去 `browserOrigin`。
+
+```json
+{
+  "name": "z42 remote",
+  "type": "z42",
+  "request": "attach",
+  "port": 4711,
+  "packageName": "demo",
+  "sourceRoot": "${workspaceFolder}",
+  "token": "${env:Z42_DEBUG_TOKEN}",
+  "browserOrigin": "http://localhost:8080"
+}
+```
+
+先设置断点并启动 IDE 调试会话。等待客户端完成 `configurationDone` 再启动应用。宿主加载前一次性取得断点，首次命中后 IDE 才显示为已验证。修改断点后重启双方。断点所在执行线程会等待 IDE 恢复，避免在应用 UI 线程上运行 VM。结束调试后关闭端口转发。
+
+### Browser
+
+用 `--debugger` 链接 WASM，保留行表，允许 CSP 创建同源子 Worker 并连接适配器端口。页面需在安全上下文中启用跨源隔离（`Cross-Origin-Opener-Policy: same-origin` 和 `Cross-Origin-Embedder-Policy: require-corp`）。通信 Worker 使用共享内存唤醒执行 Worker，暂停期间仍可回复心跳。网页与适配器位于同一台开发机，网页源必须与 `browserOrigin` 完全相同。在独立 Worker 内执行以下代码，`token`、`fileResolver` 和已初始化的 `Z42VM` 由应用提供。
+
+```js
+const vm = await Z42VM.create({
+    fileResolver,
+    debug: {transport: 'websocket', port: 4711, token, timeoutMs: 15000}
+});
+try {
+    vm.runApp('demo.zpkg', undefined, []);
+} finally {
+    vm.dispose();
+}
+```
+
+通信 Worker 的启动需要事件循环，因此远程连接使用异步工厂。普通构造器和同步断点回调保持原用法。远程配置与本地 `breakpoints`、`onBreakpoint` 互斥。
+
+### 原生宿主
+
+桌面调试版运行 `z42vm app.zpkg --debug --debug-transport tcp --debug-port 4711 --debug-timeout-ms 15000`。命令从环境变量 `Z42_DEBUG_TOKEN` 读取令牌，使用解释器。端口默认 4711，读写超时默认 15000 毫秒，可设置为 3000 至 120000 毫秒。
+
+移动端和嵌入式宿主使用支持 TCP 和线程的 `portable-static` 调试构建。定义 `Z42_STATIC_DEBUG` 后包含 `z42.h`，登记解释器与调试组件，初始化解释模式宿主。加载应用前调用一次：
+
+```c
+if (z42_host_debug_connect(host, 4711, 15000, token) != Z42_HOST_OK) {
+    z42_host_shutdown(host);
+    return 1;
+}
+```
+
+宿主从自己的启动参数或私密配置提供端口、超时与令牌。连接在加载时建立。每个调试会话对应一个应用，宿主关闭或应用退出时释放连接。原生接收线程独立于停驻的解释器线程。单独继续按停点 ID 唤醒，连接断开会释放全部等待。远程会话支持当前帧，暂不提供单步与完整栈。
+
+Android 调试应用需要网络权限，运行 `adb reverse tcp:4711 tcp:4711`。iOS 模拟器可直接使用开发机回环地址。真机或嵌入式宿主需将设备端回环端口反向转发到开发机。默认移动端发布包不提供静态调试入口。
+
 
 ## 如何测试验证
 

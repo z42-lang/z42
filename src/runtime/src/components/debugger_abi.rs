@@ -85,6 +85,7 @@ unsafe extern "C" fn collect_thread_id(ctx: *mut c_void, thread_id: u64) {
 }
 
 struct CabiDebuggerBackend {
+    remote: bool,
     observer: Option<super::api::StopObserver>,
     api: DebuggerApi,
     handle: DebuggerHandle,
@@ -138,6 +139,17 @@ impl DebuggerBackend for CabiDebuggerBackend {
     }
 
     fn stopped(&self, thread: DebugThread, reason: DebugStopReason, snapshot: DebugSnapshot) {
+        if self.remote {
+            if let Some(frame) = snapshot.stack.last() {
+                let source = DebugSourceLine {
+                    file_ptr: frame.file.as_ptr(), file_len: frame.file.len(), line: frame.line,
+                };
+                // The component borrows frame data only for this synchronous call.
+                unsafe { (self.api.remote_stop)(self.handle, source, frame.column,
+                    frame.func_name.as_ptr(), frame.func_name.len()) };
+            }
+            return;
+        }
         // Embedded hosts consume the stop synchronously. In particular a Web
         // host has no second thread to drive a blocking desktop controller.
         if let Some(observer) = &self.observer {
@@ -303,16 +315,30 @@ pub(super) fn install(
     ctx: &VmContext,
     api: DebuggerApi,
     code: Arc<dyn Send + Sync>,
-    observer: Option<super::api::StopObserver>,
+    target: super::api::DebugTarget,
 ) -> anyhow::Result<Box<dyn DebuggerController>> {
+    use super::api::DebugTarget;
     let handle = unsafe { (api.create_backend)() };
     anyhow::ensure!(!handle.is_null(), "debugger component returned null backend handle");
-    let backend = Box::new(CabiDebuggerBackend {
-        observer,
+    let mut backend = Box::new(CabiDebuggerBackend {
+        observer: None,
+        remote: false,
         api,
         handle,
         code,
     });
+    match target {
+        DebugTarget::Local => {}
+        #[cfg(feature = "static-embedding")]
+        DebugTarget::Observer(observer) => backend.observer = Some(observer),
+        DebugTarget::Remote(config) => {
+            // Do the handshake before publishing the backend to executing threads.
+            let ok = unsafe { (api.connect_remote)(handle, config.port, config.timeout_ms,
+                config.token.as_ptr(), config.token.len()) };
+            anyhow::ensure!(ok != 0, "remote debugger handshake failed on 127.0.0.1:{}", config.port);
+            backend.remote = true;
+        }
+    }
     ctx.core()
         .exec()
         .debugger

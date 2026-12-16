@@ -96,6 +96,25 @@ unsafe extern "C" fn z42_web_breakpoint(host: *mut Z42Host, file: *const c_char,
 }
 
 /// # Safety
+/// Token must point to a NUL-terminated string valid for this call.
+#[cfg(all(feature = "static-embedding", feature = "debugger-hooks", not(target_arch = "wasm32")))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn z42_host_debug_connect(
+    host: *mut Z42Host, port: u16, timeout_ms: u32, token: *const c_char,
+) -> Z42HostStatus {
+    guard(|| {
+        if token.is_null() { return set_error(Z42HostStatus::BadConfig, "missing debug token"); }
+        let Ok(secret) = unsafe { std::ffi::CStr::from_ptr(token) }.to_str() else {
+            return set_error(Z42HostStatus::BadConfig, "invalid debug token");
+        };
+        let Ok(config) = crate::vm::program::RemoteDebug::new(port, timeout_ms, secret.to_owned()) else {
+            return set_error(Z42HostStatus::BadConfig, "invalid debug port, timeout or token");
+        };
+        respond("z42_host_debug_connect", session::remote_debug(host as usize, config), |_| {})
+    })
+}
+
+/// # Safety
 /// Pass a NUL-terminated UTF-8 file name and a thread-safe callback valid
 /// until all program invocations have finished and the host is shut down.
 #[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]

@@ -185,6 +185,7 @@ pub(super) fn shutdown(token: Token) -> Result<()> {
 #[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
 #[derive(Default)]
 struct HostDebug {
+    remote: Option<crate::vm::program::RemoteDebug>,
     callback: Option<(BreakpointCallback, usize)>,
     lines: HashMap<String, Vec<u32>>,
     // Keep each loaded module's controller alive until the session shuts down.
@@ -194,6 +195,17 @@ struct HostDebug {
 #[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
 pub(super) type BreakpointCallback = z42_abi::host::Z42BreakpointFn;
 
+#[cfg(all(feature = "static-embedding", feature = "debugger-hooks", not(target_arch = "wasm32")))]
+pub(super) fn remote_debug(token: Token, config: crate::vm::program::RemoteDebug) -> Result<()> {
+    let mut registry = write()?;
+    let session = registry.session_mut(token)?;
+    if !session.modules.is_empty() || session.debug.callback.is_some() || session.debug.remote.is_some() {
+        return Err(Failure::new(Status::BadConfig, "configure one debugger before loading modules"));
+    }
+    session.debug.remote = Some(config);
+    Ok(())
+}
+
 #[cfg(all(feature = "static-embedding", feature = "debugger-hooks"))]
 pub(super) fn breakpoint(token: Token, file: &str, line: u32, callback: BreakpointCallback, cookie: usize) -> Result<()> {
     if file.is_empty() || line == 0 {
@@ -201,6 +213,9 @@ pub(super) fn breakpoint(token: Token, file: &str, line: u32, callback: Breakpoi
     }
     let mut registry = write()?;
     let session = registry.session_mut(token)?;
+    if session.debug.remote.is_some() {
+        return Err(Failure::new(Status::BadConfig, "remote debugger already configured"));
+    }
     if !session.modules.is_empty() {
         return Err(Failure::new(Status::BadConfig, "register breakpoints before loading modules"));
     }
@@ -219,6 +234,12 @@ fn attach(token: Token, program: &mut LoadedProgram) -> Result<Option<crate::vm:
     let (lines, callback, cookie) = {
         let registry = read()?;
         let debug = &registry.session(token)?.debug;
+        if let Some(config) = debug.remote.clone() {
+            // Never hold the host registry lock across a network handshake.
+            drop(registry);
+            return program.prepare_remote_debugger(config).map(Some)
+                .map_err(|e| Failure::new(Status::BadConfig, format!("preparing debugger: {e:#}")));
+        }
         let Some((callback, cookie)) = debug.callback else { return Ok(None); };
         (debug.lines.clone(), callback, cookie)
     };

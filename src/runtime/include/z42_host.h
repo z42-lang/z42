@@ -165,6 +165,12 @@ typedef void (*Z42BreakpointFn)(uintptr_t cookie, const uint8_t* file, size_t fi
     uint32_t line, uint32_t column, const uint8_t* function_name, size_t function_len);
 Z42HostStatus z42_host_add_breakpoint(Z42HostRef host, const char* file, uint32_t line,
     Z42BreakpointFn callback, uintptr_t cookie);
+#ifndef __wasm__
+/* Configure loopback TCP before loading the debug application. The token
+ * is copied. Connection occurs at load time. Exclusive with local callbacks. */
+Z42HostStatus z42_host_debug_connect(Z42HostRef host, uint16_t port,
+    uint32_t timeout_ms, const char* token);
+#endif
 #endif
 
 /*

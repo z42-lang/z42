@@ -59,6 +59,8 @@ struct Controller(Arc<Session>);
 
 impl Drop for Controller {
     fn drop(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(remote) = self.0.remote.get() { remote.close(); }
         let mut state = self.0.lock_state();
         self.0.enabled.store(false, Ordering::Release);
         state.breakpoints.clear();
@@ -69,6 +71,8 @@ impl Drop for Controller {
 
 #[derive(Default)]
 struct Session {
+    #[cfg(not(target_arch = "wasm32"))]
+    remote: std::sync::OnceLock<super::transport::Connection>,
     enabled: AtomicBool,
     pause_all_requested: AtomicBool,
     pause_requested: AtomicBool,
@@ -519,5 +523,41 @@ pub(super) unsafe extern "C" fn stop_arm_step(stop: DebuggerStopHandle, mode: u3
                 depth: stop.pending.thread.depth,
             },
         );
+    }
+}
+
+pub(super) unsafe extern "C" fn connect_remote(
+    backend: DebuggerHandle, port: u16, timeout_ms: u32, token: *const u8, len: usize,
+) -> u8 {
+    #[cfg(target_arch = "wasm32")]
+    { let _ = (backend, port, timeout_ms, token, len); 0 }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if backend.is_null() || token.is_null() { return 0; }
+        let backend = unsafe { &*backend.cast::<Backend>() };
+        let session = &backend.0;
+        let Ok(secret) = core::str::from_utf8(unsafe { core::slice::from_raw_parts(token, len) }) else { return 0; };
+        let Ok((connection, lines)) = super::transport::Connection::connect(port, timeout_ms, secret) else { return 0; };
+        if session.remote.set(connection).is_err() { return 0; }
+        session.lock_state().breakpoints = lines;
+        1
+    }
+}
+
+pub(super) unsafe extern "C" fn remote_stop(
+    backend: DebuggerHandle, source: DebugSourceLine, column: u32, name: *const u8, len: usize,
+) {
+    #[cfg(target_arch = "wasm32")]
+    let _ = (backend, source, column, name, len);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if backend.is_null() || source.file_ptr.is_null() || name.is_null() { return; }
+        let backend = unsafe { &*backend.cast::<Backend>() };
+        let Some(connection) = backend.0.remote.get() else { return; };
+        let file = unsafe { core::slice::from_raw_parts(source.file_ptr, source.file_len) };
+        let name = unsafe { core::slice::from_raw_parts(name, len) };
+        if let (Ok(file), Ok(name)) = (core::str::from_utf8(file), core::str::from_utf8(name)) {
+            connection.stopped(file, source.line, column, name);
+        }
     }
 }

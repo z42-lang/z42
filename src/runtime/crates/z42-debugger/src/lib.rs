@@ -2,6 +2,8 @@
 
 pub mod component;
 mod session;
+#[cfg(not(target_arch = "wasm32"))]
+mod transport;
 
 /// One sorted source-line table entry for a decoded function body.
 #[derive(Clone, Debug, Eq, PartialEq)]

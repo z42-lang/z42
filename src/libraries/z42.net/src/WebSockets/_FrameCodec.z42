@@ -152,6 +152,10 @@ public static class _FrameCodec {
     ///
     /// 流提前 EOF 或 payload 超过 v0 上限（约 2^31 字节）同样抛 `WebSocketProtocolException`。
     public static _DecodedFrame ReadFrame(Stream stream) {
+        return _FrameCodec._readFrame(stream, false, 2147483640);
+    }
+
+    internal static _DecodedFrame _readFrame(Stream stream, bool fromClient, int maxBytes) {
         // 读 2 个基础字节
         byte[] hdr = _FrameCodec._readExactly(stream, 2);
         int b0 = (int)hdr[0] & 0xFF;
@@ -161,9 +165,8 @@ public static class _FrameCodec {
         int  opcode = b0 & 0x0F;
         bool mask   = (b1 & 0x80) != 0;
         int  len7   = b1 & 0x7F;
-        // 服务端出站不得掩码（RFC §5.1）
-        if (mask) {
-            throw new WebSocketProtocolException("server frame is masked (RFC 6455 §5.1 violation)");
+        if (mask != fromClient) {
+            throw new WebSocketProtocolException("invalid frame mask direction (RFC 6455 §5.1)");
         }
         long payloadLen;
         if (len7 < 126) {
@@ -180,12 +183,17 @@ public static class _FrameCodec {
                 i = i + 1;
             }
         }
-        if (payloadLen < 0L || payloadLen > 2147483640L) {
-            // 上限到 z42 i32 长度；超大 payload v0 不支持。
-            throw new WebSocketProtocolException("frame payload too large for v0");
+        if (payloadLen < 0L || payloadLen > maxBytes) {
+            throw new WebSocketProtocolException("frame payload too large");
         }
         int payLen32 = (int)payloadLen;
+        byte[] key = mask ? _FrameCodec._readExactly(stream, 4) : null;
         byte[] payload = _FrameCodec._readExactly(stream, payLen32);
+        if (mask) {
+            for (int j = 0; j < payLen32; j++) {
+                payload[j] = (byte)((int)payload[j] ^ (int)key[j % 4]);
+            }
+        }
         return new _DecodedFrame(fin, opcode, payload, rsv1);
     }
 
