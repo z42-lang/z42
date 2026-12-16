@@ -21,7 +21,7 @@ void test_mutex_releases_lock_when_body_throws() {
     var m = new Mutex<long>(0);
     bool caught = false;
     try {
-        sync m.Lock((long v) => {
+        m.Lock((long v) => {
             throw new Exception("boom in mutex body");
         });
     } catch (Exception e) {
@@ -31,7 +31,7 @@ void test_mutex_releases_lock_when_body_throws() {
     // Non-reentrant re-acquire — would self-deadlock if the lock leaked.
     // Store was skipped, so the value is still 0.
     ThrowState.Observed = -1;
-    sync m.Lock((long v) => {
+    m.Lock((long v) => {
         ThrowState.Observed = v;
         return v + 1;
     });
@@ -43,7 +43,7 @@ void test_rwlock_write_releases_lock_when_body_throws() {
     var l = new RwLock<long>(42);
     bool caught = false;
     try {
-        sync l.Write((long v) => {
+        l.Write((long v) => {
             throw new Exception("boom in write body");
         });
     } catch (Exception e) {
@@ -52,7 +52,7 @@ void test_rwlock_write_releases_lock_when_body_throws() {
     Assert.True(caught);
     // Exclusive re-acquire must not deadlock; store skipped → value == 42.
     ThrowState.Observed = -1;
-    sync l.Write((long v) => {
+    l.Write((long v) => {
         ThrowState.Observed = v;
         return v;
     });
@@ -64,7 +64,7 @@ void test_rwlock_read_releases_lock_when_body_throws() {
     var l = new RwLock<long>(9);
     bool caught = false;
     try {
-        sync l.Read((long v) => {
+        l.Read((long v) => {
             throw new Exception("boom in read body");
         });
     } catch (Exception e) {
@@ -73,9 +73,9 @@ void test_rwlock_read_releases_lock_when_body_throws() {
     Assert.True(caught);
     // A subsequent writer needs exclusive access — impossible if the read
     // lock leaked.
-    sync l.Write((long v) => v + 1);
+    l.Write((long v) => v + 1);
     ThrowState.Observed = -1;
-    sync l.Read((long v) => {
+    l.Read((long v) => {
         ThrowState.Observed = v;
     });
     Assert.Equal((long)10, ThrowState.Observed);
@@ -98,7 +98,7 @@ void test_trywrite_releases_lock_when_body_throws() {
     bool got = l.TryWrite((long v) => v + 3);
     Assert.True(got);
     ThrowState.Observed = -1;
-    sync l.Read((long v) => {
+    l.Read((long v) => {
         ThrowState.Observed = v;
     });
     Assert.Equal((long)3, ThrowState.Observed);
@@ -120,7 +120,7 @@ void test_tryread_releases_lock_when_body_throws() {
     bool got = l.TryWrite((long v) => v + 1);
     Assert.True(got);
     ThrowState.Observed = -1;
-    sync l.Read((long v) => {
+    l.Read((long v) => {
         ThrowState.Observed = v;
     });
     Assert.Equal((long)6, ThrowState.Observed);

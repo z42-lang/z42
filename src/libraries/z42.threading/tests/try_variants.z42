@@ -55,6 +55,6 @@ void test_try_write_uncontended_succeeds() {
     Assert.True(ok);
     // Verify the write took effect.
     TryState.Observed = -1;
-    sync l.Read((long v) => { TryState.Observed = v; });
+    l.Read((long v) => { TryState.Observed = v; });
     Assert.Equal((long)100, TryState.Observed);
 }

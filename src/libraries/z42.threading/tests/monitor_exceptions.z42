@@ -58,9 +58,9 @@ public static class Obs {
 void test_mutex_reentrant_lock_is_lock_recursion_exception() {
     var mu = new Mutex<long>(1);
     Obs.Caught = false;
-    sync mu.Lock((long v) => {
+    mu.Lock((long v) => {
         try {
-            sync mu.Lock((long w) => w + 1);
+            mu.Lock((long w) => w + 1);
         } catch (LockRecursionException e) {
             Obs.Caught = true;
         }

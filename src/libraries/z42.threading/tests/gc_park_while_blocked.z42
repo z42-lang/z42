@@ -52,10 +52,10 @@ void test_thread_join_parks_while_worker_allocates() {
 void test_mutex_acquire_parks_while_holder_allocates() {
     var m = new Mutex<long>(0);
     var t = Thread.Start(() => {
-        sync m.Lock((long v) => v + _churn(8000));
+        m.Lock((long v) => v + _churn(8000));
     });
     Thread.Sleep(5);                       // 让对方先拿到锁
-    sync m.Lock((long v) => v + 1);        // 争用 → 阻塞 → 必须 park
+    m.Lock((long v) => v + 1);        // 争用 → 阻塞 → 必须 park
     t.Join();
     Assert.True(true);
 }

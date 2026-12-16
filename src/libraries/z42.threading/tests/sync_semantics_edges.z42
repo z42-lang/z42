@@ -31,9 +31,9 @@ public static class Obs {
 void test_mutex_reentrant_lock_throws_and_outer_still_commits() {
     var m = new Mutex<long>(1);
     Obs.Caught = false;
-    sync m.Lock((long v) => {
+    m.Lock((long v) => {
         try {
-            sync m.Lock((long w) => w + 100);
+            m.Lock((long w) => w + 100);
         } catch (Exception e) {
             Obs.Caught = true;
         }
@@ -41,7 +41,7 @@ void test_mutex_reentrant_lock_throws_and_outer_still_commits() {
     });
     Assert.True(Obs.Caught);
     Obs.Flag = -1;
-    sync m.Lock((long v) => { Obs.Flag = v; return v; });
+    m.Lock((long v) => { Obs.Flag = v; return v; });
     Assert.Equal((long)2, Obs.Flag);   // 外层写回生效，内层没有
 }
 
@@ -49,9 +49,9 @@ void test_mutex_reentrant_lock_throws_and_outer_still_commits() {
 void test_rwlock_write_inside_write_throws() {
     var l = new RwLock<long>(5);
     Obs.Caught = false;
-    sync l.Write((long v) => {
+    l.Write((long v) => {
         try {
-            sync l.Write((long w) => w + 100);
+            l.Write((long w) => w + 100);
         } catch (Exception e) {
             Obs.Caught = true;
         }
@@ -59,7 +59,7 @@ void test_rwlock_write_inside_write_throws() {
     });
     Assert.True(Obs.Caught);
     Obs.Flag = -1;
-    sync l.Read((long v) => { Obs.Flag = v; });
+    l.Read((long v) => { Obs.Flag = v; });
     Assert.Equal((long)6, Obs.Flag);
 }
 
@@ -67,9 +67,9 @@ void test_rwlock_write_inside_write_throws() {
 void test_rwlock_read_inside_write_throws() {
     var l = new RwLock<long>(5);
     Obs.Caught = false;
-    sync l.Write((long v) => {
+    l.Write((long v) => {
         try {
-            sync l.Read((long w) => { Obs.Flag = w; });
+            l.Read((long w) => { Obs.Flag = w; });
         } catch (Exception e) {
             Obs.Caught = true;
         }
