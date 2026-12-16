@@ -1,0 +1,13 @@
+namespace Demo.RefUnion;
+
+public union Small { Empty, Id(int) }
+public union Wide { Empty, Text(string), Pair(int, int) }
+public union Choice<T> { Empty, Some(T) }
+
+public void Assign(ref Small value) { value = Small.Id(42); }
+
+public class Editor {
+    public static void Fill(ref Wide value) { value = Wide.Text("changed"); }
+    public void Clear(ref Wide value) { value = Wide.Empty; }
+    public void Replace(ref Choice<string> value, string text) { value = Choice<string>.Some(text); }
+}
