@@ -534,7 +534,7 @@ fn meta_knobs_are_internal_and_never_file_settable() {
         assert_eq!(k.tier, Tier::Internal, "{}: meta knob must be Internal tier", k.name);
         assert_eq!(
             k.sources,
-            if k.name == "Z42_RUNTIME_LIBRARY" { LayerMask::ENV_ONLY } else { LayerMask::CLI_ENV },
+            if matches!(k.name, "Z42_RUNTIME_LIBRARY" | "Z42_DEBUG_TOKEN") { LayerMask::ENV_ONLY } else { LayerMask::CLI_ENV },
             "{}: a knob that names a config file (or controls diagnostic severity) must not be \
              settable from a config file — that is self-referential",
             k.name
@@ -1589,8 +1589,18 @@ fn env_only_is_now_reserved_for_scaffolding_and_meta_knobs() {
     // `Environment.SetEnvironmentVariable` 打开它，而 CLI / 配置文件层都在启动时就定死了，
     // 声明那两层等于说谎。
     // Core selection happens before CLI parsing or Core configuration exists.
-    assert_eq!(env_only, vec!["Z42_RUNTIME_LIBRARY", "Z42_SPAWN_ENV_DELAY_MS", "Z42_STRESS_ITERS"],
-        "ENV_ONLY is limited to pre-Core image selection and test scaffolding");
+    assert_eq!(env_only, vec!["Z42_DEBUG_TOKEN", "Z42_RUNTIME_LIBRARY", "Z42_SPAWN_ENV_DELAY_MS", "Z42_STRESS_ITERS"],
+        "ENV_ONLY is limited to debugger credentials, pre-Core image selection and test scaffolding");
+}
+
+#[test]
+fn debug_token_never_appears_in_config_output() {
+    let secret = "0123456789abcdef0123456789abcdef";
+    let (_, res) = resolve_all(&[], &[("Z42_DEBUG_TOKEN", secret)], None, None, &full_ctx());
+    for output in [show_config_text(&res, true), show_config_json(&res, true)] {
+        assert!(output.contains("[redacted]"));
+        assert!(!output.contains(secret));
+    }
 }
 
 #[test]
