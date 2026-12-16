@@ -118,11 +118,7 @@ fn stitch_awaiter_stack_trace(exc: &Value, ctx: &VmContext, module: &Module) {
         populate_stack_trace(exc, ctx, module);
         return;
     };
-    let mut frames = ctx.exec().snapshot_call_stack();
-    for (segment, split_depth) in ctx.exec().snapshot_async_parents().into_iter().rev() {
-        let pos = split_depth.min(frames.len());
-        frames.splice(pos..pos, segment);
-    }
+    let frames = ctx.exec().logical_stack();
     if frames.is_empty() {
         return;
     }

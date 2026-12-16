@@ -475,3 +475,20 @@ fn resume_scratch_recaptures_restored_struct_before_yielding_again() {
     assert_eq!(crate::object::snapshot_struct_box(&obj).1, [7; 8]);
     assert_eq!(vm.exec().struct_arena_mark(), 0);
 }
+
+#[test]
+fn logical_stack_and_samples_include_only_active_async_parents() {
+    let vm = VmContext::new();
+    let module = resume_target(None);
+    let regs = Vec::new();
+    crate::exec::push_frame(&vm, crate::exec::frames::VmFrame::new(&module.functions[0], &regs));
+    let parent = restored_structs(&vm, &[], false);
+    vm.exec().push_active_async_parent(Some(parent), 0);
+    assert_eq!(vm.exec().logical_stack()[0].func_name.as_ref(), "Restore");
+    assert_eq!(vm.exec().sample_frame_names()[0].as_ref(), "Restore");
+    assert_eq!(vm.exec().sample_frame_names().len(), 2);
+    vm.exec().pop_active_async_parent();
+    assert_eq!(vm.exec().logical_stack().len(), 1);
+    vm.exec().pop_frame();
+    assert!(vm.exec().logical_stack().is_empty());
+}

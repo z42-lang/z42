@@ -243,6 +243,8 @@ pub fn test_host_jit_compiled() -> bool {
 /// the controller's destructor and for any stops retained by the tool.
 #[cfg(feature = "debugger-hooks")]
 pub struct DebugSession {
+    #[cfg(feature = "desktop-debugger")]
+    pub(crate) scheduler: std::sync::Weak<crate::exec::task_sched::TaskRuntime>,
     pub(super) controller: Box<dyn DebuggerController>,
     pub(super) code: std::sync::Arc<dyn Send + Sync>,
 }
@@ -304,6 +306,11 @@ pub struct DebugStop {
 impl DebugStop {
     pub fn thread_id(&self) -> DebugThreadId {
         self.stop.thread_id()
+    }
+
+    /// Scheduler identity at the stop, absent for ordinary thread execution.
+    pub fn task_id(&self) -> Option<u64> {
+        self.stop.snapshot().task_id
     }
 
     pub fn reason(&self) -> DebugStopReason {

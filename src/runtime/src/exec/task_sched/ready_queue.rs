@@ -1,4 +1,4 @@
-//! Local work takes priority. A shared wake transfers only the task ID.
+//! Prefer local work, but bound the delay of shared wakes. A shared wake transfers only the task ID.
 use crate::exec::ThreadExecState;
 use parking_lot::{Condvar, Mutex};
 use std::collections::VecDeque;
@@ -12,7 +12,13 @@ pub(super) struct ReadyQueue {
 
 impl ReadyQueue {
     pub(super) fn next(&self, local: &ThreadExecState) -> Option<u64> {
-        local.pop_local_ready().or_else(|| self.shared.lock().pop_front())
+        const INTERVAL: usize = 32;
+        if local.next_ready_turn() % INTERVAL == INTERVAL - 1 {
+            let shared = self.shared.lock().pop_front();
+            shared.or_else(|| local.pop_local_ready())
+        } else {
+            local.pop_local_ready().or_else(|| self.shared.lock().pop_front())
+        }
     }
 
     /// Publish after releasing the task or wait-slot shard. Even a completion
@@ -79,5 +85,19 @@ mod tests {
         assert!(second.drain().is_empty());
         assert_eq!(first.drain(), [17]);
         assert!(first.drain().is_empty());
+    }
+
+    #[test]
+    fn a_continuously_yielding_task_cannot_starve_external_completion() {
+        let ctx = VmContext::new();
+        let ready = ReadyQueue::default();
+        ready.publish(Some(2));
+        ctx.exec().push_local_ready(1);
+        for _ in 0..31 {
+            assert_eq!(ready.next(ctx.exec()), Some(1));
+            ctx.exec().push_local_ready(1);
+        }
+        assert_eq!(ready.next(ctx.exec()), Some(2));
+        assert_eq!(ready.next(ctx.exec()), Some(1));
     }
 }

@@ -10,6 +10,12 @@ z42 的并发分两层：已落地的 **OS 线程 + 托管同步原语**，以�
 
 JIT 的挂起捕获统一由 Core 的 `DispatchService::call_builtin`（`src/runtime/src/exec/services/dispatch.rs`）完成，在 `__async_suspend` / `__await_task` 挂起时调用共享 `async_cont::capture_frame` 并向 `z42-jit` 返回 `ComponentStatus::SUSPENDED`（对应机器码 `JIT_STATUS_SUSPEND = 2`）。共享捕获逻辑不依赖 JIT 帧类型，恢复仍经基线引擎执行。
 
+### 跨线程等待与调度公平性
+
+每个 VM 在移除 Join 句柄之前，用 OS 线程 ID 检查等待链。发现直接或间接环时抛出 `ThreadException`，保留被等待方的句柄。登记成功后先释放锁，再进入 GC 可扫描的阻塞区。等待边由 RAII 守卫移除。此检查只覆盖 Join，不能发现混合锁与 Channel 产生的死锁。
+
+每个载体线程每 32 次取任务会优先查询一次共享队列，避免反复 Yield 的本地任务饿死来自其他线程的完成通知。两条队列内部仍按 FIFO 取出。这个间隔按取任务次数计算，无法抢占未让出的运行中任务。
+
 ### 同步回调的退出与清理
 
 普通调用可以把挂起交给调用方，显式同步桥接可以驱动续体直至完成。对象构造指令、反射的无参激活、特性工厂和字符串化回调没有这样的交接点。它们遇到挂起时必须拒绝本次操作，不能发布尚未构造完成的对象或覆盖结果槽。用户抛出的异常仍保留原始值。

@@ -54,3 +54,25 @@ void test_self_join_throws_and_preserves_external_join() {
     catch (ThreadException e) { joined = e.Message == "thread already joined"; }
     Assert.True(joined);
 }
+
+[Test]
+void test_mutual_join_rejects_one_edge_and_preserves_its_target() {
+    Thread[] workers = new Thread[2];
+    Channel<int> ready = new Channel<int>(2);
+    Channel<int> rejected = new Channel<int>(1);
+    workers[0] = Thread.Start(() => {
+        ready.Recv();
+        try { workers[1].Join(); }
+        catch (ThreadException e) { rejected.Send(1); }
+    });
+    workers[1] = Thread.Start(() => {
+        ready.Recv();
+        try { workers[0].Join(); }
+        catch (ThreadException e) { rejected.Send(0); }
+    });
+    ready.Send(1);
+    ready.Send(1);
+    int target = rejected.Recv();
+    workers[target].Join();
+    Assert.True(target == 0 || target == 1);
+}

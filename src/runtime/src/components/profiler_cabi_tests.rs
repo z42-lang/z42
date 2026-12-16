@@ -170,6 +170,7 @@ fn cabi_profiler_samples_call_stack_and_flushes_folded_and_trace() {
     crate::exec::push_frame(&ctx, VmFrame::new(&main, &regs));
     crate::exec::push_frame(&ctx, VmFrame::new(&work, &regs));
 
+    ctx.exec().set_current_task_id(42);
     let folded_path = temp_path("folded.txt");
     let trace_path = temp_path("trace.json");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
@@ -192,7 +193,7 @@ fn cabi_profiler_samples_call_stack_and_flushes_folded_and_trace() {
     ctx.exec().pop_frame();
 
     assert!(
-        body.contains("Main;Work "),
+        body.contains("[task 42];Main;Work "),
         "expected folded Main;Work row, got {body:?}"
     );
     let trace_json: serde_json::Value = serde_json::from_str(&trace_body).unwrap();

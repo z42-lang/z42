@@ -250,9 +250,13 @@ impl SampleBackend for CabiProfilerBackend {
         if unsafe { (self.api.should_sample)(self.handle) } == 0 {
             return;
         }
-        let names = ctx.exec().sample_frame_names();
+        let mut names = ctx.exec().sample_frame_names();
         if names.is_empty() {
             return;
+        }
+        let task = ctx.exec().current_task_id();
+        if task != 0 {
+            names.insert(0, format!("[task {task}]").into());
         }
         let slices: Vec<AbiStr> = names
             .iter()

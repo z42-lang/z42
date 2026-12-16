@@ -91,21 +91,27 @@ void test_stop_idempotent() {
 [Test]
 void test_callback_exception_does_not_kill_timer() {
     int[] fires = new int[1];
-    fires[0] = 0;
+    var resumed = new Channel<int>(1);
     Timer t = Timer.StartPeriodic(50, () => {
         fires[0] = fires[0] + 1;
         if (fires[0] == 1) {
             throw new Exception("first fire intentionally fails");
         }
+        if (fires[0] == 2) { resumed.Send(2); }
     });
-    // harden-timer-test-jitter (2026-06-01): same Thread.Sleep jitter concern
-    // as test_periodic_fires_multiple_times. Widen to a 500ms window (ideal
-    // ~10 fires) so `>= 2` (first fire throws, ≥1 more must land) holds under
-    // contended CI scheduling. Verifies an exception in one fire doesn't kill
-    // the periodic Timer thread.
-    Thread.Sleep(500);
+    // The first exception may trigger lazy loading and diagnostic formatting.
+    // Wait for the next callback without reading the worker's mutable counter.
+    bool recovered = false;
+    for (int i = 0; i < 100; i++) {
+        Thread.Sleep(50);
+        object[] result = resumed.TryRecv();
+        if ((long)result[0] == 0L) {
+            recovered = true;
+            break;
+        }
+    }
     t.StopAndJoin();
-    Assert.True(fires[0] >= 2);
+    Assert.True(recovered);
 }
 
 [Test]
