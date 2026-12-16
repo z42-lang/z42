@@ -286,9 +286,23 @@ public sealed partial class ConstraintChecker {
         while (i < cu.DeclCount) {
             Decl d = this._unwrap(cu.Decls[i]);
             if (d is ClassDecl) { this._checkClassDeclRefs(root, d as ClassDecl); }
+            else if (d is UnionDecl) { this._checkUnionDeclRefs(root, d as UnionDecl); }
             else if (d is MethodDecl) { this._checkMethodDeclRefs(root, d as MethodDecl); }
             else if (d is ImplDecl) { this._checkImplDeclRefs(root, d as ImplDecl); }
             i = i + 1;
+        }
+    }
+
+    private void _checkUnionDeclRefs(TypeEnv root, UnionDecl decl) {
+        var owner = root;
+        if (decl.TypeParams.Count > 0) {
+            owner = root.WithClassGeneric(decl.Name, decl.TypeParams.Names, decl.TypeParams.Count);
+        }
+        for (int i = 0; i < decl.CaseCount; i = i + 1) {
+            UnionCaseDecl branch = decl.Cases[i];
+            for (int j = 0; j < branch.FieldCount; j = j + 1) {
+                this._checkDeclTypeRef(owner, branch.Fields[j].Type);
+            }
         }
     }
 
@@ -402,12 +416,12 @@ public sealed partial class ConstraintChecker {
             // 查约束用定义的全名，诊断用声明名。
             SymbolTable symbols = scope.Symbols;
             this._checkSet(symbols, symbols.GetConstraints(inst.Def.Fqn()),
-                           inst.TypeArgs, inst.ArgCount, inst.Def.Name(), sp, scope);
+                           inst.TypeArgs, inst.ArgCount, inst.Def.Name(), sp, scope, true);
         } else if (type is Z42InstantiatedInterfaceType) {
             var inst = type as Z42InstantiatedInterfaceType;
             this._checkTypeArgs(scope, inst.TypeArgs, inst.ArgCount, sp);
             this._checkSet(scope.Symbols, scope.Symbols.GetIfaceConstraints(inst.Def.Fqn()),
-                           inst.TypeArgs, inst.ArgCount, inst.Def.Name(), sp, scope);
+                           inst.TypeArgs, inst.ArgCount, inst.Def.Name(), sp, scope, true);
         } else if (type is Z42ArrayType) {
             this.Check(scope, (type as Z42ArrayType).Elem, sp);
         } else if (type is Z42FuncType) {
@@ -789,12 +803,19 @@ public sealed partial class ConstraintChecker {
     }
 
     private void _checkSet(SymbolTable symbols, ConstraintSet constraints, Z42Type[] args,
-                           int argCount, string owner, Span sp, TypeEnv caller = null) {
+                           int argCount, string owner, Span sp, TypeEnv caller = null, bool typeReference = false) {
         if (constraints == null) { return; }
         int n = argCount < constraints.Count ? argCount : constraints.Count;
         for (int i = 0; i < n; i = i + 1) {
             ConstraintBundle bundle = constraints.Bundles[i];
             if (!bundle.IsEmpty()) {
+                // Explicit type arguments belong to the caller. Unresolved method inference slots do not.
+                if (typeReference && args[i] is Z42GenericParamType && (bundle.RequiresClass || bundle.RequiresStruct)) {
+                    int slot = ConstraintChecker._callerParamSlot(caller, args[i].Name());
+                    if (slot >= 0 && !ConstraintChecker._hasForwardedBound(caller, slot, -1, null, bundle)) {
+                        this._err(args[i], constraints.ParamNames[i], bundle.RequiresClass ? "class" : "struct", owner, sp);
+                    }
+                }
                 this._checkBundle(symbols, constraints.ParamNames, constraints.Count, args, argCount,
                                   bundle, args[i], owner, i, sp, caller);
             }
