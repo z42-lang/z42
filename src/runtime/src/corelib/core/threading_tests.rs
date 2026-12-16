@@ -148,3 +148,17 @@ fn cyclic_join_is_rejected_and_released_edges_can_be_reused() {
     drop(ab);
     assert!(graph.begin(c, a).is_some());
 }
+
+#[test]
+fn tracked_thread_handle_releases_unjoined_slot_on_gc() {
+    let ctx = VmContext::new();
+    let st = state(&ctx).unwrap();
+    let slot = st.slots.insert_new(std::thread::spawn(|| Ok(())));
+    assert_eq!(st.slots.count(), 1);
+    {
+        let handle = ctx.heap().alloc_array(vec![Value::I64(slot as i64)]);
+        typed::thread_track(&ctx, &handle, slot as i64);
+    }
+    ctx.heap().collect_full();
+    assert_eq!(st.slots.count(), 0);
+}

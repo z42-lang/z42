@@ -64,6 +64,29 @@ internal sealed class TaskLocalSnap {
         return target;
     }
 
+    internal static TaskLocalSnap RemoveCow(TaskLocalSnap cur, long key) {
+        if (cur == null) { return null; }
+        int idx = -1;
+        int i = 0;
+        while (i < cur.Count) {
+            if (cur.Keys[i] == key) {
+                idx = i;
+                break;
+            }
+            i = i + 1;
+        }
+        if (idx < 0) { return cur; }
+        if (cur.Count == 1) { return null; }
+        TaskLocalSnap target = cur.Shared ? cur._clone(cur.Count) : cur;
+        int last = target.Count - 1;
+        target.Keys[idx]    = target.Keys[last];
+        target.Values[idx]  = target.Values[last];
+        target.Keys[last]   = 0;
+        target.Values[last] = null;
+        target.Count        = last;
+        return target;
+    }
+
     private TaskLocalSnap _clone(int cap) {
         int n = cap < this.Count ? this.Count : cap;
         if (n < 4) { n = 4; }
@@ -111,10 +134,12 @@ public sealed class TaskLocal<T> {
         }
     }
 
-    /// 在 `using` 作用域内临时将本槽位设为 `scopedValue`，离开作用域时自动恢复进入前快照。
+    /// 在 `using` 作用域内临时将本槽位设为 `scopedValue`，离开作用域时仅恢复本槽位先前的值。
     public ScopeGuard With(T scopedValue) {
-        object prev = TaskLocalSnap.CaptureForScope();
+        object raw = TaskNative.GetLocals();
+        object prevVal = null;
+        bool hadPrev = raw != null && ((TaskLocalSnap)raw).TryGet(this._key, ref prevVal);
         this.Value = scopedValue;
-        return ScopeGuard.ForTaskLocal(prev);
+        return ScopeGuard.ForTaskLocal(this._key, hadPrev, prevVal);
     }
 }

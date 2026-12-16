@@ -221,3 +221,47 @@ void test_close_releases_all_blocked_receivers() {
     object[] r = Obs.Longs.TryRecv();
     Assert.Equal((long)2, (long)r[0]);   // 已关闭且空
 }
+
+[Test]
+void test_rendezvous_close_wakes_blocked_send_with_disconnected() {
+    var ch = new Channel<long>(0);
+    bool[] disconnected = new bool[1];
+    Thread sender = Thread.Start(() => {
+        try {
+            ch.Send((long)99);
+        } catch (ChannelDisconnectedException e) {
+            disconnected[0] = true;
+        }
+    });
+    Thread.Sleep(50);
+    ch.Close();
+    sender.Join();
+    Assert.True(disconnected[0]);
+    object[] r = ch.TryRecv();
+    Assert.Equal((long)2, (long)r[0]);
+}
+
+[Test]
+async void test_selector_pairs_with_rendezvous_channel() {
+    var ch = new Channel<long>(0);
+    using var scope = Task.Scope();
+    Task<long> receiver = scope.Spawn(async () => {
+        var sel = new Selector();
+        var recv = sel.Recv(ch);
+        var timeout = sel.After(2000);
+        int hit = await sel.Wait();
+        Assert.Equal(recv.CaseId, hit);
+        Assert.False(recv.IsClosed());
+        return recv.Value();
+    });
+    Task sender = scope.Spawn(async () => {
+        var sel = new Selector();
+        var send = sel.Send(ch);
+        send.Arm((long)77);
+        var timeout = sel.After(2000);
+        int hit = await sel.Wait();
+        Assert.Equal(send.CaseId, hit);
+    });
+    await sender;
+    Assert.Equal((long)77, await receiver);
+}

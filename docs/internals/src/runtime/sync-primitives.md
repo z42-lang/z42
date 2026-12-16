@@ -212,7 +212,7 @@ O(1) 的 z42 片段，持有者通常转眼就释放，而 park 一次要拿全�
 **`Channel<T>`**：环形缓冲 `_buf`，`_cap` = -1 无界（满则翻倍扩容）/ > 0 有界 / 0 会合（缓冲区 1 格）。
 
 - `Send`：已关闭 → 抛 `ChannelDisconnectedException`；有界满则 `Wait`（期间被关闭同样抛）；
-  入队并记下自己的序号；会合模式下再 `while (_taken < 序号) Wait`，直到被取走才返回；
+  入队并记下自己的序号；会合模式下再 `while (_taken < 序号) Wait`，直到被取走才返回（等待期间通道关闭则撤回未交付元素并抛 `ChannelDisconnectedException`）；
 - `Recv`：`while (空 && 未关闭) Wait`；仍空（已关闭）→ 抛 `ChannelDisconnectedException`；
   出队后把该格写回 `default(T)`，已出队的值不被缓冲区拖住；
 - `TrySend`：会合模式只有「已有接收者阻塞在 `Recv` 里」时才成功；

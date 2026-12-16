@@ -224,6 +224,24 @@ pub(crate) mod typed {
         }))
     }
 
+    /// `__thread_track(handle, slot)` — register a GC finalizer so dropping a `Thread`
+    /// object without calling `Join()` detaches the OS thread and removes its registry slot.
+    #[builtin(name = "__thread_track")]
+    pub(crate) fn thread_track(ctx: &VmContext, handle: &crate::object::Value, slot: i64) {
+        if slot <= 0 {
+            return;
+        }
+        let key = slot as u64;
+        let core = std::sync::Arc::downgrade(ctx.core());
+        ctx.heap().register_finalizer(handle, std::sync::Arc::new(move || {
+            if let Some(core) = core.upgrade() {
+                if let Some(st) = core.ext_state().get::<super::State>() {
+                    let _ = st.slots.take(key);
+                }
+            }
+        }));
+    }
+
     /// Fast-path synchronous pass-through for `await <async_call>` when the callee
     /// completes without suspending.
     #[builtin(name = "__async_suspend")]
