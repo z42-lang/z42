@@ -1,0 +1,34 @@
+// requires-caps: threads
+// tier: full
+// Exercises high-churn cancellable timers (Task.Timeout / CancelAfter) that complete before firing.
+// Expected output: 10000.
+namespace Bench.AsyncTimerChurn;
+
+using Std.IO;
+using Std.Threading;
+
+async int Run() {
+    int count = 0;
+    for (int i = 0; i < 5000; i++) {
+        using var deadline = Task.Timeout(60000L);
+        var p = new TaskPromise<int>();
+        using var scope = Task.Scope();
+        Task t = scope.Spawn(async () => {
+            await Task.Yield();
+            p.TrySetResult(1);
+        });
+        count += await p.Task;
+        await t;
+    }
+    for (int i = 0; i < 5000; i++) {
+        var src = new CancellationSource();
+        src.CancelAfter(60000);
+        src.Cancel();
+        count += 1;
+    }
+    return count;
+}
+
+void Main() {
+    Console.WriteLine(Task.BlockOn(async () => { return await Run(); }));
+}
