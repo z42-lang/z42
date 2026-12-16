@@ -26,6 +26,7 @@ string InstallAndExport(string sdk, string exe) {
         new TarEntry("js/stdlib-resolver.js", Utf8.GetBytes("export {};"), 420)
     }));
     byte[] runtime = Zip.Write(new ZipEntry[]{
+        new ZipEntry("native/z42.debugger.mjs", Utf8.GetBytes("export function remoteDebugger() {}"), 0),
         new ZipEntry("pkg-web/z42.js", Utf8.GetBytes("export {};"), 0),
         new ZipEntry("pkg-web/z42.wasm", new byte[]{0, 97, 115, 109, 1, 0, 0, 0}, 0),
         new ZipEntry("pkg-web/z42.debug.wasm", new byte[]{0, 97, 115, 109, 1, 0, 0, 0, 0, 1, 0}, 0),
@@ -70,6 +71,9 @@ void VerifyPreview(string sdk, string exe) {
     var skeleton = new Process(z42d).Arg("serve").Arg("web").Run();
     Verify(skeleton.ExitCode == 1 && skeleton.Stderr.Contains("export is missing"), "preview accepted a skeleton");
 
+    Directory.Create("ready/native");
+    File.WriteAllText("ready/native/z42.debugger.mjs", "export {};");
+    File.WriteAllText("ready/native/private.mjs", "private");
     File.WriteAllText("ready/extra.txt", "outside the export manifest");
     string entry = Path.Join(sdk, "programs/z42d/z42.devtools.zpkg");
     // Run the VM directly so cleanup closes the server and its stdio pipes together.
@@ -85,7 +89,14 @@ void VerifyPreview(string sdk, string exe) {
         string url = line.Substring("Preview: ".Length);
         using var client = new HttpClient();
         client.SetTimeout(5000);
-        Verify(client.Get(url).BodyAsString().Contains("<script"), "preview page missing");
+        var page = client.Get(url);
+        Verify(page.BodyAsString().Contains("<script"), "preview page missing");
+        Verify(page.Headers.Get("Cross-Origin-Opener-Policy") == "same-origin"
+            && page.Headers.Get("Cross-Origin-Embedder-Policy") == "require-corp", "debug preview lacks isolation");
+        var worker = client.Get(url + "native/z42.debugger.mjs?z42-debug-worker=1");
+        Verify(worker.IsSuccess() && worker.Headers.Get("Content-Type") == "text/javascript; charset=utf-8"
+            && worker.Headers.Get("Cross-Origin-Embedder-Policy") == "require-corp", "invalid debugger Worker response");
+        Verify(client.Get(url + "native/private.mjs").StatusCode == 404, "preview exposed other native files");
         var js = client.Get(url + "index.js?reload=1");
         Verify(js.IsSuccess() && js.Headers.Get("Content-Type") == "text/javascript; charset=utf-8",
             "preview served the wrong module type");

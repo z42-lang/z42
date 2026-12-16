@@ -132,13 +132,14 @@ stdout_contains = ["browser export and preview passed"]
 args = ["export", "app", "--rid", "browser-wasm", "--debug", "--no-build", "--no-install", "--sdk-ver", "1.2.3", "-o", "selected"]
 env = { Z42_HOME = "{case}/sdk" }
 exit = 0
-same_bytes = [["sdk/runtimes/browser-wasm/1.2.3/pkg-web/z42.debug.wasm", "selected/z42.wasm"]]
+same_bytes = [["sdk/runtimes/browser-wasm/1.2.3/pkg-web/z42.debug.wasm", "selected/z42.wasm"], ["sdk/runtimes/browser-wasm/1.2.3/native/z42.debugger.mjs", "selected/native/z42.debugger.mjs"]]
 
 [[step]]
 args = ["export", "app", "--rid", "browser-wasm", "--no-build", "--no-install", "--sdk-ver", "1.2.3", "-o", "selected"]
 env = { Z42_HOME = "{case}/sdk" }
 exit = 0
 same_bytes = [["sdk/runtimes/browser-wasm/1.2.3/pkg-web/z42.wasm", "selected/z42.wasm"]]
+absent = ["selected/native/z42.debugger.mjs"]
 
 [[step]]
 args = ["export", "app", "--rid", "android-arm64", "--ide", "android-studio", "--debug", "--no-build", "--no-install", "--sdk-ver", "1.2.3", "--app-id", "org.example.demo", "-o", "android"]

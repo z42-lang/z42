@@ -6,7 +6,9 @@ int _componentWasmVerify(string root, string pkg, string zbc, string work) {
     string sysroot = _cmdOut("rustc", new string[]{ "--print", "sysroot" }).Trim();
     string host = _cmdOut("rustc", new string[]{ "--print", "host-tuple" }).Trim();
     string lld = Path.Join(sysroot, "lib/rustlib/" + host + "/bin/rust-lld" + (Platform.IsWindows() ? ".exe" : ""));
-    string fixture = Path.Join(root, "scripts/src/package/fixtures/wasm_components");
+    string platform = Path.Join(root, "src/toolchain/workload/wasm/platform");
+    string fixtures = Path.Join(platform, "tests/fixtures");
+    string fixture = Path.Join(fixtures, "wasm_components");
     string native = Path.Join(pkg, "native");
     foreach (var composition in new string[]{ "minimal", "compression", "profiler" }) {
         bool compression = composition != "minimal";
@@ -39,7 +41,7 @@ int _componentWasmVerify(string root, string pkg, string zbc, string work) {
     if (rc != 0) { return rc; }
     string debug = Path.Join(work, "symbols");
     rc = _componentDebugProbe(root, debug); if (rc != 0) { return rc; }
-    return _exec(new Process("node").Arg(Path.Join(root, "scripts/src/package/fixtures/wasm_debug.mjs"))
-        .Arg(pkg).Arg(Path.Join(root, "src/toolchain/workload/wasm/platform/link/link.mjs"))
+    return _exec(new Process("node").Arg(Path.Join(fixtures, "wasm_debug.mjs"))
+        .Arg(pkg).Arg(Path.Join(platform, "link/link.mjs"))
         .Arg(Path.Join(debug, "engine.zpkg")).Arg(work));
 }

@@ -132,6 +132,7 @@ int _wasmBuildHosts(string root, string host, string profile) {
     string src = _deviceHostSrc(root, "wasm");
     string local = Path.Join(_toolsDir(root), "node/bin/node");
     string node = File.Exists(local) ? local : "node";
+    File.Copy(Path.Join(src, "js/z42.debugger.mjs"), Path.Join(native, "z42.debugger.mjs"));
     string wasm = Path.Join(native, "z42.wasm");
     c = _exec(new Process(node).Arg(Path.Join(src, "link/link.mjs")).Arg(native).Arg(wasm));
     if (c != 0) { return c; }

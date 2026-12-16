@@ -55,6 +55,8 @@ VM 装配调试组件后，解释器在进入函数时选择带停点的执行�
 
 ### Browser
 
+运行时包提供 `native/z42.debugger.mjs`。启用调试组件的 Web 导出会复制此文件。手工部署时将 `native/` 放在导出的 `z42.js` 旁，确保服务器用 JavaScript MIME 类型提供模块。普通执行和本地断点无需加载此文件。
+
 用 `--debugger` 链接 WASM，保留行表，允许 CSP 创建同源子 Worker 并连接适配器端口。页面需在安全上下文中启用跨源隔离（`Cross-Origin-Opener-Policy: same-origin` 和 `Cross-Origin-Embedder-Policy: require-corp`）。通信 Worker 使用共享内存唤醒执行 Worker，暂停期间仍可回复心跳。网页与适配器位于同一台开发机，网页源必须与 `browserOrigin` 完全相同。在独立 Worker 内执行以下代码，`token`、`fileResolver` 和已初始化的 `Z42VM` 由应用提供。
 
 ```js

@@ -27,6 +27,7 @@ int _buildRuntimePackageWasm(string root, string rid, string version, string pro
     string moduleFile = Path.Join(hostRoot, "pkg-web/z42.wasm");
     if (!File.Exists(moduleFile)) { ConsoleError.WriteLine("error: " + moduleFile + " missing — run `xtask build runtime --rid browser-wasm` first"); return 1; }
     File.Copy(moduleFile, Path.Join(nativeOut, "z42.wasm"));
+    File.Copy(Path.Join(hostRoot, "native/z42.debugger.mjs"), Path.Join(nativeOut, "z42.debugger.mjs"));
     _copyAbiHeaders(root, Path.Join(pkgDir, "native/include"));
 
     // pkg-web/ + pkg-nodejs/ (C ABI output = the runtime binding)

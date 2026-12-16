@@ -26,6 +26,10 @@ for (const flags of [[], ['--profiler'], ['--debugger'], ['--profiler', '--debug
     assert.equal(WebAssembly.Module.imports(module).some(e => e.name === 'debug_stop'), debug);
     const {default: init, Z42VM} = await import(binding.href + '?' + flags.join(','));
     await init(bytes);
+    // Only debug builds reach the optional module's Worker check in Node.
+    await assert.rejects(Z42VM.create({debug: {}}), debug ? /dedicated Worker/ : /--debugger/);
+    const plain = await Z42VM.create({fileResolver});
+    plain.dispose();
     assert.throws(() => new Z42VM({breakpoints: [{file: 'a', line: 0}]}), /positive line/);
     if (!debug) assert.throws(() => new Z42VM({breakpoints}), /--debugger/);
     const stops = [];

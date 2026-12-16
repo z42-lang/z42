@@ -168,6 +168,11 @@ void _bedRuntimeIntoWorkload(string wlDest, string rtDest, string rid, string ve
             if (Platform.IsWindows()) { Directory.Copy(src, dest, true); }
             else { File.SymLink(src, dest); }
         }
+        string binding = Path.Join(nativeDir, "z42.debugger.mjs");
+        if (File.Exists(binding)) {
+            Directory.Create(Path.Join(wlDest, "native"));
+            File.Copy(binding, Path.Join(wlDest, "native/z42.debugger.mjs"));
+        }
         Console.WriteLine("      ✓ browser and Node runtime files available to the workload");
     } else if (rid.StartsWith("android-") && File.Exists(Path.Join(nativeDir, "libz42.so"))) {
         // android: gradle bakes the AAR from jniLibs (per-ABI .so) + assets/stdlib (zpkgs).
