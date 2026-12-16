@@ -180,6 +180,7 @@ jobs:
       # `xtask` 是 xtask-bootstrap-artifact 加进 PATH 的垫片（.github/ci/xtask）：与本地 `./xtask` 一样，
       # 用 `.z42` SDK 的 z42vm + libs 跑 xtask.zpkg（cargo 重链构建树 z42vm.exe 时碰不到它）。
       - name: Package ${{ matrix.rid }}
+        shell: bash
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: xtask package release-rid --rid "${{ matrix.rid }}" --label "${{ needs.verify.outputs.version }}" --no-build
