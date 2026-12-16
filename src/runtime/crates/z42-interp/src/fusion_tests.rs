@@ -88,3 +88,36 @@ fn skips_fusion_when_branch_target_is_unresolved() {
         None
     );
 }
+
+#[test]
+fn baseline_config_no_fusion_disables_all_block_tail_fusion() {
+    let insns = [IrInsn::Add { dst: 2, a: 0, b: 1 }];
+    let types = [IrType::I64, IrType::I64, IrType::I64];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 1,
+        terminator: IrTerm::Br { target: 0 },
+    }];
+    let ir = IrFunction {
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        reg_types_ptr: types.as_ptr(),
+        reg_types_len: types.len(),
+        ..IrFunction::EMPTY
+    };
+    let enabled = plan_ir_tails_with(&ir, FusionKnobs::from(AbiBaselineConfig::default()));
+    assert!(matches!(enabled[0], Some(SuperInstr::AddBr { .. })));
+
+    let disabled = plan_ir_tails_with(
+        &ir,
+        FusionKnobs::from(AbiBaselineConfig {
+            no_fusion: 1,
+            no_typed_fusion: 0,
+            fusion_debug: 0,
+            _pad: 0,
+        }),
+    );
+    assert_eq!(disabled[0], None);
+}

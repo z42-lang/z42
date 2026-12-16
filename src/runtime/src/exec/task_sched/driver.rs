@@ -234,14 +234,14 @@ impl TaskRuntime {
         target_task_id: u64,
         target: &ObjRef,
     ) -> StepInput {
-        let Some(status) = self.tasks.observe_terminal(target_task_id) else {
+        let Some((status, first_observer)) = self.tasks.observe_terminal_with_first(target_task_id) else {
             return StepInput::Value(Value::Null);
         };
-        Self::terminal_input(ctx, module, target, status)
+        Self::terminal_input(ctx, module, target, status, first_observer)
     }
 
     pub(super) fn terminal_input(
-        ctx: &VmContext, module: &Module, target: &ObjRef, status: u8,
+        ctx: &VmContext, module: &Module, target: &ObjRef, status: u8, stitch_trace: bool,
     ) -> StepInput {
         debug_assert!(is_terminal_status(status));
         match status {
@@ -253,7 +253,9 @@ impl TaskRuntime {
                 } else {
                     exception
                 };
-                stitch_awaiter_stack_trace(&exc, ctx, module);
+                if stitch_trace {
+                    stitch_awaiter_stack_trace(&exc, ctx, module);
+                }
                 StepInput::Thrown(exc)
             }
             _ => StepInput::Value(Value::Null),

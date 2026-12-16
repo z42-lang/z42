@@ -413,7 +413,7 @@ fn cold_constructor_checks_registers_before_entering_the_body() {
             assert_eq!(status, 0);
             assert!(matches!(abi_to_val(frame.regs()[0]), Value::Object(_)));
         } else {
-            assert_eq!(status, 1);
+            assert_eq!(status, 4);
             assert!(matches!(abi_to_val(frame.regs()[0]), Value::Null));
             assert!(crate::exec::stack_guard::is_fatal(&vm));
             let Some(Value::Str(text)) = vm.exec().take_exception() else { panic!() };
@@ -473,10 +473,10 @@ fn synchronous_constructor_rejects_suspension_in_native_and_fallback() {
             assert!(resolve_id(&vm, 0));
         }
         assert!(resolve_id(&vm, 1), "compile allocation");
-        let outcome = call_fn(&vm, m, &m.functions[1], &[]).unwrap();
+        let err = call_fn(&vm, m, &m.functions[1], &[]).unwrap_err();
         assert!(
-            matches!(&outcome, ExecOutcome::Thrown(Value::Str(s)) if s.contains("constructor cannot suspend")),
-            "threshold {threshold}: {outcome:?}"
+            err.to_string().contains("constructor cannot suspend"),
+            "threshold {threshold}: {err:?}"
         );
         assert!(crate::exec::stack_guard::is_fatal(&vm));
         assert!(!vm.exec().has_async_cont());
@@ -499,7 +499,7 @@ fn synchronous_stringification_does_not_leave_a_pending_continuation() {
             let mut frame = TestFrame::new(2, &[val_to_abi(obj), val_to_abi(Value::I64(42))]);
             let status =
                 unsafe { z42_jit::test_hooks::helpers::jit_to_str(&mut frame, thread_handle(&vm), 1, 0) };
-            assert_eq!(status, 1);
+            assert_eq!(status, 4);
             assert!(matches!(abi_to_val(frame.regs()[1]), Value::I64(42)));
             assert!(thrown_text(vm.exec().take_exception()).contains("ToString cannot suspend"));
         } else {

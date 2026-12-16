@@ -35,7 +35,10 @@ pub fn with_obj_str<R>(
 #[inline]
 pub(crate) fn concat_strings(heap: &crate::gc::Heap, a: &Value, b: &Value) -> Result<Value> {
     match (a, b) {
-        (Value::Str(sa), Value::Str(sb)) => Ok(Value::Str(heap.alloc_str_concat2(sa, sb))),
+        (Value::Str(sa), Value::Str(sb)) => heap
+            .try_alloc_str_concat2(sa, sb)
+            .map(Value::Str)
+            .ok_or_else(|| anyhow::anyhow!("OutOfMemory: concatenated string exceeds u32::MAX bytes")),
         _ => anyhow::bail!("StrConcat: expected two strings, got {:?} and {:?}", a, b),
     }
 }
@@ -47,17 +50,20 @@ pub(crate) fn concat_scalar(
     ctx: &VmContext, module: Option<&Module>, text: crate::object::Str,
     value: &Value, unsigned: bool, scalar_left: bool,
 ) -> Result<crate::object::Str> {
-    let concat = |s: &str| if scalar_left {
-        ctx.heap().alloc_str_concat2(s, &text)
-    } else {
-        ctx.heap().alloc_str_concat2(&text, s)
+    let concat = |s: &str| {
+        let out = if scalar_left {
+            ctx.heap().try_alloc_str_concat2(s, &text)
+        } else {
+            ctx.heap().try_alloc_str_concat2(&text, s)
+        };
+        out.ok_or_else(|| anyhow::anyhow!("OutOfMemory: concatenated string exceeds u32::MAX bytes"))
     };
     if unsigned && matches!(value, Value::I64(_)) {
-        return Ok(crate::object::value::format::with_value_str_u64(value, concat));
+        return crate::object::value::format::with_value_str_u64(value, concat);
     }
     match module {
-        Some(m) => with_obj_str(ctx, m, value, concat),
-        None => Ok(crate::object::value::with_value_str(value, concat)),
+        Some(m) => with_obj_str(ctx, m, value, concat)?,
+        None => crate::object::value::with_value_str(value, concat),
     }
 }
 

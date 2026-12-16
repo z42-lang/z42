@@ -15,7 +15,10 @@ pub(crate) unsafe extern "C" fn jit_throw(
     throw_offset: u32,
 ) {
     let rt = unsafe { jit_rt(ctx) };
-    let v = unsafe { frame_regs(frame) }[reg as usize];
+    let v = unsafe { frame_regs(frame) }
+        .get(reg as usize)
+        .copied()
+        .unwrap_or(AbiValue::NULL);
     unsafe { (rt.services.frame.record_throw)(ctx, rt.module, v, throw_offset) };
 }
 
@@ -27,7 +30,9 @@ pub(crate) unsafe extern "C" fn jit_install_catch(
     let rt = unsafe { jit_rt(ctx) };
     let mut exc = AbiValue::NULL;
     unsafe { (rt.services.frame.install_catch)(ctx, 1, &mut exc) };
-    unsafe { frame_regs_mut(frame)[catch_reg as usize] = exc };
+    if let Some(slot) = unsafe { frame_regs_mut(frame) }.get_mut(catch_reg as usize) {
+        *slot = exc;
+    }
 }
 
 pub(crate) unsafe extern "C" fn jit_install_local_catch(
@@ -38,7 +43,9 @@ pub(crate) unsafe extern "C" fn jit_install_local_catch(
     let rt = unsafe { jit_rt(ctx) };
     let mut exc = AbiValue::NULL;
     unsafe { (rt.services.frame.install_catch)(ctx, 0, &mut exc) };
-    unsafe { frame_regs_mut(frame)[catch_reg as usize] = exc };
+    if let Some(slot) = unsafe { frame_regs_mut(frame) }.get_mut(catch_reg as usize) {
+        *slot = exc;
+    }
 }
 
 pub(crate) unsafe extern "C" fn jit_match_catch_type(

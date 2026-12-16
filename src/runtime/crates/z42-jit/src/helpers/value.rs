@@ -112,7 +112,7 @@ pub(crate) unsafe extern "C" fn jit_str_concat(
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
         0
     } else {
-        1
+        super::status_to_jit_rc(st)
     }
 }
 
@@ -124,7 +124,7 @@ pub(crate) unsafe extern "C" fn jit_to_str_u64(
     let rt = unsafe { jit_rt(ctx) };
     let val = unsafe { *psrc };
     let st = unsafe { (rt.services.object.to_str)(ctx, rt.module, val, 1, pdst) };
-    u8::from(st != ComponentStatus::OK)
+    super::status_to_jit_rc(st)
 }
 
 pub(crate) unsafe extern "C" fn jit_to_str(
@@ -155,9 +155,12 @@ pub(crate) unsafe extern "C" fn jit_to_str(
                         unsafe {
                             (rt.services.frame.reject_suspension)(ctx, AbiStr::from_str("ToString"));
                         }
-                        return 1;
+                        return crate::runtime::frame::JIT_STATUS_INTERNAL_ERROR;
                     }
                     NativeOutcome::Threw => return 1,
+                    NativeOutcome::InternalError => {
+                        return crate::runtime::frame::JIT_STATUS_INTERNAL_ERROR;
+                    }
                 };
                 match ret {
                     Some(v) if v.tag == value_tag::STR => {
@@ -173,7 +176,7 @@ pub(crate) unsafe extern "C" fn jit_to_str(
                             unsafe { frame_regs_mut(frame)[dst as usize] = out };
                             return 0;
                         }
-                        return 1;
+                        return super::status_to_jit_rc(st2);
                     }
                     None => {
                         let mut out = AbiValue::NULL;
@@ -184,7 +187,7 @@ pub(crate) unsafe extern "C" fn jit_to_str(
                             unsafe { frame_regs_mut(frame)[dst as usize] = out };
                             return 0;
                         }
-                        return 1;
+                        return super::status_to_jit_rc(st2);
                     }
                 }
             }
@@ -197,7 +200,7 @@ pub(crate) unsafe extern "C" fn jit_to_str(
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
         0
     } else {
-        1
+        super::status_to_jit_rc(st)
     }
 }
 

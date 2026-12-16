@@ -525,8 +525,8 @@ pub(crate) mod typed {
     /// under the lock and dropped after it (closing the descriptor never runs under it).
     #[builtin(name = "__file_close")]
     pub(crate) fn file_close(ctx: &VmContext, slot: i64) -> Result<(), BuiltinError> {
-        let file = super::state(ctx)?.slots.with_mut(slot as u64, |s| s.file.take()).flatten();
-        drop(file);
+        let entry = super::state(ctx)?.slots.take(slot as u64);
+        drop(entry);
         Ok(())
     }
 

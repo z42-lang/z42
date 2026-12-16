@@ -463,7 +463,7 @@ fn invalid_unary_operands_are_internal_and_preserve_destination() {
             install(&vm, &m, default_config()).unwrap();
             let mut frame = frame_with(2, &[Value::Null, Value::I64(42)]);
             let status = unsafe { op(&mut frame, thread_handle(&vm), dst, src) };
-            assert_eq!(status, 1);
+            assert_eq!(status, 4);
             assert_eq!(abi_to_val(frame.regs()[1]), Value::I64(42));
             assert!(crate::exec::stack_guard::is_fatal(&vm));
             assert!(
@@ -499,7 +499,7 @@ fn dynamic_logical_ops_reject_invalid_required_operands() {
             install(&vm, &m, default_config()).unwrap();
             let mut frame = frame_with(2, &[Value::Bool(left), Value::Null]);
             let status = unsafe { op(&mut frame, thread_handle(&vm), 0, 0, rhs) };
-            assert_eq!(status, 1);
+            assert_eq!(status, 4);
             assert_eq!(abi_to_val(frame.regs()[0]), Value::Bool(left));
             assert!(crate::exec::stack_guard::is_fatal(&vm));
             assert!(
@@ -522,7 +522,7 @@ fn invalid_binary_operands_are_internal_and_preserve_destination() {
             install(&vm, &m, default_config()).unwrap();
             let mut frame = frame_with(2, &[Value::Null, Value::I64(42)]);
             let status = unsafe { op(&mut frame, thread_handle(&vm), dst, a, b) };
-            assert_eq!(status, 1);
+            assert_eq!(status, 4);
             assert_eq!(abi_to_val(frame.regs()[1]), Value::I64(42));
             assert!(crate::exec::stack_guard::is_fatal(&vm));
             let Some(Value::Str(message)) = vm.exec().take_exception() else {
@@ -631,7 +631,7 @@ fn guarded_add_rejects_broken_tags_and_preserves_unsigned_formatting() {
                 jit_add_str_u64(thread_handle(&vm), &null_val, &text, &mut out, first)
             }
         };
-        assert_eq!(status, 1);
+        assert_eq!(status, 4);
         assert_eq!(abi_to_val(out), Value::Null);
         assert!(crate::exec::stack_guard::is_fatal(&vm));
     }
@@ -658,7 +658,7 @@ fn invalid_string_operations_are_internal_and_preserve_destination() {
                 None => jit_to_str(&mut frame, thread_handle(&vm), dst, a),
             }
         };
-        assert_eq!(status, 1);
+        assert_eq!(status, 4);
         assert_eq!(abi_to_val(frame.regs()[0]), Value::I64(42));
         assert!(crate::exec::stack_guard::is_fatal(&vm));
         let Some(Value::Str(message)) = vm.exec().take_exception() else {

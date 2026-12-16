@@ -28,7 +28,7 @@
 //! bypasses stack allocation at runtime (heap everything) for triage without a
 //! recompile; `=stats` prints hit counts.
 
-use crate::object::{OwnedObject, ScriptObject, Value};
+use crate::object::{ElemType, OwnedObject, ScriptObject, Value};
 use anyhow::Result;
 
 /// One stack-allocated object; `frame_id` = creating frame's id (staleness guard). The object
@@ -42,6 +42,7 @@ struct StackObjSlot {
 /// A frame-owned array can hold plain values under the arena lock.
 struct StackArrSlot {
     frame_id: u32,
+    elem_type: ElemType,
     elems: Vec<Value>,
 }
 
@@ -80,10 +81,16 @@ impl StackArena {
         idx
     }
 
+    #[cfg(test)]
     #[inline]
     pub(crate) fn alloc_arr(&mut self, frame_id: u32, elems: Vec<Value>) -> u32 {
+        self.alloc_typed_arr(frame_id, ElemType::empty(), elems)
+    }
+
+    #[inline]
+    pub(crate) fn alloc_typed_arr(&mut self, frame_id: u32, elem_type: ElemType, elems: Vec<Value>) -> u32 {
         let idx = self.arrs.len() as u32;
-        self.arrs.push(StackArrSlot { frame_id, elems });
+        self.arrs.push(StackArrSlot { frame_id, elem_type, elems });
         self.arr_allocs += 1;
         idx
     }
@@ -105,6 +112,15 @@ impl StackArena {
             return Err(stack_stale_err("array", idx, frame_id));
         }
         Ok(f(&slot.elems))
+    }
+
+    pub fn arr_elem_type(&self, idx: u32, frame_id: u32) -> Result<ElemType> {
+        let slot = self.arrs.get(idx as usize)
+            .ok_or_else(|| stack_stale_err("array", idx, frame_id))?;
+        if slot.frame_id != frame_id {
+            return Err(stack_stale_err("array", idx, frame_id));
+        }
+        Ok(slot.elem_type)
     }
 
     pub fn with_arr_mut<R>(&mut self, idx: u32, frame_id: u32, f: impl FnOnce(&mut [Value]) -> R) -> Result<R> {

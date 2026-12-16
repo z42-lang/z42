@@ -153,13 +153,23 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.switch_to_block(exc_blk);
         let is_suspend = self.builder.ins().icmp_imm_s(IntCC::Equal, ret, 2);
         let susp_blk = self.builder.create_block();
-        let catch_blk = self.builder.create_block();
+        let err_or_catch_blk = self.builder.create_block();
         self.builder
             .ins()
-            .brif(is_suspend, susp_blk, &[], catch_blk, &[]);
+            .brif(is_suspend, susp_blk, &[], err_or_catch_blk, &[]);
         self.builder.switch_to_block(susp_blk);
         let two = self.builder.ins().iconst(types::I8, 2);
         self.builder.ins().return_(&[two]);
+        self.builder.switch_to_block(err_or_catch_blk);
+        let is_internal = self.builder.ins().icmp_imm_s(IntCC::Equal, ret, 4);
+        let internal_blk = self.builder.create_block();
+        let catch_blk = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(is_internal, internal_blk, &[], catch_blk, &[]);
+        self.builder.switch_to_block(internal_blk);
+        let four = self.builder.ins().iconst(types::I8, 4);
+        self.builder.ins().return_(&[four]);
         self.builder.switch_to_block(catch_blk);
         self.dispatch_to_catch_or_return(self.hr_install_catch);
         self.builder.switch_to_block(ok_blk);
@@ -176,8 +186,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             let go_blk = self.builder.create_block();
             self.builder.ins().brif(fatal, out_blk, &[], go_blk, &[]);
             self.builder.switch_to_block(out_blk);
-            let one = self.builder.ins().iconst(types::I8, 1);
-            self.builder.ins().return_(&[one]);
+            let four = self.builder.ins().iconst(types::I8, 4);
+            self.builder.ins().return_(&[four]);
             self.builder.switch_to_block(go_blk);
         }
         if let Some((catch_cl, catch_reg)) = self.catch_info {

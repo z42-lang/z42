@@ -113,3 +113,14 @@ fn json_escape_handles_specials() {
     assert_eq!(json_escape("a\\b"), "a\\\\b");
     assert_eq!(json_escape("List$1.Add"), "List$1.Add");
 }
+
+#[test]
+fn sampler_drop_wakes_and_joins_promptly() {
+    let s = Sampler::start(1, false); // 1s interval
+    let start = std::time::Instant::now();
+    drop(s);
+    assert!(
+        start.elapsed() < std::time::Duration::from_millis(400),
+        "dropping a 1Hz Sampler must wake and join immediately, not sleep a full 1s interval"
+    );
+}

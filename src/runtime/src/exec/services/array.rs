@@ -181,17 +181,17 @@ unsafe extern "C" fn array_get_frame(
     erased: u8,
 ) -> u8 {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
-        return 1;
+        return 4;
     };
     let regs = unsafe { native_regs(frame) };
     let (Some(a), Some(i)) = (regs.get(arr as usize), regs.get(idx as usize)) else {
         let missing = if regs.get(arr as usize).is_none() { arr } else { idx };
         let _ = record_internal_error(ctx, anyhow::anyhow!("undefined register %{missing}"));
-        return 1;
+        return 4;
     };
     if regs.get(dst as usize).is_none() {
         let _ = record_internal_error(ctx, anyhow::anyhow!("undefined register %{dst}"));
-        return 1;
+        return 4;
     }
     match objops::array_get(ctx, a, i, erased != 0, || unsafe {
         lazy_frame_id(ctx, &mut (*frame).frame_id)
@@ -212,7 +212,7 @@ unsafe extern "C" fn array_set_frame(
     val: u32,
 ) -> u8 {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
-        return 1;
+        return 4;
     };
     let regs = unsafe { native_regs(frame) };
     let (Some(a), Some(i), Some(v)) = (
@@ -250,16 +250,16 @@ unsafe extern "C" fn array_new_frame(
     owner_len: usize,
 ) -> u8 {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
-        return 1;
+        return 4;
     };
     let regs = unsafe { native_regs(frame) };
     let Some(len) = regs.get(size as usize) else {
         let _ = record_internal_error(ctx, anyhow::anyhow!("undefined register %{size}"));
-        return 1;
+        return 4;
     };
     if regs.get(dst as usize).is_none() {
         let _ = record_internal_error(ctx, anyhow::anyhow!("undefined register %{dst}"));
-        return 1;
+        return 4;
     }
     let raw_et = if elem_type_raw.is_null() {
         ElemType::empty()

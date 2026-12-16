@@ -17,6 +17,9 @@ use super::state::JitRuntime;
 /// must unwind out of compiled machine code past managed `catch` handlers.
 pub(crate) const JIT_STATUS_SUSPEND: u8 = 2;
 
+/// JIT helper return code indicating a non-catchable internal or fatal VM error.
+pub(crate) const JIT_STATUS_INTERNAL_ERROR: u8 = 4;
+
 /// Native compiled function entry signature.
 pub(crate) type JitFn = unsafe extern "C" fn(frame: *mut NativeFrame, ctx: ThreadHandle) -> u8;
 
@@ -247,6 +250,7 @@ pub(crate) enum NativeOutcome {
     Returned(Option<AbiValue>),
     Suspended,
     Threw,
+    InternalError,
 }
 
 impl NativeOutcome {
@@ -254,7 +258,9 @@ impl NativeOutcome {
     pub(crate) fn store_into(self, regs: &mut [AbiValue], dst: u32) -> u8 {
         match self {
             NativeOutcome::Returned(ret) => {
-                regs[dst as usize] = ret.unwrap_or(AbiValue::NULL);
+                if let Some(slot) = regs.get_mut(dst as usize) {
+                    *slot = ret.unwrap_or(AbiValue::NULL);
+                }
                 0
             }
             NativeOutcome::Suspended => {
@@ -269,6 +275,7 @@ impl NativeOutcome {
                 0
             }
             NativeOutcome::Threw => 1,
+            NativeOutcome::InternalError => JIT_STATUS_INTERNAL_ERROR,
         }
     }
 
@@ -283,6 +290,7 @@ impl NativeOutcome {
                 let _ = unsafe { (rt.services.frame.take_exception)(ctx, &mut exc) };
                 AbiExecOutcome::thrown(exc)
             }
+            NativeOutcome::InternalError => AbiExecOutcome::INTERNAL_ERROR,
         }
     }
 }
@@ -304,6 +312,8 @@ pub(crate) unsafe fn enter_compiled(
         NativeOutcome::Returned(frame.take_ret())
     } else if r == JIT_STATUS_SUSPEND {
         NativeOutcome::Suspended
+    } else if r == JIT_STATUS_INTERNAL_ERROR {
+        NativeOutcome::InternalError
     } else {
         NativeOutcome::Threw
     };

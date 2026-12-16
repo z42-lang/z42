@@ -234,6 +234,9 @@ pub(crate) fn store_named(ctx: &VmContext, gc: &crate::object::ObjRef, name: &st
             "ref field `{name}` not found on type `{}`", o.type_desc.name)));
     }
     if let Some(Some(access)) = resolve(o, name, None) {
+        if access.cell == FieldCell::Struct && super::union_field::try_write_heap(ctx, gc, name, v)? {
+            return Ok(());
+        }
         crate::object::store_field_access(ctx.heap(), gc, access, v)
             .map_err(|_| OpError::field_store_rejected(name, v))?;
     }

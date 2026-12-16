@@ -909,7 +909,7 @@ fn jit_suspend_real_task_reuses_registers_and_retires_failed_wait() {
             assert_eq!((meta.resume_block, meta.resume_instr), (1, 1));
             assert_eq!(meta.call_site_offset, 1 << 16);
         } else {
-            assert_eq!(status, 1);
+            assert_eq!(status, 4);
             assert!(crate::exec::stack_guard::is_fatal(&ctx));
         }
         assert!(!ctx.exec().has_async_cont());
@@ -935,4 +935,18 @@ fn task_inspection_is_bounded_and_does_not_observe_faults() {
     assert_eq!(rows[0].id, id);
     assert_eq!(rows[0].state, "faulted");
     assert_eq!(rt.tasks.with(id, |t| t.exception_observed), Some(false));
+}
+
+#[test]
+fn observe_terminal_with_first_marks_first_observer_once() {
+    let ctx = crate::vm::VmContext::new();
+    let rt = Arc::new(TaskRuntime::new());
+    let task = task_fixture(&ctx, 0);
+    let id = rt.promise_new(ctx.heap(), &task, false).unwrap() as u64;
+    let claim = rt.tasks.claim(id, true).unwrap();
+    claim.publish(super::TASK_FAULTED).unwrap();
+
+    assert_eq!(rt.tasks.observe_terminal_with_first(id), Some((super::TASK_FAULTED, true)));
+    assert_eq!(rt.tasks.observe_terminal_with_first(id), Some((super::TASK_FAULTED, false)));
+    assert_eq!(rt.tasks.observe_terminal_with_first(id), Some((super::TASK_FAULTED, false)));
 }

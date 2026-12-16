@@ -50,7 +50,13 @@ pub fn pin_owned_buffer(ctx: &VmContext, buf: Box<[u8]>) -> Result<u64> {
 
 /// Release a snapshot. Unknown pointers, including borrowed string pins, are a no-op.
 pub fn release_owned_buffer(ctx: &VmContext, ptr: u64) -> Result<()> {
-    let _ = state(ctx)?.pinned_owned_buffers.lock().remove(&ptr);
+    release_owned_buffer_on_core(ctx.core(), ptr)
+}
+
+/// Core-level release used by frame-unwind cleanups that only retain a `Weak<VmCore>`.
+pub(crate) fn release_owned_buffer_on_core(core: &crate::vm::VmCore, ptr: u64) -> Result<()> {
+    let st = core.ext_state().get::<State>().ok_or_else(|| anyhow!("missing interop VM state"))?;
+    let _ = st.pinned_owned_buffers.lock().remove(&ptr);
     Ok(())
 }
 

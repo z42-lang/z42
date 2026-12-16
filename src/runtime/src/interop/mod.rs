@@ -32,6 +32,7 @@
 //! ```
 mod state;
 pub use state::{pin_owned_buffer, release_owned_buffer, pinned_owned_buffer_count};
+pub(crate) use state::release_owned_buffer_on_core;
 #[cfg(feature = "native-interop")]
 pub use state::{register_native_type, resolve_native_type, native_type_count};
 

@@ -16,12 +16,16 @@ pub(crate) mod value;
 
 use core::ffi::c_void;
 
+use z42_abi::component::ComponentStatus;
 use z42_abi::layout::{HelperSymbol, NativeFrame};
 use z42_abi::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind, AbiStr, AbiValue, ThreadHandle,
 };
 
-use crate::runtime::frame::{call_entry, frame_regs, frame_regs_mut, FnEntry, JitFrame, NativeOutcome};
+use crate::runtime::frame::{
+    call_entry, frame_regs, frame_regs_mut, FnEntry, JitFrame, NativeOutcome,
+    JIT_STATUS_INTERNAL_ERROR, JIT_STATUS_SUSPEND,
+};
 use crate::runtime::services::{jit_rt, ServiceBundle};
 use crate::runtime::state::JitRuntime;
 
@@ -33,16 +37,29 @@ pub(crate) fn reg_ref(regs: &[AbiValue], idx: u32) -> Result<AbiValue, String> {
         .ok_or_else(|| format!("undefined register %{idx}"))
 }
 
-/// Report a fatal internal error into Core's pending exception channel and return helper error `1`.
+/// Map a Core `ComponentStatus` to the JIT helper frame return code
+/// (`0` ok, `1` managed throw, `2` suspend, `4` non-catchable internal error).
+#[inline]
+pub(crate) fn status_to_jit_rc(st: ComponentStatus) -> u8 {
+    match st {
+        ComponentStatus::OK => 0,
+        ComponentStatus::THROWN => 1,
+        ComponentStatus::SUSPENDED => JIT_STATUS_SUSPEND,
+        _ => JIT_STATUS_INTERNAL_ERROR,
+    }
+}
+
+/// Report a fatal internal error into Core's pending exception channel and return
+/// non-catchable helper status `JIT_STATUS_INTERNAL_ERROR` (`4`).
 #[cold]
 #[inline(never)]
 pub(crate) unsafe fn report_internal(rt: &JitRuntime, ctx: ThreadHandle, msg: &str) -> u8 {
     unsafe { (rt.services.frame.report_internal_error)(ctx, AbiStr::from_str(msg)) };
-    1
+    JIT_STATUS_INTERNAL_ERROR
 }
 
 /// Write an [`AbiExecOutcome`] returned by Core's baseline fallback into `regs[dst]` and return
-/// the JIT helper status (`0` ok, `1` exception pending, `2` suspend unwind).
+/// the JIT helper status (`0` ok, `1` exception pending, `2` suspend unwind, `4` internal error).
 #[inline]
 pub(crate) unsafe fn store_abi_outcome(
     rt: &JitRuntime,
@@ -79,7 +96,7 @@ pub(crate) unsafe fn store_abi_outcome(
             unsafe { (rt.services.frame.set_exception)(ctx, outcome.value) };
             1
         }
-        AbiOutcomeKind::InternalError => 1,
+        AbiOutcomeKind::InternalError => JIT_STATUS_INTERNAL_ERROR,
     }
 }
 
@@ -96,7 +113,7 @@ pub(crate) unsafe fn call_with_args(
         Ok(f) => f,
         Err(msg) => {
             let _ = unsafe { report_internal(rt, ctx, &msg) };
-            return NativeOutcome::Threw;
+            return NativeOutcome::InternalError;
         }
     };
     frame.0.method_type_args = mta;

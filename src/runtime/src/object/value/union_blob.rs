@@ -80,8 +80,17 @@ pub(crate) fn with_encoded_payload(
         let word = match ref_word::encode(&value) {
             Some(word) => word,
             None => {
-                ensure!(matches!(value, Value::Bool(_) | Value::Char(_) | Value::F64(_) | Value::InterfaceRef(_)),
-                    "invalid inline union reference");
+                ensure!(
+                    matches!(
+                        value,
+                        Value::I64(_)
+                            | Value::Bool(_)
+                            | Value::Char(_)
+                            | Value::F64(_)
+                            | Value::InterfaceRef(_)
+                    ),
+                    "invalid inline union reference"
+                );
                 let roots = roots.as_mut().ok_or_else(|| anyhow::anyhow!("union reference needs a heap"))?;
                 let boxed = ref_word::alloc_box_ambient(&value)?;
                 roots.pin(Value::Array(boxed));

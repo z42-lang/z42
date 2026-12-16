@@ -117,8 +117,16 @@ impl Heap {
         self.alloc_closure_in_region(data)
     }
 
+    pub fn try_alloc_str(&self, s: &str) -> Option<crate::object::Str> {
+        self.try_alloc_str_in_region(s)
+    }
+
     pub fn alloc_str(&self, s: &str) -> crate::object::Str {
         self.alloc_str_in_region(s)
+    }
+
+    pub fn try_alloc_str_concat2(&self, a: &str, b: &str) -> Option<crate::object::Str> {
+        self.try_alloc_str_concat2_in_region(a, b)
     }
 
     pub fn alloc_str_concat2(&self, a: &str, b: &str) -> crate::object::Str {

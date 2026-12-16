@@ -123,29 +123,79 @@ pub(crate) fn capture_frame(
 
     let mut live_values = Vec::with_capacity(live_regs.len());
     let mut struct_flags = Vec::with_capacity(live_regs.len());
+    let mut struct_views: Vec<Option<crate::object::ResumedStructView>> =
+        Vec::with_capacity(live_regs.len());
     let mut boxed_cache: SmallVec<[((u32, u32), Value); 4]> = SmallVec::new();
 
     for &reg_u16 in live_regs {
         let val = regs.get(reg_u16 as usize).copied().unwrap_or(Value::Null);
-        if let Value::StructRef { idx, frame_id } = val {
-            let boxed = if let Some(&(_, cached)) =
-                boxed_cache.iter().find(|&&(k, _)| k == (idx, frame_id))
-            {
-                cached
-            } else {
-                let b = box_struct_slot(ctx, idx, frame_id).inspect_err(|_| {
+        match val {
+            Value::StructRef { idx, frame_id } => {
+                let boxed = if let Some(&(_, cached)) =
+                    boxed_cache.iter().find(|&&(k, _)| k == (idx, frame_id))
+                {
+                    cached
+                } else {
+                    let b = box_struct_slot(ctx, idx, frame_id).inspect_err(|_| {
+                        super::task_sched::abandon_wait(ctx, head);
+                    })?;
+                    pins.pin(b);
+                    boxed_cache.push(((idx, frame_id), b));
+                    b
+                };
+                live_values.push(boxed);
+                struct_flags.push(true);
+                struct_views.push(None);
+            }
+            Value::StructRefHeap { idx, frame_id } => {
+                let view = ctx.exec().struct_view(idx, frame_id).inspect_err(|_| {
                     super::task_sched::abandon_wait(ctx, head);
                 })?;
-                pins.pin(b);
-                boxed_cache.push(((idx, frame_id), b));
-                b
-            };
-            live_values.push(boxed);
-            struct_flags.push(true);
-        } else {
-            pins.pin(val);
-            live_values.push(val);
-            struct_flags.push(false);
+                match view {
+                    crate::exec::call::transient_arena::StructView::Element(elem) => {
+                        let backing = Value::Array(elem.arr);
+                        pins.pin(backing);
+                        live_values.push(backing);
+                        struct_flags.push(false);
+                        struct_views.push(Some(
+                            crate::object::ResumedStructView::Element {
+                                index: elem.index,
+                            },
+                        ));
+                    }
+                    crate::exec::call::transient_arena::StructView::Inline {
+                        owner,
+                        offset,
+                        descriptor,
+                    } => {
+                        pins.pin(owner);
+                        live_values.push(owner);
+                        struct_flags.push(false);
+                        struct_views.push(Some(
+                            crate::object::ResumedStructView::Inline {
+                                offset,
+                                descriptor,
+                            },
+                        ));
+                    }
+                }
+            }
+            Value::StackObject { .. }
+            | Value::StackArray { .. }
+            | Value::Ref { .. }
+            | Value::PinnedView { .. } => {
+                super::task_sched::abandon_wait(ctx, head);
+                bail!(
+                    "cannot capture frame-scoped handle {val:?} in register r{reg_u16} across await in `{}`",
+                    func.name
+                );
+            }
+            other => {
+                pins.pin(other);
+                live_values.push(other);
+                struct_flags.push(false);
+                struct_views.push(None);
+            }
         }
     }
 
@@ -172,6 +222,7 @@ pub(crate) fn capture_frame(
         struct_flags.into_boxed_slice(),
         method_type_args.to_vec().into_boxed_slice(),
     )
+    .with_struct_views(struct_views.into_boxed_slice())
     .with_location(display_name, file, line, column);
 
     let cont_val = alloc_continuation(ctx.heap(), Arc::new(meta), &live_values);

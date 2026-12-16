@@ -628,3 +628,40 @@ fn namespace_reload_worker_cache_pressure() {
         thread.join().unwrap();
     }
 }
+
+#[test]
+fn stack_object_and_stack_array_match_runtime_types() {
+    let ctx = setup();
+    let entry = Arc::clone(ctx.module().unwrap());
+    let thing_td = Arc::clone(&entry.type_registry["App.Thing"]);
+    let frame_id = ctx.exec().next_frame_id();
+
+    let heap_obj = ctx.heap().alloc_object(Arc::clone(&thing_td), Vec::new(), crate::object::NativeData::None);
+    let stack_obj = ctx.exec().alloc_stack_object(
+        frame_id,
+        crate::object::OwnedObject::new_instance(thing_td, crate::object::TypeArgs::default()),
+    );
+    for (target, expected) in [
+        ("App.Thing", true),
+        ("Pkg.Base", true),
+        ("Pkg.IShape", true),
+        ("Pkg.Leaf", false),
+    ] {
+        assert_eq!(is_instance(&ctx, &entry, &heap_obj, target, &TypeKeyCell::new(), None), expected);
+        assert_eq!(is_instance(&ctx, &entry, &stack_obj, target, &TypeKeyCell::new(), None), expected);
+    }
+
+    let heap_arr = ctx.heap().alloc_array_typed(
+        "int",
+        vec![crate::object::Value::I64(1), crate::object::Value::I64(2)],
+    );
+    let stack_arr = ctx.exec().alloc_typed_stack_array(
+        frame_id,
+        crate::object::ElemType::intern("int"),
+        vec![crate::object::Value::I64(1), crate::object::Value::I64(2)],
+    );
+    for (target, expected) in [("int[]", true), ("Std.Object", true), ("string[]", false)] {
+        assert_eq!(is_instance(&ctx, &entry, &heap_arr, target, &TypeKeyCell::new(), None), expected);
+        assert_eq!(is_instance(&ctx, &entry, &stack_arr, target, &TypeKeyCell::new(), None), expected);
+    }
+}

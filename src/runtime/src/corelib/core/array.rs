@@ -91,10 +91,19 @@ pub(crate) mod typed {
         let heap = ctx.heap();
         let et = crate::object::ElemType::intern(tag);
         // Same mode choice as `ArrayNew` (REF for a class / interface element type, …).
-        Ok(match crate::exec::ops::elem_mode(ctx, et, false) {
+        let arr = match crate::exec::ops::elem_mode(ctx, et, false) {
             ElemMode::Struct(layout) => ArrayObj::alloc_struct(heap, et, n, layout),
             ElemMode::Kind(kind) => ArrayObj::alloc_filled(heap, et, kind, n, default),
-        })
+        };
+        if matches!(arr, Value::Null) {
+            return Err(BuiltinError::Exception {
+                class: "Std.OutOfMemoryException",
+                message: format!(
+                    "Array.CreateInstance: failed to allocate array of `{name}` with length {n}"
+                ),
+            });
+        }
+        Ok(arr)
     }
 
     /// `Array.GetValue(int index)` — read element `i` as an object. Packed integers are
@@ -246,10 +255,20 @@ pub(crate) mod typed {
     /// are shared (the new array's slots reference the same heap objects). Empty arrays
     /// return another empty array (not the same reference).
     #[builtin(name = "__array_clone", this = "Clone")]
-    pub(crate) fn clone(ctx: &VmContext, this: ArrRef) -> Value {
+    pub(crate) fn clone(ctx: &VmContext, this: ArrRef) -> Result<Value, BuiltinError> {
         // `deep_copy` allocates a fresh array block with the same bytes (reference
         // elements stay shared: a copied reference word names the same referent).
-        this.borrow().deep_copy(ctx.heap())
+        let copy = this.borrow().deep_copy(ctx.heap());
+        if matches!(copy, Value::Null) {
+            return Err(BuiltinError::Exception {
+                class: "Std.OutOfMemoryException",
+                message: format!(
+                    "Array.Clone: failed to allocate clone of length {}",
+                    this.borrow().len()
+                ),
+            });
+        }
+        Ok(copy)
     }
 
     fn non_negative(who: &str, what: &str, v: i64) -> Result<usize, BuiltinError> {

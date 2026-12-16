@@ -64,12 +64,50 @@ fn ref_kind_clone_releases_borrow() {
 }
 
 #[test]
-fn scan_roots_skips_leafless_payloads() {
+fn scan_roots_visits_pin_view_owner_and_skips_stack_ref() {
     let mut a = TransientArena::default();
     a.alloc(1, stack_ref(0));
-    a.alloc(1, TransientPayload::PinView(PinnedViewData { ptr: 0xdead, len: 4, kind: PinSourceKind::Str }));
-    let mut n = 0usize;
-    a.scan_roots(&mut |_v| n += 1);
-    // Stack ref / PinView hold no GC leaves → nothing visited.
-    assert_eq!(n, 0);
+    a.alloc(
+        1,
+        TransientPayload::PinView {
+            data: PinnedViewData { ptr: 0xdead, len: 4, kind: PinSourceKind::Str },
+            owner: Value::I64(42),
+            cleanup: None,
+        },
+    );
+    let mut visited = Vec::new();
+    a.scan_roots(&mut |v| visited.push(*v));
+    assert_eq!(visited, vec![Value::I64(42)]);
+}
+
+#[test]
+fn pin_view_cleanup_runs_on_truncate_unless_released() {
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    let hits = Arc::new(AtomicUsize::new(0));
+    let mut a = TransientArena::default();
+    let base = a.base();
+    let h1 = Arc::clone(&hits);
+    let idx_released = a.alloc(
+        1,
+        TransientPayload::PinView {
+            data: PinnedViewData { ptr: 0x1000, len: 4, kind: PinSourceKind::ArrayU8 },
+            owner: Value::Null,
+            cleanup: Some(Box::new(move || { h1.fetch_add(1, Ordering::SeqCst); })),
+        },
+    );
+    let h2 = Arc::clone(&hits);
+    let _idx_unreleased = a.alloc(
+        1,
+        TransientPayload::PinView {
+            data: PinnedViewData { ptr: 0x2000, len: 4, kind: PinSourceKind::ArrayU8 },
+            owner: Value::Null,
+            cleanup: Some(Box::new(move || { h2.fetch_add(10, Ordering::SeqCst); })),
+        },
+    );
+    let pv = a.release_pinned_view(idx_released, 1).unwrap();
+    assert_eq!(pv.ptr, 0x1000);
+    for cleanup in a.truncate(base) {
+        cleanup();
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 10);
 }

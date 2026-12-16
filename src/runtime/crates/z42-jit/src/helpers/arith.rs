@@ -292,8 +292,12 @@ pub(crate) unsafe extern "C" fn jit_eq(
     b: u32,
 ) {
     let regs = unsafe { frame_regs(frame) };
-    let result = unsafe { eval_eq(ctx, regs[a as usize], regs[b as usize]) };
-    unsafe { frame_regs_mut(frame)[dst as usize] = AbiValue::from_bool(result) };
+    let va = regs.get(a as usize).copied().unwrap_or(AbiValue::NULL);
+    let vb = regs.get(b as usize).copied().unwrap_or(AbiValue::NULL);
+    let result = unsafe { eval_eq(ctx, va, vb) };
+    if let Some(slot) = unsafe { frame_regs_mut(frame) }.get_mut(dst as usize) {
+        *slot = AbiValue::from_bool(result);
+    }
 }
 
 pub(crate) unsafe extern "C" fn jit_ne(
@@ -304,8 +308,12 @@ pub(crate) unsafe extern "C" fn jit_ne(
     b: u32,
 ) {
     let regs = unsafe { frame_regs(frame) };
-    let result = !unsafe { eval_eq(ctx, regs[a as usize], regs[b as usize]) };
-    unsafe { frame_regs_mut(frame)[dst as usize] = AbiValue::from_bool(result) };
+    let va = regs.get(a as usize).copied().unwrap_or(AbiValue::NULL);
+    let vb = regs.get(b as usize).copied().unwrap_or(AbiValue::NULL);
+    let result = !unsafe { eval_eq(ctx, va, vb) };
+    if let Some(slot) = unsafe { frame_regs_mut(frame) }.get_mut(dst as usize) {
+        *slot = AbiValue::from_bool(result);
+    }
 }
 
 #[inline]
@@ -400,7 +408,7 @@ pub(crate) unsafe extern "C" fn jit_add_str(
         };
     }
     let st = unsafe { (rt.services.object.str_add)(ctx, rt.module, a, b, 0, pdst) };
-    u8::from(st != ComponentStatus::OK)
+    super::status_to_jit_rc(st)
 }
 
 pub(crate) unsafe extern "C" fn jit_add_str_u64(
@@ -428,7 +436,7 @@ pub(crate) unsafe extern "C" fn jit_add_str_u64(
         (vstr, vu64, 2u8)
     };
     let st = unsafe { (rt.services.object.str_add)(ctx, rt.module, lhs, rhs, flags, pdst) };
-    u8::from(st != ComponentStatus::OK)
+    super::status_to_jit_rc(st)
 }
 
 // ── Logical / Unary / Bitwise ────────────────────────────────────────────────

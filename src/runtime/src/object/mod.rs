@@ -114,7 +114,7 @@ pub use continuation::ContinuationMeta;
 #[cfg_attr(not(feature = "interp"), allow(unused_imports))]
 pub(crate) use continuation::{
     alloc_continuation, continuation_live_values, continuation_meta, continuation_next,
-    set_continuation_next,
+    set_continuation_next, ResumedStructView,
 };
 pub(crate) use monitor::{Acquired, ExecOwner, MonitorWaker};
 pub(crate) use reflected_type::{

@@ -614,9 +614,10 @@ impl BaselineTier {
     pub(crate) fn create(
         api: z42_abi::component::BaselineEngineApi,
         instance: z42_abi::types::InstanceHandle,
+        config: z42_abi::component::AbiBaselineConfig,
     ) -> Result<Self> {
         let mut handle: z42_abi::types::EngineHandle = core::ptr::null_mut();
-        let st = unsafe { (api.create_engine)(instance, &mut handle) };
+        let st = unsafe { (api.create_engine)(instance, &config, &mut handle) };
         if st != z42_abi::component::ComponentStatus::OK || handle.is_null() {
             bail!("baseline engine create_engine failed: status {}", st.0);
         }
@@ -759,6 +760,31 @@ impl BaselineTier {
             let is_struct = meta.struct_flags.get(i).copied().unwrap_or(false);
             let placed = if is_struct {
                 unbox_for_resume(val, &mut frame_id, &mut unboxed_cache)?
+            } else if let Some(Some(view)) = meta.struct_views.get(i) {
+                if frame_id == 0 {
+                    frame_id = ctx.exec().next_frame_id();
+                }
+                match view {
+                    crate::object::ResumedStructView::Element { index } => {
+                        let Value::Array(arr) = val else {
+                            bail!("expected backing array for resumed StructRefHeap, got {val:?}");
+                        };
+                        ctx.exec().alloc_struct_elem(
+                            frame_id,
+                            crate::object::StructArrayElem { arr, index: *index },
+                        )
+                    }
+                    crate::object::ResumedStructView::Inline { offset, descriptor } => {
+                        ctx.exec().alloc_struct_view(
+                            frame_id,
+                            crate::exec::call::transient_arena::StructView::Inline {
+                                owner: val,
+                                offset: *offset,
+                                descriptor: std::sync::Arc::clone(descriptor),
+                            },
+                        )
+                    }
+                }
             } else {
                 val
             };
@@ -920,7 +946,12 @@ impl TestBaselineHolder {
                 ComponentStatus::OK
             );
             let api = *iface.api.cast::<BaselineEngineApi>();
-            let tier = BaselineTier::create(api, iface.context).expect("test BaselineTier::create");
+            let tier = BaselineTier::create(
+                api,
+                iface.context,
+                z42_abi::component::AbiBaselineConfig::default(),
+            )
+            .expect("test BaselineTier::create");
             Self {
                 tier: Some(tier),
                 instance,
@@ -1033,8 +1064,9 @@ impl EngineRegistry {
         &self,
         api: z42_abi::component::BaselineEngineApi,
         instance: z42_abi::types::InstanceHandle,
+        config: z42_abi::component::AbiBaselineConfig,
     ) -> Result<()> {
-        let tier = BaselineTier::create(api, instance)?;
+        let tier = BaselineTier::create(api, instance, config)?;
         self.baseline
             .set(Box::new(tier))
             .map_err(|_| anyhow::anyhow!("interpreter already registered"))

@@ -4,8 +4,7 @@
 //! integer `Add + Br` → [`SuperInstr::AddBr`]) once per function without touching
 //! `z42-zpkg`.
 
-use std::sync::OnceLock;
-
+use z42_abi::component::AbiBaselineConfig;
 use z42_abi::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IrType};
 use z42_abi::scalar::CmpOp;
 
@@ -33,33 +32,36 @@ pub enum SuperInstr {
     },
 }
 
-#[derive(Clone, Copy, Debug)]
-struct FusionKnobs {
-    no_fusion: bool,
-    typing_enabled: bool,
-    debug: bool,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FusionKnobs {
+    pub(crate) no_fusion: bool,
+    pub(crate) typing_enabled: bool,
+    pub(crate) debug: bool,
 }
 
-fn knobs() -> FusionKnobs {
-    static KNOBS: OnceLock<FusionKnobs> = OnceLock::new();
-    *KNOBS.get_or_init(|| {
-        let env_true = |name: &str| {
-            std::env::var(name)
-                .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes" | "on"))
-                .unwrap_or(false)
-        };
-        FusionKnobs {
-            no_fusion: env_true("Z42_NO_FUSION"),
-            typing_enabled: !env_true("Z42_NO_TYPED_FUSION"),
-            debug: env_true("Z42_FUSION_DEBUG"),
+impl Default for FusionKnobs {
+    fn default() -> Self {
+        Self {
+            no_fusion: false,
+            typing_enabled: true,
+            debug: false,
         }
-    })
+    }
 }
 
-/// Plan fused block tails for every block in `ir` using process env knobs (`Z42_NO_FUSION`,
-/// `Z42_NO_TYPED_FUSION`, `Z42_FUSION_DEBUG`).
-pub fn plan_ir_tails(ir: &IrFunction) -> Box<[Option<SuperInstr>]> {
-    let cfg = knobs();
+impl From<AbiBaselineConfig> for FusionKnobs {
+    fn from(cfg: AbiBaselineConfig) -> Self {
+        Self {
+            no_fusion: cfg.no_fusion != 0,
+            typing_enabled: cfg.no_typed_fusion == 0,
+            debug: cfg.fusion_debug != 0,
+        }
+    }
+}
+
+/// Plan fused block tails for every block in `ir` using per-VM [`FusionKnobs`]
+/// supplied by Core's `RuntimeConfig`.
+pub(crate) fn plan_ir_tails_with(ir: &IrFunction, cfg: FusionKnobs) -> Box<[Option<SuperInstr>]> {
     let blocks = unsafe { ir.blocks() };
     if cfg.no_fusion {
         return vec![None; blocks.len()].into_boxed_slice();
@@ -88,6 +90,11 @@ pub fn plan_ir_tails(ir: &IrFunction) -> Box<[Option<SuperInstr>]> {
         }
     }
     out
+}
+
+/// Plan fused block tails for every block in `ir` using default fusion settings.
+pub fn plan_ir_tails(ir: &IrFunction) -> Box<[Option<SuperInstr>]> {
+    plan_ir_tails_with(ir, FusionKnobs::default())
 }
 
 /// Pure recognizer over slices (also called directly by unit tests).
