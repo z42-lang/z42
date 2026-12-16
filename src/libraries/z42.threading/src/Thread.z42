@@ -5,8 +5,8 @@
 //! - **结构化并发与异步任务**：`Task` / `Task<T>`、`Task.Scope()` / `Task.Supervise()`、`Task.WhenAll` /
 //!   `Task.WhenAny` / `Task.WhenEach`、`Task.Delay` / `Task.Timeout` / `Task.RunBlocking`、`TaskPromise<T>`、
 //!   `Cancellation` / `CancellationSource` 与 `TaskLocal<T>`。
-//! - **异步同步原语**：`Mutex<T>`、`RwLock<T>`、`Channel<T>`（支持无界 / 有界 / 会合、`foreach` 异步迭代与
-//!   `Selector` 多路复用）、`Semaphore` —— 无争用零分配直过，争用时挂起当前任务而不阻塞载体线程。
+//! - **同步与异步协作原语**：短内存临界区使用同步 `Mutex<T>` / `RwLock<T>`；任务间消息与并发门控使用异步
+//!   `Channel<T>`（无界 / 有界 / 会合、`foreach` 异步迭代与 `Selector` 多路复用）与 `Semaphore`（`Acquire()` 守卫）。
 //! - **无锁原子原语**：`AtomicInt`、`AtomicLong`、`AtomicBool` 与 `Interlocked`。
 //! - **OS 线程与定时器**：`Thread`（`Start` / `Join` / `Join(timeoutMs)` / `ProcessorCount` / `CurrentThreadId`）
 //!   与 `Timer` 周期后台定时器。

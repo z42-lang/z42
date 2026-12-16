@@ -12,10 +12,10 @@ void test_async_mutex_contention_and_try_lock() {
 async void _runAsyncMutex() {
     var m = new Mutex<int>(0);
     Assert.True(m.TryLock((int v) => v + 10));
-    Assert.Equal(10, await m.Read<int>((int v) => v));
-    int prev = await m.Update<int>((int v) => (v + 5, v));
+    Assert.Equal(10, m.Read<int>((int v) => v));
+    int prev = m.Update<int>((int v) => (v + 5, v));
     Assert.Equal(10, prev);
-    Assert.Equal(15, await m.Read<int>((int v) => v));
+    Assert.Equal(15, m.Read<int>((int v) => v));
 
     {
         using var scope = Task.Scope();
@@ -24,7 +24,7 @@ async void _runAsyncMutex() {
             scope.Spawn(async () => {
                 int k = 0;
                 while (k < 25) {
-                    await m.Lock((int v) => v + 1);
+                    m.Lock((int v) => v + 1);
                     await Task.Yield();
                     k = k + 1;
                 }
@@ -32,7 +32,7 @@ async void _runAsyncMutex() {
             i = i + 1;
         }
     }
-    Assert.Equal(15 + 8 * 25, await m.Read<int>((int v) => v));
+    Assert.Equal(15 + 8 * 25, m.Read<int>((int v) => v));
 }
 
 [Test]
@@ -42,11 +42,11 @@ void test_async_rwlock_read_result_and_update() {
 
 async void _runAsyncRwLock() {
     var rw = new RwLock<int>(10);
-    int r0 = await rw.Read<int>((int v) => v * 2);
+    int r0 = rw.Read<int>((int v) => v * 2);
     Assert.Equal(20, r0);
-    int oldVal = await rw.Update<int>((int v) => (v + 7, v));
+    int oldVal = rw.Update<int>((int v) => (v + 7, v));
     Assert.Equal(10, oldVal);
-    Assert.Equal(17, await rw.Read<int>((int v) => v));
+    Assert.Equal(17, rw.Read<int>((int v) => v));
 
     {
         using var scope = Task.Scope();
@@ -55,8 +55,8 @@ async void _runAsyncRwLock() {
             scope.Spawn(async () => {
                 int k = 0;
                 while (k < 10) {
-                    await rw.Write((int v) => v + 1);
-                    int seen = await rw.Read<int>((int v) => v);
+                    rw.Write((int v) => v + 1);
+                    int seen = rw.Read<int>((int v) => v);
                     Assert.True(seen >= 18);
                     k = k + 1;
                 }
@@ -64,7 +64,7 @@ async void _runAsyncRwLock() {
             i = i + 1;
         }
     }
-    Assert.Equal(17 + 40, await rw.Read<int>((int v) => v));
+    Assert.Equal(17 + 40, rw.Read<int>((int v) => v));
 }
 
 [Test]
@@ -195,6 +195,66 @@ async void _runSemaphore() {
     Assert.Equal(6, completed.Load());
     Assert.True(maxSeen.Load() <= 2);
     Assert.Equal(2, sem.CurrentCount());
+}
+
+[Test]
+async void test_semaphore_acquire_guard_serializes_across_await_and_releases_on_error() {
+    var gate = new Semaphore(1, 1);
+    var inFlight = new AtomicInt(0);
+    var maxInFlight = new AtomicInt(0);
+    var steps = new AtomicInt(0);
+
+    {
+        using var scope = Task.Scope();
+        int i = 0;
+        while (i < 5) {
+            scope.Spawn(async () => {
+                using var permit = await gate.Acquire();
+                int cur = inFlight.Increment();
+                while (true) {
+                    int prev = maxInFlight.Load();
+                    if (cur <= prev) { break; }
+                    if (maxInFlight.CompareExchange(prev, cur) == prev) { break; }
+                }
+                await Task.Delay(5);
+                steps.Increment();
+                inFlight.Decrement();
+            });
+            i = i + 1;
+        }
+    }
+    Assert.Equal(5, steps.Load());
+    Assert.Equal(1, maxInFlight.Load());
+    Assert.Equal(1, gate.CurrentCount());
+
+    // Exception inside using scope releases permit; Dispose is idempotent.
+    bool caught = false;
+    try {
+        using var permit = await gate.Acquire();
+        Assert.Equal(0, gate.CurrentCount());
+        permit.Dispose();
+        permit.Dispose();
+        Assert.Equal(1, gate.CurrentCount());
+        throw new InvalidOperationException("boom");
+    } catch (InvalidOperationException) {
+        caught = true;
+    }
+    Assert.True(caught);
+    Assert.Equal(1, gate.CurrentCount());
+
+    // Acquire respects Task.Timeout cancellation without leaking permits.
+    bool timedOut = false;
+    {
+        using var held = await gate.Acquire();
+        try {
+            using var _ = Task.Timeout(25);
+            using var never = await gate.Acquire();
+        } catch (TimeoutException) {
+            timedOut = true;
+        }
+    }
+    Assert.True(timedOut);
+    Assert.Equal(1, gate.CurrentCount());
 }
 
 [Test]

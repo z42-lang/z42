@@ -20,11 +20,11 @@ public static class MutexState {
 [Test]
 void test_mutex_single_thread_lock_increment() {
     var m = new Mutex<long>(0);
-    sync m.Lock((long v) => v + 1);
-    sync m.Lock((long v) => v + 1);
-    sync m.Lock((long v) => v + 5);
+    m.Lock((long v) => v + 1);
+    m.Lock((long v) => v + 1);
+    m.Lock((long v) => v + 5);
     MutexState.Observed = -1;
-    sync m.Lock((long v) => {
+    m.Lock((long v) => {
         MutexState.Observed = v;
         return v;
     });
@@ -42,14 +42,14 @@ void test_two_workers_concurrent_increments_serialised() {
     Thread t1 = Thread.Start(() => {
         int i = 0;
         while (i < N) {
-            sync MutexState.Counter.Lock((long v) => v + 1);
+            MutexState.Counter.Lock((long v) => v + 1);
             i = i + 1;
         }
     });
     Thread t2 = Thread.Start(() => {
         int i = 0;
         while (i < N) {
-            sync MutexState.Counter.Lock((long v) => v + 1);
+            MutexState.Counter.Lock((long v) => v + 1);
             i = i + 1;
         }
     });
@@ -57,7 +57,7 @@ void test_two_workers_concurrent_increments_serialised() {
     t2.Join();
 
     MutexState.Observed = -1;
-    sync MutexState.Counter.Lock((long v) => {
+    MutexState.Counter.Lock((long v) => {
         MutexState.Observed = v;
         return v;
     });

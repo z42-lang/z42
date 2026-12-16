@@ -107,12 +107,12 @@ void test_mutex_value_survives_collection() {
     Mutex<Box> m = mkMutex();
     collectHard();
     Seen.Got = null;
-    sync m.Lock((Box b) => { Seen.Got = b; return b; });
+    m.Lock((Box b) => { Seen.Got = b; return b; });
     assertBox(Seen.Got, 7);
 }
 
 void replaceMutexValue(Mutex<Box> m) {
-    sync m.Lock((Box b) => mk(8));
+    m.Lock((Box b) => mk(8));
 }
 
 [Test]
@@ -121,7 +121,7 @@ void test_mutex_stored_value_survives_collection() {
     replaceMutexValue(m);
     collectHard();
     Seen.Got = null;
-    sync m.Lock((Box b) => { Seen.Got = b; return b; });
+    m.Lock((Box b) => { Seen.Got = b; return b; });
     assertBox(Seen.Got, 8);
 }
 
@@ -134,7 +134,7 @@ void test_rwlock_value_survives_collection_read() {
     RwLock<Box> rw = mkRw();
     collectHard();
     Seen.Got = null;
-    sync rw.Read((Box b) => { Seen.Got = b; });
+    rw.Read((Box b) => { Seen.Got = b; });
     assertBox(Seen.Got, 9);
 }
 
@@ -143,12 +143,12 @@ void test_rwlock_value_survives_collection_write() {
     RwLock<Box> rw = mkRw();
     collectHard();
     Seen.Got = null;
-    sync rw.Write((Box b) => { Seen.Got = b; return b; });
+    rw.Write((Box b) => { Seen.Got = b; return b; });
     assertBox(Seen.Got, 9);
 }
 
 void replaceRwValue(RwLock<Box> rw) {
-    sync rw.Write((Box b) => mk(10));
+    rw.Write((Box b) => mk(10));
 }
 
 [Test]
@@ -157,7 +157,7 @@ void test_rwlock_stored_value_survives_collection() {
     replaceRwValue(rw);
     collectHard();
     Seen.Got = null;
-    sync rw.Read((Box b) => { Seen.Got = b; });
+    rw.Read((Box b) => { Seen.Got = b; });
     assertBox(Seen.Got, 10);
 }
 

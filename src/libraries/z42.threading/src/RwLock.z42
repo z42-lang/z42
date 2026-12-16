@@ -1,9 +1,9 @@
 namespace Std.Threading;
 
 
-/// 多读单写的异步读写锁（锁包着数据的回调形态）：读者并发、写者独占、写者优先。
+/// 多读单写的读写锁（锁包着数据的回调形态）：读者并发、写者独占、写者优先。
 ///
-/// 无争用时零分配直过，争用时挂起当前任务而不阻塞载体线程；同步代码可用 `sync` 或 TryRead/TryWrite。
+/// 用于保护内存共享状态的短临界区，同步代码与异步函数均可直接调用；
 /// 不可重入：Write 内重入 Write/Read 抛 LockRecursionException；不要在同一个 RwLock 上嵌套获取。
 public class RwLock<T> {
     // 读者只在进出增减 _readers 时短暂持锁，回调体不持锁 → 读者并发跑；写者等读者归零后独占；
@@ -21,34 +21,34 @@ public class RwLock<T> {
         this._writersWaiting = 0;
     }
 
-    /// 异步共享获取：body 拿到当前值的一份快照，不替换存储值。
-    public async void Read(Action<T> body) {
-        T snapshot = await this._enterRead();
+    /// 共享获取：body 拿到当前值的一份快照，不替换存储值。
+    public void Read(Action<T> body) {
+        T snapshot = this._enterRead();
         try {
             body(snapshot);
         } finally {
-            this._leaveReadSync();
+            this._leaveRead();
         }
     }
 
-    /// 异步共享获取并直接返回 body 的计算结果，不替换存储值。
-    public async TResult Read<TResult>(Func<T, TResult> body) {
-        T snapshot = await this._enterRead();
+    /// 共享获取并直接返回 body 的计算结果，不替换存储值。
+    public TResult Read<TResult>(Func<T, TResult> body) {
+        T snapshot = this._enterRead();
         try {
             return body(snapshot);
         } finally {
-            this._leaveReadSync();
+            this._leaveRead();
         }
     }
 
-    /// 异步独占获取（挡住所有读者和其他写者）：body 的返回值成为新的存储值。
-    public async void Write(Func<T, T> body) {
-        await MonitorNative.EnterAsync(this._mon);
+    /// 独占获取（挡住所有读者和其他写者）：body 的返回值成为新的存储值。
+    public void Write(Func<T, T> body) {
+        MonitorNative.Enter(this._mon);
         try {
             this._writersWaiting = this._writersWaiting + 1;
             try {
                 while (this._readers > 0) {
-                    await MonitorNative.WaitAsync(this._mon);
+                    MonitorNative.Wait(this._mon);
                 }
             } finally {
                 this._writersWaiting = this._writersWaiting - 1;
@@ -63,16 +63,16 @@ public class RwLock<T> {
         }
     }
 
-    /// 异步独占获取并更新状态，同时返回独立结果。
+    /// 独占获取并更新状态，同时返回独立结果。
     ///
     /// body 返回二元组 (新状态, 结果)，将 Item1 写回并返回 Item2；body 抛异常时不写回。
-    public async TResult Update<TResult>(Func<T, (T, TResult)> body) {
-        await MonitorNative.EnterAsync(this._mon);
+    public TResult Update<TResult>(Func<T, (T, TResult)> body) {
+        MonitorNative.Enter(this._mon);
         try {
             this._writersWaiting = this._writersWaiting + 1;
             try {
                 while (this._readers > 0) {
-                    await MonitorNative.WaitAsync(this._mon);
+                    MonitorNative.Wait(this._mon);
                 }
             } finally {
                 this._writersWaiting = this._writersWaiting - 1;
@@ -111,7 +111,7 @@ public class RwLock<T> {
         try {
             body(snapshot);
         } finally {
-            this._leaveReadSync();
+            this._leaveRead();
         }
         return true;
     }
@@ -137,11 +137,11 @@ public class RwLock<T> {
         return ok;
     }
 
-    private async T _enterRead() {
-        await MonitorNative.EnterAsync(this._mon);
+    private T _enterRead() {
+        MonitorNative.Enter(this._mon);
         try {
             while (this._writersWaiting > 0) {
-                await MonitorNative.WaitAsync(this._mon);
+                MonitorNative.Wait(this._mon);
             }
             this._readers = this._readers + 1;
             return this._value;
@@ -150,7 +150,7 @@ public class RwLock<T> {
         }
     }
 
-    private void _leaveReadSync() {
+    private void _leaveRead() {
         MonitorNative.Enter(this._mon);
         bool wakeWriter = false;
         try {

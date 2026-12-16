@@ -33,14 +33,14 @@ internal sealed class RemoteSession {
                 if (raw == null) { break; }
                 var request = JsonValue.Parse(raw);
                 if (request.Get("type").AsString() != "request") { continue; }
-                sync this._gate.Lock(n => { this.Request(request); return n; });
+                this._gate.Lock(n => { this.Request(request); return n; });
                 if (request.Get("command").AsString() == "disconnect") { break; }
             }
         } catch (Exception e) {
             ConsoleError.WriteLine("z42d remote: " + e.Message);
             return 1;
         } finally {
-            sync this._gate.Lock(n => { this.Close(); return n; });
+            this._gate.Lock(n => { this.Close(); return n; });
             if (this._reader != null) { this._reader.Join(); }
         }
         return 0;
@@ -204,7 +204,7 @@ internal sealed class RemoteSession {
         }
         peer.Send("READY");
         this._heartbeat = Timer.StartPeriodic(1000, () => {
-            sync this._gate.Lock(n => {
+            this._gate.Lock(n => {
                 if (!this._done) {
                     try { peer.Send("PING"); } catch (Exception e) { this.Close(); }
                 }
@@ -220,11 +220,11 @@ internal sealed class RemoteSession {
                 try {
                     var peer = new RemoteWire(client, this._origin);
                     if (peer.Read() != "Z42/1\t" + this._token) { continue; }
-                    sync this._gate.Lock(n => { this.Start(peer); return n; });
+                    this._gate.Lock(n => { this.Start(peer); return n; });
                     while (true) {
                         string row = peer.Read();
                         if (row == "EXIT") { return; }
-                        if (row != "PONG") { sync this._gate.Lock(n => { this.Stop(row); return n; }); }
+                        if (row != "PONG") { this._gate.Lock(n => { this.Stop(row); return n; }); }
                     }
                 } catch (Exception e) {
                     if (this._wire != null) { return; }
@@ -232,7 +232,7 @@ internal sealed class RemoteSession {
             }
         } catch (Exception e) {
             // Stopping the listener also wakes an in-flight accept.
-        } finally { sync this._gate.Lock(n => { this.Close(); return n; }); }
+        } finally { this._gate.Lock(n => { this.Close(); return n; }); }
     }
 
     private void Close() {
