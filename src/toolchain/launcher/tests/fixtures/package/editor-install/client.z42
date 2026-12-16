@@ -24,10 +24,10 @@ void Serve(TcpListener server, byte[] index, string archive, byte[] payload) {
             peer.SetReadTimeout(5000);
             Stream stream = peer.GetStream();
             var reader = new StreamReader(stream);
-            string request = reader.ReadLine();
+            string request = sync reader.ReadLine();
             if (request == null) { return; }
-            string header = reader.ReadLine();
-            while (header != null && header.Length > 0) { header = reader.ReadLine(); }
+            string header = sync reader.ReadLine();
+            while (header != null && header.Length > 0) { header = sync reader.ReadLine(); }
             byte[] body = new byte[0];
             string status = "404 Not Found";
             if (request.StartsWith("GET /release-index.json ")) {
@@ -39,8 +39,8 @@ void Serve(TcpListener server, byte[] index, string archive, byte[] payload) {
             }
             byte[] reply = Utf8.GetBytes("HTTP/1.1 " + status + "\r\nContent-Length: "
                 + body.Length.ToString() + "\r\nConnection: close\r\n\r\n");
-            stream.Write(reply, 0, reply.Length);
-            stream.Write(body, 0, body.Length);
+            sync stream.Write(reply, 0, reply.Length);
+            sync stream.Write(body, 0, body.Length);
         }
     }
 }

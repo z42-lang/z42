@@ -10,13 +10,13 @@ string Frame(string body) {
 JsonValue ReadReply(Stream output) {
     string header = "";
     while (!header.EndsWith("\r\n\r\n")) {
-        int ch = output.ReadByte();
+        int ch = sync output.ReadByte();
         if (ch < 0 || header.Length >= 256) { throw new Exception("invalid reply header"); }
         header += ((char)ch).ToString();
     }
     if (!header.StartsWith("Content-Length: ")) { throw new Exception("missing reply size"); }
     int size = Int32.Parse(header.Substring(16).Trim());
-    return JsonValue.Parse(String.FromUtf8(output.ReadExactly(size), 0, size));
+    return JsonValue.Parse(String.FromUtf8(sync output.ReadExactly(size), 0, size));
 }
 
 void Notify(ProcessHandle proc, string method, string args) {

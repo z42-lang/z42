@@ -80,7 +80,7 @@ void VerifyPreview(string sdk, string exe) {
         .Stderr(Stdio.Inherit()).Spawn();
     try {
         var reader = new StreamReader(preview.GetStdoutStream());
-        string line = reader.ReadLine();
+        string line = sync reader.ReadLine();
         Verify(line != null && line.StartsWith("Preview: http://127.0.0.1:"), "preview did not bind loopback");
         string url = line.Substring("Preview: ".Length);
         using var client = new HttpClient();
