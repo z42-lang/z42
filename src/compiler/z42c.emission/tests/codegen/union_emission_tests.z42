@@ -746,3 +746,29 @@ void test_union_host_static_lookup_checks_the_declaring_arity() {
         "access.z42", null, null);
     Assert.True(result.DiagMsgs()[0].Contains("E0404"));
 }
+
+[Test]
+void test_instance_generic_union_specialization_keeps_receiver_and_method_arguments() {
+    string[] sources = new string[]{
+        "namespace Data; union U<T> { Empty, Item(T) } class Tool { "
+            + "internal bool Read<T>(T value) { return U<T>.Item(value) is U.Item(_); } }",
+        "namespace Use; using Data; bool Run() { var t = new Tool(); return t.Read(7) && t.Read<string>(\"ok\"); }"
+    };
+    string[] files = new string[]{ "data.z42", "use.z42" };
+    var units = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    foreach (var unit in units) { Assert.Equal(0, unit.ErrorCount); }
+    string ir = units[1].Module.Dump();
+    Assert.True(ir.Contains("fn @Data.Tool.Read:int("));
+    Assert.True(ir.Contains("fn @Data.Tool.Read:string("));
+}
+
+[Test]
+void test_instance_union_body_rejects_erased_calls_and_method_groups() {
+    string prefix = "union U<T> { Empty, Item(T) } class Tool { "
+        + "internal bool Read<T>() { return U<T>.Empty is U.Empty; } } ";
+    var open = IrDump.BuildModuleD(prefix + "bool Run<T>() => new Tool().Read<T>();", "open.z42", null, null);
+    Assert.True(open.DiagMsgs()[0].Contains("this union function needs concrete type arguments"));
+    var group = IrDump.BuildModuleD(prefix + "void Run() { var t = new Tool(); () -> bool call = t.Read; }",
+        "group.z42", null, null);
+    Assert.True(group.DiagMsgs()[0].Contains("this union function needs concrete type arguments"));
+}

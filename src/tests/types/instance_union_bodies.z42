@@ -1,0 +1,35 @@
+namespace InstanceUnionBodies;
+
+union Choice<T> { Empty, Item(T) }
+
+class Reader {
+    internal int Calls;
+    internal T Read<T>(T input, bool again) {
+        Calls = Calls + 1;
+        Choice<T> saved = Choice<T>.Item(input);
+        if (again) { return this.Read<T>(input, false); }
+        GC.ForceCollect();
+        if (saved is Choice.Item(item)) { return item; }
+        return default(T);
+    }
+}
+
+struct Lookup {
+    internal int Id;
+    internal bool Present<T>(T value) {
+        var items = new Choice<T>[2];
+        items[1] = Choice<T>.Item(value);
+        return Id == 7 && items[0] is Choice.Empty && items[1] is Choice.Item(_);
+    }
+}
+
+void Main() {
+    var reader = new Reader();
+    Assert.Equal(42, reader.Read<int>(42, true));
+    Assert.Equal("ok", reader.Read<string>("ok", false));
+    Assert.Equal(3, reader.Calls);
+    var lookup = new Lookup();
+    lookup.Id = 7;
+    Assert.True(lookup.Present<int>(5));
+    Assert.True(lookup.Present<string>("text"));
+}

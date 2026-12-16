@@ -572,7 +572,8 @@ public sealed class IrGen {
         int i = 0;
         while (i < keys.Length) {
             GenericBodySrc src = this.GenericBodies.Get(keys[i]) as GenericBodySrc;
-            if (src != null && src.RegKey == regKey && src.OwnerFq != "") {
+            if (src != null && src.RegKey == regKey && src.OwnerFq != ""
+                && (src.Model == null || !src.Model.RequiresUnionSpecialization(src.BodyKey))) {
                 string fq = src.OwnerFq + "." + regKey + suffix;
                 if (!this.GenericFnInsts.ContainsKey(fq)) { this.GenericFnInsts.Put(fq, new StrBox(keys[i])); }
             }

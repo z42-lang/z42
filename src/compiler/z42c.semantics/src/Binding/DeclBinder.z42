@@ -228,8 +228,8 @@ public sealed class DeclBinder {
                         env.Define("this", ct);
                         DeclBinder._defineInstanceFields(env, ct);
                     }
-                    bool staticUnionMethod = DeclBinder._tracksStaticUnionMethod(symbols, ct, ms);
-                    this._tc.StartUnionBody(staticUnionMethod || (trackUnionBody && mtpc == 0), !staticUnionMethod);
+                    bool genericUnionMethod = DeclBinder._tracksGenericUnionMethod(symbols, ct, ms);
+                    this._tc.StartUnionBody(genericUnionMethod || (trackUnionBody && mtpc == 0), !genericUnionMethod);
                     if (trackUnionBody && ms.CanSpecializeUnionHostSignature(ct)) {
                         this._tc.FoundOpenUnion = true;
                     }
@@ -242,7 +242,7 @@ public sealed class DeclBinder {
                     // 字段初始化器在前、用户体在后（C# 顺序）。与上面的 per-CU 跳过成对。
                     if (md.IsCtor && ms.IsStatic) { body = this._injectStaticFieldInits(c, ct, env, body); }
                     string bodyKey = ctKey + "." + mkey;
-                    if (staticUnionMethod) {
+                    if (genericUnionMethod) {
                         if (this._tc.FoundOpenUnion) { model.MarkUnionSpecialization(bodyKey); }
                         this._tc.StartUnionBody(false);
                     } else {
@@ -400,9 +400,10 @@ public sealed class DeclBinder {
         }
     }
 
-    private static bool _tracksStaticUnionMethod(SymbolTable symbols, Z42ClassType owner, MethodSymbol method) {
+    private static bool _tracksGenericUnionMethod(SymbolTable symbols, Z42ClassType owner, MethodSymbol method) {
         return symbols.HasUnions() && owner.GenericParamCount == 0
-            && !owner.IsPartial && owner.Name().IndexOf('+') < 0 && method.IsStatic && method.TypeParamCount > 0
+            && !owner.IsPartial && owner.Name().IndexOf('+') < 0 && method.TypeParamCount > 0
+            && method.Decl != null && !Mod.Has(method.Decl.ModFlags, Mod.Virtual | Mod.Override | Mod.Abstract)
             && (method.Visibility == "internal" || method.Visibility == "private");
     }
 
