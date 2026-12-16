@@ -9,10 +9,14 @@
 | 目录 | 职责 |
 |---|---|
 | [vscode/](vscode) | VS Code 的语法高亮、语法诊断、导航和源码调试 |
+| [remote/](remote) | Browser、Android、iOS 与嵌入式调试宿主接入 |
+| [neovim/z42.lua](neovim/z42.lua) | nvim-dap 本地启动与远程附加配置 |
 
 ## 基础用法
 
 `z42d install vscode` 下载并安装 SDK 对应版本的扩展。仓库内用 `xtask setup vscode` 生成语法文件并链接工作区扩展。
+
+Neovim 安装 nvim-dap 后，在配置中用 `dofile` 加载 `neovim/z42.lua` 的绝对路径。保留相邻的 `vscode` 目录，确保 PATH 能找到 `node` 和 `z42d`。本地启动选择编译好的包，远程附加使用端口 4711、环境变量 `Z42_DEBUG_TOKEN` 及可选的 `Z42_DEBUG_ORIGIN`。其他 DAP 客户端也可用 stdio 启动 `z42d dbg --dap` 进行本地调试，或用 `node /path/to/vscode/remote-dap.js` 进行远程附加。
 
 ## 如何测试验证
 

@@ -16,6 +16,7 @@
     "LICENSE",
     "extension.js",
     "connection.js",
+    "remote-dap.js",
     "language-configuration.json",
     "syntaxes/z42.tmLanguage.json"
   ],
@@ -30,6 +31,7 @@
     }
   },
   "contributes": {
+    "commands": [{ "command": "z42.showTasks", "title": "z42: Show Tasks" }],
     "configuration": {
       "title": "z42",
       "properties": {
@@ -53,6 +55,16 @@
       "label": "z42 Debugger",
       "languages": ["z42"],
       "configurationAttributes": {
+        "attach": {
+          "required": ["packageName", "sourceRoot", "port", "token"],
+          "properties": {
+            "packageName": { "type": "string", "description": "Package name from the debug line table." },
+            "sourceRoot": { "type": "string", "default": "${workspaceFolder}" },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 4711 },
+            "token": { "type": "string", "default": "${env:Z42_DEBUG_TOKEN}", "description": "Random hex token shared with the debug host." },
+            "browserOrigin": { "type": "string", "description": "Exact origin of the debug worker, including scheme and port." }
+          }
+        },
         "launch": {
           "required": ["program"],
           "properties": {

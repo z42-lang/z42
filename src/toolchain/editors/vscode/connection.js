@@ -13,11 +13,11 @@ function readMessages(stream, receive, fail) {
                     const byte = stream.read(1);
                     if (byte === null) return;
                     header += String.fromCharCode(byte[0]);
-                    if (header.length > 8192) throw new Error('LSP header too large');
+                    if (header.length > 8192) throw new Error('protocol header too large');
                     if (!header.endsWith('\r\n\r\n')) continue;
                     const field = /^Content-Length:[ \t]*(\d+)[ \t]*\r?$/im.exec(header);
                     length = field ? Number(field[1]) : 0;
-                    if (length < 1 || length > 64 * 1024 * 1024) throw new Error('Invalid LSP message size');
+                    if (length < 1 || length > 64 * 1024 * 1024) throw new Error('Invalid protocol message size');
                     header = '';
                 }
                 const body = stream.read(length);
@@ -100,4 +100,4 @@ function connect(executable, cwd, output, onNotification, onFailure) {
     };
 }
 
-module.exports = { connect };
+module.exports = { connect, readMessages };
