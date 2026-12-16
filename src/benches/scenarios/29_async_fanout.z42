@@ -7,8 +7,11 @@ namespace Bench.AsyncFanout;
 using Std.IO;
 using Std.Threading;
 
-async void Child(int mode) {
+async void Child(int mode, Task<int> cancelGate) {
     if (mode == 2) { await Task.Delay(1L); }
+    else if (mode == 1) {
+        await cancelGate;
+    }
     else {
         await Task.Yield();
         Cancellation.ThrowIfRequested();
@@ -34,6 +37,7 @@ async void Measure(int width, int mode, string name) {
     int completed = 0;
     int cancelled = 0;
     long total = 0L;
+    var gate = new TaskPromise<int>();
     for (int batch = 0; batch < elapsed.Length; batch++) {
         long start = Clock.MonoNanos();
         long joined = 0L;
@@ -41,7 +45,7 @@ async void Measure(int width, int mode, string name) {
             using var scope = Task.Supervise();
             Task[] tasks = new Task[width];
             for (int i = 0; i < width; i++) {
-                tasks[i] = scope.Spawn(async () => { await Child(mode); });
+                tasks[i] = scope.Spawn(async () => { await Child(mode, gate.Task); });
             }
             if (mode == 1) { scope.Cancel(); }
             await Task.WhenAllSettled(tasks);

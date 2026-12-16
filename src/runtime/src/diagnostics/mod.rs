@@ -105,6 +105,9 @@ impl DiagnosticsState {
         self.runtime_observers.module_loads()
     }
 
+    #[inline]
+    pub(crate) fn counters(&self) -> &RuntimeCounters { &self.counters }
+
     /// Exact totals across living and departed contexts, read under the registry
     /// lock that also guards the transfer of a departing shard into the base.
     pub fn snapshot(&self, threads: &crate::threads::ThreadState) -> CounterSnapshot {

@@ -34,8 +34,17 @@ pub struct ThreadExecState {
     cancel_shield: AtomicBool,
     /// Strictly non-nested `TaskId` (`0` outside scheduler task quantum).
     current_task: AtomicU64,
-    /// Worker-local Queued Start deque for newly spawned or locally unparked tasks.
+    /// Pool worker index (`usize::MAX` for non-pool threads such as main or user threads).
+    scheduler_worker_id: AtomicUsize,
+    /// Active scheduler driver nesting depth (`> 0` while driving `TaskRuntime`).
+    scheduler_driver_depth: AtomicUsize,
+    /// True while parked inside the scheduler's own idle wait (not user blocking native code).
+    scheduler_idle_park: AtomicBool,
+    /// Lock-free single-element LIFO handoff slot (`0` = empty) for zero-contention local scheduling.
+    local_runnext: AtomicU64,
+    /// Worker-local Queued Start deque (used in single-threaded / wasm mode or test fixtures).
     local_ready_queue: Mutex<VecDeque<u64>>,
+    local_ready_count: AtomicUsize,
     ready_turn: AtomicUsize,
     /// GC-rooted `TaskLocalSnap` when `TaskLocal<T>` is used outside a scheduled `Task`.
     ambient_task_locals: Mutex<Value>,
@@ -43,6 +52,8 @@ pub struct ThreadExecState {
     ambient_deadline_ns: AtomicI64,
     /// Active `CancelNodeId` (`0` = none) when `Cancellation` is used outside a scheduled `Task`.
     ambient_cancel_node: AtomicU64,
+    /// Synchronous cancellation callbacks triggered by this thread, drained locally before Cancel() returns.
+    sync_fired_callbacks: Mutex<VecDeque<i64>>,
     /// Active module override when invoking on a bare `VmContext::new()` with no entry module.
     active_module_override: std::sync::atomic::AtomicPtr<crate::metadata::Module>,
     jit_head: JitHead,
@@ -126,11 +137,17 @@ impl ThreadExecState {
             next_frame_id: AtomicU32::new(1),
             cancel_shield: AtomicBool::new(false),
             current_task: AtomicU64::new(0),
+            scheduler_worker_id: AtomicUsize::new(usize::MAX),
+            scheduler_driver_depth: AtomicUsize::new(0),
+            scheduler_idle_park: AtomicBool::new(false),
+            local_runnext: AtomicU64::new(0),
             ready_turn: AtomicUsize::new(0),
             local_ready_queue: Mutex::new(VecDeque::new()),
+            local_ready_count: AtomicUsize::new(0),
             ambient_task_locals: Mutex::new(Value::Null),
             ambient_deadline_ns: AtomicI64::new(0),
             ambient_cancel_node: AtomicU64::new(0),
+            sync_fired_callbacks: Mutex::new(VecDeque::new()),
             active_module_override: std::sync::atomic::AtomicPtr::new(core::ptr::null_mut()),
             jit_head: JitHead::new(cctors, engines),
         }
@@ -162,8 +179,72 @@ impl ThreadExecState {
     }
 
     #[inline]
-    pub(crate) fn push_local_ready(&self, task_id: u64) {
-        self.local_ready_queue.lock().push_back(task_id);
+    pub(crate) fn scheduler_worker_id(&self) -> Option<usize> {
+        let id = self.scheduler_worker_id.load(Ordering::Relaxed);
+        (id != usize::MAX).then_some(id)
+    }
+
+    #[inline]
+    pub(crate) fn set_scheduler_worker_id(&self, worker_id: Option<usize>) {
+        self.scheduler_worker_id
+            .store(worker_id.unwrap_or(usize::MAX), Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn enter_scheduler_driver(&self) {
+        self.scheduler_driver_depth.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn exit_scheduler_driver(&self) {
+        self.scheduler_driver_depth.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn is_driving_scheduler(&self) -> bool {
+        self.scheduler_driver_depth.load(Ordering::Relaxed) > 0
+    }
+
+    #[inline]
+    pub(crate) fn set_scheduler_idle_park(&self, idle: bool) {
+        self.scheduler_idle_park.store(idle, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn is_scheduler_idle_park(&self) -> bool {
+        self.scheduler_idle_park.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn swap_local_runnext(&self, task_id: u64) -> Option<u64> {
+        // Owner-thread only: plain load + store avoids x86 LOCK XCHG while keeping Sync.
+        let prev = self.local_runnext.load(Ordering::Relaxed);
+        self.local_runnext.store(task_id, Ordering::Relaxed);
+        (prev != 0).then_some(prev)
+    }
+
+    #[inline]
+    pub(crate) fn take_local_runnext(&self) -> Option<u64> {
+        let cur = self.local_runnext.load(Ordering::Relaxed);
+        if cur == 0 {
+            return None;
+        }
+        self.local_runnext.store(0, Ordering::Relaxed);
+        Some(cur)
+    }
+
+    #[inline]
+    pub(crate) fn local_ready_count(&self) -> usize {
+        self.local_ready_count.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn push_local_ready(&self, task_id: u64) -> usize {
+        let mut q = self.local_ready_queue.lock();
+        q.push_back(task_id);
+        let len = q.len();
+        self.local_ready_count.store(len, Ordering::Relaxed);
+        len
     }
 
     #[inline]
@@ -175,7 +256,29 @@ impl ThreadExecState {
     }
 
     pub(crate) fn pop_local_ready(&self) -> Option<u64> {
-        self.local_ready_queue.lock().pop_front()
+        if self.local_ready_count.load(Ordering::Relaxed) == 0 {
+            return None;
+        }
+        let mut q = self.local_ready_queue.lock();
+        let id = q.pop_front();
+        self.local_ready_count.store(q.len(), Ordering::Relaxed);
+        id
+    }
+
+    /// Drain all thread-local runnable task IDs (`local_ready_queue` in FIFO order followed by
+    /// the newest `runnext` slot) so no task is ever orphaned when a thread parks in native code,
+    /// exits a driver, or drops.
+    pub(crate) fn drain_local_ready(&self, out: &mut Vec<u64>) {
+        if self.local_ready_count.load(Ordering::Relaxed) != 0 {
+            let mut q = self.local_ready_queue.lock();
+            if !q.is_empty() {
+                out.extend(q.drain(..));
+                self.local_ready_count.store(0, Ordering::Relaxed);
+            }
+        }
+        if let Some(id) = self.take_local_runnext() {
+            out.push(id);
+        }
     }
 
     #[inline]
@@ -206,6 +309,24 @@ impl ThreadExecState {
     #[inline]
     pub(crate) fn set_ambient_cancel_node(&self, node_id: u64) {
         self.ambient_cancel_node.store(node_id, Ordering::Relaxed);
+    }
+
+    pub(crate) fn push_sync_fired_callbacks(&self, ids: &[i64]) {
+        if !ids.is_empty() {
+            self.sync_fired_callbacks.lock().extend(ids.iter().copied());
+        }
+    }
+
+    #[inline]
+    pub(crate) fn pop_sync_fired_callback(&self) -> Option<i64> {
+        self.sync_fired_callbacks.lock().pop_front()
+    }
+
+    pub(crate) fn drain_sync_fired_callbacks(&self, out: &mut Vec<i64>) {
+        let mut q = self.sync_fired_callbacks.lock();
+        if !q.is_empty() {
+            out.extend(q.drain(..));
+        }
     }
 
     #[inline]

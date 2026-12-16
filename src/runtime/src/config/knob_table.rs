@@ -51,6 +51,16 @@ pub(crate) const KNOWN_KNOBS: &[KnobSpec] = &[
         ..META
     },
     KnobSpec {
+        name: "Z42_ASYNC_WORKERS",
+        toml_key: "async-workers",
+        value: ValueKind::Int { min: 0, max: 256 },
+        platforms: NOT_WASM,
+        description: "target concurrency for the M:N async task work-stealing pool; 0 or 1 runs cooperatively on the caller thread with zero background worker threads",
+        default_hint: "unset; available CPU cores (1 on single-core hosts)",
+        consumed_by: "vm/wiring.rs → exec/task_sched/worker_pool.rs",
+        ..PUBLIC
+    },
+    KnobSpec {
         name: "Z42_CONFIG",
         value: ValueKind::Path,
         description: "path to a TOML file whose `[runtime]` table supplies knob values (CLI and env still win)",

@@ -1,10 +1,8 @@
 //! `Std.Threading.TaskNative` builtins backing `Task`, `TaskScope`, `TaskPromise`,
 //! `TaskLocal`, `Cancellation`, and `Selector`.
 
-use std::sync::Arc;
-
 use crate::exec::builtin_abi::BuiltinError;
-use crate::exec::outcome::ExecOutcome;
+use crate::exec::task_sched::blocking_pool::BlockingJob;
 use crate::object::Value;
 use super::threading::SpawnedEnvRoot;
 use crate::vm::VmContext;
@@ -33,77 +31,18 @@ pub(crate) fn spawn_run_blocking(
 
     let rt = &ctx.core().exec().task_runtime;
     let env_root = env.map(|source| SpawnedEnvRoot::capture(ctx, source)).transpose()?;
-    let task_id = rt.promise_new(ctx.heap(), task_val, true)? as u64;
+    let task_id = rt.promise_new_blocking(ctx.heap(), ctx.exec(), task_val)?;
 
-    let core_for_thread = Arc::clone(&ctx.core());
-    let stack = ctx.core().vm_thread_stack_size;
-
-    std::thread::Builder::new()
-        .name("z42-run-blocking".into())
-        .stack_size(stack)
-        .spawn(move || {
-            let worker_ctx = VmContext::new_with_core(Arc::clone(&core_for_thread));
-            // Settlement runs after the last managed frame is gone and can still box a result.
-            let _heap = crate::gc::ambient::HeapGuard::enter(worker_ctx.heap());
-            let module = module_arc.as_ref();
-            let rt = &worker_ctx.core().exec().task_runtime;
-
-            let run_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let environment = env_root.as_ref().map(SpawnedEnvRoot::read).transpose()?;
-                let Some(target) = worker_ctx.core().runtime().callable_fn(fn_id) else {
-                    return Err(anyhow::anyhow!(
-                        "RunBlocking: FnId {} not registered",
-                        fn_id.0
-                    ));
-                };
-                let mark = worker_ctx.exec().struct_arena_mark();
-                let fid = worker_ctx.exec().next_frame_id();
-                let res = crate::exec::indirect_return::invoke_task(
-                    &worker_ctx,
-                    module,
-                    target,
-                    fn_id.0 as usize,
-                    fid,
-                    environment,
-                );
-                worker_ctx.exec().truncate_struct_arena(mark);
-                res
-            }));
-
-            let (class, message) = match run_res {
-                Ok(Ok(ExecOutcome::Suspended)) => {
-                    crate::exec::outcome::discard_suspension(&worker_ctx);
-                    ("Std.InvalidOperationException", "RunBlocking callback cannot suspend asynchronously.".into())
-                }
-                Ok(Ok(ExecOutcome::Thrown(Value::Null))) => {
-                    rt.fail_task(&worker_ctx, task_id, "RunBlocking threw a null exception");
-                    return;
-                }
-                Ok(Ok(outcome)) => {
-                    rt.complete_task(&worker_ctx, module, task_id, outcome);
-                    return;
-                }
-                Ok(Err(err)) => ("Std.Threading.ThreadException", format!("RunBlocking failed: {err}")),
-                Err(_) => ("Std.Threading.ThreadException", "RunBlocking worker panicked.".into()),
-            };
-            // A missing exception class or a failed allocation must not leave the
-            // worker promise running forever. Preserve an earlier VM failure.
-            if crate::exec::stack_guard::is_fatal(&worker_ctx) {
-                rt.fail_task(&worker_ctx, task_id, &message);
-                return;
-            }
-            match crate::exec::exception::make_stdlib_exception(&worker_ctx, module, class, message.clone()) {
-                Ok(exc @ Value::Object(_)) => rt.complete_task(&worker_ctx, module, task_id, ExecOutcome::Thrown(exc)),
-                _ => rt.fail_task(&worker_ctx, task_id, &message),
-            }
-        })
-        .map_err(|e| {
-            rt.abandon_worker_promise(ctx.heap(), task_id);
-            BuiltinError::Exception {
-                class: "Std.Threading.ThreadException",
-                message: format!("__task_run_blocking: cannot create worker thread: {e}"),
-            }
-        })?;
+    let job = BlockingJob {
+        task_id,
+        fn_id,
+        env_root,
+        module: module_arc,
+    };
+    if let Err(err) = rt.blocking_pool().submit(ctx.core(), job) {
+        rt.abandon_worker_promise(ctx.heap(), task_id);
+        return Err(err);
+    }
     Ok(())
 }
 
@@ -130,7 +69,10 @@ pub(crate) mod typed {
     #[builtin(name = "__task_scope_cancel")]
     pub(crate) fn task_scope_cancel(ctx: &VmContext, scope_id: i64) {
         if scope_id > 0 {
-            ctx.core().exec().task_runtime.scope_cancel(scope_id as u64);
+            ctx.core()
+                .exec()
+                .task_runtime
+                .scope_cancel_sync(ctx.exec(), scope_id as u64);
         }
     }
 
@@ -241,7 +183,7 @@ pub(crate) mod typed {
             ctx.core()
                 .exec()
                 .task_runtime
-                .cancel_single_task(task_id as u64);
+                .cancel_single_task_sync(ctx.exec(), task_id as u64);
         }
     }
 
@@ -364,7 +306,7 @@ pub(crate) mod typed {
             ctx.core()
                 .exec()
                 .task_runtime
-                .cancel_node_cascade(node_id as u64);
+                .cancel_node_cascade_sync(ctx.exec(), node_id as u64);
         }
     }
 
@@ -465,7 +407,10 @@ pub(crate) mod typed {
 
     #[builtin(name = "__cancel_pop_fired")]
     pub(crate) fn cancel_pop_fired(ctx: &VmContext) -> i64 {
-        ctx.core().exec().task_runtime.pop_fired_callback()
+        ctx.core()
+            .exec()
+            .task_runtime
+            .pop_fired_callback_for(ctx.exec())
     }
 
     #[builtin(name = "__task_next_local_key")]

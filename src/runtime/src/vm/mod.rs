@@ -50,6 +50,10 @@ mod wiring {
 
         crate::threads::install_vm_roots(core);
         let weak = Arc::downgrade(core);
+        #[cfg(feature = "interp")]
+        core.exec()
+            .task_runtime
+            .bind_vm(weak.clone(), config.async_workers);
         core.heap().set_context_reclaimer(core.loader().context_reclaimer(Arc::new(move |assemblies, types| {
             if let Some(core) = weak.upgrade() {
                 core.runtime().reflection_members.reclaim(assemblies, types);
@@ -299,10 +303,18 @@ impl Drop for VmContext {
     /// Retire mutator resources and remove the registration before freeing
     /// the pinned allocation.
     fn drop(&mut self) {
+        #[cfg(feature = "interp")]
+        let is_user_ctx = self.exec.scheduler_worker_id().is_none();
+        #[cfg(feature = "interp")]
+        self.core.exec().task_runtime.flush_thread_ready(&self.exec);
         let retained = self.core.diagnostics();
         crate::threads::detach_context(self, |leaving| {
             retained.retire(leaving.diagnostics());
         });
+        #[cfg(feature = "interp")]
+        if is_user_ctx {
+            self.core.exec().task_runtime.on_user_context_detached(&self.core);
+        }
     }
 }
 

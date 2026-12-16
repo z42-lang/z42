@@ -29,6 +29,26 @@ async int WaitForCancellation(int[] cleaned) {
     }
 }
 
+async int WaitForCancellationSignaled(TaskPromise<int> entered, int[] cleaned) {
+    try {
+        entered.TrySetResult(1);
+        await Task.Delay(10000);
+        return -1;
+    } finally {
+        cleaned[0] = cleaned[0] + 1;
+    }
+}
+
+async int ValueAfter(Task<int> gate, int value) {
+    await gate;
+    return value;
+}
+
+async int FailAfter(Task<int> gate, string msg) {
+    await gate;
+    throw new InvalidOperationException(msg);
+}
+
 async void SendAfterYield(Channel<int> channel) {
     await Task.Yield();
     Assert.True(channel.TrySend(42));
@@ -112,8 +132,9 @@ void test_block_on_drives_async_entry_from_sync_code() {
 
 [Test]
 async void test_temporary_when_any_cancels_and_joins_loser() {
+    var entered = new TaskPromise<int>();
     int[] cleaned = new int[1];
-    int result = await Task.WhenAny(WaitForCancellation(cleaned), Add(20, 22));
+    int result = await Task.WhenAny(WaitForCancellationSignaled(entered, cleaned), ValueAfter(entered.Task, 42));
     Assert.Equal(42, result);
     Assert.Equal(1, cleaned[0]);
 }
@@ -248,15 +269,17 @@ void test_sync_when_all_and_when_any_direct_async_calls() {
     Assert.Equal(30, a);
     Assert.Equal(7, b);
 
+    var anyEntered = new TaskPromise<int>();
     int[] cleaned = new int[1];
-    int winner = sync Task.WhenAny(SlowValue(99, 5), WaitForCancellation(cleaned));
+    int winner = sync Task.WhenAny(ValueAfter(anyEntered.Task, 99), WaitForCancellationSignaled(anyEntered, cleaned));
     Assert.Equal(99, winner);
     Assert.Equal(1, cleaned[0]);
 
+    var failEntered = new TaskPromise<int>();
     int[] failCleaned = new int[1];
     bool caught = false;
     try {
-        sync Task.WhenAll(Fail("sync-boom"), WaitForCancellation(failCleaned));
+        sync Task.WhenAll(FailAfter(failEntered.Task, "sync-boom"), WaitForCancellationSignaled(failEntered, failCleaned));
     } catch (InvalidOperationException ex) {
         caught = ex.Message == "sync-boom";
     }

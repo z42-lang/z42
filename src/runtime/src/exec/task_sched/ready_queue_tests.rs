@@ -47,3 +47,32 @@ fn a_continuously_yielding_task_cannot_starve_external_completion() {
     assert_eq!(ready.next(ctx.exec()), Some(2));
     assert_eq!(ready.next(ctx.exec()), Some(1));
 }
+
+#[test]
+fn work_stealing_transfers_excess_tasks_between_workers_and_flushes_runnext() {
+    let ctx = VmContext::new();
+    let ready = ReadyQueue::default();
+    ready.init_worker_deques(2);
+    ctx.exec().set_scheduler_worker_id(Some(0));
+    ctx.exec().enter_scheduler_driver();
+
+    // During a quantum, spawned tasks stage locally with zero shared-queue lock contention.
+    assert!(!ready.enqueue_local(ctx.exec(), 10, true));
+    assert!(!ready.enqueue_local(ctx.exec(), 20, true));
+    assert!(!ready.enqueue_local(ctx.exec(), 30, true));
+    assert!(!ready.enqueue_local(ctx.exec(), 40, true));
+
+    // At the quantum boundary, publish_local_batch filters out already-canceled tasks (20),
+    // keeps newest live task (40) in runnext, and exposes the rest [10, 30] in worker 0's deque.
+    assert!(ready.publish_local_batch(ctx.exec(), |id| id != 20));
+
+    // Peer worker 1 steals FIFO from worker 0's deque.
+    let mut rng = 1u64;
+    assert_eq!(ready.steal_from_peers(Some(1), &mut rng), Some(10));
+    // Flushing worker 0 moves its remaining runnext (40) to global so nothing is orphaned.
+    assert!(ready.flush_local(ctx.exec()));
+    let mut remaining = ready.drain();
+    remaining.sort_unstable();
+    assert_eq!(remaining, vec![30, 40]);
+    ctx.exec().exit_scheduler_driver();
+}

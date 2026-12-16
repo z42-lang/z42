@@ -418,7 +418,7 @@ impl TaskRuntime {
                     return Ok(());
                 }
                 if slot_id == 0 || !self.wait_slots.park(slot_id) {
-                    ctx.exec().push_local_ready(task_id);
+                    self.schedule_local(ctx.exec(), task_id);
                 }
             }
         }
@@ -433,7 +433,7 @@ impl TaskRuntime {
         outcome: ExecOutcome,
     ) {
         if crate::exec::stack_guard::is_fatal(ctx) {
-            self.settle_task(ctx.heap(), task_id, TASK_FAULTED, Value::Null);
+            self.settle_task(ctx, task_id, TASK_FAULTED, Value::Null);
             return;
         }
         let mut pinned_result = ctx.heap().pinned_roots();
@@ -462,17 +462,18 @@ impl TaskRuntime {
             }
         };
 
-        self.settle_task(ctx.heap(), task_id, final_status, payload);
+        self.settle_task(ctx, task_id, final_status, payload);
     }
 
     pub(crate) fn fail_task(&self, ctx: &VmContext, task_id: u64, message: &str) {
         if !crate::exec::stack_guard::is_fatal(ctx) {
             let _ = crate::exec::stack_guard::fatal_error(ctx, message);
         }
-        self.settle_task(ctx.heap(), task_id, TASK_FAULTED, Value::Null);
+        self.settle_task(ctx, task_id, TASK_FAULTED, Value::Null);
     }
 
-    fn settle_task(&self, heap: &crate::gc::Heap, task_id: u64, status: u8, payload: Value) {
+    fn settle_task(&self, ctx: &VmContext, task_id: u64, status: u8, payload: Value) {
+        let heap = ctx.heap();
         let Some(claim) = self.tasks.claim(task_id, false) else {
             return;
         };
@@ -480,7 +481,7 @@ impl TaskRuntime {
             Some(Value::Object(target)) => Some(target),
             _ => None,
         };
-        self.publish_completion(heap, claim, target, status, payload);
+        self.publish_completion(heap, Some(ctx.exec()), claim, target, status, payload);
     }
 
     /// Drive a top-level suspended continuation (`async Main`, `[Test] async void`, REPL, `sync <call>`)
@@ -494,7 +495,10 @@ impl TaskRuntime {
             bail!("drive_root_continuation called without pending async_cont");
         };
         let saved_task = ctx.exec().set_current_task_id(0);
+        ctx.exec().enter_scheduler_driver();
         let res = self.drive_root_loop(ctx, module, initial_head);
+        ctx.exec().exit_scheduler_driver();
+        self.flush_thread_ready(ctx.exec());
         ctx.exec().set_current_task_id(saved_task);
         res
     }
@@ -536,6 +540,7 @@ impl TaskRuntime {
             if root_ready {
                 // A root yield gives a ready task a quantum, including the initial yield.
                 if root_slot_id == 0 {
+                    self.publish_local_excess(ctx.exec());
                     if let Some(tid) = self.ready.next(ctx.exec()) {
                         self.run_task_quantum(ctx, module, tid)?;
                     }
@@ -563,6 +568,7 @@ impl TaskRuntime {
                 }
             }
 
+            self.publish_local_excess(ctx.exec());
             if let Some(tid) = self.ready.next(ctx.exec()) {
                 // The root still owns this wait even if the failing task woke it.
                 self.run_task_quantum(ctx, module, tid).inspect_err(|_| {
@@ -580,7 +586,7 @@ impl TaskRuntime {
     /// Drive any queued cancellation callbacks triggered asynchronously (e.g. `CancelAfter`).
     /// Returns `false` only when callbacks are pending but no managed drainer exists in `module`,
     /// so wait loops avoid busy-spinning in bare runtime unit tests.
-    fn drain_fired_callbacks(&self, ctx: &VmContext, module: &Module) -> bool {
+    pub(super) fn drain_fired_callbacks(&self, ctx: &VmContext, module: &Module) -> bool {
         const DRAIN_FN: &str = "Std.Threading.Cancellation.DrainFiredCallbacks$0";
         if !self.has_pending_callbacks() {
             return true;
@@ -607,6 +613,22 @@ impl TaskRuntime {
         target: &ObjRef,
     ) -> Result<StepInput> {
         let saved_task = ctx.exec().set_current_task_id(0);
+        ctx.exec().enter_scheduler_driver();
+        let watch_slot_id = self.alloc_id();
+        self.wait_slots.insert(
+            watch_slot_id,
+            super::types::WaitSlot::new(
+                0,
+                WaitKind::SingleTask {
+                    target_task_id,
+                    rethrow: false,
+                },
+                0,
+            ),
+        );
+        if !self.tasks.subscribe(target_task_id, watch_slot_id, 0) {
+            self.win_wait_slot(watch_slot_id, WAIT_READY, 0);
+        }
         let res = (|| -> Result<StepInput> {
             loop {
                 crate::exec::stack_guard::ensure_running(ctx).map_err(anyhow::Error::msg)?;
@@ -619,6 +641,7 @@ impl TaskRuntime {
                 if done {
                     return Ok(self.deliver_awaited_task_value(ctx, module, target_task_id, target));
                 }
+                self.publish_local_excess(ctx.exec());
                 if let Some(tid) = self.ready.next(ctx.exec()) {
                     self.run_task_quantum(ctx, module, tid)?;
                     continue;
@@ -626,6 +649,9 @@ impl TaskRuntime {
                 self.wait_for_task_or_activity(ctx, target_task_id, can_drain_cbs);
             }
         })();
+        drop(self.retire_wait(ctx.heap(), watch_slot_id));
+        ctx.exec().exit_scheduler_driver();
+        self.flush_thread_ready(ctx.exec());
         ctx.exec().set_current_task_id(saved_task);
         res
     }
@@ -642,6 +668,7 @@ impl TaskRuntime {
         }
         let grace_deadline = monotonic_ns().saturating_add(50_000_000);
         let saved_task = ctx.exec().set_current_task_id(0);
+        ctx.exec().enter_scheduler_driver();
         while self.active_detached.load(Ordering::Acquire) > 0
             && !crate::exec::stack_guard::is_fatal(ctx)
             && monotonic_ns() < grace_deadline
@@ -657,6 +684,8 @@ impl TaskRuntime {
                 break;
             }
         }
+        ctx.exec().exit_scheduler_driver();
+        self.flush_thread_ready(ctx.exec());
         ctx.exec().set_current_task_id(saved_task);
     }
 
@@ -692,11 +721,15 @@ impl TaskRuntime {
     }
 
     fn wait_for_activity(&self, ctx: &VmContext, root_slot_id: u64, can_drain_cbs: bool) {
+        let prev_idle = ctx.exec().is_scheduler_idle_park();
+        ctx.exec().set_scheduler_idle_park(true);
         let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
         self.ready.wait_if_idle(|| {
             self.wait_slots.ready(root_slot_id)
                 || (can_drain_cbs && self.has_pending_callbacks())
         });
+        drop(_park);
+        ctx.exec().set_scheduler_idle_park(prev_idle);
     }
 
     fn wait_for_task_or_activity(
@@ -705,10 +738,14 @@ impl TaskRuntime {
         target_task_id: u64,
         can_drain_cbs: bool,
     ) {
+        let prev_idle = ctx.exec().is_scheduler_idle_park();
+        ctx.exec().set_scheduler_idle_park(true);
         let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
         self.ready.wait_if_idle(|| {
             (can_drain_cbs && self.has_pending_callbacks())
                 || self.tasks.with(target_task_id, |r| is_terminal_status(r.status)).unwrap_or(true)
         });
+        drop(_park);
+        ctx.exec().set_scheduler_idle_park(prev_idle);
     }
 }

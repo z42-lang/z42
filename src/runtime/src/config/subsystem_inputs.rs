@@ -20,6 +20,7 @@ impl RuntimeConfig {
             sample_hz: self.sample_hz,
             trace_timeline: self.trace_out.is_some(),
             vm_thread_stack_size: self.vm_thread_stack_size(),
+            async_workers: self.async_workers(),
         }
     }
 
