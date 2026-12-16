@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::ir::{IrFunction, IrInsn, IrType};
+use z42_abi::ir::{IrAuxSite, IrFunction, IrInsn, IrType};
 use z42_abi::services::{PinOpKind, RefOpKind, TypeOpKind};
 use z42_abi::types::{
     value_tag, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle,
@@ -32,12 +32,15 @@ pub(super) unsafe fn exec_leaf_memory(
 ) -> StepResult {
     let func = plan.func;
     match *insn {
-        IrInsn::LoadFn {
-            dst,
-            func: fname,
-            baked_id,
-            token_ptr,
-        } => {
+        IrInsn::LoadFn { dst, site } => {
+            let IrAuxSite::LoadFn {
+                func: fname,
+                baked_id,
+                token_ptr,
+            } = (unsafe { ir.aux_sites()[site as usize] })
+            else {
+                return StepResult::InternalError;
+            };
             let mut out = AbiValue::NULL;
             let st = unsafe {
                 (engine.services.object.load_fn)(
@@ -51,13 +54,16 @@ pub(super) unsafe fn exec_leaf_memory(
                 unsafe { take_exception_or_fatal(engine, thread, func, block_idx, instr_idx, st) }
             }
         }
-        IrInsn::MkClos {
-            dst,
-            fn_name,
-            captures,
-            baked_id,
-            token_ptr,
-        } => {
+        IrInsn::MkClos { dst, site } => {
+            let IrAuxSite::MkClos {
+                fn_name,
+                captures,
+                baked_id,
+                token_ptr,
+            } = (unsafe { ir.aux_sites()[site as usize] })
+            else {
+                return StepResult::InternalError;
+            };
             let mut out = AbiValue::NULL;
             let st = unsafe {
                 (engine.services.object.mk_closure)(
@@ -82,15 +88,17 @@ pub(super) unsafe fn exec_leaf_memory(
         }
 
         // ── Arrays ──────────────────────────────────────────────────────────
-        IrInsn::ArrayNew {
-            dst,
-            size,
-            elem_tag,
-            stack_alloc,
-            array_type_raw,
-            type_param_index,
-            type_param_kind,
-        } => {
+        IrInsn::ArrayNew { dst, size, site } => {
+            let IrAuxSite::ArrayNew {
+                elem_tag,
+                stack_alloc,
+                type_param_kind,
+                type_param_index,
+                array_type_raw,
+            } = (unsafe { ir.aux_sites()[site as usize] })
+            else {
+                return StepResult::InternalError;
+            };
             let sz = get_reg!(engine, thread, func, block_idx, instr_idx, frame, size);
             let owner = if type_param_kind == 2 {
                 ir.owner_type
@@ -121,12 +129,15 @@ pub(super) unsafe fn exec_leaf_memory(
                 unsafe { take_exception_or_fatal(engine, thread, func, block_idx, instr_idx, st) }
             }
         }
-        IrInsn::ArrayNewLit {
-            dst,
-            elems,
-            stack_alloc,
-            array_type_raw,
-        } => {
+        IrInsn::ArrayNewLit { dst, site } => {
+            let IrAuxSite::ArrayNewLit {
+                elems,
+                stack_alloc,
+                array_type_raw,
+            } = (unsafe { ir.aux_sites()[site as usize] })
+            else {
+                return StepResult::InternalError;
+            };
             let mut out = AbiValue::NULL;
             let st = unsafe {
                 (engine.services.array.array_new_lit)(
@@ -217,11 +228,14 @@ pub(super) unsafe fn exec_leaf_memory(
         }
 
         // ── Objects / Fields / Statics / Type ops ───────────────────────────
-        IrInsn::Typeof {
-            dst,
-            type_name,
-            type_args,
-        } => {
+        IrInsn::Typeof { dst, site } => {
+            let IrAuxSite::Typeof {
+                type_name,
+                type_args,
+            } = (unsafe { ir.aux_sites()[site as usize] })
+            else {
+                return StepResult::InternalError;
+            };
             let mut out = AbiValue::NULL;
             let st = unsafe {
                 (engine.services.object.type_op)(
@@ -250,8 +264,8 @@ pub(super) unsafe fn exec_leaf_memory(
         IrInsn::FieldGet {
             dst,
             obj,
-            field_name,
             ic_ptr,
+            name_idx,
         } => {
             let ov = get_reg!(engine, thread, func, block_idx, instr_idx, frame, obj);
             if let Some(val) =
@@ -260,6 +274,7 @@ pub(super) unsafe fn exec_leaf_memory(
                 frame.set(dst, val);
                 return StepResult::Continue;
             }
+            let field_name = unsafe { ir.strs()[name_idx as usize] };
             if ov.tag == value_tag::ARRAY
                 && matches!(unsafe { field_name.as_str() }, "Length" | "Count")
             {
@@ -284,8 +299,8 @@ pub(super) unsafe fn exec_leaf_memory(
         IrInsn::FieldSet {
             obj,
             val,
-            field_name,
             ic_ptr,
+            name_idx,
         } => {
             let ov = get_reg!(engine, thread, func, block_idx, instr_idx, frame, obj);
             let vv = get_reg!(engine, thread, func, block_idx, instr_idx, frame, val);
@@ -294,6 +309,7 @@ pub(super) unsafe fn exec_leaf_memory(
             } {
                 return StepResult::Continue;
             }
+            let field_name = unsafe { ir.strs()[name_idx as usize] };
             let st = unsafe {
                 (engine.services.object.field_set)(thread, module, ic_ptr, ov, field_name, vv)
             };
@@ -303,12 +319,14 @@ pub(super) unsafe fn exec_leaf_memory(
                 unsafe { take_exception_or_fatal(engine, thread, func, block_idx, instr_idx, st) }
             }
         }
-        IrInsn::IsInstance {
-            dst,
-            obj,
-            class_name,
-            type_key_ptr,
-        } => {
+        IrInsn::IsInstance { dst, obj, site } => {
+            let IrAuxSite::TypeCheck {
+                class_name,
+                type_key_ptr,
+            } = (unsafe { ir.aux_sites()[site as usize] })
+            else {
+                return StepResult::InternalError;
+            };
             let ov = get_reg!(engine, thread, func, block_idx, instr_idx, frame, obj);
             let mut out = AbiValue::NULL;
             let st = unsafe {
@@ -335,12 +353,14 @@ pub(super) unsafe fn exec_leaf_memory(
                 unsafe { take_exception_or_fatal(engine, thread, func, block_idx, instr_idx, st) }
             }
         }
-        IrInsn::AsCast {
-            dst,
-            obj,
-            class_name,
-            type_key_ptr,
-        } => {
+        IrInsn::AsCast { dst, obj, site } => {
+            let IrAuxSite::TypeCheck {
+                class_name,
+                type_key_ptr,
+            } = (unsafe { ir.aux_sites()[site as usize] })
+            else {
+                return StepResult::InternalError;
+            };
             let ov = get_reg!(engine, thread, func, block_idx, instr_idx, frame, obj);
             let mut out = AbiValue::NULL;
             let st = unsafe {
@@ -369,11 +389,24 @@ pub(super) unsafe fn exec_leaf_memory(
         }
         IrInsn::StaticGet {
             dst,
-            field,
-            field_id,
-            token_ptr,
-            ..
+            site,
+            cell_ptr,
+            epoch_ptr,
         } => {
+            if let Some(val) =
+                unsafe { fast_mem::try_inline_static_get(&engine.services.layout, cell_ptr, epoch_ptr) }
+            {
+                frame.set(dst, val);
+                return StepResult::Continue;
+            }
+            let IrAuxSite::StaticField {
+                field,
+                field_id,
+                token_ptr,
+            } = (unsafe { ir.aux_sites()[site as usize] })
+            else {
+                return StepResult::InternalError;
+            };
             let fid = if !token_ptr.is_null() {
                 unsafe { &*token_ptr.cast::<AtomicU32>() }.load(Ordering::Relaxed)
             } else {
@@ -391,12 +424,24 @@ pub(super) unsafe fn exec_leaf_memory(
         }
         IrInsn::StaticSet {
             val,
-            field,
-            field_id,
-            token_ptr,
-            ..
+            site,
+            cell_ptr,
+            epoch_ptr,
         } => {
             let vv = get_reg!(engine, thread, func, block_idx, instr_idx, frame, val);
+            if unsafe {
+                fast_mem::try_inline_static_set(&engine.services.layout, cell_ptr, epoch_ptr, vv)
+            } {
+                return StepResult::Continue;
+            }
+            let IrAuxSite::StaticField {
+                field,
+                field_id,
+                token_ptr,
+            } = (unsafe { ir.aux_sites()[site as usize] })
+            else {
+                return StepResult::InternalError;
+            };
             let fid = if !token_ptr.is_null() {
                 unsafe { &*token_ptr.cast::<AtomicU32>() }.load(Ordering::Relaxed)
             } else {
@@ -411,12 +456,15 @@ pub(super) unsafe fn exec_leaf_memory(
         }
 
         // ── Structs & Generics ──────────────────────────────────────────────
-        IrInsn::StructAlloc {
-            dst,
-            type_name,
-            size,
-            site_ptr,
-        } => {
+        IrInsn::StructAlloc { dst, site } => {
+            let IrAuxSite::StructAlloc {
+                type_name,
+                size,
+                site_ptr,
+            } = (unsafe { ir.aux_sites()[site as usize] })
+            else {
+                return StepResult::InternalError;
+            };
             frame.ensure_reg(dst);
             unsafe {
                 (engine.services.structs.struct_alloc_frame)(
@@ -452,18 +500,21 @@ pub(super) unsafe fn exec_leaf_memory(
                 unsafe { take_exception_or_fatal(engine, thread, func, block_idx, instr_idx, st) }
             }
         }
-        IrInsn::StructFieldGetPrim {
-            dst,
-            base,
-            root_type,
-            path,
-            kind,
-        } => {
+        IrInsn::StructFieldGetPrim { dst, base, site } => {
+            let IrAuxSite::StructFieldPrim {
+                root_type,
+                path,
+                cache_ptr,
+                kind,
+            } = (unsafe { ir.aux_sites()[site as usize] })
+            else {
+                return StepResult::InternalError;
+            };
             let bv = get_reg!(engine, thread, func, block_idx, instr_idx, frame, base);
             let mut out = AbiValue::NULL;
             let st = unsafe {
                 (engine.services.structs.struct_field_get_prim)(
-                    thread, bv, root_type, path, kind, &mut out,
+                    thread, bv, root_type, path, kind, cache_ptr, &mut out,
                 )
             };
             if st == ComponentStatus::OK {
@@ -473,18 +524,21 @@ pub(super) unsafe fn exec_leaf_memory(
                 unsafe { take_exception_or_fatal(engine, thread, func, block_idx, instr_idx, st) }
             }
         }
-        IrInsn::StructFieldSetPrim {
-            base,
-            val,
-            root_type,
-            path,
-            kind,
-        } => {
+        IrInsn::StructFieldSetPrim { base, val, site } => {
+            let IrAuxSite::StructFieldPrim {
+                root_type,
+                path,
+                cache_ptr,
+                kind,
+            } = (unsafe { ir.aux_sites()[site as usize] })
+            else {
+                return StepResult::InternalError;
+            };
             let bv = get_reg!(engine, thread, func, block_idx, instr_idx, frame, base);
             let vv = get_reg!(engine, thread, func, block_idx, instr_idx, frame, val);
             let st = unsafe {
                 (engine.services.structs.struct_field_set_prim)(
-                    thread, bv, root_type, path, kind, vv,
+                    thread, bv, root_type, path, kind, cache_ptr, vv,
                 )
             };
             if st == ComponentStatus::OK {
@@ -617,7 +671,8 @@ pub(super) unsafe fn exec_leaf_memory(
                 unsafe { take_exception_or_fatal(engine, thread, func, block_idx, instr_idx, st) }
             }
         }
-        IrInsn::LoadFieldAddr { dst, obj, field } => {
+        IrInsn::LoadFieldAddr { dst, obj, name_idx } => {
+            let field = unsafe { ir.strs()[name_idx as usize] };
             let ov = get_reg!(engine, thread, func, block_idx, instr_idx, frame, obj);
             let mut out = AbiValue::NULL;
             let st = unsafe {
@@ -640,13 +695,16 @@ pub(super) unsafe fn exec_leaf_memory(
                 unsafe { take_exception_or_fatal(engine, thread, func, block_idx, instr_idx, st) }
             }
         }
-        IrInsn::CallNative {
-            dst,
-            module: mod_name,
-            type_name,
-            symbol,
-            args,
-        } => {
+        IrInsn::CallNative { dst, site } => {
+            let IrAuxSite::CallNative {
+                module: mod_name,
+                type_name,
+                symbol,
+                args,
+            } = (unsafe { ir.aux_sites()[site as usize] })
+            else {
+                return StepResult::InternalError;
+            };
             let mut out = AbiValue::NULL;
             let st = unsafe {
                 (engine.services.dispatch.call_native)(
@@ -671,7 +729,11 @@ pub(super) unsafe fn exec_leaf_memory(
                 unsafe { take_exception_or_fatal(engine, thread, func, block_idx, instr_idx, st) }
             }
         }
-        IrInsn::CallNativeVtable { slot, .. } => {
+        IrInsn::CallNativeVtable { site, .. } => {
+            let IrAuxSite::CallNativeVtable { slot, .. } = (unsafe { ir.aux_sites()[site as usize] })
+            else {
+                return StepResult::InternalError;
+            };
             let st = unsafe { (engine.services.dispatch.call_native_vtable)(thread, slot) };
             unsafe { take_exception_or_fatal(engine, thread, func, block_idx, instr_idx, st) }
         }

@@ -1,6 +1,7 @@
 //! Interpreter activation frame, thread-local register pool, and RAII GC-root guard.
 
 use core::ffi::c_void;
+use core::mem::MaybeUninit;
 use std::cell::RefCell;
 
 use z42_abi::layout::NativeFrame;
@@ -44,19 +45,24 @@ fn recycle_reg_vec(mut v: Vec<AbiValue>) {
     });
 }
 
+/// Sentinel for [`InterpFrame::osr_threshold`] meaning not yet queried from Core.
+pub(crate) const OSR_THRESHOLD_UNSET: u32 = u32::MAX;
+
 /// One interpreter activation frame.
 ///
 /// Small frames store registers inline in `inline_regs` (zero TLS/heap traffic); larger
 /// frames spill to `heap_regs` (sourced from `INTERP_REG_POOL`). [`FrameGuard::enter`]
 /// binds `native.regs` to the pinned live storage so both Core's GC root scanner and
-/// direct-bound `*_frame` services operate on the register slice in place.
+/// interpreter register reads/writes index `native.regs` directly without branching.
 pub(crate) struct InterpFrame {
     pub(crate) native: NativeFrame,
     /// `(param_reg, ref_idx, ref_frame_id)` pairs for `ref`/`out` parameter exit copy-out.
     pub(crate) ref_writebacks: Vec<(u32, u32, u32)>,
     pub(crate) back_edge_count: u32,
+    /// Cached per-frame OSR back-edge threshold (`u32::MAX` = unset, `0` = disabled/exhausted).
+    pub(crate) osr_threshold: u32,
     inline_len: usize,
-    inline_regs: [AbiValue; INLINE_REG_CAP],
+    inline_regs: [MaybeUninit<AbiValue>; INLINE_REG_CAP],
     heap_regs: Vec<AbiValue>,
 }
 
@@ -77,7 +83,7 @@ impl InterpFrame {
     }
 
     #[inline(always)]
-    fn new_inline(len: usize, frame_id: u32, mta: AbiOpaqueSpan) -> Self {
+    fn new_inline_uninit(len: usize, frame_id: u32, mta: AbiOpaqueSpan) -> Self {
         Self {
             native: NativeFrame {
                 regs: AbiRegBuffer::EMPTY,
@@ -89,8 +95,9 @@ impl InterpFrame {
             },
             ref_writebacks: Vec::new(),
             back_edge_count: 0,
+            osr_threshold: OSR_THRESHOLD_UNSET,
             inline_len: len,
-            inline_regs: [AbiValue::NULL; INLINE_REG_CAP],
+            inline_regs: [const { MaybeUninit::uninit() }; INLINE_REG_CAP],
             heap_regs: Vec::new(),
         }
     }
@@ -116,8 +123,9 @@ impl InterpFrame {
             },
             ref_writebacks: Vec::new(),
             back_edge_count: 0,
+            osr_threshold: OSR_THRESHOLD_UNSET,
             inline_len: 0,
-            inline_regs: [AbiValue::NULL; INLINE_REG_CAP],
+            inline_regs: [const { MaybeUninit::uninit() }; INLINE_REG_CAP],
             heap_regs: regs,
         }
     }
@@ -128,7 +136,7 @@ impl InterpFrame {
     pub(crate) fn sync_native_regs(&mut self) {
         if self.uses_inline() {
             self.native.regs = AbiRegBuffer {
-                ptr: self.inline_regs.as_mut_ptr(),
+                ptr: self.inline_regs.as_mut_ptr().cast::<AbiValue>(),
                 len: self.inline_len,
                 cap: INLINE_REG_CAP,
             };
@@ -145,8 +153,13 @@ impl InterpFrame {
     pub(crate) fn from_values(args: &[AbiValue], max_reg: u32, mta: AbiOpaqueSpan) -> Self {
         let need = args.len().max(max_reg as usize);
         if INLINE_REG_CAP > 0 && need <= INLINE_REG_CAP {
-            let mut frame = Self::new_inline(need, 0, mta);
-            frame.inline_regs[..args.len()].copy_from_slice(args);
+            let mut frame = Self::new_inline_uninit(need, 0, mta);
+            for (slot, &val) in frame.inline_regs[..args.len()].iter_mut().zip(args) {
+                slot.write(val);
+            }
+            for slot in &mut frame.inline_regs[args.len()..need] {
+                slot.write(AbiValue::NULL);
+            }
             return frame;
         }
         let mut regs = acquire_reg_vec(need);
@@ -163,8 +176,13 @@ impl InterpFrame {
     ) -> Self {
         let need = restored.len().max(max_reg as usize);
         if INLINE_REG_CAP > 0 && need <= INLINE_REG_CAP {
-            let mut frame = Self::new_inline(need, frame_id, mta);
-            frame.inline_regs[..restored.len()].copy_from_slice(restored);
+            let mut frame = Self::new_inline_uninit(need, frame_id, mta);
+            for (slot, &val) in frame.inline_regs[..restored.len()].iter_mut().zip(restored) {
+                slot.write(val);
+            }
+            for slot in &mut frame.inline_regs[restored.len()..need] {
+                slot.write(AbiValue::NULL);
+            }
             return frame;
         }
         let mut regs = acquire_reg_vec(need);
@@ -181,12 +199,15 @@ impl InterpFrame {
     ) -> Result<Self, String> {
         let need = indices.len().max(max_reg as usize);
         if INLINE_REG_CAP > 0 && need <= INLINE_REG_CAP {
-            let mut frame = Self::new_inline(need, 0, mta);
+            let mut frame = Self::new_inline_uninit(need, 0, mta);
             for (dst_i, &idx) in indices.iter().enumerate() {
                 let Some(&val) = caller_regs.get(idx as usize) else {
                     return Err(undefined_reg(idx));
                 };
-                frame.inline_regs[dst_i] = val;
+                frame.inline_regs[dst_i].write(val);
+            }
+            for slot in &mut frame.inline_regs[indices.len()..need] {
+                slot.write(AbiValue::NULL);
             }
             return Ok(frame);
         }
@@ -209,15 +230,19 @@ impl InterpFrame {
         max_reg: u32,
         mta: AbiOpaqueSpan,
     ) -> Result<Self, String> {
-        let need = (indices.len() + 1).max(max_reg as usize);
+        let arg_count = indices.len() + 1;
+        let need = arg_count.max(max_reg as usize);
         if INLINE_REG_CAP > 0 && need <= INLINE_REG_CAP {
-            let mut frame = Self::new_inline(need, 0, mta);
-            frame.inline_regs[0] = receiver;
+            let mut frame = Self::new_inline_uninit(need, 0, mta);
+            frame.inline_regs[0].write(receiver);
             for (i, &idx) in indices.iter().enumerate() {
                 let Some(&val) = caller_regs.get(idx as usize) else {
                     return Err(undefined_reg(idx));
                 };
-                frame.inline_regs[i + 1] = val;
+                frame.inline_regs[i + 1].write(val);
+            }
+            for slot in &mut frame.inline_regs[arg_count..need] {
+                slot.write(AbiValue::NULL);
             }
             return Ok(frame);
         }
@@ -263,29 +288,29 @@ impl InterpFrame {
 
     #[inline(always)]
     pub(crate) fn regs(&self) -> &[AbiValue] {
-        if self.uses_inline() {
-            &self.inline_regs[..self.inline_len]
-        } else {
-            &self.heap_regs
+        let len = self.native.regs.len;
+        if len == 0 {
+            return &[];
         }
+        debug_assert!(!self.native.regs.ptr.is_null());
+        unsafe { core::slice::from_raw_parts(self.native.regs.ptr, len) }
     }
 
     #[inline(always)]
     pub(crate) fn recv0_ptr(&self) -> *const AbiValue {
-        let slice = self.regs();
-        if slice.is_empty() {
+        if self.native.regs.len == 0 {
             core::ptr::null()
         } else {
-            slice.as_ptr()
+            self.native.regs.ptr
         }
     }
 
     #[inline(always)]
     pub(crate) fn get(&self, reg: u32) -> Result<AbiValue, String> {
-        let slice = self.regs();
         let idx = reg as usize;
-        if idx < slice.len() {
-            Ok(slice[idx])
+        if idx < self.native.regs.len {
+            debug_assert!(!self.native.regs.ptr.is_null());
+            Ok(unsafe { *self.native.regs.ptr.add(idx) })
         } else {
             Err(undefined_reg(reg))
         }
@@ -294,14 +319,9 @@ impl InterpFrame {
     #[inline(always)]
     pub(crate) fn set(&mut self, reg: u32, val: AbiValue) {
         let idx = reg as usize;
-        if self.uses_inline() {
-            if idx < self.inline_len {
-                self.inline_regs[idx] = val;
-            } else {
-                self.set_grow(idx, val);
-            }
-        } else if idx < self.heap_regs.len() {
-            self.heap_regs[idx] = val;
+        if idx < self.native.regs.len {
+            debug_assert!(!self.native.regs.ptr.is_null());
+            unsafe { *self.native.regs.ptr.add(idx) = val };
         } else {
             self.set_grow(idx, val);
         }
@@ -311,12 +331,7 @@ impl InterpFrame {
     #[inline(always)]
     pub(crate) fn ensure_reg(&mut self, reg: u32) {
         let idx = reg as usize;
-        let len = if self.uses_inline() {
-            self.inline_len
-        } else {
-            self.heap_regs.len()
-        };
-        if idx >= len {
+        if idx >= self.native.regs.len {
             self.grow_to(idx + 1);
         }
     }
@@ -325,11 +340,7 @@ impl InterpFrame {
     #[inline(never)]
     fn set_grow(&mut self, idx: usize, val: AbiValue) {
         self.grow_to(idx + 1);
-        if self.uses_inline() {
-            self.inline_regs[idx] = val;
-        } else {
-            self.heap_regs[idx] = val;
-        }
+        unsafe { *self.native.regs.ptr.add(idx) = val };
     }
 
     #[cold]
@@ -338,14 +349,24 @@ impl InterpFrame {
         if self.uses_inline() {
             if new_len <= INLINE_REG_CAP {
                 for slot in &mut self.inline_regs[self.inline_len..new_len] {
-                    *slot = AbiValue::NULL;
+                    slot.write(AbiValue::NULL);
                 }
                 self.inline_len = new_len;
-                self.native.regs.len = new_len;
+                self.native.regs = AbiRegBuffer {
+                    ptr: self.inline_regs.as_mut_ptr().cast::<AbiValue>(),
+                    len: new_len,
+                    cap: INLINE_REG_CAP,
+                };
                 return;
             }
             let mut v = acquire_reg_vec(new_len);
-            v.extend_from_slice(&self.inline_regs[..self.inline_len]);
+            let live = unsafe {
+                core::slice::from_raw_parts(
+                    self.inline_regs.as_ptr().cast::<AbiValue>(),
+                    self.inline_len,
+                )
+            };
+            v.extend_from_slice(live);
             v.resize(new_len, AbiValue::NULL);
             self.inline_len = 0;
             self.heap_regs = v;

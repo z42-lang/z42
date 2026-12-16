@@ -45,9 +45,14 @@ pub fn struct_alloc_at(
 fn alloc_struct_of(
     ctx: &VmContext, frame_id: u32, descriptor: Option<Arc<ty::TypeDesc>>, type_name: &str, size: u32,
 ) -> Value {
-    let layout = descriptor.as_ref().and_then(|td| td.struct_layout())
-        .unwrap_or_else(|| size_only_layout(size as usize));
-    ctx.exec().alloc_struct(frame_id, descriptor, Arc::from(type_name), layout)
+    let (shared_name, layout) = match &descriptor {
+        Some(td) => (
+            td.shared_name(),
+            td.struct_layout().unwrap_or_else(|| size_only_layout(size as usize)),
+        ),
+        None => (Arc::from(type_name), size_only_layout(size as usize)),
+    };
+    ctx.exec().alloc_struct(frame_id, descriptor, shared_name, layout)
 }
 
 
@@ -62,7 +67,8 @@ pub fn method_struct_alloc(
         .ok_or_else(|| missing(format!("unknown struct type `{name}` for method type argument {param_index}")))?;
     let layout = descriptor.struct_layout().filter(|_| descriptor.is_struct())
         .ok_or_else(|| missing(format!("method type argument `{name}` has no struct layout")))?;
-    Ok(ctx.exec().alloc_struct(frame_id, Some(Arc::clone(&descriptor)), Arc::from(descriptor.name.as_str()), layout))
+    let shared_name = descriptor.shared_name();
+    Ok(ctx.exec().alloc_struct(frame_id, Some(descriptor), shared_name, layout))
 }
 
 /// The loaded type `type_name` names, when it has a struct layout.
@@ -105,7 +111,7 @@ pub(crate) fn unbox_struct(
     match plain {
         Some(layout) => {
             let offsets = Arc::clone(&layout);
-            let type_name = Arc::from(descriptor.name.as_str());
+            let type_name = descriptor.shared_name();
             Ok(ctx.exec().alloc_initialized_struct(frame_id, Some(descriptor), type_name, layout, move |out_bytes, out_refs| {
                 gc.borrow().read_blob_into(0, out_bytes, out_refs, &offsets.ref_offsets);
             }))
@@ -350,7 +356,7 @@ pub(crate) fn project_inline_struct(
 pub(crate) fn struct_view_type_name(ctx: &VmContext, idx: u32, frame_id: u32) -> Result<Arc<str>> {
     Ok(match ctx.exec().struct_view(idx, frame_id)? {
         StructView::Element(element) => element.arr.borrow().element_type().arc(),
-        StructView::Inline { descriptor, .. } => Arc::from(descriptor.name.as_str()),
+        StructView::Inline { descriptor, .. } => descriptor.shared_name(),
     })
 }
 
@@ -370,19 +376,15 @@ pub(crate) fn snapshot_struct_view(
                 Value::StackObject { idx, frame_id } => ctx.exec().with_stack_object(idx, frame_id, snapshot)?,
                 _ => anyhow::bail!("invalid inline struct owner"),
             };
-            Ok((bytes, refs, layout, Arc::from(descriptor.name.as_str())))
+            let shared_name = descriptor.shared_name();
+            Ok((bytes, refs, layout, shared_name))
         }
     }
 }
 
 
-/// Reject a class/blob offset-space mismatch before calculating an offset.
-pub(crate) fn check_base_space(ctx: &VmContext, root_type: &str, base_val: &Value, who: &str) -> Result<()> {
-    let root_is_struct = match ctx.loader().resolve_type(root_type) {
-        Some(td) => td.is_struct(),
-        // 类型还没加载：路径解析那一步会给出更准确的诊断，这里不抢着报。
-        None => return Ok(()),
-    };
+#[inline]
+fn validate_base_space(root_is_struct: bool, root_type: &str, base_val: &Value, who: &str) -> Result<()> {
     let base_is_struct_space = match base_val {
         Value::StructRef { .. } | Value::StructRefHeap { .. } => Some(true),
         Value::Object(_) | Value::StackObject { .. } => Some(false),
@@ -406,6 +408,16 @@ pub(crate) fn check_base_space(ctx: &VmContext, root_type: &str, base_val: &Valu
     Ok(())
 }
 
+/// Reject a class/blob offset-space mismatch before calculating an offset.
+pub(crate) fn check_base_space(ctx: &VmContext, root_type: &str, base_val: &Value, who: &str) -> Result<()> {
+    let root_is_struct = match ctx.loader().resolve_type(root_type) {
+        Some(td) => td.is_struct(),
+        // 类型还没加载：路径解析那一步会给出更准确的诊断，这里不抢着报。
+        None => return Ok(()),
+    };
+    validate_base_space(root_is_struct, root_type, base_val, who)
+}
+
 
 /// Check the numbering space before resolving; diagnostic order is semantic.
 #[inline]
@@ -416,10 +428,64 @@ pub fn resolve_for_access(
     Ok(resolve_struct_path_on_owner(ctx, root_type, path, base_val, false)?.0)
 }
 
+const STRUCT_FIELD_CACHE_VALID: u64 = 1 << 63;
+const STRUCT_FIELD_CACHE_IS_STRUCT: u64 = 1 << 32;
+
+/// Cached fast path for [`resolve_for_access`] using a per-site `AtomicU64`.
+///
+/// Layout: `bit 63 = valid`, `bit 32 = root_is_struct`, `bits 0..32 = byte offset`.
+/// Only caches declared (non-erased) resolutions so generic open definitions keep
+/// resolving against the receiver's closed descriptor.
+#[inline]
+pub fn resolve_for_access_cached(
+    ctx: &VmContext,
+    root_type: &str,
+    path: &[u16],
+    base_val: &Value,
+    cache: Option<&std::sync::atomic::AtomicU64>,
+    who: &str,
+) -> Result<u32> {
+    use std::sync::atomic::Ordering::Relaxed;
+    if let Some(cell) = cache {
+        let word = cell.load(Relaxed);
+        if (word & STRUCT_FIELD_CACHE_VALID) != 0 {
+            let root_is_struct = (word & STRUCT_FIELD_CACHE_IS_STRUCT) != 0;
+            validate_base_space(root_is_struct, root_type, base_val, who)?;
+            return Ok(word as u32);
+        }
+    }
+    let root_td = ctx.loader().resolve_type(root_type);
+    if let Some(td) = &root_td {
+        validate_base_space(td.is_struct(), root_type, base_val, who)?;
+    }
+    let declared = resolve_struct_path(ctx, root_type, path, false);
+    if let Ok((off, _)) = declared {
+        if let (Some(cell), Some(td)) = (cache, &root_td) {
+            let bits = STRUCT_FIELD_CACHE_VALID
+                | if td.is_struct() { STRUCT_FIELD_CACHE_IS_STRUCT } else { 0 }
+                | (off as u64);
+            cell.store(bits, Relaxed);
+        }
+        return Ok(off);
+    }
+    Ok(resolve_struct_path_on_owner_fallback(ctx, root_type, path, base_val, false, declared)?.0)
+}
+
 fn resolve_struct_path_on_owner(
     ctx: &VmContext, root_type: &str, path: &[u16], base_val: &Value, project: bool,
 ) -> Result<(u32, Arc<str>)> {
     let declared = resolve_struct_path(ctx, root_type, path, project);
+    resolve_struct_path_on_owner_fallback(ctx, root_type, path, base_val, project, declared)
+}
+
+fn resolve_struct_path_on_owner_fallback(
+    ctx: &VmContext,
+    root_type: &str,
+    path: &[u16],
+    base_val: &Value,
+    project: bool,
+    declared: Result<(u32, Arc<str>)>,
+) -> Result<(u32, Arc<str>)> {
     if declared.is_ok() || (!project && path.len() < 2) {
         return declared;
     }

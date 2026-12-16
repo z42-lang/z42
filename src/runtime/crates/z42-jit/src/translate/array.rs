@@ -2,21 +2,54 @@
 
 use super::ctx::TxCtx;
 use super::*;
+use z42_abi::ir::{IrAuxSite, IrInsn, IrType};
 use z42_abi::layout::PackedArrayMode;
-use z42_abi::ir::IrInsn;
 
 impl<'a, 'b> TxCtx<'a, 'b> {
+    fn spill_promoted_int(&mut self, reg: u32, val: cranelift_codegen::ir::Value) {
+        if self.promoted.get(reg as usize).copied().unwrap_or(false) {
+            let addr = reg_addr(self.builder, self.regs_base, reg);
+            store_const_tag(self.builder, addr, TAG_I64, val);
+        }
+    }
+
+    fn spill_promoted_val(&mut self, reg: u32, bits_i64: cranelift_codegen::ir::Value) {
+        if self.promoted.get(reg as usize).copied().unwrap_or(false) {
+            let addr = reg_addr(self.builder, self.regs_base, reg);
+            let tag = if is_typed(self.reg_types, reg, IrType::F64) {
+                TAG_F64
+            } else {
+                TAG_I64
+            };
+            store_const_tag(self.builder, addr, tag, bits_i64);
+        }
+    }
+
+    fn reload_promoted_dst(&mut self, dst: u32) {
+        if self.promoted.get(dst as usize).copied().unwrap_or(false) {
+            let addr = reg_addr(self.builder, self.regs_base, dst);
+            let val = if is_typed(self.reg_types, dst, IrType::F64) {
+                load_payload(self.builder, addr, types::F64)
+            } else {
+                load_payload_i64(self.builder, addr)
+            };
+            self.builder.def_var(Variable::from_u32(dst), val);
+        }
+    }
+
     pub(super) fn tr_array(&mut self, instr: &IrInsn) -> Result<(), String> {
         match *instr {
-            IrInsn::ArrayNew {
-                dst,
-                size,
-                elem_tag,
-                array_type_raw,
-                type_param_index,
-                type_param_kind,
-                ..
-            } => {
+            IrInsn::ArrayNew { dst, size, site } => {
+                let IrAuxSite::ArrayNew {
+                    elem_tag,
+                    type_param_kind,
+                    type_param_index,
+                    array_type_raw,
+                    ..
+                } = self.aux_sites[site as usize]
+                else {
+                    return Err("tr_array: invalid ArrayNew site".to_string());
+                };
                 let d = self.ri(dst);
                 let s = self.ri(size);
                 let t = self.builder.ins().iconst(types::I8, elem_tag as i64);
@@ -54,12 +87,15 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
             }
-            IrInsn::ArrayNewLit {
-                dst,
-                elems,
-                array_type_raw,
-                ..
-            } => {
+            IrInsn::ArrayNewLit { dst, site } => {
+                let IrAuxSite::ArrayNewLit {
+                    elems,
+                    array_type_raw,
+                    ..
+                } = self.aux_sites[site as usize]
+                else {
+                    return Err("tr_array: invalid ArrayNewLit site".to_string());
+                };
                 let d = self.ri(dst);
                 let (ep, el) = self.reg_span_val(elems);
                 let et = self.builder.ins().iconst(self.ptr, array_type_raw as i64);
@@ -95,10 +131,25 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     } else {
                         self.packed_array_data(arr)
                     };
-                    let idx_addr = reg_addr(self.builder, self.regs_base, idx);
-                    let idx_v = load_payload_i64(self.builder, idx_addr);
-                    let val_addr = reg_addr(self.builder, self.regs_base, val);
-                    let val_v = load_payload_i64(self.builder, val_addr);
+                    let idx_v = if self.promoted.get(idx as usize).copied().unwrap_or(false) {
+                        self.builder.use_var(Variable::from_u32(idx))
+                    } else {
+                        let idx_addr = reg_addr(self.builder, self.regs_base, idx);
+                        load_payload_i64(self.builder, idx_addr)
+                    };
+                    let val_v = if self.promoted.get(val as usize).copied().unwrap_or(false) {
+                        let raw = self.builder.use_var(Variable::from_u32(val));
+                        if is_typed(self.reg_types, val, IrType::F64) {
+                            self.builder
+                                .ins()
+                                .bitcast(types::I64, MemFlagsData::new(), raw)
+                        } else {
+                            raw
+                        }
+                    } else {
+                        let val_addr = reg_addr(self.builder, self.regs_base, val);
+                        load_payload_i64(self.builder, val_addr)
+                    };
                     let width_zero = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 0);
                     let helper_blk = self.builder.create_block();
                     let fast_blk = self.builder.create_block();
@@ -108,6 +159,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         .brif(width_zero, helper_blk, &[], fast_blk, &[]);
 
                     self.builder.switch_to_block(helper_blk);
+                    self.spill_promoted_int(idx, idx_v);
+                    self.spill_promoted_val(val, val_v);
                     let a = self.ri(arr);
                     let i = self.ri(idx);
                     let v = self.ri(val);
@@ -129,6 +182,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.builder.ins().brif(oob, oob_blk, &[], store_blk, &[]);
 
                     self.builder.switch_to_block(oob_blk);
+                    self.spill_promoted_int(idx, idx_v);
+                    self.spill_promoted_val(val, val_v);
                     let a_c2 = self.builder.ins().iconst(types::I32, arr as i64);
                     let i_c = self.builder.ins().iconst(types::I32, idx as i64);
                     let v_c = self.builder.ins().iconst(types::I32, val as i64);
@@ -193,6 +248,12 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     ) {
         let slow = self.builder.create_block();
         let done = self.builder.create_block();
+        let index = if self.promoted.get(idx as usize).copied().unwrap_or(false) {
+            self.builder.use_var(Variable::from_u32(idx))
+        } else {
+            let idx_addr = reg_addr(self.builder, self.regs_base, idx);
+            load_payload_i64(self.builder, idx_addr)
+        };
         let (data, len) = if let Some(&(data, len, width)) = self.hoisted_arrays.get(&arr) {
             self.continue_if(width, slow);
             (data, len)
@@ -209,8 +270,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
         };
 
-        let index = reg_addr(self.builder, self.regs_base, idx);
-        let index = load_payload_i64(self.builder, index);
         let in_bounds = self.builder.ins().icmp(IntCC::UnsignedLessThan, index, len);
         self.continue_if(in_bounds, slow);
 
@@ -223,12 +282,25 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         } else {
             self.builder.ins().load(types::I64, flags, address, 0)
         };
-        let dest = reg_addr(self.builder, self.regs_base, dst);
-        store_const_tag(self.builder, dest, tag, element);
+        if self.promoted.get(dst as usize).copied().unwrap_or(false) {
+            let val = if is_typed(self.reg_types, dst, IrType::F64) {
+                self.builder
+                    .ins()
+                    .bitcast(types::F64, MemFlagsData::new(), element)
+            } else {
+                element
+            };
+            self.builder.def_var(Variable::from_u32(dst), val);
+        } else {
+            let dest = reg_addr(self.builder, self.regs_base, dst);
+            store_const_tag(self.builder, dest, tag, element);
+        }
         self.builder.ins().jump(done, &[]);
 
         self.builder.switch_to_block(slow);
+        self.spill_promoted_int(idx, index);
         self.array_get_helper(dst, arr, idx, erased_arg);
+        self.reload_promoted_dst(dst);
         self.builder.ins().jump(done, &[]);
         self.builder.switch_to_block(done);
     }
@@ -319,8 +391,12 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             ),
         };
         let stride = self.builder.ins().band_imm_s(info, 0xFF);
-        let idx_addr = reg_addr(self.builder, self.regs_base, idx);
-        let idx_v = load_payload_i64(self.builder, idx_addr);
+        let idx_v = if self.promoted.get(idx as usize).copied().unwrap_or(false) {
+            self.builder.use_var(Variable::from_u32(idx))
+        } else {
+            let idx_addr = reg_addr(self.builder, self.regs_base, idx);
+            load_payload_i64(self.builder, idx_addr)
+        };
         let [helper_blk, check_blk, load_blk, ref_blk, store_ref_blk, marker_blk, zero_blk, prim_blk, val_blk, done_blk] =
             std::array::from_fn(|_| self.builder.create_block());
         let null_tag = self.builder.ins().iconst(types::I8, 5);
@@ -427,6 +503,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.ins().jump(done_blk, &[]);
 
         self.builder.switch_to_block(helper_blk);
+        self.spill_promoted_int(idx, idx_v);
         let d = self.ri(dst);
         let a = self.ri(arr);
         let i = self.ri(idx);

@@ -9,7 +9,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Module as CraneliftModule};
 use z42_abi::layout::VmLayout;
-use z42_abi::ir::{AbiStr, IrFunction, IrInsn, IrType};
+use z42_abi::ir::{AbiStr, IrAuxSite, IrFunction, IrInsn, IrType};
 
 pub(crate) use crate::imports::HelperIds;
 use reg_access::{
@@ -57,17 +57,20 @@ pub(crate) enum EntryMode {
     AsyncResume,
 }
 
-fn is_suspend_builtin(instr: &IrInsn) -> bool {
-    if let IrInsn::Builtin { name, .. } = *instr {
-        let s = unsafe { name.as_str() };
-        s == "__async_suspend" || s == "__await_task"
-    } else {
-        false
+fn is_suspend_builtin(instr: &IrInsn, aux_sites: &[IrAuxSite]) -> bool {
+    if let IrInsn::Builtin { site, .. } = *instr {
+        if let IrAuxSite::Builtin { name, .. } = aux_sites[site as usize] {
+            let s = unsafe { name.as_str() };
+            return s == "__async_suspend" || s == "__await_task";
+        }
     }
+    false
 }
 
 pub(crate) fn translate_function(
     jit: &mut JITModule,
+    ctx: &mut Context,
+    fb_ctx: &mut FunctionBuilderContext,
     helper_ids: &HelperIds,
     layout: &VmLayout,
     func: &IrFunction,
@@ -83,6 +86,10 @@ pub(crate) fn translate_function(
     let blocks = unsafe { func.blocks() };
     let insns = unsafe { func.insns() };
     let exceptions = unsafe { func.exceptions() };
+    let call_sites = unsafe { func.call_sites() };
+    let vcall_sites = unsafe { func.vcall_sites() };
+    let aux_sites = unsafe { func.aux_sites() };
+    let strs = unsafe { func.strs() };
 
     if blocks.is_empty() {
         return Err(format!("JIT: function `{func_name}` has zero blocks"));
@@ -102,7 +109,7 @@ pub(crate) fn translate_function(
             let start = block.insns_start as usize;
             let end = start.saturating_add(block.insns_len as usize).min(insns.len());
             for (local_i, instr) in insns[start..end].iter().enumerate() {
-                if is_suspend_builtin(instr) {
+                if is_suspend_builtin(instr, aux_sites) {
                     resume_sites.push((bi as u32, (local_i + 1) as u32));
                 }
             }
@@ -128,11 +135,9 @@ pub(crate) fn translate_function(
     }
     cl_sig.returns.push(AbiParam::new(types::I8));
 
-    let mut ctx = Context::new();
     ctx.func.signature = cl_sig;
 
-    let mut fb_ctx = FunctionBuilderContext::new();
-    let mut builder = FunctionBuilder::new(&mut ctx.func, &mut fb_ctx);
+    let mut builder = FunctionBuilder::new(&mut ctx.func, fb_ctx);
 
     let cl_blocks: Vec<cranelift_codegen::ir::Block> =
         (0..blocks.len()).map(|_| builder.create_block()).collect();
@@ -154,90 +159,251 @@ pub(crate) fn translate_function(
         None
     };
 
+    // Pre-scan opcodes so we only declare helper FuncRefs actually reachable in this function,
+    // avoiding ~70 unused Cranelift Signature heap allocations per compiled function.
+    let mut need: u128 = 0;
+    const F_CONST_I32: u128 = 1 << 0;
+    const F_CONST_I64: u128 = 1 << 1;
+    const F_CONST_F64: u128 = 1 << 2;
+    const F_CONST_BOOL: u128 = 1 << 3;
+    const F_CONST_CHAR: u128 = 1 << 4;
+    const F_CONST_NULL: u128 = 1 << 5;
+    const F_CONST_STR: u128 = 1 << 6;
+    const F_COPY: u128 = 1 << 7;
+    const F_ADD: u128 = 1 << 8;
+    const F_SUB: u128 = 1 << 9;
+    const F_MUL: u128 = 1 << 10;
+    const F_DIV: u128 = 1 << 11;
+    const F_REM: u128 = 1 << 12;
+    const F_EQ: u128 = 1 << 13;
+    const F_NE: u128 = 1 << 14;
+    const F_LT: u128 = 1 << 15;
+    const F_LE: u128 = 1 << 16;
+    const F_GT: u128 = 1 << 17;
+    const F_GE: u128 = 1 << 18;
+    const F_AND: u128 = 1 << 19;
+    const F_OR: u128 = 1 << 20;
+    const F_NOT: u128 = 1 << 21;
+    const F_NEG: u128 = 1 << 22;
+    const F_BIT_AND: u128 = 1 << 23;
+    const F_BIT_OR: u128 = 1 << 24;
+    const F_BIT_XOR: u128 = 1 << 25;
+    const F_BIT_NOT: u128 = 1 << 26;
+    const F_SHL: u128 = 1 << 27;
+    const F_SHR: u128 = 1 << 28;
+    const F_STR_CONCAT: u128 = 1 << 29;
+    const F_TO_STR: u128 = 1 << 30;
+    const F_CALL: u128 = 1 << 31;
+    const F_BUILTIN: u128 = 1 << 32;
+    const F_NATIVE_MODULE: u128 = 1 << 33;
+    const F_ARRAY_NEW: u128 = 1 << 34;
+    const F_ARRAY_NEW_LIT: u128 = 1 << 35;
+    const F_ARRAY_GET: u128 = 1 << 36;
+    const F_ARRAY_SET: u128 = 1 << 37;
+    const F_ARRAY_LEN: u128 = 1 << 38;
+    const F_OBJ_NEW: u128 = 1 << 39;
+    const F_TYPEOF: u128 = 1 << 40;
+    const F_FIELD_GET: u128 = 1 << 41;
+    const F_FIELD_SET: u128 = 1 << 42;
+    const F_VCALL: u128 = 1 << 43;
+    const F_IS_INSTANCE: u128 = 1 << 44;
+    const F_AS_CAST: u128 = 1 << 45;
+    const F_STATIC_GET: u128 = 1 << 46;
+    const F_STATIC_SET: u128 = 1 << 47;
+    const F_STRUCT_ALLOC: u128 = 1 << 48;
+    const F_STRUCT_COPY: u128 = 1 << 49;
+    const F_STRUCT_COPY_DYN: u128 = 1 << 50;
+    const F_STRUCT_GET_PRIM: u128 = 1 << 51;
+    const F_STRUCT_SET_PRIM: u128 = 1 << 52;
+    const F_LOAD_FN: u128 = 1 << 53;
+    const F_MK_CLOS: u128 = 1 << 54;
+    const F_CALL_INDIRECT: u128 = 1 << 55;
+    const F_DEFAULT_OF: u128 = 1 << 56;
+    const F_METHOD_TYPE_ARG: u128 = 1 << 57;
+    const F_LOAD_WITNESS: u128 = 1 << 58;
+    const F_METHOD_STRUCT: u128 = 1 << 59;
+    const F_METHOD_DEFAULT: u128 = 1 << 60;
+    const F_CONVERT: u128 = 1 << 61;
+    const F_GET_BOOL: u128 = 1 << 62;
+    const F_THROW: u128 = 1 << 63;
+    const F_EXCEPTIONS: u128 = 1 << 64;
+
+    if !exceptions.is_empty() {
+        need |= F_EXCEPTIONS;
+    }
+    for b in blocks {
+        match b.terminator {
+            z42_abi::ir::IrTerm::BrCond { .. } => need |= F_GET_BOOL,
+            z42_abi::ir::IrTerm::Throw { .. } => need |= F_THROW | F_EXCEPTIONS,
+            _ => {}
+        }
+    }
+    for ins in insns {
+        need |= match *ins {
+            IrInsn::ConstI32 { .. } => F_CONST_I32,
+            IrInsn::ConstI64 { .. } => F_CONST_I64,
+            IrInsn::ConstF64 { .. } => F_CONST_F64,
+            IrInsn::ConstBool { .. } => F_CONST_BOOL,
+            IrInsn::ConstChar { .. } => F_CONST_CHAR,
+            IrInsn::ConstNull { .. } => F_CONST_NULL,
+            IrInsn::ConstStr { .. } => F_CONST_STR,
+            IrInsn::Copy { .. } => F_COPY,
+            IrInsn::Add { .. } => F_ADD,
+            IrInsn::Sub { .. } => F_SUB,
+            IrInsn::Mul { .. } => F_MUL,
+            IrInsn::Div { .. } => F_DIV,
+            IrInsn::Rem { .. } => F_REM,
+            IrInsn::Eq { .. } => F_EQ,
+            IrInsn::Ne { .. } => F_NE,
+            IrInsn::Lt { .. } => F_LT,
+            IrInsn::Le { .. } => F_LE,
+            IrInsn::Gt { .. } => F_GT,
+            IrInsn::Ge { .. } => F_GE,
+            IrInsn::And { .. } => F_AND,
+            IrInsn::Or { .. } => F_OR,
+            IrInsn::Not { .. } => F_NOT,
+            IrInsn::Neg { .. } => F_NEG,
+            IrInsn::BitAnd { .. } => F_BIT_AND,
+            IrInsn::BitOr { .. } => F_BIT_OR,
+            IrInsn::BitXor { .. } => F_BIT_XOR,
+            IrInsn::BitNot { .. } => F_BIT_NOT,
+            IrInsn::Shl { .. } => F_SHL,
+            IrInsn::Shr { .. } => F_SHR,
+            IrInsn::StrConcat { .. } => F_STR_CONCAT,
+            IrInsn::ToStr { .. } => F_TO_STR,
+            IrInsn::Call { .. } => F_CALL,
+            IrInsn::Builtin { .. } => F_BUILTIN | F_COPY,
+            IrInsn::CallNative { .. } => F_NATIVE_MODULE,
+            IrInsn::ArrayNew { .. } => F_ARRAY_NEW,
+            IrInsn::ArrayNewLit { .. } => F_ARRAY_NEW_LIT,
+            IrInsn::ArrayGet { .. } => F_ARRAY_GET,
+            IrInsn::ArraySet { .. } => F_ARRAY_SET,
+            IrInsn::ArrayLen { .. } => F_ARRAY_LEN,
+            IrInsn::ObjNew { .. } => F_OBJ_NEW,
+            IrInsn::Typeof { .. } => F_TYPEOF,
+            IrInsn::FieldGet { .. } => F_FIELD_GET,
+            IrInsn::FieldSet { .. } => F_FIELD_SET,
+            IrInsn::VCall { .. } => F_VCALL,
+            IrInsn::IsInstance { .. } => F_IS_INSTANCE,
+            IrInsn::AsCast { .. } => F_AS_CAST,
+            IrInsn::StaticGet { .. } => F_STATIC_GET,
+            IrInsn::StaticSet { .. } => F_STATIC_SET,
+            IrInsn::StructAlloc { .. } => F_STRUCT_ALLOC,
+            IrInsn::StructCopy { .. } => F_STRUCT_COPY,
+            IrInsn::StructCopyDynamic { .. } => F_STRUCT_COPY_DYN,
+            IrInsn::StructFieldGetPrim { .. } => F_STRUCT_GET_PRIM,
+            IrInsn::StructFieldSetPrim { .. } => F_STRUCT_SET_PRIM,
+            IrInsn::LoadFn { .. } => F_LOAD_FN,
+            IrInsn::MkClos { .. } => F_MK_CLOS,
+            IrInsn::CallIndirect { .. } => F_CALL_INDIRECT,
+            IrInsn::DefaultOf { .. } => F_DEFAULT_OF,
+            IrInsn::MethodTypeArg { .. } => F_METHOD_TYPE_ARG,
+            IrInsn::LoadMethodWitness { .. } => F_LOAD_WITNESS,
+            IrInsn::MethodStructAlloc { .. } => F_METHOD_STRUCT,
+            IrInsn::MethodDefault { .. } => F_METHOD_DEFAULT,
+            IrInsn::Convert { .. } => F_CONVERT,
+            _ => 0,
+        };
+    }
+
+    // Sentinel placeholder for helpers unreachable in this function (must stay < u32::MAX,
+    // which Cranelift reserves as the PackedOption None tag).
+    let unused_ref = cranelift_codegen::ir::FuncRef::from_u32(u32::MAX - 1);
     macro_rules! imp {
         ($id:expr) => {
             jit.declare_func_in_func($id, builder.func)
         };
     }
-    let hr_const_i32 = imp!(helper_ids.const_i32);
-    let hr_const_i64 = imp!(helper_ids.const_i64);
-    let hr_const_f64 = imp!(helper_ids.const_f64);
-    let hr_const_bool = imp!(helper_ids.const_bool);
-    let hr_const_char = imp!(helper_ids.const_char);
-    let hr_const_null = imp!(helper_ids.const_null);
-    let hr_const_str = imp!(helper_ids.const_str);
-    let hr_copy = imp!(helper_ids.copy);
-    let hr_add = imp!(helper_ids.arith.add);
-    let hr_sub = imp!(helper_ids.arith.sub);
-    let hr_mul = imp!(helper_ids.arith.mul);
-    let hr_div = imp!(helper_ids.arith.div);
-    let hr_rem = imp!(helper_ids.arith.rem);
-    let hr_eq = imp!(helper_ids.arith.eq);
-    let hr_ne = imp!(helper_ids.arith.ne);
-    let hr_lt = imp!(helper_ids.arith.lt);
-    let hr_le = imp!(helper_ids.arith.le);
-    let hr_gt = imp!(helper_ids.arith.gt);
-    let hr_ge = imp!(helper_ids.arith.ge);
-    let hr_and = imp!(helper_ids.arith.and);
-    let hr_or = imp!(helper_ids.arith.or);
-    let hr_not = imp!(helper_ids.arith.not);
-    let hr_neg = imp!(helper_ids.arith.neg);
-    let hr_bit_and = imp!(helper_ids.arith.bit_and);
-    let hr_bit_or = imp!(helper_ids.arith.bit_or);
-    let hr_bit_xor = imp!(helper_ids.arith.bit_xor);
-    let hr_bit_not = imp!(helper_ids.arith.bit_not);
-    let hr_shl = imp!(helper_ids.arith.shl);
-    let hr_shr = imp!(helper_ids.arith.shr);
-    let hr_eq_str = imp!(helper_ids.arith.eq_str);
-    let hr_add_str = imp!(helper_ids.arith.add_str);
-    let hr_to_str_u64 = imp!(helper_ids.arith.to_str_u64);
-    let hr_add_str_u64 = imp!(helper_ids.arith.add_str_u64);
-    let hr_str_concat = imp!(helper_ids.str_concat);
-    let hr_to_str = imp!(helper_ids.to_str);
-    let hr_call = imp!(helper_ids.call);
-    let hr_call_mta = imp!(helper_ids.call_mta);
-    let hr_builtin = imp!(helper_ids.builtin);
-    let hr_native_module = imp!(helper_ids.native_module);
-    let hr_array_new = imp!(helper_ids.array_new);
-    let hr_array_new_lit = imp!(helper_ids.array_new_lit);
-    let hr_array_get = imp!(helper_ids.array_get);
-    let hr_array_data_opt = imp!(helper_ids.array_data_opt);
-    let hr_array_data = hr_array_data_opt;
-    let hr_array_ref_data = imp!(helper_ids.array_ref_data_opt);
-    let hr_array_set = imp!(helper_ids.array_set);
-    let hr_array_len = imp!(helper_ids.array_len);
-    let hr_obj_new = imp!(helper_ids.obj_new);
-    let hr_typeof = imp!(helper_ids.typeof_op);
-    let hr_field_get = imp!(helper_ids.field_get);
-    let hr_field_set = imp!(helper_ids.field_set);
-    let hr_vcall = imp!(helper_ids.vcall);
-    let hr_vcall_mta = imp!(helper_ids.vcall_mta);
-    let hr_is_instance = imp!(helper_ids.is_instance);
-    let hr_as_cast = imp!(helper_ids.as_cast);
-    let hr_static_get = imp!(helper_ids.static_get);
-    let hr_static_set = imp!(helper_ids.static_set);
-    let hr_struct_alloc = imp!(helper_ids.struct_alloc);
-    let hr_struct_copy = imp!(helper_ids.struct_copy);
-    let hr_struct_copy_dynamic = imp!(helper_ids.struct_copy_dynamic);
-    let hr_struct_field_get_prim = imp!(helper_ids.struct_field_get_prim);
-    let hr_struct_field_set_prim = imp!(helper_ids.struct_field_set_prim);
-    let hr_get_bool = imp!(helper_ids.get_bool);
-    let hr_throw = imp!(helper_ids.throw);
-    let hr_install_catch = imp!(helper_ids.install_catch);
-    let hr_install_local_catch = imp!(helper_ids.install_local_catch);
-    let hr_match_catch_type = imp!(helper_ids.match_catch_type);
-    let hr_load_fn = imp!(helper_ids.load_fn);
-    let hr_mk_clos = imp!(helper_ids.mk_clos);
-    let hr_call_indirect = imp!(helper_ids.call_indirect);
-    let hr_default_of = imp!(helper_ids.default_of);
-    let hr_method_type_arg = imp!(helper_ids.method_type_arg);
-    let hr_load_method_witness = imp!(helper_ids.load_method_witness);
-    let hr_method_struct_alloc = imp!(helper_ids.method_struct_alloc);
-    let hr_method_default = imp!(helper_ids.method_default);
-    let hr_convert = imp!(helper_ids.convert);
+    macro_rules! imp_if {
+        ($mask:expr, $id:expr) => {
+            if (need & ($mask)) != 0 {
+                jit.declare_func_in_func($id, builder.func)
+            } else {
+                unused_ref
+            }
+        };
+    }
+
     let hr_check_safepoint_slow = imp!(helper_ids.check_safepoint_slow);
     let hr_stack_overflow = imp!(helper_ids.stack_overflow);
-    let hr_fatal_pending = imp!(helper_ids.fatal_pending);
+
+    let hr_const_i32 = imp_if!(F_CONST_I32, helper_ids.const_i32);
+    let hr_const_i64 = imp_if!(F_CONST_I64, helper_ids.const_i64);
+    let hr_const_f64 = imp_if!(F_CONST_F64, helper_ids.const_f64);
+    let hr_const_bool = imp_if!(F_CONST_BOOL, helper_ids.const_bool);
+    let hr_const_char = imp_if!(F_CONST_CHAR, helper_ids.const_char);
+    let hr_const_null = imp_if!(F_CONST_NULL, helper_ids.const_null);
+    let hr_const_str = imp_if!(F_CONST_STR, helper_ids.const_str);
+    let hr_copy = imp_if!(F_COPY, helper_ids.copy);
+    let hr_add = imp_if!(F_ADD, helper_ids.arith.add);
+    let hr_sub = imp_if!(F_SUB, helper_ids.arith.sub);
+    let hr_mul = imp_if!(F_MUL, helper_ids.arith.mul);
+    let hr_div = imp_if!(F_DIV, helper_ids.arith.div);
+    let hr_rem = imp_if!(F_REM, helper_ids.arith.rem);
+    let hr_eq = imp_if!(F_EQ, helper_ids.arith.eq);
+    let hr_ne = imp_if!(F_NE, helper_ids.arith.ne);
+    let hr_lt = imp_if!(F_LT, helper_ids.arith.lt);
+    let hr_le = imp_if!(F_LE, helper_ids.arith.le);
+    let hr_gt = imp_if!(F_GT, helper_ids.arith.gt);
+    let hr_ge = imp_if!(F_GE, helper_ids.arith.ge);
+    let hr_and = imp_if!(F_AND, helper_ids.arith.and);
+    let hr_or = imp_if!(F_OR, helper_ids.arith.or);
+    let hr_not = imp_if!(F_NOT, helper_ids.arith.not);
+    let hr_neg = imp_if!(F_NEG, helper_ids.arith.neg);
+    let hr_bit_and = imp_if!(F_BIT_AND, helper_ids.arith.bit_and);
+    let hr_bit_or = imp_if!(F_BIT_OR, helper_ids.arith.bit_or);
+    let hr_bit_xor = imp_if!(F_BIT_XOR, helper_ids.arith.bit_xor);
+    let hr_bit_not = imp_if!(F_BIT_NOT, helper_ids.arith.bit_not);
+    let hr_shl = imp_if!(F_SHL, helper_ids.arith.shl);
+    let hr_shr = imp_if!(F_SHR, helper_ids.arith.shr);
+    let hr_eq_str = imp_if!(F_EQ | F_NE, helper_ids.arith.eq_str);
+    let hr_add_str = imp_if!(F_ADD, helper_ids.arith.add_str);
+    let hr_to_str_u64 = imp_if!(F_TO_STR, helper_ids.arith.to_str_u64);
+    let hr_add_str_u64 = imp_if!(F_ADD, helper_ids.arith.add_str_u64);
+    let hr_str_concat = imp_if!(F_STR_CONCAT, helper_ids.str_concat);
+    let hr_to_str = imp_if!(F_TO_STR, helper_ids.to_str);
+    let hr_call = imp_if!(F_CALL, helper_ids.call);
+    let hr_call_mta = imp_if!(F_CALL, helper_ids.call_mta);
+    let hr_builtin = imp_if!(F_BUILTIN, helper_ids.builtin);
+    let hr_native_module = imp_if!(F_NATIVE_MODULE, helper_ids.native_module);
+    let hr_array_new = imp_if!(F_ARRAY_NEW, helper_ids.array_new);
+    let hr_array_new_lit = imp_if!(F_ARRAY_NEW_LIT, helper_ids.array_new_lit);
+    let hr_array_get = imp_if!(F_ARRAY_GET, helper_ids.array_get);
+    let hr_array_data_opt = imp_if!(F_ARRAY_GET | F_ARRAY_SET, helper_ids.array_data_opt);
+    let hr_array_data = hr_array_data_opt;
+    let hr_array_ref_data = imp_if!(F_ARRAY_GET, helper_ids.array_ref_data_opt);
+    let hr_array_set = imp_if!(F_ARRAY_SET, helper_ids.array_set);
+    let hr_array_len = imp_if!(F_ARRAY_LEN, helper_ids.array_len);
+    let hr_obj_new = imp_if!(F_OBJ_NEW, helper_ids.obj_new);
+    let hr_typeof = imp_if!(F_TYPEOF, helper_ids.typeof_op);
+    let hr_field_get = imp_if!(F_FIELD_GET, helper_ids.field_get);
+    let hr_field_set = imp_if!(F_FIELD_SET, helper_ids.field_set);
+    let hr_vcall = imp_if!(F_VCALL, helper_ids.vcall);
+    let hr_vcall_mta = imp_if!(F_VCALL, helper_ids.vcall_mta);
+    let hr_is_instance = imp_if!(F_IS_INSTANCE, helper_ids.is_instance);
+    let hr_as_cast = imp_if!(F_AS_CAST, helper_ids.as_cast);
+    let hr_static_get = imp_if!(F_STATIC_GET, helper_ids.static_get);
+    let hr_static_set = imp_if!(F_STATIC_SET, helper_ids.static_set);
+    let hr_struct_alloc = imp_if!(F_STRUCT_ALLOC, helper_ids.struct_alloc);
+    let hr_struct_copy = imp_if!(F_STRUCT_COPY, helper_ids.struct_copy);
+    let hr_struct_copy_dynamic = imp_if!(F_STRUCT_COPY_DYN, helper_ids.struct_copy_dynamic);
+    let hr_struct_field_get_prim = imp_if!(F_STRUCT_GET_PRIM, helper_ids.struct_field_get_prim);
+    let hr_struct_field_set_prim = imp_if!(F_STRUCT_SET_PRIM, helper_ids.struct_field_set_prim);
+    let hr_get_bool = imp_if!(F_GET_BOOL, helper_ids.get_bool);
+    let hr_throw = imp_if!(F_THROW, helper_ids.throw);
+    let hr_install_catch = imp_if!(F_EXCEPTIONS, helper_ids.install_catch);
+    let hr_install_local_catch = imp_if!(F_EXCEPTIONS, helper_ids.install_local_catch);
+    let hr_match_catch_type = imp_if!(F_EXCEPTIONS, helper_ids.match_catch_type);
+    let hr_fatal_pending = imp_if!(F_EXCEPTIONS, helper_ids.fatal_pending);
+    let hr_load_fn = imp_if!(F_LOAD_FN, helper_ids.load_fn);
+    let hr_mk_clos = imp_if!(F_MK_CLOS, helper_ids.mk_clos);
+    let hr_call_indirect = imp_if!(F_CALL_INDIRECT, helper_ids.call_indirect);
+    let hr_default_of = imp_if!(F_DEFAULT_OF, helper_ids.default_of);
+    let hr_method_type_arg = imp_if!(F_METHOD_TYPE_ARG, helper_ids.method_type_arg);
+    let hr_load_method_witness = imp_if!(F_LOAD_WITNESS, helper_ids.load_method_witness);
+    let hr_method_struct_alloc = imp_if!(F_METHOD_STRUCT, helper_ids.method_struct_alloc);
+    let hr_method_default = imp_if!(F_METHOD_DEFAULT, helper_ids.method_default);
+    let hr_convert = imp_if!(F_CONVERT, helper_ids.convert);
 
     emit_stack_check(&mut builder, ptr, layout, ctx_val, frame_val, hr_stack_overflow);
     emit_safepoint_check(&mut builder, layout, ctx_val, frame_val, hr_check_safepoint_slow);
@@ -249,7 +415,16 @@ pub(crate) fn translate_function(
         layout.jit_frame_regs_ptr_offset,
     );
 
-    let promoted = compute_promotable_regs(reg_types, func.max_reg as usize, blocks, insns, true);
+    let promoted = compute_promotable_regs(
+        reg_types,
+        func.max_reg as usize,
+        blocks,
+        insns,
+        call_sites,
+        vcall_sites,
+        aux_sites,
+        true,
+    );
     let any_promoted = promoted.iter().any(|&p| p);
     if debug_promote {
         let cnt = promoted.iter().filter(|&&p| p).count();
@@ -283,14 +458,15 @@ pub(crate) fn translate_function(
         reg_types,
         blocks,
         insns,
+        strs,
         exceptions,
         layout,
         ptr,
         frame_val,
         ctx_val,
         regs_base,
-        hr_array_data_opt,
-        hr_array_ref_data,
+        ((need & (F_ARRAY_GET | F_ARRAY_SET)) != 0).then_some(hr_array_data_opt),
+        ((need & F_ARRAY_GET) != 0).then_some(hr_array_ref_data),
         barrier.is_some(),
     );
 
@@ -356,6 +532,10 @@ pub(crate) fn translate_function(
             cache: &mut cache,
             func_name,
             reg_types,
+            call_sites,
+            vcall_sites,
+            aux_sites,
+            strs,
             layout,
             barrier,
             promoted: &promoted,
@@ -548,7 +728,7 @@ pub(crate) fn translate_function(
                     return Err(format!("JIT: unsupported baseline-only opcode in `{func_name}`"));
                 }
             }
-            if entry_mode == EntryMode::AsyncResume && is_suspend_builtin(instr) {
+            if entry_mode == EntryMode::AsyncResume && is_suspend_builtin(instr, aux_sites) {
                 let after_blk = resume_after_blocks[next_resume_site];
                 next_resume_site += 1;
                 cx.cache.flush(cx.builder, cx.regs_base);
@@ -562,13 +742,12 @@ pub(crate) fn translate_function(
     builder.seal_all_blocks();
     builder.finalize(jit.target_config());
 
-    jit.define_function(func_id, &mut ctx)
+    jit.define_function(func_id, ctx)
         .map_err(|e| format!("define {func_name}: {e}"))?;
     #[cfg(test)]
     {
         // The emitted buffer excludes backend veneer/GOT reservations and page padding.
         *body_len = ctx.compiled_code().unwrap().code_buffer().len();
     }
-    jit.clear_context(&mut ctx);
     Ok(resume_sites)
 }

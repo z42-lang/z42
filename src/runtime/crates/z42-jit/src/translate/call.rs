@@ -3,55 +3,48 @@
 use super::ctx::TxCtx;
 use super::*;
 use core::ffi::c_void;
-use z42_abi::ir::{AbiStr, IrInsn, AbiOpaqueSpan, AbiU32Span};
+use z42_abi::ir::{AbiOpaqueSpan, AbiStr, AbiU32Span, IrAuxSite, IrInsn};
 
 impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn tr_call(&mut self, instr: &IrInsn) -> Result<(), String> {
         match *instr {
-            IrInsn::Call {
-                dst,
-                func,
-                args,
-                mta,
-                method_id,
-                token_ptr,
-                linear_offset,
-                str_intrinsic,
-                direct_reader,
-                ..
-            } => {
-                let args_slice = unsafe { args.as_slice() };
-                if let Some(k) = self.str_intrinsic_of_call(str_intrinsic, mta, args_slice) {
+            IrInsn::Call { dst, site } => {
+                let cs = self.call_sites[site as usize];
+                let args_slice = unsafe { cs.args.as_slice() };
+                if let Some(k) = self.str_intrinsic_of_call(cs.str_intrinsic, cs.mta, args_slice) {
                     self.emit_str_intrinsic(k, dst, args_slice, true, |cx| {
                         cx.emit_call_helper(
                             dst,
-                            func,
-                            args,
-                            mta,
-                            method_id,
-                            token_ptr,
-                            linear_offset,
+                            cs.func,
+                            cs.args,
+                            cs.mta,
+                            cs.method_id,
+                            cs.token_ptr,
+                            cs.linear_offset,
                         );
                     });
                 } else {
                     self.emit_direct_field_read(
                         dst,
-                        func,
-                        args,
-                        mta,
-                        method_id,
-                        token_ptr,
-                        linear_offset,
-                        direct_reader,
+                        cs.func,
+                        cs.args,
+                        cs.mta,
+                        cs.method_id,
+                        cs.token_ptr,
+                        cs.linear_offset,
+                        cs.direct_reader,
                     );
                 }
             }
-            IrInsn::Builtin {
-                dst,
-                name,
-                args,
-                builtin_id,
-            } => {
+            IrInsn::Builtin { dst, site } => {
+                let IrAuxSite::Builtin {
+                    name,
+                    args,
+                    builtin_id,
+                } = self.aux_sites[site as usize]
+                else {
+                    return Err("tr_call: invalid Builtin site".to_string());
+                };
                 let name_str = unsafe { name.as_str() };
                 let args_slice = unsafe { args.as_slice() };
                 if (name_str == "__async_suspend" || name_str == "__sync_await")
@@ -118,13 +111,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
             }
-            IrInsn::CallNative {
-                dst,
-                module,
-                symbol,
-                args,
-                ..
-            } => {
+            IrInsn::CallNative { dst, site } => {
+                let IrAuxSite::CallNative {
+                    module,
+                    symbol,
+                    args,
+                    ..
+                } = self.aux_sites[site as usize]
+                else {
+                    return Err("tr_call: invalid CallNative site".to_string());
+                };
                 let d = self.ri(dst);
                 let (mp, ml) = self.span_val(module);
                 let (np, nl) = self.span_val(symbol);
@@ -143,12 +139,15 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.hr_check_safepoint_slow,
                 );
             }
-            IrInsn::LoadFn {
-                dst,
-                func,
-                baked_id,
-                token_ptr,
-            } => {
+            IrInsn::LoadFn { dst, site } => {
+                let IrAuxSite::LoadFn {
+                    func,
+                    baked_id,
+                    token_ptr,
+                } = self.aux_sites[site as usize]
+                else {
+                    return Err("tr_call: invalid LoadFn site".to_string());
+                };
                 if baked_id != self.layout.unresolved_token {
                     let addr = reg_addr(self.builder, self.regs_base, dst);
                     let v = self.builder.ins().iconst(types::I64, baked_id as i64);
@@ -165,13 +164,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.check(ret);
                 }
             }
-            IrInsn::MkClos {
-                dst,
-                fn_name,
-                captures,
-                baked_id,
-                token_ptr,
-            } => {
+            IrInsn::MkClos { dst, site } => {
+                let IrAuxSite::MkClos {
+                    fn_name,
+                    captures,
+                    baked_id,
+                    token_ptr,
+                } = self.aux_sites[site as usize]
+                else {
+                    return Err("tr_call: invalid MkClos site".to_string());
+                };
                 let d = self.ri(dst);
                 let bv = self.builder.ins().iconst(types::I32, baked_id as i64);
                 let (np, nl) = self.span_val(fn_name);
@@ -184,12 +186,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
             }
-            IrInsn::CallIndirect {
-                dst,
-                callee,
-                args,
-                linear_offset,
-            } => {
+            IrInsn::CallIndirect { dst, callee, site } => {
+                let IrAuxSite::CallIndirect {
+                    args,
+                    linear_offset,
+                } = self.aux_sites[site as usize]
+                else {
+                    return Err("tr_call: invalid CallIndirect site".to_string());
+                };
                 let d = self.ri(dst);
                 let c = self.ri(callee);
                 let (ap, al) = self.reg_span_val(args);

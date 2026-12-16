@@ -118,6 +118,7 @@ unsafe extern "C" fn struct_field_get_prim(
     root_type: AbiStr,
     path: AbiU16Span,
     kind: u8,
+    cache_ptr: *const c_void,
     out_val: *mut AbiValue,
 ) -> ComponentStatus {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
@@ -131,7 +132,15 @@ unsafe extern "C" fn struct_field_get_prim(
     };
     let path_slice = unsafe { path.as_slice() };
     let base_v = abi_to_val(base);
-    let offset = match structs::resolve_for_access(ctx, root, path_slice, &base_v, "StructFieldGetPrim") {
+    let cache = unsafe { cache_ptr.cast::<std::sync::atomic::AtomicU64>().as_ref() };
+    let offset = match structs::resolve_for_access_cached(
+        ctx,
+        root,
+        path_slice,
+        &base_v,
+        cache,
+        "StructFieldGetPrim",
+    ) {
         Ok(off) => off,
         Err(err) => return raise_op_error(ctx, ctx.module().map(|m| &**m), err.into()),
     };
@@ -150,6 +159,7 @@ unsafe extern "C" fn struct_field_set_prim(
     root_type: AbiStr,
     path: AbiU16Span,
     kind: u8,
+    cache_ptr: *const c_void,
     val: AbiValue,
 ) -> ComponentStatus {
     let Some(ctx) = (unsafe { vm_ref(thread) }) else {
@@ -161,7 +171,15 @@ unsafe extern "C" fn struct_field_set_prim(
     let path_slice = unsafe { path.as_slice() };
     let base_v = abi_to_val(base);
     let val_v = abi_to_val(val);
-    let offset = match structs::resolve_for_access(ctx, root, path_slice, &base_v, "StructFieldSetPrim") {
+    let cache = unsafe { cache_ptr.cast::<std::sync::atomic::AtomicU64>().as_ref() };
+    let offset = match structs::resolve_for_access_cached(
+        ctx,
+        root,
+        path_slice,
+        &base_v,
+        cache,
+        "StructFieldSetPrim",
+    ) {
         Ok(off) => off,
         Err(err) => return raise_op_error(ctx, ctx.module().map(|m| &**m), err.into()),
     };

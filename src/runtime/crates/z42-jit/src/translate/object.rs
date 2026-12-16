@@ -3,21 +3,24 @@
 use super::ctx::TxCtx;
 use super::*;
 use core::ffi::c_void;
-use z42_abi::ir::{AbiStr, IrInsn, AbiOpaqueSpan, AbiU32Span};
+use z42_abi::ir::{AbiOpaqueSpan, AbiStr, AbiU32Span, IrAuxSite, IrInsn};
 
 impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn tr_object(&mut self, instr: &IrInsn) -> Result<(), String> {
         match *instr {
-            IrInsn::ObjNew {
-                dst,
-                class_name,
-                ctor_name,
-                args,
-                object_args_raw,
-                site_ptr,
-                ctor_known,
-                ..
-            } => {
+            IrInsn::ObjNew { dst, site } => {
+                let IrAuxSite::ObjNew {
+                    class_name,
+                    ctor_name,
+                    args,
+                    object_args_raw,
+                    site_ptr,
+                    ctor_known,
+                    ..
+                } = self.aux_sites[site as usize]
+                else {
+                    return Err("tr_object: invalid ObjNew site".to_string());
+                };
                 let d = self.ri(dst);
                 let (cp, cl) = self.span_val(class_name);
                 let (kp, kl) = self.span_val(ctor_name);
@@ -45,11 +48,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
             }
-            IrInsn::Typeof {
-                dst,
-                type_name,
-                type_args,
-            } => {
+            IrInsn::Typeof { dst, site } => {
+                let IrAuxSite::Typeof {
+                    type_name,
+                    type_args,
+                } = self.aux_sites[site as usize]
+                else {
+                    return Err("tr_object: invalid Typeof site".to_string());
+                };
                 let d = self.ri(dst);
                 let (np, nl) = self.span_val(type_name);
                 let (tap, tac) = self.opaque_span_val(type_args);
@@ -61,54 +67,62 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             IrInsn::FieldGet {
                 dst,
                 obj,
-                field_name,
                 ic_ptr,
-            } => self.emit_field_get(dst, obj, field_name, ic_ptr),
+                name_idx,
+            } => {
+                let field_name = self.strs[name_idx as usize];
+                self.emit_field_get(dst, obj, field_name, ic_ptr);
+            }
             IrInsn::FieldSet {
                 obj,
                 val,
-                field_name,
                 ic_ptr,
-            } => self.emit_field_set(obj, val, field_name, ic_ptr),
-            IrInsn::VCall {
-                dst,
-                obj,
-                method,
-                args,
-                mta,
-                ic_ptr,
-                field_reader_entry_ptr,
-                linear_offset,
-                str_intrinsic,
-                ..
+                name_idx,
             } => {
-                let args_slice = unsafe { args.as_slice() };
-                if let Some(k) = self.str_intrinsic_of_vcall(str_intrinsic, obj, mta, args_slice) {
+                let field_name = self.strs[name_idx as usize];
+                self.emit_field_set(obj, val, field_name, ic_ptr);
+            }
+            IrInsn::VCall { dst, obj, site } => {
+                let vs = self.vcall_sites[site as usize];
+                let args_slice = unsafe { vs.args.as_slice() };
+                if let Some(k) =
+                    self.str_intrinsic_of_vcall(vs.str_intrinsic, obj, vs.mta, args_slice)
+                {
                     let mut recv_args: Vec<u32> = Vec::with_capacity(args_slice.len() + 1);
                     recv_args.push(obj);
                     recv_args.extend_from_slice(args_slice);
                     self.emit_str_intrinsic(k, dst, &recv_args, false, |cx| {
-                        cx.emit_vcall_helper(dst, obj, method, args, mta, ic_ptr, linear_offset);
+                        cx.emit_vcall_helper(
+                            dst,
+                            obj,
+                            vs.method,
+                            vs.args,
+                            vs.mta,
+                            vs.ic_ptr,
+                            vs.linear_offset,
+                        );
                     });
                 } else {
                     self.emit_virtual_field_read(
                         dst,
                         obj,
-                        method,
-                        args,
-                        mta,
-                        ic_ptr,
-                        field_reader_entry_ptr,
-                        linear_offset,
+                        vs.method,
+                        vs.args,
+                        vs.mta,
+                        vs.ic_ptr,
+                        vs.field_reader_entry_ptr,
+                        vs.linear_offset,
                     );
                 }
             }
-            IrInsn::IsInstance {
-                dst,
-                obj,
-                class_name,
-                type_key_ptr,
-            } => {
+            IrInsn::IsInstance { dst, obj, site } => {
+                let IrAuxSite::TypeCheck {
+                    class_name,
+                    type_key_ptr,
+                } = self.aux_sites[site as usize]
+                else {
+                    return Err("tr_object: invalid IsInstance site".to_string());
+                };
                 let d = self.ri(dst);
                 let o = self.ri(obj);
                 let (cp, cl) = self.span_val(class_name);
@@ -118,12 +132,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     &[self.frame_val, self.ctx_val, d, o, cp, cl, kp],
                 );
             }
-            IrInsn::AsCast {
-                dst,
-                obj,
-                class_name,
-                type_key_ptr,
-            } => {
+            IrInsn::AsCast { dst, obj, site } => {
+                let IrAuxSite::TypeCheck {
+                    class_name,
+                    type_key_ptr,
+                } = self.aux_sites[site as usize]
+                else {
+                    return Err("tr_object: invalid AsCast site".to_string());
+                };
                 let d = self.ri(dst);
                 let o = self.ri(obj);
                 let (cp, cl) = self.span_val(class_name);
@@ -137,20 +153,32 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
             IrInsn::StaticGet {
                 dst,
-                field,
-                field_id,
+                site,
                 cell_ptr,
                 epoch_ptr,
-                ..
-            } => self.emit_static_get(dst, field, field_id, cell_ptr, epoch_ptr),
+            } => {
+                let IrAuxSite::StaticField {
+                    field, field_id, ..
+                } = self.aux_sites[site as usize]
+                else {
+                    return Err("tr_object: invalid StaticGet site".to_string());
+                };
+                self.emit_static_get(dst, field, field_id, cell_ptr, epoch_ptr);
+            }
             IrInsn::StaticSet {
                 val,
-                field,
-                field_id,
+                site,
                 cell_ptr,
                 epoch_ptr,
-                ..
-            } => self.emit_static_set(val, field, field_id, cell_ptr, epoch_ptr),
+            } => {
+                let IrAuxSite::StaticField {
+                    field, field_id, ..
+                } = self.aux_sites[site as usize]
+                else {
+                    return Err("tr_object: invalid StaticSet site".to_string());
+                };
+                self.emit_static_set(val, field, field_id, cell_ptr, epoch_ptr);
+            }
             _ => return Err("tr_object: unexpected opcode in category dispatch".to_string()),
         }
         Ok(())

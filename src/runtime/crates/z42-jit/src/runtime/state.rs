@@ -609,11 +609,13 @@ fn compile_under_lock(
         ir: IrFunction::EMPTY,
     };
     let st = unsafe { (services.dispatch.lower_for_jit)(ctx, module, func, &mut lowered) };
-    if st != ComponentStatus::OK || lowered.handle.is_null() {
+    if st != ComponentStatus::OK {
         return Err(format!("lower_for_jit failed: status {}", st.0));
     }
     let res = compiler.compile_fn(&lowered.ir, osr_entry);
-    unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
+    if !lowered.handle.is_null() {
+        unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
+    }
     res
 }
 
@@ -629,11 +631,13 @@ fn compile_resume_under_lock(
         ir: IrFunction::EMPTY,
     };
     let st = unsafe { (services.dispatch.lower_for_jit)(ctx, module, func, &mut lowered) };
-    if st != ComponentStatus::OK || lowered.handle.is_null() {
+    if st != ComponentStatus::OK {
         return Err(format!("lower_for_jit failed: status {}", st.0));
     }
     let res = compiler.compile_resume_fn(&lowered.ir);
-    unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
+    if !lowered.handle.is_null() {
+        unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
+    }
     res
 }
 

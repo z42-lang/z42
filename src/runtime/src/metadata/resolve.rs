@@ -31,7 +31,7 @@
 
 use crate::object::tokens::UNRESOLVED;
 use crate::metadata::Function;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, AtomicU64};
 
 /// Per-function lazy-init cache populated by `resolve_module`. Stored on
 /// `Function.resolved: OnceLock<ResolvedTokens>`.
@@ -80,6 +80,8 @@ pub struct ResolvedTokens {
     pub field_ic: Vec<FieldIc>,
     /// `StaticGet` / `StaticSet` sites: cached `StaticFieldId`.
     pub static_field_tokens: Vec<AtomicU32>,
+    /// `StructFieldGetPrim` / `StructFieldSetPrim` sites: cached resolved byte offset + space bit.
+    pub struct_field_ic: Vec<AtomicU64>,
     /// `(block_idx, instr_idx) → site_idx` mapping. Outer Vec indexed by
     /// `block_idx`, inner Vec by `instr_idx`. Stores the appropriate
     /// per-kind site index for the instruction at that location, or
@@ -171,6 +173,7 @@ pub fn resolve_function_tokens(
         // One entry per `VCall` site: whether its key is a template.
         let mut vcall_template_sites: Vec<bool> = Vec::new();
         let mut field_site_count:    u32 = 0;
+        let mut struct_field_count:  u32 = 0;
 
         let mut site_index: Vec<Vec<u32>> = Vec::with_capacity(func.blocks.len());
 
@@ -229,6 +232,11 @@ pub fn resolve_function_tokens(
                     Instruction::StaticSet(insn) => {
                         let s = static_site_names.len() as u32;
                         static_site_names.push(insn.field.clone());
+                        s
+                    }
+                    Instruction::StructFieldGetPrim(_) | Instruction::StructFieldSetPrim(_) => {
+                        let s = struct_field_count;
+                        struct_field_count += 1;
                         s
                     }
                     _ => UNRESOLVED, // non-token-bearing instruction
@@ -317,6 +325,8 @@ pub fn resolve_function_tokens(
             .map(|template| if template { VCallIc::for_template_site() } else { VCallIc::default() })
             .collect();
         let field_ic: Vec<FieldIc> = (0..field_site_count).map(|_| FieldIc::default()).collect();
+        let struct_field_ic: Vec<AtomicU64> =
+            (0..struct_field_count).map(|_| AtomicU64::new(0)).collect();
 
         // Static fields: lazy allocate through the VmContext so cross-zpkg
         // ordering doesn't matter. Resolution is "always succeed" — if the
@@ -351,6 +361,7 @@ pub fn resolve_function_tokens(
             vcall_ic,
             field_ic,
             static_field_tokens,
+            struct_field_ic,
             site_index,
         };
 

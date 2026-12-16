@@ -74,6 +74,7 @@ pub struct StructService {
         root_type: AbiStr,
         path: AbiU16Span,
         kind: u8,
+        cache_ptr: *const c_void,
         out_val: *mut AbiValue,
     ) -> ComponentStatus,
     pub struct_field_set_prim: unsafe extern "C" fn(
@@ -82,6 +83,7 @@ pub struct StructService {
         root_type: AbiStr,
         path: AbiU16Span,
         kind: u8,
+        cache_ptr: *const c_void,
         val: AbiValue,
     ) -> ComponentStatus,
     pub box_struct_slot: unsafe extern "C" fn(
@@ -104,6 +106,6 @@ pub struct StructService {
 }
 unsafe impl ComponentInterface for StructService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.struc.v1");
-    const VERSION: u32 = 3;
+    const VERSION: u32 = 4;
 }
 

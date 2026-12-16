@@ -185,8 +185,8 @@ pub(crate) fn declare_imports(jit: &mut JITModule) -> Result<HelperIds, String> 
         struct_alloc: decl!("jit_struct_alloc", [ptr, ptr, i32t, ptr, i64t, i32t, ptr], []),
         struct_copy: decl!("jit_struct_copy", [ptr, ptr, i32t, i32t, i32t], [i8t]),
         struct_copy_dynamic: decl!("jit_struct_copy_dynamic", [ptr, ptr, i32t, i32t], [i8t]),
-        struct_field_get_prim: decl!("jit_struct_field_get_prim", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, i8t], [i8t]),
-        struct_field_set_prim: decl!("jit_struct_field_set_prim", [ptr, ptr, i32t, ptr, i64t, ptr, i64t, i8t, i32t], [i8t]),
+        struct_field_get_prim: decl!("jit_struct_field_get_prim", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, i8t, ptr], [i8t]),
+        struct_field_set_prim: decl!("jit_struct_field_set_prim", [ptr, ptr, i32t, ptr, i64t, ptr, i64t, i8t, ptr, i32t], [i8t]),
     })
 }
 

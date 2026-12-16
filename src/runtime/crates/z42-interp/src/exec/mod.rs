@@ -704,14 +704,32 @@ unsafe fn take_branch<const DEBUG: bool>(
 ) -> Option<AbiExecOutcome> {
     if target <= *block_idx {
         unsafe { engine.services.check_safepoint(thread) };
-        if !DEBUG && unsafe { engine.services.has_optimizing_engine(thread) } {
-            if let Some(outcome) = unsafe { try_osr_cold(engine, thread, plan, frame, target) } {
-                return Some(outcome);
+        if !DEBUG && frame.osr_threshold != 0 {
+            if frame.osr_threshold == crate::runtime::frame::OSR_THRESHOLD_UNSET {
+                frame.osr_threshold = unsafe { init_osr_threshold_cold(engine, thread) };
+            }
+            if frame.osr_threshold != 0 {
+                frame.back_edge_count = frame.back_edge_count.wrapping_add(1);
+                if frame.back_edge_count == frame.osr_threshold {
+                    if let Some(outcome) = unsafe { try_osr_cold(engine, thread, plan, frame, target) } {
+                        return Some(outcome);
+                    }
+                    frame.osr_threshold = 0;
+                }
             }
         }
     }
     *block_idx = target;
     None
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn init_osr_threshold_cold(engine: &BaselineEngine, thread: ThreadHandle) -> u32 {
+    if !unsafe { engine.services.has_optimizing_engine(thread) } {
+        return 0;
+    }
+    unsafe { (engine.services.dispatch.tier_osr_threshold)(thread) }
 }
 
 #[cold]
@@ -723,14 +741,6 @@ unsafe fn try_osr_cold(
     frame: &mut InterpFrame,
     loop_header: usize,
 ) -> Option<AbiExecOutcome> {
-    let threshold = unsafe { (engine.services.dispatch.tier_osr_threshold)(thread) };
-    if threshold == 0 {
-        return None;
-    }
-    frame.back_edge_count = frame.back_edge_count.wrapping_add(1);
-    if frame.back_edge_count != threshold {
-        return None;
-    }
     let state = AbiOsrState {
         regs_ptr: frame.regs().as_ptr(),
         regs_len: frame.regs().len(),

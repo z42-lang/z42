@@ -1,6 +1,8 @@
 //! Per-VM lazy Cranelift compiler instance owned across [`z42_abi::component::JitCompilerApi`].
 
 use cranelift_codegen::ir::{types, AbiParam};
+use cranelift_codegen::Context;
+use cranelift_frontend::FunctionBuilderContext;
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, Module as CraneliftModule};
 use z42_abi::layout::{HelperSymbol, VmLayout};
@@ -14,6 +16,8 @@ pub(crate) struct LazyCompiler {
     jit: std::mem::ManuallyDrop<JITModule>,
     helper_ids: HelperIds,
     layout: VmLayout,
+    codegen_ctx: Context,
+    fb_ctx: FunctionBuilderContext,
     profile: bool,
     debug_promote: bool,
     #[cfg(test)]
@@ -48,7 +52,13 @@ impl LazyCompiler {
             )
             .map_err(|e| format!("cranelift setting enable_verifier: {e}"))?;
         flags
-            .set("preserve_frame_pointers", "true")
+            .set("opt_level", "none")
+            .map_err(|e| format!("cranelift setting opt_level: {e}"))?;
+        flags
+            .set(
+                "preserve_frame_pointers",
+                if config.profile != 0 { "true" } else { "false" },
+            )
             .map_err(|e| format!("cranelift setting preserve_frame_pointers: {e}"))?;
         let isa = cranelift_native::builder()
             .map_err(|e| format!("native ISA unavailable: {e}"))?
@@ -63,6 +73,8 @@ impl LazyCompiler {
             jit: std::mem::ManuallyDrop::new(jit),
             helper_ids,
             layout,
+            codegen_ctx: Context::new(),
+            fb_ctx: FunctionBuilderContext::new(),
             profile: config.profile != 0,
             debug_promote: config.debug_promote != 0,
             #[cfg(test)]
@@ -108,8 +120,10 @@ impl LazyCompiler {
         };
         #[cfg(test)]
         let mut body_len = 0;
-        let _ = translate::translate_function(
+        let res = translate::translate_function(
             &mut self.jit,
+            &mut self.codegen_ctx,
+            &mut self.fb_ctx,
             &self.helper_ids,
             &self.layout,
             func,
@@ -118,7 +132,9 @@ impl LazyCompiler {
             self.debug_promote,
             #[cfg(test)]
             &mut body_len,
-        )?;
+        );
+        self.jit.clear_context(&mut self.codegen_ctx);
+        let _ = res?;
         self.jit
             .finalize_definitions()
             .map_err(|e| format!("finalize {sym_name}: {e}"))?;
@@ -153,8 +169,10 @@ impl LazyCompiler {
 
         #[cfg(test)]
         let mut body_len = 0;
-        let sites = translate::translate_function(
+        let res = translate::translate_function(
             &mut self.jit,
+            &mut self.codegen_ctx,
+            &mut self.fb_ctx,
             &self.helper_ids,
             &self.layout,
             func,
@@ -163,7 +181,9 @@ impl LazyCompiler {
             self.debug_promote,
             #[cfg(test)]
             &mut body_len,
-        )?;
+        );
+        self.jit.clear_context(&mut self.codegen_ctx);
+        let sites = res?;
         self.jit
             .finalize_definitions()
             .map_err(|e| format!("finalize {sym_name}: {e}"))?;

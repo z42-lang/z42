@@ -19,6 +19,9 @@ pub struct MetadataState {
     pub strings: Arc<StrTable>,
     pub reflection_types: Box<super::reflection::ReflectionTypes>,
     pub(crate) reflection_members: super::reflection::ReflectionMembers,
+    /// Per-VM fallback cache for lowered IR when a shared `Module` already carries another VM's
+    /// `Function::lowered_ir` slot. Entries live as long as `VmCore` and hold VM-scoped pointers.
+    shared_ir: parking_lot::Mutex<rustc_hash::FxHashMap<usize, Box<super::lowered_ir::CachedIrFunction>>>,
 }
 
 impl MetadataState {
@@ -34,7 +37,18 @@ impl MetadataState {
             module, funcs, types, strings,
             reflection_types: Box::default(),
             reflection_members: Default::default(),
+            shared_ir: Default::default(),
         }
+    }
+
+    /// Return a VM-owned `*const IrFunction` for a function belonging to a cross-VM shared module.
+    pub(crate) fn get_or_insert_shared_ir(
+        &self,
+        func_key: usize,
+        build: impl FnOnce() -> Box<super::lowered_ir::CachedIrFunction>,
+    ) -> *const z42_abi::ir::IrFunction {
+        let mut map = self.shared_ir.lock();
+        map.entry(func_key).or_insert_with(build).ir_ptr()
     }
 }
 
