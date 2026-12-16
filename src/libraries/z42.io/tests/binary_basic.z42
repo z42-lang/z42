@@ -5,82 +5,82 @@ using Std.IO.Binary;
 using Std.Harness;
 
 [Test]
-void test_byte_round_trip() {
+async void test_byte_round_trip() {
     var w = new BinaryWriter();
-    w.WriteByte(0);
-    w.WriteByte(127);
-    w.WriteByte(255);
+    await w.WriteByte(0);
+    await w.WriteByte(127);
+    await w.WriteByte(255);
     byte[] buf = w.ToArray();
     Assert.Equal(3, buf.Length);
 
     var r = new BinaryReader(buf);
-    Assert.Equal(0,   r.ReadByte());
-    Assert.Equal(127, r.ReadByte());
-    Assert.Equal(255, r.ReadByte());
+    Assert.Equal(0,   await r.ReadByte());
+    Assert.Equal(127, await r.ReadByte());
+    Assert.Equal(255, await r.ReadByte());
     Assert.True(r.EndOfStream());
 }
 
 [Test]
-void test_int16_le_round_trip() {
+async void test_int16_le_round_trip() {
     var w = new BinaryWriter();
-    w.WriteInt16LE(0);
-    w.WriteInt16LE(1);
-    w.WriteInt16LE(32767);
-    w.WriteInt16LE(-1);
-    w.WriteInt16LE(-32768);
+    await w.WriteInt16LE(0);
+    await w.WriteInt16LE(1);
+    await w.WriteInt16LE(32767);
+    await w.WriteInt16LE(-1);
+    await w.WriteInt16LE(-32768);
 
     var r = new BinaryReader(w.ToArray());
-    Assert.Equal(0,      r.ReadInt16LE());
-    Assert.Equal(1,      r.ReadInt16LE());
-    Assert.Equal(32767,  r.ReadInt16LE());
-    Assert.Equal(-1,     r.ReadInt16LE());
-    Assert.Equal(-32768, r.ReadInt16LE());
+    Assert.Equal(0,      await r.ReadInt16LE());
+    Assert.Equal(1,      await r.ReadInt16LE());
+    Assert.Equal(32767,  await r.ReadInt16LE());
+    Assert.Equal(-1,     await r.ReadInt16LE());
+    Assert.Equal(-32768, await r.ReadInt16LE());
 }
 
 [Test]
-void test_int16_be_byte_order() {
+async void test_int16_be_byte_order() {
     var w = new BinaryWriter();
-    w.WriteInt16BE(0x1234);     // BE → bytes [0x12, 0x34]
+    await w.WriteInt16BE(0x1234);     // BE → bytes [0x12, 0x34]
     byte[] buf = w.ToArray();
     Assert.Equal(2,    buf.Length);
     Assert.Equal(0x12, (int)buf[0]);
     Assert.Equal(0x34, (int)buf[1]);
 
     var r = new BinaryReader(buf);
-    Assert.Equal(0x1234, r.ReadInt16BE());
+    Assert.Equal(0x1234, await r.ReadInt16BE());
 }
 
 [Test]
-void test_int16_le_byte_order() {
+async void test_int16_le_byte_order() {
     var w = new BinaryWriter();
-    w.WriteInt16LE(0x1234);     // LE → bytes [0x34, 0x12]
+    await w.WriteInt16LE(0x1234);     // LE → bytes [0x34, 0x12]
     byte[] buf = w.ToArray();
     Assert.Equal(0x34, (int)buf[0]);
     Assert.Equal(0x12, (int)buf[1]);
 }
 
 [Test]
-void test_int32_round_trip() {
+async void test_int32_round_trip() {
     var w = new BinaryWriter();
-    w.WriteInt32LE(0);
-    w.WriteInt32LE(2147483647);     // i32::MAX
-    w.WriteInt32LE(-2147483647);    // i32::MIN+1 (parser limit on bare -2^31 lit)
-    w.WriteInt32BE(2147483647);
-    w.WriteInt32BE(-2147483647);
+    await w.WriteInt32LE(0);
+    await w.WriteInt32LE(2147483647);     // i32::MAX
+    await w.WriteInt32LE(-2147483647);    // i32::MIN+1 (parser limit on bare -2^31 lit)
+    await w.WriteInt32BE(2147483647);
+    await w.WriteInt32BE(-2147483647);
 
     var r = new BinaryReader(w.ToArray());
-    Assert.Equal(0,           r.ReadInt32LE());
-    Assert.Equal(2147483647,  r.ReadInt32LE());
-    Assert.Equal(-2147483647, r.ReadInt32LE());
-    Assert.Equal(2147483647,  r.ReadInt32BE());
-    Assert.Equal(-2147483647, r.ReadInt32BE());
+    Assert.Equal(0,           await r.ReadInt32LE());
+    Assert.Equal(2147483647,  await r.ReadInt32LE());
+    Assert.Equal(-2147483647, await r.ReadInt32LE());
+    Assert.Equal(2147483647,  await r.ReadInt32BE());
+    Assert.Equal(-2147483647, await r.ReadInt32BE());
 }
 
 [Test]
-void test_int32_byte_order() {
+async void test_int32_byte_order() {
     var w = new BinaryWriter();
-    w.WriteInt32BE(0x01020304);     // BE → [01, 02, 03, 04]
-    w.WriteInt32LE(0x01020304);     // LE → [04, 03, 02, 01]
+    await w.WriteInt32BE(0x01020304);     // BE → [01, 02, 03, 04]
+    await w.WriteInt32LE(0x01020304);     // LE → [04, 03, 02, 01]
     byte[] buf = w.ToArray();
     Assert.Equal(0x01, (int)buf[0]);
     Assert.Equal(0x02, (int)buf[1]);
@@ -93,26 +93,26 @@ void test_int32_byte_order() {
 }
 
 [Test]
-void test_int64_round_trip() {
+async void test_int64_round_trip() {
     var w = new BinaryWriter();
-    w.WriteInt64LE(0L);
-    w.WriteInt64LE(9223372036854775807L);     // i64::MAX
-    w.WriteInt64LE(-9223372036854775807L);    // i64::MIN
-    w.WriteInt64BE(9223372036854775807L);
-    w.WriteInt64BE(-9223372036854775807L);
+    await w.WriteInt64LE(0L);
+    await w.WriteInt64LE(9223372036854775807L);     // i64::MAX
+    await w.WriteInt64LE(-9223372036854775807L);    // i64::MIN
+    await w.WriteInt64BE(9223372036854775807L);
+    await w.WriteInt64BE(-9223372036854775807L);
 
     var r = new BinaryReader(w.ToArray());
-    Assert.Equal(0L,                    r.ReadInt64LE());
-    Assert.Equal(9223372036854775807L,  r.ReadInt64LE());
-    Assert.Equal(-9223372036854775807L, r.ReadInt64LE());
-    Assert.Equal(9223372036854775807L,  r.ReadInt64BE());
-    Assert.Equal(-9223372036854775807L, r.ReadInt64BE());
+    Assert.Equal(0L,                    await r.ReadInt64LE());
+    Assert.Equal(9223372036854775807L,  await r.ReadInt64LE());
+    Assert.Equal(-9223372036854775807L, await r.ReadInt64LE());
+    Assert.Equal(9223372036854775807L,  await r.ReadInt64BE());
+    Assert.Equal(-9223372036854775807L, await r.ReadInt64BE());
 }
 
 [Test]
-void test_int64_byte_order() {
+async void test_int64_byte_order() {
     var w = new BinaryWriter();
-    w.WriteInt64BE(0x0102030405060708L);
+    await w.WriteInt64BE(0x0102030405060708L);
     byte[] buf = w.ToArray();
     Assert.Equal(0x01, (int)buf[0]);
     Assert.Equal(0x02, (int)buf[1]);
@@ -125,7 +125,7 @@ void test_int64_byte_order() {
 }
 
 [Test]
-void test_cursor_position_and_seek() {
+async void test_cursor_position_and_seek() {
     byte[] data = new byte[10];
     int i = 0;
     while (i < 10) { data[i] = (byte)i; i = i + 1; }
@@ -136,27 +136,27 @@ void test_cursor_position_and_seek() {
 
     r.Skip(3);
     Assert.Equal(3, r.GetPosition());
-    Assert.Equal(3, r.ReadByte());
+    Assert.Equal(3, await r.ReadByte());
     Assert.Equal(4, r.GetPosition());
 
     r.Seek(8);
-    Assert.Equal(8, r.ReadByte());
-    Assert.Equal(9, r.ReadByte());
+    Assert.Equal(8, await r.ReadByte());
+    Assert.Equal(9, await r.ReadByte());
     Assert.True(r.EndOfStream());
 }
 
 [Test]
-void test_mixed_types_stream() {
+async void test_mixed_types_stream() {
     var w = new BinaryWriter();
-    w.WriteInt32LE(42);
-    w.WriteByte(7);
-    w.WriteInt16BE(-1000);
-    w.WriteInt64LE(123456789012345L);
+    await w.WriteInt32LE(42);
+    await w.WriteByte(7);
+    await w.WriteInt16BE(-1000);
+    await w.WriteInt64LE(123456789012345L);
 
     var r = new BinaryReader(w.ToArray());
-    Assert.Equal(42,                r.ReadInt32LE());
-    Assert.Equal(7,                 r.ReadByte());
-    Assert.Equal(-1000,             r.ReadInt16BE());
-    Assert.Equal(123456789012345L,  r.ReadInt64LE());
+    Assert.Equal(42,                await r.ReadInt32LE());
+    Assert.Equal(7,                 await r.ReadByte());
+    Assert.Equal(-1000,             await r.ReadInt16BE());
+    Assert.Equal(123456789012345L,  await r.ReadInt64LE());
     Assert.True(r.EndOfStream());
 }

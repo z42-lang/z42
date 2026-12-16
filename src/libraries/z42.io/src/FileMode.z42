@@ -8,4 +8,6 @@ public static class FileMode {
     public static int Write  = 1;
     /// 不存在则创建，写入永远落在文件末尾。
     public static int Append = 2;
+    /// 以读写模式打开文件，不存在则创建，不截断既有内容。
+    public static int ReadWrite = 3;
 }

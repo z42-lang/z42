@@ -1,9 +1,8 @@
 using Std.IO;
-using Std.Threading;
 
 async string RoundTrip(string path) {
-    await AsyncFile.WriteAllText(path, "hello z42");
-    return await AsyncFile.ReadAllText(path);
+    await FileStream.WriteAllText(path, "hello z42");
+    return await FileStream.ReadAllText(path);
 }
 
 void Main() {

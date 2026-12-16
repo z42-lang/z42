@@ -44,7 +44,7 @@ public sealed class CompressionDecoderStream : Stream {
     // ── Read ─────────────────────────────────────────────────────────────
 
     /// 从解码流读至多 `count` 字节明文到 `buffer[offset..]`，返回实际读到的字节数。
-    override int Read(byte[] buffer, int offset, int count) {
+    override async int Read(byte[] buffer, int offset, int count) {
         if (this._closed) {
             throw new InvalidOperationException("CompressionDecoderStream: stream is closed");
         }
@@ -66,7 +66,7 @@ public sealed class CompressionDecoderStream : Stream {
                 this._finished = true;
             } else {
                 byte[] chunk = new byte[chunkSize];
-                int nRead = this._src.Read(chunk, 0, chunkSize);
+                int nRead = await this._src.Read(chunk, 0, chunkSize);
                 if (nRead <= 0) {
                     this._srcEof = true;   // next loop iteration finishes
                 } else {
@@ -74,8 +74,7 @@ public sealed class CompressionDecoderStream : Stream {
                     byte[] fed = chunk;
                     if (nRead < chunkSize) {
                         fed = new byte[nRead];
-                        int j = 0;
-                        while (j < nRead) { fed[j] = chunk[j]; j = j + 1; }
+                        Array.CopyRange(chunk, 0, fed, 0, nRead);
                     }
                     this._outBuf = CompressionDecoderStream._CompressorFeed(this._slotId, fed);
                     this._outPos = 0;
@@ -89,11 +88,7 @@ public sealed class CompressionDecoderStream : Stream {
         if (available <= 0) { return 0; }   // EOF: finished and buffer drained
         int n = count;
         if (n > available) { n = available; }
-        int i = 0;
-        while (i < n) {
-            buffer[offset + i] = this._outBuf[this._outPos + i];
-            i = i + 1;
-        }
+        Array.CopyRange(this._outBuf, this._outPos, buffer, offset, n);
         this._outPos = this._outPos + n;
         return n;
     }

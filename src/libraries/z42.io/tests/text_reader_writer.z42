@@ -45,77 +45,77 @@ public class _StringTextWriter : TextWriter {
 // ── TextReader: ReadLineBase / ReadToEndBase / ReadBufferBase ───────────
 
 [Test]
-void test_textreader_readlinebase_splits_lf() {
+async void test_textreader_readlinebase_splits_lf() {
     var r = new _StringTextReader("alpha\nbeta\ngamma");
-    Assert.Equal("alpha", r.ReadLineBase());
-    Assert.Equal("beta",  r.ReadLineBase());
-    Assert.Equal("gamma", r.ReadLineBase());
-    Assert.True(r.ReadLineBase() == null);   // EOF
+    Assert.Equal("alpha", await r.ReadLineBase());
+    Assert.Equal("beta",  await r.ReadLineBase());
+    Assert.Equal("gamma", await r.ReadLineBase());
+    Assert.True(await r.ReadLineBase() == null);   // EOF
 }
 
 [Test]
-void test_textreader_readlinebase_handles_crlf() {
+async void test_textreader_readlinebase_handles_crlf() {
     var r = new _StringTextReader("alpha\r\nbeta\r\n");
-    Assert.Equal("alpha", r.ReadLineBase());
-    Assert.Equal("beta",  r.ReadLineBase());
-    Assert.True(r.ReadLineBase() == null);
+    Assert.Equal("alpha", await r.ReadLineBase());
+    Assert.Equal("beta",  await r.ReadLineBase());
+    Assert.True(await r.ReadLineBase() == null);
 }
 
 [Test]
-void test_textreader_readlinebase_handles_lone_cr() {
+async void test_textreader_readlinebase_handles_lone_cr() {
     var r = new _StringTextReader("alpha\rbeta");
-    Assert.Equal("alpha", r.ReadLineBase());
-    Assert.Equal("beta",  r.ReadLineBase());
-    Assert.True(r.ReadLineBase() == null);
+    Assert.Equal("alpha", await r.ReadLineBase());
+    Assert.Equal("beta",  await r.ReadLineBase());
+    Assert.True(await r.ReadLineBase() == null);
 }
 
 [Test]
-void test_textreader_readlinebase_empty_blank_lines() {
+async void test_textreader_readlinebase_empty_blank_lines() {
     var r = new _StringTextReader("\n\nx\n");
-    Assert.Equal("",  r.ReadLineBase());
-    Assert.Equal("",  r.ReadLineBase());
-    Assert.Equal("x", r.ReadLineBase());
-    Assert.True(r.ReadLineBase() == null);
+    Assert.Equal("",  await r.ReadLineBase());
+    Assert.Equal("",  await r.ReadLineBase());
+    Assert.Equal("x", await r.ReadLineBase());
+    Assert.True(await r.ReadLineBase() == null);
 }
 
 [Test]
-void test_textreader_readlinebase_no_trailing_newline_returns_tail() {
+async void test_textreader_readlinebase_no_trailing_newline_returns_tail() {
     var r = new _StringTextReader("only line, no newline");
-    Assert.Equal("only line, no newline", r.ReadLineBase());
-    Assert.True(r.ReadLineBase() == null);
+    Assert.Equal("only line, no newline", await r.ReadLineBase());
+    Assert.True(await r.ReadLineBase() == null);
 }
 
 [Test]
-void test_textreader_readtoendbase_drains_remainder() {
+async void test_textreader_readtoendbase_drains_remainder() {
     var r = new _StringTextReader("hello world");
-    Assert.Equal("hello world", r.ReadToEndBase());
-    Assert.Equal("", r.ReadToEndBase());   // already drained
+    Assert.Equal("hello world", await r.ReadToEndBase());
+    Assert.Equal("", await r.ReadToEndBase());   // already drained
 }
 
 [Test]
-void test_textreader_readbufferbase_partial_then_full() {
+async void test_textreader_readbufferbase_partial_then_full() {
     var r = new _StringTextReader("abcdef");
     char[] buf = new char[10];
-    int n1 = r.ReadBufferBase(buf, 0, 3);
+    int n1 = await r.ReadBufferBase(buf, 0, 3);
     Assert.Equal(3, n1);
     Assert.Equal('a', buf[0]);
     Assert.Equal('b', buf[1]);
     Assert.Equal('c', buf[2]);
-    int n2 = r.ReadBufferBase(buf, 3, 5);
+    int n2 = await r.ReadBufferBase(buf, 3, 5);
     Assert.Equal(3, n2);   // only "def" left, less than asked
     Assert.Equal('d', buf[3]);
     Assert.Equal('e', buf[4]);
     Assert.Equal('f', buf[5]);
-    int n3 = r.ReadBufferBase(buf, 0, 5);
+    int n3 = await r.ReadBufferBase(buf, 0, 5);
     Assert.Equal(0, n3);   // EOF
 }
 
 [Test]
-void test_textreader_readbufferbase_rejects_bad_args() {
+async void test_textreader_readbufferbase_rejects_bad_args() {
     var r = new _StringTextReader("abc");
     char[] buf = new char[4];
     bool threw = false;
-    try { r.ReadBufferBase(buf, 0, 10); }
+    try { await r.ReadBufferBase(buf, 0, 10); }
     catch (ArgumentException) { threw = true; }
     Assert.True(threw);
 }
@@ -123,7 +123,7 @@ void test_textreader_readbufferbase_rejects_bad_args() {
 // ── TextReader Peek: peek doesn't advance ───────────────────────────────
 
 [Test]
-void test_textreader_peek_doesnt_advance() {
+async void test_textreader_peek_doesnt_advance() {
     var r = new _StringTextReader("xy");
     Assert.Equal((int)'x', r.Peek());
     Assert.Equal((int)'x', r.Peek());
@@ -137,35 +137,35 @@ void test_textreader_peek_doesnt_advance() {
 // ── TextWriter: WriteCharsBase / WriteCharBase / WriteLineBase ──────────
 
 [Test]
-void test_textwriter_writelinebase_appends_lf() {
+async void test_textwriter_writelinebase_appends_lf() {
     var w = new _StringTextWriter();
-    w.WriteLineBase();
-    w.WriteLineBase("hi");
+    await w.WriteLineBase();
+    await w.WriteLineBase("hi");
     Assert.Equal("\nhi\n", w.Buf);
 }
 
 [Test]
-void test_textwriter_writecharsbase_writes_slice() {
+async void test_textwriter_writecharsbase_writes_slice() {
     var w = new _StringTextWriter();
     char[] buf = new char[5];
     buf[0] = 'a'; buf[1] = 'b'; buf[2] = 'c'; buf[3] = 'd'; buf[4] = 'e';
-    w.WriteCharsBase(buf, 1, 3);   // "bcd"
+    await w.WriteCharsBase(buf, 1, 3);   // "bcd"
     Assert.Equal("bcd", w.Buf);
 }
 
 [Test]
-void test_textwriter_writecharbase_writes_one() {
+async void test_textwriter_writecharbase_writes_one() {
     var w = new _StringTextWriter();
-    w.WriteCharBase('z');
+    await w.WriteCharBase('z');
     Assert.Equal("z", w.Buf);
 }
 
 [Test]
-void test_textwriter_writecharsbase_rejects_bad_args() {
+async void test_textwriter_writecharsbase_rejects_bad_args() {
     var w = new _StringTextWriter();
     char[] buf = new char[2];
     bool threw = false;
-    try { w.WriteCharsBase(buf, 0, 5); }
+    try { await w.WriteCharsBase(buf, 0, 5); }
     catch (ArgumentException) { threw = true; }
     Assert.True(threw);
 }
@@ -180,7 +180,7 @@ public class _CloseTrackingTextWriter : TextWriter {
 }
 
 [Test]
-void test_textwriter_dispose_chains_to_close() {
+async void test_textwriter_dispose_chains_to_close() {
     var w = new _CloseTrackingTextWriter();
     w.Dispose();
     Assert.Equal(1, w.CloseCalls);
@@ -196,7 +196,7 @@ public class _CloseTrackingTextReader : TextReader {
 }
 
 [Test]
-void test_textreader_dispose_chains_to_close() {
+async void test_textreader_dispose_chains_to_close() {
     var r = new _CloseTrackingTextReader();
     r.Dispose();
     Assert.Equal(1, r.CloseCalls);
@@ -205,19 +205,19 @@ void test_textreader_dispose_chains_to_close() {
 // ── Base-class throw stubs ──────────────────────────────────────────────
 
 [Test]
-void test_textreader_base_read_throws() {
+async void test_textreader_base_read_throws() {
     var r = new TextReader();
     bool threw = false;
-    try { r.Read(); }
+    try { await r.Read(); }
     catch (NotSupportedException) { threw = true; }
     Assert.True(threw);
 }
 
 [Test]
-void test_textwriter_base_write_throws() {
+async void test_textwriter_base_write_throws() {
     var w = new TextWriter();
     bool threw = false;
-    try { w.Write("x"); }
+    try { await w.Write("x"); }
     catch (NotSupportedException) { threw = true; }
     Assert.True(threw);
 }

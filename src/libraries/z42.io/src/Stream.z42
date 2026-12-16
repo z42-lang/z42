@@ -1,13 +1,16 @@
 //! 流式 I/O、二进制读写与子进程。
 //!
-//! `Std.IO` 提供统一的字节流抽象（Stream / MemoryStream / FileStream / BufferedStream）、字符读写器
+//! `Std.IO` 提供统一的异步字节流抽象（Stream / MemoryStream / FileStream / BufferedStream）、字符读写器
 //! （TextReader / TextWriter / StringReader / StringWriter / StreamReader / StreamWriter）、子进程执行
 //! （Process / ProcessHandle / Stdio）与终端 ANSI 着色（Ansi）；`Std.IO.Binary` 提供带显式字节序的
 //! 二进制数值读写（BinaryReader / BinaryWriter）。
 //!
+//! 纯内存实现（`MemoryStream` / `StringReader` / `StringWriter`）借助单调同步收窄保持同步覆写，
+//! 静态类型调用零挂起、无需 `sync`；真实 I/O 实现（`FileStream` / `NetworkStream` 等）在异步任务中
+//! 不阻塞工作线程。
+//!
 //! ## 不支持
 //!
-//! - 没有 async：不存在 ReadAsync / WriteAsync 等异步读写。
 //! - StreamReader 固定有限缓冲预读，不可与底层裸读交替；只支持严格 UTF-8，不探测 BOM。
 //! - 没有超时旋钮：ReadTimeout / WriteTimeout 不存在。
 //! - BinaryReader / BinaryWriter 没有无符号读写，也没有 Close() / Dispose()，生命周期归底层 Stream。
@@ -18,6 +21,8 @@ namespace Std.IO;
 
 /// 所有字节流的统一基类；是具体类不是抽象类，能力谓词默认 false、核心方法抛 NotSupportedException。
 public class Stream : IDisposable {
+    private byte[] _oneByte;
+
     // ── 能力谓词 ────────────────────────────────────────────
     // 子类按实现覆写返回 true；基类默认 false。
 
@@ -31,34 +36,42 @@ public class Stream : IDisposable {
     // ── 核心读写 ────────────────────────────────────────────
 
     /// 填充 buffer[offset..offset+count]，返回实际写入的字节数（0..count），0 = EOF。
-    public virtual int Read(byte[] buffer, int offset, int count) {
+    public virtual async int Read(byte[] buffer, int offset, int count) {
         throw new NotSupportedException("Read not supported on this stream");
     }
 
     /// 写 buffer[offset..offset+count]。
-    public virtual void Write(byte[] buffer, int offset, int count) {
+    public virtual async void Write(byte[] buffer, int offset, int count) {
         throw new NotSupportedException("Write not supported on this stream");
     }
 
     /// 读一个字节，返回 0..255；EOF 返回 -1。
-    public virtual int ReadByte() {
-        byte[] one = new byte[1];
-        int n = this.Read(one, 0, 1);
+    public virtual async int ReadByte() {
+        byte[] one = this._oneByte;
+        if (one == null) {
+            one = new byte[1];
+            this._oneByte = one;
+        }
+        int n = await this.Read(one, 0, 1);
         if (n == 0) { return -1; }
         return (int)one[0] & 0xFF;
     }
 
     /// 写一个字节。
-    public virtual void WriteByte(byte b) {
-        byte[] one = new byte[1];
+    public virtual async void WriteByte(byte b) {
+        byte[] one = this._oneByte;
+        if (one == null) {
+            one = new byte[1];
+            this._oneByte = one;
+        }
         one[0] = b;
-        this.Write(one, 0, 1);
+        await this.Write(one, 0, 1);
     }
 
     // ── 生命周期 ────────────────────────────────────────────
 
     /// 刷新缓冲；基类无缓冲状态，默认空操作。
-    public virtual void Flush() {
+    public virtual async void Flush() {
     }
 
     /// 释放资源；基类无资源持有，默认空操作。
@@ -90,7 +103,7 @@ public class Stream : IDisposable {
     // ── 便利方法（组合在 Read / Write 之上）─────────────────
 
     /// 读到 EOF 为止，返回精确长度的新 byte[]（内部按 4 KB 分块累积）。
-    public byte[] ReadAllBytes() {
+    public async byte[] ReadAllBytes() {
         if (!this.CanRead()) {
             throw new NotSupportedException("ReadAllBytes: stream not readable");
         }
@@ -99,44 +112,34 @@ public class Stream : IDisposable {
         // 累积到可增长缓冲（2 倍几何增长）。
         byte[] acc = new byte[4096];
         while (true) {
-            int n = this.Read(buf, 0, buf.Length);
+            int n = await this.Read(buf, 0, buf.Length);
             if (n <= 0) { break; }
-            // 需要时扩展累积缓冲。
             if (total + n > acc.Length) {
                 int newCap = acc.Length * 2;
                 while (newCap < total + n) { newCap = newCap * 2; }
                 byte[] grown = new byte[newCap];
-                int i = 0;
-                while (i < total) { grown[i] = acc[i]; i = i + 1; }
+                Array.CopyRange(acc, 0, grown, 0, total);
                 acc = grown;
             }
-            int j = 0;
-            while (j < n) {
-                acc[total + j] = buf[j];
-                j = j + 1;
-            }
+            Array.CopyRange(buf, 0, acc, total, n);
             total = total + n;
         }
-        // 截取为精确大小的返回数组。
+        if (total == acc.Length) { return acc; }
         byte[] result = new byte[total];
-        int k = 0;
-        while (k < total) {
-            result[k] = acc[k];
-            k = k + 1;
-        }
+        if (total > 0) { Array.CopyRange(acc, 0, result, 0, total); }
         return result;
     }
 
     /// 等价 Write(data, 0, data.Length)。
-    public void WriteAllBytes(byte[] data) {
+    public async void WriteAllBytes(byte[] data) {
         if (!this.CanWrite()) {
             throw new NotSupportedException("WriteAllBytes: stream not writable");
         }
-        this.Write(data, 0, data.Length);
+        await this.Write(data, 0, data.Length);
     }
 
     /// 必须凑满 count 字节并作为新 byte[] 返回，否则抛 Std.IO.EndOfStreamException。
-    public byte[] ReadExactly(int count) {
+    public async byte[] ReadExactly(int count) {
         if (!this.CanRead()) {
             throw new NotSupportedException("ReadExactly: stream not readable");
         }
@@ -146,7 +149,7 @@ public class Stream : IDisposable {
         byte[] result = new byte[count];
         int total = 0;
         while (total < count) {
-            int n = this.Read(result, total, count - total);
+            int n = await this.Read(result, total, count - total);
             if (n <= 0) {
                 throw new EndOfStreamException("ReadExactly: unexpected EOF after "
                     + total.ToString() + " of " + count.ToString() + " bytes");
@@ -157,12 +160,12 @@ public class Stream : IDisposable {
     }
 
     /// 把剩余内容全部灌入 dest（默认 4 KB 中转缓冲），两端都不关闭。
-    public void CopyTo(Stream dest) {
-        this.CopyTo(dest, 4096);
+    public async void CopyTo(Stream dest) {
+        await this.CopyTo(dest, 4096);
     }
 
     /// 用指定 bufferSize 的中转缓冲拷贝；bufferSize <= 0 抛 ArgumentException。
-    public void CopyTo(Stream dest, int bufferSize) {
+    public async void CopyTo(Stream dest, int bufferSize) {
         if (!this.CanRead()) {
             throw new NotSupportedException("CopyTo: source stream is not readable");
         }
@@ -174,9 +177,9 @@ public class Stream : IDisposable {
         }
         byte[] buf = new byte[bufferSize];
         while (true) {
-            int n = this.Read(buf, 0, buf.Length);
+            int n = await this.Read(buf, 0, buf.Length);
             if (n <= 0) { break; }
-            dest.Write(buf, 0, n);
+            await dest.Write(buf, 0, n);
         }
     }
 }

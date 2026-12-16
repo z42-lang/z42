@@ -38,11 +38,11 @@ public class WebSocketConnection : IDisposable {
             byte[] compressed = WebSocketConnection._deflateStripTail(payload);
             byte[] frame = _FrameCodec.EncodeServerFrameRsv1(_FrameCodec.OpText,
                                                              compressed, compressed.Length);
-            this._stream.Write(frame, 0, frame.Length);
+            sync this._stream.Write(frame, 0, frame.Length);
         } else {
             byte[] frame = _FrameCodec.EncodeServerFrame(_FrameCodec.OpText,
                                                          payload, payload.Length);
-            this._stream.Write(frame, 0, frame.Length);
+            sync this._stream.Write(frame, 0, frame.Length);
         }
     }
 
@@ -61,11 +61,11 @@ public class WebSocketConnection : IDisposable {
             byte[] compressed = WebSocketConnection._deflateStripTail(slice);
             byte[] frame = _FrameCodec.EncodeServerFrameRsv1(_FrameCodec.OpBinary,
                                                              compressed, compressed.Length);
-            this._stream.Write(frame, 0, frame.Length);
+            sync this._stream.Write(frame, 0, frame.Length);
         } else {
             byte[] frame = _FrameCodec.EncodeServerFrame(_FrameCodec.OpBinary,
                                                          data, length);
-            this._stream.Write(frame, 0, frame.Length);
+            sync this._stream.Write(frame, 0, frame.Length);
         }
     }
 
@@ -78,7 +78,7 @@ public class WebSocketConnection : IDisposable {
         }
         byte[] frame = _FrameCodec.EncodeServerFrame(_FrameCodec.OpPing,
                                                      payload, length);
-        this._stream.Write(frame, 0, frame.Length);
+        sync this._stream.Write(frame, 0, frame.Length);
     }
 
     /// 阻塞读下一个入站消息；Ping 自动回 Pong，Close 切状态并返回 Close 类型消息。
@@ -115,7 +115,7 @@ public class WebSocketConnection : IDisposable {
                 // 自动回同 payload 的 Pong（RFC §5.5.3）。
                 byte[] pong = _FrameCodec.EncodeServerFrame(_FrameCodec.OpPong,
                                                             f.Payload, f.Payload.Length);
-                this._stream.Write(pong, 0, pong.Length);
+                sync this._stream.Write(pong, 0, pong.Length);
                 continue;
             }
             if (op == _FrameCodec.OpPong) {
@@ -147,7 +147,7 @@ public class WebSocketConnection : IDisposable {
         }
         byte[] frame = _FrameCodec.EncodeServerFrame(_FrameCodec.OpClose,
                                                      payload, payload.Length);
-        this._stream.Write(frame, 0, frame.Length);
+        sync this._stream.Write(frame, 0, frame.Length);
         this._state = WebSocketState.Closed;
     }
 

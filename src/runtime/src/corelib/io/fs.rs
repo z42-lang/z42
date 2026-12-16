@@ -422,16 +422,17 @@ pub(crate) mod typed {
     #[builtin(name = "__file_open")]
     pub(crate) fn file_open(path: String, mode: i64) -> Result<Then<i64>, BuiltinError> {
         check_path(&path, "path")?;
-        if !(0..=2).contains(&mode) {
+        if !(0..=3).contains(&mode) {
             return Err(BuiltinError::ArgumentOutOfRange(format!(
-                "Enum value {mode} was out of legal range (0 = Read, 1 = Write, 2 = Append). (Parameter 'mode')")));
+                "Enum value {mode} was out of legal range (0 = Read, 1 = Write, 2 = Append, 3 = ReadWrite). (Parameter 'mode')")));
         }
         Ok(Blocking::new(move || {
             let mut o = std::fs::OpenOptions::new();
             match mode {
                 0 => o.read(true),
                 1 => o.write(true).create(true).truncate(true),
-                _ => o.append(true).create(true),
+                2 => o.append(true).create(true),
+                _ => o.read(true).write(true).create(true),
             };
             let role = if mode == 0 { PathRole::File } else { PathRole::Create };
             let file = o.open(&path).map_err(|e| fs_error(e, &path, role))?;

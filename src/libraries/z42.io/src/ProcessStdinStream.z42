@@ -1,7 +1,8 @@
 namespace Std.IO;
 
+using Std.Threading;
 
-/// 对活子进程 stdin 管道的只写 Stream 包装。
+/// 对活子进程 stdin 管道的只写异步 Stream 包装。
 public class ProcessStdinStream : Stream {
     private ProcessHandle _handle;
     private bool          _closed;
@@ -23,8 +24,8 @@ public class ProcessStdinStream : Stream {
 
     // ── 写 ─────────────────────────────────────────────────────
 
-    /// 写子进程 stdin；未配 Stdin(Stdio.Pipe()) 或子进程已关 stdin 时抛相应异常。
-    public override void Write(byte[] buffer, int offset, int count) {
+    /// 异步写子进程 stdin；未配 Stdin(Stdio.Pipe()) 或子进程已关 stdin 时抛相应异常。
+    public override async void Write(byte[] buffer, int offset, int count) {
         if (this._closed) {
             throw new InvalidOperationException("ProcessStdinStream: stream is closed");
         }
@@ -32,19 +33,17 @@ public class ProcessStdinStream : Stream {
             throw new ArgumentException("Write: buffer / offset / count out of range");
         }
         if (count == 0) { return; }
+        Cancellation.ThrowIfRequested();
         // 裁成紧凑 byte[] 使 FFI 恰好看到负载（底层按整数组、无 offset/count）。
         byte[] chunk;
         if (offset == 0 && count == buffer.Length) {
             chunk = buffer;
         } else {
             chunk = new byte[count];
-            int i = 0;
-            while (i < count) {
-                chunk[i] = buffer[offset + i];
-                i = i + 1;
-            }
+            Array.CopyRange(buffer, offset, chunk, 0, count);
         }
-        this._handle.WriteStdin(chunk);
+        ProcessHandle h = this._handle;
+        await Task.RunBlocking(() => { h.WriteStdin(chunk); });
     }
 
     // ── Flush / Close ─────────────────────────────────────────

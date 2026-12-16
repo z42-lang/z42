@@ -8,7 +8,7 @@ using Std.Threading;
 // Read 的上限仍是调用方请求的大小，不能被桶的向上取整放大。
 void copyStream(Stream source, Stream dest, int size, ByteArrayPool pool) {
     if (pool == null) {
-        source.CopyTo(dest, size);
+        sync source.CopyTo(dest, size);
         return;
     }
     if (!source.CanRead() || !dest.CanWrite()) { throw new NotSupportedException("copy"); }
@@ -17,9 +17,9 @@ void copyStream(Stream source, Stream dest, int size, ByteArrayPool pool) {
     try {
         byte[] buf = lease.Buffer();
         while (true) {
-            int n = source.Read(buf, 0, size);
+            int n = sync source.Read(buf, 0, size);
             if (n <= 0) { break; }
-            dest.Write(buf, 0, n);
+            sync dest.Write(buf, 0, n);
         }
     } finally { lease.Dispose(); }
 }

@@ -464,7 +464,7 @@ public class _WsLineReader {
         this._lineLen = 0;
         bool any = false;
         while (true) {
-            int got = this._stream.Read(this._one, 0, 1);
+            int got = sync this._stream.Read(this._one, 0, 1);
             if (got <= 0) {
                 if (!any) return null;
                 return this._finish();
@@ -480,7 +480,7 @@ public class _WsLineReader {
                 // line terminators in HTTP, so a bare CR is malformed. Read
                 // it anyway to maintain stream position; downstream parser
                 // will reject the malformed line. (We can't put it back.)
-                int got2 = this._stream.Read(this._one, 0, 1);
+                int got2 = sync this._stream.Read(this._one, 0, 1);
                 if (got2 > 0 && (int)this._one[0] != 10) {
                     // Bare CR followed by non-LF — append both as-if literal
                     // (downstream header parser will treat malformed line as

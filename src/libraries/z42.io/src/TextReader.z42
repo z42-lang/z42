@@ -6,12 +6,12 @@ public class TextReader : IDisposable {
     // ── 核心（子类覆写）──────────────────────────────────────
 
     /// 窥视下一个字符码；基类抛 NotSupportedException。
-    public virtual int Peek() {
+    public virtual async int Peek() {
         throw new NotSupportedException("Peek not supported on this TextReader");
     }
 
     /// 读一个字符码；基类抛 NotSupportedException。
-    public virtual int Read() {
+    public virtual async int Read() {
         throw new NotSupportedException("Read not supported on this TextReader");
     }
 
@@ -29,14 +29,14 @@ public class TextReader : IDisposable {
     // 子类直接在具体类型上声明自己的 Read(char[], int, int) / ReadLine / ReadToEnd。
 
     /// 默认批量读：循环 Read()，返回实际填入数（0 = EOF）。
-    public int ReadBufferBase(char[] buffer, int offset, int count) {
+    public async int ReadBufferBase(char[] buffer, int offset, int count) {
         if (offset < 0 || count < 0 || offset + count > buffer.Length) {
             throw new ArgumentException("ReadBufferBase: buffer / offset / count out of range");
         }
         if (count == 0) { return 0; }
         int got = 0;
         while (got < count) {
-            int c = this.Read();
+            int c = await this.Read();
             if (c < 0) { break; }
             buffer[offset + got] = (char)c;
             got = got + 1;
@@ -45,12 +45,12 @@ public class TextReader : IDisposable {
     }
 
     /// 默认行读取：\n、\r\n 与单独 \r 都终止一行，空行返回 ""，EOF 返回 null。
-    public string? ReadLineBase() {
+    public async string? ReadLineBase() {
         char[] buf = new char[128];
         int len = 0;
         bool any = false;
         while (true) {
-            int c = this.Read();
+            int c = await this.Read();
             if (c < 0) {
                 if (!any) { return null; }
                 return TextReader._finish(buf, len);
@@ -61,15 +61,14 @@ public class TextReader : IDisposable {
                 // 若子类支持 Peek，尝试跳过紧随其后的 LF。
                 int next = -1;
                 bool peeked = false;
-                try { next = this.Peek(); peeked = true; }
+                try { next = await this.Peek(); peeked = true; }
                 catch (NotSupportedException e) { /* 忽略 */ }
-                if (peeked && next == 10) { this.Read(); }
+                if (peeked && next == 10) { await this.Read(); }
                 return TextReader._finish(buf, len);
             }
             if (len == buf.Length) {
                 char[] grown = new char[buf.Length * 2];
-                int i = 0;
-                while (i < len) { grown[i] = buf[i]; i = i + 1; }
+                Array.CopyRange(buf, 0, grown, 0, len);
                 buf = grown;
             }
             buf[len] = (char)c;
@@ -79,16 +78,15 @@ public class TextReader : IDisposable {
     }
 
     /// 默认读剩余全部：循环 Read() 直到 EOF。
-    public string ReadToEndBase() {
+    public async string ReadToEndBase() {
         char[] buf = new char[256];
         int len = 0;
         while (true) {
-            int c = this.Read();
+            int c = await this.Read();
             if (c < 0) { break; }
             if (len == buf.Length) {
                 char[] grown = new char[buf.Length * 2];
-                int i = 0;
-                while (i < len) { grown[i] = buf[i]; i = i + 1; }
+                Array.CopyRange(buf, 0, grown, 0, len);
                 buf = grown;
             }
             buf[len] = (char)c;
@@ -103,8 +101,7 @@ public class TextReader : IDisposable {
         if (len == 0) { return ""; }
         if (len == buf.Length) { return String.FromChars(buf); }
         char[] trimmed = new char[len];
-        int i = 0;
-        while (i < len) { trimmed[i] = buf[i]; i = i + 1; }
+        Array.CopyRange(buf, 0, trimmed, 0, len);
         return String.FromChars(trimmed);
     }
 }

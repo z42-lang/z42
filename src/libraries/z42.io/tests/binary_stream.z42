@@ -18,11 +18,11 @@ using Std.Harness;
 // ── BinaryWriter.OverStream(MemoryStream) ────────────────────────────────
 
 [Test]
-void test_writer_with_user_supplied_stream() {
+async void test_writer_with_user_supplied_stream() {
     MemoryStream dest = new MemoryStream();
     BinaryWriter w = BinaryWriter.OverStream(dest);
-    w.WriteInt32LE(0x12345678);
-    w.WriteInt16BE(0x4242);
+    await w.WriteInt32LE(0x12345678);
+    await w.WriteInt16BE(0x4242);
     // Bytes landed in dest; the writer doesn't own ToArray.
     byte[] result = dest.ToArray();
     Assert.Equal(6, result.Length);
@@ -37,10 +37,10 @@ void test_writer_with_user_supplied_stream() {
 }
 
 [Test]
-void test_writer_to_array_throws_for_user_stream() {
+async void test_writer_to_array_throws_for_user_stream() {
     MemoryStream dest = new MemoryStream();
     BinaryWriter w = BinaryWriter.OverStream(dest);
-    w.WriteInt32LE(42);
+    await w.WriteInt32LE(42);
     bool caught = false;
     try {
         w.ToArray();
@@ -51,7 +51,7 @@ void test_writer_to_array_throws_for_user_stream() {
 }
 
 [Test]
-void test_writer_clear_throws_for_user_stream() {
+async void test_writer_clear_throws_for_user_stream() {
     MemoryStream dest = new MemoryStream();
     BinaryWriter w = BinaryWriter.OverStream(dest);
     bool caught = false;
@@ -64,7 +64,7 @@ void test_writer_clear_throws_for_user_stream() {
 }
 
 [Test]
-void test_writer_rejects_non_writable_stream() {
+async void test_writer_rejects_non_writable_stream() {
     byte[] data = new byte[] { (byte)1, (byte)2 };
     MemoryStream ro = new MemoryStream(data);  // read-only
     bool caught = false;
@@ -79,19 +79,19 @@ void test_writer_rejects_non_writable_stream() {
 // ── BinaryReader.OverStream(Stream) ──────────────────────────────────────
 
 [Test]
-void test_reader_with_user_supplied_stream() {
+async void test_reader_with_user_supplied_stream() {
     byte[] data = new byte[] {
         (byte)0x78, (byte)0x56, (byte)0x34, (byte)0x12,   // 0x12345678 LE
         (byte)0x42, (byte)0x42,                            // 0x4242 BE
     };
     MemoryStream src = new MemoryStream(data);
     BinaryReader r = BinaryReader.OverStream(src);
-    Assert.Equal(0x12345678, r.ReadInt32LE());
-    Assert.Equal(0x4242, r.ReadInt16BE());
+    Assert.Equal(0x12345678, await r.ReadInt32LE());
+    Assert.Equal(0x4242, await r.ReadInt16BE());
 }
 
 [Test]
-void test_reader_rejects_non_readable_stream() {
+async void test_reader_rejects_non_readable_stream() {
     // (no non-readable concrete in v0 — only base class Stream qualifies)
     Stream baseStream = new Stream();
     bool caught = false;
@@ -106,41 +106,41 @@ void test_reader_rejects_non_readable_stream() {
 // ── Round-trip Writer → MemoryStream → Reader ────────────────────────────
 
 [Test]
-void test_writer_then_reader_pipeline_round_trip() {
+async void test_writer_then_reader_pipeline_round_trip() {
     MemoryStream buf = new MemoryStream();
     BinaryWriter w = BinaryWriter.OverStream(buf);
-    w.WriteInt32LE(-12345);
-    w.WriteInt64BE(1234567890123456789L);
-    w.WriteString("hello");
+    await w.WriteInt32LE(-12345);
+    await w.WriteInt64BE(1234567890123456789L);
+    await w.WriteString("hello");
     int writtenLen = w.GetLength();
 
     // Rewind backing stream and read everything back through a fresh Reader.
     buf.Seek(0L, SeekOrigin.Begin);
     BinaryReader r = BinaryReader.OverStream(buf);
-    Assert.Equal(-12345, r.ReadInt32LE());
-    Assert.Equal(1234567890123456789L, r.ReadInt64BE());
-    Assert.Equal("hello", r.ReadString(5));
+    Assert.Equal(-12345, await r.ReadInt32LE());
+    Assert.Equal(1234567890123456789L, await r.ReadInt64BE());
+    Assert.Equal("hello", await r.ReadString(5));
     Assert.Equal(writtenLen, w.GetLength());
 }
 
 // ── Backward-compat: byte[] constructor path still works ────────────────
 
 [Test]
-void test_byte_array_constructor_still_works() {
+async void test_byte_array_constructor_still_works() {
     // The byte[] constructor delegates to `new MemoryStream(data)`
     // internally. Existing add-z42-io-binary v0 callers see no change.
     byte[] data = new byte[] {
         (byte)0x78, (byte)0x56, (byte)0x34, (byte)0x12,
     };
     BinaryReader r = new BinaryReader(data);
-    Assert.Equal(0x12345678, r.ReadInt32LE());
+    Assert.Equal(0x12345678, await r.ReadInt32LE());
     Assert.True(r.EndOfStream());
 }
 
 [Test]
-void test_default_writer_to_array_still_works() {
+async void test_default_writer_to_array_still_works() {
     BinaryWriter w = new BinaryWriter();
-    w.WriteInt16LE(0x1234);
+    await w.WriteInt16LE(0x1234);
     byte[] result = w.ToArray();
     Assert.Equal(2, result.Length);
     Assert.Equal(0x34, (int)result[0]);
@@ -150,12 +150,12 @@ void test_default_writer_to_array_still_works() {
 // ── Read past EOF → EndOfStreamException (post cb5fb4b8) ─────────────────
 
 [Test]
-void test_reader_throws_on_premature_eof() {
+async void test_reader_throws_on_premature_eof() {
     MemoryStream src = new MemoryStream(new byte[] { (byte)1, (byte)2 });
     BinaryReader r = BinaryReader.OverStream(src);
     bool caught = false;
     try {
-        r.ReadInt32LE();  // needs 4 bytes, only 2 available
+        await r.ReadInt32LE();  // needs 4 bytes, only 2 available
     } catch (EndOfStreamException e) {
         caught = true;
     }
@@ -165,14 +165,14 @@ void test_reader_throws_on_premature_eof() {
 // ── Position ops on seekable Stream work ─────────────────────────────────
 
 [Test]
-void test_reader_position_on_memory_stream() {
+async void test_reader_position_on_memory_stream() {
     byte[] data = new byte[] {
         (byte)1, (byte)2, (byte)3, (byte)4, (byte)5, (byte)6, (byte)7, (byte)8,
     };
     BinaryReader r = BinaryReader.OverStream(new MemoryStream(data));
     Assert.Equal(0, r.GetPosition());
-    r.ReadByte();
-    r.ReadByte();
+    await r.ReadByte();
+    await r.ReadByte();
     Assert.Equal(2, r.GetPosition());
     r.Seek(0);
     Assert.Equal(0, r.GetPosition());

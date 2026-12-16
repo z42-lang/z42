@@ -193,7 +193,7 @@ public static class _FrameCodec {
         byte[] buf = new byte[n];
         int got = 0;
         while (got < n) {
-            int r = stream.Read(buf, got, n - got);
+            int r = sync stream.Read(buf, got, n - got);
             if (r == 0) {
                 throw new WebSocketProtocolException(
                     "unexpected EOF: needed " + Int32.ToString(n) + " bytes, got " + Int32.ToString(got));

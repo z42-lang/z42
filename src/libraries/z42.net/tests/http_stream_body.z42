@@ -16,7 +16,7 @@ static void _drainReq(Stream s) {
     byte[] buf = new byte[8192];
     int total = 0;
     while (true) {
-        int got = s.Read(buf, total, buf.Length - total);
+        int got = sync s.Read(buf, total, buf.Length - total);
         if (got == 0) return;
         total = total + got;
         int i = 3;
@@ -29,7 +29,7 @@ static void _drainReq(Stream s) {
 }
 
 [Test]
-void test_send_streaming_content_length_incremental_read() {
+async void test_send_streaming_content_length_incremental_read() {
     var server = new TcpListener();
     server.Bind("127.0.0.1", 0);
     int port = server.LocalPort();
@@ -62,7 +62,7 @@ void test_send_streaming_content_length_incremental_read() {
     byte[] accum = new byte[64];
     int total = 0;
     while (true) {
-        int got = r.BodyStream.Read(buf, 0, buf.Length);
+        int got = await r.BodyStream.Read(buf, 0, buf.Length);
         if (got == 0) break;
         int i = 0;
         while (i < got) { accum[total + i] = buf[i]; i = i + 1; }
@@ -80,7 +80,7 @@ void test_send_streaming_content_length_incremental_read() {
 }
 
 [Test]
-void test_send_streaming_chunked_decode() {
+async void test_send_streaming_chunked_decode() {
     var server = new TcpListener();
     server.Bind("127.0.0.1", 0);
     int port = server.LocalPort();
@@ -114,7 +114,7 @@ void test_send_streaming_chunked_decode() {
     byte[] buf = new byte[64];
     int total = 0;
     while (true) {
-        int got = r.BodyStream.Read(buf, total, buf.Length - total);
+        int got = await r.BodyStream.Read(buf, total, buf.Length - total);
         if (got == 0) break;
         total = total + got;
     }
@@ -130,7 +130,7 @@ void test_send_streaming_chunked_decode() {
 }
 
 [Test]
-void test_send_streaming_chunked_read_across_chunk_boundaries() {
+async void test_send_streaming_chunked_read_across_chunk_boundaries() {
     var server = new TcpListener();
     server.Bind("127.0.0.1", 0);
     int port = server.LocalPort();
@@ -160,7 +160,7 @@ void test_send_streaming_chunked_read_across_chunk_boundaries() {
     byte[] accum = new byte[16];
     int total = 0;
     while (true) {
-        int got = r.BodyStream.Read(buf, 0, buf.Length);
+        int got = await r.BodyStream.Read(buf, 0, buf.Length);
         if (got == 0) break;
         int i = 0;
         while (i < got) { accum[total + i] = buf[i]; i = i + 1; }
@@ -178,7 +178,7 @@ void test_send_streaming_chunked_read_across_chunk_boundaries() {
 }
 
 [Test]
-void test_send_streaming_zero_content_length_empty_body() {
+async void test_send_streaming_zero_content_length_empty_body() {
     var server = new TcpListener();
     server.Bind("127.0.0.1", 0);
     int port = server.LocalPort();
@@ -201,7 +201,7 @@ void test_send_streaming_zero_content_length_empty_body() {
     HttpResponse r = c.SendStreaming(new HttpRequest(HttpMethod.Get, url));
     Assert.Equal(204, r.StatusCode);
     byte[] buf = new byte[16];
-    int got = r.BodyStream.Read(buf, 0, buf.Length);
+    int got = await r.BodyStream.Read(buf, 0, buf.Length);
     Assert.Equal(0, got);
     r.BodyStream.Close();
 
@@ -210,7 +210,7 @@ void test_send_streaming_zero_content_length_empty_body() {
 }
 
 [Test]
-void test_send_streaming_eof_framing() {
+async void test_send_streaming_eof_framing() {
     // HTTP/1.0-style: no Content-Length, no Transfer-Encoding → read
     // until socket close.
     var server = new TcpListener();
@@ -236,7 +236,7 @@ void test_send_streaming_eof_framing() {
     byte[] buf = new byte[32];
     int total = 0;
     while (true) {
-        int got = r.BodyStream.Read(buf, total, buf.Length - total);
+        int got = await r.BodyStream.Read(buf, total, buf.Length - total);
         if (got == 0) break;
         total = total + got;
     }
@@ -268,7 +268,7 @@ void _observeClose(TcpListener listener, string response, bool[] closed) {
     }
 }
 
-void _checkFailedStream(string response) {
+async void _checkFailedStream(string response) {
     using var listener = new TcpListener();
     listener.Bind("127.0.0.1", 0);
     string url = "http://127.0.0.1:" + listener.LocalPort().ToString() + "/";
@@ -297,7 +297,7 @@ void _checkFailedStream(string response) {
     Thread retry = Thread.Start(() => _observeClose(listener, ok, released));
     var r = client.SendStreaming(new HttpRequest(HttpMethod.Get, url));
     byte[] prefix = new byte[1];
-    int got = r.BodyStream.Read(prefix, 0, 1);
+    int got = await r.BodyStream.Read(prefix, 0, 1);
     r.BodyStream.Close();
     r.BodyStream.Close();
     retry.Join();
@@ -307,22 +307,22 @@ void _checkFailedStream(string response) {
 }
 
 [Test]
-void streaming_closes_on_invalid_header() {
-    _checkFailedStream("HTTP/1.1 200 OK\r\ninvalid\r\n\r\n");
+async void streaming_closes_on_invalid_header() {
+    await _checkFailedStream("HTTP/1.1 200 OK\r\ninvalid\r\n\r\n");
 }
 
 [Test]
-void streaming_closes_on_invalid_framing() {
-    _checkFailedStream("HTTP/1.1 200 OK\r\nContent-Length: invalid\r\n\r\n");
+async void streaming_closes_on_invalid_framing() {
+    await _checkFailedStream("HTTP/1.1 200 OK\r\nContent-Length: invalid\r\n\r\n");
 }
 
 [Test]
-void streaming_closes_on_header_timeout() {
-    _checkFailedStream("");
+async void streaming_closes_on_header_timeout() {
+    await _checkFailedStream("");
 }
 
 // 仅响应头交接成功后的 Read 才允许报告截断。每次只读一个字节，覆盖跨次读取的帧状态。
-void _checkFraming(string method, string status, string framing, string body, bool truncated) {
+async void _checkFraming(string method, string status, string framing, string body, bool truncated) {
     using var listener = new TcpListener();
     listener.Bind("127.0.0.1", 0);
     string url = "http://127.0.0.1:" + listener.LocalPort().ToString() + "/";
@@ -340,9 +340,9 @@ void _checkFraming(string method, string status, string framing, string body, bo
     bool rejected = false;
     byte[] buf = new byte[1];
     try {
-        Assert.Equal(0, input.Read(buf, 0, 0));
-        while (input.Read(buf, 0, 1) != 0) { }
-        Assert.Equal(0, input.Read(buf, 0, 1));
+        Assert.Equal(0, await input.Read(buf, 0, 0));
+        while (await input.Read(buf, 0, 1) != 0) { }
+        Assert.Equal(0, await input.Read(buf, 0, 1));
     } catch (HttpProtocolException e) {
         rejected = true;
         Assert.False(input.CanRead());
@@ -354,42 +354,42 @@ void _checkFraming(string method, string status, string framing, string body, bo
     Assert.Equal(truncated, rejected);
 }
 
-void _checkChunk(string body, bool truncated) {
-    _checkFraming(HttpMethod.Get, "200 OK", "Transfer-Encoding: chunked", body, truncated);
+async void _checkChunk(string body, bool truncated) {
+    await _checkFraming(HttpMethod.Get, "200 OK", "Transfer-Encoding: chunked", body, truncated);
 }
 
 [Test]
-void streaming_rejects_short_content_length() {
-    _checkFraming(HttpMethod.Get, "200 OK", "Content-Length: 3", "ab", true);
+async void streaming_rejects_short_content_length() {
+    await _checkFraming(HttpMethod.Get, "200 OK", "Content-Length: 3", "ab", true);
 }
 
 [Test]
-void streaming_rejects_short_chunk_payload() { _checkChunk("3\r\nab", true); }
+async void streaming_rejects_short_chunk_payload() { await _checkChunk("3\r\nab", true); }
 
 [Test]
-void streaming_requires_chunk_separator() {
-    _checkChunk("2\r\nab0\r\n\r\n", true);
-    _checkChunk("2\r\nab\r", true);
+async void streaming_requires_chunk_separator() {
+    await _checkChunk("2\r\nab0\r\n\r\n", true);
+    await _checkChunk("2\r\nab\r", true);
 }
 
 [Test]
-void streaming_requires_last_chunk_and_complete_trailers() {
-    _checkChunk("2\r\nab\r\n", true);
-    _checkChunk("0\r\n", true);
-    _checkChunk("0\r\n\n", true);
-    _checkChunk("0\r\nX-T: 1\r\n\r", true);
+async void streaming_requires_last_chunk_and_complete_trailers() {
+    await _checkChunk("2\r\nab\r\n", true);
+    await _checkChunk("0\r\n", true);
+    await _checkChunk("0\r\n\n", true);
+    await _checkChunk("0\r\nX-T: 1\r\n\r", true);
 }
 
 [Test]
-void streaming_accepts_complete_empty_and_bodyless_responses() {
-    _checkChunk("0\r\n\r\n", false);
-    _checkChunk("0\r\nX-T: 1\r\n\r\n", false);
-    _checkFraming(HttpMethod.Head, "200 OK", "Content-Length: 123", "", false);
-    _checkFraming(HttpMethod.Get, "304 Not Modified", "Content-Length: 123", "", false);
+async void streaming_accepts_complete_empty_and_bodyless_responses() {
+    await _checkChunk("0\r\n\r\n", false);
+    await _checkChunk("0\r\nX-T: 1\r\n\r\n", false);
+    await _checkFraming(HttpMethod.Head, "200 OK", "Content-Length: 123", "", false);
+    await _checkFraming(HttpMethod.Get, "304 Not Modified", "Content-Length: 123", "", false);
 }
 
 [Test]
-void streaming_read_error_closes_socket_before_caller_cleanup() {
+async void streaming_read_error_closes_socket_before_caller_cleanup() {
     using var listener = new TcpListener();
     listener.Bind("127.0.0.1", 0);
     string url = "http://127.0.0.1:" + listener.LocalPort().ToString() + "/";
@@ -402,7 +402,7 @@ void streaming_read_error_closes_socket_before_caller_cleanup() {
     var response = client.SendStreaming(new HttpRequest(HttpMethod.Get, url));
     bool rejected = false;
     try {
-        response.BodyStream.Read(new byte[1], 0, 1);
+        await response.BodyStream.Read(new byte[1], 0, 1);
     } catch (HttpProtocolException e) {
         rejected = true;
     } finally {

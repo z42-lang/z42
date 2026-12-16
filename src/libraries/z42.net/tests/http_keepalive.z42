@@ -16,7 +16,7 @@ static string _readOneRequest(Stream s) {
     int total = 0;
     int headerEnd = -1;
     while (headerEnd < 0) {
-        int got = s.Read(buf, total, buf.Length - total);
+        int got = sync s.Read(buf, total, buf.Length - total);
         if (got == 0) {
             // EOF before headers complete.
             char[] charsEarly = new char[total];
@@ -40,7 +40,7 @@ static string _readOneRequest(Stream s) {
     while (j < headerEnd) { chars[j] = (char)((int)buf[j] & 0xFF); j = j + 1; }
     string header = String.FromChars(chars);
     if (header.Contains("Content-Length: 1\r\n")) {
-        if (total == headerEnd && s.Read(buf, headerEnd, 1) != 1) { throw new Exception("missing request body"); }
+        if (total == headerEnd && sync s.Read(buf, headerEnd, 1) != 1) { throw new Exception("missing request body"); }
         if (buf[headerEnd] != (byte)120) { throw new Exception("unexpected request body"); }
     }
     return header;
@@ -206,7 +206,7 @@ void test_keepalive_dispose_closes_pooled_connection() {
 static void _reply(Stream stream, string body, string connection) {
     byte[] bytes = Utf8.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: " + Int32.ToString(body.Length)
         + "\r\nConnection: " + connection + "\r\n\r\n" + body);
-    stream.Write(bytes, 0, bytes.Length);
+    sync stream.Write(bytes, 0, bytes.Length);
 }
 
 // Drop the connection after consuming the complete second request. The

@@ -41,22 +41,22 @@ public class StreamReader : TextReader {
     }
 
     /// 窥视下一个 Unicode 标量，不推进游标；EOF 返回 -1。
-    public override int Peek() {
+    public override async int Peek() {
         if (this._closed || this._failed) { throw new InvalidOperationException("StreamReader: unavailable"); }
         char[] chars = this._chars;
         if (chars == null || this._skipLf || this._pos >= this._length) {
-            if (!this.EnsureCharArray()) { return -1; }
+            if (!await this.EnsureCharArray()) { return -1; }
             chars = this._chars;
         }
         return (int)chars[this._pos];
     }
 
     /// 消费一个 Unicode 标量；EOF 返回 -1。
-    public override int Read() {
+    public override async int Read() {
         if (this._closed || this._failed) { throw new InvalidOperationException("StreamReader: unavailable"); }
         char[] chars = this._chars;
         if (chars == null || this._skipLf || this._pos >= this._length) {
-            if (!this.EnsureCharArray()) { return -1; }
+            if (!await this.EnsureCharArray()) { return -1; }
             chars = this._chars;
         }
         int c = (int)chars[this._pos];
@@ -67,14 +67,14 @@ public class StreamReader : TextReader {
     /// 读取当前可用字符，允许短读；0 表示 EOF 或 count 为 0。零 count 不读源。
     ///
     /// null 抛 ArgumentNullException，非法区间抛 ArgumentException；关闭/格式失败后不可读。
-    public int Read(char[] buffer, int offset, int count) {
+    public async int Read(char[] buffer, int offset, int count) {
         this.EnsureOpen();
         if (buffer == null) { throw new ArgumentNullException("buffer"); }
         if (offset < 0 || count < 0 || offset > buffer.Length || count > buffer.Length - offset) {
             throw new ArgumentException("Read: buffer / offset / count out of range");
         }
         if (count == 0) { return 0; }
-        if (!this.EnsureCharArray()) { return 0; }
+        if (!await this.EnsureCharArray()) { return 0; }
         int n = this._length - this._pos;
         if (n > count) { n = count; }
         Array.CopyRange(this._chars, this._pos, buffer, offset, n);
@@ -85,10 +85,10 @@ public class StreamReader : TextReader {
     /// 读取一行，去掉 LF、CR 或 CRLF；EOF 返回 null。块末 CR 不等待下一块。
     ///
     /// 长行需要与结果大小成比例的空间；非法 UTF-8 按预读块严格报错。
-    public string? ReadLine() {
+    public async string? ReadLine() {
         this.EnsureOpen();
         StringBuilder parts = null;
-        while (this.EnsureChars(false, false)) {
+        while (await this.EnsureChars(false, false)) {
             int start = this._pos;
             int lineBreak = this._text.IndexOfAnyAscii("\r\n", start);
             int end = lineBreak < 0 ? this._length : lineBreak;
@@ -112,10 +112,10 @@ public class StreamReader : TextReader {
     /// 返回剩余全部内容；EOF 返回空串。结果所需空间与返回文本大小成比例。
     ///
     /// 在固定字节缓冲内合并短读，再按块严格解码；格式错误可能等待本块填满或 EOF。
-    public string ReadToEnd() {
+    public async string ReadToEnd() {
         this.EnsureOpen();
         StringBuilder parts = new StringBuilder();
-        while (this.EnsureChars(true, false)) {
+        while (await this.EnsureChars(true, false)) {
             if (this._pos == 0) { parts.Append(this._text); }
             else { parts.Append(this._text.Substring(this._pos)); }
             this._pos = this._length;
@@ -144,15 +144,15 @@ public class StreamReader : TextReader {
         this._byteCount = 0;
     }
 
-    private bool EnsureCharArray() {
-        if (!this.EnsureChars(false, true)) { return false; }
+    private async bool EnsureCharArray() {
+        if (!await this.EnsureChars(false, true)) { return false; }
         if (this._chars == null) { this._chars = this._text.ToCharArray(); }
         return true;
     }
 
-    private bool EnsureChars(bool drain, bool materialize) {
+    private async bool EnsureChars(bool drain, bool materialize) {
         while (true) {
-            if (this._pos >= this._length && !this.Fill(drain, materialize)) { return false; }
+            if (this._pos >= this._length && !await this.Fill(drain, materialize)) { return false; }
             if (!this._skipLf) { return true; }
             this._skipLf = false;
             char current = this._chars == null ? this._text.CharAt(this._pos) : this._chars[this._pos];
@@ -162,7 +162,7 @@ public class StreamReader : TextReader {
         return false;
     }
 
-    private bool Fill(bool drain, bool materialize) {
+    private async bool Fill(bool drain, bool materialize) {
         this._text = null;
         this._chars = null;
         this._pos = 0;
@@ -172,14 +172,14 @@ public class StreamReader : TextReader {
         if (this._eof) { this.Release(); return false; }
         if (this._bytes == null) { this._bytes = new byte[4096]; }
         while (true) {
-            this.ReadBytes(drain);
+            await this.ReadBytes(drain);
             if (this._byteCount == 0) { this.Release(); return false; }
             if (this.DecodeBuffered(materialize)) { return true; }
         }
         return false;
     }
 
-    private void ReadBytes(bool drain) {
+    private async void ReadBytes(bool drain) {
         byte[] bytes = this._bytes;
         Stream source = this._source;
         int used = this._byteCount;
@@ -187,7 +187,7 @@ public class StreamReader : TextReader {
         try {
             while (used < capacity) {
                 int room = capacity - used;
-                int n = source.Read(bytes, used, room);
+                int n = await source.Read(bytes, used, room);
                 if (n < 0 || n > room) {
                     this._failed = true;
                     throw new InvalidOperationException("StreamReader: invalid source byte count");

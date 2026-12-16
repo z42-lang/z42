@@ -110,7 +110,7 @@ public class WebSocketServer {
             + "Sec-WebSocket-Accept: " + accept + "\r\n"
             + "\r\n";
         byte[] respBytes = Utf8.GetBytes(response);
-        stream.Write(respBytes, 0, respBytes.Length);
+        sync stream.Write(respBytes, 0, respBytes.Length);
     }
 
     // 按 RFC 6455 §4.2.2 计算 Sec-WebSocket-Accept：
