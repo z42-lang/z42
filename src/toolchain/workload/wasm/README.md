@@ -11,6 +11,7 @@
 |------|-----------|
 | `Z42VM` C ABI 入口 | `../../../runtime/examples/z42/web.rs` |
 | 值 / 错误 / resolver 的 JS 桥 | `platform/js/z42.js` |
+| 浏览器远程调试 | `platform/js/z42.debugger.mjs` 随运行时放入 `native/`，仅在 `Z42VM.create({debug})` 时动态加载 |
 | JS 入口 + TS 类型 | `platform/js/index.js`、`platform/js/index.d.ts` |
 | stdlib resolver（`bundleStdlibNode` / `bundleStdlibBrowser` / `bundleApplicationBrowser`） | `platform/js/stdlib-resolver.js` |
 | 发布 / 导出管线（`: WorkloadBase`） | `appbuilder/WasmWorkload.z42`、`appbuilder/export.z42` |

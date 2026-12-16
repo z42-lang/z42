@@ -214,7 +214,7 @@ _PkgIdentityRule[] _pkgIdentityRules(string root) {
     string iosSrc  = Path.Join(root, "src/toolchain/workload/ios/platform");
     string andProj = Path.Join(root, "src/toolchain/workload/android/platform");
     string wasmJs  = Path.Join(root, "src/toolchain/workload/wasm/platform/js");
-    _PkgIdentityRule[] rs = new _PkgIdentityRule[8];
+    _PkgIdentityRule[] rs = new _PkgIdentityRule[9];
     // stdlib zpkg/zsym（_pkgCopyLibsOf）
     rs[0] = _pkgRule("stdlib libs",        "libs",                          _libsDir(root), "");
     // Runtime C 头和 Swift module map（_copyAbiHeaders / _copyIosRuntimeHeaders）
@@ -228,6 +228,7 @@ _PkgIdentityRule[] _pkgIdentityRules(string root) {
     rs[6] = _pkgRule("Android CMakeLists", "z42vm/CMakeLists.txt", Path.Join(andProj, "z42vm/CMakeLists.txt"), "");
     // wasm（_packageWasm）
     rs[7] = _pkgRule("wasm js facade",     "js",                            wasmJs, "");
+    rs[8] = _pkgRule("Wasm debugger", "native/z42.debugger.mjs", Path.Join(wasmJs, "z42.debugger.mjs"), "");
     return rs;
 }
 

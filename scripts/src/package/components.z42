@@ -77,6 +77,7 @@ void _rtRequirePrebuilt(string root, string rid, string profile, bool dynamicOnl
     }
     if (rid == "browser-wasm") {
         _rtRequireFile(Path.Join(_rtWasmHost(root, profile), "pkg-web/z42.debug.wasm"), rid, profile);
+        _rtRequireFile(Path.Join(_rtWasmHost(root, profile), "native/z42.debugger.mjs"), rid, profile);
         foreach (var target in new string[]{ "web", "nodejs" }) {
             foreach (var name in new string[]{ "z42.wasm", "z42.js", "package.json" }) {
                 _rtRequireFile(Path.Join(_rtWasmHost(root, profile), "pkg-" + target + "/" + name), rid, profile);

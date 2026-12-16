@@ -26,6 +26,7 @@ string InstallAndExport(string sdk, string exe) {
         new TarEntry("js/stdlib-resolver.js", Utf8.GetBytes("export {};"), 420)
     }));
     byte[] runtime = Zip.Write(new ZipEntry[]{
+        new ZipEntry("native/z42.debugger.mjs", Utf8.GetBytes("export function remoteDebugger() {}"), 0),
         new ZipEntry("pkg-web/z42.js", Utf8.GetBytes("export {};"), 0),
         new ZipEntry("pkg-web/z42.wasm", new byte[]{0, 97, 115, 109, 1, 0, 0, 0}, 0),
         new ZipEntry("pkg-web/z42.debug.wasm", new byte[]{0, 97, 115, 109, 1, 0, 0, 0, 0, 1, 0}, 0),

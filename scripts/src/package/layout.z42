@@ -157,6 +157,7 @@ void _plRuntimeWasm(_PkgLayout L) {
     _plStaticComponents(L, "browser-wasm");
     _plRuntimeHeaders(L, "native/include");
     L.HasFile("native/z42.wasm");
+    L.HasFile("native/z42.debugger.mjs");
     L.HasFile("pkg-web/z42.debug.wasm");
     string debugText = _cmdOut("wasm-tools", new string[]{ "print", L.P("pkg-web/z42.debug.wasm") });
     L.Expect(debugText.Contains("z42_web_breakpoint") && debugText.Contains("debug_stop"),

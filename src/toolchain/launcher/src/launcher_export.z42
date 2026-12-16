@@ -62,19 +62,20 @@ void _webHost(ProjectManifest pm, string zpkg, string output, bool publish, stri
     string title = pm.Platform.HasWasm && pm.Platform.Wasm.HasTitle ? pm.Platform.Wasm.Title : pm.Project.Name;
     bool skeleton = !publish && offline && !WasmExport.HasSdk(sdk, workload);
     var payload = new PlatformPayload(output, zpkg, sdk, "", "libs", false, skeleton, app, config);
-    string module = skeleton ? "" : _webModule(ComponentPolicy.ForProject(pm, debug), sdk, workload);
+    bool debugger = false;
+    string module = skeleton ? "" : _webModule(ComponentPolicy.ForProject(pm, debug), sdk, workload, ref debugger);
     payload.Apply();
-    WasmExport.Generate(output, title, entry, app, sdk, workload, publish, payload.Libraries, args, module);
+    WasmExport.Generate(output, title, entry, app, sdk, workload, publish, payload.Libraries, args, module, debugger);
     if (args == null) { Console.WriteLine((publish ? "Published website: " : "Web project: ") + output); }
 }
 
-string _webModule(ComponentPolicy policy, string sdk, string workload) {
+string _webModule(ComponentPolicy policy, string sdk, string workload, ref bool debugger) {
     string dev = Path.Join(sdk, "pkg-web/z42.debug.wasm");
     string native = Path.Join(sdk, "native");
     string script = Path.Join(workload, "link/link.mjs");
     bool prelinked = File.Exists(dev);
     bool canLink = File.Exists(script) && File.Exists(Path.Join(native, "libz42.a"));
-    bool debugger = policy.Select("debugger", prelinked || (canLink && File.Exists(Path.Join(native, "libz42_debugger.a"))), "browser-wasm");
+    debugger = policy.Select("debugger", prelinked || (canLink && File.Exists(Path.Join(native, "libz42_debugger.a"))), "browser-wasm");
     bool profiler = policy.Select("profiler", prelinked || (canLink && File.Exists(Path.Join(native, "libz42_profiler.a"))), "browser-wasm");
     if (!debugger && !profiler) { return Path.Join(sdk, "pkg-web/z42.wasm"); }
     if (debugger && profiler && prelinked) { return dev; }
