@@ -148,3 +148,22 @@ void test_contextual_case_propagates_through_conditional_and_switch() {
     Assert.Equal("E0437", SemanticDump.FirstErrorCode(start
         + "union V { A } void F(U u) {} void F(V v) {} void G() { F(.A); }"));
 }
+
+[Test]
+void test_union_enum_payload_coverage_respects_aliases_guards_and_tail() {
+    string start = "enum Flag { No = 0, Yes = 1, Alias = 1 } union U { Data(Flag, bool) } "
+        + "int F(U u, bool ok) => u switch { U.Data(Flag.No, _) => 0, U.Data(Flag.Yes, true) => 1, ";
+    Assert.Equal("", SemanticDump.FirstErrorCode(start + "U.Data(Flag.Alias, false) => 2 };"));
+    Assert.Equal("E0510", SemanticDump.FirstErrorCode(start + "U.Data(Flag.Alias, false) if ok => 2 };"));
+}
+
+[Test]
+void test_union_arm_subsumption_respects_prior_guards() {
+    string start = "union U { End, Item(int) } ";
+    Assert.Equal("W0703", SemanticDump.FirstErrorCode(start
+        + "int F(U u) => u switch { U.Item(_) => 0, U.Item(1) => 1, U.End => 2 };"));
+    Assert.Equal("W0703", SemanticDump.FirstErrorCode(start
+        + "void F(U u) { switch (u) { case U.End: break; case U.End: break; default: break; } }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "int F(U u, bool ok) => u switch { U.Item(_) if ok => 0, U.Item(1) => 1, _ => 2 };"));
+}

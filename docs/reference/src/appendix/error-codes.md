@@ -408,6 +408,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 | W0700 | `switch` 不穷尽：对 `bool` / `enum` / 封闭类型做 `switch` 时漏了分支，且没有 `default` | ✅ ExhaustCheck.z42（`_report` / `_reportClosedHierarchy`） | `switch (b) { case true: ... }`，`b` 是 `bool` |
 | W0701 | 解构声明的绑定名遮蔽了当前类的字段 / 属性：`(A, B) = (a, b);`（花括号体里）声明的是两个**新局部**，随即离开作用域，一个成员都没动。局部遮蔽字段本身合法，单看语法挑不出毛病——只能靠「遮蔽了同名成员」这个信号拦。仅在有 `this` 的上下文里查。表达式位置的同一写法由 **E0482** 直接报错 | ✅ `StmtBinder.z42`（发 `DiagnosticCodes.DeconstructShadowsMember`） | `class C { int A; void M(int a) { (A, _) = (a, 0); } }` |
 | W0702 | 对已静态收窄为同步的调用写冗余 `await`：目标为 `$PassthroughAsync` 高阶函数且本次传入的全部 `async` 委托实参均为静态同步，或接收者的静态类型为已将基类 / 接口 `async` 方法单调收窄为同步覆写的派生类。调用直接按同步快路径求值，无需 `await` | ✅ `AsyncSemantics.z42`（常量 `RedundantAwait`） | `await list.Map(x => x + 1)`、`await memStream.Read(buf)` |
+| W0703 | 联合匹配臂已被前面的无守卫模式覆盖 | ✅ UnionCoverage.z42 | 在 `U.Item(_)` 之后匹配 `U.Item(1)` |
 | W0801 | 孤立的 doc 注释块：`///` / `//!` 后面没有声明认领它（方法体里的 `///`、文件中段的 `//!`、悬空块） | ✅ `DocLint.z42`（`xtask check doc-lints`） | 方法体里写 `/// 说明` |
 | W0802 | `@param` / `@typeparam` 的名字不在声明的签名里 | ✅ `DocLint.z42` | `/// @param y …` 而 `F(int x)` |
 | W0803 | 文档链接 [`Sym`] 或 `@throws` 类型无法解析 | ⚠️ 零发射点：需要语义信息，归编译器 DocChecker pass（后续 PR） | — |

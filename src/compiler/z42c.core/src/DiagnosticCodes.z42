@@ -151,6 +151,7 @@ public static class DiagnosticCodes {
     public static string AwaitOutsideAsync    = "E0515";
     public static string SyncInsideAsync      = "E0516";
     public static string AsyncSignatureInvalid = "E0517";
+    public static string UnreachableUnionArm  = "W0703";
     public static string RedundantAwait       = "W0702";
 
     // Package / import resolution

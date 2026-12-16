@@ -25,41 +25,81 @@ sealed class UnionCoverageRow {
 }
 
 internal static class UnionCoverage {
-    internal static void CheckStmt(BoundSwitch sw, Z42ClassType owner, DiagnosticBag diags) {
+    // Only an earlier unguarded arm can make a later arm unreachable.
+    private static bool Subsumes(BoundPattern prior, BoundPattern current, Z42Type type) {
+        if (UnionCoverage.IsTotal(prior, type)) { return true; }
+        if (prior is BoundAtPattern p) { return UnionCoverage.Subsumes(p.Sub, current, type); }
+        if (current is BoundAtPattern c) { return UnionCoverage.Subsumes(prior, c.Sub, type); }
+        if (current is BoundOrPattern choices) {
+            for (int i = 0; i < choices.Count; i = i + 1) {
+                if (!UnionCoverage.Subsumes(prior, choices.Alts[i], type)) { return false; }
+            }
+            return choices.Count > 0;
+        }
+        if (prior is BoundOrPattern alternatives) {
+            for (int i = 0; i < alternatives.Count; i = i + 1) {
+                if (UnionCoverage.Subsumes(alternatives.Alts[i], current, type)) { return true; }
+            }
+            return false;
+        }
+        if (prior is BoundConstantPattern && current is BoundConstantPattern) {
+            var a = (prior as BoundConstantPattern).Value;
+            var b = (current as BoundConstantPattern).Value;
+            if (a is BoundLitInt && b is BoundLitInt) { return (a as BoundLitInt).Text == (b as BoundLitInt).Text; }
+            if (a is BoundLitBool && b is BoundLitBool) { return (a as BoundLitBool).Value == (b as BoundLitBool).Value; }
+            if (a is BoundLitStr && b is BoundLitStr) { return (a as BoundLitStr).Raw == (b as BoundLitStr).Raw; }
+            if (a is BoundLitChar && b is BoundLitChar) { return (a as BoundLitChar).Value == (b as BoundLitChar).Value; }
+            return a is BoundLitNull && b is BoundLitNull;
+        }
+        var left = prior as BoundPositionalPattern;
+        var right = current as BoundPositionalPattern;
+        if (left == null || right == null || left.UnionCase == null || left.UnionCase != right.UnionCase) { return false; }
+        for (int i = 0; i < left.ElemCount; i = i + 1) {
+            if (!UnionCoverage.Subsumes(left.Elems[i], right.Elems[i], left.FieldTypes[i])) { return false; }
+        }
+        return true;
+    }
+
+    private static void CheckArm(List<UnionCoverageRow> rows, BoundPattern pattern, BoundExpr guard,
+                                 Z42Type type, DiagnosticBag diags, Span span) {
+        foreach (var row in rows) {
+            if (UnionCoverage.Subsumes(row.Head, pattern, type)) {
+                diags.Warning(DiagnosticCodes.UnreachableUnionArm, "an earlier union pattern already covers this arm", span);
+                return;
+            }
+        }
+        if (guard == null) { rows.Add(new UnionCoverageRow(pattern, null)); }
+    }
+
+    internal static void CheckStmt(BoundSwitch sw, Z42ClassType owner, DiagnosticBag diags, SymbolTable symbols) {
         var rows = new List<UnionCoverageRow>();
         int i = 0;
         while (i < sw.CaseCount) {
             BoundSwitchCase arm = sw.Cases[i];
-            if (arm.Guard == null) {
-                if (!arm.HasPattern) { return; }
-                rows.Add(new UnionCoverageRow(arm.Pattern, null));
-            }
+            UnionCoverage.CheckArm(rows, arm.HasPattern ? arm.Pattern : null, arm.Guard, sw.Subject.Type(), diags, arm.Span);
             i = i + 1;
         }
-        UnionCoverage.ReportMissing(sw.Subject.Type(), owner, rows, diags, sw.Span);
+        UnionCoverage.ReportMissing(sw.Subject.Type(), owner, rows, diags, sw.Span, symbols);
     }
 
-    internal static void CheckExpr(BoundSwitchExpr sw, Z42ClassType owner, DiagnosticBag diags) {
+    internal static void CheckExpr(BoundSwitchExpr sw, Z42ClassType owner, DiagnosticBag diags, SymbolTable symbols) {
         var rows = new List<UnionCoverageRow>();
         int i = 0;
         while (i < sw.ArmCount) {
             BoundSwitchArm arm = sw.Arms[i];
-            if (arm.Guard == null) {
-                if (!arm.HasPattern) { return; }
-                rows.Add(new UnionCoverageRow(arm.Pattern, null));
-            }
+            UnionCoverage.CheckArm(rows, arm.HasPattern ? arm.Pattern : null, arm.Guard, sw.Subject.Type(), diags, arm.Span);
             i = i + 1;
         }
-        UnionCoverage.ReportMissing(sw.Subject.Type(), owner, rows, diags, sw.Span);
+        UnionCoverage.ReportMissing(sw.Subject.Type(), owner, rows, diags, sw.Span, symbols);
     }
 
-    private static void ReportMissing(Z42Type subject, Z42ClassType owner, List<UnionCoverageRow> rows, DiagnosticBag diags, Span span) {
+    private static void ReportMissing(Z42Type subject, Z42ClassType owner, List<UnionCoverageRow> rows, DiagnosticBag diags, Span span, SymbolTable symbols) {
         string missing = "";
         int i = 0;
         while (i < owner.UnionCases.Length) {
             UnionCaseSymbol branch = owner.UnionCases[i];
             if (branch == null) { i = i + 1; continue; }
-            var example = UnionCoverage.MissingCase(subject, null, rows, branch);
+            var example = UnionCoverage.MissingCase(subject, null, rows, branch, symbols);
             if (example != null) {
                 if (missing != "") { missing = missing + ", "; }
                 missing = missing + example[0];
@@ -73,7 +113,7 @@ internal static class UnionCoverage {
 
     // A null result means exhaustive. Otherwise the last item describes the first
     // uncovered column, so a nested case can consume its own fields in order.
-    private static List<string> Missing(UnionCoverageColumn columns, List<UnionCoverageRow> rows) {
+    private static List<string> Missing(UnionCoverageColumn columns, List<UnionCoverageRow> rows, SymbolTable symbols) {
         if (rows.Count == 0) {
             var empty = new List<string>();
             while (columns != null) { empty.Add("_"); columns = columns.Tail; }
@@ -82,7 +122,7 @@ internal static class UnionCoverage {
         if (columns == null) { return null; }
 
         var defaults = UnionCoverage.Specialize(rows, columns.Type, null, null, 0);
-        var rest = UnionCoverage.Missing(columns.Tail, defaults);
+        var rest = UnionCoverage.Missing(columns.Tail, defaults, symbols);
         if (rest == null) { return null; }
         bool refutable = false;
         foreach (var row in rows) {
@@ -93,15 +133,19 @@ internal static class UnionCoverage {
             if (owner != null && owner.UnionCases.Length > 0) {
                 foreach (var branch in owner.UnionCases) {
                     if (branch == null) { rest.Add("_"); return rest; }
-                    var example = UnionCoverage.MissingCase(columns.Type, columns.Tail, rows, branch);
+                    var example = UnionCoverage.MissingCase(columns.Type, columns.Tail, rows, branch, symbols);
                     if (example != null) { return example; }
                 }
                 return null;
             }
+            var enumeration = columns.Type as Z42ClassType;
+            if (enumeration != null && enumeration.IsEnum) {
+                return UnionCoverage.MissingEnum(columns, rows, enumeration, symbols, rest);
+            }
             if (columns.Type.CanonName() == "bool") {
                 foreach (var value in new string[]{ "true", "false" }) {
                     var selected = UnionCoverage.Specialize(rows, columns.Type, null, value, 0);
-                    var example = UnionCoverage.Missing(columns.Tail, selected);
+                    var example = UnionCoverage.Missing(columns.Tail, selected, symbols);
                     if (example != null) { example.Add(value); return example; }
                 }
                 return null;
@@ -111,7 +155,30 @@ internal static class UnionCoverage {
         return rest;
     }
 
-    private static List<string> MissingCase(Z42Type subject, UnionCoverageColumn tail, List<UnionCoverageRow> rows, UnionCaseSymbol branch) {
+    private static List<string> MissingEnum(UnionCoverageColumn columns, List<UnionCoverageRow> rows,
+                                            Z42ClassType owner, SymbolTable symbols, List<string> fallback) {
+        string prefix = owner.Fqn() + ".";
+        bool found = false;
+        foreach (var key in symbols.EnumConsts.Keys()) {
+            if (!key.StartsWith(prefix)) { continue; }
+            string member = key.Substring(prefix.Length, key.Length - prefix.Length);
+            if (member.IndexOf('.') >= 0) { continue; }
+            var literal = symbols.EnumConsts.Get(key) as StrBox;
+            if (literal == null) { continue; }
+            found = true;
+            var selected = UnionCoverage.Specialize(rows, columns.Type, null, literal.Value, 0);
+            var example = UnionCoverage.Missing(columns.Tail, selected, symbols);
+            if (example != null) {
+                example.Add(owner.Name() + "." + member);
+                return example;
+            }
+        }
+        if (found) { return null; }
+        fallback.Add("_");
+        return fallback;
+    }
+
+    private static List<string> MissingCase(Z42Type subject, UnionCoverageColumn tail, List<UnionCoverageRow> rows, UnionCaseSymbol branch, SymbolTable symbols) {
         int arity = branch.Signature.ParamCount;
         var selected = UnionCoverage.Specialize(rows, subject, branch, null, arity);
         Z42FuncType signature = branch.ForType(subject);
@@ -119,7 +186,7 @@ internal static class UnionCoverage {
         for (int i = arity - 1; i >= 0; i = i - 1) {
             columns = new UnionCoverageColumn(signature.ParamTypes[i], columns);
         }
-        var example = UnionCoverage.Missing(columns, selected);
+        var example = UnionCoverage.Missing(columns, selected, symbols);
         if (example == null) { return null; }
         string name = UnionCaseSymbol.UnionOf(subject).Name() + "." + branch.Name;
         if (arity > 0) {
@@ -135,25 +202,25 @@ internal static class UnionCoverage {
         return example;
     }
 
-    private static List<UnionCoverageRow> Specialize(List<UnionCoverageRow> rows, Z42Type type, UnionCaseSymbol branch, string boolean, int arity) {
+    private static List<UnionCoverageRow> Specialize(List<UnionCoverageRow> rows, Z42Type type, UnionCaseSymbol branch, string constant, int arity) {
         var result = new List<UnionCoverageRow>();
         foreach (var row in rows) {
-            UnionCoverage.AddHead(result, row.Head, row.Tail, type, branch, boolean, arity);
+            UnionCoverage.AddHead(result, row.Head, row.Tail, type, branch, constant, arity);
         }
         return result;
     }
 
     private static void AddHead(List<UnionCoverageRow> result, BoundPattern head, UnionCoverageRow tail,
-                                Z42Type type, UnionCaseSymbol branch, string boolean, int arity) {
+                                Z42Type type, UnionCaseSymbol branch, string constant, int arity) {
         if (head is BoundAtPattern) {
-            UnionCoverage.AddHead(result, (head as BoundAtPattern).Sub, tail, type, branch, boolean, arity);
+            UnionCoverage.AddHead(result, (head as BoundAtPattern).Sub, tail, type, branch, constant, arity);
             return;
         }
         if (head is BoundOrPattern) {
             BoundOrPattern alternative = head as BoundOrPattern;
             int i = 0;
             while (i < alternative.Count) {
-                UnionCoverage.AddHead(result, alternative.Alts[i], tail, type, branch, boolean, arity);
+                UnionCoverage.AddHead(result, alternative.Alts[i], tail, type, branch, constant, arity);
                 i = i + 1;
             }
             return;
@@ -174,9 +241,10 @@ internal static class UnionCoverage {
             result.Add(tail);
             return;
         }
-        if (boolean != null && head is BoundConstantPattern) {
-            BoundLitBool value = (head as BoundConstantPattern).Value as BoundLitBool;
-            if (value != null && value.Value == (boolean == "true")) { result.Add(tail); }
+        if (constant != null && head is BoundConstantPattern) {
+            var value = (head as BoundConstantPattern).Value;
+            if (value is BoundLitBool flag && (flag.Value ? "true" : "false") == constant) { result.Add(tail); }
+            if (value is BoundLitInt number && number.Text == constant) { result.Add(tail); }
         }
     }
 
