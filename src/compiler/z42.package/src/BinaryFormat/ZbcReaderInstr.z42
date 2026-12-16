@@ -386,7 +386,7 @@ public static class ZbcReaderInstr {
         return IrType.Unknown;
     }
 
-    // i32 字面量重表示：非负 → 十进制；负 →（_parseIntLit 不识负号）u32 位型 hex。
+    // i32 字面量重表示：非负 → 十进制；负 →u32 位型 hex。
     private static string _i32Text(int v) {
         if (v >= 0) { return v.ToString(); }
         return "0x" + ZbcReaderInstr._hex(((long)v) & 0xFFFFFFFFL, 8);

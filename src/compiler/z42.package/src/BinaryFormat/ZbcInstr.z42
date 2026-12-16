@@ -52,6 +52,8 @@ public static class ZbcInstr {
     // 整型字面量文本 → long 值（G4；镜像 C# ParseIntLit）：`0x`→16 / `0b`→2 / 否则 10；
     // 逐位累加，遇非该进制字符即停（天然剥尾后缀 L/l/u/U），`_` 分隔跳过。
     public static long _parseIntLit(string text) {
+        // Enum constants and folded IR can carry a signed decimal, without a separate negation.
+        if (text.Length > 0 && text.CharAt(0) == '-') { return ZbcInstr._parseRadix(text, 1, 10, true); }
         if (ZbcInstr._isRadix(text, 'x')) { return ZbcInstr._parseRadix(text, 2, 16); }
         if (ZbcInstr._isRadix(text, 'b')) { return ZbcInstr._parseRadix(text, 2, 2); }
         return ZbcInstr._parseRadix(text, 0, 10);
@@ -65,7 +67,7 @@ public static class ZbcInstr {
         if (lo == 'b') { up = 'B'; }
         return c1 == lo || c1 == up;
     }
-    private static long _parseRadix(string s, int start, int baseN) {
+    private static long _parseRadix(string s, int start, int baseN, bool negative = false) {
         long v = 0;
         int i = start;
         bool more = i < s.Length;
@@ -75,7 +77,7 @@ public static class ZbcInstr {
             else {
                 int d = ZbcInstr._digitVal(c, baseN);
                 if (d < 0) { more = false; }
-                else { v = v * (long)baseN + (long)d; i = i + 1; more = i < s.Length; }
+                else { v = v * (long)baseN + (long)(negative ? -d : d); i = i + 1; more = i < s.Length; }
             }
         }
         return v;

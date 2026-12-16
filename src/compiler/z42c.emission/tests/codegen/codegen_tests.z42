@@ -557,7 +557,7 @@ void test_constfold_compare() {
 // 安全边界（防未来规则回归）：以下**不折**
 [Test]
 void test_constfold_skip_negative() {
-    // 1 - 2 = -1 < 0：_parseIntLit 编码不了负数 → 保守不折，sub 原样保留
+    // 1 - 2 = -1 < 0：保守不折，sub 原样保留
     string src = "int F() { return 1 - 2; }";
     Assert.Equal("fn @F(0) -> int {\nentry:\n  %0 = const.i64 1\n  %1 = const.i64 2\n  %2 = sub i32 %0, %1\n  ret %2\n}",
                  IrDump.DumpFunc(src, "F"));
