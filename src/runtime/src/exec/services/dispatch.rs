@@ -232,13 +232,28 @@ unsafe extern "C" fn drop_lowered_ir(handle: *mut c_void) {
 }
 
 unsafe extern "C" fn prepare_function(
-    _thread: ThreadHandle,
-    _module: ModuleHandle,
-    _func: FuncHandle,
-    _out_ir: *mut *const IrFunction,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    func: FuncHandle,
+    out_ir: *mut *const IrFunction,
 ) -> ComponentStatus {
-    // Wired in Phase 3 when `z42-interp` executes functions over cached `IrFunction`.
-    ComponentStatus::UNAVAILABLE
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let Some(module) = (unsafe { module_ref(module) }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let Some(func) = (unsafe { func.cast::<Function>().as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let Some(out_ir) = (unsafe { out_ir.as_mut() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let cached = func
+        .lowered_ir
+        .get_or_init(|| crate::exec::ir_lower::lower_function_for_interp(ctx, module, func));
+    *out_ir = cached.ir_ptr();
+    ComponentStatus::OK
 }
 
 unsafe extern "C" fn bind_callee(
@@ -370,6 +385,50 @@ unsafe extern "C" fn call_forward(
         this_opt,
         regs,
         arg_regs,
+        || module,
+    ) {
+        Ok(Some(v)) => {
+            *out_val = val_to_abi(v);
+            ComponentStatus::OK
+        }
+        Ok(None) => {
+            *out_val = AbiValue::NULL;
+            ComponentStatus::OK
+        }
+        Err(f) => raised_into_status(ctx, f.raise(ctx, module, wrapper)),
+    }
+}
+
+unsafe extern "C" fn call_forward_unary(
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    wrapper_func: FuncHandle,
+    forward_token: u32,
+    this_val: *const AbiValue,
+    out_val: *mut AbiValue,
+) -> ComponentStatus {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let Some(module) = (unsafe { module_ref(module) }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let Some(wrapper) = (unsafe { wrapper_func.cast::<Function>().as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let Some(this_ref) = (unsafe { this_val.as_ref() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let Some(out_val) = (unsafe { out_val.as_mut() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    match crate::exec::forward::run_folded(
+        ctx,
+        wrapper,
+        forward_token,
+        Some(abi_to_val(*this_ref)),
+        &[],
+        &[],
         || module,
     ) {
         Ok(Some(v)) => {
@@ -753,6 +812,223 @@ unsafe extern "C" fn vcall_mta_frame(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn vcall_interp(
+    frame: *mut NativeFrame,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    dst: u32,
+    obj: u32,
+    method: AbiStr,
+    args_ptr: *const u32,
+    argc: usize,
+    ic_ptr: *const c_void,
+    caller_offset: u32,
+    mta: AbiOpaqueSpan,
+    out_callee: *mut FuncHandle,
+    out_this: *mut AbiValue,
+) -> u8 {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 1;
+    };
+    let Some(module) = (unsafe { module_ref(module) }).or_else(|| active_module(ctx)) else {
+        let _ = record_internal_error(ctx, anyhow::anyhow!("VCall: missing active module"));
+        return 1;
+    };
+    ctx.exec().set_top_frame_pc(caller_offset);
+
+    let regs = unsafe { native_regs(frame) };
+    let obj_val = match reg_ref(regs, obj) {
+        Ok(v) => *v,
+        Err(err) => {
+            let _ = record_internal_error(ctx, err);
+            return 1;
+        }
+    };
+    let arg_regs: &[u32] = if args_ptr.is_null() || argc == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(args_ptr, argc) }
+    };
+    let mta_slice = unsafe { opaque_mta(mta) };
+    let ic = unsafe { ic_ptr.cast::<VCallIC>().as_ref() };
+
+    // Fast path 1: zero-arg non-generic field-reader cache hit.
+    let reader_site = (argc == 0 && mta_slice.is_empty()).then(|| ic.map(|c| &c.field_reader)).flatten();
+    if let (Some(site), Value::Object(object)) = (reader_site, obj_val) {
+        if let Some(loc) = site.reader_location(object.type_desc().id.0) {
+            let borrowed = object.borrow();
+            if let Some(access) = borrowed.access_at(loc) {
+                unsafe { native_regs_mut(frame)[dst as usize] = borrowed.load_access(access) };
+                return 0;
+            }
+        }
+    }
+
+    let handle_local = |func: &Function,
+                        id: Option<usize>,
+                        this_val: Value,
+                        cache_reader: Option<&crate::metadata::dispatch::FieldICEntry>|
+     -> u8 {
+        if mta_slice.is_empty() {
+            if argc == 0 {
+                if let Some(val) =
+                    crate::exec::forward::try_field_read_cached(ctx, func, &this_val, cache_reader)
+                {
+                    unsafe { native_regs_mut(frame)[dst as usize] = val };
+                    return 0;
+                }
+            }
+            if argc + 1 == func.param_count {
+                if let Some(fid) = crate::exec::forward::forward_of(ctx, module, func) {
+                    return match crate::exec::forward::run_folded(
+                        ctx,
+                        func,
+                        fid,
+                        Some(this_val),
+                        regs,
+                        arg_regs,
+                        || module,
+                    ) {
+                        Ok(ret) => {
+                            unsafe {
+                                native_regs_mut(frame)[dst as usize] = ret.unwrap_or(Value::Null)
+                            };
+                            0
+                        }
+                        Err(f) => super::status_to_frame_rc(raised_into_status(
+                            ctx,
+                            f.raise(ctx, module, func),
+                        )),
+                    };
+                }
+            }
+        }
+        #[cfg(not(feature = "jit"))]
+        let _ = id;
+        // Speculative optimizing-tier handoff (skipped if any arg is `Value::Ref`).
+        #[cfg(feature = "jit")]
+        if let Some(site_id) = id {
+            if let Some(tier) = crate::exec::current_tier(ctx) {
+                let has_ref = matches!(this_val, Value::Ref { .. })
+                    || arg_regs
+                        .iter()
+                        .any(|&r| matches!(regs.get(r as usize), Some(Value::Ref { .. })));
+                if !has_ref {
+                    if let Some(res) = tier.invoke(
+                        ctx,
+                        crate::exec::TierTarget::Site(site_id),
+                        CallArgs::Receiver {
+                            receiver: this_val,
+                            regs,
+                            indices: arg_regs,
+                        },
+                        mta_slice,
+                    ) {
+                        return match res {
+                            Ok(ExecOutcome::Returned(ret)) => {
+                                unsafe {
+                                    native_regs_mut(frame)[dst as usize] =
+                                        ret.unwrap_or(Value::Null)
+                                };
+                                0
+                            }
+                            Ok(ExecOutcome::Suspended) => {
+                                let dst_slot = unsafe { &mut native_regs_mut(frame)[dst as usize] };
+                                if !matches!(dst_slot, Value::StructRef { .. }) {
+                                    *dst_slot = Value::Null;
+                                }
+                                0
+                            }
+                            Ok(ExecOutcome::Thrown(exc)) => {
+                                ctx.exec().set_exception(exc);
+                                1
+                            }
+                            Err(err) => {
+                                let _ = record_internal_error(ctx, err);
+                                4
+                            }
+                        };
+                    }
+                }
+            }
+        }
+        if let Some(slot) = unsafe { out_callee.as_mut() } {
+            *slot = (func as *const Function).cast::<c_void>();
+        }
+        if let Some(slot) = unsafe { out_this.as_mut() } {
+            *slot = val_to_abi(this_val);
+        }
+        3
+    };
+
+    // Fast path 2: VCallIC monomorphic/polymorphic hit.
+    if let Some(id) = core_vcall_ic_hit(ic, &obj_val) {
+        if let Some(func) = fn_of(ctx, module, id) {
+            return handle_local(func, Some(id), obj_val, reader_site);
+        }
+    }
+
+    // Slow path: full virtual dispatch resolution.
+    let method_str = unsafe { baked_str(method.ptr, method.len) };
+    let caller_mta = unsafe { opaque_mta((*frame).method_type_args) };
+    let recv_ref = regs.first();
+    let resolved = match resolve_frame_vcall(
+        ctx, module, &obj_val, method_str, argc, ic, caller_mta, recv_ref,
+    ) {
+        Ok(r) => r,
+        Err(err) if matches!(obj_val, Value::Null) => {
+            ctx.exec().set_exception(Value::Str(err.to_string().into()));
+            return 4;
+        }
+        Err(err) => {
+            return super::status_to_frame_rc(raise_op_error(ctx, Some(module), err.into()));
+        }
+    };
+
+    match resolved.target {
+        VCallTarget::Immediate(v) => {
+            unsafe { native_regs_mut(frame)[dst as usize] = v };
+            0
+        }
+        VCallTarget::StructValueEq => {
+            let Some(&other_reg) = arg_regs.first() else {
+                let _ = record_internal_error(
+                    ctx,
+                    anyhow::anyhow!("StructValueEq missing argument"),
+                );
+                return 1;
+            };
+            let other = match reg_ref(regs, other_reg) {
+                Ok(v) => v,
+                Err(err) => {
+                    let _ = record_internal_error(ctx, err);
+                    return 1;
+                }
+            };
+            match crate::exec::ops::object::struct_value_eq(ctx, &resolved.this, other) {
+                Ok(eq) => {
+                    unsafe { native_regs_mut(frame)[dst as usize] = Value::Bool(eq) };
+                    0
+                }
+                Err(err) => {
+                    let _ = record_internal_error(ctx, err);
+                    1
+                }
+            }
+        }
+        VCallTarget::Thrown(exc) => {
+            ctx.exec().set_exception(exc);
+            1
+        }
+        VCallTarget::Local { func, id } => {
+            let cache_reader =
+                reader_site.filter(|_| id.is_some() && core_vcall_ic_hit(ic, &obj_val) == id);
+            handle_local(func, id, resolved.this, cache_reader)
+        }
+    }
+}
+
 unsafe extern "C" fn decode_indirect(
     thread: ThreadHandle,
     module: ModuleHandle,
@@ -997,16 +1273,20 @@ unsafe extern "C" fn exec_builtin_frame(
             } else {
                 lookup_name
             };
-            let _ = raised_into_status(ctx, crate::exec::builtin_abi::raise(ctx, m, who, *err, &[]));
-            1
+            super::status_to_frame_rc(raised_into_status(
+                ctx,
+                crate::exec::builtin_abi::raise(ctx, m, who, *err, &[]),
+            ))
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn call_native(
     thread: ThreadHandle,
     module: ModuleHandle,
     mod_name: AbiStr,
+    type_name: AbiStr,
     symbol: AbiStr,
     regs_ptr: *const AbiValue,
     regs_len: usize,
@@ -1021,6 +1301,7 @@ unsafe extern "C" fn call_native(
         return ComponentStatus::INVALID_ARGUMENT;
     };
     let provider = unsafe { abi_str(mod_name) }.unwrap_or("<invalid>");
+    let ty_name = unsafe { abi_str(type_name) }.unwrap_or("");
     let sym = unsafe { abi_str(symbol) }.unwrap_or("<invalid>");
     let regs: &[Value] = if regs_ptr.is_null() || regs_len == 0 {
         &[]
@@ -1032,34 +1313,378 @@ unsafe extern "C" fn call_native(
     } else {
         unsafe { core::slice::from_raw_parts(arg_indices_ptr, arg_indices_len) }
     };
-    match crate::exec::builtins::invoke_module(ctx, provider, sym, regs, arg_regs) {
-        Ok(Some(v)) => {
-            *out_val = val_to_abi(v);
-            ComponentStatus::OK
+    if ty_name.is_empty() {
+        return match crate::exec::builtins::invoke_module(ctx, provider, sym, regs, arg_regs) {
+            Ok(Some(v)) => {
+                *out_val = val_to_abi(v);
+                ComponentStatus::OK
+            }
+            Ok(None) => ComponentStatus::UNAVAILABLE,
+            Err(err) => {
+                let Some(m) = (unsafe { module_ref(module) }).or_else(|| ctx.module().map(|m| &**m))
+                else {
+                    return record_internal_error(ctx, anyhow::anyhow!("{err:?}"));
+                };
+                raised_into_status(
+                    ctx,
+                    crate::exec::builtin_abi::raise(ctx, m, &format!("{provider}::{sym}"), *err, &[]),
+                )
+            }
+        };
+    }
+    #[cfg(feature = "native-interop")]
+    {
+        ctx.counters()
+            .native_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        ctx.emit_native_call_entered(provider, ty_name, sym);
+        let services = match crate::exec::native::services(ctx) {
+            Ok(s) => s,
+            Err(err) => return record_internal_error(ctx, err),
+        };
+        match (services.call)(ctx, provider, ty_name, sym, regs, arg_regs) {
+            Ok(val) => {
+                *out_val = val_to_abi(val);
+                ComponentStatus::OK
+            }
+            Err(crate::exec::native::NativeCallError::InvalidMarshal(message)) => {
+                let Some(m) =
+                    (unsafe { module_ref(module) }).or_else(|| ctx.module().map(|m| &**m))
+                else {
+                    return record_internal_error(ctx, anyhow::anyhow!("{message}"));
+                };
+                match crate::exec::exception::make_stdlib_exception(
+                    ctx,
+                    m,
+                    "Std.InvalidMarshalException",
+                    message,
+                ) {
+                    Ok(exc) => {
+                        ctx.exec().set_exception(exc);
+                        ComponentStatus::THROWN
+                    }
+                    Err(err) => record_internal_error(ctx, err),
+                }
+            }
+            Err(crate::exec::native::NativeCallError::Internal(err)) => {
+                record_internal_error(ctx, err)
+            }
         }
-        Ok(None) => ComponentStatus::UNAVAILABLE,
-        Err(err) => {
-            let Some(m) = (unsafe { module_ref(module) }).or_else(|| ctx.module().map(|m| &**m))
-            else {
-                return record_internal_error(ctx, anyhow::anyhow!("{err:?}"));
-            };
-            raised_into_status(
-                ctx,
-                crate::exec::builtin_abi::raise(ctx, m, &format!("{provider}::{sym}"), *err, &[]),
-            )
-        }
+    }
+    #[cfg(not(feature = "native-interop"))]
+    {
+        record_internal_error(
+            ctx,
+            anyhow::anyhow!(
+                "native interop opcode encountered in a build with `native-interop` feature disabled"
+            ),
+        )
     }
 }
 
+unsafe extern "C" fn call_native_vtable(thread: ThreadHandle, vtable_slot: u32) -> ComponentStatus {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    #[cfg(feature = "native-interop")]
+    let msg = format!(
+        "CallNativeVtable not yet implemented (spec C5 / impl-source-generator): slot={vtable_slot}"
+    );
+    #[cfg(not(feature = "native-interop"))]
+    let msg = {
+        let _ = vtable_slot;
+        "native interop opcode encountered in a build with `native-interop` feature disabled"
+            .to_owned()
+    };
+    record_internal_error(ctx, anyhow::anyhow!(msg))
+}
+
 unsafe extern "C" fn pin_op(
-    _thread: ThreadHandle,
-    _op: PinOpKind,
-    _frame_id: u32,
-    _val: AbiValue,
-    _out_val: *mut AbiValue,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    op: PinOpKind,
+    frame_id_ptr: *mut u32,
+    val: AbiValue,
+    out_val: *mut AbiValue,
 ) -> ComponentStatus {
-    // Wired in Phase 3 when `z42-interp` executes `PinPtr` / `UnpinPtr`.
-    ComponentStatus::UNAVAILABLE
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    #[cfg(feature = "native-interop")]
+    {
+        let module_opt = unsafe { module_ref(module) }.or_else(|| ctx.module().map(|m| &**m));
+        let v = abi_to_val(val);
+        match op {
+            PinOpKind::PinPtr => {
+                let Some(out_val) = (unsafe { out_val.as_mut() }) else {
+                    return ComponentStatus::INVALID_ARGUMENT;
+                };
+                let fid = unsafe { lazy_frame_id(ctx, frame_id_ptr) };
+                let make_view = |data| ctx.exec().alloc_pinned_view(fid, data);
+                let view = match v {
+                    Value::Str(s) => make_view(crate::object::PinnedViewData {
+                        ptr: s.as_ptr() as u64,
+                        len: s.len() as u64,
+                        kind: crate::object::PinSourceKind::Str,
+                    }),
+                    Value::Array(arr) => {
+                        let arr_ref = arr.borrow();
+                        let bytes: Vec<u8> = if let Some(b) = arr_ref.byte_snapshot() {
+                            b
+                        } else {
+                            let n_elems = arr_ref.len();
+                            let mut out = Vec::with_capacity(n_elems);
+                            let mut invalid: Option<(usize, String)> = None;
+                            for i in 0..n_elems {
+                                match arr_ref.get_boxed(i) {
+                                    Value::I64(n) if (0..=255).contains(&n) => out.push(n as u8),
+                                    other => {
+                                        invalid = Some((i, format!("{other:?}")));
+                                        break;
+                                    }
+                                }
+                            }
+                            if let Some((i, o)) = invalid {
+                                let msg =
+                                    format!("PinPtr Array element {i} not a u8 in 0..=255: {o}");
+                                let Some(m) = module_opt else {
+                                    return record_internal_error(ctx, anyhow::anyhow!("{msg}"));
+                                };
+                                return match crate::exec::exception::make_stdlib_exception(
+                                    ctx,
+                                    m,
+                                    "Std.InvalidMarshalException",
+                                    msg,
+                                ) {
+                                    Ok(exc) => {
+                                        ctx.exec().set_exception(exc);
+                                        ComponentStatus::THROWN
+                                    }
+                                    Err(err) => record_internal_error(ctx, err),
+                                };
+                            }
+                            out
+                        };
+                        let len = bytes.len() as u64;
+                        let buf: Box<[u8]> = bytes.into_boxed_slice();
+                        let services = match crate::exec::native::services(ctx) {
+                            Ok(s) => s,
+                            Err(err) => return record_internal_error(ctx, err),
+                        };
+                        let ptr = match (services.pin_owned_buffer)(ctx, buf) {
+                            Ok(p) => p,
+                            Err(err) => return record_internal_error(ctx, err),
+                        };
+                        make_view(crate::object::PinnedViewData {
+                            ptr,
+                            len,
+                            kind: crate::object::PinSourceKind::ArrayU8,
+                        })
+                    }
+                    other => {
+                        let msg = format!(
+                            "PinPtr source must be String or Array<u8>, got {:?}",
+                            other
+                        );
+                        let Some(m) = module_opt else {
+                            return record_internal_error(ctx, anyhow::anyhow!("{msg}"));
+                        };
+                        return match crate::exec::exception::make_stdlib_exception(
+                            ctx,
+                            m,
+                            "Std.InvalidMarshalException",
+                            msg,
+                        ) {
+                            Ok(exc) => {
+                                ctx.exec().set_exception(exc);
+                                ComponentStatus::THROWN
+                            }
+                            Err(err) => record_internal_error(ctx, err),
+                        };
+                    }
+                };
+                *out_val = val_to_abi(view);
+                ComponentStatus::OK
+            }
+            PinOpKind::UnpinPtr => match v {
+                Value::PinnedView { idx, frame_id } => {
+                    let view = match ctx.exec().pinned_view(idx, frame_id) {
+                        Ok(pv) => pv,
+                        Err(err) => return record_internal_error(ctx, err),
+                    };
+                    if view.kind == crate::object::PinSourceKind::ArrayU8 {
+                        let services = match crate::exec::native::services(ctx) {
+                            Ok(s) => s,
+                            Err(err) => return record_internal_error(ctx, err),
+                        };
+                        if let Err(err) = (services.release_owned_buffer)(ctx, view.ptr) {
+                            return record_internal_error(ctx, err);
+                        }
+                    }
+                    ComponentStatus::OK
+                }
+                other => record_internal_error(
+                    ctx,
+                    anyhow::anyhow!(
+                        "UnpinPtr expects PinnedView (compiler-emitted UnpinPtr should always pair with a prior PinPtr); got {:?}",
+                        other
+                    ),
+                ),
+            },
+        }
+    }
+    #[cfg(not(feature = "native-interop"))]
+    {
+        let _ = (module, op, frame_id_ptr, val, out_val);
+        record_internal_error(
+            ctx,
+            anyhow::anyhow!(
+                "native interop opcode encountered in a build with `native-interop` feature disabled"
+            ),
+        )
+    }
+}
+
+unsafe extern "C" fn tier_osr_threshold(thread: ThreadHandle) -> u32 {
+    #[cfg(feature = "jit")]
+    {
+        let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+            return 0;
+        };
+        crate::exec::current_tier(ctx).map_or(0, |tier| tier.osr_threshold)
+    }
+    #[cfg(not(feature = "jit"))]
+    {
+        let _ = thread;
+        0
+    }
+}
+
+unsafe extern "C" fn try_tier_invoke(
+    thread: ThreadHandle,
+    target_kind: z42_abi::types::AbiTierTargetKind,
+    site_id: usize,
+    func: FuncHandle,
+    args: *const AbiCallArgs,
+    mta: AbiOpaqueSpan,
+    out_outcome: *mut AbiExecOutcome,
+) -> z42_abi::types::AbiTryStatus {
+    #[cfg(feature = "jit")]
+    {
+        let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+            return z42_abi::types::AbiTryStatus::Fallthrough;
+        };
+        let Some(tier) = crate::exec::current_tier(ctx) else {
+            return z42_abi::types::AbiTryStatus::Fallthrough;
+        };
+        let Some(out_outcome) = (unsafe { out_outcome.as_mut() }) else {
+            return z42_abi::types::AbiTryStatus::Fallthrough;
+        };
+        let call_args = if args.is_null() {
+            CallArgs::Values(&[])
+        } else {
+            let Some(decoded) = (unsafe { decode_call_args(args) }) else {
+                return z42_abi::types::AbiTryStatus::Fallthrough;
+            };
+            decoded
+        };
+        let target = match target_kind {
+            z42_abi::types::AbiTierTargetKind::SiteId => crate::exec::TierTarget::Site(site_id),
+            z42_abi::types::AbiTierTargetKind::ExistingFunc => {
+                let Some(f) = (unsafe { func.cast::<Function>().as_ref() }) else {
+                    return z42_abi::types::AbiTryStatus::Fallthrough;
+                };
+                crate::exec::TierTarget::Existing(f)
+            }
+        };
+        let mta_slice = unsafe { opaque_mta(mta) };
+        match tier.invoke(ctx, target, call_args, mta_slice) {
+            Some(Ok(outcome)) => {
+                *out_outcome = encode_outcome(outcome);
+                z42_abi::types::AbiTryStatus::Handled
+            }
+            Some(Err(err)) => {
+                let _ = record_internal_error(ctx, err);
+                *out_outcome = AbiExecOutcome::INTERNAL_ERROR;
+                z42_abi::types::AbiTryStatus::Handled
+            }
+            None => z42_abi::types::AbiTryStatus::Fallthrough,
+        }
+    }
+    #[cfg(not(feature = "jit"))]
+    {
+        let _ = (thread, target_kind, site_id, func, args, mta, out_outcome);
+        z42_abi::types::AbiTryStatus::Fallthrough
+    }
+}
+
+unsafe extern "C" fn try_tier_osr(
+    thread: ThreadHandle,
+    func: FuncHandle,
+    loop_header: usize,
+    state: *const z42_abi::types::AbiOsrState,
+    out_outcome: *mut AbiExecOutcome,
+) -> z42_abi::types::AbiTryStatus {
+    #[cfg(feature = "jit")]
+    {
+        let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+            return z42_abi::types::AbiTryStatus::Fallthrough;
+        };
+        let Some(tier) = crate::exec::current_tier(ctx) else {
+            return z42_abi::types::AbiTryStatus::Fallthrough;
+        };
+        let Some(func) = (unsafe { func.cast::<Function>().as_ref() }) else {
+            return z42_abi::types::AbiTryStatus::Fallthrough;
+        };
+        let Some(state) = (unsafe { state.as_ref() }) else {
+            return z42_abi::types::AbiTryStatus::Fallthrough;
+        };
+        let Some(out_outcome) = (unsafe { out_outcome.as_mut() }) else {
+            return z42_abi::types::AbiTryStatus::Fallthrough;
+        };
+        #[cfg(test)]
+        {
+            crate::exec::engine::osr_trace::record(
+                crate::exec::engine::osr_trace::Event::Request {
+                    header: loop_header,
+                    back_edges: tier.osr_threshold,
+                },
+            );
+        }
+        let regs: &[Value] = if state.regs_ptr.is_null() || state.regs_len == 0 {
+            &[]
+        } else {
+            unsafe { core::slice::from_raw_parts(state.regs_ptr.cast::<Value>(), state.regs_len) }
+        };
+        let mta_slice = unsafe { opaque_mta(state.method_type_args) };
+        match tier.osr(
+            ctx,
+            func,
+            loop_header,
+            crate::exec::OsrState {
+                regs,
+                method_type_args: mta_slice,
+                frame_id: state.frame_id,
+                has_ref_writebacks: state.has_ref_writebacks != 0,
+            },
+        ) {
+            Some(Ok(outcome)) => {
+                *out_outcome = encode_outcome(outcome);
+                z42_abi::types::AbiTryStatus::Handled
+            }
+            Some(Err(err)) => {
+                let _ = record_internal_error(ctx, err);
+                *out_outcome = AbiExecOutcome::INTERNAL_ERROR;
+                z42_abi::types::AbiTryStatus::Handled
+            }
+            None => z42_abi::types::AbiTryStatus::Fallthrough,
+        }
+    }
+    #[cfg(not(feature = "jit"))]
+    {
+        let _ = (thread, func, loop_header, state, out_outcome);
+        z42_abi::types::AbiTryStatus::Fallthrough
+    }
 }
 
 unsafe extern "C" fn invoke_baseline(
@@ -1241,14 +1866,20 @@ pub(super) static SERVICE: DispatchService = DispatchService {
     bind_callee,
     run_call_barriers,
     call_forward,
+    call_forward_unary,
     try_direct_field_read,
     vcall_frame,
     vcall_mta_frame,
+    vcall_interp,
     decode_indirect,
     try_indirect_boxed,
     exec_builtin_frame,
     call_native,
+    call_native_vtable,
     pin_op,
+    tier_osr_threshold,
+    try_tier_invoke,
+    try_tier_osr,
     invoke_baseline,
     invoke_cold_call,
 };

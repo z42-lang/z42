@@ -1,6 +1,5 @@
 //! Host-owned defaults and low-level context construction inputs.
 use crate::vm::VmContext;
-use crate::loader::fusion_inputs::FusionInputSource;
 use std::sync::Arc;
 
 
@@ -18,7 +17,6 @@ pub(crate) fn construct(
     freeze: fn(crate::vm::VmExtensions) -> crate::vm::ExtensionState,
     host_sinks: crate::pal::console::HostSinks,
     config: crate::config::VmConfig,
-    fusion: FusionInputSource,
 ) -> std::pin::Pin<Box<VmContext>> {
     let module = module.map(|mut module| {
         module.clear_link_state();
@@ -32,7 +30,6 @@ pub(crate) fn construct(
         crate::corelib::object_protocol(),
         engines,
         host_sinks,
-        fusion,
     );
     ctx
 }
@@ -45,7 +42,6 @@ pub(crate) fn with_config(
     protocol: crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError>,
     engines: crate::exec::EngineRegistry,
     host_sinks: crate::pal::console::HostSinks,
-    fusion: FusionInputSource,
 ) -> std::pin::Pin<Box<VmContext>> {
     let sampler = crate::diagnostics::Sampling::with_config(
         config.sample_hz, config.trace_timeline, crate::components::api::prepare_profiler,
@@ -60,7 +56,6 @@ pub(crate) fn with_config(
             engines,
             builtins: super::composition::core_functions(),
             catalog: super::composition::core_catalog(),
-            fusion,
             sampler,
             host_sinks,
         },
@@ -72,5 +67,5 @@ pub(crate) fn with_config(
 pub fn jit_test_context(config: crate::config::RuntimeConfig) -> std::pin::Pin<Box<VmContext>> {
     with_config(None, crate::pal::fs::default_vfs(), super::composition::freeze(Default::default()),
         config.vm_config(), crate::corelib::object_protocol(), crate::components::api::engine_registry(),
-        Default::default(), FusionInputSource::Fixed(crate::loader::configured_fusion(&config)))
+        Default::default())
 }

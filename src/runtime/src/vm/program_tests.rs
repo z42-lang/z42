@@ -249,7 +249,7 @@ fn startup_keeps_the_decoded_type_layout() {
 
     let prepared = crate::loader::prepare_startup(
         decoded, None, Some("demo.minimal.zpkg"), &MemoryFs::new(),
-        PackageSearch::default(), None, false, None, crate::loader::FUSION_INPUTS,
+        PackageSearch::default(), None, false, None,
     ).unwrap();
 
     assert!(Arc::ptr_eq(&prepared.module.type_registry[&name], &descriptor));
@@ -266,7 +266,6 @@ fn malformed_selected_eager_dependency_fails_during_load() {
     let error = crate::loader::prepare_startup(
         decoded, None, None, &*fs,
         PackageSearch { dirs: vec!["/libs".into()], ..Default::default() }, None, true, None,
-        crate::loader::FUSION_INPUTS,
     )
     .err()
     .expect("must reject a corrupt dependency");
@@ -379,15 +378,15 @@ fn every_thread_of_a_vm_writes_the_host_sinks() {
 /// computed (the fused tails) do not travel with it. Without them a dependency package
 /// registered straight from a cache handout runs unfused.
 #[test]
-fn cached_decodes_hand_out_functions_with_their_fused_tails() {
+fn cached_decodes_hand_out_prepared_functions() {
     let bytes = PACKED_FIXTURE;
     let cache = crate::loader::ImageCache::default();
     for round in 0..2 {
-        let decoded = crate::loader::decode_program_bytes_cached(bytes, Some(&cache), crate::loader::FUSION_INPUTS)
+        let decoded = crate::loader::decode_program_bytes_cached(bytes, Some(&cache))
             .expect("decode through the cache");
         assert!(!decoded.module.functions.is_empty(), "fixture carries functions");
         for f in &decoded.module.functions {
-            assert_eq!(f.fused_tails.len(), f.blocks.len(), "round {round}: one tail slot per block");
+            assert_eq!(f.branch_targets.len(), f.blocks.len(), "round {round}: one target slot per block");
         }
     }
     assert_eq!(cache.len(), 1, "the second round is a cache hit");
@@ -652,23 +651,6 @@ fn exit_diagnostics_are_scoped_to_the_application_vm() {
             .collect();
         assert_eq!(reports.len(), expected_reports, "{case}: {stderr}");
     }
-}
-
-// Place the compiled scenario beside its dependency packages, then run
-// CALL_PROBE_FILE=... CALL_PROBE_ENTRY=... cargo test -p z42 --lib profile_interp_calls -- --ignored --nocapture
-#[cfg(feature = "interp")]
-#[test]
-#[ignore = "requires a compiled interpreter scenario and entry name"]
-fn profile_interp_calls() {
-    let path = std::env::var("CALL_PROBE_FILE").unwrap();
-    let entry = std::env::var("CALL_PROBE_ENTRY").unwrap();
-    let options = LoadOptions { mode: ExecMode::Interp, ..Default::default() };
-    let search = crate::vm::resolve_package_search(
-        &path, std::path::Path::new(&path).parent(), &*options.vfs, crate::config::runtime_config(),
-    );
-    let program = LoadedProgram::load_file_with_package_search(&path, search, None, options).unwrap();
-    let counts = crate::exec::interp::call_probe::measure(|| program.run_entry(Some(&entry)).unwrap());
-    println!("{entry} {counts:?}");
 }
 
 #[test]

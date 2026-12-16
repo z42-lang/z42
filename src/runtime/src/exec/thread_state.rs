@@ -42,6 +42,8 @@ pub struct ThreadExecState {
     ambient_deadline_ns: AtomicI64,
     /// Active `CancelNodeId` (`0` = none) when `Cancellation` is used outside a scheduled `Task`.
     ambient_cancel_node: AtomicU64,
+    /// Active module override when invoking on a bare `VmContext::new()` with no entry module.
+    active_module_override: std::sync::atomic::AtomicPtr<crate::metadata::Module>,
     jit_head: JitHead,
 }
 
@@ -50,6 +52,24 @@ impl ThreadExecState {
     pub(crate) const CCTORS_OFFSET: usize = std::mem::offset_of!(Self, jit_head.cctors);
     pub(crate) const ASYNC_PENDING_OFFSET: usize = std::mem::offset_of!(Self, jit_head.async_pending);
     pub(crate) const OPTIMIZING_ENGINE_OFFSET: usize = std::mem::offset_of!(Self, jit_head.optimizing_engine);
+
+    #[inline(always)]
+    pub(crate) fn active_module_override(&self) -> Option<&crate::metadata::Module> {
+        let ptr = self.active_module_override.load(Ordering::Relaxed);
+        if ptr.is_null() {
+            None
+        } else {
+            Some(unsafe { &*ptr })
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn swap_active_module_override(
+        &self,
+        module: *const crate::metadata::Module,
+    ) -> *mut crate::metadata::Module {
+        self.active_module_override.swap(module.cast_mut(), Ordering::Relaxed)
+    }
 
     pub(super) fn install_stack_limit(&self) {
         self.jit_head.stack_limit.store(super::stack_guard::limit(), Ordering::Relaxed);
@@ -63,11 +83,6 @@ impl ThreadExecState {
     #[cfg(all(test, feature = "jit"))]
     pub(super) fn force_stack_overflow_for_test(&self) {
         self.jit_head.stack_limit.store(usize::MAX, Ordering::Relaxed);
-    }
-
-    #[cfg(test)]
-    pub(super) fn peek_frame_id_for_test(&self) -> u32 {
-        self.next_frame_id.load(Ordering::Relaxed)
     }
 
     /// Take a register file of the requested length, initialized to `Null`.
@@ -114,6 +129,7 @@ impl ThreadExecState {
             ambient_task_locals: Mutex::new(Value::Null),
             ambient_deadline_ns: AtomicI64::new(0),
             ambient_cancel_node: AtomicU64::new(0),
+            active_module_override: std::sync::atomic::AtomicPtr::new(core::ptr::null_mut()),
             jit_head: JitHead::new(cctors, engines),
         }
     }
@@ -672,17 +688,18 @@ impl ThreadExecState {
     }
 
     /// Spec impl-ref-out-in-runtime (Decision R1): index into the frame
-    /// chain and return a raw pointer to that frame's `regs` Vec.
+    /// chain and return raw `(ptr, len)` to that frame's register buffer
+    /// (supporting both Core `Vec<Value>` and C-ABI `AbiRegBuffer` frames).
     /// Used by `Value::Ref { kind: RefKind::Stack { frame_idx, .. } }`
-    /// transparent deref in `Frame::get/set`.
+    /// transparent deref / writeback.
     ///
     /// # Safety
     /// Caller must use the returned pointer only while the corresponding frame
     /// is still alive (guaranteed by spec design Decision 9: refs never
     /// escape the call stack — popped frames cannot be referenced). Like every
     /// frame-stack accessor here, it runs on the context's owner thread.
-    pub(super) fn frame_state_at(&self, idx: usize) -> Option<*const Vec<Value>> {
-        self.call_stack.regs_at(idx)
+    pub(super) fn frame_regs_at(&self, idx: usize) -> Option<(*mut Value, usize)> {
+        self.call_stack.regs_slice_at(idx)
     }
 
     /// Current depth of the frame chain. `frame_state_at(depth - 1)` is

@@ -51,7 +51,7 @@ int _testPackagesInstall() {
     File.WriteAllText(_componentStaticArchive(root, fakeCargoOut), "fake-static-lib");
     string staticDir = Path.GetDirectoryName(Path.GetDirectoryName(_componentStaticArchive(root, fakeCargoOut)));
     File.WriteAllText(Path.Join(staticDir, "z42-link.txt"), "link-z42");
-    foreach (var stem in new string[]{ "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
+    foreach (var stem in new string[]{ "z42_interp", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
         File.WriteAllText(Path.Join(staticDir, _componentStaticName(stem, _detectHostRid())), "static-" + stem);
         File.WriteAllText(Path.Join(staticDir, stem + "-link.txt"), "link-" + stem);
     }
@@ -99,7 +99,7 @@ int _testPackagesInstall() {
             _gateAssert(File.ReadAllText(Path.Join(pkgDir, "native/" + stem + ".dll.lib")) == "fake-import-lib", "runtime import lib " + stem);
         }
     }
-    foreach (var stem in new string[]{ "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
+    foreach (var stem in new string[]{ "z42_interp", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
         _gateAssert(File.ReadAllText(Path.Join(pkgDir, "native/" + _componentStaticName(stem, _detectHostRid()))) == "static-" + stem, "runtime static " + stem);
         // link.txt 不再随包：flags 进包内 manifest.toml（manifest 的生成在包 builder，不经本自检的裸 install）。
         _gateAssert(!File.Exists(Path.Join(pkgDir, "native/" + stem + "-link.txt")), "runtime link.txt not shipped " + stem);

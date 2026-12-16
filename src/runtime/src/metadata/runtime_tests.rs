@@ -160,7 +160,7 @@ fn two_vms_share_definitions_and_isolate_all_link_state() {
     assert!(!std::ptr::eq(af.type_key(0, 0), bf.type_key(0, 0)));
     assert!(!std::ptr::eq(af.catch_key(0), bf.catch_key(0)));
     for (ctx, module) in [(&a, am), (&b, bm)] {
-        let value = crate::interp::run_returning(ctx, module, &module.functions[0], &[]).unwrap();
+        let value = crate::exec::engine::run_returning(ctx, module, &module.functions[0], &[]).unwrap();
         assert!(matches!(value, Some(crate::object::Value::I64(42))));
     }
     let worker = VmContext::new_with_core(a.core_arc());
@@ -260,7 +260,6 @@ fn debug_overlay_reprepares_static_metadata_without_mutating_the_image() {
     assert!(module.functions[0].branch_targets.is_empty());
     crate::loader::build_block_indices(&mut module);
     assert_eq!(module.functions[0].branch_targets.len(), 1);
-    assert_eq!(module.functions[0].fused_tails.len(), 1);
     assert_eq!(module.functions[0].max_reg, 1);
     assert_eq!(&*module.functions[0].frame_name_file().1, "overlay.z42");
     assert!(original.function(0).unwrap().line_table().is_empty());

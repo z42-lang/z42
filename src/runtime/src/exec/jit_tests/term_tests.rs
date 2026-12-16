@@ -277,7 +277,6 @@ mod osr {
 
     #[test]
     fn add_br_hands_the_incremented_counter_to_osr() {
-        use crate::metadata::SuperInstr;
         use crate::zpkg::IrType;
 
         let mut f = br_cond_loop();
@@ -295,11 +294,6 @@ mod osr {
         ));
         let mut module = module(f);
         crate::loader::build_block_indices(&mut module);
-        let func = &mut module.functions[0];
-        let tail =
-            SuperInstr::recognize(&func.blocks[3], &func.branch_targets[3], &func.reg_types, true);
-        assert!(matches!(tail, Some(SuperInstr::AddBr { target: 1, .. })));
-        func.fused_tails[3] = tail;
         let vm = tiered(&module, 2);
         assert_eq!(run(&vm, &module, false), [Request { header: 1, back_edges: 2 }, Handoff]);
     }

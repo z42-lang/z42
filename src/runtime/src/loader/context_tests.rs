@@ -253,7 +253,6 @@ fn reclaim_keeps_referenced_unloading_context() {
 fn reclaim_considers_only_contexts_unloading_when_marking_finished() {
     let loader = crate::loader::LoaderState::new(
         Arc::new(crate::pal::fs::MemoryFs::new()),
-        crate::loader::FUSION_INPUTS,
     );
     let (pending, active) = {
         let mut registry = loader.context_registry.lock();
@@ -298,7 +297,6 @@ fn full_gc_releases_same_named_modules_after_last_assembly_handle() {
         let heap = Heap::new(GcConfig { mode, ..Default::default() });
         let loader = crate::loader::LoaderState::new(
             Arc::new(crate::pal::fs::MemoryFs::new()),
-            crate::loader::FUSION_INPUTS,
         );
         heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
         let pending = loader.context_registry.lock().unloading_flag();
@@ -442,7 +440,7 @@ fn reflected_member_retains_its_assembly_context() {
 
 #[test]
 fn reflection_scope_never_rebinds_a_private_declaration_to_the_entry_module() {
-    use crate::loader::{LoaderState, RuntimeLoader, FUSION_INPUTS};
+    use crate::loader::{LoaderState, RuntimeLoader};
     use crate::loader::runtime::NoopLoadObserver;
     use crate::metadata::{builtins::BuiltinCatalog, RuntimeState, ThreadRuntimeState};
 
@@ -453,7 +451,7 @@ fn reflection_scope_never_rebinds_a_private_declaration_to_the_entry_module() {
         module.functions.push(stub_function("Demo.A.get_Name"));
         module
     };
-    let state = LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()), FUSION_INPUTS);
+    let state = LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
     let metadata = RuntimeState::new(Some(Arc::new(module(&["Demo.A", "Demo.RootOnly"]))), &CATALOG);
     let cache = ThreadRuntimeState::new();
     let scope = |assembly| RuntimeLoader::new(&state, &metadata, &cache, &NoopLoadObserver)

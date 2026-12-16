@@ -23,10 +23,16 @@ fn abi_value_matches_core_value_discriminants_and_payloads() {
 
     assert_eq!(val_to_abi(Value::FuncRef(FnId(7))).tag, value_tag::FUNC_REF);
     assert_eq!(val_to_abi(Value::PinnedView { idx: 1, frame_id: 2 }).tag, value_tag::PINNED_VIEW);
-    assert_eq!(val_to_abi(Value::Ref { idx: 3, frame_id: 4 }).tag, value_tag::REF);
+    let r_abi = val_to_abi(Value::Ref { idx: 3, frame_id: 4 });
+    assert_eq!(r_abi.tag, value_tag::REF);
+    assert_eq!(r_abi.payload as u32, 3);
+    assert_eq!((r_abi.payload >> 32) as u32, 4);
     assert_eq!(val_to_abi(Value::StackObject { idx: 5, frame_id: 6 }).tag, value_tag::STACK_OBJECT);
     assert_eq!(val_to_abi(Value::StackArray { idx: 7, frame_id: 8 }).tag, value_tag::STACK_ARRAY);
-    assert_eq!(val_to_abi(Value::StructRef { idx: 9, frame_id: 10 }).tag, value_tag::STRUCT_REF);
+    let sr_abi = val_to_abi(Value::StructRef { idx: 9, frame_id: 10 });
+    assert_eq!(sr_abi.tag, value_tag::STRUCT_REF);
+    assert_eq!(sr_abi.payload as u32, 9);
+    assert_eq!((sr_abi.payload >> 32) as u32, 10);
     assert_eq!(
         val_to_abi(Value::StructRefHeap { idx: 11, frame_id: 12 }).tag,
         value_tag::STRUCT_REF_HEAP
@@ -156,12 +162,15 @@ fn frame_array_object_and_codegen_services_round_trip_on_live_vm() {
     // ArrayService: array_new + array_set + array_get + array_len
     let arr_svc = unsafe { &*lookup(ArrayService::ID, ArrayService::VERSION).unwrap().cast::<ArrayService>() };
     let mut arr = AbiValue::NULL;
+    let mut frame_id = 0u32;
     assert_eq!(
         unsafe {
             (arr_svc.array_new)(
                 thread,
                 AbiValue::from_i64(3),
                 type_tag::I64,
+                0,
+                &mut frame_id,
                 ElemType::empty().as_raw().cast(),
                 -1,
                 0,
@@ -181,7 +190,6 @@ fn frame_array_object_and_codegen_services_round_trip_on_live_vm() {
         ComponentStatus::OK
     );
     let mut elem = AbiValue::NULL;
-    let mut frame_id = 0u32;
     assert_eq!(
         unsafe { (arr_svc.array_get)(thread, arr, AbiValue::from_i64(1), 0, &mut frame_id, &mut elem) },
         ComponentStatus::OK

@@ -484,22 +484,7 @@ fn compile_under_lock(
 ) -> Result<*const u8, String> {
     let mut lowered = AbiLoweredIr {
         handle: core::ptr::null_mut(),
-        ir: IrFunction {
-            abi_version: 0,
-            struct_size: 0,
-            name: AbiStr::EMPTY,
-            max_reg: 0,
-            reg_types_ptr: core::ptr::null(),
-            reg_types_len: 0,
-            blocks_ptr: core::ptr::null(),
-            blocks_len: 0,
-            insns_ptr: core::ptr::null(),
-            insns_len: 0,
-            exceptions_ptr: core::ptr::null(),
-            exceptions_len: 0,
-            barrier_mode_ptr: core::ptr::null(),
-            barrier_promo_ptr: core::ptr::null(),
-        },
+        ir: IrFunction::EMPTY,
     };
     let st = unsafe { (services.dispatch.lower_for_jit)(ctx, module, func, &mut lowered) };
     if st != ComponentStatus::OK || lowered.handle.is_null() {

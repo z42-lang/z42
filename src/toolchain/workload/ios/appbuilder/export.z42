@@ -39,6 +39,7 @@ void _generateIosProject(string outputDir, string name, string bundleId,
         else if (zpkgSrc.Length > 0) { throw new Exception("missing iOS runtime framework: " + framework); }
         string native = Directory.Exists(Path.Join(sdkDir, "native")) ? Path.Join(sdkDir, "native") : sdkDir;
         var selected = new List<string>();
+        if (Directory.Exists(Path.Join(native, "z42_interp.framework"))) { selected.Add("z42_interp"); }
         if (Directory.Exists(Path.Join(native, "z42_jit.framework"))) { selected.Add("z42_jit"); }
         if (profiler) { selected.Add("z42_profiler"); }
         if (debugger) { selected.Add("z42_debugger"); }

@@ -9,8 +9,92 @@ use crate::object::tokens::{alloc_type_id_block, FnId, TypeId};
 use crate::zpkg::ir::ExecMode;
 use crate::object::{NativeData, TypeDesc};
 use crate::metadata::Function;
-use crate::interp::frame::Frame;
 use std::sync::Arc;
+
+fn test_vcall(
+    ctx: &VmContext,
+    module: &Module,
+    regs: &mut [Value],
+    caller_mta: &[String],
+    dst: u32,
+    obj: u32,
+    method: &str,
+    args: &[u32],
+    ic: Option<&VCallIC>,
+    call_mta: &[String],
+) -> anyhow::Result<Option<Value>> {
+    use z42_abi::component::ComponentInterface;
+    use z42_abi::layout::NativeFrame;
+    use z42_abi::services::{AbiRegBuffer, DispatchService};
+    use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue};
+    let svc = unsafe {
+        &*crate::exec::services::lookup(DispatchService::ID, DispatchService::VERSION)
+            .expect("DispatchService")
+            .cast::<DispatchService>()
+    };
+    let mut nf = NativeFrame {
+        regs: AbiRegBuffer { ptr: regs.as_mut_ptr().cast(), len: regs.len(), cap: regs.len() },
+        ret: AbiValue::NULL,
+        has_ret: 0,
+        _pad: [0; 3],
+        frame_id: 0,
+        method_type_args: AbiOpaqueSpan { ptr: caller_mta.as_ptr().cast(), len: caller_mta.len() },
+    };
+    let mut out_callee = std::ptr::null();
+    let mut out_this = AbiValue::NULL;
+    let rc = unsafe {
+        (svc.vcall_interp)(
+            &mut nf,
+            (ctx as *const VmContext).cast(),
+            (module as *const Module).cast(),
+            dst,
+            obj,
+            AbiStr::from_str(method),
+            args.as_ptr(),
+            args.len(),
+            ic.map_or(std::ptr::null(), |c| (c as *const VCallIC).cast()),
+            0,
+            AbiOpaqueSpan { ptr: call_mta.as_ptr().cast(), len: call_mta.len() },
+            &mut out_callee,
+            &mut out_this,
+        )
+    };
+    match rc {
+        0 => Ok(None),
+        1 => {
+            if let Some(msg) = crate::exec::stack_guard::take_report(ctx) {
+                anyhow::bail!("{msg}");
+            }
+            Ok(ctx.exec().take_exception())
+        }
+        2 => Ok(Some(Value::Null)),
+        3 => {
+            let callee = unsafe { &*out_callee.cast::<Function>() };
+            let this_val = crate::exec::services::abi_to_val(out_this);
+            let mut full_args = Vec::with_capacity(1 + args.len());
+            full_args.push(this_val);
+            for &r in args {
+                full_args.push(regs[r as usize]);
+            }
+            match crate::exec::engine::invoke_args(
+                ctx,
+                module,
+                callee,
+                crate::exec::args::CallArgs::Values(&full_args),
+                call_mta,
+            )? {
+                crate::exec::outcome::ExecOutcome::Returned(v) => {
+                    regs[dst as usize] = v.unwrap_or(Value::Null);
+                    Ok(None)
+                }
+                crate::exec::outcome::ExecOutcome::Thrown(e) => Ok(Some(e)),
+                crate::exec::outcome::ExecOutcome::Suspended => Ok(Some(Value::Null)),
+            }
+        }
+        other => anyhow::bail!("unexpected vcall_interp return code {other}"),
+    }
+}
+
 
 /// An instance method returning `val` (receiver in reg 0).
 fn method(name: &str, val: i32) -> Function {
@@ -113,22 +197,22 @@ fn interp_vcall_hits_the_pic_for_a_lazy_target() {
     let obj = object(&ctx, "Pkg.Foo", "Run$0", "Pkg.Foo.Run$0");
     let ic = VCallIC::default();
 
-    let mut frame = Frame::new(ctx.exec(), &[], 4);
-    frame.set(0, obj.clone());
-    let thrown = crate::interp::ops::exec_vcall::vcall(&ctx, &entry, &mut frame, 1, 0, "Run$0", &[], Some(&ic), &[]).unwrap();
+    let mut regs = [Value::Null; 4];
+    regs[0] = obj.clone();
+    let thrown = test_vcall(&ctx, &entry, &mut regs, &[], 1, 0, "Run$0", &[], Some(&ic), &[]).unwrap();
     assert!(thrown.is_none());
-    assert!(matches!(frame.get(1).unwrap(), Value::I64(7)));
+    assert!(matches!(regs[1], Value::I64(7)));
 
     // Fresh name space, seen from a context without a per-ctx lookup cache (shares the
     // core, so the same `FuncTable`): `Pkg.Foo.Run$0` no longer resolves by name.
     ctx.loader().install_lazy_loader(None, 0);
     let ctx2 = VmContext::new_with_core(Arc::clone(&ctx.core));
     assert!(ctx2.loader().try_lookup_function("Pkg.Foo.Run$0").is_none());
-    let mut frame = Frame::new(ctx2.exec(), &[], 4);
-    frame.set(0, obj);
-    let thrown = crate::interp::ops::exec_vcall::vcall(&ctx2, &entry, &mut frame, 1, 0, "Run$0", &[], Some(&ic), &[]).unwrap();
+    let mut regs = [Value::Null; 4];
+    regs[0] = obj;
+    let thrown = test_vcall(&ctx2, &entry, &mut regs, &[], 1, 0, "Run$0", &[], Some(&ic), &[]).unwrap();
     assert!(thrown.is_none());
-    assert!(matches!(frame.get(1).unwrap(), Value::I64(7)), "dispatched off the PIC by FnId");
+    assert!(matches!(regs[1], Value::I64(7)), "dispatched off the PIC by FnId");
 }
 
 /// An entry-module target still caches its `module.functions` index (= its `FnId`).
@@ -178,11 +262,11 @@ fn non_entry_module_never_caches_a_lazy_target() {
     assert_eq!(local(&r.target), (Arc::as_ptr(&run), None));
     assert_eq!(vcall_ic_hit(Some(&ic), &obj), None, "not cached");
 
-    let mut frame = Frame::new(ctx.exec(), &[], 4);
-    frame.set(0, obj);
-    crate::interp::ops::exec_vcall::vcall(&ctx, &m, &mut frame, 1, 0, "Run$0", &[], Some(&ic), &[]).unwrap();
-    assert!(matches!(frame.get(1).unwrap(), Value::I64(7)));
-    assert_eq!(vcall_ic_hit(Some(&ic), &frame.get(0).unwrap().clone()), None);
+    let mut regs = [Value::Null; 4];
+    regs[0] = obj;
+    test_vcall(&ctx, &m, &mut regs, &[], 1, 0, "Run$0", &[], Some(&ic), &[]).unwrap();
+    assert!(matches!(regs[1], Value::I64(7)));
+    assert_eq!(vcall_ic_hit(Some(&ic), &regs[0]), None);
 }
 
 /// A null receiver resolves to the objops `NullReferenceException` (never an internal
@@ -316,14 +400,14 @@ fn interface_view_uses_its_exact_source_slot_with_or_without_a_target_slot() {
         assert!(matches!(r.this, Value::Object(_)));
 
         for (view, expected) in [(left, 1), (right, 2)] {
-            let mut frame = Frame::new(ctx.exec(), &[], 4);
-            frame.set(0, view);
-            frame.set(1, Value::I64(0));
-            let thrown = crate::interp::ops::exec_vcall::vcall(
-                &ctx, &entry, &mut frame, 2, 0, method, &[1], Some(&ic), &[],
+            let mut regs = [Value::Null; 4];
+            regs[0] = view;
+            regs[1] = Value::I64(0);
+            let thrown = test_vcall(
+                &ctx, &entry, &mut regs, &[], 2, 0, method, &[1], Some(&ic), &[],
             ).unwrap();
             assert!(thrown.is_none());
-            assert_eq!(*frame.get(2).unwrap(), Value::I64(expected));
+            assert_eq!(regs[2], Value::I64(expected));
         }
     }
 
@@ -489,25 +573,23 @@ fn resolved_template_site_dispatches_the_interpreter_call_from_its_cell() {
     let receiver = receiver_type_id(&obj).unwrap();
     let ints = ["int".to_string()];
     let strings = ["string".to_string()];
-    let mut frame = Frame::new(ctx.exec(), &[], 6);
-    frame.set(1, obj.clone());
-    frame.set(3, Value::I64(0));
+    let mut regs = [Value::Null; 6];
+    regs[1] = obj.clone();
+    regs[3] = Value::I64(0);
     // The binding comes from the calling activation, as it does in interpreted code.
-    frame.method_type_args = &ints;
-    let thrown = crate::interp::ops::exec_vcall::vcall(
-        &ctx, &entry, &mut frame, 2, 1, "Demo.IFoo<@$mta:0>#Get", &[3], Some(&sites[0]), &ints,
+    let thrown = test_vcall(
+        &ctx, &entry, &mut regs, &ints, 2, 1, "Demo.IFoo<@$mta:0>#Get", &[3], Some(&sites[0]), &ints,
     ).unwrap();
     assert!(thrown.is_none());
-    assert_eq!(*frame.get(2).unwrap(), Value::I64(1));
+    assert_eq!(regs[2], Value::I64(1));
     assert_eq!(sites[0].template_hit(receiver, "int"), Some(0));
     assert!(vcall_ic_hit(Some(&sites[0]), &obj).is_none(), "the receiver entries stay empty");
 
-    frame.method_type_args = &strings;
-    let thrown = crate::interp::ops::exec_vcall::vcall(
-        &ctx, &entry, &mut frame, 2, 1, "Demo.IFoo<@$mta:0>#Get", &[3], Some(&sites[0]), &strings,
+    let thrown = test_vcall(
+        &ctx, &entry, &mut regs, &strings, 2, 1, "Demo.IFoo<@$mta:0>#Get", &[3], Some(&sites[0]), &strings,
     ).unwrap();
     assert!(thrown.is_none());
-    assert_eq!(*frame.get(2).unwrap(), Value::I64(2), "the other binding picks the other overload");
+    assert_eq!(regs[2], Value::I64(2), "the other binding picks the other overload");
 }
 
 /// An interface reference on a template-key site is remembered by its underlying object and the

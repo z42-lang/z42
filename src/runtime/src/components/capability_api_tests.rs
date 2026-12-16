@@ -120,7 +120,9 @@ fn changing_provider_identity_does_not_change_the_role_consumer() {
 fn invalid_or_ambiguous_bindings_fail_before_instances_are_created() {
     let _guard = LOCK.lock().unwrap();
     CREATES.store(0, Ordering::SeqCst);
-    assert!(ExecutionBindings::new([(api::ExecutionRole::Baseline, FIRST)]).is_err());
+    assert!(ExecutionBindings::new([
+        (api::ExecutionRole::Baseline, FIRST), (api::ExecutionRole::Baseline, RENAMED),
+    ]).is_err());
     assert!(ExecutionBindings::new([
         (api::ExecutionRole::Optimizing, FIRST), (api::ExecutionRole::Optimizing, RENAMED),
     ]).is_err());

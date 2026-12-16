@@ -43,15 +43,12 @@ components 命名空间只公开同构建必需的 abi/bridge 子模块，内部
 VM 程序准备、执行角色查询和分析请求通过内部 `components::api`。基线/优化角色绑定由每 VM 的组件注册表保存，
 先验证提供方存在、角色唯一及接口版本/大小/对齐，再创建实例；消费者不传 interp/JIT 的组件 ID。
 附着返回成功但未登记所需引擎仍失败。执行循环继续使用准备时注册的引擎，不逐指令查询组件表。
-引擎注册表及共享执行状态仅在 Runtime crate 内可见。桌面动态构建由 `z42-interp` 通过 C ABI 驱动基本块循环，Core 的 `exec::interp` 保管活动帧并执行块内操作。完整 Cranelift JIT 优化引擎（含 `JitRuntime`、槽位表、原生帧与 `jit_*` helper）已整体位于独立的 `z42-jit` crate，通过 `z42-abi` 的 `OptimizingEngineApi` 与 6 张无状态域服务表与 Core 交互；Core `exec/` 不再包含任何 JIT 运行时实现，仅保留引擎中立的 `exec::ir_lower` 与 `OptimizingTier` 适配器。解释器与 JIT 通过组件桥登记引擎和 tier，桥要求后端代码覆盖 VM 的使用期。
+引擎注册表及共享执行状态仅在 Runtime crate 内可见。完整基线解释器（含 `SuperInstr` 融合、TLS 计划缓存、TLS 寄存器池与 68-opcode 执行循环）已整体位于独立的 `z42-interp` crate，完整 Cranelift JIT 优化引擎（含 `JitRuntime`、槽位表、原生帧与 `jit_*` helper）已整体位于独立的 `z42-jit` crate；两者仅依赖 Tier 0 `z42-abi`，分别通过 `BaselineEngineApi` 与 `OptimizingEngineApi` 及 6 张无状态域服务表与 Core 交互。Core `exec/` 不再包含任何解释器或 JIT 运行时实现，仅保留引擎中立的 `exec::ir_lower`、`exec::services` 与 `BaselineTier` / `OptimizingTier` 适配器。解释器与 JIT 通过组件桥登记引擎和 tier，桥要求后端代码覆盖 VM 的使用期。
 `components::api` 在装配时选择解释器和优化引擎，向注册表传入引擎接口。
-`exec` 内只有解释器过渡适配器目录可以直接引用对应后端模块。
 `tests/architecture.rs` 检查共享执行代码、纯 C ABI 组件和适配器之间的依赖方向。
 `exec::invoke_mode` 按当前上下文取引擎。托管平台能力通过 `components::api` 查询注册和来源状态。
-续体链由 `exec::async_cont` 推进。每个挂起帧交给本 VM 注册的基线引擎恢复，包括由 JIT 捕获的帧。
+续体链由 `exec::async_cont` 推进。每个挂起帧交给本 VM 注册的基线引擎（`BaselineTier::restore_and_resume` -> `BaselineEngineApi::resume_frame`）恢复，包括由 JIT 捕获的帧。
 后端定位挂起指令，`exec::async_cont` 统一确定异常回溯位置与结构体返回槽。调用优先采用帧上记录的调用点，缺失时回退到挂起指令的前一条指令。等待任务使用等待指令本身，结果由后续转换解箱。
-解释器在 `exec::interp::resume` 中还原活跃寄存器、结构体别名和异常入口。恢复接口仅限运行时内部使用。
-解释器帧从 `ThreadExecState` 借用寄存器池并按需领取帧编号。`exec::interp::frame` 不依赖 VM 装配层。
 引用参数由函数入口读入，退出时通过共享引用操作写回，帧只保存寄存器和写回位置。
 
 支持性查询只核对目标能力，候选查询只读路径与已装入映像缓存；Android 未知的裸库名不会因查询触发装入。

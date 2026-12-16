@@ -123,6 +123,7 @@ pub(crate) fn vm_layout() -> &'static VmLayout {
         arr_mode_i64: ArrayMode::I64 as u8,
         arr_mode_chars: ArrayMode::Chars as u8,
         arr_mode_f64: ArrayMode::F64 as u8,
+        arr_mode_ref: ArrayMode::Ref as u8,
 
         str_handle_addr_mask: str_layout::HANDLE_ADDR_MASK,
         str_len_offset: str_layout::LEN_OFFSET,
@@ -147,6 +148,11 @@ pub(crate) fn vm_layout() -> &'static VmLayout {
         prim_kind_to_value_tag_ptr: tparam_cell::PRIM_KIND_TO_VALUE_TAG.as_ptr(),
         satb_marking_heaps_addr: satb::marking_heaps_addr().cast::<c_void>(),
         gc_mode_generational: GcMode::GenerationalMarkSweep as u8,
+
+        vcall_ic_slots: crate::metadata::dispatch::ic::IC_SLOTS as u32,
+        vcall_boxed_id_limit: crate::object::tokens::PRIM_TYPE_BASE
+            - crate::object::tokens::IMPORT_BASE,
+        vcall_boxed_id_or: crate::object::tokens::IMPORT_BASE,
 
         unresolved_token: UNRESOLVED,
     })

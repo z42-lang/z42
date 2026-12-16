@@ -19,6 +19,7 @@ pub(crate) mod types;
 pub mod resolve;
 pub mod dispatch;
 mod function;
+pub(crate) mod lowered_ir;
 mod module;
 mod sites;
 #[cfg_attr(not(feature = "interp"), allow(dead_code))]
@@ -28,7 +29,6 @@ pub use function::{Function, OwnerInitCell};
 pub use module::Module;
 
 pub use crate::zpkg::ir::CmpOp;
-pub use z42_interp::SuperInstr;
 
 #[cfg(all(test, z42_test_facade))]
 mod runtime_tests;

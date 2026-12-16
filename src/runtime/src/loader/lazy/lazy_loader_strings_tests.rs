@@ -75,7 +75,7 @@ fn const_operand(f: &Function) -> u32 {
 /// Run `f` in the interpreter against the VM's entry module; its returned string.
 fn run(ctx: &VmContext, f: &Function) -> Str {
     let entry = Arc::clone(ctx.module().expect("entry module"));
-    match crate::interp::run_returning(ctx, &entry, f, &[]).expect("runs") {
+    match crate::exec::engine::run_returning(ctx, &entry, f, &[]).expect("runs") {
         Some(Value::Str(s)) => s,
         other => panic!("expected a string, got {other:?}"),
     }

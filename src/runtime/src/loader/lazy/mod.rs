@@ -37,8 +37,7 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use crate::metadata::Function;
-use crate::loader::package::{decode_program_file_with_fusion, decode_program_bytes_with_fusion, DecodedProgram};
-use super::fusion_inputs::FusionInputSource;
+use crate::loader::package::{decode_program_file, decode_program_bytes, DecodedProgram};
 use crate::object::TypeDesc;
 
 // ── Public API ────────────────────────────────────────────────────────────────
@@ -54,7 +53,6 @@ mod identity;
 pub struct LazyLoader {
     pub(super) entry_identity: Option<super::package_identity::PackageIdentity>,
     pub(super) package_identities: FxHashMap<String, super::package_identity::PackageIdentity>,
-    fusion_inputs: FusionInputSource,
     /// Directories searched (in order) to resolve a transitive dep zpkg by
     /// file name. Typically `[entry-zpkg-dir, stdlib-libs-dir]` so an apphost's
     /// colocated package deps resolve alongside the stdlib
@@ -278,12 +276,11 @@ impl LazyLoader {
         self.impls.get(target_fq).map(|v| v.as_slice()).unwrap_or(&[])
     }
 
-    pub(crate) fn with_fusion_inputs(
+    pub(crate) fn new_inner(
         search_dirs: Vec<PathBuf>,
         main_pool_len: usize,
         declared: Vec<(String, ZpkgCandidate)>,
         initially_loaded: Vec<String>,
-        fusion_inputs: FusionInputSource,
     ) -> Self {
         let loaded_zpkgs: FxHashSet<String> = initially_loaded.into_iter().collect();
         let declared_zpkgs: FxHashMap<String, ZpkgCandidate> = declared
@@ -295,7 +292,6 @@ impl LazyLoader {
         Self {
             entry_identity: None,
             package_identities: FxHashMap::default(),
-            fusion_inputs,
             search_dirs,
             vfs: crate::pal::fs::default_vfs(),
             loaded_zpkgs,

@@ -6,8 +6,7 @@ use super::{
     availability::AvailabilityStats,
     dependency_candidates::build_declared_candidates,
     eager::load_eager_dependencies,
-    fusion_inputs::FusionInputSource,
-    package::{build_block_indices_with_fusion, build_func_index},
+    package::{build_block_indices, build_func_index},
     prelude::{load_prelude, PRELUDE_FILE},
     DecodedProgram, ZpkgCandidate,
 };
@@ -25,7 +24,6 @@ pub(crate) struct StartupPackages {
     pub(super) entry_identity: Option<super::package_identity::PackageIdentity>,
     pub(super) file_resolver: Option<Arc<dyn super::FileResolver>>,
     pub(super) search: PackageSearch,
-    pub(crate) fusion: FusionInputSource,
     pub(crate) declared_candidates: Vec<(String, ZpkgCandidate)>,
     pub(crate) initially_loaded: Vec<String>,
     pub(crate) impl_pairs: Vec<(String, String)>,
@@ -39,14 +37,14 @@ pub(crate) fn prepare_program_availability(
     module: &mut Module,
     packages: &StartupPackages,
 ) -> Option<AvailabilityStats> {
-    let stats = super::availability::fold_availability_with_fusion(
-        fs, module, &packages.declared_candidates, &packages.programs, packages.fusion,
+    let stats = super::availability::fold_availability(
+        fs, module, &packages.declared_candidates, &packages.programs,
     );
     if stats.is_noop() {
         return None;
     }
 
-    build_block_indices_with_fusion(module, packages.fusion);
+    build_block_indices(module);
     build_func_index(module);
     Some(stats)
 }
@@ -81,7 +79,6 @@ pub(crate) fn prepare_startup(
     file_resolver: Option<Arc<dyn super::FileResolver>>,
     eager_dependencies: bool,
     image_cache: Option<&super::ImageCache>,
-    fusion: FusionInputSource,
 ) -> Result<PreparedProgram> {
     let search = if file_resolver.is_some() { PackageSearch::default() } else { search };
     let search_dirs = &search.dirs;
@@ -109,7 +106,6 @@ pub(crate) fn prepare_startup(
             &entry_program,
             image_cache,
             &mut initially_loaded_zpkgs,
-            fusion,
         )?;
         for (name, program, byte_size) in resolved {
             loaded_for_replay.push((name, byte_size));
@@ -121,7 +117,6 @@ pub(crate) fn prepare_startup(
         search_dirs,
         image_cache,
         initially_loaded_zpkgs.iter().any(|name| name == PRELUDE_FILE),
-        fusion,
     )? {
         let byte_size = std::fs::metadata(&prelude.path).ok().map(|m| m.len());
         loaded_for_replay.push((PRELUDE_FILE.to_owned(), byte_size));
@@ -146,7 +141,6 @@ pub(crate) fn prepare_startup(
             image_cache,
             &mut loaded_paths,
             &mut initially_loaded_zpkgs,
-            fusion,
         )? {
             eager_impl_pairs.extend(decoded.impl_pairs.iter().cloned());
             programs.push(decoded);
@@ -170,7 +164,6 @@ pub(crate) fn prepare_startup(
             entry_identity,
             file_resolver,
             search,
-            fusion,
             declared_candidates,
             initially_loaded: initially_loaded_zpkgs,
             impl_pairs: eager_impl_pairs,

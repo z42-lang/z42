@@ -11,49 +11,15 @@ use std::sync::atomic::Ordering;
 use anyhow::{bail, Result};
 use z42_abi::ir::{
     AbiOpaqueSpan, AbiStr, AbiU16Span, AbiU32Span, IrBlock, IrDirectFieldReader, IrException,
-    IrFunction, IrInsn, IrStrIntrinsic, IrTerm, IrType as AbiIrType, IR_VERSION,
+    IrInsn, IrStrIntrinsic, IrTerm, IrType as AbiIrType,
 };
 
+pub(crate) use crate::metadata::lowered_ir::{CachedIrFunction, LoweredFunction};
 use crate::metadata::Function;
 use crate::object::tokens::UNRESOLVED;
 use crate::zpkg::{BranchTargets, Instruction, IrType, Terminator};
 
 use self::lookup::{ForwardLookup, StrIntrinsic};
-
-/// Temporary storage backing the slices inside [`IrFunction`] for the duration
-/// of one `JitCompilerApi::compile_function` call.
-pub(crate) struct LoweredFunction {
-    name: AbiStr,
-    max_reg: u32,
-    reg_types: Vec<AbiIrType>,
-    blocks: Vec<IrBlock>,
-    insns: Vec<IrInsn>,
-    exceptions: Vec<IrException>,
-    barrier_mode_ptr: *const c_void,
-    barrier_promo_ptr: *const c_void,
-}
-
-impl LoweredFunction {
-    /// Produce the C ABI header borrowing `self` and Core's immutable `Function`.
-    pub(crate) fn as_ir(&self) -> IrFunction {
-        IrFunction {
-            abi_version: IR_VERSION,
-            struct_size: core::mem::size_of::<IrFunction>() as u32,
-            name: self.name,
-            max_reg: self.max_reg,
-            reg_types_ptr: self.reg_types.as_ptr(),
-            reg_types_len: self.reg_types.len(),
-            blocks_ptr: self.blocks.as_ptr(),
-            blocks_len: self.blocks.len(),
-            insns_ptr: self.insns.as_ptr(),
-            insns_len: self.insns.len(),
-            exceptions_ptr: self.exceptions.as_ptr(),
-            exceptions_len: self.exceptions.len(),
-            barrier_mode_ptr: self.barrier_mode_ptr,
-            barrier_promo_ptr: self.barrier_promo_ptr,
-        }
-    }
-}
 
 #[inline]
 fn to_abi_ir_type(ty: IrType) -> AbiIrType {
@@ -154,16 +120,14 @@ fn obj_new_site_ptr_at(func: &Function, bi: usize, ii: usize) -> *const c_void {
         .map_or(ptr::null(), |s| ptr::from_ref(s).cast::<c_void>())
 }
 
-fn static_field_id_at(func: &Function, bi: usize, ii: usize) -> u32 {
-    func.resolved
-        .get()
-        .and_then(|r| {
-            let site = *r.site_index.get(bi)?.get(ii)?;
-            r.static_field_tokens.get(site as usize)
-        })
-        .map(|atom| atom.load(Ordering::Relaxed))
-        .filter(|&id| id != UNRESOLVED)
-        .unwrap_or(UNRESOLVED)
+fn static_field_token_at(
+    func: &Function,
+    bi: usize,
+    ii: usize,
+) -> Option<&std::sync::atomic::AtomicU32> {
+    let r = func.resolved.get()?;
+    let site = *r.site_index.get(bi)?.get(ii)?;
+    r.static_field_tokens.get(site as usize)
 }
 
 fn str_intrinsic_of_call(
@@ -224,11 +188,53 @@ fn str_intrinsic_of_vcall(
     }
 }
 
-/// Lower `func` and all compile-time lookup facts into [`LoweredFunction`].
+#[inline]
+fn has_forwarded_mta_flag(mta: &[String]) -> u8 {
+    u8::from(
+        mta.iter()
+            .any(|s| crate::zpkg::index::type_param_markers::has_markers(s)),
+    )
+}
+
+/// Lower `func` and all compile-time lookup facts into [`LoweredFunction`] for JIT compilation.
 pub(crate) fn lower_function(
     func: &Function,
     max_reg: usize,
     callees: &dyn ForwardLookup,
+) -> Result<LoweredFunction> {
+    lower_function_inner(func, max_reg, Some(callees), None, None, true)
+}
+
+/// Lower `func` into a long-lived [`CachedIrFunction`] covering the entire bytecode opcode set
+/// for the baseline execution engine (`z42-interp`). Never rejects baseline-only opcodes or
+/// hand-built test functions with out-of-range registers or unresolved labels.
+pub(crate) fn lower_function_for_interp(
+    ctx: &crate::vm::VmContext,
+    module: &crate::metadata::Module,
+    func: &Function,
+) -> Box<CachedIrFunction> {
+    if func.resolved.get().is_none() {
+        crate::metadata::resolve::resolve_function_tokens(func, module, &ctx.resolve_services());
+    }
+    let lowered = lower_function_inner(
+        func,
+        func.max_reg as usize,
+        None,
+        Some(ctx),
+        Some(module),
+        false,
+    )
+    .unwrap_or_else(|_| unreachable!("interp IR lowering is infallible"));
+    CachedIrFunction::new(lowered)
+}
+
+fn lower_function_inner(
+    func: &Function,
+    max_reg: usize,
+    callees: Option<&dyn ForwardLookup>,
+    ctx: Option<&crate::vm::VmContext>,
+    module: Option<&crate::metadata::Module>,
+    strict_jit: bool,
 ) -> Result<LoweredFunction> {
     let reg_types: Vec<AbiIrType> = func.reg_types.iter().copied().map(to_abi_ir_type).collect();
     let total_insns: usize = func.blocks.iter().map(|b| b.instructions.len()).sum();
@@ -238,7 +244,7 @@ pub(crate) fn lower_function(
     // Native guards and hoisted probes may read operands before any helper.
     // Type hints do not allocate slots. Null and type checks stay at execution.
     let source = |reg: u32| -> Result<u32> {
-        if reg as usize > max_reg {
+        if strict_jit && reg as usize > max_reg {
             bail!("JIT: source register %{reg} outside frame of `{}`", func.name);
         }
         Ok(reg)
@@ -246,10 +252,17 @@ pub(crate) fn lower_function(
     for (bi, block) in func.blocks.iter().enumerate() {
         let start = insns.len() as u32;
         for (ii, instr) in block.instructions.iter().enumerate() {
-            insns.push(lower_insn(func, callees, bi, ii, instr, &source)?);
+            insns.push(lower_insn(func, callees, bi, ii, instr, &source, strict_jit)?);
         }
         let len = (insns.len() as u32) - start;
-        let term = lower_terminator(func, bi, block.instructions.len(), &block.terminator, &source)?;
+        let term = lower_terminator(
+            func,
+            bi,
+            block.instructions.len(),
+            &block.terminator,
+            &source,
+            strict_jit,
+        )?;
         blocks.push(IrBlock {
             insns_start: start,
             insns_len: len,
@@ -260,7 +273,11 @@ pub(crate) fn lower_function(
     let mut exceptions = Vec::with_capacity(func.exception_table().len());
     for (ei, entry) in func.exception_table().iter().enumerate() {
         let Some(range) = crate::metadata::protected_range(func, entry) else { continue };
-        let catch_block = resolve_label(func, &entry.catch_label)?;
+        let catch_block = match resolve_label(func, &entry.catch_label) {
+            Ok(b) => b,
+            Err(e) if strict_jit => return Err(e),
+            Err(_) => u32::MAX,
+        };
         let (catch_type, catch_key_ptr) = match entry.catch_type.as_deref() {
             None | Some("*") => (AbiStr::EMPTY, ptr::null()),
             Some(t) => (
@@ -278,18 +295,43 @@ pub(crate) fn lower_function(
         });
     }
 
-    let (barrier_mode_ptr, barrier_promo_ptr) = match callees.barrier_bytes() {
+    let (barrier_mode_ptr, barrier_promo_ptr) = match callees.and_then(|c| c.barrier_bytes()) {
         Some((mode, promo)) => (mode.cast::<c_void>(), promo.cast::<c_void>()),
+        None => (ptr::null(), ptr::null()),
+    };
+
+    let owner_type = crate::exec::forward::owner_type(&func.name)
+        .map(AbiStr::from_str)
+        .unwrap_or(AbiStr::EMPTY);
+    let forward_token = match (ctx, module) {
+        (Some(c), Some(m)) => crate::exec::forward::forward_of(c, m, func).unwrap_or(UNRESOLVED),
+        _ => UNRESOLVED,
+    };
+    let has_direct_field_reader = u8::from(crate::exec::forward::direct_reader_site(func).is_some());
+    let call_init_ready_ptr = (&func.call_init_ready as *const std::sync::atomic::AtomicU32).cast::<c_void>();
+    let (barrier_epoch_ptr, symbol_ambiguity_ptr) = match ctx {
+        Some(c) => (
+            c.core().runtime().cctors.barrier_epoch_ptr().cast::<c_void>(),
+            c.funcs().symbol_ambiguity_ptr().cast::<c_void>(),
+        ),
         None => (ptr::null(), ptr::null()),
     };
 
     Ok(LoweredFunction {
         name: AbiStr::from_str(&func.name),
+        owner_type,
         max_reg: max_reg as u32,
+        param_count: func.param_count as u32,
+        method_flags: u32::from(func.method_flags),
+        forward_token,
+        has_direct_field_reader,
         reg_types,
         blocks,
         insns,
         exceptions,
+        call_init_ready_ptr,
+        barrier_epoch_ptr,
+        symbol_ambiguity_ptr,
         barrier_mode_ptr,
         barrier_promo_ptr,
     })
@@ -301,14 +343,22 @@ fn lower_terminator(
     block_instr_count: usize,
     term: &Terminator,
     source: &impl Fn(u32) -> Result<u32>,
+    strict_jit: bool,
 ) -> Result<IrTerm> {
+    let resolve = |label: &str| -> Result<u32> {
+        match resolve_label(func, label) {
+            Ok(b) => Ok(b),
+            Err(e) if strict_jit => Err(e),
+            Err(_) => Ok(u32::MAX),
+        }
+    };
     Ok(match term {
         Terminator::Ret { reg: None } => IrTerm::RetVoid,
         Terminator::Ret { reg: Some(reg) } => IrTerm::RetVal { reg: source(*reg)? },
         Terminator::Br { label } => {
             let target = match func.branch_targets.get(bi) {
                 Some(BranchTargets::Br(t)) => *t as u32,
-                _ => resolve_label(func, label)?,
+                _ => resolve(label)?,
             };
             IrTerm::Br { target }
         }
@@ -319,10 +369,7 @@ fn lower_terminator(
         } => {
             let (true_target, false_target) = match func.branch_targets.get(bi) {
                 Some(BranchTargets::BrCond(t, f)) => (*t as u32, *f as u32),
-                _ => (
-                    resolve_label(func, true_label)?,
-                    resolve_label(func, false_label)?,
-                ),
+                _ => (resolve(true_label)?, resolve(false_label)?),
             };
             IrTerm::BrCond {
                 cond: source(*cond)?,
@@ -339,11 +386,12 @@ fn lower_terminator(
 
 fn lower_insn(
     func: &Function,
-    callees: &dyn ForwardLookup,
+    callees: Option<&dyn ForwardLookup>,
     bi: usize,
     ii: usize,
     instr: &Instruction,
     source: &impl Fn(u32) -> Result<u32>,
+    strict_jit: bool,
 ) -> Result<IrInsn> {
     let sources = |regs: &[u32]| -> Result<AbiU32Span> {
         for &reg in regs {
@@ -402,20 +450,25 @@ fn lower_insn(
             let tok = method_token_at(func, bi, ii);
             let method_id = tok.map_or(UNRESOLVED, |a| a.load(Ordering::Relaxed));
             let token_ptr = tok.map_or(ptr::null(), |a| ptr::from_ref(a).cast::<c_void>());
-            let str_intrinsic = str_intrinsic_of_call(func, callees, method_id, insn);
-            let direct_reader = if cfg!(target_pointer_width = "64")
-                && insn.args.len() == 1
-                && insn.method_type_args.is_empty()
-                && str_intrinsic == IrStrIntrinsic::None
-            {
-                callees
-                    .direct_field_reader(method_id)
-                    .map_or(IrDirectFieldReader::NONE, |r| IrDirectFieldReader {
-                        entry: r.entry.cast::<c_void>(),
-                        ready: r.ready.cast::<c_void>(),
-                        epoch: r.epoch.cast::<c_void>(),
-                        ambiguous: r.ambiguous.cast::<c_void>(),
-                    })
+            let str_intrinsic = callees.map_or(IrStrIntrinsic::None, |c| {
+                str_intrinsic_of_call(func, c, method_id, insn)
+            });
+            let direct_reader = if let Some(c) = callees {
+                if cfg!(target_pointer_width = "64")
+                    && insn.args.len() == 1
+                    && insn.method_type_args.is_empty()
+                    && str_intrinsic == IrStrIntrinsic::None
+                {
+                    c.direct_field_reader(method_id)
+                        .map_or(IrDirectFieldReader::NONE, |r| IrDirectFieldReader {
+                            entry: r.entry.cast::<c_void>(),
+                            ready: r.ready.cast::<c_void>(),
+                            epoch: r.epoch.cast::<c_void>(),
+                            ambiguous: r.ambiguous.cast::<c_void>(),
+                        })
+                } else {
+                    IrDirectFieldReader::NONE
+                }
             } else {
                 IrDirectFieldReader::NONE
             };
@@ -427,6 +480,7 @@ fn lower_insn(
                     ptr: insn.method_type_args.as_ptr().cast::<c_void>(),
                     len: insn.method_type_args.len(),
                 },
+                has_forwarded_mta: has_forwarded_mta_flag(&insn.method_type_args),
                 method_id,
                 token_ptr,
                 linear_offset: func.linear_offset(bi as u32, ii as u32),
@@ -443,7 +497,7 @@ fn lower_insn(
                     r.builtin_tokens.get(site as usize).copied()
                 })
                 .filter(|&id| id != UNRESOLVED)
-                .or_else(|| callees.builtins().id_of(&insn.name).map(|b| b.0))
+                .or_else(|| callees.and_then(|c| c.builtins().id_of(&insn.name).map(|b| b.0)))
                 .unwrap_or(UNRESOLVED);
             IrInsn::Builtin {
                 dst: insn.dst,
@@ -452,12 +506,15 @@ fn lower_insn(
                 builtin_id,
             }
         }
-        Instruction::CallNative(insn) if insn.type_name.is_empty() => IrInsn::CallNative {
-            dst: insn.dst,
-            module: AbiStr::from_str(&insn.module),
-            symbol: AbiStr::from_str(&insn.symbol),
-            args: sources(&insn.args)?,
-        },
+        Instruction::CallNative(insn) if !strict_jit || insn.type_name.is_empty() => {
+            IrInsn::CallNative {
+                dst: insn.dst,
+                module: AbiStr::from_str(&insn.module),
+                type_name: AbiStr::from_str(&insn.type_name),
+                symbol: AbiStr::from_str(&insn.symbol),
+                args: sources(&insn.args)?,
+            }
+        }
         Instruction::LoadFn(insn) => {
             let tok = fn_ref_token_at(func, bi, ii);
             let baked_id = tok.map_or(UNRESOLVED, |a| a.load(Ordering::Relaxed));
@@ -492,6 +549,7 @@ fn lower_insn(
             dst: insn.dst,
             size: source(insn.size)?,
             elem_tag: insn.elem_tag,
+            stack_alloc: u8::from(insn.stack_alloc),
             array_type_raw: func.array_type(bi, ii).as_raw().cast::<c_void>(),
             type_param_index: insn.type_param_index,
             type_param_kind: insn.type_param_kind,
@@ -499,6 +557,7 @@ fn lower_insn(
         Instruction::ArrayNewLit(insn) => IrInsn::ArrayNewLit {
             dst: insn.dst,
             elems: sources(&insn.elems)?,
+            stack_alloc: u8::from(insn.stack_alloc),
             array_type_raw: func.array_type(bi, ii).as_raw().cast::<c_void>(),
         },
         Instruction::ArrayGet { dst, arr, idx } => IrInsn::ArrayGet {
@@ -522,6 +581,7 @@ fn lower_insn(
             object_args_raw: func.object_args(bi, ii).as_raw().cast::<c_void>(),
             site_ptr: obj_new_site_ptr_at(func, bi, ii),
             ctor_known: u8::from(insn.ctor_known),
+            stack_alloc: u8::from(insn.stack_alloc),
         },
         Instruction::Typeof(insn) => IrInsn::Typeof {
             dst: insn.dst,
@@ -565,10 +625,13 @@ fn lower_insn(
                     ptr: insn.method_type_args.as_ptr().cast::<c_void>(),
                     len: insn.method_type_args.len(),
                 },
+                has_forwarded_mta: has_forwarded_mta_flag(&insn.method_type_args),
                 ic_ptr,
                 field_reader_entry_ptr,
                 linear_offset: func.linear_offset(bi as u32, ii as u32),
-                str_intrinsic: str_intrinsic_of_vcall(func, callees, insn),
+                str_intrinsic: callees.map_or(IrStrIntrinsic::None, |c| {
+                    str_intrinsic_of_vcall(func, c, insn)
+                }),
             }
         }
         Instruction::IsInstance(insn) => IrInsn::IsInstance {
@@ -584,14 +647,21 @@ fn lower_insn(
             type_key_ptr: ptr::from_ref(func.type_key(bi, ii)).cast::<c_void>(),
         },
         Instruction::StaticGet(insn) => {
-            let field_id = static_field_id_at(func, bi, ii);
-            let (cell_ptr, epoch_ptr) = if cfg!(target_pointer_width = "64") && field_id != UNRESOLVED
-            {
-                callees
-                    .static_cell(field_id)
-                    .map_or((ptr::null(), ptr::null()), |(c, e)| {
-                        (c.cast::<c_void>(), e.cast::<c_void>())
-                    })
+            let tok = static_field_token_at(func, bi, ii);
+            let field_id = tok
+                .map(|a| a.load(Ordering::Relaxed))
+                .filter(|&id| id != UNRESOLVED)
+                .unwrap_or(UNRESOLVED);
+            let token_ptr = tok.map_or(ptr::null(), |a| ptr::from_ref(a).cast::<c_void>());
+            let (cell_ptr, epoch_ptr) = if let Some(c) = callees {
+                if cfg!(target_pointer_width = "64") && field_id != UNRESOLVED {
+                    c.static_cell(field_id)
+                        .map_or((ptr::null(), ptr::null()), |(cell, ep)| {
+                            (cell.cast::<c_void>(), ep.cast::<c_void>())
+                        })
+                } else {
+                    (ptr::null(), ptr::null())
+                }
             } else {
                 (ptr::null(), ptr::null())
             };
@@ -599,19 +669,27 @@ fn lower_insn(
                 dst: insn.dst,
                 field: AbiStr::from_str(&insn.field),
                 field_id,
+                token_ptr,
                 cell_ptr,
                 epoch_ptr,
             }
         }
         Instruction::StaticSet(insn) => {
-            let field_id = static_field_id_at(func, bi, ii);
-            let (cell_ptr, epoch_ptr) = if cfg!(target_pointer_width = "64") && field_id != UNRESOLVED
-            {
-                callees
-                    .static_cell(field_id)
-                    .map_or((ptr::null(), ptr::null()), |(c, e)| {
-                        (c.cast::<c_void>(), e.cast::<c_void>())
-                    })
+            let tok = static_field_token_at(func, bi, ii);
+            let field_id = tok
+                .map(|a| a.load(Ordering::Relaxed))
+                .filter(|&id| id != UNRESOLVED)
+                .unwrap_or(UNRESOLVED);
+            let token_ptr = tok.map_or(ptr::null(), |a| ptr::from_ref(a).cast::<c_void>());
+            let (cell_ptr, epoch_ptr) = if let Some(c) = callees {
+                if cfg!(target_pointer_width = "64") && field_id != UNRESOLVED {
+                    c.static_cell(field_id)
+                        .map_or((ptr::null(), ptr::null()), |(cell, ep)| {
+                            (cell.cast::<c_void>(), ep.cast::<c_void>())
+                        })
+                } else {
+                    (ptr::null(), ptr::null())
+                }
             } else {
                 (ptr::null(), ptr::null())
             };
@@ -619,6 +697,7 @@ fn lower_insn(
                 val: source(insn.val)?,
                 field: AbiStr::from_str(&insn.field),
                 field_id,
+                token_ptr,
                 cell_ptr,
                 epoch_ptr,
             }
@@ -674,6 +753,38 @@ fn lower_insn(
             dst: *dst,
             param_index: *param_index,
         },
+
+        // ── Baseline-only opcodes ───────────────────────────────────────────
+        Instruction::LoadLocalAddr { dst, slot } if !strict_jit => IrInsn::LoadLocalAddr {
+            dst: *dst,
+            slot: *slot,
+        },
+        Instruction::LoadElemAddr { dst, arr, idx } if !strict_jit => IrInsn::LoadElemAddr {
+            dst: *dst,
+            arr: *arr,
+            idx: *idx,
+        },
+        Instruction::LoadFieldAddr(insn) if !strict_jit => IrInsn::LoadFieldAddr {
+            dst: insn.dst,
+            obj: insn.obj,
+            field: AbiStr::from_str(&insn.field_name),
+        },
+        Instruction::CallNativeVtable {
+            dst,
+            recv,
+            vtable_slot,
+            args,
+        } if !strict_jit => IrInsn::CallNativeVtable {
+            dst: *dst,
+            obj: *recv,
+            slot: u32::from(*vtable_slot),
+            args: AbiU32Span::from_slice(args),
+        },
+        Instruction::PinPtr { dst, src } if !strict_jit => IrInsn::PinPtr {
+            dst: *dst,
+            src: *src,
+        },
+        Instruction::UnpinPtr { pinned } if !strict_jit => IrInsn::UnpinPtr { view: *pinned },
 
         other => {
             let reason = self::unsupported::unsupported_reason(other).unwrap_or("unsupported opcode");

@@ -188,6 +188,7 @@ pub struct VmLayout {
     pub arr_mode_i64: u8,
     pub arr_mode_chars: u8,
     pub arr_mode_f64: u8,
+    pub arr_mode_ref: u8,
 
     // ── Heap string layout (`string::jit_layout`) ───────────────────────────
     pub str_handle_addr_mask: u64,
@@ -215,6 +216,11 @@ pub struct VmLayout {
     pub prim_kind_to_value_tag_ptr: *const u8,
     pub satb_marking_heaps_addr: *const c_void,
     pub gc_mode_generational: u8,
+
+    // ── VCallIC inline PIC layout ───────────────────────────────────────────
+    pub vcall_ic_slots: u32,
+    pub vcall_boxed_id_limit: u32,
+    pub vcall_boxed_id_or: u32,
 
     // ── Token sentinel ──────────────────────────────────────────────────────
     pub unresolved_token: u32,

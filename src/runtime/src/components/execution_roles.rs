@@ -20,11 +20,7 @@ impl ExecutionBindings {
         let mut result = Self::default();
         for (role, provider) in bindings {
             let slot = match role {
-                ExecutionRole::Baseline => {
-                    ensure!(cfg!(feature = "component-interp") && provider == z42_abi::component::INTERP_COMPONENT,
-                        "invalid baseline provider for this Core");
-                    &mut result.baseline
-                }
+                ExecutionRole::Baseline => &mut result.baseline,
                 ExecutionRole::Optimizing => &mut result.optimizing,
             };
             ensure!(slot.is_none(), "ambiguous execution role {role:?}");
@@ -42,7 +38,7 @@ impl ExecutionBindings {
 
     pub(super) fn validate(&self, factories: &[Arc<Factory>]) -> Result<()> {
         if let Some(provider) = self.baseline {
-            Self::check::<z42_abi::component::InterpreterApi>(provider, factories, "interpreter")?;
+            Self::check::<z42_abi::component::BaselineEngineApi>(provider, factories, "baseline engine")?;
         }
         if let Some(provider) = self.optimizing {
             Self::check::<OptimizingEngineApi>(provider, factories, "optimizing engine")?;

@@ -64,7 +64,7 @@ pub fn test_register_baseline_engine(
     ctx: &VmContext,
     engine: &'static TestBaseline,
 ) -> anyhow::Result<()> {
-    ctx.core().exec().engines.register_baseline(engine)
+    ctx.core().exec().engines.register_baseline(Box::new(TestBaseline(engine.0)))
 }
 
 #[cfg(feature = "jit-test-support")]
@@ -124,9 +124,65 @@ pub unsafe fn test_bind_execution(
     } else {
         ExecMode::Interp
     };
+    #[cfg(feature = "interp")]
+    {
+        use z42_abi::component::INTERP_COMPONENT;
+        if let Some(init) = super::static_factories::find(INTERP_COMPONENT) {
+            roles.push((ExecutionRole::Baseline, INTERP_COMPONENT));
+            components = unsafe {
+                components.with_linked(
+                    INTERP_COMPONENT,
+                    init,
+                    super::static_factories::origin(INTERP_COMPONENT),
+                )
+            };
+        } else {
+            #[cfg(test)]
+            {
+                roles.push((ExecutionRole::Baseline, INTERP_COMPONENT));
+                components = unsafe {
+                    components.with_linked(
+                        INTERP_COMPONENT,
+                        z42_interp::z42_interp_init,
+                        StaticLink,
+                    )
+                };
+            }
+        }
+    }
     components.install_bound(ctx, ExecutionBindings::new(roles)?)?;
     super::api::attach_execution(
         ctx, mode, &crate::vm::app_state::runtime_config(ctx).jit_config(),
+    )
+}
+
+/// Bind a baseline interpreter factory into a bare `VmContext` for integration tests.
+///
+/// # Safety
+/// `init` must satisfy the static component contract and be linked into the test binary.
+#[cfg(feature = "interp")]
+#[doc(hidden)]
+pub unsafe fn test_bind_baseline(
+    ctx: &VmContext,
+    init: super::abi::ComponentInit,
+) -> anyhow::Result<()> {
+    use super::{api::ExecutionRole, execution_roles::ExecutionBindings};
+    use crate::{loader::NativeOrigin::StaticLink, zpkg::ExecMode};
+    use z42_abi::component::INTERP_COMPONENT;
+    if crate::components::api::execution_registered(ctx, ExecMode::Interp) {
+        return Ok(());
+    }
+    static BIND_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let _guard = BIND_LOCK.lock();
+    if crate::components::api::execution_registered(ctx, ExecMode::Interp) {
+        return Ok(());
+    }
+    let components = unsafe {
+        super::api::ComponentOptions::default().with_linked(INTERP_COMPONENT, init, StaticLink)
+    };
+    components.install_bound(ctx, ExecutionBindings::new(vec![(ExecutionRole::Baseline, INTERP_COMPONENT)])?)?;
+    super::api::attach_execution(
+        ctx, ExecMode::Interp, &crate::vm::app_state::runtime_config(ctx).jit_config(),
     )
 }
 
@@ -136,7 +192,10 @@ pub fn test_ensure_builtin_baseline(ctx: &VmContext) -> anyhow::Result<()> {
     if crate::components::api::execution_registered(ctx, crate::zpkg::ExecMode::Interp) {
         return Ok(());
     }
-    ctx.core().exec().engines.register_baseline(&crate::exec::interp::engine::ENGINE)
+    if let Some(init) = super::static_factories::find(z42_abi::component::INTERP_COMPONENT) {
+        return unsafe { test_bind_baseline(ctx, init) };
+    }
+    anyhow::bail!("no static baseline interpreter registered")
 }
 
 #[cfg(feature = "interp")]
@@ -147,7 +206,8 @@ pub fn test_interp_run(
     func: &crate::metadata::Function,
     args: &[crate::object::Value],
 ) -> anyhow::Result<()> {
-    crate::exec::interp::run(ctx, module, func, args)
+    test_ensure_builtin_baseline(ctx)?;
+    crate::exec::engine::run(ctx, module, func, args)
 }
 
 #[cfg(feature = "interp")]
@@ -158,7 +218,8 @@ pub fn test_interp_run_returning(
     func: &crate::metadata::Function,
     args: &[crate::object::Value],
 ) -> anyhow::Result<Option<crate::object::Value>> {
-    crate::exec::interp::run_returning(ctx, module, func, args)
+    test_ensure_builtin_baseline(ctx)?;
+    crate::exec::engine::run_returning(ctx, module, func, args)
 }
 
 #[cfg(feature = "jit-test-support")]

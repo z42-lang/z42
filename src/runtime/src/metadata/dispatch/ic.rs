@@ -59,6 +59,7 @@ impl Default for VCallICEntry {
 /// depends on the binding too. Its cell is made with [`VCallIC::for_template_site`] and
 /// remembers its dispatches separately, per (receiver type, bound arguments).
 #[derive(Debug)]
+#[repr(C)]
 pub struct VCallIC {
     pub entries:     [VCallICEntry; IC_SLOTS],
     // Independent of the dispatch entries: one complete (TypeId, FieldLoc) word.

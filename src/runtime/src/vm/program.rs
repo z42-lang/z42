@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     exec::EntryError,
-    loader::{self, fusion_inputs::FusionInputSource, program::PackageSearch, ImageCache, NativeLoading},
+    loader::{self, program::PackageSearch, ImageCache, NativeLoading},
     metadata::Module,
     object::Value,
     pal::fs::Vfs,
@@ -104,23 +104,19 @@ fn load_program_with_components(
         (Some(name), Some(resolver)) => super::composition::resolve_app_config(name, resolver)?,
         _ => Default::default(),
     };
-    let fusion = settings.runtime.as_ref().map_or(loader::FUSION_INPUTS, |config| {
-        FusionInputSource::Fixed(loader::configured_fusion(config))
-    });
-
     let (decoded, path, search, native) = match source {
         ProgramSource::File { path, search, properties } => {
             use crate::loader::locate::search_paths;
             if properties.is_some() {
                 settings.properties = properties;
             }
-            let decoded = loader::package::decode_program_file_with_fusion(&*request.vfs, path, fusion)?;
+            let decoded = loader::package::decode_program_file(&*request.vfs, path)?;
             // A program's private native libraries ship flat beside it.
             let native = request.native.with_program_directory(search_paths::entry_directory(path));
             (decoded, Some(path), search, native)
         }
         ProgramSource::Bytes(bytes, _) => (
-            loader::decode_program_bytes_cached(bytes, image_cache, fusion)?,
+            loader::decode_program_bytes_cached(bytes, image_cache)?,
             None,
             PackageSearch::default(),
             request.native,
@@ -137,7 +133,6 @@ fn load_program_with_components(
         request.file_resolver,
         matches!(request.mode, ExecMode::Aot),
         image_cache,
-        fusion,
     )?;
     let ctx = assembly::build(
         prepared.module,

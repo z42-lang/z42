@@ -165,6 +165,13 @@ fn vm_with_counter_registered() -> std::pin::Pin<Box<VmContext>> {
 /// installed by `interp::run::exec_function`; this helper exposes the same
 /// scoping for tests that need to drive `z42_*` extern functions directly.
 fn invoke_with_vm_guard<R>(ctx: &VmContext, f: impl FnOnce() -> R) -> R {
+    unsafe {
+        z42::components::abi::register_static_component(
+            z42::components::abi::INTERP_COMPONENT,
+            z42_interp::z42_interp_init,
+        )
+        .unwrap();
+    }
     let _g = z42::exec::VmGuard::enter(ctx);
     f()
 }

@@ -2234,6 +2234,7 @@ version = "0.8.0"
 dependencies = [
  "z42",
  "z42-abi",
+ "z42-interp",
  "z42-zpkg",
 ]
 
@@ -2242,7 +2243,6 @@ name = "z42-interp"
 version = "0.8.0"
 dependencies = [
  "z42-abi",
- "z42-zpkg",
 ]
 
 [[package]]

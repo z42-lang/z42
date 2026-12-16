@@ -21,28 +21,20 @@ dynamic = "z42/ios,z42/jit,z42/shared-core,z42/debugger-hooks,z42-jit/shared-cor
 static = "z42/wasm-static,backend"
 
 [runtime.build.providers]
-static = "z42-interp/dynamic"
+static = ""
 
 # provider adds an optional static form on mobile and Web. Desktop uses
 # the ordinary forms and role declared by the component.
-# forms 是独立交付的库形态，缺省 static + dynamic。静态构建内联的后端只声明 dynamic。
+# forms 是独立交付的库形态，缺省 static + dynamic。
 [runtime.lib.host]
 stem = "z42"
 kind = "core"
 
-# Desktop dynamic Core requires the dispatch library. Portable SDKs also ship
-# an optional static provider outside the default link recipe.
 [runtime.lib.interp]
-provider = true
-builtin_fallback = true
-forms = ["dynamic"]
-# Only this ABI export needs a separate Cargo feature graph.
-dynamic_alias = "z42-interp"
 cargo = "z42-interp"
 stem = "z42_interp"
 kind = "engine"
 requires = ["host"]
-rids = ["desktop"]
 
 [runtime.lib.jit]
 cargo = "z42-jit"

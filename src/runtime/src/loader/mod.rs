@@ -49,7 +49,6 @@ pub use locate::namespace_index::ZpkgCandidate;
 pub use lazy::LazyLoader;
 
 mod context_gc;
-pub(crate) mod fusion_inputs;
 
 mod state;
 pub use state::LoaderState;
@@ -75,7 +74,7 @@ mod prelude;
 pub(crate) mod program;
 pub(crate) use program::{prepare_program_availability, prepare_startup, StartupPackages};
 pub use decode::{decode_program_file, decode_program_bytes, build_block_indices};
-pub(crate) use decode::{configured_fusion, decode_program_bytes_cached, FUSION_INPUTS};
+pub(crate) use decode::decode_program_bytes_cached;
 
 mod native_policy;
 pub use native_policy::NativeLoading;

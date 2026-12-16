@@ -32,7 +32,7 @@
 use crate::zpkg::ir::{Instruction, Terminator};
 use crate::metadata::Module;
 use crate::loader::locate::namespace_index::ZpkgCandidate;
-use super::{fusion_inputs::FusionInputSource, package::decode_program_file_with_fusion, DecodedProgram};
+use super::{package::decode_program_file, DecodedProgram};
 
 use std::collections::HashSet;
 
@@ -66,12 +66,11 @@ impl AvailabilityStats {
     pub(crate) fn is_noop(&self) -> bool { self.folded == 0 && self.blocks_removed == 0 }
 }
 
-pub(crate) fn fold_availability_with_fusion(
+pub(crate) fn fold_availability(
     fs: &dyn crate::pal::fs::Vfs,
     module: &mut Module,
     declared: &[(String, ZpkgCandidate)],
     loaded: &[DecodedProgram],
-    fusion_inputs: FusionInputSource,
 ) -> AvailabilityStats {
     let mut stats = AvailabilityStats::default();
 
@@ -84,7 +83,7 @@ pub(crate) fn fold_availability_with_fusion(
     let mut cache: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
 
     let resolve = |module: &Module, key: &str| {
-        resolve_key(fs, module, key, declared, loaded, fusion_inputs)
+        resolve_key(fs, module, key, declared, loaded)
     };
     for fi in 0..module.functions.len() {
         let folded_here = fold_probes_in_function(module, fi, &mut cache, &mut stats, &resolve);
@@ -182,7 +181,6 @@ fn resolve_key(
     key: &str,
     declared: &[(String, ZpkgCandidate)],
     loaded: &[DecodedProgram],
-    fusion_inputs: FusionInputSource,
 ) -> bool {
     let (name, kind) = if let Some(name) = key.strip_prefix(KEY_METHOD) {
         (name, ProbeKind::Method)
@@ -194,7 +192,7 @@ fn resolve_key(
     };
     kind.contains(module, name)
         || loaded.iter().any(|program| kind.contains(&program.module, name))
-        || probe_declared(fs, declared, name, kind, fusion_inputs)
+        || probe_declared(fs, declared, name, kind)
 }
 
 #[derive(Clone, Copy)]
@@ -213,7 +211,7 @@ impl ProbeKind {
 ///
 /// **只加载认领了该 namespace 的那些文件**，不做全量加载。probe 是只读的：加载出来的
 /// decoded 用完即弃，不并入运行模块——回答存在性不需要副作用。
-fn probe_declared(fs: &dyn crate::pal::fs::Vfs, declared: &[(String, ZpkgCandidate)], fq: &str, kind: ProbeKind, fusion_inputs: FusionInputSource) -> bool {
+fn probe_declared(fs: &dyn crate::pal::fs::Vfs, declared: &[(String, ZpkgCandidate)], fq: &str, kind: ProbeKind) -> bool {
     let Some(ns) = namespace_of(fq) else { return false };
 
     // 稳定序 + 去重：候选来自文件系统枚举，顺序不确定（加载顺序确定性规则）。probe 只回答
@@ -229,7 +227,7 @@ fn probe_declared(fs: &dyn crate::pal::fs::Vfs, declared: &[(String, ZpkgCandida
     for cand in files {
         if !seen.insert(cand.file_path.as_path()) { continue; }
         let path = cand.file_path.to_string_lossy().into_owned();
-        let Ok(art) = decode_program_file_with_fusion(fs, &path, fusion_inputs) else {
+        let Ok(art) = decode_program_file(fs, &path) else {
             // probe 失败不是错误：文件可能损坏/版本不符，此时「不可用」正是我们要的答案。
             crate::tracing::debug!("available!: probe of `{path}` failed; treating as unavailable");
             continue;

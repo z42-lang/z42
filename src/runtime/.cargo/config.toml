@@ -57,11 +57,9 @@ z42-test-dyn = [
 
 # backend 只启用所选原生模块的实现。限定为 z42-compression/backend 会同时激活 Core 的可选压缩依赖。
 # 桌面动态组件图（z42vm 同图）。--profile 由调用方追加（release → release-dynamic）。
-# 只在生成独立 cdylib 时启用 ABI 导出，避免特性合并把入口也导出到 Core。
-z42-interp = ["rustc", "--locked", "-p", "z42-interp", "--lib", "--features", "dynamic", "--crate-type=cdylib"]
-z42-dynamic = ["z42-dyn", "-p", "z42", "-p", "z42-debugger", "-p", "z42-profiler", "-p", "z42-jit",
+z42-dynamic = ["z42-dyn", "-p", "z42", "-p", "z42-debugger", "-p", "z42-profiler", "-p", "z42-interp", "-p", "z42-jit",
     "-p", "z42-compression", "-p", "z42-crypto", "--no-default-features",
-    "--features", "z42/desktop-dynamic,z42-jit/dynamic,z42/external-interp,backend"]
+    "--features", "z42/desktop-dynamic,z42-jit/dynamic,backend"]
 # 静态基座：显式 prefer-dynamic=no + release 关 LTO（profile 名不变，输出目录不动）。
 z42-static = [
     "build", "--locked",

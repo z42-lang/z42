@@ -18,8 +18,8 @@
 | `state.rs` | `ExecState` 组合每 VM 引擎注册表、builtin 目录与栈分配策略；对象协议由 Core 单独持有 |
 | `native.rs` | native 调用与 owned pin 提供方契约；门面在创建 VM 前登记，worker 共享 |
 | `active_vm.rs` | native-interop 回调的活动 VM TLS 与激活 guard；底帧与宿主重入共用，退出时恢复前一上下文 |
-| `engine.rs` | Engine / TierApi 注册、`OptimizingTier` 纯 C ABI 适配、共享调用边界与 OSR 交接；门面按 feature 装配，后端持有代码及激活；corelib 的反射、attribute 和线程回调也经此入口 |
-| `ir_lower/` | 引擎中立的 IR 降级桥（`IrFunction` + 静态符号/内建/direct-reader 查询），供 `DispatchService::lower_for_jit` 与未来 `prepare_function` 共享 |
+| `engine.rs` | Engine / TierApi 注册、`BaselineTier` 与 `OptimizingTier` 纯 C ABI 适配、共享调用边界与 OSR 交接；门面按 feature 装配，后端持有代码及激活；corelib 的反射、attribute 和线程回调也经此入口 |
+| `ir_lower/` | 引擎中立的 IR 降级桥（`IrFunction` + `CachedIrFunction` + 静态符号/内建/direct-reader 查询），供 `DispatchService::prepare_function`（`z42-interp`）与 `DispatchService::lower_for_jit`（`z42-jit`）共享 |
 | `services/` | Core 暴露给执行组件的 6 张纯 C ABI 域服务表（`FrameService` / `ObjectService` / `ArrayService` / `StructService` / `DispatchService` / `CodegenService`）及进程常量 `VmLayout` |
 | `ops/call.rs` / `ops/stringify.rs` | 冷 Call/FnRef 绑定及 ToString 协议执行，调用经已注册 Engine |
 | `call/entry.rs` | 程序入口参数校验、GC 根保护、引擎派发与类型化调用失败 |

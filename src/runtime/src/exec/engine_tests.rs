@@ -44,7 +44,7 @@ fn registered_engine_preserves_typed_throw_channel_and_frame_exit() {
 
 #[test]
 fn absent_registered_backend_is_an_explicit_error() {
-    let m = module(false); let ctx = VmContext::new(); let registry = EngineRegistry::new(None);
+    let m = module(false); let ctx = VmContext::new(); let registry = EngineRegistry::new();
     assert!(registry.invoke(&ctx, &m, &m.functions[0], CallArgs::Values(&[]), &[])
         .unwrap_err().to_string().contains("no baseline engine"));
     assert!(registry.invoke_mode(ExecMode::Interp, &ctx, &m, &m.functions[0], &[])
@@ -67,7 +67,7 @@ impl TierBackend for ProbeTier {
 
 #[test]
 fn tier_registry_race_publishes_one_owner_and_reclaims_losers() {
-    let registry = Arc::new(EngineRegistry::new(None));
+    let registry = Arc::new(EngineRegistry::new());
     let barrier = Arc::new(Barrier::new(8)); let dropped = Arc::new(AtomicUsize::new(0));
     let threads: Vec<_> = (0..8).map(|id| {
         let registry = registry.clone(); let barrier = barrier.clone(); let dropped = dropped.clone();

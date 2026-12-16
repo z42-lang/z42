@@ -12,7 +12,11 @@ use core::ffi::c_void;
 pub use crate::types::{AbiOpaqueSpan, AbiStr, AbiU16Span, AbiU32Span};
 
 /// Current wire version of [`IrFunction`].
-pub const IR_VERSION: u32 = 2;
+pub const IR_VERSION: u32 = 3;
+
+/// Exact mirror of `z42_zpkg::ir::METHOD_FLAG_SRET`: function returns a value struct
+/// via hidden sret slot at register `param_count`.
+pub const IR_METHOD_FLAG_SRET: u32 = 1 << 3;
 
 /// Static register IR type tag (exact mirror of `z42_zpkg::IrType`).
 #[repr(u8)]
@@ -144,6 +148,7 @@ pub enum IrInsn {
         func: AbiStr,
         args: AbiU32Span,
         mta: AbiOpaqueSpan,
+        has_forwarded_mta: u8,
         method_id: u32,
         token_ptr: *const c_void,
         linear_offset: u32,
@@ -159,6 +164,7 @@ pub enum IrInsn {
     CallNative {
         dst: u32,
         module: AbiStr,
+        type_name: AbiStr,
         symbol: AbiStr,
         args: AbiU32Span,
     } = 34,
@@ -187,6 +193,7 @@ pub enum IrInsn {
         dst: u32,
         size: u32,
         elem_tag: u8,
+        stack_alloc: u8,
         array_type_raw: *const c_void,
         type_param_index: i32,
         type_param_kind: u8,
@@ -194,6 +201,7 @@ pub enum IrInsn {
     ArrayNewLit {
         dst: u32,
         elems: AbiU32Span,
+        stack_alloc: u8,
         array_type_raw: *const c_void,
     } = 39,
     ArrayGet {
@@ -218,6 +226,7 @@ pub enum IrInsn {
         object_args_raw: *const c_void,
         site_ptr: *const c_void,
         ctor_known: u8,
+        stack_alloc: u8,
     } = 43,
     Typeof {
         dst: u32,
@@ -242,6 +251,7 @@ pub enum IrInsn {
         method: AbiStr,
         args: AbiU32Span,
         mta: AbiOpaqueSpan,
+        has_forwarded_mta: u8,
         ic_ptr: *const c_void,
         field_reader_entry_ptr: *const c_void,
         linear_offset: u32,
@@ -263,6 +273,7 @@ pub enum IrInsn {
         dst: u32,
         field: AbiStr,
         field_id: u32,
+        token_ptr: *const c_void,
         cell_ptr: *const c_void,
         epoch_ptr: *const c_void,
     } = 50,
@@ -270,6 +281,7 @@ pub enum IrInsn {
         val: u32,
         field: AbiStr,
         field_id: u32,
+        token_ptr: *const c_void,
         cell_ptr: *const c_void,
         epoch_ptr: *const c_void,
     } = 51,
@@ -433,7 +445,15 @@ pub struct IrFunction {
     pub abi_version: u32,
     pub struct_size: u32,
     pub name: AbiStr,
+    pub owner_type: AbiStr,
     pub max_reg: u32,
+    pub param_count: u32,
+    pub method_flags: u32,
+    /// Folded `[Native]` builtin token (`UNRESOLVED` if not a forwarder).
+    pub forward_token: u32,
+    /// `1` if this function is eligible for direct scalar field-reader short-circuiting.
+    pub has_direct_field_reader: u8,
+    pub _pad: [u8; 3],
     pub reg_types_ptr: *const IrType,
     pub reg_types_len: usize,
     pub blocks_ptr: *const IrBlock,
@@ -442,12 +462,47 @@ pub struct IrFunction {
     pub insns_len: usize,
     pub exceptions_ptr: *const IrException,
     pub exceptions_len: usize,
+    /// Process-stable `*const AtomicU32` (`Function::call_init_ready`) for inline barrier skip.
+    pub call_init_ready_ptr: *const c_void,
+    /// Process-stable `*const AtomicU32` (`CctorRegistry::barrier_epoch`) for inline barrier skip.
+    pub barrier_epoch_ptr: *const c_void,
+    /// Process-stable `*const AtomicBool` (`FunctionRegistry::symbol_ambiguity`) for inline check.
+    pub symbol_ambiguity_ptr: *const c_void,
     /// Null when generational barrier bytes are unavailable (disables inline ref field stores).
     pub barrier_mode_ptr: *const c_void,
     pub barrier_promo_ptr: *const c_void,
+    /// Process-unique monotonic identifier for this lowered IR instance (0 = uncached/ephemeral).
+    pub ir_id: u64,
 }
 
 impl IrFunction {
+    pub const EMPTY: Self = Self {
+        abi_version: 0,
+        struct_size: 0,
+        name: AbiStr::EMPTY,
+        owner_type: AbiStr::EMPTY,
+        max_reg: 0,
+        param_count: 0,
+        method_flags: 0,
+        forward_token: u32::MAX,
+        has_direct_field_reader: 0,
+        _pad: [0; 3],
+        reg_types_ptr: core::ptr::null(),
+        reg_types_len: 0,
+        blocks_ptr: core::ptr::null(),
+        blocks_len: 0,
+        insns_ptr: core::ptr::null(),
+        insns_len: 0,
+        exceptions_ptr: core::ptr::null(),
+        exceptions_len: 0,
+        call_init_ready_ptr: core::ptr::null(),
+        barrier_epoch_ptr: core::ptr::null(),
+        symbol_ambiguity_ptr: core::ptr::null(),
+        barrier_mode_ptr: core::ptr::null(),
+        barrier_promo_ptr: core::ptr::null(),
+        ir_id: 0,
+    };
+
     /// Borrow the static register-type slice.
     ///
     /// # Safety

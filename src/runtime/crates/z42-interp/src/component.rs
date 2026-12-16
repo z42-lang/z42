@@ -1,46 +1,139 @@
-//! Synchronous block dispatch for dynamic and statically registered providers. No Rust value crosses the ABI.
+//! Pure C ABI component entry point (`z42_interp_init`) exposing [`BaselineEngineApi`].
+
 use core::ffi::c_void;
+
 use z42_abi::component::{
-    ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, IdSpan, InstanceHandle,
-    InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, InterpBlock, InterpreterApi, InterpreterSlices,
-    ServiceLocator, VmHandle, CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, INTERP_COMPONENT, INTERP_STOP,
+    ApiHeader, BaselineEngineApi, ComponentDescriptor, ComponentInterface, ComponentStatus,
+    IdSpan, InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, ServiceLocator,
+    CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, INTERP_COMPONENT,
+};
+use z42_abi::types::{
+    AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiValue, EngineHandle, FuncHandle, InstanceHandle,
+    ModuleHandle, ThreadHandle, VmHandle,
 };
 
-unsafe extern "C" fn execute(state: *mut c_void, block: usize, offset: usize, step: InterpBlock) {
-    super::dispatch(block, offset, |pc, start| {
-        // SAFETY: the activation and step belong to this synchronous call.
-        match unsafe { step(state, pc, start) } {
-            INTERP_STOP => Err(()),
-            next => Ok(next),
-        }
-    })
+use crate::exec::{invoke_entry, resume_entry};
+use crate::runtime::{BaselineEngine, ServiceBundle};
+
+struct InterpInstance {
+    services: ServiceBundle,
 }
 
-static SLICES: InterpreterSlices = InterpreterSlices {
-    header: ApiHeader::of::<InterpreterSlices>(InterpreterSlices::VERSION),
-};
-
-static API: InterpreterApi = InterpreterApi {
-    header: ApiHeader::of::<InterpreterApi>(InterpreterApi::VERSION),
-    execute,
-};
-
 unsafe extern "C" fn create_vm(
-    runtime: *const ServiceLocator,
-    _vm: VmHandle,
+    locator: *const ServiceLocator,
+    vm: VmHandle,
     out: *mut InstanceHandle,
 ) -> ComponentStatus {
-    if runtime.is_null() || out.is_null() {
+    if locator.is_null() || out.is_null() {
         return ComponentStatus::INVALID_ARGUMENT;
     }
-    unsafe { *out = core::ptr::null_mut(); }
+    unsafe { *out = core::ptr::null_mut() };
+    let Some(services) = (unsafe { ServiceBundle::query(locator, vm) }) else {
+        return ComponentStatus::UNAVAILABLE;
+    };
+    let inst = Box::new(InterpInstance { services });
+    unsafe { *out = Box::into_raw(inst).cast::<c_void>() };
     ComponentStatus::OK
 }
 
-unsafe extern "C" fn destroy_vm(_state: InstanceHandle) {}
+unsafe extern "C" fn destroy_vm(state: InstanceHandle) {
+    if !state.is_null() {
+        unsafe { drop(Box::from_raw(state.cast::<InterpInstance>())) };
+    }
+}
+
+unsafe extern "C" fn create_engine(
+    instance: InstanceHandle,
+    out_engine: *mut EngineHandle,
+) -> ComponentStatus {
+    if instance.is_null() || out_engine.is_null() {
+        return ComponentStatus::INVALID_ARGUMENT;
+    }
+    unsafe { *out_engine = core::ptr::null_mut() };
+    let inst = unsafe { &*instance.cast::<InterpInstance>() };
+    let engine = Box::new(BaselineEngine::new(inst.services));
+    unsafe { *out_engine = Box::into_raw(engine).cast::<c_void>() };
+    ComponentStatus::OK
+}
+
+unsafe extern "C" fn destroy_engine(engine: EngineHandle) {
+    if !engine.is_null() {
+        unsafe { drop(Box::from_raw(engine.cast::<BaselineEngine>())) };
+    }
+}
+
+unsafe extern "C" fn invoke(
+    engine: EngineHandle,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    func: FuncHandle,
+    args: *const AbiCallArgs,
+    mta: AbiOpaqueSpan,
+    out_outcome: *mut AbiExecOutcome,
+) -> ComponentStatus {
+    if engine.is_null() || thread.is_null() || module.is_null() || func.is_null() || out_outcome.is_null() {
+        return ComponentStatus::INVALID_ARGUMENT;
+    }
+    let eng = unsafe { &*engine.cast::<BaselineEngine>() };
+    let outcome = unsafe { invoke_entry(eng, thread, module, func, args, mta) };
+    unsafe { *out_outcome = outcome };
+    ComponentStatus::OK
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn resume_frame(
+    engine: EngineHandle,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    func: FuncHandle,
+    regs_ptr: *const AbiValue,
+    regs_len: usize,
+    frame_id: u32,
+    mta: AbiOpaqueSpan,
+    start_block: u32,
+    start_instr: u32,
+    is_throw: u8,
+    thrown_val: AbiValue,
+    out_outcome: *mut AbiExecOutcome,
+) -> ComponentStatus {
+    if engine.is_null() || thread.is_null() || module.is_null() || func.is_null() || out_outcome.is_null() {
+        return ComponentStatus::INVALID_ARGUMENT;
+    }
+    let eng = unsafe { &*engine.cast::<BaselineEngine>() };
+    let regs = if regs_ptr.is_null() || regs_len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(regs_ptr, regs_len) }
+    };
+    let outcome = unsafe {
+        resume_entry(
+            eng,
+            thread,
+            module,
+            func,
+            regs,
+            frame_id,
+            mta,
+            start_block as usize,
+            start_instr as usize,
+            is_throw != 0,
+            thrown_val,
+        )
+    };
+    unsafe { *out_outcome = outcome };
+    ComponentStatus::OK
+}
+
+static API: BaselineEngineApi = BaselineEngineApi {
+    header: ApiHeader::of::<BaselineEngineApi>(BaselineEngineApi::VERSION),
+    create_engine,
+    destroy_engine,
+    invoke,
+    resume_frame,
+};
 
 unsafe extern "C" fn query(
-    _state: InstanceHandle,
+    state: InstanceHandle,
     id: InterfaceId,
     version: u32,
     out: *mut InterfaceRef,
@@ -48,25 +141,21 @@ unsafe extern "C" fn query(
     if out.is_null() {
         return ComponentStatus::INVALID_ARGUMENT;
     }
-    unsafe { *out = InterfaceRef::NONE; }
-    let header = match (id, version) {
-        (InterpreterApi::ID, InterpreterApi::VERSION) => &API.header,
-        (InterpreterSlices::ID, InterpreterSlices::VERSION) => &SLICES.header,
-        _ => return ComponentStatus::UNAVAILABLE,
-    };
-    unsafe {
-        *out = InterfaceRef {
-            api: header,
-            context: core::ptr::null_mut(),
-        };
+    unsafe { *out = InterfaceRef::NONE };
+    if id == BaselineEngineApi::ID && version == BaselineEngineApi::VERSION {
+        unsafe {
+            *out = InterfaceRef {
+                api: &API.header,
+                context: state,
+            };
+        }
+        ComponentStatus::OK
+    } else {
+        ComponentStatus::UNAVAILABLE
     }
-    ComponentStatus::OK
 }
 
-static INTERFACES: [InterfaceSpec; 2] = [
-    InterfaceSpec::of::<InterpreterApi>(),
-    InterfaceSpec::of::<InterpreterSlices>(),
-];
+static INTERFACES: [InterfaceSpec; 1] = [InterfaceSpec::of::<BaselineEngineApi>()];
 
 static DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
     header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),
@@ -92,30 +181,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn slices_are_negotiated_separately_from_single_block_execution() {
-        assert_eq!(DESCRIPTOR.interfaces.len, INTERFACES.len());
+    fn descriptor_advertises_cabi_build_id_and_baseline_engine_api() {
+        let desc = unsafe { &*z42_interp_init() };
+        assert_eq!(desc.build_id, CABI_COMPONENT_BUILD_ID);
+        assert_eq!(desc.id, INTERP_COMPONENT);
+        assert_eq!(desc.interfaces.len, INTERFACES.len());
+        let spec = unsafe { &*desc.interfaces.data };
+        assert_eq!(spec.id, BaselineEngineApi::ID);
+        assert_eq!(spec.version, BaselineEngineApi::VERSION);
+    }
+
+    #[test]
+    fn query_returns_baseline_api_and_rejects_mismatched_version() {
         let mut iface = InterfaceRef::NONE;
-        let status = unsafe { query(core::ptr::null_mut(), InterpreterSlices::ID, InterpreterSlices::VERSION, &mut iface) };
+        let status = unsafe {
+            query(
+                core::ptr::null_mut(),
+                BaselineEngineApi::ID,
+                BaselineEngineApi::VERSION,
+                &mut iface,
+            )
+        };
         assert_eq!(status, ComponentStatus::OK);
-        assert!(core::ptr::eq(iface.api, &SLICES.header));
-        let status = unsafe { query(core::ptr::null_mut(), InterpreterSlices::ID, InterpreterSlices::VERSION + 1, &mut iface) };
-        assert_eq!(status, ComponentStatus::UNAVAILABLE);
+        assert!(core::ptr::eq(iface.api, &API.header));
+
+        let bad = unsafe {
+            query(
+                core::ptr::null_mut(),
+                BaselineEngineApi::ID,
+                BaselineEngineApi::VERSION + 1,
+                &mut iface,
+            )
+        };
+        assert_eq!(bad, ComponentStatus::UNAVAILABLE);
         assert!(iface.api.is_null());
     }
 
     #[test]
-    fn reject_wrong_version_and_resume_only_once() {
-        let mut iface = InterfaceRef::NONE;
-        let status = unsafe { query(core::ptr::null_mut(), InterpreterApi::ID, InterpreterApi::VERSION + 1, &mut iface) };
-        assert_eq!(status, ComponentStatus::UNAVAILABLE);
-        assert!(iface.api.is_null());
-        unsafe extern "C" fn step(state: *mut c_void, pc: usize, start: usize) -> usize {
-            let trace = unsafe { &mut *state.cast::<Vec<(usize, usize)>>() };
-            trace.push((pc, start));
-            match trace.len() { 1 => 7, 2 => 3, _ => INTERP_STOP }
-        }
-        let mut trace = Vec::<(usize, usize)>::new();
-        unsafe { (API.execute)((&mut trace as *mut Vec<_>).cast(), 3, 4, step) };
-        assert_eq!(trace, [(3, 4), (7, 0), (3, 0)]);
+    fn create_engine_rejects_null_handles() {
+        let mut out = core::ptr::null_mut();
+        assert_eq!(
+            unsafe { create_engine(core::ptr::null_mut(), &mut out) },
+            ComponentStatus::INVALID_ARGUMENT
+        );
+        assert_eq!(
+            unsafe { create_engine(1usize as InstanceHandle, core::ptr::null_mut()) },
+            ComponentStatus::INVALID_ARGUMENT
+        );
     }
 }

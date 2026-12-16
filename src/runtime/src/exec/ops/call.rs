@@ -8,11 +8,6 @@ use crate::object::tokens::FnId;
 use crate::metadata::dispatch::lazy_call_id;
 use crate::vm::VmContext;
 
-#[cold]
-pub(crate) fn unregistered_target(id: FnId) -> OpError {
-    OpError::internal(format!("CallIndirect: function id {} is not registered in this VM", id.0))
-}
-
 /// A closure shares its frozen environment with each invocation. Null is a
 /// managed failure; a non-callable value indicates an invalid instruction.
 #[inline]

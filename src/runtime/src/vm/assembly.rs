@@ -74,11 +74,10 @@ fn build_context(mut module: Module, inputs: ProgramInputs,
         Some(module),
         inputs.vfs,
         extensions,
-        crate::exec::EngineRegistry::new(None),
+        crate::exec::EngineRegistry::new(),
         freeze_extensions,
         inputs.host_sinks,
         vm_config,
-        inputs.packages.fusion,
     );
     // Entry types register initialization facts before any use. The lazy loader
     // does the same when additional types become visible.

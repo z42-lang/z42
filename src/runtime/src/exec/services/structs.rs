@@ -212,36 +212,131 @@ unsafe extern "C" fn struct_copy_frame(
     };
     match structs::struct_copy_val(ctx, d, s, size) {
         Ok(()) => 0,
-        Err(err) => {
-            let _ = raise_op_error(ctx, active_module(ctx), err.into());
-            1
-        }
+        Err(err) => super::status_to_frame_rc(raise_op_error(ctx, active_module(ctx), err.into())),
     }
 }
 
 unsafe extern "C" fn box_struct_slot(
-    _thread: ThreadHandle,
-    _slot_idx: u32,
-    _owner_frame_id: u32,
-    _out_val: *mut AbiValue,
+    thread: ThreadHandle,
+    slot_idx: u32,
+    owner_frame_id: u32,
+    out_val: *mut AbiValue,
 ) -> ComponentStatus {
-    // Wired in Phase 3 when `z42-interp` needs explicit struct slot boxing.
-    ComponentStatus::UNAVAILABLE
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let Some(out_val) = (unsafe { out_val.as_mut() }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    match structs::box_struct_slot(ctx, slot_idx, owner_frame_id) {
+        Ok(boxed) => {
+            *out_val = val_to_abi(boxed);
+            ComponentStatus::OK
+        }
+        Err(err) => super::record_internal_error(ctx, err),
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn ref_op(
-    _thread: ThreadHandle,
-    _module: ModuleHandle,
-    _op: RefOpKind,
-    _frame_id: u32,
-    _a: AbiValue,
-    _b: AbiValue,
-    _slot_or_idx: u32,
-    _name: AbiStr,
-    _out_val: *mut AbiValue,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    op: RefOpKind,
+    frame_id_ptr: *mut u32,
+    a: AbiValue,
+    b: AbiValue,
+    slot_or_idx: u32,
+    name: AbiStr,
+    out_val: *mut AbiValue,
 ) -> ComponentStatus {
-    // Wired in Phase 3 when `z42-interp` executes `ref`/`out`/`in` opcodes.
-    ComponentStatus::UNAVAILABLE
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return ComponentStatus::INVALID_ARGUMENT;
+    };
+    let module_opt = unsafe { module_ref(module) }.or_else(|| ctx.module().map(|m| &**m));
+    match op {
+        RefOpKind::LoadLocalAddr => {
+            let Some(out_val) = (unsafe { out_val.as_mut() }) else {
+                return ComponentStatus::INVALID_ARGUMENT;
+            };
+            let depth = ctx.exec().frame_stack_depth();
+            let frame_idx = depth.saturating_sub(1) as u32;
+            let fid = unsafe { lazy_frame_id(ctx, frame_id_ptr) };
+            let r = ctx
+                .exec()
+                .alloc_ref(fid, crate::object::RefKind::Stack { frame_idx, slot: slot_or_idx });
+            *out_val = val_to_abi(r);
+            ComponentStatus::OK
+        }
+        RefOpKind::LoadElemAddr => {
+            let Some(out_val) = (unsafe { out_val.as_mut() }) else {
+                return ComponentStatus::INVALID_ARGUMENT;
+            };
+            let arr_v = abi_to_val(a);
+            let idx_v = abi_to_val(b);
+            match objops::check_elem_addr(&arr_v, &idx_v) {
+                Ok((gc_ref, idx)) => {
+                    let fid = unsafe { lazy_frame_id(ctx, frame_id_ptr) };
+                    let r = ctx
+                        .exec()
+                        .alloc_ref(fid, crate::object::RefKind::Array { gc_ref, idx });
+                    *out_val = val_to_abi(r);
+                    ComponentStatus::OK
+                }
+                Err(err) => raise_op_error(ctx, module_opt, err),
+            }
+        }
+        RefOpKind::LoadFieldAddr => {
+            let Some(out_val) = (unsafe { out_val.as_mut() }) else {
+                return ComponentStatus::INVALID_ARGUMENT;
+            };
+            let obj_v = abi_to_val(a);
+            let field_name = unsafe { abi_str(name) }.unwrap_or("");
+            match objops::check_field_addr(&obj_v, field_name) {
+                Ok(gc_ref) => {
+                    let fid = unsafe { lazy_frame_id(ctx, frame_id_ptr) };
+                    let r = ctx.exec().alloc_ref(
+                        fid,
+                        crate::object::RefKind::Field {
+                            gc_ref,
+                            field_name: field_name.to_owned(),
+                        },
+                    );
+                    *out_val = val_to_abi(r);
+                    ComponentStatus::OK
+                }
+                Err(err) => raise_op_error(ctx, module_opt, err),
+            }
+        }
+        RefOpKind::CopyIn => {
+            let Some(out_val) = (unsafe { out_val.as_mut() }) else {
+                return ComponentStatus::INVALID_ARGUMENT;
+            };
+            let ref_frame_id = unsafe { frame_id_ptr.as_ref().copied().unwrap_or(0) };
+            let kind = match ctx.exec().ref_kind(slot_or_idx, ref_frame_id) {
+                Ok(k) => k,
+                Err(err) => return super::record_internal_error(ctx, err),
+            };
+            match crate::exec::ops::references::deref_ref(&kind, ctx) {
+                Ok(v) => {
+                    *out_val = val_to_abi(v);
+                    ComponentStatus::OK
+                }
+                Err(err) => super::record_internal_error(ctx, err),
+            }
+        }
+        RefOpKind::WriteBack => {
+            let ref_frame_id = unsafe { frame_id_ptr.as_ref().copied().unwrap_or(0) };
+            let kind = match ctx.exec().ref_kind(slot_or_idx, ref_frame_id) {
+                Ok(k) => k,
+                Err(err) => return super::record_internal_error(ctx, err),
+            };
+            let final_val = abi_to_val(a);
+            match crate::exec::ops::references::store_thru_ref(&kind, final_val, ctx) {
+                Ok(()) => ComponentStatus::OK,
+                Err(err) => super::record_internal_error(ctx, err),
+            }
+        }
+    }
 }
 
 pub(super) static SERVICE: StructService = StructService {

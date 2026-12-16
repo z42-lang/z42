@@ -32,6 +32,8 @@ pub(crate) unsafe extern "C" fn jit_array_new_lit(
             regs.len(),
             elems_ptr,
             elem_cnt,
+            0,
+            &mut (*frame).frame_id,
             et,
             (*frame).method_type_args,
             frame_recv0(frame),

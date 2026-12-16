@@ -23,7 +23,9 @@ pub(crate) fn core_catalog() -> &'static crate::metadata::builtins::BuiltinCatal
 }
 
 fn interp_available(ctx: &VmContext) -> bool {
-    crate::components::api::execution_registered(ctx, crate::zpkg::ExecMode::Interp)
+    use crate::components::api::{execution_available, execution_registered, ExecutionRole};
+    execution_registered(ctx, crate::zpkg::ExecMode::Interp)
+        || execution_available(ExecutionRole::Baseline)
 }
 
 fn jit_available(ctx: &VmContext) -> bool {
@@ -126,7 +128,6 @@ impl VmContext {
             freeze,
             Default::default(),
             crate::config::runtime_config().vm_config(),
-            crate::loader::FUSION_INPUTS,
         )
     }
 

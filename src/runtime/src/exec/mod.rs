@@ -147,8 +147,8 @@ pub(crate) mod async_cont;
 #[cfg(feature = "interp")]
 pub(crate) mod task_sched;
 
-#[cfg(feature = "interp")]
-pub(crate) mod interp;
+#[cfg(all(test, feature = "interp", z42_test_facade))]
+mod interp_tests;
 
 #[cfg(all(
     test,

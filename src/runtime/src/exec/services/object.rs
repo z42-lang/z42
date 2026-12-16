@@ -220,6 +220,8 @@ unsafe extern "C" fn obj_new_frame(
             return 1;
         }
     };
+    let ctor_is_known = (ctor_known & 1) != 0;
+    let stack_alloc = (ctor_known & 2) != 0;
     let mut lazy_holder = None;
     let ctor = match obj_new_ops::prepare_ctor(
         ctx,
@@ -228,7 +230,7 @@ unsafe extern "C" fn obj_new_frame(
         cls,
         ctor_str,
         argc + 1,
-        ctor_known != 0,
+        ctor_is_known,
         site,
         &mut lazy_holder,
     ) {
@@ -249,11 +251,17 @@ unsafe extern "C" fn obj_new_frame(
     let env = TypeParamEnv::new(mta_slice, recv_ref);
     let site_args = env.instantiate(ctx, site_args);
     let inst_args = instance_type_args(site_args, &type_desc);
-    let obj_val = match obj_new_ops::alloc_heap_instance(ctx, module, cls, type_desc, inst_args) {
-        Ok(v) => v,
-        Err(exc) => {
-            ctx.exec().set_exception(exc);
-            return 1;
+    let obj_val = if stack_alloc && crate::exec::stack_alloc::stack_alloc_enabled(ctx) {
+        let obj = crate::object::OwnedObject::new_instance(type_desc, inst_args);
+        let fid = unsafe { lazy_frame_id(ctx, &mut (*frame).frame_id) };
+        ctx.exec().alloc_stack_object(fid, obj)
+    } else {
+        match obj_new_ops::alloc_heap_instance(ctx, module, cls, type_desc, inst_args) {
+            Ok(v) => v,
+            Err(exc) => {
+                ctx.exec().set_exception(exc);
+                return 1;
+            }
         }
     };
 

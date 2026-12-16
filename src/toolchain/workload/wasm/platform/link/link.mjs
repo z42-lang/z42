@@ -8,11 +8,12 @@ import {createHash} from 'node:crypto';
 import {readdirSync, writeFileSync} from 'node:fs';
 
 const [native, output, ...flags] = process.argv.slice(2);
-const components = ['interp', 'profiler', 'debugger'].filter(c => flags.includes('--' + c));
+const requested = ['interp', 'profiler', 'debugger'].filter(c => flags.includes('--' + c));
 const emcc = flags.includes('--emcc');
-const debug = components.includes('debugger');
-if (!native || !output || components.length + Number(emcc) !== flags.length)
+if (!native || !output || requested.length + Number(emcc) !== flags.length)
     throw Error('node link.mjs <native> <output.wasm> [--interp] [--profiler] [--debugger] [--emcc]');
+const components = ['interp', ...requested.filter(c => c !== 'interp')];
+const debug = components.includes('debugger');
 const work = mkdtempSync(join(dirname(resolve(output)), '.z42-link-'));
 const symbols = ['web_init', 'web_open', 'web_alloc', 'web_free', 'web_asset',
     'host_initialize', 'host_load_bytes', 'host_resolve_entry', 'host_invoke',

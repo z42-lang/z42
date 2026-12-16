@@ -2,15 +2,19 @@
 name = "z42-interp"
 version.workspace = true
 edition = "2021"
-description = "Interpreter execution plans over decoded z42 bytecode"
+description = "z42 baseline bytecode interpreter component (pure C ABI, zero dependency on z42 Core or z42-zpkg)"
 
-[features]
-dynamic = ["dep:z42-abi"]
+[lib]
+crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-z42-zpkg = { path = "../z42-zpkg" }
-z42-abi = { path = "../z42-abi", optional = true }
-
-[dev-dependencies]
-# Exercise the component ABI in workspace tests without enabling its export in Core.
 z42-abi = { path = "../z42-abi" }
+
+[features]
+default = []
+# Retained as no-op feature names so existing build recipes transition cleanly.
+dynamic = []
+shared-core = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(z42_test_facade)", "cfg(loom)"] }

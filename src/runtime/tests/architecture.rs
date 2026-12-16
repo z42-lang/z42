@@ -215,7 +215,10 @@ impl Kind {
     fn target(&self, [root, second]: [&str; 2]) -> Option<&'static str> {
         let names_core = match self {
             Kind::Core => matches!(root, "crate" | "z42"),
-            // The rebinding covers the core domains only: `crate::<own root>` is the backend itself.
+            // Pure C ABI engine crates (`z42-interp`, `z42-jit`) have no Core crate-root rebinding:
+            // their own `crate::*` modules are local, only `z42::*` would name Core.
+            Kind::Backend("interp" | "jit") => root == "z42",
+            // Other backend crates still using crate-root rebinding: `crate::<own>` is local.
             Kind::Backend(own) => root == "z42" || (root == "crate" && second != *own),
             Kind::NativeModule => root == "z42",
             Kind::Bin => false,
@@ -861,7 +864,7 @@ fn interop_consumers_name_the_domain_api() {
 
 #[test]
 fn interop_path_check_distinguishes_compatibility_imports_from_the_domain_api() {
-    let file = "crates/z42-jit/src/lib.rs";
+    let file = "crates/z42-debugger/src/lib.rs";
     for source in [
         "use z42::{interop::{exports as native}};",
         "fn f() { crate::interop::exports::z42_last_error(); }",
@@ -894,12 +897,15 @@ fn test_only_items_are_not_production_code() {
 
 #[test]
 fn backends_and_the_launcher_name_the_core_by_their_own_rules() {
+    // Pure C ABI engine crates (`z42-jit`, `z42-interp`) have no Core `crate::` rebinding;
+    // their own `crate::exec` / `crate::metadata` modules are local, only `z42::*` names Core.
     let src = "use crate::jit::compile::state::JitRuntime; use crate::exec::ops::scalar;
                fn f() { crate::metadata::Function::new(); z42::object::Value::Null; crate::jit::helpers::call::jit_call(); }";
-    assert_eq!(names("crates/z42-jit/src/jit/x.rs", src), ["exec", "metadata", "object"]);
-    let debugger = "use z42::components::bridge; use crate::debugger::x;";
+    assert_eq!(names("crates/z42-jit/src/jit/x.rs", src), ["object"]);
+    assert_eq!(names("crates/z42-interp/src/exec/x.rs", src), ["object"]);
+    let debugger = "use z42::components::bridge; use crate::debugger::x; use crate::metadata::Function;";
     assert_eq!(owner_of("crates/z42-debugger/src/component.rs"), "z42-debugger");
-    assert_eq!(names("crates/z42-debugger/src/component.rs", debugger), ["components"]);
+    assert_eq!(names("crates/z42-debugger/src/component.rs", debugger), ["components", "metadata"]);
     let launcher = "fn f() { crate::vm::x(); z42::gc::Heap::new(); }";
     assert!(names("src/main.rs", launcher).is_empty());
 }
@@ -1198,23 +1204,15 @@ fn shared_operations_and_backends_use_the_engine_boundary() {
 }
 
 #[test]
-fn interpreter_planning_only_depends_on_decoded_ir() {
+fn interpreter_component_only_depends_on_z42_abi() {
     let manifest = include_str!("../crates/z42-interp/Cargo.toml");
     let manifest: toml::Table = toml::from_str(manifest).expect("interpreter manifest");
-    // Keep the C entry out of the planner linked into Core.
-    let features = &manifest["features"];
-    assert!(features.get("default").is_none());
-    assert_eq!(features["dynamic"].as_array().unwrap(), &[toml::Value::from("dep:z42-abi")]);
     let check = |table: &toml::Table| {
         for group in ["dependencies", "build-dependencies"] {
             if let Some(deps) = table.get(group) {
                 for (name, spec) in deps.as_table().expect("dependency table") {
                     let package = spec.get("package").and_then(toml::Value::as_str).unwrap_or(name);
-                    if package == "z42-abi" && group == "dependencies" {
-                        assert_eq!(spec.get("optional").and_then(toml::Value::as_bool), Some(true));
-                        continue;
-                    }
-                    assert_eq!(package, "z42-zpkg", "unexpected interpreter {group} entry {name}");
+                    assert_eq!(package, "z42-abi", "unexpected interpreter {group} entry {name}");
                 }
             }
         }

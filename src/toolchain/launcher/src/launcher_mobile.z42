@@ -164,7 +164,6 @@ void _copyAndroidModule(string source, string destination, string abi, Component
 string[] _mobileStatic(string destination, string sdk, string rid, ComponentPolicy policy) {
     string native = Path.Join(sdk, "native");
     bool profiler = policy.Select("profiler", File.Exists(Path.Join(native, "libz42_profiler.a")), rid);
-    bool debugger = policy.Select("debugger", File.Exists(Path.Join(native, "libz42_debugger.a"))
-        && File.Exists(Path.Join(native, "libz42_interp.a")), rid);
+    bool debugger = policy.Select("debugger", File.Exists(Path.Join(native, "libz42_debugger.a")), rid);
     return MobileArchives.Stage(destination, sdk, rid, profiler, debugger);
 }

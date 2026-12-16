@@ -118,6 +118,7 @@ impl VmFrame {
 
     /// Core-owned `*const Vec<Value>`, or null if this frame has no registers or
     /// is backed by an engine-owned `AbiRegBuffer`.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn regs_vec_ptr(&self) -> *const Vec<Value> {
         if (self.regs.addr() & ABI_REGS_TAG) != 0 {
@@ -127,16 +128,16 @@ impl VmFrame {
         }
     }
 
-    /// Borrow this frame's live register slice for GC root scanning.
+    /// Return raw `(ptr, len)` to this frame's live register buffer, handling both
+    /// Core `Vec<Value>` frames and C-ABI engine `AbiRegBuffer` frames.
     ///
     /// # Safety
-    /// Caller must hold owner-thread access or a GC safepoint pause while the
-    /// owning activation remains alive.
+    /// Caller must hold owner-thread access while the owning activation remains alive.
     #[inline]
-    pub(crate) unsafe fn regs_slice(&self) -> &[Value] {
+    pub(crate) unsafe fn regs_ptr_len(&self) -> (*mut Value, usize) {
         let raw = self.regs;
         if raw.is_null() {
-            return &[];
+            return (std::ptr::null_mut(), 0);
         }
         if (raw.addr() & ABI_REGS_TAG) != 0 {
             let abi_ptr = raw
@@ -144,12 +145,28 @@ impl VmFrame {
                 .cast::<z42_abi::services::AbiRegBuffer>();
             let buf = unsafe { &*abi_ptr };
             if !buf.ptr.is_null() && buf.len > 0 {
-                // SAFETY: `AbiValue` is asserted bit-identical in size/alignment/layout to `Value`.
-                return unsafe { std::slice::from_raw_parts(buf.ptr.cast::<Value>(), buf.len) };
+                return (buf.ptr.cast::<Value>(), buf.len);
             }
-            return &[];
+            return (std::ptr::null_mut(), 0);
         }
-        unsafe { &*raw }
+        let vec = unsafe { &mut *raw.cast_mut() };
+        (vec.as_mut_ptr(), vec.len())
+    }
+
+    /// Borrow this frame's live register slice for GC root scanning.
+    ///
+    /// # Safety
+    /// Caller must hold owner-thread access or a GC safepoint pause while the
+    /// owning activation remains alive.
+    #[inline]
+    pub(crate) unsafe fn regs_slice(&self) -> &[Value] {
+        let (ptr, len) = unsafe { self.regs_ptr_len() };
+        if ptr.is_null() || len == 0 {
+            &[]
+        } else {
+            // SAFETY: `AbiValue` is asserted bit-identical in size/alignment/layout to `Value`.
+            unsafe { std::slice::from_raw_parts(ptr, len) }
+        }
     }
 
     /// The executing function.

@@ -7,6 +7,8 @@ pub extern "C" fn z42_linked_components_init() -> i32 {
     match register() { Ok(()) => 0, Err(_) => 1 }
 }
 fn register() -> anyhow::Result<()> {
+    #[cfg(all(feature = "interp", not(target_arch = "wasm32")))]
+    unsafe { z42::components::abi::register_static_component(z42::components::abi::INTERP_COMPONENT, z42_interp::z42_interp_init)?; }
     #[cfg(all(feature = "jit", z42_jit_supported))]
     unsafe { z42::components::abi::register_static_component(z42::components::abi::JIT_COMPONENT, z42_jit::component::z42_jit_init)?; }
     Ok(())

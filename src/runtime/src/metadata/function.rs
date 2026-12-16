@@ -1,7 +1,6 @@
 //! A VM's function linkage, sharing an immutable definition with its image.
 use super::sites::CodeSites;
 use super::suspend_liveness::SuspendLiveness;
-use super::SuperInstr;
 use crate::metadata::resolve::ResolvedTokens;
 use crate::object::tokens::{FnIdCell, ForwardCell, TypeKeyCell};
 use crate::{zpkg::ir, object::TypeDesc};
@@ -39,7 +38,7 @@ pub struct Function {
     pub direct_reader: OnceLock<super::dispatch::ic::FieldICEntry>,
     /// Epoch at which the normal module-init and owner-cctor barriers were settled.
     pub call_init_ready: AtomicU32,
-    pub fused_tails: Vec<Option<SuperInstr>>,
+    pub(crate) lowered_ir: OnceLock<Box<super::lowered_ir::CachedIrFunction>>,
     sites: OnceLock<Box<CodeSites>>,
     suspend_liveness: OnceLock<Box<SuspendLiveness>>,
 }
@@ -57,7 +56,7 @@ impl Function {
             field_forward: OnceLock::new(),
             direct_reader: OnceLock::new(),
             call_init_ready: AtomicU32::new(0),
-            fused_tails: Vec::new(),
+            lowered_ir: OnceLock::new(),
             sites: OnceLock::new(),
             suspend_liveness: OnceLock::new(),
         }
@@ -127,6 +126,7 @@ impl Function {
         self.field_forward.take();
         self.direct_reader.take();
         *self.call_init_ready.get_mut() = 0;
+        self.lowered_ir.take();
         self.sites.take();
         self.suspend_liveness.take();
     }
@@ -167,7 +167,7 @@ impl Deref for Function {
 impl DerefMut for Function {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.clear_link_state();
-        self.fused_tails.clear();
+        self.lowered_ir.take();
         let definition = Arc::make_mut(&mut self.definition);
         definition.block_index.clear();
         definition.branch_targets.clear();

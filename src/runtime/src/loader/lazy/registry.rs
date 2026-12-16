@@ -88,7 +88,7 @@ impl LazyLoader {
         self.mark_zpkg_loaded_both(file_name);
 
         let path_str = file_path.to_string_lossy().into_owned();
-        let decoded = decode_program_file_with_fusion(&*self.vfs, &path_str, self.fusion_inputs)?;
+        let decoded = decode_program_file(&*self.vfs, &path_str)?;
         if let Some(identity) = crate::loader::package_identity::PackageIdentity::from_program(&decoded) {
             self.package_identities.insert(file_name.to_owned(), identity);
         }
@@ -161,7 +161,7 @@ impl LazyLoader {
                 self.search_dirs.push(dir);
             }
         }
-        let decoded = decode_program_file_with_fusion(&*self.vfs, path, self.fusion_inputs)?;
+        let decoded = decode_program_file(&*self.vfs, path)?;
         self.register_loaded_program(decoded)
     }
 
@@ -176,7 +176,7 @@ impl LazyLoader {
     /// 静态初始化器现已是**每类型的类型初始化器**、按首次使用惰性触发 —— 本轮的
     /// `Vars{N}` 在被读/写时自然初始化，且天然只初始化本轮的类型，不再需要这条通道。
     pub fn load_module_from_bytes(&mut self, raw: &[u8]) -> Result<()> {
-        let decoded = decode_program_bytes_with_fusion(raw, self.fusion_inputs)?;
+        let decoded = decode_program_bytes(raw)?;
         self.register_loaded_program(decoded)
     }
 

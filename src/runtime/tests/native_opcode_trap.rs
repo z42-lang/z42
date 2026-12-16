@@ -49,6 +49,7 @@ fn module_with_single_instr(name: &str, instr: Instruction) -> Module {
 }
 
 fn run(module: &Module) -> anyhow::Result<()> {
+    unsafe { z42::components::abi::register_static_component(z42::components::abi::INTERP_COMPONENT, z42_interp::z42_interp_init)?; }
     let ctx = VmContext::new();
     let func = &module.functions[0];
     z42::components::bridge::test_interp_run(&ctx, module, func, &[] as &[Value])

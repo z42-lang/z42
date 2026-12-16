@@ -29,6 +29,8 @@ pub(crate) fn jit_supported() -> bool {
 }
 fn auto_available(id: ComponentId) -> bool {
     if static_factories::backend(id).is_some() { return true; }
+    #[cfg(all(test, feature = "interp"))]
+    if id == z42_abi::component::INTERP_COMPONENT { return true; }
     cfg!(feature = "component-loading")
         && backend_library::candidates(id, crate::loader::NativeLoading::default().search_dirs)
             .iter().any(|path| known_source(path))
@@ -42,8 +44,7 @@ pub(super) fn known_source(path: &std::path::Path) -> bool {
 /// Default sources present in this runtime pack; actual loading still validates ABI and identity.
 pub(crate) fn jit_available() -> bool { cfg!(feature = "jit") && jit_supported() && interp_available() && auto_available(JIT_COMPONENT) }
 pub(crate) fn interp_available() -> bool {
-    cfg!(feature = "interp") && (!cfg!(feature = "external-interp")
-        || auto_available(z42_abi::component::INTERP_COMPONENT))
+    cfg!(feature = "interp") && auto_available(z42_abi::component::INTERP_COMPONENT)
 }
 pub(super) fn select(options: ComponentOptions, source: &BackendSource, id: ComponentId, name: &str, policy: &crate::loader::NativeLoading) -> Result<ComponentOptions> {
     let init = static_factories::backend(id);
@@ -57,6 +58,19 @@ pub(super) fn select(options: ComponentOptions, source: &BackendSource, id: Comp
         BackendSource::Auto if init.is_some() && policy.allows(static_factories::origin(id)) => {
             let init = init.ok_or_else(|| anyhow::anyhow!("{name} backend is not statically linked"))?;
             Ok(unsafe { options.with_linked(id, init, static_factories::origin(id)) })
+        }
+        #[cfg(all(test, feature = "interp"))]
+        BackendSource::Auto
+            if id == z42_abi::component::INTERP_COMPONENT
+                && policy.allows(crate::loader::NativeOrigin::StaticLink) =>
+        {
+            Ok(unsafe {
+                options.with_linked(
+                    id,
+                    z42_interp::z42_interp_init,
+                    crate::loader::NativeOrigin::StaticLink,
+                )
+            })
         }
         _ => {
             policy.check(crate::loader::NativeOrigin::RuntimeLoad)?;

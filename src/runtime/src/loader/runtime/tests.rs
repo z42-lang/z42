@@ -1,17 +1,11 @@
 use super::*;
-use crate::loader::fusion_inputs::{FusionInputSource, FusionInputs};
 
 #[test]
 fn lookup_and_queue_drain_need_no_vm_heap_or_execution_engine() {
     static CATALOG: crate::metadata::builtins::BuiltinCatalog = crate::metadata::builtins::BuiltinCatalog::new(&[]);
     let metadata = crate::metadata::RuntimeState::new(None, &CATALOG);
     let cache = crate::metadata::ThreadRuntimeState::new();
-    let state = crate::loader::LoaderState::new(
-        Arc::new(crate::pal::fs::MemoryFs::new()),
-        FusionInputSource::Fixed(FusionInputs {
-            no_fusion: true, no_typed_fusion: true, fusion_debug: false,
-        }),
-    );
+    let state = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
     let loader = RuntimeLoader::new(&state, &metadata, &cache, &NoopLoadObserver);
     let seed = |id| {
         cache.cache_fn_lookup("Pkg.Run", Arc::new(function("Pkg.Run")));
@@ -53,7 +47,7 @@ fn context_load_registers_a_private_assembly_and_rejects_inactive_contexts() {
         "/../compiler/z42.package/tests/fixtures/zpkg-format/indexed-minimal/source.zbc"
     ));
     fs.mount("/fixtures/plugin.zbc", decoded.to_vec());
-    let state = crate::loader::LoaderState::new(fs, crate::loader::FUSION_INPUTS);
+    let state = crate::loader::LoaderState::new(fs);
     let metadata = crate::metadata::RuntimeState::new(None, &CATALOG);
     let cache = crate::metadata::ThreadRuntimeState::new();
     let loader = RuntimeLoader::new(&state, &metadata, &cache, &NoopLoadObserver);
@@ -173,7 +167,7 @@ fn namespace_read_wait_during_module_reload() {
     let metadata = crate::metadata::RuntimeState::new(None, &CATALOG);
     let cache = ThreadRuntimeState::new();
     let state = crate::loader::LoaderState::new(
-        Arc::new(crate::pal::fs::MemoryFs::new()), crate::loader::FUSION_INPUTS,
+        Arc::new(crate::pal::fs::MemoryFs::new()),
     );
     let bytes = include_bytes!(concat!(
         env!("Z42_RUNTIME_DIR"),

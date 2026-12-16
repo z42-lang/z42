@@ -18,6 +18,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 linear_offset,
                 str_intrinsic,
                 direct_reader,
+                ..
             } => {
                 let args_slice = unsafe { args.as_slice() };
                 if let Some(k) = self.str_intrinsic_of_call(str_intrinsic, mta, args_slice) {
@@ -118,6 +119,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 module,
                 symbol,
                 args,
+                ..
             } => {
                 let d = self.ri(dst);
                 let (mp, ml) = self.span_val(module);

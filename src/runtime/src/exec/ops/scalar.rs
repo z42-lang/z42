@@ -74,20 +74,6 @@ pub const DIV_BY_ZERO_EXC: &str = "Std.DivideByZeroException";
 
 // ── 算术 / 位运算 ─────────────────────────────────────────────────────────────
 
-/// Wrapping arithmetic is bit-identical in both integer domains. Consult
-/// register metadata only when widening an integer payload to a float.
-#[inline]
-pub(crate) fn wrapping_binop(
-    va: &Value, vb: &Value, unsigned: impl FnOnce() -> bool,
-    int_op: impl Fn(i64, i64) -> i64, float_op: impl Fn(f64, f64) -> f64,
-) -> Result<Value> {
-    if matches!((va, vb), (Value::I64(_), Value::F64(_)) | (Value::F64(_), Value::I64(_))) && unsigned() {
-        uint_binop(va, vb, int_op, float_op)
-    } else {
-        int_binop(va, vb, int_op, float_op)
-    }
-}
-
 /// 整数 / 浮点二元算术，含 I64/F64 自动加宽。具体规则（`wrapping_add` / `x / y` 等）
 /// 由调用方以闭包传入，故本函数同时服务 add/sub/mul/div/rem——差异只在闭包。
 pub fn int_binop(
@@ -124,50 +110,6 @@ pub(crate) fn array_literal_values<'a>(
     Ok(elems.iter().map(|&r| regs[r as usize]))
 }
 
-/// Extract a bool from a register.
-#[inline]
-pub(crate) fn bool_val(regs: &[Value], reg: u32) -> Result<bool> {
-    match reg_ref(regs, reg)? {
-        Value::Bool(b) => Ok(*b),
-        other => bail!("expected bool in register %{reg}, got {:?}", other),
-    }
-}
-
-// Read the right operand only if it determines the result. A dynamic
-// helper must match the interpreter even if the unused register holds Null.
-#[inline]
-pub(crate) fn logical_and(regs: &[Value], a: u32, b: u32) -> Result<Value> {
-    Ok(Value::Bool(bool_val(regs, a)? && bool_val(regs, b)?))
-}
-
-#[inline]
-pub(crate) fn logical_or(regs: &[Value], a: u32, b: u32) -> Result<Value> {
-    Ok(Value::Bool(bool_val(regs, a)? || bool_val(regs, b)?))
-}
-
-#[inline]
-pub(crate) fn logical_not(regs: &[Value], src: u32) -> Result<Value> {
-    Ok(Value::Bool(!bool_val(regs, src)?))
-}
-
-/// Integer negation wraps at i64::MIN, matching the JIT's inline ineg.
-#[inline]
-pub(crate) fn neg(value: &Value) -> Result<Value> {
-    match value {
-        Value::I64(n) => Ok(Value::I64(n.wrapping_neg())),
-        Value::F64(f) => Ok(Value::F64(-f)),
-        other => bail!("Neg: expected numeric, got {:?}", other),
-    }
-}
-
-#[inline]
-pub(crate) fn bit_not(value: &Value) -> Result<Value> {
-    match value {
-        Value::I64(n) => Ok(Value::I64(!n)),
-        other => bail!("BitNot: expected integral, got {:?}", other),
-    }
-}
-
 /// 整数位运算 / 移位（拒绝浮点操作数）。移位调用方需在闭包内 `& SHIFT_MASK`。
 pub fn int_bitop(
     va: &Value, vb: &Value, op: impl Fn(i64, i64) -> i64,
@@ -194,17 +136,6 @@ pub fn uint_binop(
         (Value::I64(x), Value::F64(y)) => Value::F64(float_op((*x as u64) as f64, *y)),
         (a, b) => bail!("type mismatch in arithmetic: {:?} vs {:?}", a, b),
     })
-}
-
-#[inline]
-pub(crate) fn shift_left(x: i64, count: i64) -> i64 {
-    x << (count & SHIFT_MASK)
-}
-
-/// The count never determines the sign of the shifted payload.
-#[inline]
-pub(crate) fn shift_right(x: i64, count: i64, unsigned_lhs: bool) -> i64 {
-    if unsigned_lhs { uint_shr(x, count) } else { x >> (count & SHIFT_MASK) }
 }
 
 /// u64 位域逻辑右移（`>>` 于 [`reg_is_u64`] 左操作数 / `>>>` 共用）。
@@ -322,25 +253,6 @@ pub fn eval_cmp_u64(op: CmpOp, va: &Value, vb: &Value) -> Result<bool> {
 #[inline]
 pub fn is_int_div_by_zero(lhs: &Value, rhs: &Value) -> bool {
     matches!((lhs, rhs), (Value::I64(_), Value::I64(0)))
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum DivRem { Div, Rem }
-
-impl DivRem {
-    #[inline]
-    pub(crate) fn eval(self, lhs: &Value, rhs: &Value, unsigned: bool) -> Result<Value, super::object::OpError> {
-        if is_int_div_by_zero(lhs, rhs) {
-            let op = match self { Self::Div => "/", Self::Rem => "%" };
-            return Err(OpError::throw(DIV_BY_ZERO_EXC, div_by_zero_msg(op)));
-        }
-        match (self, unsigned) {
-            (Self::Div, false) => int_binop(lhs, rhs, int_div, |x, y| x / y),
-            (Self::Rem, false) => int_binop(lhs, rhs, int_rem, |x, y| x % y),
-            (Self::Div, true) => uint_binop(lhs, rhs, uint_div, |x, y| x / y),
-            (Self::Rem, true) => uint_binop(lhs, rhs, uint_rem, |x, y| x % y),
-        }.map_err(Into::into)
-    }
 }
 
 /// 整数除零异常消息（三路共用文案）。`op` 为 `"/"` 或 `"%"`。

@@ -204,6 +204,7 @@ fn thread_pause_only_stops_the_selected_interpreter_context() {
 #[test]
 fn interpreter_runs_in_a_debugger_capable_build_without_a_session() {
     let vm = VmContext::new();
+    unsafe { z42::components::bridge::test_bind_baseline(&vm, z42_interp::z42_interp_init).unwrap() };
     let module = demo_module();
     let result = z42::components::bridge::test_interp_run_returning(&vm, &module, &module.functions[0], &[]).unwrap();
     assert_eq!(result, Some(Value::I64(42)));
@@ -453,6 +454,11 @@ fn register_debugger() {
     }
     static REGISTRATION: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     REGISTRATION.get_or_init(|| unsafe {
+        register_static_component(
+            z42::components::abi::INTERP_COMPONENT,
+            z42_interp::z42_interp_init,
+        )
+        .unwrap();
         register_static_component(
             DEBUGGER_COMPONENT,
             z42_debugger::component::z42_debugger_init,
