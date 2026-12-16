@@ -244,6 +244,7 @@ public sealed class OperatorEmitter {
     // switch 表达式 → 等值比较链写结果寄存器（镜像 C# EmitBoundSwitchExpr）。
     internal TypedReg _emitSwitchExpr(BoundSwitchExpr sw) {
         TypedReg subj = this._ee._emitMatchSubject(sw.Subject);
+        TypedReg unionTag = this._ee._switchUnionTag(subj, sw.Subject.Type(), sw.ArmCount);
         TypedReg result = this._ctx.Alloc(this._ctx.ToIrType(sw.Type()));
         string endL = this._ctx.Fresh("swx_end");
         int ai = 0;
@@ -258,7 +259,7 @@ public sealed class OperatorEmitter {
                 string thenL = this._ctx.Fresh("swx_arm");
                 string nextL = this._ctx.Fresh("swx_next");
                 // 模式匹配（含绑定）→ thenL；失败 → nextL。常量模式 lowering 与旧 Eq 链 byte-identical。
-                this._ee._pat.EmitMatch(subj, arm.Pattern, thenL, nextL);
+                this._ee._pat.EmitMatch(subj, arm.Pattern, thenL, nextL, unionTag);
                 this._ctx.StartBlock(thenL);
                 if (arm.Guard != null) {   // 守卫：匹配后评估，假 → nextL
                     TypedReg g = this._ee.Emit(arm.Guard);

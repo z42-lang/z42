@@ -24,7 +24,7 @@ public sealed class ExhaustChecker {
         Z42Type subject = sw.Subject.Type();
         Z42ClassType owner = UnionCaseSymbol.UnionOf(subject);
         if (owner != null) {
-            UnionCoverage.CheckStmt(sw, owner, this._tc._diags);
+            UnionCoverage.CheckStmt(sw, owner, this._tc._diags, env.Symbols);
             return;
         }
         int i = 0;
@@ -48,7 +48,7 @@ public sealed class ExhaustChecker {
         Z42Type subject = sw.Subject.Type();
         Z42ClassType owner = UnionCaseSymbol.UnionOf(subject);
         if (owner != null) {
-            UnionCoverage.CheckExpr(sw, owner, this._tc._diags);
+            UnionCoverage.CheckExpr(sw, owner, this._tc._diags, env.Symbols);
             return;
         }
         int i = 0;

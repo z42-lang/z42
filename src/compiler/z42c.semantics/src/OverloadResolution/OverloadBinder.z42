@@ -513,8 +513,8 @@ public sealed partial class OverloadBinder {
     internal MethodSymbol _resolveMappedOrReport(MethodSymbol[] cands, ArgShape shape, string name, Span sp,
                                                  SymbolTable symbols) {
         OverloadResult r = OverloadResolver.ResolveMapped(cands, cands.Length, shape, symbols);
-        if (r.IsResolved()) { return r.Method; }
-        if (r.IsAmbiguous()) {
+        if (r is OverloadResult.Resolved(selected)) { return selected; }
+        if (r is OverloadResult.Ambiguous) {
             this._tc._diags.Error(DiagnosticCodes.AmbiguousOverload,
                 "ambiguous call to overloaded `" + name + "`; add an explicit cast to disambiguate", sp);
         }
@@ -558,7 +558,7 @@ public sealed partial class OverloadBinder {
 
     private Z42Type _typeOfArgExpr(Expr e, TypeEnv env) {
         // add-target-typed-funcref-resolution：重载 funcref 实参同 lambda/target-new——延迟位无类型，避免急切绑 → 误报 E0425。
-        if (ExprTyper.IsTargetTypedNew(e) || ExprTyper.IsLambdaArg(e) || ExprTyper.IsOverloadedFuncRefArg(e, env)) { return null; }
+        if (ExprTyper.NeedsConstructionTarget(e) || ExprTyper.IsLambdaArg(e) || ExprTyper.IsOverloadedFuncRefArg(e, env)) { return null; }
         BoundExpr b = this._tc._expr._bindExpr(e, env);
         if (b == null) { return null; }
         Z42Type t = RefArgCheck.ArgumentType(b);
@@ -778,7 +778,7 @@ public sealed partial class OverloadBinder {
     internal bool CheckUnionSignature(MethodSymbol method, SymbolTable symbols, Span span) {
         if (method.RequiredUnionTypes == null) { return true; }
         foreach (string name in method.RequiredUnionTypes) {
-            if (!this._checkUnionLayout(name, method.Name, "signature of", symbols, span)) { return false; }
+            if (!this._checkUnionLayout(name, method.Name, "signature of", symbols, span, method.Signature)) { return false; }
         }
         return true;
     }
@@ -788,9 +788,27 @@ public sealed partial class OverloadBinder {
             || this._checkUnionLayout(field.RequiredUnionType, field.Name, "field", symbols, span);
     }
 
-    private bool _checkUnionLayout(string name, string member, string kind, SymbolTable symbols, Span span) {
+    private static bool _hasSignatureLayout(Z42ClassType owner, Z42FuncType signature) {
+        if (owner.GenericParamCount == 0) {
+            return owner.UnionStorage != null && owner.UnionStorage.SupportsInlineStorage();
+        }
+        if (signature == null) { return false; }
+        // The dependency names the definition once, even for several different instantiations.
+        bool found = false;
+        for (int i = 0; i <= signature.ParamCount; i = i + 1) {
+            Z42Type type = i == signature.ParamCount ? signature.Ret : signature.ParamTypes[i];
+            if (type is Z42ArrayType array) { type = array.Elem; }
+            if (UnionCaseSymbol.UnionOf(type) != owner) { continue; }
+            var layout = UnionStorageLayout.For(type);
+            if (layout == null || !layout.SupportsInlineStorage()) { return false; }
+            found = true;
+        }
+        return found;
+    }
+
+    private bool _checkUnionLayout(string name, string member, string kind, SymbolTable symbols, Span span, Z42FuncType signature = null) {
         var owner = symbols.ClassesByFqn.Get(name) as Z42ClassType;
-        if (owner == null || owner.UnionStorage == null || !owner.UnionStorage.SupportsInlineStorage()) {
+        if (owner == null || !OverloadBinder._hasSignatureLayout(owner, signature)) {
             this._tc._diags.Error(DiagnosticCodes.InvalidUnionLayout,
                 kind + " `" + member + "` requires the layout of union `" + name
                 + "`; add its defining package and payload type packages to the project dependencies", span);

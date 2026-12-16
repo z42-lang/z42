@@ -14,11 +14,35 @@ int count = result switch {
 
 用 `U.Branch` 构造无载荷分支，用 `U.Branch(args)` 构造有载荷分支。匹配语法与覆盖条件见[模式匹配](pattern-matching.md#union-分支的穷尽检查)。
 
+## 省略联合类型名
+
+声明、赋值、返回值或已确定的形参给出联合类型时，可以用 `.Branch` 或 `.Branch(args)` 构造分支。匹配时，分支从当前被匹配值的类型中查找。
+
+```z42
+union Read { End, Bytes(int count, bool complete) }
+
+Read ReadChunk(int n) {
+    return .Bytes(n, true);
+}
+
+Read value = .End;
+value = ReadChunk(3);
+int received = value switch {
+    .End => 0,
+    .Bytes(complete: true, count: n) => n,
+    .Bytes(complete: false, ..) => 0,
+};
+```
+
+具名子模式按声明中的载荷名匹配，位置子模式须写在具名子模式之前。每个字段只能指定一次。末尾的 `..` 忽略所有未指定的字段。省略 `..` 时须覆盖全部字段。
+
+`var x = .End;` 没有给出目标类型。请写成 `Read x = .End;` 或 `var x = Read.End;`。多个重载需要依靠该实参来区分时，也应写出联合类型名。
+
 ## 值语义与成员
 
 单包内可以构造、复制、按值传参、返回和匹配具体 union。载荷可以包含标量、字符串、对象引用、数组引用，以及由这些值组成的结构体和嵌套 union。
 构造与匹配绑定复制载荷值。复制引用时，两个值持有同一个对象的引用。匹配可以继续检查聚合字段和内层分支。
-具体 union 可用作数组元素，也可用作同包非泛型类和结构体的 `private` 或 `internal` 实例字段及静态字段。数组和字段的默认值选择首分支并使用默认载荷，读取取得独立的 union 值。静态字段遵循同类其他字段的初始化顺序。分支含引用时，复制保留对同一对象的引用。相同类型的数组可以用 `Array.CopyRange` 批量复制。
+具体 union 可用作数组元素，也可用作同包非泛型类和结构体的 `private` 或 `internal` 实例字段及静态字段。数组和字段的默认值选择首分支并使用默认载荷。若默认值应表示尚未写入，建议把无载荷的空分支放在首位。读取取得独立的 union 值。静态字段遵循同类其他字段的初始化顺序。分支含引用时，复制保留对同一对象的引用。相同类型的数组可以用 `Array.CopyRange` 批量复制。
 
 union 按其大小和对齐直接存入结构体，复制结构体会同时复制它的 union 字段。含引用载荷时，GC 跟踪当前分支中的引用。
 
@@ -64,7 +88,7 @@ int count = result switch {
 
 ## 泛型联合
 
-同一包内，闭合泛型 union 也支持构造、默认值、复制、按值传参与返回、匹配以及数组元素。不同实参产生独立的类型和布局。匹配时从被匹配值取得类型实参。
+闭合泛型 union 支持构造、默认值、复制、按值传参与返回、匹配以及数组元素。不同实参产生独立的类型和布局。定义包可导出 `public union Outcome<T, E> { Empty, Ok(T value), Err(E error) }`。消费包读取分支、形参及约束，按具体实参计算布局。公开的非泛型函数可以将闭合联合用作按值参数和返回值，同一签名可以包含同一定义的多个实例，例如 `Outcome<string, long> Convert(Outcome<int, string> input)`。匹配时从被匹配值取得类型实参。
 
 ```z42
 union Result<T, E> { Missing, Ok(T), Error(E) }
@@ -124,12 +148,21 @@ internal bool HasValue<T>(T input) {
 bool found = HasValue<int>(42);
 ```
 
-同包顶层的非分部、非泛型类和结构体中，`internal` 或 `private` 静态泛型方法也可在直接调用时使用依赖方法型参的联合局部值和数组。
+同包顶层的非分部、非泛型类和结构体中，`internal` 或 `private` 静态泛型方法和非虚泛型实例方法也可在直接调用时使用依赖方法型参的联合局部值、按值参数、返回值和一维数组。方法型参可以显式给出，也可以从联合实参推断。
+
+```z42
+class Cache {
+    internal Result<T, string> Echo<T>(Result<T, string> value) => value;
+}
+
+var cache = new Cache();
+var copy = cache.Echo(Result<int, string>.Ok(42));
+```
 
 上述泛型自由函数和支持联合值的泛型宿主成员体可以创建、遍历和按下标读写依赖型参的联合数组。每个元素采用具体联合的布局，读取元素得到独立的值。
 
 ## 当前限制
 
-泛型实例方法以及泛型宿主中依赖方法自身型参的成员体仍需接通布局支持。闭包捕获联合值需要装箱支持。布局依赖尚未闭合的型参时，开放调用或直接委托引用报告 `E0501`。
+泛型宿主中依赖方法自身型参的成员体仍需接通布局支持。闭包捕获联合值需要装箱支持。布局依赖尚未闭合的型参时，开放调用或直接委托引用报告 `E0501`。
 
-泛型容器中的 union 值、泛型类和泛型接口的公开联合签名、公开泛型联合的跨包使用、`ref` 联合参数，以及联合方法的委托引用仍需布局或类型元数据支持。结构体的公开或受保护的联合字段与属性，以及公开结构体内嵌导入或含引用的 union，也需要跨包布局支持。union 的反射和 union 数组的 `GetValue`、`SetValue` 需要装箱支持。
+泛型容器中的 union 值、泛型类和泛型接口的公开联合签名、`ref` 联合参数，以及联合方法的委托引用仍需布局或类型元数据支持。结构体的公开或受保护的联合字段与属性，以及公开结构体内嵌导入或含引用的 union，也需要跨包布局支持。union 的反射和 union 数组的 `GetValue`、`SetValue` 需要装箱支持。

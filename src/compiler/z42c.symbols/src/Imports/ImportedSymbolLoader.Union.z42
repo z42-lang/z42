@@ -35,7 +35,13 @@ public static partial class ImportedSymbolLoader {
         layouts.ImportedClasses = imported.ClassesByFqn;
         foreach (var key in imported.ClassesByFqn.Keys()) {
             var owner = imported.ClassesByFqn.Get(key) as Z42ClassType;
-            if (owner.UnionCases != null) { owner.UnionStorage = layouts.Build(owner); }
+            if (owner.UnionCases == null) { continue; }
+            if (owner.GenericParamCount > 0) {
+                // A closed consumer may supply types absent from the producer's imports.
+                owner.SpecializedUnionLayouts = new UnionLayoutBuilder();
+            } else {
+                owner.UnionStorage = layouts.Build(owner);
+            }
         }
     }
 }

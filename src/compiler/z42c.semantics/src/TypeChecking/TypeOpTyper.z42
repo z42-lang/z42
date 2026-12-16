@@ -131,7 +131,7 @@ public sealed class TypeOpTyper {
             // / `_bindArrayNew` 的既有口径逐字一致（`default(T)` / `new T[n]` 也是这个顺序）。
             if (toTarget is Z42GenericParamType) {
                 int mIdx = env.MethodParamIndexOf(toTarget.Name());
-                if (mIdx >= 0) { bto.IsMethodLevel = true; bto.MethodParamIndex = mIdx; }
+                if (mIdx >= 0) { bto.Source = TypeofSource.MethodParameter(mIdx); }
                 else {
                     int cIdx = env.ClassParamIndexOf(toTarget.Name());
                     // 🔴 **实例语境判据不可省**：类级载体是 `regs[0].instance.type_args`，而
@@ -142,7 +142,7 @@ public sealed class TypeOpTyper {
                     // 判据沿用 `MemberResolver.Bare` 判实例语境的同一条，不自创机制。
                     // 落不到类级 ⇒ 维持既有 TypeofInstr（占位名），行为逐字不变。
                     if (cIdx >= 0 && env.LookupVar("this") != null) {
-                        bto.IsClassLevel = true; bto.ClassParamIndex = cIdx;
+                        bto.Source = TypeofSource.ClassParameter(cIdx);
                     }
                 }
             }
@@ -610,7 +610,7 @@ public sealed class TypeOpTyper {
                     + "` must be bound in a `using` statement", ix.Span);
             }
             if (ix.BindName == "") {
-                BoundPattern branch = this._tc._pattern.TryBindUnionCase(ix.Type, null, 0, operand.Type(), env, ix.Span);
+                BoundPattern branch = this._tc._pattern.TryBindUnionCase(ix.Type, null, operand.Type(), env, ix.Span);
                 if (branch != null) { return new BoundIsPatternExpr(operand, branch, ix.Span); }
             }
             // 用 AST 原始类型名（镜像 C# bin.Right ident → QualifyClassName），不用 resolved 类型：

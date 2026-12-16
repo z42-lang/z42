@@ -205,3 +205,11 @@ void test_zigzag_svarint32_svarint64_and_compact_tok_roundtrip() {
     Assert.Equal(0, c.Varint());
     Assert.Equal(w.Len(), c.Pos);
 }
+
+[Test]
+void test_ir_negative_decimal_constants_preserve_sign() {
+    Assert.Equal(-1L, ZbcInstr._parseIntLit("-1"));
+    Assert.Equal(-1000L, ZbcInstr._parseIntLit("-1_000L"));
+    Assert.Equal(0x8000000000000000L, ZbcInstr._parseIntLit("-9223372036854775808"));
+    Assert.Equal(255L, ZbcInstr._parseIntLit("0xff"));
+}

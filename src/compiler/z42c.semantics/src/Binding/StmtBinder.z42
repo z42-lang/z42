@@ -501,7 +501,7 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
                 init = this._tc._expr._bindCollLit(v.Init, collTarget, env);
             }
             // add-target-typed-new：`A a = new()` 以声明类型为目标（`var a = new()` → Unknown → 报 E0437）。
-            if (init == null && v.Init != null && ExprTyper.IsTargetTypedNew(v.Init)) {
+            if (init == null && v.Init != null && (ExprTyper.NeedsConstructionTarget(v.Init) || v.Init is TernaryExpr || v.Init is SwitchExpr)) {
                 init = this._tc._expr.BindWithTarget(v.Init, env.ResolveType(v.Type), env);
             }
             // add-target-typed-funcref-resolution：`Func<...> f = Overloaded;` 裸函数名 + 声明委托类型 → 按签名消解。

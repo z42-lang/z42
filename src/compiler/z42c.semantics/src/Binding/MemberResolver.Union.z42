@@ -23,6 +23,31 @@ public sealed partial class MemberResolver {
         }
         return new MemberExpr(new IdentExpr("this", id.Span), id.Name, id.Span);
     }
+
+    // A leading dot has an empty owner identifier. A source identifier is never empty.
+    internal static MemberExpr ImplicitCase(Expr e) {
+        var member = (e is CallExpr ? (e as CallExpr).Callee : e) as MemberExpr;
+        if (member == null || !(member.Target is IdentExpr)) { return null; }
+        return (member.Target as IdentExpr).Name == "" ? member : null;
+    }
+
+    internal BoundExpr BindImplicitCase(MemberExpr member, CallExpr call, Z42Type target, TypeEnv env) {
+        var owner = UnionCaseSymbol.UnionOf(target);
+        if (owner == null) {
+            this._tc._diags.Error(DiagnosticCodes.TypeMismatch,
+                "case `." + member.Name + "` requires a union target type", member.NameSpan);
+            return new BoundError("missing union target", new Z42ErrorType(), member.Span);
+        }
+        var branch = UnionCaseSymbol.Find(owner, member.Name);
+        if (branch == null) {
+            this._tc._diags.Error(DiagnosticCodes.UndefinedSymbol,
+                "union `" + owner.Name() + "` has no case `" + member.Name + "`", member.NameSpan);
+            return new BoundError("unknown union case", new Z42ErrorType(), member.Span);
+        }
+        if (this._tc.TrackOpenUnionBody) { this._tc.NoteOpenUnion(target); }
+        return this._bindUnionConstruction(member, call, target, branch, env);
+    }
+
     private BoundExpr _tryBindUnionCase(MemberExpr member, CallExpr call, TypeEnv env) {
         string path = MemberResolver._dottedPath(member.Target);
         if (path == "" || env.LookupVar(MemberResolver._rootIdent(member.Target)) != null) { return null; }

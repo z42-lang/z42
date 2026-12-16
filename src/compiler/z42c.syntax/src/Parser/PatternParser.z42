@@ -79,6 +79,14 @@ public sealed class PatternParser {
             Pattern sub = this._parsePrimaryPattern();
             return new AtPattern(name, sub, sp);
         }
+        if (k == TokenKind.Dot) {
+            this._p._advance();
+            Token branch = this._p._peek();
+            this._p._expect(TokenKind.Identifier, "union case name");
+            var type = new NamedType("." + branch.Text, new TypeExpr[0], 0, sp);
+            if (this._p._peek().Kind == TokenKind.LParen) { return this._parsePositionalBody(type, sp); }
+            return new NamePattern(type, "", sp);
+        }
         // 4. 类型/名字引导
         if (k == TokenKind.Identifier || this._p._isTypeKeyword(k)) {
             TypeExpr ty = this._p._typeP._parseTypeBeforeExpr();   // 同 C# DefinitePattern：`?` 后随能开始表达式则归三目
@@ -142,17 +150,38 @@ public sealed class PatternParser {
         this._p._expect(TokenKind.LParen, "(");
         Pattern[] elems = new Pattern[4];
         int ec = 0;
+        string[] labels = null;
+        bool rest = false;
         while (this._p._peek().Kind != TokenKind.RParen && this._p._peek().Kind != TokenKind.Eof) {
+            if (this._p._peek().Kind == TokenKind.DotDot) {
+                this._p._advance();
+                rest = true;
+                break;
+            }
             if (ec == elems.Length) {
                 Pattern[] big = new Pattern[elems.Length * 2];
                 Array.Copy(elems, big, ec);
                 elems = big;
+                if (labels != null) {
+                    string[] grown = new string[big.Length];
+                    Array.Copy(labels, grown, ec);
+                    labels = grown;
+                }
+            }
+            if (this._p._peek().Kind == TokenKind.Identifier && this._p._peekAt(1).Kind == TokenKind.Colon) {
+                if (labels == null) { labels = new string[elems.Length]; }
+                labels[ec] = this._p._peek().Text;
+                this._p._advance();
+                this._p._advance();
             }
             elems[ec] = this._parsePattern(); ec = ec + 1;
             if (this._p._peek().Kind == TokenKind.Comma) { this._p._advance(); } else { break; }
         }
         this._p._expect(TokenKind.RParen, ")");
-        return new PositionalPattern(ty, elems, ec, sp);
+        var result = new PositionalPattern(ty, elems, ec, sp);
+        result.Labels = labels;
+        result.HasRest = rest;
+        return result;
     }
 
     // 属性模式体：`{ F0: p0, F1: p1, ... }`。空 `{}` 合法（仅测类型 / 恒真）。
@@ -185,6 +214,7 @@ public sealed class PatternParser {
     // `|`/`@` 亦不在此：`@` 由 is 分支「标识符后跟 @」前瞻单独判、or-链由首 alt 后续 `_continueOrChain` 接
     // （complete-pattern-engine 放开 or/@ 入 is）。
     internal bool _isPatternLead(int k) {
+        if (k == TokenKind.Dot) { return true; }
         if (this._isConstStart(k)) { return true; }
         if (k == TokenKind.Underscore) { return true; }
         if (k == TokenKind.LBrace) { return true; }

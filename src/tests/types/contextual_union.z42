@@ -1,0 +1,27 @@
+union Outcome<T> { Empty, Pair(T item, bool valid) }
+
+Outcome<int> Create(int n) {
+    return .Pair(valid: true, item: n);
+}
+
+int Read(Outcome<int> value) {
+    return value switch {
+        .Empty => 0,
+        .Pair(valid: true, item: n) => n,
+        .Pair(valid: false, ..) => -1,
+    };
+}
+
+void Main() {
+    Outcome<int> result = .Empty;
+    Assert.True(result is .Empty);
+    result = .Pair(7, true);
+    Assert.Equal(7, Read(result));
+    Assert.Equal(-1, Read(.Pair(5, false)));
+    Assert.True(Create(9) is Outcome.Pair(item: 9, ..));
+    Assert.True(result is .Pair(..));
+    switch (result) {
+        case .Empty: Assert.True(false); break;
+        case .Pair(item: value, ..): Assert.Equal(7, value); break;
+    }
+}

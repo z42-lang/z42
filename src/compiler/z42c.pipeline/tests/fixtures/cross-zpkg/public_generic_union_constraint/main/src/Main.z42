@@ -1,0 +1,7 @@
+namespace Demo.GenericApp;
+
+using Demo.GenericContract;
+
+void Main() {
+    var invalid = RefValue<int>.Some(42);
+}

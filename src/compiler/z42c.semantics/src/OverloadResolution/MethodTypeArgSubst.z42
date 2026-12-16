@@ -38,7 +38,7 @@ public static class MethodTypeArgSubst {
         return MethodTypeArgSubst.Substitute(ms, MethodTypeArgSubst.ExplicitTypeArgs(call, env));
     }
 
-    public static MethodSymbol ForFreeCall(MethodSymbol method, CallExpr call, BoundExpr[] args, int count, TypeEnv env) {
+    public static MethodSymbol ForDirectCall(MethodSymbol method, CallExpr call, BoundExpr[] args, int count, TypeEnv env) {
         if (call != null && call.TypeArgCount > 0) {
             return MethodTypeArgSubst.ForExplicitTypeArgs(method, call, env);
         }

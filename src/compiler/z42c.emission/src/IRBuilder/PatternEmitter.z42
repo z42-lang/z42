@@ -19,6 +19,7 @@ using Z42.Syntax;   // A2：关系模式 Op = TokenKind（Gt/GtEq/Lt/LtEq）派�
 // EmitMatch 的自上而下上下文（visitor 的 D 参数）：被测 subj 寄存器 + 成功/失败标签随 Accept 下传。
 // 递归子模式换三址时经 EmitMatch 重新进 Accept（新 PatCtx）。
 public sealed class PatCtx {
+    internal TypedReg UnionTag;
     public TypedReg Subj; public string MatchL; public string FailL;
     public PatCtx(TypedReg subj, string matchL, string failL) { this.Subj = subj; this.MatchL = matchL; this.FailL = failL; }
 }
@@ -29,8 +30,10 @@ public sealed class PatternEmitter : IBoundPatternVisitor<Unit, PatCtx> {
     public PatternEmitter(EmitContext ctx, ExprEmitter ee) { this._ctx = ctx; this._ee = ee; }
 
     // 发射模式匹配。匹配成功（绑定完成）→ 跳 matchL；失败 → 跳 failL。返回时当前块已 EndBlock。
-    internal void EmitMatch(TypedReg subj, BoundPattern pat, string matchL, string failL) {
-        pat.Accept<Unit, PatCtx>(this, new PatCtx(subj, matchL, failL));
+    internal void EmitMatch(TypedReg subj, BoundPattern pat, string matchL, string failL, TypedReg unionTag = null) {
+        var context = new PatCtx(subj, matchL, failL);
+        context.UnionTag = unionTag;
+        pat.Accept<Unit, PatCtx>(this, context);
     }
 
     // ── IBoundPatternVisitor<Unit, PatCtx>（方法序 = 接口声明序；完备性由接口保证——
@@ -93,7 +96,9 @@ public sealed class PatternEmitter : IBoundPatternVisitor<Unit, PatCtx> {
         Z42Type type = this._ctx.ConcreteUnionType(pp.Type);
         UnionStorageLayout layout = UnionStorageLayout.For(type);
         if (layout == null || !layout.SupportsInlineStorage()) { this._ctx.EndBlock(new BrTerm(d.FailL)); return; }
-        TypedReg matches = this._ee._emitUnionTagMatch(d.Subj, type, layout, pp.UnionCase.Tag);
+        TypedReg tag = d.UnionTag;
+        if (tag == null) { tag = this._ee._unionTag(d.Subj, type, layout); }
+        TypedReg matches = this._ee._emitUnionTagMatch(tag, pp.UnionCase.Tag);
         int fieldsToMatch = 0;
         for (int i = 0; i < pp.ElemCount; i = i + 1) {
             if (!(pp.Elems[i] is BoundWildcardPattern)) { fieldsToMatch = fieldsToMatch + 1; }
@@ -132,11 +137,11 @@ public sealed class PatternEmitter : IBoundPatternVisitor<Unit, PatCtx> {
             int i = 0;
             while (i < op.Count - 1) {
                 string nextL = this._ctx.Fresh("pat_or");
-                this.EmitMatch(subj, op.Alts[i], matchL, nextL);
+                this.EmitMatch(subj, op.Alts[i], matchL, nextL, d.UnionTag);
                 this._ctx.StartBlock(nextL);
                 i = i + 1;
             }
-            this.EmitMatch(subj, op.Alts[op.Count - 1], matchL, failL);
+            this.EmitMatch(subj, op.Alts[op.Count - 1], matchL, failL, d.UnionTag);
             return Unit.Value;
         }
         // A3 带绑定 or：phi-free 合流。为每个统一绑定预分配一个稳定寄存器；各 alt 匹配成功后落自己的
@@ -153,7 +158,7 @@ public sealed class PatternEmitter : IBoundPatternVisitor<Unit, PatCtx> {
             string okL = this._ctx.Fresh("pat_or_ok");
             string failNext = failL;
             if (i < op.Count - 1) { failNext = this._ctx.Fresh("pat_or"); }
-            this.EmitMatch(subj, op.Alts[i], okL, failNext);
+            this.EmitMatch(subj, op.Alts[i], okL, failNext, d.UnionTag);
             // 该 alt 匹配成功 → okL：把 alt 绑的每个变量（此刻 Locals 里）Copy 进稳定寄存器
             this._ctx.StartBlock(okL);
             int k = 0;
@@ -177,7 +182,7 @@ public sealed class PatternEmitter : IBoundPatternVisitor<Unit, PatCtx> {
             // 子模式收窄了类型（`s @ Square(_)`）→ 先走子模式的 test，匹配成功后 as_cast 到收窄类型
             // 再绑定（同类型模式 `T x` 的做法：as_cast 只存局部、不接 field_get，JIT 安全）。
             string atL = this._ctx.Fresh("pat_at");
-            this.EmitMatch(d.Subj, ap.Sub, atL, d.FailL);
+            this.EmitMatch(d.Subj, ap.Sub, atL, d.FailL, d.UnionTag);
             this._ctx.StartBlock(atL);
             TypedReg aReg = this._ee._emitCastWithLayout(d.Subj, ap.Type, this._qual(ap.Type, ap.TypeName));
             this._ctx.Locals.Put(ap.Name, aReg);
@@ -185,7 +190,7 @@ public sealed class PatternEmitter : IBoundPatternVisitor<Unit, PatCtx> {
             return Unit.Value;
         }
         this._ctx.Locals.Put(ap.Name, this._ee._snapshotUnion(d.Subj, ap.Type));
-        this.EmitMatch(d.Subj, ap.Sub, d.MatchL, d.FailL);
+        this.EmitMatch(d.Subj, ap.Sub, d.MatchL, d.FailL, d.UnionTag);
         return Unit.Value;
     }
     public Unit VisitRangePattern(BoundRangePattern rp, PatCtx d) {

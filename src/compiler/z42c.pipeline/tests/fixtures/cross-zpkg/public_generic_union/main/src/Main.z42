@@ -1,0 +1,28 @@
+namespace Demo.GenericApp;
+
+using Demo.GenericContract;
+
+class Item { public int Code; public Item(int code) { this.Code = code; } }
+
+int Read(Outcome<int, string> item) => item switch {
+    .Empty => 0,
+    .Ok(value: n) => n,
+    .Err(error: message) => message.Length,
+};
+
+void Main() {
+    Assert.True(Convert(.Ok(42)) is Outcome.Err(42L));
+    Assert.True(Convert(.Err("ok")) is Outcome.Ok("ok"));
+    Assert.Equal(42, Read(.Ok(42)));
+    Assert.Equal(4, Read(.Err("oops")));
+    var items = new Outcome<string, long>[2];
+    items[1] = Outcome<string, long>.Ok("hello");
+    Assert.True(items[0] is Outcome.Empty);
+    Assert.True(items[1] is Outcome.Ok("hello"));
+    Outcome<Item, string> local = .Ok(new Item(42));
+    Assert.True(local is Outcome.Ok(Item { Code: 42 }));
+    Outcome<Outcome<int, string>, string> nested = .Ok(Outcome<int, string>.Ok(7));
+    Assert.True(nested is Outcome.Ok(Outcome.Ok(7)));
+    RefValue<string> value = .Some("safe");
+    Assert.True(value is RefValue.Some("safe"));
+}

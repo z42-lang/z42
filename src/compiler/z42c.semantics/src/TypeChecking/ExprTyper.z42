@@ -5,7 +5,7 @@
 //
 // refactor-exprtyper-concern-split：本 hub 保留 _bindExpr dispatch + 字面量/ident/index/binary/
 // unary/switch/ternary/ref-arg/array-new·init/lambda-arg/null-cond/interp 等叶子 + 共享脱糖辅助
-// （_freshColl/_typeToTypeExpr，internal）+ 静态谓词（IsCollLit/IsTargetTypedNew）+ 目标类型入口
+// （_freshColl/_typeToTypeExpr，internal）+ 静态谓词（IsCollLit/NeedsConstructionTarget）+ 目标类型入口
 // BindWithTarget。按职责分出 4 个绑定簇（各持 _tc 共享 + _et 单向委回，零簇间耦合，复用 ExprEmitter
 // 的 hub-and-spoke 模型）：_coll=CollectionTyper（[..]/{..} 脱糖）、_assign=AssignTyper（赋值 +
 // const·readonly 检查）、_construct=ConstructTyper（new C(args)/new C{...}）、_typeop=TypeOpTyper
@@ -269,7 +269,7 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
             return new BoundIndex(target, index0, new Z42ErrorType(), ix.Span);
     }
 
-    private BoundExpr _bindSwitchExpr(SwitchExpr se, TypeEnv env) {
+    private BoundExpr _bindSwitchExpr(SwitchExpr se, TypeEnv env, Z42Type target = null) {
             BoundExpr subj = this._bindExpr(se.Subject, env);
             BoundSwitchArm[] arms = new BoundSwitchArm[se.ArmCount];
             Z42Type resTy = new Z42UnknownType();
@@ -284,7 +284,8 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
                     guard = this._bindExpr(a.Guard, armScope);
                     this._tc._requireBool(guard.Type(), "switch guard", a.Guard.Span);
                 }
-                BoundExpr armBody = this._bindExpr(a.Body, armScope);
+                BoundExpr armBody = target == null ? this._bindExpr(a.Body, armScope) : this.BindWithTarget(a.Body, target, armScope);
+                if (target != null) { this._tc.CheckImplicitConvert(armBody, target, env.Symbols, a.Body.Span, "switch arm"); }
                 if (ai == 0) { resTy = armBody.Type(); }
                 arms[ai] = new BoundSwitchArm(a.HasPattern, pat, guard, armBody, a.Span);
                 ai = ai + 1;
@@ -294,9 +295,16 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
             return bse;
     }
 
-    private BoundExpr _bindTernary(TernaryExpr t, TypeEnv env) {
+    private BoundExpr _bindTernary(TernaryExpr t, TypeEnv env, Z42Type target = null) {
             BoundExpr cond = this._bindExpr(t.Cond, env);
             this._tc._requireBool(cond.Type(), "ternary", t.Cond.Span);
+            if (target != null) {
+                var yes = this.BindWithTarget(t.Then, target, env);
+                var no = this.BindWithTarget(t.Else, target, env);
+                this._tc.CheckImplicitConvert(yes, target, env.Symbols, t.Then.Span, "conditional branch");
+                this._tc.CheckImplicitConvert(no, target, env.Symbols, t.Else.Span, "conditional branch");
+                return new BoundConditional(cond, yes, no, target, t.Span);
+            }
             BoundExpr thenE = this._bindExpr(t.Then, env);
             BoundExpr elseE = this._bindExpr(t.Else, env);
             return new BoundConditional(cond, thenE, elseE, TypeFactsTc._commonType(thenE.Type(), elseE.Type(), env.Symbols), t.Span);
@@ -768,7 +776,8 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
     }
 
     // add-target-typed-new：某表达式是否是省略了类名的 target-typed new / 对象初始化器。
-    public static bool IsTargetTypedNew(Expr e) {
+    public static bool NeedsConstructionTarget(Expr e) {
+        if (MemberResolver.ImplicitCase(e) != null) { return true; }
         if (e is ObjNewExpr)  { return (e as ObjNewExpr).Type == null; }
         if (e is ObjInitExpr) { return (e as ObjInitExpr).Type == null; }
         return false;
@@ -780,6 +789,10 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
     internal BoundExpr BindInitValue(Expr init, Z42Type target, TypeEnv env) { return this._assign.BindInitValue(init, target, env); }
 
     public BoundExpr BindWithTarget(Expr e, Z42Type target, TypeEnv env) {
+        if (e is TernaryExpr && UnionCaseSymbol.UnionOf(target) != null) { return this._bindTernary(e as TernaryExpr, env, target); }
+        if (e is SwitchExpr && UnionCaseSymbol.UnionOf(target) != null) { return this._bindSwitchExpr(e as SwitchExpr, env, target); }
+        var implicitCase = MemberResolver.ImplicitCase(e);
+        if (implicitCase != null) { return this._tc._member.BindImplicitCase(implicitCase, e as CallExpr, target, env); }
         if (e is ObjNewExpr && (e as ObjNewExpr).Type == null)   { return this._construct._bindNew(e as ObjNewExpr, env, target); }
         if (e is ObjInitExpr && (e as ObjInitExpr).Type == null) { return this._construct._bindObjInit(e as ObjInitExpr, env, target); }
         // add-argument-type-check R5：**目标定型的 lambda 实参**。`_bindLambda` 本就接受 expected 签名

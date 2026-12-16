@@ -99,3 +99,75 @@ void test_closed_union_arguments_are_part_of_value_identity() {
     Assert.Equal("E0402", SemanticDump.FirstErrorCode(
         "union U<T> { Empty, Item(T) } U<long> F() => U<int>.Item(1);"));
 }
+
+[Test]
+void test_union_missing_pattern_reports_nested_payload_in_source_order() {
+    string prefix = "union Part { Empty, Flag(bool) } union U { End, Pair(Part, bool) } ";
+    string message = SemanticDump.FirstErrorMessage(prefix
+        + "int F(U u) => u switch { U.End => 0, U.Pair(Part.Empty, _) => 1,"
+        + " U.Pair(Part.Flag(false), _) => 2, U.Pair(Part.Flag(true), true) => 3 };");
+    Assert.Equal("switch on union is not exhaustive: missing U.Pair(Part.Flag(true), false)", message);
+    Assert.Equal("switch on union is not exhaustive: missing U.End, U.Pair(_, _)",
+        SemanticDump.FirstErrorMessage(prefix + "void F(U u) { switch (u) { case U.End if false: break; } }"));
+}
+
+[Test]
+void test_contextual_case_uses_closed_target_and_subject() {
+    string start = "union Result<T> { Empty, Value(T) } ";
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "Result<int> Make() { return .Value(7); } "
+        + "bool Has(Result<int> x) => x is .Value(_); "
+        + "int Use() { Result<int> r = .Empty; r = .Value(3); "
+        + "return r switch { .Empty => 0, .Value(n) => n }; }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "void Take(Result<int> r) {} void F() { Take(.Value(4)); }"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "void F() { var x = .Empty; }"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "int F() => .Value(1);"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "bool F(int x) => x is .Empty;"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "Result<int> F() => .Value(false);"));
+}
+
+[Test]
+void test_named_union_patterns_normalize_to_declaration_order() {
+    string start = "union U { Pair(int n, bool flag) } ";
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "int F(U u) => u switch { .Pair(flag: true, n: x) => x, U.Pair(flag: false, ..) => 0 };"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start + "bool F(U u) => u is .Pair(..);"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "bool F(U u) => u is .Pair(n: _, n: _);"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "bool F(U u) => u is .Pair(other: _, ..);"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "bool F(U u) => u is .Pair(n: _);"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "bool F(U u) => u is .Pair(n: _, _);"));
+}
+
+[Test]
+void test_contextual_case_propagates_through_conditional_and_switch() {
+    string start = "union U { A, B } ";
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "U F(bool ok) => ok ? .A : .B; U G(bool ok) => ok switch { true => .A, false => .B };"));
+    Assert.Equal("E0401", SemanticDump.FirstErrorCode(start + "U F() => .Missing;"));
+    Assert.Equal("E0437", SemanticDump.FirstErrorCode(start
+        + "union V { A } void F(U u) {} void F(V v) {} void G() { F(.A); }"));
+}
+
+[Test]
+void test_union_enum_payload_coverage_respects_aliases_guards_and_tail() {
+    string start = "enum Flag { No = 0, Yes = 1, Alias = 1 } union U { Data(Flag, bool) } "
+        + "int F(U u, bool ok) => u switch { U.Data(Flag.No, _) => 0, U.Data(Flag.Yes, true) => 1, ";
+    Assert.Equal("", SemanticDump.FirstErrorCode(start + "U.Data(Flag.Alias, false) => 2 };"));
+    Assert.Equal("E0510", SemanticDump.FirstErrorCode(start + "U.Data(Flag.Alias, false) if ok => 2 };"));
+}
+
+[Test]
+void test_union_arm_subsumption_respects_prior_guards() {
+    string start = "union U { End, Item(int) } ";
+    Assert.Equal("W0703", SemanticDump.FirstErrorCode(start
+        + "int F(U u) => u switch { U.Item(_) => 0, U.Item(1) => 1, U.End => 2 };"));
+    Assert.Equal("W0703", SemanticDump.FirstErrorCode(start
+        + "void F(U u) { switch (u) { case U.End: break; case U.End: break; default: break; } }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "int F(U u, bool ok) => u switch { U.Item(_) if ok => 0, U.Item(1) => 1, _ => 2 };"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "void F(U u) { switch (u) { default: break; case U.End: break; } }"));
+    Assert.Equal("W0703", SemanticDump.FirstErrorCode(start
+        + "void F(U u) { switch (u) { default: break; case U.End: break; case U.End: break; } }"));
+}

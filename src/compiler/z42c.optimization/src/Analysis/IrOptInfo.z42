@@ -23,7 +23,7 @@ public sealed class IrOptInfo {
     public static long ConstI64Val(IrInstr ins) { return ZbcInstr._parseIntLit((ins as ConstI64Instr).Text); }
 
     // 尝试常量折叠：ins 是二元 int 运算/比较、两操作数都是已知 int 常量(cint/cval) → 返回折叠后的
-    // Const 指令（保 Dst）；否则 null。整数算术**仅非负结果才折**（负值 _parseIntLit 编码不了，保守跳过）；
+    // Const 指令（保 Dst）；否则 null。整数算术**仅非负结果才折**；
     // div/rem 防除零与 i64::MIN/-1 溢出、shift 防越界；U64 操作数按无符号语义分派（镜像 VM scalar.rs）。
     // 比较恒安全 → ConstBool。
     public static IrInstr TryConstFold(IrInstr ins, bool[] cint, long[] cval) {

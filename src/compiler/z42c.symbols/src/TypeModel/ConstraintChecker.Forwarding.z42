@@ -21,14 +21,14 @@ public sealed partial class ConstraintChecker {
         return methodIndex >= 0 ? caller.ClassTypeParamCount + methodIndex : caller.ClassParamIndexOf(parameter);
     }
 
-    private static bool _hasForwardedBound(TypeEnv caller, int slot, int upperSlot, Z42Type required) {
+    private static bool _hasForwardedBound(TypeEnv caller, int slot, int upperSlot, Z42Type required, ConstraintBundle kind = null) {
         SymbolTable symbols = caller.Symbols;
         var method = symbols.FindMethodConstraints(caller.EnclosingMethod);
         int classCount = caller.ClassTypeParamCount;
         if (slot >= classCount) {
             int upperMethodSlot = upperSlot < 0 ? -1 : upperSlot - classCount;
             return method != null && ConstraintChecker._walkForwardedBounds(symbols, method.Method, null,
-                slot - classCount, upperMethodSlot, required, null);
+                slot - classCount, upperMethodSlot, required, null, kind);
         }
 
         string key = caller.ImplTarget != null ? caller.ImplTarget.Fqn()
@@ -38,11 +38,11 @@ public sealed partial class ConstraintChecker {
             : symbols.GetConstraints(key);
         ITypeParamMap aliases = owner == null || required == null ? null : ConstraintChecker._implAliases(caller, owner);
         return ConstraintChecker._walkForwardedBounds(symbols, owner, method == null ? null : method.Owner,
-            slot, upperSlot, required, aliases);
+            slot, upperSlot, required, aliases, kind);
     }
 
     private static bool _walkForwardedBounds(SymbolTable symbols, ConstraintSet declared, ConstraintSet refined,
-                                             int parameter, int upperSlot, Z42Type required, ITypeParamMap aliases) {
+                                             int parameter, int upperSlot, Z42Type required, ITypeParamMap aliases, ConstraintBundle kind) {
         bool[] seen = null;
         int[] pending = null;
         int head = 0;
@@ -52,6 +52,8 @@ public sealed partial class ConstraintChecker {
             if (slot == upperSlot) { return true; }
             var original = ConstraintChecker._bundleAt(declared, slot);
             var refinement = ConstraintChecker._bundleAt(refined, slot);
+            if (kind != null && (ConstraintChecker._impliesKind(original, kind)
+                || ConstraintChecker._impliesKind(refinement, kind))) { return true; }
             if (required != null && (ConstraintChecker._impliesBound(symbols, refinement, required, null)
                 || ConstraintChecker._impliesBound(symbols, original, required, aliases))) { return true; }
 
@@ -100,6 +102,12 @@ public sealed partial class ConstraintChecker {
 
     private static ConstraintBundle _bundleAt(ConstraintSet set, int slot) {
         return set != null && slot < set.Count ? set.Bundles[slot] : null;
+    }
+
+    private static bool _impliesKind(ConstraintBundle bounds, ConstraintBundle required) {
+        if (bounds == null) { return false; }
+        if (required.RequiresStruct) { return bounds.RequiresStruct || bounds.RequiresEnum; }
+        return bounds.RequiresClass || bounds.HasBaseClass;
     }
 
     private static bool _impliesBound(SymbolTable symbols, ConstraintBundle bounds,

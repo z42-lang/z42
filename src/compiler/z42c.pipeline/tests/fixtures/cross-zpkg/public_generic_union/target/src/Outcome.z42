@@ -1,0 +1,12 @@
+namespace Demo.GenericContract;
+
+public union Outcome<T, E> { Empty, Ok(T value), Err(E error) }
+public union RefValue<T> where T : class { Missing, Some(T) }
+
+public Outcome<string, long> Convert(Outcome<int, string> input) {
+    return input switch {
+        .Empty => .Empty,
+        .Ok(n) => .Err((long)n),
+        .Err(text) => .Ok(text),
+    };
+}

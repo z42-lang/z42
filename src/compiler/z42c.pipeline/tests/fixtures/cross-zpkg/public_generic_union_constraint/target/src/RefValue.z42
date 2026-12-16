@@ -1,0 +1,2 @@
+namespace Demo.GenericContract;
+public union RefValue<T> where T : class { Missing, Some(T) }

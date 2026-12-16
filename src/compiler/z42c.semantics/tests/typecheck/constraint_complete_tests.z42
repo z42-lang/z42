@@ -61,3 +61,27 @@ void test_dependent_forwarding_reaches_both_upper_bounds() {
         + "void Use<A, B, C>() where C : A + B { Pair<A, C> first = null; Pair<B, C> second = null; }";
     Assert.Equal("", SemanticDump.FirstErrorCode(src));
 }
+
+[Test]
+void test_union_payload_checks_constraints_in_declaration_scope() {
+    string start = "class RefBox<T> where T : class { } class Holder<T> { } ";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "union Value { Empty, Pair(int, RefBox<int> value) }"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "union Value { Wrapped(Holder<RefBox<int>>) }"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "union Value<T> { Data(RefBox<T>) }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "union Value<T> where T : class { Empty, Data(RefBox<T>) }"));
+}
+
+[Test]
+void test_forwarded_value_constraint_in_union_and_class_fields() {
+    string start = "class Box<T> where T : struct { } ";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "union Value<T> where T : class { Data(Box<T>) }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "union Value<T> where T : struct { Data(Box<T>) }"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "class Container<T> { Box<T> field; }"));
+}

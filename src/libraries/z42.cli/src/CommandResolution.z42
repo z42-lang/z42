@@ -1,69 +1,92 @@
 namespace Std.Cli;
 
+internal union CommandOutcome {
+    Invalid,
+    Match(ParseResult result),
+    Help(string text),
+    Unknown(string message, string help),
+    Version
+}
+
 /// 子命令解析的结果：命中、帮助、未知命令或版本请求。
 public sealed class CommandResolution {
-    // 0 = match, 1 = help, 2 = unknown, 3 = version.
-    int _kind;
-    string[]    _path;
-    ParseResult _result;
-    string      _helpText;
-    string      _errorMessage;
+    private CommandOutcome _outcome;
+    string[] _path;
     // 各层 router 的 persistent 解析结果，根层在前（未声明任何 persistent 时为 null）。
     ParseResult[] _persistents;
 
     /// 创建解析结果（0=命中，1=帮助，2=未知命令，3=版本）。
     public CommandResolution(int kind, string[] path, ParseResult result,
                              string helpText, string errorMessage) {
-        this._kind         = kind;
-        this._path         = path;
-        this._result       = result;
-        this._helpText     = helpText;
-        this._errorMessage = errorMessage;
-        this._persistents  = null;
+        this._path = path;
+        this._outcome = kind switch {
+            0 => CommandOutcome.Match(result),
+            1 => CommandOutcome.Help(helpText),
+            2 => CommandOutcome.Unknown(errorMessage, helpText),
+            3 => CommandOutcome.Version,
+            _ => CommandOutcome.Invalid,
+        };
+    }
+
+    private CommandResolution(CommandOutcome outcome) {
+        this._path = new string[0];
+        this._outcome = outcome;
     }
 
     /// 命中叶子命令且未请求 help。
     public static CommandResolution Match(ParseResult result) {
-        return new CommandResolution(0, new string[0], result, "", "");
+        return new CommandResolution(CommandOutcome.Match(result));
     }
 
     /// 某层请求了 help；`helpText` 是该层的帮助文本。
     public static CommandResolution Help(string helpText) {
-        return new CommandResolution(1, new string[0], null, helpText, "");
+        return new CommandResolution(CommandOutcome.Help(helpText));
     }
 
     /// 某 router 层遇到不认识的 token。
     public static CommandResolution Unknown(string errorMessage, string helpText) {
-        return new CommandResolution(2, new string[0], null, helpText, errorMessage);
+        return new CommandResolution(CommandOutcome.Unknown(errorMessage, helpText));
     }
 
     internal static CommandResolution Version() {
-        return new CommandResolution(3, new string[0], null, "", "");
+        return new CommandResolution(CommandOutcome.Version);
     }
 
     /// 是否命中叶子命令（未请求 help）。
-    public bool IsMatch()   { return this._kind == 0; }
+    public bool IsMatch()   { return this._outcome is CommandOutcome.Match(_); }
 
     /// 是否在任一层遇到 `-h` / `--help`（或某层无剩余 token，或叶子 ShowHelp() 为真）。
-    public bool IsHelp()    { return this._kind == 1; }
+    public bool IsHelp()    { return this._outcome is CommandOutcome.Help(_); }
 
     /// 是否在某 router 层遇到不认识的 token。
-    public bool IsUnknown() { return this._kind == 2; }
+    public bool IsUnknown() { return this._outcome is CommandOutcome.Unknown(_, _); }
 
     /// 是否在已启用版本请求的命令层遇到 `-V` 或 `--version`。
-    public bool IsVersion() { return this._kind == 3; }
+    public bool IsVersion() { return this._outcome is CommandOutcome.Version; }
 
     /// 已走过的命中链，如 `["build", "package"]`。
     public string[] Path() { return this._path; }
 
     /// 叶子的 ParseResult；仅在 IsMatch() 时有效。
-    public ParseResult Result() { return this._result; }
+    public ParseResult Result() {
+        if (this._outcome is CommandOutcome.Match(result)) { return result; }
+        return null;
+    }
 
     /// 相应层的帮助文本；仅在 IsHelp() / IsUnknown() 时有效。
-    public string HelpText() { return this._helpText; }
+    public string HelpText() {
+        return this._outcome switch {
+            CommandOutcome.Help(text) => text,
+            CommandOutcome.Unknown(_, help) => help,
+            _ => "",
+        };
+    }
 
     /// 错误消息；仅在 IsUnknown() 时有效。
-    public string ErrorMessage() { return this._errorMessage; }
+    public string ErrorMessage() {
+        if (this._outcome is CommandOutcome.Unknown(message, _)) { return message; }
+        return "";
+    }
 
     /// 递归回卷时在 path 头部前插祖先子命令名；原地修改并返回 this 以便链式调用（Resolve 内部使用）。
     public CommandResolution Prepend(string name) {

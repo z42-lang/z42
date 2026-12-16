@@ -193,7 +193,7 @@ public sealed partial class PatternBinder : IPatternVisitor<BoundPattern, PatBin
     // 名字/类型模式：`T x`（恒类型+绑定）/ `T`（类型）/ 点分名（常量）/ 单裸名（绑定）。
     private BoundPattern _bindName(NamePattern np, Z42Type subjType, TypeEnv env) {
         if (np.Bind == "") {
-            BoundPattern branch = this.TryBindUnionCase(np.Type, null, 0, subjType, env, np.Span);
+            BoundPattern branch = this.TryBindUnionCase(np.Type, null, subjType, env, np.Span);
             if (branch != null) { return branch; }
         }
         Z42Type resolved = env.ResolveType(np.Type);
@@ -277,8 +277,12 @@ public sealed partial class PatternBinder : IPatternVisitor<BoundPattern, PatBin
     // MemberResolver._substGeneric 把类形参（T）替换成实参（int）再递归绑定。运行时擦除（IsInstance 只测基类
     // Box，同 is 表达式）。inst==null（非泛型）走原路径 byte-identical。
     private BoundPattern _bindPositional(PositionalPattern pp, Z42Type subjType, TypeEnv env) {
-        BoundPattern branch = this.TryBindUnionCase(pp.Type, pp.Elems, pp.ElemCount, subjType, env, pp.Span);
+        BoundPattern branch = this.TryBindUnionCase(pp.Type, pp, subjType, env, pp.Span);
         if (branch != null) { return branch; }
+        if (pp.Labels != null || pp.HasRest) {
+            this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "named and rest patterns require a union case", pp.Span);
+            return new BoundWildcardPattern(pp.Span);
+        }
         Z42Type resolved = env.ResolveType(pp.Type);
         string tn = PatternBinder._rawTypeName(pp.Type, resolved);
         this._tc._chkTypeRef(resolved, env, pp.Span);

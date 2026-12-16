@@ -142,30 +142,25 @@ public sealed partial class CallEmitter {
     // 键）——thunk 的 VCall 名 / 去重键 / thunk 名都按它拼（type-based 重载同 arity 不同键，
     // 必须分流；单方法 MethodKey=="" ⇒ 全串退化为 MethodName，既有字节不变）。
     internal TypedReg _emitMethodGroup(BoundMethodGroup mg) {
+        string qualClass = mg.OwnerCt != null ? this._ctx.QualifyType(mg.OwnerCt, mg.ClassName) : this._ctx.QualifyClass(mg.ClassName);
+        string vcallName = mg.MethodKey != "" ? mg.MethodKey : mg.MethodName;
+        string fq = qualClass + "." + (mg.StaticKey != "" ? mg.StaticKey : vcallName);
+        bool openHost = mg.StaticKey != "" && mg.OwnerCt != null && mg.OwnerCt.NeedsConcreteUnionBody();
+        if (openHost || this._needsUnionBody(fq)) {
+            string reason = openHost ? "union member delegates require a concrete generic host"
+                : "this union function needs concrete type arguments";
+            this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax, reason, mg.Span);
+            TypedReg error = this._ctx.Alloc(IrType.Ref);
+            this._ctx.Emit(new ConstNullInstr(error));
+            return error;
+        }
         if (mg.StaticKey != "") {
-            if (mg.OwnerCt != null && mg.OwnerCt.NeedsConcreteUnionBody()) {
-                this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax,
-                    "union member delegates require a concrete generic host", mg.Span);
-                TypedReg error = this._ctx.Alloc(IrType.Ref);
-                this._ctx.Emit(new ConstNullInstr(error));
-                return error;
-            }
-            string sfq = (mg.OwnerCt != null ? this._ctx.QualifyType(mg.OwnerCt, mg.ClassName) : this._ctx.QualifyClass(mg.ClassName))
-                       + "." + mg.StaticKey;
             TypedReg sdst = this._ctx.Alloc(IrType.Ref);
-            if (this._ctx.Symbols.HasUnions() && this._ctx.Gen.RequiresUnionSpecialization(sfq)) {
-                this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax,
-                    "this union function needs concrete type arguments", mg.Span);
-                this._ctx.Emit(new ConstNullInstr(sdst));
-                return sdst;
-            }
-            this._ctx.Emit(new LoadFnInstr(sdst, sfq));
+            this._ctx.Emit(new LoadFnInstr(sdst, fq));
             return sdst;
         }
         Z42FuncType sig = mg.Type() as Z42FuncType;
         int arity = sig.ParamCount;
-        string vcallName = mg.MethodKey != "" ? mg.MethodKey : mg.MethodName;
-        string qualClass = mg.OwnerCt != null ? this._ctx.QualifyType(mg.OwnerCt, mg.ClassName) : this._ctx.QualifyClass(mg.ClassName);
         string safeClass = CallEmitter._dotsToUnderscore(qualClass);
         string cacheKey = qualClass + "." + vcallName + "$" + arity.ToString();
         string safeKey = CallEmitter._dotsToUnderscore(vcallName);

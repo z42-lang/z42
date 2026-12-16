@@ -174,7 +174,11 @@ internal sealed class UnionLayoutBuilder {
             return new UnionStorageField(type, 0, nested.Size, kind, nested);
         }
         string name = prim < 0 ? "" : PrimModel.KeywordOfCode(prim);
-        if (owner != null && owner.IsEnum) { name = "long"; }
+        if (owner != null && owner.IsEnum) {
+            // Keep nominal identity in the branch signature and use the enum's integer representation for storage.
+            name = "long";
+            type = Z42ClassType.Builtin(name);
+        }
         int leaf = UnionLayoutBuilder._leafKind(type, owner, name);
         int size = StructLayout.LeafSize(name, leaf);
         align = size;

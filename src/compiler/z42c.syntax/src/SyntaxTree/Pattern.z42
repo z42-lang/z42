@@ -51,13 +51,21 @@ public sealed class PositionalPattern : Pattern {
     public TypeExpr  Type;
     public Pattern[] Elems;
     public int       ElemCount;
+    public string[] Labels;
+    public bool HasRest;
     public PositionalPattern(TypeExpr type, Pattern[] elems, int elemCount, Span span) { this.Span = span;
         this.Type = type; this.Elems = elems; this.ElemCount = elemCount;
     }
     public override string Dump() {
         string s = "(pos " + this.Type.Dump();
         int i = 0;
-        while (i < this.ElemCount) { s = s + " " + this.Elems[i].Dump(); i = i + 1; }
+        while (i < this.ElemCount) {
+            s = s + " ";
+            if (this.Labels != null && this.Labels[i] != null) { s = s + this.Labels[i] + ": "; }
+            s = s + this.Elems[i].Dump();
+            i = i + 1;
+        }
+        if (this.HasRest) { s = s + " .."; }
         return s + ")";
     }
 }

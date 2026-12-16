@@ -266,6 +266,10 @@ public sealed partial class CallEmitter {
                 TypedReg srecv = objectMethod ? this._ee.Emit(c.Receiver) : this._ee._emitStructReceiver(c.Receiver);
                 string sname = this._ee._blobStructName(c.Receiver.Type());
                 string fqm = this._ctx.QualifyLayout(sname) + "." + c.MethodName;
+                if (this._needsUnionBody(fqm)) {
+                    return this._emitCallSretAwareG(this._specializeGenericBody(fqm, c), srecv, sargs, c.ArgCount,
+                        c.Type(), this._methodTypeArgNames(c), c.MethodTypeArgCount);
+                }
                 return this._emitCallSretAware(fqm, srecv, sargs, c.ArgCount, c.Type());
             }
             // 镜像 C# EmitBoundCall：实参先于 receiver（寄存器编号序——byte-identical）
@@ -352,6 +356,7 @@ public sealed partial class CallEmitter {
                         while (dfi < c.ArgCount) { dfull[dfi + 1] = iargs[dfi]; dfi = dfi + 1; }
                         if (retStruct) { dfull[c.ArgCount + 1] = sretH; }   // 末尾隐藏 sret 实参
                         TypedReg dvdst = this._ctx.Alloc(retStruct ? IrType.Void : itag);
+                        if (this._needsUnionBody(tgt)) { tgt = this._specializeGenericBody(tgt, c); }
                         CallInstr dvci = new CallInstr(dvdst, tgt, dfull, c.ArgCount + 1 + dextra);
                         if (c.MethodTypeArgCount > 0) { dvci.MethodTypeArgs = this._methodTypeArgNames(c); dvci.MethodTypeArgCount = c.MethodTypeArgCount; }
                         this._ctx.Emit(dvci);
@@ -394,23 +399,21 @@ public sealed partial class CallEmitter {
                 }
 
             }
+            // A hidden result slot changes arity only. Generic dispatch and type
+            // arguments must agree for packed and wide results.
+            int count = c.ArgCount;
             if (retStruct) {
-                TypedReg[] vargs = new TypedReg[c.ArgCount + 1];
-                int vi = 0; while (vi < c.ArgCount) { vargs[vi] = iargs[vi]; vi = vi + 1; }
-                vargs[c.ArgCount] = sretH;   // 末尾隐藏 sret 实参
-                TypedReg vvoid = this._ctx.Alloc(IrType.Void);
-                this._ctx.Emit(new VCallInstr(vvoid, recv, c.IfaceSlot != "" ? this._vcallName(c) : c.MethodName, vargs, c.ArgCount + 1));
-                return sretH;
+                TypedReg[] vargs = new TypedReg[count + 1];
+                for (int vi = 0; vi < count; vi = vi + 1) { vargs[vi] = iargs[vi]; }
+                vargs[count] = sretH;
+                iargs = vargs;
+                count = count + 1;
             }
-            TypedReg idst = this._ctx.Alloc(itag);
-            // complete-generic-instantiation S1-c：本包**非虚**实例泛型方法 ⇒ 改派特化体。
-            // vcall 只带简单名，运行期从接收者类型起按 `<类型>.<方法名>` 走基类链查 func_index
-            // （`vcall_resolve` 的 4c），故改简单名即可命中 `Demo.Helper.ReadSecond:P2`，无须动 vtable；
-            // 命中后照常装 IC，热路径不受影响。
-            VCallInstr vci = new VCallInstr(idst, recv, this._vcallName(c), iargs, c.ArgCount);
+            TypedReg idst = this._ctx.Alloc(retStruct ? IrType.Void : itag);
+            VCallInstr vci = new VCallInstr(idst, recv, this._vcallName(c), iargs, count);
             if (c.MethodTypeArgCount > 0) { vci.MethodTypeArgs = this._methodTypeArgNames(c); vci.MethodTypeArgCount = c.MethodTypeArgCount; }
             this._ctx.Emit(vci);
-            return idst;
+            return retStruct ? sretH : idst;
         }
         TypedReg[] args = this._emitArgs(c.Args, c.ArgCount, true);   // A-use：struct 实参 copy-in（值语义）
         // 静态调用先查 DepIndex（stdlib；арity 键→bare 键，镜像 C# EmitStaticBoundCall）
@@ -547,9 +550,23 @@ public sealed partial class CallEmitter {
         return this._specializeVCallName(c);
     }
 
+    private bool _needsUnionBody(string key) {
+        return this._ctx.Symbols.HasUnions() && this._ctx.Gen != null && this._ctx.Gen.RequiresUnionSpecialization(key);
+    }
+
     // complete-generic-instantiation S1-c：实例泛型方法的 vcall 简单名 → 特化简单名。
     // 登记的工作项键是**完整** IR 名（`<OwnerFq>.<简单名>:<实参…>`），与运行期解析拼出的名字一致。
     private string _specializeVCallName(BoundCall c) {
+        if (this._ctx.Symbols.HasUnions() && c.MethodTypeArgCount > 0) {
+            var owner = this._declOwnerOfInstance(c);
+            if (owner != null) {
+                string key = this._ctx.QualifyType(owner, c.OwnerClass) + "." + c.MethodName;
+                if (this._needsUnionBody(key)) {
+                    string specialized = this._specializeGenericBody(key, c);
+                    return c.MethodName + specialized.Substring(key.Length, specialized.Length - key.Length);
+                }
+            }
+        }
         if (c.MethodTypeArgCount <= 0) { return c.MethodName; }
         // The receiver's closed class already has a generic body built for its field layout.
         // A method-only specialization of the open class would use the erased layout.

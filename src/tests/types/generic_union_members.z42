@@ -1,0 +1,17 @@
+union Value<T> { Empty, Item(T) }
+
+class Tool {
+    internal Value<T> Echo<T>(Value<T> value) => value;
+    internal static Value<T> Make<T>(T value) => Value<T>.Item(value);
+    internal Value<T>[] Share<T>(Value<T>[] items) => items;
+}
+
+void Main() {
+    var tool = new Tool();
+    Assert.True(tool.Echo(Tool.Make(7)) is Value.Item(7));
+    var copy = tool.Echo<string>(Tool.Make<string>("hello"));
+    Assert.True(copy is Value.Item("hello"));
+    var values = new Value<string>[1];
+    tool.Share(values)[0] = copy;
+    Assert.True(values[0] is Value.Item("hello"));
+}

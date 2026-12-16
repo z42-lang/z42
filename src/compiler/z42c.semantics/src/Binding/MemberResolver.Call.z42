@@ -10,7 +10,7 @@ using Z42.Symbols;
 public sealed partial class MemberResolver {
     internal BoundExpr _bindCallArg(Expr arg, TypeEnv env) {
         // These arguments need the selected signature before binding.
-        if (ExprTyper.IsTargetTypedNew(arg) || ExprTyper.IsLambdaArg(arg)
+        if (ExprTyper.NeedsConstructionTarget(arg) || ExprTyper.IsLambdaArg(arg)
             || ExprTyper.IsNamedArg(arg, env) || ExprTyper.IsOverloadedFuncRefArg(arg, env)) { return null; }
         return this._tc._expr._bindExpr(arg, env);
     }
@@ -24,6 +24,8 @@ public sealed partial class MemberResolver {
     }
 
     internal BoundExpr _bindCall(CallExpr call, TypeEnv env) {
+        var implicitCase = MemberResolver.ImplicitCase(call);
+        if (implicitCase != null) { return this.BindImplicitCase(implicitCase, call, null, env); }
         if (AsyncSemantics.IsSyncBridgeCall(call, env)) {
             return AsyncSemantics.BindSync(this._tc, call.Args[0], call.Span, env);
         }
@@ -103,7 +105,7 @@ public sealed partial class MemberResolver {
                 // 选中的那个重载才是被调用的那个，逐候选报会对没被选中的重载误报。
                 this._tc._access.CheckDeprecatedM(ms, id.Name, call.Span);
                 string emitKey = ms.RegKey;   // 发射键 = 选中重载 RegKey（primary 裸 / 非-primary 带签名），先取再代换
-                ms = MethodTypeArgSubst.ForFreeCall(ms, call, args, call.ArgCount, env);
+                ms = MethodTypeArgSubst.ForDirectCall(ms, call, args, call.ArgCount, env);
                 BoundExpr[] fa = this._tc._overload._withDefaults(ms, args, call.Args, call.ArgCount, env, call.Span, false);
                 BoundCall bc = BoundCall.Marked(new BoundCall("free", false, null, "", emitKey, fa, fa.Length, ms.Signature.Ret, call.Span), ms.Signature);
                 bc.FreeNs = fnNs; bc.FreeImported = !ms.HasDecl;
@@ -173,7 +175,7 @@ public sealed partial class MemberResolver {
                 // 决议之后，只认被选中的那个重载。
                 this._tc._access.CheckDeprecatedM(nfs, mem.Name, sp);
                 string nKey = nfs.RegKey;   // 发射键先取再代换（同裸名自由函数）
-                nfs = MethodTypeArgSubst.ForFreeCall(nfs, call, args, argCount, env);
+                nfs = MethodTypeArgSubst.ForDirectCall(nfs, call, args, argCount, env);
                 BoundExpr[] nfa = this._tc._overload._withDefaults(nfs, args, rawArgs, argCount, env, sp, false);   // add-call-arity-diagnostics：同自由函数汇聚点
                 BoundCall nbc = BoundCall.Marked(new BoundCall("free", false, null, "", nKey, nfa, nfa.Length, nfs.Signature.Ret, sp), nfs.Signature);
                 nbc.FreeNs = fnsPath; nbc.FreeImported = !nfs.HasDecl;

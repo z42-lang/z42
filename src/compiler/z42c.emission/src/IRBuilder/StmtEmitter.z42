@@ -263,6 +263,7 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
     // 等值比较链；break → sw_end，continue 透传外层 loop。
     private void _emitSwitch(BoundSwitch sw) {
         TypedReg subj = this._fe._expr._emitMatchSubject(sw.Subject);
+        TypedReg unionTag = this._fe._expr._switchUnionTag(subj, sw.Subject.Type(), sw.CaseCount);
         string endL = this._fe._ctx.Fresh("sw_end");
         string outerCont = this._fe._ctx.InLoop() ? this._fe._ctx.CurContinue() : endL;
         // switch：break→本 sw_end（floor=当前深）；continue 转发外层循环 → floor 继承外层 continue-floor
@@ -291,7 +292,7 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
                 string bodyL = this._fe._ctx.Fresh("sw_case");
                 string nextL = this._fe._ctx.Fresh("sw_next");
                 // 模式匹配（含绑定）→ bodyL；失败 → nextL。常量模式 lowering 与旧 Eq 链 byte-identical。
-                this._fe._expr._pat.EmitMatch(subj, c.Pattern, bodyL, nextL);
+                this._fe._expr._pat.EmitMatch(subj, c.Pattern, bodyL, nextL, unionTag);
                 this._fe._ctx.StartBlock(bodyL);
                 if (c.Guard != null) {   // 守卫：匹配后评估，假 → nextL
                     TypedReg g = this._fe._expr.Emit(c.Guard);

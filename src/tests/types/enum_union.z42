@@ -1,0 +1,22 @@
+enum Status { Zero, Negative = -1, AlsoNegative = -1, Large = 1000 }
+union Event { Pending, State(Status, bool) }
+
+int Read(Event e) {
+    return e switch {
+        Event.Pending => 0,
+        Event.State(Status.Zero, _) => 1,
+        Event.State(Status.Negative, true) => 2,
+        Event.State(Status.AlsoNegative, false) => 3,
+        Event.State(Status.Large, _) => 4,
+    };
+}
+
+void Main() {
+    Event[] entries = new Event[2];
+    entries[1] = Event.State(Status.Negative, false);
+    Assert.Equal(0, Read(entries[0]));
+    Assert.Equal(3, Read(entries[1]));
+    Assert.Equal(4, Read(Event.State(Status.Large, true)));
+    Assert.Equal(1, Read(Event.State(Status.Zero, false)));
+    Assert.Equal(2, Read(Event.State(Status.AlsoNegative, true)));
+}

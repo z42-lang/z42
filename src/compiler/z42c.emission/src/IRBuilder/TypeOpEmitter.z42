@@ -85,9 +85,9 @@ public sealed class TypeOpEmitter {
 
     internal TypedReg _emitTypeof(BoundTypeof e) {
         // add-generic-methods：方法级 typeof(T) → MethodTypeArgInsn 具体化（读 frame.method_type_args）。
-        if (e.IsMethodLevel) {
+        if (e.Source is TypeofSource.MethodParameter(methodIndex)) {
             TypedReg mdst = this._ctx.Alloc(IrType.Ref);
-            this._ctx.Emit(new MethodTypeArgInsn(mdst, e.MethodParamIndex));
+            this._ctx.Emit(new MethodTypeArgInsn(mdst, methodIndex));
             return mdst;
         }
         // fix-class-level-typeof：类级 typeof(T) → `__class_type_arg(%this, %idx)` builtin
@@ -101,8 +101,8 @@ public sealed class TypeOpEmitter {
         // 🔴 `Locals.Get("this")` 为 null 必须落回占位路径：绑定期已用
         // `env.LookupVar("this")` 判过实例语境，但**绑定 env 与发射 Locals 是两张表**，
         // 这里不作跨阶段假设（真落空时行为 = 本变更前，无回归面）。
-        if (e.IsClassLevel) {
-            TypedReg ctReg = this._emitClassTypeArg(e.ClassParamIndex);
+        if (e.Source is TypeofSource.ClassParameter(classIndex)) {
+            TypedReg ctReg = this._emitClassTypeArg(classIndex);
             if (ctReg != null) { return ctReg; }
         }
         return this._emitTypeofStatic(e);
