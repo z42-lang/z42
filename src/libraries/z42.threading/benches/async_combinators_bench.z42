@@ -53,8 +53,8 @@ void channel_try_send_recv_256(Bencher b) {
         long sum = 0;
         for (int i = 0; i < 256; i = i + 1) { ch.TrySend((long)i); }
         for (int i = 0; i < 256; i = i + 1) {
-            object[] r = ch.TryRecv();
-            sum = sum + (long)r[1];
+            long v = 0;
+            if (ch.TryRecv(ref v)) { sum = sum + v; }
         }
         GC.KeepAlive(sum);
     });

@@ -24,6 +24,7 @@ const TYPED: &[&[abi::BuiltinDesc]] = &[
     crate::corelib::os::process::typed::DESCS,
     crate::corelib::io::typed::DESCS,
     crate::corelib::core::monitor::typed::DESCS,
+    crate::corelib::core::atomic::typed::DESCS,
     #[cfg(feature = "net")]
     crate::corelib::net::tcp::typed::DESCS,
     #[cfg(feature = "net")]

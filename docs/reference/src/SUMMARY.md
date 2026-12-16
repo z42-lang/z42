@@ -255,6 +255,7 @@
         - [LockRecursionException](stdlib/core.LockRecursionException.md)
         - [SynchronizationLockException](stdlib/core.SynchronizationLockException.md)
         - [ThreadNative](stdlib/core.ThreadNative.md)
+        - [AtomicNative](stdlib/core.AtomicNative.md)
         - [MonitorNative](stdlib/core.MonitorNative.md)
         - [AsyncNative](stdlib/core.AsyncNative.md)
         - [TaskNative](stdlib/core.TaskNative.md)

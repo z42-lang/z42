@@ -16,10 +16,10 @@ public static class RwLockState {
 [Test]
 void test_single_thread_read_write_cycle() {
     var l = new RwLock<long>(0);
-    l.Write((long v) => v + 10);
-    l.Write((long v) => v + 5);
+    sync l.Write((long v) => v + 10);
+    sync l.Write((long v) => v + 5);
     RwLockState.Observed = -1;
-    l.Read((long v) => {
+    sync l.Read((long v) => {
         RwLockState.Observed = v;
     });
     Assert.Equal((long)15, RwLockState.Observed);
@@ -38,8 +38,8 @@ void test_concurrent_readers_observe_consistent() {
     int i = 0;
     while (i < N) {
         threads[i] = Thread.Start(() => {
-            RwLockState.Config.Read((long v) => {
-                sumLock.Lock((long s) => s + v);
+            sync RwLockState.Config.Read((long v) => {
+                sync sumLock.Lock((long s) => s + v);
             });
         });
         i = i + 1;
@@ -49,7 +49,7 @@ void test_concurrent_readers_observe_consistent() {
         threads[i].Join();
         i = i + 1;
     }
-    sumLock.Lock((long s) => {
+    sync sumLock.Lock((long s) => {
         RwLockState.SumObserved = s;
         return s;
     });
@@ -67,24 +67,24 @@ void test_writer_blocks_readers_then_unblocks() {
     var sumLock = new Mutex<long>(0);
 
     Thread writer = Thread.Start(() => {
-        RwLockState.Config.Write((long v) => 100);
+        sync RwLockState.Config.Write((long v) => 100);
     });
     writer.Join();
 
     // After writer completes, spawn 2 readers — each must see 100.
     Thread r1 = Thread.Start(() => {
-        RwLockState.Config.Read((long v) => {
-            sumLock.Lock((long s) => s + v);
+        sync RwLockState.Config.Read((long v) => {
+            sync sumLock.Lock((long s) => s + v);
         });
     });
     Thread r2 = Thread.Start(() => {
-        RwLockState.Config.Read((long v) => {
-            sumLock.Lock((long s) => s + v);
+        sync RwLockState.Config.Read((long v) => {
+            sync sumLock.Lock((long s) => s + v);
         });
     });
     r1.Join();
     r2.Join();
-    sumLock.Lock((long s) => {
+    sync sumLock.Lock((long s) => {
         RwLockState.SumObserved = s;
         return s;
     });

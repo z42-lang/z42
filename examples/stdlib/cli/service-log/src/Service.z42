@@ -58,7 +58,7 @@ public sealed class Service {
         var fields = new LogFields().Add("request", request.Id.ToString());
         if (this._output == null) { Log.Info("completed", fields); return; }
         string line = Log.FormatHeader(LogLevel.Info, DateTime.UtcNow()) + " completed" + fields.Format() + "\n";
-        this._output.Lock((TextWriter writer) => {
+        sync this._output.Lock((TextWriter writer) => {
             writer.Write(line);
             return writer;
         });

@@ -15,10 +15,24 @@
 //! the parent thread. The worker registers with the Core's thread state so
 //! the GC root scanner can visit its per-thread exception and call stack.
 
+pub(crate) struct ThreadSlot {
+    handle: std::thread::JoinHandle<anyhow::Result<()>>,
+    done: Arc<(parking_lot::Mutex<bool>, parking_lot::Condvar)>,
+}
+
+struct SignalDone(Arc<(parking_lot::Mutex<bool>, parking_lot::Condvar)>);
+
+impl Drop for SignalDone {
+    fn drop(&mut self) {
+        *self.0 .0.lock() = true;
+        self.0 .1.notify_all();
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ThreadingState {
     joins: Arc<JoinGraph>,
-    slots: crate::corelib::resource_registry::ResourceRegistry<std::thread::JoinHandle<anyhow::Result<()>>>,
+    slots: crate::corelib::resource_registry::ResourceRegistry<ThreadSlot>,
 }
 
 use std::thread::ThreadId;
@@ -98,7 +112,10 @@ pub(crate) fn thread_spawn(ctx: &VmContext, action: &Value) -> Result<i64, crate
     // is fatal, so worker threads get the configured size, not std's 2 MiB.
     // Captured at this VM's construction — a spawn never re-reads process config.
     let stack = ctx.core().vm_thread_stack_size;
+    let done = Arc::new((parking_lot::Mutex::new(false), parking_lot::Condvar::new()));
+    let done_worker = Arc::clone(&done);
     let handle = std::thread::Builder::new().stack_size(stack).spawn(move || -> Result<()> {
+        let _signal_done = SignalDone(done_worker);
         // **测试钩子**：`Z42_SPAWN_ENV_DELAY_MS` 把上面那个窗口人为撑大，
         // 让 `gc_spawn_env_root` 这条竞态在门禁里变成确定性用例。
         //
@@ -126,7 +143,7 @@ pub(crate) fn thread_spawn(ctx: &VmContext, action: &Value) -> Result<i64, crate
         message: format!("__thread_spawn: cannot create thread: {e}"),
     })?;
 
-    state(ctx)?.slots.lock().insert(id, handle);
+    state(ctx)?.slots.lock().insert(id, ThreadSlot { handle, done });
     Ok(id as i64)
 }
 
@@ -202,26 +219,123 @@ pub(crate) mod typed {
             class: "Std.Threading.ThreadException", message,
         };
         let state = super::state(ctx)?;
-        let (handle, edge) = {
+        let (entry, edge) = {
             let mut slots = state.slots.lock();
             let key = slot as u64;
-            let target = slots.get(&key).ok_or_else(|| fail("thread already joined".into()))?.thread().id();
+            let target = slots.get(&key).ok_or_else(|| fail("thread already joined".into()))?.handle.thread().id();
             let caller = std::thread::current().id();
             if target == caller {
                 return Err(fail("cannot join the current thread".into()));
             }
             let edge = state.joins.begin(caller, target)
                 .ok_or_else(|| fail("thread join would create a cycle".into()))?;
-            (slots.remove(&key).expect("slot held under registry lock"), edge)
+            let entry = slots.remove(&key).ok_or_else(|| fail("thread already joined".into()))?;
+            (entry, edge)
         };
         Ok(Blocking::new(move || {
             let _edge = edge;
-            match handle.join() {
+            match entry.handle.join() {
                 Ok(Ok(())) => Ok(()),
                 Ok(Err(e)) => Err(fail(format!("{e}"))),
                 Err(_) => Err(fail("thread panicked".into())),
             }
         }))
+    }
+
+    /// `__thread_wait_timeout(slot, timeout_ms)` — `Thread.Join(long timeoutMs)`:
+    /// wait parked up to `timeout_ms` milliseconds. Returns `true` (consuming the handle
+    /// and rethrowing any worker failure) if finished, or `false` (leaving the handle
+    /// joinable) on timeout.
+    #[builtin(name = "__thread_wait_timeout")]
+    pub(crate) fn thread_wait_timeout(
+        ctx: &VmContext,
+        slot: i64,
+        timeout_ms: i64,
+    ) -> Result<crate::exec::builtin_abi::Then<bool>, BuiltinError> {
+        if timeout_ms < 0 {
+            return Err(BuiltinError::ArgumentOutOfRange(
+                "timeoutMs must be non-negative".into(),
+            ));
+        }
+        let fail = |message: String| BuiltinError::Exception {
+            class: "Std.Threading.ThreadException",
+            message,
+        };
+        let state = super::state(ctx)?;
+        let key = slot as u64;
+        let (done, edge) = {
+            let slots = state.slots.lock();
+            let entry = slots.get(&key).ok_or_else(|| fail("thread already joined".into()))?;
+            let target = entry.handle.thread().id();
+            let caller = std::thread::current().id();
+            if target == caller {
+                return Err(fail("cannot join the current thread".into()));
+            }
+            let edge = state
+                .joins
+                .begin(caller, target)
+                .ok_or_else(|| fail("thread join would create a cycle".into()))?;
+            (std::sync::Arc::clone(&entry.done), edge)
+        };
+        let wait_dur = std::time::Duration::from_millis(timeout_ms as u64);
+        Ok(Blocking::new(move || {
+            let _edge = edge;
+            let deadline = std::time::Instant::now() + wait_dur;
+            let mut finished = done.0.lock();
+            while !*finished {
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    return Ok(false);
+                }
+                if done.1.wait_for(&mut finished, deadline - now).timed_out() && !*finished {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        })
+        .then(move |ctx, finished| {
+            if !finished {
+                return Ok(false);
+            }
+            let state = super::state(ctx)?;
+            let entry = state
+                .slots
+                .lock()
+                .remove(&key)
+                .ok_or_else(|| fail("thread already joined".into()))?;
+            match entry.handle.join() {
+                Ok(Ok(())) => Ok(true),
+                Ok(Err(e)) => Err(fail(format!("{e}"))),
+                Err(_) => Err(fail("thread panicked".into())),
+            }
+        }))
+    }
+
+    /// `__thread_processor_count()` — number of logical CPU cores available (at least 1).
+    #[builtin(name = "__thread_processor_count")]
+    pub(crate) fn thread_processor_count() -> i64 {
+        #[cfg(target_arch = "wasm32")]
+        {
+            1
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::thread::available_parallelism()
+                .map(|n| n.get() as i64)
+                .unwrap_or(1)
+                .max(1)
+        }
+    }
+
+    /// `__thread_current_id()` — process-local monotonically increasing OS thread ID (1-based).
+    #[builtin(name = "__thread_current_id")]
+    pub(crate) fn thread_current_id() -> i64 {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        static NEXT_ID: AtomicI64 = AtomicI64::new(1);
+        thread_local! {
+            static CURRENT_ID: i64 = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        }
+        CURRENT_ID.with(|id| *id)
     }
 
     /// `__thread_track(handle, slot)` — register a GC finalizer so dropping a `Thread`

@@ -43,12 +43,14 @@ public sealed class SelectRecv<T> {
     private readonly Channel<T> _ch;
     private T    _value;
     private bool _closed;
+    private bool _enabled;
 
     internal SelectRecv(int caseId, Channel<T> ch) {
-        this.CaseId  = caseId;
-        this._ch     = ch;
-        this._value  = default(T);
-        this._closed = false;
+        this.CaseId   = caseId;
+        this._ch      = ch;
+        this._value   = default(T);
+        this._closed  = false;
+        this._enabled = true;
     }
 
     /// 读取最近一次命中本分支时从通道摘出的元素值（若通道已关闭且排空则返回 `default(T)`）。
@@ -61,19 +63,35 @@ public sealed class SelectRecv<T> {
         return this._closed;
     }
 
+    /// 禁用本接收分支：后续 `Wait()` / `TryWait()` 不再轮询或监听该通道（常用于通道关闭后退出该分支）。
+    public void Disable() {
+        this._enabled = false;
+    }
+
+    /// 重新启用本接收分支。
+    public void Enable() {
+        this._enabled = true;
+    }
+
+    /// 本接收分支当前是否处于启用态。
+    public bool IsEnabled() {
+        return this._enabled;
+    }
+
     internal object ArmMonitor() {
-        return this._ch.MonitorHandle;
+        return this._enabled ? this._ch.MonitorHandle : null;
     }
 
     internal void BeginRecvWait() {
-        this._ch.BeginSelectRecvWait();
+        if (this._enabled) { this._ch.BeginSelectRecvWait(); }
     }
 
     internal void EndRecvWait() {
-        this._ch.EndSelectRecvWait();
+        if (this._enabled) { this._ch.EndSelectRecvWait(); }
     }
 
     internal bool TryClaim() {
+        if (!this._enabled) { return false; }
         T got = default(T);
         int code = this._ch.TrySelectRecv(ref got);
         if (code == 1) {
@@ -111,6 +129,17 @@ public sealed class SelectSend<T> {
         this._armed   = true;
     }
 
+    /// 取消当前待发值的装填态并释放对值的引用。
+    public void Disarm() {
+        this._pending = default(T);
+        this._armed   = false;
+    }
+
+    /// 本发送分支当前是否已装填待发值。
+    public bool IsArmed() {
+        return this._armed;
+    }
+
     internal object ArmMonitor() {
         return this._armed ? this._ch.MonitorHandle : null;
     }
@@ -126,7 +155,7 @@ public sealed class SelectSend<T> {
     }
 }
 
-/// `Selector` 的相对超时分支句柄：可在循环内通过 `Reset(millis)` 零分配重置空闲/截止计时。
+/// `Selector` 的相对超时分支句柄：可在循环内通过 `Reset(millis)` / `Stop()` 零分配控制计时。
 public sealed class SelectTimer {
     /// 本分支在所属 `Selector` 中的唯一非负编号（与 `await selector.Wait()` 返回值比较）。
     public readonly int CaseId;
@@ -146,6 +175,11 @@ public sealed class SelectTimer {
         }
         long now = TaskNative.MonotonicNs();
         this._deadlineNs = millis == 0 ? now : now + millis * 1000000L;
+    }
+
+    /// 停止并禁用本超时分支，直到再次调用 `Reset(millis)`。
+    public void Stop() {
+        this._deadlineNs = 0L;
     }
 
     internal bool TryClaim() {
@@ -194,7 +228,7 @@ public sealed class Selector {
         return arm;
     }
 
-    /// 注册一个超时分支并返回其句柄（可在循环内调用 `Reset(millis)` 反复复用）。
+    /// 注册一个超时分支并返回其句柄（可在循环内调用 `Reset(millis)` / `Stop()` 反复复用）。
     /// @throws ArgumentOutOfRangeException `millis < 0` 时。
     public SelectTimer After(long millis) {
         if (millis < 0) { throw new ArgumentOutOfRangeException("millis"); }
@@ -203,6 +237,16 @@ public sealed class Selector {
         this._arms.Add(new TimerArmNode(arm));
         this._timers.Add(arm);
         return arm;
+    }
+
+    /// 非阻塞轮询并认领一个当前就绪的分支，返回其 `CaseId`；若无分支就绪立即返回 `-1`。
+    /// @throws InvalidOperationException 未注册任何分支时。
+    public int TryWait() {
+        int n = this._arms.Count;
+        if (n == 0) {
+            throw new InvalidOperationException("Selector.TryWait requires at least one registered arm.");
+        }
+        return this._tryClaimFair(n);
     }
 
     /// 等待并原子认领一个就绪分支，返回其 `CaseId`。

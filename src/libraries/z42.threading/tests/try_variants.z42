@@ -15,7 +15,7 @@ void test_try_send_unbounded_succeeds() {
     var c = new Channel<long>();
     bool ok = c.TrySend(7);
     Assert.True(ok);
-    Assert.Equal((long)7, c.Recv());
+    Assert.Equal((long)7, sync c.Recv());
 }
 
 [Test]
@@ -26,8 +26,8 @@ void test_try_send_bounded_full_returns_false() {
     // Third TrySend fails — queue is full.
     Assert.True(!c.TrySend(3));
     // Drain the queued values to confirm 3 was not stashed somewhere.
-    Assert.Equal((long)1, c.Recv());
-    Assert.Equal((long)2, c.Recv());
+    Assert.Equal((long)1, sync c.Recv());
+    Assert.Equal((long)2, sync c.Recv());
 }
 
 [Test]
@@ -55,6 +55,6 @@ void test_try_write_uncontended_succeeds() {
     Assert.True(ok);
     // Verify the write took effect.
     TryState.Observed = -1;
-    l.Read((long v) => { TryState.Observed = v; });
+    sync l.Read((long v) => { TryState.Observed = v; });
     Assert.Equal((long)100, TryState.Observed);
 }

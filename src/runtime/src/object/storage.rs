@@ -38,6 +38,8 @@ pub enum NativeData {
     Monitor(std::sync::Arc<crate::object::Monitor>),
     /// 按需堆化的异步挂起帧元数据（不含 GC 值；`next` 与存活寄存器存放在托管对象引用字段中）。
     Continuation(std::sync::Arc<crate::object::ContinuationInfo>),
+    /// `Std.Threading.AtomicInt` / `AtomicLong` / `AtomicBool` 的无锁原子整数底座（不含 GC 值）。
+    AtomicI64(std::sync::Arc<std::sync::atomic::AtomicI64>),
 }
 
 // ── ScriptObject — unified managed object ───────────────────────────────────

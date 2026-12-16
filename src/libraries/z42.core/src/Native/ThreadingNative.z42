@@ -18,9 +18,48 @@ public static class ThreadNative {
     [Native("__thread_wait")]
     public static extern void Wait(long slotId);
 
+    /// 带超时等待线程结束；在 timeoutMs 毫秒内结束返回 true，超时返回 false。
+    [Native("__thread_wait_timeout")]
+    public static extern bool WaitTimeout(long slotId, long timeoutMs);
+
+    /// 返回当前机器可用逻辑处理器核心数（至少为 1）。
+    [Native("__thread_processor_count")]
+    public static extern int ProcessorCount();
+
+    /// 返回当前 OS 线程的进程内单调唯一编号（从 1 开始）。
+    [Native("__thread_current_id")]
+    public static extern long CurrentThreadId();
+
     /// 为托管 Thread 句柄登记回收清理，未 Join 即被 GC 回收时释放原生 JoinHandle 槽位。
     [Native("__thread_track")]
     public static extern void Track(object handle, long slotId);
+}
+
+/// 原子整数的原生无锁底座，供 `AtomicInt` / `AtomicLong` / `AtomicBool` 调用。
+public static class AtomicNative {
+    /// 分配初始化为 initial 的无锁 64 位原子整数句柄。
+    [Native("__atomic_new")]
+    public static extern object New(long initial);
+
+    /// 顺序一致原子读取。
+    [Native("__atomic_load")]
+    public static extern long Load(object atomic);
+
+    /// 顺序一致原子写入。
+    [Native("__atomic_store")]
+    public static extern void Store(object atomic, long value);
+
+    /// 顺序一致原子交换，返回旧值。
+    [Native("__atomic_exchange")]
+    public static extern long Exchange(object atomic, long value);
+
+    /// 顺序一致比较并交换：当前等于 expected 时写入 desired，返回原值。
+    [Native("__atomic_compare_exchange")]
+    public static extern long CompareExchange(object atomic, long expected, long desired);
+
+    /// 顺序一致原子加 delta，返回加法前的旧值。
+    [Native("__atomic_fetch_add")]
+    public static extern long FetchAdd(object atomic, long delta);
 }
 
 // 实现笔记：**原生层不持有任何值**——值是 z42 字段（GC 可见），这里只提供同步。
