@@ -16,13 +16,13 @@ void test_chunked_response_decoded_correctly() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         // Drain request
         byte[] buf = new byte[4096];
         int total = 0;
         while (true) {
-            int got = s.Read(buf, total, buf.Length - total);
+            int got = sync s.Read(buf, total, buf.Length - total);
             if (got == 0) break;
             total = total + got;
             if (total >= 4
@@ -41,12 +41,12 @@ void test_chunked_response_decoded_correctly() {
             + "6\r\nWorld!\r\n"
             + "0\r\n\r\n";
         byte[] rb = Utf8.GetBytes(resp);
-        s.Write(rb, 0, rb.Length);
+        sync s.Write(rb, 0, rb.Length);
         peer.Dispose();
     });
 
     var client = new HttpClient();
-    HttpResponse r = client.Get(url);
+    HttpResponse r = sync client.Get(url);
     Assert.Equal(200, r.StatusCode);
     Assert.Equal("Hello, World!", r.BodyAsString());
     Assert.Equal(13, r.Body.Length);
@@ -64,12 +64,12 @@ void test_chunked_with_extension_strips_metadata() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         byte[] buf = new byte[4096];
         int total = 0;
         while (true) {
-            int got = s.Read(buf, total, buf.Length - total);
+            int got = sync s.Read(buf, total, buf.Length - total);
             if (got == 0) break;
             total = total + got;
             if (total >= 4
@@ -83,12 +83,12 @@ void test_chunked_with_extension_strips_metadata() {
             + "a;ext=ignored\r\n0123456789\r\n"
             + "0\r\n\r\n";
         byte[] rb = Utf8.GetBytes(resp);
-        s.Write(rb, 0, rb.Length);
+        sync s.Write(rb, 0, rb.Length);
         peer.Dispose();
     });
 
     var client = new HttpClient();
-    HttpResponse r = client.Get(url);
+    HttpResponse r = sync client.Get(url);
     Assert.Equal("0123456789", r.BodyAsString());
     srv.Join();
     server.Stop();
@@ -106,12 +106,12 @@ void test_chunked_oversize_chunk_size_rejected() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         byte[] buf = new byte[4096];
         int total = 0;
         while (true) {
-            int got = s.Read(buf, total, buf.Length - total);
+            int got = sync s.Read(buf, total, buf.Length - total);
             if (got == 0) break;
             total = total + got;
             if (total >= 4
@@ -125,14 +125,14 @@ void test_chunked_oversize_chunk_size_rejected() {
             + "100000000\r\nx\r\n"     // 0x100000000 = 2^32 → i32-overflow bait
             + "0\r\n\r\n";
         byte[] rb = Utf8.GetBytes(resp);
-        s.Write(rb, 0, rb.Length);
+        sync s.Write(rb, 0, rb.Length);
         peer.Dispose();
     });
 
     var client = new HttpClient();
     bool caught = false;
     try {
-        HttpResponse r = client.Get(url);
+        HttpResponse r = sync client.Get(url);
     } catch (Exception e) {
         caught = true;   // HttpProtocolException("invalid chunk size")
     }

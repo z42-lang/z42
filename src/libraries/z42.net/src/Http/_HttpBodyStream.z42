@@ -1,7 +1,6 @@
 namespace Std.Net.Http;
 
 using Std.IO;
-using Std.Net.Sockets;
 
 /// 由 HttpClient.SendStreaming 返回的按帧感知 body 流（内部）。
 ///
@@ -17,7 +16,7 @@ public class _HttpBodyStream : Stream {
     // HttpClient `var resp = ...` pattern uses — see _initialResp
     // comment in HttpClient.z42). Casts on use give us back the
     // typed values within this file's compilation token scope.
-    private object      _tcp;
+    private IDisposable _owner;
     private Stream      _stream;
     private object      _lr;
     private int         _mode;
@@ -27,8 +26,8 @@ public class _HttpBodyStream : Stream {
     private bool        _closed;
 
     /// Content-Length 定界模式构造：读完 `length` 字节即 EOF（0 直接 EOF）。
-    public static _HttpBodyStream OfLength(object tcp, Stream stream, object lr, int length) {
-        var s = new _HttpBodyStream(tcp, stream, lr);
+    public static _HttpBodyStream OfLength(IDisposable owner, Stream stream, object lr, int length) {
+        var s = new _HttpBodyStream(owner, stream, lr);
         s._mode = _HttpBodyStream.MODE_LENGTH;
         s._remaining = (long)length;
         if (length == 0) { s._atEof = true; }
@@ -36,22 +35,22 @@ public class _HttpBodyStream : Stream {
     }
 
     /// Transfer-Encoding: chunked 定界模式构造。
-    public static _HttpBodyStream OfChunked(object tcp, Stream stream, object lr) {
-        var s = new _HttpBodyStream(tcp, stream, lr);
+    public static _HttpBodyStream OfChunked(IDisposable owner, Stream stream, object lr) {
+        var s = new _HttpBodyStream(owner, stream, lr);
         s._mode = _HttpBodyStream.MODE_CHUNKED;
         s._remaining = 0L;
         return s;
     }
 
     /// 读到连接关闭定界的模式构造（HTTP/1.0 风格）。
-    public static _HttpBodyStream OfEof(object tcp, Stream stream, object lr) {
-        var s = new _HttpBodyStream(tcp, stream, lr);
+    public static _HttpBodyStream OfEof(IDisposable owner, Stream stream, object lr) {
+        var s = new _HttpBodyStream(owner, stream, lr);
         s._mode = _HttpBodyStream.MODE_EOF;
         return s;
     }
 
-    private _HttpBodyStream(object tcp, Stream stream, object lr) {
-        this._tcp = tcp;
+    private _HttpBodyStream(IDisposable owner, Stream stream, object lr) {
+        this._owner = owner;
         this._stream = stream;
         this._lr = lr;
         this._mode = 0;
@@ -67,10 +66,10 @@ public class _HttpBodyStream : Stream {
     /// 恒 false：网络流不可定位。
     public override bool CanSeek() { return false; }
 
-    /// 按构造模式解帧读至多 `count` 字节到 `buffer[offset..]`，返回实读数；流尾返回 0。
+    /// 异步按构造模式解帧读至多 `count` 字节到 `buffer[offset..]`，返回实读数；流尾返回 0。
     ///
     /// 关闭后读抛 InvalidOperationException。定长或分块正文截断、非法分块抛 HttpProtocolException。
-    public override int Read(byte[] buffer, int offset, int count) {
+    public override async int Read(byte[] buffer, int offset, int count) {
         if (this._closed) {
             throw new InvalidOperationException("_HttpBodyStream: stream is closed");
         }
@@ -78,102 +77,97 @@ public class _HttpBodyStream : Stream {
         if (this._atEof) { return 0; }
         try {
             if (this._mode == _HttpBodyStream.MODE_LENGTH) {
-                return this._readLength(buffer, offset, count);
+                return await this._readLength(buffer, offset, count);
             }
             if (this._mode == _HttpBodyStream.MODE_CHUNKED) {
-                return this._readChunked(buffer, offset, count);
+                return await this._readChunked(buffer, offset, count);
             }
-            return this._readUntilEof(buffer, offset, count);
+            return await this._readUntilEof(buffer, offset, count);
         } catch (Exception e) {
             this.Close();
             throw e;
         }
     }
 
-    private int _readLength(byte[] buffer, int offset, int count) {
+    private async int _readLength(byte[] buffer, int offset, int count) {
         int want = count;
         if ((long)want > this._remaining) { want = (int)this._remaining; }
         if (want == 0) { this._atEof = true; return 0; }
-        int got = this._fillFromBufferThenStream(buffer, offset, want);
+        int got = await this._fillFromBufferThenStream(buffer, offset, want);
         if (got == 0) { throw new HttpProtocolException("unexpected EOF before Content-Length"); }
         this._remaining = this._remaining - (long)got;
         if (this._remaining == 0L) { this._atEof = true; }
         return got;
     }
 
-    private int _readChunked(byte[] buffer, int offset, int count) {
-        // If current chunk has bytes left, read from it.
-        if (this._remaining > 0L) {
-            int want = count;
-            if ((long)want > this._remaining) { want = (int)this._remaining; }
-            int got = this._fillFromBufferThenStream(buffer, offset, want);
-            if (got == 0) { throw new HttpProtocolException("unexpected EOF in chunk payload"); }
-            this._remaining = this._remaining - (long)got;
-            if (this._remaining == 0L) {
-                // Consume the chunk's trailing CRLF.
-                _LineReader lrTrail = (_LineReader)this._lr;
-                lrTrail.ReadChunkEnd();
+    private async int _readChunked(byte[] buffer, int offset, int count) {
+        while (true) {
+            if (this._remaining > 0L) {
+                int want = count;
+                if ((long)want > this._remaining) { want = (int)this._remaining; }
+                int got = await this._fillFromBufferThenStream(buffer, offset, want);
+                if (got == 0) { throw new HttpProtocolException("unexpected EOF in chunk payload"); }
+                this._remaining = this._remaining - (long)got;
+                if (this._remaining == 0L) {
+                    _LineReader lrTrail = (_LineReader)this._lr;
+                    await lrTrail.ReadChunkEnd();
+                }
+                return got;
             }
-            return got;
-        }
-        _LineReader lr = (_LineReader)this._lr;
-        string sizeLine = lr.ReadChunkLine();
-        // Strip chunk extensions: "1a;foo=bar" → "1a"
-        int semi = -1;
-        int i = 0;
-        while (i < sizeLine.Length) {
-            if (sizeLine.CharAt(i) == ';') { semi = i; i = sizeLine.Length; }
-            i = i + 1;
-        }
-        string sizeStr;
-        if (semi < 0) {
-            sizeStr = sizeLine;
-        } else {
-            char[] tmp = new char[semi];
-            int j = 0;
-            while (j < semi) { tmp[j] = sizeLine.CharAt(j); j = j + 1; }
-            sizeStr = String.FromChars(tmp);
-        }
-        int size = _HttpBodyStream._parseHex(sizeStr);
-        if (size < 0) {
-            throw new HttpProtocolException("_HttpBodyStream: invalid chunk size '" + sizeStr + "'");
-        }
-        if (size == 0) {
-            // Trailing headers (may be empty) — read until empty line.
-            while (true) {
-                if (lr.ReadChunkLine().Length == 0) { break; }
+            _LineReader lr = (_LineReader)this._lr;
+            string sizeLine = await lr.ReadChunkLine();
+            int semi = -1;
+            int i = 0;
+            while (i < sizeLine.Length) {
+                if (sizeLine.CharAt(i) == ';') { semi = i; i = sizeLine.Length; }
+                i = i + 1;
             }
-            this._atEof = true;
-            return 0;
+            string sizeStr;
+            if (semi < 0) {
+                sizeStr = sizeLine;
+            } else {
+                char[] tmp = new char[semi];
+                int j = 0;
+                while (j < semi) { tmp[j] = sizeLine.CharAt(j); j = j + 1; }
+                sizeStr = String.FromChars(tmp);
+            }
+            int size = _HttpBodyStream._parseHex(sizeStr);
+            if (size < 0) {
+                throw new HttpProtocolException("_HttpBodyStream: invalid chunk size '" + sizeStr + "'");
+            }
+            if (size == 0) {
+                while (true) {
+                    if ((await lr.ReadChunkLine()).Length == 0) { break; }
+                }
+                this._atEof = true;
+                return 0;
+            }
+            this._remaining = (long)size;
         }
-        this._remaining = (long)size;
-        // Recurse to read from this chunk.
-        return this._readChunked(buffer, offset, count);
     }
 
-    private int _readUntilEof(byte[] buffer, int offset, int count) {
-        int got = this._fillFromBufferThenStream(buffer, offset, count);
+    private async int _readUntilEof(byte[] buffer, int offset, int count) {
+        int got = await this._fillFromBufferThenStream(buffer, offset, count);
         if (got == 0) { this._atEof = true; }
         return got;
     }
 
     // 先排干 _LineReader 的预读缓冲，再从底层 socket 流读，最多 count 字节。
-    private int _fillFromBufferThenStream(byte[] buffer, int offset, int count) {
+    private async int _fillFromBufferThenStream(byte[] buffer, int offset, int count) {
         _LineReader lr = (_LineReader)this._lr;
         int filled = lr.DrainBuffered(buffer, offset, count);
         if (filled >= count) { return filled; }
-        int more = sync this._stream.Read(buffer, offset + filled, count - filled);
+        int more = await this._stream.Read(buffer, offset + filled, count - filled);
         return filled + more;
     }
 
-    /// 标记关闭并释放底层 TcpClient；幂等。
+    /// 标记关闭并释放底层连接；幂等。
     public override void Close() {
         if (this._closed) { return; }
         this._closed = true;
-        if (this._tcp != null) {
-            TcpClient tcp = (TcpClient)this._tcp;
-            try { tcp.Dispose(); } catch (Exception e) { /* swallow */ }
-            this._tcp = null;
+        if (this._owner != null) {
+            try { this._owner.Dispose(); } catch (Exception e) { /* swallow */ }
+            this._owner = null;
         }
     }
 

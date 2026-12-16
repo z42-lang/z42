@@ -110,9 +110,9 @@ void test_compressed_text_frame_round_trip_via_paired_stream() {
     var conn = new WebSocketConnection(null, pipe);
     conn.SetPermessageDeflate(true);
     string msg = "Hello, deflate compression world! Hello, deflate compression world!";
-    conn.SendText(msg);
+    sync conn.SendText(msg);
     // Read the frame back via the same pipe.
-    _DecodedFrame f = _FrameCodec.ReadFrame(pipe);
+    _DecodedFrame f = sync _FrameCodec.ReadFrame(pipe);
     Assert.True(f.Rsv1);
     Assert.Equal(_FrameCodec.OpText, f.Opcode);
     // Manually inflate the payload (append 00 00 FF FF + Deflate.Decompress).
@@ -135,8 +135,8 @@ void test_compressed_binary_frame_round_trip() {
     byte[] msg = new byte[256];
     int i = 0;
     while (i < 256) { msg[i] = (byte)(i & 0xFF); i = i + 1; }
-    conn.SendBinary(msg, msg.Length);
-    _DecodedFrame f = _FrameCodec.ReadFrame(pipe);
+    sync conn.SendBinary(msg, msg.Length);
+    _DecodedFrame f = sync _FrameCodec.ReadFrame(pipe);
     Assert.True(f.Rsv1);
     Assert.Equal(_FrameCodec.OpBinary, f.Opcode);
     byte[] withTail = new byte[f.Payload.Length + 4];
@@ -160,8 +160,8 @@ void test_deflate_disabled_sends_uncompressed_frame() {
     var pipe = new _PairedStream();
     var conn = new WebSocketConnection(null, pipe);
     // Default: permessage-deflate off.
-    conn.SendText("plain");
-    _DecodedFrame f = _FrameCodec.ReadFrame(pipe);
+    sync conn.SendText("plain");
+    _DecodedFrame f = sync _FrameCodec.ReadFrame(pipe);
     Assert.True(!f.Rsv1);
     Assert.Equal("plain", Utf8.GetString(f.Payload));
 }
@@ -179,7 +179,7 @@ void test_inbound_rsv1_frame_is_decompressed_when_deflate_enabled() {
     var senderPipe = new _PairedStream();
     var sender = new WebSocketConnection(null, senderPipe);
     sender.SetPermessageDeflate(true);
-    sender.SendText(plain);
+    sync sender.SendText(plain);
     // senderPipe now holds the framed bytes; pipe them into the receiver.
     byte[] frameBuf = new byte[senderPipe.Length()];
     int got = senderPipe.Read(frameBuf, 0, frameBuf.Length);
@@ -187,12 +187,12 @@ void test_inbound_rsv1_frame_is_decompressed_when_deflate_enabled() {
     var recvPipe = new _PairedStream();
     var encoded = new _PairedStream();
     encoded.Write(frameBuf, 0, frameBuf.Length);
-    byte[] compressed = _FrameCodec.ReadFrame(encoded).Payload;
+    byte[] compressed = (sync _FrameCodec.ReadFrame(encoded)).Payload;
     byte[] masked = _FrameCodec.EncodeFrameRsv1(_FrameCodec.OpText, compressed, compressed.Length, new byte[]{1,2,3,4});
     recvPipe.Write(masked, 0, masked.Length);
     var receiver = new WebSocketConnection(null, recvPipe);
     receiver.SetPermessageDeflate(true);
-    WebSocketMessage msg = receiver.Receive();
+    WebSocketMessage msg = sync receiver.Receive();
     Assert.Equal(WebSocketMessageType.Text, msg.MessageType);
     Assert.Equal(plain, Utf8.GetString(msg.Buffer));
 }
@@ -207,7 +207,7 @@ void test_inbound_rsv1_frame_rejected_when_deflate_disabled() {
     var conn = new WebSocketConnection(null, pipe);
     // Deflate NOT enabled — must reject.
     bool threw = false;
-    try { conn.Receive(); }
+    try { sync conn.Receive(); }
     catch (WebSocketProtocolException) { threw = true; }
     Assert.True(threw);
 }
@@ -224,8 +224,8 @@ void test_deflate_compresses_repetitive_payload() {
     int i = 0;
     while (i < 1024) { repeating[i] = 'a'; i = i + 1; }
     string msg = String.FromChars(repeating);
-    conn.SendText(msg);
-    _DecodedFrame f = _FrameCodec.ReadFrame(pipe);
+    sync conn.SendText(msg);
+    _DecodedFrame f = sync _FrameCodec.ReadFrame(pipe);
     Assert.True(f.Rsv1);
     // Compressed payload should be MUCH smaller than 1024 (deflate
     // handles runs trivially — typical < 20 bytes).
@@ -238,7 +238,7 @@ void test_server_requires_mask_and_bounds_frame_before_payload_read() {
     byte[] unmasked = _FrameCodec.EncodeServerFrame(_FrameCodec.OpText, new byte[0], 0);
     pipe.Write(unmasked, 0, unmasked.Length);
     bool rejected = false;
-    try { new WebSocketConnection(null, pipe).Receive(); }
+    try { sync new WebSocketConnection(null, pipe).Receive(); }
     catch (WebSocketProtocolException) { rejected = true; }
     Assert.True(rejected);
 
@@ -246,7 +246,7 @@ void test_server_requires_mask_and_bounds_frame_before_payload_read() {
     byte[] masked = _FrameCodec.EncodeFrame(_FrameCodec.OpText, new byte[128], 128, new byte[4]);
     limited.Write(masked, 0, masked.Length);
     rejected = false;
-    try { new WebSocketConnection(null, limited).Receive(127); }
+    try { sync new WebSocketConnection(null, limited).Receive(127); }
     catch (WebSocketProtocolException) { rejected = true; }
     Assert.True(rejected);
     Assert.Equal(4L, limited.Position());

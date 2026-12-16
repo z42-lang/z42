@@ -15,16 +15,16 @@ void test_disabled_by_default() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             var resp = new HttpResponse(302, "Found", new HttpHeaders(), new byte[0]);
             resp.Headers.Set("Location", "/elsewhere");
-            ctx.Send(resp);
+            sync ctx.Send(resp);
         });
     });
 
     // Default: no follow → client returns the 302 as-is.
     var client = new HttpClient();
-    HttpResponse r = client.Get(url);
+    HttpResponse r = sync client.Get(url);
     Assert.Equal(302, r.StatusCode);
     Assert.Equal("/elsewhere", r.Headers.Get("Location"));
 
@@ -41,23 +41,23 @@ void test_302_follows_to_new_path() {
 
     Thread srv = Thread.Start(() => {
         // Hop 1: 302 → /target
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             Assert.Equal("/start", ctx.Request.Url);
             var resp = new HttpResponse(302, "Found", new HttpHeaders(), new byte[0]);
             resp.Headers.Set("Location", "/target");
-            ctx.Send(resp);
+            sync ctx.Send(resp);
         });
         // Hop 2: 200 at /target
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             Assert.Equal("/target", ctx.Request.Url);
             Assert.Equal("GET", ctx.Request.Method);
-            ctx.SendText(200, "arrived");
+            sync ctx.SendText(200, "arrived");
         });
     });
 
     var client = new HttpClient();
     client.SetMaxRedirects(5);
-    HttpResponse r = client.Get(base_ + "/start");
+    HttpResponse r = sync client.Get(base_ + "/start");
     Assert.Equal(200, r.StatusCode);
     Assert.Equal("arrived", r.BodyAsString());
 
@@ -74,26 +74,26 @@ void test_303_switches_post_to_get_and_drops_body() {
 
     Thread srv = Thread.Start(() => {
         // Hop 1: POST → 303
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             Assert.Equal("POST", ctx.Request.Method);
             Assert.True(ctx.Request.Body.Length > 0);
             var resp = new HttpResponse(303, "See Other", new HttpHeaders(), new byte[0]);
             resp.Headers.Set("Location", "/result");
-            ctx.Send(resp);
+            sync ctx.Send(resp);
         });
         // Hop 2: GET (method switched per RFC 7231 §6.4.4)
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             Assert.Equal("GET", ctx.Request.Method);
             // Body should be empty (303 strips body)
             bool hasBody = ctx.Request.Body != null && ctx.Request.Body.Length > 0;
             Assert.False(hasBody);
-            ctx.SendText(200, "post-result");
+            sync ctx.SendText(200, "post-result");
         });
     });
 
     var client = new HttpClient();
     client.SetMaxRedirects(5);
-    HttpResponse r = client.PostString(base_ + "/create", "{\"data\":1}", "application/json");
+    HttpResponse r = sync client.PostString(base_ + "/create", "{\"data\":1}", "application/json");
     Assert.Equal(200, r.StatusCode);
     Assert.Equal("post-result", r.BodyAsString());
 
@@ -111,23 +111,23 @@ void test_307_preserves_method_and_body() {
 
     Thread srv = Thread.Start(() => {
         // Hop 1: POST → 307
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             Assert.Equal("POST", ctx.Request.Method);
             var resp = new HttpResponse(307, "Temporary Redirect", new HttpHeaders(), new byte[0]);
             resp.Headers.Set("Location", "/keep");
-            ctx.Send(resp);
+            sync ctx.Send(resp);
         });
         // Hop 2: POST preserved + body preserved
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             Assert.Equal("POST", ctx.Request.Method);
             string echo = Utf8.GetString(ctx.Request.Body);
-            ctx.SendText(200, "echo:" + echo);
+            sync ctx.SendText(200, "echo:" + echo);
         });
     });
 
     var client = new HttpClient();
     client.SetMaxRedirects(5);
-    HttpResponse r = client.PostString(base_ + "/", sentBody, "text/plain");
+    HttpResponse r = sync client.PostString(base_ + "/", sentBody, "text/plain");
     Assert.Equal("echo:" + sentBody, r.BodyAsString());
 
     server.Stop();
@@ -141,13 +141,13 @@ void test_redirect_loop_exceeds_max_throws() {
     int port = server.LocalPort();
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/loop";
 
-    // Use ServeThreaded so server keeps responding to infinite redirect loop
+    // Use Serve so server keeps responding to infinite redirect loop
     // until client gives up; Stop() then exits the accept loop.
     Thread srv = Thread.Start(() => {
-        server.ServeThreaded((HttpServerContext ctx) => {
+        sync server.Serve((HttpServerContext ctx) => {
             var resp = new HttpResponse(302, "Found", new HttpHeaders(), new byte[0]);
             resp.Headers.Set("Location", "/loop");
-            ctx.Send(resp);
+            sync ctx.Send(resp);
         });
     });
 
@@ -155,7 +155,7 @@ void test_redirect_loop_exceeds_max_throws() {
     client.SetMaxRedirects(3);
     bool threw = false;
     try {
-        client.Get(url);
+        sync client.Get(url);
     } catch (HttpException e) {
         threw = true;
     }
@@ -174,20 +174,20 @@ void test_absolute_url_redirect() {
     string base_ = "http://127.0.0.1:" + Int32.ToString(port);
 
     Thread srv = Thread.Start(() => {
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             var resp = new HttpResponse(302, "Found", new HttpHeaders(), new byte[0]);
             resp.Headers.Set("Location", base_ + "/after");
-            ctx.Send(resp);
+            sync ctx.Send(resp);
         });
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             Assert.Equal("/after", ctx.Request.Url);
-            ctx.SendText(200, "ok");
+            sync ctx.SendText(200, "ok");
         });
     });
 
     var client = new HttpClient();
     client.SetMaxRedirects(5);
-    HttpResponse r = client.Get(base_ + "/before");
+    HttpResponse r = sync client.Get(base_ + "/before");
     Assert.Equal("ok", r.BodyAsString());
 
     server.Stop();
@@ -202,16 +202,16 @@ void test_302_without_location_returns_as_is() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             // 302 without Location — can't follow; client returns as-is.
             var resp = new HttpResponse(302, "Found", new HttpHeaders(), new byte[0]);
-            ctx.Send(resp);
+            sync ctx.Send(resp);
         });
     });
 
     var client = new HttpClient();
     client.SetMaxRedirects(5);
-    HttpResponse r = client.Get(url);
+    HttpResponse r = sync client.Get(url);
     Assert.Equal(302, r.StatusCode);
 
     server.Stop();
@@ -228,29 +228,29 @@ void test_relative_then_cross_port_redirect_rebuilds_request_headers() {
     string destination = "127.0.0.1:" + Int32.ToString(target.LocalPort());
 
     Thread srv = Thread.Start(() => {
-        source.HandleNext((HttpServerContext ctx) => {
+        sync source.HandleNext((HttpServerContext ctx) => {
             Assert.Equal("/dir/start?old=1", ctx.Request.Url);
             Assert.Equal("manual=1", ctx.Request.Headers.Get("Cookie"));
             var resp = new HttpResponse(308, "Permanent Redirect", new HttpHeaders(), new byte[0]);
             resp.Headers.Set("Location", "step?new=2");
-            ctx.Send(resp);
+            sync ctx.Send(resp);
         });
-        source.HandleNext((HttpServerContext ctx) => {
+        sync source.HandleNext((HttpServerContext ctx) => {
             Assert.Equal("/dir/step?new=2", ctx.Request.Url);
             Assert.Equal("POST", ctx.Request.Method);
             Assert.Equal("data", Utf8.GetString(ctx.Request.Body));
             Assert.False(ctx.Request.Headers.Contains("Cookie"));
             var resp = new HttpResponse(303, "See Other", new HttpHeaders(), new byte[0]);
             resp.Headers.Set("Location", "http://" + destination + "/done");
-            ctx.Send(resp);
+            sync ctx.Send(resp);
         });
-        target.HandleNext((HttpServerContext ctx) => {
+        sync target.HandleNext((HttpServerContext ctx) => {
             Assert.Equal("/done", ctx.Request.Url);
             Assert.Equal("GET", ctx.Request.Method);
             Assert.Equal(destination, ctx.Request.Headers.Get("Host"));
             Assert.Equal("abc", ctx.Request.Headers.Get("X-Flow"));
             Assert.False(ctx.Request.Headers.Contains("Content-Length"));
-            ctx.SendText(200, "done");
+            sync ctx.SendText(200, "done");
         });
     });
 
@@ -261,7 +261,7 @@ void test_relative_then_cross_port_redirect_rebuilds_request_headers() {
     req.SetHeader("Cookie", "manual=1").SetHeader("X-Flow", "abc");
     req.SetBody(Utf8.GetBytes("data"));
     try {
-        Assert.Equal("done", client.Send(req).BodyAsString());
+        Assert.Equal("done", (sync client.Send(req)).BodyAsString());
     } finally {
         client.Dispose();
         source.Stop();

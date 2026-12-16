@@ -7,16 +7,16 @@ using Std.Encoding;
 using Std.Random;
 using Std.Net.Sockets;
 
-/// RFC 6455 WebSocket 客户端（纯脚本，基于 TcpClient）；只支持 ws://。
+/// 异步 RFC 6455 WebSocket 客户端（纯脚本，基于非阻塞 TCP / TLS）；支持 `ws://` 与 `wss://`。
 public class WebSocketClient : IDisposable {
-    private TcpClient     _tcp;
-    private NetworkStream _stream;
-    private int           _state;
-    private Random        _rng;
+    private IDisposable _owner;
+    private Stream      _stream;
+    private int         _state;
+    private Random      _rng;
 
     /// 构造未连接的客户端（初始状态为 Closed）。
     public WebSocketClient() {
-        this._tcp    = null;
+        this._owner  = null;
         this._stream = null;
         this._state  = WebSocketState.Closed;
         this._rng    = new Random();
@@ -27,128 +27,107 @@ public class WebSocketClient : IDisposable {
         return this._state;
     }
 
-    /// 建立 WebSocket 连接；URL 必须是 `ws://host[:port][/path]`。
-    ///
-    /// `wss://` 抛 `NotSupportedException`。
-    public void Connect(string url) {
+    /// 异步建立 WebSocket 连接；支持 `ws://host[:port][/path]` 与 `wss://host[:port][/path]`。
+    public async void Connect(string url) {
         if (this._state != WebSocketState.Closed) {
             throw new InvalidOperationException("WebSocketClient already connected");
         }
         this._state = WebSocketState.Connecting;
-
-        // ── Parse URL (ws:// minimal subset; HttpUrl is http-only)
         _WsUrl parsed = WebSocketClient._parseWsUrl(url);
-        string host = parsed.Host;
-        int    port = parsed.Port;
-        string pathQuery = parsed.PathQuery;
+        IDisposable owner = null;
+        Stream rawStream = null;
+        try {
+            if (parsed.IsTls) {
+                var tls = new TlsClient();
+                owner = tls;
+                await tls.Connect(parsed.Host, parsed.Port, 0);
+                rawStream = tls.GetStream();
+            } else {
+                var tcp = new TcpClient();
+                owner = tcp;
+                await tcp.Connect(parsed.Host, parsed.Port);
+                rawStream = tcp.GetStream();
+            }
+            var buffered = new BufferedStream(rawStream, 4096);
+            this._owner  = owner;
+            this._stream = buffered;
 
-        // ── TCP connect
-        var tcp = new TcpClient();
-        tcp.Connect(host, port);
-        var stream = tcp.GetStream();
-        this._tcp    = tcp;
-        this._stream = stream;
-
-        // ── Send Upgrade request
-        string key = WebSocketClient._randomKey(this._rng);
-        string hostHeader = host;
-        if (port != 80) hostHeader = host + ":" + Int32.ToString(port);
-        string req = "GET " + pathQuery + " HTTP/1.1\r\n"
-            + "Host: " + hostHeader + "\r\n"
-            + "Upgrade: websocket\r\n"
-            + "Connection: Upgrade\r\n"
-            + "Sec-WebSocket-Key: " + key + "\r\n"
-            + "Sec-WebSocket-Version: 13\r\n"
-            + "User-Agent: z42-ws/0.1\r\n"
-            + "\r\n";
-        byte[] reqBytes = Utf8.GetBytes(req);
-        stream.Write(reqBytes, 0, reqBytes.Length);
-
-        // ── 读响应：必须是 101 Switching Protocols + Upgrade: websocket，
-        //    Sec-WebSocket-Accept 按 RFC 6455 §4.2.2 校验。
-        WebSocketClient._verifyHandshakeResponse(stream, key);
-
-        this._state = WebSocketState.Open;
+            string key = WebSocketClient._randomKey(this._rng);
+            int defaultPort = parsed.IsTls ? 443 : 80;
+            string hostHeader = parsed.Port != defaultPort
+                ? parsed.Host + ":" + Int32.ToString(parsed.Port)
+                : parsed.Host;
+            string req = "GET " + parsed.PathQuery + " HTTP/1.1\r\n"
+                + "Host: " + hostHeader + "\r\n"
+                + "Upgrade: websocket\r\n"
+                + "Connection: Upgrade\r\n"
+                + "Sec-WebSocket-Key: " + key + "\r\n"
+                + "Sec-WebSocket-Version: 13\r\n"
+                + "User-Agent: z42-ws/0.1\r\n"
+                + "\r\n";
+            byte[] reqBytes = Utf8.GetBytes(req);
+            await buffered.Write(reqBytes, 0, reqBytes.Length);
+            await buffered.Flush();
+            await WebSocketClient._verifyHandshakeResponse(buffered, key);
+            this._state = WebSocketState.Open;
+        } catch (Exception e) {
+            this.Dispose();
+            throw e;
+        }
     }
 
-    /// 发送 UTF-8 文本消息（单帧，FIN=1）。
-    public void SendText(string text) {
+    /// 异步发送 UTF-8 文本消息（单帧，FIN=1）。
+    public async void SendText(string text) {
         this._ensureOpen();
         byte[] payload = Utf8.GetBytes(text);
-        this._sendFrame(_FrameCodec.OpText, payload, payload.Length);
+        await this._sendFrame(_FrameCodec.OpText, payload, payload.Length);
     }
 
-    /// 发送二进制消息；`length` 允许传 `data[0..length]` 切片。
-    public void SendBinary(byte[] data, int length) {
+    /// 异步发送二进制消息；`length` 允许传 `data[0..length]` 切片。
+    public async void SendBinary(byte[] data, int length) {
         this._ensureOpen();
-        this._sendFrame(_FrameCodec.OpBinary, data, length);
+        await this._sendFrame(_FrameCodec.OpBinary, data, length);
     }
 
-    /// 发送主动 ping；服务端应以 pong 回复（在本客户端的 Receive 里自动处理）。
-    public void SendPing(byte[] payload, int length) {
+    /// 异步发送主动 ping；服务端应以 pong 回复（在本客户端的 Receive 里自动处理）。
+    public async void SendPing(byte[] payload, int length) {
         this._ensureOpen();
-        this._sendFrame(_FrameCodec.OpPing, payload, length);
+        await this._sendFrame(_FrameCodec.OpPing, payload, length);
     }
 
-    /// 阻塞直到收到文本 / 二进制 / 关闭消息；服务端 Ping 自动回 Pong，Pong 静默丢弃。
-    public WebSocketMessage Receive() {
+    /// 异步等待直到收到文本 / 二进制 / 关闭消息；服务端 Ping 自动回 Pong，Pong 静默丢弃。
+    public async WebSocketMessage Receive() {
         if (this._state == WebSocketState.Closed) {
             throw new InvalidOperationException("WebSocketClient is closed");
         }
-        // Accumulate fragmented frames (RFC §5.4). v0: single message at a
-        // time; multi-frame messages get assembled here.
         List<byte[]> fragments = null;
         long payloadLength = 0L;
         int messageOpcode = -1;
         while (true) {
-            _DecodedFrame frame = _FrameCodec.ReadFrame(this._stream);
+            _DecodedFrame frame = await _FrameCodec.ReadFrame(this._stream);
             if (frame.Opcode == _FrameCodec.OpPing) {
-                // Auto-Pong the same payload back. Control frames cannot be
-                // fragmented (RFC §5.4) — frame.Fin must be true here.
-                this._sendFrame(_FrameCodec.OpPong, frame.Payload, frame.Payload.Length);
+                await this._sendFrame(_FrameCodec.OpPong, frame.Payload, frame.Payload.Length);
                 continue;
             }
             if (frame.Opcode == _FrameCodec.OpPong) {
-                // Drop — application doesn't care about pong (heartbeat path).
                 continue;
             }
             if (frame.Opcode == _FrameCodec.OpClose) {
-                // Server-initiated close. Reply with close (echo or empty)
-                // if we haven't already, then transition to Closed.
                 if (this._state == WebSocketState.Open) {
-                    this._sendFrame(_FrameCodec.OpClose, frame.Payload, frame.Payload.Length);
+                    await this._sendFrame(_FrameCodec.OpClose, frame.Payload, frame.Payload.Length);
                 }
                 this._state = WebSocketState.Closed;
                 return new WebSocketMessage(WebSocketMessageType.Close, frame.Payload);
             }
-            // Data frame (text / binary / continuation).
-            if (frame.Opcode == _FrameCodec.OpText || frame.Opcode == _FrameCodec.OpBinary) {
-                if (messageOpcode != -1) {
-                    throw new WebSocketProtocolException(
-                        "new data frame mid-fragmented-message (expected continuation, got opcode "
-                        + Int32.ToString(frame.Opcode) + ")");
-                }
-                messageOpcode = frame.Opcode;
-            } else if (frame.Opcode == _FrameCodec.OpContinuation) {
-                if (messageOpcode == -1) {
-                    throw new WebSocketProtocolException(
-                        "continuation frame without initial data frame");
-                }
-            } else {
-                throw new WebSocketProtocolException(
-                    "unknown opcode: " + Int32.ToString(frame.Opcode));
-            }
+            messageOpcode = WebSocketClient._validateDataOpcode(frame.Opcode, messageOpcode);
             payloadLength = payloadLength + (long)frame.Payload.Length;
             if (payloadLength > 2147483647L) {
                 throw new OverflowException("WebSocket message is too large for a byte array");
             }
             if (frame.Fin) {
-                int messageType;
-                if (messageOpcode == _FrameCodec.OpText) {
-                    messageType = WebSocketMessageType.Text;
-                } else {
-                    messageType = WebSocketMessageType.Binary;
-                }
+                int messageType = messageOpcode == _FrameCodec.OpText
+                    ? WebSocketMessageType.Text
+                    : WebSocketMessageType.Binary;
                 byte[] body = WebSocketClient._assembleFragments(fragments, frame.Payload, (int)payloadLength);
                 return new WebSocketMessage(messageType, body);
             }
@@ -157,39 +136,52 @@ public class WebSocketClient : IDisposable {
                 fragments.Add(frame.Payload);
             }
         }
-        // Unreachable.
         throw new WebSocketProtocolException("receive loop terminated unexpectedly");
     }
 
-    /// 以状态码（1000 = 正常关闭）和可选 reason 文本关闭连接。
-    public void Close(int statusCode, string reason) {
+    static int _validateDataOpcode(int opcode, int messageOpcode) {
+        if (opcode == _FrameCodec.OpText || opcode == _FrameCodec.OpBinary) {
+            if (messageOpcode != -1) {
+                throw new WebSocketProtocolException(
+                    "new data frame mid-fragmented-message (expected continuation, got opcode "
+                    + Int32.ToString(opcode) + ")");
+            }
+            return opcode;
+        }
+        if (opcode == _FrameCodec.OpContinuation) {
+            if (messageOpcode == -1) {
+                throw new WebSocketProtocolException(
+                    "continuation frame without initial data frame");
+            }
+            return messageOpcode;
+        }
+        throw new WebSocketProtocolException("unknown opcode: " + Int32.ToString(opcode));
+    }
+
+    /// 异步以状态码（1000 = 正常关闭）和可选 reason 文本关闭连接。
+    public async void Close(int statusCode, string reason) {
         if (this._state == WebSocketState.Closed) return;
-        // Close payload: 2-byte BE status + UTF-8 reason
         byte[] reasonBytes = Utf8.GetBytes(reason);
         byte[] payload = new byte[2 + reasonBytes.Length];
         payload[0] = (byte)((statusCode >> 8) & 0xFF);
         payload[1] = (byte)(statusCode & 0xFF);
-        int i = 0;
-        while (i < reasonBytes.Length) {
-            payload[2 + i] = reasonBytes[i];
-            i = i + 1;
+        if (reasonBytes.Length > 0) {
+            Array.CopyRange(reasonBytes, 0, payload, 2, reasonBytes.Length);
         }
         try {
-            this._sendFrame(_FrameCodec.OpClose, payload, payload.Length);
+            await this._sendFrame(_FrameCodec.OpClose, payload, payload.Length);
         } catch (Exception e) {
             // Swallow — connection may already be torn down.
         }
         this._state = WebSocketState.CloseSent;
-        // Don't wait for server's close ack — caller can drive `Receive` if
-        // they want the close-ack message. Drop the TCP socket either way.
         this.Dispose();
     }
 
-    /// 立即断开 TCP 连接（不做优雅关闭）；幂等。
+    /// 立即断开底层连接（不做优雅关闭）；幂等。
     public void Dispose() {
-        if (this._tcp != null) {
-            this._tcp.Dispose();
-            this._tcp = null;
+        if (this._owner != null) {
+            this._owner.Dispose();
+            this._owner  = null;
             this._stream = null;
         }
         this._state = WebSocketState.Closed;
@@ -203,10 +195,11 @@ public class WebSocketClient : IDisposable {
         }
     }
 
-    private void _sendFrame(int opcode, byte[] payload, int length) {
+    private async void _sendFrame(int opcode, byte[] payload, int length) {
         byte[] mask = WebSocketClient._randomMask(this._rng);
         byte[] frame = _FrameCodec.EncodeFrame(opcode, payload, length, mask);
-        this._stream.Write(frame, 0, frame.Length);
+        await this._stream.Write(frame, 0, frame.Length);
+        await this._stream.Flush();
     }
 
     // ── URL parsing ──────────────────────────────────────────────────────
@@ -217,17 +210,13 @@ public class WebSocketClient : IDisposable {
             throw new FormatException("WebSocketClient: missing '://' in URL '" + url + "'");
         }
         string sch = WebSocketClient._substring(url, 0, sep).ToLower();
-        if (sch == "wss") {
-            throw new NotSupportedException(
-                "wss:// not supported in z42.net v0; needs add-z42-net-tls follow-up");
-        }
-        if (sch != "ws") {
-            throw new FormatException("WebSocketClient: only ws:// supported, got '" + sch + "'");
+        bool isTls = sch == "wss";
+        if (!isTls && sch != "ws") {
+            throw new FormatException("WebSocketClient: only ws:// and wss:// supported, got '" + sch + "'");
         }
         int authStart = sep + 3;
         int pathStart = WebSocketClient._indexOfAnyAfter(url, '/', '?', authStart);
-        int authEnd;
-        if (pathStart < 0) { authEnd = url.Length; } else { authEnd = pathStart; }
+        int authEnd = pathStart < 0 ? url.Length : pathStart;
         string auth = WebSocketClient._substring(url, authStart, authEnd);
         if (auth.Length == 0) {
             throw new FormatException("WebSocketClient: empty authority");
@@ -237,7 +226,7 @@ public class WebSocketClient : IDisposable {
         int colonAt = WebSocketClient._indexOf(auth, ":", 0);
         if (colonAt < 0) {
             host = auth;
-            port = 80;
+            port = isTls ? 443 : 80;
         } else {
             host = WebSocketClient._substring(auth, 0, colonAt);
             string portStr = WebSocketClient._substring(auth, colonAt + 1, auth.Length);
@@ -250,24 +239,16 @@ public class WebSocketClient : IDisposable {
                 throw new FormatException("WebSocketClient: port out of range: " + Int32.ToString(port));
             }
         }
-        string pathQuery;
-        if (pathStart < 0) {
-            pathQuery = "/";
-        } else {
-            pathQuery = WebSocketClient._substring(url, pathStart, url.Length);
-            if (pathQuery.Length == 0) pathQuery = "/";
-        }
-        return new _WsUrl(host, port, pathQuery);
+        string pathQuery = pathStart < 0 ? "/" : WebSocketClient._substring(url, pathStart, url.Length);
+        if (pathQuery.Length == 0) pathQuery = "/";
+        return new _WsUrl(host, port, pathQuery, isTls);
     }
 
     // ── Handshake response verification ──────────────────────────────────
 
-    static void _verifyHandshakeResponse(Stream stream, string clientKey) {
-        // Read status line + headers via a simple line reader. Reusing the
-        // HTTP module's reader would create a cross-module dependency; we
-        // re-implement minimal line reader inline (`_WsLineReader` below).
+    static async void _verifyHandshakeResponse(Stream stream, string clientKey) {
         var lr = new _WsLineReader(stream);
-        string statusLine = lr.ReadLine();
+        string statusLine = await lr.ReadLine();
         if (statusLine == null) {
             throw new WebSocketProtocolException("handshake: EOF reading status line");
         }
@@ -279,7 +260,7 @@ public class WebSocketClient : IDisposable {
         bool seenUpgrade  = false;
         string acceptHdr  = null;
         while (true) {
-            string line = lr.ReadLine();
+            string line = await lr.ReadLine();
             if (line == null) {
                 throw new WebSocketProtocolException("handshake: EOF in headers");
             }
@@ -300,8 +281,6 @@ public class WebSocketClient : IDisposable {
             throw new WebSocketProtocolException(
                 "handshake: missing 'Upgrade: websocket' response header");
         }
-        // Sec-WebSocket-Accept validation per RFC 6455 §4.2.2.
-        // base64(SHA-1(clientKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")).
         if (acceptHdr == null) {
             throw new WebSocketProtocolException(
                 "handshake: missing 'Sec-WebSocket-Accept' response header");
@@ -314,7 +293,6 @@ public class WebSocketClient : IDisposable {
         }
     }
 
-    // 按 RFC 6455 §4.2.2 计算给定 Sec-WebSocket-Key 对应的期望 Sec-WebSocket-Accept。
     static string _computeExpectedAccept(string clientKey) {
         string magic = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
         string combined = clientKey + magic;
@@ -323,7 +301,6 @@ public class WebSocketClient : IDisposable {
     }
 
     static string _randomKey(Random rng) {
-        // 16 random bytes → base64. Generates a fresh value per Connect call.
         byte[] keyBytes = new byte[16];
         int i = 0;
         while (i < 16) {
@@ -425,33 +402,34 @@ public class WebSocketClient : IDisposable {
     }
 }
 
-/// ws:// URL 的解析结果（内部值载体）——z42 无 out 参数 / 元组，用三字段记录。
+/// ws:// 与 wss:// URL 的解析结果（内部值载体）。
 public class _WsUrl {
     /// 主机名（不含端口）。
     public string Host;
-    /// 端口；URL 省略时为 80。
+    /// 端口；URL 省略时 ws 为 80、wss 为 443。
     public int    Port;
     /// 路径 + 查询串（含开头 `/`；URL 无路径部分时为 `/`）。
     public string PathQuery;
+    /// 是否为 `wss://`（TLS）。
+    public bool   IsTls;
 
-    /// 装配三个解析字段。
-    public _WsUrl(string host, int port, string pathQuery) {
+    /// 装配四个解析字段。
+    public _WsUrl(string host, int port, string pathQuery, bool isTls) {
         this.Host      = host;
         this.Port      = port;
         this.PathQuery = pathQuery;
+        this.IsTls     = isTls;
     }
 }
 
-/// 内部行读取器（HttpClient._LineReader 的极简内联版，避免 Http ↔ WebSockets 交叉耦合）。
-///
-/// 逐字节读保证不越过 \r\n\r\n 头边界多读——避免把 101 响应之后的首帧字节吸进私有缓冲。
+/// 内部异步行读取器；运行在 `BufferedStream` 之上，避免逐字节系统调用且不越过头边界丢帧。
 public class _WsLineReader {
     private Stream _stream;
     private byte[] _one;
     private char[] _line;
     private int    _lineLen;
 
-    /// 基于 `stream` 逐字节读行。
+    /// 基于 `stream`（建议为 `BufferedStream`）异步读行。
     public _WsLineReader(Stream stream) {
         this._stream   = stream;
         this._one      = new byte[1];
@@ -459,12 +437,12 @@ public class _WsLineReader {
         this._lineLen  = 0;
     }
 
-    /// 读一行（不含行尾 CRLF/LF）；EOF 无字节返回 null，裸 CR 不单独结束行。
-    public string ReadLine() {
+    /// 异步读一行（不含行尾 CRLF/LF）；EOF 无字节返回 null，裸 CR 不单独结束行。
+    public async string ReadLine() {
         this._lineLen = 0;
         bool any = false;
         while (true) {
-            int got = sync this._stream.Read(this._one, 0, 1);
+            int got = await this._stream.Read(this._one, 0, 1);
             if (got <= 0) {
                 if (!any) return null;
                 return this._finish();
@@ -475,17 +453,8 @@ public class _WsLineReader {
                 return this._finish();
             }
             if (b == 13) {
-                // Peek next byte — if it's \n, consume it (CRLF); otherwise
-                // we've already read past it but RFC 7230 only allows CRLF
-                // line terminators in HTTP, so a bare CR is malformed. Read
-                // it anyway to maintain stream position; downstream parser
-                // will reject the malformed line. (We can't put it back.)
-                int got2 = sync this._stream.Read(this._one, 0, 1);
+                int got2 = await this._stream.Read(this._one, 0, 1);
                 if (got2 > 0 && (int)this._one[0] != 10) {
-                    // Bare CR followed by non-LF — append both as-if literal
-                    // (downstream header parser will treat malformed line as
-                    // skippable). Buffer the next byte into the line so it's
-                    // not lost.
                     this._appendChar((char)b);
                     this._appendChar((char)(int)this._one[0]);
                     continue;
@@ -501,8 +470,7 @@ public class _WsLineReader {
         if (this._lineLen >= 16384) { throw new WebSocketProtocolException("handshake line too long"); }
         if (this._lineLen == this._line.Length) {
             char[] grown = new char[this._line.Length * 2];
-            int i = 0;
-            while (i < this._lineLen) { grown[i] = this._line[i]; i = i + 1; }
+            Array.CopyRange(this._line, 0, grown, 0, this._lineLen);
             this._line = grown;
         }
         this._line[this._lineLen] = c;
@@ -511,11 +479,7 @@ public class _WsLineReader {
 
     private string _finish() {
         char[] chars = new char[this._lineLen];
-        int i = 0;
-        while (i < this._lineLen) {
-            chars[i] = this._line[i];
-            i = i + 1;
-        }
+        if (this._lineLen > 0) { Array.CopyRange(this._line, 0, chars, 0, this._lineLen); }
         return String.FromChars(chars);
     }
 }

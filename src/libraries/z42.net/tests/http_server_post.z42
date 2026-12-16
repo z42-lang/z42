@@ -16,19 +16,19 @@ void test_handler_receives_post_body() {
     string sentBody = "Hello, server!";
 
     Thread srv = Thread.Start(() => {
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             Assert.Equal("POST", ctx.Request.Method);
             Assert.Equal("/echo", ctx.Request.Url);
             Assert.Equal("text/plain", ctx.Request.Headers.Get("Content-Type"));
             byte[] body = ctx.Request.Body;
             Assert.Equal(sentBody.Length, body.Length);
             // Echo body back as text.
-            ctx.SendBytes(200, "OK", body, "text/plain; charset=utf-8");
+            sync ctx.SendBytes(200, "OK", body, "text/plain; charset=utf-8");
         });
     });
 
     var client = new HttpClient();
-    HttpResponse r = client.PostString(url, sentBody, "text/plain");
+    HttpResponse r = sync client.PostString(url, sentBody, "text/plain");
     Assert.Equal(200, r.StatusCode);
     Assert.Equal(sentBody, r.BodyAsString());
 
@@ -45,16 +45,16 @@ void test_handler_receives_json_body() {
     string requestJson = "{\"name\":\"z42\",\"version\":1}";
 
     Thread srv = Thread.Start(() => {
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             Assert.Equal("application/json", ctx.Request.Headers.Get("Content-Type"));
             // Read body as string + echo with status 201.
             string s = Utf8.GetString(ctx.Request.Body);
-            ctx.SendJson(201, s);
+            sync ctx.SendJson(201, s);
         });
     });
 
     var client = new HttpClient();
-    HttpResponse r = client.PostString(url, requestJson, "application/json");
+    HttpResponse r = sync client.PostString(url, requestJson, "application/json");
     Assert.Equal(201, r.StatusCode);
     Assert.Equal("Created", r.ReasonPhrase);
     Assert.Equal(requestJson, r.BodyAsString());
@@ -71,16 +71,16 @@ void test_empty_get_request_no_body() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             // GET shouldn't have a body
             bool hasBody = ctx.Request.Body != null && ctx.Request.Body.Length > 0;
             Assert.False(hasBody);
-            ctx.SendStatus(200);
+            sync ctx.SendStatus(200);
         });
     });
 
     var client = new HttpClient();
-    HttpResponse r = client.Get(url);
+    HttpResponse r = sync client.Get(url);
     Assert.Equal(200, r.StatusCode);
 
     srv.Join();

@@ -20,14 +20,14 @@ internal sealed class RemoteWire {
         client.SetWriteTimeout(3000);
         client.SetNoDelay(true);
         this._stream = client.GetStream();
-        if (origin != "") { this._socket = WebSocketServer.Upgrade(client, origin); }
+        if (origin != "") { this._socket = sync WebSocketServer.Upgrade(client, origin); }
     }
 
     public void Send(string row) {
         if (row.ByteLength > 65536 || row.Contains("\n") || row.Contains("\r")) {
             throw new IOException("Invalid debug record");
         }
-        if (this._socket != null) { this._socket.SendText(row); return; }
+        if (this._socket != null) { sync this._socket.SendText(row); return; }
         string text = row + "\n";
         byte[] bytes = new byte[text.ByteLength];
         text.CopyUtf8To(0, bytes, 0, bytes.Length);
@@ -36,7 +36,7 @@ internal sealed class RemoteWire {
 
     public string Read() {
         if (this._socket != null) {
-            var message = this._socket.Receive(65536);
+            var message = sync this._socket.Receive(65536);
             if (!message.IsText()) { throw new IOException("Expected a debug text record"); }
             string text = message.AsString();
             if (text.Contains("\n") || text.Contains("\r")) { throw new IOException("Invalid record"); }

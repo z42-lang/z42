@@ -18,18 +18,18 @@ void test_auto_cookie_round_trip() {
 
     Thread srv = Thread.Start(() => {
         // Request 1: Set cookie
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             var resp = new HttpResponse(200, "OK", new HttpHeaders(), Utf8.GetBytes("logged in"));
             resp.Headers.Add("Set-Cookie", "session=abc123; Path=/; Max-Age=3600");
-            ctx.Send(resp);
+            sync ctx.Send(resp);
         });
         // Request 2: Echo Cookie header (should be auto-emitted by client)
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             string c = ctx.Request.Headers.Get("Cookie");
             string body;
             if (c == null) { body = "(none)"; }
             else { body = c; }
-            ctx.SendText(200, body);
+            sync ctx.SendText(200, body);
         });
     });
 
@@ -38,12 +38,12 @@ void test_auto_cookie_round_trip() {
     client.SetCookieJar(jar);
 
     // Step 1: login — Set-Cookie auto-ingested.
-    HttpResponse r1 = client.Get(base_ + "/login");
+    HttpResponse r1 = sync client.Get(base_ + "/login");
     Assert.Equal(200, r1.StatusCode);
     Assert.Equal(1, jar.LiveCount(0L));   // 1 cookie stored, ignoring expiry filter
 
     // Step 2: subsequent request — Cookie auto-emitted.
-    HttpResponse r2 = client.Get(base_ + "/me");
+    HttpResponse r2 = sync client.Get(base_ + "/me");
     Assert.Equal("session=abc123", r2.BodyAsString());
 
     server.Stop();
@@ -58,17 +58,17 @@ void test_no_jar_means_no_cookies_sent() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             string c = ctx.Request.Headers.Get("Cookie");
             string body;
             if (c == null) { body = "(none)"; }
             else { body = c; }
-            ctx.SendText(200, body);
+            sync ctx.SendText(200, body);
         });
     });
 
     var client = new HttpClient();   // No SetCookieJar
-    HttpResponse r = client.Get(url);
+    HttpResponse r = sync client.Get(url);
     Assert.Equal("(none)", r.BodyAsString());
 
     server.Stop();
@@ -83,8 +83,8 @@ void test_explicit_cookie_header_overrides_jar() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        server.HandleNext((HttpServerContext ctx) => {
-            ctx.SendText(200, ctx.Request.Headers.Get("Cookie"));
+        sync server.HandleNext((HttpServerContext ctx) => {
+            sync ctx.SendText(200, ctx.Request.Headers.Get("Cookie"));
         });
     });
 
@@ -99,7 +99,7 @@ void test_explicit_cookie_header_overrides_jar() {
     // User sets Cookie manually → that wins; jar isn't consulted.
     var req = new HttpRequest(HttpMethod.Get, url);
     req.SetHeader("Cookie", "user-set=yes");
-    HttpResponse r = client.Send(req);
+    HttpResponse r = sync client.Send(req);
     Assert.Equal("user-set=yes", r.BodyAsString());
 
     server.Stop();

@@ -61,7 +61,7 @@ static string _completeHandshake(NetworkStream s) {
     byte[] buf = new byte[4096];
     int total = 0;
     while (true) {
-        int got = s.Read(buf, total, buf.Length - total);
+        int got = sync s.Read(buf, total, buf.Length - total);
         if (got == 0) break;
         total = total + got;
         if (total >= 4
@@ -79,7 +79,7 @@ static string _completeHandshake(NetworkStream s) {
         + "Sec-WebSocket-Accept: " + accept + "\r\n"
         + "\r\n";
     byte[] rb = Utf8.GetBytes(resp);
-    s.Write(rb, 0, rb.Length);
+    sync s.Write(rb, 0, rb.Length);
     return accept;
 }
 
@@ -91,19 +91,19 @@ void test_handshake_101_switching_protocols_accepted() {
     string url = "ws://127.0.0.1:" + Int32.ToString(port) + "/ws";
 
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         _completeHandshake(s);
         // Then read the client's close frame so the connection shuts down cleanly.
         byte[] discard = new byte[256];
-        s.Read(discard, 0, 256);
+        sync s.Read(discard, 0, 256);
         peer.Dispose();
     });
 
     var ws = new WebSocketClient();
-    ws.Connect(url);
+    sync ws.Connect(url);
     Assert.Equal(WebSocketState.Open, ws.State());
-    ws.Close(1000, "test done");
+    sync ws.Close(1000, "test done");
     Assert.Equal(WebSocketState.Closed, ws.State());
 
     srv.Join();
@@ -118,12 +118,12 @@ void test_handshake_bad_accept_throws_protocol_exception() {
     string url = "ws://127.0.0.1:" + Int32.ToString(port) + "/ws";
 
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         byte[] buf = new byte[4096];
         int total = 0;
         while (true) {
-            int got = s.Read(buf, total, buf.Length - total);
+            int got = sync s.Read(buf, total, buf.Length - total);
             if (got == 0) break;
             total = total + got;
             if (total >= 4
@@ -140,14 +140,14 @@ void test_handshake_bad_accept_throws_protocol_exception() {
             + "Sec-WebSocket-Accept: " + fakeAccept + "\r\n"
             + "\r\n";
         byte[] rb = Utf8.GetBytes(resp);
-        s.Write(rb, 0, rb.Length);
+        sync s.Write(rb, 0, rb.Length);
         peer.Dispose();
     });
 
     var ws = new WebSocketClient();
     bool threw = false;
     try {
-        ws.Connect(url);
+        sync ws.Connect(url);
     } catch (WebSocketProtocolException e) {
         threw = true;
     }
@@ -165,12 +165,12 @@ void test_handshake_missing_accept_throws_protocol_exception() {
     string url = "ws://127.0.0.1:" + Int32.ToString(port) + "/ws";
 
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         byte[] buf = new byte[4096];
         int total = 0;
         while (true) {
-            int got = s.Read(buf, total, buf.Length - total);
+            int got = sync s.Read(buf, total, buf.Length - total);
             if (got == 0) break;
             total = total + got;
             if (total >= 4
@@ -184,14 +184,14 @@ void test_handshake_missing_accept_throws_protocol_exception() {
             + "Upgrade: websocket\r\n"
             + "\r\n";
         byte[] rb = Utf8.GetBytes(resp);
-        s.Write(rb, 0, rb.Length);
+        sync s.Write(rb, 0, rb.Length);
         peer.Dispose();
     });
 
     var ws = new WebSocketClient();
     bool threw = false;
     try {
-        ws.Connect(url);
+        sync ws.Connect(url);
     } catch (WebSocketProtocolException e) {
         threw = true;
     }
@@ -209,12 +209,12 @@ void test_handshake_bad_status_throws_protocol_exception() {
     string url = "ws://127.0.0.1:" + Int32.ToString(port) + "/ws";
 
     Thread srv = Thread.Start(() => {
-        var peer = server.AcceptTcpClient();
+        var peer = sync server.AcceptTcpClient();
         var s = peer.GetStream();
         byte[] buf = new byte[4096];
         int total = 0;
         while (true) {
-            int got = s.Read(buf, total, buf.Length - total);
+            int got = sync s.Read(buf, total, buf.Length - total);
             if (got == 0) break;
             total = total + got;
             if (total >= 4
@@ -226,14 +226,14 @@ void test_handshake_bad_status_throws_protocol_exception() {
         // Reply 200 OK (not 101)
         string resp = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
         byte[] rb = Utf8.GetBytes(resp);
-        s.Write(rb, 0, rb.Length);
+        sync s.Write(rb, 0, rb.Length);
         peer.Dispose();
     });
 
     var ws = new WebSocketClient();
     bool threw = false;
     try {
-        ws.Connect(url);
+        sync ws.Connect(url);
     } catch (WebSocketProtocolException e) {
         threw = true;
     }
@@ -244,15 +244,15 @@ void test_handshake_bad_status_throws_protocol_exception() {
 }
 
 [Test]
-void test_wss_throws_not_supported() {
+async void test_wss_attempts_tls_transport() {
     var ws = new WebSocketClient();
-    bool threw = false;
+    bool threwSocket = false;
     try {
-        ws.Connect("wss://example.com/ws");
-    } catch (NotSupportedException e) {
-        threw = true;
+        await ws.Connect("wss://127.0.0.1:1/ws");
+    } catch (SocketException e) {
+        threwSocket = true;
     }
-    Assert.True(threw);
+    Assert.True(threwSocket);
 }
 
 [Test]
@@ -260,7 +260,7 @@ void test_bad_scheme_throws_format() {
     var ws = new WebSocketClient();
     bool threw = false;
     try {
-        ws.Connect("http://example.com/ws");
+        sync ws.Connect("http://example.com/ws");
     } catch (FormatException e) {
         threw = true;
     }

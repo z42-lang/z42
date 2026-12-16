@@ -1,7 +1,8 @@
 namespace Std.Net.Sockets;
 
+using Std.Threading;
 
-/// 同步阻塞的 TCP 服务端，对应 .NET 的 `TcpListener`。
+/// 异步非阻塞的 TCP 服务端，对应 .NET 的 `TcpListener`。
 public class TcpListener : IDisposable {
     private long _slotId;
     private bool _started;
@@ -61,16 +62,25 @@ public class TcpListener : IDisposable {
         // 故意留空 —— bind+listen 在 Bind 里原子完成。
     }
 
-    /// 阻塞直到有对端连接，返回包装已接受 socket 的 `TcpClient`。
-    public TcpClient AcceptTcpClient() {
+    /// 异步等待对端连接，返回包装已接受 socket 的 `TcpClient`。
+    public async TcpClient AcceptTcpClient() {
         if (this._stopped) {
             throw new SocketClosedException();
         }
         if (!this._started) {
             throw new InvalidOperationException("AcceptTcpClient() called before Bind()");
         }
-        long sockSlot = TcpSocketNative.Accept(this._slotId);
-        return new TcpClient(sockSlot, true);
+        while (true) {
+            Cancellation.ThrowIfRequested();
+            long sockSlot = TcpSocketNative.ListenerTryAccept(this._slotId);
+            if (sockSlot > 0L) {
+                return new TcpClient(sockSlot, true);
+            }
+            int r = await TcpSocketNative.ListenerWaitReadable(this._slotId);
+            if (r == 0 || this._stopped) {
+                throw new SocketClosedException();
+            }
+        }
     }
 
     /// 本地绑定端口 —— 用 port 0 绑定时查询 OS 分配到的端口。

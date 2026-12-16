@@ -5,7 +5,7 @@ using Std.Encoding;
 using Std.Compression;
 using Std.Net.Sockets;
 
-/// 每个客户端的连接句柄，由 `WebSocketServer.Accept` 返回；提供与 `WebSocketClient` 对称的帧收发 API。
+/// 每个客户端的异步连接句柄，由 `WebSocketServer.Accept` 返回；提供与 `WebSocketClient` 对称的帧收发 API。
 public class WebSocketConnection : IDisposable {
     private TcpClient _tcp;
     private Stream    _stream;
@@ -30,72 +30,67 @@ public class WebSocketConnection : IDisposable {
     /// 是否启用 per-message-deflate。
     public bool GetPermessageDeflate() { return this._permessageDeflate; }
 
-    /// 发送 UTF-8 文本帧。
-    public void SendText(string text) {
+    /// 异步发送 UTF-8 文本帧。
+    public async void SendText(string text) {
         this._ensureOpen();
         byte[] payload = Utf8.GetBytes(text);
+        byte[] frame;
         if (this._permessageDeflate) {
             byte[] compressed = WebSocketConnection._deflateStripTail(payload);
-            byte[] frame = _FrameCodec.EncodeServerFrameRsv1(_FrameCodec.OpText,
-                                                             compressed, compressed.Length);
-            sync this._stream.Write(frame, 0, frame.Length);
+            frame = _FrameCodec.EncodeServerFrameRsv1(_FrameCodec.OpText, compressed, compressed.Length);
         } else {
-            byte[] frame = _FrameCodec.EncodeServerFrame(_FrameCodec.OpText,
-                                                         payload, payload.Length);
-            sync this._stream.Write(frame, 0, frame.Length);
+            frame = _FrameCodec.EncodeServerFrame(_FrameCodec.OpText, payload, payload.Length);
         }
+        await this._stream.Write(frame, 0, frame.Length);
+        await this._stream.Flush();
     }
 
-    /// 发送 `data[0..length]` 的二进制帧。
-    public void SendBinary(byte[] data, int length) {
+    /// 异步发送 `data[0..length]` 的二进制帧。
+    public async void SendBinary(byte[] data, int length) {
         this._ensureOpen();
+        byte[] frame;
         if (this._permessageDeflate) {
-            byte[] slice;
-            if (length == data.Length) {
-                slice = data;
-            } else {
+            byte[] slice = data;
+            if (length != data.Length) {
                 slice = new byte[length];
-                int i = 0;
-                while (i < length) { slice[i] = data[i]; i = i + 1; }
+                Array.CopyRange(data, 0, slice, 0, length);
             }
             byte[] compressed = WebSocketConnection._deflateStripTail(slice);
-            byte[] frame = _FrameCodec.EncodeServerFrameRsv1(_FrameCodec.OpBinary,
-                                                             compressed, compressed.Length);
-            sync this._stream.Write(frame, 0, frame.Length);
+            frame = _FrameCodec.EncodeServerFrameRsv1(_FrameCodec.OpBinary, compressed, compressed.Length);
         } else {
-            byte[] frame = _FrameCodec.EncodeServerFrame(_FrameCodec.OpBinary,
-                                                         data, length);
-            sync this._stream.Write(frame, 0, frame.Length);
+            frame = _FrameCodec.EncodeServerFrame(_FrameCodec.OpBinary, data, length);
         }
+        await this._stream.Write(frame, 0, frame.Length);
+        await this._stream.Flush();
     }
 
-    /// 发送 ping 控制帧（payload 需 ≤ 125 字节，RFC §5.5）。
-    public void SendPing(byte[] payload, int length) {
+    /// 异步发送 ping 控制帧（payload 需 ≤ 125 字节，RFC §5.5）。
+    public async void SendPing(byte[] payload, int length) {
         this._ensureOpen();
         if (length > 125) {
             throw new WebSocketProtocolException(
                 "ping payload must be ≤ 125 bytes (got " + length.ToString() + ")");
         }
-        byte[] frame = _FrameCodec.EncodeServerFrame(_FrameCodec.OpPing,
-                                                     payload, length);
-        sync this._stream.Write(frame, 0, frame.Length);
+        byte[] frame = _FrameCodec.EncodeServerFrame(_FrameCodec.OpPing, payload, length);
+        await this._stream.Write(frame, 0, frame.Length);
+        await this._stream.Flush();
     }
 
-    /// 阻塞读下一个入站消息；Ping 自动回 Pong，Close 切状态并返回 Close 类型消息。
-    public WebSocketMessage Receive() {
-        return this.Receive(2147483640);
+    /// 异步读下一个入站消息（自动解掩码客户端帧）；Ping 自动回 Pong，Close 切状态并返回 Close 消息。
+    public async WebSocketMessage Receive() {
+        return await this.Receive(2147483640);
     }
 
-    /// 在分配前限制单帧的线上载荷长度，不含掩码。
-    public WebSocketMessage Receive(int maxFrameBytes) {
+    /// 异步读下一个入站消息，并在分配前限制单帧的线上载荷长度（不含掩码）。
+    public async WebSocketMessage Receive(int maxFrameBytes) {
         if (this._state == WebSocketState.Closed) {
             throw new InvalidOperationException("WebSocketConnection already closed");
         }
         while (true) {
-            _DecodedFrame f = _FrameCodec._readFrame(this._stream, true, maxFrameBytes);
+            _DecodedFrame f = await _FrameCodec._readFrame(this._stream, true, maxFrameBytes);
             if (!f.Fin) { throw new WebSocketProtocolException("fragmented messages unsupported"); }
             int op = f.Opcode;
-            if (op == _FrameCodec.OpText) {
+            if (op == _FrameCodec.OpText || op == _FrameCodec.OpBinary) {
                 byte[] payload = f.Payload;
                 if (f.Rsv1) {
                     if (!this._permessageDeflate) {
@@ -104,56 +99,41 @@ public class WebSocketConnection : IDisposable {
                     }
                     payload = WebSocketConnection._inflateAppendTail(payload);
                 }
-                return new WebSocketMessage(WebSocketMessageType.Text, payload);
-            }
-            if (op == _FrameCodec.OpBinary) {
-                byte[] payload = f.Payload;
-                if (f.Rsv1) {
-                    if (!this._permessageDeflate) {
-                        throw new WebSocketProtocolException(
-                            "received RSV1 frame but per-message-deflate not enabled");
-                    }
-                    payload = WebSocketConnection._inflateAppendTail(payload);
-                }
-                return new WebSocketMessage(WebSocketMessageType.Binary, payload);
+                int msgType = op == _FrameCodec.OpText ? WebSocketMessageType.Text : WebSocketMessageType.Binary;
+                return new WebSocketMessage(msgType, payload);
             }
             if (op == _FrameCodec.OpPing) {
-                // 自动回同 payload 的 Pong（RFC §5.5.3）。
-                byte[] pong = _FrameCodec.EncodeServerFrame(_FrameCodec.OpPong,
-                                                            f.Payload, f.Payload.Length);
-                sync this._stream.Write(pong, 0, pong.Length);
+                byte[] pong = _FrameCodec.EncodeServerFrame(_FrameCodec.OpPong, f.Payload, f.Payload.Length);
+                await this._stream.Write(pong, 0, pong.Length);
+                await this._stream.Flush();
                 continue;
             }
             if (op == _FrameCodec.OpPong) {
-                // 忽略主动发来的 pong（RFC §5.5.3），继续循环。
                 continue;
             }
             if (op == _FrameCodec.OpClose) {
                 this._state = WebSocketState.Closed;
                 return new WebSocketMessage(WebSocketMessageType.Close, f.Payload);
             }
-            // 保留 / 未知控制帧。
             throw new WebSocketProtocolException(
                 "received unsupported opcode " + op.ToString());
         }
-        return null;  // unreachable
+        return null;
     }
 
-    /// 发带状态码（如 1000 正常关闭）+ UTF-8 reason 的 Close 控制帧；之后本地视为已关闭。
-    public void Close(int statusCode, string reason) {
+    /// 异步发带状态码（如 1000 正常关闭）+ UTF-8 reason 的 Close 控制帧；之后本地视为已关闭。
+    public async void Close(int statusCode, string reason) {
         if (this._state == WebSocketState.Closed) return;
         byte[] reasonBytes = Utf8.GetBytes(reason);
         byte[] payload = new byte[2 + reasonBytes.Length];
         payload[0] = (byte)((statusCode >> 8) & 0xFF);
         payload[1] = (byte)(statusCode & 0xFF);
-        int i = 0;
-        while (i < reasonBytes.Length) {
-            payload[2 + i] = reasonBytes[i];
-            i = i + 1;
+        if (reasonBytes.Length > 0) {
+            Array.CopyRange(reasonBytes, 0, payload, 2, reasonBytes.Length);
         }
-        byte[] frame = _FrameCodec.EncodeServerFrame(_FrameCodec.OpClose,
-                                                     payload, payload.Length);
-        sync this._stream.Write(frame, 0, frame.Length);
+        byte[] frame = _FrameCodec.EncodeServerFrame(_FrameCodec.OpClose, payload, payload.Length);
+        await this._stream.Write(frame, 0, frame.Length);
+        await this._stream.Flush();
         this._state = WebSocketState.Closed;
     }
 
@@ -174,22 +154,15 @@ public class WebSocketConnection : IDisposable {
         }
     }
 
-    // ── per-message-deflate helpers (RFC 7692 §7.2.1 / §7.2.2) ───────────────
-    //
-    // 压缩帧的线上格式是 RFC 1951 raw deflate，发送方去掉同步刷新尾 00 00 FF FF，
-    // 接收方在 inflate 前把它补回。
-
     static byte[] _deflateStripTail(byte[] data) {
         byte[] compressed = Deflate.Compress(data);
-        // 尾 4 字节 00 00 FF FF 存在才剥；否则按原样发出（接收方 inflate 会干净地报错）。
         if (compressed.Length >= 4
             && (int)compressed[compressed.Length - 4] == 0
             && (int)compressed[compressed.Length - 3] == 0
             && ((int)compressed[compressed.Length - 2] & 0xFF) == 0xFF
             && ((int)compressed[compressed.Length - 1] & 0xFF) == 0xFF) {
             byte[] stripped = new byte[compressed.Length - 4];
-            int i = 0;
-            while (i < stripped.Length) { stripped[i] = compressed[i]; i = i + 1; }
+            if (stripped.Length > 0) { Array.CopyRange(compressed, 0, stripped, 0, stripped.Length); }
             return stripped;
         }
         return compressed;
@@ -197,8 +170,7 @@ public class WebSocketConnection : IDisposable {
 
     static byte[] _inflateAppendTail(byte[] data) {
         byte[] withTail = new byte[data.Length + 4];
-        int i = 0;
-        while (i < data.Length) { withTail[i] = data[i]; i = i + 1; }
+        if (data.Length > 0) { Array.CopyRange(data, 0, withTail, 0, data.Length); }
         withTail[data.Length]     = (byte)0x00;
         withTail[data.Length + 1] = (byte)0x00;
         withTail[data.Length + 2] = (byte)0xFF;

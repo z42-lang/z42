@@ -14,19 +14,19 @@ void test_handler_dispatches_by_path() {
     string base_ = "http://127.0.0.1:" + Int32.ToString(port);
 
     Thread srv = Thread.Start(() => {
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             if (ctx.Request.Url == "/users") {
-                ctx.SendText(200, "[\"alice\",\"bob\"]");
+                sync ctx.SendText(200, "[\"alice\",\"bob\"]");
             } else if (ctx.Request.Url == "/health") {
-                ctx.SendText(200, "ok");
+                sync ctx.SendText(200, "ok");
             } else {
-                ctx.SendStatus(404);
+                sync ctx.SendStatus(404);
             }
         });
     });
 
     var client = new HttpClient();
-    HttpResponse r = client.Get(base_ + "/users");
+    HttpResponse r = sync client.Get(base_ + "/users");
     Assert.Equal(200, r.StatusCode);
     Assert.Equal("[\"alice\",\"bob\"]", r.BodyAsString());
 
@@ -42,14 +42,14 @@ void test_query_string_preserved_in_url() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/search?q=z42&limit=10";
 
     Thread srv = Thread.Start(() => {
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             // Request.Url == "/search?q=z42&limit=10"
-            ctx.SendText(200, ctx.Request.Url);
+            sync ctx.SendText(200, ctx.Request.Url);
         });
     });
 
     var client = new HttpClient();
-    HttpResponse r = client.Get(url);
+    HttpResponse r = sync client.Get(url);
     Assert.Equal("/search?q=z42&limit=10", r.BodyAsString());
 
     srv.Join();
@@ -64,13 +64,13 @@ void test_handler_throws_yields_500() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             throw new InvalidOperationException("simulated handler failure");
         });
     });
 
     var client = new HttpClient();
-    HttpResponse r = client.Get(url);
+    HttpResponse r = sync client.Get(url);
     Assert.Equal(500, r.StatusCode);
     Assert.Equal("Internal Server Error", r.ReasonPhrase);
 
@@ -86,13 +86,13 @@ void test_handler_forgets_send_yields_500() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        server.HandleNext((HttpServerContext ctx) => {
+        sync server.HandleNext((HttpServerContext ctx) => {
             // Intentionally don't call Send*. Server should auto-emit 500.
         });
     });
 
     var client = new HttpClient();
-    HttpResponse r = client.Get(url);
+    HttpResponse r = sync client.Get(url);
     Assert.Equal(500, r.StatusCode);
 
     srv.Join();

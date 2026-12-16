@@ -28,7 +28,7 @@ void test_connect_to_unbound_port_throws_socket_exception() {
     bool threw = false;
     try {
         var c = new TcpClient();
-        c.Connect("127.0.0.1", 1);
+        sync c.Connect("127.0.0.1", 1);
     } catch (SocketException e) {
         threw = true;
     }
@@ -43,7 +43,7 @@ void test_accept_after_stop_throws() {
 
     bool threw = false;
     try {
-        server.AcceptTcpClient();
+        sync server.AcceptTcpClient();
     } catch (SocketClosedException e) {
         threw = true;
     }
@@ -57,8 +57,8 @@ void test_get_stream_after_dispose_throws() {
     int port = server.LocalPort();
 
     var c = new TcpClient();
-    c.Connect("127.0.0.1", port);
-    var peer = server.AcceptTcpClient();
+    sync c.Connect("127.0.0.1", port);
+    var peer = sync server.AcceptTcpClient();
     c.Dispose();
 
     bool threw = false;
@@ -80,12 +80,12 @@ void test_connect_twice_throws() {
     int port = server.LocalPort();
 
     var c = new TcpClient();
-    c.Connect("127.0.0.1", port);
-    var peer = server.AcceptTcpClient();
+    sync c.Connect("127.0.0.1", port);
+    var peer = sync server.AcceptTcpClient();
 
     bool threw = false;
     try {
-        c.Connect("127.0.0.1", port);
+        sync c.Connect("127.0.0.1", port);
     } catch (InvalidOperationException e) {
         threw = true;
     }

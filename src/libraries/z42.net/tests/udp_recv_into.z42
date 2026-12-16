@@ -14,10 +14,10 @@ void test_recv_into_round_trip_writes_into_buffer() {
 
     var client = new UdpClient();
     byte[] msg = Utf8.GetBytes("hello-recv-into");
-    client.Send(msg, msg.Length, "127.0.0.1", port);
+    sync client.Send(msg, msg.Length, "127.0.0.1", port);
 
     byte[] buf = new byte[64];
-    int n = server.ReceiveIntoFull(buf);
+    int n = sync server.ReceiveIntoFull(buf);
     Assert.Equal(msg.Length, n);
 
     // Decode the prefix; trailing bytes remain zero (untouched).
@@ -38,12 +38,12 @@ void test_recv_into_with_offset_preserves_prefix() {
 
     var client = new UdpClient();
     byte[] msg = Utf8.GetBytes("XYZ");
-    client.Send(msg, msg.Length, "127.0.0.1", port);
+    sync client.Send(msg, msg.Length, "127.0.0.1", port);
 
     byte[] buf = new byte[16];
     buf[0] = (byte)'A';
     buf[1] = (byte)'B';
-    int n = server.ReceiveInto(buf, 2, 14);
+    int n = sync server.ReceiveInto(buf, 2, 14);
     Assert.Equal(3, n);
     // Bytes 0..2 untouched, 2..5 carry payload, rest zero.
     Assert.Equal((byte)'A', buf[0]);
@@ -67,10 +67,10 @@ void test_recv_into_exposes_last_sender_address() {
     client.Bind("127.0.0.1", 0);
     int clientPort = client.LocalPort();
     byte[] msg = Utf8.GetBytes("ping");
-    client.Send(msg, msg.Length, "127.0.0.1", port);
+    sync client.Send(msg, msg.Length, "127.0.0.1", port);
 
     byte[] buf = new byte[16];
-    server.ReceiveIntoFull(buf);
+    sync server.ReceiveIntoFull(buf);
     Assert.Equal("127.0.0.1", server.LastReceiveHost());
     Assert.Equal(clientPort, server.LastReceivePort());
 
@@ -83,7 +83,7 @@ void test_recv_into_before_bind_throws() {
     var u = new UdpClient();
     bool caught = false;
     try {
-        u.ReceiveIntoFull(new byte[16]);
+        sync u.ReceiveIntoFull(new byte[16]);
     } catch (InvalidOperationException e) {
         caught = true;
     }
@@ -101,11 +101,11 @@ void test_recv_into_truncates_oversize_datagram() {
     byte[] msg = new byte[20];
     int i = 0;
     while (i < 20) { msg[i] = (byte)(i + 1); i = i + 1; }
-    client.Send(msg, msg.Length, "127.0.0.1", port);
+    sync client.Send(msg, msg.Length, "127.0.0.1", port);
 
     // Buffer smaller than datagram → silent truncation at the buffer edge.
     byte[] small = new byte[8];
-    int n = server.ReceiveIntoFull(small);
+    int n = sync server.ReceiveIntoFull(small);
     Assert.Equal(8, n);
     Assert.Equal((byte)1, small[0]);
     Assert.Equal((byte)8, small[7]);

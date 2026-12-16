@@ -1,5 +1,4 @@
 // requires-caps: socket-listen
-// add-z42-net-http-server-threaded (2026-05-26): thread-per-accept variant.
 namespace Z42NetHttpServerThreadedTests;
 
 using Std.Threading;
@@ -7,70 +6,57 @@ using Std.Net.Http;
 using Std.Harness;
 
 [Test]
-void test_serve_threaded_handles_concurrent_clients() {
+async void test_serve_handles_concurrent_clients() {
     var server = new HttpServer();
     server.Bind("127.0.0.1", 0);
     int port = server.LocalPort();
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
-    // Start the threaded server in a background thread.
-    Thread srv = Thread.Start(() => {
-        server.ServeThreaded((HttpServerContext ctx) => {
-            // Echo path back as body.
-            ctx.SendText(200, "echo:" + ctx.Request.Url);
+    using var scope = Task.Scope();
+    Task srv = scope.Spawn(async () => {
+        await server.Serve(async (HttpServerContext ctx) => {
+            await ctx.SendText(200, "echo:" + ctx.Request.Url);
         });
     });
 
-    // Spawn 4 client threads in parallel.
     int N = 4;
-    Thread[] clients = new Thread[N];
-    int i = 0;
-    while (i < N) {
+    Task[] clients = new Task[N];
+    for (int i = 0; i < N; i = i + 1) {
         int idx = i;
-        clients[i] = Thread.Start(() => {
+        clients[i] = scope.Spawn(async () => {
             var c = new HttpClient();
-            HttpResponse r = c.Get(url + "client" + Int32.ToString(idx));
+            HttpResponse r = await c.Get(url + "client" + Int32.ToString(idx));
             Assert.Equal(200, r.StatusCode);
             Assert.Equal("echo:/client" + Int32.ToString(idx), r.BodyAsString());
         });
-        i = i + 1;
     }
-    // Join all clients.
-    int j = 0;
-    while (j < N) {
-        clients[j].Join();
-        j = j + 1;
-    }
+    await Task.WhenAll(clients);
 
-    // Shutdown — HttpServer.Stop() internally does the self-probe trick
-    // to unblock its own AcceptTcpClient (since TcpListener::accept doesn't
-    // reliably interrupt on listener fd close on macOS).
     server.Stop();
-    srv.Join();
+    await srv;
 }
 
 [Test]
-void test_serve_threaded_handles_sequential_calls() {
-    // Verify that ServeThreaded also handles requests one-after-the-other
-    // correctly (not just concurrent).
+async void test_serve_handles_sequential_calls() {
     var server = new HttpServer();
     server.Bind("127.0.0.1", 0);
     int port = server.LocalPort();
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
-    Thread srv = Thread.Start(() => {
-        server.ServeThreaded((HttpServerContext ctx) => {
-            ctx.SendText(200, "ok");
+    using var scope = Task.Scope();
+    Task srv = scope.Spawn(async () => {
+        await server.Serve(async (HttpServerContext ctx) => {
+            await ctx.SendText(200, "ok");
         });
     });
 
     var c1 = new HttpClient();
-    Assert.Equal("ok", c1.Get(url).BodyAsString());
+    Assert.Equal("ok", (await c1.Get(url)).BodyAsString());
     var c2 = new HttpClient();
-    Assert.Equal("ok", c2.Get(url).BodyAsString());
+    Assert.Equal("ok", (await c2.Get(url)).BodyAsString());
     var c3 = new HttpClient();
-    Assert.Equal("ok", c3.Get(url).BodyAsString());
+    Assert.Equal("ok", (await c3.Get(url)).BodyAsString());
 
     server.Stop();
-    srv.Join();
+    await srv;
 }

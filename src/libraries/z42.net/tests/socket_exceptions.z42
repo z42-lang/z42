@@ -23,7 +23,7 @@ void test_connect_refused_has_socket_error_code() {
     bool caught = false;
     try {
         var c = new TcpClient();
-        c.Connect("127.0.0.1", port);
+        sync c.Connect("127.0.0.1", port);
     } catch (SocketException e) {
         caught = e.SocketErrorCode == SocketError.ConnectionRefused && e.ErrorCode == 10061
             && e.Message.EndsWith("127.0.0.1:" + port.ToString());
@@ -36,7 +36,7 @@ void test_socket_exception_is_a_net_exception() {
     int port = _freePort();
     bool caught = false;
     try {
-        TcpClient.ConnectTo("127.0.0.1", port);
+        sync TcpClient.ConnectTo("127.0.0.1", port);
     } catch (NetException e) {
         caught = e is SocketException;
     }
@@ -65,7 +65,7 @@ void test_accept_after_stop_is_object_disposed() {
     server.Stop();
     bool caught = false;
     try {
-        server.AcceptTcpClient();
+        sync server.AcceptTcpClient();
     } catch (ObjectDisposedException e) {
         caught = e is SocketClosedException && e is InvalidOperationException
             && e.ObjectName == "Std.Net.Sockets.Socket";
@@ -78,12 +78,12 @@ void test_network_stream_read_timeout_is_io_exception_wrapping_timed_out() {
     var server = new TcpListener();
     server.Bind("127.0.0.1", 0);
     var c = new TcpClient();
-    c.Connect("127.0.0.1", server.LocalPort());   // the backlog completes it; nobody accepts
+    sync c.Connect("127.0.0.1", server.LocalPort());   // the backlog completes it; nobody accepts
     c.SetReadTimeout(100);
     bool caught = false;
     try {
         byte[] buf = new byte[4];
-        c.GetStream().Read(buf, 0, 4);
+        sync c.GetStream().Read(buf, 0, 4);
     } catch (IOException e) {
         var inner = e.InnerException as SocketException;
         caught = inner != null && inner.SocketErrorCode == SocketError.TimedOut
@@ -101,7 +101,7 @@ void test_udp_receive_timeout_is_timed_out() {
     u.SetReadTimeout(100);
     bool caught = false;
     try {
-        u.Receive();
+        sync u.Receive();
     } catch (SocketException e) {
         caught = e.SocketErrorCode == SocketError.TimedOut;
     }
@@ -114,7 +114,7 @@ void test_out_of_range_arguments() {
     bool port = false;
     try {
         var c = new TcpClient();
-        c.Connect("127.0.0.1", 70000);
+        sync c.Connect("127.0.0.1", 70000);
     } catch (ArgumentOutOfRangeException e) {
         port = true;
     }
@@ -133,7 +133,7 @@ void test_out_of_range_arguments() {
 
 [Test]
 void test_dns_resolves_numeric_hosts_offline() {
-    IPAddress[] addrs = Dns.GetHostAddresses("127.0.0.1");
+    IPAddress[] addrs = sync Dns.GetHostAddresses("127.0.0.1");
     Assert.Equal(1, addrs.Length);
     Assert.Equal("127.0.0.1", addrs[0].ToString());
 }

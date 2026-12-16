@@ -9,13 +9,13 @@ using Std.Harness;
 void test_lookup_localhost_returns_at_least_one_address() {
     // `localhost` is the only host we can rely on across CI environments
     // (no internet access in most CI sandboxes).
-    IPAddress[] addrs = Dns.GetHostAddresses("localhost");
+    IPAddress[] addrs = sync Dns.GetHostAddresses("localhost");
     Assert.True(addrs.Length >= 1);
 }
 
 [Test]
 void test_lookup_numeric_ipv4_round_trips() {
-    IPAddress[] addrs = Dns.GetHostAddresses("127.0.0.1");
+    IPAddress[] addrs = sync Dns.GetHostAddresses("127.0.0.1");
     Assert.Equal(1, addrs.Length);
     Assert.True(addrs[0].IsIPv4());
     Assert.Equal("127.0.0.1", addrs[0].ToString());
@@ -23,7 +23,7 @@ void test_lookup_numeric_ipv4_round_trips() {
 
 [Test]
 void test_lookup_numeric_ipv6_round_trips() {
-    IPAddress[] addrs = Dns.GetHostAddresses("::1");
+    IPAddress[] addrs = sync Dns.GetHostAddresses("::1");
     Assert.Equal(1, addrs.Length);
     Assert.True(addrs[0].IsIPv6());
     Assert.True(addrs[0].IsLoopback());
@@ -31,7 +31,7 @@ void test_lookup_numeric_ipv6_round_trips() {
 
 [Test]
 void test_lookup_localhost_contains_loopback() {
-    IPAddress[] addrs = Dns.GetHostAddresses("localhost");
+    IPAddress[] addrs = sync Dns.GetHostAddresses("localhost");
     bool sawLoopback = false;
     int i = 0;
     while (i < addrs.Length) {

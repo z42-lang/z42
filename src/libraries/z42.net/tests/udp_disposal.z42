@@ -42,7 +42,7 @@ void test_send_after_dispose_throws() {
     bool threw = false;
     try {
         byte[] data = new byte[1];
-        u.Send(data, 1, "127.0.0.1", 65000);
+        sync u.Send(data, 1, "127.0.0.1", 65000);
     } catch (SocketClosedException e) {
         threw = true;
     }
@@ -56,7 +56,7 @@ void test_receive_after_dispose_throws() {
     u.Dispose();
     bool threw = false;
     try {
-        u.Receive();
+        sync u.Receive();
     } catch (SocketClosedException e) {
         threw = true;
     }
@@ -68,7 +68,7 @@ void test_receive_before_bind_throws() {
     var u = new UdpClient();
     bool threw = false;
     try {
-        u.Receive();
+        sync u.Receive();
     } catch (InvalidOperationException e) {
         threw = true;
     }

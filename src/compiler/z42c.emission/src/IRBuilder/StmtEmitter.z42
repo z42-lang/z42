@@ -445,12 +445,27 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
     // 绝不自我重入。任一 finally 自身做了非局部退出（块已 Ended）即停止后续。
     private void _emitPendingFinallys(int floor) {
         int saved = this._fe._finDepth;
+        int count = saved - floor;
+        if (count <= 0) { return; }
+        // 内联发射某层 finally 时，其内部的嵌套 try/finally（如 async using 的取消屏蔽层）
+        // 会往 `_finBodies[i..]` 压栈；必须先快照待发射段并在返回前恢复，避免覆写外层 finally。
+        BoundStmt[] pending = new BoundStmt[count];
+        int k = 0;
+        while (k < count) {
+            pending[k] = this._fe._finBodies[floor + k];
+            k = k + 1;
+        }
         int i = saved - 1;
         while (i >= floor) {
             if (this._fe._ctx.Ended) { break; }
             this._fe._finDepth = i;
-            this._emitBlockChildren(this._fe._finBodies[i]);
+            this._emitBlockChildren(pending[i - floor]);
             i = i - 1;
+        }
+        k = 0;
+        while (k < count) {
+            this._fe._finBodies[floor + k] = pending[k];
+            k = k + 1;
         }
         this._fe._finDepth = saved;
     }

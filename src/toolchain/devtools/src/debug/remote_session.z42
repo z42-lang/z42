@@ -216,7 +216,7 @@ internal sealed class RemoteSession {
     private void Listen() {
         try {
             while (true) {
-                TcpClient client = this._listener.AcceptTcpClient();
+                TcpClient client = sync this._listener.AcceptTcpClient();
                 try {
                     var peer = new RemoteWire(client, this._origin);
                     if (peer.Read() != "Z42/1\t" + this._token) { continue; }

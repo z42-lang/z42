@@ -9,6 +9,7 @@
 namespace Z42NetHttpsUrlTests;
 
 using Std.Net.Http;
+using Std.Net.Sockets;
 using Std.Harness;
 
 [Test]
@@ -36,16 +37,15 @@ void test_http_url_still_defaults_to_80() {
 }
 
 [Test]
-void test_streaming_over_https_throws_not_supported() {
-    // TLS streaming-body is a follow-up; until then SendStreaming must fail
-    // fast (before any connect) rather than plaintext-connecting to :443.
+async void test_streaming_over_https_uses_tls_transport() {
     var client = new HttpClient();
-    var req = new HttpRequest(HttpMethod.Get, "https://example.com/big");
-    bool threw = false;
+    client.SetTimeout(500);
+    var req = new HttpRequest(HttpMethod.Get, "https://127.0.0.1:1/big");
+    bool threwSocket = false;
     try {
-        client.SendStreaming(req);
-    } catch (NotSupportedException e) {
-        threw = true;
+        await client.SendStreaming(req);
+    } catch (SocketException e) {
+        threwSocket = true;
     }
-    Assert.True(threw);
+    Assert.True(threwSocket);
 }

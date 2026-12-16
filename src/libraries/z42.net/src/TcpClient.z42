@@ -1,22 +1,19 @@
-//! 同步阻塞的网络类型。
+//! 异步非阻塞的网络类型。
 //!
-//! 网络栈：原始 socket（TCP / UDP）、TLS 客户端、HTTP/1.1 客户端与服务端、
-//! WebSocket 客户端与服务端、DNS 解析、`IPAddress` / `IPEndPoint`。全部是同步阻塞
-//! API——没有 async/await，没有非阻塞 socket，没有 selector；并发靠
-//! `Std.Threading.Thread`（`HttpServer` 自带线程化与线程池两个入口）。超时以
-//! `SetReadTimeout` / `SetWriteTimeout` / `SetConnectTimeout` 这类毫秒级 setter 表达，
-//! 不是每次调用的参数；`millis <= 0` 表示清除超时（回到无限阻塞）。
+//! 网络栈：基于跨平台 PAL `IoReactor` 的非阻塞 TCP / UDP、基于弹性阻塞池的 TLS 客户端与
+//! DNS 解析、异步 HTTP/1.1 客户端（多连接 keep-alive 池）与结构化并发服务端
+//! （`Task.Scope` + `Semaphore`）、异步 WebSocket 客户端（支持 `ws://` 与 `wss://`）
+//! 与服务端（支持 RFC 6455 掩码客户端帧）、`IPAddress` / `IPEndPoint`。
+//! 全部 I/O 入口均为 `async` 方法并响应 `Cancellation`；同步调用方可用 `sync` 桥接。
+//! 超时以 `SetReadTimeout` / `SetWriteTimeout` / `SetConnectTimeout` 毫秒级 setter 表达，
+//! `millis <= 0` 表示清除超时。
 //!
 //! wasm32 目标上所有 socket 操作抛 `NetUnsupportedException`。
 //!
 //! ## 不支持
 //!
-//! - async/await、非阻塞 socket、selector/epoll：一切都是阻塞调用 + 线程
 //! - HTTP/2、HTTP/3：只有 HTTP/1.1
 //! - 服务端 TLS：`HttpServer` 只跑明文 http；没有 `TlsListener`
-//! - `wss://`：WebSocket 客户端只接 `ws://`
-//! - WebSocket 服务端收消息：客户端帧带掩码，服务端解析不支持
-//! - HTTPS 的流式响应体：`SendStreaming` 遇 `https://` 抛 `NotSupportedException`
 //! - HTTPS 连接池：keep-alive 池只覆盖明文连接
 //! - 客户端证书 / 自定义证书校验 / 系统信任库：只信内置 Mozilla 根集
 //! - URL 里的 IPv6 字面量：`http://[::1]/` 解析失败
@@ -29,8 +26,9 @@
 //! - wasm32 上的任何 socket：抛 `NetUnsupportedException`
 namespace Std.Net.Sockets;
 
+using Std.Threading;
 
-/// 同步阻塞的 TCP 客户端，对应 .NET 的 `TcpClient`。
+/// 异步非阻塞的 TCP 客户端，对应 .NET 的 `TcpClient`。
 public class TcpClient : IDisposable {
     private long _slotId;
     private bool _connected;
@@ -38,7 +36,7 @@ public class TcpClient : IDisposable {
     private NetworkStream _stream;
     private string _remoteHost;
     private int _remotePort;
-    // _connectTimeoutMs > 0 时下一次 Connect 走带超时的 builtin；0 = 无预设。
+    // _connectTimeoutMs > 0 时下一次 Connect 在指定毫秒内等待可写就绪；0 = 不限时。
     private int _connectTimeoutMs;
 
     /// 构造未连接实例；随后 `Connect(host, port)` 建立连接。
@@ -52,24 +50,60 @@ public class TcpClient : IDisposable {
         this._connectTimeoutMs = 0;
     }
 
-    /// 等价于 `new TcpClient()` 后再 `Connect(host, port)` 的静态工厂。
-    public static TcpClient ConnectTo(string host, int port) {
+    /// 等价于 `new TcpClient()` 后再 `Connect(host, port)` 的异步静态工厂。
+    public static async TcpClient ConnectTo(string host, int port) {
         var c = new TcpClient();
-        c.Connect(host, port);
+        await c.Connect(host, port);
         return c;
     }
 
-    /// 建立到 `host:port` 的 TCP 连接，阻塞直到握手完成或失败。
-    /// 连接被拒 / DNS 失败 / 网络不可达抛 `SocketException`。
-    public void Connect(string host, int port) {
+    /// 异步建立到 `host:port` 的非阻塞 TCP 连接。
+    /// 连接被拒 / DNS 失败 / 网络不可达 / 超时抛 `SocketException`。
+    public async void Connect(string host, int port) {
         if (this._disposed) {
             throw new SocketClosedException();
         }
         if (this._connected) {
             throw new InvalidOperationException("TcpClient already connected");
         }
-        // 调过 SetConnectTimeout(>0) 后走带超时的 builtin。
-        long slotId = TcpSocketNative.Connect(host, port, this._connectTimeoutMs);
+        Cancellation.ThrowIfRequested();
+        long slotId = TcpSocketNative.ConnectStart(host, port);
+        int timeoutMs = this._connectTimeoutMs;
+        long deadline = timeoutMs > 0 ? (Clock.MonoNanos() / 1000000L) + (long)timeoutMs : 0L;
+        try {
+            while (true) {
+                Cancellation.ThrowIfRequested();
+                int st = TcpSocketNative.ConnectFinish(slotId);
+                if (st == 1) {
+                    break;
+                }
+                int waitMs = 0;
+                if (timeoutMs > 0) {
+                    long rem = deadline - (Clock.MonoNanos() / 1000000L);
+                    if (rem <= 0L) {
+                        throw new SocketException((int)SocketError.TimedOut, "The connection attempt timed out");
+                    }
+                    waitMs = rem > 2147483647L ? 2147483647 : (int)rem;
+                }
+                int r = await TcpSocketNative.WaitIo(slotId, 2, waitMs);
+                if (r < 0) {
+                    throw new SocketException((int)SocketError.TimedOut, "The connection attempt timed out");
+                }
+                if (r == 0) {
+                    throw new SocketClosedException();
+                }
+            }
+        } catch (SocketException se) {
+            try { TcpSocketNative.Close(slotId); } catch (Exception e2) { /* swallow */ }
+            string ep = host.Contains(":") ? "[" + host + "]:" + port.ToString() : host + ":" + port.ToString();
+            if (!se.Message.EndsWith(ep)) {
+                throw new SocketException(se.ErrorCode, se.Message + " " + ep);
+            }
+            throw se;
+        } catch (Exception e) {
+            try { TcpSocketNative.Close(slotId); } catch (Exception e2) { /* swallow */ }
+            throw e;
+        }
         this._slotId     = slotId;
         this._connected  = true;
         this._remoteHost = host;
