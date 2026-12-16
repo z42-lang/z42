@@ -42,9 +42,45 @@ public static class MonitorNative {
     /// 释放；非持有者抛异常。
     [Native("__monitor_exit")]
     public static extern void Exit(object monitor);
-    /// 读取受保护状态后释放 monitor，只唤醒等待获取锁的线程。
+    /// 释放并最多唤醒一个条件等待者（同时通知 Selector 观察者）；非持有者抛异常。
+    [Native("__monitor_exit_one")]
+    public static extern void ExitOne(object monitor);
+    /// 读取受保护状态后释放 monitor，只唤醒等待获取锁的线程或任务。
     [Native("__monitor_exit_unchanged")]
     public static extern void ExitUnchanged(object monitor);
+    /// 持锁期间唤醒一个条件等待者并递增信号纪元；非持有者抛异常。
+    [Native("__monitor_pulse")]
+    public static extern void Pulse(object monitor);
+    /// 持锁期间唤醒所有条件等待者并递增信号纪元；非持有者抛异常。
+    [Native("__monitor_pulse_all")]
+    public static extern void PulseAll(object monitor);
+    /// 异步非阻塞加锁步进：获锁返回 true；争用时挂起当前任务并在唤醒后返回 false。
+    [Native("__monitor_try_enter_or_wait")]
+    public static extern async bool TryEnterOrWait(object monitor);
+    /// 原子释放 monitor 并异步挂起等待条件信号（timeoutMs < 0 无限等待，0 立即返回 false）。
+    [Native("__monitor_release_and_wait")]
+    public static extern async bool ReleaseAndWait(object monitor, long timeoutMs);
+    /// 异步非阻塞获取 monitor：无争用零分配直过，有争用挂起当前任务而非阻塞载体线程。
+    public static async void EnterAsync(object monitor) {
+        while (!TryEnterOrWait(monitor)) {
+        }
+    }
+    /// 异步非阻塞条件等待：原子释放 → 挂起等信号或超时 → 在取消屏蔽下重新获锁后返回。
+    public static async bool WaitAsync(object monitor, long timeoutMs = -1) {
+        bool signaled = false;
+        try {
+            signaled = ReleaseAndWait(monitor, timeoutMs);
+        } finally {
+            bool prev = TaskNative.CancelShieldPush();
+            try {
+                while (!TryEnterOrWait(monitor)) {
+                }
+            } finally {
+                TaskNative.CancelShieldPop(prev);
+            }
+        }
+        return signaled;
+    }
     /// 原子释放 → 等一次 Exit 信号 → 重新持有（允许伪唤醒）。
     [Native("__monitor_wait")]
     public static extern void Wait(object monitor);

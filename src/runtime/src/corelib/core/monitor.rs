@@ -294,12 +294,95 @@ pub(crate) mod typed {
         monitor_ref(monitor)?.exit_ctx(ctx)
     }
 
+    /// 释放锁并最多唤醒一个条件等待者（同时通知 Selector 纪元观察者）。
+    #[builtin(name = "__monitor_exit_one")]
+    pub(crate) fn monitor_exit_one(ctx: &VmContext, monitor: &Value) -> Result<(), BuiltinError> {
+        monitor_ref(monitor)?
+            .release_one(super::owner_of(ctx))
+            .then_some(())
+            .ok_or_else(super::not_held)
+    }
+
     #[builtin(name = "__monitor_exit_unchanged")]
     pub(crate) fn monitor_exit_unchanged(ctx: &VmContext, monitor: &Value) -> Result<(), BuiltinError> {
         monitor_ref(monitor)?
             .release_unchanged(super::owner_of(ctx))
             .then_some(())
             .ok_or_else(super::not_held)
+    }
+
+    /// 持锁期间唤醒一个条件等待者并递增信号纪元；非持有者抛 `SynchronizationLockException`。
+    #[builtin(name = "__monitor_pulse")]
+    pub(crate) fn monitor_pulse(ctx: &VmContext, monitor: &Value) -> Result<(), BuiltinError> {
+        monitor_ref(monitor)?
+            .pulse(super::owner_of(ctx))
+            .then_some(())
+            .ok_or_else(super::not_held)
+    }
+
+    /// 持锁期间唤醒所有条件等待者并递增信号纪元；非持有者抛 `SynchronizationLockException`。
+    #[builtin(name = "__monitor_pulse_all")]
+    pub(crate) fn monitor_pulse_all(ctx: &VmContext, monitor: &Value) -> Result<(), BuiltinError> {
+        monitor_ref(monitor)?
+            .pulse_all(super::owner_of(ctx))
+            .then_some(())
+            .ok_or_else(super::not_held)
+    }
+
+    /// 异步非阻塞加锁步进：无争用立即获锁并返回 `true`；有争用时将当前任务挂起在
+    /// `async_entry_waiters` 上，被唤醒后返回 `false` 供调用方循环重试。
+    #[builtin(name = "__monitor_try_enter_or_wait")]
+    pub(crate) fn monitor_try_enter_or_wait(ctx: &VmContext, monitor: &Value) -> Result<bool, BuiltinError> {
+        #[cfg(feature = "interp")]
+        {
+            let m = monitor_ref(monitor)?;
+            let module = ctx
+                .core()
+                .runtime()
+                .module
+                .as_ref()
+                .cloned()
+                .ok_or_else(|| BuiltinError::Internal("MonitorNative: VmCore.module is None".into()))?;
+            ctx.core()
+                .exec()
+                .task_runtime
+                .monitor_try_enter_or_wait(ctx, &module, m, super::owner_of(ctx))
+        }
+        #[cfg(not(feature = "interp"))]
+        {
+            let _ = (ctx, monitor);
+            Err(BuiltinError::NotSupported("async monitor wait requires interp/task runtime".into()))
+        }
+    }
+
+    /// 原子释放 monitor 并将当前异步任务挂起到条件等待队列（`timeoutMs < 0` 无限等待，
+    /// `0` 立即释放返回 `false`，`> 0` 超时返回 `false`）；返回后调用方须重新加锁。
+    #[builtin(name = "__monitor_release_and_wait")]
+    pub(crate) fn monitor_release_and_wait(
+        ctx: &VmContext,
+        monitor: &Value,
+        timeout_ms: i64,
+    ) -> Result<bool, BuiltinError> {
+        #[cfg(feature = "interp")]
+        {
+            let m = monitor_ref(monitor)?;
+            let module = ctx
+                .core()
+                .runtime()
+                .module
+                .as_ref()
+                .cloned()
+                .ok_or_else(|| BuiltinError::Internal("MonitorNative: VmCore.module is None".into()))?;
+            ctx.core()
+                .exec()
+                .task_runtime
+                .monitor_release_and_wait(ctx, &module, m, super::owner_of(ctx), timeout_ms)
+        }
+        #[cfg(not(feature = "interp"))]
+        {
+            let _ = (ctx, monitor, timeout_ms);
+            Err(BuiltinError::NotSupported("async monitor wait requires interp/task runtime".into()))
+        }
     }
 
     /// 非持有者 → `SynchronizationLockException`；其余整段 park。

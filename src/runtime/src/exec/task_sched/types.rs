@@ -208,6 +208,12 @@ pub(crate) enum WaitKind {
     ScopeJoin,
     /// `Selector.Wait()` suspension: returns `1` on signal, `0` on selector timer, throws on cancel/ambient timeout.
     SignalWait { _waker: Arc<dyn crate::object::MonitorWaker> },
+    /// Task-aware `Monitor` async enter/wait suspension: returns `ready_value` on wake, `false` on
+    /// per-wait timeout (`hint == 1`), throws on ambient cancel/timeout.
+    MonitorWait {
+        _waker: Arc<dyn crate::object::MonitorWaker>,
+        ready_value: bool,
+    },
 }
 
 /// Single-winner arbitration slot shared across primary completion, cancellation, and deadlines.
