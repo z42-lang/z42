@@ -17,7 +17,38 @@
 
 #[derive(Default)]
 pub(crate) struct State {
+    joins: Arc<JoinGraph>,
     slots: crate::corelib::resource_registry::ResourceRegistry<std::thread::JoinHandle<anyhow::Result<()>>>,
+}
+
+use std::thread::ThreadId;
+
+#[derive(Default)]
+struct JoinGraph(parking_lot::Mutex<std::collections::HashMap<ThreadId, ThreadId>>);
+
+struct JoinEdge(Arc<JoinGraph>, ThreadId);
+
+impl JoinGraph {
+    // A blocked thread has exactly one outgoing edge. Serialize the cycle
+    // check and insertion with other joiners, never with the blocking wait.
+    fn begin(self: &Arc<Self>, from: ThreadId, to: ThreadId) -> Option<JoinEdge> {
+        let mut edges = self.0.lock();
+        let mut end = to;
+        while let Some(next) = edges.get(&end) {
+            end = *next;
+        }
+        if end == from || edges.contains_key(&from) {
+            return None;
+        }
+        edges.insert(from, to);
+        Some(JoinEdge(self.clone(), from))
+    }
+}
+
+impl Drop for JoinEdge {
+    fn drop(&mut self) {
+        self.0.0.lock().remove(&self.1);
+    }
 }
 
 pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&State, crate::exec::builtin_abi::BuiltinError> {
@@ -170,22 +201,26 @@ pub(crate) mod typed {
         let fail = |message: String| BuiltinError::Exception {
             class: "Std.Threading.ThreadException", message,
         };
-        let handle = {
-            let mut slots = super::state(ctx)?.slots.lock();
-            // Reject before consuming the handle so another thread can still join.
-            // The check and removal share the registry lock with concurrent joiners.
-            if slots.get(&(slot as u64)).is_some_and(|h| h.thread().id() == std::thread::current().id()) {
-                return Err(fail("cannot join the current thread".to_string()));
+        let state = super::state(ctx)?;
+        let (handle, edge) = {
+            let mut slots = state.slots.lock();
+            let key = slot as u64;
+            let target = slots.get(&key).ok_or_else(|| fail("thread already joined".into()))?.thread().id();
+            let caller = std::thread::current().id();
+            if target == caller {
+                return Err(fail("cannot join the current thread".into()));
             }
-            slots.remove(&(slot as u64))
+            let edge = state.joins.begin(caller, target)
+                .ok_or_else(|| fail("thread join would create a cycle".into()))?;
+            (slots.remove(&key).expect("slot held under registry lock"), edge)
         };
-        Ok(Blocking::new(move || match handle {
-            None => Err(fail("thread already joined".to_string())),
-            Some(h) => match h.join() {
-                Ok(Ok(()))  => Ok(()),
-                Ok(Err(e))  => Err(fail(format!("{e}"))),
-                Err(_panic) => Err(fail("thread panicked".to_string())),
-            },
+        Ok(Blocking::new(move || {
+            let _edge = edge;
+            match handle.join() {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(e)) => Err(fail(format!("{e}"))),
+                Err(_) => Err(fail("thread panicked".into())),
+            }
         }))
     }
 

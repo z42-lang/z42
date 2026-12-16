@@ -134,3 +134,17 @@ fn worker_snapshot_unpins_on_unwind_before_thread_start() {
     assert!(failed.is_err());
     assert_eq!(heap.stats().roots_pinned, initial);
 }
+
+#[test]
+fn cyclic_join_is_rejected_and_released_edges_can_be_reused() {
+    let graph = Arc::new(JoinGraph::default());
+    let a = std::thread::current().id();
+    let b = std::thread::spawn(|| std::thread::current().id()).join().unwrap();
+    let c = std::thread::spawn(|| std::thread::current().id()).join().unwrap();
+    let ab = graph.begin(a, b).unwrap();
+    let _bc = graph.begin(b, c).unwrap();
+    assert!(graph.begin(c, a).is_none());
+    assert!(graph.begin(c, b).is_none());
+    drop(ab);
+    assert!(graph.begin(c, a).is_some());
+}

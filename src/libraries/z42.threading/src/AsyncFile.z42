@@ -1,0 +1,24 @@
+namespace Std.Threading;
+
+using Std.IO;
+
+/// 在工作线程上执行文件操作。取消等待不会中断已经开始的系统调用。
+public static class AsyncFile {
+    /// 异步读取整个文本文件，已取消时不提交工作。
+    public static async string ReadAllText(string path) {
+        Cancellation.ThrowIfRequested();
+        return await Task.RunBlocking(() => { return File.ReadAllText(path); });
+    }
+
+    /// 异步读取整个二进制文件，已取消时不提交工作。
+    public static async byte[] ReadAllBytes(string path) {
+        Cancellation.ThrowIfRequested();
+        return await Task.RunBlocking(() => { return File.ReadAllBytes(path); });
+    }
+
+    /// 异步覆盖文本文件。提交后即使取消等待，写入仍可能完成。
+    public static async void WriteAllText(string path, string content) {
+        Cancellation.ThrowIfRequested();
+        await Task.RunBlocking(() => { File.WriteAllText(path, content); });
+    }
+}
