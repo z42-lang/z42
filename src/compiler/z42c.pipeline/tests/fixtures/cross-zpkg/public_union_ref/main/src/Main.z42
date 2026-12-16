@@ -23,4 +23,21 @@ void Main() {
     editor.Replace(ref choice, "ready");
     GC.Collect();
     Assert.True(choice is Choice.Some("ready"));
+    string label = Record<string>(ref small, "recorded");
+    Assert.True(label == "recorded" && small is Small.Id(7));
+    int count = Writer.Write<int>(ref choice, "written", 42);
+    GC.Collect();
+    Assert.True(count == 42 && choice is Choice.Some("written"));
+    var writer = new Writer();
+    int code = writer.Reset<int>(ref copy, 17);
+    Assert.True(code == 17 && copy is Wide.Empty);
+    copy = Wide.Text("before");
+    var saved = Snapshot(copy, ref copy, 1);
+    GC.Collect();
+    Assert.True(saved is Wide.Text("before") && copy is Wide.Empty);
+    var items = new Wide[1];
+    Store<string>(items, saved, "slot");
+    saved = Wide.Empty;
+    GC.Collect();
+    Assert.True(items[0] is Wide.Text("before"));
 }
