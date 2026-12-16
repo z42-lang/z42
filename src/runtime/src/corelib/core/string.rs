@@ -17,7 +17,7 @@ pub(crate) fn str_to_chars(ctx: &VmContext, s: &Str) -> Value {
     // `Vec<Value>`).
     let n = s.chars().count();
     let heap = ctx.heap();
-    crate::object::ArrayObj::alloc_typed_iter(heap, crate::object::ElemType::char(), n, s.chars().map(Value::Char))
+    crate::object::ArrayObject::alloc_typed_iter(heap, crate::object::ElemType::char(), n, s.chars().map(Value::Char))
 }
 
 /// Returns the number of UTF-8 bytes in the string. O(1).
@@ -283,7 +283,7 @@ fn str_concat_parts_utf8(
     }
     // Keep the same observed slot values for sizing and copying. The array allocation
     // runs the copy before publishing the result or reaching its collection check.
-    Ok(crate::object::ArrayObj::alloc_byte_str_parts(ctx.heap(), len, &parts))
+    Ok(crate::object::ArrayObject::alloc_byte_str_parts(ctx.heap(), len, &parts))
 }
 
 /// `Std.String.Split(string)` (perf-strings-json): split `this` on every non-overlapping

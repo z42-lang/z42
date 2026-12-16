@@ -35,7 +35,7 @@ pub struct Function {
     pub forward: ForwardCell,
     pub field_forward: OnceLock<bool>,
     /// The first scalar layout seen by a native direct reader, shared by its callers.
-    pub direct_reader: OnceLock<super::dispatch::ic::FieldICEntry>,
+    pub direct_reader: OnceLock<super::dispatch::ic::FieldIcEntry>,
     /// Epoch at which the normal module-init and owner-cctor barriers were settled.
     pub call_init_ready: AtomicU32,
     pub(crate) lowered_ir: OnceLock<Box<super::lowered_ir::CachedIrFunction>>,

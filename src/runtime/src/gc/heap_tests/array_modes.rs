@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::gc::GcMode;
-use crate::object::{ArrayObj, ElemKind, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
+use crate::object::{ArrayObject, ElemKind, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
 
 #[derive(Clone, Copy)]
 enum Cut { RefElem, MixedElem, StructLeaf, BulkCopy, ClearRef(usize), ClearStruct(usize, usize) }
@@ -28,23 +28,23 @@ fn run(cut: Cut, barrier_on: bool) -> bool {
     let length = if matches!(cut, Cut::ClearRef(_) | Cut::ClearStruct(_, _)) { 9 } else { 1 };
     let a = match cut {
         Cut::RefElem | Cut::BulkCopy =>
-            ArrayObj::alloc_from_iter(&heap, ElemType::intern("object"), ElemKind::Ref, 1, [x].into_iter()),
+            ArrayObject::alloc_from_iter(&heap, ElemType::intern("object"), ElemKind::Ref, 1, [x].into_iter()),
         Cut::ClearRef(slot) => {
-            let array = ArrayObj::alloc_filled(&heap, ElemType::intern("object"), ElemKind::Ref, length, Value::Null);
+            let array = ArrayObject::alloc_filled(&heap, ElemType::intern("object"), ElemKind::Ref, length, Value::Null);
             let Value::Array(value) = array else { panic!("expected array") };
             value.borrow().set_boxed(slot, x);
             array
         },
-        Cut::MixedElem => ArrayObj::alloc_untyped(&heap, vec![x]),
+        Cut::MixedElem => ArrayObject::alloc_untyped(&heap, vec![x]),
         Cut::ClearStruct(element, leaf) => {
-            let a = ArrayObj::alloc_struct(&heap, ElemType::intern("P"), length, layout);
+            let a = ArrayObject::alloc_struct(&heap, ElemType::intern("P"), length, layout);
             let Value::Array(g) = a else { panic!() };
             let mut refs = [Value::Null; 2]; refs[leaf] = x;
             g.borrow().write_struct_elem(element, &[0u8; 24], &refs, &mut |_| {}).unwrap();
             a
         }
         Cut::StructLeaf => {
-            let a = ArrayObj::alloc_struct(&heap, ElemType::intern("P"), 1, layout);
+            let a = ArrayObject::alloc_struct(&heap, ElemType::intern("P"), 1, layout);
             let Value::Array(g) = &a else { panic!() };
             g.borrow().write_struct_elem(0, &[0u8; 16], &[x], &mut |_| {}).unwrap();
             a
@@ -52,7 +52,7 @@ fn run(cut: Cut, barrier_on: bool) -> bool {
     };
     let arr = a;
     let Value::Array(arr_gc) = arr else { panic!() };
-    let empty = ArrayObj::alloc_filled(&heap, ElemType::intern("object"), ElemKind::Ref, 1, Value::Null);
+    let empty = ArrayObject::alloc_filled(&heap, ElemType::intern("object"), ElemKind::Ref, 1, Value::Null);
     let Value::Array(empty_gc) = empty else { panic!() };
     let _root = heap.pin_root(arr);
     let _root2 = heap.pin_root(empty);
@@ -103,7 +103,7 @@ fn bulk_clear_records_removed_references_and_struct_leaves() {
 fn bulk_clear_leaves_unsupported_array_modes_untouched() {
     let heap = Heap::default();
     let value = Value::I64(12);
-    for array in [ArrayObj::alloc_untyped(&heap, vec![value]), ArrayObj::alloc_frozen(&heap, &[value])] {
+    for array in [ArrayObject::alloc_untyped(&heap, vec![value]), ArrayObject::alloc_frozen(&heap, &[value])] {
         let Value::Array(array) = array else { panic!("expected array") };
         let array = array.borrow();
         assert!(!array.try_clear_elems(0, 1).unwrap());
@@ -127,7 +127,7 @@ fn a_dead_struct_array_releases_its_layout() {
     let layout = std::sync::Arc::new(StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
         size: 16, ref_offsets: Box::new([8]), ref_kinds: Box::new([STRUCT_REF_GCREF]), fields: Box::new([]),
     });
-    let a = ArrayObj::alloc_struct(&heap, ElemType::intern("P"), 3, layout.clone());
+    let a = ArrayObject::alloc_struct(&heap, ElemType::intern("P"), 3, layout.clone());
     assert_eq!(std::sync::Arc::strong_count(&layout), 2, "the array holds one count");
     let pin = heap.pin_root(a);
     heap.force_collect();
@@ -138,7 +138,7 @@ fn a_dead_struct_array_releases_its_layout() {
 
     heap.set_max_heap_bytes(Some(1));
     heap.set_strict_oom(true);
-    assert!(matches!(ArrayObj::alloc_struct(&heap, ElemType::intern("P"), 3, layout.clone()), Value::Null));
+    assert!(matches!(ArrayObject::alloc_struct(&heap, ElemType::intern("P"), 3, layout.clone()), Value::Null));
     assert_eq!(std::sync::Arc::strong_count(&layout), 1, "a refused allocation releases it at once");
 }
 
@@ -179,7 +179,7 @@ fn an_array_finalizer_fires_when_it_dies() {
 fn a_large_array_lives_in_its_own_chunk() {
     let heap = stw_heap();
     let n = heap.loh_bytes / 8 + 1;
-    let a = ArrayObj::alloc_typed_filled(&heap, ElemType::intern("long"), n, Value::I64(0));
+    let a = ArrayObject::alloc_typed_filled(&heap, ElemType::intern("long"), n, Value::I64(0));
     let Value::Array(r) = a else { panic!() };
     let addr = r.var_ref().addr();
     r.borrow().set_boxed(n - 1, Value::I64(42));

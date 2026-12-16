@@ -10,7 +10,7 @@ pub use crate::vm::VmContext;
 pub use crate::exec::engine::{
     debugger_activation, debugger_backend, probe_debugger, DebugRegisterValue, DebugRegisters,
     DebugSnapshot, DebugStopReason, DebugThread, DebugThreadId, DebuggerActivation,
-    DebuggerBackend, DebuggerController, DebuggerStop, StepMode,
+    DebuggerBackend, DebuggerController, DebuggerStop, DebugStepMode,
 };
 #[cfg(feature = "debugger-hooks")]
 pub use super::api::prepare_debugger;
@@ -18,7 +18,7 @@ pub use super::api::prepare_debugger;
 /// Borrow the tier installed on this VM, even before this thread's cache is refreshed.
 #[cfg(feature = "jit-test-support")]
 #[doc(hidden)]
-pub fn installed_tier(ctx: &VmContext) -> Option<&crate::exec::TierApi> {
+pub fn installed_tier(ctx: &VmContext) -> Option<&crate::exec::ActiveTier> {
     ctx.core().exec().engines.tier()
 }
 
@@ -66,7 +66,7 @@ impl crate::exec::engine::BaselineEngine for TestBaseline {
         _: &VmContext,
         _: &crate::metadata::Module,
         _: &crate::object::ObjRef,
-        _: &crate::object::ContinuationMeta,
+        _: &crate::object::ContinuationInfo,
         _: crate::exec::async_cont::StepInput,
     ) -> anyhow::Result<crate::exec::outcome::ExecOutcome> {
         anyhow::bail!("test baseline engine does not support async resume")
@@ -255,4 +255,4 @@ pub fn test_host_jit_compiled() -> bool {
 }
 
 #[cfg(feature = "debugger-hooks")]
-pub use super::debugger_cabi::{DebugSession, DebugStop};
+pub use super::debugger_abi::{DebugSession, DebugStop};

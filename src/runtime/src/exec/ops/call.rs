@@ -153,7 +153,7 @@ pub fn bind_fn_ref(
 pub fn make_closure(
     ctx: &VmContext, module: &Module, fn_name: &str, fn_id: FnId, captured: Vec<Value>,
 ) -> Result<Value, OpError> {
-    let env = crate::object::ArrayObj::alloc_frozen(ctx.heap(), &captured);
+    let env = crate::object::ArrayObject::alloc_frozen(ctx.heap(), &captured);
     finish_closure(ctx, module, fn_name, fn_id, env)
 }
 
@@ -174,7 +174,7 @@ pub(crate) fn make_closure_from_regs(
             )));
         }
     }
-    let env = crate::object::ArrayObj::alloc_frozen_from(ctx.heap(), captures.len(), |i| {
+    let env = crate::object::ArrayObject::alloc_frozen_from(ctx.heap(), captures.len(), |i| {
         regs[captures[i] as usize]
     });
     finish_closure(ctx, module, fn_name, fn_id, env)

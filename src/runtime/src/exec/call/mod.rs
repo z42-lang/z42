@@ -24,4 +24,4 @@ pub mod args {
 pub mod indirect_return;
 pub mod builtin_abi;
 pub(crate) mod engine_guards;
-pub mod builtins;
+pub mod builtin_dispatch;

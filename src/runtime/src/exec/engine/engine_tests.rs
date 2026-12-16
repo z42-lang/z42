@@ -73,7 +73,7 @@ fn tier_registry_race_publishes_one_owner_and_reclaims_losers() {
         let registry = registry.clone(); let barrier = barrier.clone(); let dropped = dropped.clone();
         std::thread::spawn(move || {
             barrier.wait();
-            let _ = registry.install_tier(TierApi::new(ProbeTier { id, dropped }));
+            let _ = registry.install_tier(ActiveTier::new(ProbeTier { id, dropped }));
             registry.tier().unwrap().backend::<ProbeTier>().unwrap().id
         })
     }).collect();
@@ -91,7 +91,7 @@ fn worker_contexts_share_their_vm_tier_and_refresh_only_at_entry() {
     assert!(current_tier(&b).is_none());
     assert!(current_tier(&worker).is_none());
     let backend = ProbeTier { id: 5, dropped: Arc::new(AtomicUsize::new(0)) };
-    assert!(a.core.exec().engines.install_tier(TierApi::new(backend)).is_ok());
+    assert!(a.core.exec().engines.install_tier(ActiveTier::new(backend)).is_ok());
     assert!(b.core.exec().engines.tier().is_none());
     refresh_tier(&a);
     refresh_tier(&b);

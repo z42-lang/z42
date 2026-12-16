@@ -3,7 +3,7 @@
 > 语义面见[静态构造函数](https://z42-lang.github.io/z42/reference/language/static-constructors.html)。本页讲实现。
 > 代码：`src/runtime/src/metadata/statics/cctor.rs`（数据）、`src/runtime/src/exec/init.rs`（执行与等待）；启动路径共用步骤 `src/runtime/src/vm/assembly.rs`。
 
-RuntimeState 组合静态表、初始化状态与错误记录；执行层共享同一份 Arc registry，
+MetadataState 组合静态表、初始化状态与错误记录；执行层共享同一份 Arc registry，
 保留 claim/finish、park 和 Condvar 协议。heap 先于这些数据与类型拥有者释放。
 
 ## 为什么不能照抄 C#

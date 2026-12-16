@@ -7,7 +7,7 @@ const TYPED: &[&[abi::BuiltinDesc]] = &[
     crate::corelib::core::object::typed::DESCS,
     crate::corelib::os::platform::typed::DESCS,
     crate::corelib::os::system::typed::DESCS,
-    crate::corelib::core::config::typed::DESCS,
+    crate::corelib::core::runtime_config::typed::DESCS,
     crate::corelib::core::appprops::typed::DESCS,
     crate::corelib::core::symavail::typed::DESCS,
     crate::corelib::core::bench::typed::DESCS,

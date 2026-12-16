@@ -52,7 +52,7 @@ impl ScriptObject {
         self.synthesized_field_access(slot)
     }
 
-    /// The access a cached [`FieldLoc`] stands for on this object (a `FieldIC` hit). Only a
+    /// The access a cached [`FieldLoc`] stands for on this object (a `FieldIc` hit). Only a
     /// type-parameter cell consults the layout (its locator carries the slot).
     #[inline(always)]
     pub fn access_at(&self, loc: FieldLoc) -> Option<FieldAccess> {
@@ -76,7 +76,7 @@ impl ScriptObject {
         }
     }
 
-    /// Read the cell `fa` describes (`field_value` once the slot is resolved, a `FieldIC` hit).
+    /// Read the cell `fa` describes (`field_value` once the slot is resolved, a `FieldIc` hit).
     #[inline(always)]
     pub fn load_access(&self, fa: FieldAccess) -> Value {
         self.load_access_with_inline(fa, |value| value, || Value::Null)

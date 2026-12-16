@@ -822,7 +822,7 @@ fn dirty_bool_padding_bytes_ignored_in_field_set_and_logical_ops() {
     });
     let obj = ctx.heap().alloc_object(td, vec![Value::Bool(false)], NativeData::None);
 
-    // Warm FieldIC with true, then write a Value::Bool(false) whose upper 7 payload
+    // Warm FieldIc with true, then write a Value::Bool(false) whose upper 7 payload
     // bytes are non-zero (matching Rust `#[repr(C, u8)]` Value::Bool padding after slot reuse).
     let f = func(
         "T.BoolOps",
@@ -850,7 +850,7 @@ fn dirty_bool_padding_bytes_ignored_in_field_set_and_logical_ops() {
     let m = module("T", vec![f]);
     let func = &m.functions[0];
 
-    // First call populates FieldIC with Flag = true.
+    // First call populates FieldIc with Flag = true.
     let first = invoke(&ctx, &m, func, &[obj, Value::Bool(true)]).unwrap();
     assert!(matches!(first, ExecOutcome::Returned(Some(Value::Bool(true)))));
 

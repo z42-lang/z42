@@ -20,7 +20,7 @@ fn no_module_ctx() -> std::pin::Pin<Box<VmContext>> {
 
 fn spawn(c: &VmContext, args: &[Value]) -> crate::exec::builtin_abi::BuiltinError {
     // Drive through the table so the tests also cover the typed registration.
-    let e = crate::exec::builtins::exec_builtin(c, "__thread_spawn", args).unwrap_err();
+    let e = crate::exec::builtin_dispatch::exec_builtin(c, "__thread_spawn", args).unwrap_err();
     e.downcast::<crate::exec::builtin_abi::BuiltinError>().expect("a typed builtin error")
 }
 
@@ -61,7 +61,7 @@ fn typed_err(e: anyhow::Error) -> crate::exec::builtin_abi::BuiltinError {
 #[test]
 fn thread_wait_unknown_slot_throws_thread_exception() {
     let ctx = no_module_ctx();
-    let e = typed_err(crate::exec::builtins::exec_builtin(&ctx, "__thread_wait", &[Value::I64(999_999)]).unwrap_err());
+    let e = typed_err(crate::exec::builtin_dispatch::exec_builtin(&ctx, "__thread_wait", &[Value::I64(999_999)]).unwrap_err());
     match e {
         crate::exec::builtin_abi::BuiltinError::Exception { class, message } => {
             assert_eq!(class, "Std.Threading.ThreadException");

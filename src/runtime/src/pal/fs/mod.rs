@@ -152,4 +152,4 @@ pub fn symlink(src: &str, dst: &str) -> Result<()> {
 }
 
 #[cfg(all(test, z42_test_facade))]
-mod tests;
+mod fs_tests;

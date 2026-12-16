@@ -9,7 +9,7 @@ use super::array::{array_get, array_len, array_new, array_new_lit, array_set};
 use super::field::{field_get, field_set};
 use super::{OpError, Throw};
 use crate::object::{
-    ArrayObj, FieldAccess, ObjectLayout, TypeDesc, TypeDescCold, STRUCT_LEAF_PRIM,
+    ArrayObject, FieldAccess, ObjectLayout, TypeDesc, TypeDescCold, STRUCT_LEAF_PRIM,
     TAG_I32, TAG_STR,
 };
 use crate::object::Value;
@@ -87,7 +87,7 @@ fn field_roundtrip_primitive_and_reference() {
 #[test]
 fn field_ic_hit_and_miss_agree() {
     let vm = VmContext::new();
-    let ic = crate::metadata::dispatch::ic::FieldIC::default();
+    let ic = crate::metadata::dispatch::ic::FieldIc::default();
     let h = holder();
     field_set(&vm, &h, "n", &Value::I64(3), Some(&ic)).unwrap();
     // 第一次 miss 装 IC，第二次命中，结果相同（UNRESOLVED 类型号不入 IC，走的仍是查表路径）。
@@ -231,7 +231,7 @@ fn packed_data_never_throws() {
     for v in [Value::Null, Value::I64(1), Value::Str("s".into())] {
         assert_eq!(crate::object::packed_array_data(&v).2, 0, "非打包数组 → 宽度 0（无快路）");
     }
-    let boxed = Value::Array(ArrayObj::leaked(vec![Value::Null]));
+    let boxed = Value::Array(ArrayObject::leaked(vec![Value::Null]));
     assert_eq!(crate::object::packed_array_data(&boxed).2, 0);
 }
 

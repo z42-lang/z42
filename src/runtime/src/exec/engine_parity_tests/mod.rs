@@ -19,7 +19,7 @@ pub(super) mod test_support {
     use crate::exec::args::CallArgs;
     use crate::exec::engine::{install_optimizing_tier, OptimizingTier};
     use crate::exec::outcome::{diagnostic_entry, ExecOutcome};
-    use crate::exec::{current_tier, JitConfig, TierApi, TierTarget};
+    use crate::exec::{current_tier, JitConfig, ActiveTier, TierTarget};
     use crate::metadata::{Function, Module};
     use crate::object::Value;
     use crate::vm::VmContext;
@@ -77,7 +77,7 @@ pub(super) mod test_support {
     }
 
     #[inline]
-    pub(super) fn tier_api(vm: &VmContext) -> Option<&TierApi> {
+    pub(super) fn tier_api(vm: &VmContext) -> Option<&ActiveTier> {
         current_tier(vm)
     }
 

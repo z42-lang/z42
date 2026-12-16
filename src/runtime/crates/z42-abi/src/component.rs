@@ -99,11 +99,11 @@ impl InterfaceSpec {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct InterfaceRef {
+pub struct AbiInterfaceRef {
     pub api: *const ApiHeader,
     pub context: InstanceHandle,
 }
-impl InterfaceRef {
+impl AbiInterfaceRef {
     pub const NONE: Self = Self {
         api: core::ptr::null(),
         context: core::ptr::null_mut(),
@@ -143,13 +143,13 @@ pub struct InterfaceSpan {
 pub struct ServiceLocator {
     pub header: ApiHeader,
     pub get_service:
-        unsafe extern "C" fn(VmHandle, InterfaceId, u32, *mut InterfaceRef) -> ComponentStatus,
+        unsafe extern "C" fn(VmHandle, InterfaceId, u32, *mut AbiInterfaceRef) -> ComponentStatus,
     pub query_component: unsafe extern "C" fn(
         VmHandle,
         ComponentId,
         InterfaceId,
         u32,
-        *mut InterfaceRef,
+        *mut AbiInterfaceRef,
     ) -> ComponentStatus,
 }
 
@@ -158,7 +158,7 @@ pub type CreateVm =
     unsafe extern "C" fn(*const ServiceLocator, VmHandle, *mut InstanceHandle) -> ComponentStatus;
 pub type DestroyVm = unsafe extern "C" fn(InstanceHandle);
 pub type QueryInterface =
-    unsafe extern "C" fn(InstanceHandle, InterfaceId, u32, *mut InterfaceRef) -> ComponentStatus;
+    unsafe extern "C" fn(InstanceHandle, InterfaceId, u32, *mut AbiInterfaceRef) -> ComponentStatus;
 
 /// Immutable factory descriptor exported by `z42_<name>_init`. All pointer spans
 /// must be valid for the library's lifetime. Callbacks/state must support concurrent

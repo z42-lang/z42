@@ -7,7 +7,7 @@ use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::{bracketed, punctuated::Punctuated, Ident, LitStr, Token};
 
-use crate::util;
+use crate::emit_util;
 
 /// `name: "...", types: [T1, T2]` — order-insensitive but both required.
 struct ModuleSpec {
@@ -62,12 +62,12 @@ impl Parse for ModuleSpec {
 pub fn expand(input: TokenStream) -> TokenStream {
     let parsed = match syn::parse::<ModuleSpec>(input) {
         Ok(p) => p,
-        Err(e) => return util::err_to_tokens(e),
+        Err(e) => return emit_util::err_to_tokens(e),
     };
 
     let module_name = parsed.name.value();
-    if let Err(e) = util::validate_module_name(&module_name, parsed.name_span) {
-        return util::err_to_tokens(e);
+    if let Err(e) = emit_util::validate_module_name(&module_name, parsed.name_span) {
+        return emit_util::err_to_tokens(e);
     }
 
     let register_ident = format_ident!("{}_register", module_name);

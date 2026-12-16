@@ -8,7 +8,7 @@ fn ctx() -> std::pin::Pin<Box<VmContext>> {
 }
 
 fn may_contain_refs(ctx: &VmContext, array: &Value) -> anyhow::Result<Value> {
-    crate::exec::builtins::exec_builtin_value(ctx, "__array_may_contain_refs", std::slice::from_ref(array))
+    crate::exec::builtin_dispatch::exec_builtin_value(ctx, "__array_may_contain_refs", std::slice::from_ref(array))
 }
 
 #[test]
@@ -18,12 +18,12 @@ fn reference_probe_reads_storage_mode_not_contents() {
         ("bool", false), ("char", false), ("double", false),
         ("string", true), ("object", true), ("T", true)] {
         for length in [0, 3] {
-            let array = ArrayObj::alloc_typed_filled(ctx.heap(), crate::object::ElemType::intern(tag),
+            let array = ArrayObject::alloc_typed_filled(ctx.heap(), crate::object::ElemType::intern(tag),
                 length, default_value_for(tag));
             assert!(matches!(may_contain_refs(&ctx, &array).unwrap(), Value::Bool(v) if v == expected), "{tag}[{length}]");
         }
     }
-    let frozen = Value::Array(ArrayObj::leaked(vec![Value::I64(7)]));
+    let frozen = Value::Array(ArrayObject::leaked(vec![Value::I64(7)]));
     assert!(matches!(may_contain_refs(&ctx, &frozen).unwrap(), Value::Bool(true)));
 }
 
@@ -44,13 +44,13 @@ fn reference_probe_rejects_wrong_kind() {
 // The builtin surface is driven through the table like the stdlib does, so these tests
 // also cover the typed registration (null / wrong-kind / arity errors come from the ABI).
 fn clone(ctx: &VmContext, this: &Value) -> anyhow::Result<Value> {
-    crate::exec::builtins::exec_builtin_value(ctx, "__array_clone", std::slice::from_ref(this))
+    crate::exec::builtin_dispatch::exec_builtin_value(ctx, "__array_clone", std::slice::from_ref(this))
 }
 
 #[test]
 fn clone_primitives_independent() {
     let ctx = ctx();
-    let original = Value::Array(crate::object::ArrayObj::leaked(vec![Value::I64(1), Value::I64(2), Value::I64(3)]));
+    let original = Value::Array(crate::object::ArrayObject::leaked(vec![Value::I64(1), Value::I64(2), Value::I64(3)]));
     let cloned = clone(&ctx, &original).expect("clone ok");
 
     let (orig_rc, copy_rc) = match (&original, &cloned) {
@@ -68,8 +68,8 @@ fn clone_primitives_independent() {
 #[test]
 fn clone_shares_reference_elements() {
     let ctx = ctx();
-    let inner = Value::Array(crate::object::ArrayObj::leaked(vec![Value::I64(7)]));
-    let original = Value::Array(crate::object::ArrayObj::leaked(vec![inner.clone()]));
+    let inner = Value::Array(crate::object::ArrayObject::leaked(vec![Value::I64(7)]));
+    let original = Value::Array(crate::object::ArrayObject::leaked(vec![inner.clone()]));
     let cloned = clone(&ctx, &original).expect("clone ok");
 
     let (orig_rc, copy_rc) = match (&original, &cloned) {
@@ -88,7 +88,7 @@ fn clone_shares_reference_elements() {
 #[test]
 fn clone_empty_array() {
     let ctx = ctx();
-    let empty = Value::Array(crate::object::ArrayObj::leaked(Vec::new()));
+    let empty = Value::Array(crate::object::ArrayObject::leaked(Vec::new()));
     let cloned = clone(&ctx, &empty).expect("clone ok");
 
     let (orig_rc, copy_rc) = match (&empty, &cloned) {
@@ -116,7 +116,7 @@ fn clone_rejects_null() {
 // ── __array_copy (perf-bulk-array-copy) ──────────────────────────────────────
 
 fn ints(v: &[i64]) -> Value {
-    Value::Array(crate::object::ArrayObj::leaked(
+    Value::Array(crate::object::ArrayObject::leaked(
         v.iter().map(|n| Value::I64(*n)).collect(),
     ))
 }
@@ -137,14 +137,14 @@ fn read(v: &Value) -> Vec<i64> {
 }
 
 fn copy(ctx: &VmContext, src: &Value, si: i64, dst: &Value, di: i64, n: i64) -> anyhow::Result<()> {
-    crate::exec::builtins::exec_builtin(
+    crate::exec::builtin_dispatch::exec_builtin(
         ctx, "__array_copy",
         &[src.clone(), Value::I64(si), dst.clone(), Value::I64(di), Value::I64(n)],
     ).map(|_| ())
 }
 
 fn set(ctx: &VmContext, arr: &Value, value: &Value, i: i64) -> anyhow::Result<()> {
-    crate::exec::builtins::exec_builtin(ctx, "__array_set", &[arr.clone(), value.clone(), Value::I64(i)]).map(|_| ())
+    crate::exec::builtin_dispatch::exec_builtin(ctx, "__array_set", &[arr.clone(), value.clone(), Value::I64(i)]).map(|_| ())
 }
 
 #[test]
@@ -444,7 +444,7 @@ fn prim_backing_accepts_agrees_with_set_boxed() {
 
 #[test]
 fn typed_filled_every_slot_reads_back_the_fill() {
-    use crate::object::ArrayObj;
+    use crate::object::ArrayObject;
     let ctx = ctx();
     let cases: Vec<(&str, Value)> = vec![
         ("int", Value::I64(0)), ("long", Value::I64(0)), ("byte", Value::I64(0)),
@@ -457,7 +457,7 @@ fn typed_filled_every_slot_reads_back_the_fill() {
         for n in [0usize, 1, 5, 1000] {
             let heap = ctx.heap();
             let et = crate::object::ElemType::intern(ty);
-            let arr = ArrayObj::alloc_typed_filled(heap, et, n, fill.clone());
+            let arr = ArrayObject::alloc_typed_filled(heap, et, n, fill.clone());
             let Value::Array(gc) = arr else { panic!("expected an array") };
             let a = gc.borrow();
             assert_eq!(a.len(), n);
@@ -479,17 +479,17 @@ fn typed_filled_every_slot_reads_back_the_fill() {
 
 #[test]
 fn typed_iter_packs_each_element_in_place() {
-    use crate::object::ArrayObj;
+    use crate::object::ArrayObject;
     let ctx = ctx();
     let heap = ctx.heap();
     let src = [3i64, -1, 70000, 0];
-    let arr = ArrayObj::alloc_typed_iter(heap, crate::object::ElemType::intern("int"), src.len(), src.iter().map(|&n| Value::I64(n)));
+    let arr = ArrayObject::alloc_typed_iter(heap, crate::object::ElemType::intern("int"), src.len(), src.iter().map(|&n| Value::I64(n)));
     let Value::Array(gc) = arr else { panic!("expected an array") };
     assert_eq!(gc.borrow().prim_backing_kind(), Some("int[]"));
     for (i, &n) in src.iter().enumerate() {
         assert!(matches!(gc.borrow().get_boxed(i), Value::I64(v) if v == n));
     }
-    let strs = ArrayObj::alloc_typed_iter(heap, crate::object::ElemType::intern("string"), 2,
+    let strs = ArrayObject::alloc_typed_iter(heap, crate::object::ElemType::intern("string"), 2,
         [Value::Str("a".into()), Value::Null].into_iter());
     let Value::Array(gc) = strs else { panic!("expected an array") };
     assert!(matches!(gc.borrow().get_boxed(0), Value::Str(s) if s.as_str() == "a"));
@@ -500,7 +500,7 @@ fn typed_iter_packs_each_element_in_place() {
 fn search_prims_preserves_ranges_and_declines_unknown_storage() {
     use super::typed::search_prims;
     let ctx = ctx();
-    let array = ArrayObj::alloc_typed_filled(
+    let array = ArrayObject::alloc_typed_filled(
         ctx.heap(), crate::object::ElemType::intern("int"), 4, Value::I64(0),
     );
     let Value::Array(handle) = array else { panic!("expected an array") };
@@ -519,7 +519,7 @@ fn search_prims_preserves_ranges_and_declines_unknown_storage() {
 fn search_prims_accepts_null_in_string_arrays() {
     use super::typed::search_prims;
     let ctx = ctx();
-    let array = ArrayObj::alloc_typed_filled(
+    let array = ArrayObject::alloc_typed_filled(
         ctx.heap(), crate::object::ElemType::intern("string"), 3, Value::Null,
     );
     let Value::Array(handle) = array else { panic!("expected an array") };
@@ -534,7 +534,7 @@ fn string_search_preserves_storage_ranges_nulls_and_declined_elements() {
     use super::typed::search_prims;
     let ctx = ctx();
     for kind in [crate::object::ElemKind::Ref, crate::object::ElemKind::Mixed] {
-        let array = ArrayObj::alloc_filled(ctx.heap(), crate::object::ElemType::intern("string"), kind, 5, Value::Null);
+        let array = ArrayObject::alloc_filled(ctx.heap(), crate::object::ElemType::intern("string"), kind, 5, Value::Null);
         let _root = ctx.heap().pin_root(array);
         let Value::Array(handle) = array else { panic!("expected array") };
         for index in [1, 3] { handle.borrow().set_boxed(index, Value::Str(ctx.heap().alloc_str("é中"))); }
@@ -548,7 +548,7 @@ fn string_search_preserves_storage_ranges_nulls_and_declined_elements() {
         assert_eq!(search_prims(&array, &Value::Null, 4, 0, true), 4);
         assert_eq!(search_prims(&array, &needle, 0, 0, false), -1);
         assert_eq!(search_prims(&array, &needle, 0, 6, false), -2);
-        let other = ArrayObj::alloc_typed_filled(ctx.heap(), crate::object::ElemType::intern("int"), 1, Value::I64(0));
+        let other = ArrayObject::alloc_typed_filled(ctx.heap(), crate::object::ElemType::intern("int"), 1, Value::I64(0));
         handle.borrow().set_boxed(2, other);
         let missing = Value::Str(ctx.heap().alloc_str("missing"));
         assert_eq!(search_prims(&array, &missing, 0, 5, false), -2);
@@ -565,7 +565,7 @@ fn string_search_checks_each_slice_in_both_directions() {
     let values = [Value::Null, Value::Str("ab".into()), Value::Str("é".into()),
                   Value::Str("中".into()), Value::Null, Value::Str("é".into())];
     for kind in [crate::object::ElemKind::Ref, crate::object::ElemKind::Mixed] {
-        let array = ArrayObj::alloc_filled(ctx.heap(), crate::object::ElemType::intern("string"), kind, values.len(), Value::Null);
+        let array = ArrayObject::alloc_filled(ctx.heap(), crate::object::ElemType::intern("string"), kind, values.len(), Value::Null);
         let Value::Array(handle) = array else { panic!("expected array") };
         for (i, value) in values.iter().enumerate() {
             handle.borrow().set_boxed(i, *value);

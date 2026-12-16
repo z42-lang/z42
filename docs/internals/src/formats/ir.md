@@ -316,7 +316,7 @@ Five instructions cover the whole surface of `T[]` (`Instruction::ArrayNew` / `A
 数组在运行期不擦除元素类型，`arr.GetType().GetElementType()` / `FullName` 才能给出
 `"Std.Int32"` / `"Std.Int32[]"`。泛型值 struct 上这里有个刻意的不对称：TypeDesc 只按**擦除**
 基名（`Kv`）注册一份，而 `element_type` 刻意带**非擦除**名（`Kv<string,int>`），
-故 `try_struct_backed` 查布局时先 `split('<')` 剥回基名，同时把完整名存进 `ArrayObj`
+故 `try_struct_backed` 查布局时先 `split('<')` 剥回基名，同时把完整名存进 `ArrayObject`
 （`interp/ops/exec_array.rs`）。`array_new` 另带 `stack_alloc`（逃逸分析）与
 `type_param_kind` / `type_param_index`（元素是型参时运行期解析出真实零值）。
 
@@ -340,7 +340,7 @@ blob 值 struct 元素不走这条下沉（整元素写要经句柄拷贝），�
        array_set %arr, %i, %v2
 ```
 
-**运行期表示**：`Value::Array(GcRef<ArrayObj>)`（tag 6），载荷 `ArrayObj` = 元素类型名
+**运行期表示**：`Value::Array(GcRef<ArrayObject>)`（tag 6），载荷 `ArrayObject` = 元素类型名
 （`Arc<str>`）+ 元素 `Vec<Value>`，`Deref` 到元素向量故元素访问零开销。栈分配逃逸分析命中时
 receiver 变成 `Value::StackArray { idx, frame_id }`，同四条指令走 `ctx.stack_arena` 解析。
 布局细节见 [对象与值表示 ABI](../runtime/object-abi.md)。

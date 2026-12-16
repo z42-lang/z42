@@ -72,7 +72,7 @@ fn is_heap_ref_true_for_object() {
 
 #[test]
 fn is_heap_ref_true_for_array() {
-    let v = Value::Array(crate::object::ArrayObj::leaked(vec![Value::I64(1), Value::I64(2)]));
+    let v = Value::Array(crate::object::ArrayObject::leaked(vec![Value::I64(1), Value::I64(2)]));
     assert!(v.is_heap_ref());
 }
 
@@ -80,7 +80,7 @@ fn is_heap_ref_true_for_array() {
 fn is_heap_ref_true_for_closure() {
     let v = Value::Closure(crate::object::header::VarGcRef::leak_for_test(
         ClosureData {
-            env:     crate::object::ArrayObj::leaked(vec![Value::I64(42)]),
+            env:     crate::object::ArrayObject::leaked(vec![Value::I64(42)]),
             fn_id:   crate::object::tokens::FnId(0),
         },
         crate::object::header::BlockType::Closure,
@@ -110,14 +110,14 @@ fn gc_block_covers_exactly_the_block_owning_values() {
     );
     let closure = Value::Closure(crate::object::header::VarGcRef::leak_for_test(
         ClosureData {
-            env:     crate::object::ArrayObj::leaked(vec![Value::I64(42)]),
+            env:     crate::object::ArrayObject::leaked(vec![Value::I64(42)]),
             fn_id:   crate::object::tokens::FnId(0),
         },
         crate::object::header::BlockType::Closure,
     ));
     let owning = [
         object,
-        Value::Array(crate::object::ArrayObj::leaked(vec![Value::I64(1)])),
+        Value::Array(crate::object::ArrayObject::leaked(vec![Value::I64(1)])),
         view,
         closure,
         Value::Str(crate::object::Str::new_leaked("s")),
@@ -356,12 +356,12 @@ fn struct_array_backing_roundtrip_and_traced_leaves() {
     });
     // Heap-less test: a leaked block; element blobs written through `write_struct_elem`, read
     // back through `struct_elem` / `visit_refs`.
-    let arr_ref = ArrayObj::struct_leaked("Demo.P", 2, layout.clone());
+    let arr_ref = ArrayObject::struct_leaked("Demo.P", 2, layout.clone());
     let arr = arr_ref.borrow();
     assert_eq!(arr.len(), 2, "2 elements of 16 bytes each");
     assert_eq!(arr.elem_storage_bytes(), 32, "one block: the reference leaf is an 8 B word inside the blob");
 
-    let write = |arr: &ArrayObj, i: usize, x: i32, y: i32, tag: &str| {
+    let write = |arr: &ArrayObject, i: usize, x: i32, y: i32, tag: &str| {
         let mut b = [0u8; 16];
         b[0..4].copy_from_slice(&x.to_le_bytes());
         b[4..8].copy_from_slice(&y.to_le_bytes());
@@ -504,7 +504,7 @@ fn value_discriminants_pinned() {
     assert_eq!(tag(&Value::Char('\0')),                        3, "Char tag");
     assert_eq!(tag(&Value::Str(crate::object::Str::from(""))),     4, "Str tag");
     assert_eq!(tag(&Value::Null),                              5, "Null tag");
-    let array = Value::Array(crate::object::ArrayObj::leaked(vec![]));
+    let array = Value::Array(crate::object::ArrayObject::leaked(vec![]));
     assert_eq!(tag(&array), 6, "Array tag");
     assert_eq!(tag(&Value::PinnedView { idx: 0, frame_id: 1 }), 8, "PinnedView tag");
     assert_eq!(tag(&Value::FuncRef(crate::object::tokens::FnId(0))), 9, "FuncRef tag");

@@ -87,7 +87,7 @@ pub struct VmCore {
     /// Owned heap. Its root providers keep Weak<VmCore> to avoid ownership cycles.
     /// Metadata and interop providers remain alive until after heap teardown.
     pub(crate) heap:               Box<Heap>,
-    pub(crate) runtime: crate::metadata::RuntimeState,
+    pub(crate) runtime: crate::metadata::MetadataState,
     pub(crate) loader: crate::loader::LoaderState,
 
     /// Observation state shared by this VM; per-thread counters stay on each context.
@@ -107,7 +107,7 @@ pub struct VmContext {
     pub(crate) core: Arc<VmCore>,
     exec: crate::exec::ThreadExecState,
     diagnostics: crate::diagnostics::ThreadDiagnosticsState,
-    runtime: crate::metadata::ThreadRuntimeState,
+    runtime: crate::metadata::ThreadMetadataState,
     threads: crate::threads::ThreadLocalState,
     /// Keeps the registered context and nested JIT fields at stable addresses.
     _pin: PhantomPinned,
@@ -151,7 +151,7 @@ impl VmCore {
     #[inline] pub(crate) fn components(&self) -> &std::sync::OnceLock<crate::components::api::VmComponents> { &self.components }
     #[inline] pub(crate) fn exec(&self) -> &crate::exec::ExecState { &self.exec }
     #[inline] pub fn heap(&self) -> &Heap { &self.heap }
-    #[inline] pub fn runtime(&self) -> &crate::metadata::RuntimeState { &self.runtime }
+    #[inline] pub fn runtime(&self) -> &crate::metadata::MetadataState { &self.runtime }
     #[inline] pub fn diagnostics(&self) -> &crate::diagnostics::DiagnosticsState { &self.diagnostics }
     #[inline] pub fn loader(&self) -> &crate::loader::LoaderState { &self.loader }
     #[inline] pub fn threads(&self) -> &crate::threads::ThreadState { &self.threads }
@@ -220,7 +220,7 @@ struct RuntimeInputs {
     object_protocol: crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError>,
     engines: crate::exec::EngineRegistry,
     builtins: &'static [crate::exec::builtin_abi::BuiltinDesc],
-    catalog: &'static crate::metadata::builtins::BuiltinCatalog,
+    catalog: &'static crate::metadata::builtin_catalog::BuiltinCatalog,
     sampler: crate::diagnostics::Sampling,
     host_sinks: crate::pal::console::HostSinks,
 }
@@ -245,7 +245,7 @@ impl VmContext {
             vm_thread_stack_size: config.vm_thread_stack_size,
             loader: crate::loader::LoaderState::new(vfs),
             heap:                 Box::new(Heap::new(config.gc)),
-            runtime: crate::metadata::RuntimeState::new(module, catalog),
+            runtime: crate::metadata::MetadataState::new(module, catalog),
 
             diagnostics: crate::diagnostics::DiagnosticsState::new(config.gc.pause_window, sampler),
             exec: crate::exec::ExecState::new(
@@ -276,7 +276,7 @@ impl VmContext {
             exec: crate::exec::ThreadExecState::new(&core.runtime.cctors, &core.exec.engines),
             core,
             diagnostics: Default::default(),
-            runtime: crate::metadata::ThreadRuntimeState::new(),
+            runtime: crate::metadata::ThreadMetadataState::new(),
             threads,
             _pin: PhantomPinned,
         };
@@ -308,7 +308,7 @@ impl crate::loader::LoaderHooks for VmCore {
     }
 
     fn invalidate_lookups(
-        &self, local: &crate::metadata::ThreadRuntimeState,
+        &self, local: &crate::metadata::ThreadMetadataState,
     ) -> Vec<crate::metadata::RetiredLookups> {
         let mut retired = vec![local.invalidate_all()];
         self.threads.visit_contexts(|view| {
@@ -388,7 +388,7 @@ impl VmContext {
 /// Pending owners are enqueued and drained before resolved tokens are published.
 pub(crate) struct VmResolveServices<'a> {
     funcs: &'a crate::metadata::ids::FuncTable,
-    builtins: &'a crate::metadata::builtins::BuiltinCatalog,
+    builtins: &'a crate::metadata::builtin_catalog::BuiltinCatalog,
     static_table: &'a crate::metadata::statics::StaticTable,
     cctors: &'a crate::metadata::statics::CctorRegistry,
     loader: crate::loader::RuntimeLoader<'a>,
@@ -396,7 +396,7 @@ pub(crate) struct VmResolveServices<'a> {
 
 impl crate::metadata::resolve::ResolveServices for VmResolveServices<'_> {
     fn funcs(&self) -> &crate::metadata::ids::FuncTable { self.funcs }
-    fn builtins(&self) -> &crate::metadata::builtins::BuiltinCatalog { self.builtins }
+    fn builtins(&self) -> &crate::metadata::builtin_catalog::BuiltinCatalog { self.builtins }
     fn statics(&self) -> crate::metadata::statics::StaticFields<'_> {
         StaticFields::new(self.static_table, self.cctors)
     }
@@ -411,7 +411,7 @@ impl crate::metadata::resolve::ResolveServices for VmResolveServices<'_> {
 
 
 #[cfg(all(test, z42_test_facade))]
-mod tests;
+mod vm_tests;
 
 #[cfg(any(test, feature = "jit-test-support"))]
 #[doc(hidden)]

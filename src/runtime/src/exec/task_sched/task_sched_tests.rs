@@ -361,7 +361,7 @@ fn vm_cost_stale_signal() {
     let rt = Arc::new(TaskRuntime::new());
     let module = empty_module();
     let mut roots = ctx.heap().pinned_roots();
-    let monitor = crate::exec::builtins::exec_builtin_value(&ctx, "__monitor_new", &[]).unwrap();
+    let monitor = crate::exec::builtin_dispatch::exec_builtin_value(&ctx, "__monitor_new", &[]).unwrap();
     roots.pin(monitor);
     for n in [4, 256, 4096] {
         let monitors = ctx.heap().alloc_array(vec![monitor; n]);
@@ -416,7 +416,7 @@ fn signal_wait_skips_invalid_pairs_and_cleans_up_stale_subscription() {
     let rt = Arc::new(TaskRuntime::new());
     let module = empty_module();
     let mut roots = ctx.heap().pinned_roots();
-    let monitor = crate::exec::builtins::exec_builtin_value(&ctx, "__monitor_new", &[]).unwrap();
+    let monitor = crate::exec::builtin_dispatch::exec_builtin_value(&ctx, "__monitor_new", &[]).unwrap();
     roots.pin(monitor);
     let monitors = ctx.heap().alloc_array(vec![Value::Null, monitor, monitor, monitor]);
     roots.pin(monitors);
@@ -437,7 +437,7 @@ fn vm_cost_selector_retry() {
     let rt = Arc::new(TaskRuntime::new());
     let module = empty_module();
     let mut roots = ctx.heap().pinned_roots();
-    let monitor = crate::exec::builtins::exec_builtin_value(&ctx, "__monitor_new", &[]).unwrap();
+    let monitor = crate::exec::builtin_dispatch::exec_builtin_value(&ctx, "__monitor_new", &[]).unwrap();
     roots.pin(monitor);
     let Value::Object(obj) = monitor else { panic!() };
     let NativeData::Monitor(mon) = obj.borrow().native().clone() else { panic!() };
@@ -468,7 +468,7 @@ fn quiet_monitor_releases_retired_selectors_and_still_wakes_the_live_slot() {
     let rt = Arc::new(TaskRuntime::new());
     let module = empty_module();
     let mut roots = ctx.heap().pinned_roots();
-    let monitor = crate::exec::builtins::exec_builtin_value(&ctx, "__monitor_new", &[]).unwrap();
+    let monitor = crate::exec::builtin_dispatch::exec_builtin_value(&ctx, "__monitor_new", &[]).unwrap();
     roots.pin(monitor);
     let Value::Object(obj) = monitor else { panic!() };
     let NativeData::Monitor(mon) = obj.borrow().native().clone() else { panic!() };
@@ -774,7 +774,7 @@ fn settlement_invalid_worker_entry_faults_and_retires_the_root_without_stdlib() 
     let task = task_fixture(&ctx, 0);
     let _task_pin = ctx.heap().pin_all([task]);
     let roots = ctx.heap().stats().roots_pinned;
-    crate::exec::builtins::exec_builtin(&ctx, "__task_run_blocking", &[task, Value::FuncRef(FnId(77))]).unwrap();
+    crate::exec::builtin_dispatch::exec_builtin(&ctx, "__task_run_blocking", &[task, Value::FuncRef(FnId(77))]).unwrap();
     let (_, id) = TaskRuntime::extract_task(&task).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while (rt.task_status(id) == super::TASK_RUNNING as i32 || ctx.heap().stats().roots_pinned != roots)
@@ -793,7 +793,7 @@ fn settlement_out_of_range_mode_cannot_publish_success_by_narrowing() {
     let rt = &ctx.core().exec().task_runtime;
     let task = task_fixture(&ctx, 0);
     let id = rt.promise_new(ctx.heap(), &task, false).unwrap() as u64;
-    let result = crate::exec::builtins::exec_builtin(&ctx, "__task_promise_complete",
+    let result = crate::exec::builtin_dispatch::exec_builtin(&ctx, "__task_promise_complete",
         &[task, Value::I64(1_i64 << 32), Value::I64(42)]).unwrap();
     assert_eq!(result, Some(Value::Bool(false)));
     assert_eq!(rt.task_status(id), super::TASK_RUNNING as i32);

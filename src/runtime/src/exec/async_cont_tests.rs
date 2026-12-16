@@ -346,7 +346,7 @@ fn resume_target(reg: Option<u32>) -> Module {
 }
 
 fn restored_structs(vm: &VmContext, values: &[Value], sret: bool) -> ObjRef {
-    let meta = crate::object::ContinuationMeta::new_frame(
+    let meta = crate::object::ContinuationInfo::new_frame(
         None, "Restore".into(), 0, 0, 3, 0, sret, None,
         (0..values.len() as u16).collect(), vec![true; values.len()].into(), Box::new([]),
     );

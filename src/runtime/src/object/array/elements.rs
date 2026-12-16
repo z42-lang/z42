@@ -13,7 +13,7 @@ use crate::object::*;
 ///
 /// ⚠️ 这只对 IR 站点（`ArraySet` / `ArrayNewLit`）成立。**无类型 API**（`Std.Array.SetValue(Object,
 /// int)`、跨元素类型的 `Array.CopyRange`）的值是用户给的、没有编译器站点能转换，它们改走
-/// [`ArrayObj::try_set_boxed`] / 前置逐元素校验，**两个 profile 都报错**。
+/// [`ArrayObject::try_set_boxed`] / 前置逐元素校验，**两个 profile 都报错**。
 #[inline]
 fn prim_value_mismatch(val: &Value, backing: &str, site: &str) {
     debug_assert!(false,
@@ -26,7 +26,7 @@ fn prim_value_mismatch(val: &Value, backing: &str, site: &str) {
          reaching here from them means a validation path was bypassed.");
 }
 
-impl ArrayObj {
+impl ArrayObject {
     /// Bounds-checked read as owned `Value`.
     #[inline]
     pub fn get(&self, i: usize) -> Option<Value> {
@@ -171,7 +171,7 @@ impl ArrayObj {
 }
 
 // ── STRUCT：struct[] 元素（整块 blob 与单个叶子）──
-impl ArrayObj {
+impl ArrayObject {
     /// Atomic loads over a `struct[]` element area (`None` for other modes).
     #[inline]
     pub(crate) fn struct_cells(&self) -> Option<(Cells<'_>, &StructTypeLayout)> {

@@ -12,7 +12,7 @@ use super::execution_roles::{ExecutionBindings, ExecutionRole};
 
 #[derive(Clone, Copy)]
 struct CheckedInterface {
-    value: InterfaceRef,
+    value: AbiInterfaceRef,
     spec: InterfaceSpec,
 }
 // Unsafe factory registration requires immutable tables and thread-safe callbacks.
@@ -48,17 +48,17 @@ unsafe extern "C" fn get_service(
     vm: VmHandle,
     id: InterfaceId,
     version: u32,
-    out: *mut InterfaceRef,
+    out: *mut AbiInterfaceRef,
 ) -> ComponentStatus {
     if vm.is_null() || out.is_null() {
         return ComponentStatus::INVALID_ARGUMENT;
     }
     unsafe {
-        *out = InterfaceRef::NONE;
+        *out = AbiInterfaceRef::NONE;
     }
     if id == VmInfoService::ID && version == VmInfoService::VERSION {
         unsafe {
-            *out = InterfaceRef {
+            *out = AbiInterfaceRef {
                 api: &VM_INFO.header,
                 context: vm,
             };
@@ -69,7 +69,7 @@ unsafe extern "C" fn get_service(
     if ctx.allow_exec_services {
         if let Some(header) = crate::exec::services::lookup(id, version) {
             unsafe {
-                *out = InterfaceRef {
+                *out = AbiInterfaceRef {
                     api: header,
                     context: core::ptr::null_mut(),
                 };
@@ -86,13 +86,13 @@ unsafe extern "C" fn query_component(
     component: ComponentId,
     interface: InterfaceId,
     version: u32,
-    out: *mut InterfaceRef,
+    out: *mut AbiInterfaceRef,
 ) -> ComponentStatus {
     if vm.is_null() || out.is_null() {
         return ComponentStatus::INVALID_ARGUMENT;
     }
     unsafe {
-        *out = InterfaceRef::NONE;
+        *out = AbiInterfaceRef::NONE;
     }
     let ctx = unsafe { &*vm.cast::<ServiceContext>() };
     if !ctx.allowed.contains(&component) {
@@ -118,12 +118,12 @@ unsafe extern "C" fn query_component_unavailable(
     _component: ComponentId,
     _interface: InterfaceId,
     _version: u32,
-    out: *mut InterfaceRef,
+    out: *mut AbiInterfaceRef,
 ) -> ComponentStatus {
     if out.is_null() {
         return ComponentStatus::INVALID_ARGUMENT;
     }
-    unsafe { *out = InterfaceRef::NONE; }
+    unsafe { *out = AbiInterfaceRef::NONE; }
     ComponentStatus::UNAVAILABLE
 }
 
@@ -198,7 +198,7 @@ impl Instance {
             );
         }
         for spec in &instance.factory.interfaces {
-            let mut value = InterfaceRef::NONE;
+            let mut value = AbiInterfaceRef::NONE;
             let status =
                 unsafe { (instance.factory.query)(state, spec.id, spec.version, &mut value) };
             if status != ComponentStatus::OK

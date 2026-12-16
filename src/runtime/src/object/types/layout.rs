@@ -211,7 +211,7 @@ impl FieldAccess {
 }
 
 /// A direct field's cell, resolved to what a field access needs: the cell's byte offset in the
-/// field area and its kind — what a `FieldIC` entry caches next to the receiver's `TypeId`
+/// field area and its kind — what a `FieldIc` entry caches next to the receiver's `TypeId`
 /// (`metadata::dispatch::ic`). A cache hit is one compare and one cell access: no name lookup, no
 /// layout walk.
 ///

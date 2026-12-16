@@ -2,9 +2,9 @@ use super::*;
 
 #[test]
 fn lookup_and_queue_drain_need_no_vm_heap_or_execution_engine() {
-    static CATALOG: crate::metadata::builtins::BuiltinCatalog = crate::metadata::builtins::BuiltinCatalog::new(&[]);
-    let metadata = crate::metadata::RuntimeState::new(None, &CATALOG);
-    let cache = crate::metadata::ThreadRuntimeState::new();
+    static CATALOG: crate::metadata::builtin_catalog::BuiltinCatalog = crate::metadata::builtin_catalog::BuiltinCatalog::new(&[]);
+    let metadata = crate::metadata::MetadataState::new(None, &CATALOG);
+    let cache = crate::metadata::ThreadMetadataState::new();
     let state = crate::loader::LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()));
     let loader = RuntimeLoader::new(&state, &metadata, &cache, &NoopLoadObserver);
     let seed = |id| {
@@ -39,8 +39,8 @@ fn lookup_and_queue_drain_need_no_vm_heap_or_execution_engine() {
 fn context_load_registers_a_private_assembly_and_rejects_inactive_contexts() {
     use crate::loader::contexts::{ContextLoadError, UnloadOutcome};
 
-    static CATALOG: crate::metadata::builtins::BuiltinCatalog =
-        crate::metadata::builtins::BuiltinCatalog::new(&[]);
+    static CATALOG: crate::metadata::builtin_catalog::BuiltinCatalog =
+        crate::metadata::builtin_catalog::BuiltinCatalog::new(&[]);
     let fs = Arc::new(crate::pal::fs::MemoryFs::new());
     let decoded = include_bytes!(concat!(
         env!("Z42_RUNTIME_DIR"),
@@ -48,8 +48,8 @@ fn context_load_registers_a_private_assembly_and_rejects_inactive_contexts() {
     ));
     fs.mount("/fixtures/plugin.zbc", decoded.to_vec());
     let state = crate::loader::LoaderState::new(fs);
-    let metadata = crate::metadata::RuntimeState::new(None, &CATALOG);
-    let cache = crate::metadata::ThreadRuntimeState::new();
+    let metadata = crate::metadata::MetadataState::new(None, &CATALOG);
+    let cache = crate::metadata::ThreadMetadataState::new();
     let loader = RuntimeLoader::new(&state, &metadata, &cache, &NoopLoadObserver);
     loader.install_lazy_loader(None, 0);
     let context = loader.create_collectible_context("plugins");
@@ -102,7 +102,7 @@ fn function(name: &str) -> Function {
 
 #[test]
 fn detached_bindings_cannot_shadow_or_release_the_next_generation() {
-    let cache = crate::metadata::ThreadRuntimeState::new();
+    let cache = crate::metadata::ThreadMetadataState::new();
     let old = Arc::new(function("Pkg.Run"));
     let witness = Arc::downgrade(&old);
     cache.cache_fn_lookup("Pkg.Run", old);
@@ -151,21 +151,21 @@ fn named_function_prefers_the_entry_module_then_packages() {
 #[test]
 #[ignore = "namespace contention probe; run alone with --ignored --nocapture"]
 fn namespace_read_wait_during_module_reload() {
-    use crate::metadata::ThreadRuntimeState;
+    use crate::metadata::ThreadMetadataState;
     use std::{sync::Barrier, time::Instant};
 
     struct Probe(Barrier);
     impl LoaderHooks for Probe {
         fn loaded(&self, _: String, _: Option<u64>) {}
-        fn invalidate_lookups(&self, local: &ThreadRuntimeState) -> Vec<crate::metadata::RetiredLookups> {
+        fn invalidate_lookups(&self, local: &ThreadMetadataState) -> Vec<crate::metadata::RetiredLookups> {
             self.0.wait();
             vec![local.invalidate_all()]
         }
     }
-    static CATALOG: crate::metadata::builtins::BuiltinCatalog =
-        crate::metadata::builtins::BuiltinCatalog::new(&[]);
-    let metadata = crate::metadata::RuntimeState::new(None, &CATALOG);
-    let cache = ThreadRuntimeState::new();
+    static CATALOG: crate::metadata::builtin_catalog::BuiltinCatalog =
+        crate::metadata::builtin_catalog::BuiltinCatalog::new(&[]);
+    let metadata = crate::metadata::MetadataState::new(None, &CATALOG);
+    let cache = ThreadMetadataState::new();
     let state = crate::loader::LoaderState::new(
         Arc::new(crate::pal::fs::MemoryFs::new()),
     );

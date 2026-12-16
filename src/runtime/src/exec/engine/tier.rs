@@ -1,4 +1,4 @@
-//! Optimizing tier contracts (`TierBackend`, `TierApi`, `OptimizingTier`, `JitConfig`).
+//! Optimizing tier contracts (`TierBackend`, `ActiveTier`, `OptimizingTier`, `JitConfig`).
 
 use std::any::Any;
 use anyhow::{bail, Result};
@@ -70,17 +70,17 @@ pub trait TierBackend: Any + Send + Sync {
 
 /// The stable, neutral header cached by contexts. The boxed backend owns its code;
 /// the VM keeps this header alive until every context sharing its core has dropped.
-pub struct TierApi {
+pub struct ActiveTier {
     pub osr_threshold: u32,
     raw_engine: *const core::ffi::c_void,
     backend: Box<dyn TierBackend>,
 }
 
 // SAFETY: `raw_engine` is an immutable opaque pointer owned by `backend` (`TierBackend: Send + Sync`).
-unsafe impl Send for TierApi {}
-unsafe impl Sync for TierApi {}
+unsafe impl Send for ActiveTier {}
+unsafe impl Sync for ActiveTier {}
 
-impl TierApi {
+impl ActiveTier {
     pub(crate) fn new<T: TierBackend>(backend: T) -> Self {
         Self {
             osr_threshold: backend.osr_threshold(),
@@ -387,7 +387,7 @@ pub(crate) fn install_optimizing_tier<'a>(
     if first_install {
         let (api, instance) = ctx.core().exec().engines.optimizing_factory()?;
         let tier = OptimizingTier::create(api, instance, ctx, module, config)?;
-        let _ = ctx.core().exec().engines.install_tier(TierApi::new(tier));
+        let _ = ctx.core().exec().engines.install_tier(ActiveTier::new(tier));
         ctx.emit_jit_module_compiled(
             module.name.as_str(),
             module.functions.len() as u32,
@@ -399,7 +399,7 @@ pub(crate) fn install_optimizing_tier<'a>(
         .exec()
         .engines
         .tier()
-        .and_then(TierApi::backend::<OptimizingTier>)
+        .and_then(ActiveTier::backend::<OptimizingTier>)
         .ok_or_else(|| anyhow::anyhow!("JIT: a different tier backend is installed on this VM"))?;
     crate::exec::refresh_tier(ctx);
     let bound_module = tier.module_ptr();

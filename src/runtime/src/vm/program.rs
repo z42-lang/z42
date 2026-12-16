@@ -1,6 +1,6 @@
 //! Program lifetime, loading and first-call preparation.
 #[cfg(feature = "debugger-hooks")]
-pub use crate::exec::engine::{DebugRegisterValue, DebugRegisters, DebugStopReason, DebugThreadId, StepMode};
+pub use crate::exec::engine::{DebugRegisterValue, DebugRegisters, DebugStopReason, DebugThreadId, DebugStepMode};
 #[cfg(feature = "desktop-debugger")]
 pub(crate) use crate::components::api::DebugStop;
 #[cfg(feature = "debugger-hooks")]

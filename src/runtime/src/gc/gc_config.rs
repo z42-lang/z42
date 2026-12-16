@@ -62,5 +62,5 @@ impl GcConfig {
 }
 
 #[cfg(all(test, z42_test_facade))]
-#[path = "config_tests.rs"]
+#[path = "gc_config_tests.rs"]
 mod config_tests;

@@ -30,7 +30,7 @@ pub(crate) fn call_registered(
     // Spec C8: marshal arena owns temporaries (e.g. CString backing
     // for `*const c_char`) for the call's duration; dropped after
     // dispatch returns.
-    let mut arena = marshal::Arena::new();
+    let mut arena = marshal::MarshalArena::new();
     let mut z_args: Vec<z42_abi::Z42Value> = Vec::with_capacity(method.params.len());
     for (reg, param_ty) in args.iter().zip(method.params.iter()) {
         let v = registers.get(*reg as usize)

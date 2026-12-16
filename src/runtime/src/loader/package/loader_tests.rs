@@ -811,7 +811,7 @@ fn module_with_class_names(name: &str, names: &[&str]) -> crate::metadata::Modul
 /// `TypeId`s must be unique across **modules**, not just within one.
 ///
 /// They used to restart at 0 per module, which made e.g. z42c.driver's 1st class and
-/// z42c.semantics' 1st class indistinguishable to `VCallIC` / `FieldIC` — both key on the
+/// z42c.semantics' 1st class indistinguishable to `VCallIc` / `FieldIc` — both key on the
 /// bare `u32`, and nothing renumbers a `TypeDesc` when it crosses a zpkg boundary. A call
 /// site reached by both then ran the wrong method against the wrong fields, silently.
 /// Observed for real: deleting one unrelated class from z42.core lined the ids up and the

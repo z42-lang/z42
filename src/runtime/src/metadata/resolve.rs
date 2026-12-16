@@ -17,7 +17,7 @@
 //!
 //! **Receiver-type-dependent** references (`VCall.method`, `FieldGet/Set
 //! .field_name`) are *not* resolved here. They use per-site monomorphic
-//! inline caches (`VCallIC` / `FieldIC`) populated on first dispatch.
+//! inline caches (`VCallIc` / `FieldIc`) populated on first dispatch.
 //!
 //! Population timing: called from `vm::assembly::resolve_tokens` after `merge_modules` /
 //! `build_type_registry` are done (so all intra-module lookups succeed)
@@ -75,9 +75,9 @@ pub struct ResolvedTokens {
     pub fn_ref_tokens: Vec<AtomicU32>,
     /// `VCall` sites: polymorphic inline cache, `TypeId` → callee `FnId` (same id space
     /// as `method_tokens`; lazily loaded callees included, P1-2 PR 4).
-    pub vcall_ic: Vec<VCallIC>,
+    pub vcall_ic: Vec<VCallIc>,
     /// `FieldGet` / `FieldSet` sites: monomorphic inline cache (TypeId, field slot).
-    pub field_ic: Vec<FieldIC>,
+    pub field_ic: Vec<FieldIc>,
     /// `StaticGet` / `StaticSet` sites: cached `StaticFieldId`.
     pub static_field_tokens: Vec<AtomicU32>,
     /// `(block_idx, instr_idx) → site_idx` mapping. Outer Vec indexed by
@@ -87,7 +87,7 @@ pub struct ResolvedTokens {
     pub site_index: Vec<Vec<u32>>,
 }
 
-use crate::metadata::dispatch::ic::{FieldIC, ObjNewSite, VCallIC};
+use crate::metadata::dispatch::ic::{FieldIc, ObjNewSite, VCallIc};
 
 /// The minimal resolution view: exactly the services token resolution
 /// consumes, nothing more. The VM composition layer implements it
@@ -97,7 +97,7 @@ pub trait ResolveServices {
     /// Function identity table (read-only lookups: `is_entry` / `id_of` / `get`).
     fn funcs(&self) -> &crate::metadata::ids::func_table::FuncTable;
     /// Builtin name catalog (read-only `id_of`; closed set).
-    fn builtins(&self) -> &crate::metadata::builtins::BuiltinCatalog;
+    fn builtins(&self) -> &crate::metadata::builtin_catalog::BuiltinCatalog;
     /// Static field table; `resolve` lazily allocates the cross-zpkg field id.
     fn statics(&self) -> crate::metadata::statics::StaticFields<'_>;
     /// Whether the type's owning package is already loaded (read-only; never loads).
@@ -130,7 +130,7 @@ pub fn resolve_module(module: &crate::metadata::Module, svc: &dyn ResolveService
 /// `resolve_module` (only the entry module is, in `vm::assembly::resolve_tokens`) — can populate
 /// their per-site caches too. Before this, every function in a lazily-loaded
 /// package (e.g. all of z42c.semantics / z42c.syntax during a self-compile)
-/// ran with `resolved == None`, so its VCall PIC / FieldIC / builtin-id /
+/// ran with `resolved == None`, so its VCall PIC / FieldIc / builtin-id /
 /// static-field-id / call-token caches were all dead and every dispatch fell
 /// back to string-keyed hashing.
 ///
@@ -208,7 +208,7 @@ pub fn resolve_function_tokens(
                     // Every call site gets its cell. A caller type argument can select a
                     // different overload on the same receiver TypeId, so a template-key site
                     // never fills the receiver entries of its cell; the cell carries the
-                    // site's template memory instead (`VCallIC::template_hit`).
+                    // site's template memory instead (`VCallIc::template_hit`).
                     Instruction::VCall(insn) => {
                         let s = vcall_template_sites.len() as u32;
                         let template =
@@ -313,10 +313,10 @@ pub fn resolve_function_tokens(
                 site
             })
             .collect();
-        let vcall_ic: Vec<VCallIC> = vcall_template_sites.into_iter()
-            .map(|template| if template { VCallIC::for_template_site() } else { VCallIC::default() })
+        let vcall_ic: Vec<VCallIc> = vcall_template_sites.into_iter()
+            .map(|template| if template { VCallIc::for_template_site() } else { VCallIc::default() })
             .collect();
-        let field_ic: Vec<FieldIC> = (0..field_site_count).map(|_| FieldIC::default()).collect();
+        let field_ic: Vec<FieldIc> = (0..field_site_count).map(|_| FieldIc::default()).collect();
 
         // Static fields: lazy allocate through the VmContext so cross-zpkg
         // ordering doesn't matter. Resolution is "always succeed" — if the

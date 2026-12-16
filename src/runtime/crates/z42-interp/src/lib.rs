@@ -11,4 +11,4 @@ pub mod fusion;
 mod runtime;
 
 pub use component::z42_interp_init;
-pub use fusion::SuperInstr;
+pub use fusion::SuperInsn;

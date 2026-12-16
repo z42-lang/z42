@@ -1,4 +1,4 @@
-use crate::exec::builtins::{exec_builtin, exec_builtin_value};
+use crate::exec::builtin_dispatch::{exec_builtin, exec_builtin_value};
 use crate::object::{NativeData, TypeDesc, Value};
 use crate::vm::VmContext;
 use std::sync::Arc;
@@ -214,7 +214,7 @@ fn obj_ref_eq_both_null_is_true() {
 #[test]
 fn obj_ref_eq_compares_array_and_string_identity() {
     let c = ctx();
-    let arr = |v: i64| Value::Array(crate::object::ArrayObj::leaked(vec![Value::I64(v)]));
+    let arr = |v: i64| Value::Array(crate::object::ArrayObject::leaked(vec![Value::I64(v)]));
     let a = arr(1);
     assert_eq!(exec_builtin_value(&c, "__obj_ref_eq", &[a.clone(), a]).unwrap(), Value::Bool(true));
     assert_eq!(exec_builtin_value(&c, "__obj_ref_eq", &[arr(1), arr(1)]).unwrap(), Value::Bool(false));
@@ -338,7 +338,7 @@ fn delegate_eq_diff_funcref_not_equal() {
 #[test]
 fn delegate_eq_same_closure_equal_via_ptr_eq() {
     let c = ctx();
-    let env = crate::object::ArrayObj::leaked(vec![Value::I64(1)]);
+    let env = crate::object::ArrayObject::leaked(vec![Value::I64(1)]);
     let a = closure_of(env.clone(), 3);
     let b = closure_of(env.clone(), 3);
     assert_eq!(exec_builtin_value(&c, "__delegate_eq", &[a, b]).unwrap(), Value::Bool(true));
@@ -347,8 +347,8 @@ fn delegate_eq_same_closure_equal_via_ptr_eq() {
 #[test]
 fn delegate_eq_diff_closure_env_not_equal() {
     let c = ctx();
-    let a = closure_of(crate::object::ArrayObj::leaked(vec![Value::I64(1)]), 3);
-    let b = closure_of(crate::object::ArrayObj::leaked(vec![Value::I64(1)]), 3);
+    let a = closure_of(crate::object::ArrayObject::leaked(vec![Value::I64(1)]), 3);
+    let b = closure_of(crate::object::ArrayObject::leaked(vec![Value::I64(1)]), 3);
     assert_eq!(exec_builtin_value(&c, "__delegate_eq", &[a, b]).unwrap(), Value::Bool(false));
 }
 
@@ -356,7 +356,7 @@ fn delegate_eq_diff_closure_env_not_equal() {
 fn delegate_eq_funcref_vs_closure_not_equal() {
     let c = ctx();
     let a = fn_ref(5);
-    let b = closure_of(crate::object::ArrayObj::leaked(vec![]), 5);
+    let b = closure_of(crate::object::ArrayObject::leaked(vec![]), 5);
     assert_eq!(exec_builtin_value(&c, "__delegate_eq", &[a, b]).unwrap(), Value::Bool(false));
 }
 
@@ -423,7 +423,7 @@ fn upgrade_weak_non_handle_returns_null() {
 #[test]
 fn make_weak_then_upgrade_array() {
     let c = ctx();
-    let arr = Value::Array(crate::object::ArrayObj::leaked(vec![i(1), i(2)]));
+    let arr = Value::Array(crate::object::ArrayObject::leaked(vec![i(1), i(2)]));
     let handle = exec_builtin_value(&c, "__obj_make_weak", &[arr.clone()]).unwrap();
     assert!(matches!(handle, Value::Object(_)));
     let upgraded = exec_builtin_value(&c, "__obj_upgrade_weak", &[handle]).unwrap();
@@ -433,7 +433,7 @@ fn make_weak_then_upgrade_array() {
 // ── __delegate_target / __delegate_fn_name / __make_closure (D-1b) ──
 
 fn closure(env: Vec<Value>, id: u32) -> Value {
-    closure_of(crate::object::ArrayObj::leaked(env), id)
+    closure_of(crate::object::ArrayObject::leaked(env), id)
 }
 
 #[test]
@@ -502,7 +502,7 @@ fn delegate_fn_name_returns_null_for_non_delegate() {
 fn make_closure_constructs_value_closure() {
     let c = ctx_with_fns(&["Demo.Other", "thunk_X"]);
     let receiver = obj(&c, "Listener");
-    let env_arr = Value::Array(crate::object::ArrayObj::leaked(vec![receiver.clone()]));
+    let env_arr = Value::Array(crate::object::ArrayObject::leaked(vec![receiver.clone()]));
     let cl = exec_builtin_value(&c, "__make_closure", &[s("thunk_X"), env_arr]).unwrap();
     match cl {
         Value::Closure(cd) => {
@@ -530,7 +530,7 @@ fn make_closure_constructs_value_closure() {
 fn make_closure_returns_null_for_invalid_args() {
     let c = ctx();
     // fn_name 不是 string
-    let env_arr = Value::Array(crate::object::ArrayObj::leaked(vec![]));
+    let env_arr = Value::Array(crate::object::ArrayObject::leaked(vec![]));
     assert_eq!(exec_builtin_value(&c, "__make_closure", &[i(5), env_arr.clone()]).unwrap(), Value::Null);
     // env 不是 array
     assert_eq!(exec_builtin_value(&c, "__make_closure", &[s("x"), i(5)]).unwrap(), Value::Null);

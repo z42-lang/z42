@@ -107,7 +107,7 @@ impl Heap {
         desc: &'static crate::object::ArrayDesc,
         len: usize,
         layout: Option<Arc<crate::object::StructTypeLayout>>,
-        init: &mut dyn FnMut(&crate::object::ArrayObj),
+        init: &mut dyn FnMut(&crate::object::ArrayObject),
     ) -> Value {
         self.alloc_array_block(desc, len, layout, init)
     }
@@ -454,13 +454,13 @@ impl Heap {
 
 impl Heap {
     pub fn alloc_array(&self, elems: Vec<Value>) -> Value {
-        crate::object::ArrayObj::alloc_untyped(self, elems)
+        crate::object::ArrayObject::alloc_untyped(self, elems)
     }
     pub fn alloc_array_typed(&self, element_type: &str, elems: Vec<Value>) -> Value {
-        crate::object::ArrayObj::alloc_typed(self, element_type, elems)
+        crate::object::ArrayObject::alloc_typed(self, element_type, elems)
     }
     pub fn alloc_bytes(&self, bytes: Vec<u8>) -> Value {
-        crate::object::ArrayObj::alloc_bytes(self, &bytes)
+        crate::object::ArrayObject::alloc_bytes(self, &bytes)
     }
 }
 

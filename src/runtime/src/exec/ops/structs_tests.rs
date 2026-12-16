@@ -128,7 +128,7 @@ fn heap_object_inline_struct_field_roundtrips() {
 /// A `Point[]` element leaf is read/written through a `Value::StructRefHeap` handle.
 #[test]
 fn struct_array_element_leaf_access_via_handle() {
-    use crate::object::{ArrayObj, StructArrayElem, STRUCT_REF_ARC_STRING};
+    use crate::object::{ArrayObject, StructArrayElem, STRUCT_REF_ARC_STRING};
 
     let layout = Arc::new(StructTypeLayout {
         union_layout: None,
@@ -139,7 +139,7 @@ fn struct_array_element_leaf_access_via_handle() {
         ref_kinds: Box::new([STRUCT_REF_ARC_STRING]),
         fields: Box::new([]),
     });
-    let arr_gc = ArrayObj::struct_leaked("Demo.P", 2, layout);
+    let arr_gc = ArrayObject::struct_leaked("Demo.P", 2, layout);
 
     let ctx = VmContext::new();
     let e0 = ctx.exec().alloc_struct_elem(7, StructArrayElem { arr: arr_gc, index: 0 });

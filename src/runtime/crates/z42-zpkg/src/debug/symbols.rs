@@ -40,7 +40,7 @@ pub fn breakpoint_line(table: &[LineEntry], index: usize) -> Option<&LineEntry> 
 }
 
 #[derive(Default, Clone, Debug)]
-pub struct DbugFuncEntry {
+pub struct DebugFuncEntry {
     pub line_table: Vec<crate::debug::LineEntry>,
     pub local_vars: Vec<crate::debug::LocalVar>,
 }

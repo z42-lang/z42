@@ -5,8 +5,8 @@ use super::query_memo::QueryMemo;
 use super::{Module, ids::{func_table::FuncTable, type_table::TypeTable, str_table::StrTable}};
 use crate::object::{ElemType, TypeParamElem};
 
-pub struct RuntimeState {
-    pub builtins: &'static super::builtins::BuiltinCatalog,
+pub struct MetadataState {
+    pub builtins: &'static super::builtin_catalog::BuiltinCatalog,
     pub statics: super::statics::StaticTable,
     pub cctors: Arc<super::statics::CctorRegistry>,
     /// Linked entry projection; its immutable package data can be shared.
@@ -21,8 +21,8 @@ pub struct RuntimeState {
     pub(crate) reflection_members: super::reflection::ReflectionMembers,
 }
 
-impl RuntimeState {
-    pub(crate) fn new(module: Option<Arc<Module>>, builtins: &'static super::builtins::BuiltinCatalog) -> Self {
+impl MetadataState {
+    pub(crate) fn new(module: Option<Arc<Module>>, builtins: &'static super::builtin_catalog::BuiltinCatalog) -> Self {
         // Each VM gets its own tables; immutable package data remains shared by the module.
         let funcs = Arc::new(FuncTable::new(module.clone()));
         let types = Arc::new(TypeTable::new(module.as_deref()));
@@ -59,7 +59,7 @@ struct RetiredQueries {
 
 /// Per-thread front caches contain only complete, stable lookup answers.
 /// Explicit module reload clears them all together; no cache owns its context.
-pub(crate) struct ThreadRuntimeState {
+pub(crate) struct ThreadMetadataState {
     queries: TypeQueries,
     type_lookup_cache: parking_lot::Mutex<Bindings<crate::object::TypeDesc>>,
     fn_lookup_cache: parking_lot::Mutex<Bindings<super::Function>>,
@@ -76,7 +76,7 @@ pub(crate) struct QueryCacheUsage {
     pub(crate) type_param_elem: Option<(usize, usize)>,
 }
 
-impl ThreadRuntimeState {
+impl ThreadMetadataState {
     pub(crate) fn query_cache_usage(&self) -> QueryCacheUsage {
         fn sample<K, V>(table: &parking_lot::Mutex<rustc_hash::FxHashMap<K, V>>) -> Option<(usize, usize)> {
             let map = table.try_lock()?;
@@ -292,7 +292,7 @@ fn hash_owner(owner: Option<&str>) -> u64 {
     })
 }
 
-impl RuntimeState {
+impl MetadataState {
     pub(crate) fn current_type_desc(&self, declaration: Arc<crate::object::TypeDesc>) -> Arc<crate::object::TypeDesc> {
         self.types.get_arc(declaration.id).unwrap_or(declaration)
     }

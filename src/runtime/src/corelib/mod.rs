@@ -1,11 +1,11 @@
 /// Core library — native function implementations backing the z42 standard library.
 ///
-/// Provider descriptors are assembled in corelib::builtins.
-/// Every builtin is reachable through the `BUILTINS` table (`crate::corelib::builtins`): the
-/// engines call `exec::call::builtins::invoke_builtin` (interp `Instruction::Builtin`, JIT `jit_builtin`, and
+/// Provider descriptors are assembled in corelib::builtin_registry.
+/// Every builtin is reachable through the `BUILTINS` table (`crate::corelib::builtin_registry`): the
+/// engines call `exec::call::builtin_dispatch::invoke_builtin` (interp `Instruction::Builtin`, JIT `jit_builtin`, and
 /// the `[Native]` wrapper short-circuit of both — `exec::call::forward`), reading the
 /// arguments in place from the caller's registers; callers that hold the arguments as a
-/// slice use `exec::call::builtins::exec_builtin`. A builtin is a typed Rust function (builtin ABI v2,
+/// slice use `exec::call::builtin_dispatch::exec_builtin`. A builtin is a typed Rust function (builtin ABI v2,
 /// `exec::call::builtin_abi`) — arguments and errors are typed by its Rust signature.
 ///
 /// Submodules are organised by functional category (≈ CoreCLR `classlibnative/`):
@@ -27,11 +27,11 @@ pub(crate) mod net;
 
 
 #[cfg(test)]
-mod tests;
+mod corelib_tests;
 #[cfg(test)]
 mod native_decl_tests;   // [Native] declarations ↔ BUILTINS consistency
 
-pub(crate) mod builtins;
+pub(crate) mod builtin_registry;
 
 pub(crate) fn object_protocol() -> crate::object::ObjectProtocol<crate::vm::VmContext, crate::exec::builtin_abi::BuiltinError> {
     crate::object::ObjectProtocol {

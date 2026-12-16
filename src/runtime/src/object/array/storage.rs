@@ -1,4 +1,4 @@
-//! ArrayObj / ArrayDesc + construction. Element reads and writes are in `elements`, views /
+//! ArrayObject / ArrayDesc + construction. Element reads and writes are in `elements`, views /
 //! GC / copies in `access`.
 //!
 //! An array is **one** block of the GC's variable-length region (object model R9), laid out like
@@ -32,7 +32,7 @@
 //! | FROZEN | `ArrayValue` | 16 B `Value`, written once before publication, read-only afterwards | plain reads |
 //!
 //! Arrays are fixed-length: nothing resizes a block in place (`List<T>` grows by allocating a new
-//! backing array and copying). An escape-analysis stack array is not an `ArrayObj` at all — it is
+//! backing array and copying). An escape-analysis stack array is not an `ArrayObject` at all — it is
 //! a `Vec<Value>` in the frame arena owned by the execution state.
 
 #![allow(unused_imports)]
@@ -113,7 +113,7 @@ pub mod jit_layout {
     pub const MODE_MASK_BITS: i64 = MODE_MASK as i64;
     pub const STRUCT_MODE: i64 = ArrayMode::Struct as i64;
 
-    // One nibble per mode, using the same width calculation as ArrayObj::len.
+    // One nibble per mode, using the same width calculation as ArrayObject::len.
     pub const PACKED_SHIFTS: i64 = {
         let modes = [
             ArrayMode::Bool, ArrayMode::Bytes, ArrayMode::I32, ArrayMode::I64,
@@ -220,12 +220,12 @@ impl ArrayDesc {
 /// The heap payload behind `Value::Array` — **one** 16 B header and the elements, as one
 /// dynamically sized value laid over the array's whole block (see the module docs).
 ///
-/// `&ArrayObj` is a fat reference whose metadata is the payload length, so every element access
+/// `&ArrayObject` is a fat reference whose metadata is the payload length, so every element access
 /// stays inside the reference's own range (Stacked Borrows: the retag spans `size_of_val`). It is
-/// built only from a pointer carrying the whole block's provenance ([`ArrayObj::from_block`]:
-/// `ArrRef::borrow`, the allocator, the drop glue). `ArrayObj` is never owned by value.
+/// built only from a pointer carrying the whole block's provenance ([`ArrayObject::from_block`]:
+/// `ArrRef::borrow`, the allocator, the drop glue). `ArrayObject` is never owned by value.
 #[repr(C)]
-pub struct ArrayObj {
+pub struct ArrayObject {
     /// The block's GC word (owned by the region).
     gc: GcWord,
     /// The block header's kind word: the interned descriptor, tagged with the mode and the zero
@@ -237,19 +237,19 @@ pub struct ArrayObj {
     pub(in crate::object) payload: [std::cell::UnsafeCell<u8>],
 }
 
-const _: () = assert!(std::mem::offset_of!(ArrayObj, kind) == crate::object::header::KIND_WORD_OFFSET);
+const _: () = assert!(std::mem::offset_of!(ArrayObject, kind) == crate::object::header::KIND_WORD_OFFSET);
 const _: () = assert!(std::mem::align_of::<ArrayDesc>() > KIND_TAG_MASK);
 
 // SAFETY: the header's fields are `Send + Sync` (atomics, a `&'static` descriptor); elements are
 // only ever accessed through atomic cell views (`Cells`), except FROZEN ones, which are written
 // once before the array is published and only read afterwards. STRUCT's layout word is written
 // before publication too, and what it owns (`StructTypeLayout`) is `Send + Sync`.
-unsafe impl Send for ArrayObj {}
-unsafe impl Sync for ArrayObj {}
+unsafe impl Send for ArrayObject {}
+unsafe impl Sync for ArrayObject {}
 
-impl std::fmt::Debug for ArrayObj {
+impl std::fmt::Debug for ArrayObject {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ArrayObj")
+        f.debug_struct("ArrayObject")
             .field("element_type", &self.desc().elem_type)
             .field("mode", &self.mode())
             .field("len", &self.len())
@@ -257,7 +257,7 @@ impl std::fmt::Debug for ArrayObj {
     }
 }
 
-impl ArrayObj {
+impl ArrayObject {
     /// The array over the block at `header` whose payload is `payload_size` bytes, as a fat raw
     /// pointer whose metadata is the payload length.
     ///
@@ -266,8 +266,8 @@ impl ArrayObj {
     /// the result (every size class / detached block does). The descriptor word is installed
     /// before anything reads through the pointer.
     #[inline(always)]
-    pub(crate) unsafe fn from_block(header: NonNull<u8>, payload_size: usize) -> *mut ArrayObj {
-        std::ptr::slice_from_raw_parts_mut(header.as_ptr(), payload_size) as *mut ArrayObj
+    pub(crate) unsafe fn from_block(header: NonNull<u8>, payload_size: usize) -> *mut ArrayObject {
+        std::ptr::slice_from_raw_parts_mut(header.as_ptr(), payload_size) as *mut ArrayObject
     }
 
     /// Install `desc` (and, for STRUCT, the counted `layout`) into the fresh, unpublished block at
@@ -278,7 +278,7 @@ impl ArrayObj {
     /// else can reach yet, whose kind word is null; `payload` is `desc.payload_bytes(len, layout)`.
     pub(crate) unsafe fn install<'a>(
         header: NonNull<u8>, payload: usize, desc: &'static ArrayDesc, layout: Option<Arc<StructTypeLayout>>,
-    ) -> &'a ArrayObj {
+    ) -> &'a ArrayObject {
         // SAFETY: per the contract; place projections on the raw pointer — no reference to the
         // header is formed while it is being written.
         unsafe {
@@ -294,7 +294,7 @@ impl ArrayObj {
 
     /// STRUCT's layout word (the payload's first word).
     #[inline(always)]
-    fn layout_word(p: *mut ArrayObj) -> *mut *const StructTypeLayout {
+    fn layout_word(p: *mut ArrayObject) -> *mut *const StructTypeLayout {
         // SAFETY: a STRUCT payload starts with the 8-aligned layout word, in range of `p`.
         unsafe { std::cell::UnsafeCell::raw_get(std::ptr::addr_of!((*p).payload).cast::<std::cell::UnsafeCell<u8>>()).cast() }
     }
@@ -304,7 +304,7 @@ impl ArrayObj {
     ///
     /// # Safety
     /// `p` is a STRUCT array over its whole block, destroyed exactly once; nothing reads it after.
-    pub(crate) unsafe fn destroy_struct(p: *mut ArrayObj) {
+    pub(crate) unsafe fn destroy_struct(p: *mut ArrayObject) {
         // SAFETY: per the contract.
         unsafe {
             let w = Self::layout_word(p);
@@ -437,14 +437,14 @@ impl ArrayObj {
 }
 
 // ── 构造：在数组自己的块里建好再发布 ──
-impl ArrayObj {
+impl ArrayObject {
     /// The one allocation path: a `len`-element array of `desc` (`layout`: STRUCT only), zeroed —
     /// every mode's default — then `init` on the unpublished array. `Value::Null` when the heap
     /// refuses (strict OOM, or a payload past the block size limit).
     #[inline]
     fn alloc(
         heap: &Heap, desc: &'static ArrayDesc, len: usize, layout: Option<Arc<StructTypeLayout>>,
-        init: &mut dyn FnMut(&ArrayObj),
+        init: &mut dyn FnMut(&ArrayObject),
     ) -> Value {
         heap.alloc_array_with(desc, len, layout, init)
     }
@@ -595,7 +595,7 @@ impl ArrayObj {
             }
             n += 1;
         }
-        debug_assert_eq!(n, len, "ArrayObj::pack: iterator yielded {n} of {len} elements");
+        debug_assert_eq!(n, len, "ArrayObject::pack: iterator yielded {n} of {len} elements");
         let stride = if mode == ArrayMode::Ref { REF_STRIDE } else { CELL_STRIDE };
         for (i, v) in pending {
             Self::init_boxed(&c, i * stride, &v);
@@ -669,7 +669,7 @@ impl ElemKind {
 }
 
 #[cfg(all(test, z42_test_facade))]
-impl ArrayObj {
+impl ArrayObject {
     /// Test-only: a MIXED array in a **leaked** block that no region knows (never marked, swept
     /// or freed) — for heap-less unit tests.
     pub fn leaked(elems: Vec<Value>) -> ArrRef {

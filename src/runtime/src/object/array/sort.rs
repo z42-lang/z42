@@ -13,7 +13,7 @@
 
 use std::cmp::Ordering;
 
-use crate::object::{ArrayMode, ArrayObj, FieldWrite, Value};
+use crate::object::{ArrayMode, ArrayObject, FieldWrite, Value};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PrimKind { Int, Double, Char, Str }
@@ -39,7 +39,7 @@ fn double_compare_to(a: f64, b: f64) -> Ordering {
     }
 }
 
-impl ArrayObj {
+impl ArrayObject {
     /// Stable-sort elements `[0, n)` in place when they are all one primitive kind
     /// (int-like / double / char / string), ordering exactly as their `CompareTo`.
     /// `None` — array untouched — when it declines (see module doc) or `n` exceeds the length;

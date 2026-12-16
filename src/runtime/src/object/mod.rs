@@ -4,7 +4,7 @@
 //! ```
 //! use z42::object::{self, array, value};
 //! let _: object::Value = value::Value::I64(42);
-//! let _: Option<&object::ArrayObj> = None::<&array::ArrayObj>;
+//! let _: Option<&object::ArrayObject> = None::<&array::ArrayObject>;
 //! ```
 //!
 //! ```
@@ -100,7 +100,7 @@ pub use header::{ArrRef, ObjRef, VarGcRef, WeakArrRef, WeakObjRef};
 pub use storage::{NativeData, ScriptObject};
 pub use storage::ObjHeader;
 #[cfg(target_pointer_width = "64")]
-pub use storage::obj_jit_layout;
+pub use storage::object_jit_layout;
 pub use fields::FieldWrite;
 pub(crate) use heap_access::{store_field_access, store_field_slot, store_struct_leaf, store_struct_element_leaf, store_array_element, try_store_array_element, barrier_array_range};
 pub(crate) use struct_access::{
@@ -109,7 +109,7 @@ pub(crate) use struct_access::{
 };
 pub use owned_object::OwnedObject;
 pub use monitor::Monitor;
-pub use continuation::ContinuationMeta;
+pub use continuation::ContinuationInfo;
 #[cfg_attr(not(feature = "interp"), allow(unused_imports))]
 pub(crate) use continuation::{
     alloc_continuation, continuation_live_values, continuation_meta, continuation_next,
@@ -120,11 +120,13 @@ pub(crate) use reflected_type::{
     ReflectedTypeHandle, ReflectedTypeKey, ReflectedTypeShape, TypeDescriptorTable,
 };
 pub(crate) use reflected_type::{MethodDeclarationKey, MethodProjectionKey};
-pub use array::{packed_array_data, reference_array_data, ArrayMode, ArrayObj};
+pub use array::{packed_array_data, reference_array_data, ArrayMode, ArrayObject};
 pub(crate) use array::{ArrayDesc, ElemKind, CELL_STRIDE, REF_STRIDE};
 #[cfg(target_pointer_width = "64")]
-pub use array::jit_layout;
+pub use array::jit_layout as array_jit_layout;
+#[cfg(target_pointer_width = "64")]
+pub use string::jit_layout as string_jit_layout;
 pub use string::Str;
 
 #[cfg(all(test, z42_test_facade))]
-mod tests;
+mod object_tests;

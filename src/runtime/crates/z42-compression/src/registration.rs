@@ -31,7 +31,7 @@ function!(deflate_compress, |call| {
     let mode = call.integer(2)?;
     Ok(Value::Bytes(result(
         "__deflate_compress",
-        crate::c_api::compression::deflate_compress(&input, level as i32, mode as i32),
+        crate::ffi::compression::deflate_compress(&input, level as i32, mode as i32),
     )?))
 });
 function!(deflate_decompress, |call| {
@@ -39,7 +39,7 @@ function!(deflate_decompress, |call| {
     let mode = call.integer(1)?;
     Ok(Value::Bytes(result(
         "__deflate_decompress",
-        crate::c_api::compression::deflate_decompress(&input, mode as i32),
+        crate::ffi::compression::deflate_decompress(&input, mode as i32),
     )?))
 });
 function!(zstd_compress, |call| {
@@ -62,14 +62,14 @@ function!(brotli_compress, |call| {
     let level = call.integer(1)?;
     Ok(Value::Bytes(result(
         "__brotli_compress",
-        crate::c_api::compression::brotli_compress(&input, level as i32),
+        crate::ffi::compression::brotli_compress(&input, level as i32),
     )?))
 });
 function!(brotli_decompress, |call| {
     let input = call.bytes(0)?;
     Ok(Value::Bytes(result(
         "__brotli_decompress",
-        crate::c_api::compression::brotli_decompress(&input),
+        crate::ffi::compression::brotli_decompress(&input),
     )?))
 });
 function!(lz4_compress, |call| {
@@ -77,14 +77,14 @@ function!(lz4_compress, |call| {
     let level = call.integer(1)?;
     Ok(Value::Bytes(result(
         "__lz4_compress",
-        crate::c_api::compression::lz4_compress(&input, level as i32),
+        crate::ffi::compression::lz4_compress(&input, level as i32),
     )?))
 });
 function!(lz4_decompress, |call| {
     let input = call.bytes(0)?;
     Ok(Value::Bytes(result(
         "__lz4_decompress",
-        crate::c_api::compression::lz4_decompress(&input),
+        crate::ffi::compression::lz4_decompress(&input),
     )?))
 });
 function!(compressor_begin, |call| {
@@ -93,7 +93,7 @@ function!(compressor_begin, |call| {
     let decode = call.boolean(2)?;
     Ok(Value::I64(result(
         "__compressor_begin",
-        crate::c_api::compression::compressor_begin(algo as i32, level as i32, decode),
+        crate::ffi::compression::compressor_begin(algo as i32, level as i32, decode),
     )? as i64))
 });
 function!(compressor_feed, |call| {
@@ -101,18 +101,18 @@ function!(compressor_feed, |call| {
     let chunk = call.bytes(1)?;
     Ok(Value::Bytes(result(
         "__compressor_feed",
-        crate::c_api::compression::compressor_feed(slot as u64, &chunk),
+        crate::ffi::compression::compressor_feed(slot as u64, &chunk),
     )?))
 });
 function!(compressor_finish, |call| {
     let slot = call.integer(0)?;
     Ok(Value::Bytes(result(
         "__compressor_finish",
-        crate::c_api::compression::compressor_finish(slot as u64),
+        crate::ffi::compression::compressor_finish(slot as u64),
     )?))
 });
 function!(compressor_dispose, |call| {
-    crate::c_api::compression::compressor_dispose(call.integer(0)? as u64);
+    crate::ffi::compression::compressor_dispose(call.integer(0)? as u64);
     Ok(Value::Void)
 });
 
@@ -200,16 +200,16 @@ pub extern "C" fn z42_compression_module() -> *const abi::Module {
 
 #[cfg(all(feature = "backend", not(target_arch = "wasm32")))]
 fn zstd_compress_impl(input: &[u8], level: i32) -> Result<Vec<u8>, (i32, String)> {
-    crate::c_api::compression::zstd_compress(input, level)
+    crate::ffi::compression::zstd_compress(input, level)
 }
 #[cfg(all(feature = "backend", not(target_arch = "wasm32")))]
 fn zstd_decompress_impl(input: &[u8]) -> Result<Vec<u8>, (i32, String)> {
-    crate::c_api::compression::zstd_decompress(input)
+    crate::ffi::compression::zstd_decompress(input)
 }
 #[cfg(all(feature = "backend", target_arch = "wasm32"))]
 fn zstd_compress_impl(_: &[u8], _: i32) -> Result<Vec<u8>, (i32, String)> {
     Err((
-        crate::c_api::Z42_COMPRESSION_ERR_INVALID_MODE,
+        crate::ffi::Z42_COMPRESSION_ERR_INVALID_MODE,
         "zstd not supported on wasm32 — see compression.md Deferred: compression-future-wasm-zstd"
             .into(),
     ))

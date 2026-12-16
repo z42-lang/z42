@@ -2,7 +2,7 @@ use super::*;
 
 use super::test_builtins::kind;
 
-use crate::exec::call::builtins::invoke_builtin;
+use crate::exec::call::builtin_dispatch::invoke_builtin;
 use crate::object::tokens::TypeId;
 use crate::object::{FieldSlot, TypeDesc};
 use crate::metadata::Module;
@@ -75,7 +75,7 @@ fn arguments_are_read_in_place_from_the_register_file() {
     assert_eq!(r, Some(s("a|3|2.5|true|x|<null>")));
     // An `object`-typed call site boxes its integer: a boxed int reads as `i64` too
     // (exercised through the slice entry, as `exec_builtin*` callers use it).
-    let r = crate::exec::call::builtins::exec_builtin_value(&ctx, "__test_abi_args",
+    let r = crate::exec::call::builtin_dispatch::exec_builtin_value(&ctx, "__test_abi_args",
         &[s("b"), Value::I64(-1), Value::I64(4), Value::Bool(false), Value::Char('y'), s("o")]).unwrap();
     assert_eq!(r, s("b|-1|4|false|y|o"));
 }
@@ -216,7 +216,7 @@ fn an_unloaded_class_falls_back_to_its_base() {
 fn a_typed_error_survives_the_anyhow_channel() {
     // Slice callers (`exec_builtin*`) see `anyhow`; `raise` still finds the kind.
     let ctx = VmContext::new();
-    let e = crate::exec::call::builtins::exec_builtin(&ctx, "__int32_parse", &[s("x")]).unwrap_err();
+    let e = crate::exec::call::builtin_dispatch::exec_builtin(&ctx, "__int32_parse", &[s("x")]).unwrap_err();
     let m = module_with(&["Std.FormatException"]);
     assert_eq!(thrown_class(error::raise(&ctx, &m, "x", BuiltinError::from_exception(e), &[])), "Std.FormatException");
     // An old-table error keeps the old mapping.
@@ -268,7 +268,7 @@ fn a_blocking_builtin_lets_a_collection_run_while_it_waits() {
         let core = Arc::clone(&ctx.core);
         let sleeper = std::thread::spawn(move || {
             let w = VmContext::new_with_core(core);
-            crate::exec::call::builtins::exec_builtin_value(&w, name, &[Value::I64(1500)]).unwrap()
+            crate::exec::call::builtin_dispatch::exec_builtin_value(&w, name, &[Value::I64(1500)]).unwrap()
         });
         assert!(wait_until(|| parked(&ctx) == 1), "{name}: the sleeping thread is parked");
         let t0 = std::time::Instant::now();

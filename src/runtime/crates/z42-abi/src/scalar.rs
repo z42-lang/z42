@@ -309,7 +309,7 @@ pub fn eval_eq_primitive(a: AbiValue, b: AbiValue, unsigned: bool) -> Result<boo
         (value_tag::OBJECT, value_tag::OBJECT)
         | (value_tag::ARRAY, value_tag::ARRAY)
         | (value_tag::CLOSURE, value_tag::CLOSURE) => Ok(a.payload == b.payload),
-        // Any pair involving Str, BoxedStruct, StructRef*, InterfaceRef, or Stack*
+        // Any pair involving Str, BoxedStruct, StructRef*, AbiInterfaceRef, or Stack*
         // delegates to Core's Value::PartialEq (which handles content/unboxed/projection equality).
         (t1, t2)
             if matches!(

@@ -13,7 +13,7 @@ pub use ctor::{instance_type_args, site_for};
 pub(crate) use ctor::make_fallback_type_desc;
 pub use functions::fn_by_id;
 pub(crate) use functions::{call_arity, lazy_call_id, CallArity};
-pub use ic::{FieldIC, FieldICEntry, FIELD_IC_GUARD_MASK, ObjNewSite, VCallIC};
+pub use ic::{FieldIc, FieldIcEntry, FIELD_IC_GUARD_MASK, ObjNewSite, VCallIc};
 pub(crate) use ic::{
     assert_field_ic_loc, ctorless_hit, ctorless_note, field_ic_install, field_ic_lookup,
     fn_registration_mark, note_fn_registration, vcall_ic_install,

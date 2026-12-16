@@ -94,7 +94,7 @@ fn vcall_ic_at(
     func: &Function,
     bi: usize,
     ii: usize,
-) -> Option<&crate::metadata::dispatch::VCallIC> {
+) -> Option<&crate::metadata::dispatch::VCallIc> {
     let r = func.resolved.get()?;
     let site = *r.site_index.get(bi)?.get(ii)?;
     r.vcall_ic.get(site as usize)

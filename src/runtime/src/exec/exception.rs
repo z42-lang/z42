@@ -243,7 +243,7 @@ pub(crate) fn make_oom_exception(ctx: &VmContext, module: &Module, message: Stri
 
 #[cfg(all(test, z42_test_facade))]
 #[path = "exception_tests.rs"]
-pub mod tests;
+pub(crate) mod tests;
 
 fn event_class(value: &Value) -> String {
     match value {

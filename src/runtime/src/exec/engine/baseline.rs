@@ -15,7 +15,7 @@ pub(crate) trait BaselineEngine: Engine {
         ctx: &VmContext,
         module: &Module,
         current: &crate::object::ObjRef,
-        meta: &crate::object::ContinuationMeta,
+        meta: &crate::object::ContinuationInfo,
         incoming: crate::exec::async_cont::StepInput,
     ) -> Result<ExecOutcome>;
 }
@@ -123,7 +123,7 @@ impl BaselineEngine for BaselineTier {
         ctx: &VmContext,
         module: &Module,
         cur: &crate::object::ObjRef,
-        meta: &crate::object::ContinuationMeta,
+        meta: &crate::object::ContinuationInfo,
         incoming: crate::exec::async_cont::StepInput,
     ) -> Result<ExecOutcome> {
         crate::exec::indirect_return::with_struct_scratch(ctx, || {
@@ -139,7 +139,7 @@ impl BaselineTier {
         ctx: &VmContext,
         module: &Module,
         cur: &crate::object::ObjRef,
-        meta: &crate::object::ContinuationMeta,
+        meta: &crate::object::ContinuationInfo,
         incoming: crate::exec::async_cont::StepInput,
     ) -> Result<ExecOutcome> {
         use crate::exec::async_cont::{resolve_continuation_fn, StepInput};
@@ -310,7 +310,7 @@ impl TestBaselineHolder {
     pub(super) fn new() -> Self {
         use z42_abi::component::{
             ApiHeader, BaselineEngineApi, ComponentInterface, ComponentStatus, InterfaceId,
-            InterfaceRef, ServiceLocator,
+            AbiInterfaceRef, ServiceLocator,
         };
         use z42_abi::types::{InstanceHandle, VmHandle};
 
@@ -318,16 +318,16 @@ impl TestBaselineHolder {
             _vm: VmHandle,
             id: InterfaceId,
             version: u32,
-            out: *mut InterfaceRef,
+            out: *mut AbiInterfaceRef,
         ) -> ComponentStatus {
             if out.is_null() {
                 return ComponentStatus::INVALID_ARGUMENT;
             }
-            unsafe { *out = InterfaceRef::NONE };
+            unsafe { *out = AbiInterfaceRef::NONE };
             match crate::exec::services::lookup(id, version) {
                 Some(api) => {
                     unsafe {
-                        *out = InterfaceRef {
+                        *out = AbiInterfaceRef {
                             api,
                             context: core::ptr::null_mut(),
                         };
@@ -343,10 +343,10 @@ impl TestBaselineHolder {
             _component: z42_abi::component::ComponentId,
             _id: InterfaceId,
             _version: u32,
-            out: *mut InterfaceRef,
+            out: *mut AbiInterfaceRef,
         ) -> ComponentStatus {
             if !out.is_null() {
-                unsafe { *out = InterfaceRef::NONE };
+                unsafe { *out = AbiInterfaceRef::NONE };
             }
             ComponentStatus::UNAVAILABLE
         }
@@ -366,7 +366,7 @@ impl TestBaselineHolder {
                 ComponentStatus::OK
             );
             let query = desc.query_interface.expect("z42_interp query_interface");
-            let mut iface = InterfaceRef::NONE;
+            let mut iface = AbiInterfaceRef::NONE;
             assert_eq!(
                 query(
                     instance,

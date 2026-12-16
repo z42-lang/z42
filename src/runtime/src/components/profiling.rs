@@ -35,5 +35,5 @@ pub(crate) fn attach(ctx: &VmContext, source: &BackendSource, hz: u32, trace: bo
         .ok_or_else(|| anyhow::anyhow!("profiler component has no code lease"))?;
     let api = *interface;
     drop(interface);
-    super::profiler_cabi::install(ctx, api, components, code, hz, trace)
+    super::profiler_abi::install(ctx, api, components, code, hz, trace)
 }

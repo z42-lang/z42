@@ -9,8 +9,8 @@
 
 | 缓存 | 键 | 载荷 |
 |---|---|---|
-| `FieldIC` | 接收者 `TypeId` | 字段槽位 `slot` |
-| `VCallIC` | 接收者 `TypeId` | 被调函数的 `FnId`（入口函数 = 下标，惰性函数是其后的 id） |
+| `FieldIc` | 接收者 `TypeId` | 字段槽位 `slot` |
+| `VCallIc` | 接收者 `TypeId` | 被调函数的 `FnId`（入口函数 = 下标，惰性函数是其后的 id） |
 
 查找是 4 槽线性扫描，遇到 `UNRESOLVED` 提前退出；未命中就走权威查表再 install；
 槽位满了按 `round_robin` 驱逐。解释器与 JIT **共用**同一组 `*_ic_lookup` / `*_ic_install`。
@@ -45,8 +45,8 @@ Null 顺着数据流走下去，表现成三种毫不相干的错：
 | `int` | `ArraySet index: expected non-negative integer, got Null` |
 | 数组 | `ArraySet: expected array, got Null` |
 
-旧注释断言这个撕裂「无害、会收敛」。**对 `VCallIC` 碰巧成立**——`vcall_ic_hit` 有
-`fn_idx == UNRESOLVED` 的哨兵回落；**对 `FieldIC` 不成立**：它把错槽位直接交给调用方。
+旧注释断言这个撕裂「无害、会收敛」。**对 `VCallIc` 碰巧成立**——`vcall_ic_hit` 有
+`fn_idx == UNRESOLVED` 的哨兵回落；**对 `FieldIc` 不成立**：它把错槽位直接交给调用方。
 
 ### 光把 `Relaxed` 换成 `Release`/`Acquire` 也不够
 
@@ -64,7 +64,7 @@ seqlock 协议。**打包成一个原子量让这些协议全都不必要**，�
 
 ## 不存死载荷
 
-`VCallICEntry` 只存 `(type_id, FnId)`。虚表槽位 `slot` **没有任何消费者**，存它就得凑够 96 位、没法单原子发布，所以不存。
+`VCallIcEntry` 只存 `(type_id, FnId)`。虚表槽位 `slot` **没有任何消费者**，存它就得凑够 96 位、没法单原子发布，所以不存。
 
 ## 同文件里的 `ObjNewSite` 不是 PIC
 

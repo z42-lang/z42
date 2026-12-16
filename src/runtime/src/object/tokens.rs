@@ -49,7 +49,7 @@ pub const IMPORT_BASE: u32 = 0x8000_0000;
 /// refactor-vcall-ic-primitives : synthetic TypeId base for
 /// primitive receivers (`Value::I64` / `F64` / `Bool` / `Char` / `Str` / `Array`).
 /// These don't appear in `Module.type_registry` — primitives are built-in
-/// runtime values, not user-defined classes — but the `VCallIC` machinery
+/// runtime values, not user-defined classes — but the `VCallIc` machinery
 /// keys on a `u32` TypeId. Using a fixed high range avoids collision with
 /// real IDs (real IDs grow from 0 and are bounded by metadata size ≪ 2^32).
 ///
@@ -126,7 +126,7 @@ define_token!(
 
 define_token!(
     /// Identifies one field slot in a specific `TypeDesc.fields: Vec<FieldSlot>`
-    /// (per type). Stored inside `FieldIC` as the cached slot for a
+    /// (per type). Stored inside `FieldIc` as the cached slot for a
     /// `FieldGet` / `FieldSet` site after the receiver-type IC fires.
     FieldId
 );
@@ -141,7 +141,7 @@ define_token!(
 
 define_token!(
     /// Identifies one vtable slot in a specific `TypeDesc.vtable: Vec<...>`
-    /// (per type). Stored inside `VCallIC` after the receiver-type IC fires.
+    /// (per type). Stored inside `VCallIc` after the receiver-type IC fires.
     VTableSlot
 );
 
@@ -287,8 +287,8 @@ impl TypeKeyCell {
 /// **globally unique** `TypeId`s and return the first.
 ///
 /// `TypeId` used to be handed out per module starting at 0 ("per module" was
-/// even its documented contract). That is unsound, because `VCallIC` /
-/// `FieldIC` — the two dispatch inline caches — key on the bare `u32`:
+/// even its documented contract). That is unsound, because `VCallIc` /
+/// `FieldIc` — the two dispatch inline caches — key on the bare `u32`:
 ///
 /// ```text
 /// vcall_ic_lookup(ic, recv_type) → first entry whose type_id == recv_type
@@ -301,7 +301,7 @@ impl TypeKeyCell {
 /// (z42c.semantics) *and* `SrcReadHashTask` (z42c.driver) — then dispatches the
 /// second receiver into the first receiver's method. Observed for real: removing
 /// one unrelated class from z42.core lined the ids up and the bootstrap chain
-/// died in `File.ReadAllText(<CompilationUnit>)`. `FieldIC` has the same hazard
+/// died in `File.ReadAllText(<CompilationUnit>)`. `FieldIc` has the same hazard
 /// and is worse: it returns the wrong field slot, silently.
 ///
 /// Allocating in blocks keeps a module's ids consecutive (readable in dumps)

@@ -16,7 +16,7 @@ use super::dispatch::{
     Z42_VALUE_TAG_NATIVEPTR, Z42_VALUE_TAG_NULL,
 };
 
-pub(crate) use crate::exec::native::NativeCallError as MarshalErr;
+pub(crate) use crate::exec::native_call_services::NativeCallError as MarshalErr;
 
 /// Per-call scratch storage owning temporary buffers (currently
 /// NUL-terminated `CString`s) whose raw pointers were handed to a native
@@ -25,11 +25,11 @@ pub(crate) use crate::exec::native::NativeCallError as MarshalErr;
 /// `(Value::Str, SigType::CStr)` marshal possible without leaking memory
 /// or relying on thread-local storage.
 #[derive(Default)]
-pub(crate) struct Arena {
+pub(crate) struct MarshalArena {
     cstrings: Vec<CString>,
 }
 
-impl Arena {
+impl MarshalArena {
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -55,7 +55,7 @@ impl Arena {
 /// `Err(MarshalErr::InvalidMarshal)` indicates a user-recoverable failure
 /// (interior NUL etc.) that the caller surfaces as
 /// `Std.InvalidMarshalException`. All other errors are `Internal`.
-pub(crate) fn value_to_z42(v: &Value, target: &SigType, arena: &mut Arena) -> Result<Z42Value, MarshalErr> {
+pub(crate) fn value_to_z42(v: &Value, target: &SigType, arena: &mut MarshalArena) -> Result<Z42Value, MarshalErr> {
     match (v, target) {
         // Integer-family targets accept Value::I64 (any narrowing happens
         // at libffi cif level — only the low N bytes are read).

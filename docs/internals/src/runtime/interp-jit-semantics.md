@@ -60,7 +60,7 @@ is_int_div_by_zero(lhs, rhs)  DIV_BY_ZERO_EXC  div_by_zero_msg(op)  SHIFT_MASK
 
 | 判定 | 单一实现 | 缓存 | interp 调用侧 | JIT 调用侧 |
 |------|---------|------|--------------|-----------|
-| 虚调用目标（`VCall`） | `exec/ops/vcall.rs::resolve_vcall` | 站点 PIC（`VCallIC`）；槽键是模板的站点按（接收者类型，绑定后的实参）记住被调方 | `exec_vcall.rs` | `helpers/vcall.rs` |
+| 虚调用目标（`VCall`） | `exec/ops/vcall.rs::resolve_vcall` | 站点 PIC（`VCallIc`）；槽键是模板的站点按（接收者类型，绑定后的实参）记住被调方 | `exec_vcall.rs` | `helpers/vcall.rs` |
 | 类型判定（`is` / `as` / 带类型 `catch`） | `exec/ops/cast.rs::isa_td` | `metadata/dispatch/isa_cache.rs`（id 键直接映射）→ `subclass_memo`（同键 memo）→ 基链/接口遍历 | `exec_object.rs`、`find_handler` | `helpers/object.rs`、`helpers/control.rs` |
 
 派发事实与缓存归 `metadata/dispatch`：接收者分类、函数身份/arity、PIC/构造站点、ISA 名称谓词与 IsaCache 都不拿 VmContext。
@@ -122,7 +122,7 @@ JIT 侧不自带子类遍历：`jit_is_instance` / `jit_as_cast_checked` / `jit_
 
 #### 缓存键必须是**全局**类型身份
 
-`IsaCache` 与两条 PIC（`VCallIC` / `FieldIC`）都以 `TypeDesc.id` 这个裸 `u32` 做键（命中 = relaxed load + 比较）。
+`IsaCache` 与两条 PIC（`VCallIc` / `FieldIc`）都以 `TypeDesc.id` 这个裸 `u32` 做键（命中 = relaxed load + 比较）。
 
 于是它们的正确性完全押在**「`TypeId` 在比较发生的范围内唯一」**上。若 `TypeId` 每个 `Module` 从 0 重开（per module），跨 zpkg 的 `TypeDesc`
 由惰性加载器**原样返回**、保留外来模块的号，任何**跨 zpkg 多态**的站点就会把后到的
@@ -136,7 +136,7 @@ site: body.Run(i)            // IParallelTask 接口调用，z42.package 的 Par
       ⇒ File.ReadAllText(<CompilationUnit>)，自举链当场崩
 ```
 
-`FieldIC` 撞键更隐蔽：拿到**错误的字段槽**，不崩不报错，直接静默读写错数据。
+`FieldIc` 撞键更隐蔽：拿到**错误的字段槽**，不崩不报错，直接静默读写错数据。
 
 **不变量**：`TypeId` 由进程级发号器 `tokens::alloc_type_id_block` 批量分配、**全进程
 唯一**，号段限定 `[0, IMPORT_BASE)`，越界 panic（回绕等于引入撞号）。debug 构建在两条
@@ -208,14 +208,14 @@ JIT helpers/* (extern C) ┘                       └ Err(OpError) → 引擎�
 两边都跳过托管处理器，包括 `finally`。入口报告记录的失败原因和调用栈。
 裸模块测试缺少标准库异常类时，托管异常物化仍以 `<类名>: <消息>` 文本报告失败。
 
-**快路不自带语义**。JIT 的原生字段 IC 只读站点 `FieldIC` 已缓存的单元位置（守卫不过——null、非对象、别的类型或
+**快路不自带语义**。JIT 的原生字段 IC 只读站点 `FieldIc` 已缓存的单元位置（守卫不过——null、非对象、别的类型或
 单元种类——就调慢路 helper），数组的循环不变量提升（`jit_array_data_opt`）只向 object 要「存储地址」
 （`object::packed_array_data`），**都从不抛**：拿不到快路就回落到慢路 helper，异常在真实访问点由 objops 给出。逐访问取
-打包数组数据也用同一个不抛的 helper。FieldIC 的解析与安装在 objops 里（`field::resolve`），两引擎共用同一个站点 IC。
+打包数组数据也用同一个不抛的 helper。FieldIc 的解析与安装在 objops 里（`field::resolve`），两引擎共用同一个站点 IC。
 
 > **存储机制归 object，IL 编排归 exec。** 字段与数组写入通过 object 根接口统一完成存储和插入屏障，
 > struct 装箱与快照只接收已解析类型和堆；对象层不访问帧、不解析类型或物化异常。
-> 两个引擎通过 objops 共享 IL 校验、FieldIC、初始化和帧适配，不复制对象存储实现。新增操作先判断所属职责，
+> 两个引擎通过 objops 共享 IL 校验、FieldIc、初始化和帧适配，不复制对象存储实现。新增操作先判断所属职责，
 > 不因消费端是解释器/JIT 就把存储能力放进 exec。
 >
 > `Std.Array` 的无类型 / 批量原生（`CopyRange`、`GetValue`、`SetValue`）经 `objops::array_bulk`，corelib 只解析参数、

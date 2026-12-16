@@ -597,7 +597,7 @@ impl TaskRuntime {
         Ok(first.winner.map_or(-1, |index| index as i64))
     }
 
-    fn task_array(tasks: &Value) -> Result<&super::ArrayObj, BuiltinError> {
+    fn task_array(tasks: &Value) -> Result<&super::ArrayObject, BuiltinError> {
         let Value::Array(array) = tasks else {
             return Err(BuiltinError::Argument("expected Task[]".to_string()));
         };

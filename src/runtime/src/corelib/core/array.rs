@@ -11,7 +11,7 @@ use crate::exec::ops::ElemMode;
 use crate::corelib::core::convert::box_prim_to_heap;
 use crate::corelib::core::reflection::type_full_name;
 use crate::object::ArrRef;
-use crate::object::{default_value_for, ArrayObj};
+use crate::object::{default_value_for, ArrayObject};
 use crate::object::Value;
 use crate::vm::VmContext;
 
@@ -92,8 +92,8 @@ pub(crate) mod typed {
         let et = crate::object::ElemType::intern(tag);
         // Same mode choice as `ArrayNew` (REF for a class / interface element type, …).
         let arr = match crate::exec::ops::elem_mode(ctx, et, false) {
-            ElemMode::Struct(layout) => ArrayObj::alloc_struct(heap, et, n, layout),
-            ElemMode::Kind(kind) => ArrayObj::alloc_filled(heap, et, kind, n, default),
+            ElemMode::Struct(layout) => ArrayObject::alloc_struct(heap, et, n, layout),
+            ElemMode::Kind(kind) => ArrayObject::alloc_filled(heap, et, kind, n, default),
         };
         if matches!(arr, Value::Null) {
             return Err(BuiltinError::Exception {
@@ -199,7 +199,7 @@ pub(crate) mod typed {
     /// `List<T>.Sort()` / `Array.Sort<T>(T[])` 的基元快路径 — stable-sort
     /// `array[0, count)` natively when every element there is one primitive kind
     /// (int-like / double / char / string), in exactly the order the elements' own
-    /// `CompareTo` gives (see `ArrayObj::sort_prims_prefix`). `false` = declined, array
+    /// `CompareTo` gives (see `ArrayObject::sort_prims_prefix`). `false` = declined, array
     /// untouched: the caller's script merge sort runs instead. A permutation only moves
     /// references the array already holds; the one new reference a store can produce
     /// (a box, when a MIXED cell had fixed another primitive kind) goes to the write

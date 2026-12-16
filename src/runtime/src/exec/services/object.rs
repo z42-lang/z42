@@ -14,7 +14,7 @@ use crate::exec::outcome::ExecOutcome;
 use crate::exec::type_param_env::{
     class_default_value, method_default_value, method_type_value, TypeParamEnv,
 };
-use crate::metadata::dispatch::{instance_type_args, site_for, FieldIC, ObjNewSite};
+use crate::metadata::dispatch::{instance_type_args, site_for, FieldIc, ObjNewSite};
 use crate::object::tokens::{FnId, TypeKeyCell, UNRESOLVED};
 use crate::object::value::format::{with_value_str, with_value_str_u64};
 use crate::object::{TypeArgs, TypeArgsInfo, Value};
@@ -323,7 +323,7 @@ unsafe extern "C" fn field_get(
         return ComponentStatus::INVALID_ARGUMENT;
     };
     let name = unsafe { abi_str(field_name) }.unwrap_or("<invalid>");
-    let ic = unsafe { ic_ptr.cast::<FieldIC>().as_ref() };
+    let ic = unsafe { ic_ptr.cast::<FieldIc>().as_ref() };
     let recv = abi_to_val(obj);
     match objops::field_get(ctx, &recv, name, ic) {
         Ok(v) => {
@@ -349,7 +349,7 @@ unsafe extern "C" fn field_set(
         return ComponentStatus::INVALID_ARGUMENT;
     };
     let name = unsafe { abi_str(field_name) }.unwrap_or("<invalid>");
-    let ic = unsafe { ic_ptr.cast::<FieldIC>().as_ref() };
+    let ic = unsafe { ic_ptr.cast::<FieldIc>().as_ref() };
     let recv = abi_to_val(obj);
     let value = abi_to_val(val);
     match objops::field_set(ctx, &recv, name, &value, ic) {

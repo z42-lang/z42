@@ -2,7 +2,7 @@
 use anyhow::{bail, Result};
 use crate::object::Value;
 use crate::metadata::{Function, Module};
-use crate::metadata::dispatch::ic::{vcall_ic_lookup, VCallIC};
+use crate::metadata::dispatch::ic::{vcall_ic_lookup, VCallIc};
 use crate::object::tokens::{IMPORT_BASE, PRIM_TYPE_BASE, UNRESOLVED};
 use crate::metadata::dispatch::receiver::value_synthetic_type_id;
 
@@ -30,7 +30,7 @@ pub(crate) fn receiver_type_id(obj_val: &Value) -> Option<u32> {
 /// A reader that sees the id before the registration is visible gets `None` from the table and
 /// takes the slow path; it can never read a half-built slot.
 #[inline]
-pub fn vcall_ic_hit(ic: Option<&VCallIC>, obj_val: &Value) -> Option<usize> {
+pub fn vcall_ic_hit(ic: Option<&VCallIc>, obj_val: &Value) -> Option<usize> {
     let ic = ic?;
     let recv_type = receiver_type_id(obj_val)?;
     let fn_id = vcall_ic_lookup(ic, recv_type)?;

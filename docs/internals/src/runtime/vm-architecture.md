@@ -73,13 +73,13 @@ exec 负责 IL、类型解析和帧适配。装箱与快照归 object，具体�
 
 ## 引擎注册与调用边界
 
-共享运行时位于统一 `z42` 包，基线解释器整体位于纯 C ABI 组件 `z42-interp`，Cranelift JIT 优化引擎整体位于纯 C ABI 组件 `z42-jit`。两者仅依赖 Tier 0 `z42-abi`、互不依赖实现，也均不依赖 `z42` Core 或 `z42-zpkg`。host 经内部 `components::api` 请求程序准备，组件层按执行模式选择来源并绑定 Baseline/Optimizing 角色，经纯 C ABI 的 `BaselineEngineApi` / `OptimizingEngineApi` 装配基线与优化引擎，并通过 `ServiceLocator::get_service` 暴露 6 张无状态域服务表与 `VmLayout`。`VmCore.exec.engines` 持有每 VM 注册表与一次发布的 `TierApi`。Engine 接收连续值、寄存器索引或带接收者的借用视图，并返回共享 `ExecOutcome`。JIT 冷回落经此接口进入基线解释器；VM 与两个后端不需要彼此的具体帧类型。
+共享运行时位于统一 `z42` 包，基线解释器整体位于纯 C ABI 组件 `z42-interp`，Cranelift JIT 优化引擎整体位于纯 C ABI 组件 `z42-jit`。两者仅依赖 Tier 0 `z42-abi`、互不依赖实现，也均不依赖 `z42` Core 或 `z42-zpkg`。host 经内部 `components::api` 请求程序准备，组件层按执行模式选择来源并绑定 Baseline/Optimizing 角色，经纯 C ABI 的 `BaselineEngineApi` / `OptimizingEngineApi` 装配基线与优化引擎，并通过 `ServiceLocator::get_service` 暴露 6 张无状态域服务表与 `VmLayout`。`VmCore.exec.engines` 持有每 VM 注册表与一次发布的 `ActiveTier`。Engine 接收连续值、寄存器索引或带接收者的借用视图，并返回共享 `ExecOutcome`。JIT 冷回落经此接口进入基线解释器；VM 与两个后端不需要彼此的具体帧类型。
 
-TierApi 拥有后端实现并缓存 OSR 阈值。编译槽、编译器、OSR 入口和代码页由 JIT 自己持有；所有 worker 共享所属 core 的注册结果，其他 VM 独立。竞争安装保留首个发布实例，失败候选安全释放；所属模块校验仍由后端执行。
+ActiveTier 拥有后端实现并缓存 OSR 阈值。编译槽、编译器、OSR 入口和代码页由 JIT 自己持有；所有 worker 共享所属 core 的注册结果，其他 VM 独立。竞争安装保留首个发布实例，失败候选安全释放；所属模块校验仍由后端执行。
 
 `JitHead.jit` 缓存中立 header 指针。`current_tier` 和 `refresh_tier` 都接收当前 `VmContext`，由它取得缓存槽和所属 Core 的注册表。发布使用 Release，读取使用 Acquire。构造、安装和已有线程进入栈底帧时更新缓存。`exec::push_frame` 通过同一个上下文访问帧栈、安装活动 VM 和堆，并刷新 tier。OSR 后跳计数和阈值比较内联，实际交接才调用注册方法；ref/out 拒绝、frame_id、已有双帧记录和 jit_native_from_interp 增长条件保持。
 
-共享 Call/FnRef 的加载绑定在 `exec/ops/call.rs`；ToString 在 `exec/ops/stringify.rs` 并通过 Engine 执行；Core 的 `exec/ir_lower/` 将 `z42-zpkg` 函数惰性降级为共享扁平 `IrFunction` 供 `z42-interp` 与 `z42-jit` 消费；`z42-interp` 的 `fusion.rs` 直接在扁平 `IrFunction` 上识别 `SuperInstr` 块尾融合并驱动 68-opcode 执行循环。
+共享 Call/FnRef 的加载绑定在 `exec/ops/call.rs`；ToString 在 `exec/ops/stringify.rs` 并通过 Engine 执行；Core 的 `exec/ir_lower/` 将 `z42-zpkg` 函数惰性降级为共享扁平 `IrFunction` 供 `z42-interp` 与 `z42-jit` 消费；`z42-interp` 的 `fusion.rs` 直接在扁平 `IrFunction` 上识别 `SuperInsn` 块尾融合并驱动 68-opcode 执行循环。
 
 对象能力契约位于 `object/protocol.rs`。`ObjectProtocol<Context, Error>` 只保存四个函数指针，
 上下文和错误类型由装配者选择，不引用具体 VM 或执行层。corelib 提供 GetType、默认文本和 Type 构造回调，
@@ -249,7 +249,7 @@ VM 组合与装配集中在 `vm/`：`mod.rs` 持有 Core/线程视图、布局�
 队列长度镜像、批处理 in-flight 计数与注入的 VFS。队列空值判定、批处理窗口和原有锁/内存序保持一致；
 heap 先释放，之后才释放 loader 状态，VFS 在其加载器与上下文之后释放。
 
-`VmCore.runtime` 是 `metadata/state.rs` 的 `RuntimeState`，拥有入口 module、三张身份表、静态存储与初始化事实。
+`VmCore.runtime` 是 `metadata/state.rs` 的 `MetadataState`，拥有入口 module、三张身份表、静态存储与初始化事实。
 构造仍依次创建 FuncTable、TypeTable、StrTable；worker 共享状态，其他 VM 各自链接；heap 先于该身份状态销毁。
 
 `VmCore` 满足 `Send + Sync`（编译期 assertion 在 `src/runtime/src/gc/heap_tests/send_sync.rs`）。
@@ -260,7 +260,7 @@ heap 先释放，之后才释放 loader 状态，VFS 在其加载器与上下文
 
 - `core: Arc<VmCore>`：VM 共享状态。
 - `exec: ThreadExecState`：JIT 异常交接槽、FrameStack、寄存器池、激活 guard、三个 arena 及其发布长度、frame id 来源与中立 JitHead。
-- `runtime: ThreadRuntimeState` 保存 subclass_memo / IsaCache、泛型实例判定、`new T[n]` 元素类型以及类型和函数查找结果。仅缓存完整答案。
+- `runtime: ThreadMetadataState` 保存 subclass_memo / IsaCache、泛型实例判定、`new T[n]` 元素类型以及类型和函数查找结果。仅缓存完整答案。
   显式重载（含失败）、替换或移除加载器时，清空同一 VM 的所有线程视图。已分配的函数编号继续指向原函数。
   名称查找在命名空间读锁内填表。继承和元素解析可能重入加载器，计算期间不持有表锁，回写时校验缓存代次。
 - `diagnostics: ThreadDiagnosticsState`：独立的 RuntimeCounters 分片，销毁时在注册表锁下转入共享总数。
@@ -513,7 +513,7 @@ flowchart TD
 图中循环表示嵌套托管调用；初始化屏障只在需要时执行初始化器，已完成的初始化不会重复运行。
 异常沿执行结果返回，宿主入口最终解除参数根；token miss、类型加载队列与初始化器执行是三个不同阶段。
 具体指令的解析与屏障先后由 `exec/ops` 保证，图中省略了其缓存快路径。
-JIT 的冷回落和热点提升通过已注册的基线引擎 / `TierApi` 交接，不重新加载组件；
+JIT 的冷回落和热点提升通过已注册的基线引擎 / `ActiveTier` 交接，不重新加载组件；
 编译缓存、OSR 入口与代码页由 JIT 组件持有，详见 [JIT](jit.md)。
 
 原生模块首次调用先查询注册表，缺失时由 loader 解析已链接入口或动态库入口，interop 才解释 ABI
@@ -680,7 +680,7 @@ const_str(module, idx):
 - **`Value` 是 `Copy` 的 16B POD**（`#[repr(C, u8)]`，tag + 8B payload，`size_of::<Value>() == 16` 编译期断言）：
   clone = memcpy，`Vec<Value>` 无 Drop glue。瞬态变体（`Ref` / `PinnedView` / `StructRefHeap`）
   只带 `{idx, frame_id}` 句柄，载荷在 per-thread `transient_arena`。
-- **跨线程**：`Value` 与 `VmCore.runtime` 是 `metadata/state.rs` 的 `RuntimeState`，拥有入口 module、三张身份表、静态存储与初始化事实。
+- **跨线程**：`Value` 与 `VmCore.runtime` 是 `metadata/state.rs` 的 `MetadataState`，拥有入口 module、三张身份表、静态存储与初始化事实。
 构造仍依次创建 FuncTable、TypeTable、StrTable；worker 共享状态，其他 VM 各自链接；heap 先于该身份状态销毁。
 
 `VmCore` 满足 `Send + Sync`（`gc/heap_tests/send_sync.rs` 编译期断言）。
@@ -711,7 +711,7 @@ const_str(module, idx):
 
 > JIT 端所有 extern "C" helper 签名都带 `ctx: *const VmContext` 第 2 参——**运行线程自己的**上下文，
 > 即编译码被调用时收到的那个（`jit::runtime::invoke::enter_compiled` 传入）；Cranelift translate 在调用点插入 `ctx_val`。
-> helper 用 `vm_ctx_ref(ctx)` 直接解引用，共享的 JIT 状态经 `ctx.jit()`（缓存的 `&TierApi`，`jit_rt(ctx)`）取。
+> helper 用 `vm_ctx_ref(ctx)` 直接解引用，共享的 JIT 状态经 `ctx.jit()`（缓存的 `&ActiveTier`，`jit_rt(ctx)`）取。
 >
 > 寄存器池由 `VmContext` 的执行状态持有。`VmContext` 是所有 runtime-mutable 状态的唯一规范来源；
 > 调用入口仍用 thread-local，由引擎入口 guard 维护的 `CURRENT_VM` 与 ambient 堆指针（供拿不到 ctx 的

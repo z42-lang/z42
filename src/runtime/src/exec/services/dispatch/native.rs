@@ -104,7 +104,7 @@ pub(super) unsafe extern "C" fn exec_builtin_frame(
     } else {
         unsafe { baked_str(name_ptr, name_len) }
     };
-    match crate::exec::builtins::invoke_builtin(ctx, builtin_id, lookup_name, None, regs, arg_regs) {
+    match crate::exec::builtin_dispatch::invoke_builtin(ctx, builtin_id, lookup_name, None, regs, arg_regs) {
         Ok(Some(v)) => {
             #[cfg(feature = "interp")]
             if ctx.exec().has_async_cont() {
@@ -174,7 +174,7 @@ pub(super) unsafe extern "C" fn call_native(
         unsafe { core::slice::from_raw_parts(arg_indices_ptr, arg_indices_len) }
     };
     if ty_name.is_empty() {
-        return match crate::exec::builtins::invoke_module(ctx, provider, sym, regs, arg_regs) {
+        return match crate::exec::builtin_dispatch::invoke_module(ctx, provider, sym, regs, arg_regs) {
             Ok(Some(v)) => {
                 *out_val = val_to_abi(v);
                 ComponentStatus::OK
@@ -198,7 +198,7 @@ pub(super) unsafe extern "C" fn call_native(
             .native_calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         ctx.emit_native_call_entered(provider, ty_name, sym);
-        let services = match crate::exec::native::services(ctx) {
+        let services = match crate::exec::native_call_services::services(ctx) {
             Ok(s) => s,
             Err(err) => return record_internal_error(ctx, err),
         };
@@ -207,7 +207,7 @@ pub(super) unsafe extern "C" fn call_native(
                 *out_val = val_to_abi(val);
                 ComponentStatus::OK
             }
-            Err(crate::exec::native::NativeCallError::InvalidMarshal(message)) => {
+            Err(crate::exec::native_call_services::NativeCallError::InvalidMarshal(message)) => {
                 let Some(m) =
                     (unsafe { module_ref(module) }).or_else(|| ctx.module().map(|m| &**m))
                 else {
@@ -226,7 +226,7 @@ pub(super) unsafe extern "C" fn call_native(
                     Err(err) => record_internal_error(ctx, err),
                 }
             }
-            Err(crate::exec::native::NativeCallError::Internal(err)) => {
+            Err(crate::exec::native_call_services::NativeCallError::Internal(err)) => {
                 record_internal_error(ctx, err)
             }
         }
@@ -331,7 +331,7 @@ pub(super) unsafe extern "C" fn pin_op(
                         };
                         let len = bytes.len() as u64;
                         let buf: Box<[u8]> = bytes.into_boxed_slice();
-                        let services = match crate::exec::native::services(ctx) {
+                        let services = match crate::exec::native_call_services::services(ctx) {
                             Ok(s) => s,
                             Err(err) => return record_internal_error(ctx, err),
                         };
@@ -390,7 +390,7 @@ pub(super) unsafe extern "C" fn pin_op(
                         Err(err) => return record_internal_error(ctx, err),
                     };
                     if view.kind == crate::object::PinSourceKind::ArrayU8 {
-                        let services = match crate::exec::native::services(ctx) {
+                        let services = match crate::exec::native_call_services::services(ctx) {
                             Ok(s) => s,
                             Err(err) => return record_internal_error(ctx, err),
                         };

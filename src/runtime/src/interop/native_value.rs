@@ -75,11 +75,11 @@ pub(crate) fn error(error: z42_rs::module::Error) -> BuiltinError {
 }
 
 #[derive(Default)]
-pub(crate) struct Arena {
+pub(crate) struct NativeValueArena {
     owned: Vec<Box<Owned>>,
     arrays: Vec<Box<[abi::Value]>>,
 }
-impl Arena {
+impl NativeValueArena {
     pub fn insert(&mut self, value: Owned) -> abi::Value {
         let value = Box::new(value);
         let raw = encode(&value, &mut self.arrays);

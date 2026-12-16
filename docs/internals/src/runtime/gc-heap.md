@@ -52,7 +52,7 @@ GC 只接收 `GcConfig` 的不可变策略快照，不解析进程设置。VM �
 **数组 = 一个变长块、同一个 16 B 头**（对象模型 R9）：种类字里是数组的描述符（`&'static ArrayDesc`：元素类型、模式、MIXED 零种类，
 按元素类型 × 模式驻留；低位带着模式与零种类，热路径不解引用它，见 [object-abi.md](object-abi.md)「数组元素」），元素紧跟在头后面；长度不单存，是 payload 长度除以元素宽度。
 值 struct 数组的元素布局随数组而定（两个加载上下文可以给同名类型不同布局），所以它是唯一多一个字的模式：
-payload 开头一个计数的 `Arc<StructTypeLayout>`，由 drop glue 的 `ArrayStruct` 臂释放。`&ArrayObj` 同样是盖住整块的胖引用。
+payload 开头一个计数的 `Arc<StructTypeLayout>`，由 drop glue 的 `ArrayStruct` 臂释放。`&ArrayObject` 同样是盖住整块的胖引用。
 `long[8]` 一块 80 B（16 B 头 + 64 B 元素），`int[0]` / `object[0]` 只有 16 B 头。
 
 分配都走 `acquire_var_block`（TLAB：先无锁填同 size class 的空洞、再无锁 bump，见 [GC TLAB · 空洞复用](gc-tlab.md#空洞复用tlab-按-size-class-成批认领死槽m12)；或锁路径），
@@ -69,7 +69,7 @@ JIT 按帧提升的字段基址、数组元素基址也依赖它）。
 ### 访问：`borrow()` 给 `&T`，没有锁
 
 `ObjRef::borrow()` / `ArrRef::borrow()` 比一次 generation（块活着时 generation 为奇数，句柄存的就是它），
-然后给 `&ScriptObject` / `&ArrayObj`，没有每对象锁。
+然后给 `&ScriptObject` / `&ArrayObject`，没有每对象锁。
 对象与数组跨线程共享，字段 / 元素读写都是 `&self` 上的同宽原子单元访问（机制与内存序见
 [object-abi.md](object-abi.md) §3「字段单元的内存序」）。`type_desc` / `type_args` / `NativeData`、数组的描述符
 在发布之前定好、之后不变。需要独占的只有 GC 自己：清扫死块、槽位复用 / decommit / region drop（块已死，持 region 锁或在停顿里）。
@@ -130,7 +130,7 @@ VarRegion 变长块（16B 对齐原始 chunk + size-class free-list + oversized 
 | `Object` | 字段单元 [+ meta 字]（类型字在块头，整块即 `ScriptObject` DST） | `Value::Object` / `Value::BoxedStruct`（`ObjRef`）| **有**：释放类型描述符的强引用与 extras 盒子、清空种类字，返回 extras 字节数供占用账扣回 |
 | `Str` | inline UTF-8 | `Value::Str`（8B 细指针，**不可变叶子**，trace 无出边）| POD，无 |
 | `Closure` | 一个 `ClosureData{env: ArrRef, fn_id: FnId}` | `Value::Closure` | **POD，无**（目标是函数 id，闭包全 POD）|
-| `ArrayPrim` | PRIM 数组：紧凑基元 `[T;n]`（叶子） | `Value::Array`（`ArrRef`，整块即 `ArrayObj` DST）| POD，无 |
+| `ArrayPrim` | PRIM 数组：紧凑基元 `[T;n]`（叶子） | `Value::Array`（`ArrRef`，整块即 `ArrayObject` DST）| POD，无 |
 | `ArrayRef` | REF 数组：`[u64;n]` 8 B 引用字 | 同上 | POD，无 |
 | `ArrayCell` | MIXED 数组：`[u64;2n]` 16 B 型参单元 | 同上 | POD，无 |
 | `ArrayStruct` | STRUCT 数组：布局字（计数的 `Arc<StructTypeLayout>`）+ blob，引用叶子是 8 B 引用字 | 同上 | **有**：释放布局字的 `Arc`、清空种类字 |

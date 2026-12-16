@@ -4,7 +4,7 @@ use crate::threads::safepoint::NativeParkGuard;
 use crate::threads::safepoint::NativeUnparkGuard;
 use super::{
     module::{self, ModuleInstance, NativeModule},
-    native_value::{self, Arena, Owned},
+    native_value::{self, NativeValueArena, Owned},
 };
 use crate::exec::builtin_abi::{BuiltinError, CallResult};
 use crate::{vm::VmContext, object::Value};
@@ -16,7 +16,7 @@ struct Frame<'a> {
     exception: crate::gc::PersistentRoot<'a>,
     ctx: &'a VmContext,
     arguments: Vec<Owned>,
-    arena: Arena,
+    arena: NativeValueArena,
     result: Option<Owned>,
     error: Option<BuiltinError>,
     blocking: bool,
@@ -24,7 +24,7 @@ struct Frame<'a> {
 }
 
 fn instance(ctx: &VmContext, module: Arc<NativeModule>) -> anyhow::Result<Arc<ModuleInstance>> {
-    let state = super::state::state(ctx)?;
+    let state = super::native_resources::state(ctx)?;
     if let Some(instance) = state.instances.read().get(module.name).cloned() {
         return Ok(instance);
     }
@@ -48,7 +48,7 @@ pub(crate) fn invoke_export(
     name: &str,
     arguments: &[Value],
 ) -> Option<CallResult> {
-    let state = match super::state::state(ctx) {
+    let state = match super::native_resources::state(ctx) {
         Ok(state) => state,
         Err(error) => return Some(Err(Box::new(BuiltinError::Internal(error.to_string())))),
     };
@@ -153,7 +153,7 @@ pub(crate) fn invoke_export(
             exception: crate::gc::PersistentRoot::empty(ctx.heap()),
             ctx,
             arguments,
-            arena: Arena::default(),
+            arena: NativeValueArena::default(),
             result: None,
             error: None,
             blocking: function.flags & abi::BLOCKING != 0,

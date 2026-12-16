@@ -16,7 +16,7 @@ use crate::exec::async_cont::{push_park_sentinel, StepInput};
 use crate::exec::builtin_abi::BuiltinError;
 use crate::exec::outcome::ExecOutcome;
 use crate::metadata::Module;
-use crate::object::{ArrayObj, MonitorWaker, NativeData, ObjRef, Value};
+use crate::object::{ArrayObject, MonitorWaker, NativeData, ObjRef, Value};
 use crate::vm::VmContext;
 use anyhow::Result;
 use parking_lot::Mutex;
@@ -219,7 +219,7 @@ impl TaskRuntime {
                 let env = data.env;
                 let len = env.borrow().len();
                 // Keep snapshot semantics. Only read frozen captures during initialization.
-                let frozen = ArrayObj::alloc_frozen_from(heap, len, |i| env.borrow().get_boxed(i));
+                let frozen = ArrayObject::alloc_frozen_from(heap, len, |i| env.borrow().get_boxed(i));
                 (data.fn_id.0, Some(heap.pin_persistent_root(frozen)))
             }
             other => {

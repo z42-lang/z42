@@ -345,7 +345,7 @@ fn jit_mode_when_feature_off_returns_feature_off() {
 
 #[test]
 fn rust_and_c_accept_the_same_execution_modes() {
-    use super::rust::{ExecMode as RustMode, Host, HostConfig, HostError};
+    use super::rust::{HostExecMode as RustMode, Host, HostConfig, HostError};
     let _guard = test_lock();
     reset_host();
     for (wire, rust, expected, supported) in [
@@ -720,7 +720,7 @@ fn named_startup_misses_do_not_read_application_vfs() {
     let capture = Arc::new(Mutex::new(Vec::new()));
     let output = Arc::clone(&capture);
     let host = super::rust::Host::new(super::rust::HostConfig {
-        exec_mode: super::rust::ExecMode::Interp,
+        exec_mode: super::rust::HostExecMode::Interp,
         vfs: Some(fs),
         file_resolver: Some(files),
         stdout: Some(Box::new(move |bytes| output.lock().unwrap().extend_from_slice(bytes))),
@@ -1030,10 +1030,10 @@ fn an_entry_handle_does_not_alias_a_reinitialized_session() {
 
 #[test]
 fn rust_host_uses_the_shared_session_and_its_own_error_channel() {
-    use super::rust::{ExecMode, Host, HostConfig, HostError};
+    use super::rust::{HostExecMode, Host, HostConfig, HostError};
     let _g = test_lock();
     reset_host();
-    let host = Host::new(HostConfig { exec_mode: ExecMode::Interp, ..Default::default() }).unwrap();
+    let host = Host::new(HostConfig { exec_mode: HostExecMode::Interp, ..Default::default() }).unwrap();
     let mut c_host = ptr::null_mut();
     assert_eq!(unsafe { z42_host_initialize(&default_config(), &mut c_host) }, Z42HostStatus::AlreadyInit);
     let module = host.load_zbc(&crate::loader::test_support::empty_zbc()).unwrap();
@@ -1216,7 +1216,7 @@ fn file_resolver_loads_configs_and_same_namespace_packages_by_name() {
 #[cfg(not(target_arch = "wasm32"))]
 fn resolver_sidecars_belong_to_each_vm() {
     use std::process::Command;
-    use crate::corelib::core::{appprops, config as queries};
+    use crate::corelib::core::{appprops, runtime_config as queries};
     use crate::gc::GcMode;
 
     unsafe extern "C" fn resolve(

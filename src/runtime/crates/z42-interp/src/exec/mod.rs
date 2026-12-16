@@ -12,7 +12,7 @@ use z42_abi::types::{
     AbiTierTargetKind, AbiTryStatus, AbiValue, FuncHandle, ModuleHandle, ThreadHandle,
 };
 
-use crate::fusion::SuperInstr;
+use crate::fusion::SuperInsn;
 use crate::runtime::frame::{FrameGuard, InterpFrame};
 use crate::runtime::{BaselineEngine, PreparedPlan};
 
@@ -560,11 +560,11 @@ unsafe fn step_fused<const DEBUG: bool>(
     frame: &mut InterpFrame,
     orig_last_insn: &z42_abi::ir::IrInsn,
     last_idx: usize,
-    tail: SuperInstr,
+    tail: SuperInsn,
     block_idx: &mut usize,
 ) -> TailResult {
     let target = match tail {
-        SuperInstr::CmpBr {
+        SuperInsn::CmpBr {
             op,
             a,
             b,
@@ -626,7 +626,7 @@ unsafe fn step_fused<const DEBUG: bool>(
             frame.set(dst, AbiValue::from_bool(cond));
             if cond { t_blk } else { f_blk }
         }
-        SuperInstr::AddBr { dst, a, b, target } => {
+        SuperInsn::AddBr { dst, a, b, target } => {
             let regs = frame.regs();
             if let (Some(va), Some(vb)) = (regs.get(a as usize), regs.get(b as usize)) {
                 if va.tag == value_tag::I64 && vb.tag == value_tag::I64 {

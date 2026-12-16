@@ -14,7 +14,7 @@ fn competing_state_destructors_run_outside_the_instance_registry_lock() {
         Box::into_raw(Box::new(0_u8)).cast()
     }
     unsafe extern "C" fn destroy(value: *mut c_void) {
-        let pointer = WATCH.load(Ordering::SeqCst) as *const crate::interop::state::State;
+        let pointer = WATCH.load(Ordering::SeqCst) as *const crate::interop::native_resources::NativeResourceState;
         if let Some(state) = unsafe { pointer.as_ref() } {
             if state.instances.try_read().is_none() { LOCKED.fetch_add(1, Ordering::SeqCst); }
         }
@@ -26,7 +26,7 @@ fn competing_state_destructors_run_outside_the_instance_registry_lock() {
         function_count: 1, create_state: Some(create), destroy_state: Some(destroy), ..MODULE };
     let ctx = VmContext::new();
     unsafe { crate::interop::register_native_module(&ctx, &RACE) }.unwrap();
-    WATCH.store(crate::interop::state::state(&ctx).unwrap() as *const _ as usize, Ordering::SeqCst);
+    WATCH.store(crate::interop::native_resources::state(&ctx).unwrap() as *const _ as usize, Ordering::SeqCst);
     let workers: Vec<_> = (0..2).map(|_| {
         let core = ctx.core_arc();
         std::thread::spawn(move || {
@@ -157,7 +157,7 @@ fn crate_module_registers_and_marshals_without_a_runtime_wrapper() {
             .is_err()
     );
     assert!(invoke_export(&ctx, Some("other"), "__native_echo", &[]).unwrap().is_err());
-    assert!(!crate::interop::state::state(&ctx).unwrap().instances.read().contains_key("native.test"));
+    assert!(!crate::interop::native_resources::state(&ctx).unwrap().instances.read().contains_key("native.test"));
     let error = invoke_export(&ctx, None, "__native_error", &[])
         .unwrap()
         .unwrap_err();

@@ -78,7 +78,7 @@ const TAG_BITS: u32 = 3;
 /// Mask selecting the [`BlockType`] bits of a `type_tag` byte.
 const TAG_MASK: u8 = (1 << TAG_BITS) - 1;
 /// Bit offset of the packed `gen_age` inside a `type_tag` byte. Compiled code reads
-/// these three constants through `obj_jit_layout`; they are defined here only.
+/// these three constants through `object_jit_layout`; they are defined here only.
 pub(crate) const AGE_SHIFT: u32 = TAG_BITS;
 /// Mask (post-shift) selecting the `gen_age` bits. **Two bits — ages above 3 do not fit.**
 pub(crate) const AGE_MASK: u8 = 0b11;

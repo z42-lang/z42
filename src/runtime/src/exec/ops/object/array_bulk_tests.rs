@@ -20,7 +20,7 @@ fn layout() -> Arc<StructTypeLayout> {
 
 fn struct_arr(ctx: &VmContext, elem: &str, len: usize) -> ArrRef {
     let heap = ctx.heap();
-    let a = ArrayObj::alloc_struct(heap, ElemType::intern(elem), len, layout());
+    let a = ArrayObject::alloc_struct(heap, ElemType::intern(elem), len, layout());
     let Value::Array(gc) = a else { panic!("alloc") };
     gc
 }

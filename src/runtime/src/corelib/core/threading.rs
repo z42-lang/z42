@@ -3,7 +3,7 @@
 //! Architecture:
 //!
 //! - `__thread_spawn(action)` validates the callable, allocates a slot id from
-//!   the `ResourceRegistry` in `threading::State`, spawns an `std::thread`, and
+//!   the `ResourceRegistry` in `threading::ThreadingState`, spawns an `std::thread`, and
 //!   stores the `JoinHandle` in it keyed by the slot id. Returns the slot
 //!   id as `Value::I64`.
 //! - `__thread_wait(slot_id)` removes the handle from the registry, joins (parked),
@@ -16,7 +16,7 @@
 //! the GC root scanner can visit its per-thread exception and call stack.
 
 #[derive(Default)]
-pub(crate) struct State {
+pub(crate) struct ThreadingState {
     joins: Arc<JoinGraph>,
     slots: crate::corelib::resource_registry::ResourceRegistry<std::thread::JoinHandle<anyhow::Result<()>>>,
 }
@@ -51,7 +51,7 @@ impl Drop for JoinEdge {
     }
 }
 
-pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&State, crate::exec::builtin_abi::BuiltinError> {
+pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&ThreadingState, crate::exec::builtin_abi::BuiltinError> {
     crate::corelib::resource_registry::state(ctx)
 }
 
@@ -141,7 +141,7 @@ impl SpawnedEnvRoot {
     pub(super) fn capture(ctx: &VmContext, source: crate::object::ArrRef) -> Result<Self, BuiltinError> {
         let heap = ctx.heap();
         let len = source.borrow().len();
-        let frozen = crate::object::ArrayObj::alloc_frozen_from(heap, len, |i| source.borrow().get_boxed(i));
+        let frozen = crate::object::ArrayObject::alloc_frozen_from(heap, len, |i| source.borrow().get_boxed(i));
         if matches!(frozen, Value::Null) {
             return Err(BuiltinError::Exception {
                 class: "Std.OutOfMemoryException",
@@ -235,7 +235,7 @@ pub(crate) mod typed {
         let core = std::sync::Arc::downgrade(ctx.core());
         ctx.heap().register_finalizer(handle, std::sync::Arc::new(move || {
             if let Some(core) = core.upgrade() {
-                if let Some(st) = core.ext_state().get::<super::State>() {
+                if let Some(st) = core.ext_state().get::<super::ThreadingState>() {
                     let _ = st.slots.take(key);
                 }
             }

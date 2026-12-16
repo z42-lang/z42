@@ -322,12 +322,12 @@ pub(crate) mod typed {
 
     // Capture the ID separately: the managed handle lives in a movable heap.
     fn cancel_handle(ctx: &VmContext, id: u64, release: fn(&crate::exec::task_sched::CancellationRegistry, u64)) -> Value {
-        use crate::object::{ArrayObj, ElemType};
+        use crate::object::{ArrayObject, ElemType};
         use std::sync::Arc;
 
         let rt = &ctx.core().exec().task_runtime;
         let elem = ElemType::intern("long");
-        let handle = ArrayObj::alloc_filled(ctx.heap(), elem, elem.kind(), 1, Value::I64(id as i64));
+        let handle = ArrayObject::alloc_filled(ctx.heap(), elem, elem.kind(), 1, Value::I64(id as i64));
         let weak = Arc::downgrade(rt);
         ctx.heap().register_finalizer(&handle, Arc::new(move || {
             if let Some(rt) = weak.upgrade() {

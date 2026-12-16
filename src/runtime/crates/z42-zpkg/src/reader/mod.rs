@@ -20,7 +20,7 @@ use super::ir::{
 };
 use super::format::{ZpkgDep, ZPKG_MAGIC, ZBC_MAGIC, verify_zbc_version, verify_zpkg_version,
     ZBC_VERSION_MAJOR, ZBC_VERSION_MINOR, ZPKG_VERSION_MAJOR, ZPKG_VERSION_MINOR};
-use super::debug::DbugFuncEntry;
+use super::debug::DebugFuncEntry;
 use super::ir::ExecMode;
 
 // Section decoders and sidecar/container readers.

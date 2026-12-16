@@ -78,11 +78,11 @@ iOS/WASM 等平台按可信运行时组件的实际装载能力判定，不能�
 
 ## 2. 引擎注册与选择
 
-VmCore.exec.engines 持有基线 Engine、JIT 模式 Engine、TierApi 和后端配置。内部能力门面准备来源并绑定 Baseline/Optimizing 语义角色，
+VmCore.exec.engines 持有基线 Engine、JIT 模式 Engine、ActiveTier 和后端配置。内部能力门面准备来源并绑定 Baseline/Optimizing 语义角色，
 注册表在任何 create_vm 之前核对绑定唯一性、提供方存在及 ExecutionApi 的版本/大小/对齐。实际接口查询仍校验返回表头。
 api 的装配协调按角色取得接口、验证核心身份后调用 ExecutionApi.attach；成功返回还须确认所需引擎已登记。core 只调用已注册能力。静态与动态后端使用同一 attach 路径，不依赖全局构造器。
 
-基线解释器 `z42-interp` 通过 `BaselineEngineApi`（`create_engine` / `destroy_engine` / `invoke` / `resume_frame`）与 Core 交互，经 `ServiceLocator::get_service` 获取 6 张无状态域服务表与 `VmLayout`。解释器自身维护基于扁平 `IrFunction` 的 `SuperInstr` 块尾融合、TLS 计划缓存与寄存器池，单次调用内完全在组件内完成热路径分发，仅在需要 Core 能力（GC 帧登记、堆分配、慢路径派发等）时调用域服务。普通运行、JIT 回落、断点调试、OSR 升级与异步续体恢复共用同一套引擎实现。
+基线解释器 `z42-interp` 通过 `BaselineEngineApi`（`create_engine` / `destroy_engine` / `invoke` / `resume_frame`）与 Core 交互，经 `ServiceLocator::get_service` 获取 6 张无状态域服务表与 `VmLayout`。解释器自身维护基于扁平 `IrFunction` 的 `SuperInsn` 块尾融合、TLS 计划缓存与寄存器池，单次调用内完全在组件内完成热路径分发，仅在需要 Core 能力（GC 帧登记、堆分配、慢路径派发等）时调用域服务。普通运行、JIT 回落、断点调试、OSR 升级与异步续体恢复共用同一套引擎实现。
 
 interp 的静态、虚、闭包和混合调用通过共享参数视图与域服务执行；JIT 的冷/不可翻译调用通过注册的基线 Engine 回落。解释器热循环保留 OSR 计数及阈值比较，交接经 `DispatchService::try_tier_osr` / `try_tier_invoke`。两个后端完全独立、仅依赖 Tier 0 `z42-abi`，不互相引用实现，不使用进程全局单例。
 

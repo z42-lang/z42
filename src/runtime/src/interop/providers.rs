@@ -1,6 +1,6 @@
 //! Native providers publish immutable descriptors; lookup never loads or executes code.
 use crate::exec::builtin_abi::BuiltinDesc;
-use crate::metadata::builtins::{BuiltinCatalog, BuiltinInfo};
+use crate::metadata::builtin_catalog::{BuiltinCatalog, BuiltinInfo};
 use crate::object::tokens::BuiltinId;
 use anyhow::{Result, bail};
 use std::collections::{HashMap, HashSet};

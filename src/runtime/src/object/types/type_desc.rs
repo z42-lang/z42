@@ -15,7 +15,7 @@ pub struct TypeDesc {
     /// Fully-qualified class name (e.g. `"Demo.Point"`).
     pub name: String,
     /// Runtime token assigned by `metadata::resolve::resolve_module` (introduce-method-token).
-    /// Stable for the lifetime of the loaded module; used by VCallIC / FieldIC
+    /// Stable for the lifetime of the loaded module; used by VCallIc / FieldIc
     /// for receiver-type comparison without name hash. Default `TypeId::UNRESOLVED` until
     /// resolver runs (back-compat — pre-resolver code doesn't depend on this).
     pub id: crate::object::tokens::TypeId,

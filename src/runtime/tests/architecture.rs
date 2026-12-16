@@ -449,7 +449,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             "JitHead" | "ThreadExecState" | "ThreadDiagnosticsState");
         if matches!(self.kind, Kind::Core)
             && (private_storage || matches!(name.as_str(),
-                "ThreadState" | "VmCore" | "VmContext" | "ThreadRuntimeState" | "TypeQueries"
+                "ThreadState" | "VmCore" | "VmContext" | "ThreadMetadataState" | "TypeQueries"
                 | "TaskRuntime" | "ThreadLocalState"))
         {
             for (index, field) in item.fields.iter().enumerate() {
@@ -695,7 +695,7 @@ fn core_root_imports_do_not_hide_cross_file_dependencies() {
         ("src/object/mod.rs", "fn f(_: &super::VmContext) {}"),
         ("src/metadata/mod.rs", "invoke!(z42::runtime::start());"),
         ("src/exec/ops/mod.rs", "use crate::engine::jit_rt::Frame;"),
-        ("src/exec/ops/mod.rs", "use crate::planner::SuperInstr;"),
+        ("src/exec/ops/mod.rs", "use crate::planner::SuperInsn;"),
         ("src/gc/heap.rs", "use crate::State;"),
         ("src/gc/heap.rs", "use crate::selected::State;"),
     ] {
@@ -966,7 +966,6 @@ fn collect_globs(tree: &UseTree, prefix: &mut Vec<String>, out: &mut Vec<String>
 fn wildcard_public_reexports_are_absent() {
     let offenders: Vec<String> = production()
         .into_iter()
-        .filter(|(rel, _)| rel.starts_with("src/"))
         .flat_map(|(rel, refs)| {
             refs.wildcard_pub_use
                 .into_iter()
@@ -975,7 +974,7 @@ fn wildcard_public_reexports_are_absent() {
         .collect();
     assert!(
         offenders.is_empty(),
-        "Core production modules must name public re-exports explicitly (no `pub use ...::*`): {offenders:?}"
+        "Runtime workspace production modules must name public re-exports explicitly (no `pub use ...::*`): {offenders:?}"
     );
 }
 
@@ -1142,14 +1141,14 @@ fn shared_operations_and_backends_use_the_engine_boundary() {
         ("src/exec/engine.rs", "use super::jit_rt::engine::ENGINE;"),
         ("src/exec/exception.rs", "use z42_interp as plans;"),
         ("src/exec/future/dispatch.rs", "fn f() { run!(z42_jit::entry()); }"),
-        ("src/exec/jit_rt/engine.rs", "use z42_interp::SuperInstr;"),
+        ("src/exec/jit_rt/engine.rs", "use z42_interp::SuperInsn;"),
     ] {
         assert_eq!(check_forbidden_deps(&[(path.into(), scan_source(path, source))]).len(), 1, "{path}");
     }
     for (path, source) in [
         ("src/components/api.rs", "use crate::exec::{interp, jit_rt};"),
         ("src/exec/task_sched/scope.rs", "use crate::{gc::Heap, exec::ThreadExecState};"),
-        ("src/exec/interp/run/mod.rs", "use z42_interp::SuperInstr;"),
+        ("src/exec/interp/run/mod.rs", "use z42_interp::SuperInsn;"),
         ("src/exec/jit_rt/engine.rs", "use crate::exec::jit_rt::runtime;"),
         ("src/exec/engine.rs", "#[cfg(test)] use crate::exec::interp;"),
     ] {
@@ -1240,4 +1239,49 @@ fn exec_contains_no_concrete_engine_implementations() {
             "src/exec/{forbidden} must not exist in Core; concrete engines live in crates/z42-interp and crates/z42-jit"
         );
     }
+}
+
+#[test]
+fn test_modules_are_private_and_follow_file_layout() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut violations = Vec::new();
+    let mut stack = vec![root.join("src"), root.join("crates")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path.file_name().and_then(|n| n.to_str()) != Some("tests") {
+                    stack.push(path);
+                }
+                continue;
+            }
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let rel = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if fname == "tests.rs" {
+                violations.push(format!("{rel}: bare `tests.rs` (use `<stem>_tests.rs`)"));
+            }
+            if fname.ends_with("_tests.rs") || rel.contains("_tests/") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            let parsed = syn::parse_file(&src)
+                .unwrap_or_else(|e| panic!("architecture: cannot parse `{rel}`: {e}"));
+            for item in &parsed.items {
+                let syn::Item::Mod(m) = item else { continue };
+                let name = m.ident.to_string();
+                if (name == "tests" || name.ends_with("_tests")) && matches!(m.vis, syn::Visibility::Public(_)) {
+                    violations.push(format!("{rel}: `pub mod {name}` must be private"));
+                }
+                if name == "tests" && m.content.is_some() && rel != "src/cli.rs" && rel != "src/main.rs" {
+                    violations.push(format!("{rel}: inline `mod tests {{ ... }}` (extract to sibling `*_tests.rs`)"));
+                }
+            }
+        }
+    }
+    violations.sort();
+    assert!(violations.is_empty(), "Test layout violations:\n{}", violations.join("\n"));
 }

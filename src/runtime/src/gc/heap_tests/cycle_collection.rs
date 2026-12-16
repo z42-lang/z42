@@ -270,7 +270,7 @@ fn stw_softref_revive_keeps_the_targets_children() {
 
 
 /// The soft registry read an **array** target's `alive` / `generation` through a
-/// `RegionEntry<Vec<Value>>` cast while the slot is a `RegionEntry<ArrayObj>` — the two
+/// `RegionEntry<Vec<Value>>` cast while the slot is a `RegionEntry<ArrayObject>` — the two
 /// instantiations need not lay out their GC fields at the same offsets, so the liveness check
 /// read unrelated bytes. A soft-referenced array must read back as alive while it is.
 #[test]

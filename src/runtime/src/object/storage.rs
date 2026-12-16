@@ -37,7 +37,7 @@ pub enum NativeData {
     /// **不含任何 GC 值**（值是 z42 字段）；句柄对象的槽位被复用时随旧条目 drop。
     Monitor(std::sync::Arc<crate::object::Monitor>),
     /// 按需堆化的异步挂起帧元数据（不含 GC 值；`next` 与存活寄存器存放在托管对象引用字段中）。
-    Continuation(std::sync::Arc<crate::object::ContinuationMeta>),
+    Continuation(std::sync::Arc<crate::object::ContinuationInfo>),
 }
 
 // ── ScriptObject — unified managed object ───────────────────────────────────
@@ -287,7 +287,7 @@ impl ObjHeader {
 /// below is from `hdr`. Pinned against the Rust accessors by
 /// `storage_tests::jit_layout_matches_the_accessors`.
 #[cfg(target_pointer_width = "64")]
-pub mod obj_jit_layout {
+pub mod object_jit_layout {
     use crate::object::header::GcBlockHeader;
 
     /// Mask turning an object handle's bits into its block-header address.
@@ -603,7 +603,7 @@ impl ScriptObject {
 
 impl crate::object::ObjRef {
     /// The object's `type_desc` (set at construction, never changed). Used by hot-path IC
-    /// scans (VCallIC, FieldIC, IsInstance) and the GC mark traversal. Returns the inner
+    /// scans (VCallIc, FieldIc, IsInstance) and the GC mark traversal. Returns the inner
     /// `&TypeDesc`. Reads through the
     /// thin header (`ObjRef::header`): no payload length, no fat reference.
     #[inline]

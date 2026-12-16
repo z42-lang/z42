@@ -5,7 +5,7 @@ use core::ptr;
 use std::io::Write;
 use z42_abi::component::{
     ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, HeapSnapshotHandle,
-    IdSpan, InstanceHandle, InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, ProfilerApi,
+    IdSpan, InstanceHandle, InterfaceId, AbiInterfaceRef, InterfaceSpan, InterfaceSpec, ProfilerApi,
     ProfilerHandle, ProfilerEdgeKind, ProfilerErrorCallback, ProfilerNodeKind,
     ProfilerRetainerKind, ProfilerRetainerVisitor, ProfilerRootKind, ProfilerRootVisitor,
     AbiStr, RetentionGraphHandle, ServiceLocator, VmHandle, CABI_COMPONENT_BUILD_ID,
@@ -373,17 +373,17 @@ unsafe extern "C" fn query(
     _state: InstanceHandle,
     id: InterfaceId,
     version: u32,
-    out: *mut InterfaceRef,
+    out: *mut AbiInterfaceRef,
 ) -> ComponentStatus {
     if out.is_null() {
         return ComponentStatus::INVALID_ARGUMENT;
     }
-    unsafe { *out = InterfaceRef::NONE };
+    unsafe { *out = AbiInterfaceRef::NONE };
     if id != ProfilerApi::ID || version != ProfilerApi::VERSION {
         return ComponentStatus::UNAVAILABLE;
     }
     unsafe {
-        *out = InterfaceRef {
+        *out = AbiInterfaceRef {
             api: &API.header,
             context: ptr::null_mut(),
         }

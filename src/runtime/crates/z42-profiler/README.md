@@ -4,7 +4,7 @@
 
 crate 类型：纯 C ABI VM component（仅依赖 Tier 0 `z42-abi`，生产代码零 `z42` Core 与零外部 crate 依赖）。VM 经内部 `components::api` 按需装配并通过 `ProfilerApi` v4 纯 C ABI 能力表接入；可选性不改变其 VM 能力组件身份。
 
-独立 CPU 采样与堆分析组件，拥有采样线程、栈聚合、堆摘要、V8 快照构建/序列化和保留图算法。Core 侧 `components/profiler_cabi.rs` 负责在暂停期内遍历 `PausedHeap` 与线程帧栈，并将节点/边/根/栈名通过纯 C ABI 喂给本组件。
+独立 CPU 采样与堆分析组件，拥有采样线程、栈聚合、堆摘要、V8 快照构建/序列化和保留图算法。Core 侧 `components/profiler_abi.rs` 负责在暂停期内遍历 `PausedHeap` 与线程帧栈，并将节点/边/根/栈名通过纯 C ABI 喂给本组件。
 
 断点、异常栈与 CPU 采样在执行线程上按挂起深度拼回异步父帧。采样按当前任务 ID 增加 `[task N]` 外层标签，线程入口保持原有格式。采样与停点都不把托管对象引用交给工具。
 

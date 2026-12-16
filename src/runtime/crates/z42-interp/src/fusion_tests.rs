@@ -38,7 +38,7 @@ fn recognizes_typed_and_unsigned_cmp_br_and_add_br() {
     let plan = plan_tails_slice(&blocks, &insns, &types, true);
     assert_eq!(
         plan[0],
-        Some(SuperInstr::CmpBr {
+        Some(SuperInsn::CmpBr {
             op: CmpOp::Lt,
             a: 0,
             b: 1,
@@ -51,7 +51,7 @@ fn recognizes_typed_and_unsigned_cmp_br_and_add_br() {
     );
     assert_eq!(
         plan[1],
-        Some(SuperInstr::AddBr {
+        Some(SuperInsn::AddBr {
             dst: 3,
             a: 0,
             b: 1,
@@ -65,7 +65,7 @@ fn recognizes_typed_and_unsigned_cmp_br_and_add_br() {
     let untyped = plan_tails_slice(&blocks, &insns, &types, false);
     assert_eq!(
         untyped[0],
-        Some(SuperInstr::CmpBr {
+        Some(SuperInsn::CmpBr {
             op: CmpOp::Lt,
             a: 0,
             b: 1,
@@ -108,7 +108,7 @@ fn baseline_config_no_fusion_disables_all_block_tail_fusion() {
         ..IrFunction::EMPTY
     };
     let enabled = plan_ir_tails_with(&ir, FusionKnobs::from(AbiBaselineConfig::default()));
-    assert!(matches!(enabled[0], Some(SuperInstr::AddBr { .. })));
+    assert!(matches!(enabled[0], Some(SuperInsn::AddBr { .. })));
 
     let disabled = plan_ir_tails_with(
         &ir,

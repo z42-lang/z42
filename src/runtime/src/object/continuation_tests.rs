@@ -1,6 +1,6 @@
 use super::{
     alloc_continuation, continuation_live_values, continuation_meta, continuation_next,
-    set_continuation_next, ContinuationMeta,
+    set_continuation_next, ContinuationInfo,
 };
 use crate::gc::{
     heap::{BarrierEvent, BarrierObserver},
@@ -42,7 +42,7 @@ fn continuation_chain_survives_minor_promotion_write_barrier_and_major_gc() {
     // Inner continuation with a live heap object in its frozen values slot.
     let inner_payload = heap.alloc_object(payload_td(), vec![Value::I64(41)], NativeData::None);
     let pin_inner_payload = heap.pin_root(inner_payload);
-    let inner_meta = Arc::new(ContinuationMeta::new_frame(
+    let inner_meta = Arc::new(ContinuationInfo::new_frame(
         None,
         Arc::from("Demo.Inner"),
         1,
@@ -73,7 +73,7 @@ fn continuation_chain_survives_minor_promotion_write_barrier_and_major_gc() {
 
     let outer_payload = heap.alloc_object(payload_td(), vec![Value::I64(58)], NativeData::None);
     let pin_outer_payload = heap.pin_root(outer_payload);
-    let outer_meta = Arc::new(ContinuationMeta::new_frame(
+    let outer_meta = Arc::new(ContinuationInfo::new_frame(
         None,
         Arc::from("Demo.Outer"),
         0,

@@ -9,7 +9,7 @@ mod methods_attr;
 mod module_macro;
 mod shim;
 mod signature;
-mod util;
+mod emit_util;
 
 use proc_macro::TokenStream;
 use quote::quote;

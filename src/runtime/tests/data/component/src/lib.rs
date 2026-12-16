@@ -108,13 +108,13 @@ unsafe fn create(
     {
         return ComponentStatus::ERROR;
     }
-    let mut info = InterfaceRef::NONE;
+    let mut info = AbiInterfaceRef::NONE;
     let status = unsafe { ((*runtime).get_service)(vm, VmInfoService::ID, 1, &mut info) };
     if status != ComponentStatus::OK || info.api.is_null() {
         return ComponentStatus::ERROR;
     }
     if id == 2 {
-        let mut parent = InterfaceRef::NONE;
+        let mut parent = AbiInterfaceRef::NONE;
         let status = unsafe { ((*runtime).query_component)(vm, A, CounterApi::ID, 1, &mut parent) };
         if status != ComponentStatus::OK || parent.api.is_null() {
             return ComponentStatus::ERROR;
@@ -187,19 +187,19 @@ unsafe extern "C" fn query(
     state: InstanceHandle,
     id: InterfaceId,
     version: u32,
-    out: *mut InterfaceRef,
+    out: *mut AbiInterfaceRef,
 ) -> ComponentStatus {
     if out.is_null() {
         return ComponentStatus::INVALID_ARGUMENT;
     }
     unsafe {
-        *out = InterfaceRef::NONE;
+        *out = AbiInterfaceRef::NONE;
     }
     if id != CounterApi::ID || version != 1 {
         return ComponentStatus::UNAVAILABLE;
     }
     unsafe {
-        *out = InterfaceRef {
+        *out = AbiInterfaceRef {
             api: &COUNTER.header,
             context: state,
         };
@@ -210,13 +210,13 @@ unsafe extern "C" fn wrong_query(
     state: InstanceHandle,
     _: InterfaceId,
     _: u32,
-    out: *mut InterfaceRef,
+    out: *mut AbiInterfaceRef,
 ) -> ComponentStatus {
     if out.is_null() {
         return ComponentStatus::INVALID_ARGUMENT;
     }
     unsafe {
-        *out = InterfaceRef {
+        *out = AbiInterfaceRef {
             api: &WRONG_COUNTER.header,
             context: state,
         };

@@ -9,7 +9,7 @@ pub(crate) trait LoaderHooks {
 
     /// Detach under the namespace write lock. Release storage after unlocking.
     fn invalidate_lookups(
-        &self, local: &crate::metadata::ThreadRuntimeState,
+        &self, local: &crate::metadata::ThreadMetadataState,
     ) -> Vec<crate::metadata::RetiredLookups>;
 }
 
@@ -20,7 +20,7 @@ pub(crate) struct NoopLoadObserver;
 impl LoaderHooks for NoopLoadObserver {
     fn loaded(&self, _name: String, _byte_size: Option<u64>) {}
     fn invalidate_lookups(
-        &self, local: &crate::metadata::ThreadRuntimeState,
+        &self, local: &crate::metadata::ThreadMetadataState,
     ) -> Vec<crate::metadata::RetiredLookups> {
         vec![local.invalidate_all()]
     }
@@ -28,8 +28,8 @@ impl LoaderHooks for NoopLoadObserver {
 
 pub struct RuntimeLoader<'a> {
     state: &'a super::LoaderState,
-    metadata: &'a crate::metadata::RuntimeState,
-    cache: &'a crate::metadata::ThreadRuntimeState,
+    metadata: &'a crate::metadata::MetadataState,
+    cache: &'a crate::metadata::ThreadMetadataState,
     hooks: &'a dyn LoaderHooks,
 }
 
@@ -60,8 +60,8 @@ impl AsRef<Function> for NamedFunction<'_> {
 impl<'a> RuntimeLoader<'a> {
     #[inline]
     pub(crate) fn new(
-        state: &'a super::LoaderState, metadata: &'a crate::metadata::RuntimeState,
-        cache: &'a crate::metadata::ThreadRuntimeState,
+        state: &'a super::LoaderState, metadata: &'a crate::metadata::MetadataState,
+        cache: &'a crate::metadata::ThreadMetadataState,
         hooks: &'a dyn LoaderHooks,
     ) -> Self { Self { state, metadata, cache, hooks } }
 
@@ -456,4 +456,4 @@ impl RuntimeLoader<'_> {
 }
 
 #[cfg(test)]
-mod tests;
+mod runtime_tests;

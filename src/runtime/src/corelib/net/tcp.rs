@@ -1,7 +1,7 @@
 //! `Std.Net.Sockets` TCP builtins (builtin ABI v2): `TcpSocketNative` in z42.core,
 //! used by z42.net's `TcpClient` / `TcpListener` / `NetworkStream`.
 //!
-//! Handles are registry slot ids (`tcp::State.sockets` / `listeners`). A call clones
+//! Handles are registry slot ids (`tcp::TcpState.sockets` / `listeners`). A call clones
 //! the `Arc` out under the table lock and does the system call outside it, so a socket
 //! is full duplex and a read blocked on one thread does not stall another thread's
 //! write or close. Close = take the slot out + `shutdown`, which wakes a blocked read /
@@ -14,12 +14,12 @@
 //!   that happened meanwhile) runs unparked. Option setters (`setsockopt`) do not block.
 
 #[derive(Default)]
-pub(crate) struct State {
+pub(crate) struct TcpState {
     sockets: crate::corelib::resource_registry::ResourceRegistry<Arc<TcpStream>>,
     listeners: crate::corelib::resource_registry::ResourceRegistry<ListenerSlot>,
 }
 
-pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&State, crate::exec::builtin_abi::BuiltinError> {
+pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&TcpState, crate::exec::builtin_abi::BuiltinError> {
     crate::corelib::resource_registry::state(ctx)
 }
 

@@ -10,7 +10,7 @@ use crate::exec::ir_lower::lookup::fn_of;
 use crate::exec::ops::vcall::{resolve_frame_vcall, VCallTarget};
 use crate::exec::outcome::ExecOutcome;
 use crate::exec::type_param_env::TypeParamEnv;
-use crate::metadata::dispatch::{vcall_ic_hit as core_vcall_ic_hit, FieldICEntry, VCallIC};
+use crate::metadata::dispatch::{vcall_ic_hit as core_vcall_ic_hit, FieldIcEntry, VCallIc};
 use crate::metadata::{Function, Module};
 use crate::object::Value;
 use crate::vm::VmContext;
@@ -46,7 +46,7 @@ unsafe fn dispatch_vcall_common(
     caller_offset: u32,
     mta: &[String],
     null_err_rc: u8,
-    on_local: impl FnOnce(&Function, Option<usize>, Value, &[Value], &[u32], Option<&FieldICEntry>) -> u8,
+    on_local: impl FnOnce(&Function, Option<usize>, Value, &[Value], &[u32], Option<&FieldIcEntry>) -> u8,
 ) -> u8 {
     ctx.exec().set_top_frame_pc(caller_offset);
 
@@ -62,7 +62,7 @@ unsafe fn dispatch_vcall_common(
     } else {
         unsafe { core::slice::from_raw_parts(args_ptr, argc) }
     };
-    let ic = unsafe { ic_ptr.cast::<VCallIC>().as_ref() };
+    let ic = unsafe { ic_ptr.cast::<VCallIc>().as_ref() };
 
     // Fast path 1: zero-arg non-generic field-reader cache hit.
     let reader_site = (argc == 0 && mta.is_empty())
@@ -78,7 +78,7 @@ unsafe fn dispatch_vcall_common(
         }
     }
 
-    // Fast path 2: VCallIC monomorphic/polymorphic hit.
+    // Fast path 2: VCallIc monomorphic/polymorphic hit.
     if let Some(id) = core_vcall_ic_hit(ic, &obj_val) {
         if let Some(func) = fn_of(ctx, module, id) {
             return on_local(func, Some(id), obj_val, regs, arg_regs, reader_site);
@@ -153,7 +153,7 @@ unsafe fn invoke_vcall_local(
     regs: &[Value],
     arg_regs: &[u32],
     mta: &[String],
-    cache_reader: Option<&FieldICEntry>,
+    cache_reader: Option<&FieldIcEntry>,
 ) -> u8 {
     if mta.is_empty() && arg_regs.is_empty() {
         if let Some(value) =
@@ -193,7 +193,7 @@ unsafe fn invoke_vcall_local(
     };
     let result = if let Some(fn_id) = id {
         if let Some(tier) = crate::exec::current_tier(ctx)
-            .and_then(crate::exec::TierApi::backend::<crate::exec::engine::OptimizingTier>)
+            .and_then(crate::exec::ActiveTier::backend::<crate::exec::engine::OptimizingTier>)
         {
             tier.invoke_from_jit(ctx, fn_id, &args, mta)
         } else {

@@ -8,7 +8,7 @@ use crate::metadata::dispatch::fn_by_id;
 use crate::metadata::{Function, Module};
 use crate::object::{
     alloc_continuation, continuation_meta, continuation_next,
-    set_continuation_next, ContinuationMeta, ObjRef, Value,
+    set_continuation_next, ContinuationInfo, ObjRef, Value,
 };
 use crate::vm::VmContext;
 use crate::zpkg::ir::METHOD_FLAG_SRET;
@@ -56,7 +56,7 @@ pub(crate) fn push_yield_sentinel(ctx: &VmContext) -> Result<()> {
 pub(crate) fn push_park_sentinel(
     heap: &crate::gc::Heap, exec: &crate::exec::ThreadExecState, wait_slot_id: u64,
 ) -> Result<()> {
-    let meta = Arc::new(ContinuationMeta::park_sentinel(wait_slot_id));
+    let meta = Arc::new(ContinuationInfo::park_sentinel(wait_slot_id));
     let val = alloc_continuation(heap, meta, &[]);
     let Value::Object(obj) = val else {
         bail!("push_park_sentinel: alloc_continuation did not return an object");
@@ -209,7 +209,7 @@ pub(crate) fn capture_frame(
     } else {
         (0, 0)
     };
-    let meta = ContinuationMeta::new_frame(
+    let meta = ContinuationInfo::new_frame(
         func.id.get(),
         Arc::from(func.name.as_str()),
         block_idx as u32,
@@ -251,7 +251,7 @@ pub(crate) fn peel_park_sentinel(mut head: ObjRef) -> Result<(u64, Option<ObjRef
     let mut slot_id = 0u64;
     loop {
         let meta = continuation_meta(&head)
-            .ok_or_else(|| anyhow!("corrupt continuation object: missing ContinuationMeta"))?;
+            .ok_or_else(|| anyhow!("corrupt continuation object: missing ContinuationInfo"))?;
         if !meta.is_yield_sentinel {
             return Ok((slot_id, Some(head)));
         }
@@ -279,7 +279,7 @@ pub(crate) fn resume_continuation_with_input(
     // Strip leading leaf yield sentinels (`__async_yield`).
     loop {
         let meta = continuation_meta(&head)
-            .ok_or_else(|| anyhow!("corrupt continuation object: missing ContinuationMeta"))?;
+            .ok_or_else(|| anyhow!("corrupt continuation object: missing ContinuationInfo"))?;
         if !meta.is_yield_sentinel {
             break;
         }
@@ -304,7 +304,7 @@ pub(crate) fn resume_continuation_with_input(
         ctx.exec().set_top_active_async_parent(parent_opt);
 
         let meta = continuation_meta(&cur)
-            .ok_or_else(|| anyhow!("corrupt continuation object: missing ContinuationMeta"))?;
+            .ok_or_else(|| anyhow!("corrupt continuation object: missing ContinuationInfo"))?;
         let outcome = super::engine::baseline(ctx)?.resume(ctx, module, &cur, &meta, incoming)?;
         match outcome {
             ExecOutcome::Returned(ret_opt) => match parent_opt {
@@ -340,7 +340,7 @@ pub(crate) fn resume_continuation_with_input(
 pub(super) fn resolve_continuation_fn<'a>(
     ctx: &'a VmContext,
     module: &'a Module,
-    meta: &ContinuationMeta,
+    meta: &ContinuationInfo,
     lazy_holder: &'a mut Option<Arc<Function>>,
 ) -> Result<&'a Function> {
     if let Some(id) = meta.func_id {

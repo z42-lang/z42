@@ -18,7 +18,7 @@
 //!   (`Exists`, `GetSize`, `GetLastWriteTime`, FileStream `Length` / `Position` / `Seek`)
 //!   run unparked: a park retires the thread's allocation buffer (`threads::safepoint`), which
 //!   costs more than the `stat` itself — a `File.Exists` loop ran 2.6× slower parked.
-//! - **FileStream handles** (`__file_open` …): the slot table in `fs::State`
+//! - **FileStream handles** (`__file_open` …): the slot table in `fs::FsState`
 //!   holds `Arc<File>`; an operation clones the `Arc` under the table lock, drops the lock,
 //!   then does the syscall — no syscall ever runs under the global lock (it used to:
 //!   every FileStream read / write in the process serialized on it, and a thread blocked
@@ -32,18 +32,18 @@ pub(crate) trait ProgramArgs: Send + Sync {
     fn program_args(&self) -> Vec<String>;
 }
 
-pub(crate) struct State {
+pub(crate) struct FsState {
     slots: crate::corelib::resource_registry::ResourceRegistry<FileHandleSlot>,
     args: Arc<dyn ProgramArgs>,
 }
 
-impl State {
+impl FsState {
     pub(crate) fn new(args: Arc<dyn ProgramArgs>) -> Self {
         Self { slots: Default::default(), args }
     }
 }
 
-pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&State, crate::exec::builtin_abi::BuiltinError> {
+pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&FsState, crate::exec::builtin_abi::BuiltinError> {
     crate::corelib::resource_registry::state(ctx)
 }
 
