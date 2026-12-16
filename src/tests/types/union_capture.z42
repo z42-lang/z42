@@ -1,0 +1,42 @@
+union Small { Empty, Number(int) }
+class Item { public int Value; public Item(int v) { this.Value = v; } }
+union Choice<T> { Empty, Item(T) }
+union Wide { Empty, Range(long, long), Text(string) }
+
+() -> bool Save() {
+    var small = Small.Number(42);
+    var wide = Wide.Text("ok");
+    () -> bool test = () => small is Small.Number(42) && wide is Wide.Text("ok");
+    wide = Wide.Empty;
+    small = Small.Empty;
+    return test;
+}
+
+() -> bool Nested() {
+    var item = new Item(1);
+    var value = Choice<Item>.Item(item);
+    () -> () -> bool outer = () => {
+        Assert.True(value is Choice.Item(_));
+        return () => value is Choice.Item(Item { Value: 2 });
+    };
+    item.Value = 2;
+    value = Choice<Item>.Empty;
+    return outer();
+}
+
+void Main() {
+    var nested = Nested();
+    GC.Collect();
+    Assert.True(nested());
+    var saved = Save();
+    GC.Collect();
+    Assert.True(saved());
+    var bounds = Wide.Range(5L, 7L);
+    bool Read() { return bounds is Wide.Range(5L, 7L); }
+    bounds = Wide.Empty;
+    Assert.True(Read());
+    var values = new Wide[1];
+    () -> bool check = () => values[0] is Wide.Text("changed");
+    values[0] = Wide.Text("changed");
+    Assert.True(check());
+}

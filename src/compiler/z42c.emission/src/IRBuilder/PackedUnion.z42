@@ -429,7 +429,10 @@ internal static class PackedUnion {
         if (expr is BoundLambda) {
             var lambda = expr as BoundLambda;
             for (int i = 0; i < lambda.CaptureCount; i = i + 1) {
-                if (PackedUnion.Contains(lambda.Captures[i].CapType)) { return true; }
+                Z42Type captured = lambda.Captures[i].CapType;
+                if (PackedUnion.Contains(captured) && !PackedUnion.HasInlineStorage(PackedUnion._elementOrValue(captured))) {
+                    return true;
+                }
             }
         }
         if (expr is BoundInterpolatedStr) {
