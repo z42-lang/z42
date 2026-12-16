@@ -610,7 +610,7 @@ public sealed class TypeOpTyper {
                     + "` must be bound in a `using` statement", ix.Span);
             }
             if (ix.BindName == "") {
-                BoundPattern branch = this._tc._pattern.TryBindUnionCase(ix.Type, null, 0, operand.Type(), env, ix.Span);
+                BoundPattern branch = this._tc._pattern.TryBindUnionCase(ix.Type, null, operand.Type(), env, ix.Span);
                 if (branch != null) { return new BoundIsPatternExpr(operand, branch, ix.Span); }
             }
             // 用 AST 原始类型名（镜像 C# bin.Right ident → QualifyClassName），不用 resolved 类型：

@@ -5,8 +5,7 @@ using Z42.Syntax;
 using Z42.Symbols;
 
 public sealed partial class PatternBinder {
-    internal BoundPattern TryBindUnionCase(TypeExpr type, Pattern[] children, int count, Z42Type subject, TypeEnv env, Span span) {
-        if (!env.Symbols.HasUnions()) { return null; }
+    internal BoundPattern TryBindUnionCase(TypeExpr type, PositionalPattern payload, Z42Type subject, TypeEnv env, Span span) {
         NamedType name = type as NamedType;
         if (name == null) { return null; }
         int dot = name.Name.LastIndexOf('.');
@@ -14,14 +13,23 @@ public sealed partial class PatternBinder {
         string qualifier = name.Name.Substring(0, dot);
         Z42ClassType subjectUnion = UnionCaseSymbol.UnionOf(subject);
         Z42ClassType owner = null;
-        if (subjectUnion != null && subjectUnion.HasArityMangle) {
-            owner = env.Symbols.GetClass(qualifier + "$" + subjectUnion.GenericParamCount.ToString());
+        if (dot == 0) {
+            if (subjectUnion == null) {
+                this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "a case pattern requires a union subject", span);
+                return new BoundWildcardPattern(span);
+            }
+            owner = subjectUnion;
+            qualifier = owner.Name();
+        } else {
+            if (!env.Symbols.HasUnions()) { return null; }
+            if (subjectUnion != null && subjectUnion.HasArityMangle) {
+                owner = env.Symbols.GetClass(qualifier + "$" + subjectUnion.GenericParamCount.ToString());
+            }
+            if (owner == null) { owner = env.Symbols.GetClass(qualifier); }
+            if (owner == null || owner.UnionCases == null) { return null; }
+            this._tc._chkStaticOwnerQualified(env.Symbols, owner, qualifier, span);
+            this._tc.ChkAmbiguousBareName(env.Symbols, qualifier, span);
         }
-        if (owner == null) { owner = env.Symbols.GetClass(qualifier); }
-        if (owner == null || owner.UnionCases == null) { return null; }
-
-        this._tc._chkStaticOwnerQualified(env.Symbols, owner, qualifier, span);
-        this._tc.ChkAmbiguousBareName(env.Symbols, qualifier, span);
         string caseName = name.Name.Substring(dot + 1, name.Name.Length - dot - 1);
         UnionCaseSymbol branch = UnionCaseSymbol.Find(owner, caseName);
         if (branch == null) {
@@ -35,24 +43,50 @@ public sealed partial class PatternBinder {
                 "union case `" + name.Name + "` cannot match a value of type `" + subject.Name() + "`", span);
             return new BoundWildcardPattern(span);
         }
+        return this._bindUnionPayload(name, payload, subject, branch, env, span);
+    }
+
+    private BoundPattern _bindUnionPayload(NamedType name, PositionalPattern payload, Z42Type subject,
+                                           UnionCaseSymbol branch, TypeEnv env, Span span) {
+        int count = payload == null ? 0 : payload.ElemCount;
         Z42FuncType signature = branch.ForType(subject);
-        if (count != signature.ParamCount) {
+        int arity = signature.ParamCount;
+        if (count > arity || (count < arity && (payload == null || !payload.HasRest))) {
             this._tc._diags.Error(DiagnosticCodes.TypeMismatch,
-                "union case `" + name.Name + "` has " + signature.ParamCount.ToString() + " payload field(s)", span);
+                "union case `" + name.Name + "` has " + arity.ToString() + " payload field(s)", span);
             return new BoundWildcardPattern(span);
         }
-
-        BoundPattern[] elems = new BoundPattern[count];
-        int i = 0;
-        while (i < count) {
-            elems[i] = this.Bind(children[i], signature.ParamTypes[i], env);
-            BoundConstantPattern literal = elems[i] as BoundConstantPattern;
-            if (literal != null) {
-                this._tc.CheckImplicitConvert(literal.Value, signature.ParamTypes[i], env.Symbols, literal.Span, "union payload pattern");
+        BoundPattern[] elems = new BoundPattern[arity];
+        bool named = false;
+        for (int i = 0; i < count; i = i + 1) {
+            int slot = i;
+            string label = payload.Labels == null ? null : payload.Labels[i];
+            Pattern child = payload.Elems[i];
+            if (label != null && label != "") {
+                named = true;
+                slot = 0;
+                while (slot < arity && (signature.ParamNames == null || signature.ParamNames[slot] != label)) {
+                    slot = slot + 1;
+                }
+                if (slot == arity || elems[slot] != null) {
+                    string reason = slot == arity ? "unknown" : "duplicate";
+                    this._tc._diags.Error(DiagnosticCodes.TypeMismatch, reason + " union payload field `" + label + "`", child.Span);
+                    return new BoundWildcardPattern(span);
+                }
+            } else if (named) {
+                this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "positional pattern follows a named field", child.Span);
+                return new BoundWildcardPattern(span);
             }
-            i = i + 1;
+            elems[slot] = this.Bind(child, signature.ParamTypes[slot], env);
+            BoundConstantPattern literal = elems[slot] as BoundConstantPattern;
+            if (literal != null) {
+                this._tc.CheckImplicitConvert(literal.Value, signature.ParamTypes[slot], env.Symbols, literal.Span, "union payload pattern");
+            }
         }
-        var pattern = new BoundPositionalPattern(name.Name, subject, signature.ParamNames, signature.ParamTypes, elems, count, span);
+        for (int i = 0; i < arity; i = i + 1) {
+            if (elems[i] == null) { elems[i] = new BoundWildcardPattern(span); }
+        }
+        var pattern = new BoundPositionalPattern(name.Name, subject, signature.ParamNames, signature.ParamTypes, elems, arity, span);
         pattern.UnionCase = branch;
         return pattern;
     }

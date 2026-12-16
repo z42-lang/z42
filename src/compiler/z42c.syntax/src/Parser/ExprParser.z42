@@ -393,6 +393,7 @@ public sealed partial class ExprParser {
     // 能否开始一个表达式 —— 与下面 `_parsePrefix` 的分发**同一张名单**（改一处必须改另一处）。
     // 供类型位消歧用：`x is T ? …` 的 `?` 后随若能开始表达式，就是三目而非可空后缀。
     internal bool _canStartExpr(int k) {
+        if (k == TokenKind.Dot) { return true; }
         if (k == TokenKind.LBracket || k == TokenKind.LBrace || k == TokenKind.LParen) { return true; }
         if (k == TokenKind.Minus || k == TokenKind.Bang || k == TokenKind.Tilde || k == TokenKind.Plus) { return true; }
         if (k == TokenKind.PlusPlus || k == TokenKind.MinusMinus) { return true; }
@@ -406,9 +407,19 @@ public sealed partial class ExprParser {
         return this._p._isTypeKeyword(k);
     }
 
+    private Expr _parseImplicitCase(Token dot) {
+        this._p._advance();
+        Token branch = this._p._peek();
+        this._p._expect(TokenKind.Identifier, "union case name");
+        var member = new MemberExpr(new IdentExpr("", dot.Span), branch.Text, dot.Span);
+        member.NameSpan = branch.Span;
+        return member;
+    }
+
     private Expr _parsePrefix() {
         Token t = this._p._peek();
         int k = t.Kind;
+        if (k == TokenKind.Dot) { return this._parseImplicitCase(t); }
         // 集合字面量：前缀 `[`（数组/重复/spread）与表达式位 `{`（List/Dict/空）。
         // 位置消歧（D1）：语句位 `{` 在 Parser.ParseStatement 已路由到 block，只有表达式位到此。
         if (k == TokenKind.LBracket) { return this._parseArrayLit(t); }

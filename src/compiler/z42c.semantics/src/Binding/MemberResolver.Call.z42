@@ -10,7 +10,7 @@ using Z42.Symbols;
 public sealed partial class MemberResolver {
     internal BoundExpr _bindCallArg(Expr arg, TypeEnv env) {
         // These arguments need the selected signature before binding.
-        if (ExprTyper.IsTargetTypedNew(arg) || ExprTyper.IsLambdaArg(arg)
+        if (ExprTyper.NeedsConstructionTarget(arg) || ExprTyper.IsLambdaArg(arg)
             || ExprTyper.IsNamedArg(arg, env) || ExprTyper.IsOverloadedFuncRefArg(arg, env)) { return null; }
         return this._tc._expr._bindExpr(arg, env);
     }
@@ -24,6 +24,8 @@ public sealed partial class MemberResolver {
     }
 
     internal BoundExpr _bindCall(CallExpr call, TypeEnv env) {
+        var implicitCase = MemberResolver.ImplicitCase(call);
+        if (implicitCase != null) { return this.BindImplicitCase(implicitCase, call, null, env); }
         if (AsyncSemantics.IsSyncBridgeCall(call, env)) {
             return AsyncSemantics.BindSync(this._tc, call.Args[0], call.Span, env);
         }

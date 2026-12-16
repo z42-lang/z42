@@ -341,7 +341,7 @@ public sealed class ConstructTyper {
             bool allBound = true;
             while (ai < argc) {
                 Expr ra = rawArgs[ai];
-                if (ExprTyper.IsTargetTypedNew(ra) || ExprTyper.IsLambdaArg(ra) || ExprTyper.IsOverloadedFuncRefArg(ra, env)) {
+                if (ExprTyper.NeedsConstructionTarget(ra) || ExprTyper.IsLambdaArg(ra) || ExprTyper.IsOverloadedFuncRefArg(ra, env)) {
                     allBound = false;   // 延迟位：无类型，交给下面按实参映射（arity / 形参名）决议
                 } else {
                     BoundExpr b = this._et._bindExpr(ra, env);

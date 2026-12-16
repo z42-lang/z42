@@ -561,7 +561,7 @@ public static partial class AsyncSemantics {
                 isAsyncArg[i] = true;
                 isRealAsync[i] = false;
                 anyAsync = true;
-            } else if (ExprTyper.IsTargetTypedNew(raw) || ExprTyper.IsLambdaArg(raw)
+            } else if (ExprTyper.NeedsConstructionTarget(raw) || ExprTyper.IsLambdaArg(raw)
                        || ExprTyper.IsNamedArg(raw, env) || ExprTyper.IsOverloadedFuncRefArg(raw, env)) {
                 args[i] = null;
             } else {

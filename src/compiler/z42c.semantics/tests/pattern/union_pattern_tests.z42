@@ -110,3 +110,41 @@ void test_union_missing_pattern_reports_nested_payload_in_source_order() {
     Assert.Equal("switch on union is not exhaustive: missing U.End, U.Pair(_, _)",
         SemanticDump.FirstErrorMessage(prefix + "void F(U u) { switch (u) { case U.End if false: break; } }"));
 }
+
+[Test]
+void test_contextual_case_uses_closed_target_and_subject() {
+    string start = "union Result<T> { Empty, Value(T) } ";
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "Result<int> Make() { return .Value(7); } "
+        + "bool Has(Result<int> x) => x is .Value(_); "
+        + "int Use() { Result<int> r = .Empty; r = .Value(3); "
+        + "return r switch { .Empty => 0, .Value(n) => n }; }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "void Take(Result<int> r) {} void F() { Take(.Value(4)); }"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "void F() { var x = .Empty; }"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "int F() => .Value(1);"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "bool F(int x) => x is .Empty;"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "Result<int> F() => .Value(false);"));
+}
+
+[Test]
+void test_named_union_patterns_normalize_to_declaration_order() {
+    string start = "union U { Pair(int n, bool flag) } ";
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "int F(U u) => u switch { .Pair(flag: true, n: x) => x, U.Pair(flag: false, ..) => 0 };"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start + "bool F(U u) => u is .Pair(..);"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "bool F(U u) => u is .Pair(n: _, n: _);"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "bool F(U u) => u is .Pair(other: _, ..);"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "bool F(U u) => u is .Pair(n: _);"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "bool F(U u) => u is .Pair(n: _, _);"));
+}
+
+[Test]
+void test_contextual_case_propagates_through_conditional_and_switch() {
+    string start = "union U { A, B } ";
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "U F(bool ok) => ok ? .A : .B; U G(bool ok) => ok switch { true => .A, false => .B };"));
+    Assert.Equal("E0401", SemanticDump.FirstErrorCode(start + "U F() => .Missing;"));
+    Assert.Equal("E0437", SemanticDump.FirstErrorCode(start
+        + "union V { A } void F(U u) {} void F(V v) {} void G() { F(.A); }"));
+}

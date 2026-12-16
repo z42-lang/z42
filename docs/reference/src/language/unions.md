@@ -14,11 +14,35 @@ int count = result switch {
 
 用 `U.Branch` 构造无载荷分支，用 `U.Branch(args)` 构造有载荷分支。匹配语法与覆盖条件见[模式匹配](pattern-matching.md#union-分支的穷尽检查)。
 
+## 省略联合类型名
+
+声明、赋值、返回值或已确定的形参给出联合类型时，可以用 `.Branch` 或 `.Branch(args)` 构造分支。匹配时，分支从当前被匹配值的类型中查找。
+
+```z42
+union Read { End, Bytes(int count, bool complete) }
+
+Read ReadChunk(int n) {
+    return .Bytes(n, true);
+}
+
+Read value = .End;
+value = ReadChunk(3);
+int received = value switch {
+    .End => 0,
+    .Bytes(complete: true, count: n) => n,
+    .Bytes(complete: false, ..) => 0,
+};
+```
+
+具名子模式按声明中的载荷名匹配，位置子模式须写在具名子模式之前。每个字段只能指定一次。末尾的 `..` 忽略所有未指定的字段。省略 `..` 时须覆盖全部字段。
+
+`var x = .End;` 没有给出目标类型。请写成 `Read x = .End;` 或 `var x = Read.End;`。多个重载需要依靠该实参来区分时，也应写出联合类型名。
+
 ## 值语义与成员
 
 单包内可以构造、复制、按值传参、返回和匹配具体 union。载荷可以包含标量、字符串、对象引用、数组引用，以及由这些值组成的结构体和嵌套 union。
 构造与匹配绑定复制载荷值。复制引用时，两个值持有同一个对象的引用。匹配可以继续检查聚合字段和内层分支。
-具体 union 可用作数组元素，也可用作同包非泛型类和结构体的 `private` 或 `internal` 实例字段及静态字段。数组和字段的默认值选择首分支并使用默认载荷，读取取得独立的 union 值。静态字段遵循同类其他字段的初始化顺序。分支含引用时，复制保留对同一对象的引用。相同类型的数组可以用 `Array.CopyRange` 批量复制。
+具体 union 可用作数组元素，也可用作同包非泛型类和结构体的 `private` 或 `internal` 实例字段及静态字段。数组和字段的默认值选择首分支并使用默认载荷。若默认值应表示尚未写入，建议把无载荷的空分支放在首位。读取取得独立的 union 值。静态字段遵循同类其他字段的初始化顺序。分支含引用时，复制保留对同一对象的引用。相同类型的数组可以用 `Array.CopyRange` 批量复制。
 
 union 按其大小和对齐直接存入结构体，复制结构体会同时复制它的 union 字段。含引用载荷时，GC 跟踪当前分支中的引用。
 
