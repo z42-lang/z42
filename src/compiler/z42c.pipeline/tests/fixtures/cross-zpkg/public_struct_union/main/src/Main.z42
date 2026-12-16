@@ -3,6 +3,14 @@ using Demo;
 void Main() {
     var packet = Create("item" + 42.ToString());
     var copy = packet;
+    copy.Content = Message.Text("updated");
+    Assert.True(copy.Body is Message.Text("updated"));
+    Assert.True(packet.Content is Message.Text("item42"));
+    copy.Content = packet.Content;
+    var old = copy.Replace(Message.Range(7L, 9L));
+    Assert.True(old is Message.Text("item42"));
+    Assert.True(copy.Shadow(old) is Message.Range(7L, 9L));
+    copy.Content = old;
     packet.Body = Message.Range(3L, 5L);
     packet.Status = Code.None;
     GC.Collect();
@@ -15,4 +23,20 @@ void Main() {
     GC.Collect();
     Assert.True(values[0].Body is Message.Text("item42"));
     Assert.True(values[1].Body is Message.Empty);
+    Assert.True(Packet.Last is Code.None);
+    Assert.True(Packet.Current is Message.Empty);
+    Packet.StatusCode = Code.Number(17);
+    Assert.True(Packet.Last is Code.Number(17));
+    Packet.Last = Code.None;
+    Assert.True(Packet.StatusCode is Code.None);
+    Packet.Current = Message.Text("shared" + 17.ToString());
+    GC.Collect();
+    var snapshot = Packet.Current;
+    Packet.Current = Message.Range(2L, 3L);
+    Packet.History = new Message[1];
+    var history = Packet.History;
+    history[0] = snapshot;
+    GC.Collect();
+    Assert.True(Packet.History[0] is Message.Text("shared17"));
+    Assert.True(Packet.Current is Message.Range(2L, 3L));
 }
