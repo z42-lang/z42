@@ -1,3 +1,4 @@
+using Std.Threading;
 using Std.Net.WebSockets;
 using Std.Net.Sockets;
 using Std.Encoding;
@@ -260,6 +261,8 @@ void CheckWebSocket(string exe, string root) {
     using (var dropped = TcpClient.ConnectTo("127.0.0.1", port)) {
         dropped.SetReadTimeout(handshakeTimeoutMs);
         Stream pending = dropped.GetStream();
+        // Let the adapter suspend waiting for HTTP input on the accepted connection.
+        Thread.Sleep(250);
         Handshake(pending, "https://localhost");
         CheckUpgrade(new BufferedStream(pending, 4096));
     }
