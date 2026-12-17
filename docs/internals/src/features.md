@@ -66,23 +66,27 @@ C ABI、文件与网络 I/O 也全按 UTF-8 走——选 UTF-16 等于每次跨�
 
 ### `T?` 是注解，不是类型
 
-引用类型的 `T?` 和 `T` 解析为同一类型。编译器检查带标记的引用，直接解引用可能报告 E0478。值类型不能加 `?`。
+`?` 在类型解析时被擦除：`T?` 和 `T` 解析成同一个类型。没有 `Nullable<T>`，没有可空性流分析。
 `??` 与 `?.` 已从语言移除（parser 遇到报 **E0480**），判空与兜底须显式写出。
 
-`Std.Option<T>` 用 `None` 和 `Some(T)` 区分缺失与显式存在。它使用普通联合的穷尽检查，允许 `Some(null)`，不改变 `T?` 的语义。
+**为什么不做 `Option<T>`**：`Option<T>` 要完整发挥价值，需要原生 ADT + 穷尽 `match` + 模式绑定
+同时到位；只做一半会得到一个又啰嗦又没有安全保证的类型。宁可先把 `?` 留作**意图标注**，
+等三件套齐了再一次性做对。
 
 ⚠️ 这条的副作用要写在脸上：**z42 当前没有空安全。** `string s = null;` 编得过，
 空引用在运行期解引用时才暴露。
 
-→ [可空标记与空值检查](https://z42-lang.github.io/z42/reference/language/null-checks.html)
+→ [基本类型与字面量 · 可空标记](https://z42-lang.github.io/z42/reference/language/types.html)
 
 ## 三、错误处理
 
-### 异常和结果值
+### 只有异常
 
-`try` / `catch` / `finally` / `throw` 负责异常处理。可预期的失败也可以通过标准库联合 `Result<T, E>` 显式返回，由调用者匹配 `Ok` 和 `Err`。两者之间没有自动转换。
+`try` / `catch` / `finally` / `throw`，自定义异常靠继承。没有 `Result<T, E>`，没有 `?` 传播。
 
-详见[具名联合](https://z42-lang.github.io/z42/reference/language/unions.html)。
+**为什么**：异常对 L1/L2 的语义足够，且与 C# 心智一致。`Result` 的价值在于
+「错误路径显式且零开销」，但它要好用就必须有 `?` 传播 + ADT + 穷尽 match；
+在那套东西到位前引入 `Result`，只会得到一个手写 `switch` 的噩梦。两者将来**共存**，不互相取代。
 
 `catch { }` 能捕获非对象抛出物，`StackTrace` 只在 interp 路径自动填充（JIT 路径留空）——
 这两条是实现现状，不是设计意图。
@@ -390,9 +394,11 @@ List / Dictionary 字面量。
 
 | 特性 | 依赖谁 |
 |---|---|
-| `Result<T, E>` 的 `?` 传播 | 返回类型检查和提前返回规则 |
+| `Result<T, E>` + `?` 传播 | ADT + 穷尽 match |
+| 原生 ADT / 穷尽 `match` | 类型系统的 sum type 支持 |
+| `Option<T>` | 同上（与 `Result` 同一批） |
 | `Send` / `Sync` 类型层并发安全 | 共享可变状态隔离模型（与始终 GC 地基协调） |
-| 完整空安全 | 扩展现有的可空标记检查 |
+| 空安全流分析 | `Option<T>` 或等价的可空性类型 |
 
 **纯人体工学，ROI 还不够**：
 

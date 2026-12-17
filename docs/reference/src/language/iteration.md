@@ -120,7 +120,7 @@ foreach (var kv in dict) { /* kv.Key / kv.Value */ }
 - **为什么不让 `foreach` 无条件走 `IEnumerable`**——索引路径对数组式集合能生成更紧凑的代码，
   没有枚举器对象、没有虚调用。有索引面就用索引面。
 - **为什么 `IEnumerator` 是 C# 风格（`MoveNext` + `Current`）而不是 Rust 风格（`next() -> Option<T>`）**
-  ——现有协议通过布尔返回值指示是否还有元素，成功后才读取 `Current`。标准库的 `Option<T>` 不改变这套协议。
+  ——z42 的类型系统没有 `Option<T>`，C# 风格不需要它。
 - **为什么 `IEnumerator<T>` 继承 `IDisposable`**——迭代状态可能持有需要释放的资源，
   统一由 `foreach` 生成的 `finally` 负责。
 

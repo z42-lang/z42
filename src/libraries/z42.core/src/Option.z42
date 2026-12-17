@@ -1,7 +1,0 @@
-namespace Std;
-
-/// 表示值缺失或显式存在。Some 可携带零值或 null。
-public union Option<T> {
-    None,
-    Some(T value)
-}

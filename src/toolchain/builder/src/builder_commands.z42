@@ -184,14 +184,11 @@ BuildOutcome _buildProjectAt(ParseResult r, string mode, string outRoot, string 
     }
     bool noIncr = r.HasFlag("no-incremental") && r.GetFlag("no-incremental");
     bool quiet = r.HasFlag("quiet") && r.GetFlag("quiet");
-    var outputOption = r.TryGetOption("output");
-    string output = outputOption switch {
-        .Some(value) => value,
-        .None => "",
-    };
+    string output = "";
+    bool hasOutput = r.TryGetOption("output", ref output);
     Dirs dirs = _computeDirs(m, sourceDir, t.Profile, t.Family, output);
     bool indexed = m.Project.HasPack && !m.Project.Pack;
-    if ((outputOption is .Some(_)) && (m.ExeCount > 0 || (indexed && m.Project.Kind == "exe"))) {
+    if (hasOutput && (m.ExeCount > 0 || (indexed && m.Project.Kind == "exe"))) {
         o.Rc = _buildExeTargets(tomlPath, dirs.Dist, t, noIncr, quiet);
         if (o.Rc == 0) { WsSiblings.Note(m.Project.Name, dirs.Dist); }
         return o;

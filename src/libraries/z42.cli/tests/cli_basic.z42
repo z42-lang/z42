@@ -120,11 +120,13 @@ void test_optional_lookup_preserves_registered_empty_values() {
     var parser = new ArgParser("prog", "test");
     parser.AddOption("output", "o", "output", "");
     var parsed = parser.Parse(new string[0]);
-    Assert.True(parsed.TryGetOption("missing") is .None);
-    if (parsed.TryGetOption("output") is .Some(value)) { Assert.Equal("", value); }
-    else { Assert.Fail("registered option missing"); }
+    string value = "fallback";
+    Assert.False(parsed.TryGetOption("missing", ref value));
+    Assert.Equal("fallback", value);
+    Assert.True(parsed.TryGetOption("output", ref value));
+    Assert.Equal("", value);
     Assert.False(parsed.WasOptionSet("output"));
     parsed = parser.Parse(new string[]{ "--output", "dev" });
-    if (parsed.TryGetOption("output") is .Some(explicitValue)) { Assert.Equal("dev", explicitValue); }
-    else { Assert.Fail("explicit option missing"); }
+    Assert.True(parsed.TryGetOption("output", ref value));
+    Assert.Equal("dev", value);
 }

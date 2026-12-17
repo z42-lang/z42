@@ -2,6 +2,8 @@ namespace Demo.GenericApp;
 
 using Demo.GenericContract;
 
+// The local non-generic class and imported generic union share a short name.
+class Outcome { public int Code; }
 class Item { public int Code; public Item(int code) { this.Code = code; } }
 
 int Read(Outcome<int, string> item) => item switch {
@@ -11,6 +13,9 @@ int Read(Outcome<int, string> item) => item switch {
 };
 
 void Main() {
+    var marker = new Outcome();
+    marker.Code = 7;
+    Assert.Equal(7, marker.Code);
     Assert.True(Convert(.Ok(42)) is Outcome.Err(42L));
     Assert.True(Convert(.Err("ok")) is Outcome.Ok("ok"));
     Assert.Equal(42, Read(.Ok(42)));
