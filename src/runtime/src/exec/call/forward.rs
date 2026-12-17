@@ -51,6 +51,48 @@ use crate::metadata::Module;
 use crate::object::Value;
 use crate::vm::VmContext;
 
+/// Evaluate a total integer operation on one argument and one literal. Only a
+/// resolved instance method is eligible; callers retain dispatch and PC updates.
+#[inline]
+pub(crate) fn integer_leaf(func: &Function, arg: &Value) -> Option<Value> {
+    use crate::zpkg::ir::{METHOD_FLAG_NO_INLINING, METHOD_FLAG_NO_OPTIMIZATION, METHOD_FLAG_SRET};
+    let Value::I64(x) = *arg else { return None };
+    let [block] = func.blocks.as_slice() else { return None };
+    let [Instruction::ConstI64 { dst: literal, val }, op] = block.instructions.as_slice() else {
+        return None;
+    };
+    if *literal < 2 || func.is_static || func.param_count != 2 || func.params_from != 0xff
+        || func.method_flags & (METHOD_FLAG_NO_INLINING | METHOD_FLAG_NO_OPTIMIZATION | METHOD_FLAG_SRET) != 0
+        || !func.type_params().is_empty() || !func.exception_table().is_empty()
+    {
+        return None;
+    }
+    let Terminator::Ret { reg: Some(ret) } = block.terminator else { return None };
+    if !func.reg_types.get(1)?.is_integer() || !func.reg_types.get(*literal as usize)?.is_integer()
+        || !func.reg_types.get(ret as usize)?.is_integer()
+    {
+        return None;
+    }
+    let operands = |dst, a, b| {
+        if dst != ret { return None; }
+        match (a, b) {
+            (1, r) if r == *literal => Some((x, *val)),
+            (r, 1) if r == *literal => Some((*val, x)),
+            _ => None,
+        }
+    };
+    let result = match *op {
+        Instruction::Add { dst, a, b } => operands(dst, a, b).map(|(l, r)| l.wrapping_add(r)),
+        Instruction::Sub { dst, a, b } => operands(dst, a, b).map(|(l, r)| l.wrapping_sub(r)),
+        Instruction::Mul { dst, a, b } => operands(dst, a, b).map(|(l, r)| l.wrapping_mul(r)),
+        Instruction::BitAnd { dst, a, b } => operands(dst, a, b).map(|(l, r)| l & r),
+        Instruction::BitOr { dst, a, b } => operands(dst, a, b).map(|(l, r)| l | r),
+        Instruction::BitXor { dst, a, b } => operands(dst, a, b).map(|(l, r)| l ^ r),
+        _ => None,
+    };
+    result.map(Value::I64)
+}
+
 /// Try the field-reader shape for a direct call carrying the receiver as its only argument.
 #[inline]
 pub fn try_direct_field_read(

@@ -1,0 +1,45 @@
+namespace Demo;
+
+class Transform {
+    public virtual int Apply(int x) { return x + 9; }
+}
+
+class Reflect : Transform {
+    public override int Apply(int x) { return 11 - x; }
+}
+
+class Scale : Transform {
+    public override int Apply(int x) { return x * 3; }
+}
+
+class Counting : Transform {
+    public int Calls;
+    public override int Apply(int x) {
+        this.Calls++;
+        return x + this.Calls;
+    }
+}
+
+int Invoke(Transform target, int x) { return target.Apply(x); }
+
+void Main() {
+    var add = new Transform();
+    var reflect = new Reflect();
+    var scale = new Scale();
+    var counter = new Counting();
+    for (int i = 0; i < 128; i++) {
+        Assert.Equal(i + 9, Invoke(add, i));
+        Assert.Equal(11 - i, Invoke(reflect, i));
+        Assert.Equal(i * 3, Invoke(scale, i));
+        Assert.Equal(i + i + 1, Invoke(counter, i));
+    }
+    Assert.Equal(128, counter.Calls);
+    bool caught = false;
+    try {
+        Invoke(null, 1);
+    } catch (NullReferenceException e) {
+        caught = true;
+    }
+    Assert.True(caught);
+    Assert.Equal(8, Invoke(reflect, 3));
+}

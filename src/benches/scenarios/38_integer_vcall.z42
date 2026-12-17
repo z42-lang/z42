@@ -1,0 +1,26 @@
+// tier: full
+// Alternate two targets at the same call site, carrying the result into the
+// next call. Each pair advances the accumulator by two. Expected: 4000000.
+namespace Bench.IntegerVCall;
+using Std.IO;
+
+class Transform {
+    public virtual int Apply(int x) { return x + 5; }
+}
+
+class Reduce : Transform {
+    public override int Apply(int x) { return x - 3; }
+}
+
+int Drive(Transform[] targets, int count) {
+    int value = 0;
+    for (int i = 0; i < count; i++) {
+        value = targets[i & 1].Apply(value);
+    }
+    return value;
+}
+
+void Main() {
+    Transform[] targets = new Transform[] { new Transform(), new Reduce() };
+    Console.WriteLine(Drive(targets, 4000000).ToString());
+}

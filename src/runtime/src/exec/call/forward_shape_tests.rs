@@ -89,3 +89,54 @@ fn chained_wrapper_forwards_only_within_its_own_type() {
     let k = call_wrapper("Std.String.get_Item", "Std.String.CharAt", 2, &[1, 0]);
     assert_eq!(chained_forward(&k, |_| Some(7)), None);
 }
+
+fn integer_method(op: Instruction) -> Function {
+    use crate::zpkg::ir::reg_type::IrType::{I64, Ref};
+    let mut f = wrapper("unused", 2, &[], Some(3));
+    f.max_reg = 4;
+    f.reg_types = Box::new([Ref, I64, I64, I64]);
+    f.blocks[0].instructions = vec![Instruction::ConstI64 { dst: 2, val: 3 }, op];
+    f
+}
+
+#[test]
+fn integer_leaf_keeps_operand_order_and_wrapping() {
+    use super::integer_leaf;
+    use crate::object::Value::I64;
+    use Instruction::*;
+    for (op, expected) in [
+        (Add { dst: 3, a: 1, b: 2 }, 8),
+        (Sub { dst: 3, a: 1, b: 2 }, 2),
+        (Sub { dst: 3, a: 2, b: 1 }, -2),
+        (Mul { dst: 3, a: 1, b: 2 }, 15),
+        (BitAnd { dst: 3, a: 1, b: 2 }, 1),
+        (BitOr { dst: 3, a: 1, b: 2 }, 7),
+        (BitXor { dst: 3, a: 1, b: 2 }, 6),
+    ] {
+        assert!(matches!(integer_leaf(&integer_method(op), &I64(5)), Some(I64(x)) if x == expected));
+    }
+    let add = integer_method(Add { dst: 3, a: 1, b: 2 });
+    assert!(matches!(integer_leaf(&add, &I64(i64::MAX)), Some(I64(x)) if x == i64::MIN + 2));
+}
+
+#[test]
+fn integer_leaf_requires_exact_shape_and_permitted_inlining() {
+    use super::integer_leaf;
+    use crate::object::Value;
+    use crate::zpkg::ir::{METHOD_FLAG_NO_INLINING, METHOD_FLAG_NO_OPTIMIZATION, METHOD_FLAG_SRET};
+    let mut f = integer_method(Instruction::Add { dst: 3, a: 1, b: 2 });
+    let x = Value::I64(42);
+    assert!(integer_leaf(&f, &Value::F64(42.0)).is_none());
+    for flag in [METHOD_FLAG_NO_INLINING, METHOD_FLAG_NO_OPTIMIZATION, METHOD_FLAG_SRET] {
+        f.method_flags = flag;
+        assert!(integer_leaf(&f, &x).is_none());
+    }
+    f.method_flags = 0;
+    f.blocks[0].terminator = Terminator::Ret { reg: Some(1) };
+    assert!(integer_leaf(&f, &x).is_none());
+    f.blocks[0].terminator = Terminator::Ret { reg: Some(3) };
+    f.blocks[0].instructions.push(Instruction::ConstNull { dst: 2 });
+    assert!(integer_leaf(&f, &x).is_none());
+    assert!(integer_leaf(&integer_method(Instruction::Sub { dst: 3, a: 0, b: 2 }), &x).is_none());
+    assert!(integer_leaf(&integer_method(Instruction::Div { dst: 3, a: 2, b: 1 }), &x).is_none());
+}
