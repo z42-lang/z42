@@ -125,9 +125,7 @@ public class Task {
     public static void WhenAll(Task a, Task b) {
         Task._requireNonNull(a, "a");
         Task._requireNonNull(b, "b");
-        Task[] arr = new Task[2];
-        arr[0] = a; arr[1] = b;
-        Task._whenAllCore(arr);
+        Task._whenAllCore(new Task[] { a, b });
     }
 
     /// 并发等待三个任务全部成功；任一失败即立即重抛该异常。
@@ -135,9 +133,7 @@ public class Task {
         Task._requireNonNull(a, "a");
         Task._requireNonNull(b, "b");
         Task._requireNonNull(c, "c");
-        Task[] arr = new Task[3];
-        arr[0] = a; arr[1] = b; arr[2] = c;
-        Task._whenAllCore(arr);
+        Task._whenAllCore(new Task[] { a, b, c });
     }
 
     /// 并发等待一组任务全部成功；空数组立即返回；任一失败即立即重抛该异常。
@@ -162,45 +158,35 @@ public class Task {
 
     /// 并发等待四个带值任务全部成功并返回四元组 `(A, B, C, D)`。
     public static (A, B, C, D) WhenAll<A, B, C, D>(Task<A> a, Task<B> b, Task<C> c, Task<D> d) {
-        Task[] arr = new Task[] { a, b, c, d };
-        Task._validateArrayNonNull(arr);
-        Task._whenAllCore(arr);
+        Task.WhenAll(new Task[] { a, b, c, d });
         return (a.Result(), b.Result(), c.Result(), d.Result());
     }
 
     /// 并发等待五个带值任务全部成功并返回五元组 `(A, B, C, D, E)`。
     public static (A, B, C, D, E) WhenAll<A, B, C, D, E>(
         Task<A> a, Task<B> b, Task<C> c, Task<D> d, Task<E> e) {
-        Task[] arr = new Task[] { a, b, c, d, e };
-        Task._validateArrayNonNull(arr);
-        Task._whenAllCore(arr);
+        Task.WhenAll(new Task[] { a, b, c, d, e });
         return (a.Result(), b.Result(), c.Result(), d.Result(), e.Result());
     }
 
     /// 并发等待六个带值任务全部成功并返回六元组 `(A, B, C, D, E, F)`。
     public static (A, B, C, D, E, F) WhenAll<A, B, C, D, E, F>(
         Task<A> a, Task<B> b, Task<C> c, Task<D> d, Task<E> e, Task<F> f) {
-        Task[] arr = new Task[] { a, b, c, d, e, f };
-        Task._validateArrayNonNull(arr);
-        Task._whenAllCore(arr);
+        Task.WhenAll(new Task[] { a, b, c, d, e, f });
         return (a.Result(), b.Result(), c.Result(), d.Result(), e.Result(), f.Result());
     }
 
     /// 并发等待七个带值任务全部成功并返回七元组 `(A, B, C, D, E, F, G)`。
     public static (A, B, C, D, E, F, G) WhenAll<A, B, C, D, E, F, G>(
         Task<A> a, Task<B> b, Task<C> c, Task<D> d, Task<E> e, Task<F> f, Task<G> g) {
-        Task[] arr = new Task[] { a, b, c, d, e, f, g };
-        Task._validateArrayNonNull(arr);
-        Task._whenAllCore(arr);
+        Task.WhenAll(new Task[] { a, b, c, d, e, f, g });
         return (a.Result(), b.Result(), c.Result(), d.Result(), e.Result(), f.Result(), g.Result());
     }
 
     /// 并发等待八个带值任务全部成功并返回八元组 `(A, B, C, D, E, F, G, H)`。
     public static (A, B, C, D, E, F, G, H) WhenAll<A, B, C, D, E, F, G, H>(
         Task<A> a, Task<B> b, Task<C> c, Task<D> d, Task<E> e, Task<F> f, Task<G> g, Task<H> h) {
-        Task[] arr = new Task[] { a, b, c, d, e, f, g, h };
-        Task._validateArrayNonNull(arr);
-        Task._whenAllCore(arr);
+        Task.WhenAll(new Task[] { a, b, c, d, e, f, g, h });
         return (a.Result(), b.Result(), c.Result(), d.Result(), e.Result(), f.Result(), g.Result(), h.Result());
     }
 
@@ -338,11 +324,6 @@ public class Task {
     /// 返回按任务实际完成顺序逐个产出结果 `T` 的可枚举序列（供 `foreach` 消费）。
     public static TaskEachSequence<T> WhenEach<T>(params Task<T>[] tasks) {
         if (tasks == null) { throw new ArgumentNullException("tasks"); }
-        int i = 0;
-        while (i < tasks.Length) {
-            if (tasks[i] == null) { throw new ArgumentNullException("tasks"); }
-            i = i + 1;
-        }
         return new TaskEachSequence<T>(tasks);
     }
 

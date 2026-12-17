@@ -9,7 +9,9 @@ public sealed class TaskEachSequence<T> {
         Task<T>[] copy = new Task<T>[n];
         int i = 0;
         while (i < n) {
-            copy[i] = tasks[i];
+            Task<T> task = tasks[i];
+            if (task == null) { throw new ArgumentNullException("tasks"); }
+            copy[i] = task;
             i = i + 1;
         }
         this._tasks = copy;
@@ -42,8 +44,9 @@ public sealed class TaskEachEnumerator<T> {
     public bool MoveNext() {
         if (this._remaining == 0) { return false; }
         long index = TaskNative.WaitEach(this._queue);
+        // 非负下标表示已从队列取出，随后即使取消检查抛出，也不能再次等待同一项。
+        if (index >= 0) { this._remaining = this._remaining - 1; }
         Task._checkAnyWaitCode(index);
-        this._remaining = this._remaining - 1;
         this._current = this._tasks[(int)index].Result();
         return true;
     }

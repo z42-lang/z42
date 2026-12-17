@@ -372,3 +372,19 @@ void test_cooperative_checkpoint_allows_a_ready_child_to_run() {
     }
     Assert.Equal(42, value);
 }
+
+int _findAcrossCallback(int value) {
+    int[] held = new int[] { value, value + 1 };
+    int found = Array.Find<int>(new int[] { 1, 2, 3 }, (int x) => {
+        Task.Yield();
+        return x == 2;
+    });
+    return held[0] + held[1] + found;
+}
+
+[Test]
+void test_callback_suspend_preserves_live_array() {
+    int total = 0;
+    for (int i = 0; i < 100; i++) { total += _findAcrossCallback(i); }
+    Assert.Equal(10200, total);
+}
