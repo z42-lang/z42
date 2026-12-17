@@ -71,8 +71,13 @@ public partial class List<T> : IEnumerable<T> {
         if (n == 0) return;
         int count = this._count;
         this.EnsureCapacity(count + n);
-        Array.CopyRange(items, 0, this.items, count, n);
-        this._count = count + n;
+        // 泛型数组和具体联合类型数组的存储表示可能不同，逐项写入保留元素转换语义。
+        var target = this.items;
+        for (int i = 0; i < n; i++) {
+            target[count] = items[i];
+            count = count + 1;
+            this._count = count;
+        }
     }
 
     // 确保 `items` 至少能容纳 `min` 个元素；不够则一次再分配（新容量 = max(2×当前容量, min)）。
