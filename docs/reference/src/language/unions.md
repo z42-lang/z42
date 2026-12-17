@@ -106,16 +106,28 @@ public interface IStore<T> {
 
 闭合泛型 union 支持构造、默认值、复制、按值传参与返回、匹配以及数组元素。不同实参产生独立的类型和布局。定义包可导出 `public union Outcome<T, E> { Empty, Ok(T value), Err(E error) }`。消费包读取分支、形参及约束，按具体实参计算布局。公开函数可以将闭合联合用作按值参数和返回值，同一签名可以包含同一定义的多个实例，例如 `Outcome<string, long> Convert(Outcome<int, string> input)`。匹配时从被匹配值取得类型实参。
 
-```z42
-union Result<T, E> { Missing, Ok(T), Error(E) }
+### 标准库中的 Option 和 Result
 
-Result<int, string> result = Result<int, string>.Ok(42);
-int value = result switch {
-    Result.Missing => 0,
-    Result.Ok(n) => n,
-    Result.Error(_) => -1,
+`z42.core` 提供两个普通的公开联合，可以直接使用。
+
+- `Option<T>` 表示值是否存在。`None` 是默认分支，`Some(0)`、`Some(false)` 和 `Some(null)` 都表示存在。`T?` 仍是可空性标注。
+- `Result<T, E>` 表示成功值 `Ok(T)` 或预期失败 `Err(E)`。未写入的字段或数组元素为 `Err(default(E))`，引用类型的错误载荷可能为 `null`。需要区分未执行和失败时可定义带独立空分支的领域联合。
+
+```z42
+Result<int, string> Divide(int n, int d) {
+    if (d == 0) { return .Err("zero"); }
+    return .Ok(n / d);
+}
+
+Option<int> value = Divide(0, 1) switch {
+    Result.Ok(n) => Option<int>.Some(n),
+    Result.Err(_) => Option<int>.None,
 };
 ```
+
+这里的 `value` 为 `Some(0)`。仅当调用者有意舍弃错误信息时才把失败转换为缺失。返回 `Err` 不会抛出异常，调用者可以用模式匹配处理两条路径。当前没有 `?` 错误传播运算符。
+
+### 泛型宿主中的联合
 
 同包类和结构体的 `private`、`internal` 字段及自动属性可使用在声明处就已确定的 union 或其数组，例如 `Slot<T>` 中的 `Result<int, string>`。实例与静态成员都支持这种声明。`Slot<int>` 和 `Slot<string>` 各有自己的静态槽及初始化器，宿主内部可直接使用自己的静态成员。通过其他泛型类型访问静态 union 时，需要确定宿主的具体实参。
 

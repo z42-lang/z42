@@ -1,0 +1,7 @@
+namespace Std;
+
+/// 表示操作失败或成功。未初始化的字段和数组元素为 Err(default(E))。
+public union Result<T, E> {
+    Err(E error),
+    Ok(T value)
+}

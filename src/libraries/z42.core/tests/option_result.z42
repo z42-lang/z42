@@ -1,0 +1,37 @@
+namespace Z42CoreOutcomeTests;
+
+using Std.Harness;
+
+[Test]
+void option_distinguishes_absence_from_default_payloads() {
+    Option<int>[] slots = new Option<int>[2];
+    Assert.True(slots[0] is Option.None);
+    slots[1] = Option<int>.Some(0);
+    Assert.True(slots[1] is Option.Some(_));
+    Option<bool> flag = .Some(false);
+    Assert.True(flag is Option.Some(_));
+    Option<string> text = .Some(null);
+    if (text is Option.Some(value)) { Assert.True(value == null); }
+    else { Assert.Fail("Some(null) must preserve its tag"); }
+}
+
+Result<int, string> _divide(int n, int d) {
+    if (d == 0) { return .Err("zero"); }
+    return .Ok(n / d);
+}
+
+[Test]
+void result_default_and_explicit_branches() {
+    Result<int, string>[] slots = new Result<int, string>[2];
+    if (slots[0] is Result.Err(error)) { Assert.True(error == null); }
+    else { Assert.Fail("default result must not report success"); }
+    slots[0] = _divide(0, 1);
+    slots[1] = _divide(1, 0);
+    int n = slots[0] switch {
+        Result.Ok(value) => value,
+        Result.Err(_) => -1,
+    };
+    Assert.Equal(0, n);
+    if (slots[1] is Result.Err(reason)) { Assert.Equal("zero", reason); }
+    else { Assert.Fail("expected failure"); }
+}
