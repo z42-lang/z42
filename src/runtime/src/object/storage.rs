@@ -6,6 +6,21 @@ use std::sync::Arc;
 use crate::object::header::{BlockType, GcBlockHeader, GcWord, VarGcRef};
 use std::ptr::NonNull;
 
+/// No managed references. The enumerator owns the task snapshot and this handle.
+/// Each iterator has a single consumer. Producers append in publication order.
+#[cfg(feature = "interp")]
+#[derive(Debug, Default)]
+pub struct TaskCompletions {
+    pub(crate) state: parking_lot::Mutex<CompletionState>,
+}
+
+#[cfg(feature = "interp")]
+#[derive(Debug, Default)]
+pub(crate) struct CompletionState {
+    pub(crate) ready: std::collections::VecDeque<(u64, usize)>,
+    pub(crate) waiting: Option<u64>,
+}
+
 /// Native backing data for built-in classes.
 ///
 /// Used by `ScriptObject` to hold VM-managed state that should not be
@@ -37,7 +52,7 @@ pub enum NativeData {
     /// **不含任何 GC 值**（值是 z42 字段）；句柄对象的槽位被复用时随旧条目 drop。
     Monitor(std::sync::Arc<crate::object::Monitor>),
     #[cfg(feature = "interp")]
-    TaskCompletions(Arc<crate::exec::task_sched::types::TaskCompletions>),
+    TaskCompletions(Arc<TaskCompletions>),
     /// 按需堆化的异步挂起帧元数据（不含 GC 值；`next` 与存活寄存器存放在托管对象引用字段中）。
     Continuation(std::sync::Arc<crate::object::ContinuationInfo>),
     /// `Std.Threading.AtomicInt` / `AtomicLong` / `AtomicBool` 的无锁原子整数底座（不含 GC 值）。

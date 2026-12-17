@@ -7,6 +7,7 @@
 //! by integer `RootHandle`s.
 
 use crate::gc::RootHandle;
+use crate::object::TaskCompletions;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -181,19 +182,6 @@ pub(crate) struct TaskRecord {
     /// `(wait_slot_id, hint)` subscribers waiting for this task to reach a terminal state.
     pub(crate) waiters: SmallVec<[(u64, u32); 2]>,
     pub(super) streams: Vec<(std::sync::Weak<TaskCompletions>, usize)>,
-}
-
-/// No managed references. The enumerator owns the task snapshot and this handle.
-/// Each iterator has a single consumer. Producers append in publication order.
-#[derive(Debug, Default)]
-pub struct TaskCompletions {
-    pub(super) state: Mutex<CompletionState>,
-}
-
-#[derive(Debug, Default)]
-pub(super) struct CompletionState {
-    pub(super) ready: std::collections::VecDeque<(u64, usize)>,
-    pub(super) waiting: Option<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

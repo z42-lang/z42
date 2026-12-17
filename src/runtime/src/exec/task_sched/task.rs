@@ -165,8 +165,8 @@ impl TaskRegistry {
         })?
     }
 
-    pub(super) fn stream(&self, ids: &[u64]) -> Option<std::sync::Arc<super::types::TaskCompletions>> {
-        let queue = std::sync::Arc::new(super::types::TaskCompletions::default());
+    pub(super) fn stream(&self, ids: &[u64]) -> Option<std::sync::Arc<crate::object::TaskCompletions>> {
+        let queue = std::sync::Arc::new(crate::object::TaskCompletions::default());
         for (index, &id) in ids.iter().enumerate() {
             self.records.with_mut(id, |task| {
                 if is_terminal_status(task.status) {

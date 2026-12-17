@@ -425,7 +425,7 @@ impl TaskRuntime {
         Ok(0)
     }
 
-    pub(crate) fn task_stream(&self, tasks: &Value) -> Result<Arc<super::types::TaskCompletions>, BuiltinError> {
+    pub(crate) fn task_stream(&self, tasks: &Value) -> Result<Arc<crate::object::TaskCompletions>, BuiltinError> {
         let ids = Self::extract_task_ids(tasks)?;
         self.tasks.stream(&ids).ok_or_else(|| BuiltinError::Argument("unknown task in WhenEach".into()))
     }
