@@ -192,3 +192,18 @@ void selector_rendezvous_pairs_128(Bencher b) {
         GC.KeepAlive(end.Value());
     });
 }
+
+[Benchmark]
+void selector_first_ready_64(Bencher b) {
+    var ch = new Channel<int>(1);
+    b.iter(() => {
+        int sum = 0;
+        for (int i = 0; i < 64; i++) {
+            ch.Send(i);
+            var sel = new Selector();
+            var recv = sel.Recv(ch);
+            if (sel.Wait() == recv.CaseId) { sum = sum + recv.Value(); }
+        }
+        GC.KeepAlive(sum);
+    });
+}

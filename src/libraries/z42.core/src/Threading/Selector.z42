@@ -16,7 +16,6 @@ internal sealed class SelectRendezvous {
 }
 
 internal abstract class SelectArmNode {
-    internal abstract int    ArmCaseId();
     internal abstract object ArmMonitor();
     internal abstract bool   TryClaim(Selector waiting);
     internal virtual bool    IsSend() { return false; }
@@ -27,7 +26,6 @@ internal abstract class SelectArmNode {
 internal sealed class RecvArmNode<T> : SelectArmNode {
     private readonly SelectRecv<T> _arm;
     internal RecvArmNode(SelectRecv<T> arm) { this._arm = arm; }
-    internal override int    ArmCaseId()     { return this._arm.CaseId; }
     internal override object ArmMonitor()    { return this._arm.ArmMonitor(); }
     internal override bool   TryClaim(Selector waiting)      { return this._arm.TryClaim(); }
     internal override void   BeginRecvWait(Selector owner) { this._arm.BeginRecvWait(owner); }
@@ -38,7 +36,6 @@ internal sealed class SendArmNode<T> : SelectArmNode {
     private readonly SelectSend<T> _arm;
     internal override bool IsSend() { return true; }
     internal SendArmNode(SelectSend<T> arm) { this._arm = arm; }
-    internal override int    ArmCaseId()  { return this._arm.CaseId; }
     internal override object ArmMonitor() { return this._arm.ArmMonitor(); }
     internal override bool   TryClaim(Selector waiting)   { return this._arm.TryClaim(waiting); }
 }
@@ -46,7 +43,6 @@ internal sealed class SendArmNode<T> : SelectArmNode {
 internal sealed class TimerArmNode : SelectArmNode {
     private readonly SelectTimer _arm;
     internal TimerArmNode(SelectTimer arm) { this._arm = arm; }
-    internal override int    ArmCaseId()  { return this._arm.CaseId; }
     internal override object ArmMonitor() { return null; }
     internal override bool   TryClaim(Selector waiting)   { return this._arm.TryClaim(); }
 }
@@ -219,7 +215,7 @@ public sealed class SelectTimer {
 /// 循环内零闭包、零分配的多 `Channel` 收发与超时多路复用选择器。
 public sealed class Selector {
     private readonly List<SelectArmNode> _arms;
-    private readonly List<SelectTimer>   _timers;
+    private List<SelectTimer> _timers;
     private SelectRendezvous _firstGroup;
     private Dictionary<int, SelectRendezvous> _groups;
     private object[] _mons;
@@ -228,11 +224,8 @@ public sealed class Selector {
 
     /// 创建一个空的 `Selector` 实例。
     public Selector() {
-        this._arms   = new List<SelectArmNode>();
-        this._timers = new List<SelectTimer>();
-        this._mons   = new object[0];
-        this._epochs = new long[0];
-        this._rng    = 0x9E3779B97F4A7C15L;
+        this._arms = new List<SelectArmNode>();
+        this._rng = 0x9E3779B97F4A7C15L;
     }
 
     /// 注册一个通道接收分支并返回其强类型句柄。
@@ -266,6 +259,7 @@ public sealed class Selector {
         int id = this._arms.Count;
         SelectTimer arm = new SelectTimer(id, millis);
         this._arms.Add(new TimerArmNode(arm));
+        if (this._timers == null) { this._timers = new List<SelectTimer>(); }
         this._timers.Add(arm);
         return arm;
     }
@@ -289,28 +283,26 @@ public sealed class Selector {
         if (n == 0) {
             throw new InvalidOperationException("Selector.Wait requires at least one registered arm.");
         }
-        if (this._mons.Length < n) {
-            this._mons   = new object[n];
-            this._epochs = new long[n];
-        }
-        object[] mons = this._mons;
-        long[] epochs = this._epochs;
-
         while (true) {
             Cancellation.CheckRequested();
             int hit = this._tryClaimFair(n);
             if (hit >= 0) {
                 return hit;
             }
+            // 首轮未命中才需要等待快照。新增分支后也只在进入慢路径时扩容。
+            if (this._mons == null || this._mons.Length < n) {
+                this._mons = new object[n];
+                this._epochs = new long[n];
+            }
             this._beginRecvWaits(n);
             try {
-                this._snapshotEpochs(mons, epochs, n);
+                this._snapshotEpochs(this._mons, this._epochs, n);
                 hit = this._tryClaimFair(n, this);
                 if (hit >= 0) {
                     return hit;
                 }
                 long earliestTimer = this._earliestTimerDeadline();
-                Selector._waitSignals(mons, epochs, earliestTimer);
+                Selector._waitSignals(this._mons, this._epochs, earliestTimer);
             } finally {
                 this._endRecvWaits(n);
             }
@@ -372,7 +364,8 @@ public sealed class Selector {
         while (k < n) {
             int idx = (start + k) % n;
             if (this._arms[idx].TryClaim(waiting)) {
-                return this._arms[idx].ArmCaseId();
+                // 分支只追加，禁用不移除，注册时的下标即 CaseId。
+                return idx;
             }
             k = k + 1;
         }
@@ -380,6 +373,7 @@ public sealed class Selector {
     }
 
     private long _earliestTimerDeadline() {
+        if (this._timers == null) { return 0L; }
         long best = 0L;
         int i = 0;
         while (i < this._timers.Count) {

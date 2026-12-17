@@ -494,3 +494,37 @@ void test_selector_rendezvous_counts_are_private_to_each_selector() {
     Assert.Equal(send.CaseId, second.Wait());
     Assert.False(send.IsArmed());
 }
+
+[Test]
+void test_selector_grows_after_ready_hit_and_timed_out_wait() {
+    var ch = new Channel<int>(1);
+    var sel = new Selector();
+    var recv = sel.Recv(ch);
+    ch.Send(7);
+    Assert.Equal(recv.CaseId, sel.Wait());
+    Assert.Equal(7, recv.Value());
+
+    bool timedOut = false;
+    try {
+        using var timeout = Task.Timeout(10);
+        sel.Wait();
+    } catch (TimeoutException) {
+        timedOut = true;
+    }
+    Assert.True(timedOut);
+
+    using var deadline = Task.Timeout(5000);
+    var send = sel.Send(ch);
+    var timer = sel.After(0);
+    Assert.Equal(timer.CaseId, sel.TryWait());
+    timer.Stop();
+    recv.Disable();
+    send.Arm(9);
+    Assert.Equal(send.CaseId, sel.Wait());
+    timer.Reset(10);
+    Assert.Equal(timer.CaseId, sel.Wait());
+    timer.Stop();
+    recv.Enable();
+    Assert.Equal(recv.CaseId, sel.Wait());
+    Assert.Equal(9, recv.Value());
+}
