@@ -92,9 +92,9 @@ public class Stack<T> : IBasicCollection<T> {
         return result;
     }
 
-    // 闭合联合的 ToArray 由调用方分配内联数组。SetValue 校验并复制装箱值。
-    internal void CopyUnionSnapshot(T[] result) {
-        for (int i = 0; i < result.Length; i++) { result.SetValue(this.items[result.Length - 1 - i], i); }
+    // 目标数组的元素布局由调用方确定，逐项校验后写入。
+    internal void CopyToChecked(Array destination) {
+        for (int i = 0; i < this.count; i++) { destination.SetValue(this.items[this.count - 1 - i], i); }
     }
 
     /// 扩容容量（容量管理入口，正常使用无需调用）。

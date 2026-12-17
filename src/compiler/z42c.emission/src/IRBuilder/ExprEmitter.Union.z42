@@ -162,7 +162,7 @@ public sealed partial class ExprEmitter {
         var owner = (call.Receiver.Type() as Z42InstantiatedType).Def;
         string countKey = owner.Fqn() == "Std.Collections.List" ? "get_Count" : "Count";
         string count = this._ctx.ResolveSealedTarget(owner, countKey, 0, true);
-        string copy = this._ctx.ResolveSealedTarget(owner, "CopyUnionSnapshot", 1, true);
+        string copy = this._ctx.ResolveSealedTarget(owner, "CopyToChecked", 1, true);
         if (count == "" || copy == "") {
             return this._inlineUnionSnapshot(this._call._emitCall(call), elem);
         }
