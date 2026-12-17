@@ -309,10 +309,9 @@ public static partial class Script {
         return new EvalResult(true, false, null, "", state);
     }
 
-    // 用给定 eval body 编译本轮包（表达式/语句两种 body 复用；含顶层 await 时自动升为 async 函数）。
+    // 用给定 eval body 编译本轮包（表达式/语句两种 body 复用）。
     private static ReplCompileResult _compileBody(ScriptState state, int n, string prelude, string efn, string body) {
-        string asyncMod = Script._hasTopLevelAwait(body) ? "async " : "";
-        return Script._compileSrc(state, n, prelude + "public static " + asyncMod + "object " + efn + "() { " + body + " }\n");
+        return Script._compileSrc(state, n, prelude + "public static object " + efn + "() { " + body + " }\n");
     }
 
     // 编译一整段裸源（顶层声明轮直接把声明附在 prelude 后，不包裹 Eval 函数）。
