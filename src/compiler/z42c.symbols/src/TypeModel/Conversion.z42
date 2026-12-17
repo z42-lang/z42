@@ -132,8 +132,7 @@ public static class Conversion {
         return new ConvResult(ConvKind.None);
     }
 
-    // 内建转换分类（分支序镜像旧 TypeFactsTc._isAssignable 以保证布尔等价，数值 prim 对提前到结构判定 D 之前）。
-    [Suppress("style.fnLinesHard", "63 body lines；拆分见 code-organization.md")]
+    // 内建转换分类。错误吸收、联合、泛型擦除和枚举规则优先于数值矩阵。
     private static ConversionPath _classifyBuiltin(Z42Type from, Z42Type to, SymbolTable symbols) {
         // A: error / unknown 吸收
         if ((from is Z42ErrorType) || (from is Z42UnknownType)) { return ConversionPath.Builtin(ConvKind.Absorb); }
@@ -172,6 +171,15 @@ public static class Conversion {
                 return ConversionPath.Builtin(ConvKind.ExplicitEnum);
             }
         }
+        // 两侧都是数值类型时，装箱和引用转换不可能命中。
+        // 在泛型擦除和枚举规则之后结束数值分类，避免首次调用就编译全部结构规则。
+        if (Conversion._isNumericBuiltin(from) && Conversion._isNumericBuiltin(to)) {
+            return ConversionPath.Builtin(Conversion._numericKindCanonical(from.CanonName(), to.CanonName()));
+        }
+        return Conversion._classifyBoxingAndStructural(from, to, symbols);
+    }
+
+    private static ConversionPath _classifyBoxingAndStructural(Z42Type from, Z42Type to, SymbolTable symbols) {
         // C: to == object（任意 → object）
         // unify-value-types Phase 1（双路）：翻转后 object→Z42ClassType(Object)；按 canonical 名归一。
         if (Conversion._isObjectBuiltin(to)) {
@@ -189,11 +197,6 @@ public static class Conversion {
         if ((to is Z42FuncType) && Conversion._isDelegateBase(from)) { return ConversionPath.Builtin(ConvKind.ExplicitRef); }
         if (TypeFacts.CanBoxToValueBase(from, to)) { return ConversionPath.Builtin(ConvKind.Boxing); }
         if (TypeFacts.CanBoxToValueBase(to, from)) { return ConversionPath.Builtin(ConvKind.Unboxing); }
-        // 数值 prim 对（两侧均数值 prim）→ 数值矩阵（Identity / ImplicitNumeric / ExplicitNumeric，永不 None）
-        // 双路：翻转后数值基元为 Z42ClassType(Scalar)——_isNumericBuiltin 认 Prim ∪ Scalar 值类型。
-        if (Conversion._isNumericBuiltin(from) && Conversion._isNumericBuiltin(to)) {
-            return ConversionPath.Builtin(Conversion._numericKind(from.Name(), to.Name()));
-        }
         // D: 结构可赋（同名类 / 接口 / 数组 / func / 别名 prim / 泛型同名）
         // unify-value-types Phase 1：桥接混用态——本地基元已翻转为 Z42ClassType(String/Int32…)，
         // 而 imported（ImportedSymbolLoader）+ 字面量仍产 Z42PrimType；同 canonical 内建名的两者
@@ -413,9 +416,7 @@ public static class Conversion {
         return (t is Z42ClassType) && (t.CanonName() == "object");
     }
 
-    // 双路辅助：是数值内建（Z42PrimType 或翻转后 Z42ClassType(Scalar)，且名归一为数值基元）。
-    // Z42ClassType 分支用 PrimModel.IsNumeric（Canon 归一 wrapper 名 Int32→int）；_isNumericPrim 只认
-    // keyword/短名，翻转后 Name()="Int32" 会漏。二者在 keyword/短名输入上语义相同 → 当前中立。
+    // PrimCode 和 CanonName 共用类类型缓存，数值矩阵可直接读取规范名。
     private static bool _isNumericBuiltin(Z42Type t) {
         return (t is Z42ClassType) && t.IsNumericType();
     }
@@ -438,8 +439,10 @@ public static class Conversion {
 
     // 数值 prim 对 → 种类。同型 → Identity；无损拓宽 → ImplicitNumeric；否则（窄化 / 有损浮点）→ ExplicitNumeric。
     public static int _numericKind(string from, string to) {
-        string f = PrimModel.Canon(from);
-        string t = PrimModel.Canon(to);
+        return Conversion._numericKindCanonical(PrimModel.Canon(from), PrimModel.Canon(to));
+    }
+
+    private static int _numericKindCanonical(string f, string t) {
         if (f == t) { return ConvKind.Identity; }
         if (Conversion._widensLossless(f, t)) { return ConvKind.ImplicitNumeric; }
         return ConvKind.ExplicitNumeric;
