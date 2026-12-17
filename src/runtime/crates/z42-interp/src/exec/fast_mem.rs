@@ -701,3 +701,55 @@ pub(crate) unsafe fn try_inline_str_intrinsic(
         }
     }
 }
+
+/// The frame is already rooted. There is no call or safepoint between the
+/// guarded reads and the two stores. Only primitive writes may bypass Core.
+#[inline]
+pub(super) unsafe fn try_append(
+    layout: &VmLayout,
+    site: &crate::fusion::GuardedAppend,
+    regs: &[AbiValue],
+    args: &[u32],
+) -> bool {
+    let &[receiver, source] = args else { return false };
+    let (Some(&obj), Some(&item)) = (regs.get(receiver as usize), regs.get(source as usize)) else {
+        return false;
+    };
+    // REF needs copy-in and possibly writeback in a real frame.
+    if obj.tag != value_tag::OBJECT || item.tag == value_tag::REF {
+        return false;
+    }
+    let Some((hdr, kind, offset)) = (unsafe { guard_field_ic_poly(layout, obj, site.count) })
+    else {
+        return false;
+    };
+    if kind != layout.field_tag_i32 {
+        return false;
+    }
+    let Some(count) = (unsafe { read_field_cell(layout, hdr, kind, offset) }) else {
+        return false;
+    };
+    let Some(limit) = (unsafe { try_inline_field_get(layout, obj, site.limit) }) else {
+        return false;
+    };
+    if limit.tag != value_tag::I64 || count.payload >= limit.payload {
+        return false;
+    }
+    let Some(array) = (unsafe { try_inline_field_get(layout, obj, site.array) }) else {
+        return false;
+    };
+    // Validate the destination before the first mutation. Replaying the slow
+    // path after a successful array store could duplicate an observable write.
+    if unsafe { guard_field_ic_poly(layout, obj, site.write) } != Some((hdr, kind, offset)) {
+        return false;
+    }
+    if !unsafe { try_inline_array_set_prim(layout, array, count, item) } {
+        return false;
+    }
+    let cell = unsafe { hdr.offset(layout.obj_fields_offset as isize).add(offset) };
+    unsafe {
+        (&*cell.cast::<AtomicU32>())
+            .store((count.payload as u32).wrapping_add(1), Ordering::Relaxed)
+    };
+    true
+}

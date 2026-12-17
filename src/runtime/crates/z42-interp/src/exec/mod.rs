@@ -393,7 +393,7 @@ unsafe fn execute_blocks<const DEBUG: bool>(
             }
             let insn = &all_insns[b_start + ii];
             match unsafe {
-                exec_instr(
+                exec_instr::<DEBUG>(
                     engine,
                     thread,
                     module,
@@ -639,7 +639,7 @@ unsafe fn step_fused<const DEBUG: bool>(
                     );
                 } else {
                     match unsafe {
-                        exec_instr(
+                        exec_instr::<DEBUG>(
                             engine,
                             thread,
                             module,

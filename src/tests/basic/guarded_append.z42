@@ -1,0 +1,65 @@
+namespace Demo;
+using Std.Collections;
+
+class Buffer {
+    public int used;
+    public int limit;
+    public int hits;
+    public int[] data;
+
+    public void Push(int value) {
+        int n = this.used;
+        if (n == this.limit) { this.hits = this.hits + 1; }
+        this.data[n] = value;
+        this.used = n + 1;
+    }
+
+    public void Record(int value) {
+        int n = this.used;
+        if (n == this.limit) { this.hits = 0; }
+        this.data[n] = value;
+        this.hits = n + 1;
+    }
+}
+
+void Main() {
+    var b = new Buffer();
+    b.limit = 3;
+    b.data = new int[4];
+    for (int i = 0; i < 4; i++) b.Push(i + 10);
+    Assert.Equal(1, b.hits);
+    Assert.Equal(4, b.used);
+    Assert.Equal(12, b.data[2]);
+    Assert.Equal(13, b.data[3]);
+
+    b.limit = 10;
+    bool caught = false;
+    try { b.Push(99); }
+    catch (IndexOutOfRangeException e) { caught = true; }
+    Assert.Equal(true, caught);
+    Assert.Equal(4, b.used);
+    b.used = -1;
+    caught = false;
+    try { b.Push(99); }
+    catch (IndexOutOfRangeException e) { caught = true; }
+    Assert.Equal(true, caught);
+    Assert.Equal(-1, b.used);
+
+    b.used = 2;
+    b.Record(20);
+    b.Record(21);
+    Assert.Equal(2, b.used);
+    Assert.Equal(3, b.hits);
+    Assert.Equal(21, b.data[2]);
+
+    var numbers = new List<double>();
+    var names = new List<string>();
+    for (int i = 0; i < 100; i++) {
+        numbers.Add(1.25);
+        names.Add(i.ToString());
+    }
+    Assert.Equal(100, numbers.Count);
+    Assert.Equal(1.25, numbers[99]);
+    Assert.Equal(100, names.Count);
+    Assert.Equal("63", names[63]);
+}

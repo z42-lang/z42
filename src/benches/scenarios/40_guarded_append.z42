@@ -1,0 +1,15 @@
+// tier: full
+// Retain growth and check the final index on every round. Expected: 1047552.
+namespace Bench.GuardedAppend;
+using Std.Collections;
+using Std.IO;
+
+void Main() {
+    int total = 0;
+    for (int r = 0; r < 1024; r++) {
+        var items = new List<int>();
+        for (int i = 0; i < 1024; i++) items.Add(i);
+        total += items[items.Count - 1];
+    }
+    Console.WriteLine(total.ToString());
+}

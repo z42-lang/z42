@@ -121,3 +121,120 @@ fn baseline_config_no_fusion_disables_all_block_tail_fusion() {
     );
     assert_eq!(disabled[0], None);
 }
+
+#[test]
+fn append_requires_exact_data_flow_and_enabled_fusion() {
+    use IrInsn::*;
+    let field = |dst, name_idx| FieldGet {
+        dst,
+        name_idx,
+        obj: 0,
+        ic_ptr: core::ptr::null(),
+    };
+    let mut insns = [
+        field(3, 0),
+        field(4, 1),
+        Eq { dst: 5, a: 3, b: 4 },
+        field(7, 2),
+        ArraySet {
+            arr: 7,
+            idx: 3,
+            val: 1,
+        },
+        ConstI64 { dst: 8, val: 1 },
+        Add { dst: 9, a: 3, b: 8 },
+        FieldSet {
+            obj: 0,
+            val: 9,
+            name_idx: 0,
+            ic_ptr: core::ptr::null(),
+        },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 3,
+            terminator: IrTerm::BrCond {
+                cond: 5,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 0,
+            terminator: IrTerm::RetVoid,
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 5,
+            terminator: IrTerm::RetVoid,
+        },
+    ];
+    let ir = IrFunction {
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        max_reg: 10,
+        param_count: 2,
+        ..IrFunction::EMPTY
+    };
+    let cfg = FusionKnobs::default();
+    assert!(guarded_append(&ir, cfg).is_some());
+    assert!(guarded_append(
+        &ir,
+        FusionKnobs {
+            no_fusion: true,
+            ..cfg
+        }
+    )
+    .is_none());
+    assert!(guarded_append(
+        &ir,
+        FusionKnobs {
+            typing_enabled: false,
+            ..cfg
+        }
+    )
+    .is_none());
+    assert!(guarded_append(
+        &IrFunction {
+            exceptions_len: 1,
+            ..ir
+        },
+        cfg
+    )
+    .is_none());
+    assert!(guarded_append(
+        &IrFunction {
+            blocks_len: 2,
+            ..ir
+        },
+        cfg
+    )
+    .is_none());
+    assert!(guarded_append(&IrFunction { max_reg: 9, ..ir }, cfg).is_none());
+    for (i, replacement) in [
+        (1, field(1, 1)),
+        (2, Eq { dst: 5, a: 4, b: 4 }),
+        (
+            4,
+            ArraySet {
+                arr: 7,
+                idx: 4,
+                val: 1,
+            },
+        ),
+        (5, ConstI64 { dst: 8, val: 2 }),
+        (6, Add { dst: 9, a: 4, b: 8 }),
+    ] {
+        let original = core::mem::replace(&mut insns[i], replacement);
+        let changed = IrFunction {
+            insns_ptr: insns.as_ptr(),
+            ..ir
+        };
+        assert!(guarded_append(&changed, cfg).is_none());
+        insns[i] = original;
+    }
+}
