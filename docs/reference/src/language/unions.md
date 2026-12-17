@@ -206,7 +206,7 @@ Entry copy = (Entry)saved;
 bool present = copy is Entry.Text(_);
 ```
 
-局部变量可用 `Std.Collections.List<Entry>`、`Std.Collections.Dictionary<int, Entry>` 及其嵌套组合。容器通过装箱保存联合值，读取并修改副本不会改写原元素。需要连续内联存储时可用 `Entry[]`。联合不支持作为字典键。
+局部变量可用 `Std.Collections` 下的 `List<Entry>`、`Queue<Entry>`、`Stack<Entry>`、`Dictionary<int, Entry>` 及其嵌套组合。容器通过装箱保存联合值，读取并修改副本不会改写原元素。需要连续内联存储时可用 `Entry[]`。列表、队列和栈的 `ToArray()` 返回独立的内联联合数组，分别按列表顺序、队首到队尾和栈顶到栈底排列。联合不支持作为字典键。
 
 ## 委托
 

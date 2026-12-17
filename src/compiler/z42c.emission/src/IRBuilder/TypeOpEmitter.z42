@@ -430,7 +430,7 @@ public sealed class TypeOpEmitter {
     // （`StructCopy src: expected a struct value`），catch 不住、进程退出。
     // 与基元拆箱（ConvertInstr，`semantics::hard_cast_failure`）同一语义：源是 null → NullReferenceException，
     // 类型不符 → InvalidCastException。全用现有指令合成，不新增 opcode。
-    private TypedReg _emitStructUnbox(TypedReg src, Z42Type type, string structName) {
+    internal TypedReg _emitStructUnbox(TypedReg src, Z42Type type, string structName) {
         TypedReg ud = this._emitCastWithLayout(src, IrType.Ref, type, structName);
         string okL = this._ctx.Fresh("unbox_ok");
         string failL = this._ctx.Fresh("unbox_fail");
