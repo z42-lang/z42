@@ -184,3 +184,24 @@ void test_invalid_positional_preserves_previous_options_and_positionals() {
     Assert.Equal(2, numbers.Second.Value);
     Assert.True(numbers.Second.IsSet);
 }
+
+[Test]
+void test_child_binding_skips_parent_local_but_resets_global_and_positionals() {
+    Root root = new Root();
+    var local = root.AddOption<int>("jobs", 1, description: "default action jobs");
+    root.SetDefaultAction("run locally");
+    root.Bind(root.Resolve(new string[]{ "--jobs", "7", "--quiet" }));
+    Assert.Equal(7, local.Value);
+    Assert.True(root.Quiet.Value);
+    root.Bind(root.Resolve(new string[]{ "setup", "-j3", "lib", "one", "two" }));
+    GC.Collect();
+    Assert.Equal(7, local.Value);
+    Assert.True(local.IsSet);
+    Assert.False(root.Quiet.IsSet);
+    Assert.Equal(3, root.Child.Jobs.Value);
+    Assert.Equal("lib", (string)root.Child.Lib.Value);
+    Assert.Equal("two", root.Child.Rest.Value[1]);
+    root.Bind(root.Resolve(new string[]{ "setup" }));
+    Assert.False(root.Child.Lib.IsSet);
+    Assert.Equal(0, root.Child.Rest.Value.Length);
+}

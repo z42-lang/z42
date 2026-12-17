@@ -1,5 +1,10 @@
 namespace Std.Cli;
 
+internal union DeclaredToken {
+    Unmatched,
+    Matched(int next)
+}
+
 /// `ArgParser` 的 partial 碎片 —— persistent 剥离。
 ///
 /// 只按本 parser 的声明提取选项，适用于调用方自行管理 argv 分层的场景。
@@ -38,17 +43,16 @@ public partial class ArgParser {
                 i = i + 1;
                 continue;
             }
-            _StripKind k = t.CharAt(1) == '-' ? this._ClassifyLong(argv, i) : this._ClassifyShort(argv, i);
-            if (k.Kind == 0) {
-                // 未命中任何本 parser 声明 → 留给后续路由
+            var token = t.CharAt(1) == '-' ? this._ClassifyLong(argv, i) : this._ClassifyShort(argv, i);
+            if (token is DeclaredToken.Matched(next)) {
+                while (i < next) {
+                    persistent[pc] = argv[i];
+                    pc = pc + 1;
+                    i = i + 1;
+                }
+            } else {
                 kept[kc] = t;
                 kc = kc + 1;
-                i = i + 1;
-                continue;
-            }
-            while (i < k.Next) {
-                persistent[pc] = argv[i];
-                pc = pc + 1;
                 i = i + 1;
             }
         }
@@ -63,54 +67,53 @@ public partial class ArgParser {
     public int DeclaredTokenEnd(string[] argv, int i) {
         string t = argv[i];
         if (t.Length < 2 || t.CharAt(0) != '-' || t == "--" || t == "-h" || t == "--help") { return -1; }
-        _StripKind k = t.CharAt(1) == '-' ? this._ClassifyLong(argv, i) : this._ClassifyShort(argv, i);
-        return k.Kind == 0 ? -1 : k.Next;
+        var token = t.CharAt(1) == '-' ? this._ClassifyLong(argv, i) : this._ClassifyShort(argv, i);
+        if (token is DeclaredToken.Matched(next)) { return next; }
+        return -1;
     }
 
-    // long token 分类：0=与本 parser 无关；1=flag（1 token）；2=option 分离值（2 token）；
-    // 3=option 内联值（1 token）。Next 是命中时的下一个未处理下标。
-    private _StripKind _ClassifyLong(string[] argv, int i) {
+    private DeclaredToken _ClassifyLong(string[] argv, int i) {
         string t = argv[i];
         string name = t;
         bool hasValue = false;
-        int eq = this.IndexOf(t, '=');
+        int eq = t.IndexOf('=');
         if (eq >= 0) {
             name = t.Substring(2, eq - 2);
             hasValue = true;
         } else {
             name = t.Substring(2, t.Length - 2);
         }
-        if (this.FindFlagByLong(name) >= 0) {
-            return new _StripKind(1, i + 1);
+        if (this._flagCount > 0 && this.FindFlagByLong(name) >= 0) {
+            return DeclaredToken.Matched(i + 1);
         }
         if (this.FindOptionByLong(name) >= 0) {
-            if (hasValue) { return new _StripKind(3, i + 1); }
+            if (hasValue) { return DeclaredToken.Matched(i + 1); }
             if (i + 1 >= argv.Length) {
                 throw new CliException("option '--" + name + "' requires a value");
             }
-            return new _StripKind(2, i + 2);
+            return DeclaredToken.Matched(i + 2);
         }
-        return new _StripKind(0, i + 1);
+        return DeclaredToken.Unmatched;
     }
 
     // short token 分类：整名注册的 flag / option（`-s` / `-s v`），或首字符是 option
-    // 短名的紧贴形态（`-sv`）。Kind 语义同 _ClassifyLong。
-    private _StripKind _ClassifyShort(string[] argv, int i) {
+    // 短名的紧贴形态（`-sv`）。
+    private DeclaredToken _ClassifyShort(string[] argv, int i) {
         string t = argv[i];
         string name = t.Substring(1, t.Length - 1);
-        if (this.FindFlagByShort(name) >= 0) {
-            return new _StripKind(1, i + 1);
+        if (this._flagCount > 0 && this.FindFlagByShort(name) >= 0) {
+            return DeclaredToken.Matched(i + 1);
         }
         if (this.FindOptionByShort(name) >= 0) {
             if (i + 1 >= argv.Length) {
                 throw new CliException("option '-" + name + "' requires a value");
             }
-            return new _StripKind(2, i + 2);
+            return DeclaredToken.Matched(i + 2);
         }
         if (name.Length > 1 && this.FindOptionByShort(name.Substring(0, 1)) >= 0) {
-            return new _StripKind(3, i + 1);
+            return DeclaredToken.Matched(i + 1);
         }
-        return new _StripKind(0, i + 1);
+        return DeclaredToken.Unmatched;
     }
 
     // 拷出前 n 个元素的精确长度副本。
@@ -122,7 +125,7 @@ public partial class ArgParser {
     }
 }
 
-/// token 分类结果的内部载体（见 ArgParser._ClassifyLong / _ClassifyShort）。
+/// 保留旧版公开构造入口。解析器内部使用 DeclaredToken。
 public class _StripKind {
     /// 0=与本 parser 无关；1=flag；2=option 分离值；3=option 内联值。
     public int Kind;

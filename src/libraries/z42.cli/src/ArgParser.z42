@@ -449,7 +449,7 @@ public partial class ArgParser {
     }
 
     private int FindFlagByLong(string nameIn) {
-        string name = this.CanonicalLong(nameIn);
+        string name = this._aliasCount == 0 ? nameIn : this.CanonicalLong(nameIn);
         int i = 0;
         while (i < this._flagCount) {
             if (this._flagLongs[i] == name) { return i; }
@@ -468,7 +468,7 @@ public partial class ArgParser {
     }
 
     private int FindOptionByLong(string nameIn) {
-        string name = this.CanonicalLong(nameIn);
+        string name = this._aliasCount == 0 ? nameIn : this.CanonicalLong(nameIn);
         int i = 0;
         while (i < this._optionCount) {
             if (this._optionLongs[i] == name) { return i; }
@@ -481,15 +481,6 @@ public partial class ArgParser {
         int i = 0;
         while (i < this._optionCount) {
             if (this._optionShorts[i] == name) { return i; }
-            i = i + 1;
-        }
-        return -1;
-    }
-
-    private int IndexOf(string s, char c) {
-        int i = 0;
-        while (i < s.Length) {
-            if (s.CharAt(i) == c) { return i; }
             i = i + 1;
         }
         return -1;
