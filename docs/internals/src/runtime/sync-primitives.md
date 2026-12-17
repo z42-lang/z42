@@ -2,7 +2,7 @@
 
 > 代码：`src/runtime/src/corelib/core/monitor.rs`（原生底座）、
 > `src/libraries/z42.core/src/Threading/{Mutex,RwLock,Channel}.z42`（z42 实现）、
-> `src/libraries/z42.core/src/Native/ThreadingNative.z42`（`MonitorNative` 声明）。
+> `src/libraries/z42.core/src/Threading/Monitor.z42`（`Monitor` 声明）。
 
 ## 为什么
 
@@ -100,11 +100,11 @@ Monitor { state: Mutex<{ owner, entry_waiters, signal_waiters }>, entry_cv, sign
 调用方永远写成：
 
 ```z42
-MonitorNative.Enter(m);
+Monitor.Enter(m);
 try {
-    while (!条件) { MonitorNative.Wait(m); }
+    while (!条件) { Monitor.Wait(m); }
     …
-} finally { MonitorNative.Exit(m); }
+} finally { Monitor.Exit(m); }
 ```
 
 「释放持有」与「开始等待」在同一次内部锁持有内完成；想改条件的一方必须先拿到内部锁再 `Exit`，
@@ -176,7 +176,7 @@ fn begin_enter(self: &Arc<Self>, ctx) -> Result<Blocking<()>, BuiltinError> {
 （非持有者的 `SynchronizationLockException` 是纯 Rust 数据，在 park 中构造无妨；先 unpark 单独查一次持有
 会让争用的 Channel 每次 `Wait` 多一次内部锁往返）。
 
-`MonitorNative.WaitFor(m, timeoutMs)` 共用同一释放/重新持有协议，以非负毫秒时长等待信号。
+`Monitor.WaitFor(m, timeoutMs)` 共用同一释放/重新持有协议，以非负毫秒时长等待信号。
 超时返回 `false`；通知或伪唤醒返回 `true`，两者都不证明应用条件成立，调用方须按单调截止时间循环检查。
 0 表示释放并重新获取后返回 `false`；负数抛 `ArgumentOutOfRangeException`，无限等待仍用 `Wait`。
 超时只限制信号等待，重新持有仍可阻塞，整个过程均在 park 内。原生闭包只保存 `Duration` 和原生身份，
@@ -185,7 +185,7 @@ wasm 目标明确抛 `NotSupportedException`，不调用宿主时钟或模拟阻
 
 误用的异常按 .NET：同线程重入 → `Std.Threading.LockRecursionException`；非持有者 `Exit` / `Wait` →
 `Std.Threading.SynchronizationLockException`（.NET `Monitor.Exit` 的原文）；句柄不是 Monitor →
-`ArgumentNullException` / `ArgumentException`（`MonitorNative` 是公开类，用户代码能传进任何值）。
+`ArgumentNullException` / `ArgumentException`（`Monitor` 是内部类，运行时仍校验传入的句柄）。
 
 快路径失败后**先短暂自旋再 park**（32 次 `spin_loop` + 8 次 `yield_now`，每次重试获取）：Monitor 保护的都是
 O(1) 的 z42 片段，持有者通常转眼就释放，而 park 一次要拿全局 phase 锁、`notify_all`，被唤醒还要走条件变量。

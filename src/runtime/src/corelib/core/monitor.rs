@@ -93,8 +93,8 @@ impl ContentionProbe {
 
 // ── builtins（ABI v2）────────────────────────────────────────────────────────
 
-/// 从句柄对象里克隆出 `Arc<Monitor>`（D4 第 3 条：阻塞时只持有原生句柄）。`MonitorNative` 是公开
-/// 类，用户代码能传进任何值：null → `ArgumentNullException`，别的对象 → `ArgumentException`。
+/// 从句柄对象里克隆出 `Arc<Monitor>`（D4 第 3 条：阻塞时只持有原生句柄）。内部 `Monitor` 以 object
+/// 传递句柄，仍需检查类型：null → `ArgumentNullException`，别的对象 → `ArgumentException`。
 #[cfg(test)]
 pub(crate) fn monitor_arg(h: &Value) -> Result<Arc<Monitor>, BuiltinError> {
     monitor_ref(h).map(Arc::clone)
@@ -118,7 +118,7 @@ pub(crate) fn monitor_ref(h: &Value) -> Result<&Arc<Monitor>, BuiltinError> {
 fn not_a_monitor(h: &Value) -> BuiltinError {
     match h {
         Value::Null => BuiltinError::ArgumentNull("Value cannot be null. (Parameter 'monitor')".into()),
-        _ => BuiltinError::Argument("The object is not a monitor handle (MonitorNative.New). (Parameter 'monitor')".into()),
+        _ => BuiltinError::Argument("The object is not a monitor handle (Monitor.New). (Parameter 'monitor')".into()),
     }
 }
 
@@ -272,7 +272,7 @@ fn wait_condition(ctx: &VmContext, monitor: &Value, sender: bool, timeout_ms: i6
             .module
             .as_ref()
             .cloned()
-            .ok_or_else(|| BuiltinError::Internal("MonitorNative: VmCore.module is None".into()))?;
+            .ok_or_else(|| BuiltinError::Internal("Monitor: VmCore.module is None".into()))?;
         ctx.core()
             .exec()
             .task_runtime
@@ -294,7 +294,7 @@ pub(crate) mod typed {
     use crate::vm::VmContext;
     use std::sync::Arc;
 
-    /// `MonitorNative.New() -> object` —— 不透明句柄，原生状态在 `NativeData::Monitor`。
+    /// `Monitor.New() -> object` —— 不透明句柄，原生状态在 `NativeData::Monitor`。
     #[builtin(name = "__monitor_new")]
     pub(crate) fn monitor_new(ctx: &VmContext) -> Value {
         ctx.heap().alloc_object(monitor_handle_type_desc(), Vec::new(), NativeData::Monitor(Arc::new(Monitor::new())))
@@ -373,7 +373,7 @@ pub(crate) mod typed {
                 .module
                 .as_ref()
                 .cloned()
-                .ok_or_else(|| BuiltinError::Internal("MonitorNative: VmCore.module is None".into()))?;
+                .ok_or_else(|| BuiltinError::Internal("Monitor: VmCore.module is None".into()))?;
             ctx.core()
                 .exec()
                 .task_runtime

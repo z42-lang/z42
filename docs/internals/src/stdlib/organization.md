@@ -110,7 +110,7 @@ stdlib 上的特化。
 
 - **① `z42.core`** —— 唯一的 native 语义汇聚点。cross-cutting 内核原语（Object/String/数值协议、libm、
   时钟、位转换、熵、parse/format、反射、GC）**加上执行基座**（io / net / threading 的 OS 原语，住在
-  `src/Native/NetNative.z42`、`src/Native/ThreadingNative.z42`、`src/IO/*Native.z42`）。core 是深度 0 +
+  `src/Native/NetNative.z42`、`src/Threading/*.z42`、`src/IO/*Native.z42`）。core 是深度 0 +
   隐式 prelude，是唯一能承载共享 sink 的地方。
 - **② 运行时非必需的独立库** —— native 是**可选插件**（codec、GC 内省、测试 harness），正常程序执行
   不依赖；整库连同它的 native 库 / 组件可单独编译、按需加载、从部署裁剪。core 不收这类能力：塞进 core

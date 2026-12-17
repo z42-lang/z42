@@ -7,7 +7,7 @@ public sealed class TaskPromise<T> {
     /// 创建一个处于 `Running` 初始态的 `TaskPromise<T>` 及其关联的 `Task<T>` 句柄。
     public TaskPromise() {
         Task<T> t = new Task<T>();
-        TaskNative.PromiseNew(t);
+        TaskPromise<T>._new(t);
         this._task = t;
     }
 
@@ -16,18 +16,24 @@ public sealed class TaskPromise<T> {
 
     /// 尝试将关联任务置为成功完成并写入返回值 `value`；首次进入终态返回 true，已完成则返回 false。
     public bool TrySetResult(T value) {
-        return TaskNative.PromiseComplete(this._task, 0, value);
+        return TaskPromise<T>._complete(this._task, 0, value);
     }
 
     /// 尝试将关联任务置为失败态并写入异常 `error`；首次进入终态返回 true，已完成则返回 false。
     /// @throws ArgumentNullException `error` 为 null 时。
     public bool TrySetException(Exception error) {
         if (error == null) { throw new ArgumentNullException("error"); }
-        return TaskNative.PromiseComplete(this._task, 1, error);
+        return TaskPromise<T>._complete(this._task, 1, error);
     }
 
     /// 尝试将关联任务置为协作式取消态（`Canceled`）；首次进入终态返回 true，已完成则返回 false。
     public bool TrySetCanceled() {
-        return TaskNative.PromiseComplete(this._task, 2, null);
+        return TaskPromise<T>._complete(this._task, 2, null);
     }
+
+    [Native("__task_promise_new")]
+    private static extern long _new(object task);
+
+    [Native("__task_promise_complete")]
+    private static extern bool _complete(object task, int mode, object payload);
 }

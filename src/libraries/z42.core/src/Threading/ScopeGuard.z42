@@ -47,23 +47,23 @@ public sealed class ScopeGuard : IDisposable {
         if (k == 0) { return; }
         this._kind = 0;
         if (k == 1) {
-            TaskNative.PopDeadline(this._a);
+            Task.PopDeadline(this._a);
         } else if (k == 2) {
-            TaskNative.CancelShieldExit(this._flag);
+            Cancellation.ShieldExit(this._flag);
         } else if (k == 3) {
-            TaskNative.CancelBindExit(this._a, this._b, this._c);
+            Cancellation.BindExit(this._a, this._b, this._c);
         } else if (k == 4) {
             long key = this._a;
             bool hadPrev = this._flag;
             object prevVal = this._obj;
             this._obj = null;
-            object raw = TaskNative.GetLocals();
+            object raw = TaskLocalSnap.GetLocals();
             TaskLocalSnap cur = raw == null ? null : (TaskLocalSnap)raw;
             TaskLocalSnap next = hadPrev
                 ? TaskLocalSnap.PutCow(cur, key, prevVal)
                 : TaskLocalSnap.RemoveCow(cur, key);
             if ((object)next != raw) {
-                TaskNative.SetLocals(next);
+                TaskLocalSnap.SetLocals(next);
             }
         }
     }

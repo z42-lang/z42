@@ -369,3 +369,21 @@ void test_when_all_settled_waits_for_the_last_distinct_target() {
     Assert.True(a.Task.IsCompleted);
     Assert.True(b.Task.IsCompleted);
 }
+
+[Test]
+void test_when_each_keeps_value_and_reference_results_separate() {
+    using var deadline = Task.Timeout(5000);
+    var number = new TaskPromise<int>();
+    var text = new TaskPromise<string>();
+    var numbers = Task.WhenEach(number.Task).GetEnumerator();
+    var texts = Task.WhenEach(text.Task).GetEnumerator();
+
+    Assert.True(text.TrySetResult("ready"));
+    Assert.True(number.TrySetResult(42));
+    Assert.True(numbers.MoveNext());
+    Assert.Equal(42, numbers.Current);
+    Assert.True(texts.MoveNext());
+    Assert.Equal("ready", texts.Current);
+    Assert.False(numbers.MoveNext());
+    Assert.False(texts.MoveNext());
+}

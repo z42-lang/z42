@@ -13,9 +13,9 @@ public class Thread {
     /// 立刻开一条 OS 线程跑 action 并返回句柄。
     /// @param action 只能是无参无返回的 Action——不能带参数、不能返回值。
     public static Thread Start(Action action) {
-        long slot = ThreadNative.Spawn(action);
+        long slot = Thread._spawn(action);
         Thread t = new Thread(slot);
-        ThreadNative.Track(t, slot);
+        Thread._track(t, slot);
         return t;
     }
 
@@ -24,7 +24,7 @@ public class Thread {
     ///
     /// 当前线程不能直接或间接等待自身；此错误不消耗句柄，其他线程仍可 Join。
     public void Join() {
-        ThreadNative.Wait(this._slot);   // VM 会抛出 ThreadException（见上）
+        Thread._wait(this._slot);   // VM 会抛出 ThreadException（见上）
     }
 
     /// 最多等待 `timeoutMs` 毫秒直到 worker 结束；已结束返回 true，超时返回 false。
@@ -33,7 +33,7 @@ public class Thread {
     /// @throws ArgumentOutOfRangeException `timeoutMs < 0` 时。
     /// @throws ThreadException worker 抛异常、重复 Join 或等待将形成环时。
     public bool Join(long timeoutMs) {
-        return ThreadNative.WaitTimeout(this._slot, timeoutMs);
+        return Thread._waitTimeout(this._slot, timeoutMs);
     }
 
     /// 进程内单调递增的诊断用编号（第一条线程是 1）。不要依赖具体数值。
@@ -43,17 +43,26 @@ public class Thread {
 
     /// 阻塞当前线程 millis 毫秒。毫秒精度；负数按 0 处理。
     /// @param millis 要阻塞的毫秒数；负数按 0 处理。
-    public static void Sleep(long millis) {
-        ThreadNative.Sleep(millis);
-    }
+    [Native("__thread_sleep")]
+    public static extern void Sleep(long millis);
 
     /// 返回当前机器可用逻辑处理器核心数（至少为 1）。
-    public static int ProcessorCount() {
-        return ThreadNative.ProcessorCount();
-    }
+    [Native("__thread_processor_count")]
+    public static extern int ProcessorCount();
 
     /// 返回当前 OS 线程的进程内唯一编号（从 1 起单调递增）。
-    public static long CurrentThreadId() {
-        return ThreadNative.CurrentThreadId();
-    }
+    [Native("__thread_current_id")]
+    public static extern long CurrentThreadId();
+
+    [Native("__thread_spawn")]
+    private static extern long _spawn(object action);
+
+    [Native("__thread_wait")]
+    private static extern void _wait(long slotId);
+
+    [Native("__thread_wait_timeout")]
+    private static extern bool _waitTimeout(long slotId, long timeoutMs);
+
+    [Native("__thread_track")]
+    private static extern void _track(object handle, long slotId);
 }

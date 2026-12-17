@@ -8,7 +8,7 @@ public sealed class TaskScope : IDisposable {
     private bool  _disposed;
 
     internal TaskScope(bool supervise) {
-        this._id        = TaskNative.ScopeNew(supervise);
+        this._id        = TaskScope._new(supervise);
         this._supervise = supervise;
         this._disposed  = false;
     }
@@ -20,7 +20,7 @@ public sealed class TaskScope : IDisposable {
         if (body == null) { throw new ArgumentNullException("body"); }
         Task<T> t = new Task<T>();
         t._locals = TaskLocalSnap.CaptureForChild();
-        TaskNative.Spawn(t, this._id, body);
+        TaskScope._spawn(t, this._id, body);
         return t;
     }
 
@@ -31,26 +31,26 @@ public sealed class TaskScope : IDisposable {
         if (body == null) { throw new ArgumentNullException("body"); }
         Task t = new Task();
         t._locals = TaskLocalSnap.CaptureForChild();
-        TaskNative.Spawn(t, this._id, body);
+        TaskScope._spawn(t, this._id, body);
         return t;
     }
 
     /// 主动向当前作用域内所有未完成的子任务及其后代广播协作式取消信号。
     public void Cancel() {
-        TaskNative.ScopeCancel(this._id);
+        TaskScope._cancel(this._id);
         Cancellation.DrainFiredCallbacks();
     }
 
     /// 读取当前作用域在清理收敛阶段额外记录的非取消子任务失败次数。
-    public long CleanupErrorCount => TaskNative.ScopeCleanupErrorCount(this._id);
+    public long CleanupErrorCount => TaskScope._cleanupErrorCount(this._id);
 
     /// 等待作用域内全部子任务进入终态，并按 `Scope`（重抛首个未接管异常）或 `Supervise`（聚合未接管异常）结算错误。
     public void Dispose() {
         if (this._disposed) { return; }
         this._disposed = true;
-        TaskNative.ScopeJoin(this._id);
+        TaskScope._join(this._id);
         Cancellation.DrainFiredCallbacks();
-        object raw = TaskNative.ScopeHarvestFaults(this._id);
+        object raw = TaskScope._harvestFaults(this._id);
         if (raw == null) { return; }
         Exception[] faults = (Exception[])raw;
         if (faults.Length == 0) { return; }
@@ -59,4 +59,22 @@ public sealed class TaskScope : IDisposable {
         }
         throw faults[0];
     }
+
+    [Native("__task_scope_new")]
+    private static extern long _new(bool supervise);
+
+    [Native("__task_scope_cancel")]
+    private static extern void _cancel(long scopeId);
+
+    [Native("__task_scope_join")]
+    private static extern void _join(long scopeId);
+
+    [Native("__task_scope_harvest_faults")]
+    private static extern object _harvestFaults(long scopeId);
+
+    [Native("__task_scope_cleanup_error_count")]
+    private static extern long _cleanupErrorCount(long scopeId);
+
+    [Native("__task_spawn")]
+    private static extern long _spawn(object task, long scopeId, object callable);
 }

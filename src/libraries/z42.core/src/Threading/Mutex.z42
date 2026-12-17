@@ -7,12 +7,12 @@ namespace Std.Threading;
 /// 不可重入，同线程/同任务重入抛 LockRecursionException。跨挂起点串行门控请使用 `Semaphore(1, 1)`。
 public class Mutex<T> {
     private object _mon;
-    // 值存在普通字段 _value 里（对 GC 可见）；运行时只提供锁（MonitorNative），不存值。
+    // 值存在普通字段 _value 里（对 GC 可见）；运行时只提供锁（Monitor），不存值。
     private T _value;
 
     /// 用 initial 作为初始被保护值。
     public Mutex(T initial) {
-        this._mon = MonitorNative.New();
+        this._mon = Monitor.New();
         this._value = initial;
     }
 
@@ -20,23 +20,23 @@ public class Mutex<T> {
     ///
     /// 整段对其他线程/任务的 Lock / Read / Update 互斥；body 抛异常时值不变且照常放锁。
     public void Lock(Func<T, T> body) {
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         try {
             this._value = body(this._value);
         } finally {
-            MonitorNative.ExitOne(this._mon);
+            Monitor.ExitOne(this._mon);
         }
     }
 
     /// 非阻塞尝试取锁并执行 body；锁被占用时立刻返回 false 且不调用 body。
     public bool TryLock(Func<T, T> body) {
-        if (!MonitorNative.TryEnter(this._mon)) {
+        if (!Monitor.TryEnter(this._mon)) {
             return false;
         }
         try {
             this._value = body(this._value);
         } finally {
-            MonitorNative.ExitOne(this._mon);
+            Monitor.ExitOne(this._mon);
         }
         return true;
     }
@@ -45,11 +45,11 @@ public class Mutex<T> {
     ///
     /// 引用类型的内部修改不会被限制；body 抛异常时仍释放锁并传播原异常。
     public TResult Read<TResult>(Func<T, TResult> body) {
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         try {
             return body(this._value);
         } finally {
-            MonitorNative.ExitUnchanged(this._mon);
+            Monitor.ExitUnchanged(this._mon);
         }
     }
 
@@ -58,13 +58,13 @@ public class Mutex<T> {
     /// body 返回二元组 (新状态, 结果)，将 Item1 写回并返回 Item2。
     /// body 抛异常时不执行字段写回，释放锁并传播原异常；已发生的引用对象内部修改不回滚。
     public TResult Update<TResult>(Func<T, (T, TResult)> body) {
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         try {
             (next, result) = body(this._value);
             this._value = next;
             return result;
         } finally {
-            MonitorNative.ExitOne(this._mon);
+            Monitor.ExitOne(this._mon);
         }
     }
 }

@@ -1,4 +1,4 @@
-//! `Std.Threading.TaskNative` builtins backing `Task`, `TaskScope`, `TaskPromise`,
+//! `Std.Threading` builtins backing `Task`, `TaskScope`, `TaskPromise`,
 //! `TaskLocal`, `Cancellation`, and `Selector`.
 
 use crate::exec::builtin_abi::BuiltinError;
@@ -58,7 +58,7 @@ pub(crate) mod typed {
             .module
             .as_ref()
             .cloned()
-            .ok_or_else(|| BuiltinError::Internal("TaskNative: VmCore.module is None".into()))
+            .ok_or_else(|| BuiltinError::Internal("Task: VmCore.module is None".into()))
     }
 
     #[builtin(name = "__task_scope_new")]

@@ -32,7 +32,7 @@ public sealed class TaskEachEnumerator<T> {
 
     internal TaskEachEnumerator(Task<T>[] src) {
         this._tasks = src;
-        this._queue = TaskNative.EachNew(src);
+        this._queue = TaskEachEnumerator<T>._eachNew(src);
         this._remaining = src.Length;
         this._current = default(T);
     }
@@ -43,11 +43,17 @@ public sealed class TaskEachEnumerator<T> {
     /// 等待下一个尚未消费的任务进入终态并读取其结果；全部消费完毕后返回 false。
     public bool MoveNext() {
         if (this._remaining == 0) { return false; }
-        long index = TaskNative.WaitEach(this._queue);
+        long index = TaskEachEnumerator<T>._waitEach(this._queue);
         // 非负下标表示已从队列取出，随后即使取消检查抛出，也不能再次等待同一项。
         if (index >= 0) { this._remaining = this._remaining - 1; }
         Task._checkAnyWaitCode(index);
         this._current = this._tasks[(int)index].Result();
         return true;
     }
+
+    [Native("__task_each_new")]
+    private static extern object _eachNew(object tasks);
+
+    [Native("__task_wait_each")]
+    private static extern long _waitEach(object queue);
 }

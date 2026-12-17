@@ -79,7 +79,7 @@ Monitor 的状态与所有权转换（取得、释放、等信号后重新持有
 
 **改语义要换名字**：已发布种子的 stdlib 会跑在新 VM 上，同名 builtin 的签名与返回形状必须兼容
 （只把抛出的异常换成更具体的子类是兼容的）。z42.core 里被别的包调用的 `[Native]` 包装（`ProcessNative`、
-`ThreadNative`、`TcpSocketNative` / `UdpSocketNative` / `TlsSocketNative` / `DnsNative`）同理——加新方法 / 新类，不改旧方法的形状；
+`TcpSocketNative` / `UdpSocketNative` / `TlsSocketNative` / `DnsNative`）同理——加新方法 / 新类，不改旧方法的形状；
 种子不再声明旧名后，core 侧声明与运行时表项、legacy 实现一并删除（native ABI §6.5）。
 
 **lenient 约定**：类型/反射类 builtin 对「无 handle 的合成 Type（数组 `T[]`，及 z42.core
