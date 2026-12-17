@@ -1,0 +1,32 @@
+namespace Z42SemanticsConversionBench;
+
+using Std.Harness;
+using Z42.Symbols;
+using Z42.Semantics;
+
+[Benchmark]
+void bench_checked_conversions(Bencher b) {
+    string src = "class A { public static implicit operator int(A a) { return 1; } } "
+        + "long Use(int n, A a) { long y = n; int x = a; ";
+    for (int i = 0; i < 50; i++) { src = src + "y = n; x = a; "; }
+    src = src + "return x; }";
+    Assert.Equal(0, SemanticDump.ErrorCount(src));
+    b.iter(() => { GC.KeepAlive(SemanticDump.ErrorCount(src)); });
+}
+
+[Benchmark]
+void bench_mapped_rejected_candidates(Bencher b) {
+    var table = new SymbolTable();
+    var t = Z42ClassType.Builtin("int");
+    var args = new ArgShape(1, 0);
+    args.PosTypes[0] = t;
+    var exact = new Z42FuncType(new Z42Type[]{ t }, 1, t);
+    var extra = new Z42FuncType(new Z42Type[]{ t, t }, 2, t);
+    var pool = new MethodSymbol[12];
+    for (int i = 0; i < pool.Length; i++) {
+        pool[i] = new MethodSymbol("f", "public", i == 11 ? exact : extra, true, "Owner", false, null);
+    }
+    b.iter(() => {
+        Assert.True(OverloadResolver.ResolveMapped(pool, pool.Length, args, table) is OverloadResult.Resolved(_));
+    });
+}

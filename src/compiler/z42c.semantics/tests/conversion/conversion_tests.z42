@@ -301,3 +301,15 @@ void test_operator_lookup_projects_kind_and_preserves_declaring_type() {
     Assert.True(first.Method == inherited);
     Assert.Null(first.OwnerCt);
 }
+
+[Test]
+void test_implicit_operator_lowered_in_declaration_assignment_and_return() {
+    string src = "class Source { public static implicit operator int(Source a) { return 1; } "
+        + "int Decl(Source a) { int n = a; return n; } "
+        + "int Assign(Source a) { int n = 0; n = a; return n; } "
+        + "int Ret(Source a) { return a; } }";
+    Assert.Equal(0, SemanticDump.ErrorCount(src));
+    foreach (var name in new string[]{ "Decl", "Assign", "Ret" }) {
+        Assert.Contains("op_Implicit", SemanticDump.DumpBody(src, "Source." + name));
+    }
+}

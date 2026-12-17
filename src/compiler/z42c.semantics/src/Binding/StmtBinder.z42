@@ -462,9 +462,7 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
                         r.Value.Span);
                 }
                 val = this._tc.ConvertInterfaceVariance(val, ret, env.Symbols);
-                this._tc.CheckImplicitConvert(val, ret, env.Symbols, r.Value.Span, "return");   // tighten-implicit-conversions：窄化→E0439 / 常量在范围内例外
-                val = this._tc.BoxIfNeeded(val, ret);   // add-primitive-value-boxing: return 整数→object/接口 装箱
-                val = this._tc.ConvertIfNeeded(val, ret, env.Symbols);   // tighten-implicit-conversions: 拓宽表示转换（int→double 等）插 ConvertInstr；add-user-conversions: 用户 implicit
+                val = this._tc.CheckAndConvert(val, ret, env.Symbols, r.Value.Span, "return");
                 return new BoundReturn(true, val, r.Span);
             }
             return new BoundReturn(false, new BoundLitNull(new Z42VoidType(), r.Span), r.Span);
@@ -528,12 +526,13 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
             Z42Type vt = this._varType(env, v, init);
             if (init != null && (!(v.Type is NamedType) || (v.Type as NamedType).Name != "var")) {
                 init = this._tc.ConvertInterfaceVariance(init, vt, env.Symbols);
-                this._tc.CheckImplicitConvert(init, vt, env.Symbols, v.Init.Span, "var-decl");
+                init = this._tc.CheckAndConvert(init, vt, env.Symbols, v.Init.Span, "var-decl");
+            } else if (init != null) {
+                init = this._tc.BoxIfNeeded(init, vt);
+                init = this._tc.ConvertIfNeeded(init, vt, env.Symbols);
             }
             if (isUsingRes) { this._tc.DefineUsingLocal(env, v.Name, vt, v.Span); }
             else { this._tc.DefineLocal(env, v.Name, vt, v.Span); }
-            init = this._tc.BoxIfNeeded(init, vt);   // add-primitive-value-boxing: 整数→object/接口 装箱
-            init = this._tc.ConvertIfNeeded(init, vt, env.Symbols);   // tighten-implicit-conversions: 拓宽表示转换插 ConvertInstr；add-user-conversions: 用户 implicit
             BoundVarDeclStmt bvd = new BoundVarDeclStmt(v.Name, vt, init, v.Span);
             if (v.IsConst) { this._bindLocalConst(v, env, bvd); }   // add-const-keyword：求值 + 登记 + 诊断
             // simplify-ref-parameters：无初始化器 → 登记。若随后被 `ref` 取址，`_bindRefArg`

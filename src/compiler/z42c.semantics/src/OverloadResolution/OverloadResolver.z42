@@ -36,6 +36,7 @@ public sealed class ArgShape {
 
 // 单个候选的映射结果：是否适用、是否需要默认值、是否 params 展开形态，以及每个实参映射到的形参类型。
 public sealed class MapResult {
+    internal MethodSymbol Candidate;
     public bool      Ok;
     public bool      NeedsDefaults;
     public bool      Expanded;
@@ -200,12 +201,18 @@ public sealed class OverloadResolver {
     // 择优：逐实参比较所映射形参的具体程度（同 `_betterAtPos`）；仍平手时，不需要默认值的胜，非展开形态胜。
     // 只在既有路径失败或会选错的地方调用（见 OverloadBinder / ConstructTyper 的调用点），今天能解析的调用不经过这里。
     public static MapResult Map(MethodSymbol m, ArgShape a, SymbolTable symbols) {
-        MapResult r = new MapResult(a.PosCount, a.NamedCount);
+        return OverloadResolver._mapInto(m, a, symbols, new MapResult(a.PosCount, a.NamedCount));
+    }
+
+    // 失败的候选可复用暂存区。成功路径会完整覆盖实参映射，状态位必须逐次重置。
+    private static MapResult _mapInto(MethodSymbol m, ArgShape a, SymbolTable symbols, MapResult r) {
+        r.NeedsDefaults = false;
+        r.Expanded = false;
         Z42FuncType sig = m.Signature;
         if (sig == null) { return r; }
         int pc = sig.ParamCount;
         int pf = sig.ParamsFrom;
-        bool[] filled = new bool[pc];
+        if ((pf < 0 || a.NamedCount > 0) && a.PosCount + a.NamedCount > pc) { return r; }
         int fixedCount = pf >= 0 ? pf : pc;
         int i = 0;
         while (i < a.PosCount) {
@@ -216,8 +223,8 @@ public sealed class OverloadResolver {
                 if (a.PosByRef[i]) {
                     if (!RefArgCheck.MatchesStorage(at, pt, false)) { return r; }
                 } else if (at != null && !OverloadResolver._assignable(at, pt, symbols, true)) { return r; }
-                r.PosParam[i] = pt; filled[i] = true;
-            } else if (pf >= 0) {
+                r.PosParam[i] = pt;
+            } else {
                 Z42ArrayType arr = sig.ParamTypes[pf] as Z42ArrayType;
                 if (arr == null) { return r; }
                 bool normal = a.PosCount == pc && i == pf && (at == null || OverloadResolver._assignable(at, arr, symbols, true));
@@ -227,17 +234,19 @@ public sealed class OverloadResolver {
                     if (at != null && !OverloadResolver._assignable(at, arr.Elem, symbols, !a.PosByRef[i])) { return r; }
                     r.PosParam[i] = arr.Elem; r.Expanded = true;
                 }
-                filled[pf] = true;
-            } else {
-                return r;   // 位置实参多于形参
             }
             i = i + 1;
         }
+        // 位置实参占据连续前缀，只有命名实参需要额外的占位表。
+        bool[] filled = null;
+        if (a.NamedCount > 0) {
+            if (!CallParams.CanName(m)) { return r; }
+            filled = new bool[pc];
+        }
         int j = 0;
         while (j < a.NamedCount) {
-            if (!CallParams.CanName(m)) { return r; }   // 无形参名（导入符号未带名）→ 命名实参不可映射
             int idx = CallParams.IndexOf(m, a.Names[j]);
-            if (idx < 0 || idx >= pc || filled[idx]) { return r; }
+            if (idx < a.PosCount || idx >= pc || filled[idx]) { return r; }
             if (sig.HasRefInfo() && sig.IsRefParam(idx)) { return r; }
             Z42Type npt = sig.ParamTypes[idx];
             Z42Type nat = a.NamedTypes[j];
@@ -245,15 +254,16 @@ public sealed class OverloadResolver {
             r.NamedParam[j] = npt; filled[idx] = true;
             j = j + 1;
         }
-        int q = 0;
+        int q = a.PosCount;
         while (q < pc) {
-            if (!filled[q]) {
+            if (filled == null || !filled[q]) {
                 if (q == pf) { r.Expanded = true; }
                 else if (OverloadResolver._hasDefault(m, q)) { r.NeedsDefaults = true; }
                 else { return r; }
             }
             q = q + 1;
         }
+        r.Candidate = m;
         r.Ok = true;
         return r;
     }
@@ -267,24 +277,30 @@ public sealed class OverloadResolver {
     }
 
     public static OverloadResult ResolveMapped(MethodSymbol[] cands, int n, ArgShape a, SymbolTable symbols) {
-        MethodSymbol[] app = new MethodSymbol[n];
-        MapResult[] maps = new MapResult[n];
+        MapResult scratch = null;
+        MapResult first = null;
+        MapResult[] maps = null;
         int ac = 0;
-        int i = 0;
-        while (i < n) {
-            MapResult mr = OverloadResolver.Map(cands[i], a, symbols);
-            if (mr.Ok) { app[ac] = cands[i]; maps[ac] = mr; ac = ac + 1; }
-            i = i + 1;
+        for (int i = 0; i < n; i++) {
+            if (scratch == null) { scratch = new MapResult(a.PosCount, a.NamedCount); }
+            if (!OverloadResolver._mapInto(cands[i], a, symbols, scratch).Ok) { continue; }
+            if (ac == 0) { first = scratch; }
+            else {
+                if (ac == 1) { maps = new MapResult[n]; maps[0] = first; }
+                maps[ac] = scratch;
+            }
+            ac++;
+            scratch = null;
         }
         if (ac == 0) { return OverloadResult.NoMatch; }
-        if (ac == 1) { return OverloadResult.Resolved(app[0]); }
+        if (ac == 1) { return OverloadResult.Resolved(first.Candidate); }
         int best = 0 - 1;
         int x = 0;
         while (x < ac) {
             bool dominates = true;
             int y = 0;
             while (y < ac) {
-                if (y != x && !OverloadResolver._mappedBetter(maps[x], maps[y], app[x], app[y], a, symbols)) { dominates = false; }
+                if (y != x && !OverloadResolver._mappedBetter(maps[x], maps[y], a, symbols)) { dominates = false; }
                 y = y + 1;
             }
             if (dominates) {
@@ -294,11 +310,11 @@ public sealed class OverloadResolver {
             x = x + 1;
         }
         if (best < 0) { return OverloadResult.Ambiguous; }
-        return OverloadResult.Resolved(app[best]);
+        return OverloadResult.Resolved(maps[best].Candidate);
     }
 
     // X 严格优于 Y：逐实参不差且至少一处更好；逐实参全平手时，看「不需要默认值」再看「非展开形态」。
-    private static bool _mappedBetter(MapResult x, MapResult y, MethodSymbol mx, MethodSymbol my, ArgShape a, SymbolTable symbols) {
+    private static bool _mappedBetter(MapResult x, MapResult y, ArgShape a, SymbolTable symbols) {
         bool strict = false;
         int i = 0;
         while (i < a.PosCount) {
@@ -315,8 +331,8 @@ public sealed class OverloadResolver {
             j = j + 1;
         }
         if (strict) { return true; }
-        if (mx.TypeParamCount == 0 && my.TypeParamCount > 0) { return true; }
-        if (mx.TypeParamCount > 0 && my.TypeParamCount == 0) { return false; }
+        if (x.Candidate.TypeParamCount == 0 && y.Candidate.TypeParamCount > 0) { return true; }
+        if (x.Candidate.TypeParamCount > 0 && y.Candidate.TypeParamCount == 0) { return false; }
         if (!x.NeedsDefaults && y.NeedsDefaults) { return true; }
         if (x.NeedsDefaults == y.NeedsDefaults && !x.Expanded && y.Expanded) { return true; }
         return false;

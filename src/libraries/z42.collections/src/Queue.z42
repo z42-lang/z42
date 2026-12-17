@@ -76,13 +76,7 @@ public class Queue<T> : IBasicCollection<T> {
     /// 快照数组，队首在前（FIFO 顺序）；不消耗队列。
     public T[] ToArray() {
         T[] result = new T[this.count];
-        int src = this.head;
-        int i = 0;
-        while (i < this.count) {
-            result[i] = this.items[src];
-            src = (src + 1) % this.capacity;
-            i = i + 1;
-        }
+        this.CopyToStart(result);
         return result;
     }
 
@@ -90,16 +84,18 @@ public class Queue<T> : IBasicCollection<T> {
     public void Grow() {
         int newCap = this.capacity * 2;
         T[] bigger = new T[newCap];
-        int i = 0;
-        int src = this.head;
-        while (i < this.count) {
-            bigger[i] = this.items[src];
-            src = (src + 1) % this.capacity;
-            i = i + 1;
-        }
+        this.CopyToStart(bigger);
         this.items = bigger;
         this.capacity = newCap;
         this.head = 0;
         this.tail = this.count;
+    }
+
+    // 队首至缓冲区末尾为第一段，绕回时从下标 0 复制余下的元素。
+    private void CopyToStart(T[] destination) {
+        int first = this.capacity - this.head;
+        if (first > this.count) { first = this.count; }
+        if (first > 0) { Array.CopyRange(this.items, this.head, destination, 0, first); }
+        if (first < this.count) { Array.CopyRange(this.items, 0, destination, first, this.count - first); }
     }
 }

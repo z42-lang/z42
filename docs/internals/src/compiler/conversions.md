@@ -14,7 +14,9 @@
 
 用户运算符查找先查源类，再查目标类。`OperatorMatch.Missing` 表示未命中，`Found(method, owner)` 同时保留方法和查找它的类。中间类型提示通过 `HasUserConversionVia` 直接使用已解析的类，避免同名类型遮蔽。
 
-赋值检查和重载解析用 `Conversion.ClassifyKind` 读取种类，`Conversion.IsImplicit` 将种类投影为布尔值。两者都省去构造 `ConvResult`。需要方法符号或所属类时用 `Conversion.Classify`。继承来的运算符保留方法，结果中的 `OwnerCt` 留空，由发射端按声明类限定。
+只检查类型的调用用 `Conversion.ClassifyKind` 读取种类，`Conversion.IsImplicit` 将种类投影为布尔值。显式类型的变量初始化、赋值和返回值还要生成绑定节点。`CheckAndConvert` 在同一表达式上复用 `Conversion.Plan` 的结果。联合 `ConversionPlan` 用 `Standard(kind)` 表示普通分类，用 `User(method, owner)` 保留运算符。继承来的运算符将 owner 留空，由发射端按声明类限定。
+
+诊断使用装箱前的表达式。若装箱已生成目标类型，则直接保留装箱节点。其余表达式按分类生成隐式运算符调用或数值表示转换。调用参数可能按擦除签名装箱，检查和降级的目标类型不同，因此仍分步处理。显式强转等需要完整结果的入口继续使用 `Conversion.Classify`。
 
 `Conversion.Classify` 的判定顺序（短路），镜像 `_isAssignable` 的分支序，保证与其布尔等价：
 
@@ -92,11 +94,11 @@
 
 ### 隐式上下文检查：`CheckImplicitConvert`（含常量在范围内例外）
 
-赋值 / return / 传参这些**隐式上下文**的检查经 `TypeChecker.CheckImplicitConvert(value, target, …)`——
+赋值 / return / 传参这些**隐式上下文**的检查由 `CheckImplicitConvert` 与 `CheckAndConvert` 共用的 `_checkImplicitKind` 完成——
 比纯类型 `_isAssignable` 多一层**表达式感知**：
 
 ```
-1. ConvResult.IsImplicitKind(Conversion.ClassifyKind(value.Type(), target, symbols))  → true（放行）
+1. ConvResult.IsImplicitKind(kind)  → true（放行）
 2. ExplicitNumeric ∧ 目标整数/char ∧ value 是编译期常量整数且在目标范围内 → true
       （C# 常量在范围内例外：`byte b = 48;` ✓，`byte b = 300;` ✗）
 3. 存在显式转换（kind != ConvKind.None）→ 报 E0439「cannot implicitly convert 'X' to 'Y';
@@ -162,7 +164,7 @@
 | 解析 | `MemberParser._parseMemberBody` | `implicit/explicit operator Target(Source s)` → 方法 `op_Implicit`/`op_Explicit`（静态、单参、返回=Target） |
 | `(T)x` 消歧 | `ExprParser._castOperandStart` | `(Ident)operand`（operand 起于标识符/字面量/new）解析为 `CastExpr`；`(a)-b`/`(f)(x)` 仍按二元/调用 |
 | 分类 | `Conversion._classifyUser` / `_findConvIn` | `SearchOperators` 时在源类与目标类的 `Methods` 上找 op_Implicit/op_Explicit（精确匹配源类型和目标类型），返回 `OperatorMatch` |
-| lowering（隐式） | `TypeChecker.ConvertIfNeeded(_,_,syms)` | UserImplicit → `_lowerUserConv` 包成静态 `BoundCall`（op_Implicit）；已过 `CheckImplicitConvert`（UserImplicit 在 `ImplicitOk` 白名单） |
+| lowering（隐式） | `CheckAndConvert` / `ConvertIfNeeded` | 对隐式用户运算符用 `_lowerOperator` 生成静态 `BoundCall`，保留方法签名和所属类 |
 | lowering（显式） | `TypeOpTyper._bindCastExpr` | UserImplicit/UserExplicit → `BoundCall`；数值/引用 cast 仍 `BoundConvert` |
 | 无格式 bump | — | 全部复用既有 Call opcode（同 `op_Add` 脱糖），无新 IR、不 bump zbc/zpkg |
 

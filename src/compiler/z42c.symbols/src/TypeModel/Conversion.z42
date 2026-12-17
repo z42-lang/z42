@@ -1,5 +1,5 @@
 // 类型转换分类。内建规则先给出 ConversionPath，未命中时再查用户运算符。
-// 赋值检查和重载解析只请求转换种类，降级用户运算符时才需要完整 ConvResult。
+// 重载解析只请求种类；赋值检查和降级通过 ConversionPlan 共享一次分类。
 namespace Z42.Symbols;
 
 // 转换种类常量（写成 static class + int；同 TokenKind / DiagnosticCodes）。
@@ -63,20 +63,39 @@ internal union OperatorMatch {
     Found(MethodSymbol method, Z42ClassType owner)
 }
 
+// 检查和降级同一表达式时保留运算符，普通转换只需种类。
+public union ConversionPlan {
+    Standard(int kind),
+    User(MethodSymbol method, Z42ClassType owner)
+}
+
 public static class Conversion {
-    // 内建规则优先，包括需要显式转换的情况。
-    public static ConvResult Classify(Z42Type from, Z42Type to, SymbolTable symbols) {
+    public static ConversionPlan Plan(Z42Type from, Z42Type to, SymbolTable symbols) {
         var path = Conversion._classifyBuiltin(from, to, symbols);
-        if (path is ConversionPath.Builtin(kind)) { return new ConvResult(kind); }
+        if (path is ConversionPath.Builtin(kind)) { return .Standard(kind); }
         var match = Conversion._classifyUser(from, to, symbols);
         if (match is OperatorMatch.Found(method, owner)) {
-            var result = new ConvResult(Conversion._operatorKind(method));
-            result.Method = method;
             // 继承的转换由发射端按声明类短名限定。
-            if (owner.Name() == method.ContainingTypeName) { result.OwnerCt = owner; }
-            return result;
+            return .User(method, owner.Name() == method.ContainingTypeName ? owner : null);
         }
-        return new ConvResult(ConvKind.None);
+        return .Standard(ConvKind.None);
+    }
+
+    public static int PlanKind(ConversionPlan plan) {
+        return plan switch {
+            .Standard(kind) => kind,
+            .User(method, _) => Conversion._operatorKind(method),
+        };
+    }
+
+    public static ConvResult Classify(Z42Type from, Z42Type to, SymbolTable symbols) {
+        var plan = Conversion.Plan(from, to, symbols);
+        var result = new ConvResult(Conversion.PlanKind(plan));
+        if (plan is ConversionPlan.User(method, owner)) {
+            result.Method = method;
+            result.OwnerCt = owner;
+        }
+        return result;
     }
 
     // 仅消费种类时，内建转换无需分配 ConvResult。显式内建转换也会终止查找。
