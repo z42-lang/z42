@@ -75,3 +75,23 @@ void Main() {
     string[] args = Environment.GetCommandLineArgs();
     measure(args.Length > 0 ? int.Parse(args[0]) : 4, args.Length > 1 ? int.Parse(args[1]) : 0);
 }
+
+[Benchmark]
+void bench_conversion_kind(Bencher b) {
+    var symbols = new SymbolTable();
+    var number = Z42ClassType.Builtin("int");
+    var wide = Z42ClassType.Builtin("long");
+    var source = new Z42ClassType("Source", false, "");
+    var target = new Z42ClassType("Target", false, "");
+    symbols.ClassesByFqn.Put("Source", source);
+    symbols.ClassesByFqn.Put("Target", target);
+    symbols.InternAllTypes();
+    symbols.BindTypeRefs();
+    var sig = new Z42FuncType(new Z42Type[]{ source }, 1, target);
+    target.Methods.Put("op_Implicit", new MethodSymbol("op_Implicit", "public", sig, true, "Target", false, null));
+    b.iter(() => {
+        GC.KeepAlive(Conversion.ClassifyKind(number, wide, symbols));
+        GC.KeepAlive(Conversion.ClassifyKind(source, target, symbols));
+        GC.KeepAlive(Conversion.ClassifyKind(target, source, symbols));
+    });
+}

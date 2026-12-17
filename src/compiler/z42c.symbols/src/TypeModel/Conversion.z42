@@ -1,5 +1,5 @@
 // 类型转换分类。内建规则先给出 ConversionPath，未命中时再查用户运算符。
-// 可赋值性检查只请求布尔结果；诊断和调用降级需要完整 ConvResult。
+// 赋值检查和重载解析只请求转换种类，降级用户运算符时才需要完整 ConvResult。
 namespace Z42.Symbols;
 
 // 转换种类常量（写成 static class + int；同 TokenKind / DiagnosticCodes）。
@@ -39,7 +39,7 @@ public sealed class ConvResult {
 
     public bool ImplicitOk() { return ConvResult.IsImplicitKind(this.Kind); }
 
-    internal static bool IsImplicitKind(int k) {
+    public static bool IsImplicitKind(int k) {
         if (k == ConvKind.Absorb)          { return true; }
         if (k == ConvKind.GenericErase)    { return true; }
         if (k == ConvKind.Identity)        { return true; }
@@ -57,54 +57,64 @@ internal union ConversionPath {
     Builtin(int kind)
 }
 
+// 查找失败无需结果对象。命中时保留实际查找的类，以区分本类声明与继承的运算符。
+internal union OperatorMatch {
+    Missing,
+    Found(MethodSymbol method, Z42ClassType owner)
+}
+
 public static class Conversion {
     // 内建规则优先，包括需要显式转换的情况。
     public static ConvResult Classify(Z42Type from, Z42Type to, SymbolTable symbols) {
         var path = Conversion._classifyBuiltin(from, to, symbols);
         if (path is ConversionPath.Builtin(kind)) { return new ConvResult(kind); }
-        return Conversion._classifyUser(from, to, symbols);
+        var match = Conversion._classifyUser(from, to, symbols);
+        if (match is OperatorMatch.Found(method, owner)) {
+            var result = new ConvResult(Conversion._operatorKind(method));
+            result.Method = method;
+            // 继承的转换由发射端按声明类短名限定。
+            if (owner.Name() == method.ContainingTypeName) { result.OwnerCt = owner; }
+            return result;
+        }
+        return new ConvResult(ConvKind.None);
     }
 
-    // 仅判可赋值性时，内建转换无需分配 ConvResult。
-    public static bool IsImplicit(Z42Type from, Z42Type to, SymbolTable symbols) {
+    // 仅消费种类时，内建转换无需分配 ConvResult。显式内建转换也会终止查找。
+    public static int ClassifyKind(Z42Type from, Z42Type to, SymbolTable symbols) {
         var path = Conversion._classifyBuiltin(from, to, symbols);
-        if (path is ConversionPath.Builtin(kind)) { return ConvResult.IsImplicitKind(kind); }
-        return Conversion._classifyUser(from, to, symbols).ImplicitOk();
+        if (path is ConversionPath.Builtin(kind)) { return kind; }
+        return Conversion._classifyUser(from, to, symbols) switch {
+            .Found(method, _) => Conversion._operatorKind(method),
+            .Missing => ConvKind.None,
+        };
     }
 
-    // add-user-conversions：用户自定义转换查找（精确 (源,目标) 匹配，Decision 5）。在 from 类与 to 类上
-    // 找静态 op_Implicit / op_Explicit（单参、参数类型==from、返回类型==to）。命中返回带 Method 的 ConvResult。
-    // ② 保证同 (源,目标) 至多一个转换运算符，故命中唯一、无 first-wins 非确定性（加载顺序确定性规则）。
-    public static ConvResult _classifyUser(Z42Type from, Z42Type to, SymbolTable symbols) {
-        if (from == null || to == null || symbols == null) { return new ConvResult(ConvKind.None); }
-        ConvResult r = Conversion._findConvOn(from.Name(), from, to, symbols);
-        if (r.Kind != ConvKind.None) { return r; }
-        return Conversion._findConvOn(to.Name(), from, to, symbols);
+    public static bool IsImplicit(Z42Type from, Z42Type to, SymbolTable symbols) {
+        return ConvResult.IsImplicitKind(Conversion.ClassifyKind(from, to, symbols));
     }
 
-    // 中间类型 B **已是对象**时用（`TypeChecker._suggestVia` 从类表里逐个取出）：B 那一侧直接查对象，
-    // 不拿 `B.Name()`（短名）回 `GetClass` —— 那会按调用点作用域再解析一遍：查不到就落进裸名回落
-    // （z42.io 实测 3614 次，A5b-2c 的头号阻塞），本地有同短名类时还会查错类。
-    public static ConvResult _classifyUserToCt(Z42Type from, Z42ClassType to, SymbolTable symbols) {
-        if (from == null || to == null || symbols == null) { return new ConvResult(ConvKind.None); }
-        ConvResult r = Conversion._findConvOn(from.Name(), from, to, symbols);
-        if (r.Kind != ConvKind.None) { return r; }
-        return Conversion._findConvIn(to, from, to);
-    }
-    public static ConvResult _classifyUserFromCt(Z42ClassType from, Z42Type to, SymbolTable symbols) {
-        if (from == null || to == null || symbols == null) { return new ConvResult(ConvKind.None); }
-        ConvResult r = Conversion._findConvIn(from, from, to);
-        if (r.Kind != ConvKind.None) { return r; }
-        return Conversion._findConvOn(to.Name(), from, to, symbols);
+    private static int _operatorKind(MethodSymbol method) {
+        return method.Name == "op_Implicit" ? ConvKind.UserImplicit : ConvKind.UserExplicit;
     }
 
-    private static ConvResult _findConvOn(string clsName, Z42Type from, Z42Type to, SymbolTable symbols) {
-        if (!symbols.HasClass(clsName)) { return new ConvResult(ConvKind.None); }
-        return Conversion._findConvIn(symbols.GetClass(clsName), from, to);
+    // 先查源类型，再查目标类型。中间类型提示已拿到确切的类，不能按短名重新解析。
+    private static OperatorMatch _classifyUser(Z42Type from, Z42Type to, SymbolTable symbols,
+        Z42ClassType source = null, Z42ClassType target = null) {
+        if (from == null || to == null || symbols == null) { return .Missing; }
+        if (source == null) { source = symbols.GetClass(from.Name()); }
+        var first = Conversion._findConvIn(source, from, to);
+        if (first is OperatorMatch.Found(_, _)) { return first; }
+        if (target == null) { target = symbols.GetClass(to.Name()); }
+        return Conversion._findConvIn(target, from, to);
     }
 
-    private static ConvResult _findConvIn(Z42ClassType ct, Z42Type from, Z42Type to) {
-        if (ct == null) { return new ConvResult(ConvKind.None); }
+    public static bool HasUserConversionVia(Z42Type from, Z42ClassType via, Z42Type to, SymbolTable symbols) {
+        return Conversion._classifyUser(from, via, symbols, null, via) is OperatorMatch.Found(_, _)
+            && Conversion._classifyUser(via, to, symbols, via) is OperatorMatch.Found(_, _);
+    }
+
+    private static OperatorMatch _findConvIn(Z42ClassType ct, Z42Type from, Z42Type to) {
+        if (ct == null) { return .Missing; }
         string fromC = from.CanonName();
         string toC = to.CanonName();
         int cap = ct.Methods.Capacity();   // perf-compiler-lookup-tables：槽位直扫（同 Keys() 序），免分配
@@ -118,18 +128,12 @@ public static class Conversion {
                     && ms.Signature.ParamCount == 1
                     && ms.Signature.ParamTypes[0].CanonName() == fromC
                     && ms.Signature.Ret.CanonName() == toC) {
-                    int kind = ConvKind.UserExplicit;
-                    if (ms.Name == "op_Implicit") { kind = ConvKind.UserImplicit; }
-                    ConvResult res = new ConvResult(kind);
-                    res.Method = ms;
-                    // 继承来的转换（声明在基类）：ct 不是声明类 ⇒ 不给类型对象，发射端回落按短名限定。
-                    if (ct.Name() == ms.ContainingTypeName) { res.OwnerCt = ct; }
-                    return res;
+                    return .Found(ms, ct);
                 }
             }
             i = i + 1;
         }
-        return new ConvResult(ConvKind.None);
+        return .Missing;
     }
 
     // 内建转换分类。错误吸收、联合、泛型擦除和枚举规则优先于数值矩阵。

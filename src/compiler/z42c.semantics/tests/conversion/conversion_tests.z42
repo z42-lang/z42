@@ -26,7 +26,9 @@ void test_implicit_query_matches_full_classification() {
         for (int j = 0; j < names.Length; j = j + 1) {
             var from = Z42ClassType.Builtin(names[i]);
             var to = Z42ClassType.Builtin(names[j]);
-            Assert.Equal(Conversion.Classify(from, to, symbols).ImplicitOk(), Conversion.IsImplicit(from, to, symbols));
+            var full = Conversion.Classify(from, to, symbols);
+            Assert.Equal(full.Kind, Conversion.ClassifyKind(from, to, symbols));
+            Assert.Equal(full.ImplicitOk(), Conversion.IsImplicit(from, to, symbols));
         }
     }
 }
@@ -268,4 +270,34 @@ void test_intermediate_type_diagnostic() {
                + "C Use(A a) { return (C)a; }";
     Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
     Assert.Contains("through 'B'", SemanticDump.FirstErrorMessage(src));
+}
+
+[Test]
+void test_operator_lookup_projects_kind_and_preserves_declaring_type() {
+    var symbols = new SymbolTable();
+    var source = new Z42ClassType("Source", false, "");
+    var target = new Z42ClassType("Target", false, "");
+    symbols.ClassesByFqn.Put("Source", source);
+    symbols.ClassesByFqn.Put("Target", target);
+    symbols.InternAllTypes();
+    symbols.BindTypeRefs();
+    Assert.Equal(ConvKind.None, Conversion.ClassifyKind(source, target, symbols));
+    Assert.Null(Conversion.Classify(source, target, symbols).Method);
+
+    var sig = new Z42FuncType(new Z42Type[]{ source }, 1, target);
+    var op = new MethodSymbol("op_Implicit", "public", sig, true, "Target", false, null);
+    target.Methods.Put("op_Implicit", op);
+    Assert.Equal(ConvKind.UserImplicit, Conversion.ClassifyKind(source, target, symbols));
+    Assert.True(Conversion.IsImplicit(source, target, symbols));
+    var full = Conversion.Classify(source, target, symbols);
+    Assert.True(full.Method == op);
+    Assert.True(full.OwnerCt == target);
+
+    var inherited = new MethodSymbol("op_Explicit", "public", sig, true, "Base", false, null);
+    source.Methods.Put("op_Explicit", inherited);
+    Assert.Equal(ConvKind.UserExplicit, Conversion.ClassifyKind(source, target, symbols));
+    Assert.False(Conversion.IsImplicit(source, target, symbols));
+    var first = Conversion.Classify(source, target, symbols);
+    Assert.True(first.Method == inherited);
+    Assert.Null(first.OwnerCt);
 }

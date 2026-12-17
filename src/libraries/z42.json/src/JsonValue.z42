@@ -241,6 +241,13 @@ public class JsonValue {
         return this._slotOf(key);
     }
 
+    // 路径扫描器只保留键的区间。非对象无需截取键，命中时直接按槽读取。
+    internal JsonValue LookupKeySlice(string text, int start, int length) {
+        if (this._kind != 6) { return null; }
+        int slot = this._slotOf(text.Substring(start, length));
+        return slot < 0 ? null : this._objectValues[slot];
+    }
+
     // Slot of `key` in the object arrays, or -1. Linear scan up to 8 keys,
     // one dictionary probe above.
     private int _slotOf(string key) {

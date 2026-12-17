@@ -147,3 +147,21 @@ void large_decimal_index_is_out_of_range() {
     Assert.Null(JsonPath.Select(root, "$.api.users[99999999999999999999999]"));
     Assert.Equal("bob", JsonPath.Select(root, "$.api.users[00000000000000000000001].name").Expect("index 1 exists").AsString());
 }
+
+[Test]
+void test_bracket_segments_keep_keys_distinct_from_indices() {
+    var root = JsonValue.Parse("{\"\":{\"0\":[{\"*\":42}]}}");
+    var found = JsonPath.Select(root, "$[''][\"0\"][00]['*']");
+    Assert.Equal(42L, found.Expect("quoted literal keys").AsLong());
+    Assert.Null(JsonPath.Select(root, "$[''][0]"));
+    Assert.Null(JsonPath.Select(root, "$['']['0']['0']"));
+}
+
+[Test]
+void test_overflow_consumes_digits_and_validates_suffix() {
+    var root = _sample();
+    Assert.Null(JsonPath.Select(root, "$.api.users[2147483647]"));
+    Assert.Null(JsonPath.Select(root, "$.api.users[4294967296].name"));
+    Assert.Throws("JsonException", () => JsonPath.Select(root, "$.api.users[4294967296x]"));
+    Assert.Throws("JsonException", () => JsonPath.Select(root, "$.api.users[4294967296]['bad'"));
+}

@@ -62,3 +62,13 @@ void bench_parse_scalar_access() {
     long n = v.AsLong();
     GC.KeepAlive(n);
 }
+
+[Benchmark]
+void bench_json_path_segments(Bencher b) {
+    var root = JsonValue.Parse("{\"a\":[{\"b\":1}]}");
+    b.iter(() => {
+        GC.KeepAlive(JsonPath.Select(root, "$.a[0].b"));
+        GC.KeepAlive(JsonPath.Select(root, "$['a'][0]['b']"));
+        GC.KeepAlive(JsonPath.Select(root, "$.missing.a.b[10].c"));
+    });
+}

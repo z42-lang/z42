@@ -1,5 +1,10 @@
 namespace Std.Json;
 
+internal union BracketSegment {
+    Key(int start, int end),
+    Index(int index, int next),
+    OutOfRange(int next)
+}
 
 /// 单值 JSONPath 子集：按路径在 JSON 值树中取单个值。
 ///
@@ -13,110 +18,92 @@ namespace Std.Json;
 /// `JsonException`。对于非空根值，即使前面的路径走不通，也会检查剩余路径的语法。
 public static class JsonPath {
 
-    [Suppress("style.fnLinesHard", "79 body lines；拆分见 code-organization.md")]
-    /// 按 `path` 遍历 `root`，返回路径上的值；路径走不通（键缺失、下标越界、kind 不符）返回 null。
+    /// 路径走不通时返回 null，仍校验后续段的语法。
     public static JsonValue? Select(JsonValue root, string path) {
-        if (root == null) return null;
+        if (root == null) { return null; }
         JsonValue cur = root;
         int n = path.Length;
-        int i = 0;
-        // Skip leading "$" anchor.
-        if (i < n && path.CharAt(i) == '$') { i = i + 1; }
+        int i = n > 0 && path.CharAt(0) == '$' ? 1 : 0;
         while (i < n) {
             char c = path.CharAt(i);
+            if (c == ' ' || c == '\t') { i++; continue; }
             if (c == '.') {
-                // .name
-                i = i + 1;
+                i++;
                 int start = i;
                 while (i < n) {
-                    char nc = path.CharAt(i);
-                    if (nc == '.' || nc == '[') break;
-                    i = i + 1;
+                    char next = path.CharAt(i);
+                    if (next == '.' || next == '[') { break; }
+                    i++;
                 }
                 if (i == start) {
                     throw new JsonException("JsonPath: empty segment after '.' at pos " + Int32.ToString(start));
                 }
-                string key = path.Substring(start, i - start);
-                // Reject the JSONPath wildcard `*` (and recursive descent
-                // sentinel) explicitly so callers don't silently get null
-                // when they meant "all children". Both features are out of
-                // scope for v0 — surface the missing capability loudly.
-                if (key == "*") {
-                    throw new JsonException(
-                        "JsonPath: wildcard `*` not supported (v0 selects a single value) at pos "
+                if (i == start + 1 && path.CharAt(start) == '*') {
+                    throw new JsonException("JsonPath: wildcard `*` not supported (v0 selects a single value) at pos "
                         + Int32.ToString(start));
                 }
-                cur = _stepObject(cur, key);
+                cur = cur == null ? null : cur.LookupKeySlice(path, start, i - start);
             } else if (c == '[') {
-                // [N] or ["name"]
-                i = i + 1;
-                if (i >= n) {
-                    throw new JsonException("JsonPath: unterminated '['");
+                switch (JsonPath._readBracket(path, i + 1)) {
+                    case BracketSegment.Key(start, stop):
+                        cur = cur == null ? null : cur.LookupKeySlice(path, start, stop - start);
+                        i = stop + 2;  // 跳过结束引号和右方括号。
+                        break;
+                    case BracketSegment.Index(index, after):
+                        cur = cur != null && cur.IsArray() && index < cur._arrayCount ? cur._arrayItems[index] : null;
+                        i = after;
+                        break;
+                    case BracketSegment.OutOfRange(end):
+                        cur = null;
+                        i = end;
+                        break;
                 }
-                char first = path.CharAt(i);
-                if (first == '"' || first == '\'') {
-                    // ["name"] form — find matching close quote
-                    char quote = first;
-                    i = i + 1;
-                    int kstart = i;
-                    while (i < n && path.CharAt(i) != quote) {
-                        i = i + 1;
-                    }
-                    if (i >= n) {
-                        throw new JsonException("JsonPath: unterminated quoted key in '['");
-                    }
-                    string key = path.Substring(kstart, i - kstart);
-                    i = i + 1;   // skip closing quote
-                    if (i >= n || path.CharAt(i) != ']') {
-                        throw new JsonException("JsonPath: expected ']' after quoted key at pos " + Int32.ToString(i));
-                    }
-                    i = i + 1;
-                    cur = _stepObject(cur, key);
-                } else {
-                    // [N] form
-                    int kstart = i;
-                    while (i < n) {
-                        char nc = path.CharAt(i);
-                        if (nc < '0' || nc > '9') break;
-                        i = i + 1;
-                    }
-                    if (i == kstart) {
-                        throw new JsonException("JsonPath: expected digit or quote after '[' at pos " + Int32.ToString(kstart));
-                    }
-                    if (i >= n || path.CharAt(i) != ']') {
-                        throw new JsonException("JsonPath: expected ']' after index at pos " + Int32.ToString(i));
-                    }
-                    string idxStr = path.Substring(kstart, i - kstart);
-                    i = i + 1;
-                    int idx = 0;
-                    cur = Int32.TryParse(idxStr, ref idx) ? _stepArray(cur, idx) : null;
-                }
-            } else if (c == ' ' || c == '\t') {
-                // tolerate whitespace between segments
-                i = i + 1;
             } else {
-                throw new JsonException(
-                    "JsonPath: unexpected character '" + c.ToString()
-                    + "' at pos " + Int32.ToString(i)
-                    + " (expected '.', '[', or end)");
+                throw new JsonException("JsonPath: unexpected character '" + c.ToString()
+                    + "' at pos " + Int32.ToString(i) + " (expected '.', '[', or end)");
             }
         }
         return cur;
     }
 
-    // ── Internals ────────────────────────────────────────────────────────────
+    private static BracketSegment _readBracket(string path, int i) {
+        int n = path.Length;
+        if (i >= n) { throw new JsonException("JsonPath: unterminated '['"); }
+        char first = path.CharAt(i);
+        if (first == '"' || first == '\'') {
+            i++;
+            int start = i;
+            while (i < n && path.CharAt(i) != first) { i++; }
+            if (i >= n) { throw new JsonException("JsonPath: unterminated quoted key in '['"); }
+            int close = i + 1;
+            if (close >= n || path.CharAt(close) != ']') {
+                throw new JsonException("JsonPath: expected ']' after quoted key at pos " + Int32.ToString(close));
+            }
+            return .Key(start, i);
+        }
 
-    static JsonValue _stepObject(JsonValue v, string key) {
-        if (v == null) return null;
-        if (!v.IsObject()) return null;
-        if (!v.ContainsKey(key)) return null;
-        return v.Get(key);
-    }
-
-    static JsonValue _stepArray(JsonValue v, int idx) {
-        if (v == null) return null;
-        if (!v.IsArray()) return null;
-        if (idx < 0 || idx >= v.Length()) return null;
-        return v.At(idx);
+        if (first < '0' || first > '9') {
+            throw new JsonException("JsonPath: expected digit or quote after '[' at pos " + Int32.ToString(i));
+        }
+        int index = (int)first - 48;
+        i++;
+        bool overflow = false;
+        while (i < n) {
+            char c = path.CharAt(i);
+            if (c < '0' || c > '9') { break; }
+            int digit = (int)c - 48;
+            // 溢出后仍要读到闭括号，避免掩盖后续语法错误。
+            if (!overflow) {
+                if (index > (Int32.MaxValue - digit) / 10) { overflow = true; }
+                else { index = index * 10 + digit; }
+            }
+            i++;
+        }
+        if (i >= n || path.CharAt(i) != ']') {
+            throw new JsonException("JsonPath: expected ']' after index at pos " + Int32.ToString(i));
+        }
+        i++;
+        if (overflow) { return .OutOfRange(i); }
+        return .Index(index, i);
     }
 }
