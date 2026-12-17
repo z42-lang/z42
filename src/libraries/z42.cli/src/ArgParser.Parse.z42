@@ -186,7 +186,7 @@ public partial class ArgParser {
         string name = "";
         string value = "";
         bool hasValue = false;
-        int eq = this.IndexOf(a, '=');
+        int eq = a.IndexOf('=');
         if (eq >= 0) {
             name  = a.Substring(2, eq - 2);
             value = a.Substring(eq + 1, a.Length - eq - 1);

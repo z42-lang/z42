@@ -10,8 +10,9 @@ public partial class Command {
     // 本命令的全部参数（字段在前、声明序；再接 AddOption / AddArgument 的调用序）。字段来源的对象
     // 每次现造（默认值 = 字段当前值），挂上的对象是同一个实例。
     private _CmdParams _params() {
-        _CmdParams ps = new _CmdParams();
         FieldInfo[] fs = this.GetType().GetFields();
+        // 每个字段至多声明一个参数。按上界预分配，避免每追加一项都复制整张表。
+        _CmdParams ps = new _CmdParams(fs.Length + this._cmdOptionCount, fs.Length + this._cmdArgumentCount);
         int i = 0;
         while (i < fs.Length) {
             FieldInfo f = fs[i];
@@ -22,13 +23,13 @@ public partial class Command {
                 throw new CliException("command '" + this._cmdName + "', field '" + f.Name +
                     "': [Option] and [Argument] are mutually exclusive");
             }
-            if (oa != null) { ps.AddOption(_CmdParams.OptionOf(f, (OptionAttribute)oa, this), f, true); }
-            if (aa != null) { ps.AddArgument(_CmdParams.ArgumentOf(f, (ArgumentAttribute)aa, this), f, true); }
+            if (oa != null) { ps.AddOption(_CmdParams.OptionOf(f, (OptionAttribute)oa, this), f); }
+            if (aa != null) { ps.AddArgument(_CmdParams.ArgumentOf(f, (ArgumentAttribute)aa, this), f); }
         }
         int k = 0;
-        while (k < this._cmdOptionCount) { ps.AddOption(this._cmdOptions[k], null, false); k = k + 1; }
+        while (k < this._cmdOptionCount) { ps.AddOption(this._cmdOptions[k], null); k = k + 1; }
         int m = 0;
-        while (m < this._cmdArgumentCount) { ps.AddArgument(this._cmdArguments[m], null, false); m = m + 1; }
+        while (m < this._cmdArgumentCount) { ps.AddArgument(this._cmdArguments[m], null); m = m + 1; }
         return ps;
     }
 
@@ -78,58 +79,32 @@ public partial class Command {
 }
 
 // 一个命令的参数表（`Command._params` 的结果）：option / argument 对象 + 各自来源字段
-// （`*FromField[i]` 为 false = AddOption / AddArgument 挂上的，无来源字段）。
+// （`*Fields[i]` 为 null = AddOption / AddArgument 挂上的，无来源字段）。
 internal class _CmdParams {
     internal Option[] Options;
     internal FieldInfo[] OptionFields;
-    internal bool[] OptionFromField;
     internal int OptionCount;
     internal Argument[] Arguments;
     internal FieldInfo[] ArgumentFields;
-    internal bool[] ArgumentFromField;
     internal int ArgumentCount;
 
-    internal _CmdParams() {
-        this.Options = new Option[0];
-        this.OptionFields = new FieldInfo[0];
-        this.OptionFromField = new bool[0];
-        this.OptionCount = 0;
-        this.Arguments = new Argument[0];
-        this.ArgumentFields = new FieldInfo[0];
-        this.ArgumentFromField = new bool[0];
-        this.ArgumentCount = 0;
+    internal _CmdParams(int options, int arguments) {
+        this.Options = new Option[options];
+        this.OptionFields = new FieldInfo[options];
+        this.Arguments = new Argument[arguments];
+        this.ArgumentFields = new FieldInfo[arguments];
     }
 
-    internal void AddOption(Option o, FieldInfo f, bool fromField) {
-        int n = this.OptionCount;
-        Option[] go = new Option[n + 1];
-        FieldInfo[] gf = new FieldInfo[n + 1];
-        bool[] gb = new bool[n + 1];
-        int i = 0;
-        while (i < n) { go[i] = this.Options[i]; gf[i] = this.OptionFields[i]; gb[i] = this.OptionFromField[i]; i = i + 1; }
-        go[n] = o;
-        if (fromField) { gf[n] = f; }
-        gb[n] = fromField;
-        this.Options = go;
-        this.OptionFields = gf;
-        this.OptionFromField = gb;
-        this.OptionCount = n + 1;
+    internal void AddOption(Option option, FieldInfo field) {
+        this.Options[this.OptionCount] = option;
+        this.OptionFields[this.OptionCount] = field;
+        this.OptionCount = this.OptionCount + 1;
     }
 
-    internal void AddArgument(Argument a, FieldInfo f, bool fromField) {
-        int n = this.ArgumentCount;
-        Argument[] ga = new Argument[n + 1];
-        FieldInfo[] gf = new FieldInfo[n + 1];
-        bool[] gb = new bool[n + 1];
-        int i = 0;
-        while (i < n) { ga[i] = this.Arguments[i]; gf[i] = this.ArgumentFields[i]; gb[i] = this.ArgumentFromField[i]; i = i + 1; }
-        ga[n] = a;
-        if (fromField) { gf[n] = f; }
-        gb[n] = fromField;
-        this.Arguments = ga;
-        this.ArgumentFields = gf;
-        this.ArgumentFromField = gb;
-        this.ArgumentCount = n + 1;
+    internal void AddArgument(Argument argument, FieldInfo field) {
+        this.Arguments[this.ArgumentCount] = argument;
+        this.ArgumentFields[this.ArgumentCount] = field;
+        this.ArgumentCount = this.ArgumentCount + 1;
     }
 
     // 字段 + `[Option]` → Option（名字缺省 = 字段名 kebab-case，默认值 = 字段当前值）。

@@ -10,6 +10,10 @@
 
 ## 分类器的判定顺序
 
+`_classifyBuiltin` 返回内部联合 `ConversionPath`。命中内建规则时，`Builtin(kind)` 携带转换种类，包括显式转换。只有 `SearchOperators` 才继续查找用户转换运算符。这样，显式内建转换也能阻止回退。
+
+只需判断可赋值性的路径调用 `Conversion.IsImplicit`，内建命中时直接判断种类，省去构造 `ConvResult`。需要方法符号、所属类或诊断信息时仍用 `Conversion.Classify`。两条路径共用同一份隐式转换规则。
+
 `Conversion.Classify` 的判定顺序（短路），镜像 `_isAssignable` 的分支序，保证与其布尔等价：
 
 ```
