@@ -260,7 +260,7 @@ pub(crate) unsafe fn exec_instr(
                     }
                     if !vs.ic_ptr.is_null() {
                         if let Some(fn_id) = unsafe {
-                            fast_mem::try_inline_vcall_ic(&engine.services.layout, ov, vs.ic_ptr)
+                            z42_abi::layout::try_inline_vcall_ic(&engine.services.layout, ov, vs.ic_ptr)
                         } {
                             if let Some(target_plan) =
                                 unsafe { engine.plan_by_fn_id(thread, module, fn_id) }

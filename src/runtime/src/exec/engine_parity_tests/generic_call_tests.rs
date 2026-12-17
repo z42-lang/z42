@@ -832,3 +832,47 @@ fn method_object_sites_rebind_on_every_native_activation() {
         }
     }
 }
+
+#[test]
+fn compiled_virtual_target_reuses_cache_without_reentering_core_dispatch() {
+    use crate::exec::services::dispatch_vcall_slow_hits;
+    use crate::object::tokens::{alloc_type_id_block, TypeId};
+    use crate::object::{NativeData, TypeDesc};
+
+    let site = Instruction::VCall(Box::new(VCallInsn {
+        dst: 1,
+        obj: 0,
+        method: "Echo".into(),
+        args: Box::new([1]),
+        method_type_args: Box::default(),
+    }));
+    let module = module_of(vec![
+        func("Box.Echo", 2, false, vec![], Some(1)),
+        func("Call", 2, true, vec![site], Some(1)),
+    ]);
+    let vm = VmContext::new();
+    install(&vm, &module, default_config()).unwrap();
+    assert!(resolve_id(&vm, 0) && resolve_id(&vm, 1));
+    let td = std::sync::Arc::new(TypeDesc {
+        id: TypeId(alloc_type_id_block(1)),
+        name: "Box".into(),
+        class_flags: 0,
+        visibility: 0,
+        base_name: None,
+        fields: Vec::new(),
+        field_index: Default::default(),
+        vtable: vec![("Echo".into(), "Box.Echo".into())],
+        vtable_index: [("Echo".into(), 0)].into_iter().collect(),
+        cold: None,
+    });
+    let object = vm.heap().alloc_object(td, Vec::new(), NativeData::None);
+    let call = |receiver, arg| call_fn(&vm, &module, &module.functions[1], &[receiver, arg]).unwrap();
+    let cold = dispatch_vcall_slow_hits();
+    assert!(matches!(call(object, Value::Null), ExecOutcome::Returned(Some(Value::Null))));
+    let warm = dispatch_vcall_slow_hits();
+    assert_eq!(warm, cold + 1);
+    assert!(matches!(call(object, Value::I64(42)), ExecOutcome::Returned(Some(Value::I64(42)))));
+    assert_eq!(dispatch_vcall_slow_hits(), warm);
+    assert!(matches!(call(Value::Null, Value::Null), ExecOutcome::Thrown(_)));
+    assert_eq!(dispatch_vcall_slow_hits(), warm + 1);
+}

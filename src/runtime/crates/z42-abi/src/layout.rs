@@ -242,6 +242,98 @@ impl VmLayout {
     }
 }
 
+/// Inline polymorphic `VCallIc` lookup for heap `Object` and `BoxedStruct` receivers.
+///
+/// Matches Core's `metadata::dispatch::vcall::vcall_ic_hit` + `receiver_type_id` exactly:
+/// scans `VCallIc::entries` (at offset 0) with early exit on `unresolved_token` and returns
+/// the cached callee `FnId` without crossing Core FFI.
+///
+/// # Safety
+/// The receiver must be a live VM value. A non-null cache must refer to a
+/// VCallIc for this site and use the supplied layout for its entire lifetime.
+#[inline(always)]
+pub unsafe fn try_inline_vcall_ic(
+    layout: &VmLayout,
+    obj: crate::types::AbiValue,
+    ic_ptr: *const c_void,
+) -> Option<u32> {
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, obj, ic_ptr);
+        return None;
+    }
+    #[cfg(target_pointer_width = "64")]
+    {
+        use core::sync::atomic::{AtomicU64, Ordering};
+        use crate::types::value_tag;
+        if ic_ptr.is_null() {
+            return None;
+        }
+        let tid = if obj.tag == value_tag::OBJECT {
+            let hdr = (obj.payload & layout.obj_handle_addr_mask) as *const u8;
+            let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
+            unsafe { *(td.offset(layout.obj_type_id_offset as isize).cast::<u32>()) }
+        } else if obj.tag == value_tag::BOXED_STRUCT {
+            let hdr = (obj.payload & layout.obj_handle_addr_mask) as *const u8;
+            let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
+            let raw = unsafe { *(td.offset(layout.obj_type_id_offset as isize).cast::<u32>()) };
+            if raw >= layout.vcall_boxed_id_limit {
+                return None;
+            }
+            raw | layout.vcall_boxed_id_or
+        } else {
+            return None;
+        };
+        let entries = ic_ptr.cast::<AtomicU64>();
+        let unresolved = layout.unresolved_token;
+        let slots = layout.vcall_ic_slots as usize;
+        if slots >= 2 {
+            let w0 = unsafe { (&*entries).load(Ordering::Relaxed) };
+            let t0 = (w0 >> 32) as u32;
+            if t0 == tid {
+                let fn_id = w0 as u32;
+                return (fn_id != unresolved).then_some(fn_id);
+            }
+            if t0 == unresolved {
+                return None;
+            }
+            let w1 = unsafe { (&*entries.add(1)).load(Ordering::Relaxed) };
+            let t1 = (w1 >> 32) as u32;
+            if t1 == tid {
+                let fn_id = w1 as u32;
+                return (fn_id != unresolved).then_some(fn_id);
+            }
+            if t1 == unresolved {
+                return None;
+            }
+            for i in 2..slots {
+                let word = unsafe { (&*entries.add(i)).load(Ordering::Relaxed) };
+                let slot_tid = (word >> 32) as u32;
+                if slot_tid == tid {
+                    let fn_id = word as u32;
+                    return (fn_id != unresolved).then_some(fn_id);
+                }
+                if slot_tid == unresolved {
+                    return None;
+                }
+            }
+            return None;
+        }
+        for i in 0..slots {
+            let word = unsafe { (&*entries.add(i)).load(Ordering::Relaxed) };
+            let slot_tid = (word >> 32) as u32;
+            if slot_tid == tid {
+                let fn_id = word as u32;
+                return (fn_id != unresolved).then_some(fn_id);
+            }
+            if slot_tid == unresolved {
+                return None;
+            }
+        }
+        None
+    }
+}
+
 #[cfg(test)]
 #[path = "layout_tests.rs"]
 mod tests;

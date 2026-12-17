@@ -1,0 +1,41 @@
+namespace Demo;
+
+class Item { public int Amount; }
+
+class Transform {
+    public virtual double Apply(Item item, double x) {
+        item.Amount++;
+        return x + 0.5;
+    }
+}
+
+class Reduce : Transform {
+    public override double Apply(Item item, double x) {
+        item.Amount--;
+        return x - 0.25;
+    }
+}
+
+double Invoke(Transform receiver, Item item, double x) {
+    return receiver.Apply(item, x);
+}
+
+void Main() {
+    Transform[] targets = new Transform[] { new Transform(), new Reduce() };
+    var item = new Item();
+    double x = 0.0;
+    for (int i = 0; i < 4096; i++) {
+        x = Invoke(targets[i & 1], item, x);
+    }
+    Assert.Equal(512.0, x);
+    Assert.Equal(0, item.Amount);
+    bool caught = false;
+    try {
+        Invoke(targets[1], null, x);
+    } catch (NullReferenceException e) {
+        caught = true;
+    }
+    Assert.True(caught);
+    Assert.Equal(512.5, Invoke(targets[0], item, x));
+    Assert.Equal(1, item.Amount);
+}

@@ -24,7 +24,7 @@ mod module;
 mod sites;
 #[cfg_attr(not(feature = "interp"), allow(dead_code))]
 mod suspend_liveness;
-pub(crate) use function::{block_position, protected_range};
+pub(crate) use function::{block_position, protected_range, ForwardShape};
 pub use function::{Function, OwnerInitCell};
 pub use module::Module;
 

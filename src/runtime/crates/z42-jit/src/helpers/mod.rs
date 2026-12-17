@@ -181,7 +181,7 @@ pub(crate) unsafe fn scalar_op(
 
 /// Return the complete direct-bind symbol table for Cranelift's `JITBuilder`.
 ///
-/// Hot pure-Core frame operations (`jit_obj_new`, `jit_builtin`, `jit_vcall`,
+/// Hot pure-Core frame operations (`jit_obj_new`, `jit_builtin`,
 /// `jit_vcall_mta`, `jit_array_get`, `jit_array_set`, `jit_struct_alloc`,
 /// `jit_struct_copy`) are bound directly to Core's domain `*Service` function
 /// pointers to avoid cross-DSO trampoline overhead on tight loops.
@@ -268,7 +268,7 @@ pub(crate) fn helper_symbols(services: &ServiceBundle) -> Vec<HelperSymbol> {
     sym!("jit_static_get", object::jit_static_get);
     sym!("jit_static_set", object::jit_static_set);
     // vcall
-    sym!("jit_vcall", services.dispatch.vcall_frame);
+    sym!("jit_vcall", call::jit_vcall);
     sym!("jit_vcall_mta", services.dispatch.vcall_mta_frame);
     // closure
     sym!("jit_load_fn", closure::jit_load_fn);

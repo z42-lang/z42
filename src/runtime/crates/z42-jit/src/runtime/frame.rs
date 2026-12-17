@@ -220,6 +220,8 @@ pub(crate) struct FnEntry {
     pub func: FuncHandle,
     pub forward: Option<u32>,
     pub has_direct_field_reader: bool,
+    /// Keep folded wrappers, field readers and specialized leaf calls on Core dispatch.
+    pub core_vcall: bool,
     pub call_init_ready_ptr: *const AtomicU32,
     pub barrier_epoch_ptr: *const AtomicU32,
 }
@@ -236,6 +238,7 @@ impl FnEntry {
             func: core::ptr::null(),
             forward: None,
             has_direct_field_reader: false,
+            core_vcall: true,
             call_init_ready_ptr: core::ptr::null(),
             barrier_epoch_ptr: core::ptr::null(),
         }
