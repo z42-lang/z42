@@ -162,3 +162,26 @@ void test_to_array_is_snapshot_copy() {
     var empty = new List<int>();
     Assert.Equal(0, empty.ToArray().Length);
 }
+
+[Test]
+void test_add_range_preserves_prefix_and_reference_identity() {
+    var first = new List<int>();
+    var second = new List<int>();
+    var values = new List<int>[] { first, second };
+    var xs = new List<List<int>>(3);
+    xs.Add(second);
+    xs.AddRange(new List<int>[0]);
+    xs.AddRange(values);
+    Assert.Equal(3, xs.Count);
+    xs.AddRange(values);
+    xs.Add(first);
+    values[0] = second;
+    first.Add(42);
+    Assert.Equal(6, xs.Count);
+    Assert.Equal(0, xs[0].Count);
+    Assert.Equal(42, xs[1][0]);
+    Assert.Equal(0, xs[2].Count);
+    Assert.Equal(42, xs[3][0]);
+    Assert.Equal(0, xs[4].Count);
+    Assert.Equal(42, xs[5][0]);
+}
