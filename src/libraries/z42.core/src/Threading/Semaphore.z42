@@ -59,12 +59,12 @@ public sealed class Semaphore {
         return ok;
     }
 
-    /// 异步等待并获取一个许可；等待期间响应当前任务取消与外层超时。
-    public async void Wait() {
-        await MonitorNative.EnterAsync(this._mon);
+    /// 等待并获取一个许可；等待期间响应当前任务取消与外层超时。
+    public void Wait() {
+        MonitorNative.EnterAsync(this._mon);
         try {
             while (this._count == 0) {
-                await MonitorNative.WaitAsync(this._mon);
+                MonitorNative.WaitAsync(this._mon);
             }
             this._count = this._count - 1;
         } finally {
@@ -72,21 +72,21 @@ public sealed class Semaphore {
         }
     }
 
-    /// 带超时异步等待并获取一个许可；成功返回 true，超时返回 false。
+    /// 带超时等待并获取一个许可；成功返回 true，超时返回 false。
     /// @throws ArgumentOutOfRangeException `timeoutMs < 0` 时。
-    public async bool Wait(long timeoutMs) {
+    public bool Wait(long timeoutMs) {
         if (timeoutMs < 0) {
             throw new ArgumentOutOfRangeException("timeoutMs");
         }
         long deadline = timeoutMs == 0 ? 0L : TaskNative.MonotonicNs() + timeoutMs * 1000000L;
-        await MonitorNative.EnterAsync(this._mon);
+        MonitorNative.EnterAsync(this._mon);
         try {
             while (this._count == 0) {
                 if (timeoutMs == 0) { return false; }
                 long now = TaskNative.MonotonicNs();
                 if (now >= deadline) { return false; }
                 long remMs = (deadline - now + 999999L) / 1000000L;
-                await MonitorNative.WaitAsync(this._mon, remMs);
+                MonitorNative.WaitAsync(this._mon, remMs);
             }
             this._count = this._count - 1;
             return true;
@@ -95,11 +95,11 @@ public sealed class Semaphore {
         }
     }
 
-    /// 异步等待并获取一个许可，返回 `[MustDispose]` 守卫；离开 `using` 作用域自动归还许可。
+    /// 等待并获取一个许可，返回 `[MustDispose]` 守卫；离开 `using` 作用域自动归还许可。
     ///
-    /// 适用于限流或跨 `await` 串行门控（如 `new Semaphore(1, 1)` 配合 `using var _ = await gate.Acquire();`）。
-    public async SemaphorePermit Acquire() {
-        await this.Wait();
+    /// 适用于限流或跨挂起点串行门控（如 `new Semaphore(1, 1)` 配合 `using var _ = gate.Acquire();`）。
+    public SemaphorePermit Acquire() {
+        this.Wait();
         return new SemaphorePermit(this);
     }
 

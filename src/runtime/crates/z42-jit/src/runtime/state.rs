@@ -423,6 +423,8 @@ impl JitRuntime {
                     let mut exc = z42_abi::types::AbiValue::NULL;
                     let _ = unsafe { (self.services.frame.take_exception)(ctx, &mut exc) };
                     AbiExecOutcome::thrown(exc)
+                } else if st == ComponentStatus::SUSPENDED {
+                    AbiExecOutcome::SUSPENDED
                 } else {
                     AbiExecOutcome::INTERNAL_ERROR
                 };

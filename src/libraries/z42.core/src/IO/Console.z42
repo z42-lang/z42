@@ -1,5 +1,7 @@
 namespace Std.IO;
 
+using Std.Threading;
+
 /// 标准输出。所有方法都收 `object`——任何类型都能直接传。
 ///
 /// `Console.WriteLine(42)`、`Console.Write(true)` 等，primitive 在 VM 层自动装箱。
@@ -13,13 +15,29 @@ public static class Console {
     public static extern void Write(object value);
 
     /// 从 stdin 读一行（去掉行尾的 `\n` / `\r`）。EOF 与空行都返回 ""。
+    public static string ReadLine() {
+        TaskNative.CancelThrowIfRequested();
+        if (TaskNative.CancelLocalNode() == 0) {
+            return Console._readLineNative();
+        }
+        return Task.RunBlocking(() => Console._readLineNative());
+    }
+
     [Native("__readline")]
-    public static extern string ReadLine();
+    private static extern string _readLineNative();
 
     /// 从进程标准输入读取至多 maxCount 个原始字节。允许短读，正数请求返回空数组表示 EOF。
     /// @param maxCount 非负上限。零立即返回空数组，负数抛 ArgumentOutOfRangeException。
+    public static byte[] ReadBytes(int maxCount) {
+        TaskNative.CancelThrowIfRequested();
+        if (TaskNative.CancelLocalNode() == 0) {
+            return Console._readBytesNative(maxCount);
+        }
+        return Task.RunBlocking(() => Console._readBytesNative(maxCount));
+    }
+
     [Native("__console_read_bytes")]
-    public static extern byte[] ReadBytes(int maxCount);
+    private static extern byte[] _readBytesNative(int maxCount);
 
     /// 把缓冲的进程标准输出写给读取方，适用于没有行尾的交互式消息。
     [Native("__console_flush")]

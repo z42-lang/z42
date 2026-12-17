@@ -6,7 +6,7 @@ namespace Bench.AsyncPingPong;
 using Std.IO;
 using Std.Threading;
 
-async int Run() {
+int Run() {
     int rounds = 20000;
     var slotsA = new TaskPromise<int>[rounds];
     var slotsB = new TaskPromise<int>[rounds];
@@ -15,26 +15,26 @@ async int Run() {
         slotsB[i] = new TaskPromise<int>();
     }
     using var scope = Task.Scope();
-    Task<int> ping = scope.Spawn(async () => {
+    Task<int> ping = scope.Spawn(() => {
         int sum = 0;
         for (int i = 0; i < rounds; i++) {
             slotsA[i].TrySetResult(i + 1);
-            sum = await slotsB[i].Task;
+            sum = slotsB[i].Task.Result();
         }
         return sum;
     });
-    Task<int> pong = scope.Spawn(async () => {
+    Task<int> pong = scope.Spawn(() => {
         int last = 0;
         for (int i = 0; i < rounds; i++) {
-            last = await slotsA[i].Task;
+            last = slotsA[i].Task.Result();
             slotsB[i].TrySetResult(last);
         }
         return last;
     });
-    var pair = await Task.WhenAll(ping, pong);
+    var pair = Task.WhenAll(ping, pong);
     return pair.Item1 == pair.Item2 ? pair.Item1 : -1;
 }
 
 void Main() {
-    Console.WriteLine(Task.BlockOn(async () => { return await Run(); }));
+    Console.WriteLine(Run());
 }

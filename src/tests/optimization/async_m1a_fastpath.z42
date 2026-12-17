@@ -27,7 +27,7 @@ class Combinators {
 }
 
 class BaseWorker {
-    public virtual async int Compute(int x) { return x + 10; }
+    public virtual int Compute(int x) { return x + 10; }
 }
 
 class FastWorker : BaseWorker {
@@ -35,7 +35,7 @@ class FastWorker : BaseWorker {
 }
 
 interface IAsyncCleanup {
-    async void Dispose();
+    void Dispose();
 }
 
 class AsyncDisposableProbe : IAsyncCleanup {
@@ -47,7 +47,7 @@ class AsyncDisposableProbe : IAsyncCleanup {
     public void Cancel() {
         AsyncDisposableProbe.Log = AsyncDisposableProbe.Log + "cancel;";
     }
-    public async void Dispose() {
+    public void Dispose() {
         AsyncDisposableProbe.Log = AsyncDisposableProbe.Log + "dispose;";
         if (this.ThrowOnDispose) {
             throw new InvalidOperationException("dispose-boom");
@@ -60,12 +60,12 @@ class AsyncCounterIter {
     int _max;
     public static int DisposedCount = 0;
     public AsyncCounterIter(int max) { this._cur = 0; this._max = max; }
-    public async bool MoveNext() {
+    public bool MoveNext() {
         this._cur = this._cur + 1;
         return this._cur <= this._max;
     }
     public int Current { get { return this._cur; } }
-    public async void Dispose() {
+    public void Dispose() {
         AsyncCounterIter.DisposedCount = AsyncCounterIter.DisposedCount + 1;
     }
 }
@@ -76,33 +76,33 @@ class AsyncCounterSeq {
     public AsyncCounterIter GetEnumerator() { return new AsyncCounterIter(this._max); }
 }
 
-async int AddAsync(int a, int b) { return a + b; }
+int AddAsync(int a, int b) { return a + b; }
 
-async void RecordSideEffect(Holder h, int delta) { h.V = h.V + delta; }
+void RecordSideEffect(Holder h, int delta) { h.V = h.V + delta; }
 
-async T EchoAsync<T>(T value) { return value; }
+T EchoAsync<T>(T value) { return value; }
 
-async int ApplyAsync(int x, async (int) -> int fn) {
-    return await fn(x);
+int ApplyAsync(int x, (int) -> int fn) {
+    return fn(x);
 }
 
-async int HoldAcrossAwait(Holder h) {
-    int step = await AddAsync(h.V, 5);
+int HoldAcrossAwait(Holder h) {
+    int step = AddAsync(h.V, 5);
     return h.V + step;
 }
 
-async int RunDirectAndGeneric() {
+int RunDirectAndGeneric() {
     Holder side = new Holder(1);
-    await RecordSideEffect(side, 4);
-    Pair p = await EchoAsync<Pair>(new Pair(side.V, 7));
-    string s = await EchoAsync<string>("ok");
+    RecordSideEffect(side, 4);
+    Pair p = EchoAsync<Pair>(new Pair(side.V, 7));
+    string s = EchoAsync<string>("ok");
     Assert.Equal("ok", s);
 
     int sum = 0;
     int i = 0;
     while (i < 4) {
         Holder live = new Holder(i + 1);
-        int r = await HoldAcrossAwait(live);
+        int r = HoldAcrossAwait(live);
         sum = sum + r + live.V;
         i = i + 1;
     }
@@ -114,30 +114,30 @@ async int RunDirectAndGeneric() {
     return p.A + p.B;
 }
 
-async int RunUsingNormal() {
+int RunUsingNormal() {
     AsyncDisposableProbe.Log = "";
     using var r = new AsyncDisposableProbe(false);
-    int v = await AddAsync(3, 4);
+    int v = AddAsync(3, 4);
     return v;
 }
 
-async int RunUsingFault() {
+int RunUsingFault() {
     AsyncDisposableProbe.Log = "";
     using var r = new AsyncDisposableProbe(false);
-    int v = await AddAsync(1, 2);
+    int v = AddAsync(1, 2);
     if (v == 3) {
         throw new InvalidOperationException("body-fault");
     }
     return v;
 }
 
-async void RunUsingDisposeThrows() {
+void RunUsingDisposeThrows() {
     AsyncDisposableProbe.Log = "";
     using var r = new AsyncDisposableProbe(true);
-    await AddAsync(1, 1);
+    AddAsync(1, 1);
 }
 
-async int RunAsyncForeach() {
+int RunAsyncForeach() {
     AsyncCounterIter.DisposedCount = 0;
     int sum = 0;
     foreach (int x in new AsyncCounterSeq(4)) {
@@ -153,8 +153,8 @@ async int RunAsyncForeach() {
 
 void Main() {
     // 1. 直接返回、struct/泛型解包与跨 await 堆存活
-    Assert.Equal(12, sync RunDirectAndGeneric());
-    Assert.Equal(9, sync(AddAsync(4, 5)));
+    Assert.Equal(12, RunDirectAndGeneric());
+    Assert.Equal(9, AddAsync(4, 5));
 
     // 2. 局部变量名 `sync` 与前缀运算符消歧
     {
@@ -164,14 +164,14 @@ void Main() {
 
     // 3. `$PassthroughAsync` 调用点收窄（同步调用无需 sync/await）与异步实参路径
     Assert.Equal(21, ApplyAsync(7, v => v * 3));
-    Assert.Equal(19, sync ApplyAsync(7, async v => await AddAsync(v, 12)));
+    Assert.Equal(19, ApplyAsync(7, v => AddAsync(v, 12)));
 
     // 4. 单调效应收窄覆写（多态异步契约 vs 具体子类同步直调）
     BaseWorker polyA = new BaseWorker();
     BaseWorker polyB = new FastWorker();
     FastWorker fast = new FastWorker();
-    Assert.Equal(16, sync polyA.Compute(6));
-    Assert.Equal(60, sync polyB.Compute(6));
+    Assert.Equal(16, polyA.Compute(6));
+    Assert.Equal(60, polyB.Compute(6));
     Assert.Equal(60, fast.Compute(6));
 
     // 5. 前置泛型重载统一与非泛型 / params 回退
@@ -181,13 +181,13 @@ void Main() {
     Assert.Equal(300, Combinators.Combine(new Box<int>(1), new Box<string>("x"), new Box<int>(2)));
 
     // 6. 异步 using：正常退出只调 Dispose，不调 Cancel
-    Assert.Equal(7, sync RunUsingNormal());
+    Assert.Equal(7, RunUsingNormal());
     Assert.Equal("dispose;", AsyncDisposableProbe.Log);
 
     // 7. 异步 using：try 体抛异常 → 先调 Cancel()，再调屏蔽态 Dispose()，再重抛原异常
     bool caughtFault = false;
     try {
-        sync RunUsingFault();
+        RunUsingFault();
     } catch (InvalidOperationException ex) {
         caughtFault = ex.Message == "body-fault";
     }
@@ -197,7 +197,7 @@ void Main() {
     // 8. 异步 using：Dispose() 自身抛异常也正常恢复取消屏蔽并传播异常
     bool caughtDispose = false;
     try {
-        sync RunUsingDisposeThrows();
+        RunUsingDisposeThrows();
     } catch (InvalidOperationException ex) {
         caughtDispose = ex.Message == "dispose-boom";
     }
@@ -205,12 +205,12 @@ void Main() {
     Assert.Equal("dispose;", AsyncDisposableProbe.Log);
 
     // 9. 异步 foreach（含正常结束与 break 提前退出的 Dispose）
-    Assert.Equal(13, sync RunAsyncForeach());
+    Assert.Equal(13, RunAsyncForeach());
 
     // 10. try 块内异步局部函数与语句位裸 sync 调用
     try {
-        async int LocalAsync(int z) { return await AddAsync(z, 5); }
-        Assert.Equal(15, sync LocalAsync(10));
+        int LocalAsync(int z) { return AddAsync(z, 5); }
+        Assert.Equal(15, LocalAsync(10));
     } catch {
         Assert.Equal(true, false);
     }

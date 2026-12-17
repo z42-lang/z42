@@ -6,12 +6,12 @@ public class TextWriter : IDisposable {
     // ── 核心（子类覆写）──────────────────────────────────────
 
     /// 写字符串；基类抛 NotSupportedException。
-    public virtual async void Write(string s) {
+    public virtual void Write(string s) {
         throw new NotSupportedException("Write not supported on this TextWriter");
     }
 
     /// 基类无缓冲状态，默认空操作。
-    public virtual async void Flush() {
+    public virtual void Flush() {
     }
 
     /// 基类无资源持有，默认空操作。
@@ -26,7 +26,7 @@ public class TextWriter : IDisposable {
     // ── 默认实现（非虚；组合在 Write(string) 上）──────────────
 
     /// 默认批量写字符：写 buffer[offset..offset+count]。
-    public async void WriteCharsBase(char[] buffer, int offset, int count) {
+    public void WriteCharsBase(char[] buffer, int offset, int count) {
         if (offset < 0 || count < 0 || offset + count > buffer.Length) {
             throw new ArgumentException("WriteCharsBase: buffer / offset / count out of range");
         }
@@ -38,23 +38,23 @@ public class TextWriter : IDisposable {
             slice = new char[count];
             Array.CopyRange(buffer, offset, slice, 0, count);
         }
-        await this.Write(String.FromChars(slice));
+        this.Write(String.FromChars(slice));
     }
 
     /// 默认写单个字符。
-    public async void WriteCharBase(char c) {
+    public void WriteCharBase(char c) {
         char[] buf = new char[1];
         buf[0] = c;
-        await this.Write(String.FromChars(buf));
+        this.Write(String.FromChars(buf));
     }
 
     /// 写 "\n"（不分平台）。
-    public async void WriteLineBase() {
-        await this.Write("\n");
+    public void WriteLineBase() {
+        this.Write("\n");
     }
 
     /// 写 s + "\n"（不分平台）。
-    public async void WriteLineBase(string s) {
-        await this.Write(s + "\n");
+    public void WriteLineBase(string s) {
+        this.Write(s + "\n");
     }
 }

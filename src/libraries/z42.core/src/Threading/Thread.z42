@@ -1,24 +1,3 @@
-//! 异步任务调度、OS 线程与同步原语。
-//!
-//! 本包提供 z42 并发与异步编程的完整标准库原语：
-//!
-//! - **结构化并发与异步任务**：`Task` / `Task<T>`、`Task.Scope()` / `Task.Supervise()`、`Task.WhenAll` /
-//!   `Task.WhenAny` / `Task.WhenEach`、`Task.Delay` / `Task.Timeout` / `Task.RunBlocking`、`TaskPromise<T>`、
-//!   `Cancellation` / `CancellationSource` 与 `TaskLocal<T>`。
-//! - **同步与异步协作原语**：短内存临界区使用同步 `Mutex<T>` / `RwLock<T>`；任务间消息与并发门控使用异步
-//!   `Channel<T>`（无界 / 有界 / 会合、`foreach` 异步迭代与 `Selector` 多路复用）与 `Semaphore`（`Acquire()` 守卫）。
-//! - **无锁原子原语**：`AtomicInt`、`AtomicLong`、`AtomicBool` 与 `Interlocked`。
-//! - **OS 线程与定时器**：`Thread`（`Start` / `Join` / `Join(timeoutMs)` / `ProcessorCount` / `CurrentThreadId`）
-//!   与 `Timer` 周期后台定时器。
-//!
-//! 本包随工具链分发、自动可用，工程清单里不需要声明依赖（声明了会报 W0610）。
-//!
-//! ## 边界与约定
-//!
-//! - 跨线程传值走共享对象、静态字段、`Atomic*` 或 `Channel<T>`（lambda 捕获值类型局部变量的快照）。
-//! - `Mutex<T>` / `RwLock<T>` 不可重入，同任务或同线程重入抛 `LockRecursionException`。
-//! - `Thread` 不支持外部强杀（Abort）；协作式取消请使用 `CancellationSource` 与 `Task.Scope()`。
-//! - `Thread` 跨线程异常只保留消息文本（包成 `ThreadException`）；异步 `Task` 保留原始异常对象。
 namespace Std.Threading;
 
 

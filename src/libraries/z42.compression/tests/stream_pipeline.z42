@@ -43,7 +43,7 @@ void test_gzip_wrap_write_round_trip_via_memory_stream() {
     byte[] plain = _MakeText();
     MemoryStream dest = new MemoryStream();
     Stream enc = Gzip.WrapWrite(dest);
-    sync enc.Write(plain, 0, plain.Length);
+    enc.Write(plain, 0, plain.Length);
     enc.Close();
     byte[] compressed = dest.ToArray();
     // Compression should have shrunk a 600-byte repetitive text noticeably.
@@ -62,7 +62,7 @@ void test_gzip_wrap_read_round_trip_via_memory_stream() {
     byte[] compressed = Gzip.Compress(plain);
     MemoryStream src = new MemoryStream(compressed);
     Stream dec = Gzip.WrapRead(src);
-    byte[] decompressed = sync dec.ReadAllBytes();
+    byte[] decompressed = dec.ReadAllBytes();
     _AssertBytesEqual(plain, decompressed);
 }
 
@@ -72,7 +72,7 @@ void test_gzip_many_small_writes_equals_one_big_write() {
     // Path A: one big Write
     MemoryStream destA = new MemoryStream();
     Stream encA = Gzip.WrapWrite(destA);
-    sync encA.Write(plain, 0, plain.Length);
+    encA.Write(plain, 0, plain.Length);
     encA.Close();
     byte[] decompA = Gzip.Decompress(destA.ToArray());
     _AssertBytesEqual(plain, decompA);
@@ -83,7 +83,7 @@ void test_gzip_many_small_writes_equals_one_big_write() {
     while (offset < plain.Length) {
         int n = 10;
         if (offset + n > plain.Length) { n = plain.Length - offset; }
-        sync encB.Write(plain, offset, n);
+        encB.Write(plain, offset, n);
         offset = offset + n;
     }
     encB.Close();
@@ -95,11 +95,11 @@ void test_gzip_many_small_writes_equals_one_big_write() {
 void test_gzip_write_after_close_throws() {
     MemoryStream dest = new MemoryStream();
     Stream enc = Gzip.WrapWrite(dest);
-    sync enc.Write(new byte[] { (byte)1 }, 0, 1);
+    enc.Write(new byte[] { (byte)1 }, 0, 1);
     enc.Close();
     bool caught = false;
     try {
-        sync enc.Write(new byte[] { (byte)2 }, 0, 1);
+        enc.Write(new byte[] { (byte)2 }, 0, 1);
     } catch (InvalidOperationException e) {
         caught = true;
     }
@@ -110,7 +110,7 @@ void test_gzip_write_after_close_throws() {
 void test_gzip_close_is_idempotent() {
     MemoryStream dest = new MemoryStream();
     Stream enc = Gzip.WrapWrite(dest);
-    sync enc.Write(new byte[] { (byte)1 }, 0, 1);
+    enc.Write(new byte[] { (byte)1 }, 0, 1);
     enc.Close();
     enc.Close();  // second Close should NOT throw
     Assert.True(dest.ToArray().Length > 0);
@@ -138,7 +138,7 @@ void test_zstd_wrap_write_round_trip() {
     byte[] plain = _MakeText();
     MemoryStream dest = new MemoryStream();
     Stream enc = Zstd.WrapWrite(dest);
-    sync enc.Write(plain, 0, plain.Length);
+    enc.Write(plain, 0, plain.Length);
     enc.Close();
     byte[] compressed = dest.ToArray();
     // zstd magic bytes 28 B5 2F FD
@@ -156,7 +156,7 @@ void test_zstd_wrap_read_round_trip() {
     byte[] compressed = Zstd.Compress(plain);
     MemoryStream src = new MemoryStream(compressed);
     Stream dec = Zstd.WrapRead(src);
-    byte[] decompressed = sync dec.ReadAllBytes();
+    byte[] decompressed = dec.ReadAllBytes();
     _AssertBytesEqual(plain, decompressed);
 }
 
@@ -167,12 +167,12 @@ void test_deflate_pipeline_round_trip() {
     byte[] plain = _MakeText();
     MemoryStream dest = new MemoryStream();
     Stream enc = Deflate.WrapWrite(dest);
-    sync enc.Write(plain, 0, plain.Length);
+    enc.Write(plain, 0, plain.Length);
     enc.Close();
     byte[] compressed = dest.ToArray();
     MemoryStream src = new MemoryStream(compressed);
     Stream dec = Deflate.WrapRead(src);
-    byte[] back = sync dec.ReadAllBytes();
+    byte[] back = dec.ReadAllBytes();
     _AssertBytesEqual(plain, back);
 }
 
@@ -181,7 +181,7 @@ void test_zlib_pipeline_round_trip() {
     byte[] plain = _MakeText();
     MemoryStream dest = new MemoryStream();
     Stream enc = Zlib.WrapWrite(dest);
-    sync enc.Write(plain, 0, plain.Length);
+    enc.Write(plain, 0, plain.Length);
     enc.Close();
     byte[] compressed = dest.ToArray();
     // zlib header (CMF * 256 + FLG) must be divisible by 31.
@@ -189,7 +189,7 @@ void test_zlib_pipeline_round_trip() {
     Assert.Equal(0, header % 31);
     MemoryStream src = new MemoryStream(compressed);
     Stream dec = Zlib.WrapRead(src);
-    byte[] back = sync dec.ReadAllBytes();
+    byte[] back = dec.ReadAllBytes();
     _AssertBytesEqual(plain, back);
 }
 
@@ -198,7 +198,7 @@ void test_wrap_write_with_explicit_level() {
     byte[] plain = _MakeText();
     MemoryStream dest = new MemoryStream();
     Stream enc = Gzip.WrapWrite(dest, 9);  // best compression
-    sync enc.Write(plain, 0, plain.Length);
+    enc.Write(plain, 0, plain.Length);
     enc.Close();
     byte[] back = Gzip.Decompress(dest.ToArray());
     _AssertBytesEqual(plain, back);

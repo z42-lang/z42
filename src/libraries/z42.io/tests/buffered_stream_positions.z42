@@ -51,14 +51,14 @@ class ProbeStream : Stream {
 }
 
 [Test]
-async void test_read_then_write_uses_logical_position() {
+void test_read_then_write_uses_logical_position() {
     var inner = WritableData();
     var stream = new BufferedStream(inner, 4);
     byte[] one = new byte[1];
-    Assert.Equal(1, await stream.Read(one, 0, 1));
+    Assert.Equal(1, stream.Read(one, 0, 1));
     one[0] = (byte)9;
-    await stream.Write(one, 0, 1);
-    await stream.Flush();
+    stream.Write(one, 0, 1);
+    stream.Flush();
     byte[] result = inner.ToArray();
     Assert.Equal(9, (int)result[1]);
     Assert.Equal(5, (int)result[4]);
@@ -66,59 +66,59 @@ async void test_read_then_write_uses_logical_position() {
 }
 
 [Test]
-async void test_seek_current_zero_preserves_logical_position() {
+void test_seek_current_zero_preserves_logical_position() {
     var stream = new BufferedStream(WritableData(), 4);
     byte[] one = new byte[1];
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     Assert.Equal(1L, stream.Seek(0L, SeekOrigin.Current));
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     Assert.Equal(2, (int)one[0]);
 }
 
 [Test]
-async void test_seek_current_negative_uses_logical_position() {
+void test_seek_current_negative_uses_logical_position() {
     var stream = new BufferedStream(WritableData(), 4);
     byte[] one = new byte[1];
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     Assert.Equal(0L, stream.Seek(-1L, SeekOrigin.Current));
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     Assert.Equal(1, (int)one[0]);
 }
 
 [Test]
-async void test_seek_begin_and_end_keep_their_origins() {
+void test_seek_begin_and_end_keep_their_origins() {
     var stream = new BufferedStream(WritableData(), 4);
     byte[] one = new byte[1];
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     Assert.Equal(2L, stream.Seek(2L, SeekOrigin.Begin));
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     Assert.Equal(3, (int)one[0]);
     Assert.Equal(5L, stream.Seek(-1L, SeekOrigin.End));
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     Assert.Equal(6, (int)one[0]);
 }
 
 [Test]
-async void test_failed_seek_preserves_unread_data() {
+void test_failed_seek_preserves_unread_data() {
     var inner = new ProbeStream();
     var stream = new BufferedStream(inner, 4);
     byte[] one = new byte[1];
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     inner.FailSeek = true;
     bool caught = false;
     try { stream.Seek(0L, SeekOrigin.Begin); } catch (IOException e) { caught = true; }
     Assert.True(caught);
     Assert.Equal(1L, stream.Position());
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     Assert.Equal(2, (int)one[0]);
 }
 
 [Test]
-async void test_invalid_origin_does_not_flush_pending_writes() {
+void test_invalid_origin_does_not_flush_pending_writes() {
     var inner = new ProbeStream();
     var stream = new BufferedStream(inner, 4);
     byte[] one = new byte[1];
-    await stream.Write(one, 0, 1);
+    stream.Write(one, 0, 1);
     bool caught = false;
     try { stream.Seek(0L, 99); } catch (ArgumentException e) { caught = true; }
     Assert.True(caught);
@@ -127,94 +127,94 @@ async void test_invalid_origin_does_not_flush_pending_writes() {
 }
 
 [Test]
-async void test_nonseekable_read_to_write_preserves_unread_data() {
+void test_nonseekable_read_to_write_preserves_unread_data() {
     var inner = new ProbeStream();
     inner.Seekable = false;
     var stream = new BufferedStream(inner, 4);
     byte[] one = new byte[1];
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     bool caught = false;
-    try { await stream.Write(one, 0, 1); } catch (NotSupportedException e) { caught = true; }
+    try { stream.Write(one, 0, 1); } catch (NotSupportedException e) { caught = true; }
     Assert.True(caught);
     Assert.Equal(0, inner.Writes);
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     Assert.Equal(2, (int)one[0]);
 }
 
 [Test]
-async void test_nonseekable_consumed_read_buffer_can_switch_to_write() {
+void test_nonseekable_consumed_read_buffer_can_switch_to_write() {
     var inner = new ProbeStream();
     inner.Seekable = false;
     var stream = new BufferedStream(inner, 4);
     byte[] one = new byte[1];
-    for (int i = 0; i < 4; i++) { await stream.Read(one, 0, 1); }
+    for (int i = 0; i < 4; i++) { stream.Read(one, 0, 1); }
     one[0] = (byte)9;
-    await stream.Write(one, 0, 1);
-    await stream.Flush();
+    stream.Write(one, 0, 1);
+    stream.Flush();
     Assert.Equal(0, inner.Seeks);
     Assert.Equal(9, (int)inner.Inner.ToArray()[4]);
 }
 
 [Test]
-async void test_length_includes_pending_writes() {
+void test_length_includes_pending_writes() {
     var inner = new MemoryStream();
     var stream = new BufferedStream(inner, 8);
-    await stream.Write(Data(), 0, 3);
+    stream.Write(Data(), 0, 3);
     Assert.Equal(3L, stream.Length());
     Assert.Equal(3L, inner.Length());
 }
 
 [Test]
-async void test_unsupported_read_does_not_flush_or_call_inner() {
+void test_unsupported_read_does_not_flush_or_call_inner() {
     var inner = new ProbeStream();
     inner.Readable = false;
     var stream = new BufferedStream(inner, 4);
     byte[] one = new byte[1];
-    await stream.Write(one, 0, 1);
+    stream.Write(one, 0, 1);
     bool caught = false;
-    try { await stream.Read(one, 0, 1); } catch (NotSupportedException e) { caught = true; }
+    try { stream.Read(one, 0, 1); } catch (NotSupportedException e) { caught = true; }
     Assert.True(caught);
     Assert.Equal(0, inner.Reads);
     Assert.Equal(0, inner.Writes);
 }
 
 [Test]
-async void test_unsupported_write_is_rejected_before_buffering() {
+void test_unsupported_write_is_rejected_before_buffering() {
     var inner = new ProbeStream();
     inner.Writable = false;
     var stream = new BufferedStream(inner, 4);
     byte[] one = new byte[1];
     bool caught = false;
-    try { await stream.Write(one, 0, 1); } catch (NotSupportedException e) { caught = true; }
+    try { stream.Write(one, 0, 1); } catch (NotSupportedException e) { caught = true; }
     Assert.True(caught);
     Assert.Equal(0, inner.Writes);
     Assert.Equal(0L, stream.Position());
 }
 
 [Test]
-async void test_current_offset_underflow_is_rejected_without_seek() {
+void test_current_offset_underflow_is_rejected_without_seek() {
     var inner = new ProbeStream();
     var stream = new BufferedStream(inner, 4);
     byte[] one = new byte[1];
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     bool caught = false;
     try { stream.Seek(Int64.MinValue, SeekOrigin.Current); } catch (ArgumentException e) { caught = true; }
     Assert.True(caught);
     Assert.Equal(0, inner.Seeks);
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     Assert.Equal(2, (int)one[0]);
 }
 
 [Test]
-async void test_invalid_ranges_do_not_flush_pending_writes() {
+void test_invalid_ranges_do_not_flush_pending_writes() {
     var inner = new ProbeStream();
     var stream = new BufferedStream(inner, 4);
     byte[] one = new byte[1];
-    await stream.Write(one, 0, 1);
+    stream.Write(one, 0, 1);
     bool readCaught = false;
     bool writeCaught = false;
-    try { await stream.Read(one, 2147483647, 2147483647); } catch (ArgumentException e) { readCaught = true; }
-    try { await stream.Write(one, 0, -1); } catch (ArgumentException e) { writeCaught = true; }
+    try { stream.Read(one, 2147483647, 2147483647); } catch (ArgumentException e) { readCaught = true; }
+    try { stream.Write(one, 0, -1); } catch (ArgumentException e) { writeCaught = true; }
     Assert.True(readCaught);
     Assert.True(writeCaught);
     Assert.Equal(0, inner.Reads);
@@ -223,43 +223,43 @@ async void test_invalid_ranges_do_not_flush_pending_writes() {
 }
 
 [Test]
-async void test_zero_count_write_preserves_read_direction() {
+void test_zero_count_write_preserves_read_direction() {
     var inner = new ProbeStream();
     var stream = new BufferedStream(inner, 4);
     byte[] one = new byte[1];
-    await stream.Read(one, 0, 1);
-    await stream.Write(one, one.Length, 0);
+    stream.Read(one, 0, 1);
+    stream.Write(one, one.Length, 0);
     Assert.Equal(0, inner.Seeks);
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     Assert.Equal(2, (int)one[0]);
 }
 
 [Test]
-async void test_unsupported_seek_preserves_read_buffer() {
+void test_unsupported_seek_preserves_read_buffer() {
     var inner = new ProbeStream();
     inner.Seekable = false;
     var stream = new BufferedStream(inner, 4);
     byte[] one = new byte[1];
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     bool caught = false;
     try { stream.Seek(0L, SeekOrigin.Begin); } catch (NotSupportedException e) { caught = true; }
     Assert.True(caught);
     Assert.Equal(0, inner.Seeks);
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     Assert.Equal(2, (int)one[0]);
 }
 
 [Test]
-async void test_failed_read_to_write_seek_preserves_read_buffer() {
+void test_failed_read_to_write_seek_preserves_read_buffer() {
     var inner = new ProbeStream();
     var stream = new BufferedStream(inner, 4);
     byte[] one = new byte[1];
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     inner.FailSeek = true;
     bool caught = false;
-    try { await stream.Write(one, 0, 1); } catch (IOException e) { caught = true; }
+    try { stream.Write(one, 0, 1); } catch (IOException e) { caught = true; }
     Assert.True(caught);
     Assert.Equal(0, inner.Writes);
-    await stream.Read(one, 0, 1);
+    stream.Read(one, 0, 1);
     Assert.Equal(2, (int)one[0]);
 }

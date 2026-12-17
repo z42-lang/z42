@@ -60,7 +60,7 @@ Channel<Box> fillChannel(int n) {
     var ch = new Channel<Box>(16);
     int i = 0;
     while (i < n) {
-        sync ch.Send(mk((long)(1000 + i)));
+        ch.Send(mk((long)(1000 + i)));
         i = i + 1;
     }
     return ch;
@@ -72,7 +72,7 @@ void test_channel_queued_values_survive_collection() {
     collectHard();
     int j = 0;
     while (j < 8) {
-        assertBox(sync ch.Recv(), (long)(1000 + j));
+        assertBox(ch.Recv(), (long)(1000 + j));
         j = j + 1;
     }
 }
@@ -81,7 +81,7 @@ Channel<Box> fillUnbounded(int n) {
     var ch = new Channel<Box>();
     int i = 0;
     while (i < n) {
-        sync ch.Send(mk((long)(2000 + i)));
+        ch.Send(mk((long)(2000 + i)));
         i = i + 1;
     }
     return ch;
@@ -93,7 +93,7 @@ void test_unbounded_channel_queued_values_survive_collection() {
     collectHard();
     int j = 0;
     while (j < 40) {
-        assertBox(sync ch.Recv(), (long)(2000 + j));
+        assertBox(ch.Recv(), (long)(2000 + j));
         j = j + 1;
     }
 }

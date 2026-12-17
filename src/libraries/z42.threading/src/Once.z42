@@ -1,0 +1,29 @@
+namespace Std.Threading;
+
+/// 并发安全的一次性初始化原语：保证给定动作在多任务/多线程下最多成功执行一次。
+///
+/// 已完成后后续调用零争用直过；执行中其他调用方挂起等待完成。动作抛异常时不标记完成，允许后续重试。
+public sealed class Once {
+    private readonly AtomicBool _done;
+    private readonly Semaphore _gate;
+
+    /// 构造尚未完成的一次性原语。
+    public Once() {
+        this._done = new AtomicBool(false);
+        this._gate = new Semaphore(1, 1);
+    }
+
+    /// 初始化动作是否已成功完成。
+    public bool IsCompleted => this._done.Load();
+
+    /// 若尚未完成则执行 `action`；并发到达的其他调用方等待本次执行结束后返回。
+    /// @throws ArgumentNullException `action` 为 null 时。
+    public void Do(Action action) {
+        if (action == null) { throw new ArgumentNullException("action"); }
+        if (this._done.Load()) { return; }
+        using var _ = this._gate.Acquire();
+        if (this._done.Load()) { return; }
+        action();
+        this._done.Store(true);
+    }
+}

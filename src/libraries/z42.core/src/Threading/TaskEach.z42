@@ -21,7 +21,7 @@ public sealed class TaskEachSequence<T> {
     }
 }
 
-/// `Task.WhenEach<T>` 的异步形状枚举器（配合 `async` 函数内的 `foreach` 自动异步步进）。
+/// `Task.WhenEach<T>` 的完成顺序枚举器，支持直接 `foreach` 消费。
 public sealed class TaskEachEnumerator<T> {
     private Task<T>[] _rem;
     private int       _remCount;
@@ -43,8 +43,8 @@ public sealed class TaskEachEnumerator<T> {
     /// 当前已完成任务产出的结果值。
     public T Current => this._current;
 
-    /// 异步等待下一个尚未消费的任务进入终态并读取其结果；全部消费完毕后返回 false。
-    public async bool MoveNext() {
+    /// 等待下一个尚未消费的任务进入终态并读取其结果；全部消费完毕后返回 false。
+    public bool MoveNext() {
         if (this._remCount == 0) {
             return false;
         }
@@ -54,7 +54,7 @@ public sealed class TaskEachEnumerator<T> {
             pending[i] = this._rem[i];
             i = i + 1;
         }
-        long winIdx = await TaskNative.WaitAnySettled(pending);
+        long winIdx = TaskNative.WaitAnySettled(pending);
         Task._checkAnyWaitCode(winIdx);
         int idx = (int)winIdx;
         Task<T> picked = this._rem[idx];
@@ -62,7 +62,7 @@ public sealed class TaskEachEnumerator<T> {
         this._rem[idx]  = this._rem[last];
         this._rem[last] = null;
         this._remCount  = last;
-        this._current   = await picked;
+        this._current   = picked.Result();
         return true;
     }
 }

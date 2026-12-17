@@ -14,15 +14,15 @@ void test_server_handles_get_with_text_response() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/hello";
 
     Thread srv = Thread.Start(() => {
-        sync server.HandleNext((HttpServerContext ctx) => {
+        server.HandleNext((HttpServerContext ctx) => {
             Assert.Equal("GET", ctx.Request.Method);
             Assert.Equal("/hello", ctx.Request.Url);
-            sync ctx.SendText(200, "Hello from HttpServer");
+            ctx.SendText(200, "Hello from HttpServer");
         });
     });
 
     var client = new HttpClient();
-    HttpResponse r = sync client.Get(url);
+    HttpResponse r = client.Get(url);
     Assert.Equal(200, r.StatusCode);
     Assert.Equal("OK", r.ReasonPhrase);
     Assert.Equal("Hello from HttpServer", r.BodyAsString());
@@ -40,13 +40,13 @@ void test_server_send_status_404() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/missing";
 
     Thread srv = Thread.Start(() => {
-        sync server.HandleNext((HttpServerContext ctx) => {
-            sync ctx.SendStatus(404);
+        server.HandleNext((HttpServerContext ctx) => {
+            ctx.SendStatus(404);
         });
     });
 
     var client = new HttpClient();
-    HttpResponse r = sync client.Get(url);
+    HttpResponse r = client.Get(url);
     Assert.Equal(404, r.StatusCode);
     Assert.Equal("Not Found", r.ReasonPhrase);
     Assert.False(r.IsSuccess());
@@ -63,13 +63,13 @@ void test_server_sends_json() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/api";
 
     Thread srv = Thread.Start(() => {
-        sync server.HandleNext((HttpServerContext ctx) => {
-            sync ctx.SendJson(200, "{\"status\":\"ok\",\"count\":42}");
+        server.HandleNext((HttpServerContext ctx) => {
+            ctx.SendJson(200, "{\"status\":\"ok\",\"count\":42}");
         });
     });
 
     var client = new HttpClient();
-    HttpResponse r = sync client.Get(url);
+    HttpResponse r = client.Get(url);
     Assert.Equal(200, r.StatusCode);
     Assert.Equal("application/json; charset=utf-8", r.Headers.Get("Content-Type"));
     Assert.Equal("{\"status\":\"ok\",\"count\":42}", r.BodyAsString());
@@ -105,12 +105,12 @@ void test_server_error_response_counts_utf8_bytes() {
     server.Bind("127.0.0.1", 0);
     string url = "http://127.0.0.1:" + Int32.ToString(server.LocalPort()) + "/";
     Thread srv = Thread.Start(() => {
-        sync server.HandleNext((HttpServerContext ctx) => {
+        server.HandleNext((HttpServerContext ctx) => {
             throw new Exception("错误");
         });
     });
     var client = new HttpClient();
-    HttpResponse r = sync client.Get(url);
+    HttpResponse r = client.Get(url);
     Assert.Equal(500, r.StatusCode);
     Assert.Equal("Handler threw: 错误", r.BodyAsString());
     srv.Join();

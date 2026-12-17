@@ -49,7 +49,7 @@ public class UdpClient : IDisposable {
     /// 异步向 `remoteHost:remotePort` 发送 `data[0..length]` 的数据报，返回发送字节数。
     ///
     /// 若尚未 Bind，则自动绑定到 ("0.0.0.0", 0)。
-    public async int Send(byte[] data, int length, string remoteHost, int remotePort) {
+    public int Send(byte[] data, int length, string remoteHost, int remotePort) {
         if (this._disposed) {
             throw new SocketClosedException();
         }
@@ -63,7 +63,7 @@ public class UdpClient : IDisposable {
             if (n >= 0) {
                 return n;
             }
-            int r = await UdpSocketNative.WaitIo(this._slotId, 2, 0);
+            int r = UdpSocketNative.WaitIo(this._slotId, 2, 0);
             if (r == 0) {
                 throw new SocketClosedException();
             }
@@ -74,7 +74,7 @@ public class UdpClient : IDisposable {
     }
 
     /// 异步等待收到一个数据报，返回数据报及其发送方地址。
-    public async UdpReceiveResult Receive() {
+    public UdpReceiveResult Receive() {
         if (this._disposed) {
             throw new SocketClosedException();
         }
@@ -92,7 +92,7 @@ public class UdpClient : IDisposable {
                 int    port = (int)(long)raw[2];
                 return new UdpReceiveResult(buf, host, port);
             }
-            int r = await UdpSocketNative.WaitIo(this._slotId, 1, 0);
+            int r = UdpSocketNative.WaitIo(this._slotId, 1, 0);
             if (r == 0) {
                 throw new SocketClosedException();
             }
@@ -125,7 +125,7 @@ public class UdpClient : IDisposable {
     }
 
     /// 异步向 `Connect` 设置的远端发送 `data[0..length]`；未 Connect 抛 `InvalidOperationException`。
-    public async int SendConnected(byte[] data, int length) {
+    public int SendConnected(byte[] data, int length) {
         if (this._disposed) {
             throw new SocketClosedException();
         }
@@ -133,18 +133,18 @@ public class UdpClient : IDisposable {
             throw new InvalidOperationException(
                 "UdpClient.SendConnected called before Connect()");
         }
-        return await this.Send(data, length, this._remoteHost, this._remotePort);
+        return this.Send(data, length, this._remoteHost, this._remotePort);
     }
 
     /// 异步向已连接的远端发送整个 `data` 数组。
-    public async int SendConnected(byte[] data) {
-        return await this.SendConnected(data, data.Length);
+    public int SendConnected(byte[] data) {
+        return this.SendConnected(data, data.Length);
     }
 
     /// 异步把数据报收进调用方缓冲 `buf[offset..offset+count)`，省一次分配。
     ///
     /// 返回写入字节数。对端地址通过 `LastReceiveHost` / `LastReceivePort` 读取。
-    public async int ReceiveInto(byte[] buf, int offset, int count) {
+    public int ReceiveInto(byte[] buf, int offset, int count) {
         if (this._disposed) {
             throw new SocketClosedException();
         }
@@ -160,7 +160,7 @@ public class UdpClient : IDisposable {
                 this._lastRxPort = (int)(long)raw[2];
                 return n;
             }
-            int r = await UdpSocketNative.WaitIo(this._slotId, 1, 0);
+            int r = UdpSocketNative.WaitIo(this._slotId, 1, 0);
             if (r == 0) {
                 throw new SocketClosedException();
             }
@@ -171,8 +171,8 @@ public class UdpClient : IDisposable {
     }
 
     /// 异步把数据报收满整个 `buf`（offset 0、count buf.Length）。
-    public async int ReceiveIntoFull(byte[] buf) {
-        return await this.ReceiveInto(buf, 0, buf.Length);
+    public int ReceiveIntoFull(byte[] buf) {
+        return this.ReceiveInto(buf, 0, buf.Length);
     }
 
     /// 最近一次 `ReceiveInto*` 的对端主机（成功接收前为空）。

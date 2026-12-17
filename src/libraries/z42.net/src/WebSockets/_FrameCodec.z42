@@ -149,12 +149,12 @@ public static class _FrameCodec {
     /// 异步解码服务端入站帧（客户端侧调用）；带掩码的服务端帧按 RFC 6455 §5.1 抛协议违规。
     ///
     /// 流提前 EOF 或 payload 超过 v0 上限（约 2^31 字节）同样抛 `WebSocketProtocolException`。
-    public static async _DecodedFrame ReadFrame(Stream stream) {
-        return await _FrameCodec._readFrame(stream, false, 2147483640);
+    public static _DecodedFrame ReadFrame(Stream stream) {
+        return _FrameCodec._readFrame(stream, false, 2147483640);
     }
 
-    internal static async _DecodedFrame _readFrame(Stream stream, bool fromClient, int maxBytes) {
-        byte[] hdr = await _FrameCodec._readExactly(stream, 2);
+    internal static _DecodedFrame _readFrame(Stream stream, bool fromClient, int maxBytes) {
+        byte[] hdr = _FrameCodec._readExactly(stream, 2);
         int b0 = (int)hdr[0] & 0xFF;
         int b1 = (int)hdr[1] & 0xFF;
         bool fin    = (b0 & 0x80) != 0;
@@ -165,13 +165,13 @@ public static class _FrameCodec {
         if (mask != fromClient) {
             throw new WebSocketProtocolException("invalid frame mask direction (RFC 6455 §5.1)");
         }
-        long payloadLen = await _FrameCodec._readPayloadLength(stream, len7);
+        long payloadLen = _FrameCodec._readPayloadLength(stream, len7);
         if (payloadLen < 0L || payloadLen > (long)maxBytes) {
             throw new WebSocketProtocolException("frame payload too large");
         }
         int payLen32 = (int)payloadLen;
-        byte[] maskKey = mask ? await _FrameCodec._readExactly(stream, 4) : null;
-        byte[] payload = await _FrameCodec._readExactly(stream, payLen32);
+        byte[] maskKey = mask ? _FrameCodec._readExactly(stream, 4) : null;
+        byte[] payload = _FrameCodec._readExactly(stream, payLen32);
         if (maskKey != null) {
             int j = 0;
             while (j < payLen32) {
@@ -182,15 +182,15 @@ public static class _FrameCodec {
         return new _DecodedFrame(fin, opcode, payload, rsv1);
     }
 
-    static async long _readPayloadLength(Stream stream, int len7) {
+    static long _readPayloadLength(Stream stream, int len7) {
         if (len7 < 126) {
             return (long)len7;
         }
         if (len7 == 126) {
-            byte[] ext = await _FrameCodec._readExactly(stream, 2);
+            byte[] ext = _FrameCodec._readExactly(stream, 2);
             return (((long)ext[0] & 0xFF) << 8) | ((long)ext[1] & 0xFF);
         }
-        byte[] ext8 = await _FrameCodec._readExactly(stream, 8);
+        byte[] ext8 = _FrameCodec._readExactly(stream, 8);
         long len = 0L;
         int i = 0;
         while (i < 8) {
@@ -200,11 +200,11 @@ public static class _FrameCodec {
         return len;
     }
 
-    static async byte[] _readExactly(Stream stream, int n) {
+    static byte[] _readExactly(Stream stream, int n) {
         byte[] buf = new byte[n];
         int got = 0;
         while (got < n) {
-            int r = await stream.Read(buf, got, n - got);
+            int r = stream.Read(buf, got, n - got);
             if (r == 0) {
                 throw new WebSocketProtocolException(
                     "unexpected EOF: needed " + Int32.ToString(n) + " bytes, got " + Int32.ToString(got));

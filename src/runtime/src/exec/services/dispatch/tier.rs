@@ -195,6 +195,21 @@ pub(super) unsafe extern "C" fn invoke_baseline(
     }
 }
 
+/// A folded `[Native]` wrapper may suspend (e.g. `Task.Yield`): the pending continuation
+/// chain, not the folded return value, is then the call's outcome.
+fn folded_outcome(ctx: &crate::vm::VmContext, v: Option<Value>) -> AbiExecOutcome {
+    #[cfg(feature = "interp")]
+    if ctx.exec().has_async_cont() {
+        return AbiExecOutcome::SUSPENDED;
+    }
+    #[cfg(not(feature = "interp"))]
+    let _ = ctx;
+    match v {
+        Some(val) => AbiExecOutcome::returned(val_to_abi(val)),
+        None => AbiExecOutcome::VOID,
+    }
+}
+
 pub(super) unsafe extern "C" fn invoke_cold_call(
     thread: ThreadHandle,
     module: ModuleHandle,
@@ -256,10 +271,7 @@ pub(super) unsafe extern "C" fn invoke_cold_call(
                             || module,
                         ) {
                             Ok(v) => {
-                                *out_outcome = match v {
-                                    Some(val) => AbiExecOutcome::returned(val_to_abi(val)),
-                                    None => AbiExecOutcome::VOID,
-                                };
+                                *out_outcome = folded_outcome(ctx, v);
                                 ComponentStatus::OK
                             }
                             Err(f) => {
@@ -300,10 +312,7 @@ pub(super) unsafe extern "C" fn invoke_cold_call(
                             || module,
                         ) {
                             Ok(v) => {
-                                *out_outcome = match v {
-                                    Some(val) => AbiExecOutcome::returned(val_to_abi(val)),
-                                    None => AbiExecOutcome::VOID,
-                                };
+                                *out_outcome = folded_outcome(ctx, v);
                                 ComponentStatus::OK
                             }
                             Err(f) => {

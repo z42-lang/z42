@@ -1,6 +1,7 @@
 namespace Std.IO;
 
 using Std.Time;
+using Std.Threading;
 
 /// 一次性（whole-file）文件操作；需要按块读写时用 z42.io 的 `FileStream`。
 ///
@@ -11,35 +12,96 @@ using Std.Time;
 /// `ArgumentException`。与 .NET 的出入：`Delete` 删不存在的文件抛 `FileNotFoundException`
 /// （.NET 静默）；`Copy` / `Move` 覆盖已存在的目标（.NET 两参版本抛 `IOException`）。
 public static class File {
-    /// 整读为 `string`（严格 UTF-8）。
+    /// 整读为 `string`（严格 UTF-8）；在并发任务内自动卸载至阻塞池并响应取消。
+    public static string ReadAllText(string path) {
+        TaskNative.CancelThrowIfRequested();
+        if (TaskNative.CancelLocalNode() == 0) {
+            return File._readAllTextNative(path);
+        }
+        return Task.RunBlocking(() => File._readAllTextNative(path));
+    }
+
     [Native("__file_read_text")]
-    public static extern string ReadAllText(string path);
+    private static extern string _readAllTextNative(string path);
 
-    /// 覆盖写；文件不存在则创建。
+    /// 覆盖写；文件不存在则创建；在并发任务内自动卸载至阻塞池并响应取消。
+    public static void WriteAllText(string path, string content) {
+        TaskNative.CancelThrowIfRequested();
+        if (TaskNative.CancelLocalNode() == 0) {
+            File._writeAllTextNative(path, content);
+            return;
+        }
+        Task.RunBlocking(() => { File._writeAllTextNative(path, content); });
+    }
+
     [Native("__file_write_text")]
-    public static extern void WriteAllText(string path, string content);
+    private static extern void _writeAllTextNative(string path, string content);
 
-    /// 追加写；文件不存在则创建。
+    /// 追加写；文件不存在则创建；在并发任务内自动卸载至阻塞池并响应取消。
+    public static void AppendAllText(string path, string content) {
+        TaskNative.CancelThrowIfRequested();
+        if (TaskNative.CancelLocalNode() == 0) {
+            File._appendAllTextNative(path, content);
+            return;
+        }
+        Task.RunBlocking(() => { File._appendAllTextNative(path, content); });
+    }
+
     [Native("__file_append_text")]
-    public static extern void AppendAllText(string path, string content);
+    private static extern void _appendAllTextNative(string path, string content);
 
-    /// 一次性读取整个文件为 byte 数组。
+    /// 一次性读取整个文件为 byte 数组；在并发任务内自动卸载至阻塞池并响应取消。
+    public static byte[] ReadAllBytes(string path) {
+        TaskNative.CancelThrowIfRequested();
+        if (TaskNative.CancelLocalNode() == 0) {
+            return File._readAllBytesNative(path);
+        }
+        return Task.RunBlocking(() => File._readAllBytesNative(path));
+    }
+
     [Native("__file_read_bytes")]
-    public static extern byte[] ReadAllBytes(string path);
+    private static extern byte[] _readAllBytesNative(string path);
 
-    /// 一次性写入 byte 数组到文件（已存在则覆盖；不存在则创建）。
+    /// 一次性写入 byte 数组到文件（已存在则覆盖；不存在则创建）；在并发任务内自动卸载至阻塞池并响应取消。
+    public static void WriteAllBytes(string path, byte[] data) {
+        TaskNative.CancelThrowIfRequested();
+        if (TaskNative.CancelLocalNode() == 0) {
+            File._writeAllBytesNative(path, data);
+            return;
+        }
+        Task.RunBlocking(() => { File._writeAllBytesNative(path, data); });
+    }
+
     [Native("__file_write_bytes")]
-    public static extern void WriteAllBytes(string path, byte[] data);
+    private static extern void _writeAllBytesNative(string path, byte[] data);
 
     /// 原子写文本 —— 崩溃安全：外部观察到的是旧内容或新内容，不会是半截。
     // 实现：先写同目录 tmp 文件，fsync 落盘后 rename 覆盖。比普通写慢（多一次 fsync），
     // 仅关键配置文件使用。
+    public static void WriteAllTextAtomic(string path, string content) {
+        TaskNative.CancelThrowIfRequested();
+        if (TaskNative.CancelLocalNode() == 0) {
+            File._writeAllTextAtomicNative(path, content);
+            return;
+        }
+        Task.RunBlocking(() => { File._writeAllTextAtomicNative(path, content); });
+    }
+
     [Native("__file_write_text_atomic")]
-    public static extern void WriteAllTextAtomic(string path, string content);
+    private static extern void _writeAllTextAtomicNative(string path, string content);
 
     /// 原子写 byte 数组 —— 同 `WriteAllTextAtomic` 但二进制 payload。
+    public static void WriteAllBytesAtomic(string path, byte[] data) {
+        TaskNative.CancelThrowIfRequested();
+        if (TaskNative.CancelLocalNode() == 0) {
+            File._writeAllBytesAtomicNative(path, data);
+            return;
+        }
+        Task.RunBlocking(() => { File._writeAllBytesAtomicNative(path, data); });
+    }
+
     [Native("__file_write_bytes_atomic")]
-    public static extern void WriteAllBytesAtomic(string path, byte[] data);
+    private static extern void _writeAllBytesAtomicNative(string path, byte[] data);
 
     /// 路径上是否有东西（目录也返回 true）。
     [Native("__file_exists")]

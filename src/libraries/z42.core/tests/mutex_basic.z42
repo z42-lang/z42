@@ -63,3 +63,18 @@ void test_two_workers_concurrent_increments_serialised() {
     });
     Assert.Equal((long)(2 * N), MutexState.Observed);
 }
+
+[Test]
+void test_mutex_reentrant_lock_is_lock_recursion_exception() {
+    var mu = new Mutex<long>(1);
+    bool[] caught = new bool[1];
+    mu.Lock((long v) => {
+        try {
+            mu.Lock((long w) => w + 1);
+        } catch (LockRecursionException e) {
+            caught[0] = true;
+        }
+        return v;
+    });
+    Assert.True(caught[0]);
+}

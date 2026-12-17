@@ -25,15 +25,15 @@ public class StreamWriter : TextWriter {
     // ── 写 ───────────────────────────────────────────────────
 
     /// 编码并写入字符串。
-    public override async void Write(string s) {
+    public override void Write(string s) {
         this.EnsureOpen();
         if (s.Length == 0) { return; }
         byte[] bytes = this._encoding.GetBytes(s);
-        await this._dest.Write(bytes, 0, bytes.Length);
+        this._dest.Write(bytes, 0, bytes.Length);
     }
 
     /// 编码并写入字符区间 buffer[offset..offset+count]。
-    public async void Write(char[] buffer, int offset, int count) {
+    public void Write(char[] buffer, int offset, int count) {
         this.EnsureOpen();
         if (offset < 0 || count < 0 || offset + count > buffer.Length) {
             throw new ArgumentException("Write: buffer / offset / count out of range");
@@ -47,18 +47,18 @@ public class StreamWriter : TextWriter {
             slice = new char[count];
             Array.CopyRange(buffer, offset, slice, 0, count);
         }
-        await this.Write(String.FromChars(slice));
+        this.Write(String.FromChars(slice));
     }
 
     // ── WriteLine ────────────────────────────────────────────
 
     /// 写 "\n"。
-    public async void WriteLine() {
-        await this.Write("\n");
+    public void WriteLine() {
+        this.Write("\n");
     }
 
     /// 写 s + "\n"。
-    public async void WriteLine(string s) {
+    public void WriteLine(string s) {
         this.EnsureOpen();
         string text = s == null ? "null" : s;
         int count = text.ByteLength;
@@ -66,21 +66,21 @@ public class StreamWriter : TextWriter {
         this._encoding.GetBytes(text, bytes, 0);
         // Encoding 当前只支持 UTF-8，LF 占一个字节。
         bytes[count] = (byte)10;
-        await this._dest.Write(bytes, 0, bytes.Length);
+        this._dest.Write(bytes, 0, bytes.Length);
     }
 
     // ── Flush / Close ────────────────────────────────────────
 
     /// 转发给 dest.Flush()。
-    public override async void Flush() {
+    public override void Flush() {
         if (this._closed) { return; }
-        await this._dest.Flush();
+        this._dest.Flush();
     }
 
     /// 成功 Flush 后标记关闭并解除目标/编码引用；不关闭目标流，Flush 失败可重试。
     public override void Close() {
         if (this._closed) { return; }
-        sync this.Flush();
+        this.Flush();
         this._closed = true;
         this._dest = null;
         this._encoding = null;

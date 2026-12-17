@@ -178,7 +178,9 @@ unsafe fn read_field_cell(layout: &VmLayout, hdr: *const u8, kind: u8, off: usiz
     let cell = unsafe { hdr.offset(layout.obj_fields_offset as isize).add(off) };
 
     if kind == layout.field_loc_kind_ref {
-        let raw = unsafe { (&*cell.cast::<AtomicU64>()).load(Ordering::Relaxed) };
+        // Pair with both inline and Core reference stores before reading the referent's
+        // generation or payload. Atomicity of the handle alone doesn't publish the object.
+        let raw = unsafe { (&*cell.cast::<AtomicU64>()).load(Ordering::Acquire) };
         let rk = (raw & layout.ref_word_kind_mask) as usize;
         let tag = unsafe { *layout.kind_to_value_tag_ptr.add(rk) };
         if tag == layout.ref_word_slow_path_tag {
@@ -316,10 +318,12 @@ pub(crate) unsafe fn try_inline_field_set(
         let word = if vkind == 0 {
             0u64
         } else {
-            let mode = unsafe { *ir.barrier_mode_ptr.cast::<u8>() };
+            let mode = unsafe { (&*ir.barrier_mode_ptr.cast::<AtomicU8>()).load(Ordering::Relaxed) };
             if mode == layout.gc_mode_generational {
-                let promo = unsafe { *ir.barrier_promo_ptr.cast::<u8>() };
-                let tt = unsafe { *hdr.offset(layout.obj_type_tag_offset as isize) };
+                let promo = unsafe { (&*ir.barrier_promo_ptr.cast::<AtomicU8>()).load(Ordering::Relaxed) };
+                let tt = unsafe {
+                    (&*hdr.offset(layout.obj_type_tag_offset as isize).cast::<AtomicU8>()).load(Ordering::Relaxed)
+                };
                 let owner_age = ((tt as u64) >> layout.obj_age_shift) & (layout.obj_age_mask as u64);
                 let remembered = ((tt as u64) & (layout.obj_remembered_bit as u64)) != 0;
                 if owner_age >= promo as u64 && !remembered {
@@ -329,7 +333,9 @@ pub(crate) unsafe fn try_inline_field_set(
                         return false;
                     }
                     let vhdr = (val.payload & layout.obj_handle_addr_mask) as *const u8;
-                    let vtt = unsafe { *vhdr.offset(layout.obj_type_tag_offset as isize) };
+                    let vtt = unsafe {
+                        (&*vhdr.offset(layout.obj_type_tag_offset as isize).cast::<AtomicU8>()).load(Ordering::Relaxed)
+                    };
                     let vage = ((vtt as u64) >> layout.obj_age_shift) & (layout.obj_age_mask as u64);
                     if vage < promo as u64 {
                         return false;
@@ -338,7 +344,8 @@ pub(crate) unsafe fn try_inline_field_set(
             }
             val.payload | (vkind as u64)
         };
-        unsafe { (&*cell.cast::<AtomicU64>()).store(word, Ordering::Relaxed) };
+        // Match Cells::store_ref_word even when the GC barrier can be elided.
+        unsafe { (&*cell.cast::<AtomicU64>()).store(word, Ordering::Release) };
         return true;
     }
 
@@ -460,7 +467,7 @@ pub(crate) unsafe fn try_inline_array_get(
         if idx >= len {
             return None;
         }
-        let raw = unsafe { (&*data.add(idx << 3).cast::<AtomicU64>()).load(Ordering::Relaxed) };
+        let raw = unsafe { (&*data.add(idx << 3).cast::<AtomicU64>()).load(Ordering::Acquire) };
         let rk = (raw & layout.ref_word_kind_mask) as usize;
         let tag = unsafe { *layout.kind_to_value_tag_ptr.add(rk) };
         if tag == layout.ref_word_slow_path_tag {

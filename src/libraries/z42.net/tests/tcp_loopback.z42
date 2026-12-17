@@ -17,17 +17,17 @@ void test_loopback_basic_round_trip() {
     // Client thread connects, writes "hello", waits for "world".
     Thread client = Thread.Start(() => {
         var c = new TcpClient();
-        sync c.Connect("127.0.0.1", port);
+        c.Connect("127.0.0.1", port);
         var s = c.GetStream();
         byte[] req = new byte[5];
         req[0] = (byte)'h'; req[1] = (byte)'e'; req[2] = (byte)'l';
         req[3] = (byte)'l'; req[4] = (byte)'o';
-        sync s.Write(req, 0, 5);
+        s.Write(req, 0, 5);
 
         byte[] resp = new byte[5];
         int n = 0;
         while (n < 5) {
-            int got = sync s.Read(resp, n, 5 - n);
+            int got = s.Read(resp, n, 5 - n);
             if (got == 0) break;
             n = n + got;
         }
@@ -41,12 +41,12 @@ void test_loopback_basic_round_trip() {
     });
 
     // Server side: accept, read 5 bytes, write back "world".
-    var peer = sync server.AcceptTcpClient();
+    var peer = server.AcceptTcpClient();
     var ps = peer.GetStream();
     byte[] inBuf = new byte[5];
     int got = 0;
     while (got < 5) {
-        int r = sync ps.Read(inBuf, got, 5 - got);
+        int r = ps.Read(inBuf, got, 5 - got);
         if (r == 0) break;
         got = got + r;
     }
@@ -57,7 +57,7 @@ void test_loopback_basic_round_trip() {
     byte[] outBuf = new byte[5];
     outBuf[0] = (byte)'w'; outBuf[1] = (byte)'o'; outBuf[2] = (byte)'r';
     outBuf[3] = (byte)'l'; outBuf[4] = (byte)'d';
-    sync ps.Write(outBuf, 0, 5);
+    ps.Write(outBuf, 0, 5);
 
     client.Join();
     peer.Dispose();

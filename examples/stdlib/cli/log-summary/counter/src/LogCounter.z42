@@ -8,7 +8,7 @@ public static class LogCounter {
         string prefix = level + " ";
         int count = 0;
         while (true) {
-            string? line = sync reader.ReadLine();
+            string? line = reader.ReadLine();
             if (line != null) {
                 if (line.StartsWith(prefix)) {
                     count = count + 1;

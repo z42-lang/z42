@@ -7,18 +7,18 @@ namespace Bench.AsyncTimerChurn;
 using Std.IO;
 using Std.Threading;
 
-async int Run() {
+int Run() {
     int count = 0;
     for (int i = 0; i < 5000; i++) {
         using var deadline = Task.Timeout(60000L);
         var p = new TaskPromise<int>();
         using var scope = Task.Scope();
-        Task t = scope.Spawn(async () => {
-            await Task.Yield();
+        Task t = scope.Spawn(() => {
+            Task.Yield();
             p.TrySetResult(1);
         });
-        count += await p.Task;
-        await t;
+        count += p.Task.Result();
+        t.Wait();
     }
     for (int i = 0; i < 5000; i++) {
         var src = new CancellationSource();
@@ -30,5 +30,5 @@ async int Run() {
 }
 
 void Main() {
-    Console.WriteLine(Task.BlockOn(async () => { return await Run(); }));
+    Console.WriteLine(Run());
 }

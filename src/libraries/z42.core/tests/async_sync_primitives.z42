@@ -6,10 +6,10 @@ using Std.Harness;
 
 [Test]
 void test_async_mutex_contention_and_try_lock() {
-    sync _runAsyncMutex();
+    _runAsyncMutex();
 }
 
-async void _runAsyncMutex() {
+void _runAsyncMutex() {
     var m = new Mutex<int>(0);
     Assert.True(m.TryLock((int v) => v + 10));
     Assert.Equal(10, m.Read<int>((int v) => v));
@@ -21,11 +21,11 @@ async void _runAsyncMutex() {
         using var scope = Task.Scope();
         int i = 0;
         while (i < 8) {
-            scope.Spawn(async () => {
+            scope.Spawn(() => {
                 int k = 0;
                 while (k < 25) {
                     m.Lock((int v) => v + 1);
-                    await Task.Yield();
+                    Task.Yield();
                     k = k + 1;
                 }
             });
@@ -37,10 +37,10 @@ async void _runAsyncMutex() {
 
 [Test]
 void test_async_rwlock_read_result_and_update() {
-    sync _runAsyncRwLock();
+    _runAsyncRwLock();
 }
 
-async void _runAsyncRwLock() {
+void _runAsyncRwLock() {
     var rw = new RwLock<int>(10);
     int r0 = rw.Read<int>((int v) => v * 2);
     Assert.Equal(20, r0);
@@ -52,7 +52,7 @@ async void _runAsyncRwLock() {
         using var scope = Task.Scope();
         int i = 0;
         while (i < 4) {
-            scope.Spawn(async () => {
+            scope.Spawn(() => {
                 int k = 0;
                 while (k < 10) {
                     rw.Write((int v) => v + 1);
@@ -69,10 +69,10 @@ async void _runAsyncRwLock() {
 
 [Test]
 void test_async_channel_foreach_metadata_and_try_recv() {
-    sync _runAsyncChannel();
+    _runAsyncChannel();
 }
 
-async void _runAsyncChannel() {
+void _runAsyncChannel() {
     var ch = new Channel<int>(2);
     Assert.Equal(2, ch.Capacity());
     Assert.Equal(0, ch.Count());
@@ -91,10 +91,10 @@ async void _runAsyncChannel() {
     int sum = 0;
     {
         using var scope = Task.Scope();
-        scope.Spawn(async () => {
+        scope.Spawn(() => {
             int i = 1;
             while (i <= 10) {
-                await ch.Send(i);
+                ch.Send(i);
                 i = i + 1;
             }
             ch.Close();
@@ -111,10 +111,10 @@ async void _runAsyncChannel() {
 
 [Test]
 void test_selector_disable_disarm_stop_and_try_wait() {
-    sync _runSelectorControls();
+    _runSelectorControls();
 }
 
-async void _runSelectorControls() {
+void _runSelectorControls() {
     var c1 = new Channel<int>(4);
     var c2 = new Channel<int>(4);
     var sel = new Selector();
@@ -142,7 +142,7 @@ async void _runSelectorControls() {
     Assert.Equal(-1, sel.TryWait());
 
     Assert.True(c2.TrySend(77));
-    int hit = await sel.Wait();
+    int hit = sel.Wait();
     Assert.Equal(r2.CaseId, hit);
     Assert.Equal(77, r2.Value());
 
@@ -152,16 +152,16 @@ async void _runSelectorControls() {
 
 [Test]
 void test_semaphore_limits_concurrency_and_supports_timeout() {
-    sync _runSemaphore();
+    _runSemaphore();
 }
 
-async void _runSemaphore() {
+void _runSemaphore() {
     var sem = new Semaphore(2, 2);
     Assert.Equal(2, sem.CurrentCount());
     Assert.True(sem.TryWait());
     Assert.True(sem.TryWait());
     Assert.True(!sem.TryWait());
-    Assert.True(!await sem.Wait(15));
+    Assert.True(!sem.Wait(15));
     sem.Release(2);
     Assert.Equal(2, sem.CurrentCount());
 
@@ -173,8 +173,8 @@ async void _runSemaphore() {
         using var scope = Task.Scope();
         int i = 0;
         while (i < 6) {
-            scope.Spawn(async () => {
-                await sem.Wait();
+            scope.Spawn(() => {
+                sem.Wait();
                 try {
                     int cur = active.Increment();
                     while (true) {
@@ -182,7 +182,7 @@ async void _runSemaphore() {
                         if (cur <= prevMax) { break; }
                         if (maxSeen.CompareExchange(prevMax, cur) == prevMax) { break; }
                     }
-                    await Task.Delay(15);
+                    Task.Delay(15);
                     completed.Increment();
                 } finally {
                     active.Decrement();
@@ -198,7 +198,7 @@ async void _runSemaphore() {
 }
 
 [Test]
-async void test_semaphore_acquire_guard_serializes_across_await_and_releases_on_error() {
+void test_semaphore_acquire_guard_serializes_across_await_and_releases_on_error() {
     var gate = new Semaphore(1, 1);
     var inFlight = new AtomicInt(0);
     var maxInFlight = new AtomicInt(0);
@@ -208,15 +208,15 @@ async void test_semaphore_acquire_guard_serializes_across_await_and_releases_on_
         using var scope = Task.Scope();
         int i = 0;
         while (i < 5) {
-            scope.Spawn(async () => {
-                using var permit = await gate.Acquire();
+            scope.Spawn(() => {
+                using var permit = gate.Acquire();
                 int cur = inFlight.Increment();
                 while (true) {
                     int prev = maxInFlight.Load();
                     if (cur <= prev) { break; }
                     if (maxInFlight.CompareExchange(prev, cur) == prev) { break; }
                 }
-                await Task.Delay(5);
+                Task.Delay(5);
                 steps.Increment();
                 inFlight.Decrement();
             });
@@ -230,7 +230,7 @@ async void test_semaphore_acquire_guard_serializes_across_await_and_releases_on_
     // Exception inside using scope releases permit; Dispose is idempotent.
     bool caught = false;
     try {
-        using var permit = await gate.Acquire();
+        using var permit = gate.Acquire();
         Assert.Equal(0, gate.CurrentCount());
         permit.Dispose();
         permit.Dispose();
@@ -245,10 +245,10 @@ async void test_semaphore_acquire_guard_serializes_across_await_and_releases_on_
     // Acquire respects Task.Timeout cancellation without leaking permits.
     bool timedOut = false;
     {
-        using var held = await gate.Acquire();
+        using var held = gate.Acquire();
         try {
             using var _ = Task.Timeout(25);
-            using var never = await gate.Acquire();
+            using var never = gate.Acquire();
         } catch (TimeoutException) {
             timedOut = true;
         }

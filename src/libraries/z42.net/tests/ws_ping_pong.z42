@@ -17,7 +17,7 @@ static void _handshake(NetworkStream s) {
     byte[] buf = new byte[4096];
     int total = 0;
     while (true) {
-        int got = sync s.Read(buf, total, buf.Length - total);
+        int got = s.Read(buf, total, buf.Length - total);
         if (got == 0) break;
         total = total + got;
         if (total >= 4
@@ -34,7 +34,7 @@ static void _handshake(NetworkStream s) {
         + "Sec-WebSocket-Accept: " + accept + "\r\n"
         + "\r\n";
     byte[] rb = Utf8.GetBytes(resp);
-    sync s.Write(rb, 0, rb.Length);
+    s.Write(rb, 0, rb.Length);
 }
 
 static string _ppFindKey(byte[] buf, int total) {
@@ -91,7 +91,7 @@ static _PpClientFrame _readClientFrame(NetworkStream s) {
     byte[] hdr = new byte[2];
     int g = 0;
     while (g < 2) {
-        int n = sync s.Read(hdr, g, 2 - g);
+        int n = s.Read(hdr, g, 2 - g);
         if (n == 0) throw new Exception("EOF in client header");
         g = g + n;
     }
@@ -100,14 +100,14 @@ static _PpClientFrame _readClientFrame(NetworkStream s) {
     byte[] mask = new byte[4];
     int mg = 0;
     while (mg < 4) {
-        int n = sync s.Read(mask, mg, 4 - mg);
+        int n = s.Read(mask, mg, 4 - mg);
         if (n == 0) throw new Exception("EOF in mask");
         mg = mg + n;
     }
     byte[] p = new byte[len];
     int pg = 0;
     while (pg < len) {
-        int n = sync s.Read(p, pg, len - pg);
+        int n = s.Read(p, pg, len - pg);
         if (n == 0) throw new Exception("EOF in payload");
         pg = pg + n;
     }
@@ -127,7 +127,7 @@ void test_server_ping_auto_pong_then_text() {
     string url = "ws://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         var s = peer.GetStream();
         _handshake(s);
         // Send a Ping with payload "ping!" (5 bytes)
@@ -135,7 +135,7 @@ void test_server_ping_auto_pong_then_text() {
         pingBody[0] = (byte)'p'; pingBody[1] = (byte)'i'; pingBody[2] = (byte)'n';
         pingBody[3] = (byte)'g'; pingBody[4] = (byte)'!';
         byte[] pingFrame = _srvFrame(9, pingBody, 5);   // opcode 9 = Ping
-        sync s.Write(pingFrame, 0, pingFrame.Length);
+        s.Write(pingFrame, 0, pingFrame.Length);
         // Read the client's pong (should auto-be sent)
         _PpClientFrame pong = _readClientFrame(s);
         Assert.Equal(10, pong.Opcode);   // pong
@@ -146,20 +146,20 @@ void test_server_ping_auto_pong_then_text() {
         byte[] hi = new byte[2];
         hi[0] = (byte)'h'; hi[1] = (byte)'i';
         byte[] textFrame = _srvFrame(1, hi, 2);
-        sync s.Write(textFrame, 0, textFrame.Length);
+        s.Write(textFrame, 0, textFrame.Length);
         // Wait for client close
         _readClientFrame(s);
         peer.Dispose();
     });
 
     var ws = new WebSocketClient();
-    sync ws.Connect(url);
+    ws.Connect(url);
     // Client's Receive should auto-pong the server's ping then return the
     // text frame.
-    WebSocketMessage msg = sync ws.Receive();
+    WebSocketMessage msg = ws.Receive();
     Assert.True(msg.IsText());
     Assert.Equal("hi", msg.AsString());
-    sync ws.Close(1000, "");
+    ws.Close(1000, "");
 
     srv.Join();
     server.Stop();

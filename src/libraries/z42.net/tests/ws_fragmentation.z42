@@ -14,7 +14,7 @@ static void _handshake(NetworkStream s) {
     byte[] buf = new byte[4096];
     int total = 0;
     while (true) {
-        int got = sync s.Read(buf, total, buf.Length - total);
+        int got = s.Read(buf, total, buf.Length - total);
         if (got == 0) break;
         total = total + got;
         if (total >= 4
@@ -28,7 +28,7 @@ static void _handshake(NetworkStream s) {
     string resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
         + "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
     byte[] rb = Utf8.GetBytes(resp);
-    sync s.Write(rb, 0, rb.Length);
+    s.Write(rb, 0, rb.Length);
 }
 
 static string _frFindKey(byte[] buf, int total) {
@@ -86,7 +86,7 @@ void test_three_frame_text_message_assembled() {
     string url = "ws://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         var s = peer.GetStream();
         _handshake(s);
         // Three frames: "Hel" (text, fin=0), "lo " (cont, fin=0), "world" (cont, fin=1)
@@ -97,22 +97,22 @@ void test_three_frame_text_message_assembled() {
         byte[] f1 = _srvFrameFin(false, 1, p1, 3);   // text, no fin
         byte[] f2 = _srvFrameFin(false, 0, p2, 3);   // continuation, no fin
         byte[] f3 = _srvFrameFin(true,  0, p3, 5);   // continuation, fin
-        sync s.Write(f1, 0, f1.Length);
-        sync s.Write(f2, 0, f2.Length);
-        sync s.Write(f3, 0, f3.Length);
+        s.Write(f1, 0, f1.Length);
+        s.Write(f2, 0, f2.Length);
+        s.Write(f3, 0, f3.Length);
         // Wait for client close
         byte[] discard = new byte[256];
-        sync s.Read(discard, 0, 256);
+        s.Read(discard, 0, 256);
         peer.Dispose();
     });
 
     var ws = new WebSocketClient();
-    sync ws.Connect(url);
-    WebSocketMessage msg = sync ws.Receive();
+    ws.Connect(url);
+    WebSocketMessage msg = ws.Receive();
     Assert.True(msg.IsText());
     Assert.Equal("Hello world", msg.AsString());
     Assert.Equal(11, msg.Buffer.Length);
-    sync ws.Close(1000, "");
+    ws.Close(1000, "");
 
     srv.Join();
     server.Stop();

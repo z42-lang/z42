@@ -18,7 +18,7 @@ static byte[] _drainHttpRequest(NetworkStream s) {
     byte[] buf = new byte[4096];
     int total = 0;
     while (true) {
-        int got = sync s.Read(buf, total, buf.Length - total);
+        int got = s.Read(buf, total, buf.Length - total);
         if (got == 0) break;
         total = total + got;
         if (total >= 4
@@ -70,7 +70,7 @@ void test_digest_md5_round_trip_with_realm_and_qop() {
     Thread srv = Thread.Start(() => {
         // ── First request: no Authorization → respond 401 with Digest
         // challenge mirroring RFC 2617 §3.5 (realm/nonce/qop/opaque).
-        var peer1 = sync server.AcceptTcpClient();
+        var peer1 = server.AcceptTcpClient();
         var s1 = peer1.GetStream();
         _drainHttpRequest(s1);
         string resp1 = "HTTP/1.1 401 Unauthorized\r\n"
@@ -80,24 +80,24 @@ void test_digest_md5_round_trip_with_realm_and_qop() {
             + " opaque=\"5ccc069c403ebaf9f0171e9517f40e41\"\r\n"
             + "Content-Length: 0\r\nConnection: close\r\n\r\n";
         byte[] rb1 = Utf8.GetBytes(resp1);
-        sync s1.Write(rb1, 0, rb1.Length);
+        s1.Write(rb1, 0, rb1.Length);
         peer1.Dispose();
 
         // ── Second request: must carry Authorization: Digest ...
-        var peer2 = sync server.AcceptTcpClient();
+        var peer2 = server.AcceptTcpClient();
         var s2 = peer2.GetStream();
         byte[] req2 = _drainHttpRequest(s2);
         secondAuth[0] = _bytesToAscii(req2);
         string resp2 = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
             + "Connection: close\r\n\r\nok";
         byte[] rb2 = Utf8.GetBytes(resp2);
-        sync s2.Write(rb2, 0, rb2.Length);
+        s2.Write(rb2, 0, rb2.Length);
         peer2.Dispose();
     });
 
     var client = new HttpClient();
     var req = new HttpRequest("GET", url).WithDigestAuth("Mufasa", "Circle Of Life");
-    HttpResponse r = sync client.Send(req);
+    HttpResponse r = client.Send(req);
     srv.Join();
     server.Stop();
 
@@ -137,7 +137,7 @@ void test_digest_response_hash_matches_rfc_2617_inputs() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/dir/index.html";
 
     Thread srv = Thread.Start(() => {
-        var peer1 = sync server.AcceptTcpClient();
+        var peer1 = server.AcceptTcpClient();
         var s1 = peer1.GetStream();
         _drainHttpRequest(s1);
         string resp1 = "HTTP/1.1 401 Unauthorized\r\n"
@@ -147,10 +147,10 @@ void test_digest_response_hash_matches_rfc_2617_inputs() {
             + " opaque=\"5ccc069c403ebaf9f0171e9517f40e41\"\r\n"
             + "Content-Length: 0\r\nConnection: close\r\n\r\n";
         byte[] rb1 = Utf8.GetBytes(resp1);
-        sync s1.Write(rb1, 0, rb1.Length);
+        s1.Write(rb1, 0, rb1.Length);
         peer1.Dispose();
 
-        var peer2 = sync server.AcceptTcpClient();
+        var peer2 = server.AcceptTcpClient();
         var s2 = peer2.GetStream();
         byte[] req2 = _drainHttpRequest(s2);
         string auth = _bytesToAscii(req2);
@@ -193,13 +193,13 @@ void test_digest_response_hash_matches_rfc_2617_inputs() {
         string resp2 = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
             + "Connection: close\r\n\r\nok";
         byte[] rb2 = Utf8.GetBytes(resp2);
-        sync s2.Write(rb2, 0, rb2.Length);
+        s2.Write(rb2, 0, rb2.Length);
         peer2.Dispose();
     });
 
     var client = new HttpClient();
     var req = new HttpRequest("GET", url).WithDigestAuth("Mufasa", "Circle Of Life");
-    sync client.Send(req);
+    client.Send(req);
     srv.Join();
     server.Stop();
 
@@ -226,7 +226,7 @@ void test_digest_no_credentials_no_retry() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         acceptCount[0] = acceptCount[0] + 1;
         var s = peer.GetStream();
         _drainHttpRequest(s);
@@ -234,12 +234,12 @@ void test_digest_no_credentials_no_retry() {
             + "WWW-Authenticate: Digest realm=\"x\", nonce=\"y\", qop=\"auth\"\r\n"
             + "Content-Length: 0\r\nConnection: close\r\n\r\n";
         byte[] rb = Utf8.GetBytes(resp);
-        sync s.Write(rb, 0, rb.Length);
+        s.Write(rb, 0, rb.Length);
         peer.Dispose();
     });
 
     var client = new HttpClient();
-    HttpResponse r = sync client.Get(url);   // no WithDigestAuth
+    HttpResponse r = client.Get(url);   // no WithDigestAuth
     srv.Join();
     server.Stop();
 
@@ -263,7 +263,7 @@ void test_digest_only_one_retry() {
         int i = 0;
         // Accept exactly 2 connections (first attempt + retry).
         while (i < 2) {
-            var peer = sync server.AcceptTcpClient();
+            var peer = server.AcceptTcpClient();
             acceptCount[0] = acceptCount[0] + 1;
             var s = peer.GetStream();
             _drainHttpRequest(s);
@@ -271,7 +271,7 @@ void test_digest_only_one_retry() {
                 + "WWW-Authenticate: Digest realm=\"x\", nonce=\"y\", qop=\"auth\"\r\n"
                 + "Content-Length: 0\r\nConnection: close\r\n\r\n";
             byte[] rb = Utf8.GetBytes(resp);
-            sync s.Write(rb, 0, rb.Length);
+            s.Write(rb, 0, rb.Length);
             peer.Dispose();
             i = i + 1;
         }
@@ -279,7 +279,7 @@ void test_digest_only_one_retry() {
 
     var client = new HttpClient();
     var req = new HttpRequest("GET", url).WithDigestAuth("alice", "wrong");
-    HttpResponse r = sync client.Send(req);
+    HttpResponse r = client.Send(req);
     srv.Join();
     server.Stop();
 
@@ -303,7 +303,7 @@ void test_digest_qop_auth_int_round_trip() {
 
     Thread srv = Thread.Start(() => {
         // ── First request: 401 with auth-int-only challenge.
-        var peer1 = sync server.AcceptTcpClient();
+        var peer1 = server.AcceptTcpClient();
         var s1 = peer1.GetStream();
         _drainHttpRequest(s1);
         string resp1 = "HTTP/1.1 401 Unauthorized\r\n"
@@ -311,24 +311,24 @@ void test_digest_qop_auth_int_round_trip() {
             + " qop=\"auth-int\"\r\n"
             + "Content-Length: 0\r\nConnection: close\r\n\r\n";
         byte[] rb1 = Utf8.GetBytes(resp1);
-        sync s1.Write(rb1, 0, rb1.Length);
+        s1.Write(rb1, 0, rb1.Length);
         peer1.Dispose();
 
         // ── Second request: must carry Authorization: Digest with qop=auth-int.
-        var peer2 = sync server.AcceptTcpClient();
+        var peer2 = server.AcceptTcpClient();
         var s2 = peer2.GetStream();
         byte[] req2 = _drainHttpRequest(s2);
         secondAuth[0] = _bytesToAscii(req2);
         string resp2 = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
             + "Connection: close\r\n\r\nok";
         byte[] rb2 = Utf8.GetBytes(resp2);
-        sync s2.Write(rb2, 0, rb2.Length);
+        s2.Write(rb2, 0, rb2.Length);
         peer2.Dispose();
     });
 
     var client = new HttpClient();
     var req = new HttpRequest("GET", url).WithDigestAuth("alice", "pwd");
-    HttpResponse r = sync client.Send(req);
+    HttpResponse r = client.Send(req);
     srv.Join();
     server.Stop();
 

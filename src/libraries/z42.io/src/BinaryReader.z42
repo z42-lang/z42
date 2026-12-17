@@ -74,12 +74,12 @@ public class BinaryReader {
         this.Seek(this.GetPosition() + count);
     }
 
-    private async void _readScratch(int count) {
+    private void _readScratch(int count) {
         byte[] buf = this._scratch;
         int total = 0;
         try {
             while (total < count) {
-                int n = await this._stream.Read(buf, total, count - total);
+                int n = this._stream.Read(buf, total, count - total);
                 if (n <= 0) {
                     throw new EndOfStreamException("ReadExactly: unexpected EOF after "
                         + total.ToString() + " of " + count.ToString() + " bytes");
@@ -94,9 +94,9 @@ public class BinaryReader {
     // ── 字节 ─────────────────────────────────────────────────
 
     /// 读 1 个字节，返回 0..255 的 int；EOF 抛 BinaryException。
-    public async int ReadByte() {
+    public int ReadByte() {
         byte[] buf = this._scratch;
-        int n = await this._stream.Read(buf, 0, 1);
+        int n = this._stream.Read(buf, 0, 1);
         if (n != 1) {
             throw new BinaryException("ReadByte: unexpected EOF");
         }
@@ -104,7 +104,7 @@ public class BinaryReader {
     }
 
     /// 读 count 个字节；count < 0 抛 BinaryException，字节不够抛 EndOfStreamException。
-    public async byte[] ReadBytes(int count) {
+    public byte[] ReadBytes(int count) {
         if (count < 0) {
             throw new BinaryException("ReadBytes count must be >= 0, got " + count.ToString());
         }
@@ -112,7 +112,7 @@ public class BinaryReader {
             return new byte[0];
         }
         try {
-            return await this._stream.ReadExactly(count);
+            return this._stream.ReadExactly(count);
         } catch (InvalidOperationException e) {
             // 把底层异常重包装为 BinaryException，保持 io-binary 的错误类型一致。
             throw new BinaryException("ReadBytes: " + e.Message);
@@ -122,8 +122,8 @@ public class BinaryReader {
     // ── Int16（符号扩展到 int）───────────────────────────────
 
     /// 读 2 字节小端 int16，符号扩展到 int。
-    public async int ReadInt16LE() {
-        await this._readScratch(2);
+    public int ReadInt16LE() {
+        this._readScratch(2);
         byte[] b = this._scratch;
         int b0 = (int)b[0] & 0xFF;
         int b1 = (int)b[1] & 0xFF;
@@ -134,8 +134,8 @@ public class BinaryReader {
     }
 
     /// 读 2 字节大端 int16，符号扩展到 int。
-    public async int ReadInt16BE() {
-        await this._readScratch(2);
+    public int ReadInt16BE() {
+        this._readScratch(2);
         byte[] b = this._scratch;
         int b0 = (int)b[0] & 0xFF;
         int b1 = (int)b[1] & 0xFF;
@@ -147,8 +147,8 @@ public class BinaryReader {
     // ── Int32 ────────────────────────────────────────────────
 
     /// 读 4 字节小端 int32。
-    public async int ReadInt32LE() {
-        await this._readScratch(4);
+    public int ReadInt32LE() {
+        this._readScratch(4);
         byte[] b = this._scratch;
         long b0 = (long)((int)b[0] & 0xFF);
         long b1 = (long)((int)b[1] & 0xFF);
@@ -161,8 +161,8 @@ public class BinaryReader {
     }
 
     /// 读 4 字节大端 int32。
-    public async int ReadInt32BE() {
-        await this._readScratch(4);
+    public int ReadInt32BE() {
+        this._readScratch(4);
         byte[] b = this._scratch;
         long b0 = (long)((int)b[0] & 0xFF);
         long b1 = (long)((int)b[1] & 0xFF);
@@ -176,8 +176,8 @@ public class BinaryReader {
     // ── Int64 ────────────────────────────────────────────────
 
     /// 读 8 字节小端 int64。
-    public async long ReadInt64LE() {
-        await this._readScratch(8);
+    public long ReadInt64LE() {
+        this._readScratch(8);
         byte[] b = this._scratch;
         long lo = (long)((int)b[0] & 0xFF)
             | ((long)((int)b[1] & 0xFF) << 8)
@@ -191,8 +191,8 @@ public class BinaryReader {
     }
 
     /// 读 8 字节大端 int64。
-    public async long ReadInt64BE() {
-        await this._readScratch(8);
+    public long ReadInt64BE() {
+        this._readScratch(8);
         byte[] b = this._scratch;
         long hi = ((long)((int)b[0] & 0xFF) << 24)
             | ((long)((int)b[1] & 0xFF) << 16)
@@ -209,25 +209,25 @@ public class BinaryReader {
 
     // 线上 4 字节 f32，返回时加宽成 double。
     /// 读 4 字节小端 f32，加宽为 double。
-    public async double ReadSingleLE() { return BitConverter.SingleFromBits(await this.ReadInt32LE()); }
+    public double ReadSingleLE() { return BitConverter.SingleFromBits(this.ReadInt32LE()); }
     /// 读 4 字节大端 f32，加宽为 double。
-    public async double ReadSingleBE() { return BitConverter.SingleFromBits(await this.ReadInt32BE()); }
+    public double ReadSingleBE() { return BitConverter.SingleFromBits(this.ReadInt32BE()); }
     /// 读 8 字节小端 f64。
-    public async double ReadDoubleLE() { return BitConverter.DoubleFromBits(await this.ReadInt64LE()); }
+    public double ReadDoubleLE() { return BitConverter.DoubleFromBits(this.ReadInt64LE()); }
     /// 读 8 字节大端 f64。
-    public async double ReadDoubleBE() { return BitConverter.DoubleFromBits(await this.ReadInt64BE()); }
+    public double ReadDoubleBE() { return BitConverter.DoubleFromBits(this.ReadInt64BE()); }
 
     // ── Varint（protobuf 式 7 位）────────────────────────────
 
     /// 读 varint 编码的 i64；超过 10 字节仍未结束抛 BinaryException。
-    public async long ReadVarInt64() {
+    public long ReadVarInt64() {
         long result = 0L;
         int  shift  = 0;
         int  read   = 0;
         long mask7  = 127;
         long mask8  = 128;
         while (read < 10) {
-            int b = await this.ReadByte();
+            int b = this.ReadByte();
             long bl = (long)b;
             long lo = bl & mask7;
             result = result | (lo << shift);
@@ -239,8 +239,8 @@ public class BinaryReader {
     }
 
     /// 读 ZigZag 编码的 i64（小数值负数保持紧凑）。
-    public async long ReadVarSInt64() {
-        long u = await this.ReadVarInt64();
+    public long ReadVarSInt64() {
+        long u = this.ReadVarInt64();
         // ZigZag 解码：(u >> 1) XOR (-(u & 1))
         long half = 0L;
         if (u < 0L) {
@@ -257,8 +257,8 @@ public class BinaryReader {
     // ── 字符串（UTF-8）──────────────────────────────────────
 
     /// 读 byteCount 个字节并按 UTF-8 解码为 string。
-    public async string ReadString(int byteCount) {
-        byte[] bytes = await this.ReadBytes(byteCount);
+    public string ReadString(int byteCount) {
+        byte[] bytes = this.ReadBytes(byteCount);
         return Utf8.GetString(bytes);
     }
 }

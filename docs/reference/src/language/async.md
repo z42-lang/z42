@@ -1,51 +1,55 @@
-# 异步函数与调用
+# 并发与任务作用域
 
-`async` 标记可能挂起的函数、方法、Lambda 或委托。声明的返回类型就是调用完成后的值类型。例如 `async int` 产出 `int`，`async void` 完成时没有值。
+z42 采用无染色并发模型：任何普通函数、方法、Lambda、接口调用或标准库 I/O 都可以直接挂起并恢复，无需在签名上标记特殊修饰符，也无需在调用点切换语法。
 
-## 声明与调用
+## 透明挂起与恢复
+
+直接调用可能挂起的函数（如 `Task.Delay`、`Channel<T>.Recv`、`Stream.Read`、`File.ReadAllText`）时，若操作未就绪则自动挂起当前执行链并在就绪后恢复到原调用点；若操作立即可用则零分配同步直过。
+
+## 结构化并发：`scope` 与 `spawn`
+
+使用上下文语法 `scope { ... }` 开启一个结构化并发作用域，在其中使用 `spawn` 派生并发子任务：
 
 ```z42
-async int Twice(int value) {
-    return value * 2;
-}
+using Std.Threading;
 
-async int Answer() {
-    return await Twice(21);
+int Fetch(int x) {
+    Task.Delay(10);
+    return x * 2;
 }
 
 int Main() {
-    int result = sync Answer();
-    return result == 42 ? 0 : 1;
+    int total = 0;
+    scope {
+        Task<int> a = spawn Fetch(10);
+        Task<int> b = spawn {
+            Task.Yield();
+            return Fetch(11);
+        };
+        (va, vb) = Task.WhenAll(a, b);
+        total = va + vb;
+    }
+    return total == 42 ? 0 : 1;
 }
 ```
 
-| 调用位置 | 写法 | 行为 |
+### 语法与语义
+
+| 形式 | 等价语义 | 返回类型 |
 |---|---|---|
-| 异步函数、方法或 Lambda 内 | `await F()` | 调用完成后继续，取得声明的返回值。需要挂起时恢复到原调用点。 |
-| 同步代码内 | `sync F()` | 同步等待异步调用完成，取得声明的返回值。 |
+| `scope { ... }` | `using var __scope = Std.Threading.Task.Scope(); { ... }`（带故障级联取消与取消屏蔽收尾） | 语句 |
+| `spawn expr` | 将 `expr` 封装为无参委托并排入当前 `scope` 的调度队列 | `Task`（`void` 表达式）或 `Task<T>` |
+| `spawn { ... }` | 将语句块作为子任务排入当前 `scope` 的调度队列 | `Task` 或 `Task<T>` |
 
-在同步代码中也可用 `sync(F())`。若当前作用域里存在叫 `sync` 的变量、方法或函数，这种括号写法按普通调用解析。REPL 支持顶层 `await`。
-
-## 委托与 Lambda
-
-使用 `async (int) -> int` 表示异步函数类型，或用 `async delegate int Transform(int value);` 声明有名字的委托。异步 Lambda 在参数前写 `async`，例如 `async value => await Twice(value)`。调用异步委托时同样写 `await` 或 `sync`。
-
-## 并发任务
-
-直接调用异步函数沿用当前执行上下文。需要并发执行时，可以在 `using var scope = Task.Scope()` 或 `Task.Supervise()` 内调用 `scope.Spawn(F())`。`Spawn` 即时求值实参，再把异步调用排入调度队列。也可以传入异步 Lambda。
-
-`Task<T>` 表示并发任务的句柄。用 `await task` 或 `sync task` 等待结果。离开 `using` 时，作用域会等待已派生的子任务结束。
-
-`await Task.WhenAll(A(), B())`、`await Task.WhenAny(A(), B())` 以及同步代码中的 `sync Task.WhenAll(A(), B())`、`sync Task.WhenAny(A(), B())` 可以直接接收异步调用。`WhenAny` 返回成功结果前会取消并收尾由该表达式创建的其他任务。传入已有句柄时，句柄仍归原作用域管理。`WhenAllSettled`、`WhenAnySettled` 和 `WhenEach` 需要已有句柄。
+- **作用域围栏**：离开 `scope { ... }`（或 `using var s = Task.Scope()` / `Task.Supervise()`）时，保证所有已派生的子任务收敛至终态；在 Fail-Fast 作用域（`scope { ... }` / `Task.Scope()`）中，作用域主体或任一子任务抛出未捕获异常会自动取消其余兄弟任务。
+- **句柄等待**：`Task.Wait()` 等待无返回值或忽略返回值的任务并传播原始异常；`Task<T>.Result()` 等待任务并返回结果 `T`；`Task<T>.ResultOr(fallback)` 在任务失败或被单独取消时返回回退值并标记异常已接管。
+- **组合子**：`Task.WhenAll`、`Task.WhenAllSettled`、`Task.WhenAny`、`Task.WhenAnySettled` 与 `Task.WhenEach` 均接收 `Task` / `Task<T>` 句柄。
+- **取消与超时**：`using var _ = Task.Timeout(ms)` 为当前作用域设置相对截止时间；`CancellationSource` / `CancellationToken` / `Cancellation.Bind` / `Cancellation.Shield()` / `Cancellation.Register` 提供分层协作式取消。
 
 ## 诊断与限制
 
 | 诊断 | 条件 |
 |---|---|
-| E0514 | 异步调用缺少 `await`、`sync` 或支持直传异步调用的并发入口，包括返回 `void` 的异步调用。 |
-| E0515 | 在同步代码中写 `await`，或对普通同步值写 `await`。 |
-| E0516 | 在异步代码中写 `sync`，或将普通同步值传给桥接运算符。 |
-| E0517 | 异步签名或调用组合非法，例如异步构造器、异步函数的 `ref` 形参，或同一调用中已取址的 `ref` 实参跨越后续实参的挂起点。 |
-| W0702 | 调用点静态确定为同步的部分情形仍写了 `await`。 |
+| E0517 | 在 `scope { ... }` 之外使用 `spawn`，或同一调用中已取址的 `ref` 实参跨越后续实参的挂起点。 |
 
-标准库签名与任务状态见 [z42.threading](https://z42-lang.github.io/z42/reference/stdlib/threading.html)。
+核心并发原语位于隐式加载的 `z42.core`（命名空间 `Std.Threading`）；高阶定时器与并行工具（`Timer`、`Once`、`CountdownEvent`、`Barrier`、`Parallel`）见 [z42.threading](https://z42-lang.github.io/z42/reference/stdlib/threading.html)。

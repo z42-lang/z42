@@ -26,8 +26,8 @@ void Publish() {
     Roots.Local = WeakHandle.MakeWeak(local);
     Roots.Read = () => captured.Tag;
     // Only the parked worker frame holds local while the main thread collects.
-    sync Roots.Ready.Send(1);
-    sync Roots.Resume.Recv();
+    Roots.Ready.Send(1);
+    Roots.Resume.Recv();
     Roots.WorkerResult = local.Tag;
 }
 
@@ -35,11 +35,11 @@ void CheckPublished() {
     Roots.Ready = new Channel<int>(1);
     Roots.Resume = new Channel<int>(1);
     Thread worker = Thread.Start(() => { Publish(); });
-    sync Roots.Ready.Recv();
+    Roots.Ready.Recv();
     GC.Collect();
     GC.ForceCollect();
     bool survived = Alive(Roots.Local);
-    sync Roots.Resume.Send(1);
+    Roots.Resume.Send(1);
     worker.Join();
     Assert.True(survived);
     Assert.Equal(99, Roots.WorkerResult);

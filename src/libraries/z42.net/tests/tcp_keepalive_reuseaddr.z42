@@ -16,21 +16,21 @@ void test_set_keepalive_on_connected_socket_succeeds() {
     int port = server.LocalPort();
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         // Read until EOF so we keep the connection alive long enough
         // for the client to flip keepalive on.
         byte[] discard = new byte[16];
-        sync peer.GetStream().Read(discard, 0, 16);
+        peer.GetStream().Read(discard, 0, 16);
         peer.Dispose();
     });
 
     var c = new TcpClient();
-    sync c.Connect("127.0.0.1", port);
+    c.Connect("127.0.0.1", port);
     c.SetKeepAlive(true);
     // Socket should remain usable after setsockopt — write a byte then close.
     byte[] one = new byte[1];
     one[0] = (byte)42;
-    sync c.GetStream().Write(one, 0, 1);
+    c.GetStream().Write(one, 0, 1);
     c.Dispose();
     srv.Join();
     server.Stop();
@@ -43,12 +43,12 @@ void test_set_keepalive_can_disable() {
     int port = server.LocalPort();
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         peer.Dispose();
     });
 
     var c = new TcpClient();
-    sync c.Connect("127.0.0.1", port);
+    c.Connect("127.0.0.1", port);
     c.SetKeepAlive(true);
     c.SetKeepAlive(false);   // toggle off — must not throw
     c.Dispose();
@@ -77,18 +77,18 @@ void test_set_keepalive_tuned_on_connected_socket_succeeds() {
     int port = server.LocalPort();
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         byte[] discard = new byte[16];
-        sync peer.GetStream().Read(discard, 0, 16);
+        peer.GetStream().Read(discard, 0, 16);
         peer.Dispose();
     });
 
     var c = new TcpClient();
-    sync c.Connect("127.0.0.1", port);
+    c.Connect("127.0.0.1", port);
     c.SetKeepAlive(true, 60, 10, 3);   // 60s idle, 10s interval, 3 probes
     byte[] one = new byte[1];
     one[0] = (byte)7;
-    sync c.GetStream().Write(one, 0, 1);
+    c.GetStream().Write(one, 0, 1);
     c.Dispose();
     srv.Join();
     server.Stop();
@@ -101,12 +101,12 @@ void test_set_keepalive_tuned_can_disable_ignoring_args() {
     int port = server.LocalPort();
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         peer.Dispose();
     });
 
     var c = new TcpClient();
-    sync c.Connect("127.0.0.1", port);
+    c.Connect("127.0.0.1", port);
     c.SetKeepAlive(false, 0, 0, 0);    // disable — tuning args ignored
     c.Dispose();
     srv.Join();
@@ -120,12 +120,12 @@ void test_set_keepalive_tuned_zero_idle_throws_socket_err() {
     int port = server.LocalPort();
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         peer.Dispose();
     });
 
     var c = new TcpClient();
-    sync c.Connect("127.0.0.1", port);
+    c.Connect("127.0.0.1", port);
     bool threw = false;
     try {
         c.SetKeepAlive(true, 0, 10, 3);
