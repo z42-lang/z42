@@ -11,7 +11,7 @@ exit = 0
 args = ["build", "lib/e2e.clib.z42.toml", "--release"]
 exit = 0
 
-# ③ app 零 [plugins]：携带自动生效——app 直接用生成符号 E2eOut（42）+ lib 经自用插件算出 42
+# ③ app 零 [plugins]：携带自动生效——app 直接用生成符号 E2eOut（42）+ lib 常量（40）
 [[step]]
 args = ["build", "app/e2e.capp.z42.toml", "--release"]
 env = { Z42_PLUGINS = "{case}/gen/artifacts/release/dist" }
@@ -23,19 +23,19 @@ target = "app/artifacts/release/dist/e2e.capp.zpkg"
 exit = 0
 stdout_equals = "82"
 
-# ④ 插件目录里那份换成一个版本对不上的（0.2.0 → 0.1.0）：lib 的 PLGS 钉的是 0.2.0 ⇒ 构建红，点名携带方与两边版本
+# ④ 在独立目录编出 0.1.0，只切换消费方的插件目录。重建 lib 时仍须从 gen 读取 0.2.0。
 [[step]]
 tool = "copy"
-from = "variants/gen.01.z42.toml"
-to = "gen/e2e.cgen.z42.toml"
+from = "gen/gen.z42"
+to = "oldgen/gen.z42"
 
 [[step]]
-args = ["build", "gen/e2e.cgen.z42.toml", "--release"]
+args = ["build", "oldgen/e2e.cgen.z42.toml", "--release"]
 exit = 0
 
 [[step]]
 args = ["build", "app/e2e.capp.z42.toml", "--release"]
-env = { Z42_PLUGINS = "{case}/gen/artifacts/release/dist" }
+env = { Z42_PLUGINS = "{case}/oldgen/artifacts/release/dist" }
 exit = "nonzero"
 stderr_contains = ["`e2e.clib` 携带插件 `e2e.cgen` 钉的是 0.2.0", "那份是 0.1.0", "版本对不齐"]
 
@@ -47,6 +47,6 @@ to = "app/e2e.capp.z42.toml"
 
 [[step]]
 args = ["build", "app/e2e.capp.z42.toml", "--release"]
-env = { Z42_PLUGINS = "{case}/gen/artifacts/release/dist" }
+env = { Z42_PLUGINS = "{case}/oldgen/artifacts/release/dist" }
 exit = "nonzero"
 stderr_contains = ["E2eOut"]
