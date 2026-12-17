@@ -138,21 +138,20 @@ public class ParseResult {
 
     /// 指定 long-name 的 option 是否注册过（不抛异常的探测）。
     public bool HasOption(string longName) {
-        int i = 0;
-        while (i < this._optionCount) {
-            if (this._optionLongs[i] == longName) { return true; }
-            i = i + 1;
+        return this.TryGetOption(longName) is .Some(_);
+    }
+
+    /// 未注册返回 None。已注册返回 Some，保留空字符串及默认值。
+    public Std.Option<string> TryGetOption(string longName) {
+        for (int i = 0; i < this._optionCount; i++) {
+            if (this._optionLongs[i] == longName) { return .Some(this._optionValues[i]); }
         }
-        return false;
+        return .None;
     }
 
     /// 返回 option 的最终值（argv → env → default 三级解析后的结果）。
     public string GetOption(string longName) {
-        int i = 0;
-        while (i < this._optionCount) {
-            if (this._optionLongs[i] == longName) { return this._optionValues[i]; }
-            i = i + 1;
-        }
+        if (this.TryGetOption(longName) is .Some(value)) { return value; }
         throw new CliException("option '" + longName + "' not registered");
     }
 

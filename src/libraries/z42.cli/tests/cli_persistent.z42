@@ -244,7 +244,7 @@ void test_declared_token_end_and_strip_agree() {
 [Test]
 void test_cli_option_coexists_with_optional_values() {
     var option = new Option("count", typeof(int), 0);
-    Option<int> count = .Some(0);
+    Option<int> count = Option<int>.Some(0);
     Assert.Equal("count", option.Name);
     Assert.True(count is Option.Some(_));
 }

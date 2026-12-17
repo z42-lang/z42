@@ -183,27 +183,45 @@ public sealed partial class SymbolTable {
     //
     // ⚠️ **④ 还不能删**：实测（A5b 测绘）①②③ 之后仍有残留。删它不会有任何一处编译报错
     // （135 个调用点全是字符串键）⇒ 只会变成静默错答案。删之前必须先把残留量到 0。
-    private Z42ClassType _resolveClass(string name) {
+    private Z42ClassType _resolveClass(string name, int arity = -1) {
         if (name == null) { return null; }
+        // Keep the first mismatch for diagnostics if no visible type has the requested arity.
+        Z42ClassType fallback = null;
         int ci = 0;
         while (ci < this.ScopeChain.Length) {   // using-csharp-rules：外围链由内到外，最内层胜出
             int s = this.ClassesByFqn.Find(this.ScopeChain[ci] + "." + name);
-            if (s >= 0) { return this.ClassesByFqn.ValAt(s) as Z42ClassType; }
+            if (s >= 0) {
+                var candidate = this.ClassesByFqn.ValAt(s) as Z42ClassType;
+                if (arity < 0 || candidate.GenericParamCount == arity) { return candidate; }
+                if (fallback == null) { fallback = candidate; }
+            }
             ci = ci + 1;
         }
         int f = this.ClassesByFqn.Find(name);
-        if (f >= 0) { return this.ClassesByFqn.ValAt(f) as Z42ClassType; }
+        if (f >= 0) {
+            var candidate = this.ClassesByFqn.ValAt(f) as Z42ClassType;
+            if (arity < 0 || candidate.GenericParamCount == arity) { return candidate; }
+            if (fallback == null) { fallback = candidate; }
+        }
         int ui = 0;
         while (ui < this.ScopeUsingCount) {
             int uf = this.ClassesByFqn.Find(this.ScopeUsings[ui] + "." + name);
-            if (uf >= 0) { return this.ClassesByFqn.ValAt(uf) as Z42ClassType; }
+            if (uf >= 0) {
+                var candidate = this.ClassesByFqn.ValAt(uf) as Z42ClassType;
+                if (arity < 0 || candidate.GenericParamCount == arity) { return candidate; }
+                if (fallback == null) { fallback = candidate; }
+            }
             ui = ui + 1;
         }
         string[] pre = PreludeNs.All();
         int pi = 0;
         while (pi < pre.Length) {
             int pf = this.ClassesByFqn.Find(pre[pi] + "." + name);
-            if (pf >= 0) { return this.ClassesByFqn.ValAt(pf) as Z42ClassType; }
+            if (pf >= 0) {
+                var candidate = this.ClassesByFqn.ValAt(pf) as Z42ClassType;
+                if (arity < 0 || candidate.GenericParamCount == arity) { return candidate; }
+                if (fallback == null) { fallback = candidate; }
+            }
             pi = pi + 1;
         }
         // ④ 裸名回落 —— **A5b-2c 已删**（阶段-2 欠账 `fqn-symbol-key` 了结）。上面四步都不中 = 本作用域看不见它。
@@ -213,7 +231,7 @@ public sealed partial class SymbolTable {
         //   EmitContext 按名字走基类链 → fix-class-scan-lookup 0 次；接口侧 31 次（根表上归一本地接口名 /
         //   按短名查自己的接口声明）→ 本步改按 CU 作用域 → 0 次。
         // ⚠️ 删了不会有任何编译报错（调用点全是字符串键），漏网的调用方只会拿到 null —— 要靠探针，不能靠「删了看谁红」。
-        return null;
+        return fallback;
     }
 
     // E0436 的消息正文（唯一一份）：文件级检查（`CuPreprocess._enforceFileScope`）与引用点（`ExprTyper` 未定义标识符 /
@@ -360,6 +378,15 @@ public sealed partial class SymbolTable {
 
     // 类名 → 类型。**双键过渡形态**：这笔阶段-2 欠账登记在 `HasClass` 抬头（同一笔，不重复挂标记）。
     // A5b-2 起转发到 `_resolveClass`（作用域感知）—— 实测全量 `build stdlib` 与旧实现**零分歧**。
+    // 同包多元数类型使用带后缀的键，跨包同名类型按各自的声明元数查找。
+    public Z42ClassType GetClassForArity(string name, int arity) {
+        if (arity > 0) {
+            var exact = this._resolveClass(name + "$" + arity.ToString());
+            if (exact != null) { return exact; }
+        }
+        return this._resolveClass(name, arity);
+    }
+
     public Z42ClassType  GetClass(string name) { return this._resolveClass(name); }
     public bool          HasConstraints(string name) { return this.ClassConstraints.ContainsKey(name); }
     public ConstraintSet GetConstraints(string name) { return this.ClassConstraints.Get(name) as ConstraintSet; }

@@ -127,6 +127,8 @@ Option<int> value = Divide(0, 1) switch {
 
 这里的 `value` 为 `Some(0)`。仅当调用者有意舍弃错误信息时才把失败转换为缺失。返回 `Err` 不会抛出异常，调用者可以用模式匹配处理两条路径。当前没有 `?` 错误传播运算符。
 
+例如，`Std.Cli.ParseResult.TryGetOption(name)` 在选项未注册时返回 `None`，注册后的空默认值为 `Some("")`。判断用户是否在命令行传了该选项仍使用 `WasOptionSet`。在 `Std.Cli` 内声明可选值时可以写完整的 `Std.Option<string>`，与命令行选项类 `Std.Cli.Option` 区分。
+
 ### 泛型宿主中的联合
 
 同包类和结构体的 `private`、`internal` 字段及自动属性可使用在声明处就已确定的 union 或其数组，例如 `Slot<T>` 中的 `Result<int, string>`。实例与静态成员都支持这种声明。`Slot<int>` 和 `Slot<string>` 各有自己的静态槽及初始化器，宿主内部可直接使用自己的静态成员。通过其他泛型类型访问静态 union 时，需要确定宿主的具体实参。

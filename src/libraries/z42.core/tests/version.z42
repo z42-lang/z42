@@ -79,3 +79,19 @@ void test_tryparse_bad_returns_null() {
 void test_ctor_negative_throws() {
     Assert.ThrowsAny(() => new Version(1, -1));
 }
+
+[Test]
+void test_parse_and_try_parse_share_validation() {
+    Assert.Null(Version.TryParse(null));
+    foreach (string text in new string[]{ "1", "1..2", "1.2.3.-4", "1.2147483648", "1.2.3.4.5" }) {
+        Assert.Null(Version.TryParse(text));
+        string message = "";
+        try { Version.Parse(text); }
+        catch (FormatException e) { message = e.Message; }
+        Assert.True(message.Contains(text));
+    }
+    Assert.Equal("0.0", Version.Parse("0.0").ToString());
+    var parsed = Version.TryParse("1.2.0.4");
+    Assert.NotNull(parsed);
+    if (parsed != null) { Assert.Equal("1.2.0.4", parsed.ToString()); }
+}

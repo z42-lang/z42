@@ -22,10 +22,8 @@ public sealed partial class PatternBinder {
             qualifier = owner.Name();
         } else {
             if (!env.Symbols.HasUnions()) { return null; }
-            if (subjectUnion != null && subjectUnion.HasArityMangle) {
-                owner = env.Symbols.GetClass(qualifier + "$" + subjectUnion.GenericParamCount.ToString());
-            }
-            if (owner == null) { owner = env.Symbols.GetClass(qualifier); }
+            owner = subjectUnion == null ? env.Symbols.GetClass(qualifier)
+                : env.Symbols.GetClassForArity(qualifier, subjectUnion.GenericParamCount);
             if (owner == null || owner.UnionCases == null) { return null; }
             this._tc._chkStaticOwnerQualified(env.Symbols, owner, qualifier, span);
             this._tc.ChkAmbiguousBareName(env.Symbols, qualifier, span);

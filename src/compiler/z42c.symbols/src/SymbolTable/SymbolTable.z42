@@ -736,7 +736,7 @@ public sealed partial class SymbolTable {
                     string sfqb = _lvl + "." + n;
                     Z42ClassType sdef = this.ClassesByFqn.Get(sfqm) as Z42ClassType;   // arity-mangle 键优先
                     if (sdef == null) { sdef = this.ClassesByFqn.Get(sfqb) as Z42ClassType; }
-                    if (sdef != null) {
+                    if (sdef != null && sdef.GenericParamCount == nt.ArgCount) {
                         Z42Type[] stargs = new Z42Type[nt.ArgCount];
                         int sa = 0;
                         while (sa < nt.ArgCount) { stargs[sa] = this.ResolveTypeP(nt.Args[sa], paramNames, paramCount); sa = sa + 1; }
@@ -748,9 +748,7 @@ public sealed partial class SymbolTable {
                 }
             }
             // A5b-2d：类同款 —— 完整作用域解析（与 `GetClass` 同一出口），短名表退到最后。泛型先试 arity-mangle 键。
-            Z42ClassType scc = null;
-            if (nt.ArgCount > 0) { scc = this._resolveClass(n + "$" + nt.ArgCount.ToString()); }
-            if (scc == null) { scc = this._resolveClass(n); }
+            Z42ClassType scc = this.GetClassForArity(n, nt.ArgCount);
             if (scc != null) {
                 if (nt.ArgCount > 0) {
                     Z42Type[] sctargs = new Z42Type[nt.ArgCount];

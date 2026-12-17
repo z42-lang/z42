@@ -114,3 +114,17 @@ void test_no_short_name_still_works() {
     ParseResult r = p.Parse(argv);
     Assert.True(r.GetFlag("only-long"));
 }
+
+[Test]
+void test_optional_lookup_preserves_registered_empty_values() {
+    var parser = new ArgParser("prog", "test");
+    parser.AddOption("output", "o", "output", "");
+    var parsed = parser.Parse(new string[0]);
+    Assert.True(parsed.TryGetOption("missing") is .None);
+    if (parsed.TryGetOption("output") is .Some(value)) { Assert.Equal("", value); }
+    else { Assert.Fail("registered option missing"); }
+    Assert.False(parsed.WasOptionSet("output"));
+    parsed = parser.Parse(new string[]{ "--output", "dev" });
+    if (parsed.TryGetOption("output") is .Some(explicitValue)) { Assert.Equal("dev", explicitValue); }
+    else { Assert.Fail("explicit option missing"); }
+}
