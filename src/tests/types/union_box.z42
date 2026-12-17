@@ -34,7 +34,41 @@ void Boxes() {
     Assert.True((Flag)array.GetValue(0) is Flag.Item(77));
 }
 
+void Snapshots() {
+    var queue = new Queue<Wide>();
+    var stack = new Stack<Flag>();
+    var nested = new List<Queue<Wide>>();
+    nested.Add(queue);
+    Assert.True(queue.ToArray().Length == 0);
+    for (int i = 0; i < 40; i = i + 1) {
+        queue.Enqueue(Wide.Text("q" + i.ToString()));
+        stack.Push(Flag.Item(i));
+        if (i == 3) { queue.Dequeue(); }
+    }
+    GC.Collect();
+    var fifo = nested[0].ToArray();
+    var lifo = stack.ToArray();
+    Assert.True(queue.Peek() is Wide.Text("q1"));
+    Assert.True(stack.Peek() is Flag.Item(39));
+    fifo[0] = Wide.Empty;
+    lifo[0] = Flag.Empty;
+    Assert.True(queue.Dequeue() is Wide.Text("q1"));
+    Assert.True(stack.Pop() is Flag.Item(39));
+    queue.Clear();
+    stack.Clear();
+    GC.Collect();
+    Assert.True(fifo[38] is Wide.Text("q39"));
+    Assert.True(lifo[39] is Flag.Item(0));
+    var restored = new List<Flag>();
+    restored.AddRange(lifo);
+    Assert.True(restored[1] is Flag.Item(38));
+    var generic = new Stack<Choice<string>>();
+    generic.Push(Choice<string>.Item("closed"));
+    Assert.True(generic.ToArray()[0] is Choice.Item("closed"));
+}
+
 void Main() {
+    Snapshots();
     Boxes();
     var list = new List<Flag>();
     var nested = new List<List<Flag>>();
@@ -56,10 +90,12 @@ void Main() {
     Assert.True(flags[32] is Flag.Item(32));
     Assert.True(map[31] is Wide.Text("item31"));
     Assert.True(values[1] is Wide.Text("item1"));
+    var snapshot = values.ToArray();
     var saved = values[1];
     values[1] = Wide.Pair(1L, 2L);
     map[31] = Wide.Empty;
     GC.Collect();
+    Assert.True(snapshot[1] is Wide.Text("item1"));
     Assert.True(saved is Wide.Text("item1"));
     Assert.True(values[1] is Wide.Pair(1L, 2L));
     Assert.True(map[31] is Wide.Empty);

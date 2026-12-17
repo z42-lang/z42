@@ -314,6 +314,11 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
     public TypedReg VisitCall(BoundCall n, Unit d) {
         if (n.UnionCase != null) { return this._emitUnionConstruction(n); }
         TypedReg raw = this._call._emitCall(n);
+        if (n.MethodName == "ToArray" && n.ArgCount == 0 && n.Receiver != null
+            && n.Type() is Z42ArrayType array && PackedUnion.HasInlineStorage(array.Elem)
+            && PackedUnion.IsBoxedCollection(n.Receiver.Type())) {
+            return this._inlineUnionSnapshot(raw, array.Elem);
+        }
         if (n.AsyncConsume == 0) { return raw; }
         return this._op._emitAsyncConsume(raw, n.AsyncConsume);
     }
