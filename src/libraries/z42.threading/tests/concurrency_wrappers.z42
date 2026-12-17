@@ -151,3 +151,33 @@ void test_parallel_for_and_for_each_respect_max_concurrency_and_propagate_errors
     }
     Assert.True(caught);
 }
+
+[Test]
+void test_parallel_stops_dispatching_after_single_worker_failure() {
+    var calls = new AtomicInt(0);
+    bool rangeFailed = false;
+    try {
+        Parallel.For(0, 64, (int i) => {
+            calls.Increment();
+            if (i == 0) { throw new InvalidOperationException("range failed"); }
+        }, 1);
+    } catch (InvalidOperationException e) {
+        rangeFailed = e.Message == "range failed";
+    }
+    Assert.True(rangeFailed);
+    Assert.Equal(1, calls.Load());
+
+    var items = new List<int>();
+    for (int i = 0; i < 64; i = i + 1) { items.Add(i); }
+    bool itemsFailed = false;
+    try {
+        Parallel.ForEach<int>(items, (int value) => {
+            calls.Increment();
+            if (value == 0) { throw new InvalidOperationException("items failed"); }
+        }, 1);
+    } catch (InvalidOperationException e) {
+        itemsFailed = e.Message == "items failed";
+    }
+    Assert.True(itemsFailed);
+    Assert.Equal(2, calls.Load());
+}
