@@ -5,9 +5,7 @@
 //!   freshly empty at start. The crate's other tests share the test thread
 //!   pool but since each #[test] runs on its own thread (xUnit-style), the
 //!   thread_local stack is per-test.
-//! - We don't try to test the "println-to-process-stdout" path (no easy
-//!   capture from inside the test). All tests install a sink first and
-//!   assert via the buffer.
+//! - Exercise process writes with a substitute writer so we never close the test runner’s stdout.
 
 use super::*;
 use crate::vm::VmContext;
@@ -154,4 +152,27 @@ fn console_write_to_a_capture_sink_does_not_park() {
     builtin_println(&c, &[s("captured")]).unwrap();
     assert_eq!(take_stdout(), "captured\n");
     assert_eq!(c.core().threads().parked_mutator_count(), 0);
+}
+
+#[test]
+fn console_writes_preserve_utf8_and_propagate_pipe_errors() {
+    use std::io::{self, Write};
+
+    let mut bytes = Vec::new();
+    write_console(&mut bytes, "DAP ", false).unwrap();
+    write_console(&mut bytes, "界", true).unwrap();
+    assert_eq!(bytes, "DAP 界\n".as_bytes());
+
+    struct ClosedPipe;
+    impl Write for ClosedPipe {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    }
+    // A failure in either the message or just the trailing newline must escape.
+    for (message, newline) in [("text", false), ("", true)] {
+        let error = write_console(ClosedPipe, message, newline).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    }
 }
