@@ -25,12 +25,26 @@
             | 都没有：判定缺失则抛，否则记 ctorless 标记
 4. 分配对象：Heap::alloc_instance 取一个清零的对象块（TypeDesc::object_bytes_len() 定尺），写对象头，
    泛型实例按实参改写型参字段（generic_field_zero_overrides），建完才发布（栈分支：OwnedObject::new_instance）
-5. if ctor: interp exec_function(ctor, [obj, ...args]) / JIT 已编译 → 原生（按 FnId 计数升层），否则 interp
+5. if ctor: 解释器 → obj_new_interp 交回 (ctor, obj)，在自己的执行循环里跑 ctor（见下）
+            JIT → obj_new_frame 在 Core 里跑：已编译 → 原生（按 FnId 计数升层），否则 interp
    else:    skip ctor call（默认无参 ctor 语义；TypeChecker 已确保有显式 ctor 时 ctor_name 命中）
 6. frame[dst] = obj
 ```
 
 ctor 在分配**之前**绑定：绑定可能加载包、跑包初始化器，而刚分配的对象只在 Rust 局部变量里时不是 GC 根。
+
+**解释器的 ctor 交接**：解释器调 `ObjectService::obj_new_interp`，Core 做完步骤 1–4 后按情况收尾：
+无 ctor → 写 `dst` 返回 `0`；优化层装着且该 ctor 已编译、或 ctor 只由本次惰性绑定持有（没有模块
+`FnId`，返回后即释放）→ Core 照 `obj_new_frame` 跑完并写 `dst`；其余返回 `3`，把 ctor 的
+`FuncHandle` 与新对象交给解释器，解释器取计划后直接在本线程的执行循环里起 ctor 帧，
+不再经 `BaselineTier::invoke` 重入。交接期间新对象不在任何调用方寄存器里，它靠两点保活：
+
+- 从 Core 返回到 ctor 帧入栈之间没有 safepoint（取计划不分配 GC 对象，入口的 ref 形参拷入只读）；
+- ctor 帧在所有 IR 寄存器与实参之后多留一个槽存新对象（`exec_ctor_from_regs`），ctor 体即使复用
+  寄存器 0，整个调用期间对象也一直被栈扫描看到。
+
+`dst` 在 ctor 正常返回后才写：`dst` 可能就是某个实参寄存器，ctor 抛异常时 `dst` 保持原值。
+ctor 挂起与 Core 路径一样按「构造器中不可挂起」报错。
 
 **站点缓存**（`ResolvedTokens.obj_new[site]: ObjNewSite`，[resolver/ic.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/src/metadata/dispatch/ic.rs)）：
 

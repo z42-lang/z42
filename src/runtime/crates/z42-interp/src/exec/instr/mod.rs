@@ -199,6 +199,7 @@ pub(crate) unsafe fn exec_instr<const DEBUG: bool>(
                 exec_obj_new(
                     engine,
                     thread,
+                    module,
                     plan.func,
                     frame,
                     block_idx,

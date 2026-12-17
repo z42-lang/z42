@@ -2,11 +2,12 @@
 
 use core::ffi::c_void;
 use std::sync::atomic::AtomicU32;
+use std::sync::Arc;
 
 use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus};
 use z42_abi::layout::NativeFrame;
 use z42_abi::services::{ObjectService, TypeOpKind};
-use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, ModuleHandle, ThreadHandle};
+use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
 
 use crate::exec::args::CallArgs;
 use crate::exec::ops::{cast, const_string, convert, obj_new as obj_new_ops, object as objops, stringify};
@@ -15,15 +16,16 @@ use crate::exec::type_param_env::{
     class_default_value, method_default_value, method_type_value, TypeParamEnv,
 };
 use crate::metadata::dispatch::{instance_type_args, site_for, FieldIc, ObjNewSite};
+use crate::metadata::{Function, Module};
 use crate::object::tokens::{FnId, TypeKeyCell, UNRESOLVED};
 use crate::object::value::format::{with_value_str, with_value_str_u64};
 use crate::object::{TypeArgs, TypeArgsInfo, Value};
 use crate::vm::VmContext;
 
 use super::{
-    abi_str, abi_to_val, active_module, baked_str, invoke_from_jit_or_baseline, lazy_frame_id,
-    module_ref, native_regs, native_regs_mut, opaque_mta, raise_op_error, record_internal_error,
-    status_to_frame_rc, val_to_abi, vm_ref,
+    abi_str, abi_to_val, active_module, baked_str, has_optimizing_tier, invoke_from_jit_or_baseline,
+    lazy_frame_id, module_ref, native_regs, native_regs_mut, opaque_mta, raise_op_error,
+    record_internal_error, status_to_frame_rc, try_invoke_optimizing, val_to_abi, vm_ref,
 };
 
 #[cold]
@@ -186,6 +188,122 @@ unsafe extern "C" fn str_eq(a: AbiValue, b: AbiValue) -> u8 {
     }
 }
 
+/// Front half shared by the `ObjNew` services: resolve the class and constructor, then
+/// allocate the zeroed instance. Constructor binding may load another package, so it
+/// completes before the allocation that leaves the object unrooted. `Err` is the frame rc.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+unsafe fn obj_new_alloc<'a>(
+    frame: *mut NativeFrame,
+    ctx: &'a VmContext,
+    module: &'a Module,
+    cls: &str,
+    ctor_str: &str,
+    argc: usize,
+    type_args: *const c_void,
+    site_ptr: *const c_void,
+    ctor_known: u8,
+    lazy_holder: &'a mut Option<Arc<Function>>,
+) -> Result<(Value, Option<(&'a Function, Option<usize>)>), u8> {
+    let site_opt = unsafe { site_ptr.cast::<ObjNewSite>().as_ref() };
+    let site = site_for(ctx.funcs(), module, site_opt);
+
+    let type_desc = match obj_new_ops::resolve_class(ctx, module, cls, site) {
+        Ok(td) => td,
+        Err(exc) => {
+            ctx.exec().set_exception(exc);
+            return Err(1);
+        }
+    };
+    let ctor_is_known = (ctor_known & 1) != 0;
+    let stack_alloc = (ctor_known & 2) != 0;
+    let ctor = match obj_new_ops::prepare_ctor(
+        ctx,
+        module,
+        &type_desc,
+        cls,
+        ctor_str,
+        argc + 1,
+        ctor_is_known,
+        site,
+        lazy_holder,
+    ) {
+        Ok(c) => c,
+        Err(exc) => {
+            ctx.exec().set_exception(exc);
+            return Err(1);
+        }
+    };
+
+    let site_args = if type_args.is_null() {
+        TypeArgs::default()
+    } else {
+        unsafe { TypeArgs::from_raw(type_args.cast::<TypeArgsInfo>()) }
+    };
+    let mta_slice = unsafe { opaque_mta((*frame).method_type_args) };
+    let recv_ref = unsafe { native_regs(frame) }.first();
+    let env = TypeParamEnv::new(mta_slice, recv_ref);
+    let site_args = env.instantiate(ctx, site_args);
+    let inst_args = instance_type_args(site_args, &type_desc);
+    let obj_val = if stack_alloc && crate::exec::stack_alloc::stack_alloc_enabled(ctx) {
+        let obj = crate::object::OwnedObject::new_instance(type_desc, inst_args);
+        let fid = unsafe { lazy_frame_id(ctx, &mut (*frame).frame_id) };
+        ctx.exec().alloc_stack_object(fid, obj)
+    } else {
+        match obj_new_ops::alloc_heap_instance(ctx, module, cls, type_desc, inst_args) {
+            Ok(v) => v,
+            Err(exc) => {
+                ctx.exec().set_exception(exc);
+                return Err(1);
+            }
+        }
+    };
+    Ok((obj_val, ctor))
+}
+
+/// The receiver call for the constructor of a fresh `obj_val` over the frame's arg registers.
+#[inline(always)]
+unsafe fn ctor_args<'a>(
+    frame: *mut NativeFrame,
+    obj_val: Value,
+    args_ptr: *const u32,
+    argc: usize,
+) -> CallArgs<'a> {
+    let indices: &[u32] = if args_ptr.is_null() || argc == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(args_ptr, argc) }
+    };
+    CallArgs::Receiver { receiver: obj_val, regs: unsafe { native_regs(frame) }, indices }
+}
+
+/// Map a finished constructor call to the frame rc (`0` = constructed).
+fn ctor_outcome_rc(ctx: &VmContext, module: &Module, res: anyhow::Result<ExecOutcome>) -> u8 {
+    match res {
+        Ok(ExecOutcome::Returned(_)) => 0,
+        Ok(ExecOutcome::Thrown(exc)) => {
+            ctx.exec().set_exception(exc);
+            1
+        }
+        Ok(ExecOutcome::Suspended) => status_to_frame_rc(raise_op_error(
+            ctx,
+            Some(module),
+            crate::exec::outcome::reject_suspension(ctx, "constructor").into(),
+        )),
+        Err(err) => status_to_frame_rc(record_internal_error(ctx, err)),
+    }
+}
+
+#[inline(always)]
+unsafe fn obj_new_store(ctx: &VmContext, frame: *mut NativeFrame, dst: u32, obj_val: Value) -> u8 {
+    let Some(slot) = (unsafe { native_regs_mut(frame) }).get_mut(dst as usize) else {
+        let st = record_internal_error(ctx, anyhow::anyhow!("ObjNew: dst reg {dst} out of bounds"));
+        return status_to_frame_rc(st);
+    };
+    *slot = obj_val;
+    0
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn obj_new_frame(
     frame: *mut NativeFrame,
@@ -210,102 +328,97 @@ unsafe extern "C" fn obj_new_frame(
     };
     let cls = unsafe { baked_str(cls_ptr, cls_len) };
     let ctor_str = unsafe { baked_str(ctor_ptr, ctor_len) };
-    let site_opt = unsafe { site_ptr.cast::<ObjNewSite>().as_ref() };
-    let site = site_for(ctx.funcs(), module, site_opt);
-
-    let type_desc = match obj_new_ops::resolve_class(ctx, module, cls, site) {
-        Ok(td) => td,
-        Err(exc) => {
-            ctx.exec().set_exception(exc);
-            return 1;
-        }
-    };
-    let ctor_is_known = (ctor_known & 1) != 0;
-    let stack_alloc = (ctor_known & 2) != 0;
     let mut lazy_holder = None;
-    let ctor = match obj_new_ops::prepare_ctor(
-        ctx,
-        module,
-        &type_desc,
-        cls,
-        ctor_str,
-        argc + 1,
-        ctor_is_known,
-        site,
-        &mut lazy_holder,
-    ) {
-        Ok(c) => c,
-        Err(exc) => {
-            ctx.exec().set_exception(exc);
-            return 1;
-        }
+    let (obj_val, ctor) = match unsafe {
+        obj_new_alloc(
+            frame, ctx, module, cls, ctor_str, argc, type_args, site_ptr, ctor_known,
+            &mut lazy_holder,
+        )
+    } {
+        Ok(r) => r,
+        Err(rc) => return rc,
     };
-
-    let site_args = if type_args.is_null() {
-        TypeArgs::default()
-    } else {
-        unsafe { TypeArgs::from_raw(type_args.cast::<TypeArgsInfo>()) }
-    };
-    let mta_slice = unsafe { opaque_mta((*frame).method_type_args) };
-    let recv_ref = unsafe { native_regs(frame) }.first();
-    let env = TypeParamEnv::new(mta_slice, recv_ref);
-    let site_args = env.instantiate(ctx, site_args);
-    let inst_args = instance_type_args(site_args, &type_desc);
-    let obj_val = if stack_alloc && crate::exec::stack_alloc::stack_alloc_enabled(ctx) {
-        let obj = crate::object::OwnedObject::new_instance(type_desc, inst_args);
-        let fid = unsafe { lazy_frame_id(ctx, &mut (*frame).frame_id) };
-        ctx.exec().alloc_stack_object(fid, obj)
-    } else {
-        match obj_new_ops::alloc_heap_instance(ctx, module, cls, type_desc, inst_args) {
-            Ok(v) => v,
-            Err(exc) => {
-                ctx.exec().set_exception(exc);
-                return 1;
-            }
-        }
-    };
-
     if let Some((func, id)) = ctor {
         let mut pins = ctx.heap().pinned_roots();
         pins.pin(obj_val);
-        let regs = unsafe { native_regs(frame) };
-        let arg_regs: &[u32] = if args_ptr.is_null() || argc == 0 {
-            &[]
-        } else {
-            unsafe { core::slice::from_raw_parts(args_ptr, argc) }
-        };
-        let args = CallArgs::Receiver {
-            receiver: obj_val,
-            regs,
-            indices: arg_regs,
-        };
-        match invoke_from_jit_or_baseline(ctx, module, func, id, args, &[]) {
-            Ok(ExecOutcome::Returned(_)) => {}
-            Ok(ExecOutcome::Thrown(exc)) => {
-                ctx.exec().set_exception(exc);
-                return 1;
-            }
-            Ok(ExecOutcome::Suspended) => {
-                let st = raise_op_error(
-                    ctx,
-                    Some(module),
-                    crate::exec::outcome::reject_suspension(ctx, "constructor").into(),
-                );
-                return status_to_frame_rc(st);
-            }
-            Err(err) => {
-                let st = record_internal_error(ctx, err);
-                return status_to_frame_rc(st);
-            }
+        let args = unsafe { ctor_args(frame, obj_val, args_ptr, argc) };
+        let rc = ctor_outcome_rc(ctx, module, invoke_from_jit_or_baseline(ctx, module, func, id, args, &[]));
+        if rc != 0 {
+            return rc;
         }
     }
+    unsafe { obj_new_store(ctx, frame, dst, obj_val) }
+}
 
-    let Some(slot) = (unsafe { native_regs_mut(frame) }).get_mut(dst as usize) else {
-        let st = record_internal_error(ctx, anyhow::anyhow!("obj_new_frame: dst reg {dst} out of bounds"));
-        return status_to_frame_rc(st);
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn obj_new_interp(
+    frame: *mut NativeFrame,
+    thread: ThreadHandle,
+    dst: u32,
+    cls_ptr: *const u8,
+    cls_len: usize,
+    ctor_ptr: *const u8,
+    ctor_len: usize,
+    args_ptr: *const u32,
+    argc: usize,
+    type_args: *const c_void,
+    site_ptr: *const c_void,
+    ctor_known: u8,
+    out_ctor: *mut FuncHandle,
+    out_obj: *mut AbiValue,
+) -> u8 {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 4;
     };
-    *slot = obj_val;
-    0
+    let Some(module) = active_module(ctx) else {
+        let _ = record_internal_error(ctx, anyhow::anyhow!("ObjNew: missing active module"));
+        return 4;
+    };
+    let cls = unsafe { baked_str(cls_ptr, cls_len) };
+    let ctor_str = unsafe { baked_str(ctor_ptr, ctor_len) };
+    let mut lazy_holder = None;
+    let (obj_val, ctor) = match unsafe {
+        obj_new_alloc(
+            frame, ctx, module, cls, ctor_str, argc, type_args, site_ptr, ctor_known,
+            &mut lazy_holder,
+        )
+    } {
+        Ok(r) => r,
+        Err(rc) => return rc,
+    };
+    let Some((func, id)) = ctor else {
+        return unsafe { obj_new_store(ctx, frame, dst, obj_val) };
+    };
+    // Ends the borrow of `lazy_holder`; the pointee stays alive until this function returns.
+    let func: *const Function = func;
+    // A lazily bound ctor may be owned by `lazy_holder` alone and die on return, so it cannot
+    // be handed out; Core's baseline engine runs it instead.
+    let lazy = lazy_holder.is_some();
+    if lazy || (id.is_some() && has_optimizing_tier(ctx)) {
+        let mut pins = ctx.heap().pinned_roots();
+        pins.pin(obj_val);
+        let args = unsafe { ctor_args(frame, obj_val, args_ptr, argc) };
+        let res = if lazy {
+            Some(invoke_from_jit_or_baseline(ctx, module, unsafe { &*func }, id, args, &[]))
+        } else {
+            try_invoke_optimizing(ctx, id, &args, &[])
+        };
+        if let Some(res) = res {
+            let rc = ctor_outcome_rc(ctx, module, res);
+            if rc != 0 {
+                return rc;
+            }
+            return unsafe { obj_new_store(ctx, frame, dst, obj_val) };
+        }
+    }
+    let (Some(out_ctor), Some(out_obj)) = (unsafe { out_ctor.as_mut() }, unsafe { out_obj.as_mut() })
+    else {
+        let _ = record_internal_error(ctx, anyhow::anyhow!("ObjNew: missing ctor handoff slots"));
+        return 4;
+    };
+    *out_ctor = func.cast::<c_void>();
+    *out_obj = val_to_abi(obj_val);
+    3
 }
 
 unsafe extern "C" fn field_get(
@@ -666,6 +779,7 @@ pub(super) static SERVICE: ObjectService = ObjectService {
     alloc_str,
     str_eq,
     obj_new_frame,
+    obj_new_interp,
     field_get,
     field_set,
     static_get,

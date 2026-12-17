@@ -212,6 +212,39 @@ pub(crate) unsafe fn exec_function_from_receiver_regs(
     })
 }
 
+/// Run an interpreted constructor on a fresh `receiver` that no caller register holds yet.
+/// The callee frame gets one slot past every IR register and argument that keeps `receiver`
+/// scanned for the whole call, even where the body reuses register 0.
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn exec_ctor_from_regs(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    plan: &PreparedPlan,
+    receiver: AbiValue,
+    caller_regs: &[AbiValue],
+    arg_indices: &[u32],
+) -> AbiExecOutcome {
+    let ir = unsafe { plan.ir() };
+    let root_slot = (ir.max_reg as usize + 1).max(arg_indices.len() + 1);
+    InterpFrame::with_regs(
+        Some(receiver),
+        caller_regs,
+        arg_indices,
+        (root_slot + 1) as u32,
+        AbiOpaqueSpan::EMPTY,
+        |frame| unsafe {
+            frame.sync_native_regs();
+            frame.set(root_slot as u32, receiver);
+            exec_function_body(engine, thread, module, plan, frame, u32::MAX)
+        },
+    )
+    .unwrap_or_else(|msg| {
+        unsafe { report_error(engine, thread, &msg) };
+        AbiExecOutcome::INTERNAL_ERROR
+    })
+}
+
 #[inline]
 unsafe fn exec_function_body(
     engine: &BaselineEngine,
