@@ -102,7 +102,7 @@ sequenceDiagram
 
 ### 透明挂起与并发入口
 
-语言规则见[并发与任务作用域](../../../reference/src/language/async.md)。调用普通函数仍在同一执行链上，只有 `spawn` 或显式派生 API 创建子任务。`scope` 关闭时等待子任务收敛。同步回调与宿主入口各自处理不能直接向上传播的挂起状态。
+语言规则见[并发与任务作用域](https://z42-lang.github.io/z42/reference/language/async.html)。调用普通函数仍在同一执行链上，只有 `spawn` 或显式派生 API 创建子任务。`scope` 关闭时等待子任务收敛。同步回调与宿主入口各自处理不能直接向上传播的挂起状态。
 
 
 ### 结构化并发、组合子与取消树
