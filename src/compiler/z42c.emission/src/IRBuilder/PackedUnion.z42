@@ -7,6 +7,19 @@ using Z42.Semantics;
 using Z42.Symbols;
 using Z42.Syntax;
 
+// An import may introduce unions even when no exported type needs layout inspection.
+internal sealed class UnionExportLayouts {
+    private SymbolTable _symbols;
+    private StructLayout _layouts;
+
+    public UnionExportLayouts(SymbolTable symbols) { this._symbols = symbols; }
+
+    public StructLayout Get() {
+        if (this._layouts == null) { this._layouts = StructLayout.BuildFromSymbols(this._symbols); }
+        return this._layouts;
+    }
+}
+
 internal static class PackedUnion {
     internal static bool HasInlineStorage(Z42Type type) {
         UnionStorageLayout layout = UnionStorageLayout.For(type);
@@ -179,7 +192,7 @@ internal static class PackedUnion {
     }
 
     private static bool _exportsUnsupportedLayout(SymbolTable symbols) {
-        StructLayout layouts = StructLayout.BuildFromSymbols(symbols);
+        var layouts = new UnionExportLayouts(symbols);
         var checked = new StrMap();
         foreach (var owner in symbols.SortedClasses()) {
             if (owner.IsImported) { continue; }
@@ -197,8 +210,9 @@ internal static class PackedUnion {
                 // struct embedded by value has no such descriptor in the enclosing module.
                 if (!field.IsStatic && (!field.IsProp || field.PropBackingName != "")
                     && field.FieldType is Z42ClassType child && child.IsStruct && child.IsImported
-                    && child.UnionCases == null && layouts.IsStructType(LayoutKey.OfClass(child))
-                    && (layouts.LayoutOf(LayoutKey.OfClass(child)).HasTaggedReferences
+                    && child.UnionCases == null && !PackedUnion._isScalar(child)
+                    && layouts.Get().IsStructType(LayoutKey.OfClass(child))
+                    && (layouts.Get().LayoutOf(LayoutKey.OfClass(child)).HasTaggedReferences
                         || PackedUnion._missingInlineLayout(child) != null)) { return true; }
                 if (PackedUnion._exported(field.Visibility)
                     && PackedUnion._hasUnsupportedLayout(field.FieldType, layouts, checked)) { return true; }
@@ -219,7 +233,7 @@ internal static class PackedUnion {
         return visibility == "public" || visibility == "protected";
     }
 
-    private static bool _exposesUnsupportedSignature(StrMap methods, StructLayout layouts, StrMap checked) {
+    private static bool _exposesUnsupportedSignature(StrMap methods, UnionExportLayouts layouts, StrMap checked) {
         foreach (var name in methods.Keys()) {
             var method = methods.Get(name) as MethodSymbol;
             if (method != null && PackedUnion._exported(method.Visibility)
@@ -228,7 +242,7 @@ internal static class PackedUnion {
         return false;
     }
 
-    private static bool _hasUnsupportedLayout(Z42Type type, StructLayout layouts, StrMap checked) {
+    private static bool _hasUnsupportedLayout(Z42Type type, UnionExportLayouts layouts, StrMap checked) {
         if (type is Z42ArrayType) {
             return PackedUnion._hasUnsupportedLayout((type as Z42ArrayType).Elem, layouts, checked);
         }
@@ -247,8 +261,17 @@ internal static class PackedUnion {
             if (!instance.Def.IsStruct) { return false; }
         } else if (!(type is Z42ClassType) || !(type as Z42ClassType).IsStruct
             || UnionCaseSymbol.UnionOf(type) != null) { return false; }
+        if (type is Z42ClassType scalar && PackedUnion._isScalar(scalar)) { return false; }
         string key = LayoutKey.Of(type);
-        return layouts.IsStructType(key) && PackedUnion._unsupportedStructLayout(key, layouts, checked);
+        return layouts.Get().IsStructType(key)
+            && PackedUnion._unsupportedStructLayout(key, layouts.Get(), checked);
+    }
+
+    private static bool _isScalar(Z42ClassType type) {
+        // Both keyword types and Std wrappers are scalars. A user struct with
+        // the same short name as a wrapper still needs its own layout checked.
+        return type.IsScalarType() && (type.Namespace == "Std"
+            || (type.Namespace == "" && type.Name() == type.CanonName()));
     }
 
     private static bool _unsupportedStructLayout(string key, StructLayout layouts, StrMap checked) {
@@ -281,7 +304,7 @@ internal static class PackedUnion {
         return unsupported;
     }
 
-    private static bool _anyUnsupportedLayout(Z42Type[] types, int count, StructLayout layouts, StrMap checked) {
+    private static bool _anyUnsupportedLayout(Z42Type[] types, int count, UnionExportLayouts layouts, StrMap checked) {
         for (int i = 0; i < count; i = i + 1) {
             if (PackedUnion._hasUnsupportedLayout(types[i], layouts, checked)) { return true; }
         }
