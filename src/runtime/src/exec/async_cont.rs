@@ -265,11 +265,6 @@ pub(crate) fn capture_frame(
             call_site_offset & 0xffff,
         )
     };
-    let mta_boxed = if method_type_args.is_empty() {
-        Box::new([])
-    } else {
-        method_type_args.to_vec().into_boxed_slice()
-    };
     let meta = ContinuationInfo::new_frame(
         func.id.get(),
         Arc::clone(cached_func_name),
@@ -282,7 +277,7 @@ pub(crate) fn capture_frame(
         live_regs,
         struct_bits,
         struct_overflow.map(Vec::into_boxed_slice),
-        mta_boxed,
+        method_type_args,
     )
     .with_struct_views(struct_views.map(Vec::into_boxed_slice))
     .with_location(Arc::clone(cached_display_name), Arc::clone(cached_file), line, column);

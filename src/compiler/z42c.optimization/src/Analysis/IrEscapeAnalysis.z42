@@ -27,7 +27,10 @@ public sealed class IrEscapeAnalysis {
 
     // 模块级入口：先算跨过程参数逃逸摘要（模块不动点），再逐函数用摘要标不逃逸分配。
     public static void Run(IrModule m) {
-        NoSuspendTable noSuspend = IrNoSuspendTable.Compute(m);
+        IrEscapeAnalysis.Run(m, IrNoSuspendTable.Compute(m));
+    }
+
+    public static void Run(IrModule m, NoSuspendTable noSuspend) {
         ParamEscapeTable table = IrEscapeSummary.Compute(m, noSuspend);
         int fi = 0;
         while (fi < m.FuncCount) {

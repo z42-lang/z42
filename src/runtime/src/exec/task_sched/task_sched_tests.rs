@@ -9,7 +9,7 @@ use std::sync::{
 use crate::object::{Acquired, ExecOwner, Monitor, MonitorWaker};
 
 use super::types::{
-    WaitKind, WaitSlot, WAIT_CANCELED, WAIT_READY, WAIT_TIMEOUT, WAIT_WAITING,
+    WaitGroup, WaitMode, WaitKind, WaitSlot, WAIT_CANCELED, WAIT_READY, WAIT_TIMEOUT, WAIT_WAITING,
 };
 use super::TaskRuntime;
 
@@ -18,7 +18,7 @@ fn wait_slot_single_winner_cas_race_allows_exactly_one_winner() {
     for round in 0..64u32 {
         let slot = Arc::new(WaitSlot::new(
             42,
-            WaitKind::AnyTask(Arc::from([])),
+            WaitKind::Group(WaitGroup::new(vec![], WaitMode::AnySettled)),
             0,
         ));
         let barrier = Arc::new(Barrier::new(8));
@@ -237,7 +237,7 @@ fn failed_start_releases_task_and_scope_without_managed_fault() {
     let id = rt.spawn_task(ctx.heap(), ctx.exec(), &task, scope, &Value::FuncRef(FnId(77)), false).unwrap() as u64;
     assert_eq!(ctx.exec().pop_local_ready(), Some(id));
     let slot = rt.alloc_id();
-    rt.wait_slots.insert(slot, WaitSlot::new(0, WaitKind::AnyTask(Arc::from([id])), 0));
+    rt.wait_slots.insert(slot, WaitSlot::new(0, WaitKind::Group(WaitGroup::new(vec![id], WaitMode::AnySettled)), 0));
     assert!(rt.tasks.subscribe(id, slot, 3));
     let root = rt.tasks.with(id, |r| r.task_obj_root.unwrap()).unwrap();
     assert_eq!(rt.tasks.observe_terminal(id), None);
@@ -972,3 +972,36 @@ fn poll_budget_is_nonblocking_and_format_task_dump_reports_counts() {
     assert_eq!(rt.poll_budget(&ctx, &module, 0).unwrap(), 0);
 }
 
+
+#[test]
+fn cooperative_budget_checks_local_and_global_work_and_skips_idle_yields() {
+    let ctx = crate::vm::VmContext::new();
+    let rt = TaskRuntime::new();
+    for _ in 0..32 { assert!(!rt.should_yield(ctx.exec())); }
+    ctx.exec().swap_local_runnext(1);
+    for _ in 0..31 { assert!(!rt.should_yield(ctx.exec())); }
+    assert!(rt.should_yield(ctx.exec()));
+    assert_eq!(ctx.exec().take_local_runnext(), Some(1));
+    rt.ready.publish(Some(2));
+    assert!((0..32).any(|_| rt.should_yield(ctx.exec())));
+}
+
+#[test]
+fn completion_streams_keep_publication_order_duplicates_and_abandoned_subscribers_weak() {
+    let ctx = crate::vm::VmContext::new();
+    let rt = Arc::new(TaskRuntime::new());
+    let a = task_fixture(&ctx, 0);
+    let b = task_fixture(&ctx, 0);
+    let x = rt.promise_new(ctx.heap(), &a, true).unwrap() as u64;
+    let y = rt.promise_new(ctx.heap(), &b, true).unwrap() as u64;
+    let ids = [x, y, x];
+    let live = rt.tasks.stream(&ids).unwrap();
+    let retired = Arc::downgrade(&rt.tasks.stream(&ids).unwrap());
+    assert!(retired.upgrade().is_none());
+    rt.tasks.claim(y, true).unwrap().publish(super::TASK_COMPLETED).unwrap();
+    rt.tasks.claim(x, true).unwrap().publish(super::TASK_COMPLETED).unwrap();
+    let late = rt.tasks.stream(&ids).unwrap();
+    for queue in [live, late] {
+        assert_eq!(queue.state.lock().ready.iter().map(|p| p.1).collect::<Vec<_>>(), [1, 0, 2]);
+    }
+}

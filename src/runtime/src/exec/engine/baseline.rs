@@ -270,8 +270,8 @@ impl BaselineTier {
         drop(pins);
 
         let mta = z42_abi::types::AbiOpaqueSpan {
-            ptr: meta.method_type_args.as_ptr().cast::<core::ffi::c_void>(),
-            len: meta.method_type_args.len(),
+            ptr: meta.method_type_args().as_ptr().cast::<core::ffi::c_void>(),
+            len: meta.method_type_args().len(),
         };
         let _mod_guard = ActiveModuleGuard::enter(ctx, module);
         if is_throw == 0 && meta.return_sret_reg().is_none() {

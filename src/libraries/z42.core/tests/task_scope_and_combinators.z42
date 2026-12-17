@@ -329,3 +329,43 @@ void test_when_all_and_when_any_large_fanout_and_duplicate_handles() {
         Assert.Equal(2, errCount);
     }
 }
+
+[Test]
+void test_when_each_independent_cursors_duplicates_and_pending_completion() {
+    var a = new TaskPromise<int>();
+    var b = new TaskPromise<int>();
+    var seq = Task.WhenEach(a.Task, b.Task, a.Task);
+    var first = seq.GetEnumerator();
+    var second = seq.GetEnumerator();
+    using var deadline = Task.Timeout(5000);
+    using var group = Task.Scope();
+    group.Spawn(() => {
+        Task.Yield();
+        b.TrySetResult(2);
+        a.TrySetResult(1);
+    });
+    foreach (int expected in new int[] { 2, 1, 1 }) {
+        Assert.True(first.MoveNext());
+        Assert.Equal(expected, first.Current);
+        Assert.True(second.MoveNext());
+        Assert.Equal(expected, second.Current);
+    }
+    Assert.False(first.MoveNext());
+    Assert.False(second.MoveNext());
+}
+
+[Test]
+void test_when_all_settled_waits_for_the_last_distinct_target() {
+    var a = new TaskPromise<int>();
+    var b = new TaskPromise<int>();
+    using var deadline = Task.Timeout(5000);
+    using var group = Task.Scope();
+    group.Spawn(() => {
+        a.TrySetResult(1);
+        Task.Yield();
+        b.TrySetResult(2);
+    });
+    Task.WhenAllSettled(new Task[] { a.Task, a.Task, b.Task });
+    Assert.True(a.Task.IsCompleted);
+    Assert.True(b.Task.IsCompleted);
+}

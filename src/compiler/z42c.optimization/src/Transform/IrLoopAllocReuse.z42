@@ -26,7 +26,10 @@ public sealed class IrLoopAllocReuse {
 
     // 模块入口：逐函数处理。
     public static void Run(IrModule m) {
-        NoSuspendTable noSuspend = IrNoSuspendTable.Compute(m);
+        IrLoopAllocReuse.Run(m, IrNoSuspendTable.Compute(m));
+    }
+
+    public static void Run(IrModule m, NoSuspendTable noSuspend) {
         int fi = 0;
         while (fi < m.FuncCount) { IrLoopAllocReuse._runFunc(m, m.Functions[fi], noSuspend); fi = fi + 1; }
     }
@@ -70,7 +73,7 @@ public sealed class IrLoopAllocReuse {
     [Suppress("style.fnLinesHard", "63 body lines；拆分见 code-organization.md")]
     private static void _processLoop(IrModule m, IrFunction f, bool[] inLoop, int ph,
                                      int[] defs, string[] constText, int rc, NoSuspendTable noSuspend) {
-        if (IrSuspendLiveness.LoopHasSuspend(f, inLoop, noSuspend)) { return; }
+        if (IrSuspendLiveness.LoopHasSuspend(f, inLoop, noSuspend, null)) { return; }
         int n = f.BlockCount;
         // 循环体内定义的 reg（C3：Size 不变性用）。
         bool[] defInLoop = new bool[rc];

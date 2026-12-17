@@ -231,6 +231,21 @@ impl ReadyQueue {
     pub(super) fn next_with_rng(&self, local: &ThreadExecState, rng: &mut u64) -> Option<u64> {
         const INTERVAL: usize = 32;
         let turn = local.next_ready_turn();
+        // A hot handoff can keep runnext permanently occupied. Periodically service
+        // the oldest local entry too, independently of the shared-queue turn.
+        if turn % INTERVAL == INTERVAL / 2 - 1 {
+            if let Some(id) = local.pop_local_ready() {
+                return Some(id);
+            }
+            if let Some(deque) = local.scheduler_worker_id()
+                .and_then(|slot| self.worker_deques.get()?.get(slot))
+            {
+                if let Some(id) = deque.lock().pop_front() {
+                    self.sub_hint(1);
+                    return Some(id);
+                }
+            }
+        }
         if turn % INTERVAL == INTERVAL - 1 {
             if let Some(id) = self.pop_global(local.scheduler_worker_id()) {
                 return Some(id);

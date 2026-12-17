@@ -70,3 +70,104 @@ void selector_fast_path_64(Bencher b) {
         GC.KeepAlive(acc);
     });
 }
+
+Task<int>[] CompletedTasks(int count) {
+    var tasks = new Task<int>[count];
+    for (int i = 0; i < count; i++) {
+        var p = new TaskPromise<int>();
+        p.TrySetResult(i);
+        tasks[i] = p.Task;
+    }
+    return tasks;
+}
+
+[Benchmark]
+void async_when_each_10000(Bencher b) {
+    var tasks = CompletedTasks(10000);
+    b.iter(() => {
+        long sum = 0;
+        foreach (int value in Task.WhenEach(tasks)) { sum += value; }
+        GC.KeepAlive(sum);
+    });
+}
+
+[Benchmark]
+void async_when_any_already_completed(Bencher b) {
+    var tasks = CompletedTasks(32);
+    b.iter(() => { GC.KeepAlive(Task.WhenAny(tasks)); });
+}
+
+[Benchmark]
+void channel_mpmc_capacity_1(Bencher b) {
+    b.iter(() => {
+        var ch = new Channel<int>(1);
+        using var group = Task.Scope();
+        for (int i = 0; i < 4; i++) {
+            group.Spawn(() => { for (int k = 0; k < 64; k++) { ch.Send(k); } });
+            group.Spawn(() => { for (int k = 0; k < 64; k++) { GC.KeepAlive(ch.Recv()); } });
+        }
+    });
+}
+
+[Benchmark]
+void channel_rendezvous_cancel(Bencher b) {
+    b.iter(() => {
+        var ch = new Channel<int>(0);
+        using var group = Task.Scope();
+        var sender = group.Spawn(() => { ch.Send(1); });
+        while (ch.Count() == 0) { Task.Yield(); }
+        sender.Cancel();
+        try { sender.Wait(); } catch (OperationCanceledException) {}
+        Assert.Equal(0, ch.Count());
+    });
+}
+
+T SuspendAtDepth<T>(int depth, T input) {
+    if (depth == 0) {
+        Task.Yield();
+        return input;
+    }
+    T result = SuspendAtDepth<T>(depth - 1, input);
+    GC.KeepAlive(depth);
+    return result;
+}
+
+[Benchmark]
+void deep_suspend_100(Bencher b) {
+    b.iter(() => { GC.KeepAlive(SuspendAtDepth<int>(100, 42)); });
+}
+
+[Benchmark]
+void generic_suspend_loop(Bencher b) {
+    b.iter(() => {
+        for (int i = 0; i < 128; i++) { GC.KeepAlive(SuspendAtDepth<int>(1, i)); }
+    });
+}
+
+[Benchmark]
+void selector_contention_1000(Bencher b) {
+    b.iter(() => {
+        var ch = new Channel<int>(1);
+        using var group = Task.Scope();
+        for (int i = 0; i < 1000; i++) {
+            group.Spawn(() => {
+                var sel = new Selector();
+                var arm = sel.Recv(ch);
+                sel.Wait();
+                GC.KeepAlive(arm.Value());
+            });
+        }
+        for (int i = 0; i < 1000; i++) { ch.Send(i); }
+    });
+}
+
+[Benchmark]
+void cpu_io_fairness(Bencher b) {
+    b.iter(() => {
+        using var group = Task.Scope();
+        group.Spawn(() => {
+            for (int i = 0; i < 32768; i++) { Task.YieldIfNeeded(); }
+        });
+        Task.Delay(1);
+    });
+}

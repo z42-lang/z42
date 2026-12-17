@@ -63,7 +63,25 @@ pub struct ContinuationInfo {
     struct_bits: u64,
     struct_flags_overflow: Option<Box<[bool]>>,
     pub struct_views: Option<Box<[Option<ResumedStructView>]>>,
-    pub method_type_args: Box<[String]>,
+    method_type_args: Option<Arc<[String]>>,
+}
+
+// Only immutable type names are cached. Bound retention to one ordinary instantiation
+// per carrier, and never pay a TLS lookup or reference count on non-generic calls.
+fn shared_method_args(args: &[String]) -> Option<Arc<[String]>> {
+    if args.is_empty() { return None; }
+    if args.len() > 16 || args.iter().any(|s| s.len() > 256) {
+        return Some(Arc::from(args));
+    }
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<Arc<[String]>>> = const { std::cell::RefCell::new(None) };
+    }
+    LAST.with_borrow_mut(|last| {
+        if last.as_deref() != Some(args) {
+            *last = Some(Arc::from(args));
+        }
+        last.clone()
+    })
 }
 
 fn static_yield_name() -> Arc<str> {
@@ -96,7 +114,7 @@ impl ContinuationInfo {
         live_regs: Arc<[u16]>,
         struct_bits: u64,
         struct_flags_overflow: Option<Box<[bool]>>,
-        method_type_args: Box<[String]>,
+        method_type_args: &[String],
     ) -> Self {
         let display_name = Arc::clone(&func_name);
         Self {
@@ -118,8 +136,13 @@ impl ContinuationInfo {
             struct_bits,
             struct_flags_overflow,
             struct_views: None,
-            method_type_args,
+            method_type_args: shared_method_args(method_type_args),
         }
+    }
+
+    #[inline]
+    pub fn method_type_args(&self) -> &[String] {
+        self.method_type_args.as_deref().unwrap_or_default()
     }
 
     #[inline]
@@ -185,7 +208,7 @@ impl ContinuationInfo {
             struct_bits: 0,
             struct_flags_overflow: None,
             struct_views: None,
-            method_type_args: Box::new([]),
+            method_type_args: None,
         }
     }
 

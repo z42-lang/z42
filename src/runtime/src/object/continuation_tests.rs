@@ -54,7 +54,7 @@ fn continuation_chain_survives_minor_promotion_write_barrier_and_major_gc() {
         Arc::from([3, 7]),
         0,
         None,
-        Box::new(["Std.Int32".to_string()]),
+        &["Std.Int32".to_string()],
     ));
     let inner_val = alloc_continuation(&heap, inner_meta, &[inner_payload, Value::I64(99)]);
     heap.unpin_root(pin_inner_payload);
@@ -86,7 +86,7 @@ fn continuation_chain_survives_minor_promotion_write_barrier_and_major_gc() {
         Arc::from([1]),
         0,
         None,
-        Box::new([]),
+        &[],
     ));
     let outer_val = alloc_continuation(&heap, outer_meta, &[outer_payload]);
     heap.unpin_root(pin_outer_payload);
@@ -149,7 +149,7 @@ fn continuation_meta_tracks_struct_bits_and_overflow_beyond_64_regs() {
         (0u16..74).collect(),
         (1u64 << 2) | (1u64 << 63),
         Some(overflow.into_boxed_slice()),
-        Box::new([]),
+        &[],
     );
     assert!(meta.has_struct_regs());
     assert!(!meta.is_struct_reg(0));
@@ -162,4 +162,15 @@ fn continuation_meta_tracks_struct_bits_and_overflow_beyond_64_regs() {
     let y1 = ContinuationInfo::yield_sentinel_arc();
     let y2 = ContinuationInfo::yield_sentinel_arc();
     assert!(Arc::ptr_eq(&y1, &y2));
+}
+
+#[test]
+fn repeated_generic_capture_shares_names_and_keeps_prior_instantiations_alive() {
+    assert!(super::shared_method_args(&[]).is_none());
+    let a = super::shared_method_args(&["A".into()]).unwrap();
+    let b = super::shared_method_args(&["A".into()]).unwrap();
+    assert!(Arc::ptr_eq(&a, &b));
+    let c = super::shared_method_args(&["B".into()]).unwrap();
+    assert_eq!(a[0], "A");
+    assert_eq!(c[0], "B");
 }

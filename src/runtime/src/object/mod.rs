@@ -98,6 +98,8 @@ pub(crate) use types::{
 };
 pub use header::{ArrRef, ObjRef, VarGcRef, WeakArrRef, WeakObjRef};
 pub use storage::{NativeData, ScriptObject};
+#[cfg(feature = "interp")]
+pub use storage::TaskCompletions;
 pub use storage::ObjHeader;
 #[cfg(target_pointer_width = "64")]
 pub use storage::object_jit_layout;

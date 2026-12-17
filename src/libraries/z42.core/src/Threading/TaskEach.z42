@@ -9,7 +9,9 @@ public sealed class TaskEachSequence<T> {
         Task<T>[] copy = new Task<T>[n];
         int i = 0;
         while (i < n) {
-            copy[i] = tasks[i];
+            Task<T> task = tasks[i];
+            if (task == null) { throw new ArgumentNullException("tasks"); }
+            copy[i] = task;
             i = i + 1;
         }
         this._tasks = copy;
@@ -23,21 +25,16 @@ public sealed class TaskEachSequence<T> {
 
 /// `Task.WhenEach<T>` 的完成顺序枚举器，支持直接 `foreach` 消费。
 public sealed class TaskEachEnumerator<T> {
-    private Task<T>[] _rem;
-    private int       _remCount;
-    private T         _current;
+    private readonly Task<T>[] _tasks;
+    private readonly object _queue;
+    private int _remaining;
+    private T _current;
 
     internal TaskEachEnumerator(Task<T>[] src) {
-        int n = src.Length;
-        Task<T>[] copy = new Task<T>[n];
-        int i = 0;
-        while (i < n) {
-            copy[i] = src[i];
-            i = i + 1;
-        }
-        this._rem      = copy;
-        this._remCount = n;
-        this._current  = default(T);
+        this._tasks = src;
+        this._queue = TaskNative.EachNew(src);
+        this._remaining = src.Length;
+        this._current = default(T);
     }
 
     /// 当前已完成任务产出的结果值。
@@ -45,24 +42,12 @@ public sealed class TaskEachEnumerator<T> {
 
     /// 等待下一个尚未消费的任务进入终态并读取其结果；全部消费完毕后返回 false。
     public bool MoveNext() {
-        if (this._remCount == 0) {
-            return false;
-        }
-        Task[] pending = new Task[this._remCount];
-        int i = 0;
-        while (i < this._remCount) {
-            pending[i] = this._rem[i];
-            i = i + 1;
-        }
-        long winIdx = TaskNative.WaitAnySettled(pending);
-        Task._checkAnyWaitCode(winIdx);
-        int idx = (int)winIdx;
-        Task<T> picked = this._rem[idx];
-        int last = this._remCount - 1;
-        this._rem[idx]  = this._rem[last];
-        this._rem[last] = null;
-        this._remCount  = last;
-        this._current   = picked.Result();
+        if (this._remaining == 0) { return false; }
+        long index = TaskNative.WaitEach(this._queue);
+        // 非负下标表示已从队列取出，随后即使取消检查抛出，也不能再次等待同一项。
+        if (index >= 0) { this._remaining = this._remaining - 1; }
+        Task._checkAnyWaitCode(index);
+        this._current = this._tasks[(int)index].Result();
         return true;
     }
 }
