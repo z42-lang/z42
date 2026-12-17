@@ -171,3 +171,24 @@ void cpu_io_fairness(Bencher b) {
         Task.Delay(1);
     });
 }
+
+[Benchmark]
+void selector_rendezvous_pairs_128(Bencher b) {
+    var sel = new Selector();
+    for (int i = 0; i < 128; i++) {
+        var ch = new Channel<int>(0);
+        sel.Recv(ch);
+        var send = sel.Send(ch);
+        send.Arm(i);
+    }
+    var done = new Channel<int>(1);
+    var end = sel.Recv(done);
+    b.iter(() => {
+        using var scope = Task.Scope();
+        scope.Spawn(() => { Task.Yield(); done.Send(1); });
+        if (sel.Wait() != end.CaseId) {
+            throw new InvalidOperationException("unexpected rendezvous");
+        }
+        GC.KeepAlive(end.Value());
+    });
+}

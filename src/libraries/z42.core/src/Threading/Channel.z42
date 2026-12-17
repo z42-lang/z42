@@ -222,7 +222,7 @@ public class Channel<T> {
         return this.TrySelectSend(v, null);
     }
 
-    internal bool TrySelectSend(T v, Selector waiting) {
+    internal bool TrySelectSend(T v, SelectRendezvous waiting) {
         bool ok = false;
         MonitorNative.Enter(this._mon);
         try {
@@ -230,7 +230,7 @@ public class Channel<T> {
                 if (this._cap == 0) {
                     // 复查时排除本轮选择器自己的全部接收分支。
                     if (this._recvWaiting == 0 || (waiting != null
-                            && this._recvWaiting <= waiting.OwnReceivers(this._mon))) {
+                            && this._recvWaiting <= waiting.Receivers)) {
                         if (waiting != null) { this._sendSelectPending = true; }
                         return false;
                     }

@@ -440,3 +440,57 @@ void test_selector_rendezvous_can_send_to_an_external_receiver() {
     Assert.Equal(send.CaseId, sel.Wait());
     Assert.False(send.IsArmed());
 }
+
+[Test]
+void test_selector_rendezvous_reuses_counts_after_toggle_and_growth() {
+    var sel = new Selector();
+    var ch = new Channel<int>(0);
+    var send = sel.Send(ch);
+    send.Arm(91);
+    sel.Recv(ch);
+    var extra = sel.Recv(ch);
+    extra.Disable();
+    extra.Disable();
+    for (int i = 0; i < 32; i++) {
+        var other = new Channel<long>(0);
+        sel.Recv(other);
+        var otherSend = sel.Send(other);
+        otherSend.Arm((long)i);
+    }
+    var timer = sel.After(50);
+    using var deadline = Task.Timeout(5000);
+    Assert.Equal(timer.CaseId, sel.Wait());
+    extra.Enable();
+    timer.Reset(50);
+    Assert.Equal(timer.CaseId, sel.Wait());
+    // 绑定后重复禁用若扣减两次，会让剩下的接收分支与自身配对。
+    extra.Disable();
+    extra.Disable();
+    timer.Reset(50);
+    Assert.Equal(timer.CaseId, sel.Wait());
+    extra.Enable();
+    extra.Enable();
+    timer.Reset(50);
+    Assert.Equal(timer.CaseId, sel.Wait());
+    Assert.True(send.IsArmed());
+    Assert.Equal(0, ch.Count());
+}
+
+[Test]
+void test_selector_rendezvous_counts_are_private_to_each_selector() {
+    var ch = new Channel<int>(0);
+    var first = new Selector();
+    var second = new Selector();
+    var recv = first.Recv(ch);
+    second.Recv(ch);
+    var send = second.Send(ch);
+    send.Arm(37);
+    using var deadline = Task.Timeout(5000);
+    using var group = Task.Scope();
+    group.Spawn(() => {
+        Assert.Equal(recv.CaseId, first.Wait());
+        Assert.Equal(37, recv.Value());
+    });
+    Assert.Equal(send.CaseId, second.Wait());
+    Assert.False(send.IsArmed());
+}
