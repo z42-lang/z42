@@ -98,6 +98,11 @@ public partial class List<T> : IEnumerable<T> {
         return result;
     }
 
+    // 闭合联合的 ToArray 由调用方分配内联数组。SetValue 校验并复制装箱值。
+    internal void CopyUnionSnapshot(T[] result) {
+        for (int i = 0; i < result.Length; i++) { result.SetValue(this.items[i], i); }
+    }
+
     /// 在 `[0, Count]` 内的 `index` 处插入，其后元素右移；越界抛 ArgumentOutOfRangeException。
     public void Insert(int index, T item) {
         if (index < 0 || index > this._count) throw new ArgumentOutOfRangeException("List.Insert: index out of range");

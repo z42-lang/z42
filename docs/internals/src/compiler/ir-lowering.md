@@ -191,6 +191,17 @@ Bound 树 + `SemanticModel` → `IrModule`。逐个类方法与顶层函数交�
 
 源码定位沿用绑定节点的 `Span`，`StmtEmitter` 按语句调用 `TrackLine`，同一语句中的多个调用可以共享行表条目。局部函数提升时仍要读取 `BoundLocalFunction.Decl` 的形参和修饰符，函数体则取自已绑定的 `Body`。这些信息无需通过重新遍历原始调用表达式获得。
 
+### 闭合联合集合的数组快照
+
+`List<U>`、`Queue<U>`、`Stack<U>` 在泛型容器里保存装箱的联合值，调用方的 `U[]` 使用具体的内联布局。
+`ExprEmitter._emitUnionSnapshot` 在接收者类型上解析计数入口和内部方法 `CopyUnionSnapshot`。
+两个入口都存在时，只求值一次接收者，读取数量，分配最终数组，再由集合按自身顺序填充。
+列表从头开始、环形队列从队首绕回、栈从栈顶倒序读取。
+
+填充时 `Array.SetValue` 校验装箱类型，复制当前分支的值并对引用执行写屏障。直接跨布局调用
+`Array.CopyRange` 不满足这一契约。缺少内部入口的依赖仍走原先的装箱快照和逐元素拆箱路径。
+非联合元素继续调用集合的 `ToArray`。
+
 ### 方法体的查找键是两端**手拼**的，落空必须大声失败
 
 `SemanticModel` 只存「键 → 已绑定的体」，键是 `ownerKey + "." + methKey` 这样**手拼的字符串**：

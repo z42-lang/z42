@@ -1,0 +1,5 @@
+desc = "闭合联合集合直接填充内联数组，普通集合沿用原 ToArray"
+args = ["--dump-ir", "snapshot.z42"]
+exit = 0
+stdout_contains = ["List.CopyUnionSnapshot", "Queue.CopyUnionSnapshot", "Stack.CopyUnionSnapshot", "Queue.ToArray"]
+stdout_not_contains = ["snapshot_check", "snapshot_copy"]
