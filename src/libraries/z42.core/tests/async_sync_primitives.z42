@@ -327,6 +327,38 @@ void test_channel_capacity_wakes_writers_under_mixed_contention() {
 }
 
 [Test]
+void test_channel_timed_out_receiver_leaves_no_rendezvous_waiter() {
+    var ch = new Channel<int>(0);
+    bool timedOut = false;
+    try {
+        using var deadline = Task.Timeout(25);
+        ch.Recv();
+    } catch (TimeoutException) {
+        timedOut = true;
+    }
+    Assert.True(timedOut);
+    Assert.False(ch.TrySend(42));
+    Assert.Equal(0, ch.Count());
+}
+
+[Test]
+void test_channel_ready_receive_distinguishes_default_from_close() {
+    var ch = new Channel<int>(2);
+    ch.Send(7);
+    ch.Send(0);
+    ch.Close();
+    Assert.Equal(7, ch.Recv());
+    var it = ch.GetEnumerator();
+    Assert.True(it.MoveNext());
+    Assert.Equal(0, it.Current);
+    Assert.False(it.MoveNext());
+    bool disconnected = false;
+    try { ch.Recv(); }
+    catch (ChannelDisconnectedException) { disconnected = true; }
+    Assert.True(disconnected);
+}
+
+[Test]
 void test_channel_timeout_retracts_unclaimed_rendezvous() {
     var ch = new Channel<int>(0);
     bool timedOut = false;
