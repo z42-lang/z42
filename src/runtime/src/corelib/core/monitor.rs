@@ -262,6 +262,29 @@ impl Monitor {
     }
 }
 
+fn wait_condition(ctx: &VmContext, monitor: &Value, sender: bool, timeout_ms: i64) -> Result<bool, BuiltinError> {
+    #[cfg(feature = "interp")]
+    {
+        let m = monitor_ref(monitor)?;
+        let module = ctx
+            .core()
+            .runtime()
+            .module
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| BuiltinError::Internal("MonitorNative: VmCore.module is None".into()))?;
+        ctx.core()
+            .exec()
+            .task_runtime
+            .monitor_release_and_wait(ctx, &module, m, owner_of(ctx), sender, timeout_ms)
+    }
+    #[cfg(not(feature = "interp"))]
+    {
+        let _ = (ctx, monitor, sender, timeout_ms);
+        Err(BuiltinError::NotSupported("async monitor wait requires interp/task runtime".into()))
+    }
+}
+
 #[z42_macros::builtins]
 pub(crate) mod typed {
     use super::{monitor_handle_type_desc, monitor_ref, Monitor};
@@ -299,6 +322,14 @@ pub(crate) mod typed {
     pub(crate) fn monitor_exit_one(ctx: &VmContext, monitor: &Value) -> Result<(), BuiltinError> {
         monitor_ref(monitor)?
             .release_one(super::owner_of(ctx))
+            .then_some(())
+            .ok_or_else(super::not_held)
+    }
+
+    #[builtin(name = "__monitor_exit_sender")]
+    pub(crate) fn monitor_exit_sender(ctx: &VmContext, monitor: &Value) -> Result<(), BuiltinError> {
+        monitor_ref(monitor)?
+            .release_sender(super::owner_of(ctx))
             .then_some(())
             .ok_or_else(super::not_held)
     }
@@ -363,26 +394,12 @@ pub(crate) mod typed {
         monitor: &Value,
         timeout_ms: i64,
     ) -> Result<bool, BuiltinError> {
-        #[cfg(feature = "interp")]
-        {
-            let m = monitor_ref(monitor)?;
-            let module = ctx
-                .core()
-                .runtime()
-                .module
-                .as_ref()
-                .cloned()
-                .ok_or_else(|| BuiltinError::Internal("MonitorNative: VmCore.module is None".into()))?;
-            ctx.core()
-                .exec()
-                .task_runtime
-                .monitor_release_and_wait(ctx, &module, m, super::owner_of(ctx), timeout_ms)
-        }
-        #[cfg(not(feature = "interp"))]
-        {
-            let _ = (ctx, monitor, timeout_ms);
-            Err(BuiltinError::NotSupported("async monitor wait requires interp/task runtime".into()))
-        }
+        super::wait_condition(ctx, monitor, false, timeout_ms)
+    }
+
+    #[builtin(name = "__monitor_wait_sender")]
+    pub(crate) fn monitor_wait_sender(ctx: &VmContext, monitor: &Value) -> Result<bool, BuiltinError> {
+        super::wait_condition(ctx, monitor, true, -1)
     }
 
     /// 非持有者 → `SynchronizationLockException`；其余整段 park。

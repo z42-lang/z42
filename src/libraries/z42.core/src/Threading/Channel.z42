@@ -111,7 +111,7 @@ public class Channel<T> {
                 throw new ChannelDisconnectedException("channel closed");
             }
             while (this._isFull()) {
-                MonitorNative.WaitAsync(this._mon);
+                MonitorNative.WaitAsync(this._mon, -1, true);
                 if (this._closed) {
                     throw new ChannelDisconnectedException("channel closed");
                 }
@@ -121,12 +121,20 @@ public class Channel<T> {
             if (this._cap == 0) {
                 // 会合通道：在释放锁等待接收者前主动唤醒一个等待中的接收者，避免双方互等死锁。
                 MonitorNative.Pulse(this._mon);
-                while (this._taken < mine) {
-                    if (this._closed) {
-                        this._dequeue();
-                        throw new ChannelDisconnectedException("channel closed");
+                try {
+                    while (this._taken < mine) {
+                        if (this._closed) {
+                            throw new ChannelDisconnectedException("channel closed");
+                        }
+                        MonitorNative.WaitAsync(this._mon, -1, true);
                     }
-                    MonitorNative.WaitAsync(this._mon);
+                } finally {
+                    // WaitAsync 已在取消屏蔽下重新持锁。仅撤回尚未被接收的本次交接。
+                    if (this._taken < mine) {
+                        this._dequeue();
+                        signaled = false;
+                        MonitorNative.PulseAll(this._mon);
+                    }
                 }
             }
         } finally {
@@ -143,6 +151,13 @@ public class Channel<T> {
             throw new ChannelDisconnectedException("channel disconnected");
         }
         return v;
+    }
+
+    // 会合时，等待确认的发送者可能排在等待空位者之后。
+    private void _exitAfterReceive(bool got) {
+        if (!got) { MonitorNative.ExitUnchanged(this._mon); }
+        else if (this._cap == 0) { MonitorNative.Exit(this._mon); }
+        else { MonitorNative.ExitSender(this._mon); }
     }
 
     internal (bool, T) _recvOrClosed() {
@@ -163,8 +178,7 @@ public class Channel<T> {
                 got = true;
             }
         } finally {
-            if (got) { MonitorNative.ExitOne(this._mon); }
-            else { MonitorNative.ExitUnchanged(this._mon); }
+            this._exitAfterReceive(got);
         }
         return (got, v);
     }
@@ -180,8 +194,7 @@ public class Channel<T> {
                 ok = true;
             }
         } finally {
-            if (ok) { MonitorNative.ExitOne(this._mon); }
-            else { MonitorNative.ExitUnchanged(this._mon); }
+            this._exitAfterReceive(ok);
         }
         value = got;
         return ok;
@@ -223,7 +236,7 @@ public class Channel<T> {
         try {
             this._recvWaiting = this._recvWaiting + 1;
         } finally {
-            MonitorNative.ExitOne(this._mon);
+            MonitorNative.ExitSender(this._mon);
         }
     }
 
@@ -249,8 +262,7 @@ public class Channel<T> {
                 code = 2;
             }
         } finally {
-            if (code == 1) { MonitorNative.ExitOne(this._mon); }
-            else { MonitorNative.ExitUnchanged(this._mon); }
+            this._exitAfterReceive(code == 1);
         }
         value = got;
         return code;

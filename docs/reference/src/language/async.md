@@ -46,6 +46,12 @@ int Main() {
 - **组合子**：`Task.WhenAll`、`Task.WhenAllSettled`、`Task.WhenAny`、`Task.WhenAnySettled` 与 `Task.WhenEach` 均接收 `Task` / `Task<T>` 句柄。
 - **取消与超时**：`using var _ = Task.Timeout(ms)` 为当前作用域设置相对截止时间；`CancellationSource` / `CancellationToken` / `Cancellation.Bind` / `Cancellation.Shield()` / `Cancellation.Register` 提供分层协作式取消。
 
+## 长循环的协作调度
+
+在长计算循环中，可以定期调用 `Task.YieldIfNeeded()`。运行时按预算检查是否有其他就绪任务，有竞争时才让出。需要立即让出时调用 `Task.Yield()`。两者都应放在允许挂起的位置。需要响应取消时，另行调用 `Cancellation.ThrowIfRequested()`。
+
+`Task.WhenEach` 按完成先后返回结果。重复传入同一任务时，每个输入位置各产生一次结果。同一序列可以创建独立枚举器，每个枚举器由一个消费者顺序推进。
+
 ## 诊断与限制
 
 | 诊断 | 条件 |

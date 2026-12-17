@@ -57,6 +57,10 @@ internal static class MonitorNative {
     internal static extern void Exit(object monitor);
     [Native("__monitor_exit_one")]
     internal static extern void ExitOne(object monitor);
+    [Native("__monitor_exit_sender")]
+    internal static extern void ExitSender(object monitor);
+    [Native("__monitor_wait_sender")]
+    internal static extern bool WaitSender(object monitor);
     [Native("__monitor_exit_unchanged")]
     internal static extern void ExitUnchanged(object monitor);
     [Native("__monitor_pulse")]
@@ -71,10 +75,11 @@ internal static class MonitorNative {
         while (!TryEnterOrWait(monitor)) {
         }
     }
-    internal static bool WaitAsync(object monitor, long timeoutMs = -1) {
+    internal static bool WaitAsync(object monitor, long timeoutMs = -1, bool sender = false) {
         bool signaled = false;
         try {
-            signaled = ReleaseAndWait(monitor, timeoutMs);
+            if (sender) { signaled = WaitSender(monitor); }
+            else { signaled = ReleaseAndWait(monitor, timeoutMs); }
         } finally {
             bool prev = TaskNative.CancelShieldEnter();
             try {
@@ -142,8 +147,20 @@ internal static class TaskNative {
     [Native("__task_wait_single_settled")]
     internal static extern int WaitSingleSettled(object task);
 
+    [Native("__task_should_yield")]
+    internal static extern bool ShouldYield();
+
+    [Native("__task_each_new")]
+    internal static extern object EachNew(object tasks);
+
+    [Native("__task_wait_each")]
+    internal static extern long WaitEach(object queue);
+
     [Native("__task_wait_any_settled")]
     internal static extern long WaitAnySettled(object tasks);
+
+    [Native("__task_wait_all_settled")]
+    internal static extern long WaitAllSettled(object tasks);
 
     [Native("__task_wait_all")]
     internal static extern long WaitAllOrFail(object tasks);

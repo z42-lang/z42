@@ -31,19 +31,7 @@ JIT 与解释器的挂起捕获支持无染色直接调用点（`Suspension::Dir
 
 ## 问题与目标
 
-传统编译期状态机异步模型（如早期 C# `async Task<T>`）存在八类结构性痛点：函数染色迫使同一逻辑维护同步与异步两套实现、`Task<T>` 与 `ValueTask<T>` 二分及堆分配、`SynchronizationContext` 隐式捕获死锁与 `ConfigureAwait(false)` 噪音、游离任务与 `async void` 异常丢失、阻塞占死线程池、`IDisposable`/`IEnumerable` 与高阶函数双协议分裂、`CancellationToken` 参数传染、以及 `MoveNext` 状态机膨胀与异常断栈。
-
-z42 异步机制的设计目标与硬约束：
-
-| 目标 | 判据与约束 |
-|---|---|
-| **同步快路径零额外开销** | 不挂起时（内存流、缓存命中、内核缓冲已就绪、无争用锁）不分配 `Task` 或 `Continuation`；JIT 快路径复用既有异常分支 `brif v != 0`，同 runner A/B 基准相对纯同步调用无显著回退 |
-| **消除同步/异步双份业务代码** | 单份源码编出单份字节码，通过同 ABI 效应收窄覆写（`sync <: async`）、高阶透传收窄与 `sync` 桥接同时服务同步与异步调用方 |
-| **遵守 VM 与 GC 核心不变量** | 原生层不持有任何 GC 值；`FrameStack` 与 `reg_pool` 保持载体线程本地独占；分代写屏障与栈分配生命期严格内存安全 |
-| **结构化并发与零参数取消** | 并发任务受词法作用域围栏约束，杜绝无主孤儿任务；超时与取消沿任务树隐式传播，不污染业务函数签名 |
-| **全执行档位一致** | Interp、Cranelift JIT、规划中的 AOT 与 `wasm32` 宿主步进共享同一套挂起恢复语义 |
-
----
+普通函数可以调用需要等待的操作。就绪时直接返回，需要挂起时才保存活跃值。派生任务、并发执行、等待结果是三个独立动作。调度器负责恢复，作用域负责收尾，取消和超时参与同一等待槽的仲裁。
 
 ## 设计与实现
 
@@ -73,8 +61,8 @@ pub type JitFn = unsafe extern "C" fn(frame: *mut JitFrame, ctx: *const VmContex
 
 ```mermaid
 sequenceDiagram
-    participant Caller as 调用方 A (async)
-    participant Mid as 中间层 B (async)
+    participant Caller as 调用方 A
+    participant Mid as 中间层 B
     participant Leaf as 叶子 I/O 原语
     participant Heap as TLAB / VarRegion
 
@@ -98,54 +86,30 @@ sequenceDiagram
 关键不变量：
 
 1. **`FrameStack` 免锁协议不变**：挂起展开完毕后，物理帧全部弹出、寄存器数组当场归还当前线程 `reg_pool`，`FrameStack` 始终留在载体线程本地且切换任务时深度为 0。
-2. **原生层不持 GC 值**：`Continuation` 是 `VarRegion` 上的普通托管块，由既有分代 GC `MarkRing` 追踪；Reactor、时间轮保存纯整数 `(TaskId, generation)` / `WakerId`，`Monitor` 等待队列保存非托管唤醒器的弱引用。若后续对 `Continuation` 做线程本地池化，仅限回收 `age == 0` 且未进记忆集的年轻块。
-3. **局部循环恢复 `O(1)`**：链表方向为 `callee_cont.next = caller_cont`。内层循环反复 `await` 挂起时，外层已捕获的 `Continuation` 静置堆上不重复退栈，仅在被调函数最终返回 `0` 或 `1` 时才顺 `next` 恢复外层帧。
-4. **存活位图由 VM/JIT 按 CFG 惰性派生**：挂起点存活寄存器位图**不写入 `.zbc`**，由 VM/JIT 在函数首次挂起或编译时从已解码的 IR 基本块 CFG 做反向活跃分析计算并缓存于 `Function`，保证单一真相源并避免位图与指令流漂移；泛型 `async` 方法在 `await` 后消费方法级型参 `T` 时，`Continuation` 一并保存 `method_type_args`。
+2. **原生层不持 GC 值**：`Continuation` 是 `VarRegion` 上的普通托管块，由既有分代 GC `MarkRing` 追踪；Reactor、定时堆保存纯整数 `(TaskId, generation)` / `WakerId`，`Monitor` 等待队列保存非托管唤醒器的弱引用。若后续对 `Continuation` 做线程本地池化，仅限回收 `age == 0` 且未进记忆集的年轻块。
+3. **局部循环恢复 `O(1)`**：链表方向为 `callee_cont.next = caller_cont`。内层循环反复挂起时，外层已捕获的 `Continuation` 静置堆上不重复退栈，仅在被调函数最终返回 `0` 或 `1` 时才顺 `next` 恢复外层帧。
+4. **存活位图由 VM/JIT 按 CFG 惰性派生**：挂起点存活寄存器位图**不写入 `.zbc`**，由 VM/JIT 在函数首次挂起或编译时从已解码的 IR 基本块 CFG 做反向活跃分析计算并缓存于 `Function`，保证单一真相源并避免位图与指令流漂移；泛型方法在恢复后消费方法级型参 `T` 时，`Continuation` 一并保存 `method_type_args`。
 
 #### 跨挂起点内存安全与优化管线契约
 
-物理帧弹出时会截断帧局部 arena，编译器与优化管线须共同维护四条边界：
+物理帧弹出时会截断帧局部 arena。优化器在内联等改写完成后构建反向调用图，从可能挂起的内建函数、虚调用、间接调用和未知调用向调用者传播。只有同名实现均已证明安全的函数可进入 `NoSuspendTable`。带回调的库函数也遵循此规则。
 
-- **显式 IR 挂起屏障**：IR 以显式挂起指令标记每个 `await` 位点（覆盖静态调用、`VCall` 与 `CallIndirect`）：
-  - `IrEscapeAnalysis`：在任一可挂起位点之后仍存活的寄存器一律判逃逸，走堆分配，不标 `StackAlloc`（不跨 `await` 的临时分配照常栈分配）；
-  - `IrLoopAllocReuse`：跨越挂起位点的循环分配禁止槽位复用；
-  - `IrLicm` / `IrPureFunctionTable`：挂起位点视为效应屏障，禁止跨位点外提可变读；
-  - `IrInline`：允许将同步函数或 `async` 函数内联入 `async` 函数，允许将已静态收窄为同步的透传调用内联入同步函数；**禁止**将含真实挂起点的 `async` 函数内联入非 `async` 函数，以保留 `sync` 桥接帧边界。
-- **禁止跨帧地址**：`async` 方法禁止声明 `ref` / `out` 形参；`ref` 局部变量、`LoadLocalAddr` 取址结果及 `pinned` 块内禁止跨越或包含 `await`。
-- **值类型 `struct` 与 `finally` 保活**：跨 `await` 存活的 `Value::StructRef` 在捕获时装箱为 `BoxedStruct` 存入 `Continuation`，恢复进新帧时拷回新帧 `struct_arena` 以维持局部值原地修改语义。恢复前记录结构体槽的起点，恢复失败、返回或再次挂起时回收这批临时槽。直接返回的临时值先装箱，调用方已有的槽保持原有归属。恢复时交付的异常对象在首个安全点前固定为根，直至写入捕获寄存器或向外传播。`try`/`catch`/`finally` 均允许 `await`（编译器合成的 `catch_finally` 已将待重抛异常存入普通帧寄存器 `allReg`，随活跃寄存器自动保活）。
-- **跨包元数据通道**：类级 `$MustDispose`、方法级 `$Async` / `$PassthroughAsync`、形参与返回委托级 `$AsyncDelegate` 复用 `.zpkg` `SIGS` 段既有的 `attr-ref` 哨兵通道（与 `$ByRef`、`$Deprecated` 同路），不破坏自举种子构造器 ABI。
+逃逸分析及循环分配复用共享此表。若对象跨挂起点存活，逃逸分析禁止将它分配在栈上。循环跨越挂起点时禁止复用分配槽。循环不变量外提仅对已证明可投机执行的直接调用放宽调用屏障。
+- **值类型 `struct` 与 `finally` 保活**：跨挂起点存活的 `Value::StructRef` 在捕获时装箱为 `BoxedStruct` 存入 `Continuation`，恢复进新帧时拷回新帧 `struct_arena` 以维持局部值原地修改语义。恢复前记录结构体槽的起点，恢复失败、返回或再次挂起时回收这批临时槽。直接返回的临时值先装箱，调用方已有的槽保持原有归属。恢复时交付的异常对象在首个安全点前固定为根，直至写入捕获寄存器或向外传播。`try`/`catch`/`finally` 均允许挂起（编译器合成的 `catch_finally` 已将待重抛异常存入普通帧寄存器 `allReg`，随活跃寄存器自动保活）。
+续体共享挂起点的寄存器布局、函数名与文件名。载体缓存最近使用的一组短泛型实参名，续体持有独立的强引用。缓存没有托管指针，替换缓存不会改变已捕获帧。
 
 ---
 
-### 语言规则与双份函数消除
+### 透明挂起与并发入口
 
-#### 核心动作与约束
+语言规则见[并发与任务作用域](../../../reference/src/language/async.md)。调用普通函数仍在同一执行链上，只有 `spawn` 或显式派生 API 创建子任务。`scope` 关闭时等待子任务收敛。同步回调与宿主入口各自处理不能直接向上传播的挂起状态。
 
-异步方法返回类型直接写结果类型 `T`（`public async User LoadUser(Stream s)`），**不存在 `Task<T>` 返回包装，也不存在 `ValueTask<T>` 或 `SynchronizationContext`**。`Task` / `Task<T>` 仅表示已分叉运行中的并发任务句柄。
-
-| 构造 | 适用上下文 | 语义与编译期检查 |
-|---|---|---|
-| `await expr` | `async` 函数与 REPL 顶层 | 等待异步调用或 `Task` 句柄；对已静态收窄为同步的表达式写 `await` 发冗余警告 |
-| `sync expr` / `Task.BlockOn(...)` | 仅非 `async` 函数 | 同步桥接入口（在 `async` 函数内写 `sync` 报编译错误）；`sync expr` 为上下文前缀操作符，无闭包分配，快路径返回 `0` 时不 park 线程直取结果 |
-| `s.Spawn(expr)` | `TaskScope` 作用域内 | 启动并发子任务，支持直传单次异步调用（无闭包分配，实参在父帧即时求值）与多语句块 `async` lambda |
-
-- **必消费规则**：`async void` 仅表示「异步且无返回值」，绝非 C# 式的无主后台触发。任何 `async` 调用（含 `async void`）若未被 `await`、`sync` 或并发组合入口消费，一律报编译错误。
-- **重载与多播禁令**：`async` 不参与重载签名区分（同参同名同步与 `async` 方法报重复定义错误）；`event` 与多播委托保持纯同步，禁止对 `async` 委托做 `+` / `+=` 多播组合（异步事件流走 `Channel<T>`）。
-- **泛型重载统一前置筛选**：`OverloadBinder` 在候选适用性阶段前置方法级型参统一可行性核查，统一冲突则排除该泛型候选，确保异构 `Task` 实参能正确回落至非泛型 `Task` 基类重载。
-
-#### 消除「同步/异步两套实现」的机制
-
-1. **同 ABI 单调效应收窄覆写（`sync <: async`）**：子类可用普通同步 `override` 零包装覆写基类或接口的 `async` 方法（如 `MemoryStream.Read` 覆写 `Stream.Read`）。**收窄单调不可逆**：一旦某层覆写为同步，其所有子类必须保持同步。持 `MemoryStream` 静态类型时在同步函数内直调；持 `Stream` 抽象类型时单份 `async` 解析器同时服务内存流（零分配同步快路径）与网络流（阻塞时挂起）。
-2. **高阶函数显式 `async` + 透传收窄**：委托类型带效应位并满足 `Func<T, U> <: async Func<T, U>`。高阶方法显式标 `async`（如 `public async List<U> Map<U>(async Func<T, U> mapper)`），仅编译一份字节码；对 `non-virtual` / `sealed` / `static`（或受单调约束）且仅 `await` 委托形参的方法记录 `$PassthroughAsync`，当传入的全部 `async` 委托实参均为静态同步时，调用点自动收窄为同步。
-3. **协议兼容与形状匹配**：`Std.IDisposable` 与 `Std.Collections.IEnumerable<T>` / `IEnumerator<T>` **保持同步**以保障既有代码零破坏；`using` 与 `foreach` 在 `async` 函数内通过形状匹配识别 `public async void Dispose()` 与 `public async bool MoveNext()` 并自动插入 `await`（不引入 `IAsyncDisposable` / `IAsyncEnumerable` 或 `await using` / `await foreach`）。对含 `Cancel()` 的异步作用域守卫（如 `TaskScope`），编译器在 `using` 合成的异常捕获分支 `catchAllL` 中显式先发 `r.Cancel()` 再发 `await r.Dispose()`，且正常与异常两条释放路径均自动包裹取消屏蔽。
-
----
 
 ### 结构化并发、组合子与取消树
 
 调度器的任务表和等待状态由 `TaskRuntime` 私有持有，诊断只读取快照。`task_object` 集中处理托管字段，驱动层通过 [`PersistentRoot`](native-gc-contract.md) 接管已出队的任务环境和续体的根。等待槽移除后，`wait` 立即将目标根交给 `RetiredWait`，由它保活到结果交付或错误退栈结束。重复移除不会再次接管根。`scope` 负责作用域成员与取消关系，`wait` 负责登记等待与仲裁。批量等待直接遍历数组，字段槽只在一次遍历内按类型描述符身份复用。
 
-`ambient` 只借用 `ThreadExecState` 来处理截止时间、取消绑定与作用域继承。任务局部值的读写额外借用堆。五种等待入口共用 `wait_context`，在一个任务分片内读取取消节点与截止时间。屏蔽取消时仍保留等待者身份，根执行使用载体线程的绑定。
+`ambient` 只借用 `ThreadExecState` 来处理截止时间、取消绑定与作用域继承。任务局部值的读写额外借用堆。等待入口共用 `wait_context`，在一个任务分片内读取取消节点与截止时间。屏蔽取消时仍保留等待者身份，根执行使用载体线程的绑定。
 
 `ScopeRegistry` 独占作用域记录，负责子任务登记、关闭、故障计数和最后一个子任务的汇合判定。它在分片锁内决定需要取消的节点和需要唤醒的等待槽，再由调度器在锁外执行。等待槽发布后再次检查子任务是否已经全部结束，覆盖最后一个子任务先于等待槽完成的情况。故障结算和收集只借用堆，作用域已移除时立即释放迟到故障的根。
 
@@ -153,10 +117,10 @@ sequenceDiagram
 
 #### 调度启动与两档并发形态
 
-- **Queued Start**：`Spawn` 将子任务（含独立 `CancelNode`、实参值与父任务 `TaskLocal` 写时复制快照）推入当前 worker 的线程本地无锁工作窃取队列，保证多核真并行、不卡 `Accept` 循环，且使 `VmContext.current_task` **严格非嵌套**（仅在调度器顶层循环切换）。
-- **两档并发与临时任务寿命规则**：
-  - **动态作用域**：`using var s = Task.Scope();`（一败即停 Fail-Fast）与 `using var s = Task.Supervise();`（互不取消，出口将未被显式接管的异常聚合为 `AggregateException`）。`TaskScope` 与同步 `ScopeGuard` 均标内建 `[MustDispose]`，编译期强制声明在 `using` 语句中且禁止逃逸至字段或返回值。
-  - **表达式级临时任务**：仅在**被 `await` 消费的调用参数位**允许将未 `await` 的异步调用直传给 `Task` / `Task<T>` 形参（禁止用于非 `await` 调用及 `Settled` / `WhenEach`）。`await Task.WhenAll(A(), B())` 降级包裹 `Task.Scope()`；`await Task.WhenAny(A(), B())` 降级包裹 `Task.Supervise()` 加 `finally { __s.Cancel(); }`（单分支快速失败不误杀健康备节点，完整表达式结束时自动取消并收尾未完分支）。组合子自身绝不越权取消外部传入的 `Task` 句柄。
+调度器每 32 次取任务优先检查一次共享队列，并在错开的轮次检查最早的本地就绪项。连续的本地交接因此仍会给其他任务执行机会。
+
+`Task.Yield()` 主动让出。`Task.YieldIfNeeded()` 每 32 个显式检查点探测一次载体和共享队列，仅有竞争时让出。检查点应放在允许挂起的位置。取消检查独立执行。
+
 
 #### 四象限对称组合子与异常接管
 
@@ -166,12 +130,16 @@ sequenceDiagram
 | **等完成态**（仅接句柄，不抛错） | `WhenAllSettled`：全部完成后返 `void` | `WhenAnySettled`：任一完成后返 `void`（异构探测） |
 
 - **空数组边界**：`WhenAll([])` / `WhenAllSettled([])` / `WhenEach([])` 立即同步返回空结果；`WhenAny([])` / `WhenAnySettled([])` 立即抛 `ArgumentException`，避免永久挂起。
-- **异常接管（Observed）唯一判据**：仅 `await t`（含 `sync t` / `BlockOn(t)`）、读取 `t.Exception`、或调用 `await t.ResultOr(fallback)`（子任务自身失败返 `fallback`，外层超时/取消仍穿透外抛）标记该任务异常已接管；纯状态属性 `IsCompleted*` / `IsFaulted` 无副作用。`Scope` 清理阶段兄弟任务额外抛出的非取消异常经运行时诊断钩子记录计数。
+- `Task.Wait()`、`Result()`、`ResultOr()` 及异常读取按各自契约接管异常。等待终态本身不重抛子任务异常。
+
+`WaitGroup` 共用数组验证、完成序号快照、订阅、取消和退订。快速路径直接遍历托管数组。需要挂起时才保存稳定 ID 和目标根。登记期间计数器持有一个额外计数，避免最后一个已完成任务提前结束登记。
+
+`WhenEach` 对输入做一次快照，每个枚举器有独立的完成队列。创建时按完成序号和输入下标排序已经完成的部分，重复句柄保留所有位置。后续发布在任务分片内按序追加，分片锁外唤醒消费者。只有带流订阅的任务需要串行化分配序号与入队。任务仅持队列弱引用，丢弃枚举器后无需等待生产者完成才能回收队列。
 
 #### 任务树取消、`TaskLocal<T>` 与多路复用
 
 - **异常分离**：`z42.core` 新增 `Std.OperationCanceledException : Exception`；既有 `Std.TimeoutException : Exception` 保持独立继承链（防止 `ProcessTimeoutException` 被误捕为任务取消）。
-- **分层取消树**：每个任务持 `CancelNode`，父取消自动向下级联，`task.Cancel()` 仅取消该任务子树（且被主动取消的子任务在 `Scope` 出口不计为未处理错误）。`using var _ = Task.Timeout(ms);` 仅在任务上下文压栈 `i64` 单调截止时间戳（快路径零堆分配，挂起进 Reactor 时才登记时间轮，到期抛 `TimeoutException`）。外部事件通过 `CancellationSource` 配合 `using var _ = Cancellation.Bind(src);` 接入并在离开作用域时自动解绑。
+- **分层取消树**：每个任务持 `CancelNode`，父取消自动向下级联，`task.Cancel()` 仅取消该任务子树（且被主动取消的子任务在 `Scope` 出口不计为未处理错误）。`using var _ = Task.Timeout(ms);` 仅在任务上下文压栈 `i64` 单调截止时间戳（快路径零堆分配，挂起进 Reactor 时才登记定时堆，到期抛 `TimeoutException`）。外部事件通过 `CancellationSource` 配合 `using var _ = Cancellation.Bind(src);` 接入并在离开作用域时自动解绑。
 - **原子单赢家仲裁**：每个挂起等待槽以 `AtomicU8`（`Waiting / IoReady / Canceled`）做单赢家 CAS，物理杜绝 I/O 就绪与取消并发到达时的双重恢复（Double-Resume）。
 - **跨线程上下文与通道复用**：`TaskLocal<T>`（`Value` 与 `using var _ = local.With(v);`）提供随任务迁移、子任务写时复制继承的上下文存储（未用时零开销）；`Selector` 提供循环内零闭包、零分配且支持 `break`/`return` 的多 `Channel` 与超时复用。
 
@@ -180,19 +148,18 @@ sequenceDiagram
 ### 调度器、PAL Reactor、反射与可观测性
 
 - **M:N 调度器、PAL Reactor 与阻塞池**：
-  - `WorkerPool` 按 `Z42_ASYNC_WORKERS` 维护多核载体工作线程与每线程无锁 Chase-Lev 工作窃取队列，并在量子边界批量将本地就绪任务发布到共享窃取结构、过滤已终止或已取消任务；同步桥接阻塞异步载体线程时自动唤醒补偿 worker。
-  - `src/runtime/src/pal/io.rs` 提供跨平台就绪式 Reactor（`sys/unix` 封装 `kqueue` / `epoll`，`sys/windows` 封装 `IOCP`，`sys/wasm` 对接宿主回调），统一驱动非阻塞 TCP / UDP 与单调时间轮。
+  - `WorkerPool` 维护工作线程和可窃取的双端队列。载体在量子边界批量发布本地就绪任务，跳过已结束的条目。
+  - 网络就绪由 PAL Reactor 驱动。定时器使用带索引的最小堆，按单调截止时间和登记序号排序，取消通过槽位和代数校验后移除。
   - `BlockingPool`（上限由 `Z42_BLOCKING_MAX_THREADS` 控制）负责 `Task.RunBlocking`、文件流、DNS 与 TLS 阻塞卸载。
   - `Monitor` 的持有者身份扩展为 `ExecOwner`（`OsThread | Task`），使 `Channel<T>`、`Semaphore` 与 `Selector` 在 OS 线程和异步任务间双向互通。
-- **宿主 C ABI、REPL 与反射**：`z42_host_invoke` 调 `async` 入口默认 `block_on` 兼容既有宿主，提供非阻塞 `z42_host_poll(vm, budget)` 服务游戏主循环与 `wasm32`；REPL 顶层支持直写 `await`；`MethodInfo` 提供 `IsAsync` 与 `InvokeAsync`（同步 `Invoke` 自动 `BlockOn` 解包），`z42.harness` 支持 `[Test] async void`。
+- 宿主可用 `z42_host_poll(vm, budget)` 按预算驱动任务。
 - **可观测性**：`exception.rs` 的 `populate_stack_trace` 在活跃帧之后沿当前任务的 `Continuation.next` 链拼接完整异步栈，跨子任务重抛时追加分隔行与父任务栈；采样 Profiler 遍历 `Continuation` 链输出不断裂火焰图；`RuntimeCounters` 统计 `async_suspensions`、`tasks_spawned`、`work_steals` 与 `carrier_compensations`，`Z42_TASK_DUMP` 导出在途挂起任务。
 
 ---
 
 ### 标准库边界
 
-- **保持同步**：`Std.IDisposable`、`IEnumerable<T>` / `IEnumerator<T>`、`Stream.Close` / `Dispose`、`z42.core` 的 `File.*` 静态一次性 Vfs 辅助、`MemoryStream` / `StringReader` / `StringWriter`（单调收窄覆写）、短内存临界区锁 `Mutex<T>` / `RwLock<T>`、`event` 与多播委托、非阻塞 `Try*` 方法。
-- **异步（`async`）**：`Stream` / `FileStream` / `BufferedStream` / `TextReader` / `TextWriter` / `StreamReader` / `StreamWriter` / `BinaryReader` / `BinaryWriter`、`z42.net` 全系网络 I/O（TCP / UDP / TLS / DNS / HTTP / WebSocket）、无界等待与并发门控原语 `Channel<T>`（含 `foreach`）与 `Semaphore`（含 `[MustDispose]` `Acquire()` 守卫）。
+核心任务、通道、选择器、取消和同步原语位于 `z42.core`。高阶并行工具和定时器位于 `z42.threading`。阻塞操作可经 `Task.RunBlocking` 卸载。
 
 ---
 
@@ -209,7 +176,9 @@ sequenceDiagram
 
 `Thread` 与 `Task.RunBlocking` 的工作线程共享父线程的 VM 堆。启动方在闭包仍可达时生成一次冻结环境快照，用独立于 ABI 调用帧的持久根保活。工作线程注册后经根句柄读取快照，零捕获函数不传环境。线程启动失败、异常退出和正常返回都由守卫释放根。
 
-`Selector` 先读取各分支的通知纪元，再尝试认领并按原纪元订阅。通道的无状态变化探测只释放锁，避免选择器自己的探测使纪元失效并阻碍调度器运行待执行的生产者。`Channel<T>` 与 `Semaphore` 通过 Task-aware `Monitor` 异步挂起等待；`Mutex<T>` 与 `RwLock<T>` 保持同步以服务短内存临界区并避免调用方着色。
+通道按等待条件区分读者和写者。入队通知读者，出队通知写者，关闭时通知双方。会合通道的发送者还需等待消费确认，接收时广播，发送者超时或取消并重新持锁后仅撤回尚未消费的值。
+
+`Selector` 快照用高位区分发送分支，低 63 位记录通知纪元。先探测，再登记会合接收意向并读取纪元，再次尝试认领，最后按原纪元订阅。无变化的探测只释放锁。同方向观察者仍需广播，因为被唤醒的选择器可以认领其他分支。
 
 `WaitRegistry` 管理等待槽的登记、挂起、唤醒与移除。先唤醒时，执行驱动在退栈后将任务放回本地队列。先挂起时，只有胜出的通知方将任务放入全局队列。根驱动在分片锁内检查等待结果。已完成或已移除的槽均视为就绪，根任务无需进入共享队列。通知、入队和解除其他表的订阅均在释放分片锁后执行。
 
@@ -273,7 +242,7 @@ sequenceDiagram
 - **触发原因**：在任意循环回边抢占挂起要求 JIT 为所有热循环回边生成通用反优化（deopt）恢复点，复杂度高，而纯 CPU 长循环本应走 `Task.RunBlocking`
 - **前置依赖**：M3 多核 Work-Stealing 调度器与 `RuntimeCounters` 上线
 - **触发条件**：混合负载实测表明 `RunBlocking` 与饥饿补偿线程仍不足以隔离长耗时计算循环时引入
-- **当前 workaround**：CPU 密集计算使用 `Task.RunBlocking` 卸载，或在长循环内调用 `await Task.Yield()` / `Cancellation.ThrowIfRequested()`
+- **当前 workaround**：在长循环内调用 `Task.YieldIfNeeded()` 或 `Task.Yield()`，需要取消时另行调用 `Cancellation.ThrowIfRequested()`。
 
 #### async-future-io-uring-completion: Linux `io_uring` 完成式文件与网络后端
 

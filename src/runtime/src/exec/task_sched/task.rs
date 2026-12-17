@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub(super) struct TaskRegistry {
     records: ShardedTable<TaskRecord>,
     next_completion: AtomicU64,
+    // Only observed tasks serialize sequence assignment and queue insertion.
+    stream_order: parking_lot::Mutex<()>,
 }
 
 pub(super) struct Published {
@@ -14,6 +16,7 @@ pub(super) struct Published {
     pub(super) cancel_node_id: u64,
     pub(super) detached: bool,
     pub(super) root: Option<RootHandle>,
+    pub(super) streams: SmallVec<[u64; 1]>,
     pub(super) waiters: SmallVec<[(u64, u32); 2]>,
 }
 
@@ -28,7 +31,7 @@ pub(super) struct Claim<'a> {
 
 impl TaskRegistry {
     pub(super) fn new() -> Self {
-        Self { records: ShardedTable::new(), next_completion: AtomicU64::new(1) }
+        Self { records: ShardedTable::new(), next_completion: AtomicU64::new(1), stream_order: Default::default() }
     }
 
     pub(super) fn diagnostic_len(&self) -> Option<usize> {
@@ -162,6 +165,25 @@ impl TaskRegistry {
         })?
     }
 
+    pub(super) fn stream(&self, ids: &[u64]) -> Option<std::sync::Arc<super::types::TaskCompletions>> {
+        let queue = std::sync::Arc::new(super::types::TaskCompletions::default());
+        for (index, &id) in ids.iter().enumerate() {
+            self.records.with_mut(id, |task| {
+                if is_terminal_status(task.status) {
+                    queue.state.lock().ready.push_back((task.completion_order, index));
+                } else {
+                    if task.streams.len() == task.streams.capacity() {
+                        task.streams.retain(|(weak, _)| weak.strong_count() != 0);
+                    }
+                    task.streams.push((std::sync::Arc::downgrade(&queue), index));
+                }
+            })?;
+        }
+        // Completed before registration and completed during registration can interleave.
+        queue.state.lock().ready.make_contiguous().sort_unstable();
+        Some(queue)
+    }
+
     /// Registration and terminal publication serialize on the same shard.
     pub(super) fn subscribe(&self, id: u64, slot: u64, hint: u32) -> bool {
         self.records.with_mut(id, |task| {
@@ -178,12 +200,24 @@ impl Claim<'_> {
     pub(super) fn publish(mut self, status: u8) -> Option<Published> {
         debug_assert!(is_terminal_status(status));
         let result = self.registry.records.with_mut(self.id, |task| {
+            let mut streams = SmallVec::new();
+            let _order = (!task.streams.is_empty()).then(|| self.registry.stream_order.lock());
             task.completion_order = self.registry.next_completion.fetch_add(1, Ordering::Relaxed);
             task.status = status;
             if status == TASK_CANCELED && matches!(task.entry, TaskEntry::Promise) {
                 task.cancel_requested = true;
             }
+            for (weak, index) in std::mem::take(&mut task.streams) {
+                if let Some(queue) = weak.upgrade() {
+                    let mut state = queue.state.lock();
+                    state.ready.push_back((task.completion_order, index));
+                    if let Some(slot) = state.waiting.take() {
+                        streams.push(slot);
+                    }
+                }
+            }
             Published {
+                streams,
                 scope_id: task.scope_id,
                 cancel_node_id: task.cancel_node_id,
                 detached: task.detached,

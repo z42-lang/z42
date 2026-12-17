@@ -107,9 +107,9 @@ fn pulse_and_release_one_wake_single_waiter_without_starving_selector_observers(
 
     // t1 and t2 enter then release_and_subscribe_wait.
     assert!(monitor.try_enter_owner(t1));
-    assert!(monitor.release_and_subscribe_wait(t1, Some(&Arc::downgrade(&w1))).is_ok());
+    assert!(monitor.release_and_subscribe_wait(t1, Some(&Arc::downgrade(&w1)), false).is_ok());
     assert!(monitor.try_enter_owner(t2));
-    assert!(monitor.release_and_subscribe_wait(t2, Some(&Arc::downgrade(&w2))).is_ok());
+    assert!(monitor.release_and_subscribe_wait(t2, Some(&Arc::downgrade(&w2)), false).is_ok());
 
     // t3 holds monitor and calls pulse(): wakes ONLY w1 (not w2) AND wakes Selector w_sel!
     assert!(monitor.try_enter_owner(t3));
@@ -164,4 +164,50 @@ fn thin_lock_contention_and_async_signal_no_lost_wakeups() {
     assert_eq!(monitor.signal_epoch(), epoch + 1);
     assert_eq!(woken.load(Ordering::Relaxed), 1);
     assert!(!monitor.subscribe_signal_if_epoch(epoch, &weak));
+}
+
+#[test]
+fn channel_capacity_signal_skips_older_reader_and_close_drains_both_queues() {
+    let monitor = Monitor::new();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let writes = Arc::new(AtomicUsize::new(0));
+    let reader: Arc<dyn MonitorWaker> = Arc::new(Counter(reads.clone()));
+    let writer: Arc<dyn MonitorWaker> = Arc::new(Counter(writes.clone()));
+    let owner = ExecOwner::Task(1);
+    for (waker, sender) in [(&reader, false), (&reader, false), (&writer, true), (&writer, true)] {
+        assert!(monitor.try_enter_owner(owner));
+        monitor.release_and_subscribe_wait(owner, Some(&Arc::downgrade(waker)), sender).unwrap();
+    }
+    assert!(monitor.try_enter_owner(owner));
+    assert!(monitor.release_one(owner));
+    assert!(monitor.try_enter_owner(owner));
+    assert!(monitor.release_sender(owner));
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+    assert_eq!(writes.load(Ordering::Relaxed), 1);
+    assert!(monitor.try_enter_owner(owner));
+    assert!(monitor.release(owner));
+    assert_eq!(reads.load(Ordering::Relaxed), 2);
+    assert_eq!(writes.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn selector_wakes_only_arms_that_can_now_claim() {
+    let monitor = Monitor::new();
+    let owner = ExecOwner::Task(1);
+    let reads = Arc::new(AtomicUsize::new(0));
+    let writes = Arc::new(AtomicUsize::new(0));
+    let reader: Arc<dyn MonitorWaker> = Arc::new(Counter(reads.clone()));
+    let writer: Arc<dyn MonitorWaker> = Arc::new(Counter(writes.clone()));
+    let epoch = monitor.signal_epoch();
+    let send = epoch | (1 << 63);
+    assert!(monitor.subscribe_signal_if_epoch(epoch, &Arc::downgrade(&reader)));
+    assert!(monitor.subscribe_signal_if_epoch(send, &Arc::downgrade(&writer)));
+    assert!(monitor.try_enter_owner(owner));
+    assert!(monitor.release_one(owner));
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+    assert_eq!(writes.load(Ordering::Relaxed), 0);
+    assert!(!monitor.subscribe_signal_if_epoch(send, &Arc::downgrade(&writer)));
+    assert!(monitor.try_enter_owner(owner));
+    assert!(monitor.release_sender(owner));
+    assert_eq!(writes.load(Ordering::Relaxed), 1);
 }

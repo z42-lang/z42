@@ -310,3 +310,65 @@ void test_thread_join_timeout() {
     Assert.True(!slow.Join(1));
     Assert.True(slow.Join(2000));
 }
+
+[Test]
+void test_channel_capacity_wakes_writers_under_mixed_contention() {
+    var ch = new Channel<int>(1);
+    using var deadline = Task.Timeout(5000);
+    using var group = Task.Scope();
+    var a = group.Spawn(() => { return ch.Recv(); });
+    var b = group.Spawn(() => { return ch.Recv(); });
+    Task.Yield();
+    group.Spawn(() => {
+        ch.Send(1);
+        ch.Send(2);
+    });
+    Assert.Equal(3, a.Result() + b.Result());
+}
+
+[Test]
+void test_channel_timeout_retracts_unclaimed_rendezvous() {
+    var ch = new Channel<int>(0);
+    bool timedOut = false;
+    try {
+        using var deadline = Task.Timeout(25);
+        ch.Send(42);
+    } catch (TimeoutException) {
+        timedOut = true;
+    }
+    Assert.True(timedOut);
+    int value = 0;
+    Assert.False(ch.TryRecv(ref value));
+    Assert.Equal(0, ch.Count());
+}
+
+[Test]
+void test_selector_send_waits_for_a_free_slot() {
+    var ch = new Channel<int>(1);
+    ch.Send(1);
+    var selector = new Selector();
+    var arm = selector.Send(ch);
+    arm.Arm(2);
+    using var deadline = Task.Timeout(5000);
+    using var group = Task.Scope();
+    group.Spawn(() => {
+        Task.Delay(5);
+        Assert.Equal(1, ch.Recv());
+    });
+    Assert.Equal(arm.CaseId, selector.Wait());
+    Assert.Equal(2, ch.Recv());
+}
+
+[Test]
+void test_cooperative_checkpoint_allows_a_ready_child_to_run() {
+    var signal = new Channel<int>(1);
+    using var group = Task.Scope();
+    group.Spawn(() => { signal.Send(42); });
+    int value = 0;
+    using var deadline = Task.Timeout(5000);
+    while (!signal.TryRecv(ref value)) {
+        Cancellation.ThrowIfRequested();
+        Task.YieldIfNeeded();
+    }
+    Assert.Equal(42, value);
+}

@@ -180,6 +180,52 @@ pub(crate) struct TaskRecord {
     pub(crate) entry: TaskEntry,
     /// `(wait_slot_id, hint)` subscribers waiting for this task to reach a terminal state.
     pub(crate) waiters: SmallVec<[(u64, u32); 2]>,
+    pub(super) streams: Vec<(std::sync::Weak<TaskCompletions>, usize)>,
+}
+
+/// No managed references. The enumerator owns the task snapshot and this handle.
+/// Each iterator has a single consumer. Producers append in publication order.
+#[derive(Debug, Default)]
+pub struct TaskCompletions {
+    pub(super) state: Mutex<CompletionState>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct CompletionState {
+    pub(super) ready: std::collections::VecDeque<(u64, usize)>,
+    pub(super) waiting: Option<u64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WaitMode {
+    AnySettled,
+    AnySuccess,
+    AllSuccess,
+    AllSettled,
+}
+
+impl WaitMode {
+    pub(super) fn selects(self, status: u8) -> bool {
+        is_terminal_status(status) && match self {
+            Self::AnySettled => true,
+            Self::AnySuccess => status == TASK_COMPLETED,
+            Self::AllSuccess => status != TASK_COMPLETED,
+            Self::AllSettled => false,
+        }
+    }
+}
+
+pub(crate) struct WaitGroup {
+    pub(super) targets: Vec<u64>,
+    pub(super) mode: WaitMode,
+    pub(super) remaining: std::sync::atomic::AtomicUsize,
+}
+
+impl WaitGroup {
+    pub(super) fn new(targets: Vec<u64>, mode: WaitMode) -> Arc<Self> {
+        let remaining = std::sync::atomic::AtomicUsize::new(targets.len() + 1);
+        Arc::new(Self { targets, mode, remaining })
+    }
 }
 
 /// What a `WaitSlot` is waiting on, used on resumption to construct the `StepInput`.
@@ -190,18 +236,8 @@ pub(crate) enum WaitKind {
         target_task_id: u64,
         rethrow: bool,
     },
-    /// `__task_wait_any_settled(tasks)`: returns winning task index (`0..N`) or negative code.
-    AnyTask(Arc<[u64]>),
-    /// `__task_wait_all(tasks)`: O(N) fail-fast wait until all succeed (`-1`) or first fails (`0..N`).
-    AllTasks {
-        targets: Arc<[u64]>,
-        remaining: Arc<std::sync::atomic::AtomicUsize>,
-    },
-    /// `__task_wait_any_success(tasks)`: O(N) wait until first succeeds (`0..N`) or all fail (`-1`).
-    AnySuccess {
-        targets: Arc<[u64]>,
-        remaining: Arc<std::sync::atomic::AtomicUsize>,
-    },
+    Group(Arc<WaitGroup>),
+    Each(Arc<TaskCompletions>),
     /// `Task.Delay(ms)` suspension: returns `Null` on `WAIT_READY`, throws on cancel/timeout.
     Delay,
     /// `TaskScope.Dispose()` join barrier: returns `Null` when `active_children == 0`.

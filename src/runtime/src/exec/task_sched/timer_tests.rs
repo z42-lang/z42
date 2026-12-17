@@ -277,3 +277,28 @@ fn canceled_wait_and_cancel_after_timers_are_removed_from_heap_immediately() {
     }
     assert!(rt.timers.inner.lock().heap.is_empty());
 }
+
+#[test]
+fn concurrent_timer_churn_with_equal_deadlines_preserves_every_live_id() {
+    let rt = manual_runtime();
+    std::thread::scope(|scope| {
+        for worker in 0..4u64 {
+            let rt = &rt;
+            scope.spawn(move || {
+                for index in 0..25_000 {
+                    let node_id = worker * 25_000 + index;
+                    let id = rt.schedule_timer(1_000, TimerAction::CancelNode { node_id });
+                    if index % 2 == 0 { assert!(rt.timers.cancel(id)); }
+                }
+            });
+        }
+    });
+    let (actions, next) = rt.timers.pop_due(1_000);
+    assert!(next.is_none());
+    let mut live: Vec<_> = actions.into_iter().map(|a| match a {
+        TimerAction::CancelNode { node_id } => node_id,
+        _ => panic!("unexpected timer action"),
+    }).collect();
+    live.sort_unstable();
+    assert!(live.into_iter().eq((1..100_000).step_by(2)));
+}

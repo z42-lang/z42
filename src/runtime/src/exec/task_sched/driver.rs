@@ -197,36 +197,24 @@ impl TaskRuntime {
                     StepInput::Value(Value::I64(winner as i64))
                 }
             }
-            WaitKind::AnyTask(targets) => {
+            WaitKind::Each(queue) => {
+                let mut state = queue.state.lock();
+                if state.waiting == Some(slot_id) {
+                    state.waiting = None;
+                }
                 let code = match winner {
-                    // Notification order can differ from publication order across producers.
-                    WAIT_READY => self
-                        .first_settled(&targets, is_terminal_status)
-                        .map_or(hint as i64, |idx| idx as i64),
                     WAIT_CANCELED => -2,
                     WAIT_TIMEOUT => -3,
-                    _ => -1,
+                    _ => state.ready.pop_front().map_or(-1, |(_, index)| index as i64),
                 };
                 StepInput::Value(Value::I64(code))
             }
-            WaitKind::AllTasks { targets, .. } => {
+            WaitKind::Group(group) => {
+                // Wake delivery may be reordered across producers. Resolve by publication order.
                 let code = match winner {
-                    WAIT_READY if hint == 0 => -1,
-                    WAIT_READY => self
-                        .first_settled(&targets, |s| is_terminal_status(s) && s != TASK_COMPLETED)
-                        .map_or((hint - 1) as i64, |idx| idx as i64),
-                    WAIT_CANCELED => -2,
-                    WAIT_TIMEOUT => -3,
-                    _ => -1,
-                };
-                StepInput::Value(Value::I64(code))
-            }
-            WaitKind::AnySuccess { targets, .. } => {
-                let code = match winner {
-                    WAIT_READY if hint == 0 => -1,
-                    WAIT_READY => self
-                        .first_settled(&targets, |s| s == TASK_COMPLETED)
-                        .map_or((hint - 1) as i64, |idx| idx as i64),
+                    WAIT_READY if hint == u32::MAX => -1,
+                    WAIT_READY => self.first_settled(&group.targets, |s| group.mode.selects(s))
+                        .map_or(hint as i64, |index| index as i64),
                     WAIT_CANCELED => -2,
                     WAIT_TIMEOUT => -3,
                     _ => -1,

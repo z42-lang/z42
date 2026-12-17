@@ -85,6 +85,12 @@ public class Task {
         AsyncNative.Yield();
     }
 
+    /// 长计算循环的协作检查点。按载体预算定期探测就绪队列，存在其他可运行任务时让出。
+    /// 调用方应在允许挂起、未持有同步锁的位置调用；取消检查仍由调用方控制。
+    public static void YieldIfNeeded() {
+        if (TaskNative.ShouldYield()) { AsyncNative.Yield(); }
+    }
+
     /// 将同步阻塞函数卸载到独立工作线程执行并等待其返回值，不阻塞当前调度载体线程。
     /// @throws ArgumentNullException `work` 为 null 时。
     public static T RunBlocking<T>(Func<T> work) {
@@ -203,18 +209,12 @@ public class Task {
         if (tasks == null) { throw new ArgumentNullException("tasks"); }
         int n = tasks.Length;
         if (n == 0) { return new T[0]; }
-        Task[] baseArr = new Task[n];
-        int i = 0;
-        while (i < n) {
-            if (tasks[i] == null) { throw new ArgumentNullException("tasks"); }
-            baseArr[i] = tasks[i];
-            i = i + 1;
-        }
+        Task[] baseArr = Task._asTasks<T>(tasks);
         Task._whenAllCore(baseArr);
         T[] results = new T[n];
         int j = 0;
         while (j < n) {
-            results[j] = tasks[j].Result();
+            results[j] = ((Task<T>)baseArr[j]).Result();
             j = j + 1;
         }
         return results;
@@ -244,10 +244,8 @@ public class Task {
     public static void WhenAllSettled(params Task[] tasks) {
         if (tasks == null) { throw new ArgumentNullException("tasks"); }
         Task._validateArrayNonNull(tasks);
-        int i = 0;
-        while (i < tasks.Length) {
-            Task._checkWaitCode(TaskNative.WaitSingleSettled(tasks[i]));
-            i = i + 1;
+        if (tasks.Length > 0) {
+            Task._checkAnyWaitCode(TaskNative.WaitAllSettled(tasks));
         }
     }
 
@@ -303,15 +301,9 @@ public class Task {
         if (n == 0) {
             throw new ArgumentException("Task.WhenAny requires at least one task.");
         }
-        Task[] baseArr = new Task[n];
-        int i = 0;
-        while (i < n) {
-            if (tasks[i] == null) { throw new ArgumentNullException("tasks"); }
-            baseArr[i] = tasks[i];
-            i = i + 1;
-        }
+        Task[] baseArr = Task._asTasks<T>(tasks);
         int win = Task._whenAnyCore(baseArr);
-        return tasks[win].Result();
+        return ((Task<T>)baseArr[win]).Result();
     }
 
     // ── WhenAnySettled（任一进入终态即返回 void，不抛子任务异常）──────────
@@ -355,6 +347,18 @@ public class Task {
     }
 
     // ── 内部共享核心逻辑 ────────────────────────────────────────────────────
+
+    private static Task[] _asTasks<T>(Task<T>[] tasks) {
+        int n = tasks.Length;
+        Task[] baseArr = new Task[n];
+        int i = 0;
+        while (i < n) {
+            if (tasks[i] == null) { throw new ArgumentNullException("tasks"); }
+            baseArr[i] = tasks[i];
+            i = i + 1;
+        }
+        return baseArr;
+    }
 
     private static void _requireNonNull(Task t, string name) {
         if (t == null) { throw new ArgumentNullException(name); }

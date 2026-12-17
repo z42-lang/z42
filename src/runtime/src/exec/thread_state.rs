@@ -46,6 +46,7 @@ pub struct ThreadExecState {
     local_ready_queue: Mutex<VecDeque<u64>>,
     local_ready_count: AtomicUsize,
     ready_turn: AtomicUsize,
+    cooperative_turn: AtomicUsize,
     /// GC-rooted `TaskLocalSnap` when `TaskLocal<T>` is used outside a scheduled `Task`.
     ambient_task_locals: Mutex<Value>,
     /// Monotonic deadline (`ns`, `0` = none) when `Task.Timeout` is used outside a scheduled `Task`.
@@ -142,6 +143,7 @@ impl ThreadExecState {
             scheduler_idle_park: AtomicBool::new(false),
             local_runnext: AtomicU64::new(0),
             ready_turn: AtomicUsize::new(0),
+            cooperative_turn: AtomicUsize::new(0),
             local_ready_queue: Mutex::new(VecDeque::new()),
             local_ready_count: AtomicUsize::new(0),
             ambient_task_locals: Mutex::new(Value::Null),
@@ -245,6 +247,18 @@ impl ThreadExecState {
         let len = q.len();
         self.local_ready_count.store(len, Ordering::Relaxed);
         len
+    }
+
+    /// Only the owning carrier advances the checkpoint counter.
+    #[inline]
+    pub(crate) fn cooperative_turn_due(&self) -> bool {
+        let turn = self.cooperative_turn.load(Ordering::Relaxed).wrapping_add(1);
+        self.cooperative_turn.store(turn, Ordering::Relaxed);
+        turn % 32 == 0
+    }
+
+    pub(crate) fn has_local_work(&self) -> bool {
+        self.local_runnext.load(Ordering::Relaxed) != 0 || self.local_ready_count() != 0
     }
 
     #[inline]

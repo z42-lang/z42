@@ -1,10 +1,4 @@
-// IrNoSuspendTable —— 模块级无挂起函数静态推断（colorless concurrency 优化保底）。
-//
-// 无色并发下，任意调用点理论上都可能触发续体挂起；若把全部 Call 一刀切视作挂起屏障，
-// 同模块纯计算/叶子辅助函数调用将失去 StackAlloc 与 LoopAllocReuse 优化。
-// 本表采用与 IrPureFunctionTable 相同的单调收缩不动点：乐观视模块内有体函数为无挂起，
-// 凡含 VCall / CallIndirect / 可挂起 Builtin / 非无挂起 Call 即降级至不动点。
-// 跨包或无体函数不入表（保守判为可能挂起），保障跨挂起帧局部 arena 的内存安全。
+// 从直接挂起点沿反向调用边传播。只有全部同名实现均可证明安全时才允许跨调用复用栈存储。
 namespace Z42.Optimization;
 
 using Z42.IR;
@@ -20,71 +14,62 @@ public sealed class NoSuspendTable {
     }
 }
 
-public static class IrNoSuspendTable {
+internal sealed class SuspendCaller {
+    public string Name;
+    public SuspendCaller Next;
 
+    public SuspendCaller(string name, SuspendCaller next) {
+        this.Name = name;
+        this.Next = next;
+    }
+}
+
+public static class IrNoSuspendTable {
     public static NoSuspendTable Compute(IrModule m) {
-        StrMap safe = new StrMap();
-        int fi = 0;
-        while (fi < m.FuncCount) {
-            IrFunction f = m.Functions[fi];
-            if (IrNoSuspendTable._eligible(f)) { safe.Put(f.Name, "1"); }
-            fi = fi + 1;
+        StrMap local = new StrMap();
+        StrMap callers = new StrMap();
+        StrMap unsafeNames = new StrMap();
+        string[] queue = new string[m.FuncCount];
+        int end = 0;
+        for (int i = 0; i < m.FuncCount; i++) {
+            local.Put(m.Functions[i].Name, "1");
         }
-        bool changed = true;
-        while (changed) {
-            StrMap next = new StrMap();
-            fi = 0;
-            while (fi < m.FuncCount) {
-                IrFunction f = m.Functions[fi];
-                if (safe.ContainsKey(f.Name) && IrNoSuspendTable._isFuncNoSuspend(f, safe)) {
-                    next.Put(f.Name, "1");
-                }
-                fi = fi + 1;
+        for (int i = 0; i < m.FuncCount; i++) {
+            IrFunction f = m.Functions[i];
+            if (IrNoSuspendTable._scan(f, local, callers) && unsafeNames.TryAdd(f.Name, "1")) {
+                queue[end++] = f.Name;
             }
-            changed = next.Count() != safe.Count();
-            safe = next;
+        }
+        for (int i = 0; i < end; i++) {
+            SuspendCaller edge = callers.Get(queue[i]) as SuspendCaller;
+            while (edge != null) {
+                if (unsafeNames.TryAdd(edge.Name, "1")) { queue[end++] = edge.Name; }
+                edge = edge.Next;
+            }
+        }
+        StrMap safe = new StrMap();
+        for (int i = 0; i < m.FuncCount; i++) {
+            string name = m.Functions[i].Name;
+            if (!unsafeNames.ContainsKey(name)) { safe.Put(name, "1"); }
         }
         return new NoSuspendTable(safe);
     }
 
-    private static bool _eligible(IrFunction f) {
-        return f.BlockCount > 0 && !IrMethodImpl.Has(f, IrMethodImpl.NoInlining);
-    }
-
-    private static bool _isFuncNoSuspend(IrFunction f, StrMap safe) {
-        int bi = 0;
-        while (bi < f.BlockCount) {
-            IrBlock blk = f.Blocks[bi];
-            int ii = 0;
-            while (ii < blk.InstrCount) {
-                if (IrNoSuspendTable._instrMaySuspend(blk.Instrs[ii], safe)) { return false; }
-                ii = ii + 1;
+    private static bool _scan(IrFunction f, StrMap local, StrMap callers) {
+        if (f.BlockCount == 0 || IrMethodImpl.Has(f, IrMethodImpl.NoInlining)) { return true; }
+        for (int bi = 0; bi < f.BlockCount; bi++) {
+            IrBlock block = f.Blocks[bi];
+            for (int ii = 0; ii < block.InstrCount; ii++) {
+                IrInstr ins = block.Instrs[ii];
+                if (ins is CallInstr) {
+                    string name = (ins as CallInstr).Func;
+                    if (name == null || name == "" || !local.ContainsKey(name)) { return true; }
+                    callers.Put(name, new SuspendCaller(f.Name, callers.Get(name) as SuspendCaller));
+                } else if (IrSuspendLiveness.MaySuspend(ins, null)) {
+                    return true;
+                }
             }
-            bi = bi + 1;
         }
-        return true;
-    }
-
-    private static bool _instrMaySuspend(IrInstr ins, StrMap safe) {
-        if (ins is VCallInstr || ins is CallIndirectInstr) { return true; }
-        if (ins is BuiltinInstr) {
-            return IrSuspendLiveness.IsSuspendingBuiltinName((ins as BuiltinInstr).Name);
-        }
-        if (ins is CallInstr) {
-            string fn = (ins as CallInstr).Func;
-            if (safe.ContainsKey(fn)) { return false; }
-            return !IrNoSuspendTable.IsKnownNoSuspendCallee(fn);
-        }
-        return false;
-    }
-
-    // 已知永不挂起的基础值类型/字符串/数组/数学内建前缀，避免对常见叶子调用做不必要保守降级。
-    public static bool IsKnownNoSuspendCallee(string fn) {
-        if (fn == null || fn == "") { return false; }
-        if (fn.StartsWith("Std.String.") || fn.StartsWith("Std.Array.") || fn.StartsWith("Std.Math.")) { return true; }
-        if (fn.StartsWith("Std.Int32.") || fn.StartsWith("Std.Int64.") || fn.StartsWith("Std.Double.")
-            || fn.StartsWith("Std.Boolean.") || fn.StartsWith("Std.Char.")) { return true; }
-        if (fn.StartsWith("Std.BitConverter.") || fn.StartsWith("Std.Clock.")) { return true; }
         return false;
     }
 }
