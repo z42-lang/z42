@@ -388,12 +388,16 @@ fn lower_function_inner(
         None => (ptr::null(), ptr::null()),
     };
 
+    let mut method_flags = u32::from(func.method_flags);
+    if crate::exec::forward::integer_leaf(func).is_some() {
+        method_flags |= z42_abi::ir::IR_METHOD_FLAG_VCALL_FORWARD;
+    }
     Ok(LoweredFunction {
         name: AbiStr::from_str(&func.name),
         owner_type,
         max_reg: max_reg as u32,
         param_count: func.param_count as u32,
-        method_flags: u32::from(func.method_flags),
+        method_flags,
         forward_token,
         has_direct_field_reader,
         jit_valid: tables.jit_valid,

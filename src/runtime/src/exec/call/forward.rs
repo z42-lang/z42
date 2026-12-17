@@ -51,12 +51,24 @@ use crate::metadata::Module;
 use crate::object::Value;
 use crate::vm::VmContext;
 
-/// Evaluate a total integer operation on one argument and one literal. Only a
-/// resolved instance method is eligible; callers retain dispatch and PC updates.
+/// One total binary operation over the argument and a literal, in IR order.
+pub(crate) struct IntegerLeaf {
+    literal: i64,
+    argument_first: bool,
+    apply: fn(i64, i64) -> i64,
+}
+
+impl IntegerLeaf {
+    #[inline]
+    pub(crate) fn eval(self, x: i64) -> i64 {
+        let k = self.literal;
+        if self.argument_first { (self.apply)(x, k) } else { (self.apply)(k, x) }
+    }
+}
+
 #[inline]
-pub(crate) fn integer_leaf(func: &Function, arg: &Value) -> Option<Value> {
+pub(crate) fn integer_leaf(func: &Function) -> Option<IntegerLeaf> {
     use crate::zpkg::ir::{METHOD_FLAG_NO_INLINING, METHOD_FLAG_NO_OPTIMIZATION, METHOD_FLAG_SRET};
-    let Value::I64(x) = *arg else { return None };
     let [block] = func.blocks.as_slice() else { return None };
     let [Instruction::ConstI64 { dst: literal, val }, op] = block.instructions.as_slice() else {
         return None;
@@ -73,24 +85,24 @@ pub(crate) fn integer_leaf(func: &Function, arg: &Value) -> Option<Value> {
     {
         return None;
     }
-    let operands = |dst, a, b| {
+    let leaf = |dst, a, b, apply: fn(i64, i64) -> i64| {
         if dst != ret { return None; }
-        match (a, b) {
-            (1, r) if r == *literal => Some((x, *val)),
-            (r, 1) if r == *literal => Some((*val, x)),
-            _ => None,
-        }
+        let argument_first = match (a, b) {
+            (1, r) if r == *literal => true,
+            (r, 1) if r == *literal => false,
+            _ => return None,
+        };
+        Some(IntegerLeaf { literal: *val, argument_first, apply })
     };
-    let result = match *op {
-        Instruction::Add { dst, a, b } => operands(dst, a, b).map(|(l, r)| l.wrapping_add(r)),
-        Instruction::Sub { dst, a, b } => operands(dst, a, b).map(|(l, r)| l.wrapping_sub(r)),
-        Instruction::Mul { dst, a, b } => operands(dst, a, b).map(|(l, r)| l.wrapping_mul(r)),
-        Instruction::BitAnd { dst, a, b } => operands(dst, a, b).map(|(l, r)| l & r),
-        Instruction::BitOr { dst, a, b } => operands(dst, a, b).map(|(l, r)| l | r),
-        Instruction::BitXor { dst, a, b } => operands(dst, a, b).map(|(l, r)| l ^ r),
+    match *op {
+        Instruction::Add { dst, a, b } => leaf(dst, a, b, i64::wrapping_add),
+        Instruction::Sub { dst, a, b } => leaf(dst, a, b, i64::wrapping_sub),
+        Instruction::Mul { dst, a, b } => leaf(dst, a, b, i64::wrapping_mul),
+        Instruction::BitAnd { dst, a, b } => leaf(dst, a, b, |l, r| l & r),
+        Instruction::BitOr { dst, a, b } => leaf(dst, a, b, |l, r| l | r),
+        Instruction::BitXor { dst, a, b } => leaf(dst, a, b, |l, r| l ^ r),
         _ => None,
-    };
-    result.map(Value::I64)
+    }
 }
 
 /// Try the field-reader shape for a direct call carrying the receiver as its only argument.
