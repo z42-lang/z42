@@ -372,6 +372,11 @@ internal static class PackedUnion {
 
     private static bool _canExportMethod(Z42ClassType owner, MethodSymbol method) {
         if (owner == null) { return true; }
+        // A test/bench imports its parent as local for visibility. The parent
+        // method already carries exported union metadata and has no source AST.
+        if (!method.HasDecl && method.RequiredUnionTypes != null && method.RequiredUnionTypes.Length > 0) {
+            return true;
+        }
         if (method.Property != null) { return !Mod.Has(method.Property.ModFlags, Mod.Abstract); }
         return method.Decl != null && (method.Visibility == "public"
             || (method.Decl.IsCtor && method.Visibility == "protected"));

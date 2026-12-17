@@ -73,3 +73,20 @@ void test_repeated_imports_keep_activation_and_class_state_local() {
     Assert.True(last.ClassesByFqn.ContainsKey("Std.Root"));
     Assert.True(first.ClassesByFqn.Get("Chosen.Box") != last.ClassesByFqn.Get("Chosen.Box"));
 }
+
+[Test]
+void test_union_signature_uses_declaring_package_arity() {
+    var generic = _module("Models", "Choice", 1);
+    generic.Classes[0].UnionCases = new IrUnionCaseSignature[] {
+        new IrUnionCaseSignature("Empty", new string[0], new string[0]),
+        new IrUnionCaseSignature("Value", new string[] { "item" }, new string[] { "T0" })
+    };
+    var modules = new ExportedModuleZ[] { generic, _module("Other", "Choice", 0) };
+    string[] uses = new string[] { "Models", "Other" };
+    var separate = ImportedSymbolLoader.Load(modules, new string[] { "models", "other" }, 2, uses, 2);
+    Assert.True(separate.ClassesByFqn.ContainsKey("Models.Choice"));
+    Assert.True(separate.ClassesByFqn.ContainsKey("Other.Choice"));
+    var together = ImportedSymbolLoader.Load(modules, new string[] { "models", "models" }, 2, uses, 2);
+    Assert.True(together.ClassesByFqn.ContainsKey("Models.Choice$1"));
+    Assert.True(together.ClassesByFqn.ContainsKey("Other.Choice"));
+}

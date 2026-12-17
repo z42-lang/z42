@@ -297,7 +297,7 @@ public static partial class ImportedSymbolLoader {
             int c = 0;
             while (c < fem.ClassCount) {
                 ExportedClassZ cl = fem.Classes[c];
-                bool needsMangle = cl.TpCount > 0 && arity.ContainsKey(pkgNames[i] + ":" + cl.Name);
+                bool needsMangle = ImportedSymbolLoader._needsMangle(cl, pkgNames[i], arity);
                 string clKey = needsMangle ? (cl.Name + "$" + cl.TpCount.ToString()) : cl.Name;
                 string fqnKey = fem.Namespace == "" ? clKey : fem.Namespace + "." + clKey;
                 // 填进 Phase1 为这个 FQN 建的那一份（同 FQN 多份时 first-wins 只建一份）。同一个类的多份
@@ -666,7 +666,18 @@ private static string _fqTrimTypeArgs(string fq) {
 
     private static bool _isPrelude(string pkg) { return pkg == "z42.core"; }
 
-    // 与声明方一致，按包统计。其他包的同名类型（如 Std.Cli.Option）不能改变已导出的 Std.Option<T> 的布局键。
+    // 普通类沿用激活层的短名规则。联合的布局键写入跨包签名，必须与声明包一致。
+    private static bool _needsMangle(ExportedClassZ cl, string pkg, StrMap multi) {
+        if (cl.TpCount == 0 || !multi.ContainsKey(cl.Name)) { return false; }
+        return cl.UnionCases == null || multi.ContainsKey(pkg + ":" + cl.Name);
+    }
+
+    private static void _noteArity(StrMap first, StrMap multi, string key, string arity) {
+        var previous = first.Get(key) as StrBox;
+        if (previous == null) { first.Put(key, new StrBox(arity)); }
+        else if (previous.Value != arity) { multi.Put(key, "1"); }
+    }
+
     // 同短名不同 arity 的导入类名集（泛型版需 arity-mangle，镜像本地 SymbolCollector pre-scan + C# NeedsMangle）。
     // 否则 arity-0 base 与 arity-N 泛型（如 MulticastException / MulticastException<TResult>）撞键 → first-wins
     // 丢泛型 → new/throw/catch `C<int>` 误取 base → 运行期类型失配。只统计 `on[i]` 的模块。
@@ -680,16 +691,25 @@ private static string _fqTrimTypeArgs(string fq) {
                 int pc = 0;
                 while (pc < pem.ClassCount) {
                     ExportedClassZ pcl = pem.Classes[pc];
-                    string key = pkgNames[i] + ":" + pcl.Name;
-                    string arStr = pcl.TpCount.ToString();
-                    if (first.ContainsKey(key)) {
-                        StrBox fa = first.Get(key) as StrBox;
-                        if (fa.Value != arStr) { multi.Put(key, "1"); }
-                    } else { first.Put(key, new StrBox(arStr)); }
+                    string arity = pcl.TpCount.ToString();
+                    ImportedSymbolLoader._noteArity(first, multi, pcl.Name, arity);
                     pc = pc + 1;
                 }
             }
             i = i + 1;
+        }
+        // 仅为实际发生碰撞的短名再统计包内元数，保留同包 class / union 重载。
+        if (multi.Count() > 0) {
+            for (int m = 0; m < count; m++) {
+                if (!on[m]) { continue; }
+                var module = exported[m];
+                for (int c = 0; c < module.ClassCount; c++) {
+                    var cl = module.Classes[c];
+                    if (multi.ContainsKey(cl.Name)) {
+                        ImportedSymbolLoader._noteArity(first, multi, pkgNames[m] + ":" + cl.Name, cl.TpCount.ToString());
+                    }
+                }
+            }
         }
         return multi;
     }
