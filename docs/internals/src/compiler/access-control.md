@@ -71,11 +71,14 @@ internal     → symbols.GetClass(declClass).IsImported==false ? OK : E0404
 `env.CurrentClass()`（`DeclBinder` 建方法 TypeEnv 时传 `ct.Name()`）与 `FieldSymbol/MethodSymbol.
 ContainingTypeName`（`SymbolCollector` 从 `c.Name` 设）**均为短名**，直接可比，无 FQN 归一。
 
-### local vs imported：`Z42ClassType.IsImported`
+### 类的访问边界与元数据来源
 
-`internal` 需判「声明类是否本包」。TypeChecker 期无现成 local/imported API（`SymbolTable.Classes` 混存
-两者）。根因解法：`Z42ClassType` 带 `bool IsImported`，`ImportedSymbolLoader` 构造 imported 类型时置
-`true`，本地类型默认 `false`。声明类自己携带来源，检查点一行 `dc.IsImported` 即判。
+`Z42ClassType.IsImported` 表示访问 `internal` 成员时是否跨包。测试和基准可以访问父包的
+`internal` 成员，因此加载父包类型时该标志为 `false`，与当前源码声明的类型相同。
+
+`Z42ClassType.FromPackage` 单独记录类型是否来自包元数据。普通依赖和测试、基准的父包均为
+`true`。发射器识别装箱存储的标准库集合时同时检查这个标志和完整类型名，避免漏掉父包中的
+`Queue<T>`，也避免把本地同名类当作标准库集合。
 
 ### 跨包 internal 无需格式 bump（关键实现事实）
 

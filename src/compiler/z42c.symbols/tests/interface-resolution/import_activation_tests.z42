@@ -90,3 +90,19 @@ void test_union_signature_uses_declaring_package_arity() {
     Assert.True(together.ClassesByFqn.ContainsKey("Models.Choice$1"));
     Assert.True(together.ClassesByFqn.ContainsKey("Other.Choice"));
 }
+
+[Test]
+void test_parent_package_keeps_metadata_origin_with_local_access() {
+    var modules = new ExportedModuleZ[] { _module("Demo", "Box", 0), _module("Demo", "Other", 0) };
+    var loaded = ImportedSymbolLoader.Load(modules, new string[]{ "parent", "dep" }, 2,
+        new string[]{ "Demo" }, 1, "parent");
+    var parent = loaded.ClassesByFqn.Get("Demo.Box") as Z42ClassType;
+    var dep = loaded.ClassesByFqn.Get("Demo.Other") as Z42ClassType;
+    Assert.True(parent.FromPackage);
+    Assert.False(parent.IsImported);
+    Assert.True(dep.FromPackage);
+    Assert.True(dep.IsImported);
+    var local = new Z42ClassType("Box", false, "");
+    Assert.False(local.FromPackage);
+    Assert.False(local.IsImported);
+}

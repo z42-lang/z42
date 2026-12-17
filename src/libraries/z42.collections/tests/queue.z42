@@ -84,3 +84,42 @@ void test_queue_toarray_fifo() {
     Assert.Equal(2, b[0]);
     Assert.Equal(3, b[1]);
 }
+
+union QueueItem { Empty, Text(string), Count(int) }
+
+[Test]
+void test_wrapped_union_snapshot_and_growth() {
+    var queue = new Queue<QueueItem>();
+    queue.Enqueue(QueueItem.Empty);
+    queue.Enqueue(QueueItem.Empty);
+    queue.Enqueue(QueueItem.Text("first"));
+    queue.Enqueue(QueueItem.Count(2));
+    queue.Dequeue();
+    queue.Dequeue();
+    queue.Enqueue(QueueItem.Text("third"));
+    queue.Enqueue(QueueItem.Count(4));
+    var snapshot = queue.ToArray();
+    queue.Enqueue(QueueItem.Text("fifth"));
+    Assert.Equal(4, snapshot.Length);
+    snapshot[0] = QueueItem.Empty;
+    Assert.True(queue.Dequeue() is QueueItem.Text("first"));
+    Assert.True(queue.Dequeue() is QueueItem.Count(2));
+    Assert.True(queue.Dequeue() is QueueItem.Text("third"));
+    Assert.True(queue.Dequeue() is QueueItem.Count(4));
+    Assert.True(queue.Dequeue() is QueueItem.Text("fifth"));
+    GC.Collect();
+    Assert.True(snapshot[2] is QueueItem.Text("third"));
+    Assert.True(snapshot[3] is QueueItem.Count(4));
+}
+
+[Test]
+void test_captured_union_queue_observes_later_writes() {
+    var queue = new Queue<QueueItem>();
+    Func<bool> read = () => {
+        var snapshot = queue.ToArray();
+        return snapshot[0] is QueueItem.Text("later");
+    };
+    queue.Enqueue(QueueItem.Text("later"));
+    GC.Collect();
+    Assert.True(read());
+}

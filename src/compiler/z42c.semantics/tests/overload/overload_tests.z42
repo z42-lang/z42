@@ -89,3 +89,41 @@ void test_resolve_ambiguous() {
     var r = OverloadResolver.Resolve(cands, 2, args, 2, null);
     Assert.True(r is OverloadResult.Ambiguous);
 }
+
+[Test]
+void test_mapped_rejection_does_not_leak_defaults_or_overwrite_winner() {
+    var t = Z42ClassType.Builtin("int");
+    var rejected = _cand("partial", new Z42Type[]{ t, t, t }, 3);
+    rejected.Signature.ParamDefaults = new string[]{ "", "1", "" };
+    var exact = _cand("exact", new Z42Type[]{ t }, 1);
+    var optional = _cand("optional", new Z42Type[]{ t, t }, 2);
+    optional.Signature.ParamDefaults = new string[]{ "", "1" };
+    var shape = new ArgShape(1, 0);
+    shape.PosTypes[0] = t;
+    var symbols = new SymbolTable();
+    var pool = new MethodSymbol[]{ rejected, exact, rejected, optional, rejected };
+    Assert.True(OverloadResolver.ResolveMapped(pool, 1, shape, symbols) is OverloadResult.NoMatch);
+    var result = OverloadResolver.ResolveMapped(pool, 5, shape, symbols);
+    Assert.Equal("exact", result switch { .Resolved(m) => m.RegKey, _ => "" });
+    pool[3] = _cand("another", new Z42Type[]{ t }, 1);
+    Assert.True(OverloadResolver.ResolveMapped(pool, 5, shape, symbols) is OverloadResult.Ambiguous);
+}
+
+[Test]
+void test_named_arguments_cannot_reuse_a_positional_or_named_slot() {
+    var t = Z42ClassType.Builtin("int");
+    var method = _cand("named", new Z42Type[]{ t, t, t }, 3);
+    method.Signature.ParamNames = new string[]{ "x", "y", "z" };
+    var shape = new ArgShape(1, 2);
+    shape.PosTypes[0] = t;
+    shape.NamedTypes[0] = t;
+    shape.NamedTypes[1] = t;
+    shape.Names[0] = "z";
+    var symbols = new SymbolTable();
+    shape.Names[1] = "x";
+    Assert.False(OverloadResolver.Map(method, shape, symbols).Ok);
+    shape.Names[1] = "z";
+    Assert.False(OverloadResolver.Map(method, shape, symbols).Ok);
+    shape.Names[1] = "y";
+    Assert.True(OverloadResolver.Map(method, shape, symbols).Ok);
+}

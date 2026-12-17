@@ -442,14 +442,29 @@ public sealed class TypeChecker {
 
     public BoundExpr ConvertIfNeeded(BoundExpr value, Z42Type target, SymbolTable syms) {
         if (value == null || target == null) { return value; }
-        // add-user-conversions：用户 implicit 转换 lower 成静态 op_Implicit 调用（先于 prim 守卫——用户类型非 prim）。
-        // 已过 CheckImplicitConvert（UserImplicit 在 ImplicitOk 白名单）→ 此处只管 lower。
         if (syms != null) {
-            ConvResult ur = Conversion.Classify(value.Type(), target, syms);
-            if (ur.Kind == ConvKind.UserImplicit && ur.Method != null) {
-                return TypeChecker._lowerUserConv(value, ur);
+            var plan = Conversion.Plan(value.Type(), target, syms);
+            if (plan is ConversionPlan.User(method, owner) && method.Name == "op_Implicit") {
+                return TypeChecker._lowerOperator(value, method, owner);
             }
         }
+        return TypeChecker._convertNumeric(value, target);
+    }
+
+    // 诊断基于原表达式。装箱后类型已经是目标类型，不能再套用原值的运算符。
+    internal BoundExpr CheckAndConvert(BoundExpr value, Z42Type target, SymbolTable syms, Span sp, string ctx) {
+        if (value == null || target == null) { return value; }
+        var plan = Conversion.Plan(value.Type(), target, syms);
+        this._checkImplicitKind(value, target, syms, sp, ctx, Conversion.PlanKind(plan));
+        BoundExpr boxed = this.BoxIfNeeded(value, target);
+        if (boxed != value) { return boxed; }
+        if (plan is ConversionPlan.User(method, owner) && method.Name == "op_Implicit") {
+            return TypeChecker._lowerOperator(value, method, owner);
+        }
+        return TypeChecker._convertNumeric(value, target);
+    }
+
+    private static BoundExpr _convertNumeric(BoundExpr value, Z42Type target) {
         Z42Type vt = value.Type();
         // unify-value-types Phase 1：两侧均数值 Scalar（Z42PrimType 或翻转后 Z42ClassType(Scalar)）才
         // 考虑表示转换。_isScalarNumeric 经 PrimModel.IsNumeric 兼容 wrapper 名；翻转前 ≡ 两侧均数值 prim。
@@ -461,10 +476,13 @@ public sealed class TypeChecker {
     // add-user-conversions：用户转换 lower 成静态 op_Implicit/op_Explicit 调用（复用运算符重载 op_Add 脱糖路径）。
     // 返回类型取 ms.Signature.Ret（= 转换目标）；类名取声明所在类 ms.ContainingTypeName；实参 = 被转值。
     public static BoundExpr _lowerUserConv(BoundExpr value, ConvResult ur) {
-        MethodSymbol ms = ur.Method;
+        return TypeChecker._lowerOperator(value, ur.Method, ur.OwnerCt);
+    }
+
+    private static BoundExpr _lowerOperator(BoundExpr value, MethodSymbol ms, Z42ClassType owner) {
         BoundExpr[] a = new BoundExpr[1];
         a[0] = value;
-        return BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, ms.ContainingTypeName, ms.RegKey, a, 1, ms.Signature.Ret, value.Span), ms.Signature), ur.OwnerCt);
+        return BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, ms.ContainingTypeName, ms.RegKey, a, 1, ms.Signature.Ret, value.Span), ms.Signature), owner);
     }
 
     // add-user-conversions ③：A→C 无用户/内建转换，但存在 A→B 与 B→C 两跳用户转换时，返回中间类名 B（否则 ""）。
@@ -501,6 +519,10 @@ public sealed class TypeChecker {
     // T4 收紧时把这里改成 ImplicitOk()，ExplicitNumeric 才落入常量例外 / E0439。
     public bool CheckImplicitConvert(BoundExpr value, Z42Type target, SymbolTable syms, Span sp, string ctx) {
         if (value == null || target == null) { return true; }
+        return this._checkImplicitKind(value, target, syms, sp, ctx, Conversion.ClassifyKind(value.Type(), target, syms));
+    }
+
+    private bool _checkImplicitKind(BoundExpr value, Z42Type target, SymbolTable syms, Span sp, string ctx, int kind) {
         // enforce-value-type-non-null：`null` 不能给值类型。此前 `int x = null;` **编译通过** ——
         // 于是一个 Null 静默进了 int 槽，到下游才以 `type mismatch in arithmetic: Null vs I64(1)`
         // 或 `__box_prim: expected integer value, got Null` 这类**内部错误**炸出来，离现场很远。
@@ -515,7 +537,6 @@ public sealed class TypeChecker {
         }
         Z42Type from = value.Type();
         if (!MustDisposeCheck.CheckImplicitFlow(this._diags, syms, from, target, sp, ctx)) { return false; }
-        int kind = Conversion.ClassifyKind(from, target, syms);
         if (ConvResult.IsImplicitKind(kind)) { return true; }   // tighten-implicit-conversions T4：收紧门（ExplicitNumeric 落入常量例外/E0439）
         // C# 常量在范围内例外（整数/char 目标，逐值可证无损）：byte b = 48; ✓
         if (kind == ConvKind.ExplicitNumeric && this._constIntInRange(value, target)) { return true; }

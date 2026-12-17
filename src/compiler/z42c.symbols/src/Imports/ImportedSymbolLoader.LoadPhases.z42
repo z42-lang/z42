@@ -100,6 +100,7 @@ public static partial class ImportedSymbolLoader {
                 // enforce-access-control：来自依赖 zpkg（跨包）→ internal 成员不可访问。
                 // z42b-owns-test-targets：**例外** —— 本次编译是 <parentPkg> 的测试/bench 目标时，
                 // 加载父包按同包待遇（internal 可见）。其余依赖照旧。parentPkg=="" → 恒 true（现状）。
+                nct.FromPackage = true;
                 nct.IsImported = !(parentPkg != "" && pkgName == parentPkg);
                 nct.IsAbstract = cl.IsAbstract;
                 nct.IsSealed = cl.IsSealed;   // impl-sealed-semantics-devirt：跨包 sealed 类（继承强制 + 去虚化）
