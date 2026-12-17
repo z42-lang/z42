@@ -1,0 +1,6 @@
+using Demo.UnionFacade;
+
+void Main() {
+    var frame = new Frame();
+    var copy = frame;
+}

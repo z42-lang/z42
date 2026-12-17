@@ -320,14 +320,14 @@ public sealed partial class AccessEmitter {
 
     // blob 字段 lvalue 直写：base=blob 句柄，off/tag 由 StructLayout 烘焙（tag=运行期 TypeTag，
     // Tag.FromName(字段声明类型名)——ref 类字段(string/object/array)得 Object/Str 标签，运行时按 ref 叶子路由）。
-    private void _emitStructFieldSet(string structName, string fieldName, TypedReg base_, TypedReg val) {
+    internal void _emitStructFieldSet(string structName, string fieldName, TypedReg base_, TypedReg val) {
         // symbolic-struct-field-access P2：depth 1（根就是 structName 本身）。
         int[] path = AccessEmitter._pathAppend(new int[0], this._ctx.Gen.Layouts.FieldIndexOf(structName, fieldName));
         int tag = Tag.FromName(this._ctx.Gen.Layouts.FieldTypeName(structName, fieldName));
         this._ctx.Emit(new StructFieldSetPrimInstr(base_, this._ctx.QualifyLayout(structName), path, tag, val));
     }
     // blob 字段读 → 收值寄存器（dstTag=字段结果 IrType 标签）。
-    private TypedReg _emitStructFieldGet(string structName, string fieldName, TypedReg base_, int dstTag) {
+    internal TypedReg _emitStructFieldGet(string structName, string fieldName, TypedReg base_, int dstTag) {
         int[] path = AccessEmitter._pathAppend(new int[0], this._ctx.Gen.Layouts.FieldIndexOf(structName, fieldName));
         int tag = Tag.FromName(this._ctx.Gen.Layouts.FieldTypeName(structName, fieldName));
         TypedReg dst = this._ctx.Alloc(dstTag);

@@ -1,0 +1,5 @@
+namespace Demo.UnionFacade;
+
+using Demo.UnionLayout;
+
+public struct Frame { public Message Data { get; set; } }

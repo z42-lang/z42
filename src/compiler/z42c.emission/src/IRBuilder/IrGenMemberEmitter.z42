@@ -226,6 +226,8 @@ public sealed class IrGenMemberEmitter {
             int retTag = IrGenFacts._irTypeTag(pd.Type);
             Z42Type type = concreteType == null && property != null ? property.FieldType : concreteType;
             Z42Type union = UnionCaseSymbol.UnionOf(type) != null ? type : null;
+            if (!pdStatic && owner.IsStruct && type is Z42ArrayType array
+                && UnionCaseSymbol.UnionOf(array.Elem) != null) { union = type; }
             IrFunction ag = union == null
                 ? g._stubE._emitAutoPropGetter(getIrNm, backing, retNm, retTag, pdStatic, pd.Span.Line)
                 : g._stubE._emitUnionAutoProperty(getIrNm, owner, backing, union, retNm, pdStatic, false, pd.Span.Line);

@@ -1,0 +1,5 @@
+using Demo;
+
+public struct Outer { public Frame Value; }
+
+void Main() {}

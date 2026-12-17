@@ -290,7 +290,7 @@ public static class TsigReconcile {
         if (isStruct) { baseName = ""; }
         // fields / methods（链 topmost-first 语义见各函数头注）
         ReconBaseArgs args = TsigReconcile._reconBaseArgs(chain, chainLen);
-        ExportedFieldZ[] fields = TsigReconcile._reconFields(cd, chain, chainLen, args);
+        ExportedFieldZ[] fields = TsigReconcile._reconFields(cd, chain, chainLen, args, isStruct);
         ExportedMethodZ[] methods = TsigReconcile._reconMethods(cd, chain, chainPkg, chainMod, chainLen, world, isStruct, args);
         ExportedClassZ ecz = new ExportedClassZ(bare, hasBase, baseName,
                                   fields, fields.Length,
@@ -355,7 +355,7 @@ public static class TsigReconcile {
     }
 
     // ── 字段重建：链 topmost-first 实例字段，再本类 static ─────────────────────────────
-    private static ExportedFieldZ[] _reconFields(IrClassDesc cd, IrClassDesc[] chain, int chainLen, ReconBaseArgs args) {
+    private static ExportedFieldZ[] _reconFields(IrClassDesc cd, IrClassDesc[] chain, int chainLen, ReconBaseArgs args, bool isStruct) {
         ExportedFieldZ[] fields = new ExportedFieldZ[8]; int fldc = 0;
         int ci = chainLen - 1;
         while (ci >= 0) {
@@ -367,7 +367,7 @@ public static class TsigReconcile {
                 string fieldType = TsigReconcile._renameSpellRange(declaredType, args.Names, args.Args, args.Start[ci], args.Count[ci]);
                 ExportedFieldZ efz = new ExportedFieldZ(anc.Fields[fi].Name, fieldType, TsigReconcile._visStr(anc.Fields[fi].Visibility), false);
                 if (fieldType != declaredType) { efz.StorageTypeName = declaredType; }
-                TsigReconcile._reconUnionField(efz, anc.Fields[fi]);
+                TsigReconcile._reconUnionField(efz, anc.Fields[fi], isStruct);
                 efz.IsDeprecated = IrDeprecation.Has(anc.Fields[fi].Attrs, anc.Fields[fi].AttrCount); efz.DeprecationMsg = IrDeprecation.Msg(anc.Fields[fi].Attrs, anc.Fields[fi].AttrCount);   // add-deprecated-directive（attr-ref 哨兵）
                 efz.IsNullable = IrParamDefault.IsNullable(anc.Fields[fi].Attrs, anc.Fields[fi].AttrCount);   // carry-field-null-marks（同一条 attr-ref 通道）
                 efz.IsAsyncDelegate = IrAsync.Has(anc.Fields[fi].Attrs, anc.Fields[fi].AttrCount, IrAsync.DelegateSentinel);
@@ -390,8 +390,10 @@ public static class TsigReconcile {
         return TsigReconcile._trimF(fields, fldc);
     }
 
-    private static void _reconUnionField(ExportedFieldZ field, IrFieldDesc storage) {
-        if (field.Visibility != "public" && field.Visibility != "protected") { return; }
+    private static void _reconUnionField(ExportedFieldZ field, IrFieldDesc storage, bool structInstance = false) {
+        // Consumers must know backing storage when copying the struct, even without accessor calls.
+        if (field.Visibility != "public" && field.Visibility != "protected"
+            && !(structInstance && field.Name.StartsWith("__prop_"))) { return; }
         string name = IrUnionSignature.ValueNameOfStorage(field.TypeName);
         if (name == "") { return; }
         field.StorageTypeName = field.TypeName;

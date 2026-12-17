@@ -20,7 +20,7 @@ internal static class PackedUnion {
     private static bool _canStoreField(Z42ClassType owner, FieldSymbol field) {
         if (owner == null || field == null || (field.IsProp && field.PropBackingName == "")) { return false; }
         if (!PackedUnion._exported(field.Visibility)) { return true; }
-        return owner.GenericParamCount == 0 && (!owner.IsStruct || field.IsStatic || !field.IsProp);
+        return owner.GenericParamCount == 0;
     }
 
     internal static bool IsDependentField(Z42ClassType owner, FieldSymbol field) {
@@ -113,7 +113,8 @@ internal static class PackedUnion {
         }
         var missing = PackedUnion._missingInlineLayout(value as Z42ClassType);
         if (missing != null) {
-            diags.Error(DiagnosticCodes.InvalidUnionLayout, "field `" + missing.Name + "` requires the layout of union `"
+            string name = missing.Name.StartsWith("__prop_") ? missing.Name.Substring(7) : missing.Name;
+            diags.Error(DiagnosticCodes.InvalidUnionLayout, "field `" + name + "` requires the layout of union `"
                 + missing.RequiredUnionType + "`; add its defining package and payload type packages to the project dependencies", span);
             return false;
         }
@@ -191,7 +192,15 @@ internal static class PackedUnion {
             }
             foreach (var name in owner.Fields.Keys()) {
                 var field = owner.Fields.Get(name) as FieldSymbol;
-                if (field != null && PackedUnion._exported(field.Visibility)
+                if (field == null) { continue; }
+                // The VM derives reference regions from module-local descriptors. A foreign
+                // struct embedded by value has no such descriptor in the enclosing module.
+                if (!field.IsStatic && (!field.IsProp || field.PropBackingName != "")
+                    && field.FieldType is Z42ClassType child && child.IsStruct && child.IsImported
+                    && child.UnionCases == null && layouts.IsStructType(LayoutKey.OfClass(child))
+                    && (layouts.LayoutOf(LayoutKey.OfClass(child)).HasTaggedReferences
+                        || PackedUnion._missingInlineLayout(child) != null)) { return true; }
+                if (PackedUnion._exported(field.Visibility)
                     && PackedUnion._hasUnsupportedLayout(field.FieldType, layouts, checked)) { return true; }
             }
             if (PackedUnion._exposesUnsupportedSignature(owner.Methods, layouts, checked)) { return true; }
@@ -256,10 +265,16 @@ internal static class PackedUnion {
                 unsupported = PackedUnion._unsupportedStructLayout(field, layouts, checked);
             } else {
                 var owner = layouts.OwnerOf(key);
-                var member = owner == null ? null : owner.Fields.Get(layout.FieldNames[i]) as FieldSymbol;
-                bool exported = member != null && PackedUnion._exported(member.Visibility);
-                unsupported = (union.IsImported && (owner == null || !owner.IsImported))
-                    || (layouts.LayoutOf(field).HasTaggedReferences && !exported);
+                string name = layout.FieldNames[i];
+                var member = owner == null ? null : owner.Fields.Get(name) as FieldSymbol;
+                if (owner != null && member == null && name.StartsWith("__prop_")) {
+                    var property = owner.Fields.Get(name.Substring(7)) as FieldSymbol;
+                    if (property != null && property.PropBackingName == name) { member = property; }
+                }
+                bool exported = member != null && (PackedUnion._exported(member.Visibility)
+                    || (owner.IsImported && member.RequiredUnionType != null && member.RequiredUnionType != ""));
+                unsupported = !exported && ((union.IsImported && (owner == null || !owner.IsImported))
+                    || layouts.LayoutOf(field).HasTaggedReferences);
             }
         }
         if (unsupported) { checked.Put(key, "1"); }
@@ -357,12 +372,7 @@ internal static class PackedUnion {
 
     private static bool _canExportMethod(Z42ClassType owner, MethodSymbol method) {
         if (owner == null) { return true; }
-        if (method.Property != null) {
-            var property = method.Property;
-            // Instance auto-properties add a private backing field to the exported struct layout.
-            return (!owner.IsStruct || method.IsStatic || property.HasGetBody || property.HasSetBody)
-                && !Mod.Has(property.ModFlags, Mod.Abstract);
-        }
+        if (method.Property != null) { return !Mod.Has(method.Property.ModFlags, Mod.Abstract); }
         return method.Decl != null && (method.Visibility == "public"
             || (method.Decl.IsCtor && method.Visibility == "protected"));
     }

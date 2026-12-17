@@ -1,0 +1,6 @@
+using Demo;
+
+void Main() {
+    var frame = new Frame();
+    frame.Data = Message.Empty;
+}

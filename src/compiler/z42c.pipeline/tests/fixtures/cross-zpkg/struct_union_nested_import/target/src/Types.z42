@@ -1,0 +1,4 @@
+namespace Demo;
+
+public union Message { Empty, Text(string) }
+public struct Frame { public Message Data { get; private set; } }

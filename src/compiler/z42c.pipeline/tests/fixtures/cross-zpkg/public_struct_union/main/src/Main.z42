@@ -39,4 +39,23 @@ void Main() {
     GC.Collect();
     Assert.True(Packet.History[0] is Message.Text("shared17"));
     Assert.True(Packet.Current is Message.Range(2L, 3L));
+    var empty = new Envelope();
+    Assert.True(empty.Item is Message.Empty && empty.State is Code.None);
+    Assert.True(empty.Items == null);
+    var box = Wrap("payload" + 7.ToString());
+    var saved = box;
+    box.Item = Message.Range(8L, 13L);
+    box.State = Code.None;
+    GC.Collect();
+    Assert.True(Updated(box));
+    Assert.True(saved.Item is Message.Text("payload7"));
+    Assert.True(saved.State is Code.Number(7));
+    var entries = saved.Items;
+    box.Items = new Message[1];
+    Assert.True(box.Items[0] is Message.Empty);
+    box.Items = entries;
+    entries[0] = saved.Item;
+    saved.Item = Message.Empty;
+    GC.Collect();
+    Assert.True(box.Items[0] is Message.Text("payload7"));
 }
