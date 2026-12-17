@@ -5,7 +5,7 @@ using Std.Collections;
 internal abstract class SelectArmNode {
     internal abstract int    ArmCaseId();
     internal abstract object ArmMonitor();
-    internal abstract bool   TryClaim();
+    internal abstract bool   TryClaim(Selector waiting);
     internal virtual bool    IsSend() { return false; }
     internal virtual void    BeginRecvWait() {}
     internal virtual void    EndRecvWait() {}
@@ -16,7 +16,7 @@ internal sealed class RecvArmNode<T> : SelectArmNode {
     internal RecvArmNode(SelectRecv<T> arm) { this._arm = arm; }
     internal override int    ArmCaseId()     { return this._arm.CaseId; }
     internal override object ArmMonitor()    { return this._arm.ArmMonitor(); }
-    internal override bool   TryClaim()      { return this._arm.TryClaim(); }
+    internal override bool   TryClaim(Selector waiting)      { return this._arm.TryClaim(); }
     internal override void   BeginRecvWait() { this._arm.BeginRecvWait(); }
     internal override void   EndRecvWait()   { this._arm.EndRecvWait(); }
 }
@@ -27,7 +27,7 @@ internal sealed class SendArmNode<T> : SelectArmNode {
     internal SendArmNode(SelectSend<T> arm) { this._arm = arm; }
     internal override int    ArmCaseId()  { return this._arm.CaseId; }
     internal override object ArmMonitor() { return this._arm.ArmMonitor(); }
-    internal override bool   TryClaim()   { return this._arm.TryClaim(); }
+    internal override bool   TryClaim(Selector waiting)   { return this._arm.TryClaim(waiting); }
 }
 
 internal sealed class TimerArmNode : SelectArmNode {
@@ -35,7 +35,7 @@ internal sealed class TimerArmNode : SelectArmNode {
     internal TimerArmNode(SelectTimer arm) { this._arm = arm; }
     internal override int    ArmCaseId()  { return this._arm.CaseId; }
     internal override object ArmMonitor() { return null; }
-    internal override bool   TryClaim()   { return this._arm.TryClaim(); }
+    internal override bool   TryClaim(Selector waiting)   { return this._arm.TryClaim(); }
 }
 
 /// `Selector` 的通道接收分支句柄：命中本分支时，元素已在通道锁内原子摘入本对象，无多消费者竞争丢失。
@@ -146,9 +146,9 @@ public sealed class SelectSend<T> {
         return this._armed ? this._ch.MonitorHandle : null;
     }
 
-    internal bool TryClaim() {
+    internal bool TryClaim(Selector waiting) {
         if (!this._armed) { return false; }
-        if (this._ch.TrySelectSend(this._pending)) {
+        if (this._ch.TrySelectSend(this._pending, waiting)) {
             this._pending = default(T);
             this._armed   = false;
             return true;
@@ -276,7 +276,7 @@ public sealed class Selector {
             this._beginRecvWaits(n);
             try {
                 this._snapshotEpochs(mons, epochs, n);
-                hit = this._tryClaimFair(n);
+                hit = this._tryClaimFair(n, this);
                 if (hit >= 0) {
                     return hit;
                 }
@@ -316,13 +316,24 @@ public sealed class Selector {
         }
     }
 
-    private int _tryClaimFair(int n) {
+    // 仅在登记后的复查中使用快照。禁用分支没有 monitor，发送分支的纪元最高位为 1。
+    internal int OwnReceivers(object monitor) {
+        int count = 0;
+        for (int i = 0; i < this._mons.Length; i++) {
+            if (this._epochs[i] >= 0L && Object.ReferenceEquals(this._mons[i], monitor)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private int _tryClaimFair(int n, Selector waiting = null) {
         this._rng = this._rng * 6364136223846793005L + 1442695040888963407L;
         int start = (int)(((this._rng >> 33) & 0x7FFFFFFFL) % (long)n);
         int k = 0;
         while (k < n) {
             int idx = (start + k) % n;
-            if (this._arms[idx].TryClaim()) {
+            if (this._arms[idx].TryClaim(waiting)) {
                 return this._arms[idx].ArmCaseId();
             }
             k = k + 1;

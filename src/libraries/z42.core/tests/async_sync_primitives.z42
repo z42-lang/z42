@@ -388,3 +388,55 @@ void test_callback_suspend_preserves_live_array() {
     for (int i = 0; i < 100; i++) { total += _findAcrossCallback(i); }
     Assert.Equal(10200, total);
 }
+
+[Test]
+void test_selector_rendezvous_cannot_send_to_its_own_receivers() {
+    var ch = new Channel<int>(0);
+    var sel = new Selector();
+    var send = sel.Send(ch);
+    sel.Recv(ch);
+    sel.Recv(ch);
+    send.Arm(42);
+    Assert.Equal(-1, sel.TryWait());
+    var timer = sel.After(50);
+    using var deadline = Task.Timeout(5000);
+    Assert.Equal(timer.CaseId, sel.Wait());
+    Assert.True(send.IsArmed());
+    Assert.Equal(0, ch.Count());
+    Assert.False(ch.TrySend(7));
+}
+
+[Test]
+void test_selector_rendezvous_wakes_for_later_plain_receiver() {
+    var ch = new Channel<int>(0);
+    var sel = new Selector();
+    var send = sel.Send(ch);
+    send.Arm(42);
+    using var deadline = Task.Timeout(5000);
+    using var group = Task.Scope();
+    group.Spawn(() => {
+        Task.Delay(10);
+        Assert.Equal(42, ch.Recv());
+    });
+    Assert.Equal(send.CaseId, sel.Wait());
+    Assert.False(send.IsArmed());
+}
+
+[Test]
+void test_selector_rendezvous_can_send_to_an_external_receiver() {
+    var ch = new Channel<int>(0);
+    var sel = new Selector();
+    var send = sel.Send(ch);
+    sel.Recv(ch);
+    var disabled = sel.Recv(ch);
+    disabled.Disable();
+    send.Arm(77);
+    using var deadline = Task.Timeout(5000);
+    using var group = Task.Scope();
+    group.Spawn(() => {
+        Task.Delay(10);
+        Assert.Equal(77, ch.Recv());
+    });
+    Assert.Equal(send.CaseId, sel.Wait());
+    Assert.False(send.IsArmed());
+}
