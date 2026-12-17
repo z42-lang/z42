@@ -522,7 +522,7 @@ internal static class PackedUnion {
     internal static bool IsBoxedCollection(Z42Type type) {
         if (!(type is Z42InstantiatedType)) { return false; }
         var it = type as Z42InstantiatedType;
-        if (it.Def == null || !it.Def.IsImported || !IfaceSlotKeys.IsClosed(it)) { return false; }
+        if (it.Def == null || !it.Def.FromPackage || !IfaceSlotKeys.IsClosed(it)) { return false; }
         string name = it.Def.Fqn();
         bool sequence = name == "Std.Collections.List" || name == "Std.Collections.Queue" || name == "Std.Collections.Stack";
         if (!(sequence && it.ArgCount == 1)
@@ -568,6 +568,8 @@ internal static class PackedUnion {
             var lambda = expr as BoundLambda;
             for (int i = 0; i < lambda.CaptureCount; i = i + 1) {
                 Z42Type captured = lambda.Captures[i].CapType;
+                // Closed boxed collections are captured by reference, just like other class instances.
+                if (PackedUnion.IsBoxedCollection(captured)) { continue; }
                 if (PackedUnion.Contains(captured) && !PackedUnion.HasInlineStorage(PackedUnion._elementOrValue(captured))) {
                     return true;
                 }

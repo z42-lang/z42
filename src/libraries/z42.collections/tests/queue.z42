@@ -111,3 +111,15 @@ void test_wrapped_union_snapshot_and_growth() {
     Assert.True(snapshot[2] is QueueItem.Text("third"));
     Assert.True(snapshot[3] is QueueItem.Count(4));
 }
+
+[Test]
+void test_captured_union_queue_observes_later_writes() {
+    var queue = new Queue<QueueItem>();
+    Func<bool> read = () => {
+        var snapshot = queue.ToArray();
+        return snapshot[0] is QueueItem.Text("later");
+    };
+    queue.Enqueue(QueueItem.Text("later"));
+    GC.Collect();
+    Assert.True(read());
+}
