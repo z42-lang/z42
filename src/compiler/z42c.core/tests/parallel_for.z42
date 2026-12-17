@@ -1,8 +1,8 @@
 // ParallelFor 工作池单测（parallelize-package-compile）：确定性（结果与串行同）、
 // jobs=1 等价、jobs>n 收敛、n=0 边界。IParallelTask 接口派发 + Std.Threading 线程。
-namespace Z42PackageParallelForTests;
+namespace Z42CoreParallelForTests;
 
-using Z42.Package;
+using Z42.Core;
 using Std.Harness;
 
 // 测试体：out[i] = i*i + 1（非平凡，验证每槽独立写、无串扰）。
@@ -92,4 +92,18 @@ void test_exception_propagates_after_join() {
     int[] o = new int[10];
     ParallelFor.Run(10, 4, new SquareTask(o));
     Assert.Equal(82, o[9]);
+}
+
+[Test]
+void test_config_bounds_jobs_by_available_work() {
+    try {
+        ParallelConfig.SetJobs(8);
+        Assert.Equal(0, ParallelConfig.Jobs(0));
+        Assert.Equal(3, ParallelConfig.Jobs(3));
+        Assert.Equal(8, ParallelConfig.Jobs(16));
+        ParallelConfig.SetJobs(0);
+        Assert.Equal(1, ParallelConfig.Jobs(1));
+        ParallelConfig.SetJobs(1);
+        Assert.Equal(1, ParallelConfig.Jobs(16));
+    } finally { ParallelConfig.SetJobs(1); }
 }

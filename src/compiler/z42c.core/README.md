@@ -8,6 +8,8 @@
 ## 功能索引
 | 功能 | 入口 |
 |------|------|
+| 编译器索引任务 | `ParallelFor.Run` / `IParallelTask`，调用线程参与动态分块，等待全部工作线程结束后再传播异常 |
+| 编译并行度 | `ParallelConfig`，宿主默认串行，CLI 启动时设置线程数 |
 | 源码位置范围 | `Z42.Core.Span` |
 | 诊断构造 / 收集 | `Diagnostic`、`DiagnosticBag`（`Add` / `Error` / `ErrorCount` / `HasErrors`）|
 | 错误码常量 | `DiagnosticCodes`（E01xx–E10xx）|
@@ -15,7 +17,7 @@
 
 ## 如何测试验证
 ```bash
-./xtask test stdlib z42c.core    # tests/diag.z42 + tests/features.z42
+./xtask test stdlib z42c.core    # tests/diag.z42 + tests/features.z42 + tests/parallel_for.z42
 ```
 `xtask test compiler` 只认 `tests/<unit>/*.z42.toml` 目录单元，不覆盖本包的扁平 `tests/*.z42`。
 

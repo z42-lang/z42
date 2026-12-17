@@ -1,0 +1,27 @@
+namespace Z42.Pipeline;
+
+using Z42.Core;
+using Z42.Package;
+
+// 编译调用方选择调度策略。独立的包格式读写无需知道编译器的线程配置。
+public static class PackageOutput {
+    public static ZpkgWriteResult WritePackedWithSidecar(ZpkgFileZ zpkg, bool isRelease) {
+        int jobs = ParallelConfig.Jobs(zpkg.ModuleCount);
+        if (jobs <= 1) { return ZpkgWriterZ.WritePackedWithSidecar(zpkg, isRelease); }
+        return ZpkgWriterZ.WritePackedWithSidecar(zpkg, isRelease, new ModuleEncodingTask(jobs));
+    }
+}
+
+internal sealed class ModuleEncodingTask : IZpkgModuleScheduler, IParallelTask {
+    private int _jobs;
+    private ZpkgModuleEncoder _encoder;
+
+    public ModuleEncodingTask(int jobs) { this._jobs = jobs; }
+
+    public void EncodeAll(int count, ZpkgModuleEncoder encoder) {
+        this._encoder = encoder;
+        ParallelFor.Run(count, this._jobs, this);
+    }
+
+    public void Run(int i) { this._encoder.Encode(i); }
+}

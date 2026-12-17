@@ -3,6 +3,8 @@
 ## 职责
 编译管线编排（单文件 + 包级 Lexer→Parser→Sem→IR→Emit）+ 依赖扫描 + workspace 构建 + 文件级增量。编译器后端的编排层，向下调 `z42c.emission` 编译（包编译门面 `IrDump`）、`z42.package` 产 zpkg。
 
+`Session/PackageOutput` 按编译并行度为写包器提供模块调度。单线程或单模块直接使用串行写端。
+
 在 `src/` 下，`Session` 编排请求和单包编译，`Dependency` 扫描依赖并解析可见域，`Incremental` 处理失效和缓存，`Plugins` 负责插件决议与前置处理，`Diagnostics` 汇总检查与报告，`Packaging` 生成产物及旁文件。宿主共享接口保留在 `Contracts`。
 
 ## 功能索引

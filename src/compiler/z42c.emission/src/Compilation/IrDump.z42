@@ -1,6 +1,5 @@
 namespace Z42.Emission;
 
-using Z42.Package;   // IParallelTask
 
 using Z42.Semantics;
 using Z42.Symbols;

@@ -3,7 +3,7 @@
 // 嵌套引用叶子偏移平移 / 递归自含值字段环检测（ABI 见 design.md 子决策 #2）。
 namespace Z42cSemanticsLayoutTests;
 using Z42.IR;
-using Z42.Package;   // IParallelTask（并行视图压测）
+using Z42.Core;
 using Z42.Symbols;
 using Std.Harness;
 
@@ -362,7 +362,7 @@ void test_views_compute_same_instantiation_concurrently() {
     b.LayoutOf("P2");
     int n = 64;
     var t = new SameInstTask(b, n);
-    Z42.Package.ParallelFor.Run(n, 8, t);
+    Z42.Core.ParallelFor.Run(n, 8, t);
     int bad = 0;
     int k = 0;
     while (k < n) { bad = bad + t.Bad[k]; k = k + 1; }

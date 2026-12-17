@@ -8,7 +8,7 @@
 ## 功能索引
 | 子包 → zpkg | kind | 命名空间 |
 |------|:----:|------|
-| `z42c.core` | lib | `Z42.Core`（Span / Diagnostic / Features）|
+| `z42c.core` | lib | `Z42.Core`（Span / Diagnostic / Features / ParallelFor）|
 | `z42c.syntax` | lib | `Z42.Syntax`（Lexer + Parser + AST + 诊断局部抑制 `SuppressionSet`）|
 | `z42c.plugin` | lib | `Z42.Analyzers` + `Z42.Generators`（编译期插件契约包合一：analyzer 契约/加载/驱动/`[lints]` + generator 契约/加载/多轮引擎/内建 `[Forward]`）|
 | `z42.package` | lib | `Z42.IR` / `Z42.IR.BinaryFormat` / `Z42.Package`（IR 模型 + zbc/zpkg 读写）|

@@ -112,7 +112,7 @@ int _workspaceWorkerMain(string[] args) {
         WorkspaceLayoutPlan plan = WorkspaceWorkerPlan.Read(args[10], node);
         int fileJobs = Int32.Parse(args[9]);
         if (fileJobs < 1) { throw new Exception("invalid package worker file budget"); }
-        Z42.Package.ParallelConfig.SetJobs(fileJobs);
+        Z42.Core.ParallelConfig.SetJobs(fileJobs);
         return _buildWorkspaceGraphNode(plan, node, _workspaceGraphDirs(plan), release,
             args[6] == "1", Int32.Parse(args[7]), Int32.Parse(args[8]), false);
     } catch (Exception e) {

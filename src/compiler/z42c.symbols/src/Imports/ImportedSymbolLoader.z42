@@ -7,7 +7,6 @@ namespace Z42.Symbols;
 
 using Std.Collections;
 using Z42.IR;
-using Z42.Package;   // IParallelTask
 using Z42.Core;   // Span（导入接口的父接口形态包成 ResolvedTypeExpr 时要）
 using Z42.Syntax;
 

@@ -61,7 +61,11 @@ public static class ZpkgWriterZ {
     // release → strip：主 zpkg MODS dbug_len=0（_buildSectionList isRelease 已保证）+ 末尾 BLID +
     // 配套 .zsym sidecar。debug → 主包内联 DBUG、无 sidecar。镜像 C# ZpkgWriter.WritePacked(stripSymbols)。
     public static ZpkgWriteResult WritePackedWithSidecar(ZpkgFileZ zpkg, bool isRelease) {
-        ZpkgSectionList s = ZpkgWriterZ._buildSectionList(zpkg, isRelease);
+        return ZpkgWriterZ.WritePackedWithSidecar(zpkg, isRelease, null);
+    }
+
+    public static ZpkgWriteResult WritePackedWithSidecar(ZpkgFileZ zpkg, bool isRelease, IZpkgModuleScheduler scheduler) {
+        ZpkgSectionList s = ZpkgWriterZ._buildSectionList(zpkg, isRelease, scheduler);
         if (!isRelease) {
             byte[] mainDbg = ZpkgWriterZ._assemble(s.Tags, s.Datas, s.SecCount, s.Flags).ToBytes();
             return new ZpkgWriteResult(mainDbg, false, null);
@@ -215,7 +219,7 @@ public static class ZpkgWriterZ {
         return count;
     }
 
-    public static ZpkgSectionList _buildSectionList(ZpkgFileZ zpkg, bool isRelease) {
+    public static ZpkgSectionList _buildSectionList(ZpkgFileZ zpkg, bool isRelease, IZpkgModuleScheduler scheduler = null) {
         var pool = new ZbcStringPool();
         ZpkgWriterZ._internMetadata(zpkg, pool);
         // ── intern：逐模块（ns → 模块全量串；MODS 已删死字段 src/src_hash）。
@@ -237,7 +241,7 @@ public static class ZpkgWriterZ {
         var nspc = ZpkgWriterZ._buildNspc(zpkg, pool);
         var deps = ZpkgWriterZ._buildDeps(zpkg, pool);
         var sigs = ZpkgWriterZ._buildSigs(zpkg, pool);
-        var mods = ZpkgWriterZ._buildMods(zpkg, pool, isRelease);
+        var mods = ZpkgWriterZ._buildMods(zpkg, pool, isRelease, scheduler);
 
         int secCount = 6;
         int implCount = ZpkgWriterZ._implModuleCount(zpkg);
@@ -329,12 +333,15 @@ public static class ZpkgWriterZ {
     //        func_len+体, type_len+体, dbug_len+体, regt_len+体}。
     // 体复用 zbc 段构建器（全局池 + per-module remap + per-module TokenAllocator）。
     //
-    // 各模块的段体互不相干、且此时池已冻结（预扫已全量 intern，构建器只 `Idx` 读）⇒ 按模块并行算体
-    // （`ParallelConfig.Jobs`），再按模块序串行拼装 ⇒ 产物与串行逐字节一致。
-    public static ByteWriter _buildMods(ZpkgFileZ zpkg, ZbcStringPool pool, bool isRelease) {
+    // 各模块的段体互不相干、且此时池已冻结（预扫已全量 intern，构建器只 `Idx` 读）⇒ 按模块并行算体，再按模块序串行拼装 ⇒ 产物与串行逐字节一致。
+    public static ByteWriter _buildMods(ZpkgFileZ zpkg, ZbcStringPool pool, bool isRelease, IZpkgModuleScheduler scheduler) {
         int n = zpkg.ModuleCount;
-        ModBodies bodies = new ModBodies(zpkg, pool, isRelease);
-        ParallelFor.Run(n, ParallelConfig.Jobs(n), bodies);
+        var bodies = new ZpkgModuleEncoder(zpkg, pool, isRelease);
+        if (scheduler == null || n <= 1) {
+            for (int i = 0; i < n; i++) { bodies.Encode(i); }
+        } else {
+            scheduler.EncodeAll(n, bodies);
+        }
         var w = new ByteWriter();
         w.WriteU32(n);
         int mi = 0;
@@ -383,17 +390,21 @@ public static class ZpkgWriterZ {
     }
 }
 
-// `_buildMods` 的逐模块段体（并行体：只写自己的槽，池只读）。
-sealed class ModBodies : IParallelTask {
+// 调用方可调度各模块的编码。返回前须恰好完成每个索引一次，拼装顺序由写端保证。
+public interface IZpkgModuleScheduler {
+    void EncodeAll(int count, ZpkgModuleEncoder encoder);
+}
+
+public sealed class ZpkgModuleEncoder {
     ZpkgFileZ _zpkg; ZbcStringPool _pool; bool _isRelease;
-    public ByteWriter[] Func; public ByteWriter[] Type; public ByteWriter[] Dbug; public ByteWriter[] Regt;
-    public ModBodies(ZpkgFileZ zpkg, ZbcStringPool pool, bool isRelease) {
+    internal ByteWriter[] Func; internal ByteWriter[] Type; internal ByteWriter[] Dbug; internal ByteWriter[] Regt;
+    internal ZpkgModuleEncoder(ZpkgFileZ zpkg, ZbcStringPool pool, bool isRelease) {
         this._zpkg = zpkg; this._pool = pool; this._isRelease = isRelease;
         int n = zpkg.ModuleCount;
         this.Func = new ByteWriter[n]; this.Type = new ByteWriter[n]; this.Dbug = new ByteWriter[n];
         this.Regt = new ByteWriter[n];
     }
-    public void Run(int mi) {
+    public void Encode(int mi) {
         IrModule irm = this._zpkg.Modules[mi].Module;
         ZbcStringPool pool = this._pool;
         var alloc = TokenAllocator.FromModule(irm);
