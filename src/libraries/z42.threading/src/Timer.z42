@@ -1,95 +1,136 @@
+//! 定时与高阶并发工具库。
+//!
+//! 本包构建于 `z42.core`（`Std.Threading` 核心任务、取消与同步原语）之上，提供日常工程常用的高阶并发封装：
+//!
+//! - **定时器**：`Timer`（`StartOnce` / `StartPeriodic`、`Stop` / `Join`、`Dispose`）。
+//! - **一次性初始化**：`Once`（并发安全且只成功执行一次，异常时允许后续重试）。
+//! - **协作同步门控**：`CountdownEvent`（倒计数门闩）与 `Barrier`（多阶段会合屏障）。
+//! - **数据并行辅助**：`Parallel.For` / `Parallel.ForEach<T>`（基于 `Task.Scope()` 与 `Semaphore` 限流扇出）。
+//!
+//! 核心并发原语（`Task` / `TaskScope` / `Cancellation` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` /
+//! `Semaphore` / `Atomic*` / `Selector` / `Thread`）已内置于隐式加载的 `z42.core`（命名空间同为 `Std.Threading`）。
+//! 本包随工具链分发、自动可用，工程清单里不需要声明依赖（声明了会报 W0610）。
+
 namespace Std.Threading;
 
-/// 一次性或周期性后台回调，共享等待调度和按需增长的回调工作线程。
+/// 一次性或周期性后台回调定时器，基于运行时任务调度器与单调定时器实现。
 ///
-/// 每次回调可能由不同工作线程执行，不保证线程亲和性；闲置后内部线程退出。
+/// 周期定时器采用固定延时语义（回调完成后才开始下一轮等待，不重叠）；取消立即唤醒等待。
 public sealed class Timer {
-    private static TimerScheduler _scheduler = new TimerScheduler();
-    internal TimerScheduler Owner;
-    internal object Completion;
-    internal Action Callback;
-    internal long Interval;
-    internal bool Periodic;
-    internal bool Stopped;
-    internal bool Assigned;
-    internal bool Executing;
-    internal bool Joined;
-    internal string Failure;
-    internal int HeapIndex;
-    internal long Remaining;
-    internal long LastMillis;
-    internal long DueMillis;
-    internal long Fraction;
+    private static readonly TaskLocal<Timer> _currentTimer = new TaskLocal<Timer>();
+    private static readonly long _maxDelayChunkMs = 86400000L;
+
+    private readonly CancellationSource _cts;
+    private readonly long _interval;
+    private readonly bool _periodic;
+    private readonly AtomicBool _stopped;
+    private readonly AtomicBool _joined;
+    private readonly Mutex<Action> _callback;
+    private readonly Mutex<string> _failure;
+    private Task _task;
 
     private Timer(Action callback, long interval, bool periodic) {
-        this.Owner = Timer._scheduler;
-        this.Completion = MonitorNative.New();
-        this.Callback = callback;
-        this.Interval = interval;
-        this.Periodic = periodic;
-        this.HeapIndex = -1;
+        if (callback == null) { throw new ArgumentNullException("callback"); }
+        this._cts      = new CancellationSource();
+        this._interval = interval;
+        this._periodic = periodic;
+        this._stopped  = new AtomicBool(false);
+        this._joined   = new AtomicBool(false);
+        this._callback = new Mutex<Action>(callback);
+        this._failure  = new Mutex<string>(null);
+        this._task     = Task.Detach(() => { this._run(); });
     }
 
     /// 每 intervalMs 毫秒触发一次，首次在 +interval；回调完成后才开始下一轮等待。
     /// @throws ArgumentException intervalMs <= 0 时。
-    /// @throws ThreadException 无法启动共享调度线程时。
+    /// @throws ArgumentNullException callback 为 null 时。
     public static Timer StartPeriodic(long intervalMs, Action callback) {
         if (intervalMs <= 0) { throw new ArgumentException("Timer.StartPeriodic: intervalMs must be > 0"); }
-        Timer timer = new Timer(callback, intervalMs, true);
-        timer.Owner.Add(timer);
-        return timer;
+        return new Timer(callback, intervalMs, true);
     }
 
     /// delayMs 之后触发一次；0 表示尽快调度。
     /// @throws ArgumentException delayMs < 0 时。
-    /// @throws ThreadException 无法启动共享调度线程时。
+    /// @throws ArgumentNullException callback 为 null 时。
     public static Timer StartOnce(long delayMs, Action callback) {
         if (delayMs < 0) { throw new ArgumentException("Timer.StartOnce: delayMs must be >= 0"); }
-        Timer timer = new Timer(callback, delayMs, false);
-        timer.Owner.Add(timer);
-        return timer;
+        return new Timer(callback, delayMs, false);
     }
 
-    /// 幂等停止并立即返回；正在执行的回调可以结束。
-    public void Stop() { this.Owner.Stop(this); }
+    /// 幂等停止并立即返回；正在执行的回调会继续运行直至结束。
+    public void Stop() {
+        this._stopped.Store(true);
+        this._cts.Cancel();
+    }
 
-    /// 停止并等待此 Timer 的已分派回调结束，不等待其他 Timer。
+    /// 停止并等待本 Timer 的已分派回调结束。
     /// @throws ThreadException 重复调用、自身回调内调用或后台日志失败时。
-    ///
-    /// 自身回调内调用先停止再抛异常，不消耗之后的外部 Join 机会。
     public void StopAndJoin() {
         this.Stop();
-        try { MonitorNative.Enter(this.Completion); }
-        catch (LockRecursionException e) { throw new ThreadException("cannot join the current thread"); }
-        MonitorNative.Exit(this.Completion);
-        MonitorNative.Enter(this.Owner.Gate);
-        try {
-            if (this.Joined) { throw new ThreadException("thread already joined"); }
-            this.Joined = true;
-            while (this.Assigned) { MonitorNative.Wait(this.Owner.Gate); }
-            string failure = this.Failure;
-            this.Failure = null;
-            if (failure != null) { throw new ThreadException(failure); }
-        } finally { MonitorNative.Exit(this.Owner.Gate); }
+        if (Timer._currentTimer.Value == this) {
+            throw new ThreadException("cannot join the current thread");
+        }
+        if (this._joined.Exchange(true)) {
+            throw new ThreadException("thread already joined");
+        }
+        Task t = this._task;
+        if (t != null) {
+            try { t.Wait(); }
+            catch (OperationCanceledException e) { /* normal stop */ }
+            this._task = null;
+        }
+        string failure = this._failure.Update<string>((string cur) => ((string)null, cur));
+        if (failure != null) { throw new ThreadException(failure); }
     }
 
-    /// 已停止或一次性回调结束时为 false；尚在等待工作线程的任务仍为 true。
+    /// 已停止或一次性回调结束时为 false；仍在调度或等待执行时为 true。
     public bool IsRunning() {
-        // A single atomic flag snapshot, not a completion barrier.
-        return !this.Stopped;
+        return !this._stopped.Load();
     }
-    // The caller holds Completion. Returning this frame drops callback/exception
-    // locals before Assigned is cleared and StopAndJoin may complete.
-    internal string Invoke() {
+
+    private void _run() {
+        try {
+            while (!this._stopped.Load()) {
+                if (!this._waitInterval()) { break; }
+                if (this._stopped.Load()) { break; }
+                this._invokeOnce();
+                if (!this._periodic) { break; }
+            }
+        } finally {
+            this._stopped.Store(true);
+            this._callback.Lock((Action a) => null);
+        }
+    }
+
+    private bool _waitInterval() {
+        long remaining = this._interval;
+        if (remaining <= 0) { return !this._stopped.Load(); }
+        using var _ = Cancellation.Bind(this._cts.Token);
+        try {
+            while (remaining > 0) {
+                long slice = remaining > Timer._maxDelayChunkMs ? Timer._maxDelayChunkMs : remaining;
+                Task.Delay(slice);
+                remaining = remaining - slice;
+            }
+            return true;
+        } catch (OperationCanceledException e) {
+            return false;
+        }
+    }
+
+    private void _invokeOnce() {
+        Action cb = this._callback.Read((Action cur) => cur);
+        if (cb == null) { return; }
+        using var _ = Timer._currentTimer.With(this);
         try {
             try {
-                var callback = this.Callback;
-                callback();
+                cb();
             } catch (Exception e) {
-                string name = this.Periodic ? "Timer.StartPeriodic" : "Timer.StartOnce";
+                string name = this._periodic ? "Timer.StartPeriodic" : "Timer.StartOnce";
                 RuntimeErrorLog.Write(name + ": callback threw: " + e.Message);
             }
-            return null;
-        } catch (Exception e) { return e.Message; }
+        } catch (Exception e) {
+            this._failure.Lock((string cur) => cur == null ? e.Message : cur);
+        }
     }
 }

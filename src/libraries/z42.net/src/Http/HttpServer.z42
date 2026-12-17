@@ -49,14 +49,14 @@ public class HttpServer : IDisposable {
     }
 
     /// 异步只处理一个请求：等待客户端连接，分发给 handler，发完响应并关连接后返回。
-    public async void HandleNext(async Action<HttpServerContext> handler) {
+    public void HandleNext(Action<HttpServerContext> handler) {
         if (this._listener == null) {
             throw new InvalidOperationException("HttpServer not bound");
         }
         if (this._stopped) {
             throw new SocketClosedException();
         }
-        TcpClient peer = await this._listener.AcceptTcpClient();
+        TcpClient peer = this._listener.AcceptTcpClient();
         // Stop() 可能与这次 accept 并发：accept 在置位前刚好收下一个真实连接，此时丢弃并退出。
         if (this._stopped) {
             try { peer.Dispose(); } catch (Exception e) { }
@@ -64,40 +64,40 @@ public class HttpServer : IDisposable {
         }
         using (peer) {
             NetworkStream stream = peer.GetStream();
-            await this._dispatchOne(stream, handler);
+            this._dispatchOne(stream, handler);
         }
     }
 
-    private async void _dispatchOne(NetworkStream stream, async Action<HttpServerContext> handler) {
+    private void _dispatchOne(NetworkStream stream, Action<HttpServerContext> handler) {
         HttpServerContext ctx = null;
         bool parsed = false;
         try {
-            var req = await _HttpRequestParser.ReadRequest(stream);
+            var req = _HttpRequestParser.ReadRequest(stream);
             parsed = true;
             ctx = new HttpServerContext(req, stream);
-            await handler(ctx);
+            handler(ctx);
             if (!ctx.ResponseSent) {
-                await this._tryEmitErrorResponse(stream, 500, "Internal Server Error",
+                this._tryEmitErrorResponse(stream, 500, "Internal Server Error",
                     "Handler did not call ctx.Send*");
             }
         } catch (Exception e) {
             if (!parsed) {
-                await this._tryEmitErrorResponse(stream, 400, "Bad Request",
+                this._tryEmitErrorResponse(stream, 400, "Bad Request",
                     "Malformed request: " + e.Message);
             } else if (ctx != null && !ctx.ResponseSent) {
-                await this._tryEmitErrorResponse(stream, 500, "Internal Server Error",
+                this._tryEmitErrorResponse(stream, 500, "Internal Server Error",
                     "Handler threw: " + e.Message);
             }
         }
     }
 
     /// 异步并发 accept 循环（默认并发上限 1024），持续处理连接直到 `Stop()` 或取消。
-    public async void Serve(async Action<HttpServerContext> handler) {
-        await this.Serve(handler, 1024);
+    public void Serve(Action<HttpServerContext> handler) {
+        this.Serve(handler, 1024);
     }
 
     /// 带最大并发数限制的异步 accept 循环；退出前自动等待在途请求完成。
-    public async void Serve(async Action<HttpServerContext> handler, int maxConcurrency) {
+    public void Serve(Action<HttpServerContext> handler, int maxConcurrency) {
         if (maxConcurrency < 1) {
             throw new ArgumentException(
                 "HttpServer.Serve: maxConcurrency must be ≥ 1, got " + maxConcurrency.ToString());
@@ -108,10 +108,10 @@ public class HttpServer : IDisposable {
             if (this._listener == null) {
                 return;
             }
-            await gate.Wait();
+            gate.Wait();
             TcpClient peer = null;
             try {
-                peer = await this._listener.AcceptTcpClient();
+                peer = this._listener.AcceptTcpClient();
             } catch (SocketClosedException e) {
                 gate.Release();
                 return;
@@ -129,9 +129,9 @@ public class HttpServer : IDisposable {
                 return;
             }
             TcpClient workerPeer = peer;
-            scope.Spawn(async () => {
+            scope.Spawn(() => {
                 try {
-                    await this._workerHandle(workerPeer, handler);
+                    this._workerHandle(workerPeer, handler);
                 } finally {
                     gate.Release();
                 }
@@ -157,18 +157,18 @@ public class HttpServer : IDisposable {
 
     // ── Internal helpers ─────────────────────────────────────────────────
 
-    private async void _workerHandle(TcpClient workerPeer, async Action<HttpServerContext> handler) {
+    private void _workerHandle(TcpClient workerPeer, Action<HttpServerContext> handler) {
         using (workerPeer) {
             try {
                 NetworkStream stream = workerPeer.GetStream();
-                await this._dispatchOne(stream, handler);
+                this._dispatchOne(stream, handler);
             } catch (Exception e) {
                 // 单连接错误不外溢，避免取消整个服务 scope。
             }
         }
     }
 
-    private async void _tryEmitErrorResponse(NetworkStream stream, int code, string reason, string body) {
+    private void _tryEmitErrorResponse(NetworkStream stream, int code, string reason, string body) {
         try {
             byte[] bb = Utf8.GetBytes(body);
             string head = "HTTP/1.1 " + Int32.ToString(code) + " " + reason + "\r\n"
@@ -177,8 +177,8 @@ public class HttpServer : IDisposable {
                 + "Connection: close\r\n"
                 + "\r\n";
             byte[] hb = Utf8.GetBytes(head);
-            await stream.Write(hb, 0, hb.Length);
-            await stream.Write(bb, 0, bb.Length);
+            stream.Write(hb, 0, hb.Length);
+            stream.Write(bb, 0, bb.Length);
         } catch (Exception e) {
             // 连接可能已由客户端关闭 —— 吞掉。
         }

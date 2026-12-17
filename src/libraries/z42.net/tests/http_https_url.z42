@@ -37,13 +37,13 @@ void test_http_url_still_defaults_to_80() {
 }
 
 [Test]
-async void test_streaming_over_https_uses_tls_transport() {
+void test_streaming_over_https_uses_tls_transport() {
     var client = new HttpClient();
     client.SetTimeout(500);
     var req = new HttpRequest(HttpMethod.Get, "https://127.0.0.1:1/big");
     bool threwSocket = false;
     try {
-        await client.SendStreaming(req);
+        client.SendStreaming(req);
     } catch (SocketException e) {
         threwSocket = true;
     }

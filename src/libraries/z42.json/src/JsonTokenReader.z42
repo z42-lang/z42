@@ -85,14 +85,14 @@ public sealed class JsonTokenReader {
     }
 
     private char Peek() {
-        int next = sync this._input.Peek();
+        int next = this._input.Peek();
         if (next == 0) { throw this.Error("unexpected NUL"); }
         if (next < 0) { return '\0'; }
         return (char)next;
     }
 
     private void Consume() {
-        int c = sync this._input.Read();
+        int c = this._input.Read();
         if (c == (int)'\n') { this._line++; this._column = 1; }
         else { this._column++; }
     }

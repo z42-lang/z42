@@ -86,7 +86,7 @@ void test_send_after_close_throws_channel_disconnected() {
     c.Close();
     bool caught = false;
     try {
-        sync c.Send(1);
+        c.Send(1);
     } catch (ChannelDisconnectedException e) {
         caught = true;
     }
@@ -111,12 +111,12 @@ void test_rendezvous_send_blocks_until_received() {
     Obs.Longs = new Channel<long>(0);
     Obs.Flag = 0;
     Thread sender = Thread.Start(() => {
-        sync Obs.Longs.Send((long)42);
+        Obs.Longs.Send((long)42);
         Obs.Flag = 1;                 // 只有被取走之后才走到这里
     });
     Thread.Sleep(80);
     Assert.Equal((long)0, Obs.Flag);  // 没有接收者 ⇒ Send 仍阻塞
-    Assert.Equal((long)42, sync Obs.Longs.Recv());
+    Assert.Equal((long)42, Obs.Longs.Recv());
     sender.Join();
     Assert.Equal((long)1, Obs.Flag);
 }
@@ -138,13 +138,13 @@ void test_unbounded_growth_across_wraparound_preserves_order() {
     long next = 0;
     long expect = 0;
     int i = 0;
-    while (i < 10) { sync c.Send(next); next = next + 1; i = i + 1; }
+    while (i < 10) { c.Send(next); next = next + 1; i = i + 1; }
     i = 0;
-    while (i < 7) { Assert.Equal(expect, sync c.Recv()); expect = expect + 1; i = i + 1; }
+    while (i < 7) { Assert.Equal(expect, c.Recv()); expect = expect + 1; i = i + 1; }
     // 此刻 head 已前移，再塞 100 个 ⇒ 在回绕状态下多次扩容。
     i = 0;
-    while (i < 100) { sync c.Send(next); next = next + 1; i = i + 1; }
-    while (expect < next) { Assert.Equal(expect, sync c.Recv()); expect = expect + 1; }
+    while (i < 100) { c.Send(next); next = next + 1; i = i + 1; }
+    while (expect < next) { Assert.Equal(expect, c.Recv()); expect = expect + 1; }
     long v = -1;
     Assert.False(c.TryRecv(ref v));
     Assert.False(c.IsClosed());
@@ -172,7 +172,7 @@ void test_cross_thread_objects_survive_gc_pressure() {
             var it = new Item();
             it.Seq = s;
             it.Tag = "item" + s.ToString();
-            sync Obs.Items.Send(it);
+            Obs.Items.Send(it);
             churn(200);
             s = s + 1;
         }
@@ -182,7 +182,7 @@ void test_cross_thread_objects_survive_gc_pressure() {
     bool done = false;
     while (!done) {
         try {
-            Item got = sync Obs.Items.Recv();
+            Item got = Obs.Items.Recv();
             Assert.Equal(expect, got.Seq);
             Assert.Equal("item" + expect.ToString(), got.Tag);
             expect = expect + 1;
@@ -206,7 +206,7 @@ void test_close_releases_all_blocked_receivers() {
     while (i < 3) {
         rs[i] = Thread.Start(() => {
             try {
-                sync Obs.Longs.Recv();
+                Obs.Longs.Recv();
             } catch (ChannelDisconnectedException e) {
                 // 期望路径：被 Close 放出。没被放出 ⇒ 下面的 Join 挂住 ⇒ gate 超时。
             }
@@ -231,7 +231,7 @@ void test_rendezvous_close_wakes_blocked_send_with_disconnected() {
     bool[] disconnected = new bool[1];
     Thread sender = Thread.Start(() => {
         try {
-            sync ch.Send((long)99);
+            ch.Send((long)99);
         } catch (ChannelDisconnectedException e) {
             disconnected[0] = true;
         }
@@ -246,26 +246,26 @@ void test_rendezvous_close_wakes_blocked_send_with_disconnected() {
 }
 
 [Test]
-async void test_selector_pairs_with_rendezvous_channel() {
+void test_selector_pairs_with_rendezvous_channel() {
     var ch = new Channel<long>(0);
     using var scope = Task.Scope();
-    Task<long> receiver = scope.Spawn(async () => {
+    Task<long> receiver = scope.Spawn(() => {
         var sel = new Selector();
         var recv = sel.Recv(ch);
         var timeout = sel.After(2000);
-        int hit = await sel.Wait();
+        int hit = sel.Wait();
         Assert.Equal(recv.CaseId, hit);
         Assert.False(recv.IsClosed());
         return recv.Value();
     });
-    Task sender = scope.Spawn(async () => {
+    Task sender = scope.Spawn(() => {
         var sel = new Selector();
         var send = sel.Send(ch);
         send.Arm((long)77);
         var timeout = sel.After(2000);
-        int hit = await sel.Wait();
+        int hit = sel.Wait();
         Assert.Equal(send.CaseId, hit);
     });
-    await sender;
-    Assert.Equal((long)77, await receiver);
+    sender.Wait();
+    Assert.Equal((long)77, receiver.Result());
 }

@@ -17,13 +17,13 @@ void test_get_returns_200_ok_with_body() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/hello";
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         var s = peer.GetStream();
         // Read request bytes — we don't parse, just drain until \r\n\r\n.
         byte[] buf = new byte[4096];
         int total = 0;
         while (true) {
-            int got = sync s.Read(buf, total, buf.Length - total);
+            int got = s.Read(buf, total, buf.Length - total);
             if (got == 0) break;
             total = total + got;
             // Simple boundary check
@@ -42,12 +42,12 @@ void test_get_returns_200_ok_with_body() {
             + "\r\n"
             + "Hello";
         byte[] respBytes = Utf8.GetBytes(resp);
-        sync s.Write(respBytes, 0, respBytes.Length);
+        s.Write(respBytes, 0, respBytes.Length);
         peer.Dispose();
     });
 
     var client = new HttpClient();
-    HttpResponse r = sync client.Get(url);
+    HttpResponse r = client.Get(url);
 
     Assert.Equal(200, r.StatusCode);
     Assert.Equal("OK", r.ReasonPhrase);
@@ -67,24 +67,24 @@ void test_404_not_found() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/missing";
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         var s = peer.GetStream();
         byte[] buf = new byte[4096];
         int total = 0;
         while (total < 4 || !(buf[total - 4] == (byte)13 && buf[total - 3] == (byte)10
                               && buf[total - 2] == (byte)13 && buf[total - 1] == (byte)10)) {
-            int got = sync s.Read(buf, total, buf.Length - total);
+            int got = s.Read(buf, total, buf.Length - total);
             if (got == 0) break;
             total = total + got;
         }
         string resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         byte[] rb = Utf8.GetBytes(resp);
-        sync s.Write(rb, 0, rb.Length);
+        s.Write(rb, 0, rb.Length);
         peer.Dispose();
     });
 
     var client = new HttpClient();
-    HttpResponse r = sync client.Get(url);
+    HttpResponse r = client.Get(url);
     Assert.Equal(404, r.StatusCode);
     Assert.Equal("Not Found", r.ReasonPhrase);
     Assert.False(r.IsSuccess());

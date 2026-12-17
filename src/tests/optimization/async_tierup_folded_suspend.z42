@@ -1,0 +1,23 @@
+// 解释执行的调用方反复调用会挂起的函数：被调方在调用阈值处升层到 JIT 后，
+// 其中折叠的 `[Native]` 包装（`Task.Yield`）挂起必须传播为挂起，而不是返回后
+// 残留待处理续体、让后续调用误判挂起并丢失返回值。
+using Std.Threading;
+
+int After(int round) {
+    Task.Yield();
+    int value = 17 + round;
+    string text = value.ToString();
+    Assert.Equal((17 + round).ToString(), text);
+    return value;
+}
+
+void Main() {
+    int round = 0;
+    while (round < 6) {
+        Assert.Equal(17 + round, After(round));
+        round = round + 1;
+    }
+    Assert.Equal(17, After(0));
+    Assert.Equal(18, After(1));
+    Assert.Equal(19, After(2));
+}

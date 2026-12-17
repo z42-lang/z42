@@ -104,6 +104,16 @@ impl Suspension<'_> {
     }
 }
 
+fn direct_call_sret_reg(func: &Function, block_idx: usize, instr_idx: usize) -> Option<u32> {
+    let ins = func.blocks.get(block_idx)?.instructions.get(instr_idx)?;
+    match ins {
+        crate::zpkg::ir::Instruction::Call(c) => c.args.last().copied(),
+        crate::zpkg::ir::Instruction::VCall(v) => v.args.last().copied(),
+        crate::zpkg::ir::Instruction::CallIndirect { args, .. } => args.last().copied(),
+        _ => None,
+    }
+}
+
 /// Capture an interpreter or JIT activation frame at a suspend site and link it
 /// onto the tail of the currently unwinding `Continuation` chain.
 #[allow(clippy::too_many_arguments)]
@@ -124,9 +134,28 @@ pub(crate) fn capture_frame(
     let mut pins = ctx.heap().pinned_roots();
     pins.pin(Value::Object(head));
 
-    let (call_site_offset, expects_sret) = suspension.resume_info(
-        stamp, suspend_instr_idx, dst_reg, regs, |i| func.linear_offset(block_idx as u32, i as u32),
-    );
+    let callee_returns_sret = continuation_meta(&tail)
+        .is_some_and(|m| m.return_sret_reg().is_some());
+    let (call_site_offset, effective_dst_reg, expects_sret) = match suspension {
+        Suspension::DirectCall if callee_returns_sret => {
+            let sret_dst = direct_call_sret_reg(func, block_idx, suspend_instr_idx)
+                .filter(|&r| matches!(regs.get(r as usize), Some(Value::StructRef { .. })));
+            if let Some(r) = sret_dst {
+                (func.linear_offset(block_idx as u32, suspend_instr_idx as u32), r, true)
+            } else {
+                let (site, es) = suspension.resume_info(
+                    stamp, suspend_instr_idx, dst_reg, regs, |i| func.linear_offset(block_idx as u32, i as u32),
+                );
+                (site, dst_reg, es)
+            }
+        }
+        _ => {
+            let (site, es) = suspension.resume_info(
+                stamp, suspend_instr_idx, dst_reg, regs, |i| func.linear_offset(block_idx as u32, i as u32),
+            );
+            (site, dst_reg, es)
+        }
+    };
     let return_sret_reg =
         (func.method_flags & METHOD_FLAG_SRET != 0).then_some(func.param_count as u32);
     let (cached_func_name, cached_display_name, cached_file, site_opt) =
@@ -246,7 +275,7 @@ pub(crate) fn capture_frame(
         Arc::clone(cached_func_name),
         block_idx as u32,
         (suspend_instr_idx + 1) as u32,
-        dst_reg,
+        effective_dst_reg,
         call_site_offset,
         expects_sret,
         return_sret_reg,

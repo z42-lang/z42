@@ -38,15 +38,9 @@ public class MethodInfo : MethodBase {
 
     /// 调用本方法：实例方法 `obj` 是接收者（静态方法传 `null` 即可）；`args` 按声明序映射形参。
     ///
-    /// 返回方法返回值（`void` → null）；被调方法内的 `throw` 以原类型传播。若被调方法挂起，同步阻塞驱动至完成。
-    [Native("__method_invoke")]
-    public extern object Invoke(object obj, object[] args);
-
-    /// 异步调用本方法：实例方法 `obj` 是接收者（静态方法传 `null` 即可）；`args` 按声明序映射形参。
-    ///
-    /// 被调方法若挂起则挂起当前异步调用链而不阻塞工作线程；返回值与异常传播语义同 `Invoke`。
+    /// 返回方法返回值（`void` → null）；被调方法内的 `throw` 以原类型传播，挂起自动向调用链透明穿透。
     [Native("__method_invoke_async")]
-    public extern async object InvokeAsync(object obj, object[] args);
+    public extern object Invoke(object obj, object[] args);
 
     // ── 泛型方法反射 ─────────────────────────────────────────────────────────
 

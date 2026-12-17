@@ -1,0 +1,86 @@
+namespace Std.Threading;
+
+/// 倒计数同步事件（等价 Go `WaitGroup` / C# `CountdownEvent`）：计数归零时唤醒全部等待者。
+public sealed class CountdownEvent {
+    private readonly Mutex<int> _count;
+    private readonly Channel<int> _done;
+
+    /// 使用初始非负计数构造事件；`initialCount == 0` 时立即处于已触发状态。
+    /// @throws ArgumentOutOfRangeException `initialCount < 0` 时。
+    public CountdownEvent(int initialCount) {
+        if (initialCount < 0) {
+            throw new ArgumentOutOfRangeException("initialCount");
+        }
+        this._count = new Mutex<int>(initialCount);
+        this._done  = new Channel<int>(1);
+        if (initialCount == 0) {
+            this._done.Close();
+        }
+    }
+
+    /// 当前剩余计数快照。
+    public int CurrentCount => this._count.Read((int c) => c);
+
+    /// 计数是否已归零。
+    public bool IsSet => this._count.Read((int c) => c == 0);
+
+    /// 增加 `count` 个待完成计数；事件已归零时抛 `InvalidOperationException`。
+    /// @throws ArgumentOutOfRangeException `count <= 0` 时。
+    /// @throws InvalidOperationException 计数已归零后再次增加时。
+    public void Add(int count = 1) {
+        if (count <= 0) {
+            throw new ArgumentOutOfRangeException("count");
+        }
+        this._count.Lock((int cur) => {
+            if (cur == 0) {
+                throw new InvalidOperationException("CountdownEvent is already set.");
+            }
+            return cur + count;
+        });
+    }
+
+    /// 减少 `count` 个计数；归零时广播唤醒所有等待者，返回本次调用是否触发归零。
+    /// @throws ArgumentOutOfRangeException `count <= 0` 时。
+    /// @throws InvalidOperationException 扣减后计数小于 0 时。
+    public bool Signal(int count = 1) {
+        if (count <= 0) {
+            throw new ArgumentOutOfRangeException("count");
+        }
+        bool reachedZero = this._count.Update((int cur) => {
+            if (cur < count) {
+                throw new InvalidOperationException("CountdownEvent count cannot drop below zero.");
+            }
+            int next = cur - count;
+            return (next, next == 0);
+        });
+        if (reachedZero) {
+            this._done.Close();
+        }
+        return reachedZero;
+    }
+
+    /// 挂起等待计数归零；等待期间响应当前任务取消与外层超时。
+    public void Wait() {
+        if (this.IsSet) { return; }
+        try {
+            this._done.Recv();
+        } catch (ChannelDisconnectedException e) {
+            // 通道关闭即表示计数归零。
+        }
+    }
+
+    /// 带超时等待计数归零；归零返回 true，超时返回 false。
+    /// @throws ArgumentOutOfRangeException `timeoutMs < 0` 时。
+    public bool Wait(long timeoutMs) {
+        if (timeoutMs < 0) {
+            throw new ArgumentOutOfRangeException("timeoutMs");
+        }
+        if (this.IsSet) { return true; }
+        if (timeoutMs == 0) { return false; }
+        var sel = new Selector();
+        var doneArm = sel.Recv(this._done);
+        var timerArm = sel.After(timeoutMs);
+        int hit = sel.Wait();
+        return hit == doneArm.CaseId;
+    }
+}

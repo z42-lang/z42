@@ -1,0 +1,58 @@
+namespace Std.Threading;
+
+/// 数据并行循环辅助工具，基于结构化并发作用域与并发度限流自动扇出并收集错误。
+public static class Parallel {
+    /// 并发对 `[fromInclusive, toExclusive)` 区间每个索引执行 `body`。
+    ///
+    /// `maxConcurrency <= 0` 时默认取 CPU 核心数。
+    /// @throws ArgumentNullException `body` 为 null 时。
+    public static void For(int fromInclusive, int toExclusive, Action<int> body, int maxConcurrency = 0) {
+        if (body == null) { throw new ArgumentNullException("body"); }
+        if (fromInclusive >= toExclusive) { return; }
+        int limit = maxConcurrency > 0 ? maxConcurrency : Thread.ProcessorCount();
+        if (limit < 1) { limit = 1; }
+        var sem = new Semaphore(limit, limit);
+        using var scope = Task.Scope();
+        int i = fromInclusive;
+        while (i < toExclusive) {
+            sem.Wait();
+            scope.Spawn(Parallel._wrapIndex(sem, body, i));
+            i = i + 1;
+        }
+    }
+
+    /// 并发对 `items` 中每个元素执行 `body`；`maxConcurrency <= 0` 取 CPU 核心数。
+    /// @throws ArgumentNullException `items` 或 `body` 为 null 时。
+    public static void ForEach<T>(IEnumerable<T> items, Action<T> body, int maxConcurrency = 0) {
+        if (items == null) { throw new ArgumentNullException("items"); }
+        if (body == null) { throw new ArgumentNullException("body"); }
+        int limit = maxConcurrency > 0 ? maxConcurrency : Thread.ProcessorCount();
+        if (limit < 1) { limit = 1; }
+        var sem = new Semaphore(limit, limit);
+        using var scope = Task.Scope();
+        foreach (T item in items) {
+            sem.Wait();
+            scope.Spawn(Parallel._wrapItem<T>(sem, body, item));
+        }
+    }
+
+    private static Action _wrapIndex(Semaphore sem, Action<int> body, int idx) {
+        return () => {
+            try {
+                body(idx);
+            } finally {
+                sem.Release();
+            }
+        };
+    }
+
+    private static Action _wrapItem<T>(Semaphore sem, Action<T> body, T item) {
+        return () => {
+            try {
+                body(item);
+            } finally {
+                sem.Release();
+            }
+        };
+    }
+}

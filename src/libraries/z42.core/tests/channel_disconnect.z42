@@ -11,7 +11,7 @@ void test_close_then_recv_throws_disconnected() {
     c.Close();
     bool caught = false;
     try {
-        sync c.Recv();
+        c.Recv();
     } catch (ChannelDisconnectedException e) {
         caught = true;
         Assert.True(e.Message.Length > 0);
@@ -22,15 +22,15 @@ void test_close_then_recv_throws_disconnected() {
 [Test]
 void test_close_drains_pending_before_disconnect() {
     var c = new Channel<long>();
-    sync c.Send(7);
-    sync c.Send(8);
+    c.Send(7);
+    c.Send(8);
     c.Close();
-    Assert.Equal((long)7, sync c.Recv());
-    Assert.Equal((long)8, sync c.Recv());
+    Assert.Equal((long)7, c.Recv());
+    Assert.Equal((long)8, c.Recv());
     // Now the queue is drained and the sender is gone — next Recv throws.
     bool caught = false;
     try {
-        sync c.Recv();
+        c.Recv();
     } catch (ChannelDisconnectedException e) {
         caught = true;
     }

@@ -38,15 +38,15 @@ void test_self_join_throws_and_preserves_external_join() {
     Channel<int> ready = new Channel<int>(1);
     Channel<int> done = new Channel<int>(1);
     worker[0] = Thread.Start(() => {
-        sync ready.Recv();
+        ready.Recv();
         try { worker[0].Join(); }
         catch (ThreadException e) {
             caught[0] = e.Message == "cannot join the current thread";
         }
-        sync done.Send(1);
+        done.Send(1);
     });
-    sync ready.Send(1);
-    sync done.Recv();
+    ready.Send(1);
+    done.Recv();
     worker[0].Join();
     Assert.True(caught[0]);
     bool joined = false;
@@ -61,18 +61,18 @@ void test_mutual_join_rejects_one_edge_and_preserves_its_target() {
     Channel<int> ready = new Channel<int>(2);
     Channel<int> rejected = new Channel<int>(1);
     workers[0] = Thread.Start(() => {
-        sync ready.Recv();
+        ready.Recv();
         try { workers[1].Join(); }
-        catch (ThreadException e) { sync rejected.Send(1); }
+        catch (ThreadException e) { rejected.Send(1); }
     });
     workers[1] = Thread.Start(() => {
-        sync ready.Recv();
+        ready.Recv();
         try { workers[0].Join(); }
-        catch (ThreadException e) { sync rejected.Send(0); }
+        catch (ThreadException e) { rejected.Send(0); }
     });
-    sync ready.Send(1);
-    sync ready.Send(1);
-    int target = sync rejected.Recv();
+    ready.Send(1);
+    ready.Send(1);
+    int target = rejected.Recv();
     workers[target].Join();
     Assert.True(target == 0 || target == 1);
 }

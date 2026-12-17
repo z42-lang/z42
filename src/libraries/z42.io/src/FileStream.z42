@@ -26,32 +26,6 @@ public class FileStream : Stream {
         this._closed = false;
     }
 
-    // ── 异步整文件便捷入口（替代原 Std.Threading.AsyncFile）────
-
-    /// 异步读取整个文本文件，已取消时不提交工作。
-    public static async string ReadAllText(string path) {
-        Cancellation.ThrowIfRequested();
-        return await Task.RunBlocking(() => { return File.ReadAllText(path); });
-    }
-
-    /// 异步读取整个二进制文件，已取消时不提交工作。
-    public static async byte[] ReadAllBytes(string path) {
-        Cancellation.ThrowIfRequested();
-        return await Task.RunBlocking(() => { return File.ReadAllBytes(path); });
-    }
-
-    /// 异步覆盖写入文本文件；提交后即使取消等待，写入仍可能完成。
-    public static async void WriteAllText(string path, string content) {
-        Cancellation.ThrowIfRequested();
-        await Task.RunBlocking(() => { File.WriteAllText(path, content); });
-    }
-
-    /// 异步覆盖写入二进制文件；提交后即使取消等待，写入仍可能完成。
-    public static async void WriteAllBytes(string path, byte[] data) {
-        Cancellation.ThrowIfRequested();
-        await Task.RunBlocking(() => { File.WriteAllBytes(path, data); });
-    }
-
     // ── 能力 ───────────────────────────────────────────────────
 
     /// 是否可读；Read / ReadWrite 模式下为 true。
@@ -73,7 +47,7 @@ public class FileStream : Stream {
     // ── 读 ─────────────────────────────────────────────────────
 
     /// 从文件异步读取字节；关闭或非读模式抛相应异常。
-    public override async int Read(byte[] buffer, int offset, int count) {
+    public override int Read(byte[] buffer, int offset, int count) {
         if (this._closed) {
             throw new InvalidOperationException("FileStream: stream is closed");
         }
@@ -86,13 +60,13 @@ public class FileStream : Stream {
         if (count == 0) { return 0; }
         Cancellation.ThrowIfRequested();
         long slot = this._slotId;
-        return await Task.RunBlocking(() => { return FileStreamNative._FileRead(slot, buffer, offset, count); });
+        return Task.RunBlocking(() => { return FileStreamNative._FileRead(slot, buffer, offset, count); });
     }
 
     // ── 写 ─────────────────────────────────────────────────────
 
     /// 向文件异步写入字节；关闭或只读模式抛相应异常。
-    public override async void Write(byte[] buffer, int offset, int count) {
+    public override void Write(byte[] buffer, int offset, int count) {
         if (this._closed) {
             throw new InvalidOperationException("FileStream: stream is closed");
         }
@@ -105,7 +79,7 @@ public class FileStream : Stream {
         if (count == 0) { return; }
         Cancellation.ThrowIfRequested();
         long slot = this._slotId;
-        await Task.RunBlocking(() => { FileStreamNative._FileWrite(slot, buffer, offset, count); });
+        Task.RunBlocking(() => { FileStreamNative._FileWrite(slot, buffer, offset, count); });
     }
 
     // ── 定位 / 长度 / 位置 ─────────────────────────────────────
@@ -158,11 +132,11 @@ public class FileStream : Stream {
     // ── Flush / Close ─────────────────────────────────────────
 
     /// 异步刷新到 OS；已关闭时静默返回。
-    public override async void Flush() {
+    public override void Flush() {
         if (this._closed) { return; }
         Cancellation.ThrowIfRequested();
         long slot = this._slotId;
-        await Task.RunBlocking(() => { FileStreamNative._FileFlush(slot); });
+        Task.RunBlocking(() => { FileStreamNative._FileFlush(slot); });
     }
 
     /// 幂等关闭；关闭后 Read / Write / Length / Position / Seek 抛 InvalidOperationException。

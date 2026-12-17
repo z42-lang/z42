@@ -34,7 +34,7 @@ public class NetworkStream : Stream {
     // ── Core I/O ─────────────────────────────────────────────────────────
 
     /// 异步非阻塞部分读：返回读到的字节数，0 表示对端关闭；socket 错误包成 `IOException`。
-    public override async int Read(byte[] buffer, int offset, int count) {
+    public override int Read(byte[] buffer, int offset, int count) {
         this.EnsureOpen();
         if (count == 0) return 0;
         // socket 失败以 IOException 抛出，InnerException 为原 SocketException。
@@ -45,7 +45,7 @@ public class NetworkStream : Stream {
                 if (n >= 0) {
                     return n;
                 }
-                int r = await TcpSocketNative.WaitIo(this._slotId, 1, 0);
+                int r = TcpSocketNative.WaitIo(this._slotId, 1, 0);
                 if (r == 0) {
                     return 0;
                 }
@@ -59,7 +59,7 @@ public class NetworkStream : Stream {
     }
 
     /// 异步非阻塞写，全部字节写出后返回。
-    public override async void Write(byte[] buffer, int offset, int count) {
+    public override void Write(byte[] buffer, int offset, int count) {
         this.EnsureOpen();
         if (count == 0) return;
         int written = 0;
@@ -74,7 +74,7 @@ public class NetworkStream : Stream {
                 if (n == 0) {
                     throw new SocketClosedException();
                 }
-                int r = await TcpSocketNative.WaitIo(this._slotId, 2, 0);
+                int r = TcpSocketNative.WaitIo(this._slotId, 2, 0);
                 if (r == 0) {
                     throw new SocketClosedException();
                 }

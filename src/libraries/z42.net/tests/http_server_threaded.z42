@@ -6,16 +6,16 @@ using Std.Net.Http;
 using Std.Harness;
 
 [Test]
-async void test_serve_handles_concurrent_clients() {
+void test_serve_handles_concurrent_clients() {
     var server = new HttpServer();
     server.Bind("127.0.0.1", 0);
     int port = server.LocalPort();
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     using var scope = Task.Scope();
-    Task srv = scope.Spawn(async () => {
-        await server.Serve(async (HttpServerContext ctx) => {
-            await ctx.SendText(200, "echo:" + ctx.Request.Url);
+    Task srv = scope.Spawn(() => {
+        server.Serve((HttpServerContext ctx) => {
+            ctx.SendText(200, "echo:" + ctx.Request.Url);
         });
     });
 
@@ -23,40 +23,40 @@ async void test_serve_handles_concurrent_clients() {
     Task[] clients = new Task[N];
     for (int i = 0; i < N; i = i + 1) {
         int idx = i;
-        clients[i] = scope.Spawn(async () => {
+        clients[i] = scope.Spawn(() => {
             var c = new HttpClient();
-            HttpResponse r = await c.Get(url + "client" + Int32.ToString(idx));
+            HttpResponse r = c.Get(url + "client" + Int32.ToString(idx));
             Assert.Equal(200, r.StatusCode);
             Assert.Equal("echo:/client" + Int32.ToString(idx), r.BodyAsString());
         });
     }
-    await Task.WhenAll(clients);
+    Task.WhenAll(clients);
 
     server.Stop();
-    await srv;
+    srv.Wait();
 }
 
 [Test]
-async void test_serve_handles_sequential_calls() {
+void test_serve_handles_sequential_calls() {
     var server = new HttpServer();
     server.Bind("127.0.0.1", 0);
     int port = server.LocalPort();
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     using var scope = Task.Scope();
-    Task srv = scope.Spawn(async () => {
-        await server.Serve(async (HttpServerContext ctx) => {
-            await ctx.SendText(200, "ok");
+    Task srv = scope.Spawn(() => {
+        server.Serve((HttpServerContext ctx) => {
+            ctx.SendText(200, "ok");
         });
     });
 
     var c1 = new HttpClient();
-    Assert.Equal("ok", (await c1.Get(url)).BodyAsString());
+    Assert.Equal("ok", (c1.Get(url)).BodyAsString());
     var c2 = new HttpClient();
-    Assert.Equal("ok", (await c2.Get(url)).BodyAsString());
+    Assert.Equal("ok", (c2.Get(url)).BodyAsString());
     var c3 = new HttpClient();
-    Assert.Equal("ok", (await c3.Get(url)).BodyAsString());
+    Assert.Equal("ok", (c3.Get(url)).BodyAsString());
 
     server.Stop();
-    await srv;
+    srv.Wait();
 }

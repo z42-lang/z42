@@ -13,28 +13,28 @@ string _utf8_decode(byte[] bytes) {
 // ── Default-UTF8 write to MemoryStream ──────────────────────────────────
 
 [Test]
-async void test_default_utf8_write_string() {
+void test_default_utf8_write_string() {
     MemoryStream ms = new MemoryStream();
     StreamWriter w = new StreamWriter(ms);
-    await w.Write("hello");
+    w.Write("hello");
     w.Close();
     Assert.Equal("hello", _utf8_decode(ms.ToArray()));
 }
 
 [Test]
-async void test_default_utf8_write_multibyte() {
+void test_default_utf8_write_multibyte() {
     MemoryStream ms = new MemoryStream();
     StreamWriter w = new StreamWriter(ms);
-    await w.Write("héllo ✓");
+    w.Write("héllo ✓");
     w.Close();
     Assert.Equal("héllo ✓", _utf8_decode(ms.ToArray()));
 }
 
 [Test]
-async void test_explicit_encoding_arg() {
+void test_explicit_encoding_arg() {
     MemoryStream ms = new MemoryStream();
     StreamWriter w = new StreamWriter(ms, Encoding.GetUtf8());
-    await w.Write("explicit");
+    w.Write("explicit");
     w.Close();
     Assert.Equal("explicit", _utf8_decode(ms.ToArray()));
 }
@@ -42,12 +42,12 @@ async void test_explicit_encoding_arg() {
 // ── Multiple writes accumulate ──────────────────────────────────────────
 
 [Test]
-async void test_multiple_writes_concat() {
+void test_multiple_writes_concat() {
     MemoryStream ms = new MemoryStream();
     StreamWriter w = new StreamWriter(ms);
-    await w.Write("a");
-    await w.Write("bc");
-    await w.Write("d");
+    w.Write("a");
+    w.Write("bc");
+    w.Write("d");
     w.Close();
     Assert.Equal("abcd", _utf8_decode(ms.ToArray()));
 }
@@ -55,23 +55,23 @@ async void test_multiple_writes_concat() {
 // ── Write(char[], off, n) ───────────────────────────────────────────────
 
 [Test]
-async void test_write_chars_bulk() {
+void test_write_chars_bulk() {
     MemoryStream ms = new MemoryStream();
     StreamWriter w = new StreamWriter(ms);
     char[] cs = new char[3];
     cs[0] = 'X'; cs[1] = 'Y'; cs[2] = 'Z';
-    await w.Write(cs, 0, 3);
+    w.Write(cs, 0, 3);
     w.Close();
     Assert.Equal("XYZ", _utf8_decode(ms.ToArray()));
 }
 
 [Test]
-async void test_write_chars_slice() {
+void test_write_chars_slice() {
     MemoryStream ms = new MemoryStream();
     StreamWriter w = new StreamWriter(ms);
     char[] cs = new char[5];
     cs[0] = 'X'; cs[1] = 'a'; cs[2] = 'b'; cs[3] = 'c'; cs[4] = 'Y';
-    await w.Write(cs, 1, 3);  // "abc"
+    w.Write(cs, 1, 3);  // "abc"
     w.Close();
     Assert.Equal("abc", _utf8_decode(ms.ToArray()));
 }
@@ -79,31 +79,31 @@ async void test_write_chars_slice() {
 // ── WriteLine ───────────────────────────────────────────────────────────
 
 [Test]
-async void test_write_line_empty() {
+void test_write_line_empty() {
     MemoryStream ms = new MemoryStream();
     StreamWriter w = new StreamWriter(ms);
-    await w.WriteLine();
+    w.WriteLine();
     w.Close();
     Assert.Equal("\n", _utf8_decode(ms.ToArray()));
 }
 
 [Test]
-async void test_write_line_string() {
+void test_write_line_string() {
     MemoryStream ms = new MemoryStream();
     StreamWriter w = new StreamWriter(ms);
-    await w.WriteLine("first");
-    await w.WriteLine("second");
+    w.WriteLine("first");
+    w.WriteLine("second");
     w.Close();
     Assert.Equal("first\nsecond\n", _utf8_decode(ms.ToArray()));
 }
 
 [Test]
-async void test_mixed_write_and_writeline() {
+void test_mixed_write_and_writeline() {
     MemoryStream ms = new MemoryStream();
     StreamWriter w = new StreamWriter(ms);
-    await w.Write("prefix:");
-    await w.WriteLine(" body");
-    await w.Write("tail");
+    w.Write("prefix:");
+    w.WriteLine(" body");
+    w.Write("tail");
     w.Close();
     Assert.Equal("prefix: body\ntail", _utf8_decode(ms.ToArray()));
 }
@@ -111,34 +111,34 @@ async void test_mixed_write_and_writeline() {
 // ── Flush + Close lifecycle ─────────────────────────────────────────────
 
 [Test]
-async void test_flush_does_not_close() {
+void test_flush_does_not_close() {
     MemoryStream ms = new MemoryStream();
     StreamWriter w = new StreamWriter(ms);
-    await w.Write("a");
-    await w.Flush();
-    await w.Write("b");
+    w.Write("a");
+    w.Flush();
+    w.Write("b");
     w.Close();
     Assert.Equal("ab", _utf8_decode(ms.ToArray()));
 }
 
 [Test]
-async void test_close_idempotent() {
+void test_close_idempotent() {
     MemoryStream ms = new MemoryStream();
     StreamWriter w = new StreamWriter(ms);
-    await w.Write("x");
+    w.Write("x");
     w.Close();
     w.Close();
     w.Close();
 }
 
 [Test]
-async void test_write_after_close_throws() {
+void test_write_after_close_throws() {
     MemoryStream ms = new MemoryStream();
     StreamWriter w = new StreamWriter(ms);
     w.Close();
     bool threw = false;
     try {
-        await w.Write("x");
+        w.Write("x");
     } catch (InvalidOperationException e) {
         threw = true;
     }
@@ -146,12 +146,12 @@ async void test_write_after_close_throws() {
 }
 
 [Test]
-async void test_close_does_not_close_dest() {
+void test_close_does_not_close_dest() {
     // After StreamWriter.Close, the underlying MemoryStream is still
     // usable — we can read its accumulated bytes via ToArray.
     MemoryStream ms = new MemoryStream();
     StreamWriter w = new StreamWriter(ms);
-    await w.Write("alive");
+    w.Write("alive");
     w.Close();
     byte[] back = ms.ToArray();
     Assert.Equal("alive", _utf8_decode(back));
@@ -174,35 +174,35 @@ class LineCaptureStream : Stream {
 }
 
 [Test]
-async void write_line_passes_one_independent_buffer_per_call() {
+void write_line_passes_one_independent_buffer_per_call() {
     LineCaptureStream stream = new LineCaptureStream();
     StreamWriter writer = new StreamWriter(stream);
-    await writer.WriteLine("é中😀");
-    await writer.WriteLine("different");
+    writer.WriteLine("é中😀");
+    writer.WriteLine("different");
     Assert.Equal(2, stream.Calls);
     Assert.Equal("é中😀\n", _utf8_decode(stream.First));
     Assert.Equal("different\n", _utf8_decode(stream.Last));
 }
 
 [Test]
-async void write_line_preserves_null_and_empty_output() {
+void write_line_preserves_null_and_empty_output() {
     MemoryStream stream = new MemoryStream();
     StreamWriter writer = new StreamWriter(stream);
-    await writer.WriteLine(null);
-    await writer.WriteLine("");
-    await writer.WriteLine();
+    writer.WriteLine(null);
+    writer.WriteLine("");
+    writer.WriteLine();
     Assert.Equal("null\n\n\n", _utf8_decode(stream.ToArray()));
 }
 
 [Test]
-async void write_line_propagates_write_error_and_can_retry() {
+void write_line_propagates_write_error_and_can_retry() {
     LineCaptureStream stream = new LineCaptureStream();
     StreamWriter writer = new StreamWriter(stream);
     stream.Fail = true;
-    Assert.Throws("InvalidOperationException", () => sync writer.WriteLine("x"));
+    Assert.Throws("InvalidOperationException", () => writer.WriteLine("x"));
     Assert.Equal(1, stream.Calls);
     stream.Fail = false;
-    await writer.WriteLine("x");
+    writer.WriteLine("x");
     Assert.Equal(2, stream.Calls);
     Assert.Equal("x\n", _utf8_decode(stream.Last));
 }

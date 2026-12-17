@@ -8,7 +8,7 @@ z42 标准库的 `.z42` 源码 workspace（清单 `z42.workspace.toml`）。每�
 
 | 目录 | 职责与核心内容 |
 |---|---|
-| [`z42.core/`](z42.core/README.md) | 核心类型 + 隐式 prelude（Object / String / primitive / 集合三件套 / 异常 / 委托 / 反射 / 时间 / GC / `Assert` 及 io·net·threading native 语义层） |
+| [`z42.core/`](z42.core/README.md) | 核心类型 + 隐式 prelude（Object / String / primitive / 集合三件套 / 核心并发原语 `Std.Threading` / 异常 / 委托 / 反射 / 时间 / GC / `Assert` 及 io·net·threading native 语义层） |
 | [`z42.collections/`](z42.collections/README.md) | 次级集合：`Queue` / `Stack` / `LinkedList` / `SortedSet` / `PriorityQueue` |
 | [`z42.io/`](z42.io/README.md) | IO 应用层：`Stream` 家族 / `TextReader`·`TextWriter` / `Process` / `Ansi` / `Std.IO.Binary` |
 | [`z42.text/`](z42.text/README.md) | `StringBuilder` / `Levenshtein` / `Strings` |
@@ -18,7 +18,7 @@ z42 标准库的 `.z42` 源码 workspace（清单 `z42.workspace.toml`）。每�
 | [`z42.uri/`](z42.uri/README.md) · [`z42.regex/`](z42.regex/README.md) | URI 解析与编解码 / 回溯式正则 |
 | [`z42.cli/`](z42.cli/README.md) · [`z42.random/`](z42.random/README.md) · [`z42.numerics/`](z42.numerics/README.md) | 声明式 CLI 与 argv 解析 / PCG PRNG / `BigInt`·`Complex`·`Decimal` |
 | [`z42.crypto/`](z42.crypto/README.md) · [`z42.compression/`](z42.compression/README.md) | 密码学算法与 `SecureRandom` / 压缩（Gzip·Zlib·Zstd·Brotli·LZ4）与 Tar·Zip 归档 |
-| [`z42.net/`](z42.net/README.md) · [`z42.threading/`](z42.threading/README.md) · [`z42.diagnostics/`](z42.diagnostics/README.md) | TCP·UDP·DNS·TLS·HTTP·WebSocket / 线程与同步原语 / 日志与堆诊断 |
+| [`z42.net/`](z42.net/README.md) · [`z42.threading/`](z42.threading/README.md) · [`z42.diagnostics/`](z42.diagnostics/README.md) | TCP·UDP·DNS·TLS·HTTP·WebSocket / 定时器与高阶并发工具（`Timer`·`Once`·`CountdownEvent`·`Barrier`·`Parallel`） / 日志与堆诊断 |
 
 ## 基础用法
 

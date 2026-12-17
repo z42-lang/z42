@@ -13,7 +13,7 @@ static void _handshake(NetworkStream s) {
     byte[] buf = new byte[4096];
     int total = 0;
     while (true) {
-        int got = sync s.Read(buf, total, buf.Length - total);
+        int got = s.Read(buf, total, buf.Length - total);
         if (got == 0) break;
         total = total + got;
         if (total >= 4
@@ -27,7 +27,7 @@ static void _handshake(NetworkStream s) {
     string resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
         + "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
     byte[] rb = Utf8.GetBytes(resp);
-    sync s.Write(rb, 0, rb.Length);
+    s.Write(rb, 0, rb.Length);
 }
 
 static string _clFindKey(byte[] buf, int total) {
@@ -82,22 +82,22 @@ void test_send_after_close_throws() {
     string url = "ws://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         var s = peer.GetStream();
         _handshake(s);
         // Just keep socket open until client closes
         byte[] discard = new byte[256];
-        sync s.Read(discard, 0, 256);
+        s.Read(discard, 0, 256);
         peer.Dispose();
     });
 
     var ws = new WebSocketClient();
-    sync ws.Connect(url);
-    sync ws.Close(1000, "done");
+    ws.Connect(url);
+    ws.Close(1000, "done");
 
     bool threw = false;
     try {
-        sync ws.SendText("after-close");
+        ws.SendText("after-close");
     } catch (InvalidOperationException e) {
         threw = true;
     }
@@ -115,16 +115,16 @@ void test_dispose_is_idempotent() {
     string url = "ws://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         var s = peer.GetStream();
         _handshake(s);
         byte[] discard = new byte[256];
-        sync s.Read(discard, 0, 256);
+        s.Read(discard, 0, 256);
         peer.Dispose();
     });
 
     var ws = new WebSocketClient();
-    sync ws.Connect(url);
+    ws.Connect(url);
     ws.Dispose();
     ws.Dispose();   // must not throw
 
@@ -140,7 +140,7 @@ void test_server_initiated_close_received() {
     string url = "ws://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         var s = peer.GetStream();
         _handshake(s);
         // Send Close frame with code 1001 ("going away") + reason "bye"
@@ -149,16 +149,16 @@ void test_server_initiated_close_received() {
         payload[1] = (byte)(1001 & 0xFF);
         payload[2] = (byte)'b'; payload[3] = (byte)'y'; payload[4] = (byte)'e';
         byte[] f = _srvFrame(8, payload, 5);
-        sync s.Write(f, 0, f.Length);
+        s.Write(f, 0, f.Length);
         // Read client's echo close
         byte[] echo = new byte[64];
-        sync s.Read(echo, 0, 64);
+        s.Read(echo, 0, 64);
         peer.Dispose();
     });
 
     var ws = new WebSocketClient();
-    sync ws.Connect(url);
-    WebSocketMessage msg = sync ws.Receive();
+    ws.Connect(url);
+    WebSocketMessage msg = ws.Receive();
     Assert.True(msg.IsClose());
     Assert.Equal(1001, msg.CloseStatus());
     Assert.Equal("bye", msg.CloseReason());

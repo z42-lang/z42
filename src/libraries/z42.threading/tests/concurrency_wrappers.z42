@@ -1,0 +1,153 @@
+// requires-caps: threads
+namespace Z42ThreadingWrappersTests;
+
+using Std.Collections;
+using Std.Threading;
+using Std.Harness;
+
+[Test]
+void test_once_executes_exactly_once_under_concurrency_and_retries_after_throw() {
+    var once = new Once();
+    Assert.False(once.IsCompleted);
+
+    var calls = new AtomicInt(0);
+    bool threw = false;
+    try {
+        once.Do(() => {
+            calls.Increment();
+            throw new InvalidOperationException("init failed");
+        });
+    } catch (InvalidOperationException e) {
+        threw = e.Message == "init failed";
+    }
+    Assert.True(threw);
+    Assert.False(once.IsCompleted);
+    Assert.Equal(1, calls.Load());
+
+    var initCalls = new AtomicInt(0);
+    scope {
+        Task[] tasks = new Task[16];
+        for (int i = 0; i < tasks.Length; i = i + 1) {
+            tasks[i] = spawn {
+                once.Do(() => {
+                    Task.Delay(10);
+                    initCalls.Increment();
+                });
+            };
+        }
+        Task.WhenAll(tasks);
+    }
+    Assert.True(once.IsCompleted);
+    Assert.Equal(1, initCalls.Load());
+}
+
+[Test]
+void test_countdown_event_signals_waiters_and_respects_timeout() {
+    var cd = new CountdownEvent(3);
+    Assert.Equal(3, cd.CurrentCount);
+    Assert.False(cd.IsSet);
+    Assert.False(cd.Wait(15));
+
+    cd.Add(1);
+    Assert.Equal(4, cd.CurrentCount);
+
+    scope {
+        Task w1 = spawn { cd.Wait(); };
+        Task w2 = spawn { Assert.True(cd.Wait(2000)); };
+        spawn {
+            Task.Delay(10);
+            Assert.False(cd.Signal());
+            Assert.False(cd.Signal(2));
+            Assert.True(cd.Signal());
+        };
+        Task.WhenAll(w1, w2);
+    }
+    Assert.True(cd.IsSet);
+    Assert.Equal(0, cd.CurrentCount);
+    Assert.True(cd.Wait(0));
+
+    bool threw = false;
+    try { cd.Add(1); } catch (InvalidOperationException e) { threw = true; }
+    Assert.True(threw);
+}
+
+[Test]
+void test_barrier_synchronizes_multiple_phases_with_post_phase_action() {
+    var phaseChecks = new AtomicInt(0);
+    var work = new AtomicInt(0);
+    var barrier = new Barrier(4, () => {
+        int donePhases = phaseChecks.Increment();
+        Assert.Equal(donePhases * 4, work.Load());
+    });
+    Assert.Equal(4, barrier.ParticipantCount);
+    Assert.Equal(0L, barrier.CurrentPhaseNumber);
+
+    scope {
+        Task[] workers = new Task[4];
+        for (int i = 0; i < 4; i = i + 1) {
+            workers[i] = spawn {
+                work.Increment();
+                long p0 = barrier.SignalAndWait();
+                Assert.Equal(0L, p0);
+                Assert.True(work.Load() >= 4);
+                Assert.True(phaseChecks.Load() >= 1);
+
+                work.Increment();
+                long p1 = barrier.SignalAndWait();
+                Assert.Equal(1L, p1);
+                Assert.Equal(8, work.Load());
+                Assert.Equal(2, phaseChecks.Load());
+            };
+        }
+        Task.WhenAll(workers);
+    }
+    Assert.Equal(2L, barrier.CurrentPhaseNumber);
+    Assert.Equal(2, phaseChecks.Load());
+    Assert.Equal(8, work.Load());
+}
+
+[Test]
+void test_parallel_for_and_for_each_respect_max_concurrency_and_propagate_errors() {
+    var active = new AtomicInt(0);
+    var maxSeen = new AtomicInt(0);
+    int[] results = new int[32];
+
+    Parallel.For(0, 32, (int idx) => {
+        int cur = active.Increment();
+        int prev = maxSeen.Load();
+        while (cur > prev && maxSeen.CompareExchange(prev, cur) != prev) {
+            prev = maxSeen.Load();
+        }
+        try {
+            Task.Yield();
+            results[idx] = idx * idx;
+        } finally {
+            active.Decrement();
+        }
+    }, 4);
+
+    Assert.True(maxSeen.Load() <= 4);
+    for (int i = 0; i < 32; i = i + 1) {
+        Assert.Equal(i * i, results[i]);
+    }
+
+    var items = new List<int>();
+    for (int i = 1; i <= 10; i = i + 1) { items.Add(i); }
+    var sum = new AtomicInt(0);
+    Parallel.ForEach<int>(items, (int v) => {
+        Task.Yield();
+        sum.Add(v);
+    }, 3);
+    Assert.Equal(55, sum.Load());
+
+    bool caught = false;
+    try {
+        Parallel.For(0, 8, (int idx) => {
+            if (idx == 5) { throw new InvalidOperationException("parallel-boom"); }
+            Task.Yield();
+        }, 2);
+    } catch (InvalidOperationException e) {
+        caught = e.Message == "parallel-boom";
+    }
+    Assert.True(caught);
+}

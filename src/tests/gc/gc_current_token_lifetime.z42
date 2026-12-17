@@ -13,18 +13,18 @@ void SaveCurrent(CancellationToken[] saved, bool keepFirst) {
     else { saved[0] = second; }
 }
 
-async int CancelAfterChildExit(CancellationToken[] saved, bool keepFirst) {
+int CancelAfterChildExit(CancellationToken[] saved, bool keepFirst) {
     using var parent = Task.Supervise();
-    var child = parent.Spawn(async () => {
+    var child = parent.Spawn(() => {
         SaveCurrent(saved, keepFirst);
         return 1;
     });
-    int result = await child;
+    int result = child.Result();
     // Cancel after completion and GC while the parent scope still owns its edge.
     GC.ForceCollect();
     GC.ForceCollect();
     Assert.False(saved[0].IsCanceled);
-    await Task.Delay(1);
+    Task.Delay(1);
     parent.Cancel();
     Assert.True(saved[0].IsCanceled);
     return result;
@@ -32,9 +32,7 @@ async int CancelAfterChildExit(CancellationToken[] saved, bool keepFirst) {
 
 void CheckExport(bool keepFirst) {
     var saved = new CancellationToken[1];
-    Assert.Equal(1, Task.BlockOn(async () => {
-        return await CancelAfterChildExit(saved, keepFirst);
-    }));
+    Assert.Equal(1, CancelAfterChildExit(saved, keepFirst));
     GC.ForceCollect();
     GC.ForceCollect();
     Assert.True(saved[0].IsCanceled);

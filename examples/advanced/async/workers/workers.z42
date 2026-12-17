@@ -1,38 +1,39 @@
 using Std.IO;
 using Std.Threading;
 
-async int CountCharacters(string text) {
+int CountCharacters(string text) {
     return text.Length;
 }
 
-async int ReportCount(string text, Channel<int> entered, Channel<int> resume) {
-    await entered.Send(1);
-    await resume.Recv();
-    return await CountCharacters(text);
+int ReportCount(string text, Channel<int> entered, Channel<int> resume) {
+    entered.Send(1);
+    resume.Recv();
+    return CountCharacters(text);
 }
 
-async void RunConcurrent() {
+void RunConcurrent() {
     var entered = new Channel<int>();
     var resume = new Channel<int>();
 
-    using var scope = Task.Scope();
-    Task<int> taskA = scope.Spawn(ReportCount("hello", entered, resume));
-    await entered.Recv();
-    Console.WriteLine("A 已进入异步函数");
+    scope {
+        Task<int> taskA = spawn ReportCount("hello", entered, resume);
+        entered.Recv();
+        Console.WriteLine("A 已进入异步函数");
 
-    Task<int> taskB = scope.Spawn(ReportCount("z42", entered, resume));
-    await entered.Recv();
-    Console.WriteLine("B 已进入异步函数");
+        Task<int> taskB = spawn ReportCount("z42", entered, resume);
+        entered.Recv();
+        Console.WriteLine("B 已进入异步函数");
 
-    Console.WriteLine("两个异步调用都在进行中");
-    await resume.Send(1);
-    await resume.Send(1);
+        Console.WriteLine("两个异步调用都在进行中");
+        resume.Send(1);
+        resume.Send(1);
 
-    (countA, countB) = await Task.WhenAll(taskA, taskB);
-    Console.WriteLine($"A 完成：{countA} 个字符");
-    Console.WriteLine($"B 完成：{countB} 个字符");
+        (countA, countB) = Task.WhenAll(taskA, taskB);
+        Console.WriteLine($"A 完成：{countA} 个字符");
+        Console.WriteLine($"B 完成：{countB} 个字符");
+    }
 }
 
 void Main() {
-    sync RunConcurrent();
+    RunConcurrent();
 }

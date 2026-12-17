@@ -253,7 +253,7 @@ public sealed class Selector {
     ///
     /// 从伪随机起点轮询各分支。所有分支都未就绪时挂起当前任务，外层取消或超时时抛出对应异常。
     /// @throws InvalidOperationException 未注册任何分支时。
-    public async int Wait() {
+    public int Wait() {
         int n = this._arms.Count;
         if (n == 0) {
             throw new InvalidOperationException("Selector.Wait requires at least one registered arm.");
@@ -279,7 +279,7 @@ public sealed class Selector {
                     return hit;
                 }
                 long earliestTimer = this._earliestTimerDeadline();
-                await TaskNative.WaitSignals(mons, epochs, earliestTimer);
+                TaskNative.WaitSignals(mons, epochs, earliestTimer);
             } finally {
                 this._endRecvWaits(n);
             }

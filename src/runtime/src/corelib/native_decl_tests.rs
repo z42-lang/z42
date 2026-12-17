@@ -48,6 +48,10 @@ const UNDECLARED_ALLOWLIST: &[(&str, &str)] = &[
     // bind time and lowered to `__methodof("<declaring FQN>.<RegKey>")`, so the name never
     // appears in stdlib source — the same shape as `__box_prim`/`__box_struct`.
     ("__methodof", "compiler-emitted: add-method-reference"),
+    // Current MethodInfo.Invoke forwards suspension via __method_invoke_async.
+    // Remove this entry and the blocking builtin once supported seed z42.core packages
+    // no longer bind MethodInfo.Invoke to the old name.
+    ("__method_invoke", "bootstrap: blocking MethodInfo.Invoke in published seed SDKs"),
     // Emitted by the compiler for `fieldof(Type.Field)` / `propertyof(Type.Prop)`. The
     // member is resolved at bind time and lowered to `__fieldof("<declaring FQN>.<Name>")`
     // / `__propertyof("<declaring FQN>.<Name>")` — same shape as `__methodof`.
@@ -79,7 +83,6 @@ const UNDECLARED_ALLOWLIST: &[(&str, &str)] = &[
     ("__union_struct_read", "compiler-emitted: copy a union field of a struct into a frame slot"),
     ("__union_struct_write", "compiler-emitted: replace a union field of a struct"),
     ("__async_suspend", "compiler-emitted: await suspend barrier on direct async call"),
-    ("__await_task", "compiler-emitted: await suspend barrier on Task handle"),
     ("__sync_await", "compiler-emitted: sync bridge on direct async call"),
     ("__sync_task", "compiler-emitted: sync bridge on Task handle"),
     // 🪦 store-sync-values-in-heap 阶段 2 已落地：旧同步原语的 19 条豁免连同它们的

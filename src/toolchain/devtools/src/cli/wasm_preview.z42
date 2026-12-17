@@ -19,7 +19,7 @@ public static class WasmPreview {
             string authority = "127.0.0.1:" + server.LocalPort().ToString();
             string localAlias = "localhost:" + server.LocalPort().ToString();
             Console.WriteLine("Preview: http://" + authority + "/");
-            sync server.Serve(async (ctx) => await _respond(ctx, assets, authority, localAlias), 16);
+            server.Serve((ctx) => _respond(ctx, assets, authority, localAlias), 16);
             return 0;
         } catch (Exception error) {
             ConsoleError.WriteLine("z42d serve: " + error.Message);
@@ -75,15 +75,15 @@ public static class WasmPreview {
         return true;
     }
 
-    static async void _respond(HttpServerContext context, Dictionary<string, string> assets,
+    static void _respond(HttpServerContext context, Dictionary<string, string> assets,
                                string authority, string localAlias) {
         string host = context.Request.Headers.Get("Host");
-        if (host != authority && host != localAlias) { await context.SendStatus(400); return; }
+        if (host != authority && host != localAlias) { context.SendStatus(400); return; }
         string method = context.Request.Method;
         if (method != "GET" && method != "HEAD") {
             var errorHeaders = new HttpHeaders();
             errorHeaders.Set("Allow", "GET, HEAD");
-            await context.Send(new HttpResponse(405, "Method Not Allowed", errorHeaders, new byte[0]));
+            context.Send(new HttpResponse(405, "Method Not Allowed", errorHeaders, new byte[0]));
             return;
         }
         string route = context.Request.Url;
@@ -91,7 +91,7 @@ public static class WasmPreview {
         if (query >= 0) { route = route.Substring(0, query); }
         string file = assets[route];
         if (file == null || !File.Exists(file)) {
-            await context.SendStatus(404);
+            context.SendStatus(404);
             return;
         }
         var headers = new HttpHeaders();
@@ -105,7 +105,7 @@ public static class WasmPreview {
         byte[] body = new byte[0];
         if (method == "HEAD") { headers.Set("Content-Length", File.GetSize(file).ToString()); }
         else { body = File.ReadAllBytes(file); }
-        await context.Send(new HttpResponse(200, "OK", headers, body));
+        context.Send(new HttpResponse(200, "OK", headers, body));
     }
 
     static string _contentType(string file) {

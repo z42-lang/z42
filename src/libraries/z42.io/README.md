@@ -59,4 +59,4 @@ StreamReader 的分块、首结果与生命周期回归位于 `tests/stream_read
 - 设计 / 机制（实现内幕）：[标准库三层架构](../../../docs/internals/src/stdlib/architecture.md) · [包划分与 interop 归属](../../../docs/internals/src/stdlib/organization.md) · [API 准则](../../../docs/internals/src/stdlib/api-guidelines.md)
 
 ## 依赖关系
-`z42.core` + `z42.encoding`（`StreamReader/Writer` 的 `Encoding`）+ `z42.text`（`StringWriter` 用 `StringBuilder`）+ `z42.threading`（`FileStream` / 进程管道流经 `Task.RunBlocking` 与 `Cancellation` 卸载阻塞 I/O）。
+`z42.core`（含 `Std.Threading` 的 `Task.RunBlocking` 与 `Cancellation`）+ `z42.encoding`（`StreamReader/Writer` 的 `Encoding`）+ `z42.text`（`StringWriter` 用 `StringBuilder`）。

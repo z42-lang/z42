@@ -97,7 +97,7 @@ void test_callback_exception_does_not_kill_timer() {
         if (fires[0] == 1) {
             throw new Exception("first fire intentionally fails");
         }
-        if (fires[0] == 2) { sync resumed.Send(2); }
+        if (fires[0] == 2) { resumed.Send(2); }
     });
     // The first exception may trigger lazy loading and diagnostic formatting.
     // Wait for the next callback without reading the worker's mutable counter.
@@ -179,15 +179,15 @@ void test_callback_self_join_throws_and_external_join_completes() {
     Channel<int> ready = new Channel<int>(1);
     Channel<int> done = new Channel<int>(1);
     timer[0] = Timer.StartOnce(0, () => {
-        sync ready.Recv();
+        ready.Recv();
         try { timer[0].StopAndJoin(); }
         catch (ThreadException e) {
             caught[0] = e.Message == "cannot join the current thread";
         }
-        sync done.Send(1);
+        done.Send(1);
     });
-    sync ready.Send(1);
-    sync done.Recv();
+    ready.Send(1);
+    done.Recv();
     timer[0].StopAndJoin();
     Assert.True(caught[0]);
     Assert.False(timer[0].IsRunning());

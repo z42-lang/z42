@@ -102,7 +102,7 @@ internal sealed class TaskLocalSnap {
     }
 }
 
-/// 异步任务局部上下文槽位，随任务跨 `await` 与跨线程迁移自动保留，并由 `Spawn` 子任务写时复制继承。
+/// 任务局部上下文槽位，随任务跨挂起点与跨线程迁移自动保留，并由 `Spawn` 子任务写时复制继承。
 public sealed class TaskLocal<T> {
     private readonly long _key;
 

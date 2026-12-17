@@ -18,7 +18,7 @@ void test_server_construct_initial_not_bound() {
     var srv = new WebSocketServer();
     bool caught = false;
     try {
-        sync srv.Accept();
+        srv.Accept();
     } catch (InvalidOperationException e) {
         caught = true;
     }

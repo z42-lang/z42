@@ -69,7 +69,7 @@ public class _HttpBodyStream : Stream {
     /// 异步按构造模式解帧读至多 `count` 字节到 `buffer[offset..]`，返回实读数；流尾返回 0。
     ///
     /// 关闭后读抛 InvalidOperationException。定长或分块正文截断、非法分块抛 HttpProtocolException。
-    public override async int Read(byte[] buffer, int offset, int count) {
+    public override int Read(byte[] buffer, int offset, int count) {
         if (this._closed) {
             throw new InvalidOperationException("_HttpBodyStream: stream is closed");
         }
@@ -77,45 +77,45 @@ public class _HttpBodyStream : Stream {
         if (this._atEof) { return 0; }
         try {
             if (this._mode == _HttpBodyStream.MODE_LENGTH) {
-                return await this._readLength(buffer, offset, count);
+                return this._readLength(buffer, offset, count);
             }
             if (this._mode == _HttpBodyStream.MODE_CHUNKED) {
-                return await this._readChunked(buffer, offset, count);
+                return this._readChunked(buffer, offset, count);
             }
-            return await this._readUntilEof(buffer, offset, count);
+            return this._readUntilEof(buffer, offset, count);
         } catch (Exception e) {
             this.Close();
             throw e;
         }
     }
 
-    private async int _readLength(byte[] buffer, int offset, int count) {
+    private int _readLength(byte[] buffer, int offset, int count) {
         int want = count;
         if ((long)want > this._remaining) { want = (int)this._remaining; }
         if (want == 0) { this._atEof = true; return 0; }
-        int got = await this._fillFromBufferThenStream(buffer, offset, want);
+        int got = this._fillFromBufferThenStream(buffer, offset, want);
         if (got == 0) { throw new HttpProtocolException("unexpected EOF before Content-Length"); }
         this._remaining = this._remaining - (long)got;
         if (this._remaining == 0L) { this._atEof = true; }
         return got;
     }
 
-    private async int _readChunked(byte[] buffer, int offset, int count) {
+    private int _readChunked(byte[] buffer, int offset, int count) {
         while (true) {
             if (this._remaining > 0L) {
                 int want = count;
                 if ((long)want > this._remaining) { want = (int)this._remaining; }
-                int got = await this._fillFromBufferThenStream(buffer, offset, want);
+                int got = this._fillFromBufferThenStream(buffer, offset, want);
                 if (got == 0) { throw new HttpProtocolException("unexpected EOF in chunk payload"); }
                 this._remaining = this._remaining - (long)got;
                 if (this._remaining == 0L) {
                     _LineReader lrTrail = (_LineReader)this._lr;
-                    await lrTrail.ReadChunkEnd();
+                    lrTrail.ReadChunkEnd();
                 }
                 return got;
             }
             _LineReader lr = (_LineReader)this._lr;
-            string sizeLine = await lr.ReadChunkLine();
+            string sizeLine = lr.ReadChunkLine();
             int semi = -1;
             int i = 0;
             while (i < sizeLine.Length) {
@@ -137,7 +137,7 @@ public class _HttpBodyStream : Stream {
             }
             if (size == 0) {
                 while (true) {
-                    if ((await lr.ReadChunkLine()).Length == 0) { break; }
+                    if ((lr.ReadChunkLine()).Length == 0) { break; }
                 }
                 this._atEof = true;
                 return 0;
@@ -146,18 +146,18 @@ public class _HttpBodyStream : Stream {
         }
     }
 
-    private async int _readUntilEof(byte[] buffer, int offset, int count) {
-        int got = await this._fillFromBufferThenStream(buffer, offset, count);
+    private int _readUntilEof(byte[] buffer, int offset, int count) {
+        int got = this._fillFromBufferThenStream(buffer, offset, count);
         if (got == 0) { this._atEof = true; }
         return got;
     }
 
     // 先排干 _LineReader 的预读缓冲，再从底层 socket 流读，最多 count 字节。
-    private async int _fillFromBufferThenStream(byte[] buffer, int offset, int count) {
+    private int _fillFromBufferThenStream(byte[] buffer, int offset, int count) {
         _LineReader lr = (_LineReader)this._lr;
         int filled = lr.DrainBuffered(buffer, offset, count);
         if (filled >= count) { return filled; }
-        int more = await this._stream.Read(buffer, offset + filled, count - filled);
+        int more = this._stream.Read(buffer, offset + filled, count - filled);
         return filled + more;
     }
 

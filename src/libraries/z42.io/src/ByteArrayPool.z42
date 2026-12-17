@@ -18,7 +18,7 @@ internal sealed class ByteArraySlot {
 /// finally { lease.Dispose(); }
 /// ```
 public sealed class ByteArrayPool {
-    private object _gate;
+    private Mutex<int> _gate;
     private ByteArraySlot[] _slots;
     private int _limit;
     private int _retained;
@@ -26,7 +26,7 @@ public sealed class ByteArrayPool {
     /// 设置非负的空闲字节总预算。零表示不保留。
     public ByteArrayPool(int maxRetainedBytes) {
         if (maxRetainedBytes < 0) { throw new ArgumentOutOfRangeException("maxRetainedBytes"); }
-        this._gate = MonitorNative.New();
+        this._gate = new Mutex<int>(0);
         this._limit = maxRetainedBytes;
         this._slots = new ByteArraySlot[11];
         for (int i = 0; i < this._slots.Length; i++) {
@@ -46,56 +46,53 @@ public sealed class ByteArrayPool {
             size = size * 2;
             index++;
         }
-        byte[] bytes = null;
-        MonitorNative.Enter(this._gate);
-        try {
-            bytes = this._slots[index].Buffer;
-            if (bytes != null) {
+        byte[] bytes = this._gate.Read((int s) => {
+            byte[] hit = this._slots[index].Buffer;
+            if (hit != null) {
                 this._slots[index].Buffer = null;
                 this._retained -= size;
             }
-        } finally { MonitorNative.Exit(this._gate); }
+            return hit;
+        });
         if (bytes == null) { bytes = new byte[size]; }
         return new ByteArrayLease(this, this._gate, index, bytes);
     }
 
     internal void Recycle(int index, byte[] bytes) {
-        MonitorNative.Enter(this._gate);
-        try {
+        this._gate.Lock((int s) => {
             if (this._slots[index].Buffer == null && bytes.Length <= this._limit - this._retained) {
                 this._slots[index].Buffer = bytes;
                 this._retained += bytes.Length;
             }
-        } finally { MonitorNative.Exit(this._gate); }
+            return s;
+        });
     }
 
     /// 返回当前空闲数组的字节容量总和。
     public int RetainedBytes() {
-        MonitorNative.Enter(this._gate);
-        try { return this._retained; }
-        finally { MonitorNative.Exit(this._gate); }
+        return this._gate.Read((int s) => this._retained);
     }
 
     /// 丢弃所有空闲数组。在租数组不受影响，后续归还仍可填充池。
     public void Trim() {
-        MonitorNative.Enter(this._gate);
-        try {
+        this._gate.Lock((int s) => {
             for (int i = 0; i < this._slots.Length; i++) {
                 this._slots[i].Buffer = null;
             }
             this._retained = 0;
-        } finally { MonitorNative.Exit(this._gate); }
+            return s;
+        });
     }
 }
 
 /// 字节数组的独占租约。不得并发使用数组和归还租约。
 public sealed class ByteArrayLease : IDisposable {
     private ByteArrayPool _owner;
-    private object _gate;
+    private Mutex<int> _gate;
     private int _index;
     private byte[] _bytes;
 
-    internal ByteArrayLease(ByteArrayPool owner, object gate, int index, byte[] bytes) {
+    internal ByteArrayLease(ByteArrayPool owner, Mutex<int> gate, int index, byte[] bytes) {
         this._owner = owner;
         this._gate = gate;
         this._index = index;
@@ -110,17 +107,15 @@ public sealed class ByteArrayLease : IDisposable {
 
     /// 首次归还清零整个数组，再按池预算决定是否保留。重复归还无操作。
     public void Dispose() {
-        ByteArrayPool owner = null;
-        byte[] bytes = null;
-        MonitorNative.Enter(this._gate);
-        try {
-            owner = this._owner;
-            bytes = this._bytes;
+        ByteArrayPool owner = this._owner;
+        byte[] bytes = this._gate.Read((int s) => {
+            byte[] b = this._bytes;
             this._owner = null;
             this._bytes = null;
-        } finally { MonitorNative.Exit(this._gate); }
+            return b;
+        });
         if (bytes == null) { return; }
         Array.Clear<byte>(bytes, 0, bytes.Length);
-        if (this._index >= 0) { owner.Recycle(this._index, bytes); }
+        if (this._index >= 0 && owner != null) { owner.Recycle(this._index, bytes); }
     }
 }

@@ -161,9 +161,19 @@ public sealed partial class ClassDescBuilder {
         var source = this._g.GenericTypeDecls.Get(bareDef) as GenericBodySrc;
         SemanticModel model = source == null ? null : source.Model;
         if (model != null) { this._declSyms = model.Symbols; }
-        StrMap subst = ClassDescBuilder._instSubstOf(cdef, instName);
-        IrClassDesc template = this._classDesc(cdef, HandlerRegistry.HasRecord(rawDef), null);
-        IrClassDesc desc = valueDesc == null ? this._instClassDescIn(instName, cdef, subst, template) : valueDesc;
+        ClassDecl descDecl = cdef;
+        if (cdef.IsPartial && this._g.PartialMerged != null && this._g.PartialMerged.ContainsKey(cdef.Name)) {
+            ClassDecl merged = this._g.PartialMerged.Get(cdef.Name) as ClassDecl;
+            if (merged != null && merged.Kind == cdef.Kind && merged.TypeParams.Count == cdef.TypeParams.Count) {
+                descDecl = merged;
+                if (this._g.PartialMerged.ContainsKey(CuCompile.PartialScopeKey(cdef.Name))) {
+                    this._declSyms = this._g.PartialMerged.Get(CuCompile.PartialScopeKey(cdef.Name)) as SymbolTable;
+                }
+            }
+        }
+        StrMap subst = ClassDescBuilder._instSubstOf(descDecl, instName);
+        IrClassDesc template = this._classDesc(descDecl, HandlerRegistry.HasRecord(rawDef), null);
+        IrClassDesc desc = valueDesc == null ? this._instClassDescIn(instName, descDecl, subst, template) : valueDesc;
         this._specializeStatics(instName, desc, template, subst, rawDef, model);
         this._declSyms = prevDecl;
         return desc;

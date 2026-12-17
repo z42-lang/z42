@@ -31,7 +31,7 @@ public class WebSocketConnection : IDisposable {
     public bool GetPermessageDeflate() { return this._permessageDeflate; }
 
     /// 异步发送 UTF-8 文本帧。
-    public async void SendText(string text) {
+    public void SendText(string text) {
         this._ensureOpen();
         byte[] payload = Utf8.GetBytes(text);
         byte[] frame;
@@ -41,12 +41,12 @@ public class WebSocketConnection : IDisposable {
         } else {
             frame = _FrameCodec.EncodeServerFrame(_FrameCodec.OpText, payload, payload.Length);
         }
-        await this._stream.Write(frame, 0, frame.Length);
-        await this._stream.Flush();
+        this._stream.Write(frame, 0, frame.Length);
+        this._stream.Flush();
     }
 
     /// 异步发送 `data[0..length]` 的二进制帧。
-    public async void SendBinary(byte[] data, int length) {
+    public void SendBinary(byte[] data, int length) {
         this._ensureOpen();
         byte[] frame;
         if (this._permessageDeflate) {
@@ -60,34 +60,34 @@ public class WebSocketConnection : IDisposable {
         } else {
             frame = _FrameCodec.EncodeServerFrame(_FrameCodec.OpBinary, data, length);
         }
-        await this._stream.Write(frame, 0, frame.Length);
-        await this._stream.Flush();
+        this._stream.Write(frame, 0, frame.Length);
+        this._stream.Flush();
     }
 
     /// 异步发送 ping 控制帧（payload 需 ≤ 125 字节，RFC §5.5）。
-    public async void SendPing(byte[] payload, int length) {
+    public void SendPing(byte[] payload, int length) {
         this._ensureOpen();
         if (length > 125) {
             throw new WebSocketProtocolException(
                 "ping payload must be ≤ 125 bytes (got " + length.ToString() + ")");
         }
         byte[] frame = _FrameCodec.EncodeServerFrame(_FrameCodec.OpPing, payload, length);
-        await this._stream.Write(frame, 0, frame.Length);
-        await this._stream.Flush();
+        this._stream.Write(frame, 0, frame.Length);
+        this._stream.Flush();
     }
 
     /// 异步读下一个入站消息（自动解掩码客户端帧）；Ping 自动回 Pong，Close 切状态并返回 Close 消息。
-    public async WebSocketMessage Receive() {
-        return await this.Receive(2147483640);
+    public WebSocketMessage Receive() {
+        return this.Receive(2147483640);
     }
 
     /// 异步读下一个入站消息，并在分配前限制单帧的线上载荷长度（不含掩码）。
-    public async WebSocketMessage Receive(int maxFrameBytes) {
+    public WebSocketMessage Receive(int maxFrameBytes) {
         if (this._state == WebSocketState.Closed) {
             throw new InvalidOperationException("WebSocketConnection already closed");
         }
         while (true) {
-            _DecodedFrame f = await _FrameCodec._readFrame(this._stream, true, maxFrameBytes);
+            _DecodedFrame f = _FrameCodec._readFrame(this._stream, true, maxFrameBytes);
             if (!f.Fin) { throw new WebSocketProtocolException("fragmented messages unsupported"); }
             int op = f.Opcode;
             if (op == _FrameCodec.OpText || op == _FrameCodec.OpBinary) {
@@ -104,8 +104,8 @@ public class WebSocketConnection : IDisposable {
             }
             if (op == _FrameCodec.OpPing) {
                 byte[] pong = _FrameCodec.EncodeServerFrame(_FrameCodec.OpPong, f.Payload, f.Payload.Length);
-                await this._stream.Write(pong, 0, pong.Length);
-                await this._stream.Flush();
+                this._stream.Write(pong, 0, pong.Length);
+                this._stream.Flush();
                 continue;
             }
             if (op == _FrameCodec.OpPong) {
@@ -122,7 +122,7 @@ public class WebSocketConnection : IDisposable {
     }
 
     /// 异步发带状态码（如 1000 正常关闭）+ UTF-8 reason 的 Close 控制帧；之后本地视为已关闭。
-    public async void Close(int statusCode, string reason) {
+    public void Close(int statusCode, string reason) {
         if (this._state == WebSocketState.Closed) return;
         byte[] reasonBytes = Utf8.GetBytes(reason);
         byte[] payload = new byte[2 + reasonBytes.Length];
@@ -132,8 +132,8 @@ public class WebSocketConnection : IDisposable {
             Array.CopyRange(reasonBytes, 0, payload, 2, reasonBytes.Length);
         }
         byte[] frame = _FrameCodec.EncodeServerFrame(_FrameCodec.OpClose, payload, payload.Length);
-        await this._stream.Write(frame, 0, frame.Length);
-        await this._stream.Flush();
+        this._stream.Write(frame, 0, frame.Length);
+        this._stream.Flush();
         this._state = WebSocketState.Closed;
     }
 

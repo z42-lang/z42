@@ -3,8 +3,8 @@ namespace Std.Threading;
 
 /// 锁包着数据的互斥原语：被保护的值放在 Mutex<T> 内部，经 Lock / Read / Update 回调访问。
 ///
-/// 用于保护内存共享状态的短临界区，同步代码与异步函数均可直接调用；
-/// 不可重入，同线程/同任务重入抛 LockRecursionException。跨 `await` 串行门控请使用 `Semaphore(1, 1)`。
+/// 用于保护内存共享状态的短临界区；
+/// 不可重入，同线程/同任务重入抛 LockRecursionException。跨挂起点串行门控请使用 `Semaphore(1, 1)`。
 public class Mutex<T> {
     private object _mon;
     // 值存在普通字段 _value 里（对 GC 可见）；运行时只提供锁（MonitorNative），不存值。

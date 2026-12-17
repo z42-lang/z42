@@ -13,7 +13,7 @@ class Probe {
     public static CancellationToken[] Ring = new CancellationToken[100];
 }
 
-async int Unit() {
+int Unit() {
     if (Probe.Mode == 1) { return Cancellation.IsRequested ? 0 : 1; }
     if (Probe.Mode == 2 || Probe.Mode == 3) {
         var token = Cancellation.CurrentToken;
@@ -45,13 +45,13 @@ string RssKiB() {
     return "unavailable";
 }
 
-async int Run(string mode) {
+int Run(string mode) {
     int completed = 0;
     for (int batch = 1; batch <= 500; batch++) {
         {
             using var scope = Task.Scope();
             for (int i = 0; i < 1000; i++) {
-                completed += await scope.Spawn(Unit);
+                completed += scope.Spawn(Unit).Result();
             }
         }
         if (batch % 100 == 0) {
@@ -81,6 +81,6 @@ void Main() {
     else if (mode == "source") { Probe.Mode = 4; }
     else if (mode == "callback") { Probe.Mode = 5; }
     else if (mode != "plain") { throw new Exception("unknown mode " + mode); }
-    int completed = Task.BlockOn(async () => { return await Run(mode); });
+    int completed = Run(mode);
     if (completed != 500000) { throw new Exception("incomplete run"); }
 }

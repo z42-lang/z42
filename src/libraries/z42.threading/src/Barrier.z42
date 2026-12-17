@@ -1,0 +1,79 @@
+namespace Std.Threading;
+
+internal sealed class _BarrierState {
+    internal int Arrived;
+    internal long Phase;
+    internal TaskPromise<int> Gate;
+
+    internal _BarrierState() {
+        this.Arrived = 0;
+        this.Phase   = 0;
+        this.Gate    = new TaskPromise<int>();
+    }
+}
+
+internal sealed class _BarrierTicket {
+    internal readonly bool IsLast;
+    internal readonly long Phase;
+    internal readonly TaskPromise<int> Gate;
+
+    internal _BarrierTicket(bool isLast, long phase, TaskPromise<int> gate) {
+        this.IsLast = isLast;
+        this.Phase  = phase;
+        this.Gate   = gate;
+    }
+}
+
+/// 分阶段同步屏障：全部参与者到达后共同进入下一阶段，可选执行阶段收尾动作。
+public sealed class Barrier {
+    private readonly int _participants;
+    private readonly Action _postPhase;
+    private readonly Mutex<_BarrierState> _state;
+
+    /// 构造指定参与者数的屏障；`postPhaseAction` 可为 null，在每阶段全员到达后由最后到达者执行。
+    /// @throws ArgumentOutOfRangeException `participantCount < 1` 时。
+    public Barrier(int participantCount, Action postPhaseAction = null) {
+        if (participantCount < 1) {
+            throw new ArgumentOutOfRangeException("participantCount");
+        }
+        this._participants = participantCount;
+        this._postPhase    = postPhaseAction;
+        this._state        = new Mutex<_BarrierState>(new _BarrierState());
+    }
+
+    /// 每阶段需要会合的参与者总数。
+    public int ParticipantCount => this._participants;
+
+    /// 当前阶段编号（从 0 开始，每次全员会合后递增 1）。
+    public long CurrentPhaseNumber => this._state.Read((_BarrierState s) => s.Phase);
+
+    /// 宣告本参与者到达当前阶段并等待其余参与者齐聚，返回完成时的阶段编号。
+    public long SignalAndWait() {
+        _BarrierTicket ticket = this._state.Read((_BarrierState s) => {
+            s.Arrived = s.Arrived + 1;
+            long curPhase = s.Phase;
+            TaskPromise<int> curGate = s.Gate;
+            if (s.Arrived == this._participants) {
+                s.Arrived = 0;
+                s.Phase   = curPhase + 1;
+                s.Gate    = new TaskPromise<int>();
+                return new _BarrierTicket(true, curPhase, curGate);
+            }
+            return new _BarrierTicket(false, curPhase, curGate);
+        });
+        if (ticket.IsLast) {
+            if (this._postPhase != null) {
+                try {
+                    this._postPhase();
+                } catch (Exception e) {
+                    ticket.Gate.TrySetException(e);
+                    throw e;
+                }
+            }
+            ticket.Gate.TrySetResult(0);
+            return ticket.Phase;
+        }
+        ticket.Gate.Task.Wait();
+        return ticket.Phase;
+    }
+}

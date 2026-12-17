@@ -15,7 +15,7 @@ void test_malformed_url_throws_format() {
     var client = new HttpClient();
     bool threw = false;
     try {
-        sync client.Get("not-a-url");
+        client.Get("not-a-url");
     } catch (FormatException e) {
         threw = true;
     }
@@ -27,7 +27,7 @@ void test_unknown_scheme_throws_format() {
     var client = new HttpClient();
     bool threw = false;
     try {
-        sync client.Get("ftp://example.com");
+        client.Get("ftp://example.com");
     } catch (FormatException e) {
         threw = true;
     }

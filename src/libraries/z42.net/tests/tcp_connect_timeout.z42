@@ -13,13 +13,13 @@ void test_connect_within_timeout_succeeds() {
     int port = server.LocalPort();
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         peer.Dispose();
     });
 
     var c = new TcpClient();
     c.SetConnectTimeout(5000);
-    sync c.Connect("127.0.0.1", port);
+    c.Connect("127.0.0.1", port);
     Assert.Equal("127.0.0.1", c.RemoteHost());
     c.Dispose();
     srv.Join();
@@ -39,7 +39,7 @@ void test_connect_with_timeout_to_closed_port_throws() {
 
     bool threw = false;
     try {
-        sync c.Connect("127.0.0.1", 1);
+        c.Connect("127.0.0.1", 1);
     } catch (SocketException e) {
         threw = true;
     }
@@ -56,13 +56,13 @@ void test_set_connect_timeout_zero_equivalent_to_unset() {
     int port = server.LocalPort();
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         peer.Dispose();
     });
 
     var c = new TcpClient();
     c.SetConnectTimeout(0);
-    sync c.Connect("127.0.0.1", port);
+    c.Connect("127.0.0.1", port);
     c.Dispose();
     srv.Join();
     server.Stop();
@@ -79,12 +79,12 @@ void test_set_after_connect_applies_to_next_connect() {
     int port = server.LocalPort();
 
     Thread srv = Thread.Start(() => {
-        var p1 = sync server.AcceptTcpClient();
+        var p1 = server.AcceptTcpClient();
         p1.Dispose();
     });
 
     var c = new TcpClient();
-    sync c.Connect("127.0.0.1", port);
+    c.Connect("127.0.0.1", port);
     // Set after Connect — should not throw.
     c.SetConnectTimeout(1000);
     c.Dispose();

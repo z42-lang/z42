@@ -16,7 +16,7 @@ public class HttpClient : IDisposable {
     private bool      _autoDecompress;
     // 线程安全的多连接 TCP keep-alive 复用池（每 host:port 最多 4 条，总容量 16）。
     private bool         _keepAlive;
-    private object       _poolLock;
+    private Mutex<int>   _poolLock;
     private string[]     _poolKeys;
     private TcpClient[]  _poolClients;
     private int          _poolCount;
@@ -31,7 +31,7 @@ public class HttpClient : IDisposable {
         this._timeoutMs      = 0;
         this._autoDecompress = false;
         this._keepAlive      = false;
-        this._poolLock       = MonitorNative.New();
+        this._poolLock       = new Mutex<int>(0);
         this._poolCapacity   = 16;
         this._maxPerHost     = 4;
         this._poolKeys       = new string[this._poolCapacity];
@@ -55,8 +55,7 @@ public class HttpClient : IDisposable {
     public void Dispose() { this._closeAllPooled(); }
 
     private void _closeAllPooled() {
-        MonitorNative.Enter(this._poolLock);
-        try {
+        this._poolLock.Lock((int s) => {
             int i = 0;
             while (i < this._poolCount) {
                 TcpClient c = this._poolClients[i];
@@ -68,14 +67,12 @@ public class HttpClient : IDisposable {
                 i = i + 1;
             }
             this._poolCount = 0;
-        } finally {
-            MonitorNative.Exit(this._poolLock);
-        }
+            return s;
+        });
     }
 
     private TcpClient _takeFromPool(string key) {
-        MonitorNative.Enter(this._poolLock);
-        try {
+        return this._poolLock.Read((int s) => {
             int i = this._poolCount - 1;
             while (i >= 0) {
                 if (this._poolKeys[i] == key) {
@@ -93,14 +90,11 @@ public class HttpClient : IDisposable {
                 i = i - 1;
             }
             return null;
-        } finally {
-            MonitorNative.Exit(this._poolLock);
-        }
+        });
     }
 
     private void _returnToPool(string key, TcpClient client) {
-        MonitorNative.Enter(this._poolLock);
-        try {
+        this._poolLock.Lock((int s) => {
             int hostCount = 0;
             int oldestForHost = -1;
             int i = 0;
@@ -114,7 +108,7 @@ public class HttpClient : IDisposable {
             if (hostCount >= this._maxPerHost && oldestForHost >= 0) {
                 try { this._poolClients[oldestForHost].Dispose(); } catch (Exception e) { /* swallow */ }
                 this._poolClients[oldestForHost] = client;
-                return;
+                return s;
             }
             if (this._poolCount >= this._poolCapacity) {
                 try { this._poolClients[0].Dispose(); } catch (Exception e) { /* swallow */ }
@@ -129,9 +123,8 @@ public class HttpClient : IDisposable {
             this._poolKeys[this._poolCount]    = key;
             this._poolClients[this._poolCount] = client;
             this._poolCount = this._poolCount + 1;
-        } finally {
-            MonitorNative.Exit(this._poolLock);
-        }
+            return s;
+        });
     }
 
     /// 启用透明解压：发 `Accept-Encoding: gzip, br`，并把 gzip / brotli 响应体解进 `Body`。
@@ -180,34 +173,34 @@ public class HttpClient : IDisposable {
     }
 
     /// 异步便捷 GET。
-    public async HttpResponse Get(string url) {
+    public HttpResponse Get(string url) {
         var req = new HttpRequest(HttpMethod.Get, url);
-        return await this.Send(req);
+        return this.Send(req);
     }
 
     /// 异步便捷 POST（byte[] body + 显式 Content-Type）。
-    public async HttpResponse Post(string url, byte[] body, string contentType) {
+    public HttpResponse Post(string url, byte[] body, string contentType) {
         var req = new HttpRequest(HttpMethod.Post, url);
         req.SetHeader("Content-Type", contentType);
         req.SetBody(body);
-        return await this.Send(req);
+        return this.Send(req);
     }
 
     /// 异步便捷 POST（string body，UTF-8 编码 + 显式 Content-Type）。
-    public async HttpResponse PostString(string url, string body, string contentType) {
-        return await this.Post(url, Utf8.GetBytes(body), contentType);
+    public HttpResponse PostString(string url, string body, string contentType) {
+        return this.Post(url, Utf8.GetBytes(body), contentType);
     }
 
     /// 异步发送任意 `HttpRequest`，返回解析后的 `HttpResponse`。
     ///
     /// 设置了 `SetMaxRedirects(n > 0)` 时会自动跟随 3xx 至多 n 跳。
-    public async HttpResponse Send(HttpRequest request) {
+    public HttpResponse Send(HttpRequest request) {
         HttpRequest cur = request;
         int hops = 0;
         // 每次外层 Send 只做一次 Digest 401 重试；计数放这里避免并发调用互相覆盖。
         int digestAttempts = 0;
         while (true) {
-            HttpResponse resp = await this._sendOnce(cur);
+            HttpResponse resp = this._sendOnce(cur);
             // Digest 认证：在重定向逻辑之前处理 401 challenge。
             // 只尝试一次 —— 第二次 401 说明凭据错（或 realm/nonce 被拒），直接把 401 交给调用方。
             if (resp.StatusCode == 401
@@ -527,7 +520,7 @@ public class HttpClient : IDisposable {
     ///
     /// 流式连接不入池。返回前失败时释放连接；成功后由调用方关闭 BodyStream。
     /// 定长或分块正文截断时，BodyStream.Read 抛出 HttpProtocolException 并关闭连接。
-    public async HttpResponse SendStreaming(HttpRequest request) {
+    public HttpResponse SendStreaming(HttpRequest request) {
         HttpUrl url = HttpUrl.Parse(request.Url);
         if (!request.Headers.Contains("Host")) {
             request.Headers.Set("Host", HttpClient._hostHeaderFor(url));
@@ -548,7 +541,7 @@ public class HttpClient : IDisposable {
             if (url.Scheme == "https") {
                 var tls = new TlsClient();
                 owner = tls;
-                await tls.Connect(url.Host, url.Port, this._timeoutMs);
+                tls.Connect(url.Host, url.Port, this._timeoutMs);
                 if (this._timeoutMs > 0) {
                     tls.SetReadTimeout(this._timeoutMs);
                     tls.SetWriteTimeout(this._timeoutMs);
@@ -560,15 +553,15 @@ public class HttpClient : IDisposable {
                 if (this._timeoutMs > 0) {
                     tcp.SetConnectTimeout(this._timeoutMs);
                 }
-                await tcp.Connect(url.Host, url.Port);
+                tcp.Connect(url.Host, url.Port);
                 if (this._timeoutMs > 0) {
                     tcp.SetReadTimeout(this._timeoutMs);
                     tcp.SetWriteTimeout(this._timeoutMs);
                 }
                 stream = tcp.GetStream();
             }
-            await stream.Write(reqBytes, 0, reqBytes.Length);
-            _HttpResponseHead head = await HttpClient._readResponseHead(stream);
+            stream.Write(reqBytes, 0, reqBytes.Length);
+            _HttpResponseHead head = HttpClient._readResponseHead(stream);
             HttpResponse resp = new HttpResponse(head.StatusCode, head.ReasonPhrase, head.Headers, new byte[0]);
             if (request.Method == HttpMethod.Head || head.StatusCode == 304 || head.StatusCode == 204
                 || (head.StatusCode >= 100 && head.StatusCode < 200)) {
@@ -612,7 +605,7 @@ public class HttpClient : IDisposable {
 
     // 单次发送（不含重定向处理），供 Send 与测试使用。
     [Suppress("style.fnLinesHard", "77 body lines；拆分见 code-organization.md")]
-    private async HttpResponse _sendOnce(HttpRequest request) {
+    private HttpResponse _sendOnce(HttpRequest request) {
         HttpUrl url = HttpUrl.Parse(request.Url);
 
         // Inject required headers (don't clobber if user already set).
@@ -652,7 +645,7 @@ public class HttpClient : IDisposable {
 
         // https 走 TLS 传输；body 完全缓冲（与 TCP 路径一致），每次请求新开连接、用完即弃。
         if (url.Scheme == "https") {
-            return await this._sendOverTls(url, reqBytes);
+            return this._sendOverTls(url, reqBytes);
         }
 
         string poolKey = url.Host + ":" + Int32.ToString(url.Port);
@@ -672,7 +665,7 @@ public class HttpClient : IDisposable {
                 if (this._timeoutMs > 0) {
                     client.SetConnectTimeout(this._timeoutMs);
                 }
-                await client.Connect(url.Host, url.Port);
+                client.Connect(url.Host, url.Port);
                 fromPool = false;
             }
             if (this._timeoutMs > 0) {
@@ -681,8 +674,8 @@ public class HttpClient : IDisposable {
             }
             var stream = client.GetStream();
             try {
-                await stream.Write(reqBytes, 0, reqBytes.Length);
-                resp = await HttpClient._readResponse(stream);
+                stream.Write(reqBytes, 0, reqBytes.Length);
+                resp = HttpClient._readResponse(stream);
                 succeeded = true;
             } catch (Exception e) {
                 try { client.Dispose(); } catch (Exception e2) { /* swallow */ }
@@ -753,9 +746,9 @@ public class HttpClient : IDisposable {
     }
 
     // 缓冲式 https 发送：新开 TLS 连接、写序列化请求、读完整响应后释放连接。
-    private async HttpResponse _sendOverTls(HttpUrl url, byte[] reqBytes) {
+    private HttpResponse _sendOverTls(HttpUrl url, byte[] reqBytes) {
         var client = new TlsClient();
-        await client.Connect(url.Host, url.Port, this._timeoutMs);
+        client.Connect(url.Host, url.Port, this._timeoutMs);
         var resp = HttpClient._initialResp();
         try {
             if (this._timeoutMs > 0) {
@@ -763,8 +756,8 @@ public class HttpClient : IDisposable {
                 client.SetWriteTimeout(this._timeoutMs);
             }
             Stream stream = client.GetStream();
-            await stream.Write(reqBytes, 0, reqBytes.Length);
-            resp = await HttpClient._readResponse(stream);
+            stream.Write(reqBytes, 0, reqBytes.Length);
+            resp = HttpClient._readResponse(stream);
         } catch (Exception e) {
             try { client.Dispose(); } catch (Exception e2) { /* swallow */ }
             throw e;
@@ -832,9 +825,9 @@ public class HttpClient : IDisposable {
     // the head with the line-reader (which may have read-ahead bytes
     // belonging to the body — body readers must drain via DrainBuffered
     // before pulling from the stream directly).
-    static async _HttpResponseHead _readResponseHead(Stream stream) {
+    static _HttpResponseHead _readResponseHead(Stream stream) {
         _LineReader lr = new _LineReader(stream);
-        string statusLine = await lr.ReadLine();
+        string statusLine = lr.ReadLine();
         if (statusLine == null) {
             throw new HttpProtocolException("unexpected EOF reading status line");
         }
@@ -864,7 +857,7 @@ public class HttpClient : IDisposable {
         }
         var headers = new HttpHeaders();
         while (true) {
-            string line = await lr.ReadLine();
+            string line = lr.ReadLine();
             if (line == null) {
                 throw new HttpProtocolException("unexpected EOF in headers");
             }
@@ -880,14 +873,14 @@ public class HttpClient : IDisposable {
         return new _HttpResponseHead(statusCode, reason, headers, lr);
     }
 
-    static async HttpResponse _readResponse(Stream stream) {
-        _HttpResponseHead head = await HttpClient._readResponseHead(stream);
+    static HttpResponse _readResponse(Stream stream) {
+        _HttpResponseHead head = HttpClient._readResponseHead(stream);
         HttpHeaders headers = head.Headers;
         _LineReader lr = head.Reader;
         string te = headers.Get("Transfer-Encoding");
         byte[] body;
         if (te != null && te.ToLower() == "chunked") {
-            body = await HttpClient._readChunkedBody(stream, lr);
+            body = HttpClient._readChunkedBody(stream, lr);
         } else {
             string cl = headers.Get("Content-Length");
             if (cl != null) {
@@ -897,20 +890,20 @@ public class HttpClient : IDisposable {
                 } catch (Exception e) {
                     throw new HttpProtocolException("invalid Content-Length: '" + cl + "'");
                 }
-                body = await HttpClient._readExactly(stream, lr, len);
+                body = HttpClient._readExactly(stream, lr, len);
             } else {
-                body = await HttpClient._readToEnd(stream, lr);
+                body = HttpClient._readToEnd(stream, lr);
             }
         }
         return new HttpResponse(head.StatusCode, head.ReasonPhrase, headers, body);
     }
 
     // chunked body 解码：累进到一个可增长的 byte[]（z42 不支持 List<byte[]> 字段类型）。
-    static async byte[] _readChunkedBody(Stream stream, _LineReader lr) {
+    static byte[] _readChunkedBody(Stream stream, _LineReader lr) {
         byte[] body  = new byte[4096];
         int    used  = 0;
         while (true) {
-            string sizeLine = await lr.ReadLine();
+            string sizeLine = lr.ReadLine();
             if (sizeLine == null) {
                 throw new HttpProtocolException("unexpected EOF in chunked body");
             }
@@ -922,7 +915,7 @@ public class HttpClient : IDisposable {
             }
             if (size == 0) {
                 while (true) {
-                    string t = await lr.ReadLine();
+                    string t = lr.ReadLine();
                     if (t == null || t.Length == 0) break;
                 }
                 break;
@@ -934,10 +927,10 @@ public class HttpClient : IDisposable {
                 Array.CopyRange(body, 0, grown, 0, used);
                 body = grown;
             }
-            byte[] chunk = await HttpClient._readExactly(stream, lr, size);
+            byte[] chunk = HttpClient._readExactly(stream, lr, size);
             Array.CopyRange(chunk, 0, body, used, size);
             used = used + size;
-            await lr.ReadLine();
+            lr.ReadLine();
         }
         byte[] result = new byte[used];
         if (used > 0) { Array.CopyRange(body, 0, result, 0, used); }
@@ -945,11 +938,11 @@ public class HttpClient : IDisposable {
     }
 
     // 从 stream 精确读 n 字节（先取 lr 里已缓冲的字节）；过早 EOF 抛 HttpProtocolException。
-    static async byte[] _readExactly(Stream stream, _LineReader lr, int n) {
+    static byte[] _readExactly(Stream stream, _LineReader lr, int n) {
         byte[] buf = new byte[n];
         int filled = lr.DrainBuffered(buf, 0, n);
         while (filled < n) {
-            int got = await stream.Read(buf, filled, n - filled);
+            int got = stream.Read(buf, filled, n - filled);
             if (got == 0) {
                 throw new HttpProtocolException(
                     "unexpected EOF: needed " + Int32.ToString(n) + " bytes, got " + Int32.ToString(filled));
@@ -960,7 +953,7 @@ public class HttpClient : IDisposable {
     }
 
     // 读到 EOF —— 用于既无 Content-Length 也无 Transfer-Encoding 的响应。
-    static async byte[] _readToEnd(Stream stream, _LineReader lr) {
+    static byte[] _readToEnd(Stream stream, _LineReader lr) {
         byte[] buf = new byte[4096];
         int filled = lr.DrainBuffered(buf, 0, buf.Length);
         while (true) {
@@ -969,7 +962,7 @@ public class HttpClient : IDisposable {
                 Array.CopyRange(buf, 0, grown, 0, buf.Length);
                 buf = grown;
             }
-            int got = await stream.Read(buf, filled, buf.Length - filled);
+            int got = stream.Read(buf, filled, buf.Length - filled);
             if (got == 0) break;
             filled = filled + got;
         }
@@ -1098,15 +1091,15 @@ public class _LineReader {
     }
 
     /// 异步读一行（不含行尾 CRLF/LF）；EOF 无字节返回 null，空行返回空串。
-    public async string ReadLine() { return await this._readLine(false); }
+    public string ReadLine() { return this._readLine(false); }
 
     // 分块尺寸、正文分隔符和尾部字段都需要完整 CRLF。其他行读取仍沿用原来的宽松规则。
-    internal async string ReadChunkLine() { return await this._readLine(true); }
+    internal string ReadChunkLine() { return this._readLine(true); }
 
     // 数据后的分隔符固定为两个字节。首字节已非法时不能继续等对端换行。
-    internal async void ReadChunkEnd() {
+    internal void ReadChunkEnd() {
         for (int i = 0; i < 2; i++) {
-            if (this._bufStart >= this._bufEnd && !(await this._refill())) {
+            if (this._bufStart >= this._bufEnd && !(this._refill())) {
                 throw new HttpProtocolException("unexpected EOF after chunk payload");
             }
             int expected = i == 0 ? 13 : 10;
@@ -1117,12 +1110,12 @@ public class _LineReader {
         }
     }
 
-    private async string _readLine(bool chunk) {
+    private string _readLine(bool chunk) {
         this._lineLen = 0;
         bool any = false;
         while (true) {
             if (this._bufStart >= this._bufEnd) {
-                if (!(await this._refill())) {
+                if (!(this._refill())) {
                     if (chunk) { throw new HttpProtocolException("unexpected EOF in chunk framing"); }
                     if (!any) return null;
                     return this._finishLine();
@@ -1137,7 +1130,7 @@ public class _LineReader {
             }
             if (b == 13) {
                 if (this._bufStart >= this._bufEnd) {
-                    await this._refill();
+                    this._refill();
                 }
                 if (this._bufStart < this._bufEnd && (int)this._buf[this._bufStart] == 10) {
                     this._bufStart = this._bufStart + 1;
@@ -1169,9 +1162,9 @@ public class _LineReader {
         return toCopy;
     }
 
-    private async bool _refill() {
+    private bool _refill() {
         this._bufStart = 0;
-        int got = await this._stream.Read(this._buf, 0, this._buf.Length);
+        int got = this._stream.Read(this._buf, 0, this._buf.Length);
         this._bufEnd = got;
         return got > 0;
     }

@@ -50,7 +50,7 @@ xtask test stdlib z42.net    # 本库全部 [Test]（本机 loopback，无外网
 - `z42.core`：基础类型 / 异常基类与 `*Native` 非阻塞 / 反应器原语
 - `z42.io`：`Std.IO.Stream`（`NetworkStream` / `TlsStream` 继承）与 `BufferedStream`（WebSocket 缓冲握手与帧读写）
 - `z42.encoding` / `z42.random` / `z42.crypto`：WebSocket 握手（Base64 key、frame mask、Sha1 accept 校验）
-- `z42.threading`：`Cancellation`、`Task.Scope`、`Task.RunBlocking`、`Semaphore`
+- `z42.core`：含 `Std.Threading`（`Cancellation`、`Task.Scope`、`Task.RunBlocking`、`Semaphore`、`Mutex<T>`）
 - `z42.compression`：`HttpClient` 自动解压（Gzip / Brotli）
 
 native 后端：TCP / UDP / DNS op 走 z42.core 的 `TcpSocketNative` / `UdpSocketNative` /

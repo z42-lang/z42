@@ -35,7 +35,7 @@ public class ProcessOutputStream : Stream {
     // ── 读 ─────────────────────────────────────────────────────
 
     /// 异步读，直到至少一个字节或管道关闭（EOF 返回 0）。
-    public override async int Read(byte[] buffer, int offset, int count) {
+    public override int Read(byte[] buffer, int offset, int count) {
         if (this._closed) {
             throw new InvalidOperationException("ProcessOutputStream: stream is closed");
         }
@@ -46,7 +46,7 @@ public class ProcessOutputStream : Stream {
         Cancellation.ThrowIfRequested();
         ProcessHandle h = this._handle;
         int fd = this._fd;
-        return await Task.RunBlocking(() => {
+        return Task.RunBlocking(() => {
             if (fd == 1) { return h.ReadStdout(buffer, offset, count); }
             return h.ReadStderr(buffer, offset, count);
         });
