@@ -32,6 +32,21 @@ void test_implicit_query_matches_full_classification() {
 }
 
 [Test]
+void test_numeric_path_respects_enum_and_boxing_rules() {
+    var symbols = new SymbolTable();
+    var number = Z42ClassType.Builtin("Int32");
+    var color = Z42ClassType.Enum("Color");
+    var valueBase = new Z42ClassType("ValueType", false, "");
+    valueBase.Namespace = "Std";
+    Assert.Equal(ConvKind.ExplicitEnum, Conversion.Classify(color, number, symbols).Kind);
+    Assert.Equal(ConvKind.ExplicitEnum, Conversion.Classify(number, color, symbols).Kind);
+    Assert.Equal(ConvKind.Boxing, Conversion.Classify(number, valueBase, symbols).Kind);
+    Assert.Equal(ConvKind.Unboxing, Conversion.Classify(valueBase, number, symbols).Kind);
+    Assert.Equal(ConvKind.ImplicitNumeric, _kind("Int32", "long"));
+    Assert.Equal(ConvKind.ExplicitNumeric, _kind("Int64", "int"));
+}
+
+[Test]
 void test_numeric_widening_implicit() {
     Assert.Equal(ConvKind.ImplicitNumeric, _kind("int", "long"));    // int→long
     Assert.Equal(ConvKind.ImplicitNumeric, _kind("int", "double"));  // int→double（32<53 无损）
