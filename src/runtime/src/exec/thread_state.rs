@@ -282,17 +282,35 @@ impl ThreadExecState {
     /// Drain all thread-local runnable task IDs (`local_ready_queue` in FIFO order followed by
     /// the newest `runnext` slot) so no task is ever orphaned when a thread parks in native code,
     /// exits a driver, or drops.
-    pub(crate) fn drain_local_ready(&self, out: &mut Vec<u64>) {
-        if self.local_ready_count.load(Ordering::Relaxed) != 0 {
+    /// The owner releases the local queue lock before checking tasks or publishing work.
+    #[inline]
+    pub(crate) fn with_drained_local_ready<R>(&self, consume: impl FnOnce(&mut [u64]) -> R) -> R {
+        let count = self.local_ready_count();
+        let mut newest = self.take_local_runnext();
+        if count == 0 {
+            return consume(newest.as_mut_slice());
+        }
+        let len = count + usize::from(newest.is_some());
+        let mut inline = [0; 16];
+        let mut heap;
+        let batch = if len <= inline.len() {
+            &mut inline[..len]
+        } else {
+            heap = vec![0; len];
+            &mut heap[..]
+        };
+        {
             let mut q = self.local_ready_queue.lock();
-            if !q.is_empty() {
-                out.extend(q.drain(..));
-                self.local_ready_count.store(0, Ordering::Relaxed);
-            }
+            let (front, back) = q.as_slices();
+            batch[..front.len()].copy_from_slice(front);
+            batch[front.len()..count].copy_from_slice(back);
+            q.clear();
+            self.local_ready_count.store(0, Ordering::Relaxed);
         }
-        if let Some(id) = self.take_local_runnext() {
-            out.push(id);
+        if let Some(id) = newest {
+            batch[count] = id;
         }
+        consume(batch)
     }
 
     #[inline]

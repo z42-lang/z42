@@ -91,3 +91,97 @@ fn continuous_runnext_handoffs_leave_a_turn_for_older_local_work() {
     assert_eq!(ready.next(local), Some(2));
     assert_eq!(ready.next(local), Some(1));
 }
+
+#[test]
+fn batch_keeps_newest_survivor_and_counts_only_published_work() {
+    let ctx = VmContext::new();
+    let local = ctx.exec();
+    let ready = ReadyQueue::default();
+    local.enter_scheduler_driver();
+    for n in [2, 16, 17, 512] {
+        for id in 1..=n {
+            assert!(!ready.enqueue_local(local, id, true));
+        }
+        assert_eq!(ready.publish_local_batch(local, |id| id < n), n > 2);
+        assert_eq!(local.take_local_runnext(), Some(n - 1));
+        for id in 1..n - 1 {
+            assert_eq!(ready.pop_global(None), Some(id));
+        }
+        assert!(!ready.has_runnable_work());
+        assert!(!local.has_local_work());
+    }
+    ready.enqueue_local(local, 1, true);
+    ready.enqueue_local(local, 2, true);
+    assert!(!ready.publish_local_batch(local, |_| false));
+    assert!(!ready.flush_local(local));
+    assert!(!ready.has_runnable_work());
+    local.exit_scheduler_driver();
+}
+
+#[test]
+fn overflow_then_flush_preserves_fifo_and_the_last_handoff() {
+    let ctx = VmContext::new();
+    let local = ctx.exec();
+    let ready = ReadyQueue::default();
+    local.enter_scheduler_driver();
+    for id in 1..=513 {
+        assert_eq!(ready.enqueue_local(local, id, true), id == 513);
+    }
+    assert!(ready.flush_local(local));
+    assert!(!ready.flush_local(local));
+    for id in 1..=513 {
+        assert_eq!(ready.pop_global(None), Some(id));
+    }
+    assert!(!ready.has_runnable_work());
+    local.exit_scheduler_driver();
+}
+
+#[test]
+fn flush_preserves_wrapped_fifo_without_runnext() {
+    let ctx = VmContext::new();
+    let local = ctx.exec();
+    let ready = ReadyQueue::default();
+    for id in 1..=16 {
+        local.push_local_ready(id);
+    }
+    for id in 1..=12 {
+        assert_eq!(local.pop_local_ready(), Some(id));
+    }
+    for id in 17..=28 {
+        local.push_local_ready(id);
+    }
+    assert!(ready.flush_local(local));
+    assert_eq!(ready.drain(), (13..=28).collect::<Vec<_>>());
+    assert!(!local.has_local_work());
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_ready_batch() {
+    let ctx = VmContext::new();
+    let local = ctx.exec();
+    let ready = ReadyQueue::default();
+    local.enter_scheduler_driver();
+    for n in [1, 2, 8, 16, 17, 64, 513] {
+        let rounds = 1_048_576 / n;
+        let start = std::time::Instant::now();
+        for _ in 0..rounds {
+            for id in 1..=n {
+                ready.enqueue_local(local, id, true);
+            }
+            if n == 1 {
+                ready.flush_local(local);
+            } else {
+                ready.publish_local_batch(local, |_| true);
+                std::hint::black_box(local.take_local_runnext().unwrap());
+            }
+            let mut q = ready.shared.lock();
+            let count = q.len();
+            std::hint::black_box(q.as_slices());
+            q.clear();
+            ready.sub_hint(count);
+        }
+        println!("batch {n} {} ns", start.elapsed().as_nanos() / u128::from(rounds));
+    }
+    local.exit_scheduler_driver();
+}
