@@ -194,8 +194,8 @@ Bound 树 + `SemanticModel` → `IrModule`。逐个类方法与顶层函数交�
 ### 闭合联合集合的数组快照
 
 `List<U>`、`Queue<U>`、`Stack<U>` 在泛型容器里保存装箱的联合值，调用方的 `U[]` 使用具体的内联布局。
-`ExprEmitter._emitUnionSnapshot` 在接收者类型上解析计数入口和内部方法 `CopyToChecked(Array destination)`。
-两个入口都存在时，只求值一次接收者，读取数量，分配最终数组，再由集合按自身顺序填充。
+`ExprEmitter._emitUnionSnapshot` 复用 `ForeachProtocol.CountOf` 解析计数入口，并查找内部方法 `CopyToChecked(Array destination)`。
+原调用与两个入口均可静态绑定时，只求值一次接收者，读取数量，分配最终数组，再由集合按自身顺序填充。
 列表从头开始、环形队列从队首绕回、栈从栈顶倒序读取。
 
 填充时 `Array.SetValue` 校验装箱类型，复制当前分支的值并对引用执行写屏障。直接跨布局调用

@@ -160,9 +160,14 @@ public sealed partial class ExprEmitter {
     // order and uses checked stores to copy the boxes into the inline layout.
     private TypedReg _emitUnionSnapshot(BoundCall call, Z42Type elem) {
         var owner = (call.Receiver.Type() as Z42InstantiatedType).Def;
-        string countKey = owner.Fqn() == "Std.Collections.List" ? "get_Count" : "Count";
-        string count = this._ctx.ResolveSealedTarget(owner, countKey, 0, true);
-        string copy = this._ctx.ResolveSealedTarget(owner, "CopyToChecked", 1, true);
+        string member = ForeachProtocol.CountOf(owner.Methods, owner.Fields);
+        string countKey = member.StartsWith("m:") ? member.Substring(2) : "";
+        // Imported nonvirtual methods have a unique target even on open classes.
+        bool direct = countKey != "" && !this._ctx.ReceiverMethodIsVirtual(owner, call.MethodName)
+            && !this._ctx.ReceiverMethodIsVirtual(owner, countKey)
+            && !this._ctx.ReceiverMethodIsVirtual(owner, "CopyToChecked");
+        string count = direct ? this._ctx.ResolveSealedTarget(owner, countKey, 0, true) : "";
+        string copy = direct ? this._ctx.ResolveSealedTarget(owner, "CopyToChecked", 1, true) : "";
         if (count == "" || copy == "") {
             return this._inlineUnionSnapshot(this._call._emitCall(call), elem);
         }
