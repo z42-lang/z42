@@ -190,81 +190,59 @@ impl InterpFrame {
         Self::finish_heap(regs, need, frame_id, mta)
     }
 
+    /// Construct the frame at its execution address. Publish the inline length
+    /// only once every slot is initialized. Invalid arguments skip the callback.
     #[inline(always)]
-    pub(crate) fn from_regs(
+    pub(crate) fn with_regs<T>(
+        receiver: Option<AbiValue>,
         caller_regs: &[AbiValue],
         indices: &[u32],
         max_reg: u32,
         mta: AbiOpaqueSpan,
-    ) -> Result<Self, String> {
-        let need = indices.len().max(max_reg as usize);
-        if INLINE_REG_CAP > 0 && need <= INLINE_REG_CAP {
-            let mut frame = Self::new_inline_uninit(need, 0, mta);
-            for (dst_i, &idx) in indices.iter().enumerate() {
-                let Some(&val) = caller_regs.get(idx as usize) else {
-                    return Err(undefined_reg(idx));
-                };
-                frame.inline_regs[dst_i].write(val);
-            }
-            for slot in &mut frame.inline_regs[indices.len()..need] {
-                slot.write(AbiValue::NULL);
-            }
-            return Ok(frame);
-        }
-        let mut regs = acquire_reg_vec(need);
-        for &idx in indices {
-            let Some(&val) = caller_regs.get(idx as usize) else {
-                recycle_reg_vec(regs);
-                return Err(undefined_reg(idx));
-            };
-            regs.push(val);
-        }
-        Ok(Self::finish_heap(regs, need, 0, mta))
-    }
-
-    #[inline(always)]
-    pub(crate) fn from_receiver_regs(
-        receiver: AbiValue,
-        caller_regs: &[AbiValue],
-        indices: &[u32],
-        max_reg: u32,
-        mta: AbiOpaqueSpan,
-    ) -> Result<Self, String> {
-        let arg_count = indices.len() + 1;
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> Result<T, String> {
+        let offset = usize::from(receiver.is_some());
+        let arg_count = indices.len() + offset;
         let need = arg_count.max(max_reg as usize);
+        let mut frame = Self::new_inline_uninit(0, 0, mta);
         if INLINE_REG_CAP > 0 && need <= INLINE_REG_CAP {
-            let mut frame = Self::new_inline_uninit(need, 0, mta);
-            frame.inline_regs[0].write(receiver);
+            if let Some(value) = receiver {
+                frame.inline_regs[0].write(value);
+            }
             for (i, &idx) in indices.iter().enumerate() {
                 let Some(&val) = caller_regs.get(idx as usize) else {
                     return Err(undefined_reg(idx));
                 };
-                frame.inline_regs[i + 1].write(val);
+                frame.inline_regs[i + offset].write(val);
             }
             for slot in &mut frame.inline_regs[arg_count..need] {
                 slot.write(AbiValue::NULL);
             }
-            return Ok(frame);
+            frame.inline_len = need;
+        } else {
+            frame.heap_regs = acquire_reg_vec(need);
+            if let Some(value) = receiver {
+                frame.heap_regs.push(value);
+            }
+            for &idx in indices {
+                let Some(&val) = caller_regs.get(idx as usize) else {
+                    return Err(undefined_reg(idx));
+                };
+                frame.heap_regs.push(val);
+            }
+            frame.heap_regs.resize(need, AbiValue::NULL);
         }
-        let mut regs = acquire_reg_vec(need);
-        regs.push(receiver);
-        for &idx in indices {
-            let Some(&val) = caller_regs.get(idx as usize) else {
-                recycle_reg_vec(regs);
-                return Err(undefined_reg(idx));
-            };
-            regs.push(val);
-        }
-        Ok(Self::finish_heap(regs, need, 0, mta))
+        Ok(run(&mut frame))
     }
 
-    pub(crate) unsafe fn from_call_args(
+    pub(crate) unsafe fn with_call_args<T>(
         args: *const AbiCallArgs,
         max_reg: u32,
         mta: AbiOpaqueSpan,
-    ) -> Result<Self, String> {
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> Result<T, String> {
         if args.is_null() {
-            return Ok(Self::from_values(&[], max_reg, mta));
+            return Ok(run(&mut Self::from_values(&[], max_reg, mta)));
         }
         let a = unsafe { &*args };
         let values = if a.values_ptr.is_null() || a.values_len == 0 {
@@ -278,10 +256,10 @@ impl InterpFrame {
             unsafe { core::slice::from_raw_parts(a.indices_ptr, a.indices_len) }
         };
         match a.kind {
-            AbiCallArgsKind::Values => Ok(Self::from_values(values, max_reg, mta)),
-            AbiCallArgsKind::Registers => Self::from_regs(values, indices, max_reg, mta),
+            AbiCallArgsKind::Values => Ok(run(&mut Self::from_values(values, max_reg, mta))),
+            AbiCallArgsKind::Registers => Self::with_regs(None, values, indices, max_reg, mta, run),
             AbiCallArgsKind::Receiver => {
-                Self::from_receiver_regs(a.receiver, values, indices, max_reg, mta)
+                Self::with_regs(Some(a.receiver), values, indices, max_reg, mta, run)
             }
         }
     }

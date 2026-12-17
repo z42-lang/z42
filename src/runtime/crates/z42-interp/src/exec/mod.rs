@@ -39,14 +39,15 @@ pub(crate) unsafe fn invoke_entry(
         return AbiExecOutcome::INTERNAL_ERROR;
     };
     let ir = unsafe { plan.ir() };
-    let frame = match unsafe { InterpFrame::from_call_args(args, ir.max_reg, mta) } {
-        Ok(f) => f,
-        Err(msg) => {
-            unsafe { report_error(engine, thread, &msg) };
-            return AbiExecOutcome::INTERNAL_ERROR;
-        }
-    };
-    unsafe { exec_function_body(engine, thread, module, plan, frame, u32::MAX) }
+    unsafe {
+        InterpFrame::with_call_args(args, ir.max_reg, mta, |frame| {
+            exec_function_body(engine, thread, module, plan, frame, u32::MAX)
+        })
+    }
+    .unwrap_or_else(|msg| {
+        unsafe { report_error(engine, thread, &msg) };
+        AbiExecOutcome::INTERNAL_ERROR
+    })
 }
 
 /// Entry point called by Core's `BaselineEngineApi::resume_frame`.
@@ -168,14 +169,18 @@ pub(crate) unsafe fn exec_function_from_regs(
     caller_pc: u32,
 ) -> AbiExecOutcome {
     let ir = unsafe { plan.ir() };
-    let frame = match InterpFrame::from_regs(caller_regs, arg_indices, ir.max_reg, mta) {
-        Ok(f) => f,
-        Err(msg) => {
-            unsafe { report_error(engine, thread, &msg) };
-            return AbiExecOutcome::INTERNAL_ERROR;
-        }
-    };
-    unsafe { exec_function_body(engine, thread, module, plan, frame, caller_pc) }
+    InterpFrame::with_regs(
+        None,
+        caller_regs,
+        arg_indices,
+        ir.max_reg,
+        mta,
+        |frame| unsafe { exec_function_body(engine, thread, module, plan, frame, caller_pc) },
+    )
+    .unwrap_or_else(|msg| {
+        unsafe { report_error(engine, thread, &msg) };
+        AbiExecOutcome::INTERNAL_ERROR
+    })
 }
 
 /// Fast internal interp -> interp virtual/closure call with prepended receiver (zero Core FFI).
@@ -193,15 +198,18 @@ pub(crate) unsafe fn exec_function_from_receiver_regs(
     caller_pc: u32,
 ) -> AbiExecOutcome {
     let ir = unsafe { plan.ir() };
-    let frame =
-        match InterpFrame::from_receiver_regs(receiver, caller_regs, arg_indices, ir.max_reg, mta) {
-            Ok(f) => f,
-            Err(msg) => {
-                unsafe { report_error(engine, thread, &msg) };
-                return AbiExecOutcome::INTERNAL_ERROR;
-            }
-        };
-    unsafe { exec_function_body(engine, thread, module, plan, frame, caller_pc) }
+    InterpFrame::with_regs(
+        Some(receiver),
+        caller_regs,
+        arg_indices,
+        ir.max_reg,
+        mta,
+        |frame| unsafe { exec_function_body(engine, thread, module, plan, frame, caller_pc) },
+    )
+    .unwrap_or_else(|msg| {
+        unsafe { report_error(engine, thread, &msg) };
+        AbiExecOutcome::INTERNAL_ERROR
+    })
 }
 
 #[inline]
@@ -210,7 +218,7 @@ unsafe fn exec_function_body(
     thread: ThreadHandle,
     module: ModuleHandle,
     plan: &PreparedPlan,
-    mut frame: InterpFrame,
+    frame: &mut InterpFrame,
     caller_pc: u32,
 ) -> AbiExecOutcome {
     let ir = unsafe { plan.ir() };
@@ -219,12 +227,12 @@ unsafe fn exec_function_body(
     frame.sync_native_regs();
     // Entry copy-in of `ref` / `out` params BEFORE pushing callee frame so `RefKind::Stack`
     // resolves against the caller's stack depth.
-    if !unsafe { copy_in_ref_params(engine, thread, module, ir.param_count as usize, &mut frame) } {
+    if !unsafe { copy_in_ref_params(engine, thread, module, ir.param_count as usize, frame) } {
         return AbiExecOutcome::INTERNAL_ERROR;
     }
 
     let frame_guard = match unsafe {
-        FrameGuard::enter(&engine.services.frame, thread, plan.func, &mut frame, caller_pc)
+        FrameGuard::enter(&engine.services.frame, thread, plan.func, frame, caller_pc)
     } {
         Ok(g) => g,
         Err(()) => return AbiExecOutcome::INTERNAL_ERROR,
@@ -232,9 +240,9 @@ unsafe fn exec_function_body(
 
     unsafe { engine.services.check_safepoint(thread) };
     if frame_guard.dbg_active {
-        unsafe { execute_blocks::<true>(engine, thread, module, plan, &mut frame, 0, 0) }
+        unsafe { execute_blocks::<true>(engine, thread, module, plan, frame, 0, 0) }
     } else {
-        unsafe { execute_blocks::<false>(engine, thread, module, plan, &mut frame, 0, 0) }
+        unsafe { execute_blocks::<false>(engine, thread, module, plan, frame, 0, 0) }
     }
 }
 
