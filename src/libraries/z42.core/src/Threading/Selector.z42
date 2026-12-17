@@ -202,7 +202,7 @@ public sealed class SelectTimer {
         if (millis < 0) {
             throw new ArgumentOutOfRangeException("millis");
         }
-        long now = TaskNative.MonotonicNs();
+        long now = Task.MonotonicNs();
         this._deadlineNs = millis == 0 ? now : now + millis * 1000000L;
     }
 
@@ -212,7 +212,7 @@ public sealed class SelectTimer {
     }
 
     internal bool TryClaim() {
-        return this._deadlineNs > 0 && TaskNative.MonotonicNs() >= this._deadlineNs;
+        return this._deadlineNs > 0 && Task.MonotonicNs() >= this._deadlineNs;
     }
 }
 
@@ -297,7 +297,7 @@ public sealed class Selector {
         long[] epochs = this._epochs;
 
         while (true) {
-            TaskNative.CancelThrowIfRequested();
+            Cancellation.CheckRequested();
             int hit = this._tryClaimFair(n);
             if (hit >= 0) {
                 return hit;
@@ -310,7 +310,7 @@ public sealed class Selector {
                     return hit;
                 }
                 long earliestTimer = this._earliestTimerDeadline();
-                TaskNative.WaitSignals(mons, epochs, earliestTimer);
+                Selector._waitSignals(mons, epochs, earliestTimer);
             } finally {
                 this._endRecvWaits(n);
             }
@@ -339,7 +339,7 @@ public sealed class Selector {
             object m = this._arms[i].ArmMonitor();
             mons[i]   = m;
             // 快照最高位标记发送方向；同一通道的收发分支独立订阅。
-            long epoch = m != null ? MonitorNative.SignalEpoch(m) & 0x7FFFFFFFFFFFFFFFL : 0L;
+            long epoch = m != null ? Monitor.SignalEpoch(m) & 0x7FFFFFFFFFFFFFFFL : 0L;
             epochs[i] = this._arms[i].IsSend() ? epoch | 0x8000000000000000L : epoch;
             i = i + 1;
         }
@@ -353,7 +353,7 @@ public sealed class Selector {
         }
         if (Object.ReferenceEquals(this._firstGroup.Monitor, monitor)) { return this._firstGroup; }
         if (this._groups == null) { this._groups = new Dictionary<int, SelectRendezvous>(); }
-        int key = MonitorNative.IdentityHash(monitor);
+        int key = Monitor.IdentityHash(monitor);
         var head = this._groups[key];
         var group = head;
         while (group != null) {
@@ -391,4 +391,7 @@ public sealed class Selector {
         }
         return best;
     }
+
+    [Native("__task_wait_signals")]
+    private static extern int _waitSignals(object monitors, object epochs, long selectorDeadlineNs);
 }

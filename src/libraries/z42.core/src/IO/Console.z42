@@ -16,8 +16,8 @@ public static class Console {
 
     /// 从 stdin 读一行（去掉行尾的 `\n` / `\r`）。EOF 与空行都返回 ""。
     public static string ReadLine() {
-        TaskNative.CancelThrowIfRequested();
-        if (TaskNative.CancelLocalNode() == 0) {
+        Cancellation.CheckRequested();
+        if (Cancellation.LocalNode() == 0) {
             return Console._readLineNative();
         }
         return Task.RunBlocking(() => Console._readLineNative());
@@ -29,8 +29,8 @@ public static class Console {
     /// 从进程标准输入读取至多 maxCount 个原始字节。允许短读，正数请求返回空数组表示 EOF。
     /// @param maxCount 非负上限。零立即返回空数组，负数抛 ArgumentOutOfRangeException。
     public static byte[] ReadBytes(int maxCount) {
-        TaskNative.CancelThrowIfRequested();
-        if (TaskNative.CancelLocalNode() == 0) {
+        Cancellation.CheckRequested();
+        if (Cancellation.LocalNode() == 0) {
             return Console._readBytesNative(maxCount);
         }
         return Task.RunBlocking(() => Console._readBytesNative(maxCount));

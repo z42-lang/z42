@@ -15,7 +15,7 @@ public sealed class Semaphore {
         if (initialCount < 0) {
             throw new ArgumentOutOfRangeException("initialCount");
         }
-        this._mon = MonitorNative.New();
+        this._mon = Monitor.New();
         this._count = initialCount;
         this._maxCount = 2147483647;
     }
@@ -29,24 +29,24 @@ public sealed class Semaphore {
         if (maxCount < 1 || initialCount > maxCount) {
             throw new ArgumentOutOfRangeException("maxCount");
         }
-        this._mon = MonitorNative.New();
+        this._mon = Monitor.New();
         this._count = initialCount;
         this._maxCount = maxCount;
     }
 
     /// 查询当前可用许可数的瞬时快照。
     public int CurrentCount() {
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         try {
             return this._count;
         } finally {
-            MonitorNative.ExitUnchanged(this._mon);
+            Monitor.ExitUnchanged(this._mon);
         }
     }
 
     /// 非阻塞尝试获取一个许可；无可用许可时立即返回 false。
     public bool TryWait() {
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         bool ok = false;
         try {
             if (this._count > 0) {
@@ -54,21 +54,21 @@ public sealed class Semaphore {
                 ok = true;
             }
         } finally {
-            MonitorNative.ExitUnchanged(this._mon);
+            Monitor.ExitUnchanged(this._mon);
         }
         return ok;
     }
 
     /// 等待并获取一个许可；等待期间响应当前任务取消与外层超时。
     public void Wait() {
-        MonitorNative.EnterAsync(this._mon);
+        Monitor.EnterAsync(this._mon);
         try {
             while (this._count == 0) {
-                MonitorNative.WaitAsync(this._mon);
+                Monitor.WaitAsync(this._mon);
             }
             this._count = this._count - 1;
         } finally {
-            MonitorNative.ExitUnchanged(this._mon);
+            Monitor.ExitUnchanged(this._mon);
         }
     }
 
@@ -78,20 +78,20 @@ public sealed class Semaphore {
         if (timeoutMs < 0) {
             throw new ArgumentOutOfRangeException("timeoutMs");
         }
-        long deadline = timeoutMs == 0 ? 0L : TaskNative.MonotonicNs() + timeoutMs * 1000000L;
-        MonitorNative.EnterAsync(this._mon);
+        long deadline = timeoutMs == 0 ? 0L : Task.MonotonicNs() + timeoutMs * 1000000L;
+        Monitor.EnterAsync(this._mon);
         try {
             while (this._count == 0) {
                 if (timeoutMs == 0) { return false; }
-                long now = TaskNative.MonotonicNs();
+                long now = Task.MonotonicNs();
                 if (now >= deadline) { return false; }
                 long remMs = (deadline - now + 999999L) / 1000000L;
-                MonitorNative.WaitAsync(this._mon, remMs);
+                Monitor.WaitAsync(this._mon, remMs);
             }
             this._count = this._count - 1;
             return true;
         } finally {
-            MonitorNative.ExitUnchanged(this._mon);
+            Monitor.ExitUnchanged(this._mon);
         }
     }
 
@@ -116,7 +116,7 @@ public sealed class Semaphore {
         if (releaseCount < 1) {
             throw new ArgumentOutOfRangeException("releaseCount");
         }
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         bool updated = false;
         try {
             if (releaseCount > this._maxCount - this._count) {
@@ -126,11 +126,11 @@ public sealed class Semaphore {
             updated = true;
         } finally {
             if (!updated) {
-                MonitorNative.ExitUnchanged(this._mon);
+                Monitor.ExitUnchanged(this._mon);
             } else if (releaseCount == 1) {
-                MonitorNative.ExitOne(this._mon);
+                Monitor.ExitOne(this._mon);
             } else {
-                MonitorNative.Exit(this._mon);
+                Monitor.Exit(this._mon);
             }
         }
     }

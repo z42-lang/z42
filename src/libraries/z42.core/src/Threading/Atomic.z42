@@ -7,32 +7,32 @@ public sealed class AtomicInt {
 
     /// 以 `initial` 初始化原子整数。
     public AtomicInt(int initial = 0) {
-        this._handle = AtomicNative.New((long)initial);
+        this._handle = Interlocked.HandleNew((long)initial);
     }
 
     /// 原子读取当前值。
     public int Load() {
-        return (int)AtomicNative.Load(this._handle);
+        return (int)Interlocked.HandleLoad(this._handle);
     }
 
     /// 原子写入新值。
     public void Store(int value) {
-        AtomicNative.Store(this._handle, (long)value);
+        Interlocked.HandleStore(this._handle, (long)value);
     }
 
     /// 原子交换为 `value` 并返回旧值。
     public int Exchange(int value) {
-        return (int)AtomicNative.Exchange(this._handle, (long)value);
+        return (int)Interlocked.HandleExchange(this._handle, (long)value);
     }
 
     /// 原子比较并交换：当前值等于 `expected` 时写入 `desired`，返回操作前的旧值。
     public int CompareExchange(int expected, int desired) {
-        return (int)AtomicNative.CompareExchange(this._handle, (long)expected, (long)desired);
+        return (int)Interlocked.HandleCompareExchange(this._handle, (long)expected, (long)desired);
     }
 
     /// 原子加 `delta` 并返回加法后的新值。
     public int Add(int delta) {
-        return (int)(AtomicNative.FetchAdd(this._handle, (long)delta) + (long)delta);
+        return (int)(Interlocked.HandleFetchAdd(this._handle, (long)delta) + (long)delta);
     }
 
     /// 原子自增 1 并返回自增后的新值。
@@ -52,32 +52,32 @@ public sealed class AtomicLong {
 
     /// 以 `initial` 初始化原子长整数。
     public AtomicLong(long initial = 0L) {
-        this._handle = AtomicNative.New(initial);
+        this._handle = Interlocked.HandleNew(initial);
     }
 
     /// 原子读取当前值。
     public long Load() {
-        return AtomicNative.Load(this._handle);
+        return Interlocked.HandleLoad(this._handle);
     }
 
     /// 原子写入新值。
     public void Store(long value) {
-        AtomicNative.Store(this._handle, value);
+        Interlocked.HandleStore(this._handle, value);
     }
 
     /// 原子交换为 `value` 并返回旧值。
     public long Exchange(long value) {
-        return AtomicNative.Exchange(this._handle, value);
+        return Interlocked.HandleExchange(this._handle, value);
     }
 
     /// 原子比较并交换：当前值等于 `expected` 时写入 `desired`，返回操作前的旧值。
     public long CompareExchange(long expected, long desired) {
-        return AtomicNative.CompareExchange(this._handle, expected, desired);
+        return Interlocked.HandleCompareExchange(this._handle, expected, desired);
     }
 
     /// 原子加 `delta` 并返回加法后的新值。
     public long Add(long delta) {
-        return AtomicNative.FetchAdd(this._handle, delta) + delta;
+        return Interlocked.HandleFetchAdd(this._handle, delta) + delta;
     }
 
     /// 原子自增 1 并返回自增后的新值。
@@ -97,29 +97,29 @@ public sealed class AtomicBool {
 
     /// 以 `initial` 初始化原子布尔值。
     public AtomicBool(bool initial = false) {
-        this._handle = AtomicNative.New(initial ? 1L : 0L);
+        this._handle = Interlocked.HandleNew(initial ? 1L : 0L);
     }
 
     /// 原子读取当前值。
     public bool Load() {
-        return AtomicNative.Load(this._handle) != 0L;
+        return Interlocked.HandleLoad(this._handle) != 0L;
     }
 
     /// 原子写入新值。
     public void Store(bool value) {
-        AtomicNative.Store(this._handle, value ? 1L : 0L);
+        Interlocked.HandleStore(this._handle, value ? 1L : 0L);
     }
 
     /// 原子交换为 `value` 并返回旧值。
     public bool Exchange(bool value) {
-        return AtomicNative.Exchange(this._handle, value ? 1L : 0L) != 0L;
+        return Interlocked.HandleExchange(this._handle, value ? 1L : 0L) != 0L;
     }
 
     /// 原子比较并交换：当前等于 `expected` 时写入 `desired`，返回操作前的旧值。
     public bool CompareExchange(bool expected, bool desired) {
         long e = expected ? 1L : 0L;
         long d = desired ? 1L : 0L;
-        return AtomicNative.CompareExchange(this._handle, e, d) != 0L;
+        return Interlocked.HandleCompareExchange(this._handle, e, d) != 0L;
     }
 }
 
@@ -196,4 +196,22 @@ public static class Interlocked {
         if (location == null) { throw new ArgumentNullException("location"); }
         return location.CompareExchange(comparand, value);
     }
+
+    [Native("__atomic_new")]
+    internal static extern object HandleNew(long initial);
+
+    [Native("__atomic_load")]
+    internal static extern long HandleLoad(object atomic);
+
+    [Native("__atomic_store")]
+    internal static extern void HandleStore(object atomic, long value);
+
+    [Native("__atomic_exchange")]
+    internal static extern long HandleExchange(object atomic, long value);
+
+    [Native("__atomic_compare_exchange")]
+    internal static extern long HandleCompareExchange(object atomic, long expected, long desired);
+
+    [Native("__atomic_fetch_add")]
+    internal static extern long HandleFetchAdd(object atomic, long delta);
 }

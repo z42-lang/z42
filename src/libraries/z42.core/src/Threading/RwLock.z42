@@ -15,7 +15,7 @@ public class RwLock<T> {
 
     /// 用 initial 作为初始被保护值。
     public RwLock(T initial) {
-        this._mon = MonitorNative.New();
+        this._mon = Monitor.New();
         this._value = initial;
         this._readers = 0;
         this._writersWaiting = 0;
@@ -43,12 +43,12 @@ public class RwLock<T> {
 
     /// 独占获取（挡住所有读者和其他写者）：body 的返回值成为新的存储值。
     public void Write(Func<T, T> body) {
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         try {
             this._writersWaiting = this._writersWaiting + 1;
             try {
                 while (this._readers > 0) {
-                    MonitorNative.Wait(this._mon);
+                    Monitor.Wait(this._mon);
                 }
             } finally {
                 this._writersWaiting = this._writersWaiting - 1;
@@ -56,9 +56,9 @@ public class RwLock<T> {
             this._value = body(this._value);
         } finally {
             if (this._writersWaiting > 0) {
-                MonitorNative.ExitOne(this._mon);
+                Monitor.ExitOne(this._mon);
             } else {
-                MonitorNative.Exit(this._mon);
+                Monitor.Exit(this._mon);
             }
         }
     }
@@ -67,12 +67,12 @@ public class RwLock<T> {
     ///
     /// body 返回二元组 (新状态, 结果)，将 Item1 写回并返回 Item2；body 抛异常时不写回。
     public TResult Update<TResult>(Func<T, (T, TResult)> body) {
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         try {
             this._writersWaiting = this._writersWaiting + 1;
             try {
                 while (this._readers > 0) {
-                    MonitorNative.Wait(this._mon);
+                    Monitor.Wait(this._mon);
                 }
             } finally {
                 this._writersWaiting = this._writersWaiting - 1;
@@ -82,16 +82,16 @@ public class RwLock<T> {
             return result;
         } finally {
             if (this._writersWaiting > 0) {
-                MonitorNative.ExitOne(this._mon);
+                Monitor.ExitOne(this._mon);
             } else {
-                MonitorNative.Exit(this._mon);
+                Monitor.Exit(this._mon);
             }
         }
     }
 
     /// 非阻塞共享获取：拿不到就返回 false 且不调用 body；成功时 body 已跑完、读已释放，返回 true。
     public bool TryRead(Action<T> body) {
-        if (!MonitorNative.TryEnter(this._mon)) {
+        if (!Monitor.TryEnter(this._mon)) {
             return false;
         }
         bool ok = false;
@@ -103,7 +103,7 @@ public class RwLock<T> {
                 ok = true;
             }
         } finally {
-            MonitorNative.ExitUnchanged(this._mon);
+            Monitor.ExitUnchanged(this._mon);
         }
         if (!ok) {
             return false;
@@ -118,7 +118,7 @@ public class RwLock<T> {
 
     /// 非阻塞独占获取：有任何读者或写者占着就返回 false 且不调用 body；成功时返回 true，值已写回。
     public bool TryWrite(Func<T, T> body) {
-        if (!MonitorNative.TryEnter(this._mon)) {
+        if (!Monitor.TryEnter(this._mon)) {
             return false;
         }
         bool ok = false;
@@ -129,38 +129,38 @@ public class RwLock<T> {
             }
         } finally {
             if (ok) {
-                MonitorNative.Exit(this._mon);
+                Monitor.Exit(this._mon);
             } else {
-                MonitorNative.ExitUnchanged(this._mon);
+                Monitor.ExitUnchanged(this._mon);
             }
         }
         return ok;
     }
 
     private T _enterRead() {
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         try {
             while (this._writersWaiting > 0) {
-                MonitorNative.Wait(this._mon);
+                Monitor.Wait(this._mon);
             }
             this._readers = this._readers + 1;
             return this._value;
         } finally {
-            MonitorNative.ExitUnchanged(this._mon);
+            Monitor.ExitUnchanged(this._mon);
         }
     }
 
     private void _leaveRead() {
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         bool wakeWriter = false;
         try {
             this._readers = this._readers - 1;
             wakeWriter = this._readers == 0 && this._writersWaiting > 0;
         } finally {
             if (wakeWriter) {
-                MonitorNative.ExitOne(this._mon);
+                Monitor.ExitOne(this._mon);
             } else {
-                MonitorNative.ExitUnchanged(this._mon);
+                Monitor.ExitUnchanged(this._mon);
             }
         }
     }

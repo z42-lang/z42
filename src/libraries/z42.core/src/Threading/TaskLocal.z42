@@ -14,7 +14,7 @@ internal sealed class TaskLocalSnap {
     }
 
     internal static object CaptureForChild() {
-        object raw = TaskNative.GetLocals();
+        object raw = TaskLocalSnap.GetLocals();
         if (raw == null) { return null; }
         TaskLocalSnap snap = (TaskLocalSnap)raw;
         snap.Shared = true;
@@ -100,6 +100,15 @@ internal sealed class TaskLocalSnap {
         copy.Count = this.Count;
         return copy;
     }
+
+    [Native("__task_next_local_key")]
+    internal static extern long NextLocalKey();
+
+    [Native("__task_get_locals")]
+    internal static extern object GetLocals();
+
+    [Native("__task_set_locals")]
+    internal static extern void SetLocals(object snapshot);
 }
 
 /// 任务局部上下文槽位，随任务跨挂起点与跨线程迁移自动保留，并由 `Spawn` 子任务写时复制继承。
@@ -108,13 +117,13 @@ public sealed class TaskLocal<T> {
 
     /// 创建一个初始值为 `default(T)` 的独立 `TaskLocal<T>` 槽位。
     public TaskLocal() {
-        this._key = TaskNative.NextLocalKey();
+        this._key = TaskLocalSnap.NextLocalKey();
     }
 
     /// 读取或写入当前任务（或当前线程环境）在本槽位中的上下文值。
     public T Value {
         get {
-            object raw = TaskNative.GetLocals();
+            object raw = TaskLocalSnap.GetLocals();
             if (raw == null) { return default(T); }
             TaskLocalSnap snap = (TaskLocalSnap)raw;
             object found = null;
@@ -125,18 +134,18 @@ public sealed class TaskLocal<T> {
             return default(T);
         }
         set {
-            object raw = TaskNative.GetLocals();
+            object raw = TaskLocalSnap.GetLocals();
             TaskLocalSnap cur = raw == null ? null : (TaskLocalSnap)raw;
             TaskLocalSnap next = TaskLocalSnap.PutCow(cur, this._key, value);
             if ((object)next != raw) {
-                TaskNative.SetLocals(next);
+                TaskLocalSnap.SetLocals(next);
             }
         }
     }
 
     /// 在 `using` 作用域内临时将本槽位设为 `scopedValue`，离开作用域时仅恢复本槽位先前的值。
     public ScopeGuard With(T scopedValue) {
-        object raw = TaskNative.GetLocals();
+        object raw = TaskLocalSnap.GetLocals();
         object prevVal = null;
         bool hadPrev = raw != null && ((TaskLocalSnap)raw).TryGet(this._key, ref prevVal);
         this.Value = scopedValue;

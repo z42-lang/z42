@@ -14,8 +14,8 @@ using Std.Threading;
 public static class File {
     /// 整读为 `string`（严格 UTF-8）；在并发任务内自动卸载至阻塞池并响应取消。
     public static string ReadAllText(string path) {
-        TaskNative.CancelThrowIfRequested();
-        if (TaskNative.CancelLocalNode() == 0) {
+        Cancellation.CheckRequested();
+        if (Cancellation.LocalNode() == 0) {
             return File._readAllTextNative(path);
         }
         return Task.RunBlocking(() => File._readAllTextNative(path));
@@ -26,8 +26,8 @@ public static class File {
 
     /// 覆盖写；文件不存在则创建；在并发任务内自动卸载至阻塞池并响应取消。
     public static void WriteAllText(string path, string content) {
-        TaskNative.CancelThrowIfRequested();
-        if (TaskNative.CancelLocalNode() == 0) {
+        Cancellation.CheckRequested();
+        if (Cancellation.LocalNode() == 0) {
             File._writeAllTextNative(path, content);
             return;
         }
@@ -39,8 +39,8 @@ public static class File {
 
     /// 追加写；文件不存在则创建；在并发任务内自动卸载至阻塞池并响应取消。
     public static void AppendAllText(string path, string content) {
-        TaskNative.CancelThrowIfRequested();
-        if (TaskNative.CancelLocalNode() == 0) {
+        Cancellation.CheckRequested();
+        if (Cancellation.LocalNode() == 0) {
             File._appendAllTextNative(path, content);
             return;
         }
@@ -52,8 +52,8 @@ public static class File {
 
     /// 一次性读取整个文件为 byte 数组；在并发任务内自动卸载至阻塞池并响应取消。
     public static byte[] ReadAllBytes(string path) {
-        TaskNative.CancelThrowIfRequested();
-        if (TaskNative.CancelLocalNode() == 0) {
+        Cancellation.CheckRequested();
+        if (Cancellation.LocalNode() == 0) {
             return File._readAllBytesNative(path);
         }
         return Task.RunBlocking(() => File._readAllBytesNative(path));
@@ -64,8 +64,8 @@ public static class File {
 
     /// 一次性写入 byte 数组到文件（已存在则覆盖；不存在则创建）；在并发任务内自动卸载至阻塞池并响应取消。
     public static void WriteAllBytes(string path, byte[] data) {
-        TaskNative.CancelThrowIfRequested();
-        if (TaskNative.CancelLocalNode() == 0) {
+        Cancellation.CheckRequested();
+        if (Cancellation.LocalNode() == 0) {
             File._writeAllBytesNative(path, data);
             return;
         }
@@ -79,8 +79,8 @@ public static class File {
     // 实现：先写同目录 tmp 文件，fsync 落盘后 rename 覆盖。比普通写慢（多一次 fsync），
     // 仅关键配置文件使用。
     public static void WriteAllTextAtomic(string path, string content) {
-        TaskNative.CancelThrowIfRequested();
-        if (TaskNative.CancelLocalNode() == 0) {
+        Cancellation.CheckRequested();
+        if (Cancellation.LocalNode() == 0) {
             File._writeAllTextAtomicNative(path, content);
             return;
         }
@@ -92,8 +92,8 @@ public static class File {
 
     /// 原子写 byte 数组 —— 同 `WriteAllTextAtomic` 但二进制 payload。
     public static void WriteAllBytesAtomic(string path, byte[] data) {
-        TaskNative.CancelThrowIfRequested();
-        if (TaskNative.CancelLocalNode() == 0) {
+        Cancellation.CheckRequested();
+        if (Cancellation.LocalNode() == 0) {
             File._writeAllBytesAtomicNative(path, data);
             return;
         }

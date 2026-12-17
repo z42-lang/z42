@@ -61,7 +61,7 @@ public class Channel<T> {
     }
 
     private void _init(int cap, int slots) {
-        this._mon = MonitorNative.New();
+        this._mon = Monitor.New();
         this._buf = new T[slots];
         this._head = 0;
         this._count = 0;
@@ -75,21 +75,21 @@ public class Channel<T> {
 
     /// 当前队列中已入队、尚未取出的元素个数（瞬时快照）。
     public int Count() {
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         try {
             return this._count;
         } finally {
-            MonitorNative.ExitUnchanged(this._mon);
+            Monitor.ExitUnchanged(this._mon);
         }
     }
 
     /// 通道是否已调用 `Close()` 关闭（瞬时快照）。
     public bool IsClosed() {
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         try {
             return this._closed;
         } finally {
-            MonitorNative.ExitUnchanged(this._mon);
+            Monitor.ExitUnchanged(this._mon);
         }
     }
 
@@ -106,14 +106,14 @@ public class Channel<T> {
     /// 按容量形态发送 v；通道已关闭或等待期间被关闭抛 ChannelDisconnectedException。
     /// @throws ChannelDisconnectedException 通道已关闭或等待期间被关闭时。
     public void Send(T v) {
-        MonitorNative.EnterAsync(this._mon);
+        Monitor.EnterAsync(this._mon);
         bool signaled = false;
         try {
             if (this._closed) {
                 throw new ChannelDisconnectedException("channel closed");
             }
             while (this._isFull()) {
-                MonitorNative.WaitAsync(this._mon, -1, true);
+                Monitor.WaitAsync(this._mon, -1, true);
                 if (this._closed) {
                     throw new ChannelDisconnectedException("channel closed");
                 }
@@ -122,26 +122,26 @@ public class Channel<T> {
             signaled = true;
             if (this._cap == 0) {
                 // 会合通道：在释放锁等待接收者前主动唤醒一个等待中的接收者，避免双方互等死锁。
-                MonitorNative.Pulse(this._mon);
+                Monitor.Pulse(this._mon);
                 try {
                     while (this._taken < mine) {
                         if (this._closed) {
                             throw new ChannelDisconnectedException("channel closed");
                         }
-                        MonitorNative.WaitAsync(this._mon, -1, true);
+                        Monitor.WaitAsync(this._mon, -1, true);
                     }
                 } finally {
                     // WaitAsync 已在取消屏蔽下重新持锁。仅撤回尚未被接收的本次交接。
                     if (this._taken < mine) {
                         this._dequeue();
                         signaled = false;
-                        MonitorNative.PulseAll(this._mon);
+                        Monitor.PulseAll(this._mon);
                     }
                 }
             }
         } finally {
-            if (signaled) { MonitorNative.ExitOne(this._mon); }
-            else { MonitorNative.ExitUnchanged(this._mon); }
+            if (signaled) { Monitor.ExitOne(this._mon); }
+            else { Monitor.ExitUnchanged(this._mon); }
         }
     }
 
@@ -157,25 +157,25 @@ public class Channel<T> {
 
     // 会合时，等待确认的发送者可能排在等待空位者之后。
     private void _exitAfterReceive(bool got) {
-        if (!got) { MonitorNative.ExitUnchanged(this._mon); }
-        else if (this._cap == 0) { MonitorNative.Exit(this._mon); }
-        else { MonitorNative.ExitSender(this._mon); }
+        if (!got) { Monitor.ExitUnchanged(this._mon); }
+        else if (this._cap == 0) { Monitor.Exit(this._mon); }
+        else { Monitor.ExitSender(this._mon); }
     }
 
     internal (bool, T) _recvOrClosed() {
         T v = default(T);
         bool got = false;
-        MonitorNative.EnterAsync(this._mon);
+        Monitor.EnterAsync(this._mon);
         try {
             this._recvWaiting = this._recvWaiting + 1;
             try {
                 // 普通接收者进入条件等待时不会自动通知 Selector。持锁发信号后再释放锁等待。
                 if (this._sendSelectPending && this._count == 0 && !this._closed) {
                     this._sendSelectPending = false;
-                    MonitorNative.PulseAll(this._mon);
+                    Monitor.PulseAll(this._mon);
                 }
                 while (this._count == 0 && !this._closed) {
-                    MonitorNative.WaitAsync(this._mon);
+                    Monitor.WaitAsync(this._mon);
                 }
             } finally {
                 this._recvWaiting = this._recvWaiting - 1;
@@ -194,7 +194,7 @@ public class Channel<T> {
     public bool TryRecv(ref T value) {
         T got = default(T);
         bool ok = false;
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         try {
             if (this._count > 0) {
                 got = this._dequeue();
@@ -209,11 +209,11 @@ public class Channel<T> {
 
     /// 幂等关闭通道，不可撤销。已入队的值仍可取完；广播唤醒所有阻塞中的 Recv 和 Send。
     public void Close() {
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         try {
             this._closed = true;
         } finally {
-            MonitorNative.Exit(this._mon);
+            Monitor.Exit(this._mon);
         }
     }
 
@@ -224,7 +224,7 @@ public class Channel<T> {
 
     internal bool TrySelectSend(T v, SelectRendezvous waiting) {
         bool ok = false;
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         try {
             if (!this._closed && !this._isFull()) {
                 if (this._cap == 0) {
@@ -239,8 +239,8 @@ public class Channel<T> {
                 ok = true;
             }
         } finally {
-            if (ok) { MonitorNative.ExitOne(this._mon); }
-            else { MonitorNative.ExitUnchanged(this._mon); }
+            if (ok) { Monitor.ExitOne(this._mon); }
+            else { Monitor.ExitUnchanged(this._mon); }
         }
         return ok;
     }
@@ -249,28 +249,28 @@ public class Channel<T> {
 
     internal void BeginSelectRecvWait() {
         if (this._cap != 0) { return; }
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         try {
             this._recvWaiting = this._recvWaiting + 1;
         } finally {
-            MonitorNative.ExitSender(this._mon);
+            Monitor.ExitSender(this._mon);
         }
     }
 
     internal void EndSelectRecvWait() {
         if (this._cap != 0) { return; }
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         try {
             this._recvWaiting = this._recvWaiting - 1;
         } finally {
-            MonitorNative.ExitUnchanged(this._mon);
+            Monitor.ExitUnchanged(this._mon);
         }
     }
 
     internal int TrySelectRecv(ref T value) {
         int code = 0;
         T got = default(T);
-        MonitorNative.Enter(this._mon);
+        Monitor.Enter(this._mon);
         try {
             if (this._count > 0) {
                 got = this._dequeue();

@@ -18,7 +18,7 @@ internal sealed class CancelCallbackSub : IDisposable {
         if (this._disposed) { return; }
         this._disposed = true;
         if (this._nodeId > 0) {
-            TaskNative.CancelUnregisterCallback(this._nodeId, this._cbId);
+            Cancellation.UnregisterCallback(this._nodeId, this._cbId);
         }
         Cancellation.RemoveCallback(this._cbId);
     }
@@ -26,7 +26,7 @@ internal sealed class CancelCallbackSub : IDisposable {
 
 /// 当前任务与作用域的协作式取消查询、外部令牌绑定及清理屏蔽静态入口。
 public static class Cancellation {
-    private static readonly object                 _cbLock = MonitorNative.New();
+    private static readonly object                 _cbLock = Monitor.New();
     private static readonly Dictionary<long, Action> _cbs  = new Dictionary<long, Action>();
     private static long                            _nextCb = 1;
 
@@ -34,7 +34,7 @@ public static class Cancellation {
     public static bool IsRequested {
         get {
             Cancellation.DrainFiredCallbacks();
-            return TaskNative.CancelIsRequested();
+            return Cancellation._isRequested();
         }
     }
 
@@ -43,7 +43,7 @@ public static class Cancellation {
     /// 每次读取有效节点都会分配句柄。仅检查当前取消或超时状态时可用 IsRequested。
     public static CancellationToken CurrentToken {
         get {
-            long[] handle = TaskNative.CancelCurrentHandle();
+            long[] handle = Cancellation._currentHandle();
             if (handle == null) { return new CancellationToken(0); }
             return new CancellationToken(handle[0], handle);
         }
@@ -52,12 +52,12 @@ public static class Cancellation {
     /// 若当前上下文已取消或已超时（且不在取消屏蔽期内），立即抛出 `OperationCanceledException` 或 `TimeoutException`。
     public static void ThrowIfRequested() {
         Cancellation.DrainFiredCallbacks();
-        TaskNative.CancelThrowIfRequested();
+        Cancellation.CheckRequested();
     }
 
     /// 在 `using` 作用域内进入不可中断的取消屏蔽区，确保资源收尾不被外层取消或超时打断。
     public static ScopeGuard Shield() {
-        bool prev = TaskNative.CancelShieldEnter();
+        bool prev = Cancellation.ShieldEnter();
         return ScopeGuard.ForShield(prev);
     }
 
@@ -74,8 +74,8 @@ public static class Cancellation {
         if (srcNode <= 0) {
             return ScopeGuard.Noop();
         }
-        long prevNode  = TaskNative.CancelLocalNode();
-        long boundNode = TaskNative.CancelBindEnter(srcNode);
+        long prevNode  = Cancellation.LocalNode();
+        long boundNode = Cancellation._bindEnter(srcNode);
         GC.KeepAlive(token._owner);
         return ScopeGuard.ForCancelBind(prevNode, srcNode, boundNode);
     }
@@ -84,22 +84,22 @@ public static class Cancellation {
     /// @throws ArgumentNullException `onCancel` 为 null 时。
     public static IDisposable Register(Action onCancel) {
         if (onCancel == null) { throw new ArgumentNullException("onCancel"); }
-        if (TaskNative.CancelShieldEnter()) {
-            TaskNative.CancelShieldExit(true);
+        if (Cancellation.ShieldEnter()) {
+            Cancellation.ShieldExit(true);
             return new CancelCallbackSub(0, 0);
         }
-        TaskNative.CancelShieldExit(false);
+        Cancellation.ShieldExit(false);
 
-        long nodeId = TaskNative.CancelLocalNode();
+        long nodeId = Cancellation.LocalNode();
         if (nodeId <= 0) {
-            if (TaskNative.CancelIsRequested()) {
+            if (Cancellation._isRequested()) {
                 onCancel();
             }
             return new CancelCallbackSub(0, 0);
         }
 
         long cbId = Cancellation._storeCallback(onCancel);
-        if (!TaskNative.CancelRegisterCallback(nodeId, cbId)) {
+        if (!Cancellation._registerCallback(nodeId, cbId)) {
             Cancellation.RemoveCallback(cbId);
             onCancel();
             return new CancelCallbackSub(0, 0);
@@ -108,41 +108,41 @@ public static class Cancellation {
     }
 
     private static long _storeCallback(Action cb) {
-        MonitorNative.Enter(Cancellation._cbLock);
+        Monitor.Enter(Cancellation._cbLock);
         long id = 0;
         try {
             id = Cancellation._nextCb;
             Cancellation._nextCb = id + 1;
             Cancellation._cbs[id] = cb;
         } finally {
-            MonitorNative.Exit(Cancellation._cbLock);
+            Monitor.Exit(Cancellation._cbLock);
         }
         return id;
     }
 
     internal static void RemoveCallback(long cbId) {
         if (cbId <= 0) { return; }
-        MonitorNative.Enter(Cancellation._cbLock);
+        Monitor.Enter(Cancellation._cbLock);
         try {
             Cancellation._cbs.Remove(cbId);
         } finally {
-            MonitorNative.Exit(Cancellation._cbLock);
+            Monitor.Exit(Cancellation._cbLock);
         }
     }
 
     internal static void DrainFiredCallbacks() {
         while (true) {
-            long id = TaskNative.CancelPopFired();
+            long id = Cancellation._popFired();
             if (id <= 0) { return; }
             Action cb = null;
-            MonitorNative.Enter(Cancellation._cbLock);
+            Monitor.Enter(Cancellation._cbLock);
             try {
                 if (Cancellation._cbs.ContainsKey(id)) {
                     cb = Cancellation._cbs[id];
                     Cancellation._cbs.Remove(id);
                 }
             } finally {
-                MonitorNative.Exit(Cancellation._cbLock);
+                Monitor.Exit(Cancellation._cbLock);
             }
             if (cb != null) {
                 try {
@@ -154,6 +154,40 @@ public static class Cancellation {
             }
         }
     }
+
+    [Native("__cancel_current_handle")]
+    private static extern long[] _currentHandle();
+
+    [Native("__cancel_local_node")]
+    internal static extern long LocalNode();
+
+    [Native("__cancel_is_requested")]
+    private static extern bool _isRequested();
+
+    // 仅检查取消与超时。公开入口 ThrowIfRequested 还会先派发回调。
+    [Native("__cancel_throw_if_requested")]
+    internal static extern void CheckRequested();
+
+    [Native("__cancel_bind_enter")]
+    private static extern long _bindEnter(long sourceNodeId);
+
+    [Native("__cancel_bind_exit")]
+    internal static extern void BindExit(long prevNodeId, long sourceNodeId, long boundNodeId);
+
+    [Native("__cancel_register_cb")]
+    private static extern bool _registerCallback(long nodeId, long callbackId);
+
+    [Native("__cancel_unregister_cb")]
+    internal static extern void UnregisterCallback(long nodeId, long callbackId);
+
+    [Native("__cancel_pop_fired")]
+    private static extern long _popFired();
+
+    [Native("__cancel_shield_enter")]
+    internal static extern bool ShieldEnter();
+
+    [Native("__cancel_shield_exit")]
+    internal static extern void ShieldExit(bool prev);
 }
 
 /// 外部事件驱动的独立协作式取消信号源，可通过 `Cancellation.Bind` 接入任意任务子树。
@@ -162,13 +196,13 @@ public sealed class CancellationSource {
 
     /// 创建一个初始未取消的独立 `CancellationSource`。
     public CancellationSource() {
-        this._handle = TaskNative.CancelSourceOwned();
+        this._handle = CancellationSource._sourceOwned();
     }
 
     /// 该取消源是否已触发取消。
     public bool IsCanceled {
         get {
-            bool canceled = TaskNative.CancelNodeIsCanceled(this._handle[0]);
+            bool canceled = CancellationSource.NodeIsCanceled(this._handle[0]);
             GC.KeepAlive(this._handle);
             return canceled;
         }
@@ -179,7 +213,7 @@ public sealed class CancellationSource {
 
     /// 立即幂等触发取消，并向所有绑定到本取消源的任务子树级联广播。
     public void Cancel() {
-        TaskNative.CancelNodeCancel(this._handle[0]);
+        CancellationSource._nodeCancel(this._handle[0]);
         GC.KeepAlive(this._handle);
         Cancellation.DrainFiredCallbacks();
     }
@@ -190,12 +224,24 @@ public sealed class CancellationSource {
         if (millis < 0) {
             throw new ArgumentOutOfRangeException("millis");
         }
-        TaskNative.CancelNodeCancelAfter(this._handle[0], millis);
+        CancellationSource._nodeCancelAfter(this._handle[0], millis);
         GC.KeepAlive(this._handle);
         if (millis == 0) {
             Cancellation.DrainFiredCallbacks();
         }
     }
+
+    [Native("__cancel_source_owned")]
+    private static extern long[] _sourceOwned();
+
+    [Native("__cancel_node_is_canceled")]
+    internal static extern bool NodeIsCanceled(long nodeId);
+
+    [Native("__cancel_node_cancel")]
+    private static extern void _nodeCancel(long nodeId);
+
+    [Native("__cancel_node_cancel_after")]
+    private static extern void _nodeCancelAfter(long nodeId, long millis);
 }
 
 /// 传播协作式取消信号的轻量只读值令牌。
@@ -213,7 +259,7 @@ public struct CancellationToken {
     /// 关联的取消节点是否已触发取消（默认空令牌恒返回 false）。
     public bool IsCanceled {
         get {
-            bool canceled = this._nodeId > 0 && TaskNative.CancelNodeIsCanceled(this._nodeId);
+            bool canceled = this._nodeId > 0 && CancellationSource.NodeIsCanceled(this._nodeId);
             GC.KeepAlive(this._owner);
             return canceled;
         }

@@ -46,7 +46,7 @@ fn atomic_ref(h: &Value) -> Result<&Arc<AtomicI64>, BuiltinError> {
 fn not_an_atomic(h: &Value) -> BuiltinError {
     match h {
         Value::Null => BuiltinError::ArgumentNull("Value cannot be null. (Parameter 'atomic')".into()),
-        _ => BuiltinError::Argument("The object is not an atomic handle (AtomicNative.New). (Parameter 'atomic')".into()),
+        _ => BuiltinError::Argument("The object is not an atomic handle (Interlocked.HandleNew). (Parameter 'atomic')".into()),
     }
 }
 

@@ -443,7 +443,7 @@ JIT `jit_builtin` / `call_forward`），判定顺序：
 | `thread` | `Std.Threading.Thread` | `__thread_spawn`、`__thread_wait` |
 | `dir` | `Std.IO.Directory` 静态方法 | `__dir_enumerate` |
 | `tcp` / `udp` / `dns` | `Std.Net.Sockets` 的 TCP / UDP / 名字解析（TLS `__tls_*` 已迁至独立原生模块 `z42_crypto`） | `__tcp_connect`、`__udp_recv_into`、`__dns_lookup` |
-| `monitor` | 同步原语底座 `MonitorNative` | `__monitor_enter` |
+| `monitor` | 同步原语底座 `Monitor` | `__monitor_enter` |
 
 新领域 → 往这张表里加一行，再挑一个短单词。
 
@@ -457,11 +457,11 @@ JIT `jit_builtin` / `call_forward`），判定顺序：
 与实现一并删除。形状不变、只把抛出的异常换成更具体子类的可以原名迁（`__monitor_*`：`Std.Exception` →
 `LockRecursionException` / `SynchronizationLockException`）。
 
-**z42.core 里的 `[Native]` 包装同样不能改形状**：`ProcessNative` / `ThreadNative` 这类 core 静态类被别的包
-（`z42.io` / `z42.threading`）调用，而 z42.core 总按当前源预建、别的包可能还是种子带来的旧版——同一个 libs
+**z42.core 里的 `[Native]` 包装同样不能改形状**：`ProcessNative` 这类 core 静态类被别的包
+（例如 `z42.io`）调用，而 z42.core 总按当前源预建、别的包可能还是种子带来的旧版——同一个 libs
 目录里新 core + 旧 io。改旧方法的返回类型，还在调它的旧包就会按旧形状读返回值（比如把 `void` 当数组）。做法：
-core 里**加新方法**（`ThreadNative.Wait`、`ProcessNative.RunSync` / `Start`、`ChildProcessNative.*`、
-`TcpSocketNative` / `UdpSocketNative` / `TlsSocketNative` / `DnsNative.Resolve`），新的 z42.io / z42.threading /
+core 里**加新方法**（`ProcessNative.RunSync` / `Start`、`ChildProcessNative.*`、
+`TcpSocketNative` / `UdpSocketNative` / `TlsSocketNative` / `DnsNative.Resolve`），新的 z42.io /
 z42.net 改调新方法，旧方法与旧 builtin 一起挂债；种子不再声明旧名字后，core 侧旧声明与运行时旧表项、legacy
 实现一并删除。
 

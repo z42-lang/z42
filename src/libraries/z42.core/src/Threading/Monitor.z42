@@ -1,0 +1,74 @@
+// 监视器、条件等待和选择器通知。对应 src/runtime/src/corelib/core/monitor.rs。
+namespace Std.Threading;
+
+internal static class Monitor {
+    [Native("__obj_hash_code")]
+    internal static extern int IdentityHash(object monitor);
+
+    [Native("__monitor_new")]
+    internal static extern object New();
+
+    [Native("__monitor_enter")]
+    internal static extern void Enter(object monitor);
+
+    [Native("__monitor_try_enter")]
+    internal static extern bool TryEnter(object monitor);
+
+    [Native("__monitor_exit")]
+    internal static extern void Exit(object monitor);
+
+    [Native("__monitor_exit_one")]
+    internal static extern void ExitOne(object monitor);
+
+    [Native("__monitor_exit_sender")]
+    internal static extern void ExitSender(object monitor);
+
+    [Native("__monitor_wait_sender")]
+    private static extern bool WaitSender(object monitor);
+
+    [Native("__monitor_exit_unchanged")]
+    internal static extern void ExitUnchanged(object monitor);
+
+    [Native("__monitor_pulse")]
+    internal static extern void Pulse(object monitor);
+
+    [Native("__monitor_pulse_all")]
+    internal static extern void PulseAll(object monitor);
+
+    [Native("__monitor_try_enter_or_wait")]
+    private static extern bool TryEnterOrWait(object monitor);
+
+    [Native("__monitor_release_and_wait")]
+    private static extern bool ReleaseAndWait(object monitor, long timeoutMs);
+
+    internal static void EnterAsync(object monitor) {
+        while (!TryEnterOrWait(monitor)) {
+        }
+    }
+
+    internal static bool WaitAsync(object monitor, long timeoutMs = -1, bool sender = false) {
+        bool signaled = false;
+        try {
+            if (sender) { signaled = WaitSender(monitor); }
+            else { signaled = ReleaseAndWait(monitor, timeoutMs); }
+        } finally {
+            // 即使等待因取消而退出，也要先重新持锁，供调用方在 finally 中释放。
+            bool prev = Cancellation.ShieldEnter();
+            try {
+                EnterAsync(monitor);
+            } finally {
+                Cancellation.ShieldExit(prev);
+            }
+        }
+        return signaled;
+    }
+
+    [Native("__monitor_wait")]
+    internal static extern void Wait(object monitor);
+
+    [Native("__monitor_wait_for")]
+    internal static extern bool WaitFor(object monitor, long timeoutMs);
+
+    [Native("__monitor_signal_epoch")]
+    internal static extern long SignalEpoch(object monitor);
+}

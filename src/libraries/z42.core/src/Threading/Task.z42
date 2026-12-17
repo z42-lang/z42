@@ -15,25 +15,25 @@ public class Task {
     }
 
     /// 无副作用查询当前任务的生命周期状态。
-    public TaskStatus Status => (TaskStatus)TaskNative.Status(this._id);
+    public TaskStatus Status => (TaskStatus)Task.GetStatus(this._id);
 
     /// 任务是否已进入任一终态（`Succeeded`、`Faulted` 或 `Canceled`）。
-    public bool IsCompleted => TaskNative.Status(this._id) != 0;
+    public bool IsCompleted => Task.GetStatus(this._id) != 0;
 
     /// 任务是否已正常执行完成（`Succeeded`）。
-    public bool IsCompletedSuccessfully => TaskNative.Status(this._id) == 1;
+    public bool IsCompletedSuccessfully => Task.GetStatus(this._id) == 1;
 
     /// 任务是否因未捕获的非取消异常而失败（`Faulted`）；读取本属性不标记异常已接管。
-    public bool IsFaulted => TaskNative.Status(this._id) == 2;
+    public bool IsFaulted => Task.GetStatus(this._id) == 2;
 
     /// 任务是否因协作式取消而终止（`Canceled`）。
-    public bool IsCanceled => TaskNative.Status(this._id) == 3;
+    public bool IsCanceled => Task.GetStatus(this._id) == 3;
 
     /// 读取失败任务的异常对象并标记该异常已被显式接管（Observed）；未失败时返回 null。
     public Exception Exception {
         get {
-            if (TaskNative.Status(this._id) == 2) {
-                TaskNative.MarkObserved(this._id);
+            if (Task.GetStatus(this._id) == 2) {
+                Task.MarkObserved(this._id);
                 return this._exception;
             }
             return null;
@@ -42,13 +42,13 @@ public class Task {
 
     /// 仅向当前任务及其派生的后代子树发送协作式取消信号，不影响兄弟任务或父作用域。
     public void Cancel() {
-        TaskNative.Cancel(this._id);
+        Task._cancel(this._id);
         Cancellation.DrainFiredCallbacks();
     }
 
     /// 等待当前任务进入终态；若任务失败或被取消则重抛原始异常，并标记异常已被接管。
     public void Wait() {
-        TaskNative.AwaitTask(this);
+        Task.AwaitTask(this);
     }
 
     /// 创建一败即停（Fail-Fast）的结构化并发作用域：任一子任务抛出未处理异常即自动取消兄弟任务。
@@ -67,7 +67,7 @@ public class Task {
         if (millis < 0) {
             throw new ArgumentOutOfRangeException("millis");
         }
-        long prev = TaskNative.PushDeadline(millis);
+        long prev = Task._pushDeadline(millis);
         return ScopeGuard.ForDeadline(prev);
     }
 
@@ -77,18 +77,17 @@ public class Task {
         if (millis < 0) {
             throw new ArgumentOutOfRangeException("millis");
         }
-        TaskNative.Delay(millis);
+        Task._delay(millis);
     }
 
     /// 主动协作式让出当前执行时间片，允许调度队列中的就绪任务推进一拍。
-    public static void Yield() {
-        AsyncNative.Yield();
-    }
+    [Native("__async_yield")]
+    public static extern void Yield();
 
     /// 长计算循环的协作检查点。按载体预算定期探测就绪队列，存在其他可运行任务时让出。
     /// 调用方应在允许挂起、未持有同步锁的位置调用；取消检查仍由调用方控制。
     public static void YieldIfNeeded() {
-        if (TaskNative.ShouldYield()) { AsyncNative.Yield(); }
+        if (Task._shouldYield()) { Task.Yield(); }
     }
 
     /// 将同步阻塞函数卸载到独立工作线程执行并等待其返回值，不阻塞当前调度载体线程。
@@ -96,7 +95,7 @@ public class Task {
     public static T RunBlocking<T>(Func<T> work) {
         if (work == null) { throw new ArgumentNullException("work"); }
         Task<T> t = new Task<T>();
-        TaskNative.RunBlocking(t, work);
+        Task._runBlocking(t, work);
         return t.Result();
     }
 
@@ -105,7 +104,7 @@ public class Task {
     public static void RunBlocking(Action work) {
         if (work == null) { throw new ArgumentNullException("work"); }
         Task t = new Task();
-        TaskNative.RunBlocking(t, work);
+        Task._runBlocking(t, work);
         t.Wait();
     }
 
@@ -115,7 +114,7 @@ public class Task {
         if (daemon == null) { throw new ArgumentNullException("daemon"); }
         Task t = new Task();
         t._locals = TaskLocalSnap.CaptureForChild();
-        TaskNative.Detach(t, daemon);
+        Task._detach(t, daemon);
         return t;
     }
 
@@ -212,8 +211,8 @@ public class Task {
     public static void WhenAllSettled(Task a, Task b) {
         Task._requireNonNull(a, "a");
         Task._requireNonNull(b, "b");
-        Task._checkWaitCode(TaskNative.WaitSingleSettled(a));
-        Task._checkWaitCode(TaskNative.WaitSingleSettled(b));
+        Task._checkWaitCode(Task.WaitSingleSettled(a));
+        Task._checkWaitCode(Task.WaitSingleSettled(b));
     }
 
     /// 等待三个任务全部进入终态，不抛出子任务自身异常。
@@ -221,9 +220,9 @@ public class Task {
         Task._requireNonNull(a, "a");
         Task._requireNonNull(b, "b");
         Task._requireNonNull(c, "c");
-        Task._checkWaitCode(TaskNative.WaitSingleSettled(a));
-        Task._checkWaitCode(TaskNative.WaitSingleSettled(b));
-        Task._checkWaitCode(TaskNative.WaitSingleSettled(c));
+        Task._checkWaitCode(Task.WaitSingleSettled(a));
+        Task._checkWaitCode(Task.WaitSingleSettled(b));
+        Task._checkWaitCode(Task.WaitSingleSettled(c));
     }
 
     /// 等待一组任务全部进入终态；空数组立即返回，不抛出子任务自身异常。
@@ -231,7 +230,7 @@ public class Task {
         if (tasks == null) { throw new ArgumentNullException("tasks"); }
         Task._validateArrayNonNull(tasks);
         if (tasks.Length > 0) {
-            Task._checkAnyWaitCode(TaskNative.WaitAllSettled(tasks));
+            Task._checkAnyWaitCode(Task._waitAllSettled(tasks));
         }
     }
 
@@ -298,7 +297,7 @@ public class Task {
     public static void WhenAnySettled(Task a, Task b) {
         Task._requireNonNull(a, "a");
         Task._requireNonNull(b, "b");
-        Task._checkAnyWaitCode(TaskNative.WaitAnySettled(new Task[] { a, b }));
+        Task._checkAnyWaitCode(Task._waitAnySettled(new Task[] { a, b }));
     }
 
     /// 等待三个任务中任一进入终态即返回，不重抛子任务异常。
@@ -306,7 +305,7 @@ public class Task {
         Task._requireNonNull(a, "a");
         Task._requireNonNull(b, "b");
         Task._requireNonNull(c, "c");
-        Task._checkAnyWaitCode(TaskNative.WaitAnySettled(new Task[] { a, b, c }));
+        Task._checkAnyWaitCode(Task._waitAnySettled(new Task[] { a, b, c }));
     }
 
     /// 等待一组任务中任一进入终态即返回；空数组立即抛 `ArgumentException`。
@@ -316,7 +315,7 @@ public class Task {
             throw new ArgumentException("Task.WhenAnySettled requires at least one task.");
         }
         Task._validateArrayNonNull(tasks);
-        Task._checkAnyWaitCode(TaskNative.WaitAnySettled(tasks));
+        Task._checkAnyWaitCode(Task._waitAnySettled(tasks));
     }
 
     // ── WhenEach（按完成顺序流式产出结果）──────────────────────────────────
@@ -356,17 +355,17 @@ public class Task {
     internal static void _checkWaitCode(int w) {
         if (w == 2) { throw new OperationCanceledException(); }
         if (w == 3) { throw new TimeoutException("The operation has timed out."); }
-        TaskNative.CancelThrowIfRequested();
+        Cancellation.CheckRequested();
     }
 
     internal static void _checkAnyWaitCode(long w) {
         if (w == -2) { throw new OperationCanceledException(); }
         if (w == -3) { throw new TimeoutException("The operation has timed out."); }
-        TaskNative.CancelThrowIfRequested();
+        Cancellation.CheckRequested();
     }
 
     private static void _whenAllCore(Task[] tasks) {
-        long res = TaskNative.WaitAllOrFail(tasks);
+        long res = Task._waitAllOrFail(tasks);
         Task._checkAnyWaitCode(res);
         if (res >= 0) {
             tasks[(int)res].Wait();
@@ -374,7 +373,7 @@ public class Task {
     }
 
     private static int _whenAnyCore(Task[] tasks) {
-        long res = TaskNative.WaitAnySuccess(tasks);
+        long res = Task._waitAnySuccess(tasks);
         Task._checkAnyWaitCode(res);
         if (res >= 0) {
             Task._observeSettledFailures(tasks);
@@ -386,7 +385,7 @@ public class Task {
         while (i < n) {
             Exception ex = tasks[i].Exception;
             if (ex == null) {
-                TaskNative.MarkObserved(tasks[i]._id);
+                Task.MarkObserved(tasks[i]._id);
                 ex = new OperationCanceledException();
             }
             errs[i] = ex;
@@ -399,11 +398,62 @@ public class Task {
         int i = 0;
         while (i < tasks.Length) {
             if (tasks[i].IsFaulted) {
-                TaskNative.MarkObserved(tasks[i]._id);
+                Task.MarkObserved(tasks[i]._id);
             }
             i = i + 1;
         }
     }
+
+    [Native("__await_task")]
+    internal static extern object AwaitTask(object task);
+
+    [Native("__task_detach")]
+    private static extern long _detach(object task, object callable);
+
+    [Native("__task_status")]
+    internal static extern int GetStatus(long taskId);
+
+    [Native("__task_mark_observed")]
+    internal static extern void MarkObserved(long taskId);
+
+    [Native("__task_cancel")]
+    private static extern void _cancel(long taskId);
+
+    [Native("__task_wait_single_settled")]
+    internal static extern int WaitSingleSettled(object task);
+
+    [Native("__task_should_yield")]
+    private static extern bool _shouldYield();
+
+    [Native("__task_wait_any_settled")]
+    private static extern long _waitAnySettled(object tasks);
+
+    [Native("__task_wait_all_settled")]
+    private static extern long _waitAllSettled(object tasks);
+
+    [Native("__task_wait_all")]
+    private static extern long _waitAllOrFail(object tasks);
+
+    [Native("__task_wait_any_success")]
+    private static extern long _waitAnySuccess(object tasks);
+
+    [Native("__task_find_first_completed")]
+    private static extern long _findFirstCompleted(object tasks, bool successful);
+
+    [Native("__task_delay")]
+    private static extern void _delay(long millis);
+
+    [Native("__task_run_blocking")]
+    private static extern void _runBlocking(object task, object callable);
+
+    [Native("__task_push_deadline")]
+    private static extern long _pushDeadline(long millis);
+
+    [Native("__task_pop_deadline")]
+    internal static extern void PopDeadline(long prevDeadlineNs);
+
+    [Native("__task_monotonic_ns")]
+    internal static extern long MonotonicNs();
 }
 
 /// 表示一个产出类型为 `T` 的并发任务句柄。
@@ -412,21 +462,21 @@ public sealed class Task<T> : Task {
 
     /// 等待本任务完成并返回其结果值；若任务失败或被取消则重抛原始异常。
     public T Result() {
-        return (T)TaskNative.AwaitTask(this);
+        return (T)Task.AwaitTask(this);
     }
 
     /// 等待本任务完成，成功时返回结果，失败或被单独取消时返回 `fallback`。
     ///
     /// 读取失败结果会标记异常已接管。调用方上下文的取消或超时继续向外抛出。
     public T ResultOr(T fallback) {
-        int w = TaskNative.WaitSingleSettled(this);
+        int w = Task.WaitSingleSettled(this);
         if (w == 2) { throw new OperationCanceledException(); }
         if (w == 3) { throw new TimeoutException("The operation has timed out."); }
-        TaskNative.CancelThrowIfRequested();
-        if (TaskNative.Status(this._id) == 1) {
+        Cancellation.CheckRequested();
+        if (Task.GetStatus(this._id) == 1) {
             return this.Result();
         }
-        TaskNative.MarkObserved(this._id);
+        Task.MarkObserved(this._id);
         return fallback;
     }
 }
