@@ -4,7 +4,7 @@
 //   · **包级校验**（SymbolCollector）—— 扫全 CU，报 E0486 / E0485。
 //   · **per-CU 合成**（IrGen）—— 本 CU 有合法站点 ⇒ 发 `<ns>.$Module` 伪类型 + 其类型初始化器。
 //
-// 为什么校验在包级、合成在 CU 级：CU 是**并行**编译的（CompileCuTask / ParallelFor），
+// 为什么校验在包级、合成在 CU 级：CU 是**并行**编译的（CompileCuTask / Parallel.ForThreads），
 // per-CU 阶段看不到别的 CU ⇒ 「一个包至多一个」这条只能在包级判；而合成只看本 CU、
 // 是纯函数式的 ⇒ 可以留在并行段里。
 //

@@ -3,7 +3,7 @@
 // 嵌套引用叶子偏移平移 / 递归自含值字段环检测（ABI 见 design.md 子决策 #2）。
 namespace Z42cSemanticsLayoutTests;
 using Z42.IR;
-using Z42.Core;
+using Std.Threading;
 using Z42.Symbols;
 using Std.Harness;
 
@@ -344,7 +344,7 @@ void test_view_reads_base_and_computes_instantiation_locally() {
 }
 
 // 每个并行任务开一个视图，算**同一个**实例化；任何一个拿到空布局 / 错序号都记下来。
-sealed class SameInstTask : IParallelTask {
+sealed class SameInstTask {
     StructLayout _base;
     public int[] Bad;
     public SameInstTask(StructLayout b, int n) { this._base = b; this.Bad = new int[n]; }
@@ -362,7 +362,7 @@ void test_views_compute_same_instantiation_concurrently() {
     b.LayoutOf("P2");
     int n = 64;
     var t = new SameInstTask(b, n);
-    Z42.Core.ParallelFor.Run(n, 8, t);
+    Parallel.ForThreads(0, n, (int index) => { t.Run(index); }, 8);
     int bad = 0;
     int k = 0;
     while (k < n) { bad = bad + t.Bad[k]; k = k + 1; }

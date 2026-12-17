@@ -8,7 +8,7 @@
 - `Once`：并发安全的一次性初始化原语（`Do(Action)` / `IsCompleted`）。
 - `CountdownEvent`：倒计数同步事件（`Add` / `Signal` / `Wait` / `Wait(timeoutMs)`）。
 - `Barrier`：分阶段全员会合屏障（支持可选阶段收尾回调 `postPhaseAction`）。
-- `Parallel`：数据并行循环（`Parallel.For` / `Parallel.ForEach<T>`，基于 `Task.Scope()` 与 `Semaphore` 限流）。
+- `Parallel`：`For` 使用有界任务分块，`ForThreads` 使用调用线程和额外 OS 线程分块，`ForEach<T>` 对枚举流限流。
 
 定时器的失败日志由 `z42.core` 写入 stderr，并遵循 `Std.Diagnostics.Log` 设置的进程级阈值。核心并发原语与调度机制见
 [docs/internals/src/runtime/sync-primitives.md](../../../docs/internals/src/runtime/sync-primitives.md) 与 [docs/internals/src/runtime/concurrency.md](../../../docs/internals/src/runtime/concurrency.md)。
@@ -25,7 +25,7 @@
 | `Once.z42` | `Std.Threading.Once` | 并发安全的一次性初始化原语；完成后零争用直过，异常时不标记完成 |
 | `CountdownEvent.z42` | `Std.Threading.CountdownEvent` | 倒计数同步事件；计数归零广播唤醒所有等待者，支持超时与任务取消 |
 | `Barrier.z42` | `Std.Threading.Barrier` | 分阶段同步屏障；全员到达后执行可选阶段回调并推进阶段号 |
-| `Parallel.z42` | `Std.Threading.Parallel` | 数据并行循环 `For` / `ForEach<T>`；内置 `maxConcurrency` 限流与结构化错误传播 |
+| `Parallel.z42` | `Std.Threading.Parallel` | 任务循环 `For` / `ForEach<T>` 与同步线程循环 `ForThreads` |
 
 ## 入口点
 

@@ -1,6 +1,5 @@
 namespace Z42.Emission;
-
-
+using Std.Threading;
 using Z42.Semantics;
 using Z42.Symbols;
 
@@ -19,23 +18,7 @@ using Z42.Optimization;
 // 循环体——cached 回填 或 _compileCu（typecheck+codegen）→ file-scope 检查 → 导出抽取，每项写自己
 // 的 _r[i]。所有输入字段在并行前冻结、Run 内只读（symbols 数据字段 + deps/imported/各聚合表）；
 // 唯 _r[i] 各写各槽 → 确定性、可并行（完成序不影响结果）。诊断已 per-file 隔离进 _r[i]。
-sealed class BindGenericCuTask : IParallelTask {
-    int[] _indices; CompilationUnit[] _cus; SymbolTable _symbols;
-    IrModule[] _cached; SemanticModel[] _genModels; CuBinding[] _bindings;
-    public BindGenericCuTask(int[] indices, CompilationUnit[] cus, SymbolTable symbols,
-                             IrModule[] cached, SemanticModel[] genModels, CuBinding[] bindings) {
-        this._indices = indices; this._cus = cus; this._symbols = symbols;
-        this._cached = cached; this._genModels = genModels; this._bindings = bindings;
-    }
-    public void Run(int slot) {
-        int ci = this._indices[slot];
-        var binding = CuCompile.Bind(this._cus[ci], this._symbols);
-        this._genModels[ci] = binding.Model;
-        if (this._cached == null || this._cached[ci] == null) { this._bindings[ci] = binding; }
-    }
-}
-
-sealed class CompileCuTask : IParallelTask {
+sealed class CompileCuTask {
     CompilationUnit[] _cus; string[] _files; SymbolTable _symbols;
     DependencyIndex _deps; ImportedSymbols _imported;
     LocalClassSet _localClasses; bool _isRelease;
@@ -232,7 +215,7 @@ public static class IrDump {
             layouts, pkgGenerics, pkgGenericTypes, bindings, r);
         _task.PkgHasErrors = upstreamErrors || coll.Diags.ErrorCount() > 0;
         _task.DebugSources = debugSources;
-        ParallelFor.Run(count, ParallelConfig.Jobs(count), _task);
+        Parallel.ForThreads(0, count, (int index) => { _task.Run(index); }, ParallelConfig.Jobs(count));
         // add-partial-types：分发 partial 合并的包级诊断到对应文件的 CompiledModuleZ（按 Span.File 匹配；无匹配落 0 号）。
         // 这些诊断在 CollectAll（包级）产生，不属于任一 _compileCu 的 per-file bag，故此处并入使 PackageCompile 诊断门捕获。
         int pdi = 0;
@@ -263,8 +246,12 @@ public static class IrDump {
         }
         if (genericCount == 0) { return; }
         SemanticModel[] genModels = new SemanticModel[count];
-        ParallelFor.Run(genericCount, ParallelConfig.Jobs(genericCount),
-            new BindGenericCuTask(genericCus, cus, symbols, cachedModules, genModels, bindings));
+        Parallel.ForThreads(0, genericCount, (int slot) => {
+            int ci = genericCus[slot];
+            var binding = CuCompile.Bind(cus[ci], symbols);
+            genModels[ci] = binding.Model;
+            if (cachedModules == null || cachedModules[ci] == null) { bindings[ci] = binding; }
+        }, ParallelConfig.Jobs(genericCount));
         IrGen.ScanGenericBodies(cus, count, genModels, symbols, pkgGenerics, pkgGenericTypes);
     }
 

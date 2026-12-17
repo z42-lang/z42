@@ -58,7 +58,7 @@ flowchart TD
 
 ### ⑤ 展开：收集、类型检查、代码生成、优化
 
-`IrDump.BuildPackageCus` 内部是「包级串行 → 逐 CU 并行」两段（`ParallelFor`）。**代码生成与优化都在逐 CU 并行段里，
+`IrDump.BuildPackageCus` 内部是「包级串行 → 逐 CU 并行」两段（`Std.Threading.Parallel.ForThreads`）。**代码生成与优化都在逐 CU 并行段里，
 优化是 IR 生成的最后一步，不是独立的包级阶段**：
 
 ```mermaid

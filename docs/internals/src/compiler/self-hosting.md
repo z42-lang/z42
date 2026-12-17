@@ -111,7 +111,7 @@ z42c 只用**种子编译器**（上一个 nightly）编得过的语言子集写
 - **预扫之后池只读**：STRS 字节序 = intern 调用序，故全部串先按固定序预扫 intern，各段构建器（`BuildFunc` / `BuildType` /
   `BuildDbug` / `BuildTidx`、`TokenAllocator.ResolveMethod/Type`）只 `Idx` 查（漏扫直接抛，不静默追加）。zpkg 写出因此能把
   逐模块段体并行算。`z42c.pipeline` 的 `PackageOutput` 按 `Z42.Core.ParallelConfig` 选择串行或经
-  `IZpkgModuleScheduler` 调用 `Z42.Core.ParallelFor`。各模块只写自己的槽，写端按模块序拼装。
+  `IZpkgModuleScheduler` 调用 `Std.Threading.Parallel.ForThreads`。各模块只写自己的槽，写端按模块序拼装。
   独立调用 `ZpkgWriterZ` 默认串行，主包和符号侧车应与并行编译逐字节一致。
   新加的构建器若在构建期 `Intern`，会在并行下写共享池 —— 改到预扫里。
 - **确定性铁律**：字符串池 intern 序须固定（模块名 → const.str 池 → 类 → "?" → 每函数[名/ret/param → 每块 label→指令串]）。

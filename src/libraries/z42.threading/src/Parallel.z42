@@ -1,26 +1,55 @@
 namespace Std.Threading;
 
-/// 数据并行循环辅助工具，基于结构化并发作用域与并发度限流自动扇出并收集错误。
+/// 并行循环。For 和 ForEach 使用结构化任务，ForThreads 用于同步 CPU 计算。
 public static class Parallel {
     /// 并发对 `[fromInclusive, toExclusive)` 区间每个索引执行 `body`。
     ///
+    /// 按块动态领取索引，各索引之间隔离 TaskLocal 写入。子任务失败时作用域取消其余任务。
     /// `maxConcurrency <= 0` 时默认取 CPU 核心数。
     /// @throws ArgumentNullException `body` 为 null 时。
     public static void For(int fromInclusive, int toExclusive, Action<int> body, int maxConcurrency = 0) {
         if (body == null) { throw new ArgumentNullException("body"); }
         if (fromInclusive >= toExclusive) { return; }
         int limit = maxConcurrency > 0 ? maxConcurrency : Thread.ProcessorCount();
-        if (limit < 1) { limit = 1; }
-        var sem = new Semaphore(limit, limit);
-        var failed = new AtomicBool(false);
+        var range = new ParallelRange(fromInclusive, toExclusive, limit, body);
         using var scope = Task.Scope();
-        int i = fromInclusive;
-        while (i < toExclusive) {
-            sem.Wait();
-            if (failed.Load()) { break; }
-            scope.Spawn(Parallel._wrapIndex(sem, failed, body, i));
-            i = i + 1;
+        for (int i = 0; i < range.Workers; i++) {
+            scope.Spawn(() => { range.Drain(true); });
         }
+    }
+
+    /// 在 OS 线程上分块执行同步计算，调用线程参与，返回或抛错前等待已启动的线程全部结束。
+    ///
+    /// 并行度为 1 时直接循环。工作线程不继承调用方任务的取消和 TaskLocal 上下文。
+    /// 需要任务上下文和结构化取消时使用 For。maxConcurrency 非正时取 CPU 核心数。
+    /// @throws ArgumentNullException body 为 null 时。
+    public static void ForThreads(int fromInclusive, int toExclusive, Action<int> body, int maxConcurrency = 0) {
+        if (body == null) { throw new ArgumentNullException("body"); }
+        if (fromInclusive >= toExclusive) { return; }
+        int limit = maxConcurrency > 0 ? maxConcurrency : Thread.ProcessorCount();
+        if (limit <= 1 || fromInclusive + 1 == toExclusive) {
+            for (int i = fromInclusive; i < toExclusive; i++) { body(i); }
+            return;
+        }
+        var range = new ParallelRange(fromInclusive, toExclusive, limit, body);
+        var threads = new Thread[range.Workers - 1];
+        int started = 0;
+        Exception first = null;
+        try {
+            while (started < threads.Length) {
+                threads[started] = Thread.Start(() => { range.RunThread(); });
+                started++;
+            }
+            range.RunThread();
+        } catch (Exception error) {
+            first = error;
+        }
+        for (int j = 0; j < started; j++) {
+            try { threads[j].Join(); }
+            catch (Exception joinError) { if (first == null) { first = joinError; } }
+        }
+        if (first != null) { throw first; }
+        if (range.Error != null) { throw range.Error; }
     }
 
     /// 并发对 `items` 中每个元素执行 `body`；`maxConcurrency <= 0` 取 CPU 核心数。
@@ -42,19 +71,6 @@ public static class Parallel {
 
     // 失败先于许可归还发布。否则生产者可能把许可交给尚未启动就被作用域取消的任务，
     // 该任务不会执行 finally，生产者也无法退出循环并由作用域重抛原始异常。
-    private static Action _wrapIndex(Semaphore sem, AtomicBool failed, Action<int> body, int idx) {
-        return () => {
-            bool completed = false;
-            try {
-                body(idx);
-                completed = true;
-            } finally {
-                if (!completed) { failed.Store(true); }
-                sem.Release();
-            }
-        };
-    }
-
     private static Action _wrapItem<T>(Semaphore sem, AtomicBool failed, Action<T> body, T item) {
         return () => {
             bool completed = false;
@@ -66,5 +82,57 @@ public static class Parallel {
                 sem.Release();
             }
         };
+    }
+}
+
+// 长整型游标覆盖跨越 int 两端的区间，最后一次领取可以越过上界。
+internal sealed class ParallelRange {
+    internal int Workers;
+    private AtomicLong _next;
+    private long _end;
+    private long _grain;
+    private Action<int> _body;
+
+    internal ParallelRange(int start, int end, int limit, Action<int> body) {
+        long count = (long)end - (long)start;
+        this.Workers = count < (long)limit ? (int)count : limit;
+        if (this.Workers < 1) { this.Workers = 1; }
+        this._next = new AtomicLong((long)start);
+        this._end = (long)end;
+        this._grain = count / ((long)this.Workers * 8L);
+        if (this._grain < 1L) { this._grain = 1L; }
+        this._body = body;
+    }
+
+    // Join 会把逃出线程的异常包装成 ThreadException。先记录原始异常，等调用方收齐线程再抛。
+    internal Exception Error;
+    private AtomicBool _failed = new AtomicBool(false);
+
+    internal void RunThread() {
+        try { this.Drain(false); }
+        catch (Exception error) {
+            if (!this._failed.Exchange(true)) {
+                this.Error = error;
+                this._next.Exchange(this._end);
+            }
+        }
+    }
+
+    internal void Drain(bool scoped) {
+        while (true) {
+            long start = this._next.Add(this._grain) - this._grain;
+            if (start >= this._end) { return; }
+            long end = start + this._grain;
+            if (end > this._end) { end = this._end; }
+            for (long i = start; i < end; i++) {
+                if (scoped) {
+                    Cancellation.ThrowIfRequested();
+                    using var guard = ScopeGuard.IsolateLocals();
+                    this._body((int)i);
+                } else {
+                    this._body((int)i);
+                }
+            }
+        }
     }
 }

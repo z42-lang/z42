@@ -5,7 +5,7 @@
 //! - **定时器**：`Timer`（`StartOnce` / `StartPeriodic`、`Stop` / `Join`、`Dispose`）。
 //! - **一次性初始化**：`Once`（并发安全且只成功执行一次，异常时允许后续重试）。
 //! - **协作同步门控**：`CountdownEvent`（倒计数门闩）与 `Barrier`（多阶段会合屏障）。
-//! - **数据并行辅助**：`Parallel.For` / `Parallel.ForEach<T>`（基于 `Task.Scope()` 与 `Semaphore` 限流扇出）。
+//! - **数据并行辅助**：`Parallel.For` 使用有界任务动态分块，`Parallel.ForThreads` 使用 OS 线程，`Parallel.ForEach<T>` 对枚举流限流。
 //!
 //! 核心并发原语（`Task` / `TaskScope` / `Cancellation` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` /
 //! `Semaphore` / `Atomic*` / `Selector` / `Thread`）已内置于隐式加载的 `z42.core`（命名空间同为 `Std.Threading`）。

@@ -1,0 +1,78 @@
+// requires-caps: threads
+namespace ParallelRangeTests;
+using Std.Threading;
+using Std.Harness;
+
+[Test]
+void test_every_index_once_including_short_and_uneven_ranges() {
+    int[] sizes = new int[]{ 0, 1, 2, 7, 63, 64, 65, 1000 };
+    foreach (int n in sizes) {
+        var hits = new AtomicInt[n];
+        for (int i = 0; i < n; i++) { hits[i] = new AtomicInt(0); }
+        Parallel.ForThreads(-13, n - 13, (int index) => { hits[index + 13].Increment(); }, 4);
+        for (int i = 0; i < n; i++) { Assert.Equal(1, hits[i].Load()); }
+        Parallel.For(-13, n - 13, (int index) => { hits[index + 13].Increment(); }, 4);
+        for (int i = 0; i < n; i++) { Assert.Equal(2, hits[i].Load()); }
+    }
+}
+
+[Test]
+void test_thread_range_serial_and_int_boundaries() {
+    long caller = Thread.CurrentThreadId();
+    var count = new AtomicInt(0);
+    Parallel.ForThreads(0, 50, (int i) => {
+        Assert.Equal(caller, Thread.CurrentThreadId());
+        count.Increment();
+    }, 1);
+    Parallel.ForThreads(int.MaxValue - 3, int.MaxValue, (int i) => { count.Increment(); }, 8);
+    Parallel.For(int.MinValue, int.MinValue + 3, (int i) => { count.Increment(); }, 8);
+    Assert.Equal(56, count.Load());
+}
+
+[Test]
+void test_thread_failure_joins_workers_before_rethrow() {
+    var active = new AtomicInt(0);
+    bool caught = false;
+    try {
+        Parallel.ForThreads(0, 100, (int i) => {
+            active.Increment();
+            try {
+                if (i == 37) { throw new InvalidOperationException("thread failure"); }
+            } finally { active.Decrement(); }
+        }, 4);
+    } catch (InvalidOperationException e) { caught = e.Message == "thread failure"; }
+    Assert.True(caught);
+    Assert.Equal(0, active.Load());
+    Parallel.ForThreads(0, 10, (int i) => { active.Increment(); }, 4);
+    Assert.Equal(10, active.Load());
+}
+
+[Test]
+void test_range_workers_isolate_each_iterations_task_locals() {
+    var local = new TaskLocal<string>();
+    local.Value = "parent";
+    Parallel.For(0, 64, (int i) => {
+        Assert.Equal("parent", local.Value);
+        local.Value = "child";
+        Task.Yield();
+        Assert.Equal("child", local.Value);
+    }, 3);
+    Assert.Equal("parent", local.Value);
+}
+
+[Test]
+void test_range_honors_cancellation_between_iterations() {
+    var source = new CancellationSource();
+    var calls = new AtomicInt(0);
+    bool canceled = false;
+    try {
+        using var binding = Cancellation.Bind(source);
+        Parallel.For(0, 256, (int i) => {
+            calls.Increment();
+            source.Cancel();
+        }, 1);
+        Cancellation.ThrowIfRequested();
+    } catch (OperationCanceledException e) { canceled = true; }
+    Assert.True(canceled);
+    Assert.Equal(1, calls.Load());
+}
