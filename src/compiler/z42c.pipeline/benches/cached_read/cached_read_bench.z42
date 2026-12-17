@@ -2,7 +2,6 @@ namespace CachedReadBench;
 using Std.IO;
 using Std.Harness;
 using Z42.Core;
-using Z42.Package;
 using Z42.Pipeline;
 using CachedReadFixture;
 
