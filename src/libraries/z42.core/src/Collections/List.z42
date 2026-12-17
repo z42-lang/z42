@@ -58,22 +58,21 @@ public partial class List<T> : IEnumerable<T> {
 
     /// 追加元素。
     public void Add(T item) {
-        if (this._count == this.capacity) this.Grow();
-        this.items[this._count] = item;
-        this._count = this._count + 1;
+        int count = this._count;
+        if (count == this.capacity) this.Grow();
+        this.items[count] = item;
+        this._count = count + 1;
     }
 
     /// 按数组顺序追加整个 `T[]`。
     // 实现：一次性预扩容到最终大小，避免逐元素 Add 触发一串 2× Grow。
     public void AddRange(T[] items) {
         int n = items.Length;
-        this.EnsureCapacity(this._count + n);
-        int i = 0;
-        while (i < n) {
-            this.items[this._count] = items[i];
-            this._count = this._count + 1;
-            i = i + 1;
-        }
+        if (n == 0) return;
+        int count = this._count;
+        this.EnsureCapacity(count + n);
+        Array.CopyRange(items, 0, this.items, count, n);
+        this._count = count + n;
     }
 
     // 确保 `items` 至少能容纳 `min` 个元素；不够则一次再分配（新容量 = max(2×当前容量, min)）。
@@ -82,7 +81,7 @@ public partial class List<T> : IEnumerable<T> {
         int newCap = this.capacity * 2;
         if (newCap < min) newCap = min;
         T[] bigger = new T[newCap];
-        Array.Copy(this.items, bigger, this._count);
+        Array.CopyRange(this.items, 0, bigger, 0, this._count);
         this.items = bigger;
         this.capacity = newCap;
     }
@@ -237,7 +236,7 @@ public partial class List<T> : IEnumerable<T> {
     public void Grow() {
         int newCap = this.capacity * 2;
         T[] bigger = new T[newCap];
-        Array.Copy(this.items, bigger, this._count);
+        Array.CopyRange(this.items, 0, bigger, 0, this._count);
         this.items = bigger;
         this.capacity = newCap;
     }
