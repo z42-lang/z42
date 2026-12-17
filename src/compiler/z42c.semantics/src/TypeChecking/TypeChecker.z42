@@ -478,8 +478,7 @@ public sealed class TypeChecker {
         while (i < all.Length && r == "") {
             Z42ClassType b = all[i];
             if (b != null && b.Name() != from.Name() && b.Name() != to.Name()) {
-                if (Conversion._classifyUserToCt(from, b, syms).Kind != ConvKind.None
-                    && Conversion._classifyUserFromCt(b, to, syms).Kind != ConvKind.None) {
+                if (Conversion.HasUserConversionVia(from, b, to, syms)) {
                     r = b.Name();
                 }
             }
@@ -516,11 +515,11 @@ public sealed class TypeChecker {
         }
         Z42Type from = value.Type();
         if (!MustDisposeCheck.CheckImplicitFlow(this._diags, syms, from, target, sp, ctx)) { return false; }
-        ConvResult r = Conversion.Classify(from, target, syms);
-        if (r.ImplicitOk()) { return true; }   // tighten-implicit-conversions T4：收紧门（ExplicitNumeric 落入常量例外/E0439）
+        int kind = Conversion.ClassifyKind(from, target, syms);
+        if (ConvResult.IsImplicitKind(kind)) { return true; }   // tighten-implicit-conversions T4：收紧门（ExplicitNumeric 落入常量例外/E0439）
         // C# 常量在范围内例外（整数/char 目标，逐值可证无损）：byte b = 48; ✓
-        if (r.Kind == ConvKind.ExplicitNumeric && this._constIntInRange(value, target)) { return true; }
-        if (r.Exists()) {
+        if (kind == ConvKind.ExplicitNumeric && this._constIntInRange(value, target)) { return true; }
+        if (kind != ConvKind.None) {
             this._diags.Error(DiagnosticCodes.ImplicitNarrowingConversion,
                 "cannot implicitly convert '" + from.Name() + "' to '" + target.Name()
                 + "'; an explicit conversion exists (are you missing a cast?)", sp);

@@ -1,7 +1,7 @@
 # 类型转换的实现
 
 > **页型**: 机制页 ｜ **代码**: `src/compiler/z42c.symbols/src/TypeModel/Conversion.z42`
-> （`Classify` / `_classifyUser` / `_findConvOn` / `ProvablyFails`）· `TypeChecker.ConvertIfNeeded` · `TypeOpTyper._bindCastExpr`
+> （`Classify` / `_classifyUser` / `_findConvIn` / `ProvablyFails`）· `TypeChecker.ConvertIfNeeded` · `TypeOpTyper._bindCastExpr`
 > **相关**: [源代码编译流程](source-compile.md) · [架构总览](architecture.md)
 >
 > 用户视角的**转换规则**（哪些隐式、哪些要写 `(T)`、报什么错）在语言参考的「类型转换」页
@@ -12,7 +12,9 @@
 
 `_classifyBuiltin` 返回内部联合 `ConversionPath`。命中内建规则时，`Builtin(kind)` 携带转换种类，包括显式转换。只有 `SearchOperators` 才继续查找用户转换运算符。这样，显式内建转换也能阻止回退。
 
-只需判断可赋值性的路径调用 `Conversion.IsImplicit`，内建命中时直接判断种类，省去构造 `ConvResult`。需要方法符号、所属类或诊断信息时仍用 `Conversion.Classify`。两条路径共用同一份隐式转换规则。
+用户运算符查找先查源类，再查目标类。`OperatorMatch.Missing` 表示未命中，`Found(method, owner)` 同时保留方法和查找它的类。中间类型提示通过 `HasUserConversionVia` 直接使用已解析的类，避免同名类型遮蔽。
+
+赋值检查和重载解析用 `Conversion.ClassifyKind` 读取种类，`Conversion.IsImplicit` 将种类投影为布尔值。两者都省去构造 `ConvResult`。需要方法符号或所属类时用 `Conversion.Classify`。继承来的运算符保留方法，结果中的 `OwnerCt` 留空，由发射端按声明类限定。
 
 `Conversion.Classify` 的判定顺序（短路），镜像 `_isAssignable` 的分支序，保证与其布尔等价：
 
@@ -94,10 +96,10 @@
 比纯类型 `_isAssignable` 多一层**表达式感知**：
 
 ```
-1. Classify(value.Type(), target).ImplicitOk()  → true（放行）
+1. ConvResult.IsImplicitKind(Conversion.ClassifyKind(value.Type(), target, symbols))  → true（放行）
 2. ExplicitNumeric ∧ 目标整数/char ∧ value 是编译期常量整数且在目标范围内 → true
       （C# 常量在范围内例外：`byte b = 48;` ✓，`byte b = 300;` ✗）
-3. 存在显式转换（Exists）→ 报 E0439「cannot implicitly convert 'X' to 'Y';
+3. 存在显式转换（kind != ConvKind.None）→ 报 E0439「cannot implicitly convert 'X' to 'Y';
       an explicit conversion exists (are you missing a cast?)」
 4. 否则（根本无转换）→ 报 E0402 TypeMismatch
 ```
@@ -159,7 +161,7 @@
 | 关键字 | `TokenKind.z42` `Implicit`/`Explicit` + `Lexer._initKeywords` | `implicit`/`explicit` 成保留字 |
 | 解析 | `MemberParser._parseMemberBody` | `implicit/explicit operator Target(Source s)` → 方法 `op_Implicit`/`op_Explicit`（静态、单参、返回=Target） |
 | `(T)x` 消歧 | `ExprParser._castOperandStart` | `(Ident)operand`（operand 起于标识符/字面量/new）解析为 `CastExpr`；`(a)-b`/`(f)(x)` 仍按二元/调用 |
-| 分类 | `Conversion._classifyUser` / `_findConvOn` | 内建转换 `None` 时回退：在 from 类与 to 类的 `Methods` 上找 op_Implicit/op_Explicit（精确 (源,目标) 匹配）→ `ConvResult{UserImplicit\|UserExplicit, Method}` |
+| 分类 | `Conversion._classifyUser` / `_findConvIn` | `SearchOperators` 时在源类与目标类的 `Methods` 上找 op_Implicit/op_Explicit（精确匹配源类型和目标类型），返回 `OperatorMatch` |
 | lowering（隐式） | `TypeChecker.ConvertIfNeeded(_,_,syms)` | UserImplicit → `_lowerUserConv` 包成静态 `BoundCall`（op_Implicit）；已过 `CheckImplicitConvert`（UserImplicit 在 `ImplicitOk` 白名单） |
 | lowering（显式） | `TypeOpTyper._bindCastExpr` | UserImplicit/UserExplicit → `BoundCall`；数值/引用 cast 仍 `BoundConvert` |
 | 无格式 bump | — | 全部复用既有 Call opcode（同 `op_Add` 脱糖），无新 IR、不 bump zbc/zpkg |

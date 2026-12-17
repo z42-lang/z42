@@ -370,6 +370,6 @@ public sealed class OverloadResolver {
     // 且都带符号表（分支 E/F/G/H/H2 走 symbols.IsSubclassOf / symbols.Implements）。
     private static bool _refUpcast(Z42Type from, Z42Type to, SymbolTable symbols) {
         if (symbols == null || to == null) { return false; }
-        return Conversion.Classify(from, to, symbols).Kind == ConvKind.ImplicitRef;
+        return Conversion.ClassifyKind(from, to, symbols) == ConvKind.ImplicitRef;
     }
 }
