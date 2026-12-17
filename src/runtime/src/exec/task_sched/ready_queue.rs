@@ -107,7 +107,7 @@ impl ReadyQueue {
 
         // Caller is outside any scheduler driver (e.g. user Thread or pre-await spawn):
         // publish globally so a pool worker picks it up and it can never be orphaned.
-        self.push_global(task_id);
+        self.publish(Some(task_id));
         true
     }
 
@@ -122,26 +122,35 @@ impl ReadyQueue {
         if local.local_ready_count() == 0 {
             return false;
         }
-        let mut drained = Vec::new();
-        local.drain_local_ready(&mut drained);
-        drained.retain(|&id| is_live(id));
-        if drained.is_empty() {
-            return false;
-        }
-        if drained.len() == 1 {
-            local.swap_local_runnext(drained[0]);
-            return false;
-        }
-        // Keep the newest task hot in `runnext` for the current thread; expose the rest in FIFO order.
-        if let Some(keep) = drained.pop() {
+        local.with_drained_local_ready(|batch| {
+            // Compact in FIFO order, keeping the newest live task in runnext.
+            let mut live = 0;
+            for i in 0..batch.len() {
+                let id = batch[i];
+                if is_live(id) {
+                    batch[live] = id;
+                    live += 1;
+                }
+            }
+            let Some((&keep, excess)) = batch[..live].split_last() else {
+                return false;
+            };
             local.swap_local_runnext(keep);
-        }
+            if excess.is_empty() {
+                return false;
+            }
+            self.publish_excess(local, excess);
+            true
+        })
+    }
+
+    fn publish_excess(&self, local: &ThreadExecState, drained: &[u64]) {
         let count = drained.len();
         if let Some(slot) = local.scheduler_worker_id() {
             if let Some(deque) = self.worker_deques.get().and_then(|d| d.get(slot)) {
                 {
                     let mut q = deque.lock();
-                    q.extend(drained);
+                    q.extend(drained.iter().copied());
                     self.runnable_hint.fetch_add(count, Ordering::SeqCst);
                 }
                 if count == 1 {
@@ -149,78 +158,48 @@ impl ReadyQueue {
                 } else {
                     self.notify_all_workers();
                 }
-                return true;
+                return;
             }
         }
-        let wake_driver;
-        let wake_worker;
-        {
-            let mut queue = self.shared.lock();
-            queue.extend(drained);
-            self.runnable_hint.fetch_add(count, Ordering::SeqCst);
-            wake_worker = self.idle_workers.load(Ordering::SeqCst) > 0;
-            wake_driver = !wake_worker && self.idle_drivers.load(Ordering::SeqCst) > 0;
-        }
-        if wake_driver {
-            self.driver_activity.notify_all();
-        }
-        if wake_worker {
-            if count == 1 {
-                self.worker_activity.notify_one();
-            } else {
-                self.worker_activity.notify_all();
-            }
-        }
-        true
-    }
-
-    fn push_global(&self, task_id: u64) {
-        let wake_driver;
-        let wake_worker;
-        {
-            let mut queue = self.shared.lock();
-            queue.push_back(task_id);
-            self.runnable_hint.fetch_add(1, Ordering::SeqCst);
-            wake_worker = self.idle_workers.load(Ordering::SeqCst) > 0;
-            wake_driver = !wake_worker && self.idle_drivers.load(Ordering::SeqCst) > 0;
-        }
-        if wake_driver {
-            self.driver_activity.notify_all();
-        }
-        if wake_worker {
-            self.worker_activity.notify_one();
-        }
+        self.publish_global_batch(drained, false);
     }
 
     /// Flush any thread-local tasks (`runnext` / `local_ready_queue`) into the shared global
     /// queue before a thread parks in blocking native code, exits a driver, or drops.
     pub(super) fn flush_local(&self, local: &ThreadExecState) -> bool {
-        let mut drained = Vec::new();
-        local.drain_local_ready(&mut drained);
-        if drained.is_empty() {
+        if !local.has_local_work() {
             return false;
         }
-        let count = drained.len();
+        local.with_drained_local_ready(|batch| self.publish_global_batch(batch, true));
+        true
+    }
+
+    // A departing carrier wakes waiting drivers even if a worker can also run the batch.
+    fn publish_global_batch(&self, batch: &[u64], flushing: bool) {
+        debug_assert!(!batch.is_empty());
         let wake_driver;
         let wake_worker;
         {
             let mut queue = self.shared.lock();
-            queue.extend(drained);
-            self.runnable_hint.fetch_add(count, Ordering::SeqCst);
-            wake_driver = self.idle_drivers.load(Ordering::SeqCst) > 0;
+            if let [id] = batch {
+                queue.push_back(*id);
+            } else {
+                queue.extend(batch.iter().copied());
+            }
+            self.runnable_hint.fetch_add(batch.len(), Ordering::SeqCst);
             wake_worker = self.idle_workers.load(Ordering::SeqCst) > 0;
+            wake_driver = (flushing || !wake_worker) && self.idle_drivers.load(Ordering::SeqCst) > 0;
         }
         if wake_driver {
             self.driver_activity.notify_all();
         }
         if wake_worker {
-            if count == 1 {
+            if batch.len() == 1 {
                 self.worker_activity.notify_one();
             } else {
                 self.worker_activity.notify_all();
             }
         }
-        true
     }
 
     pub(super) fn next(&self, local: &ThreadExecState) -> Option<u64> {
