@@ -105,7 +105,7 @@ internal sealed class _CommandBinding {
             var pending = this.Values[i];
             if (pending is PendingValue.Set(value)) {
                 p.Options[i].SetValue(value);
-                if (p.OptionFromField[i]) { p.OptionFields[i].SetValue(this._command, value); }
+                if (p.OptionFields[i] != null) { p.OptionFields[i].SetValue(this._command, value); }
             } else if (pending is PendingValue.Reset) {
                 p.Options[i].Reset();
             }
@@ -114,7 +114,7 @@ internal sealed class _CommandBinding {
             var pending = this.Values[p.OptionCount + i];
             if (pending is PendingValue.Set(value)) {
                 p.Arguments[i].SetValue(value);
-                if (p.ArgumentFromField[i]) { p.ArgumentFields[i].SetValue(this._command, value); }
+                if (p.ArgumentFields[i] != null) { p.ArgumentFields[i].SetValue(this._command, value); }
             } else if (pending is PendingValue.Reset) {
                 p.Arguments[i].Reset();
             }
