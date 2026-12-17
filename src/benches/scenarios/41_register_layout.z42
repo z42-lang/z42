@@ -1,0 +1,33 @@
+// tier: full
+// A cold branch must not inflate the register window on every invocation.
+// The positive path returns its accumulator plus the step. Expected: 4000000.
+namespace Bench.RegisterLayout;
+using Std.IO;
+using Std.Runtime;
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Advance(int x, int step) {
+    if (step < 0) {
+        x += step;
+        x *= 3;
+        x += step;
+        x *= 5;
+        x += step;
+        x *= 7;
+        x += step;
+        x *= 11;
+        x += step;
+        x *= 13;
+        x += step;
+        x *= 17;
+        x += step;
+        x *= 19;
+    }
+    return x + step;
+}
+
+void Main() {
+    int x = 0;
+    for (int i = 0; i < 4000000; i++) x = Advance(x, 1);
+    Console.WriteLine(x.ToString());
+}

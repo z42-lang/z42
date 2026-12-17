@@ -1,0 +1,77 @@
+namespace CompactRegsTests;
+using Z42.IR;
+using Z42.Optimization;
+using Std.Harness;
+
+IrModule _sparse() {
+    var slot = new TypedReg(6, IrType.I64);
+    var addr = new TypedReg(9, IrType.Ref);
+    var result = new TypedReg(12, IrType.I64);
+    var ins = new IrInstr[] {
+        new CopyInstr(slot, new TypedReg(0, IrType.I64)),
+        new LoadLocalAddrInstr(addr, slot),
+        new CallInstr(result, "read", new TypedReg[] { addr, slot }, 2)
+    };
+    var block = new IrBlock("entry", ins, ins.Length, new RetTerm(true, result), true);
+    int[] types = new int[13];
+    types[0] = IrType.I64;
+    types[6] = IrType.I64;
+    types[9] = IrType.Ref;
+    types[12] = IrType.I64;
+    var f = new IrFunction("sparse", 2, "long", true, new IrBlock[] { block }, 1, 13, "Interp",
+        new string[] { "long", "int" }, 2, types, 13, new IrLineEntry[0], 0,
+        new IrLocalVarEntry[] { new IrLocalVarEntry("x", 6) }, 1);
+    return new IrModule("fixture", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+}
+
+[Test]
+void test_dense_ids_keep_parameter_address_operand_and_debug_identity() {
+    var m = _sparse();
+    var f = m.Functions[0];
+    var b = f.Blocks[0];
+    var original = b.Instrs[0].DefReg();
+    IrOptPipeline.Run(m, Opt.CompactRegs);
+    Assert.Equal(6, original.Id);
+    Assert.Equal(5, f.MaxReg);
+    Assert.Equal(5, f.RegTypeCount);
+    Assert.Equal(IrType.Ref, f.RegTypes[3]);
+    Assert.Equal(2, f.LocalVars[0].RegId);
+    Assert.Equal(2, b.Instrs[0].DefReg().Id);
+    Assert.Equal(0, b.Instrs[0].ReadAt(0).Id);
+    Assert.Equal(2, b.Instrs[1].ReadAt(0).Id);
+    Assert.Equal(3, b.Instrs[2].ReadAt(0).Id);
+    Assert.Equal(2, b.Instrs[2].ReadAt(1).Id);
+    Assert.Equal(4, b.Term.ReadReg().Id);
+    string before = f.Dump();
+    IrOptPipeline.Run(m, Opt.CompactRegs);
+    Assert.Equal(before, f.Dump());
+}
+
+[Test]
+void test_reserved_result_slot_and_metadata_only_registers() {
+    var m = _sparse();
+    var f = m.Functions[0];
+    f.MethodFlags = 8;
+    f.LocalVars[0].RegId = 4;
+    f.ExcTable = new IrExcEntry[] {
+        new IrExcEntry("entry", "end", "handler", true, "*", new TypedReg(8, IrType.Ref))
+    };
+    f.ExcCount = 1;
+    IrOptPipeline.Run(m, Opt.CompactRegs);
+    Assert.Equal(3, f.LocalVars[0].RegId);
+    Assert.Equal(4, f.Blocks[0].Instrs[0].DefReg().Id);
+    Assert.Equal(5, f.ExcTable[0].CatchReg.Id);
+    Assert.Equal(7, f.Blocks[0].Term.ReadReg().Id);
+}
+
+[Test]
+void test_layout_disabled_preserves_registers() {
+    var m = _sparse();
+    var f = m.Functions[0];
+    IrOptPipeline.Run(m, Opt.None);
+    Assert.Equal(12, f.Blocks[0].Term.ReadReg().Id);
+    f.MethodFlags = IrMethodImpl.NoOptimization;
+    IrOptPipeline.Run(m, Opt.CompactRegs);
+    Assert.Equal(12, f.Blocks[0].Term.ReadReg().Id);
+    Assert.Equal(13, f.MaxReg);
+}

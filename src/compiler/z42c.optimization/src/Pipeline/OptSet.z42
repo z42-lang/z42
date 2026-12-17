@@ -30,12 +30,13 @@ public static class Opt {
                                         //        可达性移除死块；喂料来自 const 替换 / const-fold；add-const-keyword）
     public static int Devirt    = 2048; // bit11：基于 sealed 的去虚化（receiver 静态类型是本地非泛型 sealed 类 →
                                         //        VCall 降级为直接 Call，解锁 IrInline 内联；emit 时就地，add-sealed-devirt）
-    // 全部具名位 = 最高位 × 2 − 1（静态字段按声明序初始化，Devirt 先于本行）。加新 pass：把这里指向新的最高位，
+    public static int CompactRegs = 4096; // bit12：按最终操作数压紧寄存器编号
+    // 全部具名位 = 最高位 × 2 − 1（静态字段按声明序初始化，CompactRegs 先于本行）。加新 pass：把这里指向新的最高位，
     // 并把名字加进 `ByName` 与 codegen_tests `test_opt_all_covers_every_named_bit` 的名表——漏任一处该测试即红，
     // 否则 release 默认（= All）会静默漏跑新 pass。
-    public static int All       = Opt.Devirt * 2 - 1;
+    public static int All       = Opt.CompactRegs * 2 - 1;
     // 全部合法优化名（CLI --opt/--no-opt 与 [optimize] 清单错误/帮助共用单一数据源）。
-    public static string KnownNames = "const-fold/copy-prop/dce/inline/cse/licm/stack-alloc/loop-alloc-reuse/readonly-load/pure-call/dead-branch/devirt/all/none";
+    public static string KnownNames = "const-fold/copy-prop/dce/inline/cse/licm/stack-alloc/loop-alloc-reuse/readonly-load/pure-call/dead-branch/devirt/compact-regs/all/none";
 
     // (set & opt) != 0 —— 某优化是否启用。
     public static bool Has(int set, int opt) {
@@ -56,6 +57,7 @@ public static class Opt {
         if (name == "pure-call")  { return Opt.PureCall; }
         if (name == "dead-branch"){ return Opt.DeadBranch; }
         if (name == "devirt")     { return Opt.Devirt; }
+        if (name == "compact-regs") { return Opt.CompactRegs; }
         if (name == "all")        { return Opt.All; }
         if (name == "none")       { return Opt.None; }
         return -1;

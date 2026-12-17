@@ -103,7 +103,7 @@ z42 源码 ──z42c──> z42 IR
 
 
 **OptSet：可独立开关的具名优化集**：`Opt` 位集 `ConstFold=1/CopyProp=2/
-Dce=4/Inline=8/Cse=16/Licm=32/StackAlloc=64/LoopAllocReuse=128/ReadonlyLoad=256/PureCall=512/DeadBranch=1024/Devirt=2048/All=4095`。`IrOptPipeline.Run(m, optSet)` 逐 pass `if Opt.Has(optSet, X)` 门控（Devirt 例外：emit 时门控）——用户自助
+Dce=4/Inline=8/Cse=16/Licm=32/StackAlloc=64/LoopAllocReuse=128/ReadonlyLoad=256/PureCall=512/DeadBranch=1024/Devirt=2048/CompactRegs=4096/All=8191`。`IrOptPipeline.Run(m, optSet)` 逐 pass `if Opt.Has(optSet, X)` 门控（Devirt 例外：emit 时门控）——用户自助
 勾选任意子集（**非**「高档含低档」的单调档位）。profile 默认：**debug=None**（`-O0`，忠实可调试）、
 **release=All**（发布最高优化）；解析优先级 CLI（`--opt`/`--no-opt`）> toml `[optimize]` > profile。
 **独立性硬约束（D2）**：每个 pass 单独开启都必须正确——允许「增效依赖」（inline 后 dce 删得更多），
@@ -365,6 +365,12 @@ IrModule = 单 CU，callee 在同模块内解析（函数共享 StringPool → �
 - **表达式临时寄存器单赋值**(每个 temp 全新 `Alloc`,不复用)→ const-fold / temp-DCE / copy-prop **几乎不需分析即可做**。
 - **命名局部变量重赋值**(`x = x+2` 经 `CopyInstr` 拷回同一寄存器,"SSA-lite")→ 局部变量的 DCE/const-prop 需 def-use 分析,较重,留后。
 - 因此**低垂果实排序**:先啃单赋值 temp 上的优化(易、interp 直接受益),局部变量的重分析留后阶段。
+
+### 最终寄存器布局
+
+`compact-regs` 在所有增删指令的变换结束后、重建行表前执行。它保留参数前缀和隐藏的结构体返回槽，标记定义、读取、终结符、异常接收槽和调试局部变量，按原编号顺序为每个保留的槽分配唯一的新编号。取址、捕获和跨挂起值仍使用各自独立的槽。此步骤不合并生存期，也不改变指令位置。类型表、异常表和局部变量表与操作数使用同一映射。
+
+Release 默认开启。可用 `--no-opt compact-regs` 对照。未开启优化的 Debug 构建以及标注 `NoOptimization` 的函数保留原布局。
 
 ## 关联文档
 - 自举与 REGT 先例(编译期算好、运行时消费的模式):[self-hosting](../compiler/self-hosting.md)
