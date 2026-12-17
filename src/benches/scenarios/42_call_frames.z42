@@ -1,0 +1,22 @@
+// tier: full
+// Three nested calls keep the caller's argument registers live across each
+// return. Step(x, 1) = x + 1, Pair(x, 1) = x + 2, Chain(x, 1) = x + 3.
+// Expected output: 3000000.
+namespace Bench.CallFrames;
+using Std.IO;
+using Std.Runtime;
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Step(int x, int delta) { return x + delta; }
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Pair(int x, int delta) { return Step(x, delta) + delta; }
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Chain(int x, int delta) { return Pair(x, delta) + delta; }
+
+void Main() {
+    int x = 0;
+    for (int i = 0; i < 1000000; i++) x = Chain(x, 1);
+    Console.WriteLine(x.ToString());
+}
