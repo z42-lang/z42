@@ -46,8 +46,8 @@ stdlib 上的特化。
 
 | 深度 | 包 | 依赖 |
 |---|---|---|
-| **0** | `z42.core` | —（隐式 prelude） |
-| **1** | `z42.collections` / `z42.encoding` / `z42.random` / `z42.regex` / `z42.text` | core |
+| **0** | `z42.core` | —（隐式 prelude，含基础集合与核心并发原语 `Std.Threading`） |
+| **1** | `z42.collections` / `z42.encoding` / `z42.random` / `z42.regex` / `z42.text` / `z42.threading` | core |
 | **2** | `z42.io` | core, encoding, text |
 | | `z42.numerics` | core, random |
 | | `z42.uri` | core, text |
@@ -58,15 +58,14 @@ stdlib 上的特化。
 | | `z42.json` | core, text, io |
 | | `z42.harness` | core, io |
 | | `z42.toml` / `z42.yaml` | core, io |
-| **4** | `z42.threading` | core, diagnostics |
-| **5** | `z42.net` | core, io, encoding, random, crypto, threading, compression |
-| **6** | `z42.scripting` | core, io, build, test, z42c.core, z42c.syntax, threading |
+| **4** | `z42.net` | core, io, encoding, random, crypto, compression |
+| **5** | `z42.scripting` | core, io, build, test, z42c.core, z42c.syntax |
 
 几处值得记住的形状：
 
 - **`z42.io` 不在最底层**：`StreamReader`/`StreamWriter` 收 `Std.Encoding.Encoding`、`StringWriter`
   用 `Std.Text.StringBuilder`，所以 io 压在 encoding / text 之上。
-- **`z42.threading` 比 `z42.io` 高**：`Timer` 的回调异常要 `Log.Error` 吞掉，于是 threading → diagnostics → io。
+- **核心并发原语随 `z42.core` 预加载**：`Task` / `TaskScope` / `Cancellation` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Selector` / `Thread` 物理在 `z42.core/src/Threading/`（命名空间 `Std.Threading`），供 `z42.core`（`File` / `Console`）、`z42.io`、`z42.net` 直接复用；`z42.threading` 仅依赖 `z42.core`，提供 `Timer` / `Once` / `CountdownEvent` / `Barrier` / `Parallel`。
 - **`z42.numerics` 依赖 `z42.random`**：`BigInt.IsProbablyPrime` 的 Miller-Rabin 见证数。这条又逼得
   `z42.random` **不能**依赖 `z42.crypto`（会成环 crypto → numerics → random → crypto），
   `Random.FromEntropy()` 因此一直缺席。
@@ -223,7 +222,7 @@ C ABI 的外部扩展。
 | | 判定 | 例 |
 |---|---|---|
 | **R2 domain 包** | 只依赖 core（或少量同深度包）；内容形成一个自然 domain；纯脚本 | 次级集合 → `z42.collections`；文本 → `z42.text`；编解码 → `z42.encoding`；PRNG → `z42.random` |
-| **R3 runtime 包** | 提供 OS / runtime 服务接口；**native 语义层在 core**，本包是纯脚本应用层 | 文件 / 流 / 进程 → `z42.io`；线程 / 锁 / channel → `z42.threading`；socket / HTTP → `z42.net` |
+| **R3 runtime 包** | 提供 OS / runtime 服务接口；**native 语义层在 core**，本包是纯脚本应用层 | 文件 / 流 / 进程 → `z42.io`；定时器 / 并行工具 → `z42.threading`；socket / HTTP → `z42.net` |
 | **R4 领域包** | 依赖 runtime 服务，提供特定领域高层抽象；多数纯脚本 | JSON → `z42.json`；测试运行时 → `z42.harness`；日志 → `z42.diagnostics`；正则 → `z42.regex`；CLI → `z42.cli` |
 
 已经落在 core 而不是独立包的两处，别再提议搬出去：数学 libm 原语 `Std.Math`（随 CoreLib，等同

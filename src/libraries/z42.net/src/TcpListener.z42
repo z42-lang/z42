@@ -63,7 +63,7 @@ public class TcpListener : IDisposable {
     }
 
     /// 异步等待对端连接，返回包装已接受 socket 的 `TcpClient`。
-    public async TcpClient AcceptTcpClient() {
+    public TcpClient AcceptTcpClient() {
         if (this._stopped) {
             throw new SocketClosedException();
         }
@@ -76,7 +76,7 @@ public class TcpListener : IDisposable {
             if (sockSlot > 0L) {
                 return new TcpClient(sockSlot, true);
             }
-            int r = await TcpSocketNative.ListenerWaitReadable(this._slotId);
+            int r = TcpSocketNative.ListenerWaitReadable(this._slotId);
             if (r == 0 || this._stopped) {
                 throw new SocketClosedException();
             }

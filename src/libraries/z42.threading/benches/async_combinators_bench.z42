@@ -3,45 +3,40 @@ namespace Z42AsyncCombinatorsBench;
 using Std.Threading;
 using Std.Harness;
 
-async int ImmediateInt(int x) { return x; }
+int ImmediateInt(int x) { return x; }
 
-async int YieldInt(int x) {
-    await Task.Yield();
+int YieldInt(int x) {
+    Task.Yield();
     return x;
 }
 
 [Benchmark]
 void async_when_all_64(Bencher b) {
     b.iter(() => {
-        int sum = Task.BlockOn(async () => {
-            using var scope = Task.Scope();
-            Task<int>[] tasks = new Task<int>[64];
-            for (int i = 0; i < tasks.Length; i = i + 1) {
-                int v = i;
-                tasks[i] = scope.Spawn(async () => { return await YieldInt(v); });
-            }
-            int[] results = await Task.WhenAll(tasks);
-            int acc = 0;
-            for (int i = 0; i < results.Length; i = i + 1) { acc = acc + results[i]; }
-            return acc;
-        });
-        GC.KeepAlive(sum);
+        using var scope = Task.Scope();
+        Task<int>[] tasks = new Task<int>[64];
+        for (int i = 0; i < tasks.Length; i = i + 1) {
+            int v = i;
+            tasks[i] = scope.Spawn(() => { return YieldInt(v); });
+        }
+        int[] results = Task.WhenAll(tasks);
+        int acc = 0;
+        for (int i = 0; i < results.Length; i = i + 1) { acc = acc + results[i]; }
+        GC.KeepAlive(acc);
     });
 }
 
 [Benchmark]
 void async_when_any_32(Bencher b) {
     b.iter(() => {
-        int first = Task.BlockOn(async () => {
-            using var scope = Task.Scope();
-            Task<int>[] tasks = new Task<int>[32];
-            tasks[0] = scope.Spawn(async () => { return await ImmediateInt(42); });
-            for (int i = 1; i < tasks.Length; i = i + 1) {
-                int v = i;
-                tasks[i] = scope.Spawn(async () => { return await YieldInt(v); });
-            }
-            return await Task.WhenAny(tasks);
-        });
+        using var scope = Task.Scope();
+        Task<int>[] tasks = new Task<int>[32];
+        tasks[0] = scope.Spawn(() => { return ImmediateInt(42); });
+        for (int i = 1; i < tasks.Length; i = i + 1) {
+            int v = i;
+            tasks[i] = scope.Spawn(() => { return YieldInt(v); });
+        }
+        int first = Task.WhenAny(tasks);
         GC.KeepAlive(first);
     });
 }
@@ -64,17 +59,14 @@ void channel_try_send_recv_256(Bencher b) {
 void selector_fast_path_64(Bencher b) {
     var ch = new Channel<long>(64);
     b.iter(() => {
-        long sum = Task.BlockOn(async () => {
-            for (int i = 0; i < 64; i = i + 1) { ch.TrySend((long)i); }
-            var sel = new Selector();
-            var recv = sel.Recv(ch);
-            long acc = 0;
-            for (int i = 0; i < 64; i = i + 1) {
-                int hit = await sel.Wait();
-                if (hit == recv.CaseId) { acc = acc + recv.Value(); }
-            }
-            return acc;
-        });
-        GC.KeepAlive(sum);
+        for (int i = 0; i < 64; i = i + 1) { ch.TrySend((long)i); }
+        var sel = new Selector();
+        var recv = sel.Recv(ch);
+        long acc = 0;
+        for (int i = 0; i < 64; i = i + 1) {
+            int hit = sel.Wait();
+            if (hit == recv.CaseId) { acc = acc + recv.Value(); }
+        }
+        GC.KeepAlive(acc);
     });
 }

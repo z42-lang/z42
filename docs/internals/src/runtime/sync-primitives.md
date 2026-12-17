@@ -1,7 +1,7 @@
 # 同步原语：值在堆上，原生层只留 Monitor
 
 > 代码：`src/runtime/src/corelib/core/monitor.rs`（原生底座）、
-> `src/libraries/z42.threading/src/{Mutex,RwLock,Channel}.z42`（z42 实现）、
+> `src/libraries/z42.core/src/Threading/{Mutex,RwLock,Channel}.z42`（z42 实现）、
 > `src/libraries/z42.core/src/Native/ThreadingNative.z42`（`MonitorNative` 声明）。
 
 ## 为什么
@@ -249,10 +249,10 @@ Channel 变慢**：旧实现底下是 `std::sync::mpsc`，生产者和消费者�
 
 ## 测试
 
-- `z42.threading/tests/gc_sync_values_rooted.z42`：三种原语的值在强制回收后完好。**做过退回对照**——
+- `z42.core/tests/gc_sync_values_rooted.z42`：三种原语的值在强制回收后完好。**做过退回对照**——
   退回值存 Rust 侧的实现后 interp 下 8 条里 7 条失败（报的正是 `got Null`），JIT 下连测试宿主都被打崩；
   唯一仍通过的是「被丢弃的 Mutex 不保留值」，它防的是泄漏回归。
-- `z42.threading/tests/sync_semantics_edges.z42`：重入抛异常、关闭后 `Send`、会合、扩容跨回绕保序、
+- `z42.core/tests/sync_semantics_edges.z42`：重入抛异常、关闭后 `Send`、会合、扩容跨回绕保序、
   跨线程 GC 压力、`Close` 放出所有阻塞的接收者。
 - `corelib/monitor_tests.rs`：互斥、重入 / 非持有者报错、`wait` 释放并重新持有、两个等待者不空转、
   阻塞在 `enter` / `wait` 里的线程计入 `parked_count`。

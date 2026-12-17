@@ -25,12 +25,12 @@ void test_accept_encoding_default_advertises_gzip_and_br() {
     bool[] seenBoth = new bool[1];
     seenBoth[0] = false;
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         var s = peer.GetStream();
         byte[] buf = new byte[4096];
         int total = 0;
         while (true) {
-            int got = sync s.Read(buf, total, buf.Length - total);
+            int got = s.Read(buf, total, buf.Length - total);
             if (got == 0) break;
             total = total + got;
             if (total >= 4
@@ -53,13 +53,13 @@ void test_accept_encoding_default_advertises_gzip_and_br() {
         }
         string resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
         byte[] rb = Utf8.GetBytes(resp);
-        sync s.Write(rb, 0, rb.Length);
+        s.Write(rb, 0, rb.Length);
         peer.Dispose();
     });
 
     var client = new HttpClient();
     client.SetAutoDecompress(true);
-    sync client.Get(url);
+    client.Get(url);
     srv.Join();
     server.Stop();
     Assert.True(seenBoth[0]);
@@ -76,12 +76,12 @@ void test_brotli_response_decoded_into_body() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         var s = peer.GetStream();
         byte[] buf = new byte[4096];
         int total = 0;
         while (true) {
-            int got = sync s.Read(buf, total, buf.Length - total);
+            int got = s.Read(buf, total, buf.Length - total);
             if (got == 0) break;
             total = total + got;
             if (total >= 4
@@ -95,14 +95,14 @@ void test_brotli_response_decoded_into_body() {
             + "Content-Length: " + Int32.ToString(compressed.Length) + "\r\n"
             + "Connection: close\r\n\r\n";
         byte[] hb = Utf8.GetBytes(head);
-        sync s.Write(hb, 0, hb.Length);
-        sync s.Write(compressed, 0, compressed.Length);
+        s.Write(hb, 0, hb.Length);
+        s.Write(compressed, 0, compressed.Length);
         peer.Dispose();
     });
 
     var client = new HttpClient();
     client.SetAutoDecompress(true);
-    HttpResponse r = sync client.Get(url);
+    HttpResponse r = client.Get(url);
 
     srv.Join();
     server.Stop();
@@ -123,12 +123,12 @@ void test_brotli_response_case_insensitive_encoding_header() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         var s = peer.GetStream();
         byte[] buf = new byte[4096];
         int total = 0;
         while (true) {
-            int got = sync s.Read(buf, total, buf.Length - total);
+            int got = s.Read(buf, total, buf.Length - total);
             if (got == 0) break;
             total = total + got;
             if (total >= 4
@@ -142,14 +142,14 @@ void test_brotli_response_case_insensitive_encoding_header() {
             + "Content-Length: " + Int32.ToString(compressed.Length) + "\r\n"
             + "Connection: close\r\n\r\n";
         byte[] hb = Utf8.GetBytes(head);
-        sync s.Write(hb, 0, hb.Length);
-        sync s.Write(compressed, 0, compressed.Length);
+        s.Write(hb, 0, hb.Length);
+        s.Write(compressed, 0, compressed.Length);
         peer.Dispose();
     });
 
     var client = new HttpClient();
     client.SetAutoDecompress(true);
-    HttpResponse r = sync client.Get(url);
+    HttpResponse r = client.Get(url);
     srv.Join();
     server.Stop();
     Assert.Equal(original, r.BodyAsString());
@@ -173,12 +173,12 @@ void test_explicit_accept_encoding_not_overwritten() {
     string url = "http://127.0.0.1:" + Int32.ToString(port) + "/";
 
     Thread srv = Thread.Start(() => {
-        var peer = sync server.AcceptTcpClient();
+        var peer = server.AcceptTcpClient();
         var s = peer.GetStream();
         byte[] buf = new byte[4096];
         int total = 0;
         while (true) {
-            int got = sync s.Read(buf, total, buf.Length - total);
+            int got = s.Read(buf, total, buf.Length - total);
             if (got == 0) break;
             total = total + got;
             if (total >= 4
@@ -201,7 +201,7 @@ void test_explicit_accept_encoding_not_overwritten() {
         }
         string resp = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         byte[] rb = Utf8.GetBytes(resp);
-        sync s.Write(rb, 0, rb.Length);
+        s.Write(rb, 0, rb.Length);
         peer.Dispose();
     });
 
@@ -209,7 +209,7 @@ void test_explicit_accept_encoding_not_overwritten() {
     client.SetAutoDecompress(true);
     var req = new HttpRequest("GET", url);
     req.Headers.Set("Accept-Encoding", "identity");
-    sync client.Send(req);
+    client.Send(req);
 
     srv.Join();
     server.Stop();

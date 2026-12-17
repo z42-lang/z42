@@ -169,9 +169,9 @@ public static class Tar {
             int z = 0;
             while (z < 512) { header[z] = (byte)0; z = z + 1; }
             _WriteHeader(header, 0, e);
-            sync dest.Write(header, 0, 512);
+            dest.Write(header, 0, 512);
             if (e.Content.Length > 0) {
-                sync dest.Write(e.Content, 0, e.Content.Length);
+                dest.Write(e.Content, 0, e.Content.Length);
             }
             // Pad to next 512-byte boundary.
             int padBytes = (int)(((long)e.Content.Length + 511L) / 512L * 512L
@@ -179,13 +179,13 @@ public static class Tar {
             if (padBytes > 0) {
                 // pad[] is zero-initialised from `new byte[512]` and we
                 // never write into it, so it stays all-zero.
-                sync dest.Write(pad, 0, padBytes);
+                dest.Write(pad, 0, padBytes);
             }
             idx = idx + 1;
         }
         // Two 512-byte zero blocks mark end-of-archive (POSIX convention).
-        sync dest.Write(pad, 0, 512);
-        sync dest.Write(pad, 0, 512);
+        dest.Write(pad, 0, 512);
+        dest.Write(pad, 0, 512);
     }
 
     // ── Extract ──────────────────────────────────────────────────────
@@ -218,7 +218,7 @@ public static class Tar {
     private static void _WriteBytesToFile(string path, byte[] content) {
         FileStream fs = new FileStream(path, FileMode.Write);
         try {
-            sync fs.WriteAllBytes(content);
+            fs.WriteAllBytes(content);
         } finally {
             fs.Close();
         }
@@ -312,7 +312,7 @@ public static class Tar {
                                 + chunk.ToString() + " more bytes, got "
                                 + got.ToString() + ")");
                         }
-                        sync outFs.Write(dataBuf, 0, chunk);
+                        outFs.Write(dataBuf, 0, chunk);
                         remaining = remaining - (long)chunk;
                     }
                     // Consume padding to next 512 boundary.
@@ -365,7 +365,7 @@ public static class Tar {
     private static int _ReadFull(Stream s, byte[] buf, int offset, int count) {
         int total = 0;
         while (total < count) {
-            int n = sync s.Read(buf, offset + total, count - total);
+            int n = s.Read(buf, offset + total, count - total);
             if (n <= 0) break;
             total = total + n;
         }

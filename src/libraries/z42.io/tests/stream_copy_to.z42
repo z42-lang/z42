@@ -16,11 +16,11 @@ byte[] _bytes_of(int[] xs) {
 }
 
 [Test]
-async void test_memory_to_memory() {
+void test_memory_to_memory() {
     byte[] src = _bytes_of(new int[] { 1, 2, 3, 4, 5 });
     MemoryStream from = new MemoryStream(src);
     MemoryStream to   = new MemoryStream();
-    await from.CopyTo(to);
+    from.CopyTo(to);
     byte[] out_ = to.ToArray();
     Assert.Equal(5, out_.Length);
     Assert.Equal(1, (int)out_[0]);
@@ -28,20 +28,20 @@ async void test_memory_to_memory() {
 }
 
 [Test]
-async void test_empty_source_no_writes() {
+void test_empty_source_no_writes() {
     MemoryStream from = new MemoryStream(new byte[0]);
     MemoryStream to   = new MemoryStream();
-    await from.CopyTo(to);
+    from.CopyTo(to);
     Assert.Equal(0, to.ToArray().Length);
 }
 
 [Test]
-async void test_custom_buffer_size() {
+void test_custom_buffer_size() {
     // Tiny buffer forces multiple Read/Write cycles.
     byte[] src = _bytes_of(new int[] { 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 });
     MemoryStream from = new MemoryStream(src);
     MemoryStream to   = new MemoryStream();
-    await from.CopyTo(to, 3);
+    from.CopyTo(to, 3);
     byte[] out_ = to.ToArray();
     Assert.Equal(10, out_.Length);
     Assert.Equal(10,  (int)out_[0]);
@@ -49,14 +49,14 @@ async void test_custom_buffer_size() {
 }
 
 [Test]
-async void test_filestream_to_memorystream() {
+void test_filestream_to_memorystream() {
     string path = File.CreateTempFile("z42_copyto_", ".bin");
     try {
         File.WriteAllText(path, "from disk to memory");
         FileStream fs = new FileStream(path);
         MemoryStream ms = new MemoryStream();
         try {
-            await fs.CopyTo(ms);
+            fs.CopyTo(ms);
         } finally {
             fs.Close();
         }
@@ -70,13 +70,13 @@ async void test_filestream_to_memorystream() {
 }
 
 [Test]
-async void test_non_readable_source_throws() {
+void test_non_readable_source_throws() {
     // Base Stream — CanRead() = false.
     Stream s = new Stream();
     MemoryStream to = new MemoryStream();
     bool threw = false;
     try {
-        await s.CopyTo(to);
+        s.CopyTo(to);
     } catch (NotSupportedException e) {
         threw = true;
     }
@@ -84,12 +84,12 @@ async void test_non_readable_source_throws() {
 }
 
 [Test]
-async void test_non_writable_dest_throws() {
+void test_non_writable_dest_throws() {
     MemoryStream from = new MemoryStream(_bytes_of(new int[] { 1, 2 }));
     MemoryStream ro   = new MemoryStream(_bytes_of(new int[] { 0 }));  // read-only view
     bool threw = false;
     try {
-        await from.CopyTo(ro);
+        from.CopyTo(ro);
     } catch (NotSupportedException e) {
         threw = true;
     }
@@ -97,12 +97,12 @@ async void test_non_writable_dest_throws() {
 }
 
 [Test]
-async void test_zero_buffer_size_throws() {
+void test_zero_buffer_size_throws() {
     MemoryStream from = new MemoryStream(_bytes_of(new int[] { 1 }));
     MemoryStream to   = new MemoryStream();
     bool threw = false;
     try {
-        await from.CopyTo(to, 0);
+        from.CopyTo(to, 0);
     } catch (ArgumentException e) {
         threw = true;
     }

@@ -11,7 +11,7 @@ void test_tcp_client_set_nodelay_after_connect() {
     int port = listener.LocalPort();
     // No accept needed — we just need a connect target; the kernel will
     // hold the syn-ack while we set the option on our side.
-    var client = sync TcpClient.ConnectTo("127.0.0.1", port);
+    var client = TcpClient.ConnectTo("127.0.0.1", port);
     client.SetNoDelay(true);
     client.SetNoDelay(false);
     client.Dispose();
@@ -22,7 +22,7 @@ void test_tcp_client_set_nodelay_after_connect() {
 void test_tcp_client_set_ttl() {
     var listener = TcpListener.Create("127.0.0.1", 0);
     int port = listener.LocalPort();
-    var client = sync TcpClient.ConnectTo("127.0.0.1", port);
+    var client = TcpClient.ConnectTo("127.0.0.1", port);
     client.SetTtl(64);
     client.SetTtl(255);
     client.Dispose();
@@ -33,7 +33,7 @@ void test_tcp_client_set_ttl() {
 void test_tcp_client_set_ttl_out_of_range_throws() {
     var listener = TcpListener.Create("127.0.0.1", 0);
     int port = listener.LocalPort();
-    var client = sync TcpClient.ConnectTo("127.0.0.1", port);
+    var client = TcpClient.ConnectTo("127.0.0.1", port);
     bool caught = false;
     try {
         client.SetTtl(-1);

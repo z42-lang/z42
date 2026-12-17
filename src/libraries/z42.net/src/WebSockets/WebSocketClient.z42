@@ -28,7 +28,7 @@ public class WebSocketClient : IDisposable {
     }
 
     /// 异步建立 WebSocket 连接；支持 `ws://host[:port][/path]` 与 `wss://host[:port][/path]`。
-    public async void Connect(string url) {
+    public void Connect(string url) {
         if (this._state != WebSocketState.Closed) {
             throw new InvalidOperationException("WebSocketClient already connected");
         }
@@ -40,12 +40,12 @@ public class WebSocketClient : IDisposable {
             if (parsed.IsTls) {
                 var tls = new TlsClient();
                 owner = tls;
-                await tls.Connect(parsed.Host, parsed.Port, 0);
+                tls.Connect(parsed.Host, parsed.Port, 0);
                 rawStream = tls.GetStream();
             } else {
                 var tcp = new TcpClient();
                 owner = tcp;
-                await tcp.Connect(parsed.Host, parsed.Port);
+                tcp.Connect(parsed.Host, parsed.Port);
                 rawStream = tcp.GetStream();
             }
             var buffered = new BufferedStream(rawStream, 4096);
@@ -66,9 +66,9 @@ public class WebSocketClient : IDisposable {
                 + "User-Agent: z42-ws/0.1\r\n"
                 + "\r\n";
             byte[] reqBytes = Utf8.GetBytes(req);
-            await buffered.Write(reqBytes, 0, reqBytes.Length);
-            await buffered.Flush();
-            await WebSocketClient._verifyHandshakeResponse(buffered, key);
+            buffered.Write(reqBytes, 0, reqBytes.Length);
+            buffered.Flush();
+            WebSocketClient._verifyHandshakeResponse(buffered, key);
             this._state = WebSocketState.Open;
         } catch (Exception e) {
             this.Dispose();
@@ -77,26 +77,26 @@ public class WebSocketClient : IDisposable {
     }
 
     /// 异步发送 UTF-8 文本消息（单帧，FIN=1）。
-    public async void SendText(string text) {
+    public void SendText(string text) {
         this._ensureOpen();
         byte[] payload = Utf8.GetBytes(text);
-        await this._sendFrame(_FrameCodec.OpText, payload, payload.Length);
+        this._sendFrame(_FrameCodec.OpText, payload, payload.Length);
     }
 
     /// 异步发送二进制消息；`length` 允许传 `data[0..length]` 切片。
-    public async void SendBinary(byte[] data, int length) {
+    public void SendBinary(byte[] data, int length) {
         this._ensureOpen();
-        await this._sendFrame(_FrameCodec.OpBinary, data, length);
+        this._sendFrame(_FrameCodec.OpBinary, data, length);
     }
 
     /// 异步发送主动 ping；服务端应以 pong 回复（在本客户端的 Receive 里自动处理）。
-    public async void SendPing(byte[] payload, int length) {
+    public void SendPing(byte[] payload, int length) {
         this._ensureOpen();
-        await this._sendFrame(_FrameCodec.OpPing, payload, length);
+        this._sendFrame(_FrameCodec.OpPing, payload, length);
     }
 
     /// 异步等待直到收到文本 / 二进制 / 关闭消息；服务端 Ping 自动回 Pong，Pong 静默丢弃。
-    public async WebSocketMessage Receive() {
+    public WebSocketMessage Receive() {
         if (this._state == WebSocketState.Closed) {
             throw new InvalidOperationException("WebSocketClient is closed");
         }
@@ -104,9 +104,9 @@ public class WebSocketClient : IDisposable {
         long payloadLength = 0L;
         int messageOpcode = -1;
         while (true) {
-            _DecodedFrame frame = await _FrameCodec.ReadFrame(this._stream);
+            _DecodedFrame frame = _FrameCodec.ReadFrame(this._stream);
             if (frame.Opcode == _FrameCodec.OpPing) {
-                await this._sendFrame(_FrameCodec.OpPong, frame.Payload, frame.Payload.Length);
+                this._sendFrame(_FrameCodec.OpPong, frame.Payload, frame.Payload.Length);
                 continue;
             }
             if (frame.Opcode == _FrameCodec.OpPong) {
@@ -114,7 +114,7 @@ public class WebSocketClient : IDisposable {
             }
             if (frame.Opcode == _FrameCodec.OpClose) {
                 if (this._state == WebSocketState.Open) {
-                    await this._sendFrame(_FrameCodec.OpClose, frame.Payload, frame.Payload.Length);
+                    this._sendFrame(_FrameCodec.OpClose, frame.Payload, frame.Payload.Length);
                 }
                 this._state = WebSocketState.Closed;
                 return new WebSocketMessage(WebSocketMessageType.Close, frame.Payload);
@@ -159,7 +159,7 @@ public class WebSocketClient : IDisposable {
     }
 
     /// 异步以状态码（1000 = 正常关闭）和可选 reason 文本关闭连接。
-    public async void Close(int statusCode, string reason) {
+    public void Close(int statusCode, string reason) {
         if (this._state == WebSocketState.Closed) return;
         byte[] reasonBytes = Utf8.GetBytes(reason);
         byte[] payload = new byte[2 + reasonBytes.Length];
@@ -169,7 +169,7 @@ public class WebSocketClient : IDisposable {
             Array.CopyRange(reasonBytes, 0, payload, 2, reasonBytes.Length);
         }
         try {
-            await this._sendFrame(_FrameCodec.OpClose, payload, payload.Length);
+            this._sendFrame(_FrameCodec.OpClose, payload, payload.Length);
         } catch (Exception e) {
             // Swallow — connection may already be torn down.
         }
@@ -195,11 +195,11 @@ public class WebSocketClient : IDisposable {
         }
     }
 
-    private async void _sendFrame(int opcode, byte[] payload, int length) {
+    private void _sendFrame(int opcode, byte[] payload, int length) {
         byte[] mask = WebSocketClient._randomMask(this._rng);
         byte[] frame = _FrameCodec.EncodeFrame(opcode, payload, length, mask);
-        await this._stream.Write(frame, 0, frame.Length);
-        await this._stream.Flush();
+        this._stream.Write(frame, 0, frame.Length);
+        this._stream.Flush();
     }
 
     // ── URL parsing ──────────────────────────────────────────────────────
@@ -246,9 +246,9 @@ public class WebSocketClient : IDisposable {
 
     // ── Handshake response verification ──────────────────────────────────
 
-    static async void _verifyHandshakeResponse(Stream stream, string clientKey) {
+    static void _verifyHandshakeResponse(Stream stream, string clientKey) {
         var lr = new _WsLineReader(stream);
-        string statusLine = await lr.ReadLine();
+        string statusLine = lr.ReadLine();
         if (statusLine == null) {
             throw new WebSocketProtocolException("handshake: EOF reading status line");
         }
@@ -260,7 +260,7 @@ public class WebSocketClient : IDisposable {
         bool seenUpgrade  = false;
         string acceptHdr  = null;
         while (true) {
-            string line = await lr.ReadLine();
+            string line = lr.ReadLine();
             if (line == null) {
                 throw new WebSocketProtocolException("handshake: EOF in headers");
             }
@@ -438,11 +438,11 @@ public class _WsLineReader {
     }
 
     /// 异步读一行（不含行尾 CRLF/LF）；EOF 无字节返回 null，裸 CR 不单独结束行。
-    public async string ReadLine() {
+    public string ReadLine() {
         this._lineLen = 0;
         bool any = false;
         while (true) {
-            int got = await this._stream.Read(this._one, 0, 1);
+            int got = this._stream.Read(this._one, 0, 1);
             if (got <= 0) {
                 if (!any) return null;
                 return this._finish();
@@ -453,7 +453,7 @@ public class _WsLineReader {
                 return this._finish();
             }
             if (b == 13) {
-                int got2 = await this._stream.Read(this._one, 0, 1);
+                int got2 = this._stream.Read(this._one, 0, 1);
                 if (got2 > 0 && (int)this._one[0] != 10) {
                     this._appendChar((char)b);
                     this._appendChar((char)(int)this._one[0]);

@@ -31,7 +31,7 @@ void handshake(NetworkStream stream) {
     int used = 0;
     string header = "";
     while (used < request.Length) {
-        int read = sync stream.Read(request, used, request.Length - used);
+        int read = stream.Read(request, used, request.Length - used);
         if (read == 0) { break; }
         used = used + read;
         if (used >= 4 && request[used - 4] == (byte)13 && request[used - 3] == (byte)10
@@ -48,7 +48,7 @@ void handshake(NetworkStream stream) {
     string accept = Base64.Encode(Sha1.HashString(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
     byte[] response = Utf8.GetBytes("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
         + "Sec-WebSocket-Accept: " + accept + "\r\n\r\n");
-    sync stream.Write(response, 0, response.Length);
+    stream.Write(response, 0, response.Length);
 }
 
 void receiveBinary(int fragments, string label) {
@@ -64,12 +64,12 @@ void receiveBinary(int fragments, string label) {
     listener.Bind("127.0.0.1", 0);
     string url = "ws://127.0.0.1:" + Int32.ToString(listener.LocalPort()) + "/";
     Thread sender = Thread.Start(() => {
-        var peer = sync listener.AcceptTcpClient();
+        var peer = listener.AcceptTcpClient();
         try {
             var stream = peer.GetStream();
             handshake(stream);
             for (int i = 0; i < repetitions; i = i + 1) {
-                sync stream.Write(encoded, 0, encoded.Length);
+                stream.Write(encoded, 0, encoded.Length);
             }
         } finally {
             peer.Dispose();
@@ -78,9 +78,9 @@ void receiveBinary(int fragments, string label) {
 
     var client = new WebSocketClient();
     try {
-        sync client.Connect(url);
+        client.Connect(url);
         bencher.iter(() => {
-            WebSocketMessage message = sync client.Receive();
+            WebSocketMessage message = client.Receive();
             Assert.True(message.IsBinary());
             Assert.Equal(length, message.Buffer.Length);
             Assert.Equal(73, (int)message.Buffer[0]);

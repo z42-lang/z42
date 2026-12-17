@@ -13,61 +13,61 @@ byte[] _utf8(string s) {
 // ── Default-UTF8 reading from MemoryStream ──────────────────────────────
 
 [Test]
-async void test_default_utf8_read_to_end_ascii() {
+void test_default_utf8_read_to_end_ascii() {
     MemoryStream ms = new MemoryStream(_utf8("hello"));
     StreamReader r = new StreamReader(ms);
-    Assert.Equal("hello", await r.ReadToEnd());
+    Assert.Equal("hello", r.ReadToEnd());
     r.Close();
 }
 
 [Test]
-async void test_default_utf8_read_to_end_multibyte() {
+void test_default_utf8_read_to_end_multibyte() {
     MemoryStream ms = new MemoryStream(_utf8("héllo ✓"));
     StreamReader r = new StreamReader(ms);
-    Assert.Equal("héllo ✓", await r.ReadToEnd());
+    Assert.Equal("héllo ✓", r.ReadToEnd());
 }
 
 [Test]
-async void test_explicit_encoding_arg() {
+void test_explicit_encoding_arg() {
     Encoding e = Encoding.GetUtf8();
     MemoryStream ms = new MemoryStream(_utf8("explicit"));
     StreamReader r = new StreamReader(ms, e);
-    Assert.Equal("explicit", await r.ReadToEnd());
+    Assert.Equal("explicit", r.ReadToEnd());
 }
 
 // ── Peek / Read single ──────────────────────────────────────────────────
 
 [Test]
-async void test_peek_then_read_same_char() {
+void test_peek_then_read_same_char() {
     MemoryStream ms = new MemoryStream(_utf8("ab"));
     StreamReader r = new StreamReader(ms);
-    Assert.Equal((int)'a', await r.Peek());
-    Assert.Equal((int)'a', await r.Read());
-    Assert.Equal((int)'b', await r.Read());
-    Assert.Equal(-1, await r.Read());
+    Assert.Equal((int)'a', r.Peek());
+    Assert.Equal((int)'a', r.Read());
+    Assert.Equal((int)'b', r.Read());
+    Assert.Equal(-1, r.Read());
 }
 
 [Test]
-async void test_empty_stream_immediate_eof() {
+void test_empty_stream_immediate_eof() {
     MemoryStream ms = new MemoryStream(new byte[0]);
     StreamReader r = new StreamReader(ms);
-    Assert.Equal(-1, await r.Peek());
-    Assert.Equal(-1, await r.Read());
-    Assert.True(await r.ReadLine() == null);
+    Assert.Equal(-1, r.Peek());
+    Assert.Equal(-1, r.Read());
+    Assert.True(r.ReadLine() == null);
 }
 
 // ── Bulk read ───────────────────────────────────────────────────────────
 
 [Test]
-async void test_bulk_read_chars() {
+void test_bulk_read_chars() {
     MemoryStream ms = new MemoryStream(_utf8("abcdef"));
     StreamReader r = new StreamReader(ms);
     char[] buf = new char[4];
-    int n = await r.Read(buf, 0, 4);
+    int n = r.Read(buf, 0, 4);
     Assert.Equal(4, n);
     Assert.Equal('a', buf[0]);
     Assert.Equal('d', buf[3]);
-    int n2 = await r.Read(buf, 0, 4);
+    int n2 = r.Read(buf, 0, 4);
     Assert.Equal(2, n2);   // only 2 remaining
     Assert.Equal('e', buf[0]);
     Assert.Equal('f', buf[1]);
@@ -76,43 +76,43 @@ async void test_bulk_read_chars() {
 // ── ReadLine ────────────────────────────────────────────────────────────
 
 [Test]
-async void test_read_line_lf() {
+void test_read_line_lf() {
     MemoryStream ms = new MemoryStream(_utf8("first\nsecond\n"));
     StreamReader r = new StreamReader(ms);
-    Assert.Equal("first",  await r.ReadLine());
-    Assert.Equal("second", await r.ReadLine());
-    Assert.True(await r.ReadLine() == null);
+    Assert.Equal("first",  r.ReadLine());
+    Assert.Equal("second", r.ReadLine());
+    Assert.True(r.ReadLine() == null);
 }
 
 [Test]
-async void test_read_line_crlf() {
+void test_read_line_crlf() {
     MemoryStream ms = new MemoryStream(_utf8("one\r\ntwo\r\n"));
     StreamReader r = new StreamReader(ms);
-    Assert.Equal("one", await r.ReadLine());
-    Assert.Equal("two", await r.ReadLine());
-    Assert.True(await r.ReadLine() == null);
+    Assert.Equal("one", r.ReadLine());
+    Assert.Equal("two", r.ReadLine());
+    Assert.True(r.ReadLine() == null);
 }
 
 [Test]
-async void test_read_line_with_multibyte_content() {
+void test_read_line_with_multibyte_content() {
     MemoryStream ms = new MemoryStream(_utf8("héllo\nwörld\n"));
     StreamReader r = new StreamReader(ms);
-    Assert.Equal("héllo", await r.ReadLine());
-    Assert.Equal("wörld", await r.ReadLine());
+    Assert.Equal("héllo", r.ReadLine());
+    Assert.Equal("wörld", r.ReadLine());
 }
 
 [Test]
-async void test_read_line_no_terminator_at_eof() {
+void test_read_line_no_terminator_at_eof() {
     MemoryStream ms = new MemoryStream(_utf8("noterm"));
     StreamReader r = new StreamReader(ms);
-    Assert.Equal("noterm", await r.ReadLine());
-    Assert.True(await r.ReadLine() == null);
+    Assert.Equal("noterm", r.ReadLine());
+    Assert.True(r.ReadLine() == null);
 }
 
 // ── Lazy construction ────────────────────────────────────────────────
 
 [Test]
-async void test_constructor_does_not_consume_source() {
+void test_constructor_does_not_consume_source() {
     // Construction and closing must leave the source cursor untouched.
     MemoryStream ms = new MemoryStream(_utf8("xy"));
     StreamReader r = new StreamReader(ms);
@@ -125,7 +125,7 @@ async void test_constructor_does_not_consume_source() {
 // ── Close ───────────────────────────────────────────────────────────────
 
 [Test]
-async void test_close_idempotent() {
+void test_close_idempotent() {
     MemoryStream ms = new MemoryStream(_utf8("x"));
     StreamReader r = new StreamReader(ms);
     r.Close();
@@ -134,13 +134,13 @@ async void test_close_idempotent() {
 }
 
 [Test]
-async void test_read_after_close_throws() {
+void test_read_after_close_throws() {
     MemoryStream ms = new MemoryStream(_utf8("x"));
     StreamReader r = new StreamReader(ms);
     r.Close();
     bool threw = false;
     try {
-        await r.Read();
+        r.Read();
     } catch (InvalidOperationException e) {
         threw = true;
     }

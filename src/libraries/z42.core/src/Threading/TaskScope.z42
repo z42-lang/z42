@@ -1,8 +1,8 @@
 namespace Std.Threading;
 
-/// 结构化并发作用域围栏，保证所有派生的子任务在离开 `using` 块前全部收敛进入终态。
+/// 结构化并发作用域围栏，保证所有派生的子任务在离开 `using` 或 `scope` 块前全部收敛进入终态。
 [MustDispose]
-public sealed class TaskScope {
+public sealed class TaskScope : IDisposable {
     internal long _id;
     internal bool _supervise;
     private bool  _disposed;
@@ -13,10 +13,10 @@ public sealed class TaskScope {
         this._disposed  = false;
     }
 
-    /// 在当前作用域内入队派生一个带返回值的异步子任务（Queued Start），并写时复制继承当前 `TaskLocal` 上下文。
+    /// 在当前作用域内入队派生一个带返回值的子任务（Queued Start），并写时复制继承当前 `TaskLocal` 上下文。
     /// @throws ArgumentNullException `body` 为 null 时。
     /// @throws ObjectDisposedException 作用域已开始收敛或已释放时。
-    public Task<T> Spawn<T>(async Func<T> body) {
+    public Task<T> Spawn<T>(Func<T> body) {
         if (body == null) { throw new ArgumentNullException("body"); }
         Task<T> t = new Task<T>();
         t._locals = TaskLocalSnap.CaptureForChild();
@@ -24,10 +24,10 @@ public sealed class TaskScope {
         return t;
     }
 
-    /// 在当前作用域内入队派生一个无返回值的异步子任务（Queued Start），并写时复制继承当前 `TaskLocal` 上下文。
+    /// 在当前作用域内入队派生一个无返回值的子任务（Queued Start），并写时复制继承当前 `TaskLocal` 上下文。
     /// @throws ArgumentNullException `body` 为 null 时。
     /// @throws ObjectDisposedException 作用域已开始收敛或已释放时。
-    public Task Spawn(async Action body) {
+    public Task Spawn(Action body) {
         if (body == null) { throw new ArgumentNullException("body"); }
         Task t = new Task();
         t._locals = TaskLocalSnap.CaptureForChild();
@@ -45,10 +45,10 @@ public sealed class TaskScope {
     public long CleanupErrorCount => TaskNative.ScopeCleanupErrorCount(this._id);
 
     /// 等待作用域内全部子任务进入终态，并按 `Scope`（重抛首个未接管异常）或 `Supervise`（聚合未接管异常）结算错误。
-    public async void Dispose() {
+    public void Dispose() {
         if (this._disposed) { return; }
         this._disposed = true;
-        await TaskNative.ScopeJoin(this._id);
+        TaskNative.ScopeJoin(this._id);
         Cancellation.DrainFiredCallbacks();
         object raw = TaskNative.ScopeHarvestFaults(this._id);
         if (raw == null) { return; }

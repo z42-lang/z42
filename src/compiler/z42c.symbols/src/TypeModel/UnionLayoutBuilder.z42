@@ -6,7 +6,7 @@ using Z42.IR;
 
 internal sealed class UnionLayoutBuilder {
     private StrMap _complete = new StrMap();
-    private object _gate = MonitorNative.New();
+    private Mutex<int> _gate = new Mutex<int>(0);
     private List<string> _active = new List<string>();
     internal string Error;
     internal StrMap ImportedClasses;
@@ -18,9 +18,7 @@ internal sealed class UnionLayoutBuilder {
 
     internal UnionStorageLayout BuildClosed(Z42InstantiatedType type) {
         // CU emission shares the package symbol table.
-        MonitorNative.Enter(this._gate);
-        try { return this.Build(type); }
-        finally { MonitorNative.Exit(this._gate); }
+        return this._gate.Read((int s) => this.Build(type));
     }
 
     private UnionStorageLayout _layoutValue(Z42Type type) {

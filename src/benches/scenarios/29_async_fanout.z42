@@ -7,13 +7,13 @@ namespace Bench.AsyncFanout;
 using Std.IO;
 using Std.Threading;
 
-async void Child(int mode, Task<int> cancelGate) {
-    if (mode == 2) { await Task.Delay(1L); }
+void Child(int mode, Task<int> cancelGate) {
+    if (mode == 2) { Task.Delay(1L); }
     else if (mode == 1) {
-        await cancelGate;
+        cancelGate.Wait();
     }
     else {
-        await Task.Yield();
+        Task.Yield();
         Cancellation.ThrowIfRequested();
     }
 }
@@ -31,7 +31,7 @@ long P99(long[] samples) {
     return samples[(99 * samples.Length - 1) / 100];
 }
 
-async void Measure(int width, int mode, string name) {
+void Measure(int width, int mode, string name) {
     long[] elapsed = new long[100];
     long[] close = new long[elapsed.Length];
     int completed = 0;
@@ -45,10 +45,10 @@ async void Measure(int width, int mode, string name) {
             using var scope = Task.Supervise();
             Task[] tasks = new Task[width];
             for (int i = 0; i < width; i++) {
-                tasks[i] = scope.Spawn(async () => { await Child(mode, gate.Task); });
+                tasks[i] = scope.Spawn(() => { Child(mode, gate.Task); });
             }
             if (mode == 1) { scope.Cancel(); }
-            await Task.WhenAllSettled(tasks);
+            Task.WhenAllSettled(tasks);
             foreach (var task in tasks) {
                 if (task.IsCompletedSuccessfully) { completed++; }
                 else if (task.IsCanceled) { cancelled++; }
@@ -75,16 +75,16 @@ async void Measure(int width, int mode, string name) {
         + " managed_bytes=" + used.ToString());
 }
 
-async int Run() {
+int Run() {
     int[] widths = new int[] { 1, 32, 256 };
     foreach (int width in widths) {
-        await Measure(width, 0, "normal");
-        await Measure(width, 1, "cancel");
-        await Measure(width, 2, "timer");
+        Measure(width, 0, "normal");
+        Measure(width, 1, "cancel");
+        Measure(width, 2, "timer");
     }
     return 0;
 }
 
 void Main() {
-    Task.BlockOn(async () => { return await Run(); });
+    Run();
 }

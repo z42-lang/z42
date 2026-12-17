@@ -38,9 +38,9 @@ public static class TcpSocketNative {
     [Native("__tcp_listener_try_accept")]
     public static extern long ListenerTryAccept(long listenerSlotId);
 
-    /// 异步挂起当前任务，等待监听 socket 可读（1）或已关闭（0）。
+    /// 挂起当前任务，等待监听 socket 可读（1）或已关闭（0）。
     [Native("__tcp_listener_wait_readable")]
-    public static extern async int ListenerWaitReadable(long listenerSlotId);
+    public static extern int ListenerWaitReadable(long listenerSlotId);
 
     /// 读入 buffer，返回读到的字节数（0 = 对端已关闭）。
     [Native("__tcp_read")]
@@ -58,10 +58,10 @@ public static class TcpSocketNative {
     [Native("__tcp_try_write")]
     public static extern int TryWrite(long slotId, byte[] buffer, int offset, int count);
 
-    /// 异步挂起当前任务，等待 socket 满足 interest（1 = 可读，2 = 可写，3 = 读写）：
+    /// 挂起当前任务，等待 socket 满足 interest（1 = 可读，2 = 可写，3 = 读写）：
     /// 返回 1 = 就绪，0 = 已关闭，-1 = 超时。
     [Native("__tcp_wait_io")]
-    public static extern async int WaitIo(long slotId, int interest, int timeoutMs);
+    public static extern int WaitIo(long slotId, int interest, int timeoutMs);
 
     /// 关闭 socket。
     [Native("__tcp_close")]
@@ -138,11 +138,11 @@ public static class UdpSocketNative {
     [Native("__udp_try_recv_into")]
     public static extern object[]? TryReceiveInto(long slotId, byte[] buf, int offset, int count);
 
-    /// 异步等待 UDP socket 满足指定 I/O 事件。
+    /// 挂起等待 UDP socket 满足指定 I/O 事件。
     ///
     /// interest：1 = 可读，2 = 可写，3 = 读写；返回 1 = 就绪，0 = 已关闭，-1 = 超时。
     [Native("__udp_wait_io")]
-    public static extern async int WaitIo(long slotId, int interest, int timeoutMs);
+    public static extern int WaitIo(long slotId, int interest, int timeoutMs);
 
     /// 关闭 socket。
     [Native("__udp_close")]

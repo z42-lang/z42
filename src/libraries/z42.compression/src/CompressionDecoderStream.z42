@@ -44,7 +44,7 @@ public sealed class CompressionDecoderStream : Stream {
     // ── Read ─────────────────────────────────────────────────────────────
 
     /// 从解码流读至多 `count` 字节明文到 `buffer[offset..]`，返回实际读到的字节数。
-    override async int Read(byte[] buffer, int offset, int count) {
+    override int Read(byte[] buffer, int offset, int count) {
         if (this._closed) {
             throw new InvalidOperationException("CompressionDecoderStream: stream is closed");
         }
@@ -66,7 +66,7 @@ public sealed class CompressionDecoderStream : Stream {
                 this._finished = true;
             } else {
                 byte[] chunk = new byte[chunkSize];
-                int nRead = await this._src.Read(chunk, 0, chunkSize);
+                int nRead = this._src.Read(chunk, 0, chunkSize);
                 if (nRead <= 0) {
                     this._srcEof = true;   // next loop iteration finishes
                 } else {

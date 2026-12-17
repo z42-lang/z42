@@ -39,12 +39,9 @@ ExampleRunResult[] _runExampleSessions(string[] consoles, int jobs, Func<string,
 }
 
 class _ExampleCursor {
-    private object _mon = MonitorNative.New();
-    private int _value = 0;
+    private Mutex<int> _value = new Mutex<int>(0);
     public int Next() {
-        MonitorNative.Enter(this._mon);
-        try { int v = this._value; this._value = v + 1; return v; }
-        finally { MonitorNative.Exit(this._mon); }
+        return this._value.Update((int cur) => (cur + 1, cur));
     }
 }
 

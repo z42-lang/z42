@@ -1,21 +1,21 @@
 using Std.Threading;
 
-async void RunSecond() {
-    await Task.Yield();
+void RunSecond() {
+    Task.Yield();
     Second.Run();
 }
 
-async void AsyncParent() {
-    await RunSecond();
+void AsyncParent() {
+    RunSecond();
 }
 
-async void RunTasks() {
+void RunTasks() {
     using var scope = Task.Scope();
-    Task task = scope.Spawn(AsyncParent());
-    await task;
+    Task task = scope.Spawn(() => { AsyncParent(); });
+    task.Wait();
 }
 
 void Main() {
     First.Run();
-    sync RunTasks();
+    RunTasks();
 }

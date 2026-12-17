@@ -21,11 +21,11 @@ void test_loopback_send_receive_round_trip() {
     byte[] msg = new byte[2];
     msg[0] = (byte)'h';
     msg[1] = (byte)'i';
-    int sent = sync b.Send(msg, 2, "127.0.0.1", portA);
+    int sent = b.Send(msg, 2, "127.0.0.1", portA);
     Assert.Equal(2, sent);
 
     // A receives.
-    UdpReceiveResult rx = sync a.Receive();
+    UdpReceiveResult rx = a.Receive();
     Assert.Equal(2, rx.Buffer.Length);
     Assert.Equal((byte)'h', rx.Buffer[0]);
     Assert.Equal((byte)'i', rx.Buffer[1]);
@@ -48,16 +48,16 @@ void test_reply_path_using_received_address() {
 
     byte[] req = new byte[1];
     req[0] = (byte)42;
-    sync b.Send(req, 1, "127.0.0.1", portA);
+    b.Send(req, 1, "127.0.0.1", portA);
 
-    UdpReceiveResult rxA = sync a.Receive();
+    UdpReceiveResult rxA = a.Receive();
     Assert.Equal((byte)42, rxA.Buffer[0]);
 
     byte[] resp = new byte[1];
     resp[0] = (byte)99;
-    sync a.Send(resp, 1, rxA.RemoteHost, rxA.RemotePort);
+    a.Send(resp, 1, rxA.RemoteHost, rxA.RemotePort);
 
-    UdpReceiveResult rxB = sync b.Receive();
+    UdpReceiveResult rxB = b.Receive();
     Assert.Equal((byte)99, rxB.Buffer[0]);
     Assert.Equal(portA, rxB.RemotePort);
 
@@ -75,10 +75,10 @@ void test_empty_datagram_round_trip() {
     b.Bind("127.0.0.1", 0);
 
     byte[] empty = new byte[0];
-    int sent = sync b.Send(empty, 0, "127.0.0.1", portA);
+    int sent = b.Send(empty, 0, "127.0.0.1", portA);
     Assert.Equal(0, sent);
 
-    UdpReceiveResult rx = sync a.Receive();
+    UdpReceiveResult rx = a.Receive();
     Assert.Equal(0, rx.Buffer.Length);
     Assert.True(rx.RemotePort > 0);   // sender still has a port
 
@@ -95,12 +95,12 @@ void test_auto_bind_on_first_send() {
     var sender = new UdpClient();   // NOT bound explicitly
     byte[] data = new byte[1];
     data[0] = (byte)7;
-    sync sender.Send(data, 1, "127.0.0.1", port);
+    sender.Send(data, 1, "127.0.0.1", port);
 
     // Now sender is auto-bound; LocalPort should be non-zero.
     Assert.True(sender.LocalPort() > 0);
 
-    UdpReceiveResult rx = sync receiver.Receive();
+    UdpReceiveResult rx = receiver.Receive();
     Assert.Equal((byte)7, rx.Buffer[0]);
     Assert.Equal(sender.LocalPort(), rx.RemotePort);
 

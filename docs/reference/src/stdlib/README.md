@@ -18,7 +18,7 @@
 | [z42.collections](collections.md) | `Std.Collections` | 进阶集合容器。 |
 | [z42.encoding](encoding.md) | `Std.Encoding` | 字节与文本的编解码。 |
 | [z42.text](text.md) | `Std.Text` | 字符串构建与文本工具。 |
-| [z42.threading](threading.md) | `Std.Threading` | 异步任务调度、OS 线程与同步原语。 |
+| [z42.threading](threading.md) | `Std.Threading` | 定时与高阶并发工具库。 |
 | [z42.io](io.md) | `Std.IO` | 流式 I/O、二进制读写与子进程。 |
 | [z42.toml](toml.md) | `Std.Toml` | 把 TOML 1.0 文本解析成值树（[`TomlValue`]），或把值树写回 canonical TOML 文本。 |
 | [z42.diagnostics](diagnostics.md) | `Std.Diagnostics` | 日志与运行时自省。 |

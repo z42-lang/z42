@@ -8,7 +8,7 @@ using Std.Threading;
 // Read 的上限仍是调用方请求的大小，不能被桶的向上取整放大。
 void copyStream(Stream source, Stream dest, int size, ByteArrayPool pool) {
     if (pool == null) {
-        sync source.CopyTo(dest, size);
+        source.CopyTo(dest, size);
         return;
     }
     if (!source.CanRead() || !dest.CanWrite()) { throw new NotSupportedException("copy"); }
@@ -17,9 +17,9 @@ void copyStream(Stream source, Stream dest, int size, ByteArrayPool pool) {
     try {
         byte[] buf = lease.Buffer();
         while (true) {
-            int n = sync source.Read(buf, 0, size);
+            int n = source.Read(buf, 0, size);
             if (n <= 0) { break; }
-            sync dest.Write(buf, 0, n);
+            dest.Write(buf, 0, n);
         }
     } finally { lease.Dispose(); }
 }
@@ -44,9 +44,9 @@ class CopyWorker {
     }
 
     public void Run(int size, ByteArrayPool pool) {
-        sync this.Done.Send("");
+        this.Done.Send("");
         while (true) {
-            int job = sync this.Jobs.Recv();
+            int job = this.Jobs.Recv();
             if (job == 0) { return; }
             string error = "";
             try {
@@ -55,7 +55,7 @@ class CopyWorker {
                 copyStream(this._source, this._dest, size, job == 1 ? null : pool);
                 if (this._dest.Position() != this._data.Length) { error = "incomplete copy"; }
             } catch (Exception e) { error = "copy failed: " + e.Message; }
-            sync this.Done.Send(error);
+            this.Done.Send(error);
         }
     }
 
@@ -71,10 +71,10 @@ class CopyWorker {
 // 每个工作线程独占两个流和一条任务通道，所有线程共享同一个池。
 // 一次采样派发每线程一次复制，包含同步往返，不含线程启动与最终校验。
 void dispatch(CopyWorker[] workers, bool pooled) {
-    foreach (var w in workers) { sync w.Jobs.Send(pooled ? 2 : 1); }
+    foreach (var w in workers) { w.Jobs.Send(pooled ? 2 : 1); }
     string failure = "";
     foreach (var w in workers) {
-        string error = sync w.Done.Recv();
+        string error = w.Done.Recv();
         if (error != "") { failure = error; }
     }
     if (failure != "") { throw new Exception(failure); }
@@ -88,14 +88,14 @@ void withWorkers(int size, int count, Action<CopyWorker[]> run, int retained) {
             var worker = new CopyWorker(size, i + 1);
             worker.Handle = Thread.Start(() => worker.Run(size, pool));
             workers[i] = worker;
-            sync worker.Done.Recv();
+            worker.Done.Recv();
         }
         run(workers);
         foreach (var w in workers) { w.Check(); }
         Assert.Equal(retained, pool.RetainedBytes());
     } finally {
         foreach (var w in workers) {
-            if (w != null) { sync w.Jobs.Send(0); w.Handle.Join(); }
+            if (w != null) { w.Jobs.Send(0); w.Handle.Join(); }
         }
         pool.Trim();
     }

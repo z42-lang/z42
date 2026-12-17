@@ -41,17 +41,17 @@ string InstallAndExport(string sdk, string exe) {
     mirror.Bind("127.0.0.1", 0);
     string url = "http://127.0.0.1:" + mirror.LocalPort().ToString();
     string indexRequest = Path.Join(sdk, "index-requested");
-    var worker = Thread.Start(() => sync mirror.Serve(async (ctx) => {
+    var worker = Thread.Start(() => mirror.Serve((ctx) => {
         string route = ctx.Request.Url;
         if (route == "/release-index.json") {
             // A second request fails so the fixture can check this across VM threads.
-            if (File.Exists(indexRequest)) { await ctx.SendStatus(409); return; }
+            if (File.Exists(indexRequest)) { ctx.SendStatus(409); return; }
             File.WriteAllText(indexRequest, "");
-            await ctx.SendJson(200, index);
+            ctx.SendJson(200, index);
         }
-        else if (route == "/tooling.tar.gz") { await ctx.SendBytes(200, "OK", tooling, "application/gzip"); }
-        else if (route == "/runtime.zip") { await ctx.SendBytes(200, "OK", runtime, "application/zip"); }
-        else { await ctx.SendStatus(404); }
+        else if (route == "/tooling.tar.gz") { ctx.SendBytes(200, "OK", tooling, "application/gzip"); }
+        else if (route == "/runtime.zip") { ctx.SendBytes(200, "OK", runtime, "application/zip"); }
+        else { ctx.SendStatus(404); }
     }));
     try {
         Export(sdk, exe, "ready", url).Run().EnsureSuccess();
@@ -84,27 +84,27 @@ void VerifyPreview(string sdk, string exe) {
         .Stderr(Stdio.Inherit()).Spawn();
     try {
         var reader = new StreamReader(preview.GetStdoutStream());
-        string line = sync reader.ReadLine();
+        string line = reader.ReadLine();
         Verify(line != null && line.StartsWith("Preview: http://127.0.0.1:"), "preview did not bind loopback");
         string url = line.Substring("Preview: ".Length);
         using var client = new HttpClient();
         client.SetTimeout(5000);
-        var page = sync client.Get(url);
+        var page = client.Get(url);
         Verify(page.BodyAsString().Contains("<script"), "preview page missing");
         Verify(page.Headers.Get("Cross-Origin-Opener-Policy") == "same-origin"
             && page.Headers.Get("Cross-Origin-Embedder-Policy") == "require-corp", "debug preview lacks isolation");
-        var worker = sync client.Get(url + "native/z42.debugger.mjs?z42-debug-worker=1");
+        var worker = client.Get(url + "native/z42.debugger.mjs?z42-debug-worker=1");
         Verify(worker.IsSuccess() && worker.Headers.Get("Content-Type") == "text/javascript; charset=utf-8"
             && worker.Headers.Get("Cross-Origin-Embedder-Policy") == "require-corp", "invalid debugger Worker response");
-        Verify((sync client.Get(url + "native/private.mjs")).StatusCode == 404, "preview exposed other native files");
-        var js = sync client.Get(url + "index.js?reload=1");
+        Verify((client.Get(url + "native/private.mjs")).StatusCode == 404, "preview exposed other native files");
+        var js = client.Get(url + "index.js?reload=1");
         Verify(js.IsSuccess() && js.Headers.Get("Content-Type") == "text/javascript; charset=utf-8",
             "preview served the wrong module type");
-        var wasm = sync client.Get(url + "z42.wasm");
+        var wasm = client.Get(url + "z42.wasm");
         Verify(wasm.IsSuccess() && wasm.Body.Length == 8 && wasm.Headers.Get("Content-Type") == "application/wasm",
             "preview served the wrong Wasm type");
-        Verify((sync client.Get(url + "libs/wasm-export-helper.zpkg")).IsSuccess(), "private dependency not served");
-        Verify((sync client.Get(url + "extra.txt")).StatusCode == 404, "preview served files outside the manifest");
+        Verify((client.Get(url + "libs/wasm-export-helper.zpkg")).IsSuccess(), "private dependency not served");
+        Verify((client.Get(url + "extra.txt")).StatusCode == 404, "preview served files outside the manifest");
     } finally {
         if (preview.TryWait() == null) {
             preview.Kill();

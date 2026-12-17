@@ -1,13 +1,13 @@
 # 并发与异步（AsyncRuntime2）
 
-> 代码：`src/runtime/src/exec/task_sched/`、`src/runtime/src/exec/io_reactor.rs`、`src/runtime/src/pal/io.rs`、`src/runtime/src/corelib/core/task.rs`、`src/runtime/src/threads/`、`src/runtime/src/exec/async_cont.rs`、`src/runtime/src/object/continuation.rs`、`src/runtime/src/corelib/core/threading.rs`、`src/runtime/src/corelib/core/monitor.rs`、`src/libraries/z42.threading/`
+> 代码：`src/runtime/src/exec/task_sched/`、`src/runtime/src/exec/io_reactor.rs`、`src/runtime/src/pal/io.rs`、`src/runtime/src/corelib/core/task.rs`、`src/runtime/src/threads/`、`src/runtime/src/exec/async_cont.rs`、`src/runtime/src/object/continuation.rs`、`src/runtime/src/corelib/core/threading.rs`、`src/runtime/src/corelib/core/monitor.rs`、`src/libraries/z42.core/src/Threading/`、`src/libraries/z42.threading/`
 > 相关：[VM 总体架构](vm-architecture.md) · [JIT 后端](jit-design.md) · [同步原语](sync-primitives.md) · [GC 子系统](gc.md) · [逃逸分析](escape-analysis.md)
 
-z42 的并发分两层：**OS 线程 + 同步内存锁 / 无锁原子**，以及面向高并发 I/O 的 **`AsyncRuntime2` 异步机制**（运行时按需捕获 `Continuation` 堆链、同物理调用 ABI、显式 `async`/`await`/`sync`、M:N Work-Stealing 调度器、PAL 非阻塞 Reactor、结构化并发与任务树取消）。
+z42 的并发分两层：**OS 线程 + 同步内存锁 / 无锁原子**，以及面向高并发 I/O 的 **`AsyncRuntime2` 无染色并发机制**（运行时在任意调用点按需捕获 `Continuation` 堆链、统一物理调用 ABI `0=ok / 1=throw / 2=suspend`、`scope`/`spawn` 结构化并发语法、M:N Work-Stealing 调度器、PAL 非阻塞 Reactor 与任务树取消）。
 
 ---
 
-JIT 的挂起捕获统一由 Core 的 `DispatchService::call_builtin`（`src/runtime/src/exec/services/dispatch.rs`）完成，在 `__async_suspend` / `__await_task` 挂起时调用共享 `async_cont::capture_frame` 并向 `z42-jit` 返回 `ComponentStatus::SUSPENDED`（对应机器码 `JIT_STATUS_SUSPEND = 2`）。Cranelift 后端为含挂起点的函数生成原生 `resume_entry` 跳转表，恢复时直接写回活跃寄存器（2C 寄存器提升 + 内联拷贝），并在对应挂起点继续执行机器码；无 JIT 编译产物时回退至基线解释器恢复。
+JIT 与解释器的挂起捕获支持无染色直接调用点（`Suspension::DirectCall`）：任何 `Call`、`VCall`、`CallIndirect` 或可挂起 `Builtin` 返回 `JIT_STATUS_SUSPEND = 2` 时，冷路径按需溢出提升寄存器并调用 `capture_suspend` / `async_cont::capture_frame` 捕获当前帧；热路径不引入额外分支（复用既有 `brif rc != 0` 异常冷路径检查）。Cranelift 后端为含潜在挂起点的函数生成原生 `resume_entry` 跳转表，恢复时直接写回活跃寄存器并在对应挂起点继续执行机器码；无 JIT 编译产物时回退至基线解释器恢复。
 
 ### 跨线程等待与调度公平性
 

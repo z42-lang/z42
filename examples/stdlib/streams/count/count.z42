@@ -6,7 +6,7 @@ void Main() {
         using var reader = new StreamReader(source);
         int errors = 0;
         while (true) {
-            string? line = sync reader.ReadLine();
+            string? line = reader.ReadLine();
             if (line != null) {
                 if (line.StartsWith("ERROR ")) {
                     errors = errors + 1;

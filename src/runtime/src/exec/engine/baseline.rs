@@ -233,7 +233,22 @@ impl BaselineTier {
         let (start_block, start_instr, is_throw, thrown_val) = match incoming {
             StepInput::Value(v) => {
                 let delivered = if meta.expects_sret {
-                    unbox_for_resume(v, &mut frame_id, &mut unboxed_cache)?
+                    let existing = crate::exec::services::abi_to_val(regs[meta.dst_reg as usize]);
+                    if matches!(existing, Value::StructRef { .. }) {
+                        let source = match v {
+                            Value::Object(gc) => Value::BoxedStruct(gc),
+                            other => other,
+                        };
+                        crate::exec::indirect_return::copy_return(
+                            ctx,
+                            &existing,
+                            source,
+                            "async resume sret",
+                        )?;
+                        existing
+                    } else {
+                        unbox_for_resume(v, &mut frame_id, &mut unboxed_cache)?
+                    }
                 } else {
                     v
                 };

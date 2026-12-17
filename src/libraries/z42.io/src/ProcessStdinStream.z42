@@ -25,7 +25,7 @@ public class ProcessStdinStream : Stream {
     // ── 写 ─────────────────────────────────────────────────────
 
     /// 异步写子进程 stdin；未配 Stdin(Stdio.Pipe()) 或子进程已关 stdin 时抛相应异常。
-    public override async void Write(byte[] buffer, int offset, int count) {
+    public override void Write(byte[] buffer, int offset, int count) {
         if (this._closed) {
             throw new InvalidOperationException("ProcessStdinStream: stream is closed");
         }
@@ -43,7 +43,7 @@ public class ProcessStdinStream : Stream {
             Array.CopyRange(buffer, offset, chunk, 0, count);
         }
         ProcessHandle h = this._handle;
-        await Task.RunBlocking(() => { h.WriteStdin(chunk); });
+        Task.RunBlocking(() => { h.WriteStdin(chunk); });
     }
 
     // ── Flush / Close ─────────────────────────────────────────

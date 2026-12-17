@@ -7,94 +7,94 @@ using Std.IO.Binary;
 using Std.Harness;
 
 // Helpers: round-trip a value through a MemoryStream and return decoded.
-async long roundTrip(long v) {
+long roundTrip(long v) {
     MemoryStream ms = new MemoryStream();
     BinaryWriter w = BinaryWriter.OverStream(ms);
-    int written = await w.WriteVarInt64(v);
+    int written = w.WriteVarInt64(v);
     Assert.True(written > 0);
     ms.Seek(0L, SeekOrigin.Begin);
     BinaryReader r = BinaryReader.OverStream(ms);
-    return await r.ReadVarInt64();
+    return r.ReadVarInt64();
 }
 
-async long roundTripSigned(long v) {
+long roundTripSigned(long v) {
     MemoryStream ms = new MemoryStream();
     BinaryWriter w = BinaryWriter.OverStream(ms);
-    int written = await w.WriteVarSInt64(v);
+    int written = w.WriteVarSInt64(v);
     Assert.True(written > 0);
     ms.Seek(0L, SeekOrigin.Begin);
     BinaryReader r = BinaryReader.OverStream(ms);
-    return await r.ReadVarSInt64();
+    return r.ReadVarSInt64();
 }
 
 // ── VarInt: positive round-trip ────────────────────────────────────────
 
 [Test]
-async void test_varint_zero() {
-    Assert.Equal(0L, await roundTrip(0L));
+void test_varint_zero() {
+    Assert.Equal(0L, roundTrip(0L));
 }
 
 [Test]
-async void test_varint_one_byte_max() {
-    Assert.Equal(127L, await roundTrip(127L));
+void test_varint_one_byte_max() {
+    Assert.Equal(127L, roundTrip(127L));
 }
 
 [Test]
-async void test_varint_two_byte_boundary() {
-    Assert.Equal(128L, await roundTrip(128L));
-    Assert.Equal(16383L, await roundTrip(16383L));   // 2^14 - 1
+void test_varint_two_byte_boundary() {
+    Assert.Equal(128L, roundTrip(128L));
+    Assert.Equal(16383L, roundTrip(16383L));   // 2^14 - 1
 }
 
 [Test]
-async void test_varint_three_byte_boundary() {
-    Assert.Equal(16384L,   await roundTrip(16384L));    // 2^14
-    Assert.Equal(2097151L, await roundTrip(2097151L));  // 2^21 - 1
+void test_varint_three_byte_boundary() {
+    Assert.Equal(16384L,   roundTrip(16384L));    // 2^14
+    Assert.Equal(2097151L, roundTrip(2097151L));  // 2^21 - 1
 }
 
 [Test]
-async void test_varint_max_long() {
-    Assert.Equal(9223372036854775807L, await roundTrip(9223372036854775807L));
+void test_varint_max_long() {
+    Assert.Equal(9223372036854775807L, roundTrip(9223372036854775807L));
 }
 
 [Test]
-async void test_varint_arbitrary_values() {
-    Assert.Equal(42L,        await roundTrip(42L));
-    Assert.Equal(1000L,      await roundTrip(1000L));
-    Assert.Equal(1000000L,   await roundTrip(1000000L));
-    Assert.Equal(123456789L, await roundTrip(123456789L));
+void test_varint_arbitrary_values() {
+    Assert.Equal(42L,        roundTrip(42L));
+    Assert.Equal(1000L,      roundTrip(1000L));
+    Assert.Equal(1000000L,   roundTrip(1000000L));
+    Assert.Equal(123456789L, roundTrip(123456789L));
 }
 
 // ── VarInt: encoded byte count (length spec) ───────────────────────────
 
 [Test]
-async void test_varint_zero_one_byte() {
+void test_varint_zero_one_byte() {
     MemoryStream ms = new MemoryStream();
     BinaryWriter w = BinaryWriter.OverStream(ms);
-    Assert.Equal(1, await w.WriteVarInt64(0L));
+    Assert.Equal(1, w.WriteVarInt64(0L));
 }
 
 [Test]
-async void test_varint_127_one_byte() {
+void test_varint_127_one_byte() {
     MemoryStream ms = new MemoryStream();
     BinaryWriter w = BinaryWriter.OverStream(ms);
-    Assert.Equal(1, await w.WriteVarInt64(127L));
+    Assert.Equal(1, w.WriteVarInt64(127L));
 }
 
 [Test]
-async void test_varint_128_two_bytes() {
+void test_varint_128_two_bytes() {
     MemoryStream ms = new MemoryStream();
     BinaryWriter w = BinaryWriter.OverStream(ms);
-    Assert.Equal(2, await w.WriteVarInt64(128L));
+    Assert.Equal(2, w.WriteVarInt64(128L));
 }
 
 [Test]
-async void test_varint_300_two_bytes_known_encoding() {
+void test_varint_300_two_bytes_known_encoding() {
     // protobuf docs canonical example: 300 → bytes [0xAC, 0x02]
     // 300 = 0b 1_0010_1100 → low 7 bits 0010_1100, hi 1 bit → continuation.
     // First byte: 0010_1100 | 1000_0000 = 0xAC. Second: 0000_0010 = 0x02.
     MemoryStream ms = new MemoryStream();
     BinaryWriter w = BinaryWriter.OverStream(ms);
-    int n = await w.WriteVarInt64(300L);
+    int n = w.WriteVarInt64(300L);
     Assert.Equal(2, n);
     byte[] buf = ms.ToArray();
     Assert.Equal((int)0xAC, (int)buf[0] & 0xFF);
@@ -102,91 +102,91 @@ async void test_varint_300_two_bytes_known_encoding() {
 }
 
 [Test]
-async void test_varint_negative_one_uses_ten_bytes() {
+void test_varint_negative_one_uses_ten_bytes() {
     MemoryStream ms = new MemoryStream();
     BinaryWriter w = BinaryWriter.OverStream(ms);
-    int n = await w.WriteVarInt64(-1L);
+    int n = w.WriteVarInt64(-1L);
     Assert.Equal(10, n);
 }
 
 // ── ZigZag: small-magnitude negatives stay compact ─────────────────────
 
 [Test]
-async void test_zigzag_zero_one_byte() {
+void test_zigzag_zero_one_byte() {
     MemoryStream ms = new MemoryStream();
     BinaryWriter w = BinaryWriter.OverStream(ms);
-    Assert.Equal(1, await w.WriteVarSInt64(0L));
+    Assert.Equal(1, w.WriteVarSInt64(0L));
 }
 
 [Test]
-async void test_zigzag_negative_one_one_byte() {
+void test_zigzag_negative_one_one_byte() {
     MemoryStream ms = new MemoryStream();
     BinaryWriter w = BinaryWriter.OverStream(ms);
-    Assert.Equal(1, await w.WriteVarSInt64(-1L));
+    Assert.Equal(1, w.WriteVarSInt64(-1L));
 }
 
 [Test]
-async void test_zigzag_negative_64_one_byte() {
+void test_zigzag_negative_64_one_byte() {
     MemoryStream ms = new MemoryStream();
     BinaryWriter w = BinaryWriter.OverStream(ms);
     // -64 in zigzag: (-64 << 1) ^ (-64 >> 63) = -128 ^ -1 = 127. 1 byte.
-    Assert.Equal(1, await w.WriteVarSInt64(-64L));
+    Assert.Equal(1, w.WriteVarSInt64(-64L));
 }
 
 // ── ZigZag round-trip ──────────────────────────────────────────────────
 
 [Test]
-async void test_zigzag_round_trip_positive() {
-    Assert.Equal(42L, await roundTripSigned(42L));
+void test_zigzag_round_trip_positive() {
+    Assert.Equal(42L, roundTripSigned(42L));
 }
 
 [Test]
-async void test_zigzag_round_trip_negative_small() {
-    Assert.Equal(-1L,  await roundTripSigned(-1L));
-    Assert.Equal(-2L,  await roundTripSigned(-2L));
-    Assert.Equal(-64L, await roundTripSigned(-64L));
+void test_zigzag_round_trip_negative_small() {
+    Assert.Equal(-1L,  roundTripSigned(-1L));
+    Assert.Equal(-2L,  roundTripSigned(-2L));
+    Assert.Equal(-64L, roundTripSigned(-64L));
 }
 
 [Test]
-async void test_zigzag_round_trip_large_negative() {
-    Assert.Equal(-1000000L, await roundTripSigned(-1000000L));
+void test_zigzag_round_trip_large_negative() {
+    Assert.Equal(-1000000L, roundTripSigned(-1000000L));
 }
 
 [Test]
-async void test_zigzag_round_trip_min_long() {
-    Assert.Equal(-9223372036854775807L - 1L, await roundTripSigned(-9223372036854775807L - 1L));
+void test_zigzag_round_trip_min_long() {
+    Assert.Equal(-9223372036854775807L - 1L, roundTripSigned(-9223372036854775807L - 1L));
 }
 
 [Test]
-async void test_zigzag_round_trip_max_long() {
-    Assert.Equal(9223372036854775807L, await roundTripSigned(9223372036854775807L));
+void test_zigzag_round_trip_max_long() {
+    Assert.Equal(9223372036854775807L, roundTripSigned(9223372036854775807L));
 }
 
 // ── Mixed stream: multiple varints back-to-back ────────────────────────
 
 [Test]
-async void test_three_varints_in_sequence() {
+void test_three_varints_in_sequence() {
     MemoryStream ms = new MemoryStream();
     BinaryWriter w = BinaryWriter.OverStream(ms);
-    await w.WriteVarInt64(1L);
-    await w.WriteVarInt64(300L);
-    await w.WriteVarInt64(1000000L);
+    w.WriteVarInt64(1L);
+    w.WriteVarInt64(300L);
+    w.WriteVarInt64(1000000L);
     ms.Seek(0L, SeekOrigin.Begin);
     BinaryReader r = BinaryReader.OverStream(ms);
-    Assert.Equal(1L,       await r.ReadVarInt64());
-    Assert.Equal(300L,     await r.ReadVarInt64());
-    Assert.Equal(1000000L, await r.ReadVarInt64());
+    Assert.Equal(1L,       r.ReadVarInt64());
+    Assert.Equal(300L,     r.ReadVarInt64());
+    Assert.Equal(1000000L, r.ReadVarInt64());
 }
 
 // ── Edge: known-encoding round-trip via static bytes ───────────────────
 
 [Test]
-async void test_read_varint_from_known_bytes() {
+void test_read_varint_from_known_bytes() {
     // Construct bytes [0xAC, 0x02] manually, decode → 300.
     byte[] bytes = new byte[2];
     bytes[0] = (byte)0xAC;
     bytes[1] = (byte)0x02;
     MemoryStream ms = new MemoryStream(bytes);
     BinaryReader r = BinaryReader.OverStream(ms);
-    Assert.Equal(300L, await r.ReadVarInt64());
+    Assert.Equal(300L, r.ReadVarInt64());
 }

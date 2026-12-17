@@ -215,19 +215,19 @@ record 位置解构、属性模式、嵌套、裸绑定、`if` 守卫，外加 o
 
 ## 九、并发
 
-### OS 线程、同步原语与显式异步
+### OS 线程、无染色并发与结构化作用域
 
-`Thread`、同步内存锁 `Mutex<T>` / `RwLock<T>`、异步协作原语 `Channel<T>` / `Semaphore`、无锁原子 `Atomic*` / `Interlocked`、`Timer` 以及结构化并发 `Task` / `TaskScope` 全在 `z42.threading` 包里。
+核心并发与同步原语（`Task` / `Task<T>` / `TaskScope` / `Cancellation*` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Interlocked` / `Selector` / `Thread`）物理归属 `z42.core`（命名空间 `Std.Threading`），随隐式 prelude 自动加载；高阶工具（`Timer` / `Once` / `CountdownEvent` / `Barrier` / `Parallel`）位于 `z42.threading`。
 
 **为什么临界区不做成关键字**：`Mutex<T>.Lock(body)` 用闭包表达同一件事，零新语法。
 `lock` 关键字还会诱导「锁住任意对象」这种 C# 式反模式——`Mutex<T>` 把锁和它保护的数据绑在一起。
 
-异步调用用 `async`、`await` 和 `sync` 明示。同步与异步函数共享物理调用约定，真正挂起时才按需捕获 `Continuation`（Interp 与 Cranelift JIT 原生 `resume_entry` 跳转表均支持直接恢复）。运行时由 M:N Work-Stealing `WorkerPool`、弹性阻塞池与跨平台 PAL `IoReactor`（`epoll` / `kqueue` / `IOCP`）驱动，`z42.io` 流与 `z42.net` 全系网络 I/O 均已接入非阻塞异步模型。
+函数采用无染色模型，所有调用共享同一物理调用约定（`0=ok / 1=throw / 2=suspend`），真正挂起时才在调用点按需捕获 `Continuation`（Interp 与 Cranelift JIT 原生 `resume_entry` 跳转表均支持直接恢复）。并发扇出通过 `scope { ... }` 与 `spawn` 上下文语法（降级到 `Task.Scope()` / `scope.Spawn(...)`）表达。运行时由 M:N Work-Stealing `WorkerPool`、弹性阻塞池与跨平台 PAL `IoReactor`（`epoll` / `kqueue` / `IOCP`）驱动，`z42.core`（`File` / `Console`）、`z42.io` 流与 `z42.net` 全系网络 I/O 均已接入非阻塞模型。
 
 ⚠️ 线程与任务间**共享 GC 堆与静态字段**，**数据竞争由程序员负责**。「类型系统防竞争」不是当前状态。
 
 → [z42.threading](https://z42-lang.github.io/z42/reference/stdlib/threading.html)；
-[异步语言契约](https://z42-lang.github.io/z42/reference/language/async.html)；
+[并发与任务作用域](https://z42-lang.github.io/z42/reference/language/async.html)；
 实现与后续设计见[并发与异步](runtime/concurrency.md)。
 
 ## 十、模块与产物

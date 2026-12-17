@@ -122,17 +122,9 @@ public static class ParallelFor {
 }
 
 class _WorkCursor {
-    private object _mon = MonitorNative.New();
-    private int _value = 0;
+    private AtomicInt _value = new AtomicInt(0);
 
     public int Claim(int step) {
-        MonitorNative.Enter(this._mon);
-        try {
-            int cur = this._value;
-            this._value = cur + step;
-            return cur;
-        } finally {
-            MonitorNative.Exit(this._mon);
-        }
+        return this._value.Add(step) - step;
     }
 }

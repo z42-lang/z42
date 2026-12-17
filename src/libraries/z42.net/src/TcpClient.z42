@@ -4,7 +4,7 @@
 //! DNS 解析、异步 HTTP/1.1 客户端（多连接 keep-alive 池）与结构化并发服务端
 //! （`Task.Scope` + `Semaphore`）、异步 WebSocket 客户端（支持 `ws://` 与 `wss://`）
 //! 与服务端（支持 RFC 6455 掩码客户端帧）、`IPAddress` / `IPEndPoint`。
-//! 全部 I/O 入口均为 `async` 方法并响应 `Cancellation`；同步调用方可用 `sync` 桥接。
+//! 全部 I/O 入口均为无染色非阻塞方法，自动响应 `Cancellation`，在顶层或并发任务内均可直接调用。
 //! 超时以 `SetReadTimeout` / `SetWriteTimeout` / `SetConnectTimeout` 毫秒级 setter 表达，
 //! `millis <= 0` 表示清除超时。
 //!
@@ -51,15 +51,15 @@ public class TcpClient : IDisposable {
     }
 
     /// 等价于 `new TcpClient()` 后再 `Connect(host, port)` 的异步静态工厂。
-    public static async TcpClient ConnectTo(string host, int port) {
+    public static TcpClient ConnectTo(string host, int port) {
         var c = new TcpClient();
-        await c.Connect(host, port);
+        c.Connect(host, port);
         return c;
     }
 
     /// 异步建立到 `host:port` 的非阻塞 TCP 连接。
     /// 连接被拒 / DNS 失败 / 网络不可达 / 超时抛 `SocketException`。
-    public async void Connect(string host, int port) {
+    public void Connect(string host, int port) {
         if (this._disposed) {
             throw new SocketClosedException();
         }
@@ -85,7 +85,7 @@ public class TcpClient : IDisposable {
                     }
                     waitMs = rem > 2147483647L ? 2147483647 : (int)rem;
                 }
-                int r = await TcpSocketNative.WaitIo(slotId, 2, waitMs);
+                int r = TcpSocketNative.WaitIo(slotId, 2, waitMs);
                 if (r < 0) {
                     throw new SocketException((int)SocketError.TimedOut, "The connection attempt timed out");
                 }

@@ -6,31 +6,31 @@ using Std.IO.Binary;
 using Std.Harness;
 
 [Test]
-async void test_read_past_end_throws() {
+void test_read_past_end_throws() {
     byte[] data = new byte[2];
     data[0] = (byte)1;
     data[1] = (byte)2;
     var r = new BinaryReader(data);
-    await r.ReadByte();
-    await r.ReadByte();
+    r.ReadByte();
+    r.ReadByte();
     bool caught = false;
-    try { await r.ReadByte(); }
+    try { r.ReadByte(); }
     catch (BinaryException e) { caught = true; }
     Assert.True(caught);
 }
 
 [Test]
-async void test_read_int32_short_buffer_throws() {
+void test_read_int32_short_buffer_throws() {
     byte[] data = new byte[3];
     var r = new BinaryReader(data);
     bool caught = false;
-    try { await r.ReadInt32LE(); }
+    try { r.ReadInt32LE(); }
     catch (EndOfStreamException e) { caught = true; }
     Assert.True(caught);
 }
 
 [Test]
-async void test_seek_negative_throws() {
+void test_seek_negative_throws() {
     var r = new BinaryReader(new byte[5]);
     bool caught = false;
     try { r.Seek(-1); }
@@ -39,7 +39,7 @@ async void test_seek_negative_throws() {
 }
 
 [Test]
-async void test_seek_past_end_throws() {
+void test_seek_past_end_throws() {
     var r = new BinaryReader(new byte[5]);
     bool caught = false;
     try { r.Seek(100); }
@@ -48,23 +48,23 @@ async void test_seek_past_end_throws() {
 }
 
 [Test]
-async void test_read_bytes_negative_count_throws() {
+void test_read_bytes_negative_count_throws() {
     var r = new BinaryReader(new byte[5]);
     bool caught = false;
-    try { await r.ReadBytes(-1); }
+    try { r.ReadBytes(-1); }
     catch (BinaryException e) { caught = true; }
     Assert.True(caught);
 }
 
 [Test]
-async void test_writer_grows_past_initial_capacity() {
+void test_writer_grows_past_initial_capacity() {
     // fix-binary-writer-stream-overload-and-clear (2026-05-24): dropped
     // the int-initialCapacity ctor; growth still happens via the
     // backing MemoryStream's natural geometric grow.
     var w = new BinaryWriter();
     int i = 0;
     while (i < 100) {
-        await w.WriteByte((i & 0xFF));
+        w.WriteByte((i & 0xFF));
         i = i + 1;
     }
     Assert.Equal(100, w.GetLength());
@@ -74,30 +74,30 @@ async void test_writer_grows_past_initial_capacity() {
     var r = new BinaryReader(buf);
     int j = 0;
     while (j < 100) {
-        Assert.Equal(j & 0xFF, await r.ReadByte());
+        Assert.Equal(j & 0xFF, r.ReadByte());
         j = j + 1;
     }
 }
 
 [Test]
-async void test_writer_clear_resets_position() {
+void test_writer_clear_resets_position() {
     var w = new BinaryWriter();
-    await w.WriteInt32LE(42);
+    w.WriteInt32LE(42);
     Assert.Equal(4, w.GetLength());
     w.Clear();
     Assert.Equal(0, w.GetLength());
-    await w.WriteByte(9);
+    w.WriteByte(9);
     byte[] buf = w.ToArray();
     Assert.Equal(1,  buf.Length);
     Assert.Equal(9, (int)buf[0]);
 }
 
 [Test]
-async void test_to_array_is_snapshot() {
+void test_to_array_is_snapshot() {
     var w = new BinaryWriter();
-    await w.WriteByte(1);
+    w.WriteByte(1);
     byte[] snap = w.ToArray();
-    await w.WriteByte(2);
+    w.WriteByte(2);
     // 第一次 snapshot 不被后续 write 影响
     Assert.Equal(1, snap.Length);
     Assert.Equal(1, (int)snap[0]);

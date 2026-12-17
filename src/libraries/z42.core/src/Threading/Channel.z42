@@ -1,7 +1,7 @@
 namespace Std.Threading;
 
 
-/// `Channel<T>` 的异步迭代枚举器，支持在 `async` 函数中直接 `foreach (var x in ch)`。
+/// `Channel<T>` 的枚举器，支持直接 `foreach (var x in ch)` 持续消费直至关闭且排空。
 public sealed class ChannelEnumerator<T> {
     private readonly Channel<T> _ch;
     private T _current;
@@ -12,8 +12,8 @@ public sealed class ChannelEnumerator<T> {
     }
 
     /// 推进到通道中的下一项；通道关闭且排空时返回 false。
-    public async bool MoveNext() {
-        (ok, val) = await this._ch._recvOrClosed();
+    public bool MoveNext() {
+        (ok, val) = this._ch._recvOrClosed();
         if (ok) {
             this._current = val;
             return true;
@@ -26,9 +26,9 @@ public sealed class ChannelEnumerator<T> {
     public T Current => this._current;
 }
 
-/// 多生产者 / 多消费者 FIFO 异步通道。三种容量形态（无界 / 有界 / 会合）由构造器决定，之后不能改。
+/// 多生产者 / 多消费者 FIFO 通道。三种容量形态（无界 / 有界 / 会合）由构造器决定，之后不能改。
 ///
-/// 无争用时零分配直过，空/满等待时挂起当前任务而不阻塞载体线程；支持在 `async` 函数内直接 `foreach` 消费。
+/// 无争用时零分配直过，空/满等待时挂起当前任务而不阻塞载体线程；支持直接 `foreach` 消费。
 public class Channel<T> {
     private object _mon;
     private T[] _buf;          // 环形缓冲；存活项是 _buf[(_head + i) % _buf.Length]，i < _count
@@ -96,22 +96,22 @@ public class Channel<T> {
         return this._cap;
     }
 
-    /// 返回异步枚举器，供 `async` 函数内的 `foreach (var v in ch)` 持续消费直至关闭且排空。
+    /// 返回枚举器，供 `foreach (var v in ch)` 持续消费直至关闭且排空。
     public ChannelEnumerator<T> GetEnumerator() {
         return new ChannelEnumerator<T>(this);
     }
 
-    /// 按容量形态异步发送 v；通道已关闭或等待期间被关闭抛 ChannelDisconnectedException。
+    /// 按容量形态发送 v；通道已关闭或等待期间被关闭抛 ChannelDisconnectedException。
     /// @throws ChannelDisconnectedException 通道已关闭或等待期间被关闭时。
-    public async void Send(T v) {
-        await MonitorNative.EnterAsync(this._mon);
+    public void Send(T v) {
+        MonitorNative.EnterAsync(this._mon);
         bool signaled = false;
         try {
             if (this._closed) {
                 throw new ChannelDisconnectedException("channel closed");
             }
             while (this._isFull()) {
-                await MonitorNative.WaitAsync(this._mon);
+                MonitorNative.WaitAsync(this._mon);
                 if (this._closed) {
                     throw new ChannelDisconnectedException("channel closed");
                 }
@@ -126,7 +126,7 @@ public class Channel<T> {
                         this._dequeue();
                         throw new ChannelDisconnectedException("channel closed");
                     }
-                    await MonitorNative.WaitAsync(this._mon);
+                    MonitorNative.WaitAsync(this._mon);
                 }
             }
         } finally {
@@ -135,25 +135,25 @@ public class Channel<T> {
         }
     }
 
-    /// 异步等待直到有值可取；通道已关闭且队列已空时抛 ChannelDisconnectedException。
+    /// 等待直到有值可取；通道已关闭且队列已空时抛 ChannelDisconnectedException。
     /// @throws ChannelDisconnectedException 通道已关闭且队列已空时。
-    public async T Recv() {
-        (ok, v) = await this._recvOrClosed();
+    public T Recv() {
+        (ok, v) = this._recvOrClosed();
         if (!ok) {
             throw new ChannelDisconnectedException("channel disconnected");
         }
         return v;
     }
 
-    internal async (bool, T) _recvOrClosed() {
+    internal (bool, T) _recvOrClosed() {
         T v = default(T);
         bool got = false;
-        await MonitorNative.EnterAsync(this._mon);
+        MonitorNative.EnterAsync(this._mon);
         try {
             this._recvWaiting = this._recvWaiting + 1;
             try {
                 while (this._count == 0 && !this._closed) {
-                    await MonitorNative.WaitAsync(this._mon);
+                    MonitorNative.WaitAsync(this._mon);
                 }
             } finally {
                 this._recvWaiting = this._recvWaiting - 1;

@@ -46,6 +46,11 @@ public class Task {
         Cancellation.DrainFiredCallbacks();
     }
 
+    /// 等待当前任务进入终态；若任务失败或被取消则重抛原始异常，并标记异常已被接管。
+    public void Wait() {
+        TaskNative.AwaitTask(this);
+    }
+
     /// 创建一败即停（Fail-Fast）的结构化并发作用域：任一子任务抛出未处理异常即自动取消兄弟任务。
     public static TaskScope Scope() {
         return new TaskScope(false);
@@ -66,69 +71,41 @@ public class Task {
         return ScopeGuard.ForDeadline(prev);
     }
 
-    /// 异步延时指定毫秒数；等待期间若收到取消或超时则立即中断并抛出对应异常。
+    /// 延时指定毫秒数；等待期间若收到取消或超时则立即中断并抛出对应异常。
     /// @throws ArgumentOutOfRangeException `millis < 0` 时。
-    public static async void Delay(long millis) {
+    public static void Delay(long millis) {
         if (millis < 0) {
             throw new ArgumentOutOfRangeException("millis");
         }
-        await TaskNative.Delay(millis);
+        TaskNative.Delay(millis);
     }
 
     /// 主动协作式让出当前执行时间片，允许调度队列中的就绪任务推进一拍。
-    public static async void Yield() {
-        await AsyncNative.Yield();
+    public static void Yield() {
+        AsyncNative.Yield();
     }
 
-    /// 将同步阻塞函数卸载到独立工作线程执行并异步等待其返回值，不阻塞当前异步载体线程。
+    /// 将同步阻塞函数卸载到独立工作线程执行并等待其返回值，不阻塞当前调度载体线程。
     /// @throws ArgumentNullException `work` 为 null 时。
-    public static async T RunBlocking<T>(Func<T> work) {
+    public static T RunBlocking<T>(Func<T> work) {
         if (work == null) { throw new ArgumentNullException("work"); }
         Task<T> t = new Task<T>();
         TaskNative.RunBlocking(t, work);
-        return await t;
+        return t.Result();
     }
 
-    /// 将无返回值的同步阻塞委托卸载到独立工作线程执行并异步等待其完成。
+    /// 将无返回值的同步阻塞委托卸载到独立工作线程执行并等待其完成。
     /// @throws ArgumentNullException `work` 为 null 时。
-    public static async void RunBlocking(Action work) {
+    public static void RunBlocking(Action work) {
         if (work == null) { throw new ArgumentNullException("work"); }
         Task t = new Task();
         TaskNative.RunBlocking(t, work);
-        await t;
-    }
-
-    /// 在同步上下文中驱动异步入口委托直至完成并返回结果。
-    /// @throws ArgumentNullException `entry` 为 null 时。
-    public static T BlockOn<T>(async Func<T> entry) {
-        if (entry == null) { throw new ArgumentNullException("entry"); }
-        return sync entry();
-    }
-
-    /// 在同步上下文中驱动无返回值的异步入口委托直至完成。
-    /// @throws ArgumentNullException `entry` 为 null 时。
-    public static void BlockOn(async Action entry) {
-        if (entry == null) { throw new ArgumentNullException("entry"); }
-        sync entry();
-    }
-
-    /// 在同步上下文中阻塞等待已有 `Task<T>` 句柄进入终态并返回其结果。
-    /// @throws ArgumentNullException `task` 为 null 时。
-    public static T BlockOn<T>(Task<T> task) {
-        if (task == null) { throw new ArgumentNullException("task"); }
-        return sync task;
-    }
-
-    /// 在同步上下文中阻塞等待已有 `Task` 句柄进入终态。
-    /// @throws ArgumentNullException `task` 为 null 时。
-    public static void BlockOn(Task task) {
-        if (task == null) { throw new ArgumentNullException("task"); }
-        sync task;
+        t.Wait();
     }
 
     /// 派生脱离当前作用域的根级后台守护任务；进程入口退出时由运行时自动发送取消并限时收尾。
     /// @throws ArgumentNullException `daemon` 为 null 时。
-    public static Task Detach(async Action daemon) {
+    public static Task Detach(Action daemon) {
         if (daemon == null) { throw new ArgumentNullException("daemon"); }
         Task t = new Task();
         t._locals = TaskLocalSnap.CaptureForChild();
@@ -139,90 +116,90 @@ public class Task {
     // ── WhenAll（全部成功返回值；任一失败立即抛首错）────────────────────────
 
     /// 并发等待两个任务全部成功；任一失败即立即重抛该异常。
-    public static async void WhenAll(Task a, Task b) {
+    public static void WhenAll(Task a, Task b) {
         Task._requireNonNull(a, "a");
         Task._requireNonNull(b, "b");
         Task[] arr = new Task[2];
         arr[0] = a; arr[1] = b;
-        await Task._whenAllCore(arr);
+        Task._whenAllCore(arr);
     }
 
     /// 并发等待三个任务全部成功；任一失败即立即重抛该异常。
-    public static async void WhenAll(Task a, Task b, Task c) {
+    public static void WhenAll(Task a, Task b, Task c) {
         Task._requireNonNull(a, "a");
         Task._requireNonNull(b, "b");
         Task._requireNonNull(c, "c");
         Task[] arr = new Task[3];
         arr[0] = a; arr[1] = b; arr[2] = c;
-        await Task._whenAllCore(arr);
+        Task._whenAllCore(arr);
     }
 
     /// 并发等待一组任务全部成功；空数组立即返回；任一失败即立即重抛该异常。
-    public static async void WhenAll(params Task[] tasks) {
+    public static void WhenAll(params Task[] tasks) {
         if (tasks == null) { throw new ArgumentNullException("tasks"); }
         if (tasks.Length == 0) { return; }
         Task._validateArrayNonNull(tasks);
-        await Task._whenAllCore(tasks);
+        Task._whenAllCore(tasks);
     }
 
     /// 并发等待两个带值任务全部成功并返回二元组 `(A, B)`。
-    public static async (A, B) WhenAll<A, B>(Task<A> a, Task<B> b) {
-        await Task.WhenAll((Task)a, (Task)b);
-        return (await a, await b);
+    public static (A, B) WhenAll<A, B>(Task<A> a, Task<B> b) {
+        Task.WhenAll((Task)a, (Task)b);
+        return (a.Result(), b.Result());
     }
 
     /// 并发等待三个带值任务全部成功并返回三元组 `(A, B, C)`。
-    public static async (A, B, C) WhenAll<A, B, C>(Task<A> a, Task<B> b, Task<C> c) {
-        await Task.WhenAll((Task)a, (Task)b, (Task)c);
-        return (await a, await b, await c);
+    public static (A, B, C) WhenAll<A, B, C>(Task<A> a, Task<B> b, Task<C> c) {
+        Task.WhenAll((Task)a, (Task)b, (Task)c);
+        return (a.Result(), b.Result(), c.Result());
     }
 
     /// 并发等待四个带值任务全部成功并返回四元组 `(A, B, C, D)`。
-    public static async (A, B, C, D) WhenAll<A, B, C, D>(Task<A> a, Task<B> b, Task<C> c, Task<D> d) {
+    public static (A, B, C, D) WhenAll<A, B, C, D>(Task<A> a, Task<B> b, Task<C> c, Task<D> d) {
         Task[] arr = new Task[] { a, b, c, d };
         Task._validateArrayNonNull(arr);
-        await Task._whenAllCore(arr);
-        return (await a, await b, await c, await d);
+        Task._whenAllCore(arr);
+        return (a.Result(), b.Result(), c.Result(), d.Result());
     }
 
     /// 并发等待五个带值任务全部成功并返回五元组 `(A, B, C, D, E)`。
-    public static async (A, B, C, D, E) WhenAll<A, B, C, D, E>(
+    public static (A, B, C, D, E) WhenAll<A, B, C, D, E>(
         Task<A> a, Task<B> b, Task<C> c, Task<D> d, Task<E> e) {
         Task[] arr = new Task[] { a, b, c, d, e };
         Task._validateArrayNonNull(arr);
-        await Task._whenAllCore(arr);
-        return (await a, await b, await c, await d, await e);
+        Task._whenAllCore(arr);
+        return (a.Result(), b.Result(), c.Result(), d.Result(), e.Result());
     }
 
     /// 并发等待六个带值任务全部成功并返回六元组 `(A, B, C, D, E, F)`。
-    public static async (A, B, C, D, E, F) WhenAll<A, B, C, D, E, F>(
+    public static (A, B, C, D, E, F) WhenAll<A, B, C, D, E, F>(
         Task<A> a, Task<B> b, Task<C> c, Task<D> d, Task<E> e, Task<F> f) {
         Task[] arr = new Task[] { a, b, c, d, e, f };
         Task._validateArrayNonNull(arr);
-        await Task._whenAllCore(arr);
-        return (await a, await b, await c, await d, await e, await f);
+        Task._whenAllCore(arr);
+        return (a.Result(), b.Result(), c.Result(), d.Result(), e.Result(), f.Result());
     }
 
     /// 并发等待七个带值任务全部成功并返回七元组 `(A, B, C, D, E, F, G)`。
-    public static async (A, B, C, D, E, F, G) WhenAll<A, B, C, D, E, F, G>(
+    public static (A, B, C, D, E, F, G) WhenAll<A, B, C, D, E, F, G>(
         Task<A> a, Task<B> b, Task<C> c, Task<D> d, Task<E> e, Task<F> f, Task<G> g) {
         Task[] arr = new Task[] { a, b, c, d, e, f, g };
         Task._validateArrayNonNull(arr);
-        await Task._whenAllCore(arr);
-        return (await a, await b, await c, await d, await e, await f, await g);
+        Task._whenAllCore(arr);
+        return (a.Result(), b.Result(), c.Result(), d.Result(), e.Result(), f.Result(), g.Result());
     }
 
     /// 并发等待八个带值任务全部成功并返回八元组 `(A, B, C, D, E, F, G, H)`。
-    public static async (A, B, C, D, E, F, G, H) WhenAll<A, B, C, D, E, F, G, H>(
+    public static (A, B, C, D, E, F, G, H) WhenAll<A, B, C, D, E, F, G, H>(
         Task<A> a, Task<B> b, Task<C> c, Task<D> d, Task<E> e, Task<F> f, Task<G> g, Task<H> h) {
         Task[] arr = new Task[] { a, b, c, d, e, f, g, h };
         Task._validateArrayNonNull(arr);
-        await Task._whenAllCore(arr);
-        return (await a, await b, await c, await d, await e, await f, await g, await h);
+        Task._whenAllCore(arr);
+        return (a.Result(), b.Result(), c.Result(), d.Result(), e.Result(), f.Result(), g.Result(), h.Result());
     }
 
     /// 并发等待一组同构带值任务全部成功并按输入顺序返回结果数组 `T[]`；空数组立即返回空数组。
-    public static async T[] WhenAll<T>(params Task<T>[] tasks) {
+    public static T[] WhenAll<T>(params Task<T>[] tasks) {
         if (tasks == null) { throw new ArgumentNullException("tasks"); }
         int n = tasks.Length;
         if (n == 0) { return new T[0]; }
@@ -233,11 +210,11 @@ public class Task {
             baseArr[i] = tasks[i];
             i = i + 1;
         }
-        await Task._whenAllCore(baseArr);
+        Task._whenAllCore(baseArr);
         T[] results = new T[n];
         int j = 0;
         while (j < n) {
-            results[j] = await tasks[j];
+            results[j] = tasks[j].Result();
             j = j + 1;
         }
         return results;
@@ -246,30 +223,30 @@ public class Task {
     // ── WhenAllSettled（等待全部进入终态，不重抛子任务异常）────────────────
 
     /// 等待两个任务全部进入终态，不抛出子任务自身异常。
-    public static async void WhenAllSettled(Task a, Task b) {
+    public static void WhenAllSettled(Task a, Task b) {
         Task._requireNonNull(a, "a");
         Task._requireNonNull(b, "b");
-        Task._checkWaitCode(await TaskNative.WaitSingleSettled(a));
-        Task._checkWaitCode(await TaskNative.WaitSingleSettled(b));
+        Task._checkWaitCode(TaskNative.WaitSingleSettled(a));
+        Task._checkWaitCode(TaskNative.WaitSingleSettled(b));
     }
 
     /// 等待三个任务全部进入终态，不抛出子任务自身异常。
-    public static async void WhenAllSettled(Task a, Task b, Task c) {
+    public static void WhenAllSettled(Task a, Task b, Task c) {
         Task._requireNonNull(a, "a");
         Task._requireNonNull(b, "b");
         Task._requireNonNull(c, "c");
-        Task._checkWaitCode(await TaskNative.WaitSingleSettled(a));
-        Task._checkWaitCode(await TaskNative.WaitSingleSettled(b));
-        Task._checkWaitCode(await TaskNative.WaitSingleSettled(c));
+        Task._checkWaitCode(TaskNative.WaitSingleSettled(a));
+        Task._checkWaitCode(TaskNative.WaitSingleSettled(b));
+        Task._checkWaitCode(TaskNative.WaitSingleSettled(c));
     }
 
     /// 等待一组任务全部进入终态；空数组立即返回，不抛出子任务自身异常。
-    public static async void WhenAllSettled(params Task[] tasks) {
+    public static void WhenAllSettled(params Task[] tasks) {
         if (tasks == null) { throw new ArgumentNullException("tasks"); }
         Task._validateArrayNonNull(tasks);
         int i = 0;
         while (i < tasks.Length) {
-            Task._checkWaitCode(await TaskNative.WaitSingleSettled(tasks[i]));
+            Task._checkWaitCode(TaskNative.WaitSingleSettled(tasks[i]));
             i = i + 1;
         }
     }
@@ -277,50 +254,50 @@ public class Task {
     // ── WhenAny（首个成功即返回；全败抛 AggregateException）────────────────
 
     /// 等待两个任务中首个成功完成者；若两者全部失败或取消则抛 `AggregateException`。
-    public static async void WhenAny(Task a, Task b) {
+    public static void WhenAny(Task a, Task b) {
         Task._requireNonNull(a, "a");
         Task._requireNonNull(b, "b");
-        await Task._whenAnyCore(new Task[] { a, b });
+        Task._whenAnyCore(new Task[] { a, b });
     }
 
     /// 等待三个任务中首个成功完成者；若全部失败或取消则抛 `AggregateException`。
-    public static async void WhenAny(Task a, Task b, Task c) {
+    public static void WhenAny(Task a, Task b, Task c) {
         Task._requireNonNull(a, "a");
         Task._requireNonNull(b, "b");
         Task._requireNonNull(c, "c");
-        await Task._whenAnyCore(new Task[] { a, b, c });
+        Task._whenAnyCore(new Task[] { a, b, c });
     }
 
     /// 等待一组任务中首个成功完成者；空数组立即抛 `ArgumentException`；全部失败则抛 `AggregateException`。
-    public static async void WhenAny(params Task[] tasks) {
+    public static void WhenAny(params Task[] tasks) {
         if (tasks == null) { throw new ArgumentNullException("tasks"); }
         if (tasks.Length == 0) {
             throw new ArgumentException("Task.WhenAny requires at least one task.");
         }
         Task._validateArrayNonNull(tasks);
-        await Task._whenAnyCore(tasks);
+        Task._whenAnyCore(tasks);
     }
 
     /// 等待两个带值任务中首个成功完成者并返回其结果；若全部失败则抛 `AggregateException`。
-    public static async T WhenAny<T>(Task<T> a, Task<T> b) {
+    public static T WhenAny<T>(Task<T> a, Task<T> b) {
         Task._requireNonNull(a, "a");
         Task._requireNonNull(b, "b");
-        int idx = await Task._whenAnyCore(new Task[] { a, b });
-        return idx == 0 ? await a : await b;
+        int idx = Task._whenAnyCore(new Task[] { a, b });
+        return idx == 0 ? a.Result() : b.Result();
     }
 
     /// 等待三个带值任务中首个成功完成者并返回其结果；若全部失败则抛 `AggregateException`。
-    public static async T WhenAny<T>(Task<T> a, Task<T> b, Task<T> c) {
+    public static T WhenAny<T>(Task<T> a, Task<T> b, Task<T> c) {
         Task._requireNonNull(a, "a");
         Task._requireNonNull(b, "b");
         Task._requireNonNull(c, "c");
-        int idx = await Task._whenAnyCore(new Task[] { a, b, c });
-        if (idx == 0) { return await a; }
-        return idx == 1 ? await b : await c;
+        int idx = Task._whenAnyCore(new Task[] { a, b, c });
+        if (idx == 0) { return a.Result(); }
+        return idx == 1 ? b.Result() : c.Result();
     }
 
     /// 等待一组带值任务中首个成功完成者并返回其结果；空数组立即抛 `ArgumentException`；全部失败则抛 `AggregateException`。
-    public static async T WhenAny<T>(params Task<T>[] tasks) {
+    public static T WhenAny<T>(params Task<T>[] tasks) {
         if (tasks == null) { throw new ArgumentNullException("tasks"); }
         int n = tasks.Length;
         if (n == 0) {
@@ -333,40 +310,40 @@ public class Task {
             baseArr[i] = tasks[i];
             i = i + 1;
         }
-        int win = await Task._whenAnyCore(baseArr);
-        return await tasks[win];
+        int win = Task._whenAnyCore(baseArr);
+        return tasks[win].Result();
     }
 
     // ── WhenAnySettled（任一进入终态即返回 void，不抛子任务异常）──────────
 
     /// 等待两个任务中任一进入终态即返回，不重抛子任务异常。
-    public static async void WhenAnySettled(Task a, Task b) {
+    public static void WhenAnySettled(Task a, Task b) {
         Task._requireNonNull(a, "a");
         Task._requireNonNull(b, "b");
-        Task._checkAnyWaitCode(await TaskNative.WaitAnySettled(new Task[] { a, b }));
+        Task._checkAnyWaitCode(TaskNative.WaitAnySettled(new Task[] { a, b }));
     }
 
     /// 等待三个任务中任一进入终态即返回，不重抛子任务异常。
-    public static async void WhenAnySettled(Task a, Task b, Task c) {
+    public static void WhenAnySettled(Task a, Task b, Task c) {
         Task._requireNonNull(a, "a");
         Task._requireNonNull(b, "b");
         Task._requireNonNull(c, "c");
-        Task._checkAnyWaitCode(await TaskNative.WaitAnySettled(new Task[] { a, b, c }));
+        Task._checkAnyWaitCode(TaskNative.WaitAnySettled(new Task[] { a, b, c }));
     }
 
     /// 等待一组任务中任一进入终态即返回；空数组立即抛 `ArgumentException`。
-    public static async void WhenAnySettled(params Task[] tasks) {
+    public static void WhenAnySettled(params Task[] tasks) {
         if (tasks == null) { throw new ArgumentNullException("tasks"); }
         if (tasks.Length == 0) {
             throw new ArgumentException("Task.WhenAnySettled requires at least one task.");
         }
         Task._validateArrayNonNull(tasks);
-        Task._checkAnyWaitCode(await TaskNative.WaitAnySettled(tasks));
+        Task._checkAnyWaitCode(TaskNative.WaitAnySettled(tasks));
     }
 
     // ── WhenEach（按完成顺序流式产出结果）──────────────────────────────────
 
-    /// 返回按任务实际完成顺序逐个产出结果 `T` 的异步可枚举序列（供 `foreach` 消费）。
+    /// 返回按任务实际完成顺序逐个产出结果 `T` 的可枚举序列（供 `foreach` 消费）。
     public static TaskEachSequence<T> WhenEach<T>(params Task<T>[] tasks) {
         if (tasks == null) { throw new ArgumentNullException("tasks"); }
         int i = 0;
@@ -403,16 +380,16 @@ public class Task {
         TaskNative.CancelThrowIfRequested();
     }
 
-    private static async void _whenAllCore(Task[] tasks) {
-        long res = await TaskNative.WaitAllOrFail(tasks);
+    private static void _whenAllCore(Task[] tasks) {
+        long res = TaskNative.WaitAllOrFail(tasks);
         Task._checkAnyWaitCode(res);
         if (res >= 0) {
-            await tasks[(int)res];
+            tasks[(int)res].Wait();
         }
     }
 
-    private static async int _whenAnyCore(Task[] tasks) {
-        long res = await TaskNative.WaitAnySuccess(tasks);
+    private static int _whenAnyCore(Task[] tasks) {
+        long res = TaskNative.WaitAnySuccess(tasks);
         Task._checkAnyWaitCode(res);
         if (res >= 0) {
             Task._observeSettledFailures(tasks);
@@ -444,20 +421,25 @@ public class Task {
     }
 }
 
-/// 表示一个产出类型为 `T` 的异步并发任务句柄。
+/// 表示一个产出类型为 `T` 的并发任务句柄。
 public sealed class Task<T> : Task {
     internal Task() : base() {}
+
+    /// 等待本任务完成并返回其结果值；若任务失败或被取消则重抛原始异常。
+    public T Result() {
+        return (T)TaskNative.AwaitTask(this);
+    }
 
     /// 等待本任务完成，成功时返回结果，失败或被单独取消时返回 `fallback`。
     ///
     /// 读取失败结果会标记异常已接管。调用方上下文的取消或超时继续向外抛出。
-    public async T ResultOr(T fallback) {
-        int w = await TaskNative.WaitSingleSettled(this);
+    public T ResultOr(T fallback) {
+        int w = TaskNative.WaitSingleSettled(this);
         if (w == 2) { throw new OperationCanceledException(); }
         if (w == 3) { throw new TimeoutException("The operation has timed out."); }
         TaskNative.CancelThrowIfRequested();
         if (TaskNative.Status(this._id) == 1) {
-            return await this;
+            return this.Result();
         }
         TaskNative.MarkObserved(this._id);
         return fallback;

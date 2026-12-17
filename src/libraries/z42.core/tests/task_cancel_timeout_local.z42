@@ -5,8 +5,8 @@ namespace Z42ThreadingTaskCancelTimeoutLocalTests;
 using Std.Threading;
 using Std.Harness;
 
-async int Sleepy(long ms) {
-    await Task.Delay(ms);
+int Sleepy(long ms) {
+    Task.Delay(ms);
     return 1;
 }
 
@@ -14,18 +14,18 @@ public static class Locals {
     public static TaskLocal<string> Name = new TaskLocal<string>();
 }
 
-async string ReadName() {
-    await Task.Yield();
+string ReadName() {
+    Task.Yield();
     return Locals.Name.Value;
 }
 
 [Test]
-async void test_timeout_throws_timeout_exception_not_operation_canceled() {
+void test_timeout_throws_timeout_exception_not_operation_canceled() {
     bool timedOut = false;
     bool canceled = false;
     try {
         using var g = Task.Timeout(20);
-        await Sleepy(5000);
+        Sleepy(5000);
     } catch (OperationCanceledException e) {
         canceled = true;
     } catch (TimeoutException e) {
@@ -36,30 +36,30 @@ async void test_timeout_throws_timeout_exception_not_operation_canceled() {
 }
 
 [Test]
-async void test_timeout_not_reached_completes_normally() {
+void test_timeout_not_reached_completes_normally() {
     using var g = Task.Timeout(5000);
-    Assert.Equal(1, await Sleepy(1));
+    Assert.Equal(1, Sleepy(1));
 }
 
 [Test]
-async void test_task_cancel_cancels_only_that_subtree() {
+void test_task_cancel_cancels_only_that_subtree() {
     using var s = Task.Supervise();
-    Task<int> victim = s.Spawn(Sleepy(5000));
-    Task<int> sibling = s.Spawn(Sleepy(10));
+    Task<int> victim = s.Spawn(() => Sleepy(5000));
+    Task<int> sibling = s.Spawn(() => Sleepy(10));
     victim.Cancel();
-    Assert.Equal(1, await sibling);
-    Assert.Equal(-1, await victim.ResultOr(-1));
+    Assert.Equal(1, sibling.Result());
+    Assert.Equal(-1, victim.ResultOr(-1));
     Assert.True(victim.IsCanceled);
 }
 
 [Test]
-async void test_cancellation_source_bind_cancels_bound_work() {
+void test_cancellation_source_bind_cancels_bound_work() {
     var src = new CancellationSource();
     src.CancelAfter(20);
     bool canceled = false;
     try {
         using var b = Cancellation.Bind(src);
-        await Sleepy(5000);
+        Sleepy(5000);
     } catch (OperationCanceledException e) {
         canceled = true;
     }
@@ -68,36 +68,36 @@ async void test_cancellation_source_bind_cancels_bound_work() {
 }
 
 [Test]
-async void test_cancel_task_reaches_descendants_started_before_binding() {
+void test_cancel_task_reaches_descendants_started_before_binding() {
     using var scope = Task.Supervise();
     var source = new CancellationSource();
     var registered = new TaskPromise<int>();
     var bound = new TaskPromise<Task>();
     bool[] sawCancel = new bool[1];
 
-    Task parent = scope.Spawn(async () => {
+    Task parent = scope.Spawn(() => {
         using var children = Task.Supervise();
-        Task child = children.Spawn(async () => {
+        Task child = children.Spawn(() => {
             using var callback = Cancellation.Register(() => { sawCancel[0] = true; });
             registered.TrySetResult(1);
-            await Task.Delay(10000);
+            Task.Delay(10000);
         });
-        await registered.Task;
+        registered.Task.Wait();
         using var binding = Cancellation.Bind(source);
         bound.TrySetResult(child);
-        await Task.Delay(10000);
+        Task.Delay(10000);
     });
 
-    Task child = await bound.Task;
+    Task child = bound.Task.Result();
     parent.Cancel();
     bool cascaded = sawCancel[0];
     child.Cancel();
-    await Task.WhenAllSettled(parent, child);
+    Task.WhenAllSettled(parent, child);
     Assert.True(cascaded);
 }
 
 [Test]
-async void test_shield_defers_cancellation_until_exit() {
+void test_shield_defers_cancellation_until_exit() {
     var src = new CancellationSource();
     bool finishedShielded = false;
     using var b = Cancellation.Bind(src);
@@ -105,7 +105,7 @@ async void test_shield_defers_cancellation_until_exit() {
     {
         using var shield = Cancellation.Shield();
         Assert.False(Cancellation.IsRequested);
-        await Sleepy(5);
+        Sleepy(5);
         finishedShielded = true;
     }
     Assert.True(finishedShielded);
@@ -113,45 +113,45 @@ async void test_shield_defers_cancellation_until_exit() {
 }
 
 [Test]
-async void test_spawned_task_retains_nested_shields_across_suspension() {
+void test_spawned_task_retains_nested_shields_across_suspension() {
     using var scope = Task.Supervise();
     var entered = new TaskPromise<int>();
     var resume = new TaskPromise<int>();
     bool[] finishedShielded = new bool[1];
 
-    Task child = scope.Spawn(async () => {
+    Task child = scope.Spawn(() => {
         {
             using var shield = Cancellation.Shield();
             {
                 using var inner = Cancellation.Shield();
                 entered.TrySetResult(1);
-                await resume.Task;
+                resume.Task.Wait();
                 Cancellation.ThrowIfRequested();
             }
-            await Task.Yield();
+            Task.Yield();
             Cancellation.ThrowIfRequested();
             finishedShielded[0] = true;
         }
         Cancellation.ThrowIfRequested();
     });
 
-    await entered.Task;
+    entered.Task.Wait();
     child.Cancel();
     resume.TrySetResult(1);
-    await Task.WhenAllSettled(child);
+    Task.WhenAllSettled(child);
     Assert.True(finishedShielded[0]);
     Assert.True(child.IsCanceled);
 }
 
 [Test]
-async void test_detached_task_ignores_carrier_cancellation_binding() {
+void test_detached_task_ignores_carrier_cancellation_binding() {
     var source = new CancellationSource();
     using var binding = Cancellation.Bind(source);
     source.Cancel();
     {
         using var shield = Cancellation.Shield();
-        await Task.Detach(async () => {
-            await Task.Yield();
+        Task.Detach(() => {
+            Task.Yield();
             Assert.False(Cancellation.IsRequested);
             var taskSource = new CancellationSource();
             {
@@ -166,12 +166,12 @@ async void test_detached_task_ignores_carrier_cancellation_binding() {
 }
 
 [Test]
-async void test_detached_task_ignores_carrier_deadline() {
+void test_detached_task_ignores_carrier_deadline() {
     using var deadline = Task.Timeout(0);
     {
         using var shield = Cancellation.Shield();
-        await Task.Detach(async () => {
-            await Task.Yield();
+        Task.Detach(() => {
+            Task.Yield();
             Assert.False(Cancellation.IsRequested);
         });
     }
@@ -179,7 +179,7 @@ async void test_detached_task_ignores_carrier_deadline() {
 }
 
 [Test]
-async void test_register_runs_callbacks_lifo_and_immediately_when_already_canceled() {
+void test_register_runs_callbacks_lifo_and_immediately_when_already_canceled() {
     var src = new CancellationSource();
     string[] order = new string[] { "" };
     using var b = Cancellation.Bind(src);
@@ -192,12 +192,12 @@ async void test_register_runs_callbacks_lifo_and_immediately_when_already_cancel
 }
 
 [Test]
-async void test_token_from_completed_task_observes_its_scope_cancellation() {
+void test_token_from_completed_task_observes_its_scope_cancellation() {
     CancellationToken token;
     {
         using var scope = Task.Supervise();
-        var child = scope.Spawn(async () => { return Cancellation.CurrentToken; });
-        token = await child;
+        var child = scope.Spawn(() => { return Cancellation.CurrentToken; });
+        token = child.Result();
         Assert.False(token.IsCanceled);
         scope.Cancel();
     }
@@ -220,7 +220,7 @@ void test_exported_token_observes_cancellation_after_its_binding_exits() {
 }
 
 [Test]
-async void test_token_tracks_bound_node_across_await_and_shield() {
+void test_token_tracks_bound_node_across_await_and_shield() {
     var outer = new CancellationSource();
     var inner = new CancellationSource();
     using var binding = Cancellation.Bind(outer);
@@ -232,7 +232,7 @@ async void test_token_tracks_bound_node_across_await_and_shield() {
         Assert.False(Cancellation.IsRequested);
         {
             using var shield = Cancellation.Shield();
-            await Task.Yield();
+            Task.Yield();
             inner.Cancel();
             Assert.False(Cancellation.IsRequested);
             Assert.True(first.IsCanceled);
@@ -285,56 +285,56 @@ void test_token_array_keeps_shared_and_independent_exports_alive() {
 }
 
 [Test]
-async void test_task_local_survives_await_and_is_copy_on_write_for_children() {
+void test_task_local_survives_await_and_is_copy_on_write_for_children() {
     Locals.Name.Value = "parent";
-    Assert.Equal("parent", await ReadName());
+    Assert.Equal("parent", ReadName());
     using var s = Task.Scope();
-    Task<string> child = s.Spawn(async () => {
-        string seen = await ReadName();
+    Task<string> child = s.Spawn(() => {
+        string seen = ReadName();
         Locals.Name.Value = "child";
-        return seen + ":" + await ReadName();
+        return seen + ":" + ReadName();
     });
-    Assert.Equal("parent:child", await child);
+    Assert.Equal("parent:child", child.Result());
     Assert.Equal("parent", Locals.Name.Value);
 }
 
 [Test]
-async void test_task_local_with_restores_previous_value() {
+void test_task_local_with_restores_previous_value() {
     Locals.Name.Value = "outer";
     {
         using var g = Locals.Name.With("inner");
-        Assert.Equal("inner", await ReadName());
+        Assert.Equal("inner", ReadName());
     }
     Assert.Equal("outer", Locals.Name.Value);
 }
 
 [Test]
-async void test_task_promise_first_completion_wins() {
+void test_task_promise_first_completion_wins() {
     var p = new TaskPromise<int>();
     Assert.True(p.TrySetResult(5));
     Assert.False(p.TrySetResult(6));
     Assert.False(p.TrySetException(new InvalidOperationException("late")));
     Assert.False(p.TrySetCanceled());
-    Assert.Equal(5, await p.Task);
+    Assert.Equal(5, p.Task.Result());
 }
 
 [Test]
-async void test_task_promise_publishes_the_winning_worker_result() {
+void test_task_promise_publishes_the_winning_worker_result() {
     var promise = new TaskPromise<int>();
     bool[] won = new bool[2];
     var start = new Channel<int>();
     Thread first = Thread.Start(() => {
-        sync start.Recv();
+        start.Recv();
         won[0] = promise.TrySetResult(11);
     });
     Thread second = Thread.Start(() => {
-        sync start.Recv();
+        start.Recv();
         won[1] = promise.TrySetResult(22);
     });
 
-    await start.Send(0);
-    await start.Send(0);
-    int result = await promise.Task;
+    start.Send(0);
+    start.Send(0);
+    int result = promise.Task.Result();
     first.Join();
     second.Join();
 
@@ -343,26 +343,26 @@ async void test_task_promise_publishes_the_winning_worker_result() {
 }
 
 [Test]
-async void test_task_promise_exception_propagates_to_awaiter() {
+void test_task_promise_exception_propagates_to_awaiter() {
     var p = new TaskPromise<int>();
     p.TrySetException(new InvalidOperationException("bad"));
     string msg = "";
-    try { await p.Task; } catch (InvalidOperationException e) { msg = e.Message; }
+    try { p.Task.Wait(); } catch (InvalidOperationException e) { msg = e.Message; }
     Assert.Equal("bad", msg);
 }
 
 [Test]
-async void test_run_blocking_offloads_sync_work() {
-    int v = await Task.RunBlocking(() => { return 40 + 2; });
+void test_run_blocking_offloads_sync_work() {
+    int v = Task.RunBlocking(() => { return 40 + 2; });
     Assert.Equal(42, v);
 }
 
 [Test]
-async void test_run_blocking_preserves_cancellation_and_fault_identity() {
+void test_run_blocking_preserves_cancellation_and_fault_identity() {
     var canceled = new OperationCanceledException("worker canceled");
     bool sameCancellation = false;
     try {
-        await Task.RunBlocking(() => { throw canceled; });
+        Task.RunBlocking(() => { throw canceled; });
     } catch (OperationCanceledException e) {
         sameCancellation = e == canceled;
     }
@@ -371,21 +371,21 @@ async void test_run_blocking_preserves_cancellation_and_fault_identity() {
     var fault = new InvalidOperationException("worker failed");
     bool sameFault = false;
     try {
-        await Task.RunBlocking(() => { throw fault; });
+        Task.RunBlocking(() => { throw fault; });
     } catch (InvalidOperationException e) {
         sameFault = e == fault;
     }
     Assert.True(sameFault);
-    int result = await Task.RunBlocking(() => { return 42; });
+    int result = Task.RunBlocking(() => { return 42; });
     Assert.Equal(42, result);
 }
 
 [Test]
-async void test_run_blocking_reads_captured_array() {
+void test_run_blocking_reads_captured_array() {
     int[] inputs = new int[2];
     inputs[0] = 40;
     inputs[1] = 2;
-    int result = await Task.RunBlocking(() => { return inputs[0] + inputs[1]; });
+    int result = Task.RunBlocking(() => { return inputs[0] + inputs[1]; });
     Assert.Equal(42, result);
 }
 
@@ -416,54 +416,56 @@ void test_abandoned_pending_promise_handle_can_be_collected() {
     Assert.True(WeakHandle.Upgrade(handle) == null);
 }
 
-async WeakHandle AbandonCompletedChild() {
+WeakHandle AbandonCompletedChild() {
     using var scope = Task.Scope();
-    Task<int> child = scope.Spawn(Sleepy(0));
-    Assert.Equal(1, await child);
+    Task<int> child = scope.Spawn(() => Sleepy(0));
+    Assert.Equal(1, child.Result());
     return WeakHandle.MakeWeak(child);
 }
 
 [Test]
-async void test_completed_scoped_handle_can_be_collected() {
-    WeakHandle handle = await AbandonCompletedChild();
+void test_completed_scoped_handle_can_be_collected() {
+    WeakHandle handle = AbandonCompletedChild();
     GC.ForceCollect();
     GC.ForceCollect();
     Assert.True(WeakHandle.Upgrade(handle) == null);
 }
 
-[Test]
-void test_live_handle_keeps_result_after_scope_disposal_and_collection() {
-    Task<int> child = Task.BlockOn(async () => {
-        using var scope = Task.Scope();
-        return scope.Spawn(Sleepy(0));
-    });
-    GC.ForceCollect();
-    Assert.True(child.IsCompletedSuccessfully);
-    Assert.Equal(1, Task.BlockOn(child));
+Task<int> SpawnAndLeaveScope() {
+    using var scope = Task.Scope();
+    return scope.Spawn(() => Sleepy(0));
 }
 
 [Test]
-async void test_completed_detached_handle_keeps_its_failure() {
-    Task task = Task.Detach(async () => {
+void test_live_handle_keeps_result_after_scope_disposal_and_collection() {
+    Task<int> child = SpawnAndLeaveScope();
+    GC.ForceCollect();
+    Assert.True(child.IsCompletedSuccessfully);
+    Assert.Equal(1, child.Result());
+}
+
+[Test]
+void test_completed_detached_handle_keeps_its_failure() {
+    Task task = Task.Detach(() => {
         throw new InvalidOperationException("detached failure");
     });
-    await Task.WhenAllSettled(task);
+    Task.WhenAllSettled(task);
     GC.ForceCollect();
     Assert.True(task.IsFaulted);
     string message = "";
-    try { await task; } catch (InvalidOperationException err) { message = err.Message; }
+    try { task.Wait(); } catch (InvalidOperationException err) { message = err.Message; }
     Assert.Equal("detached failure", message);
 }
 
 [Test]
-async void test_task_local_with_does_not_clobber_other_slots() {
+void test_task_local_with_does_not_clobber_other_slots() {
     var other = new TaskLocal<string>();
     Locals.Name.Value = "outer";
     other.Value = "initial";
     {
         using var g = Locals.Name.With("inner");
         other.Value = "mutated-inside";
-        Assert.Equal("inner", await ReadName());
+        Assert.Equal("inner", ReadName());
         Assert.Equal("mutated-inside", other.Value);
     }
     Assert.Equal("outer", Locals.Name.Value);
@@ -480,7 +482,7 @@ async void test_task_local_with_does_not_clobber_other_slots() {
 }
 
 [Test]
-async void test_cancel_after_drives_registered_callback_automatically() {
+void test_cancel_after_drives_registered_callback_automatically() {
     var src = new CancellationSource();
     var fired = new TaskPromise<int>();
     using var b = Cancellation.Bind(src);
@@ -490,7 +492,7 @@ async void test_cancel_after_drives_registered_callback_automatically() {
     src.CancelAfter(15);
     {
         using var shield = Cancellation.Shield();
-        Assert.Equal(7, await fired.Task);
+        Assert.Equal(7, fired.Task.Result());
     }
 }
 
@@ -508,7 +510,7 @@ void test_cancellation_callback_exception_is_isolated_and_does_not_abort_others(
 }
 
 [Test]
-async void test_run_blocking_inherits_cancel_deadline_and_task_local() {
+void test_run_blocking_inherits_cancel_deadline_and_task_local() {
     var local = new TaskLocal<string>();
     var src = new CancellationSource();
     var started = new TaskPromise<int>();
@@ -519,7 +521,7 @@ async void test_run_blocking_inherits_cancel_deadline_and_task_local() {
     using var deadline = Task.Timeout(3000L);
     using var scope = Task.Supervise();
 
-    Task<string> blocking = scope.Spawn(Task.RunBlocking(() => {
+    Task<string> blocking = scope.Spawn(() => Task.RunBlocking(() => {
         string inherited = local.Value;
         started.TrySetResult(1);
         long deadlineEnd = Clock.MonoNanos() + 2000000000L;
@@ -531,25 +533,25 @@ async void test_run_blocking_inherits_cancel_deadline_and_task_local() {
         return observed;
     }));
 
-    Assert.Equal(1, await started.Task);
+    Assert.Equal(1, started.Task.Result());
     src.Cancel();
     using var shield = Cancellation.Shield();
-    Assert.Equal("req-42:canceled", await done.Task);
-    await Task.WhenAllSettled(blocking);
-    await blocking.ResultOr("");
+    Assert.Equal("req-42:canceled", done.Task.Result());
+    Task.WhenAllSettled(blocking);
+    blocking.ResultOr("");
 }
 
 [Test]
-async void test_cross_thread_spawn_is_never_orphaned_after_spawner_exits() {
+void test_cross_thread_spawn_is_never_orphaned_after_spawner_exits() {
     using var deadline = Task.Timeout(3000L);
     var resultPromise = new TaskPromise<int>();
     var t = Thread.Start(() => {
-        Task.Detach(async () => {
-            await Task.Yield();
+        Task.Detach(() => {
+            Task.Yield();
             resultPromise.TrySetResult(99);
         });
     });
     t.Join();
-    Assert.Equal(99, await resultPromise.Task);
+    Assert.Equal(99, resultPromise.Task.Result());
 }
 

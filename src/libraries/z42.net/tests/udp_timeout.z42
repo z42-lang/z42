@@ -17,7 +17,7 @@ void test_receive_with_short_timeout_throws() {
 
     bool threw = false;
     try {
-        sync u.Receive();
+        u.Receive();
     } catch (SocketException e) {
         threw = true;
     }
@@ -38,9 +38,9 @@ void test_receive_within_timeout_succeeds() {
     sender.Bind("127.0.0.1", 0);
     byte[] msg = new byte[3];
     msg[0] = (byte)'h'; msg[1] = (byte)'i'; msg[2] = (byte)'!';
-    sync sender.Send(msg, 3, "127.0.0.1", port);
+    sender.Send(msg, 3, "127.0.0.1", port);
 
-    UdpReceiveResult got = sync u.Receive();
+    UdpReceiveResult got = u.Receive();
     Assert.Equal(3, got.Buffer.Length);
     sender.Dispose();
     u.Dispose();
@@ -60,7 +60,7 @@ void test_set_write_timeout_send_loopback_succeeds() {
 
     byte[] one = new byte[1];
     one[0] = (byte)7;
-    int sent = sync u.Send(one, 1, "127.0.0.1", peerPort);
+    int sent = u.Send(one, 1, "127.0.0.1", peerPort);
     Assert.Equal(1, sent);
     u.Dispose();
     peer.Dispose();
@@ -92,9 +92,9 @@ void test_set_read_timeout_zero_clears() {
     sender.Bind("127.0.0.1", 0);
     byte[] m = new byte[1];
     m[0] = (byte)9;
-    sync sender.Send(m, 1, "127.0.0.1", port);
+    sender.Send(m, 1, "127.0.0.1", port);
 
-    UdpReceiveResult got = sync u.Receive();
+    UdpReceiveResult got = u.Receive();
     Assert.Equal(1, got.Buffer.Length);
     sender.Dispose();
     u.Dispose();

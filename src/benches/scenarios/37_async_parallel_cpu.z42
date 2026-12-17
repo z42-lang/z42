@@ -6,7 +6,7 @@ namespace Bench.AsyncParallelCpu;
 using Std.IO;
 using Std.Threading;
 
-async long CpuChunk(long seed, int steps) {
+long CpuChunk(long seed, int steps) {
     long acc = seed;
     for (int i = 0; i < steps; i++) {
         acc = (acc * 6364136223846793005L + 1442695040888963407L) ^ (acc >> 17);
@@ -14,15 +14,15 @@ async long CpuChunk(long seed, int steps) {
     return acc;
 }
 
-async long Run() {
+long Run() {
     long checksum = 0L;
     using (var scope = Task.Scope()) {
         Task<long>[] workers = new Task<long>[8];
         for (int i = 0; i < workers.Length; i++) {
             long seed = (long)(i + 1) * 97L;
-            workers[i] = scope.Spawn(async () => { return await CpuChunk(seed, 500000); });
+            workers[i] = scope.Spawn(() => { return CpuChunk(seed, 500000); });
         }
-        long[] results = await Task.WhenAll(workers);
+        long[] results = Task.WhenAll(workers);
         for (int i = 0; i < results.Length; i++) {
             checksum ^= results[i];
         }
@@ -32,12 +32,12 @@ async long Run() {
         Task<int>[] fanout = new Task<int>[256];
         for (int i = 0; i < fanout.Length; i++) {
             int val = i;
-            fanout[i] = scope.Spawn(async () => {
-                await Task.Yield();
+            fanout[i] = scope.Spawn(() => {
+                Task.Yield();
                 return val;
             });
         }
-        int[] vals = await Task.WhenAll(fanout);
+        int[] vals = Task.WhenAll(fanout);
         for (int i = 0; i < vals.Length; i++) {
             checksum += (long)vals[i];
         }
@@ -46,5 +46,5 @@ async long Run() {
 }
 
 void Main() {
-    Console.WriteLine(Task.BlockOn(async () => { return await Run(); }));
+    Console.WriteLine(Run());
 }

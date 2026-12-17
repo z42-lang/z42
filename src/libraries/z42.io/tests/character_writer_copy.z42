@@ -26,9 +26,9 @@ class RetainingText : TextWriter {
 char[] Input() { return new char[]{ 'x', 'é', '中', '😀', 'y' }; }
 
 [Test]
-async void stream_slice_keeps_independent_completed_writes() {
+void stream_slice_keeps_independent_completed_writes() {
     var target = new RetainingStream(); var w = new StreamWriter(target); var chars = Input();
-    await w.Write(chars, 1, 3); chars[1] = 'A'; await w.Write(chars, 1, 3); chars[1] = 'B';
+    w.Write(chars, 1, 3); chars[1] = 'A'; w.Write(chars, 1, 3); chars[1] = 'B';
     Assert.Equal(2, target.Writes);
     Assert.Equal("é中😀", Utf8.GetString(target.First)); Assert.Equal("A中😀", Utf8.GetString(target.Second));
 }
@@ -39,14 +39,14 @@ void string_writer_slice_is_snapshot() {
     Assert.Equal("é中😀A中😀", w.ToString());
 }
 [Test]
-async void text_writer_slice_keeps_completed_writes() {
+void text_writer_slice_keeps_completed_writes() {
     var target = new RetainingText(); var chars = Input();
-    await target.WriteCharsBase(chars, 1, 3); chars[1] = 'A'; await target.WriteCharsBase(chars, 1, 3);
+    target.WriteCharsBase(chars, 1, 3); chars[1] = 'A'; target.WriteCharsBase(chars, 1, 3);
     Assert.Equal(2, target.Writes); Assert.Equal("é中😀", target.First); Assert.Equal("A中😀", target.Second);
 }
 [Test]
-async void empty_slices_do_not_reach_targets() {
+void empty_slices_do_not_reach_targets() {
     var bytes = new RetainingStream(); var sw = new StreamWriter(bytes); var text = new RetainingText();
-    var chars = Input(); await sw.Write(chars, chars.Length, 0); await text.WriteCharsBase(chars, chars.Length, 0);
+    var chars = Input(); sw.Write(chars, chars.Length, 0); text.WriteCharsBase(chars, chars.Length, 0);
     Assert.Equal(0, bytes.Writes); Assert.Equal(0, text.Writes);
 }
