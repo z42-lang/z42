@@ -1,0 +1,36 @@
+// tier: full
+// Two receiver types share each site. Both overrides are needed to get 6000000.
+namespace Bench.PolymorphicCall;
+using Std.IO;
+
+class Item { public int Amount; }
+
+class Transform {
+    public virtual double Adjust(double x) { return x + 5.0; }
+    public virtual int Read(Item x) { return x.Amount + 1; }
+    public virtual int Size(string s) { return s.Length + 1; }
+}
+
+class Reduce : Transform {
+    public override double Adjust(double x) { return x - 3.0; }
+    public override int Read(Item x) { return x.Amount - 1; }
+    public override int Size(string s) { return s.Length - 1; }
+}
+
+int Drive(Transform[] targets, Item item, string text) {
+    double value = 0.0;
+    int total = 0;
+    for (int i = 0; i < 1000000; i++) {
+        var target = targets[i & 1];
+        value = target.Adjust(value);
+        total += target.Read(item) + target.Size(text);
+    }
+    return total + (int)value;
+}
+
+void Main() {
+    Transform[] targets = new Transform[] { new Transform(), new Reduce() };
+    var item = new Item();
+    item.Amount = 2;
+    Console.WriteLine(Drive(targets, item, "abc").ToString());
+}

@@ -144,3 +144,14 @@ fn integer_leaf_requires_exact_shape_and_permitted_inlining() {
     assert!(integer_leaf(&integer_method(Instruction::Sub { dst: 3, a: 0, b: 2 })).is_none());
     assert!(integer_leaf(&integer_method(Instruction::Div { dst: 3, a: 2, b: 1 })).is_none());
 }
+
+#[test]
+fn cached_integer_shape_follows_definition_changes() {
+    use super::integer_leaf;
+    let mut f = integer_method(Instruction::Sub { dst: 3, a: 1, b: 2 });
+    assert_eq!(integer_leaf(&f).unwrap().eval(7), 4);
+    f.blocks[0].instructions[1] = Instruction::Sub { dst: 3, a: 2, b: 1 };
+    assert_eq!(integer_leaf(&f).unwrap().eval(7), -4);
+    f.blocks[0].instructions[1] = Instruction::Div { dst: 3, a: 2, b: 1 };
+    assert!(integer_leaf(&f).is_none());
+}

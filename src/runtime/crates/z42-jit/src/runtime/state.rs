@@ -221,7 +221,7 @@ impl JitRuntime {
             }
             let t0 = std::time::Instant::now();
             match compile_under_lock(&self.services, self.module, ctx, func, &mut guard, None) {
-                Ok(code_ptr) => {
+                Ok((code_ptr, core_vcall)) => {
                     let forward = (info.forward_token != self.services.layout.unresolved_token)
                         .then_some(info.forward_token);
                     let entry = FnEntry {
@@ -231,6 +231,7 @@ impl JitRuntime {
                         func,
                         forward,
                         has_direct_field_reader: info.has_direct_field_reader != 0,
+                        core_vcall: core_vcall || forward.is_some() || info.has_direct_field_reader != 0,
                         call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
                         barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
                     };
@@ -294,7 +295,7 @@ impl JitRuntime {
                 &mut guard,
                 Some(k),
             ) {
-                Ok(code_ptr) => {
+                Ok((code_ptr, _)) => {
                     unsafe { (self.services.frame.record_compile_stats)(ctx, 1, 0) };
                     FnEntry {
                         ptr: code_ptr,
@@ -303,6 +304,7 @@ impl JitRuntime {
                         func,
                         forward: None,
                         has_direct_field_reader: false,
+                        core_vcall: true,
                         call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
                         barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
                     }
@@ -605,7 +607,7 @@ fn compile_under_lock(
     func: FuncHandle,
     compiler: &mut LazyCompiler,
     osr_entry: Option<usize>,
-) -> Result<*const u8, String> {
+) -> Result<(*const u8, bool), String> {
     let mut lowered = AbiLoweredIr {
         handle: core::ptr::null_mut(),
         ir: IrFunction::EMPTY,
@@ -614,11 +616,12 @@ fn compile_under_lock(
     if st != ComponentStatus::OK {
         return Err(format!("lower_for_jit failed: status {}", st.0));
     }
+    let core_vcall = lowered.ir.method_flags & z42_abi::ir::IR_METHOD_FLAG_VCALL_FORWARD != 0;
     let res = compiler.compile_fn(&lowered.ir, osr_entry);
     if !lowered.handle.is_null() {
         unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
     }
-    res
+    res.map(|ptr| (ptr, core_vcall))
 }
 
 fn compile_resume_under_lock(

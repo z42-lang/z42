@@ -460,9 +460,8 @@ pub mod helpers {
         ic_ptr: *const c_void,
         caller_offset: u32,
     ) -> u8 {
-        let rt = unsafe { crate::runtime::services::jit_rt(ctx) };
         unsafe {
-            (rt.services.dispatch.vcall_frame)(
+            h::call::jit_vcall(
                 frame.raw_mut(),
                 ctx,
                 dst,

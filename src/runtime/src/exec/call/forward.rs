@@ -45,7 +45,7 @@
 use crate::exec::stack::FrameSnapshot;
 use crate::exec::call::frames::VmFrame;
 use crate::zpkg::ir::{Instruction, Terminator};
-use crate::metadata::Function;
+use crate::metadata::{Function, ForwardShape};
 use crate::object::tokens::UNRESOLVED;
 use crate::metadata::Module;
 use crate::object::Value;
@@ -54,23 +54,53 @@ use crate::vm::VmContext;
 /// One total binary operation over the argument and a literal, in IR order.
 pub(crate) struct IntegerLeaf {
     literal: i64,
-    argument_first: bool,
-    apply: fn(i64, i64) -> i64,
+    op: ForwardShape,
 }
 
 impl IntegerLeaf {
     #[inline]
     pub(crate) fn eval(self, x: i64) -> i64 {
         let k = self.literal;
-        if self.argument_first { (self.apply)(x, k) } else { (self.apply)(k, x) }
+        match self.op {
+            ForwardShape::Add => x.wrapping_add(k),
+            ForwardShape::Sub => x.wrapping_sub(k),
+            ForwardShape::ReverseSub => k.wrapping_sub(x),
+            ForwardShape::Mul => x.wrapping_mul(k),
+            ForwardShape::BitAnd => x & k,
+            ForwardShape::BitOr => x | k,
+            ForwardShape::BitXor => x ^ k,
+            _ => unreachable!("non-integer forward shape"),
+        }
     }
 }
 
 #[inline]
 pub(crate) fn integer_leaf(func: &Function) -> Option<IntegerLeaf> {
+    let op = forward_shape(func);
+    if matches!(op, ForwardShape::FieldReader | ForwardShape::Other) {
+        return None;
+    }
+    let Instruction::ConstI64 { val, .. } = func.blocks[0].instructions[0] else {
+        unreachable!("cached integer leaf changed")
+    };
+    Some(IntegerLeaf { literal: val, op })
+}
+
+#[inline]
+fn forward_shape(func: &Function) -> ForwardShape {
+    *func.forward_shape.get_or_init(|| {
+        if is_field_reader(func) {
+            ForwardShape::FieldReader
+        } else {
+            integer_shape(func).unwrap_or(ForwardShape::Other)
+        }
+    })
+}
+
+fn integer_shape(func: &Function) -> Option<ForwardShape> {
     use crate::zpkg::ir::{METHOD_FLAG_NO_INLINING, METHOD_FLAG_NO_OPTIMIZATION, METHOD_FLAG_SRET};
     let [block] = func.blocks.as_slice() else { return None };
-    let [Instruction::ConstI64 { dst: literal, val }, op] = block.instructions.as_slice() else {
+    let [Instruction::ConstI64 { dst: literal, .. }, op] = block.instructions.as_slice() else {
         return None;
     };
     if *literal < 2 || func.is_static || func.param_count != 2 || func.params_from != 0xff
@@ -85,22 +115,19 @@ pub(crate) fn integer_leaf(func: &Function) -> Option<IntegerLeaf> {
     {
         return None;
     }
-    let leaf = |dst, a, b, apply: fn(i64, i64) -> i64| {
-        if dst != ret { return None; }
-        let argument_first = match (a, b) {
-            (1, r) if r == *literal => true,
-            (r, 1) if r == *literal => false,
-            _ => return None,
-        };
-        Some(IntegerLeaf { literal: *val, argument_first, apply })
+    let (dst, a, b, op) = match *op {
+        Instruction::Add { dst, a, b } => (dst, a, b, ForwardShape::Add),
+        Instruction::Sub { dst, a, b } => (dst, a, b, ForwardShape::Sub),
+        Instruction::Mul { dst, a, b } => (dst, a, b, ForwardShape::Mul),
+        Instruction::BitAnd { dst, a, b } => (dst, a, b, ForwardShape::BitAnd),
+        Instruction::BitOr { dst, a, b } => (dst, a, b, ForwardShape::BitOr),
+        Instruction::BitXor { dst, a, b } => (dst, a, b, ForwardShape::BitXor),
+        _ => return None,
     };
-    match *op {
-        Instruction::Add { dst, a, b } => leaf(dst, a, b, i64::wrapping_add),
-        Instruction::Sub { dst, a, b } => leaf(dst, a, b, i64::wrapping_sub),
-        Instruction::Mul { dst, a, b } => leaf(dst, a, b, i64::wrapping_mul),
-        Instruction::BitAnd { dst, a, b } => leaf(dst, a, b, |l, r| l & r),
-        Instruction::BitOr { dst, a, b } => leaf(dst, a, b, |l, r| l | r),
-        Instruction::BitXor { dst, a, b } => leaf(dst, a, b, |l, r| l ^ r),
+    if dst != ret { return None; }
+    match (a, b) {
+        (1, r) if r == *literal => Some(op),
+        (r, 1) if r == *literal => Some(if op == ForwardShape::Sub { ForwardShape::ReverseSub } else { op }),
         _ => None,
     }
 }
@@ -129,7 +156,7 @@ pub fn try_field_read_cached(
     site: Option<&crate::metadata::dispatch::FieldIcEntry>,
 ) -> Option<Value> {
     let Value::Object(object) = recv else { return None };
-    if !*func.field_forward.get_or_init(|| is_field_reader(func)) {
+    if forward_shape(func) != ForwardShape::FieldReader {
         return None;
     }
     let Instruction::FieldGet(insn) = &func.blocks[0].instructions[0] else {
@@ -151,7 +178,7 @@ pub fn try_field_read_cached(
 
 /// The caller can reserve this cache before the getter has its own resolved tokens.
 pub fn direct_reader_site(func: &Function) -> Option<&crate::metadata::dispatch::FieldIcEntry> {
-    if !*func.field_forward.get_or_init(|| is_field_reader(func)) {
+    if forward_shape(func) != ForwardShape::FieldReader {
         return None;
     }
     Some(func.direct_reader.get_or_init(Default::default))

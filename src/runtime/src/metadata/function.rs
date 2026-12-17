@@ -25,6 +25,20 @@ pub(crate) fn protected_range(
     Some(start..end)
 }
 
+/// Mutually exclusive method shapes. The constant stays in the immutable IR.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ForwardShape {
+    Other,
+    FieldReader,
+    Add,
+    Sub,
+    ReverseSub,
+    Mul,
+    BitAnd,
+    BitOr,
+    BitXor,
+}
+
 pub type OwnerInitCell = Arc<OnceLock<Option<Arc<TypeDesc>>>>;
 #[derive(Debug)]
 pub struct Function {
@@ -33,7 +47,7 @@ pub struct Function {
     pub owner_init: OwnerInitCell,
     pub id: FnIdCell,
     pub forward: ForwardCell,
-    pub field_forward: OnceLock<bool>,
+    pub(crate) forward_shape: OnceLock<ForwardShape>,
     /// The first scalar layout seen by a native direct reader, shared by its callers.
     pub direct_reader: OnceLock<super::dispatch::ic::FieldIcEntry>,
     /// Epoch at which the normal module-init and owner-cctor barriers were settled.
@@ -53,7 +67,7 @@ impl Function {
             owner_init: Default::default(),
             id: Default::default(),
             forward: Default::default(),
-            field_forward: OnceLock::new(),
+            forward_shape: OnceLock::new(),
             direct_reader: OnceLock::new(),
             call_init_ready: AtomicU32::new(0),
             lowered_ir: OnceLock::new(),
@@ -133,7 +147,7 @@ impl Function {
         }
         self.id = Default::default();
         self.forward = Default::default();
-        self.field_forward.take();
+        self.forward_shape.take();
         self.direct_reader.take();
         *self.call_init_ready.get_mut() = 0;
         self.lowered_ir.take();
