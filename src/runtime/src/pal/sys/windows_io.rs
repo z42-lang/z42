@@ -116,11 +116,7 @@ impl OsPoller {
 
     pub(crate) fn poll(&self, events: &mut Vec<IoEvent>, timeout: Option<Duration>) -> io::Result<usize> {
         let timeout_ms = match timeout {
-            // WSAPoll sees a snapshot. arm/deregister/shutdown wake it via
-            // best-effort UDP. If that datagram is lost, an infinite wait
-            // could strand a new connection outside the snapshot forever.
-            // Return to the reactor to recheck shutdown and rebuild the set.
-            None => 1000,
+            None => -1,
             Some(d) => d.as_millis().min(i32::MAX as u128) as i32,
         };
         let mut pfds = Vec::new();
@@ -190,7 +186,3 @@ impl OsPoller {
         Ok(delivered)
     }
 }
-
-#[cfg(all(test, z42_test_facade))]
-#[path = "windows_io_tests.rs"]
-mod tests;

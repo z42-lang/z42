@@ -14,13 +14,20 @@ internal sealed class RemoteWire {
     private int _pos;
     private int _end;
 
-    public RemoteWire(TcpClient client, string origin) {
+    private RemoteWire(TcpClient client, WebSocketConnection socket) {
         this._client = client;
+        this._stream = client.GetStream();
+        this._socket = socket;
+    }
+
+    // The HTTP upgrade can suspend waiting for bytes. Constructors cannot suspend.
+    public static RemoteWire Open(TcpClient client, string origin) {
         client.SetReadTimeout(5000);
         client.SetWriteTimeout(3000);
         client.SetNoDelay(true);
-        this._stream = client.GetStream();
-        if (origin != "") { this._socket = WebSocketServer.Upgrade(client, origin); }
+        WebSocketConnection socket = null;
+        if (origin != "") { socket = WebSocketServer.Upgrade(client, origin); }
+        return new RemoteWire(client, socket);
     }
 
     public void Send(string row) {
