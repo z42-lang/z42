@@ -12,11 +12,13 @@ public static class Parallel {
         int limit = maxConcurrency > 0 ? maxConcurrency : Thread.ProcessorCount();
         if (limit < 1) { limit = 1; }
         var sem = new Semaphore(limit, limit);
+        var failed = new AtomicBool(false);
         using var scope = Task.Scope();
         int i = fromInclusive;
         while (i < toExclusive) {
             sem.Wait();
-            scope.Spawn(Parallel._wrapIndex(sem, body, i));
+            if (failed.Load()) { break; }
+            scope.Spawn(Parallel._wrapIndex(sem, failed, body, i));
             i = i + 1;
         }
     }
@@ -29,28 +31,38 @@ public static class Parallel {
         int limit = maxConcurrency > 0 ? maxConcurrency : Thread.ProcessorCount();
         if (limit < 1) { limit = 1; }
         var sem = new Semaphore(limit, limit);
+        var failed = new AtomicBool(false);
         using var scope = Task.Scope();
         foreach (T item in items) {
             sem.Wait();
-            scope.Spawn(Parallel._wrapItem<T>(sem, body, item));
+            if (failed.Load()) { break; }
+            scope.Spawn(Parallel._wrapItem<T>(sem, failed, body, item));
         }
     }
 
-    private static Action _wrapIndex(Semaphore sem, Action<int> body, int idx) {
+    // 失败先于许可归还发布。否则生产者可能把许可交给尚未启动就被作用域取消的任务，
+    // 该任务不会执行 finally，生产者也无法退出循环并由作用域重抛原始异常。
+    private static Action _wrapIndex(Semaphore sem, AtomicBool failed, Action<int> body, int idx) {
         return () => {
+            bool completed = false;
             try {
                 body(idx);
+                completed = true;
             } finally {
+                if (!completed) { failed.Store(true); }
                 sem.Release();
             }
         };
     }
 
-    private static Action _wrapItem<T>(Semaphore sem, Action<T> body, T item) {
+    private static Action _wrapItem<T>(Semaphore sem, AtomicBool failed, Action<T> body, T item) {
         return () => {
+            bool completed = false;
             try {
                 body(item);
+                completed = true;
             } finally {
+                if (!completed) { failed.Store(true); }
                 sem.Release();
             }
         };
