@@ -1,0 +1,26 @@
+namespace RegisterLayout;
+using Std.Runtime;
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+void Increment(ref int x) { x++; }
+
+int Compute(int a, bool fail) {
+    int x = a;
+    x += a;
+    x += a;
+    x += a;
+    x += a;
+    int y = x + a;
+    Increment(ref y);
+    try {
+        if (fail) { throw new Exception("failed"); }
+        return y;
+    } catch (Exception e) {
+        return y + e.Message.Length;
+    }
+}
+
+void Main() {
+    Assert.Equal(19, Compute(3, false));
+    Assert.Equal(25, Compute(3, true));
+}

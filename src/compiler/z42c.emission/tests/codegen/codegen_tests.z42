@@ -32,9 +32,9 @@ void test_multidim_indexer_dispatch() {
 [Test]
 void test_var_decl_and_assign() {
     // var x = 1; x = x + 2; return x; —— SSA-lite 拷回被 copy-prop 折叠（optimization-pipeline）：
-    // const/add 直接写 x 的寄存器 %1，冗余 copy 消除。
+    // const/add 直接写 x 的寄存器 %0，冗余 copy 消除。
     string src = "int F() { var x = 1; x = x + 2; return x; }";
-    Assert.Equal("fn @F(0) -> int {\nentry:\n  %1 = const.i64 1\n  %2 = const.i64 2\n  %1 = add i32 %1, %2\n  ret %1\n}",
+    Assert.Equal("fn @F(0) -> int {\nentry:\n  %0 = const.i64 1\n  %1 = const.i64 2\n  %0 = add i32 %0, %1\n  ret %0\n}",
                  IrDump.DumpFunc(src, "F"));
 }
 
@@ -90,7 +90,7 @@ void test_if_then_return() {
 void test_if_else_merge() {
     // if/else 两分支写 x，汇合 end 块读 x
     string src = "int F(bool c) { int x = 0; if (c) { x = 1; } else { x = 2; } return x; }";
-    Assert.Equal("fn @F(1) -> int {\nentry:\n  %2 = const.i64 0\n  br.cond %0, then_0, else_1\nthen_0:\n  %2 = const.i64 1\n  br end_2\nelse_1:\n  %2 = const.i64 2\n  br end_2\nend_2:\n  ret %2\n}",
+    Assert.Equal("fn @F(1) -> int {\nentry:\n  %1 = const.i64 0\n  br.cond %0, then_0, else_1\nthen_0:\n  %1 = const.i64 1\n  br end_2\nelse_1:\n  %1 = const.i64 2\n  br end_2\nend_2:\n  ret %1\n}",
                  IrDump.DumpFunc(src, "F"));
 }
 
@@ -112,10 +112,9 @@ void test_while_continue() {
 
 [Test]
 void test_body_assign() {
-    // body 非空，末尾回边 br cond。copy-prop 先于 LICM 运行，循环体内 `%3 = const.i64 1; %2 = copy %3`
-    // 直接合成为 `%2 = const.i64 1`（%2 多定义不外提，省去 pre-header 冗余常量与环内 copy）。
+    // copy-prop 让常量直接写入循环变量。该变量多次赋值，LICM 不应外提。
     string src = "int F(bool c) { int x = 0; while (c) { x = 1; } return x; }";
-    Assert.Equal("fn @F(1) -> int {\nentry:\n  %2 = const.i64 0\n  br cond_0\ncond_0:\n  br.cond %0, body_1, end_2\nbody_1:\n  %2 = const.i64 1\n  br cond_0\nend_2:\n  ret %2\n}",
+    Assert.Equal("fn @F(1) -> int {\nentry:\n  %1 = const.i64 0\n  br cond_0\ncond_0:\n  br.cond %0, body_1, end_2\nbody_1:\n  %1 = const.i64 1\n  br cond_0\nend_2:\n  ret %1\n}",
                  IrDump.DumpFunc(src, "F"));
 }
 
@@ -312,10 +311,10 @@ void test_string_concat() {
 
 [Test]
 void test_loop_with_comparison() {
-    // 真实循环：while (i < n) { i = i + 1; } —— 比较条件 + 回边。循环不变增量常量 `1`（单赋值 temp %4）
-    // 被 LICM 提到 pre-header（entry）；body 的 add 直接用 %4（add-licm-pass）。
+    // 真实循环：while (i < n) { i = i + 1; } —— 比较条件 + 回边。循环不变增量常量 `1`（单赋值 temp %3）
+    // 被 LICM 提到 pre-header（entry）；body 的 add 直接用 %3（add-licm-pass）。
     string src = "int F(int n) { int i = 0; while (i < n) { i = i + 1; } return i; }";
-    Assert.Equal("fn @F(1) -> int {\nentry:\n  %2 = const.i64 0\n  %4 = const.i64 1\n  br cond_0\ncond_0:\n  %3 = lt i32 %2, %0\n  br.cond %3, body_1, end_2\nbody_1:\n  %2 = add i32 %2, %4\n  br cond_0\nend_2:\n  ret %2\n}",
+    Assert.Equal("fn @F(1) -> int {\nentry:\n  %1 = const.i64 0\n  %3 = const.i64 1\n  br cond_0\ncond_0:\n  %2 = lt i32 %1, %0\n  br.cond %2, body_1, end_2\nbody_1:\n  %1 = add i32 %1, %3\n  br cond_0\nend_2:\n  ret %1\n}",
                  IrDump.DumpFunc(src, "F"));
 }
 
@@ -402,7 +401,7 @@ void test_throw_lowering() {
 void test_lambda_lift_loadfn() {
     // 无捕获 → lift + load_fn；lift 函数追加在模块尾
     string src = "int Use() { Func<int, int> f = x => x + 1; return f(1); }";
-    Assert.Equal("fn @Use(0) -> int {\nentry:\n  %1 = load_fn @Use__lambda_0\n  %2 = const.i64 1\n  %3 = call_ind %1(%2)\n  ret %3\n}",
+    Assert.Equal("fn @Use(0) -> int {\nentry:\n  %0 = load_fn @Use__lambda_0\n  %1 = const.i64 1\n  %2 = call_ind %0(%1)\n  ret %2\n}",
                  IrDump.DumpFunc(src, "Use"));
 }
 
@@ -419,7 +418,7 @@ void test_array_len_lowering() {
 void test_cstyle_cast_convert() {
     // (int)v：long→int 跨类型 → convert i32（identity/Unknown/Ref no-op，镜像 C# VisitCast）
     string src = "int F() { long v = 255; return (int)v; }";
-    Assert.Equal("fn @F(0) -> int {\nentry:\n  %1 = const.i64 255\n  %2 = convert i32 %1\n  ret %2\n}",
+    Assert.Equal("fn @F(0) -> int {\nentry:\n  %0 = const.i64 255\n  %1 = convert i32 %0\n  ret %1\n}",
                  IrDump.DumpFunc(src, "F"));
 }
 
@@ -430,7 +429,7 @@ void test_var_decl_no_init() {
     // 首赋值 `new TypedReg(_nextReg++, valReg.Type)` + copy，非直接绑 rhs 寄存器——
     // z42c.semantics `ExportedMethodZ[] m; m = new[3]` dual-build 实证 C# 发 copy）。
     string src = "int F() { int x; x = 5; return x; }";
-    Assert.Equal("fn @F(0) -> int {\nentry:\n  %1 = const.i64 5\n  ret %1\n}",
+    Assert.Equal("fn @F(0) -> int {\nentry:\n  %0 = const.i64 5\n  ret %0\n}",
                  IrDump.DumpFunc(src, "F"));
 }
 
@@ -498,7 +497,7 @@ void test_array_init_empty() {
 void test_ref_arg_emits_load_local_addr() {
     string src = "void Inc(ref int x) { } void Main() { int c = 0; Inc(ref c); }";
     string ir = IrDump.DumpFunc(src, "Main");
-    Assert.Equal("fn @Main(0) -> void {\nentry:\n  %1 = const.i64 0\n  %2 = load_local_addr %1\n  %3 = call @Inc(%2)\n  ret\n}",
+    Assert.Equal("fn @Main(0) -> void {\nentry:\n  %0 = const.i64 0\n  %1 = load_local_addr %0\n  %2 = call @Inc(%1)\n  ret\n}",
                  ir);
 }
 
@@ -508,7 +507,7 @@ void test_ref_arg_emits_load_local_addr() {
 [Test]
 void test_var_decl_reuses_register_across_branches() {
     string src = "class C { int Pick(bool b) { if (b) { int x = 10; return x; } else { int x = 20; return x; } } }";
-    Assert.Equal("fn @C.Pick(2) -> int {\nentry:\n  br.cond %1, then_0, else_1\nthen_0:\n  %3 = const.i64 10\n  ret %3\nelse_1:\n  %3 = const.i64 20\n  ret %3\nend_2:\n  ret\n}",
+    Assert.Equal("fn @C.Pick(2) -> int {\nentry:\n  br.cond %1, then_0, else_1\nthen_0:\n  %2 = const.i64 10\n  ret %2\nelse_1:\n  %2 = const.i64 20\n  ret %2\nend_2:\n  ret\n}",
                  IrDump.DumpFunc(src, "C.Pick"));
 }
 
@@ -521,14 +520,14 @@ void test_constfold_add() {
     // %0 常量留存：_seedParams 对无参函数保守把 reg0 标活（this/env 上界+1），故 reg0 的死常量不被
     // temp-DCE 清掉——安全的过近似（只多留一条），不影响正确性。
     string src = "int F() { return 1 + 2; }";
-    Assert.Equal("fn @F(0) -> int {\nentry:\n  %0 = const.i64 1\n  %2 = const.i64 3\n  ret %2\n}",
+    Assert.Equal("fn @F(0) -> int {\nentry:\n  %0 = const.i64 1\n  %1 = const.i64 3\n  ret %1\n}",
                  IrDump.DumpFunc(src, "F"));
 }
 
 [Test]
 void test_constfold_mul() {
     string src = "int F() { return 2 * 3; }";
-    Assert.Equal("fn @F(0) -> int {\nentry:\n  %0 = const.i64 2\n  %2 = const.i64 6\n  ret %2\n}",
+    Assert.Equal("fn @F(0) -> int {\nentry:\n  %0 = const.i64 2\n  %1 = const.i64 6\n  ret %1\n}",
                  IrDump.DumpFunc(src, "F"));
 }
 
@@ -536,21 +535,21 @@ void test_constfold_mul() {
 void test_constfold_chain() {
     // 链式：(1+2)→3 登记回常量表，再 (3+3)→6（前向传播）
     string src = "int F() { return 1 + 2 + 3; }";
-    Assert.Equal("fn @F(0) -> int {\nentry:\n  %0 = const.i64 1\n  %4 = const.i64 6\n  ret %4\n}",
+    Assert.Equal("fn @F(0) -> int {\nentry:\n  %0 = const.i64 1\n  %1 = const.i64 6\n  ret %1\n}",
                  IrDump.DumpFunc(src, "F"));
 }
 
 [Test]
 void test_constfold_div() {
     string src = "int F() { return 6 / 2; }";
-    Assert.Equal("fn @F(0) -> int {\nentry:\n  %0 = const.i64 6\n  %2 = const.i64 3\n  ret %2\n}",
+    Assert.Equal("fn @F(0) -> int {\nentry:\n  %0 = const.i64 6\n  %1 = const.i64 3\n  ret %1\n}",
                  IrDump.DumpFunc(src, "F"));
 }
 
 [Test]
 void test_constfold_compare() {
     string src = "bool F() { return 1 < 2; }";
-    Assert.Equal("fn @F(0) -> bool {\nentry:\n  %0 = const.i64 1\n  %2 = const.bool true\n  ret %2\n}",
+    Assert.Equal("fn @F(0) -> bool {\nentry:\n  %0 = const.i64 1\n  %1 = const.bool true\n  ret %1\n}",
                  IrDump.DumpFunc(src, "F"));
 }
 
@@ -974,7 +973,7 @@ void test_objnew_field_init_keeps_synth_ctor_key() {
 [Test]
 void test_opt_all_covers_every_named_bit() {
     string[] names = new string[] { "const-fold", "copy-prop", "dce", "inline", "cse", "licm", "stack-alloc",
-                                    "loop-alloc-reuse", "readonly-load", "pure-call", "dead-branch", "devirt" };
+                                    "loop-alloc-reuse", "readonly-load", "pure-call", "dead-branch", "devirt", "compact-regs" };
     int union = 0;
     int i = 0;
     while (i < names.Length) {

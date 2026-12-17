@@ -1,0 +1,79 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+// Only remove holes. A stable, injective map keeps every addressable slot
+// distinct, including slots whose contents escape through ref or suspension.
+internal static class IrCompactRegs {
+    public static void Run(IrFunction f) {
+        if (f.BlockCount == 0 || IrMethodImpl.Has(f, IrMethodImpl.NoOptimization)) { return; }
+        // Physical parameters include the implicit struct result after the logical arguments.
+        int fixedCount = f.ParamCount;
+        if ((f.MethodFlags & 8) != 0) { fixedCount++; }
+        // Some transforms use MaxReg itself as their last destination.
+        int[] map = new int[f.MaxReg + 1];
+        for (int i = 0; i < fixedCount; i++) { map[i] = 1; }
+        for (int i = 0; i < f.LocalVarCount; i++) { map[f.LocalVars[i].RegId] = 1; }
+        for (int i = 0; i < f.ExcCount; i++) { map[f.ExcTable[i].CatchReg.Id] = 1; }
+        for (int i = 0; i < f.BlockCount; i++) {
+            IrBlock block = f.Blocks[i];
+            for (int j = 0; j < block.InstrCount; j++) {
+                IrInstr ins = block.Instrs[j];
+                IrOptInfo.AddDef(map, ins);
+                IrOptInfo.AddReads(map, ins);
+            }
+            if (block.HasTerm) { IrOptInfo.AddTermReads(map, block.Term); }
+        }
+
+        int count = 0;
+        bool moved = false;
+        for (int i = 0; i < map.Length; i++) {
+            if (map[i] == 0) { map[i] = -1; }
+            else {
+                if (i != count) { moved = true; }
+                map[i] = count; count++;
+            }
+        }
+        if (!moved) { return; }
+        IrCompactRegs._rewrite(f, map);
+        int[] types = new int[count];
+        for (int i = 0; i < f.RegTypeCount && i < map.Length; i++) {
+            if (map[i] >= 0) { types[map[i]] = f.RegTypes[i]; }
+        }
+        f.RegTypes = types;
+        f.RegTypeCount = count;
+        f.MaxReg = count;
+    }
+
+    // TypedReg instances can be shared. Replace operands, never mutate their Id.
+    private static TypedReg _move(TypedReg reg, int[] map) {
+        if (reg == null || map[reg.Id] == reg.Id) { return reg; }
+        return new TypedReg(map[reg.Id], reg.Type);
+    }
+
+    private static void _rewrite(IrFunction f, int[] map) {
+        for (int i = 0; i < f.BlockCount; i++) {
+            IrBlock block = f.Blocks[i];
+            for (int j = 0; j < block.InstrCount; j++) {
+                IrInstr ins = block.Instrs[j];
+                TypedReg dst = ins.DefReg();
+                if (dst != null) { ins.SetDefReg(IrCompactRegs._move(dst, map)); }
+                int n = ins.ReadCount();
+                for (int k = 0; k < n; k++) {
+                    ins.SetReadAt(k, IrCompactRegs._move(ins.ReadAt(k), map));
+                }
+            }
+            if (block.HasTerm) {
+                block.Term.SetReadReg(IrCompactRegs._move(block.Term.ReadReg(), map));
+            }
+        }
+        for (int i = 0; i < f.ExcCount; i++) {
+            IrExcEntry entry = f.ExcTable[i];
+            entry.CatchReg = IrCompactRegs._move(entry.CatchReg, map);
+        }
+        for (int i = 0; i < f.LocalVarCount; i++) {
+            IrLocalVarEntry local = f.LocalVars[i];
+            local.RegId = map[local.RegId];
+        }
+    }
+}

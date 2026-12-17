@@ -88,6 +88,7 @@ $ z42c build --opt inline --opt dce --no-opt copy-prop
 | `pure-call` | 纯函数调用消重与外提 |
 | `dead-branch` | 常量条件死分支消除 |
 | `devirt` | 基于 `sealed` 的去虚化 |
+| `compact-regs` | 在优化结束时压紧寄存器编号，减少函数帧预留的槽数 |
 | `all` | 上面全部 |
 | `none` | 一个都不开 |
 
