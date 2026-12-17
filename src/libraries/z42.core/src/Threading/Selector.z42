@@ -2,12 +2,25 @@ namespace Std.Threading;
 
 using Std.Collections;
 
+// 每个选择器按会合通道共享一份计数。哈希仅用于选桶，通道身份由监视器引用判定。
+internal sealed class SelectRendezvous {
+    internal readonly object Monitor;
+    internal readonly SelectRendezvous Next;
+    internal int Receivers;
+
+    internal SelectRendezvous(object monitor, SelectRendezvous next) {
+        this.Monitor = monitor;
+        this.Next = next;
+        this.Receivers = 0;
+    }
+}
+
 internal abstract class SelectArmNode {
     internal abstract int    ArmCaseId();
     internal abstract object ArmMonitor();
     internal abstract bool   TryClaim(Selector waiting);
     internal virtual bool    IsSend() { return false; }
-    internal virtual void    BeginRecvWait() {}
+    internal virtual void    BeginRecvWait(Selector owner) {}
     internal virtual void    EndRecvWait() {}
 }
 
@@ -17,7 +30,7 @@ internal sealed class RecvArmNode<T> : SelectArmNode {
     internal override int    ArmCaseId()     { return this._arm.CaseId; }
     internal override object ArmMonitor()    { return this._arm.ArmMonitor(); }
     internal override bool   TryClaim(Selector waiting)      { return this._arm.TryClaim(); }
-    internal override void   BeginRecvWait() { this._arm.BeginRecvWait(); }
+    internal override void   BeginRecvWait(Selector owner) { this._arm.BeginRecvWait(owner); }
     internal override void   EndRecvWait()   { this._arm.EndRecvWait(); }
 }
 
@@ -43,6 +56,7 @@ public sealed class SelectRecv<T> {
     /// 本分支在所属 `Selector` 中的唯一非负编号（与 `await selector.Wait()` 返回值比较）。
     public readonly int CaseId;
     private readonly Channel<T> _ch;
+    private SelectRendezvous _group;
     private T    _value;
     private bool _closed;
     private bool _enabled;
@@ -67,11 +81,15 @@ public sealed class SelectRecv<T> {
 
     /// 禁用本接收分支：后续 `Wait()` / `TryWait()` 不再轮询或监听该通道（常用于通道关闭后退出该分支）。
     public void Disable() {
+        if (!this._enabled) { return; }
+        if (this._group != null) { this._group.Receivers--; }
         this._enabled = false;
     }
 
     /// 重新启用本接收分支。
     public void Enable() {
+        if (this._enabled) { return; }
+        if (this._group != null) { this._group.Receivers++; }
         this._enabled = true;
     }
 
@@ -84,8 +102,13 @@ public sealed class SelectRecv<T> {
         return this._enabled ? this._ch.MonitorHandle : null;
     }
 
-    internal void BeginRecvWait() {
-        if (this._enabled) { this._ch.BeginSelectRecvWait(); }
+    internal void BeginRecvWait(Selector owner) {
+        if (!this._enabled) { return; }
+        if (this._group == null && this._ch.Capacity() == 0) {
+            this._group = owner.GroupFor(this._ch.MonitorHandle);
+            this._group.Receivers++;
+        }
+        this._ch.BeginSelectRecvWait();
     }
 
     internal void EndRecvWait() {
@@ -115,6 +138,7 @@ public sealed class SelectSend<T> {
     /// 本分支在所属 `Selector` 中的唯一非负编号（与 `await selector.Wait()` 返回值比较）。
     public readonly int CaseId;
     private readonly Channel<T> _ch;
+    private SelectRendezvous _group;
     private T    _pending;
     private bool _armed;
 
@@ -148,7 +172,10 @@ public sealed class SelectSend<T> {
 
     internal bool TryClaim(Selector waiting) {
         if (!this._armed) { return false; }
-        if (this._ch.TrySelectSend(this._pending, waiting)) {
+        if (waiting != null && this._group == null && this._ch.Capacity() == 0) {
+            this._group = waiting.GroupFor(this._ch.MonitorHandle);
+        }
+        if (this._ch.TrySelectSend(this._pending, waiting == null ? null : this._group)) {
             this._pending = default(T);
             this._armed   = false;
             return true;
@@ -193,6 +220,8 @@ public sealed class SelectTimer {
 public sealed class Selector {
     private readonly List<SelectArmNode> _arms;
     private readonly List<SelectTimer>   _timers;
+    private SelectRendezvous _firstGroup;
+    private Dictionary<int, SelectRendezvous> _groups;
     private object[] _mons;
     private long[]   _epochs;
     private long     _rng;
@@ -291,7 +320,7 @@ public sealed class Selector {
     private void _beginRecvWaits(int n) {
         int i = 0;
         while (i < n) {
-            this._arms[i].BeginRecvWait();
+            this._arms[i].BeginRecvWait(this);
             i = i + 1;
         }
     }
@@ -316,15 +345,24 @@ public sealed class Selector {
         }
     }
 
-    // 仅在登记后的复查中使用快照。禁用分支没有 monitor，发送分支的纪元最高位为 1。
-    internal int OwnReceivers(object monitor) {
-        int count = 0;
-        for (int i = 0; i < this._mons.Length; i++) {
-            if (this._epochs[i] >= 0L && Object.ReferenceEquals(this._mons[i], monitor)) {
-                count++;
-            }
+    // 分支首次参与会合等待时才查表，Wait 复查时无需持通道锁扫描其余分支。
+    internal SelectRendezvous GroupFor(object monitor) {
+        if (this._firstGroup == null) {
+            this._firstGroup = new SelectRendezvous(monitor, null);
+            return this._firstGroup;
         }
-        return count;
+        if (Object.ReferenceEquals(this._firstGroup.Monitor, monitor)) { return this._firstGroup; }
+        if (this._groups == null) { this._groups = new Dictionary<int, SelectRendezvous>(); }
+        int key = MonitorNative.IdentityHash(monitor);
+        var head = this._groups[key];
+        var group = head;
+        while (group != null) {
+            if (Object.ReferenceEquals(group.Monitor, monitor)) { return group; }
+            group = group.Next;
+        }
+        group = new SelectRendezvous(monitor, head);
+        this._groups[key] = group;
+        return group;
     }
 
     private int _tryClaimFair(int n, Selector waiting = null) {

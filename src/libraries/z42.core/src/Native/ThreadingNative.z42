@@ -47,6 +47,8 @@ internal static class AtomicNative {
 }
 
 internal static class MonitorNative {
+    [Native("__obj_hash_code")]
+    internal static extern int IdentityHash(object monitor);
     [Native("__monitor_new")]
     internal static extern object New();
     [Native("__monitor_enter")]
