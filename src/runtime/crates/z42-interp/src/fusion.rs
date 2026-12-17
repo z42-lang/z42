@@ -188,6 +188,103 @@ fn as_cmp(ins: &IrInsn) -> Option<(CmpOp, u32, u32, u32)> {
     }
 }
 
+/// A guarded primitive array store followed by a counter increment. All ICs
+/// belong to the function's immutable IR; a cache miss executes the original IR.
+#[derive(Debug)]
+pub(crate) struct GuardedAppend {
+    pub(crate) count: *const core::ffi::c_void,
+    pub(crate) limit: *const core::ffi::c_void,
+    pub(crate) array: *const core::ffi::c_void,
+    pub(crate) write: *const core::ffi::c_void,
+}
+
+pub(crate) fn guarded_append(ir: &IrFunction, cfg: FusionKnobs) -> Option<Box<GuardedAppend>> {
+    if cfg.no_fusion
+        || !cfg.typing_enabled
+        || ir.param_count != 2
+        || ir.exceptions_len != 0
+        || ir.method_flags != 0
+        || ir.blocks_len < 2
+    {
+        return None;
+    }
+    // SAFETY: called during plan preparation on the same validated spans as tail fusion.
+    let blocks = unsafe { ir.blocks() };
+    let insns = unsafe { ir.insns() };
+    let body = |b: &IrBlock| {
+        insns
+            .get(b.insns_start as usize..)?
+            .get(..b.insns_len as usize)
+    };
+    let entry = blocks.first()?;
+    let IrTerm::BrCond {
+        cond, false_target, ..
+    } = entry.terminator
+    else {
+        return None;
+    };
+    let tail = blocks.get(false_target as usize)?;
+    if false_target == 0 || !matches!(tail.terminator, IrTerm::RetVoid) {
+        return None;
+    }
+    use IrInsn::*;
+    let [FieldGet {
+        dst: count,
+        obj: 0,
+        ic_ptr: count_ic,
+        ..
+    }, FieldGet {
+        dst: limit,
+        obj: 0,
+        ic_ptr: limit_ic,
+        ..
+    }, Eq { dst: flag, a, b }] = body(entry)?
+    else {
+        return None;
+    };
+    let [FieldGet {
+        dst: array,
+        obj: 0,
+        ic_ptr: array_ic,
+        ..
+    }, ArraySet { arr, idx, val: 1 }, ConstI64 { dst: one, val: 1 }, Add {
+        dst: next,
+        a: index,
+        b: increment,
+    }, FieldSet {
+        obj: 0,
+        val,
+        ic_ptr: write_ic,
+        ..
+    }] = body(tail)?
+    else {
+        return None;
+    };
+    // No temporary may clobber a live operand. The taken branch can do arbitrary
+    // work (e.g. grow the array), so only the fall-through is eligible.
+    if *a != *count
+        || *b != *limit
+        || *flag != cond
+        || *array != *arr
+        || *idx != *count
+        || *index != *count
+        || *increment != *one
+        || *next != *val
+        || [count, limit, flag, array, one, next]
+            .iter()
+            .any(|&&r| r < 2 || r >= ir.max_reg)
+        || [limit, flag, array, one].contains(&count)
+    {
+        return None;
+    }
+    Some(Box::new(GuardedAppend {
+        count: *count_ic,
+        limit: *limit_ic,
+        array: *array_ic,
+        write: *write_ic,
+    }))
+}
+
 #[cfg(test)]
 #[path = "fusion_tests.rs"]
 mod tests;

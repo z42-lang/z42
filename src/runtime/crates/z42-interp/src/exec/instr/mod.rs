@@ -34,7 +34,7 @@ pub(crate) enum StepResult {
 
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(debug_assertions), inline(always))]
-pub(crate) unsafe fn exec_instr(
+pub(crate) unsafe fn exec_instr<const DEBUG: bool>(
     engine: &BaselineEngine,
     thread: ThreadHandle,
     module: ModuleHandle,
@@ -104,7 +104,7 @@ pub(crate) unsafe fn exec_instr(
                 }
             }
             let res = unsafe {
-                exec_call(
+                exec_call::<DEBUG>(
                     engine,
                     thread,
                     module,

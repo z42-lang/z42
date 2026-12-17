@@ -112,7 +112,7 @@ pub(super) fn apply_call_outcome(
 
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub(super) unsafe fn exec_call(
+pub(super) unsafe fn exec_call<const DEBUG: bool>(
     engine: &BaselineEngine,
     thread: ThreadHandle,
     module: ModuleHandle,
@@ -312,6 +312,18 @@ pub(super) unsafe fn exec_call(
         }
     }
 
+    // Keep resolution, barriers and tiering ahead of fusion. The caller owns
+    // the roots and polls the normal Call safepoint on Continue.
+    if let Some(site) = target_plan.append.as_deref() {
+        if !DEBUG && effective_mta.len == 0
+            && unsafe {
+                super::fast_mem::try_append(&engine.services.layout, site, frame.regs(), args_slice)
+            }
+        {
+            frame.set(dst, AbiValue::NULL);
+            return StepResult::Continue;
+        }
+    }
     let outcome = unsafe {
         exec_function_from_regs(
             engine,
