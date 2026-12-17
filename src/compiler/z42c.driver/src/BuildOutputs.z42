@@ -73,7 +73,7 @@ int _writeExeTarget(ExeTarget ex, string entry, CompileArtifacts art, string dis
         int ircX = _writeIndexedDist(distDir, effCacheDir, projectDir, srcs, z, art.Mods, art.ModCount, prep);
         if (ircX != 0) { return ircX; }
     } else {
-        ZpkgWriteResult wresX = ZpkgWriterZ.WritePackedWithSidecar(z, isRelease);
+        ZpkgWriteResult wresX = PackageOutput.WritePackedWithSidecar(z, isRelease);
         string outX = Path.Join(distDir, ex.Name + ".zpkg");
         string symX = BuildSession.WriteZpkgDist(outX, wresX);
         BuildLog.Progress("wrote -> " + BuildLayout.Display(outX));
@@ -96,7 +96,7 @@ int _writeSingleOutput(ProjectManifest pm, CompileArtifacts art, string distDir,
         int irc = _writeIndexedDist(distDir, effCacheDir, projectDir, srcs, art.Z, art.Mods, art.ModCount, prep);
         if (irc != 0) { return irc; }
     } else {
-        ZpkgWriteResult wres = ZpkgWriterZ.WritePackedWithSidecar(art.Z, isRelease);
+        ZpkgWriteResult wres = PackageOutput.WritePackedWithSidecar(art.Z, isRelease);
         string symPath = BuildSession.WriteZpkgDist(outPath, wres);
         if (cleanLint != null) { cleanLint.Save(art, wres); }
         BuildLog.Progress("wrote -> " + BuildLayout.Display(outPath));

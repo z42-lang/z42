@@ -555,3 +555,20 @@ void test_cross_thread_spawn_is_never_orphaned_after_spawner_exits() {
     Assert.Equal(99, resultPromise.Task.Result());
 }
 
+
+[Test]
+void test_isolate_locals_restores_all_slots_after_failure() {
+    var first = new TaskLocal<string>();
+    var second = new TaskLocal<string>();
+    first.Value = "before";
+    bool caught = false;
+    try {
+        using var guard = ScopeGuard.IsolateLocals();
+        first.Value = "inside";
+        second.Value = "new";
+        throw new InvalidOperationException("exit");
+    } catch (InvalidOperationException e) { caught = true; }
+    Assert.True(caught);
+    Assert.Equal("before", first.Value);
+    Assert.True(second.Value == null);
+}

@@ -9,7 +9,6 @@
 // 流程图见 docs/internals/src/compiler/source-compile.md「包级编译流程」。
 namespace Z42.Pipeline;
 
-using Std.IO;         // File（加载失败时读 handler zpkg 头做成因分流）
 using Z42.Core;
 using Z42.Syntax;
 using Z42.Symbols;   // ImportedSymbols
@@ -224,7 +223,6 @@ public static class FrontLine {
     }
 
     // 声明的 zpkg 里有没有版本对不上本编译器的；有则返回一句可读的说明，没有返回 ""。
-    // zpkg 头（`ZpkgWriterZ._assemble`）：`"ZPK"` + u8(0) + u16 major(off 4) + u16 minor(off 6)。
     // 只在**已经失败**的路径上调用 ⇒ 读整个文件的开销不在任何热路径上。
     private static string _versionSkewNote(string[] paths, int count) {
         string note = "";
@@ -232,13 +230,9 @@ public static class FrontLine {
         while (i < count) {
             string p = paths[i];
             i = i + 1;
-            byte[] d = null;
-            try { d = File.ReadAllBytes(p); } catch (Exception e) { d = null; }
-            if (d == null || d.Length < 8) { continue; }
-            int maj = ((int)d[4]) | (((int)d[5]) << 8);
-            int min = ((int)d[6]) | (((int)d[7]) << 8);
-            if (maj != ZpkgWriterZ.Major || min != ZpkgWriterZ.Minor) {
-                note = note + "。`" + p + "` 是 zpkg " + maj.ToString() + "." + min.ToString()
+            var header = ZpkgHeader.Read(p);
+            if (header != null && !header.IsCurrent()) {
+                note = note + "。`" + p + "` 是 zpkg " + header.Major.ToString() + "." + header.Minor.ToString()
                      + " 格式，而本编译器只认 " + ZpkgWriterZ.Major.ToString() + "."
                      + ZpkgWriterZ.Minor.ToString()
                      + " —— 它由**另一代编译器**编出，用当前工具链重建该 handler 工程";

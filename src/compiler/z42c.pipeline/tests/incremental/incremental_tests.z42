@@ -7,6 +7,7 @@ namespace Z42cPipelineIncrementalTests;
 
 using Std.IO;
 using Z42.Pipeline;
+using Z42.Core;
 using Z42.Package;
 using Z42.Semantics;
 using Z42.IR;
@@ -504,4 +505,27 @@ void test_close_empty_changes_and_null_lists() {
     IncrementalBuild.Close(p, paths, "", empty, empty, empty, _names("Absent", ""));
     Assert.True(p.AllCached);
     Assert.Equal(0, p.FreshCount);
+}
+
+void _sameBytes(byte[] expected, byte[] actual) {
+    Assert.Equal(expected.Length, actual.Length);
+    for (int i = 0; i < expected.Length; i++) { Assert.Equal((int)expected[i], (int)actual[i]); }
+}
+
+[Test]
+void test_scheduled_package_output_matches_standalone_writer() {
+    var mods = new ZbcFileZ[2];
+    mods[0] = _mkZbcFile("a.z42", _src(), IrDump.BuildModuleD(_src(), "a.z42", null, null));
+    mods[1] = _mkZbcFile("b.z42", _src2(), IrDump.BuildModuleD(_src2(), "b.z42", null, null));
+    var pkg = ZpkgBuilder.BuildPackedD("pair", "0.1.0", false, false, "", mods, 2, new ZpkgDepZ[0], 0);
+    try {
+        ParallelConfig.SetJobs(4);
+        for (int i = 0; i < 2; i++) {
+            var serial = ZpkgWriterZ.WritePackedWithSidecar(pkg, i == 1);
+            var scheduled = PackageOutput.WritePackedWithSidecar(pkg, i == 1);
+            _sameBytes(serial.Main, scheduled.Main);
+            Assert.Equal(serial.HasSidecar, scheduled.HasSidecar);
+            if (serial.HasSidecar) { _sameBytes(serial.Sidecar, scheduled.Sidecar); }
+        }
+    } finally { ParallelConfig.SetJobs(1); }
 }

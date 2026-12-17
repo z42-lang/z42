@@ -1,0 +1,16 @@
+namespace Z42.Core;
+
+// 由 driver 在启动阶段设置，编译过程中只读。嵌入式宿主默认串行，避免与外层并发叠加。
+public static class ParallelConfig {
+    private static int _jobs = 1;
+
+    public static void SetJobs(int jobs) { ParallelConfig._jobs = jobs; }
+
+    public static int Jobs(int n) {
+        int j = ParallelConfig._jobs;
+        if (j == 0) { j = OperatingSystem.CpuCount(); }
+        if (j < 1) { j = 1; }
+        if (j > n) { j = n; }
+        return j;
+    }
+}

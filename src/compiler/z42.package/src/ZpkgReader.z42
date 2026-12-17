@@ -85,8 +85,7 @@ public static class ZpkgReader {
 
     // `origin` = 这份字节的出处（文件路径，或 REPL 那种内存包的包名），仅用于告警措辞；空串 = 不知道。
     public static ZpkgInfo Open(byte[] data, string origin) {
-        if (data.Length < 16) { return null; }
-        if ((int)data[0] != 90 || (int)data[1] != 80 || (int)data[2] != 75 || (int)data[3] != 0) { return null; }   // "ZPK\0"
+        if (!ZpkgHeader.HasMagic(data)) { return null; }
         // strict-pin（add-params-varargs 5.4）：跨包扫描（DepScan.ScanDirs）会把 libsDirs 下所有
         // z42.*.zpkg 当数据盲读——版本不匹配的包（如 minor bump 前构建的旧 stdlib）其 TSIG/SIGS
         // 字节布局已变，不校验直接按新布局解析会读出垃圾偏移量甚至越界崩溃。此处比照 Rust

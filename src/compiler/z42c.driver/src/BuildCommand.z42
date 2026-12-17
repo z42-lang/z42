@@ -56,7 +56,7 @@ int _cmdBuild(string[] argv) {
             ai = ai + 1;
         }
         else if (a == "--jobs" && ai + 1 < argv.Length) {
-            Z42.Package.ParallelConfig.SetJobs(Int32.Parse(argv[ai + 1])); ai = ai + 1; jobsSet = true;
+            Z42.Core.ParallelConfig.SetJobs(Int32.Parse(argv[ai + 1])); ai = ai + 1; jobsSet = true;
         }
         else if (a == "--workspace-in-process") { workspaceInProcess = true; }
         else if (a == "--package-jobs" && ai + 1 < argv.Length) {
@@ -105,7 +105,7 @@ int _dispatchBuildOptions(string target, bool isWorkspace, bool isRelease, strin
     // （CLI 应只覆盖它点名的位，不是整体取代 toml）。而且 workspace 每个成员有**自己的**
     // manifest，per-member 的 `[optimize]` 只能在 manifest 在手的那一层解。
     // 故 cliAdd/cliRemove 原样透传，唯一一次 `Opt.Resolve` 落在 `_build`（那里有 `pm`）。
-    if (!jobsSet) { Z42.Package.ParallelConfig.SetJobs(_defaultBuildJobs()); }
+    if (!jobsSet) { Z42.Core.ParallelConfig.SetJobs(_defaultBuildJobs()); }
     if (isWorkspace) {
         if (isFix) { ConsoleError.WriteLine("z42c build: --fix requires a single project"); return ExitCode.UsageError; }
         if (packed) { ConsoleError.WriteLine("z42c build: --packed requires a single project"); return ExitCode.UsageError; }
@@ -113,12 +113,12 @@ int _dispatchBuildOptions(string target, bool isWorkspace, bool isRelease, strin
             ConsoleError.WriteLine("z42c build: --workspace-in-process requires --package-jobs 1");
             return ExitCode.UsageError;
         }
-        if (packageJobs > 1 && jobsSet && Z42.Package.ParallelConfig.Jobs(2) > 1) {
+        if (packageJobs > 1 && jobsSet && Z42.Core.ParallelConfig.Jobs(2) > 1) {
             ConsoleError.WriteLine("z42c build: parallel packages require --jobs 1 (or omit --jobs)");
             return ExitCode.UsageError;
         }
         // --fix 暂不作用于 workspace（多成员批量），单包路径生效
-        int fileJobs = jobsSet ? Z42.Package.ParallelConfig.Jobs(int.MaxValue) : 1;
+        int fileJobs = jobsSet ? Z42.Core.ParallelConfig.Jobs(int.MaxValue) : 1;
         return _buildWorkspace(toml, isRelease, outputDir, cliAdd, cliRemove, noIncremental, packageJobs, fileJobs, workspaceInProcess,
             packageJobsSet, defaults);
     }

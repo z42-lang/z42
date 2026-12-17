@@ -17,12 +17,9 @@ using Z42.Pipeline;
 bool _distModeMatches(string zpkgPath, bool isPacked, CliDependencyState deps, CleanLineLint cleanLint) {
     try {
         byte[] d = File.ReadAllBytes(zpkgPath);
-        if (d.Length < 10) { return false; }
-        int major = (int)d[4] | (((int)d[5]) << 8);
-        int minor = (int)d[6] | (((int)d[7]) << 8);
-        if (major != ZpkgWriterZ.Major || minor != ZpkgWriterZ.Minor) { return false; }
-        int flags = (int)d[8] | (((int)d[9]) << 8);
-        bool filePacked = (flags & 1) != 0;
+        var header = ZpkgHeader.Parse(d);
+        if (header == null || !header.IsCurrent()) { return false; }
+        bool filePacked = (header.Flags & 1) != 0;
         return filePacked == isPacked && deps.ProductMatches(d)
             && (cleanLint == null || cleanLint.Matches(zpkgPath, d));
     } catch (Exception e) {

@@ -61,24 +61,12 @@ public static class PluginZpkg {
 
     /// 只读文件头的完整 flags（不解析段）；读不出（缺文件 / 太短）→ 0。类型位/能力位都从它取。
     public static int HeaderFlags(string zpkgPath) {
-        try {
-            byte[] d = File.ReadAllBytes(zpkgPath);
-            if (d.Length < 10) { return 0; }
-            return (int)d[8] | (((int)d[9]) << 8);
-        } catch (Exception e) {
-            return 0;
-        }
+        var header = ZpkgHeader.Read(zpkgPath);
+        return header == null ? 0 : header.Flags;
     }
 
-    /// 只读文件头的插件能力位（不解析段）；读不出（缺文件 / 太短）→ 0。
     public static int HeaderCaps(string zpkgPath) {
-        try {
-            byte[] d = File.ReadAllBytes(zpkgPath);
-            if (d.Length < 10) { return 0; }
-            return PluginCaps.Mask((int)d[8] | (((int)d[9]) << 8));
-        } catch (Exception e) {
-            return 0;
-        }
+        return PluginCaps.Mask(PluginZpkg.HeaderFlags(zpkgPath));
     }
 }
 

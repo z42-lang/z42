@@ -338,7 +338,7 @@ public sealed class BuildSession {
             outZpkg = Path.Join(BuildLayout.Resolve(pm, o.ProjectDir, o.IsRelease).DistDir, pm.Project.Name + ".zpkg");
         }
         long packStart = report != null ? Clock.MonoNanos() : 0L;
-        ZpkgWriteResult wres = ZpkgWriterZ.WritePackedWithSidecar(art.Z, kn.Strip);
+        ZpkgWriteResult wres = PackageOutput.WritePackedWithSidecar(art.Z, kn.Strip);
         long writeStart = report != null ? Clock.MonoNanos() : 0L;
         string zsym = BuildSession.WriteZpkgDist(outZpkg, wres);
         if (report != null) {

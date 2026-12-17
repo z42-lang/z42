@@ -24,9 +24,11 @@
 //
 // Z42_INCR_DEBUG=1 → 种子原因 + 传播链（A invalidated-by B）。
 namespace Z42.Pipeline;
+using Std.Threading;
 using Z42.IR;
 
 using Std.IO;
+using Z42.Core;
 using Z42.Package;
 
 // 名字表（token 集 / 定义名集；z42 无嵌套数组字段 → 专用小类）。
@@ -83,7 +85,9 @@ public static class IncrementalBuild {
         }
         int jobs = ParallelConfig.Jobs(n);
         if (jobs > 1) {
-            ParallelFor.Run(n, jobs, new ProbeMetaTask(cacheDir, last, plan.Prev));
+            Parallel.ForThreads(0, n, (int index) => {
+                plan.Prev[index] = CacheStore.Load(cacheDir, last[index]);
+            }, jobs);
         }
         int fi = 0;
         while (fi < n) {

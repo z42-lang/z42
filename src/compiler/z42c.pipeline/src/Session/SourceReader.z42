@@ -1,4 +1,5 @@
 namespace Z42.Pipeline;
+using Std.Threading;
 using Std.IO;
 using Z42.Package;
 
@@ -13,24 +14,13 @@ public static class SourceReader {
     // 调用方决定并行度；HostTarget 保持串行，CLI 采用其 --jobs 配置。
     public static SourceInputs Read(string[] paths, string handlerFp, int jobs) {
         SourceInputs result = new SourceInputs(paths.Length);
-        ParallelFor.Run(paths.Length, jobs, new SourceReadTask(paths, result, handlerFp));
+        Parallel.ForThreads(0, paths.Length, (int i) => {
+            string text = File.ReadAllText(paths[i]);
+            result.Texts[i] = text;
+            string hashInput = text;
+            if (handlerFp.Length > 0) { hashInput = hashInput + "\n#z42c-handler-fp:" + handlerFp; }
+            result.Hashes[i] = ZpkgBuilder.SourceHashHex(hashInput);
+        }, jobs);
         return result;
-    }
-}
-
-// 每项只写自己的槽，完成顺序不会改变 Texts/Hashes 的对应关系。
-internal sealed class SourceReadTask : IParallelTask {
-    private string[] _paths;
-    private SourceInputs _result;
-    private string _handlerFp;
-    public SourceReadTask(string[] paths, SourceInputs result, string handlerFp) {
-        this._paths = paths; this._result = result; this._handlerFp = handlerFp;
-    }
-    public void Run(int i) {
-        string text = File.ReadAllText(this._paths[i]);
-        this._result.Texts[i] = text;
-        string hashInput = text;
-        if (this._handlerFp.Length > 0) { hashInput = hashInput + "\n#z42c-handler-fp:" + this._handlerFp; }
-        this._result.Hashes[i] = ZpkgBuilder.SourceHashHex(hashInput);
     }
 }

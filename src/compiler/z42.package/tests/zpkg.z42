@@ -431,3 +431,40 @@ void test_dynamic_struct_copy_roundtrips_as_two_use_operands() {
     Assert.Equal(513, decoded.ReadAt(1).Id);
     Assert.True(decoded.DefReg() == null);
 }
+
+[Test]
+void test_header_checks_magic_before_reporting_version_or_flags() {
+    var data = _skewHeader(ZpkgWriterZ.Minor + 1);
+    data[8] = (byte)9;
+    data[9] = (byte)1;
+    var header = ZpkgHeader.Parse(data);
+    Assert.False(header.IsCurrent());
+    Assert.Equal(ZpkgWriterZ.Minor + 1, header.Minor);
+    Assert.Equal(265, header.Flags);
+    Assert.True(ZpkgHeader.Parse(_skewHeader(ZpkgWriterZ.Minor)).IsCurrent());
+    data[0] = (byte)0;
+    Assert.True(ZpkgHeader.Parse(data) == null);
+    Assert.True(ZpkgHeader.Parse(new byte[9]) == null);
+    Assert.True(ZpkgHeader.Parse(null) == null);
+}
+
+sealed class ReverseModules : IZpkgModuleScheduler {
+    public int Count = 0;
+
+    public void EncodeAll(int count, ZpkgModuleEncoder encoder) {
+        this.Count = count;
+        for (int i = count - 1; i >= 0; i--) { encoder.Encode(i); }
+    }
+}
+
+[Test]
+void test_module_schedule_does_not_change_wire_order() {
+    var mods = new ZbcFileZ[] { _mod("First", "F"), _mod("Second", "G") };
+    var pkg = ZpkgBuilder.BuildPacked("pair", "0.1.0", false, false, "", mods, 2);
+    var reverse = new ReverseModules();
+    byte[] expected = ZpkgWriterZ.WritePackedWithSidecar(pkg, false).Main;
+    byte[] actual = ZpkgWriterZ.WritePackedWithSidecar(pkg, false, reverse).Main;
+    Assert.Equal(2, reverse.Count);
+    Assert.Equal(expected.Length, actual.Length);
+    for (int i = 0; i < expected.Length; i++) { Assert.Equal((int)expected[i], (int)actual[i]); }
+}

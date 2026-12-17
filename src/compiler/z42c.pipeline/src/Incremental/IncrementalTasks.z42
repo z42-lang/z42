@@ -1,51 +1,13 @@
-// Independent per-file parsing and metadata persistence tasks.
+// Per-file metadata persistence.
 namespace Z42.Pipeline;
-using Z42.Syntax;
-using Z42.Symbols;
 using Z42.IR;
 using Z42.Core;
 using Z42.Package;
 using Z42.Emission;
 
-// Workers only load metadata. ProbeFiles classifies the results in source order.
-sealed class ProbeMetaTask : IParallelTask {
-    private string _cacheDir;
-    private string[] _rels;
-    private CacheMeta[] _previous;
-    public ProbeMetaTask(string cacheDir, string[] rels, CacheMeta[] previous) {
-        this._cacheDir = cacheDir;
-        this._rels = rels;
-        this._previous = previous;
-    }
-    public void Run(int i) {
-        this._previous[i] = CacheStore.Load(this._cacheDir, this._rels[i]);
-    }
-}
-
-// 第 i 个文件的解析（ParseAllTk 的并行体）。只读输入、只写第 i 个槽；`SurfaceHash.Of` 不碰静态状态。
-sealed class ParseFileTask : IParallelTask {
-    private string[] _texts; private string[] _names; private bool[] _want; private LanguageFeatures _feats;
-    private CompilationUnit[] _cus; private NameListZ[] _idents; private NameSurfacesZ[] _surfaces;
-    public ParseFileTask(string[] texts, string[] names, bool[] want, LanguageFeatures feats,
-                         CompilationUnit[] cus, NameListZ[] idents, NameSurfacesZ[] surfaces) {
-        this._texts = texts; this._names = names; this._want = want; this._feats = feats;
-        this._cus = cus; this._idents = idents; this._surfaces = surfaces;
-    }
-    public void Run(int i) {
-        var pp = new Parser(this._texts[i], this._names[i]);
-        pp._features = this._feats;
-        CompilationUnit raw = pp.ParseCompilationUnit();
-        if (this._want != null && this._want[i]) {
-            this._idents[i] = IncrementalCompilation._identsOf(pp.Tokens());
-            this._surfaces[i] = SurfaceHash.Of(raw, pp.Tokens());
-        }
-        this._cus[i] = HandlerRegistry.RunAst(raw);   // attribute-handler-registry：AST-phase 单一入口（内建 Generator + store-meta 合成）
-    }
-}
-
 // 第 i 个源文件的 cache meta（`IncrementalCompilation.WriteMetas` 的并行体）。只读入参、只写第 i 个文件；
 // 失败记下首条消息，由调用方整体放弃本次 cache。
-sealed class WriteMetaTask : IParallelTask {
+sealed class WriteMetaTask {
     private string _cacheDir; private string[] _srcs; private string[] _texts; private string[] _hashes;
     private CompiledModuleZ[] _cms; private ZbcFileZ[] _mods; private IncrFilePlan _plan; private NameListZ[] _idents;
     private NameSurfacesZ[] _surfaces; private LanguageFeatures _feats; private CuDiagSnapshot[] _cuDiags;

@@ -1,0 +1,17 @@
+namespace CompilerParallelConfigTests;
+using Std.Harness;
+using Z42.Core;
+
+[Test]
+void test_config_bounds_jobs_by_available_work() {
+    try {
+        ParallelConfig.SetJobs(8);
+        Assert.Equal(0, ParallelConfig.Jobs(0));
+        Assert.Equal(3, ParallelConfig.Jobs(3));
+        Assert.Equal(8, ParallelConfig.Jobs(16));
+        ParallelConfig.SetJobs(0);
+        Assert.Equal(1, ParallelConfig.Jobs(1));
+        ParallelConfig.SetJobs(1);
+        Assert.Equal(1, ParallelConfig.Jobs(16));
+    } finally { ParallelConfig.SetJobs(1); }
+}

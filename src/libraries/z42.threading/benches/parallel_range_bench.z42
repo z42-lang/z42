@@ -1,0 +1,20 @@
+// requires-caps: threads
+namespace ParallelRangeBench;
+using Std.Threading;
+using Std.Harness;
+
+[Benchmark]
+void bench_scoped_range_256(Bencher b) {
+    int[] slots = new int[256];
+    Action<int> fill = (int i) => { slots[i] = i + 1; };
+    b.iter(() => { Parallel.For(0, 256, fill, 4); });
+    Assert.Equal(256, slots[255]);
+}
+
+[Benchmark]
+void bench_thread_range_256(Bencher b) {
+    int[] slots = new int[256];
+    Action<int> fill = (int i) => { slots[i] = i + 1; };
+    b.iter(() => { Parallel.ForThreads(0, 256, fill, 4); });
+    Assert.Equal(256, slots[255]);
+}

@@ -135,7 +135,7 @@ int _builderWorkspaceWorker(string[] args) {
         WorkspaceCompileDomain domain = new WorkspaceCompileDomain(plan, node, external);
         _builderSeedPrerequisites(domain);
         BuilderWorkspaceState.Set(domain);
-        Z42.Package.ParallelConfig.SetJobs(1);
+        // Each isolated worker uses the compiler host default of one file job.
         int extra = args.Length - 7;
         string[] command = new string[(args[5] == "release" ? 5 : 4) + extra];
         command[0] = "build"; command[1] = plan.Tomls[node]; command[2] = "--rid"; command[3] = args[6];

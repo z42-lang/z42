@@ -4,9 +4,11 @@
 // 依赖方重闭包）→ fresh 落 cache（zbc + meta + 包级源清单）。
 // Entry points retain output layout and reporting policy.
 namespace Z42.Pipeline;
+using Std.Threading;
 
 using Std.IO;
 using Z42.Syntax;
+using Z42.Symbols;
 using Z42.Core;      // LanguageFeatures —— [syntax] 解出的语法特性开关
 using Z42.Package;
 using Z42.IR;
@@ -30,10 +32,17 @@ public static class IncrementalCompilation {
         CompilationUnit[] cus = new CompilationUnit[n];
         NameListZ[] idents = new NameListZ[n];
         NameSurfacesZ[] surfaces = new NameSurfacesZ[n];
-        // parallel-parse-and-cache：逐文件解析（词法 + 语法 + 表面哈希 + AST handler）互不依赖，各写自己的槽 ⇒
-        // 并行后结果与串行逐项相同。jobs=1 时 ParallelFor 内联、不起线程。实测（编译器 workspace、jobs=1）
-        // 这一段占总耗时 22.7%，此前是并行编译里最大的串行段。
-        ParallelFor.Run(n, ParallelConfig.Jobs(n), new ParseFileTask(texts, names, want, feats, cus, idents, surfaces));
+        // 每个文件独占自己的输出槽，解析时同时收集缓存所需的名字和声明面。
+        Parallel.ForThreads(0, n, (int i) => {
+            var parser = new Parser(texts[i], names[i]);
+            parser._features = feats;
+            CompilationUnit raw = parser.ParseCompilationUnit();
+            if (want != null && want[i]) {
+                idents[i] = IncrementalCompilation._identsOf(parser.Tokens());
+                surfaces[i] = SurfaceHash.Of(raw, parser.Tokens());
+            }
+            cus[i] = HandlerRegistry.RunAst(raw);
+        }, ParallelConfig.Jobs(n));
         return new ParsedPkg(cus, idents, surfaces);
     }
 
@@ -106,7 +115,8 @@ public static class IncrementalCompilation {
             IrModule[] restored = null;
             if (pending > 0) {
                 restored = new IrModule[n];
-                ParallelFor.Run(n, ParallelConfig.Jobs(pending), new CachedReadTask(srcs, projectDir, cacheDir, plan, cached, restored));
+                var reader = new CachedReadTask(srcs, projectDir, cacheDir, plan, cached, restored);
+                Parallel.ForThreads(0, n, (int index) => { reader.Run(index); }, ParallelConfig.Jobs(pending));
             }
             i = 0;
             while (i < n) {
@@ -186,7 +196,7 @@ public static class IncrementalCompilation {
 
     // fresh 文件落 cache（zbc 由 WriteCacheZbc 已写）：meta（hash/ns/usedDepNs +
     // 残留 pool/labels）+ 包级源清单。任何写失败由调用方 try/catch 吞（cache 非致命）。
-    // perf-parallel-write-metas：逐文件 meta 互不依赖（各写自己的 meta 文件），并行（jobs=1 时 ParallelFor 内联）；
+    // perf-parallel-write-metas：逐文件 meta 互不依赖（各写自己的 meta 文件），并行（jobs=1 时 Parallel.ForThreads 内联）；
     // 包级源清单在全部 meta 之后串行写。任一文件失败照旧整体失败（抛出首条消息）。
     public static void WriteMetas(string cacheDir, string projectDir, string[] srcs, string[] texts,
                                   string[] hashes, int n, CompiledModuleZ[] cms, ZbcFileZ[] mods,
@@ -197,7 +207,7 @@ public static class IncrementalCompilation {
         while (i < n) { rels[i] = IncrementalBuild.Rel(projectDir, srcs[i]); i = i + 1; }
         WriteMetaTask t = new WriteMetaTask(cacheDir, srcs, texts, hashes, cms, mods, plan, idents, surfaces,
                                             feats, cuDiags, zbcHashes, rels);
-        ParallelFor.Run(n, ParallelConfig.Jobs(n), t);
+        Parallel.ForThreads(0, n, (int index) => { t.Run(index); }, ParallelConfig.Jobs(n));
         if (t.Error != "") { throw new Exception(t.Error); }
         CacheStore.SaveSrcList(cacheDir, rels, n, depsId);
     }
