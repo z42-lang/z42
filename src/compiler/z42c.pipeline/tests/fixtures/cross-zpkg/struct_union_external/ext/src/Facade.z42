@@ -1,0 +1,24 @@
+namespace Demo.UnionFacade;
+
+using Demo.UnionLayout;
+
+public struct Frame {
+    public byte Head;
+    public Message Data { get; set; }
+    public Code Status;
+    public long Tail;
+}
+
+public Frame Make(string text) {
+    var frame = new Frame();
+    frame.Head = (byte)5;
+    frame.Data = Message.Text(text);
+    frame.Status = Code.Id(42);
+    frame.Tail = 69L;
+    return frame;
+}
+
+public struct Container {
+    public Frame Inner;
+    public int Marker;
+}

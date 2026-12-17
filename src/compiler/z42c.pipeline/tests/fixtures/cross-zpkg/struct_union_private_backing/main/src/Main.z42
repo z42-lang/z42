@@ -1,0 +1,6 @@
+using Demo;
+
+void Main() {
+    var frame = new Frame();
+    var value = frame.__prop_Data;
+}

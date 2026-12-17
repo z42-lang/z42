@@ -3,6 +3,18 @@ namespace Z42.Symbols;
 using Z42.IR;
 
 public static partial class ImportedSymbolLoader {
+    // A consumer can import the enclosing struct without the package defining its union.
+    private static bool _needsUnionLayouts(ExportedClassZ cl) {
+        if (cl.UnionCases != null) { return true; }
+        if (cl.HasBase) { return false; }
+        for (int i = 0; i < cl.FieldCount; i = i + 1) {
+            var field = cl.Fields[i];
+            if (!field.IsStatic && field.StorageTypeName != null
+                && IrUnionSignature.IsStorageName(field.StorageTypeName)) { return true; }
+        }
+        return false;
+    }
+
     private static void _fillUnion(ImportedSymbols imported, Z42ClassType owner, IrUnionCaseSignature[] branches) {
         owner.UnionCases = new UnionCaseSymbol[branches.Length];
         for (int tag = 0; tag < branches.Length; tag = tag + 1) {

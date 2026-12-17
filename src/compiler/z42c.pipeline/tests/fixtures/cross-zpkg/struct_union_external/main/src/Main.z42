@@ -1,0 +1,23 @@
+using Demo.UnionFacade;
+using Demo.UnionLayout;
+
+void Main() {
+    var frame = Make("packet" + 42.ToString());
+    var container = new Container();
+    container.Inner = frame;
+    container.Marker = 77;
+    var copies = new Frame[1];
+    copies[0] = frame;
+    frame.Data = Message.Empty;
+    frame.Status = Code.None;
+    GC.Collect();
+    var saved = copies[0];
+    Assert.True(container.Marker == 77);
+    Assert.True(container.Inner.Data is Message.Text("packet42"));
+    Assert.True(saved.Head == 5 && saved.Tail == 69L);
+    Assert.True(saved.Data is Message.Text("packet42"));
+    Assert.True(saved.Status is Code.Id(42));
+    saved.Data = Message.Pair(3L, 8L);
+    Assert.True(saved.Data is Message.Pair(3L, 8L));
+    Assert.True(copies[0].Data is Message.Text("packet42"));
+}

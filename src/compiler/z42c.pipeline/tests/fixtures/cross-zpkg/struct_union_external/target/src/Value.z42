@@ -1,0 +1,4 @@
+namespace Demo.UnionLayout;
+
+public union Message { Empty, Text(string), Pair(long, long) }
+public union Code { None, Id(int) }

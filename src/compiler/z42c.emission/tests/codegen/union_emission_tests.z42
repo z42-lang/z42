@@ -886,7 +886,7 @@ void test_exported_struct_static_union_storage_is_not_part_of_the_instance() {
     Assert.Equal("$union.Demo.U[]", owner.StaticFields[1].Type);
     foreach (var member in new string[] {
         "public struct S<T> { public static U Last; }",
-        "public struct S { public U Value { get; set; } }"
+        "public struct S { private U Value { get; set; } }"
     }) {
         var rejected = IrDump.BuildModuleD(prefix + member, "unsupported.z42", null, null);
         Assert.True(rejected.ErrorCount > 0);
@@ -904,4 +904,25 @@ void test_readonly_struct_union_getter_rejects_writes() {
         Assert.True(result.ErrorCount > 0);
         Assert.True(result.DiagMsgs()[0].Contains("E0452"));
     }
+}
+
+[Test]
+void test_public_struct_union_auto_properties_have_private_inline_storage() {
+    string source = "namespace Demo; public union U { Empty, Text(string) } "
+        + "public struct S { public byte Head; public U Value { get; set; } "
+        + "public U[] Items { get; private set; } public long Tail; }";
+    var result = IrDump.BuildModuleD(source, "properties.z42", null, null);
+    Assert.Equal(0, result.ErrorCount);
+    var owner = result.Module.Classes[2];
+    Assert.Equal("__prop_Value", owner.Fields[1].Name);
+    Assert.Equal(1, owner.Fields[1].Visibility);
+    Assert.Equal("$union.Demo.U", owner.Fields[1].Type);
+    Assert.Equal(8, owner.StructFieldOffsets[1]);
+    Assert.Equal(16, owner.StructFieldSizes[1]);
+    Assert.Equal(1, owner.Fields[2].Visibility);
+    Assert.Equal("$union.Demo.U[]", owner.Fields[2].Type);
+    Assert.Equal(24, owner.StructFieldOffsets[2]);
+    Assert.Equal(32, owner.StructFieldOffsets[3]);
+    Assert.Equal(40, owner.StructSize);
+    Assert.Equal(1, owner.StructRefCount);
 }

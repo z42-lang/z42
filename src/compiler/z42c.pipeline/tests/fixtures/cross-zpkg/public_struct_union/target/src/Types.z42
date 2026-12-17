@@ -37,3 +37,26 @@ public bool Check(Packet packet) {
     return packet.Body is Message.Range(3L, 5L) && packet.Status is Code.None
         && packet.Prefix == 7 && packet.Tail == 99;
 }
+
+public struct Envelope {
+    public byte Prefix;
+    public Message Item { get; set; }
+    public Code State { get; set; }
+    public Message[] Items { get; set; }
+    public long Tail;
+}
+
+public Envelope Wrap(string text) {
+    var box = new Envelope();
+    box.Prefix = (byte)9;
+    box.Item = Message.Text(text);
+    box.State = Code.Number(7);
+    box.Items = new Message[1];
+    box.Tail = 33L;
+    return box;
+}
+
+public bool Updated(Envelope box) {
+    return box.Prefix == 9 && box.Item is Message.Range(8L, 13L)
+        && box.State is Code.None && box.Tail == 33L;
+}
