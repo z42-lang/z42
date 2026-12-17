@@ -6,6 +6,7 @@ internal abstract class SelectArmNode {
     internal abstract int    ArmCaseId();
     internal abstract object ArmMonitor();
     internal abstract bool   TryClaim();
+    internal virtual bool    IsSend() { return false; }
     internal virtual void    BeginRecvWait() {}
     internal virtual void    EndRecvWait() {}
 }
@@ -22,6 +23,7 @@ internal sealed class RecvArmNode<T> : SelectArmNode {
 
 internal sealed class SendArmNode<T> : SelectArmNode {
     private readonly SelectSend<T> _arm;
+    internal override bool IsSend() { return true; }
     internal SendArmNode(SelectSend<T> arm) { this._arm = arm; }
     internal override int    ArmCaseId()  { return this._arm.CaseId; }
     internal override object ArmMonitor() { return this._arm.ArmMonitor(); }
@@ -307,7 +309,9 @@ public sealed class Selector {
         while (i < n) {
             object m = this._arms[i].ArmMonitor();
             mons[i]   = m;
-            epochs[i] = m != null ? MonitorNative.SignalEpoch(m) : 0L;
+            // 快照最高位标记发送方向；同一通道的收发分支独立订阅。
+            long epoch = m != null ? MonitorNative.SignalEpoch(m) & 0x7FFFFFFFFFFFFFFFL : 0L;
+            epochs[i] = this._arms[i].IsSend() ? epoch | 0x8000000000000000L : epoch;
             i = i + 1;
         }
     }

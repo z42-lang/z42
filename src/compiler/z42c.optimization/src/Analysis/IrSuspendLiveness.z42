@@ -23,7 +23,7 @@ public static class IrSuspendLiveness {
         if (nm == "__async_suspend" || nm == "__await_task" || nm == "__sync_await" || nm == "__sync_task") { return true; }
         if (nm == "__async_yield" || nm == "__task_delay" || nm == "__task_scope_join") { return true; }
         if (nm.StartsWith("__task_wait") || nm.StartsWith("__net_")) { return true; }
-        if (nm == "__monitor_enter_async" || nm == "__monitor_wait_async" || nm == "__monitor_select_wait") { return true; }
+        if (nm == "__monitor_try_enter_or_wait" || nm == "__monitor_release_and_wait" || nm == "__monitor_wait_sender") { return true; }
         return false;
     }
 
@@ -31,12 +31,9 @@ public static class IrSuspendLiveness {
         if (ins is BuiltinInstr) {
             return IrSuspendLiveness.IsSuspendingBuiltinName((ins as BuiltinInstr).Name);
         }
-        if (noSuspend == null) { return false; }
         if (ins is VCallInstr || ins is CallIndirectInstr) { return true; }
         if (ins is CallInstr) {
-            string fn = (ins as CallInstr).Func;
-            if (noSuspend.IsNoSuspend(fn) || IrNoSuspendTable.IsKnownNoSuspendCallee(fn)) { return false; }
-            return true;
+            return noSuspend == null || !noSuspend.IsNoSuspend((ins as CallInstr).Func);
         }
         return false;
     }
@@ -74,17 +71,19 @@ public static class IrSuspendLiveness {
     }
 
     public static bool LoopHasSuspend(IrFunction f, bool[] inLoop) {
-        return IrSuspendLiveness.LoopHasSuspend(f, inLoop, null);
+        return IrSuspendLiveness.LoopHasSuspend(f, inLoop, null, null);
     }
 
-    public static bool LoopHasSuspend(IrFunction f, bool[] inLoop, NoSuspendTable noSuspend) {
+    public static bool LoopHasSuspend(IrFunction f, bool[] inLoop, NoSuspendTable noSuspend, PureTable pure) {
         int b = 0;
         while (b < f.BlockCount) {
             if (inLoop[b]) {
                 IrBlock blk = f.Blocks[b];
                 int ii = 0;
                 while (ii < blk.InstrCount) {
-                    if (IrSuspendLiveness.MaySuspend(blk.Instrs[ii], noSuspend)) { return true; }
+                    IrInstr ins = blk.Instrs[ii];
+                    bool safeCall = pure != null && ins is CallInstr && pure.IsSpeculatable((ins as CallInstr).Func);
+                    if (!safeCall && IrSuspendLiveness.MaySuspend(ins, noSuspend)) { return true; }
                     ii = ii + 1;
                 }
             }

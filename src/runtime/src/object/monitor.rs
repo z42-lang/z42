@@ -33,7 +33,7 @@ pub struct Monitor {
     /// Authoritative owner tag (`0` = unlocked; non-zero even = OS thread; odd = async task).
     thin_owner: AtomicU64,
     /// Exact count of OS waiters (`entry_waiters + signal_waiters`) plus queued async wakers
-    /// (`async_entry_waiters + async_wait_wakers + async_signal_wakers`).
+    /// (`async_entry_waiters + senders + async_wait_wakers + async_signal_wakers`).
     slow_waiters: AtomicU32,
     /// Monotonic signal epoch bumped on every signaling release or pulse.
     signal_epoch: AtomicU64,
@@ -50,8 +50,12 @@ struct MonitorState {
     async_entry_waiters: VecDeque<Weak<dyn MonitorWaker>>,
     /// FIFO async tasks waiting inside `Monitor.WaitAsync` for a condition signal.
     async_wait_wakers: VecDeque<Weak<dyn MonitorWaker>>,
-    /// Epoch-based async observers (`Selector.Wait()`) broadcast on every state-changing signal.
+    /// Channel writers waiting for capacity, disjoint from readers waiting for data.
+    senders: VecDeque<Weak<dyn MonitorWaker>>,
+    /// Receive arms and general epoch observers.
     async_signal_wakers: Vec<Weak<dyn MonitorWaker>>,
+    // An enqueue can only make receives ready, and a dequeue can only make sends ready.
+    send_signal_wakers: Vec<Weak<dyn MonitorWaker>>,
 }
 
 /// What [`Monitor::acquire`] found.
@@ -67,6 +71,7 @@ pub(crate) enum Acquired {
 enum SignalWake {
     None,
     One,
+    Sender,
     All,
 }
 
@@ -232,6 +237,10 @@ impl Monitor {
         self.release_with(me, SignalWake::One)
     }
 
+    pub(crate) fn release_sender(&self, me: ExecOwner) -> bool {
+        self.release_with(me, SignalWake::Sender)
+    }
+
     /// Release after a readiness probe that left protected state unchanged (only wakes entry waiters).
     pub(crate) fn release_unchanged(&self, me: ExecOwner) -> bool {
         self.release_with(me, SignalWake::None)
@@ -263,6 +272,10 @@ impl Monitor {
             let mut st = self.state.lock();
             let mut removed = 0u32;
             if all {
+                removed += st.send_signal_wakers.len() as u32;
+                signal_wakers.extend(st.send_signal_wakers.drain(..));
+                removed += st.senders.len() as u32;
+                wait_wakers_all.extend(st.senders.drain(..));
                 if st.signal_waiters > 0 {
                     self.signal_cv.notify_all();
                 }
@@ -330,31 +343,35 @@ impl Monitor {
             removed += popped;
             match wake {
                 SignalWake::None => {}
-                SignalWake::One => {
-                    if st.signal_waiters > 0 {
-                        self.signal_cv.notify_one();
-                    }
-                    let (one, wpop) = pop_live(&mut st.async_wait_wakers);
+                SignalWake::One | SignalWake::Sender => {
+                    let queue = if wake == SignalWake::Sender {
+                        &mut st.senders
+                    } else {
+                        if st.signal_waiters > 0 {
+                            self.signal_cv.notify_one();
+                        }
+                        &mut st.async_wait_wakers
+                    };
+                    let (one, popped) = pop_live(queue);
                     wait_one = one;
-                    removed += wpop;
-                    if !st.async_signal_wakers.is_empty() {
-                        removed += st.async_signal_wakers.len() as u32;
-                        signal_wakers.extend(st.async_signal_wakers.drain(..));
-                    }
+                    removed += popped;
                 }
                 SignalWake::All => {
                     if st.signal_waiters > 0 {
                         self.signal_cv.notify_all();
                     }
-                    if !st.async_wait_wakers.is_empty() {
-                        removed += st.async_wait_wakers.len() as u32;
-                        wait_all.extend(st.async_wait_wakers.drain(..));
-                    }
-                    if !st.async_signal_wakers.is_empty() {
-                        removed += st.async_signal_wakers.len() as u32;
-                        signal_wakers.extend(st.async_signal_wakers.drain(..));
-                    }
+                    removed += (st.async_wait_wakers.len() + st.senders.len()) as u32;
+                    wait_all.extend(st.async_wait_wakers.drain(..));
+                    wait_all.extend(st.senders.drain(..));
                 }
+            }
+            if matches!(wake, SignalWake::Sender | SignalWake::All) {
+                removed += st.send_signal_wakers.len() as u32;
+                signal_wakers.extend(st.send_signal_wakers.drain(..));
+            }
+            if matches!(wake, SignalWake::One | SignalWake::All) {
+                removed += st.async_signal_wakers.len() as u32;
+                signal_wakers.extend(st.async_signal_wakers.drain(..));
             }
             if removed > 0 {
                 self.slow_waiters.fetch_sub(removed, Ordering::Relaxed);
@@ -385,6 +402,7 @@ impl Monitor {
         &self,
         me: ExecOwner,
         waker: Option<&Weak<dyn MonitorWaker>>,
+        sender: bool,
     ) -> Result<(), ()> {
         let bits = owner_bits(me);
         if self.thin_owner.load(Ordering::Relaxed) != bits {
@@ -393,7 +411,8 @@ impl Monitor {
         let entry_waker = {
             let mut st = self.state.lock();
             if let Some(w) = waker {
-                let dropped = push_bounded_deque(&mut st.async_wait_wakers, w);
+                let queue = if sender { &mut st.senders } else { &mut st.async_wait_wakers };
+                let dropped = push_bounded_deque(queue, w);
                 if dropped == 0 {
                     self.slow_waiters.fetch_add(1, Ordering::SeqCst);
                 } else if dropped > 1 {
@@ -433,11 +452,18 @@ impl Monitor {
         let mut st = self.state.lock();
         // Publish slow-waiter visibility before re-checking `signal_epoch` (SeqCst Dekker barrier).
         self.slow_waiters.fetch_add(1, Ordering::SeqCst);
-        if self.signal_epoch.load(Ordering::SeqCst) != expected_epoch {
+        // The sign bit in Selector's snapshot identifies a send arm. Keep the
+        // other 63 bits for the epoch, including on repeated branches.
+        let mask = i64::MAX as u64;
+        if self.signal_epoch.load(Ordering::SeqCst) & mask != expected_epoch & mask {
             self.slow_waiters.fetch_sub(1, Ordering::Relaxed);
             return false;
         }
-        let queue = &mut st.async_signal_wakers;
+        let queue = if expected_epoch & !mask != 0 {
+            &mut st.send_signal_wakers
+        } else {
+            &mut st.async_signal_wakers
+        };
         // Check the epoch even for repeated branches. Keep the common retry path O(1).
         if let Some(last) = queue.last_mut() {
             if last.ptr_eq(waker) {

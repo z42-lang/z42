@@ -8,6 +8,7 @@
 namespace Z42cSemanticsCodegenTests;
 
 using Z42.IR;
+using SpeculationChainBench;
 using Z42.Optimization;
 using Z42.Emission;
 using Std.Harness;
@@ -241,4 +242,22 @@ void test_colorless_no_suspend_preserves_stack_alloc_and_vcall_blocks_it() {
     Assert.Equal(true, fLeaf != null && _firstObjNewStackAlloc(fLeaf));
     Assert.Equal(true, fVCall != null && !_firstObjNewStackAlloc(fVCall));
     Assert.Equal(true, fOpaque != null && !_firstObjNewStackAlloc(fOpaque));
+}
+
+[Test]
+void test_suspend_propagates_through_calls_and_callbacks() {
+    var m = SpeculationChainFixture.Make(128, false);
+    Assert.True(IrNoSuspendTable.Compute(m).IsNoSuspend("f0"));
+    var body = m.Functions[127].Blocks[0];
+    var dst = new TypedReg(0, IrType.I64);
+    foreach (string name in new string[] { "__monitor_try_enter_or_wait", "__monitor_release_and_wait", "__monitor_wait_sender" }) {
+        body.Instrs[0] = new BuiltinInstr(dst, name, new TypedReg[0], 0);
+        Assert.False(IrNoSuspendTable.Compute(m).IsNoSuspend("f0"));
+    }
+    body.Instrs[0] = new CallInstr(dst, "Std.Array.Find", new TypedReg[0], 0);
+    Assert.False(IrNoSuspendTable.Compute(m).IsNoSuspend("f0"));
+    body.Instrs[0] = new CallInstr(dst, "f0", new TypedReg[0], 0);
+    Assert.True(IrNoSuspendTable.Compute(m).IsNoSuspend("f0"));
+    m.Functions[127].Name = "f1";
+    Assert.False(IrNoSuspendTable.Compute(m).IsNoSuspend("f0"));
 }

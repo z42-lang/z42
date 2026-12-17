@@ -132,6 +132,10 @@ impl TaskRuntime {
         &self.blocking_pool
     }
 
+    pub(crate) fn should_yield(&self, exec: &crate::exec::ThreadExecState) -> bool {
+        exec.cooperative_turn_due() && (exec.has_local_work() || self.ready.has_runnable_work())
+    }
+
     pub(crate) fn schedule_local(&self, exec: &crate::exec::ThreadExecState, task_id: u64) {
         let multi = self.worker_pool.is_multi_worker();
         if self.ready.enqueue_local(exec, task_id, multi) {
@@ -425,6 +429,7 @@ impl TaskRuntime {
                 task_obj_root,
                 entry: TaskEntry::InitialCallable { fn_id, args_root },
                 waiters: SmallVec::new(),
+                streams: Vec::new(),
             },
         );
         self.track_task_handle(heap, task_val, task_id);
@@ -464,6 +469,7 @@ impl TaskRuntime {
                 task_obj_root,
                 entry: TaskEntry::Promise,
                 waiters: SmallVec::new(),
+                streams: Vec::new(),
             },
         );
         self.track_task_handle(heap, task_val, task_id);
@@ -518,6 +524,7 @@ impl TaskRuntime {
                 task_obj_root,
                 entry: TaskEntry::Promise,
                 waiters: SmallVec::new(),
+                streams: Vec::new(),
             },
         );
         self.track_task_handle(heap, task_val, task_id);
@@ -605,12 +612,15 @@ impl TaskRuntime {
             let field = if status == TASK_COMPLETED { "_result" } else { "_exception" };
             write_task_field(heap, &target, field, &payload);
         }
-        let Some(task::Published { root, waiters, scope_id, detached, cancel_node_id }) = claim.publish(status) else {
+        let Some(task::Published { root, waiters, streams, scope_id, detached, cancel_node_id }) = claim.publish(status) else {
             return false;
         };
         self.cancellation.release_owner(cancel_node_id);
         if detached {
             self.active_detached.fetch_sub(1, Ordering::AcqRel);
+        }
+        for slot_id in streams {
+            self.win_wait_slot_from(caller, slot_id, WAIT_READY, 0);
         }
         for (slot_id, hint) in waiters {
             self.notify_task_waiter_from(caller, slot_id, hint, status);

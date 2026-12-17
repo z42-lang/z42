@@ -77,3 +77,11 @@ public static class SpeculationChainFixture {
         return new IrModule("speculation", new string[] { "" }, 1, new IrClassDesc[0], 0, functions, n);
     }
 }
+
+[Benchmark]
+void bench_suspend_chain_512(Bencher b) {
+    var m = SpeculationChainFixture.Make(512, false);
+    m.Functions[511].Blocks[0].Instrs[0] = new BuiltinInstr(
+        new TypedReg(0, IrType.I64), "__task_delay", new TypedReg[0], 0);
+    b.iter(() => { GC.KeepAlive(IrNoSuspendTable.Compute(m)); });
+}

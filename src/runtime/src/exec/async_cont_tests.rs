@@ -355,7 +355,7 @@ fn restored_structs(vm: &VmContext, values: &[Value], sret: bool) -> ObjRef {
     let overflow = (values.len() > 64).then(|| vec![true; values.len() - 64].into_boxed_slice());
     let meta = crate::object::ContinuationInfo::new_frame(
         None, "Restore".into(), 0, 0, 3, 0, sret, None,
-        (0..values.len() as u16).collect(), struct_bits, overflow, Box::new([]),
+        (0..values.len() as u16).collect(), struct_bits, overflow, &[],
     );
     let Value::Object(head) = crate::object::alloc_continuation(vm.heap(), meta.into(), values)
         else { panic!("missing continuation") };

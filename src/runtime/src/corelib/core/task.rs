@@ -196,6 +196,22 @@ pub(crate) mod typed {
         rt.wait_single_settled(ctx, task).map(|v| v as i64)
     }
 
+    #[builtin(name = "__task_should_yield")]
+    pub(crate) fn task_should_yield(ctx: &VmContext) -> bool {
+        ctx.core().exec().task_runtime.should_yield(ctx.exec())
+    }
+
+    #[builtin(name = "__task_each_new")]
+    pub(crate) fn task_each_new(ctx: &VmContext, tasks: &Value) -> Result<Value, BuiltinError> {
+        let queue = ctx.core().exec().task_runtime.task_stream(tasks)?;
+        Ok(ctx.heap().alloc_object(super::completion_type_desc(), Vec::new(), crate::object::NativeData::TaskCompletions(queue)))
+    }
+
+    #[builtin(name = "__task_wait_each")]
+    pub(crate) fn task_wait_each(ctx: &VmContext, handle: &Value) -> Result<i64, BuiltinError> {
+        ctx.core().exec().task_runtime.wait_each(ctx, handle)
+    }
+
     #[builtin(name = "__task_wait_any_settled")]
     pub(crate) fn task_wait_any_settled(
         ctx: &VmContext,
@@ -203,6 +219,11 @@ pub(crate) mod typed {
     ) -> Result<i64, BuiltinError> {
         let rt = &ctx.core().exec().task_runtime;
         rt.wait_any_settled(ctx, tasks)
+    }
+
+    #[builtin(name = "__task_wait_all_settled")]
+    pub(crate) fn task_wait_all_settled(ctx: &VmContext, tasks: &Value) -> Result<i64, BuiltinError> {
+        ctx.core().exec().task_runtime.wait_group(ctx, tasks, crate::exec::task_sched::types::WaitMode::AllSettled)
     }
 
     #[builtin(name = "__task_wait_all")]
@@ -448,3 +469,23 @@ pub(crate) mod typed {
 #[cfg(all(test, z42_test_facade))]
 #[path = "task_tests.rs"]
 mod tests;
+
+use crate::object::{TypeDesc, tokens::TypeId};
+use std::sync::Arc;
+
+fn completion_type_desc() -> Arc<TypeDesc> {
+    use std::sync::OnceLock;
+    static CACHE: OnceLock<Arc<TypeDesc>> = OnceLock::new();
+    CACHE.get_or_init(|| Arc::new(TypeDesc {
+        name: "Std.Threading.TaskCompletionQueue".to_string(),
+        base_name: None,
+        class_flags: 0,
+        visibility: 0,
+        fields: Vec::new(),
+        field_index: crate::zpkg::NameIndex::new(),
+        vtable: Vec::new(),
+        vtable_index: crate::zpkg::NameIndex::new(),
+        cold: None,
+        id: TypeId::UNRESOLVED,
+    })).clone()
+}

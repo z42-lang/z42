@@ -76,3 +76,18 @@ fn work_stealing_transfers_excess_tasks_between_workers_and_flushes_runnext() {
     assert_eq!(remaining, vec![30, 40]);
     ctx.exec().exit_scheduler_driver();
 }
+
+#[test]
+fn continuous_runnext_handoffs_leave_a_turn_for_older_local_work() {
+    let ctx = VmContext::new();
+    let local = ctx.exec();
+    let ready = ReadyQueue::default();
+    local.push_local_ready(2);
+    for _ in 0..15 {
+        assert_eq!(local.swap_local_runnext(1), None);
+        assert_eq!(ready.next(local), Some(1));
+    }
+    assert_eq!(local.swap_local_runnext(1), None);
+    assert_eq!(ready.next(local), Some(2));
+    assert_eq!(ready.next(local), Some(1));
+}
