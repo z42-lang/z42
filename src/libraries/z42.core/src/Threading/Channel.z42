@@ -39,6 +39,7 @@ public class Channel<T> {
     private long _sent;        // 已入队总数
     private long _taken;       // 已出队总数（会合通道的发送者等自己的值被取走）
     private int _recvWaiting;  // 等待在 Recv 里的接收者数（会合通道 TrySend 只交接给一个）
+    private bool _sendSelectPending;  // 会合发送分支已复查，下一位接收者须发信号
 
     /// 无界构造器（默认）。队列按需扩容，没有上限；要背压用有界构造器。
     public Channel() {
@@ -69,6 +70,7 @@ public class Channel<T> {
         this._sent = 0;
         this._taken = 0;
         this._recvWaiting = 0;
+        this._sendSelectPending = false;
     }
 
     /// 当前队列中已入队、尚未取出的元素个数（瞬时快照）。
@@ -167,6 +169,11 @@ public class Channel<T> {
         try {
             this._recvWaiting = this._recvWaiting + 1;
             try {
+                // 普通接收者进入条件等待时不会自动通知 Selector。持锁发信号后再释放锁等待。
+                if (this._sendSelectPending && this._count == 0 && !this._closed) {
+                    this._sendSelectPending = false;
+                    MonitorNative.PulseAll(this._mon);
+                }
                 while (this._count == 0 && !this._closed) {
                     MonitorNative.WaitAsync(this._mon);
                 }
@@ -212,14 +219,24 @@ public class Channel<T> {
 
     /// 不阻塞发送，不抛异常。有界满或通道已关闭返回 false；会合通道仅在已有接收者等待时返回 true。
     public bool TrySend(T v) {
+        return this.TrySelectSend(v, null);
+    }
+
+    internal bool TrySelectSend(T v, Selector waiting) {
         bool ok = false;
         MonitorNative.Enter(this._mon);
         try {
             if (!this._closed && !this._isFull()) {
-                if (this._cap != 0 || this._recvWaiting > this._count) {
-                    this._enqueue(v);
-                    ok = true;
+                if (this._cap == 0) {
+                    // 复查时排除本轮选择器自己的全部接收分支。
+                    if (this._recvWaiting == 0 || (waiting != null
+                            && this._recvWaiting <= waiting.OwnReceivers(this._mon))) {
+                        if (waiting != null) { this._sendSelectPending = true; }
+                        return false;
+                    }
                 }
+                this._enqueue(v);
+                ok = true;
             }
         } finally {
             if (ok) { MonitorNative.ExitOne(this._mon); }
@@ -266,10 +283,6 @@ public class Channel<T> {
         }
         value = got;
         return code;
-    }
-
-    internal bool TrySelectSend(T value) {
-        return this.TrySend(value);
     }
 
     // ── 内部实现：调用方已持有 monitor ──────────────────────────────────
