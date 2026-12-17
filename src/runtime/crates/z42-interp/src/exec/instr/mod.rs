@@ -266,7 +266,9 @@ pub(crate) unsafe fn exec_instr(
                                 unsafe { engine.plan_by_fn_id(thread, module, fn_id) }
                             {
                                 let unresolved = engine.services.layout.unresolved_token;
-                                if target_plan.has_direct_field_reader == 0 {
+                                if target_plan.has_direct_field_reader == 0
+                                    && target_plan.method_flags & z42_abi::ir::IR_METHOD_FLAG_VCALL_FORWARD == 0
+                                {
                                     if target_plan.forward_token != unresolved
                                         && vs.args.len + 1 == target_plan.param_count as usize
                                     {

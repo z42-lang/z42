@@ -1,7 +1,5 @@
-//! `builtin_forward` recognition: only an exact `[Native]` extern wrapper
-//! (one `builtin` over all params in order, then `ret` of its result) qualifies.
-//! End-to-end behaviour (result / void / thrown error through the short-circuit)
-//! is covered by the golden suite under `--mode jit`.
+//! Exact shapes for native forwarding and integer instance methods.
+//! End-to-end dispatch is covered by the inheritance and native golden tests.
 
 use super::builtin_forward;
 use crate::metadata::Function;
@@ -88,4 +86,61 @@ fn chained_wrapper_forwards_only_within_its_own_type() {
     // Arguments not forwarded verbatim.
     let k = call_wrapper("Std.String.get_Item", "Std.String.CharAt", 2, &[1, 0]);
     assert_eq!(chained_forward(&k, |_| Some(7)), None);
+}
+
+fn integer_method(op: Instruction) -> Function {
+    use crate::zpkg::ir::reg_type::IrType::{I64, Ref};
+    let mut f = wrapper("unused", 2, &[], Some(3));
+    f.max_reg = 4;
+    f.reg_types = Box::new([Ref, I64, I64, I64]);
+    f.blocks[0].instructions = vec![Instruction::ConstI64 { dst: 2, val: 3 }, op];
+    f
+}
+
+#[test]
+fn integer_leaf_keeps_operand_order_and_wrapping() {
+    use super::integer_leaf;
+    use Instruction::*;
+    for (op, expected) in [
+        (Add { dst: 3, a: 1, b: 2 }, 8),
+        (Sub { dst: 3, a: 1, b: 2 }, 2),
+        (Sub { dst: 3, a: 2, b: 1 }, -2),
+        (Mul { dst: 3, a: 1, b: 2 }, 15),
+        (BitAnd { dst: 3, a: 1, b: 2 }, 1),
+        (BitOr { dst: 3, a: 1, b: 2 }, 7),
+        (BitXor { dst: 3, a: 1, b: 2 }, 6),
+    ] {
+        assert_eq!(integer_leaf(&integer_method(op)).unwrap().eval(5), expected);
+    }
+    let add = integer_method(Add { dst: 3, a: 1, b: 2 });
+    assert_eq!(integer_leaf(&add).unwrap().eval(i64::MAX), i64::MIN + 2);
+}
+
+#[test]
+fn integer_leaf_requires_exact_shape_and_permitted_inlining() {
+    use super::integer_leaf;
+    use crate::zpkg::ir::{METHOD_FLAG_NO_INLINING, METHOD_FLAG_NO_OPTIMIZATION, METHOD_FLAG_SRET};
+    let mut f = integer_method(Instruction::Add { dst: 3, a: 1, b: 2 });
+    for flag in [METHOD_FLAG_NO_INLINING, METHOD_FLAG_NO_OPTIMIZATION, METHOD_FLAG_SRET] {
+        f.method_flags = flag;
+        assert!(integer_leaf(&f).is_none());
+    }
+    f.method_flags = 0;
+    f.is_static = true;
+    assert!(integer_leaf(&f).is_none());
+    f.is_static = false;
+    f.params_from = 1;
+    assert!(integer_leaf(&f).is_none());
+    f.params_from = 0xff;
+    f.reg_types[1] = crate::zpkg::ir::reg_type::IrType::Unknown;
+    assert!(integer_leaf(&f).is_none());
+    f.reg_types[1] = crate::zpkg::ir::reg_type::IrType::I64;
+    assert!(integer_leaf(&f).is_some());
+    f.blocks[0].terminator = Terminator::Ret { reg: Some(1) };
+    assert!(integer_leaf(&f).is_none());
+    f.blocks[0].terminator = Terminator::Ret { reg: Some(3) };
+    f.blocks[0].instructions.push(Instruction::ConstNull { dst: 2 });
+    assert!(integer_leaf(&f).is_none());
+    assert!(integer_leaf(&integer_method(Instruction::Sub { dst: 3, a: 0, b: 2 })).is_none());
+    assert!(integer_leaf(&integer_method(Instruction::Div { dst: 3, a: 2, b: 1 })).is_none());
 }

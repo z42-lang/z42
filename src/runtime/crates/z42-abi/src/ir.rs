@@ -18,6 +18,10 @@ pub const IR_VERSION: u32 = 4;
 /// via hidden sret slot at register `param_count`.
 pub const IR_METHOD_FLAG_SRET: u32 = 1 << 3;
 
+/// Core may fold a virtual call to this target. A routing hint only, outside
+/// the serialized u8 method flags. Core always rechecks the resolved target.
+pub const IR_METHOD_FLAG_VCALL_FORWARD: u32 = 1 << 8;
+
 /// Static register IR type tag (exact mirror of `z42_zpkg::IrType`).
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
