@@ -42,6 +42,23 @@ void async_when_any_32(Bencher b) {
 }
 
 [Benchmark]
+void channel_unbounded_wrapped_growth_1024(Bencher b) {
+    b.iter(() => {
+        var ch = new Channel<int>();
+        for (int i = 0; i < 1024; i++) { ch.TrySend(i); }
+        int value = 0;
+        for (int i = 0; i < 512; i++) {
+            ch.TryRecv(ref value);
+            ch.TrySend(i + 1024);
+        }
+        // 触发两段等长的回绕扩容。
+        ch.TrySend(1536);
+        ch.TryRecv(ref value);
+        GC.KeepAlive(value);
+    });
+}
+
+[Benchmark]
 void channel_try_send_recv_256(Bencher b) {
     var ch = new Channel<long>(256);
     b.iter(() => {

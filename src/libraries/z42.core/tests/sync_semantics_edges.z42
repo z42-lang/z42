@@ -150,6 +150,31 @@ void test_unbounded_growth_across_wraparound_preserves_order() {
     Assert.False(c.IsClosed());
 }
 
+[Test]
+void test_unbounded_wrapped_growth_keeps_references_after_gc() {
+    var ch = new Channel<Item>();
+    // 让队首落在初始缓冲区最后一格，扩容时第一段仅一个对象。
+    for (int i = 0; i < 15; i++) {
+        ch.Send(new Item());
+        ch.Recv();
+    }
+    for (int i = 0; i < 17; i++) {
+        var item = new Item();
+        item.Seq = (long)i;
+        item.Tag = "value" + i.ToString();
+        Assert.True(ch.TrySend(item));
+    }
+    ch.Close();
+    GC.Collect();
+    int expected = 0;
+    foreach (var item in ch) {
+        Assert.Equal((long)expected, item.Seq);
+        Assert.Equal("value" + expected.ToString(), item.Tag);
+        expected++;
+    }
+    Assert.Equal(17, expected);
+}
+
 // ── 跨线程在 GC 压力下传对象 ───────────────────────────────────────────────────
 
 void churn(int n) {

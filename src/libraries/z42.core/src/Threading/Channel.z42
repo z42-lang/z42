@@ -316,10 +316,11 @@ public class Channel<T> {
 
     private void _grow() {
         T[] bigger = new T[this._buf.Length * 2];
-        int i = 0;
-        while (i < this._count) {
-            bigger[i] = this._buf[(this._head + i) % this._buf.Length];
-            i = i + 1;
+        // 仅满缓冲区扩容。先复制队首到末尾，回绕时再复制开头的 _head 项。
+        int first = this._buf.Length - this._head;
+        Array.CopyRange(this._buf, this._head, bigger, 0, first);
+        if (this._head > 0) {
+            Array.CopyRange(this._buf, 0, bigger, first, this._head);
         }
         this._buf = bigger;
         this._head = 0;
