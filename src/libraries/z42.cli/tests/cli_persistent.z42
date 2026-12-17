@@ -222,3 +222,21 @@ void test_ancestor_short_option_keeps_priority_in_leaf() {
     Assert.False(result.PersistentFlag("verify"));
     Assert.False(result.Result().GetFlag("validate"));
 }
+
+[Test]
+void test_declared_token_end_and_strip_agree() {
+    var parser = new ArgParser("tool", "test");
+    parser.AddFlag("verbose", "v", "verbose");
+    parser.AddOption("config", "c", "config", "");
+    string[] argv = new string[]{ "build", "-v", "--config", "dev", "--", "-cignored" };
+    Assert.Equal(-1, parser.DeclaredTokenEnd(argv, 0));
+    Assert.Equal(2, parser.DeclaredTokenEnd(argv, 1));
+    Assert.Equal(4, parser.DeclaredTokenEnd(argv, 2));
+    Assert.Equal(-1, parser.DeclaredTokenEnd(argv, 4));
+    Assert.Equal(6, parser.DeclaredTokenEnd(argv, 5));
+    var stripped = parser.StripDeclared(argv, argv.Length);
+    Assert.Equal(3, stripped.Kept.Length);
+    Assert.Equal("build", stripped.Kept[0]);
+    Assert.Equal("--", stripped.Kept[1]);
+    Assert.Equal("-cignored", stripped.Kept[2]);
+}

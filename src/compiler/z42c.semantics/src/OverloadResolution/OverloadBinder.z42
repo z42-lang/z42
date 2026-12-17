@@ -479,7 +479,7 @@ public sealed partial class OverloadBinder {
         if (!Conversion._hasGenericParam(paramType.Elem)) { return false; }
         Z42ArrayType argArr = argType as Z42ArrayType;
         if (argArr == null || syms == null) { return false; }
-        return Conversion.Classify(argArr.Elem, paramType.Elem, syms).ImplicitOk();
+        return Conversion.IsImplicit(argArr.Elem, paramType.Elem, syms);
     }
 
     internal BoundExpr[] _withParamsExpansion(MethodSymbol ms, BoundExpr[] args, int rawArgCount, Span sp, SymbolTable syms) {

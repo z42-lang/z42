@@ -19,6 +19,19 @@ bool _implicitOk(string from, string to) {
 }
 
 [Test]
+void test_implicit_query_matches_full_classification() {
+    var symbols = new SymbolTable();
+    string[] names = new string[]{ "int", "byte", "double", "bool", "string", "object" };
+    for (int i = 0; i < names.Length; i = i + 1) {
+        for (int j = 0; j < names.Length; j = j + 1) {
+            var from = Z42ClassType.Builtin(names[i]);
+            var to = Z42ClassType.Builtin(names[j]);
+            Assert.Equal(Conversion.Classify(from, to, symbols).ImplicitOk(), Conversion.IsImplicit(from, to, symbols));
+        }
+    }
+}
+
+[Test]
 void test_numeric_widening_implicit() {
     Assert.Equal(ConvKind.ImplicitNumeric, _kind("int", "long"));    // int→long
     Assert.Equal(ConvKind.ImplicitNumeric, _kind("int", "double"));  // int→double（32<53 无损）
