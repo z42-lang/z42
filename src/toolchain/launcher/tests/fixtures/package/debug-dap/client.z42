@@ -255,6 +255,14 @@ void CheckWebSocket(string exe, string root) {
         Handshake(bad.GetStream(), "https://localhost.invalid");
         Verify(bad.GetStream().ReadByte() < 0, "unexpected browser origin accepted");
     }
+    // A browser can disappear after HTTP upgrade but before authentication.
+    // The same listener must return to accept and upgrade the next connection.
+    using (var dropped = TcpClient.ConnectTo("127.0.0.1", port)) {
+        dropped.SetReadTimeout(handshakeTimeoutMs);
+        Stream pending = dropped.GetStream();
+        Handshake(pending, "https://localhost");
+        CheckUpgrade(new BufferedStream(pending, 4096));
+    }
     using var peer = TcpClient.ConnectTo("127.0.0.1", port);
     peer.SetReadTimeout(handshakeTimeoutMs);
     Stream stream = peer.GetStream();

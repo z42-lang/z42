@@ -68,14 +68,22 @@ fn route(ctx: &VmContext, stream: Stream, text: String, append_newline: bool) ->
         return Blocking::ready(());
     }
     Blocking::new(move || {
-        match (stream, append_newline) {
-            (Stream::Stdout, true)  => println!("{text}"),
-            (Stream::Stdout, false) => print!("{text}"),
-            (Stream::Stderr, true)  => eprintln!("{text}"),
-            (Stream::Stderr, false) => eprint!("{text}"),
+        // A pipe reader (e.g. a DAP client) can exit between messages.
+        // print! would panic across the builtin ABI instead of raising IOException.
+        match stream {
+            Stream::Stdout => write_console(std::io::stdout().lock(), &text, append_newline)?,
+            Stream::Stderr => write_console(std::io::stderr().lock(), &text, append_newline)?,
         }
         Ok(())
     })
+}
+
+fn write_console(mut out: impl std::io::Write, text: &str, newline: bool) -> std::io::Result<()> {
+    out.write_all(text.as_bytes())?;
+    if newline {
+        out.write_all(b"\n")?;
+    }
+    Ok(())
 }
 
 /// One line from `r` without its line terminator; `""` at end of input (the
