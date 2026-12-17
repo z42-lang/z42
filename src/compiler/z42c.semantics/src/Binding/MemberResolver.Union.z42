@@ -66,11 +66,7 @@ public sealed partial class MemberResolver {
 
         IdentExpr ident = member.Target as IdentExpr;
         int typeArgCount = ident != null ? ident.TypeArgCount : 0;
-        Z42ClassType owner = null;
-        if (typeArgCount > 0) {
-            owner = env.Symbols.GetClass(path + "$" + typeArgCount.ToString());
-        }
-        if (owner == null) { owner = env.Symbols.GetClass(path); }
+        Z42ClassType owner = env.Symbols.GetClassForArity(path, typeArgCount);
         if (owner == null || owner.UnionCases == null) { return null; }
 
         this._tc._chkStaticOwnerQualified(env.Symbols, owner, path, member.NameSpan);

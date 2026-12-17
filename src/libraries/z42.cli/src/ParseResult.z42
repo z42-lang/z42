@@ -136,52 +136,52 @@ public class ParseResult {
         return false;
     }
 
+    private int _optionIndex(string longName) {
+        for (int i = 0; i < this._optionCount; i++) {
+            if (this._optionLongs[i] == longName) { return i; }
+        }
+        return -1;
+    }
+
+    private int _requireOption(string longName) {
+        int i = this._optionIndex(longName);
+        if (i < 0) { throw new CliException("option '" + longName + "' not registered"); }
+        return i;
+    }
+
     /// 指定 long-name 的 option 是否注册过（不抛异常的探测）。
     public bool HasOption(string longName) {
-        int i = 0;
-        while (i < this._optionCount) {
-            if (this._optionLongs[i] == longName) { return true; }
-            i = i + 1;
-        }
-        return false;
+        return this._optionIndex(longName) >= 0;
+    }
+
+    /// 已注册时写入最终值并返回 true。未注册时保留调用方提供的值并返回 false。
+    public bool TryGetOption(string longName, ref string value) {
+        int i = this._optionIndex(longName);
+        if (i < 0) { return false; }
+        value = this._optionValues[i];
+        return true;
     }
 
     /// 返回 option 的最终值（argv → env → default 三级解析后的结果）。
     public string GetOption(string longName) {
-        int i = 0;
-        while (i < this._optionCount) {
-            if (this._optionLongs[i] == longName) { return this._optionValues[i]; }
-            i = i + 1;
-        }
-        throw new CliException("option '" + longName + "' not registered");
+        return this._optionValues[this._requireOption(longName)];
     }
 
     /// 该 option 是否真的写在 argv 里（区分「用户显式传了默认值」和「默认值兜底」）。
     /// env 后备命中时仍是 false。
     public bool WasOptionSet(string longName) {
-        int i = 0;
-        while (i < this._optionCount) {
-            if (this._optionLongs[i] == longName) { return this._optionWasSet[i]; }
-            i = i + 1;
-        }
-        throw new CliException("option '" + longName + "' not registered");
+        return this._optionWasSet[this._requireOption(longName)];
     }
 
     /// 按 argv 顺序返回重复 option 的全部值。
     ///
     /// 未传过返回空数组；对非 `AddRepeatedOption` 声明的 option 抛 `CliException`。
     public string[] GetRepeatedOption(string longName) {
-        int i = 0;
-        while (i < this._optionCount) {
-            if (this._optionLongs[i] == longName) {
-                if (!this._optionRepeated[i]) {
-                    throw new CliException("option '" + longName + "' is not registered as repeatable (use AddRepeatedOption)");
-                }
-                return this._optionLists[i].Snapshot();
-            }
-            i = i + 1;
+        int i = this._requireOption(longName);
+        if (!this._optionRepeated[i]) {
+            throw new CliException("option '" + longName + "' is not registered as repeatable (use AddRepeatedOption)");
         }
-        throw new CliException("option '" + longName + "' not registered");
+        return this._optionLists[i].Snapshot();
     }
 
     /// 返回 AllowExtras 收集到的未知 argv token；未开启时返回空数组。

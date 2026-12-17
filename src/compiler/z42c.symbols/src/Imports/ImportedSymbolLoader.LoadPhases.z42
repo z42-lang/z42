@@ -56,7 +56,7 @@ public static partial class ImportedSymbolLoader {
         int c = 0;
         while (c < em.ClassCount) {
             ExportedClassZ cl = em.Classes[c];
-            bool needsMangle = cl.TpCount > 0 && (isTier0 ? impMultiArity : impMultiAll).ContainsKey(cl.Name);
+            bool needsMangle = ImportedSymbolLoader._needsMangle(cl, pkgName, isTier0 ? impMultiArity : impMultiAll);
             string clKey = needsMangle ? (cl.Name + "$" + cl.TpCount.ToString()) : cl.Name;
             // add-bare-name-ambiguity-diagnostic：**在 first-wins 守卫之外**累积声明 ns ——
             // 守卫之内只有赢家能进，那正是「同短名跨 ns 被塌掉」的地方。记的是**全部**候选包的 ns，

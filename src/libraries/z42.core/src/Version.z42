@@ -67,42 +67,46 @@ public sealed class Version {
     ///
     /// 段数不对或某段非整数 / 为负抛 FormatException。
     public static Version Parse(string s) {
+        Version? version = Version._parse(s, true);
+        if (version == null) { throw new FormatException("Invalid version: " + s); }
+        return version;
+    }
+
+    /// 解析成功返回 Version，非法输入返回 null。
+    public static Version? TryParse(string s) {
+        if (s == null) { return null; }
+        return Version._parse(s, false);
+    }
+
+    // 只在 Parse 路径构造错误消息。TryParse 在首个非法段直接返回。
+    private static Version? _parse(string s, bool strict) {
         string[] parts = s.Split(".");
         int n = parts.Length;
         if (n < 2 || n > 4) {
+            if (!strict) { return null; }
             throw new FormatException("Version string has " + n.ToString() + " components (expected 2-4): " + s);
         }
-        int major = Version._parseComponent(parts[0], s);
-        int minor = Version._parseComponent(parts[1], s);
-        if (n == 2) {
-            return new Version(major, minor);
+        int major = 0;
+        int minor = 0;
+        int build = 0;
+        for (int i = 0; i < n; i++) {
+            string part = parts[i];
+            int value = 0;
+            if (!Int32.TryParse(part, ref value)) {
+                if (!strict) { return null; }
+                throw new FormatException("Version component is not an integer: '" + part + "' in " + s);
+            }
+            if (value < 0) {
+                if (!strict) { return null; }
+                throw new FormatException("Version component is negative: '" + part + "' in " + s);
+            }
+            if (i == 0) { major = value; }
+            else if (i == 1) { minor = value; }
+            else if (i == 2) { build = value; }
+            else { return new Version(major, minor, build, value); }
         }
-        int build = Version._parseComponent(parts[2], s);
-        if (n == 3) {
-            return new Version(major, minor, build);
-        }
-        int revision = Version._parseComponent(parts[3], s);
-        return new Version(major, minor, build, revision);
-    }
-
-    private static int _parseComponent(string part, string whole) {
-        int iv;
-        if (!Int32.TryParse(part, ref iv)) {
-            throw new FormatException("Version component is not an integer: '" + part + "' in " + whole);
-        }
-        if (iv < 0) {
-            throw new FormatException("Version component is negative: '" + part + "' in " + whole);
-        }
-        return iv;
-    }
-
-    /// 不抛异常的解析：成功返回 Version，任何非法输入返回 null。
-    public static Version? TryParse(string s) {
-        try {
-            return Version.Parse(s);
-        } catch (Exception e) {
-            return null;
-        }
+        if (n == 2) { return new Version(major, minor); }
+        return new Version(major, minor, build);
     }
 
     // ── 比较 ──────────────────────────────────────────────────────────────────

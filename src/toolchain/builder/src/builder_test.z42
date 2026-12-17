@@ -44,7 +44,7 @@ int _runModule(ParseResult r, string verb) {
     BuildLog.SetToStderr(format == "json");
     string rid = r.GetOption("rid");
     // `--report-dir`（只有 test 注册）：结果另写一份 JUnit，见 _junitFileFor。
-    string reportDir = r.HasOption("report-dir") ? r.GetOption("report-dir") : "";
+    string reportDir = _reportDirOf(r);
 
     // A `.json` target = a test-bundle manifest (assembled by the fleet
     // orchestrator xtask). z42b is the single-bundle EXECUTOR
@@ -211,8 +211,8 @@ int _runDevTargetsEmpty(ParseResult r, ProjectManifest m, string verb, string ki
 }
 
 int _parseDevJobs(ParseResult r, string verb) {
-    if (!r.HasOption("jobs")) { return 1; }
-    string raw = r.GetOption("jobs");
+    string raw = "";
+    r.TryGetOption("jobs", ref raw);
     if (raw.Length == 0) { return 1; }
     int n = 0;
     try { n = int.Parse(raw); } catch (Exception e) { n = 0; }
@@ -420,7 +420,9 @@ int _runDevTargetParallel(ParseResult r, ProjectManifest m, DevTarget[] targets,
 
 // `--report-dir` 的值；只有 test 注册了这个选项，bench 上是 ""。
 string _reportDirOf(ParseResult r) {
-    return r.HasOption("report-dir") ? r.GetOption("report-dir") : "";
+    string dir = "";
+    r.TryGetOption("report-dir", ref dir);
+    return dir;
 }
 
 // `--report-dir` 下这次运行的 JUnit 文件：只跑一个套件时是 `junit.xml`，一个工程有多个目标时
