@@ -211,15 +211,14 @@ public class Dictionary<TKey, TValue> where TKey: IEquatable {
 
     /// 返回长度为 Count 的值快照数组（每次调用新建），按插入顺序。
     public TValue[] Values() {
-        TValue[] result = new TValue[this._count];
         int[] hs = this._hashes;
         int used = this._used;
-        if (this._count == used) {
-            Array.CopyRange(this._values, 0, result, 0, used);
-            return result;
-        }
+        TValue[] result = (TValue[])Array.Snapshot(this._values, 0, this._count);
+        if (this._count == used) { return result; }
+        // 删除留下的第一个空洞之前，前缀已经就位。
         int w = 0;
-        for (int i = 0; i < used; i++) {
+        while (w < used && hs[w] >= 0) { w++; }
+        for (int i = w + 1; i < used; i++) {
             if (hs[i] >= 0) {
                 result[w] = this._values[i];
                 w++;

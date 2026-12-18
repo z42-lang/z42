@@ -96,7 +96,33 @@ void Snapshots() {
     Assert.True(generic.ToArray()[0] is Choice.Item("closed"));
 }
 
+void DictionarySnapshots() {
+    var map = new Dictionary<int, Wide>();
+    Assert.Equal(0, map.Values().Length);
+    map[1] = Wide.Text("one" + map.Count.ToString());
+    map[2] = Wide.Empty;
+    map[3] = Wide.Pair(7L, 11L);
+    var dense = map.Values();
+    map.Remove(2);
+    var sparse = map.Values();
+    map.Clear();
+    GC.Collect();
+    Assert.Equal(3, dense.Length);
+    Assert.True(dense[1] is Wide.Empty);
+    Assert.Equal(2, sparse.Length);
+    Assert.True(sparse[0] is Wide.Text("one0"));
+    Assert.True(sparse[1] is Wide.Pair(7L, 11L));
+    sparse[0] = Wide.Empty;
+    Assert.True(dense[0] is Wide.Text("one0"));
+    var packed = new Dictionary<int, Small>();
+    packed[1] = Small.Item((byte)5);
+    packed[2] = Small.Empty;
+    packed.Remove(2);
+    Assert.True(packed.Values()[0] is Small.Item(5));
+}
+
 void Main() {
+    DictionarySnapshots();
     DirectSnapshots();
     Snapshots();
     Boxes();

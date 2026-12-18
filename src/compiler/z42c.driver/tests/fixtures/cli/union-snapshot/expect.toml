@@ -1,5 +1,5 @@
-desc = "闭合联合集合直接填充内联数组，普通集合沿用原 ToArray"
+desc = "联合集合与普通集合都通过原始集合方法创建数组快照"
 args = ["--dump-ir", "snapshot.z42"]
 exit = 0
-stdout_contains = ["List.get_Count", "Queue.Count", "Stack.Count", "List.CopyToChecked", "Queue.CopyToChecked", "Stack.CopyToChecked", "Queue.ToArray"]
-stdout_not_contains = ["snapshot_check", "snapshot_copy"]
+stdout_contains = ["List.ToArray", "Queue.ToArray", "Stack.ToArray", "Dictionary.Values"]
+stdout_not_contains = ["CopyToChecked", "snapshot_check", "snapshot_copy"]

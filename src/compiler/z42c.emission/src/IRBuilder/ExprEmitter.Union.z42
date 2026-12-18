@@ -156,63 +156,6 @@ public sealed partial class ExprEmitter {
         return value;
     }
 
-    // Allocate the concrete array at the call site. Collection code owns traversal
-    // order and uses checked stores to copy the boxes into the inline layout.
-    private TypedReg _emitUnionSnapshot(BoundCall call, Z42Type elem) {
-        var owner = (call.Receiver.Type() as Z42InstantiatedType).Def;
-        string member = ForeachProtocol.CountOf(owner.Methods, owner.Fields);
-        string countKey = member.StartsWith("m:") ? member.Substring(2) : "";
-        // Imported nonvirtual methods have a unique target even on open classes.
-        bool direct = countKey != "" && !this._ctx.ReceiverMethodIsVirtual(owner, call.MethodName)
-            && !this._ctx.ReceiverMethodIsVirtual(owner, countKey)
-            && !this._ctx.ReceiverMethodIsVirtual(owner, "CopyToChecked");
-        string count = direct ? this._ctx.ResolveSealedTarget(owner, countKey, 0, true) : "";
-        string copy = direct ? this._ctx.ResolveSealedTarget(owner, "CopyToChecked", 1, true) : "";
-        if (count == "" || copy == "") {
-            return this._inlineUnionSnapshot(this._call._emitCall(call), elem);
-        }
-        TypedReg receiver = this.Emit(call.Receiver);
-        TypedReg length = this._ctx.Alloc(IrType.I32);
-        this._ctx.Emit(new CallInstr(length, count, new TypedReg[] { receiver }, 1));
-        TypedReg result = this._ctx.Alloc(IrType.Ref);
-        this._ctx.Emit(new ArrayNewInstr(result, length, this._ctx.ToIrType(elem), this._arrayElemName(elem)));
-        this._ctx.Emit(new CallInstr(this._ctx.Alloc(IrType.Void), copy, new TypedReg[] { receiver, result }, 2));
-        return result;
-    }
-
-    // The erased collection returns boxed elements in collection order. A U[]
-    // needs its own inline layout, including the active branch's GC references.
-    private TypedReg _inlineUnionSnapshot(TypedReg source, Z42Type elem) {
-        TypedReg length = this._ctx.Alloc(IrType.I32);
-        this._ctx.Emit(new ArrayLenInstr(length, source));
-        TypedReg result = this._ctx.Alloc(IrType.Ref);
-        string name = this._arrayElemName(elem);
-        this._ctx.Emit(new ArrayNewInstr(result, length, this._ctx.ToIrType(elem), name));
-        TypedReg index = this._ctx.Alloc(IrType.I32);
-        this._ctx.Emit(new ConstI32Instr(index, "0"));
-        string check = this._ctx.Fresh("snapshot_check");
-        string body = this._ctx.Fresh("snapshot_copy");
-        string done = this._ctx.Fresh("snapshot_done");
-        this._ctx.EndBlock(new BrTerm(check));
-        this._ctx.StartBlock(check);
-        TypedReg more = this._ctx.Alloc(IrType.Bool);
-        this._ctx.Emit(new LtInstr(more, index, length));
-        this._ctx.EndBlock(new BrCondTerm(more, body, done));
-        this._ctx.StartBlock(body);
-        TypedReg boxed = this._ctx.Alloc(IrType.Ref);
-        this._ctx.Emit(new ArrayGetInstr(boxed, source, index));
-        TypedReg slot = this._top._emitStructUnbox(boxed, elem, name);
-        this._ctx.Emit(new ArraySetInstr(result, index, this._unpackUnionSlot(slot, elem)));
-        TypedReg one = this._ctx.Alloc(IrType.I32);
-        this._ctx.Emit(new ConstI32Instr(one, "1"));
-        TypedReg next = this._ctx.Alloc(IrType.I32);
-        this._ctx.Emit(new AddInstr(next, index, one));
-        this._ctx.Emit(new CopyInstr(index, next));
-        this._ctx.EndBlock(new BrTerm(check));
-        this._ctx.StartBlock(done);
-        return result;
-    }
-
     // Only frame slots need a heap snapshot. Packed values are copied by MkClos
     // and array references keep their identity. A nested environment is already boxed.
     internal TypedReg _captureValue(TypedReg value, Z42Type type) {

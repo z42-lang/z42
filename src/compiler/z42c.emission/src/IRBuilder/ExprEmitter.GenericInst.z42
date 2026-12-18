@@ -323,6 +323,8 @@ public sealed partial class ExprEmitter {
     // `List<T>`、共享体里 `new List<T>()` 的实例永远记着 `T`。
     // 不含型参的类型原样走 `_typeofArgName`（逐字节不变）。本帧绑不到的型参 → ""。
     internal string _rtArgName(Z42Type a) {
+        // Register the concrete layout even when the only array is created inside a package.
+        if (PackedUnion.HasInlineStorage(a)) { this._ctx.Gen.NoteUnionInstance(a); }
         if (!this._hasTypeParam(a)) { return this._typeofArgName(a); }
         if (a is Z42GenericParamType) {
             string sub = this._ctx.Gen.SpecInstName != "" && this._ctx.IsMethodTypeParam(a)

@@ -80,6 +80,7 @@ native 库依赖；它已是纯脚本（`z42.text`，基于 `List<string>` + `St
 | `File.ReadAllText` | builtin | syscall |
 | `"abc".CharAt(1)` | builtin | UTF-8 codepoint 访问 |
 | `new List<T>().Add(x)` | 脚本 | `T[]` 之上可表达 |
+| `Array.Snapshot(source, start, length)` | builtin | 在分配时确定实际元素布局，最多分两段复制源区间。擦除型参缓冲区中的装箱联合按已注册布局写入内联数组，完成后执行范围写屏障 |
 | `Array.MayContainReferences(array)` | builtin | 只读数组存储模式；打包基元返回 false，其余布局保守返回 true，不扫描元素或构造反射对象 |
 
 数组引用探针读取不可变的 `ArrayMode`，不分配、不写堆，也不调用脚本。REF/MIXED/STRUCT/FROZEN

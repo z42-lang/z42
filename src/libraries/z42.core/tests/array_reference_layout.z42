@@ -39,3 +39,33 @@ void test_nested_array_storage_can_hold_references() {
     arrays[0] = new int[2];
     Assert.True(Array.MayContainReferences(arrays));
 }
+
+[Test]
+void test_snapshot_copies_at_most_one_turn() {
+    int[] source = new int[] { 7, 8, 9 };
+    var copy = (int[])Array.Snapshot(source, 2, 3);
+    Assert.Equal(9, copy[0]);
+    Assert.Equal(7, copy[1]);
+    Assert.Equal(8, copy[2]);
+    copy[1] = 11;
+    Assert.Equal(7, source[0]);
+    Assert.Equal(7, ((int[])Array.Snapshot(source, 3, 1))[0]);
+    Assert.Equal(0, Array.Snapshot(new int[0], 0, 0).Length);
+    Assert.Throws("ArgumentOutOfRangeException", () => { Array.Snapshot(source, -1, 1); });
+    Assert.Throws("ArgumentOutOfRangeException", () => { Array.Snapshot(source, 4, 1); });
+    Assert.Throws("ArgumentOutOfRangeException", () => { Array.Snapshot(source, 0, 4); });
+    Assert.Throws("ArgumentOutOfRangeException", () => { Array.Snapshot(source, 0, -1); });
+}
+
+[Test]
+void test_snapshot_retains_reference_fields() {
+    var leaf = new Leaf();
+    leaf.Number = 21;
+    var source = new WithReference[2];
+    source[1].Value = leaf;
+    var copy = (WithReference[])Array.Snapshot(source, 1, 1);
+    source[1].Value = null;
+    leaf = null;
+    GC.Collect();
+    Assert.Equal(21, copy[0].Value.Number);
+}

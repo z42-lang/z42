@@ -6,6 +6,8 @@ void Main() {
     var queue = new Queue<Entry>();
     var stack = new Stack<Entry>();
     var ints = new Queue<int>();
+    var map = new Dictionary<int, Entry>();
+    Assert.Equal(0, map.Values().Length);
     Assert.Equal(0, list.ToArray().Length);
     Assert.Equal(0, queue.ToArray().Length);
     Assert.Equal(0, stack.ToArray().Length);
