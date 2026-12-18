@@ -87,41 +87,9 @@ pub(super) unsafe fn exec_leaf_scalar(
         }
 
         // ── Arithmetic ──────────────────────────────────────────────────────
-        IrInsn::Add { dst, a, b } => {
-            let va = get_reg!(engine, thread, func, block_idx, instr_idx, frame, a);
-            let vb = get_reg!(engine, thread, func, block_idx, instr_idx, frame, b);
-            if va.tag == value_tag::I64 && vb.tag == value_tag::I64 {
-                frame.set(
-                    dst,
-                    AbiValue::from_i64((va.payload as i64).wrapping_add(vb.payload as i64)),
-                );
-                return Some(StepResult::Continue);
-            }
-            let a_u64 = reg_is_u64(reg_types, a);
-            let b_u64 = reg_is_u64(reg_types, b);
-            match add_numeric(va, vb, a_u64 || b_u64) {
-                Ok(res) => {
-                    frame.set(dst, res);
-                    StepResult::Continue
-                }
-                Err(ScalarError::FallbackToRuntime) => {
-                    let flags = u8::from(a_u64) | (u8::from(b_u64) << 1);
-                    let mut out = AbiValue::NULL;
-                    let st = unsafe {
-                        (engine.services.object.str_add)(thread, module, va, vb, flags, &mut out)
-                    };
-                    if st == ComponentStatus::OK {
-                        frame.set(dst, out);
-                        StepResult::Continue
-                    } else {
-                        unsafe { take_exception_or_fatal(engine, thread, func, block_idx, instr_idx, st) }
-                    }
-                }
-                Err(e) => unsafe {
-                    raise_scalar_error(engine, thread, module, func, block_idx, instr_idx, e, false)
-                },
-            }
-        }
+        IrInsn::Add { dst, a, b } => unsafe {
+            exec_add(engine, thread, module, func, reg_types, frame, block_idx, instr_idx, dst, a, b)
+        },
         IrInsn::Sub { dst, a, b } => {
             let va = get_reg!(engine, thread, func, block_idx, instr_idx, frame, a);
             let vb = get_reg!(engine, thread, func, block_idx, instr_idx, frame, b);
@@ -477,3 +445,54 @@ unsafe fn exec_cmp_insn(
     }
 }
 
+
+/// Use the same operand checks and scalar semantics for plain and fused Add.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(in crate::exec) unsafe fn exec_add(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    func: FuncHandle,
+    reg_types: &[IrType],
+    frame: &mut InterpFrame,
+    block_idx: usize,
+    instr_idx: usize,
+    dst: u32,
+    a: u32,
+    b: u32,
+) -> StepResult {
+    let va = super::get_reg!(engine, thread, func, block_idx, instr_idx, frame, a);
+    let vb = super::get_reg!(engine, thread, func, block_idx, instr_idx, frame, b);
+    if va.tag == value_tag::I64 && vb.tag == value_tag::I64 {
+        frame.set(
+            dst,
+            AbiValue::from_i64((va.payload as i64).wrapping_add(vb.payload as i64)),
+        );
+        return StepResult::Continue;
+    }
+    let a_u64 = reg_is_u64(reg_types, a);
+    let b_u64 = reg_is_u64(reg_types, b);
+    match add_numeric(va, vb, a_u64 || b_u64) {
+        Ok(res) => {
+            frame.set(dst, res);
+            StepResult::Continue
+        }
+        Err(ScalarError::FallbackToRuntime) => {
+            let flags = u8::from(a_u64) | (u8::from(b_u64) << 1);
+            let mut out = AbiValue::NULL;
+            let st = unsafe {
+                (engine.services.object.str_add)(thread, module, va, vb, flags, &mut out)
+            };
+            if st == ComponentStatus::OK {
+                frame.set(dst, out);
+                StepResult::Continue
+            } else {
+                unsafe { take_exception_or_fatal(engine, thread, func, block_idx, instr_idx, st) }
+            }
+        }
+        Err(e) => unsafe {
+            raise_scalar_error(engine, thread, module, func, block_idx, instr_idx, e, false)
+        },
+    }
+}

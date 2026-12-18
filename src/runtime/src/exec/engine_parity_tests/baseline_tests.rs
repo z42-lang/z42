@@ -627,6 +627,12 @@ fn add_br_wraps_checks_tags_and_resumes_after_the_add() {
         invoke(&ctx, &m, func, &[Value::F64(1.5), Value::F64(2.0)]).unwrap(),
         ExecOutcome::Returned(Some(Value::F64(3.5)))
     ));
+    // Resume on the fused instruction with a dynamic value that needs Core string addition.
+    let args = [Value::Str(ctx.heap().alloc_str("value=")), Value::I64(42)];
+    assert!(matches!(
+        resume_at(&ctx, &m, func, &args, 0, 0).unwrap(),
+        ExecOutcome::Returned(Some(Value::Str(s))) if s.as_str() == "value=42"
+    ));
     let message = invoke(&ctx, &m, func, &[Value::Bool(false), Value::I64(1)])
         .unwrap_err()
         .to_string();
