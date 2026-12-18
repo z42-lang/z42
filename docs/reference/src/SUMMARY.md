@@ -196,6 +196,7 @@
         - [UInt32](stdlib/core.UInt32.md)
         - [UInt64](stdlib/core.UInt64.md)
         - [IBasicCollection](stdlib/core.IBasicCollection.md)
+        - [IBoxedStorage](stdlib/core.IBoxedStorage.md)
         - [IComparable](stdlib/core.IComparable.md)
         - [IComparer](stdlib/core.IComparer.md)
         - [IDisposable](stdlib/core.IDisposable.md)
