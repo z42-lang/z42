@@ -1,0 +1,6 @@
+namespace Demo.RefUnion;
+
+public union Choice<T> { Empty, Some(T) }
+public interface IEdit<T> {
+    void Swap(ref Choice<T> left, ref Choice<T> right);
+}

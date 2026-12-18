@@ -281,6 +281,7 @@ public sealed class EmitContext {
         // 而调用点给的是 CallKey()。不剥后缀 ⇒ 被桥接的 imported 虚方法被判成非虚 ⇒ 落 DepIndex
         // 直呼捷径 ⇒ 子类 override 永不生效（fix-crosspkg-virtual-override 那条 bug 的形状）。
         string method = MethodSymbol.StripCallKey(method0);
+        if (recvType is Z42InstantiatedType instance) { recvType = instance.Def; }
         Z42ClassType ct = recvType as Z42ClassType;
         int hops = 0;
         while (ct != null) {

@@ -37,3 +37,60 @@ public Wide Snapshot<T>(Wide before, ref Wide dst, T tag) {
 public void Store<T>(Wide[] items, Wide value, T tag) {
     items[0] = value;
 }
+
+public class Ledger<T> {
+    private Wide _start;
+    public Ledger(Wide start) { this._start = start; }
+    public Wide Start() => this._start;
+
+    public R Clear<R>(ref Wide dst, R result) { dst = Wide.Empty; return result; }
+    public T Record(ref Small dst, T tag) {
+        dst = Small.Id(17);
+        return tag;
+    }
+
+    public Wide Replace(ref Wide dst, Wide next) {
+        var old = dst;
+        dst = next;
+        return old;
+    }
+
+    public static void Save(ref Choice<string> dst, string text) {
+        dst = Choice<string>.Some(text);
+    }
+
+    public static Wide[] Keep(Wide[] values) => values;
+}
+
+public interface IEdit<T> : IWrite<T> {
+    Wide Set(ref Wide dst, T text);
+    void Reset(ref Small dst);
+}
+
+public abstract class BaseEdit<T> {
+    public virtual int Kind() => 1;
+    public virtual Wide Set(ref Wide dst, string text) {
+        dst = Wide.Empty;
+        return Wide.Empty;
+    }
+    public abstract void Reset(ref Small dst);
+}
+
+public class TextEdit : BaseEdit<int>, IEdit<string> {
+    public void Put(ref Choice<string> dst, string value) { dst = Choice<string>.Some(value); }
+    public override int Kind() => 2;
+    public override Wide Set(ref Wide dst, string text) {
+        var old = dst;
+        dst = Wide.Text(text);
+        return old;
+    }
+    public override void Reset(ref Small dst) { dst = Small.Id(53); }
+}
+
+public interface IWrite<T> {
+    void Put(ref Choice<T> dst, T value);
+}
+
+public class NumberEdit : IWrite<int> {
+    public void Put(ref Choice<int> dst, int value) { dst = Choice<int>.Some(value); }
+}

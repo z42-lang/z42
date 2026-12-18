@@ -175,7 +175,7 @@ internal static class PackedUnion {
                     return "union field storage requires runtime layout support";
                 }
             }
-            if (PackedUnion._unsupportedSignatures(owner.Methods, owner.GenericParamCount > 0, owner)) {
+            if (PackedUnion._unsupportedSignatures(owner.Methods, owner)) {
                 return "union values in exported, generic or indirect signatures require runtime type metadata";
             }
         }
@@ -185,7 +185,7 @@ internal static class PackedUnion {
                 return "union values in interface signatures require runtime type metadata";
             }
         }
-        if (PackedUnion._unsupportedSignatures(symbols.FunctionsByFqn, false)) {
+        if (PackedUnion._unsupportedSignatures(symbols.FunctionsByFqn)) {
             return "union values in exported, generic or indirect signatures require runtime type metadata";
         }
         return "";
@@ -315,22 +315,20 @@ internal static class PackedUnion {
         return field != null && field.IsProp && field.PropBackingName != "" ? field : null;
     }
 
-    private static bool _unsupportedSignatures(StrMap methods, bool needsMetadata, Z42ClassType owner = null) {
+    private static bool _unsupportedSignatures(StrMap methods, Z42ClassType owner = null) {
         foreach (var name in methods.Keys()) {
             var method = methods.Get(name) as MethodSymbol;
             if (method == null || !PackedUnion.Contains(method.Signature)) { continue; }
-            bool specializeHost = needsMetadata && (method.CanSpecializeUnionHostSignature(owner)
-                || (method.CanSpecializeUnionMember(owner) && UnionCaseSymbol.HasOpenSignature(method.Signature)));
-            bool specialize = specializeHost || (!needsMetadata && (owner == null ? method.CanSpecializeUnionFunction()
-                : method.CanSpecializeUnionMember(owner) && UnionCaseSymbol.HasOpenSignature(method.Signature)));
-            if ((PackedUnion._exported(method.Visibility) && (needsMetadata || !PackedUnion._canExportMethod(owner, method)
+            // A closed union has one ABI across every instantiation of the host.
+            bool open = UnionCaseSymbol.HasOpenSignature(method.Signature);
+            bool specialize = owner == null ? method.CanSpecializeUnionFunction()
+                : open && (method.CanSpecializeUnionHostSignature(owner) || method.CanSpecializeUnionMember(owner));
+            if ((PackedUnion._exported(method.Visibility) && (!PackedUnion._canExportMethod(owner, method)
                     || !PackedUnion._canExportSignature(method.Signature)))
-                || (method.TypeParamCount > 0 && !specialize
-                    && (needsMetadata || UnionCaseSymbol.HasOpenSignature(method.Signature)
-                        || !PackedUnion._isDirectMethod(method)))
+                || (method.TypeParamCount > 0 && !specialize && (open || !PackedUnion._isDirectMethod(method)))
                 || (method.Decl != null && Mod.Has(method.Decl.ModFlags, Mod.Extern))
                 || (method.Property != null && Mod.Has(method.Property.ModFlags, Mod.Extern))) { return true; }
-            if (needsMetadata && !specializeHost) {
+            if (owner != null && owner.GenericParamCount > 0 && method.Property != null && !specialize) {
                 FieldSymbol field = PackedUnion._autoAccessorField(owner, method);
                 if (PackedUnion.IsDependentField(owner, field)) { continue; }
                 if (PackedUnion.FieldStorageName(owner, field) == "") { return true; }
@@ -355,7 +353,7 @@ internal static class PackedUnion {
 
     private static bool _canPassUnionRef(MethodSymbol method, Z42Type type, bool specialize) {
         // Imported free functions carry ref slots in the package signature, without a local declaration.
-        if (!PackedUnion._isDirectMethod(method)) { return false; }
+        if (method.Decl != null && method.Decl.IsCtor) { return false; }
         if (method.Decl == null) { return method.Signature.HasRefInfo() && PackedUnion.HasInlineStorage(type); }
         return PackedUnion.HasInlineStorage(type) || (specialize && UnionCaseSymbol.UnionOf(type) != null);
     }
@@ -374,7 +372,9 @@ internal static class PackedUnion {
                 return true;
             }
             for (int i = 0; i < method.Signature.ParamCount; i = i + 1) {
-                if (method.Signature.IsRefParam(i) && PackedUnion.Contains(method.Signature.ParamTypes[i])) { return true; }
+                Z42Type type = method.Signature.ParamTypes[i];
+                if (method.Signature.IsRefParam(i) && PackedUnion.Contains(type)
+                    && UnionCaseSymbol.UnionOf(type) == null) { return true; }
             }
         }
         return false;

@@ -14,10 +14,10 @@ void test_union_ref_rejects_incompatible_closed_slots() {
 }
 
 [Test]
-void test_union_ref_requires_direct_dispatch_and_value_storage() {
+void test_union_ref_rejects_constructors_and_array_slots() {
     string prefix = "union U { Empty, Item(string) } class Edit { ";
     foreach (var member in new string[] {
-        "internal virtual void Reset(ref U x) {}",
+        "internal virtual void Reset(ref U[] x) {}",
         "internal Edit(ref U x) {}",
         "internal static void Reset(ref U[] values) {}"
     }) {
@@ -36,6 +36,9 @@ void test_generic_union_exports_require_fixed_storage() {
         "fixed.z42", null, null);
     Assert.Equal(0, direct.ErrorCount);
     foreach (var member in new string[] {
+        "public class Host<T> { public void Reset(ref U<T> dst) {} }",
+        "public class Host<T> { public U<T> Read(U<T> input) => input; }",
+        "public interface IEdit<T> { void Reset(ref U<T>[] dst); }",
         "public void Reset<T>(ref U<T> dst) {}",
         "public void Mix<T>(ref U<int> dst, U<T> src) {}",
         "public class C { public virtual void Reset<T>(ref U<int> dst, T tag) {} }"
