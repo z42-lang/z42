@@ -209,6 +209,7 @@ O(1) 的 z42 片段，持有者通常转眼就释放，而 park 一次要拿全�
 - `TryRead` / `TryWrite`：`TryEnter` 失败或条件不满足即返回 false，不等待。
 
 **`Channel<T>`**：环形缓冲 `_buf`，`_cap` = -1 无界（满则翻倍扩容）/ > 0 有界 / 0 会合（缓冲区 1 格）。
+无界通道满时在锁内用 `Array.CopyRange` 先复制队首至数组末尾，再复制回绕到数组开头的元素，最后将队首重置为 0。
 
 - `Send`：已关闭 → 抛 `ChannelDisconnectedException`；有界满则 `Wait`（期间被关闭同样抛）；
   入队并记下自己的序号；会合模式下再 `while (_taken < 序号) Wait`，直到被取走才返回（等待期间通道关闭则撤回未交付元素并抛 `ChannelDisconnectedException`）；
