@@ -97,6 +97,7 @@ fn build_registry(module: &mut Module, regions: &super::embedded_unions::Regions
             None    => continue,
         };
 
+        if class_name.starts_with(super::embedded_unions::IMPORTED_LAYOUT) { continue; }
         check_struct_field_table_coverage(class_name, desc);
 
         // ── Own fields (this class's own declarations) ────────────────────

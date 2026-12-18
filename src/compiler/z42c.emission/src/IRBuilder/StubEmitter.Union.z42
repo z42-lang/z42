@@ -4,19 +4,33 @@ using Z42.IR;
 using Z42.Symbols;
 
 public sealed partial class StubEmitter {
-    internal IrFunction _emitUnionAutoProperty(string name, Z42ClassType owner, string backing,
+    internal IrFunction _emitLayoutAutoProperty(string name, Z42ClassType owner, string backing,
                                                Z42Type type, string typeName, bool isStatic,
                                                bool setter, int line) {
         var ctx = new EmitContext(this._g._symbols, this._g);
         TypedReg receiver = isStatic ? null : ctx.Alloc(IrType.Ref);
         TypedReg value = setter ? ctx.Alloc(ctx.ToIrType(type)) : null;
         int paramCount = ctx.NextReg;
-        bool sret = !setter && UnionStorageLayout.WideFor(type) != null;
+        bool embedded = type is Z42ClassType && UnionCaseSymbol.UnionOf(type) == null;
+        bool sret = !setter && (embedded || UnionStorageLayout.WideFor(type) != null);
         TypedReg target = sret ? ctx.Alloc(IrType.Ref) : null;
         ctx.StartBlock("entry");
         var access = new AccessEmitter(ctx, new ExprEmitter(ctx, null));
         TypedReg result = null;
-        if (isStatic) {
+        if (embedded) {
+            string key = this._g.SpecInstName != "" ? this._g.SpecInstName : LayoutKey.OfClass(owner);
+            string fieldLayout = LayoutKey.Of(type);
+            int index = owner.IsStruct ? this._g.Layouts.FieldIndexOf(key, backing)
+                : this._g.Layouts.ObjectFieldIndexOf(key, backing);
+            int[] path = new int[] { index };
+            if (setter) {
+                access._copyRegion(value, ctx.QualifyLayout(fieldLayout), new int[0],
+                                   receiver, ctx.QualifyLayout(key), path, fieldLayout);
+            } else {
+                access._copyRegion(receiver, ctx.QualifyLayout(key), path,
+                                   target, ctx.QualifyLayout(fieldLayout), new int[0], fieldLayout);
+            }
+        } else if (isStatic) {
             if (setter) { access._storeStaticField(backing, type, value); }
             else { result = access._readStaticUnion(backing, type, target); }
         } else if (owner.IsStruct) {
@@ -36,6 +50,7 @@ public sealed partial class StubEmitter {
         }
         bool returnsValue = !setter && !sret;
         ctx.EndBlock(new RetTerm(returnsValue, returnsValue ? result : null));
+        ctx.PrependValueSlots();
         string[] parameters = new string[paramCount];
         if (!isStatic) { parameters[0] = "?"; }
         if (setter) { parameters[paramCount - 1] = typeName; }

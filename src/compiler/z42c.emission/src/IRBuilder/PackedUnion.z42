@@ -206,14 +206,12 @@ internal static class PackedUnion {
             foreach (var name in owner.Fields.Keys()) {
                 var field = owner.Fields.Get(name) as FieldSymbol;
                 if (field == null) { continue; }
-                // The VM derives reference regions from module-local descriptors. A foreign
-                // struct embedded by value has no such descriptor in the enclosing module.
+                // A layout copy is only valid when every imported payload is resolved.
                 if (!field.IsStatic && (!field.IsProp || field.PropBackingName != "")
                     && field.FieldType is Z42ClassType child && child.IsStruct && child.IsImported
                     && child.UnionCases == null && !PackedUnion._isScalar(child)
                     && layouts.Get().IsStructType(LayoutKey.OfClass(child))
-                    && (layouts.Get().LayoutOf(LayoutKey.OfClass(child)).HasTaggedReferences
-                        || PackedUnion._missingInlineLayout(child) != null)) { return true; }
+                    && PackedUnion._missingInlineLayout(child) != null) { return true; }
                 if (PackedUnion._exported(field.Visibility)
                     && PackedUnion._hasUnsupportedLayout(field.FieldType, layouts, checked)) { return true; }
             }

@@ -448,6 +448,7 @@ public sealed class IrGen {
             if (SpecializationGuard.Exceeded(this, cu, ilDone)) { break; }
         }
         // lift 函数末尾追加（port-z42c-closures；镜像 C# _liftedFunctions AddRange）
+        this._classDescB.EmitImportedLayouts(sink);
         // Constructed hosts and inline fields can require additional union storage descriptors.
         if (this._unionInstances != null) {
             foreach (var key in this._unionInstances.Keys()) {

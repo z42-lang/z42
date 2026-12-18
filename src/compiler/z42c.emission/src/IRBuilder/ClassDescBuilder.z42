@@ -727,6 +727,16 @@ public sealed partial class ClassDescBuilder {
         return name;
     }
 
+    private StrMap _importedLayouts;
+
+    internal void EmitImportedLayouts(IrGenSink sink) {
+        if (this._importedLayouts == null) { return; }
+        foreach (var key in this._importedLayouts.Keys()) {
+            var desc = this._importedLayouts.Get(key) as IrClassDesc;
+            sink.AddClass(desc);
+        }
+    }
+
     private string _embeddedFieldStorage(string layoutName, string fallback) {
         if (layoutName == "" || this._g.Layouts == null || !this._g.Layouts.IsStructType(layoutName)) { return fallback; }
         var host = this._g.Layouts.PreparedUnionHost(layoutName);
@@ -737,6 +747,18 @@ public sealed partial class ClassDescBuilder {
         if (!this._g.Layouts.LayoutOf(layoutName).HasTaggedReferences) { return fallback; }
         Z42Type union = this._g.Layouts.UnionTypeOf(layoutName);
         if (union != null) { return PackedUnion.ValueStorageName(union); }
+        var owner = this._g.Layouts.OwnerOf(layoutName);
+        if (owner != null && owner.IsImported && owner.GenericParamCount == 0) {
+            // Ship only the nested byte layout. Methods and static state belong to the defining package.
+            if (this._importedLayouts == null) { this._importedLayouts = new StrMap(); }
+            if (!this._importedLayouts.ContainsKey(layoutName)) {
+                var desc = this._instLayoutDesc(layoutName, true);
+                desc.Name = "$embedded." + layoutName;
+                desc.Visibility = 1;
+                this._importedLayouts.Put(layoutName, desc);
+            }
+            return layoutName;
+        }
         return this._g._qLayout(layoutName);
     }
 
@@ -751,7 +773,7 @@ public sealed partial class ClassDescBuilder {
     // 而 `Pair<P2,int>` 的是内联字节——两者 size 与引用位图都不同，必须各是一条。
     //
     // 布局算不出来（基名不是 struct / 环）→ 返回 null，调用方跳过（保守：退回今天的行为）。
-    internal IrClassDesc _instLayoutDesc(string instName) {
+    internal IrClassDesc _instLayoutDesc(string instName, bool imported = false) {
         StructLayout ly = this._g.Layouts;
         if (ly == null) { return null; }
         // 形态 ②：泛型 **class** 的实例化 —— 合成带**内联布局块**的描述符（P3b 的 bit7），
@@ -766,6 +788,9 @@ public sealed partial class ClassDescBuilder {
         int i = 0;
         while (i < n) {
             string fieldType = li.FieldTypeNames[i];
+            if (imported && ly.UnionTypeOf(fieldType) != null) {
+                this._g.NoteInlineUnionField(ly.UnionTypeOf(fieldType));
+            }
             fs[i] = new IrFieldDesc(li.FieldNames[i], this._instFieldStorage(fieldType));
             if (li.FieldKinds[i] == StructLeafKind.Struct) { this._g.NoteInstName(fieldType); }
             i = i + 1;
@@ -797,7 +822,7 @@ public sealed partial class ClassDescBuilder {
         cd.StructFieldKinds = li.FieldKinds;
         cd.StructFieldCount = li.FieldCount;
         if (li.FieldCount > 0) { cd.Flags2 = cd.Flags2 | 1; }
-        return IrGen.DefHasStaticState(ly.OwnerOf(instName)) ? this._instClassDesc(instName, cd) : cd;
+        return !imported && IrGen.DefHasStaticState(ly.OwnerOf(instName)) ? this._instClassDesc(instName, cd) : cd;
     }
 
     private static TypeParamList _interfaceMethodTypeParams(TypeParamList owner, TypeParamList method) {
