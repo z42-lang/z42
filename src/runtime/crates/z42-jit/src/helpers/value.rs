@@ -148,8 +148,14 @@ pub(crate) unsafe extern "C" fn jit_to_str(
         };
         if st == ComponentStatus::OK && fn_id != rt.services.layout.unresolved_token {
             if let Some(entry) = rt.resolve_fn_by_id(ctx, fn_id as usize) {
-                let callee = JitFrame::from_values(entry.max_reg, &[val]);
-                let ret = match unsafe { call_entry(rt, ctx, entry, callee) } {
+                let outcome = JitFrame::with_values(
+                    entry.max_reg,
+                    &[val],
+                    0,
+                    z42_abi::types::AbiOpaqueSpan::EMPTY,
+                    |callee| unsafe { call_entry(rt, ctx, entry, callee) },
+                );
+                let ret = match outcome {
                     NativeOutcome::Returned(r) => r,
                     NativeOutcome::Suspended => {
                         unsafe {

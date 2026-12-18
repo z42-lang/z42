@@ -128,7 +128,7 @@ pub(in crate::exec) unsafe fn exec_call_site<const DEBUG: bool>(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[inline]
+#[inline(never)]
 pub(in crate::exec) unsafe fn exec_vcall_site(
     engine: &BaselineEngine,
     thread: ThreadHandle,
@@ -141,6 +141,7 @@ pub(in crate::exec) unsafe fn exec_vcall_site(
     dst: u32,
     obj: u32,
     site: u32,
+    debug: bool,
 ) -> StepResult {
     let vs = unsafe { &ir.vcall_sites()[site as usize] };
     if vs.has_forwarded_mta == 0 && vs.mta.len == 0 {
@@ -187,6 +188,23 @@ pub(in crate::exec) unsafe fn exec_vcall_site(
                 {
                     if let Some(target_plan) = unsafe { engine.plan_by_fn_id(thread, module, fn_id) }
                     {
+                        if !debug
+                            && ov.tag == value_tag::OBJECT
+                            && vs.args.len == 1
+                            && !vs.args.ptr.is_null()
+                        {
+                            if let Some(sr) = target_plan.scalar_return.as_deref() {
+                                let arg_reg = unsafe { *vs.args.ptr };
+                                if let Ok(av) = frame.get(arg_reg) {
+                                    if av.tag == value_tag::I64 {
+                                        if let Some(res) = sr.evaluate_vcall_i64(av.payload as i64) {
+                                            frame.set(dst, AbiValue::from_i64(res));
+                                            return StepResult::Continue;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         let unresolved = engine.services.layout.unresolved_token;
                         if target_plan.has_direct_field_reader == 0
                             && target_plan.method_flags & z42_abi::ir::IR_METHOD_FLAG_VCALL_FORWARD
@@ -437,6 +455,7 @@ pub(crate) unsafe fn exec_instr<const DEBUG: bool>(
         IrInsn::VCall { dst, obj, site } => unsafe {
             exec_vcall_site(
                 engine, thread, module, plan, ir, frame, block_idx, instr_idx, dst, obj, site,
+                DEBUG,
             )
         },
         _ => unsafe {

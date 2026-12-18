@@ -876,3 +876,79 @@ fn compiled_virtual_target_reuses_cache_without_reentering_core_dispatch() {
     assert!(matches!(call(Value::Null, Value::Null), ExecOutcome::Thrown(_)));
     assert_eq!(dispatch_vcall_slow_hits(), warm + 1);
 }
+
+#[test]
+fn virtual_scalar_leaf_reuses_cache_without_reentering_core_dispatch() {
+    use crate::exec::services::dispatch_vcall_slow_hits;
+    use crate::object::tokens::{alloc_type_id_block, TypeId};
+    use crate::object::{NativeData, TypeDesc};
+    use crate::zpkg::ir::reg_type::IrType;
+
+    let site = Instruction::VCall(Box::new(VCallInsn {
+        dst: 1,
+        obj: 0,
+        method: "Step".into(),
+        args: Box::new([1]),
+        method_type_args: Box::default(),
+    }));
+    let mut inc = func(
+        "Inc.Step",
+        2,
+        false,
+        vec![
+            Instruction::ConstI64 { dst: 2, val: 5 },
+            Instruction::Add { dst: 3, a: 1, b: 2 },
+        ],
+        Some(3),
+    );
+    inc.reg_types = Box::from([IrType::Ref, IrType::I64, IrType::I64, IrType::I64]);
+    let mut rev = func(
+        "Rev.Step",
+        2,
+        false,
+        vec![
+            Instruction::ConstI64 { dst: 2, val: 11 },
+            Instruction::Sub { dst: 3, a: 2, b: 1 },
+        ],
+        Some(3),
+    );
+    rev.reg_types = Box::from([IrType::Ref, IrType::I64, IrType::I64, IrType::I64]);
+    let module = module_of(vec![inc, rev, func("Call", 2, true, vec![site], Some(1))]);
+    let vm = VmContext::new();
+    let mut cfg = default_config();
+    cfg.threshold = 1;
+    install(&vm, &module, cfg).unwrap();
+    assert!(resolve_id(&vm, 2));
+
+    let ids = alloc_type_id_block(2);
+    let make_td = |id, name: &str, target: &str| {
+        std::sync::Arc::new(TypeDesc {
+            id: TypeId(id),
+            name: name.into(),
+            class_flags: 0,
+            visibility: 0,
+            base_name: None,
+            fields: Vec::new(),
+            field_index: Default::default(),
+            vtable: vec![("Step".into(), target.into())],
+            vtable_index: [("Step".into(), 0)].into_iter().collect(),
+            cold: None,
+        })
+    };
+    let inc_obj = vm.heap().alloc_object(make_td(ids, "Inc", "Inc.Step"), Vec::new(), NativeData::None);
+    let rev_obj = vm.heap().alloc_object(make_td(ids + 1, "Rev", "Rev.Step"), Vec::new(), NativeData::None);
+    let call = |receiver, arg| call_fn(&vm, &module, &module.functions[2], &[receiver, arg]).unwrap();
+
+    // First call per receiver populates VCallIc via Core slow path.
+    assert!(matches!(call(inc_obj, Value::I64(10)), ExecOutcome::Returned(Some(Value::I64(15)))));
+    assert!(matches!(call(rev_obj, Value::I64(3)), ExecOutcome::Returned(Some(Value::I64(8)))));
+    // Warm calls hit VCallIc + ScalarIntLeaf directly inside z42-jit (zero Core slow hits).
+    let warm = dispatch_vcall_slow_hits();
+    const WRAPPED: i64 = i64::MIN + 4;
+    assert!(matches!(call(inc_obj, Value::I64(i64::MAX)), ExecOutcome::Returned(Some(Value::I64(WRAPPED)))));
+    assert!(matches!(call(rev_obj, Value::I64(4)), ExecOutcome::Returned(Some(Value::I64(7)))));
+    assert_eq!(dispatch_vcall_slow_hits(), warm);
+    // Null receiver still throws via Core slow path.
+    assert!(matches!(call(Value::Null, Value::I64(1)), ExecOutcome::Thrown(_)));
+    assert_eq!(dispatch_vcall_slow_hits(), warm + 1);
+}

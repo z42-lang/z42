@@ -124,3 +124,76 @@ fn primitive_conversions_cover_u64_saturation_and_errors() {
         Err(ScalarError::FallbackToRuntime)
     );
 }
+
+#[test]
+fn scalar_int_leaf_matches_vcall_and_unary_static_shapes() {
+    use crate::ir::IrBlock;
+
+    let types = [IrType::Ref, IrType::I32, IrType::I64, IrType::I64];
+    let block = [IrBlock {
+        insns_start: 0,
+        insns_len: 2,
+        terminator: IrTerm::RetVal { reg: 3 },
+    }];
+    let make_vcall = |insns: &[IrInsn], flags: u32| IrFunction {
+        param_count: 2,
+        method_flags: flags,
+        reg_types_ptr: types.as_ptr(),
+        reg_types_len: types.len(),
+        blocks_ptr: block.as_ptr(),
+        blocks_len: block.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+
+    for (op, expected) in [
+        (IrInsn::Add { dst: 3, a: 1, b: 2 }, 8),
+        (IrInsn::Sub { dst: 3, a: 1, b: 2 }, 2),
+        (IrInsn::Sub { dst: 3, a: 2, b: 1 }, -2),
+        (IrInsn::Mul { dst: 3, a: 1, b: 2 }, 15),
+        (IrInsn::BitAnd { dst: 3, a: 1, b: 2 }, 1),
+        (IrInsn::BitOr { dst: 3, a: 1, b: 2 }, 7),
+        (IrInsn::BitXor { dst: 3, a: 1, b: 2 }, 6),
+    ] {
+        let insns = [IrInsn::ConstI64 { dst: 2, val: 3 }, op];
+        let ir = make_vcall(&insns, IR_METHOD_FLAG_VCALL_FORWARD);
+        let leaf = ScalarIntLeaf::from_vcall_ir(&ir).unwrap();
+        assert_eq!(leaf.eval(5), expected);
+        // Without VCALL_FORWARD flag, Core has not vetted metadata constraints.
+        assert!(ScalarIntLeaf::from_vcall_ir(&make_vcall(&insns, 0)).is_none());
+    }
+
+    // Wrapping overflow and rejection of trapping Div.
+    let add_insns = [IrInsn::ConstI32 { dst: 2, val: 1 }, IrInsn::Add { dst: 3, a: 1, b: 2 }];
+    let add_leaf = ScalarIntLeaf::from_vcall_ir(&make_vcall(&add_insns, IR_METHOD_FLAG_VCALL_FORWARD)).unwrap();
+    assert_eq!(add_leaf.eval(i64::MAX), i64::MIN);
+
+    let div_insns = [IrInsn::ConstI64 { dst: 2, val: 2 }, IrInsn::Div { dst: 3, a: 1, b: 2 }];
+    assert!(ScalarIntLeaf::from_vcall_ir(&make_vcall(&div_insns, IR_METHOD_FLAG_VCALL_FORWARD)).is_none());
+
+    // Static unary shape: param in %0, literal in %1, result in %2.
+    let static_types = [IrType::I32, IrType::I64, IrType::I32];
+    let static_block = [IrBlock {
+        insns_start: 0,
+        insns_len: 2,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let static_insns = [
+        IrInsn::ConstI64 { dst: 1, val: 10 },
+        IrInsn::Sub { dst: 2, a: 1, b: 0 },
+    ];
+    let static_ir = IrFunction {
+        param_count: 1,
+        method_flags: 0,
+        reg_types_ptr: static_types.as_ptr(),
+        reg_types_len: static_types.len(),
+        blocks_ptr: static_block.as_ptr(),
+        blocks_len: static_block.len(),
+        insns_ptr: static_insns.as_ptr(),
+        insns_len: static_insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let static_leaf = ScalarIntLeaf::from_unary_static_ir(&static_ir).unwrap();
+    assert_eq!(static_leaf.eval(3), 7);
+}
