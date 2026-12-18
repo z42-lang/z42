@@ -225,21 +225,26 @@ public sealed class IrGenMemberEmitter {
             string retNm = concreteType == null ? g._classDescB._typeFieldName(pd.Type, c.TypeParams) : LayoutKey.Of(concreteType);
             int retTag = IrGenFacts._irTypeTag(pd.Type);
             Z42Type type = concreteType == null && property != null ? property.FieldType : concreteType;
-            Z42Type union = UnionCaseSymbol.UnionOf(type) != null ? type : null;
+            Z42Type layoutType = UnionCaseSymbol.UnionOf(type) != null ? type : null;
             if (!pdStatic && owner.IsStruct && type is Z42ArrayType array
-                && UnionCaseSymbol.UnionOf(array.Elem) != null) { union = type; }
-            IrFunction ag = union == null
+                && UnionCaseSymbol.UnionOf(array.Elem) != null) { layoutType = type; }
+            if (!pdStatic && layoutType == null && type is Z42ClassType field && field.IsStruct
+                && g.Layouts != null && g.Layouts.IsBlobStruct(LayoutKey.OfClass(field))) {
+                layoutType = type;
+                retNm = LayoutKey.Of(type);
+            }
+            IrFunction ag = layoutType == null
                 ? g._stubE._emitAutoPropGetter(getIrNm, backing, retNm, retTag, pdStatic, pd.Span.Line)
-                : g._stubE._emitUnionAutoProperty(getIrNm, owner, backing, union, retNm, pdStatic, false, pd.Span.Line);
+                : g._stubE._emitLayoutAutoProperty(getIrNm, owner, backing, layoutType, retNm, pdStatic, false, pd.Span.Line);
             ag.MinArg = 0;   // getter 逻辑参数 0（reconcile：ctor 默认=含 this 总数，需覆盖）
             ag.Visibility = pdGetVis;   // add-accessor-visibility
             ag.MethodFlags = ag.MethodFlags | pdMethodFlags;   // fix-emit-zbc-virtual-dispatch
             this._addPropertyAccessor(ag, owner, "get_" + pd.Name);
             if (pd.HasSet) {
                 string setIrNm = this._irOwner(c) + ".set_" + pd.Name;
-                IrFunction sg = union == null
+                IrFunction sg = layoutType == null
                     ? g._stubE._emitAutoPropSetter(setIrNm, backing, retNm, retTag, pdStatic, pd.Span.Line)
-                    : g._stubE._emitUnionAutoProperty(setIrNm, owner, backing, union, retNm, pdStatic, true, pd.Span.Line);
+                    : g._stubE._emitLayoutAutoProperty(setIrNm, owner, backing, layoutType, retNm, pdStatic, true, pd.Span.Line);
                 sg.MinArg = 1;   // setter 逻辑参数 1
                 sg.Visibility = pdSetVis;   // add-accessor-visibility（`private set` 等）
                 sg.MethodFlags = sg.MethodFlags | pdMethodFlags;   // fix-emit-zbc-virtual-dispatch

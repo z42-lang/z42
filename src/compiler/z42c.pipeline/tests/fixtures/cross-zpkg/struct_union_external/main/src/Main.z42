@@ -2,6 +2,8 @@ using Demo.UnionFacade;
 using Demo.UnionLayout;
 
 void Main() {
+    CheckCache();
+    CheckProperty();
     var frame = Make("packet" + 42.ToString());
     var container = new Container();
     container.Inner = frame;
@@ -20,4 +22,51 @@ void Main() {
     saved.Data = Message.Pair(3L, 8L);
     Assert.True(saved.Data is Message.Pair(3L, 8L));
     Assert.True(copies[0].Data is Message.Text("packet42"));
+}
+
+public struct Packet {
+    public string Label;
+    public Container Body;
+    public Frame Extra;
+}
+
+class Cache {
+    public Packet Latest;
+    public Packet[] All;
+}
+
+Cache Fill() {
+    var cache = new Cache();
+    var entry = new Packet();
+    entry.Label = "id" + 7.ToString();
+    var body = new Container();
+    body.Inner = Make("body" + 8.ToString());
+    body.Marker = 12;
+    entry.Body = body;
+    entry.Extra = Make("extra" + 9.ToString());
+    cache.Latest = entry;
+    cache.All = new Packet[2];
+    cache.All[0] = entry;
+    Array.CopyRange(cache.All, 0, cache.All, 1, 1);
+    cache.All[0] = default(Packet);
+    return cache;
+}
+
+void CheckCache() {
+    var cache = Fill();
+    GC.Collect();
+    var latest = cache.Latest;
+    Assert.True(latest.Body.Inner.Data is Message.Text("body8"));
+    Assert.True(latest.Extra.Data is Message.Text("extra9"));
+    Assert.Equal("id7", latest.Label);
+    var next = latest.Extra;
+    next.Data = Message.Pair(13L, 21L);
+    latest.Extra = next;
+    cache.Latest = latest;
+    GC.Collect();
+    Assert.True(cache.Latest.Extra.Data is Message.Pair(13L, 21L));
+    var saved = cache.All[1];
+    Assert.True(saved.Body.Inner.Data is Message.Text("body8"));
+    Assert.Equal(12, saved.Body.Marker);
+    Assert.True(saved.Extra.Data is Message.Text("extra9"));
 }

@@ -6,24 +6,54 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 pub(super) type Regions = FxHashMap<String, Box<[EmbeddedUnion]>>;
 
+// A consumer may embed a foreign struct without declaring its nominal type.
+// These private TYPE records only describe the bytes nested in local fields.
+pub(super) const IMPORTED_LAYOUT: &str = "$embedded.";
+
+fn layout_key(class: &ClassDesc) -> &str {
+    class.name.strip_prefix(IMPORTED_LAYOUT).unwrap_or(&class.name)
+}
+
 pub(super) fn build(classes: &[ClassDesc]) -> Result<Regions> {
     let mut regions = Regions::default();
     if !classes.iter().any(|class| {
-        class
-            .union_layout
-            .as_ref()
-            .is_some_and(|plan| plan.root().reference_count != 0)
+        class.name.starts_with(IMPORTED_LAYOUT)
+            || class
+                .union_layout
+                .as_ref()
+                .is_some_and(|plan| plan.root().reference_count != 0)
     }) {
         return Ok(regions);
     }
-    let types = classes
-        .iter()
-        .map(|class| (class.name.as_str(), class))
-        .collect();
+    let mut types = FxHashMap::default();
+    for class in classes {
+        let key = layout_key(class);
+        if key != class.name {
+            ensure!(
+                !key.is_empty() && class.struct_layout.is_some() && class.union_layout.is_none(),
+                "invalid imported struct layout `{}`",
+                class.name
+            );
+        }
+        if let Some(previous) = types.insert(key, class) {
+            ensure!(
+                previous.name == key && class.name == key,
+                "conflicting local and imported layouts for `{key}`"
+            );
+        }
+    }
     let mut pending = FxHashSet::default();
     let mut done = FxHashSet::default();
     for class in classes {
         collect(class, &types, &mut pending, &mut done, &mut regions, 0)?;
+    }
+    for class in classes {
+        if let Some(name) = class.name.strip_prefix(IMPORTED_LAYOUT) {
+            ensure!(
+                regions.contains_key(name),
+                "missing tagged regions for imported layout `{name}`"
+            );
+        }
     }
     if !regions.is_empty() {
         validate_objects(classes, &types, &regions)?;
@@ -39,7 +69,7 @@ fn collect<'a>(
     regions: &mut Regions,
     depth: usize,
 ) -> Result<()> {
-    let name = class.name.as_str();
+    let name = layout_key(class);
     let Some(storage) = &class.struct_layout else {
         return Ok(());
     };
@@ -72,7 +102,7 @@ fn collect<'a>(
             }
         } else {
             collect(child, types, pending, done, regions, depth + 1)?;
-            if let Some(nested) = regions.get(&child.name) {
+            if let Some(nested) = regions.get(layout_key(child)) {
                 ensure!(
                     child
                         .struct_layout
@@ -217,3 +247,7 @@ fn validate_objects(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "embedded_union_tests.rs"]
+mod tests;

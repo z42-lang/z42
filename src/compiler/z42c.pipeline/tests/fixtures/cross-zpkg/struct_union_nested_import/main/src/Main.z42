@@ -2,4 +2,25 @@ using Demo;
 
 public struct Outer { public Frame Value; }
 
-void Main() {}
+class Holder {
+    public Frame Direct;
+    public Outer Nested;
+}
+
+void Main() {
+    var holder = new Holder();
+    holder.Direct = new Frame("d" + 7.ToString());
+    var outer = new Outer();
+    outer.Value = new Frame("n" + 8.ToString());
+    holder.Nested = outer;
+    var copies = new Outer[1];
+    copies[0] = outer;
+    outer.Value = default(Frame);
+    GC.Collect();
+    Assert.True(holder.Direct.Data is Message.Text("d7"));
+    Assert.True(holder.Nested.Value.Data is Message.Text("n8"));
+    holder.Nested = outer;
+    GC.Collect();
+    Assert.True(holder.Nested.Value.Data is Message.Empty);
+    Assert.True(copies[0].Value.Data is Message.Text("n8"));
+}

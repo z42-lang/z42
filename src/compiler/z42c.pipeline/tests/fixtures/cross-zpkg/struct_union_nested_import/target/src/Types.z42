@@ -1,4 +1,7 @@
 namespace Demo;
 
 public union Message { Empty, Text(string) }
-public struct Frame { public Message Data { get; private set; } }
+public struct Frame {
+    public Message Data { get; private set; }
+    public Frame(string text) { this.Data = Message.Text(text); }
+}

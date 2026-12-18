@@ -1,0 +1,13 @@
+using Demo.UnionFacade;
+using Demo.UnionLayout;
+
+class Second {
+    public Frame Value { get; set; }
+}
+
+void CheckProperty() {
+    var holder = new Second();
+    holder.Value = Make("property" + 4.ToString());
+    GC.Collect();
+    Assert.True(holder.Value.Data is Message.Text("property4"));
+}
