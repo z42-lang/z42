@@ -1,0 +1,20 @@
+// tier: full
+// A fresh two-field object and a virtual read per iteration.
+// Expected output: 12500002500000
+namespace Bench.Point;
+using Std.IO;
+
+class P {
+    int x;
+    int y;
+    public P(int x, int y) { this.x = x; this.y = y; }
+    public int Sum() { return this.x + this.y; }
+}
+
+void Main() {
+    long total = 0;
+    for (int i = 0; i < 5000000; i++) {
+        total += new P(i, 1).Sum();
+    }
+    Console.WriteLine(total);
+}

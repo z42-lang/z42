@@ -99,6 +99,7 @@ pub(crate) struct PreparedPlan {
     pub(crate) param_count: u32,
     pub(crate) method_flags: u32,
     pub(crate) has_direct_field_reader: u8,
+    pub(crate) stores_only: bool,
     pub(crate) append: Option<Box<crate::fusion::GuardedAppend>>,
     pub(crate) fused_tails: Box<[Option<SuperInsn>]>,
 }
@@ -356,6 +357,7 @@ impl BaselineEngine {
             param_count: ir_ref.param_count,
             method_flags: ir_ref.method_flags,
             has_direct_field_reader: ir_ref.has_direct_field_reader,
+            stores_only: crate::fusion::receiver_stores(ir_ref, self.fusion),
             append: crate::fusion::guarded_append(ir_ref, self.fusion),
             fused_tails,
         });

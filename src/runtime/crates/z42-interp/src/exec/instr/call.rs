@@ -681,7 +681,7 @@ pub(super) unsafe fn exec_call_indirect(
 
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-pub(super) unsafe fn exec_obj_new(
+pub(super) unsafe fn exec_obj_new<const DEBUG: bool>(
     engine: &BaselineEngine,
     thread: ThreadHandle,
     module: ModuleHandle,
@@ -723,7 +723,7 @@ pub(super) unsafe fn exec_obj_new(
     match rc {
         0 => StepResult::Continue,
         3 => unsafe {
-            run_interp_ctor(
+            run_interp_ctor::<DEBUG>(
                 engine, thread, module, caller_func, frame, block_idx, instr_idx, dst, args, ctor, obj,
             )
         },
@@ -731,12 +731,43 @@ pub(super) unsafe fn exec_obj_new(
     }
 }
 
+/// No safepoints until the caller roots the receiver. A miss can replay
+/// earlier stores: they only set primitive fields on an unpublished object
+/// and the body never reads them. Keep all barrier decisions in fast_mem.
+unsafe fn try_receiver_stores(
+    engine: &BaselineEngine,
+    plan: &PreparedPlan,
+    obj: AbiValue,
+    regs: &[AbiValue],
+    args: &[u32],
+) -> bool {
+    if !args.iter().all(|&r| regs.get(r as usize).is_some_and(|v| {
+        matches!(v.tag, value_tag::I64 | value_tag::F64 | value_tag::BOOL | value_tag::NULL)
+    })) {
+        return false;
+    }
+    let ir = unsafe { plan.ir() };
+    for insn in unsafe { ir.insns() } {
+        if let IrInsn::FieldSet { val, ic_ptr, .. } = *insn {
+            let value = if val < plan.param_count {
+                regs[args[val as usize - 1] as usize]
+            } else {
+                AbiValue::NULL
+            };
+            if !unsafe { super::fast_mem::try_inline_field_set(&engine.services.layout, ir, obj, value, ic_ptr) } {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Finish an `ObjNew` handed back by `obj_new_interp`: run the constructor on `obj`, then
 /// publish `obj` to `dst`. `dst` is written only afterwards because it may alias an argument
 /// register, and a throwing constructor leaves it untouched.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-unsafe fn run_interp_ctor(
+unsafe fn run_interp_ctor<const DEBUG: bool>(
     engine: &BaselineEngine,
     thread: ThreadHandle,
     module: ModuleHandle,
@@ -763,6 +794,14 @@ unsafe fn run_interp_ctor(
         return StepResult::InternalError;
     };
     let args_slice = unsafe { args.as_slice() };
+    if !DEBUG && plan.stores_only && args_slice.len() + 1 == plan.param_count as usize
+        && unsafe { try_receiver_stores(engine, plan, obj, frame.regs(), args_slice) }
+    {
+        // Publish the only root before polling. The destination can alias an argument.
+        frame.set(dst, obj);
+        unsafe { engine.services.check_safepoint(thread) };
+        return StepResult::Continue;
+    }
     let outcome =
         unsafe { exec_ctor_from_regs(engine, thread, module, plan, obj, frame.regs(), args_slice) };
     match outcome.kind {

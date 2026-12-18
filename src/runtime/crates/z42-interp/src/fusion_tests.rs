@@ -238,3 +238,48 @@ fn append_requires_exact_data_flow_and_enabled_fusion() {
         insns[i] = original;
     }
 }
+
+#[test]
+fn constructor_fusion_only_accepts_writes_to_an_unmodified_receiver() {
+    use IrInsn::*;
+    let field = |obj, val| FieldSet {
+        obj,
+        val,
+        name_idx: 0,
+        ic_ptr: core::ptr::dangling(),
+    };
+    let block = IrBlock {
+        insns_start: 0,
+        insns_len: 3,
+        terminator: IrTerm::RetVoid,
+    };
+    let body = [field(0, 1), ConstNull { dst: 2 }, field(0, 2)];
+    let ir = IrFunction {
+        insns_ptr: body.as_ptr(),
+        insns_len: body.len(),
+        blocks_ptr: &block,
+        blocks_len: 1,
+        param_count: 2,
+        max_reg: 3,
+        ..IrFunction::EMPTY
+    };
+    let cfg = FusionKnobs::default();
+    assert!(receiver_stores(&ir, cfg));
+    assert!(!receiver_stores(&ir, FusionKnobs { no_fusion: true, ..cfg }));
+    assert!(!receiver_stores(&ir, FusionKnobs { typing_enabled: false, ..cfg }));
+    assert!(!receiver_stores(&IrFunction { method_flags: 1, ..ir }, cfg));
+    assert!(!receiver_stores(&IrFunction { exceptions_len: 1, ..ir }, cfg));
+    for (index, replacement) in [
+        (0, field(1, 1)),
+        (0, field(0, 0)),
+        (0, field(0, 2)),
+        (1, ConstNull { dst: 0 }),
+        (1, ConstNull { dst: 1 }),
+        (1, Call { dst: 2, site: 0 }),
+        (2, field(0, 3)),
+    ] {
+        let mut changed = body;
+        changed[index] = replacement;
+        assert!(!receiver_stores(&IrFunction { insns_ptr: changed.as_ptr(), ..ir }, cfg));
+    }
+}

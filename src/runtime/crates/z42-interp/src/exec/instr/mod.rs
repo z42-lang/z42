@@ -198,7 +198,7 @@ pub(crate) unsafe fn exec_instr<const DEBUG: bool>(
                 return StepResult::InternalError;
             };
             unsafe {
-                exec_obj_new(
+                exec_obj_new::<DEBUG>(
                     engine,
                     thread,
                     module,

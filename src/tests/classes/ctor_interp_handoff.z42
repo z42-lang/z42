@@ -59,7 +59,21 @@ class Pair<A, B> {
     public Pair(A a, B b) { this.First = a; this.Second = b; }
 }
 
+class Coords {
+    public int X;
+    public int Y;
+    public Coords(int x, int y) { this.X = y; this.Y = x; }
+}
+
 void Main() {
+    // Exercise both cold field caches and subsequent direct receiver stores.
+    for (int i = 0; i < 16; i++) {
+        Coords q = new Coords(i, i + 1);
+        GC.ForceCollect();
+        Assert.Equal(i + 1, q.X);
+        Assert.Equal(i, q.Y);
+    }
+
     Holder h = new Holder(10);
     GC.ForceCollect();
     Assert.Equal(45, h.Sum);
