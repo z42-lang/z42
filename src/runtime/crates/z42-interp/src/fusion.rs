@@ -285,6 +285,37 @@ pub(crate) fn guarded_append(ir: &IrFunction, cfg: FusionKnobs) -> Option<Box<Gu
     }))
 }
 
+/// Only stores to the fresh receiver, sourced from parameters or a null
+/// temporary. No reads, calls, or other observable effects may precede a miss.
+pub(crate) fn receiver_stores(ir: &IrFunction, cfg: FusionKnobs) -> bool {
+    if cfg.no_fusion || !cfg.typing_enabled || ir.blocks_len != 1 || ir.param_count < 2
+        || ir.exceptions_len != 0 || ir.method_flags != 0
+    {
+        return false;
+    }
+    // SAFETY: same immutable Core spans as tail fusion.
+    let block = &unsafe { ir.blocks() }[0];
+    if !matches!(block.terminator, IrTerm::RetVoid) || block.insns_start != 0
+        || block.insns_len as usize != ir.insns_len || ir.insns_len == 0
+    {
+        return false;
+    }
+    let mut null = None;
+    let mut stores = false;
+    for insn in unsafe { ir.insns() } {
+        match *insn {
+            IrInsn::ConstNull { dst } if dst >= ir.param_count && dst < ir.max_reg => null = Some(dst),
+            IrInsn::FieldSet { obj: 0, val, ic_ptr, .. }
+                if !ic_ptr.is_null() && ((1..ir.param_count).contains(&val) || Some(val) == null) =>
+            {
+                stores = true;
+            }
+            _ => return false,
+        }
+    }
+    stores
+}
+
 #[cfg(test)]
 #[path = "fusion_tests.rs"]
 mod tests;
