@@ -12,14 +12,16 @@
 //! `(block_idx, instr_idx)` recorded in `locs` without replaying completed writes.
 
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicU8, Ordering};
 
 use z42_abi::ir::{
     IrAuxSite, IrBlock, IrFunction, IrInsn, IrStrIntrinsic, IrTerm, IrType, IR_METHOD_FLAG_SRET,
 };
 use z42_abi::scalar::{
     add_numeric, eval_cmp_i64, eval_cmp_primitive, int_div, int_rem, pair_u64, reg_is_u64,
-    shift_left, shift_right, sub_numeric, uint_div, uint_rem, CmpOp, ScalarError,
+    shift_left, shift_right, sub_numeric, uint_div, uint_rem, CmpOp, ScalarError, ScalarIntLeaf,
+    PIC_OP_ADD, PIC_OP_BIT_AND, PIC_OP_BIT_OR, PIC_OP_BIT_XOR, PIC_OP_CONST, PIC_OP_MUL,
+    PIC_OP_REVERSE_SUB, VCALL_LEAF_PIC_EMPTY, VCALL_LEAF_PIC_SLOTS,
 };
 use z42_abi::types::{
     value_tag, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind, AbiValue, ModuleHandle, ThreadHandle,
@@ -405,6 +407,26 @@ const _: () = assert!(core::mem::size_of::<BcOp>() <= 16);
 unsafe impl Send for BcOp {}
 unsafe impl Sync for BcOp {}
 
+/// Sentinel in `VCallLeafPic::arg` for 0-argument virtual calls (`Speak()`).
+const VCALL_ARG_NONE: u16 = u16::MAX;
+/// Sentinel in `VCallLeafPic::arg` for sites ineligible for the scalar-leaf PIC.
+const VCALL_ARG_INELIGIBLE: u16 = u16::MAX - 1;
+
+/// Single-cache-line 4-slot 64-bit `ScalarIntLeaf` PIC plus pre-validated arg register.
+pub(crate) struct VCallLeafPic {
+    pub(crate) slots: [AtomicU64; VCALL_LEAF_PIC_SLOTS],
+    pub(crate) arg: u16,
+}
+
+impl VCallLeafPic {
+    fn new(arg: u16) -> Self {
+        Self {
+            slots: [const { AtomicU64::new(VCALL_LEAF_PIC_EMPTY) }; VCALL_LEAF_PIC_SLOTS],
+            arg,
+        }
+    }
+}
+
 /// Whole-function predecoded flat bytecode plan.
 pub(crate) struct Program {
     /// Strictly monotonic mapping `block_idx -> start_pc` into `code`.
@@ -415,6 +437,8 @@ pub(crate) struct Program {
     /// Per-call-site cached callee plan (`null` until first resolved hit).
     /// Safe because `PreparedPlan` pointers are heap-pinned for the engine lifetime.
     pub(crate) call_plans: Box<[AtomicPtr<PreparedPlan>]>,
+    /// Per-`IrVCallSite` 4-slot 64-bit lock-free `ScalarIntLeaf` PIC (empty when no `VCall`s).
+    pub(crate) vcall_leaf_pics: Box<[VCallLeafPic]>,
     /// Minimum register file length guaranteed to cover every operand in `code`.
     pub(crate) min_regs: u16,
 }
@@ -775,6 +799,7 @@ impl Program {
         let insns = unsafe { ir.insns() };
         let types = unsafe { ir.reg_types() };
         let strs = unsafe { ir.strs() };
+        let vcall_sites = unsafe { ir.vcall_sites() };
         if blocks.len() != tails.len() {
             return None;
         }
@@ -1213,12 +1238,39 @@ impl Program {
             .map(|_| AtomicPtr::new(core::ptr::null_mut()))
             .collect::<Vec<_>>()
             .into_boxed_slice();
+        let vcall_leaf_pics: Box<[VCallLeafPic]> = vcall_sites
+            .iter()
+            .map(|vs| {
+                let arg = if vs.has_forwarded_mta != 0
+                    || vs.mta.len != 0
+                    || vs.str_intrinsic != IrStrIntrinsic::None
+                    || vs.ic_ptr.is_null()
+                {
+                    VCALL_ARG_INELIGIBLE
+                } else {
+                    match vs.args.len {
+                        0 => VCALL_ARG_NONE,
+                        1 if !vs.args.ptr.is_null() => {
+                            let r = unsafe { *vs.args.ptr };
+                            if r < ir.max_reg && r < u32::from(VCALL_ARG_INELIGIBLE) {
+                                r as u16
+                            } else {
+                                VCALL_ARG_INELIGIBLE
+                            }
+                        }
+                        _ => VCALL_ARG_INELIGIBLE,
+                    }
+                };
+                VCallLeafPic::new(arg)
+            })
+            .collect();
 
         Some(Box::new(Self {
             starts: starts.into_boxed_slice(),
             code: code.into_boxed_slice(),
             locs: locs.into_boxed_slice(),
             call_plans,
+            vcall_leaf_pics,
             min_regs: ir.max_reg as u16,
         }))
     }
@@ -1748,6 +1800,63 @@ unsafe fn report_non_bool_branch(env: &ExecEnv<'_>, sp_rem: u32, sp_init: u32, t
             env.thread,
             &format!("BrCond expects bool, got tag {tag}"),
         );
+    }
+}
+
+#[inline(always)]
+unsafe fn eval_vcall_leaf_pic(
+    layout: &z42_abi::layout::VmLayout,
+    pic: &VCallLeafPic,
+    regs: *const AbiValue,
+    obj: u16,
+) -> Option<i64> {
+    let w0 = pic.slots[0].load(Ordering::Relaxed);
+    if w0 == VCALL_LEAF_PIC_EMPTY {
+        return None;
+    }
+    let ov = unsafe { *regs.add(usize::from(obj)) };
+    if ov.tag != value_tag::OBJECT {
+        return None;
+    }
+    let tid = unsafe { fast_mem::object_type_id(layout, ov.payload) }?;
+    let matched = if (w0 as u32) == tid {
+        w0
+    } else {
+        let mut hit = 0u64;
+        for slot in &pic.slots[1..] {
+            let w = slot.load(Ordering::Relaxed);
+            if (w as u32) == tid {
+                hit = w;
+                break;
+            }
+            if w == VCALL_LEAF_PIC_EMPTY {
+                return None;
+            }
+        }
+        if hit == 0 {
+            return None;
+        }
+        hit
+    };
+    let (_, op, lit) = ScalarIntLeaf::decode_pic_word(matched);
+    let arg = pic.arg;
+    if arg == VCALL_ARG_NONE {
+        (op == PIC_OP_CONST).then_some(lit)
+    } else {
+        let av = unsafe { *regs.add(usize::from(arg)) };
+        if av.tag != value_tag::I64 {
+            return None;
+        }
+        let x = av.payload as i64;
+        match op {
+            PIC_OP_ADD => Some(x.wrapping_add(lit)),
+            PIC_OP_REVERSE_SUB => Some(lit.wrapping_sub(x)),
+            PIC_OP_MUL => Some(x.wrapping_mul(lit)),
+            PIC_OP_BIT_AND => Some(x & lit),
+            PIC_OP_BIT_OR => Some(x | lit),
+            PIC_OP_BIT_XOR => Some(x ^ lit),
+            _ => None,
+        }
     }
 }
 
@@ -2474,6 +2583,19 @@ impl Program {
                     block,
                     ii,
                 } => {
+                    if let Some(pic) = self.vcall_leaf_pics.get(usize::from(site)) {
+                        if let Some(res) = unsafe { eval_vcall_leaf_pic(layout, pic, regs, obj) } {
+                            unsafe { write_reg_i64(regs, dst, res) };
+                            sp_rem -= 1;
+                            if sp_rem == 0 {
+                                (sp_rem, sp_init) =
+                                    unpack_sp(unsafe { refill_or_poll_safepoint(&env, sp_init) });
+                                regs = unsafe { (*env.frame).native.regs.ptr };
+                            }
+                            pc = unsafe { pc.add(1) };
+                            continue;
+                        }
+                    }
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
                     let (next_idx, packed_sp) = unsafe {
                         self.exec_vcall_bc(
@@ -2855,7 +2977,7 @@ impl Program {
                     && (vs.args.len == 0 || !vs.args.ptr.is_null())
                 {
                     if let Some(next_sp) = unsafe {
-                        Self::try_exec_vcall_leaf_bc(env, vs, frame, ov, dst, sp_rem, sp_init)
+                        self.try_exec_vcall_leaf_bc(env, vs, site, frame, ov, dst, sp_rem, sp_init)
                     } {
                         return (pc_idx + 1, next_sp);
                     }
@@ -2889,10 +3011,13 @@ impl Program {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cold]
     #[inline(never)]
     unsafe fn try_exec_vcall_leaf_bc(
+        &self,
         env: &ExecEnv<'_>,
         vs: &z42_abi::ir::IrVCallSite,
+        site: u16,
         frame: &mut InterpFrame,
         ov: AbiValue,
         dst: u16,
@@ -2902,17 +3027,46 @@ impl Program {
         let layout = &env.engine.services.layout;
         let fn_id = unsafe { z42_abi::layout::try_inline_vcall_ic(layout, ov, vs.ic_ptr) }?;
         let target_plan = unsafe { env.engine.plan_by_fn_id(env.thread, env.module, fn_id) }?;
-        let sr = target_plan.scalar_return.as_deref()?;
+        let leaf = target_plan.scalar_return.as_deref()?.vcall_leaf()?;
         let res = if vs.args.len == 0 {
-            sr.evaluate_vcall_const()?
+            leaf.is_nullary().then_some(leaf.literal)?
         } else {
+            if leaf.is_nullary() {
+                return None;
+            }
             let arg_reg = unsafe { *vs.args.ptr };
             let av = *frame.regs().get(arg_reg as usize)?;
             if av.tag != value_tag::I64 {
                 return None;
             }
-            sr.evaluate_vcall_i64(av.payload as i64)?
+            leaf.eval(av.payload as i64)
         };
+        if let Some(pic) = self.vcall_leaf_pics.get(usize::from(site)) {
+            if pic.arg != VCALL_ARG_INELIGIBLE {
+                if let Some(tid) = unsafe { fast_mem::object_type_id(layout, ov.payload) } {
+                    if let Some(word) = leaf.pack_pic_word(tid) {
+                        for slot in &pic.slots {
+                            let cur = slot.load(Ordering::Relaxed);
+                            if (cur as u32) == tid {
+                                break;
+                            }
+                            if cur == VCALL_LEAF_PIC_EMPTY
+                                && slot
+                                    .compare_exchange(
+                                        VCALL_LEAF_PIC_EMPTY,
+                                        word,
+                                        Ordering::Relaxed,
+                                        Ordering::Relaxed,
+                                    )
+                                    .is_ok()
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         unsafe {
             fast_mem::write_reg_raw(frame.native.regs.ptr, dst, value_tag::I64, res as u64);
         }

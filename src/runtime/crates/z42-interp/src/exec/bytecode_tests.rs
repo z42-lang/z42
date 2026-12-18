@@ -429,3 +429,128 @@ fn call_plans_slot_table_matches_call_sites() {
         assert!(slot.load(Ordering::Relaxed).is_null());
     }
 }
+
+#[test]
+fn vcall_leaf_emits_inline_pic_op_for_zero_and_one_arg_sites() {
+    use core::sync::atomic::Ordering;
+    use z42_abi::ir::{AbiOpaqueSpan, AbiU32Span, IrStrIntrinsic, IrVCallSite};
+    use z42_abi::scalar::{VCALL_LEAF_PIC_EMPTY, VCALL_LEAF_PIC_SLOTS};
+    use z42_abi::types::AbiStr;
+
+    let arg_one: [u32; 1] = [1];
+    let arg_two: [u32; 2] = [1, 2];
+    let dummy_ic = 0u64;
+    let ic_ptr = core::ptr::from_ref(&dummy_ic).cast::<core::ffi::c_void>();
+    let sites = [
+        IrVCallSite {
+            method: AbiStr::EMPTY,
+            args: AbiU32Span::EMPTY,
+            mta: AbiOpaqueSpan::EMPTY,
+            ic_ptr,
+            field_reader_entry_ptr: core::ptr::null(),
+            linear_offset: 0,
+            str_intrinsic: IrStrIntrinsic::None,
+            has_forwarded_mta: 0,
+            _pad: [0; 2],
+        },
+        IrVCallSite {
+            method: AbiStr::EMPTY,
+            args: AbiU32Span {
+                ptr: arg_one.as_ptr(),
+                len: 1,
+            },
+            mta: AbiOpaqueSpan::EMPTY,
+            ic_ptr,
+            field_reader_entry_ptr: core::ptr::null(),
+            linear_offset: 1,
+            str_intrinsic: IrStrIntrinsic::None,
+            has_forwarded_mta: 0,
+            _pad: [0; 2],
+        },
+        IrVCallSite {
+            method: AbiStr::EMPTY,
+            args: AbiU32Span {
+                ptr: arg_two.as_ptr(),
+                len: 2,
+            },
+            mta: AbiOpaqueSpan::EMPTY,
+            ic_ptr,
+            field_reader_entry_ptr: core::ptr::null(),
+            linear_offset: 2,
+            str_intrinsic: IrStrIntrinsic::None,
+            has_forwarded_mta: 0,
+            _pad: [0; 2],
+        },
+    ];
+    let insns = [
+        IrInsn::VCall {
+            dst: 2,
+            obj: 0,
+            site: 0,
+        },
+        IrInsn::VCall {
+            dst: 3,
+            obj: 0,
+            site: 1,
+        },
+        IrInsn::VCall {
+            dst: 4,
+            obj: 0,
+            site: 2,
+        },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 3,
+        terminator: IrTerm::RetVal { reg: 3 },
+    }];
+    let types = [
+        IrType::Ref,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+    ];
+    let mut ir = make_ir(&blocks, &insns, &types, 5, 2);
+    ir.vcall_sites_ptr = sites.as_ptr();
+    ir.vcall_sites_len = sites.len();
+
+    let prog = Program::prepare(&ir, &[None]).expect("valid vcall program");
+    assert_eq!(prog.vcall_leaf_pics.len(), 3);
+    for pic in &prog.vcall_leaf_pics {
+        assert_eq!(pic.slots.len(), VCALL_LEAF_PIC_SLOTS);
+        for slot in &pic.slots {
+            assert_eq!(slot.load(Ordering::Relaxed), VCALL_LEAF_PIC_EMPTY);
+        }
+    }
+    assert_eq!(prog.vcall_leaf_pics[0].arg, VCALL_ARG_NONE);
+    assert_eq!(prog.vcall_leaf_pics[1].arg, 1);
+    assert_eq!(prog.vcall_leaf_pics[2].arg, VCALL_ARG_INELIGIBLE);
+    assert!(matches!(
+        prog.code[0],
+        BcOp::VCall {
+            dst: 2,
+            obj: 0,
+            site: 0,
+            ..
+        }
+    ));
+    assert!(matches!(
+        prog.code[1],
+        BcOp::VCall {
+            dst: 3,
+            obj: 0,
+            site: 1,
+            ..
+        }
+    ));
+    assert!(matches!(
+        prog.code[2],
+        BcOp::VCall {
+            dst: 4,
+            obj: 0,
+            site: 2,
+            ..
+        }
+    ));
+}

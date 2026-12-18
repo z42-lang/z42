@@ -89,6 +89,24 @@ pub(crate) unsafe fn copy_reg_raw(regs: *mut AbiValue, dst: u16, src: u16) {
     }
 }
 
+/// Extract the resolved `TypeId` from a heap `Object` payload on 64-bit hosts,
+/// returning `None` on 32-bit targets or when the type carries `unresolved_token`.
+#[inline(always)]
+pub(crate) unsafe fn object_type_id(layout: &VmLayout, payload: u64) -> Option<u32> {
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, payload);
+        None
+    }
+    #[cfg(target_pointer_width = "64")]
+    {
+        let hdr = (payload & layout.obj_handle_addr_mask) as *const u8;
+        let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
+        let tid = unsafe { *(td.offset(layout.obj_type_id_offset as isize).cast::<u32>()) };
+        (tid != layout.unresolved_token).then_some(tid)
+    }
+}
+
 /// Decode a single `FieldIcEntry` monomorphic hit on a heap `Object` receiver
 /// (used for `direct_reader.entry` and `VCallIc::field_reader`).
 #[inline(always)]

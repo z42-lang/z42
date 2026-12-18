@@ -179,9 +179,9 @@ impl ScalarReturn {
     }
 
     #[inline(always)]
-    pub(crate) fn evaluate_vcall_const(&self) -> Option<i64> {
+    pub(crate) fn vcall_leaf(&self) -> Option<ScalarIntLeaf> {
         match self.0 {
-            Shape::VCallLeaf(leaf) if leaf.is_nullary() => Some(leaf.literal),
+            Shape::VCallLeaf(leaf) => Some(leaf),
             _ => None,
         }
     }
