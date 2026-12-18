@@ -190,3 +190,39 @@ void test_specialized_hoists_do_not_enable_ordinary_licm() {
         }
     }
 }
+
+[Test]
+void test_licm_moves_invariant_dependencies_in_order_and_stops_at_division() {
+    var f = LicmFixture.Make(1, 5);
+    var body = f.Blocks[2];
+    var a = new TypedReg(1, IrType.I64);
+    var b = new TypedReg(2, IrType.I64);
+    var c = new TypedReg(3, IrType.I64);
+    var d = new TypedReg(4, IrType.I64);
+    var e = new TypedReg(5, IrType.I64);
+    body.Instrs[1] = new AddInstr(b, a, a);
+    body.Instrs[2] = new MulInstr(c, b, a);
+    body.Instrs[3] = new DivInstr(d, c, b);
+    body.Instrs[4] = new SubInstr(e, d, a);
+    IrLicm.Run(f, Opt.Licm, null);
+    var entry = f.Blocks[0];
+    Assert.Equal(3, entry.InstrCount);
+    Assert.True(entry.Instrs[0] is ConstI64Instr);
+    Assert.True(entry.Instrs[1] is AddInstr);
+    Assert.True(entry.Instrs[2] is MulInstr);
+    Assert.Equal(2, body.InstrCount);
+    Assert.True(body.Instrs[0] is DivInstr);
+    Assert.True(body.Instrs[1] is SubInstr);
+}
+
+[Test]
+void test_licm_keeps_parameter_write_and_dependent_expression_in_loop() {
+    var f = LicmFixture.Make(1, 2);
+    f.ParamCount = 2;
+    var body = f.Blocks[2];
+    var param = new TypedReg(1, IrType.I64);
+    body.Instrs[1] = new AddInstr(new TypedReg(2, IrType.I64), param, param);
+    IrLicm.Run(f, Opt.Licm, null);
+    Assert.Equal(0, f.Blocks[0].InstrCount);
+    Assert.Equal(2, body.InstrCount);
+}
