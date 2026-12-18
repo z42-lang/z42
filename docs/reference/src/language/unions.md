@@ -192,7 +192,7 @@ var pair = holder.Make<string>(42, "ok");
 
 ## 闭包捕获
 
-lambda 和局部函数可以捕获布局已确定的联合值。捕获保存创建闭包时的分支和载荷，外部改写变量不会改变快照。载荷中的对象引用仍指向同一对象。捕获联合数组时共享原数组，后续下标写入对闭包可见。捕获下文支持的闭合标准库容器时共享容器引用。例如，捕获 `Queue<Message>` 后再入队，闭包调用 `ToArray()` 可以读取新元素。详见[闭包与捕获语义](closures.md)。
+lambda 和局部函数可以捕获布局已确定的联合值。捕获保存创建闭包时的分支和载荷，外部改写变量不会改变快照。载荷中的对象引用仍指向同一对象。捕获联合数组时共享原数组，后续下标写入对闭包可见。捕获下文支持的闭合泛型容器时共享容器引用。例如，捕获 `Queue<Message>` 后再入队，闭包调用 `ToArray()` 可以读取新元素。详见[闭包与捕获语义](closures.md)。
 
 ## 装箱和容器
 
@@ -206,7 +206,25 @@ Entry copy = (Entry)saved;
 bool present = copy is Entry.Text(_);
 ```
 
-局部变量可用 `Std.Collections` 下的 `List<Entry>`、`Queue<Entry>`、`Stack<Entry>`、`Dictionary<int, Entry>` 及其嵌套组合。容器通过装箱保存联合值，读取并修改副本不会改写原元素。需要连续内联存储时可用 `Entry[]`。列表、队列和栈的 `ToArray()` 返回独立的内联联合数组，分别按列表顺序、队首到队尾和栈顶到栈底排列。联合不支持作为字典键。
+### 泛型容器中的联合值
+
+`List<Entry>`、`Queue<Entry>`、`Stack<Entry>` 和 `Dictionary<int, Entry>` 通过装箱保存联合值，读取并修改副本不会改写原元素。列表、队列和栈的 `ToArray()` 返回独立的内联联合数组，分别按列表顺序、队首到队尾和栈顶到栈底排列。联合不支持作为字典键。
+
+需要连续内联存储时可用 `Entry[]`。通过 `Array.AsReadOnly<Entry>(items)` 或 `new ReadOnlyCollection<Entry>(items)` 创建的只读视图可见原数组的后续修改。视图的 `ToArray()` 返回独立快照。
+
+自定义泛型类可实现标记接口 `Std.IBoxedStorage<T>`，声明哪个型参支持按装箱值存取。下面的类允许 `Buffer<Entry, int>`。同一个类的 `Buffer<int, Entry>` 和 `Buffer<Entry, Entry>` 都会报 `E0501`，因为 `K` 没有声明此契约。
+
+```z42
+class Buffer<V, K> : IBoxedStorage<V> {
+    private V[] items;
+    public Buffer() { this.items = new V[1]; }
+    public void Put(V value) { this.items[0] = value; }
+    public V Get() { return this.items[0]; }
+    public V[] Snapshot() { return (V[])Array.Snapshot(this.items, 0, 1); }
+}
+```
+
+容器类型须闭合，含联合的每个型参都须单独声明契约。可嵌套使用，例如 `List<Buffer<Entry, int>>`。标记只声明存储能力，编译器不验证方法体是否遵守契约。实现者应通过泛型值槽读写元素，不能假设元素的内联布局或地址，也不能依赖联合具有相等与哈希语义。向调用者返回数组快照时使用 `Array.Snapshot`，直接返回泛型方法体中新建的 `T[]` 可能与调用者要求的内联数组布局不匹配。
 
 ## 委托
 
@@ -240,4 +258,4 @@ void Main() {
 
 闭包捕获依赖未闭合型参的联合值仍需布局支持。布局依赖尚未闭合的型参时，开放调用或直接委托引用报告 `E0501`。
 
-其他泛型容器中的 union 值、泛型类的公开联合签名、依赖函数型参的公开联合签名、虚方法、接口和构造器的 `ref` 联合参数，以及开放泛型联合方法的委托引用仍需布局或类型元数据支持。联合类型的反射仍有限制。
+未声明装箱存储契约的泛型容器中的 union 值、泛型类的公开联合签名、依赖函数型参的公开联合签名、虚方法、接口和构造器的 `ref` 联合参数，以及开放泛型联合方法的委托引用仍需布局或类型元数据支持。联合类型的反射仍有限制。

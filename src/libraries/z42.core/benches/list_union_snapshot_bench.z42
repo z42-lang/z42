@@ -19,3 +19,12 @@ void bench_dictionary_union_values_after_remove(Bencher b) {
     for (int i = 0; i < 256; i += 4) { map.Remove(i); }
     b.iter(() => { GC.KeepAlive(map.Values()); });
 }
+
+[Benchmark]
+void bench_readonly_union_snapshot(Bencher b) {
+    var items = new Entry[256];
+    for (int i = 0; i < items.Length; i++) { items[i] = Entry.Text("x"); }
+    var view = Array.AsReadOnly<Entry>(items);
+    Assert.True(view.ToArray()[255] is Entry.Text("x"));
+    b.iter(() => { GC.KeepAlive(view.ToArray()); });
+}

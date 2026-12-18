@@ -1,0 +1,9 @@
+namespace Demo;
+
+public class Buffer<V, K> : IBoxedStorage<V> {
+    private V[] items;
+    public Buffer() { this.items = new V[1]; }
+    public void Put(V value) { this.items[0] = value; }
+    public V Get() { return this.items[0]; }
+    public V[] Snapshot() { return (V[])Array.Snapshot(this.items, 0, 1); }
+}

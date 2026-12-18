@@ -1,0 +1,7 @@
+using Demo;
+
+union Event { None, Text(string) }
+
+void Main() {
+    var slots = new Slots<Event, Event>();
+}

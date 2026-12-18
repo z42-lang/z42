@@ -515,33 +515,58 @@ internal static class PackedUnion {
         return true;
     }
 
-    // These collections cross the erased T boundary through a checked box.
-    // Union keys would additionally require an equality/hash contract.
-    internal static bool IsBoxedCollection(Z42Type type) {
+    // Check the declared parameter, not the substituted type. Equal type arguments
+    // must not turn a value-storage contract into permission to use a union key.
+    private static bool _storesBoxed(Z42ClassType owner, string parameter) {
+        for (int i = 0; i < owner.IfaceInstCount; i = i + 1) {
+            var iface = owner.IfaceInsts[i] as Z42InstantiatedInterfaceType;
+            if (iface != null && iface.ArgCount == 1 && iface.Def.Fqn() == "Std.IBoxedStorage"
+                && iface.TypeArgs[0] is Z42GenericParamType slot && slot.Name() == parameter) { return true; }
+        }
+        return false;
+    }
+
+    private static bool _isBoxedStorage(Z42Type type) {
         if (!(type is Z42InstantiatedType)) { return false; }
         var it = type as Z42InstantiatedType;
-        if (it.Def == null || !it.Def.FromPackage || !IfaceSlotKeys.IsClosed(it)) { return false; }
-        string name = it.Def.Fqn();
-        bool sequence = name == "Std.Collections.List" || name == "Std.Collections.Queue" || name == "Std.Collections.Stack";
-        if (!(sequence && it.ArgCount == 1)
-            && !(name == "Std.Collections.Dictionary" && it.ArgCount == 2 && !PackedUnion.Contains(it.TypeArgs[0]))) {
-            return false;
+        if (it.Def == null || it.Def.IsStruct || it.ArgCount != it.Def.GenericParamCount
+            || !IfaceSlotKeys.IsClosed(it)) { return false; }
+        bool found = false;
+        for (int i = 0; i < it.ArgCount; i = i + 1) {
+            Z42Type arg = it.TypeArgs[i];
+            if (!PackedUnion.Contains(arg)) { continue; }
+            if (!PackedUnion._storesBoxed(it.Def, it.Def.GenericParamNames[i])) { return false; }
+            if (!PackedUnion.HasInlineStorage(arg) && !PackedUnion._isBoxedStorage(arg)) { return false; }
+            found = true;
         }
-        Z42Type value = it.TypeArgs[it.ArgCount - 1];
-        return PackedUnion.HasInlineStorage(value) || PackedUnion.IsBoxedCollection(value);
+        return found;
+    }
+
+    // A static array factory passes only references across the erased boundary.
+    private static bool _arrayStorageFactory(BoundCall call) {
+        if (call.HasReceiver || call.MethodTypeArgCount != 1 || call.ArgCount != 1
+            || !PackedUnion._isBoxedStorage(call.Type())) { return false; }
+        var array = call.Args[0].Type() as Z42ArrayType;
+        var storage = call.Type() as Z42InstantiatedType;
+        Z42Type element = call.MethodTypeArgs[0];
+        return array != null && storage.ArgCount == 1 && PackedUnion.HasInlineStorage(element)
+            && LayoutKey.Of(element) == LayoutKey.Of(array.Elem)
+            && LayoutKey.Of(element) == LayoutKey.Of(storage.TypeArgs[0]);
     }
 
     internal static bool NeedsRuntimeMetadata(BoundExpr expr, Z42Type type) {
         if ((expr is BoundNew || expr is BoundArrayNew || expr is BoundArrayLit)
             && PackedUnion._needsConcreteHost(PackedUnion._elementOrValue(expr.Type()))) { return true; }
-        if (PackedUnion._nested(type) && !PackedUnion._closedDelegate(type) && !PackedUnion.IsBoxedCollection(type)) { return true; }
+        if (PackedUnion._nested(type) && !PackedUnion._closedDelegate(type) && !PackedUnion._isBoxedStorage(type)) { return true; }
         if (expr is BoundMethodOf methodRef) { return PackedUnion.Contains(methodRef.Method.Signature); }
         if (expr is BoundCall) {
             var call = expr as BoundCall;
-            if (PackedUnion._any(call.MethodTypeArgs, call.MethodTypeArgCount)) { return true; }
+            if (PackedUnion._any(call.MethodTypeArgs, call.MethodTypeArgCount)) {
+                return !PackedUnion._arrayStorageFactory(call);
+            }
 
             if (call.Receiver == null || !PackedUnion.Contains(call.Receiver.Type())) { return false; }
-            if (PackedUnion.IsBoxedCollection(call.Receiver.Type())) { return false; }
+            if (PackedUnion._isBoxedStorage(call.Receiver.Type())) { return false; }
             return !PackedUnion._isUnionArray(call.Receiver.Type())
                 || (call.MethodName != "GetValue" && call.MethodName != "SetValue");
         }
@@ -567,7 +592,7 @@ internal static class PackedUnion {
             for (int i = 0; i < lambda.CaptureCount; i = i + 1) {
                 Z42Type captured = lambda.Captures[i].CapType;
                 // Closed boxed collections are captured by reference, just like other class instances.
-                if (PackedUnion.IsBoxedCollection(captured)) { continue; }
+                if (PackedUnion._isBoxedStorage(captured)) { continue; }
                 if (PackedUnion.Contains(captured) && !PackedUnion.HasInlineStorage(PackedUnion._elementOrValue(captured))) {
                     return true;
                 }
