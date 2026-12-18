@@ -200,13 +200,13 @@ fn br_cond_back_edge_polls_every_iteration() {
     for indexed in [false, true] {
         assert_eq!(
             remaining_safepoint_countdown(br_cond_loop(), indexed, 32),
-            32 - 11,
-            "entry and ten back-edge polls (indexed: {indexed})"
+            32 - 10,
+            "entry and nine taken back-edge polls (indexed: {indexed})"
         );
         assert_eq!(
             remaining_safepoint_countdown(br_cond_loop(), indexed, 7),
-            7 - 4,
-            "the seventh poll resets the countdown before four more polls (indexed: {indexed})"
+            7 - 3,
+            "the seventh poll resets the countdown before three more back-edge polls (indexed: {indexed})"
         );
     }
 }
