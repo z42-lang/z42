@@ -80,6 +80,16 @@ public class Queue<T> : IBasicCollection<T> {
         return result;
     }
 
+    // 目标数组的元素布局由调用方确定，逐项校验后写入。
+    internal void CopyToChecked(Array destination) {
+        int src = this.head;
+        for (int i = 0; i < this.count; i++) {
+            destination.SetValue(this.items[src], i);
+            src++;
+            if (src == this.capacity) { src = 0; }
+        }
+    }
+
     /// 扩容容量（容量管理入口，正常使用无需调用）。
     public void Grow() {
         int newCap = this.capacity * 2;
