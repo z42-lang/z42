@@ -1,0 +1,121 @@
+namespace LoopRotateTests;
+
+using Z42.IR;
+using Z42.Optimization;
+using Z42.Emission;
+using Std.Harness;
+
+int _countOccurrences(string haystack, string needle) {
+    int count = 0;
+    int pos = 0;
+    while (pos <= haystack.Length - needle.Length) {
+        int idx = haystack.Substring(pos).IndexOf(needle);
+        if (idx < 0) { break; }
+        count = count + 1;
+        pos = pos + idx + needle.Length;
+    }
+    return count;
+}
+
+[Test]
+void test_for_loop_rotates_and_coalesces_into_single_bottom_tested_block() {
+    string src = "int Sum(int[] xs) { int s = 0; for (int i = 0; i < xs.Length; i++) { s = s + xs[i]; } return s; }";
+    string opt = IrDump.DumpFuncOpt(src, "Sum", Opt.All);
+    // Entry guards 0-iteration case with br.cond, body_1 becomes a single self-looping block with br.cond,
+    // and all unconditional `br ` terminators disappear.
+    Assert.Equal(2, _countOccurrences(opt, "br.cond "));
+    Assert.Equal(0, _countOccurrences(opt, "\n  br "));
+    Assert.False(opt.Contains("cond_0:"));
+    Assert.False(opt.Contains("incr_2:"));
+    Assert.Contains("body_1:", opt);
+}
+
+[Test]
+void test_standalone_loop_rotate_pass_is_independent_d2() {
+    string src = "int CountTo(int n) { int i = 0; while (i < n) { i = i + 1; } return i; }";
+    string rotOnly = IrDump.DumpFuncOpt(src, "CountTo", Opt.LoopRotate);
+    Assert.Equal(2, _countOccurrences(rotOnly, "br.cond "));
+    Assert.Equal(0, _countOccurrences(rotOnly, "\n  br "));
+    Assert.False(rotOnly.Contains("cond_0:"));
+}
+
+[Test]
+void test_branching_and_multi_latch_loops_rotate_to_bottom() {
+    // If/else merges into end_7 which has a single edge to cond_0, so cond_0 rotates and coalesces into end_7.
+    string searchSrc = "int Search(int[] xs, int target, int hiInit) {"
+        + " int lo = 0; int hi = hiInit;"
+        + " while (lo <= hi) {"
+        + "   int mid = lo + ((hi - lo) >> 1);"
+        + "   int v = xs[mid];"
+        + "   if (v == target) { return mid; }"
+        + "   if (v < target) { lo = mid + 1; } else { hi = mid - 1; }"
+        + " }"
+        + " return -1;"
+        + "}";
+    string searchIr = IrDump.DumpFuncOpt(searchSrc, "Search", Opt.All);
+    Assert.False(searchIr.Contains("cond_0:"));
+    Assert.True(searchIr.IndexOf("end_7:") > searchIr.IndexOf("body_1:"));
+    Assert.Contains(", body_1, end_2", searchIr.Substring(searchIr.IndexOf("end_7:")));
+
+    // Explicit `continue` creates two in-loop latches into cond_0, so cond_0 stays distinct and sinks after body_1.
+    string multiLatchSrc = "int SkipOdd(int n) {"
+        + " int i = 0; int s = 0;"
+        + " while (i < n) {"
+        + "   i = i + 1;"
+        + "   if ((i & 1) == 1) { continue; }"
+        + "   s = s + i;"
+        + " }"
+        + " return s;"
+        + "}";
+    string multiIr = IrDump.DumpFuncOpt(multiLatchSrc, "SkipOdd", Opt.All);
+    int bodyPos = multiIr.IndexOf("body_1:");
+    int condPos = multiIr.IndexOf("cond_0:");
+    Assert.True(bodyPos > 0 && condPos > bodyPos);
+}
+
+[Test]
+void test_do_while_and_non_pure_or_try_headers_are_not_rotated() {
+    // Already bottom-tested do-while must not duplicate its condition into entry.
+    string doWhileSrc = "int DoIt(int n) { int i = 0; do { if (i < 0) { break; } i = i + 1; } while (i < n); return i; }";
+    string doIr = IrDump.DumpFuncOpt(doWhileSrc, "DoIt", Opt.All);
+    int doEntryEnd = doIr.IndexOf("do_body_0:");
+    Assert.True(doEntryEnd > 0);
+    Assert.Contains("br do_body_0", doIr.Substring(0, doEntryEnd));
+
+    // Non-pure division in header condition must not speculate into preheader (zero-iteration trap safety).
+    string trapHeaderSrc = "int DivCond(int n, int d) { int i = 0; while (i / d < n) { i = i + 1; } return i; }";
+    string trapIr = IrDump.DumpFuncOpt(trapHeaderSrc, "DivCond", Opt.All);
+    int condPos = trapIr.IndexOf("cond_0:");
+    Assert.True(condPos > 0);
+    Assert.False(trapIr.Substring(0, condPos).Contains("div "));
+
+    // Functions with exception handlers skip loop rotation.
+    string trySrc = "int WithTry(int n) { int i = 0; try { while (i < n) { i = i + 1; } } catch { return -1; } return i; }";
+    string tryIr = IrDump.DumpFuncOpt(trySrc, "WithTry", Opt.All);
+    Assert.Contains("br cond_", tryIr);
+    Assert.True(tryIr.IndexOf("cond_") < tryIr.IndexOf("body_"));
+}
+
+[Test]
+void test_loop_rotate_preserves_line_table_monotonicity() {
+    string src = "int SumLines(int n) {\n"
+        + "    int s = 0;\n"
+        + "    int i = 0;\n"
+        + "    while (i < n) {\n"
+        + "        s = s + i;\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    return s;\n"
+        + "}";
+    IrModule m = IrDump.BuildModuleDOpt(src, "sum.z42", null, null, Opt.All).Module;
+    IrFunction f = m.Functions[0];
+    Assert.True(f.LineCount > 0);
+    int k = 1;
+    while (k < f.LineCount) {
+        IrLineEntry prev = f.LineTable[k - 1];
+        IrLineEntry cur = f.LineTable[k];
+        bool ordered = prev.BlockIdx < cur.BlockIdx || (prev.BlockIdx == cur.BlockIdx && prev.InstrIdx <= cur.InstrIdx);
+        Assert.True(ordered);
+        k = k + 1;
+    }
+}

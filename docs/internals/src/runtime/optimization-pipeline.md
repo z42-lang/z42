@@ -125,7 +125,7 @@ z42 源码 ──z42c──> z42 IR
 
 
 **OptSet：可独立开关的具名优化集**：`Opt` 位集 `ConstFold=1/CopyProp=2/
-Dce=4/Inline=8/Cse=16/Licm=32/StackAlloc=64/LoopAllocReuse=128/ReadonlyLoad=256/PureCall=512/DeadBranch=1024/Devirt=2048/CompactRegs=4096/All=8191`。`IrOptPipeline.Run(m, optSet)` 逐 pass `if Opt.Has(optSet, X)` 门控（Devirt 例外：emit 时门控）——用户自助
+Dce=4/Inline=8/Cse=16/Licm=32/StackAlloc=64/LoopAllocReuse=128/ReadonlyLoad=256/PureCall=512/DeadBranch=1024/Devirt=2048/CompactRegs=4096/LoopRotate=8192/All=16383`。`IrOptPipeline.Run(m, optSet)` 逐 pass `if Opt.Has(optSet, X)` 门控（Devirt 例外：emit 时门控）——用户自助
 勾选任意子集（**非**「高档含低档」的单调档位）。profile 默认：**debug=None**（`-O0`，忠实可调试）、
 **release=All**（发布最高优化）；解析优先级 CLI（`--opt`/`--no-opt`）> toml `[optimize]` > profile。
 **独立性硬约束（D2）**：每个 pass 单独开启都必须正确——允许「增效依赖」（inline 后 dce 删得更多），
@@ -133,10 +133,7 @@ Dce=4/Inline=8/Cse=16/Licm=32/StackAlloc=64/LoopAllocReuse=128/ReadonlyLoad=256/
 reads/defs + 单测逐 pass 单独开跑 golden。**顺序**只影响效果不影响正确性：inline 靠前（产更多下游
 机会）、清理类（const-fold/copy-prop/dce）靠后。
 
-> **dump / golden 路径特例**：`IrDump._buildF` / `BuildModuleD`（codegen 单测、`--dump-ir` / `--emit-zbc`、golden .zbc
-> regen）用 `IrDump.EmitZbcDefaultOpt()`（`Opt.All` 去掉内联等跨函数 pass；`--opt-all` 开全集）——单函数 dump 断言的是「单函数本地优化后」IR，内联是跨函数变换、会
-> 折叠含直接调用的 golden 且脆弱，故排除；该值 = 引入内联前 `Opt.All` 的等价输出，既有 golden 逐字节
-> 不变。内联行为由真实 release 自建（D7）+ `DumpFuncOpt(src,key,optSet)` 专项单测覆盖。
+> **dump / golden 路径特例**：`IrDump.BuildModuleD`（`--dump-ir` / `--emit-zbc`、golden .zbc regen 与单文件基准）用 `IrDump.EmitZbcDefaultOpt()`（`Opt.All` 去掉内联、逃逸分析等跨函数 pass；`--opt-all` 开全集）；`IrDump._buildF`（`DumpFunc`/`DumpZbcHex` 单测）另减去 `Opt.LoopRotate` 以保持单函数文本断言的原始块标签稳定。内联行为由真实 release 自建（D7）+ `DumpFuncOpt(src,key,optSet)` 专项单测覆盖。
 
 **读/写计数**（`IrRegCounts.Reads` / `Defs`，各 pass 唯一实现）：一趟扫全函数，`reads[reg]`（每指令读操作数 + 每块终结子读）、`defs[reg]`（每指令定义寄存器）。**枚举来源 = z42.package 的统一操作数接口**
 （`IrInstr.DefReg / ReadCount / ReadAt`、`IrTerminator.ReadReg`）——每条指令自己回答操作数，
@@ -154,6 +151,7 @@ reads/defs + 单测逐 pass 单独开跑 golden。**顺序**只影响效果不�
 | LICM | 保留边 | 移动原指令，全函数计数不变，定义所在块可能变化 |
 | escape | 保留边 | 只标记分配，不改变操作数 |
 | loop-alloc-reuse | 保留边 | 移动分配，可能引入构造器调用及新的目标寄存器 |
+| loop-rotate | 改写 pre-header 分支、下沉循环头、合并单前驱块 | 克隆纯条件到新鲜寄存器并重排基本块，后续分析须重扫 |
 
 `IrLicm.Run` 在首个具有干净 pre-header 且不含挂起点的循环中建立全函数写计数，供该次调用的其余循环复用。
 每个循环仍根据当前指令位置重算 `defInLoop`。若外提改为复制、删除或改写定义，复用前须使写计数失效。
@@ -400,6 +398,15 @@ IrModule = 单 CU，callee 在同模块内解析（函数共享 StringPool → �
 - **表达式临时寄存器单赋值**(每个 temp 全新 `Alloc`,不复用)→ const-fold / temp-DCE / copy-prop **几乎不需分析即可做**。
 - **命名局部变量重赋值**(`x = x+2` 经 `CopyInstr` 拷回同一寄存器,"SSA-lite")→ 局部变量的 DCE/const-prop 需 def-use 分析,较重,留后。
 - 因此**低垂果实排序**:先啃单赋值 temp 上的优化(易、interp 直接受益),局部变量的重分析留后阶段。
+
+### 循环条件旋转与单前驱链合并
+
+`loop-rotate`（`IrLoopRotate`，`Opt.LoopRotate=8192`）排在 `licm` 与 `loop-alloc-reuse` 之后、`compact-regs` 与行表重建之前。前序外提步骤依赖 `ph` 以无条件 `br h` 终结的干净 pre-header，同时把数组 `.Length` 与循环不变量移出 `h`，使 `h` 只剩纯比较指令。
+
+对 `ExcCount==0`、未标注 `NoOptimization` 的函数，若自然循环头 `h > 0` 拥有干净 pre-header `ph`、所有循环内回边前驱均以无条件 `br h` 终结（排除已底测的 `do-while`）、`h` 以 `br.cond` 终结且恰有一支留在循环内（`body != h`），并且 `h` 内指令数不超过上限、全部 `IsPure`、定义仅在 `h` 内后续位置被读取的非形参非调试局部单赋值临时寄存器，则：
+1. 将 `h` 的纯条件指令克隆到 `ph` 末尾（分配新鲜寄存器并扩展 `RegTypes`/`MaxReg`，保留 `LineRef`），把 `ph` 终结子改写为与 `h` 同目标的 `br.cond`（守住零迭代语义）；
+2. 将 `h` 下沉到该自然循环最后一个基本块之后，保证 `h -> body` 成为向后回边（`bodyIdx < hIdx`），保留解释器与 JIT 在回边上的安全点及 OSR 触发；
+3. 对可达块上的单前驱无条件跳转链（`A` 终结于 `br B`、`B > 0`、`B != A` 且可达前驱数为 1）做线性合并，使单块 `while`/`for`/`foreach` 收敛为单个底测自循环基本块，消除每轮迭代的无条件跳转。
 
 ### 最终寄存器布局
 
