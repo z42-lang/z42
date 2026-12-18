@@ -2,7 +2,7 @@ namespace Std.Collections;
 
 
 /// 先进先出队列，摊还 O(1) 的 Enqueue / Dequeue。对 T 无约束。
-public class Queue<T> : IBasicCollection<T> {
+public class Queue<T> : IBasicCollection<T>, IBoxedStorage<T> {
     // 环形缓冲区基于 T[]，摊还 O(1) Enqueue/Dequeue。
     T[] items;
     int head;

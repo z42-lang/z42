@@ -10,7 +10,7 @@ namespace Std.Collections;
 /// O(n) 操作：RemoveAt / Insert / Contains / IndexOf / Remove。对 `T` 无类型
 /// 约束——相等与比较是**运行期**要求：Contains / IndexOf / Remove 用 `Equals`，
 /// `Sort()` 用 `CompareTo`（元素不可比较时在 Sort 处失败）。
-public partial class List<T> : IEnumerable<T> {
+public partial class List<T> : IEnumerable<T>, IBoxedStorage<T> {
     T[] items;
 
     private int _count;

@@ -88,3 +88,34 @@ void test_string_elements() {
     Assert.True(ro.Contains("b"));
     Assert.Equal(2, ro.IndexOf("c"));
 }
+
+union Notice { Empty, Text(string), Pair(long, long) }
+union Status { Empty, Code(byte) }
+
+[Test]
+void test_union_view_tracks_source_but_snapshot_keeps_its_payload() {
+    var items = new Notice[2];
+    items[1] = Notice.Text("item" + 7.ToString());
+    var view = Array.AsReadOnly<Notice>(items);
+    Assert.True(view[1] is Notice.Text("item7"));
+    var copy = view.ToArray();
+    var dest = new Notice[3];
+    view.CopyTo(dest, 1);
+    items[1] = Notice.Pair(1L, 2L);
+    GC.Collect();
+    Assert.True(view[1] is Notice.Pair(1L, 2L));
+    Assert.True(copy[1] is Notice.Text("item7"));
+    Assert.True(dest[2] is Notice.Text("item7"));
+    copy[1] = Notice.Empty;
+    Assert.True(view[1] is Notice.Pair(1L, 2L));
+}
+
+[Test]
+void test_packed_union_view_and_empty_snapshot() {
+    var items = new Status[1];
+    items[0] = Status.Code((byte)7);
+    var view = new ReadOnlyCollection<Status>(items);
+    Assert.True(view[0] is Status.Code(7));
+    Assert.True(view.ToArray()[0] is Status.Code(7));
+    Assert.Equal(0, Array.AsReadOnly<Notice>(new Notice[0]).ToArray().Length);
+}
