@@ -564,6 +564,28 @@ void test_selector_rendezvous_counts_are_private_to_each_selector() {
 }
 
 [Test]
+void test_selector_poll_wraps_at_registered_count_after_growth() {
+    var ch = new Channel<int>(1);
+    var sel = new Selector();
+    var first = sel.Recv(ch);
+    Assert.Equal(-1, sel.TryWait());
+    for (int i = 1; i < 16; i++) {
+        var idle = sel.Send(ch);
+        Assert.Equal(i, idle.CaseId);
+    }
+    var last = sel.Send(ch);
+    Assert.Equal(16, last.CaseId);
+    using var deadline = Task.Timeout(5000);
+    for (int i = 0; i < 64; i++) {
+        Assert.Equal(-1, sel.TryWait());
+        last.Arm(i);
+        Assert.Equal(last.CaseId, sel.TryWait());
+        Assert.Equal(first.CaseId, sel.Wait());
+        Assert.Equal(i, first.Value());
+    }
+}
+
+[Test]
 void test_selector_grows_after_ready_hit_and_timed_out_wait() {
     var ch = new Channel<int>(1);
     var sel = new Selector();
