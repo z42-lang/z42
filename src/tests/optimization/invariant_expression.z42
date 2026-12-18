@@ -1,0 +1,26 @@
+namespace InvariantExpression;
+
+int Score(int n, int x, int y) {
+    int sum = 0;
+    for (int i = 0; i < n; i++) sum += (x * y + 2) * 3 - i;
+    return sum;
+}
+
+int Guarded(int n, int divisor) {
+    int sum = 0;
+    for (int i = 0; i < n; i++) sum += (24 / divisor + 2) * 3;
+    return sum;
+}
+
+int Update(int n, int value) {
+    for (int i = 0; i < n; i++) value = 7;
+    return value;
+}
+
+void Main() {
+    Assert.Equal(90, Score(4, 2, 3));
+    Assert.Equal(0, Guarded(0, 0));
+    Assert.Equal(48, Guarded(2, 4));
+    Assert.Equal(5, Update(0, 5));
+    Assert.Equal(7, Update(1, 5));
+}

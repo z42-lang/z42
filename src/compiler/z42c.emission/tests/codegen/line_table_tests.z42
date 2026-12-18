@@ -159,12 +159,12 @@ void test_inlined_body_reports_the_call_line() {
 
 [Test]
 void test_hoisted_instruction_keeps_its_line() {
-    // 循环不变量 `n * 2` 的 const 提到 pre-header 末尾（第 4 行），其后 cond 块（第 3 行）、循环体（第 4 行）
+    // `x * 2` 中 x 随迭代变化，仅 const 提到 pre-header 末尾（第 4 行），其后 cond 块（第 3 行）、循环体（第 4 行）
     // 照旧——同一条源码行落在两处，落下的条目数（6）超过原条目数（5）。
     string src = "int Work(int n) {\n"
         + "    int x = n + 1;\n"
-        + "    while (n > 0) {\n"
-        + "        int y = n * 2;\n"
+        + "    while (x > 0) {\n"
+        + "        int y = x * 2;\n"
         + "        x = x + y;\n"
         + "    }\n"
         + "    return x;\n"
