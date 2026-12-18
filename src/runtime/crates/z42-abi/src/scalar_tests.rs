@@ -197,3 +197,74 @@ fn scalar_int_leaf_matches_vcall_and_unary_static_shapes() {
     let static_leaf = ScalarIntLeaf::from_unary_static_ir(&static_ir).unwrap();
     assert_eq!(static_leaf.eval(3), 7);
 }
+
+#[test]
+fn scalar_int_leaf_nullary_const_and_pic_word_roundtrip() {
+    use crate::ir::IrBlock;
+
+    let types = [IrType::Ref, IrType::I32];
+    let block = [IrBlock {
+        insns_start: 0,
+        insns_len: 1,
+        terminator: IrTerm::RetVal { reg: 1 },
+    }];
+    let insns = [IrInsn::ConstI32 { dst: 1, val: -42 }];
+    let ir = IrFunction {
+        param_count: 1,
+        method_flags: IR_METHOD_FLAG_VCALL_FORWARD,
+        reg_types_ptr: types.as_ptr(),
+        reg_types_len: types.len(),
+        blocks_ptr: block.as_ptr(),
+        blocks_len: block.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let leaf = ScalarIntLeaf::from_vcall_ir(&ir).unwrap();
+    assert!(leaf.is_nullary());
+    assert_eq!(leaf.eval(999), -42);
+
+    // Nullary Const packs cleanly even for type_id == 0 and negative literals.
+    let w0 = leaf.pack_pic_word(0).unwrap();
+    assert_ne!(w0, VCALL_LEAF_PIC_EMPTY);
+    assert_eq!(ScalarIntLeaf::decode_pic_word(w0), (0, PIC_OP_CONST, -42));
+
+    // Sub(3) normalizes to Add(-3) so JIT uses a single Add fast path.
+    let sub_leaf = ScalarIntLeaf {
+        literal: 3,
+        op: IntLeafOp::Sub,
+    };
+    let w_sub = sub_leaf.pack_pic_word(17).unwrap();
+    assert_eq!(ScalarIntLeaf::decode_pic_word(w_sub), (17, PIC_OP_ADD, -3));
+
+    // Boundary i28 values pack and decode losslessly; out-of-range and UNRESOLVED reject.
+    let min_leaf = ScalarIntLeaf {
+        literal: -(1i64 << 27),
+        op: IntLeafOp::Add,
+    };
+    let max_leaf = ScalarIntLeaf {
+        literal: (1i64 << 27) - 1,
+        op: IntLeafOp::BitXor,
+    };
+    assert_eq!(
+        ScalarIntLeaf::decode_pic_word(min_leaf.pack_pic_word(5).unwrap()),
+        (5, PIC_OP_ADD, -(1i64 << 27))
+    );
+    assert_eq!(
+        ScalarIntLeaf::decode_pic_word(max_leaf.pack_pic_word(6).unwrap()),
+        (6, PIC_OP_BIT_XOR, (1i64 << 27) - 1)
+    );
+    assert!(min_leaf.pack_pic_word(u32::MAX).is_none());
+    assert!(ScalarIntLeaf {
+        literal: 1i64 << 27,
+        op: IntLeafOp::Add,
+    }
+    .pack_pic_word(1)
+    .is_none());
+    assert!(ScalarIntLeaf {
+        literal: i64::MIN,
+        op: IntLeafOp::Sub,
+    }
+    .pack_pic_word(1)
+    .is_none());
+}

@@ -62,6 +62,7 @@ pub(crate) struct HelperIds {
     pub method_default: FuncId,
     // vcall
     pub vcall: FuncId,
+    pub vcall_leaf: FuncId,
     pub vcall_mta: FuncId,
     // closure
     pub load_fn: FuncId,
@@ -162,6 +163,7 @@ pub(crate) fn declare_imports(jit: &mut JITModule) -> Result<HelperIds, String> 
         field_get: decl!("jit_field_get", [ptr, ptr, i32t, i32t, ptr, i64t, ptr], [i8t]),
         field_set: decl!("jit_field_set", [ptr, ptr, i32t, ptr, i64t, i32t, ptr], [i8t]),
         vcall: decl!("jit_vcall", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t], [i8t]),
+        vcall_leaf: decl!("jit_vcall_leaf", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t, ptr], [i8t]),
         vcall_mta: decl!("jit_vcall_mta", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t, ptr, i64t], [i8t]),
         is_instance: decl!("jit_is_instance", [ptr, ptr, i32t, i32t, ptr, i64t, ptr], []),
         as_cast: decl!("jit_as_cast_checked", [ptr, ptr, i32t, i32t, ptr, i64t, ptr], [i8t]),

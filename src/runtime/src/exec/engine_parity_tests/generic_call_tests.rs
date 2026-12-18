@@ -952,3 +952,145 @@ fn virtual_scalar_leaf_reuses_cache_without_reentering_core_dispatch() {
     assert!(matches!(call(Value::Null, Value::I64(1)), ExecOutcome::Thrown(_)));
     assert_eq!(dispatch_vcall_slow_hits(), warm + 1);
 }
+
+#[test]
+fn virtual_scalar_leaf_inline_pic_covers_const_ops_and_overflows() {
+    use crate::exec::services::dispatch_vcall_slow_hits;
+    use crate::object::tokens::{alloc_type_id_block, TypeId};
+    use crate::object::{NativeData, TypeDesc};
+    use crate::zpkg::ir::reg_type::IrType;
+
+    // 0-arg Const polymorphic VCall (5 subclasses: 4 fill inline PIC, 5th overflows cleanly).
+    let const_site = Instruction::VCall(Box::new(VCallInsn {
+        dst: 1,
+        obj: 0,
+        method: "Tag".into(),
+        args: Box::default(),
+        method_type_args: Box::default(),
+    }));
+    let make_const_fn = |name: &str, val: i64| {
+        let mut f = func(name, 1, false, vec![Instruction::ConstI64 { dst: 1, val }], Some(1));
+        f.reg_types = Box::from([IrType::Ref, IrType::I64]);
+        f
+    };
+    let mut call_const = func("CallTag", 1, true, vec![const_site], Some(1));
+    call_const.reg_types = Box::from([IrType::Ref, IrType::I64]);
+
+    // 1-arg unary VCall covering Add, Sub (normalized), ReverseSub, Mul, BitXor, and >i28 literal.
+    let unary_site = Instruction::VCall(Box::new(VCallInsn {
+        dst: 1,
+        obj: 0,
+        method: "Op".into(),
+        args: Box::new([1]),
+        method_type_args: Box::default(),
+    }));
+    let make_unary_fn = |name: &str, val: i64, op: Instruction| {
+        let mut f = func(name, 2, false, vec![Instruction::ConstI64 { dst: 2, val }, op], Some(3));
+        f.reg_types = Box::from([IrType::Ref, IrType::I64, IrType::I64, IrType::I64]);
+        f
+    };
+    let mut call_unary = func("CallOp", 2, true, vec![unary_site], Some(1));
+    call_unary.reg_types = Box::from([IrType::Ref, IrType::I64]);
+
+    let big_lit: i64 = 1i64 << 40;
+    let module = module_of(vec![
+        make_const_fn("C0.Tag", 1),
+        make_const_fn("C1.Tag", -7),
+        make_const_fn("C2.Tag", 42),
+        make_const_fn("C3.Tag", 0),
+        make_const_fn("C4.Tag", 99),
+        call_const,
+        make_unary_fn("U0.Op", 5, Instruction::Add { dst: 3, a: 1, b: 2 }),
+        make_unary_fn("U1.Op", 3, Instruction::Sub { dst: 3, a: 1, b: 2 }),
+        make_unary_fn("U2.Op", 20, Instruction::Sub { dst: 3, a: 2, b: 1 }),
+        make_unary_fn("U3.Op", 3, Instruction::Mul { dst: 3, a: 1, b: 2 }),
+        make_unary_fn("U4.Op", 0xFF, Instruction::BitXor { dst: 3, a: 1, b: 2 }),
+        make_unary_fn("U5.Op", big_lit, Instruction::Add { dst: 3, a: 1, b: 2 }),
+        call_unary,
+    ]);
+
+    let vm = VmContext::new();
+    let mut cfg = default_config();
+    cfg.threshold = 1;
+    install(&vm, &module, cfg).unwrap();
+    assert!(resolve_id(&vm, 5));
+    assert!(resolve_id(&vm, 12));
+
+    let ids = alloc_type_id_block(11);
+    let make_td = |id, name: &str, method: &str, target: &str| {
+        std::sync::Arc::new(TypeDesc {
+            id: TypeId(id),
+            name: name.into(),
+            class_flags: 0,
+            visibility: 0,
+            base_name: None,
+            fields: Vec::new(),
+            field_index: Default::default(),
+            vtable: vec![(method.into(), target.into())],
+            vtable_index: [(method.into(), 0)].into_iter().collect(),
+            cold: None,
+        })
+    };
+    let const_objs: Vec<Value> = [
+        ("C0", "C0.Tag"),
+        ("C1", "C1.Tag"),
+        ("C2", "C2.Tag"),
+        ("C3", "C3.Tag"),
+        ("C4", "C4.Tag"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, (n, t))| vm.heap().alloc_object(make_td(ids + i as u32, n, "Tag", t), Vec::new(), NativeData::None))
+    .collect();
+
+    let unary_objs: Vec<Value> = [
+        ("U0", "U0.Op"),
+        ("U1", "U1.Op"),
+        ("U2", "U2.Op"),
+        ("U3", "U3.Op"),
+        ("U4", "U4.Op"),
+        ("U5", "U5.Op"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, (n, t))| vm.heap().alloc_object(make_td(ids + 5 + i as u32, n, "Op", t), Vec::new(), NativeData::None))
+    .collect();
+
+    // Warm the 4 inline PIC types (round 1 populates VCallIc, round 2 compiles & installs inline PIC).
+    let expected_const = [1i64, -7, 42, 0, 99];
+    for _ in 0..3 {
+        for (obj, exp) in const_objs[..4].iter().zip(&expected_const[..4]) {
+            let out = call_fn(&vm, &module, &module.functions[5], &[*obj]).unwrap();
+            assert!(matches!(out, ExecOutcome::Returned(Some(Value::I64(v))) if v == *exp));
+        }
+    }
+    // 5th type overflows the 4-slot PIC and falls back cleanly without evicting inline PIC entries.
+    let out_c4 = call_fn(&vm, &module, &module.functions[5], &[const_objs[4]]).unwrap();
+    assert!(matches!(out_c4, ExecOutcome::Returned(Some(Value::I64(99)))));
+
+    let warm_const = dispatch_vcall_slow_hits();
+    for (obj, exp) in const_objs[..4].iter().zip(&expected_const[..4]) {
+        let out = call_fn(&vm, &module, &module.functions[5], &[*obj]).unwrap();
+        assert!(matches!(out, ExecOutcome::Returned(Some(Value::I64(v))) if v == *exp));
+    }
+    assert_eq!(dispatch_vcall_slow_hits(), warm_const);
+
+    let expected_unary = [15i64, 7, 10, 30, 10 ^ 0xFF, 10 + big_lit];
+    for _ in 0..3 {
+        for (obj, exp) in unary_objs[..4].iter().zip(&expected_unary[..4]) {
+            let out = call_fn(&vm, &module, &module.functions[12], &[*obj, Value::I64(10)]).unwrap();
+            assert!(matches!(out, ExecOutcome::Returned(Some(Value::I64(v))) if v == *exp));
+        }
+    }
+    // 5th type (PIC full) and 6th type (>i28 immediate) fall back cleanly.
+    for (obj, exp) in unary_objs[4..].iter().zip(&expected_unary[4..]) {
+        let out = call_fn(&vm, &module, &module.functions[12], &[*obj, Value::I64(10)]).unwrap();
+        assert!(matches!(out, ExecOutcome::Returned(Some(Value::I64(v))) if v == *exp));
+    }
+    let warm_unary = dispatch_vcall_slow_hits();
+    for (obj, exp) in unary_objs[..4].iter().zip(&expected_unary[..4]) {
+        let out = call_fn(&vm, &module, &module.functions[12], &[*obj, Value::I64(10)]).unwrap();
+        assert!(matches!(out, ExecOutcome::Returned(Some(Value::I64(v))) if v == *exp));
+    }
+    assert_eq!(dispatch_vcall_slow_hits(), warm_unary);
+}

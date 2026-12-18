@@ -94,6 +94,7 @@ pub(crate) fn translate_function(
     fb_ctx: &mut FunctionBuilderContext,
     helper_ids: &HelperIds,
     layout: &VmLayout,
+    vcall_leaf_pics: &mut Vec<crate::compiler::VCallLeafPicBox>,
     func: &IrFunction,
     func_id: FuncId,
     entry_mode: EntryMode,
@@ -409,6 +410,7 @@ pub(crate) fn translate_function(
     let hr_field_get = imp_if!(F_FIELD_GET, helper_ids.field_get);
     let hr_field_set = imp_if!(F_FIELD_SET, helper_ids.field_set);
     let hr_vcall = imp_if!(F_VCALL, helper_ids.vcall);
+    let hr_vcall_leaf = imp_if!(F_VCALL, helper_ids.vcall_leaf);
     let hr_vcall_mta = imp_if!(F_VCALL, helper_ids.vcall_mta);
     let hr_is_instance = imp_if!(F_IS_INSTANCE, helper_ids.is_instance);
     let hr_as_cast = imp_if!(F_AS_CAST, helper_ids.as_cast);
@@ -599,6 +601,7 @@ pub(crate) fn translate_function(
             aux_sites,
             strs,
             layout,
+            vcall_leaf_pics,
             barrier,
             promoted: &promoted,
             max_reg: func.max_reg,
@@ -665,6 +668,7 @@ pub(crate) fn translate_function(
             hr_field_get,
             hr_field_set,
             hr_vcall,
+            hr_vcall_leaf,
             hr_vcall_mta,
             hr_is_instance,
             hr_as_cast,

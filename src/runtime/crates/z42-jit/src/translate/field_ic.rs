@@ -259,8 +259,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.switch_to_block(done);
     }
 
+    /// Emit inline monomorphic field-reader and/or 4-slot scalar-leaf PIC for `VCall`.
+    ///
+    /// - 0-arg (`args.len == 0`): checks the monomorphic field reader first (zero extra cost
+    ///   for field getters), then probes the 4-slot `Const` leaf PIC reusing the loaded `tid`.
+    /// - 1-arg (`args.len == 1`): probes the 4-slot unary integer leaf PIC (`Add`/normalized `Sub`
+    ///   on the fast branch, other pure integer ops out-of-line) without entering `jit_vcall`.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn emit_virtual_field_read(
+    pub(super) fn emit_virtual_call_ic(
         &mut self,
         dst: u32,
         obj: u32,
@@ -271,39 +277,396 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         field_reader_entry_ptr: *const c_void,
         linear_offset: u32,
     ) {
-        if !FIELD_IC_SUPPORTED
-            || args.len != 0
-            || mta.len != 0
-            || field_reader_entry_ptr.is_null()
+        if !FIELD_IC_SUPPORTED || mta.len != 0 {
+            return self.emit_vcall_helper(dst, obj, method, args, mta, ic_ptr, linear_offset);
+        }
+        let args_slice = unsafe { args.as_slice() };
+        match args_slice {
+            [] => self.emit_nullary_vcall_ic(
+                dst,
+                obj,
+                method,
+                args,
+                mta,
+                ic_ptr,
+                field_reader_entry_ptr,
+                linear_offset,
+            ),
+            [arg0] => self.emit_unary_vcall_leaf_pic(
+                dst,
+                obj,
+                *arg0,
+                method,
+                args,
+                mta,
+                ic_ptr,
+                linear_offset,
+            ),
+            _ => self.emit_vcall_helper(dst, obj, method, args, mta, ic_ptr, linear_offset),
+        }
+    }
+
+    fn alloc_vcall_leaf_pic(&mut self) -> *const core::sync::atomic::AtomicU64 {
+        use core::sync::atomic::AtomicU64;
+        use z42_abi::scalar::{VCALL_LEAF_PIC_EMPTY, VCALL_LEAF_PIC_SLOTS};
+        let pic = Box::new([const { AtomicU64::new(VCALL_LEAF_PIC_EMPTY) }; VCALL_LEAF_PIC_SLOTS]);
+        let ptr = pic.as_ptr();
+        self.vcall_leaf_pics.push(pic);
+        ptr
+    }
+
+    fn emit_store_i64_dst(&mut self, dst_reg: u32, payload: CValue) {
+        if self.promoted.get(dst_reg as usize).copied().unwrap_or(false) {
+            self.builder.def_var(Variable::from_u32(dst_reg), payload);
+        } else {
+            let dst_addr = reg_addr(self.builder, self.regs_base, dst_reg);
+            store_const_tag(self.builder, dst_addr, TAG_I64, payload);
+        }
+    }
+
+    fn emit_vcall_leaf_pic_probe(
+        &mut self,
+        tid32: CValue,
+        pic_ptr: *const core::sync::atomic::AtomicU64,
+        hit_blk: Block,
+        miss_blk: Block,
+    ) {
+        use z42_abi::scalar::VCALL_LEAF_PIC_SLOTS;
+        let flags = MemFlagsData::trusted();
+        let pic_val = self.builder.ins().iconst(self.ptr, pic_ptr as i64);
+        for slot in 0..VCALL_LEAF_PIC_SLOTS {
+            let w = self
+                .builder
+                .ins()
+                .load(types::I64, flags, pic_val, (slot * 8) as i32);
+            let w_tid = self.builder.ins().ireduce(types::I32, w);
+            let matched = self.builder.ins().icmp(IntCC::Equal, w_tid, tid32);
+            if slot + 1 < VCALL_LEAF_PIC_SLOTS {
+                let next_blk = self.builder.create_block();
+                self.builder.ins().brif(
+                    matched,
+                    hit_blk,
+                    &[BlockArg::Value(w)],
+                    next_blk,
+                    &[],
+                );
+                self.builder.switch_to_block(next_blk);
+            } else {
+                self.builder.ins().brif(
+                    matched,
+                    hit_blk,
+                    &[BlockArg::Value(w)],
+                    miss_blk,
+                    &[],
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_nullary_vcall_ic(
+        &mut self,
+        dst: u32,
+        obj: u32,
+        method: AbiStr,
+        args: AbiU32Span,
+        mta: AbiOpaqueSpan,
+        ic_ptr: *const c_void,
+        field_reader_entry_ptr: *const c_void,
+        linear_offset: u32,
+    ) {
+        let cell = field_prim_kind(self.reg_types, dst, self.layout);
+        let has_field_ic = !field_reader_entry_ptr.is_null() && cell.is_some();
+        let has_const_pic = !ic_ptr.is_null()
+            && self
+                .reg_types
+                .get(dst as usize)
+                .copied()
+                .is_some_and(IrType::is_integer);
+        if !has_field_ic && !has_const_pic {
+            return self.emit_vcall_helper(dst, obj, method, args, mta, ic_ptr, linear_offset);
+        }
+        let pic_ptr = has_const_pic.then(|| self.alloc_vcall_leaf_pic());
+
+        let slow = self.builder.create_block();
+        let done = self.builder.create_block();
+        let flags = MemFlagsData::trusted();
+
+        let obj_addr = reg_addr(self.builder, self.regs_base, obj);
+        let tag = load_tag(self.builder, obj_addr);
+        let is_obj = self
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, TAG_OBJECT as i64);
+        let obj_blk = self.builder.create_block();
+        self.builder.ins().brif(is_obj, obj_blk, &[], slow, &[]);
+        self.builder.switch_to_block(obj_blk);
+
+        let bits = load_payload_i64(self.builder, obj_addr);
+        let hdr = self
+            .builder
+            .ins()
+            .band_imm_s(bits, self.layout.obj_handle_addr_mask as i64);
+        let td = self
+            .builder
+            .ins()
+            .load(types::I64, flags, hdr, self.layout.obj_type_desc_offset);
+        let tid64 = self
+            .builder
+            .ins()
+            .uload32(flags, td, self.layout.obj_type_id_offset);
+
+        if let (true, Some(cell)) = (has_field_ic, cell) {
+            let icp = self
+                .builder
+                .ins()
+                .iconst(self.ptr, field_reader_entry_ptr as i64);
+            let entry_word = self.builder.ins().load(types::I64, flags, icp, 0);
+            let masked = self
+                .builder
+                .ins()
+                .band_imm_s(entry_word, self.layout.field_ic_guard_mask as i64);
+            let tid_hi = self.builder.ins().ishl_imm_u(tid64, 32);
+            let want = self
+                .builder
+                .ins()
+                .bor_imm_u(tid_hi, cell.field_tag as i64);
+            let ok = self.builder.ins().icmp(IntCC::Equal, masked, want);
+            let field_hit = self.builder.create_block();
+            let field_miss = if pic_ptr.is_some() {
+                self.builder.create_block()
+            } else {
+                slow
+            };
+            self.builder
+                .ins()
+                .brif(ok, field_hit, &[], field_miss, &[]);
+
+            self.builder.switch_to_block(field_hit);
+            let shifted = self
+                .builder
+                .ins()
+                .ushr_imm_u(entry_word, self.layout.field_loc_offset_shift as i64);
+            let off = self.builder.ins().band_imm_u(shifted, 0xFFFF);
+            let addr = self.builder.ins().iadd(hdr, off);
+            self.emit_primitive_field_load(cell, addr, dst);
+            self.builder.ins().jump(done, &[]);
+
+            if pic_ptr.is_some() {
+                self.builder.switch_to_block(field_miss);
+            }
+        }
+
+        if let Some(pic_ptr) = pic_ptr {
+            let tid32 = self.builder.ins().ireduce(types::I32, tid64);
+            let hit_blk = self.builder.create_block();
+            self.builder.append_block_param(hit_blk, types::I64);
+            self.emit_vcall_leaf_pic_probe(tid32, pic_ptr, hit_blk, slow);
+
+            self.builder.switch_to_block(hit_blk);
+            let w = self.builder.block_params(hit_blk)[0];
+            let lit = self.builder.ins().sshr_imm_s(w, 36);
+            self.emit_store_i64_dst(dst, lit);
+            self.builder.ins().jump(done, &[]);
+        }
+
+        self.builder.switch_to_block(slow);
+        self.builder.set_cold_block(slow);
+        if let Some(pic_ptr) = pic_ptr {
+            self.emit_vcall_leaf_helper(dst, obj, method, args, ic_ptr, linear_offset, pic_ptr);
+        } else {
+            self.emit_vcall_helper(dst, obj, method, args, mta, ic_ptr, linear_offset);
+        }
+        self.builder.ins().jump(done, &[]);
+        self.builder.switch_to_block(done);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_unary_vcall_leaf_pic(
+        &mut self,
+        dst: u32,
+        obj: u32,
+        arg0: u32,
+        method: AbiStr,
+        args: AbiU32Span,
+        mta: AbiOpaqueSpan,
+        ic_ptr: *const c_void,
+        linear_offset: u32,
+    ) {
+        use z42_abi::scalar::{
+            PIC_OP_ADD, PIC_OP_BIT_AND, PIC_OP_BIT_OR, PIC_OP_BIT_XOR, PIC_OP_MUL,
+            PIC_OP_REVERSE_SUB,
+        };
+        if ic_ptr.is_null()
+            || !self
+                .reg_types
+                .get(dst as usize)
+                .copied()
+                .is_some_and(IrType::is_integer)
+            || !self
+                .reg_types
+                .get(arg0 as usize)
+                .copied()
+                .is_some_and(IrType::is_integer)
         {
             return self.emit_vcall_helper(dst, obj, method, args, mta, ic_ptr, linear_offset);
         }
-        let Some(cell) = field_prim_kind(self.reg_types, dst, self.layout) else {
-            return self.emit_vcall_helper(dst, obj, method, args, mta, ic_ptr, linear_offset);
-        };
-        let fast = cell_block(self.builder);
+
+        let pic_ptr = self.alloc_vcall_leaf_pic();
         let slow = self.builder.create_block();
         let done = self.builder.create_block();
-        emit_guard(
-            self.builder,
-            self.layout,
-            self.ptr,
-            self.regs_base,
-            obj,
-            field_reader_entry_ptr,
-            cell.field_tag,
-            fast,
-            slow,
-        );
-        self.builder.switch_to_block(fast);
-        let hdr = self.builder.block_params(fast)[0];
-        let off = self.builder.block_params(fast)[1];
-        let addr = self.builder.ins().iadd(hdr, off);
-        self.emit_primitive_field_load(cell, addr, dst);
+        let flags = MemFlagsData::trusted();
+
+        let arg_addr = reg_addr(self.builder, self.regs_base, arg0);
+        let arg_tag = load_tag(self.builder, arg_addr);
+        let is_i64 = self
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, arg_tag, TAG_I64 as i64);
+        let arg_ok = self.builder.create_block();
+        self.builder.ins().brif(is_i64, arg_ok, &[], slow, &[]);
+        self.builder.switch_to_block(arg_ok);
+        let x = load_payload_i64(self.builder, arg_addr);
+
+        let obj_addr = reg_addr(self.builder, self.regs_base, obj);
+        let obj_tag = load_tag(self.builder, obj_addr);
+        let is_obj = self
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, obj_tag, TAG_OBJECT as i64);
+        let obj_ok = self.builder.create_block();
+        self.builder.ins().brif(is_obj, obj_ok, &[], slow, &[]);
+        self.builder.switch_to_block(obj_ok);
+
+        let bits = load_payload_i64(self.builder, obj_addr);
+        let hdr = self
+            .builder
+            .ins()
+            .band_imm_s(bits, self.layout.obj_handle_addr_mask as i64);
+        let td = self
+            .builder
+            .ins()
+            .load(types::I64, flags, hdr, self.layout.obj_type_desc_offset);
+        let tid32 = self
+            .builder
+            .ins()
+            .load(types::I32, flags, td, self.layout.obj_type_id_offset);
+
+        let hit_blk = self.builder.create_block();
+        self.builder.append_block_param(hit_blk, types::I64);
+        self.emit_vcall_leaf_pic_probe(tid32, pic_ptr, hit_blk, slow);
+
+        self.builder.switch_to_block(hit_blk);
+        let w = self.builder.block_params(hit_blk)[0];
+        let lit = self.builder.ins().sshr_imm_s(w, 36);
+        let op_shifted = self.builder.ins().ushr_imm_u(w, 32);
+        let op = self.builder.ins().band_imm_u(op_shifted, 0xF);
+        let is_add = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, op, PIC_OP_ADD as i64);
+        let add_blk = self.builder.create_block();
+        let other_blk = self.builder.create_block();
+        let store_blk = self.builder.create_block();
+        self.builder.append_block_param(store_blk, types::I64);
+        self.builder
+            .ins()
+            .brif(is_add, add_blk, &[], other_blk, &[]);
+
+        self.builder.switch_to_block(add_blk);
+        let sum = self.builder.ins().iadd(x, lit);
+        self.builder
+            .ins()
+            .jump(store_blk, &[BlockArg::Value(sum)]);
+
+        self.builder.switch_to_block(other_blk);
+        self.builder.set_cold_block(other_blk);
+        let is_rsub = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, op, PIC_OP_REVERSE_SUB as i64);
+        let rsub_blk = self.builder.create_block();
+        let chk_mul = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(is_rsub, rsub_blk, &[], chk_mul, &[]);
+        self.builder.switch_to_block(rsub_blk);
+        let rsub_v = self.builder.ins().isub(lit, x);
+        self.builder
+            .ins()
+            .jump(store_blk, &[BlockArg::Value(rsub_v)]);
+
+        self.builder.switch_to_block(chk_mul);
+        let is_mul = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, op, PIC_OP_MUL as i64);
+        let mul_blk = self.builder.create_block();
+        let chk_and = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(is_mul, mul_blk, &[], chk_and, &[]);
+        self.builder.switch_to_block(mul_blk);
+        let mul_v = self.builder.ins().imul(x, lit);
+        self.builder
+            .ins()
+            .jump(store_blk, &[BlockArg::Value(mul_v)]);
+
+        self.builder.switch_to_block(chk_and);
+        let is_and = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, op, PIC_OP_BIT_AND as i64);
+        let and_blk = self.builder.create_block();
+        let chk_or = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(is_and, and_blk, &[], chk_or, &[]);
+        self.builder.switch_to_block(and_blk);
+        let and_v = self.builder.ins().band(x, lit);
+        self.builder
+            .ins()
+            .jump(store_blk, &[BlockArg::Value(and_v)]);
+
+        self.builder.switch_to_block(chk_or);
+        let is_or = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, op, PIC_OP_BIT_OR as i64);
+        let or_blk = self.builder.create_block();
+        let chk_xor = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(is_or, or_blk, &[], chk_xor, &[]);
+        self.builder.switch_to_block(or_blk);
+        let or_v = self.builder.ins().bor(x, lit);
+        self.builder
+            .ins()
+            .jump(store_blk, &[BlockArg::Value(or_v)]);
+
+        self.builder.switch_to_block(chk_xor);
+        let is_xor = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, op, PIC_OP_BIT_XOR as i64);
+        let xor_blk = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(is_xor, xor_blk, &[], slow, &[]);
+        self.builder.switch_to_block(xor_blk);
+        let xor_v = self.builder.ins().bxor(x, lit);
+        self.builder
+            .ins()
+            .jump(store_blk, &[BlockArg::Value(xor_v)]);
+
+        self.builder.switch_to_block(store_blk);
+        let res = self.builder.block_params(store_blk)[0];
+        self.emit_store_i64_dst(dst, res);
         self.builder.ins().jump(done, &[]);
 
         self.builder.switch_to_block(slow);
-        self.emit_vcall_helper(dst, obj, method, args, mta, ic_ptr, linear_offset);
+        self.builder.set_cold_block(slow);
+        self.emit_vcall_leaf_helper(dst, obj, method, args, ic_ptr, linear_offset, pic_ptr);
         self.builder.ins().jump(done, &[]);
         self.builder.switch_to_block(done);
     }

@@ -242,6 +242,28 @@ impl VmLayout {
     }
 }
 
+/// Read the runtime `TypeId` from a live heap `Object` value without crossing Core FFI.
+///
+/// # Safety
+/// `obj` must be a live VM value whose handle points into the VM heap matching `layout`.
+#[inline(always)]
+pub unsafe fn object_type_id(layout: &VmLayout, obj: crate::types::AbiValue) -> Option<u32> {
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, obj);
+        None
+    }
+    #[cfg(target_pointer_width = "64")]
+    {
+        if obj.tag != crate::types::value_tag::OBJECT {
+            return None;
+        }
+        let hdr = (obj.payload & layout.obj_handle_addr_mask) as *const u8;
+        let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
+        Some(unsafe { *(td.offset(layout.obj_type_id_offset as isize).cast::<u32>()) })
+    }
+}
+
 /// Inline polymorphic `VCallIc` lookup for heap `Object` and `BoxedStruct` receivers.
 ///
 /// Matches Core's `metadata::dispatch::vcall::vcall_ic_hit` + `receiver_type_id` exactly:
@@ -269,10 +291,8 @@ pub unsafe fn try_inline_vcall_ic(
         if ic_ptr.is_null() {
             return None;
         }
-        let tid = if obj.tag == value_tag::OBJECT {
-            let hdr = (obj.payload & layout.obj_handle_addr_mask) as *const u8;
-            let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
-            unsafe { *(td.offset(layout.obj_type_id_offset as isize).cast::<u32>()) }
+        let tid = if let Some(tid) = unsafe { object_type_id(layout, obj) } {
+            tid
         } else if obj.tag == value_tag::BOXED_STRUCT {
             let hdr = (obj.payload & layout.obj_handle_addr_mask) as *const u8;
             let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
