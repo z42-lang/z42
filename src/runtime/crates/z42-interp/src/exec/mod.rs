@@ -2,6 +2,7 @@
 
 mod fast_mem;
 mod instr;
+pub(crate) mod scalar;
 
 use z42_abi::component::ComponentStatus;
 use z42_abi::ir::{IrTerm, IR_METHOD_FLAG_SRET};
@@ -396,12 +397,12 @@ unsafe fn execute_blocks<const DEBUG: bool>(
 
     loop {
         if !DEBUG && start_instr == 0 {
-            if let Some(program) = &plan.integer {
-                while let Some(target) = program.run_block(block_idx, frame, &mut start_instr) {
-                    if let Some(outcome) = unsafe {
-                        take_branch::<false>(engine, thread, plan, frame, &mut block_idx, target)
-                    } {
-                        return outcome;
+            if let Some(code) = &plan.program {
+                while let Some(target) = code.advance(block_idx, frame, &mut start_instr) {
+                    if let Some(out) =
+                        unsafe { take_branch::<false>(engine, thread, plan, frame, &mut block_idx, target) }
+                    {
+                        return out;
                     }
                 }
             }

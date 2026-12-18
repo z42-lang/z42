@@ -8,7 +8,6 @@
 pub mod component;
 mod exec;
 pub mod fusion;
-mod integer;
 mod runtime;
 mod scalar_return;
 

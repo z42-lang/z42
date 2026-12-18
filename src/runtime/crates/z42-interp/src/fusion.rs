@@ -176,7 +176,7 @@ fn is_u64(reg_types: &[IrType], r: u32) -> bool {
 }
 
 #[inline(always)]
-fn as_cmp(ins: &IrInsn) -> Option<(CmpOp, u32, u32, u32)> {
+pub(crate) fn as_cmp(ins: &IrInsn) -> Option<(CmpOp, u32, u32, u32)> {
     match *ins {
         IrInsn::Lt { dst, a, b } => Some((CmpOp::Lt, dst, a, b)),
         IrInsn::Le { dst, a, b } => Some((CmpOp::Le, dst, a, b)),
