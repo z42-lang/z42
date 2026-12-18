@@ -19,11 +19,16 @@ internal abstract class SelectArmNode {
     internal abstract object ArmMonitor();
     internal abstract bool   TryClaim(Selector waiting);
     internal virtual bool    IsSend() { return false; }
-    internal virtual void    BeginRecvWait(Selector owner) {}
-    internal virtual void    EndRecvWait() {}
 }
 
-internal sealed class RecvArmNode<T> : SelectArmNode {
+// 会合接收分支复用已有节点，按注册顺序串联。禁用只影响本轮登记，不改变链表。
+internal abstract class SelectRecvNode : SelectArmNode {
+    internal SelectRecvNode Next;
+    internal abstract void BeginRecvWait(Selector owner);
+    internal abstract void EndRecvWait();
+}
+
+internal sealed class RecvArmNode<T> : SelectRecvNode {
     private readonly SelectRecv<T> _arm;
     internal RecvArmNode(SelectRecv<T> arm) { this._arm = arm; }
     internal override object ArmMonitor()    { return this._arm.ArmMonitor(); }
@@ -100,7 +105,7 @@ public sealed class SelectRecv<T> {
 
     internal void BeginRecvWait(Selector owner) {
         if (!this._enabled) { return; }
-        if (this._group == null && this._ch.Capacity() == 0) {
+        if (this._group == null) {
             this._group = owner.GroupFor(this._ch.MonitorHandle);
             this._group.Receivers++;
         }
@@ -216,6 +221,8 @@ public sealed class SelectTimer {
 public sealed class Selector {
     private readonly List<SelectArmNode> _arms;
     private List<SelectTimer> _timers;
+    private SelectRecvNode _firstRecv;
+    private SelectRecvNode _lastRecv;
     private SelectRendezvous _firstGroup;
     private Dictionary<int, SelectRendezvous> _groups;
     private object[] _mons;
@@ -236,8 +243,13 @@ public sealed class Selector {
         SelectRecv<T> arm = new SelectRecv<T>(id, ch);
         // 经基类型局部变量中转：直接传 `new RecvArmNode<T>(...)` 会触发编译器把方法级 `T`
         // 与 `List<T>.Add` 的类级 `T` 混淆（同名型参，E0402）。
-        SelectArmNode node = new RecvArmNode<T>(arm);
+        SelectRecvNode node = new RecvArmNode<T>(arm);
         this._arms.Add(node);
+        if (ch.Capacity() == 0) {
+            if (this._lastRecv == null) { this._firstRecv = node; }
+            else { this._lastRecv.Next = node; }
+            this._lastRecv = node;
+        }
         return arm;
     }
 
@@ -294,8 +306,12 @@ public sealed class Selector {
                 this._mons = new object[n];
                 this._epochs = new long[n];
             }
-            this._beginRecvWaits(n);
+            SelectRecvNode next = this._firstRecv;
             try {
+                while (next != null) {
+                    next.BeginRecvWait(this);
+                    next = next.Next;
+                }
                 this._snapshotEpochs(this._mons, this._epochs, n);
                 hit = this._tryClaimFair(n, this);
                 if (hit >= 0) {
@@ -304,35 +320,25 @@ public sealed class Selector {
                 long earliestTimer = this._earliestTimerDeadline();
                 Selector._waitSignals(this._mons, this._epochs, earliestTimer);
             } finally {
-                this._endRecvWaits(n);
+                // 登记中途抛错时，只撤销已经完成登记的前缀。
+                SelectRecvNode node = this._firstRecv;
+                while (node != next) {
+                    node.EndRecvWait();
+                    node = node.Next;
+                }
             }
-        }
-    }
-
-    private void _beginRecvWaits(int n) {
-        int i = 0;
-        while (i < n) {
-            this._arms[i].BeginRecvWait(this);
-            i = i + 1;
-        }
-    }
-
-    private void _endRecvWaits(int n) {
-        int i = 0;
-        while (i < n) {
-            this._arms[i].EndRecvWait();
-            i = i + 1;
         }
     }
 
     private void _snapshotEpochs(object[] mons, long[] epochs, int n) {
         int i = 0;
         while (i < n) {
-            object m = this._arms[i].ArmMonitor();
+            SelectArmNode arm = this._arms[i];
+            object m = arm.ArmMonitor();
             mons[i]   = m;
             // 快照最高位标记发送方向；同一通道的收发分支独立订阅。
             long epoch = m != null ? Monitor.SignalEpoch(m) & 0x7FFFFFFFFFFFFFFFL : 0L;
-            epochs[i] = this._arms[i].IsSend() ? epoch | 0x8000000000000000L : epoch;
+            epochs[i] = arm.IsSend() ? epoch | 0x8000000000000000L : epoch;
             i = i + 1;
         }
     }

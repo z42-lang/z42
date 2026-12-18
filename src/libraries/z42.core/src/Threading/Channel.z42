@@ -254,7 +254,6 @@ public class Channel<T> {
     internal object MonitorHandle => this._mon;
 
     internal void BeginSelectRecvWait() {
-        if (this._cap != 0) { return; }
         Monitor.Enter(this._mon);
         try {
             this._recvWaiting = this._recvWaiting + 1;
@@ -264,7 +263,6 @@ public class Channel<T> {
     }
 
     internal void EndSelectRecvWait() {
-        if (this._cap != 0) { return; }
         Monitor.Enter(this._mon);
         try {
             this._recvWaiting = this._recvWaiting - 1;

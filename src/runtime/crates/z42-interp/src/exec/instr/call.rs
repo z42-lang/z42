@@ -314,6 +314,14 @@ pub(super) unsafe fn exec_call<const DEBUG: bool>(
 
     // Keep resolution, barriers and tiering ahead of fusion. The caller owns
     // the roots and polls the normal Call safepoint on Continue.
+    if !DEBUG && effective_mta.len == 0 {
+        if let Some(ret) = target_plan.scalar_return.as_deref() {
+            if let Some(value) = ret.evaluate(frame.regs(), args_slice) {
+                frame.set(dst, value);
+                return StepResult::Continue;
+            }
+        }
+    }
     if let Some(site) = target_plan.append.as_deref() {
         if !DEBUG && effective_mta.len == 0
             && unsafe {
