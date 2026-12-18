@@ -93,14 +93,7 @@ public partial class List<T> : IEnumerable<T> {
 
     /// 返回长度为 Count 的新数组快照（改它不影响原列表）。
     public T[] ToArray() {
-        T[] result = new T[this._count];
-        Array.Copy(this.items, result, this._count);
-        return result;
-    }
-
-    // 目标数组的元素布局由调用方确定，逐项校验后写入。
-    internal void CopyToChecked(Array destination) {
-        for (int i = 0; i < this._count; i++) { destination.SetValue(this.items[i], i); }
+        return (T[])Array.Snapshot(this.items, 0, this._count);
     }
 
     /// 在 `[0, Count]` 内的 `index` 处插入，其后元素右移；越界抛 ArgumentOutOfRangeException。

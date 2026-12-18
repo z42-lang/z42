@@ -74,3 +74,21 @@ void test_stack_toarray_top_first() {
     Assert.Equal(1, a[2]);
     Assert.Equal(3, s.Count());          // non-destructive
 }
+
+[Test]
+void test_stack_snapshot_after_partial_grow_and_reuse() {
+    var s = new Stack<string>();
+    s.Grow();
+    s.Push("a");
+    s.Push("b");
+    s.Grow();
+    Assert.Equal("b", s.Pop());
+    s.Push("c");
+    var saved = s.ToArray();
+    s.Clear();
+    Assert.Equal(0, s.ToArray().Length);
+    s.Push("d");
+    Assert.Equal("d", s.Peek());
+    Assert.Equal("c", saved[0]);
+    Assert.Equal("a", saved[1]);
+}

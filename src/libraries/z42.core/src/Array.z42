@@ -55,6 +55,12 @@ public sealed class Array {
     [Native("__array_copy")]
     public static extern void CopyRange(Array source, int sourceIndex, Array destination, int destinationIndex, int length);
 
+    /// 从 start 开始按环形顺序复制 length 个元素到新数组，最多绕回一次。
+    ///
+    /// start 在 [0, source.Length] 内，length 不超过源数组长度。
+    [Native("__array_snapshot")]
+    public static extern Array Snapshot(Array source, int start, int length);
+
     [Native("__array_try_clear_range")]
     private static extern bool TryClearRange(Array array, int index, int length);
 

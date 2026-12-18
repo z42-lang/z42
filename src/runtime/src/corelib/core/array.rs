@@ -181,6 +181,61 @@ pub(crate) mod typed {
         Ok(())
     }
 
+    #[builtin(name = "__array_snapshot")]
+    pub(crate) fn snapshot(ctx: &VmContext, src: ArrRef, start: i64, length: i64) -> Result<Value, BuiltinError> {
+        let start = non_negative("__array_snapshot", "start", start)?;
+        let n = non_negative("__array_snapshot", "length", length)?;
+        let source = src.borrow();
+        let len = source.len();
+        if start > len || n > len {
+            return Err(BuiltinError::ArgumentOutOfRange(format!(
+                "Array.Snapshot: start {start}, length {n}, array length {len}")));
+        }
+        let first = n.min(len - start);
+        let heap = ctx.heap();
+        let oom = || BuiltinError::Exception {
+            class: "Std.OutOfMemoryException",
+            message: format!("Array.Snapshot: failed to allocate {n} elements"),
+        };
+        // Erased generic buffers retain their nominal element type and boxed values.
+        // Only materialize the storage descriptor when exporting the array.
+        if source.mode() == crate::object::ArrayMode::Mixed {
+            let name = format!("$union.{}", &*source.element_type());
+            if let Some(layout) = ctx.loader().resolve_type(&name).and_then(|td| td.struct_layout())
+                .filter(|layout| layout.union_layout.is_some())
+            {
+                let elem = crate::object::ElemType::intern(&name);
+                let result = ArrayObject::alloc_struct(heap, elem, n, layout.clone());
+                let Value::Array(dst) = &result else { return Err(oom()) };
+                let _root = heap.pin_all([result.clone()]);
+                // Boxes and inline arrays share the encoded heap representation. Take
+                // a complete image under the source lock, then publish it separately.
+                let mut bytes = smallvec::SmallVec::<[u8; 64]>::from_elem(0, layout.size);
+                for i in 0..n {
+                    let value = source.get_boxed(if i < first { start + i } else { i - first });
+                    let boxed = match value {
+                        Value::Null => continue,
+                        Value::BoxedStruct(b) if *b.type_desc().name == *elem
+                            && b.type_desc().struct_layout_ref().is_some_and(|sl|
+                                std::ptr::eq(sl, layout.as_ref()) || sl == layout.as_ref()) => b,
+                        _ => return Err(BuiltinError::InvalidCast(format!("Array.Snapshot: expected {name}"))),
+                    };
+                    crate::object::value::union_blob::read(&boxed.borrow().cells(), 0, &mut bytes)
+                        .and_then(|()| dst.borrow().write_inline_union_encoded(i, &bytes))
+                        .map_err(|e| BuiltinError::Internal(e.to_string()))?;
+                }
+                if layout.ref_count() != 0 { crate::object::barrier_array_range(heap, dst, 0, n); }
+                return Ok(result);
+            }
+        }
+        let result = heap.alloc_array_with(source.desc(), n, source.struct_layout(), &mut |dst| {
+            if first > 0 { dst.copy_elems_from(source, start, 0, first); }
+            if first < n { dst.copy_elems_from(source, 0, first, n - first); }
+        });
+        if matches!(result, Value::Null) { return Err(oom()); }
+        Ok(result)
+    }
+
     #[builtin(name = "__array_try_clear_range")]
     pub(crate) fn try_clear_range(array: &Value, index: i64, length: i64) -> Result<bool, BuiltinError> {
         let Value::Array(array) = array else { return Ok(false) };

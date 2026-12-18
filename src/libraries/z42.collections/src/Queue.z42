@@ -75,19 +75,7 @@ public class Queue<T> : IBasicCollection<T> {
 
     /// 快照数组，队首在前（FIFO 顺序）；不消耗队列。
     public T[] ToArray() {
-        T[] result = new T[this.count];
-        this.CopyToStart(result);
-        return result;
-    }
-
-    // 目标数组的元素布局由调用方确定，逐项校验后写入。
-    internal void CopyToChecked(Array destination) {
-        int src = this.head;
-        for (int i = 0; i < this.count; i++) {
-            destination.SetValue(this.items[src], i);
-            src++;
-            if (src == this.capacity) { src = 0; }
-        }
+        return (T[])Array.Snapshot(this.items, this.head, this.count);
     }
 
     /// 扩容容量（容量管理入口，正常使用无需调用）。

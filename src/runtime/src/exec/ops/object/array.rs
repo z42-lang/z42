@@ -89,6 +89,12 @@ pub fn array_set(ctx: &VmContext, arr: &Value, idx: &Value, v: &Value) -> OpResu
             let a = rc.borrow();
             let i = checked_index(ArrayOp::Set, idx, a.len())?;
             if let Some(layout) = a.inline_union_layout() {
+                if matches!(v, Value::Null) {
+                    return Ok(a.clear_struct_range(i, 1)?);
+                }
+                if matches!(v, Value::BoxedStruct(_)) {
+                    return Ok(crate::object::try_store_array_element(ctx.heap(), rc, i, v)?);
+                }
                 write_inline_union(ctx, a, i, v, layout)?;
                 if layout.ref_count() != 0 {
                     crate::object::barrier_array_range(ctx.heap(), rc, i, 1);

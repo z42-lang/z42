@@ -23,7 +23,8 @@ namespace Std.Collections;
 public class Stack<T> : IBasicCollection<T> {
     // 底层用 T[] 存储，指数扩容保证摊还 O(1) Push/Pop。
     T[] items;
-    int count;
+    // 有效区间 [top, capacity) 已按出栈顺序排列，快照和扩容都可以整段搬运。
+    int top;
     int capacity;
     bool clearSlots;
 
@@ -31,20 +32,20 @@ public class Stack<T> : IBasicCollection<T> {
     public Stack() {
         this.capacity = 4;
         this.items = new T[4];
-        this.count = 0;
+        this.top = this.capacity;
         this.clearSlots = Array.MayContainReferences(this.items);
     }
 
     /// 返回元素个数（方法，不是字段）。
-    public int Count() { return this.count; }
+    public int Count() { return this.capacity - this.top; }
     /// 是否为空。
-    public bool IsEmpty() { return this.count == 0; }
+    public bool IsEmpty() { return this.top == this.capacity; }
 
     /// 压栈。
     public void Push(T item) {
-        if (this.count == this.capacity) this.Grow();
-        this.items[this.count] = item;
-        this.count = this.count + 1;
+        if (this.top == 0) this.Grow();
+        this.top = this.top - 1;
+        this.items[this.top] = item;
     }
 
     /// IBasicCollection 契约的统一插入入口，委托给 Push。
@@ -52,56 +53,41 @@ public class Stack<T> : IBasicCollection<T> {
 
     /// 弹出并返回栈顶；空栈抛 Exception。
     public T Pop() {
-        if (this.count == 0) {
+        if (this.top == this.capacity) {
             throw new Exception("Stack.Pop: stack is empty");
         }
-        this.count = this.count - 1;
-        T item = this.items[this.count];
-        if (this.clearSlots) this.items[this.count] = default(T);
+        T item = this.items[this.top];
+        if (this.clearSlots) this.items[this.top] = default(T);
+        this.top = this.top + 1;
         return item;
     }
 
     /// 只看栈顶不弹出；空栈抛 Exception。
     public T Peek() {
-        if (this.count == 0) {
+        if (this.top == this.capacity) {
             throw new Exception("Stack.Peek: stack is empty");
         }
-        return this.items[this.count - 1];
+        return this.items[this.top];
     }
 
     /// 清空并释放元素引用，保留容量；幂等，O(n)。
     public void Clear() {
-        if (this.clearSlots) {
-            int i = 0;
-            while (i < this.count) {
-                this.items[i] = default(T);
-                i = i + 1;
-            }
-        }
-        this.count = 0;
+        if (this.clearSlots) { Array.Clear<T>(this.items, this.top, this.capacity - this.top); }
+        this.top = this.capacity;
     }
 
     /// 快照数组，栈顶在前（LIFO 顺序）；不改动栈本身。
     public T[] ToArray() {
-        T[] result = new T[this.count];
-        int i = 0;
-        while (i < this.count) {
-            result[i] = this.items[this.count - 1 - i];
-            i = i + 1;
-        }
-        return result;
-    }
-
-    // 目标数组的元素布局由调用方确定，逐项校验后写入。
-    internal void CopyToChecked(Array destination) {
-        for (int i = 0; i < this.count; i++) { destination.SetValue(this.items[this.count - 1 - i], i); }
+        return (T[])Array.Snapshot(this.items, this.top, this.capacity - this.top);
     }
 
     /// 扩容容量（容量管理入口，正常使用无需调用）。
     public void Grow() {
         int newCap = this.capacity * 2;
         T[] bigger = new T[newCap];
-        Array.Copy(this.items, bigger, this.count);
+        int count = this.capacity - this.top;
+        Array.CopyRange(this.items, this.top, bigger, newCap - count, count);
+        this.top = newCap - count;
         this.items = bigger;
         this.capacity = newCap;
     }
