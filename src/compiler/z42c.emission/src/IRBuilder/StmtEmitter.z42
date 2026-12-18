@@ -52,19 +52,22 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
                 }
                 return d;
             }
-            // 镜像 C# WriteBackName：locals 是函数级平表，同名变量（兄弟作用域重声明，
-            // 如大 if-else 各分支 `XxxInstr i = ins as ...`）复用首次分配的寄存器，不新分配
-            // → 寄存器数不随分支膨胀（否则 REGT 多出大量条目，z42c.ir WriteInstr 实证 +73B）。
+            // 局部变量后续可能接收不同的值。整数槽按声明类型选择位宽和符号性，
+            // 避免 ulong x = 0 沿用字面量的 I32 标签，导致右移或比较走有符号路径。
+            int tag = r.Type;
+            if (StmtEmitter._integerTag(tag)) {
+                int declared = this._fe._ctx.ToIrType(type);
+                if (StmtEmitter._integerTag(declared)) { tag = declared; }
+            }
+            // 兄弟作用域的同名变量仅在整数标签兼容时复用槽位。
             TypedReg existing = this._fe._ctx.Locals.Get(v.Name) as TypedReg;
-            if (this._fe._ctx.IsReservedValueSlot(existing)) { existing = null; }
+            if (existing != null && existing.Type != tag
+                && (StmtEmitter._integerTag(existing.Type) || StmtEmitter._integerTag(tag))) { existing = null; }
             TypedReg dst;
-            if (existing != null) {
+            if (existing != null && !this._fe._ctx.IsReservedValueSlot(existing)) {
                 dst = existing;
             } else {
-                // 镜像 C# WriteBackName：var 专用寄存器 tag = init 表达式寄存器类型（r.Type），
-                // 非声明类型。差异仅在 init 为 Unknown（cast 链）而声明类型具体时显现（如
-                // `string s = (x as T).Name()` → C# Unknown / 声明类型 str）。
-                dst = this._fe._ctx.Alloc(r.Type);
+                dst = this._fe._ctx.Alloc(tag);
                 this._fe._ctx.Locals.Put(v.Name, dst);
             }
             if (dst.Id != r.Id) { this._fe._ctx.Emit(new CopyInstr(dst, r)); }
@@ -73,6 +76,10 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
             this._fe._ctx.Locals.Put(v.Name, this._fe._expr._emitConcreteDefault(v.VarType));
         }
         return d;
+    }
+
+    private static bool _integerTag(int tag) {
+        return tag >= IrType.I8 && tag <= IrType.U64;
     }
 
     private void _emitWideUnionLocal(BoundVarDeclStmt decl, Z42Type type, UnionStorageLayout layout) {

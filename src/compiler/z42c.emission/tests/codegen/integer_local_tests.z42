@@ -1,0 +1,12 @@
+namespace IntegerLocalTests;
+
+using Std.Harness;
+using Z42.Emission;
+using Z42.Optimization;
+
+[Test]
+void test_copy_propagation_keeps_declared_integer_width() {
+    string source = "long F(int n) { long total = 0; while (n > 0) { total = total + n; n--; } return total; }";
+    Assert.Contains("add i64", IrDump.DumpFuncOpt(source, "F", Opt.CopyProp));
+    Assert.Contains("add i64", IrDump.DumpFuncOpt(source, "F", Opt.All));
+}
