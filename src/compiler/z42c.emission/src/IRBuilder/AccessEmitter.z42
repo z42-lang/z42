@@ -202,7 +202,9 @@ public sealed partial class AccessEmitter {
         if (m.MemberName == "Length" && (m.Target.Type() is Z42ArrayType)) {
             TypedReg arr0 = this._ee.Emit(m.Target);
             TypedReg dst0 = this._ctx.Alloc(this._ctx.ToIrType(m.Type()));
-            this._ctx.Emit(new FieldGetInstr(dst0, arr0, "Length"));
+            var length = new FieldGetInstr(dst0, arr0, "Length");
+            length.IsArrayLength = true;
+            this._ctx.Emit(length);
             return dst0;
         }
         // add-struct-value-semantics（nested-fields）：blob 值 struct 字段读（含嵌套 line.a.x）——先于
