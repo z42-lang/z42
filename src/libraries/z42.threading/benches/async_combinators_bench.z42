@@ -84,6 +84,18 @@ void channel_try_send_recv_256(Bencher b) {
 }
 
 [Benchmark]
+void selector_poll_unarmed_64(Bencher b) {
+    var ch = new Channel<int>(1);
+    var sel = new Selector();
+    for (int i = 0; i < 64; i++) { sel.Send(ch); }
+    b.iter(() => {
+        int sum = 0;
+        for (int i = 0; i < 128; i++) { sum += sel.TryWait(); }
+        GC.KeepAlive(sum);
+    });
+}
+
+[Benchmark]
 void selector_fast_path_64(Bencher b) {
     var ch = new Channel<long>(64);
     b.iter(() => {

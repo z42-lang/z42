@@ -1,17 +1,12 @@
 # 超级指令融合（super-instruction fusion）
 
-> 代码：`crates/z42-interp/src/lib.rs`（识别规则和缓存形态）、`interp/ops/mod.rs`（`eval_cmp` 共享原语）、
-> `interp/run/mod.rs`（exec 循环消费）、`interp/frame/mod.rs`（帧预分配）、`z42-zpkg/src/ir/function.rs`
-> （静态 `Function::reg_file_len` / `Instruction::written_reg`）、`metadata/function.rs`（`Function.fused_tails` 缓存）、
-> `loader/package/indices.rs`（`build_block_indices_with_fusion` 准备融合计划）。
+> 代码位于 `src/runtime/crates/z42-interp/src/`。融合规则见 `fusion.rs`，函数计划见
+> `runtime/mod.rs`，预解码和执行见 `exec/scalar.rs`、`exec/mod.rs`。
 
 ## 为什么
 
-解释器每条 IR 指令付一次 dispatch（`exec_instr` 大 match → helper）。循环条件是最热的形态：
-每轮 `cmp %t, %i, %n`（算 bool 存 `%t`）+ `BrCond %t`（读回 `%t` 再分支）——**两次 dispatch +
-一次 bool 存·读往返**。JIT 早已把 `BrCond` 特化（读 bool payload + cranelift `brif`），**解释器没有**。
-
-**超级指令**：把一个 block 的**尾部模式**识别成一条融合步，一次执行掉，省下 dispatch。
+解释器每执行一条 IR 指令都需要分发一次。若基本块的最后一条指令已经能确定下一块，
+就可以在写回结果后直接转移控制，省掉终结子的独立分发。规则同时适用于前向跳转和回边。
 
 ## 基本块入口的标量指令
 
@@ -20,58 +15,38 @@
 直线代码与分支使用同一套规则，无需判断是否存在循环。比较与条件跳转可以共用一次分发，
 比较结果仍写入目标寄存器。跳转经过原有的安全点和 OSR 检查。
 
+当标量前缀覆盖整个块且最后一条是二元运算时，预解码器把已解析的无条件跳转目标
+存入该运算的指令槽。先读取操作数，再写入结果，最后交给 `take_branch` 处理跳转。
+空块保留独立跳转。没有后继跳转的二元运算使用 `u32::MAX` 表示继续分发。
+
+每个槽最多 16 字节。块入口用 32 位索引，二元运算的源寄存器编号和融合比较的寄存器编号、
+分支目标用 16 位索引。所有缩窄转换都检查范围，整数值保持原有精度。
+若二元运算的源编号过大，该处转入通用路径。若块入口或融合比较无法编码，整个函数沿用通用路径。
+
 遇到未支持的操作、寄存器读取失败、整数标签不匹配或除数为零时，解释器从该条 IR 开始执行块内剩余部分。
 已完成的写入不会重放。调试执行和从块中途恢复直接使用原有路径。预解码表只在解释器内使用，
 不改变字节码格式。实现见 `z42-interp/src/exec/scalar.rs` 和 `z42-interp/src/exec/mod.rs`。
 
-## 框架（可扩展——"处理流程框架，便于后续补充"）
+## 通用路径的块尾融合
 
-```
-crates/z42-interp/src/lib.rs
-├── enum SuperInsn        // 融合形态，一个 pattern 一个 variant
-│     ├── CmpBr { op,a,b,dst,t_blk,f_blk,typed,unsigned }   // cmp + BrCond
-│     └── AddBr { dst,a,b,target }                          // 整型 add + Br
-├── plan_tails             // 按块生成计划，未解析目标的块保留空位
-├── dispatch_range         // 根据起点和调试模式选择原始指令区间与融合尾
-└── SuperInsn::recognize(block, targets, reg_types, typing_enabled) -> Option<SuperInsn>
+解释器准备函数时，`plan_ir_tails_with` 按块识别 `CmpBr` 和 `AddBr`。
+预解码和标量返回分析共用这份计划。若所有块都未命中，准备完成后释放空表，
+执行时通过 `get(block_idx)` 将缺失的表项视为未融合。
 
-loader/package/indices.rs
-└── compute_fused_tails(blocks, branch_targets, reg_types, fusion_inputs) -> Vec<Option<SuperInsn>>   // load 期一次性识别
-```
+普通入口和异步恢复共用 `execute_blocks`。从块内恢复时，通用路径只执行恢复点之后尚未完成的部分。
+若起点已到终结子，跳过整条融合指令，只执行终结子。调试模式逐条执行原始 IR。
 
-比较操作符 `CmpOp` 由 `z42-zpkg::ir` 定义，供解释器计划和运行时标量操作共用。配置读取、诊断输出和缓存归运行时。
+## CmpBr
 
-- **识别一次，热路径零成本**：`compute_fused_tails` 在 load 期（`loader/package/indices.rs`，紧挨 `branch_targets`
-  之后）算好，存进 `Function.fused_tails`（运行期缓存，**无 zbc/格式影响**）。exec
-  循环只读 `fused_tails[block_idx]`（O(1)），不做 per-iteration 识别。
-- **加新规则** = ① 加一个 `SuperInsn` variant；② `recognize` 加一条 arm；③ 后端加一个 handler。
-  框架、缓存、load 接线都不动。候选：`load+arith`、`arith+store`、`cmp+cmp&&` 等。
-
-## 后端 + 共享
-
-普通入口和异步恢复共用 Core 的 `execute_block`。`z42-interp::dispatch_range` 只读取基本块和加载期计划。
-从块首进入且未启用调试探针时，融合尾可以接管最后一条指令。调试模式逐条执行。
-从块内恢复时按原始下标执行剩余指令，起点已到块尾时只执行终结子，避免重复写寄存器。
-跳到下一个块后重新按块首规则选择。探针、异常定位和寄存器读写仍由 Core 处理。
-
-- **解释器**：exec 循环里，若 `fused_tails[block_idx]` 命中 `CmpBr`，执行 block
-  的**前 n-1 条**指令，然后跑融合步——经**共享原语 `ops::eval_cmp`**（同一个函数也被独立的
-  `Lt`/`Le`/…/`Eq`/`Ne` handler 调用，比较逻辑只有一处）算 bool、分支，**保留回边 safepoint + OSR
-  交接**（与 `BrCond` 终结子逐一对齐）。跳过一次指令 dispatch + bool 重读。
-- **JIT**：使用 `jit/translate/term.rs` 的 `BrCond` 原生特化。融合识别属于解释器，识别结果保存在每 VM 链接函数的侧表中；静态 metadata 不依赖引擎。
-
-## v1 规则：CmpBr
-
-`cmp %dst, %a, %b`（block 最后一条）+ `BrCond(%dst)` 终结子 → `CmpBr`。融合执行：算比较 → 直接跳
-`t_blk`/`f_blk`。`%dst` 仍写回（安全——任何其它读者不受影响；免去活跃性分析）。
-
-> **未来精化**：`%dst` 若单读（只被这条 BrCond 读，循环条件恒如此）可**跳过 bool 写回**再省一点——
-> 需一次性 per-function reads 扫描（框架已留 `store_dst` 扩展位）。
+当基本块以比较结束且条件跳转直接读取比较结果时，解释器计算布尔值并写回目标寄存器，
+同时用该值选择后继块，省去重复读取。若两个源寄存器都标为整数且启用了类型化融合，
+通用路径会在两个值的标签均为 `I64` 时调用 `eval_cmp_i64`，否则使用 `eval_cmp_val`。
+任一操作数标为 `U64` 时按无符号域比较。
 
 ## 整型 AddBr
 
 循环体末尾常用 `add %i, %i, %one` 更新计数器，再用 `Br` 跳回条件块。只有两个源寄存器的
-`reg_types` 都是整型、分支目标已解析且启用类型化融合时，加载器才生成 `AddBr`。
+`reg_types` 都是整型、分支目标已解析且启用类型化融合时，解释器才生成 `AddBr`。
 解释器先读两个源值，确认都是 `Value::I64` 后用 `wrapping_add` 写回目标寄存器，允许源和目标重叠。
 普通 `Add` 和融合的 `AddBr` 共用加法处理函数。运行时类型不匹配时，直接在原指令位置执行动态加法，保留异常处理和错误位置。
 普通调用和异步恢复共用执行循环，按需读取当前基本块和融合信息。调试和非调试模式各自生成独立的循环。
@@ -80,25 +55,6 @@ loader/package/indices.rs
 从块中间恢复时，首块只执行恢复点开始的原始指令，避免恢复到终结子时重复递增。
 `Z42_FUSION_DEBUG=1` 单列 `AddBr` 计数。`Z42_NO_TYPED_FUSION=1` 禁用 `AddBr` 并保留非类型化
 `CmpBr`，`Z42_NO_FUSION=1` 关闭全部融合。
-
-## CmpBr 类型化维度
-
-融合识别接入编译器 emit 的 `reg_types`（`compute_fused_tails` 收 `&func.reg_types`）：`CmpBr` 的
-两操作数若 `reg_types` 确认为**整型**（`is_integer()`：I8..U64——运行期都存成 `Value::I64`）则置
-`typed: true`，interp 用 `ops::eval_cmp_i64` 做 **unchecked i64 比较**，跳过 `Value` 判别分支
-（`Value::as_i64_unchecked`：index 仍 bounds-checked，只 type 提取 unchecked，靠与 JIT
-`is_i64_typed` 同源的 reg_types 不变量）。循环条件 `i<n` 是这条的热路径。
-
-- **为什么用 `is_integer` 而非 `is_i64`**：编译器把 loop counter emit 成 **I32**，用 I64-only 门
-  会让 typed 永不触发（实测：先 `0 typed`，改后每循环 `1 typed`）。narrow int 运行期均 `Value::I64`，
-  任一操作数标为 `U64` 时按无符号域比较。关闭 typed 优化只改变取值方式，保留比较域。
-- **诚实边界**：interp 的 `Value` 是 tagged 枚举，拿不到 JIT「丢 tag、裸 i64」的大头；typed 只省掉
-  可预测的判别分支，故是 single-digit% 量级。移动端（iOS/Android/WASM 纯 interp）是主要受益方。
-- **实测**（`04_c2_p1_arith_loop`，interp，同二进制 best-of-7，macOS aarch64）：typed **337.7→327.5ms
-  ≈ 3%**（最热的紧算术循环，最有利场景）；整个融合框架（untyped + typed）vs 无融合 = 368.0→
-  327.5ms ≈ 11%。一般代码循环更少更冷，收益低于此。
-- **调试 / A-B**：`Z42_FUSION_DEBUG=1` 打印 `N typed i64` 计数；`Z42_NO_TYPED_FUSION=1` 强制走
-  untyped 路径（load 期读一次，与 `Z42_NO_FUSION` 平行），用于同二进制测 typed 净收益。
 
 > **算术链融合（deferred）**：把 `t=a+b; d=t*c`（`t` 单用）这类中间值链融成一步——需把 per-block
 > tail 结构扩成 per-instruction 融合表 + 重构 dispatch 热循环 + 单用 reads 分析，ROI（single-digit%）
@@ -150,8 +106,6 @@ Function::reg_file_len()  ← 权威计数（单一真相），纯函数、不�
 - 正确性：dump-bound 输出**逐行 identical** + z42c 自举 gen1==gen2 逐字节（纯运行时优化，不改任何
   emit，无格式 bump）。`reg_file_len` 三个折叠维度（param / catch reg / 写入 dst）由
   `metadata/bytecode_tests.rs` 单元测试覆盖。
-
-配置采样与调试输出由 `loader/package/indices.rs` 在加载期处理；runtime 识别器只接收块、目标、寄存器类型和显式的类型化开关。
 
 ## 解释器中的数组追加
 
