@@ -721,7 +721,7 @@ public sealed class Parser {
             int docAfterAttrs = this._pos;
             string mods = this._declP._parseModifiers();
             int dk = this._peek().Kind;
-            bool isUnion = dk == TokenKind.Identifier && this._peek().Text == "union" && this._declP._isUnionDecl();
+            bool isUnion = dk == TokenKind.Identifier && DeclParser.IsUnionDeclaration(this._lx, this._pos);
             // access-top-scope：顶层 class/struct/interface/enum/delegate 放行 private/protected——
             // private=本文件、protected=本命名空间。protected 要求文件声明了 namespace：空 ns 等价
             // internal，会静默骗过「收窄」意图，声明期拒绝（E0442 转生）。顶层函数无引用点强制管线，

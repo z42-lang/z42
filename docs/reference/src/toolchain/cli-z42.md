@@ -399,7 +399,7 @@ removed ./artifacts
 
 ## `z42 repl [options]`
 
-启动交互式 REPL。
+启动交互式 REPL。在会话中声明 `union Signal { Off, On(int n) }` 后，下一轮可输入 `Signal.On(3) is Signal.On(3)`，结果为 `true`。普通联合和泛型联合都会出现在 `.types` 中。
 
 | 旗标 | 作用 |
 |---|---|
