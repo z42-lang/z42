@@ -509,3 +509,339 @@ fn rotated_back_edge_brcond_runs_safepoint_and_fuses_cmp() {
     assert_eq!(ret0.unwrap().payload as i64, 0);
 }
 
+#[test]
+fn if_convert_diamond_updates_two_promoted_int_regs_and_elides_dead_temps() {
+    let mut compiler = test_compiler();
+
+    // BinarySearch-style diamond:
+    // entry: lo=0; hi=100; mid=r0; c=(r1 < r2); brcond c, then_b, else_b
+    // then_b: one=1; tmp=mid+one; lo=tmp; br merge
+    // else_b: hi=mid; br merge
+    // merge:  out = lo * 1000 + hi; ret out
+    let rt = [
+        IrType::I64,  // r0 = mid
+        IrType::I64,  // r1 = val
+        IrType::I64,  // r2 = key
+        IrType::I64,  // r3 = lo
+        IrType::I64,  // r4 = hi
+        IrType::Bool, // r5 = c
+        IrType::I64,  // r6 = arm-local dead const 1
+        IrType::I64,  // r7 = arm-local dead tmp (mid + 1)
+        IrType::I64,  // r8 = 1000
+        IrType::I64,  // r9 = lo * 1000
+        IrType::I64,  // r10 = out
+    ];
+    let insns = [
+        IrInsn::ConstI64 { dst: 3, val: 0 },
+        IrInsn::ConstI64 { dst: 4, val: 100 },
+        IrInsn::Lt { dst: 5, a: 1, b: 2 },
+        // then_b (3..6)
+        IrInsn::ConstI32 { dst: 6, val: 1 },
+        IrInsn::Add { dst: 7, a: 0, b: 6 },
+        IrInsn::Copy { dst: 3, src: 7 },
+        // else_b (6..7)
+        IrInsn::Copy { dst: 4, src: 0 },
+        // merge (7..10)
+        IrInsn::ConstI64 { dst: 8, val: 1000 },
+        IrInsn::Mul { dst: 9, a: 3, b: 8 },
+        IrInsn::Add { dst: 10, a: 9, b: 4 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 3,
+            terminator: IrTerm::BrCond {
+                cond: 5,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 3,
+            terminator: IrTerm::Br { target: 3 },
+        },
+        IrBlock {
+            insns_start: 6,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 3 },
+        },
+        IrBlock {
+            insns_start: 7,
+            insns_len: 3,
+            terminator: IrTerm::RetVal { reg: 10 },
+        },
+    ];
+    let func = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("if_convert_diamond"),
+        max_reg: 10,
+        param_count: 3,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let code = compiler.compile_fn(&func, None).unwrap();
+
+    // True branch: mid=42, val=5 < key=10 => lo=43, hi=100 => 43100.
+    let mut regs_t = [AbiValue::NULL; 11];
+    regs_t[0] = i64_val(42);
+    regs_t[1] = i64_val(5);
+    regs_t[2] = i64_val(10);
+    let (rc_t, ret_t) = unsafe { invoke(code, &mut regs_t) };
+    assert_eq!(rc_t, 0);
+    assert_eq!(ret_t.unwrap().payload as i64, 43_100);
+    assert_eq!(regs_t[5].tag, TAG_NULL, "dead bool must stay elided");
+
+    // False branch: mid=42, val=15 >= key=10 => lo=0, hi=42 => 42.
+    let mut regs_f = [AbiValue::NULL; 11];
+    regs_f[0] = i64_val(42);
+    regs_f[1] = i64_val(15);
+    regs_f[2] = i64_val(10);
+    let (rc_f, ret_f) = unsafe { invoke(code, &mut regs_f) };
+    assert_eq!(rc_f, 0);
+    assert_eq!(ret_f.unwrap().payload as i64, 42);
+}
+
+#[test]
+fn if_convert_then_and_else_triangles_preserve_untaken_value() {
+    let mut compiler = test_compiler();
+
+    // ThenTriangle: best = r0; if (r1 > best) best = r1; ret best
+    let rt = [IrType::I64, IrType::I64, IrType::I64, IrType::Bool];
+    let insns = [
+        IrInsn::Copy { dst: 2, src: 0 },
+        IrInsn::Gt { dst: 3, a: 1, b: 2 },
+        IrInsn::Copy { dst: 2, src: 1 },
+    ];
+    let blocks_then = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 2,
+            terminator: IrTerm::BrCond {
+                cond: 3,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 2,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 2 },
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 2 },
+        },
+    ];
+    let func_then = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("if_convert_then_triangle"),
+        max_reg: 3,
+        param_count: 2,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks_then.as_ptr(),
+        blocks_len: blocks_then.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let code_then = compiler.compile_fn(&func_then, None).unwrap();
+
+    // ElseTriangle: best = r0; if (!(r1 > best)) best = r1 (min); ret best
+    let blocks_else = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 2,
+            terminator: IrTerm::BrCond {
+                cond: 3,
+                true_target: 2,
+                false_target: 1,
+            },
+        },
+        IrBlock {
+            insns_start: 2,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 2 },
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 2 },
+        },
+    ];
+    let func_else = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("if_convert_else_triangle"),
+        max_reg: 3,
+        param_count: 2,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks_else.as_ptr(),
+        blocks_len: blocks_else.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let code_else = compiler.compile_fn(&func_else, None).unwrap();
+
+    for (a, b) in [(3, 9), (9, 3), (-5, -5)] {
+        let mut r1 = [i64_val(a), i64_val(b), AbiValue::NULL, AbiValue::NULL];
+        let (rc1, ret1) = unsafe { invoke(code_then, &mut r1) };
+        assert_eq!(rc1, 0);
+        assert_eq!(ret1.unwrap().payload as i64, a.max(b));
+
+        let mut r2 = [i64_val(a), i64_val(b), AbiValue::NULL, AbiValue::NULL];
+        let (rc2, ret2) = unsafe { invoke(code_else, &mut r2) };
+        assert_eq!(rc2, 0);
+        assert_eq!(ret2.unwrap().payload as i64, a.min(b));
+    }
+}
+
+#[test]
+fn if_convert_f64_diamond_selects_exact_value() {
+    let mut compiler = test_compiler();
+
+    let rt = [
+        IrType::F64,  // r0 = x
+        IrType::F64,  // r1 = y
+        IrType::Bool, // r2 = x < y
+        IrType::F64,  // r3 = const
+        IrType::F64,  // r4 = out
+    ];
+    let insns = [
+        IrInsn::Lt { dst: 2, a: 0, b: 1 },
+        IrInsn::ConstF64 { dst: 3, val: 1.5 },
+        IrInsn::Add { dst: 4, a: 0, b: 3 },
+        IrInsn::ConstF64 { dst: 3, val: 0.5 },
+        IrInsn::Sub { dst: 4, a: 1, b: 3 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 2,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 1,
+            insns_len: 2,
+            terminator: IrTerm::Br { target: 3 },
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 2,
+            terminator: IrTerm::Br { target: 3 },
+        },
+        IrBlock {
+            insns_start: 5,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 4 },
+        },
+    ];
+    let func = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("if_convert_f64"),
+        max_reg: 4,
+        param_count: 2,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let code = compiler.compile_fn(&func, None).unwrap();
+
+    let f64_val = |v: f64| AbiValue {
+        tag: super::TAG_F64,
+        _pad: [0; 7],
+        payload: v.to_bits(),
+    };
+    let mut r_true = [f64_val(2.0), f64_val(5.0), AbiValue::NULL, AbiValue::NULL, AbiValue::NULL];
+    let (rc_t, ret_t) = unsafe { invoke(code, &mut r_true) };
+    assert_eq!(rc_t, 0);
+    assert_eq!(f64::from_bits(ret_t.unwrap().payload), 3.5);
+
+    let mut r_false = [f64_val(6.0), f64_val(5.0), AbiValue::NULL, AbiValue::NULL, AbiValue::NULL];
+    let (rc_f, ret_f) = unsafe { invoke(code, &mut r_false) };
+    assert_eq!(rc_f, 0);
+    assert_eq!(f64::from_bits(ret_f.unwrap().payload), 4.5);
+}
+
+#[test]
+fn if_convert_does_not_speculate_trapping_div_in_untaken_arm() {
+    let mut compiler = test_compiler();
+
+    // r2 = 0; c = (r1 != 0); if (c) r2 = r0 / r1; ret r2
+    let rt = [IrType::I64, IrType::I64, IrType::I64, IrType::Bool];
+    let insns = [
+        IrInsn::ConstI64 { dst: 2, val: 0 },
+        IrInsn::Ne { dst: 3, a: 1, b: 2 },
+        IrInsn::Div { dst: 2, a: 0, b: 1 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 2,
+            terminator: IrTerm::BrCond {
+                cond: 3,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 2,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 2 },
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 2 },
+        },
+    ];
+    let func = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("no_speculate_div"),
+        max_reg: 3,
+        param_count: 2,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let code = compiler.compile_fn(&func, None).unwrap();
+
+    // b == 0 must skip the Div arm without calling the trapping div helper.
+    let mut r_zero = [i64_val(42), i64_val(0), AbiValue::NULL, AbiValue::NULL];
+    let (rc_z, ret_z) = unsafe { invoke(code, &mut r_zero) };
+    assert_eq!(rc_z, 0);
+    assert_eq!(ret_z.unwrap().payload as i64, 0);
+
+    // b == 6 must take the Div arm and return 7.
+    let mut r_ok = [i64_val(42), i64_val(6), AbiValue::NULL, AbiValue::NULL];
+    let (rc_o, ret_o) = unsafe { invoke(code, &mut r_ok) };
+    assert_eq!(rc_o, 0);
+    assert_eq!(ret_o.unwrap().payload as i64, 7);
+}
+
+

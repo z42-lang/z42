@@ -73,7 +73,7 @@ pub(super) fn is_forwardable_cmp(rt: &[IrType], instr: &IrInsn) -> Option<u32> {
 
 /// Visit every register read by `instr`. Exhaustive over [`IrInsn`] so adding
 /// any new opcode forces updating this analysis.
-fn for_each_insn_read(
+pub(super) fn for_each_insn_read(
     instr: &IrInsn,
     call_sites: &[IrCallSite],
     vcall_sites: &[IrVCallSite],

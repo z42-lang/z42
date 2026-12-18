@@ -547,8 +547,15 @@ pub(crate) fn translate_function(
         }
     }
 
+    let pred_counts = term::compute_pred_counts(blocks, entry_mode);
+    let mut skipped_blocks = vec![false; blocks.len()];
+    let allow_if_convert = exceptions.is_empty() && entry_mode != EntryMode::AsyncResume;
+
     let mut next_resume_site = 0usize;
     for (block_idx, block) in blocks.iter().enumerate() {
+        if skipped_blocks[block_idx] {
+            continue;
+        }
         if block_idx != 0 || entry_mode != EntryMode::Normal {
             builder.switch_to_block(cl_blocks[block_idx]);
         }
@@ -596,6 +603,11 @@ pub(crate) fn translate_function(
             cache: &mut cache,
             func_name,
             reg_types,
+            blocks,
+            insns,
+            pred_counts: &pred_counts,
+            skipped_blocks: &mut skipped_blocks,
+            allow_if_convert,
             call_sites,
             vcall_sites,
             aux_sites,
