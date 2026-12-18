@@ -1,0 +1,55 @@
+namespace InlineExpandedOpsE2e;
+
+sealed class Counter {
+    public int Value;
+    public Counter(int v) { this.Value = v; }
+    public void Bump(int delta) { this.Value = this.Value + delta; }
+}
+
+int ReadOrDefault(int[] xs, int idx) {
+    if (idx < 0 || idx >= xs.Length) { return -1; }
+    return xs[idx];
+}
+
+void Swap(int[] xs, int a, int b) {
+    int tmp = xs[a];
+    xs[a] = xs[b];
+    xs[b] = tmp;
+}
+
+string Label(string prefix, int n) {
+    return $"{prefix}:{n}";
+}
+
+int SumForeach(int[] xs) {
+    int s = 0;
+    foreach (int x in xs) { s = s + x; }
+    return s;
+}
+
+int UnwrapCounter(object obj) {
+    if (!(obj is Counter)) { return -1; }
+    Counter c = obj as Counter;
+    return c.Value;
+}
+
+void Main() {
+    int[] arr = new int[] { 10, 20, 30, 40 };
+    Assert.Equal(20, ReadOrDefault(arr, 1));
+    Assert.Equal(-1, ReadOrDefault(arr, -1));
+    Assert.Equal(-1, ReadOrDefault(arr, 4));
+    Assert.Equal(100, SumForeach(arr));
+
+    Swap(arr, 0, 3);
+    Assert.Equal(40, arr[0]);
+    Assert.Equal(10, arr[3]);
+
+    Counter c = new Counter(5);
+    c.Bump(7);
+    c.Bump(3);
+    Assert.Equal(15, c.Value);
+    Assert.Equal(15, UnwrapCounter(c));
+    Assert.Equal(-1, UnwrapCounter("not a counter"));
+
+    Assert.Equal("k:15", Label("k", c.Value));
+}

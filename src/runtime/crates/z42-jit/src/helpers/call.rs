@@ -351,8 +351,8 @@ pub(crate) unsafe extern "C" fn jit_capture_direct_suspend(
     }
 }
 
-/// Reuse an already compiled target without bouncing through Core's tier adapter.
-/// Only Core resolves misses and advances the compilation threshold.
+/// Reuse an already compiled or integer-leaf target without bouncing through Core's
+/// dispatch service. Only Core resolves cache misses and non-object receivers.
 #[allow(clippy::too_many_arguments)]
 pub(crate) unsafe extern "C" fn jit_vcall(
     frame: *mut NativeFrame,
@@ -368,20 +368,42 @@ pub(crate) unsafe extern "C" fn jit_vcall(
 ) -> u8 {
     let rt = unsafe { jit_rt(ctx) };
     let regs = unsafe { frame_regs(frame) };
-    let cached = regs.get(obj as usize).and_then(|&receiver| {
-        if receiver.tag != z42_abi::types::value_tag::OBJECT {
-            return None;
+    if let Some(&receiver) = regs.get(obj as usize) {
+        if receiver.tag == z42_abi::types::value_tag::OBJECT {
+            // SAFETY: the compiled site owns the cache and the caller roots the receiver.
+            if let Some(id) =
+                unsafe { z42_abi::layout::try_inline_vcall_ic(&rt.services.layout, receiver, ic_ptr) }
+            {
+                let entry = rt
+                    .peek_fn_by_id(id as usize)
+                    .or_else(|| rt.resolve_fn_by_id_tiered(ctx, id as usize));
+                if let Some(entry) = entry {
+                    if let Some(leaf) = entry.scalar_leaf {
+                        if argc == 1 && !args_ptr.is_null() {
+                            let arg_reg = unsafe { *args_ptr };
+                            if let Some(&arg) = regs.get(arg_reg as usize) {
+                                if arg.tag == z42_abi::types::value_tag::I64
+                                    && (dst as usize) < regs.len()
+                                {
+                                    unsafe {
+                                        frame_regs_mut(frame)[dst as usize] =
+                                            AbiValue::from_i64(leaf.eval(arg.payload as i64));
+                                    }
+                                    return 0;
+                                }
+                            }
+                        }
+                    } else if !entry.core_vcall && entry.param_count == argc + 1 {
+                        unsafe { (rt.services.frame.set_top_frame_pc)(ctx, caller_offset) };
+                        let args =
+                            AbiCallArgs::receiver(receiver, regs.as_ptr(), regs.len(), args_ptr, argc);
+                        let outcome =
+                            unsafe { call_with_args(rt, ctx, entry, &args, AbiOpaqueSpan::EMPTY) };
+                        return outcome.store_into(unsafe { frame_regs_mut(frame) }, dst);
+                    }
+                }
+            }
         }
-        // SAFETY: the compiled site owns the cache and the caller roots the receiver.
-        let id = unsafe { z42_abi::layout::try_inline_vcall_ic(&rt.services.layout, receiver, ic_ptr) }?;
-        let entry = rt.peek_fn_by_id(id as usize)?;
-        (!entry.core_vcall && entry.param_count == argc + 1).then_some((receiver, entry))
-    });
-    if let Some((receiver, entry)) = cached {
-        unsafe { (rt.services.frame.set_top_frame_pc)(ctx, caller_offset) };
-        let args = AbiCallArgs::receiver(receiver, regs.as_ptr(), regs.len(), args_ptr, argc);
-        let outcome = unsafe { call_with_args(rt, ctx, entry, &args, AbiOpaqueSpan::EMPTY) };
-        return outcome.store_into(unsafe { frame_regs_mut(frame) }, dst);
     }
     unsafe {
         (rt.services.dispatch.vcall_frame)(

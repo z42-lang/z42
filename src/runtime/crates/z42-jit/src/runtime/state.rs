@@ -221,7 +221,7 @@ impl JitRuntime {
             }
             let t0 = std::time::Instant::now();
             match compile_under_lock(&self.services, self.module, ctx, func, &mut guard, None) {
-                Ok((code_ptr, core_vcall)) => {
+                Ok((code_ptr, core_vcall, scalar_leaf)) => {
                     let forward = (info.forward_token != self.services.layout.unresolved_token)
                         .then_some(info.forward_token);
                     let entry = FnEntry {
@@ -231,6 +231,7 @@ impl JitRuntime {
                         func,
                         forward,
                         has_direct_field_reader: info.has_direct_field_reader != 0,
+                        scalar_leaf,
                         core_vcall: core_vcall || forward.is_some() || info.has_direct_field_reader != 0,
                         call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
                         barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
@@ -295,7 +296,7 @@ impl JitRuntime {
                 &mut guard,
                 Some(k),
             ) {
-                Ok((code_ptr, _)) => {
+                Ok((code_ptr, _, _)) => {
                     unsafe { (self.services.frame.record_compile_stats)(ctx, 1, 0) };
                     FnEntry {
                         ptr: code_ptr,
@@ -304,6 +305,7 @@ impl JitRuntime {
                         func,
                         forward: None,
                         has_direct_field_reader: false,
+                        scalar_leaf: None,
                         core_vcall: true,
                         call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
                         barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
@@ -339,8 +341,12 @@ impl JitRuntime {
     ) -> AbiExecOutcome {
         if let Some(id) = self.id_of_func(ctx, func) {
             if let Some(entry) = self.resolve_fn_by_id(ctx, id) {
-                let frame = match unsafe { JitFrame::prepare(entry.max_reg, args) } {
-                    Ok(f) => f,
+                let outcome = match unsafe {
+                    JitFrame::with_prepared(entry.max_reg, args, AbiOpaqueSpan::EMPTY, |frame| {
+                        call_entry(self, ctx, entry, frame)
+                    })
+                } {
+                    Ok(o) => o,
                     Err(msg) => {
                         unsafe {
                             (self.services.frame.report_internal_error)(ctx, AbiStr::from_str(&msg));
@@ -348,7 +354,6 @@ impl JitRuntime {
                         return AbiExecOutcome::INTERNAL_ERROR;
                     }
                 };
-                let outcome = unsafe { call_entry(self, ctx, entry, frame) };
                 return unsafe { outcome.into_abi_outcome(self, ctx) };
             }
         }
@@ -433,8 +438,12 @@ impl JitRuntime {
                 return AbiTryStatus::Handled;
             }
         }
-        let mut callee = match unsafe { JitFrame::prepare(entry.max_reg, args) } {
-            Ok(f) => f,
+        let outcome = match unsafe {
+            JitFrame::with_prepared(entry.max_reg, args, mta, |callee| {
+                enter_compiled(self, ctx, entry.ptr, entry.func, callee)
+            })
+        } {
+            Ok(o) => o,
             Err(msg) => {
                 unsafe {
                     (self.services.frame.report_internal_error)(ctx, AbiStr::from_str(&msg));
@@ -443,8 +452,6 @@ impl JitRuntime {
                 return AbiTryStatus::Handled;
             }
         };
-        callee.0.method_type_args = mta;
-        let outcome = unsafe { enter_compiled(self, ctx, entry.ptr, entry.func, callee) };
         *out_outcome = unsafe { outcome.into_abi_outcome(self, ctx) };
         AbiTryStatus::Handled
     }
@@ -473,10 +480,13 @@ impl JitRuntime {
         } else {
             unsafe { core::slice::from_raw_parts(state.regs_ptr, state.regs_len) }
         };
-        let mut osr_frame = JitFrame::from_values(entry.max_reg, regs_slice);
-        osr_frame.0.frame_id = state.frame_id;
-        osr_frame.0.method_type_args = state.method_type_args;
-        let outcome = unsafe { enter_compiled(self, ctx, entry.ptr, entry.func, osr_frame) };
+        let outcome = JitFrame::with_values(
+            entry.max_reg,
+            regs_slice,
+            state.frame_id,
+            state.method_type_args,
+            |osr_frame| unsafe { enter_compiled(self, ctx, entry.ptr, entry.func, osr_frame) },
+        );
         *out_outcome = unsafe { outcome.into_abi_outcome(self, ctx) };
         AbiTryStatus::Handled
     }
@@ -579,10 +589,13 @@ impl JitRuntime {
         if regs_slice.len() > entry.max_reg + 1 {
             return AbiTryStatus::Fallthrough;
         }
-        let mut frame = JitFrame::from_values(entry.max_reg, regs_slice);
-        frame.0.frame_id = state.frame_id;
-        frame.0.method_type_args = state.method_type_args;
-        let outcome = unsafe { enter_compiled_resume(self, ctx, entry, frame, site_idx) };
+        let outcome = JitFrame::with_values(
+            entry.max_reg,
+            regs_slice,
+            state.frame_id,
+            state.method_type_args,
+            |frame| unsafe { enter_compiled_resume(self, ctx, entry, frame, site_idx) },
+        );
         *out_outcome = unsafe { outcome.into_abi_outcome(self, ctx) };
         AbiTryStatus::Handled
     }
@@ -607,7 +620,7 @@ fn compile_under_lock(
     func: FuncHandle,
     compiler: &mut LazyCompiler,
     osr_entry: Option<usize>,
-) -> Result<(*const u8, bool), String> {
+) -> Result<(*const u8, bool, Option<z42_abi::scalar::ScalarIntLeaf>), String> {
     let mut lowered = AbiLoweredIr {
         handle: core::ptr::null_mut(),
         ir: IrFunction::EMPTY,
@@ -617,11 +630,16 @@ fn compile_under_lock(
         return Err(format!("lower_for_jit failed: status {}", st.0));
     }
     let core_vcall = lowered.ir.method_flags & z42_abi::ir::IR_METHOD_FLAG_VCALL_FORWARD != 0;
+    let scalar_leaf = if osr_entry.is_none() {
+        z42_abi::scalar::ScalarIntLeaf::from_vcall_ir(&lowered.ir)
+    } else {
+        None
+    };
     let res = compiler.compile_fn(&lowered.ir, osr_entry);
     if !lowered.handle.is_null() {
         unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
     }
-    res.map(|ptr| (ptr, core_vcall))
+    res.map(|ptr| (ptr, core_vcall, scalar_leaf))
 }
 
 fn compile_resume_under_lock(

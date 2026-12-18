@@ -2763,6 +2763,17 @@ impl Program {
                         return (pc_idx + 1, packed_sp);
                     }
                 }
+                if vs.args.len == 1
+                    && ov.tag == value_tag::OBJECT
+                    && !vs.ic_ptr.is_null()
+                    && !vs.args.ptr.is_null()
+                {
+                    if let Some(next_sp) = unsafe {
+                        Self::try_exec_vcall_leaf_bc(env, vs, frame, ov, dst, sp_rem, sp_init)
+                    } {
+                        return (pc_idx + 1, next_sp);
+                    }
+                }
             }
         }
 
@@ -2780,6 +2791,7 @@ impl Program {
                 u32::from(dst),
                 u32::from(obj),
                 u32::from(site),
+                false,
             )
         };
         let (fresh_rem, fresh_init) = load_safepoint_batch(env.safepoint_slot);
@@ -2788,6 +2800,39 @@ impl Program {
             other => unsafe { self.finish_non_continue(env, usize::from(block), pc_idx, other) },
         };
         (next_pc, pack_sp(fresh_rem, fresh_init))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    unsafe fn try_exec_vcall_leaf_bc(
+        env: &ExecEnv<'_>,
+        vs: &z42_abi::ir::IrVCallSite,
+        frame: &mut InterpFrame,
+        ov: AbiValue,
+        dst: u16,
+        mut sp_rem: u32,
+        sp_init: u32,
+    ) -> Option<u64> {
+        let layout = &env.engine.services.layout;
+        let fn_id = unsafe { z42_abi::layout::try_inline_vcall_ic(layout, ov, vs.ic_ptr) }?;
+        let target_plan = unsafe { env.engine.plan_by_fn_id(env.thread, env.module, fn_id) }?;
+        let sr = target_plan.scalar_return.as_deref()?;
+        let arg_reg = unsafe { *vs.args.ptr };
+        let av = *frame.regs().get(arg_reg as usize)?;
+        if av.tag != value_tag::I64 {
+            return None;
+        }
+        let res = sr.evaluate_vcall_i64(av.payload as i64)?;
+        unsafe {
+            fast_mem::write_reg_raw(frame.native.regs.ptr, dst, value_tag::I64, res as u64);
+        }
+        sp_rem -= 1;
+        let next_sp = if sp_rem == 0 {
+            unsafe { refill_or_poll_safepoint(env, sp_init) }
+        } else {
+            pack_sp(sp_rem, sp_init)
+        };
+        Some(next_sp)
     }
 
     #[cold]

@@ -100,8 +100,8 @@ pub(crate) unsafe fn store_abi_outcome(
     }
 }
 
-/// Prepare a callee frame from `args`, set `method_type_args`, and invoke compiled `entry`.
-#[inline]
+/// Prepare a callee frame in-place from `args`, set `method_type_args`, and invoke compiled `entry`.
+#[inline(always)]
 pub(crate) unsafe fn call_with_args(
     rt: &JitRuntime,
     ctx: ThreadHandle,
@@ -109,15 +109,17 @@ pub(crate) unsafe fn call_with_args(
     args: &AbiCallArgs,
     mta: AbiOpaqueSpan,
 ) -> NativeOutcome {
-    let mut frame = match unsafe { JitFrame::prepare(entry.max_reg, args) } {
-        Ok(f) => f,
+    match unsafe {
+        JitFrame::with_prepared(entry.max_reg, args, mta, |frame| {
+            call_entry(rt, ctx, entry, frame)
+        })
+    } {
+        Ok(outcome) => outcome,
         Err(msg) => {
             let _ = unsafe { report_internal(rt, ctx, &msg) };
-            return NativeOutcome::InternalError;
+            NativeOutcome::InternalError
         }
-    };
-    frame.0.method_type_args = mta;
-    unsafe { call_entry(rt, ctx, entry, frame) }
+    }
 }
 
 /// Bind forwarded method/class type markers on a generic call site before invoking `f`,
