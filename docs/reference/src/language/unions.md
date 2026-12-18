@@ -196,7 +196,9 @@ lambda 和局部函数可以捕获布局已确定的联合值。捕获保存创�
 
 ## 装箱和容器
 
-具体联合赋给 `object` 时，装箱保留联合类型并复制当前值。用 `is` 测试类型，或用显式转换拆箱。类型不符时抛出 `InvalidCastException`，拆箱 `null` 时抛出 `NullReferenceException`。闭合的泛型实参参与类型检查。装箱值的 `GetType()` 与对应联合的 `typeof` 一致。
+具体联合赋给 `object` 时，装箱保留联合类型并复制当前值。用 `is` 测试类型，或用显式转换拆箱。类型不符时抛出 `InvalidCastException`，拆箱 `null` 时抛出 `NullReferenceException`。闭合的泛型实参参与类型检查。
+
+联合值和装箱值的 `GetType()` 都返回对应的声明类型。例如，`Choice<string>.Item("x").GetType()` 与 `typeof(Choice<string>)` 相等。对一维联合数组，`GetType()` 与 `typeof(Choice<string>[])` 一致，`GetElementType()` 保留闭合泛型实参。通过 `FieldInfo.FieldType` 查询联合字段和联合数组字段也得到相同的声明类型。
 
 ```z42
 union Entry { Empty, Text(string) }
@@ -262,4 +264,4 @@ void Main() {
 
 闭包捕获依赖未闭合型参的联合值仍需布局支持。布局依赖尚未闭合的型参时，开放调用或直接委托引用报告 `E0501`。
 
-未声明装箱存储契约的泛型容器中的 union 值、依赖类、结构体或函数型参的公开联合签名、泛型虚方法的联合签名、构造器的 `ref` 联合参数和 `ref` 联合数组，以及开放泛型联合方法的委托引用仍需布局或类型元数据支持。联合类型的反射仍有限制。
+未声明装箱存储契约的泛型容器中的 union 值、依赖类、结构体或函数型参的公开联合签名、泛型虚方法的联合签名、构造器的 `ref` 联合参数和 `ref` 联合数组，以及开放泛型联合方法的委托引用仍需布局或类型元数据支持。上述类型查询不提供联合分支和载荷的反射接口。

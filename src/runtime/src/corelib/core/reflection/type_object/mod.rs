@@ -13,6 +13,10 @@ use identity_projection::descriptor_from_key;
 /// `NativeData::TypeHandle`. Falls back to a handle-less synthetic only if
 /// z42.core's `Std.Type` isn't loaded (shouldn't happen in practice).
 pub(crate) fn make_type_object(ctx: &VmContext, td: Arc<TypeDesc>) -> Value {
+    // A box can carry a private union layout instead of its declared type.
+    if let Some(name) = td.name.strip_prefix("$union.") {
+        return make_type_from_name(ctx, name);
+    }
     // An instantiation descriptor (`Demo.Box<int>`, the compiler's own name for a closed
     // instantiation) is a constructed type: same Type as `typeof(Box<int>)` — definition handle
     // plus `__typeArgs`, FullName with arguments (see `make_constructed_type`).
@@ -70,6 +74,9 @@ pub(super) fn split_generic_args(inner: &str) -> Vec<String> {
 /// `FieldType` / `ReturnType` / `ParameterType` and `GetType` on
 /// primitives/arrays.
 pub(crate) fn make_type_from_name(ctx: &VmContext, name: &str) -> Value {
+    // Field tags and inline array elements carry storage names. Resolve the
+    // declaration before forming generic and array reflection keys.
+    let name = name.strip_prefix("$union.").unwrap_or(name);
     // add-reflection-array-element-type: an array type name carries a `[]` suffix
     // (`typeof(int[])` emits "int[]"; array field/param type tags are "int[]").
     // Build a synthetic array `Type` (Name "Array", FullName "Std.Array" —

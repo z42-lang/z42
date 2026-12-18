@@ -554,25 +554,30 @@ internal static class PackedUnion {
             && LayoutKey.Of(element) == LayoutKey.Of(storage.TypeArgs[0]);
     }
 
+    private static bool _callNeedsMetadata(BoundCall call) {
+        if (PackedUnion._any(call.MethodTypeArgs, call.MethodTypeArgCount)) {
+            return !PackedUnion._arrayStorageFactory(call);
+        }
+
+        if (call.Receiver == null || !PackedUnion.Contains(call.Receiver.Type())) { return false; }
+        if (call.MethodName == "GetType" && call.ArgCount == 0
+            && (PackedUnion.HasInlineStorage(call.Receiver.Type()) || PackedUnion._hasArrayStorage(call.Receiver.Type()))) {
+            return false;
+        }
+        if (PackedUnion._isBoxedStorage(call.Receiver.Type())) { return false; }
+        return !PackedUnion._isUnionArray(call.Receiver.Type())
+            || (call.MethodName != "GetValue" && call.MethodName != "SetValue");
+    }
+
     internal static bool NeedsRuntimeMetadata(BoundExpr expr, Z42Type type) {
         if ((expr is BoundNew || expr is BoundArrayNew || expr is BoundArrayLit)
             && PackedUnion._needsConcreteHost(PackedUnion._elementOrValue(expr.Type()))) { return true; }
         if (PackedUnion._nested(type) && !PackedUnion._closedDelegate(type) && !PackedUnion._isBoxedStorage(type)) { return true; }
         if (expr is BoundMethodOf methodRef) { return PackedUnion.Contains(methodRef.Method.Signature); }
-        if (expr is BoundCall) {
-            var call = expr as BoundCall;
-            if (PackedUnion._any(call.MethodTypeArgs, call.MethodTypeArgCount)) {
-                return !PackedUnion._arrayStorageFactory(call);
-            }
-
-            if (call.Receiver == null || !PackedUnion.Contains(call.Receiver.Type())) { return false; }
-            if (PackedUnion._isBoxedStorage(call.Receiver.Type())) { return false; }
-            return !PackedUnion._isUnionArray(call.Receiver.Type())
-                || (call.MethodName != "GetValue" && call.MethodName != "SetValue");
-        }
+        if (expr is BoundCall call) { return PackedUnion._callNeedsMetadata(call); }
         if (expr is BoundTypeof) {
             Z42Type target = (expr as BoundTypeof).Target;
-            if (PackedUnion.HasInlineStorage(target)) { return false; }
+            if (PackedUnion.HasInlineStorage(target) || PackedUnion._hasArrayStorage(target)) { return false; }
             return PackedUnion.Contains(target) || PackedUnion._needsConcreteHost(PackedUnion._elementOrValue(target));
         }
         if (expr is BoundIsExpr) {
