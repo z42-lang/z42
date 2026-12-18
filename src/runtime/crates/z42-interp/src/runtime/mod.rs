@@ -376,7 +376,13 @@ impl BaselineEngine {
             } else {
                 None
             },
-            fused_tails,
+            // Generic dispatch uses get(block_idx). An all-empty table
+            // therefore carries no information once preparation is complete.
+            fused_tails: if fused_tails.iter().any(Option::is_some) {
+                fused_tails
+            } else {
+                Box::default()
+            },
         });
         let ptr = match self.plans.write() {
             Ok(mut guard) => {
