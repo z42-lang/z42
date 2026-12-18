@@ -25,7 +25,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         }
     }
 
-    fn reload_promoted_dst(&mut self, dst: u32) {
+    pub(super) fn reload_promoted_dst(&mut self, dst: u32) {
         if self.promoted.get(dst as usize).copied().unwrap_or(false) {
             let addr = reg_addr(self.builder, self.regs_base, dst);
             let val = if is_typed(self.reg_types, dst, IrType::F64) {
@@ -34,6 +34,15 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 load_payload_i64(self.builder, addr)
             };
             self.builder.def_var(Variable::from_u32(dst), val);
+        }
+    }
+
+    pub(super) fn store_promoted_or_i64(&mut self, dst: u32, val: cranelift_codegen::ir::Value) {
+        if self.promoted.get(dst as usize).copied().unwrap_or(false) {
+            self.builder.def_var(Variable::from_u32(dst), val);
+        } else {
+            let dest = reg_addr(self.builder, self.regs_base, dst);
+            store_const_tag(self.builder, dest, TAG_I64, val);
         }
     }
 
@@ -230,7 +239,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 #[cfg(target_pointer_width = "64")]
                 self.emit_array_length(dst, arr, |cx| cx.array_len_helper(dst, arr));
                 #[cfg(not(target_pointer_width = "64"))]
-                self.array_len_helper(dst, arr);
+                {
+                    self.array_len_helper(dst, arr);
+                    self.reload_promoted_dst(dst);
+                }
             }
             _ => return Err("tr_array: unexpected opcode in category dispatch".to_string()),
         }

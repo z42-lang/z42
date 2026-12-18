@@ -213,14 +213,16 @@ pub(super) fn emit_f64_cmp(
     promoted: &[bool],
     dst: u32, a: u32, b: u32,
     kind: CmpKind,
-) {
-    // F64 operands read via resident Variable (2C) / memory; dst is Bool (never
-    // an F64 candidate) → written straight to memory with TAG_BOOL.
-    let addr_dst = reg_addr(builder, regs_base, dst);
+    store_mem: bool,
+) -> cranelift_codegen::ir::Value {
     let ai = load_f64(builder, promoted, regs_base, a);
     let bi = load_f64(builder, promoted, regs_base, b);
     let result_i8 = builder.ins().fcmp(float_cc_for_cmp(kind), ai, bi);
-    store_const_tag(builder, addr_dst, TAG_BOOL, result_i8);
+    if store_mem {
+        let addr_dst = reg_addr(builder, regs_base, dst);
+        store_const_tag(builder, addr_dst, TAG_BOOL, result_i8);
+    }
+    result_i8
 }
 
 pub(super) fn float_cc_for_cmp(kind: CmpKind) -> cranelift_codegen::ir::condcodes::FloatCC {
@@ -246,19 +248,6 @@ pub(super) fn emit_f64_neg(
     let si     = load_f64(builder, promoted, regs_base, src);
     let result = builder.ins().fneg(si);
     store_f64(builder, promoted, regs_base, dst, result);
-}
-
-/// Emit native `frame.regs[dst] = Value::I64(val)` — store TAG_I64 + i64
-/// payload at known offsets, no helper call. Caller must have verified
-/// `reg_types[dst] == I64` (so the old slot value is Null or I64 = Drop-free).
-pub(super) fn emit_const_i64(
-    builder: &mut FunctionBuilder,
-    regs_base: cranelift_codegen::ir::Value,
-    dst: u32, val: i64,
-) {
-    let addr_dst = reg_addr(builder, regs_base, dst);
-    let v        = builder.ins().iconst(types::I64, val);
-    store_const_tag(builder, addr_dst, TAG_I64, v);
 }
 
 /// Emit native `frame.regs[dst] = Value::F64(val)`.

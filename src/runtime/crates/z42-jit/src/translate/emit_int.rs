@@ -115,9 +115,74 @@ pub(super) fn int_cc_for_cmp(kind: CmpKind, unsigned: bool) -> IntCC {
     }
 }
 
+/// Emit straight-line shift/mask sequence for integer `Div` or `Rem` by a known
+/// positive power-of-2 constant `c` (`2^k`), eliminating hardware `idiv`/`div`
+/// and the zero/`-1` guard branch. Returns `false` when `c` is not eligible.
+pub(super) fn emit_i64_divrem_pow2(
+    builder: &mut FunctionBuilder,
+    regs_base: cranelift_codegen::ir::Value,
+    cache: &mut RegCache,
+    promoted: &[bool],
+    dst: u32,
+    a: u32,
+    c: i64,
+    is_div: bool,
+    unsigned: bool,
+) -> bool {
+    if unsigned {
+        let cu = c as u64;
+        if cu == 0 || !cu.is_power_of_two() {
+            return false;
+        }
+        let k = cu.trailing_zeros();
+        let ai = load_int(builder, cache, promoted, regs_base, a);
+        let res = if is_div {
+            if k == 0 {
+                ai
+            } else {
+                builder.ins().ushr_imm_s(ai, k as i64)
+            }
+        } else if k == 0 {
+            builder.ins().iconst(types::I64, 0)
+        } else {
+            builder.ins().band_imm_s(ai, (cu - 1) as i64)
+        };
+        store_int(builder, cache, promoted, dst, res);
+        return true;
+    }
+
+    if c <= 0 || !(c as u64).is_power_of_two() {
+        return false;
+    }
+    let k = (c as u64).trailing_zeros();
+    let ai = load_int(builder, cache, promoted, regs_base, a);
+    let res = if k == 0 {
+        if is_div {
+            ai
+        } else {
+            builder.ins().iconst(types::I64, 0)
+        }
+    } else if is_div {
+        let sign = builder.ins().sshr_imm_s(ai, 63);
+        let bias = builder.ins().ushr_imm_s(sign, (64 - k) as i64);
+        let adj = builder.ins().iadd(ai, bias);
+        builder.ins().sshr_imm_s(adj, k as i64)
+    } else {
+        let sign = builder.ins().sshr_imm_s(ai, 63);
+        let bias = builder.ins().ushr_imm_s(sign, (64 - k) as i64);
+        let adj = builder.ins().iadd(ai, bias);
+        let mask = !((1i64 << k) - 1);
+        let mult = builder.ins().band_imm_s(adj, mask);
+        builder.ins().isub(ai, mult)
+    };
+    store_int(builder, cache, promoted, dst, res);
+    true
+}
+
 /// Emit Cranelift native `icmp <pred>` for `frame.regs[dst] = Value::Bool(a OP b)`
-/// when both `a` and `b` are statically I64. Result discriminant is `TAG_BOOL`,
-/// payload is the i8 comparison result.
+/// when both `a` and `b` are statically I64. Returns the `i8` boolean SSA value so
+/// an immediately following `BrCond` can branch on it without reloading memory,
+/// and skips writing `frame.regs[dst]` when `store_mem` is false.
 ///
 /// SEMANTICS: `scalar::eval_cmp` (I64 arm; CMP = signed ordered) — inline
 /// Cranelift mirror via signed `IntCC`. Byte-identity pinned by diff tests.
@@ -129,24 +194,19 @@ pub(super) fn emit_i64_cmp(
     dst: u32, a: u32, b: u32,
     kind: CmpKind,
     unsigned: bool,
-) {
-    // Operands read via resident Variable (2C) / cache (2B) / memory.
+    store_mem: bool,
+) -> cranelift_codegen::ir::Value {
     let ai = load_int(builder, cache, promoted, regs_base, a);
     let bi = load_int(builder, cache, promoted, regs_base, b);
 
-    // Cranelift `icmp` returns an i8 (boolean: 0 or 1) — directly the
-    // payload byte we need to write back. Signed compares since z42's
-    // `<` / `<=` etc. are signed on all narrow integer types (i8..i64);
-    // fix-u64-semantics: 任一侧静态 `U64` ⇒ Unsigned 域（SEMANTICS:
-    // `scalar::eval_cmp_u64`），窄无符号 U8/U16/U32 零扩展恒正、逐位等价。
     let result_i8 = builder.ins().icmp(int_cc_for_cmp(kind, unsigned), ai, bi);
 
-    // The dst is a Bool, not an integer — write it straight to memory (with
-    // TAG_BOOL) and drop any stale integer cache entry for it. The consumer
-    // (a `BrCond`) reads it from memory after the block-end flush.
-    let addr_dst = reg_addr(builder, regs_base, dst);
-    store_const_tag(builder, addr_dst, TAG_BOOL, result_i8);
+    if store_mem {
+        let addr_dst = reg_addr(builder, regs_base, dst);
+        store_const_tag(builder, addr_dst, TAG_BOOL, result_i8);
+    }
     cache.invalidate(dst);
+    result_i8
 }
 
 /// Emit Cranelift native `band`/`bor` on Bool operands.

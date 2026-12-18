@@ -1,0 +1,415 @@
+use crate::compiler::LazyCompiler;
+use crate::translate::reg_access::{TAG_BOOL, TAG_I64, TAG_NULL};
+use core::ffi::c_void;
+use z42_abi::ir::{AbiStr, IrBlock, IrCompilerConfig, IrFunction, IrInsn, IrTerm, IrType, IR_VERSION};
+use z42_abi::layout::{HelperSymbol, VmLayout, VM_LAYOUT_VERSION};
+use z42_abi::types::AbiValue;
+
+#[repr(C)]
+struct TestFrame {
+    regs_ptr: *mut AbiValue,
+    regs_len: usize,
+    ret: AbiValue,
+    has_ret: u8,
+}
+
+#[repr(C)]
+struct TestCtx {
+    stack_limit: usize,
+    safepoint_skip: i32,
+}
+
+extern "C" fn stub_void(_: *mut u8, _: *const u8) {}
+
+extern "C" fn stub_div(frame_ptr: *mut u8, _: *const u8, dst: u32, a: u32, b: u32) -> u8 {
+    let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+    let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+    let av = regs[a as usize].payload as i64;
+    let bv = regs[b as usize].payload as i64;
+    if bv == 0 || (av == i64::MIN && bv == -1) {
+        return 1;
+    }
+    regs[dst as usize] = AbiValue {
+        tag: TAG_I64,
+        _pad: [0; 7],
+        payload: av.wrapping_div(bv) as u64,
+    };
+    0
+}
+
+extern "C" fn stub_rem(frame_ptr: *mut u8, _: *const u8, dst: u32, a: u32, b: u32) -> u8 {
+    let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+    let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+    let av = regs[a as usize].payload as i64;
+    let bv = regs[b as usize].payload as i64;
+    if bv == 0 {
+        return 1;
+    }
+    let rem = if av == i64::MIN && bv == -1 { 0 } else { av.wrapping_rem(bv) };
+    regs[dst as usize] = AbiValue {
+        tag: TAG_I64,
+        _pad: [0; 7],
+        payload: rem as u64,
+    };
+    0
+}
+
+fn test_compiler() -> LazyCompiler {
+    let mut layout: VmLayout = unsafe { core::mem::zeroed() };
+    layout.abi_version = VM_LAYOUT_VERSION;
+    layout.struct_size = core::mem::size_of::<VmLayout>() as u32;
+    layout.value_stride = core::mem::size_of::<AbiValue>() as i64;
+    layout.jit_frame_regs_ptr_offset = core::mem::offset_of!(TestFrame, regs_ptr) as i32;
+    layout.jit_frame_ret_offset = core::mem::offset_of!(TestFrame, ret) as i32;
+    layout.jit_frame_has_ret_offset = core::mem::offset_of!(TestFrame, has_ret) as i32;
+    layout.vm_stack_limit_offset = core::mem::offset_of!(TestCtx, stack_limit) as i32;
+    layout.vm_safepoint_skip_offset = core::mem::offset_of!(TestCtx, safepoint_skip) as i32;
+
+    let symbols = [
+        HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
+        HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new("jit_div", stub_div as *const c_void),
+        HelperSymbol::new("jit_rem", stub_rem as *const c_void),
+    ];
+    LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap()
+}
+
+unsafe fn invoke(
+    code: *const u8,
+    regs: &mut [AbiValue],
+) -> (u8, Option<AbiValue>) {
+    let mut frame = TestFrame {
+        regs_ptr: regs.as_mut_ptr(),
+        regs_len: regs.len(),
+        ret: AbiValue::NULL,
+        has_ret: 0,
+    };
+    let ctx = TestCtx {
+        stack_limit: 0,
+        safepoint_skip: 1_000_000,
+    };
+    let entry: extern "C" fn(*mut TestFrame, *const TestCtx) -> u8 =
+        unsafe { core::mem::transmute(code) };
+    let rc = entry(&mut frame, &ctx);
+    let ret = (frame.has_ret != 0).then_some(frame.ret);
+    (rc, ret)
+}
+
+fn i64_val(x: i64) -> AbiValue {
+    AbiValue {
+        tag: TAG_I64,
+        _pad: [0; 7],
+        payload: x as u64,
+    }
+}
+
+fn f64_val(x: f64) -> AbiValue {
+    AbiValue {
+        tag: 1,
+        _pad: [0; 7],
+        payload: x.to_bits(),
+    }
+}
+
+#[test]
+fn signed_power_of_two_div_and_rem_match_wrapping_across_boundaries() {
+    let mut compiler = test_compiler();
+    for (idx, k) in [0u32, 1, 2, 5, 16, 31, 62].into_iter().enumerate() {
+        let divisor = 1i64 << k;
+        let rt = [IrType::I64, IrType::I64, IrType::I64, IrType::I64];
+        let div_insns = [
+            IrInsn::ConstI64 {
+                dst: 1,
+                val: divisor,
+            },
+            IrInsn::Div { dst: 2, a: 0, b: 1 },
+            IrInsn::Rem { dst: 3, a: 0, b: 1 },
+        ];
+        // Return (q * divisor + r) in a check block, plus test q and r individually.
+        let q_blocks = [IrBlock {
+            insns_start: 0,
+            insns_len: 2,
+            terminator: IrTerm::RetVal { reg: 2 },
+        }];
+        let q_name = format!("div_pow2_{idx}");
+        let q_fn = IrFunction {
+            abi_version: IR_VERSION,
+            struct_size: core::mem::size_of::<IrFunction>() as u32,
+            name: AbiStr::from_str(&q_name),
+            max_reg: 3,
+            param_count: 1,
+            reg_types_ptr: rt.as_ptr(),
+            reg_types_len: rt.len(),
+            blocks_ptr: q_blocks.as_ptr(),
+            blocks_len: q_blocks.len(),
+            insns_ptr: div_insns.as_ptr(),
+            insns_len: 2,
+            ..IrFunction::EMPTY
+        };
+        let q_code = compiler.compile_fn(&q_fn, None).unwrap();
+
+        let r_blocks = [IrBlock {
+            insns_start: 0,
+            insns_len: 3,
+            terminator: IrTerm::RetVal { reg: 3 },
+        }];
+        let r_name = format!("rem_pow2_{idx}");
+        let r_fn = IrFunction {
+            abi_version: IR_VERSION,
+            struct_size: core::mem::size_of::<IrFunction>() as u32,
+            name: AbiStr::from_str(&r_name),
+            max_reg: 3,
+            param_count: 1,
+            reg_types_ptr: rt.as_ptr(),
+            reg_types_len: rt.len(),
+            blocks_ptr: r_blocks.as_ptr(),
+            blocks_len: r_blocks.len(),
+            insns_ptr: div_insns.as_ptr(),
+            insns_len: 3,
+            ..IrFunction::EMPTY
+        };
+        let r_code = compiler.compile_fn(&r_fn, None).unwrap();
+
+        let samples = [
+            i64::MIN,
+            i64::MIN + 1,
+            i64::MIN + divisor,
+            -divisor - 1,
+            -divisor,
+            -divisor + 1,
+            -17,
+            -2,
+            -1,
+            0,
+            1,
+            2,
+            17,
+            divisor - 1,
+            divisor,
+            divisor + 1,
+            i64::MAX - 1,
+            i64::MAX,
+        ];
+        for x in samples {
+            let mut regs = [i64_val(x), AbiValue::NULL, AbiValue::NULL, AbiValue::NULL];
+            let (rc_q, ret_q) = unsafe { invoke(q_code, &mut regs) };
+            assert_eq!(rc_q, 0);
+            assert_eq!(ret_q.unwrap().payload as i64, x.wrapping_div(divisor), "x={x} d={divisor}");
+
+            let mut regs = [i64_val(x), AbiValue::NULL, AbiValue::NULL, AbiValue::NULL];
+            let (rc_r, ret_r) = unsafe { invoke(r_code, &mut regs) };
+            assert_eq!(rc_r, 0);
+            assert_eq!(ret_r.unwrap().payload as i64, x.wrapping_rem(divisor), "x={x} d={divisor}");
+        }
+    }
+}
+
+#[test]
+fn unsigned_u64_power_of_two_div_and_rem_use_logical_shift_and_mask() {
+    let mut compiler = test_compiler();
+    let divisor = 1u64 << 63;
+    let rt = [IrType::U64, IrType::U64, IrType::U64, IrType::U64];
+    let insns = [
+        IrInsn::ConstI64 {
+            dst: 1,
+            val: divisor as i64,
+        },
+        IrInsn::Div { dst: 2, a: 0, b: 1 },
+        IrInsn::Rem { dst: 3, a: 0, b: 1 },
+        IrInsn::Add { dst: 2, a: 2, b: 3 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: insns.len() as u32,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let ir = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("u64_divrem_top_bit"),
+        max_reg: 3,
+        param_count: 1,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let code = compiler.compile_fn(&ir, None).unwrap();
+    for x in [0u64, 1, (1u64 << 63) - 1, 1u64 << 63, u64::MAX] {
+        let mut regs = [
+            i64_val(x as i64),
+            AbiValue::NULL,
+            AbiValue::NULL,
+            AbiValue::NULL,
+        ];
+        let (rc, ret) = unsafe { invoke(code, &mut regs) };
+        assert_eq!(rc, 0);
+        assert_eq!(ret.unwrap().payload, (x / divisor) + (x % divisor));
+    }
+}
+
+#[test]
+fn promoted_dynamic_div_handles_fast_and_cold_minus_one_and_zero() {
+    let mut compiler = test_compiler();
+    let rt = [IrType::I64, IrType::I64, IrType::I64];
+    let insns = [
+        IrInsn::Div { dst: 2, a: 0, b: 1 },
+        IrInsn::Add { dst: 2, a: 2, b: 0 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: insns.len() as u32,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let ir = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("promoted_dyn_div"),
+        max_reg: 2,
+        param_count: 2,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let code = compiler.compile_fn(&ir, None).unwrap();
+
+    // Fast path: 21 / 3 + 21 = 28
+    let mut regs = [i64_val(21), i64_val(3), AbiValue::NULL];
+    let (rc, ret) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 28);
+
+    // Cold non-throwing path (b == -1): 21 / -1 + 21 = 0 (verifies cold_blk merges def_var)
+    let mut regs = [i64_val(21), i64_val(-1), AbiValue::NULL];
+    let (rc, ret) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 0);
+
+    // Cold throwing path (b == 0): returns status 1
+    let mut regs = [i64_val(21), i64_val(0), AbiValue::NULL];
+    let (rc, _) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 1);
+}
+
+#[test]
+fn dead_bool_cmp_brcond_elides_frame_store_while_live_bool_materializes_slot() {
+    let mut compiler = test_compiler();
+    // Function A: dead bool r2 (`Lt %2, %0, %1; BrCond %2 -> 1, 2`) + hoisted preheader div by 2.
+    let rt_dead = [
+        IrType::I64,  // r0: lo
+        IrType::I64,  // r1: hi
+        IrType::Bool, // r2: dead cond
+        IrType::I64,  // r3: preheader const 2
+        IrType::I64,  // r4: result
+    ];
+    let insns_dead = [
+        // block 0 (preheader + compare):
+        IrInsn::ConstI32 { dst: 3, val: 2 },
+        IrInsn::Lt { dst: 2, a: 0, b: 1 },
+        // block 1 (true): (hi - lo) / 2
+        IrInsn::Sub { dst: 4, a: 1, b: 0 },
+        IrInsn::Div { dst: 4, a: 4, b: 3 },
+        // block 2 (false): 0
+        IrInsn::ConstI32 { dst: 4, val: 0 },
+    ];
+    let blocks_dead = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 2,
+            terminator: IrTerm::BrCond {
+                cond: 2,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 2,
+            insns_len: 2,
+            terminator: IrTerm::RetVal { reg: 4 },
+        },
+        IrBlock {
+            insns_start: 4,
+            insns_len: 1,
+            terminator: IrTerm::RetVal { reg: 4 },
+        },
+    ];
+    let fn_dead = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("dead_bool_and_hoisted_pow2"),
+        max_reg: 4,
+        param_count: 2,
+        reg_types_ptr: rt_dead.as_ptr(),
+        reg_types_len: rt_dead.len(),
+        blocks_ptr: blocks_dead.as_ptr(),
+        blocks_len: blocks_dead.len(),
+        insns_ptr: insns_dead.as_ptr(),
+        insns_len: insns_dead.len(),
+        ..IrFunction::EMPTY
+    };
+    let code_dead = compiler.compile_fn(&fn_dead, None).unwrap();
+
+    let mut regs = [
+        i64_val(10),
+        i64_val(30),
+        AbiValue::NULL,
+        AbiValue::NULL,
+        AbiValue::NULL,
+    ];
+    let (rc, ret) = unsafe { invoke(code_dead, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 10);
+    assert_eq!(
+        regs[2].tag, TAG_NULL,
+        "dead bool slot frame.regs[2] must not be written when elided"
+    );
+
+    // Function B: live bool r2 returned from successor block + f64 cmp forwarding.
+    let rt_live = [IrType::F64, IrType::F64, IrType::Bool];
+    let insns_live = [IrInsn::Lt { dst: 2, a: 0, b: 1 }];
+    let blocks_live = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 2,
+                true_target: 1,
+                false_target: 1,
+            },
+        },
+        IrBlock {
+            insns_start: 1,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 2 },
+        },
+    ];
+    let fn_live = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("live_f64_bool_cmp"),
+        max_reg: 2,
+        param_count: 2,
+        reg_types_ptr: rt_live.as_ptr(),
+        reg_types_len: rt_live.len(),
+        blocks_ptr: blocks_live.as_ptr(),
+        blocks_len: blocks_live.len(),
+        insns_ptr: insns_live.as_ptr(),
+        insns_len: insns_live.len(),
+        ..IrFunction::EMPTY
+    };
+    let code_live = compiler.compile_fn(&fn_live, None).unwrap();
+    let mut regs = [f64_val(1.5), f64_val(2.5), AbiValue::NULL];
+    let (rc, ret) = unsafe { invoke(code_live, &mut regs) };
+    assert_eq!(rc, 0);
+    let ret = ret.unwrap();
+    assert_eq!(ret.tag, TAG_BOOL);
+    assert_eq!(ret.payload, 1);
+    assert_eq!(regs[2].tag, TAG_BOOL, "live bool slot must be materialized");
+}

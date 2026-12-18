@@ -1,0 +1,274 @@
+use super::*;
+use z42_abi::ir::{AbiStr, AbiU32Span, IrException, IR_METHOD_FLAG_SRET};
+
+#[test]
+fn promotes_int_and_f64_across_async_suspend_await_task_and_typed_copy() {
+    let rt = [
+        IrType::I64,     // r0: promoted loop counter
+        IrType::I64,     // r1: promoted copy target
+        IrType::F64,     // r2: promoted float accumulator
+        IrType::F64,     // r3: promoted float copy target
+        IrType::Unknown, // r4: __async_suspend arg
+        IrType::Unknown, // r5: __async_suspend dst
+        IrType::I64,     // r6: disqualified (builtin arg)
+    ];
+    let suspend_args = [4u32];
+    let await_args = [6u32];
+    let aux_sites = [
+        IrAuxSite::Builtin {
+            name: AbiStr::from_str("__async_suspend"),
+            args: AbiU32Span {
+                ptr: suspend_args.as_ptr(),
+                len: suspend_args.len(),
+            },
+            builtin_id: u32::MAX,
+        },
+        IrAuxSite::Builtin {
+            name: AbiStr::from_str("__await_task"),
+            args: AbiU32Span {
+                ptr: await_args.as_ptr(),
+                len: await_args.len(),
+            },
+            builtin_id: u32::MAX,
+        },
+    ];
+    let insns = [
+        IrInsn::ConstI64 { dst: 0, val: 1 },
+        IrInsn::Copy { dst: 1, src: 0 },
+        IrInsn::Add { dst: 0, a: 0, b: 1 },
+        IrInsn::ConstF64 { dst: 2, val: 1.5 },
+        IrInsn::Copy { dst: 3, src: 2 },
+        IrInsn::Builtin { dst: 5, site: 0 },
+        IrInsn::Builtin { dst: 5, site: 1 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: insns.len() as u32,
+        terminator: IrTerm::RetVal { reg: 0 },
+    }];
+    let ok = compute_promotable_regs(&rt, 6, &blocks, &insns, &[], &[], &aux_sites, true);
+    assert!(ok[0], "int counter should be promoted");
+    assert!(ok[1], "int Copy target should be promoted");
+    assert!(ok[2], "f64 accumulator should be promoted");
+    assert!(ok[3], "f64 Copy target should be promoted");
+    assert!(!ok[4], "suspend arg must stay in frame.regs");
+    assert!(!ok[5], "suspend dst must stay in frame.regs");
+    assert!(!ok[6], "await_task arg must stay in frame.regs");
+    assert!(instr_uses_int_cache(&rt, &insns[0]));
+    assert!(instr_uses_int_cache(&rt, &insns[1]));
+    assert!(!instr_uses_int_cache(&rt, &insns[4]));
+}
+
+#[test]
+fn promotes_typed_int_div_and_rem_operands_and_destinations() {
+    let rt = [
+        IrType::I32,     // r0: dividend
+        IrType::I32,     // r1: divisor
+        IrType::I32,     // r2: quotient
+        IrType::I32,     // r3: remainder
+        IrType::Unknown, // r4: untyped div operand
+        IrType::Unknown, // r5: untyped div dst
+    ];
+    let insns = [
+        IrInsn::Div { dst: 2, a: 0, b: 1 },
+        IrInsn::Rem { dst: 3, a: 0, b: 1 },
+        IrInsn::Div { dst: 5, a: 4, b: 4 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: insns.len() as u32,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let ok = compute_promotable_regs(&rt, 5, &blocks, &insns, &[], &[], &[], true);
+    assert!(ok[0] && ok[1] && ok[2] && ok[3]);
+    assert!(!ok[4] && !ok[5]);
+    assert!(instr_uses_int_cache(&rt, &insns[0]));
+    assert!(instr_uses_int_cache(&rt, &insns[1]));
+    assert!(!instr_uses_int_cache(&rt, &insns[2]));
+}
+
+#[test]
+fn promotes_typed_array_len_and_scalar_field_get_destinations() {
+    let rt = [
+        IrType::Ref, // r0: array / object receiver
+        IrType::I32, // r1: ArrayLen int dst -> promoted
+        IrType::I64, // r2: FieldGet int dst -> promoted
+        IrType::F64, // r3: FieldGet f64 dst -> promoted
+        IrType::Ref, // r4: FieldGet ref dst -> not promoted
+        IrType::I64, // r5: integer receiver misused in FieldGet -> disqualified
+    ];
+    let insns = [
+        IrInsn::ArrayLen { dst: 1, arr: 0 },
+        IrInsn::FieldGet {
+            dst: 2,
+            obj: 0,
+            ic_ptr: core::ptr::null(),
+            name_idx: 0,
+        },
+        IrInsn::FieldGet {
+            dst: 3,
+            obj: 0,
+            ic_ptr: core::ptr::null(),
+            name_idx: 0,
+        },
+        IrInsn::FieldGet {
+            dst: 4,
+            obj: 5,
+            ic_ptr: core::ptr::null(),
+            name_idx: 0,
+        },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: insns.len() as u32,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let ok = compute_promotable_regs(&rt, 5, &blocks, &insns, &[], &[], &[], true);
+    assert!(!ok[0], "Ref receiver cannot be promoted");
+    assert!(ok[1], "typed integer ArrayLen dst should be promoted");
+    assert!(ok[2], "typed integer FieldGet dst should be promoted");
+    assert!(ok[3], "typed F64 FieldGet dst should be promoted");
+    assert!(!ok[4], "reference FieldGet dst must stay in frame.regs");
+    assert!(!ok[5], "FieldGet receiver must be disqualified");
+}
+
+#[test]
+fn bool_mem_needed_elides_dead_cmp_tails_and_preserves_live_bools() {
+    let rt = [
+        IrType::I64,  // r0: a
+        IrType::I64,  // r1: b
+        IrType::Bool, // r2: dead cmp temp reused in blocks 0 & 1
+        IrType::Bool, // r3: live cmp result returned in block 2
+        IrType::Bool, // r4: non-cmp ConstBool feeding BrCond in block 2
+    ];
+    let insns = [
+        // block 0: Lt %2, %0, %1; BrCond %2 -> 1, 2
+        IrInsn::Lt { dst: 2, a: 0, b: 1 },
+        // block 1: Gt %2, %0, %1; BrCond %2 -> 2, 3
+        IrInsn::Gt { dst: 2, a: 0, b: 1 },
+        // block 2: Eq %3, %0, %1; BrCond %3 -> 3, 3
+        IrInsn::Eq { dst: 3, a: 0, b: 1 },
+        // block 3: ConstBool %4, 1; BrCond %4 -> 4, 4
+        IrInsn::ConstBool { dst: 4, val: 1 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 2,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 1,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 2,
+                true_target: 2,
+                false_target: 3,
+            },
+        },
+        IrBlock {
+            insns_start: 2,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 3,
+                true_target: 3,
+                false_target: 4,
+            },
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 4,
+                true_target: 4,
+                false_target: 4,
+            },
+        },
+        IrBlock {
+            insns_start: 4,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 3 },
+        },
+    ];
+    let need = compute_bool_mem_needed(&rt, 4, &blocks, &insns, &[], &[], &[], &[]);
+    assert!(!need[2], "dead bool temp only read by tail BrConds needs no memory store");
+    assert!(need[3], "live bool returned in block 4 must be stored to frame.regs");
+    assert!(need[4], "ConstBool BrCond without forwardable Cmp tail must read frame.regs");
+}
+
+#[test]
+fn dominating_int_consts_enforce_single_def_dominance_and_param_exclusion() {
+    let rt = [
+        IrType::I64,  // r0: param 0
+        IrType::I64,  // r1: sret slot
+        IrType::I64,  // r2: dominating preheader const 2
+        IrType::I64,  // r3: non-dominating branch const 4
+        IrType::I64,  // r4: multi-def local
+        IrType::I64,  // r5: catch reg
+        IrType::Bool, // r6: branch cond
+    ];
+    let insns = [
+        // block 0 (entry/preheader):
+        IrInsn::ConstI32 { dst: 0, val: 8 },  // overwrites param r0 -> must not count
+        IrInsn::ConstI32 { dst: 1, val: 16 }, // overwrites sret r1 -> must not count
+        IrInsn::ConstI32 { dst: 2, val: 2 },  // single-def dominating local
+        IrInsn::ConstI32 { dst: 4, val: 4 },  // first def of r4
+        IrInsn::ConstI32 { dst: 5, val: 32 }, // also catch_reg -> must not count
+        IrInsn::Lt { dst: 6, a: 0, b: 2 },
+        // block 1 (true arm only — does NOT dominate block 2):
+        IrInsn::ConstI32 { dst: 3, val: 4 },
+        // block 2 (merge / loop body):
+        IrInsn::ConstI32 { dst: 4, val: 8 }, // second def of r4
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 6,
+            terminator: IrTerm::BrCond {
+                cond: 6,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 6,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 2 },
+        },
+        IrBlock {
+            insns_start: 7,
+            insns_len: 1,
+            terminator: IrTerm::RetVal { reg: 2 },
+        },
+    ];
+    let exceptions = [IrException {
+        try_start_block: 0,
+        try_end_block: 1,
+        catch_block: 2,
+        catch_reg: 5,
+        catch_type: AbiStr::EMPTY,
+        catch_key_ptr: core::ptr::null(),
+    }];
+    let dom = DominatingIntConsts::compute(
+        &rt,
+        6,
+        1,
+        IR_METHOD_FLAG_SRET,
+        &blocks,
+        &insns,
+        &exceptions,
+    );
+    assert_eq!(dom.lookup(0, 2, 0), None, "param reg must be excluded");
+    assert_eq!(dom.lookup(1, 2, 0), None, "sret slot must be excluded");
+    assert_eq!(dom.lookup(2, 0, 2), None, "must not see const at or before its own def");
+    assert_eq!(dom.lookup(2, 0, 5), Some(2), "intra-block after def");
+    assert_eq!(dom.lookup(2, 2, 0), Some(2), "dominating preheader const visible in merge");
+    assert_eq!(dom.lookup(3, 1, 1), Some(4), "visible after def in block 1");
+    assert_eq!(dom.lookup(3, 2, 0), None, "block 1 does not dominate block 2");
+    assert_eq!(dom.lookup(4, 2, 0), None, "multi-def reg must be excluded");
+    assert_eq!(dom.lookup(5, 2, 0), None, "catch_reg must be excluded");
+}

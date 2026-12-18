@@ -99,7 +99,22 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     );
                 } else if is_int_typed(self.reg_types, dst, a, b) {
                     let u64dom = pair_u64(self.reg_types, a, b);
-                    self.emit_int_divrem(dst, a, b, self.hr_div, true, u64dom);
+                    let emitted_pow2 = self.known_int_const(b).is_some_and(|c| {
+                        emit_i64_divrem_pow2(
+                            self.builder,
+                            self.regs_base,
+                            self.cache,
+                            self.promoted,
+                            dst,
+                            a,
+                            c,
+                            true,
+                            u64dom,
+                        )
+                    });
+                    if !emitted_pow2 {
+                        self.emit_int_divrem(dst, a, b, self.hr_div, true, u64dom);
+                    }
                 } else {
                     let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
                     let inst = self
@@ -113,7 +128,22 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             IrInsn::Rem { dst, a, b } => {
                 if is_int_typed(self.reg_types, dst, a, b) {
                     let u64dom = pair_u64(self.reg_types, a, b);
-                    self.emit_int_divrem(dst, a, b, self.hr_rem, false, u64dom);
+                    let emitted_pow2 = self.known_int_const(b).is_some_and(|c| {
+                        emit_i64_divrem_pow2(
+                            self.builder,
+                            self.regs_base,
+                            self.cache,
+                            self.promoted,
+                            dst,
+                            a,
+                            c,
+                            false,
+                            u64dom,
+                        )
+                    });
+                    if !emitted_pow2 {
+                        self.emit_int_divrem(dst, a, b, self.hr_rem, false, u64dom);
+                    }
                 } else {
                     let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
                     let inst = self
