@@ -13,6 +13,82 @@ use z42_abi::ir::{IrFunction, IrStrIntrinsic};
 use z42_abi::layout::VmLayout;
 use z42_abi::types::{value_tag, AbiValue, ThreadHandle};
 
+const _: () = {
+    assert!(core::mem::size_of::<AbiValue>() == 16);
+    assert!(core::mem::align_of::<AbiValue>() == core::mem::align_of::<u64>());
+    assert!(value_tag::I64 == 0);
+};
+
+#[inline(always)]
+const fn tag_word(tag: u8) -> u64 {
+    #[cfg(target_endian = "little")]
+    {
+        tag as u64
+    }
+    #[cfg(target_endian = "big")]
+    {
+        (tag as u64) << 56
+    }
+}
+
+#[inline(always)]
+pub(crate) unsafe fn reg_tag(regs: *const AbiValue, r: u16) -> u8 {
+    unsafe { (*regs.add(usize::from(r))).tag }
+}
+
+#[inline(always)]
+pub(crate) unsafe fn reg_payload(regs: *const AbiValue, r: u16) -> u64 {
+    unsafe { (*regs.add(usize::from(r))).payload }
+}
+
+#[inline(always)]
+pub(crate) unsafe fn both_i64(regs: *const AbiValue, a: u16, b: u16) -> bool {
+    (unsafe { reg_tag(regs, a) } | unsafe { reg_tag(regs, b) }) == 0
+}
+
+#[inline(always)]
+pub(crate) unsafe fn both_tag(regs: *const AbiValue, a: u16, b: u16, tag: u8) -> bool {
+    ((unsafe { reg_tag(regs, a) } ^ tag) | (unsafe { reg_tag(regs, b) } ^ tag)) == 0
+}
+
+/// Write `(tag, [0; 7], payload)` to `regs[r]` as two aligned 64-bit stores,
+/// avoiding stack-spilled 7-byte padding construction and partial-store forwarding stalls.
+#[inline(always)]
+pub(crate) unsafe fn write_reg_raw(regs: *mut AbiValue, r: u16, tag: u8, payload: u64) {
+    let p = unsafe { regs.add(usize::from(r)).cast::<u64>() };
+    unsafe {
+        *p = tag_word(tag);
+        *p.add(1) = payload;
+    }
+}
+
+#[inline(always)]
+pub(crate) unsafe fn write_reg_i64(regs: *mut AbiValue, r: u16, val: i64) {
+    unsafe { write_reg_raw(regs, r, value_tag::I64, val as u64) };
+}
+
+#[inline(always)]
+pub(crate) unsafe fn write_reg_f64_bits(regs: *mut AbiValue, r: u16, bits: u64) {
+    unsafe { write_reg_raw(regs, r, value_tag::F64, bits) };
+}
+
+#[inline(always)]
+pub(crate) unsafe fn write_reg_bool(regs: *mut AbiValue, r: u16, val: bool) {
+    unsafe { write_reg_raw(regs, r, value_tag::BOOL, u64::from(val)) };
+}
+
+#[inline(always)]
+pub(crate) unsafe fn copy_reg_raw(regs: *mut AbiValue, dst: u16, src: u16) {
+    let s = unsafe { regs.add(usize::from(src)).cast::<u64>() };
+    let w0 = unsafe { *s };
+    let w1 = unsafe { *s.add(1) };
+    let d = unsafe { regs.add(usize::from(dst)).cast::<u64>() };
+    unsafe {
+        *d = w0;
+        *d.add(1) = w1;
+    }
+}
+
 /// Decode a single `FieldIcEntry` monomorphic hit on a heap `Object` receiver
 /// (used for `direct_reader.entry` and `VCallIc::field_reader`).
 #[inline(always)]
@@ -44,6 +120,69 @@ unsafe fn guard_field_ic_mono(
     }
 }
 
+/// Extract `(header_ptr, type_id)` from a verified `OBJECT` handle payload.
+#[cfg(target_pointer_width = "64")]
+#[inline(always)]
+unsafe fn object_header_and_tid_payload(layout: &VmLayout, payload: u64) -> Option<(*const u8, u32)> {
+    let hdr = (payload & layout.obj_handle_addr_mask) as *const u8;
+    let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
+    let tid = unsafe { *(td.offset(layout.obj_type_id_offset as isize).cast::<u32>()) };
+    if tid == layout.unresolved_token {
+        return None;
+    }
+    Some((hdr, tid))
+}
+
+/// Extract `(header_ptr, type_id)` from a heap `Object` receiver once.
+#[cfg(target_pointer_width = "64")]
+#[inline(always)]
+unsafe fn object_header_and_tid(layout: &VmLayout, obj: AbiValue) -> Option<(*const u8, u32)> {
+    if obj.tag != value_tag::OBJECT {
+        return None;
+    }
+    unsafe { object_header_and_tid_payload(layout, obj.payload) }
+}
+
+/// Match a pre-extracted receiver `tid` against all `IC_SLOTS` entries of `ic_ptr`
+/// (peeling slot 0 for the common monomorphic case).
+#[cfg(target_pointer_width = "64")]
+#[inline(always)]
+unsafe fn match_field_ic_tid(
+    layout: &VmLayout,
+    tid: u32,
+    ic_ptr: *const c_void,
+) -> Option<(u8, usize)> {
+    if ic_ptr.is_null() {
+        return None;
+    }
+    let unresolved = layout.unresolved_token;
+    let entries = ic_ptr.cast::<AtomicU64>();
+    let w0 = unsafe { (&*entries).load(Ordering::Relaxed) };
+    let tid0 = (w0 >> 32) as u32;
+    if tid0 == tid {
+        let kind = (w0 & 0xFF) as u8;
+        let off = ((w0 >> layout.field_loc_offset_shift) & 0xFFFF) as usize;
+        return Some((kind, off));
+    }
+    if tid0 == unresolved {
+        return None;
+    }
+    let slots = layout.vcall_ic_slots as usize;
+    for i in 1..slots {
+        let entry_word = unsafe { (&*entries.add(i)).load(Ordering::Relaxed) };
+        let slot_tid = (entry_word >> 32) as u32;
+        if slot_tid == tid {
+            let kind = (entry_word & 0xFF) as u8;
+            let off = ((entry_word >> layout.field_loc_offset_shift) & 0xFFFF) as usize;
+            return Some((kind, off));
+        }
+        if slot_tid == unresolved {
+            return None;
+        }
+    }
+    None
+}
+
 /// Decode a polymorphic `FieldIc` hit on a heap `Object` receiver by scanning all `IC_SLOTS`
 /// entries with early exit on `unresolved_token` (slot 0 hits in a single compare).
 #[inline(always)]
@@ -59,120 +198,94 @@ unsafe fn guard_field_ic_poly(
     }
     #[cfg(target_pointer_width = "64")]
     {
-        if obj.tag != value_tag::OBJECT || ic_ptr.is_null() {
-            return None;
-        }
-        let hdr = (obj.payload & layout.obj_handle_addr_mask) as *const u8;
-        let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
-        let tid = unsafe { *(td.offset(layout.obj_type_id_offset as isize).cast::<u32>()) };
-        let unresolved = layout.unresolved_token;
-        if tid == unresolved {
-            return None;
-        }
-        let entries = ic_ptr.cast::<AtomicU64>();
-        let slots = layout.vcall_ic_slots as usize;
-        for i in 0..slots {
-            let entry_word = unsafe { (&*entries.add(i)).load(Ordering::Relaxed) };
-            let slot_tid = (entry_word >> 32) as u32;
-            if slot_tid == tid {
-                let kind = (entry_word & 0xFF) as u8;
-                let off = ((entry_word >> layout.field_loc_offset_shift) & 0xFFFF) as usize;
-                return Some((hdr, kind, off));
-            }
-            if slot_tid == unresolved {
-                return None;
-            }
-        }
-        None
+        let (hdr, tid) = unsafe { object_header_and_tid(layout, obj) }?;
+        let (kind, off) = unsafe { match_field_ic_tid(layout, tid, ic_ptr) }?;
+        Some((hdr, kind, off))
     }
 }
 
 #[inline(always)]
-unsafe fn read_field_cell(layout: &VmLayout, hdr: *const u8, kind: u8, off: usize) -> Option<AbiValue> {
+unsafe fn read_field_cell_into(
+    layout: &VmLayout,
+    regs: *mut AbiValue,
+    dst: u16,
+    hdr: *const u8,
+    kind: u8,
+    off: usize,
+) -> bool {
     let cell = unsafe { hdr.offset(layout.obj_fields_offset as isize).add(off) };
 
     if kind == layout.field_loc_kind_ref {
-        // Pair with both inline and Core reference stores before reading the referent's
-        // generation or payload. Atomicity of the handle alone doesn't publish the object.
         let raw = unsafe { (&*cell.cast::<AtomicU64>()).load(Ordering::Acquire) };
         let rk = (raw & layout.ref_word_kind_mask) as usize;
         let tag = unsafe { *layout.kind_to_value_tag_ptr.add(rk) };
         if tag == layout.ref_word_slow_path_tag {
-            return None;
+            return false;
         }
-        let payload = raw & !layout.ref_word_kind_mask;
-        return Some(AbiValue {
-            tag,
-            _pad: [0; 7],
-            payload,
-        });
+        unsafe { write_reg_raw(regs, dst, tag, raw & !layout.ref_word_kind_mask) };
+        return true;
     }
-
     if kind == layout.field_tag_i32 {
         let v = unsafe { (&*cell.cast::<AtomicU32>()).load(Ordering::Relaxed) } as i32 as i64;
-        return Some(AbiValue::from_i64(v));
+        unsafe { write_reg_i64(regs, dst, v) };
+        return true;
     }
     if kind == layout.field_tag_i64 || kind == layout.field_tag_u64 {
         let v = unsafe { (&*cell.cast::<AtomicU64>()).load(Ordering::Relaxed) };
-        return Some(AbiValue {
-            tag: value_tag::I64,
-            _pad: [0; 7],
-            payload: v,
-        });
+        unsafe { write_reg_raw(regs, dst, value_tag::I64, v) };
+        return true;
     }
     if kind == layout.field_tag_f64 {
         let bits = unsafe { (&*cell.cast::<AtomicU64>()).load(Ordering::Relaxed) };
-        return Some(AbiValue {
-            tag: value_tag::F64,
-            _pad: [0; 7],
-            payload: bits,
-        });
+        unsafe { write_reg_f64_bits(regs, dst, bits) };
+        return true;
     }
     if kind == layout.field_tag_bool {
         let b = unsafe { (&*cell.cast::<AtomicU8>()).load(Ordering::Relaxed) } != 0;
-        return Some(AbiValue::from_bool(b));
+        unsafe { write_reg_bool(regs, dst, b) };
+        return true;
     }
     if kind == layout.field_tag_u32 {
         let v = unsafe { (&*cell.cast::<AtomicU32>()).load(Ordering::Relaxed) } as u64;
-        return Some(AbiValue {
-            tag: value_tag::I64,
-            _pad: [0; 7],
-            payload: v,
-        });
+        unsafe { write_reg_raw(regs, dst, value_tag::I64, v) };
+        return true;
     }
     if kind == layout.field_tag_char {
         let c = unsafe { (&*cell.cast::<AtomicU32>()).load(Ordering::Relaxed) } as u64;
-        return Some(AbiValue {
-            tag: value_tag::CHAR,
-            _pad: [0; 7],
-            payload: c,
-        });
+        unsafe { write_reg_raw(regs, dst, value_tag::CHAR, c) };
+        return true;
     }
     if kind == layout.field_tag_i8 {
         let v = unsafe { (&*cell.cast::<AtomicU8>()).load(Ordering::Relaxed) } as i8 as i64;
-        return Some(AbiValue::from_i64(v));
+        unsafe { write_reg_i64(regs, dst, v) };
+        return true;
     }
     if kind == layout.field_tag_u8 {
         let v = unsafe { (&*cell.cast::<AtomicU8>()).load(Ordering::Relaxed) } as u64;
-        return Some(AbiValue {
-            tag: value_tag::I64,
-            _pad: [0; 7],
-            payload: v,
-        });
+        unsafe { write_reg_raw(regs, dst, value_tag::I64, v) };
+        return true;
     }
     if kind == layout.field_tag_i16 {
         let v = unsafe { (&*cell.cast::<AtomicU16>()).load(Ordering::Relaxed) } as i16 as i64;
-        return Some(AbiValue::from_i64(v));
+        unsafe { write_reg_i64(regs, dst, v) };
+        return true;
     }
     if kind == layout.field_tag_u16 {
         let v = unsafe { (&*cell.cast::<AtomicU16>()).load(Ordering::Relaxed) } as u64;
-        return Some(AbiValue {
-            tag: value_tag::I64,
-            _pad: [0; 7],
-            payload: v,
-        });
+        unsafe { write_reg_raw(regs, dst, value_tag::I64, v) };
+        return true;
     }
-    None
+    false
+}
+
+#[inline(always)]
+unsafe fn read_field_cell(layout: &VmLayout, hdr: *const u8, kind: u8, off: usize) -> Option<AbiValue> {
+    let mut out = AbiValue::NULL;
+    if unsafe { read_field_cell_into(layout, &mut out, 0, hdr, kind, off) } {
+        Some(out)
+    } else {
+        None
+    }
 }
 
 /// Inline monomorphic single-entry `FieldGet` for `VCall` 0-arg `field_reader_entry_ptr`
@@ -318,42 +431,390 @@ pub(crate) unsafe fn try_inline_field_set(
     false
 }
 
-/// Validate heap array handle (tag + live generation) and return `(header_ptr, mode, payload_size)`.
 #[inline(always)]
-unsafe fn guard_array(layout: &VmLayout, arr: AbiValue) -> Option<(*const u8, u64, u32)> {
+pub(crate) unsafe fn try_field_set_reg(
+    layout: &VmLayout,
+    ir: &IrFunction,
+    regs: *const AbiValue,
+    obj: u16,
+    val: u16,
+    ic_ptr: *const c_void,
+) -> bool {
+    let ov = AbiValue {
+        tag: unsafe { reg_tag(regs, obj) },
+        _pad: [0; 7],
+        payload: unsafe { reg_payload(regs, obj) },
+    };
+    let vv = AbiValue {
+        tag: unsafe { reg_tag(regs, val) },
+        _pad: [0; 7],
+        payload: unsafe { reg_payload(regs, val) },
+    };
+    unsafe { try_inline_field_set(layout, ir, ov, vv, ic_ptr) }
+}
+
+/// Validate a verified `ARRAY` handle payload (live generation) and return `(header_ptr, mode, payload_size)`.
+#[cfg(target_pointer_width = "64")]
+#[inline(always)]
+unsafe fn guard_array_payload(layout: &VmLayout, handle: u64) -> Option<(*const u8, u64, u32)> {
+    let hdr = (handle & layout.arr_handle_addr_mask) as *const u8;
+    let expected_gen = (handle >> layout.arr_handle_gen_shift) as u16;
+    let actual_gen = unsafe { *(hdr.offset(layout.arr_gen_offset as isize).cast::<u16>()) };
+    if actual_gen != expected_gen {
+        return None;
+    }
+    let kind_word = unsafe { *(hdr.offset(layout.arr_kind_offset as isize).cast::<u64>()) };
+    let mode = kind_word & (layout.arr_mode_mask_bits as u64);
+    let size = unsafe { *(hdr.offset(layout.arr_size_offset as isize).cast::<u32>()) };
+    Some((hdr, mode, size))
+}
+
+#[cfg(target_pointer_width = "64")]
+#[inline(always)]
+unsafe fn try_array_len_payload(layout: &VmLayout, handle: u64) -> Option<i64> {
+    let (_, mode, size) = unsafe { guard_array_payload(layout, handle) }?;
+    if mode >= layout.arr_struct_mode as u64 {
+        return None;
+    }
+    let shift = ((layout.arr_packed_shifts as u64) >> (mode << 2)) & 0xF;
+    Some((size >> shift) as i64)
+}
+
+/// Inline heap array length read (for `ArrayLen` and `FieldGet` `"Length"` / `"Count"`).
+#[inline(always)]
+pub(crate) unsafe fn try_inline_array_len(layout: &VmLayout, arr: AbiValue) -> Option<i64> {
     #[cfg(not(target_pointer_width = "64"))]
     {
         let _ = (layout, arr);
-        return None;
+        None
     }
     #[cfg(target_pointer_width = "64")]
     {
         if arr.tag != value_tag::ARRAY {
             return None;
         }
-        let handle = arr.payload;
-        let hdr = (handle & layout.arr_handle_addr_mask) as *const u8;
-        let expected_gen = (handle >> layout.arr_handle_gen_shift) as u16;
-        let actual_gen = unsafe { *(hdr.offset(layout.arr_gen_offset as isize).cast::<u16>()) };
-        if actual_gen != expected_gen {
-            return None;
-        }
-        let kind_word = unsafe { *(hdr.offset(layout.arr_kind_offset as isize).cast::<u64>()) };
-        let mode = kind_word & (layout.arr_mode_mask_bits as u64);
-        let size = unsafe { *(hdr.offset(layout.arr_size_offset as isize).cast::<u32>()) };
-        Some((hdr, mode, size))
+        unsafe { try_array_len_payload(layout, arr.payload) }
     }
 }
 
-/// Inline heap array length read (for `ArrayLen` and `FieldGet` `"Length"` / `"Count"`).
 #[inline(always)]
-pub(crate) unsafe fn try_inline_array_len(layout: &VmLayout, arr: AbiValue) -> Option<i64> {
-    let (_, mode, size) = unsafe { guard_array(layout, arr) }?;
-    if mode >= layout.arr_struct_mode as u64 {
-        return None;
+pub(crate) unsafe fn try_array_len_reg(
+    layout: &VmLayout,
+    regs: *mut AbiValue,
+    dst: u16,
+    arr: u16,
+) -> bool {
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, regs, dst, arr);
+        false
     }
-    let shift = ((layout.arr_packed_shifts as u64) >> (mode << 2)) & 0xF;
-    Some((size >> shift) as i64)
+    #[cfg(target_pointer_width = "64")]
+    {
+        if unsafe { reg_tag(regs, arr) } != value_tag::ARRAY {
+            return false;
+        }
+        let handle = unsafe { reg_payload(regs, arr) };
+        let Some(len) = (unsafe { try_array_len_payload(layout, handle) }) else {
+            return false;
+        };
+        unsafe { write_reg_i64(regs, dst, len) };
+        true
+    }
+}
+
+#[inline(always)]
+pub(crate) unsafe fn try_field_get_reg(
+    layout: &VmLayout,
+    regs: *mut AbiValue,
+    dst: u16,
+    obj: u16,
+    ic_ptr: *const c_void,
+    is_len_name: bool,
+) -> bool {
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, regs, dst, obj, ic_ptr, is_len_name);
+        false
+    }
+    #[cfg(target_pointer_width = "64")]
+    {
+        let otag = unsafe { reg_tag(regs, obj) };
+        let opayload = unsafe { reg_payload(regs, obj) };
+        if is_len_name && otag == value_tag::ARRAY {
+            let Some(len) = (unsafe { try_array_len_payload(layout, opayload) }) else {
+                return false;
+            };
+            unsafe { write_reg_i64(regs, dst, len) };
+            return true;
+        }
+        if otag != value_tag::OBJECT {
+            return false;
+        }
+        let Some((hdr, tid)) = (unsafe { object_header_and_tid_payload(layout, opayload) }) else {
+            return false;
+        };
+        let Some((kind, off)) = (unsafe { match_field_ic_tid(layout, tid, ic_ptr) }) else {
+            return false;
+        };
+        unsafe { read_field_cell_into(layout, regs, dst, hdr, kind, off) }
+    }
+}
+
+/// Direct-to-register specialized `i32[]` element load (`reg_types[dst] == IrType::I32`).
+#[inline(always)]
+pub(crate) unsafe fn try_array_get_i32_reg(
+    layout: &VmLayout,
+    regs: *mut AbiValue,
+    dst: u16,
+    arr: u16,
+    idx: u16,
+) -> bool {
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, regs, dst, arr, idx);
+        false
+    }
+    #[cfg(target_pointer_width = "64")]
+    {
+        if unsafe { reg_tag(regs, idx) } != value_tag::I64
+            || unsafe { reg_tag(regs, arr) } != value_tag::ARRAY
+        {
+            return false;
+        }
+        let handle = unsafe { reg_payload(regs, arr) };
+        let idx_u64 = unsafe { reg_payload(regs, idx) };
+        let Some((hdr, mode, size)) = (unsafe { guard_array_payload(layout, handle) }) else {
+            return false;
+        };
+        if mode as u8 != layout.arr_mode_i32 || idx_u64 >= (size >> 2) as u64 {
+            return false;
+        }
+        let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };
+        let v = unsafe {
+            (&*data.add((idx_u64 as usize) << 2).cast::<AtomicU32>()).load(Ordering::Relaxed)
+        } as i32 as i64;
+        unsafe { write_reg_i64(regs, dst, v) };
+        true
+    }
+}
+
+/// Direct-to-register specialized `i64[]` / `u64[]` element load.
+#[inline(always)]
+pub(crate) unsafe fn try_array_get_i64_reg(
+    layout: &VmLayout,
+    regs: *mut AbiValue,
+    dst: u16,
+    arr: u16,
+    idx: u16,
+) -> bool {
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, regs, dst, arr, idx);
+        false
+    }
+    #[cfg(target_pointer_width = "64")]
+    {
+        if unsafe { reg_tag(regs, idx) } != value_tag::I64
+            || unsafe { reg_tag(regs, arr) } != value_tag::ARRAY
+        {
+            return false;
+        }
+        let handle = unsafe { reg_payload(regs, arr) };
+        let idx_u64 = unsafe { reg_payload(regs, idx) };
+        let Some((hdr, mode, size)) = (unsafe { guard_array_payload(layout, handle) }) else {
+            return false;
+        };
+        if mode as u8 != layout.arr_mode_i64 || idx_u64 >= (size >> 3) as u64 {
+            return false;
+        }
+        let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };
+        let v = unsafe {
+            (&*data.add((idx_u64 as usize) << 3).cast::<AtomicU64>()).load(Ordering::Relaxed)
+        };
+        unsafe { write_reg_raw(regs, dst, value_tag::I64, v) };
+        true
+    }
+}
+
+/// Direct-to-register specialized `f64[]` element load.
+#[inline(always)]
+pub(crate) unsafe fn try_array_get_f64_reg(
+    layout: &VmLayout,
+    regs: *mut AbiValue,
+    dst: u16,
+    arr: u16,
+    idx: u16,
+) -> bool {
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, regs, dst, arr, idx);
+        false
+    }
+    #[cfg(target_pointer_width = "64")]
+    {
+        if unsafe { reg_tag(regs, idx) } != value_tag::I64
+            || unsafe { reg_tag(regs, arr) } != value_tag::ARRAY
+        {
+            return false;
+        }
+        let handle = unsafe { reg_payload(regs, arr) };
+        let idx_u64 = unsafe { reg_payload(regs, idx) };
+        let Some((hdr, mode, size)) = (unsafe { guard_array_payload(layout, handle) }) else {
+            return false;
+        };
+        if mode as u8 != layout.arr_mode_f64 || idx_u64 >= (size >> 3) as u64 {
+            return false;
+        }
+        let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };
+        let bits = unsafe {
+            (&*data.add((idx_u64 as usize) << 3).cast::<AtomicU64>()).load(Ordering::Relaxed)
+        };
+        unsafe { write_reg_f64_bits(regs, dst, bits) };
+        true
+    }
+}
+
+/// Direct-to-register specialized reference-array element load.
+#[inline(always)]
+pub(crate) unsafe fn try_array_get_ref_reg(
+    layout: &VmLayout,
+    regs: *mut AbiValue,
+    dst: u16,
+    arr: u16,
+    idx: u16,
+) -> bool {
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, regs, dst, arr, idx);
+        false
+    }
+    #[cfg(target_pointer_width = "64")]
+    {
+        if unsafe { reg_tag(regs, idx) } != value_tag::I64
+            || unsafe { reg_tag(regs, arr) } != value_tag::ARRAY
+        {
+            return false;
+        }
+        let handle = unsafe { reg_payload(regs, arr) };
+        let idx_u64 = unsafe { reg_payload(regs, idx) };
+        let Some((hdr, mode, size)) = (unsafe { guard_array_payload(layout, handle) }) else {
+            return false;
+        };
+        if mode as u8 != layout.arr_mode_ref || idx_u64 >= (size >> 3) as u64 {
+            return false;
+        }
+        let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };
+        let raw = unsafe {
+            (&*data.add((idx_u64 as usize) << 3).cast::<AtomicU64>()).load(Ordering::Acquire)
+        };
+        let rk = (raw & layout.ref_word_kind_mask) as usize;
+        let tag = unsafe { *layout.kind_to_value_tag_ptr.add(rk) };
+        if tag == layout.ref_word_slow_path_tag {
+            return false;
+        }
+        unsafe { write_reg_raw(regs, dst, tag, raw & !layout.ref_word_kind_mask) };
+        true
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+#[inline(always)]
+unsafe fn array_get_into(
+    layout: &VmLayout,
+    regs: *mut AbiValue,
+    dst: u16,
+    arr_handle: u64,
+    idx_u64: u64,
+) -> bool {
+    let Some((hdr, mode, size)) = (unsafe { guard_array_payload(layout, arr_handle) }) else {
+        return false;
+    };
+    let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };
+    let mode_u8 = mode as u8;
+
+    if mode_u8 == layout.arr_mode_i32 {
+        if idx_u64 >= (size >> 2) as u64 {
+            return false;
+        }
+        let v = unsafe {
+            (&*data.add((idx_u64 as usize) << 2).cast::<AtomicU32>()).load(Ordering::Relaxed)
+        } as i32 as i64;
+        unsafe { write_reg_i64(regs, dst, v) };
+        return true;
+    }
+    if mode_u8 == layout.arr_mode_ref {
+        if idx_u64 >= (size >> 3) as u64 {
+            return false;
+        }
+        let raw = unsafe {
+            (&*data.add((idx_u64 as usize) << 3).cast::<AtomicU64>()).load(Ordering::Acquire)
+        };
+        let rk = (raw & layout.ref_word_kind_mask) as usize;
+        let tag = unsafe { *layout.kind_to_value_tag_ptr.add(rk) };
+        if tag == layout.ref_word_slow_path_tag {
+            return false;
+        }
+        unsafe { write_reg_raw(regs, dst, tag, raw & !layout.ref_word_kind_mask) };
+        return true;
+    }
+    if mode_u8 == layout.arr_mode_i64 {
+        if idx_u64 >= (size >> 3) as u64 {
+            return false;
+        }
+        let v = unsafe {
+            (&*data.add((idx_u64 as usize) << 3).cast::<AtomicU64>()).load(Ordering::Relaxed)
+        };
+        unsafe { write_reg_raw(regs, dst, value_tag::I64, v) };
+        return true;
+    }
+    if mode_u8 == layout.arr_mode_f64 {
+        if idx_u64 >= (size >> 3) as u64 {
+            return false;
+        }
+        let bits = unsafe {
+            (&*data.add((idx_u64 as usize) << 3).cast::<AtomicU64>()).load(Ordering::Relaxed)
+        };
+        unsafe { write_reg_f64_bits(regs, dst, bits) };
+        return true;
+    }
+    if mode_u8 == layout.arr_mode_chars {
+        if idx_u64 >= (size >> 2) as u64 {
+            return false;
+        }
+        let c = unsafe {
+            (&*data.add((idx_u64 as usize) << 2).cast::<AtomicU32>()).load(Ordering::Relaxed)
+        } as u64;
+        unsafe { write_reg_raw(regs, dst, value_tag::CHAR, c) };
+        return true;
+    }
+    false
+}
+
+#[inline(always)]
+pub(crate) unsafe fn try_array_get_reg(
+    layout: &VmLayout,
+    regs: *mut AbiValue,
+    dst: u16,
+    arr: u16,
+    idx: u16,
+) -> bool {
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, regs, dst, arr, idx);
+        false
+    }
+    #[cfg(target_pointer_width = "64")]
+    {
+        if unsafe { reg_tag(regs, idx) } != value_tag::I64
+            || unsafe { reg_tag(regs, arr) } != value_tag::ARRAY
+        {
+            return false;
+        }
+        let handle = unsafe { reg_payload(regs, arr) };
+        let idx_u64 = unsafe { reg_payload(regs, idx) };
+        unsafe { array_get_into(layout, regs, dst, handle, idx_u64) }
+    }
 }
 
 /// Inline heap array element load for `I32`, `I64`, `Chars`, `F64`, and `Ref` modes.
@@ -364,80 +825,147 @@ pub(crate) unsafe fn try_inline_array_get(
     arr: AbiValue,
     idx_val: AbiValue,
 ) -> Option<AbiValue> {
-    if idx_val.tag != value_tag::I64 {
-        return None;
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, arr, idx_val);
+        None
     }
-    let idx = idx_val.payload as i64;
-    if idx < 0 {
-        return None;
+    #[cfg(target_pointer_width = "64")]
+    {
+        if idx_val.tag != value_tag::I64 || arr.tag != value_tag::ARRAY {
+            return None;
+        }
+        let mut out = AbiValue::NULL;
+        if unsafe { array_get_into(layout, &mut out, 0, arr.payload, idx_val.payload) } {
+            Some(out)
+        } else {
+            None
+        }
     }
-    let idx = idx as usize;
-    let (hdr, mode, size) = unsafe { guard_array(layout, arr) }?;
+}
+
+/// Direct-to-register specialized `i32[]` element store (`reg_types[val] == IrType::I32`).
+#[inline(always)]
+pub(crate) unsafe fn try_array_set_i32_reg(
+    layout: &VmLayout,
+    regs: *const AbiValue,
+    arr: u16,
+    idx: u16,
+    val: u16,
+) -> bool {
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, regs, arr, idx, val);
+        false
+    }
+    #[cfg(target_pointer_width = "64")]
+    {
+        if !unsafe { both_i64(regs, idx, val) } || unsafe { reg_tag(regs, arr) } != value_tag::ARRAY
+        {
+            return false;
+        }
+        let Some((hdr, mode, size)) =
+            (unsafe { guard_array_payload(layout, reg_payload(regs, arr)) })
+        else {
+            return false;
+        };
+        if mode as u8 != layout.arr_mode_i32 {
+            return false;
+        }
+        let idx_u64 = unsafe { reg_payload(regs, idx) };
+        if idx_u64 >= (size >> 2) as u64 {
+            return false;
+        }
+        let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };
+        unsafe {
+            (&*data.add((idx_u64 as usize) << 2).cast::<AtomicU32>())
+                .store(reg_payload(regs, val) as u32, Ordering::Relaxed);
+        }
+        true
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+#[inline(always)]
+unsafe fn try_array_set_prim_raw(
+    layout: &VmLayout,
+    arr_handle: u64,
+    idx_u64: u64,
+    val_tag: u8,
+    val_payload: u64,
+) -> bool {
+    let Some((hdr, mode, size)) = (unsafe { guard_array_payload(layout, arr_handle) }) else {
+        return false;
+    };
     let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };
     let mode_u8 = mode as u8;
 
-    if mode_u8 == layout.arr_mode_ref {
-        let len = (size as usize) >> 3;
-        if idx >= len {
-            return None;
+    if mode_u8 == layout.arr_mode_i32 && val_tag == value_tag::I64 {
+        if idx_u64 < (size >> 2) as u64 {
+            unsafe {
+                (&*data.add((idx_u64 as usize) << 2).cast::<AtomicU32>())
+                    .store(val_payload as u32, Ordering::Relaxed);
+            }
+            return true;
         }
-        let raw = unsafe { (&*data.add(idx << 3).cast::<AtomicU64>()).load(Ordering::Acquire) };
-        let rk = (raw & layout.ref_word_kind_mask) as usize;
-        let tag = unsafe { *layout.kind_to_value_tag_ptr.add(rk) };
-        if tag == layout.ref_word_slow_path_tag {
-            return None;
+    } else if mode_u8 == layout.arr_mode_i64 && val_tag == value_tag::I64 {
+        if idx_u64 < (size >> 3) as u64 {
+            unsafe {
+                (&*data.add((idx_u64 as usize) << 3).cast::<AtomicU64>())
+                    .store(val_payload, Ordering::Relaxed);
+            }
+            return true;
         }
-        return Some(AbiValue {
-            tag,
-            _pad: [0; 7],
-            payload: raw & !layout.ref_word_kind_mask,
-        });
+    } else if mode_u8 == layout.arr_mode_f64 && val_tag == value_tag::F64 {
+        if idx_u64 < (size >> 3) as u64 {
+            unsafe {
+                (&*data.add((idx_u64 as usize) << 3).cast::<AtomicU64>())
+                    .store(val_payload, Ordering::Relaxed);
+            }
+            return true;
+        }
+    } else if mode_u8 == layout.arr_mode_chars && val_tag == value_tag::CHAR {
+        if idx_u64 < (size >> 2) as u64 {
+            unsafe {
+                (&*data.add((idx_u64 as usize) << 2).cast::<AtomicU32>())
+                    .store(val_payload as u32, Ordering::Relaxed);
+            }
+            return true;
+        }
     }
-    if mode_u8 == layout.arr_mode_i32 {
-        let len = (size as usize) >> 2;
-        if idx >= len {
-            return None;
-        }
-        let v = unsafe { (&*data.add(idx << 2).cast::<AtomicU32>()).load(Ordering::Relaxed) } as i32 as i64;
-        return Some(AbiValue::from_i64(v));
+    false
+}
+
+#[inline(always)]
+pub(crate) unsafe fn try_array_set_prim_reg(
+    layout: &VmLayout,
+    regs: *const AbiValue,
+    arr: u16,
+    idx: u16,
+    val: u16,
+) -> bool {
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, regs, arr, idx, val);
+        false
     }
-    if mode_u8 == layout.arr_mode_i64 {
-        let len = (size as usize) >> 3;
-        if idx >= len {
-            return None;
+    #[cfg(target_pointer_width = "64")]
+    {
+        if unsafe { reg_tag(regs, idx) } != value_tag::I64
+            || unsafe { reg_tag(regs, arr) } != value_tag::ARRAY
+        {
+            return false;
         }
-        let v = unsafe { (&*data.add(idx << 3).cast::<AtomicU64>()).load(Ordering::Relaxed) };
-        return Some(AbiValue {
-            tag: value_tag::I64,
-            _pad: [0; 7],
-            payload: v,
-        });
-    }
-    if mode_u8 == layout.arr_mode_f64 {
-        let len = (size as usize) >> 3;
-        if idx >= len {
-            return None;
+        unsafe {
+            try_array_set_prim_raw(
+                layout,
+                reg_payload(regs, arr),
+                reg_payload(regs, idx),
+                reg_tag(regs, val),
+                reg_payload(regs, val),
+            )
         }
-        let bits = unsafe { (&*data.add(idx << 3).cast::<AtomicU64>()).load(Ordering::Relaxed) };
-        return Some(AbiValue {
-            tag: value_tag::F64,
-            _pad: [0; 7],
-            payload: bits,
-        });
     }
-    if mode_u8 == layout.arr_mode_chars {
-        let len = (size as usize) >> 2;
-        if idx >= len {
-            return None;
-        }
-        let c = unsafe { (&*data.add(idx << 2).cast::<AtomicU32>()).load(Ordering::Relaxed) } as u64;
-        return Some(AbiValue {
-            tag: value_tag::CHAR,
-            _pad: [0; 7],
-            payload: c,
-        });
-    }
-    None
 }
 
 /// Inline heap array element store for packed primitive modes (`I32`, `I64`, `Chars`, `F64`).
@@ -449,74 +977,39 @@ pub(crate) unsafe fn try_inline_array_set_prim(
     idx_val: AbiValue,
     val: AbiValue,
 ) -> bool {
-    if idx_val.tag != value_tag::I64 {
-        return false;
-    }
-    let idx = idx_val.payload as i64;
-    if idx < 0 {
-        return false;
-    }
-    let idx = idx as usize;
-    let Some((hdr, mode, size)) = (unsafe { guard_array(layout, arr) }) else {
-        return false;
-    };
-    let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };
-    let mode_u8 = mode as u8;
-
-    if mode_u8 == layout.arr_mode_i32 && val.tag == value_tag::I64 {
-        let len = (size as usize) >> 2;
-        if idx < len {
-            unsafe {
-                (&*data.add(idx << 2).cast::<AtomicU32>())
-                    .store(val.payload as u32, Ordering::Relaxed);
-            }
-            return true;
-        }
-    } else if mode_u8 == layout.arr_mode_i64 && val.tag == value_tag::I64 {
-        let len = (size as usize) >> 3;
-        if idx < len {
-            unsafe {
-                (&*data.add(idx << 3).cast::<AtomicU64>()).store(val.payload, Ordering::Relaxed);
-            }
-            return true;
-        }
-    } else if mode_u8 == layout.arr_mode_f64 && val.tag == value_tag::F64 {
-        let len = (size as usize) >> 3;
-        if idx < len {
-            unsafe {
-                (&*data.add(idx << 3).cast::<AtomicU64>()).store(val.payload, Ordering::Relaxed);
-            }
-            return true;
-        }
-    } else if mode_u8 == layout.arr_mode_chars && val.tag == value_tag::CHAR {
-        let len = (size as usize) >> 2;
-        if idx < len {
-            unsafe {
-                (&*data.add(idx << 2).cast::<AtomicU32>())
-                    .store(val.payload as u32, Ordering::Relaxed);
-            }
-            return true;
-        }
-    }
-    false
-}
-
-/// Inline `StaticGet` fast path mirroring `z42-jit/src/translate/static_field.rs`.
-#[inline(always)]
-pub(crate) unsafe fn try_inline_static_get(
-    layout: &VmLayout,
-    cell_ptr: *const c_void,
-    epoch_ptr: *const c_void,
-) -> Option<AbiValue> {
     #[cfg(not(target_pointer_width = "64"))]
     {
-        let _ = (layout, cell_ptr, epoch_ptr);
-        return None;
+        let _ = (layout, arr, idx_val, val);
+        false
+    }
+    #[cfg(target_pointer_width = "64")]
+    {
+        if idx_val.tag != value_tag::I64 || arr.tag != value_tag::ARRAY {
+            return false;
+        }
+        unsafe {
+            try_array_set_prim_raw(layout, arr.payload, idx_val.payload, val.tag, val.payload)
+        }
+    }
+}
+
+#[inline(always)]
+pub(crate) unsafe fn try_static_get_reg(
+    layout: &VmLayout,
+    regs: *mut AbiValue,
+    dst: u16,
+    cell_ptr: *const c_void,
+    epoch_ptr: *const c_void,
+) -> bool {
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, regs, dst, cell_ptr, epoch_ptr);
+        false
     }
     #[cfg(target_pointer_width = "64")]
     {
         if cell_ptr.is_null() || epoch_ptr.is_null() {
-            return None;
+            return false;
         }
         let cell = cell_ptr.cast::<u8>();
         let current = unsafe { (&*epoch_ptr.cast::<AtomicU32>()).load(Ordering::Relaxed) };
@@ -525,7 +1018,7 @@ pub(crate) unsafe fn try_inline_static_get(
                 .load(Ordering::Acquire)
         };
         if ready != current {
-            return None;
+            return false;
         }
         let raw = unsafe {
             (&*cell.offset(layout.static_tag_offset as isize).cast::<AtomicU64>())
@@ -535,16 +1028,13 @@ pub(crate) unsafe fn try_inline_static_get(
         if kind != 0 {
             let tag = unsafe { *layout.kind_to_value_tag_ptr.add(kind) };
             if tag == layout.ref_word_slow_path_tag {
-                return None;
+                return false;
             }
-            return Some(AbiValue {
-                tag,
-                _pad: [0; 7],
-                payload: raw & !layout.ref_word_kind_mask,
-            });
+            unsafe { write_reg_raw(regs, dst, tag, raw & !layout.ref_word_kind_mask) };
+            return true;
         }
         if raw == 0 || (raw & layout.tparam_null_flag) != 0 {
-            return None;
+            return false;
         }
         let k = ((raw >> 4) & 0xF) as usize;
         let ptag = unsafe { *layout.prim_kind_to_value_tag_ptr.add(k) };
@@ -552,11 +1042,23 @@ pub(crate) unsafe fn try_inline_static_get(
             (&*cell.offset(layout.static_payload_offset as isize).cast::<AtomicU64>())
                 .load(Ordering::Relaxed)
         };
-        Some(AbiValue {
-            tag: ptag,
-            _pad: [0; 7],
-            payload: bits,
-        })
+        unsafe { write_reg_raw(regs, dst, ptag, bits) };
+        true
+    }
+}
+
+/// Inline `StaticGet` fast path mirroring `z42-jit/src/translate/static_field.rs`.
+#[inline(always)]
+pub(crate) unsafe fn try_inline_static_get(
+    layout: &VmLayout,
+    cell_ptr: *const c_void,
+    epoch_ptr: *const c_void,
+) -> Option<AbiValue> {
+    let mut out = AbiValue::NULL;
+    if unsafe { try_static_get_reg(layout, &mut out, 0, cell_ptr, epoch_ptr) } {
+        Some(out)
+    } else {
+        None
     }
 }
 
@@ -711,45 +1213,87 @@ pub(super) unsafe fn try_append(
     regs: &[AbiValue],
     args: &[u32],
 ) -> bool {
-    let &[receiver, source] = args else { return false };
-    let (Some(&obj), Some(&item)) = (regs.get(receiver as usize), regs.get(source as usize)) else {
-        return false;
-    };
-    // REF needs copy-in and possibly writeback in a real frame.
-    if obj.tag != value_tag::OBJECT || item.tag == value_tag::REF {
-        return false;
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, site, regs, args);
+        false
     }
-    let Some((hdr, kind, offset)) = (unsafe { guard_field_ic_poly(layout, obj, site.count) })
-    else {
-        return false;
-    };
-    if kind != layout.field_tag_i32 {
-        return false;
+    #[cfg(target_pointer_width = "64")]
+    {
+        let &[receiver, source] = args else { return false };
+        let (Some(obj), Some(item)) = (regs.get(receiver as usize), regs.get(source as usize))
+        else {
+            return false;
+        };
+        let item_tag = item.tag;
+        // REF needs copy-in and possibly writeback in a real frame.
+        if item_tag == value_tag::REF || obj.tag != value_tag::OBJECT {
+            return false;
+        }
+        let item_payload = item.payload;
+        let Some((hdr, tid)) = (unsafe { object_header_and_tid_payload(layout, obj.payload) })
+        else {
+            return false;
+        };
+        let Some((kind, offset)) = (unsafe { match_field_ic_tid(layout, tid, site.count) }) else {
+            return false;
+        };
+        if kind != layout.field_tag_i32 {
+            return false;
+        }
+        let fields = unsafe { hdr.offset(layout.obj_fields_offset as isize) };
+        let count_cell = unsafe { fields.add(offset).cast::<AtomicU32>() };
+        let count_u32 = unsafe { (&*count_cell).load(Ordering::Relaxed) };
+        let count_u64 = (count_u32 as i32 as i64) as u64;
+
+        let Some((limit_kind, limit_off)) =
+            (unsafe { match_field_ic_tid(layout, tid, site.limit) })
+        else {
+            return false;
+        };
+        let limit_u64 = if limit_kind == layout.field_tag_i32 {
+            (unsafe { (&*fields.add(limit_off).cast::<AtomicU32>()).load(Ordering::Relaxed) }
+                as i32 as i64) as u64
+        } else {
+            let Some(limit) = (unsafe { read_field_cell(layout, hdr, limit_kind, limit_off) })
+            else {
+                return false;
+            };
+            if limit.tag != value_tag::I64 {
+                return false;
+            }
+            limit.payload
+        };
+        if count_u64 >= limit_u64 {
+            return false;
+        }
+
+        let Some((arr_kind, arr_off)) = (unsafe { match_field_ic_tid(layout, tid, site.array) })
+        else {
+            return false;
+        };
+        if arr_kind != layout.field_loc_kind_ref {
+            return false;
+        }
+        let arr_raw =
+            unsafe { (&*fields.add(arr_off).cast::<AtomicU64>()).load(Ordering::Acquire) };
+        let arr_rk = (arr_raw & layout.ref_word_kind_mask) as usize;
+        let arr_tag = unsafe { *layout.kind_to_value_tag_ptr.add(arr_rk) };
+        if arr_tag != value_tag::ARRAY {
+            return false;
+        }
+        let arr_handle = arr_raw & !layout.ref_word_kind_mask;
+
+        // Validate the destination before the first mutation. Replaying the slow
+        // path after a successful array store could duplicate an observable write.
+        if unsafe { match_field_ic_tid(layout, tid, site.write) } != Some((kind, offset)) {
+            return false;
+        }
+        if !unsafe { try_array_set_prim_raw(layout, arr_handle, count_u64, item_tag, item_payload) }
+        {
+            return false;
+        }
+        unsafe { (&*count_cell).store(count_u32.wrapping_add(1), Ordering::Relaxed) };
+        true
     }
-    let Some(count) = (unsafe { read_field_cell(layout, hdr, kind, offset) }) else {
-        return false;
-    };
-    let Some(limit) = (unsafe { try_inline_field_get(layout, obj, site.limit) }) else {
-        return false;
-    };
-    if limit.tag != value_tag::I64 || count.payload >= limit.payload {
-        return false;
-    }
-    let Some(array) = (unsafe { try_inline_field_get(layout, obj, site.array) }) else {
-        return false;
-    };
-    // Validate the destination before the first mutation. Replaying the slow
-    // path after a successful array store could duplicate an observable write.
-    if unsafe { guard_field_ic_poly(layout, obj, site.write) } != Some((hdr, kind, offset)) {
-        return false;
-    }
-    if !unsafe { try_inline_array_set_prim(layout, array, count, item) } {
-        return false;
-    }
-    let cell = unsafe { hdr.offset(layout.obj_fields_offset as isize).add(offset) };
-    unsafe {
-        (&*cell.cast::<AtomicU32>())
-            .store((count.payload as u32).wrapping_add(1), Ordering::Relaxed)
-    };
-    true
 }
