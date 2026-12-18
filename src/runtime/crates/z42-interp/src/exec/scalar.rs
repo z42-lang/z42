@@ -8,6 +8,9 @@ use z42_abi::scalar::{
 };
 use z42_abi::types::{value_tag, AbiValue};
 
+// Narrow only indices, never integer payloads. An oversized input uses
+// generic IR at that instruction, or for the function if a fused branch
+// cannot be encoded. Jump targets use the IR sentinel for fallthrough.
 #[derive(Clone, Copy)]
 enum Op {
     Jump(u32),
@@ -17,13 +20,13 @@ enum Op {
         no: u32,
     },
     CompareBranch {
-        dst: u32,
-        a: u32,
-        b: u32,
+        dst: u16,
+        a: u16,
+        b: u16,
         op: CmpOp,
         unsigned: bool,
-        yes: u32,
-        no: u32,
+        yes: u16,
+        no: u16,
     },
     Generic,
     Copy {
@@ -36,11 +39,14 @@ enum Op {
     },
     Binary {
         dst: u32,
-        a: u32,
-        b: u32,
+        a: u16,
+        b: u16,
         kind: Binary,
+        jump: u32,
     },
 }
+
+const _: () = assert!(core::mem::size_of::<Op>() <= 16);
 
 // All integers share I64 payloads. Only operations whose result depends on
 // signedness need distinct implementations. Never narrow from an IR hint.
@@ -113,12 +119,21 @@ impl Op {
                 (dst, a, b, Binary::Compare(op, pair_u64(types, a, b)))
             }
         };
-        Self::Binary { dst, a, b, kind }
+        let (Ok(a), Ok(b)) = (u16::try_from(a), u16::try_from(b)) else {
+            return Self::Generic;
+        };
+        Self::Binary {
+            dst,
+            a,
+            b,
+            kind,
+            jump: u32::MAX,
+        }
     }
 }
 
 pub(crate) struct Program {
-    starts: Box<[usize]>,
+    starts: Box<[u32]>,
     code: Box<[Op]>,
 }
 
@@ -133,7 +148,7 @@ impl Program {
         let mut code = Vec::new();
         let mut remaining = insns.len();
         'blocks: for (b, tail) in blocks.iter().zip(tails) {
-            starts.push(code.len());
+            starts.push(u32::try_from(code.len()).ok()?);
             let start = b.insns_start as usize;
             let len = b.insns_len as usize;
             remaining = remaining.checked_sub(len)?;
@@ -164,15 +179,25 @@ impl Program {
             }) = *tail
             {
                 code.push(Op::CompareBranch {
-                    dst,
-                    a,
-                    b,
+                    dst: dst.try_into().ok()?,
+                    a: a.try_into().ok()?,
+                    b: b.try_into().ok()?,
                     op,
                     unsigned,
-                    yes: t_blk as u32,
-                    no: f_blk as u32,
+                    yes: t_blk.try_into().ok()?,
+                    no: f_blk.try_into().ok()?,
                 });
                 continue;
+            }
+            // A binary op with an unconditional successor can return that
+            // successor directly. Never attach a jump to the preceding block.
+            if let IrTerm::Br { target } = b.terminator {
+                if target != u32::MAX && !body.is_empty() {
+                    if let Some(Op::Binary { jump, .. }) = code.last_mut() {
+                        *jump = target;
+                        continue;
+                    }
+                }
             }
             code.push(match b.terminator {
                 IrTerm::Br { target } if target != u32::MAX => Op::Jump(target),
@@ -202,7 +227,7 @@ impl Program {
     /// without replaying earlier writes to aliased registers.
     #[inline(always)]
     pub(super) fn advance(&self, block: usize, frame: &mut InterpFrame, ii: &mut usize) -> Option<usize> {
-        let start = *self.starts.get(block)?;
+        let start = *self.starts.get(block)? as usize;
         for (offset, op) in self.code[start..].iter().enumerate() {
             let regs = frame.regs();
             let (dst, value) = match *op {
@@ -232,7 +257,7 @@ impl Program {
                         return None;
                     }
                     let c = eval_cmp_i64(op, x.payload as i64, y.payload as i64, unsigned);
-                    frame.set(dst, AbiValue::from_bool(c));
+                    frame.set(u32::from(dst), AbiValue::from_bool(c));
                     return Some((if c { yes } else { no }) as usize);
                 }
                 Op::Generic => {
@@ -247,7 +272,7 @@ impl Program {
                     (dst, v)
                 }
                 Op::Const { dst, val } => (dst, AbiValue::from_i64(val)),
-                Op::Binary { dst, a, b, kind } => {
+                Op::Binary { dst, a, b, kind, jump } => {
                     let (Some(x), Some(y)) = (regs.get(a as usize), regs.get(b as usize)) else {
                         *ii = offset;
                         return None;
@@ -269,6 +294,9 @@ impl Program {
                         Binary::ShrU => shift_right(x, y, true),
                         Binary::Compare(op, u) => {
                             frame.set(dst, AbiValue::from_bool(eval_cmp_i64(op, x, y, u)));
+                            if jump != u32::MAX {
+                                return Some(jump as usize);
+                            }
                             continue;
                         }
                         _ if y == 0 => {
@@ -280,7 +308,11 @@ impl Program {
                         Binary::Rem => int_rem(x, y),
                         Binary::RemU => uint_rem(x, y),
                     };
-                    (dst, AbiValue::from_i64(z))
+                    frame.set(dst, AbiValue::from_i64(z));
+                    if jump != u32::MAX {
+                        return Some(jump as usize);
+                    }
+                    continue;
                 }
             };
             frame.set(dst, value);
