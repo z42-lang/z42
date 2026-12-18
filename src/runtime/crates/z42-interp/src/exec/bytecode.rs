@@ -12,7 +12,7 @@
 //! `(block_idx, instr_idx)` recorded in `locs` without replaying completed writes.
 
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU8, Ordering};
 
 use z42_abi::ir::{
     IrAuxSite, IrBlock, IrFunction, IrInsn, IrStrIntrinsic, IrTerm, IrType, IR_METHOD_FLAG_SRET,
@@ -22,18 +22,18 @@ use z42_abi::scalar::{
     shift_left, shift_right, sub_numeric, uint_div, uint_rem, CmpOp, ScalarError,
 };
 use z42_abi::types::{
-    value_tag, AbiExecOutcome, AbiValue, ModuleHandle, ThreadHandle,
+    value_tag, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind, AbiValue, ModuleHandle, ThreadHandle,
 };
 
 use crate::fusion::SuperInsn;
 use crate::runtime::frame::{InterpFrame, OSR_THRESHOLD_UNSET};
 use crate::runtime::{BaselineEngine, PreparedPlan};
 
-use super::instr::{exec_call_site, exec_instr, exec_vcall_site, StepResult};
+use super::instr::{apply_call_outcome, exec_call_site, exec_instr, exec_vcall_site, StepResult};
 use super::{
-    callee_threw, eval_cmp_val, fast_mem, locate_error, raise_scalar_error, report_error,
-    run_ref_writebacks_slow, take_exception_or_fatal, throw_here, try_osr_cold,
-    init_osr_threshold_cold, Unwind,
+    callee_threw, eval_cmp_val, exec_function_from_regs, fast_mem, init_osr_threshold_cold,
+    locate_error, raise_scalar_error, report_error, run_ref_writebacks_slow,
+    take_exception_or_fatal, throw_here, try_osr_cold, Unwind,
 };
 
 /// Maximum back-edges absorbed locally in a CPU register before syncing with
@@ -412,6 +412,9 @@ pub(crate) struct Program {
     pub(crate) code: Box<[BcOp]>,
     /// Cold `(block_idx, instr_idx)` lookup parallel to `code` (never read on hot paths).
     pub(crate) locs: Box<[(u16, u16)]>,
+    /// Per-call-site cached callee plan (`null` until first resolved hit).
+    /// Safe because `PreparedPlan` pointers are heap-pinned for the engine lifetime.
+    pub(crate) call_plans: Box<[AtomicPtr<PreparedPlan>]>,
     /// Minimum register file length guaranteed to cover every operand in `code`.
     pub(crate) min_regs: u16,
 }
@@ -1206,10 +1209,16 @@ impl Program {
             }
         }
 
+        let call_plans: Box<[AtomicPtr<PreparedPlan>]> = (0..unsafe { ir.call_sites() }.len())
+            .map(|_| AtomicPtr::new(core::ptr::null_mut()))
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+
         Some(Box::new(Self {
             starts: starts.into_boxed_slice(),
             code: code.into_boxed_slice(),
             locs: locs.into_boxed_slice(),
+            call_plans,
             min_regs: ir.max_reg as u16,
         }))
     }
@@ -1707,6 +1716,7 @@ struct ExecEnv<'a> {
     ir: &'a IrFunction,
     frame: *mut InterpFrame,
     safepoint_slot: &'a AtomicU32,
+    has_opt_engine: bool,
     outcome: core::cell::Cell<AbiExecOutcome>,
 }
 
@@ -1782,6 +1792,7 @@ impl Program {
         };
         let (mut sp_rem, mut sp_init) = load_safepoint_batch(safepoint_slot);
         let mut osr_threshold: u32 = frame.osr_threshold;
+        let has_opt_engine = unsafe { engine.services.has_optimizing_engine(thread) };
 
         let env = ExecEnv {
             engine,
@@ -1791,6 +1802,7 @@ impl Program {
             ir,
             frame: core::ptr::from_mut(frame),
             safepoint_slot,
+            has_opt_engine,
             outcome: core::cell::Cell::new(AbiExecOutcome::VOID),
         };
         let mut regs: *mut AbiValue = unsafe { (*env.frame).native.regs.ptr };
@@ -2608,60 +2620,134 @@ impl Program {
                 }
             }
 
-            if !unsafe { env.engine.services.has_optimizing_engine(env.thread) } {
+            if !env.has_opt_engine {
                 let unresolved = layout.unresolved_token;
-                let token = if !cs.token_ptr.is_null() {
-                    unsafe { (&*cs.token_ptr.cast::<AtomicU32>()).load(Ordering::Relaxed) }
+                let slot = self.call_plans.get(usize::from(site));
+                let cached = slot
+                    .map(|s| s.load(Ordering::Relaxed))
+                    .unwrap_or(core::ptr::null_mut());
+                let target_plan = if !cached.is_null() {
+                    Some(unsafe { &*cached })
                 } else {
-                    cs.method_id
+                    let token = if !cs.token_ptr.is_null() {
+                        unsafe { (&*cs.token_ptr.cast::<AtomicU32>()).load(Ordering::Relaxed) }
+                    } else {
+                        cs.method_id
+                    };
+                    if token != unresolved {
+                        let plan = unsafe { env.engine.plan_by_fn_id(env.thread, env.module, token) };
+                        if let (Some(p), Some(s)) = (plan, slot) {
+                            s.store(core::ptr::from_ref(p).cast_mut(), Ordering::Relaxed);
+                        }
+                        plan
+                    } else {
+                        None
+                    }
                 };
-                if token != unresolved {
-                    if let Some(target_plan) =
-                        unsafe { env.engine.plan_by_fn_id(env.thread, env.module, token) }
+                if let Some(target_plan) = target_plan {
+                    if unsafe { target_plan.call_barriers_clear() }
+                        && target_plan.has_direct_field_reader == 0
+                        && target_plan.forward_token == unresolved
                     {
-                        if unsafe { target_plan.call_barriers_clear() }
-                            && target_plan.has_direct_field_reader == 0
-                            && target_plan.forward_token == unresolved
-                        {
-                            if let Some(ret) = target_plan.scalar_return.as_deref() {
-                                if let Some(val) = ret.evaluate(regs_slice, args_slice) {
-                                    unsafe {
-                                        fast_mem::write_reg_raw(
-                                            frame.native.regs.ptr,
-                                            dst,
-                                            val.tag,
-                                            val.payload,
-                                        );
-                                    }
-                                    sp_rem -= 1;
-                                    let next_sp = if sp_rem == 0 {
-                                        unsafe { refill_or_poll_safepoint(env, sp_init) }
-                                    } else {
-                                        pack_sp(sp_rem, sp_init)
-                                    };
-                                    return (pc_idx + 1, next_sp);
+                        if let Some(ret) = target_plan.scalar_return.as_deref() {
+                            if let Some(val) = ret.evaluate(regs_slice, args_slice) {
+                                unsafe {
+                                    fast_mem::write_reg_raw(
+                                        frame.native.regs.ptr,
+                                        dst,
+                                        val.tag,
+                                        val.payload,
+                                    );
                                 }
+                                sp_rem -= 1;
+                                let next_sp = if sp_rem == 0 {
+                                    unsafe { refill_or_poll_safepoint(env, sp_init) }
+                                } else {
+                                    pack_sp(sp_rem, sp_init)
+                                };
+                                return (pc_idx + 1, next_sp);
                             }
-                            if let Some(append_site) = target_plan.append.as_deref() {
-                                if unsafe {
-                                    append_site.try_append(layout, regs_slice, args_slice)
-                                } {
-                                    unsafe {
-                                        fast_mem::write_reg_raw(
-                                            frame.native.regs.ptr,
-                                            dst,
-                                            value_tag::NULL,
-                                            0,
-                                        );
-                                    }
-                                    sp_rem -= 1;
-                                    let next_sp = if sp_rem == 0 {
-                                        unsafe { refill_or_poll_safepoint(env, sp_init) }
-                                    } else {
-                                        pack_sp(sp_rem, sp_init)
-                                    };
-                                    return (pc_idx + 1, next_sp);
+                        }
+                        if let Some(append_site) = target_plan.append.as_deref() {
+                            if unsafe { append_site.try_append(layout, regs_slice, args_slice) } {
+                                unsafe {
+                                    fast_mem::write_reg_raw(
+                                        frame.native.regs.ptr,
+                                        dst,
+                                        value_tag::NULL,
+                                        0,
+                                    );
                                 }
+                                sp_rem -= 1;
+                                let next_sp = if sp_rem == 0 {
+                                    unsafe { refill_or_poll_safepoint(env, sp_init) }
+                                } else {
+                                    pack_sp(sp_rem, sp_init)
+                                };
+                                return (pc_idx + 1, next_sp);
+                            }
+                        }
+                        flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+                        let outcome = unsafe {
+                            exec_function_from_regs(
+                                env.engine,
+                                env.thread,
+                                env.module,
+                                target_plan,
+                                regs_slice,
+                                args_slice,
+                                AbiOpaqueSpan::EMPTY,
+                                cs.linear_offset,
+                            )
+                        };
+                        let (fresh_rem, fresh_init) = load_safepoint_batch(env.safepoint_slot);
+                        match outcome.kind {
+                            AbiOutcomeKind::ReturnedValue => {
+                                unsafe {
+                                    fast_mem::write_reg_raw(
+                                        frame.native.regs.ptr,
+                                        dst,
+                                        outcome.value.tag,
+                                        outcome.value.payload,
+                                    );
+                                }
+                                return (pc_idx + 1, pack_sp(fresh_rem, fresh_init));
+                            }
+                            AbiOutcomeKind::ReturnedVoid => {
+                                unsafe {
+                                    fast_mem::write_reg_raw(
+                                        frame.native.regs.ptr,
+                                        dst,
+                                        value_tag::NULL,
+                                        0,
+                                    );
+                                }
+                                return (pc_idx + 1, pack_sp(fresh_rem, fresh_init));
+                            }
+                            _ => {
+                                let step = apply_call_outcome(
+                                    env.engine,
+                                    env.thread,
+                                    env.plan.func,
+                                    env.ir,
+                                    frame,
+                                    usize::from(block),
+                                    usize::from(ii),
+                                    u32::from(dst),
+                                    outcome,
+                                );
+                                let next_pc = match step {
+                                    StepResult::Continue => pc_idx + 1,
+                                    other => unsafe {
+                                        self.finish_non_continue(
+                                            env,
+                                            usize::from(block),
+                                            pc_idx,
+                                            other,
+                                        )
+                                    },
+                                };
+                                return (next_pc, pack_sp(fresh_rem, fresh_init));
                             }
                         }
                     }

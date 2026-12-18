@@ -82,7 +82,7 @@ pub(super) unsafe fn handle_call_suspended(
 
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-pub(super) fn apply_call_outcome(
+pub(in crate::exec) fn apply_call_outcome(
     engine: &BaselineEngine,
     thread: ThreadHandle,
     caller_func: FuncHandle,

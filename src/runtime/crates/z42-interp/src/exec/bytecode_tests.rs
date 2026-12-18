@@ -381,3 +381,51 @@ fn two_single_use_consts_in_binary_op_keep_unabsorbed_operand_materialized() {
     ));
     assert!(matches!(prog.code[2], BcOp::RetVal { reg: 3 }));
 }
+
+#[test]
+fn call_plans_slot_table_matches_call_sites() {
+    use z42_abi::ir::{IrCallSite, IrDirectFieldReader, IrStrIntrinsic};
+    use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU32Span};
+
+    let empty_site = IrCallSite {
+        func: AbiStr::EMPTY,
+        args: AbiU32Span {
+            ptr: core::ptr::null(),
+            len: 0,
+        },
+        mta: AbiOpaqueSpan::EMPTY,
+        has_forwarded_mta: 0,
+        str_intrinsic: IrStrIntrinsic::None,
+        _pad: [0; 6],
+        method_id: u32::MAX,
+        token_ptr: core::ptr::null(),
+        linear_offset: 0,
+        direct_reader: IrDirectFieldReader {
+            entry: core::ptr::null(),
+            ambiguous: core::ptr::null(),
+            ready: core::ptr::null(),
+            epoch: core::ptr::null(),
+        },
+    };
+    let sites = [empty_site, empty_site];
+    let insns = [
+        IrInsn::Call { dst: 1, site: 0 },
+        IrInsn::Call { dst: 2, site: 1 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 2,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let types = [IrType::I32, IrType::I32, IrType::I32];
+    let mut ir = make_ir(&blocks, &insns, &types, 3, 1);
+    ir.call_sites_ptr = sites.as_ptr();
+    ir.call_sites_len = sites.len();
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    assert_eq!(prog.call_plans.len(), 2);
+    for slot in prog.call_plans.iter() {
+        assert!(slot.load(Ordering::Relaxed).is_null());
+    }
+}
