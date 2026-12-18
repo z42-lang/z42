@@ -184,6 +184,19 @@ unsafe fn call_compiled(
         }
     }
 
+    if let Some(append) = entry.guarded_append.as_deref() {
+        if mta.len == 0 && argc == 2 && !args_ptr.is_null() {
+            let regs = unsafe { frame_regs(frame) };
+            let args = unsafe { core::slice::from_raw_parts(args_ptr, 2) };
+            if unsafe { append.try_append(&rt.services.layout, regs, args) } {
+                if (dst as usize) < regs.len() {
+                    unsafe { frame_regs_mut(frame)[dst as usize] = AbiValue::NULL };
+                }
+                return 0;
+            }
+        }
+    }
+
     unsafe { (rt.services.frame.set_top_frame_pc)(ctx, caller_offset) };
 
     if let Some(forward_id) = entry.forward {

@@ -2644,7 +2644,7 @@ impl Program {
                             }
                             if let Some(append_site) = target_plan.append.as_deref() {
                                 if unsafe {
-                                    fast_mem::try_append(layout, append_site, regs_slice, args_slice)
+                                    append_site.try_append(layout, regs_slice, args_slice)
                                 } {
                                     unsafe {
                                         fast_mem::write_reg_raw(

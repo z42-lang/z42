@@ -325,7 +325,7 @@ pub(super) unsafe fn exec_call<const DEBUG: bool>(
     if let Some(site) = target_plan.append.as_deref() {
         if !DEBUG && effective_mta.len == 0
             && unsafe {
-                super::fast_mem::try_append(&engine.services.layout, site, frame.regs(), args_slice)
+                site.try_append(&engine.services.layout, frame.regs(), args_slice)
             }
         {
             frame.set(dst, AbiValue::NULL);

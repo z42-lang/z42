@@ -18,6 +18,7 @@
 #![no_std]
 
 use core::ffi::{c_char, c_void};
+pub mod append;
 pub mod component;
 pub mod host;
 pub mod ir;

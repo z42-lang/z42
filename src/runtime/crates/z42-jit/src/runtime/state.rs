@@ -221,7 +221,7 @@ impl JitRuntime {
             }
             let t0 = std::time::Instant::now();
             match compile_under_lock(&self.services, self.module, ctx, func, &mut guard, None) {
-                Ok((code_ptr, core_vcall, scalar_leaf)) => {
+                Ok((code_ptr, core_vcall, scalar_leaf, guarded_append)) => {
                     let forward = (info.forward_token != self.services.layout.unresolved_token)
                         .then_some(info.forward_token);
                     let entry = FnEntry {
@@ -232,6 +232,7 @@ impl JitRuntime {
                         forward,
                         has_direct_field_reader: info.has_direct_field_reader != 0,
                         scalar_leaf,
+                        guarded_append,
                         core_vcall: core_vcall || forward.is_some() || info.has_direct_field_reader != 0,
                         call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
                         barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
@@ -296,7 +297,7 @@ impl JitRuntime {
                 &mut guard,
                 Some(k),
             ) {
-                Ok((code_ptr, _, _)) => {
+                Ok((code_ptr, _, _, _)) => {
                     unsafe { (self.services.frame.record_compile_stats)(ctx, 1, 0) };
                     FnEntry {
                         ptr: code_ptr,
@@ -306,6 +307,7 @@ impl JitRuntime {
                         forward: None,
                         has_direct_field_reader: false,
                         scalar_leaf: None,
+                        guarded_append: None,
                         core_vcall: true,
                         call_init_ready_ptr: info.call_init_ready_ptr.cast::<AtomicU32>(),
                         barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
@@ -620,7 +622,15 @@ fn compile_under_lock(
     func: FuncHandle,
     compiler: &mut LazyCompiler,
     osr_entry: Option<usize>,
-) -> Result<(*const u8, bool, Option<z42_abi::scalar::ScalarIntLeaf>), String> {
+) -> Result<
+    (
+        *const u8,
+        bool,
+        Option<z42_abi::scalar::ScalarIntLeaf>,
+        Option<std::sync::Arc<z42_abi::append::GuardedAppend>>,
+    ),
+    String,
+> {
     let mut lowered = AbiLoweredIr {
         handle: core::ptr::null_mut(),
         ir: IrFunction::EMPTY,
@@ -635,11 +645,21 @@ fn compile_under_lock(
     } else {
         None
     };
+    let guarded_append = osr_entry
+        .is_none()
+        .then(|| {
+            z42_abi::append::GuardedAppend::from_ir(
+                &lowered.ir,
+                lowered.ir.max_reg.saturating_add(1),
+            )
+        })
+        .flatten()
+        .map(std::sync::Arc::new);
     let res = compiler.compile_fn(&lowered.ir, osr_entry);
     if !lowered.handle.is_null() {
         unsafe { (services.dispatch.drop_lowered_ir)(lowered.handle) };
     }
-    res.map(|ptr| (ptr, core_vcall, scalar_leaf))
+    res.map(|ptr| (ptr, core_vcall, scalar_leaf, guarded_append))
 }
 
 fn compile_resume_under_lock(
