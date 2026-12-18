@@ -329,6 +329,9 @@ pub(crate) struct FnEntry {
     /// Verified single-block integer virtual leaf (`x <op> k` / `k - x`), evaluated
     /// directly inside `jit_vcall` without frame creation or Core FFI.
     pub scalar_leaf: Option<ScalarIntLeaf>,
+    /// Verified single-append fast path (`List<T>.Add`-like), evaluated directly
+    /// inside `call_compiled` without frame creation or Core FFI.
+    pub guarded_append: Option<std::sync::Arc<z42_abi::append::GuardedAppend>>,
     /// Keep folded wrappers, field readers and specialized leaf calls on Core dispatch.
     pub core_vcall: bool,
     pub call_init_ready_ptr: *const AtomicU32,
@@ -348,6 +351,7 @@ impl FnEntry {
             forward: None,
             has_direct_field_reader: false,
             scalar_leaf: None,
+            guarded_append: None,
             core_vcall: true,
             call_init_ready_ptr: core::ptr::null(),
             barrier_epoch_ptr: core::ptr::null(),
