@@ -10,6 +10,7 @@ mod exec;
 pub mod fusion;
 mod integer;
 mod runtime;
+mod scalar_return;
 
 pub use component::z42_interp_init;
 pub use fusion::SuperInsn;

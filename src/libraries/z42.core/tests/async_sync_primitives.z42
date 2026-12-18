@@ -422,6 +422,42 @@ void test_callback_suspend_preserves_live_array() {
 }
 
 [Test]
+void test_selector_mixed_wait_tracks_only_enabled_rendezvous_receivers() {
+    using var deadline = Task.Timeout(5000);
+    var sel = new Selector();
+    var first = new Channel<int>(0);
+    var last = new Channel<string>(0);
+    var a = sel.Recv(first);
+    sel.Recv(new Channel<int>(4));
+    sel.After(10000);
+    sel.Recv(new Channel<long>());
+    var b = sel.Recv(last);
+    a.Disable();
+    {
+        using var group = Task.Scope();
+        group.Spawn(() => {
+            while (!last.TrySend("ready")) { Cancellation.ThrowIfRequested(); Task.Yield(); }
+        });
+        Assert.Equal(b.CaseId, sel.Wait());
+        Assert.Equal("ready", b.Value());
+    }
+    Assert.False(last.TrySend("stale"));
+
+    a.Enable();
+    b.Disable();
+    {
+        using var group = Task.Scope();
+        group.Spawn(() => {
+            while (!first.TrySend(7)) { Cancellation.ThrowIfRequested(); Task.Yield(); }
+        });
+        Assert.Equal(a.CaseId, sel.Wait());
+        Assert.Equal(7, a.Value());
+    }
+    Assert.False(first.TrySend(8));
+    Assert.False(last.TrySend("stale"));
+}
+
+[Test]
 void test_selector_rendezvous_cannot_send_to_its_own_receivers() {
     var ch = new Channel<int>(0);
     var sel = new Selector();

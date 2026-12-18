@@ -95,6 +95,7 @@ struct AtomicU8Like(std::sync::atomic::AtomicU8);
 pub(crate) struct PreparedPlan {
     pub(crate) func: FuncHandle,
     pub(crate) ir: *const IrFunction,
+    pub(crate) scalar_return: Option<Box<crate::scalar_return::ScalarReturn>>,
     pub(crate) forward_token: u32,
     pub(crate) param_count: u32,
     pub(crate) method_flags: u32,
@@ -353,6 +354,11 @@ impl BaselineEngine {
         let built = Box::new(PreparedPlan {
             func,
             ir: ir_ptr,
+            scalar_return: crate::scalar_return::ScalarReturn::prepare(
+                ir_ref,
+                self.fusion,
+                &fused_tails,
+            ).map(Box::new),
             forward_token: ir_ref.forward_token,
             param_count: ir_ref.param_count,
             method_flags: ir_ref.method_flags,
