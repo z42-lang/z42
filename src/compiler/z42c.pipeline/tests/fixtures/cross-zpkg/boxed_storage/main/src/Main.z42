@@ -1,0 +1,26 @@
+using Demo;
+using Std.Collections;
+
+union Event { None, Text(string), Pair(long, long) }
+
+class Slot<T> : IBoxedStorage<T> {
+    public T Item;
+}
+
+void Main() {
+    var buffer = new Buffer<Event, int>();
+    () -> Event read = () => buffer.Get();
+    buffer.Put(Event.Text("item" + 7.ToString()));
+    var slot = new Slot<Event>();
+    slot.Item = buffer.Get();
+    var copy = buffer.Snapshot();
+    buffer.Put(Event.Pair(3L, 8L));
+    GC.Collect();
+    Assert.True(read() is Event.Pair(3L, 8L));
+    Assert.True(slot.Item is Event.Text("item7"));
+    Assert.True(copy[0] is Event.Text("item7"));
+    var nested = new List<Buffer<Event, int>>();
+    nested.Add(buffer);
+    buffer.Put(Event.None);
+    Assert.True(nested[0].Get() is Event.None);
+}

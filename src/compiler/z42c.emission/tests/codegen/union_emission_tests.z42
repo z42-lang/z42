@@ -926,3 +926,12 @@ void test_public_struct_union_auto_properties_have_private_inline_storage() {
     Assert.Equal(40, owner.StructSize);
     Assert.Equal(1, owner.StructRefCount);
 }
+
+[Test]
+void test_unmarked_and_unrelated_storage_interfaces_do_not_enable_union_arguments() {
+    string call = " union U { End, Text(string) } void Main() { var x = new Box<U>(); }";
+    string plain = "class Box<T> {}" + call;
+    string unrelated = "namespace Demo; interface IBoxedStorage<T> {} class Box<T> : IBoxedStorage<T> {}" + call;
+    Assert.True(IrDump.BuildModuleD(plain, "plain.z42", null, null).DiagMsgs()[0].Contains("E0501"));
+    Assert.True(IrDump.BuildModuleD(unrelated, "unrelated.z42", null, null).DiagMsgs()[0].Contains("E0501"));
+}

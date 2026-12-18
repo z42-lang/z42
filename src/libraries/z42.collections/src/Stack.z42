@@ -20,7 +20,7 @@ namespace Std.Collections;
 
 
 /// 后进先出栈，摊还 O(1) 的 Push / Pop。对 T 无约束。
-public class Stack<T> : IBasicCollection<T> {
+public class Stack<T> : IBasicCollection<T>, IBoxedStorage<T> {
     // 底层用 T[] 存储，指数扩容保证摊还 O(1) Push/Pop。
     T[] items;
     // 有效区间 [top, capacity) 已按出栈顺序排列，快照和扩容都可以整段搬运。

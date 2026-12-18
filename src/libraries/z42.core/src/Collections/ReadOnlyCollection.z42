@@ -6,7 +6,7 @@ namespace Std.Collections;
 /// 包装**按引用，不复制**：对底层数组的读通过本视图可见；只读由「没有任何变更成员」在类型层面
 /// 保证，而非运行期抛异常。由 `Array.AsReadOnly<T>` 构造，也可直接 `new`。有 `Count` + get-only
 /// 索引器 ⇒ 支持 foreach。无泛型约束：Contains / IndexOf 用 `Object.Equals`，任意 `T[]` 都能包装。
-public sealed class ReadOnlyCollection<T> {
+public sealed class ReadOnlyCollection<T> : IBoxedStorage<T> {
     T[] items;
     private readonly int _count;
 
@@ -49,10 +49,6 @@ public sealed class ReadOnlyCollection<T> {
 
     /// 返回元素的新数组副本（防御性快照）。
     public T[] ToArray() {
-        T[] result = new T[this._count];
-        for (int i = 0; i < this._count; i++) {
-            result[i] = this.items[i];
-        }
-        return result;
+        return (T[])Array.Snapshot(this.items, 0, this._count);
     }
 }

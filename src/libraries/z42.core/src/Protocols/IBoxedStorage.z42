@@ -1,0 +1,5 @@
+namespace Std;
+
+/// 标记容器按装箱值存取的型参。实现者须通过泛型值槽读写 T，
+/// 不依赖 T 的内联布局、地址、相等性或哈希。数组快照须独立复制。
+public interface IBoxedStorage<T> {}
