@@ -85,9 +85,7 @@ public partial class List<T> : IEnumerable<T>, IBoxedStorage<T> {
         if (min <= this.capacity) return;
         int newCap = this.capacity * 2;
         if (newCap < min) newCap = min;
-        T[] bigger = new T[newCap];
-        Array.CopyRange(this.items, 0, bigger, 0, this._count);
-        this.items = bigger;
+        this.items = (T[])Array.GrowCopy(this.items, this._count, newCap);
         this.capacity = newCap;
     }
 
@@ -238,9 +236,7 @@ public partial class List<T> : IEnumerable<T>, IBoxedStorage<T> {
     /// 容量翻倍。容量管理入口，正常使用无需调用。
     public void Grow() {
         int newCap = this.capacity * 2;
-        T[] bigger = new T[newCap];
-        Array.CopyRange(this.items, 0, bigger, 0, this._count);
-        this.items = bigger;
+        this.items = (T[])Array.GrowCopy(this.items, this._count, newCap);
         this.capacity = newCap;
     }
 }
