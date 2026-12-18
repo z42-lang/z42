@@ -213,7 +213,7 @@ O(1) 的 z42 片段，持有者通常转眼就释放，而 park 一次要拿全�
 
 - `Send`：已关闭 → 抛 `ChannelDisconnectedException`；有界满则 `Wait`（期间被关闭同样抛）；
   入队并记下自己的序号；会合模式下再 `while (_taken < 序号) Wait`，直到被取走才返回（等待期间通道关闭则撤回未交付元素并抛 `ChannelDisconnectedException`）；
-- `Recv`：`while (空 && 未关闭) Wait`；仍空（已关闭）→ 抛 `ChannelDisconnectedException`；
+- `Recv` 和 `foreach`：已有元素时直接出队。空且未关闭时循环等待，只有会合通道需要登记等待接收者，超时或取消时也会在重新持锁后撤销登记。关闭且排空时 `Recv` 抛 `ChannelDisconnectedException`，枚举结束。
   出队后把该格写回 `default(T)`，已出队的值不被缓冲区拖住；
 - `TrySend`：会合模式只有「已有接收者阻塞在 `Recv` 里」时才成功；
 - 每个操作只持有 Monitor 做 O(1) 的事。

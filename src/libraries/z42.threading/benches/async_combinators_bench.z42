@@ -11,6 +11,17 @@ int YieldInt(int x) {
 }
 
 [Benchmark]
+void channel_ready_recv_256(Bencher b) {
+    var ch = new Channel<int>(256);
+    b.iter(() => {
+        for (int i = 0; i < 256; i++) { ch.TrySend(i); }
+        int sum = 0;
+        for (int i = 0; i < 256; i++) { sum = sum + ch.Recv(); }
+        GC.KeepAlive(sum);
+    });
+}
+
+[Benchmark]
 void async_when_all_64(Bencher b) {
     b.iter(() => {
         using var scope = Task.Scope();
