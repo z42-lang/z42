@@ -3,7 +3,7 @@
 
 use crate::fusion::{FusionKnobs, SuperInsn};
 use z42_abi::ir::{IrBlock, IrFunction, IrInsn, IrTerm};
-use z42_abi::scalar::{eval_cmp_i64, CmpOp};
+use z42_abi::scalar::{eval_cmp_i64, CmpOp, ScalarIntLeaf};
 use z42_abi::types::{value_tag, AbiValue};
 
 #[derive(Clone, Copy)]
@@ -22,6 +22,8 @@ enum Binary {
 pub(crate) struct ScalarReturn(Shape);
 
 enum Shape {
+    UnaryConst(ScalarIntLeaf),
+    VCallLeaf(ScalarIntLeaf),
     Binary {
         op: Binary,
         a: u32,
@@ -51,8 +53,14 @@ impl ScalarReturn {
         cfg: FusionKnobs,
         tails: &[Option<SuperInsn>],
     ) -> Option<Self> {
-        if cfg.no_fusion || !cfg.typing_enabled || ir.exceptions_len != 0 || ir.method_flags != 0 {
+        if cfg.no_fusion || !cfg.typing_enabled || ir.exceptions_len != 0 {
             return None;
+        }
+        if ir.method_flags != 0 {
+            return ScalarIntLeaf::from_vcall_ir(ir).map(|leaf| Self(Shape::VCallLeaf(leaf)));
+        }
+        if let Some(leaf) = ScalarIntLeaf::from_unary_static_ir(ir) {
+            return Some(Self(Shape::UnaryConst(leaf)));
         }
         // SAFETY: same immutable Core spans as block-tail preparation.
         let blocks = unsafe { ir.blocks() };
@@ -127,6 +135,7 @@ impl ScalarReturn {
             (v.tag == value_tag::I64).then_some(v.payload as i64)
         };
         let result = match (&self.0, args) {
+            (Shape::UnaryConst(leaf), [arg]) => leaf.eval(read(*arg)?),
             (Shape::Binary { op, a, b }, [left, right]) => {
                 // Check both arguments even if one is unused: a ref needs copy-in/out.
                 let values = [read(*left)?, read(*right)?];
@@ -167,6 +176,14 @@ impl ScalarReturn {
             _ => return None,
         };
         Some(AbiValue::from_i64(result))
+    }
+
+    #[inline(always)]
+    pub(crate) fn evaluate_vcall_i64(&self, arg: i64) -> Option<i64> {
+        match self.0 {
+            Shape::VCallLeaf(leaf) => Some(leaf.eval(arg)),
+            _ => None,
+        }
     }
 }
 

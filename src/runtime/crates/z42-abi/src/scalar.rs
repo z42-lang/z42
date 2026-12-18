@@ -8,7 +8,7 @@
 //! in `Eq`/`Ne`, boxed-primitive unboxing in `Convert`) explicitly return
 //! [`ScalarError::FallbackToRuntime`] so the caller dispatches to Core's `ObjectService`.
 
-use crate::ir::IrType;
+use crate::ir::{IrFunction, IrInsn, IrTerm, IrType, IR_METHOD_FLAG_VCALL_FORWARD};
 use crate::types::{type_tag, value_tag, AbiValue};
 
 /// Low-6-bit shift count mask shared across interp, JIT helpers, and JIT inline codegen.
@@ -484,6 +484,120 @@ pub fn convert_primitive(
         _ if !known_type_tag(to_tag) => Err(ScalarError::UnknownTargetTag),
         (value_tag::NULL, _) => Err(ScalarError::NullUnbox),
         _ => Err(ScalarError::InvalidCast),
+    }
+}
+
+/// Pure total binary integer operation over one argument and a compile-time constant.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntLeafOp {
+    Add = 0,
+    Sub = 1,
+    ReverseSub = 2,
+    Mul = 3,
+    BitAnd = 4,
+    BitOr = 5,
+    BitXor = 6,
+}
+
+/// Verified single-block pure integer leaf (`x <op> k` or `k - x`) shared by
+/// `z42-interp` and `z42-jit` to elide call frames without crossing Core FFI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScalarIntLeaf {
+    pub literal: i64,
+    pub op: IntLeafOp,
+}
+
+impl ScalarIntLeaf {
+    /// Extract a pure integer leaf from an instance/virtual method already vetted by
+    /// Core (`IR_METHOD_FLAG_VCALL_FORWARD` guarantees `!is_static`, `params_from == 0xff`,
+    /// no generic parameters, no `NoInlining`/`NoOptimization`/`Sret`, and no exceptions).
+    pub fn from_vcall_ir(ir: &IrFunction) -> Option<Self> {
+        if (ir.method_flags & IR_METHOD_FLAG_VCALL_FORWARD) == 0
+            || ir.exceptions_len != 0
+            || ir.param_count != 2
+        {
+            return None;
+        }
+        Self::match_unary_block(ir, 1, 2)
+    }
+
+    /// Extract a pure integer leaf from a static 1-argument function (`param_count == 1`).
+    pub fn from_unary_static_ir(ir: &IrFunction) -> Option<Self> {
+        if ir.method_flags != 0 || ir.exceptions_len != 0 || ir.param_count != 1 {
+            return None;
+        }
+        Self::match_unary_block(ir, 0, 1)
+    }
+
+    fn match_unary_block(ir: &IrFunction, arg_reg: u32, min_lit_reg: u32) -> Option<Self> {
+        // SAFETY: `IrFunction` spans are immutable Core-owned slices valid for the module lifetime.
+        let blocks = unsafe { ir.blocks() };
+        let insns = unsafe { ir.insns() };
+        let reg_types = unsafe { ir.reg_types() };
+        let [block] = blocks else { return None };
+        let body = insns
+            .get(block.insns_start as usize..)?
+            .get(..block.insns_len as usize)?;
+        let [first, second] = body else { return None };
+        let (lit_reg, literal) = match *first {
+            IrInsn::ConstI32 { dst, val } => (dst, i64::from(val)),
+            IrInsn::ConstI64 { dst, val } => (dst, val),
+            _ => return None,
+        };
+        if lit_reg < min_lit_reg {
+            return None;
+        }
+        let IrTerm::RetVal { reg: ret } = block.terminator else {
+            return None;
+        };
+        if !reg_types.get(arg_reg as usize)?.is_integer()
+            || !reg_types.get(lit_reg as usize)?.is_integer()
+            || !reg_types.get(ret as usize)?.is_integer()
+        {
+            return None;
+        }
+        let (dst, a, b, op) = match *second {
+            IrInsn::Add { dst, a, b } => (dst, a, b, IntLeafOp::Add),
+            IrInsn::Sub { dst, a, b } => (dst, a, b, IntLeafOp::Sub),
+            IrInsn::Mul { dst, a, b } => (dst, a, b, IntLeafOp::Mul),
+            IrInsn::BitAnd { dst, a, b } => (dst, a, b, IntLeafOp::BitAnd),
+            IrInsn::BitOr { dst, a, b } => (dst, a, b, IntLeafOp::BitOr),
+            IrInsn::BitXor { dst, a, b } => (dst, a, b, IntLeafOp::BitXor),
+            _ => return None,
+        };
+        if dst != ret {
+            return None;
+        }
+        let ordered = if a == arg_reg && b == lit_reg {
+            op
+        } else if a == lit_reg && b == arg_reg {
+            if op == IntLeafOp::Sub {
+                IntLeafOp::ReverseSub
+            } else {
+                op
+            }
+        } else {
+            return None;
+        };
+        Some(Self {
+            literal,
+            op: ordered,
+        })
+    }
+
+    #[inline(always)]
+    pub const fn eval(self, x: i64) -> i64 {
+        let k = self.literal;
+        match self.op {
+            IntLeafOp::Add => x.wrapping_add(k),
+            IntLeafOp::Sub => x.wrapping_sub(k),
+            IntLeafOp::ReverseSub => k.wrapping_sub(x),
+            IntLeafOp::Mul => x.wrapping_mul(k),
+            IntLeafOp::BitAnd => x & k,
+            IntLeafOp::BitOr => x | k,
+            IntLeafOp::BitXor => x ^ k,
+        }
     }
 }
 
