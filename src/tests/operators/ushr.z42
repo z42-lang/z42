@@ -13,7 +13,24 @@ void CheckUnsignedPayload(ulong bits, int count) {
     Assert.Equal("9223372036854775807!", (bits >> count) + "!");
 }
 
+// A zero initializer must not determine the signedness of later writes.
+void CheckLocal(bool signed, ulong bits) {
+    if (signed) {
+        long value = 0;
+        value = -1L;
+        Assert.Equal(-1L, value >> 1);
+    } else {
+        ulong value = 0;
+        value = bits;
+        Assert.Equal(9223372036854775807UL, value >> 1);
+        Assert.True(value > 0UL);
+        Assert.Equal(9223372036854775807UL, value / 2UL);
+    }
+}
+
 void Main() {
+    CheckLocal(true, 0UL);
+    CheckLocal(false, 18446744073709551615UL);
     CheckUnsignedPayload(0xFFFFFFFFFFFFFFFFul, 65);
     // ── >>> 各宽度 ──────────────────────────────────────────────────────────
     Assert.Equal(2147483647, -1 >>> 1);                  // int：32 位域零填充
