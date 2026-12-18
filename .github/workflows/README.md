@@ -17,6 +17,7 @@
 
 `ci-ok` 汇总 `ci.yml` 的直接依赖，接受 `success` 和 `skipped`。唯一的取消例外是 `publish-nightly`，
 因为较新的运行可能接替排队中的发布。遇到该例外时，请检查[接替运行和 nightly 资产](../../docs/internals/src/devinfra/ci.md#main-的累计验证与资产替换)。
+nightly 发布成功后可通知 benchmarks 检查 SDK 更新，授权和兜底机制见上述文档。
 性能门禁和文档站点各有独立的运行结果。
 
 ## 如何测试验证

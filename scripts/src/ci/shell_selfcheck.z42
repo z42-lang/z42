@@ -99,6 +99,19 @@ void _ciGoldenChecks() {
     Console.WriteLine("  ✓ CI goldens: both consumers, language and library mirrors, missing bundles");
 }
 
+void _ciBenchmarkDispatchChecks(string release) {
+    string marker = "- name: Notify benchmarks of nightly publication";
+    _gateAssert(release.IndexOf(marker) > release.IndexOf("run: xtask ci publish-nightly")
+        && release.Contains("if: github.repository == 'z42-lang/z42' && steps.release_nightly.outcome == 'success'"),
+        "notify benchmarks only after successful publication");
+    string body = "gh() { echo \"$*\"; }\n" + _ciShellBody(release, marker);
+    ProcessResult missing = new Process("bash").Arg("-c").Arg(body).Env("GH_TOKEN", "").Run();
+    _gateAssert(missing.ExitCode == 0 && !missing.Stdout.Contains("workflow run"), "no benchmarks dispatch without configuration");
+    ProcessResult sent = new Process("bash").Arg("-c").Arg(body).Env("GH_TOKEN", "fixture").Run();
+    _gateAssert(sent.ExitCode == 0 && sent.Stdout.Trim() == "workflow run benchmarks.yml --repo z42-lang/benchmarks --ref main -f nightly_update=true",
+        "dispatch a digest check on benchmarks main");
+}
+
 void _ciSchedulingChecks() {
     string workflow = File.ReadAllText(Path.Join(_root(), ".github/workflows/ci.yml"));
     string workflowHeader = workflow.Substring(0, workflow.IndexOf("\njobs:"));
@@ -106,6 +119,7 @@ void _ciSchedulingChecks() {
         && workflow.Contains("run: xtask ci supersede"), "main planners run per commit and apply asset-aware cancellation; PR replacement remains enabled");
     int publish = workflow.IndexOf("\n  publish-nightly:");
     string release = workflow.Substring(publish);
+    _ciBenchmarkDispatchChecks(release);
     int inputs = release.IndexOf("run: xtask ci check-publication --verify-inputs");
     _gateAssert(release.Contains("name: Verify nightly inputs") && inputs > release.IndexOf("id: stale")
         && inputs < release.IndexOf("name: Download all release archives"), "nightly inputs checked before download");

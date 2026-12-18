@@ -251,7 +251,7 @@ scripts/
     │   ├── bench.z42             `ci bench-scope`：bench-pr.yml 的基准检查范围
     │   ├── bench_gap.z42         `ci bench-gap`：base 与 PR 的 zbc/zpkg 格式与 stdlib 命名空间代差检测
     │   ├── selection_selfcheck.z42  改动选择与工作流文本的回归
-    │   ├── shell_selfcheck.z42   对 ci-bootstrap / ci.yml 内联 shell 的实跑探针
+    │   ├── shell_selfcheck.z42   对 ci-bootstrap / ci.yml 内联 shell 的实跑探针（含 benchmarks 通知）
     │   └── testdata/bootstrap-probe.sh  探针用的 z42c / z42vm / xtask 替身脚本
     ├── setup/              `setup`：各平台依赖 / 编辑器资产
     │   ├── command.z42           `setup` 族的命令类（不带子命令 = 安装）

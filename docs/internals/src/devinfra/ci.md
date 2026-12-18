@@ -194,6 +194,8 @@ nightly 已指向本 commit 的后代，或当前 main 已更新 `.github/workfl
 矩阵汇总可能遗漏取消的子任务。下载前，`xtask ci check-publication --verify-inputs` 逐项检查宿主测试与打包结果，并检查本次运行的各桌面 RID、Android、iOS 和 Wasm 发布归档是否存在、非空且未过期。下载后仍需通过归档汇总及校验。
 取消可终止构建和准备工作，不中断已开始的上传、移动标签和完整性校验。
 
+nightly 发布成功后，可选通知 `z42-lang/benchmarks` 的 `main` 运行 `benchmarks.yml`（`nightly_update=true`）。先合入接收端，再在 z42 的 Actions secrets 配置 `BENCHMARKS_DISPATCH_TOKEN`，仅授权目标仓库 Actions 写入。接收端自行解析公开发布并校验 SDK。跳过发布或未配置时不发送，通知失败不影响发布，接收端定时检查兜底。
+
 串行靠 job 级 concurrency group，而 GitHub 每个 group **只保留一个等待者**：连续合并时，排队中的较早发布会被
 更新运行的发布顶掉（`Canceling since a higher priority waiting request …`）。这是想要的结局——顶替者已过全部
 前置 job、发布的是超集——所以 `ci-ok` 把 `publish-nightly = cancelled` 视为可接受（打印一行说明），main 上的
