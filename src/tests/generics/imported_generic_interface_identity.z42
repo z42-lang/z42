@@ -24,8 +24,13 @@ void Main() {
     Assert.False(typeof(IEnumerable<int>).IsAssignableFrom(strings.GetType()));
 
     var interfaces = strings.GetType().GetInterfaces();
-    Assert.Equal(1, interfaces.Length);
+    Assert.Equal(2, interfaces.Length);
     Assert.Equal(typeof(IEnumerable<string>), interfaces[0]);
+    Assert.Equal(typeof(IBoxedStorage<string>), interfaces[1]);
+    Assert.False(strings is IBoxedStorage<int>);
+    object map = new Dictionary<int, string>();
+    Assert.True(map is IBoxedStorage<string>);
+    Assert.False(map is IBoxedStorage<int>);
 
     var targets = new IEnumerable<int>[1];
     targets.SetValue(counts, 0);
