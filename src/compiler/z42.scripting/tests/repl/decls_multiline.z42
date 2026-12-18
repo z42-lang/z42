@@ -28,3 +28,18 @@ void test_decls_multiline() {
     // DeclTypeNames（`.types` 的数据源）只含类型声明，不含自由函数；重定义失败的 square 不重复计入。
     Assert.Equal("Adder,Color", String.Join(",", s.DeclTypeNames.ToArray()));
 }
+
+[Test]
+void test_union_declarations_across_rounds() {
+    Assert.True(Completeness.IsIncomplete("union Signal {"));
+    Assert.False(Completeness.IsIncomplete("union Signal { Off, On(int n) }"));
+    ScriptState s = Script.Create();
+    Assert.Equal("ok", _step(s, "union Signal {\n Off, On(int n)\n}"));
+    Assert.Equal("true", _step(s, "Signal.On(3) is Signal.On(3)"));
+    Assert.Equal("ok", _step(s, "public union Box<T> { Empty, Some(T value) }"));
+    Assert.Equal("true", _step(s, "Box<int>.Some(7) is Box.Some(7)"));
+    Assert.Equal("Signal,Box", String.Join(",", s.DeclTypeNames.ToArray()));
+    Assert.Equal("8", _step(s, "int union = 8;"));
+    Assert.Equal("9", _step(s, "union + 1"));
+    Assert.False(Classifier.Classify("union Make() { return new union(); }").IsTypeDecl);
+}

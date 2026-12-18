@@ -55,3 +55,17 @@ void cli_resolve_small_tree(Bencher b) {
 void cli_resolve_wide_tree(Bencher b) {
     resolve_and_bind(b, 24);
 }
+
+[Benchmark]
+void cli_match_leaf_alias(Bencher b) {
+    var root = new SubcommandRouter("tool", "development tool");
+    var parser = new ArgParser("tool run", "run checks");
+    parser.AddFlag("verbose", "v", "verbose");
+    parser.AddOption("target", "", "target", "");
+    root.Add("run", "run checks", parser, new string[] { "r" });
+    string[] argv = new string[] { "r", "-v", "--target", "src" };
+    var match = root.Match(argv).Expect("leaf alias");
+    Assert.True(match.Result().GetFlag("verbose"));
+    Assert.Equal("src", match.Result().GetOption("target"));
+    b.iter(() => { GC.KeepAlive(root.Match(argv)); });
+}

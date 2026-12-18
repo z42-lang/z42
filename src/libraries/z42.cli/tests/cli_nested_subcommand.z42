@@ -311,3 +311,32 @@ void test_version_flag_diagnoses_same_scope_alias_and_short_name_conflicts() {
     catch (CliException e) { defaultError = e.Message; }
     Assert.True(defaultError.Contains("reserved"));
 }
+
+static SubcommandRouter _grownRouter() {
+    var root = new SubcommandRouter("tool", "root");
+    var leaf = new ArgParser("tool run", "run");
+    leaf.AddOption("name", "", "name", "");
+    root.Add("run", "run", leaf, new string[] { "r" });
+    root.AddRouter("tasks", "tasks", _xtask(), new string[] { "t" });
+    for (int i = 0; i < 8; i++) {
+        string name = "other" + i.ToString();
+        root.Add(name, name, new ArgParser(name, name));
+    }
+    return root;
+}
+
+[Test]
+void test_mixed_routes_survive_growth_and_gc() {
+    var root = _grownRouter();
+    GC.Collect();
+    Assert.Equal(10, root.Count());
+    var leaf = root.Match(new string[] { "r", "--name", "ok" }).Expect("leaf alias");
+    Assert.Equal("run", leaf.Name());
+    Assert.Equal("ok", leaf.Result().GetOption("name"));
+    Assert.Null(root.Match(new string[] { "t" }));
+    var nested = root.Resolve(new string[] { "t", "build", "runtime", "--release" });
+    Assert.True(nested.IsMatch());
+    Assert.Equal("tasks/build/runtime", String.Join("/", nested.Path()));
+    Assert.True(nested.Result().GetFlag("release"));
+    Assert.True(root.Resolve(new string[] { "other7" }).IsMatch());
+}

@@ -1,5 +1,10 @@
 namespace Std.Cli;
 
+internal union RouteTarget {
+    Leaf(ArgParser parser),
+    Nested(SubcommandRouter router)
+}
+
 /// 子命令路由：每个子命令要么是叶子 ArgParser，要么是嵌套 SubcommandRouter。
 ///
 /// 除名字外可挂**别名**（`ls` / `list` 同槽，路由后归一为正名）；同名或别名互撞在
@@ -12,11 +17,7 @@ public sealed class SubcommandRouter {
     string _description;
     string[] _names;
     string[] _descs;
-    ArgParser[] _parsers;
-    // 每个槽位要么是叶子（`_parsers[i]`，`_isRouter[i]==false`），要么是嵌套路由
-    // （`_childRouters[i]`，`_isRouter[i]==true`）。沿用本库 `_optionRequired` 风格的并行数组。
-    SubcommandRouter[] _childRouters;
-    bool[] _isRouter;
+    RouteTarget[] _targets;
     // 每槽位的别名串，逗号连写（"" = 无别名）。z42 没有原生 `string[][]`，沿用连写。
     string[] _aliasJoined;
     int _count;
@@ -35,9 +36,7 @@ public sealed class SubcommandRouter {
         this._capacity = 4;
         this._names   = new string[4];
         this._descs   = new string[4];
-        this._parsers = new ArgParser[4];
-        this._childRouters = new SubcommandRouter[4];
-        this._isRouter     = new bool[4];
+        this._targets = new RouteTarget[4];
         this._aliasJoined  = new string[4];
         this._count = 0;
         this._persistent   = null;
@@ -58,15 +57,7 @@ public sealed class SubcommandRouter {
     /// 别名同样参与路由、`Has` 与未知命令建议，命中后归一为正名。
     /// 名字或别名与任何已注册名字 / 别名相撞抛 CliException（注册期暴露，不再静默覆盖）。
     public void Add(string name, string description, ArgParser parser, string[] aliases) {
-        this.ValidateNewName(name, aliases);
-        if (this._count == this._capacity) this._grow();
-        this._names[this._count]        = name;
-        this._descs[this._count]        = description;
-        this._parsers[this._count]      = parser;
-        this._childRouters[this._count] = null;
-        this._isRouter[this._count]     = false;
-        this._aliasJoined[this._count]  = _RouterUtil.JoinAliases(aliases);
-        this._count = this._count + 1;
+        this.Register(name, description, RouteTarget.Leaf(parser), aliases);
     }
 
     /// 注册嵌套子命令路由（`prog build package …`）；无别名。
@@ -76,13 +67,15 @@ public sealed class SubcommandRouter {
 
     /// 注册嵌套子命令路由并挂别名；相撞语义同 `Add` 的四参重载。
     public void AddRouter(string name, string description, SubcommandRouter child, string[] aliases) {
+        this.Register(name, description, RouteTarget.Nested(child), aliases);
+    }
+
+    private void Register(string name, string description, RouteTarget target, string[] aliases) {
         this.ValidateNewName(name, aliases);
         if (this._count == this._capacity) this._grow();
         this._names[this._count]        = name;
         this._descs[this._count]        = description;
-        this._childRouters[this._count] = child;
-        this._parsers[this._count]      = null;
-        this._isRouter[this._count]     = true;
+        this._targets[this._count]      = target;
         this._aliasJoined[this._count]  = _RouterUtil.JoinAliases(aliases);
         this._count = this._count + 1;
     }
@@ -210,14 +203,11 @@ public sealed class SubcommandRouter {
         string first = argv[0];
         if (first == "--help" || first == "-h" || this.IsVersionFlag(first)) return null;
         int i = this.FindEntry(first);
-        if (i < 0 || this._isRouter[i]) return null;
-        // Slice argv[1..] for the child parser.
-        int n = argv.Length - 1;
-        string[] rest = new string[n];
-        int j = 0;
-        while (j < n) { rest[j] = argv[j + 1]; j = j + 1; }
-        ParseResult pr = this._parsers[i].Parse(rest);
-        return new SubcommandMatch(this._names[i], pr);
+        if (i < 0) return null;
+        if (this._targets[i] is RouteTarget.Leaf(parser)) {
+            return new SubcommandMatch(this._names[i], parser.ParseFrom(argv, 1, null));
+        }
+        return null;
     }
 
     /// 推荐入口：递归下钻整棵命令树，返回 `CommandResolution`。
@@ -269,16 +259,17 @@ public sealed class SubcommandRouter {
     }
 
     private CommandResolution ResolveChild(int entry, string[] argv, int index, _PersistentScope? scope) {
-        CommandResolution result;
-        if (this._isRouter[entry]) {
-            result = this._childRouters[entry].ResolveFrom(argv, index, scope);
-        } else {
-            ArgParser parser = this._parsers[entry];
-            // 透传叶子自命令名之后接管 argv，连固定位置参数之前的本地选项也归它。
-            ParseResult parsed = parser.ParseFrom(argv, index, parser.HasPassthrough() ? null : scope);
-            result = parsed.ShowHelp() ? CommandResolution.Help(parser.HelpText()) : CommandResolution.Match(parsed);
-        }
+        var result = this._targets[entry] switch {
+            RouteTarget.Nested(child) => child.ResolveFrom(argv, index, scope),
+            RouteTarget.Leaf(parser) => this.ResolveLeaf(parser, argv, index, scope),
+        };
         return result.Prepend(this._names[entry]);
+    }
+
+    private CommandResolution ResolveLeaf(ArgParser parser, string[] argv, int index, _PersistentScope? scope) {
+        // 透传叶子自命令名之后接管 argv，连固定位置参数之前的本地选项也归它。
+        ParseResult parsed = parser.ParseFrom(argv, index, parser.HasPassthrough() ? null : scope);
+        return parsed.ShowHelp() ? CommandResolution.Help(parser.HelpText()) : CommandResolution.Match(parsed);
     }
 
     private CommandResolution ResolveDefault(string[] argv, int index, _PersistentScope? scope) {
@@ -388,25 +379,15 @@ public sealed class SubcommandRouter {
         int newCap = this._capacity * 2;
         string[] nn = new string[newCap];
         string[] nd = new string[newCap];
-        ArgParser[] np = new ArgParser[newCap];
-        SubcommandRouter[] nc = new SubcommandRouter[newCap];
-        bool[] nr = new bool[newCap];
+        RouteTarget[] targets = new RouteTarget[newCap];
         string[] na = new string[newCap];
-        int i = 0;
-        while (i < this._count) {
-            nn[i] = this._names[i];
-            nd[i] = this._descs[i];
-            np[i] = this._parsers[i];
-            nc[i] = this._childRouters[i];
-            nr[i] = this._isRouter[i];
-            na[i] = this._aliasJoined[i];
-            i = i + 1;
-        }
+        Array.CopyRange(this._names, 0, nn, 0, this._count);
+        Array.CopyRange(this._descs, 0, nd, 0, this._count);
+        Array.CopyRange(this._targets, 0, targets, 0, this._count);
+        Array.CopyRange(this._aliasJoined, 0, na, 0, this._count);
         this._names = nn;
         this._descs = nd;
-        this._parsers = np;
-        this._childRouters = nc;
-        this._isRouter = nr;
+        this._targets = targets;
         this._aliasJoined = na;
         this._capacity = newCap;
     }

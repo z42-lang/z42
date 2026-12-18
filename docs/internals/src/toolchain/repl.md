@@ -122,6 +122,8 @@ E0401，见 §8）。成功后三件事：`IReplCompiler.ExtendWorld` 把刚编�
 `class Foo { public int X; }` 会双重踩雷——同轮 `internal` 类含 `public` 成员报 E0441，下一轮跨 package
 引用报 E0404。显式写了 `internal`/`public` 的尊重用户；自由函数不需要（跨包 internal 自由函数本就可用）。
 
+`Classifier` 和编译单元解析器共用 `DeclParser.IsUnionDeclaration`。它检查 `union` 后的名称、可选类型参数和 `{` 或 `where`，使联合声明走类型声明路径，同时允许 `union` 用作变量名或函数返回类型名。
+
 同名重定义直接报错（`DeclNames` 查重），不做 supersede——遮蔽旧定义需要会话内符号版本化 + 旧包退役，
 否则跨轮解析会 first-wins 串味。
 

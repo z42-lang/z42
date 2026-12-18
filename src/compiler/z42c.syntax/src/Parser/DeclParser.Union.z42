@@ -3,17 +3,23 @@ namespace Z42.Syntax;
 using Z42.Core;
 
 public sealed partial class DeclParser {
-    // Leave `union Make<T>(...)` available for a function whose return type is named union.
-    internal bool _isUnionDecl() {
-        if (this._p._peekAt(1).Kind != TokenKind.Identifier) { return false; }
-        int next = this._p._peekAt(2).Kind;
-        if (next != TokenKind.Lt) { return next == TokenKind.LBrace || next == TokenKind.Where; }
-        int i = 3;
-        while (this._p._peekAt(i).Kind == TokenKind.Identifier || this._p._peekAt(i).Kind == TokenKind.Comma) {
+    // 供编译单元和 REPL 共用。union 是上下文关键字，union Make<T>(...) 仍是函数。
+    public static bool IsUnionDeclaration(Lexer tokens, int start) {
+        int count = tokens.TokenCount();
+        if (start < 0 || start >= count - 2 || tokens.TokenAt(start).Kind != TokenKind.Identifier
+            || tokens.TokenAt(start).Text != "union" || tokens.TokenAt(start + 1).Kind != TokenKind.Identifier) {
+            return false;
+        }
+        int i = start + 2;
+        if (tokens.TokenAt(i).Kind == TokenKind.Lt) {
+            i = i + 1;
+            while (i < count && (tokens.TokenAt(i).Kind == TokenKind.Identifier || tokens.TokenAt(i).Kind == TokenKind.Comma)) {
+                i = i + 1;
+            }
+            if (i + 1 >= count || tokens.TokenAt(i).Kind != TokenKind.Gt) { return false; }
             i = i + 1;
         }
-        if (this._p._peekAt(i).Kind != TokenKind.Gt) { return false; }
-        next = this._p._peekAt(i + 1).Kind;
+        int next = tokens.TokenAt(i).Kind;
         return next == TokenKind.LBrace || next == TokenKind.Where;
     }
 
