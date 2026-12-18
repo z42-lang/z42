@@ -1,0 +1,8 @@
+using Demo.RefUnion;
+
+void Bad(IEdit<string> editor) {
+    var a = Choice<string>.Empty;
+    editor.Swap(ref a, ref a);
+}
+
+void Main() {}

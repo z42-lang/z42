@@ -5,6 +5,8 @@ using Demo.RefUnion;
 void Forward(ref Wide x) { Editor.Fill(ref x); }
 
 void Main() {
+    CheckLedger();
+    CheckDispatch();
     var small = Small.Empty;
     Assign(ref small);
     Assert.True(small is Small.Id(42));
@@ -40,4 +42,53 @@ void Main() {
     saved = Wide.Empty;
     GC.Collect();
     Assert.True(items[0] is Wide.Text("before"));
+}
+
+void CheckLedger() {
+    var ledger = new Ledger<string>(Wide.Text("initial"));
+    Assert.True(ledger.Start() is Wide.Text("initial"));
+    var small = Small.Empty;
+    string tag = ledger.Record(ref small, "tag");
+    Assert.True(tag == "tag" && small is Small.Id(17));
+    var wide = Wide.Text("old" + 1.ToString());
+    var old = ledger.Replace(ref wide, Wide.Pair(2, 3));
+    var choice = Choice<string>.Empty;
+    Ledger<int>.Save(ref choice, "name" + 4.ToString());
+    var items = new Wide[1];
+    items[0] = old;
+    var saved = Ledger<string>.Keep(items);
+    GC.Collect();
+    Assert.True(old is Wide.Text("old1"));
+    Assert.True(wide is Wide.Pair(2, 3));
+    Assert.True(choice is Choice.Some("name4"));
+    Assert.True(saved == items && saved[0] is Wide.Text("old1"));
+    int result = ledger.Clear<int>(ref wide, 42);
+    Assert.True(result == 42 && wide is Wide.Empty);
+}
+
+void CheckDispatch() {
+    var value = Wide.Pair(3, 5);
+    var small = Small.Empty;
+    BaseEdit<int> editor = new TextEdit();
+    Assert.Equal(2, editor.Kind());
+    var first = editor.Set(ref value, "virtual" + 7.ToString());
+    editor.Reset(ref small);
+    Assert.True(small is Small.Id(53));
+    Assert.True(value is Wide.Text("virtual7"));
+    IEdit<string> contract = new TextEdit();
+    var choice = Choice<string>.Empty;
+    contract.Put(ref choice, "generic" + 5.ToString());
+    Assert.True(choice is Choice.Some("generic5"));
+    IWrite<int> numbers = new NumberEdit();
+    var number = Choice<int>.Empty;
+    numbers.Put(ref number, 18);
+    Assert.True(number is Choice.Some(18));
+    var second = contract.Set(ref value, "interface" + 9.ToString());
+    small = Small.Empty;
+    contract.Reset(ref small);
+    GC.Collect();
+    Assert.True(small is Small.Id(53));
+    Assert.True(first is Wide.Pair(3, 5));
+    Assert.True(second is Wide.Text("virtual7"));
+    Assert.True(value is Wide.Text("interface9"));
 }
