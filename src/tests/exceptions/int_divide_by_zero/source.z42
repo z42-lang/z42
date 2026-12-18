@@ -29,6 +29,20 @@ void Main() {
     }
     Assert.True(remainderThrew);
 
+    // A guarded loop must resume at the failing instruction. Replaying the
+    // prefix of the block would increment total twice on the last iteration.
+    int total = 0;
+    try {
+        for (int i = 0; i < 6; i++) {
+            total = total + 1;
+            total = total + 9 % (3 - i);
+        }
+        Assert.Fail("loop remainder by zero did not throw");
+    } catch (DivideByZeroException e) {
+        Assert.Equal("integer % by zero", e.Message);
+        Assert.Equal(5, total);
+    }
+
     // Non-zero path still works.
     int a = 10;
     int b = 3;

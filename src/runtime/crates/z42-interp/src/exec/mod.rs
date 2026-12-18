@@ -361,6 +361,17 @@ unsafe fn execute_blocks<const DEBUG: bool>(
     let reg_types = unsafe { ir.reg_types() };
 
     loop {
+        if !DEBUG && start_instr == 0 {
+            if let Some(program) = &plan.integer {
+                while let Some(target) = program.run_block(block_idx, frame, &mut start_instr) {
+                    if let Some(outcome) = unsafe {
+                        take_branch::<false>(engine, thread, plan, frame, &mut block_idx, target)
+                    } {
+                        return outcome;
+                    }
+                }
+            }
+        }
         let Some(&block) = blocks.get(block_idx) else {
             unsafe {
                 report_error(
