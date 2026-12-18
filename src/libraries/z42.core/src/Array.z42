@@ -61,6 +61,10 @@ public sealed class Array {
     [Native("__array_snapshot")]
     public static extern Array Snapshot(Array source, int start, int length);
 
+    // 扩容并复制 source[0..count) 到长度为 newLength 的同描述符新数组（单次分配+拷贝，尾槽保留模式零值）。
+    [Native("__array_grow_copy")]
+    internal static extern Array GrowCopy(Array source, int count, int newLength);
+
     [Native("__array_try_clear_range")]
     private static extern bool TryClearRange(Array array, int index, int length);
 

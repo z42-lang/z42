@@ -181,15 +181,15 @@ public class HashSet<T> where T: IEquatable {
         bool inPlace = newCap == oh.Length;
         int[] nh = oh;
         T[] ne = oe;
-        if (!inPlace) {
-            nh = new int[newCap];
-            ne = new T[newCap];
-        }
         int live = used;
         if (this._count == used && !inPlace) {
-            Array.CopyRange(oh, 0, nh, 0, used);
-            Array.CopyRange(oe, 0, ne, 0, used);
+            nh = (int[])Array.GrowCopy(oh, used, newCap);
+            ne = (T[])Array.GrowCopy(oe, used, newCap);
         } else {
+            if (!inPlace) {
+                nh = new int[newCap];
+                ne = new T[newCap];
+            }
             live = 0;
             for (int i = 0; i < used; i++) {
                 int h = oh[i];

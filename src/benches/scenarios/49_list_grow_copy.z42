@@ -1,0 +1,28 @@
+// tier: full — exercises List<T>.EnsureCapacity / Grow array reallocation + prefix copy.
+// 20000 rounds × (List<int> EnsureCapacity 16→64→256→512 + List<string> EnsureCapacity 16→64).
+// Each round adds ints[3] (3) + strs.Count (2) = 5 → Expected output: 100000.
+namespace Bench.ListGrowCopy;
+
+using Std.Collections;
+using Std.IO;
+
+void Main() {
+    long total = 0L;
+    for (int r = 0; r < 20000; r++) {
+        var ints = new List<int>();
+        for (int i = 0; i < 4; i++) ints.Add(i);
+        ints.EnsureCapacity(16);
+        ints.EnsureCapacity(64);
+        ints.EnsureCapacity(256);
+        ints.EnsureCapacity(512);
+
+        var strs = new List<string>();
+        strs.Add("a");
+        strs.Add("b");
+        strs.EnsureCapacity(16);
+        strs.EnsureCapacity(64);
+
+        total = total + (long)(ints[3] + strs.Count);
+    }
+    Console.WriteLine(total.ToString());
+}

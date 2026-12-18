@@ -584,3 +584,67 @@ fn string_search_checks_each_slice_in_both_directions() {
         }
     }
 }
+
+fn grow_copy(ctx: &VmContext, src: &Value, count: i64, new_len: i64) -> anyhow::Result<Value> {
+    crate::exec::builtin_dispatch::exec_builtin_value(
+        ctx, "__array_grow_copy",
+        &[*src, Value::I64(count), Value::I64(new_len)],
+    )
+}
+
+#[test]
+fn grow_copy_preserves_mode_copies_prefix_and_zeroes_tail() {
+    let ctx = ctx();
+    // Packed int[] preserves ArrayMode::I32, copies prefix [0..count), and zeroes [count..new_len).
+    let src = ArrayObject::alloc_typed_filled(
+        ctx.heap(), crate::object::ElemType::intern("int"), 4, Value::I64(0),
+    );
+    let Value::Array(src_ref) = src else { panic!("expected array") };
+    for (i, v) in [11, 22, 33, 44].into_iter().enumerate() {
+        src_ref.borrow().set_boxed(i, Value::I64(v));
+    }
+    let grown = grow_copy(&ctx, &src, 3, 8).expect("grow_copy int[] ok");
+    let Value::Array(grown_ref) = grown else { panic!("expected array") };
+    assert!(!ArrRef::ptr_eq(&src_ref, &grown_ref));
+    assert_eq!(grown_ref.borrow().mode(), src_ref.borrow().mode());
+    assert_eq!(grown_ref.borrow().len(), 8);
+    assert_eq!(read(&grown), vec![11, 22, 33, 0, 0, 0, 0, 0]);
+    // Mutating destination does not affect source.
+    grown_ref.borrow().set_boxed(0, Value::I64(999));
+    assert_eq!(read(&src), vec![11, 22, 33, 44]);
+
+    // Reference string[] preserves Ref mode, copies references, and fills tail with Null.
+    let ssrc = ArrayObject::alloc_filled(
+        ctx.heap(), crate::object::ElemType::intern("string"),
+        crate::object::ElemKind::Ref, 2, Value::Null,
+    );
+    let Value::Array(ssrc_ref) = ssrc else { panic!("expected array") };
+    ssrc_ref.borrow().set_boxed(0, Value::Str(ctx.heap().alloc_str("alpha")));
+    ssrc_ref.borrow().set_boxed(1, Value::Str(ctx.heap().alloc_str("beta")));
+    let sgrown = grow_copy(&ctx, &ssrc, 2, 4).expect("grow_copy string[] ok");
+    let Value::Array(sgrown_ref) = sgrown else { panic!("expected array") };
+    assert_eq!(sgrown_ref.borrow().mode(), crate::object::ArrayMode::Ref);
+    assert_eq!(sgrown_ref.borrow().len(), 4);
+    assert_eq!(sgrown_ref.borrow().get_boxed(0), Value::Str(ctx.heap().alloc_str("alpha")));
+    assert_eq!(sgrown_ref.borrow().get_boxed(1), Value::Str(ctx.heap().alloc_str("beta")));
+    assert_eq!(sgrown_ref.borrow().get_boxed(2), Value::Null);
+    assert_eq!(sgrown_ref.borrow().get_boxed(3), Value::Null);
+
+    // Zero count allocates a fresh zeroed array of newLength without reading source.
+    let zero_grown = grow_copy(&ctx, &src, 0, 6).expect("grow_copy count=0 ok");
+    assert_eq!(read(&zero_grown), vec![0, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn grow_copy_rejects_invalid_arguments() {
+    let ctx = ctx();
+    let src = ArrayObject::alloc_typed_filled(
+        ctx.heap(), crate::object::ElemType::intern("int"), 4, Value::I64(0),
+    );
+    assert!(grow_copy(&ctx, &Value::Null, 0, 4).is_err());
+    assert!(grow_copy(&ctx, &src, -1, 4).is_err());
+    assert!(grow_copy(&ctx, &src, 0, -1).is_err());
+    assert!(grow_copy(&ctx, &src, 5, 8).is_err(), "count > src.len()");
+    assert!(grow_copy(&ctx, &src, 4, 3).is_err(), "count > newLength");
+}
+

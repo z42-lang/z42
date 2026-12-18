@@ -236,6 +236,37 @@ pub(crate) mod typed {
         Ok(result)
     }
 
+    #[builtin(name = "__array_grow_copy")]
+    pub(crate) fn grow_copy(
+        ctx: &VmContext, src: ArrRef, count: i64, new_length: i64,
+    ) -> Result<Value, BuiltinError> {
+        let count = non_negative("__array_grow_copy", "count", count)?;
+        let new_len = non_negative("__array_grow_copy", "newLength", new_length)?;
+        let source = src.borrow();
+        let src_len = source.len();
+        if count > src_len || count > new_len {
+            return Err(BuiltinError::ArgumentOutOfRange(format!(
+                "Array.GrowCopy: count {count}, source length {src_len}, newLength {new_len}")));
+        }
+        let result = ctx.heap().alloc_array_with(
+            source.desc(),
+            new_len,
+            source.struct_layout(),
+            &mut |dst| {
+                if count > 0 {
+                    dst.copy_elems_from(source, 0, 0, count);
+                }
+            },
+        );
+        if matches!(result, Value::Null) {
+            return Err(BuiltinError::Exception {
+                class: "Std.OutOfMemoryException",
+                message: format!("Array.GrowCopy: failed to allocate {new_len} elements"),
+            });
+        }
+        Ok(result)
+    }
+
     #[builtin(name = "__array_try_clear_range")]
     pub(crate) fn try_clear_range(array: &Value, index: i64, length: i64) -> Result<bool, BuiltinError> {
         let Value::Array(array) = array else { return Ok(false) };
