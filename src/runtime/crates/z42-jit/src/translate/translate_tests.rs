@@ -413,3 +413,99 @@ fn dead_bool_cmp_brcond_elides_frame_store_while_live_bool_materializes_slot() {
     assert_eq!(ret.payload, 1);
     assert_eq!(regs[2].tag, TAG_BOOL, "live bool slot must be materialized");
 }
+
+#[test]
+fn rotated_back_edge_brcond_runs_safepoint_and_fuses_cmp() {
+    let mut compiler = test_compiler();
+
+    // Rotated bottom-tested loop:
+    // entry: sum = 0; i = 0; one = 1; c0 = (i < n); brcond c0, body, exit
+    // body:  sum += i; i += 1; c1 = (i < n); brcond c1, body, exit
+    // exit:  ret sum
+    let rt = [
+        IrType::I64,  // r0 = n
+        IrType::I64,  // r1 = sum
+        IrType::I64,  // r2 = i
+        IrType::I64,  // r3 = 1
+        IrType::Bool, // r4 = c0
+        IrType::Bool, // r5 = c1
+    ];
+    let insns = [
+        IrInsn::ConstI64 { dst: 1, val: 0 },
+        IrInsn::ConstI64 { dst: 2, val: 0 },
+        IrInsn::ConstI64 { dst: 3, val: 1 },
+        IrInsn::Lt { dst: 4, a: 2, b: 0 },
+        IrInsn::Add { dst: 1, a: 1, b: 2 },
+        IrInsn::Add { dst: 2, a: 2, b: 3 },
+        IrInsn::Lt { dst: 5, a: 2, b: 0 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 4,
+            terminator: IrTerm::BrCond {
+                cond: 4,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 4,
+            insns_len: 3,
+            terminator: IrTerm::BrCond {
+                cond: 5,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 7,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 1 },
+        },
+    ];
+    let func = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("rotated_sum"),
+        max_reg: 5,
+        param_count: 1,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let code = compiler.compile_fn(&func, None).unwrap();
+
+    // n = 10 => sum = 0+1+...+9 = 45; loop exits after 9 taken back-edges.
+    let mut regs = [
+        i64_val(10),
+        AbiValue::NULL,
+        AbiValue::NULL,
+        AbiValue::NULL,
+        AbiValue::NULL,
+        AbiValue::NULL,
+    ];
+    let (rc, ret) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 45);
+    assert_eq!(regs[4].tag, TAG_NULL, "entry dead bool must stay elided");
+    assert_eq!(regs[5].tag, TAG_NULL, "back-edge dead bool must stay elided");
+
+    // n = 0 => loop skipped completely, sum = 0.
+    let mut regs0 = [
+        i64_val(0),
+        AbiValue::NULL,
+        AbiValue::NULL,
+        AbiValue::NULL,
+        AbiValue::NULL,
+        AbiValue::NULL,
+    ];
+    let (rc0, ret0) = unsafe { invoke(code, &mut regs0) };
+    assert_eq!(rc0, 0);
+    assert_eq!(ret0.unwrap().payload as i64, 0);
+}
+

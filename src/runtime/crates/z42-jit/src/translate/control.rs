@@ -35,6 +35,7 @@ pub(super) fn emit_stack_check(
     let over = builder.ins().icmp(IntCC::UnsignedLessThan, sp, limit);
     let ok_blk = builder.create_block();
     let over_blk = builder.create_block();
+    builder.set_cold_block(over_blk);
     builder.ins().brif(over, over_blk, &[], ok_blk, &[]);
     builder.switch_to_block(over_blk);
     builder.ins().call(hr_overflow, &[frame_val, ctx_val]);
@@ -51,17 +52,31 @@ pub(super) fn emit_safepoint_check(
     frame_val: cranelift_codegen::ir::Value,
     hr_slow: cranelift_codegen::ir::FuncRef,
 ) {
+    let fast_blk = builder.create_block();
+    emit_safepoint_check_to(builder, layout, ctx_val, frame_val, hr_slow, fast_blk);
+    builder.switch_to_block(fast_blk);
+}
+
+/// Inline the mutator's countdown and jump directly to `target_blk` on the fast path,
+/// placing the slow-path helper call in an out-of-line cold block.
+pub(super) fn emit_safepoint_check_to(
+    builder: &mut FunctionBuilder,
+    layout: &VmLayout,
+    ctx_val: cranelift_codegen::ir::Value,
+    frame_val: cranelift_codegen::ir::Value,
+    hr_slow: cranelift_codegen::ir::FuncRef,
+    target_blk: cranelift_codegen::ir::Block,
+) {
     let flags = MemFlagsData::trusted();
     let skip_off = layout.vm_safepoint_skip_offset;
     let prev = builder.ins().load(types::I32, flags, ctx_val, skip_off);
     let newv = builder.ins().iadd_imm_s(prev, -1);
     builder.ins().store(flags, newv, ctx_val, skip_off);
     let cond = builder.ins().icmp_imm_s(IntCC::UnsignedGreaterThan, prev, 1);
-    let fast_blk = builder.create_block();
     let slow_blk = builder.create_block();
-    builder.ins().brif(cond, fast_blk, &[], slow_blk, &[]);
+    builder.set_cold_block(slow_blk);
+    builder.ins().brif(cond, target_blk, &[], slow_blk, &[]);
     builder.switch_to_block(slow_blk);
     builder.ins().call(hr_slow, &[frame_val, ctx_val]);
-    builder.ins().jump(fast_blk, &[]);
-    builder.switch_to_block(fast_blk);
+    builder.ins().jump(target_blk, &[]);
 }

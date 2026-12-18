@@ -57,15 +57,17 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     return Err(format!("JIT: Br target block {target} out of range"));
                 };
                 if target <= self.block_idx {
-                    emit_safepoint_check(
+                    emit_safepoint_check_to(
                         self.builder,
                         self.layout,
                         self.ctx_val,
                         self.frame_val,
                         self.hr_check_safepoint_slow,
+                        target_blk,
                     );
+                } else {
+                    self.builder.ins().jump(target_blk, &[]);
                 }
-                self.builder.ins().jump(target_blk, &[]);
             }
             IrTerm::BrCond {
                 cond,
@@ -81,21 +83,28 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         "JIT: BrCond target blocks ({true_idx}, {false_idx}) out of range"
                     ));
                 };
-                if true_idx <= self.block_idx || false_idx <= self.block_idx {
-                    emit_safepoint_check(
-                        self.builder,
-                        self.layout,
-                        self.ctx_val,
-                        self.frame_val,
-                        self.hr_check_safepoint_slow,
-                    );
-                }
+                // Place back-edge safepoints on the back-edge target rather than before `brif`,
+                // so a preceding forwarded `icmp` stays in the same Cranelift block as `brif`
+                // (preserving flag fusion and avoiding keeping the bool live across `hr_slow`)
+                // and loop exits skip the safepoint check.
+                let true_back = true_idx <= self.block_idx;
+                let false_back = false_idx <= self.block_idx;
+                let true_edge = if true_back {
+                    self.builder.create_block()
+                } else {
+                    true_blk
+                };
+                let false_edge = if false_back {
+                    self.builder.create_block()
+                } else {
+                    false_blk
+                };
                 if let Some((_, b)) = forwarded_br_cond.filter(|&(r, _)| r == cond) {
-                    self.builder.ins().brif(b, true_blk, &[], false_blk, &[]);
+                    self.builder.ins().brif(b, true_edge, &[], false_edge, &[]);
                 } else if self.reg_types.get(cond as usize).copied() == Some(IrType::Bool) {
                     let addr = reg_addr(self.builder, self.regs_base, cond);
                     let b = load_payload(self.builder, addr, types::I8);
-                    self.builder.ins().brif(b, true_blk, &[], false_blk, &[]);
+                    self.builder.ins().brif(b, true_edge, &[], false_edge, &[]);
                 } else {
                     let cv = self.ri(cond);
                     let inst = self
@@ -108,7 +117,29 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         .ins()
                         .icmp_imm_s(IntCC::Equal, b, GET_BOOL_ERR as i64);
                     self.check(is_err);
-                    self.builder.ins().brif(b, true_blk, &[], false_blk, &[]);
+                    self.builder.ins().brif(b, true_edge, &[], false_edge, &[]);
+                }
+                if true_back {
+                    self.builder.switch_to_block(true_edge);
+                    emit_safepoint_check_to(
+                        self.builder,
+                        self.layout,
+                        self.ctx_val,
+                        self.frame_val,
+                        self.hr_check_safepoint_slow,
+                        true_blk,
+                    );
+                }
+                if false_back {
+                    self.builder.switch_to_block(false_edge);
+                    emit_safepoint_check_to(
+                        self.builder,
+                        self.layout,
+                        self.ctx_val,
+                        self.frame_val,
+                        self.hr_check_safepoint_slow,
+                        false_blk,
+                    );
                 }
             }
             IrTerm::Throw { reg, linear_offset } => {

@@ -8,6 +8,7 @@ void CheckLength(string source, int opts, bool hoisted) {
     string ir = IrDump.DumpFuncOpt(source, "F", opts);
     int read = ir.IndexOf(".Length");
     int header = ir.IndexOf("cond_0:");
+    if (header < 0) { header = ir.IndexOf("body_1:"); }
     Assert.True(read >= 0 && header >= 0);
     Assert.Equal(hoisted, read < header);
 }

@@ -973,7 +973,7 @@ void test_objnew_field_init_keeps_synth_ctor_key() {
 [Test]
 void test_opt_all_covers_every_named_bit() {
     string[] names = new string[] { "const-fold", "copy-prop", "dce", "inline", "cse", "licm", "stack-alloc",
-                                    "loop-alloc-reuse", "readonly-load", "pure-call", "dead-branch", "devirt", "compact-regs" };
+                                    "loop-alloc-reuse", "readonly-load", "pure-call", "dead-branch", "devirt", "compact-regs", "loop-rotate" };
     int union = 0;
     int i = 0;
     while (i < names.Length) {

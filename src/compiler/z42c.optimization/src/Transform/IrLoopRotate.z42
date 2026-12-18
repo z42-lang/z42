@@ -1,0 +1,350 @@
+// IrLoopRotate —— 顶测自然循环条件旋转与单前驱链合并（Opt.LoopRotate）。
+//
+// 把拥有干净 pre-header 的顶测自然循环（while / for / foreach）：
+//   ph:    ...; br h
+//   h:     <纯条件计算>; br.cond %c, body, exit
+//   ...
+//   latch: ...; br h
+// 旋转为底测循环：
+//   ph:    ...; <克隆条件计算>; br.cond %c0, body, exit
+//   body .. latch: ...
+//   h:     <纯条件计算>; br.cond %c, body, exit
+// 随后对可达单前驱无条件跳转边（A: br B 且可达 predCount[B]==1）做线性合并，使单块循环体
+// （body → incr → h 或 body → h）收敛为单个以条件回边结尾的基本块，消除每轮迭代的无条件跳转，
+// 同时保留底测条件回边（bodyIdx <= hIdx）上的安全点与 OSR 触发语义。
+//
+// 安全边界：
+//   1. 跳过 BlockCount < 3、ExcCount != 0 或带 NoOptimization 的函数（CFG 不含异常隐式边）。
+//   2. h > 0（永不移动入口块 Blocks[0]），存在干净 pre-header ph（唯一循环外前驱且终结于 br h）。
+//   3. h 的所有循环内前驱均以无条件 BrTerm(h) 终结且至少存在一条回边（排除已底测的 do-while）。
+//   4. h 终结于 BrCondTerm，恰有一支留在循环内（body != h）、另一支退出循环。
+//   5. h 指令数 <= MAX_HEADER_INSTRS，每条指令 IsPure()，定义非物理形参、非调试局部表的全函数单赋值
+//      寄存器（defsGlobal[d]==1），且该寄存器的全函数读取全部位于 h 内其定义点之后（含 h.Term）。
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+public sealed class IrLoopRotate {
+
+    public static int MAX_HEADER_INSTRS = 8;
+
+    public static void Run(IrModule m) {
+        int fi = 0;
+        while (fi < m.FuncCount) {
+            IrLoopRotate.RunFunc(m.Functions[fi]);
+            fi = fi + 1;
+        }
+    }
+
+    public static void RunFunc(IrFunction f) {
+        if (f.BlockCount < 3 || f.ExcCount != 0) { return; }
+        if (IrMethodImpl.Has(f, IrMethodImpl.NoOptimization)) { return; }
+        bool[] localVarRegs = IrLoopRotate._localVarMask(f);
+        bool changedAny = false;
+        int guard = f.BlockCount;
+        int step = 0;
+        while (step < guard) {
+            if (!IrLoopRotate._rotateOne(f, localVarRegs)) { break; }
+            changedAny = true;
+            step = step + 1;
+        }
+        if (changedAny) {
+            IrLoopRotate._coalesceLinearChains(f);
+        }
+    }
+
+    private static bool _rotateOne(IrFunction f, bool[] localVarRegs) {
+        LoopCfg cfg = IrLoopUtil.BuildCfg(f);
+        if (cfg == null) { return false; }
+        bool[] isHeader = IrLoopUtil.Headers(cfg);
+        int[] defsGlobal = null;
+        int[] totalReads = null;
+        int fixedParams = f.ParamCount;
+        if ((f.MethodFlags & 8) != 0) { fixedParams = fixedParams + 1; }
+        int h = 1;
+        while (h < cfg.N) {
+            if (isHeader[h]) {
+                bool[] inLoop = IrLoopUtil.LoopBody(cfg, h);
+                int ph = IrLoopUtil.CleanPreheader(f, cfg, h, inLoop);
+                if (ph >= 0 && IrLoopRotate._shapeEligible(f, cfg, h, inLoop)) {
+                    if (defsGlobal == null) {
+                        defsGlobal = IrRegCounts.Defs(f);
+                        totalReads = IrRegCounts.Reads(f);
+                    }
+                    if (IrLoopRotate._headerInstrsEligible(f.Blocks[h], fixedParams, defsGlobal, totalReads, localVarRegs)) {
+                        IrLoopRotate._cloneHeaderIntoPreheader(f, f.Blocks[ph], f.Blocks[h]);
+                        IrLoopRotate._sinkHeaderAfterLoop(f, h, inLoop);
+                        return true;
+                    }
+                }
+            }
+            h = h + 1;
+        }
+        return false;
+    }
+
+    private static bool _shapeEligible(IrFunction f, LoopCfg cfg, int h, bool[] inLoop) {
+        IrBlock hb = f.Blocks[h];
+        if (hb.InstrCount > IrLoopRotate.MAX_HEADER_INSTRS) { return false; }
+        if (!hb.HasTerm || !(hb.Term is BrCondTerm)) { return false; }
+        int tIdx = cfg.S0[h];
+        int fIdx = cfg.S1[h];
+        if (tIdx < 0 || fIdx < 0 || tIdx == fIdx) { return false; }
+        if (inLoop[tIdx] == inLoop[fIdx]) { return false; }
+        int bodyIdx = inLoop[tIdx] ? tIdx : fIdx;
+        if (bodyIdx == h) { return false; }
+        int latches = 0;
+        int k = cfg.PredOff[h];
+        while (k < cfg.PredOff[h + 1]) {
+            int p = cfg.Preds[k];
+            if (inLoop[p]) {
+                latches = latches + 1;
+                IrBlock pb = f.Blocks[p];
+                if (!pb.HasTerm || !(pb.Term is BrTerm)) { return false; }
+            }
+            k = k + 1;
+        }
+        if (latches == 0) { return false; }
+        return true;
+    }
+
+    private static bool _headerInstrsEligible(IrBlock hb, int fixedParams, int[] defsGlobal, int[] totalReads, bool[] localVarRegs) {
+        int ii = 0;
+        while (ii < hb.InstrCount) {
+            IrInstr ins = hb.Instrs[ii];
+            if (!ins.IsPure()) { return false; }
+            TypedReg d = ins.DefReg();
+            if (d == null) { return false; }
+            int id = d.Id;
+            if (id < fixedParams || id >= defsGlobal.Length || defsGlobal[id] != 1) { return false; }
+            if (id < localVarRegs.Length && localVarRegs[id]) { return false; }
+            int localReads = IrLoopRotate._countReadsAfter(hb, ii + 1, id);
+            if (id >= totalReads.Length || localReads != totalReads[id]) { return false; }
+            ii = ii + 1;
+        }
+        return true;
+    }
+
+    private static int _countReadsAfter(IrBlock hb, int startIdx, int regId) {
+        int cnt = 0;
+        int j = startIdx;
+        while (j < hb.InstrCount) {
+            IrInstr ins = hb.Instrs[j];
+            int n = ins.ReadCount();
+            int k = 0;
+            while (k < n) {
+                TypedReg op = ins.ReadAt(k);
+                if (op != null && op.Id == regId) { cnt = cnt + 1; }
+                k = k + 1;
+            }
+            j = j + 1;
+        }
+        TypedReg tr = hb.Term.ReadReg();
+        if (tr != null && tr.Id == regId) { cnt = cnt + 1; }
+        return cnt;
+    }
+
+    private static void _cloneHeaderIntoPreheader(IrFunction f, IrBlock phb, IrBlock hb) {
+        int m = hb.InstrCount;
+        int baseReg = f.MaxReg;
+        if (f.RegTypeCount > baseReg) { baseReg = f.RegTypeCount; }
+        int[] oldIds = new int[m];
+        TypedReg[] freshRegs = new TypedReg[m];
+        int[] freshTypes = new int[m];
+        if (m > 0) {
+            IrInstr[] merged = new IrInstr[phb.InstrCount + m];
+            int i = 0;
+            while (i < phb.InstrCount) { merged[i] = phb.Instrs[i]; i = i + 1; }
+            i = 0;
+            while (i < m) {
+                IrInstr orig = hb.Instrs[i];
+                IrInstr c = orig.Clone();
+                c.LineRef = orig.LineRef;
+                int rn = c.ReadCount();
+                int r = 0;
+                while (r < rn) {
+                    c.SetReadAt(r, IrLoopRotate._remapReg(c.ReadAt(r), oldIds, freshRegs, i));
+                    r = r + 1;
+                }
+                TypedReg d = orig.DefReg();
+                int rt = (d.Id >= 0 && d.Id < f.RegTypeCount) ? f.RegTypes[d.Id] : d.Type;
+                TypedReg nd = new TypedReg(baseReg + i, d.Type);
+                oldIds[i] = d.Id;
+                freshRegs[i] = nd;
+                freshTypes[i] = rt;
+                c.SetDefReg(nd);
+                merged[phb.InstrCount + i] = c;
+                i = i + 1;
+            }
+            phb.Instrs = merged;
+            phb.InstrCount = phb.InstrCount + m;
+            IrLoopRotate._extendRegTypes(f, baseReg, freshTypes, m);
+        }
+        BrCondTerm bc = hb.Term as BrCondTerm;
+        TypedReg cond = IrLoopRotate._remapReg(bc.Cond, oldIds, freshRegs, m);
+        phb.Term = new BrCondTerm(cond, bc.TrueLabel, bc.FalseLabel);
+        phb.HasTerm = true;
+    }
+
+    private static TypedReg _remapReg(TypedReg r, int[] oldIds, TypedReg[] freshRegs, int count) {
+        if (r == null) { return null; }
+        int i = 0;
+        while (i < count) {
+            if (oldIds[i] == r.Id) { return freshRegs[i]; }
+            i = i + 1;
+        }
+        return r;
+    }
+
+    private static void _extendRegTypes(IrFunction f, int baseReg, int[] freshTypes, int m) {
+        int newTotal = baseReg + m;
+        int[] nrt = new int[newTotal];
+        int i = 0;
+        while (i < f.RegTypeCount) { nrt[i] = f.RegTypes[i]; i = i + 1; }
+        i = 0;
+        while (i < m) { nrt[baseReg + i] = freshTypes[i]; i = i + 1; }
+        f.RegTypes = nrt;
+        f.RegTypeCount = newTotal;
+        f.MaxReg = newTotal;
+    }
+
+    private static void _sinkHeaderAfterLoop(IrFunction f, int h, bool[] inLoop) {
+        int lastInLoop = h;
+        int b = 0;
+        while (b < f.BlockCount) {
+            if (inLoop[b]) { lastInLoop = b; }
+            b = b + 1;
+        }
+        if (h >= lastInLoop) { return; }
+        IrBlock hb = f.Blocks[h];
+        int i = h;
+        while (i < lastInLoop) {
+            f.Blocks[i] = f.Blocks[i + 1];
+            i = i + 1;
+        }
+        f.Blocks[lastInLoop] = hb;
+    }
+
+    private static bool[] _localVarMask(IrFunction f) {
+        int cap = f.MaxReg + 2;
+        int i = 0;
+        while (i < f.LocalVarCount) {
+            if (f.LocalVars[i].RegId >= cap) { cap = f.LocalVars[i].RegId + 1; }
+            i = i + 1;
+        }
+        bool[] mask = new bool[cap];
+        i = 0;
+        while (i < f.LocalVarCount) {
+            int id = f.LocalVars[i].RegId;
+            if (id >= 0 && id < cap) { mask[id] = true; }
+            i = i + 1;
+        }
+        return mask;
+    }
+
+    // 合并可达单前驱无条件跳转链：A 终结于 BrTerm(B)、B != 0、B != A 且可达前驱数 == 1 → B 并入 A 并移除 B。
+    private static void _coalesceLinearChains(IrFunction f) {
+        int origCount = f.BlockCount;
+        bool merged = true;
+        while (merged) {
+            merged = false;
+            int n = f.BlockCount;
+            bool[] reach = IrLoopRotate._reachableBlocks(f);
+            int[] predCount = IrLoopRotate._reachablePredCounts(f, reach);
+            int a = 0;
+            while (a < n && !merged) {
+                if (reach[a] && f.Blocks[a].HasTerm && (f.Blocks[a].Term is BrTerm)) {
+                    int b = IrLoopUtil.BlockIdx(f, (f.Blocks[a].Term as BrTerm).Label);
+                    if (b > 0 && b != a && predCount[b] == 1) {
+                        IrLoopRotate._mergeBlockInto(f, a, b);
+                        merged = true;
+                    }
+                }
+                a = a + 1;
+            }
+        }
+        if (f.BlockCount != origCount) {
+            IrBlock[] trimmed = new IrBlock[f.BlockCount];
+            int i = 0;
+            while (i < f.BlockCount) { trimmed[i] = f.Blocks[i]; i = i + 1; }
+            f.Blocks = trimmed;
+        }
+    }
+
+    private static bool[] _reachableBlocks(IrFunction f) {
+        int n = f.BlockCount;
+        bool[] reach = new bool[n];
+        int[] stack = new int[n];
+        reach[0] = true;
+        stack[0] = 0;
+        int sp = 1;
+        while (sp > 0) {
+            sp = sp - 1;
+            IrBlock blk = f.Blocks[stack[sp]];
+            if (blk.HasTerm) {
+                if (blk.Term is BrTerm) {
+                    sp = IrLoopRotate._pushReach(f, (blk.Term as BrTerm).Label, reach, stack, sp);
+                } else if (blk.Term is BrCondTerm) {
+                    BrCondTerm bc = blk.Term as BrCondTerm;
+                    sp = IrLoopRotate._pushReach(f, bc.TrueLabel, reach, stack, sp);
+                    sp = IrLoopRotate._pushReach(f, bc.FalseLabel, reach, stack, sp);
+                }
+            }
+        }
+        return reach;
+    }
+
+    private static int _pushReach(IrFunction f, string label, bool[] reach, int[] stack, int sp) {
+        int t = IrLoopUtil.BlockIdx(f, label);
+        if (t >= 0 && !reach[t]) {
+            reach[t] = true;
+            stack[sp] = t;
+            sp = sp + 1;
+        }
+        return sp;
+    }
+
+    private static int[] _reachablePredCounts(IrFunction f, bool[] reach) {
+        int n = f.BlockCount;
+        int[] counts = new int[n];
+        int b = 0;
+        while (b < n) {
+            if (reach[b] && f.Blocks[b].HasTerm) {
+                IrTerminator term = f.Blocks[b].Term;
+                if (term is BrTerm) {
+                    int t = IrLoopUtil.BlockIdx(f, (term as BrTerm).Label);
+                    if (t >= 0) { counts[t] = counts[t] + 1; }
+                } else if (term is BrCondTerm) {
+                    BrCondTerm bc = term as BrCondTerm;
+                    int t0 = IrLoopUtil.BlockIdx(f, bc.TrueLabel);
+                    int t1 = IrLoopUtil.BlockIdx(f, bc.FalseLabel);
+                    if (t0 >= 0) { counts[t0] = counts[t0] + 1; }
+                    if (t1 >= 0) { counts[t1] = counts[t1] + 1; }
+                }
+            }
+            b = b + 1;
+        }
+        return counts;
+    }
+
+    private static void _mergeBlockInto(IrFunction f, int a, int b) {
+        IrBlock ba = f.Blocks[a];
+        IrBlock bb = f.Blocks[b];
+        int total = ba.InstrCount + bb.InstrCount;
+        IrInstr[] combined = new IrInstr[total];
+        int i = 0;
+        while (i < ba.InstrCount) { combined[i] = ba.Instrs[i]; i = i + 1; }
+        int j = 0;
+        while (j < bb.InstrCount) { combined[ba.InstrCount + j] = bb.Instrs[j]; j = j + 1; }
+        ba.Instrs = combined;
+        ba.InstrCount = total;
+        ba.Term = bb.Term;
+        ba.HasTerm = bb.HasTerm;
+        int k = b;
+        while (k + 1 < f.BlockCount) {
+            f.Blocks[k] = f.Blocks[k + 1];
+            k = k + 1;
+        }
+        f.BlockCount = f.BlockCount - 1;
+    }
+}
