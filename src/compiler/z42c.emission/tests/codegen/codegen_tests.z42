@@ -777,6 +777,49 @@ void test_inline_skips_noncurated_callee() {
     Assert.Contains("call @A", IrDump.DumpFuncOpt(src, "Main2", Opt.All));
 }
 
+[Test]
+void test_inline_array_field_string_and_cast_ops() {
+    string src = "class Box { public int V; }"
+        + " int SumForeach(int[] xs) { int s = 0; foreach (int x in xs) { s = s + x; } return s; }"
+        + " void WriteElemAndField(int[] xs, int i, Box b, int v) { xs[i] = v; b.V = v; }"
+        + " string FormatTag(string a, int n) { return $\"{a}:{n}\"; }"
+        + " bool CheckBox(object o) { return o is Box; }"
+        + " Box CastBox(object o) { return o as Box; }"
+        + " T CastGeneric<T>(object o) { return o as T; }"
+        + " int UseArray(int[] xs) { return SumForeach(xs); }"
+        + " void UseWrite(int[] xs, int i, Box b, int v) { WriteElemAndField(xs, i, b, v); }"
+        + " string UseStr(string a, int n) { return FormatTag(a, n); }"
+        + " bool UseCheck(object o) { return CheckBox(o); }"
+        + " Box UseCast(object o) { return CastBox(o); }"
+        + " T ForwardCast<T>(object o) { return CastGeneric<T>(o); }";
+
+    string useArr = IrDump.DumpFuncOpt(src, "UseArray", Opt.Inline);
+    Assert.False(useArr.Contains("call @SumForeach"));
+    Assert.Contains("array_len", useArr);
+    Assert.Contains("array_get", useArr);
+
+    string useWrite = IrDump.DumpFuncOpt(src, "UseWrite", Opt.Inline);
+    Assert.False(useWrite.Contains("call @WriteElemAndField"));
+    Assert.Contains("array_set", useWrite);
+    Assert.Contains("field_set", useWrite);
+
+    string useStr = IrDump.DumpFuncOpt(src, "UseStr", Opt.Inline);
+    Assert.False(useStr.Contains("call @FormatTag"));
+    Assert.Contains("to_str", useStr);
+    Assert.Contains("str_concat", useStr);
+
+    string useCheck = IrDump.DumpFuncOpt(src, "UseCheck", Opt.Inline);
+    Assert.False(useCheck.Contains("call @CheckBox"));
+    Assert.Contains("is_instance", useCheck);
+
+    string useCast = IrDump.DumpFuncOpt(src, "UseCast", Opt.Inline);
+    Assert.False(useCast.Contains("call @CastBox"));
+    Assert.Contains("as_cast", useCast);
+
+    // Unbound generic target ($mta:0) must stay out-of-line.
+    Assert.Contains("call @CastGeneric", IrDump.DumpFuncOpt(src, "ForwardCast", Opt.Inline));
+}
+
 // ── const 编译期常量替换 + 死分支消除（add-const-keyword）──────────────────────────
 // const 引用在 emit 阶段替换为字面量指令（不发 static_get / 局部加载）→ 喂现有 ConstFold。
 [Test]

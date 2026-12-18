@@ -1,0 +1,35 @@
+// tier: full — hot loop calling small same-module helpers with ArrayGet, ArraySet, and FieldSet.
+// 5000 rounds × 1024 elements rotating values mod 8; sum per round = 128 × 28 = 3584.
+// Expected output: 17920000.
+namespace Bench.InlineArrayFieldHelpers;
+
+using Std.IO;
+
+sealed class Accumulator {
+    public long Sum;
+    public Accumulator() { this.Sum = 0L; }
+    public void AddValue(long delta) { this.Sum = this.Sum + delta; }
+}
+
+int ReadAt(int[] data, int idx) {
+    return data[idx];
+}
+
+void WriteAt(int[] data, int idx, int value) {
+    data[idx] = value;
+}
+
+void Main() {
+    var data = new int[1024];
+    for (int i = 0; i < 1024; i++) data[i] = i & 7;
+    var acc = new Accumulator();
+    for (int r = 0; r < 5000; r++) {
+        for (int i = 0; i < 1024; i++) {
+            int v = ReadAt(data, i);
+            int next = (v + 1) & 7;
+            WriteAt(data, i, next);
+            acc.AddValue((long)v);
+        }
+    }
+    Console.WriteLine(acc.Sum.ToString());
+}
