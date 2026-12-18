@@ -11,6 +11,8 @@ void Boxes() {
     Assert.True((Small)tiny is Small.Item(7));
     object packed = Flag.Item(77);
     Assert.True(packed.GetType() == typeof(Flag));
+    Assert.Equal("Flag", packed.GetType().FullName);
+    Assert.Equal("Flag[]", typeof(Flag[]).FullName);
     Assert.True(packed is Flag);
     Assert.False(packed is Other);
     if (packed is Flag match) { Assert.True(match is Flag.Item(77)); } else { Assert.True(false); }
