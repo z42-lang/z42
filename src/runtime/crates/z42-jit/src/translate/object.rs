@@ -103,7 +103,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         );
                     });
                 } else {
-                    self.emit_virtual_field_read(
+                    self.emit_virtual_call_ic(
                         dst,
                         obj,
                         vs.method,
@@ -237,6 +237,44 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 ],
             )
         };
+        let ret = self.builder.inst_results(inst)[0];
+        self.check_call_site(ret, dst);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_vcall_leaf_helper(
+        &mut self,
+        dst: u32,
+        obj: u32,
+        method: AbiStr,
+        args: AbiU32Span,
+        ic_ptr: *const c_void,
+        linear_offset: u32,
+        leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
+    ) {
+        let d = self.ri(dst);
+        let o = self.ri(obj);
+        let (mp, ml) = self.span_val(method);
+        let (ap, al) = self.reg_span_val(args);
+        let ic_val = self.builder.ins().iconst(self.ptr, ic_ptr as i64);
+        let off_val = self.builder.ins().iconst(types::I32, linear_offset as i64);
+        let pic_val = self.builder.ins().iconst(self.ptr, leaf_pic_ptr as i64);
+        let inst = self.builder.ins().call(
+            self.hr_vcall_leaf,
+            &[
+                self.frame_val,
+                self.ctx_val,
+                d,
+                o,
+                mp,
+                ml,
+                ap,
+                al,
+                ic_val,
+                off_val,
+                pic_val,
+            ],
+        );
         let ret = self.builder.inst_results(inst)[0];
         self.check_call_site(ret, dst);
     }

@@ -364,10 +364,42 @@ pub(crate) unsafe extern "C" fn jit_capture_direct_suspend(
     }
 }
 
-/// Reuse an already compiled or integer-leaf target without bouncing through Core's
-/// dispatch service. Only Core resolves cache misses and non-object receivers.
+/// Install a packed 64-bit `(type_id, op, imm)` entry into the first free slot of a
+/// site's inline leaf PIC without duplicating an existing `type_id`.
+#[inline]
+unsafe fn install_vcall_leaf_pic(
+    leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
+    tid: u32,
+    leaf: z42_abi::scalar::ScalarIntLeaf,
+) {
+    use core::sync::atomic::Ordering;
+    use z42_abi::scalar::{VCALL_LEAF_PIC_EMPTY, VCALL_LEAF_PIC_SLOTS};
+    if leaf_pic_ptr.is_null() {
+        return;
+    }
+    let Some(word) = leaf.pack_pic_word(tid) else {
+        return;
+    };
+    let slots = unsafe { core::slice::from_raw_parts(leaf_pic_ptr, VCALL_LEAF_PIC_SLOTS) };
+    for slot in slots {
+        let cur = slot.load(Ordering::Relaxed);
+        if cur as u32 == tid {
+            return;
+        }
+        if cur == VCALL_LEAF_PIC_EMPTY {
+            let _ = slot.compare_exchange(
+                VCALL_LEAF_PIC_EMPTY,
+                word,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
+            return;
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe extern "C" fn jit_vcall(
+unsafe fn vcall_impl(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
     dst: u32,
@@ -378,6 +410,7 @@ pub(crate) unsafe extern "C" fn jit_vcall(
     argc: usize,
     ic_ptr: *const c_void,
     caller_offset: u32,
+    leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
 ) -> u8 {
     let rt = unsafe { jit_rt(ctx) };
     let regs = unsafe { frame_regs(frame) };
@@ -392,12 +425,28 @@ pub(crate) unsafe extern "C" fn jit_vcall(
                     .or_else(|| rt.resolve_fn_by_id_tiered(ctx, id as usize));
                 if let Some(entry) = entry {
                     if let Some(leaf) = entry.scalar_leaf {
-                        if argc == 1 && !args_ptr.is_null() {
+                        if leaf.is_nullary() && argc == 0 && (dst as usize) < regs.len() {
+                            if let Some(tid) =
+                                unsafe { z42_abi::layout::object_type_id(&rt.services.layout, receiver) }
+                            {
+                                unsafe { install_vcall_leaf_pic(leaf_pic_ptr, tid, leaf) };
+                            }
+                            unsafe {
+                                frame_regs_mut(frame)[dst as usize] =
+                                    AbiValue::from_i64(leaf.literal);
+                            }
+                            return 0;
+                        } else if !leaf.is_nullary() && argc == 1 && !args_ptr.is_null() {
                             let arg_reg = unsafe { *args_ptr };
                             if let Some(&arg) = regs.get(arg_reg as usize) {
                                 if arg.tag == z42_abi::types::value_tag::I64
                                     && (dst as usize) < regs.len()
                                 {
+                                    if let Some(tid) = unsafe {
+                                        z42_abi::layout::object_type_id(&rt.services.layout, receiver)
+                                    } {
+                                        unsafe { install_vcall_leaf_pic(leaf_pic_ptr, tid, leaf) };
+                                    }
                                     unsafe {
                                         frame_regs_mut(frame)[dst as usize] =
                                             AbiValue::from_i64(leaf.eval(arg.payload as i64));
@@ -421,6 +470,71 @@ pub(crate) unsafe extern "C" fn jit_vcall(
     unsafe {
         (rt.services.dispatch.vcall_frame)(
             frame, ctx, dst, obj, method_ptr, method_len, args_ptr, argc, ic_ptr, caller_offset,
+        )
+    }
+}
+
+/// Reuse an already compiled or integer-leaf target without bouncing through Core's
+/// dispatch service. Only Core resolves cache misses and non-object receivers.
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe extern "C" fn jit_vcall(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    obj: u32,
+    method_ptr: *const u8,
+    method_len: usize,
+    args_ptr: *const u32,
+    argc: usize,
+    ic_ptr: *const c_void,
+    caller_offset: u32,
+) -> u8 {
+    unsafe {
+        vcall_impl(
+            frame,
+            ctx,
+            dst,
+            obj,
+            method_ptr,
+            method_len,
+            args_ptr,
+            argc,
+            ic_ptr,
+            caller_offset,
+            core::ptr::null(),
+        )
+    }
+}
+
+/// Slow path for inline `VCall` scalar-leaf PIC sites: dispatches normally and installs
+/// any verified integer leaf into `leaf_pic_ptr` for subsequent inline execution.
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe extern "C" fn jit_vcall_leaf(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    obj: u32,
+    method_ptr: *const u8,
+    method_len: usize,
+    args_ptr: *const u32,
+    argc: usize,
+    ic_ptr: *const c_void,
+    caller_offset: u32,
+    leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
+) -> u8 {
+    unsafe {
+        vcall_impl(
+            frame,
+            ctx,
+            dst,
+            obj,
+            method_ptr,
+            method_len,
+            args_ptr,
+            argc,
+            ic_ptr,
+            caller_offset,
+            leaf_pic_ptr,
         )
     }
 }

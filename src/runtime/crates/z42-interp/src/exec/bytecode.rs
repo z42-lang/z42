@@ -2763,10 +2763,10 @@ impl Program {
                         return (pc_idx + 1, packed_sp);
                     }
                 }
-                if vs.args.len == 1
+                if vs.args.len <= 1
                     && ov.tag == value_tag::OBJECT
                     && !vs.ic_ptr.is_null()
-                    && !vs.args.ptr.is_null()
+                    && (vs.args.len == 0 || !vs.args.ptr.is_null())
                 {
                     if let Some(next_sp) = unsafe {
                         Self::try_exec_vcall_leaf_bc(env, vs, frame, ov, dst, sp_rem, sp_init)
@@ -2817,12 +2817,16 @@ impl Program {
         let fn_id = unsafe { z42_abi::layout::try_inline_vcall_ic(layout, ov, vs.ic_ptr) }?;
         let target_plan = unsafe { env.engine.plan_by_fn_id(env.thread, env.module, fn_id) }?;
         let sr = target_plan.scalar_return.as_deref()?;
-        let arg_reg = unsafe { *vs.args.ptr };
-        let av = *frame.regs().get(arg_reg as usize)?;
-        if av.tag != value_tag::I64 {
-            return None;
-        }
-        let res = sr.evaluate_vcall_i64(av.payload as i64)?;
+        let res = if vs.args.len == 0 {
+            sr.evaluate_vcall_const()?
+        } else {
+            let arg_reg = unsafe { *vs.args.ptr };
+            let av = *frame.regs().get(arg_reg as usize)?;
+            if av.tag != value_tag::I64 {
+                return None;
+            }
+            sr.evaluate_vcall_i64(av.payload as i64)?
+        };
         unsafe {
             fast_mem::write_reg_raw(frame.native.regs.ptr, dst, value_tag::I64, res as u64);
         }

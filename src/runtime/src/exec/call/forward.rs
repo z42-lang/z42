@@ -52,12 +52,18 @@ use crate::object::Value;
 use crate::vm::VmContext;
 
 /// One total binary operation over the argument and a literal, in IR order.
+#[derive(Clone, Copy)]
 pub(crate) struct IntegerLeaf {
     literal: i64,
     op: ForwardShape,
 }
 
 impl IntegerLeaf {
+    #[inline]
+    pub(crate) fn is_nullary(self) -> bool {
+        self.op == ForwardShape::Const
+    }
+
     #[inline]
     pub(crate) fn eval(self, x: i64) -> i64 {
         let k = self.literal;
@@ -69,8 +75,18 @@ impl IntegerLeaf {
             ForwardShape::BitAnd => x & k,
             ForwardShape::BitOr => x | k,
             ForwardShape::BitXor => x ^ k,
+            ForwardShape::Const => k,
             _ => unreachable!("non-integer forward shape"),
         }
+    }
+}
+
+#[inline]
+fn const_int_insn(insn: &Instruction) -> Option<(u32, i64)> {
+    match *insn {
+        Instruction::ConstI32 { dst, val } => Some((dst, i64::from(val))),
+        Instruction::ConstI64 { dst, val } => Some((dst, val)),
+        _ => None,
     }
 }
 
@@ -80,7 +96,7 @@ pub(crate) fn integer_leaf(func: &Function) -> Option<IntegerLeaf> {
     if matches!(op, ForwardShape::FieldReader | ForwardShape::Other) {
         return None;
     }
-    let Instruction::ConstI64 { val, .. } = func.blocks[0].instructions[0] else {
+    let Some((_, val)) = func.blocks[0].instructions.first().and_then(const_int_insn) else {
         unreachable!("cached integer leaf changed")
     };
     Some(IntegerLeaf { literal: val, op })
@@ -99,35 +115,51 @@ fn forward_shape(func: &Function) -> ForwardShape {
 
 fn integer_shape(func: &Function) -> Option<ForwardShape> {
     use crate::zpkg::ir::{METHOD_FLAG_NO_INLINING, METHOD_FLAG_NO_OPTIMIZATION, METHOD_FLAG_SRET};
-    let [block] = func.blocks.as_slice() else { return None };
-    let [Instruction::ConstI64 { dst: literal, .. }, op] = block.instructions.as_slice() else {
-        return None;
-    };
-    if *literal < 2 || func.is_static || func.param_count != 2 || func.params_from != 0xff
+    if func.is_static
+        || func.params_from != 0xff
         || func.method_flags & (METHOD_FLAG_NO_INLINING | METHOD_FLAG_NO_OPTIMIZATION | METHOD_FLAG_SRET) != 0
-        || !func.type_params().is_empty() || !func.exception_table().is_empty()
+        || !func.type_params().is_empty()
+        || !func.exception_table().is_empty()
     {
         return None;
     }
+    let [block] = func.blocks.as_slice() else { return None };
     let Terminator::Ret { reg: Some(ret) } = block.terminator else { return None };
-    if !func.reg_types.get(1)?.is_integer() || !func.reg_types.get(*literal as usize)?.is_integer()
-        || !func.reg_types.get(ret as usize)?.is_integer()
-    {
-        return None;
-    }
-    let (dst, a, b, op) = match *op {
-        Instruction::Add { dst, a, b } => (dst, a, b, ForwardShape::Add),
-        Instruction::Sub { dst, a, b } => (dst, a, b, ForwardShape::Sub),
-        Instruction::Mul { dst, a, b } => (dst, a, b, ForwardShape::Mul),
-        Instruction::BitAnd { dst, a, b } => (dst, a, b, ForwardShape::BitAnd),
-        Instruction::BitOr { dst, a, b } => (dst, a, b, ForwardShape::BitOr),
-        Instruction::BitXor { dst, a, b } => (dst, a, b, ForwardShape::BitXor),
-        _ => return None,
-    };
-    if dst != ret { return None; }
-    match (a, b) {
-        (1, r) if r == *literal => Some(op),
-        (r, 1) if r == *literal => Some(if op == ForwardShape::Sub { ForwardShape::ReverseSub } else { op }),
+    match (func.param_count, block.instructions.as_slice()) {
+        (1, [only]) => {
+            let (literal, _) = const_int_insn(only)?;
+            if literal < 1 || ret != literal || !func.reg_types.get(ret as usize)?.is_integer() {
+                return None;
+            }
+            Some(ForwardShape::Const)
+        }
+        (2, [first, op]) => {
+            let (literal, _) = const_int_insn(first)?;
+            if literal < 2 {
+                return None;
+            }
+            if !func.reg_types.get(1)?.is_integer()
+                || !func.reg_types.get(literal as usize)?.is_integer()
+                || !func.reg_types.get(ret as usize)?.is_integer()
+            {
+                return None;
+            }
+            let (dst, a, b, op) = match *op {
+                Instruction::Add { dst, a, b } => (dst, a, b, ForwardShape::Add),
+                Instruction::Sub { dst, a, b } => (dst, a, b, ForwardShape::Sub),
+                Instruction::Mul { dst, a, b } => (dst, a, b, ForwardShape::Mul),
+                Instruction::BitAnd { dst, a, b } => (dst, a, b, ForwardShape::BitAnd),
+                Instruction::BitOr { dst, a, b } => (dst, a, b, ForwardShape::BitOr),
+                Instruction::BitXor { dst, a, b } => (dst, a, b, ForwardShape::BitXor),
+                _ => return None,
+            };
+            if dst != ret { return None; }
+            match (a, b) {
+                (1, r) if r == literal => Some(op),
+                (r, 1) if r == literal => Some(if op == ForwardShape::Sub { ForwardShape::ReverseSub } else { op }),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }

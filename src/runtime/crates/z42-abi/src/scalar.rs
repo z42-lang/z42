@@ -487,7 +487,7 @@ pub fn convert_primitive(
     }
 }
 
-/// Pure total binary integer operation over one argument and a compile-time constant.
+/// Pure total integer leaf operation over zero or one argument and a compile-time constant.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IntLeafOp {
@@ -498,9 +498,31 @@ pub enum IntLeafOp {
     BitAnd = 4,
     BitOr = 5,
     BitXor = 6,
+    Const = 7,
 }
 
-/// Verified single-block pure integer leaf (`x <op> k` or `k - x`) shared by
+/// Sentinel stored in empty 64-bit inline `VCall` leaf PIC slots (`type_id = UNRESOLVED`, `op = 0`).
+/// Never equals any valid runtime `type_id` (Core reserves `u32::MAX` as `UNRESOLVED`), so an
+/// inline Cranelift probe can match with a single 32-bit compare `(word as u32) == tid`.
+pub const VCALL_LEAF_PIC_EMPTY: u64 = u32::MAX as u64;
+/// Number of inline PIC slots per eligible `VCall` site (4 × 8B = 32B).
+pub const VCALL_LEAF_PIC_SLOTS: usize = 4;
+
+/// Encoded 4-bit opcodes in bits `32..36` of a packed 64-bit `VCall` leaf PIC word.
+/// `Sub(k)` normalizes to `PIC_OP_ADD` with negated immediate `-k` when `-k` fits in `i28`.
+pub const PIC_OP_CONST: u64 = 1;
+pub const PIC_OP_ADD: u64 = 2;
+pub const PIC_OP_REVERSE_SUB: u64 = 3;
+pub const PIC_OP_MUL: u64 = 4;
+pub const PIC_OP_BIT_AND: u64 = 5;
+pub const PIC_OP_BIT_OR: u64 = 6;
+pub const PIC_OP_BIT_XOR: u64 = 7;
+
+const PIC_IMM_SHIFT: u32 = 36;
+const PIC_IMM_MIN: i64 = -(1i64 << 27);
+const PIC_IMM_MAX: i64 = (1i64 << 27) - 1;
+
+/// Verified single-block pure integer leaf (`k`, `x <op> k`, or `k - x`) shared by
 /// `z42-interp` and `z42-jit` to elide call frames without crossing Core FFI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScalarIntLeaf {
@@ -513,13 +535,14 @@ impl ScalarIntLeaf {
     /// Core (`IR_METHOD_FLAG_VCALL_FORWARD` guarantees `!is_static`, `params_from == 0xff`,
     /// no generic parameters, no `NoInlining`/`NoOptimization`/`Sret`, and no exceptions).
     pub fn from_vcall_ir(ir: &IrFunction) -> Option<Self> {
-        if (ir.method_flags & IR_METHOD_FLAG_VCALL_FORWARD) == 0
-            || ir.exceptions_len != 0
-            || ir.param_count != 2
-        {
+        if (ir.method_flags & IR_METHOD_FLAG_VCALL_FORWARD) == 0 || ir.exceptions_len != 0 {
             return None;
         }
-        Self::match_unary_block(ir, 1, 2)
+        match ir.param_count {
+            1 => Self::match_nullary_const_block(ir, 1),
+            2 => Self::match_unary_block(ir, 1, 2),
+            _ => None,
+        }
     }
 
     /// Extract a pure integer leaf from a static 1-argument function (`param_count == 1`).
@@ -528,6 +551,41 @@ impl ScalarIntLeaf {
             return None;
         }
         Self::match_unary_block(ir, 0, 1)
+    }
+
+    #[inline(always)]
+    pub const fn is_nullary(self) -> bool {
+        matches!(self.op, IntLeafOp::Const)
+    }
+
+    fn match_nullary_const_block(ir: &IrFunction, min_lit_reg: u32) -> Option<Self> {
+        // SAFETY: `IrFunction` spans are immutable Core-owned slices valid for the module lifetime.
+        let blocks = unsafe { ir.blocks() };
+        let insns = unsafe { ir.insns() };
+        let reg_types = unsafe { ir.reg_types() };
+        let [block] = blocks else { return None };
+        let body = insns
+            .get(block.insns_start as usize..)?
+            .get(..block.insns_len as usize)?;
+        let [only] = body else { return None };
+        let (lit_reg, literal) = match *only {
+            IrInsn::ConstI32 { dst, val } => (dst, i64::from(val)),
+            IrInsn::ConstI64 { dst, val } => (dst, val),
+            _ => return None,
+        };
+        if lit_reg < min_lit_reg {
+            return None;
+        }
+        let IrTerm::RetVal { reg: ret } = block.terminator else {
+            return None;
+        };
+        if ret != lit_reg || !reg_types.get(ret as usize)?.is_integer() {
+            return None;
+        }
+        Some(Self {
+            literal,
+            op: IntLeafOp::Const,
+        })
     }
 
     fn match_unary_block(ir: &IrFunction, arg_reg: u32, min_lit_reg: u32) -> Option<Self> {
@@ -597,7 +655,46 @@ impl ScalarIntLeaf {
             IntLeafOp::BitAnd => x & k,
             IntLeafOp::BitOr => x | k,
             IntLeafOp::BitXor => x ^ k,
+            IntLeafOp::Const => k,
         }
+    }
+
+    /// Pack `(type_id, op, signed 28-bit literal)` into one atomic 64-bit word for inline JIT PICs.
+    /// Returns `None` if `type_id == u32::MAX` (`UNRESOLVED`) or the normalized literal overflows `i28`.
+    #[inline]
+    pub const fn pack_pic_word(self, type_id: u32) -> Option<u64> {
+        if type_id == u32::MAX {
+            return None;
+        }
+        let (pic_op, lit) = match self.op {
+            IntLeafOp::Const => (PIC_OP_CONST, self.literal),
+            IntLeafOp::Add => (PIC_OP_ADD, self.literal),
+            IntLeafOp::Sub => {
+                let Some(neg) = self.literal.checked_neg() else {
+                    return None;
+                };
+                (PIC_OP_ADD, neg)
+            }
+            IntLeafOp::ReverseSub => (PIC_OP_REVERSE_SUB, self.literal),
+            IntLeafOp::Mul => (PIC_OP_MUL, self.literal),
+            IntLeafOp::BitAnd => (PIC_OP_BIT_AND, self.literal),
+            IntLeafOp::BitOr => (PIC_OP_BIT_OR, self.literal),
+            IntLeafOp::BitXor => (PIC_OP_BIT_XOR, self.literal),
+        };
+        if lit < PIC_IMM_MIN || lit > PIC_IMM_MAX {
+            return None;
+        }
+        let imm_bits = ((lit as u64) & 0x0FFF_FFFF) << PIC_IMM_SHIFT;
+        Some((type_id as u64) | (pic_op << 32) | imm_bits)
+    }
+
+    /// Decode a packed PIC word back into `(type_id, pic_op, sign_extended_literal)`.
+    #[inline(always)]
+    pub const fn decode_pic_word(word: u64) -> (u32, u64, i64) {
+        let tid = word as u32;
+        let op = (word >> 32) & 0xF;
+        let lit = (word as i64) >> PIC_IMM_SHIFT;
+        (tid, op, lit)
     }
 }
 

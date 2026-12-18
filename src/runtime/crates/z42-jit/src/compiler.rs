@@ -1,15 +1,20 @@
 //! Per-VM lazy Cranelift compiler instance owned across [`z42_abi::component::JitCompilerApi`].
 
+use core::sync::atomic::AtomicU64;
 use cranelift_codegen::ir::{types, AbiParam};
 use cranelift_codegen::Context;
 use cranelift_frontend::FunctionBuilderContext;
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, Module as CraneliftModule};
-use z42_abi::layout::{HelperSymbol, VmLayout};
 use z42_abi::ir::{IrCompilerConfig, IrFunction};
+use z42_abi::layout::{HelperSymbol, VmLayout};
+use z42_abi::scalar::VCALL_LEAF_PIC_SLOTS;
 
 use crate::imports::{declare_imports, register_symbol_span, HelperIds};
 use crate::translate;
+
+/// Owned inline 4-slot `VCall` scalar-leaf PIC allocation pinned for the lifetime of compiled code.
+pub(crate) type VCallLeafPicBox = Box<[AtomicU64; VCALL_LEAF_PIC_SLOTS]>;
 
 /// Mutable Cranelift compilation state: compiles `IrFunction` to native code on demand.
 pub(crate) struct LazyCompiler {
@@ -20,6 +25,9 @@ pub(crate) struct LazyCompiler {
     fb_ctx: FunctionBuilderContext,
     profile: bool,
     debug_promote: bool,
+    /// Heap-pinned PIC tables referenced by compiled machine code; dropped only after
+    /// `Drop::drop` releases `jit`'s executable mappings.
+    vcall_leaf_pics: Vec<VCallLeafPicBox>,
     #[cfg(test)]
     finalized: Vec<tests::Body>,
 }
@@ -77,6 +85,7 @@ impl LazyCompiler {
             fb_ctx: FunctionBuilderContext::new(),
             profile: config.profile != 0,
             debug_promote: config.debug_promote != 0,
+            vcall_leaf_pics: Vec::new(),
             #[cfg(test)]
             finalized: Vec::new(),
         })
@@ -126,6 +135,7 @@ impl LazyCompiler {
             &mut self.fb_ctx,
             &self.helper_ids,
             &self.layout,
+            &mut self.vcall_leaf_pics,
             func,
             func_id,
             entry_mode,
@@ -175,6 +185,7 @@ impl LazyCompiler {
             &mut self.fb_ctx,
             &self.helper_ids,
             &self.layout,
+            &mut self.vcall_leaf_pics,
             func,
             func_id,
             translate::EntryMode::AsyncResume,
