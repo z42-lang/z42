@@ -219,7 +219,8 @@ public sealed class SelectTimer {
 
 /// 循环内零闭包、零分配的多 `Channel` 收发与超时多路复用选择器。
 public sealed class Selector {
-    private readonly List<SelectArmNode> _arms;
+    private SelectArmNode[] _arms;
+    private int _count;
     private List<SelectTimer> _timers;
     private SelectRecvNode _firstRecv;
     private SelectRecvNode _lastRecv;
@@ -231,20 +232,27 @@ public sealed class Selector {
 
     /// 创建一个空的 `Selector` 实例。
     public Selector() {
-        this._arms = new List<SelectArmNode>();
+        this._arms = new SelectArmNode[4];
         this._rng = 0x9E3779B97F4A7C15L;
+    }
+
+    // 分支只追加，禁用不移除。有效前缀的下标始终等于注册时的 CaseId。
+    private void _add(SelectArmNode node) {
+        if (this._count == this._arms.Length) {
+            this._arms = Array.Resize(this._arms, this._count * 2);
+        }
+        this._arms[this._count] = node;
+        this._count++;
     }
 
     /// 注册一个通道接收分支并返回其强类型句柄。
     /// @throws ArgumentNullException `ch` 为 null 时。
     public SelectRecv<T> Recv<T>(Channel<T> ch) {
         if (ch == null) { throw new ArgumentNullException("ch"); }
-        int id = this._arms.Count;
+        int id = this._count;
         SelectRecv<T> arm = new SelectRecv<T>(id, ch);
-        // 经基类型局部变量中转：直接传 `new RecvArmNode<T>(...)` 会触发编译器把方法级 `T`
-        // 与 `List<T>.Add` 的类级 `T` 混淆（同名型参，E0402）。
         SelectRecvNode node = new RecvArmNode<T>(arm);
-        this._arms.Add(node);
+        this._add(node);
         if (ch.Capacity() == 0) {
             if (this._lastRecv == null) { this._firstRecv = node; }
             else { this._lastRecv.Next = node; }
@@ -257,10 +265,9 @@ public sealed class Selector {
     /// @throws ArgumentNullException `ch` 为 null 时。
     public SelectSend<T> Send<T>(Channel<T> ch) {
         if (ch == null) { throw new ArgumentNullException("ch"); }
-        int id = this._arms.Count;
+        int id = this._count;
         SelectSend<T> arm = new SelectSend<T>(id, ch);
-        SelectArmNode node = new SendArmNode<T>(arm);
-        this._arms.Add(node);
+        this._add(new SendArmNode<T>(arm));
         return arm;
     }
 
@@ -268,9 +275,9 @@ public sealed class Selector {
     /// @throws ArgumentOutOfRangeException `millis < 0` 时。
     public SelectTimer After(long millis) {
         if (millis < 0) { throw new ArgumentOutOfRangeException("millis"); }
-        int id = this._arms.Count;
+        int id = this._count;
         SelectTimer arm = new SelectTimer(id, millis);
-        this._arms.Add(new TimerArmNode(arm));
+        this._add(new TimerArmNode(arm));
         if (this._timers == null) { this._timers = new List<SelectTimer>(); }
         this._timers.Add(arm);
         return arm;
@@ -279,7 +286,7 @@ public sealed class Selector {
     /// 非阻塞轮询并认领一个当前就绪的分支，返回其 `CaseId`；若无分支就绪立即返回 `-1`。
     /// @throws InvalidOperationException 未注册任何分支时。
     public int TryWait() {
-        int n = this._arms.Count;
+        int n = this._count;
         if (n == 0) {
             throw new InvalidOperationException("Selector.TryWait requires at least one registered arm.");
         }
@@ -291,7 +298,7 @@ public sealed class Selector {
     /// 从伪随机起点轮询各分支。所有分支都未就绪时挂起当前任务，外层取消或超时时抛出对应异常。
     /// @throws InvalidOperationException 未注册任何分支时。
     public int Wait() {
-        int n = this._arms.Count;
+        int n = this._count;
         if (n == 0) {
             throw new InvalidOperationException("Selector.Wait requires at least one registered arm.");
         }
@@ -365,15 +372,11 @@ public sealed class Selector {
 
     private int _tryClaimFair(int n, Selector waiting = null) {
         this._rng = this._rng * 6364136223846793005L + 1442695040888963407L;
-        int start = (int)(((this._rng >> 33) & 0x7FFFFFFFL) % (long)n);
-        int k = 0;
-        while (k < n) {
-            int idx = (start + k) % n;
-            if (this._arms[idx].TryClaim(waiting)) {
-                // 分支只追加，禁用不移除，注册时的下标即 CaseId。
-                return idx;
-            }
-            k = k + 1;
+        int idx = n == 1 ? 0 : (int)(((this._rng >> 33) & 0x7FFFFFFFL) % (long)n);
+        for (int left = n; left > 0; left--) {
+            if (this._arms[idx].TryClaim(waiting)) { return idx; }
+            idx++;
+            if (idx == n) { idx = 0; }
         }
         return -1;
     }
