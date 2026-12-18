@@ -4,7 +4,7 @@ use core::ffi::c_void;
 
 use crate::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
 use crate::layout::NativeFrame;
-use crate::types::{AbiOpaqueSpan, AbiStr, AbiValue, ModuleHandle, ThreadHandle};
+use crate::types::{AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
 
 /// Tagged sub-operations merged under [`ObjectService::type_op`].
 #[repr(u8)]
@@ -78,6 +78,29 @@ pub struct ObjectService {
         type_args: *const c_void,
         site_ptr: *const c_void,
         ctor_known: u8,
+    ) -> u8,
+    /// Baseline-interpreter `ObjNew`: same arguments and resolution as `obj_new_frame`, but an
+    /// interpreted constructor is handed back instead of being invoked through Core.
+    /// `0` = done (`frame.regs[dst]` written; no ctor, or the optimizing tier ran it);
+    /// `1` = exception pending; `4` = internal error; `3` = the caller must run `*out_ctor`
+    /// with receiver `*out_obj` and the `args_ptr` registers, then store `*out_obj` into
+    /// `frame.regs[dst]`. On `3` the new object is referenced only by `*out_obj`: the caller
+    /// must keep it in a scanned register from before its next safepoint until it is stored.
+    pub obj_new_interp: unsafe extern "C" fn(
+        frame: *mut NativeFrame,
+        thread: ThreadHandle,
+        dst: u32,
+        cls_ptr: *const u8,
+        cls_len: usize,
+        ctor_ptr: *const u8,
+        ctor_len: usize,
+        args_ptr: *const u32,
+        argc: usize,
+        type_args: *const c_void,
+        site_ptr: *const c_void,
+        ctor_known: u8,
+        out_ctor: *mut FuncHandle,
+        out_obj: *mut AbiValue,
     ) -> u8,
     pub field_get: unsafe extern "C" fn(
         thread: ThreadHandle,
@@ -159,6 +182,6 @@ pub struct ObjectService {
 }
 unsafe impl ComponentInterface for ObjectService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.obj.v1");
-    const VERSION: u32 = 2;
+    const VERSION: u32 = 3;
 }
 

@@ -199,16 +199,33 @@ pub(super) fn invoke_from_jit_or_baseline(
     args: CallArgs<'_>,
     mta: &[String],
 ) -> anyhow::Result<ExecOutcome> {
-    if let Some(fn_id) = id {
-        if let Some(tier) = crate::exec::current_tier(ctx)
-            .and_then(crate::exec::ActiveTier::backend::<crate::exec::engine::OptimizingTier>)
-        {
-            if let Some(res) = tier.invoke_from_jit(ctx, fn_id, &args, mta) {
-                return res;
-            }
-        }
+    if let Some(res) = try_invoke_optimizing(ctx, id, &args, mta) {
+        return res;
     }
     crate::exec::invoke_args(ctx, module, func, args, mta)
+}
+
+/// The optimizing-tier half of [`invoke_from_jit_or_baseline`]: `None` when `id` is unknown,
+/// no optimizing tier is installed, or the tier declines the call.
+#[inline]
+pub(super) fn try_invoke_optimizing(
+    ctx: &VmContext,
+    id: Option<usize>,
+    args: &CallArgs<'_>,
+    mta: &[String],
+) -> Option<anyhow::Result<ExecOutcome>> {
+    let fn_id = id?;
+    let tier = crate::exec::current_tier(ctx)
+        .and_then(crate::exec::ActiveTier::backend::<crate::exec::engine::OptimizingTier>)?;
+    tier.invoke_from_jit(ctx, fn_id, args, mta)
+}
+
+/// Whether the active tier is the optimizing tier (the precondition of [`try_invoke_optimizing`]).
+#[inline]
+pub(super) fn has_optimizing_tier(ctx: &VmContext) -> bool {
+    crate::exec::current_tier(ctx)
+        .and_then(crate::exec::ActiveTier::backend::<crate::exec::engine::OptimizingTier>)
+        .is_some()
 }
 
 /// Lazily assign (and write back) an engine frame's monotonic struct-arena id.
