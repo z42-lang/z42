@@ -2,7 +2,7 @@
 
 mod fast_mem;
 mod instr;
-pub(crate) mod scalar;
+pub(crate) mod bytecode;
 
 use z42_abi::component::ComponentStatus;
 use z42_abi::ir::{IrTerm, IR_METHOD_FLAG_SRET};
@@ -106,6 +106,22 @@ pub(crate) unsafe fn resume_entry(
                 entry_block,
                 entry_instr,
             )
+        }
+    } else if entry_instr == 0 {
+        if let Some(program) = &plan.program {
+            unsafe { program.execute(engine, thread, module, plan, &mut frame, entry_block) }
+        } else {
+            unsafe {
+                execute_blocks::<false>(
+                    engine,
+                    thread,
+                    module,
+                    plan,
+                    &mut frame,
+                    entry_block,
+                    0,
+                )
+            }
         }
     } else {
         unsafe {
@@ -275,6 +291,8 @@ unsafe fn exec_function_body(
     unsafe { engine.services.check_safepoint(thread) };
     if frame_guard.dbg_active {
         unsafe { execute_blocks::<true>(engine, thread, module, plan, frame, 0, 0) }
+    } else if let Some(program) = &plan.program {
+        unsafe { program.execute(engine, thread, module, plan, frame, 0) }
     } else {
         unsafe { execute_blocks::<false>(engine, thread, module, plan, frame, 0, 0) }
     }
@@ -398,13 +416,7 @@ unsafe fn execute_blocks<const DEBUG: bool>(
     loop {
         if !DEBUG && start_instr == 0 {
             if let Some(code) = &plan.program {
-                while let Some(target) = code.advance(block_idx, frame, &mut start_instr) {
-                    if let Some(out) =
-                        unsafe { take_branch::<false>(engine, thread, plan, frame, &mut block_idx, target) }
-                    {
-                        return out;
-                    }
-                }
+                return unsafe { code.execute(engine, thread, module, plan, frame, block_idx) };
             }
         }
         let Some(block) = blocks.get(block_idx) else {

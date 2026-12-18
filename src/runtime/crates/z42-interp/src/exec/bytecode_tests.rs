@@ -1,0 +1,383 @@
+use super::*;
+use z42_abi::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IrType};
+
+fn make_ir<'a>(
+    blocks: &'a [IrBlock],
+    insns: &'a [IrInsn],
+    types: &'a [IrType],
+    max_reg: u32,
+    param_count: u32,
+) -> IrFunction {
+    IrFunction {
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        reg_types_ptr: types.as_ptr(),
+        reg_types_len: types.len(),
+        max_reg,
+        param_count,
+        ..IrFunction::EMPTY
+    }
+}
+
+#[test]
+fn for_loop_elides_dead_cmp_write_single_use_consts_and_fallthrough_jump() {
+    // Classic 4-block array sum CFG:
+    //   b0 (entry): total=0, i=0, br b1
+    //   b1 (cond):  len=ArrayLen(arr), cmp=(i<len), br_cond cmp -> b2, b4
+    //   b2 (body):  elem=ArrayGet(arr,i), total=total+elem, br b3
+    //   b3 (incr):  one=1, i=i+one, br b1
+    //   b4 (exit):  ret total
+    let insns = [
+        IrInsn::ConstI32 { dst: 1, val: 0 },
+        IrInsn::ConstI32 { dst: 2, val: 0 },
+        IrInsn::ArrayLen { dst: 3, arr: 0 },
+        IrInsn::Lt { dst: 4, a: 2, b: 3 },
+        IrInsn::ArrayGet {
+            dst: 5,
+            arr: 0,
+            idx: 2,
+            erased: 0,
+        },
+        IrInsn::Add { dst: 1, a: 1, b: 5 },
+        IrInsn::ConstI32 { dst: 6, val: 1 },
+        IrInsn::Add { dst: 2, a: 2, b: 6 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 2,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 2,
+            insns_len: 2,
+            terminator: IrTerm::BrCond {
+                cond: 4,
+                true_target: 2,
+                false_target: 4,
+            },
+        },
+        IrBlock {
+            insns_start: 4,
+            insns_len: 2,
+            terminator: IrTerm::Br { target: 3 },
+        },
+        IrBlock {
+            insns_start: 6,
+            insns_len: 2,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 8,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 1 },
+        },
+    ];
+    let types = [
+        IrType::Ref,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::Bool,
+        IrType::I32,
+        IrType::I32,
+    ];
+    let ir = make_ir(&blocks, &insns, &types, 7, 1);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    // b0: 2 ConstI64 (fallthrough Br to b1 elided)
+    // b1: ArrayLen + CmpJumpI64 (dead %4 write elided)
+    // b2: ArrayGetI32 + AddI64 (fallthrough Br to b3 elided)
+    // b3: AddImmBackedge (single-use ConstI32 %6=1 elided)
+    // b4: RetVal
+    assert_eq!(prog.code.len(), 8);
+    assert!(matches!(prog.code[2], BcOp::ArrayLen { dst: 3, arr: 0 }));
+    assert!(matches!(prog.code[3], BcOp::CmpJumpI64 { a: 2, b: 3, .. }));
+    assert!(matches!(
+        prog.code[4],
+        BcOp::ArrayGetI32 {
+            dst: 5,
+            arr: 0,
+            idx: 2
+        }
+    ));
+    assert!(matches!(prog.code[5], BcOp::AddI64 { dst: 1, a: 1, b: 5 }));
+    assert!(matches!(
+        prog.code[6],
+        BcOp::AddImmBackedge {
+            dst: 2,
+            src: 2,
+            imm: 1,
+            target_pc: 2,
+            ..
+        }
+    ));
+    assert!(matches!(prog.code[7], BcOp::RetVal { reg: 1 }));
+}
+
+#[test]
+fn live_comparison_register_keeps_cmp_set_jump() {
+    let insns = [IrInsn::Lt { dst: 2, a: 0, b: 1 }];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 2,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 1,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 2 },
+        },
+        IrBlock {
+            insns_start: 1,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 0 },
+        },
+    ];
+    let types = [IrType::I64, IrType::I64, IrType::Bool];
+    let ir = make_ir(&blocks, &insns, &types, 3, 2);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    // Because block 1 returns `%2`, `uses[2] == 2` so `CmpSetJumpI64` must preserve `%2`.
+    assert!(matches!(
+        prog.code[0],
+        BcOp::CmpSetJumpI64 {
+            dst: 2,
+            a: 0,
+            b: 1,
+            yes_pc: 1,
+            no_pc: 2,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn power_of_two_signed_division_matches_wrapping_div_everywhere() {
+    let insns = [
+        IrInsn::ConstI32 { dst: 1, val: 2 },
+        IrInsn::Div { dst: 2, a: 0, b: 1 },
+        IrInsn::ConstI64 { dst: 3, val: 8 },
+        IrInsn::Div { dst: 4, a: 0, b: 3 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 4,
+        terminator: IrTerm::RetVal { reg: 4 },
+    }];
+    let types = [IrType::I64; 5];
+    let ir = make_ir(&blocks, &insns, &types, 5, 1);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    assert_eq!(prog.code.len(), 3);
+    assert!(matches!(
+        prog.code[0],
+        BcOp::DivPow2I64 {
+            shift: 1,
+            dst: 2,
+            src: 0
+        }
+    ));
+    assert!(matches!(
+        prog.code[1],
+        BcOp::DivPow2I64 {
+            shift: 3,
+            dst: 4,
+            src: 0
+        }
+    ));
+
+    // Exhaustively verify signed bias-shift formula on boundary integers including i64::MIN.
+    for shift in [1u8, 2, 3, 7, 15, 31, 62] {
+        let divisor = 1_i64 << shift;
+        for x in [
+            i64::MIN,
+            i64::MIN + 1,
+            i64::MIN + divisor,
+            -divisor - 1,
+            -divisor,
+            -divisor + 1,
+            -3,
+            -2,
+            -1,
+            0,
+            1,
+            2,
+            3,
+            divisor - 1,
+            divisor,
+            divisor + 1,
+            i64::MAX - 1,
+            i64::MAX,
+        ] {
+            let bias = (((x >> 63) as u64) >> (64 - shift)) as i64;
+            let fast = x.wrapping_add(bias) >> shift;
+            assert_eq!(fast, x.wrapping_div(divisor), "x={x}, shift={shift}");
+        }
+    }
+}
+
+#[test]
+fn unsigned_division_does_not_use_signed_div_pow2() {
+    let insns = [
+        IrInsn::ConstI64 { dst: 1, val: 2 },
+        IrInsn::Div { dst: 2, a: 0, b: 1 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 2,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let types = [IrType::U64, IrType::I64, IrType::U64];
+    let ir = make_ir(&blocks, &insns, &types, 3, 1);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    assert!(matches!(prog.code[0], BcOp::ConstI64 { dst: 1, val: 2 }));
+    assert!(matches!(
+        prog.code[1],
+        BcOp::BinI64 {
+            kind: BinKind::DivU,
+            dst: 2,
+            a: 0,
+            b: 1
+        }
+    ));
+}
+
+#[test]
+fn rejects_out_of_bounds_registers_and_unresolved_targets() {
+    let bad_reg_insns = [IrInsn::Copy { dst: 0, src: 8 }];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 1,
+        terminator: IrTerm::RetVal { reg: 0 },
+    }];
+    let ir = make_ir(&blocks, &bad_reg_insns, &[IrType::I32; 8], 8, 1);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &bad_reg_insns, &[], true);
+    assert!(Program::prepare(&ir, &tails).is_none());
+
+    let unresolved_blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 0,
+        terminator: IrTerm::Br { target: u32::MAX },
+    }];
+    let ir2 = make_ir(&unresolved_blocks, &[], &[], 1, 0);
+    assert!(Program::prepare(&ir2, &[None]).is_none());
+}
+
+#[test]
+fn empty_blocks_preserve_strictly_increasing_starts() {
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 0,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 0,
+            insns_len: 0,
+            terminator: IrTerm::Br { target: 2 },
+        },
+        IrBlock {
+            insns_start: 0,
+            insns_len: 0,
+            terminator: IrTerm::RetVoid,
+        },
+    ];
+    let ir = make_ir(&blocks, &[], &[], 1, 0);
+    let prog = Program::prepare(&ir, &[None, None, None]).expect("valid empty blocks");
+    assert_eq!(&*prog.starts, &[0, 1, 2]);
+}
+
+#[test]
+fn live_comparison_with_single_use_const_keeps_const_materialized() {
+    // Regression test for `bool hasOverloads = all.Length > 1; if (hasOverloads) ...; return f(hasOverloads)`:
+    // `%1` is a single-use constant `1`, but `%2` (`dst` of `Gt`) is read in block 1 too (`!dst_dead`),
+    // so `CmpSetJumpI64` reads `regs[1]` and MUST NOT elide `ConstI64 { dst: 1, val: 1 }`.
+    let insns = [
+        IrInsn::ConstI32 { dst: 1, val: 1 },
+        IrInsn::Gt { dst: 2, a: 0, b: 1 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 2,
+            terminator: IrTerm::BrCond {
+                cond: 2,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 2,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 2 },
+        },
+        IrBlock {
+            insns_start: 2,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 0 },
+        },
+    ];
+    let types = [IrType::I32, IrType::I32, IrType::Bool];
+    let ir = make_ir(&blocks, &insns, &types, 3, 1);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    assert!(matches!(prog.code[0], BcOp::ConstI64 { dst: 1, val: 1 }));
+    assert!(matches!(
+        prog.code[1],
+        BcOp::CmpSetJumpI64 {
+            dst: 2,
+            a: 0,
+            b: 1,
+            yes_pc: 2,
+            no_pc: 3,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn two_single_use_consts_in_binary_op_keep_unabsorbed_operand_materialized() {
+    // Both `%1` and `%2` are single-def, single-use constants feeding `Add { dst: 3, a: 1, b: 2 }`.
+    // Only `%2` is absorbed as `imm: 20`; `%1` MUST remain materialized as `ConstI64 { dst: 1, val: 10 }`.
+    let insns = [
+        IrInsn::ConstI32 { dst: 1, val: 10 },
+        IrInsn::ConstI32 { dst: 2, val: 20 },
+        IrInsn::Add { dst: 3, a: 1, b: 2 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 3,
+        terminator: IrTerm::RetVal { reg: 3 },
+    }];
+    let types = [IrType::I32, IrType::I32, IrType::I32, IrType::I32];
+    let ir = make_ir(&blocks, &insns, &types, 4, 1);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    assert_eq!(prog.code.len(), 3);
+    assert!(matches!(prog.code[0], BcOp::ConstI64 { dst: 1, val: 10 }));
+    assert!(matches!(
+        prog.code[1],
+        BcOp::AddImm {
+            dst: 3,
+            src: 1,
+            imm: 20,
+            ..
+        }
+    ));
+    assert!(matches!(prog.code[2], BcOp::RetVal { reg: 3 }));
+}
