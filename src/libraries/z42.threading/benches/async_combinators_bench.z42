@@ -11,6 +11,17 @@ int YieldInt(int x) {
 }
 
 [Benchmark]
+void channel_ready_recv_256(Bencher b) {
+    var ch = new Channel<int>(256);
+    b.iter(() => {
+        for (int i = 0; i < 256; i++) { ch.TrySend(i); }
+        int sum = 0;
+        for (int i = 0; i < 256; i++) { sum = sum + ch.Recv(); }
+        GC.KeepAlive(sum);
+    });
+}
+
+[Benchmark]
 void async_when_all_64(Bencher b) {
     b.iter(() => {
         using var scope = Task.Scope();
@@ -38,6 +49,23 @@ void async_when_any_32(Bencher b) {
         }
         int first = Task.WhenAny(tasks);
         GC.KeepAlive(first);
+    });
+}
+
+[Benchmark]
+void channel_unbounded_wrapped_growth_1024(Bencher b) {
+    b.iter(() => {
+        var ch = new Channel<int>();
+        for (int i = 0; i < 1024; i++) { ch.TrySend(i); }
+        int value = 0;
+        for (int i = 0; i < 512; i++) {
+            ch.TryRecv(ref value);
+            ch.TrySend(i + 1024);
+        }
+        // 触发两段等长的回绕扩容。
+        ch.TrySend(1536);
+        ch.TryRecv(ref value);
+        GC.KeepAlive(value);
     });
 }
 

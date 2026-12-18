@@ -20,6 +20,8 @@ use z42_abi::types::{
 use crate::runtime::frame::InterpFrame;
 use crate::runtime::{BaselineEngine, PreparedPlan};
 
+pub(super) use leaf_scalar::exec_add;
+
 use super::{exec_function_from_receiver_regs, fast_mem, take_exception_or_fatal};
 use call::{
     apply_call_outcome, exec_builtin, exec_call, exec_call_indirect, exec_obj_new, exec_vcall_slow,
@@ -199,6 +201,7 @@ pub(crate) unsafe fn exec_instr<const DEBUG: bool>(
                 exec_obj_new(
                     engine,
                     thread,
+                    module,
                     plan.func,
                     frame,
                     block_idx,

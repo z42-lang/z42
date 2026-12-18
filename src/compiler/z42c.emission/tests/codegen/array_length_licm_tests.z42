@@ -1,0 +1,33 @@
+namespace ArrayLengthLicmTests;
+
+using Z42.Emission;
+using Z42.Optimization;
+using Std.Harness;
+
+void CheckLength(string source, int opts, bool hoisted) {
+    string ir = IrDump.DumpFuncOpt(source, "F", opts);
+    int read = ir.IndexOf(".Length");
+    int header = ir.IndexOf("cond_0:");
+    Assert.True(read >= 0 && header >= 0);
+    Assert.Equal(hoisted, read < header);
+}
+
+[Test]
+void test_licm_only_moves_the_unconditional_array_length_read() {
+    string source = "int F(int[] xs) { int n=0; while(n<xs.Length) n++; return n; }";
+    CheckLength(source, Opt.None, false);
+    CheckLength(source, Opt.Licm, true);
+    CheckLength(source, Opt.All, true);
+    CheckLength("int F(int[] xs, bool visit) { int n=0; while(visit) { n=xs.Length; visit=false; } return n; }", Opt.Licm, false);
+}
+
+[Test]
+void test_licm_respects_array_reassignment_and_mutable_length_fields() {
+    CheckLength("int F(int[] xs, int[] ys) { int n=0; while(n<xs.Length) { xs=ys; n++; } return n; }", Opt.All, false);
+    CheckLength("class Box { public int Length; } int F(Box b) { int i=0; while(i<b.Length) { b.Length=0; i++; } return i; }", Opt.All, false);
+}
+
+[Test]
+void test_licm_keeps_array_length_after_a_possible_trap() {
+    CheckLength("int F(int[] xs, int divisor) { int i=0; while(i/divisor<xs.Length) i++; return i; }", Opt.All, false);
+}

@@ -1,0 +1,13 @@
+using Std.Collections;
+union Entry { Empty, Text(string) }
+
+void Main() {
+    var list = new List<Entry>();
+    var queue = new Queue<Entry>();
+    var stack = new Stack<Entry>();
+    var ints = new Queue<int>();
+    Assert.Equal(0, list.ToArray().Length);
+    Assert.Equal(0, queue.ToArray().Length);
+    Assert.Equal(0, stack.ToArray().Length);
+    Assert.Equal(0, ints.ToArray().Length);
+}

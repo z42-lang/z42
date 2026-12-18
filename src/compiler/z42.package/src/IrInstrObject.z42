@@ -12,6 +12,8 @@ public sealed class FieldGetInstr : IrInstr {
     // add-readonly-fields-opt：字段声明为 readonly（构造后不变）——**仅内存优化提示**，不序列化到 zbc；
     // 优化器（CSE/LICM）在 ZbcWriter 之前消费。默认 false；emit 时由 ExprEmitter 从 FieldSymbol 设置。
     public bool     Readonly;
+    // 仅标记静态数组的 Length，随 IR 克隆保留，不写入字节码。
+    public bool     IsArrayLength;
     public FieldGetInstr(TypedReg dst, TypedReg obj, string field) {
         this.Dst = dst; this.Obj = obj; this.Field = field; this.Readonly = false;
     }
@@ -26,6 +28,7 @@ public sealed class FieldGetInstr : IrInstr {
     public override IrInstr Clone() {
         FieldGetInstr c = new FieldGetInstr(this.Dst, this.Obj, this.Field);
         c.Readonly = this.Readonly;
+        c.IsArrayLength = this.IsArrayLength;
         return c;
     }
     public override void Write(ZbcEncoder e) {

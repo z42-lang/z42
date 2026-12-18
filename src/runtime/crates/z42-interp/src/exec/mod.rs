@@ -4,7 +4,7 @@ mod fast_mem;
 mod instr;
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::ir::{IrFunction, IrTerm, IR_METHOD_FLAG_SRET};
+use z42_abi::ir::{IrTerm, IR_METHOD_FLAG_SRET};
 use z42_abi::scalar::{eval_cmp_i64, eval_cmp_primitive, CmpOp, ScalarError};
 use z42_abi::services::RefOpKind;
 use z42_abi::types::{
@@ -212,6 +212,39 @@ pub(crate) unsafe fn exec_function_from_receiver_regs(
     })
 }
 
+/// Run an interpreted constructor on a fresh `receiver` that no caller register holds yet.
+/// The callee frame gets one slot past every IR register and argument that keeps `receiver`
+/// scanned for the whole call, even where the body reuses register 0.
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn exec_ctor_from_regs(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    plan: &PreparedPlan,
+    receiver: AbiValue,
+    caller_regs: &[AbiValue],
+    arg_indices: &[u32],
+) -> AbiExecOutcome {
+    let ir = unsafe { plan.ir() };
+    let root_slot = (ir.max_reg as usize + 1).max(arg_indices.len() + 1);
+    InterpFrame::with_regs(
+        Some(receiver),
+        caller_regs,
+        arg_indices,
+        (root_slot + 1) as u32,
+        AbiOpaqueSpan::EMPTY,
+        |frame| unsafe {
+            frame.sync_native_regs();
+            frame.set(root_slot as u32, receiver);
+            exec_function_body(engine, thread, module, plan, frame, u32::MAX)
+        },
+    )
+    .unwrap_or_else(|msg| {
+        unsafe { report_error(engine, thread, &msg) };
+        AbiExecOutcome::INTERNAL_ERROR
+    })
+}
+
 #[inline]
 unsafe fn exec_function_body(
     engine: &BaselineEngine,
@@ -344,8 +377,9 @@ unsafe fn run_ref_writebacks_slow(
     true
 }
 
-/// Core dispatch loop specialized on `DEBUG` so the non-debug hot path has zero debugger checks.
-#[inline(always)]
+/// Share each dispatch loop between normal entry and async resume. Specializing on
+/// `DEBUG` keeps debugger probes out of the normal loop without inlining either loop.
+#[inline(never)]
 unsafe fn execute_blocks<const DEBUG: bool>(
     engine: &BaselineEngine,
     thread: ThreadHandle,
@@ -372,7 +406,7 @@ unsafe fn execute_blocks<const DEBUG: bool>(
                 }
             }
         }
-        let Some(&block) = blocks.get(block_idx) else {
+        let Some(block) = blocks.get(block_idx) else {
             unsafe {
                 report_error(
                     engine,
@@ -389,9 +423,8 @@ unsafe fn execute_blocks<const DEBUG: bool>(
         } else {
             plan.fused_tails
                 .get(block_idx)
-                .copied()
-                .flatten()
-                .filter(|_| b_len > 0 && start_instr < b_len)
+                .and_then(Option::as_ref)
+                .filter(|_| start_instr < b_len)
         };
         let run_end = if fused.is_some() { b_len - 1 } else { b_len };
         let mut ii = start_instr;
@@ -454,10 +487,8 @@ unsafe fn execute_blocks<const DEBUG: bool>(
                     thread,
                     module,
                     plan,
-                    ir,
                     reg_types,
                     frame,
-                    &all_insns[b_start + b_len - 1],
                     b_len - 1,
                     tail,
                     &mut block_idx,
@@ -577,15 +608,13 @@ unsafe fn step_fused<const DEBUG: bool>(
     thread: ThreadHandle,
     module: ModuleHandle,
     plan: &PreparedPlan,
-    ir: &IrFunction,
     reg_types: &[z42_abi::ir::IrType],
     frame: &mut InterpFrame,
-    orig_last_insn: &z42_abi::ir::IrInsn,
     last_idx: usize,
-    tail: SuperInsn,
+    tail: &SuperInsn,
     block_idx: &mut usize,
 ) -> TailResult {
-    let target = match tail {
+    let target = match *tail {
         SuperInsn::CmpBr {
             op,
             a,
@@ -649,60 +678,26 @@ unsafe fn step_fused<const DEBUG: bool>(
             if cond { t_blk } else { f_blk }
         }
         SuperInsn::AddBr { dst, a, b, target } => {
-            let regs = frame.regs();
-            if let (Some(va), Some(vb)) = (regs.get(a as usize), regs.get(b as usize)) {
-                if va.tag == value_tag::I64 && vb.tag == value_tag::I64 {
-                    frame.set(
-                        dst,
-                        AbiValue::from_i64((va.payload as i64).wrapping_add(vb.payload as i64)),
-                    );
-                } else {
-                    match unsafe {
-                        exec_instr::<DEBUG>(
-                            engine,
-                            thread,
-                            module,
-                            plan,
-                            ir,
-                            reg_types,
-                            frame,
-                            *block_idx,
-                            last_idx,
-                            orig_last_insn,
-                        )
+            match unsafe {
+                instr::exec_add(engine, thread, module, plan.func, reg_types, frame, *block_idx, last_idx, dst, a, b)
+            } {
+                StepResult::Continue => {}
+                StepResult::Thrown(exc) => {
+                    return match unsafe {
+                        callee_threw(engine, thread, module, plan, frame, *block_idx, exc)
                     } {
-                        StepResult::Continue => {}
-                        StepResult::Thrown(exc) => {
-                            return match unsafe {
-                                callee_threw(engine, thread, module, plan, frame, *block_idx, exc)
-                            } {
-                                Ok(Unwind::Catch(c)) => {
-                                    *block_idx = c;
-                                    TailResult::Next
-                                }
-                                Ok(Unwind::Propagate(v)) => TailResult::Done(AbiExecOutcome::thrown(v)),
-                                Err(()) => TailResult::Done(AbiExecOutcome::INTERNAL_ERROR),
-                            };
+                        Ok(Unwind::Catch(c)) => {
+                            *block_idx = c;
+                            TailResult::Next
                         }
-                        StepResult::Suspended => return TailResult::Done(AbiExecOutcome::SUSPENDED),
-                        StepResult::InternalError => {
-                            return TailResult::Done(AbiExecOutcome::INTERNAL_ERROR)
-                        }
-                    }
+                        Ok(Unwind::Propagate(v)) => TailResult::Done(AbiExecOutcome::thrown(v)),
+                        Err(()) => TailResult::Done(AbiExecOutcome::INTERNAL_ERROR),
+                    };
                 }
-            } else {
-                let missing = if regs.get(a as usize).is_none() { a } else { b };
-                unsafe {
-                    locate_error(
-                        engine,
-                        thread,
-                        plan.func,
-                        *block_idx,
-                        last_idx,
-                        &format!("undefined register %{missing}"),
-                    );
+                StepResult::Suspended => return TailResult::Done(AbiExecOutcome::SUSPENDED),
+                StepResult::InternalError => {
+                    return TailResult::Done(AbiExecOutcome::INTERNAL_ERROR)
                 }
-                return TailResult::Done(AbiExecOutcome::INTERNAL_ERROR);
             }
             target
         }

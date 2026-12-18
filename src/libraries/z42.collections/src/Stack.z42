@@ -92,6 +92,11 @@ public class Stack<T> : IBasicCollection<T> {
         return result;
     }
 
+    // 目标数组的元素布局由调用方确定，逐项校验后写入。
+    internal void CopyToChecked(Array destination) {
+        for (int i = 0; i < this.count; i++) { destination.SetValue(this.items[this.count - 1 - i], i); }
+    }
+
     /// 扩容容量（容量管理入口，正常使用无需调用）。
     public void Grow() {
         int newCap = this.capacity * 2;

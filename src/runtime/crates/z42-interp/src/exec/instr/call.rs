@@ -11,8 +11,8 @@ use z42_abi::types::{
 };
 
 use crate::exec::{
-    exec_function_from_receiver_regs, exec_function_from_regs, frame_call_failed, locate_error,
-    report_error, take_exception_or_fatal,
+    exec_ctor_from_regs, exec_function_from_receiver_regs, exec_function_from_regs, frame_call_failed,
+    locate_error, report_error, take_exception_or_fatal,
 };
 use crate::runtime::frame::{BoundMtaGuard, InterpFrame};
 use crate::runtime::{BaselineEngine, PreparedPlan};
@@ -684,6 +684,7 @@ pub(super) unsafe fn exec_call_indirect(
 pub(super) unsafe fn exec_obj_new(
     engine: &BaselineEngine,
     thread: ThreadHandle,
+    module: ModuleHandle,
     caller_func: FuncHandle,
     frame: &mut InterpFrame,
     block_idx: usize,
@@ -699,8 +700,10 @@ pub(super) unsafe fn exec_obj_new(
 ) -> StepResult {
     frame.ensure_reg(dst);
     let flags = (ctor_known & 1) | ((stack_alloc & 1) << 1);
+    let mut ctor: FuncHandle = core::ptr::null();
+    let mut obj = AbiValue::NULL;
     let rc = unsafe {
-        (engine.services.object.obj_new_frame)(
+        (engine.services.object.obj_new_interp)(
             &mut frame.native,
             thread,
             dst,
@@ -713,12 +716,66 @@ pub(super) unsafe fn exec_obj_new(
             object_args_raw,
             site_ptr,
             flags,
+            &mut ctor,
+            &mut obj,
         )
     };
-    if rc == 0 {
-        StepResult::Continue
-    } else {
-        unsafe { frame_call_failed(engine, thread, caller_func, block_idx, instr_idx, rc) }
+    match rc {
+        0 => StepResult::Continue,
+        3 => unsafe {
+            run_interp_ctor(
+                engine, thread, module, caller_func, frame, block_idx, instr_idx, dst, args, ctor, obj,
+            )
+        },
+        other => unsafe { frame_call_failed(engine, thread, caller_func, block_idx, instr_idx, other) },
+    }
+}
+
+/// Finish an `ObjNew` handed back by `obj_new_interp`: run the constructor on `obj`, then
+/// publish `obj` to `dst`. `dst` is written only afterwards because it may alias an argument
+/// register, and a throwing constructor leaves it untouched.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+unsafe fn run_interp_ctor(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    caller_func: FuncHandle,
+    frame: &mut InterpFrame,
+    block_idx: usize,
+    instr_idx: usize,
+    dst: u32,
+    args: AbiU32Span,
+    ctor: FuncHandle,
+    obj: AbiValue,
+) -> StepResult {
+    let Some(plan) = (unsafe { engine.plan_of(thread, module, ctor) }) else {
+        unsafe {
+            locate_error(
+                engine,
+                thread,
+                caller_func,
+                block_idx,
+                instr_idx,
+                "failed to prepare constructor IR",
+            );
+        }
+        return StepResult::InternalError;
+    };
+    let args_slice = unsafe { args.as_slice() };
+    let outcome =
+        unsafe { exec_ctor_from_regs(engine, thread, module, plan, obj, frame.regs(), args_slice) };
+    match outcome.kind {
+        AbiOutcomeKind::ReturnedVoid | AbiOutcomeKind::ReturnedValue => {
+            frame.set(dst, obj);
+            StepResult::Continue
+        }
+        AbiOutcomeKind::Thrown => StepResult::Thrown(outcome.value),
+        AbiOutcomeKind::InternalError => StepResult::InternalError,
+        AbiOutcomeKind::Suspended => unsafe {
+            (engine.services.frame.reject_suspension)(thread, AbiStr::from_str("constructor"));
+            frame_call_failed(engine, thread, caller_func, block_idx, instr_idx, 1)
+        },
     }
 }
 

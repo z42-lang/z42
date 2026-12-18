@@ -1,0 +1,92 @@
+// The baseline interpreter runs an interpreted constructor in its own loop after Core has
+// allocated the object. The object is referenced by no caller register until the
+// constructor returns, and the destination register may also be an argument.
+namespace Demo;
+
+class Payload {
+    public int[] Data;
+    public Payload(int n) {
+        this.Data = new int[n];
+        for (int i = 0; i < n; i++) { this.Data[i] = i; }
+    }
+}
+
+class Holder {
+    public Payload P;
+    public int Sum;
+    public Holder(int n) {
+        // Garbage while the new object is still only reachable from this frame.
+        for (int i = 0; i < 64; i++) { Payload tmp = new Payload(32); }
+        GC.ForceCollect();
+        this.P = new Payload(n);
+        GC.ForceCollect();
+        int s = 0;
+        for (int i = 0; i < n; i++) { s += this.P.Data[i]; }
+        this.Sum = s;
+    }
+}
+
+class Node {
+    public Node Next;
+    public int Depth;
+    public Node(Node next) {
+        this.Next = next;
+        this.Depth = next == null ? 0 : next.Depth + 1;
+    }
+}
+
+class Checked {
+    public int V;
+    public Checked(int v) {
+        if (v < 0) { throw new ArgumentException("negative"); }
+        this.V = v;
+    }
+}
+
+class Base {
+    public string Trace = "";
+    public Base(string s) { this.Trace = "B" + s; }
+}
+
+class Derived : Base {
+    public int Extra;
+    public Derived(string s, int extra) : base(s) { this.Extra = extra; this.Trace = this.Trace + "D"; }
+}
+
+class Pair<A, B> {
+    public A First;
+    public B Second;
+    public Pair(A a, B b) { this.First = a; this.Second = b; }
+}
+
+void Main() {
+    Holder h = new Holder(10);
+    GC.ForceCollect();
+    Assert.Equal(45, h.Sum);
+    Assert.Equal(9, h.P.Data[9]);
+
+    // The argument register is reused as the destination.
+    Node n = new Node(null);
+    for (int i = 0; i < 5; i++) { n = new Node(n); }
+    Assert.Equal(5, n.Depth);
+    Assert.Equal(4, n.Next.Depth);
+
+    // A throwing constructor leaves the destination untouched.
+    Checked c = new Checked(1);
+    string msg = "";
+    try {
+        c = new Checked(-1);
+    } catch (ArgumentException e) {
+        msg = e.Message;
+    }
+    Assert.Equal("negative", msg);
+    Assert.Equal(1, c.V);
+
+    Derived d = new Derived("x", 7);
+    Assert.Equal("BxD", d.Trace);
+    Assert.Equal(7, d.Extra);
+
+    Pair<int, string> p = new Pair<int, string>(3, "three");
+    Assert.Equal(3, p.First);
+    Assert.Equal("three", p.Second);
+}

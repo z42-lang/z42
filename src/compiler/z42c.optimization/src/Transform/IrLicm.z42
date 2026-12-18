@@ -87,6 +87,7 @@ public sealed class IrLicm {
                     int d = IrOptInfo.DstId(ins);
                     if (d >= 0 && d < rc && defsGlobal[d] == 1
                         && ((ordinary && ins.IsPure() && IrLicm._operandsExternal(ins, defInLoop, rc))
+                            || (ordinary && b == h && ii == 0 && IrLicm._isInvariantArrayLength(ins, defInLoop, rc))
                             || IrLicm._isHoistableReadonlyFget(ins, f, optSet, defInLoop, rc, loopWrittenFields)
                             || IrLicm._isHoistablePureCall(ins, optSet, pureTable, defInLoop, rc))) {
                         invariantReg[d] = true;
@@ -139,6 +140,13 @@ public sealed class IrLicm {
         while (t < hc) { merged[phb.InstrCount + t] = hoist[t]; t = t + 1; }
         phb.Instrs = merged;
         phb.InstrCount = phb.InstrCount + hc;
+    }
+
+    // 数组长度固定，但读取可能触发空引用异常。仅允许从循环头第一条移到其唯一
+    // 外部前驱的无条件跳转前，即使循环体一次也不执行，原程序也必然先做这次读取。
+    private static bool _isInvariantArrayLength(IrInstr ins, bool[] defInLoop, int rc) {
+        if (!(ins is FieldGetInstr)) { return false; }
+        return (ins as FieldGetInstr).IsArrayLength && IrLicm._operandsExternal(ins, defInLoop, rc);
     }
 
     // 指令是否被判定外提（dst 在 invariantReg）。

@@ -34,6 +34,35 @@ void Boxes() {
     Assert.True((Flag)array.GetValue(0) is Flag.Item(77));
 }
 
+void DirectSnapshots() {
+    var first = new Queue<Small>();
+    var second = new Queue<Small>();
+    first.Enqueue(Small.Item((byte)7));
+    second.Enqueue(Small.Empty);
+    second.Enqueue(Small.Item((byte)9));
+    var sources = new Queue<Queue<Small>>();
+    sources.Enqueue(first);
+    sources.Enqueue(second);
+    var tiny = sources.Dequeue().ToArray();
+    Assert.Equal(1, sources.Count());
+    Assert.Equal(1, tiny.Length);
+    Assert.True(tiny[0] is Small.Item(7));
+    Assert.True(first.Peek() is Small.Item(7));
+    Assert.Equal(0, new List<Flag>().ToArray().Length);
+    Assert.Equal(0, new Stack<Wide>().ToArray().Length);
+
+    var list = new List<Wide>();
+    list.Add(Wide.Empty);
+    list.Add(Wide.Text("live" + sources.Count().ToString()));
+    list.Add(Wide.Pair(13L, 27L));
+    var saved = list.ToArray();
+    list.Clear();
+    GC.Collect();
+    Assert.True(saved[0] is Wide.Empty);
+    Assert.True(saved[1] is Wide.Text("live1"));
+    Assert.True(saved[2] is Wide.Pair(13L, 27L));
+}
+
 void Snapshots() {
     var queue = new Queue<Wide>();
     var stack = new Stack<Flag>();
@@ -68,6 +97,7 @@ void Snapshots() {
 }
 
 void Main() {
+    DirectSnapshots();
     Snapshots();
     Boxes();
     var list = new List<Flag>();

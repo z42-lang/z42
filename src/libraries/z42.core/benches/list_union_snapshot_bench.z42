@@ -1,0 +1,13 @@
+namespace ListUnionSnapshotBench;
+
+using Std.Collections;
+using Std.Harness;
+
+union Entry { Empty, Text(string), Pair(int, int) }
+
+[Benchmark]
+void bench_list_union_snapshot(Bencher b) {
+    var list = new List<Entry>(256);
+    for (int i = 0; i < 256; i++) { list.Add(Entry.Text("x")); }
+    b.iter(() => { GC.KeepAlive(list.ToArray()); });
+}

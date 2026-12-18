@@ -163,31 +163,37 @@ public class Channel<T> {
     }
 
     internal (bool, T) _recvOrClosed() {
-        T v = default(T);
+        T value = default(T);
         bool got = false;
         Monitor.EnterAsync(this._mon);
         try {
-            this._recvWaiting = this._recvWaiting + 1;
-            try {
-                // 普通接收者进入条件等待时不会自动通知 Selector。持锁发信号后再释放锁等待。
-                if (this._sendSelectPending && this._count == 0 && !this._closed) {
-                    this._sendSelectPending = false;
-                    Monitor.PulseAll(this._mon);
-                }
-                while (this._count == 0 && !this._closed) {
-                    Monitor.WaitAsync(this._mon);
-                }
-            } finally {
-                this._recvWaiting = this._recvWaiting - 1;
-            }
+            if (this._count == 0 && !this._closed) { this._waitForValue(); }
             if (this._count > 0) {
-                v = this._dequeue();
+                value = this._dequeue();
                 got = true;
             }
         } finally {
             this._exitAfterReceive(got);
         }
-        return (got, v);
+        return (got, value);
+    }
+
+    // 持锁且队列为空。只有会合发送方需要知道有多少接收者正在等待。
+    private void _waitForValue() {
+        bool rendezvous = this._cap == 0;
+        if (rendezvous) { this._recvWaiting++; }
+        try {
+            // 在释放锁前通知已完成复查的会合发送分支，避免错过本次等待。
+            if (this._sendSelectPending) {
+                this._sendSelectPending = false;
+                Monitor.PulseAll(this._mon);
+            }
+            while (this._count == 0 && !this._closed) {
+                Monitor.WaitAsync(this._mon);
+            }
+        } finally {
+            if (rendezvous) { this._recvWaiting--; }
+        }
     }
 
     /// 非阻塞零分配尝试接收：取到值写入 `value` 并返回 true，空或已关闭且空时返回 false。
@@ -316,10 +322,11 @@ public class Channel<T> {
 
     private void _grow() {
         T[] bigger = new T[this._buf.Length * 2];
-        int i = 0;
-        while (i < this._count) {
-            bigger[i] = this._buf[(this._head + i) % this._buf.Length];
-            i = i + 1;
+        // 仅满缓冲区扩容。先复制队首到末尾，回绕时再复制开头的 _head 项。
+        int first = this._buf.Length - this._head;
+        Array.CopyRange(this._buf, this._head, bigger, 0, first);
+        if (this._head > 0) {
+            Array.CopyRange(this._buf, 0, bigger, first, this._head);
         }
         this._buf = bigger;
         this._head = 0;
