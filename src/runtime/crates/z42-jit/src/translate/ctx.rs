@@ -111,11 +111,25 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_convert: FuncRef,
     pub(super) hr_check_safepoint_slow: FuncRef,
     pub(super) hr_fatal_pending: FuncRef,
+    pub(super) bool_mem_needed: &'a [bool],
+    pub(super) dom_int_consts: &'a super::analysis::DominatingIntConsts,
+    pub(super) block_int_consts: &'a mut [Option<i64>],
+    pub(super) pending_br_cond: Option<(u32, Value)>,
+    pub(super) slice_len: usize,
     pub(super) local_i: usize,
     pub(super) next_is_legacy_suspend: bool,
 }
 
 impl<'a, 'b> TxCtx<'a, 'b> {
+    #[inline]
+    pub(super) fn known_int_const(&self, reg: u32) -> Option<i64> {
+        self.block_int_consts
+            .get(reg as usize)
+            .copied()
+            .flatten()
+            .or_else(|| self.dom_int_consts.lookup(reg, self.block_idx, self.local_i))
+    }
+
     #[inline]
     pub(super) fn ri(&mut self, r: u32) -> Value {
         self.builder.ins().iconst(types::I32, r as i64)
@@ -326,10 +340,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         is_div: bool,
         unsigned: bool,
     ) {
-        let a_addr = reg_addr(self.builder, self.regs_base, a);
-        let b_addr = reg_addr(self.builder, self.regs_base, b);
-        let ai = load_payload_i64(self.builder, a_addr);
-        let bi = load_payload_i64(self.builder, b_addr);
+        let ai = load_int(self.builder, self.cache, self.promoted, self.regs_base, a);
+        let bi = load_int(self.builder, self.cache, self.promoted, self.regs_base, b);
+        self.cache.flush(self.builder, self.regs_base);
         let danger = if unsigned {
             self.builder.ins().icmp_imm_s(IntCC::Equal, bi, 0)
         } else {
@@ -338,11 +351,24 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 .ins()
                 .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, bp1, 1)
         };
+        let a_prom = self.promoted.get(a as usize).copied().unwrap_or(false);
+        let b_prom = self.promoted.get(b as usize).copied().unwrap_or(false);
+        let d_prom = self.promoted.get(dst as usize).copied().unwrap_or(false);
+
         let cold_blk = self.builder.create_block();
         let fast_blk = self.builder.create_block();
         let done_blk = self.builder.create_block();
         self.builder.ins().brif(danger, cold_blk, &[], fast_blk, &[]);
+
         self.builder.switch_to_block(cold_blk);
+        if a_prom {
+            let a_addr = reg_addr(self.builder, self.regs_base, a);
+            store_const_tag(self.builder, a_addr, TAG_I64, ai);
+        }
+        if b_prom && b != a {
+            let b_addr = reg_addr(self.builder, self.regs_base, b);
+            store_const_tag(self.builder, b_addr, TAG_I64, bi);
+        }
         let d = self.ri(dst);
         let av = self.ri(a);
         let bv = self.ri(b);
@@ -352,7 +378,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .call(hr_fn, &[self.frame_val, self.ctx_val, d, av, bv]);
         let cret = self.builder.inst_results(cinst)[0];
         self.check(cret);
+        if d_prom {
+            let d_addr = reg_addr(self.builder, self.regs_base, dst);
+            let q_cold = load_payload_i64(self.builder, d_addr);
+            self.builder.def_var(Variable::from_u32(dst), q_cold);
+        }
         self.builder.ins().jump(done_blk, &[]);
+
         self.builder.switch_to_block(fast_blk);
         let q = match (is_div, unsigned) {
             (true, false) => self.builder.ins().sdiv(ai, bi),
@@ -360,8 +392,12 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             (true, true) => self.builder.ins().udiv(ai, bi),
             (false, true) => self.builder.ins().urem(ai, bi),
         };
-        let d_addr = reg_addr(self.builder, self.regs_base, dst);
-        store_const_tag(self.builder, d_addr, TAG_I64, q);
+        if d_prom {
+            self.builder.def_var(Variable::from_u32(dst), q);
+        } else {
+            let d_addr = reg_addr(self.builder, self.regs_base, dst);
+            store_const_tag(self.builder, d_addr, TAG_I64, q);
+        }
         self.builder.ins().jump(done_blk, &[]);
         self.builder.switch_to_block(done_blk);
     }

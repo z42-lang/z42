@@ -8,6 +8,7 @@ use z42_abi::ir::{IrType, IrTerm};
 
 impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn tr_terminator(&mut self, term: IrTerm) -> Result<(), String> {
+        let forwarded_br_cond = self.pending_br_cond.take();
         self.cache.flush(self.builder, self.regs_base);
         match term {
             IrTerm::RetVoid => {
@@ -89,8 +90,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         self.hr_check_safepoint_slow,
                     );
                 }
-                let cond_is_bool = self.reg_types.get(cond as usize).copied() == Some(IrType::Bool);
-                if cond_is_bool {
+                if let Some((_, b)) = forwarded_br_cond.filter(|&(r, _)| r == cond) {
+                    self.builder.ins().brif(b, true_blk, &[], false_blk, &[]);
+                } else if self.reg_types.get(cond as usize).copied() == Some(IrType::Bool) {
                     let addr = reg_addr(self.builder, self.regs_base, cond);
                     let b = load_payload(self.builder, addr, types::I8);
                     self.builder.ins().brif(b, true_blk, &[], false_blk, &[]);

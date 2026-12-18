@@ -10,6 +10,18 @@ impl TxCtx<'_, '_> {
     ) {
         let slow = self.builder.create_block();
         let done = self.builder.create_block();
+        if let Some(&(_, len, width)) = self.hoisted_arrays.get(&arr) {
+            let fast_hoist = self.builder.create_block();
+            let check_hdr = self.builder.create_block();
+            let has_hoist = self.builder.ins().icmp_imm_s(IntCC::NotEqual, width, 0);
+            self.builder
+                .ins()
+                .brif(has_hoist, fast_hoist, &[], check_hdr, &[]);
+            self.builder.switch_to_block(fast_hoist);
+            self.store_promoted_or_i64(dst, len);
+            self.builder.ins().jump(done, &[]);
+            self.builder.switch_to_block(check_hdr);
+        }
         let header = self.guard_array_header(arr, slow);
         let mode = self.array_mode(header);
         let fixed_width = self.builder.ins().icmp_imm_u(
@@ -23,12 +35,12 @@ impl TxCtx<'_, '_> {
         let shift = self.builder.ins().band_imm_u(shift, 15);
         let size = self.array_payload_size(header);
         let length = self.builder.ins().ushr(size, shift);
-        let dest = reg_addr(self.builder, self.regs_base, dst);
-        store_const_tag(self.builder, dest, TAG_I64, length);
+        self.store_promoted_or_i64(dst, length);
         self.builder.ins().jump(done, &[]);
 
         self.builder.switch_to_block(slow);
         fallback(self);
+        self.reload_promoted_dst(dst);
         self.builder.ins().jump(done, &[]);
         self.builder.switch_to_block(done);
     }

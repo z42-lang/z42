@@ -80,8 +80,11 @@ BitNot）interp==jit 逐字节一致，JIT ~1.5× 快于 interp。
 
 `RegCache`（`BTreeMap<reg, {payload_ssa, dirty}>`）在**单个基本块的直线整数 op 段内**把每个整数 reg
 的 unboxed i64 payload 留在 Cranelift SSA 值里：`load_i64` 命中即返回驻留值、否则从内存 load 并记
-clean；`store_i64` 只更新缓存 + 标脏、**不写内存**（延到 flush）。五整数 emitter 走它
-（`binop`/`convert`/`neg`/`bit_not` 读写缓存；`cmp` 读缓存、Bool 结果直写内存 + `invalidate(dst)`）。
+clean；`store_i64` 只更新缓存 + 标脏、**不写内存**（延到 flush）。整数常量（`ConstI32`/`ConstI64`）、
+整数间 `Copy` 与各整数算术/位运算/转换/比较 emitter 均走该汇点（`Div`/`Rem` 在读取操作数后、拆块守卫前主动 flush）。
+当块尾最后一条指令为静态类型化整数或 `F64` 比较且紧接消费同一 `Bool` 寄存器的 `BrCond` 时，`pending_br_cond`
+直接将比较产出的 `i8` SSA 值喂给 `brif`，省去重读 `frame.regs[cond]`；若 `compute_bool_mem_needed` 证明该 `Bool`
+寄存器在全函数内无任何非直通读取，连 `frame.regs[dst]` 的 tag+payload 写回也一并省去。
 
 **只缓存整数标量**（I8..U64 全物理 `Value::I64`、tag `TAG_I64`）——Bool/Char/F64/堆值不缓存、直落
 内存，避开 tag 多态与 GC 可见性。故缓存条目 tag 恒 `TAG_I64`，spill 就是
@@ -96,9 +99,8 @@ clean；`store_i64` 只更新缓存 + 标脏、**不写内存**（延到 flush�
 
 - **块终结子前**：terminator 是独立 `Terminator` 枚举、在指令循环后单点 flush（跨块值走内存，块内缓存不引
   block param）；
-- **每个 Category-B helper / Call / VCall / ObjNew / Builtin / const / copy / field / array / bool 前**：
-  它们直接读写 `frame.regs` 或按 index 调 helper。**`check!` 宏拆 Cranelift 块的点必是 helper 调用**、
-  已被此规则 flush → **缓存 SSA 值永不跨 Cranelift 块边界**（否则 dominance/staleness 都会出问题）；
+- **每个非参与缓存的 Category-B helper / Call / VCall / ObjNew / Builtin / field / array / bool 前**：
+  它们直接读写 `frame.regs` 或按 index 调 helper。拆 Cranelift 块的守卫指令（如通用整数 `Div`/`Rem`）也在分支前显式 flush → **缓存 SSA 值永不跨 Cranelift 块边界**（否则 dominance/staleness 都会出问题）；
 - **safepoint**（`emit_safepoint_check`）出现在 Br/BrCond/Call 后，已被上面覆盖；
 - **每个 z42 块开头**新建空 `RegCache`（前驱在其 terminator 已 flush → 内存权威）。
 
@@ -125,19 +127,15 @@ block-param**——这两个最难的点被 Cranelift 全包。promoted reg 的�
 
 ### 谁能驻留：per-reg 白名单（正确性核心）
 
-`compute_promotable_regs`：一个整数 reg 可驻留，当且仅当**它的每一处访问都在「routed 白名单位置」**——
-const-int（`ConstI32`/`ConstI64`）、原生整数算术/位/移位/取负取反、整数比较的读操作数、整数→整数
-`Convert`、`Ret` 操作数。**任何** memory-backed op（copy / field / array / call·helper / struct /
-static / throw / 非整数 convert / …）碰过的 reg 一律 disqualify。分析枚举全 64 个 `Instruction` 变体，
-未识别的新变体 → 保守 disqualify 其全部 reg。
+`compute_promotable_regs`：一个整数或 `F64` reg 可驻留，当且仅当**它的每一处访问都在「routed 白名单位置」**——
+标量常量（`ConstI32`/`ConstI64`/`ConstF64`）、同种类标量 `Copy`、原生整数或 `F64` 算术（含类型化整数 `Div`/`Rem`）/位/移位/取负取反、静态比较的读操作数、整数→整数
+`Convert`、packed 基元 `ArrayGet`/`ArraySet` 的整数下标与标量值/目标寄存器、类型化整数 `ArrayLen` 目标寄存器、类型化整数/`F64` `FieldGet` 目标寄存器，以及 `Ret` 操作数。
+其余只读写 `frame.regs` 的操作（接收者寄存器、引用字段/数组、`FieldSet`、调用实参/返回值、结构体、静态字段、`Throw` 等）碰过的 reg 一律 disqualify。
+含内联快路径与慢路径回落的操作（`Div`/`Rem`、packed `ArrayGet`/`ArraySet`、`ArrayLen`、`FieldGet`）在快路径直写 `def_var`（其中 `emit_array_length` 在命中 `hoisted_arrays` 时直接复用入口外提长度），仅在冷回落块内按需 spill 已驻留输入并在 helper 返回后 `reload_promoted_dst` 汇合 SSA 定义。异步挂起点在捕获续延前通过 `spill_promoted_regs` 将驻留值写回 `frame.regs`。
 
-这条白名单是正确性的关键：promoted reg **永不**被任何 memory-backed op 触及，所以它**永不需要 mid-function
-的 spill/reload**（「memory-sync 陷阱」被从根消除）。**per-reg 粒度**——含 helper 的循环里
-helper 碰的 temp 留内存，但累加器/计数器若只被原生 op 触及仍驻留（`s += foo(i)` 的 `s`/`i` 照驻留）。
+### 内存同步与 safepoint 不 spill
 
-### 内存同步只有两点 + safepoint 不 spill
-
-promoted reg 与 `frame.regs` 的同步只在两处：
+无挂起与慢路径回落时，promoted reg 与 `frame.regs` 的同步只在两处：
 1. **prologue 种子**：`def_var(var, load frame.regs[reg])` 在 entry 块种一次。param 得实参值；局部得
    垃圾（Null payload），被其首个真正 def 支配覆盖（dead seed 无害）。**OSR 变体**同样在 OSR 入口块种——
    此时 `frame.regs` 正是 interp 拷入的 live 状态（`from_interp_regs`），Cranelift 用它作循环头 phi 的
@@ -207,9 +205,9 @@ unbox convert 仍走 `hr_convert`。
 不再每迭代 load/store `frame.regs`。做法与整数驻留完全同构，只是 Variable 类型是 `F64`：
 
 - **promotion 基集**：`compute_promotable_regs` 除整数外也收 `IrType::F64` 候选。routed 位置 = F64 原生
-  op：`ConstF64`、`Add`/`Sub`/`Mul`/`Div`（全 F64）、`Neg`、比较 `Eq..Ge` 的 a/b（dst 是 Bool 恒不驻留）、
-  `Ret`。任何 memory-backed op（field/array/copy/call/int→f64 dst 之外的转换/…）碰过的 F64 reg 一律
-  disqualify——与整数同一套「全routed 才驻留」不变式。
+  op：`ConstF64`、`Copy`（双侧 `F64`）、`Add`/`Sub`/`Mul`/`Div`（全 F64）、`Neg`、比较 `Eq..Ge` 的 a/b（dst 是 Bool 恒不驻留）、
+  packed `ArrayGet`/`ArraySet` 与 `FieldGet` 的类型化 `F64` 值/目标寄存器、`Ret`。其余 memory-backed op 碰过的 F64 reg 一律
+  disqualify——与整数同一套「全 routed 才驻留」不变式。
 - **`load_f64` / `store_f64`**：F64 版的驻留访问汇点。**F64 无块内缓存**（`RegCache` 只存整数
   `Value::I64`）——F64 reg 要么是驻留 Variable、要么直落内存，故无 cache/flush 交互。
 - **prologue 种子**：promoted F64 reg 声明 `types::F64` Variable，从 `frame.regs` 读 f64 payload 播种
@@ -220,22 +218,14 @@ unbox convert 仍走 `hr_convert`。
 
 ## 原生整数除 / 取余
 
-> 位置：`translate/`（`Div`/`Rem` 臂 + `emit_int_divrem!` 宏，紧邻 `check!`）。
+> 位置：`translate/`（`arith.rs` `Div`/`Rem` 臂 + `emit_int.rs::emit_i64_divrem_pow2` + `ctx.rs::emit_int_divrem`）。
 
-x86_64 的 `idiv` 遇到零除数或 `i64::MIN / -1` 时会触发硬件异常。JIT 通过守卫把这些输入交给
-`jit_div` 或 `jit_rem`，与解释器共用 `scalar::DivRem::eval`。
+x86_64 的 `idiv` 遇到零除数或 `i64::MIN / -1` 时会触发硬件异常。JIT 分两层降级类型化整数 `Div`/`Rem`：
 
-- **守卫** 对有符号整数检查 `(b as u64).wrapping_add(1) <= 1`，即 `b ∈ {0, -1}`。
-  无符号整数只需检查零。整数除零抛出可捕获的 `Std.DivideByZeroException`。
-  `i64::MIN / -1` 按回绕规则得到 `i64::MIN`，对应的余数为零。
-- **常路**（`b ∉ {0,-1}`）→ 原生 `sdiv`/`srem`，i64 宽度（所有窄整数物理存 `Value::I64`，与
-  `emit_i64_binop` 同——不做窄化，结果直接存 `TAG_I64`，逐位复刻 interp 的 i64 `x/y`/`x%y`）。
+- **已知 2 的幂常量除数**（`emit_i64_divrem_pow2`）：借助支配树单赋值整数常量表（`DominatingIntConsts`，覆盖外提到 preheader 的常量）与块内常量追踪，当除数静态可证为正 2 的幂 $2^k$（无符号 `U64` 域覆盖任意非零 $2^k$）时，直接发射无分支移位/符号偏置/掩码序列，不拆块也不经 `idiv`。
+- **通用动态除数守卫**（`emit_int_divrem`）：对有符号整数检查 `(b as u64).wrapping_add(1) <= 1`（即 `b ∈ {0, -1}`），无符号整数检查 `b == 0`。整数除零在冷路径调用 `jit_div`/`jit_rem` 抛出可捕获的 `Std.DivideByZeroException`；`i64::MIN / -1` 按回绕规则得到 `i64::MIN`、余数为零。常路执行原生 `sdiv`/`srem`/`udiv`/`urem`。
 
-**为什么与驻留 / 块内缓存互不干扰**（正确性关键）：整数 `Div`/`Rem` 的 dst/a/b 被 `compute_promotable_regs`
-的 Div/Rem 臂 disqualify（不驻留 Variable），且不参与 `instr_uses_int_cache`（执行前 `RegCache` 已
-flush）——故内存权威。冷块里 helper 按 index 读写 `frame.regs` 天然一致，操作数/结果全走**直接内存**
-（`load_payload_i64` / `store_const_tag`），与内联数组快路径的内存纪律同构。因此 Div/Rem 只涉及自己两个
-codegen 臂，promotion 白名单与 cache 汇点均不受影响。
+**与跨迭代驻留及块内缓存的协同**：类型化整数 `Div`/`Rem` 参与 `instr_uses_int_cache` 与 `compute_promotable_regs`。`emit_int_divrem` 先经 `load_int` 读取操作数，再在分支前显式 `cache.flush`；仅在冷块内将已驻留的 `a`/`b` 写回 `frame.regs` 供 helper 按索引读取，并在冷路径不抛异常返回后把结果重新载入目标 `Variable`，与常路的 `def_var` 在汇合块自然衔接。
 
 **浮点 Rem**：`double % double` 非 int-typed（`is_int_typed` 三操作数全整数才真）→ 落 helper 的
 `scalar::int_binop` f64 路径（浮点取余是 `fmod` libcall，无单条 Cranelift 指令）。

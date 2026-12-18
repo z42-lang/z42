@@ -110,6 +110,18 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         field_name: AbiStr,
         ic: *const c_void,
     ) {
+        let name_str = unsafe { field_name.as_str() };
+        if cfg!(target_pointer_width = "64")
+            && matches!(name_str, "Length" | "Count")
+            && self.hoisted_arrays.contains_key(&obj)
+            && self
+                .reg_types
+                .get(dst as usize)
+                .copied()
+                .is_none_or(|t| t == IrType::Unknown || t.is_integer())
+        {
+            return self.field_get_slow(dst, obj, field_name, ic);
+        }
         let cell = InlineCell::of_reg(self.reg_types, dst, self.layout).filter(|_| !ic.is_null());
         let Some(cell) = cell else {
             return self.field_get_slow(dst, obj, field_name, ic);
@@ -118,19 +130,18 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let fast = cell_block(self.builder);
         let slow = self.builder.create_block();
         let done = self.builder.create_block();
-        let name_str = unsafe { field_name.as_str() };
         self.enter_cell(obj, name_str, cell, ic, fast, slow);
 
         self.builder.switch_to_block(fast);
         let hdr = self.builder.block_params(fast)[0];
         let off = self.builder.block_params(fast)[1];
         let cell_addr = self.builder.ins().iadd(hdr, off);
-        let dst_addr = reg_addr(self.builder, self.regs_base, dst);
         let flags = MemFlagsData::trusted();
         let fields_off = self.layout.obj_fields_offset;
         match cell {
-            InlineCell::Prim(fk) => self.emit_primitive_field_load(fk, cell_addr, dst_addr),
+            InlineCell::Prim(fk) => self.emit_primitive_field_load(fk, cell_addr, dst),
             InlineCell::Ref => {
+                let dst_addr = reg_addr(self.builder, self.regs_base, dst);
                 let word_addr = self.builder.ins().iadd_imm_s(cell_addr, fields_off as i64);
                 let raw = self.builder.ins().atomic_load(types::I64, flags, word_addr);
                 let kind = self
@@ -232,8 +243,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let hdr = self.builder.block_params(fast)[0];
         let off = self.builder.block_params(fast)[1];
         let addr = self.builder.ins().iadd(hdr, off);
-        let dst_addr = reg_addr(self.builder, self.regs_base, dst);
-        self.emit_primitive_field_load(cell, addr, dst_addr);
+        self.emit_primitive_field_load(cell, addr, dst);
         emit_safepoint_check(
             self.builder,
             self.layout,
@@ -289,8 +299,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let hdr = self.builder.block_params(fast)[0];
         let off = self.builder.block_params(fast)[1];
         let addr = self.builder.ins().iadd(hdr, off);
-        let dst_addr = reg_addr(self.builder, self.regs_base, dst);
-        self.emit_primitive_field_load(cell, addr, dst_addr);
+        self.emit_primitive_field_load(cell, addr, dst);
         self.builder.ins().jump(done, &[]);
 
         self.builder.switch_to_block(slow);
@@ -299,7 +308,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.switch_to_block(done);
     }
 
-    fn emit_primitive_field_load(&mut self, cell: FieldPrim, addr: CValue, dst: CValue) {
+    fn emit_primitive_field_load(&mut self, cell: FieldPrim, addr: CValue, dst_reg: u32) {
         let flags = MemFlagsData::trusted();
         let offset = self.layout.obj_fields_offset;
         let raw = self.builder.ins().load(cell.load_ty, flags, addr, offset);
@@ -308,8 +317,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             FieldExt::Uext => self.builder.ins().uextend(types::I64, raw),
             FieldExt::Keep | FieldExt::Float => raw,
         };
-        let tag = self.builder.ins().iconst(types::I8, cell.reg_tag);
-        store_tagged(self.builder, dst, tag, payload);
+        if self.promoted.get(dst_reg as usize).copied().unwrap_or(false) {
+            self.builder.def_var(Variable::from_u32(dst_reg), payload);
+        } else {
+            let dst = reg_addr(self.builder, self.regs_base, dst_reg);
+            let tag = self.builder.ins().iconst(types::I8, cell.reg_tag);
+            store_tagged(self.builder, dst, tag, payload);
+        }
     }
 
     fn field_get_slow(
@@ -320,12 +334,19 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         ic: *const c_void,
     ) {
         #[cfg(target_pointer_width = "64")]
-        if matches!(unsafe { field_name.as_str() }, "Length" | "Count") {
+        if matches!(unsafe { field_name.as_str() }, "Length" | "Count")
+            && self
+                .reg_types
+                .get(dst as usize)
+                .copied()
+                .is_none_or(|t| t == IrType::Unknown || t.is_integer())
+        {
             return self.emit_array_length(dst, obj, |cx| {
                 cx.field_get_helper(dst, obj, field_name, ic)
             });
         }
         self.field_get_helper(dst, obj, field_name, ic);
+        self.reload_promoted_dst(dst);
     }
 
     pub(super) fn emit_field_set(

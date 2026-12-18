@@ -8,16 +8,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn tr_value(&mut self, instr: &IrInsn) -> Result<(), String> {
         match *instr {
             IrInsn::ConstI32 { dst, val } => {
-                if self.promoted.get(dst as usize).copied().unwrap_or(false) {
-                    let v = self.builder.ins().iconst(types::I64, val as i64);
-                    self.builder.def_var(Variable::from_u32(dst), v);
-                } else if self
+                if self
                     .reg_types
                     .get(dst as usize)
                     .copied()
                     .is_some_and(IrType::is_integer)
                 {
-                    emit_const_i64(self.builder, self.regs_base, dst, val as i64);
+                    let v = self.builder.ins().iconst(types::I64, val as i64);
+                    store_int(self.builder, self.cache, self.promoted, dst, v);
                 } else {
                     let d = self.ri(dst);
                     let v = self.builder.ins().iconst(types::I32, val as i64);
@@ -27,16 +25,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 }
             }
             IrInsn::ConstI64 { dst, val } => {
-                if self.promoted.get(dst as usize).copied().unwrap_or(false) {
-                    let v = self.builder.ins().iconst(types::I64, val);
-                    self.builder.def_var(Variable::from_u32(dst), v);
-                } else if self
+                if self
                     .reg_types
                     .get(dst as usize)
                     .copied()
                     .is_some_and(IrType::is_integer)
                 {
-                    emit_const_i64(self.builder, self.regs_base, dst, val);
+                    let v = self.builder.ins().iconst(types::I64, val);
+                    store_int(self.builder, self.cache, self.promoted, dst, v);
                 } else {
                     let d = self.ri(dst);
                     let v = self.builder.ins().iconst(types::I64, val);

@@ -15,9 +15,17 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             IrInsn::Ge { dst, a, b } => (CmpKind::Ge, dst, a, b),
             _ => return Err("tr_compare: unexpected opcode in category dispatch".to_string()),
         };
+        let forward = self.local_i + 1 == self.slice_len
+            && is_typed(self.reg_types, dst, IrType::Bool);
+        let store_mem = !forward
+            || self
+                .bool_mem_needed
+                .get(dst as usize)
+                .copied()
+                .unwrap_or(true);
         if is_int_cmp(self.reg_types, a, b) {
             let unsigned = pair_u64(self.reg_types, a, b);
-            emit_i64_cmp(
+            let res = emit_i64_cmp(
                 self.builder,
                 self.regs_base,
                 self.cache,
@@ -27,9 +35,25 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 b,
                 kind,
                 unsigned,
+                store_mem,
             );
+            if forward {
+                self.pending_br_cond = Some((dst, res));
+            }
         } else if is_f64_cmp(self.reg_types, a, b) {
-            emit_f64_cmp(self.builder, self.regs_base, self.promoted, dst, a, b, kind);
+            let res = emit_f64_cmp(
+                self.builder,
+                self.regs_base,
+                self.promoted,
+                dst,
+                a,
+                b,
+                kind,
+                store_mem,
+            );
+            if forward {
+                self.pending_br_cond = Some((dst, res));
+            }
         } else if is_typed(self.reg_types, a, IrType::Char)
             && is_typed(self.reg_types, b, IrType::Char)
         {

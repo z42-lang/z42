@@ -255,7 +255,11 @@ pub(crate) fn translate_function(
     }
     for b in blocks {
         match b.terminator {
-            z42_abi::ir::IrTerm::BrCond { .. } => need |= F_GET_BOOL,
+            z42_abi::ir::IrTerm::BrCond { cond, .. } => {
+                if reg_types.get(cond as usize).copied() != Some(IrType::Bool) {
+                    need |= F_GET_BOOL;
+                }
+            }
             z42_abi::ir::IrTerm::Throw { .. } => need |= F_THROW | F_EXCEPTIONS,
             _ => {}
         }
@@ -451,6 +455,27 @@ pub(crate) fn translate_function(
         aux_sites,
         true,
     );
+    let bool_mem_needed = compute_bool_mem_needed(
+        reg_types,
+        func.max_reg as usize,
+        blocks,
+        insns,
+        exceptions,
+        call_sites,
+        vcall_sites,
+        aux_sites,
+    );
+    let dom_int_consts = DominatingIntConsts::compute(
+        reg_types,
+        func.max_reg as usize,
+        func.param_count,
+        func.method_flags,
+        blocks,
+        insns,
+        exceptions,
+    );
+    let mut block_int_consts: Vec<Option<i64>> =
+        vec![None; reg_types.len().max(func.max_reg as usize + 1)];
     let any_promoted = promoted.iter().any(|&p| p);
     if debug_promote {
         let cnt = promoted.iter().filter(|&&p| p).count();
@@ -552,6 +577,17 @@ pub(crate) fn translate_function(
                 None
             };
 
+        let start = block.insns_start as usize;
+        let end = start.saturating_add(block.insns_len as usize);
+        if end > insns.len() {
+            return Err(format!(
+                "JIT: block {block_idx} insns range {start}..{end} exceeds {}",
+                insns.len()
+            ));
+        }
+        let slice = &insns[start..end];
+
+        block_int_consts.fill(None);
         let mut cache = RegCache::new();
         let mut cx = TxCtx {
             builder: &mut builder,
@@ -655,23 +691,19 @@ pub(crate) fn translate_function(
             hr_convert,
             hr_check_safepoint_slow,
             hr_fatal_pending,
+            bool_mem_needed: &bool_mem_needed,
+            dom_int_consts: &dom_int_consts,
+            block_int_consts: &mut block_int_consts,
+            pending_br_cond: None,
+            slice_len: slice.len(),
             local_i: 0,
             next_is_legacy_suspend: false,
         };
 
-        let start = block.insns_start as usize;
-        let end = start.saturating_add(block.insns_len as usize);
-        if end > insns.len() {
-            return Err(format!(
-                "JIT: block {block_idx} insns range {start}..{end} exceeds {}",
-                insns.len()
-            ));
-        }
-
-        let slice = &insns[start..end];
         for (local_i, instr) in slice.iter().enumerate() {
             let next_instr = slice.get(local_i + 1);
             cx.local_i = local_i;
+            cx.pending_br_cond = None;
             cx.next_is_legacy_suspend = is_legacy_suspend_follower(next_instr, aux_sites);
             if !instr_uses_int_cache(reg_types, instr) {
                 cx.cache.flush(cx.builder, cx.regs_base);
@@ -761,9 +793,25 @@ pub(crate) fn translate_function(
                     return Err(format!("JIT: unsupported baseline-only opcode in `{func_name}`"));
                 }
             }
+            if let Some(dst) = instr.written_reg() {
+                let idx = dst as usize;
+                if let Some(slot) = cx.block_int_consts.get_mut(idx) {
+                    *slot = if reg_types.get(idx).copied().is_some_and(IrType::is_integer) {
+                        match *instr {
+                            IrInsn::ConstI32 { val, .. } => Some(val as i64),
+                            IrInsn::ConstI64 { val, .. } => Some(val),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                }
+            }
             if entry_mode == EntryMode::AsyncResume && is_resume_site(instr, next_instr, aux_sites) {
                 let after_blk = resume_after_blocks[next_resume_site];
                 next_resume_site += 1;
+                cx.pending_br_cond = None;
+                cx.block_int_consts.fill(None);
                 cx.cache.flush(cx.builder, cx.regs_base);
                 cx.builder.ins().jump(after_blk, &[]);
                 cx.builder.switch_to_block(after_blk);
@@ -784,3 +832,7 @@ pub(crate) fn translate_function(
     }
     Ok(resume_sites)
 }
+
+#[cfg(test)]
+#[path = "translate_tests.rs"]
+mod translate_tests;
