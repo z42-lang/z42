@@ -15,8 +15,7 @@ use crate::layout::VmLayout;
 use crate::types::{value_tag, AbiValue};
 
 /// Sentinel value for [`GuardedAppend::fast_mono`] (unused `tid == u32::MAX`).
-#[cfg(target_pointer_width = "64")]
-const MONO_EMPTY: u64 = u64::MAX;
+pub const MONO_EMPTY: u64 = u64::MAX;
 
 /// A guarded primitive array store followed by a counter increment.
 ///
@@ -56,6 +55,20 @@ impl GuardedAppend {
             write,
             #[cfg(target_pointer_width = "64")]
             fast_mono: AtomicU64::new(MONO_EMPTY),
+        }
+    }
+
+    /// Read the cached packed `(tid << 32 | count_off << 20 | limit_off << 10 | arr_off)` word,
+    /// or [`MONO_EMPTY`] when unpopulated or on 32-bit hosts.
+    #[inline]
+    pub fn fast_mono_word(&self) -> u64 {
+        #[cfg(target_pointer_width = "64")]
+        {
+            self.fast_mono.load(Ordering::Relaxed)
+        }
+        #[cfg(not(target_pointer_width = "64"))]
+        {
+            MONO_EMPTY
         }
     }
 

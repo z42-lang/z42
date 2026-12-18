@@ -1,11 +1,13 @@
 //! Per-VM lazy Cranelift compiler instance owned across [`z42_abi::component::JitCompilerApi`].
 
-use core::sync::atomic::AtomicU64;
+use core::ffi::c_void;
+use core::sync::atomic::{AtomicPtr, AtomicU64};
 use cranelift_codegen::ir::{types, AbiParam};
 use cranelift_codegen::Context;
 use cranelift_frontend::FunctionBuilderContext;
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, Module as CraneliftModule};
+use z42_abi::append::MONO_EMPTY;
 use z42_abi::ir::{IrCompilerConfig, IrFunction};
 use z42_abi::layout::{HelperSymbol, VmLayout};
 use z42_abi::scalar::VCALL_LEAF_PIC_SLOTS;
@@ -15,6 +17,37 @@ use crate::translate;
 
 /// Owned inline 4-slot `VCall` scalar-leaf PIC allocation pinned for the lifetime of compiled code.
 pub(crate) type VCallLeafPicBox = Box<[AtomicU64; VCALL_LEAF_PIC_SLOTS]>;
+
+/// Per-call-site inline guarded-append IC pinned for the lifetime of compiled code.
+///
+/// Published by `jit_call_append` once the callee's barriers are settled: `ready_ptr` and
+/// `epoch_ptr` are written before `mono` is published with `Release` ordering so inline code
+/// reading `mono` with `Acquire` observes initialized barrier pointers.
+#[repr(C)]
+pub(crate) struct JitAppendIc {
+    pub(crate) mono: AtomicU64,
+    pub(crate) ready_ptr: AtomicPtr<c_void>,
+    pub(crate) epoch_ptr: AtomicPtr<c_void>,
+}
+
+impl JitAppendIc {
+    pub(crate) const READY_PTR_OFFSET: i32 = 8;
+    pub(crate) const EPOCH_PTR_OFFSET: i32 = 16;
+
+    const _ASSERT_LAYOUT: () = {
+        assert!(core::mem::offset_of!(Self, mono) == 0);
+        assert!(core::mem::offset_of!(Self, ready_ptr) == Self::READY_PTR_OFFSET as usize);
+        assert!(core::mem::offset_of!(Self, epoch_ptr) == Self::EPOCH_PTR_OFFSET as usize);
+    };
+
+    pub(crate) fn new() -> Self {
+        Self {
+            mono: AtomicU64::new(MONO_EMPTY),
+            ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
+            epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
+        }
+    }
+}
 
 /// Mutable Cranelift compilation state: compiles `IrFunction` to native code on demand.
 pub(crate) struct LazyCompiler {
@@ -28,6 +61,9 @@ pub(crate) struct LazyCompiler {
     /// Heap-pinned PIC tables referenced by compiled machine code; dropped only after
     /// `Drop::drop` releases `jit`'s executable mappings.
     vcall_leaf_pics: Vec<VCallLeafPicBox>,
+    /// Heap-pinned guarded-append site ICs referenced by compiled code; dropped only after
+    /// `Drop::drop` releases `jit`'s executable mappings.
+    append_ics: Vec<Box<JitAppendIc>>,
     #[cfg(test)]
     finalized: Vec<tests::Body>,
 }
@@ -86,6 +122,7 @@ impl LazyCompiler {
             profile: config.profile != 0,
             debug_promote: config.debug_promote != 0,
             vcall_leaf_pics: Vec::new(),
+            append_ics: Vec::new(),
             #[cfg(test)]
             finalized: Vec::new(),
         })
@@ -136,6 +173,7 @@ impl LazyCompiler {
             &self.helper_ids,
             &self.layout,
             &mut self.vcall_leaf_pics,
+            &mut self.append_ics,
             func,
             func_id,
             entry_mode,
@@ -186,6 +224,7 @@ impl LazyCompiler {
             &self.helper_ids,
             &self.layout,
             &mut self.vcall_leaf_pics,
+            &mut self.append_ics,
             func,
             func_id,
             translate::EntryMode::AsyncResume,
