@@ -92,7 +92,15 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 // and loop exits skip the safepoint check.
                 let true_back = true_idx <= self.block_idx;
                 let false_back = false_idx <= self.block_idx;
-                let true_edge = if true_back {
+                let bce_pre = self
+                    .bce_pre_target
+                    .filter(|(bce, _, _)| true_idx == bce.body_idx && false_idx == bce.exit_idx);
+                let true_blk = if true_back {
+                    self.bce_back_target.unwrap_or(true_blk)
+                } else {
+                    true_blk
+                };
+                let true_edge = if true_back || bce_pre.is_some() {
                     self.builder.create_block()
                 } else {
                     true_blk
@@ -123,16 +131,94 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.check(is_err);
                     self.builder.ins().brif(b, true_edge, &[], false_edge, &[]);
                 }
-                if true_back {
+                if let Some((bce, fast_blk, active_extra)) = bce_pre {
                     self.builder.switch_to_block(true_edge);
-                    emit_safepoint_check_to(
-                        self.builder,
-                        self.layout,
-                        self.ctx_val,
-                        self.frame_val,
-                        self.hr_check_safepoint_slow,
-                        true_blk,
-                    );
+                    let (mut ok, bound_len) = if bce.bound_is_ref {
+                        if let Some((_, blen, binfo)) = self.lookup_hoisted_ref_array(bce.bound_arr)
+                        {
+                            let stride = self.builder.ins().band_imm_s(binfo, 0xFF);
+                            (
+                                self.builder.ins().icmp_imm_u(IntCC::Equal, stride, 8),
+                                blen,
+                            )
+                        } else {
+                            (
+                                self.builder.ins().iconst(types::I8, 0),
+                                self.builder.ins().iconst(types::I64, 0),
+                            )
+                        }
+                    } else if let Some((_, blen, bwidth)) = self.lookup_hoisted_array(bce.bound_arr) {
+                        let cond = if bce.bound_write_width != 0 {
+                            self.builder.ins().icmp_imm_s(
+                                IntCC::Equal,
+                                bwidth,
+                                bce.bound_write_width as i64,
+                            )
+                        } else {
+                            self.builder.ins().icmp_imm_s(IntCC::NotEqual, bwidth, 0)
+                        };
+                        (cond, blen)
+                    } else {
+                        (
+                            self.builder.ins().iconst(types::I8, 0),
+                            self.builder.ins().iconst(types::I64, 0),
+                        )
+                    };
+                    for &extra_arr in active_extra {
+                        if let Some((_, elen, ewidth)) = self.lookup_hoisted_array(extra_arr) {
+                            let req_w = bce
+                                .extra_arrs
+                                .iter()
+                                .find(|&&(a, _)| a == extra_arr)
+                                .map_or(0, |&(_, w)| w);
+                            let w_ok = if req_w != 0 {
+                                self.builder
+                                    .ins()
+                                    .icmp_imm_s(IntCC::Equal, ewidth, req_w as i64)
+                            } else {
+                                self.builder.ins().icmp_imm_s(IntCC::NotEqual, ewidth, 0)
+                            };
+                            let l_ok = self.builder.ins().icmp(
+                                IntCC::UnsignedLessThanOrEqual,
+                                bound_len,
+                                elen,
+                            );
+                            let extra_ok = self.builder.ins().band(w_ok, l_ok);
+                            ok = self.builder.ins().band(ok, extra_ok);
+                        }
+                    }
+                    self.builder.ins().brif(ok, fast_blk, &[], true_blk, &[]);
+                } else if true_back {
+                    self.builder.switch_to_block(true_edge);
+                    if let Some((bce, _)) = self
+                        .bce_active
+                        .filter(|(b, _)| self.bce_back_target.is_some() && b.step_is_one)
+                    {
+                        let idx_val = if self.is_promoted(bce.idx_reg) {
+                            self.builder.use_var(Variable::from_u32(bce.idx_reg))
+                        } else {
+                            let idx_addr = reg_addr(self.builder, self.regs_base, bce.idx_reg);
+                            load_payload_i64(self.builder, idx_addr)
+                        };
+                        emit_bce_safepoint_check_to(
+                            self.builder,
+                            self.layout,
+                            self.ctx_val,
+                            self.frame_val,
+                            self.hr_check_safepoint_slow,
+                            true_blk,
+                            idx_val,
+                        );
+                    } else {
+                        emit_safepoint_check_to(
+                            self.builder,
+                            self.layout,
+                            self.ctx_val,
+                            self.frame_val,
+                            self.hr_check_safepoint_slow,
+                            true_blk,
+                        );
+                    }
                 }
                 if false_back {
                     self.builder.switch_to_block(false_edge);

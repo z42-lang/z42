@@ -36,7 +36,7 @@ fn build_fn(
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     };
     def.prepare();
     Function::new(def)
@@ -560,7 +560,7 @@ fn jit_promoted_int_and_float_regs_survive_async_suspend_and_copy() {
         ]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     };
     def.prepare();
     let m = build_module(vec![Function::new(def)]);
@@ -674,7 +674,7 @@ fn jit_resume_entry_handles_multi_site_loop_and_re_suspend() {
         ]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     };
     def.prepare();
     let m = build_module(vec![Function::new(def)]);
@@ -743,7 +743,7 @@ fn colorless_direct_call_and_builtin_suspend_without_async_suspend_interp() {
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     };
     leaf.prepare();
 
@@ -776,7 +776,7 @@ fn colorless_direct_call_and_builtin_suspend_without_async_suspend_interp() {
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     };
     caller.prepare();
 
@@ -827,7 +827,7 @@ fn colorless_jit_call_and_loop_resume_entry_without_async_suspend() {
         reg_types: Box::new([IrType::I64, IrType::Unknown, IrType::I64]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     };
     leaf.prepare();
 
@@ -896,7 +896,7 @@ fn colorless_jit_call_and_loop_resume_entry_without_async_suspend() {
         ]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     };
     loop_fn.prepare();
 

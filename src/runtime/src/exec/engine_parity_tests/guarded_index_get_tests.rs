@@ -116,7 +116,7 @@ fn make_get_item_func() -> Function {
         ]),
         block_index,
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 
@@ -156,7 +156,7 @@ fn make_driver_func() -> Function {
         reg_types: Box::new([IrType::Ref, IrType::I32, IrType::Unknown, IrType::I32]),
         block_index,
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 
@@ -366,7 +366,7 @@ fn guarded_index_get_typed_dst_fast_path_and_mode_mismatch_fallback() {
             reg_types: Box::new([IrType::Ref, IrType::I32, dst_ty]),
             block_index,
             branch_targets: Vec::new(),
-            frame_meta: None,
+            frame_meta: std::sync::OnceLock::new(),
         })
     };
 
@@ -500,7 +500,7 @@ fn guarded_index_get_fused_convert_f64_char_and_narrowing_slow_path_parity() {
             reg_types: Box::new([IrType::Ref, IrType::I32, IrType::Unknown, dst_ty]),
             block_index,
             branch_targets: Vec::new(),
-            frame_meta: None,
+            frame_meta: std::sync::OnceLock::new(),
         })
     };
 
@@ -680,7 +680,7 @@ fn guarded_index_get_fused_add_and_convert_add_parity() {
             reg_types,
             block_index,
             branch_targets: Vec::new(),
-            frame_meta: None,
+            frame_meta: std::sync::OnceLock::new(),
         })
     };
 
@@ -857,7 +857,7 @@ fn guarded_index_get_pure_loop_preheader_hoist_and_fallbacks() {
             .into(),
             block_index,
             branch_targets: Vec::new(),
-            frame_meta: None,
+            frame_meta: std::sync::OnceLock::new(),
         })
     };
 
@@ -945,7 +945,7 @@ fn guarded_index_get_pure_loop_preheader_hoist_and_fallbacks() {
             .into(),
             block_index,
             branch_targets: Vec::new(),
-            frame_meta: None,
+            frame_meta: std::sync::OnceLock::new(),
         })
     };
 

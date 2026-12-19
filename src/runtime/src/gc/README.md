@@ -33,10 +33,10 @@ observers / allocation sampling / weak refs / finalizers / strict OOM / ...）�
 | `heap/incremental.rs` | **增量 major**：切片状态机（Marking / Sweeping）、切片预算、pacer、`admit_resurrected`（弱读 / 堆遍历不交出待清扫的死对象）。机制见 [book: 增量 major](../../../../docs/internals/src/runtime/gc-incremental-major.md) |
 | `heap/api.rs` | 公开固有方法；同名转发直接公开原有 concern 实现|
 | `heap/debug.rs` | `#[cfg(test)]`/`#[cfg(debug_assertions)]` 辅助：test accessors + `debug_validate_invariants` |
-| `var_region.rs` + `var_region/` | `VarRegion` 分配器：`chunk.rs` 的尺寸类、认领与复用，`generation.rs` 的年轻块集合，`holes.rs` 的 TLAB 空洞批量复用，`objects.rs` 的弱句柄校验、块遍历及清扫报告；区块头和句柄形状由 `object/header` 提供 |
-| `side_bits.rs` | 字数组位集（置位 / 清位 / 逐位遍历），region 的年轻集合位图用 |
+| `var_region.rs` + `var_region/` | `VarRegion` 分配器：`chunk.rs` 的尺寸类、认领与复用，`generation.rs` 的年轻块集合与延迟空洞记账，`holes.rs` 的 chunk 本地空洞位图与 TLAB 批量复用，`objects.rs` 的弱句柄校验、块遍历及清扫报告；区块头和句柄形状由 `object/header` 提供 |
+| `side_bits.rs` | 字数组位集（置位 / 清位 / 逐位遍历），region 的年轻集合与空洞位图用 |
 | `satb.rs` | **SATB 删除屏障**：进程级 `MARKING_HEAPS` 快路径 + 线程本地记录缓冲，`retire_thread_tlab` 时交给堆 |
-| `tlab.rs` | thread-local `Tlab{var,holes}` + arm 门（仅 VmContext 线程走零锁 TLAB）。机制见 [book: GC TLAB](../../../../docs/internals/src/runtime/gc-tlab.md) |
+| `tlab.rs` | thread-local `Tlab{var,holes}` + arm 门（仅 VmContext 线程走零锁 TLAB，活跃 chunk bump 优先、满后再取空洞）。机制见 [book: GC TLAB](../../../../docs/internals/src/runtime/gc-tlab.md) |
 | `types.rs` | 支持类型 —— `RootHandle` / `FrameMark` / `GcEvent` / `GcObserver` / `WeakRef` / `HeapStats` / `FinalizerFn` / `AllocSamplerFn` / ... |
 | `walk.rs` | 存活对象摘要，以及 `PausedHeap` 上的保留图和 V8 快照遍历 |
 | `soft_registry.rs` | soft-reference 注册表（堆压力下可被清除的引用） |

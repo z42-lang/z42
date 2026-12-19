@@ -33,15 +33,16 @@
 //!
 //! - **Size classes**: total block size (header + payload) is rounded up to the next
 //!   quarter-octave step — 16/24, 32/40/48/56, 64/80/96/112, … (≥ `MIN_BLOCK` = 16).
-//!   `free_lists[size_class]` recycles tombstoned slots of the same class, and because each
-//!   class carries exactly one footprint, any slot in it fits any payload in it.
-//! - **Fast path**: pop a same-size-class tombstoned slot from its free list (generation was
-//!   bumped at tombstone → stale `VarGcRef` can't resolve it).
+//!   Per-chunk `hole_bits` + `hole_chunks[size_class]` recycle tombstoned slots of the same
+//!   class, and because each class carries exactly one footprint, any slot in it fits any payload
+//!   in it.
+//! - **Fast path**: pop a same-size-class tombstoned slot from its chunk's hole bitmap
+//!   (generation was bumped at tombstone → stale `VarGcRef` can't resolve it).
 //! - **Slow path**: bump-allocate within the current 64 KB chunk; grow a fresh chunk when
 //!   full. Blocks whose total exceeds a chunk get a dedicated exactly-sized chunk.
-//! - **TLAB** (production allocation, `heap/alloc.rs`): the same free lists, taken a batch
-//!   per size class at a time and filled lock-free ([`holes`], M12), before the thread's bump
-//!   claim on a whole fresh or pooled chunk ([`chunk::VarChunkClaim`]).
+//! - **TLAB** (production allocation, `heap/alloc.rs`): bumps the thread's active contiguous
+//!   chunk first ([`chunk::VarChunkClaim`]) for L1/L2 locality; only when no active chunk has
+//!   room does it drain chunk-local holes ([`holes`], M12) before borrowing a new chunk.
 //!
 //! # Sweep model
 //!
@@ -67,7 +68,7 @@
 
 use crate::object::header::{
     drop_type_bit, payload_ptr_of, BlockType, GcBlockHeader, PayloadDropGlue,
-    ALIVE_GEN_BIT, FIRST_GEN, MAX_GEN_AGE,
+    ALIVE_GEN_BIT, MAX_GEN_AGE,
 };
 use crate::object::VarGcRef;
 use std::alloc::dealloc;
@@ -91,7 +92,7 @@ pub(crate) use chunk::VarChunkReclaim;
 pub(crate) use holes::VarHoleStash;
 pub(crate) use holes::prefetch_write;
 
-use chunk::{Chunk, FreeEntry, FreeSlot, NUM_CLASSES};
+use chunk::{Chunk, NUM_CLASSES};
 
 // The packed `gen_age` in `GcBlockHeader::type_tag` is two bits wide, so the **default**
 // promotion age has to fit in it. `Z42_GC_PROMOTION_AGE` is clamped to the same ceiling at
@@ -122,46 +123,23 @@ pub(crate) struct VarRegion {
     /// by its class footprint — [`Self::for_each_block_in`] walks it. This is the region's whole
     /// index of its blocks (M8): four bytes per chunk instead of a pointer per block.
     hwm: Vec<u32>,
-    /// Per-size-class free lists of tombstoned slots available for reuse (LIFO).
-    ///
-    /// **lazy-var-free-list **: entries are **not** removed when their chunk is
-    /// pooled. They used to be — `purge_blocks` ran a `retain` over every class, dereferencing
-    /// one header per entry to read its `chunk_idx`, and that scan was **142.5 ms of a 513 ms
-    /// total pause** on `z42c.semantics` (45 minors × up to 1 235 912 entries). It is
-    /// `O(heap)` work to evict `O(chunks reclaimed)` entries, and shrinking the nursery in
-    /// retune-gc-nursery-and-promotion-age quadrupled how often it ran.
-    ///
-    /// Dropping the scan is safe because **free lists can never hold a dangling pointer**: the
-    /// only chunks whose memory is actually handed back are dedicated (oversized) ones, and
-    /// [`Self::tombstone`] never pushes an `OVERSIZED_CLASS` block. Everything in here points
-    /// into a bump chunk, which is *pooled* — its memory stays mapped.
-    ///
-    /// What is **not** safe is handing out a stale slot: a pooled chunk is re-bumped from
-    /// offset 0, so an entry that outlived the pooling would alias whatever lands there next.
-    /// [`Self::pool_epoch`] is the guard — see the pop loop in [`Self::alloc`].
-    ///
-    /// **perf-free-slot-encoding **: an entry is a four-byte [`FreeSlot`], not the
-    /// slot's header pointer. The staleness test needs the entry's **chunk**, and reading that
-    /// out of the block header was a random memory access per entry — 13.2 ms of the build's
-    /// GC pause in [`Self::compact_class`] alone. See [`FreeSlot`].
-    /// **perf-merge-free-entry **: the entry carries its chunk's `pool_epoch`
-    /// alongside the slot ([`FreeEntry`]) rather than living in a second, parallel `Vec` —
-    /// one push per tombstone instead of two, and one stream to walk in
-    /// [`Self::compact_class`]. See [`FreeEntry`] for why splitting them stopped paying.
-    free_lists: Vec<Vec<FreeEntry>>,
-    /// **lazy-var-free-list **: how many entries across [`Self::free_lists`] are
-    /// known-stale. Exact, not an estimate: a chunk only gets pooled when **every** block in
-    /// it is tombstoned, and every non-oversized tombstone pushes a free-list entry, so
-    /// pooling chunk `ci` staled exactly as many entries as it had blocks.
-    ///
-    /// Bounds the memory the lazy scheme can waste. Without it a cold size class would hold
-    /// its stale entries forever — nothing pops them, so nothing discovers them.
-    stale_free: usize,
-    /// **lazy-var-free-list **: the same count, split per size class, so a
-    /// compaction can walk **one** list instead of all [`NUM_CLASSES`] of them. Compacting
-    /// globally cost 17–25 ms a go, which forced the threshold so loose that stale entries
-    /// piled up into ~40 MB of RSS; per class it is cheap enough to run tight.
-    stale_per_class: Vec<usize>,
+    /// Per-chunk hole bitmaps: one bit per 8-byte granule (128 `u64` words = 1 KiB per 64 KiB
+    /// bump chunk), lazily allocated on a chunk's first reusable tombstone and cleared in O(1)
+    /// when the chunk is pooled. Replaces unbounded per-slot `Vec<FreeEntry>` free lists.
+    hole_bits: Vec<Box<[u64]>>,
+    /// Exact count of set bits in `hole_bits[ci]`.
+    hole_count_per_chunk: Vec<u32>,
+    /// Inclusive dirty word range `[hole_min_word[ci], hole_max_word[ci]]` in `hole_bits[ci]`.
+    hole_min_word: Vec<u8>,
+    hole_max_word: Vec<u8>,
+    /// Size classes that may currently have a reusable hole in chunk `ci`.
+    hole_class_mask: Vec<u128>,
+    /// Exact membership mask: chunk `ci` is currently inside `hole_chunks[sc]` iff bit `sc` is
+    /// set in `hole_class_queued[ci]`. Keeps `hole_chunks[sc]` strictly duplicate-free even when
+    /// a pooled chunk is lazily left in the queue until popped.
+    hole_class_queued: Vec<u128>,
+    /// Per-size-class queues of chunk indices that may hold reusable holes of that class.
+    hole_chunks: Vec<Vec<u32>>,
     /// The young set (M8): one bit per 8-byte granule of a chunk, set at a block's start while
     /// the block is alive and younger than [`Self::promotion_age`] — `young_bits[ci]` covers
     /// chunk `ci` (128 words for a bump chunk, a few for a dedicated one, none while the region
@@ -222,15 +200,9 @@ pub(crate) struct VarRegion {
     /// `VarGcRef` minted in the epoch before — the ABA guard for variable-size chunk reuse
     /// (blocks don't re-align on reuse, so a per-chunk base is used).
     reuse_gen: Vec<u16>,
-    /// **lazy-var-free-list **: how many times chunk `ci` has been pooled. Stamped
-    /// onto every [`Self::free_lists`] entry at push and re-checked at pop; that is the whole
-    /// staleness test.
-    ///
-    /// Deliberately **not** reusing [`Self::reuse_gen`], which is derived from block
-    /// generations (`reuse_gen + max_span + 1`, mod 2^16) for the `VarGcRef` ABA guard and
-    /// wraps. Whether that derivation separates every pooling is a property of a *different*
-    /// invariant; hanging slot-recycling correctness off it would couple the two. A plain
-    /// counter is four bytes per chunk and cannot be wrong.
+    /// How many times chunk `ci` has been pooled or freed. Checked by weak object references
+    /// (`VarRegion::chunk_epoch`) so a weak handle into a reclaimed chunk reads as dead without
+    /// touching its memory.
     pool_epoch: Vec<u32>,
     /// **add-promotion-age-knob **: minor GCs a block must survive before
     /// promotion — the region's cached copy of the heap's `promotion_age`.
@@ -277,9 +249,13 @@ impl Default for VarRegion {
             bump_chunk: None,
             bump_off: 0,
             hwm: Vec::new(),
-            free_lists: (0..NUM_CLASSES).map(|_| Vec::new()).collect(),
-            stale_free: 0,
-            stale_per_class: vec![0; NUM_CLASSES],
+            hole_bits: Vec::new(),
+            hole_count_per_chunk: Vec::new(),
+            hole_min_word: Vec::new(),
+            hole_max_word: Vec::new(),
+            hole_class_mask: Vec::new(),
+            hole_class_queued: Vec::new(),
+            hole_chunks: (0..NUM_CLASSES).map(|_| Vec::new()).collect(),
             young_bits: Vec::new(),
             young_per_chunk: Vec::new(),
             young_chunks: Vec::new(),
@@ -404,7 +380,7 @@ impl VarRegion {
         // M12: not while the flagged-dead list is non-empty — the heap still has side-table
         // entries keyed by those addresses (same rule as `holes::take_holes`).
         if size_class != OVERSIZED_CLASS && self.flagged_dead.is_empty() {
-            if let Some((slot, ci)) = self.pop_free_slot(size_class) {
+            if let Some((slot, ci)) = self.pop_hole_slot(size_class) {
                 return self.reinit_slot(slot, ci, payload, block_type);
             }
         }
@@ -416,115 +392,163 @@ impl VarRegion {
         } else {
             self.bump(footprint)
         };
-        // A bump or dedicated chunk is always fresh (pooled chunks only go to TLABs), so its
-        // epoch's generation base is `FIRST_GEN`.
-        debug_assert_eq!(self.reuse_gen[chunk_idx as usize], FIRST_GEN);
-        self.write_fresh_header(header_ptr, payload, block_type, FIRST_GEN);
+        let base_gen = self.reuse_gen[chunk_idx as usize];
+        self.write_fresh_header(header_ptr, payload, block_type, base_gen);
         self.add_young(header_ptr, chunk_idx as usize);
         self.live_count += 1;
         self.blocks_per_chunk[chunk_idx as usize] += 1;
         self.live_per_chunk[chunk_idx as usize] += 1;
-        VarGcRef::pack(header_ptr, FIRST_GEN)
+        VarGcRef::pack(header_ptr, base_gen)
     }
 
-    /// **lazy-var-free-list **: pop the next *usable* slot of `size_class`,
-    /// discarding entries whose chunk has been pooled since they were pushed.
-    ///
-    /// Returns `None` when the class is exhausted — which now means "exhausted of live
-    /// entries", not "empty". Each discarded entry is `O(1)` and happens at most once per
-    /// entry ever pushed, so the amortised cost of the whole scheme is one extra compare per
-    /// allocation that reuses a slot.
-    /// Also returns the slot's chunk index (from the entry — no header read: M12's batch take
-    /// pops dozens at a time, and the header would be a cache miss each).
-    pub(super) fn pop_free_slot(&mut self, size_class: u8) -> Option<(NonNull<GcBlockHeader>, usize)> {
+    /// Record a dead, reusable slot of size class `sc` in chunk `ci`'s hole bitmap and enqueue
+    /// `ci` on `hole_chunks[sc]` if not already present.
+    #[inline]
+    pub(super) fn record_hole(&mut self, ptr: NonNull<GcBlockHeader>, ci: usize, sc: usize) {
+        if self.hole_bits[ci].is_empty() {
+            self.hole_bits[ci] = vec![0u64; chunk::CHUNK_WORDS].into_boxed_slice();
+        }
+        let off = ptr.as_ptr() as usize - self.chunks[ci].base.as_ptr() as usize;
+        let g = off >> 3;
+        let wi = (g >> 6) as u8;
+        let fresh = crate::gc::side_bits::set(&mut self.hole_bits[ci], g);
+        debug_assert!(fresh, "a hole bit must not be set twice");
+        if wi < self.hole_min_word[ci] {
+            self.hole_min_word[ci] = wi;
+        }
+        if wi > self.hole_max_word[ci] {
+            self.hole_max_word[ci] = wi;
+        }
+        self.hole_count_per_chunk[ci] += 1;
+        let bit = 1u128 << sc;
+        self.hole_class_mask[ci] |= bit;
+        if self.hole_class_queued[ci] & bit == 0 {
+            self.hole_class_queued[ci] |= bit;
+            self.hole_chunks[sc].push(ci as u32);
+        }
+    }
+
+    /// Take up to `max` reusable dead slots of `size_class` from chunk-local hole bitmaps,
+    /// calling `on_slot(region, ptr, ci)` for each taken slot.
+    pub(super) fn take_hole_slots(
+        &mut self,
+        size_class: u8,
+        max: usize,
+        mut on_slot: impl FnMut(&mut Self, NonNull<GcBlockHeader>, usize),
+    ) -> usize {
         let sc = size_class as usize;
-        loop {
-            let FreeEntry { slot, epoch } = self.free_lists[sc].pop()?;
-            // perf-free-slot-encoding: the chunk comes out of the entry, so the staleness test
-            // touches no block memory at all — and the pointer is only rebuilt once the entry
-            // has passed it.
-            let ci = slot.chunk();
-            if self.pool_epoch.get(ci).copied() == Some(epoch) {
-                // SAFETY: the entry named a live bump chunk when it was pushed, and a matching
-                // `pool_epoch` says that chunk has not been pooled since. Bump chunks are
-                // pooled, never `dealloc`'d (only dedicated/oversized chunks are freed, and
-                // `tombstone` never pushes those), so `base` is mapped and `base + offset` is
-                // the slot's own header, in bounds and 8-aligned.
-                let raw = unsafe { self.chunks[ci].base.as_ptr().add(slot.offset()) };
-                return Some((unsafe { NonNull::new_unchecked(raw as *mut GcBlockHeader) }, ci));
+        let bit = 1u128 << sc;
+        let mut taken = 0usize;
+        while taken < max {
+            let Some(ci_u32) = self.hole_chunks[sc].pop() else { break };
+            let ci = ci_u32 as usize;
+            self.hole_class_queued[ci] &= !bit;
+            if self.hwm[ci] == 0
+                || self.hole_count_per_chunk[ci] == 0
+                || self.hole_class_mask[ci] & bit == 0
+                || self.borrowed[ci]
+            {
+                continue;
             }
-            // Stale: the chunk was pooled after this entry was pushed, so the slot either
-            // belongs to the pool or has already been re-bumped into something live.
-            self.stale_free = self.stale_free.saturating_sub(1);
-            self.stale_per_class[sc] = self.stale_per_class[sc].saturating_sub(1);
-        }
-    }
-
-    /// **lazy-var-free-list **: drop every stale entry in one pass.
-    ///
-    /// Called only when the stale entries outnumber the live ones, so the `O(entries)` walk is
-    /// paid at most once per entry that goes stale — amortised `O(1)` per pooling, against the
-    /// unconditional `O(entries)` **per collection** it replaces. Without it a size class that
-    /// stops being allocated would keep its stale entries forever: nothing pops them, so
-    /// nothing discovers them.
-    #[cfg_attr(not(test), allow(dead_code))]
-    fn compact_free_lists(&mut self) {
-        for sc in 0..self.free_lists.len() {
-            self.compact_class(sc);
-        }
-    }
-
-    /// **lazy-var-free-list **: drop every stale entry of **one** size class.
-    ///
-    /// Per class rather than all of them, because that is what makes a tight threshold
-    /// affordable: a whole-region compaction measured 17–25 ms, so it could only be run once
-    /// or twice a build, and the stale entries it was not running often enough to collect were
-    /// worth ~40 MB of RSS. One class is a fraction of that and can run as soon as the class
-    /// is more stale than live.
-    fn compact_class(&mut self, sc: usize) {
-        let entries = &mut self.free_lists[sc];
-        let mut w = 0;
-        for r in 0..entries.len() {
-            // perf-free-slot-encoding: one sequential array read and one `pool_epoch` lookup
-            // (a few KB, so `L1`). This used to dereference the entry's block header to find
-            // its chunk — a random access per entry, **8.2 ns each over 1.62 M entries a
-            // build**, which was the whole cost of this pass.
-            let ci = entries[r].slot.chunk();
-            if self.pool_epoch.get(ci).copied() == Some(entries[r].epoch) {
-                entries[w] = entries[r];
-                w += 1;
+            let base = self.chunks[ci].base.as_ptr();
+            let mut stopped_early = false;
+            let mut wi = self.hole_min_word[ci] as usize;
+            let max_w = self.hole_max_word[ci] as usize;
+            let mut first_nonzero = u8::MAX;
+            let mut last_nonzero = 0u8;
+            while wi <= max_w && wi < self.hole_bits[ci].len() {
+                let mut w = self.hole_bits[ci][wi];
+                while w != 0 {
+                    if taken >= max {
+                        stopped_early = true;
+                        break;
+                    }
+                    let b = w.trailing_zeros();
+                    let mask = 1u64 << b;
+                    w &= !mask;
+                    let g = (wi << 6) + b as usize;
+                    let off = g << 3;
+                    // SAFETY: set bits in `hole_bits[ci]` always point to tombstoned headers
+                    // inside `[0, hwm[ci])` of a non-pooled bump chunk.
+                    let ptr = unsafe { NonNull::new_unchecked(base.add(off) as *mut GcBlockHeader) };
+                    let h = unsafe { ptr.as_ref() };
+                    debug_assert!(!h.is_alive(), "a hole bit must never point at a live block");
+                    if payload_class(h.size()) as usize == sc {
+                        self.hole_bits[ci][wi] &= !mask;
+                        self.hole_count_per_chunk[ci] -= 1;
+                        on_slot(self, ptr, ci);
+                        taken += 1;
+                    }
+                }
+                if self.hole_bits[ci][wi] != 0 {
+                    if first_nonzero == u8::MAX {
+                        first_nonzero = wi as u8;
+                    }
+                    last_nonzero = wi as u8;
+                }
+                if stopped_early {
+                    break;
+                }
+                wi += 1;
             }
-        }
-        entries.truncate(w);
-        // Deliberately **not** `shrink_to_fit`: these lists are multi-megabyte, so handing the
-        // capacity back means allocating the smaller buffer while the larger one is still
-        // live. Measured, that spike costs more peak RSS than the slack it returns.
-        self.stale_free = self.stale_free.saturating_sub(self.stale_per_class[sc]);
-        self.stale_per_class[sc] = 0;
-    }
-
-    /// **lazy-var-free-list **: compact every class that now holds more stale
-    /// entries than live ones. Called at the tail of a chunk reclaim, which is the only thing
-    /// that creates stale entries.
-    pub(super) fn compact_stale_classes(&mut self) {
-        for sc in 0..self.free_lists.len() {
-            // Half the class stale is the knee: tighter (a quarter, an eighth) walks the
-            // lists more often for progressively less memory back — measured 34.4 / 30.4 /
-            // 29.6 MB of free-list footprint at a half / a quarter / an eighth, against a
-            // total pause of 381 / 402 / 453 ms. The memory is nearly flat; the pause is not.
-            if self.stale_per_class[sc] * 2 > self.free_lists[sc].len() {
-                self.compact_class(sc);
+            if stopped_early {
+                if first_nonzero != u8::MAX {
+                    self.hole_min_word[ci] = first_nonzero;
+                } else {
+                    self.hole_min_word[ci] = wi as u8;
+                }
+                self.hole_class_queued[ci] |= bit;
+                self.hole_chunks[sc].push(ci_u32);
+            } else {
+                self.hole_min_word[ci] = first_nonzero;
+                self.hole_max_word[ci] = if first_nonzero == u8::MAX { 0 } else { last_nonzero };
+                self.hole_class_mask[ci] &= !bit;
+                if self.hole_count_per_chunk[ci] == 0 {
+                    self.hole_class_mask[ci] = 0;
+                }
             }
         }
+        taken
     }
 
-    /// Release empty buffers under heap pressure without reallocating or copying slots.
+    /// Pop one reusable dead slot of `size_class` for the locked `alloc_classified` path.
+    pub(super) fn pop_hole_slot(&mut self, size_class: u8) -> Option<(NonNull<GcBlockHeader>, usize)> {
+        let mut out = None;
+        self.take_hole_slots(size_class, 1, |_, ptr, ci| out = Some((ptr, ci)));
+        out
+    }
+
+    /// Clear chunk `ci`'s hole bitmap and class mask in O(1) when the chunk is pooled or freed.
+    /// `hole_class_queued[ci]` is deliberately left intact so a pooled chunk sitting lazily in a
+    /// queue cannot be enqueued a second time before it is popped and skipped.
+    #[inline]
+    pub(super) fn clear_chunk_holes(&mut self, ci: usize) {
+        if self.hole_count_per_chunk[ci] != 0 {
+            let min_w = self.hole_min_word[ci] as usize;
+            let max_w = self.hole_max_word[ci] as usize;
+            if min_w <= max_w && max_w < self.hole_bits[ci].len() {
+                self.hole_bits[ci][min_w..=max_w].fill(0);
+            }
+            self.hole_count_per_chunk[ci] = 0;
+            self.hole_min_word[ci] = u8::MAX;
+            self.hole_max_word[ci] = 0;
+        }
+        self.hole_class_mask[ci] = 0;
+    }
+
+    /// Release empty hole-queue buffers and unused hole bitmaps under heap pressure.
     /// Returns whether side-table accounting needs to be refreshed.
-    pub(super) fn release_empty_free_lists(&mut self) -> bool {
+    pub(super) fn release_empty_hole_queues(&mut self) -> bool {
         let mut released = false;
-        for list in &mut self.free_lists {
-            if list.is_empty() && list.capacity() != 0 {
-                *list = Vec::new();
+        for q in &mut self.hole_chunks {
+            if q.is_empty() && q.capacity() != 0 {
+                *q = Vec::new();
+                released = true;
+            }
+        }
+        for (ci, bits) in self.hole_bits.iter_mut().enumerate() {
+            if self.hole_count_per_chunk[ci] == 0 && !bits.is_empty() {
+                *bits = Box::new([]);
                 released = true;
             }
         }
@@ -579,7 +603,7 @@ impl VarRegion {
     }
 
     /// Tombstone the block behind `handle`: alive=false, bump generation, take it out of the
-    /// young set, push its slot to the size-class free list. No-op (returns `false`) on a
+    /// young set, record its slot in the chunk's hole bitmap. No-op (returns `false`) on a
     /// stale/already-dead handle or one outside this region. Finds the block's chunk by address
     /// ([`Self::chunk_of`]); sweeps, which know it, call [`Self::tombstone_in`].
     pub(crate) fn tombstone(&mut self, handle: VarGcRef) -> bool {
@@ -593,14 +617,28 @@ impl VarRegion {
     /// `generation`. The generation CAS (odd → even) is both the stale-handle check and the
     /// race-winner test: exactly one caller tombstones a block.
     pub(super) fn tombstone_in(&mut self, ptr: NonNull<GcBlockHeader>, generation: u16, ci: usize) -> bool {
+        self.tombstone_in_raw(ptr, generation, ci, true).is_some()
+    }
+
+    /// Core tombstone implementation. When `record_hole` is `false` (used by chunk-grouped
+    /// sweeps), returns `Some(true)` if the caller should pass `ptr` to [`Self::flush_chunk_holes`]
+    /// should the chunk retain live blocks, or `Some(false)` if the slot must not be recycled.
+    #[inline]
+    pub(super) fn tombstone_in_raw(
+        &mut self,
+        ptr: NonNull<GcBlockHeader>,
+        generation: u16,
+        ci: usize,
+        record_hole: bool,
+    ) -> Option<bool> {
         // SAFETY: a handle / walk of this region → valid chunk-owned header.
         let header = unsafe { ptr.as_ref() };
         if generation & ALIVE_GEN_BIT == 0 {
-            return false;
+            return None;
         }
         let dead = generation.wrapping_add(1);
         if header.generation.compare_exchange(generation, dead, Ordering::AcqRel, Ordering::Relaxed).is_err() {
-            return false;
+            return None;
         }
         // Object model R6: the heap keeps entries keyed by this address (side tables, the
         // remembered set); tell it before the slot can be recycled or its chunk pooled.
@@ -623,19 +661,89 @@ impl VarRegion {
         self.remove_young(ptr, ci);
         // M12: a slot whose generation has run a whole 16-bit span past its chunk's epoch floor
         // stays tombstoned until the chunk is pooled (`holes::GEN_REUSE_SPAN`). A dedicated
-        // chunk's block is never free-listed (its chunk is freed as soon as it is dead).
-        if !self.chunks[ci].dedicated && self.reusable_gen(ci, dead) {
-            // lazy-var-free-list: stamp the chunk's pooling count so a pop after the chunk is
-            // recycled can tell this entry is stale.
-            // perf-free-slot-encoding: the entry records where the slot is rather than pointing
-            // at it, so nothing downstream has to read the header back to find its chunk.
-            let off = ptr.as_ptr() as usize - self.chunks[ci].base.as_ptr() as usize;
-            if let Some(slot) = FreeSlot::pack(ci, off) {
-                let sc = payload_class(header.size()) as usize;
-                self.free_lists[sc].push(FreeEntry { slot, epoch: self.pool_epoch[ci] });
+        // chunk's block is never recycled (its chunk is freed as soon as it is dead).
+        let reusable = !self.chunks[ci].dedicated && self.reusable_gen(ci, dead);
+        if reusable && record_hole {
+            let sc = payload_class(header.size()) as usize;
+            self.record_hole(ptr, ci, sc);
+        }
+        Some(reusable)
+    }
+
+    /// Flush a batch of reusable dead slots tombstoned in chunk `ci` into `hole_bits[ci]` in one
+    /// tight pass, updating `hole_class_mask` / `hole_class_queued` / word bounds once per chunk.
+    /// No-op when the chunk is completely dead (`reclaim_dead_var_chunks` pools it immediately;
+    /// a 100%-dead ambient bump chunk is reset in place so unarmed heaps skip hole bitmaps too).
+    #[inline]
+    pub(super) fn flush_chunk_holes(&mut self, ci: usize, dead: &[NonNull<GcBlockHeader>]) {
+        if dead.is_empty() {
+            return;
+        }
+        if self.live_per_chunk[ci] == 0 {
+            if Some(ci) == self.bump_chunk && !self.borrowed[ci] {
+                self.reset_dead_bump_chunk(ci);
+            }
+            return;
+        }
+        if self.hole_bits[ci].is_empty() {
+            self.hole_bits[ci] = vec![0u64; chunk::CHUNK_WORDS].into_boxed_slice();
+        }
+        let base = self.chunks[ci].base.as_ptr() as usize;
+        let bits = &mut self.hole_bits[ci];
+        let mut min_w = self.hole_min_word[ci];
+        let mut max_w = self.hole_max_word[ci];
+        let mut class_mask = 0u128;
+        let mut added = 0u32;
+        for &ptr in dead {
+            let off = ptr.as_ptr() as usize - base;
+            let g = off >> 3;
+            let wi = g >> 6;
+            let m = 1u64 << (g & 63);
+            debug_assert_eq!(bits[wi] & m, 0, "a hole bit must not be set twice");
+            bits[wi] |= m;
+            let wu = wi as u8;
+            if wu < min_w {
+                min_w = wu;
+            }
+            if wu > max_w {
+                max_w = wu;
+            }
+            let sc = payload_class(unsafe { ptr.as_ref() }.size()) as usize;
+            class_mask |= 1u128 << sc;
+            added += 1;
+        }
+        self.hole_min_word[ci] = min_w;
+        self.hole_max_word[ci] = max_w;
+        self.hole_count_per_chunk[ci] += added;
+        self.hole_class_mask[ci] |= class_mask;
+        let mut to_queue = class_mask & !self.hole_class_queued[ci];
+        if to_queue != 0 {
+            self.hole_class_queued[ci] |= to_queue;
+            let ci_u32 = ci as u32;
+            while to_queue != 0 {
+                let sc = to_queue.trailing_zeros() as usize;
+                to_queue &= to_queue - 1;
+                self.hole_chunks[sc].push(ci_u32);
             }
         }
-        true
+    }
+
+    /// Reset a 100%-dead ambient bump chunk to offset 0 with the same generation/epoch ABA guard
+    /// used when pooling a reclaimed chunk.
+    #[inline]
+    fn reset_dead_bump_chunk(&mut self, ci: usize) {
+        self.clear_chunk_holes(ci);
+        self.hwm[ci] = 0;
+        self.bump_off = 0;
+        self.reuse_gen[ci] = self.reuse_gen[ci]
+            .wrapping_add(self.max_span_per_chunk[ci])
+            .wrapping_add(1)
+            | ALIVE_GEN_BIT;
+        self.max_span_per_chunk[ci] = 0;
+        self.pool_epoch[ci] = self.pool_epoch[ci].wrapping_add(1);
+        self.blocks_per_chunk[ci] = 0;
+        debug_assert_eq!(self.live_per_chunk[ci], 0);
+        debug_assert_eq!(self.young_per_chunk[ci], 0);
     }
 
     /// Iterate every currently-alive block, passing its handle + header to `visit`. Skips
@@ -671,10 +779,13 @@ impl VarRegion {
     pub(crate) fn sweep_buckets(&mut self, major: crate::object::header::MarkKind, from: usize, max_buckets: usize) -> (usize, u64, usize) {
         let mut reclaimed = 0;
         let mut credited: u64 = 0;
+        let mut chunk_dead = Vec::new();
         let end = from.saturating_add(max_buckets).min(self.chunks.len());
         for ci in from.min(end)..end {
+            chunk_dead.clear();
             // `for_each_block_in_mut` hands `&mut self` to the callback, so the dead are
-            // tombstoned where they are judged — no staging list.
+            // tombstoned where they are judged; hole recording is deferred until we know whether
+            // the chunk survived partially live.
             self.for_each_block_in_mut(ci, |r, ptr| {
                 // SAFETY: a carved header of a chunk this region owns.
                 let header = unsafe { ptr.as_ref() };
@@ -686,11 +797,15 @@ impl VarRegion {
                     return;
                 }
                 let charge = Self::alloc_charge_bytes(header);
-                if r.tombstone_in(ptr, header.generation(), ci) {
+                if let Some(reusable) = r.tombstone_in_raw(ptr, header.generation(), ci, false) {
                     reclaimed += 1;
                     credited += charge;
+                    if reusable {
+                        chunk_dead.push(ptr);
+                    }
                 }
             });
+            self.flush_chunk_holes(ci, &chunk_dead);
         }
         (reclaimed, credited, end.max(from.min(self.chunks.len())))
     }

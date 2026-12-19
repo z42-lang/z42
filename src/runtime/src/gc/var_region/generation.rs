@@ -210,7 +210,16 @@ impl VarRegion {
     ) -> super::VarMinorSweep {
         let threshold = self.promotion_age;
         let mut out = super::VarMinorSweep::default();
+        let mut cur_ci = usize::MAX;
+        let mut chunk_dead = Vec::new();
         self.for_each_young(|r, ptr, ci| {
+            if ci != cur_ci {
+                if cur_ci != usize::MAX {
+                    r.flush_chunk_holes(cur_ci, &chunk_dead);
+                    chunk_dead.clear();
+                }
+                cur_ci = ci;
+            }
             // SAFETY: see `for_each_young` (which only hands over blocks, never stashed slots).
             let header = unsafe { ptr.as_ref() };
             // **fix-old-block-left-in-young-list **: a young-set block can already
@@ -248,12 +257,18 @@ impl VarRegion {
                 }
             } else {
                 let charge = Self::alloc_charge_bytes(header);
-                if r.tombstone_in(ptr, header.generation(), ci) {
+                if let Some(reusable) = r.tombstone_in_raw(ptr, header.generation(), ci, false) {
                     out.reclaimed += 1;
                     out.credited += charge;
+                    if reusable {
+                        chunk_dead.push(ptr);
+                    }
                 }
             }
         });
+        if cur_ci != usize::MAX {
+            self.flush_chunk_holes(cur_ci, &chunk_dead);
+        }
         out
     }
 

@@ -37,7 +37,7 @@ fn module_with_single_instr(name: &str, instr: Instruction) -> Module {
         reg_types: Box::new([]),
         block_index: HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     });
 
     Module::new(z42_zpkg::image::ModuleData {

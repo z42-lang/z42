@@ -42,7 +42,7 @@ fn make_func(
         reg_types: reg_types.to_vec().into_boxed_slice(),
         block_index,
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 

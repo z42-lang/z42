@@ -70,7 +70,7 @@ fn test_function(name: &str) -> crate::metadata::Function {
         reg_types: Box::new([]),
         block_index: Default::default(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 
@@ -162,10 +162,10 @@ fn cabi_profiler_samples_call_stack_and_flushes_folded_and_trace() {
 
     let backend = super::profiler_abi::create_for_test(api, 1000, true).unwrap();
     let ctx = VmContext::new();
-    let mut main = test_function("Main");
-    main.frame_meta = Some((Arc::from("Main"), Arc::from("t.z42")));
-    let mut work = test_function("Work");
-    work.frame_meta = Some((Arc::from("Work"), Arc::from("t.z42")));
+    let main = test_function("Main");
+    let _ = main.frame_meta.set((Arc::from("Main"), Arc::from("t.z42")));
+    let work = test_function("Work");
+    let _ = work.frame_meta.set((Arc::from("Work"), Arc::from("t.z42")));
     let regs = Vec::new();
     crate::exec::push_frame(&ctx, VmFrame::new(&main, &regs));
     crate::exec::push_frame(&ctx, VmFrame::new(&work, &regs));

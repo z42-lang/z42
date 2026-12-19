@@ -40,7 +40,7 @@ fn func(name: &str, params: usize, regs: &[IrType], blocks: Vec<BasicBlock>) -> 
         reg_types: regs.into(),
         block_index,
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 
@@ -638,7 +638,7 @@ fn vcall_ic_forward_to_suspending_builtin_preserves_caller_continuation_frame() 
         reg_types: Box::new([IrType::Unknown, IrType::Unknown]),
         block_index: Default::default(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     };
     wait_def.prepare();
 

@@ -518,7 +518,7 @@ fn function(
         reg_types: Box::new([]),
         block_index: Default::default(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 

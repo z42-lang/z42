@@ -33,7 +33,7 @@ fn const_str_fn(name: &str, idx: u32) -> Function {
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 

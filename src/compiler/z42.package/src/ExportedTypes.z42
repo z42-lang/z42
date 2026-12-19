@@ -84,6 +84,8 @@ public sealed class ExportedFieldZ {
     // **缺席 = 不强制**（不是「保证非空」）⇒ 旧包落成 false 恰好正确，无需完备性标记。
     public bool   IsNullable;
     public bool   IsAsyncDelegate;
+    // 推断可挂起的委托允许直接调用，显式 async 委托要求调用点消费。
+    public bool   IsInferredAsyncDelegate;
     public bool   IsReadonly;
     // 投影的祖先字段和内联联合有独立的绑定类型与存储名。
     public string StorageTypeName;

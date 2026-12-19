@@ -35,7 +35,7 @@ fn func(name: &str, instructions: Vec<Instruction>, ret: u32) -> Function {
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 
@@ -1031,7 +1031,7 @@ fn branchless_triangle_select_and_cond_add_match_both_engines() {
             ]),
             block_index,
             branch_targets: Vec::new(),
-            frame_meta: None,
+            frame_meta: std::sync::OnceLock::new(),
         };
         both_engines(
             &module_of(&[], vec![crate::metadata::Function::new(f)]),
@@ -1089,7 +1089,7 @@ fn branchless_triangle_select_and_cond_add_match_both_engines() {
             reg_types: Box::new([IrType::I32, IrType::I32, IrType::I32, IrType::Bool]),
             block_index,
             branch_targets: Vec::new(),
-            frame_meta: None,
+            frame_meta: std::sync::OnceLock::new(),
         };
         both_engines(
             &module_of(&[], vec![crate::metadata::Function::new(f)]),
@@ -1196,7 +1196,7 @@ fn diamond_if_conversion_matches_baseline_across_binary_search_same_dst_and_null
         ]),
         block_index: bs_block_index,
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     };
     let bs_mod = module_of(&[], vec![crate::metadata::Function::new(bs_fn)]);
     let sorted = [-20i64, -5, 0, 3, 3, 9, 17, 42];
@@ -1294,7 +1294,7 @@ fn diamond_if_conversion_matches_baseline_across_binary_search_same_dst_and_null
             ]),
             block_index,
             branch_targets: Vec::new(),
-            frame_meta: None,
+            frame_meta: std::sync::OnceLock::new(),
         };
         both_engines(
             &module_of(&[], vec![crate::metadata::Function::new(f)]),
@@ -1367,7 +1367,7 @@ fn diamond_if_conversion_matches_baseline_across_binary_search_same_dst_and_null
         ]),
         block_index: guard_block_index,
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     };
     let guard_mod = module_of(&[], vec![crate::metadata::Function::new(guard_fn)]);
     let vm = VmContext::new();

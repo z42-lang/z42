@@ -22,7 +22,7 @@ fn blank_fn(param_count: usize, is_static: bool, blocks: Vec<BasicBlock>) -> IrF
         reg_types: Box::new([]),
         block_index: Default::default(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     };
     f.prepare();
     f

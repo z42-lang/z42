@@ -38,7 +38,7 @@ fn func(name: &str, params: usize, instructions: Vec<Instruction>, terminator: T
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 

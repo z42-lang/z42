@@ -39,7 +39,7 @@ fn func(name: &str, instructions: Vec<Instruction>, terminator: Terminator) -> F
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 
@@ -679,7 +679,7 @@ fn add_consts_fn(name: &str, a: i64, b: i64) -> Function {
         ]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 
@@ -793,7 +793,7 @@ fn async_function_keeps_baseline_plan_after_jit_compile() {
         reg_types: Box::new([crate::zpkg::IrType::I64, crate::zpkg::IrType::I64]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     });
     let module = module_of(vec![async_fn]);
     let vm = VmContext::new();

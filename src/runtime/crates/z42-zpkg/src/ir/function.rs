@@ -111,26 +111,24 @@ pub struct Function {
     /// Not serialized; populated by `loader::build_block_indices`. Empty ⇒
     /// runtime falls back to `block_index` (hand-built test functions).
     pub branch_targets: Vec<BranchTargets>,
-    /// perf-frame-name-precompute: the stack-frame display name (`"Fn(params)"`)
-    /// + source file as `Arc<str>`, precomputed once at load (like
-    /// `branch_targets`), so building a stack trace clones them instead of
-    /// formatting. `None` for hand-built test functions the loader never
-    /// post-processes → [`Function::frame_name_file`] formats on the fly.
-    pub frame_meta: Option<(std::sync::Arc<str>, std::sync::Arc<str>)>,
+    /// Lazily-computed stack-frame display name (`"Fn(params)"`) + source file
+    /// as `Arc<str>`. Computed on first [`Function::frame_name_file`] call so
+    /// loaded functions that never appear in a stack trace allocate nothing.
+    pub frame_meta: std::sync::OnceLock<(std::sync::Arc<str>, std::sync::Arc<str>)>,
 }
 
 impl Function {
-    /// Returns true when derived control-flow indices and frame metadata are populated.
+    /// Returns true when derived control-flow indices are populated.
     #[inline]
     pub fn is_prepared(&self) -> bool {
-        self.frame_meta.is_some()
-            && self.branch_targets.len() == self.blocks.len()
+        self.branch_targets.len() == self.blocks.len()
             && (self.blocks.is_empty()
                 || self.exception_table().is_empty()
                 || !self.block_index.is_empty())
+            && self.max_reg != 0
     }
 
-    /// Derive control-flow indices and frame metadata before sharing a definition.
+    /// Derive control-flow indices before sharing a definition.
     pub fn prepare(&mut self) {
         let has_precomputed_targets = !self.blocks.is_empty()
             && self.branch_targets.len() == self.blocks.len();
@@ -155,7 +153,6 @@ impl Function {
                 _ => BranchTargets::NoBranch,
             }).collect();
         }
-        self.frame_meta = Some((Arc::from(format_frame_name(self)), Arc::from(frame_file(self))));
         if self.max_reg == 0 {
             self.max_reg = self.reg_file_len();
         }
@@ -224,13 +221,13 @@ impl Function {
     }
 
     /// The (display name, file) pair a stack trace shows for this function:
-    /// the load-time precomputed `frame_meta`, or — for a hand-built function
-    /// the loader never post-processed — [`format_frame_name`] / [`frame_file`].
+    /// lazily computed on first access via [`format_frame_name`] / [`frame_file`]
+    /// and cached in `frame_meta`.
     pub fn frame_name_file(&self) -> (Arc<str>, Arc<str>) {
-        match &self.frame_meta {
-            Some((name, file)) => (name.clone(), file.clone()),
-            None => (Arc::from(format_frame_name(self)), Arc::from(frame_file(self))),
-        }
+        let (name, file) = self.frame_meta.get_or_init(|| {
+            (Arc::from(format_frame_name(self)), Arc::from(frame_file(self)))
+        });
+        (name.clone(), file.clone())
     }
 
     // ── add-offline-symbolication: code-offset ↔ (block, instr) mapping ────────

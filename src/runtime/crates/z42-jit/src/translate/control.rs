@@ -80,3 +80,37 @@ pub(super) fn emit_safepoint_check_to(
     builder.ins().call(hr_slow, &[frame_val, ctx_val]);
     builder.ins().jump(target_blk, &[]);
 }
+
+/// Batched back-edge safepoint poll for pure single-block BCE loops (no calls/allocs/throws).
+/// Checks `[ctx + safepoint_skip]` once every 64 iterations and decrements by 64 so the
+/// effective polling cadence matches `Z42_SAFEPOINT_THROTTLE` while eliminating the
+/// per-iteration store-to-load forwarding loop-carried dependency on `safepoint_skip`.
+pub(super) fn emit_bce_safepoint_check_to(
+    builder: &mut FunctionBuilder,
+    layout: &VmLayout,
+    ctx_val: cranelift_codegen::ir::Value,
+    frame_val: cranelift_codegen::ir::Value,
+    hr_slow: cranelift_codegen::ir::FuncRef,
+    target_blk: cranelift_codegen::ir::Block,
+    idx_val: cranelift_codegen::ir::Value,
+) {
+    let low = builder.ins().band_imm_u(idx_val, 63);
+    let hit = builder.ins().icmp_imm_u(IntCC::Equal, low, 0);
+    let poll_blk = builder.create_block();
+    builder.set_cold_block(poll_blk);
+    builder.ins().brif(hit, poll_blk, &[], target_blk, &[]);
+
+    builder.switch_to_block(poll_blk);
+    let flags = MemFlagsData::trusted();
+    let skip_off = layout.vm_safepoint_skip_offset;
+    let prev = builder.ins().load(types::I32, flags, ctx_val, skip_off);
+    let newv = builder.ins().iadd_imm_s(prev, -64);
+    builder.ins().store(flags, newv, ctx_val, skip_off);
+    let cond = builder.ins().icmp_imm_s(IntCC::UnsignedGreaterThan, prev, 64);
+    let slow_blk = builder.create_block();
+    builder.set_cold_block(slow_blk);
+    builder.ins().brif(cond, target_blk, &[], slow_blk, &[]);
+    builder.switch_to_block(slow_blk);
+    builder.ins().call(hr_slow, &[frame_val, ctx_val]);
+    builder.ins().jump(target_blk, &[]);
+}

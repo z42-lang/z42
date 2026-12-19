@@ -566,7 +566,13 @@ private static string _fqTrimTypeArgs(string fq) {
             ExportedFieldZ fd = cl.Fields[i];
             if (!ct.Fields.ContainsKey(fd.Name)) {
                 Z42Type ft = ImportedSymbolLoader._resolve(r, fd.TypeName, tps, tpc);
-                if (fd.IsAsyncDelegate && (ft is Z42FuncType)) { ft = Z42FuncType.AsAsync(ft as Z42FuncType); }
+                if (fd.IsAsyncDelegate && (ft is Z42FuncType)) {
+                    Z42FuncType original = ft as Z42FuncType;
+                    Z42FuncType sig = original.WithTypes(original.ParamTypes, original.ParamCount, original.Ret);
+                    sig.IsAsync = true;
+                    sig.IsInferredAsync = fd.IsInferredAsyncDelegate;
+                    ft = sig;
+                }
                 FieldSymbol fsym = new FieldSymbol(fd.Name, fd.Visibility, ft, fd.IsStatic, ct.Name());
                 if (fd.StorageTypeName != null && IrUnionSignature.IsStorageName(fd.StorageTypeName)) {
                     fsym.RequiredUnionType = ft is Z42ArrayType

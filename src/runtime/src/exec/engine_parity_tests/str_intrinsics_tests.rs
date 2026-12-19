@@ -50,7 +50,7 @@ fn func(name: &str, params: usize, regs: &[IrType], instr: Instruction, ret: u32
         reg_types: regs.into(),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 

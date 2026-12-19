@@ -34,7 +34,7 @@ fn f(param_count: usize, min_arg: u16, params_from: u8, method_flags: u8) -> Fun
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 

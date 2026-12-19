@@ -667,107 +667,114 @@ fn region_with_pooled_chunks() -> VarRegion {
 /// `purge_blocks` directly, because `reclaim_dead_var_chunks` may compact straight afterwards
 /// when (as in a synthetic fill-and-kill) *everything* went stale at once.
 ///
-/// This is the assertion that fails if someone "fixes" the missing purge by putting the
-/// `retain` back — which would silently restore 142.5 ms of pause on `z42c.semantics`.
+/// 100%-dead chunks skip hole-bitmap allocation completely during sweep and reset cleanly on
+/// reclaim / bump reset.
 #[test]
-fn reclaim_does_not_scan_the_free_lists() {
+fn reclaim_clears_chunk_hole_bitmaps_in_place() {
     let mut r = VarRegion::new();
     for _ in 0..384 {
         r.alloc(1024, BlockType::Str);
     }
-    r.sweep(MAJOR); // nothing marked → every block dies, every slot enters a free list
-    let before: usize = r.free_lists.iter().map(|f| f.len()).sum();
-    assert!(before > 0);
-
+    r.sweep(MAJOR); // nothing marked → every chunk dies 100%
     let (pool, free) = r.partition_dead_chunks();
     assert!(!pool.is_empty(), "fully-dead bump chunks must be reclaimable");
     r.purge_blocks(&pool, &free);
 
-    let after: usize = r.free_lists.iter().map(|f| f.len()).sum();
-    assert_eq!(after, before, "purge_blocks must leave the free lists untouched");
-    // The companion assertion "the epoch list runs in lockstep with the slot list" is gone
-    // with `perf-merge-free-entry`: slot and epoch are one `FreeEntry`, so lockstep is
-    // structural rather than something a test has to watch.
+    for &ci in &pool {
+        assert_eq!(r.hole_count_per_chunk[ci], 0, "pooled chunk must have zero hole bits");
+        assert_eq!(r.hole_class_mask[ci], 0, "pooled chunk must clear hole class mask");
+        assert_eq!(r.hwm[ci], 0, "pooled chunk must reset hwm");
+    }
 }
 
-/// Pooling records, exactly, how many entries it staled — that count is what bounds the
-/// scheme's waste, so an off-by-anything would either compact constantly or never. It is also
-/// tracked **per size class**, which is what lets the threshold be tight.
+/// Queue membership stays duplicate-free even when a pooled chunk is lazily left in
+/// `hole_chunks[sc]` and later reused.
 #[test]
-fn pooling_records_the_entries_it_staled() {
+fn hole_queue_membership_is_duplicate_free_across_pooling() {
     let mut r = VarRegion::new();
     for _ in 0..384 {
         r.alloc(1024, BlockType::Str);
     }
     r.sweep(MAJOR);
     let (pool, free) = r.partition_dead_chunks();
-    let expected: usize = pool.iter().map(|&ci| r.blocks_per_chunk[ci] as usize).sum();
-    assert!(expected > 0);
-    let before: usize = r.free_lists.iter().map(|f| f.len()).sum();
-
     r.purge_blocks(&pool, &free);
-    assert_eq!(r.stale_free, expected, "pooling must account for every entry it staled");
-    assert_eq!(r.stale_per_class.iter().sum::<usize>(), expected,
-        "the per-class split must add back up to the total");
-
-    // A compaction drops exactly those — no more, no less. (`pool_epoch` is bumped by
-    // `reclaim_dead_var_chunks`; do it here since this test drives the steps by hand.)
     for &ci in &pool {
         r.pool_epoch[ci] = r.pool_epoch[ci].wrapping_add(1);
     }
-    r.compact_free_lists();
-    let after: usize = r.free_lists.iter().map(|f| f.len()).sum();
-    assert_eq!(after, before - expected, "compaction must drop exactly the staled entries");
-    assert_eq!(r.stale_free, 0, "a compaction resets the stale count");
-    assert_eq!(r.stale_per_class.iter().sum::<usize>(), 0);
+    let sc = chunk::payload_class(1024) as usize;
+    let mut seen = std::collections::HashSet::new();
+    for &ci in &r.hole_chunks[sc] {
+        assert!(seen.insert(ci), "duplicate chunk {ci} in hole_chunks[{sc}]");
+    }
+    // Popping skips pooled chunks (only the unpooled ambient bump chunk may yield slots)
+    // and clears `hole_class_queued` once drained.
+    let pooled: std::collections::HashSet<_> = pool.iter().copied().collect();
+    while let Some((ptr, ci)) = r.pop_hole_slot(sc as u8) {
+        assert!(!pooled.contains(&ci), "pooled chunk {ci} yielded a hole slot {ptr:?}");
+    }
+    assert!(r.hole_chunks[sc].is_empty());
+    assert!(r.hole_class_queued.iter().all(|&m| m & (1u128 << sc) == 0));
 }
 
-/// …and the guard that makes that safe: a stale entry is never handed back out. A pooled chunk
-/// is re-bumped from offset 0, so handing one out would alias a live block — the same hazard
-/// `reclaimed_chunk_purges_young_list` guards on the other list.
+/// A pooled chunk's cleared holes are never handed back out to alias a freshly bumped block.
 #[test]
-fn a_stale_free_entry_is_never_handed_out() {
+fn a_pooled_chunks_holes_are_never_handed_out() {
     let mut r = region_with_pooled_chunks();
-    let stale: std::collections::HashSet<_> = r.free_lists.iter().flatten()
-        .map(|e| r.chunks[e.slot.chunk()].base.as_ptr() as usize + e.slot.offset())
-        .collect();
-    assert!(!stale.is_empty());
-
-    // Allocate the same class hard enough to drain the (entirely stale) list and re-bump the
-    // pooled chunks underneath it.
     let mut handed = Vec::new();
     for _ in 0..384 {
         let h = r.alloc(1024, BlockType::Str);
         handed.push(h.header_ptr().as_ptr() as usize);
     }
 
-    // Nothing came back twice — the real failure mode is two live blocks at one address.
     let distinct: std::collections::HashSet<_> = handed.iter().copied().collect();
     assert_eq!(distinct.len(), handed.len(), "an address was handed out twice");
-    // And every block the region thinks is live really is.
     let mut alive = 0;
     r.iterate_alive(|_, _| alive += 1);
     assert_eq!(alive, handed.len(), "live count disagrees with what alloc handed out");
 }
 
-/// The bound on the lazy scheme: stale entries cannot pile up forever. A cold size class has
-/// no pops to discover its stale entries, so reclaim compacts once they outnumber the live
-/// ones.
+/// Repeated fill-and-kill rounds never accumulate per-slot hole metadata.
 #[test]
-fn stale_entries_are_compacted_rather_than_accumulating() {
+fn hole_metadata_stays_bounded_across_reclaim_rounds() {
     let mut r = VarRegion::new();
-    // Two rounds of fill-and-kill: the second reclaim sees a free list that is entirely stale.
-    for round in 0..2 {
+    for round in 0..4 {
         for _ in 0..384 {
             r.alloc(1024, BlockType::Str);
         }
         r.sweep(MAJOR);
         r.reclaim_dead_var_chunks();
-        let entries: usize = r.free_lists.iter().map(|f| f.len()).sum();
-        assert!(entries <= 384 * 2,
-            "round {round}: stale entries must be compacted, not accumulated (got {entries})");
+        let hole_bits_sum: u32 = r.hole_count_per_chunk.iter().sum();
+        let queued: usize = r.hole_chunks.iter().map(|q| q.len()).sum();
+        assert!(
+            queued <= r.chunks.len(),
+            "round {round}: hole_chunks must hold at most one entry per chunk/class (got {queued})"
+        );
+        assert!(
+            hole_bits_sum <= 384,
+            "round {round}: dead holes from pooled chunks must be cleared (got {hole_bits_sum})"
+        );
     }
-    assert_eq!(r.stale_free, 0, "a compaction resets the stale count");
+}
+
+#[test]
+fn release_empty_hole_queues_drops_unused_buffers() {
+    let mut r = VarRegion::new();
+    let anchor = r.alloc(1024, BlockType::Str);
+    for _ in 0..64 {
+        r.alloc(1024, BlockType::Str);
+    }
+    // Keep one block alive so the chunk stays partially live and populates `hole_bits`/`hole_chunks`.
+    unsafe { anchor.header_ptr().as_ref() }.mark(MAJOR);
+    r.sweep(MAJOR);
+    let sc = chunk::payload_class(1024) as usize;
+    assert!(!r.hole_chunks[sc].is_empty());
+    assert!(r.hole_count_per_chunk.iter().sum::<u32>() > 0);
+    while r.pop_hole_slot(sc as u8).is_some() {}
+    assert!(r.hole_chunks[sc].is_empty());
+    assert!(r.hole_count_per_chunk.iter().all(|&n| n == 0));
+    assert!(r.release_empty_hole_queues());
+    assert!(r.hole_chunks.iter().all(|q| q.capacity() == 0));
+    assert!(r.hole_bits.iter().all(|b| b.is_empty()));
 }
 
 // ---------------------------------------------------------------------------------------
@@ -805,7 +812,8 @@ fn dead_oversized_chunk_is_freed_and_its_slot_reused() {
     // waiting for the next sweep / minor / alloc.
     assert!(r.tracked_blocks_for_test().is_empty(), "a walk still reaches freed memory");
     assert!(r.young_blocks_for_test().is_empty(), "the young set still points into freed memory");
-    assert!(r.free_lists.iter().all(|fl| fl.is_empty()));
+    assert!(r.hole_chunks.iter().all(|q| q.is_empty()));
+    assert!(r.hole_count_per_chunk.iter().all(|&n| n == 0));
 
     // The tombstoned slot is reused rather than leaked.
     r.alloc(OVERSIZED_PAYLOAD, BlockType::Str);
@@ -1005,35 +1013,8 @@ fn the_per_chunk_census_matches_a_full_scan() {
 }
 
 // ---------------------------------------------------------------------------------------
-// perf-free-slot-encoding : a free-list entry names its slot as
-// `(chunk index, in-chunk offset)` instead of pointing at it, so the staleness test never
-// dereferences a block header.
+// Chunk-local hole bitmap reuse: a tombstoned slot comes back at its own address.
 // ---------------------------------------------------------------------------------------
-
-/// The encoding is only allowed to exist because it is lossless: `pop_free_slot` rebuilds the
-/// header pointer from it, and an off-by-anything would hand out a slot straddling two blocks.
-/// Covers both ends of every field — the widest offset a bump chunk can hold and the widest
-/// chunk index the four bytes can name.
-#[test]
-fn a_free_slot_round_trips_every_position_it_can_name() {
-    let widest_off = chunk::CHUNK_BYTES - 8;
-    for &ci in &[0usize, 1, 4095, chunk::FREE_MAX_CHUNK] {
-        for &off in &[0usize, 8, 1024, widest_off] {
-            let slot = chunk::FreeSlot::pack(ci, off).expect("in range");
-            assert_eq!(slot.chunk(), ci, "chunk index survives packing (off {off})");
-            assert_eq!(slot.offset(), off, "offset survives packing (chunk {ci})");
-        }
-    }
-}
-
-/// Past the representable chunk range the entry is **dropped**, not truncated: a truncated one
-/// would name a different chunk and let `pop` hand out a live block's memory. Losing it costs
-/// one slot reuse — the space still comes back when the chunk itself dies.
-#[test]
-fn a_free_slot_is_refused_rather_than_truncated_out_of_range() {
-    assert!(chunk::FreeSlot::pack(chunk::FREE_MAX_CHUNK + 1, 0).is_none());
-    assert!(chunk::FreeSlot::pack(usize::MAX, 0).is_none());
-}
 
 /// The end-to-end property the encoding has to preserve: a tombstoned slot comes back out of
 /// its free list at **its own address**. Before the encoding the entry was that address; now it

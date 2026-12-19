@@ -28,7 +28,7 @@ fn with_call_tokens(tokens: &[u32]) -> Function {
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     });
     let _ = f.resolved.set(ResolvedTokens {
         method_tokens: tokens.iter().map(|&t| AtomicU32::new(t)).collect(),

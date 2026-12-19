@@ -9,7 +9,7 @@ fn line(block: u32, instr: u32, line: u32, column: u32, file: Option<&str>) -> L
     LineEntry { block, instr, line, column, file: file.map(str::to_string) }
 }
 
-/// A hand-built function (no loader post-processing → `frame_meta: None`)
+/// A hand-built function (no loader post-processing → `frame_meta: std::sync::OnceLock::new()`)
 /// with the given parameter types and line table. Shared with other tests
 /// that need a function for a `VmFrame` to point at.
 pub(crate) fn test_function(name: &str, param_types: &[&str], line_table: Vec<LineEntry>) -> Function {
@@ -33,7 +33,7 @@ pub(crate) fn test_function(name: &str, param_types: &[&str], line_table: Vec<Li
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 
@@ -81,10 +81,10 @@ fn snapshot_of_stripped_frame_keeps_offset() {
 
 #[test]
 fn snapshot_prefers_precomputed_frame_meta() {
-    let mut func = test_function("Foo", &["int"], vec![line(0, 0, 3, 5, Some("f.z42"))]);
-    func.frame_meta = Some(("Foo(int)".into(), "f.z42".into()));
+    let func = test_function("Foo", &["int"], vec![line(0, 0, 3, 5, Some("f.z42"))]);
+    assert!(func.frame_meta.set(("Foo(int)".into(), "f.z42".into())).is_ok());
     let (name, file) = func.frame_name_file();
-    assert!(std::sync::Arc::ptr_eq(&name, &func.frame_meta.as_ref().unwrap().0));
+    assert!(std::sync::Arc::ptr_eq(&name, &func.frame_meta.get().unwrap().0));
     assert_eq!((&*name, &*file), ("Foo(int)", "f.z42"));
 }
 

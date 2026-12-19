@@ -14,11 +14,11 @@ on:
   schedule:
     - cron: '0 16 * * *'
 
-# main push is admitted per commit so the planner can retain equivalent asset runs.
-# xtask cancels older main runs only when their assets are superseded.
+# Let one main build finish and coalesce pending pushes before they need a runner.
+# main-scope includes changes from pushes replaced while pending.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   # 规划器输出重 job 开关；schedule / dispatch 使用完整验证策略。

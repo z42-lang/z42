@@ -308,7 +308,7 @@ fn ctx_with_fns(names: &[&str]) -> std::pin::Pin<Box<VmContext>> {
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })).collect();
     let func_index = names.iter().enumerate().map(|(i, n)| (n.to_string(), i)).collect();
     VmContext::with_module(Module::new(crate::zpkg::image::ModuleData {
