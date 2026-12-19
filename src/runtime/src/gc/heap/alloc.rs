@@ -449,25 +449,35 @@ impl crate::gc::Heap {
         value
     }
 
-    /// unify-gc-heap PR-4: allocate an immutable UTF-8 string into the variable-length
-    /// GC region (`region_var`, `BlockType::Str`) and return a thin [`Str`] handle
-    /// (`{GcBlockHeader, inline UTF-8 bytes}`, one alloc). Mirrors `alloc_closure_in_region`'s
-    /// record + auto-collect tail. No drop-glue / OOM-refund: a `Str` block is a POD leaf
-    /// (`var_drop_glue` already treats `BlockType::Str` as nothing-to-drop). Exposed via the
-    /// `Heap` trait (`alloc_str`) so ambient-heap callers (`Str::new`) reach it.
-    pub(super) fn try_alloc_str_in_region(&self, s: &str) -> Option<crate::object::Str> {
-        if s.len() > u32::MAX as usize {
+    /// Region-allocate a `BlockType::Str` block of `total` bytes and initialize its UTF-8 payload
+    /// in place before publication.
+    ///
+    /// When `known_ascii` is `Some(true)` / `Some(false)`, the ASCII header bit is set or left
+    /// clear without rescanning; when `None`, the initialized bytes are scanned with `is_ascii()`.
+    ///
+    /// # Safety
+    /// `init` must leave valid UTF-8 across the entire `total`-byte slice (the payload starts
+    /// zeroed before `init` runs).
+    pub(super) unsafe fn try_alloc_str_with_in_region(
+        &self,
+        total: usize,
+        known_ascii: Option<bool>,
+        init: impl FnOnce(&mut [u8]),
+    ) -> Option<crate::object::Str> {
+        if total > u32::MAX as usize {
             return None;
         }
-        let (vref, fast) = self.acquire_var_block(s.len(), BlockType::Str);
-        // SAFETY: fresh block sized for exactly `s.len()` bytes; write the UTF-8 bytes
-        // into the zeroed payload before any read.
-        unsafe {
-            std::ptr::copy_nonoverlapping(s.as_ptr(), vref.payload_as_ptr::<u8>(), s.len());
+        let (vref, fast) = self.acquire_var_block(total, BlockType::Str);
+        let is_ascii = unsafe {
+            let dst = std::slice::from_raw_parts_mut(vref.payload_as_ptr::<u8>(), total);
+            init(dst);
+            known_ascii.unwrap_or_else(|| dst.is_ascii())
+        };
+        if is_ascii {
+            vref.set_ascii_str();
         }
-        if s.is_ascii() { vref.set_ascii_str(); }
         vref.publish();
-        let size = GcBlockHeader::DATA_OFFSET + s.len();
+        let size = GcBlockHeader::DATA_OFFSET + total;
         if fast {
             self.record_alloc_fast(|| AllocKind::Object { class: "<string>".to_string() }, size);
         } else {
@@ -475,6 +485,14 @@ impl crate::gc::Heap {
             self.maybe_auto_collect();
         }
         Some(crate::object::Str::from_var_ref(vref))
+    }
+
+    pub(super) fn try_alloc_str_in_region(&self, s: &str) -> Option<crate::object::Str> {
+        unsafe {
+            self.try_alloc_str_with_in_region(s.len(), None, |dst| {
+                dst.copy_from_slice(s.as_bytes());
+            })
+        }
     }
 
     pub(super) fn alloc_str_in_region(&self, s: &str) -> crate::object::Str {
@@ -487,27 +505,12 @@ impl crate::gc::Heap {
     /// combined byte length exceeds `u32::MAX`.
     pub(super) fn try_alloc_str_concat2_in_region(&self, a: &str, b: &str) -> Option<crate::object::Str> {
         let total = a.len().checked_add(b.len())?;
-        if total > u32::MAX as usize {
-            return None;
-        }
-        let (vref, fast) = self.acquire_var_block(total, BlockType::Str);
-        // SAFETY: fresh block sized for exactly `total` bytes; write `a` then `b`
-        // into the zeroed payload before any read. Both segments are valid UTF-8.
         unsafe {
-            let dst = vref.payload_as_ptr::<u8>();
-            std::ptr::copy_nonoverlapping(a.as_ptr(), dst, a.len());
-            std::ptr::copy_nonoverlapping(b.as_ptr(), dst.add(a.len()), b.len());
+            self.try_alloc_str_with_in_region(total, None, |dst| {
+                dst[..a.len()].copy_from_slice(a.as_bytes());
+                dst[a.len()..].copy_from_slice(b.as_bytes());
+            })
         }
-        if a.is_ascii() && b.is_ascii() { vref.set_ascii_str(); }
-        vref.publish();
-        let size = GcBlockHeader::DATA_OFFSET + total;
-        if fast {
-            self.record_alloc_fast(|| AllocKind::Object { class: "<string>".to_string() }, size);
-        } else {
-            self.record_alloc(&Value::Null, || AllocKind::Object { class: "<string>".to_string() }, size);
-            self.maybe_auto_collect();
-        }
-        Some(crate::object::Str::from_var_ref(vref))
     }
 
     pub(super) fn alloc_str_concat2_in_region(&self, a: &str, b: &str) -> crate::object::Str {

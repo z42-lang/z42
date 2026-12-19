@@ -161,6 +161,24 @@ impl Str {
         self.block.memo_str_hash(h)
     }
 
+    /// 31-bit FNV-1a hash of the UTF-8 bytes, memoized in the GC block header after the first
+    /// non-zero computation. Shared by `Std.String.GetHashCode` and value-struct `boxed_hash`.
+    #[inline]
+    pub fn hash_code(&self) -> i64 {
+        if let Some(h) = self.memoized_hash_code() {
+            return h;
+        }
+        let mut hash: u32 = 2_166_136_261;
+        for &byte in self.as_bytes() {
+            hash = (hash ^ u32::from(byte)).wrapping_mul(16_777_619);
+        }
+        let h = hash & 0x7fff_ffff;
+        if h != 0 {
+            self.memoize_hash_code(h);
+        }
+        h as i64
+    }
+
     /// Byte length in bytes (O(1) — the block header's `size`).
     #[inline]
     pub fn len(&self) -> usize {

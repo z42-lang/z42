@@ -33,8 +33,7 @@ fn box_scalar_bits(ctx: &VmContext, class: &str, bytes: [u8; 8]) -> Result<Value
     } else {
         int_wrapper_scalar_spec(&td.name).unwrap_or((8, true))
     };
-    let struct_bytes: Box<[u8]> = bytes[..width].to_vec().into_boxed_slice();
-    match ctx.heap().alloc_boxed_prim(td, struct_bytes) {
+    match ctx.heap().alloc_boxed_prim(td, &bytes[..width]) {
         Value::Object(gc) => Ok(Value::BoxedStruct(gc)),
         other => Ok(other), // Null under strict-OOM refusal
     }

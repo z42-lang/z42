@@ -97,7 +97,10 @@ fn hash_refs(mut h: u32, refs: &[Value]) -> i64 {
             Value::F64(f) => hash_bytes(FNV_OFFSET, &(if f == 0.0 { 0 } else { f.to_bits() }).to_le_bytes()),
             Value::Bool(b) => u32::from(b),
             Value::Char(c) => c as u32,
-            Value::Str(s) => hash_bytes(FNV_OFFSET, s.as_bytes()),
+            // `FNV_PRIME` is odd, so bit 31 of `rh` never influences bits 0..30 across modular
+            // multiplications and is masked out by the final `& 0x7fff_ffff`; reusing the
+            // memoized 31-bit FNV-1a hash is bit-for-bit identical while avoiding O(len) rescans.
+            Value::Str(s) => s.hash_code() as u32,
             Value::Object(gc) if gc.type_desc().is_zero_payload_struct() => 0,
             Value::Object(gc) => gc.var_ref().identity_hash() as u32,
             Value::Array(gc) => gc.var_ref().identity_hash() as u32,

@@ -36,7 +36,7 @@ fn obj_of(v: &Value) -> ObjRef {
 
 /// An object whose field area is exactly `n` bytes (the boxed-primitive shape).
 fn sized(heap: &Heap, n: usize) -> ObjRef {
-    obj_of(&heap.alloc_boxed_prim(dummy_type_desc("Sized"), vec![0u8; n].into_boxed_slice()))
+    obj_of(&heap.alloc_boxed_prim(dummy_type_desc("Sized"), &vec![0u8; n]))
 }
 
 #[test]

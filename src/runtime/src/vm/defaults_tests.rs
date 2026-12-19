@@ -106,7 +106,7 @@ fn protocol_type(name: &str) -> Arc<TypeDesc> {
 
 fn protocol_box(ctx: &VmContext, name: &str) -> Value {
     let Value::Object(obj) = ctx.heap().alloc_boxed_prim(
-        protocol_type(name), 42i64.to_le_bytes().to_vec().into_boxed_slice(),
+        protocol_type(name), &42i64.to_le_bytes(),
     ) else { panic!("expected allocated object") };
     Value::BoxedStruct(obj)
 }

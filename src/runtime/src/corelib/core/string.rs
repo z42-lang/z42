@@ -121,18 +121,20 @@ pub(crate) mod typed {
     }
 
     #[builtin(name = "__str_from_utf8")]
-    pub(crate) fn from_utf8(source: crate::object::ArrRef, offset: i64, count: i64) -> Result<String, BuiltinError> {
-        super::str_from_utf8(source, offset, count)
+    pub(crate) fn from_utf8(
+        ctx: &VmContext, source: crate::object::ArrRef, offset: i64, count: i64,
+    ) -> Result<Str, BuiltinError> {
+        super::str_from_utf8(ctx, source, offset, count)
     }
 
     #[builtin(name = "__str_substring", this = "Substring")]
     pub(crate) fn substring(
-        s: &Str, start: i64, len: i64,
-    ) -> Result<String, BuiltinError> { super::str_substring(s, start, len) }
+        ctx: &VmContext, s: &Str, start: i64, len: i64,
+    ) -> Result<Str, BuiltinError> { super::str_substring(ctx, s, start, len) }
 
     /// `ConcatParts(parts, count)` — 单分配拼接(StringBuilder.ToString / Join 的地板)。
     #[builtin(name = "__str_concat_parts")]
-    pub(crate) fn concat_parts(ctx: &VmContext, parts: &crate::object::Value, count: i64) -> Result<String, BuiltinError> {
+    pub(crate) fn concat_parts(ctx: &VmContext, parts: &crate::object::Value, count: i64) -> Result<Str, BuiltinError> {
         super::str_concat_parts(ctx, parts, count)
     }
 
@@ -141,39 +143,55 @@ pub(crate) mod typed {
         super::str_concat_parts_utf8(ctx, &parts, count)
     }
 
-    /// replace-fastpath：单字符 → 单字符的整体替换。零命中时**原样返回**（Arc clone，零分配零拷贝）；
-    /// 命中才构建新串。z42 侧 `String.Replace` 的单字符分支唯一消费（消除 POSIX 路径
-    /// `Replace("\\","/")` 每调一次物化整串的 4.3% jobs1 热点）。
+    /// replace-fastpath：单字符 → 单字符的整体替换。零命中或同字符时原样返回原 `Str` 句柄
+    /// （零分配零拷贝）；命中时直接单次分配写入 GC `Str` 块，不经过中间 `String`。
     #[builtin(name = "__str_replace_char", pure)]
-    pub(crate) fn replace_char(s: &str, old: char, new: char) -> String {
-        if !s.contains(old) { return s.to_string(); }
-        s.replace(old, &new.to_string())
+    pub(crate) fn replace_char(
+        ctx: &VmContext, s: &Str, old: char, new: char,
+    ) -> Result<Str, BuiltinError> {
+        super::str_replace_char(ctx, s, old, new)
     }
 
-    /// native-str-indexof：`IndexOf(char)` —— Rust `find`，零物化。未命中 -1（标量下标）。
+    /// native-str-indexof：`IndexOf(char)` —— ASCII 串命中直接返回字节偏移（O(1)），非 ASCII 串计前导标量数。
     #[builtin(name = "__str_index_of_char", this = "_nativeIndexOfChar", pure)]
-    pub(crate) fn index_of_char(s: &str, c: char) -> i64 {
+    pub(crate) fn index_of_char(s: &Str, c: char) -> i64 {
+        if s.is_known_ascii() {
+            if !c.is_ascii() { return -1; }
+            return s.as_bytes().iter().position(|&b| b == c as u8).map_or(-1, |at| at as i64);
+        }
         match s.find(c) { Some(at) => s[..at].chars().count() as i64, None => -1 }
     }
 
-    /// `LastIndexOf(char)` —— Rust `rfind`。未命中 -1。
+    /// `LastIndexOf(char)` —— ASCII 串命中直接返回字节偏移（O(1)）。未命中 -1。
     #[builtin(name = "__str_last_index_of_char", this = "_nativeLastIndexOfChar", pure)]
-    pub(crate) fn last_index_of_char(s: &str, c: char) -> i64 {
+    pub(crate) fn last_index_of_char(s: &Str, c: char) -> i64 {
+        if s.is_known_ascii() {
+            if !c.is_ascii() { return -1; }
+            return s.as_bytes().iter().rposition(|&b| b == c as u8).map_or(-1, |at| at as i64);
+        }
         match s.rfind(c) { Some(at) => s[..at].chars().count() as i64, None => -1 }
     }
 
-    /// `IndexOf(string)` —— 空针 0、未命中 -1（标量下标）。Rust `find`，零物化。
+    /// `IndexOf(string)` —— 空针 0、未命中 -1（标量下标）；ASCII 串命中免二次 `chars().count()`。
     #[builtin(name = "__str_index_of", this = "_nativeIndexOf", pure)]
-    pub(crate) fn index_of(s: &str, needle: &str) -> i64 {
+    pub(crate) fn index_of(s: &Str, needle: &Str) -> i64 {
         if needle.is_empty() { return 0; }
-        match s.find(needle) { Some(at) => s[..at].chars().count() as i64, None => -1 }
+        if s.is_known_ascii() {
+            if !needle.is_known_ascii() && !needle.as_bytes().is_ascii() { return -1; }
+            return s.find(needle.as_str()).map_or(-1, |at| at as i64);
+        }
+        match s.find(needle.as_str()) { Some(at) => s[..at].chars().count() as i64, None => -1 }
     }
 
-    /// `LastIndexOf(string)` —— 空针 Length、未命中 -1（标量下标）。
+    /// `LastIndexOf(string)` —— 空针 Length、未命中 -1（标量下标）；ASCII 串命中免二次 `chars().count()`。
     #[builtin(name = "__str_last_index_of", this = "_nativeLastIndexOf", pure)]
-    pub(crate) fn last_index_of(s: &str, needle: &str) -> i64 {
-        if needle.is_empty() { return s.chars().count() as i64; }
-        match s.rfind(needle) { Some(at) => s[..at].chars().count() as i64, None => -1 }
+    pub(crate) fn last_index_of(s: &Str, needle: &Str) -> i64 {
+        if needle.is_empty() { return string::char_len(s) as i64; }
+        if s.is_known_ascii() {
+            if !needle.is_known_ascii() && !needle.as_bytes().is_ascii() { return -1; }
+            return s.rfind(needle.as_str()).map_or(-1, |at| at as i64);
+        }
+        match s.rfind(needle.as_str()) { Some(at) => s[..at].chars().count() as i64, None => -1 }
     }
 
     #[builtin(name = "__str_split", this = "Split")]
@@ -182,13 +200,13 @@ pub(crate) mod typed {
     }
 
     #[builtin(name = "__str_join")]
-    pub(crate) fn join(sep: &str, values: &crate::object::Value) -> Result<String, BuiltinError> {
-        super::str_join(sep, values)
+    pub(crate) fn join(ctx: &VmContext, sep: &Str, values: &crate::object::Value) -> Result<Str, BuiltinError> {
+        super::str_join(ctx, sep, values)
     }
 
     #[builtin(name = "__str_from_chars")]
-    pub(crate) fn from_chars(chars: &crate::object::Value) -> Result<String, BuiltinError> {
-        super::str_from_chars(chars)
+    pub(crate) fn from_chars(ctx: &VmContext, chars: &crate::object::Value) -> Result<Str, BuiltinError> {
+        super::str_from_chars(ctx, chars)
     }
 
     #[builtin(name = "__str_equals", this = "Equals", pure)]
@@ -202,37 +220,99 @@ pub(crate) mod typed {
 
 }
 
-/// `Std.String.Substring(start, length)` bulk path (perf-stdlib-hot-paths): character
-/// range → byte range via the per-string metadata cache, one slice copy into a new heap
-/// string. Bails on an out-of-range request (the script side checks first and reports
-/// its own message; this is the defensive floor).
-/// args: [this: str, start: int, length: int]
+/// `Std.String.Substring(start, length)` bulk path: character range → byte range via the
+/// per-string metadata cache, returning `*s` directly for full-range slices and otherwise
+/// writing straight into one fresh GC `Str` block (inheriting `is_known_ascii` in O(1)).
 pub(crate) fn str_substring(
-    s: &Str, start: i64, len: i64,
-) -> Result<String, BuiltinError> {
+    ctx: &VmContext, s: &Str, start: i64, len: i64,
+) -> Result<Str, BuiltinError> {
     let (start, len) = (start as usize, len as usize);
     match string::byte_range(s, start, len) {
-        Some((b0, b1)) => Ok(s[b0..b1].to_string()),
+        Some((0, b1)) if b1 == s.len() => Ok(*s),
+        Some((b0, b1)) => Ok(ctx.heap().alloc_str_known_ascii(&s[b0..b1], s.is_known_ascii())),
         // 与旧表同语义:越界 → ArgumentOutOfRangeException(此前 catchable
         // Std.Exception,文案不变)。
         None => Err(BuiltinError::ArgumentOutOfRange(format!(
             "__str_substring: range [{}, {}) out of bounds (length {})",
-            start, start + len, string::char_len(s)))),
+            start, start.wrapping_add(len), string::char_len(s)))),
     }
 }
 
+/// Single-allocation `Replace(char, char)`: returns `*s` untouched when `old` does not occur
+/// (or `old == new`), and otherwise fills a single exact-sized GC `Str` block in place.
+pub(crate) fn str_replace_char(
+    ctx: &VmContext, s: &Str, old: char, new: char,
+) -> Result<Str, BuiltinError> {
+    if old == new || (s.is_known_ascii() && !old.is_ascii()) {
+        return Ok(*s);
+    }
+    let overflow = || BuiltinError::Argument("__str_replace_char: UTF-8 length exceeds u32::MAX".into());
+    if old.is_ascii() {
+        let old_b = old as u8;
+        let Some(first) = s.as_bytes().iter().position(|&b| b == old_b) else {
+            return Ok(*s);
+        };
+        if new.is_ascii() {
+            let new_b = new as u8;
+            let known_ascii = s.is_known_ascii().then_some(true);
+            return unsafe {
+                ctx.heap().try_alloc_str_with(s.len(), known_ascii, |dst| {
+                    dst.copy_from_slice(s.as_bytes());
+                    for b in &mut dst[first..] {
+                        if *b == old_b { *b = new_b; }
+                    }
+                })
+            }.ok_or_else(overflow);
+        }
+    }
+    let Some(first) = s.find(old) else {
+        return Ok(*s);
+    };
+    let mut new_buf = [0u8; 4];
+    let new_bytes = new.encode_utf8(&mut new_buf).as_bytes();
+    let old_len = old.len_utf8();
+    let tail = &s[first + old_len..];
+    let hits = 1usize + tail.matches(old).count();
+    let total = if new_bytes.len() >= old_len {
+        let extra = hits.checked_mul(new_bytes.len() - old_len).ok_or_else(overflow)?;
+        s.len().checked_add(extra).ok_or_else(overflow)?
+    } else {
+        s.len() - hits * (old_len - new_bytes.len())
+    };
+    let known_ascii = if !new.is_ascii() { Some(false) } else { None };
+    unsafe {
+        ctx.heap().try_alloc_str_with(total, known_ascii, |dst| {
+            dst[..first].copy_from_slice(&s.as_bytes()[..first]);
+            let mut pos = first;
+            dst[pos..pos + new_bytes.len()].copy_from_slice(new_bytes);
+            pos += new_bytes.len();
+            for seg in tail.split(old) {
+                if !seg.is_empty() {
+                    dst[pos..pos + seg.len()].copy_from_slice(seg.as_bytes());
+                    pos += seg.len();
+                }
+                if pos < total {
+                    dst[pos..pos + new_bytes.len()].copy_from_slice(new_bytes);
+                    pos += new_bytes.len();
+                }
+            }
+            debug_assert_eq!(pos, total);
+        })
+    }.ok_or_else(overflow)
+}
+
 /// `Std.String.ConcatParts(parts, count)` (perf-stdlib-hot-paths): concatenate the first
-/// `count` elements of a `string[]` with a single allocation — the `StringBuilder.ToString`
+/// `count` elements of a `string[]` with a single GC allocation — the `StringBuilder.ToString`
 /// / `Join` floor. Elements must be strings (null is rejected: a StringBuilder never
 /// stores null parts, so a null here is a caller bug worth surfacing).
 /// args: [parts: string[], count: int]
 pub(crate) fn str_concat_parts(
-    _ctx: &VmContext, parts: &Value, count: i64,
-) -> Result<String, BuiltinError> {
+    ctx: &VmContext, parts: &Value, count: i64,
+) -> Result<Str, BuiltinError> {
     let Value::Array(arr) = parts else {
         return Err(BuiltinError::Internal("__str_concat_parts: expected string[]".into()));
     };
-    concat_part_storage(arr, count)
+    concat_part_storage(ctx, arr, count)
 }
 
 fn checked_concat_count(len: usize, count: i64) -> Result<usize, BuiltinError> {
@@ -246,10 +326,48 @@ fn checked_concat_count(len: usize, count: i64) -> Result<usize, BuiltinError> {
     Ok(count)
 }
 
-fn concat_part_storage(arr: &crate::object::ArrRef, count: i64) -> Result<String, BuiltinError> {
+const STACK_STR_PARTS_CAP: usize = 64;
+
+fn concat_part_storage(
+    ctx: &VmContext, arr: &crate::object::ArrRef, count: i64,
+) -> Result<Str, BuiltinError> {
+    use std::mem::MaybeUninit;
     let b = arr.borrow();
     let count = checked_concat_count(b.len(), count)?;
-    // 单趟 iter_boxed(与 str_join 同因:两趟对每元素多一次 acquire+decode)。
+    if count == 0 {
+        return Ok(ctx.heap().alloc_str_known_ascii("", true));
+    }
+    if count <= STACK_STR_PARTS_CAP {
+        let mut stack_parts = [MaybeUninit::<Str>::uninit(); STACK_STR_PARTS_CAP];
+        let mut total = 0usize;
+        let mut all_known_ascii = true;
+        for (i, v) in b.iter_boxed().take(count).enumerate() {
+            let Value::Str(s) = v else {
+                return Err(BuiltinError::Argument(format!(
+                    "__str_concat_parts: element must be string, got {:?}", v)));
+            };
+            total = total.checked_add(s.len()).ok_or_else(|| {
+                BuiltinError::Argument("__str_concat_parts: UTF-8 length exceeds address space".into())
+            })?;
+            all_known_ascii &= s.is_known_ascii();
+            stack_parts[i].write(s);
+        }
+        if count == 1 {
+            return Ok(unsafe { stack_parts[0].assume_init() });
+        }
+        let parts = unsafe { std::slice::from_raw_parts(stack_parts.as_ptr().cast::<Str>(), count) };
+        return unsafe {
+            ctx.heap().try_alloc_str_with(total, all_known_ascii.then_some(true), |dst| {
+                let mut pos = 0;
+                for s in parts {
+                    let bytes = s.as_bytes();
+                    dst[pos..pos + bytes.len()].copy_from_slice(bytes);
+                    pos += bytes.len();
+                }
+            })
+        }.ok_or_else(|| BuiltinError::Argument("__str_concat_parts: UTF-8 length exceeds u32::MAX".into()));
+    }
+    // 单趟 iter_boxed(大数组不重复 acquire+decode，且省去无意义的 shrink_to_fit realloc)。
     let mut out = String::with_capacity(count * 16);
     for v in b.iter_boxed().take(count) {
         match &v {
@@ -258,8 +376,7 @@ fn concat_part_storage(arr: &crate::object::ArrRef, count: i64) -> Result<String
                 "__str_concat_parts: element must be string, got {:?}", other))),
         }
     }
-    out.shrink_to_fit();
-    Ok(out)
+    Ok(ctx.heap().alloc_str(&out))
 }
 
 fn str_concat_parts_utf8(
@@ -304,23 +421,65 @@ pub(crate) fn str_split(
     // 片段直进 GC 串 + string[] 一次成型(镜像旧表形态)。经 Vec<String> 返回会
     // 每片多一次 String 分配 + 返回时再拷进 GC(bench 实测 ~29% 慢)。
     let heap = ctx.heap();
-    let parts: Vec<Value> = s.split(sep).map(|p| Value::Str(heap.alloc_str(p))).collect();
+    let known_ascii = s.is_known_ascii();
+    let parts: Vec<Value> = s.split(sep).map(|p| Value::Str(heap.alloc_str_known_ascii(p, known_ascii))).collect();
     Ok(heap.alloc_array_typed("string", parts))
 }
 
 /// `Std.String.Join(sep, values)` (perf-strings-json): `values[0] + sep + values[1] + …`
-/// with a single allocation — the interleaving `ConcatParts` already did, minus building
+/// with a single GC allocation — the interleaving `ConcatParts` already did, minus building
 /// the `2n − 1` interleaved `string[]` in script first. Elements must be strings (same
 /// rule and message shape as `__str_concat_parts`).
 /// args: [sep: str, values: string[]]
-pub(crate) fn str_join(sep: &str, values: &Value) -> Result<String, BuiltinError> {
+pub(crate) fn str_join(ctx: &VmContext, sep: &Str, values: &Value) -> Result<Str, BuiltinError> {
+    use std::mem::MaybeUninit;
     let Value::Array(arr) = values else {
         return Err(BuiltinError::Internal("__str_join: expected string[]".into()));
     };
-    // 单趟 iter_boxed(镜像旧表形态):容量先按保守上界估,元素解码只做一次——
-    // 两趟形态(bench 实测)对 REF 数组每元素多一次 acquire+decode,~2ns/元素。
     let b = arr.borrow();
-    let mut out = String::with_capacity(b.len() * (4 + sep.len()));
+    let count = b.len();
+    if count == 0 {
+        return Ok(ctx.heap().alloc_str_known_ascii("", true));
+    }
+    if count <= STACK_STR_PARTS_CAP {
+        let mut stack_parts = [MaybeUninit::<Str>::uninit(); STACK_STR_PARTS_CAP];
+        let mut total = sep.len().checked_mul(count - 1).ok_or_else(|| {
+            BuiltinError::Argument("__str_join: UTF-8 length exceeds address space".into())
+        })?;
+        let mut all_known_ascii = sep.is_known_ascii();
+        for (i, v) in b.iter_boxed().enumerate() {
+            let Value::Str(s) = v else {
+                return Err(BuiltinError::Argument(format!(
+                    "__str_join: element must be string, got {:?}", v)));
+            };
+            total = total.checked_add(s.len()).ok_or_else(|| {
+                BuiltinError::Argument("__str_join: UTF-8 length exceeds address space".into())
+            })?;
+            all_known_ascii &= s.is_known_ascii();
+            stack_parts[i].write(s);
+        }
+        if count == 1 {
+            return Ok(unsafe { stack_parts[0].assume_init() });
+        }
+        let parts = unsafe { std::slice::from_raw_parts(stack_parts.as_ptr().cast::<Str>(), count) };
+        let sep_bytes = sep.as_bytes();
+        return unsafe {
+            ctx.heap().try_alloc_str_with(total, all_known_ascii.then_some(true), |dst| {
+                let mut pos = 0;
+                for (i, s) in parts.iter().enumerate() {
+                    if i > 0 && !sep_bytes.is_empty() {
+                        dst[pos..pos + sep_bytes.len()].copy_from_slice(sep_bytes);
+                        pos += sep_bytes.len();
+                    }
+                    let bytes = s.as_bytes();
+                    dst[pos..pos + bytes.len()].copy_from_slice(bytes);
+                    pos += bytes.len();
+                }
+            })
+        }.ok_or_else(|| BuiltinError::Argument("__str_join: UTF-8 length exceeds u32::MAX".into()));
+    }
+    // 单趟 iter_boxed(大数组只解码一次，省去 shrink_to_fit realloc)。
+    let mut out = String::with_capacity(count * (4 + sep.len()));
     for (i, v) in b.iter_boxed().enumerate() {
         if i > 0 { out.push_str(sep); }
         match &v {
@@ -329,19 +488,19 @@ pub(crate) fn str_join(sep: &str, values: &Value) -> Result<String, BuiltinError
                 "__str_join: element must be string, got {:?}", other))),
         }
     }
-    out.shrink_to_fit();
-    Ok(out)
+    Ok(ctx.heap().alloc_str(&out))
 }
 
 /// Builds a string from a char[] array.
 /// args: [chars: Array<Char>]
-/// New in simplify-string-stdlib : enables script-side string
-/// construction (Substring / Replace / ToLower / ToUpper etc.).
-pub(crate) fn str_from_chars(chars: &Value) -> Result<String, BuiltinError> {
+pub(crate) fn str_from_chars(ctx: &VmContext, chars: &Value) -> Result<Str, BuiltinError> {
     let Value::Array(arr) = chars else {
         return Err(BuiltinError::Internal("__str_from_chars: expected char[]".into()));
     };
     let b = arr.borrow();
+    if b.is_empty() {
+        return Ok(ctx.heap().alloc_str_known_ascii("", true));
+    }
     let mut out = String::with_capacity(b.len());
     for v in b.iter_boxed() {
         match v {
@@ -350,19 +509,10 @@ pub(crate) fn str_from_chars(chars: &Value) -> Result<String, BuiltinError> {
                 "__str_from_chars: array element must be char, got {:?}", other))),
         }
     }
-    Ok(out)
+    Ok(ctx.heap().alloc_str(&out))
 }
 
-// wave1-string-script: builtin_str_split + builtin_str_join removed.
-// `Std.String.Split` / `Join` 现在是 z42 脚本，基于 CharAt + Substring。
-
-// wave3a-str-concat-script: builtin_str_concat removed.
-// `Std.String.Concat` 现在是 z42 脚本（用 `+` 即 IR StrConcatInstr）。
-
 // ── Object protocol overrides for string ─────────────────────────────────────
-
-// shrink-primitive-native-interop : builtin_str_to_string removed —
-// Std.String.ToString 现在是脚本 `return this;`（旧 builtin 只是原样返回自身）。
 
 /// string.Equals(other) — value equality.
 /// args: [this: str, other: str | null]
@@ -374,22 +524,12 @@ pub(crate) fn str_equals(a: &Str, other: Option<&Str>) -> bool {
 }
 
 /// string.GetHashCode() — FNV-1a hash of the UTF-8 bytes, memoized per string
-/// block (immutable input ⇒ constant answer; see `Str::memoized_hash_code`).
+/// block (immutable input ⇒ constant answer; see `Str::hash_code`).
 /// args: [this: str]
+#[inline]
 pub(crate) fn str_hash_code(s: &Str) -> i64 {
-    if let Some(h) = s.memoized_hash_code() { return h; }
-    let mut hash: u32 = 2_166_136_261;
-    for byte in s.bytes() {
-        hash ^= byte as u32;
-        hash = hash.wrapping_mul(16_777_619);
-    }
-    let h = hash & 0x7fff_ffff;
-    if h != 0 { s.memoize_hash_code(h); }   // 0 stays unmemoized: null = "no cache"
-    h as i64
+    s.hash_code()
 }
-
-// wave3b-str-format-script: builtin_str_format removed.
-// `Std.String.Format` 现在是 z42 脚本（用 string.Replace + Convert.ToString）。
 
 #[cfg(test)]
 #[path = "string_tests.rs"]
@@ -419,16 +559,23 @@ pub(crate) fn str_copy_utf8(s: &str, source_byte_index: i64, destination: crate:
     Ok(())
 }
 
-pub(crate) fn str_from_utf8(source: crate::object::ArrRef, offset: i64, count: i64) -> Result<String, BuiltinError> {
+pub(crate) fn str_from_utf8(
+    ctx: &VmContext, source: crate::object::ArrRef, offset: i64, count: i64,
+) -> Result<Str, BuiltinError> {
     let src = source.borrow();
     let range = utf8_range(offset, count, src.len())?;
     if src.mode() != crate::object::ArrayMode::Bytes {
         return Err(BuiltinError::InvalidCast("source must be a byte[]".into()));
     }
+    if range.is_empty() {
+        return Ok(ctx.heap().alloc_str_known_ascii("", true));
+    }
     let bytes = src.byte_range(range.start, range.len())
         .ok_or_else(|| BuiltinError::Internal("validated UTF-8 source range changed".into()))?;
     // Validate and construct from the SAME owned snapshot; a second read would race a writer.
-    String::from_utf8(bytes).map_err(|_| BuiltinError::Format("invalid UTF-8 byte sequence".into()))
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| BuiltinError::Format("invalid UTF-8 byte sequence".into()))?;
+    Ok(ctx.heap().alloc_str(text))
 }
 
 #[cfg(test)]

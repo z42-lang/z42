@@ -98,8 +98,8 @@ impl Heap {
     /// 宽度由调用方按 wrapper 定，见 `corelib/core/convert.rs::box_prim_to_heap`），**不走
     /// `type_desc.inline_regions()`**（基元 wrapper 如 Int32 是零字段 struct，layout size=0，装不下标量）。
     /// 返 `Value::Object`，调用方包成 `Value::BoxedStruct`（与 struct 装箱同款引用身份/GC/反射路径）。
-    pub fn alloc_boxed_prim(&self, type_desc: Arc<TypeDesc>, scalar_bytes: Box<[u8]>) -> Value {
-        self.alloc_boxed_bytes_in_region(type_desc, &scalar_bytes)
+    pub fn alloc_boxed_prim(&self, type_desc: Arc<TypeDesc>, scalar_bytes: &[u8]) -> Value {
+        self.alloc_boxed_bytes_in_region(type_desc, scalar_bytes)
     }
 
     pub(crate) fn alloc_array_with(
@@ -123,6 +123,38 @@ impl Heap {
 
     pub fn alloc_str(&self, s: &str) -> crate::object::Str {
         self.alloc_str_in_region(s)
+    }
+
+    /// Allocate a GC string from `&str`, skipping the `is_ascii()` byte scan when the caller
+    /// already knows `s` came from an ASCII-flagged parent string.
+    #[inline]
+    pub(crate) fn alloc_str_known_ascii(
+        &self,
+        s: &str,
+        known_ascii: bool,
+    ) -> crate::object::Str {
+        unsafe {
+            self.try_alloc_str_with_in_region(
+                s.len(),
+                known_ascii.then_some(true),
+                |dst| dst.copy_from_slice(s.as_bytes()),
+            )
+        }
+        .expect("string payload exceeds u32::MAX block limit")
+    }
+
+    /// Allocate a `total`-byte GC string and fill its valid UTF-8 bytes directly in place.
+    ///
+    /// # Safety
+    /// `init` must write valid UTF-8 across the entire `total`-byte slice.
+    #[inline]
+    pub(crate) unsafe fn try_alloc_str_with(
+        &self,
+        total: usize,
+        known_ascii: Option<bool>,
+        init: impl FnOnce(&mut [u8]),
+    ) -> Option<crate::object::Str> {
+        unsafe { self.try_alloc_str_with_in_region(total, known_ascii, init) }
     }
 
     pub fn try_alloc_str_concat2(&self, a: &str, b: &str) -> Option<crate::object::Str> {
