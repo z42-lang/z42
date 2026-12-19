@@ -114,3 +114,119 @@ pub(super) fn emit_bce_safepoint_check_to(
     builder.ins().call(hr_slow, &[frame_val, ctx_val]);
     builder.ins().jump(target_blk, &[]);
 }
+
+/// Detect a unit-step (`±1`) integer counter register inside a pure single-block self-loop
+/// (zero calls/allocs/throws on the fast path, allowing hoisted `index_get`/`append` sites)
+/// so its back-edge can reuse [`emit_bce_safepoint_check_to`].
+pub(super) fn find_unit_step_safepoint_reg(
+    slice: &[z42_rs::engine::ir::IrInsn],
+    block_idx: usize,
+    reg_types: &[z42_rs::engine::ir::IrType],
+    dom_int_consts: &super::analysis::DominatingIntConsts,
+    exceptions_empty: bool,
+    is_hoisted_call: impl Fn(usize, usize) -> bool,
+) -> Option<u32> {
+    use z42_rs::engine::ir::{IrInsn as I, IrType};
+    if !exceptions_empty || slice.is_empty() {
+        return None;
+    }
+    let mut local_unit_consts: Vec<(u32, i64)> = Vec::new();
+    let mut candidates: Vec<u32> = Vec::new();
+    let mut writes: Vec<(u32, u32)> = Vec::new();
+    let bump_write = |writes: &mut Vec<(u32, u32)>, r: u32| {
+        if let Some((_, c)) = writes.iter_mut().find(|(reg, _)| *reg == r) {
+            *c = c.saturating_add(1);
+        } else {
+            writes.push((r, 1));
+        }
+    };
+    let lookup_unit = |local: &[(u32, i64)], r: u32, li: usize| -> bool {
+        if let Some(&(_, v)) = local.iter().find(|(reg, _)| *reg == r) {
+            return v == 1 || v == -1;
+        }
+        matches!(dom_int_consts.lookup(r, block_idx, li), Some(1 | -1))
+    };
+
+    for (li, ins) in slice.iter().enumerate() {
+        let allowed = match *ins {
+            I::ConstI32 { .. }
+            | I::ConstI64 { .. }
+            | I::ConstF64 { .. }
+            | I::ConstBool { .. }
+            | I::ConstChar { .. }
+            | I::ConstNull { .. }
+            | I::Copy { .. }
+            | I::Add { .. }
+            | I::Sub { .. }
+            | I::Mul { .. }
+            | I::BitAnd { .. }
+            | I::BitOr { .. }
+            | I::BitXor { .. }
+            | I::BitNot { .. }
+            | I::Shl { .. }
+            | I::Shr { .. }
+            | I::Neg { .. }
+            | I::Not { .. }
+            | I::Eq { .. }
+            | I::Ne { .. }
+            | I::Lt { .. }
+            | I::Le { .. }
+            | I::Gt { .. }
+            | I::Ge { .. }
+            | I::Convert { .. }
+            | I::ArrayLen { .. }
+            | I::ArrayGet { .. }
+            | I::ArraySet { .. }
+            | I::FieldGet { .. }
+            | I::FieldSet { .. }
+            | I::StaticGet { .. } => true,
+            I::Call { .. } => is_hoisted_call(block_idx, li),
+            _ => false,
+        };
+        if !allowed {
+            return None;
+        }
+        if let Some(dst) = ins.written_reg() {
+            bump_write(&mut writes, dst);
+            local_unit_consts.retain(|(reg, _)| *reg != dst);
+            match *ins {
+                I::ConstI32 { val, .. } if val == 1 || val == -1 => {
+                    local_unit_consts.push((dst, val as i64));
+                }
+                I::ConstI64 { val, .. } if val == 1 || val == -1 => {
+                    local_unit_consts.push((dst, val));
+                }
+                I::Add { a, b, .. } => {
+                    let is_i32_or_i64 = matches!(
+                        reg_types.get(dst as usize).copied(),
+                        Some(IrType::I32 | IrType::I64)
+                    );
+                    if is_i32_or_i64
+                        && ((a == dst && lookup_unit(&local_unit_consts, b, li))
+                            || (b == dst && lookup_unit(&local_unit_consts, a, li)))
+                    {
+                        candidates.push(dst);
+                    }
+                }
+                I::Sub { a, b, .. } => {
+                    let is_i32_or_i64 = matches!(
+                        reg_types.get(dst as usize).copied(),
+                        Some(IrType::I32 | IrType::I64)
+                    );
+                    if is_i32_or_i64 && a == dst && lookup_unit(&local_unit_consts, b, li) {
+                        candidates.push(dst);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    candidates
+        .into_iter()
+        .find(|&r| writes.iter().any(|&(reg, c)| reg == r && c == 1))
+}
+
+#[cfg(test)]
+#[path = "control_tests.rs"]
+mod tests;

@@ -190,14 +190,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.builder.ins().brif(ok, fast_blk, &[], true_blk, &[]);
                 } else if true_back {
                     self.builder.switch_to_block(true_edge);
-                    if let Some((bce, _)) = self
+                    let batch_reg = self
                         .bce_active
                         .filter(|(b, _)| self.bce_back_target.is_some() && b.step_is_one)
-                    {
-                        let idx_val = if self.is_promoted(bce.idx_reg) {
-                            self.builder.use_var(Variable::from_u32(bce.idx_reg))
+                        .map(|(b, _)| b.idx_reg)
+                        .or_else(|| (true_idx == self.block_idx).then_some(self.unit_step_safepoint_reg).flatten());
+                    if let Some(idx_reg) = batch_reg {
+                        let idx_val = if self.is_promoted(idx_reg) {
+                            self.builder.use_var(Variable::from_u32(idx_reg))
                         } else {
-                            let idx_addr = reg_addr(self.builder, self.regs_base, bce.idx_reg);
+                            let idx_addr = reg_addr(self.builder, self.regs_base, idx_reg);
                             load_payload_i64(self.builder, idx_addr)
                         };
                         emit_bce_safepoint_check_to(
@@ -222,14 +224,35 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 }
                 if false_back {
                     self.builder.switch_to_block(false_edge);
-                    emit_safepoint_check_to(
-                        self.builder,
-                        self.layout,
-                        self.ctx_val,
-                        self.frame_val,
-                        self.hr_check_safepoint_slow,
-                        false_blk,
-                    );
+                    let batch_reg = (false_idx == self.block_idx)
+                        .then_some(self.unit_step_safepoint_reg)
+                        .flatten();
+                    if let Some(idx_reg) = batch_reg {
+                        let idx_val = if self.is_promoted(idx_reg) {
+                            self.builder.use_var(Variable::from_u32(idx_reg))
+                        } else {
+                            let idx_addr = reg_addr(self.builder, self.regs_base, idx_reg);
+                            load_payload_i64(self.builder, idx_addr)
+                        };
+                        emit_bce_safepoint_check_to(
+                            self.builder,
+                            self.layout,
+                            self.ctx_val,
+                            self.frame_val,
+                            self.hr_check_safepoint_slow,
+                            false_blk,
+                            idx_val,
+                        );
+                    } else {
+                        emit_safepoint_check_to(
+                            self.builder,
+                            self.layout,
+                            self.ctx_val,
+                            self.frame_val,
+                            self.hr_check_safepoint_slow,
+                            false_blk,
+                        );
+                    }
                 }
             }
             IrTerm::Throw { reg, linear_offset } => {

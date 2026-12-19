@@ -771,6 +771,33 @@ pub(crate) fn translate_function(
             } else {
                 (None, None)
             };
+            let unit_step_safepoint_reg = if bce_fast_pair.is_none() {
+                let is_self_loop = match blocks[block_idx].terminator {
+                    z42_rs::engine::ir::IrTerm::BrCond {
+                        true_target,
+                        false_target,
+                        ..
+                    } => true_target as usize == block_idx || false_target as usize == block_idx,
+                    _ => false,
+                };
+                if is_self_loop {
+                    control::find_unit_step_safepoint_reg(
+                        slice,
+                        block_idx,
+                        reg_types,
+                        &dom_int_consts,
+                        exceptions.is_empty(),
+                        |bi, li| {
+                            scoped_hoists.index_gets.contains_key(&(bi, li))
+                                || scoped_hoists.appends.contains_key(&(bi, li))
+                        },
+                    )
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             let mut cache = RegCache::new();
             let mut cx = TxCtx {
                 builder: &mut builder,
@@ -911,6 +938,7 @@ pub(crate) fn translate_function(
                 bce_active: cur_bce_active,
                 bce_pre_target: None,
                 bce_back_target: cur_bce_back,
+                unit_step_safepoint_reg,
             };
 
             let mut local_i = 0usize;
