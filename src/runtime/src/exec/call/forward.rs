@@ -195,7 +195,7 @@ pub fn try_field_read_cached(
         unreachable!("cached field-reader shape changed")
     };
     let ic = func.resolved.get().and_then(|tokens| {
-        let site = *tokens.site_index.first()?.first()?;
+        let site = tokens.site_at(0, 0)?;
         tokens.field_ic.get(site as usize)
     });
     let result = crate::exec::ops::object::field::field_get(ctx, recv, &insn.field_name, ic).ok()?;
@@ -250,7 +250,7 @@ pub fn builtin_forward(func: &Function, builtins: &crate::metadata::builtin_cata
     // The per-site token when the resolver ran, else the table by name.
     let id = func.resolved.get()
         .and_then(|r| {
-            let site = *r.site_index.first()?.first()?;
+            let site = r.site_at(0, 0)?;
             r.builtin_tokens.get(site as usize).copied()
         })
         .filter(|&id| id != UNRESOLVED)

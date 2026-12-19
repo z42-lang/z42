@@ -72,7 +72,7 @@ fn method_token_at(
     ii: usize,
 ) -> Option<&std::sync::atomic::AtomicU32> {
     let r = func.resolved.get()?;
-    let site = *r.site_index.get(bi)?.get(ii)?;
+    let site = r.site_at(bi, ii)?;
     r.method_tokens.get(site as usize)
 }
 
@@ -87,7 +87,7 @@ fn fn_ref_token_at(
     ii: usize,
 ) -> Option<&std::sync::atomic::AtomicU32> {
     let r = func.resolved.get()?;
-    let site = *r.site_index.get(bi)?.get(ii)?;
+    let site = r.site_at(bi, ii)?;
     r.fn_ref_tokens.get(site as usize)
 }
 
@@ -97,7 +97,7 @@ fn vcall_ic_at(
     ii: usize,
 ) -> Option<&crate::metadata::dispatch::VCallIc> {
     let r = func.resolved.get()?;
-    let site = *r.site_index.get(bi)?.get(ii)?;
+    let site = r.site_at(bi, ii)?;
     r.vcall_ic.get(site as usize)
 }
 
@@ -105,7 +105,7 @@ fn field_ic_ptr_at(func: &Function, bi: usize, ii: usize) -> *const c_void {
     func.resolved
         .get()
         .and_then(|r| {
-            let site = *r.site_index.get(bi)?.get(ii)?;
+            let site = r.site_at(bi, ii)?;
             r.field_ic.get(site as usize)
         })
         .map_or(ptr::null(), |ic| ptr::from_ref(ic).cast::<c_void>())
@@ -115,7 +115,7 @@ fn struct_field_ic_ptr_at(func: &Function, bi: usize, ii: usize) -> *const c_voi
     func.resolved
         .get()
         .and_then(|r| {
-            let site = *r.site_index.get(bi)?.get(ii)?;
+            let site = r.site_at(bi, ii)?;
             r.struct_field_ic.get(site as usize)
         })
         .map_or(ptr::null(), |ic| ptr::from_ref(ic).cast::<c_void>())
@@ -125,7 +125,7 @@ fn obj_new_site_ptr_at(func: &Function, bi: usize, ii: usize) -> *const c_void {
     func.resolved
         .get()
         .and_then(|r| {
-            let site = *r.site_index.get(bi)?.get(ii)?;
+            let site = r.site_at(bi, ii)?;
             r.obj_new.get(site as usize)
         })
         .map_or(ptr::null(), |s| ptr::from_ref(s).cast::<c_void>())
@@ -137,7 +137,7 @@ fn static_field_token_at(
     ii: usize,
 ) -> Option<&std::sync::atomic::AtomicU32> {
     let r = func.resolved.get()?;
-    let site = *r.site_index.get(bi)?.get(ii)?;
+    let site = r.site_at(bi, ii)?;
     r.static_field_tokens.get(site as usize)
 }
 
@@ -622,7 +622,7 @@ fn lower_insn(
                 .resolved
                 .get()
                 .and_then(|r| {
-                    let site = *r.site_index.get(bi)?.get(ii)?;
+                    let site = r.site_at(bi, ii)?;
                     r.builtin_tokens.get(site as usize).copied()
                 })
                 .filter(|&id| id != UNRESOLVED)

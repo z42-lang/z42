@@ -531,7 +531,8 @@ pub struct ResolvedTokens {
     pub vcall_ic:             Vec<VCallIc>,     // VCall 多态 IC（4 槽）
     pub field_ic:             Vec<FieldIc>,     // FieldGet/Set 多态 IC（4 槽，载荷 FieldLoc）
     pub static_field_tokens:  Vec<AtomicU32>,   // StaticGet/Set 站点
-    pub site_index:           Vec<Vec<u32>>,    // (block, instr) → per-kind site_idx
+    pub block_offsets:        Box<[u32]>,       // block_idx → site_index 起始偏移
+    pub site_index:           Box<[u32]>,       // 扁平化 (block, instr) → per-kind site_idx（通过 site_at 查询）
 }
 ```
 
@@ -551,7 +552,7 @@ pub struct ResolvedTokens {
 
 ### 热路径行为
 
-每条 token-bearing 指令在 `interp::ops::exec_instr` 入口查 `resolved.site_index[block_idx][instr_idx] → site_idx`，传给对应 helper：
+每条 token-bearing 指令在 lowering / 入口处通过 `resolved.site_at(block_idx, instr_idx) → site_idx` 查对应站点下标，传给对应 helper：
 
 - **Call**: 命中 → 入口函数 `module.functions[t]` / 惰性函数 `funcs.get(t)`；UNRESOLVED → 按名绑定 + 写回（见上文「Call 站点 token：FnId」）
 - **Builtin**: 命中 → `exec::call::builtins::invoke_builtin`（当前 VM 的 callable 表，实参原地从寄存器读）；`UNRESOLVED` → 同一目录按名解析，仍缺失则抛 `MissingSymbolException`
