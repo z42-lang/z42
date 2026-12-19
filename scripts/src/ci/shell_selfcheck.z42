@@ -102,8 +102,11 @@ void _ciGoldenChecks() {
 void _ciSchedulingChecks() {
     string workflow = File.ReadAllText(Path.Join(_root(), ".github/workflows/ci.yml"));
     string workflowHeader = workflow.Substring(0, workflow.IndexOf("\njobs:"));
-    _gateAssert(workflowHeader.Contains("github.sha") && workflowHeader.Contains("cancel-in-progress: true")
-        && workflow.Contains("run: xtask ci supersede"), "main planners run per commit and apply asset-aware cancellation; PR replacement remains enabled");
+    _gateAssert(workflowHeader.Contains("\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}\n")
+        && workflowHeader.Contains("\n  cancel-in-progress: ${{ github.event_name != 'push' }}\n"),
+        "main pushes share one pending slot without interrupting active builds; other events replace their own runs");
+    _gateAssert(workflow.Contains("run: xtask ci main-scope") && workflow.Contains("run: xtask ci supersede"),
+        "main includes replaced pushes in cumulative scope and cleans up older concurrency groups");
     int publish = workflow.IndexOf("\n  publish-nightly:");
     string release = workflow.Substring(publish);
     int inputs = release.IndexOf("run: xtask ci check-publication --verify-inputs");

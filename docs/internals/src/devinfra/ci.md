@@ -155,7 +155,11 @@ PR 与 main 的不可变基线、未知输入回退及重命名边界见[流程�
 
 ### main 的累计验证与资产替换
 
-main push 按 commit 分组，让新提交的规划 job 可以立即判断旧运行是否已过时。
+main 的 push 共用一个工作流并发组。GitHub Actions 保留正在执行的运行，新 push 替换组内等待的运行，无需先分配 runner。
+例如 A 执行期间依次收到 B、C，A 继续构建和发布，C 接替 B 等待。C 按累计范围覆盖 B 的改动，即使 C 只改了文档也不会漏发 B 的 SDK。
+新 push 需要等当前整轮 CI 结束才能启动。PR、每日全量和手动运行按 ref 和事件独立分组，组内允许取消正在执行的运行。
+
+旧并发组仍可能有尚未结束的运行。
 `xtask ci supersede` 只检查最近 100 次 main push CI，先按 `scripts/flows.toml` 的 `publish` 属性检查本次 push 的 `before..head`：
 
 - 本次 push 存在资产改动，且确认当前 head 是旧 head 的后代：取消较早的运行，释放旧构建和测试。
@@ -168,8 +172,7 @@ GitHub compare 最多返回 300 个文件。截断列表里只要出现已登记
 
 资产提交的规划器只取消同仓库、同 workflow、较小 run number 的运行；写请求前再读取身份与 main head。
 若 main 已前进，仅在完整比较确认后续提交都不影响发布输入、也未改动 workflow 时允许继续，避免连续合入私有测试导致资产替换漏执行。非资产 push 自身仍不取消旧运行。
-这也能释放旧并发分组遗留的运行。main 只发送普通取消，不 force-cancel，以允许已开始的资产写入完成。
-PR 新 head 的取消、每日全量与手动运行仍按事件分组。
+main 只发送普通取消，不 force-cancel，以允许已开始的资产写入完成。
 
 `detect-changes` 用 `xtask ci main-scope` 分别规划两条累计范围：
 
