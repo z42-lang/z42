@@ -655,10 +655,10 @@ fn stack_object_and_stack_array_match_runtime_types() {
         "int",
         vec![crate::object::Value::I64(1), crate::object::Value::I64(2)],
     );
-    let stack_arr = ctx.exec().alloc_typed_stack_array(
+    let stack_arr = ctx.exec().alloc_typed_stack_array_iter(
         frame_id,
         crate::object::ElemType::intern("int"),
-        vec![crate::object::Value::I64(1), crate::object::Value::I64(2)],
+        [crate::object::Value::I64(1), crate::object::Value::I64(2)].into_iter(),
     );
     for (target, expected) in [("int[]", true), ("Std.Object", true), ("string[]", false)] {
         assert_eq!(is_instance(&ctx, &entry, &heap_arr, target, &TypeKeyCell::new(), None), expected);

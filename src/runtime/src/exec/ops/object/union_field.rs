@@ -39,13 +39,13 @@ pub(crate) fn read(
         }
         let (slot, frame) = as_struct_ref(target, "inline union field destination")?;
         ctx.exec().with_struct_slot_mut(slot, frame, |target| {
-            ensure!(target.type_name.as_ref() == expected && target.bytes.len() == width,
+            ensure!(target.type_name == expected && target.bytes.len() == width,
                 "inline union field type mismatch");
             if let Some(plan) = plan {
-                union_blob::snapshot(&cells, offset, plan, &mut target.bytes, &mut target.refs)
+                union_blob::snapshot(&cells, offset, plan, target.bytes, target.refs)
             } else {
                 ensure!(target.refs.is_empty(), "inline union reference layout is missing");
-                union_blob::read(&cells, offset, &mut target.bytes)
+                union_blob::read(&cells, offset, target.bytes)
             }
         })??;
         Ok(Value::Null)

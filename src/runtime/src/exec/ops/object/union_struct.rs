@@ -35,7 +35,7 @@ impl Field {
 
     fn frame_refs(
         &self,
-        slot: &crate::exec::call::struct_arena::StructSlot,
+        slot: &crate::exec::call::struct_arena::StructSlotRef<'_>,
     ) -> Result<std::ops::Range<usize>> {
         let Some(plan) = self.plan() else {
             return Ok(0..0);
@@ -169,7 +169,7 @@ impl Storage {
         if let Self::Frame(index, frame) = self {
             return ctx.exec().with_struct_slot(*index, *frame, |slot| {
                 bytes.copy_from_slice(&slot.bytes[field.offset..field.offset + field.size]);
-                refs.copy_from_slice(&slot.refs[field.frame_refs(slot)?]);
+                refs.copy_from_slice(&slot.refs[field.frame_refs(&slot)?]);
                 Ok(())
             })?;
         }
@@ -194,7 +194,7 @@ impl Storage {
             bail!("expected frame union storage")
         };
         ctx.exec().with_struct_slot_mut(*index, *frame, |slot| {
-            let range = field.frame_refs(slot)?;
+            let range = field.frame_refs(&slot.as_ref())?;
             slot.bytes[field.offset..field.offset + field.size].copy_from_slice(bytes);
             slot.refs[range].copy_from_slice(refs);
             Ok(())
@@ -243,7 +243,7 @@ fn access<R>(
     match owner {
         Value::StructRef { idx, frame_id } => {
             let (descriptor, name, size) = ctx.exec().with_struct_slot(*idx, *frame_id, |slot| {
-                (slot.descriptor.clone(), slot.type_name.clone(), slot.bytes.len())
+                (slot.descriptor.cloned(), slot.shared_name(), slot.bytes.len())
             })?;
             // Generic method slots can belong to a different module from the entry.
             let ty = descriptor.or_else(|| ctx.loader().resolve_type(&name))
@@ -336,7 +336,7 @@ pub(crate) fn read(ctx: &VmContext, owner: &Value, path: &str, target: &Value) -
         }
         ctx.exec().with_struct_slot_mut(index, frame, |slot| {
             ensure!(
-                slot.type_name.as_ref() == field.ty.name
+                slot.type_name == field.ty.name
                     && slot.bytes.len() == field.size
                     && slot.refs.len() == field.ref_count(),
                 "union field destination type mismatch"
@@ -346,7 +346,7 @@ pub(crate) fn read(ctx: &VmContext, owner: &Value, path: &str, target: &Value) -
                 slot.refs.copy_from_slice(&refs);
                 Ok(())
             } else {
-                storage.read(ctx, &field, &mut slot.bytes, &mut slot.refs)
+                storage.read(ctx, &field, slot.bytes, slot.refs)
             }
         })?
     })?)
@@ -375,19 +375,19 @@ pub(crate) fn write(ctx: &VmContext, owner: &Value, path: &str, value: &Value) -
             );
         }
         // The field and source may share a frame arena, so release the source
-        // slot borrow before taking another arena lock.
+        // slot borrow before taking another arena borrow.
         let mut bytes = SmallVec::<[u8; 64]>::new();
         let mut refs = SmallVec::<[Value; 4]>::new();
         let (index, frame) = as_struct_ref(value, "union field source")?;
         ctx.exec().with_struct_slot(index, frame, |slot| {
             ensure!(
-                slot.type_name.as_ref() == field.ty.name
+                slot.type_name == field.ty.name
                     && slot.bytes.len() == field.size
                     && slot.refs.len() == field.ref_count(),
                 "union field source type mismatch"
             );
-            bytes.extend_from_slice(&slot.bytes);
-            refs.extend_from_slice(&slot.refs);
+            bytes.extend_from_slice(slot.bytes);
+            refs.extend_from_slice(slot.refs);
             Ok(())
         })??;
         storage.write_frame(ctx, &field, &bytes, &refs)

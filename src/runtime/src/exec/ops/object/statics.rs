@@ -44,8 +44,8 @@ pub(crate) fn read_union(ctx: &VmContext, field: &str, target: &Value) -> OpResu
     let storage = union_slot(ctx, field)?;
     let (index, frame) = super::struct_leaf::as_struct_ref(target, "static union destination")?;
     ctx.exec().with_struct_slot_mut(index, frame, |slot| {
-        anyhow::ensure!(slot.type_name.as_ref() == storage.name(), "static union type mismatch");
-        storage.read(&mut slot.bytes, &mut slot.refs)
+        anyhow::ensure!(slot.type_name == storage.name(), "static union type mismatch");
+        storage.read(slot.bytes, slot.refs)
     })??;
     Ok(())
 }

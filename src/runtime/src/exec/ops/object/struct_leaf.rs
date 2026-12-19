@@ -227,13 +227,15 @@ fn hash_frame_struct(ctx: &VmContext, idx: u32, frame_id: u32) -> Result<i64> {
 
     let plan = ctx.exec().with_struct_slot(idx, frame_id, |slot| {
         match slot.layout.float_field_ranges.get() {
-            Some(fields) => ControlFlow::Break(hash_struct_with_floats(&slot.bytes, &slot.refs, fields)),
-            None => ControlFlow::Continue((slot.type_name.clone(), slot.layout.clone())),
+            Some(fields) => ControlFlow::Break(hash_struct_with_floats(slot.bytes, slot.refs, fields)),
+            None => ControlFlow::Continue((slot.shared_name(), slot.shared_layout())),
         }
     })?;
-    let (name, layout) = match plan {
+    let (name, Some(layout)) = (match plan {
         ControlFlow::Break(hash) => return hash,
-        ControlFlow::Continue(layout) => layout,
+        ControlFlow::Continue(pair) => pair,
+    }) else {
+        anyhow::bail!("struct slot missing layout during float-field hashing");
     };
 
     // The float-range cache belongs to the layout actually used for hashing.
@@ -242,10 +244,10 @@ fn hash_frame_struct(ctx: &VmContext, idx: u32, frame_id: u32) -> Result<i64> {
         let (_, mut bytes, refs) = ctx.exec().snapshot_struct(idx, frame_id)?;
         return hash_snapshot(ctx, &name, &mut bytes, &refs, Some(&layout));
     }
-    // Type resolution can run loader events. Prepare the plan outside the arena lock.
+    // Type resolution can run loader events. Prepare the plan outside the arena borrow.
     let fields = named_struct_layout::float_field_ranges(&layout, &|n| ctx.loader().resolve_type(n), &name)?;
     ctx.exec().with_struct_slot(idx, frame_id, |slot| {
-        hash_struct_with_floats(&slot.bytes, &slot.refs, fields)
+        hash_struct_with_floats(slot.bytes, slot.refs, fields)
     })?
 }
 
