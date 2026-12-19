@@ -113,7 +113,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let name_str = unsafe { field_name.as_str() };
         if cfg!(target_pointer_width = "64")
             && matches!(name_str, "Length" | "Count")
-            && self.hoisted_arrays.contains_key(&obj)
+            && self.lookup_hoisted_array(obj).is_some()
             && self
                 .reg_types
                 .get(dst as usize)
