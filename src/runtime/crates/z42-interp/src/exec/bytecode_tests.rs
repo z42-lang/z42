@@ -1192,3 +1192,198 @@ fn call_index_add_fuses_direct_and_converted_patterns_and_skips_multi_use() {
 }
 
 
+#[test]
+fn triangle_if_conversion_emits_select_imm_select_reg_and_cond_add_and_skips_arms() {
+    // MaxSubarray + PositiveSum shape:
+    //   b0: r2 = 0; c1 = (r0 < r2); br_cond c1, b1, b2
+    //   b1: r0 = 0; br b2                     -> SelectImmI64(Lt, dst=0, src=0, cmp=0, val=0)
+    //   b2: c2 = (r0 > r1); br_cond c2, b3, b4
+    //   b3: r1 = Copy(r0); br b4              -> SelectRegI64(Gt, dst=1, a=0, b=1, val=0)
+    //   b4: r5 = 0; c3 = (r0 <= r5); br_cond c3, b6, b5   (false-arm body -> invert Le to Gt!)
+    //   b5: r1 = Add(r1, r0); br b6           -> CondAddI64(Gt, dst=1, src=0, rhs=0, cmp=0)
+    //   b6: ret r1
+    let insns = [
+        // b0 (0..2)
+        IrInsn::ConstI32 { dst: 2, val: 0 },
+        IrInsn::Lt { dst: 3, a: 0, b: 2 },
+        // b1 (2..3)
+        IrInsn::ConstI32 { dst: 0, val: 0 },
+        // b2 (3..4)
+        IrInsn::Gt { dst: 4, a: 0, b: 1 },
+        // b3 (4..5)
+        IrInsn::Copy { dst: 1, src: 0 },
+        // b4 (5..7)
+        IrInsn::ConstI32 { dst: 5, val: 0 },
+        IrInsn::Le { dst: 6, a: 0, b: 5 },
+        // b5 (7..8)
+        IrInsn::Add { dst: 1, a: 1, b: 0 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 2,
+            terminator: IrTerm::BrCond {
+                cond: 3,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 2,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 2 },
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 4,
+                true_target: 3,
+                false_target: 4,
+            },
+        },
+        IrBlock {
+            insns_start: 4,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 4 },
+        },
+        IrBlock {
+            insns_start: 5,
+            insns_len: 2,
+            terminator: IrTerm::BrCond {
+                cond: 6,
+                true_target: 6,
+                false_target: 5,
+            },
+        },
+        IrBlock {
+            insns_start: 7,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 6 },
+        },
+        IrBlock {
+            insns_start: 8,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 1 },
+        },
+    ];
+    let types = [
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::Bool,
+        IrType::Bool,
+        IrType::I32,
+        IrType::Bool,
+    ];
+    let ir = make_ir(&blocks, &insns, &types, 7, 2);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    // Entire 7-block CFG collapses to 4 flat ops: 3 SelectOpI64 + RetVal.
+    assert_eq!(prog.code.len(), 4);
+    match prog.code[0] {
+        BcOp::SelectOpI64 {
+            op_flags,
+            dst: 0,
+            a: 0,
+            cmp_imm: 0,
+            val_imm: 0,
+            ..
+        } => {
+            assert_eq!(decode_cmp_op(op_flags), CmpOp::Lt);
+            assert_eq!(op_flags & SELECT_MODE_MASK, SELECT_MODE_IMM);
+        }
+        other => panic!("expected SelectOpI64(IMM, Lt), got {other:?}"),
+    }
+    match prog.code[1] {
+        BcOp::SelectOpI64 {
+            op_flags,
+            dst: 1,
+            a: 0,
+            b: 1,
+            val_imm: 0,
+            ..
+        } => {
+            assert_eq!(decode_cmp_op(op_flags), CmpOp::Gt);
+            assert_eq!(op_flags & SELECT_MODE_MASK, SELECT_MODE_REG);
+        }
+        other => panic!("expected SelectOpI64(REG, Gt), got {other:?}"),
+    }
+    match prog.code[2] {
+        BcOp::SelectOpI64 {
+            op_flags,
+            dst: 1,
+            a: 0,
+            b: 0,
+            cmp_imm: 0,
+            ..
+        } => {
+            assert_eq!(decode_cmp_op(op_flags), CmpOp::Gt);
+            assert_eq!(op_flags & SELECT_MODE_MASK, SELECT_MODE_ADD);
+        }
+        other => panic!("expected SelectOpI64(ADD, Gt), got {other:?}"),
+    }
+    assert!(matches!(prog.code[3], BcOp::RetVal { reg: 1 }));
+    // Skipped arm blocks share start PC with their join block.
+    assert_eq!(prog.starts[1], prog.starts[2]);
+    assert_eq!(prog.starts[3], prog.starts[4]);
+    assert_eq!(prog.starts[5], prog.starts[6]);
+}
+
+#[test]
+fn triangle_if_conversion_skips_multi_pred_arm() {
+    // b0 jumps to b2 (the arm of b1!) so pred_count[b2] == 2 -> b2 MUST NOT be skipped.
+    //   b0: c0 = (r0 == r1); br_cond c0, b2, b1
+    //   b1: c1 = (r0 > r1); br_cond c1, b2, b3
+    //   b2: r1 = Copy(r0); br b3
+    //   b3: ret r1
+    let insns = [
+        IrInsn::Eq { dst: 2, a: 0, b: 1 },
+        IrInsn::Gt { dst: 3, a: 0, b: 1 },
+        IrInsn::Copy { dst: 1, src: 0 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 2,
+                true_target: 2,
+                false_target: 1,
+            },
+        },
+        IrBlock {
+            insns_start: 1,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 3,
+                true_target: 2,
+                false_target: 3,
+            },
+        },
+        IrBlock {
+            insns_start: 2,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 3 },
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 1 },
+        },
+    ];
+    let types = [IrType::I32, IrType::I32, IrType::Bool, IrType::Bool];
+    let ir = make_ir(&blocks, &insns, &types, 4, 2);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    assert!(
+        !prog
+            .code
+            .iter()
+            .any(|op| matches!(op, BcOp::SelectOpI64 { .. })),
+        "multi-pred arm must keep explicit branch"
+    );
+    assert!(prog.starts[2] < prog.starts[3]);
+}
