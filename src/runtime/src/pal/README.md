@@ -23,7 +23,7 @@ runtime 其余模块**零 cfg 调用** OS 服务。每个 concern 提供平台�
 | `mem.rs` | 页大小、GC chunk 页的 `decommit` / `recommit` |
 | `thread.rs` | 栈边界、`current_token()`、`run_with_stack()` |
 | `time.rs` | `HAS_CLOCK`、`monotonic_us()` / `monotonic_ns()`、`wall_unix_ms()` / `wall_unix_ns()` |
-| `net.rs` | socket 的 OS 部分：`winsock_code()`（errno → Winsock 码）/ `timed_out_error()` / `wait_readable()`（可中断 accept 等待）/ `set_tcp_keepalive()`（`net` feature）|
+| `net.rs` | socket 的 OS 部分：`wait_readable()`（可中断 accept 等待）/ `set_tcp_keepalive()`（`net` feature）；跨平台 errno ↔ Winsock 码映射已统一迁至 `z42_rs::socket_error` |
 | `signal.rs` | fatal-signal 注册 + `sigsafe` async-signal-safe write + `signal_name` + reset/reraise；非 POSIX 平台为空操作（z42 崩溃 reporter 在 `diagnostics/crash_report.rs`，调本模块）|
 
 文件系统消费者统一从 `pal::fs::{Vfs, LocalFs, MemoryFs}` 导入；local/memory 是私有实现，不单独建立 vfs 消费入口。
@@ -39,7 +39,6 @@ runtime 其余模块**零 cfg 调用** OS 服务。每个 concern 提供平台�
 `pal::system::os_version()` — `String`，空字符串表示 syscall 失败
 `pal::fs::make_executable(path)` — `io::Result<()>`，unix 加 u+x g+x o+x；非 unix no-op
 `pal::fs::symlink(src, dst)` — `io::Result<()>`，unix 建符号链接；非 unix 报 `Unsupported`
-`pal::net::winsock_code()` — `Option<i32>`，OS 错误对应的 Winsock 码（= .NET `SocketError`）；无对应为 None
 `pal::net::wait_readable()` — `io::Result<bool>`，unix `poll` / windows `WSAPoll`；其他目标 `Unsupported`
 `pal::fs::default_vfs()` — `Arc<dyn Vfs>`，有 OS 文件系统时是 `LocalFs`，否则一个新的空 `MemoryFs`
 `MemoryFs::mount` — `(path, bytes)`，往这个内存 VFS 挂一个文件（宿主在创建 VM 前调）

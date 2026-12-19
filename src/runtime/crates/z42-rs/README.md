@@ -66,6 +66,8 @@ z42::module! {
 | 文件 | 职责 |
 |------|------|
 | `src/lib.rs` | crate 入口；`prelude` 模块 + `z42_abi` 重导出 |
+| `src/module.rs` | 原生模块参数解包、错误上报与同步脚本回调辅助 |
+| `src/socket_error.rs` | 跨平台 OS errno ↔ Winsock `SocketError` 码映射与超时/解析文案（Core 与 `z42-crypto` 共用） |
 | `src/native_helpers.rs` | 宏生成代码用的运行期辅助（panic → 错误码 Z0905 等） |
 | `src/types.rs` | `Z42Args` / `Z42Value` / `Z42TypeRef` / `Z42Error` / `Descriptor` 用户友好别名 |
 | `src/traits.rs` | `Z42Type` / `Z42Traceable` / `Visitor` trait 骨架 |

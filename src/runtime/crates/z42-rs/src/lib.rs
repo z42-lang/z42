@@ -31,6 +31,7 @@
 #[cfg(feature = "types")]
 pub mod native_helpers;
 pub mod module;
+pub mod socket_error;
 #[cfg(feature = "types")]
 pub mod traits;
 #[cfg(feature = "types")]

@@ -2220,7 +2220,6 @@ dependencies = [
 name = "z42-crypto"
 version = "0.1.0"
 dependencies = [
- "libc",
  "parking_lot",
  "rustls",
  "webpki-roots",
@@ -2286,6 +2285,7 @@ dependencies = [
 name = "z42-rs"
 version = "0.9.0"
 dependencies = [
+ "libc",
  "z42-abi",
  "z42-macros",
 ]
