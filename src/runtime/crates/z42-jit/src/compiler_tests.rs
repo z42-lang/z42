@@ -55,6 +55,33 @@ fn finalized_bodies_distinguish_normal_osr_and_failed_translation() {
     compile_pair(&mut compiler());
 }
 
+#[test]
+fn type_check_ic_insert_generic_linear_probes_and_dedups() {
+    let ic = JitTypeCheckIc::new();
+    let tid = 42u32;
+    let meta_a = 0x1000u64;
+    let meta_b = 0x1100u64; // identical ((tid ^ (meta >> 4)) & 15) slot
+    let base = ((tid as u64 ^ (meta_a >> 4)) as usize) & (TYPE_CHECK_IC_SLOTS - 1);
+    assert_eq!(
+        base,
+        ((tid as u64 ^ (meta_b >> 4)) as usize) & (TYPE_CHECK_IC_SLOTS - 1)
+    );
+
+    ic.insert_generic(tid, meta_a, true);
+    ic.insert_generic(tid, meta_a, true); // duplicate must not occupy probe slot 1
+    let next = (base + 1) & (TYPE_CHECK_IC_SLOTS - 1);
+    assert!(ic.generic_slots[next].load(core::sync::atomic::Ordering::Acquire).is_null());
+
+    ic.insert_generic(tid, meta_b, false);
+    let p0 = ic.generic_slots[base].load(core::sync::atomic::Ordering::Acquire);
+    let p1 = ic.generic_slots[next].load(core::sync::atomic::Ordering::Acquire);
+    assert!(!p0.is_null() && !p1.is_null());
+    unsafe {
+        assert_eq!(((*p0).tid, (*p0).meta_ptr, (*p0).matched), (tid, meta_a, 1));
+        assert_eq!(((*p1).tid, (*p1).meta_ptr, (*p1).matched), (tid, meta_b, 0));
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;

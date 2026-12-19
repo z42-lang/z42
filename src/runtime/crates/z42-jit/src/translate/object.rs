@@ -475,49 +475,65 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         );
         let meta_shift = self.builder.ins().ushr_imm_u(meta_ptr, 4);
         let hash = self.builder.ins().bxor(tid, meta_shift);
-        let gidx = self
-            .builder
-            .ins()
-            .band_imm_u(hash, (TYPE_CHECK_IC_SLOTS - 1) as i64);
-        let goff = self.builder.ins().ishl_imm_u(gidx, 3);
         let ic_val_g = self.builder.ins().iconst(self.ptr, ic_ptr as i64);
-        let gslot_addr = self.builder.ins().iadd(ic_val_g, goff);
-        let gptr = self.builder.ins().load(
-            types::I64,
-            flags,
-            gslot_addr,
-            JitTypeCheckIc::GENERIC_SLOTS_OFFSET,
-        );
-        let g_non_null = self.builder.ins().icmp_imm_s(IntCC::NotEqual, gptr, 0);
-        let generic_cmp_blk = self.builder.create_block();
-        self.builder.set_cold_block(generic_cmp_blk);
-        self.builder
-            .ins()
-            .brif(g_non_null, generic_cmp_blk, &[], miss_blk, &[]);
+        let mask = (TYPE_CHECK_IC_SLOTS - 1) as i64;
+        let gidx0 = self.builder.ins().band_imm_u(hash, mask);
+        let gidx1_raw = self.builder.ins().iadd_imm_s(gidx0, 1);
+        let gidx1 = self.builder.ins().band_imm_u(gidx1_raw, mask);
 
-        self.builder.switch_to_block(generic_cmp_blk);
-        let g_meta = self
-            .builder
-            .ins()
-            .load(types::I64, flags, gptr, JitGenericTypeCheckEntry::META_PTR_OFFSET);
-        let g_tid = self
-            .builder
-            .ins()
-            .uload32(flags, gptr, JitGenericTypeCheckEntry::TID_OFFSET);
-        let meta_ok = self.builder.ins().icmp(IntCC::Equal, g_meta, meta_ptr);
-        let tid_ok = self.builder.ins().icmp(IntCC::Equal, g_tid, tid);
-        let g_ok = self.builder.ins().band(meta_ok, tid_ok);
-        let g_matched = self
-            .builder
-            .ins()
-            .load(types::I8, flags, gptr, JitGenericTypeCheckEntry::MATCHED_OFFSET);
-        self.builder.ins().brif(
-            g_ok,
-            hit_blk,
-            &[BlockArg::Value(g_matched), BlockArg::Value(obj_bits)],
-            miss_blk,
-            &[],
-        );
+        let second_probe_blk = self.builder.create_block();
+        self.builder.set_cold_block(second_probe_blk);
+        let emit_slot_probe = |builder: &mut FunctionBuilder,
+                               idx_val: cranelift_codegen::ir::Value,
+                               on_mismatch: cranelift_codegen::ir::Block| {
+            let goff = builder.ins().ishl_imm_u(idx_val, 3);
+            let gslot_addr = builder.ins().iadd(ic_val_g, goff);
+            let gptr = builder.ins().load(
+                types::I64,
+                flags,
+                gslot_addr,
+                JitTypeCheckIc::GENERIC_SLOTS_OFFSET,
+            );
+            let g_non_null = builder.ins().icmp_imm_s(IntCC::NotEqual, gptr, 0);
+            let generic_cmp_blk = builder.create_block();
+            builder.set_cold_block(generic_cmp_blk);
+            builder
+                .ins()
+                .brif(g_non_null, generic_cmp_blk, &[], miss_blk, &[]);
+
+            builder.switch_to_block(generic_cmp_blk);
+            let g_meta = builder.ins().load(
+                types::I64,
+                flags,
+                gptr,
+                JitGenericTypeCheckEntry::META_PTR_OFFSET,
+            );
+            let g_tid = builder.ins().uload32(
+                flags,
+                gptr,
+                JitGenericTypeCheckEntry::TID_OFFSET,
+            );
+            let meta_ok = builder.ins().icmp(IntCC::Equal, g_meta, meta_ptr);
+            let tid_ok = builder.ins().icmp(IntCC::Equal, g_tid, tid);
+            let g_ok = builder.ins().band(meta_ok, tid_ok);
+            let g_matched = builder.ins().load(
+                types::I8,
+                flags,
+                gptr,
+                JitGenericTypeCheckEntry::MATCHED_OFFSET,
+            );
+            builder.ins().brif(
+                g_ok,
+                hit_blk,
+                &[BlockArg::Value(g_matched), BlockArg::Value(obj_bits)],
+                on_mismatch,
+                &[],
+            );
+        };
+
+        emit_slot_probe(self.builder, gidx0, second_probe_blk);
+        self.builder.switch_to_block(second_probe_blk);
+        emit_slot_probe(self.builder, gidx1, miss_blk);
 
         ic_ptr
     }
