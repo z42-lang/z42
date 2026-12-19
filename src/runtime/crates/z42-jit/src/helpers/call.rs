@@ -660,7 +660,9 @@ unsafe fn vcall_impl(
     let rt = unsafe { jit_rt(ctx) };
     let regs = unsafe { frame_regs(frame) };
     if let Some(&receiver) = regs.get(obj as usize) {
-        if receiver.tag == z42_abi::types::value_tag::OBJECT {
+        if receiver.tag == z42_abi::types::value_tag::OBJECT
+            || receiver.tag == z42_abi::types::value_tag::I64
+        {
             // SAFETY: the compiled site owns the cache and the caller roots the receiver.
             if let Some(id) =
                 unsafe { z42_rs::engine::layout::try_inline_vcall_ic(&rt.services.layout, receiver, ic_ptr) }
@@ -670,37 +672,88 @@ unsafe fn vcall_impl(
                     .or_else(|| rt.resolve_fn_by_id_tiered(ctx, id as usize));
                 if let Some(entry) = entry {
                     if let Some(leaf) = entry.scalar_leaf {
-                        if leaf.is_nullary() && argc == 0 && (dst as usize) < regs.len() {
-                            if let Some(tid) =
-                                unsafe { z42_rs::engine::layout::object_type_id(&rt.services.layout, receiver) }
+                        if leaf.uses_i64_receiver() {
+                            if receiver.tag == z42_abi::types::value_tag::I64
+                                && (dst as usize) < regs.len()
                             {
-                                unsafe { install_vcall_leaf_pic(leaf_pic_ptr, tid, leaf) };
-                            }
-                            unsafe {
-                                frame_regs_mut(frame)[dst as usize] =
-                                    AbiValue::from_i64(leaf.literal);
-                            }
-                            return 0;
-                        } else if !leaf.is_nullary() && argc == 1 && !args_ptr.is_null() {
-                            let arg_reg = unsafe { *args_ptr };
-                            if let Some(&arg) = regs.get(arg_reg as usize) {
-                                if arg.tag == z42_abi::types::value_tag::I64
-                                    && (dst as usize) < regs.len()
-                                {
-                                    if let Some(tid) = unsafe {
-                                        z42_rs::engine::layout::object_type_id(&rt.services.layout, receiver)
-                                    } {
-                                        unsafe { install_vcall_leaf_pic(leaf_pic_ptr, tid, leaf) };
+                                let prim_tid = rt.services.layout.vcall_prim_i64_id;
+                                match leaf.op {
+                                    z42_rs::engine::scalar::IntLeafOp::Identity if argc == 0 => {
+                                        if prim_tid != 0
+                                            && prim_tid != rt.services.layout.unresolved_token
+                                        {
+                                            unsafe { install_vcall_leaf_pic(leaf_pic_ptr, prim_tid, leaf) };
+                                        }
+                                        unsafe {
+                                            frame_regs_mut(frame)[dst as usize] = receiver;
+                                        }
+                                        return 0;
                                     }
-                                    unsafe {
-                                        frame_regs_mut(frame)[dst as usize] =
-                                            AbiValue::from_i64(leaf.eval(arg.payload as i64));
+                                    z42_rs::engine::scalar::IntLeafOp::Eq
+                                        if argc == 1 && !args_ptr.is_null() =>
+                                    {
+                                        let arg_reg = unsafe { *args_ptr };
+                                        if let Some(&arg) = regs.get(arg_reg as usize) {
+                                            if arg.tag == z42_abi::types::value_tag::I64 {
+                                                if prim_tid != 0
+                                                    && prim_tid != rt.services.layout.unresolved_token
+                                                {
+                                                    unsafe {
+                                                        install_vcall_leaf_pic(leaf_pic_ptr, prim_tid, leaf)
+                                                    };
+                                                }
+                                                unsafe {
+                                                    frame_regs_mut(frame)[dst as usize] =
+                                                        AbiValue::from_bool(
+                                                            receiver.payload == arg.payload,
+                                                        );
+                                                }
+                                                return 0;
+                                            }
+                                        }
                                     }
-                                    return 0;
+                                    _ => {}
+                                }
+                            }
+                        } else if receiver.tag == z42_abi::types::value_tag::OBJECT {
+                            if leaf.is_nullary() && argc == 0 && (dst as usize) < regs.len() {
+                                if let Some(tid) = unsafe {
+                                    z42_rs::engine::layout::object_type_id(&rt.services.layout, receiver)
+                                } {
+                                    unsafe { install_vcall_leaf_pic(leaf_pic_ptr, tid, leaf) };
+                                }
+                                unsafe {
+                                    frame_regs_mut(frame)[dst as usize] =
+                                        AbiValue::from_i64(leaf.literal);
+                                }
+                                return 0;
+                            } else if !leaf.is_nullary() && argc == 1 && !args_ptr.is_null() {
+                                let arg_reg = unsafe { *args_ptr };
+                                if let Some(&arg) = regs.get(arg_reg as usize) {
+                                    if arg.tag == z42_abi::types::value_tag::I64
+                                        && (dst as usize) < regs.len()
+                                    {
+                                        if let Some(tid) = unsafe {
+                                            z42_rs::engine::layout::object_type_id(
+                                                &rt.services.layout,
+                                                receiver,
+                                            )
+                                        } {
+                                            unsafe { install_vcall_leaf_pic(leaf_pic_ptr, tid, leaf) };
+                                        }
+                                        unsafe {
+                                            frame_regs_mut(frame)[dst as usize] =
+                                                AbiValue::from_i64(leaf.eval(arg.payload as i64));
+                                        }
+                                        return 0;
+                                    }
                                 }
                             }
                         }
-                    } else if !entry.core_vcall && entry.param_count == argc + 1 {
+                    } else if receiver.tag == z42_abi::types::value_tag::OBJECT
+                        && !entry.core_vcall
+                        && entry.param_count == argc + 1
+                    {
                         unsafe { inline_set_top_pc(rt, ctx, caller_offset) };
                         let args =
                             AbiCallArgs::receiver(receiver, regs.as_ptr(), regs.len(), args_ptr, argc);

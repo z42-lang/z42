@@ -499,6 +499,10 @@ pub enum IntLeafOp {
     BitOr = 5,
     BitXor = 6,
     Const = 7,
+    /// Returns the integer receiver itself (`return this;`, e.g. `Int32.GetHashCode()`).
+    Identity = 8,
+    /// Returns `bool` equality between integer receiver and integer argument (`return this == other;`).
+    Eq = 9,
 }
 
 /// Sentinel stored in empty 64-bit inline `VCall` leaf PIC slots (`type_id = UNRESOLVED`, `op = 0`).
@@ -517,13 +521,15 @@ pub const PIC_OP_MUL: u64 = 4;
 pub const PIC_OP_BIT_AND: u64 = 5;
 pub const PIC_OP_BIT_OR: u64 = 6;
 pub const PIC_OP_BIT_XOR: u64 = 7;
+pub const PIC_OP_IDENTITY: u64 = 8;
+pub const PIC_OP_EQ_I64: u64 = 9;
 
 const PIC_IMM_SHIFT: u32 = 36;
 const PIC_IMM_MIN: i64 = -(1i64 << 27);
 const PIC_IMM_MAX: i64 = (1i64 << 27) - 1;
 
-/// Verified single-block pure integer leaf (`k`, `x <op> k`, or `k - x`) shared by
-/// `z42-interp` and `z42-jit` to elide call frames without crossing Core FFI.
+/// Verified single-block pure scalar leaf (`k`, `this`, `this == x`, `x <op> k`, or `k - x`)
+/// shared by `z42-interp` and `z42-jit` to elide call frames without crossing Core FFI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScalarIntLeaf {
     pub literal: i64,
@@ -531,7 +537,7 @@ pub struct ScalarIntLeaf {
 }
 
 impl ScalarIntLeaf {
-    /// Extract a pure integer leaf from an instance/virtual method already vetted by
+    /// Extract a pure scalar leaf from an instance/virtual method already vetted by
     /// Core (`IR_METHOD_FLAG_VCALL_FORWARD` guarantees `!is_static`, `params_from == 0xff`,
     /// no generic parameters, no `NoInlining`/`NoOptimization`/`Sret`, and no exceptions).
     pub fn from_vcall_ir(ir: &IrFunction) -> Option<Self> {
@@ -539,8 +545,8 @@ impl ScalarIntLeaf {
             return None;
         }
         match ir.param_count {
-            1 => Self::match_nullary_const_block(ir, 1),
-            2 => Self::match_unary_block(ir, 1, 2),
+            1 => Self::match_nullary_const_block(ir, 1).or_else(|| Self::match_identity_block(ir)),
+            2 => Self::match_unary_block(ir, 1, 2).or_else(|| Self::match_eq_block(ir)),
             _ => None,
         }
     }
@@ -555,7 +561,67 @@ impl ScalarIntLeaf {
 
     #[inline(always)]
     pub const fn is_nullary(self) -> bool {
-        matches!(self.op, IntLeafOp::Const)
+        matches!(self.op, IntLeafOp::Const | IntLeafOp::Identity)
+    }
+
+    /// True when the leaf operates directly on an integer primitive receiver (`%0`),
+    /// rather than an object receiver.
+    #[inline(always)]
+    pub const fn uses_i64_receiver(self) -> bool {
+        matches!(self.op, IntLeafOp::Identity | IntLeafOp::Eq)
+    }
+
+    /// True when the leaf produces a `Value::Bool` instead of `Value::I64`.
+    #[inline(always)]
+    pub const fn returns_bool(self) -> bool {
+        matches!(self.op, IntLeafOp::Eq)
+    }
+
+    fn match_identity_block(ir: &IrFunction) -> Option<Self> {
+        let blocks = unsafe { ir.blocks() };
+        let insns = unsafe { ir.insns() };
+        let [block] = blocks else { return None };
+        let IrTerm::RetVal { reg: ret } = block.terminator else {
+            return None;
+        };
+        let body = insns
+            .get(block.insns_start as usize..)?
+            .get(..block.insns_len as usize)?;
+        let ok = match body {
+            [] => ret == 0,
+            [IrInsn::Copy { dst, src: 0 }] => *dst == ret,
+            _ => false,
+        };
+        ok.then_some(Self {
+            literal: 0,
+            op: IntLeafOp::Identity,
+        })
+    }
+
+    fn match_eq_block(ir: &IrFunction) -> Option<Self> {
+        let blocks = unsafe { ir.blocks() };
+        let insns = unsafe { ir.insns() };
+        let reg_types = unsafe { ir.reg_types() };
+        let [block] = blocks else { return None };
+        let IrTerm::RetVal { reg: ret } = block.terminator else {
+            return None;
+        };
+        if !reg_types.get(1)?.is_integer() || *reg_types.get(ret as usize)? != IrType::Bool {
+            return None;
+        }
+        let body = insns
+            .get(block.insns_start as usize..)?
+            .get(..block.insns_len as usize)?;
+        let [IrInsn::Eq { dst, a, b }] = body else {
+            return None;
+        };
+        if *dst != ret || !((*a == 0 && *b == 1) || (*a == 1 && *b == 0)) {
+            return None;
+        }
+        Some(Self {
+            literal: 0,
+            op: IntLeafOp::Eq,
+        })
     }
 
     fn match_nullary_const_block(ir: &IrFunction, min_lit_reg: u32) -> Option<Self> {
@@ -656,6 +722,8 @@ impl ScalarIntLeaf {
             IntLeafOp::BitOr => x | k,
             IntLeafOp::BitXor => x ^ k,
             IntLeafOp::Const => k,
+            IntLeafOp::Identity => x,
+            IntLeafOp::Eq => 0,
         }
     }
 
@@ -680,6 +748,8 @@ impl ScalarIntLeaf {
             IntLeafOp::BitAnd => (PIC_OP_BIT_AND, self.literal),
             IntLeafOp::BitOr => (PIC_OP_BIT_OR, self.literal),
             IntLeafOp::BitXor => (PIC_OP_BIT_XOR, self.literal),
+            IntLeafOp::Identity => (PIC_OP_IDENTITY, 0),
+            IntLeafOp::Eq => (PIC_OP_EQ_I64, 0),
         };
         if lit < PIC_IMM_MIN || lit > PIC_IMM_MAX {
             return None;

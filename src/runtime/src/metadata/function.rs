@@ -38,6 +38,8 @@ pub(crate) enum ForwardShape {
     BitOr,
     BitXor,
     Const,
+    Identity,
+    EqI64,
 }
 
 pub type OwnerInitCell = Arc<OnceLock<Option<Arc<TypeDesc>>>>;
