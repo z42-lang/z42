@@ -250,6 +250,15 @@ pub(crate) fn helper_symbols(services: &ServiceBundle) -> Vec<HelperSymbol> {
     sym!("jit_call_direct", call::jit_call_direct);
     sym!("jit_call_mta", call::jit_call_mta);
     sym!("jit_direct_call_post_cold", call::jit_direct_call_post_cold);
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::is_x86_feature_detected!("avx2") {
+            sym!("jit_null_locals", call::jit_null_locals_avx2);
+        } else {
+            sym!("jit_null_locals", call::jit_null_locals);
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
     sym!("jit_null_locals", call::jit_null_locals);
     sym!("jit_builtin", services.dispatch.exec_builtin_frame);
     sym!("jit_capture_direct_suspend", call::jit_capture_direct_suspend);

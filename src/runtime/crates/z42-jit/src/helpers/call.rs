@@ -165,12 +165,58 @@ pub(crate) unsafe extern "C" fn jit_null_locals(
     start: usize,
     end: usize,
 ) {
-    let mut p = unsafe { regs.add(start) };
-    let stop = unsafe { regs.add(end) };
-    while p < stop {
+    if start >= end {
+        return;
+    }
+    let slice = unsafe { core::slice::from_raw_parts_mut(regs.add(start), end - start) };
+    let mut chunks = slice.chunks_exact_mut(4);
+    for c in &mut chunks {
+        c[0] = AbiValue::NULL;
+        c[1] = AbiValue::NULL;
+        c[2] = AbiValue::NULL;
+        c[3] = AbiValue::NULL;
+    }
+    for slot in chunks.into_remainder() {
+        *slot = AbiValue::NULL;
+    }
+}
+
+/// AVX2 256-bit variant of [`jit_null_locals`], writing two `AbiValue::NULL` (32 B) per store.
+/// Bound at JIT initialization only when `std::is_x86_feature_detected!("avx2")` is true.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub(crate) unsafe extern "C" fn jit_null_locals_avx2(
+    regs: *mut AbiValue,
+    start: usize,
+    end: usize,
+) {
+    use core::arch::x86_64::{__m256i, _mm256_set_epi64x, _mm256_storeu_si256};
+    if start >= end {
+        return;
+    }
+    const { assert!(core::mem::size_of::<AbiValue>() == 16) };
+    let mut p = unsafe { regs.add(start) as *mut u8 };
+    let stop = unsafe { regs.add(end) as *mut u8 };
+    let tag_lo = z42_abi::types::value_tag::NULL as i64;
+    let v = _mm256_set_epi64x(0, tag_lo, 0, tag_lo);
+    while unsafe { p.add(128) } <= stop {
         unsafe {
-            p.write(AbiValue::NULL);
-            p = p.add(1);
+            _mm256_storeu_si256(p as *mut __m256i, v);
+            _mm256_storeu_si256(p.add(32) as *mut __m256i, v);
+            _mm256_storeu_si256(p.add(64) as *mut __m256i, v);
+            _mm256_storeu_si256(p.add(96) as *mut __m256i, v);
+            p = p.add(128);
+        }
+    }
+    while unsafe { p.add(32) } <= stop {
+        unsafe {
+            _mm256_storeu_si256(p as *mut __m256i, v);
+            p = p.add(32);
+        }
+    }
+    if p < stop {
+        unsafe {
+            (p as *mut AbiValue).write(AbiValue::NULL);
         }
     }
 }
@@ -836,3 +882,7 @@ pub(crate) unsafe extern "C" fn jit_vcall_leaf(
         )
     }
 }
+
+#[cfg(test)]
+#[path = "call_tests.rs"]
+mod tests;
