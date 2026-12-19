@@ -15,6 +15,36 @@ impl Program {
         ii: u16,
     ) -> (usize, u64) {
         let cf_opt = self.call_fasts.get(usize::from(site));
+        if cf_opt.is_some_and(CallFastSlot::has_array_arg) {
+            let block_idx = usize::from(block);
+            let arr_ii = usize::from(ii) - 1;
+            let block_start = unsafe { env.ir.blocks() }[block_idx].insns_start as usize;
+            let IrInsn::ArrayGet {
+                dst: elem,
+                arr,
+                idx,
+                ..
+            } = unsafe { env.ir.insns() }[block_start + arr_ii]
+            else {
+                unreachable!("fused ArrayGet+Call must be preceded by IrInsn::ArrayGet");
+            };
+            let regs = unsafe { (*env.frame).native.regs.ptr };
+            if !unsafe {
+                fast_mem::try_array_get_reg(
+                    &env.engine.services.layout,
+                    regs,
+                    elem as u16,
+                    arr as u16,
+                    idx as u16,
+                )
+            } {
+                let res = unsafe { Self::exec_ir_step_cold(env, block_idx, arr_ii) };
+                if !matches!(res, StepResult::Continue) {
+                    let after = unsafe { self.finish_non_continue(env, block_idx, pc_idx, res) };
+                    return (after, packed_sp);
+                }
+            }
+        }
         let has_add = cf_opt.is_some_and(CallFastSlot::has_add);
         let (call_dst, add_acc) = if has_add {
             let block_start =
@@ -36,7 +66,7 @@ impl Program {
         let Some(cf) = cf_opt else {
             return (next_idx, next_sp);
         };
-        if cf.tail_flags == 0 {
+        if (cf.tail_flags & !CALL_FAST_HAS_ARRAY_ARG) == 0 {
             return (next_idx, next_sp);
         }
         let to_tag = cf.convert_to_tag();

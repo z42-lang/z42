@@ -903,3 +903,283 @@ fn guarded_append_pure_loop_preheader_hoist_growth_refresh_and_fallbacks() {
     assert_eq!(interp.1 .0, 32);
     assert!(interp.3);
 }
+
+#[test]
+fn fused_array_get_append_call_matches_baseline_on_growth_oob_and_non_append() {
+    // 1. Loop `for (i = 0; i < n; i++) buf.Push(src[i])` triggers ArrayGet+Call fusion:
+    //    - steady-state appends hit CALL_FAST_HAS_ARRAY_ARG + CALL_FAST_APPEND
+    //    - capacity-full iteration (`used == limit`) hits exec_call_bc ArrayGet prelude + slow path
+    //    - OOB (`n > src.Length`) throws BEFORE calling Push (preserving prior appends)
+    // 2. Non-append 2-arg call `DoubleAdd(acc, src[i])` stays `mono == MONO_EMPTY` and runs
+    //    the exec_call_bc ArrayGet prelude cleanly.
+    let make_copy_loop = || {
+        let blocks = vec![
+            BasicBlock {
+                label: "entry".into(),
+                instructions: vec![Instruction::ConstI64 { dst: 3, val: 0 }],
+                terminator: Terminator::Br {
+                    label: "cond".into(),
+                },
+            },
+            BasicBlock {
+                label: "cond".into(),
+                instructions: vec![Instruction::Lt { dst: 4, a: 3, b: 2 }],
+                terminator: Terminator::BrCond {
+                    cond: 4,
+                    true_label: "body".into(),
+                    false_label: "done".into(),
+                },
+            },
+            BasicBlock {
+                label: "body".into(),
+                instructions: vec![
+                    Instruction::ArrayGet {
+                        dst: 5,
+                        arr: 1,
+                        idx: 3,
+                    },
+                    Instruction::Call(Box::new(CallInsn {
+                        dst: 6,
+                        func: "Buf.Push".to_string(),
+                        args: vec![0, 5].into(),
+                        method_type_args: Vec::new().into(),
+                    })),
+                    Instruction::ConstI64 { dst: 7, val: 1 },
+                    Instruction::Add { dst: 3, a: 3, b: 7 },
+                ],
+                terminator: Terminator::Br {
+                    label: "cond".into(),
+                },
+            },
+            BasicBlock {
+                label: "done".into(),
+                instructions: vec![],
+                terminator: Terminator::Ret { reg: None },
+            },
+        ];
+        let block_index = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.label.as_ref().to_owned(), i))
+            .collect();
+        Function::new(crate::zpkg::ir::Function {
+            name: "CopyArrayToBuf".to_string(),
+            param_count: 3,
+            ret_type: "void".to_string(),
+            exec_mode: ExecMode::Interp,
+            blocks,
+            is_static: true,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 0,
+            params_from: 0xFF,
+            max_reg: 7,
+            cold: None,
+            reg_types: Box::new([
+                IrType::Ref,
+                IrType::Ref,
+                IrType::I32,
+                IrType::I32,
+                IrType::Bool,
+                IrType::I32,
+                IrType::Void,
+                IrType::I32,
+            ]),
+            block_index,
+            branch_targets: Vec::new(),
+            frame_meta: std::sync::OnceLock::new(),
+        })
+    };
+
+    let make_double_add = || {
+        let blocks = vec![BasicBlock {
+            label: "entry".into(),
+            instructions: vec![
+                Instruction::Add { dst: 2, a: 1, b: 1 },
+                Instruction::Add { dst: 3, a: 0, b: 2 },
+            ],
+            terminator: Terminator::Ret { reg: Some(3) },
+        }];
+        let block_index = [("entry".to_string(), 0)].into_iter().collect();
+        Function::new(crate::zpkg::ir::Function {
+            name: "DoubleAdd".to_string(),
+            param_count: 2,
+            ret_type: "int".to_string(),
+            exec_mode: ExecMode::Interp,
+            blocks,
+            is_static: true,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 0,
+            params_from: 0xFF,
+            max_reg: 3,
+            cold: None,
+            reg_types: Box::new([IrType::I32, IrType::I32, IrType::I32, IrType::I32]),
+            block_index,
+            branch_targets: Vec::new(),
+            frame_meta: std::sync::OnceLock::new(),
+        })
+    };
+
+    let make_non_append_caller = || {
+        let blocks = vec![BasicBlock {
+            label: "entry".into(),
+            instructions: vec![
+                Instruction::ArrayGet {
+                    dst: 3,
+                    arr: 1,
+                    idx: 2,
+                },
+                Instruction::Call(Box::new(CallInsn {
+                    dst: 4,
+                    func: "DoubleAdd".to_string(),
+                    args: vec![0, 3].into(),
+                    method_type_args: Vec::new().into(),
+                })),
+            ],
+            terminator: Terminator::Ret { reg: Some(4) },
+        }];
+        let block_index = [("entry".to_string(), 0)].into_iter().collect();
+        Function::new(crate::zpkg::ir::Function {
+            name: "CallDoubleAddWithElem".to_string(),
+            param_count: 3,
+            ret_type: "int".to_string(),
+            exec_mode: ExecMode::Interp,
+            blocks,
+            is_static: true,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 0,
+            params_from: 0xFF,
+            max_reg: 4,
+            cold: None,
+            reg_types: Box::new([
+                IrType::I32,
+                IrType::Ref,
+                IrType::I32,
+                IrType::I32,
+                IrType::I32,
+            ]),
+            block_index,
+            branch_targets: Vec::new(),
+            frame_meta: std::sync::OnceLock::new(),
+        })
+    };
+
+    let run = |use_jit: bool| {
+        let functions = vec![
+            make_push_func(),
+            make_copy_loop(),
+            make_double_add(),
+            make_non_append_caller(),
+        ];
+        let func_index = functions
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.name.clone(), i))
+            .collect();
+        let module = Module::new(
+            crate::zpkg::image::ModuleData {
+                name: "fused_array_get_call_parity".to_string(),
+                string_pool: Vec::new(),
+                classes: Vec::new(),
+                func_index,
+            },
+            functions,
+            rustc_hash::FxHashMap::default(),
+        );
+        let vm = VmContext::new();
+        crate::metadata::resolve::resolve_module(&module, &vm.resolve_services());
+        if use_jit {
+            install(&vm, &module, default_config()).expect("install jit");
+            for idx in 0..4 {
+                assert!(resolve_id(&vm, idx));
+            }
+        }
+        let invoke = |fn_idx: usize, args: &[Value]| {
+            if use_jit {
+                call_fn(&vm, &module, &module.functions[fn_idx], args)
+            } else {
+                invoke_baseline(&vm, &module, &module.functions[fn_idx], args)
+            }
+        };
+
+        let td = buf_type_desc();
+        let src = ArrayObject::alloc_typed(
+            vm.heap(),
+            "int",
+            vec![
+                Value::I64(11),
+                Value::I64(22),
+                Value::I64(33),
+                Value::I64(44),
+                Value::I64(55),
+            ],
+        );
+        // limit=3 on a 5-slot backing array: iters 0..3 hit fast path (warming + steady),
+        // iter 3 hits limit==used (slow path increments `hits`), iter 4 hits fast path again.
+        let backing = ArrayObject::alloc_typed(vm.heap(), "int", vec![Value::I64(0); 6]);
+        let buf = vm.heap().alloc_object(
+            td.clone(),
+            vec![Value::I64(0), Value::I64(3), Value::I64(0), backing],
+            NativeData::None,
+        );
+        assert!(matches!(
+            invoke(1, &[buf, src, Value::I64(5)]).unwrap(),
+            ExecOutcome::Returned(None)
+        ));
+        let Value::Object(o) = buf else { unreachable!() };
+        let b = o.borrow();
+        let used = match b.field_value(0) {
+            Value::I64(n) => n,
+            other => panic!("unexpected used: {other:?}"),
+        };
+        let hits = match b.field_value(2) {
+            Value::I64(n) => n,
+            other => panic!("unexpected hits: {other:?}"),
+        };
+        let Value::Array(arr) = b.field_value(3) else { unreachable!() };
+        let copied: Vec<i64> = (0..used as usize)
+            .map(|i| match arr.borrow().get(i) {
+                Some(Value::I64(v)) => v,
+                other => panic!("unexpected elem: {other:?}"),
+            })
+            .collect();
+
+        // OOB on src[5] throws before calling Push a 6th time.
+        let backing2 = ArrayObject::alloc_typed(vm.heap(), "int", vec![Value::I64(0); 8]);
+        let buf2 = vm.heap().alloc_object(
+            td,
+            vec![Value::I64(0), Value::I64(8), Value::I64(0), backing2],
+            NativeData::None,
+        );
+        let oob_threw = matches!(
+            invoke(1, &[buf2, src, Value::I64(6)]),
+            Err(_) | Ok(ExecOutcome::Thrown(_))
+        );
+        let Value::Object(o2) = buf2 else { unreachable!() };
+        let used_before_oob = match o2.borrow().field_value(0) {
+            Value::I64(n) => n,
+            other => panic!("unexpected used2: {other:?}"),
+        };
+
+        // Non-append 2-arg call with fused ArrayGet argument.
+        let non_append = match invoke(3, &[Value::I64(100), src, Value::I64(3)]).unwrap() {
+            ExecOutcome::Returned(Some(Value::I64(v))) => v,
+            other => panic!("unexpected non_append: {other:?}"),
+        };
+
+        (used, hits, copied, oob_threw, used_before_oob, non_append)
+    };
+
+    let interp = run(false);
+    let jit = run(true);
+    assert_eq!(interp, jit);
+    assert_eq!(interp.0, 5);
+    assert_eq!(interp.1, 1);
+    assert_eq!(interp.2, vec![11, 22, 33, 44, 55]);
+    assert!(interp.3);
+    assert_eq!(interp.4, 5);
+    assert_eq!(interp.5, 188);
+}
+

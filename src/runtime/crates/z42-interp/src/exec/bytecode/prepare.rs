@@ -874,6 +874,7 @@ impl Program {
 
         let mut u16_pc_targets: Vec<(usize, usize)> = Vec::new();
         let mut fused_call_tails: Vec<(usize, u8, u16)> = Vec::new();
+        let mut fused_array_arg_calls: Vec<(usize, u16, u16)> = Vec::new();
         let mut any_dead = false;
 
         macro_rules! push_op {
@@ -1115,6 +1116,82 @@ impl Program {
                                         );
                                         ii += 2;
                                         continue;
+                                    }
+                                }
+                            }
+                        }
+                        if t < ir.max_reg
+                            && arr < ir.max_reg
+                            && idx < ir.max_reg
+                            && !analysis.pinned[t as usize]
+                            && analysis.defs[t as usize] == 1
+                            && analysis.uses[t as usize] == 1
+                        {
+                            if let IrInsn::Call {
+                                dst: call_dst,
+                                site,
+                            } = body[ii + 1]
+                            {
+                                if call_dst < ir.max_reg {
+                                    if let (
+                                        Some(cs),
+                                        Ok(site_u16),
+                                        Ok(call_dst_u16),
+                                        Ok(arr_u16),
+                                        Ok(idx_u16),
+                                    ) = (
+                                        call_sites.get(site as usize),
+                                        u16::try_from(site),
+                                        u16::try_from(call_dst),
+                                        u16::try_from(arr),
+                                        u16::try_from(idx),
+                                    ) {
+                                        if arr_u16 < CALL_FAST_INELIGIBLE
+                                            && idx_u16 < CALL_FAST_INELIGIBLE
+                                            && cs.has_forwarded_mta == 0
+                                            && cs.mta.len == 0
+                                            && cs.str_intrinsic == IrStrIntrinsic::None
+                                            && cs.direct_reader.entry.is_null()
+                                            && cs.args.len == 2
+                                            && !cs.args.ptr.is_null()
+                                        {
+                                            let args = unsafe { cs.args.as_slice() };
+                                            let recv = args[0];
+                                            let next_consumes_call_dst = ii + 2 < body_end
+                                                && match body[ii + 2] {
+                                                    IrInsn::Convert { src, .. } => src == call_dst,
+                                                    IrInsn::Add { a, b, .. } => {
+                                                        a == call_dst || b == call_dst
+                                                    }
+                                                    _ => false,
+                                                };
+                                            if args[1] == t
+                                                && recv != t
+                                                && recv < ir.max_reg
+                                                && recv < u32::from(CALL_FAST_INELIGIBLE)
+                                                && !next_consumes_call_dst
+                                            {
+                                                elidable_slot.fill(None);
+                                                block_consts[t as usize] = None;
+                                                block_consts[call_dst as usize] = None;
+                                                fused_array_arg_calls.push((
+                                                    site as usize,
+                                                    arr_u16,
+                                                    idx_u16,
+                                                ));
+                                                push_op!(
+                                                    BcOp::Call {
+                                                        dst: call_dst_u16,
+                                                        site: site_u16,
+                                                        block: b_u16,
+                                                        ii: (ii + 1) as u16,
+                                                    },
+                                                    (b_u16, (ii + 1) as u16)
+                                                );
+                                                ii += 2;
+                                                continue;
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -2165,6 +2242,13 @@ impl Program {
             if let Some(cf) = call_fasts.get_mut(site_idx) {
                 cf.tail_flags = tail_flags;
                 cf.tail_dst = tail_dst;
+            }
+        }
+        for (site_idx, arr_u16, idx_u16) in fused_array_arg_calls {
+            if let Some(cf) = call_fasts.get_mut(site_idx) {
+                cf.tail_flags = CALL_FAST_HAS_ARRAY_ARG;
+                cf.arg1 = arr_u16;
+                cf.tail_dst = idx_u16;
             }
         }
 
