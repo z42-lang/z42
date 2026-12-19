@@ -21,6 +21,8 @@ fn layout_rejection_does_not_poison_other_engines() {
         VmLayout { vm_optimizing_engine_offset: 1, ..layout },
         VmLayout { vm_reg_slab_offset: -8, ..layout },
         VmLayout { vm_reg_slab_offset: 1, ..layout },
+        VmLayout { vm_frame_stack_offset: -8, ..layout },
+        VmLayout { vm_frame_stack_offset: 1, ..layout },
     ] {
         assert_eq!(bind_layout(&slot, &invalid), Err(ComponentStatus::UNAVAILABLE));
         assert_eq!(slot.load(Ordering::Relaxed), -1);

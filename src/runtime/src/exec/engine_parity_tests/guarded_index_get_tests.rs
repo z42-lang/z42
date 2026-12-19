@@ -625,4 +625,434 @@ fn guarded_index_get_fused_convert_f64_char_and_narrowing_slow_path_parity() {
     assert_eq!(jit, interp);
 }
 
+#[test]
+fn guarded_index_get_fused_add_and_convert_add_parity() {
+    let make_add_driver = |name: &str, with_convert: bool| {
+        let mut insns = vec![Instruction::Call(Box::new(CallInsn {
+            dst: 3,
+            func: "Buf.GetItem".to_string(),
+            args: Box::new([0, 1]),
+            method_type_args: Box::default(),
+        }))];
+        let (add_rhs, max_reg, reg_types) = if with_convert {
+            insns.push(Instruction::Convert {
+                dst: 4,
+                src: 3,
+                to_tag: TAG_I32,
+            });
+            (
+                4,
+                4,
+                Box::new([IrType::Ref, IrType::I32, IrType::I32, IrType::Unknown, IrType::I32])
+                    as Box<[IrType]>,
+            )
+        } else {
+            (
+                3,
+                3,
+                Box::new([IrType::Ref, IrType::I32, IrType::I32, IrType::Unknown]) as Box<[IrType]>,
+            )
+        };
+        insns.push(Instruction::Add {
+            dst: 2,
+            a: 2,
+            b: add_rhs,
+        });
+        let blocks = vec![BasicBlock {
+            label: "entry".into(),
+            instructions: insns,
+            terminator: Terminator::Ret { reg: Some(2) },
+        }];
+        let block_index = [("entry".to_string(), 0)].into_iter().collect();
+        Function::new(crate::zpkg::ir::Function {
+            name: name.to_string(),
+            param_count: 3,
+            ret_type: "int".to_string(),
+            exec_mode: ExecMode::Interp,
+            blocks,
+            is_static: true,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 0,
+            params_from: 0xFF,
+            max_reg,
+            cold: None,
+            reg_types,
+            block_index,
+            branch_targets: Vec::new(),
+            frame_meta: None,
+        })
+    };
+
+    let run = |use_jit: bool| {
+        let functions = vec![
+            make_get_item_func(),
+            make_add_driver("DirectAdd", false),
+            make_add_driver("ConvertAdd", true),
+        ];
+        let func_index = functions
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.name.clone(), i))
+            .collect();
+        let module = Module::new(
+            crate::zpkg::image::ModuleData {
+                name: "guarded_index_get_fused_add".to_string(),
+                string_pool: vec!["out_of_range".to_string()],
+                classes: Vec::new(),
+                func_index,
+            },
+            functions,
+            rustc_hash::FxHashMap::default(),
+        );
+        let vm = VmContext::new();
+        crate::metadata::resolve::resolve_module(&module, &vm.resolve_services());
+        if use_jit {
+            install(&vm, &module, default_config()).expect("install jit");
+            assert!(resolve_id(&vm, 0) && resolve_id(&vm, 1) && resolve_id(&vm, 2));
+        }
+        let invoke = |fn_idx: usize, buf: Value, idx: i64, acc: i64| {
+            let args = [buf, Value::I64(idx), Value::I64(acc)];
+            if use_jit {
+                call_fn(&vm, &module, &module.functions[fn_idx], &args)
+            } else {
+                invoke_baseline(&vm, &module, &module.functions[fn_idx], &args)
+            }
+        };
+
+        let td = buf_type_desc("BufFusedAdd");
+        let arr = ArrayObject::alloc_typed(
+            vm.heap(),
+            "int",
+            vec![Value::I64(10), Value::I64(-4), Value::I64(25)],
+        );
+        let buf = vm
+            .heap()
+            .alloc_object(td, vec![Value::I64(3), arr], NativeData::None);
+
+        let mut direct_sum = 100i64;
+        let mut conv_sum = 100i64;
+        for _ in 0..4 {
+            for i in 0..3 {
+                match invoke(1, buf, i, direct_sum).unwrap() {
+                    ExecOutcome::Returned(Some(Value::I64(n))) => direct_sum = n,
+                    other => panic!("expected I64, got {other:?}"),
+                }
+                match invoke(2, buf, i, conv_sum).unwrap() {
+                    ExecOutcome::Returned(Some(Value::I64(n))) => conv_sum = n,
+                    other => panic!("expected I64, got {other:?}"),
+                }
+            }
+        }
+        // Out-of-bounds must still throw instead of executing the fused Add.
+        let oob_direct = matches!(invoke(1, buf, 3, direct_sum).unwrap(), ExecOutcome::Thrown(_));
+        let oob_conv = matches!(invoke(2, buf, -1, conv_sum).unwrap(), ExecOutcome::Thrown(_));
+
+        // Slow-path narrowing Convert(I32) + Add on an i64[] backing array.
+        let td_i64 = buf_type_desc("BufFusedAddI64");
+        let arr_i64 = ArrayObject::alloc_typed(
+            vm.heap(),
+            "long",
+            vec![Value::I64(0x1_0000_0007i64), Value::I64(0x1_FFFF_FFFEi64)],
+        );
+        let buf_i64 = vm
+            .heap()
+            .alloc_object(td_i64, vec![Value::I64(2), arr_i64], NativeData::None);
+        let mut narrowed_sum = 10i64;
+        for i in [0, 1, 0, 1] {
+            match invoke(2, buf_i64, i, narrowed_sum).unwrap() {
+                ExecOutcome::Returned(Some(Value::I64(n))) => narrowed_sum = n,
+                other => panic!("expected narrowed I64 sum, got {other:?}"),
+            }
+        }
+        (direct_sum, conv_sum, oob_direct, oob_conv, narrowed_sum)
+    };
+
+    let interp = run(false);
+    let jit = run(true);
+    assert_eq!(interp, (224, 224, true, true, 20));
+    assert_eq!(jit, interp);
+}
+
+#[test]
+fn guarded_index_get_pure_loop_preheader_hoist_and_fallbacks() {
+    use crate::zpkg::ir::FieldSetInsn;
+
+    // Pure rotated loop: `sum = 0; for (i = 0; i < n; i++) sum += (int)buf.GetItem(i);`
+    // Exercises both Call scalar promotion (`i`, `n`, `sum`, `cv`) and `b0_loops` preheader hoisting.
+    let make_pure_loop = || {
+        let blocks = vec![
+            BasicBlock {
+                label: "entry".into(),
+                instructions: vec![
+                    Instruction::ConstI64 { dst: 2, val: 0 }, // sum
+                    Instruction::ConstI64 { dst: 3, val: 0 }, // i
+                    Instruction::ConstI64 { dst: 4, val: 1 }, // step
+                    Instruction::Lt { dst: 5, a: 3, b: 1 },
+                ],
+                terminator: Terminator::BrCond {
+                    cond: 5,
+                    true_label: "body".into(),
+                    false_label: "exit".into(),
+                },
+            },
+            BasicBlock {
+                label: "body".into(),
+                instructions: vec![
+                    Instruction::Call(Box::new(CallInsn {
+                        dst: 6,
+                        func: "Buf.GetItem".into(),
+                        args: Box::new([0, 3]),
+                        method_type_args: Box::new([]),
+                    })),
+                    Instruction::Convert {
+                        dst: 7,
+                        src: 6,
+                        to_tag: 0x04, // I32
+                    },
+                    Instruction::Add { dst: 2, a: 2, b: 7 },
+                    Instruction::Add { dst: 3, a: 3, b: 4 },
+                    Instruction::Lt { dst: 5, a: 3, b: 1 },
+                ],
+                terminator: Terminator::BrCond {
+                    cond: 5,
+                    true_label: "body".into(),
+                    false_label: "exit".into(),
+                },
+            },
+            BasicBlock {
+                label: "exit".into(),
+                instructions: vec![],
+                terminator: Terminator::Ret { reg: Some(2) },
+            },
+        ];
+        let block_index = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.label.as_ref().to_owned(), i))
+            .collect();
+        Function::new(crate::zpkg::ir::Function {
+            name: "PureSumLoop".to_string(),
+            param_count: 2,
+            ret_type: "i32".to_string(),
+            exec_mode: ExecMode::Jit,
+            blocks,
+            is_static: true,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 0,
+            params_from: 0xFF,
+            max_reg: 7,
+            cold: None,
+            reg_types: vec![
+                IrType::Ref,
+                IrType::I32,
+                IrType::I32,
+                IrType::I32,
+                IrType::I32,
+                IrType::Bool,
+                IrType::Unknown,
+                IrType::I32,
+            ]
+            .into(),
+            block_index,
+            branch_targets: Vec::new(),
+            frame_meta: None,
+        })
+    };
+
+    // Mutating loop: reads `buf.GetItem(i)` and then sets `buf._count = 1`, so iter `i = 1`
+    // must observe the updated `_count` and throw OOB (must NOT hoist stale `eff_len`).
+    let make_mutating_loop = || {
+        let blocks = vec![
+            BasicBlock {
+                label: "entry".into(),
+                instructions: vec![
+                    Instruction::ConstI64 { dst: 2, val: 0 }, // sum
+                    Instruction::ConstI64 { dst: 3, val: 0 }, // i
+                    Instruction::ConstI64 { dst: 4, val: 1 }, // step / new _count = 1
+                    Instruction::Lt { dst: 5, a: 3, b: 1 },
+                ],
+                terminator: Terminator::BrCond {
+                    cond: 5,
+                    true_label: "body".into(),
+                    false_label: "exit".into(),
+                },
+            },
+            BasicBlock {
+                label: "body".into(),
+                instructions: vec![
+                    Instruction::Call(Box::new(CallInsn {
+                        dst: 6,
+                        func: "Buf.GetItem".into(),
+                        args: Box::new([0, 3]),
+                        method_type_args: Box::new([]),
+                    })),
+                    Instruction::Convert {
+                        dst: 7,
+                        src: 6,
+                        to_tag: 0x04,
+                    },
+                    Instruction::Add { dst: 2, a: 2, b: 7 },
+                    Instruction::FieldSet(Box::new(FieldSetInsn {
+                        obj: 0,
+                        field_name: "_count".to_string(),
+                        val: 4,
+                    })),
+                    Instruction::Add { dst: 3, a: 3, b: 4 },
+                    Instruction::Lt { dst: 5, a: 3, b: 1 },
+                ],
+                terminator: Terminator::BrCond {
+                    cond: 5,
+                    true_label: "body".into(),
+                    false_label: "exit".into(),
+                },
+            },
+            BasicBlock {
+                label: "exit".into(),
+                instructions: vec![],
+                terminator: Terminator::Ret { reg: Some(2) },
+            },
+        ];
+        let block_index = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.label.as_ref().to_owned(), i))
+            .collect();
+        Function::new(crate::zpkg::ir::Function {
+            name: "MutatingSumLoop".to_string(),
+            param_count: 2,
+            ret_type: "i32".to_string(),
+            exec_mode: ExecMode::Jit,
+            blocks,
+            is_static: true,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 0,
+            params_from: 0xFF,
+            max_reg: 7,
+            cold: None,
+            reg_types: vec![
+                IrType::Ref,
+                IrType::I32,
+                IrType::I32,
+                IrType::I32,
+                IrType::I32,
+                IrType::Bool,
+                IrType::Unknown,
+                IrType::I32,
+            ]
+            .into(),
+            block_index,
+            branch_targets: Vec::new(),
+            frame_meta: None,
+        })
+    };
+
+    let run_engine = |use_jit: bool| {
+        let functions = vec![make_get_item_func(), make_pure_loop(), make_mutating_loop()];
+        let func_index = functions
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.name.clone(), i))
+            .collect();
+        let module = Module::new(
+            crate::zpkg::image::ModuleData {
+                name: "Test.GuardedIndexGetHoist".to_string(),
+                string_pool: vec!["index out of range".to_string()],
+                classes: Vec::new(),
+                func_index,
+            },
+            functions,
+            rustc_hash::FxHashMap::default(),
+        );
+        let vm = VmContext::new();
+        crate::metadata::resolve::resolve_module(&module, &vm.resolve_services());
+        if use_jit {
+            install(&vm, &module, default_config()).expect("install jit");
+            assert!(resolve_id(&vm, 0) && resolve_id(&vm, 1) && resolve_id(&vm, 2));
+        }
+        let invoke = |fn_idx: usize, buf: Value, n: i64| {
+            if use_jit {
+                call_fn(&vm, &module, &module.functions[fn_idx], &[buf, Value::I64(n)])
+            } else {
+                invoke_baseline(&vm, &module, &module.functions[fn_idx], &[buf, Value::I64(n)])
+            }
+        };
+
+        let td = buf_type_desc("BufHoistI32");
+        let arr = ArrayObject::alloc_typed(
+            vm.heap(),
+            "int",
+            vec![Value::I64(10), Value::I64(20), Value::I64(30), Value::I64(40)],
+        );
+        let buf = vm
+            .heap()
+            .alloc_object(td.clone(), vec![Value::I64(4), arr], NativeData::None);
+
+        // Cold call warms IC; warm call executes entire loop with 0 helper hits.
+        assert!(matches!(invoke(1, buf, 4).unwrap(), ExecOutcome::Returned(Some(Value::I64(100)))));
+        let hits_before = z42_jit::test_hooks::call_helper_hits();
+        let warm = invoke(1, buf, 4).unwrap();
+        assert!(matches!(warm, ExecOutcome::Returned(Some(Value::I64(100)))));
+        if use_jit {
+            assert_eq!(
+                z42_jit::test_hooks::call_helper_hits(),
+                hits_before,
+                "hoisted pure GuardedIndexGet loop must execute with zero helper hits once warm"
+            );
+        }
+
+        // OOB on hoisted loop throws cleanly via slow path.
+        let oob_thrown = matches!(invoke(1, buf, 5).unwrap(), ExecOutcome::Thrown(_));
+        assert!(oob_thrown, "OOB in hoisted loop must throw");
+
+        // Mode mismatch (i64[] backing on I32 hoisted site) falls back cleanly and narrows.
+        let arr64 = ArrayObject::alloc_typed(
+            vm.heap(),
+            "long",
+            vec![Value::I64(0x1_0000_0003i64), Value::I64(0x1_0000_0004i64)],
+        );
+        let buf64 = vm
+            .heap()
+            .alloc_object(td.clone(), vec![Value::I64(2), arr64], NativeData::None);
+        let mismatch = invoke(1, buf64, 2).unwrap();
+        assert!(matches!(mismatch, ExecOutcome::Returned(Some(Value::I64(7)))));
+
+        // Epoch bump invalidates hoisted barrier check and falls back to helper.
+        if use_jit {
+            let cctors = &vm.core().runtime().cctors;
+            cctors.register("Other.Type", "Other.Type..cctor");
+            let hits_epoch = z42_jit::test_hooks::call_helper_hits();
+            assert!(matches!(invoke(1, buf, 4).unwrap(), ExecOutcome::Returned(Some(Value::I64(100)))));
+            assert!(
+                z42_jit::test_hooks::call_helper_hits() > hits_epoch,
+                "epoch bump must leave hoisted fast path"
+            );
+            cctors.finish("Other.Type", None);
+        }
+
+        // Mutating loop shrinks `_count` from 3 -> 1 on iter 0; iter 1 MUST throw OOB.
+        let arr_m = ArrayObject::alloc_typed(
+            vm.heap(),
+            "int",
+            vec![Value::I64(5), Value::I64(6), Value::I64(7)],
+        );
+        let buf_m = vm
+            .heap()
+            .alloc_object(td, vec![Value::I64(3), arr_m], NativeData::None);
+        // Warm with n=1 (no OOB), reset `_count = 3`, then run with n=2.
+        assert!(matches!(invoke(2, buf_m, 1).unwrap(), ExecOutcome::Returned(Some(Value::I64(5)))));
+        let Value::Object(r) = buf_m else { unreachable!() };
+        r.borrow().set_field_value(0, &Value::I64(3));
+        let mut_thrown = matches!(invoke(2, buf_m, 2).unwrap(), ExecOutcome::Thrown(_));
+        assert!(mut_thrown, "loop with FieldSet must observe updated _count and throw OOB");
+        (oob_thrown, mut_thrown)
+    };
+
+    assert_eq!(run_engine(false), (true, true));
+    assert_eq!(run_engine(true), (true, true));
+}
+
+
 

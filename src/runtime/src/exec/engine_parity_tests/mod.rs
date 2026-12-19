@@ -241,6 +241,7 @@ macro_rules! jit_parity_mods {
 jit_parity_mods!(
     arith_guard_tests,
     closure_tests,
+    direct_call_tests,
     field_ic_tests,
     forward_cross_tests,
     generic_call_tests,
@@ -253,4 +254,5 @@ jit_parity_mods!(
     static_field_tests,
     str_intrinsics_tests,
     term_tests,
+    type_check_ic_tests,
 );

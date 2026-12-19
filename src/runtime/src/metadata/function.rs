@@ -100,19 +100,19 @@ impl Function {
     }
     pub fn type_key(&self, block: usize, instr: usize) -> &TypeKeyCell {
         let sites = self.sites();
-        &sites.type_keys[sites.indices[block][instr] as usize]
+        &sites.type_keys[sites.index_at(block, instr) as usize]
     }
     pub fn array_type(&self, block: usize, instr: usize) -> crate::object::ElemType {
         let sites = self.sites();
-        sites.array_types[sites.indices[block][instr] as usize]
+        sites.array_types[sites.index_at(block, instr) as usize]
     }
     pub fn object_args(&self, block: usize, instr: usize) -> crate::object::TypeArgs {
         let sites = self.sites();
-        sites.object_args[sites.indices[block][instr] as usize]
+        sites.object_args[sites.index_at(block, instr) as usize]
     }
     pub fn struct_type_site(&self, block: usize, instr: usize) -> &crate::object::StructTypeCell {
         let sites = self.sites();
-        &sites.struct_types[sites.indices[block][instr] as usize]
+        &sites.struct_types[sites.index_at(block, instr) as usize]
     }
     pub fn catch_key(&self, entry: usize) -> &TypeKeyCell {
         &self.sites().catch_keys[entry]

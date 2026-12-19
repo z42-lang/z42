@@ -82,8 +82,15 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_to_str: FuncRef,
     pub(super) hr_call: FuncRef,
     pub(super) hr_call_append: FuncRef,
+    pub(super) hr_call_direct: FuncRef,
     pub(super) hr_call_mta: FuncRef,
+    pub(super) hr_direct_call_post_cold: FuncRef,
     pub(super) append_ics: &'a mut Vec<Box<crate::compiler::JitAppendIc>>,
+    pub(super) direct_call_ics: &'a mut Vec<Box<crate::compiler::JitDirectCallIc>>,
+    /// Hoisted `(sig_jit_fn, fs_addr, slab_addr, nf_addr)` computed once in the function prologue.
+    pub(super) direct_call_ctx: Option<(cranelift_codegen::ir::SigRef, Value, Value, Value)>,
+    pub(super) in_loop: &'a [bool],
+    pub(super) allow_non_loop_direct_calls: bool,
     pub(super) hr_builtin: FuncRef,
     pub(super) hr_capture_direct_suspend: FuncRef,
     pub(super) hr_native_module: FuncRef,
@@ -95,6 +102,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_array_set: FuncRef,
     pub(super) hr_array_len: FuncRef,
     pub(super) hr_obj_new: FuncRef,
+    pub(super) hr_obj_new_ctorless_fast: FuncRef,
     pub(super) hr_typeof: FuncRef,
     pub(super) hr_field_get: FuncRef,
     pub(super) hr_field_set: FuncRef,
@@ -102,7 +110,10 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_vcall_leaf: FuncRef,
     pub(super) hr_vcall_mta: FuncRef,
     pub(super) hr_is_instance: FuncRef,
+    pub(super) hr_is_instance_ic: FuncRef,
     pub(super) hr_as_cast: FuncRef,
+    pub(super) hr_as_cast_ic: FuncRef,
+    pub(super) type_check_ics: &'a mut Vec<Box<crate::compiler::JitTypeCheckIc>>,
     pub(super) hr_static_get: FuncRef,
     pub(super) hr_static_set: FuncRef,
     pub(super) hr_struct_alloc: FuncRef,
@@ -301,11 +312,19 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn check_call_site(&mut self, ret: Value, dst: u32) {
         let ok_blk = self.builder.create_block();
         let exc_blk = self.builder.create_block();
+        self.builder.set_cold_block(exc_blk);
         self.builder.ins().brif(ret, exc_blk, &[], ok_blk, &[]);
         self.builder.switch_to_block(exc_blk);
+        self.check_call_site_nonzero(ret, dst, ok_blk);
+        self.builder.switch_to_block(ok_blk);
+    }
+
+    pub(super) fn check_call_site_nonzero(&mut self, ret: Value, dst: u32, ok_blk: Block) {
         let is_suspend = self.builder.ins().icmp_imm_s(IntCC::Equal, ret, 2);
         let susp_blk = self.builder.create_block();
         let err_or_catch_blk = self.builder.create_block();
+        self.builder.set_cold_block(susp_blk);
+        self.builder.set_cold_block(err_or_catch_blk);
         self.builder
             .ins()
             .brif(is_suspend, susp_blk, &[], err_or_catch_blk, &[]);
@@ -328,6 +347,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let is_internal = self.builder.ins().icmp_imm_s(IntCC::Equal, ret, 4);
         let internal_blk = self.builder.create_block();
         let catch_blk = self.builder.create_block();
+        self.builder.set_cold_block(internal_blk);
+        self.builder.set_cold_block(catch_blk);
         self.builder
             .ins()
             .brif(is_internal, internal_blk, &[], catch_blk, &[]);
@@ -336,7 +357,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.ins().return_(&[four]);
         self.builder.switch_to_block(catch_blk);
         self.dispatch_to_catch_or_return(self.hr_install_catch);
-        self.builder.switch_to_block(ok_blk);
     }
 
     pub(super) fn dispatch_to_catch_or_return(&mut self, install: FuncRef) {

@@ -108,6 +108,24 @@ impl Heap {
         self.alloc_instance_borrowed_in_region(type_desc, type_args)
     }
 
+    #[inline]
+    pub(crate) fn plain_object_alloc_meta(&self, type_desc: &TypeDesc) -> Option<(usize, usize, u8)> {
+        self.plain_object_alloc_meta_in_region(type_desc)
+    }
+
+    #[inline]
+    pub(crate) unsafe fn alloc_plain_object_tlab_fast(
+        &self,
+        type_desc: &TypeDesc,
+        payload: usize,
+        footprint: usize,
+        size_class: u8,
+    ) -> Option<crate::object::ObjRef> {
+        unsafe {
+            self.alloc_plain_object_tlab_fast_in_region(type_desc, payload, footprint, size_class)
+        }
+    }
+
     /// unify Phase 2 R3（装箱统一）：装箱一个基元（整数）成堆对象 + 引用身份——载荷装裸标量（LE 字节，
     /// 宽度由调用方按 wrapper 定，见 `corelib/core/convert.rs::box_prim_to_heap`），**不走
     /// `type_desc.inline_regions()`**（基元 wrapper 如 Int32 是零字段 struct，layout size=0，装不下标量）。

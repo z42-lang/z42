@@ -157,9 +157,9 @@ guard 内联按**运行期寄存器 tag** 逐站点分派常见形态，未命�
 单测 `arith_guard_tests.rs` 用空 `reg_types` 的手工 IR 把每个 guard 形态与回落形态（双 Null、混合数值、
 Str+int 拼接、Str 与 int 排序比较）逐例双引擎对照。
 
-## 字段访问：原生单态字段 IC
+## 字段访问：原生 4 槽多态字段 IC
 
-> `translate/field_ic.rs`（守卫、读写、引用写的屏障判定）+ `translate/hoist.rs`（循环内的守卫 hoist）+
+> `translate/field_ic.rs`（4 槽 PIC 守卫、读写、引用写的屏障判定）+ `translate/hoist.rs`（循环内的守卫 hoist）+
 > `metadata/dispatch/ic.rs`（`FieldIc` 载荷）+ `object/storage.rs`（`obj_jit_layout`）+
 > `object/value/ref_word.rs`（种类表）。慢路径：`crates/z42-jit/src/helpers/object_field.rs`（`jit_field_get` / `jit_field_set`，
 > 经 [objops](interp-jit-semantics.md#对象操作objops) 与解释器同一份语义）。
@@ -167,7 +167,7 @@ Str+int 拼接、Str 与 int 排序比较）逐例双引擎对照。
 ### 为什么
 
 字段读写若每次走 helper，就是一次 native→Rust 调用 + 名字 / IC 解析 + 单元分派；字段密集的代码（z42c 的语义分析、
-对象图遍历）里这层桥是 JIT 的主开销。站点的 `FieldIc` 本来就缓存了「这个类型的这个字段在哪」，生成码直接读它即可。
+对象图遍历）里这层桥是 JIT 的主开销。站点的 `FieldIc` 本来就缓存了最多 4 个「这个类型的这个字段在哪」，生成码直接探测它们即可。
 
 ### IC 载荷
 
@@ -180,15 +180,16 @@ Str+int 拼接、Str 与 int 排序比较）逐例双引擎对照。
 ### 内联序列（每个访问）
 
 编译期按站点寄存器的静态类型定出期望的单元种类（`InlineCell::of_reg`）：`dst`（读）/ `val`（写）是 `I8..U64` /
-`F64` / `Bool` / `Char` → 该基元的 `TAG_*`；是 `Ref` / `Str` → `KIND_REF`；其余（`F32`、擦除的 `T`、`Unknown`）只走 helper。
+`F64` / `Bool` / `Char` → 该基元的 `TAG_*`；是 `Ref` / `Str` → `KIND_REF`（同样适用于单字段直读 getter 短路）；其余（`F32`、擦除的 `T`、`Unknown`）只走 helper。
 
 ```text
   tag(regs[obj]) == Object ?                          ─ 否 → helper（null、string、栈对象……）
   hdr  = payload & HANDLE_ADDR_MASK                     对象块头
-  tid  = load32 [load64 [hdr + 16] + type_id_offset]    对象头的 Arc<TypeDesc> → TypeDesc::id
-  e    = load64 [ic]                                    站点 FieldIc 的 entry 0
-  (e & GUARD_MASK) == tid << 32 | kind ?              ─ 否 → helper（别的类型 / 种类、空 entry）
-  cell = hdr + 32 + (e >> 16 & 0xFFFF)                  字段单元
+  tid  = load32 [load64 [hdr + 16] + type_id_offset]    对象头的 TypeDesc → TypeDesc::id
+  want = tid << 32 | kind
+  e0   = load64 [ic + 0]                                热路径优先探测 entry 0
+  (e0 & GUARD_MASK) == want ?                         ─ 否 → 冷块顺序探测 entry 1..3 → 仍失配走 helper
+  cell = hdr + 16 + (e >> 16 & 0xFFFF)                  字段单元
 ```
 
 - **读**：基元按宽度普通 load（x86-64 / AArch64 上即 relaxed 原子）后按符号性扩展进寄存器；引用字 `atomic_load`（acquire），
@@ -200,13 +201,12 @@ Str+int 拼接、Str 与 int 排序比较）逐例双引擎对照。
   属主加入记忆集；其余情况内联 release store（AArch64 `stlr`，x86-64 普通 store）。判定全部发生在写之前，所以要屏障的写
   整条走 helper，与解释器同一路径。两个判定字节的地址来自 `Heap::jit_barrier_bytes`（GC 模式、晋升年龄，随堆存活）。
 
-entry 0 是站点第一次见到的类型；多态站点的其它类型走 helper，helper 扫完 4 个 entry 仍不按名字查。站点没有 IC
-（函数没有解析表）时整条走 helper。只支持 64 位目标（`obj_jit_layout` 按 64 位句柄写）。
+`FieldGet` / `FieldSet` 与循环外提探测 `FieldIc` 的全部 4 个槽位（槽 0 在热块、槽 1..3 在冷块）；单字段直读 getter 与虚调用单字段读取绑定的是单个 `FieldIcEntry`，仅探测 1 槽。站点没有 IC（函数没有解析表）时整条走 helper。只支持 64 位目标（`obj_jit_layout` 按 64 位句柄写）。
 
 ### hoist：只给循环内、接收者不变的访问
 
 接收者寄存器在整个函数里没有任何指令写它（异常处理的 catch 寄存器也算写），且访问位于循环内（某条回跳的目标与源之间的块，
-`loop_blocks`）时，入口块对每个 (接收者, 字段, 种类) 把上面的守卫内联求一次，得到 `(hdr, off)`——entry 0 当时还对不上就是
+`loop_blocks`）时，入口块对每个 (接收者, 字段, 种类) 把上面的 4 槽守卫内联求一次，得到 `(hdr, off)`——4 槽当时还对不上就是
 `off = -1`。之后每个访问 `off ≥ 0` 直接进单元访问，否则走自己的守卫。hoist 不调任何 helper，所以 IC 还冷的第一次激活只多
 几次 load；不在循环里的访问（getter）不 hoist。指针在整个激活期有效：接收者被帧寄存器持活，对象块不移动。
 
@@ -231,6 +231,28 @@ MIXED 数组）步长 0。不 hoist 的访问（`List<T>` 里每次重新取的 
 `raw = atomic_load(基址 + i·步长)`，按 `KIND_TO_VALUE_TAG[raw & 7]` 打 tag；种类 7 盒子与 MIXED 的基元标记字
 （低 3 位 0、整字非 0：`PRIM(k)` / `NULL(k)`）回落同一 helper。数组元素写一律走 `jit_array_set`（要写屏障），
 PRIM 数组的读写内联（`object::packed_array_data`）不变。
+
+## 类型测试与转换：16 槽 `JitTypeCheckIc` 与 `BrCond` 融合
+
+> 代码：`crates/z42-jit/src/compiler.rs`（`JitTypeCheckIc` / `JitGenericTypeCheckEntry`）、
+> `crates/z42-jit/src/translate/object.rs`（`emit_type_check_ic_probe` / `emit_is_instance_ic` / `emit_as_cast_ic`）、
+> `crates/z42-jit/src/helpers/object.rs`（`jit_is_instance_ic` / `jit_as_cast_ic`）。
+
+对不含动态泛型标记（`$mta:` / `$cta:`）的 64 位 `IsInstance` / `AsCast` 站点，`LazyCompiler` 为每个站点分配一个驻留的 16 槽直接映射 `JitTypeCheckIc`：
+
+- **普通对象（`OBJ_META_BIT == 0`）**：按 `tid & 15` 探测单字 `plain_slots[idx]: AtomicU64`，编码 `((tid + 1) << 1) | matched`（`0` 为空槽）。单次对齐 64 位读写在 x86-64 / ARM64 上均无撕裂、零内存屏障。
+- **擦除泛型对象（`OBJ_META_BIT != 0` 且偶数 interned `TypeArgs` 指针）**：从对象尾部的 `ObjMeta` 读出 `meta_ptr`，按 `(tid ^ (meta_ptr >> 4)) & 15` 探测写一次的 `generic_slots[idx]: AtomicPtr<JitGenericTypeCheckEntry>`（通过硬件地址依赖在 ARM64 与 x86-64 上安全读出 `(meta_ptr, tid, matched)`，无额外屏障；带原生载荷的奇数 `Box<ObjExtras>` 指针不入缓存，走 helper）。
+- **`Null` 快路径**：`IsInstance` 直接返回 `false`，`AsCast` 直接写 `Null`；`AsCast` 命中后以无分支 `select` 写回原对象或 `Null`；紧邻 `BrCond` 且无其它内存读者的 `IsInstance` 直接经 `pending_br_cond` 融合，省去 `frame.regs[dst]` 内存写。
+
+## 无参无构造器 `ObjNew` 单次 TLS TLAB 快路径
+
+> 代码：`z42-abi/src/services/object.rs`（`ObjectService::obj_new_ctorless_fast`）、
+> `src/runtime/src/metadata/dispatch/ic.rs`（`ObjNewSite::plain_alloc_meta`）、
+> `src/runtime/src/gc/heap/alloc.rs`（`Heap::alloc_plain_object_tlab_fast_in_region`）、
+> `src/runtime/src/exec/services/object.rs`（`obj_new_ctorless_fast`）。
+
+对 0 实参、非泛型、堆分配的 `ObjNew` 站点，JIT 优先调用 3 参数的 `ObjectService::obj_new_ctorless_fast(ctx, site_ptr, &regs[dst])`：
+站点已在 `ObjNewSite` 缓存完整 `TypeDesc`、初始化纪元、`ctorless` 标记和预打包的 `(payload, footprint, size_class)`，且无符号歧义 / 严格 OOM / 堆上限 / 采样器时，在**单次** `try_with_armed_tlab` TLS 查找内完成 `VarHoleStash` 优先复用或 dry-stash `VarChunkClaim` 线性分配并直接发布对象；任意条件不满足时返回 `1` 回落完整 12 参 `obj_new_frame`。
 
 ## 静态字段：内联的 `StaticGet` / `StaticSet`
 

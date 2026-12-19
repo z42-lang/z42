@@ -107,6 +107,10 @@ pub(crate) use active_vm::current_vm;
 /// and activation guards are private to execution.
 mod call;
 pub(crate) use ops::union_frame::{typed::DESCS as UNION_FRAME_DESCS, STORE as UNION_FRAME_STORE};
+pub(crate) use ops::semantic_builtins::{
+    box_prim_to_heap,
+    typed::DESCS as SEMANTIC_BUILTIN_DESCS,
+};
 pub(crate) use call::{invoke_entry, EntryError};
 #[cfg(any(test, feature = "jit-test-support"))]
 pub(crate) use call::builtin_abi::test_builtins::DESCS as TEST_BUILTIN_DESCS;

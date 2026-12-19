@@ -87,7 +87,14 @@ pub(crate) unsafe fn resume_entry(
         unsafe { (engine.services.frame.set_exception)(thread, thrown_val) };
     }
     let frame_guard = match unsafe {
-        FrameGuard::enter(&engine.services.frame, thread, func, &mut frame, u32::MAX)
+        FrameGuard::enter(
+            &engine.services.frame,
+            engine.services.frame_stack_ptr(thread),
+            thread,
+            func,
+            &mut frame,
+            u32::MAX,
+        )
     } {
         Ok(g) => g,
         Err(()) => return AbiExecOutcome::INTERNAL_ERROR,
@@ -295,7 +302,14 @@ unsafe fn exec_function_body(
     }
 
     let frame_guard = match unsafe {
-        FrameGuard::enter(&engine.services.frame, thread, plan.func, frame, caller_pc)
+        FrameGuard::enter(
+            &engine.services.frame,
+            engine.services.frame_stack_ptr(thread),
+            thread,
+            plan.func,
+            frame,
+            caller_pc,
+        )
     } {
         Ok(g) => g,
         Err(()) => return AbiExecOutcome::INTERNAL_ERROR,

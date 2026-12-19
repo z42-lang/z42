@@ -32,7 +32,8 @@ fn with_call_tokens(tokens: &[u32]) -> Function {
     });
     let _ = f.resolved.set(ResolvedTokens {
         method_tokens: tokens.iter().map(|&t| AtomicU32::new(t)).collect(),
-        site_index: vec![(0..tokens.len() as u32).collect()],
+        block_offsets: Box::from([0]),
+        site_index: (0..tokens.len() as u32).collect::<Vec<_>>().into_boxed_slice(),
         ..Default::default()
     });
     f

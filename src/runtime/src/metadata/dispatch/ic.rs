@@ -267,14 +267,16 @@ impl FieldIcEntry {
         (type_id != UNRESOLVED && type_id == recv_type).then(|| FieldLoc::from_bits(loc))
     }
 
-    /// Copy a scalar field coordinate from a getter's ordinary FieldGet cache.
+    /// Copy a scalar or reference field coordinate from a getter's ordinary FieldGet cache.
     /// The first valid receiver stays the native path. Other types keep using the VCall PIC.
     pub(crate) fn remember_reader(&self, recv_type: u32, getter_ic: &FieldIc) {
         use std::sync::atomic::Ordering::Relaxed;
         let empty = pack(UNRESOLVED, UNRESOLVED);
         if self.packed.load(Relaxed) != empty { return; }
         let Some(loc) = field_ic_lookup(getter_ic, recv_type) else { return };
-        if crate::object::prim_cell_width(loc.kind).is_none() { return; }
+        if crate::object::prim_cell_width(loc.kind).is_none() && loc.kind != FieldLoc::KIND_REF {
+            return;
+        }
         let _ = self.packed.compare_exchange(empty, pack(recv_type, loc.to_bits()), Relaxed, Relaxed);
     }
 }
@@ -359,20 +361,48 @@ pub(crate) fn vcall_ic_install(ic: &VCallIc, recv_type: u32, fn_id: u32) {
 /// barriers (relaxed loads once initialised), allocation and generic type arguments.
 #[derive(Debug)]
 pub struct ObjNewSite {
-    pub class:      std::sync::OnceLock<std::sync::Arc<crate::object::TypeDesc>>,
-    pub ctor:       AtomicU32,
-    pub ctorless:   std::sync::atomic::AtomicUsize,
+    pub class:            std::sync::OnceLock<std::sync::Arc<crate::object::TypeDesc>>,
+    pub ctor:             AtomicU32,
+    pub ctorless:         std::sync::atomic::AtomicUsize,
     /// Barrier epoch at which module + type static initialization was proved settled for this site.
-    pub init_ready: AtomicU32,
+    pub init_ready:       AtomicU32,
+    /// Precomputed `(payload: u32, footprint: u24, size_class: u8)` for plain non-generic
+    /// heap allocation (`0` = uncached or ineligible, e.g. oversized / generic / inherited zeros).
+    pub plain_alloc_meta: AtomicU64,
+}
+
+impl ObjNewSite {
+    /// Pack `(payload, footprint, size_class)` into a non-zero `u64` (returns `0` if out of range).
+    /// Encodes `size_class + 1` in bits 56..64 so a zero-payload class still produces a non-zero word.
+    #[inline]
+    pub const fn pack_plain_alloc_meta(payload: usize, footprint: usize, size_class: u8) -> u64 {
+        if payload > u32::MAX as usize || footprint > 0x00FF_FFFF || size_class == u8::MAX {
+            return 0;
+        }
+        (payload as u64) | ((footprint as u64) << 32) | (((size_class as u64) + 1) << 56)
+    }
+
+    /// Unpack a non-zero `plain_alloc_meta` word into `(payload, footprint, size_class)`.
+    #[inline]
+    pub const fn unpack_plain_alloc_meta(word: u64) -> Option<(usize, usize, u8)> {
+        if word == 0 {
+            return None;
+        }
+        let payload = (word & 0xFFFF_FFFF) as usize;
+        let footprint = ((word >> 32) & 0x00FF_FFFF) as usize;
+        let size_class = ((word >> 56) as u8).wrapping_sub(1);
+        Some((payload, footprint, size_class))
+    }
 }
 
 impl Default for ObjNewSite {
     fn default() -> Self {
         Self {
-            class:      std::sync::OnceLock::new(),
-            ctor:       AtomicU32::new(UNRESOLVED),
-            ctorless:   std::sync::atomic::AtomicUsize::new(0),
-            init_ready: AtomicU32::new(0),
+            class:            std::sync::OnceLock::new(),
+            ctor:             AtomicU32::new(UNRESOLVED),
+            ctorless:         std::sync::atomic::AtomicUsize::new(0),
+            init_ready:       AtomicU32::new(0),
+            plain_alloc_meta: AtomicU64::new(0),
         }
     }
 }

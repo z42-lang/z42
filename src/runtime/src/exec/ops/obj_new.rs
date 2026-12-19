@@ -128,6 +128,14 @@ fn resolve_class_slow(
     // per allocation as before, and an unmerged one may still be fixed up in place.
     if cacheable && !type_desc.base_unmerged() {
         if let Some(s) = site {
+            if let Some((payload, footprint, size_class)) =
+                ctx.heap().plain_object_alloc_meta(&type_desc)
+            {
+                let packed = ObjNewSite::pack_plain_alloc_meta(payload, footprint, size_class);
+                if packed != 0 {
+                    s.plain_alloc_meta.store(packed, Ordering::Release);
+                }
+            }
             let _ = s.class.set(Arc::clone(&type_desc));
         }
     }

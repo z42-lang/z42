@@ -22,6 +22,7 @@ thread_local! {
     static FIELD_HELPER_CALLS: Cell<usize> = const { Cell::new(0) };
     static CALL_HELPER_HITS: Cell<usize> = const { Cell::new(0) };
     static STATIC_HELPER_CALLS: Cell<usize> = const { Cell::new(0) };
+    static TYPE_CHECK_HELPER_CALLS: Cell<usize> = const { Cell::new(0) };
     static OSR_CACHE_HITS: Cell<usize> = const { Cell::new(0) };
     static FIRST_TOUCH: Cell<Option<FirstTouch>> = const { Cell::new(None) };
 }
@@ -39,6 +40,11 @@ pub(crate) fn bump_call_helper() {
 #[inline]
 pub(crate) fn bump_static_helper() {
     STATIC_HELPER_CALLS.with(|c| c.set(c.get() + 1));
+}
+
+#[inline]
+pub(crate) fn bump_type_check_helper() {
+    TYPE_CHECK_HELPER_CALLS.with(|c| c.set(c.get() + 1));
 }
 
 #[inline]
@@ -61,6 +67,10 @@ pub fn call_helper_hits() -> usize {
 
 pub fn static_helper_calls() -> usize {
     STATIC_HELPER_CALLS.with(|c| c.get())
+}
+
+pub fn type_check_helper_calls() -> usize {
+    TYPE_CHECK_HELPER_CALLS.with(|c| c.get())
 }
 
 pub fn osr_cache_hits() -> usize {

@@ -82,11 +82,26 @@ pub struct ResolvedTokens {
     pub static_field_tokens: Vec<AtomicU32>,
     /// `StructFieldGetPrim` / `StructFieldSetPrim` sites: cached resolved byte offset + space bit.
     pub struct_field_ic: Vec<AtomicU64>,
-    /// `(block_idx, instr_idx) → site_idx` mapping. Outer Vec indexed by
-    /// `block_idx`, inner Vec by `instr_idx`. Stores the appropriate
-    /// per-kind site index for the instruction at that location, or
-    /// `UNRESOLVED` for non-token-bearing instructions.
-    pub site_index: Vec<Vec<u32>>,
+    /// Per-block starting offsets into [`Self::site_index`].
+    pub block_offsets: Box<[u32]>,
+    /// Flat per-instruction site index table, indexed via [`Self::site_at`].
+    /// Stores the per-kind site index for the instruction at `(block_idx, instr_idx)`,
+    /// or `UNRESOLVED` for non-token-bearing instructions.
+    pub site_index: Box<[u32]>,
+}
+
+impl ResolvedTokens {
+    /// Look up the per-kind site index for `(block, instr)`, or `None` if out of bounds.
+    #[inline]
+    pub fn site_at(&self, block: usize, instr: usize) -> Option<u32> {
+        let start = *self.block_offsets.get(block)? as usize;
+        let end = self
+            .block_offsets
+            .get(block + 1)
+            .map_or(self.site_index.len(), |&v| v as usize);
+        let idx = start.checked_add(instr)?;
+        (idx < end).then(|| self.site_index[idx])
+    }
 }
 
 use crate::metadata::dispatch::ic::{FieldIc, ObjNewSite, VCallIc};
@@ -161,36 +176,38 @@ pub fn resolve_function_tokens(
         // Per-kind site lists. Each entry: the source-string at that site,
         // captured for pass-2 resolution. site_index[block][instr] = the
         // appropriate per-kind site_idx (or UNRESOLVED for non-token instructions).
-        let mut method_site_names:   Vec<String> = Vec::new();
+        let mut method_site_names:   Vec<&str>   = Vec::new();
         // fix-call-arity-skew: parallel to `method_site_names` — the physical argument
         // count each `Call` site passes (receiver + args + sret slot, exactly as emitted).
         let mut method_site_argc:    Vec<usize>  = Vec::new();
-        let mut builtin_site_names:  Vec<String> = Vec::new();
+        let mut builtin_site_names:  Vec<&str>   = Vec::new();
         // ObjNew sites: (class name, ctor name, physical argc incl. `this`).
         let mut obj_new_sites:       Vec<(&str, &str, usize)> = Vec::new();
-        let mut static_site_names:   Vec<String> = Vec::new();
+        let mut static_site_names:   Vec<&str>   = Vec::new();
         let mut fn_ref_site_names:   Vec<&str>   = Vec::new();
         // One entry per `VCall` site: whether its key is a template.
         let mut vcall_template_sites: Vec<bool> = Vec::new();
         let mut field_site_count:    u32 = 0;
         let mut struct_field_count:  u32 = 0;
 
-        let mut site_index: Vec<Vec<u32>> = Vec::with_capacity(func.blocks.len());
+        let total_instrs: usize = func.blocks.iter().map(|b| b.instructions.len()).sum();
+        let mut block_offsets: Vec<u32> = Vec::with_capacity(func.blocks.len());
+        let mut site_index: Vec<u32> = Vec::with_capacity(total_instrs);
 
         for block in &func.blocks {
-            let mut block_sites = vec![UNRESOLVED; block.instructions.len()];
-            for (instr_idx, instr) in block.instructions.iter().enumerate() {
+            block_offsets.push(site_index.len() as u32);
+            for instr in &block.instructions {
                 use crate::zpkg::Instruction;
                 let site_idx = match instr {
                     Instruction::Call(insn) => {
                         let s = method_site_names.len() as u32;
-                        method_site_names.push(insn.func.clone());
+                        method_site_names.push(&insn.func);
                         method_site_argc.push(insn.args.len());
                         s
                     }
                     Instruction::Builtin(insn) => {
                         let s = builtin_site_names.len() as u32;
-                        builtin_site_names.push(insn.name.clone());
+                        builtin_site_names.push(&insn.name);
                         s
                     }
                     Instruction::ObjNew(insn) => {
@@ -226,12 +243,12 @@ pub fn resolve_function_tokens(
                     }
                     Instruction::StaticGet(insn) => {
                         let s = static_site_names.len() as u32;
-                        static_site_names.push(insn.field.clone());
+                        static_site_names.push(&insn.field);
                         s
                     }
                     Instruction::StaticSet(insn) => {
                         let s = static_site_names.len() as u32;
-                        static_site_names.push(insn.field.clone());
+                        static_site_names.push(&insn.field);
                         s
                     }
                     Instruction::StructFieldGetPrim(_) | Instruction::StructFieldSetPrim(_) => {
@@ -241,9 +258,8 @@ pub fn resolve_function_tokens(
                     }
                     _ => UNRESOLVED, // non-token-bearing instruction
                 };
-                block_sites[instr_idx] = site_idx;
+                site_index.push(site_idx);
             }
-            site_index.push(block_sites);
         }
 
         // ─── Pass 2: resolve names → tokens ───────────────────────────────
@@ -362,7 +378,8 @@ pub fn resolve_function_tokens(
             field_ic,
             static_field_tokens,
             struct_field_ic,
-            site_index,
+            block_offsets: block_offsets.into_boxed_slice(),
+            site_index: site_index.into_boxed_slice(),
         };
 
         // Publish tokens only after their queued type owners have been resolved.

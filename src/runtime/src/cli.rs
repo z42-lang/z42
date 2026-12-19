@@ -24,17 +24,13 @@ extern "C" fn z42_main_v1() -> i32 {
 }
 
 fn run_process() -> Result<()> {
-    let args = std::env::args_os();
-    #[cfg(feature = "desktop-debugger")]
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--debug-adapter")) {
-        return crate::host::desktop_debug::run(resolve_libs_dir());
-    }
-    run_from(args)
+    run_from(std::env::args_os())
 }
 
 #[derive(Default)]
 struct Cli {
     debug: bool,
+    debug_session: bool,
     debug_port: Option<u16>,
     debug_timeout_ms: Option<u32>,
     debug_transport: Option<String>,
@@ -151,6 +147,7 @@ Options:\n\
                 "--json" => cli.json = true,
                 "--stats" => cli.stats = Some(StatsFormat::Text),
                 "--debug" => cli.debug = true,
+                "--debug-session" => cli.debug_session = true,
                 "--debug-port" => cli.debug_port = Some(next_value(&mut raw, &s)?.parse()
                     .map_err(|_| ParseExit::Error("invalid --debug-port".into()))?),
                 "--debug-timeout-ms" => cli.debug_timeout_ms = Some(next_value(&mut raw, &s)?.parse()
@@ -189,9 +186,15 @@ Options:\n\
                 "error: unexpected argument '{extra}' found\n\nUsage: z42vm [OPTIONS] [FILE] [ENTRY] [-- <ARGS>...]\n\nFor more information, try '--help'."
             )));
         }
-        if cli.debug {
+        if cli.debug && cli.debug_session {
+            return Err(ParseExit::Error("--debug and --debug-session cannot be combined".into()));
+        }
+        if cli.debug || cli.debug_session {
             if !cfg!(feature = "debugger-hooks") {
                 return Err(ParseExit::Error("this runtime has no debugger hooks".into()));
+            }
+            if cli.debug_session && cfg!(target_arch = "wasm32") {
+                return Err(ParseExit::Error("--debug-session is not supported on wasm32".into()));
             }
             if cli.debug_transport.as_deref().unwrap_or("tcp") != "tcp"
                 || cli.debug_port == Some(0)
@@ -466,6 +469,17 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
             Some(dir) => log_libs(dir),
             None => tracing::info!("libs dir: not configured (set Z42_LIBS or use a complete SDK)"),
         }
+    }
+
+    #[cfg(all(feature = "debugger-hooks", not(target_arch = "wasm32")))]
+    if cli.debug_session {
+        let token = getenv("Z42_DEBUG_TOKEN").ok_or_else(|| anyhow::anyhow!("missing Z42_DEBUG_TOKEN"))?;
+        let options = crate::vm::program::RemoteDebug::new(
+            cli.debug_port.unwrap_or(4711),
+            cli.debug_timeout_ms.unwrap_or(15000),
+            token,
+        )?;
+        return crate::host::debug_wire::run(file, cli.entry, cli.args, libs_dir, options);
     }
 
     // Resolve effective execution mode ONCE: explicit `--mode` wins; else
@@ -749,10 +763,17 @@ mod tests {
         assert_eq!(cli.debug_timeout_ms, Some(4000));
         assert!(matches!(cli.mode, Some(ExecMode::Interp)));
         assert_eq!(cli.args, ["--debug"]);
+        let session = Cli::try_parse_from(["z42vm", "app.zpkg", "--debug-session", "--debug-port", "5013", "--", "arg1"]).unwrap();
+        assert!(session.debug_session);
+        assert_eq!(session.debug_port, Some(5013));
+        assert!(matches!(session.mode, Some(ExecMode::Interp)));
+        assert_eq!(session.args, ["arg1"]);
         for args in [
             vec!["--debug-port", "1234"], vec!["--debug", "--debug-port", "0"],
             vec!["--debug", "--debug-transport", "udp"], vec!["--debug", "--mode", "jit"],
             vec!["--debug", "--debug-timeout-ms", "1"],
+            vec!["--debug-session", "--mode", "jit"],
+            vec!["--debug", "--debug-session"],
         ] {
             assert!(Cli::try_parse_from(std::iter::once("z42vm").chain(args)).is_err());
         }

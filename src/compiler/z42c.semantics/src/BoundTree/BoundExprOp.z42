@@ -535,30 +535,25 @@ public sealed class BoundIndirectCall : BoundExpr {
     public override string Dump() { return "(call-ind " + this.Callee.Dump() + " :" + this._t.Name() + ")"; }
 }
 
-// add-symbol-availability-macro：`available!(X)` 的绑定结果。
-//
-// 语义：求值为 bool —— 「X 这个符号在**运行期实际加载到的**依赖图里是否可解析」。
-// 编译期 X 必须存在（否则 E0401）；真正的答案由 VM 在**加载期**给出并折成常量。
-//
-// ⚠️ 本节点**不携带 dispatch key**，只携带「怎么去查」的坐标（Kind/Owner/Member）。
-// key 必须由 emit 期走**与真实调用完全相同**的那次查找产出（跨包 Deps.GetStaticScoped /
-// 同包 RegKey），而不是在 bind 期另拼一份——见 design D2.1。手抄第二份键推导正是
-// unify-regkey-phase2 刚收敛掉的反模式。
+// available! 保留源码中的类型名，发射时按当前依赖作用域解析派发键。
+// 仅方法目标携带属主类和规范注册键。
+public union AvailabilityTarget {
+    TypeName(string name),
+    Method(string owner, Z42ClassType ownerType, string registryKey)
+}
+
 public sealed class BoundSymAvailable : BoundExpr {
-    public string Kind;     // "t" = 类型；"m" = 方法
-    public string Owner;    // 类型名（Kind=="t"）或方法的属主类名（Kind=="m"），源码里的书写形式
-    public string Member;   // 方法名（Kind=="m"）；Kind=="t" 时为 ""
-    public Z42ClassType OwnerCt;   // Kind=="m"：解析后的属主类（发射端按它判本包类）；Kind=="t" 为 null
+    public AvailabilityTarget Target;
     private Z42Type _t;
-    public BoundSymAvailable(string kind, string owner, string member, Z42Type t, Span span) {
-        this.Span = span; this.Kind = kind; this.Owner = owner; this.Member = member; this._t = t; this.OwnerCt = null;
+    public BoundSymAvailable(AvailabilityTarget target, Z42Type t, Span span) {
+        this.Span = span; this.Target = target; this._t = t;
     }
-    public static BoundSymAvailable WithOwner(BoundSymAvailable s, Z42ClassType owner) { s.OwnerCt = owner; return s; }
     public override Z42Type Type() { return this._t; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitSymAvailable(this, d); }
     public override string Dump() {
-        string s = "(sym-available " + this.Kind + ":" + this.Owner;
-        if (this.Member != "") { s = s + "." + this.Member; }
-        return s + ")";
+        return this.Target switch {
+            AvailabilityTarget.TypeName(name) => "(sym-available t:" + name + ")",
+            AvailabilityTarget.Method(owner, _, key) => "(sym-available m:" + owner + "." + key + ")",
+        };
     }
 }

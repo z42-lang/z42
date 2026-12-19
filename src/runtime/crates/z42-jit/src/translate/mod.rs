@@ -96,6 +96,8 @@ pub(crate) fn translate_function(
     layout: &VmLayout,
     vcall_leaf_pics: &mut Vec<crate::compiler::VCallLeafPicBox>,
     append_ics: &mut Vec<Box<crate::compiler::JitAppendIc>>,
+    type_check_ics: &mut Vec<Box<crate::compiler::JitTypeCheckIc>>,
+    direct_call_ics: &mut Vec<Box<crate::compiler::JitDirectCallIc>>,
     func: &IrFunction,
     entry_mode: EntryMode,
     debug_promote: bool,
@@ -388,9 +390,77 @@ pub(crate) fn translate_function(
     let hr_add_str_u64 = imp_if!(F_ADD, helper_ids.arith.add_str_u64);
     let hr_str_concat = imp_if!(F_STR_CONCAT, helper_ids.str_concat);
     let hr_to_str = imp_if!(F_TO_STR, helper_ids.to_str);
+    let in_loop = hoist::loop_blocks(blocks);
+    let mut direct_call_candidates = 0usize;
+    let mut has_hot_direct_call = false;
+    if (need & F_CALL) != 0 && cfg!(target_pointer_width = "64") {
+        for (bi, blk) in blocks.iter().enumerate() {
+            let start = blk.insns_start as usize;
+            let end = start + blk.insns_len as usize;
+            for insn in &insns[start..end] {
+                if let IrInsn::Call { dst, site } = *insn {
+                    let cs = call_sites[site as usize];
+                    let args_slice = unsafe { cs.args.as_slice() };
+                    if cs.mta.len == 0
+                        && cs.direct_reader.entry.is_null()
+                        && args_slice.len() <= 8
+                        && dst <= func.max_reg
+                        && args_slice.iter().all(|&r| r <= func.max_reg)
+                    {
+                        direct_call_candidates += 1;
+                        if in_loop[bi] || unsafe { cs.func.as_str() } == func_name {
+                            has_hot_direct_call = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let allow_non_loop_direct_calls = direct_call_candidates <= 4;
+    let enable_direct_call_ic = cfg!(target_pointer_width = "64")
+        && (has_hot_direct_call || (allow_non_loop_direct_calls && direct_call_candidates > 0));
+
     let hr_call = imp_if!(F_CALL, helper_ids.call);
     let hr_call_append = imp_if!(F_CALL, helper_ids.call_append);
+    let hr_call_direct = if enable_direct_call_ic {
+        jit.declare_func_in_func(helper_ids.call_direct, builder.func)
+    } else {
+        hr_stack_overflow
+    };
     let hr_call_mta = imp_if!(F_CALL, helper_ids.call_mta);
+    let hr_direct_call_post_cold = if enable_direct_call_ic {
+        jit.declare_func_in_func(helper_ids.direct_call_post_cold, builder.func)
+    } else {
+        hr_stack_overflow
+    };
+    let (sig_jit_fn, direct_call_frame_slot) = if enable_direct_call_ic {
+        let mut s = jit.make_signature();
+        s.params.push(AbiParam::new(ptr));
+        s.params.push(AbiParam::new(ptr));
+        s.returns.push(AbiParam::new(types::I8));
+        let sig_ref = builder.import_signature(s);
+        let slot = builder.create_sized_stack_slot(cranelift_codegen::ir::StackSlotData::new(
+            cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
+            core::mem::size_of::<z42_abi::layout::NativeFrame>() as u32,
+            3, // 8-byte aligned
+        ));
+        (Some(sig_ref), Some(slot))
+    } else {
+        (None, None)
+    };
+    let first_local = (func.param_count as usize)
+        .saturating_add(usize::from((func.method_flags & z42_abi::ir::IR_METHOD_FLAG_SRET) != 0));
+    let frame_len_normal = (func.max_reg as usize + 1).max(first_local);
+    let local_count_normal = if entry_mode == EntryMode::Normal {
+        frame_len_normal.saturating_sub(first_local)
+    } else {
+        0
+    };
+    let hr_null_locals = if local_count_normal > 8 {
+        Some(jit.declare_func_in_func(helper_ids.null_locals, builder.func))
+    } else {
+        None
+    };
     let hr_builtin = imp_if!(F_BUILTIN, helper_ids.builtin);
     let hr_capture_direct_suspend = imp_if!(
         F_CALL | F_VCALL | F_CALL_INDIRECT | F_BUILTIN,
@@ -406,6 +476,7 @@ pub(crate) fn translate_function(
     let hr_array_set = imp_if!(F_ARRAY_SET, helper_ids.array_set);
     let hr_array_len = imp_if!(F_ARRAY_LEN, helper_ids.array_len);
     let hr_obj_new = imp_if!(F_OBJ_NEW, helper_ids.obj_new);
+    let hr_obj_new_ctorless_fast = imp_if!(F_OBJ_NEW, helper_ids.obj_new_ctorless_fast);
     let hr_typeof = imp_if!(F_TYPEOF, helper_ids.typeof_op);
     let hr_field_get = imp_if!(F_FIELD_GET, helper_ids.field_get);
     let hr_field_set = imp_if!(F_FIELD_SET, helper_ids.field_set);
@@ -413,7 +484,9 @@ pub(crate) fn translate_function(
     let hr_vcall_leaf = imp_if!(F_VCALL, helper_ids.vcall_leaf);
     let hr_vcall_mta = imp_if!(F_VCALL, helper_ids.vcall_mta);
     let hr_is_instance = imp_if!(F_IS_INSTANCE, helper_ids.is_instance);
+    let hr_is_instance_ic = imp_if!(F_IS_INSTANCE, helper_ids.is_instance_ic);
     let hr_as_cast = imp_if!(F_AS_CAST, helper_ids.as_cast);
+    let hr_as_cast_ic = imp_if!(F_AS_CAST, helper_ids.as_cast_ic);
     let hr_static_get = imp_if!(F_STATIC_GET, helper_ids.static_get);
     let hr_static_set = imp_if!(F_STATIC_SET, helper_ids.static_set);
     let hr_struct_alloc = imp_if!(F_STRUCT_ALLOC, helper_ids.struct_alloc);
@@ -438,7 +511,6 @@ pub(crate) fn translate_function(
     let hr_convert = imp_if!(F_CONVERT, helper_ids.convert);
 
     emit_stack_check(&mut builder, ptr, layout, ctx_val, frame_val, hr_stack_overflow);
-    emit_safepoint_check(&mut builder, layout, ctx_val, frame_val, hr_check_safepoint_slow);
 
     let regs_base = builder.ins().load(
         ptr,
@@ -447,8 +519,46 @@ pub(crate) fn translate_function(
         layout.jit_frame_regs_ptr_offset,
     );
 
-    let first_local = (func.param_count as usize)
-        .saturating_add(usize::from((func.method_flags & z42_abi::ir::IR_METHOD_FLAG_SRET) != 0));
+    // Null-initialize local register slots `[first_local..frame_len]` BEFORE the entry safepoint
+    // so GC root scans always see valid `AbiValue::NULL` tags even when entered via `emit_direct_call_ic`.
+    // For `<= 8` locals unroll inline (0 blocks); for `> 8` locals call `jit_null_locals` (0 loops).
+    if local_count_normal > 0 {
+        if let Some(hr_nl) = hr_null_locals {
+            let start = builder.ins().iconst(ptr, first_local as i64);
+            let end = builder.ins().iconst(ptr, frame_len_normal as i64);
+            builder.ins().call(hr_nl, &[regs_base, start, end]);
+        } else {
+            let flags = MemFlagsData::trusted();
+            let null_tag64 = builder.ins().iconst(types::I64, TAG_NULL as i64);
+            let zero64 = builder.ins().iconst(types::I64, 0);
+            for r in first_local..frame_len_normal {
+                let off = (r as i32) * 16;
+                builder.ins().store(flags, null_tag64, regs_base, off);
+                builder.ins().store(flags, zero64, regs_base, off + 8);
+            }
+        }
+    }
+
+    emit_safepoint_check(&mut builder, layout, ctx_val, frame_val, hr_check_safepoint_slow);
+
+    let direct_call_ctx = if let (Some(sig), Some(nf_slot)) = (sig_jit_fn, direct_call_frame_slot) {
+        let flags = MemFlagsData::trusted();
+        let fs_addr = builder
+            .ins()
+            .iadd_imm_s(ctx_val, layout.vm_frame_stack_offset as i64);
+        let slab_addr = builder
+            .ins()
+            .iadd_imm_s(ctx_val, layout.vm_reg_slab_offset as i64);
+        let nf_addr = builder.ins().stack_addr(ptr, nf_slot, 0);
+        // Zero `method_type_args` (`AbiOpaqueSpan::EMPTY`) once for all direct calls in this frame.
+        let z0 = builder.ins().iconst(types::I64, 0);
+        builder.ins().store(flags, z0, nf_addr, 48);
+        builder.ins().store(flags, z0, nf_addr, 56);
+        Some((sig, fs_addr, slab_addr, nf_addr))
+    } else {
+        None
+    };
+
     let promoted = compute_promotable_regs(
         reg_types,
         func.max_reg as usize,
@@ -532,7 +642,6 @@ pub(crate) fn translate_function(
         }
     }
 
-    let in_loop = hoist::loop_blocks(blocks);
     let can_hoist_b0 = hoist::can_hoist_after_entry(blocks, &in_loop, exceptions);
     let hoist_arr_hr = ((need & (F_ARRAY_GET | F_ARRAY_SET)) != 0).then_some(hr_array_data_opt);
     let hoist_ref_hr = ((need & F_ARRAY_GET) != 0).then_some(hr_array_ref_data);
@@ -716,8 +825,14 @@ pub(crate) fn translate_function(
             hr_to_str,
             hr_call,
             hr_call_append,
+            hr_call_direct,
             hr_call_mta,
+            hr_direct_call_post_cold,
             append_ics,
+            direct_call_ics,
+            direct_call_ctx,
+            in_loop: &in_loop,
+            allow_non_loop_direct_calls,
             hr_builtin,
             hr_capture_direct_suspend,
             hr_native_module,
@@ -728,6 +843,7 @@ pub(crate) fn translate_function(
             hr_array_set,
             hr_array_len,
             hr_obj_new,
+            hr_obj_new_ctorless_fast,
             hr_typeof,
             hr_field_get,
             hr_field_set,
@@ -735,7 +851,10 @@ pub(crate) fn translate_function(
             hr_vcall_leaf,
             hr_vcall_mta,
             hr_is_instance,
+            hr_is_instance_ic,
             hr_as_cast,
+            hr_as_cast_ic,
+            type_check_ics,
             hr_static_get,
             hr_static_set,
             hr_struct_alloc,
@@ -972,6 +1091,27 @@ pub(crate) fn translate_function(
                 cx.hoisted_fields,
                 cx.hoisted_ref_arrays,
             );
+            for (_, loop_mask) in &hoist_plan.b0_loops {
+                hoist::emit_pure_loop_index_get_hoist(
+                    cx.builder,
+                    cx.cache,
+                    reg_types,
+                    func.max_reg,
+                    blocks,
+                    loop_mask,
+                    insns,
+                    call_sites,
+                    &reg_reads,
+                    &reg_defs,
+                    &reg_uses,
+                    exceptions,
+                    layout,
+                    ptr,
+                    regs_base,
+                    cx.append_ics,
+                    cx.scoped_hoists,
+                );
+            }
         }
         if !hoist_plan.by_preheader[block_idx].is_empty() {
             for (header, loop_mask) in &hoist_plan.by_preheader[block_idx] {
@@ -992,6 +1132,25 @@ pub(crate) fn translate_function(
                     hoist_ref_hr,
                     cx.hoisted_arrays,
                     cx.hoisted_ref_arrays,
+                    cx.scoped_hoists,
+                );
+                hoist::emit_pure_loop_index_get_hoist(
+                    cx.builder,
+                    cx.cache,
+                    reg_types,
+                    func.max_reg,
+                    blocks,
+                    loop_mask,
+                    insns,
+                    call_sites,
+                    &reg_reads,
+                    &reg_defs,
+                    &reg_uses,
+                    exceptions,
+                    layout,
+                    ptr,
+                    regs_base,
+                    cx.append_ics,
                     cx.scoped_hoists,
                 );
             }

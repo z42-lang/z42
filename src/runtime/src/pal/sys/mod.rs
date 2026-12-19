@@ -6,9 +6,4 @@
 mod backend;
 mod common;
 
-#[cfg(feature = "desktop-debugger")]
-mod debug_stdio;
-#[cfg(feature = "desktop-debugger")]
-pub(super) use debug_stdio::reserve_debug_stdio;
-
 pub(super) use backend::{fs, io, mem, net, process, random, signal, system, thread, time};

@@ -154,5 +154,5 @@ pub use z42_abi::{Z42Error, Z42Value, Z42_VALUE_TAG_I64};
 
 #[cfg(test)]
 mod embedding_tests;
-#[cfg(feature = "desktop-debugger")]
-pub(crate) mod desktop_debug;
+#[cfg(all(feature = "cli", feature = "debugger-hooks", not(target_arch = "wasm32")))]
+pub(crate) mod debug_wire;

@@ -79,6 +79,15 @@ pub struct ObjectService {
         site_ptr: *const c_void,
         ctor_known: u8,
     ) -> u8,
+    /// Compact 3-argument fast path for warmed 0-arg, non-generic, ctorless heap `ObjNew`:
+    /// validates the cached `ObjNewSite` + barriers + single-TLS TLAB allocation and writes
+    /// the fresh `AbiValue::Object` into `*out_val`, returning `0` on hit or `1` to fall back
+    /// to `obj_new_frame`.
+    pub obj_new_ctorless_fast: unsafe extern "C" fn(
+        thread: ThreadHandle,
+        site_ptr: *const c_void,
+        out_val: *mut AbiValue,
+    ) -> u8,
     /// Baseline-interpreter `ObjNew`: same arguments and resolution as `obj_new_frame`, but an
     /// interpreted constructor is handed back instead of being invoked through Core.
     /// `0` = done (`frame.regs[dst]` written; no ctor, or the optimizing tier ran it);
@@ -182,6 +191,6 @@ pub struct ObjectService {
 }
 unsafe impl ComponentInterface for ObjectService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.obj.v1");
-    const VERSION: u32 = 3;
+    const VERSION: u32 = 4;
 }
 

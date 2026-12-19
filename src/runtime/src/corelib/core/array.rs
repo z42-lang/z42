@@ -8,7 +8,7 @@
 // (越界 → `IndexOutOfRangeException`,负长度/负下标 → `ArgumentOutOfRangeException`)。
 
 use crate::exec::ops::ElemMode;
-use crate::corelib::core::convert::box_prim_to_heap;
+use crate::exec::box_prim_to_heap;
 use crate::corelib::core::reflection::type_full_name;
 use crate::object::ArrRef;
 use crate::object::{default_value_for, ArrayObject};

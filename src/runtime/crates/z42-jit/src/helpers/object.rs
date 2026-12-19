@@ -246,6 +246,84 @@ pub(crate) unsafe extern "C" fn jit_is_instance(
     unsafe { frame_regs_mut(frame)[dst as usize] = out };
 }
 
+#[inline]
+unsafe fn record_type_check_ic(
+    layout: &z42_abi::layout::VmLayout,
+    ic_ptr: *const c_void,
+    val: AbiValue,
+    matched: bool,
+) {
+    if ic_ptr.is_null() || val.tag != z42_abi::types::value_tag::OBJECT {
+        return;
+    }
+    let hdr = (val.payload & layout.obj_handle_addr_mask) as *const u8;
+    if hdr.is_null() {
+        return;
+    }
+    let td = unsafe { *(hdr.add(layout.obj_type_desc_offset as usize) as *const *const u8) };
+    if td.is_null() {
+        return;
+    }
+    let tid = unsafe { *(td.add(layout.obj_type_id_offset as usize) as *const u32) };
+    if tid >= 0x7FFF_FFFF {
+        return;
+    }
+    let ic = unsafe { &*ic_ptr.cast::<crate::compiler::JitTypeCheckIc>() };
+    let type_tag = unsafe { *hdr.add(layout.obj_type_tag_offset as usize) };
+    if (type_tag & layout.str_ascii_bit) == 0 {
+        ic.insert_plain(tid, matched);
+        return;
+    }
+    let payload_len = unsafe { *(hdr.add(layout.arr_size_offset as usize) as *const u32) } as usize;
+    if payload_len < 8 {
+        return;
+    }
+    let meta_off = (layout.obj_fields_offset as usize) + payload_len - 8;
+    let meta_ptr = unsafe { core::ptr::read_unaligned(hdr.add(meta_off) as *const u64) };
+    if (meta_ptr & 1) == 0 {
+        ic.insert_generic(tid, meta_ptr, matched);
+    }
+}
+
+pub(crate) unsafe extern "C" fn jit_is_instance_ic(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    obj: u32,
+    cls_ptr: *const u8,
+    cls_len: usize,
+    key: *const c_void,
+    ic_ptr: *const c_void,
+) -> u8 {
+    #[cfg(feature = "test-hooks")]
+    crate::test_hooks::bump_type_check_helper();
+    let rt = unsafe { jit_rt(ctx) };
+    let val = unsafe { frame_regs(frame) }[obj as usize];
+    let mut out = AbiValue::from_bool(false);
+    let _ = unsafe {
+        (rt.services.object.type_op)(
+            ctx,
+            rt.module,
+            TypeOpKind::IsInstance,
+            key,
+            val,
+            AbiValue::NULL,
+            AbiStr {
+                ptr: cls_ptr,
+                len: cls_len,
+            },
+            AbiOpaqueSpan::EMPTY,
+            (*frame).method_type_args,
+            frame_recv0(frame),
+            core::ptr::null_mut(),
+            0,
+            &mut out,
+        )
+    };
+    let matched = out.payload != 0;
+    unsafe { record_type_check_ic(&rt.services.layout, ic_ptr, val, matched) };
+    u8::from(matched)
+}
+
 pub(crate) unsafe extern "C" fn jit_as_cast_checked(
     frame: *mut NativeFrame,
     ctx: ThreadHandle,
@@ -283,6 +361,58 @@ pub(crate) unsafe extern "C" fn jit_as_cast_checked(
         )
     };
     if st == ComponentStatus::OK {
+        unsafe { frame_regs_mut(frame)[dst as usize] = out };
+        0
+    } else {
+        1
+    }
+}
+
+pub(crate) unsafe extern "C" fn jit_as_cast_ic(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    obj: u32,
+    cls_ptr: *const u8,
+    cls_len: usize,
+    key: *const c_void,
+    ic_ptr: *const c_void,
+) -> u8 {
+    #[cfg(feature = "test-hooks")]
+    crate::test_hooks::bump_type_check_helper();
+    let rt = unsafe { jit_rt(ctx) };
+    let regs = unsafe { frame_regs(frame) };
+    let val = match reg_ref(regs, obj) {
+        Ok(v) => v,
+        Err(msg) => return unsafe { report_internal(rt, ctx, &msg) },
+    };
+    let mut out = AbiValue::NULL;
+    let st = unsafe {
+        (rt.services.object.type_op)(
+            ctx,
+            rt.module,
+            TypeOpKind::AsCast,
+            key,
+            val,
+            AbiValue::NULL,
+            AbiStr {
+                ptr: cls_ptr,
+                len: cls_len,
+            },
+            AbiOpaqueSpan::EMPTY,
+            (*frame).method_type_args,
+            frame_recv0(frame),
+            &mut (*frame).frame_id,
+            0,
+            &mut out,
+        )
+    };
+    if st == ComponentStatus::OK {
+        if out.tag == z42_abi::types::value_tag::NULL {
+            unsafe { record_type_check_ic(&rt.services.layout, ic_ptr, val, false) };
+        } else if out.tag == val.tag && out.payload == val.payload {
+            unsafe { record_type_check_ic(&rt.services.layout, ic_ptr, val, true) };
+        }
         unsafe { frame_regs_mut(frame)[dst as usize] = out };
         0
     } else {

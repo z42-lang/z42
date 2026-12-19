@@ -101,6 +101,23 @@ impl ServiceBundle {
             pop_chunk: self.frame.pop_reg_slab_chunk,
         })
     }
+
+    #[inline(always)]
+    pub(crate) unsafe fn frame_stack_ptr(
+        &self,
+        thread: ThreadHandle,
+    ) -> *mut z42_abi::services::AbiFrameStack {
+        if thread.is_null() || self.layout.vm_frame_stack_offset < 0 {
+            return core::ptr::null_mut();
+        }
+        unsafe {
+            thread
+                .cast::<u8>()
+                .offset(self.layout.vm_frame_stack_offset as isize)
+                .cast::<z42_abi::services::AbiFrameStack>()
+                .cast_mut()
+        }
+    }
 }
 
 #[repr(transparent)]

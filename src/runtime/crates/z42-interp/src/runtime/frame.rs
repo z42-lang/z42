@@ -535,6 +535,7 @@ fn undefined_reg(reg: u32) -> String {
 pub(crate) struct FrameGuard {
     pop_frame: unsafe extern "C" fn(ThreadHandle),
     debugger_leave: unsafe extern "C" fn(ThreadHandle, usize),
+    frame_stack: *mut z42_abi::services::AbiFrameStack,
     thread: ThreadHandle,
     dbg_depth: usize,
     pub(crate) dbg_active: bool,
@@ -550,6 +551,7 @@ impl FrameGuard {
     #[inline(always)]
     pub(crate) unsafe fn enter(
         frame_svc: &FrameService,
+        frame_stack: *mut z42_abi::services::AbiFrameStack,
         thread: ThreadHandle,
         func: FuncHandle,
         frame: &mut InterpFrame,
@@ -567,6 +569,7 @@ impl FrameGuard {
         let guard = Self {
             pop_frame: frame_svc.pop_frame,
             debugger_leave: frame_svc.debugger_leave,
+            frame_stack,
             thread,
             dbg_depth,
             dbg_active: rc == 1,
@@ -584,6 +587,20 @@ impl Drop for FrameGuard {
     fn drop(&mut self) {
         if self.dbg_active {
             unsafe { (self.debugger_leave)(self.thread, self.dbg_depth) };
+        }
+        if !self.frame_stack.is_null() {
+            let h = unsafe { &mut *self.frame_stack };
+            let len = h.len;
+            if len > 1 {
+                let new_len = len - 1;
+                let top = unsafe { &*h.ptr.add(new_len) };
+                if h.arena_seq == top.arena_seq {
+                    h.len = new_len;
+                    h.depth
+                        .store(new_len, core::sync::atomic::Ordering::Relaxed);
+                    return;
+                }
+            }
         }
         unsafe { (self.pop_frame)(self.thread) };
     }

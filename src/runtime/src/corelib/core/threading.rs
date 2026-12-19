@@ -383,13 +383,6 @@ pub(crate) mod typed {
         }));
     }
 
-    /// Fast-path synchronous pass-through for `await <async_call>` when the callee
-    /// completes without suspending.
-    #[builtin(name = "__async_suspend")]
-    pub(crate) fn async_suspend(value: &crate::object::Value) -> crate::object::Value {
-        value.clone()
-    }
-
     /// Await a `Std.Threading.Task` handle: returns its result immediately on the fast path
     /// when already settled, or parks the current continuation on a `WaitSlot`.
     #[builtin(name = "__await_task")]
@@ -418,38 +411,6 @@ pub(crate) mod typed {
         }
     }
 
-    /// Synchronous bridge (`sync <async_call>`): returns `%raw` directly on the
-    /// synchronous fast path, or drives the pending `Continuation` chain via
-    /// `block_on_continuation` when the callee suspended.
-    #[builtin(name = "__sync_await", reenters)]
-    pub(crate) fn sync_await(
-        ctx: &VmContext,
-        value: &crate::object::Value,
-    ) -> std::result::Result<crate::object::Value, BuiltinError> {
-        if ctx.exec().has_async_cont() {
-            #[cfg(feature = "interp")]
-            {
-                let module_arc = ctx
-                    .core()
-                    .runtime()
-                    .module
-                    .as_ref()
-                    .ok_or_else(|| BuiltinError::Internal("__sync_await: VmCore.module is None".into()))?
-                    .clone();
-                let outcome = crate::exec::async_cont::block_on_continuation(ctx, module_arc.as_ref())
-                    .map_err(|e| BuiltinError::Internal(e.to_string()))?;
-                return crate::exec::async_cont::deliver_sync_await_result(ctx, value, outcome);
-            }
-            #[cfg(not(feature = "interp"))]
-            {
-                return Err(BuiltinError::Internal(
-                    "__sync_await: async continuation resumption requires baseline engine support".into(),
-                ));
-            }
-        }
-        Ok(value.clone())
-    }
-
     /// Internal runtime suspend primitive that pushes a leaf yield sentinel continuation,
     /// forcing enclosing `await` frames to capture onto the heap and `sync` / entry
     /// bridges to resume them via `O(1)` continuation resumption.
@@ -465,36 +426,6 @@ pub(crate) mod typed {
             let _ = ctx;
             Err(BuiltinError::Internal(
                 "__async_yield: async suspension requires baseline engine support".into(),
-            ))
-        }
-    }
-
-    /// Synchronous bridge (`sync <task_handle>` / `Task.BlockOn(task)`): drives the task
-    /// scheduler until `task` reaches a terminal state and unwraps its result or rethrows.
-    #[builtin(name = "__sync_task", reenters)]
-    pub(crate) fn sync_task(
-        ctx: &VmContext,
-        task: &crate::object::Value,
-    ) -> std::result::Result<crate::object::Value, BuiltinError> {
-        #[cfg(feature = "interp")]
-        {
-            let module_arc = ctx
-                .core()
-                .runtime()
-                .module
-                .as_ref()
-                .ok_or_else(|| BuiltinError::Internal("__sync_task: VmCore.module is None".into()))?
-                .clone();
-            ctx.core()
-                .exec()
-                .task_runtime
-                .sync_task(ctx, module_arc.as_ref(), task)
-        }
-        #[cfg(not(feature = "interp"))]
-        {
-            let _ = (ctx, task);
-            Err(BuiltinError::Internal(
-                "__sync_task: async task driving requires baseline engine support".into(),
             ))
         }
     }

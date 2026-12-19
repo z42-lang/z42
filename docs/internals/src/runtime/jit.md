@@ -136,8 +136,9 @@ VM 的每条线程都跑 JIT 代码：主线程和 `__thread_spawn` 的 worker�
   总数看 `counters_snapshot`。
 - **负缓存**：`state` 用 Relaxed 读写；竞争中的读者偶尔没看到刚写下的 Rejected，只会把（确定性的）判定再做一遍。
 - **OSR 缓存**：在编译锁内再查一次、编完在锁内写入（锁序：编译锁 → `osr_entries`），同一 `(id, K)` 只编一次。
-- **调用点缓存**：生成码烘焙的可变单元全在 `Function.resolved` 里（`method_tokens` / `VCallIc` / `FieldIc` / `ObjNew`
-  站点），本就由解释器的多线程共用、原子读写；JIT 没有私有的可变缓存。
+- **调用点缓存**：`method_tokens` / `VCallIc` / `FieldIc` / `ObjNewSite` 位于 `Function.resolved` 中与解释器共享；
+  JIT 专用的编译期驻留缓存（`vcall_leaf_pics` / `append_ics` / `type_check_ics`）由 `LazyCompiler` 持有、原子发布，
+  且仅在卸载全部可执行代码映射后才释放。
 - **GC**：worker 的 JIT 帧经 `enter_compiled` 压进 worker 自己的帧栈，safepoint 计数与慢路径都用 worker 自己的上下文，
   park 后由回收线程经 `scan_frames_parked` 扫描——与主线程完全相同。
 - 单测：`concurrent_first_call_compiles_exactly_once`（两线程竞争首调）、`runtime_tests.rs`（一条线程编译、另一条线程原生调用；

@@ -22,6 +22,82 @@ impl AbiRegBuffer {
     };
 }
 
+/// Tag bit set on [`AbiVmFrame::regs`] when pointing at an engine-owned `*const AbiRegBuffer`
+/// (bit 0 == 0 indicates a Core-owned `*const Vec<Value>` or null).
+pub const ABI_FRAME_REGS_TAG: usize = 1;
+
+/// Pure `#[repr(C)]` mirror of Core `VmFrame` (40 bytes on 64-bit, 8-byte aligned).
+///
+/// Arena bases (`stack_obj_base`/`stack_arr_base` at offset 24 and `struct_base`/`transient_base`
+/// at offset 32) are 8-byte aligned so inline pushes copy all four bases in two 64-bit stores.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct AbiVmFrame {
+    pub func: FuncHandle,
+    pub regs: *const c_void,
+    pub pc: u32,
+    pub arena_seq: u32,
+    pub stack_obj_base: u32,
+    pub stack_arr_base: u32,
+    pub struct_base: u32,
+    pub transient_base: u32,
+}
+
+impl AbiVmFrame {
+    pub const SIZE: usize = core::mem::size_of::<Self>();
+    pub const FUNC_OFFSET: i32 = core::mem::offset_of!(Self, func) as i32;
+    pub const REGS_OFFSET: i32 = core::mem::offset_of!(Self, regs) as i32;
+    pub const PC_OFFSET: i32 = core::mem::offset_of!(Self, pc) as i32;
+    pub const ARENA_SEQ_OFFSET: i32 = core::mem::offset_of!(Self, arena_seq) as i32;
+    pub const BASES0_OFFSET: i32 = core::mem::offset_of!(Self, stack_obj_base) as i32;
+    pub const BASES1_OFFSET: i32 = core::mem::offset_of!(Self, struct_base) as i32;
+}
+
+/// Pure `#[repr(C)]` owner-thread call-frame stack header embedded inside Core's `FrameStack`
+/// (exposed at `VmLayout::vm_frame_stack_offset`).
+///
+/// Enables engines (`z42-jit`, `z42-interp`) and JIT-compiled direct call fast paths to stamp
+/// `pc`, push nested frames (`len > 0 && len < cap`), and pop arena-clean nested frames
+/// (`len > 1 && arena_seq == popped.arena_seq`) inline without crossing `FrameService`.
+/// Bottom frames (`len == 0` push / `len <= 1` pop), capacity growth (`len == cap`),
+/// and arena-dirty pops always delegate to `FrameService`.
+#[repr(C)]
+pub struct AbiFrameStack {
+    pub ptr: *mut AbiVmFrame,
+    pub len: usize,
+    pub cap: usize,
+    pub depth: core::sync::atomic::AtomicUsize,
+    pub stack_obj_base: u32,
+    pub stack_arr_base: u32,
+    pub struct_base: u32,
+    pub transient_base: u32,
+    pub arena_seq: u32,
+    pub _pad: u32,
+}
+
+impl AbiFrameStack {
+    pub const EMPTY: Self = Self {
+        ptr: core::ptr::null_mut(),
+        len: 0,
+        cap: 0,
+        depth: core::sync::atomic::AtomicUsize::new(0),
+        stack_obj_base: 0,
+        stack_arr_base: 0,
+        struct_base: 0,
+        transient_base: 0,
+        arena_seq: 0,
+        _pad: 0,
+    };
+
+    pub const PTR_OFFSET: i32 = core::mem::offset_of!(Self, ptr) as i32;
+    pub const LEN_OFFSET: i32 = core::mem::offset_of!(Self, len) as i32;
+    pub const CAP_OFFSET: i32 = core::mem::offset_of!(Self, cap) as i32;
+    pub const DEPTH_OFFSET: i32 = core::mem::offset_of!(Self, depth) as i32;
+    pub const BASES0_OFFSET: i32 = core::mem::offset_of!(Self, stack_obj_base) as i32;
+    pub const BASES1_OFFSET: i32 = core::mem::offset_of!(Self, struct_base) as i32;
+    pub const ARENA_SEQ_OFFSET: i32 = core::mem::offset_of!(Self, arena_seq) as i32;
+}
+
 /// Core-side frame activation, safepoint, exception, telemetry,
 /// and debugger probe primitives.
 #[repr(C)]

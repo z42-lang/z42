@@ -357,7 +357,7 @@ pub(super) fn install(
 /// Rust control connection for an installed debugger. Keep the code alive for
 /// the controller's destructor and for any stops retained by the tool.
 pub struct DebugSession {
-    #[cfg(feature = "desktop-debugger")]
+    #[cfg(all(feature = "cli", feature = "debugger-hooks", not(target_arch = "wasm32")))]
     pub(crate) scheduler: std::sync::Weak<crate::exec::task_sched::TaskRuntime>,
     pub(super) controller: Box<dyn DebuggerController>,
     pub(super) code: Arc<dyn Send + Sync>,

@@ -919,7 +919,7 @@ fn jit_suspend_real_task_reuses_registers_and_retires_failed_wait() {
     }
 }
 
-#[cfg(feature = "desktop-debugger")]
+#[cfg(all(feature = "cli", feature = "debugger-hooks", not(target_arch = "wasm32")))]
 #[test]
 fn task_inspection_is_bounded_and_does_not_observe_faults() {
     let ctx = crate::vm::VmContext::new();

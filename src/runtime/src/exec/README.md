@@ -33,6 +33,7 @@
 | `ops/vcall.rs` / `ops/obj_new.rs` / `ops/cast.rs` | 共享派发、构造与类型判定的加载/初始化/异常编排，纯事实查询来自 `metadata/dispatch` |
 | `ops/references.rs` | ref 位置的读取与写回；解释器和 builtin ABI 共用，数组/字段委托 objops 屏障 |
 | `ops/convert.rs` | 值级数值转换入口（委托 `z42-abi::scalar::convert_primitive`） |
+| `ops/semantic_builtins.rs` | 编译器直接发射的 VM 语义内建（基元/struct 装箱、接口协变投影、导入 struct 适配、值类型等值/哈希及 `__async_suspend`/`__sync_await`/`__sync_task` 桥接） |
 | `engine_parity_tests/` | 跨引擎白盒一致性测试（`baseline_tests.rs` 覆盖 `z42-interp` 基线路径，其余子模块覆盖 `z42-interp` / `z42-jit` 双引擎语义与分层对账） |
 
 ## 基础用法
