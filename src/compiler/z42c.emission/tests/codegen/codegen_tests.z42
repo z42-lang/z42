@@ -1146,3 +1146,70 @@ void test_method_impl_combined_options() {
     Assert.Contains("call @Keep", IrDump.DumpFuncOpt(src, "Main", Opt.All));
     Assert.Equal(IrDump.DumpFuncOpt(src, "Keep", Opt.None), IrDump.DumpFuncOpt(src, "Keep", Opt.All));
 }
+
+// ── 短路布尔跳线 + 单前驱扩展基本块 CSE（IrDeadBranch + IrCse）─────────────────────────────
+[Test]
+void test_dead_branch_threads_short_circuit_and_merges_block() {
+    // `while (j > 0 && a[j - 1] > x)` 短路块 `const.bool false -> and_end` 被跳线消除，
+    // `and_end` 合并入 `and_rhs`，直接产出 `gt` 后跟 `br.cond`。
+    string src = "int Scan(int[] a, int j, int x) { while (j > 0 && a[j - 1] > x) { j = j - 1; } return j; }";
+    string opt = IrDump.DumpFuncOpt(src, "Scan", Opt.CopyProp | Opt.DeadBranch);
+    Assert.False(opt.Contains("const.bool false"));
+    Assert.False(opt.Contains("and_short_"));
+    Assert.False(opt.Contains("and_end_"));
+}
+
+[Test]
+void test_dead_branch_preserves_loop_carried_bool_flag() {
+    // 跨循环携带的布尔标志（有前驱未重写 flag）：entry 的 `flag = const.bool true` 绝不能被误删。
+    string src = "int Walk(int n) { bool more = true; int i = 0;"
+        + " while (more) { if (i < n) { i = i + 1; } else { more = false; } } return i; }";
+    string opt = IrDump.DumpFuncOpt(src, "Walk", Opt.DeadBranch);
+    Assert.Contains("const.bool true", opt);
+}
+
+[Test]
+void test_ebb_cse_reuses_sub_and_array_get_across_unique_pred() {
+    // 跳线后 `and_rhs` 为循环体的唯一前驱：重复的 `j - 1` 与 `output[j - 1]` 消重，
+    // 循环体内的 `j = j - 1` 改写为复用前驱结果的 `copy`。
+    string src = "void Shift(int[] output, int j, int x) {"
+        + " while (j > 0 && output[j - 1] > x) { output[j] = output[j - 1]; j = j - 1; }"
+        + " output[j] = x; }";
+    string opt = IrDump.DumpFuncOpt(src, "Shift", Opt.All);
+    int firstAget = opt.IndexOf("array_get ");
+    Assert.True(firstAget >= 0);
+    Assert.Equal(-1, opt.Substring(firstAget + 10).IndexOf("array_get "));
+    int firstSub = opt.IndexOf("sub i32 ");
+    Assert.True(firstSub >= 0);
+    Assert.Equal(-1, opt.Substring(firstSub + 8).IndexOf("sub i32 "));
+}
+
+[Test]
+void test_ebb_cse_invalidates_array_get_across_array_set_and_call() {
+    // `array_set` 与外部 `call` 作为数组写屏障，后续同下标 `array_get` 必须重新加载。
+    string src = "[MethodImpl(MethodImplOptions.NoInlining)] void Touch(int[] a) { a[0] = 9; }"
+        + " int AfterWrite(int[] a, int i, int j) { int x = a[i]; a[j] = 1; return x + a[i]; }"
+        + " int AfterCall(int[] a, int i) { int x = a[i]; Touch(a); return x + a[i]; }";
+    string w = IrDump.DumpFuncOpt(src, "AfterWrite", Opt.All);
+    int w1 = w.IndexOf("array_get ");
+    Assert.True(w1 >= 0 && w.Substring(w1 + 10).IndexOf("array_get ") >= 0);
+    string c = IrDump.DumpFuncOpt(src, "AfterCall", Opt.All);
+    int c1 = c.IndexOf("array_get ");
+    Assert.True(c1 >= 0 && c.Substring(c1 + 10).IndexOf("array_get ") >= 0);
+}
+
+[Test]
+void test_ebb_cse_skips_struct_array_get_and_addr_taken_operand() {
+    // 结构体数组元素读取按值拷贝，不得经 EBB CSE 共享副本；取址局部变量不得跨 call 复用算术结果。
+    string src = "struct Pt { public int X; }"
+        + " [MethodImpl(MethodImplOptions.NoInlining)] void Bump(ref int x) { x = x + 1; }"
+        + " int StructArr(Pt[] a, int i) { Pt p1 = a[i]; Pt p2 = a[i]; p1.X = 5; return p1.X + p2.X; }"
+        + " int RefLocal(int v) { int t1 = v + 1; Bump(ref v); int t2 = v + 1; return t1 + t2; }";
+    string s = IrDump.DumpFuncOpt(src, "StructArr", Opt.All);
+    int s1 = s.IndexOf("array_get ");
+    Assert.True(s1 >= 0 && s.Substring(s1 + 10).IndexOf("array_get ") >= 0);
+    string r = IrDump.DumpFuncOpt(src, "RefLocal", Opt.All);
+    int r1 = r.IndexOf("add i32 ");
+    Assert.True(r1 >= 0 && r.Substring(r1 + 8).IndexOf("add i32 ") >= 0);
+}
+

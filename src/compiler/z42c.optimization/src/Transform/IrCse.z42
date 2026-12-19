@@ -48,18 +48,22 @@ internal sealed class IrCse {
             }
             bi = bi + 1;
         }
-        if (!hasRemap) { return; }
-        // 改写所有 dupDst 使用点 → firstDst
-        bi = 0;
-        while (bi < f.BlockCount) {
-            IrBlock blk = f.Blocks[bi];
-            int ii = 0;
-            while (ii < blk.InstrCount) { IrOptInfo.ReplaceReads(blk.Instrs[ii], remap); ii = ii + 1; }
-            if (blk.HasTerm) { IrOptInfo.ReplaceTermReads(blk.Term, remap); }
-            bi = bi + 1;
+        if (hasRemap) {
+            // 改写所有 dupDst 使用点 → firstDst
+            bi = 0;
+            while (bi < f.BlockCount) {
+                IrBlock blk = f.Blocks[bi];
+                int ii = 0;
+                while (ii < blk.InstrCount) { IrOptInfo.ReplaceReads(blk.Instrs[ii], remap); ii = ii + 1; }
+                if (blk.HasTerm) { IrOptInfo.ReplaceTermReads(blk.Term, remap); }
+                bi = bi + 1;
+            }
+            // 删重复计算指令（dst 在 remap = dup）
+            IrCse._dropRemappedInstrs(f, remap);
         }
-        // 删重复计算指令（dst 在 remap = dup）
-        IrCse._dropRemappedInstrs(f, remap);
+        if (Opt.Has(optSet, Opt.Cse) && f.ExcCount == 0 && f.BlockCount > 0) {
+            IrCse._runEbbCse(f);
+        }
     }
 
     private static void _dropRemappedInstrs(IrFunction f, TypedReg[] remap) {
@@ -105,5 +109,409 @@ internal sealed class IrCse {
         TypedReg d = IrOptInfo.DstReg(ins);
         if (d == null) { return false; }
         return d.Id >= 0 && d.Id < remap.Length && remap[d.Id] != null;
+    }
+
+    // ── Layer 2：扩展基本块（单前驱树）CSE（含非单赋值操作数 kill 跟踪与无别名 ArrayGet）──
+    // 仅在 ExcCount==0 运行：沿唯一前驱边 P→B 继承值表，遇寄存器覆写即 kill 相关项，
+    // 遇非只读指令即 kill 所有 ArrayGet 项；仅当重复定义完全块内局部使用才删指令，
+    // 多赋值目标改写为 CopyInstr（保留写副作用，省去重复计算）。
+    private static void _runEbbCse(IrFunction f) {
+        int nb = f.BlockCount;
+        int nr = f.MaxReg + 2;
+        int[] defs = IrRegCounts.Defs(f);
+        int[] reads = IrRegCounts.Reads(f);
+        bool[] addrTaken = IrCse._collectAddrTaken(f, nr);
+        bool[] cint = new bool[nr];
+        long[] cval = new long[nr];
+        IrCse._collectConstI64(f, defs, addrTaken, cint, cval);
+        int[] predCount = new int[nb];
+        int[] uniquePred = new int[nb];
+        IrCse._buildUniquePred(f, predCount, uniquePred);
+        bool[] visited = new bool[nb];
+        int bi = 0;
+        while (bi < nb) {
+            if (!visited[bi] && (bi == 0 || predCount[bi] != 1 || uniquePred[bi] == bi)) {
+                IrCse._visitEbb(f, bi, new EbbEnv(), defs, reads, addrTaken, cint, cval, predCount, uniquePred, visited);
+            }
+            bi = bi + 1;
+        }
+        bi = 0;
+        while (bi < nb) {
+            if (!visited[bi]) {
+                IrCse._visitEbb(f, bi, new EbbEnv(), defs, reads, addrTaken, cint, cval, predCount, uniquePred, visited);
+            }
+            bi = bi + 1;
+        }
+    }
+
+    private static bool[] _collectAddrTaken(IrFunction f, int nr) {
+        bool[] addrTaken = new bool[nr];
+        int bi = 0;
+        while (bi < f.BlockCount) {
+            IrBlock blk = f.Blocks[bi];
+            int ii = 0;
+            while (ii < blk.InstrCount) {
+                if (blk.Instrs[ii] is LoadLocalAddrInstr) {
+                    int s = (blk.Instrs[ii] as LoadLocalAddrInstr).Slot.Id;
+                    if (s >= 0 && s < nr) { addrTaken[s] = true; }
+                }
+                ii = ii + 1;
+            }
+            bi = bi + 1;
+        }
+        return addrTaken;
+    }
+
+    private static void _collectConstI64(IrFunction f, int[] defs, bool[] addrTaken, bool[] cint, long[] cval) {
+        int nr = cint.Length;
+        int bi = 0;
+        while (bi < f.BlockCount) {
+            IrBlock blk = f.Blocks[bi];
+            int ii = 0;
+            while (ii < blk.InstrCount) {
+                IrInstr ins = blk.Instrs[ii];
+                if (IrOptInfo.IsConstI64(ins)) {
+                    TypedReg d = (ins as ConstI64Instr).Dst;
+                    if (d.Id >= 0 && d.Id < nr && defs[d.Id] == 1 && !addrTaken[d.Id] && d.Type != IrType.U64) {
+                        cint[d.Id] = true;
+                        cval[d.Id] = IrOptInfo.ConstI64Val(ins);
+                    }
+                }
+                ii = ii + 1;
+            }
+            bi = bi + 1;
+        }
+    }
+
+    private static void _buildUniquePred(IrFunction f, int[] predCount, int[] uniquePred) {
+        int nb = f.BlockCount;
+        int bi = 0;
+        while (bi < nb) { uniquePred[bi] = -1; bi = bi + 1; }
+        bi = 0;
+        while (bi < nb) {
+            IrBlock blk = f.Blocks[bi];
+            if (blk.HasTerm) {
+                if (blk.Term is BrTerm) {
+                    int t = IrCse._blockIndex(f, (blk.Term as BrTerm).Label);
+                    if (t >= 0) { predCount[t] = predCount[t] + 1; uniquePred[t] = bi; }
+                } else if (blk.Term is BrCondTerm) {
+                    BrCondTerm bc = blk.Term as BrCondTerm;
+                    int t0 = IrCse._blockIndex(f, bc.TrueLabel);
+                    int t1 = IrCse._blockIndex(f, bc.FalseLabel);
+                    if (t0 >= 0) { predCount[t0] = predCount[t0] + 1; uniquePred[t0] = bi; }
+                    if (t1 >= 0 && t1 != t0) { predCount[t1] = predCount[t1] + 1; uniquePred[t1] = bi; }
+                }
+            }
+            bi = bi + 1;
+        }
+    }
+
+    private static void _visitEbb(
+        IrFunction f, int bi, EbbEnv env,
+        int[] defs, int[] reads, bool[] addrTaken, bool[] cint, long[] cval,
+        int[] predCount, int[] uniquePred, bool[] visited
+    ) {
+        if (visited[bi]) { return; }
+        visited[bi] = true;
+        IrBlock blk = f.Blocks[bi];
+        bool[] drop = new bool[blk.InstrCount];
+        bool anyDrop = false;
+        int ii = 0;
+        while (ii < blk.InstrCount) {
+            if (IrCse._stepEbbInstr(blk, ii, env, defs, reads, addrTaken, cint, cval)) {
+                drop[ii] = true;
+                anyDrop = true;
+            }
+            ii = ii + 1;
+        }
+        if (anyDrop) { IrCse._compactDropped(blk, drop); }
+        int nb = f.BlockCount;
+        int c = 0;
+        while (c < nb) {
+            if (!visited[c] && predCount[c] == 1 && uniquePred[c] == bi && c != bi) {
+                IrCse._visitEbb(f, c, env.Clone(), defs, reads, addrTaken, cint, cval, predCount, uniquePred, visited);
+            }
+            c = c + 1;
+        }
+    }
+
+    private static bool _stepEbbInstr(
+        IrBlock blk, int ii, EbbEnv env,
+        int[] defs, int[] reads, bool[] addrTaken, bool[] cint, long[] cval
+    ) {
+        IrInstr ins = blk.Instrs[ii];
+        if (IrSuspendLiveness.IsSuspendOrSyncBarrier(ins)) {
+            env.Clear();
+        } else if (!IrCse._isReadOnlyForArray(ins)) {
+            env.KillMem();
+        }
+        EbbCand cand = IrCse._buildEbbCand(ins, addrTaken, cint, cval);
+        bool replacedWithCopy = false;
+        if (cand != null) {
+            TypedReg hit = env.Find(cand.Key, cand.Dst.Type);
+            if (hit != null && hit.Id != cand.Dst.Id) {
+                int localUses = IrCse._countUsesInBlockAfter(blk, ii, cand.Dst.Id);
+                if (defs[cand.Dst.Id] == 1
+                    && reads[cand.Dst.Id] == localUses
+                    && !IrCse._isDefInBlockAfter(blk, ii, hit.Id)) {
+                    IrCse._replaceUsesInBlockAfter(blk, ii, cand.Dst.Id, hit);
+                    reads[hit.Id] = reads[hit.Id] + localUses;
+                    reads[cand.Dst.Id] = 0;
+                    return true;
+                }
+                if (!cand.IsMem) {
+                    CopyInstr cp = new CopyInstr(cand.Dst, hit);
+                    cp.LineRef = ins.LineRef;
+                    blk.Instrs[ii] = cp;
+                    reads[hit.Id] = reads[hit.Id] + 1;
+                    replacedWithCopy = true;
+                }
+            }
+        }
+        int defId = IrOptInfo.DstId(blk.Instrs[ii]);
+        if (defId >= 0) { env.KillReg(defId); }
+        if (!replacedWithCopy && cand != null && defId >= 0 && defId != cand.Dep0 && defId != cand.Dep1) {
+            env.Put(cand.Key, cand.Dst, cand.Dep0, cand.Dep1, cand.IsMem);
+        }
+        return false;
+    }
+
+    private static EbbCand _buildEbbCand(IrInstr ins, bool[] addrTaken, bool[] cint, long[] cval) {
+        if (ins is ArrayGetInstr) {
+            ArrayGetInstr ag = ins as ArrayGetInstr;
+            int dt = ag.Dst.Type;
+            if (dt >= IrType.I8 && dt <= IrType.Str
+                && IrCse._regOk(ag.Dst.Id, addrTaken)
+                && IrCse._regOk(ag.Arr.Id, addrTaken)
+                && IrCse._regOk(ag.Idx.Id, addrTaken)) {
+                string k = "aget|t" + dt.ToString() + "|r" + ag.Arr.Id.ToString() + "|" + IrCse._opTok(ag.Idx, cint, cval);
+                return new EbbCand(k, ag.Dst, ag.Arr.Id, cint[ag.Idx.Id] ? -1 : ag.Idx.Id, true);
+            }
+            return null;
+        }
+        string op = IrOptInfo.CseOpName(ins);
+        if (op == null) { return null; }
+        if (ins is IrBinInstr) {
+            IrBinInstr b = ins as IrBinInstr;
+            if (!IrCse._regOk(b.Dst.Id, addrTaken) || !IrCse._regOk(b.A.Id, addrTaken) || !IrCse._regOk(b.B.Id, addrTaken)) {
+                return null;
+            }
+            string u = IrOptInfo.PairU64(b.A, b.B) ? "|u" : "";
+            string k = op + "|t" + b.Dst.Type.ToString() + u + "|" + IrCse._opTok(b.A, cint, cval) + "|" + IrCse._opTok(b.B, cint, cval);
+            return new EbbCand(k, b.Dst, cint[b.A.Id] ? -1 : b.A.Id, cint[b.B.Id] ? -1 : b.B.Id, false);
+        }
+        if (ins is ConvertInstr) {
+            ConvertInstr cv = ins as ConvertInstr;
+            if (!IrCse._regOk(cv.Dst.Id, addrTaken) || !IrCse._regOk(cv.Src.Id, addrTaken)) { return null; }
+            string k = op + "|t" + cv.Dst.Type.ToString() + "|" + IrCse._opTok(cv.Src, cint, cval);
+            return new EbbCand(k, cv.Dst, cint[cv.Src.Id] ? -1 : cv.Src.Id, -1, false);
+        }
+        if (ins is IrUnInstr) {
+            IrUnInstr un = ins as IrUnInstr;
+            if (!IrCse._regOk(un.Dst.Id, addrTaken) || !IrCse._regOk(un.Src.Id, addrTaken)) { return null; }
+            string k = op + "|t" + un.Dst.Type.ToString() + "|" + IrCse._opTok(un.Src, cint, cval);
+            return new EbbCand(k, un.Dst, cint[un.Src.Id] ? -1 : un.Src.Id, -1, false);
+        }
+        return null;
+    }
+
+    private static void _compactDropped(IrBlock blk, bool[] drop) {
+        int keep = 0;
+        int i = 0;
+        while (i < blk.InstrCount) { if (!drop[i]) { keep = keep + 1; } i = i + 1; }
+        IrInstr[] nw = new IrInstr[keep];
+        int j = 0;
+        i = 0;
+        while (i < blk.InstrCount) {
+            if (!drop[i]) { nw[j] = blk.Instrs[i]; j = j + 1; }
+            i = i + 1;
+        }
+        blk.Instrs = nw;
+        blk.InstrCount = keep;
+    }
+
+    private static bool _isReadOnlyForArray(IrInstr ins) {
+        return ins.IsPure() || (ins is ArrayGetInstr) || (ins is FieldGetInstr)
+            || (ins is DivInstr) || (ins is RemInstr);
+    }
+
+    private static bool _regOk(int id, bool[] addrTaken) {
+        return id >= 0 && id < addrTaken.Length && !addrTaken[id];
+    }
+
+    private static string _opTok(TypedReg r, bool[] cint, long[] cval) {
+        if (r.Id >= 0 && r.Id < cint.Length && cint[r.Id] && r.Type != IrType.U64) {
+            return "#c" + cval[r.Id].ToString();
+        }
+        return "r" + r.Id.ToString();
+    }
+
+    private static int _blockIndex(IrFunction f, string label) {
+        int bi = 0;
+        while (bi < f.BlockCount) { if (f.Blocks[bi].Label == label) { return bi; } bi = bi + 1; }
+        return 0 - 1;
+    }
+
+    private static int _countUsesInBlockAfter(IrBlock blk, int afterIdx, int regId) {
+        int cnt = 0;
+        int i = afterIdx + 1;
+        while (i < blk.InstrCount) {
+            IrInstr ins = blk.Instrs[i];
+            int n = ins.ReadCount();
+            int k = 0;
+            while (k < n) {
+                TypedReg r = ins.ReadAt(k);
+                if (r != null && r.Id == regId) { cnt = cnt + 1; }
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+        if (blk.HasTerm) {
+            TypedReg tr = blk.Term.ReadReg();
+            if (tr != null && tr.Id == regId) { cnt = cnt + 1; }
+        }
+        return cnt;
+    }
+
+    private static bool _isDefInBlockAfter(IrBlock blk, int afterIdx, int regId) {
+        int i = afterIdx + 1;
+        while (i < blk.InstrCount) {
+            if (IrOptInfo.DstId(blk.Instrs[i]) == regId) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    private static void _replaceUsesInBlockAfter(IrBlock blk, int afterIdx, int fromId, TypedReg toReg) {
+        int i = afterIdx + 1;
+        while (i < blk.InstrCount) {
+            IrInstr ins = blk.Instrs[i];
+            int n = ins.ReadCount();
+            int k = 0;
+            while (k < n) {
+                TypedReg r = ins.ReadAt(k);
+                if (r != null && r.Id == fromId) { ins.SetReadAt(k, toReg); }
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+        if (blk.HasTerm) {
+            TypedReg tr = blk.Term.ReadReg();
+            if (tr != null && tr.Id == fromId) { blk.Term.SetReadReg(toReg); }
+        }
+    }
+}
+
+internal sealed class EbbCand {
+    public string Key;
+    public TypedReg Dst;
+    public int Dep0;
+    public int Dep1;
+    public bool IsMem;
+
+    public EbbCand(string key, TypedReg dst, int dep0, int dep1, bool isMem) {
+        this.Key = key;
+        this.Dst = dst;
+        this.Dep0 = dep0;
+        this.Dep1 = dep1;
+        this.IsMem = isMem;
+    }
+}
+
+internal sealed class EbbEnv {
+    private string[] _keys;
+    private TypedReg[] _regs;
+    private int[] _dep0;
+    private int[] _dep1;
+    private bool[] _isMem;
+    private int _count;
+
+    public EbbEnv() {
+        this._keys = new string[16];
+        this._regs = new TypedReg[16];
+        this._dep0 = new int[16];
+        this._dep1 = new int[16];
+        this._isMem = new bool[16];
+        this._count = 0;
+    }
+
+    public void Clear() { this._count = 0; }
+
+    public TypedReg Find(string key, int expectedType) {
+        int i = this._count - 1;
+        while (i >= 0) {
+            if (this._keys[i] == key && this._regs[i].Type == expectedType) {
+                return this._regs[i];
+            }
+            i = i - 1;
+        }
+        return null;
+    }
+
+    public void Put(string key, TypedReg reg, int dep0, int dep1, bool isMem) {
+        if (this._count >= 64) { return; }
+        if (this._count == this._keys.Length) {
+            int ncap = this._keys.Length * 2;
+            string[] nk = new string[ncap];
+            TypedReg[] nr = new TypedReg[ncap];
+            int[] nd0 = new int[ncap];
+            int[] nd1 = new int[ncap];
+            bool[] nm = new bool[ncap];
+            int i = 0;
+            while (i < this._count) {
+                nk[i] = this._keys[i]; nr[i] = this._regs[i];
+                nd0[i] = this._dep0[i]; nd1[i] = this._dep1[i]; nm[i] = this._isMem[i];
+                i = i + 1;
+            }
+            this._keys = nk; this._regs = nr; this._dep0 = nd0; this._dep1 = nd1; this._isMem = nm;
+        }
+        this._keys[this._count] = key;
+        this._regs[this._count] = reg;
+        this._dep0[this._count] = dep0;
+        this._dep1[this._count] = dep1;
+        this._isMem[this._count] = isMem;
+        this._count = this._count + 1;
+    }
+
+    public void KillMem() {
+        int j = 0;
+        int i = 0;
+        while (i < this._count) {
+            if (!this._isMem[i]) {
+                if (j != i) {
+                    this._keys[j] = this._keys[i]; this._regs[j] = this._regs[i];
+                    this._dep0[j] = this._dep0[i]; this._dep1[j] = this._dep1[i]; this._isMem[j] = false;
+                }
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        this._count = j;
+    }
+
+    public void KillReg(int regId) {
+        int j = 0;
+        int i = 0;
+        while (i < this._count) {
+            if (this._regs[i].Id != regId && this._dep0[i] != regId && this._dep1[i] != regId) {
+                if (j != i) {
+                    this._keys[j] = this._keys[i]; this._regs[j] = this._regs[i];
+                    this._dep0[j] = this._dep0[i]; this._dep1[j] = this._dep1[i]; this._isMem[j] = this._isMem[i];
+                }
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        this._count = j;
+    }
+
+    public EbbEnv Clone() {
+        EbbEnv copy = new EbbEnv();
+        int i = 0;
+        while (i < this._count) {
+            copy.Put(this._keys[i], this._regs[i], this._dep0[i], this._dep1[i], this._isMem[i]);
+            i = i + 1;
+        }
+        return copy;
     }
 }
