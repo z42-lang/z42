@@ -1,7 +1,7 @@
 //! Per-VM lazy Cranelift compiler instance owned across [`z42_abi::component::JitCompilerApi`].
 
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicPtr, AtomicU64};
+use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64};
 #[cfg(target_os = "linux")]
 use std::collections::HashMap;
 use cranelift_codegen::ir::{types, AbiParam, Signature};
@@ -60,6 +60,48 @@ impl JitAppendIc {
     }
 }
 
+/// Per-call-site inline direct JIT-to-JIT call IC pinned for the lifetime of compiled code.
+///
+/// Published by `jit_call_direct` once the callee compiles with matching arity and settled
+/// barriers: `func`, `ready_ptr`, `epoch_ptr`, and `frame_len` are written before `code_ptr`
+/// is published with `Release` ordering so inline code loading `code_ptr` with `Acquire`
+/// observes all initialized metadata.
+#[repr(C)]
+pub(crate) struct JitDirectCallIc {
+    pub(crate) code_ptr: AtomicPtr<u8>,
+    pub(crate) func: AtomicPtr<c_void>,
+    pub(crate) ready_ptr: AtomicPtr<c_void>,
+    pub(crate) epoch_ptr: AtomicPtr<c_void>,
+    pub(crate) frame_len: AtomicU32,
+    pub(crate) _pad: u32,
+}
+
+impl JitDirectCallIc {
+    pub(crate) const FUNC_OFFSET: i32 = 8;
+    pub(crate) const READY_PTR_OFFSET: i32 = 16;
+    pub(crate) const EPOCH_PTR_OFFSET: i32 = 24;
+    pub(crate) const FRAME_LEN_OFFSET: i32 = 32;
+
+    const _ASSERT_LAYOUT: () = {
+        assert!(core::mem::offset_of!(Self, code_ptr) == 0);
+        assert!(core::mem::offset_of!(Self, func) == Self::FUNC_OFFSET as usize);
+        assert!(core::mem::offset_of!(Self, ready_ptr) == Self::READY_PTR_OFFSET as usize);
+        assert!(core::mem::offset_of!(Self, epoch_ptr) == Self::EPOCH_PTR_OFFSET as usize);
+        assert!(core::mem::offset_of!(Self, frame_len) == Self::FRAME_LEN_OFFSET as usize);
+    };
+
+    pub(crate) fn new() -> Self {
+        Self {
+            code_ptr: AtomicPtr::new(core::ptr::null_mut()),
+            func: AtomicPtr::new(core::ptr::null_mut()),
+            ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
+            epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
+            frame_len: AtomicU32::new(0),
+            _pad: 0,
+        }
+    }
+}
+
 /// Mutable Cranelift compilation state: compiles `IrFunction` to native code on demand.
 pub(crate) struct LazyCompiler {
     jit: std::mem::ManuallyDrop<JITModule>,
@@ -81,6 +123,9 @@ pub(crate) struct LazyCompiler {
     /// Heap-pinned guarded-append site ICs referenced by compiled code; dropped only after
     /// `Drop::drop` releases executable mappings.
     append_ics: Vec<Box<JitAppendIc>>,
+    /// Heap-pinned direct JIT-to-JIT call ICs referenced by compiled code; dropped only after
+    /// `Drop::drop` releases executable mappings.
+    direct_call_ics: Vec<Box<JitDirectCallIc>>,
     #[cfg(test)]
     finalized: Vec<tests::Body>,
 }
@@ -163,6 +208,7 @@ impl LazyCompiler {
             debug_promote: config.debug_promote != 0,
             vcall_leaf_pics: Vec::new(),
             append_ics: Vec::new(),
+            direct_call_ics: Vec::new(),
             #[cfg(test)]
             finalized: Vec::new(),
         })
@@ -285,6 +331,7 @@ impl LazyCompiler {
             &self.layout,
             &mut self.vcall_leaf_pics,
             &mut self.append_ics,
+            &mut self.direct_call_ics,
             func,
             entry_mode,
             self.debug_promote,
@@ -330,6 +377,7 @@ impl LazyCompiler {
             &self.layout,
             &mut self.vcall_leaf_pics,
             &mut self.append_ics,
+            &mut self.direct_call_ics,
             func,
             translate::EntryMode::AsyncResume,
             self.debug_promote,

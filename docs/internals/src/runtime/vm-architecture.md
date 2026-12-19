@@ -292,12 +292,13 @@ regs，interp `RefKind::Stack` 跨帧 deref 通过 `frame.regs`。
 
 ### 帧栈的归属：所属线程独占，别的线程只在它 park 时读
 
-`call_stack` 是 `FrameStack`（`exec/call/frame_stack.rs`）：`UnsafeCell<Vec<VmFrame>>` 加两个原子
-（发布深度 `depth`、栈底帧压栈线程 `owner`）。**谁能碰、什么时候碰**：
+`call_stack` 是 `FrameStack`（`exec/call/frame_stack.rs`）：内嵌 `#[repr(C)]` `AbiFrameStack`（`ptr`/`len`/`cap`、
+发布深度 `depth`、四路帧 arena 缓存基址与单调序号 `arena_seq`）外加栈底帧压栈线程 `owner` 原子，
+并通过 `VmLayout::vm_frame_stack_offset` 暴露给执行引擎组件。**谁能碰、什么时候碰**：
 
 | 读写者 | 线程 | 入口 | 条件 |
 |---|---|---|---|
-| 调用序列（`enter_frame` / `enter_compiled`） | 所属线程 | `exec::push_frame` / `pop_frame` / `set_top_frame_pc` | 无锁，执行层处理栈底激活和退出清理 |
+| 调用序列（`FrameGuard` / `enter_compiled` / JIT 直接调用快路径 `JitDirectCallIc`） | 所属线程 | 非栈底且未扩容/未污染 arena 时直写 `AbiFrameStack`；栈底激活、扩容或 arena 截断回落 `FrameService::push_frame` / `pop_frame` | 无锁，执行层处理栈底激活、扩容与退出 arena 截断 |
 | 异常回溯、栈溢出报告、`RefKind::Stack` 解引用、`LoadLocalAddr` | 所属线程 | 通过执行层捕获栈迹或读取帧状态 | 无锁 |
 | 采样器 | 所属线程 | `components::bridge::sample_frame_names` | 栈底到栈顶的帧名，其他线程无法读取该栈的帧名 |
 | GC root scanner（标记用的、retention 诊断用的分类版） | collector | `ThreadExecState::scan_frames_parked`（`unsafe`） | 调用方是所属线程，或所属线程已 park |
@@ -323,16 +324,14 @@ regs，interp `RefKind::Stack` 跨帧 deref 通过 `frame.regs`。
 `owner` 在压入栈底帧（深度 0→1）时写、随后以 `Release` 发布深度 1，于是读到深度 > 0（`Acquire`）的线程
 也看得到对应的 `owner`；同一个 `VmContext` 先后被不同线程驱动（宿主 invoke）时，所有权随新的栈底帧转移。
 
-**帧的登记只有两处**，改帧布局 / 登记方式只动这两处：
+**帧的登记集中在引擎边界**：
 
-- **interp 帧**：`interp::run::exec_support::enter_frame`（由 `exec_function_body` 调用）——`push_frame`、
-  建 `FrameGuard`（任何退出路径都先 pop，再经执行状态归还寄存器），再做栈深检查。
-- **原生帧**：`jit::runtime::invoke::enter_compiled`——`push_frame` → 运行编译码 → `pop_frame` → 经执行状态归还寄存器，
-  返回 `NativeOutcome`（`Returned(ret)` / `Threw`，异常仍挂在 `VmContext` 上）。JIT 入口 `run_fn`、
-  各调用 helper（`jit_call` / `jit_vcall` / `jit_call_indirect` / `jit_obj_new` / `jit_to_str`）与 interp 的
-  混合模式分流（`try_native_exec` / OSR / `try_native_static_call` / `try_native_method_call`）都经它；
-  各处只保留自己不同的部分：怎么填 callee 帧、返回值写到哪、异常留在上下文（JIT helper 返回 `1`）
-  还是取走（interp 侧转成 `ExecOutcome::Thrown`）。
+- **interp 帧**：`z42-interp` 的 `FrameGuard`——`enter_interp_frame` 登记帧与栈深/调试探针，退出时
+  若为无调试、无 arena 污染的嵌套帧则直接内联弹栈 `AbiFrameStack`，否则回落 `FrameService::pop_frame`。
+- **原生帧**：`z42-jit` 的 `enter_compiled` / `enter_compiled_resume` 与稳态直接调用快路径
+  `JitDirectCallIc`（`emit_direct_call_ic`）——嵌套帧直写 `AbiFrameStack` 并从线程 `RegSlab` 指针碰撞分配
+  callee 寄存器窗口、通过 `call_indirect` 直调已编译目标，退出时若 `arena_seq` 未变则内联弹栈，否则回落
+  `FrameService::pop_frame` 完成四路 arena 截断与栈底清理。
 
 两处共同的约束：建好 callee 帧到 `push_frame` 之间不能有可能触发回收的代码（此前参数只被 callee 帧持有，
 它还不是根，见 [gc-tuning.md](gc-tuning.md)）；栈深检查在 push 之后（致命报告含当前帧）。

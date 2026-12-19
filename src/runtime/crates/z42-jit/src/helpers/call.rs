@@ -10,8 +10,8 @@ use z42_abi::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ThreadHandle,
 };
 
-use crate::compiler::JitAppendIc;
-use crate::runtime::frame::{frame_regs, frame_regs_mut, FnEntry};
+use crate::compiler::{JitAppendIc, JitDirectCallIc};
+use crate::runtime::frame::{frame_regs, frame_regs_mut, inline_set_top_pc, FnEntry};
 use crate::runtime::services::jit_rt;
 use crate::runtime::state::JitRuntime;
 
@@ -45,6 +45,7 @@ pub(crate) unsafe extern "C" fn jit_call(
             ic_ptr,
             caller_offset,
             AbiOpaqueSpan::EMPTY,
+            core::ptr::null(),
             core::ptr::null(),
         )
     }
@@ -80,7 +81,97 @@ pub(crate) unsafe extern "C" fn jit_call_append(
             caller_offset,
             AbiOpaqueSpan::EMPTY,
             append_ic_ptr,
+            core::ptr::null(),
         )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe extern "C" fn jit_call_direct(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    method_id: u32,
+    fn_name_ptr: *const u8,
+    fn_name_len: usize,
+    args_ptr: *const u32,
+    argc: usize,
+    ic_ptr: *const AtomicU32,
+    caller_offset: u32,
+    direct_ic_ptr: *const JitDirectCallIc,
+) -> u8 {
+    #[cfg(feature = "test-hooks")]
+    crate::test_hooks::bump_call_helper();
+    unsafe {
+        call_impl(
+            frame,
+            ctx,
+            dst,
+            method_id,
+            fn_name_ptr,
+            fn_name_len,
+            args_ptr,
+            argc,
+            ic_ptr,
+            caller_offset,
+            AbiOpaqueSpan::EMPTY,
+            core::ptr::null(),
+            direct_ic_ptr,
+        )
+    }
+}
+
+/// Cold post-call handler for `emit_direct_call_ic` when either the callee dirtied
+/// a per-frame arena (`arena_seq != saved_seq`) or returned a nonzero status (`rc != 0`).
+#[cold]
+#[inline(never)]
+pub(crate) unsafe extern "C" fn jit_direct_call_post_cold(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    nf: *const NativeFrame,
+    saved_seq: u32,
+    fs_len: usize,
+    rc: u8,
+) -> u8 {
+    let rt = unsafe { jit_rt(ctx) };
+    let fs = unsafe { &mut *rt.services.frame_stack_ptr(ctx) };
+    if fs.arena_seq != saved_seq {
+        unsafe { (rt.services.frame.pop_frame)(ctx) };
+    } else {
+        fs.len = fs_len;
+        fs.depth.store(fs_len, Ordering::Relaxed);
+    }
+    if rc == 0 {
+        if dst != u32::MAX {
+            let ret = unsafe { (*nf).ret };
+            unsafe { frame_regs_mut(frame)[dst as usize] = ret };
+        }
+        return 0;
+    }
+    if rc == crate::runtime::frame::JIT_STATUS_SUSPEND && dst != u32::MAX {
+        let regs = unsafe { frame_regs_mut(frame) };
+        if regs[dst as usize].tag != z42_abi::types::value_tag::STRUCT_REF {
+            regs[dst as usize] = AbiValue::NULL;
+        }
+    }
+    rc
+}
+
+/// Null-initialize local register slice `[start..end]` on Normal function entry when
+/// a function has more than 8 locals, avoiding a Cranelift loop in every large prologue.
+pub(crate) unsafe extern "C" fn jit_null_locals(
+    regs: *mut AbiValue,
+    start: usize,
+    end: usize,
+) {
+    let mut p = unsafe { regs.add(start) };
+    let stop = unsafe { regs.add(end) };
+    while p < stop {
+        unsafe {
+            p.write(AbiValue::NULL);
+            p = p.add(1);
+        }
     }
 }
 
@@ -119,6 +210,7 @@ pub(crate) unsafe extern "C" fn jit_call_mta(
                 caller_offset,
                 bound_mta,
                 core::ptr::null(),
+                core::ptr::null(),
             )
         })
     }
@@ -139,6 +231,7 @@ unsafe fn call_impl(
     caller_offset: u32,
     mta: AbiOpaqueSpan,
     append_ic_ptr: *const JitAppendIc,
+    direct_ic_ptr: *const JitDirectCallIc,
 ) -> u8 {
     let rt = unsafe { jit_rt(ctx) };
     let unresolved = rt.services.layout.unresolved_token;
@@ -165,6 +258,7 @@ unsafe fn call_impl(
                     caller_offset,
                     mta,
                     append_ic_ptr,
+                    direct_ic_ptr,
                 )
             };
         }
@@ -209,6 +303,7 @@ unsafe fn call_impl(
                     caller_offset,
                     mta,
                     append_ic_ptr,
+                    direct_ic_ptr,
                 )
             };
         }
@@ -229,6 +324,7 @@ unsafe fn call_compiled(
     caller_offset: u32,
     mta: AbiOpaqueSpan,
     append_ic_ptr: *const JitAppendIc,
+    direct_ic_ptr: *const JitDirectCallIc,
 ) -> u8 {
     // Fast steady-state barrier check: 2 atomic loads inside `z42-jit` (0 FFI calls!).
     let barrier_ready = !entry.call_init_ready_ptr.is_null()
@@ -311,7 +407,7 @@ unsafe fn call_compiled(
         }
     }
 
-    unsafe { (rt.services.frame.set_top_frame_pc)(ctx, caller_offset) };
+    unsafe { inline_set_top_pc(rt, ctx, caller_offset) };
 
     if let Some(forward_id) = entry.forward {
         if mta.len == 0 && argc == entry.param_count {
@@ -365,6 +461,41 @@ unsafe fn call_compiled(
         }
     }
 
+    // Publish fixed-arity compiled target into the site's inline direct-call IC and ensure
+    // this thread's permanent base `RegSlab` chunk is initialized so subsequent calls execute
+    // directly via `call_indirect` without entering `jit_call_direct`.
+    if !direct_ic_ptr.is_null()
+        && mta.len == 0
+        && argc == entry.param_count
+        && !entry.ptr.is_null()
+        && !entry.call_init_ready_ptr.is_null()
+        && !entry.barrier_epoch_ptr.is_null()
+    {
+        let ic = unsafe { &*direct_ic_ptr };
+        let req_len = (entry.max_reg + 1).max(entry.param_count).max(1);
+        if ic.code_ptr.load(Ordering::Relaxed).is_null() {
+            if let Ok(frame_len) = u32::try_from(req_len) {
+                ic.func.store(entry.func.cast_mut(), Ordering::Relaxed);
+                ic.ready_ptr.store(
+                    entry.call_init_ready_ptr.cast::<c_void>().cast_mut(),
+                    Ordering::Relaxed,
+                );
+                ic.epoch_ptr.store(
+                    entry.barrier_epoch_ptr.cast::<c_void>().cast_mut(),
+                    Ordering::Relaxed,
+                );
+                ic.frame_len.store(frame_len, Ordering::Relaxed);
+                ic.code_ptr.store(entry.ptr.cast_mut(), Ordering::Release);
+            }
+        }
+        if let Some(slab) = unsafe { rt.services.reg_slab(ctx) } {
+            let hdr = unsafe { &*slab.slab_ptr };
+            if hdr.cap == 0 {
+                let _ = unsafe { (slab.push_chunk)(ctx, req_len) };
+            }
+        }
+    }
+
     let regs = unsafe { frame_regs(frame) };
     let call_args = AbiCallArgs::registers(regs.as_ptr(), regs.len(), args_ptr, argc);
     let outcome = unsafe { call_with_args(rt, ctx, entry, &call_args, mta) };
@@ -384,7 +515,7 @@ unsafe fn call_interp(
     caller_offset: u32,
     mta: AbiOpaqueSpan,
 ) -> u8 {
-    unsafe { (rt.services.frame.set_top_frame_pc)(ctx, caller_offset) };
+    unsafe { inline_set_top_pc(rt, ctx, caller_offset) };
     let regs = unsafe { frame_regs(frame) };
     let call_args = AbiCallArgs::registers(regs.as_ptr(), regs.len(), args_ptr, argc);
     let mut out = AbiExecOutcome::VOID;
@@ -570,7 +701,7 @@ unsafe fn vcall_impl(
                             }
                         }
                     } else if !entry.core_vcall && entry.param_count == argc + 1 {
-                        unsafe { (rt.services.frame.set_top_frame_pc)(ctx, caller_offset) };
+                        unsafe { inline_set_top_pc(rt, ctx, caller_offset) };
                         let args =
                             AbiCallArgs::receiver(receiver, regs.as_ptr(), regs.len(), args_ptr, argc);
                         let outcome =

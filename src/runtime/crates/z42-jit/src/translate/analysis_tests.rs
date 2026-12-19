@@ -306,3 +306,23 @@ fn dominating_int_consts_exclude_load_local_addr_slots() {
     assert_eq!(dom.lookup(2, 1, 0), Some(11), "unaddressed single-def const remains valid");
 }
 
+#[test]
+fn struct_copy_marks_dst_as_read() {
+    let insns = [
+        IrInsn::StructCopy { dst: 0, src: 1, size: 8 },
+        IrInsn::StructCopyDynamic { dst: 2, src: 3 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 2,
+        terminator: IrTerm::RetVoid,
+    }];
+    let reads = compute_reg_reads(4, &blocks, &insns, &[], &[], &[]);
+    assert!(reads[0], "StructCopy must mark dst as read");
+    assert!(reads[1], "StructCopy must mark src as read");
+    assert!(reads[2], "StructCopyDynamic must mark dst as read");
+    assert!(reads[3], "StructCopyDynamic must mark src as read");
+    assert!(!reads[4], "unused register must remain unread");
+}
+
+

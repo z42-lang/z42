@@ -24,6 +24,8 @@ fn bind_layout(slot: &AtomicIsize, layout: &VmLayout) -> Result<(), ComponentSta
         || offset as usize % core::mem::align_of::<AtomicPtr<c_void>>() != 0
         || layout.vm_reg_slab_offset < 0
         || layout.vm_reg_slab_offset as usize % core::mem::align_of::<z42_abi::services::AbiRegBuffer>() != 0
+        || layout.vm_frame_stack_offset < 0
+        || layout.vm_frame_stack_offset as usize % core::mem::align_of::<z42_abi::services::AbiFrameStack>() != 0
         || layout.jit_frame_regs_ptr_offset != NATIVE_FRAME_REGS_PTR_OFFSET as i32
         || layout.jit_frame_ret_offset != NATIVE_FRAME_RET_OFFSET as i32
         || layout.jit_frame_has_ret_offset != NATIVE_FRAME_HAS_RET_OFFSET as i32
@@ -95,6 +97,23 @@ impl ServiceBundle {
             push_chunk: self.frame.push_reg_slab_chunk,
             pop_chunk: self.frame.pop_reg_slab_chunk,
         })
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn frame_stack_ptr(
+        &self,
+        thread: ThreadHandle,
+    ) -> *mut z42_abi::services::AbiFrameStack {
+        if thread.is_null() || self.layout.vm_frame_stack_offset < 0 {
+            return core::ptr::null_mut();
+        }
+        unsafe {
+            thread
+                .cast::<u8>()
+                .offset(self.layout.vm_frame_stack_offset as isize)
+                .cast::<z42_abi::services::AbiFrameStack>()
+                .cast_mut()
+        }
     }
 }
 

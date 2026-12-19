@@ -105,9 +105,12 @@ pub(super) fn for_each_insn_read(
         | I::Neg { src, .. }
         | I::BitNot { src, .. }
         | I::Convert { src, .. }
-        | I::StructCopy { src, .. }
-        | I::StructCopyDynamic { src, .. }
         | I::PinPtr { src, .. } => f(src),
+
+        I::StructCopy { dst, src, .. } | I::StructCopyDynamic { dst, src } => {
+            f(dst);
+            f(src);
+        }
 
         I::LoadLocalAddr { slot, .. } => f(slot),
         I::UnpinPtr { view } => f(view),

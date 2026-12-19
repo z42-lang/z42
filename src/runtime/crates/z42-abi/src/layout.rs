@@ -8,7 +8,7 @@
 use core::ffi::c_void;
 
 /// Current wire version of [`VmLayout`].
-pub const VM_LAYOUT_VERSION: u32 = 3;
+pub const VM_LAYOUT_VERSION: u32 = 4;
 
 /// Sentinel returned by `jit_get_bool` when condition evaluation threw an exception.
 pub const GET_BOOL_ERR: u8 = 255;
@@ -142,6 +142,9 @@ pub struct VmLayout {
     /// Byte offset inside `VmContext` (`ThreadHandle`) of the per-thread contiguous
     /// register-slab header (`AbiRegBuffer`) shared by baseline and optimizing engines.
     pub vm_reg_slab_offset: i32,
+    /// Byte offset inside `VmContext` (`ThreadHandle`) of the owner-thread call-frame
+    /// stack header (`AbiFrameStack`) for inline push/pop/pc updates.
+    pub vm_frame_stack_offset: i32,
     pub jit_frame_regs_ptr_offset: i32,
     pub jit_frame_ret_offset: i32,
     pub jit_frame_has_ret_offset: i32,

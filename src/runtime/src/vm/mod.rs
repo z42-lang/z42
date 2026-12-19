@@ -144,6 +144,10 @@ pub(crate) const VM_CONTEXT_OPTIMIZING_ENGINE_OFFSET: usize =
 pub(crate) const VM_CONTEXT_REG_SLAB_OFFSET: usize =
     std::mem::offset_of!(VmContext, exec) + crate::exec::ThreadExecState::REG_SLAB_OFFSET;
 
+/// Owner-thread call-frame stack header (`AbiFrameStack`) for inline push/pop/pc updates.
+pub(crate) const VM_CONTEXT_FRAME_STACK_OFFSET: usize =
+    std::mem::offset_of!(VmContext, exec) + crate::exec::ThreadExecState::FRAME_STACK_OFFSET;
+
 impl VmContext {
     #[inline] pub fn core(&self) -> &Arc<VmCore> { &self.core }
     pub(crate) fn query_cache_usage(&self) -> crate::metadata::QueryCacheUsage {
