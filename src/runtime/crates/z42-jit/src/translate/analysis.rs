@@ -787,6 +787,55 @@ pub(super) fn compute_promotable_regs(
     ok
 }
 
+/// Count per-register definitions and reads across the function (instructions, terminators,
+/// and exception catch registers).
+pub(super) fn compute_reg_counts(
+    max_reg: usize,
+    blocks: &[IrBlock],
+    insns: &[IrInsn],
+    exceptions: &[IrException],
+    call_sites: &[IrCallSite],
+    vcall_sites: &[IrVCallSite],
+    aux_sites: &[IrAuxSite],
+) -> (Vec<u32>, Vec<u32>) {
+    let mut defs = vec![0u32; max_reg + 1];
+    let mut uses = vec![0u32; max_reg + 1];
+    let mut mark_use = |r: u32| {
+        if let Some(slot) = uses.get_mut(r as usize) {
+            *slot = slot.saturating_add(1);
+        }
+    };
+    for ex in exceptions {
+        if let Some(slot) = defs.get_mut(ex.catch_reg as usize) {
+            *slot = slot.saturating_add(1);
+        }
+    }
+    for block in blocks {
+        let start = block.insns_start as usize;
+        let end = start.saturating_add(block.insns_len as usize).min(insns.len());
+        for instr in &insns[start..end] {
+            if let Some(d) = instr.written_reg() {
+                if let Some(slot) = defs.get_mut(d as usize) {
+                    *slot = slot.saturating_add(1);
+                }
+            }
+            if let IrInsn::LoadLocalAddr { slot, .. } = *instr {
+                if let Some(d) = defs.get_mut(slot as usize) {
+                    *d = d.saturating_add(2);
+                }
+            }
+            for_each_insn_read(instr, call_sites, vcall_sites, aux_sites, &mut mark_use);
+        }
+        match block.terminator {
+            IrTerm::RetVal { reg } | IrTerm::Throw { reg, .. } | IrTerm::BrCond { cond: reg, .. } => {
+                mark_use(reg);
+            }
+            IrTerm::RetVoid | IrTerm::Br { .. } => {}
+        }
+    }
+    (defs, uses)
+}
+
 /// Mark every register that is read by at least one instruction or terminator.
 pub(super) fn compute_reg_reads(
     max_reg: usize,
