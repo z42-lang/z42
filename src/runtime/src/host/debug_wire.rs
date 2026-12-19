@@ -74,7 +74,7 @@ pub(crate) fn run(
 
     let (send, receive) = mpsc::sync_channel(128);
     let reader_send = send.clone();
-    let reader_handle = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("z42-debug-wire-in".into())
         .spawn(move || read_commands(BufReader::new(reader_stream), &reader_send))?;
 
@@ -101,8 +101,7 @@ pub(crate) fn run(
                     Ok(()) => writeln!(host.writer, "EXIT\t0\t")?,
                     Err(err) => writeln!(host.writer, "EXIT\t1\t{}", escape_field(&format!("{err:#}")))?,
                 }
-                let _ = host.writer.flush();
-                finish_graceful_wire_exit(&host.writer, &receive, reader_handle);
+                finish_exit(&mut host.writer, &receive, timeout)?;
                 return Ok(());
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -112,39 +111,21 @@ pub(crate) fn run(
     }
 }
 
-/// Half-close the outbound wire (`FIN`) and wait for the adapter to close its end before
-/// returning to process exit; otherwise an active `ReadFile`/`WSARecv` on `reader_stream`
-/// during Windows `ExitProcess` triggers an abortive `RST` that discards unread `EXIT` bytes.
-fn finish_graceful_wire_exit(
-    writer: &TcpStream,
-    receive: &mpsc::Receiver<Event>,
-    reader_handle: std::thread::JoinHandle<()>,
-) {
-    let _ = writer.shutdown(std::net::Shutdown::Write);
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    let mut input_closed = false;
-    while let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) {
-        match receive.recv_timeout(rem) {
-            Ok(Event::InputClosed) | Err(RecvTimeoutError::Disconnected) => {
-                input_closed = true;
-                break;
-            }
-            Ok(Event::Cmd(line)) if line.starts_with("DISCONNECT") => {
-                if matches!(
-                    receive.recv_timeout(Duration::from_millis(100)),
-                    Ok(Event::InputClosed) | Err(RecvTimeoutError::Disconnected)
-                ) {
-                    input_closed = true;
-                }
-                break;
-            }
-            Err(RecvTimeoutError::Timeout) => break,
-            Ok(_) => {}
+// On Windows process teardown can reset the socket while the command reader
+// still owns a duplicate handle. Let the adapter consume EXIT and close its
+// end before returning. An older adapter may wait for process EOF instead.
+fn finish_exit(writer: &mut TcpStream, receive: &mpsc::Receiver<Event>, timeout: Duration) -> io::Result<()> {
+    writer.flush()?;
+    writer.shutdown(std::net::Shutdown::Write)?;
+    let budget = timeout.min(Duration::from_secs(2));
+    let start = std::time::Instant::now();
+    while let Some(remaining) = budget.checked_sub(start.elapsed()) {
+        match receive.recv_timeout(remaining) {
+            Ok(Event::Cmd(line)) if line != "DISCONNECT" => continue,
+            _ => break,
         }
     }
-    if input_closed {
-        let _ = reader_handle.join();
-    }
+    Ok(())
 }
 
 struct WireHost {

@@ -1,12 +1,4 @@
-use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
-use std::sync::mpsc;
-use std::time::Duration;
-
-use super::{
-    escape_field, finish_graceful_wire_exit, parse_u32_csv, read_commands, unescape_field,
-    valid_relative,
-};
+use super::{escape_field, parse_u32_csv, unescape_field, valid_relative};
 
 #[test]
 fn escape_and_unescape_round_trip() {
@@ -43,40 +35,26 @@ fn valid_relative_rejects_traversal() {
 }
 
 #[test]
-fn finish_graceful_wire_exit_preserves_unread_exit_when_adapter_delays_read() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
+fn exit_reaches_adapter_before_process_teardown() {
+    use std::io::{Read, Write};
+    use std::net::{Ipv4Addr, TcpListener, TcpStream};
+    use std::sync::mpsc;
+    use std::time::Duration;
 
-    let adapter = std::thread::spawn(move || {
-        let (peer, _) = listener.accept().unwrap();
-        let mut reader = BufReader::new(peer);
-        let mut ok_line = String::new();
-        reader.read_line(&mut ok_line).unwrap();
-        assert_eq!(ok_line, "OK\n");
-
-        // Simulate LocalSession pausing ReadWire on `_responseSent.Recv()` while writing
-        // the DAP continue response to stdout.
-        std::thread::sleep(Duration::from_millis(50));
-
-        let mut exit_line = String::new();
-        reader.read_line(&mut exit_line).unwrap();
-        assert_eq!(exit_line, "EXIT\t0\t\n");
-        drop(reader);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut adapter = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (mut target, _) = listener.accept().unwrap();
+    let (send, receive) = mpsc::channel();
+    let target_thread = std::thread::spawn(move || {
+        target.write_all(b"EXIT\t1\tfixture error\n").unwrap();
+        super::finish_exit(&mut target, &receive, Duration::from_secs(2)).unwrap();
     });
-
-    let mut writer = TcpStream::connect(addr).unwrap();
-    writer.set_nodelay(true).unwrap();
-    let reader_stream = writer.try_clone().unwrap();
-    let (tx, rx) = mpsc::sync_channel(16);
-    let reader_handle = std::thread::spawn(move || {
-        read_commands(BufReader::new(reader_stream), &tx);
-    });
-
-    writeln!(writer, "OK").unwrap();
-    writeln!(writer, "EXIT\t0\t").unwrap();
-    writer.flush().unwrap();
-    finish_graceful_wire_exit(&writer, &rx, reader_handle);
-    drop(writer);
-
-    adapter.join().unwrap();
+    adapter.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut row = String::new();
+    adapter.read_to_string(&mut row).unwrap();
+    assert_eq!(row, "EXIT\t1\tfixture error\n");
+    assert!(!target_thread.is_finished());
+    drop(adapter);
+    send.send(super::Event::InputClosed).unwrap();
+    target_thread.join().unwrap();
 }
