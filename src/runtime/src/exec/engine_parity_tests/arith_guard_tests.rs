@@ -1098,3 +1098,290 @@ fn branchless_triangle_select_and_cond_add_match_both_engines() {
         );
     }
 }
+
+#[test]
+fn diamond_if_conversion_matches_baseline_across_binary_search_same_dst_and_null_guard() {
+    use crate::zpkg::ir::{BasicBlock, ExecMode, Terminator};
+    use crate::zpkg::IrType;
+    use Instruction::Add as IAdd;
+
+    // 1. Binary-search lower_bound diamond (`arr[mid] < target ? lo = mid + 1 : hi = mid`)
+    //    with `ArrayGetI32` + speculative `AddImm(mid + 1)` + 2x `SelectOpI64` + `Backedge`.
+    let bs_blocks = vec![
+        BasicBlock {
+            label: "b0".into(),
+            instructions: vec![
+                ConstI64 { dst: 2, val: 0 },
+                Instruction::ArrayLen { dst: 3, arr: 0 },
+            ],
+            terminator: Terminator::Br { label: "b1".into() },
+        },
+        BasicBlock {
+            label: "b1".into(),
+            instructions: vec![Instruction::Lt { dst: 4, a: 2, b: 3 }],
+            terminator: Terminator::BrCond {
+                cond: 4,
+                true_label: "b2".into(),
+                false_label: "b5".into(),
+            },
+        },
+        BasicBlock {
+            label: "b2".into(),
+            instructions: vec![
+                Instruction::Sub { dst: 5, a: 3, b: 2 },
+                ConstI64 { dst: 6, val: 1 },
+                Instruction::Shr { dst: 7, a: 5, b: 6 },
+                IAdd { dst: 8, a: 2, b: 7 },
+                Instruction::ArrayGet { dst: 9, arr: 0, idx: 8 },
+                Instruction::Lt { dst: 10, a: 9, b: 1 },
+            ],
+            terminator: Terminator::BrCond {
+                cond: 10,
+                true_label: "b3".into(),
+                false_label: "b4".into(),
+            },
+        },
+        BasicBlock {
+            label: "b3".into(),
+            instructions: vec![
+                ConstI64 { dst: 11, val: 1 },
+                IAdd { dst: 12, a: 8, b: 11 },
+                Instruction::Copy { dst: 2, src: 12 },
+            ],
+            terminator: Terminator::Br { label: "b1".into() },
+        },
+        BasicBlock {
+            label: "b4".into(),
+            instructions: vec![Instruction::Copy { dst: 3, src: 8 }],
+            terminator: Terminator::Br { label: "b1".into() },
+        },
+        BasicBlock {
+            label: "b5".into(),
+            instructions: vec![],
+            terminator: Terminator::Ret { reg: Some(2) },
+        },
+    ];
+    let bs_block_index = bs_blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.label.as_ref().to_owned(), i))
+        .collect();
+    let bs_fn = crate::zpkg::ir::Function {
+        name: "lower_bound".into(),
+        param_count: 2,
+        ret_type: "int".into(),
+        exec_mode: ExecMode::Interp,
+        blocks: bs_blocks,
+        is_static: true,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 2,
+        params_from: 0xFF,
+        max_reg: 12,
+        cold: None,
+        reg_types: Box::new([
+            IrType::Ref,
+            IrType::I32,
+            IrType::I32,
+            IrType::I32,
+            IrType::Bool,
+            IrType::I32,
+            IrType::I32,
+            IrType::I32,
+            IrType::I32,
+            IrType::I32,
+            IrType::Bool,
+            IrType::I32,
+            IrType::I32,
+        ]),
+        block_index: bs_block_index,
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    };
+    let bs_mod = module_of(&[], vec![crate::metadata::Function::new(bs_fn)]);
+    let sorted = [-20i64, -5, 0, 3, 3, 9, 17, 42];
+    for (target, expected_idx) in [
+        (-100, 0),
+        (-20, 0),
+        (-10, 1),
+        (3, 3),
+        (4, 5),
+        (42, 7),
+        (99, 8),
+    ] {
+        let vm = VmContext::new();
+        install(&vm, &bs_mod, default_config()).unwrap();
+        let arr = vm
+            .heap()
+            .alloc_array_typed("int", sorted.iter().map(|&x| Value::I64(x)).collect());
+        let args = [arr, Value::I64(target)];
+        let base = invoke_baseline(&vm, &bs_mod, &bs_mod.functions[0], &args).unwrap();
+        let fast = call_fn(&vm, &bs_mod, &bs_mod.functions[0], &args).unwrap();
+        assert!(
+            matches!(base, ExecOutcome::Returned(Some(Value::I64(v))) if v == expected_idx),
+            "target={target}: base={base:?}"
+        );
+        assert!(
+            matches!(fast, ExecOutcome::Returned(Some(Value::I64(v))) if v == expected_idx),
+            "target={target}: fast={fast:?}"
+        );
+    }
+
+    // 2. Same-dst SetImm diamond starting with dst = Null (cold fallback initializes dst cleanly).
+    for (a, b, expected) in [(1, 5, 10), (5, 1, 20), (3, 3, 20)] {
+        let blocks = vec![
+            BasicBlock {
+                label: "b0".into(),
+                instructions: vec![
+                    ConstI64 { dst: 0, val: a },
+                    ConstI64 { dst: 1, val: b },
+                    Instruction::ConstNull { dst: 2 },
+                    Instruction::Lt { dst: 3, a: 0, b: 1 },
+                ],
+                terminator: Terminator::BrCond {
+                    cond: 3,
+                    true_label: "b1".into(),
+                    false_label: "b2".into(),
+                },
+            },
+            BasicBlock {
+                label: "b1".into(),
+                instructions: vec![
+                    ConstI64 { dst: 4, val: 10 },
+                    Instruction::Copy { dst: 2, src: 4 },
+                ],
+                terminator: Terminator::Br { label: "b3".into() },
+            },
+            BasicBlock {
+                label: "b2".into(),
+                instructions: vec![
+                    ConstI64 { dst: 5, val: 20 },
+                    Instruction::Copy { dst: 2, src: 5 },
+                ],
+                terminator: Terminator::Br { label: "b3".into() },
+            },
+            BasicBlock {
+                label: "b3".into(),
+                instructions: vec![],
+                terminator: Terminator::Ret { reg: Some(2) },
+            },
+        ];
+        let block_index = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.label.as_ref().to_owned(), i))
+            .collect();
+        let f = crate::zpkg::ir::Function {
+            name: "diamond_null_dst".into(),
+            param_count: 0,
+            ret_type: "int".into(),
+            exec_mode: ExecMode::Interp,
+            blocks,
+            is_static: true,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 0,
+            params_from: 0xFF,
+            max_reg: 5,
+            cold: None,
+            reg_types: Box::new([
+                IrType::I32,
+                IrType::I32,
+                IrType::I32,
+                IrType::Bool,
+                IrType::I32,
+                IrType::I32,
+            ]),
+            block_index,
+            branch_targets: Vec::new(),
+            frame_meta: None,
+        };
+        both_engines(
+            &module_of(&[], vec![crate::metadata::Function::new(f)]),
+            "diamond_null_dst",
+            &Value::I64(expected),
+        );
+    }
+
+    // 3. Untaken arm AddImm with Null parameter must not fault speculatively.
+    let guard_blocks = vec![
+        BasicBlock {
+            label: "b0".into(),
+            instructions: vec![Instruction::Lt { dst: 4, a: 0, b: 1 }],
+            terminator: Terminator::BrCond {
+                cond: 4,
+                true_label: "b1".into(),
+                false_label: "b2".into(),
+            },
+        },
+        BasicBlock {
+            label: "b1".into(),
+            instructions: vec![
+                ConstI64 { dst: 5, val: 1 },
+                IAdd { dst: 6, a: 2, b: 5 },
+                Instruction::Copy { dst: 3, src: 6 },
+            ],
+            terminator: Terminator::Br { label: "b3".into() },
+        },
+        BasicBlock {
+            label: "b2".into(),
+            instructions: vec![
+                ConstI64 { dst: 7, val: 7 },
+                Instruction::Copy { dst: 3, src: 7 },
+            ],
+            terminator: Terminator::Br { label: "b3".into() },
+        },
+        BasicBlock {
+            label: "b3".into(),
+            instructions: vec![],
+            terminator: Terminator::Ret { reg: Some(3) },
+        },
+    ];
+    let guard_block_index = guard_blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.label.as_ref().to_owned(), i))
+        .collect();
+    let guard_fn = crate::zpkg::ir::Function {
+        name: "diamond_null_untaken".into(),
+        param_count: 3,
+        ret_type: "int".into(),
+        exec_mode: ExecMode::Interp,
+        blocks: guard_blocks,
+        is_static: true,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 3,
+        params_from: 0xFF,
+        max_reg: 7,
+        cold: None,
+        reg_types: Box::new([
+            IrType::I32,
+            IrType::I32,
+            IrType::I32,
+            IrType::I32,
+            IrType::Bool,
+            IrType::I32,
+            IrType::I32,
+            IrType::I32,
+        ]),
+        block_index: guard_block_index,
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    };
+    let guard_mod = module_of(&[], vec![crate::metadata::Function::new(guard_fn)]);
+    let vm = VmContext::new();
+    install(&vm, &guard_mod, default_config()).unwrap();
+    let args = [Value::I64(5), Value::I64(1), Value::Null];
+    let base = invoke_baseline(&vm, &guard_mod, &guard_mod.functions[0], &args).unwrap();
+    let fast = call_fn(&vm, &guard_mod, &guard_mod.functions[0], &args).unwrap();
+    assert!(
+        matches!(base, ExecOutcome::Returned(Some(Value::I64(7)))),
+        "base={base:?}"
+    );
+    assert!(
+        matches!(fast, ExecOutcome::Returned(Some(Value::I64(7)))),
+        "fast={fast:?}"
+    );
+}
+

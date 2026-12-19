@@ -1282,6 +1282,241 @@ fn match_triangle_arm(
     }
 }
 
+enum DiamondArm {
+    CopyReg {
+        dst: u32,
+        src: u32,
+    },
+    /// Compute `scratch = src + imm` via `BcOp::AddImm`, then conditionally select into `dst`.
+    /// `scratch` is an arm-local dead temp/const register (or `None` to borrow the dead `Cmp` dst).
+    AddImm {
+        dst: u32,
+        src: u32,
+        imm: i32,
+        scratch: Option<u32>,
+        add_ii: u16,
+    },
+    /// Materialize `scratch = imm` via `BcOp::ConstI64`, then conditionally select into `dst`.
+    SetImm {
+        dst: u32,
+        imm: i64,
+        scratch: Option<u32>,
+    },
+}
+
+impl DiamondArm {
+    fn dst(&self) -> u32 {
+        match *self {
+            Self::CopyReg { dst, .. } | Self::AddImm { dst, .. } | Self::SetImm { dst, .. } => dst,
+        }
+    }
+
+    fn src_reg(&self) -> Option<u32> {
+        match *self {
+            Self::CopyReg { src, .. } | Self::AddImm { src, .. } => Some(src),
+            Self::SetImm { .. } => None,
+        }
+    }
+}
+
+/// True when `ins` unconditionally produces an `I64` runtime value (or traps
+/// before reaching any subsequent instruction) for a signed integer register.
+fn is_guaranteed_i64_def(ins: &IrInsn, types: &[IrType]) -> bool {
+    match *ins {
+        IrInsn::ConstI32 { dst, .. }
+        | IrInsn::ConstI64 { dst, .. }
+        | IrInsn::Add { dst, .. }
+        | IrInsn::Sub { dst, .. }
+        | IrInsn::Mul { dst, .. }
+        | IrInsn::Div { dst, .. }
+        | IrInsn::Rem { dst, .. }
+        | IrInsn::BitAnd { dst, .. }
+        | IrInsn::BitOr { dst, .. }
+        | IrInsn::BitXor { dst, .. }
+        | IrInsn::Shl { dst, .. }
+        | IrInsn::Shr { dst, .. }
+        | IrInsn::Neg { dst, .. }
+        | IrInsn::BitNot { dst, .. }
+        | IrInsn::ArrayLen { dst, .. } => is_int_reg(types, dst) && !reg_is_u64(types, dst),
+        _ => false,
+    }
+}
+
+/// True when `reg` is guaranteed to hold an initialized `value_tag::I64` at the
+/// tail of `b_idx` so speculative `BcOp::AddImm` cannot introduce a spurious
+/// type/null error on an untaken diamond arm.
+fn is_definitely_i64_at(
+    reg: u32,
+    b_idx: usize,
+    body_prefix: &[IrInsn],
+    ir: &IrFunction,
+    blocks: &[IrBlock],
+    insns: &[IrInsn],
+    types: &[IrType],
+    idom: &[usize],
+) -> bool {
+    if !is_int_reg(types, reg) || reg_is_u64(types, reg) {
+        return false;
+    }
+    // Fast case: last write to `reg` in the branch block itself produces I64.
+    for ins in body_prefix.iter().rev() {
+        if ins.written_reg() == Some(reg) {
+            return is_guaranteed_i64_def(ins, types);
+        }
+    }
+    // Otherwise require `reg` not to be a caller-supplied param, have at least
+    // one definition strictly dominating `b_idx`, and every definition produce I64.
+    if reg < ir.param_count || idom.is_empty() {
+        return false;
+    }
+    let mut has_dom_def = false;
+    for (bi, blk) in blocks.iter().enumerate() {
+        let s = blk.insns_start as usize;
+        let e = s + blk.insns_len as usize;
+        for ins in &insns[s..e] {
+            if ins.written_reg() == Some(reg) {
+                if !is_guaranteed_i64_def(ins, types) {
+                    return false;
+                }
+                if strictly_dominates(idom, bi, b_idx) {
+                    has_dom_def = true;
+                }
+            }
+        }
+    }
+    has_dom_def
+}
+
+/// Match a pure single-predecessor diamond arm writing one signed integer register
+/// (`Copy`, `ConstI32/I64`, or `src +/- imm32` with optional arm-local const/temp).
+fn match_diamond_arm(
+    arm_body: &[IrInsn],
+    types: &[IrType],
+    analysis: &IrAnalysis,
+    head_consts: &[Option<i64>],
+) -> Option<DiamondArm> {
+    let signed_int = |r: u32| is_int_reg(types, r) && !reg_is_u64(types, r);
+    let is_local_dead = |r: u32| {
+        !analysis.pinned[r as usize]
+            && analysis.defs[r as usize] == 1
+            && analysis.uses[r as usize] == 1
+    };
+    let match_add_sub = |ins: &IrInsn,
+                         ii: u16,
+                         local_const: Option<(u32, i64)>,
+                         explicit_scratch: Option<u32>,
+                         final_dst: Option<u32>|
+     -> Option<DiamondArm> {
+        let lookup_const = |r: u32| -> Option<i64> {
+            if let Some((cr, cv)) = local_const {
+                if cr == r {
+                    return Some(cv);
+                }
+            }
+            head_consts.get(r as usize).copied().flatten()
+        };
+        match *ins {
+            IrInsn::Add { dst, a, b } if signed_int(dst) && signed_int(a) && signed_int(b) => {
+                let target_dst = final_dst.unwrap_or(dst);
+                if let Some(imm) = lookup_const(b).and_then(|v| i32::try_from(v).ok()) {
+                    let scratch = explicit_scratch.or(local_const.filter(|&(cr, _)| cr == b).map(|(cr, _)| cr));
+                    return Some(DiamondArm::AddImm {
+                        dst: target_dst,
+                        src: a,
+                        imm,
+                        scratch,
+                        add_ii: ii,
+                    });
+                }
+                if let Some(imm) = lookup_const(a).and_then(|v| i32::try_from(v).ok()) {
+                    let scratch = explicit_scratch.or(local_const.filter(|&(cr, _)| cr == a).map(|(cr, _)| cr));
+                    return Some(DiamondArm::AddImm {
+                        dst: target_dst,
+                        src: b,
+                        imm,
+                        scratch,
+                        add_ii: ii,
+                    });
+                }
+                None
+            }
+            IrInsn::Sub { dst, a, b } if signed_int(dst) && signed_int(a) && signed_int(b) => {
+                let target_dst = final_dst.unwrap_or(dst);
+                let imm = lookup_const(b)
+                    .and_then(|v| v.checked_neg())
+                    .and_then(|v| i32::try_from(v).ok())?;
+                let scratch = explicit_scratch.or(local_const.filter(|&(cr, _)| cr == b).map(|(cr, _)| cr));
+                Some(DiamondArm::AddImm {
+                    dst: target_dst,
+                    src: a,
+                    imm,
+                    scratch,
+                    add_ii: ii,
+                })
+            }
+            _ => None,
+        }
+    };
+
+    match *arm_body {
+        [ref ins] => {
+            if let Some((dst, val)) = as_int_const(ins) {
+                if signed_int(dst) {
+                    return Some(DiamondArm::SetImm {
+                        dst,
+                        imm: val,
+                        scratch: None,
+                    });
+                }
+            }
+            if let IrInsn::Copy { dst, src } = *ins {
+                if signed_int(dst) && signed_int(src) {
+                    return Some(DiamondArm::CopyReg { dst, src });
+                }
+            }
+            match_add_sub(ins, 0, None, None, None)
+        }
+        [ref first, IrInsn::Copy { dst, src }] if signed_int(dst) => {
+            if !is_local_dead(src) {
+                return None;
+            }
+            if let Some((c_dst, val)) = as_int_const(first) {
+                if c_dst == src {
+                    return Some(DiamondArm::SetImm {
+                        dst,
+                        imm: val,
+                        scratch: Some(src),
+                    });
+                }
+            }
+            if let Some(op_dst) = first.written_reg() {
+                if op_dst == src {
+                    return match_add_sub(first, 0, None, Some(src), Some(dst));
+                }
+            }
+            None
+        }
+        [ref c_ins, ref op_ins] => {
+            let (c_reg, c_val) = as_int_const(c_ins)?;
+            if !is_local_dead(c_reg) {
+                return None;
+            }
+            match_add_sub(op_ins, 1, Some((c_reg, c_val)), None, None)
+        }
+        [ref c_ins, ref op_ins, IrInsn::Copy { dst, src }] if signed_int(dst) => {
+            let (c_reg, c_val) = as_int_const(c_ins)?;
+            if !is_local_dead(c_reg) || !is_local_dead(src) || c_reg == src {
+                return None;
+            }
+            if op_ins.written_reg() == Some(src) {
+                return match_add_sub(op_ins, 1, Some((c_reg, c_val)), Some(src), Some(dst));
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
 impl Program {
     pub(crate) fn prepare(ir: &IrFunction, tails: &[Option<SuperInsn>]) -> Option<Box<Self>> {
         let blocks = unsafe { ir.blocks() };
@@ -1870,6 +2105,252 @@ impl Program {
                             elidable_slot[w as usize] = None;
                         }
                         push_op!(body_op, (b_u16, ii as u16));
+                    }
+                } else if typed
+                    && dst_dead
+                    && ir.exceptions_len == 0
+                    && (base_flags & (CMP_YES_BACKEDGE | CMP_NO_BACKEDGE)) == 0
+                    && ((t_blk == b_idx + 1 && f_blk == b_idx + 2)
+                        || (f_blk == b_idx + 1 && t_blk == b_idx + 2))
+                    && pred_count[t_blk] == 1
+                    && pred_count[f_blk] == 1
+                {
+                    let diamond_join = match (blocks[t_blk].terminator, blocks[f_blk].terminator) {
+                        (IrTerm::Br { target: jt }, IrTerm::Br { target: jf })
+                            if jt == jf
+                                && (jt as usize) < blocks.len()
+                                && (jt as usize) != t_blk
+                                && (jt as usize) != f_blk =>
+                        {
+                            Some(jt as usize)
+                        }
+                        _ => None,
+                    };
+                    let mut emitted_diamond = false;
+                    if let Some(join) = diamond_join {
+                        let t_start = blocks[t_blk].insns_start as usize;
+                        let t_end = t_start + blocks[t_blk].insns_len as usize;
+                        let f_start = blocks[f_blk].insns_start as usize;
+                        let f_end = f_start + blocks[f_blk].insns_len as usize;
+                        if let (Some(t_arm), Some(f_arm)) = (
+                            match_diamond_arm(
+                                &insns[t_start..t_end],
+                                types,
+                                &analysis,
+                                &block_consts,
+                            ),
+                            match_diamond_arm(
+                                &insns[f_start..f_end],
+                                types,
+                                &analysis,
+                                &block_consts,
+                            ),
+                        ) {
+                            let t_dst = t_arm.dst();
+                            let f_dst = f_arm.dst();
+                            let mut used_cmp_dst = false;
+                            let mut alloc_scratch = |explicit: Option<u32>| -> Option<u32> {
+                                if let Some(s) = explicit {
+                                    Some(s)
+                                } else if !used_cmp_dst {
+                                    used_cmp_dst = true;
+                                    Some(dst)
+                                } else {
+                                    None
+                                }
+                            };
+                            let add_src_ok = |src: u32| {
+                                is_definitely_i64_at(
+                                    src,
+                                    b_idx,
+                                    &body[..b_len - 1],
+                                    ir,
+                                    blocks,
+                                    insns,
+                                    types,
+                                    &idom,
+                                )
+                            };
+                            let t_val = match t_arm {
+                                DiamondArm::CopyReg { src, .. } => Some((src, None)),
+                                DiamondArm::AddImm {
+                                    src,
+                                    imm,
+                                    scratch,
+                                    add_ii,
+                                    ..
+                                } if add_src_ok(src) => alloc_scratch(scratch)
+                                    .map(|s| (s, Some((true, src, i64::from(imm), add_ii)))),
+                                DiamondArm::AddImm { .. } => None,
+                                DiamondArm::SetImm { imm, scratch, .. } => {
+                                    alloc_scratch(scratch).map(|s| (s, Some((false, 0, imm, 0))))
+                                }
+                            };
+                            let f_val = match f_arm {
+                                DiamondArm::CopyReg { src, .. } => Some((src, None)),
+                                DiamondArm::AddImm {
+                                    src,
+                                    imm,
+                                    scratch,
+                                    add_ii,
+                                    ..
+                                } if add_src_ok(src) => alloc_scratch(scratch)
+                                    .map(|s| (s, Some((true, src, i64::from(imm), add_ii)))),
+                                DiamondArm::AddImm { .. } => None,
+                                DiamondArm::SetImm { imm, scratch, .. } => {
+                                    alloc_scratch(scratch).map(|s| (s, Some((false, 0, imm, 0))))
+                                }
+                            };
+                            if let (Some((t_vreg, t_pre)), Some((f_vreg, f_pre))) = (t_val, f_val) {
+                                let t_scratch = t_pre.map(|_| t_vreg);
+                                let f_scratch = f_pre.map(|_| f_vreg);
+                                let scratch_ok = |s: u32| {
+                                    s != a
+                                        && s != b
+                                        && s != t_dst
+                                        && s != f_dst
+                                        && Some(s) != t_arm.src_reg()
+                                        && Some(s) != f_arm.src_reg()
+                                };
+                                let disjoint = t_dst != a
+                                    && t_dst != b
+                                    && f_dst != a
+                                    && f_dst != b
+                                    && t_dst != f_vreg
+                                    && t_scratch.is_none_or(scratch_ok)
+                                    && f_scratch.is_none_or(scratch_ok)
+                                    && match (t_scratch, f_scratch) {
+                                        (Some(st), Some(sf)) => st != sf,
+                                        _ => true,
+                                    };
+                                if disjoint {
+                                    if let Some((t_reg, arr, idx)) = array_cmp_candidate {
+                                        block_consts[t_reg as usize] = None;
+                                        elidable_slot[t_reg as usize] = None;
+                                        push_op!(
+                                            BcOp::ArrayGetI32 {
+                                                dst: t_reg as u16,
+                                                arr: arr as u16,
+                                                idx: idx as u16,
+                                            },
+                                            (b_u16, (b_len - 2) as u16)
+                                        );
+                                    }
+                                    for (arm_blk, vreg, pre) in
+                                        [(t_blk, t_vreg, t_pre), (f_blk, f_vreg, f_pre)]
+                                    {
+                                        if let Some((is_add, src, imm, add_ii)) = pre {
+                                            if is_add {
+                                                push_op!(
+                                                    BcOp::AddImm {
+                                                        add_flags: 0,
+                                                        dst: vreg as u16,
+                                                        src: src as u16,
+                                                        imm: imm as i32,
+                                                    },
+                                                    (arm_blk as u16, add_ii)
+                                                );
+                                            } else {
+                                                push_op!(
+                                                    BcOp::ConstI64 {
+                                                        dst: vreg as u16,
+                                                        val: imm,
+                                                    },
+                                                    (arm_blk as u16, 0)
+                                                );
+                                            }
+                                        }
+                                    }
+                                    let cmp_unsigned = base_flags & CMP_UNSIGNED;
+                                    push_op!(
+                                        BcOp::SelectOpI64 {
+                                            op_flags: encode_cmp_op(op)
+                                                | cmp_unsigned
+                                                | SELECT_MODE_REG,
+                                            dst: t_dst as u16,
+                                            a: a as u16,
+                                            b: b as u16,
+                                            cmp_imm: 0,
+                                            val_imm: t_vreg as i32,
+                                        },
+                                        (b_u16, last_ii)
+                                    );
+                                    push_op!(
+                                        BcOp::SelectOpI64 {
+                                            op_flags: encode_cmp_op(invert_cmp_op(op))
+                                                | cmp_unsigned
+                                                | SELECT_MODE_REG,
+                                            dst: f_dst as u16,
+                                            a: a as u16,
+                                            b: b as u16,
+                                            cmp_imm: 0,
+                                            val_imm: f_vreg as i32,
+                                        },
+                                        (b_u16, last_ii)
+                                    );
+                                    skipped_blocks[t_blk] = true;
+                                    skipped_blocks[f_blk] = true;
+                                    if join <= b_idx {
+                                        push_op!(
+                                            BcOp::Backedge {
+                                                target_pc: join as u32,
+                                            },
+                                            (t_blk as u16, 0)
+                                        );
+                                    } else if join != b_idx + 3 {
+                                        push_op!(
+                                            BcOp::Jump {
+                                                target_pc: join as u32,
+                                            },
+                                            (t_blk as u16, 0)
+                                        );
+                                    }
+                                    emitted_diamond = true;
+                                    fused_tail = true;
+                                }
+                            }
+                        }
+                    }
+                    if !emitted_diamond {
+                        if let Some((t_reg, arr, idx)) = array_cmp_candidate {
+                            let (eff_op, other) = if t_reg == a {
+                                (op, b)
+                            } else {
+                                (flip_cmp_op(op), a)
+                            };
+                            let other_imm = block_consts[other as usize]
+                                .and_then(|v| i16::try_from(v).ok());
+                            block_consts[t_reg as usize] = None;
+                            elidable_slot[t_reg as usize] = None;
+                            if let Some(imm) = other_imm {
+                                mark_absorbed!(other);
+                                push_op!(
+                                    BcOp::ArrayGetI32CmpImmJump {
+                                        op_flags: encode_cmp_op(eff_op) | base_flags,
+                                        arr: arr as u16,
+                                        idx: idx as u16,
+                                        imm,
+                                        yes_pc: t_blk as u16,
+                                        no_pc: f_blk as u16,
+                                    },
+                                    (b_u16, (b_len - 2) as u16)
+                                );
+                            } else {
+                                push_op!(
+                                    BcOp::ArrayGetI32CmpJump {
+                                        op_flags: encode_cmp_op(eff_op) | base_flags,
+                                        arr: arr as u16,
+                                        idx: idx as u16,
+                                        other: other as u16,
+                                        yes_pc: t_blk as u16,
+                                        no_pc: f_blk as u16,
+                                    },
+                                    (b_u16, (b_len - 2) as u16)
+                                );
+                            }
+                            u16_pc_targets.push((t_blk, f_blk));
+                            fused_tail = true;
+                        }
                     }
                 } else if let Some((t_reg, arr, idx)) = array_cmp_candidate {
                     let (eff_op, other) = if t_reg == a {
