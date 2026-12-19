@@ -101,7 +101,7 @@ pub(crate) fn run(
                     Ok(()) => writeln!(host.writer, "EXIT\t0\t")?,
                     Err(err) => writeln!(host.writer, "EXIT\t1\t{}", escape_field(&format!("{err:#}")))?,
                 }
-                let _ = host.writer.flush();
+                finish_exit(&mut host.writer, &receive, timeout)?;
                 return Ok(());
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -109,6 +109,23 @@ pub(crate) fn run(
         }
         host.collect_stops()?;
     }
+}
+
+// On Windows process teardown can reset the socket while the command reader
+// still owns a duplicate handle. Let the adapter consume EXIT and close its
+// end before returning. An older adapter may wait for process EOF instead.
+fn finish_exit(writer: &mut TcpStream, receive: &mpsc::Receiver<Event>, timeout: Duration) -> io::Result<()> {
+    writer.flush()?;
+    writer.shutdown(std::net::Shutdown::Write)?;
+    let budget = timeout.min(Duration::from_secs(2));
+    let start = std::time::Instant::now();
+    while let Some(remaining) = budget.checked_sub(start.elapsed()) {
+        match receive.recv_timeout(remaining) {
+            Ok(Event::Cmd(line)) if line != "DISCONNECT" => continue,
+            _ => break,
+        }
+    }
+    Ok(())
 }
 
 struct WireHost {
