@@ -22,5 +22,5 @@ pub mod jit_layout;
 pub use str_meta::{byte_range, char_at, char_len};
 pub use vstr::Str;
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 mod vstr_tests;

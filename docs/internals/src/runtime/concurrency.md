@@ -39,7 +39,7 @@ JIT 与解释器的挂起捕获支持无染色直接调用点（`Suspension::Dir
 
 运行时已具备跨线程共享堆与协作式停顿地基，异步机制直接建于其上：
 
-- **`VmCore` / `VmContext` 分离**：`Arc<VmCore>` 持有共享 `Heap`、身份表与静态字段；每条 OS 线程独占固定地址的 `VmContext`（`FrameStack`、`reg_pool`、帧局部 arena、TLAB 与 safepoint 计数器）。`Heap`、`VmCore`、`Value` 与对象句柄均满足 `Send + Sync`。
+- **`VmCore` / `VmContext` 分离**：`Arc<VmCore>` 持有共享 `Heap`、身份表与静态字段；每条 OS 线程独占固定地址的 `VmContext`（`FrameStack`、帧局部 arena、TLAB 与 safepoint 计数器）。`Heap`、`VmCore`、`Value` 与对象句柄均满足 `Send + Sync`。
 - **真线程与托管同步原语**：`Std.Threading.Thread` 映射 OS 线程；`Mutex<T>`、`RwLock<T>`、`Channel<T>`、`Timer` 全部用 `.z42` 实现，托管值存放在普通对象字段上由 GC 追踪，原生层仅提供不含 `Value` 的 `Monitor`（见[同步原语](sync-primitives.md)）。
 - **两段式阻塞 Builtin ABI**：`src/runtime/src/exec/call/builtin_abi/` 的 `Blocking::new(..).then(..)` 已将网络与同步 builtin 拆为「未 park 取句柄 → `Send + 'static` 无 GC 等待 → 恢复后物化托管结果」，可直接对接异步挂起与阻塞卸载池。
 - **Safepoint 停顿协议**：Interp 与 JIT 在函数入口、循环回边与调用返回处均已插桩节流计数器（见 [GC 子系统](gc.md)）。
@@ -78,14 +78,14 @@ sequenceDiagram
     Leaf->>Heap: 分配根 Cont_Leaf，向 Reactor 登记整数 WakerId
     Leaf-->>Mid: 返回 2
     Mid->>Heap: 分配 Cont_Mid（仅存存活寄存器 + resume_site），令 Cont_Leaf.next = Cont_Mid
-    Mid-->>Caller: 弹出 VmFrame、归还 reg_pool，返回 2
+    Mid-->>Caller: 弹出 VmFrame、回收帧寄存器缓冲，返回 2
     Caller->>Heap: 分配 Cont_Caller，令 Cont_Mid.next = Cont_Caller
     Caller-->>Caller: 弹出 VmFrame；载体线程栈深归零，切换执行下一就绪任务
 ```
 
 关键不变量：
 
-1. **`FrameStack` 免锁协议不变**：挂起展开完毕后，物理帧全部弹出、寄存器数组当场归还当前线程 `reg_pool`，`FrameStack` 始终留在载体线程本地且切换任务时深度为 0。
+1. **`FrameStack` 免锁协议不变**：挂起展开完毕后，物理帧全部弹出、帧寄存器缓冲在线程本地释放或复用，`FrameStack` 始终留在载体线程本地且切换任务时深度为 0。
 2. **原生层不持 GC 值**：`Continuation` 是 `VarRegion` 上的普通托管块，由既有分代 GC `MarkRing` 追踪；Reactor、定时堆保存纯整数 `(TaskId, generation)` / `WakerId`，`Monitor` 等待队列保存非托管唤醒器的弱引用。若后续对 `Continuation` 做线程本地池化，仅限回收 `age == 0` 且未进记忆集的年轻块。
 3. **局部循环恢复 `O(1)`**：链表方向为 `callee_cont.next = caller_cont`。内层循环反复挂起时，外层已捕获的 `Continuation` 静置堆上不重复退栈，仅在被调函数最终返回 `0` 或 `1` 时才顺 `next` 恢复外层帧。
 4. **存活位图由 VM/JIT 按 CFG 惰性派生**：挂起点存活寄存器位图**不写入 `.zbc`**，由 VM/JIT 在函数首次挂起或编译时从已解码的 IR 基本块 CFG 做反向活跃分析计算并缓存于 `Function`，保证单一真相源并避免位图与指令流漂移；泛型方法在恢复后消费方法级型参 `T` 时，`Continuation` 一并保存 `method_type_args`。

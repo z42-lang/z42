@@ -231,7 +231,7 @@ mod side_tables {
         pub(crate) fn process_flagged_dead(&self) {
             let dead = self.region_var.lock().take_flagged_dead();
             if dead.is_empty() {
-                #[cfg(all(test, z42_test_facade))]
+                #[cfg(test)]
                 super::super::tests::remembered::empty_drain();
                 return;
             }

@@ -2,7 +2,7 @@ use super::*;
 
 // ──  retire-z-codes: make_stdlib_exception ────────────────────────
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 mod make_stdlib_exception_tests {
     use super::*;
     use crate::metadata::Module;

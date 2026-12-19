@@ -457,6 +457,6 @@ impl TimerDriver {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "timer_tests.rs"]
 mod timer_tests;

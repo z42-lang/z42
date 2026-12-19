@@ -2,7 +2,7 @@
 
 ## 职责
 
-crate 类型为纯 C ABI VM component（仅依赖 Tier 0 `z42-abi` 与 `z42-zpkg`，生产代码不依赖 `z42` Core），拥有源码行断点和每 VM 调试会话。启用 `debugger-hooks` 的 Rust 宿主在解释器模式下调用 `LoadedProgram::prepare_debugger`，经组件目录按需装配并通过 `DebuggerApi` 纯 C ABI 能力表（由 `CABI_COMPONENT_BUILD_ID` + `InterfaceSpec` 版本与尺寸校验）接入 Core。静态宿主登记 `DEBUGGER_COMPONENT` 与 `z42_debugger_init`。动态宿主通过现有原生库搜索路径发现独立 `cdylib` 共享库。默认运行时构建不链接本 crate，也不编译调试钩子。
+crate 类型为纯 C ABI VM component（仅依赖 Tier 0 `z42-abi`，生产代码不依赖 `z42` Core 或 `z42-zpkg`），拥有源码行断点和每 VM 调试会话。启用 `debugger-hooks` 的 Rust 宿主在解释器模式下调用 `LoadedProgram::prepare_debugger`，经组件目录按需装配并通过 `DebuggerApi` 纯 C ABI 能力表（由 `CABI_COMPONENT_BUILD_ID` + `InterfaceSpec` 版本与尺寸校验）接入 Core。静态宿主登记 `DEBUGGER_COMPONENT` 与 `z42_debugger_init`。动态宿主通过现有原生库搜索路径发现独立 `cdylib` 共享库。默认运行时构建不链接本 crate，也不编译调试钩子。
 
 浏览器调试版静态链接本组件，由启用调试探针的 Core 调用组件断点匹配接口。Web 宿主同步交付停止事件，避免在单线程中等待桌面控制器。默认浏览器模块不包含组件或探针。
 

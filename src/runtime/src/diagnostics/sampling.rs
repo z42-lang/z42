@@ -69,6 +69,6 @@ impl Sampling {
         self.backend.get().ok_or_else(|| std::io::Error::other("profiler is not initialized"))?.flush_trace(path)
     }
 }
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "sampling_tests.rs"]
 mod tests;

@@ -5,5 +5,5 @@ pub mod namespace;
 pub mod search_paths;
 pub use namespace::{extract_import_namespaces, resolve_dependency, resolve_namespace};
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 mod probing_tests;

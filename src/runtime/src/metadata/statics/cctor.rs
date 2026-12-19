@@ -427,6 +427,6 @@ pub(crate) fn owner_class_of_static_func(func_fq: &str) -> Option<&str> {
 }
 
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "cctor_tests.rs"]
 mod tests;

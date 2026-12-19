@@ -14,4 +14,4 @@ z42-abi = { path = "../z42-abi" }
 default = []
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(z42_test_facade)", "cfg(loom)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

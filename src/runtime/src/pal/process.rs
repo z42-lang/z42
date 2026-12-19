@@ -41,6 +41,6 @@ pub(crate) fn find_executable(name: &str) -> Option<String> {
     }
     None
 }
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "process_tests.rs"]
 mod tests;

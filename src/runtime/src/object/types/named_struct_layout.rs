@@ -468,6 +468,6 @@ fn align_up(off: u32, align: u32) -> u32 {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "named_struct_layout_tests.rs"]
 mod named_struct_layout_tests;

@@ -420,7 +420,7 @@ pub(super) fn set_vfs(token: Token, vfs: Arc<dyn Vfs>) -> Result<()> {
 }
 
 /// The session's sinks, for tests that check which callbacks a session kept.
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 pub(super) fn sinks_for_test(token: Token) -> Result<HostSinks> {
     Ok(read()?.session(token)?.sinks.clone())
 }

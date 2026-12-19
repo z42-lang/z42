@@ -246,6 +246,6 @@ pub(crate) fn clear(c: &Cells, off: usize) {
     c.store_word(off, 0, std::sync::atomic::Ordering::Relaxed);
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "ref_word_tests.rs"]
 pub(crate) mod ref_word_tests;

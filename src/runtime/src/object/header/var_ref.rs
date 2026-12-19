@@ -422,12 +422,12 @@ impl VarGcRef {
         VarGcRef::pack(header, FIRST_GEN)
     }
 
-    #[cfg(all(test, z42_test_facade))]
+    #[cfg(test)]
     pub(crate) fn leak_block_for_test(payload: usize, block_type: BlockType) -> Self {
         Self::alloc_leaked(payload, block_type)
     }
 
-    #[cfg(all(test, z42_test_facade))]
+    #[cfg(test)]
     pub(crate) fn leak_for_test<T>(value: T, block_type: BlockType) -> Self {
         let payload = std::mem::size_of::<T>();
         let layout = Self::standalone_layout(payload);

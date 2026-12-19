@@ -668,7 +668,7 @@ impl ElemKind {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 impl ArrayObject {
     /// Test-only: a MIXED array in a **leaked** block that no region knows (never marked, swept
     /// or freed) — for heap-less unit tests.

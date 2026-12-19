@@ -73,7 +73,7 @@ int _prepareRuntimeFixtures() {
 }
 
 bool _runtimeBackendCrate(string name) {
-    return name == "z42-jit";
+    return name == "z42-jit" || name == "z42-interp";
 }
 
 int _verifyRuntimeBackendDependencies() {

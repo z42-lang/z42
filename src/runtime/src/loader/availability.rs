@@ -311,6 +311,6 @@ fn remove_unreachable_blocks(module: &mut Module, fi: usize) -> usize {
     nblocks - keep
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "availability_tests.rs"]
 mod tests;

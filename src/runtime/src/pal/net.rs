@@ -47,6 +47,6 @@ pub(crate) fn set_tcp_keepalive(
     super::sys::net::set_tcp_keepalive(stream, idle, interval, retries)
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "net_tests.rs"]
 mod net_tests;

@@ -835,14 +835,14 @@ fn execution_dependencies_include_macro_paths_and_arguments() {
 fn test_only_items_are_not_production_code() {
     let src = r#"
         #[cfg(test)] use crate::gc::Heap;
-        #[cfg(all(test, z42_test_facade))] mod t { use crate::exec::Engine; }
-        #[cfg(any(test, z42_test_facade, feature = "jit-test-support"))] fn a() { crate::vm::x(); }
+        #[cfg(all(test, feature = "jit"))] mod t { use crate::exec::Engine; }
+        #[cfg(any(test, feature = "jit-test-support"))] fn a() { crate::vm::x(); }
         #[cfg(not(test))] fn b() { crate::loader::y(); }
         #[cfg(feature = "net")] fn c() { crate::pal::z(); }
         #[cfg(z42_jit_supported)] fn d() { crate::config::w(); }
         impl S {
             #[cfg(test)] fn t(&self) { crate::gc::Heap::new(); }
-            #[cfg(all(test, z42_test_facade))] const P: crate::gc::Heap = crate::gc::Heap::NONE;
+            #[cfg(all(test, feature = "interp"))] const P: crate::gc::Heap = crate::gc::Heap::NONE;
             #[cfg(not(test))] fn p(&self) { crate::diagnostics::q(); }
         }
     "#;

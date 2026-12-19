@@ -99,6 +99,6 @@ pub(crate) fn barrier_array_range(heap: &Heap, dst: &ArrRef, di: usize, n: usize
 }
 
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "heap_access_tests.rs"]
 mod heap_access_tests;

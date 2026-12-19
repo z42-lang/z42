@@ -358,7 +358,7 @@ void _ciExecutionChecks(FlowConfig cfg, string root, string workflow) {
         && job.Substring(0, job.IndexOf("    steps:")).Contains("needs.changes.outputs.platform == 'true' || needs.changes.outputs.desktop == 'true'"),
         "desktop ABI checks run independently of device packaging");
     string src = "src/runtime/src/";
-    foreach (var file in new string[]{ "exec/call/reg_pool.rs", "exec/task_sched/wait.rs" }) {
+    foreach (var file in new string[]{ "exec/task_sched/wait.rs" }) {
         FlowPlan p = _flowSelect(cfg, new string[]{ src + file, src + "exec/task_sched/task_sched_tests.rs", "docs/internals/src/runtime/concurrency.md" }, root);
         p.Event = "pull_request";
         string[] flags = _flowOutputs(cfg, p);

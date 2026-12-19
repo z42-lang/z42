@@ -399,6 +399,6 @@ impl Drop for GcPauseGuard<'_> {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "safepoint_tests.rs"]
 mod safepoint_tests;

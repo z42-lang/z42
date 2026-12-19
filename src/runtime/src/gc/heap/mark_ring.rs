@@ -92,6 +92,6 @@ fn prefetch(v: &Value) {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "mark_ring_tests.rs"]
 mod mark_ring_tests;

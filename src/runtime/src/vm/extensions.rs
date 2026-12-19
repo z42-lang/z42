@@ -75,6 +75,6 @@ impl Drop for ExtensionState {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "extensions_tests.rs"]
 mod tests;

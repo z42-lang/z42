@@ -85,6 +85,6 @@ pub(crate) struct OsCaps {
 /// The capabilities of the target this binary was built for.
 pub(crate) const OS_CAPS: OsCaps = super::sys::system::OS_CAPS;
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "system_tests.rs"]
 mod system_tests;

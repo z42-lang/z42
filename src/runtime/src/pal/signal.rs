@@ -93,6 +93,6 @@ pub(crate) mod sigsafe {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "signal_tests.rs"]
 mod signal_tests;

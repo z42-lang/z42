@@ -181,6 +181,6 @@ impl crate::object::TypeDescriptorTable for TypeTable {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "type_table_tests.rs"]
 mod type_table_tests;

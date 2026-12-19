@@ -115,6 +115,6 @@ fn hard_cast_failure(v: &Value, to_tag: u8) -> OpError {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "convert_tests.rs"]
 mod convert_tests;

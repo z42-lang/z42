@@ -429,10 +429,10 @@ impl FoldFault {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "forward_tests.rs"]
 mod forward_tests;
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "forward_shape_tests.rs"]
 mod forward_shape_tests;

@@ -427,7 +427,7 @@ impl crate::metadata::resolve::ResolveServices for VmResolveServices<'_> {
 }
 
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 mod vm_tests;
 
 #[cfg(any(test, feature = "jit-test-support"))]

@@ -80,7 +80,6 @@ let h = ctx.heap().pin_root(value.clone());
 let id = ctx.heap().add_observer(Arc::new(MyTelemetry {}));
 ctx.heap().set_max_heap_bytes(Some(64 * 1024 * 1024));
 ctx.heap().set_strict_oom(true);  // 启用后越限返 Null
-let snap = crate::profiler::heap::take_snapshot(ctx.heap());
 ```
 
 z42 脚本端可调 `Std.GC.Collect()` / `UsedBytes()` / `ForceCollect()`（见
@@ -100,8 +99,8 @@ GC 只在标记后观察活对象，清扫结束后交回本轮不透明快照�
 
 - 上游：`object::{Value, ScriptObject, OwnedObject, TypeDesc, NativeData}`
 - 下游：`vm::VmCore` 持有地址稳定的 `Box<Heap>` + 注入 external root
-  scanner 闭包（扫描 static_fields / pending_exception / interp+JIT exec_stack）；
-  `interp/` 与 `jit/helpers/` 通过 `ctx.heap()` 调用
+  scanner 闭包（扫描 static_fields / pending_exception / 执行帧栈）；
+  `exec/`、`corelib/` 与 `diagnostics/` 通过 `ctx.heap()` 调用（独立组件 `z42-interp` / `z42-jit` / `z42-profiler` 经 Core C ABI 服务表间接消费）
 
 ## 如何测试验证
 

@@ -10,7 +10,7 @@ use z42_abi::services::{
     AbiRegBuffer, ArrayService, CodegenService, DispatchService, FrameService, ObjectService,
     StructService, TypeOpKind,
 };
-use z42_abi::types::{type_tag, value_tag, AbiCallArgs, AbiOpaqueSpan, AbiStr, AbiValue};
+use z42_abi::types::{type_tag, value_tag, AbiOpaqueSpan, AbiStr, AbiValue};
 
 #[test]
 fn abi_value_matches_core_value_discriminants_and_payloads() {
@@ -99,20 +99,14 @@ fn frame_array_object_and_codegen_services_round_trip_on_live_vm() {
     let mod_handle = (&module as *const Module).cast();
     let func_handle = (&module.functions[0] as *const Function).cast();
 
-    // FrameService: prepare_regs + push_frame + exception round-trip + pop_frame + recycle_regs
+    // FrameService: push_frame + exception round-trip + pop_frame
     let frame_svc = unsafe { &*lookup(FrameService::ID, FrameService::VERSION).unwrap().cast::<FrameService>() };
-    let arg_vals = [AbiValue::from_i64(42)];
-    let call_args = AbiCallArgs::values(arg_vals.as_ptr(), arg_vals.len());
-    let mut buf = AbiRegBuffer::EMPTY;
-    assert_eq!(
-        unsafe { (frame_svc.prepare_regs)(thread, 4, &call_args, &mut buf) },
-        ComponentStatus::OK
-    );
-    assert_eq!(buf.len, 4);
-    unsafe {
-        assert_eq!(*buf.ptr, AbiValue::from_i64(42));
-        assert_eq!(*buf.ptr.add(1), AbiValue::NULL);
-    }
+    let mut regs = [AbiValue::from_i64(42), AbiValue::NULL, AbiValue::NULL, AbiValue::NULL];
+    let buf = AbiRegBuffer {
+        ptr: regs.as_mut_ptr(),
+        len: regs.len(),
+        cap: regs.len(),
+    };
     assert_eq!(unsafe { (frame_svc.push_frame)(thread, func_handle, &buf) }, ComponentStatus::OK);
     assert_eq!(ctx.exec().frame_stack_depth(), 1);
     assert_ne!(unsafe { (frame_svc.next_frame_id)(thread) }, 0);
@@ -125,7 +119,6 @@ fn frame_array_object_and_codegen_services_round_trip_on_live_vm() {
 
     unsafe { (frame_svc.pop_frame)(thread) };
     assert_eq!(ctx.exec().frame_stack_depth(), 0);
-    unsafe { (frame_svc.recycle_regs)(thread, buf) };
 
     // ObjectService: const_str + str_concat + ValueEqFallback
     let obj_svc = unsafe { &*lookup(ObjectService::ID, ObjectService::VERSION).unwrap().cast::<ObjectService>() };

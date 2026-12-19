@@ -176,6 +176,6 @@ impl StrTable {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "str_table_tests.rs"]
 mod str_table_tests;

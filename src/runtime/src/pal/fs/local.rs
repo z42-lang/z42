@@ -139,6 +139,6 @@ impl Vfs for LocalFs {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "local_tests.rs"]
 mod local_tests;

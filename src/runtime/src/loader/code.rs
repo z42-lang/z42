@@ -53,6 +53,6 @@ impl CodeImage {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "code_tests.rs"]
 mod tests;

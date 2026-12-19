@@ -336,6 +336,6 @@ pub fn continuation_live_values(obj: &ObjRef) -> Vec<Value> {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "continuation_tests.rs"]
 mod continuation_tests;

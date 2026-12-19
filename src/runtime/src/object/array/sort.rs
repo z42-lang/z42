@@ -84,6 +84,6 @@ impl ArrayObject {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "sort_tests.rs"]
 mod sort_tests;

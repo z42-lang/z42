@@ -78,7 +78,7 @@ pub(crate) struct Bounds {
 
 impl Bounds {
     /// The byte bounds alone.
-    #[cfg(all(test, z42_test_facade))]
+    #[cfg(test)]
     pub(crate) const BYTES: Bounds = Bounds { min: MIN_NURSERY, max: MAX_NURSERY };
 }
 
@@ -284,6 +284,6 @@ impl crate::gc::Heap {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "pause_budget_tests.rs"]
 mod pause_budget_tests;

@@ -186,6 +186,6 @@ fn render_stats(stats: &ExitStats, json: bool) -> String {
     out
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "exit_report_tests.rs"]
 mod tests;

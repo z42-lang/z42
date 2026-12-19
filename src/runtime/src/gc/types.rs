@@ -319,6 +319,6 @@ pub struct HeapStats {
     pub pause_histogram:    PauseHistogram,
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "types_tests.rs"]
 mod types_tests;

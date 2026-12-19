@@ -163,6 +163,6 @@ fn bind_ctor<'a>(
     Ok(target)
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "obj_new_tests.rs"]
 mod obj_new_tests;

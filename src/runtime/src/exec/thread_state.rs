@@ -15,7 +15,6 @@ pub struct ThreadExecState {
     active_async_parents: Mutex<Vec<(Option<ObjRef>, usize)>>,
     /// Owner-thread only; other threads read only after the owner is parked.
     call_stack: super::call::frame_stack::FrameStack,
-    reg_pool: super::call::reg_pool::RegPool,
     /// Installed at the bottom push and restored after the last pop.
     engine_guards: super::call::engine_guards::EngineGuards,
     /// LIFO frame-scoped payloads, scanned under each arena lock during a pause.
@@ -98,35 +97,12 @@ impl ThreadExecState {
         self.jit_head.stack_limit.store(usize::MAX, Ordering::Relaxed);
     }
 
-    /// Take a register file of the requested length, initialized to `Null`.
-    /// Call only from the thread driving this execution context.
-    #[inline]
-    pub fn take_registers(&self, len: usize) -> Vec<Value> {
-        self.reg_pool.take(len)
-    }
-
-    /// Owner-only preparation. The frame remains unpublished until all slots are valid.
-    #[inline(always)]
-    pub(crate) fn prepare_registers(
-        &self, len: usize, args: super::args::CallArgs<'_>,
-    ) -> anyhow::Result<Vec<Value>> {
-        self.reg_pool.prepare(len, args)
-    }
-
-    /// Recycle a register file on the thread driving this execution context
-    /// after its frame has been removed from the GC root stack.
-    #[inline(always)]
-    pub fn recycle_registers(&self, regs: Vec<Value>) {
-        self.reg_pool.give(regs)
-    }
-
     pub(crate) fn new(cctors: &Arc<crate::metadata::statics::CctorRegistry>, engines: &super::engine::EngineRegistry) -> Self {
         Self {
             pending_exception: Mutex::new(None),
             async_cont: Mutex::new(None),
             active_async_parents: Mutex::new(Vec::new()),
             call_stack: Default::default(),
-            reg_pool: Default::default(),
             engine_guards: Default::default(),
             stack_arena: Arc::new(Mutex::new(Default::default())),
             struct_arena: Arc::new(Mutex::new(Default::default())),
@@ -567,7 +543,7 @@ impl ThreadExecState {
 }
 
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "thread_state_tests.rs"]
 mod tests;
 

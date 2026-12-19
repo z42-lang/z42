@@ -27,5 +27,5 @@ pub(crate) use vcall::{
     iface_slot_method_template, receiver_type_id, resolve_virtual,
 };
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 mod isa_cache_tests;
