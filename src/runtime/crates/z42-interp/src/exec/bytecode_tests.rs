@@ -1387,3 +1387,279 @@ fn triangle_if_conversion_skips_multi_pred_arm() {
     );
     assert!(prog.starts[2] < prog.starts[3]);
 }
+
+#[test]
+fn diamond_if_conversion_lowers_binary_search_step_and_backedge() {
+    // Classic binary-search loop diamond:
+    //   b0: r2 = 0 (lo); r3 = 8 (hi); br b1
+    //   b1: c0 = (lo < hi); br_cond c0, b2, b5
+    //   b2: d = hi - lo; k1 = 1; half = d >> k1; mid = lo + half;
+    //       val = arr[mid]; c1 = (val < target); br_cond c1, b3, b4
+    //   b3: c_one = 1; tmp = mid + c_one; lo = Copy(tmp); br b1
+    //   b4: hi = Copy(mid); br b1
+    //   b5: ret lo
+    // Regs: 0=arr, 1=target, 2=lo, 3=hi, 4=c0, 5=d, 6=k1, 7=half, 8=mid,
+    //       9=val, 10=c1, 11=c_one, 12=tmp
+    let insns = [
+        // b0 (0..2)
+        IrInsn::ConstI32 { dst: 2, val: 0 },
+        IrInsn::ConstI32 { dst: 3, val: 8 },
+        // b1 (2..3)
+        IrInsn::Lt { dst: 4, a: 2, b: 3 },
+        // b2 (3..9)
+        IrInsn::Sub { dst: 5, a: 3, b: 2 },
+        IrInsn::ConstI32 { dst: 6, val: 1 },
+        IrInsn::Shr { dst: 7, a: 5, b: 6 },
+        IrInsn::Add { dst: 8, a: 2, b: 7 },
+        IrInsn::ArrayGet {
+            dst: 9,
+            arr: 0,
+            idx: 8,
+            erased: 0,
+        },
+        IrInsn::Lt { dst: 10, a: 9, b: 1 },
+        // b3 (9..12)
+        IrInsn::ConstI32 { dst: 11, val: 1 },
+        IrInsn::Add {
+            dst: 12,
+            a: 8,
+            b: 11,
+        },
+        IrInsn::Copy { dst: 2, src: 12 },
+        // b4 (12..13)
+        IrInsn::Copy { dst: 3, src: 8 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 2,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 2,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 4,
+                true_target: 2,
+                false_target: 5,
+            },
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 6,
+            terminator: IrTerm::BrCond {
+                cond: 10,
+                true_target: 3,
+                false_target: 4,
+            },
+        },
+        IrBlock {
+            insns_start: 9,
+            insns_len: 3,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 12,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 13,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 2 },
+        },
+    ];
+    let types = [
+        IrType::Ref,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::Bool,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::Bool,
+        IrType::I32,
+        IrType::I32,
+    ];
+    let ir = make_ir(&blocks, &insns, &types, 13, 2);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    let select_ops: Vec<_> = prog
+        .code
+        .iter()
+        .filter(|op| matches!(op, BcOp::SelectOpI64 { .. }))
+        .collect();
+    assert_eq!(select_ops.len(), 2, "expected 2 SelectOpI64 ops: {:?}", prog.code);
+    match select_ops[0] {
+        BcOp::SelectOpI64 {
+            op_flags,
+            dst: 2,
+            a: 9,
+            b: 1,
+            val_imm: 12,
+            ..
+        } => {
+            assert_eq!(decode_cmp_op(*op_flags), CmpOp::Lt);
+            assert_eq!(*op_flags & SELECT_MODE_MASK, SELECT_MODE_REG);
+        }
+        other => panic!("expected first SelectOpI64(Lt, dst=2, val=12), got {other:?}"),
+    }
+    match select_ops[1] {
+        BcOp::SelectOpI64 {
+            op_flags,
+            dst: 3,
+            a: 9,
+            b: 1,
+            val_imm: 8,
+            ..
+        } => {
+            assert_eq!(decode_cmp_op(*op_flags), CmpOp::Ge);
+            assert_eq!(*op_flags & SELECT_MODE_MASK, SELECT_MODE_REG);
+        }
+        other => panic!("expected second SelectOpI64(Ge, dst=3, val=8), got {other:?}"),
+    }
+    assert!(prog
+        .code
+        .iter()
+        .any(|op| matches!(op, BcOp::ArrayGetI32 { dst: 9, arr: 0, idx: 8 })));
+    assert!(prog
+        .code
+        .iter()
+        .any(|op| matches!(op, BcOp::AddImm { dst: 12, src: 8, imm: 1, .. })));
+    assert!(prog
+        .code
+        .iter()
+        .any(|op| matches!(op, BcOp::Backedge { target_pc } if *target_pc == prog.starts[1])));
+    // Both diamond arm blocks b3 and b4 are skipped.
+    assert_eq!(prog.starts[3], prog.starts[5]);
+    assert_eq!(prog.starts[4], prog.starts[5]);
+}
+
+#[test]
+fn diamond_if_conversion_handles_set_imm_fallthrough_and_rejects_unproven_add_src() {
+    // Case 1: SetImm diamond with same dst and fallthrough to join = b3 (no Jump emitted).
+    //   b0: c0 = (r0 < r1); br_cond c0, b1, b2
+    //   b1: t1 = 10; r2 = Copy(t1); br b3
+    //   b2: t2 = 20; r2 = Copy(t2); br b3
+    //   b3: ret r2
+    let insns = [
+        IrInsn::Lt { dst: 3, a: 0, b: 1 },
+        IrInsn::ConstI32 { dst: 4, val: 10 },
+        IrInsn::Copy { dst: 2, src: 4 },
+        IrInsn::ConstI32 { dst: 5, val: 20 },
+        IrInsn::Copy { dst: 2, src: 5 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 3,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 1,
+            insns_len: 2,
+            terminator: IrTerm::Br { target: 3 },
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 2,
+            terminator: IrTerm::Br { target: 3 },
+        },
+        IrBlock {
+            insns_start: 5,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 2 },
+        },
+    ];
+    let types = [
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::Bool,
+        IrType::I32,
+        IrType::I32,
+    ];
+    let ir = make_ir(&blocks, &insns, &types, 6, 2);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    // 2 ConstI64 + 2 SelectOpI64 + RetVal (no Jump because join == b0 + 3).
+    assert_eq!(prog.code.len(), 5, "unexpected ops: {:?}", prog.code);
+    assert!(matches!(prog.code[0], BcOp::ConstI64 { dst: 4, val: 10 }));
+    assert!(matches!(prog.code[1], BcOp::ConstI64 { dst: 5, val: 20 }));
+    assert!(matches!(prog.code[2], BcOp::SelectOpI64 { dst: 2, .. }));
+    assert!(matches!(prog.code[3], BcOp::SelectOpI64 { dst: 2, .. }));
+    assert!(matches!(prog.code[4], BcOp::RetVal { reg: 2 }));
+    assert_eq!(prog.starts[1], prog.starts[3]);
+    assert_eq!(prog.starts[2], prog.starts[3]);
+
+    // Case 2: AddImm whose `src` is a function param (not proven I64) must NOT be speculated.
+    //   b0: c0 = (r0 < r1); br_cond c0, b1, b2
+    //   b1: k = 1; t1 = r2 + k; r3 = Copy(t1); br b3
+    //   b2: t2 = 7; r3 = Copy(t2); br b3
+    //   b3: ret r3
+    let insns_param = [
+        IrInsn::Lt { dst: 4, a: 0, b: 1 },
+        IrInsn::ConstI32 { dst: 5, val: 1 },
+        IrInsn::Add { dst: 6, a: 2, b: 5 },
+        IrInsn::Copy { dst: 3, src: 6 },
+        IrInsn::ConstI32 { dst: 7, val: 7 },
+        IrInsn::Copy { dst: 3, src: 7 },
+    ];
+    let blocks_param = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 4,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 1,
+            insns_len: 3,
+            terminator: IrTerm::Br { target: 3 },
+        },
+        IrBlock {
+            insns_start: 4,
+            insns_len: 2,
+            terminator: IrTerm::Br { target: 3 },
+        },
+        IrBlock {
+            insns_start: 6,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 3 },
+        },
+    ];
+    let types_param = [
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::Bool,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+    ];
+    let ir_param = make_ir(&blocks_param, &insns_param, &types_param, 8, 3);
+    let tails_param = crate::fusion::plan_tails_slice(&blocks_param, &insns_param, &types_param, true);
+    let prog_param = Program::prepare(&ir_param, &tails_param).expect("valid flat program");
+
+    assert!(
+        !prog_param
+            .code
+            .iter()
+            .any(|op| matches!(op, BcOp::SelectOpI64 { .. })),
+        "unproven AddImm src param must keep explicit branch"
+    );
+}
+
