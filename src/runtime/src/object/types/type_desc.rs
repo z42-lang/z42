@@ -365,6 +365,9 @@ impl TypeDesc {
     #[inline] pub(crate) fn struct_layout_ref(&self) -> Option<&StructTypeLayout> {
         self.cold.as_ref().and_then(|c| c.struct_layout.as_deref())
     }
+    #[inline] pub(crate) fn struct_layout_arc_ref(&self) -> Option<&std::sync::Arc<StructTypeLayout>> {
+        self.cold.as_ref().and_then(|c| c.struct_layout.as_ref())
+    }
     /// add-struct-heap-inline (P3b, D1-a): the composed inline-struct layout of this
     /// class's instances (object-relative byte size + reference bitmap). `None`
     /// unless the class declares inline struct fields. Cloned `Arc` (cheap).

@@ -185,3 +185,50 @@ fn scan_roots_visits_elements() {
     a.scan_roots(&mut |_v| count += 1);
     assert_eq!(count, 5);
 }
+
+#[test]
+fn linear_slabs_rewind_and_drop_destroys_stack_objects() {
+    use crate::object::{ElemType, TypeArgs, TypeDesc};
+    use std::sync::Arc;
+
+    let td = Arc::new(TypeDesc {
+        name: "TempBox".to_string(),
+        base_name: None,
+        fields: Vec::new(),
+        field_index: crate::zpkg::NameIndex::new(),
+        vtable: Vec::new(),
+        vtable_index: crate::zpkg::NameIndex::new(),
+        cold: None,
+        class_flags: 0,
+        visibility: 0,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
+    });
+    assert_eq!(Arc::strong_count(&td), 1);
+
+    {
+        let mut a = StackArena::default();
+        let o1 = a.alloc_instance(1, Arc::clone(&td), TypeArgs::empty());
+        let a1 = a.alloc_typed_arr_filled(1, ElemType::empty(), 4, Value::I64(7));
+        assert_eq!(Arc::strong_count(&td), 2);
+        assert!(a.obj_slab.len() > 0);
+        assert_eq!(a.val_slab.len(), 4);
+        assert_eq!(a.with_arr(a1, 1, |xs| xs[3]).unwrap(), Value::I64(7));
+        assert!(a.with_obj(o1, 1, |obj| obj.type_desc.name == "TempBox").unwrap());
+
+        let obj_cap = a.obj_slab.capacity();
+        let val_cap = a.val_slab.capacity();
+        a.truncate(0, 0);
+        assert_eq!(Arc::strong_count(&td), 1, "truncate destroys popped stack objects");
+        assert_eq!(a.obj_slab.len(), 0);
+        assert_eq!(a.val_slab.len(), 0);
+
+        // Next frame reuses existing slab capacity without reallocating.
+        let _o2 = a.alloc_instance(2, Arc::clone(&td), TypeArgs::empty());
+        let _a2 = a.alloc_typed_arr_filled(2, ElemType::empty(), 4, Value::I64(9));
+        assert_eq!(a.obj_slab.capacity(), obj_cap);
+        assert_eq!(a.val_slab.capacity(), val_cap);
+        assert_eq!(Arc::strong_count(&td), 2);
+        // Drop runs without explicit truncate and must destroy `_o2`.
+    }
+    assert_eq!(Arc::strong_count(&td), 1, "Drop destroys remaining live stack objects");
+}

@@ -246,9 +246,8 @@ unsafe fn obj_new_alloc<'a>(
     let site_args = env.instantiate(ctx, site_args);
     let inst_args = instance_type_args(site_args, &type_desc);
     let obj_val = if stack_alloc && crate::exec::stack_alloc::stack_alloc_enabled(ctx) {
-        let obj = crate::object::OwnedObject::new_instance(type_desc, inst_args);
         let fid = unsafe { lazy_frame_id(ctx, &mut (*frame).frame_id) };
-        ctx.exec().alloc_stack_object(fid, obj)
+        ctx.exec().alloc_stack_instance(fid, type_desc, inst_args)
     } else {
         match obj_new_ops::alloc_heap_instance(ctx, module, cls, type_desc, inst_args) {
             Ok(v) => v,

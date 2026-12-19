@@ -108,7 +108,7 @@ fn a_site_whose_type_is_not_loaded_yet_resolves_it_later() {
     let td = register_struct(&ctx, "Demo.Later", 4, &[]);
     let (idx, frame_id) = as_struct_ref(struct_alloc_at(&ctx, 7, "Demo.Later", 4, &site), "alloc again");
     assert!(std::ptr::eq(&*site.get().unwrap(), &*td), "resolved and kept once loaded");
-    let remembered = ctx.exec().with_struct_slot(idx, frame_id, |slot| slot.descriptor.clone()).unwrap();
+    let remembered = ctx.exec().with_struct_slot(idx, frame_id, |slot| slot.descriptor.cloned()).unwrap();
     assert!(remembered.is_some());
 }
 

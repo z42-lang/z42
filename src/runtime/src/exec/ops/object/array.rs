@@ -206,10 +206,11 @@ pub fn array_new<F: FnOnce() -> u32>(
     };
     let default = tp_prim.map(|p| p.zero).unwrap_or_else(|| default_value_for_tag(elem_tag));
     if let Some(frame_id) = stack {
-        return Ok(ctx.exec().alloc_typed_stack_array(
+        return Ok(ctx.exec().alloc_typed_stack_array_filled(
             frame_id(),
             bound.unwrap_or(element_type),
-            vec![default; n],
+            n,
+            default,
         ));
     }
     // 默认值直接填进 GC 块，不经 `vec![default; n]` 中转。
@@ -348,7 +349,7 @@ pub fn array_new_lit<F: FnOnce() -> u32>(
         ElemMode::Kind(k) => k,
     };
     if let Some(frame_id) = stack {
-        return Ok(ctx.exec().alloc_typed_stack_array(frame_id(), element_type, elems.collect()));
+        return Ok(ctx.exec().alloc_typed_stack_array_iter(frame_id(), element_type, elems));
     }
     alloc(ArrayObject::alloc_from_iter(ctx.heap(), element_type, kind, n, elems), || format!("array literal[{n}]"))
 }
@@ -454,8 +455,8 @@ pub(crate) fn read_union_into(ctx: &VmContext, target: &Value, array: &Value, in
     let index = checked_index(ArrayOp::Get, &Value::I64(index), arr.len())?;
     let (slot, frame) = super::struct_leaf::as_struct_ref(target, "inline union array destination")?;
     ctx.exec().with_struct_slot_mut(slot, frame, |target| {
-        anyhow::ensure!(target.type_name.as_ref() == &*arr.element_type(), "inline union element type mismatch");
-        arr.read_inline_union(index, &mut target.bytes, &mut target.refs)
+        anyhow::ensure!(target.type_name == arr.element_type().as_str(), "inline union element type mismatch");
+        arr.read_inline_union(index, target.bytes, target.refs)
     })??;
     Ok(())
 }

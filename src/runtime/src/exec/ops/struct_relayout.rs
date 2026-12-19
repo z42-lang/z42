@@ -14,7 +14,7 @@ pub(crate) fn adapt_imported_struct(ctx: &VmContext, value: &Value, target: &str
         ensure!(matches!(value, Value::Null), "expected a struct cast result");
         return Ok(*value);
     };
-    if ctx.exec().with_struct_slot(idx, frame_id, |slot| slot.type_name.as_ref() == target)? {
+    if ctx.exec().with_struct_slot(idx, frame_id, |slot| slot.type_name == target)? {
         return Ok(*value);
     }
 

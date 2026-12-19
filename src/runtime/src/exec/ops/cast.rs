@@ -392,9 +392,9 @@ fn checked_slot_matches(
     registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
     idx: u32, frame_id: u32, target: &str,
 ) -> anyhow::Result<bool> {
-    // Resolve ancestry only after releasing the arena lock. Exact casts need no clone.
+    // Resolve ancestry only after releasing the arena borrow. Exact casts need no clone.
     let other = ctx.exec().with_struct_slot(idx, frame_id, |slot| {
-        (slot.type_name.as_ref() != target && !is_object_root(target)).then(|| slot.type_name.clone())
+        (slot.type_name != target && !is_object_root(target)).then(|| slot.shared_name())
     })?;
     Ok(other.is_none_or(|name| is_subclass_or_eq_td(ctx, registry, &name, target)))
 }

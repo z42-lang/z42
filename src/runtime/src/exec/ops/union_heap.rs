@@ -18,24 +18,24 @@ pub(crate) fn with_encoded(
         return write(&bits.to_le_bytes()[..size]);
     }
     let (slot, frame) = as_struct_ref(value, "inline union source")?;
-    let check = |source: &crate::exec::call::struct_arena::StructSlot| {
-        ensure!(source.type_name.as_ref() == expected && source.bytes.len() == size
+    let check = |source: &crate::exec::call::struct_arena::StructSlotRef<'_>| {
+        ensure!(source.type_name == expected && source.bytes.len() == size
             && source.refs.len() == reference_count, "inline union storage type mismatch");
         Ok(())
     };
     let Some(plan) = plan.filter(|_| reference_count != 0) else {
         return ctx.exec().with_struct_slot(slot, frame, |source| {
-            check(source)?;
-            write(&source.bytes)
+            check(&source)?;
+            write(source.bytes)
         })?;
     };
 
     let mut bytes = SmallVec::<[u8; 64]>::new();
     let mut refs = SmallVec::<[Value; 4]>::new();
     ctx.exec().with_struct_slot(slot, frame, |source| {
-        check(source)?;
-        bytes.extend_from_slice(&source.bytes);
-        refs.extend_from_slice(&source.refs);
+        check(&source)?;
+        bytes.extend_from_slice(source.bytes);
+        refs.extend_from_slice(source.refs);
         Ok::<(), anyhow::Error>(())
     })??;
     union_blob::with_encoded_payload(Some(ctx.heap()), plan, &mut bytes, &refs, write)

@@ -45,14 +45,12 @@ pub fn struct_alloc_at(
 fn alloc_struct_of(
     ctx: &VmContext, frame_id: u32, descriptor: Option<Arc<ty::TypeDesc>>, type_name: &str, size: u32,
 ) -> Value {
-    let (shared_name, layout) = match &descriptor {
-        Some(td) => (
-            td.shared_name(),
-            td.struct_layout().unwrap_or_else(|| size_only_layout(size as usize)),
-        ),
-        None => (Arc::from(type_name), size_only_layout(size as usize)),
-    };
-    ctx.exec().alloc_struct(frame_id, descriptor, shared_name, layout)
+    if let Some(td) = descriptor {
+        if let Some(val) = ctx.exec().alloc_struct_descriptor(frame_id, td, |_, _| {}) {
+            return val;
+        }
+    }
+    ctx.exec().alloc_struct(frame_id, None, Arc::from(type_name), size_only_layout(size as usize))
 }
 
 
@@ -65,16 +63,18 @@ pub fn method_struct_alloc(
         .ok_or_else(|| missing(format!("missing method type argument in slot {param_index}")))?;
     let descriptor = ctx.loader().resolve_module_type(module, name)
         .ok_or_else(|| missing(format!("unknown struct type `{name}` for method type argument {param_index}")))?;
-    let layout = descriptor.struct_layout().filter(|_| descriptor.is_struct())
-        .ok_or_else(|| missing(format!("method type argument `{name}` has no struct layout")))?;
-    let shared_name = descriptor.shared_name();
-    Ok(ctx.exec().alloc_struct(frame_id, Some(descriptor), shared_name, layout))
+    if !descriptor.is_struct() || descriptor.struct_layout_ref().is_none() {
+        return Err(missing(format!("method type argument `{name}` has no struct layout")));
+    }
+    ctx.exec()
+        .alloc_struct_descriptor(frame_id, descriptor, |_, _| {})
+        .ok_or_else(|| missing(format!("method type argument `{name}` has no struct layout")))
 }
 
 /// The loaded type `type_name` names, when it has a struct layout.
 fn struct_type(ctx: &VmContext, type_name: &str) -> Option<Arc<ty::TypeDesc>> {
     let td = ctx.loader().resolve_type(type_name)?;
-    td.struct_layout().is_some().then_some(td)
+    td.struct_layout_ref().is_some().then_some(td)
 }
 
 /// Use the loaded struct layout, or the existing size-only native fallback.
@@ -105,24 +105,31 @@ pub(crate) fn unbox_struct(
     // one plain blob region is read straight into the new slot. Anything else — a union
     // region, a box of a primitive that has no struct layout — goes through a snapshot.
     let descriptor = gc.clone_type_desc();
-    let layout = descriptor.struct_layout()
-        .filter(|layout| layout.embedded_unions.is_empty() && layout.union_layout.is_none());
-    let plain = layout.filter(|layout| gc.borrow().payload_len() >= layout.size);
-    match plain {
-        Some(layout) => {
-            let offsets = Arc::clone(&layout);
-            let type_name = descriptor.shared_name();
-            Ok(ctx.exec().alloc_initialized_struct(frame_id, Some(descriptor), type_name, layout, move |out_bytes, out_refs| {
-                gc.borrow().read_blob_into(0, out_bytes, out_refs, &offsets.ref_offsets);
-            }))
-        }
-        None => {
-            let (type_name, bytes, refs) = crate::object::snapshot_struct_box(gc);
-            let layout = resolve_layout(ctx, &type_name, bytes.len() as u32);
-            let descriptor = struct_type(ctx, &type_name);
-            Ok(alloc_from_snapshot(ctx, frame_id, descriptor, type_name, layout, &bytes, &refs))
+    let plain = descriptor
+        .struct_layout_ref()
+        .is_some_and(|layout| {
+            layout.embedded_unions.is_empty()
+                && layout.union_layout.is_none()
+                && gc.borrow().payload_len() >= layout.size
+        });
+    if plain {
+        let offsets = descriptor.struct_layout();
+        if let Some(offsets) = offsets {
+            if let Some(val) = ctx.exec().alloc_struct_descriptor(
+                frame_id,
+                descriptor,
+                move |out_bytes, out_refs| {
+                    gc.borrow().read_blob_into(0, out_bytes, out_refs, &offsets.ref_offsets);
+                },
+            ) {
+                return Ok(val);
+            }
         }
     }
+    let (type_name, bytes, refs) = crate::object::snapshot_struct_box(gc);
+    let layout = resolve_layout(ctx, &type_name, bytes.len() as u32);
+    let descriptor = struct_type(ctx, &type_name);
+    Ok(alloc_from_snapshot(ctx, frame_id, descriptor, type_name, layout, &bytes, &refs))
 }
 
 
@@ -134,12 +141,12 @@ pub(crate) fn copy_struct_view_out(ctx: &VmContext, frame_id: u32, idx: u32, own
 
 /// Box the struct value in arena slot (`idx`, `frame_id`) into a fresh heap object. The type
 /// is the one the slot remembers from its allocation. A box of one plain blob region is filled
-/// straight from the slot: the copy runs under the arena lock, so it must not allocate, which
+/// straight from the slot: the copy borrows the arena slot, so it must not allocate, which
 /// holds when every reference leaf fits its reference word. Any other shape — a union region,
 /// a slot without a remembered type — goes through a snapshot, as before.
 pub(crate) fn box_struct_slot(ctx: &VmContext, idx: u32, frame_id: u32) -> Result<Value> {
     use crate::object::{fill_boxed_struct, plain_blob_box, refs_store_as_words, write_plain_blob};
-    let Some(descriptor) = ctx.exec().with_struct_slot(idx, frame_id, |slot| slot.descriptor.clone())? else {
+    let Some(descriptor) = ctx.exec().with_struct_slot(idx, frame_id, |slot| slot.descriptor.cloned())? else {
         let (name, bytes, refs) = ctx.exec().snapshot_struct(idx, frame_id)?;
         return crate::exec::ops::object::struct_leaf::box_struct_blob(ctx, &name, &bytes, &refs);
     };
@@ -149,8 +156,8 @@ pub(crate) fn box_struct_slot(ctx: &VmContext, idx: u32, frame_id: u32) -> Resul
         return fill_boxed_struct(ctx.heap(), object, &bytes, &refs);
     };
     let written = ctx.exec().with_struct_slot(idx, frame_id, |slot| {
-        refs_store_as_words(&slot.refs)
-            .then(|| write_plain_blob(&gc, &layout, &slot.bytes, &slot.refs))
+        refs_store_as_words(slot.refs)
+            .then(|| write_plain_blob(&gc, &layout, slot.bytes, slot.refs))
     })?;
     match written {
         Some(result) => {
@@ -213,7 +220,7 @@ fn copy_struct_source(
     ctx.exec().with_struct_slot_mut(dst.0, dst.1, |slot| {
         if bytes.len() != slot.bytes.len() || refs.len() != slot.refs.len()
             || size.is_some_and(|size| size != slot.bytes.len())
-            || (size.is_none() && (name != slot.type_name || layout != slot.layout))
+            || (size.is_none() && (name.as_ref() != slot.type_name || layout.as_ref() != slot.layout))
         {
             anyhow::bail!("{op}: incompatible array element `{name}` and destination `{}`", slot.type_name);
         }

@@ -35,28 +35,24 @@ fn scan_roots(c: &VmCore, visit: &mut (impl FnMut(&Value, RootKind) + ?Sized)) {
     c.runtime.strings.scan_roots(|s| visit(&Value::Str(s), RootKind::StaticField));
     let mut visit_stack = |value: &Value| visit(value, RootKind::StackFrame);
     c.threads().visit_contexts(|ctx| {
-        ctx.exec().visit_exception_roots(&mut visit_stack);
-        // live z42 frame state — unified VmFrame entries.
-        //
-        // SAFETY (frame stack): the scanner runs only inside a GC
-        // pause (`request_gc_pause` → `Marking`), where every
-        // other registered context is parked and this one is the
-        // collector's own — `scan_frame_roots`'s contract.
-        // SAFETY (frame.regs): raw ptr valid for the
-        // lifetime of the owning Rust frame (FrameGuard RAII for
-        // interp; `enter_compiled` for JIT), which outlives the park.
+        // SAFETY (frame stack & owner-thread arenas): the scanner runs only inside a
+        // GC pause (`request_gc_pause` → `Marking`), where every other registered
+        // context is parked and this one is the collector's own — `scan_frame_roots`'s
+        // contract.
+        // SAFETY (frame.regs): raw ptr valid for the lifetime of the owning Rust
+        // frame (FrameGuard RAII for interp; `enter_compiled` for JIT), which outlives
+        // the park.
+        let collector_active = ctx.core().threads().collector_active.load(std::sync::atomic::Ordering::Acquire);
         unsafe {
-            ctx.exec().scan_frame_roots(
-                ctx.core().threads().collector_active.load(std::sync::atomic::Ordering::Acquire),
-                &mut visit_stack,
-            );
+            ctx.exec().visit_exception_roots(&mut visit_stack);
+            ctx.exec().scan_frame_roots(collector_active, &mut visit_stack);
+            ctx.exec().scan_stack_alloc_roots(&mut visit_stack);
+            ctx.exec().scan_struct_roots(&mut visit_stack);
+            // make-value-copy: transient payloads (Ref target / StructRefHeap
+            // backing array) hold GcRefs that must stay marked while the handle
+            // is live; the arena is the root (handles are not traced through).
+            ctx.exec().scan_transient_roots(&mut visit_stack);
         }
-        ctx.exec().scan_stack_alloc_roots(&mut visit_stack);
-        ctx.exec().scan_struct_roots(&mut visit_stack);
-        // make-value-copy: transient payloads (Ref target / StructRefHeap
-        // backing array) hold GcRefs that must stay marked while the handle
-        // is live; the arena is the root (handles are not traced through).
-        ctx.exec().scan_transient_roots(&mut visit_stack);
     });
 }
 

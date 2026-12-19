@@ -1,14 +1,83 @@
 //! Execution state owned by one running context, independent of concrete engines.
-use std::sync::{Arc, atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering}};
+use std::cell::UnsafeCell;
 use std::collections::VecDeque;
+use std::sync::{Arc, atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering}};
 use parking_lot::Mutex;
 use crate::object::{ObjRef, PinnedViewData, RefKind, StructArrayElem, Value};
-use super::call::struct_arena::{StructArena, StructSlot};
+use super::call::struct_arena::{StructArena, StructSlotMut, StructSlotRef};
 use super::call::transient_arena::{StructView, TransientArena, TransientPayload};
 
+/// Owner-thread mutable cell read by other threads only while the owner is parked
+/// (GC stop-the-world pause), mirroring [`super::call::frame_stack::FrameStack`].
+///
+/// Zero locks and zero atomic RMWs in release builds; debug builds catch accidental
+/// reentrant `&mut` aliasing on the owner thread.
+struct OwnerCell<T> {
+    value: UnsafeCell<T>,
+    #[cfg(debug_assertions)]
+    mut_borrowed: AtomicBool,
+}
+
+// SAFETY: owner thread has exclusive mutability; other threads read only through
+// `scan_parked` while the owner is parked inside a GC stop-the-world pause.
+unsafe impl<T: Send> Sync for OwnerCell<T> {}
+
+impl<T> OwnerCell<T> {
+    #[inline]
+    fn new(value: T) -> Self {
+        Self {
+            value: UnsafeCell::new(value),
+            #[cfg(debug_assertions)]
+            mut_borrowed: AtomicBool::new(false),
+        }
+    }
+
+    #[inline(always)]
+    fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            !self.mut_borrowed.load(Ordering::Relaxed),
+            "reentrant shared access to OwnerCell while mutably borrowed"
+        );
+        // SAFETY: owner-thread access; shared borrow is scoped to `f`.
+        f(unsafe { &*self.value.get() })
+    }
+
+    #[inline(always)]
+    fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+        #[cfg(debug_assertions)]
+        {
+            struct Reset<'a>(&'a AtomicBool);
+            impl Drop for Reset<'_> {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::Relaxed);
+                }
+            }
+            let was_borrowed = self.mut_borrowed.swap(true, Ordering::Relaxed);
+            debug_assert!(!was_borrowed, "reentrant mutable access to OwnerCell");
+            let _reset = Reset(&self.mut_borrowed);
+            // SAFETY: owner-thread access; exclusive borrow is scoped to `f`.
+            return f(unsafe { &mut *self.value.get() });
+        }
+        #[cfg(not(debug_assertions))]
+        // SAFETY: owner-thread access; exclusive borrow is scoped to `f`.
+        f(unsafe { &mut *self.value.get() })
+    }
+
+    /// Read from another thread while the owner is parked inside a GC pause.
+    ///
+    /// # Safety
+    /// Caller is the owner thread, or the owner stays parked for the duration of `f`.
+    #[inline(always)]
+    unsafe fn scan_parked<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        // SAFETY: caller's parked-owner contract.
+        f(unsafe { &*self.value.get() })
+    }
+}
+
 pub struct ThreadExecState {
-    /// GC-rooted handoff across a JIT error boundary.
-    pending_exception: Mutex<Option<Value>>,
+    /// GC-rooted handoff across a JIT error boundary (owner-thread; scanned while parked).
+    pending_exception: OwnerCell<Option<Value>>,
     /// GC-rooted `(head, tail)` continuation chain while an async suspension unwinds.
     async_cont: Mutex<Option<(ObjRef, ObjRef)>>,
     /// GC-rooted stack of `(parent_cont_head, split_frame_depth)` while resuming async frames.
@@ -17,16 +86,10 @@ pub struct ThreadExecState {
     call_stack: super::call::frame_stack::FrameStack,
     /// Installed at the bottom push and restored after the last pop.
     engine_guards: super::call::engine_guards::EngineGuards,
-    /// LIFO frame-scoped payloads, scanned under each arena lock during a pause.
-    stack_arena: Arc<Mutex<super::call::stack_alloc::StackArena>>,
-    struct_arena: Arc<Mutex<StructArena>>,
-    transient_arena: Arc<Mutex<TransientArena>>,
-    /// Single-mutator published lengths; GC reads arena data under its locks.
-    /// Relaxed reads let push/pop skip locks for unchanged arena lengths.
-    stack_obj_len: AtomicUsize,
-    stack_arr_len: AtomicUsize,
-    struct_len: AtomicUsize,
-    transient_len: AtomicUsize,
+    /// LIFO frame-scoped linear bump arenas; owner-thread lock-free, scanned while parked.
+    stack_arena: OwnerCell<super::call::stack_alloc::StackArena>,
+    struct_arena: OwnerCell<StructArena>,
+    transient_arena: OwnerCell<TransientArena>,
     /// Owner-thread source; zero is reserved for a frame that has taken no id.
     next_frame_id: AtomicU32,
     /// True while executing inside an uninterruptible cancellation shield (`using` async Dispose).
@@ -103,18 +166,14 @@ impl ThreadExecState {
 
     pub(crate) fn new(cctors: &Arc<crate::metadata::statics::CctorRegistry>, engines: &super::engine::EngineRegistry) -> Self {
         Self {
-            pending_exception: Mutex::new(None),
+            pending_exception: OwnerCell::new(None),
             async_cont: Mutex::new(None),
             active_async_parents: Mutex::new(Vec::new()),
             call_stack: Default::default(),
             engine_guards: Default::default(),
-            stack_arena: Arc::new(Mutex::new(Default::default())),
-            struct_arena: Arc::new(Mutex::new(Default::default())),
-            transient_arena: Arc::new(Mutex::new(Default::default())),
-            stack_obj_len: AtomicUsize::new(0),
-            stack_arr_len: AtomicUsize::new(0),
-            struct_len: AtomicUsize::new(0),
-            transient_len: AtomicUsize::new(0),
+            stack_arena: OwnerCell::new(Default::default()),
+            struct_arena: OwnerCell::new(Default::default()),
+            transient_arena: OwnerCell::new(Default::default()),
             next_frame_id: AtomicU32::new(1),
             cancel_shield: AtomicBool::new(false),
             current_task: AtomicU64::new(0),
@@ -369,15 +428,13 @@ impl ThreadExecState {
 
     #[inline]
     pub(crate) fn struct_arena_mark(&self) -> usize {
-        self.struct_len.load(Ordering::Relaxed)
+        self.struct_arena.with(|a| a.base())
     }
 
     #[inline]
     pub(crate) fn truncate_struct_arena(&self, mark: usize) {
-        if self.struct_len.load(Ordering::Relaxed) > mark {
-            let mut a = self.struct_arena.lock();
-            a.truncate(mark);
-            self.struct_len.store(a.base(), Ordering::Relaxed);
+        if self.struct_arena.with(|a| a.base()) > mark {
+            self.struct_arena.with_mut(|a| a.truncate(mark));
         }
     }
 }
@@ -455,13 +512,15 @@ impl ThreadExecState {
     /// JIT helpers store a thrown user value here; the JIT entry sees the
     /// `extern "C"` return code = 1 and pulls the value via
     /// `take_exception()` to propagate as `ExecOutcome::Thrown`.
+    #[inline]
     pub fn set_exception(&self, val: Value) {
-        *self.pending_exception.lock() = Some(val);
+        self.pending_exception.with_mut(|slot| *slot = Some(val));
     }
 
     /// Pop the pending exception (called once per `extern "C"` failure).
+    #[inline]
     pub fn take_exception(&self) -> Option<Value> {
-        self.pending_exception.lock().take()
+        self.pending_exception.with_mut(Option::take)
     }
 
     /// Peek at the pending exception without removing it. Used by JIT catch-type
@@ -469,14 +528,23 @@ impl ThreadExecState {
     /// exception, the dispatch helper inspects its class to decide which catch
     /// handler to jump to, and a later `take_exception` (via `jit_install_catch`)
     /// hands the value to the chosen catch register.
+    #[inline]
     pub fn peek_exception(&self) -> Option<Value> {
-        *self.pending_exception.lock()
+        self.pending_exception.with(|slot| *slot)
     }
+
     /// Visit the values held in the exception and async continuation handoffs during a root scan.
-    /// The visitor runs under each slot's lock and must not access the handoff.
-    pub(crate) fn visit_exception_roots(&self, visit: &mut dyn FnMut(&Value)) {
-        if let Some(value) = self.pending_exception.lock().as_ref() {
-            visit(value);
+    ///
+    /// # Safety
+    /// Caller is the owner thread, or the owner stays parked for the duration of the scan.
+    pub(crate) unsafe fn visit_exception_roots(&self, visit: &mut dyn FnMut(&Value)) {
+        // SAFETY: caller's parked-owner contract.
+        unsafe {
+            self.pending_exception.scan_parked(|slot| {
+                if let Some(value) = slot.as_ref() {
+                    visit(value);
+                }
+            });
         }
         if let Some((head, _)) = self.async_cont.lock().as_ref() {
             let v = Value::Object(*head);
@@ -580,71 +648,124 @@ mod tests;
 
 
 impl ThreadExecState {
-    // Allocations and truncation publish the new length under the arena lock.
-    // Frame entry reads these lengths to stamp its bases, and frame exit skips
-    // locking arenas whose lengths did not change.
+    // Owner-thread lock-free linear bump arenas; GC scans only while the owner is parked.
 
     /// Allocate a non-escaping object for the lifetime of its creating frame.
+    #[cfg(test)]
     pub fn alloc_stack_object(&self, frame_id: u32, obj: crate::object::OwnedObject) -> Value {
-        use std::sync::atomic::Ordering::Relaxed;
-        let mut a = self.stack_arena.lock();
-        let idx = a.alloc_obj(frame_id, obj);
-        self.stack_obj_len.store(idx as usize + 1, Relaxed);
+        let idx = self.stack_arena.with_mut(|a| a.alloc_obj(frame_id, obj));
+        Value::StackObject { idx, frame_id }
+    }
+
+    /// Bump-allocate a non-escaping object directly in the linear stack slab (zero `malloc`).
+    #[inline]
+    pub(crate) fn alloc_stack_instance(
+        &self,
+        frame_id: u32,
+        type_desc: Arc<crate::object::TypeDesc>,
+        type_args: crate::object::TypeArgs,
+    ) -> Value {
+        let idx = self
+            .stack_arena
+            .with_mut(|a| a.alloc_instance(frame_id, type_desc, type_args));
         Value::StackObject { idx, frame_id }
     }
 
     #[cfg(test)]
     pub(super) fn alloc_stack_array(&self, frame_id: u32, elems: Vec<Value>) -> Value {
-        self.alloc_typed_stack_array(frame_id, crate::object::ElemType::empty(), elems)
-    }
-
-    pub(super) fn alloc_typed_stack_array(
-        &self,
-        frame_id: u32,
-        elem_type: crate::object::ElemType,
-        elems: Vec<Value>,
-    ) -> Value {
-        use std::sync::atomic::Ordering::Relaxed;
-        let mut a = self.stack_arena.lock();
-        let idx = a.alloc_typed_arr(frame_id, elem_type, elems);
-        self.stack_arr_len.store(idx as usize + 1, Relaxed);
+        let idx = self
+            .stack_arena
+            .with_mut(|a| a.alloc_typed_arr(frame_id, crate::object::ElemType::empty(), elems));
         Value::StackArray { idx, frame_id }
     }
 
+    /// Bump-allocate a filled non-escaping array directly in the linear value slab.
+    #[inline]
+    pub(super) fn alloc_typed_stack_array_filled(
+        &self,
+        frame_id: u32,
+        elem_type: crate::object::ElemType,
+        len: usize,
+        fill: Value,
+    ) -> Value {
+        let idx = self
+            .stack_arena
+            .with_mut(|a| a.alloc_typed_arr_filled(frame_id, elem_type, len, fill));
+        Value::StackArray { idx, frame_id }
+    }
+
+    /// Bump-allocate a non-escaping array from an iterator directly in the linear value slab.
+    #[inline]
+    pub(super) fn alloc_typed_stack_array_iter(
+        &self,
+        frame_id: u32,
+        elem_type: crate::object::ElemType,
+        elems: impl ExactSizeIterator<Item = Value>,
+    ) -> Value {
+        let idx = self
+            .stack_arena
+            .with_mut(|a| a.alloc_typed_arr_iter(frame_id, elem_type, elems));
+        Value::StackArray { idx, frame_id }
+    }
+
+    #[inline]
     pub(super) fn stack_array_elem_type(
         &self,
         idx: u32,
         frame_id: u32,
     ) -> anyhow::Result<crate::object::ElemType> {
-        self.stack_arena.lock().arr_elem_type(idx, frame_id)
+        self.stack_arena.with(|a| a.arr_elem_type(idx, frame_id))
     }
 
-    /// Borrow the stack object under the arena lock. The callback must not
-    /// reenter the arena or trigger GC.
+    /// Borrow the stack object directly from the owner-thread linear slab.
+    /// The callback must not reenter the arena or trigger GC.
+    #[inline]
     pub(super) fn with_stack_object<R>(
         &self, idx: u32, frame_id: u32, f: impl FnOnce(&crate::object::ScriptObject) -> R,
     ) -> anyhow::Result<R> {
-        self.stack_arena.lock().with_obj(idx, frame_id, f)
+        self.stack_arena.with(|a| a.with_obj(idx, frame_id, f))
     }
 
+    #[inline]
     pub(super) fn with_stack_array<R>(
         &self, idx: u32, frame_id: u32, f: impl FnOnce(&[Value]) -> R,
     ) -> anyhow::Result<R> {
-        self.stack_arena.lock().with_arr(idx, frame_id, f)
+        self.stack_arena.with(|a| a.with_arr(idx, frame_id, f))
     }
 
+    #[inline]
     pub(super) fn with_stack_array_mut<R>(
         &self, idx: u32, frame_id: u32, f: impl FnOnce(&mut [Value]) -> R,
     ) -> anyhow::Result<R> {
-        self.stack_arena.lock().with_arr_mut(idx, frame_id, f)
+        self.stack_arena.with_mut(|a| a.with_arr_mut(idx, frame_id, f))
     }
 
     /// Visit heap values reachable from the live stack objects and arrays.
-    pub(crate) fn scan_stack_alloc_roots(&self, visit: &mut dyn FnMut(&Value)) {
-        self.stack_arena.lock().scan_roots(visit);
+    ///
+    /// # Safety
+    /// Caller is the owner thread, or the owner stays parked for the duration of the scan.
+    pub(crate) unsafe fn scan_stack_alloc_roots(&self, visit: &mut dyn FnMut(&Value)) {
+        // SAFETY: caller's parked-owner contract.
+        unsafe { self.stack_arena.scan_parked(|a| a.scan_roots(visit)) };
+    }
+
+    /// Allocate a value-struct blob for the lifetime of its creating frame using a loaded
+    /// [`TypeDesc`] directly (single `Arc` retain, zero redundant name/layout clones).
+    #[inline]
+    pub(super) fn alloc_struct_descriptor(
+        &self,
+        frame_id: u32,
+        descriptor: Arc<crate::object::TypeDesc>,
+        initialize: impl FnOnce(&mut [u8], &mut [Value]),
+    ) -> Option<Value> {
+        let idx = self
+            .struct_arena
+            .with_mut(|a| a.alloc_descriptor(frame_id, descriptor, initialize))?;
+        Some(Value::StructRef { idx, frame_id })
     }
 
     /// Allocate a value-struct blob for the lifetime of its creating frame.
+    #[inline]
     pub(super) fn alloc_struct(
         &self, frame_id: u32, descriptor: Option<Arc<crate::object::TypeDesc>>, type_name: Arc<str>,
         layout: Arc<crate::object::StructTypeLayout>,
@@ -652,63 +773,66 @@ impl ThreadExecState {
         self.alloc_initialized_struct(frame_id, descriptor, type_name, layout, |_, _| {})
     }
 
+    #[inline]
     pub(super) fn alloc_initialized_struct(
         &self, frame_id: u32, descriptor: Option<Arc<crate::object::TypeDesc>>, type_name: Arc<str>,
         layout: Arc<crate::object::StructTypeLayout>,
         initialize: impl FnOnce(&mut [u8], &mut [Value]),
     ) -> Value {
-        use std::sync::atomic::Ordering::Relaxed;
-        let mut a = self.struct_arena.lock();
-        let idx = a.alloc(frame_id, descriptor, type_name, layout, initialize);
-        self.struct_len.store(idx as usize + 1, Relaxed);
+        let idx = self
+            .struct_arena
+            .with_mut(|a| a.alloc(frame_id, descriptor, type_name, layout, initialize));
         Value::StructRef { idx, frame_id }
     }
 
-    /// Borrow a validated slot under the arena lock. The callback must not
-    /// reenter the arena or trigger GC.
+    /// Borrow a validated slot directly from the owner-thread linear struct arena.
+    /// The callback must not reenter the arena or trigger GC.
+    #[inline]
     pub(super) fn with_struct_slot<R>(
-        &self, idx: u32, frame_id: u32, read: impl FnOnce(&StructSlot) -> R,
+        &self, idx: u32, frame_id: u32, read: impl FnOnce(StructSlotRef<'_>) -> R,
     ) -> anyhow::Result<R> {
-        self.struct_arena.lock().with(idx, frame_id, read)
+        self.struct_arena.with(|a| a.with(idx, frame_id, read))
     }
 
+    #[inline]
     pub(super) fn with_struct_slot_mut<R>(
-        &self, idx: u32, frame_id: u32, write: impl FnOnce(&mut StructSlot) -> R,
+        &self, idx: u32, frame_id: u32, write: impl FnOnce(&mut StructSlotMut<'_>) -> R,
     ) -> anyhow::Result<R> {
-        self.struct_arena.lock().with_mut(idx, frame_id, write)
+        self.struct_arena.with_mut(|a| a.with_mut(idx, frame_id, write))
     }
 
+    #[inline]
     pub(super) fn with_struct_bytes_mut<R>(
         &self, idx: u32, frame_id: u32, write: impl FnOnce(&mut [u8]) -> R,
     ) -> anyhow::Result<R> {
-        self.with_struct_slot_mut(idx, frame_id, |slot| write(&mut slot.bytes))
+        self.struct_arena.with_mut(|a| a.with_bytes_mut(idx, frame_id, write))
     }
 
+    #[inline]
     pub(super) fn struct_ref_leaf(&self, idx: u32, frame_id: u32, offset: u32) -> anyhow::Result<Value> {
-        self.struct_arena.lock().get_ref(idx, frame_id, offset)
+        self.struct_arena.with(|a| a.get_ref(idx, frame_id, offset))
     }
 
+    #[inline]
     pub(super) fn set_struct_ref_leaf(
         &self, idx: u32, frame_id: u32, offset: u32, value: Value,
     ) -> anyhow::Result<()> {
-        self.struct_arena.lock().set_ref(idx, frame_id, offset, value)
+        self.struct_arena.with_mut(|a| a.set_ref(idx, frame_id, offset, value))
     }
 
+    #[inline]
     pub(super) fn copy_struct_slots(
         &self, dst: (u32, u32), src: (u32, u32), size: Option<usize>,
     ) -> anyhow::Result<()> {
-        self.struct_arena.lock().copy_slots(dst.0, dst.1, src.0, src.1, size)
+        self.struct_arena
+            .with_mut(|a| a.copy_slots(dst.0, dst.1, src.0, src.1, size))
     }
 
+    #[inline]
     pub(super) fn struct_slots_equal(
         &self, lhs: (u32, u32), rhs: (u32, u32), same_type: bool,
     ) -> anyhow::Result<bool> {
-        let arena = self.struct_arena.lock();
-        arena.with(lhs.0, lhs.1, |a| {
-            arena.with(rhs.0, rhs.1, |b| {
-                (same_type || a.type_name == b.type_name) && a.bytes == b.bytes && a.refs == b.refs
-            })
-        })?
+        self.struct_arena.with(|a| a.slots_equal(lhs, rhs, same_type))
     }
 
     /// Copy the type name, bytes and references while the source frame is live.
@@ -716,22 +840,29 @@ impl ThreadExecState {
         &self, idx: u32, frame_id: u32,
     ) -> anyhow::Result<(Arc<str>, Vec<u8>, Vec<Value>)> {
         self.with_struct_slot(idx, frame_id, |slot| {
-            (slot.type_name.clone(), slot.bytes.to_vec(), slot.refs.to_vec())
+            (slot.shared_name(), slot.bytes.to_vec(), slot.refs.to_vec())
         })
     }
 
-    /// Borrow the primitive bytes without copying. The callback runs under the arena lock.
+    /// Borrow the primitive bytes without copying.
+    #[inline]
     pub(crate) fn with_struct_bytes<R>(
         &self, idx: u32, frame_id: u32, read: impl FnOnce(&[u8]) -> R,
     ) -> anyhow::Result<R> {
-        self.with_struct_slot(idx, frame_id, |slot| read(&slot.bytes))
+        self.struct_arena.with(|a| a.with_bytes(idx, frame_id, read))
     }
 
-    pub(crate) fn scan_struct_roots(&self, visit: &mut dyn FnMut(&Value)) {
-        self.struct_arena.lock().scan_roots(visit);
+    /// Visit reference leaves in live struct slots.
+    ///
+    /// # Safety
+    /// Caller is the owner thread, or the owner stays parked for the duration of the scan.
+    pub(crate) unsafe fn scan_struct_roots(&self, visit: &mut dyn FnMut(&Value)) {
+        // SAFETY: caller's parked-owner contract.
+        unsafe { self.struct_arena.scan_parked(|a| a.scan_roots(visit)) };
     }
 
     /// Allocate the address of a location for the lifetime of its creating frame.
+    #[inline]
     pub fn alloc_ref(&self, frame_id: u32, kind: RefKind) -> Value {
         let idx = self.transient_alloc(frame_id, TransientPayload::Ref(kind));
         Value::Ref { idx, frame_id }
@@ -739,6 +870,7 @@ impl ThreadExecState {
 
     /// Register a borrowed native view on the current frame, keeping `owner` rooted
     /// across GC and running optional `cleanup` if the frame unwinds before `UnpinPtr`.
+    #[inline]
     pub(crate) fn alloc_pinned_view(
         &self,
         frame_id: u32,
@@ -753,77 +885,71 @@ impl ThreadExecState {
         Value::PinnedView { idx, frame_id }
     }
 
+    #[inline]
     pub(crate) fn alloc_struct_elem(&self, frame_id: u32, element: StructArrayElem) -> Value {
         self.alloc_struct_view(frame_id, StructView::Element(element))
     }
 
+    #[inline]
     pub(super) fn alloc_struct_view(&self, frame_id: u32, view: StructView) -> Value {
         let idx = self.transient_alloc(frame_id, TransientPayload::Struct(view));
         Value::StructRefHeap { idx, frame_id }
     }
 
     /// Clone the reference descriptor after validating the handle's type and frame.
+    #[inline]
     pub fn ref_kind(&self, idx: u32, frame_id: u32) -> anyhow::Result<RefKind> {
-        self.transient_arena.lock().ref_kind(idx, frame_id)
+        self.transient_arena.with(|a| a.ref_kind(idx, frame_id))
     }
 
     /// Copy the pinned view after validating the handle's type and frame.
+    #[inline]
     pub fn pinned_view(&self, idx: u32, frame_id: u32) -> anyhow::Result<PinnedViewData> {
-        self.transient_arena.lock().pinned_view(idx, frame_id)
+        self.transient_arena.with(|a| a.pinned_view(idx, frame_id))
     }
 
     /// Disarm the unwind cleanup for a pinned view on explicit `UnpinPtr` and return its metadata.
+    #[inline]
     pub(crate) fn release_pinned_view(&self, idx: u32, frame_id: u32) -> anyhow::Result<PinnedViewData> {
-        self.transient_arena.lock().release_pinned_view(idx, frame_id)
+        self.transient_arena.with_mut(|a| a.release_pinned_view(idx, frame_id))
     }
 
     /// Copy the projection metadata after validating the handle's type and frame.
+    #[inline]
     pub(super) fn struct_view(&self, idx: u32, frame_id: u32) -> anyhow::Result<StructView> {
-        self.transient_arena.lock().struct_view(idx, frame_id)
+        self.transient_arena.with(|a| a.struct_view(idx, frame_id))
     }
 
-    pub(crate) fn scan_transient_roots(&self, visit: &mut dyn FnMut(&Value)) {
-        self.transient_arena.lock().scan_roots(visit);
+    /// Visit GC roots held by live transient payloads.
+    ///
+    /// # Safety
+    /// Caller is the owner thread, or the owner stays parked for the duration of the scan.
+    pub(crate) unsafe fn scan_transient_roots(&self, visit: &mut dyn FnMut(&Value)) {
+        // SAFETY: caller's parked-owner contract.
+        unsafe { self.transient_arena.scan_parked(|a| a.scan_roots(visit)) };
     }
 
-    // Publish while holding the arena lock so frame exit sees every allocation.
+    #[inline]
     fn transient_alloc(&self, frame_id: u32, payload: TransientPayload) -> u32 {
-        use std::sync::atomic::Ordering::Relaxed;
-        let mut a = self.transient_arena.lock();
-        let idx = a.alloc(frame_id, payload);
-        self.transient_len.store(idx as usize + 1, Relaxed);
-        idx
+        self.transient_arena.with_mut(|a| a.alloc(frame_id, payload))
     }
 
     /// Pop the most recently pushed frame. No-op when empty (defensive).
     pub fn pop_frame(&self) {
-        use std::sync::atomic::Ordering::Relaxed;
         let popped = self.call_stack.pop();
         if let Some(f) = popped {
             let (obj_base, arr_base) = (f.stack_obj_base as usize, f.stack_arr_base as usize);
             let (struct_base, transient_base) = (f.struct_base as usize, f.transient_base as usize);
-            // For each arena, lock + truncate only when this frame actually grew it.
-            if self.stack_obj_len.load(Relaxed) != obj_base
-                || self.stack_arr_len.load(Relaxed) != arr_base
-            {
-                let mut a = self.stack_arena.lock();
-                a.truncate(obj_base, arr_base);
-                let (o, r) = a.bases();
-                self.stack_obj_len.store(o, Relaxed);
-                self.stack_arr_len.store(r, Relaxed);
+            // For each owner-thread arena, truncate only when this frame actually grew it.
+            let (cur_obj, cur_arr) = self.stack_arena.with(|a| a.bases());
+            if cur_obj != obj_base || cur_arr != arr_base {
+                self.stack_arena.with_mut(|a| a.truncate(obj_base, arr_base));
             }
-            if self.struct_len.load(Relaxed) != struct_base {
-                let mut a = self.struct_arena.lock();
-                a.truncate(struct_base);
-                self.struct_len.store(a.base(), Relaxed);
+            if self.struct_arena.with(|a| a.base()) != struct_base {
+                self.struct_arena.with_mut(|a| a.truncate(struct_base));
             }
-            if self.transient_len.load(Relaxed) != transient_base {
-                let cleanups = {
-                    let mut a = self.transient_arena.lock();
-                    let cleanups = a.truncate(transient_base);
-                    self.transient_len.store(a.base(), Relaxed);
-                    cleanups
-                };
+            if self.transient_arena.with(|a| a.base()) != transient_base {
+                let cleanups = self.transient_arena.with_mut(|a| a.truncate(transient_base));
                 for cleanup in cleanups {
                     cleanup();
                 }
@@ -970,17 +1096,12 @@ fn arena_base(len: usize) -> u32 {
 
 /// Register a frame in the running context and install its guards at the bottom frame.
 pub fn push_frame(ctx: &crate::vm::VmContext, mut frame: crate::exec::frames::VmFrame) {
-    use std::sync::atomic::Ordering::Relaxed;
-    // perf interp-frame-lock-slim: capture each arena's truncation base from its
-    // published-length atomic — a lock-free `Relaxed` load — instead of locking
-    // the three arenas. This is the mutator thread (the sole writer of these
-    // atomics), so the load observes its own latest publish; `pop_frame`
-    // LIFO-truncates each arena back to the base captured here.
     let state = ctx.exec();
-    frame.stack_obj_base = arena_base(state.stack_obj_len.load(Relaxed));
-    frame.stack_arr_base = arena_base(state.stack_arr_len.load(Relaxed));
-    frame.struct_base = arena_base(state.struct_len.load(Relaxed));
-    frame.transient_base = arena_base(state.transient_len.load(Relaxed));
+    let (stack_obj_base, stack_arr_base) = state.stack_arena.with(|a| a.bases());
+    frame.stack_obj_base = arena_base(stack_obj_base);
+    frame.stack_arr_base = arena_base(stack_arr_base);
+    frame.struct_base = arena_base(state.struct_arena.with(|a| a.base()));
+    frame.transient_base = arena_base(state.transient_arena.with(|a| a.base()));
     if state.call_stack.push(frame) {
         // Bottom frame: a new activation chain on this thread. Scope this
         // context's VM / heap into the thread-locals until the stack is empty

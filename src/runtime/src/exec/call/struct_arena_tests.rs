@@ -332,38 +332,38 @@ fn dynamic_copy_rejects_same_size_slots_of_different_types_or_layouts() {
     }
 }
 
-/// A blob of at most 16 bytes stays in its slot, a larger one goes to the heap. Both read
-/// back the same way, and two blobs compare by their bytes wherever each keeps them.
+/// Small and large blobs both live in the contiguous linear byte slab with zero per-slot
+/// heap allocations, compare by their bytes, and rewind cleanly on truncate.
 #[test]
-fn small_blobs_stay_inline_and_compare_by_bytes() {
+fn small_and_large_blobs_pack_contiguously_and_compare_by_bytes() {
     let mut a = StructArena::default();
-    let bytes_of = |a: &StructArena, idx: u32| a.with(idx, 1, |s| s.bytes.clone()).unwrap();
-    let inline = a.alloc(1, None, Arc::from("P"), prim_layout(16), |bytes, _| {
+    let bytes_of = |a: &StructArena, idx: u32| a.with(idx, 1, |s| s.bytes.to_vec()).unwrap();
+    let small = a.alloc(1, None, Arc::from("P"), prim_layout(16), |bytes, _| {
         bytes.copy_from_slice(&7i128.to_le_bytes());
     });
-    let heap = a.alloc(1, None, Arc::from("P"), prim_layout(24), |bytes, _| {
+    let large = a.alloc(1, None, Arc::from("P"), prim_layout(24), |bytes, _| {
         bytes[..16].copy_from_slice(&7i128.to_le_bytes());
     });
-    assert!(a.with(inline, 1, |s| s.bytes.is_inline()).unwrap());
-    assert!(!a.with(heap, 1, |s| s.bytes.is_inline()).unwrap());
-    assert_eq!(&bytes_of(&a, inline)[..], &7i128.to_le_bytes()[..]);
-    let heap_bytes = bytes_of(&a, heap);
-    assert_eq!(&heap_bytes[..16], &7i128.to_le_bytes()[..]);
-    assert_eq!(&heap_bytes[16..], &[0u8; 8][..], "writing 16 bytes leaves the rest zero");
+    assert_eq!(a.byte_slab.len(), 40);
+    assert_eq!(&bytes_of(&a, small)[..], &7i128.to_le_bytes()[..]);
+    let large_bytes = bytes_of(&a, large);
+    assert_eq!(&large_bytes[..16], &7i128.to_le_bytes()[..]);
+    assert_eq!(&large_bytes[16..], &[0u8; 8][..], "writing 16 bytes leaves the rest zero");
 
-    // Blobs compare by their bytes, not by where they keep them.
     let same = a.alloc(1, None, Arc::from("P"), prim_layout(16), |bytes, _| {
         bytes.copy_from_slice(&7i128.to_le_bytes());
     });
-    assert_eq!(a.with(inline, 1, |s| s.bytes.clone()).unwrap(), bytes_of(&a, same));
-    assert_ne!(a.with(inline, 1, |s| s.bytes.clone()).unwrap(), bytes_of(&a, heap));
+    assert!(a.slots_equal((small, 1), (same, 1), false).unwrap());
+    assert!(!a.slots_equal((small, 1), (large, 1), false).unwrap());
+
+    a.truncate(0);
+    assert_eq!(a.byte_slab.len(), 0);
+    assert_eq!(a.ref_slab.len(), 0);
 }
 
 #[test]
 fn slot_storage_size() {
     use std::mem::size_of;
-    // The inline storage must not make the slot bigger than a heap pointer would let it be:
-    // 72 bytes for the rest, 16 for the pointer, so the two-variant storage has to fit in 24.
-    assert!(size_of::<StructBytes>() <= 24, "StructBytes is {}", size_of::<StructBytes>());
-    assert!(size_of::<StructSlot>() <= 80, "StructSlot is {}", size_of::<StructSlot>());
+    // Compact slab-offset header (5 x u32 + SlotTypeMeta) fits in 56 bytes (down from 80).
+    assert!(size_of::<StructSlot>() <= 56, "StructSlot is {}", size_of::<StructSlot>());
 }
