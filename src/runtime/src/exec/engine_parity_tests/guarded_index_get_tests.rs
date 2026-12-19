@@ -333,3 +333,131 @@ fn guarded_index_get_jit_inline_ic_skips_call_helper_in_steady_state() {
         ExecOutcome::Returned(Some(Value::I64(88)))
     ));
 }
+
+#[test]
+fn guarded_index_get_typed_dst_fast_path_and_mode_mismatch_fallback() {
+    // Build a caller whose `dst` register has concrete `IrType::F64` (single-mode dispatch)
+    // and another whose `dst` has concrete `IrType::Ref` (ref-mode dispatch).
+    let make_typed_driver = |name: &str, ret_type: &str, dst_ty: IrType| {
+        let blocks = vec![BasicBlock {
+            label: "entry".into(),
+            instructions: vec![Instruction::Call(Box::new(CallInsn {
+                dst: 2,
+                func: "Buf.GetItem".to_string(),
+                args: Box::new([0, 1]),
+                method_type_args: Box::default(),
+            }))],
+            terminator: Terminator::Ret { reg: Some(2) },
+        }];
+        let block_index = [("entry".to_string(), 0)].into_iter().collect();
+        Function::new(crate::zpkg::ir::Function {
+            name: name.to_string(),
+            param_count: 2,
+            ret_type: ret_type.to_string(),
+            exec_mode: ExecMode::Interp,
+            blocks,
+            is_static: true,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 0,
+            params_from: 0xFF,
+            max_reg: 2,
+            cold: None,
+            reg_types: Box::new([IrType::Ref, IrType::I32, dst_ty]),
+            block_index,
+            branch_targets: Vec::new(),
+            frame_meta: None,
+        })
+    };
+
+    let functions = vec![
+        make_get_item_func(),
+        make_typed_driver("DriverF64", "double", IrType::F64),
+        make_typed_driver("DriverRef", "string", IrType::Ref),
+    ];
+    let func_index = functions
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.name.clone(), i))
+        .collect();
+    let module = Module::new(
+        crate::zpkg::image::ModuleData {
+            name: "guarded_index_get_typed".to_string(),
+            string_pool: vec!["out_of_range".to_string()],
+            classes: Vec::new(),
+            func_index,
+        },
+        functions,
+        rustc_hash::FxHashMap::default(),
+    );
+    let vm = VmContext::new();
+    crate::metadata::resolve::resolve_module(&module, &vm.resolve_services());
+    install(&vm, &module, default_config()).expect("install jit");
+    assert!(resolve_id(&vm, 0) && resolve_id(&vm, 1) && resolve_id(&vm, 2));
+
+    let td_f64 = buf_type_desc("BufF64");
+    let arr_f64 = ArrayObject::alloc_typed(
+        vm.heap(),
+        "double",
+        vec![Value::F64(1.5), Value::F64(2.5), Value::F64(3.5)],
+    );
+    let buf_f64 = vm
+        .heap()
+        .alloc_object(td_f64.clone(), vec![Value::I64(3), arr_f64], NativeData::None);
+
+    // Warm F64 driver and assert steady-state inline IC executes with zero helper hits.
+    for i in 0..2 {
+        assert!(matches!(
+            call_fn(&vm, &module, &module.functions[1], &[buf_f64, Value::I64(i)]).unwrap(),
+            ExecOutcome::Returned(Some(Value::F64(_)))
+        ));
+    }
+    let hits_before = z42_jit::test_hooks::call_helper_hits();
+    for (i, exp) in [(0, 1.5), (1, 2.5), (2, 3.5)] {
+        assert!(matches!(
+            call_fn(&vm, &module, &module.functions[1], &[buf_f64, Value::I64(i)]).unwrap(),
+            ExecOutcome::Returned(Some(Value::F64(v))) if v == exp
+        ));
+    }
+    assert_eq!(
+        z42_jit::test_hooks::call_helper_hits(),
+        hits_before,
+        "typed F64 GuardedIndexGet must execute inline without call helper"
+    );
+
+    // Mode mismatch (int[] backing passed to F64-typed IC) must fall back cleanly to slow path.
+    let arr_i32 = ArrayObject::alloc_typed(vm.heap(), "int", vec![Value::I64(99)]);
+    let buf_mismatch = vm
+        .heap()
+        .alloc_object(td_f64, vec![Value::I64(1), arr_i32], NativeData::None);
+    assert!(matches!(
+        call_fn(&vm, &module, &module.functions[1], &[buf_mismatch, Value::I64(0)]).unwrap(),
+        ExecOutcome::Returned(Some(Value::I64(99)))
+    ));
+
+    // Typed Ref driver on string[] (including Null element) executes inline with zero helper hits.
+    let td_ref = buf_type_desc("BufRef");
+    let s0 = Value::Str(vm.heap().alloc_str("alpha"));
+    let arr_ref = ArrayObject::alloc_typed(vm.heap(), "string", vec![s0, Value::Null]);
+    let buf_ref = vm
+        .heap()
+        .alloc_object(td_ref, vec![Value::I64(2), arr_ref], NativeData::None);
+    for i in 0..2 {
+        assert!(call_fn(&vm, &module, &module.functions[2], &[buf_ref, Value::I64(i)]).is_ok());
+    }
+    let hits_ref = z42_jit::test_hooks::call_helper_hits();
+    assert!(matches!(
+        call_fn(&vm, &module, &module.functions[2], &[buf_ref, Value::I64(0)]).unwrap(),
+        ExecOutcome::Returned(Some(Value::Str(s))) if s.as_str() == "alpha"
+    ));
+    assert!(matches!(
+        call_fn(&vm, &module, &module.functions[2], &[buf_ref, Value::I64(1)]).unwrap(),
+        ExecOutcome::Returned(Some(Value::Null))
+    ));
+    assert_eq!(
+        z42_jit::test_hooks::call_helper_hits(),
+        hits_ref,
+        "typed Ref GuardedIndexGet must execute inline without call helper"
+    );
+}
+
