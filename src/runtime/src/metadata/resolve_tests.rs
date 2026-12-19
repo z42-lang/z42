@@ -263,3 +263,23 @@ fn vcall_concurrent_install_never_publishes_a_mismatched_payload() {
     let torn: u64 = hs.into_iter().map(|h| h.join().unwrap()).sum();
     assert_eq!(torn, 0, "VCallIc 命中拿到了不属于该 TypeId 的 fn_idx");
 }
+
+#[test]
+fn flat_site_at_handles_multi_block_empty_blocks_and_oob() {
+    let tokens = ResolvedTokens {
+        block_offsets: Box::from([0, 2, 2, 5]),
+        site_index: Box::from([10, UNRESOLVED, 20, 21, 22, 30]),
+        ..Default::default()
+    };
+    assert_eq!(tokens.site_at(0, 0), Some(10));
+    assert_eq!(tokens.site_at(0, 1), Some(UNRESOLVED));
+    assert_eq!(tokens.site_at(0, 2), None);
+    // Block 1 is empty (start == end == 2).
+    assert_eq!(tokens.site_at(1, 0), None);
+    assert_eq!(tokens.site_at(2, 0), Some(20));
+    assert_eq!(tokens.site_at(2, 2), Some(22));
+    assert_eq!(tokens.site_at(2, 3), None);
+    assert_eq!(tokens.site_at(3, 0), Some(30));
+    assert_eq!(tokens.site_at(3, 1), None);
+    assert_eq!(tokens.site_at(4, 0), None);
+}
