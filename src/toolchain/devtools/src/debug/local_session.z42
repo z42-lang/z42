@@ -1,0 +1,600 @@
+namespace Z42Devtools;
+
+using Std.Collections;
+using Std.IO;
+using Std.Json;
+using Std.Net.Sockets;
+using Std.Threading;
+
+// Local stdio DAP adapter driving a child `z42vm --debug-session` over Z42/2 loopback TCP.
+internal sealed class LocalSession {
+    private string _vm;
+    private string _core;
+    private Mutex<int> _gate = new Mutex<int>(0);
+    private Channel<string> _rpc = new Channel<string>();
+    private ProcessHandle _child;
+    private LocalWire _wire;
+    private Thread _wireThread;
+    private Thread _stdoutThread;
+    private Thread _stderrThread;
+    private bool _initialized;
+    private bool _launched;
+    private bool _running;
+    private bool _done;
+    private bool _terminated;
+    private int _seq;
+    private int _lineOff;
+    private int _colOff;
+    private int _nextFrame = 1;
+    private int _nextThread = 1;
+    private string _root = "";
+    private string _prefix = "";
+    private Dictionary<string, Dictionary<long, bool>> _validLines = new Dictionary<string, Dictionary<long, bool>>();
+    private Dictionary<long, int> _vmToDap = new Dictionary<long, int>();
+    private Dictionary<int, long> _dapToVm = new Dictionary<int, long>();
+    private Dictionary<int, LocalStop> _stops = new Dictionary<int, LocalStop>();
+    private string _lockedStr = "";
+    private long _lockedId;
+
+    public LocalSession(string vm, string core) {
+        this._vm = vm;
+        this._core = core;
+    }
+
+    public int Run() {
+        var input = new LspTransport();
+        try {
+            while (true) {
+                string raw = input.ReadMessage();
+                if (raw == null) { break; }
+                var msg = JsonValue.Parse(raw);
+                if (msg.Get("type").AsString() != "request") { continue; }
+                if (this.HandleRequest(msg)) { break; }
+            }
+        } catch (Exception e) {
+            ConsoleError.WriteLine("z42d dbg: " + e.Message);
+            return 1;
+        } finally {
+            this.Shutdown();
+        }
+        return 0;
+    }
+
+    private static string Quote(string value) { return JsonValue.Stringify(JsonValue.OfString(value)); }
+
+    private void SendLocked(string fields) {
+        this._seq++;
+        LspTransport.Send("{\"seq\":" + this._seq.ToString() + "," + fields + "}");
+    }
+
+    private void EventLocked(string name, string body) {
+        this.SendLocked("\"type\":\"event\",\"event\":" + Quote(name) + ",\"body\":" + body);
+    }
+
+    private bool HandleRequest(JsonValue msg) {
+        string cmd = msg.Get("command").AsString();
+        string reply = "\"type\":\"response\",\"command\":" + Quote(cmd)
+            + ",\"request_seq\":" + msg.Get("seq").AsLong().ToString();
+        var a = msg.ContainsKey("arguments") ? msg.Get("arguments") : JsonValue.OfObject();
+        if (cmd == "disconnect") {
+            this._gate.Lock(n => {
+                this.SendLocked(reply + ",\"success\":true,\"body\":{}");
+                this.EmitTerminatedLocked();
+                return n;
+            });
+            return true;
+        }
+        string body;
+        try { body = this.Dispatch(cmd, a); }
+        catch (Exception e) {
+            this._gate.Lock(n => { this.SendLocked(reply + ",\"success\":false,\"message\":" + Quote(e.Message)); return n; });
+            return false;
+        }
+        this._gate.Lock(n => {
+            this.SendLocked(reply + ",\"success\":true,\"body\":" + body);
+            if (cmd == "launch") { this.EventLocked("initialized", "{}"); }
+            return n;
+        });
+        return false;
+    }
+
+    private string Dispatch(string cmd, JsonValue a) {
+        if (cmd == "initialize") { return this.Initialize(a); }
+        if (cmd == "launch") { return this.Launch(a); }
+        if (cmd == "setExceptionBreakpoints") { return "{\"breakpoints\":[]}"; }
+        if (cmd == "setBreakpoints") { return this.SetBreakpoints(a); }
+        if (cmd == "configurationDone") { return this.ConfigurationDone(); }
+        if (cmd == "threads") { return this.ListThreads(); }
+        if (cmd == "z42/tasks") { return this.ListTasks(); }
+        if (cmd == "stackTrace") {
+            this._gate.Lock(n => { this._lockedStr = this.StackTraceLocked(a); return n; });
+            return this._lockedStr;
+        }
+        if (cmd == "scopes") {
+            this._gate.Lock(n => { this._lockedStr = this.ScopesLocked(a); return n; });
+            return this._lockedStr;
+        }
+        if (cmd == "variables") {
+            this._gate.Lock(n => { this._lockedStr = this.VariablesLocked(a); return n; });
+            return this._lockedStr;
+        }
+        if (cmd == "pause") { return this.Pause(a); }
+        if (cmd == "continue") { return this.Resume(a, "cont"); }
+        if (cmd == "next") { return this.Resume(a, "over"); }
+        if (cmd == "stepIn") { return this.Resume(a, "into"); }
+        if (cmd == "stepOut") { return this.Resume(a, "out"); }
+        throw new Exception("unsupported debug request: " + cmd);
+    }
+
+    private string Initialize(JsonValue a) {
+        this._gate.Lock(n => {
+            if (this._initialized) { throw new Exception("the adapter is already initialized"); }
+            if (a.ContainsKey("pathFormat") && a.Get("pathFormat").AsString() != "path") {
+                throw new Exception("pathFormat must be path");
+            }
+            this._lineOff = a.ContainsKey("linesStartAt1") && !a.Get("linesStartAt1").AsBool() ? 1 : 0;
+            this._colOff = a.ContainsKey("columnsStartAt1") && !a.Get("columnsStartAt1").AsBool() ? 1 : 0;
+            this._initialized = true;
+            return n;
+        });
+        return "{\"supportsConfigurationDoneRequest\":true,\"supportsSingleThreadExecutionRequests\":true}";
+    }
+
+    private string Launch(JsonValue a) {
+        this._gate.Lock(n => {
+            if (!this._initialized) { throw new Exception("initialize the adapter before launching"); }
+            if (this._launched) { throw new Exception("the adapter already has a target"); }
+            return n;
+        });
+        string baseCwd = Environment.GetCurrentDirectory().Replace("\\", "/");
+        string cwd = a.ContainsKey("cwd") ? LocalWire.ResolvePath(baseCwd, a.Get("cwd").AsString()) : Path.Normalize(baseCwd);
+        if (!Directory.Exists(cwd)) { throw new Exception("cwd must be a directory: " + cwd); }
+        if (!a.ContainsKey("program")) { throw new Exception("launch requires program"); }
+        string program = LocalWire.ResolvePath(cwd, a.Get("program").AsString());
+        if (!program.EndsWith(".zpkg")) { throw new Exception("program must be a built .zpkg"); }
+        string root = LocalWire.ResolvePath(cwd, a.ContainsKey("sourceRoot") ? a.Get("sourceRoot").AsString() : ".");
+        if (!Directory.Exists(root)) { throw new Exception("sourceRoot must be a directory: " + root); }
+        string normRoot = root.EndsWith("/") ? root : root + "/";
+        string[] progArgs = ParseLaunchArgs(a);
+        return this.StartChild(cwd, normRoot, program, progArgs);
+    }
+
+    private static string[] ParseLaunchArgs(JsonValue a) {
+        if (!a.ContainsKey("args")) { return new string[0]; }
+        var arr = a.Get("args");
+        string[] outArgs = new string[arr.Length()];
+        for (int i = 0; i < arr.Length(); i++) { outArgs[i] = arr.At(i).AsString(); }
+        return outArgs;
+    }
+
+    private string StartChild(string cwd, string normRoot, string program, string[] progArgs) {
+        string token = Convert.ToHexStringLower(Entropy.GetBytes(16));
+        var listener = TcpListener.Create("127.0.0.1", 0);
+        int port = listener.LocalPort();
+        var proc = new Process(this._vm)
+            .Arg("--debug-session").Arg("--debug-port").Arg(port.ToString()).Arg(program)
+            .WorkingDirectory(cwd).Env("Z42_RUNTIME_LIBRARY", this._core).Env("Z42_DEBUG_TOKEN", token)
+            .Stdin(Stdio.Null()).Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe());
+        if (progArgs.Length > 0) { proc.Arg("--").Args(progArgs); }
+        ProcessHandle child = proc.Spawn();
+        try {
+            LocalWire wire = AcceptAndHandshake(listener, child, token);
+            this.FinishLaunch(child, wire, normRoot);
+            return "{}";
+        } catch (Exception e) {
+            listener.Stop();
+            child.Dispose();
+            throw e;
+        }
+    }
+
+    private LocalWire AcceptAndHandshake(TcpListener listener, ProcessHandle child, string token) {
+        var accepted = new Channel<bool>(1);
+        var watch = Thread.Start(() => { WatchEarlyExit(listener, child, accepted); });
+        try {
+            while (true) {
+                TcpClient client = listener.AcceptTcpClient();
+                var wire = new LocalWire(client);
+                if (wire.Read() == "Z42/2\t" + token) {
+                    accepted.Close();
+                    listener.Stop();
+                    this.ReadManifest(wire);
+                    return wire;
+                }
+                wire.Close();
+            }
+        } finally {
+            accepted.Close();
+            watch.Join();
+        }
+    }
+
+    private static void WatchEarlyExit(TcpListener listener, ProcessHandle child, Channel<bool> accepted) {
+        while (!accepted.IsClosed()) {
+            try {
+                if (child.TryWait() != null) { listener.Stop(); return; }
+            } catch (Exception e) { return; }
+            Thread.Sleep(25);
+        }
+    }
+
+    private void ReadManifest(LocalWire wire) {
+        while (true) {
+            string row = wire.Read();
+            if (row == "READY") { return; }
+            string[] parts = row.Split("\t");
+            if (parts[0] == "PKG" && parts.Length >= 2) {
+                this._prefix = LocalWire.Unescape(parts[1]) + ":/";
+            } else if (parts[0] == "LINES" && parts.Length >= 3) {
+                string file = LocalWire.Unescape(parts[1]);
+                var set = new Dictionary<long, bool>();
+                if (parts[2] != "") {
+                    foreach (string s in parts[2].Split(",")) { set[Int64.Parse(s)] = true; }
+                }
+                this._validLines[file] = set;
+            }
+        }
+    }
+
+    private void FinishLaunch(ProcessHandle child, LocalWire wire, string normRoot) {
+        this._gate.Lock(n => {
+            this._root = normRoot;
+            this._child = child;
+            this._wire = wire;
+            this._launched = true;
+            return n;
+        });
+        this._stdoutThread = Thread.Start(() => { this.PumpOutput(false); });
+        this._stderrThread = Thread.Start(() => { this.PumpOutput(true); });
+        this._wireThread = Thread.Start(() => { this.ReadWire(); });
+    }
+
+    private string Rpc(string cmd) {
+        if (this._wire == null || this._done) { throw new Exception("target is not ready"); }
+        this._wire.Send(cmd);
+        string reply = this._rpc.Recv();
+        if (reply.StartsWith("ERR\t")) { throw new Exception(LocalWire.Unescape(reply.Substring(4))); }
+        return reply;
+    }
+
+    private string ConfigurationDone() {
+        this._gate.Lock(n => {
+            if (!this._launched) { throw new Exception("target is not ready"); }
+            if (this._running) { throw new Exception("already configured"); }
+            this._running = true;
+            return n;
+        });
+        this.Rpc("START");
+        return "{}";
+    }
+
+    private string SetBreakpoints(JsonValue a) {
+        if (!this._launched) { throw new Exception("target is not ready"); }
+        if (!a.ContainsKey("source") || !a.Get("source").ContainsKey("path")) {
+            throw new Exception("breakpoints require source.path");
+        }
+        string key = this.KeyForPath(a.Get("source").Get("path").AsString());
+        bool modified = a.ContainsKey("sourceModified") && a.Get("sourceModified").AsBool();
+        var points = a.ContainsKey("breakpoints") ? a.Get("breakpoints") : JsonValue.OfArray();
+        string csv = "";
+        string rows = "";
+        for (int i = 0; i < points.Length(); i++) {
+            if (i > 0) { rows += ","; }
+            var bp = points.At(i);
+            long rawLine = bp.Get("line").AsLong();
+            long vmLine = rawLine + this._lineOff;
+            bool supported = !bp.ContainsKey("condition") && !bp.ContainsKey("hitCondition") && !bp.ContainsKey("logMessage");
+            if (supported && !modified && vmLine >= 1 && key != null && this.HasValidLine(key, vmLine)) {
+                if (csv != "") { csv += ","; }
+                csv += vmLine.ToString();
+                rows += "{\"verified\":true,\"line\":" + (vmLine - this._lineOff).ToString() + "}";
+            } else {
+                string msg = !supported ? "conditional breakpoints and logpoints are unavailable"
+                    : (modified ? "rebuild the package after changing this source" : "no executable code at this source line");
+                rows += "{\"verified\":false,\"line\":" + rawLine.ToString() + ",\"message\":" + Quote(msg) + "}";
+            }
+        }
+        if (key != null) { this.Rpc("SETBP\t" + LocalWire.Escape(key) + "\t" + csv); }
+        return "{\"breakpoints\":[" + rows + "]}";
+    }
+
+    private string ListThreads() {
+        string row = this.Rpc("THREADS");
+        string csv = row.Length > 8 ? row.Substring(8) : "";
+        this._gate.Lock(n => {
+            string items = "";
+            if (csv != "") {
+                foreach (string s in csv.Split(",")) {
+                    if (s == "") { continue; }
+                    int dapTid = this.EnsureThreadIdLocked(Int64.Parse(s));
+                    string name = "z42 thread " + dapTid.ToString();
+                    if (this._stops.ContainsKey(dapTid) && this._stops[dapTid].TaskId != "") {
+                        name += " (task " + this._stops[dapTid].TaskId + ")";
+                    }
+                    if (items != "") { items += ","; }
+                    items += "{\"id\":" + dapTid.ToString() + ",\"name\":" + Quote(name) + "}";
+                }
+            }
+            this._lockedStr = "{\"threads\":[" + items + "]}";
+            return n;
+        });
+        return this._lockedStr;
+    }
+
+    private string ListTasks() {
+        string blob = this.Rpc("TASKS");
+        string[] lines = blob.Split("\n");
+        string[] header = lines[0].Split("\t");
+        bool truncated = header.Length >= 2 && header[1] == "1";
+        string items = "";
+        for (int i = 1; i < lines.Length; i++) {
+            string[] f = lines[i].Split("\t");
+            if (f.Length < 6 || f[0] != "TASK") { continue; }
+            if (items != "") { items += ","; }
+            items += "{\"id\":" + Quote(f[1]) + ",\"scopeId\":" + Quote(f[2])
+                + ",\"state\":" + Quote(LocalWire.Unescape(f[3]))
+                + ",\"cancelRequested\":" + (f[4] == "1" ? "true" : "false")
+                + ",\"waiters\":" + f[5] + "}";
+        }
+        return "{\"tasks\":[" + items + "],\"truncated\":" + (truncated ? "true" : "false") + "}";
+    }
+
+    private string Pause(JsonValue a) {
+        int dapTid = ParsePositiveId(a, "threadId");
+        this._gate.Lock(n => {
+            if (!this._dapToVm.ContainsKey(dapTid)) { throw new Exception("unknown thread"); }
+            this._lockedId = this._dapToVm[dapTid];
+            return n;
+        });
+        this.Rpc("PAUSE\t" + this._lockedId.ToString());
+        return "{}";
+    }
+
+    private string Resume(JsonValue a, string mode) {
+        int dapTid = ParsePositiveId(a, "threadId");
+        bool single = a.ContainsKey("singleThread") && a.Get("singleThread").AsBool();
+        this._gate.Lock(n => {
+            if (!this._stops.ContainsKey(dapTid)) { throw new Exception("thread is not stopped"); }
+            this._lockedId = this._stops[dapTid].VmThreadId;
+            return n;
+        });
+        this.Rpc("RESUME\t" + this._lockedId.ToString() + "\t" + (single ? "1" : "0") + "\t" + mode);
+        this._gate.Lock(n => {
+            if (single) { this._stops.Remove(dapTid); }
+            else { this._stops.Clear(); }
+            return n;
+        });
+        return "{\"allThreadsContinued\":" + (single ? "false" : "true") + "}";
+    }
+
+    private string StackTraceLocked(JsonValue a) {
+        int dapTid = ParsePositiveId(a, "threadId");
+        if (!this._stops.ContainsKey(dapTid)) { throw new Exception("thread is not stopped"); }
+        LocalStop stop = this._stops[dapTid];
+        int total = stop.Frames.Length;
+        int start = a.ContainsKey("startFrame") ? (int)a.Get("startFrame").AsLong() : 0;
+        int levels = a.ContainsKey("levels") ? (int)a.Get("levels").AsLong() : 0;
+        int end = levels <= 0 || start + levels > total ? total : start + levels;
+        string rows = "";
+        for (int i = start; i < end; i++) {
+            if (rows != "") { rows += ","; }
+            rows += this.FormatFrame(stop.FirstFrame + i, stop.Frames[i]);
+        }
+        return "{\"stackFrames\":[" + rows + "],\"totalFrames\":" + total.ToString() + "}";
+    }
+
+    private string FormatFrame(int frameId, LocalFrame f) {
+        long line = f.Line > this._lineOff ? f.Line - this._lineOff : 0;
+        long col = f.Column > this._colOff ? f.Column - this._colOff : 0;
+        string obj = "{\"id\":" + frameId.ToString() + ",\"name\":" + Quote(f.Name)
+            + ",\"line\":" + line.ToString() + ",\"column\":" + col.ToString();
+        string path = this.PathForKey(f.File);
+        if (path != null) {
+            obj += ",\"source\":{\"name\":" + Quote(Path.GetFileName(path)) + ",\"path\":" + Quote(path) + "}";
+        }
+        return obj + "}";
+    }
+
+    private string ScopesLocked(JsonValue a) {
+        int frameId = ParsePositiveId(a, "frameId");
+        foreach (int tid in this._stops.Keys()) {
+            LocalStop stop = this._stops[tid];
+            if (frameId >= stop.FirstFrame && frameId < stop.FirstFrame + stop.Frames.Length) {
+                if (frameId != stop.FirstFrame) { return "{\"scopes\":[]}"; }
+                return "{\"scopes\":[{\"name\":\"Bytecode registers\",\"variablesReference\":"
+                    + frameId.ToString() + ",\"namedVariables\":" + stop.Registers.Length.ToString()
+                    + ",\"expensive\":false}]}";
+            }
+        }
+        throw new Exception("unknown or resumed frame");
+    }
+
+    private string VariablesLocked(JsonValue a) {
+        int varRef = ParsePositiveId(a, "variablesReference");
+        foreach (int tid in this._stops.Keys()) {
+            LocalStop stop = this._stops[tid];
+            if (stop.FirstFrame != varRef) { continue; }
+            int total = stop.Registers.Length;
+            int start = a.ContainsKey("start") ? (int)a.Get("start").AsLong() : 0;
+            int count = a.ContainsKey("count") ? (int)a.Get("count").AsLong() : 0;
+            int end = count <= 0 || start + count > total ? total : start + count;
+            string rows = "";
+            for (int i = start; i < end; i++) {
+                if (rows != "") { rows += ","; }
+                rows += "{\"name\":\"r" + i.ToString() + "\",\"value\":" + Quote(stop.Registers[i])
+                    + ",\"variablesReference\":0}";
+            }
+            return "{\"variables\":[" + rows + "]}";
+        }
+        throw new Exception("unknown or resumed scope");
+    }
+
+    private void ReadWire() {
+        try {
+            while (true) {
+                string row = this._wire.Read();
+                if (row.StartsWith("STOP\t")) { this.HandleWireStop(row); }
+                else if (row.StartsWith("EXIT\t")) { this.HandleWireExit(row); return; }
+                else if (row.StartsWith("TASKS\t")) { this._rpc.Send(this.ReadTasksBlock(row)); }
+                else { this._rpc.Send(row); }
+            }
+        } catch (Exception e) {
+            this._rpc.Close();
+        }
+    }
+
+    private string ReadTasksBlock(string header) {
+        string[] parts = header.Split("\t");
+        int count = parts.Length >= 3 ? (int)Int64.Parse(parts[2]) : 0;
+        string blob = header;
+        for (int i = 0; i < count; i++) { blob += "\n" + this._wire.Read(); }
+        return blob;
+    }
+
+    private void HandleWireStop(string row) {
+        string[] p = row.Split("\t");
+        long vmTid = Int64.Parse(p[1]);
+        string reason = p[2];
+        string taskId = p[3];
+        int nFrames = (int)Int64.Parse(p[4]);
+        int nRegs = (int)Int64.Parse(p[5]);
+        LocalFrame[] frames = new LocalFrame[nFrames];
+        for (int i = 0; i < nFrames; i++) {
+            string[] fp = this._wire.Read().Split("\t");
+            frames[i] = new LocalFrame(Int64.Parse(fp[1]), Int64.Parse(fp[2]),
+                LocalWire.Unescape(fp[3]), LocalWire.Unescape(fp[4]));
+        }
+        string[] regs = new string[nRegs];
+        for (int i = 0; i < nRegs; i++) {
+            string regRow = this._wire.Read();
+            regs[i] = LocalWire.Unescape(regRow.Length >= 4 ? regRow.Substring(4) : "");
+        }
+        this.RecordStop(vmTid, reason, taskId, frames, regs);
+    }
+
+    private void RecordStop(long vmTid, string reason, string taskId, LocalFrame[] frames, string[] regs) {
+        this._gate.Lock(n => {
+            int dapTid = this.EnsureThreadIdLocked(vmTid);
+            int firstFrame = this._nextFrame;
+            this._nextFrame += frames.Length > 0 ? frames.Length : 1;
+            this._stops[dapTid] = new LocalStop(vmTid, dapTid, firstFrame, taskId, frames, regs);
+            string body = "{\"reason\":" + Quote(reason) + ",\"threadId\":" + dapTid.ToString()
+                + ",\"allThreadsStopped\":false";
+            if (taskId != "") {
+                body += ",\"description\":" + Quote(reason + " in task " + taskId)
+                    + ",\"z42TaskId\":" + Quote(taskId);
+            }
+            this.EventLocked("stopped", body + "}");
+            return n;
+        });
+    }
+
+    private void JoinOutputThreads() {
+        Thread outT = this._stdoutThread;
+        this._stdoutThread = null;
+        if (outT != null) { try { outT.Join(); } catch (Exception e) {} }
+        Thread errT = this._stderrThread;
+        this._stderrThread = null;
+        if (errT != null) { try { errT.Join(); } catch (Exception e) {} }
+    }
+
+    private void HandleWireExit(string row) {
+        this.JoinOutputThreads();
+        string[] parts = row.Split("\t");
+        int code = parts.Length >= 2 ? (int)Int64.Parse(parts[1]) : 1;
+        string err = parts.Length >= 3 ? LocalWire.Unescape(parts[2]) : "";
+        this._gate.Lock(n => {
+            this._done = true;
+            if (err != "") {
+                this.EventLocked("output", "{\"category\":\"stderr\",\"output\":" + Quote(err + "\n") + "}");
+            }
+            this.EventLocked("exited", "{\"exitCode\":" + code.ToString() + "}");
+            this.EmitTerminatedLocked();
+            return n;
+        });
+        this._rpc.Close();
+    }
+
+    private void PumpOutput(bool isStderr) {
+        string category = isStderr ? "stderr" : "stdout";
+        byte[] buf = new byte[4096];
+        int carry = 0;
+        while (true) {
+            int n = 0;
+            try {
+                n = isStderr ? this._child.ReadStderr(buf, carry, buf.Length - carry)
+                    : this._child.ReadStdout(buf, carry, buf.Length - carry);
+            } catch (Exception e) { break; }
+            if (n <= 0) { break; }
+            int total = carry + n;
+            int valid = LocalWire.Utf8CompleteLength(buf, total);
+            if (valid > 0) {
+                string text = String.FromUtf8(buf, 0, valid);
+                this._gate.Lock(x => {
+                    if (!this._terminated) {
+                        this.EventLocked("output", "{\"category\":" + Quote(category) + ",\"output\":" + Quote(text) + "}");
+                    }
+                    return x;
+                });
+            }
+            carry = total - valid;
+            for (int i = 0; i < carry; i++) { buf[i] = buf[valid + i]; }
+        }
+    }
+
+    private int EnsureThreadIdLocked(long vmTid) {
+        if (this._vmToDap.ContainsKey(vmTid)) { return this._vmToDap[vmTid]; }
+        int id = this._nextThread++;
+        this._vmToDap[vmTid] = id;
+        this._dapToVm[id] = vmTid;
+        return id;
+    }
+
+    private string KeyForPath(string raw) {
+        string norm = LocalWire.ResolvePath(this._root, raw);
+        if (!norm.StartsWith(this._root)) { return null; }
+        string rel = norm.Substring(this._root.Length);
+        return LocalWire.ValidRelative(rel) ? this._prefix + rel : null;
+    }
+
+    private string PathForKey(string key) {
+        if (this._prefix == "" || !key.StartsWith(this._prefix)) { return null; }
+        string rel = key.Substring(this._prefix.Length);
+        if (!LocalWire.ValidRelative(rel)) { return null; }
+        string full = Path.Join(this._root, rel);
+        return File.Exists(full) ? full : null;
+    }
+
+    private bool HasValidLine(string key, long line) {
+        return this._validLines.ContainsKey(key) && this._validLines[key].ContainsKey(line);
+    }
+
+    private static int ParsePositiveId(JsonValue a, string key) {
+        if (!a.ContainsKey(key)) { throw new Exception("invalid " + key); }
+        long id = a.Get(key).AsLong();
+        if (id <= 0 || id > 2147483647) { throw new Exception("invalid " + key); }
+        return (int)id;
+    }
+
+    private void EmitTerminatedLocked() {
+        if (this._terminated) { return; }
+        this._terminated = true;
+        this.EventLocked("terminated", "{}");
+    }
+
+    private void Shutdown() {
+        this._done = true;
+        this._rpc.Close();
+        if (this._wire != null) {
+            try { this._wire.Send("DISCONNECT"); } catch (Exception e) {}
+            this._wire.Close();
+        }
+        if (this._child != null) {
+            try { this._child.Dispose(); } catch (Exception e) {}
+        }
+        Thread wireT = this._wireThread;
+        this._wireThread = null;
+        if (wireT != null) { try { wireT.Join(); } catch (Exception e) {} }
+        this.JoinOutputThreads();
+    }
+}

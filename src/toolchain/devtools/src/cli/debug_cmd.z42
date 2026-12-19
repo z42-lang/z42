@@ -20,7 +20,6 @@ internal static class DebugCommand {
             ConsoleError.WriteLine("z42d dbg: desktop SDK debug host is missing from " + debugDir);
             return 1;
         }
-        return new Process(vm).Arg("--debug-adapter").Env("Z42_RUNTIME_LIBRARY", core)
-            .Stdin(Stdio.Inherit()).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
+        return new LocalSession(vm, core).Run();
     }
 }

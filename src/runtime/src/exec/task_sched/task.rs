@@ -250,7 +250,7 @@ impl Drop for Claim<'_> {
     }
 }
 
-#[cfg(feature = "desktop-debugger")]
+#[cfg(all(feature = "cli", feature = "debugger-hooks", not(target_arch = "wasm32")))]
 pub(crate) struct DebugTask {
     pub id: u64,
     pub scope_id: u64,
@@ -259,7 +259,7 @@ pub(crate) struct DebugTask {
     pub waiters: usize,
 }
 
-#[cfg(feature = "desktop-debugger")]
+#[cfg(all(feature = "cli", feature = "debugger-hooks", not(target_arch = "wasm32")))]
 impl super::TaskRuntime {
     pub(crate) fn debug_tasks(&self, limit: usize) -> (Vec<DebugTask>, bool) {
         use super::types::{TASK_COMPLETED, TASK_FAULTED};

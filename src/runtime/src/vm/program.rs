@@ -1,7 +1,7 @@
 //! Program lifetime, loading and first-call preparation.
 #[cfg(feature = "debugger-hooks")]
 pub use crate::exec::engine::{DebugRegisterValue, DebugRegisters, DebugStopReason, DebugThreadId, DebugStepMode};
-#[cfg(feature = "desktop-debugger")]
+#[cfg(all(feature = "cli", feature = "debugger-hooks", not(target_arch = "wasm32")))]
 pub(crate) use crate::components::api::DebugStop;
 #[cfg(feature = "debugger-hooks")]
 pub(crate) use crate::components::api::{DebugSession, RemoteDebug};
@@ -122,7 +122,7 @@ fn load_program_with_components(
             request.native,
         ),
     };
-    #[cfg(feature = "desktop-debugger")]
+    #[cfg(all(feature = "cli", feature = "debugger-hooks", not(target_arch = "wasm32")))]
     let debug_package_name = decoded.package_name.clone();
     let prepared = loader::prepare_startup(
         decoded,
@@ -151,7 +151,7 @@ fn load_program_with_components(
         prepared.initial_events,
     )?;
     let program = LoadedProgram::new(ctx, request.mode, prepared.entry_hint)?;
-    #[cfg(feature = "desktop-debugger")]
+    #[cfg(all(feature = "cli", feature = "debugger-hooks", not(target_arch = "wasm32")))]
     let program = LoadedProgram { debug_package_name, ..program };
     Ok(program)
 }
@@ -175,7 +175,7 @@ pub struct LoadedProgram {
     mode: ExecMode,
     entry_hint: Option<String>,
     initialized: OnceLock<()>,
-    #[cfg(feature = "desktop-debugger")]
+    #[cfg(all(feature = "cli", feature = "debugger-hooks", not(target_arch = "wasm32")))]
     pub(crate) debug_package_name: Option<String>,
 }
 
@@ -195,7 +195,7 @@ impl LoadedProgram {
         load_program(ProgramSource::File { path, search, properties }, options, None, None)
     }
 
-    #[cfg(feature = "desktop-debugger")]
+    #[cfg(all(feature = "cli", feature = "debugger-hooks", not(target_arch = "wasm32")))]
     pub(crate) fn load_debug_file(
         path: &str,
         search: PackageSearch,
@@ -268,7 +268,7 @@ impl LoadedProgram {
             mode,
             entry_hint,
             initialized: OnceLock::new(),
-            #[cfg(feature = "desktop-debugger")]
+            #[cfg(all(feature = "cli", feature = "debugger-hooks", not(target_arch = "wasm32")))]
             debug_package_name: None,
         })
     }

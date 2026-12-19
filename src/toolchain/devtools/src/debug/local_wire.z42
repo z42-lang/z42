@@ -1,0 +1,142 @@
+namespace Z42Devtools;
+
+using Std.IO;
+using Std.Net.Sockets;
+
+// Framed Z42/2 text transport and field/path helpers for local debug sessions.
+internal sealed class LocalWire {
+    private TcpClient _client;
+    private Stream _stream;
+    private byte[] _buffer = new byte[4096];
+    private byte[] _record = new byte[65536];
+    private int _pos;
+    private int _end;
+
+    public LocalWire(TcpClient client) {
+        client.SetNoDelay(true);
+        this._client = client;
+        this._stream = client.GetStream();
+    }
+
+    public void Send(string row) {
+        if (row.ByteLength > 65536 || row.Contains("\n") || row.Contains("\r")) {
+            throw new IOException("Invalid debug wire record");
+        }
+        string text = row + "\n";
+        byte[] bytes = new byte[text.ByteLength];
+        text.CopyUtf8To(0, bytes, 0, bytes.Length);
+        this._stream.Write(bytes, 0, bytes.Length);
+    }
+
+    public string Read() {
+        byte[] data = this._record;
+        int used = 0;
+        while (true) {
+            if (this._pos == this._end) {
+                this._end = this._stream.Read(this._buffer, 0, this._buffer.Length);
+                if (this._end == 0) { throw new IOException("Debug target disconnected"); }
+                this._pos = 0;
+            }
+            byte b = this._buffer[this._pos++];
+            if (b == 10) { return String.FromUtf8(data, 0, used); }
+            if (used == data.Length || b == 13 || b == 0) { throw new IOException("Invalid debug wire record"); }
+            data[used++] = b;
+        }
+    }
+
+    public void Close() {
+        try { this._client.Close(); } catch (Exception e) {}
+    }
+
+    public static string Escape(string s) {
+        string outStr = "";
+        foreach (char c in s.ToCharArray()) {
+            if (c == '\\') { outStr += "\\\\"; }
+            else if (c == '\t') { outStr += "\\t"; }
+            else if (c == '\n') { outStr += "\\n"; }
+            else if (c == '\r') { outStr += "\\r"; }
+            else { outStr += c.ToString(); }
+        }
+        return outStr;
+    }
+
+    public static string Unescape(string s) {
+        char[] chars = s.ToCharArray();
+        string outStr = "";
+        for (int i = 0; i < chars.Length; i++) {
+            char c = chars[i];
+            if (c != '\\') { outStr += c.ToString(); continue; }
+            if (i + 1 >= chars.Length) { throw new IOException("Trailing escape in debug wire field"); }
+            i++;
+            char esc = chars[i];
+            if (esc == '\\') { outStr += "\\"; }
+            else if (esc == 't') { outStr += "\t"; }
+            else if (esc == 'n') { outStr += "\n"; }
+            else if (esc == 'r') { outStr += "\r"; }
+            else { throw new IOException("Unknown escape in debug wire field"); }
+        }
+        return outStr;
+    }
+
+    public static bool ValidRelative(string path) {
+        if (path == "" || path.StartsWith("/") || path.EndsWith("/") || path.Contains("\\")) { return false; }
+        foreach (string part in path.Split("/")) {
+            if (part == "" || part == "." || part == "..") { return false; }
+        }
+        return true;
+    }
+
+    public static string ResolvePath(string baseDir, string raw) {
+        string norm = raw.Replace("\\", "/");
+        if (Path.IsRooted(norm)) { return Path.Normalize(norm); }
+        return Path.Normalize(Path.Join(baseDir, norm));
+    }
+
+    public static int Utf8CompleteLength(byte[] buf, int count) {
+        if (count == 0) { return 0; }
+        int i = count - 1;
+        int back = 0;
+        while (i >= 0 && back < 3 && (buf[i] & 0xC0) == 0x80) { i--; back++; }
+        if (i < 0) { return count; }
+        int b = buf[i];
+        int need = 1;
+        if ((b & 0x80) == 0) { need = 1; }
+        else if ((b & 0xE0) == 0xC0) { need = 2; }
+        else if ((b & 0xF0) == 0xE0) { need = 3; }
+        else if ((b & 0xF8) == 0xF0) { need = 4; }
+        else { return count; }
+        return (count - i) < need ? i : count;
+    }
+}
+
+internal sealed class LocalFrame {
+    public long Line;
+    public long Column;
+    public string File;
+    public string Name;
+
+    public LocalFrame(long line, long column, string file, string name) {
+        this.Line = line;
+        this.Column = column;
+        this.File = file;
+        this.Name = name;
+    }
+}
+
+internal sealed class LocalStop {
+    public long VmThreadId;
+    public int DapThreadId;
+    public int FirstFrame;
+    public string TaskId;
+    public LocalFrame[] Frames;
+    public string[] Registers;
+
+    public LocalStop(long vmTid, int dapTid, int firstFrame, string taskId, LocalFrame[] frames, string[] regs) {
+        this.VmThreadId = vmTid;
+        this.DapThreadId = dapTid;
+        this.FirstFrame = firstFrame;
+        this.TaskId = taskId;
+        this.Frames = frames;
+        this.Registers = regs;
+    }
+}
