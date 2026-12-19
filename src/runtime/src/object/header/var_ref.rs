@@ -229,6 +229,27 @@ impl VarGcRef {
         unsafe { self.header_ptr().as_ref() }.is_remembered()
     }
 
+    /// Mark this large array block as tracked by the segmented card table.
+    #[inline]
+    pub(crate) fn set_array_carded(&self) {
+        // SAFETY: the caller holds a live handle; the header address is valid.
+        unsafe { self.header_ptr().as_ref() }.set_array_carded()
+    }
+
+    /// Clear this array block's card-table bit (collector, STW).
+    #[inline]
+    pub(crate) fn clear_array_carded(&self) {
+        // SAFETY: the caller holds a live handle; the header address is valid.
+        unsafe { self.header_ptr().as_ref() }.clear_array_carded()
+    }
+
+    /// Whether this array block is tracked by the segmented card table.
+    #[inline]
+    pub(crate) fn is_array_carded(&self) -> bool {
+        // SAFETY: the caller holds a live handle; the header address is valid.
+        unsafe { self.header_ptr().as_ref() }.is_array_carded()
+    }
+
     /// Object model R6: flag that the heap keeps side-table entries keyed by this block.
     #[inline]
     pub(crate) fn set_side(&self) {

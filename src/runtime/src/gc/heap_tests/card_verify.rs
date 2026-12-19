@@ -152,3 +152,29 @@ fn a_mixed_cells_kind7_box_is_checked() {
     heap.write_barrier_array_elem(&arr, 0, &boxed[0]);
     assert_eq!(heap.verify_card_invariant(), Ok(()));
 }
+
+#[test]
+fn large_carded_array_detects_missing_card_bit() {
+    use crate::object::{ArrayObject, ElemKind, ElemType};
+    let heap = gen_heap();
+    let arr = ArrayObject::alloc_filled(&heap, ElemType::intern("object"), ElemKind::Ref, 4096, Value::Null);
+    let _pin = heap.pin_root(arr);
+    promote(&heap, &arr);
+    let Value::Array(g) = arr else { unreachable!() };
+
+    let y0 = heap.alloc_object(dummy_type_desc("Young0"), vec![], NativeData::None);
+    crate::object::store_array_element(&heap, &g, 0, &y0);
+    assert!(g.var_ref().is_array_carded(), "arrays > 2 KiB use the 512 B card table");
+    assert_eq!(heap.dirty_cards_for_test(&g), 1);
+    assert_eq!(heap.verify_card_invariant(), Ok(()));
+
+    // Write into a different 512 B card (index 2000 → card 31) WITHOUT firing the write barrier.
+    let y1 = heap.alloc_object(dummy_type_desc("Young1"), vec![], NativeData::None);
+    let _ = g.borrow().set_boxed(2000, y1);
+    let err = heap.verify_card_invariant().expect_err("clean card holding a young ref must fail verification");
+    assert!(err.contains("index 2000") && err.contains("clean card bit"), "{err}");
+
+    heap.write_barrier_array_elem(&arr, 2000, &y1);
+    assert_eq!(heap.dirty_cards_for_test(&g), 2);
+    assert_eq!(heap.verify_card_invariant(), Ok(()));
+}
