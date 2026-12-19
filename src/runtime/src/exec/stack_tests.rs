@@ -6,7 +6,7 @@ use crate::zpkg::ir::FunctionCold;
 use crate::zpkg::debug::LineEntry;
 
 fn line(block: u32, instr: u32, line: u32, column: u32, file: Option<&str>) -> LineEntry {
-    LineEntry { block, instr, line, column, file: file.map(str::to_string) }
+    LineEntry { block, instr, line, column, file: file.map(Into::into) }
 }
 
 /// A hand-built function (no loader post-processing → `frame_meta: std::sync::OnceLock::new()`)
@@ -17,6 +17,8 @@ pub(crate) fn test_function(name: &str, param_types: &[&str], line_table: Vec<Li
         name: name.to_string(),
         param_count: param_types.len(),
         ret_type: "void".to_string(),
+        param_types: param_types.iter().map(|t| (*t).into()).collect(),
+        param_names: Box::new([]),
         exec_mode: crate::zpkg::ir::ExecMode::Interp,
         blocks: Vec::new(),
         is_static: true,
@@ -26,7 +28,6 @@ pub(crate) fn test_function(name: &str, param_types: &[&str], line_table: Vec<Li
         params_from: 0xFF,
         max_reg: 0,
         cold: Some(Box::new(FunctionCold {
-            param_types: param_types.iter().map(|t| t.to_string()).collect(),
             line_table: line_table.into_boxed_slice(),
             ..Default::default()
         })),

@@ -101,7 +101,7 @@ fn method(name: &str, val: i32) -> Function {
     Function::new(crate::zpkg::ir::Function {
         name: name.to_string(),
         param_count: 1,
-        ret_type: "int".to_string(),
+        ret_type: "int".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -526,14 +526,14 @@ fn caller() -> Function {
     let call = |method: &str, mta: &[&str]| Instruction::VCall(Box::new(crate::zpkg::ir::VCallInsn {
         dst: 2,
         obj: 1,
-        method: method.to_string(),
+        method: method.into(),
         args: vec![3].into_boxed_slice(),
-        method_type_args: mta.iter().map(|s| s.to_string()).collect(),
+        method_type_args: mta.iter().map(|s| (*s).into()).collect(),
     }));
     Function::new(crate::zpkg::ir::Function {
         name: "Entry.Caller".to_string(),
         param_count: 1,
-        ret_type: "int".to_string(),
+        ret_type: "int".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),

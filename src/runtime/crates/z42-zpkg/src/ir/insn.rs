@@ -1,29 +1,27 @@
 //! Register operands and boxed instruction payloads.
 
+use std::sync::Arc;
 
 /// Register index.
 pub type Reg = u32;
 
 // ── Boxed instruction payloads (slim-instruction-enum) ───────────
-// Variants carrying a `String` (name-bearing, cold) keep their payload behind a
+// Variants carrying an `Arc<str>` (name-bearing, cold) keep their payload behind a
 // `Box<XxxInsn>` so the `Instruction` enum stays ≤32 B (was ~120 B). Hot
-// register/scalar variants remain inline. JSON wire format is unchanged: an
-// internally-tagged (`tag = "op"`) newtype variant whose inner type is a struct
-// merges the tag into the struct's fields, so `Call(Box<CallInsn>)` serializes
-// to the same `{"op":"call", dst, func, args}` as the old struct variant.
+// register/scalar variants remain inline.
 // See docs/internals/src/formats/ir.md (hot/cold boxing strategy).
 
 /// Payload for [`super::Instruction::Call`].
 #[derive(Debug, Clone)]
 pub struct CallInsn {
     pub dst: Reg,
-    pub func: String,
+    pub func: Arc<str>,
     pub args: Box<[Reg]>,
     /// add-generic-methods: resolved FQ type-argument names for a generic method
     /// call `Foo<A,B>()`. Empty for non-generic calls. Copied into the callee's
     /// `Frame.method_type_args` at frame construction; read by `MethodTypeArg` /
     /// `MethodDefault` in the callee body.
-    pub method_type_args: Box<[String]>,
+    pub method_type_args: Box<[Arc<str>]>,
 }
 
 /// Payload for [`super::Instruction::ArrayNew`] (add-reflection-array-element-type).
@@ -35,7 +33,7 @@ pub struct ArrayNewInsn {
     /// Element type's FQ name (e.g. "int" / "geometry.Point"), resolved from the
     /// string pool at decode. The VM interns its own allocation-site handle.
     /// Empty = absent (legacy).
-    pub element_type: String,
+    pub element_type: Arc<str>,
     /// add-escape-analysis-stack-alloc (zbc 1.29): escape analysis proved this
     /// array does not escape its creating frame → interp allocates it in the
     /// frame arena (GC-skipped). JIT ignores this flag (heap-allocates) in v1.
@@ -55,7 +53,7 @@ pub struct ArrayNewLitInsn {
     pub dst: Reg,
     pub elems: Box<[Reg]>,
     /// Element type FQ name (see [`ArrayNewInsn::element_type`]).
-    pub element_type: String,
+    pub element_type: Arc<str>,
     /// add-escape-analysis-stack-alloc (zbc 1.29): non-escaping → frame arena (interp).
     pub stack_alloc: bool,
 }
@@ -64,7 +62,7 @@ pub struct ArrayNewLitInsn {
 #[derive(Debug, Clone)]
 pub struct BuiltinInsn {
     pub dst: Reg,
-    pub name: String,
+    pub name: Arc<str>,
     pub args: Box<[Reg]>,
 }
 
@@ -72,14 +70,14 @@ pub struct BuiltinInsn {
 #[derive(Debug, Clone)]
 pub struct LoadFnInsn {
     pub dst: Reg,
-    pub func: String,
+    pub func: Arc<str>,
 }
 
 /// Payload for [`super::Instruction::MkClos`].
 #[derive(Debug, Clone)]
 pub struct MkClosInsn {
     pub dst: Reg,
-    pub fn_name: String,
+    pub fn_name: Arc<str>,
     pub captures: Box<[Reg]>,
 }
 
@@ -87,14 +85,14 @@ pub struct MkClosInsn {
 #[derive(Debug, Clone)]
 pub struct ObjNewInsn {
     pub dst: Reg,
-    pub class_name: String,
-    pub ctor_name: String,
+    pub class_name: Arc<str>,
+    pub ctor_name: Arc<str>,
     pub args: Box<[Reg]>,
     /// Resolved generic type-arguments for this allocation (e.g. `["int"]` for
     /// `new Foo<int>()`, the literal `["T"]` in erased generic code); empty for non-generic
     /// and for an instantiation whose class name already carries them (`Demo.Box<int>`).
     /// The VM interns a site handle when this function first needs it.
-    pub type_args: Box<[String]>,
+    pub type_args: Box<[Arc<str>]>,
     /// add-escape-analysis-stack-alloc (zbc 1.29): escape analysis proved this
     /// object does not escape AND its ctor does not leak `this` → interp allocates
     /// it in the frame arena (GC-skipped). JIT ignores this flag (heap) in v1.
@@ -118,8 +116,8 @@ pub struct ObjNewInsn {
 #[derive(Debug, Clone)]
 pub struct TypeofInsn {
     pub dst: Reg,
-    pub type_name: String,
-    pub type_args: Box<[String]>,
+    pub type_name: Arc<str>,
+    pub type_args: Box<[Arc<str>]>,
 }
 
 /// Payload for [`super::Instruction::FieldGet`].
@@ -127,14 +125,14 @@ pub struct TypeofInsn {
 pub struct FieldGetInsn {
     pub dst: Reg,
     pub obj: Reg,
-    pub field_name: String,
+    pub field_name: Arc<str>,
 }
 
 /// Payload for [`super::Instruction::FieldSet`].
 #[derive(Debug, Clone)]
 pub struct FieldSetInsn {
     pub obj: Reg,
-    pub field_name: String,
+    pub field_name: Arc<str>,
     pub val: Reg,
 }
 
@@ -143,11 +141,11 @@ pub struct FieldSetInsn {
 pub struct VCallInsn {
     pub dst: Reg,
     pub obj: Reg,
-    pub method: String,
+    pub method: Arc<str>,
     pub args: Box<[Reg]>,
     /// add-generic-methods: resolved FQ type-argument names for a generic instance
     /// method call. Empty for non-generic. See `CallInsn::method_type_args`.
-    pub method_type_args: Box<[String]>,
+    pub method_type_args: Box<[Arc<str>]>,
 }
 
 /// Payload for [`super::Instruction::IsInstance`].
@@ -155,7 +153,7 @@ pub struct VCallInsn {
 pub struct IsInstanceInsn {
     pub dst: Reg,
     pub obj: Reg,
-    pub class_name: String,
+    pub class_name: Arc<str>,
 }
 
 /// Payload for [`super::Instruction::AsCast`].
@@ -163,20 +161,20 @@ pub struct IsInstanceInsn {
 pub struct AsCastInsn {
     pub dst: Reg,
     pub obj: Reg,
-    pub class_name: String,
+    pub class_name: Arc<str>,
 }
 
 /// Payload for [`super::Instruction::StaticGet`].
 #[derive(Debug, Clone)]
 pub struct StaticGetInsn {
     pub dst: Reg,
-    pub field: String,
+    pub field: Arc<str>,
 }
 
 /// Payload for [`super::Instruction::StaticSet`].
 #[derive(Debug, Clone)]
 pub struct StaticSetInsn {
-    pub field: String,
+    pub field: Arc<str>,
     pub val: Reg,
 }
 
@@ -184,9 +182,9 @@ pub struct StaticSetInsn {
 #[derive(Debug, Clone)]
 pub struct CallNativeInsn {
     pub dst: Reg,
-    pub module: String,
-    pub type_name: String,
-    pub symbol: String,
+    pub module: Arc<str>,
+    pub type_name: Arc<str>,
+    pub symbol: Arc<str>,
     pub args: Box<[Reg]>,
 }
 
@@ -196,7 +194,7 @@ pub struct StructAllocInsn {
     pub dst: Reg,
     /// FQ value-type name — the arena records it so GC can scan blob reference
     /// leaves by the type's ref-bitmap, and boxing can recover the precise type.
-    pub type_name: String,
+    pub type_name: Arc<str>,
     /// Blob size in bytes (StructLayout.size).
     pub size: u32,
 }
@@ -222,7 +220,7 @@ pub struct StructAllocInsn {
 pub struct StructFieldGetInsn {
     pub dst: Reg,
     pub base: Reg,
-    pub root_type: String,
+    pub root_type: Arc<str>,
     pub path: Box<[u16]>,
     pub kind: u8,
 }
@@ -232,7 +230,7 @@ pub struct StructFieldGetInsn {
 #[derive(Debug, Clone)]
 pub struct StructFieldSetInsn {
     pub base: Reg,
-    pub root_type: String,
+    pub root_type: Arc<str>,
     pub path: Box<[u16]>,
     pub kind: u8,
     pub val: Reg,
@@ -244,5 +242,5 @@ pub struct LoadFieldAddrInsn {
     pub dst: Reg,
     /// Reg holding the object (must be `Value::Object`).
     pub obj: Reg,
-    pub field_name: String,
+    pub field_name: Arc<str>,
 }

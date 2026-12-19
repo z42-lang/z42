@@ -25,9 +25,9 @@ use z42_jit::test_hooks::static_helper_calls;
 fn func(name: &str, params: usize, regs: &[IrType], blocks: Vec<BasicBlock>) -> Function {
     let block_index = blocks.iter().enumerate().map(|(i, b)| (b.label.as_ref().to_owned(), i)).collect();
     Function::new(crate::zpkg::ir::Function {
-        name: name.to_string(),
+        name: name.into(),
         param_count: params,
-        ret_type: "object".to_string(),
+        ret_type: "object".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks,
         is_static: true,
@@ -51,10 +51,10 @@ fn ret(r: u32) -> Terminator {
     Terminator::Ret { reg: Some(r) }
 }
 fn sget(dst: u32, field: &str) -> Instruction {
-    Instruction::StaticGet(Box::new(StaticGetInsn { dst, field: field.to_string() }))
+    Instruction::StaticGet(Box::new(StaticGetInsn { dst, field: field.into() }))
 }
 fn sset(field: &str, val: u32) -> Instruction {
-    Instruction::StaticSet(Box::new(StaticSetInsn { field: field.to_string(), val }))
+    Instruction::StaticSet(Box::new(StaticSetInsn { field: field.into(), val }))
 }
 
 fn set_get(name: &str, field: &str, ty: IrType) -> Function {
@@ -93,7 +93,7 @@ fn class(name: &str, id: u32, statics: &[(&str, &str)], cctor: bool) -> Arc<Type
     Arc::new(TypeDesc {
         class_flags: 0,
         visibility: 0,
-        name: name.to_string(),
+        name: name.into(),
         base_name: None,
         fields: Vec::new(),
         field_index: crate::zpkg::NameIndex::new(),
@@ -113,7 +113,7 @@ fn module(functions: Vec<Function>, types: Vec<Arc<TypeDesc>>) -> Module {
     let func_index = functions.iter().enumerate().map(|(i, f)| (f.name.clone(), i)).collect();
     Module::new(
         crate::zpkg::image::ModuleData {
-            name: "T".to_string(),
+            name: "T".into(),
             string_pool: Vec::new(),
             classes: Vec::new(),
             func_index,
@@ -617,7 +617,7 @@ fn vcall_ic_forward_to_suspending_builtin_preserves_caller_continuation_frame() 
     let mut wait_def = crate::zpkg::ir::Function {
         name: "T.TaskLike.Wait".into(),
         param_count: 1,
-        ret_type: "void".into(),
+        ret_type: "void".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks: vec![block(
             "entry",

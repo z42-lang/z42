@@ -1,5 +1,43 @@
 use super::*;
 use crate::ir::BranchTargets;
+use std::sync::Arc;
+
+/// Index-addressed `Arc<str>` interning cache over a decoded STRS pool.
+/// Every repeated lookup of the same pool index becomes an O(1) `Arc::clone`
+/// instead of allocating and copying a new `String`.
+pub(super) struct SharedStrPool {
+    cache: Vec<Option<Arc<str>>>,
+    unresolved: Option<Arc<str>>,
+}
+
+impl SharedStrPool {
+    #[inline]
+    pub(super) fn new(pool_len: usize) -> Self {
+        Self {
+            cache: vec![None; pool_len],
+            unresolved: None,
+        }
+    }
+
+    #[inline]
+    pub(super) fn get(&mut self, pool: &[impl AsRef<str>], idx: u32) -> Result<Arc<str>> {
+        let i = idx as usize;
+        let Some(slot) = self.cache.get_mut(i) else {
+            bail!("string pool index {} out of range", idx);
+        };
+        if let Some(s) = slot {
+            return Ok(Arc::clone(s));
+        }
+        let s: Arc<str> = Arc::from(pool[i].as_ref());
+        *slot = Some(Arc::clone(&s));
+        Ok(s)
+    }
+
+    #[inline]
+    pub(super) fn unresolved(&mut self) -> Arc<str> {
+        Arc::clone(self.unresolved.get_or_insert_with(|| Arc::from("<unresolved>")))
+    }
+}
 
 // ── Block decoding (zbc 1.51 compact wire, monomorphized on WIDE_REGS / WIDE_BLOCKS) ──
 
@@ -27,14 +65,15 @@ pub(super) fn decode_block(
     wide_regs: bool,
     wide_blocks: bool,
     pool: &[impl AsRef<str>],
-    id_map: &IdMap<'_, impl AsRef<str>>,
+    shared_pool: &mut SharedStrPool,
+    id_map: &mut IdMap<'_, impl AsRef<str>>,
     local_strings: &mut LocalStringPool,
 ) -> Result<(Vec<Instruction>, Terminator, BranchTargets, u32)> {
     match (wide_regs, wide_blocks) {
-        (false, false) => decode_block_inner::<false, false>(data, block_count, pool, id_map, local_strings),
-        (true, false)  => decode_block_inner::<true, false>(data, block_count, pool, id_map, local_strings),
-        (false, true)  => decode_block_inner::<false, true>(data, block_count, pool, id_map, local_strings),
-        (true, true)   => decode_block_inner::<true, true>(data, block_count, pool, id_map, local_strings),
+        (false, false) => decode_block_inner::<false, false>(data, block_count, pool, shared_pool, id_map, local_strings),
+        (true, false)  => decode_block_inner::<true, false>(data, block_count, pool, shared_pool, id_map, local_strings),
+        (false, true)  => decode_block_inner::<false, true>(data, block_count, pool, shared_pool, id_map, local_strings),
+        (true, true)   => decode_block_inner::<true, true>(data, block_count, pool, shared_pool, id_map, local_strings),
     }
 }
 
@@ -42,7 +81,8 @@ fn decode_block_inner<const WIDE_REGS: bool, const WIDE_BLOCKS: bool>(
     data: &[u8],
     block_count: usize,
     pool: &[impl AsRef<str>],
-    id_map: &IdMap<'_, impl AsRef<str>>,
+    shared_pool: &mut SharedStrPool,
+    id_map: &mut IdMap<'_, impl AsRef<str>>,
     local_strings: &mut LocalStringPool,
 ) -> Result<(Vec<Instruction>, Terminator, BranchTargets, u32)> {
     let mut c = Cursor::new(data);
@@ -84,7 +124,7 @@ fn decode_block_inner<const WIDE_REGS: bool, const WIDE_BLOCKS: bool>(
                 return Ok((instrs, Terminator::Throw { reg }, BranchTargets::NoBranch, max_written_reg));
             }
             _ => {
-                let insn = decode_instr::<WIDE_REGS>(op, &mut c, pool, id_map, local_strings)?;
+                let insn = decode_instr::<WIDE_REGS>(op, &mut c, pool, shared_pool, id_map, local_strings)?;
                 if let Some(d) = insn.written_reg() {
                     if d > max_written_reg { max_written_reg = d; }
                 }
@@ -99,19 +139,20 @@ fn decode_instr<const WIDE_REGS: bool>(
     op: u8,
     c: &mut Cursor,
     pool: &[impl AsRef<str>],
-    id_map: &IdMap<'_, impl AsRef<str>>,
+    shared_pool: &mut SharedStrPool,
+    id_map: &mut IdMap<'_, impl AsRef<str>>,
     local_strings: &mut LocalStringPool,
 ) -> Result<Instruction> {
     // Void ops carry no dst register in zbc 1.51.
     match op {
         OP_FIELD_SET => {
             let obj        = read_reg::<WIDE_REGS>(c)?;
-            let field_name = pool_str_owned(pool, c.read_varint()?)?;
+            let field_name = shared_pool.get(pool, c.read_varint()?)?;
             let val        = read_reg::<WIDE_REGS>(c)?;
             return Ok(Instruction::FieldSet(Box::new(FieldSetInsn { obj, field_name, val })));
         }
         OP_STATIC_SET => {
-            let field = pool_str_owned(pool, c.read_varint()?)?;
+            let field = shared_pool.get(pool, c.read_varint()?)?;
             let val   = read_reg::<WIDE_REGS>(c)?;
             return Ok(Instruction::StaticSet(Box::new(StaticSetInsn { field, val })));
         }
@@ -123,7 +164,7 @@ fn decode_instr<const WIDE_REGS: bool>(
         }
         OP_STRUCT_FIELD_SET_PRIM => {
             let base      = read_reg::<WIDE_REGS>(c)?;
-            let root_type = pool_str_owned(pool, c.read_varint()?)?;
+            let root_type = shared_pool.get(pool, c.read_varint()?)?;
             let path      = read_field_path(c)?;
             let kind      = c.read_u8()?;
             let val       = read_reg::<WIDE_REGS>(c)?;
@@ -182,13 +223,13 @@ fn decode_instr<const WIDE_REGS: bool>(
         OP_ARRAY_LEN => Instruction::ArrayLen { dst, arr: read_reg::<WIDE_REGS>(c)? },
 
         OP_CALL => {
-            let func = id_map.resolve_method(c.read_compact_tok()?)?;
+            let func = id_map.resolve_method(c.read_compact_tok()?, shared_pool)?;
             let args = read_args::<WIDE_REGS>(c)?;
             Instruction::Call(Box::new(CallInsn { dst, func, args, method_type_args: Box::from([]) }))
         }
         OP_CALL_GENERIC => {
-            let func = id_map.resolve_method(c.read_compact_tok()?)?;
-            let method_type_args = read_mta(c, pool)?;
+            let func = id_map.resolve_method(c.read_compact_tok()?, shared_pool)?;
+            let method_type_args = read_mta(c, pool, shared_pool)?;
             let args = read_args::<WIDE_REGS>(c)?;
             Instruction::Call(Box::new(CallInsn { dst, func, args, method_type_args }))
         }
@@ -197,7 +238,7 @@ fn decode_instr<const WIDE_REGS: bool>(
         OP_METHOD_STRUCT_ALLOC => Instruction::MethodStructAlloc { dst, param_index: c.read_varint()? as u16 },
         OP_METHOD_DEFAULT => Instruction::MethodDefault { dst, param_index: c.read_u8()? },
         OP_LOAD_FN => {
-            let func = id_map.resolve_method(c.read_compact_tok()?)?;
+            let func = id_map.resolve_method(c.read_compact_tok()?, shared_pool)?;
             Instruction::LoadFn(Box::new(LoadFnInsn { dst, func }))
         }
         OP_CALL_INDIRECT => {
@@ -206,36 +247,36 @@ fn decode_instr<const WIDE_REGS: bool>(
             Instruction::CallIndirect { dst, callee, args }
         }
         OP_MK_CLOS => {
-            let fn_name  = id_map.resolve_method(c.read_compact_tok()?)?;
+            let fn_name  = id_map.resolve_method(c.read_compact_tok()?, shared_pool)?;
             let captures = read_args::<WIDE_REGS>(c)?;
             Instruction::MkClos(Box::new(MkClosInsn { dst, fn_name, captures }))
         }
         OP_BUILTIN => {
-            let name = pool_str_owned(pool, c.read_varint()?)?;
+            let name = shared_pool.get(pool, c.read_varint()?)?;
             let args = read_args::<WIDE_REGS>(c)?;
             Instruction::Builtin(Box::new(BuiltinInsn { dst, name, args }))
         }
         OP_VCALL => {
-            let method = pool_str_owned(pool, c.read_varint()?)?;
+            let method = shared_pool.get(pool, c.read_varint()?)?;
             let obj    = read_reg::<WIDE_REGS>(c)?;
             let args   = read_args::<WIDE_REGS>(c)?;
             Instruction::VCall(Box::new(VCallInsn { dst, obj, method, args, method_type_args: Box::from([]) }))
         }
         OP_VCALL_GENERIC => {
-            let method = pool_str_owned(pool, c.read_varint()?)?;
+            let method = shared_pool.get(pool, c.read_varint()?)?;
             let obj    = read_reg::<WIDE_REGS>(c)?;
-            let method_type_args = read_mta(c, pool)?;
+            let method_type_args = read_mta(c, pool, shared_pool)?;
             let args   = read_args::<WIDE_REGS>(c)?;
             Instruction::VCall(Box::new(VCallInsn { dst, obj, method, args, method_type_args }))
         }
         OP_FIELD_GET => {
             let obj        = read_reg::<WIDE_REGS>(c)?;
-            let field_name = pool_str_owned(pool, c.read_varint()?)?;
+            let field_name = shared_pool.get(pool, c.read_varint()?)?;
             Instruction::FieldGet(Box::new(FieldGetInsn { dst, obj, field_name }))
         }
-        OP_STATIC_GET => Instruction::StaticGet(Box::new(StaticGetInsn { dst, field: pool_str_owned(pool, c.read_varint()?)? })),
+        OP_STATIC_GET => Instruction::StaticGet(Box::new(StaticGetInsn { dst, field: shared_pool.get(pool, c.read_varint()?)? })),
         OP_STRUCT_ALLOC => {
-            let type_name = pool_str_owned(pool, c.read_varint()?)?;
+            let type_name = shared_pool.get(pool, c.read_varint()?)?;
             let size = c.read_varint()?;
             Instruction::StructAlloc(Box::new(StructAllocInsn { dst, type_name, size }))
         }
@@ -247,7 +288,7 @@ fn decode_instr<const WIDE_REGS: bool>(
         OP_STRUCT_COPY_DYNAMIC => Instruction::StructCopyDynamic { dst, src: read_reg::<WIDE_REGS>(c)? },
         OP_STRUCT_FIELD_GET_PRIM => {
             let base      = read_reg::<WIDE_REGS>(c)?;
-            let root_type = pool_str_owned(pool, c.read_varint()?)?;
+            let root_type = shared_pool.get(pool, c.read_varint()?)?;
             let path      = read_field_path(c)?;
             let kind      = c.read_u8()?;
             Instruction::StructFieldGetPrim(Box::new(
@@ -255,13 +296,13 @@ fn decode_instr<const WIDE_REGS: bool>(
             ))
         }
         OP_OBJ_NEW => {
-            let class_name = id_map.resolve_type(c.read_compact_tok()?)?;
-            let ctor_name  = id_map.resolve_method(c.read_compact_tok()?)?;
+            let class_name = id_map.resolve_type(c.read_compact_tok()?, shared_pool)?;
+            let ctor_name  = id_map.resolve_method(c.read_compact_tok()?, shared_pool)?;
             let args       = read_args::<WIDE_REGS>(c)?;
             let t_count = c.read_u8()? as usize;
             let mut type_args = Vec::with_capacity(t_count);
             for _ in 0..t_count {
-                type_args.push(pool_str_owned(pool, c.read_varint()?)?);
+                type_args.push(shared_pool.get(pool, c.read_varint()?)?);
             }
             let fl = c.read_u8()?;
             let stack_alloc = (fl & 1) != 0;
@@ -269,29 +310,29 @@ fn decode_instr<const WIDE_REGS: bool>(
             Instruction::ObjNew(Box::new(ObjNewInsn { dst, class_name, ctor_name, args, type_args: type_args.into_boxed_slice(), stack_alloc, ctor_known }))
         }
         OP_TYPEOF => {
-            let type_name = pool_str_owned(pool, c.read_varint()?)?;
+            let type_name = shared_pool.get(pool, c.read_varint()?)?;
             let t_count = c.read_u8()? as usize;
             let mut type_args = Vec::with_capacity(t_count);
             for _ in 0..t_count {
-                type_args.push(pool_str_owned(pool, c.read_varint()?)?);
+                type_args.push(shared_pool.get(pool, c.read_varint()?)?);
             }
             Instruction::Typeof(Box::new(TypeofInsn { dst, type_name, type_args: type_args.into_boxed_slice() }))
         }
         OP_IS_INSTANCE => {
             let obj        = read_reg::<WIDE_REGS>(c)?;
-            let class_name = id_map.resolve_type(c.read_compact_tok()?)?;
+            let class_name = id_map.resolve_type(c.read_compact_tok()?, shared_pool)?;
             Instruction::IsInstance(Box::new(IsInstanceInsn { dst, obj, class_name }))
         }
         OP_AS_CAST => {
             let obj        = read_reg::<WIDE_REGS>(c)?;
-            let class_name = id_map.resolve_type(c.read_compact_tok()?)?;
+            let class_name = id_map.resolve_type(c.read_compact_tok()?, shared_pool)?;
             Instruction::AsCast(Box::new(AsCastInsn { dst, obj, class_name }))
         }
         OP_ARRAY_NEW => {
             let size = read_reg::<WIDE_REGS>(c)?;
             let elem_tag = c.read_u8()?;
             let et_idx = c.read_varint()?;
-            let element_type = c.pool_str(pool, et_idx)?.to_owned();
+            let element_type = shared_pool.get(pool, et_idx)?;
             let fl = c.read_u8()?;
             let stack_alloc = (fl & 1) != 0;
             let type_param_kind = (fl >> 1) & 3;
@@ -301,7 +342,7 @@ fn decode_instr<const WIDE_REGS: bool>(
         OP_ARRAY_NEW_LIT => {
             let elems = read_args::<WIDE_REGS>(c)?;
             let et_idx = c.read_varint()?;
-            let element_type = c.pool_str(pool, et_idx)?.to_owned();
+            let element_type = shared_pool.get(pool, et_idx)?;
             let stack_alloc = c.read_u8()? != 0;
             Instruction::ArrayNewLit(Box::new(crate::ir::ArrayNewLitInsn { dst, elems, element_type, stack_alloc }))
         }
@@ -311,9 +352,9 @@ fn decode_instr<const WIDE_REGS: bool>(
             Instruction::ArrayGet { dst, arr, idx }
         }
         OP_CALL_NATIVE => {
-            let module    = pool_str_owned(pool, c.read_varint()?)?;
-            let type_name = pool_str_owned(pool, c.read_varint()?)?;
-            let symbol    = pool_str_owned(pool, c.read_varint()?)?;
+            let module    = shared_pool.get(pool, c.read_varint()?)?;
+            let type_name = shared_pool.get(pool, c.read_varint()?)?;
+            let symbol    = shared_pool.get(pool, c.read_varint()?)?;
             let args      = read_args::<WIDE_REGS>(c)?;
             Instruction::CallNative(Box::new(CallNativeInsn { dst, module, type_name, symbol, args }))
         }
@@ -333,7 +374,7 @@ fn decode_instr<const WIDE_REGS: bool>(
         }
         OP_LOAD_FIELD_ADDR => {
             let obj = read_reg::<WIDE_REGS>(c)?;
-            let field_name = pool_str_owned(pool, c.read_varint()?)?;
+            let field_name = shared_pool.get(pool, c.read_varint()?)?;
             Instruction::LoadFieldAddr(Box::new(LoadFieldAddrInsn { dst, obj, field_name }))
         }
 
@@ -391,10 +432,16 @@ fn read_args<const WIDE_REGS: bool>(c: &mut Cursor) -> Result<Box<[u32]>> {
 }
 
 /// add-generic-methods (zbc 1.51): method type-argument list — count(varint) + count× pool idx(varint).
-fn read_mta(c: &mut Cursor, pool: &[impl AsRef<str>]) -> Result<Box<[String]>> {
+fn read_mta(
+    c: &mut Cursor,
+    pool: &[impl AsRef<str>],
+    shared_pool: &mut SharedStrPool,
+) -> Result<Box<[Arc<str>]>> {
     let count = c.read_varint()? as usize;
     let mut names = Vec::with_capacity(count);
-    for _ in 0..count { names.push(pool_str_owned(pool, c.read_varint()?)?); }
+    for _ in 0..count {
+        names.push(shared_pool.get(pool, c.read_varint()?)?);
+    }
     Ok(names.into_boxed_slice())
 }
 

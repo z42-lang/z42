@@ -188,7 +188,7 @@ fn dynamic_interpreter_preserves_native_pin_instructions() {
         name: "PinProbe".into(), string_pool: vec!["shared-core".into()],
         classes: vec![], func_index: Default::default(),
     }, vec![Function::new(z42_zpkg::ir::Function {
-        name: "PinProbe.Main".into(), param_count: 0, ret_type: "i64".into(), exec_mode: ExecMode::Interp,
+        name: "PinProbe.Main".into(), param_count: 0, ret_type: "i64".into(), param_types: Box::new([]), param_names: Box::new([]), exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock { label: "entry".into(), instructions: vec![
             Instruction::ConstStr { dst: 0, idx: 0 },
             Instruction::PinPtr { dst: 1, src: 0 },

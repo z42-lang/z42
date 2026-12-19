@@ -291,7 +291,7 @@ fn ctx_with_fns(names: &[&str]) -> std::pin::Pin<Box<VmContext>> {
     let functions: Vec<Function> = names.iter().map(|n| Function::new(crate::zpkg::ir::Function {
         name: n.to_string(),
         param_count: 0,
-        ret_type: "void".to_string(),
+        ret_type: "void".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: crate::zpkg::ir::ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),

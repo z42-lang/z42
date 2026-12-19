@@ -31,9 +31,9 @@ const NE_STR: usize = 7;
 
 fn func(name: &str, params: usize, regs: &[IrType], instr: Instruction, ret: u32) -> Function {
     Function::new(crate::zpkg::ir::Function {
-        name: name.to_string(),
+        name: name.into(),
         param_count: params,
-        ret_type: "i64".to_string(),
+        ret_type: "i64".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -55,12 +55,12 @@ fn func(name: &str, params: usize, regs: &[IrType], instr: Instruction, ret: u32
 }
 
 fn builtin(dst: u32, name: &str, args: &[u32]) -> Instruction {
-    Instruction::Builtin(Box::new(BuiltinInsn { dst, name: name.to_string(), args: args.into() }))
+    Instruction::Builtin(Box::new(BuiltinInsn { dst, name: name.into(), args: args.into() }))
 }
 fn call(dst: u32, f: &str, args: &[u32]) -> Instruction {
     Instruction::Call(Box::new(CallInsn {
         dst,
-        func: f.to_string(),
+        func: f.into(),
         args: args.into(),
         method_type_args: Box::new([]),
     }))
@@ -69,7 +69,7 @@ fn vcall(dst: u32, obj: u32, m: &str, args: &[u32]) -> Instruction {
     Instruction::VCall(Box::new(VCallInsn {
         dst,
         obj,
-        method: m.to_string(),
+        method: m.into(),
         args: args.into(),
         method_type_args: Box::new([]),
     }))
@@ -110,7 +110,7 @@ fn module() -> Module {
     type_registry.insert("Std.String".to_string(), std_string_type());
     Module::new(
         crate::zpkg::image::ModuleData {
-            name: "T".to_string(),
+            name: "T".into(),
             string_pool: Vec::new(),
             classes: Vec::new(),
             func_index,
@@ -319,7 +319,7 @@ fn char_comparisons_match_the_interpreter() {
     let func_index = functions.iter().enumerate().map(|(i, f)| (f.name.clone(), i)).collect();
     let m = Module::new(
         crate::zpkg::image::ModuleData {
-            name: "T".to_string(),
+            name: "T".into(),
             string_pool: Vec::new(),
             classes: Vec::new(),
             func_index,

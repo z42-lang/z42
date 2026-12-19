@@ -18,7 +18,7 @@ fn func(name: &str, instructions: Vec<Instruction>, ret: u32) -> Function {
     Function::new(crate::zpkg::ir::Function {
         name: name.to_string(),
         param_count: 0,
-        ret_type: "object".to_string(),
+        ret_type: "object".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -1006,7 +1006,7 @@ fn branchless_triangle_select_and_cond_add_match_both_engines() {
         let f = crate::zpkg::ir::Function {
             name: "tri".into(),
             param_count: 0,
-            ret_type: "int".into(),
+            ret_type: "int".into(), param_types: Box::new([]), param_names: Box::new([]),
             exec_mode: ExecMode::Interp,
             blocks,
             is_static: true,
@@ -1076,7 +1076,7 @@ fn branchless_triangle_select_and_cond_add_match_both_engines() {
         let f = crate::zpkg::ir::Function {
             name: "tri_null".into(),
             param_count: 0,
-            ret_type: "int".into(),
+            ret_type: "int".into(), param_types: Box::new([]), param_names: Box::new([]),
             exec_mode: ExecMode::Interp,
             blocks,
             is_static: true,
@@ -1169,7 +1169,7 @@ fn diamond_if_conversion_matches_baseline_across_binary_search_same_dst_and_null
     let bs_fn = crate::zpkg::ir::Function {
         name: "lower_bound".into(),
         param_count: 2,
-        ret_type: "int".into(),
+        ret_type: "int".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: bs_blocks,
         is_static: true,
@@ -1274,7 +1274,7 @@ fn diamond_if_conversion_matches_baseline_across_binary_search_same_dst_and_null
         let f = crate::zpkg::ir::Function {
             name: "diamond_null_dst".into(),
             param_count: 0,
-            ret_type: "int".into(),
+            ret_type: "int".into(), param_types: Box::new([]), param_names: Box::new([]),
             exec_mode: ExecMode::Interp,
             blocks,
             is_static: true,
@@ -1345,7 +1345,7 @@ fn diamond_if_conversion_matches_baseline_across_binary_search_same_dst_and_null
     let guard_fn = crate::zpkg::ir::Function {
         name: "diamond_null_untaken".into(),
         param_count: 3,
-        ret_type: "int".into(),
+        ret_type: "int".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: guard_blocks,
         is_static: true,

@@ -178,7 +178,7 @@ fn suspend_dst(ins: &Instruction) -> Option<Reg> {
         Instruction::Call(c) => Some(c.dst),
         Instruction::VCall(v) => Some(v.dst),
         Instruction::CallIndirect { dst, .. } => Some(*dst),
-        Instruction::Builtin(b) if b.name != "__sync_await" => Some(b.dst),
+        Instruction::Builtin(b) if &*b.name != "__sync_await" => Some(b.dst),
         _ => None,
     }
 }

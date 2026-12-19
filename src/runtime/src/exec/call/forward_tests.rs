@@ -19,9 +19,9 @@ use crate::exec::call::outcome::ExecOutcome;
 
 fn func(name: &str, params: usize, instructions: Vec<Instruction>, terminator: Terminator) -> Function {
     Function::new(crate::zpkg::ir::Function {
-        name: name.to_string(),
+        name: name.into(),
         param_count: params,
-        ret_type: "object".to_string(),
+        ret_type: "object".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -46,7 +46,7 @@ fn func(name: &str, params: usize, instructions: Vec<Instruction>, terminator: T
 fn wrapper(name: &str, builtin: &str, params: usize, void: bool) -> Function {
     let dst = params as u32;
     func(name, params, vec![Instruction::Builtin(Box::new(BuiltinInsn {
-        dst, name: builtin.to_string(), args: (0..params as u32).collect(),
+        dst, name: builtin.into(), args: (0..params as u32).collect(),
     }))], Terminator::Ret { reg: (!void).then_some(dst) })
 }
 
@@ -54,7 +54,7 @@ fn wrapper(name: &str, builtin: &str, params: usize, void: bool) -> Function {
 fn chain(name: &str, target: &str, params: usize) -> Function {
     let dst = params as u32;
     func(name, params, vec![Instruction::Call(Box::new(CallInsn {
-        dst, func: target.to_string(), args: (0..params as u32).collect(), method_type_args: Box::default(),
+        dst, func: target.into(), args: (0..params as u32).collect(), method_type_args: Box::default(),
     }))], Terminator::Ret { reg: Some(dst) })
 }
 
@@ -64,7 +64,7 @@ fn caller(name: &str, callee: &str, args: &[i64]) -> Function {
     let mut ins: Vec<Instruction> = args.iter().enumerate()
         .map(|(i, &v)| Instruction::ConstI64 { dst: i as u32, val: v }).collect();
     ins.push(Instruction::Call(Box::new(CallInsn {
-        dst: n, func: callee.to_string(), args: (0..n).collect(), method_type_args: Box::default(),
+        dst: n, func: callee.into(), args: (0..n).collect(), method_type_args: Box::default(),
     })));
     func(name, 0, ins, Terminator::Ret { reg: Some(n) })
 }
@@ -271,7 +271,7 @@ fn field_read_fold_loads_current_value_and_rejects_ineligible_calls() {
         vec![Instruction::FieldGet(Box::new(FieldGetInsn {
             dst: 1,
             obj: 0,
-            field_name: "Message".to_string(),
+            field_name: "Message".into(),
         }))],
         Terminator::Ret { reg: Some(1) },
     );

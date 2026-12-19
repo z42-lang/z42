@@ -22,7 +22,7 @@ fn make_module_with(
     let mut functions = vec![Function::new(crate::zpkg::ir::Function {
         name: format!("{}.Main", name),
         param_count: 0,
-        ret_type: "void".to_string(),
+        ret_type: "void".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![block],
         is_static: false,
@@ -163,7 +163,7 @@ fn merge_deduplicates_functions_by_name() {
     let dup_func = Function::new(crate::zpkg::ir::Function {
         name: "A.Main".to_string(),
         param_count: 0,
-        ret_type: "i32".to_string(),
+        ret_type: "i32".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),

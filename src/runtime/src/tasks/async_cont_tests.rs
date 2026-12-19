@@ -18,7 +18,7 @@ fn build_fn(
     let mut def = crate::zpkg::ir::Function {
         name: name.to_string(),
         param_count,
-        ret_type: "int".to_string(),
+        ret_type: "int".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks,
         is_static: true,
@@ -514,7 +514,7 @@ fn jit_promoted_int_and_float_regs_survive_async_suspend_and_copy() {
     let mut def = crate::zpkg::ir::Function {
         name: "Demo.PromotedSuspend".to_string(),
         param_count: 0,
-        ret_type: "long".to_string(),
+        ret_type: "long".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -600,7 +600,7 @@ fn jit_resume_entry_handles_multi_site_loop_and_re_suspend() {
     let mut def = crate::zpkg::ir::Function {
         name: "Demo.MultiSiteResume".to_string(),
         param_count: 1,
-        ret_type: "long".to_string(),
+        ret_type: "long".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks: vec![
             BasicBlock {
@@ -718,7 +718,7 @@ fn colorless_direct_call_and_builtin_suspend_without_async_suspend_interp() {
     let mut leaf = crate::zpkg::ir::Function {
         name: "Demo.ColorlessLeaf".to_string(),
         param_count: 1,
-        ret_type: "long".to_string(),
+        ret_type: "long".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -751,7 +751,7 @@ fn colorless_direct_call_and_builtin_suspend_without_async_suspend_interp() {
     let mut caller = crate::zpkg::ir::Function {
         name: "Demo.ColorlessCaller".to_string(),
         param_count: 1,
-        ret_type: "long".to_string(),
+        ret_type: "long".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -803,7 +803,7 @@ fn colorless_jit_call_and_loop_resume_entry_without_async_suspend() {
     let mut leaf = crate::zpkg::ir::Function {
         name: "Demo.JitColorlessLeaf".to_string(),
         param_count: 1,
-        ret_type: "long".to_string(),
+        ret_type: "long".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -836,7 +836,7 @@ fn colorless_jit_call_and_loop_resume_entry_without_async_suspend() {
     let mut loop_fn = crate::zpkg::ir::Function {
         name: "Demo.JitColorlessLoop".to_string(),
         param_count: 1,
-        ret_type: "long".to_string(),
+        ret_type: "long".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks: vec![
             BasicBlock {

@@ -72,7 +72,7 @@ fn make_func(name: &str, params: usize, regs: &[IrType], blocks: Vec<BasicBlock>
     Function::new(crate::zpkg::ir::Function {
         name: name.to_string(),
         param_count: params,
-        ret_type: "i64".to_string(),
+        ret_type: "i64".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks,
         is_static: true,

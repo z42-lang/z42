@@ -73,7 +73,7 @@ fn frame_array_object_and_codegen_services_round_trip_on_live_vm() {
     let func = Function::new(ir::Function {
         name: "Test.Dummy".to_string(),
         param_count: 1,
-        ret_type: "i64".to_string(),
+        ret_type: "i64".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: crate::zpkg::ExecMode::Interp,
         blocks: Vec::new(),
         is_static: true,

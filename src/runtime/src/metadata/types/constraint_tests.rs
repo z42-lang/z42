@@ -49,7 +49,7 @@ fn generic_fn(name: &str, tp: &str, bundle: ConstraintBundle) -> Function {
     Function::new(crate::zpkg::ir::Function {
         name: name.to_owned(),
         param_count: 0,
-        ret_type: "void".into(),
+        ret_type: "void".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![],
         is_static: false,

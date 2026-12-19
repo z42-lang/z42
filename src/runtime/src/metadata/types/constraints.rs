@@ -21,7 +21,7 @@ pub(crate) fn verify_constraints(module: &Module) -> Result<()> {
     // A method constraint can name a base class from a lazy dependency.
     // Its satisfaction is checked at compile time.
     for f in &module.functions {
-        let tp_names: Vec<&str> = f.type_params().iter().map(|s| s.as_str()).collect();
+        let tp_names: Vec<&str> = f.type_params().iter().map(|s| &**s).collect();
         for bundle in f.type_param_constraints() {
             check_constraint_refs(bundle, &module.type_registry, &f.name, &tp_names)?;
         }

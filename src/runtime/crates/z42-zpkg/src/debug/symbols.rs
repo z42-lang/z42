@@ -1,9 +1,11 @@
 //! Source locations and variable records decoded from debug sections.
 
+use std::sync::Arc;
+
 /// An entry in a function's local variable table: register `reg` holds variable `name`.
 #[derive(Debug, Clone)]
 pub struct LocalVar {
-    pub name: String,
+    pub name: Arc<str>,
     pub reg:  u16,
 }
 
@@ -17,7 +19,7 @@ pub struct LineEntry {
     pub block:  u32,
     pub instr:  u32,
     pub line:   u32,
-    pub file:   Option<String>,
+    pub file:   Option<Arc<str>>,
     pub column: u32,
 }
 

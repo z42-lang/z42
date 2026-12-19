@@ -11,7 +11,7 @@ fn with_call_tokens(tokens: &[u32]) -> Function {
     let f = Function::new(crate::zpkg::ir::Function {
         name: "f".to_string(),
         param_count: 0,
-        ret_type: "void".to_string(),
+        ret_type: "void".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks: vec![BasicBlock {
             label: "entry".into(),

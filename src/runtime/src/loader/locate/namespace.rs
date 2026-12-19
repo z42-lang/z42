@@ -55,7 +55,7 @@ pub(crate) fn extract_import_namespaces_from_module(module: &Module) -> Vec<Stri
         for block in &func.blocks {
             for instr in &block.instructions {
                 let target = match instr {
-                    Instruction::Call(insn)    if !defined.contains(insn.func.as_str()) => &insn.func,
+                    Instruction::Call(insn)    if !defined.contains(&*insn.func) => &insn.func,
                     Instruction::Builtin(insn) => &insn.name,
                     Instruction::StaticGet(insn) => &insn.field,
                     Instruction::StaticSet(insn) => &insn.field,
@@ -71,7 +71,7 @@ pub(crate) fn extract_import_namespaces_from_module(module: &Module) -> Vec<Stri
                     // when the method happened to compile to a Call (DepIndex
                     // shortcut) instead of a VCall — order-dependent, hence the
                     // cross-platform-flaky failures.
-                    Instruction::ObjNew(insn) if !defined.contains(insn.class_name.as_str()) => &insn.class_name,
+                    Instruction::ObjNew(insn) if !defined.contains(&*insn.class_name) => &insn.class_name,
                     _ => continue,
                 };
                 for ns in infer_namespace_candidates(target) {
