@@ -1,0 +1,20 @@
+// tier: full
+// Measure hot List<int> indexer reads (GuardedIndexGet + primitive Convert). Expected: 523776000.
+namespace Bench.GuardedListIndex;
+using Std.Collections;
+using Std.IO;
+
+void Main() {
+    var items = new List<int>();
+    for (int i = 0; i < 1024; i++) {
+        items.Add(i);
+    }
+    long total = 0;
+    for (int r = 0; r < 1000; r++) {
+        int n = items.Count;
+        for (int i = 0; i < n; i++) {
+            total += items[i];
+        }
+    }
+    Console.WriteLine(total.ToString());
+}

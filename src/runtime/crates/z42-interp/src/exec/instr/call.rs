@@ -332,6 +332,16 @@ pub(super) unsafe fn exec_call<const DEBUG: bool>(
             return StepResult::Continue;
         }
     }
+    if let Some(site) = target_plan.index_get.as_deref() {
+        if !DEBUG && effective_mta.len == 0 {
+            if let Some(value) =
+                unsafe { site.try_get(&engine.services.layout, frame.regs(), args_slice) }
+            {
+                frame.set(dst, value);
+                return StepResult::Continue;
+            }
+        }
+    }
     let outcome = unsafe {
         exec_function_from_regs(
             engine,

@@ -459,6 +459,14 @@ pub(crate) fn translate_function(
         aux_sites,
         true,
     );
+    let reg_reads = compute_reg_reads(
+        func.max_reg as usize,
+        blocks,
+        insns,
+        call_sites,
+        vcall_sites,
+        aux_sites,
+    );
     let bool_mem_needed = compute_bool_mem_needed(
         reg_types,
         func.max_reg as usize,
@@ -618,6 +626,7 @@ pub(crate) fn translate_function(
             vcall_leaf_pics,
             barrier,
             promoted: &promoted,
+            reg_reads: &reg_reads,
             max_reg: func.max_reg,
             cl_blocks: &cl_blocks,
             regs_base,

@@ -24,16 +24,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     .copied()
                     .unwrap_or(IrType::Unknown);
                 let src_is_int = src_ty.is_integer();
-                let inline_int = src_is_int
-                    && matches!(
-                        to_tag,
-                        T_I8 | T_I16 | T_I32 | T_I64 | T_U8 | T_U16 | T_U32 | T_U64
-                    );
-                let inline_f64_to_int = src_ty == IrType::F64
-                    && matches!(
-                        to_tag,
-                        T_I8 | T_I16 | T_I32 | T_I64 | T_U8 | T_U16 | T_U32 | T_U64
-                    );
+                let to_int = matches!(
+                    to_tag,
+                    T_I8 | T_I16 | T_I32 | T_I64 | T_U8 | T_U16 | T_U32 | T_U64
+                );
+                let to_float = matches!(to_tag, T_F32 | T_F64);
+                let inline_int = src_is_int && to_int;
+                let inline_f64_to_int = src_ty == IrType::F64 && to_int;
                 if inline_int {
                     emit_i64_convert(
                         self.builder,
@@ -54,12 +51,95 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         src,
                         to_tag,
                     );
-                } else if src_is_int && matches!(to_tag, T_F32 | T_F64) {
+                } else if src_is_int && to_float {
                     let src_signed = matches!(
                         src_ty,
                         IrType::I8 | IrType::I16 | IrType::I32 | IrType::I64
                     );
                     emit_int_to_f64(self.builder, self.regs_base, dst, src, src_signed);
+                } else if src_ty == IrType::Unknown && to_int {
+                    // Generic/erased container reads (`List<T>.get_Item`) return `Unknown`
+                    // followed by `Convert` to the instantiated primitive type. Guard on
+                    // `TAG_I64` inline and fall back to `hr_convert` only for boxed/other tags.
+                    let fast_blk = self.builder.create_block();
+                    let slow_blk = self.builder.create_block();
+                    let done_blk = self.builder.create_block();
+                    self.builder.set_cold_block(slow_blk);
+
+                    let src_addr = reg_addr(self.builder, self.regs_base, src);
+                    let src_tag = load_tag(self.builder, src_addr);
+                    let is_i64 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_s(IntCC::Equal, src_tag, TAG_I64 as i64);
+                    self.builder
+                        .ins()
+                        .brif(is_i64, fast_blk, &[], slow_blk, &[]);
+
+                    self.builder.switch_to_block(fast_blk);
+                    let si = load_payload_i64(self.builder, src_addr);
+                    let result = emit_i64_narrow_bits(self.builder, si, to_tag);
+                    if self.promoted.get(dst as usize).copied().unwrap_or(false) {
+                        self.builder.def_var(Variable::from_u32(dst), result);
+                    } else {
+                        let dst_addr = reg_addr(self.builder, self.regs_base, dst);
+                        store_const_tag(self.builder, dst_addr, TAG_I64, result);
+                    }
+                    self.builder.ins().jump(done_blk, &[]);
+
+                    self.builder.switch_to_block(slow_blk);
+                    let d = self.ri(dst);
+                    let s = self.ri(src);
+                    let t = self.builder.ins().iconst(types::I32, to_tag as i64);
+                    let inst = self
+                        .builder
+                        .ins()
+                        .call(self.hr_convert, &[self.frame_val, self.ctx_val, d, s, t]);
+                    let ret = self.builder.inst_results(inst)[0];
+                    self.check(ret);
+                    if self.promoted.get(dst as usize).copied().unwrap_or(false) {
+                        let dst_addr = reg_addr(self.builder, self.regs_base, dst);
+                        let reloaded = load_payload_i64(self.builder, dst_addr);
+                        self.builder.def_var(Variable::from_u32(dst), reloaded);
+                    }
+                    self.builder.ins().jump(done_blk, &[]);
+
+                    self.builder.switch_to_block(done_blk);
+                } else if src_ty == IrType::Unknown && to_float {
+                    let fast_blk = self.builder.create_block();
+                    let slow_blk = self.builder.create_block();
+                    let done_blk = self.builder.create_block();
+                    self.builder.set_cold_block(slow_blk);
+
+                    let src_addr = reg_addr(self.builder, self.regs_base, src);
+                    let src_tag = load_tag(self.builder, src_addr);
+                    let is_f64 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_s(IntCC::Equal, src_tag, TAG_F64 as i64);
+                    self.builder
+                        .ins()
+                        .brif(is_f64, fast_blk, &[], slow_blk, &[]);
+
+                    self.builder.switch_to_block(fast_blk);
+                    let fbits = load_payload_i64(self.builder, src_addr);
+                    let dst_addr = reg_addr(self.builder, self.regs_base, dst);
+                    store_const_tag(self.builder, dst_addr, TAG_F64, fbits);
+                    self.builder.ins().jump(done_blk, &[]);
+
+                    self.builder.switch_to_block(slow_blk);
+                    let d = self.ri(dst);
+                    let s = self.ri(src);
+                    let t = self.builder.ins().iconst(types::I32, to_tag as i64);
+                    let inst = self
+                        .builder
+                        .ins()
+                        .call(self.hr_convert, &[self.frame_val, self.ctx_val, d, s, t]);
+                    let ret = self.builder.inst_results(inst)[0];
+                    self.check(ret);
+                    self.builder.ins().jump(done_blk, &[]);
+
+                    self.builder.switch_to_block(done_blk);
                 } else {
                     let d = self.ri(dst);
                     let s = self.ri(src);

@@ -24,14 +24,31 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         );
                     });
                 } else if args_slice.len() == 2 && cs.mta.len == 0 && cs.direct_reader.entry.is_null() {
-                    self.emit_guarded_append_ic(
-                        dst,
-                        cs.func,
-                        cs.args,
-                        cs.method_id,
-                        cs.token_ptr,
-                        cs.linear_offset,
-                    );
+                    let dst_ty = self
+                        .reg_types
+                        .get(dst as usize)
+                        .copied()
+                        .unwrap_or(z42_abi::ir::IrType::Unknown);
+                    let dst_read = self.reg_reads.get(dst as usize).copied().unwrap_or(false);
+                    if dst_ty == z42_abi::ir::IrType::Void || !dst_read {
+                        self.emit_guarded_append_ic(
+                            dst,
+                            cs.func,
+                            cs.args,
+                            cs.method_id,
+                            cs.token_ptr,
+                            cs.linear_offset,
+                        );
+                    } else {
+                        self.emit_guarded_index_get_ic(
+                            dst,
+                            cs.func,
+                            cs.args,
+                            cs.method_id,
+                            cs.token_ptr,
+                            cs.linear_offset,
+                        );
+                    }
                 } else {
                     self.emit_direct_field_read(
                         dst,

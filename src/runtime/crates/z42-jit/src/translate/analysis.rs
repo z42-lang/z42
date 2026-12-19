@@ -589,7 +589,7 @@ pub(super) fn compute_promotable_regs(
                     let to_int = (0x02..=0x09).contains(&to_tag);
                     if src_ty.is_integer() && to_int {
                         // int -> int: both routed
-                    } else if src_ty == IrType::F64 && to_int {
+                    } else if (src_ty == IrType::F64 || src_ty == IrType::Unknown) && to_int {
                         disq.push(src);
                     } else {
                         disq.push(dst);
@@ -785,6 +785,37 @@ pub(super) fn compute_promotable_regs(
         }
     }
     ok
+}
+
+/// Mark every register that is read by at least one instruction or terminator.
+pub(super) fn compute_reg_reads(
+    max_reg: usize,
+    blocks: &[IrBlock],
+    insns: &[IrInsn],
+    call_sites: &[IrCallSite],
+    vcall_sites: &[IrVCallSite],
+    aux_sites: &[IrAuxSite],
+) -> Vec<bool> {
+    let mut reads = vec![false; max_reg + 1];
+    let mut mark = |r: u32| {
+        if let Some(slot) = reads.get_mut(r as usize) {
+            *slot = true;
+        }
+    };
+    for block in blocks {
+        let start = block.insns_start as usize;
+        let end = start.saturating_add(block.insns_len as usize).min(insns.len());
+        for instr in &insns[start..end] {
+            for_each_insn_read(instr, call_sites, vcall_sites, aux_sites, &mut mark);
+        }
+        match block.terminator {
+            IrTerm::RetVal { reg } | IrTerm::Throw { reg, .. } | IrTerm::BrCond { cond: reg, .. } => {
+                mark(reg);
+            }
+            IrTerm::RetVoid | IrTerm::Br { .. } => {}
+        }
+    }
+    reads
 }
 
 #[cfg(test)]

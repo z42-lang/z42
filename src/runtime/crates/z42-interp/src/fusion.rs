@@ -189,12 +189,20 @@ pub(crate) fn as_cmp(ins: &IrInsn) -> Option<(CmpOp, u32, u32, u32)> {
 }
 
 pub(crate) use z42_abi::append::GuardedAppend;
+pub(crate) use z42_abi::index_get::GuardedIndexGet;
 
 pub(crate) fn guarded_append(ir: &IrFunction, cfg: FusionKnobs) -> Option<Box<GuardedAppend>> {
     if cfg.no_fusion || !cfg.typing_enabled {
         return None;
     }
     GuardedAppend::from_ir(ir, ir.max_reg).map(Box::new)
+}
+
+pub(crate) fn guarded_index_get(ir: &IrFunction, cfg: FusionKnobs) -> Option<Box<GuardedIndexGet>> {
+    if cfg.no_fusion || !cfg.typing_enabled {
+        return None;
+    }
+    GuardedIndexGet::from_ir(ir, ir.max_reg).map(Box::new)
 }
 
 /// Only stores to the fresh receiver, sourced from parameters or a null
