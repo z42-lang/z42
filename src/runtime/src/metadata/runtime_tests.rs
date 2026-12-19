@@ -12,7 +12,7 @@ fn definition(name: &str, instructions: Vec<Instruction>) -> ir::Function {
     ir::Function {
         name: name.into(),
         param_count: 0,
-        ret_type: "long".into(),
+        ret_type: "long".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ir::ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -56,7 +56,7 @@ fn image() -> Arc<PackageImage> {
             Instruction::ObjNew(Box::new(ir::ObjNewInsn {
                 dst: 4,
                 class_name: "Pkg.C".into(),
-                ctor_name: String::new(),
+                ctor_name: "".into(),
                 args: Box::new([]),
                 type_args: Box::new(["long".into()]),
                 stack_alloc: false,

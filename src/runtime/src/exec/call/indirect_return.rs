@@ -21,7 +21,7 @@ pub fn has_caller_return_slot(function: &Function, argument_count: usize) -> boo
 
 pub fn has_declared_boxed_argument(function: &Function, index: usize, value: &Value) -> bool {
     matches!(value, Value::BoxedStruct(_))
-        && function.param_types().get(index).is_some_and(|name| name != "?")
+        && function.param_types().get(index).is_some_and(|name| &**name != "?")
 }
 
 pub fn invoke(

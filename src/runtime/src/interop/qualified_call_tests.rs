@@ -101,7 +101,7 @@ fn module_calls_reach_runtime_observers() {
 fn script(provider: &str, symbol: &str) -> Module {
     use crate::zpkg::{BasicBlock, CallNativeInsn, ExecMode, Instruction, Terminator};
     let function = Function::new(crate::zpkg::ir::Function {
-        name: "Test.Main".into(), param_count: 0, ret_type: "object".into(), exec_mode: ExecMode::Interp,
+        name: "Test.Main".into(), param_count: 0, ret_type: "object".into(), param_types: Box::new([]), param_names: Box::new([]), exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock { label: "entry".into(), instructions: vec![
             Instruction::ConstI64 { dst: 0, val: 99 },
             Instruction::CallNative(Box::new(CallNativeInsn { dst: 0, module: provider.into(),

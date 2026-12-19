@@ -68,8 +68,9 @@ pub fn parse_zbc_sidecar(data: &[u8]) -> Result<ZbcSidecarData> {
         .transpose()?
         .unwrap_or_default();
 
+    let mut shared_pool = SharedStrPool::new(pool.len());
     let functions = get_section(data, &dir, b"DBUG")
-        .map(|s| read_dbug(s, &pool))
+        .map(|s| read_dbug(s, &pool, &mut shared_pool))
         .transpose()?
         .unwrap_or_default();
 
@@ -121,6 +122,7 @@ pub(super) fn read_mdbg_section(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<
     let mut c = Cursor::new(sec);
     let mod_count = c.read_u32()? as usize;
     let mut result = Vec::with_capacity(mod_count);
+    let mut shared_pool = SharedStrPool::new(pool.len());
     for _ in 0..mod_count {
         let ns_idx   = c.read_u32()?;
         // add-offline-symbolication (zpkg 0.34): per-func frame-name key array
@@ -133,7 +135,7 @@ pub(super) fn read_mdbg_section(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<
         let dbug_len = c.read_u32()? as usize;
         let dbug     = c.read_bytes(dbug_len)?;
         let ns = pool_str_owned(pool, ns_idx)?;
-        let entries = if dbug.is_empty() { Vec::new() } else { read_dbug(dbug, pool)? };
+        let entries = if dbug.is_empty() { Vec::new() } else { read_dbug(dbug, pool, &mut shared_pool)? };
         result.push((ns, entries));
     }
     Ok(result)

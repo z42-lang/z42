@@ -57,7 +57,7 @@ fn test_function(name: &str) -> crate::metadata::Function {
     crate::metadata::Function::new(crate::zpkg::ir::Function {
         name: name.to_owned(),
         param_count: 0,
-        ret_type: "void".to_owned(),
+        ret_type: "void".to_owned(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: crate::zpkg::ExecMode::Interp,
         blocks: Vec::new(),
         is_static: true,

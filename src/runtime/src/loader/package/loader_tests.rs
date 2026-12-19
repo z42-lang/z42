@@ -1077,7 +1077,7 @@ fn iface_stub_fn(name: &str) -> crate::metadata::Function {
     crate::metadata::Function::new(crate::zpkg::ir::Function {
         name: name.to_string(),
         param_count: 1,
-        ret_type: "string".to_string(),
+        ret_type: "string".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: crate::zpkg::ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -1157,7 +1157,7 @@ fn stub_fn(name: &str, is_static: bool) -> crate::metadata::Function {
     crate::metadata::Function::new(crate::zpkg::ir::Function {
         name: name.to_string(),
         param_count: if is_static { 0 } else { 1 },
-        ret_type: "void".to_string(),
+        ret_type: "void".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: crate::zpkg::ir::ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),

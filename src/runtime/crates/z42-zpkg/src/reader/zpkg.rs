@@ -204,17 +204,18 @@ pub(super) fn read_mods_section(
     let mut result = Vec::with_capacity(module_count);
     let mut sigs = PackedSignatures::new(signature_section)?;
     let mut signatures = Vec::new();
+    let mut shared_pool = SharedStrPool::new(pool.len());
 
     for _ in 0..module_count {
         let member = PackedMember::read(&mut cursor)?;
         let namespace = pool_str_owned(pool, member.namespace_index)?;
-        sigs.read_member(pool, member.function_count, &mut signatures)?;
+        sigs.read_member(pool, &mut shared_pool, member.function_count, &mut signatures)?;
 
         let classes = if member.types.is_empty() { Vec::new() } else { read_type(member.types, pool)? };
-        let id_map = IdMap::for_v1(pool, &signatures, &classes);
+        let mut id_map = IdMap::for_v1(pool, &signatures, &classes);
         let mut local_strings = LocalStringPool::default();
-        let bodies = read_func(member.functions, pool, &id_map, &mut local_strings)?;
-        let debug = if member.debug.is_empty() { Vec::new() } else { read_dbug(member.debug, pool)? };
+        let bodies = read_func(member.functions, pool, &mut shared_pool, &mut id_map, &mut local_strings)?;
+        let debug = if member.debug.is_empty() { Vec::new() } else { read_dbug(member.debug, pool, &mut shared_pool)? };
         let registers = if member.registers.is_empty() { Vec::new() } else { read_regt(member.registers)? };
         let mut debug = debug.into_iter();
         let mut registers = registers.into_iter();

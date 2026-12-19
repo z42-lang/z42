@@ -73,8 +73,10 @@ impl MethodCandidate<'_> {
                 let Some(function) = function else { return false };
                 let start = usize::from(!function.is_static);
                 let Some(tags) = function.param_types().get(start..function.param_count) else { return false };
+                let tags: Vec<String> = tags.iter().map(|s| (**s).to_owned()).collect();
+                let shadowed: Vec<String> = function.type_params().iter().map(|s| (**s).to_owned()).collect();
                 let subst = scopes.for_method(qualified).or_else(|| scopes.leaf());
-                matches(tags, subst, function.type_params())
+                matches(&tags, subst, &shadowed)
             }),
             Self::Interface { declaration, row, .. } => {
                 let sig = &declaration.iface_methods()[*row];
@@ -244,17 +246,17 @@ fn build_param_infos_ex(
             let param_types = f.param_types();
             let sigs_names = f.param_names();
             let use_debug_names = sigs_names.len() != f.param_count
-                || sigs_names.iter().all(String::is_empty);
+                || sigs_names.iter().all(|s| s.is_empty());
             let debug_names = use_debug_names.then(|| debug_parameter_names(f));
             let param_defaults = f.param_defaults();
             let mut params = Vec::new();
             for i in start..f.param_count {
-                let tag = param_types.get(i).map(|s| s.as_str()).unwrap_or("?");
+                let tag = param_types.get(i).map(|s| &**s).unwrap_or("?");
                 let pos = (i - start) as i64;   // logical position (0-based, excludes `this`)
                 // Keep the logical position as the fallback name.
                 let name = match &debug_names {
                     Some(names) => names.get(i).copied(),
-                    None => sigs_names.get(i).map(String::as_str),
+                    None => sigs_names.get(i).map(|s| &**s),
                 };
                 let name = name.filter(|name| !name.is_empty())
                     .map_or_else(|| format!("arg{pos}"), str::to_owned);
@@ -403,8 +405,9 @@ fn materialize_function(
     // the user-facing `MethodInfo.Name` (dispatch still uses `qualified`).
     let simple = simple.split('$').next().unwrap_or(simple);
     let type_param_names = function.map_or(&[][..], |f| f.type_params());
+    let shadowed: Vec<String> = type_param_names.iter().map(|s| (**s).to_owned()).collect();
     let receiverless = matches!(owner, MethodOwner::FreeFunction(..));
-    let signature = SignatureScope::new(ctx, owner.assembly(), subst, type_param_names);
+    let signature = SignatureScope::new(ctx, owner.assembly(), subst, &shadowed);
     let (params, is_static, ret_tag, visibility, method_flags, sig_found) =
         build_param_infos_ex(ctx, function, receiverless, &signature)?;
     let declaring_type = subst.filter(|scope| scope.applies_to(qualified))
@@ -444,7 +447,7 @@ fn materialize_function(
     let is_generic_method = !type_param_names.is_empty();
     let tp_name_values: Vec<Value> = type_param_names
         .iter()
-        .map(|n| Value::Str(n.clone().into()))
+        .map(|n| Value::Str((&**n).into()))
         .collect();
     let tp_names_arr = ctx.heap().alloc_array(tp_name_values);
     let params_arr = ctx.heap().alloc_array(params);
@@ -596,7 +599,7 @@ fn debug_parameter_names(f: &Function) -> Vec<&str> {
     let mut names = vec![""; f.param_count];
     for local in f.local_vars() {
         if let Some(name) = names.get_mut(local.reg as usize) {
-            *name = local.name.as_str();
+            *name = &*local.name;
         }
     }
     names

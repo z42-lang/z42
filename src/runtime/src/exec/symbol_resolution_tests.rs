@@ -17,7 +17,7 @@ fn f(param_count: usize, min_arg: u16, params_from: u8, method_flags: u8) -> Fun
     Function::new(crate::zpkg::ir::Function {
         name: "T.M".to_string(),
         param_count,
-        ret_type: "void".to_string(),
+        ret_type: "void".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),

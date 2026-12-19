@@ -31,63 +31,75 @@ fn classes_for_test(names: &[&str]) -> Vec<ClassDesc> {
 #[test]
 fn local_token_uses_local_funcs_table() {
     let pool = pool_for_test();
+    let mut shared_pool = SharedStrPool::new(pool.len());
     let sigs = sigs_for_test(&["Demo.Main", "Demo.Helper"]);
     let classes = classes_for_test(&["Demo.Foo"]);
-    let id_map = IdMap::for_v1(&pool, &sigs, &classes);
+    let mut id_map = IdMap::for_v1(&pool, &sigs, &classes);
 
     // token < IMPORT_BASE → local index.
-    assert_eq!(id_map.resolve_method(0).unwrap(), "Demo.Main");
-    assert_eq!(id_map.resolve_method(1).unwrap(), "Demo.Helper");
+    let first = id_map.resolve_method(0, &mut shared_pool).unwrap();
+    let first_again = id_map.resolve_method(0, &mut shared_pool).unwrap();
+    assert_eq!(&*first, "Demo.Main");
+    assert!(std::sync::Arc::ptr_eq(&first, &first_again));
+    assert_eq!(&*id_map.resolve_method(1, &mut shared_pool).unwrap(), "Demo.Helper");
 }
 
 #[test]
 fn import_token_uses_pool() {
     let pool = pool_for_test();
+    let mut shared_pool = SharedStrPool::new(pool.len());
     let sigs = sigs_for_test(&["Demo.Main"]);
-    let id_map = IdMap::for_v1(&pool, &sigs, &[]);
+    let mut id_map = IdMap::for_v1(&pool, &sigs, &[]);
 
     // token >= IMPORT_BASE → pool[token - IMPORT_BASE].
-    assert_eq!(id_map.resolve_method(IMPORT_BASE_TOKEN + 1).unwrap(), "Std.IO.Print");
-    assert_eq!(id_map.resolve_method(IMPORT_BASE_TOKEN + 2).unwrap(), "Std.Math.Abs");
+    let io_print = id_map.resolve_method(IMPORT_BASE_TOKEN + 1, &mut shared_pool).unwrap();
+    let io_print_again = id_map.resolve_method(IMPORT_BASE_TOKEN + 1, &mut shared_pool).unwrap();
+    assert_eq!(&*io_print, "Std.IO.Print");
+    assert!(std::sync::Arc::ptr_eq(&io_print, &io_print_again));
+    assert_eq!(&*id_map.resolve_method(IMPORT_BASE_TOKEN + 2, &mut shared_pool).unwrap(), "Std.Math.Abs");
 }
 
 #[test]
 fn local_class_token_uses_local_classes_table() {
     let pool = pool_for_test();
+    let mut shared_pool = SharedStrPool::new(pool.len());
     let classes = classes_for_test(&["Demo.Foo", "Demo.Bar"]);
-    let id_map = IdMap::for_v1(&pool, &[], &classes);
+    let mut id_map = IdMap::for_v1(&pool, &[], &classes);
 
-    assert_eq!(id_map.resolve_type(0).unwrap(), "Demo.Foo");
-    assert_eq!(id_map.resolve_type(1).unwrap(), "Demo.Bar");
+    assert_eq!(&*id_map.resolve_type(0, &mut shared_pool).unwrap(), "Demo.Foo");
+    assert_eq!(&*id_map.resolve_type(1, &mut shared_pool).unwrap(), "Demo.Bar");
 }
 
 #[test]
 fn unresolved_token_returns_diagnostic_placeholder() {
     let pool = pool_for_test();
-    let id_map = IdMap::for_v1(&pool, &[], &[]);
+    let mut shared_pool = SharedStrPool::new(pool.len());
+    let mut id_map = IdMap::for_v1(&pool, &[], &[]);
 
     // UNRESOLVED is encoded as 0xFFFF_FFFF, separately handled (not a pool idx).
-    assert_eq!(id_map.resolve_method(UNRESOLVED_TOKEN).unwrap(), "<unresolved>");
-    assert_eq!(id_map.resolve_type(UNRESOLVED_TOKEN).unwrap(), "<unresolved>");
+    assert_eq!(&*id_map.resolve_method(UNRESOLVED_TOKEN, &mut shared_pool).unwrap(), "<unresolved>");
+    assert_eq!(&*id_map.resolve_type(UNRESOLVED_TOKEN, &mut shared_pool).unwrap(), "<unresolved>");
 }
 
 #[test]
 fn local_token_oob_errors() {
     let pool = pool_for_test();
+    let mut shared_pool = SharedStrPool::new(pool.len());
     let sigs = sigs_for_test(&["only_one"]);
-    let id_map = IdMap::for_v1(&pool, &sigs, &[]);
-    assert!(id_map.resolve_method(99).is_err()); // local OOB
+    let mut id_map = IdMap::for_v1(&pool, &sigs, &[]);
+    assert!(id_map.resolve_method(99, &mut shared_pool).is_err()); // local OOB
 }
 
 #[test]
 fn import_token_to_oob_pool_errors() {
     let pool = pool_for_test();
-    let id_map = IdMap::for_v1(&pool, &[], &[]);
+    let mut shared_pool = SharedStrPool::new(pool.len());
+    let mut id_map = IdMap::for_v1(&pool, &[], &[]);
 
     // IMPORT_BASE + huge → pool OOB
     let bad = IMPORT_BASE_TOKEN + 999;
     assert!(bad < UNRESOLVED_TOKEN); // not the UNRESOLVED sentinel
-    assert!(id_map.resolve_method(bad).is_err());
+    assert!(id_map.resolve_method(bad, &mut shared_pool).is_err());
 }
 
 // ── Strict-pin version invariants (freeze-zbc-v1 + freeze-zpkg-v0) ────────────
@@ -385,11 +397,12 @@ fn ordinary_read_failures_are_not_version_mismatches() {
 #[test]
 fn decode_load_method_witness_uses_a_varint_slot() {
     let pool: [&str; 0] = [];
-    let map = IdMap::for_v1(&pool, &[], &[]);
+    let mut shared_pool = SharedStrPool::new(pool.len());
+    let mut map = IdMap::for_v1(&pool, &[], &[]);
     let mut local_strings = LocalStringPool::default();
     // 513 in LEB128 = [0x81, 0x04]
     let bytes = [OP_LOAD_METHOD_WITNESS, 3, 0x81, 0x04, OP_RET];
-    let (instructions, _, target, max_reg) = decode_block(&bytes, 1, false, false, &pool, &map, &mut local_strings).unwrap();
+    let (instructions, _, target, max_reg) = decode_block(&bytes, 1, false, false, &pool, &mut shared_pool, &mut map, &mut local_strings).unwrap();
     assert!(matches!(&instructions[..], [Instruction::LoadMethodWitness { dst: 3, slot: 513 }]));
     assert_eq!(target, crate::ir::BranchTargets::NoBranch);
     assert_eq!(max_reg, 3);
@@ -398,27 +411,29 @@ fn decode_load_method_witness_uses_a_varint_slot() {
 #[test]
 fn decode_method_struct_alloc_uses_a_varint_type_parameter_index() {
     let pool: [&str; 0] = [];
-    let map = IdMap::for_v1(&pool, &[], &[]);
+    let mut shared_pool = SharedStrPool::new(pool.len());
+    let mut map = IdMap::for_v1(&pool, &[], &[]);
     let mut local_strings = LocalStringPool::default();
     // 513 in LEB128 = [0x81, 0x04]
     let bytes = [OP_METHOD_STRUCT_ALLOC, 3, 0x81, 0x04, OP_RET];
-    let (instructions, _, _, max_reg) = decode_block(&bytes, 1, false, false, &pool, &map, &mut local_strings).unwrap();
+    let (instructions, _, _, max_reg) = decode_block(&bytes, 1, false, false, &pool, &mut shared_pool, &mut map, &mut local_strings).unwrap();
     assert!(matches!(&instructions[..], [Instruction::MethodStructAlloc { dst: 3, param_index: 513 }]));
     assert_eq!(max_reg, 3);
-    assert!(decode_block(&bytes[..3], 1, false, false, &pool, &map, &mut local_strings).is_err());
+    assert!(decode_block(&bytes[..3], 1, false, false, &pool, &mut shared_pool, &mut map, &mut local_strings).is_err());
 }
 
 #[test]
 fn decode_struct_copy_dynamic_uses_two_registers_without_a_size() {
     let pool: [&str; 0] = [];
-    let map = IdMap::for_v1(&pool, &[], &[]);
+    let mut shared_pool = SharedStrPool::new(pool.len());
+    let mut map = IdMap::for_v1(&pool, &[], &[]);
     let mut local_strings = LocalStringPool::default();
     // wide_regs=true so src=513 fits in u16: [op, dst_lo, dst_hi, src_lo, src_hi, OP_RET]
     let bytes = [OP_STRUCT_COPY_DYNAMIC, 3, 0, 1, 2, OP_RET];
-    let (instructions, _, _, _) = decode_block(&bytes, 1, true, false, &pool, &map, &mut local_strings).unwrap();
+    let (instructions, _, _, _) = decode_block(&bytes, 1, true, false, &pool, &mut shared_pool, &mut map, &mut local_strings).unwrap();
     assert!(matches!(&instructions[..], [Instruction::StructCopyDynamic { dst: 3, src: 513 }]));
     assert_eq!(instructions[0].written_reg(), None);
-    assert!(decode_block(&bytes[..4], 1, true, false, &pool, &map, &mut local_strings).is_err());
+    assert!(decode_block(&bytes[..4], 1, true, false, &pool, &mut shared_pool, &mut map, &mut local_strings).is_err());
 }
 
 fn zpkg_with_namespace_indices(pool: &[u8], indices: &[u32]) -> Vec<u8> {
@@ -599,7 +614,8 @@ fn block_label_borrows_static_names_below_256_and_owns_above() {
 #[test]
 fn decode_block_remaps_const_str_inline_via_local_string_pool() {
     let pool = ["alpha", "beta", "gamma"];
-    let map = IdMap::for_v1(&pool, &[], &[]);
+    let mut shared_pool = SharedStrPool::new(pool.len());
+    let mut map = IdMap::for_v1(&pool, &[], &[]);
     let mut local_strings = LocalStringPool::default();
     // ConstStr dst=0 idx=2 ("gamma"), ConstStr dst=1 idx=0 ("alpha"), ConstStr dst=2 idx=2 (dedup -> 0), Br label=1
     let bytes = [
@@ -609,7 +625,7 @@ fn decode_block_remaps_const_str_inline_via_local_string_pool() {
         OP_BR, 1,
     ];
 
-    let (instrs, term, target, max_reg) = decode_block(&bytes, 2, false, false, &pool, &map, &mut local_strings).unwrap();
+    let (instrs, term, target, max_reg) = decode_block(&bytes, 2, false, false, &pool, &mut shared_pool, &mut map, &mut local_strings).unwrap();
     assert!(matches!(
         &instrs[..],
         [

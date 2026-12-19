@@ -150,7 +150,7 @@ impl Function {
                     ins,
                     crate::zpkg::ir::Instruction::Builtin(bi)
                         if matches!(
-                            bi.name.as_str(),
+                            &*bi.name,
                             "__async_suspend" | "__await_task" | "__task_wait_single_settled"
                         )
                 )

@@ -12,7 +12,7 @@ fn program(mode: ExecMode, throws: bool) -> LoadedProgram {
     let function = zpkg::ir::Function {
         name: "Demo.Main".into(),
         param_count: 0,
-        ret_type: "long".into(),
+        ret_type: "long".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: mode,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -287,7 +287,7 @@ fn session_cache_shares_definitions_between_programs() {
             functions: vec![ir::Function {
                 name: "Shared.Main".into(),
                 param_count: 0,
-                ret_type: "void".into(),
+                ret_type: "void".into(), param_types: Box::new([]), param_names: Box::new([]),
                 exec_mode: ir::ExecMode::Interp,
                 blocks: vec![ir::BasicBlock {
                     label: "entry".into(),
@@ -436,7 +436,7 @@ fn no_eager_merge_unit_registration_lands_in_func_table() {
             functions: vec![ir::Function {
                 name: "Dep.Work".into(),
                 param_count: 0,
-                ret_type: "void".into(),
+                ret_type: "void".into(), param_types: Box::new([]), param_names: Box::new([]),
                 exec_mode: ir::ExecMode::Interp,
                 blocks: vec![ir::BasicBlock {
                     label: "entry".into(),

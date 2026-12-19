@@ -27,9 +27,9 @@ fn make_func(
         .map(|(i, b)| (b.label.as_ref().to_owned(), i))
         .collect();
     Function::new(crate::zpkg::ir::Function {
-        name: name.to_string(),
+        name: name.into(),
         param_count,
-        ret_type: "int".to_string(),
+        ret_type: "int".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks,
         is_static: true,
@@ -54,7 +54,7 @@ fn make_module(functions: Vec<Function>, types: Vec<Arc<TypeDesc>>) -> Module {
         .collect();
     Module::new(
         crate::zpkg::image::ModuleData {
-            name: "direct_call_parity".to_string(),
+            name: "direct_call_parity".into(),
             string_pool: Vec::new(),
             classes: Vec::new(),
             func_index,
@@ -67,7 +67,7 @@ fn make_module(functions: Vec<Function>, types: Vec<Arc<TypeDesc>>) -> Module {
 fn call_insn(dst: u32, func: &str, args: &[u32]) -> Instruction {
     Instruction::Call(Box::new(CallInsn {
         dst,
-        func: func.to_string(),
+        func: func.into(),
         args: args.to_vec().into_boxed_slice(),
         method_type_args: Box::default(),
     }))
@@ -375,7 +375,7 @@ fn direct_call_ic_arena_dirty_callee_truncates_struct_arena() {
                 Instruction::ObjNew(Box::new(ObjNewInsn {
                     dst: 0,
                     class_name: "Direct.Pair".into(),
-                    ctor_name: String::new(),
+                    ctor_name: "".into(),
                     args: Box::default(),
                     type_args: Box::default(),
                     stack_alloc: false,

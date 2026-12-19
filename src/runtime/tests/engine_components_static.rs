@@ -38,7 +38,7 @@ fn jit_mode_registers_both_engines_without_eager_compilation() {
 }
 fn demo_function(throws: bool) -> z42::metadata::Function {
     z42::metadata::Function::new(zpkg::ir::Function {
-        name: "Demo.Main".into(), param_count: 0, ret_type: "long".into(), exec_mode: ExecMode::Jit,
+        name: "Demo.Main".into(), param_count: 0, ret_type: "long".into(), param_types: Box::new([]), param_names: Box::new([]), exec_mode: ExecMode::Jit,
         blocks: vec![BasicBlock { label: "entry".into(), instructions: vec![Instruction::ConstI64 { dst: 0, val: 42 }],
             terminator: if throws { Terminator::Throw { reg: 0 } } else { Terminator::Ret { reg: Some(0) } } }],
         is_static: true, visibility: 0, method_flags: 0, min_arg: 0, params_from: 0xff, max_reg: 0,

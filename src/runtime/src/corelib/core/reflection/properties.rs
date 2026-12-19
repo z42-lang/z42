@@ -147,7 +147,8 @@ fn accumulate_property(
             }
             None => ("?".to_string(), false),
         };
-        let p = upsert_prop(props, declaring, prop_name, index_types);
+        let index_types: Vec<String> = index_types.iter().map(|s| (**s).to_owned()).collect();
+        let p = upsert_prop(props, declaring, prop_name, &index_types);
         p.getter = Some(declaration);
         p.getter_type = Some(ty);
         p.getter_public_instance = public_instance;
@@ -163,12 +164,13 @@ fn accumulate_property(
                 if logical == 0 || (logical != 1 && prop_name != "Item") {
                     return; // set_X without exactly one value param — a regular method
                 }
-                let ty = f.param_types().get(f.param_count - 1).cloned().unwrap_or_else(|| "?".to_string());
+                let ty = f.param_types().get(f.param_count - 1).map_or_else(|| "?".to_string(), |s| (**s).to_owned());
                 (ty, !f.is_static && f.visibility == 0)
             }
             None => ("?".to_string(), false),
         };
-        let p = upsert_prop(props, declaring, prop_name, index_types);
+        let index_types: Vec<String> = index_types.iter().map(|s| (**s).to_owned()).collect();
+        let p = upsert_prop(props, declaring, prop_name, &index_types);
         p.setter = Some(declaration);
         p.setter_type = Some(ty);
         p.setter_public_instance = public_instance;

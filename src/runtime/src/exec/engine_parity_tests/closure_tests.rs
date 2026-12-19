@@ -17,9 +17,9 @@ use std::sync::Arc;
 
 fn func(name: &str, instructions: Vec<Instruction>) -> Function {
     Function::new(crate::zpkg::ir::Function {
-        name: name.to_string(),
+        name: name.into(),
         param_count: 0,
-        ret_type: "void".to_string(),
+        ret_type: "void".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -46,7 +46,7 @@ fn main_calling_lib_f_three_times() -> Function {
     func(
         "App.Main",
         vec![
-            Instruction::LoadFn(Box::new(LoadFnInsn { dst: 0, func: "Lib.F".to_string() })),
+            Instruction::LoadFn(Box::new(LoadFnInsn { dst: 0, func: "Lib.F".into() })),
             call(),
             call(),
             call(),
@@ -58,7 +58,7 @@ fn module_of(functions: Vec<Function>) -> Module {
     let func_index = functions.iter().enumerate().map(|(i, f)| (f.name.clone(), i)).collect();
     Module::new(
         crate::zpkg::image::ModuleData {
-            name: "App".to_string(),
+            name: "App".into(),
             string_pool: Vec::new(),
             classes: Vec::new(),
             func_index,
@@ -133,7 +133,7 @@ fn undefined_target_throws_from_the_load_fn_helper() {
         "App.Main",
         vec![Instruction::LoadFn(Box::new(LoadFnInsn {
             dst: 0,
-            func: "Nowhere.F".to_string(),
+            func: "Nowhere.F".into(),
         }))],
     );
     let vm = VmContext::with_module(module_of(vec![main]));

@@ -66,7 +66,7 @@ fn class(name: &str, id: u32, fields: &[(&str, F)]) -> Arc<TypeDesc> {
     Arc::new(TypeDesc {
         class_flags: 0,
         visibility: 0,
-        name: name.to_string(),
+        name: name.into(),
         base_name: None,
         fields: Vec::new(),
         field_index,
@@ -87,9 +87,9 @@ fn new_obj(vm: &VmContext, td: &Arc<TypeDesc>, n: usize) -> Value {
 fn func(name: &str, params: usize, regs: &[IrType], blocks: Vec<BasicBlock>) -> Function {
     let block_index = blocks.iter().enumerate().map(|(i, b)| (b.label.as_ref().to_owned(), i)).collect();
     Function::new(crate::zpkg::ir::Function {
-        name: name.to_string(),
+        name: name.into(),
         param_count: params,
-        ret_type: "i64".to_string(),
+        ret_type: "i64".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks,
         is_static: true,
@@ -116,17 +116,17 @@ fn br(l: &str) -> Terminator {
     Terminator::Br { label: l.to_owned().into() }
 }
 fn get(dst: u32, obj: u32, f: &str) -> Instruction {
-    Instruction::FieldGet(Box::new(FieldGetInsn { dst, obj, field_name: f.to_string() }))
+    Instruction::FieldGet(Box::new(FieldGetInsn { dst, obj, field_name: f.into() }))
 }
 fn set(obj: u32, f: &str, val: u32) -> Instruction {
-    Instruction::FieldSet(Box::new(FieldSetInsn { obj, field_name: f.to_string(), val }))
+    Instruction::FieldSet(Box::new(FieldSetInsn { obj, field_name: f.into(), val }))
 }
 
 fn module(functions: Vec<Function>) -> Module {
     let func_index = functions.iter().enumerate().map(|(i, f)| (f.name.clone(), i)).collect();
     Module::new(
         crate::zpkg::image::ModuleData {
-            name: "T".to_string(),
+            name: "T".into(),
             string_pool: Vec::new(),
             classes: Vec::new(),
             func_index,
@@ -396,7 +396,7 @@ fn direct_ref_and_str_field_getters_go_native_once_warm() {
                     "entry",
                     vec![Instruction::Call(Box::new(CallInsn {
                         dst: 1,
-                        func: format!("T.Read{name}"),
+                        func: format!("T.Read{name}").into(),
                         args: Box::new([0]),
                         method_type_args: Box::new([]),
                     }))],

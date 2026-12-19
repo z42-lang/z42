@@ -39,7 +39,8 @@ fn parameter_metadata_signature(annotated: bool) -> FuncSig {
             }
         }
     }
-    read_sigs(&bytes, &pool).unwrap().pop().unwrap()
+    let mut shared_pool = SharedStrPool::new(pool.len());
+    read_sigs(&bytes, &pool, &mut shared_pool).unwrap().pop().unwrap()
 }
 
 #[test]

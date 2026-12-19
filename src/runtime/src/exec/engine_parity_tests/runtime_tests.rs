@@ -24,9 +24,9 @@ use z42_jit::test_hooks::helpers::TestFrame;
 
 fn func(name: &str, instructions: Vec<Instruction>, terminator: Terminator) -> Function {
     Function::new(crate::zpkg::ir::Function {
-        name: name.to_string(),
+        name: name.into(),
         param_count: 0,
-        ret_type: "void".to_string(),
+        ret_type: "void".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks: vec![BasicBlock { label: "entry".into(), instructions, terminator }],
         is_static: false,
@@ -59,7 +59,7 @@ fn calls(name: &str, callee: &str) -> Function {
         name,
         vec![Instruction::Call(Box::new(CallInsn {
             dst: 0,
-            func: callee.to_string(),
+            func: callee.into(),
             args: Vec::new().into_boxed_slice(),
             method_type_args: Box::default(),
         }))],
@@ -71,7 +71,7 @@ fn module_of(functions: Vec<Function>) -> Module {
     let func_index = functions.iter().enumerate().map(|(i, f)| (f.name.clone(), i)).collect();
     Module::new(
         crate::zpkg::image::ModuleData {
-            name: "M".to_string(),
+            name: "M".into(),
             string_pool: Vec::new(),
             classes: Vec::new(),
             func_index,
@@ -652,9 +652,9 @@ fn jit_suspend_without_an_activation_discards_the_unowned_chain() {
 #[cfg(feature = "interp")]
 fn add_consts_fn(name: &str, a: i64, b: i64) -> Function {
     Function::new(crate::zpkg::ir::Function {
-        name: name.to_string(),
+        name: name.into(),
         param_count: 0,
-        ret_type: "long".to_string(),
+        ret_type: "long".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -755,9 +755,9 @@ fn active_interp_frame_defers_plan_reclaim_until_frame_pops() {
 #[test]
 fn async_function_keeps_baseline_plan_after_jit_compile() {
     let async_fn = Function::new(crate::zpkg::ir::Function {
-        name: "async_keep".to_string(),
+        name: "async_keep".into(),
         param_count: 0,
-        ret_type: "long".to_string(),
+        ret_type: "long".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks: vec![
             BasicBlock {

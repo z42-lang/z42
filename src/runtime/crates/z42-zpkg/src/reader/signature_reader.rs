@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::Arc;
 
 #[derive(Default)]
 pub(super) struct FuncSig {
@@ -19,15 +20,15 @@ pub(super) struct FuncSig {
     pub(super) params_from: u8,
     /// 1.25 add-param-metadata: per-param source name (this-slot = "this") →
     /// ParameterInfo.Name (authoritative). Length == param_count.
-    pub(super) param_names: Vec<String>,
+    pub(super) param_names: Vec<Arc<str>>,
     /// 1.25 add-param-metadata: per-param default value (kind, i64-payload, str-payload)
     /// → ParameterInfo.DefaultValue. kind 0=none/1=null/2=i64/3=f64bits/4=bool/5=str.
     pub(super) param_defaults: Vec<(u8, i64, String)>,
     /// 1.3 split-debug-symbols: per-parameter type names for trace signature
     /// decoration. Length always equals `param_count` (writer pads unknowns
     /// with "?"). Empty Vec when param_count == 0.
-    pub(super) param_types: Vec<String>,
-    pub(super) type_params: Vec<String>,
+    pub(super) param_types: Vec<Arc<str>>,
+    pub(super) type_params: Vec<Arc<str>>,
     pub(super) type_param_constraints: Vec<ConstraintBundle>,
     /// C3b add-attribute-reflection-methods: user attributes on this function.
     pub(super) custom_attributes: Box<[crate::ir::AttributeRef]>,
@@ -37,12 +38,16 @@ pub(super) struct FuncSig {
     pub(super) param_attributes: Vec<Box<[crate::ir::AttributeRef]>>,
 }
 
-pub(super) fn read_sigs(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<FuncSig>> {
+pub(super) fn read_sigs(
+    sec: &[u8],
+    pool: &[impl AsRef<str>],
+    shared_pool: &mut SharedStrPool,
+) -> Result<Vec<FuncSig>> {
     let mut cursor = Cursor::new(sec);
     let count = cursor.read_u32()? as usize;
     let mut signatures = Vec::with_capacity(count);
     for _ in 0..count {
-        read_signature(&mut cursor, pool, &mut signatures)?;
+        read_signature(&mut cursor, pool, shared_pool, &mut signatures)?;
     }
     Ok(signatures)
 }
@@ -63,6 +68,7 @@ impl<'a> PackedSignatures<'a> {
     pub(super) fn read_member(
         &mut self,
         pool: &[impl AsRef<str>],
+        shared_pool: &mut SharedStrPool,
         count: usize,
         signatures: &mut Vec<FuncSig>,
     ) -> Result<()> {
@@ -70,7 +76,7 @@ impl<'a> PackedSignatures<'a> {
             bail!("MODS function count exceeds SIGS");
         }
         for _ in 0..count {
-            read_signature(&mut self.cursor, pool, signatures)?;
+            read_signature(&mut self.cursor, pool, shared_pool, signatures)?;
         }
         self.remaining -= count;
         Ok(())
@@ -105,7 +111,10 @@ fn read_sig_attr_refs(
 }
 
 fn read_signature(
-    cursor: &mut Cursor<'_>, pool: &[impl AsRef<str>], signatures: &mut Vec<FuncSig>,
+    cursor: &mut Cursor<'_>,
+    pool: &[impl AsRef<str>],
+    shared_pool: &mut SharedStrPool,
+    signatures: &mut Vec<FuncSig>,
 ) -> Result<()> {
     let flags = cursor.read_u8()?;
     let is_static = (flags & 1) != 0;
@@ -141,9 +150,9 @@ fn read_signature(
     let mut param_defaults = Vec::new();
     for index in 0..param_count {
         let type_index = cursor.read_varint()?;
-        param_types.push(cursor.pool_str(pool, type_index)?.to_owned());
+        param_types.push(shared_pool.get(pool, type_index)?);
         let name_index = cursor.read_varint()?;
-        param_names.push(cursor.pool_str(pool, name_index)?.to_owned());
+        param_names.push(shared_pool.get(pool, name_index)?);
         if has_opt_or_params {
             let kind = cursor.read_u8()?;
             if param_defaults.is_empty() {
@@ -170,7 +179,7 @@ fn read_signature(
         let mut tcs = Vec::with_capacity(type_param_count);
         for _ in 0..type_param_count {
             let index = cursor.read_varint()?;
-            tps.push(cursor.pool_str(pool, index)?.to_owned());
+            tps.push(shared_pool.get(pool, index)?);
             tcs.push(read_constraint_bundle(cursor, pool)?);
         }
         (tps, tcs)

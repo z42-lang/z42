@@ -24,9 +24,9 @@ fn func(
     terminator: Terminator,
 ) -> Function {
     Function::new(crate::zpkg::ir::Function {
-        name: name.to_string(),
+        name: name.into(),
         param_count: params,
-        ret_type: "object".to_string(),
+        ret_type: "object".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock { label: "entry".into(), instructions, terminator }],
         is_static: true,
@@ -51,7 +51,7 @@ fn wrapper(name: &str, builtin: &str, params: usize, void: bool) -> Function {
         params,
         vec![Instruction::Builtin(Box::new(BuiltinInsn {
             dst,
-            name: builtin.to_string(),
+            name: builtin.into(),
             args: (0..params as u32).collect(),
         }))],
         Terminator::Ret { reg: (!void).then_some(dst) },
@@ -66,7 +66,7 @@ fn chain(name: &str, target: &str, params: usize) -> Function {
         params,
         vec![Instruction::Call(Box::new(CallInsn {
             dst,
-            func: target.to_string(),
+            func: target.into(),
             args: (0..params as u32).collect(),
             method_type_args: Box::default(),
         }))],
@@ -84,7 +84,7 @@ fn caller(name: &str, callee: &str, args: &[i64]) -> Function {
         .collect();
     ins.push(Instruction::Call(Box::new(CallInsn {
         dst: n,
-        func: callee.to_string(),
+        func: callee.into(),
         args: (0..n).collect(),
         method_type_args: Box::default(),
     })));

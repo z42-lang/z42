@@ -90,8 +90,9 @@ pub(super) fn assemble_function(
         ..FuncSig::default()
     });
     let max_reg = body.max_written_reg.max(signature.param_count.saturating_sub(1) as u32) + 1;
+    let param_types = signature.param_types.into_boxed_slice();
+    let param_names = signature.param_names.into_boxed_slice();
     let cold = crate::ir::FunctionCold {
-        param_types: signature.param_types.into_boxed_slice(),
         exception_table: body.exception_table.into_boxed_slice(),
         line_table: debug.line_table.into_boxed_slice(),
         local_vars: debug.local_vars.into_boxed_slice(),
@@ -99,18 +100,15 @@ pub(super) fn assemble_function(
         type_param_constraints: signature.type_param_constraints.into_boxed_slice(),
         custom_attributes: signature.custom_attributes,
         param_attributes: signature.param_attributes.into_boxed_slice(),
-        param_names: signature.param_names.into_boxed_slice(),
         param_defaults: signature.param_defaults.into_boxed_slice(),
     };
-    let cold = if cold.param_types.is_empty()
-        && cold.exception_table.is_empty()
+    let cold = if cold.exception_table.is_empty()
         && cold.line_table.is_empty()
         && cold.local_vars.is_empty()
         && cold.type_params.is_empty()
         && cold.type_param_constraints.is_empty()
         && cold.custom_attributes.is_empty()
         && cold.param_attributes.iter().all(|p| p.is_empty())
-        && cold.param_names.is_empty()
         && cold.param_defaults.is_empty()
     {
         None
@@ -121,6 +119,8 @@ pub(super) fn assemble_function(
         name: signature.name,
         param_count: signature.param_count,
         ret_type: signature.ret_type,
+        param_types,
+        param_names,
         exec_mode: signature.exec_mode,
         blocks: body.blocks,
         is_static: signature.is_static,
@@ -152,6 +152,8 @@ pub(super) struct IdMap<'a, P> {
     pool: &'a [P],
     local_funcs: &'a [FuncSig],
     local_classes: &'a [ClassDesc],
+    local_func_arcs: Vec<Option<std::sync::Arc<str>>>,
+    local_class_arcs: Vec<Option<std::sync::Arc<str>>>,
 }
 
 impl<'a, P: AsRef<str>> IdMap<'a, P> {
@@ -161,44 +163,77 @@ impl<'a, P: AsRef<str>> IdMap<'a, P> {
         local_funcs: &'a [FuncSig],
         local_classes: &'a [ClassDesc],
     ) -> Self {
-        Self { pool, local_funcs, local_classes }
+        Self {
+            pool,
+            local_funcs,
+            local_classes,
+            local_func_arcs: vec![None; local_funcs.len()],
+            local_class_arcs: vec![None; local_classes.len()],
+        }
     }
 
     #[inline]
-    pub(super) fn resolve_method(&self, token: u32) -> Result<String> {
+    pub(super) fn resolve_method(
+        &mut self,
+        token: u32,
+        shared_pool: &mut SharedStrPool,
+    ) -> Result<std::sync::Arc<str>> {
         if token == UNRESOLVED_TOKEN {
-            return Ok("<unresolved>".to_owned());
+            return Ok(shared_pool.unresolved());
         }
         if token >= IMPORT_BASE_TOKEN {
-            return pool_str_owned(self.pool, token - IMPORT_BASE_TOKEN);
+            return shared_pool.get(self.pool, token - IMPORT_BASE_TOKEN);
         }
-        self.local_funcs.get(token as usize)
-            .map(|sig| sig.name.clone())
-            .ok_or_else(|| anyhow::anyhow!(
+        let i = token as usize;
+        let Some(slot) = self.local_func_arcs.get_mut(i) else {
+            bail!(
                 "zbc 1.0 method token {} out of range (local_funcs len {})",
-                token, self.local_funcs.len()))
+                token,
+                self.local_funcs.len()
+            );
+        };
+        if let Some(s) = slot {
+            return Ok(std::sync::Arc::clone(s));
+        }
+        let s: std::sync::Arc<str> = std::sync::Arc::from(self.local_funcs[i].name.as_str());
+        *slot = Some(std::sync::Arc::clone(&s));
+        Ok(s)
     }
 
     #[inline]
-    pub(super) fn resolve_type(&self, token: u32) -> Result<String> {
+    pub(super) fn resolve_type(
+        &mut self,
+        token: u32,
+        shared_pool: &mut SharedStrPool,
+    ) -> Result<std::sync::Arc<str>> {
         if token == UNRESOLVED_TOKEN {
-            return Ok("<unresolved>".to_owned());
+            return Ok(shared_pool.unresolved());
         }
         if token >= IMPORT_BASE_TOKEN {
-            return pool_str_owned(self.pool, token - IMPORT_BASE_TOKEN);
+            return shared_pool.get(self.pool, token - IMPORT_BASE_TOKEN);
         }
-        self.local_classes.get(token as usize)
-            .map(|cls| cls.name.clone())
-            .ok_or_else(|| anyhow::anyhow!(
+        let i = token as usize;
+        let Some(slot) = self.local_class_arcs.get_mut(i) else {
+            bail!(
                 "zbc 1.0 type token {} out of range (local_classes len {})",
-                token, self.local_classes.len()))
+                token,
+                self.local_classes.len()
+            );
+        };
+        if let Some(s) = slot {
+            return Ok(std::sync::Arc::clone(s));
+        }
+        let s: std::sync::Arc<str> = std::sync::Arc::from(self.local_classes[i].name.as_str());
+        *slot = Some(std::sync::Arc::clone(&s));
+        Ok(s)
     }
 }
 
 pub(super) fn read_func(
     sec: &[u8],
     pool: &[impl AsRef<str>],
-    id_map: &IdMap<'_, impl AsRef<str>>,
+    shared_pool: &mut SharedStrPool,
+    id_map: &mut IdMap<'_, impl AsRef<str>>,
     local_strings: &mut LocalStringPool,
 ) -> Result<Vec<FuncBody>> {
     let mut c = Cursor::new(sec);
@@ -254,7 +289,7 @@ pub(super) fn read_func(
                 bail!("invalid block length range {start}..{end} (instr_len {instr_len})");
             }
             let (instrs, term, target, blk_max_reg) =
-                decode_block(&instr_bytes[start..end], block_count, wide_regs, wide_blocks, pool, id_map, local_strings)?;
+                decode_block(&instr_bytes[start..end], block_count, wide_regs, wide_blocks, pool, shared_pool, id_map, local_strings)?;
             if blk_max_reg > max_written_reg {
                 max_written_reg = blk_max_reg;
             }
@@ -305,7 +340,11 @@ pub(super) fn block_label(idx: usize) -> Cow<'static, str> {
 
 // ── DBUG section (delta-encoded source locations and local variables) ───────
 
-pub(super) fn read_dbug(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<DebugFuncEntry>> {
+pub(super) fn read_dbug(
+    sec: &[u8],
+    pool: &[impl AsRef<str>],
+    shared_pool: &mut SharedStrPool,
+) -> Result<Vec<DebugFuncEntry>> {
     let mut c = Cursor::new(sec);
     let func_count = c.read_u32()? as usize;
     let mut result = Vec::with_capacity(func_count.min(c.remaining() / 2));
@@ -317,7 +356,7 @@ pub(super) fn read_dbug(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<Debu
         let mut instr = 0u32;
         let mut line = 0u32;
         let mut column = 0u32;
-        let mut file = None;
+        let mut file: Option<std::sync::Arc<str>> = None;
         for _ in 0..line_count {
             block = block.wrapping_add_signed(c.read_svarint32()?);
             instr = instr.wrapping_add_signed(c.read_svarint32()?);
@@ -325,7 +364,7 @@ pub(super) fn read_dbug(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<Debu
             column = column.wrapping_add_signed(c.read_svarint32()?);
             if c.read_u8()? != 0 {
                 let id = c.read_varint()?;
-                file = if id == 0 { None } else { Some(pool_str_owned(pool, id - 1)?) };
+                file = if id == 0 { None } else { Some(shared_pool.get(pool, id - 1)?) };
             }
             line_table.push(crate::debug::LineEntry {
                 block, instr, line, file: file.clone(), column,
@@ -335,7 +374,7 @@ pub(super) fn read_dbug(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<Debu
         let var_count = c.read_varint()? as usize;
         let mut local_vars = Vec::with_capacity(var_count.min(c.remaining() / 2));
         for _ in 0..var_count {
-            let name = pool_str_owned(pool, c.read_varint()?)?;
+            let name = shared_pool.get(pool, c.read_varint()?)?;
             let reg = u16::try_from(c.read_varint()?)?;
             local_vars.push(crate::debug::LocalVar { name, reg });
         }

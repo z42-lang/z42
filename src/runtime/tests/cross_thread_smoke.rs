@@ -347,7 +347,7 @@ fn make_void_action_module(fn_name: &str) -> Module {
     let func = Function::new(z42_zpkg::ir::Function {
         name: fn_name.to_string(),
         param_count: 0,
-        ret_type: "void".into(),
+        ret_type: "void".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),

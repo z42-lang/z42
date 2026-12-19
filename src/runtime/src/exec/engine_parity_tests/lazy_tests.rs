@@ -13,9 +13,9 @@ use crate::zpkg::ir::{BasicBlock, CallInsn, Instruction, Terminator};
 /// interp-only opcode → `jit_unsupported_reason` is `None`).
 fn empty_fn(name: &str) -> Function {
     Function::new(crate::zpkg::ir::Function {
-        name: name.to_string(),
+        name: name.into(),
         param_count: 0,
-        ret_type: "void".to_string(),
+        ret_type: "void".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -49,7 +49,7 @@ fn caller_of(name: &str, callee: &str) -> Function {
     let mut f = empty_fn(name);
     f.blocks[0].instructions = vec![Instruction::Call(Box::new(CallInsn {
         dst: 0,
-        func: callee.to_string(),
+        func: callee.into(),
         args: Vec::new().into_boxed_slice(),
         method_type_args: Box::default(),
     }))];
@@ -60,7 +60,7 @@ fn module_of(name: &str, functions: Vec<Function>) -> Module {
     let func_index = functions.iter().enumerate().map(|(i, f)| (f.name.clone(), i)).collect();
     Module::new(
         crate::zpkg::image::ModuleData {
-            name: name.to_string(),
+            name: name.into(),
             string_pool: Vec::new(),
             classes: Vec::new(),
             func_index,

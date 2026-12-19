@@ -15,10 +15,6 @@ use std::sync::Arc;
 /// tables.
 #[derive(Debug, Default, Clone)]
 pub struct FunctionCold {
-    /// 1.3 split-debug-symbols: per-parameter type names for stack-trace
-    /// signature decoration. Length always equals `param_count` (zbc writer
-    /// pads unknowns with "?"). Empty when param_count == 0.
-    pub param_types: Box<[String]>,
     /// Exception handler ranges. Populated only when the function body
     /// contains `try` / `catch` / `finally`.
     pub exception_table: Box<[ExceptionEntry]>,
@@ -29,7 +25,7 @@ pub struct FunctionCold {
     /// Populated only with debug symbols.
     pub local_vars: Box<[LocalVar]>,
     /// Generic type parameter names: ["T"], ["K", "V"]. Empty for non-generic functions.
-    pub type_params: Box<[String]>,
+    pub type_params: Box<[Arc<str>]>,
     /// L3-G3a: constraint bundle per type parameter (aligned by index with `type_params`).
     pub type_param_constraints: Box<[ConstraintBundle]>,
     /// C3b add-attribute-reflection-methods: user attributes applied to this
@@ -40,10 +36,6 @@ pub struct FunctionCold {
     /// attributes, aligned by index with the SIGS parameter array, including
     /// the implicit `this` slot. Empty if no parameter has attributes.
     pub param_attributes: Box<[Box<[AttributeRef]>]>,
-    /// add-param-metadata (unify P1-d): per-param source name (SIGS
-    /// `name_str_idx`), aligned by index with the SIGS parameter array (this-slot
-    /// = "this"). Backs `ParameterInfo.Name` (authoritative over DBUG guess).
-    pub param_names: Box<[String]>,
     /// add-param-metadata (unify P1-d): per-param default value `(kind, i64, str)`
     /// (kind 0=none/1=null/2=i64/3=f64bits/4=bool/5=str). Backs
     /// `ParameterInfo.DefaultValue`. Aligned by SIGS param index when populated.
@@ -53,11 +45,10 @@ pub struct FunctionCold {
 
 /// A single function.
 ///
-/// review.md E2.P5 : six rarely-accessed slice fields moved
-/// into [`FunctionCold`] behind `Option<Box>`. Reads go through accessor
-/// methods that return `&[T]` (empty slice when cold is absent). Sidecar
-/// mutations (`loader.rs` debug-symbol overlay) lazy-init via
-/// [`Function::cold_mut`].
+/// Cold slice fields (exception table, debug symbols, generics, attributes,
+/// defaults) live in [`FunctionCold`] behind `Option<Box>` so ordinary
+/// functions keep `cold == None`. Parameter types/names are stored inline as
+/// shared `Arc<str>` slices because nearly every function has parameters.
 #[derive(Debug, Clone)]
 pub struct Function {
     pub name: String,
@@ -65,6 +56,11 @@ pub struct Function {
     pub param_count: usize,
     /// Return type tag: "void", "str", "i32", "i64", "f64", "bool".
     pub ret_type: String,
+    /// Per-parameter type names for stack-trace signature decoration.
+    /// Length equals `param_count` (or empty when omitted).
+    pub param_types: Box<[Arc<str>]>,
+    /// Per-parameter source names (this-slot = "this") backing `ParameterInfo.Name`.
+    pub param_names: Box<[Arc<str>]>,
     pub exec_mode: ExecMode,
     pub blocks: Vec<BasicBlock>,
     /// True for static class methods (no implicit `this` receiver).
@@ -90,10 +86,10 @@ pub struct Function {
     pub params_from: u8,
     /// Total number of registers used (0 = unknown; VM falls back to dynamic sizing).
     pub max_reg: u32,
-    /// Cold side-table (param_types / exception_table / line_table /
-    /// local_vars / type_params / type_param_constraints). `None` for
-    /// the common case of a non-generic function with no try/catch and
-    /// no debug symbols. Reads go through accessor methods on `Function`.
+    /// Cold side-table (exception_table / line_table / local_vars / type_params /
+    /// type_param_constraints / attributes / param_defaults). `None` for the
+    /// common case of a non-generic function with no try/catch, attributes,
+    /// defaults, or debug symbols. Reads go through accessor methods on `Function`.
     pub cold: Option<Box<FunctionCold>>,
     /// review.md C2 step 0.2 : per-register static type
     /// from the C# IR's `TypedReg.Type`. Indexed by register ID;
@@ -168,18 +164,18 @@ impl Function {
         }
     }
 
-    #[inline] pub fn param_types(&self)             -> &[String]           { self.cold_slice(|c| &c.param_types) }
+    #[inline] pub fn param_types(&self)             -> &[Arc<str>]         { &self.param_types }
     #[inline] pub fn exception_table(&self)         -> &[ExceptionEntry]   { self.cold_slice(|c| &c.exception_table) }
     #[inline] pub fn line_table(&self)              -> &[LineEntry]        { self.cold_slice(|c| &c.line_table) }
     #[inline] pub fn local_vars(&self)              -> &[LocalVar]         { self.cold_slice(|c| &c.local_vars) }
-    #[inline] pub fn type_params(&self)             -> &[String]           { self.cold_slice(|c| &c.type_params) }
+    #[inline] pub fn type_params(&self)             -> &[Arc<str>]         { self.cold_slice(|c| &c.type_params) }
     #[inline] pub fn type_param_constraints(&self)  -> &[ConstraintBundle] { self.cold_slice(|c| &c.type_param_constraints) }
     /// C3b add-attribute-reflection-methods: user attributes applied to this function.
     #[inline] pub fn custom_attributes(&self)       -> &[AttributeRef]     { self.cold_slice(|c| &c.custom_attributes) }
     /// add-parameter-attribute-reflection: per-parameter attributes (SIGS-aligned,
     /// including the `this` slot). An empty slice means no parameter attributes.
     #[inline] pub fn param_attributes(&self)        -> &[Box<[AttributeRef]>] { self.cold_slice(|c| &c.param_attributes) }
-    #[inline] pub fn param_names(&self)             -> &[String]           { self.cold_slice(|c| &c.param_names) }
+    #[inline] pub fn param_names(&self)             -> &[Arc<str>]         { &self.param_names }
     #[inline] pub fn param_defaults(&self)          -> &[(u8, i64, String)] { self.cold_slice(|c| &c.param_defaults) }
 
     /// Number of register slots this function's activation frame needs — the

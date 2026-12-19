@@ -16,9 +16,9 @@ fn ctor(name: &str, params: usize) -> Function {
 
 fn func(name: &str, params: usize, instructions: Vec<Instruction>) -> Function {
     Function::new(crate::zpkg::ir::Function {
-        name: name.to_string(),
+        name: name.into(),
         param_count: params,
-        ret_type: "void".to_string(),
+        ret_type: "void".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -43,7 +43,7 @@ fn class(name: &str, base_unmerged: bool) -> Arc<TypeDesc> {
     Arc::new(TypeDesc {
         class_flags: 0,
         visibility: 0,
-        name: name.to_string(),
+        name: name.into(),
         base_name: base_unmerged.then(|| "Gone.Base".to_string()),
         fields: Vec::new(),
         field_index: NameIndex::new(),
@@ -57,7 +57,7 @@ fn class(name: &str, base_unmerged: bool) -> Arc<TypeDesc> {
 fn module(name: &str, functions: Vec<Function>, types: Vec<Arc<TypeDesc>>) -> Module {
     let func_index = functions.iter().enumerate().map(|(i, f)| (f.name.clone(), i)).collect();
     Module::new(crate::zpkg::image::ModuleData {
-        name: name.to_string(),
+        name: name.into(),
         string_pool: vec![],
         classes: vec![],
         func_index,
@@ -280,7 +280,7 @@ fn non_entry_module_never_uses_the_cache() {
 #[test]
 fn resolver_prefills_registered_class_and_ctor() {
     let new_foo = Instruction::ObjNew(Box::new(ObjNewInsn {
-        dst: 1, class_name: "Entry.Foo".to_string(), ctor_name: "Pkg.Foo..ctor$0".to_string(),
+        dst: 1, class_name: "Entry.Foo".into(), ctor_name: "Pkg.Foo..ctor$0".into(),
         args: Box::new([]), type_args: Box::new([]), stack_alloc: false, ctor_known: true,
     }));
     let td = class("Entry.Foo", false);
