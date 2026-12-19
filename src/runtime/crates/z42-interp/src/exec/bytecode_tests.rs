@@ -775,3 +775,40 @@ fn convert_lowers_to_convert_prim_for_numeric_targets() {
     assert!(matches!(prog.code[2], BcOp::ExecIr { .. }));
 }
 
+#[test]
+fn flat_ops_lower_const_str_and_static_set_within_16_bytes() {
+    assert!(core::mem::size_of::<BcOp>() <= 16);
+    let insns = [
+        IrInsn::ConstStr { dst: 1, idx: 42 },
+        IrInsn::StaticSet {
+            val: 1,
+            site: 0,
+            cell_ptr: core::ptr::null(),
+            epoch_ptr: core::ptr::null(),
+        },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 2,
+        terminator: IrTerm::RetVal { reg: 1 },
+    }];
+    let types = [IrType::U64, IrType::Str];
+    let aux = [z42_abi::ir::IrAuxSite::StaticField {
+        field: z42_abi::types::AbiStr::EMPTY,
+        field_id: 0,
+        token_ptr: core::ptr::null(),
+    }];
+    let mut ir = make_ir(&blocks, &insns, &types, 2, 1);
+    ir.aux_sites_ptr = aux.as_ptr();
+    ir.aux_sites_len = aux.len();
+    let prog = Program::prepare(&ir, &[None]).expect("valid flat program");
+
+    assert!(matches!(prog.code[0], BcOp::ConstStr { dst: 1, idx: 42 }));
+    assert!(matches!(
+        prog.code[1],
+        BcOp::StaticSet {
+            val: 1,
+            abs_insn: 1
+        }
+    ));
+}
