@@ -336,31 +336,23 @@ public sealed class TypeOpEmitter {
         return this._emitBoxPrim(val, this._ctx.QualifyType(t, t.Name()));
     }
 
-    // add-symbol-availability-macro：`available!(X)` → `BuiltinInstr("__sym_available", ConstStr(key))`。
-    // 复用 Builtin opcode + 常量字符串参数编码语义，零新 IR opcode、零格式 bump（`__box_prim` 同款先例）。
-    //
-    // ⭐ key 的产出**必须走与真实调用完全相同的那次查找**（design D2.1），不能另拼一份——否则
-    // 「探测说有」与「调用能成」会是两套规则、迟早漂移。下面这段是 CallEmitter 静态调用路径的
-    // 镜像，包括那条 `ownerIsLocal` local-wins 守卫（本包自有类恒不查 DepIndex，防同短类名串味）。
-    //
-    // 正常路径这条 Builtin 在**加载期就被 VM 折成 ConstBool 并剪枝**，运行期永不执行。
-    internal TypedReg _emitSymAvailable(BoundSymAvailable s) {
-        string key = "";
-        if (s.Kind == "t") {
-            key = "t:" + this._ctx.QualifySource(s.Owner);
-        } else {
-            bool ownerIsLocal = this._ctx.IsLocalClass(s.OwnerCt);
-            string q = "";
-            if (this._ctx.Deps != null && !ownerIsLocal) {
-                // s.Member 已是**注册键**（可能含 `$N` mangle），故只查该键，不做 arity→bare 回落。
-                DepCallEntry de = this._ctx.Deps.GetStaticScoped(
-                    this._ctx.ActiveNs, this._ctx.ActiveNsCount, s.Owner, s.Member);
-                if (de == null) { de = this._ctx.Deps.GetStatic(s.Owner, s.Member); }
-                if (de != null) { q = de.QualifiedName; }
-            }
-            if (q == "") { q = this._ctx.QualifySource(s.Owner) + "." + s.Member; }
-            key = "m:" + q;
+    // 与静态调用一样，本包类优先。跨包按当前作用域查找，使用绑定期
+    // 选出的完整注册键，不能退回不带签名的裸名。
+    private string _availableMethodKey(string owner, Z42ClassType ownerType, string member) {
+        if (this._ctx.Deps != null && !this._ctx.IsLocalClass(ownerType)) {
+            DepCallEntry de = this._ctx.Deps.GetStaticScoped(
+                this._ctx.ActiveNs, this._ctx.ActiveNsCount, owner, member);
+            if (de == null) { de = this._ctx.Deps.GetStatic(owner, member); }
+            if (de != null && de.QualifiedName != "") { return de.QualifiedName; }
         }
+        return this._ctx.QualifySource(owner) + "." + member;
+    }
+
+    internal TypedReg _emitSymAvailable(BoundSymAvailable s) {
+        string key = s.Target switch {
+            AvailabilityTarget.TypeName(name) => "t:" + this._ctx.QualifySource(name),
+            AvailabilityTarget.Method(owner, ownerType, member) => "m:" + this._availableMethodKey(owner, ownerType, member),
+        };
         int idx = this._ctx.Gen.Intern(key);
         TypedReg kreg = this._ctx.Alloc(IrType.Str);
         this._ctx.Emit(new ConstStrInstr(kreg, idx));

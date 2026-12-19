@@ -1063,8 +1063,9 @@ fn call_convert_prim_fuses_eligible_two_arg_call_and_skips_multi_use() {
         "expected fused BcOp::Call, got {:?}",
         prog_fused.code[0]
     );
-    assert_eq!(prog_fused.call_fasts[0].convert_to_tag, type_tag::I32);
-    assert_eq!(prog_fused.call_fasts[0].convert_dst, 3);
+    assert_eq!(prog_fused.call_fasts[0].convert_to_tag(), type_tag::I32);
+    assert!(!prog_fused.call_fasts[0].has_add());
+    assert_eq!(prog_fused.call_fasts[0].tail_dst, 3);
     assert!(matches!(prog_fused.code[1], BcOp::RetVal { reg: 3 }));
 
     // Multi-use `r2` (returned directly after Convert) -> must stay unfused `Call` + `ConvertPrim`.
@@ -1081,7 +1082,7 @@ fn call_convert_prim_fuses_eligible_two_arg_call_and_skips_multi_use() {
     let tails_unfused = crate::fusion::plan_tails_slice(&blocks_unfused, &insns, &types, true);
     let prog_unfused = Program::prepare(&ir_unfused, &tails_unfused).expect("valid flat program");
     assert!(matches!(prog_unfused.code[0], BcOp::Call { dst: 2, site: 0, .. }));
-    assert_eq!(prog_unfused.call_fasts[0].convert_to_tag, 0);
+    assert_eq!(prog_unfused.call_fasts[0].tail_flags, 0);
     assert!(matches!(
         prog_unfused.code[1],
         BcOp::ConvertPrim {
@@ -1091,4 +1092,103 @@ fn call_convert_prim_fuses_eligible_two_arg_call_and_skips_multi_use() {
         }
     ));
 }
+
+#[test]
+fn call_index_add_fuses_direct_and_converted_patterns_and_skips_multi_use() {
+    use z42_abi::ir::{IrCallSite, IrDirectFieldReader, IrStrIntrinsic};
+    use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU32Span};
+
+    let args = [0u32, 1u32];
+    let site = IrCallSite {
+        func: AbiStr::EMPTY,
+        args: AbiU32Span {
+            ptr: args.as_ptr(),
+            len: args.len(),
+        },
+        mta: AbiOpaqueSpan::EMPTY,
+        token_ptr: std::ptr::null(),
+        direct_reader: IrDirectFieldReader::NONE,
+        method_id: 0,
+        linear_offset: 0,
+        has_forwarded_mta: 0,
+        str_intrinsic: IrStrIntrinsic::None,
+        _pad: [0; 6],
+    };
+    let sites = [site];
+
+    // Pattern B: `r3 = Call(site); r2 = Add(r2, r3)` with Unknown call_dst -> fused into CallFastSlot.
+    let insns_direct = [
+        IrInsn::Call { dst: 3, site: 0 },
+        IrInsn::Add { dst: 2, a: 2, b: 3 },
+    ];
+    let blocks_direct = [IrBlock {
+        insns_start: 0,
+        insns_len: 2,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let types_direct = [IrType::Ref, IrType::I32, IrType::I32, IrType::Unknown];
+    let ir_direct = IrFunction {
+        call_sites_ptr: sites.as_ptr(),
+        call_sites_len: sites.len(),
+        ..make_ir(&blocks_direct, &insns_direct, &types_direct, 4, 3)
+    };
+    let tails_direct = crate::fusion::plan_tails_slice(&blocks_direct, &insns_direct, &types_direct, true);
+    let prog_direct = Program::prepare(&ir_direct, &tails_direct).expect("valid flat program");
+    assert_eq!(prog_direct.code.len(), 2);
+    assert!(matches!(prog_direct.code[0], BcOp::Call { dst: 2, site: 0, .. }));
+    assert_eq!(prog_direct.call_fasts[0].convert_to_tag(), 0);
+    assert!(prog_direct.call_fasts[0].has_add());
+    assert_eq!(prog_direct.call_fasts[0].tail_dst, 2);
+    assert!(matches!(prog_direct.code[1], BcOp::RetVal { reg: 2 }));
+
+    // Pattern A+: `r3 = Call(site); r4 = Convert(r3, I32); r2 = Add(r4, r2)` -> triple-fused.
+    let insns_conv = [
+        IrInsn::Call { dst: 3, site: 0 },
+        IrInsn::Convert {
+            dst: 4,
+            src: 3,
+            to_tag: type_tag::I32,
+        },
+        IrInsn::Add { dst: 2, a: 4, b: 2 },
+    ];
+    let blocks_conv = [IrBlock {
+        insns_start: 0,
+        insns_len: 3,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let types_conv = [IrType::Ref, IrType::I32, IrType::I32, IrType::Unknown, IrType::I32];
+    let ir_conv = IrFunction {
+        call_sites_ptr: sites.as_ptr(),
+        call_sites_len: sites.len(),
+        ..make_ir(&blocks_conv, &insns_conv, &types_conv, 5, 3)
+    };
+    let tails_conv = crate::fusion::plan_tails_slice(&blocks_conv, &insns_conv, &types_conv, true);
+    let prog_conv = Program::prepare(&ir_conv, &tails_conv).expect("valid flat program");
+    assert_eq!(prog_conv.code.len(), 2);
+    assert!(matches!(prog_conv.code[0], BcOp::Call { dst: 2, site: 0, .. }));
+    assert_eq!(prog_conv.call_fasts[0].convert_to_tag(), type_tag::I32);
+    assert!(prog_conv.call_fasts[0].has_add());
+    assert_eq!(prog_conv.call_fasts[0].tail_dst, 2);
+
+    // Multi-use `r4` (returned after Add): Call+Convert stays fused, Add stays separate.
+    let blocks_multi = [IrBlock {
+        insns_start: 0,
+        insns_len: 3,
+        terminator: IrTerm::RetVal { reg: 4 },
+    }];
+    let ir_multi = IrFunction {
+        call_sites_ptr: sites.as_ptr(),
+        call_sites_len: sites.len(),
+        ..make_ir(&blocks_multi, &insns_conv, &types_conv, 5, 3)
+    };
+    let tails_multi = crate::fusion::plan_tails_slice(&blocks_multi, &insns_conv, &types_conv, true);
+    let prog_multi = Program::prepare(&ir_multi, &tails_multi).expect("valid flat program");
+    assert_eq!(prog_multi.code.len(), 3);
+    assert!(matches!(prog_multi.code[0], BcOp::Call { dst: 3, site: 0, .. }));
+    assert_eq!(prog_multi.call_fasts[0].convert_to_tag(), type_tag::I32);
+    assert!(!prog_multi.call_fasts[0].has_add());
+    assert_eq!(prog_multi.call_fasts[0].tail_dst, 4);
+    assert!(matches!(prog_multi.code[1], BcOp::AddI64 { dst: 2, a: 4, b: 2 }));
+}
+
 

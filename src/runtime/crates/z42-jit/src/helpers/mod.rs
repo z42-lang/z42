@@ -247,7 +247,10 @@ pub(crate) fn helper_symbols(services: &ServiceBundle) -> Vec<HelperSymbol> {
     // call
     sym!("jit_call", call::jit_call);
     sym!("jit_call_append", call::jit_call_append);
+    sym!("jit_call_direct", call::jit_call_direct);
     sym!("jit_call_mta", call::jit_call_mta);
+    sym!("jit_direct_call_post_cold", call::jit_direct_call_post_cold);
+    sym!("jit_null_locals", call::jit_null_locals);
     sym!("jit_builtin", services.dispatch.exec_builtin_frame);
     sym!("jit_capture_direct_suspend", call::jit_capture_direct_suspend);
     sym!("jit_native_module", call::jit_native_module);

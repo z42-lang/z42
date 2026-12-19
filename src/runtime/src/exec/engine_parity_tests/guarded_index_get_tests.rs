@@ -625,4 +625,154 @@ fn guarded_index_get_fused_convert_f64_char_and_narrowing_slow_path_parity() {
     assert_eq!(jit, interp);
 }
 
+#[test]
+fn guarded_index_get_fused_add_and_convert_add_parity() {
+    let make_add_driver = |name: &str, with_convert: bool| {
+        let mut insns = vec![Instruction::Call(Box::new(CallInsn {
+            dst: 3,
+            func: "Buf.GetItem".to_string(),
+            args: Box::new([0, 1]),
+            method_type_args: Box::default(),
+        }))];
+        let (add_rhs, max_reg, reg_types) = if with_convert {
+            insns.push(Instruction::Convert {
+                dst: 4,
+                src: 3,
+                to_tag: TAG_I32,
+            });
+            (
+                4,
+                4,
+                Box::new([IrType::Ref, IrType::I32, IrType::I32, IrType::Unknown, IrType::I32])
+                    as Box<[IrType]>,
+            )
+        } else {
+            (
+                3,
+                3,
+                Box::new([IrType::Ref, IrType::I32, IrType::I32, IrType::Unknown]) as Box<[IrType]>,
+            )
+        };
+        insns.push(Instruction::Add {
+            dst: 2,
+            a: 2,
+            b: add_rhs,
+        });
+        let blocks = vec![BasicBlock {
+            label: "entry".into(),
+            instructions: insns,
+            terminator: Terminator::Ret { reg: Some(2) },
+        }];
+        let block_index = [("entry".to_string(), 0)].into_iter().collect();
+        Function::new(crate::zpkg::ir::Function {
+            name: name.to_string(),
+            param_count: 3,
+            ret_type: "int".to_string(),
+            exec_mode: ExecMode::Interp,
+            blocks,
+            is_static: true,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 0,
+            params_from: 0xFF,
+            max_reg,
+            cold: None,
+            reg_types,
+            block_index,
+            branch_targets: Vec::new(),
+            frame_meta: None,
+        })
+    };
+
+    let run = |use_jit: bool| {
+        let functions = vec![
+            make_get_item_func(),
+            make_add_driver("DirectAdd", false),
+            make_add_driver("ConvertAdd", true),
+        ];
+        let func_index = functions
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.name.clone(), i))
+            .collect();
+        let module = Module::new(
+            crate::zpkg::image::ModuleData {
+                name: "guarded_index_get_fused_add".to_string(),
+                string_pool: vec!["out_of_range".to_string()],
+                classes: Vec::new(),
+                func_index,
+            },
+            functions,
+            rustc_hash::FxHashMap::default(),
+        );
+        let vm = VmContext::new();
+        crate::metadata::resolve::resolve_module(&module, &vm.resolve_services());
+        if use_jit {
+            install(&vm, &module, default_config()).expect("install jit");
+            assert!(resolve_id(&vm, 0) && resolve_id(&vm, 1) && resolve_id(&vm, 2));
+        }
+        let invoke = |fn_idx: usize, buf: Value, idx: i64, acc: i64| {
+            let args = [buf, Value::I64(idx), Value::I64(acc)];
+            if use_jit {
+                call_fn(&vm, &module, &module.functions[fn_idx], &args)
+            } else {
+                invoke_baseline(&vm, &module, &module.functions[fn_idx], &args)
+            }
+        };
+
+        let td = buf_type_desc("BufFusedAdd");
+        let arr = ArrayObject::alloc_typed(
+            vm.heap(),
+            "int",
+            vec![Value::I64(10), Value::I64(-4), Value::I64(25)],
+        );
+        let buf = vm
+            .heap()
+            .alloc_object(td, vec![Value::I64(3), arr], NativeData::None);
+
+        let mut direct_sum = 100i64;
+        let mut conv_sum = 100i64;
+        for _ in 0..4 {
+            for i in 0..3 {
+                match invoke(1, buf, i, direct_sum).unwrap() {
+                    ExecOutcome::Returned(Some(Value::I64(n))) => direct_sum = n,
+                    other => panic!("expected I64, got {other:?}"),
+                }
+                match invoke(2, buf, i, conv_sum).unwrap() {
+                    ExecOutcome::Returned(Some(Value::I64(n))) => conv_sum = n,
+                    other => panic!("expected I64, got {other:?}"),
+                }
+            }
+        }
+        // Out-of-bounds must still throw instead of executing the fused Add.
+        let oob_direct = matches!(invoke(1, buf, 3, direct_sum).unwrap(), ExecOutcome::Thrown(_));
+        let oob_conv = matches!(invoke(2, buf, -1, conv_sum).unwrap(), ExecOutcome::Thrown(_));
+
+        // Slow-path narrowing Convert(I32) + Add on an i64[] backing array.
+        let td_i64 = buf_type_desc("BufFusedAddI64");
+        let arr_i64 = ArrayObject::alloc_typed(
+            vm.heap(),
+            "long",
+            vec![Value::I64(0x1_0000_0007i64), Value::I64(0x1_FFFF_FFFEi64)],
+        );
+        let buf_i64 = vm
+            .heap()
+            .alloc_object(td_i64, vec![Value::I64(2), arr_i64], NativeData::None);
+        let mut narrowed_sum = 10i64;
+        for i in [0, 1, 0, 1] {
+            match invoke(2, buf_i64, i, narrowed_sum).unwrap() {
+                ExecOutcome::Returned(Some(Value::I64(n))) => narrowed_sum = n,
+                other => panic!("expected narrowed I64 sum, got {other:?}"),
+            }
+        }
+        (direct_sum, conv_sum, oob_direct, oob_conv, narrowed_sum)
+    };
+
+    let interp = run(false);
+    let jit = run(true);
+    assert_eq!(interp, (224, 224, true, true, 20));
+    assert_eq!(jit, interp);
+}
+
+
 
