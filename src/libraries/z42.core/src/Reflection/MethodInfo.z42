@@ -20,8 +20,8 @@ public class MethodInfo : MethodBase {
     /// 是否为 `sealed override`（或简写 `sealed`）方法——不允许再 override（同时 IsVirtual == true）。
     public bool IsSealed;
 
-    /// 是否声明为 `async` 方法。
-    public bool IsAsync;
+    /// 调用本方法时是否可能触发异步挂起（包含显式挂起、传递挂起或开放虚/接口调用契约）。
+    public bool MaySuspend;
 
     /// 声明为 public。
     public bool IsPublic;

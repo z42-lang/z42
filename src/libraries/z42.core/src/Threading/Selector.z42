@@ -19,6 +19,7 @@ internal abstract class SelectArmNode {
     internal abstract object ArmMonitor();
     internal abstract bool   TryClaim(Selector waiting);
     internal virtual bool    IsSend() { return false; }
+    internal virtual bool    IsTask() { return false; }
 }
 
 // 会合接收分支复用已有节点，按注册顺序串联。禁用只影响本轮登记，不改变链表。
@@ -52,9 +53,25 @@ internal sealed class TimerArmNode : SelectArmNode {
     internal override bool   TryClaim(Selector waiting)   { return this._arm.TryClaim(); }
 }
 
+internal sealed class TaskArmNode : SelectArmNode {
+    private readonly SelectTask _arm;
+    internal override bool IsTask() { return true; }
+    internal TaskArmNode(SelectTask arm) { this._arm = arm; }
+    internal override object ArmMonitor() { return this._arm.ArmMonitor(); }
+    internal override bool   TryClaim(Selector waiting)   { return this._arm.TryClaim(); }
+}
+
+internal sealed class TypedTaskArmNode<T> : SelectArmNode {
+    private readonly SelectTask<T> _arm;
+    internal override bool IsTask() { return true; }
+    internal TypedTaskArmNode(SelectTask<T> arm) { this._arm = arm; }
+    internal override object ArmMonitor() { return this._arm.ArmMonitor(); }
+    internal override bool   TryClaim(Selector waiting)   { return this._arm.TryClaim(); }
+}
+
 /// `Selector` 的通道接收分支句柄：命中本分支时，元素已在通道锁内原子摘入本对象，无多消费者竞争丢失。
 public sealed class SelectRecv<T> {
-    /// 本分支在所属 `Selector` 中的唯一非负编号（与 `await selector.Wait()` 返回值比较）。
+    /// 本分支在所属 `Selector` 中的唯一非负编号（与 `selector.Wait()` 返回值比较）。
     public readonly int CaseId;
     private readonly Channel<T> _ch;
     private SelectRendezvous _group;
@@ -80,7 +97,7 @@ public sealed class SelectRecv<T> {
         return this._closed;
     }
 
-    /// 禁用本接收分支：后续 `Wait()` / `TryWait()` 不再轮询或监听该通道（常用于通道关闭后退出该分支）。
+    /// 禁用本接收分支：后续 `Wait()` / `TryWait()` 不再轮询或监听该通道。
     public void Disable() {
         if (!this._enabled) { return; }
         if (this._group != null) { this._group.Receivers--; }
@@ -136,7 +153,7 @@ public sealed class SelectRecv<T> {
 
 /// `Selector` 的通道发送分支句柄：通过 `Arm(value)` 装填待发值，命中并发送成功后自动卸除装填态。
 public sealed class SelectSend<T> {
-    /// 本分支在所属 `Selector` 中的唯一非负编号（与 `await selector.Wait()` 返回值比较）。
+    /// 本分支在所属 `Selector` 中的唯一非负编号（与 `selector.Wait()` 返回值比较）。
     public readonly int CaseId;
     private readonly Channel<T> _ch;
     private SelectRendezvous _group;
@@ -187,7 +204,7 @@ public sealed class SelectSend<T> {
 
 /// `Selector` 的相对超时分支句柄：可在循环内通过 `Reset(millis)` / `Stop()` 零分配控制计时。
 public sealed class SelectTimer {
-    /// 本分支在所属 `Selector` 中的唯一非负编号（与 `await selector.Wait()` 返回值比较）。
+    /// 本分支在所属 `Selector` 中的唯一非负编号（与 `selector.Wait()` 返回值比较）。
     public readonly int CaseId;
     internal long _deadlineNs;
 
@@ -217,7 +234,112 @@ public sealed class SelectTimer {
     }
 }
 
-/// 循环内零闭包、零分配的多 `Channel` 收发与超时多路复用选择器。
+/// `Selector` 的无返回值任务终态监听分支句柄：命中时自动卸除启用态，可通过 `Reset` 复用。
+public sealed class SelectTask {
+    /// 本分支在所属 `Selector` 中的唯一非负编号（与 `selector.Wait()` 返回值比较）。
+    public readonly int CaseId;
+    private Task _task;
+    private bool _enabled;
+
+    internal SelectTask(int caseId, Task task) {
+        this.CaseId   = caseId;
+        this._task    = task;
+        this._enabled = true;
+    }
+
+    /// 获取当前监听的 `Task` 句柄。
+    public Task Task => this._task;
+
+    /// 重新装填要监听的新 `Task` 并启用本分支。
+    /// @throws ArgumentNullException `task` 为 null 时。
+    public void Reset(Task task) {
+        if (task == null) { throw new ArgumentNullException("task"); }
+        this._task    = task;
+        this._enabled = true;
+    }
+
+    /// 禁用本任务监听分支。
+    public void Disable() {
+        this._enabled = false;
+    }
+
+    /// 重新启用本任务监听分支。
+    public void Enable() {
+        if (this._task != null) { this._enabled = true; }
+    }
+
+    /// 本任务分支当前是否处于启用态。
+    public bool IsEnabled() {
+        return this._enabled;
+    }
+
+    internal object ArmMonitor() {
+        return this._enabled ? (object)this._task : null;
+    }
+
+    internal bool TryClaim() {
+        if (!this._enabled || this._task == null || !this._task.IsCompleted) { return false; }
+        this._enabled = false;
+        return true;
+    }
+}
+
+/// `Selector` 的带值任务终态监听分支句柄：命中时自动卸除启用态，可通过 `Reset` 复用。
+public sealed class SelectTask<T> {
+    /// 本分支在所属 `Selector` 中的唯一非负编号（与 `selector.Wait()` 返回值比较）。
+    public readonly int CaseId;
+    private Task<T> _task;
+    private bool    _enabled;
+
+    internal SelectTask(int caseId, Task<T> task) {
+        this.CaseId   = caseId;
+        this._task    = task;
+        this._enabled = true;
+    }
+
+    /// 获取当前监听的强类型 `Task<T>` 句柄。
+    public Task<T> Task => this._task;
+
+    /// 读取已完成带值任务的结果值；若任务失败或被取消则重抛原始异常。
+    public T Value() {
+        return this._task.Result();
+    }
+
+    /// 重新装填要监听的新 `Task<T>` 并启用本分支。
+    /// @throws ArgumentNullException `task` 为 null 时。
+    public void Reset(Task<T> task) {
+        if (task == null) { throw new ArgumentNullException("task"); }
+        this._task    = task;
+        this._enabled = true;
+    }
+
+    /// 禁用本任务监听分支。
+    public void Disable() {
+        this._enabled = false;
+    }
+
+    /// 重新启用本任务监听分支。
+    public void Enable() {
+        if (this._task != null) { this._enabled = true; }
+    }
+
+    /// 本任务分支当前是否处于启用态。
+    public bool IsEnabled() {
+        return this._enabled;
+    }
+
+    internal object ArmMonitor() {
+        return this._enabled ? (object)this._task : null;
+    }
+
+    internal bool TryClaim() {
+        if (!this._enabled || this._task == null || !this._task.IsCompleted) { return false; }
+        this._enabled = false;
+        return true;
+    }
+}
+
+/// 循环内零闭包、零分配的多 `Channel` 收发、`Task` 完成与超时多路复用选择器。
 public sealed class Selector {
     private SelectArmNode[] _arms;
     private int _count;
@@ -283,6 +405,26 @@ public sealed class Selector {
         return arm;
     }
 
+    /// 注册一个监听无返回值 `Task` 进入终态的分支句柄（命中后自动禁用，可调 `Reset` 复用）。
+    /// @throws ArgumentNullException `task` 为 null 时。
+    public SelectTask Task(Task task) {
+        if (task == null) { throw new ArgumentNullException("task"); }
+        int id = this._count;
+        SelectTask arm = new SelectTask(id, task);
+        this._add(new TaskArmNode(arm));
+        return arm;
+    }
+
+    /// 注册一个监听带值 `Task<T>` 进入终态的强类型分支句柄（命中后自动禁用，可调 `Reset` 复用）。
+    /// @throws ArgumentNullException `task` 为 null 时。
+    public SelectTask<T> Task<T>(Task<T> task) {
+        if (task == null) { throw new ArgumentNullException("task"); }
+        int id = this._count;
+        SelectTask<T> arm = new SelectTask<T>(id, task);
+        this._add(new TypedTaskArmNode<T>(arm));
+        return arm;
+    }
+
     /// 非阻塞轮询并认领一个当前就绪的分支，返回其 `CaseId`；若无分支就绪立即返回 `-1`。
     /// @throws InvalidOperationException 未注册任何分支时。
     public int TryWait() {
@@ -308,7 +450,6 @@ public sealed class Selector {
             if (hit >= 0) {
                 return hit;
             }
-            // 首轮未命中才需要等待快照。新增分支后也只在进入慢路径时扩容。
             if (this._mons == null || this._mons.Length < n) {
                 this._mons = new object[n];
                 this._epochs = new long[n];
@@ -327,7 +468,6 @@ public sealed class Selector {
                 long earliestTimer = this._earliestTimerDeadline();
                 Selector._waitSignals(this._mons, this._epochs, earliestTimer);
             } finally {
-                // 登记中途抛错时，只撤销已经完成登记的前缀。
                 SelectRecvNode node = this._firstRecv;
                 while (node != next) {
                     node.EndRecvWait();
@@ -342,15 +482,17 @@ public sealed class Selector {
         while (i < n) {
             SelectArmNode arm = this._arms[i];
             object m = arm.ArmMonitor();
-            mons[i]   = m;
-            // 快照最高位标记发送方向；同一通道的收发分支独立订阅。
-            long epoch = m != null ? Monitor.SignalEpoch(m) & 0x7FFFFFFFFFFFFFFFL : 0L;
-            epochs[i] = arm.IsSend() ? epoch | 0x8000000000000000L : epoch;
+            mons[i] = m;
+            if (arm.IsTask()) {
+                epochs[i] = 0L;
+            } else {
+                long epoch = m != null ? Monitor.SignalEpoch(m) & 0x7FFFFFFFFFFFFFFFL : 0L;
+                epochs[i] = arm.IsSend() ? epoch | 0x8000000000000000L : epoch;
+            }
             i = i + 1;
         }
     }
 
-    // 分支首次参与会合等待时才查表，Wait 复查时无需持通道锁扫描其余分支。
     internal SelectRendezvous GroupFor(object monitor) {
         if (this._firstGroup == null) {
             this._firstGroup = new SelectRendezvous(monitor, null);

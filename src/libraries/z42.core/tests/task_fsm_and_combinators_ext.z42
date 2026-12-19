@@ -1,0 +1,331 @@
+// requires-caps: threads
+// Wave 4a Task 二级生命周期状态机（TaskState / TaskStatus）、预结算哨兵工厂、WaitAsync、
+// Task.Delay vs Task.Sleep、非泛型 TaskPromise、WhenAny(cancelOthers)、WhenEach 容错句柄流、
+// Selector.Task 分支与 Task.Blocking 禁挂起护栏完整单测。
+namespace Z42ThreadingTaskFsmExtTests;
+
+using Std.Threading;
+using Std.Harness;
+
+int DelayedCompute(TaskPromise gate, int value) {
+    gate.Task.Wait();
+    return value;
+}
+
+[Test]
+void test_two_level_task_state_and_seven_task_statuses() {
+    var gate = new TaskPromise();
+    var entered = new TaskPromise();
+    Assert.Equal(TaskState.Running, gate.Task.State);
+    Assert.Equal(TaskStatus.Suspended, gate.Task.Status);
+    Assert.False(gate.Task.IsCreated);
+    Assert.True(gate.Task.IsRunning);
+    Assert.True(gate.Task.IsSuspended);
+    Assert.False(gate.Task.IsCompleted);
+
+    using (var s = Task.Scope(true)) {
+        Task<int> worker = s.Spawn(() => {
+            // 正在执行体内部时，自身状态可见为 Running / Executing。
+            entered.SetResult();
+            gate.Task.Wait();
+            return 77;
+        });
+        entered.Task.Wait();
+        // worker 此刻挂起在 gate.Task.Wait() 上。
+        for (int spin = 0; spin < 20 && !worker.IsSuspended; spin = spin + 1) {
+            Task.Yield();
+        }
+        Assert.Equal(TaskState.Running, worker.State);
+        Assert.Equal(TaskStatus.Suspended, worker.Status);
+        Assert.True(worker.IsRunning);
+        Assert.True(worker.IsSuspended);
+
+        gate.SetResult();
+        Assert.Equal(77, worker.Result());
+        Assert.Equal(TaskState.Completed, worker.State);
+        Assert.Equal(TaskStatus.Succeeded, worker.Status);
+        Assert.True(worker.IsCompleted);
+        Assert.True(worker.IsCompletedSuccessfully);
+        Assert.False(worker.IsCanceled);
+        Assert.False(worker.IsFaulted);
+        Assert.Null(worker.Exception);
+
+        // Canceled 终态与 Faulted 终态（通过读取 Exception 属性标记已接管，退出监督作用域不重抛）。
+        var hold = new TaskPromise();
+        Task<int> canceled = s.Spawn(() => DelayedCompute(hold, 1));
+        canceled.Cancel();
+        Assert.Equal(-1, canceled.ResultOr(-1));
+        Assert.Equal(TaskState.Completed, canceled.State);
+        Assert.Equal(TaskStatus.Canceled, canceled.Status);
+        Assert.True(canceled.IsCompleted);
+        Assert.True(canceled.IsCanceled);
+        Assert.False(canceled.IsFaulted);
+        Assert.Null(canceled.Exception);
+
+        Task faulted = s.Spawn(() => {
+            Task.Yield();
+            throw new InvalidOperationException("fsm-fault");
+        });
+        Task.WhenAllSettled(faulted);
+        Assert.Equal(TaskState.Completed, faulted.State);
+        Assert.Equal(TaskStatus.Faulted, faulted.Status);
+        Assert.True(faulted.IsFaulted);
+        Exception ex = faulted.Exception;
+        Assert.NotNull(ex);
+        Assert.Equal("fsm-fault", ex.Message);
+    }
+}
+
+[Test]
+void test_presettled_task_factories_zero_scheduler_overhead() {
+    Task completed = Task.CompletedTask;
+    Assert.True(Object.ReferenceEquals(completed, Task.CompletedTask));
+    Assert.True(Object.ReferenceEquals(completed, Task.Delay(0)));
+    Assert.Equal(TaskState.Completed, completed.State);
+    Assert.Equal(TaskStatus.Succeeded, completed.Status);
+    Assert.True(completed.IsCompletedSuccessfully);
+    completed.Wait();
+
+    Task<int> ok = Task.FromResult(42);
+    Task<string> ok2 = Task<string>.FromResult("hello");
+    Assert.Equal(TaskStatus.Succeeded, ok.Status);
+    Assert.Equal(42, await ok);
+    Assert.Equal("hello", await ok2);
+
+    Task canceledVoid = Task.FromCanceled();
+    Assert.Equal(TaskStatus.Canceled, canceledVoid.Status);
+    Assert.True(canceledVoid.IsCanceled);
+    bool threwCancelVoid = false;
+    try { await canceledVoid; } catch (OperationCanceledException) { threwCancelVoid = true; }
+    Assert.True(threwCancelVoid);
+
+    Task<int> canceledTyped = Task<int>.FromCanceled();
+    Assert.Equal(TaskStatus.Canceled, canceledTyped.Status);
+    Assert.Equal(-9, canceledTyped.ResultOr(-9));
+
+    var boom = new InvalidOperationException("preset-boom");
+    Task faultedVoid = Task.FromException(boom);
+    Assert.Equal(TaskStatus.Faulted, faultedVoid.Status);
+    Assert.True(Object.ReferenceEquals(boom, faultedVoid.Exception));
+    bool threwFaultVoid = false;
+    try { faultedVoid.Wait(); } catch (InvalidOperationException e) { threwFaultVoid = e == boom; }
+    Assert.True(threwFaultVoid);
+
+    Task<int> faultedTyped = Task<int>.FromException(boom);
+    Assert.Equal(TaskStatus.Faulted, faultedTyped.Status);
+    Assert.True(Object.ReferenceEquals(boom, faultedTyped.Exception));
+    Assert.Equal(-5, faultedTyped.ResultOr(-5));
+}
+
+[Test]
+void test_wait_async_timeout_does_not_cancel_underlying_task() {
+    Task<int> ready = Task.FromResult(99);
+    Assert.True(Object.ReferenceEquals(ready, ready.WaitAsync(0)));
+    Assert.True(Object.ReferenceEquals(ready, ready.WaitAsync(50)));
+
+    var gate = new TaskPromise();
+    using var s = Task.Scope();
+    Task<int> slow = async DelayedCompute(gate, 123);
+    Assert.True(Object.ReferenceEquals(slow, slow.WaitAsync(-1)));
+
+    // timeoutMs == 0 对未完成任务立即返回 Faulted(TimeoutException)，原任务不受影响。
+    Task<int> zeroWait = slow.WaitAsync(0);
+    Assert.True(zeroWait.IsFaulted);
+    bool zeroTimedOut = false;
+    try { await zeroWait; } catch (TimeoutException) { zeroTimedOut = true; }
+    Assert.True(zeroTimedOut);
+    Assert.False(slow.IsCompleted);
+
+    // 正数超时到期仅令包装任务抛 TimeoutException，不取消原任务。
+    bool shortTimedOut = false;
+    try {
+        await slow.WaitAsync(15);
+    } catch (TimeoutException) {
+        shortTimedOut = true;
+    }
+    Assert.True(shortTimedOut);
+    Assert.False(slow.IsCanceled);
+
+    // 放行原任务后，带充足超时的 WaitAsync 正常拿到原任务结果。
+    gate.SetResult();
+    Assert.Equal(123, await slow.WaitAsync(2000));
+
+    // 无返回值 Task.WaitAsync 路径。
+    var voidGate = new TaskPromise();
+    Task voidTimed = voidGate.Task.WaitAsync(10);
+    bool voidTimedOut = false;
+    try { await voidTimed; } catch (TimeoutException) { voidTimedOut = true; }
+    Assert.True(voidTimedOut);
+    Assert.False(voidGate.Task.IsCompleted);
+    voidGate.SetResult();
+    await voidGate.Task.WaitAsync(1000);
+}
+
+[Test]
+void test_task_delay_handle_and_non_generic_task_promise() {
+    Task timer = Task.Delay(12);
+    await timer;
+    Assert.True(timer.IsCompletedSuccessfully);
+
+    var p1 = new TaskPromise();
+    p1.SetResult();
+    await p1.Task;
+    Assert.False(p1.TrySetResult());
+    bool dupSet = false;
+    try { p1.SetResult(); } catch (InvalidOperationException) { dupSet = true; }
+    Assert.True(dupSet);
+
+    var p2 = new TaskPromise();
+    p2.SetCanceled();
+    Assert.True(p2.Task.IsCanceled);
+    bool dupCancel = false;
+    try { p2.SetCanceled(); } catch (InvalidOperationException) { dupCancel = true; }
+    Assert.True(dupCancel);
+
+    var p3 = new TaskPromise();
+    p3.SetException(new InvalidOperationException("p3-err"));
+    Assert.True(p3.Task.IsFaulted);
+    Assert.Equal("p3-err", p3.Task.Exception.Message);
+
+    var pt = new TaskPromise<string>();
+    pt.SetResult("ok");
+    Assert.Equal("ok", await pt.Task);
+    bool dupTyped = false;
+    try { pt.SetResult("again"); } catch (InvalidOperationException) { dupTyped = true; }
+    Assert.True(dupTyped);
+}
+
+[Test]
+void test_when_any_cancel_others_flag() {
+    // cancelOthers = false（默认）：慢分支不被取消，后续仍可正常汇合。
+    var slowGate = new TaskPromise();
+    using (var s = Task.Scope()) {
+        Task<int> fast = async { Task.Yield(); return 10; };
+        Task<int> slow = async DelayedCompute(slowGate, 20);
+        Task<int> won = Task.WhenAny(fast, slow, false);
+        Assert.Equal(10, await won);
+        Assert.False(slow.IsCanceled);
+        slowGate.SetResult();
+        Assert.Equal(20, await slow);
+    }
+
+    // cancelOthers = true：胜出后自动取消其余分支。
+    var entered = new TaskPromise();
+    using (var s = Task.Scope(true)) {
+        Task<int> winner = async {
+            entered.Task.Wait();
+            return 7;
+        };
+        Task<int> loser = async {
+            entered.SetResult();
+            Task.Sleep(5000);
+            return 99;
+        };
+        Task<int> won = Task.WhenAny(winner, loser, true);
+        Assert.Equal(7, await won);
+        Assert.Equal(-1, loser.ResultOr(-1));
+        Assert.True(loser.IsCanceled);
+    }
+}
+
+[Test]
+void test_when_each_fault_resilient_streaming() {
+    // WhenEach（带值与无值）：单个任务失败或取消不会中断 foreach，调用方逐个按句柄状态分流处理。
+    var a = new TaskPromise<int>();
+    var b = new TaskPromise<int>();
+    var c = new TaskPromise<int>();
+    b.SetException(new InvalidOperationException("mid-fail"));
+    c.SetCanceled();
+    a.SetResult(55);
+
+    int okSum = 0;
+    int faultCount = 0;
+    int cancelCount = 0;
+    foreach (Task<int> t in Task.WhenEach(a.Task, b.Task, c.Task)) {
+        if (t.IsCompletedSuccessfully) {
+            okSum = okSum + t.Result();
+        } else if (t.IsFaulted) {
+            Assert.Equal("mid-fail", t.Exception.Message);
+            faultCount = faultCount + 1;
+        } else if (t.IsCanceled) {
+            cancelCount = cancelCount + 1;
+        }
+    }
+    Assert.Equal(55, okSum);
+    Assert.Equal(1, faultCount);
+    Assert.Equal(1, cancelCount);
+
+    // 非泛型 Task[] 的 WhenEach。
+    var v1 = new TaskPromise();
+    var v2 = new TaskPromise();
+    v2.SetException(new InvalidOperationException("v2-err"));
+    v1.SetResult();
+    int seenVoid = 0;
+    foreach (Task vt in Task.WhenEach(v1.Task, v2.Task)) {
+        if (vt.IsFaulted) { Assert.NotNull(vt.Exception); }
+        seenVoid = seenVoid + 1;
+    }
+    Assert.Equal(2, seenVoid);
+}
+
+[Test]
+void test_selector_task_arms_multiplex_with_channels_and_timers() {
+    using var deadline = Task.Timeout(5000);
+    var ch = new Channel<string>(1);
+    var pVoid = new TaskPromise();
+    var pInt = new TaskPromise<int>();
+
+    var sel = new Selector();
+    SelectRecv<string> chArm = sel.Recv(ch);
+    SelectTask voidArm = sel.Task(pVoid.Task);
+    SelectTask<int> intArm = sel.Task<int>(pInt.Task);
+    SelectTimer timerArm = sel.After(5000);
+
+    Assert.Equal(-1, sel.TryWait());
+
+    // 禁用分支不触发，启用后立即在 TryWait / Wait 中命中。
+    intArm.Disable();
+    Assert.False(intArm.IsEnabled());
+    pInt.SetResult(321);
+    Assert.Equal(-1, sel.TryWait());
+
+    intArm.Enable();
+    Assert.True(intArm.IsEnabled());
+    Assert.Equal(intArm.CaseId, sel.Wait());
+    Assert.Equal(321, intArm.Value());
+    Assert.True(Object.ReferenceEquals(pInt.Task, intArm.Task));
+
+    // 已完成分支禁用后，后续 Wait 等待异步唤醒的 pVoid。
+    intArm.Disable();
+    using (var s = Task.Scope()) {
+        async {
+            Task.Sleep(10);
+            pVoid.SetResult();
+        };
+        Assert.Equal(voidArm.CaseId, sel.Wait());
+        Assert.True(voidArm.Task.IsCompletedSuccessfully);
+    }
+
+    voidArm.Disable();
+    ch.TrySend("msg");
+    Assert.Equal(chArm.CaseId, sel.Wait());
+    Assert.Equal("msg", chArm.Value());
+    timerArm.Stop();
+}
+
+[Test]
+void test_task_blocking_forbids_async_suspension_inside_worker() {
+    bool rejected = false;
+    try {
+        Task.Blocking(() => {
+            Task.Yield();
+        });
+    } catch (InvalidOperationException) {
+        rejected = true;
+    }
+    Assert.True(rejected);
+
+    // 拦截违规挂起后，阻塞线程池仍保持健康可用。
+    int ok = Task.Blocking(() => 21 * 2);
+    Assert.Equal(42, ok);
+}

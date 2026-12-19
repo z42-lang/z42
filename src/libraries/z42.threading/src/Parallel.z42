@@ -1,10 +1,12 @@
 namespace Std.Threading;
 
-/// 并行循环。For 和 ForEach 使用结构化任务，ForThreads 用于同步 CPU 计算。
+using Std.Collections;
+
+/// 结构化数据并行循环与映射辅助（`For`、`ForEach`、`Map` 基于工作池拉取；`ForThreads` 基于 OS 线程）。
 public static class Parallel {
     /// 并发对 `[fromInclusive, toExclusive)` 区间每个索引执行 `body`。
     ///
-    /// 按块动态领取索引，各索引之间隔离 TaskLocal 写入。子任务失败时作用域取消其余任务。
+    /// 按块动态领取索引，各索引之间隔离 `TaskLocal` 写入；子任务失败时作用域自动取消其余任务。
     /// `maxConcurrency <= 0` 时默认取 CPU 核心数。
     /// @throws ArgumentNullException `body` 为 null 时。
     public static void For(int fromInclusive, int toExclusive, Action<int> body, int maxConcurrency = 0) {
@@ -20,9 +22,8 @@ public static class Parallel {
 
     /// 在 OS 线程上分块执行同步计算，调用线程参与，返回或抛错前等待已启动的线程全部结束。
     ///
-    /// 并行度为 1 时直接循环。工作线程不继承调用方任务的取消和 TaskLocal 上下文。
-    /// 需要任务上下文和结构化取消时使用 For。maxConcurrency 非正时取 CPU 核心数。
-    /// @throws ArgumentNullException body 为 null 时。
+    /// 并行度为 1 时直接循环。工作线程不继承调用方任务的取消和 `TaskLocal` 上下文。
+    /// @throws ArgumentNullException `body` 为 null 时。
     public static void ForThreads(int fromInclusive, int toExclusive, Action<int> body, int maxConcurrency = 0) {
         if (body == null) { throw new ArgumentNullException("body"); }
         if (fromInclusive >= toExclusive) { return; }
@@ -52,36 +53,140 @@ public static class Parallel {
         if (range.Error != null) { throw range.Error; }
     }
 
-    /// 并发对 `items` 中每个元素执行 `body`；`maxConcurrency <= 0` 取 CPU 核心数。
+    /// 使用有界工作任务池并发对数组 `items` 中每个元素执行 `body`。
+    /// @throws ArgumentNullException `items` 或 `body` 为 null 时。
+    public static void ForEach<T>(T[] items, Action<T> body, int maxConcurrency = 0) {
+        if (items == null) { throw new ArgumentNullException("items"); }
+        if (body == null) { throw new ArgumentNullException("body"); }
+        int n = items.Length;
+        if (n == 0) { return; }
+        int limit = Parallel._normalizeConcurrency(maxConcurrency);
+        Parallel.For(0, n, (int i) => { body(items[i]); }, limit);
+    }
+
+    /// 使用有界工作任务池并发对序列 `items` 中每个元素执行 `body`（避免每元素派生独立任务的调度开销）。
     /// @throws ArgumentNullException `items` 或 `body` 为 null 时。
     public static void ForEach<T>(IEnumerable<T> items, Action<T> body, int maxConcurrency = 0) {
         if (items == null) { throw new ArgumentNullException("items"); }
         if (body == null) { throw new ArgumentNullException("body"); }
-        int limit = maxConcurrency > 0 ? maxConcurrency : Thread.ProcessorCount();
-        if (limit < 1) { limit = 1; }
-        var sem = new Semaphore(limit, limit);
-        var failed = new AtomicBool(false);
-        using var scope = Task.Scope();
-        foreach (T item in items) {
-            sem.Wait();
-            if (failed.Load()) { break; }
-            scope.Spawn(Parallel._wrapItem<T>(sem, failed, body, item));
+        int limit = Parallel._normalizeConcurrency(maxConcurrency);
+        if (items is List<T>) {
+            List<T> list = (List<T>)items;
+            int n = list.Count;
+            if (n == 0) { return; }
+            Parallel.For(0, n, (int i) => { body(list[i]); }, limit);
+            return;
+        }
+        IEnumerator<T> en = items.GetEnumerator();
+        try {
+            if (!en.MoveNext()) { return; }
+            var puller = new _EnumPuller<T>(en, en.Current);
+            using var scope = Task.Scope();
+            int w = 0;
+            while (w < limit) {
+                scope.Spawn(() => { puller.DrainAction(body); });
+                w = w + 1;
+            }
+        } finally {
+            if (en is IDisposable) {
+                ((IDisposable)en).Dispose();
+            }
         }
     }
 
-    // 失败先于许可归还发布。否则生产者可能把许可交给尚未启动就被作用域取消的任务，
-    // 该任务不会执行 finally，生产者也无法退出循环并由作用域重抛原始异常。
-    private static Action _wrapItem<T>(Semaphore sem, AtomicBool failed, Action<T> body, T item) {
-        return () => {
-            bool completed = false;
+    /// 并发对数组 `items` 的每个元素执行 `selector`，按原输入顺序返回转换结果数组 `TResult[]`。
+    /// @throws ArgumentNullException `items` 或 `selector` 为 null 时。
+    public static TResult[] Map<T, TResult>(T[] items, Func<T, TResult> selector, int maxConcurrency = 0) {
+        if (items == null) { throw new ArgumentNullException("items"); }
+        if (selector == null) { throw new ArgumentNullException("selector"); }
+        int n = items.Length;
+        if (n == 0) { return new TResult[0]; }
+        TResult[] arrOut = new TResult[n];
+        int limit = Parallel._normalizeConcurrency(maxConcurrency);
+        Parallel.For(0, n, (int i) => {
+            arrOut[i] = selector(items[i]);
+        }, limit);
+        return arrOut;
+    }
+
+    /// 并发对序列 `items` 的每个元素执行 `selector`，按原输入顺序返回转换结果数组 `TResult[]`。
+    /// @throws ArgumentNullException `items` 或 `selector` 为 null 时。
+    public static TResult[] Map<T, TResult>(
+        IEnumerable<T> items, Func<T, TResult> selector, int maxConcurrency = 0) {
+        if (items == null) { throw new ArgumentNullException("items"); }
+        if (selector == null) { throw new ArgumentNullException("selector"); }
+        int limit = Parallel._normalizeConcurrency(maxConcurrency);
+        if (items is List<T>) {
+            List<T> list = (List<T>)items;
+            int n = list.Count;
+            if (n == 0) { return new TResult[0]; }
+            TResult[] outArr = new TResult[n];
+            Parallel.For(0, n, (int i) => {
+                outArr[i] = selector(list[i]);
+            }, limit);
+            return outArr;
+        }
+        var snapshot = new List<T>();
+        foreach (T item in items) {
+            snapshot.Add(item);
+        }
+        int count = snapshot.Count;
+        if (count == 0) { return new TResult[0]; }
+        TResult[] results = new TResult[count];
+        Parallel.For(0, count, (int i) => {
+            results[i] = selector(snapshot[i]);
+        }, limit);
+        return results;
+    }
+
+    private static int _normalizeConcurrency(int maxConcurrency) {
+        int limit = maxConcurrency > 0 ? maxConcurrency : Thread.ProcessorCount();
+        return limit < 1 ? 1 : limit;
+    }
+}
+
+internal sealed class _EnumPuller<T> {
+    private readonly Semaphore _gate;
+    private readonly IEnumerator<T> _enumerator;
+    private T _firstItem;
+    private bool _hasFirst;
+    private bool _done;
+
+    internal _EnumPuller(IEnumerator<T> en, T first) {
+        this._gate       = new Semaphore(1, 1);
+        this._enumerator = en;
+        this._firstItem  = first;
+        this._hasFirst   = true;
+        this._done       = false;
+    }
+
+    internal void DrainAction(Action<T> body) {
+        while (true) {
+            Cancellation.ThrowIfRequested();
+            bool hasItem = false;
+            T item = default(T);
+            this._gate.Wait();
             try {
-                body(item);
-                completed = true;
+                if (this._hasFirst) {
+                    item = this._firstItem;
+                    this._firstItem = default(T);
+                    this._hasFirst  = false;
+                    hasItem         = true;
+                } else if (!this._done) {
+                    if (this._enumerator.MoveNext()) {
+                        item    = this._enumerator.Current;
+                        hasItem = true;
+                    } else {
+                        this._done = true;
+                    }
+                }
             } finally {
-                if (!completed) { failed.Store(true); }
-                sem.Release();
+                this._gate.Release();
             }
-        };
+            if (!hasItem) { return; }
+            using var guard = ScopeGuard.IsolateLocals();
+            body(item);
+        }
     }
 }
 

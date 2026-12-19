@@ -84,6 +84,8 @@ public sealed class Z42FuncType : Z42Type {
         r.RetIsNullable = this.RetIsNullable;
         r.IsAsync = this.IsAsync;
         r.IsPassthroughAsync = this.IsPassthroughAsync;
+        r.IsInferredAsync = this.IsInferredAsync;
+        r.IsNoSuspend = this.IsNoSuspend;
         r.DelegateTypeParamNames = this.DelegateTypeParamNames;
         r.DelegateTypeParamCount = this.DelegateTypeParamCount;
         r.DeclVis = this.DeclVis; r.DeclFile = this.DeclFile; r.DeclNs = this.DeclNs;
@@ -159,7 +161,7 @@ public sealed class Z42FuncType : Z42Type {
         // 实测既存现场：`closure_l3_loops.z42:58` 今天在**赋值**上下文就报 `Func<int>`→`Func<Int32>`。
         if (other is Z42FuncType) {
             Z42FuncType o = other as Z42FuncType;
-            if (this.IsAsync && !o.IsAsync) { return false; }
+            if (this.IsAsync && !this.IsInferredAsync && !o.IsAsync) { return false; }
             if (this.ParamCount != o.ParamCount) { return false; }
             int i = 0;
             while (i < this.ParamCount) {
@@ -169,12 +171,12 @@ public sealed class Z42FuncType : Z42Type {
             return Z42FuncType._partEq(this.Ret, o.Ret);
         }
         // 双路桥接：imported 委托类型可能退化成同名的 Z42ClassType（`Action` / `Func<int, bool>`），
-        // 与 Conversion._sameBuiltin 的桥接同款——规范名相同即视作同一类型（仅同步委托可赋入未标 async 的委托类）。
-        if (other is Z42ClassType) { return !this.IsAsync && this.CanonName() == other.CanonName(); }
+        // 与 Conversion._sameBuiltin 的桥接同款——规范名相同即视作同一类型（仅同步委托与无染色推导委托可赋入未标 async 的委托类）。
+        if (other is Z42ClassType) { return (!this.IsAsync || this.IsInferredAsync) && this.CanonName() == other.CanonName(); }
         return false;
     }
 
-    // 逐位比较：任一侧 unknown/error 吸收；数组按数组身份比较，嵌套函数要求效应一致且双向可赋，其他叶子按 Canon。
+    // 逐位比较：任一侧 unknown/error 吸收；数组按数组身份比较，嵌套函数要求显式效应一致且双向可赋，其他叶子按 Canon。
     private static bool _partEq(Z42Type a, Z42Type b) {
         if (a == null || b == null) { return a == b; }
         if ((a is Z42UnknownType) || (a is Z42ErrorType)) { return true; }
@@ -183,7 +185,9 @@ public sealed class Z42FuncType : Z42Type {
             return a.IsAssignableTo(b);
         }
         if ((a is Z42FuncType) && (b is Z42FuncType)) {
-            return (a as Z42FuncType).IsAsync == (b as Z42FuncType).IsAsync
+            bool aExplicitAsync = (a as Z42FuncType).IsAsync && !(a as Z42FuncType).IsInferredAsync;
+            bool bExplicitAsync = (b as Z42FuncType).IsAsync && !(b as Z42FuncType).IsInferredAsync;
+            return aExplicitAsync == bExplicitAsync
                 && a.IsAssignableTo(b) && b.IsAssignableTo(a);
         }
         return a.CanonName() == b.CanonName();
@@ -191,4 +195,6 @@ public sealed class Z42FuncType : Z42Type {
 
     public bool IsAsync;
     public bool IsPassthroughAsync;
+    public bool IsInferredAsync;
+    public bool IsNoSuspend;
 }

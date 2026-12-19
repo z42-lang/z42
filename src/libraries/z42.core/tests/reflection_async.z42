@@ -1,4 +1,5 @@
-// 无染色反射挂起测试：覆盖 MethodInfo.Invoke 透明穿透挂起链（实例/静态/sret struct/泛型/异常传播）。
+// 无染色反射挂起与边界契约测试：覆盖 MethodInfo.MaySuspend、MethodInfo.Invoke 透明穿透挂起链、
+// 以及构造器 / Activator.CreateInstance / [NoSuspend] 运行时禁挂起护栏。
 namespace Z42CoreTests.ReflectionAsync;
 
 using Std.Reflection;
@@ -13,6 +14,7 @@ public struct AsyncVec {
 
 interface IAsyncContract {
     int FetchAsync(int k);
+    [NoSuspend]
     int SyncCheck(int k);
 }
 
@@ -25,6 +27,7 @@ class AsyncService : IAsyncContract {
         return this.Bias + k;
     }
 
+    [NoSuspend]
     public int SyncCheck(int k) {
         return this.Bias - k;
     }
@@ -47,6 +50,20 @@ class AsyncService : IAsyncContract {
     public static int ThrowAfterYieldAsync() {
         Task.Yield();
         throw new InvalidOperationException("reflect-async-boom");
+    }
+
+    [NoSuspend]
+    public static int InvokeDynamicInsideNoSuspend(Func<int> fn) {
+        return fn();
+    }
+}
+
+class SuspendingCtorTarget {
+    public static Func<int> Hook = () => 0;
+    public int Value;
+
+    public SuspendingCtorTarget() {
+        this.Value = SuspendingCtorTarget.Hook();
     }
 }
 
@@ -116,4 +133,48 @@ void test_invoke_suspends_and_resumes_in_caller_chain() {
         caught = ex.Message == "reflect-async-boom";
     }
     Assert.Equal(true, caught);
+}
+
+[Test]
+void test_method_info_may_suspend_metadata_and_nosuspend_runtime_guards() {
+    Type svcType = typeof(AsyncService);
+    Assert.True(FindMethod(svcType, "FetchAsync").MaySuspend);
+    Assert.False(FindMethod(svcType, "SyncCheck").MaySuspend);
+    Assert.True(FindMethod(svcType, "StaticSumAsync").MaySuspend);
+
+    Type ifaceType = typeof(IAsyncContract);
+    Assert.True(FindMethod(ifaceType, "FetchAsync").MaySuspend);
+    Assert.False(FindMethod(ifaceType, "SyncCheck").MaySuspend);
+
+    // [NoSuspend] 方法内通过动态委托触发挂起在运行期被 NoSuspendGuard 拦截并抛 InvalidOperationException。
+    bool rejectedInNoSuspend = false;
+    try {
+        AsyncService.InvokeDynamicInsideNoSuspend(() => AsyncService.StaticSumAsync(1, 2));
+    } catch (InvalidOperationException) {
+        rejectedInNoSuspend = true;
+    }
+    Assert.True(rejectedInNoSuspend);
+    Assert.Equal(9, AsyncService.InvokeDynamicInsideNoSuspend(() => 9));
+
+    // 构造器 / Activator.CreateInstance 边界禁止异步挂起。
+    SuspendingCtorTarget.Hook = () => AsyncService.StaticSumAsync(1, 2);
+    try {
+        bool rejectedInCtor = false;
+        try {
+            new SuspendingCtorTarget();
+        } catch (InvalidOperationException) {
+            rejectedInCtor = true;
+        }
+        Assert.True(rejectedInCtor);
+
+        bool rejectedInActivator = false;
+        try {
+            Activator.CreateInstance(typeof(SuspendingCtorTarget));
+        } catch (InvalidOperationException) {
+            rejectedInActivator = true;
+        }
+        Assert.True(rejectedInActivator);
+    } finally {
+        SuspendingCtorTarget.Hook = () => 0;
+    }
 }

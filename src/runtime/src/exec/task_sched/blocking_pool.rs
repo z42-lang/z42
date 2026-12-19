@@ -350,6 +350,9 @@ fn execute_blocking_job(worker_ctx: &crate::vm::VmContext, job: BlockingJob) {
         return;
     }
 
+    rt.mark_task_executing(task_id);
+    let _no_suspend = worker_ctx.exec().enter_no_suspend();
+
     let run_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let environment = env_root.as_ref().map(SpawnedEnvRoot::read).transpose()?;
         let Some(target) = worker_ctx.core().runtime().callable_fn(fn_id) else {

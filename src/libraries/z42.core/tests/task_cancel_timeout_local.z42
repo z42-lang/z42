@@ -6,7 +6,7 @@ using Std.Threading;
 using Std.Harness;
 
 int Sleepy(long ms) {
-    Task.Delay(ms);
+    Task.Sleep(ms);
     return 1;
 }
 
@@ -43,7 +43,7 @@ void test_timeout_not_reached_completes_normally() {
 
 [Test]
 void test_task_cancel_cancels_only_that_subtree() {
-    using var s = Task.Supervise();
+    using var s = Task.Scope(true);
     Task<int> victim = s.Spawn(() => Sleepy(5000));
     Task<int> sibling = s.Spawn(() => Sleepy(10));
     victim.Cancel();
@@ -69,23 +69,23 @@ void test_cancellation_source_bind_cancels_bound_work() {
 
 [Test]
 void test_cancel_task_reaches_descendants_started_before_binding() {
-    using var scope = Task.Supervise();
+    using var scope = Task.Scope(true);
     var source = new CancellationSource();
     var registered = new TaskPromise<int>();
     var bound = new TaskPromise<Task>();
     bool[] sawCancel = new bool[1];
 
     Task parent = scope.Spawn(() => {
-        using var children = Task.Supervise();
+        using var children = Task.Scope(true);
         Task child = children.Spawn(() => {
             using var callback = Cancellation.Register(() => { sawCancel[0] = true; });
             registered.TrySetResult(1);
-            Task.Delay(10000);
+            Task.Sleep(10000);
         });
         registered.Task.Wait();
         using var binding = Cancellation.Bind(source);
         bound.TrySetResult(child);
-        Task.Delay(10000);
+        Task.Sleep(10000);
     });
 
     Task child = bound.Task.Result();
@@ -114,7 +114,7 @@ void test_shield_defers_cancellation_until_exit() {
 
 [Test]
 void test_spawned_task_retains_nested_shields_across_suspension() {
-    using var scope = Task.Supervise();
+    using var scope = Task.Scope(true);
     var entered = new TaskPromise<int>();
     var resume = new TaskPromise<int>();
     bool[] finishedShielded = new bool[1];
@@ -195,7 +195,7 @@ void test_register_runs_callbacks_lifo_and_immediately_when_already_canceled() {
 void test_token_from_completed_task_observes_its_scope_cancellation() {
     CancellationToken token;
     {
-        using var scope = Task.Supervise();
+        using var scope = Task.Scope(true);
         var child = scope.Spawn(() => { return Cancellation.CurrentToken; });
         token = child.Result();
         Assert.False(token.IsCanceled);
@@ -353,7 +353,7 @@ void test_task_promise_exception_propagates_to_awaiter() {
 
 [Test]
 void test_run_blocking_offloads_sync_work() {
-    int v = Task.RunBlocking(() => { return 40 + 2; });
+    int v = Task.Blocking(() => { return 40 + 2; });
     Assert.Equal(42, v);
 }
 
@@ -362,7 +362,7 @@ void test_run_blocking_preserves_cancellation_and_fault_identity() {
     var canceled = new OperationCanceledException("worker canceled");
     bool sameCancellation = false;
     try {
-        Task.RunBlocking(() => { throw canceled; });
+        Task.Blocking(() => { throw canceled; });
     } catch (OperationCanceledException e) {
         sameCancellation = e == canceled;
     }
@@ -371,12 +371,12 @@ void test_run_blocking_preserves_cancellation_and_fault_identity() {
     var fault = new InvalidOperationException("worker failed");
     bool sameFault = false;
     try {
-        Task.RunBlocking(() => { throw fault; });
+        Task.Blocking(() => { throw fault; });
     } catch (InvalidOperationException e) {
         sameFault = e == fault;
     }
     Assert.True(sameFault);
-    int result = Task.RunBlocking(() => { return 42; });
+    int result = Task.Blocking(() => { return 42; });
     Assert.Equal(42, result);
 }
 
@@ -385,7 +385,7 @@ void test_run_blocking_reads_captured_array() {
     int[] inputs = new int[2];
     inputs[0] = 40;
     inputs[1] = 2;
-    int result = Task.RunBlocking(() => { return inputs[0] + inputs[1]; });
+    int result = Task.Blocking(() => { return inputs[0] + inputs[1]; });
     Assert.Equal(42, result);
 }
 
@@ -519,9 +519,9 @@ void test_run_blocking_inherits_cancel_deadline_and_task_local() {
     using var scopeLocal = local.With("req-42");
     using var binding = Cancellation.Bind(src);
     using var deadline = Task.Timeout(3000L);
-    using var scope = Task.Supervise();
+    using var scope = Task.Scope(true);
 
-    Task<string> blocking = scope.Spawn(() => Task.RunBlocking(() => {
+    Task<string> blocking = scope.Spawn(() => Task.Blocking(() => {
         string inherited = local.Value;
         started.TrySetResult(1);
         long deadlineEnd = Clock.MonoNanos() + 2000000000L;

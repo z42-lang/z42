@@ -33,20 +33,21 @@ public static class CuCompile {
                 Decl d = DeclFacts._unwrap(cus[a].Decls[di]);
                 if (d is ClassDecl) {
                     ClassDecl cd = d as ClassDecl;
-                    if (!seen.ContainsKey(cd.Name)) {
+                    string pkey = CuCompile.PartialKey(cd.Name, cd.TypeParams.Count);
+                    if (!seen.ContainsKey(pkey)) {
                         bool isPart = false;
+                        string cuNs = cus[a].HasNamespace ? cus[a].Namespace : "";
                         if (cd.Kind == "class" || cd.Kind == "struct") {
-                            Z42ClassType ct = symbols.WithScopeOf(cus[a]).GetClass(cd.Name) as Z42ClassType;   // A5b-2b-3：按声明方作用域
+                            Z42ClassType ct = symbols.WithScopeOf(cus[a]).LocalClassOf(cuNs, cd);
                             isPart = ct != null && ct.IsPartial;
                         } else if (cd.Kind == "interface") {
-                            Z42InterfaceType it = symbols.InterfacesByFqn.Get(
-                                SymbolTable.QualOf(cus[a].HasNamespace ? cus[a].Namespace : "", cd.Name)) as Z42InterfaceType;
+                            Z42InterfaceType it = symbols.InterfacesByFqn.Get(SymbolTable.QualOf(cuNs, cd.Name)) as Z42InterfaceType;
                             isPart = it != null && it.IsPartial;
                         }
                         if (isPart) {
-                            seen.Put(cd.Name, "1");
-                            merged.Put(cd.Name, CuCompile._mergeFragments(cus, count, cd));
-                            merged.Put(CuCompile.PartialScopeKey(cd.Name), CuCompile._fragmentScope(cus, count, a, cd, symbols));
+                            seen.Put(pkey, "1");
+                            merged.Put(pkey, CuCompile._mergeFragments(cus, count, cd));
+                            merged.Put(CuCompile.PartialScopeKey(pkey), CuCompile._fragmentScope(cus, count, a, cd, symbols));
                         }
                     }
                 }
@@ -55,6 +56,9 @@ public static class CuCompile {
             a = a + 1;
         }
         return merged;
+    }
+    public static string PartialKey(string name, int typeParamCount) {
+        return typeParamCount > 0 ? name + "$" + typeParamCount.ToString() : name;
     }
     // A5b-2d：合并 ClassDecl 的解析作用域（同表另一个键，名字里不可能有 `:` ⇒ 不撞类名）。见 `_fragmentScope`。
     public static string PartialScopeKey(string name) { return "scope:" + name; }
@@ -69,7 +73,9 @@ public static class CuCompile {
             int di = 0;
             while (di < cus[a].DeclCount) {
                 Decl d = DeclFacts._unwrap(cus[a].Decls[di]);
-                if (d is ClassDecl && (d as ClassDecl).Name == head.Name && (d as ClassDecl).Kind == head.Kind) { v.AddScopeUsingsOf(cus[a]); di = cus[a].DeclCount; }
+                if (d is ClassDecl cd && cd.Name == head.Name && cd.Kind == head.Kind && cd.TypeParams.Count == head.TypeParams.Count) {
+                    v.AddScopeUsingsOf(cus[a]); di = cus[a].DeclCount;
+                }
                 di = di + 1;
             }
             a = a + 1;
@@ -89,7 +95,7 @@ public static class CuCompile {
                 Decl d = DeclFacts._unwrap(cus[a].Decls[di]);
                 if (d is ClassDecl) {
                     ClassDecl cd = d as ClassDecl;
-                    if (cd.Name == head.Name && cd.Kind == head.Kind) {
+                    if (cd.Name == head.Name && cd.Kind == head.Kind && cd.TypeParams.Count == head.TypeParams.Count) {
                         int mi = 0;
                         while (mi < cd.MemberCount) {
                             if (mc == mems.Length) { Decl[] gb = new Decl[mems.Length * 2]; int k = 0; while (k < mc) { gb[k] = mems[k]; k = k + 1; } mems = gb; }

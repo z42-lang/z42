@@ -36,9 +36,9 @@ use task_object::write_task_field;
 pub(crate) use timer::monotonic_ns;
 use timer::{TimerAction, TimerDriver, TimerTarget};
 use types::{
-    is_terminal_status, ShardedTable, TaskEntry, TaskRecord, WaitKind, WaitSlot,
+    is_terminal_status, presettled_status, ShardedTable, TaskEntry, TaskRecord, WaitKind, WaitSlot,
     PARK_PARKED, PARK_WOKEN_BEFORE_PARK, TASK_CANCELED, TASK_COMPLETED, TASK_FAULTED,
-    TASK_RUNNING, WAIT_CANCELED, WAIT_READY, WAIT_TIMEOUT,
+    TASK_QUEUED, TASK_SUSPENDED, WAIT_CANCELED, WAIT_READY, WAIT_TIMEOUT,
 };
 
 static NEXT_RUNTIME_UID: AtomicU64 = AtomicU64::new(1);
@@ -450,7 +450,7 @@ impl TaskRuntime {
                 cancel_node_id,
                 active_cancel_node_id: cancel_node_id,
                 deadline_ns,
-                status: TASK_RUNNING,
+                status: TASK_QUEUED,
                 completion_order: 0,
                 detached,
                 exception_observed: false,
@@ -490,7 +490,7 @@ impl TaskRuntime {
                 cancel_node_id: 0,
                 active_cancel_node_id: 0,
                 deadline_ns: 0,
-                status: TASK_RUNNING,
+                status: TASK_SUSPENDED,
                 completion_order: 0,
                 detached: false,
                 exception_observed: false,
@@ -507,7 +507,7 @@ impl TaskRuntime {
         Ok(task_id as i64)
     }
 
-    /// Create a worker-owned promise backing `Task.RunBlocking` that inherits the caller's
+    /// Create a worker-owned promise backing `Task.Blocking` that inherits the caller's
     /// cancellation subtree, deadline, and `TaskLocal` snapshot.
     pub(crate) fn promise_new_blocking(
         self: &Arc<Self>,
@@ -545,7 +545,7 @@ impl TaskRuntime {
                 cancel_node_id,
                 active_cancel_node_id: cancel_node_id,
                 deadline_ns,
-                status: TASK_RUNNING,
+                status: TASK_QUEUED,
                 completion_order: 0,
                 detached: false,
                 exception_observed: false,
@@ -685,9 +685,11 @@ impl TaskRuntime {
     }
 
     pub(crate) fn task_status(&self, task_id: u64) -> i32 {
-        self.tasks
-            .with(task_id, |r| r.status as i32)
-            .unwrap_or(TASK_COMPLETED as i32)
+        self.tasks.status_of(task_id) as i32
+    }
+
+    pub(crate) fn mark_task_executing(&self, task_id: u64) {
+        self.tasks.mark_executing(task_id);
     }
 
     pub(crate) fn mark_task_observed(&self, task_id: u64) {

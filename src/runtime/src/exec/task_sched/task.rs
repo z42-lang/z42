@@ -1,7 +1,7 @@
 //! Task records, completion publication and managed handle retirement.
 use super::types::{
-    is_terminal_status, ShardedTable, TaskEntry, TaskRecord, TASK_CANCELED, TASK_FAULTED,
-    TASK_RUNNING,
+    is_terminal_status, presettled_status, ShardedTable, TaskEntry, TaskRecord, TASK_CANCELED,
+    TASK_COMPLETED, TASK_CREATED, TASK_EXECUTING, TASK_FAULTED, TASK_QUEUED, TASK_SUSPENDED,
 };
 use crate::gc::RootHandle;
 use smallvec::SmallVec;
@@ -34,7 +34,8 @@ pub(super) struct Claim<'a> {
 
 impl TaskRegistry {
     pub(super) fn new() -> Self {
-        Self { records: ShardedTable::new(), next_completion: AtomicU64::new(1), stream_order: Default::default() }
+        // Reserve completion_order = 1 for pre-settled sentinel tasks.
+        Self { records: ShardedTable::new(), next_completion: AtomicU64::new(2), stream_order: Default::default() }
     }
 
     pub(super) fn diagnostic_len(&self) -> Option<usize> {
@@ -49,7 +50,21 @@ impl TaskRegistry {
         self.records.with(id, read)
     }
 
+    #[inline]
+    pub(super) fn status_of(&self, id: u64) -> u8 {
+        if id == 0 {
+            return TASK_CREATED;
+        }
+        if let Some(status) = presettled_status(id) {
+            return status;
+        }
+        self.records.with(id, |r| r.status).unwrap_or(TASK_COMPLETED)
+    }
+
     pub(super) fn observe(&self, id: u64) -> Option<u8> {
+        if let Some(status) = presettled_status(id) {
+            return Some(status);
+        }
         self.records.with_mut(id, |task| {
             task.exception_observed = true;
             task.status
@@ -65,6 +80,9 @@ impl TaskRegistry {
     /// Observe a terminal task and report whether this caller was the first to
     /// observe it (`first == true`), so shared faulted exceptions only stitch once.
     pub(super) fn observe_terminal_with_first(&self, id: u64) -> Option<(u8, bool)> {
+        if let Some(status) = presettled_status(id) {
+            return Some((status, false));
+        }
         self.records.with_mut(id, |task| {
             if !is_terminal_status(task.status) {
                 return None;
@@ -79,21 +97,43 @@ impl TaskRegistry {
             if is_terminal_status(task.status) {
                 return None;
             }
-            task.status = TASK_RUNNING;
+            task.status = TASK_EXECUTING;
             let entry = std::mem::replace(&mut task.entry, TaskEntry::None);
             Some((entry, task.cancel_requested, task.cancel_node_id))
         })?
+    }
+
+    pub(super) fn mark_queued(&self, id: u64) {
+        self.records.with_mut(id, |task| {
+            if !is_terminal_status(task.status) {
+                task.status = TASK_QUEUED;
+            }
+        });
+    }
+
+    pub(super) fn mark_executing(&self, id: u64) {
+        self.records.with_mut(id, |task| {
+            if !is_terminal_status(task.status) {
+                task.status = TASK_EXECUTING;
+            }
+        });
     }
 
     pub(super) fn save_continuation(
         &self, id: u64, cont_root: RootHandle, wait_slot_id: u64, cancel_shielded: bool,
     ) -> bool {
         self.records.with_mut(id, |task| {
+            if !is_terminal_status(task.status) {
+                task.status = if wait_slot_id == 0 { TASK_QUEUED } else { TASK_SUSPENDED };
+            }
             task.entry = TaskEntry::Continuation { cont_root, wait_slot_id, cancel_shielded };
         }).is_some()
     }
 
     pub(super) fn request_cancel(&self, id: u64) -> u64 {
+        if id == 0 || presettled_status(id).is_some() {
+            return 0;
+        }
         self.records.with_mut(id, |task| {
             if is_terminal_status(task.status) {
                 return 0;
@@ -120,6 +160,9 @@ impl TaskRegistry {
     }
 
     pub(super) fn unsubscribe(&self, id: u64, slot: u64) {
+        if id == 0 || presettled_status(id).is_some() {
+            return;
+        }
         self.records.with_mut(id, |task| task.waiters.retain(|entry| entry.0 != slot));
     }
 
@@ -171,6 +214,10 @@ impl TaskRegistry {
     pub(super) fn stream(&self, ids: &[u64]) -> Option<std::sync::Arc<crate::object::TaskCompletions>> {
         let queue = std::sync::Arc::new(crate::object::TaskCompletions::default());
         for (index, &id) in ids.iter().enumerate() {
+            if presettled_status(id).is_some() {
+                queue.state.lock().ready.push_back((1, index));
+                continue;
+            }
             self.records.with_mut(id, |task| {
                 if is_terminal_status(task.status) {
                     queue.state.lock().ready.push_back((task.completion_order, index));
@@ -189,6 +236,9 @@ impl TaskRegistry {
 
     /// Registration and terminal publication serialize on the same shard.
     pub(super) fn subscribe(&self, id: u64, slot: u64, hint: u32) -> bool {
+        if presettled_status(id).is_some() {
+            return false;
+        }
         self.records.with_mut(id, |task| {
             if is_terminal_status(task.status) {
                 return false;
@@ -262,20 +312,23 @@ pub(crate) struct DebugTask {
 #[cfg(all(feature = "cli", feature = "debugger-hooks", not(target_arch = "wasm32")))]
 impl super::TaskRuntime {
     pub(crate) fn debug_tasks(&self, limit: usize) -> (Vec<DebugTask>, bool) {
-        use super::types::{TASK_COMPLETED, TASK_FAULTED};
         let (mut rows, truncated) = self.tasks.records.debug_rows(limit, |id, task| {
             let state = match task.status {
+                TASK_CREATED => "created",
                 TASK_COMPLETED => "succeeded",
                 TASK_FAULTED => "faulted",
                 TASK_CANCELED => "canceled",
                 _ if task.completing => "completing",
-                _ => match task.entry {
-                    TaskEntry::InitialCallable { .. } => "queued",
+                TASK_QUEUED => match task.entry {
                     TaskEntry::Continuation { wait_slot_id: 0, .. } => "yielded",
-                    TaskEntry::Continuation { .. } => "suspended",
-                    TaskEntry::Promise => "promise",
-                    TaskEntry::None => "running",
+                    _ => "queued",
                 },
+                TASK_EXECUTING => "running",
+                TASK_SUSPENDED => match task.entry {
+                    TaskEntry::Promise => "promise",
+                    _ => "suspended",
+                },
+                _ => "running",
             };
             DebugTask {
                 id, scope_id: task.scope_id, state, cancel_requested: task.cancel_requested,

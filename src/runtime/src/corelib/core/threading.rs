@@ -416,6 +416,11 @@ pub(crate) mod typed {
     /// bridges to resume them via `O(1)` continuation resumption.
     #[builtin(name = "__async_yield")]
     pub(crate) fn async_yield(ctx: &VmContext) -> std::result::Result<(), BuiltinError> {
+        if ctx.exec().has_no_suspend_frame() {
+            return Err(BuiltinError::InvalidOperation(
+                "[NoSuspend] function cannot suspend asynchronously.".into(),
+            ));
+        }
         #[cfg(feature = "interp")]
         {
             crate::exec::async_cont::push_yield_sentinel(ctx)

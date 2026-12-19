@@ -1,5 +1,5 @@
 // requires-caps: threads
-// 结构化并发（Task.Scope / Task.Supervise / scope-spawn 语法糖）与组合子基础语义。
+// 结构化并发（Task.Scope / call-site async-await）与组合子基础语义。
 namespace Z42ThreadingTaskScopeTests;
 
 using Std.Threading;
@@ -16,13 +16,13 @@ int Fail(string msg) {
 }
 
 int SlowValue(int v, long ms) {
-    Task.Delay(ms);
+    Task.Sleep(ms);
     return v;
 }
 
 int WaitForCancellation(int[] cleaned) {
     try {
-        Task.Delay(10000);
+        Task.Sleep(10000);
         return -1;
     } finally {
         cleaned[0] = cleaned[0] + 1;
@@ -32,7 +32,7 @@ int WaitForCancellation(int[] cleaned) {
 int WaitForCancellationSignaled(TaskPromise<int> entered, int[] cleaned) {
     try {
         entered.TrySetResult(1);
-        Task.Delay(10000);
+        Task.Sleep(10000);
         return -1;
     } finally {
         cleaned[0] = cleaned[0] + 1;
@@ -59,13 +59,29 @@ Func<int> MakeAdd(int a, int b) {
 }
 
 [Test]
-void test_scope_spawn_syntax_and_lambda() {
-    scope {
-        Task<int> a = spawn Add(1, 2);
-        Task<int> b = spawn { return Add(3, 4) * 2; };
-        Assert.Equal(3, a.Result());
-        Assert.Equal(14, b.Result());
+void test_callsite_async_fork_explicit_and_implicit_scope() {
+    {
+        using var s = Task.Scope();
+        Task<int> a = async Add(1, 2);
+        Task<int> b = async { return await Add(3, 4) * 2; };
+        Assert.Equal(3, await a);
+        Assert.Equal(14, await b);
     }
+
+    // 函数级隐式结构化作用域：未显式声明 Task.Scope() 时在函数退出前自动汇合。
+    Task<int> x = async Add(10, 20);
+    Task<int> y = async { return await Add(5, 7); };
+    Assert.Equal(42, await x + await y);
+}
+
+Task<int> StartUnscopedAdd(int a, int b) {
+    return async Add(a, b);
+}
+
+[Test]
+void test_task_returning_function_async_fork_escapes_unscoped() {
+    Task<int> escaped = StartUnscopedAdd(19, 23);
+    Assert.Equal(42, await escaped);
 }
 
 [Test]
@@ -73,10 +89,9 @@ void test_scope_fail_fast_rethrows_primary_and_cancels_siblings() {
     bool caught = false;
     Task<int> slow = null;
     try {
-        scope {
-            slow = spawn SlowValue(1, 5000);
-            spawn Fail("boom");
-        }
+        using var s = Task.Scope();
+        slow = async SlowValue(1, 5000);
+        async Fail("boom");
     } catch (InvalidOperationException e) {
         caught = e.Message == "boom";
     }
@@ -88,7 +103,7 @@ void test_scope_fail_fast_rethrows_primary_and_cancels_siblings() {
 void test_supervise_aggregates_unobserved_failures() {
     int inner = 0;
     try {
-        using var s = Task.Supervise();
+        using var s = Task.Scope(true);
         s.Spawn(() => Fail("a"));
         s.Spawn(() => Fail("b"));
         s.Spawn(() => Add(1, 1));
@@ -100,7 +115,7 @@ void test_supervise_aggregates_unobserved_failures() {
 
 [Test]
 void test_supervise_observed_failure_is_not_aggregated() {
-    using var s = Task.Supervise();
+    using var s = Task.Scope(true);
     Task<int> bad = s.Spawn(() => Fail("x"));
     int v = bad.ResultOr(-1);
     Assert.Equal(-1, v);
@@ -113,7 +128,7 @@ WeakHandle ObserveFailureAndKeepWeakHandle(Task<int> child) {
 
 [Test]
 void test_supervise_remembers_observation_after_handle_collection() {
-    using var scope = Task.Supervise();
+    using var scope = Task.Scope(true);
     var handle = ObserveFailureAndKeepWeakHandle(scope.Spawn(() => Fail("observed")));
     Task.Yield();
     GC.ForceCollect();
@@ -123,7 +138,7 @@ void test_supervise_remembers_observation_after_handle_collection() {
 
 [Test]
 void test_colorless_call_drives_suspension_from_top_level() {
-    int v = Add(20, 22);
+    int v = await Add(20, 22);
     Assert.Equal(42, v);
 }
 
@@ -135,8 +150,8 @@ void test_scope_when_any_cancels_and_joins_loser() {
     using (var s = Task.Scope()) {
         Task<int> loser = s.Spawn(() => WaitForCancellationSignaled(entered, cleaned));
         Task<int> winner = s.Spawn(() => ValueAfter(entered.Task, 42));
-        result = Task.WhenAny(loser, winner);
-        s.Cancel();
+        Task<int> won = Task.WhenAny(loser, winner, true);
+        result = won.Result();
     }
     Assert.Equal(42, result);
     Assert.Equal(1, cleaned[0]);
@@ -145,27 +160,25 @@ void test_scope_when_any_cancels_and_joins_loser() {
 [Test]
 void test_selector_yields_to_a_queued_channel_producer() {
     using var deadline = Task.Timeout(3000);
-    scope {
-        var channel = new Channel<int>();
-        var selector = new Selector();
-        var receive = selector.Recv(channel);
-        spawn SendAfterYield(channel);
+    using var s = Task.Scope();
+    var channel = new Channel<int>();
+    var selector = new Selector();
+    var receive = selector.Recv(channel);
+    async SendAfterYield(channel);
 
-        Assert.Equal(receive.CaseId, selector.Wait());
-        Assert.Equal(42, receive.Value());
-    }
+    Assert.Equal(receive.CaseId, selector.Wait());
+    Assert.Equal(42, receive.Value());
 }
 
 [Test]
 void test_when_all_array_preserves_input_order() {
-    scope {
-        Task<int>[] ts = new Task<int>[] { spawn SlowValue(1, 30), spawn SlowValue(2, 1), spawn SlowValue(3, 10) };
-        int[] r = Task.WhenAll(ts);
-        Assert.Equal(3, r.Length);
-        Assert.Equal(1, r[0]);
-        Assert.Equal(2, r[1]);
-        Assert.Equal(3, r[2]);
-    }
+    using var s = Task.Scope();
+    Task<int>[] ts = new Task<int>[] { async SlowValue(1, 30), async SlowValue(2, 1), async SlowValue(3, 10) };
+    int[] r = Task.WhenAll(ts);
+    Assert.Equal(3, r.Length);
+    Assert.Equal(1, r[0]);
+    Assert.Equal(2, r[1]);
+    Assert.Equal(3, r[2]);
 }
 
 [Test]
@@ -176,28 +189,31 @@ void test_when_all_empty_array_returns_empty() {
 
 [Test]
 void test_when_all_tuple_heterogeneous() {
-    scope {
-        Task<int> a = spawn Add(1, 1);
-        Task<string> b = spawn {
-            Task.Yield();
-            return "four";
-        };
-        var pair = Task.WhenAll(a, b);
-        Assert.Equal(2, pair.Item1);
-        Assert.Equal("four", pair.Item2);
-    }
+    using var s = Task.Scope();
+    Task<int> a = async Add(1, 1);
+    Task<string> b = async {
+        Task.Yield();
+        return "four";
+    };
+    var pair = Task.WhenAll(a, b);
+    Assert.Equal(2, pair.Item1);
+    Assert.Equal("four", pair.Item2);
 }
 
 [Test]
-void test_when_any_first_success_wins_over_fast_failure() {
-    using var s = Task.Supervise();
+void test_when_any_returns_first_settled_handle_including_fast_failure() {
+    using var s = Task.Scope(true);
     Task<int> bad = s.Spawn(() => Fail("fast"));
     Task<int> good = s.Spawn(() => SlowValue(7, 20));
-    Assert.Equal(7, Task.WhenAny(bad, good));
+    Task<int> won = Task.WhenAny(bad, good);
+    Assert.True(Object.ReferenceEquals(bad, won));
+    Assert.True(won.IsFaulted);
+    Assert.Equal("fast", won.Exception.Message);
+    Assert.Equal(7, good.Result());
 }
 
 [Test]
-void test_when_any_returns_earliest_success_of_already_completed_tasks() {
+void test_when_any_returns_earliest_settled_of_already_completed_tasks() {
     var later = new TaskPromise<int>();
     var earlier = new TaskPromise<int>();
     var failure = new TaskPromise<int>();
@@ -205,21 +221,24 @@ void test_when_any_returns_earliest_success_of_already_completed_tasks() {
     Assert.True(earlier.TrySetResult(2));
     Assert.True(later.TrySetResult(1));
 
-    Assert.Equal(2, Task.WhenAny(later.Task, earlier.Task, failure.Task));
+    Task<int> firstSettled = Task.WhenAny(later.Task, earlier.Task, failure.Task);
+    Assert.True(Object.ReferenceEquals(failure.Task, firstSettled));
+    Assert.True(firstSettled.IsFaulted);
+    Assert.NotNull(firstSettled.Exception);
+    Assert.Equal(2, Task.WhenAny(later.Task, earlier.Task).Result());
 }
 
 [Test]
 void test_when_any_keeps_order_when_one_producer_settles_multiple_tasks() {
-    scope {
-        var later = new TaskPromise<int>();
-        var earlier = new TaskPromise<int>();
-        spawn {
-            Assert.True(earlier.TrySetResult(2));
-            Assert.True(later.TrySetResult(1));
-        };
+    using var s = Task.Scope();
+    var later = new TaskPromise<int>();
+    var earlier = new TaskPromise<int>();
+    async {
+        Assert.True(earlier.TrySetResult(2));
+        Assert.True(later.TrySetResult(1));
+    };
 
-        Assert.Equal(2, Task.WhenAny(later.Task, earlier.Task));
-    }
+    Assert.Equal(2, Task.WhenAny(later.Task, earlier.Task).Result());
 }
 
 [Test]
@@ -238,13 +257,15 @@ void test_when_all_throws_earliest_failure_of_already_completed_tasks() {
 }
 
 [Test]
-void test_when_any_all_fail_throws_aggregate() {
-    using var s = Task.Supervise();
+void test_when_any_all_fail_returns_winning_faulted_handle_without_throwing() {
+    using var s = Task.Scope(true);
     Task<int> a = s.Spawn(() => Fail("1"));
     Task<int> b = s.Spawn(() => Fail("2"));
-    bool agg = false;
-    try { Task.WhenAny(a, b); } catch (AggregateException e) { agg = e.InnerExceptions.Length == 2; }
-    Assert.True(agg);
+    Task<int> won = Task.WhenAny(a, b);
+    Assert.True(won.IsFaulted);
+    Assert.NotNull(won.Exception);
+    a.ResultOr(-1);
+    b.ResultOr(-1);
 }
 
 [Test]
@@ -264,16 +285,17 @@ void test_when_each_orders_tasks_that_completed_before_iteration() {
     Assert.True(first.TrySetResult(1));
 
     int order = 0;
-    foreach (int result in Task.WhenEach(first.Task, second.Task, third.Task)) {
-        order = order * 10 + result;
+    foreach (Task<int> done in Task.WhenEach(first.Task, second.Task, third.Task)) {
+        order = order * 10 + done.Result();
     }
     Assert.Equal(231, order);
 }
 
 [Test]
-void test_scope_spawn_when_all_and_fail_fast_cleanup() {
-    scope {
-        (a, b) = Task.WhenAll(spawn Add(10, 20), spawn Add(3, 4));
+void test_scope_async_when_all_and_fail_fast_cleanup() {
+    {
+        using var s = Task.Scope();
+        (a, b) = Task.WhenAll(async Add(10, 20), async Add(3, 4));
         Assert.Equal(30, a);
         Assert.Equal(7, b);
     }
@@ -282,9 +304,10 @@ void test_scope_spawn_when_all_and_fail_fast_cleanup() {
     int[] failCleaned = new int[1];
     bool caught = false;
     try {
-        scope {
-            Task.WhenAll(spawn FailAfter(failEntered.Task, "sync-boom"), spawn WaitForCancellationSignaled(failEntered, failCleaned));
-        }
+        using var s = Task.Scope();
+        Task.WhenAll(
+            async FailAfter(failEntered.Task, "sync-boom"),
+            async WaitForCancellationSignaled(failEntered, failCleaned));
     } catch (InvalidOperationException ex) {
         caught = ex.Message == "sync-boom";
     }
@@ -318,15 +341,12 @@ void test_when_all_and_when_any_large_fanout_and_duplicate_handles() {
         Assert.Equal(42, res[2]);
     }
 
-    using (var s = Task.Supervise()) {
+    using (var s = Task.Scope(true)) {
         Task<int> failDup = s.Spawn(() => Fail("dup-err"));
-        int errCount = 0;
-        try {
-            Task.WhenAny(new Task<int>[] { failDup, failDup });
-        } catch (AggregateException ae) {
-            errCount = ae.InnerExceptions.Length;
-        }
-        Assert.Equal(2, errCount);
+        Task<int> wonDup = Task.WhenAny(new Task<int>[] { failDup, failDup });
+        Assert.True(Object.ReferenceEquals(failDup, wonDup));
+        Assert.True(wonDup.IsFaulted);
+        Assert.Equal(-1, wonDup.ResultOr(-1));
     }
 }
 
@@ -346,9 +366,9 @@ void test_when_each_independent_cursors_duplicates_and_pending_completion() {
     });
     foreach (int expected in new int[] { 2, 1, 1 }) {
         Assert.True(first.MoveNext());
-        Assert.Equal(expected, first.Current);
+        Assert.Equal(expected, first.Current.Result());
         Assert.True(second.MoveNext());
-        Assert.Equal(expected, second.Current);
+        Assert.Equal(expected, second.Current.Result());
     }
     Assert.False(first.MoveNext());
     Assert.False(second.MoveNext());
@@ -381,9 +401,9 @@ void test_when_each_keeps_value_and_reference_results_separate() {
     Assert.True(text.TrySetResult("ready"));
     Assert.True(number.TrySetResult(42));
     Assert.True(numbers.MoveNext());
-    Assert.Equal(42, numbers.Current);
+    Assert.Equal(42, numbers.Current.Result());
     Assert.True(texts.MoveNext());
-    Assert.Equal("ready", texts.Current);
+    Assert.Equal("ready", texts.Current.Result());
     Assert.False(numbers.MoveNext());
     Assert.False(texts.MoveNext());
 }

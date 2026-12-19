@@ -344,9 +344,11 @@ unsafe extern "C" fn invoke_script(
                     values.len(),
                 ));
             }
-            let outcome = crate::exec::outcome::invoke_blocking(frame.ctx, module, || {
+            let outcome = {
+                let _no_suspend = frame.ctx.exec().enter_no_suspend();
                 crate::exec::invoke(frame.ctx, module, function, &values)
-            }).map_err(BuiltinError::from_exception)?;
+                    .map_err(BuiltinError::from_exception)?
+            };
             match outcome {
                 ExecOutcome::Returned(value) => {
                     let owned = match value {
@@ -356,9 +358,12 @@ unsafe extern "C" fn invoke_script(
                     Ok(frame.arena.insert(owned))
                 }
                 ExecOutcome::Thrown(value) => Err(BuiltinError::Thrown(value)),
-                ExecOutcome::Suspended => Err(BuiltinError::from_exception(anyhow::anyhow!(
-                    "native callback remained suspended"
-                ))),
+                ExecOutcome::Suspended => {
+                    crate::exec::outcome::discard_suspension(frame.ctx);
+                    Err(BuiltinError::InvalidOperation(
+                        "native callback cannot suspend".into(),
+                    ))
+                }
             }
         })();
     if let Err(BuiltinError::Thrown(value)) = &result {

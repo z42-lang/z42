@@ -1,31 +1,35 @@
-# z42.threading — 定时与高阶并发工具库
+# z42.threading — 定时、状态机与高阶并发工具库
 
 ## 职责
 
 在 `z42.core` 核心并发原语（`Task` / `TaskScope` / `Cancellation` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Selector` / `Thread`）之上，提供 `Std.Threading` 命名空间的高阶并发封装：
 
-- `Timer`：基于运行时任务调度器与单调定时器的一次性 / 周期性后台回调定时器（固定延时、不重叠，取消立即唤醒）。
+- `Timer`：实现 `IDisposable`，基于运行时任务调度器与单调定时器的一次性 / 周期性后台回调定时器（固定延时、不重叠，支持 `Change` 动态改期与 `Dispose` / `Stop` 立即唤醒停止）。
+- `PeriodicTimer`：实现 `IDisposable` 的无回调单消费者无漂移异步周期节拍器（`WaitForNextTick()`），超时积压自动合并节拍，`Dispose()` 立即唤醒挂起等待并返回 `false`。
+- `StateMachine<TState, TEvent>`：轻量声明式有限状态机（`On` / `OnGuard` / `OnEnter` / `OnExit` / `OnAnyTransition` / `CanFire` / `TryFire` / `Fire` / `Reset`）。
 - `Once`：并发安全的一次性初始化原语（`Do(Action)` / `IsCompleted`）。
-- `CountdownEvent`：倒计数同步事件（`Add` / `Signal` / `Wait` / `Wait(timeoutMs)`）。
-- `Barrier`：分阶段全员会合屏障（支持可选阶段收尾回调 `postPhaseAction`）。
-- `Parallel`：`For` 使用有界任务分块，`ForThreads` 使用调用线程和额外 OS 线程分块，`ForEach<T>` 对枚举流限流。
+- `CountdownEvent`：基于 `AtomicInt` + `AtomicReference<TaskPromise>` 的无锁倒计数同步事件（`InitialCount` / `CurrentCount` / `IsSet` / `TryAddCount` / `Add` / `Signal` / `Reset` / `Wait`）。
+- `Barrier`：实现 `IDisposable` 的分阶段全员会合屏障（支持 `Action` 或 `Action<Barrier>` 阶段回调、`ParticipantsRemaining`、超时/取消安全回退与 `Dispose` 唤醒）。
+- `Parallel`：`For` 与 `ForEach<T>`（数组/`List<T>` 索引快路径 + 流式 `IEnumerable<T>` 有界工作池拉取）、保序并发映射 `Map<T, TResult>` 与 OS 线程并行循环 `ForThreads`。
 
 定时器的失败日志由 `z42.core` 写入 stderr，并遵循 `Std.Diagnostics.Log` 设置的进程级阈值。核心并发原语与调度机制见
 [docs/internals/src/runtime/sync-primitives.md](../../../docs/internals/src/runtime/sync-primitives.md) 与 [docs/internals/src/runtime/concurrency.md](../../../docs/internals/src/runtime/concurrency.md)。
 
 ## 功能索引
 
-公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/threading.md)（由源码 `///` 生成）；核心入口为 `Std.Threading.{Timer,Once,CountdownEvent,Barrier,Parallel}`。
+公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/threading.md)（由源码 `///` 生成）；核心入口为 `Std.Threading.{Timer,PeriodicTimer,StateMachine,Once,CountdownEvent,Barrier,Parallel}`。
 
 ## 核心文件
 
 | 文件 | 类型 | 说明 |
 |------|------|------|
-| `Timer.z42` | `Std.Threading.Timer` | 基于 `Task.Detach` + `Task.Delay` 的一次性与周期性后台定时器；固定延时、不重叠，取消即时唤醒 |
+| `Timer.z42` | `Std.Threading.Timer` | 基于 `Task.Detach` + `Task.Sleep` 的一次性与周期性后台定时器；实现 `IDisposable` 与 `Change` 动态改期 |
+| `PeriodicTimer.z42` | `Std.Threading.PeriodicTimer` | 单消费者无回调异步周期节拍器；基于单调时钟消除漂移并合并积压节拍 |
+| `StateMachine.z42` | `Std.Threading.StateMachine<TState, TEvent>` | 声明式有限状态机：支持转移规则、守卫条件、状态进出钩子与全局转移监听 |
 | `Once.z42` | `Std.Threading.Once` | 并发安全的一次性初始化原语；完成后零争用直过，异常时不标记完成 |
-| `CountdownEvent.z42` | `Std.Threading.CountdownEvent` | 倒计数同步事件；计数归零广播唤醒所有等待者，支持超时与任务取消 |
-| `Barrier.z42` | `Std.Threading.Barrier` | 分阶段同步屏障；全员到达后执行可选阶段回调并推进阶段号 |
-| `Parallel.z42` | `Std.Threading.Parallel` | 任务循环 `For` / `ForEach<T>` 与同步线程循环 `ForThreads` |
+| `CountdownEvent.z42` | `Std.Threading.CountdownEvent` | 无锁 CAS 倒计数同步事件；支持 `TryAddCount`、`Reset`、超时等待与任务取消 |
+| `Barrier.z42` | `Std.Threading.Barrier` | 分阶段同步屏障；支持 `Action<Barrier>` 回调、超时/取消到达回退与 `Dispose` 唤醒 |
+| `Parallel.z42` | `Std.Threading.Parallel` | 有界任务工作池循环 `For` / `ForEach<T>`、并发保序映射 `Map<T, TResult>` 与 OS 线程循环 `ForThreads` |
 
 ## 入口点
 
@@ -34,11 +38,11 @@
 ```z42
 using Std.Threading;
 
-void RunBatch(int[] items) {
+int[] DoubleBatch(int[] items) {
     var init = new Once();
-    Parallel.For(0, items.Length, (int i) => {
+    return Parallel.Map<int, int>(items, (int x) => {
         init.Do(() => { /* 一次性初始化 */ });
-        items[i] = items[i] * 2;
+        return x * 2;
     }, 4);
 }
 ```

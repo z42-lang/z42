@@ -47,8 +47,8 @@ void async_when_any_32(Bencher b) {
             int v = i;
             tasks[i] = scope.Spawn(() => { return YieldInt(v); });
         }
-        int first = Task.WhenAny(tasks);
-        GC.KeepAlive(first);
+        Task<int> first = Task.WhenAny(tasks);
+        GC.KeepAlive(first.Result());
     });
 }
 
@@ -114,9 +114,7 @@ void selector_fast_path_64(Bencher b) {
 Task<int>[] CompletedTasks(int count) {
     var tasks = new Task<int>[count];
     for (int i = 0; i < count; i++) {
-        var p = new TaskPromise<int>();
-        p.TrySetResult(i);
-        tasks[i] = p.Task;
+        tasks[i] = Task.FromResult<int>(i);
     }
     return tasks;
 }
@@ -126,7 +124,7 @@ void async_when_each_10000(Bencher b) {
     var tasks = CompletedTasks(10000);
     b.iter(() => {
         long sum = 0;
-        foreach (int value in Task.WhenEach(tasks)) { sum += value; }
+        foreach (Task<int> done in Task.WhenEach(tasks)) { sum += done.Result(); }
         GC.KeepAlive(sum);
     });
 }
@@ -134,7 +132,7 @@ void async_when_each_10000(Bencher b) {
 [Benchmark]
 void async_when_any_already_completed(Bencher b) {
     var tasks = CompletedTasks(32);
-    b.iter(() => { GC.KeepAlive(Task.WhenAny(tasks)); });
+    b.iter(() => { GC.KeepAlive(Task.WhenAny(tasks).Result()); });
 }
 
 [Benchmark]
@@ -208,7 +206,7 @@ void cpu_io_fairness(Bencher b) {
         group.Spawn(() => {
             for (int i = 0; i < 32768; i++) { Task.YieldIfNeeded(); }
         });
-        Task.Delay(1);
+        Task.Sleep(1);
     });
 }
 
@@ -259,6 +257,71 @@ void selector_first_ready_64(Bencher b) {
             var sel = new Selector();
             var recv = sel.Recv(ch);
             if (sel.Wait() == recv.CaseId) { sum = sum + recv.Value(); }
+        }
+        GC.KeepAlive(sum);
+    });
+}
+
+sealed class _BenchRangeEnum : IEnumerator<int>, IDisposable {
+    private readonly int _n;
+    private int _i;
+    public _BenchRangeEnum(int n) { this._n = n; this._i = -1; }
+    public int Current => this._i;
+    public bool MoveNext() {
+        int next = this._i + 1;
+        if (next >= this._n) { return false; }
+        this._i = next;
+        return true;
+    }
+    public void Dispose() {}
+}
+
+sealed class _BenchStreamSeq : IEnumerable<int> {
+    private readonly int _n;
+    public _BenchStreamSeq(int n) { this._n = n; }
+    public IEnumerator<int> GetEnumerator() { return new _BenchRangeEnum(this._n); }
+}
+
+[Benchmark]
+void parallel_foreach_stream_1024(Bencher b) {
+    var seq = new _BenchStreamSeq(1024);
+    b.iter(() => {
+        var acc = new AtomicInt(0);
+        Parallel.ForEach<int>(seq, (int v) => { acc.Add(v); }, 4);
+        GC.KeepAlive(acc.Load());
+    });
+}
+
+[Benchmark]
+void parallel_map_array_1024(Bencher b) {
+    int[] src = new int[1024];
+    for (int i = 0; i < 1024; i = i + 1) { src[i] = i; }
+    b.iter(() => {
+        int[] res = Parallel.Map<int, int>(src, (int x) => x * 2 + 1, 4);
+        GC.KeepAlive(res[1023]);
+    });
+}
+
+[Benchmark]
+void countdown_event_signal_wait_64(Bencher b) {
+    var cd = new CountdownEvent(64);
+    b.iter(() => {
+        cd.Reset(64);
+        for (int i = 0; i < 64; i = i + 1) { cd.Signal(); }
+        cd.Wait();
+    });
+}
+
+[Benchmark]
+void selector_task_arm_ready_64(Bencher b) {
+    Task<int> ready = Task.FromResult(7);
+    var sel = new Selector();
+    SelectTask<int> arm = sel.Task<int>(ready);
+    b.iter(() => {
+        int sum = 0;
+        for (int i = 0; i < 64; i = i + 1) {
+            arm.Reset(ready);
+            if (sel.Wait() == arm.CaseId) { sum = sum + arm.Value(); }
         }
         GC.KeepAlive(sum);
     });

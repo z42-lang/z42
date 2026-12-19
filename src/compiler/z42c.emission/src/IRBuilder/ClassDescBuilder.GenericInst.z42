@@ -162,12 +162,13 @@ public sealed partial class ClassDescBuilder {
         SemanticModel model = source == null ? null : source.Model;
         if (model != null) { this._declSyms = model.Symbols; }
         ClassDecl descDecl = cdef;
-        if (cdef.IsPartial && this._g.PartialMerged != null && this._g.PartialMerged.ContainsKey(cdef.Name)) {
-            ClassDecl merged = this._g.PartialMerged.Get(cdef.Name) as ClassDecl;
+        string pkey = CuCompile.PartialKey(cdef.Name, cdef.TypeParams.Count);
+        if (cdef.IsPartial && this._g.PartialMerged != null && this._g.PartialMerged.ContainsKey(pkey)) {
+            ClassDecl merged = this._g.PartialMerged.Get(pkey) as ClassDecl;
             if (merged != null && merged.Kind == cdef.Kind && merged.TypeParams.Count == cdef.TypeParams.Count) {
                 descDecl = merged;
-                if (this._g.PartialMerged.ContainsKey(CuCompile.PartialScopeKey(cdef.Name))) {
-                    this._declSyms = this._g.PartialMerged.Get(CuCompile.PartialScopeKey(cdef.Name)) as SymbolTable;
+                if (this._g.PartialMerged.ContainsKey(CuCompile.PartialScopeKey(pkey))) {
+                    this._declSyms = this._g.PartialMerged.Get(CuCompile.PartialScopeKey(pkey)) as SymbolTable;
                 }
             }
         }

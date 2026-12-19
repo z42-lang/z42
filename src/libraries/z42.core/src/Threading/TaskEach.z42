@@ -1,6 +1,63 @@
 namespace Std.Threading;
 
-/// 按任务完成先后顺序流式产出结果的异步序列（由 `Task.WhenEach<T>` 创建）。
+/// 按任务完成先后顺序流式产出已完成 `Task` 句柄的异步序列（由 `Task.WhenEach` 创建）。
+public sealed class TaskEachSequence {
+    private readonly Task[] _tasks;
+
+    internal TaskEachSequence(Task[] tasks) {
+        int n = tasks.Length;
+        Task[] copy = new Task[n];
+        int i = 0;
+        while (i < n) {
+            Task task = tasks[i];
+            if (task == null) { throw new ArgumentNullException("tasks"); }
+            copy[i] = task;
+            i = i + 1;
+        }
+        this._tasks = copy;
+    }
+
+    /// 创建按完成顺序迭代已完成任务句柄的枚举器。
+    public TaskEachEnumerator GetEnumerator() {
+        return new TaskEachEnumerator(this._tasks);
+    }
+}
+
+/// `Task.WhenEach` 的完成顺序枚举器，支持直接 `foreach` 消费，单项失败不中断循环。
+public sealed class TaskEachEnumerator {
+    private readonly Task[] _tasks;
+    private readonly object _queue;
+    private int _remaining;
+    private Task _current;
+
+    internal TaskEachEnumerator(Task[] src) {
+        this._tasks = src;
+        this._queue = TaskEachEnumerator._eachNew(src);
+        this._remaining = src.Length;
+        this._current = null;
+    }
+
+    /// 当前进入终态的已完成 `Task` 句柄。
+    public Task Current => this._current;
+
+    /// 等待下一个尚未消费的任务进入终态并将其置为 `Current`；全部消费完毕后返回 false。
+    public bool MoveNext() {
+        if (this._remaining == 0) { return false; }
+        long index = TaskEachEnumerator._waitEach(this._queue);
+        if (index >= 0) { this._remaining = this._remaining - 1; }
+        Task._checkAnyWaitCode(index);
+        this._current = this._tasks[(int)index];
+        return true;
+    }
+
+    [Native("__task_each_new")]
+    private static extern object _eachNew(object tasks);
+
+    [Native("__task_wait_each")]
+    private static extern long _waitEach(object queue);
+}
+
+/// 按任务完成先后顺序流式产出已完成 `Task<T>` 句柄的异步序列（由 `Task.WhenEach<T>` 创建）。
 public sealed class TaskEachSequence<T> {
     private readonly Task<T>[] _tasks;
 
@@ -17,37 +74,36 @@ public sealed class TaskEachSequence<T> {
         this._tasks = copy;
     }
 
-    /// 创建按完成顺序迭代结果的异步枚举器。
+    /// 创建按完成顺序迭代已完成 `Task<T>` 句柄的枚举器。
     public TaskEachEnumerator<T> GetEnumerator() {
         return new TaskEachEnumerator<T>(this._tasks);
     }
 }
 
-/// `Task.WhenEach<T>` 的完成顺序枚举器，支持直接 `foreach` 消费。
+/// `Task.WhenEach<T>` 的完成顺序枚举器，支持直接 `foreach` 消费，单项失败不中断循环。
 public sealed class TaskEachEnumerator<T> {
     private readonly Task<T>[] _tasks;
     private readonly object _queue;
     private int _remaining;
-    private T _current;
+    private Task<T> _current;
 
     internal TaskEachEnumerator(Task<T>[] src) {
         this._tasks = src;
         this._queue = TaskEachEnumerator<T>._eachNew(src);
         this._remaining = src.Length;
-        this._current = default(T);
+        this._current = null;
     }
 
-    /// 当前已完成任务产出的结果值。
-    public T Current => this._current;
+    /// 当前进入终态的已完成 `Task<T>` 句柄。
+    public Task<T> Current => this._current;
 
-    /// 等待下一个尚未消费的任务进入终态并读取其结果；全部消费完毕后返回 false。
+    /// 等待下一个尚未消费的任务进入终态并将其置为 `Current`；全部消费完毕后返回 false。
     public bool MoveNext() {
         if (this._remaining == 0) { return false; }
         long index = TaskEachEnumerator<T>._waitEach(this._queue);
-        // 非负下标表示已从队列取出，随后即使取消检查抛出，也不能再次等待同一项。
         if (index >= 0) { this._remaining = this._remaining - 1; }
         Task._checkAnyWaitCode(index);
-        this._current = this._tasks[(int)index].Result();
+        this._current = this._tasks[(int)index];
         return true;
     }
 

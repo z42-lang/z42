@@ -249,6 +249,16 @@ public sealed partial class ExprParser {
         return new IdentExpr(t.Text, t.Span);
     }
 
+    internal Expr _parseAsyncPrefix(Token t) {
+        this._p._advance();
+        if (this._p._peek().Kind == TokenKind.LBrace) {
+            Stmt ablk = this._p._stmtP._parseBlock();
+            return new UnaryExpr("async", new LambdaExpr(new LambdaParam[0], 0, true, null, ablk, t.Span), t.Span);
+        }
+        Expr aop = this._parseExpr(ParseTable.UnaryBp());
+        return new UnaryExpr("async", aop, t.Span);
+    }
+
     internal static bool _isSpawnOperandStart(Parser p, int offset) {
         int k = p._peekAt(offset).Kind;
         if (ExprParser._isSyncOperandStart(p, k)) { return true; }

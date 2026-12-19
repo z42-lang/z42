@@ -49,9 +49,17 @@ public sealed partial class ClassDescBuilder {
         if (rmd != null && !rmd.IsCtor && (rmd.RetType is NullableType)) {
             refs = ClassDescBuilder._appendAttrRef(refs, IrNullableRet.Sentinel, "");
         }
+        if (rmd != null && rmd.IsCtor && !Mod.Has(rmd.ModFlags, Mod.Static)) {
+            refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.NoSuspendSentinel, "");
+        }
         if (rmd != null && !rmd.IsCtor) {
+            if (HandlerRegistry.HasNoSuspend(rawMem) || rmd.IsNoSuspend) {
+                refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.NoSuspendSentinel, "");
+            }
             if (Mod.Has(rmd.ModFlags, Mod.Async)) {
                 refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.Sentinel, "");
+            } else if (rmd.MaySuspend) {
+                refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.InferredSentinel, "");
             }
             if (rmd.IsPassthroughAsync) {
                 refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.PassthroughSentinel, "");
@@ -75,6 +83,9 @@ public sealed partial class ClassDescBuilder {
     }
 
     internal IrAttrRef[] _ifaceAsyncAttrs(IrAttrRef[] attrs, int methodIndex, MethodDecl method) {
+        if (method.IsNoSuspend) {
+            attrs = ClassDescBuilder._appendAttrRef(attrs, IrAsync.IfaceNoSuspendSentinel, methodIndex.ToString());
+        }
         if (Mod.Has(method.ModFlags, Mod.Async)) {
             attrs = ClassDescBuilder._appendAttrRef(attrs, IrAsync.IfaceSentinel, methodIndex.ToString());
         }

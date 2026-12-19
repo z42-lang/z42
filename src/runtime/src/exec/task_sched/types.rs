@@ -18,15 +18,34 @@ use std::sync::{
 
 pub(crate) const SHARD_COUNT: usize = 64;
 
-/// Managed `Std.Threading.TaskStatus` discriminant values (`Running = 0, Succeeded = 1, Faulted = 2, Canceled = 3`).
-pub(crate) const TASK_RUNNING: u8 = 0;
-pub(crate) const TASK_COMPLETED: u8 = 1;
-pub(crate) const TASK_FAULTED: u8 = 2;
-pub(crate) const TASK_CANCELED: u8 = 3;
+/// Managed `Std.Threading.TaskStatus` discriminant values:
+/// `Created = 0, Queued = 1, Executing = 2, Suspended = 3, Succeeded = 4, Canceled = 5, Faulted = 6`.
+pub(crate) const TASK_CREATED: u8 = 0;
+pub(crate) const TASK_QUEUED: u8 = 1;
+pub(crate) const TASK_EXECUTING: u8 = 2;
+pub(crate) const TASK_SUSPENDED: u8 = 3;
+pub(crate) const TASK_COMPLETED: u8 = 4;
+pub(crate) const TASK_CANCELED: u8 = 5;
+pub(crate) const TASK_FAULTED: u8 = 6;
+
+/// Negative `Task._id` sentinels for allocation-free / registry-free pre-settled tasks.
+pub(crate) const PRESETTLED_SUCCEEDED_ID: u64 = (-1i64) as u64;
+pub(crate) const PRESETTLED_CANCELED_ID: u64 = (-2i64) as u64;
+pub(crate) const PRESETTLED_FAULTED_ID: u64 = (-3i64) as u64;
+
+#[inline]
+pub(crate) fn presettled_status(id: u64) -> Option<u8> {
+    match id {
+        PRESETTLED_SUCCEEDED_ID => Some(TASK_COMPLETED),
+        PRESETTLED_CANCELED_ID => Some(TASK_CANCELED),
+        PRESETTLED_FAULTED_ID => Some(TASK_FAULTED),
+        _ => None,
+    }
+}
 
 #[inline]
 pub(crate) fn is_terminal_status(status: u8) -> bool {
-    matches!(status, TASK_COMPLETED | TASK_FAULTED | TASK_CANCELED)
+    matches!(status, TASK_COMPLETED | TASK_CANCELED | TASK_FAULTED)
 }
 
 /// `WaitSlot` single-winner arbitration codes (`0` = still waiting).
@@ -233,8 +252,11 @@ pub(crate) enum WaitKind {
     Delay,
     /// `TaskScope.Dispose()` join barrier: returns `Null` when `active_children == 0`.
     ScopeJoin,
-    /// `Selector.Wait()` suspension: returns `1` on signal, `0` on selector timer, throws on cancel/ambient timeout.
-    SignalWait { _waker: Arc<dyn crate::object::MonitorWaker> },
+    /// `Selector.Wait()` suspension: returns `1` on signal/task completion, `0` on selector timer, throws on cancel/ambient timeout.
+    SignalWait {
+        _waker: Arc<dyn crate::object::MonitorWaker>,
+        task_targets: SmallVec<[u64; 2]>,
+    },
     /// Task-aware `Monitor` async enter/wait suspension: returns `ready_value` on wake, `false` on
     /// per-wait timeout (`hint == 1`), throws on ambient cancel/timeout.
     MonitorWait {

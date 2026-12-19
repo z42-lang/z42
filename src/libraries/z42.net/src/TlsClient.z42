@@ -41,7 +41,7 @@ public class TlsStream : Stream {
         if (count == 0) return 0;
         Cancellation.ThrowIfRequested();
         long slot = this._slotId;
-        byte[] chunk = Task.RunBlocking(() => TlsSocketNative.Read(slot, count));
+        byte[] chunk = Task.Blocking(() => TlsSocketNative.Read(slot, count));
         if (chunk.Length > 0) {
             Array.CopyRange(chunk, 0, buffer, offset, chunk.Length);
         }
@@ -65,7 +65,7 @@ public class TlsStream : Stream {
             Array.CopyRange(buffer, offset, payload, 0, count);
         }
         long slot = this._slotId;
-        Task.RunBlocking(() => {
+        Task.Blocking(() => {
             TlsSocketNative.Write(slot, payload);
         });
     }
@@ -116,7 +116,7 @@ public class TlsClient : IDisposable {
             throw new InvalidOperationException("TlsClient already connected");
         }
         Cancellation.ThrowIfRequested();
-        long slotId = Task.RunBlocking(() => {
+        long slotId = Task.Blocking(() => {
             long id = 0L;
             try {
                 id = TlsSocketNative.Connect(host, port, timeoutMs);

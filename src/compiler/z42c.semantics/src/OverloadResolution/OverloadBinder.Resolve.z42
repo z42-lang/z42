@@ -102,8 +102,9 @@ public sealed partial class OverloadBinder {
             return null;
         }
         if (na == 1) { return byArity[0]; }   // 单 arity 候选 → 行为保持（deferred 位稍后按形参类型回填）
-        // 同 arity ≥2 → type-based 决议；deferred 位无类型无法决议 → 报 E0437 让用户写显式类名。
+        // 同 arity ≥2 → 先按已绑定的非延迟实参筛掉形参类型不兼容的候选（如 `T[]` vs `IEnumerable<T>` 带 lambda）。
         if (anyDeferred) {
+            if (OverloadBinder._filterNonDeferredArgs(byArity, na, args, argCount, symbols) == 1) { return byArity[0]; }
             this._tc._diags.Error(DiagnosticCodes.TargetTypedNewNeedsType,
                 "target-typed argument to overloaded `" + name + "` needs an explicit type", sp);
             return null;
@@ -119,6 +120,28 @@ public sealed partial class OverloadBinder {
             this.LastReported = true;
         }
         return null;
+    }
+
+    private static int _filterNonDeferredArgs(MethodSymbol[] cands, int count, BoundExpr[] args,
+                                              int argCount, SymbolTable symbols) {
+        int fit = 0;
+        int c = 0;
+        while (c < count) {
+            Z42FuncType csig = cands[c].Signature;
+            bool ok = true;
+            int j = 0;
+            while (j < argCount && j < csig.ParamCount) {
+                Z42Type pt = csig.ParamTypes[j];
+                if (args[j] != null && args[j].Type() != null && !(pt is Z42GenericParamType)
+                    && !TypeFactsTc._isAssignable(args[j].Type(), pt, symbols)) {
+                    ok = false;
+                }
+                j = j + 1;
+            }
+            if (ok) { cands[fit] = cands[c]; fit = fit + 1; }
+            c = c + 1;
+        }
+        return fit;
     }
 
     private MethodSymbol _resolveParamsOverload(MethodSymbol[] all, BoundExpr[] args, int argCount, Span sp, SymbolTable symbols) {

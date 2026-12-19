@@ -15,10 +15,10 @@ public static class File {
     /// 整读为 `string`（严格 UTF-8）；在并发任务内自动卸载至阻塞池并响应取消。
     public static string ReadAllText(string path) {
         Cancellation.CheckRequested();
-        if (Cancellation.LocalNode() == 0) {
+        if (!Monitor.CanSuspend()) {
             return File._readAllTextNative(path);
         }
-        return Task.RunBlocking(() => File._readAllTextNative(path));
+        return Task.Blocking(() => File._readAllTextNative(path));
     }
 
     [Native("__file_read_text")]
@@ -27,11 +27,11 @@ public static class File {
     /// 覆盖写；文件不存在则创建；在并发任务内自动卸载至阻塞池并响应取消。
     public static void WriteAllText(string path, string content) {
         Cancellation.CheckRequested();
-        if (Cancellation.LocalNode() == 0) {
+        if (!Monitor.CanSuspend()) {
             File._writeAllTextNative(path, content);
             return;
         }
-        Task.RunBlocking(() => { File._writeAllTextNative(path, content); });
+        Task.Blocking(() => { File._writeAllTextNative(path, content); });
     }
 
     [Native("__file_write_text")]
@@ -40,11 +40,11 @@ public static class File {
     /// 追加写；文件不存在则创建；在并发任务内自动卸载至阻塞池并响应取消。
     public static void AppendAllText(string path, string content) {
         Cancellation.CheckRequested();
-        if (Cancellation.LocalNode() == 0) {
+        if (!Monitor.CanSuspend()) {
             File._appendAllTextNative(path, content);
             return;
         }
-        Task.RunBlocking(() => { File._appendAllTextNative(path, content); });
+        Task.Blocking(() => { File._appendAllTextNative(path, content); });
     }
 
     [Native("__file_append_text")]
@@ -53,10 +53,10 @@ public static class File {
     /// 一次性读取整个文件为 byte 数组；在并发任务内自动卸载至阻塞池并响应取消。
     public static byte[] ReadAllBytes(string path) {
         Cancellation.CheckRequested();
-        if (Cancellation.LocalNode() == 0) {
+        if (!Monitor.CanSuspend()) {
             return File._readAllBytesNative(path);
         }
-        return Task.RunBlocking(() => File._readAllBytesNative(path));
+        return Task.Blocking(() => File._readAllBytesNative(path));
     }
 
     [Native("__file_read_bytes")]
@@ -65,11 +65,11 @@ public static class File {
     /// 一次性写入 byte 数组到文件（已存在则覆盖；不存在则创建）；在并发任务内自动卸载至阻塞池并响应取消。
     public static void WriteAllBytes(string path, byte[] data) {
         Cancellation.CheckRequested();
-        if (Cancellation.LocalNode() == 0) {
+        if (!Monitor.CanSuspend()) {
             File._writeAllBytesNative(path, data);
             return;
         }
-        Task.RunBlocking(() => { File._writeAllBytesNative(path, data); });
+        Task.Blocking(() => { File._writeAllBytesNative(path, data); });
     }
 
     [Native("__file_write_bytes")]
@@ -80,11 +80,11 @@ public static class File {
     // 仅关键配置文件使用。
     public static void WriteAllTextAtomic(string path, string content) {
         Cancellation.CheckRequested();
-        if (Cancellation.LocalNode() == 0) {
+        if (!Monitor.CanSuspend()) {
             File._writeAllTextAtomicNative(path, content);
             return;
         }
-        Task.RunBlocking(() => { File._writeAllTextAtomicNative(path, content); });
+        Task.Blocking(() => { File._writeAllTextAtomicNative(path, content); });
     }
 
     [Native("__file_write_text_atomic")]
@@ -93,11 +93,11 @@ public static class File {
     /// 原子写 byte 数组 —— 同 `WriteAllTextAtomic` 但二进制 payload。
     public static void WriteAllBytesAtomic(string path, byte[] data) {
         Cancellation.CheckRequested();
-        if (Cancellation.LocalNode() == 0) {
+        if (!Monitor.CanSuspend()) {
             File._writeAllBytesAtomicNative(path, data);
             return;
         }
-        Task.RunBlocking(() => { File._writeAllBytesAtomicNative(path, data); });
+        Task.Blocking(() => { File._writeAllBytesAtomicNative(path, data); });
     }
 
     [Native("__file_write_bytes_atomic")]

@@ -367,7 +367,7 @@ public sealed class IrInline {
         if (callee.Name == caller.Name) { return null; }                 // ③ 非递归（curated 体无嵌套调用 → 无间接递归）
         if (callee.BlockCount < 1) { return null; }
         if (IrMethodImpl.Has(callee, IrMethodImpl.NoInlining)) { return null; }   // ⑨ 调用方当黑盒
-        if (IrAsync.Has(callee, IrAsync.Sentinel) && hasAsyncBarrier) { return null; }   // 紧邻 __async_suspend/__sync_await 须保持调用指令
+        if (IrAsync.MaySuspend(callee) && hasAsyncBarrier) { return null; }   // 紧邻 __async_suspend/__sync_await 须保持调用指令
         if (callee.ExcCount != 0) { return null; }                       // ⑤ 无异常表
         if (callee.ParamsFrom != 255) { return null; }                   // ⑤ 无 varargs
         if (call.ArgCount != callee.ParamCount) { return null; }         // ⑤ 精确 arity

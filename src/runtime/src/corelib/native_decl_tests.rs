@@ -85,6 +85,8 @@ const UNDECLARED_ALLOWLIST: &[(&str, &str)] = &[
     ("__async_suspend", "compiler-emitted: await suspend barrier on direct async call"),
     ("__sync_await", "compiler-emitted: sync bridge on direct async call"),
     ("__sync_task", "compiler-emitted: sync bridge on Task handle"),
+    ("__task_wait_any_success", "bootstrap: Task.WhenAny in published seed SDKs"),
+    ("__task_find_first_completed", "bootstrap: Task.WhenAny in published seed SDKs"),
     // 🪦 store-sync-values-in-heap 阶段 2 已落地：旧同步原语的 19 条豁免连同它们的
     // 表槽、`corelib/sync.rs`、三个 registry 一并删除 —— 所以这里**不再需要**对应条目。
     //

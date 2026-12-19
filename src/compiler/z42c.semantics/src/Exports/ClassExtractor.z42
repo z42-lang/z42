@@ -29,6 +29,7 @@ public static class ClassExtractor {
                     ExportedMethodZ imz = BuiltinTypeDefs._im(md.Name, iret, pts, sig.ParamCount);   // 接口方法无重载，bare Name
                     imz.IsAsync = sig.IsAsync;
                     imz.IsPassthroughAsync = sig.IsPassthroughAsync;
+                    imz.IsNoSuspend = sig.IsNoSuspend;
                     imz.RetIsAsyncDelegate = (sig.Ret is Z42FuncType) && (sig.Ret as Z42FuncType).IsAsync;
                     int px = 0;
                     while (px < sig.ParamCount && px < imz.ParamCount) {
@@ -358,7 +359,9 @@ public static class ClassExtractor {
                                    isStatic, isVirtual, isAbstract, reqd, ps, pc);
         em.ParamsFrom = sig.ParamsFrom;
         em.IsAsync = sig.IsAsync;
+        em.IsInferredAsync = sig.IsInferredAsync;
         em.IsPassthroughAsync = sig.IsPassthroughAsync;
+        em.IsNoSuspend = sig.IsNoSuspend;
         em.RetIsAsyncDelegate = (sig.Ret is Z42FuncType) && (sig.Ret as Z42FuncType).IsAsync;
         return em;
     }
@@ -380,7 +383,9 @@ public static class ClassExtractor {
         ExportedMethodZ em = new ExportedMethodZ(methKey, ret, ms.Visibility, false, isVirtual, isAbstract, pc, ps, pc);
         em.ParamsFrom = sig.ParamsFrom;
         em.IsAsync = sig.IsAsync;
+        em.IsInferredAsync = sig.IsInferredAsync;
         em.IsPassthroughAsync = sig.IsPassthroughAsync;
+        em.IsNoSuspend = sig.IsNoSuspend;
         em.RetIsAsyncDelegate = (sig.Ret is Z42FuncType) && (sig.Ret as Z42FuncType).IsAsync;
         return em;
     }

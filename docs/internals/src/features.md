@@ -217,17 +217,17 @@ record 位置解构、属性模式、嵌套、裸绑定、`if` 守卫，外加 o
 
 ### OS 线程、无染色并发与结构化作用域
 
-核心并发与同步原语（`Task` / `Task<T>` / `TaskScope` / `Cancellation*` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Interlocked` / `Selector` / `Thread`）物理归属 `z42.core`（命名空间 `Std.Threading`），随隐式 prelude 自动加载；高阶工具（`Timer` / `Once` / `CountdownEvent` / `Barrier` / `Parallel`）位于 `z42.threading`。
+核心并发与同步原语（`Task` / `Task<T>` / `TaskScope` / `TaskPromise*` / `Cancellation*` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Interlocked` / `Selector` / `Thread`）物理归属 `z42.core`（命名空间 `Std.Threading`），随隐式 prelude 自动加载；高阶工具（`Timer` / `PeriodicTimer` / `StateMachine<TState, TEvent>` / `Once` / `CountdownEvent` / `Barrier` / `Parallel`）位于 `z42.threading`。
 
 **为什么临界区不做成关键字**：`Mutex<T>.Lock(body)` 用闭包表达同一件事，零新语法。
 `lock` 关键字还会诱导「锁住任意对象」这种 C# 式反模式——`Mutex<T>` 把锁和它保护的数据绑在一起。
 
-函数采用无染色模型，所有调用共享同一物理调用约定（`0=ok / 1=throw / 2=suspend`），真正挂起时才在调用点按需捕获 `Continuation`（Interp 与 Cranelift JIT 原生 `resume_entry` 跳转表均支持直接恢复）。并发扇出通过 `scope { ... }` 与 `spawn` 上下文语法（降级到 `Task.Scope()` / `scope.Spawn(...)`）表达。运行时由 M:N Work-Stealing `WorkerPool`、弹性阻塞池与跨平台 PAL `IoReactor`（`epoll` / `kqueue` / `IOCP`）驱动，`z42.core`（`File` / `Console`）、`z42.io` 流与 `z42.net` 全系网络 I/O 均已接入非阻塞模型。
+函数采用零签名染色模型：声明签名不写 `async` 修饰符，编译器通过全程序与跨包调用图不动点推导 `MaySuspend` 并将目标归为静态同步、静态可挂起或动态不确定三态。所有调用共享同一物理调用约定（`0=ok / 1=throw / 2=suspend`），真正挂起时才在调用点按需捕获 `Continuation`（Interp 与 Cranelift JIT 原生 `resume_entry` 跳转表均支持直接恢复）。顺序异步等待与并发分叉分别在调用点通过 `await` 与 `async`（自动接入显式或隐式函数级 `Task.Scope()`，返回 `Task` 的工厂函数走无作用域逃逸）表达，禁止挂起边界由构造器护栏与 `[NoSuspend]` 契约静态+动态双重守护。运行时由 M:N Work-Stealing `WorkerPool`、弹性阻塞池与跨平台 PAL `IoReactor`（`epoll` / `kqueue` / `IOCP`）驱动，`z42.core`（`File` / `Console`）、`z42.io` 流与 `z42.net` 全系网络 I/O 均已接入非阻塞模型。
 
 ⚠️ 线程与任务间**共享 GC 堆与静态字段**，**数据竞争由程序员负责**。「类型系统防竞争」不是当前状态。
 
 → [z42.threading](https://z42-lang.github.io/z42/reference/stdlib/threading.html)；
-[并发与任务作用域](https://z42-lang.github.io/z42/reference/language/async.html)；
+[异步与结构化并发](https://z42-lang.github.io/z42/reference/language/async.html)；
 实现与后续设计见[并发与异步](runtime/concurrency.md)。
 
 ## 十、模块与产物

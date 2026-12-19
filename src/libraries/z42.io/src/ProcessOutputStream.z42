@@ -46,7 +46,7 @@ public class ProcessOutputStream : Stream {
         Cancellation.ThrowIfRequested();
         ProcessHandle h = this._handle;
         int fd = this._fd;
-        return Task.RunBlocking(() => {
+        return Task.Blocking(() => {
             if (fd == 1) { return h.ReadStdout(buffer, offset, count); }
             return h.ReadStderr(buffer, offset, count);
         });

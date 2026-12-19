@@ -151,58 +151,65 @@ public sealed partial class DeclEnforcer {
     // （base 冲突在 _passClassStubs——需接口表分辨 base vs iface；成员重复在 _fillClass。）
     internal void _passValidateTypeDeclarations(CompilationUnit[] cus, int count) {
         ClassDecl[] frags = new ClassDecl[16];
+        string[] fragKeys = new string[16];
         int nf = 0;
         int c = 0;
         while (c < count) {
             int i = 0;
             while (i < cus[c].DeclCount) {
                 Decl d = this._sc._unwrap(cus[c].Decls[i]);
-                if (d is ClassDecl) {
-                    ClassDecl cd = d as ClassDecl;
+                if (d is ClassDecl cd) {
                     if (nf == frags.Length) {
                         ClassDecl[] bb = new ClassDecl[frags.Length * 2];
-                        int k = 0; while (k < nf) { bb[k] = frags[k]; k = k + 1; }
-                        frags = bb;
+                        string[] kb = new string[fragKeys.Length * 2];
+                        int k = 0; while (k < nf) { bb[k] = frags[k]; kb[k] = fragKeys[k]; k = k + 1; }
+                        frags = bb; fragKeys = kb;
                     }
-                    frags[nf] = cd; nf = nf + 1;
+                    frags[nf] = cd; fragKeys[nf] = DeclEnforcer._partialGroupKey(cus[c], cd); nf = nf + 1;
                     this._checkNestedPartial(cd);
-                } else if (d is UnionDecl) {
-                    this._checkUnionDeclaration(d as UnionDecl);
+                } else if (d is UnionDecl ud) {
+                    this._checkUnionDeclaration(ud);
                 }
                 i = i + 1;
             }
             c = c + 1;
         }
         StrMap seen = new StrMap();
-        int a = 0;
-        while (a < nf) {
-            string nm = frags[a].Name;
-            if (!seen.ContainsKey(nm)) {
-                seen.Put(nm, "1");
-                int total = 0; int partialN = 0; string firstKind = "";
-                bool kindErr = false; ClassDecl kindReport = frags[a];
-                int b = 0;
-                while (b < nf) {
-                    if (frags[b].Name == nm) {
-                        total = total + 1;
-                        if (frags[b].IsPartial) { partialN = partialN + 1; }
-                        if (firstKind == "") { firstKind = frags[b].Kind; }
-                        else if (frags[b].Kind != firstKind) { kindErr = true; kindReport = frags[b]; }
-                    }
-                    b = b + 1;
-                }
-                if (partialN > 0) {
-                    if (partialN != total) {
-                        this._sc.Diags.Error(DiagnosticCodes.PartialModifierMissing,
-                            "type `" + nm + "` has both partial and non-partial declarations; all must be `partial`", frags[a].Span);
-                    }
-                    if (kindErr) {
-                        this._sc.Diags.Error(DiagnosticCodes.PartialKindMismatch,
-                            "partial type `" + nm + "` declared with mismatched kinds (class/struct/interface must agree)", kindReport.Span);
-                    }
-                }
+        for (int a = 0; a < nf; a = a + 1) {
+            string gk = fragKeys[a];
+            if (!seen.ContainsKey(gk)) {
+                seen.Put(gk, "1");
+                this._validatePartialGroup(frags, fragKeys, nf, a, gk);
             }
-            a = a + 1;
+        }
+    }
+
+    private static string _partialGroupKey(CompilationUnit cu, ClassDecl cd) {
+        string ns = cu.HasNamespace ? cu.Namespace : "";
+        return SymbolTable.QualOf(ns, cd.Name) + "$" + cd.TypeParams.Count.ToString();
+    }
+
+    private void _validatePartialGroup(ClassDecl[] frags, string[] fragKeys, int nf, int headIdx, string gk) {
+        int total = 0; int partialN = 0; string firstKind = "";
+        bool kindErr = false; ClassDecl kindReport = frags[headIdx];
+        for (int b = 0; b < nf; b = b + 1) {
+            if (fragKeys[b] == gk) {
+                total = total + 1;
+                if (frags[b].IsPartial) { partialN = partialN + 1; }
+                if (firstKind == "") { firstKind = frags[b].Kind; }
+                else if (frags[b].Kind != firstKind) { kindErr = true; kindReport = frags[b]; }
+            }
+        }
+        if (partialN > 0) {
+            string nm = frags[headIdx].Name;
+            if (partialN != total) {
+                this._sc.Diags.Error(DiagnosticCodes.PartialModifierMissing,
+                    "type `" + nm + "` has both partial and non-partial declarations; all must be `partial`", frags[headIdx].Span);
+            }
+            if (kindErr) {
+                this._sc.Diags.Error(DiagnosticCodes.PartialKindMismatch,
+                    "partial type `" + nm + "` declared with mismatched kinds (class/struct/interface must agree)", kindReport.Span);
+            }
         }
     }
 

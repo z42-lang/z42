@@ -531,6 +531,13 @@ public sealed class Parser {
     // 上下文并发语句：`scope { ... }`、`spawn { ... }` 与 `spawn expr;`。
     // 在 `_steps` 之前识别，避免 `spawn Foo(x);` 被局部函数前瞻误判为 `<Type> <Name>(...)`。
     private Stmt _tryParseConcurrencyStmt(Token st) {
+        if (st.Kind == TokenKind.Async && this._peekAt(1).Kind == TokenKind.LBrace) {
+            this._advance();
+            Stmt asyncBlk = this._stmtP._parseBlock();
+            if (this._peek().Kind == TokenKind.Semicolon) { this._advance(); }
+            Expr asyncLam = new LambdaExpr(new LambdaParam[0], 0, true, null, asyncBlk, st.Span);
+            return new ExprStmt(new UnaryExpr("async", asyncLam, st.Span), st.Span);
+        }
         if (st.Kind != TokenKind.Identifier) { return null; }
         if (st.Text == "scope" && this._peekAt(1).Kind == TokenKind.LBrace) {
             this._advance();

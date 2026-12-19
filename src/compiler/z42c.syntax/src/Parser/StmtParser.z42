@@ -447,7 +447,7 @@ public sealed class StmtParser {
             if (afterName < 0) { return false; }
         }
         if (this._p._peekAt(afterName).Kind != TokenKind.LParen) { return false; }
-        if (start == 0 && k == TokenKind.Identifier && this._p._peek().Text == "sync") {
+        if (start == 1 || (start == 0 && k == TokenKind.Identifier && this._p._peek().Text == "sync")) {
             return this._parenBalancedThenLocalFnTail(afterName);
         }
         return true;

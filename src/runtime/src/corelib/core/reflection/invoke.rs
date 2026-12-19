@@ -220,6 +220,7 @@ fn project_generic_method(
             ("IsVirtual", read_obj_slot(&mi, "IsVirtual")),
             ("IsAbstract", read_obj_slot(&mi, "IsAbstract")),
             ("IsSealed", read_obj_slot(&mi, "IsSealed")),
+            ("MaySuspend", read_obj_slot(&mi, "MaySuspend")),
             ("IsAsync", read_obj_slot(&mi, "IsAsync")),
             ("IsPublic", read_obj_slot(&mi, "IsPublic")),
             ("IsPrivate", read_obj_slot(&mi, "IsPrivate")),
@@ -533,9 +534,10 @@ fn run_first_noarg_ctor(
         let cand = cand.as_str();
         // A definition the entry module has under this name decides alone, whatever its arity.
         let outcome = match ctx.loader().resolve_function(cand) {
-            Some(f) if arity_ok(f.as_ref()) => Some(
-                exec::invoke(ctx, module, f.as_ref(), &[obj.clone()]).map_err(BuiltinError::from_exception)?
-            ),
+            Some(f) if arity_ok(f.as_ref()) => {
+                let _no_suspend = ctx.exec().enter_no_suspend();
+                Some(exec::invoke(ctx, module, f.as_ref(), &[obj.clone()]).map_err(BuiltinError::from_exception)?)
+            }
             _ => None,
         };
         if let Some(o) = outcome {
@@ -615,7 +617,13 @@ pub(crate) fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> Resu
         .as_ref()
         .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: VmCore.module is None")))?
         .clone();
-    ensure_type_inits(ctx, module_arc.as_ref(), &td)?;
+    let module = module_arc.as_ref();
+    ensure_type_inits(ctx, module, &td)?;
+    invoke_arity_check(&function.name, function.param_count, 1 + match &args_arr {
+        Value::Array(rc) => rc.borrow().len(),
+        _ => 0,
+    }).map_err(BuiltinError::from_exception)?;
+    ensure_callee_inits(ctx, module, function)?;
     let obj = alloc_default(ctx, &td, type_args);
     if matches!(obj, Value::Null) {
         return Err(BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: allocation failed for `{class_name}`")));
@@ -629,7 +637,12 @@ pub(crate) fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> Resu
             call_args.push(unbox_reflective_arg(e));
         }
     }
-    invoke_function(ctx, function, &call_args, &[])?;
+    let outcome = {
+        let _no_suspend = ctx.exec().enter_no_suspend();
+        exec::invoke_args(ctx, module, function, CallArgs::Values(&call_args), &[])
+            .map_err(BuiltinError::from_exception)?
+    };
+    synchronous_result(ctx, outcome, "constructor")?;
     Ok(boxed_if_struct(&td, obj))
 }
 

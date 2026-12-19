@@ -1,4 +1,5 @@
 using Std.IO;
+using Std.Threading;
 
 string RoundTrip(string path) {
     File.WriteAllText(path, "hello z42");
@@ -8,8 +9,9 @@ string RoundTrip(string path) {
 void Main() {
     string path = File.CreateTempFile("async", ".txt");
     try {
-        string text = RoundTrip(path);
-        Console.WriteLine(text);
+        using var _ = Task.Scope();
+        Task<string> work = async RoundTrip(path);
+        Console.WriteLine(await work);
     } finally {
         File.Delete(path);
     }
