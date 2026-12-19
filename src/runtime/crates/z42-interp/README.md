@@ -2,7 +2,7 @@
 
 ## 职责
 
-独立 Tier 2 纯 C ABI 基线字节码解释器组件，仅依赖 `z42-abi`（零 `z42` Core 或 `z42-zpkg` 依赖）。通过单入口 `z42_interp_init` 暴露 `BaselineEngineApi`，在装配时向 Core 查询 6 张无状态域服务表（`FrameService` / `ObjectService` / `ArrayService` / `StructService` / `DispatchService` / `CodegenService`），并直接共享 `z42_abi::scalar` 与共享扁平 IR（`IrFunction` / `IrInsn`）。
+独立 Tier 2 纯 C ABI 基线字节码解释器组件，仅依赖 `z42-abi` 与 `z42-rs`（`default-features = false, features = ["engine"]`，零 `z42` Core 或 `z42-zpkg` 依赖）。通过单入口 `z42_interp_init` 暴露 `BaselineEngineApi`，在装配时向 Core 查询 6 张无状态域服务表（`FrameService` / `ObjectService` / `ArrayService` / `StructService` / `DispatchService` / `CodegenService`），并直接共享 `z42_rs::engine::scalar` 与共享扁平 IR（`IrFunction` / `IrInsn`）。
 
 普通运行、JIT 回落、OSR / 分层升级、断点调试与异步续体恢复共享同一套执行引擎，支持所有平台（桌面动态/静态、Android、iOS、iOS Sim、browser-wasm）。
 

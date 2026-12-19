@@ -1,8 +1,8 @@
-# z42-macros
+# z42-macros（内嵌于 `z42-rs/macros/`）
 
 ## 职责
 
-crate 类型：直接编译引用的配套构建模块。proc-macro 由 Rust 编译器在构建期使用，不属于 VM 的运行时组件或库装载流程。
+crate 类型：内嵌于 [`z42-rs`](../README.md) 的构建期 proc-macro 子包，由 `z42-rs` 根部与 `prelude` 统一重导出（调用方只需依赖 `z42-rs`）。proc-macro 由 Rust 编译器在构建期使用，不属于 VM 的运行时组件或库装载流程。
 
 z42 的 proc macro，两组互不相干的用户：
 
@@ -18,7 +18,7 @@ z42 的 proc macro，两组互不相干的用户：
 | `z42::methods` | `#[methods(module = "...", name = "...")]` 作用于 `impl T { ... }` | **主入口**：一次性 emit descriptor + 方法表 + 所有 `extern "C"` shim + `Z42Type` impl |
 | `z42::module` | `module! { name: "...", types: [T1, T2, ...] }` | 生成 `#[no_mangle] pub extern "C" fn <name>_register()` 把每个类型推入 VM |
 | `z42::Z42Type` | `#[derive(Z42Type)]` | 未实现：报清晰 `compile_error!` 指向 spec C5 |
-| `z42_macros::builtins` | `#[builtins]` 作用于内联 `mod { ... }`，模块内函数标 `#[builtin(name = "__x", pure?, blocking?, reenters?, this = "M"?)]` | VM builtin ABI v2：每函数一个读参包装器（寄存器 / 切片两份实例）+ `BuiltinDesc`；模块尾部 `DESCS` |
+| `z42_rs::builtins` | `#[builtins]` 作用于内联 `mod { ... }`，模块内函数标 `#[builtin(name = "__x", pure?, blocking?, reenters?, this = "M"?)]` | VM builtin ABI v2：每函数一个读参包装器（寄存器 / 切片两份实例）+ `BuiltinDesc`；模块尾部 `DESCS` |
 | `z42::trait_impl` | `#[trait_impl("trait_name")]` | 未实现：报清晰 `compile_error!` 指向 spec C5 |
 
 ## 基础用法
@@ -77,5 +77,5 @@ z42::module! {
 
 ## 关联文档
 
-- [原生 ABI](../../../../docs/internals/src/runtime/native-abi.md)
-- [原生扩展契约](../../../../docs/reference/src/embedding/native-interop.md)
+- [原生 ABI](../../../../../docs/internals/src/runtime/native-abi.md)
+- [原生扩展契约](../../../../../docs/reference/src/embedding/native-interop.md)

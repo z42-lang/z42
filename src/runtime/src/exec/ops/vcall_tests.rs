@@ -24,8 +24,8 @@ fn test_vcall(
     call_mta: &[String],
 ) -> anyhow::Result<Option<Value>> {
     use z42_abi::component::ComponentInterface;
-    use z42_abi::layout::NativeFrame;
-    use z42_abi::services::{AbiRegBuffer, DispatchService};
+    use z42_rs::engine::layout::NativeFrame;
+    use z42_rs::engine::services::{AbiRegBuffer, DispatchService};
     use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue};
     let svc = unsafe {
         &*crate::exec::services::lookup(DispatchService::ID, DispatchService::VERSION)

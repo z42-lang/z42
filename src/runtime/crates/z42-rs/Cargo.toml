@@ -2,15 +2,17 @@
 name = "z42-rs"
 version.workspace = true
 edition = "2021"
-description = "VM-free Rust helpers for native modules and optional type bindings"
+description = "Unified Rust internal engine interfaces, proc macros, and native module helpers (layered over pure C API z42-abi)"
 license = "MIT OR Apache-2.0"
 
 [lib]
 path = "src/lib.rs"
 
 [features]
-default = ["types"]
-types = ["dep:z42-macros"]
+default = ["std", "types"]
+std = ["dep:libc"]
+engine = []
+types = ["std", "dep:z42-macros"]
 
 [[test]]
 name = "skeleton_tests"
@@ -18,7 +20,7 @@ required-features = ["types"]
 
 [dependencies]
 z42-abi    = { path = "../z42-abi" }
-z42-macros = { path = "../z42-macros", optional = true }
+z42-macros = { path = "macros", optional = true }
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc = { version = "0.2", optional = true }

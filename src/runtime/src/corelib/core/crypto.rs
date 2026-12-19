@@ -35,7 +35,7 @@ pub(crate) fn crypto_random_bytes(ctx: &VmContext, n: i64) -> Result<crate::obje
 }
 
 /// CSPRNG 迁 builtin ABI v2(P1-8 批次 12)。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

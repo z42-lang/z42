@@ -4,7 +4,7 @@ use super::*;
 use crate::object::{StructTypeCell, Value, TAG_I32};
 use crate::vm::VmContext;
 use z42_abi::component::{ComponentInterface, ComponentStatus};
-use z42_abi::services::StructService;
+use z42_rs::engine::services::StructService;
 use z42_abi::types::{AbiStr, AbiValue};
 
 const PAIR: &str = "Demo.Pair";

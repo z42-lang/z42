@@ -49,7 +49,7 @@
 
 两个引擎各自管理激活帧的寄存器缓冲，并通过 `AbiRegBuffer` 注册进 `FrameStack` 供 GC 根扫描与异常栈回溯读取。
 
-解释器和 JIT helper 直接从 `z42_abi::scalar` 调用共享纯标量原语；Core 的 `ops/convert.rs` 提供 `Value` 级转换桥接。异常对象的构造和传播由调用方处理。
+解释器和 JIT helper 直接从 `z42_rs::engine::scalar` 调用共享纯标量原语；Core 的 `ops/convert.rs` 提供 `Value` 级转换桥接。异常对象的构造和传播由调用方处理。
 
 JIT 通过 `ThreadExecState` 交接异常。原生回调在返回宿主前固定托管异常，由当前原生调用帧在消费或退出时释放根。
 

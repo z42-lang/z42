@@ -49,7 +49,7 @@ mod system_tests;
 
 /// 系统信息迁 builtin ABI v2(P1-8 批次 12):查询全 PURE;SetCwd 的 IO 错误 →
 /// IOException;wasm 桩值原样保留。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

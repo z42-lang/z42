@@ -226,13 +226,12 @@ Z42Error   z42_type_last_error(void);
 
 ## 4. Rust 侧的宏
 
-三个 crate 在 [`src/runtime/crates/`](https://github.com/z42-lang/z42/tree/main/src/runtime/crates)：
+两个 crate 在 [`src/runtime/crates/`](https://github.com/z42-lang/z42/tree/main/src/runtime/crates)：
 
 | crate | 职责 |
 |---|---|
-| `z42-abi` | 原生类型 C ABI 的 Rust 声明（结构体 + tag 常量 + `extern "C"` 声明） |
-| `z42-rs` | 面向用户的门面（`Z42Type` trait、helper） |
-| `z42-macros` | proc macro：`#[z42::methods]`、`z42::module!` |
+| `z42-abi` | 原生类型纯 C ABI 的 Rust 声明（结构体 + tag 常量 + `extern "C"` 声明） |
+| `z42-rs` | 统一的 Rust 接口与门面（`Z42Type` trait、helper 及内嵌 proc-macro：`#[z42::methods]`、`z42::module!`） |
 
 ### 4.1 可用的写法
 

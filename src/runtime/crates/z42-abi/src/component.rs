@@ -7,12 +7,23 @@
 
 use core::ffi::c_void;
 
-pub use crate::services::VmInfoService;
 pub use crate::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOsrState, AbiStr, AbiTierConfig,
     AbiTierTargetKind, AbiTryStatus, DebuggerHandle, EngineHandle, FuncHandle, InstanceHandle,
     ModuleHandle, ProfilerHandle, ThreadHandle, VmHandle,
 };
+
+/// Core-owned, immutable VM identity service (available to every component).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VmInfoService {
+    pub header: ApiHeader,
+    pub vm_id: unsafe extern "C" fn(vm: VmHandle, out_id: *mut u64) -> ComponentStatus,
+}
+unsafe impl ComponentInterface for VmInfoService {
+    const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.vm.v1");
+    const VERSION: u32 = 1;
+}
 
 pub const COMPONENT_ABI_VERSION: u32 = 1;
 

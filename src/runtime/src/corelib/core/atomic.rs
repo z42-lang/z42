@@ -186,7 +186,7 @@ fn parse_cas_orders(order: i64) -> Result<(Ordering, Ordering), BuiltinError> {
     }
 }
 
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::{
         atomic32_ref, atomic64_ref, atomic_handle_type_desc, atomic_ref_handle_type_desc,

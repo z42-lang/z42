@@ -1,6 +1,6 @@
 //! `extern "C"` runtime helpers owned by `z42-jit` and bound directly into Cranelift `JITBuilder`.
 //!
-//! Pure scalar helpers execute inline via `z42_abi::scalar`; VM-domain operations call Core's
+//! Pure scalar helpers execute inline via `z42_rs::engine::scalar`; VM-domain operations call Core's
 //! stateless domain `*Service` tables (`FrameService`, `ObjectService`, `ArrayService`,
 //! `StructService`, `DispatchService`) without linking any Core Rust internals.
 
@@ -17,7 +17,7 @@ pub(crate) mod value;
 use core::ffi::c_void;
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::layout::{HelperSymbol, NativeFrame};
+use z42_rs::engine::layout::{HelperSymbol, NativeFrame};
 use z42_abi::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind, AbiStr, AbiValue, ThreadHandle,
 };

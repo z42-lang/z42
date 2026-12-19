@@ -127,7 +127,7 @@ fn primitive_conversions_cover_u64_saturation_and_errors() {
 
 #[test]
 fn scalar_int_leaf_matches_vcall_and_unary_static_shapes() {
-    use crate::ir::IrBlock;
+    use crate::engine::ir::IrBlock;
 
     let types = [IrType::Ref, IrType::I32, IrType::I64, IrType::I64];
     let block = [IrBlock {
@@ -200,7 +200,7 @@ fn scalar_int_leaf_matches_vcall_and_unary_static_shapes() {
 
 #[test]
 fn scalar_int_leaf_nullary_const_and_pic_word_roundtrip() {
-    use crate::ir::IrBlock;
+    use crate::engine::ir::IrBlock;
 
     let types = [IrType::Ref, IrType::I32];
     let block = [IrBlock {

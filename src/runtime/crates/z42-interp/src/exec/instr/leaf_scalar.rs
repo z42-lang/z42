@@ -1,13 +1,13 @@
 //! Scalar leaf instruction handlers (constants, copy, arithmetic, comparisons, bitwise, string, convert).
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::ir::{IrInsn, IrType};
-use z42_abi::scalar::{
+use z42_rs::engine::ir::{IrInsn, IrType};
+use z42_rs::engine::scalar::{
     add_numeric, bit_and, bit_not, bit_or, bit_xor, convert_primitive, div_numeric,
     logical_not, mul_numeric, neg_numeric, pair_u64, reg_is_u64, rem_numeric, shl, shr,
     sub_numeric, CmpOp, ScalarError,
 };
-use z42_abi::services::TypeOpKind;
+use z42_rs::engine::services::TypeOpKind;
 use z42_abi::types::{
     value_tag, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle,
 };

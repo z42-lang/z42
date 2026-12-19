@@ -96,7 +96,7 @@ fn fault(err: anyhow::Error) -> crate::exec::builtin_abi::BuiltinError {
     crate::exec::builtin_abi::BuiltinError::Internal(err.to_string())
 }
 
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
     use crate::exec::builtin_abi as abi;

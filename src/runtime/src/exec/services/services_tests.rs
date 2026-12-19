@@ -5,8 +5,8 @@ use crate::object::{ElemType, Value};
 use crate::vm::VmContext;
 use crate::zpkg::ir;
 use z42_abi::component::{ComponentInterface, ComponentStatus, InterfaceId};
-use z42_abi::layout::VM_LAYOUT_VERSION;
-use z42_abi::services::{
+use z42_rs::engine::layout::VM_LAYOUT_VERSION;
+use z42_rs::engine::services::{
     AbiRegBuffer, ArrayService, CodegenService, DispatchService, FrameService, ObjectService,
     StructService, TypeOpKind,
 };

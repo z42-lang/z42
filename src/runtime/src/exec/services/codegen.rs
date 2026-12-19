@@ -1,14 +1,14 @@
-//! Core implementation of [`z42_abi::services::CodegenService`] and engine-neutral [`VmLayout`].
+//! Core implementation of [`z42_rs::engine::services::CodegenService`] and engine-neutral [`VmLayout`].
 
 use core::ffi::c_void;
 use std::sync::OnceLock;
 
 use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus};
-use z42_abi::layout::{
+use z42_rs::engine::layout::{
     HelperSymbolSpan, VmLayout, NATIVE_FRAME_HAS_RET_OFFSET, NATIVE_FRAME_REGS_PTR_OFFSET,
     NATIVE_FRAME_RET_OFFSET, VM_LAYOUT_VERSION,
 };
-use z42_abi::services::CodegenService;
+use z42_rs::engine::services::CodegenService;
 
 use crate::gc::{satb, GcMode};
 use crate::metadata::dispatch::FIELD_IC_GUARD_MASK;

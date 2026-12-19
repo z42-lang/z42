@@ -7,7 +7,7 @@ use crate::object::{
 use crate::vm::VmContext;
 use std::sync::Arc;
 use z42_abi::component::{ComponentInterface, ComponentStatus};
-use z42_abi::services::ObjectService;
+use z42_rs::engine::services::ObjectService;
 use z42_abi::types::{AbiStr, AbiValue};
 
 fn obj_svc() -> &'static ObjectService {

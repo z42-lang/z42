@@ -24,12 +24,12 @@ pub const GET_BOOL_ERR: u8 = 255;
 /// - `has_ret` is at byte offset `40` (`NATIVE_FRAME_HAS_RET_OFFSET`).
 #[repr(C)]
 pub struct NativeFrame {
-    pub regs: crate::services::AbiRegBuffer,
-    pub ret: crate::types::AbiValue,
+    pub regs: crate::engine::services::AbiRegBuffer,
+    pub ret: z42_abi::types::AbiValue,
     pub has_ret: u8,
     pub _pad: [u8; 3],
     pub frame_id: u32,
-    pub method_type_args: crate::types::AbiOpaqueSpan,
+    pub method_type_args: z42_abi::types::AbiOpaqueSpan,
 }
 
 pub const NATIVE_FRAME_REGS_PTR_OFFSET: usize = core::mem::offset_of!(NativeFrame, regs);
@@ -253,7 +253,7 @@ impl VmLayout {
 /// # Safety
 /// `obj` must be a live VM value whose handle points into the VM heap matching `layout`.
 #[inline(always)]
-pub unsafe fn object_type_id(layout: &VmLayout, obj: crate::types::AbiValue) -> Option<u32> {
+pub unsafe fn object_type_id(layout: &VmLayout, obj: z42_abi::types::AbiValue) -> Option<u32> {
     #[cfg(not(target_pointer_width = "64"))]
     {
         let _ = (layout, obj);
@@ -261,7 +261,7 @@ pub unsafe fn object_type_id(layout: &VmLayout, obj: crate::types::AbiValue) -> 
     }
     #[cfg(target_pointer_width = "64")]
     {
-        if obj.tag != crate::types::value_tag::OBJECT {
+        if obj.tag != z42_abi::types::value_tag::OBJECT {
             return None;
         }
         let hdr = (obj.payload & layout.obj_handle_addr_mask) as *const u8;
@@ -282,7 +282,7 @@ pub unsafe fn object_type_id(layout: &VmLayout, obj: crate::types::AbiValue) -> 
 #[inline(always)]
 pub unsafe fn try_inline_vcall_ic(
     layout: &VmLayout,
-    obj: crate::types::AbiValue,
+    obj: z42_abi::types::AbiValue,
     ic_ptr: *const c_void,
 ) -> Option<u32> {
     #[cfg(not(target_pointer_width = "64"))]
@@ -293,7 +293,7 @@ pub unsafe fn try_inline_vcall_ic(
     #[cfg(target_pointer_width = "64")]
     {
         use core::sync::atomic::{AtomicU64, Ordering};
-        use crate::types::value_tag;
+        use z42_abi::types::value_tag;
         if ic_ptr.is_null() {
             return None;
         }

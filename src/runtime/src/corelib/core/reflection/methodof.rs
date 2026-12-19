@@ -38,7 +38,7 @@ pub(crate) fn methodof(ctx: &VmContext, qualified: &crate::object::Str) -> Resul
 
 /// `__methodof` 迁 builtin ABI v2(P1-8 批次 5)。名字解析按需查表,
 /// 不执行 z42 代码;名字解析失败是编译器缺陷 → `Internal`(致命)。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

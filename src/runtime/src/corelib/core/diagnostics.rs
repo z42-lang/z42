@@ -115,7 +115,7 @@ fn root_kind_ord(k: RootKind) -> i64 {
 
 /// 堆滞留诊断 / 计数器投影迁 builtin ABI v2(P1-8 批次 12b)。两个 retention 查询
 /// 停世界但不执行 z42 代码;非堆目标按 lenient 约定回空数组。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

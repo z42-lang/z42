@@ -218,7 +218,7 @@ fn open_file(ctx: &crate::vm::VmContext, slot: i64) -> Result<Arc<std::fs::File>
         .ok_or_else(|| BuiltinError::object_disposed(None, "Cannot access a closed file."))
 }
 
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use crate::corelib::io::buffer::{byte_array, check_buffer_range, read_byte_range, write_byte_range};
     use super::{check_path, fs_error, on_vfs, open_file, two_path_error, vfs_error, FileHandleSlot, PathRole};

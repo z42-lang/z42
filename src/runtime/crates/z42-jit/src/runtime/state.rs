@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::ir::{IrCompilerConfig, IrFunction};
-use z42_abi::services::{AbiJitFuncInfo, AbiLoweredIr};
+use z42_rs::engine::ir::{IrCompilerConfig, IrFunction};
+use z42_rs::engine::services::{AbiJitFuncInfo, AbiLoweredIr};
 use z42_abi::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOsrState, AbiStr, AbiTierConfig,
     AbiTierTargetKind, AbiTryStatus, FuncHandle, ModuleHandle, ThreadHandle,
@@ -643,9 +643,9 @@ fn compile_under_lock(
     (
         *const u8,
         bool,
-        Option<z42_abi::scalar::ScalarIntLeaf>,
-        Option<std::sync::Arc<z42_abi::append::GuardedAppend>>,
-        Option<std::sync::Arc<z42_abi::index_get::GuardedIndexGet>>,
+        Option<z42_rs::engine::scalar::ScalarIntLeaf>,
+        Option<std::sync::Arc<z42_rs::engine::append::GuardedAppend>>,
+        Option<std::sync::Arc<z42_rs::engine::index_get::GuardedIndexGet>>,
     ),
     String,
 > {
@@ -657,16 +657,16 @@ fn compile_under_lock(
     if st != ComponentStatus::OK {
         return Err(format!("lower_for_jit failed: status {}", st.0));
     }
-    let core_vcall = lowered.ir.method_flags & z42_abi::ir::IR_METHOD_FLAG_VCALL_FORWARD != 0;
+    let core_vcall = lowered.ir.method_flags & z42_rs::engine::ir::IR_METHOD_FLAG_VCALL_FORWARD != 0;
     let scalar_leaf = if osr_entry.is_none() {
-        z42_abi::scalar::ScalarIntLeaf::from_vcall_ir(&lowered.ir)
+        z42_rs::engine::scalar::ScalarIntLeaf::from_vcall_ir(&lowered.ir)
     } else {
         None
     };
     let guarded_append = osr_entry
         .is_none()
         .then(|| {
-            z42_abi::append::GuardedAppend::from_ir(
+            z42_rs::engine::append::GuardedAppend::from_ir(
                 &lowered.ir,
                 lowered.ir.max_reg.saturating_add(1),
             )
@@ -676,7 +676,7 @@ fn compile_under_lock(
     let guarded_index_get = osr_entry
         .is_none()
         .then(|| {
-            z42_abi::index_get::GuardedIndexGet::from_ir(
+            z42_rs::engine::index_get::GuardedIndexGet::from_ir(
                 &lowered.ir,
                 lowered.ir.max_reg.saturating_add(1),
             )

@@ -850,7 +850,7 @@ fn jit_suspend_real_task_reuses_registers_and_retires_failed_wait() {
     use crate::object::tokens::UNRESOLVED;
     use crate::zpkg::ir::{BasicBlock, BuiltinInsn, Instruction, Terminator};
     use z42_abi::component::ComponentInterface;
-    use z42_abi::services::{AbiRegBuffer, DispatchService};
+    use z42_rs::engine::services::{AbiRegBuffer, DispatchService};
     use z42_abi::types::AbiValue;
 
     let dispatch = unsafe {
@@ -876,7 +876,7 @@ fn jit_suspend_real_task_reuses_registers_and_retires_failed_wait() {
             });
         }
         let mut regs = [crate::exec::services::val_to_abi(task), AbiValue::NULL];
-        let mut frame = z42_abi::layout::NativeFrame {
+        let mut frame = z42_rs::engine::layout::NativeFrame {
             regs: AbiRegBuffer { ptr: regs.as_mut_ptr(), len: regs.len(), cap: regs.len() },
             ret: AbiValue::NULL,
             has_ret: 0,

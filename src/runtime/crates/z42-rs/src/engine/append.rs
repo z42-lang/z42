@@ -1,5 +1,5 @@
 //! Shared guarded primitive-array append recognition and execution over flat
-//! [`crate::ir::IrFunction`] and [`crate::layout::VmLayout`].
+//! [`crate::engine::ir::IrFunction`] and [`crate::engine::layout::VmLayout`].
 //!
 //! Used by both `z42-interp` and `z42-jit` so direct calls to single-branch
 //! append methods (such as `List<T>.Add`) execute in-place with zero callee
@@ -10,9 +10,9 @@ use core::ffi::c_void;
 #[cfg(target_pointer_width = "64")]
 use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicU8, Ordering};
 
-use crate::ir::{IrBlock, IrFunction, IrInsn, IrTerm};
-use crate::layout::VmLayout;
-use crate::types::{value_tag, AbiValue};
+use crate::engine::ir::{IrBlock, IrFunction, IrInsn, IrTerm};
+use crate::engine::layout::VmLayout;
+use z42_abi::types::{value_tag, AbiValue};
 
 /// Sentinel value for [`GuardedAppend::fast_mono`] (unused `tid == u32::MAX`).
 pub const MONO_EMPTY: u64 = u64::MAX;

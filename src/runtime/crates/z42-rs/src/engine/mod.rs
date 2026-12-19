@@ -1,0 +1,9 @@
+//! `no_std` internal Tier 2 engine protocols, flat IR, runtime layout,
+//! shared scalar/memory fast-path primitives, and domain service vtables.
+
+pub mod append;
+pub mod index_get;
+pub mod ir;
+pub mod layout;
+pub mod scalar;
+pub mod services;

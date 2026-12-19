@@ -158,7 +158,7 @@ fn hex_str(bytes: &[u8]) -> String {
     s
 }
 
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::{parse_double, parse_int, try_int, try_store, value_to_str};
     use crate::exec::builtin_abi::{BuiltinError, RefArg};

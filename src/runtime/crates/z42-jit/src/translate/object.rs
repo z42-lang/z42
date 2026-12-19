@@ -3,7 +3,7 @@
 use super::ctx::TxCtx;
 use super::*;
 use core::ffi::c_void;
-use z42_abi::ir::{AbiOpaqueSpan, AbiStr, AbiU32Span, IrAuxSite, IrInsn};
+use z42_rs::engine::ir::{AbiOpaqueSpan, AbiStr, AbiU32Span, IrAuxSite, IrInsn};
 
 impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn tr_object(&mut self, instr: &IrInsn) -> Result<(), String> {

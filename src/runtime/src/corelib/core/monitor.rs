@@ -322,7 +322,7 @@ fn wait_condition(ctx: &VmContext, monitor: &Value, sender: bool, timeout_ms: i6
     }
 }
 
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::{monitor_handle_type_desc, monitor_ref, Monitor};
     use crate::exec::builtin_abi::{Blocking, BuiltinError};

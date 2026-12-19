@@ -1,5 +1,5 @@
 //! Lower a Core [`Function`] + compile-time [`ForwardLookup`] into a pure C ABI
-//! [`z42_abi::ir::IrFunction`] shared by optimizing and baseline engines.
+//! [`z42_rs::engine::ir::IrFunction`] shared by optimizing and baseline engines.
 
 pub(crate) mod lookup;
 pub(crate) mod unsupported;
@@ -9,7 +9,7 @@ use core::ptr;
 use std::sync::atomic::Ordering;
 
 use anyhow::{bail, Result};
-use z42_abi::ir::{
+use z42_rs::engine::ir::{
     AbiOpaqueSpan, AbiStr, AbiU16Span, AbiU32Span, IrAuxSite, IrBlock, IrCallSite,
     IrDirectFieldReader, IrException, IrInsn, IrStrIntrinsic, IrTerm, IrType as AbiIrType,
     IrVCallSite,
@@ -390,7 +390,7 @@ fn lower_function_inner(
 
     let mut method_flags = u32::from(func.method_flags);
     if crate::exec::forward::integer_leaf(func).is_some() {
-        method_flags |= z42_abi::ir::IR_METHOD_FLAG_VCALL_FORWARD;
+        method_flags |= z42_rs::engine::ir::IR_METHOD_FLAG_VCALL_FORWARD;
     }
     Ok(LoweredFunction {
         name: AbiStr::from_str(&func.name),

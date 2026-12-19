@@ -6,7 +6,9 @@
 //! The root types mirror `include/z42_abi.h`; [`host`] mirrors
 //! `include/z42_host.h`; [`module`] mirrors `include/z42_native.h`;
 //! [`component`] defines the `#[repr(C)]` component descriptor and capability
-//! tables mirroring `include/z42_components.h` and internal Tier 2 protocols.
+//! tables mirroring `include/z42_components.h`.
+//! Rust-internal Tier 2 engine protocols, flat IR, layouts, and shared scalar/memory
+//! primitives live in `z42_rs::engine`.
 //! Implementations and VM registration live elsewhere.
 //!
 //! # Layout invariants
@@ -18,16 +20,9 @@
 #![no_std]
 
 use core::ffi::{c_char, c_void};
-pub mod append;
 pub mod component;
 pub mod host;
-pub mod index_get;
-pub mod ir;
-pub mod layout;
 pub mod module;
-pub mod panic_hook;
-pub mod scalar;
-pub mod services;
 pub mod types;
 
 /// Current ABI major version. Mirrors `Z42_ABI_VERSION` in C header.

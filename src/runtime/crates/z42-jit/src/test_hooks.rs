@@ -224,8 +224,8 @@ pub fn reset_counters() {
 pub mod helpers {
     use core::ffi::c_void;
 
-    use z42_abi::layout::NativeFrame;
-    use z42_abi::services::AbiRegBuffer;
+    use z42_rs::engine::layout::NativeFrame;
+    use z42_rs::engine::services::AbiRegBuffer;
     use z42_abi::types::{
         AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiValue, EngineHandle, ThreadHandle,
     };

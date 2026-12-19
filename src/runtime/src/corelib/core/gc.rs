@@ -417,7 +417,7 @@ pub(crate) fn gc_stats(ctx: &VmContext) -> Value {
 /// GC 观测面迁 builtin ABI v2(P1-8 批次 11):全部纯查询 / 触发回收(不执行
 /// z42 代码);数组返回的按性能铁律实现内直构、typed 返回 Value;snapshot 的
 /// IO 错误 → `IOException`。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

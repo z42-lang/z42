@@ -1,7 +1,7 @@
 //! Core-side VM layout and JIT helper symbol service table.
 
-use crate::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
-use crate::layout::{HelperSymbolSpan, VmLayout};
+use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
+use crate::engine::layout::{HelperSymbolSpan, VmLayout};
 
 /// Core-side VM memory layout and native codegen support service.
 /// Both `z42-jit` and `z42-interp` may query `vm_layout` for inline fast paths.

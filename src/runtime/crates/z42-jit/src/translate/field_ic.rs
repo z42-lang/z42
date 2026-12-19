@@ -6,8 +6,8 @@ use super::reg_access::TAG_OBJECT;
 use super::*;
 use core::ffi::c_void;
 use cranelift_codegen::ir::{Block, BlockArg, Value as CValue};
-use z42_abi::layout::VmLayout;
-use z42_abi::ir::{
+use z42_rs::engine::layout::VmLayout;
+use z42_rs::engine::ir::{
     AbiStr, IrDirectFieldReader, IrType, AbiOpaqueSpan, AbiU32Span,
 };
 
@@ -550,7 +550,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let is_empty = self
             .builder
             .ins()
-            .icmp_imm_s(IntCC::Equal, mono, z42_abi::append::MONO_EMPTY as i64);
+            .icmp_imm_s(IntCC::Equal, mono, z42_rs::engine::append::MONO_EMPTY as i64);
         self.continue_unless(is_empty, slow);
 
         // Guard receiver is an Object and extract its type_id.
@@ -609,7 +609,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let arr_off = self.builder.ins().band_imm_u(mono, 0x3FF);
 
         // Compare `(count as i32 as i64) as u64 < (limit as i32 as i64) as u64`
-        // matching `z42_abi::append::append_at_offsets` bit-for-bit.
+        // matching `z42_rs::engine::append::append_at_offsets` bit-for-bit.
         let count_addr = self.builder.ins().iadd(fields, count_off);
         let limit_addr = self.builder.ins().iadd(fields, limit_off);
         let count32 = self.builder.ins().load(types::I32, flags, count_addr, 0);
@@ -926,7 +926,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     }
 
     /// Emit inline monomorphic guarded-index-get IC for 2-arg value-producing calls
-    /// (e.g. `List<T>.get_Item`). Mirrors `z42_abi::index_get::GuardedIndexGet::try_get_mono`
+    /// (e.g. `List<T>.get_Item`). Mirrors `z42_rs::engine::index_get::GuardedIndexGet::try_get_mono`
     /// in native Cranelift IR and falls back to `jit_call_append` on any miss.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_guarded_index_get_ic(
@@ -1110,7 +1110,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let is_empty = self
             .builder
             .ins()
-            .icmp_imm_s(IntCC::Equal, mono, z42_abi::append::MONO_EMPTY as i64);
+            .icmp_imm_s(IntCC::Equal, mono, z42_rs::engine::append::MONO_EMPTY as i64);
         self.continue_unless(is_empty, slow);
 
         // Guard receiver is an Object and (if unpromoted) index is an I64 in one branch.
@@ -1675,7 +1675,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
     fn alloc_vcall_leaf_pic(&mut self) -> *const core::sync::atomic::AtomicU64 {
         use core::sync::atomic::AtomicU64;
-        use z42_abi::scalar::{VCALL_LEAF_PIC_EMPTY, VCALL_LEAF_PIC_SLOTS};
+        use z42_rs::engine::scalar::{VCALL_LEAF_PIC_EMPTY, VCALL_LEAF_PIC_SLOTS};
         let pic = Box::new([const { AtomicU64::new(VCALL_LEAF_PIC_EMPTY) }; VCALL_LEAF_PIC_SLOTS]);
         let ptr = pic.as_ptr();
         self.vcall_leaf_pics.push(pic);
@@ -1698,7 +1698,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         hit_blk: Block,
         miss_blk: Block,
     ) {
-        use z42_abi::scalar::VCALL_LEAF_PIC_SLOTS;
+        use z42_rs::engine::scalar::VCALL_LEAF_PIC_SLOTS;
         let flags = MemFlagsData::trusted();
         let pic_val = self.builder.ins().iconst(self.ptr, pic_ptr as i64);
         for slot in 0..VCALL_LEAF_PIC_SLOTS {
@@ -1865,7 +1865,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         ic_ptr: *const c_void,
         linear_offset: u32,
     ) {
-        use z42_abi::scalar::{
+        use z42_rs::engine::scalar::{
             PIC_OP_ADD, PIC_OP_BIT_AND, PIC_OP_BIT_OR, PIC_OP_BIT_XOR, PIC_OP_MUL,
             PIC_OP_REVERSE_SUB,
         };

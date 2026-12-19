@@ -5,11 +5,11 @@ use core::ffi::c_void;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use super::GuardedAppend;
-use crate::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IR_VERSION};
+use crate::engine::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IR_VERSION};
 #[cfg(target_pointer_width = "64")]
-use crate::layout::VmLayout;
+use crate::engine::layout::VmLayout;
 #[cfg(target_pointer_width = "64")]
-use crate::types::{value_tag, AbiValue};
+use z42_abi::types::{value_tag, AbiValue};
 
 fn field_get(dst: u32, obj: u32, ic_ptr: *const c_void) -> IrInsn {
     IrInsn::FieldGet {

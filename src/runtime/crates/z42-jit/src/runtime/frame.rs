@@ -3,9 +3,9 @@
 use core::mem::MaybeUninit;
 use std::sync::atomic::AtomicU32;
 
-use z42_abi::layout::NativeFrame;
-use z42_abi::scalar::ScalarIntLeaf;
-use z42_abi::services::AbiRegBuffer;
+use z42_rs::engine::layout::NativeFrame;
+use z42_rs::engine::scalar::ScalarIntLeaf;
+use z42_rs::engine::services::AbiRegBuffer;
 use z42_abi::types::{
     AbiCallArgs, AbiCallArgsKind, AbiExecOutcome, AbiOpaqueSpan, AbiValue, FuncHandle,
     ThreadHandle,
@@ -454,10 +454,10 @@ pub(crate) struct FnEntry {
     pub scalar_leaf: Option<ScalarIntLeaf>,
     /// Verified single-append fast path (`List<T>.Add`-like), evaluated directly
     /// inside `call_compiled` without frame creation or Core FFI.
-    pub guarded_append: Option<std::sync::Arc<z42_abi::append::GuardedAppend>>,
+    pub guarded_append: Option<std::sync::Arc<z42_rs::engine::append::GuardedAppend>>,
     /// Verified bounds-checked indexer fast path (`List<T>.get_Item`-like), evaluated
     /// directly inside `call_compiled` and published to inline `JitAppendIc` sites.
-    pub guarded_index_get: Option<std::sync::Arc<z42_abi::index_get::GuardedIndexGet>>,
+    pub guarded_index_get: Option<std::sync::Arc<z42_rs::engine::index_get::GuardedIndexGet>>,
     /// Keep folded wrappers, field readers and specialized leaf calls on Core dispatch.
     pub core_vcall: bool,
     pub call_init_ready_ptr: *const AtomicU32,
@@ -575,10 +575,10 @@ unsafe fn inline_push_frame(
             let tagged_regs = if regs_buf.is_null() {
                 core::ptr::null()
             } else {
-                (regs_buf as usize | z42_abi::services::ABI_FRAME_REGS_TAG) as *const core::ffi::c_void
+                (regs_buf as usize | z42_rs::engine::services::ABI_FRAME_REGS_TAG) as *const core::ffi::c_void
             };
             unsafe {
-                h.ptr.add(len).write(z42_abi::services::AbiVmFrame {
+                h.ptr.add(len).write(z42_rs::engine::services::AbiVmFrame {
                     func,
                     regs: tagged_regs,
                     pc: u32::MAX,

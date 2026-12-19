@@ -4,8 +4,8 @@ use super::*;
 fn layout_rejection_does_not_poison_other_engines() {
     // Integer and raw pointer fields only. No lookup table is dereferenced here.
     let mut layout: VmLayout = unsafe { core::mem::zeroed() };
-    layout.jit_frame_ret_offset = z42_abi::layout::NATIVE_FRAME_RET_OFFSET as i32;
-    layout.jit_frame_has_ret_offset = z42_abi::layout::NATIVE_FRAME_HAS_RET_OFFSET as i32;
+    layout.jit_frame_ret_offset = z42_rs::engine::layout::NATIVE_FRAME_RET_OFFSET as i32;
+    layout.jit_frame_has_ret_offset = z42_rs::engine::layout::NATIVE_FRAME_HAS_RET_OFFSET as i32;
     layout.value_stride = 16;
     layout.value_payload_offset = 8;
     layout.vm_optimizing_engine_offset = 16;

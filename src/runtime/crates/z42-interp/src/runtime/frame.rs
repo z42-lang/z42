@@ -3,8 +3,8 @@
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
 
-use z42_abi::layout::NativeFrame;
-use z42_abi::services::{AbiRegBuffer, FrameService};
+use z42_rs::engine::layout::NativeFrame;
+use z42_rs::engine::services::{AbiRegBuffer, FrameService};
 use z42_abi::types::{AbiCallArgs, AbiCallArgsKind, AbiOpaqueSpan, AbiValue, FuncHandle, ThreadHandle};
 
 /// Small-to-medium frames (`<= 24` registers = 384 B) stay inline on the Rust stack
@@ -535,7 +535,7 @@ fn undefined_reg(reg: u32) -> String {
 pub(crate) struct FrameGuard {
     pop_frame: unsafe extern "C" fn(ThreadHandle),
     debugger_leave: unsafe extern "C" fn(ThreadHandle, usize),
-    frame_stack: *mut z42_abi::services::AbiFrameStack,
+    frame_stack: *mut z42_rs::engine::services::AbiFrameStack,
     thread: ThreadHandle,
     dbg_depth: usize,
     pub(crate) dbg_active: bool,
@@ -551,7 +551,7 @@ impl FrameGuard {
     #[inline(always)]
     pub(crate) unsafe fn enter(
         frame_svc: &FrameService,
-        frame_stack: *mut z42_abi::services::AbiFrameStack,
+        frame_stack: *mut z42_rs::engine::services::AbiFrameStack,
         thread: ThreadHandle,
         func: FuncHandle,
         frame: &mut InterpFrame,

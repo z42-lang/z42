@@ -8,8 +8,8 @@
 //! in `Eq`/`Ne`, boxed-primitive unboxing in `Convert`) explicitly return
 //! [`ScalarError::FallbackToRuntime`] so the caller dispatches to Core's `ObjectService`.
 
-use crate::ir::{IrFunction, IrInsn, IrTerm, IrType, IR_METHOD_FLAG_VCALL_FORWARD};
-use crate::types::{type_tag, value_tag, AbiValue};
+use crate::engine::ir::{IrFunction, IrInsn, IrTerm, IrType, IR_METHOD_FLAG_VCALL_FORWARD};
+use z42_abi::types::{type_tag, value_tag, AbiValue};
 
 /// Low-6-bit shift count mask shared across interp, JIT helpers, and JIT inline codegen.
 pub const SHIFT_MASK: i64 = 63;

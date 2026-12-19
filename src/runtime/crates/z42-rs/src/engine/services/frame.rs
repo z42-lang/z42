@@ -2,8 +2,8 @@
 
 use core::ffi::c_void;
 
-use crate::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
-use crate::types::{AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
+use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
+use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
 
 /// Raw register buffer view pinned by an engine activation frame.
 #[repr(C)]

@@ -1,10 +1,10 @@
-//! Core implementation of [`z42_abi::services::FrameService`].
+//! Core implementation of [`z42_rs::engine::services::FrameService`].
 
 use core::ffi::c_void;
 use std::sync::atomic::Ordering;
 
 use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus};
-use z42_abi::services::{AbiRegBuffer, FrameService};
+use z42_rs::engine::services::{AbiRegBuffer, FrameService};
 use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
 
 use crate::exec::frames::VmFrame;

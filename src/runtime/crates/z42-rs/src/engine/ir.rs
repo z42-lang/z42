@@ -9,7 +9,7 @@
 
 use core::ffi::c_void;
 
-pub use crate::types::{AbiOpaqueSpan, AbiStr, AbiU16Span, AbiU32Span};
+pub use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU16Span, AbiU32Span};
 
 /// Current wire version of [`IrFunction`].
 pub const IR_VERSION: u32 = 4;

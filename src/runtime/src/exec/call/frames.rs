@@ -71,12 +71,12 @@ pub struct VmFrame {
     pub transient_base: u32,
 }
 
-const ABI_REGS_TAG: usize = z42_abi::services::ABI_FRAME_REGS_TAG;
+const ABI_REGS_TAG: usize = z42_rs::engine::services::ABI_FRAME_REGS_TAG;
 const _: () = assert!(core::mem::align_of::<Vec<Value>>() >= 2);
-const _: () = assert!(core::mem::align_of::<z42_abi::services::AbiRegBuffer>() >= 2);
+const _: () = assert!(core::mem::align_of::<z42_rs::engine::services::AbiRegBuffer>() >= 2);
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
-    use z42_abi::services::AbiVmFrame;
+    use z42_rs::engine::services::AbiVmFrame;
     assert!(size_of::<VmFrame>() == size_of::<AbiVmFrame>());
     assert!(align_of::<VmFrame>() == align_of::<AbiVmFrame>());
     assert!(offset_of!(VmFrame, func) == offset_of!(AbiVmFrame, func));
@@ -117,7 +117,7 @@ impl VmFrame {
 
     pub(crate) fn new_abi(
         func: *const Function,
-        abi_regs: *const z42_abi::services::AbiRegBuffer,
+        abi_regs: *const z42_rs::engine::services::AbiRegBuffer,
     ) -> Self {
         let tagged = if abi_regs.is_null() {
             std::ptr::null()
@@ -163,7 +163,7 @@ impl VmFrame {
         if (raw.addr() & ABI_REGS_TAG) != 0 {
             let abi_ptr = raw
                 .map_addr(|a| a & !ABI_REGS_TAG)
-                .cast::<z42_abi::services::AbiRegBuffer>();
+                .cast::<z42_rs::engine::services::AbiRegBuffer>();
             let buf = unsafe { &*abi_ptr };
             if !buf.ptr.is_null() && buf.len > 0 {
                 return (buf.ptr.cast::<Value>(), buf.len);

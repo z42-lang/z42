@@ -11,5 +11,5 @@
 /// `extern "C"` shims emitted by `#[z42::methods]` from inside their
 /// `catch_unwind` recovery branch.
 pub fn set_panic(msg: &str) {
-    z42_abi::panic_hook::forward_panic(msg);
+    crate::panic_hook::forward_panic(msg);
 }

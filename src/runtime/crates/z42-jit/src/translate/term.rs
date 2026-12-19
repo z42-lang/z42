@@ -3,8 +3,8 @@
 use super::ctx::TxCtx;
 use super::reg_access::{PAYLOAD_OFFSET, TAG_OFFSET};
 use super::*;
-use z42_abi::layout::GET_BOOL_ERR;
-use z42_abi::ir::{IrType, IrTerm};
+use z42_rs::engine::layout::GET_BOOL_ERR;
+use z42_rs::engine::ir::{IrType, IrTerm};
 
 impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn tr_terminator(&mut self, term: IrTerm) -> Result<(), String> {
@@ -365,7 +365,7 @@ enum IfConvertPlan {
 }
 
 pub(super) fn compute_pred_counts(
-    blocks: &[z42_abi::ir::IrBlock],
+    blocks: &[z42_rs::engine::ir::IrBlock],
     entry_mode: EntryMode,
 ) -> Vec<u32> {
     let mut counts = vec![0u32; blocks.len()];
@@ -404,7 +404,7 @@ pub(super) fn compute_pred_counts(
 
 #[inline]
 fn block_slice<'a>(
-    blocks: &[z42_abi::ir::IrBlock],
+    blocks: &[z42_rs::engine::ir::IrBlock],
     insns: &'a [IrInsn],
     bi: usize,
 ) -> &'a [IrInsn] {

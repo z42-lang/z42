@@ -28,7 +28,7 @@ GC 堆本身（在 `gc`）。终端脚本适配属于 `crates/z42-repl`，压缩
 |------|-----------|
 | 隔离应用执行 / 退出报告 / 后端可用性 | `application.rs` 私有服务，由 VM 装配层注入，worker 复制函数指针 |
 | builtin 实现与登记 | 各功能模块生成 DESCS；`corelib/builtins.rs` 只拼接核心库；VM 装配层将 corelib provider 交给 interop 通用注册器冻结。名称/ID 查询在 `metadata/builtins.rs`，分发在 `exec/call/builtins.rs` |
-| builtin ABI v2：类型化实参 / 返回值、`BuiltinError` 与异常类、`blocking` | **`exec/call/builtin_abi/`**（`args.rs` / `ret.rs` / `error.rs`；宏在 `crates/z42-macros/src/builtins_attr.rs`） |
+| builtin ABI v2：类型化实参 / 返回值、`BuiltinError` 与异常类、`blocking` | **`exec/call/builtin_abi/`**（`args.rs` / `ret.rs` / `error.rs`；宏在 `crates/z42-rs/macros/src/builtins_attr.rs`） |
 | 值转换 / 解析（`Parse` / `TryParse`）/ to-string / Murmur3 | `core/convert.rs`（`typed` 模块，ABI v2）；纯值格式化从 object/value 直接再导出；编译器发射的装箱/接口投影/值等值/异步桥接内建归 `exec/ops/semantic_builtins.rs` |
 | 控制台 IO（print / readline：`typed` 模块，ABI v2；有宿主 sink 就交付它，否则写进程 stdout / stderr，读 stdin 与写进程流都 park）/ TestIO 捕获（sink 栈）；sink 本身归 `pal::console`，经 VM 取得 | `io/mod.rs` |
 | 字符串操作 / 字符（含 UTF-8 存储探测 `__str_index_of_any_ascii` 与 bulk 原语 `__str_copy_utf8` / `__str_from_utf8` / `__str_to_chars` / `__str_substring` / `__str_concat_parts` / `__str_concat_parts_utf8` / `__str_split` / `__str_join`：Substring / StringBuilder.ToString / Join / Concat / Split 的底座，一次拷贝取代逐字符 builtin 派发）| `core/string.rs` / `str_meta.rs` / `core/char.rs` |
@@ -57,10 +57,10 @@ Monitor 的状态与所有权转换（取得、释放、等信号后重新持有
 
 **加一个 builtin**（新增一条需要 Rust 的 native 能力）——一律用 builtin ABI v2：
 
-1. 在对应类别文件的 `#[z42_macros::builtins]` 模块里写一个**类型化函数**（没有就建一个 `pub(crate) mod typed`）：
+1. 在对应类别文件的 `#[z42_rs::builtins]` 模块里写一个**类型化函数**（没有就建一个 `pub(crate) mod typed`）：
 
    ```rust
-   #[z42_macros::builtins]
+   #[z42_rs::builtins]
    pub(crate) mod typed {
        use crate::exec::builtin_abi::BuiltinError;
        #[builtin(name = "__foo_bar", pure)]

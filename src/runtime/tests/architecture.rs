@@ -1178,7 +1178,7 @@ fn shared_operations_and_backends_use_the_engine_boundary() {
 }
 
 #[test]
-fn interpreter_component_only_depends_on_z42_abi() {
+fn interpreter_component_only_depends_on_z42_abi_and_z42_rs() {
     let manifest = include_str!("../crates/z42-interp/Cargo.toml");
     let manifest: toml::Table = toml::from_str(manifest).expect("interpreter manifest");
     let check = |table: &toml::Table| {
@@ -1186,7 +1186,23 @@ fn interpreter_component_only_depends_on_z42_abi() {
             if let Some(deps) = table.get(group) {
                 for (name, spec) in deps.as_table().expect("dependency table") {
                     let package = spec.get("package").and_then(toml::Value::as_str).unwrap_or(name);
-                    assert_eq!(package, "z42-abi", "unexpected interpreter {group} entry {name}");
+                    assert!(
+                        package == "z42-abi" || package == "z42-rs",
+                        "unexpected interpreter {group} entry {name}"
+                    );
+                    if package == "z42-rs" {
+                        assert_eq!(
+                            spec.get("default-features").and_then(toml::Value::as_bool),
+                            Some(false),
+                            "z42-interp must use no_std z42-rs (default-features = false)"
+                        );
+                        let features: Vec<&str> = spec
+                            .get("features")
+                            .and_then(toml::Value::as_array)
+                            .map(|a| a.iter().filter_map(toml::Value::as_str).collect())
+                            .unwrap_or_default();
+                        assert_eq!(features, ["engine"], "z42-interp must enable only z42-rs `engine` feature");
+                    }
                 }
             }
         }

@@ -1,9 +1,9 @@
 use core::ffi::c_void;
 use core::ptr;
 
-use crate::append::MONO_EMPTY;
-use crate::index_get::GuardedIndexGet;
-use crate::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IrType};
+use crate::engine::append::MONO_EMPTY;
+use crate::engine::index_get::GuardedIndexGet;
+use crate::engine::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IrType};
 
 fn make_short_circuit_ir(
     blocks: &[IrBlock],

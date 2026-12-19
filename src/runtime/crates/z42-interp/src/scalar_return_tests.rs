@@ -1,6 +1,6 @@
 use super::*;
 use crate::fusion::plan_tails_slice;
-use z42_abi::ir::IrType;
+use z42_rs::engine::ir::IrType;
 
 fn prepare(
     blocks: &[IrBlock],
@@ -195,7 +195,7 @@ fn vcall_leaf_evaluates_only_via_vcall_path() {
     let types = [IrType::Ref, IrType::I32, IrType::I32, IrType::I32];
     let ir = IrFunction {
         param_count: 2,
-        method_flags: z42_abi::ir::IR_METHOD_FLAG_VCALL_FORWARD,
+        method_flags: z42_rs::engine::ir::IR_METHOD_FLAG_VCALL_FORWARD,
         reg_types_ptr: types.as_ptr(),
         reg_types_len: types.len(),
         blocks_ptr: blocks.as_ptr(),

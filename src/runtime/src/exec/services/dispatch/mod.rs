@@ -1,4 +1,4 @@
-//! Core implementation of [`z42_abi::services::DispatchService`].
+//! Core implementation of [`z42_rs::engine::services::DispatchService`].
 
 mod call;
 mod lower;
@@ -10,7 +10,7 @@ mod vcall;
 pub(crate) use vcall::vcall_slow_hits;
 
 use z42_abi::component::{ApiHeader, ComponentInterface};
-use z42_abi::services::DispatchService;
+use z42_rs::engine::services::DispatchService;
 
 use call::{
     bind_callee, call_forward, call_forward_unary, decode_indirect, run_call_barriers,

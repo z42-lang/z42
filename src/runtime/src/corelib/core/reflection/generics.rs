@@ -282,7 +282,7 @@ pub(crate) fn type_make_generic(ctx: &VmContext, def: &Value, arg_types_arr: &Va
 /// 泛型反射合成迁 builtin ABI v2(P1-8 批次 5)。三个都是纯合成 / 查表——
 /// `MakeGenericType` 的约束校验只查类型表,不执行 z42 代码,不标 `reenters`;
 /// 违约 → `ArgumentException`(同 C#)。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

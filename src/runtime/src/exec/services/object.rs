@@ -1,12 +1,12 @@
-//! Core implementation of [`z42_abi::services::ObjectService`].
+//! Core implementation of [`z42_rs::engine::services::ObjectService`].
 
 use core::ffi::c_void;
 use std::sync::atomic::AtomicU32;
 use std::sync::Arc;
 
 use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus};
-use z42_abi::layout::NativeFrame;
-use z42_abi::services::{ObjectService, TypeOpKind};
+use z42_rs::engine::layout::NativeFrame;
+use z42_rs::engine::services::{ObjectService, TypeOpKind};
 use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
 
 use crate::exec::args::CallArgs;

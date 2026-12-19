@@ -64,7 +64,7 @@ fn member_name_of(v: &Value) -> Option<String> {
     None
 }
 
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use crate::{vm::VmContext, exec::builtin_abi::BuiltinError, object::Value};
     // The script declaration remains a core ModuleLoader operation.

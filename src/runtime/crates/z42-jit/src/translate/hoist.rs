@@ -7,8 +7,8 @@ use core::ffi::c_void;
 use cranelift_codegen::ir::{FuncRef, Value};
 use cranelift_frontend::Variable;
 use std::collections::{HashMap, HashSet};
-use z42_abi::layout::VmLayout;
-use z42_abi::ir::{IrBlock, IrException, IrInsn, IrType, IrTerm};
+use z42_rs::engine::layout::VmLayout;
+use z42_rs::engine::ir::{IrBlock, IrException, IrInsn, IrType, IrTerm};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_hoists_into(
@@ -770,7 +770,7 @@ pub(super) fn emit_pure_loop_index_get_hoist(
     blocks: &[IrBlock],
     loop_mask: &[bool],
     insns: &[IrInsn],
-    call_sites: &[z42_abi::ir::IrCallSite],
+    call_sites: &[z42_rs::engine::ir::IrCallSite],
     reg_reads: &[bool],
     reg_defs: &[u32],
     reg_uses: &[u32],
@@ -816,7 +816,7 @@ pub(super) fn emit_pure_loop_index_get_hoist(
     if args_slice.len() != 2
         || cs.mta.len != 0
         || !cs.direct_reader.entry.is_null()
-        || cs.str_intrinsic != z42_abi::ir::IrStrIntrinsic::None
+        || cs.str_intrinsic != z42_rs::engine::ir::IrStrIntrinsic::None
     {
         return;
     }
@@ -913,7 +913,7 @@ pub(super) fn emit_pure_loop_index_get_hoist(
     let mono = builder.ins().atomic_load(types::I64, flags, ic_addr);
     let warm = builder
         .ins()
-        .icmp_imm_s(IntCC::NotEqual, mono, z42_abi::append::MONO_EMPTY as i64);
+        .icmp_imm_s(IntCC::NotEqual, mono, z42_rs::engine::append::MONO_EMPTY as i64);
     br_ok(builder, warm);
 
     let recv_addr = reg_addr(builder, regs_base, recv);
@@ -1135,7 +1135,7 @@ pub(super) fn emit_append_guard_probe(
     let mono = builder.ins().atomic_load(types::I64, flags, ic_addr);
     let warm = builder
         .ins()
-        .icmp_imm_s(IntCC::NotEqual, mono, z42_abi::append::MONO_EMPTY as i64);
+        .icmp_imm_s(IntCC::NotEqual, mono, z42_rs::engine::append::MONO_EMPTY as i64);
     br_ok(builder, warm);
 
     let recv_addr = reg_addr(builder, regs_base, recv);
@@ -1271,7 +1271,7 @@ pub(super) fn emit_pure_loop_append_hoist(
     blocks: &[IrBlock],
     loop_mask: &[bool],
     insns: &[IrInsn],
-    call_sites: &[z42_abi::ir::IrCallSite],
+    call_sites: &[z42_rs::engine::ir::IrCallSite],
     reg_reads: &[bool],
     exceptions: &[IrException],
     layout: &VmLayout,
@@ -1315,7 +1315,7 @@ pub(super) fn emit_pure_loop_append_hoist(
     if args_slice.len() != 2
         || cs.mta.len != 0
         || !cs.direct_reader.entry.is_null()
-        || cs.str_intrinsic != z42_abi::ir::IrStrIntrinsic::None
+        || cs.str_intrinsic != z42_rs::engine::ir::IrStrIntrinsic::None
     {
         return;
     }

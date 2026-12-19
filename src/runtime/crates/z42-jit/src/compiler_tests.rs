@@ -1,7 +1,7 @@
 //! Count finalized machine-code buffers separately from pages intersecting them.
 use super::*;
-use z42_abi::layout::VM_LAYOUT_VERSION;
-use z42_abi::ir::{IrBlock, AbiStr, IrTerm, IR_VERSION};
+use z42_rs::engine::layout::VM_LAYOUT_VERSION;
+use z42_rs::engine::ir::{IrBlock, AbiStr, IrTerm, IR_VERSION};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Body {

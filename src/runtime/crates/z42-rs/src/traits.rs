@@ -13,8 +13,8 @@ use crate::types::Descriptor;
 ///
 /// Implementors provide a static descriptor pointer that the VM uses to
 /// allocate, dispatch, and manage instances. Hand-written implementations are
-/// supported but tedious; the [`Z42Type`](z42_macros::Z42Type) derive in
-/// `z42-macros` is the intended path.
+/// supported but tedious; the [`Z42Type`](crate::Z42Type) derive in
+/// `z42-rs`'s embedded `macros/` crate is the intended path.
 pub trait Z42Type: Sized {
     /// Module path the type lives under (e.g. `"numz42"`).
     const MODULE: &'static str;

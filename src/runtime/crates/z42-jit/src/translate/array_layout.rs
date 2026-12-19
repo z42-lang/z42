@@ -2,7 +2,7 @@
 
 use super::*;
 use super::reg_access::TAG_ARRAY;
-use z42_abi::layout::PackedArrayMode;
+use z42_rs::engine::layout::PackedArrayMode;
 
 impl TxCtx<'_, '_> {
     pub(super) fn emit_array_length(

@@ -8,8 +8,8 @@ use cranelift_codegen::Context;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::JITModule;
 use cranelift_module::Module as CraneliftModule;
-use z42_abi::layout::VmLayout;
-use z42_abi::ir::{AbiStr, IrAuxSite, IrFunction, IrInsn, IrType};
+use z42_rs::engine::layout::VmLayout;
+use z42_rs::engine::ir::{AbiStr, IrAuxSite, IrFunction, IrInsn, IrType};
 
 pub(crate) use crate::imports::HelperIds;
 use reg_access::{
@@ -257,12 +257,12 @@ pub(crate) fn translate_function(
     }
     for b in blocks {
         match b.terminator {
-            z42_abi::ir::IrTerm::BrCond { cond, .. } => {
+            z42_rs::engine::ir::IrTerm::BrCond { cond, .. } => {
                 if reg_types.get(cond as usize).copied() != Some(IrType::Bool) {
                     need |= F_GET_BOOL;
                 }
             }
-            z42_abi::ir::IrTerm::Throw { .. } => need |= F_THROW | F_EXCEPTIONS,
+            z42_rs::engine::ir::IrTerm::Throw { .. } => need |= F_THROW | F_EXCEPTIONS,
             _ => {}
         }
     }
@@ -441,7 +441,7 @@ pub(crate) fn translate_function(
         let sig_ref = builder.import_signature(s);
         let slot = builder.create_sized_stack_slot(cranelift_codegen::ir::StackSlotData::new(
             cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
-            core::mem::size_of::<z42_abi::layout::NativeFrame>() as u32,
+            core::mem::size_of::<z42_rs::engine::layout::NativeFrame>() as u32,
             3, // 8-byte aligned
         ));
         (Some(sig_ref), Some(slot))
@@ -449,7 +449,7 @@ pub(crate) fn translate_function(
         (None, None)
     };
     let first_local = (func.param_count as usize)
-        .saturating_add(usize::from((func.method_flags & z42_abi::ir::IR_METHOD_FLAG_SRET) != 0));
+        .saturating_add(usize::from((func.method_flags & z42_rs::engine::ir::IR_METHOD_FLAG_SRET) != 0));
     let frame_len_normal = (func.max_reg as usize + 1).max(first_local);
     let local_count_normal = if entry_mode == EntryMode::Normal {
         frame_len_normal.saturating_sub(first_local)

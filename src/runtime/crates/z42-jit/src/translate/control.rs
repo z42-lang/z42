@@ -1,8 +1,8 @@
 //! Control-flow leaf emitters: exception-table scan + entry stack/safepoint checks.
 
 use super::*;
-use z42_abi::layout::VmLayout;
-use z42_abi::ir::IrException;
+use z42_rs::engine::layout::VmLayout;
+use z42_rs::engine::ir::IrException;
 
 /// Find every exception-table entry whose try region covers `block_idx`, in source order.
 pub(super) fn find_handler_entries(exceptions: &[IrException], block_idx: usize) -> Vec<usize> {

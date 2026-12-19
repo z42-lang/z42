@@ -4,8 +4,8 @@ use core::ffi::c_void;
 use std::sync::atomic::AtomicU32;
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::ir::IrFunction;
-use z42_abi::services::{AbiJitFuncInfo, AbiLoweredIr};
+use z42_rs::engine::ir::IrFunction;
+use z42_rs::engine::services::{AbiJitFuncInfo, AbiLoweredIr};
 use z42_abi::types::{AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
 
 use crate::exec::ir_lower::lookup::{fn_of, id_of_func, CompileLookup};

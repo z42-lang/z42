@@ -3,8 +3,8 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::ir::{IrAuxSite, IrFunction, IrInsn, IrType};
-use z42_abi::services::{PinOpKind, RefOpKind, TypeOpKind};
+use z42_rs::engine::ir::{IrAuxSite, IrFunction, IrInsn, IrType};
+use z42_rs::engine::services::{PinOpKind, RefOpKind, TypeOpKind};
 use z42_abi::types::{
     value_tag, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle,
 };

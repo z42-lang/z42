@@ -8,7 +8,7 @@
 //! can have sockets without TLS but not the reverse). The wasm preset has neither.
 
 #[cfg(not(feature = "net"))]
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod net {
     use crate::exec::builtin_abi::BuiltinError;
     use crate::corelib::net::error::unsupported;

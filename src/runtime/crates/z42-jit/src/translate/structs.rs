@@ -2,7 +2,7 @@
 
 use super::ctx::TxCtx;
 use super::*;
-use z42_abi::ir::{IrAuxSite, IrInsn};
+use z42_rs::engine::ir::{IrAuxSite, IrInsn};
 
 impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn tr_structs(&mut self, instr: &IrInsn) -> Result<(), String> {

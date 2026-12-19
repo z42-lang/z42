@@ -85,7 +85,7 @@ pub(crate) fn type_enum_underlying(ctx: &VmContext, ty: &Value) -> Result<Value,
 
 /// 反射枚举查询迁 builtin ABI v2(P1-8 批次 1):纯查询、不执行 z42 代码——不压轻帧,
 /// 也不标 `reenters`。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

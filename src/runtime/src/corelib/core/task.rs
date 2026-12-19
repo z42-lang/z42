@@ -46,7 +46,7 @@ pub(crate) fn spawn_run_blocking(
     Ok(())
 }
 
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use crate::exec::builtin_abi::BuiltinError;
     use crate::object::Value;

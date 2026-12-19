@@ -45,7 +45,7 @@ pub use z42_abi::component::{
     CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, Z42_COMPONENT_ID_DEBUGGER, Z42_COMPONENT_ID_INTERP,
     Z42_COMPONENT_ID_JIT, Z42_COMPONENT_ID_PROFILER,
 };
-pub use z42_abi::services::{
+pub use z42_rs::engine::services::{
     AbiRegBuffer, ArrayService, CodegenService, DispatchService, FrameService, ObjectService,
     PinOpKind, RefOpKind, StructService, TypeOpKind,
 };

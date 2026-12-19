@@ -34,7 +34,7 @@ fn box_scalar_bits(ctx: &VmContext, class: &str, bytes: [u8; 8]) -> Result<Value
     }
 }
 
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

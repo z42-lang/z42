@@ -96,7 +96,7 @@ pub(crate) fn cfg_available(key: &str) -> bool {
 }
 
 /// 运行时配置面迁 builtin ABI v2(P1-8 批次 12):全查询 PURE;数组实现内直构。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

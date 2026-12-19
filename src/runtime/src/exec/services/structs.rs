@@ -1,10 +1,10 @@
-//! Core implementation of [`z42_abi::services::StructService`].
+//! Core implementation of [`z42_rs::engine::services::StructService`].
 
 use core::ffi::c_void;
 
 use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus};
-use z42_abi::layout::NativeFrame;
-use z42_abi::services::{RefOpKind, StructService};
+use z42_rs::engine::layout::NativeFrame;
+use z42_rs::engine::services::{RefOpKind, StructService};
 use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU16Span, AbiValue, ModuleHandle, ThreadHandle};
 
 use crate::exec::ops::{object as objops, structs};

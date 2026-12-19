@@ -2,7 +2,7 @@
 
 use super::ctx::TxCtx;
 use super::*;
-use z42_abi::ir::{IrType, AbiOpaqueSpan, IrStrIntrinsic};
+use z42_rs::engine::ir::{IrType, AbiOpaqueSpan, IrStrIntrinsic};
 
 const STR_INTRINSICS_SUPPORTED: bool = cfg!(target_pointer_width = "64");
 

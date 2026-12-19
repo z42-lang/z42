@@ -4,8 +4,8 @@
 use core::ffi::c_void;
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::layout::NativeFrame;
-use z42_abi::services::TypeOpKind;
+use z42_rs::engine::layout::NativeFrame;
+use z42_rs::engine::services::TypeOpKind;
 use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
 
 use crate::runtime::frame::{frame_recv0, frame_regs, frame_regs_mut};
@@ -248,7 +248,7 @@ pub(crate) unsafe extern "C" fn jit_is_instance(
 
 #[inline]
 unsafe fn record_type_check_ic(
-    layout: &z42_abi::layout::VmLayout,
+    layout: &z42_rs::engine::layout::VmLayout,
     ic_ptr: *const c_void,
     val: AbiValue,
     matched: bool,

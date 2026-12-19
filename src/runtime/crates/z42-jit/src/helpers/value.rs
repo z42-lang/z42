@@ -1,7 +1,7 @@
 //! Value-shuffling and string-formatting helpers inside `z42-jit`.
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::layout::{NativeFrame, GET_BOOL_ERR};
+use z42_rs::engine::layout::{NativeFrame, GET_BOOL_ERR};
 use z42_abi::types::{value_tag, AbiStr, AbiValue, ThreadHandle};
 
 use crate::runtime::frame::{call_entry, frame_regs, frame_regs_mut, JitFrame, NativeOutcome};

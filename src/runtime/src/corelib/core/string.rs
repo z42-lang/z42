@@ -34,7 +34,7 @@ pub(crate) fn str_byte_length(s: &Str) -> i64 {
 
 /// The string access builtins on ABI v2 (`string.Length`, `s[i]` / `CharAt`): typed, no
 /// frame when folded — the hottest `[Native]` calls of string-processing code.
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use crate::exec::builtin_abi::BuiltinError;
     use crate::vm::VmContext;

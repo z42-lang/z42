@@ -2,10 +2,10 @@
 
 use core::ffi::c_void;
 
-use crate::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
-use crate::ir::IrFunction;
-use crate::layout::NativeFrame;
-use crate::types::{
+use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
+use crate::engine::ir::IrFunction;
+use crate::engine::layout::NativeFrame;
+use z42_abi::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle,
     ThreadHandle,
 };
@@ -276,21 +276,21 @@ pub struct DispatchService {
     /// Speculatively hand off a call from baseline to the installed optimizing tier (if any).
     pub try_tier_invoke: unsafe extern "C" fn(
         thread: ThreadHandle,
-        target_kind: crate::types::AbiTierTargetKind,
+        target_kind: z42_abi::types::AbiTierTargetKind,
         site_id: usize,
         func: FuncHandle,
         args: *const AbiCallArgs,
         mta: AbiOpaqueSpan,
         out_outcome: *mut AbiExecOutcome,
-    ) -> crate::types::AbiTryStatus,
+    ) -> z42_abi::types::AbiTryStatus,
     /// Speculatively hand off a hot loop back-edge from baseline to the installed optimizing tier (OSR).
     pub try_tier_osr: unsafe extern "C" fn(
         thread: ThreadHandle,
         func: FuncHandle,
         loop_header: usize,
-        state: *const crate::types::AbiOsrState,
+        state: *const z42_abi::types::AbiOsrState,
         out_outcome: *mut AbiExecOutcome,
-    ) -> crate::types::AbiTryStatus,
+    ) -> z42_abi::types::AbiTryStatus,
     /// Invoke a function directly on this VM's registered baseline engine.
     pub invoke_baseline: unsafe extern "C" fn(
         thread: ThreadHandle,
