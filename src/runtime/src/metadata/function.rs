@@ -128,6 +128,23 @@ impl Function {
         })
     }
 
+    /// True if the function body directly contains an async suspension builtin.
+    /// Does not initialize lazy `suspend_liveness` metadata.
+    pub(crate) fn has_async_suspend(&self) -> bool {
+        self.definition.blocks.iter().any(|b| {
+            b.instructions.iter().any(|ins| {
+                matches!(
+                    ins,
+                    crate::zpkg::ir::Instruction::Builtin(bi)
+                        if matches!(
+                            bi.name.as_str(),
+                            "__async_suspend" | "__await_task" | "__task_wait_single_settled"
+                        )
+                )
+            })
+        })
+    }
+
     pub fn live_regs_after_suspend(&self, block: usize, instr: usize) -> &[u16] {
         self.suspend_liveness().live_after(block, instr)
     }

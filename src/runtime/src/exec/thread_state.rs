@@ -1084,6 +1084,27 @@ impl ThreadExecState {
         // SAFETY: the caller's contract.
         unsafe { self.scan_frames_parked(collector_active, |frames| super::stack::visit_roots(frames, visit)) }
     }
+
+    /// Visit every register root and record each active frame's `Function` address during a GC pause.
+    ///
+    /// # Safety
+    /// Same contract as [`Self::scan_frames_parked`].
+    pub(crate) unsafe fn scan_frame_roots_and_funcs(
+        &self,
+        collector_active: bool,
+        active_funcs: &mut Vec<usize>,
+        visit: &mut dyn FnMut(&Value),
+    ) {
+        // SAFETY: the caller's contract.
+        unsafe {
+            self.scan_frames_parked(collector_active, |frames| {
+                for frame in frames {
+                    active_funcs.push(frame.func() as *const crate::metadata::Function as usize);
+                }
+                super::stack::visit_roots(frames, visit);
+            });
+        }
+    }
 }
 
 /// An arena length as a frame's `u32` truncation base. Arena slot indices are

@@ -18,6 +18,12 @@ pub(crate) trait BaselineEngine: Engine {
         meta: &crate::object::ContinuationInfo,
         incoming: crate::exec::async_cont::StepInput,
     ) -> Result<ExecOutcome>;
+
+    /// Reclaim prepared baseline bytecode programs for functions promoted to native code
+    /// once no active interpreter frame references them. Returns reclaimed program count.
+    fn reclaim_plans(&self, _ir_ids: &[u64]) -> usize {
+        0
+    }
 }
 
 /// Engine-agnostic baseline tier client wrapping a pure C ABI [`BaselineEngineApi`]
@@ -129,6 +135,13 @@ impl BaselineEngine for BaselineTier {
         crate::exec::indirect_return::with_struct_scratch(ctx, || {
             self.restore_and_resume(ctx, module, cur, meta, incoming)
         })
+    }
+
+    fn reclaim_plans(&self, ir_ids: &[u64]) -> usize {
+        if ir_ids.is_empty() || self.handle.is_null() {
+            return 0;
+        }
+        unsafe { (self.api.reclaim_plans)(self.handle, ir_ids.as_ptr(), ir_ids.len()) }
     }
 }
 

@@ -18,23 +18,32 @@ impl GcRoots for CoreRoots {
 
     unsafe fn visit_categorized_roots(&self, visit: &mut dyn FnMut(&Value, RootKind)) {
         if let Some(core) = self.0.upgrade() {
-            scan_roots(&core, visit);
+            scan_roots(&core, true, visit);
         }
     }
 }
 impl GcRoots for VmContext {
     unsafe fn visit_roots(&self, visit: &mut dyn FnMut(&Value)) {
-        scan_roots(&self.core, &mut |value, _| visit(value));
+        scan_roots(&self.core, false, &mut |value, _| visit(value));
     }
 }
-fn scan_roots(c: &VmCore, visit: &mut (impl FnMut(&Value, RootKind) + ?Sized)) {
+fn scan_roots(
+    c: &VmCore,
+    allow_plan_reclaim: bool,
+    visit: &mut (impl FnMut(&Value, RootKind) + ?Sized),
+) {
     // 1. Shared static fields.
     c.runtime.statics.scan_roots(&mut |value| visit(value, RootKind::StaticField));
     // Interned `ConstStr` literals: after their instruction they live only in
     // the VM's string table (`metadata::ids::str_table`), which keeps them alive.
     c.runtime.strings.scan_roots(|s| visit(&Value::Str(s), RootKind::StaticField));
     let mut visit_stack = |value: &Value| visit(value, RootKind::StackFrame);
+    let collector_active = c.threads().collector_active.load(std::sync::atomic::Ordering::Acquire);
+    let track_reclaim = allow_plan_reclaim && c.exec().has_pending_plan_reclaim();
+    let mut active_funcs: Vec<usize> = Vec::new();
+    let mut visited_contexts: usize = 0;
     c.threads().visit_contexts(|ctx| {
+        visited_contexts += 1;
         // SAFETY (frame stack & owner-thread arenas): the scanner runs only inside a
         // GC pause (`request_gc_pause` → `Marking`), where every other registered
         // context is parked and this one is the collector's own — `scan_frame_roots`'s
@@ -42,10 +51,17 @@ fn scan_roots(c: &VmCore, visit: &mut (impl FnMut(&Value, RootKind) + ?Sized)) {
         // SAFETY (frame.regs): raw ptr valid for the lifetime of the owning Rust
         // frame (FrameGuard RAII for interp; `enter_compiled` for JIT), which outlives
         // the park.
-        let collector_active = ctx.core().threads().collector_active.load(std::sync::atomic::Ordering::Acquire);
         unsafe {
             ctx.exec().visit_exception_roots(&mut visit_stack);
-            ctx.exec().scan_frame_roots(collector_active, &mut visit_stack);
+            if track_reclaim {
+                ctx.exec().scan_frame_roots_and_funcs(
+                    collector_active,
+                    &mut active_funcs,
+                    &mut visit_stack,
+                );
+            } else {
+                ctx.exec().scan_frame_roots(collector_active, &mut visit_stack);
+            }
             ctx.exec().scan_stack_alloc_roots(&mut visit_stack);
             ctx.exec().scan_struct_roots(&mut visit_stack);
             // make-value-copy: transient payloads (Ref target / StructRefHeap
@@ -54,6 +70,9 @@ fn scan_roots(c: &VmCore, visit: &mut (impl FnMut(&Value, RootKind) + ?Sized)) {
             ctx.exec().scan_transient_roots(&mut visit_stack);
         }
     });
+    if track_reclaim && (collector_active || visited_contexts <= 1) {
+        c.exec().reclaim_inactive_plans(&active_funcs);
+    }
 }
 
 #[cfg(test)]

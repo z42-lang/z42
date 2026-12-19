@@ -103,19 +103,53 @@ pub(crate) struct PreparedPlan {
     pub(crate) stores_only: bool,
     pub(crate) append: Option<Box<crate::fusion::GuardedAppend>>,
     pub(crate) index_get: Option<Box<crate::fusion::GuardedIndexGet>>,
-    pub(crate) program: Option<Box<crate::exec::bytecode::Program>>,
+    /// Prepared flat bytecode program, reclaimable to null during a GC pause once
+    /// the function has been JIT-compiled and has zero active interpreter frames.
+    program: AtomicPtr<crate::exec::bytecode::Program>,
     pub(crate) fused_tails: Box<[Option<SuperInsn>]>,
 }
 
 // SAFETY: `ir` points into Core's immutable `Function::lowered_ir` (`OnceLock`);
-// `fused_tails` is immutable once constructed.
+// `program` is freed only during a stop-the-world GC pause when no active interpreter
+// frame borrows it, or on `Drop` when the engine shuts down; `fused_tails` is immutable.
 unsafe impl Send for PreparedPlan {}
 unsafe impl Sync for PreparedPlan {}
+
+impl Drop for PreparedPlan {
+    fn drop(&mut self) {
+        let ptr = *self.program.get_mut();
+        if !ptr.is_null() {
+            // SAFETY: owned by `self` from `Box::into_raw`; no borrows remain on engine drop.
+            unsafe { drop(Box::from_raw(ptr)) };
+        }
+    }
+}
 
 impl PreparedPlan {
     #[inline(always)]
     pub(crate) unsafe fn ir(&self) -> &IrFunction {
         unsafe { &*self.ir }
+    }
+
+    #[inline(always)]
+    pub(crate) fn program(&self) -> Option<&crate::exec::bytecode::Program> {
+        let ptr = self.program.load(Ordering::Acquire);
+        (!ptr.is_null()).then(|| unsafe { &*ptr })
+    }
+
+    /// Free the prepared bytecode [`Program`] if still present.
+    ///
+    /// # Safety
+    /// Caller must ensure no thread currently holds a borrowed `&Program` reference
+    /// into `self` (guaranteed when invoked during a GC pause with `self.func` absent
+    /// from every thread's active frame stack).
+    pub(crate) unsafe fn reclaim_program(&self) -> bool {
+        let old = self.program.swap(core::ptr::null_mut(), Ordering::AcqRel);
+        if old.is_null() {
+            return false;
+        }
+        unsafe { drop(Box::from_raw(old)) };
+        true
     }
 
     /// True when module-init + owner-cctor barriers are already settled and no
@@ -353,6 +387,16 @@ impl BaselineEngine {
         }
         let ir_ref = unsafe { &*ir_ptr };
         let fused_tails = crate::fusion::plan_ir_tails_with(ir_ref, self.fusion);
+        let program_box = if self.fusion.typing_enabled && !self.fusion.no_fusion {
+            crate::exec::bytecode::Program::prepare(ir_ref, &fused_tails)
+        } else {
+            None
+        };
+        let has_program = program_box.is_some();
+        let program_ptr = match program_box {
+            Some(p) => Box::into_raw(p),
+            None => core::ptr::null_mut(),
+        };
         let built = Box::new(PreparedPlan {
             func,
             ir: ir_ptr,
@@ -360,7 +404,8 @@ impl BaselineEngine {
                 ir_ref,
                 self.fusion,
                 &fused_tails,
-            ).map(Box::new),
+            )
+            .map(Box::new),
             forward_token: ir_ref.forward_token,
             param_count: ir_ref.param_count,
             method_flags: ir_ref.method_flags,
@@ -368,14 +413,10 @@ impl BaselineEngine {
             stores_only: crate::fusion::receiver_stores(ir_ref, self.fusion),
             append: crate::fusion::guarded_append(ir_ref, self.fusion),
             index_get: crate::fusion::guarded_index_get(ir_ref, self.fusion),
-            program: if self.fusion.typing_enabled && !self.fusion.no_fusion {
-                crate::exec::bytecode::Program::prepare(ir_ref, &fused_tails)
-            } else {
-                None
-            },
-            // Generic dispatch uses get(block_idx). An all-empty table
-            // therefore carries no information once preparation is complete.
-            fused_tails: if fused_tails.iter().any(Option::is_some) {
+            program: AtomicPtr::new(program_ptr),
+            // When `Program` is built, fused block tails are already compiled into `BcOp`.
+            // Only retain `fused_tails` for the untyped `execute_blocks` path when no `Program` exists.
+            fused_tails: if !has_program && fused_tails.iter().any(Option::is_some) {
                 fused_tails
             } else {
                 Box::default()
@@ -392,6 +433,32 @@ impl BaselineEngine {
             self.fast_ir_ids.insert(idx, ptr);
         }
         Some(unsafe { &*ptr })
+    }
+
+    /// Reclaim prepared bytecode [`Program`]s for the given `ir_ids`.
+    ///
+    /// # Safety
+    /// Caller must ensure no thread currently borrows any `&Program` for the listed `ir_ids`
+    /// (invoked by Core during a GC pause after confirming those functions have zero active frames).
+    pub(crate) unsafe fn reclaim_plans(&self, ir_ids: &[u64]) -> usize {
+        let mut reclaimed = 0usize;
+        for &ir_id in ir_ids {
+            let plan_ptr = usize::try_from(ir_id)
+                .ok()
+                .and_then(|idx| self.fast_ir_ids.get(idx))
+                .or_else(|| {
+                    self.plans
+                        .read()
+                        .ok()
+                        .and_then(|g| g.get(&ir_id).map(|b| (&**b) as *const PreparedPlan))
+                });
+            if let Some(ptr) = plan_ptr {
+                if unsafe { (*ptr).reclaim_program() } {
+                    reclaimed += 1;
+                }
+            }
+        }
+        reclaimed
     }
 
     /// Resolve a `FnId` token directly to a [`PreparedPlan`] using the engine's lock-free
