@@ -516,7 +516,7 @@ internal static class PackedUnion {
     }
 
     // Check the declared parameter, not the substituted type. Equal type arguments
-    // must not turn a value-storage contract into permission to use a union key.
+    // must not grant storage support to an unmarked parameter.
     private static bool _storesBoxed(Z42ClassType owner, string parameter) {
         for (int i = 0; i < owner.IfaceInstCount; i = i + 1) {
             var iface = owner.IfaceInsts[i] as Z42InstantiatedInterfaceType;
@@ -560,6 +560,9 @@ internal static class PackedUnion {
         }
 
         if (call.Receiver == null || !PackedUnion.Contains(call.Receiver.Type())) { return false; }
+        if (PackedUnion.HasInlineStorage(call.Receiver.Type())
+            && ((call.MethodName == "Equals" && call.ArgCount == 1)
+                || (call.MethodName == "GetHashCode" && call.ArgCount == 0))) { return false; }
         if (call.MethodName == "GetType" && call.ArgCount == 0
             && (PackedUnion.HasInlineStorage(call.Receiver.Type()) || PackedUnion._hasArrayStorage(call.Receiver.Type()))) {
             return false;
@@ -615,6 +618,8 @@ internal static class PackedUnion {
             Z42Type left = binary.Left.Type();
             Z42Type right = binary.Right.Type();
             if (binary.Op == "==" || binary.Op == "!=") {
+                if (PackedUnion.HasInlineStorage(left) && PackedUnion.HasInlineStorage(right)
+                    && LayoutKey.Of(left) == LayoutKey.Of(right)) { return false; }
                 // Array comparisons use the identity of the array reference.
                 return (PackedUnion.Contains(left) && !PackedUnion._isUnionArray(left))
                     || (PackedUnion.Contains(right) && !PackedUnion._isUnionArray(right));

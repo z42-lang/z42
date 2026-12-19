@@ -30,7 +30,11 @@ void Main() {
     Assert.False(strings is IBoxedStorage<int>);
     object map = new Dictionary<int, string>();
     Assert.True(map is IBoxedStorage<string>);
-    Assert.False(map is IBoxedStorage<int>);
+    Assert.True(map is IBoxedStorage<int>);
+    Assert.False(map is IBoxedStorage<long>);
+    object set = new HashSet<int>();
+    Assert.True(set is IBoxedStorage<int>);
+    Assert.False(set is IBoxedStorage<string>);
 
     var targets = new IEnumerable<int>[1];
     targets.SetValue(counts, 0);

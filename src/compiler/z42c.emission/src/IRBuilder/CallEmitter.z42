@@ -176,6 +176,10 @@ public sealed partial class CallEmitter {
             return bdst;
         }
         if (c.Kind == "instance") {
+            if (c.Receiver != null && (c.MethodName == "Equals" || c.MethodName == "GetHashCode")
+                && PackedUnion.HasInlineStorage(c.Receiver.Type())) {
+                return this._emitUnionObjectCall(c);
+            }
             // fix-value-type-object-methods 阶段1：值类型（struct / enum）receiver 的 `GetType()`（0 参）
             // → 折叠为 `typeof(静态类型)`。值类型 sealed → 编译期静态类型 == 运行期类型，GetType 结果编译期
             // 已知。修 ① struct GetType（否则走下方无体静态 Call 崩）+ ② enum GetType（否则裸 i64→Std.Int32）。
@@ -717,6 +721,20 @@ public sealed partial class CallEmitter {
             return method != null && method.IsSharedFloatStructEquals;
         }
         return false;
+    }
+
+    private TypedReg _emitUnionObjectCall(BoundCall c) {
+        TypedReg slot = this._ee._unionValueSlot(c.Receiver, c.ArgCount != 0);
+        if (c.ArgCount == 1) {
+            BoundExpr arg = c.Args[0];
+            if (arg is BoundBox box && PackedUnion.HasInlineStorage(box.E.Type())) { arg = box.E; }
+            TypedReg other = PackedUnion.HasInlineStorage(arg.Type())
+                ? this._ee._unionValueSlot(arg, false) : this._ee.Emit(arg);
+            return this._ee._emitStructEqBuiltin(slot, other);
+        }
+        TypedReg hash = this._ctx.Alloc(this._ctx.ToIrType(c.Type()));
+        this._ctx.Emit(new BuiltinInstr(hash, "__struct_hash_code", new TypedReg[] { slot }, 1));
+        return hash;
     }
 
     // add-struct-value-eq-fastpath：`a.Equals(x)`（receiver 为 blob struct、未自声明 Equals）的直呼路由。

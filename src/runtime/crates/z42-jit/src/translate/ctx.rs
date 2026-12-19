@@ -27,6 +27,8 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) barrier: Option<(*const c_void, *const c_void)>,
     pub(super) promoted: &'a [bool],
     pub(super) reg_reads: &'a [bool],
+    pub(super) reg_defs: &'a [u32],
+    pub(super) first_local: u32,
     pub(super) max_reg: u32,
     pub(super) cl_blocks: &'a [Block],
     pub(super) regs_base: Value,
@@ -183,30 +185,79 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         (optr, olen)
     }
 
-    /// Materialize a single 2C-promoted Cranelift `Variable` into `frame.regs[reg]`
-    /// before a cold helper call reads it from the register file.
     #[inline]
-    pub(super) fn spill_promoted_reg(&mut self, reg: u32) {
-        if !self.promoted.get(reg as usize).copied().unwrap_or(false) {
-            return;
-        }
-        let val = self.builder.use_var(Variable::from_u32(reg));
-        let addr = reg_addr(self.builder, self.regs_base, reg);
-        let tag = if self.reg_types.get(reg as usize).copied() == Some(IrType::F64) {
+    pub(super) fn is_promoted(&self, reg: u32) -> bool {
+        self.promoted.get(reg as usize).copied().unwrap_or(false)
+    }
+
+    #[inline]
+    pub(super) fn promoted_tag(&self, reg: u32) -> u8 {
+        if self.reg_types.get(reg as usize).copied() == Some(IrType::F64) {
             TAG_F64
         } else {
             TAG_I64
-        };
-        store_const_tag(self.builder, addr, tag, val);
+        }
+    }
+
+    /// Returns true when `reg` is an unwritten parameter slot (`reg < first_local` with
+    /// zero definitions in the function body), so `frame.regs[reg]` already holds the exact
+    /// caller-supplied `Value` (tag + payload) for the entire invocation.
+    #[inline]
+    pub(super) fn is_readonly_param(&self, reg: u32) -> bool {
+        reg < self.first_local && self.reg_defs.get(reg as usize).copied().unwrap_or(1) == 0
+    }
+
+    /// Spill a single 2C-promoted Cranelift `Variable` into its `frame.regs[reg]` slot
+    /// before a helper call that reads `frame.regs[reg]`. No-op if `reg` is not promoted
+    /// or is a read-only parameter (whose memory slot already holds the caller's `Value`).
+    #[inline]
+    pub(super) fn spill_promoted_reg(&mut self, reg: u32) {
+        if self.is_promoted(reg) && !self.is_readonly_param(reg) {
+            let val = self.builder.use_var(Variable::from_u32(reg));
+            let addr = reg_addr(self.builder, self.regs_base, reg);
+            let tag = self.promoted_tag(reg);
+            store_const_tag(self.builder, addr, tag, val);
+        }
+    }
+
+    /// Spill every unique 2C-promoted register in `regs` before a helper call that reads
+    /// them from `frame.regs`.
+    #[inline]
+    pub(super) fn spill_promoted_regs_slice(&mut self, regs: &[u32]) {
+        for (i, &r) in regs.iter().enumerate() {
+            if self.is_promoted(r) && !self.is_readonly_param(r) && !regs[..i].contains(&r) {
+                self.spill_promoted_reg(r);
+            }
+        }
+    }
+
+    /// Reload a 2C-promoted destination register from `frame.regs[dst]` after a helper
+    /// call wrote its result into memory. No-op if `dst` is not promoted.
+    #[inline]
+    pub(super) fn reload_promoted_dst(&mut self, dst: u32) {
+        if self.is_promoted(dst) {
+            let addr = reg_addr(self.builder, self.regs_base, dst);
+            let val = if is_typed(self.reg_types, dst, IrType::F64) {
+                load_payload(self.builder, addr, types::F64)
+            } else {
+                load_payload_i64(self.builder, addr)
+            };
+            self.builder.def_var(Variable::from_u32(dst), val);
+        }
     }
 
     /// Materialize all 2C-promoted Cranelift `Variable`s into `frame.regs` so
     /// continuation capture (`capture_native_suspend`) sees current scalar values.
     pub(super) fn spill_promoted_regs(&mut self) {
-        for reg in 0..self.promoted.len() {
-            if self.promoted[reg] {
-                self.spill_promoted_reg(reg as u32);
+        for (reg, &is_promoted) in self.promoted.iter().enumerate() {
+            let r = reg as u32;
+            if !is_promoted || self.is_readonly_param(r) {
+                continue;
             }
+            let val = self.builder.use_var(Variable::from_u32(r));
+            let addr = reg_addr(self.builder, self.regs_base, r);
+            let tag = self.promoted_tag(r);
+            store_const_tag(self.builder, addr, tag, val);
         }
     }
 

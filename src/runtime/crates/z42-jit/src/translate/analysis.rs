@@ -513,16 +513,21 @@ pub(super) fn compute_idom(blocks: &[IrBlock], exceptions: &[IrException]) -> Ve
 }
 
 /// Compute which integer / F64 registers can be promoted to Cranelift `Variable`s.
-/// Async suspend points (`__async_suspend` slow path and `__await_task`) materialize
-/// promoted registers into `frame.regs` before continuation capture.
+///
+/// Promotion is **non-infectious**: passing a promoted register as a source operand to a
+/// helper-backed instruction (`Call`, `VCall`, `FieldSet`, `StaticSet`, `ToStr`, `ObjNew`,
+/// `ArrayNew`, etc.) or receiving a typed scalar result from one does not disqualify the
+/// register for the whole function; emitters either consume/produce the `Variable` directly
+/// on inline fast paths or spill/reload only the touched register around the cold helper.
+/// Only address-taken slots (`LoadLocalAddr`), catch targets, and writes whose runtime type
+/// is not statically guaranteed to be `Value::I64`/`Value::F64` are disqualified.
 pub(super) fn compute_promotable_regs(
     rt: &[IrType],
     max_reg: usize,
+    first_local: usize,
     blocks: &[IrBlock],
     insns: &[IrInsn],
-    call_sites: &[IrCallSite],
-    vcall_sites: &[IrVCallSite],
-    aux_sites: &[IrAuxSite],
+    exceptions: &[IrException],
     enable: bool,
 ) -> Vec<bool> {
     let n = rt.len().max(max_reg + 1);
@@ -534,22 +539,54 @@ pub(super) fn compute_promotable_regs(
         let t = rt.get(r).copied().unwrap_or(IrType::Unknown);
         ok[r] = t.is_integer() || t == IrType::F64;
     }
-    let mut disq: Vec<u32> = Vec::new();
+    #[inline]
+    fn disq(ok: &mut [bool], r: u32) {
+        if let Some(slot) = ok.get_mut(r as usize) {
+            *slot = false;
+        }
+    }
+    #[inline]
+    fn disq_if_param(ok: &mut [bool], first_local: usize, r: u32) {
+        // Dynamic dispatch (e.g. VCall on a boxed primitive like `Int32.Equals(int)` or
+        // `CompareTo(int)`) can pass a `Value::BoxedStruct` or `Value::Null` into a parameter
+        // slot whose static `IrType` is scalar. Keep such parameter registers memory-backed
+        // whenever any tag-inspecting or untyped instruction reads them so their runtime tag
+        // is never overwritten with a synthetic `TAG_I64`/`TAG_F64`.
+        if (r as usize) < first_local {
+            disq(ok, r);
+        }
+    }
+    for ex in exceptions {
+        disq(&mut ok, ex.catch_reg);
+    }
     use IrInsn as I;
     for block in blocks {
         let start = block.insns_start as usize;
         let end = start.saturating_add(block.insns_len as usize).min(insns.len());
         for instr in &insns[start..end] {
             match *instr {
-                I::ConstI32 { .. } | I::ConstI64 { .. } | I::ConstF64 { .. } => {}
+                I::ConstI32 { dst, .. } | I::ConstI64 { dst, .. } => {
+                    if !rt
+                        .get(dst as usize)
+                        .copied()
+                        .is_some_and(IrType::is_integer)
+                    {
+                        disq(&mut ok, dst);
+                    }
+                }
+                I::ConstF64 { dst, .. } => {
+                    if rt.get(dst as usize).copied() != Some(IrType::F64) {
+                        disq(&mut ok, dst);
+                    }
+                }
                 I::Add { dst, a, b }
                 | I::Sub { dst, a, b }
                 | I::Mul { dst, a, b }
                 | I::Div { dst, a, b } => {
                     if !(is_int_typed(rt, dst, a, b) || is_f64_typed(rt, dst, a, b)) {
-                        disq.push(dst);
-                        disq.push(a);
-                        disq.push(b);
+                        disq(&mut ok, dst);
+                        disq_if_param(&mut ok, first_local, a);
+                        disq_if_param(&mut ok, first_local, b);
                     }
                 }
                 I::Rem { dst, a, b }
@@ -559,44 +596,46 @@ pub(super) fn compute_promotable_regs(
                 | I::Shl { dst, a, b }
                 | I::Shr { dst, a, b } => {
                     if !is_int_typed(rt, dst, a, b) {
-                        disq.push(dst);
-                        disq.push(a);
-                        disq.push(b);
+                        disq(&mut ok, dst);
+                        disq_if_param(&mut ok, first_local, a);
+                        disq_if_param(&mut ok, first_local, b);
                     }
                 }
                 I::Neg { dst, src } => {
                     if !(is_int_typed_unary(rt, dst, src) || is_f64_typed_unary(rt, dst, src)) {
-                        disq.push(dst);
-                        disq.push(src);
+                        disq(&mut ok, dst);
+                        disq_if_param(&mut ok, first_local, src);
                     }
                 }
                 I::BitNot { dst, src } => {
                     if !is_int_typed_unary(rt, dst, src) {
-                        disq.push(dst);
-                        disq.push(src);
+                        disq(&mut ok, dst);
+                        disq_if_param(&mut ok, first_local, src);
                     }
                 }
-                I::Eq { a, b, .. }
-                | I::Ne { a, b, .. }
-                | I::Lt { a, b, .. }
-                | I::Le { a, b, .. }
-                | I::Gt { a, b, .. }
-                | I::Ge { a, b, .. } => {
+                I::Eq { dst, a, b }
+                | I::Ne { dst, a, b }
+                | I::Lt { dst, a, b }
+                | I::Le { dst, a, b }
+                | I::Gt { dst, a, b }
+                | I::Ge { dst, a, b } => {
+                    disq(&mut ok, dst);
                     if !(is_int_cmp(rt, a, b) || is_f64_cmp(rt, a, b)) {
-                        disq.push(a);
-                        disq.push(b);
+                        disq_if_param(&mut ok, first_local, a);
+                        disq_if_param(&mut ok, first_local, b);
                     }
                 }
                 I::Convert { dst, src, to_tag } => {
-                    let src_ty = rt.get(src as usize).copied().unwrap_or(IrType::Unknown);
+                    let dst_ty = rt.get(dst as usize).copied().unwrap_or(IrType::Unknown);
                     let to_int = (0x02..=0x09).contains(&to_tag);
-                    if src_ty.is_integer() && to_int {
-                        // int -> int: both routed
-                    } else if (src_ty == IrType::F64 || src_ty == IrType::Unknown) && to_int {
-                        disq.push(src);
-                    } else {
-                        disq.push(dst);
-                        disq.push(src);
+                    let to_float = matches!(to_tag, 0x0A | 0x0B);
+                    let dst_ok =
+                        (to_int && dst_ty.is_integer()) || (to_float && dst_ty == IrType::F64);
+                    if !dst_ok {
+                        disq(&mut ok, dst);
+                    }
+                    if !(to_int || to_float) {
+                        disq_if_param(&mut ok, first_local, src);
                     }
                 }
                 I::Copy { dst, src } => {
@@ -605,12 +644,35 @@ pub(super) fn compute_promotable_regs(
                     let same_promotable_kind = (dt.is_integer() && st.is_integer())
                         || (dt == IrType::F64 && st == IrType::F64);
                     if !same_promotable_kind {
-                        disq.push(dst);
-                        disq.push(src);
+                        disq(&mut ok, dst);
+                        disq_if_param(&mut ok, first_local, src);
                     }
                 }
 
-                // Non-routed (memory-backed)
+                // Address-taken local: cannot stay in an SSA Variable.
+                I::LoadLocalAddr { dst, slot } => {
+                    disq(&mut ok, dst);
+                    disq(&mut ok, slot);
+                }
+
+                // Non-scalar producers that also inspect a source register's runtime tag.
+                I::Not { dst, src }
+                | I::ToStr { dst, src }
+                | I::StructCopy { dst, src, .. }
+                | I::StructCopyDynamic { dst, src }
+                | I::IsInstance { dst, obj: src, .. }
+                | I::AsCast { dst, obj: src, .. }
+                | I::PinPtr { dst, src } => {
+                    disq(&mut ok, dst);
+                    disq_if_param(&mut ok, first_local, src);
+                }
+                I::And { dst, a, b } | I::Or { dst, a, b } | I::StrConcat { dst, a, b } => {
+                    disq(&mut ok, dst);
+                    disq_if_param(&mut ok, first_local, a);
+                    disq_if_param(&mut ok, first_local, b);
+                }
+
+                // Non-scalar producers (dst can never hold a promoted integer/F64).
                 I::ConstStr { dst, .. }
                 | I::ConstBool { dst, .. }
                 | I::ConstChar { dst, .. }
@@ -622,172 +684,58 @@ pub(super) fn compute_promotable_regs(
                 | I::MethodStructAlloc { dst, .. }
                 | I::Typeof { dst, .. }
                 | I::LoadFn { dst, .. }
-                | I::StaticGet { dst, .. }
-                | I::StructAlloc { dst, .. } => disq.push(dst),
+                | I::StructAlloc { dst, .. }
+                | I::ArrayNew { dst, .. }
+                | I::ArrayNewLit { dst, .. }
+                | I::ObjNew { dst, .. }
+                | I::MkClos { dst, .. }
+                | I::LoadElemAddr { dst, .. }
+                | I::LoadFieldAddr { dst, .. } => disq(&mut ok, dst),
 
-                I::Not { dst, src }
-                | I::ToStr { dst, src }
-                | I::StructCopy { dst, src, .. }
-                | I::StructCopyDynamic { dst, src } => {
-                    disq.push(dst);
-                    disq.push(src);
-                }
-
-                I::And { dst, a, b } | I::Or { dst, a, b } | I::StrConcat { dst, a, b } => {
-                    disq.push(dst);
-                    disq.push(a);
-                    disq.push(b);
-                }
-
-                I::ArrayGet { dst, arr, idx, .. } => {
-                    disq.push(arr);
-                    if arr_prim_elem(rt, dst).is_some() && idx_int_ok(rt, idx) {
-                        let dt = rt.get(dst as usize).copied().unwrap_or(IrType::Unknown);
-                        if !(dt.is_integer() || dt == IrType::F64) {
-                            disq.push(dst);
-                        }
-                    } else if arr_ref_elem(rt, dst) && idx_int_ok(rt, idx) {
-                        disq.push(dst);
-                    } else {
-                        disq.push(dst);
-                        disq.push(idx);
-                    }
-                }
-                I::ArraySet { arr, idx, val } => {
-                    disq.push(arr);
-                    if arr_prim_elem(rt, val).is_some() && idx_int_ok(rt, idx) {
-                        let vt = rt.get(val as usize).copied().unwrap_or(IrType::Unknown);
-                        if !(vt.is_integer() || vt == IrType::F64) {
-                            disq.push(val);
-                        }
-                    } else {
-                        disq.push(idx);
-                        disq.push(val);
-                    }
-                }
+                // Typed scalar producers/consumers with inline fast paths or spill/reload:
+                // - receivers / bases / callees stay memory-backed so inline object/array
+                //   tag guards never read a stale `frame.regs` slot.
+                // - dynamic call / static-get destinations stay memory-backed so runtime tag
+                //   mismatches (e.g. generic erasure or mode-mismatch fallbacks) preserve their
+                //   exact `Value` tag, while their *source* operands remain non-infectious.
+                I::ArrayGet { arr, .. } | I::ArraySet { arr, .. } => disq(&mut ok, arr),
                 I::ArrayLen { dst, arr } => {
-                    disq.push(arr);
+                    disq(&mut ok, arr);
                     if !rt
                         .get(dst as usize)
                         .copied()
                         .is_some_and(IrType::is_integer)
                     {
-                        disq.push(dst);
+                        disq(&mut ok, dst);
                     }
                 }
-                I::ArrayNew { dst, size, .. } => {
-                    disq.push(dst);
-                    disq.push(size);
+                I::FieldGet { obj, .. } | I::FieldSet { obj, .. } => disq(&mut ok, obj),
+                I::VCall { dst, obj, .. } | I::CallNativeVtable { dst, obj, .. } => {
+                    disq(&mut ok, dst);
+                    disq(&mut ok, obj);
                 }
-                I::ArrayNewLit { dst, site } => {
-                    disq.push(dst);
-                    if let IrAuxSite::ArrayNewLit { elems, .. } = aux_sites[site as usize] {
-                        disq.extend_from_slice(unsafe { elems.as_slice() });
-                    }
+                I::StructFieldGetPrim { base, .. } | I::StructFieldSetPrim { base, .. } => {
+                    disq(&mut ok, base);
                 }
-
-                I::StructFieldGetPrim { dst, base, .. } => {
-                    disq.push(dst);
-                    disq.push(base);
+                I::CallIndirect { dst, callee, .. } => {
+                    disq(&mut ok, dst);
+                    disq(&mut ok, callee);
                 }
-                I::StructFieldSetPrim { base, val, .. } => {
-                    disq.push(base);
-                    disq.push(val);
-                }
-
-                I::CallIndirect { dst, callee, site } => {
-                    disq.push(dst);
-                    disq.push(callee);
-                    if let IrAuxSite::CallIndirect { args, .. } = aux_sites[site as usize] {
-                        disq.extend_from_slice(unsafe { args.as_slice() });
-                    }
-                }
-                I::Call { dst, site } => {
-                    disq.push(dst);
-                    disq.extend_from_slice(unsafe { call_sites[site as usize].args.as_slice() });
-                }
-                I::Builtin { dst, site } => {
-                    disq.push(dst);
-                    if let IrAuxSite::Builtin { args, .. } = aux_sites[site as usize] {
-                        disq.extend_from_slice(unsafe { args.as_slice() });
-                    }
-                }
-                I::CallNative { dst, site } => {
-                    disq.push(dst);
-                    if let IrAuxSite::CallNative { args, .. } = aux_sites[site as usize] {
-                        disq.extend_from_slice(unsafe { args.as_slice() });
-                    }
-                }
-                I::ObjNew { dst, site } => {
-                    disq.push(dst);
-                    if let IrAuxSite::ObjNew { args, .. } = aux_sites[site as usize] {
-                        disq.extend_from_slice(unsafe { args.as_slice() });
-                    }
-                }
-                I::VCall { dst, obj, site } => {
-                    disq.push(dst);
-                    disq.push(obj);
-                    disq.extend_from_slice(unsafe { vcall_sites[site as usize].args.as_slice() });
-                }
-                I::MkClos { dst, site } => {
-                    disq.push(dst);
-                    if let IrAuxSite::MkClos { captures, .. } = aux_sites[site as usize] {
-                        disq.extend_from_slice(unsafe { captures.as_slice() });
-                    }
-                }
-                I::FieldGet { dst, obj, .. } => {
-                    disq.push(obj);
-                    let dt = rt.get(dst as usize).copied().unwrap_or(IrType::Unknown);
-                    if !(dt.is_integer() || dt == IrType::F64) {
-                        disq.push(dst);
-                    }
-                }
-                I::IsInstance { dst, obj, .. } | I::AsCast { dst, obj, .. } => {
-                    disq.push(dst);
-                    disq.push(obj);
-                }
-                I::FieldSet { obj, val, .. } => {
-                    disq.push(obj);
-                    let vt = rt.get(val as usize).copied().unwrap_or(IrType::Unknown);
-                    if !(vt.is_integer() || vt == IrType::F64) {
-                        disq.push(val);
-                    }
-                }
-                I::StaticSet { val, .. } => disq.push(val),
-                I::LoadLocalAddr { dst, slot } => {
-                    disq.push(dst);
-                    disq.push(slot);
-                }
-                I::LoadElemAddr { dst, arr, idx } => {
-                    disq.push(dst);
-                    disq.push(arr);
-                    disq.push(idx);
-                }
-                I::LoadFieldAddr { dst, obj, .. } => {
-                    disq.push(dst);
-                    disq.push(obj);
-                }
-                I::CallNativeVtable { dst, obj, site } => {
-                    disq.push(dst);
-                    disq.push(obj);
-                    if let IrAuxSite::CallNativeVtable { args, .. } = aux_sites[site as usize] {
-                        disq.extend_from_slice(unsafe { args.as_slice() });
-                    }
-                }
-                I::PinPtr { dst, src } => {
-                    disq.push(dst);
-                    disq.push(src);
-                }
-                I::UnpinPtr { view } => disq.push(view),
+                I::Call { dst, .. }
+                | I::Builtin { dst, .. }
+                | I::CallNative { dst, .. }
+                | I::StaticGet { dst, .. } => disq(&mut ok, dst),
+                I::StaticSet { .. } | I::UnpinPtr { .. } => {}
             }
         }
-        if let IrTerm::Throw { reg, .. } = block.terminator {
-            disq.push(reg);
-        }
-    }
-    for r in disq {
-        if (r as usize) < n {
-            ok[r as usize] = false;
+        match block.terminator {
+            IrTerm::Throw { reg, .. } => disq_if_param(&mut ok, first_local, reg),
+            IrTerm::BrCond { cond, .. }
+                if rt.get(cond as usize).copied() != Some(IrType::Bool) =>
+            {
+                disq_if_param(&mut ok, first_local, cond);
+            }
+            _ => {}
         }
     }
     ok

@@ -56,7 +56,15 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         src_ty,
                         IrType::I8 | IrType::I16 | IrType::I32 | IrType::I64
                     );
-                    emit_int_to_f64(self.builder, self.regs_base, dst, src, src_signed);
+                    emit_int_to_f64(
+                        self.builder,
+                        self.regs_base,
+                        self.cache,
+                        self.promoted,
+                        dst,
+                        src,
+                        src_signed,
+                    );
                 } else if src_ty == IrType::Unknown && to_int {
                     // Generic/erased container reads (`List<T>.get_Item`) return `Unknown`
                     // followed by `Convert` to the instantiated primitive type. Guard on
@@ -79,7 +87,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.builder.switch_to_block(fast_blk);
                     let si = load_payload_i64(self.builder, src_addr);
                     let result = emit_i64_narrow_bits(self.builder, si, to_tag);
-                    if self.promoted.get(dst as usize).copied().unwrap_or(false) {
+                    if self.is_promoted(dst) {
                         self.builder.def_var(Variable::from_u32(dst), result);
                     } else {
                         let dst_addr = reg_addr(self.builder, self.regs_base, dst);
@@ -97,11 +105,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         .call(self.hr_convert, &[self.frame_val, self.ctx_val, d, s, t]);
                     let ret = self.builder.inst_results(inst)[0];
                     self.check(ret);
-                    if self.promoted.get(dst as usize).copied().unwrap_or(false) {
-                        let dst_addr = reg_addr(self.builder, self.regs_base, dst);
-                        let reloaded = load_payload_i64(self.builder, dst_addr);
-                        self.builder.def_var(Variable::from_u32(dst), reloaded);
-                    }
+                    self.reload_promoted_dst(dst);
                     self.builder.ins().jump(done_blk, &[]);
 
                     self.builder.switch_to_block(done_blk);
@@ -122,9 +126,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         .brif(is_f64, fast_blk, &[], slow_blk, &[]);
 
                     self.builder.switch_to_block(fast_blk);
-                    let fbits = load_payload_i64(self.builder, src_addr);
-                    let dst_addr = reg_addr(self.builder, self.regs_base, dst);
-                    store_const_tag(self.builder, dst_addr, TAG_F64, fbits);
+                    if self.is_promoted(dst) {
+                        let f = load_payload(self.builder, src_addr, types::F64);
+                        self.builder.def_var(Variable::from_u32(dst), f);
+                    } else {
+                        let fbits = load_payload_i64(self.builder, src_addr);
+                        let dst_addr = reg_addr(self.builder, self.regs_base, dst);
+                        store_const_tag(self.builder, dst_addr, TAG_F64, fbits);
+                    }
                     self.builder.ins().jump(done_blk, &[]);
 
                     self.builder.switch_to_block(slow_blk);
@@ -137,10 +146,12 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         .call(self.hr_convert, &[self.frame_val, self.ctx_val, d, s, t]);
                     let ret = self.builder.inst_results(inst)[0];
                     self.check(ret);
+                    self.reload_promoted_dst(dst);
                     self.builder.ins().jump(done_blk, &[]);
 
                     self.builder.switch_to_block(done_blk);
                 } else {
+                    self.spill_promoted_reg(src);
                     let d = self.ri(dst);
                     let s = self.ri(src);
                     let t = self.builder.ins().iconst(types::I32, to_tag as i64);
@@ -150,6 +161,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         .call(self.hr_convert, &[self.frame_val, self.ctx_val, d, s, t]);
                     let ret = self.builder.inst_results(inst)[0];
                     self.check(ret);
+                    self.reload_promoted_dst(dst);
                 }
             }
             _ => return Err("tr_convert: unexpected opcode in category dispatch".to_string()),

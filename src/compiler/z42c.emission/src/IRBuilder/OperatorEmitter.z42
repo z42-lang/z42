@@ -22,6 +22,9 @@ public sealed class OperatorEmitter {
         string sop = b.Op;
         if (sop == "&&") { return this._emitShortCircuit(b, true); }
         if (sop == "||") { return this._emitShortCircuit(b, false); }
+        if ((sop == "==" || sop == "!=") && PackedUnion.HasInlineStorage(b.Left.Type())) {
+            return this._emitUnionEquality(b.Left, b.Right, sop == "==");
+        }
         TypedReg a = this._ee.Emit(b.Left);
         TypedReg c = this._ee.Emit(b.Right);
         string op = b.Op;
@@ -105,6 +108,18 @@ public sealed class OperatorEmitter {
     }
 
     // 比较 → bool（操作数类型透传到指令文本）。
+    private TypedReg _emitUnionEquality(BoundExpr left, BoundExpr right, bool equal) {
+        Z42Type type = this._ctx.ConcreteUnionType(left.Type());
+        TypedReg a = this._ee._snapshotUnion(this._ee.Emit(left), type);
+        TypedReg b = this._ee.Emit(right);
+        if (UnionStorageLayout.WideFor(type) == null) { return this._emitCompare(equal ? "==" : "!=", a, b); }
+        TypedReg eq = this._emitStructEqBuiltin(a, b);
+        if (equal) { return eq; }
+        TypedReg neq = this._ctx.Alloc(IrType.Bool);
+        this._ctx.Emit(new NotInstr(neq, eq));
+        return neq;
+    }
+
     private TypedReg _emitCompare(string op, TypedReg a, TypedReg c) {
         TypedReg d = this._ctx.Alloc(IrType.Bool);
         if (op == "==") { this._ctx.Emit(new EqInstr(d, a, c)); }

@@ -265,18 +265,7 @@ public sealed class TypeOpEmitter {
     // add-primitive-value-boxing: 整数→object/接口 装箱 → `__box_prim(value, primFQ)` builtin。
     // 复用现有 ConstStr + Builtin opcode，无新 IR opcode（不改 zbc 格式）。
     internal TypedReg _emitBox(BoundBox b) {
-        if (PackedUnion.HasInlineStorage(b.E.Type())) {
-            Z42Type type = b.E.Type();
-            TypedReg value = this._ee.Emit(b.E);
-            if (UnionStorageLayout.WideFor(type) == null) {
-                TypedReg slot = this._ee._allocWideUnion(type, UnionStorageLayout.For(type));
-                this._ctx.Emit(new BuiltinInstr(this._ctx.Alloc(IrType.Void), "__union_pack_slot", new TypedReg[] { slot, value }, 2));
-                value = slot;
-            }
-            TypedReg boxed = this._ctx.Alloc(IrType.Ref);
-            this._ctx.Emit(new BuiltinInstr(boxed, "__box_struct", new TypedReg[] { value }, 1));
-            return boxed;
-        }
+        if (PackedUnion.HasInlineStorage(b.E.Type())) { return this._emitStructBox(b.E); }
         // add-struct-object-boxing: blob 值 struct → `__box_struct`（把帧 arena blob 拷到堆，type_name
         // 运行时从 arena slot 取，无需 class 参数）。复用 Builtin opcode，无格式 bump。
         if (this._ee._isBlobStruct(b.E.Type())) {
@@ -298,9 +287,10 @@ public sealed class TypeOpEmitter {
     }
 
     internal TypedReg _emitStructBox(BoundExpr value) {
-        TypedReg src = this._ee.Emit(value);
+        bool isUnion = PackedUnion.HasInlineStorage(value.Type());
+        TypedReg src = isUnion ? this._ee._unionValueSlot(value, false) : this._ee.Emit(value);
         TypedReg dst = this._ctx.Alloc(IrType.Ref);
-        string identity = this._importedStructIdentity(value.Type());
+        string identity = isUnion ? "" : this._importedStructIdentity(value.Type());
         if (identity == "") {
             this._ctx.Emit(new BuiltinInstr(dst, "__box_struct", new TypedReg[] { src }, 1));
             return dst;
@@ -472,6 +462,9 @@ public sealed class TypeOpEmitter {
     }
 
     internal TypedReg _emitConvert(BoundConvert c) {
+        if (Conversion._isObjectPrim(c.Type()) && PackedUnion.HasInlineStorage(c.E.Type())) {
+            return this._emitStructBox(c.E);
+        }
         TypedReg src = this._ee.Emit(c.E);
         if (PackedUnion.HasInlineStorage(c.Type()) && !PackedUnion.HasInlineStorage(c.E.Type())) {
             string name = PackedUnion.ValueStorageName(c.Type());

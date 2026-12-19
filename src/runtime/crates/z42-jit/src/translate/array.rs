@@ -7,14 +7,14 @@ use z42_abi::layout::PackedArrayMode;
 
 impl<'a, 'b> TxCtx<'a, 'b> {
     fn spill_promoted_int(&mut self, reg: u32, val: cranelift_codegen::ir::Value) {
-        if self.promoted.get(reg as usize).copied().unwrap_or(false) {
+        if self.is_promoted(reg) && !self.is_readonly_param(reg) {
             let addr = reg_addr(self.builder, self.regs_base, reg);
             store_const_tag(self.builder, addr, TAG_I64, val);
         }
     }
 
     fn spill_promoted_val(&mut self, reg: u32, bits_i64: cranelift_codegen::ir::Value) {
-        if self.promoted.get(reg as usize).copied().unwrap_or(false) {
+        if self.is_promoted(reg) && !self.is_readonly_param(reg) {
             let addr = reg_addr(self.builder, self.regs_base, reg);
             let tag = if is_typed(self.reg_types, reg, IrType::F64) {
                 TAG_F64
@@ -25,20 +25,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         }
     }
 
-    pub(super) fn reload_promoted_dst(&mut self, dst: u32) {
-        if self.promoted.get(dst as usize).copied().unwrap_or(false) {
-            let addr = reg_addr(self.builder, self.regs_base, dst);
-            let val = if is_typed(self.reg_types, dst, IrType::F64) {
-                load_payload(self.builder, addr, types::F64)
-            } else {
-                load_payload_i64(self.builder, addr)
-            };
-            self.builder.def_var(Variable::from_u32(dst), val);
-        }
-    }
-
     pub(super) fn store_promoted_or_i64(&mut self, dst: u32, val: cranelift_codegen::ir::Value) {
-        if self.promoted.get(dst as usize).copied().unwrap_or(false) {
+        if self.is_promoted(dst) {
             self.builder.def_var(Variable::from_u32(dst), val);
         } else {
             let dest = reg_addr(self.builder, self.regs_base, dst);
@@ -59,6 +47,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 else {
                     return Err("tr_array: invalid ArrayNew site".to_string());
                 };
+                self.spill_promoted_reg(size);
                 let d = self.ri(dst);
                 let s = self.ri(size);
                 let t = self.builder.ins().iconst(types::I8, elem_tag as i64);
@@ -105,6 +94,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 else {
                     return Err("tr_array: invalid ArrayNewLit site".to_string());
                 };
+                self.spill_promoted_regs_slice(unsafe { elems.as_slice() });
                 let d = self.ri(dst);
                 let (ep, el) = self.reg_span_val(elems);
                 let et = self.builder.ins().iconst(self.ptr, array_type_raw as i64);
@@ -130,7 +120,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 } else if arr_ref_elem(self.reg_types, dst) && idx_int_ok(self.reg_types, idx) {
                     self.tr_array_get_ref(dst, arr, idx, erased_arg);
                 } else {
+                    self.spill_promoted_reg(idx);
                     self.array_get_helper(dst, arr, idx, erased_arg);
+                    self.reload_promoted_dst(dst);
                 }
             }
             IrInsn::ArraySet { arr, idx, val } => {
@@ -275,6 +267,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.builder.ins().jump(done_blk, &[]);
                     self.builder.switch_to_block(done_blk);
                 } else {
+                    self.spill_promoted_regs_slice(&[idx, val]);
                     let a = self.ri(arr);
                     let i = self.ri(idx);
                     let v = self.ri(val);

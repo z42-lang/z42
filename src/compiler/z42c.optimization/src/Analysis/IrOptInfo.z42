@@ -203,6 +203,9 @@ public sealed class IrOptInfo {
     }
 
     // CSE-able 纯计算 op 的 value-number 名；非 CSE-able（StrConcat 分配、ToStr 调用户码、Copy 由 copy-prop 处理等）→ null。
+    public static string CseOpName(IrInstr ins) { return IrOptInfo._cseOpName(ins); }
+    public static bool PairU64(TypedReg a, TypedReg b) { return IrOptInfo._pairU64(a, b); }
+
     private static string _cseOpName(IrInstr ins) {
         if (ins is AddInstr)    { return "add"; }
         if (ins is SubInstr)    { return "sub"; }

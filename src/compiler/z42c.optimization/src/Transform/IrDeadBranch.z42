@@ -17,10 +17,24 @@ public sealed class IrDeadBranch {
 
     public static bool RunChanged(IrFunction f) {
         if (f.BlockCount == 0) { return false; }
-        bool folded = IrDeadBranch._foldBranches(f);
-        bool removed = false;
-        if (f.ExcCount == 0) { removed = IrDeadBranch._removeUnreachable(f); }
-        return folded || removed;
+        bool changed = IrDeadBranch._foldBranches(f);
+        if (f.ExcCount == 0) {
+            int iter = 0;
+            while (iter < 8) {
+                bool step = false;
+                if (IrDeadBranch._threadConstBoolJumps(f)) { step = true; }
+                if (IrDeadBranch._redirectEmptyTrampolines(f)) { step = true; }
+                if (IrDeadBranch._removeUnreachable(f)) { step = true; }
+                if (IrDeadBranch._mergeSinglePredBlocks(f)) {
+                    IrDeadBranch._removeUnreachable(f);
+                    step = true;
+                }
+                if (!step) { break; }
+                changed = true;
+                iter = iter + 1;
+            }
+        }
+        return changed;
     }
 
     // 收集单赋值 ConstBoolInstr 的值 → 折恒定 br.cond。返回是否至少折掉一条分支。
@@ -105,5 +119,206 @@ public sealed class IrDeadBranch {
         int bi = 0;
         while (bi < f.BlockCount) { if (f.Blocks[bi].Label == label) { return bi; } bi = bi + 1; }
         return 0 - 1;
+    }
+
+    // 短路布尔跳线：M 为空块且终结子为 `br.cond %c, T, F`（非自环），且全函数仅 M 读 %c；
+    // 任意无条件跳到 M 的前驱 P 若尾指令是 `%c = const.bool val`，则让 P 直接跳 T/F；
+    // 仅当 M 的所有其它前驱块均无条件写 %c 时（如 `&&`/`||` 短路），P 的 `%c = const.bool` 才确定死掉并删除，
+    // 保留 `while (flag)` 等跨循环携带布尔标志的初始化写。
+    private static bool _threadConstBoolJumps(IrFunction f) {
+        int n = f.BlockCount;
+        int[] reads = IrRegCounts.Reads(f);
+        bool changed = false;
+        int pi = 0;
+        while (pi < n) {
+            IrBlock p = f.Blocks[pi];
+            if (p.InstrCount > 0 && p.HasTerm && (p.Term is BrTerm)) {
+                IrInstr last = p.Instrs[p.InstrCount - 1];
+                if (last is ConstBoolInstr) {
+                    ConstBoolInstr cb = last as ConstBoolInstr;
+                    int c = cb.Dst.Id;
+                    if (c >= 0 && c < reads.Length && reads[c] == 1) {
+                        int mi = IrDeadBranch._indexOf(f, (p.Term as BrTerm).Label);
+                        if (mi > 0 && mi != pi) {
+                            IrBlock m = f.Blocks[mi];
+                            if (m.InstrCount == 0 && m.HasTerm && (m.Term is BrCondTerm)) {
+                                BrCondTerm bc = m.Term as BrCondTerm;
+                                if (bc.Cond.Id == c && bc.TrueLabel != m.Label && bc.FalseLabel != m.Label) {
+                                    string taken = cb.Value ? bc.TrueLabel : bc.FalseLabel;
+                                    p.Term = new BrTerm(taken);
+                                    if (IrDeadBranch._allOtherPredsDefine(f, mi, m.Label, c)) {
+                                        IrDeadBranch._popLastInstr(p);
+                                    }
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            pi = pi + 1;
+        }
+        return changed;
+    }
+
+    private static bool _allOtherPredsDefine(IrFunction f, int mi, string mLabel, int regId) {
+        int bi = 0;
+        while (bi < f.BlockCount) {
+            IrBlock q = f.Blocks[bi];
+            bool jumpsToM = false;
+            if (q.HasTerm) {
+                if (q.Term is BrTerm) {
+                    if ((q.Term as BrTerm).Label == mLabel) { jumpsToM = true; }
+                } else if (q.Term is BrCondTerm) {
+                    BrCondTerm bc = q.Term as BrCondTerm;
+                    if (bc.TrueLabel == mLabel || bc.FalseLabel == mLabel) { jumpsToM = true; }
+                }
+            }
+            if (jumpsToM && !IrDeadBranch._blockDefines(q, regId)) { return false; }
+            bi = bi + 1;
+        }
+        return true;
+    }
+
+    private static bool _blockDefines(IrBlock blk, int regId) {
+        int ii = 0;
+        while (ii < blk.InstrCount) {
+            if (IrOptInfo.DstId(blk.Instrs[ii]) == regId) { return true; }
+            ii = ii + 1;
+        }
+        return false;
+    }
+
+    private static void _popLastInstr(IrBlock blk) {
+        int keep = blk.InstrCount - 1;
+        IrInstr[] nw = new IrInstr[keep];
+        int i = 0;
+        while (i < keep) { nw[i] = blk.Instrs[i]; i = i + 1; }
+        blk.Instrs = nw;
+        blk.InstrCount = keep;
+    }
+
+    // 空跳板块直连：非入口空块 E（`br T`，非自环）的入边直接改指 T；
+    // 若 T 存在回边（循环头），保留来自 BrCond 的空块以免破坏 IrLicm/IrLoopAllocReuse 的干净 pre-header。
+    private static bool _redirectEmptyTrampolines(IrFunction f) {
+        int n = f.BlockCount;
+        if (n < 2) { return false; }
+        bool[] hasBackPred = new bool[n];
+        int[] fwdTarget = new int[n];
+        int bi = 0;
+        while (bi < n) { fwdTarget[bi] = -1; bi = bi + 1; }
+        bi = 0;
+        while (bi < n) {
+            IrBlock blk = f.Blocks[bi];
+            if (blk.HasTerm) {
+                if (blk.Term is BrTerm) {
+                    int ti = IrDeadBranch._indexOf(f, (blk.Term as BrTerm).Label);
+                    if (ti >= 0 && ti <= bi) { hasBackPred[ti] = true; }
+                    if (bi > 0 && blk.InstrCount == 0 && ti >= 0 && ti != bi) { fwdTarget[bi] = ti; }
+                } else if (blk.Term is BrCondTerm) {
+                    BrCondTerm bc = blk.Term as BrCondTerm;
+                    int t0 = IrDeadBranch._indexOf(f, bc.TrueLabel);
+                    int t1 = IrDeadBranch._indexOf(f, bc.FalseLabel);
+                    if (t0 >= 0 && t0 <= bi) { hasBackPred[t0] = true; }
+                    if (t1 >= 0 && t1 <= bi) { hasBackPred[t1] = true; }
+                }
+            }
+            bi = bi + 1;
+        }
+        bool changed = false;
+        bi = 0;
+        while (bi < n) {
+            IrBlock blk = f.Blocks[bi];
+            if (blk.HasTerm) {
+                if (blk.Term is BrTerm) {
+                    int ti = IrDeadBranch._indexOf(f, (blk.Term as BrTerm).Label);
+                    int dst = IrDeadBranch._resolveChain(fwdTarget, ti, n);
+                    if (dst >= 0 && dst != ti && !hasBackPred[dst]) {
+                        blk.Term = new BrTerm(f.Blocks[dst].Label);
+                        changed = true;
+                    }
+                } else if (blk.Term is BrCondTerm) {
+                    BrCondTerm bc = blk.Term as BrCondTerm;
+                    int t0 = IrDeadBranch._indexOf(f, bc.TrueLabel);
+                    int t1 = IrDeadBranch._indexOf(f, bc.FalseLabel);
+                    int d0 = IrDeadBranch._resolveChain(fwdTarget, t0, n);
+                    int d1 = IrDeadBranch._resolveChain(fwdTarget, t1, n);
+                    string nl0 = (d0 >= 0 && d0 != t0 && !hasBackPred[d0]) ? f.Blocks[d0].Label : bc.TrueLabel;
+                    string nl1 = (d1 >= 0 && d1 != t1 && !hasBackPred[d1]) ? f.Blocks[d1].Label : bc.FalseLabel;
+                    if (nl0 == nl1) {
+                        blk.Term = new BrTerm(nl0);
+                        changed = true;
+                    } else if (nl0 != bc.TrueLabel || nl1 != bc.FalseLabel) {
+                        blk.Term = new BrCondTerm(bc.Cond, nl0, nl1);
+                        changed = true;
+                    }
+                }
+            }
+            bi = bi + 1;
+        }
+        return changed;
+    }
+
+    private static int _resolveChain(int[] fwdTarget, int idx, int limit) {
+        if (idx < 0 || idx >= fwdTarget.Length || fwdTarget[idx] < 0) { return idx; }
+        int cur = idx;
+        int steps = 0;
+        while (steps < limit && cur >= 0 && cur < fwdTarget.Length && fwdTarget[cur] >= 0) {
+            cur = fwdTarget[cur];
+            steps = steps + 1;
+        }
+        return cur;
+    }
+
+    // 单前驱直线块合并：A 以无条件 `br B` 结束且 B（非入口、非自身）仅有唯一入边 → 将 B 拼入 A。
+    private static bool _mergeSinglePredBlocks(IrFunction f) {
+        int n = f.BlockCount;
+        if (n < 2) { return false; }
+        int[] inDeg = new int[n];
+        int bi = 0;
+        while (bi < n) {
+            IrBlock blk = f.Blocks[bi];
+            if (blk.HasTerm) {
+                if (blk.Term is BrTerm) {
+                    int ti = IrDeadBranch._indexOf(f, (blk.Term as BrTerm).Label);
+                    if (ti >= 0) { inDeg[ti] = inDeg[ti] + 1; }
+                } else if (blk.Term is BrCondTerm) {
+                    BrCondTerm bc = blk.Term as BrCondTerm;
+                    int t0 = IrDeadBranch._indexOf(f, bc.TrueLabel);
+                    int t1 = IrDeadBranch._indexOf(f, bc.FalseLabel);
+                    if (t0 >= 0) { inDeg[t0] = inDeg[t0] + 1; }
+                    if (t1 >= 0) { inDeg[t1] = inDeg[t1] + 1; }
+                }
+            }
+            bi = bi + 1;
+        }
+        bool[] merged = new bool[n];
+        bool changed = false;
+        bi = 0;
+        while (bi < n) {
+            if (!merged[bi]) {
+                IrBlock a = f.Blocks[bi];
+                while (a.HasTerm && (a.Term is BrTerm)) {
+                    int ti = IrDeadBranch._indexOf(f, (a.Term as BrTerm).Label);
+                    if (ti <= 0 || ti == bi || merged[ti] || inDeg[ti] != 1) { break; }
+                    IrBlock b = f.Blocks[ti];
+                    int total = a.InstrCount + b.InstrCount;
+                    IrInstr[] combined = new IrInstr[total];
+                    int k = 0;
+                    int i = 0;
+                    while (i < a.InstrCount) { combined[k] = a.Instrs[i]; k = k + 1; i = i + 1; }
+                    i = 0;
+                    while (i < b.InstrCount) { combined[k] = b.Instrs[i]; k = k + 1; i = i + 1; }
+                    a.Instrs = combined;
+                    a.InstrCount = total;
+                    a.Term = b.Term;
+                    a.HasTerm = b.HasTerm;
+                    merged[ti] = true;
+                    changed = true;
+                }
+            }
+            bi = bi + 1;
+        }
+        return changed;
     }
 }

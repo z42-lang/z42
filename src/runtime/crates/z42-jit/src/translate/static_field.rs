@@ -103,25 +103,29 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.ins().brif(kind, ref_blk, &[], marker_blk, &[]);
 
         self.builder.switch_to_block(ref_blk);
-        let table = self
-            .builder
-            .ins()
-            .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
-        let tag_at = self.builder.ins().iadd(table, kind);
-        let tag = self.builder.ins().load(types::I8, flags, tag_at, 0);
-        let tag_w = self.builder.ins().uextend(types::I32, tag);
-        let slow_tag = self.builder.ins().icmp_imm_u(
-            IntCC::Equal,
-            tag_w,
-            self.layout.ref_word_slow_path_tag as i64,
-        );
-        self.continue_unless(slow_tag, slow);
-        let payload = self
-            .builder
-            .ins()
-            .band_imm_s(raw, !(self.layout.ref_word_kind_mask as i64));
-        store_tagged(self.builder, dst_addr, tag, payload);
-        self.builder.ins().jump(done, &[]);
+        if self.is_promoted(dst) {
+            self.builder.ins().jump(slow, &[]);
+        } else {
+            let table = self
+                .builder
+                .ins()
+                .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
+            let tag_at = self.builder.ins().iadd(table, kind);
+            let tag = self.builder.ins().load(types::I8, flags, tag_at, 0);
+            let tag_w = self.builder.ins().uextend(types::I32, tag);
+            let slow_tag = self.builder.ins().icmp_imm_u(
+                IntCC::Equal,
+                tag_w,
+                self.layout.ref_word_slow_path_tag as i64,
+            );
+            self.continue_unless(slow_tag, slow);
+            let payload = self
+                .builder
+                .ins()
+                .band_imm_s(raw, !(self.layout.ref_word_kind_mask as i64));
+            store_tagged(self.builder, dst_addr, tag, payload);
+            self.builder.ins().jump(done, &[]);
+        }
 
         self.builder.switch_to_block(marker_blk);
         let unset = self.builder.ins().icmp_imm_u(IntCC::Equal, raw, 0);
@@ -141,11 +145,30 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .iconst(self.ptr, self.layout.prim_kind_to_value_tag_ptr as i64);
         let ptag_at = self.builder.ins().iadd(ptable, k);
         let ptag = self.builder.ins().load(types::I8, flags, ptag_at, 0);
-        let bits = self
-            .builder
-            .ins()
-            .load(types::I64, flags, cell_v, self.layout.static_payload_offset);
-        store_tagged(self.builder, dst_addr, ptag, bits);
+        if self.is_promoted(dst) {
+            let expected_tag = self.promoted_tag(dst);
+            let wrong_tag = self
+                .builder
+                .ins()
+                .icmp_imm_u(IntCC::NotEqual, ptag, expected_tag as i64);
+            self.continue_unless(wrong_tag, slow);
+            let load_ty = if expected_tag == TAG_F64 {
+                types::F64
+            } else {
+                types::I64
+            };
+            let val = self
+                .builder
+                .ins()
+                .load(load_ty, flags, cell_v, self.layout.static_payload_offset);
+            self.builder.def_var(Variable::from_u32(dst), val);
+        } else {
+            let bits = self
+                .builder
+                .ins()
+                .load(types::I64, flags, cell_v, self.layout.static_payload_offset);
+            store_tagged(self.builder, dst_addr, ptag, bits);
+        }
         self.builder.ins().jump(done, &[]);
 
         self.builder.switch_to_block(slow);
@@ -172,14 +195,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let done = self.builder.create_block();
         let cell_v = self.builder.ins().iconst(self.ptr, cell as i64);
         self.emit_static_gate(cell_v, epoch, slow);
-        let val_addr = reg_addr(self.builder, self.regs_base, val);
         match store {
             StaticStore::Prim {
                 reg_tag,
                 kind,
                 payload_ty,
-            } => self.emit_static_prim_store(cell_v, val_addr, reg_tag, kind, payload_ty, slow),
-            StaticStore::Ref => self.emit_static_ref_store(cell_v, val_addr, slow),
+            } => self.emit_static_prim_store(cell_v, val, reg_tag, kind, payload_ty, slow),
+            StaticStore::Ref => {
+                let val_addr = reg_addr(self.builder, self.regs_base, val);
+                self.emit_static_ref_store(cell_v, val_addr, slow);
+            }
         }
         self.builder.ins().jump(done, &[]);
 
@@ -192,19 +217,23 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     fn emit_static_prim_store(
         &mut self,
         cell: CValue,
-        val_addr: CValue,
+        val: u32,
         reg_tag: u8,
         kind: u64,
         payload_ty: types::Type,
         slow: Block,
     ) {
         let flags = MemFlagsData::trusted();
-        let vtag = load_tag(self.builder, val_addr);
-        let other_tag = self
-            .builder
-            .ins()
-            .icmp_imm_u(IntCC::NotEqual, vtag, reg_tag as i64);
-        self.continue_unless(other_tag, slow);
+        let promoted = self.is_promoted(val);
+        let val_addr = (!promoted).then(|| reg_addr(self.builder, self.regs_base, val));
+        if let Some(addr) = val_addr {
+            let vtag = load_tag(self.builder, addr);
+            let other_tag = self
+                .builder
+                .ins()
+                .icmp_imm_u(IntCC::NotEqual, vtag, reg_tag as i64);
+            self.continue_unless(other_tag, slow);
+        }
         let w0 = self
             .builder
             .ins()
@@ -215,11 +244,21 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             z42_abi::layout::tparam_prim_word(kind) as i64,
         );
         self.continue_unless(other_kind, slow);
-        let raw = load_payload(self.builder, val_addr, payload_ty);
-        let bits = if payload_ty == types::I64 {
-            raw
+        let bits = if promoted {
+            let raw = self.builder.use_var(Variable::from_u32(val));
+            if self.promoted_tag(val) == TAG_F64 {
+                self.builder.ins().bitcast(types::I64, MemFlagsData::new(), raw)
+            } else {
+                raw
+            }
         } else {
-            self.builder.ins().uextend(types::I64, raw)
+            let addr = val_addr.unwrap_or_else(|| reg_addr(self.builder, self.regs_base, val));
+            let raw = load_payload(self.builder, addr, payload_ty);
+            if payload_ty == types::I64 {
+                raw
+            } else {
+                self.builder.ins().uextend(types::I64, raw)
+            }
         };
         self.builder
             .ins()
@@ -287,9 +326,11 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         );
         let ret = self.builder.inst_results(inst)[0];
         self.check(ret);
+        self.reload_promoted_dst(dst);
     }
 
     fn static_set_helper(&mut self, val: u32, field: AbiStr, field_id: u32) {
+        self.spill_promoted_reg(val);
         let v = self.ri(val);
         let (fp, fl) = self.span_val(field);
         let id_val = self.builder.ins().iconst(types::I32, field_id as i64);

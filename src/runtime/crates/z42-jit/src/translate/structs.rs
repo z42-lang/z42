@@ -68,6 +68,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 );
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
+                self.reload_promoted_dst(dst);
             }
             IrInsn::StructFieldSetPrim { base, val, site } => {
                 let IrAuxSite::StructFieldPrim {
@@ -79,6 +80,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 else {
                     return Err("tr_structs: invalid StructFieldSetPrim site".to_string());
                 };
+                self.spill_promoted_reg(val);
                 let b = self.ri(base);
                 let v = self.ri(val);
                 let (rp, rl) = self.span_val(root_type);

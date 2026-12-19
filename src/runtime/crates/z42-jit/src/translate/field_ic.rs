@@ -453,17 +453,21 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .ins()
             .iadd_imm_s(arr_hdr, self.layout.arr_data_offset as i64);
 
-        let item_addr = reg_addr(self.builder, self.regs_base, item);
-        let item_tag = load_tag(self.builder, item_addr);
-        let item_payload = load_payload_i64(self.builder, item_addr);
-
+        let item_prom = self.is_promoted(item);
         match item_ty {
             Some(t) if t.is_integer() => {
-                let is_i64 = self
-                    .builder
-                    .ins()
-                    .icmp_imm_s(IntCC::Equal, item_tag, TAG_I64 as i64);
-                self.continue_if(is_i64, slow);
+                let item_payload = if item_prom {
+                    self.builder.use_var(Variable::from_u32(item))
+                } else {
+                    let item_addr = reg_addr(self.builder, self.regs_base, item);
+                    let item_tag = load_tag(self.builder, item_addr);
+                    let is_i64 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_s(IntCC::Equal, item_tag, TAG_I64 as i64);
+                    self.continue_if(is_i64, slow);
+                    load_payload_i64(self.builder, item_addr)
+                };
                 self.emit_append_int_store(
                     mode,
                     size,
@@ -475,11 +479,19 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 );
             }
             Some(IrType::F64) => {
-                let is_f64 = self
-                    .builder
-                    .ins()
-                    .icmp_imm_s(IntCC::Equal, item_tag, TAG_F64 as i64);
-                self.continue_if(is_f64, slow);
+                let item_payload = if item_prom {
+                    let raw = self.builder.use_var(Variable::from_u32(item));
+                    self.builder.ins().bitcast(types::I64, MemFlagsData::new(), raw)
+                } else {
+                    let item_addr = reg_addr(self.builder, self.regs_base, item);
+                    let item_tag = load_tag(self.builder, item_addr);
+                    let is_f64 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_s(IntCC::Equal, item_tag, TAG_F64 as i64);
+                    self.continue_if(is_f64, slow);
+                    load_payload_i64(self.builder, item_addr)
+                };
                 self.emit_append_prim_store(
                     mode,
                     self.layout.arr_mode_f64,
@@ -494,6 +506,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 );
             }
             Some(IrType::Char) => {
+                let item_addr = reg_addr(self.builder, self.regs_base, item);
+                let item_tag = load_tag(self.builder, item_addr);
+                let item_payload = load_payload_i64(self.builder, item_addr);
                 let is_char = self
                     .builder
                     .ins()
@@ -513,6 +528,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 );
             }
             _ => {
+                let item_addr = reg_addr(self.builder, self.regs_base, item);
+                let item_tag = load_tag(self.builder, item_addr);
+                let item_payload = load_payload_i64(self.builder, item_addr);
                 let blk_int = self.builder.create_block();
                 let chk_f64 = self.builder.create_block();
                 let blk_f64 = self.builder.create_block();
@@ -764,15 +782,22 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .icmp_imm_s(IntCC::Equal, mono, z42_abi::append::MONO_EMPTY as i64);
         self.continue_unless(is_empty, slow);
 
-        // Guard receiver is an Object and index is an I64 in one branch.
+        // Guard receiver is an Object and (if unpromoted) index is an I64 in one branch.
         const _: () = assert!(TAG_I64 == 0);
+        let idx_prom = self.is_promoted(idx);
         let recv_addr = reg_addr(self.builder, self.regs_base, recv);
         let recv_tag = load_tag(self.builder, recv_addr);
-        let idx_addr = reg_addr(self.builder, self.regs_base, idx);
-        let idx_tag = load_tag(self.builder, idx_addr);
-        let recv_diff = self.builder.ins().bxor_imm_s(recv_tag, TAG_OBJECT as i64);
-        let tag_mismatch = self.builder.ins().bor(recv_diff, idx_tag);
-        let tags_ok = self.builder.ins().icmp_imm_s(IntCC::Equal, tag_mismatch, 0);
+        let tags_ok = if idx_prom {
+            self.builder
+                .ins()
+                .icmp_imm_s(IntCC::Equal, recv_tag, TAG_OBJECT as i64)
+        } else {
+            let idx_addr = reg_addr(self.builder, self.regs_base, idx);
+            let idx_tag = load_tag(self.builder, idx_addr);
+            let recv_diff = self.builder.ins().bxor_imm_s(recv_tag, TAG_OBJECT as i64);
+            let tag_mismatch = self.builder.ins().bor(recv_diff, idx_tag);
+            self.builder.ins().icmp_imm_s(IntCC::Equal, tag_mismatch, 0)
+        };
         self.continue_if(tags_ok, slow);
 
         let recv_bits = load_payload_i64(self.builder, recv_addr);
@@ -822,8 +847,12 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let count_addr = self.builder.ins().iadd(fields, count_off);
         let count32 = self.builder.ins().load(types::I32, flags, count_addr, 0);
         let count_s64 = self.builder.ins().sextend(types::I64, count32);
-        let idx_addr = reg_addr(self.builder, self.regs_base, idx);
-        let idx_s64 = load_payload_i64(self.builder, idx_addr);
+        let idx_s64 = if idx_prom {
+            self.builder.use_var(Variable::from_u32(idx))
+        } else {
+            let idx_addr = reg_addr(self.builder, self.regs_base, idx);
+            load_payload_i64(self.builder, idx_addr)
+        };
         let zero = self.builder.ins().iconst(types::I64, 0);
         let count_neg = self.builder.ins().icmp_imm_s(IntCC::SignedLessThan, count_s64, 0);
         let nonneg_count = self.builder.ins().select(count_neg, zero, count_s64);
@@ -1090,6 +1119,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.switch_to_block(done);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn emit_index_get_i32(
         &mut self,
         size: cranelift_codegen::ir::Value,
@@ -1125,6 +1155,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.ins().jump(done, &[]);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn emit_index_get_i64(
         &mut self,
         size: cranelift_codegen::ir::Value,
@@ -1159,6 +1190,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.ins().jump(done, &[]);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn emit_index_get_f64(
         &mut self,
         size: cranelift_codegen::ir::Value,
@@ -1522,15 +1554,26 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let flags = MemFlagsData::trusted();
 
         const _: () = assert!(TAG_I64 == 0);
-        let arg_addr = reg_addr(self.builder, self.regs_base, arg0);
-        let arg_tag = load_tag(self.builder, arg_addr);
+        let arg_prom = self.is_promoted(arg0);
         let obj_addr = reg_addr(self.builder, self.regs_base, obj);
         let obj_tag = load_tag(self.builder, obj_addr);
-        let obj_diff = self.builder.ins().bxor_imm_s(obj_tag, TAG_OBJECT as i64);
-        let tag_mismatch = self.builder.ins().bor(obj_diff, arg_tag);
-        let tags_ok = self.builder.ins().icmp_imm_s(IntCC::Equal, tag_mismatch, 0);
-        self.continue_if(tags_ok, slow);
-        let x = load_payload_i64(self.builder, arg_addr);
+        let (tags_ok, x) = if arg_prom {
+            let ok = self
+                .builder
+                .ins()
+                .icmp_imm_s(IntCC::Equal, obj_tag, TAG_OBJECT as i64);
+            self.continue_if(ok, slow);
+            (ok, self.builder.use_var(Variable::from_u32(arg0)))
+        } else {
+            let arg_addr = reg_addr(self.builder, self.regs_base, arg0);
+            let arg_tag = load_tag(self.builder, arg_addr);
+            let obj_diff = self.builder.ins().bxor_imm_s(obj_tag, TAG_OBJECT as i64);
+            let tag_mismatch = self.builder.ins().bor(obj_diff, arg_tag);
+            let ok = self.builder.ins().icmp_imm_s(IntCC::Equal, tag_mismatch, 0);
+            self.continue_if(ok, slow);
+            (ok, load_payload_i64(self.builder, arg_addr))
+        };
+        let _ = tags_ok;
 
         let bits = load_payload_i64(self.builder, obj_addr);
         let hdr = self
@@ -1734,19 +1777,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let cell_addr = self.builder.ins().iadd(hdr, off);
         let flags = MemFlagsData::trusted();
         let fields_off = self.layout.obj_fields_offset;
-        let val_promoted = self.promoted.get(val as usize).copied().unwrap_or(false);
         match cell {
             InlineCell::Prim(fk) => {
                 if fk.ext == FieldExt::Float {
-                    let v = if val_promoted {
-                        self.builder.use_var(Variable::from_u32(val))
-                    } else {
-                        let val_addr = reg_addr(self.builder, self.regs_base, val);
-                        load_payload(self.builder, val_addr, types::F64)
-                    };
+                    let v = load_f64(self.builder, self.promoted, self.regs_base, val);
                     self.builder.ins().store(flags, v, cell_addr, fields_off);
                 } else {
-                    let v64 = if val_promoted {
+                    let v64 = if self.is_promoted(val) {
                         self.builder.use_var(Variable::from_u32(val))
                     } else {
                         let val_addr = reg_addr(self.builder, self.regs_base, val);
@@ -1964,6 +2001,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         field_name: AbiStr,
         ic: *const c_void,
     ) {
+        self.spill_promoted_reg(val);
         let o = self.ri(obj);
         let (fp, fl) = self.span_val(field_name);
         let v = self.ri(val);

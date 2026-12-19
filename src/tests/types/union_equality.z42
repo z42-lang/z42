@@ -1,0 +1,111 @@
+namespace Demo;
+using Std.Collections;
+
+union Flag { Empty, On(int) }
+union Other { Empty, On(int) }
+union Wide { Empty, Text(string), Pair(long, long) }
+union Choice<T> { Empty, Item(T) }
+
+union Measure { Empty, Number(double), Text(string) }
+union Box { Empty, Ref(Thing) }
+class Thing { public int N; }
+
+Wide Change(ref Wide x) {
+    x = Wide.Empty;
+    return Wide.Text("old");
+}
+
+void Payloads() {
+    var a = Measure.Number(0.0);
+    var b = Measure.Number(-0.0);
+    Assert.True(a != b);
+    Assert.False(a.Equals(b));
+    Assert.False(((object)a).Equals((object)b));
+    var set = new HashSet<Measure>();
+    set.Add(a);
+    Assert.False(set.Contains(b));
+    var nan = Measure.Number(Double.NaN);
+    Assert.True(nan == Measure.Number(Double.NaN));
+    set.Add(nan);
+    Assert.True(set.Contains(Measure.Number(Double.NaN)));
+    var x = Wide.Text("old");
+    Assert.True(x == Change(ref x));
+    Assert.True(x == Wide.Empty);
+    x = Wide.Text("old");
+    Assert.True(x.Equals(Change(ref x)));
+    Assert.True(x == Wide.Empty);
+    var thing = new Thing();
+    var refs = new HashSet<Box>();
+    refs.Add(Box.Ref(thing));
+    thing.N = 11;
+    GC.Collect();
+    Assert.True(refs.Contains(Box.Ref(thing)));
+    Assert.False(refs.Contains(Box.Ref(new Thing())));
+    var dict = new Dictionary<Flag, int>();
+    dict[Flag.On(3)] = 5;
+    Assert.True(dict.Keys()[0] == Flag.On(3));
+    Assert.Equal(5, dict[Flag.On(3)]);
+}
+
+void EqualValues() {
+    var a = Flag.On(2);
+    object box = Flag.On(2);
+    Assert.True(a == Flag.On(2));
+    Assert.True(a != Flag.Empty);
+    Assert.True(a.Equals(box));
+    Assert.True(((object)a).Equals(box));
+    Assert.False(a.Equals(Other.On(2)));
+    Assert.False(a.Equals(null));
+    Assert.Equal(box.GetHashCode(), a.GetHashCode());
+    var b = Wide.Text("item2");
+    var other = Wide.Text("item" + (2).ToString());
+    Assert.True(b == other);
+    Assert.True(b != Wide.Pair(2L, 2L));
+    Assert.True(b.Equals(other));
+    object boxed = other;
+    Assert.True(b.Equals(boxed));
+    Assert.Equal(boxed.GetHashCode(), b.GetHashCode());
+    Assert.False(Choice<int>.Empty.Equals(Choice<string>.Empty));
+}
+
+void Keys() {
+    var d = new Dictionary<Wide, Flag>();
+    for (int i = 0; i < 32; i++) {
+        d[Wide.Text("key" + i.ToString())] = Flag.On(i);
+    }
+    d[Wide.Text("key5")] = Flag.Empty;
+    Assert.Equal(32, d.Count);
+    Assert.True(d.Remove(Wide.Text("key0")));
+    Assert.False(d.ContainsKey(Wide.Text("key0")));
+    Assert.True(d[Wide.Text("key5")] == Flag.Empty);
+    var keys = d.Keys();
+    var values = d.Values();
+    Assert.True(keys[0] == Wide.Text("key1"));
+    Assert.True(values[0] == Flag.On(1));
+    d.Clear();
+    GC.Collect();
+    Assert.True(keys[30] == Wide.Text("key31"));
+    var same = new Dictionary<Wide, Wide>();
+    same[Wide.Empty] = Wide.Pair(1L, 2L);
+    Assert.True(same[Wide.Empty] == Wide.Pair(1L, 2L));
+}
+
+void Sets() {
+    var set = new HashSet<Choice<string>>();
+    Assert.True(set.Add(Choice<string>.Empty));
+    Assert.True(set.Add(Choice<string>.Item("x")));
+    Assert.False(set.Add(Choice<string>.Item("x")));
+    Assert.True(set.Remove(Choice<string>.Empty));
+    var items = set.ToArray();
+    Assert.True(items[0] == Choice<string>.Item("x"));
+    set.Clear();
+    set.UnionWith(items);
+    Assert.True(set.Contains(Choice<string>.Item("x")));
+}
+
+void Main() {
+    Payloads();
+    EqualValues();
+    Keys();
+    Sets();
+}

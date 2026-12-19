@@ -65,6 +65,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     }
 
     fn emit_cmp_guarded(&mut self, kind: CmpKind, dst: u32, a: u32, b: u32) {
+        self.spill_promoted_regs_slice(&[a, b]);
         let a_addr = reg_addr(self.builder, self.regs_base, a);
         let b_addr = reg_addr(self.builder, self.regs_base, b);
         let d_addr = reg_addr(self.builder, self.regs_base, dst);

@@ -21,6 +21,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 else {
                     return Err("tr_object: invalid ObjNew site".to_string());
                 };
+                self.spill_promoted_regs_slice(unsafe { args.as_slice() });
                 let d = self.ri(dst);
                 let (cp, cl) = self.span_val(class_name);
                 let (kp, kl) = self.span_val(ctor_name);
@@ -123,6 +124,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 else {
                     return Err("tr_object: invalid IsInstance site".to_string());
                 };
+                self.spill_promoted_reg(obj);
                 let d = self.ri(dst);
                 let o = self.ri(obj);
                 let (cp, cl) = self.span_val(class_name);
@@ -140,6 +142,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 else {
                     return Err("tr_object: invalid AsCast site".to_string());
                 };
+                self.spill_promoted_reg(obj);
                 let d = self.ri(dst);
                 let o = self.ri(obj);
                 let (cp, cl) = self.span_val(class_name);
@@ -195,6 +198,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         ic_ptr: *const c_void,
         linear_offset: u32,
     ) {
+        self.spill_promoted_reg(obj);
+        self.spill_promoted_regs_slice(unsafe { args.as_slice() });
         let d = self.ri(dst);
         let o = self.ri(obj);
         let (mp, ml) = self.span_val(method);
@@ -239,6 +244,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         };
         let ret = self.builder.inst_results(inst)[0];
         self.check_call_site(ret, dst);
+        self.reload_promoted_dst(dst);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -252,6 +258,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         linear_offset: u32,
         leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
     ) {
+        self.spill_promoted_reg(obj);
+        self.spill_promoted_regs_slice(unsafe { args.as_slice() });
         let d = self.ri(dst);
         let o = self.ri(obj);
         let (mp, ml) = self.span_val(method);
@@ -277,5 +285,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         );
         let ret = self.builder.inst_results(inst)[0];
         self.check_call_site(ret, dst);
+        self.reload_promoted_dst(dst);
     }
 }

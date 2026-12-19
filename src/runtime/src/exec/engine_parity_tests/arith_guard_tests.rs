@@ -821,3 +821,97 @@ fn dynamic_string_add_preserves_unsigned_payload_in_both_orders() {
         both_engines(&module_of(&["!"], vec![f]), "concat", &s!(expected));
     }
 }
+
+#[test]
+fn boxed_primitive_param_preserves_tag_in_untyped_eq_and_lt() {
+    use crate::zpkg::IrType;
+    // Mirrors `Std.Int32.Equals(int other)` / `CompareTo(int other)`: `this` (r0) is `Unknown`,
+    // `other` (r1) is statically `I32`, and dynamic VCall passes `Value::BoxedStruct(Std.Int32)`
+    // in `r1`. JIT register promotion must not overwrite `frame.regs[1]` with `TAG_I64`.
+    let mut eq_fn = func("eq_boxed", vec![Instruction::Eq { dst: 2, a: 0, b: 1 }], 2);
+    eq_fn.param_count = 2;
+    eq_fn.max_reg = 2;
+    eq_fn.reg_types = Box::new([IrType::Unknown, IrType::I32, IrType::Bool]);
+
+    let mut ne_fn = func("ne_boxed", vec![Instruction::Ne { dst: 2, a: 0, b: 1 }], 2);
+    ne_fn.param_count = 2;
+    ne_fn.max_reg = 2;
+    ne_fn.reg_types = Box::new([IrType::Unknown, IrType::I32, IrType::Bool]);
+
+    let mut lt_fn = func("lt_boxed", vec![Instruction::Lt { dst: 2, a: 0, b: 1 }], 2);
+    lt_fn.param_count = 2;
+    lt_fn.max_reg = 2;
+    lt_fn.reg_types = Box::new([IrType::Unknown, IrType::I32, IrType::Bool]);
+
+    let m = module_of(&[], vec![eq_fn, ne_fn, lt_fn]);
+
+    let boxed_int32 = |ctx: &VmContext, raw: i32| -> Value {
+        let td = std::sync::Arc::new(crate::object::TypeDesc {
+            class_flags: 0,
+            visibility: 0,
+            name: "Std.Int32".into(),
+            base_name: None,
+            fields: vec![],
+            field_index: Default::default(),
+            vtable: vec![],
+            vtable_index: Default::default(),
+            cold: None,
+            id: crate::object::tokens::TypeId(crate::object::tokens::alloc_type_id_block(1)),
+        });
+        let Value::Object(obj) = ctx.heap().alloc_boxed_prim(td, &raw.to_le_bytes()) else {
+            panic!("expected boxed Int32 object");
+        };
+        Value::BoxedStruct(obj)
+    };
+
+    for (name, lhs, rhs, expected) in [
+        ("eq_boxed", 42, 42, true),
+        ("eq_boxed", 0, 0, true),
+        ("eq_boxed", 42, 7, false),
+        ("ne_boxed", 42, 42, false),
+        ("ne_boxed", 42, 7, true),
+    ] {
+        let vm_interp = VmContext::new();
+        let boxed_i = boxed_int32(&vm_interp, rhs);
+        let idx = m.func_index[name];
+        let got_i = match invoke_baseline(&vm_interp, &m, &m.functions[idx], &[Value::I64(lhs), boxed_i])
+            .expect("interp runs")
+        {
+            ExecOutcome::Returned(Some(v)) => v,
+            other => panic!("unexpected interp outcome: {other:?}"),
+        };
+
+        let vm_jit = VmContext::new();
+        install(&vm_jit, &m, default_config()).expect("install");
+        assert!(resolve_id(&vm_jit, idx), "{name} compiles");
+        let boxed_j = boxed_int32(&vm_jit, rhs);
+        let got_j = match call_fn(&vm_jit, &m, &m.functions[idx], &[Value::I64(lhs), boxed_j])
+            .expect("jit runs")
+        {
+            ExecOutcome::Returned(Some(v)) => v,
+            other => panic!("unexpected jit outcome: {other:?}"),
+        };
+
+        assert_eq!(got_i, Value::Bool(expected), "{name}({lhs}, boxed({rhs})) interp");
+        assert_eq!(got_j, Value::Bool(expected), "{name}({lhs}, boxed({rhs})) jit");
+    }
+
+    // Ordering `<` on a boxed primitive must fault identically in both engines (rather than
+    // silently comparing the BoxedStruct pointer payload as an integer).
+    let idx = m.func_index["lt_boxed"];
+    let vm_interp = VmContext::new();
+    let boxed_i = boxed_int32(&vm_interp, 42);
+    assert!(
+        invoke_baseline(&vm_interp, &m, &m.functions[idx], &[Value::I64(10), boxed_i]).is_err(),
+        "lt_boxed interp must reject mismatched BoxedStruct tag"
+    );
+    let vm_jit = VmContext::new();
+    install(&vm_jit, &m, default_config()).expect("install");
+    assert!(resolve_id(&vm_jit, idx), "lt_boxed compiles");
+    let boxed_j = boxed_int32(&vm_jit, 42);
+    assert!(
+        call_fn(&vm_jit, &m, &m.functions[idx], &[Value::I64(10), boxed_j]).is_err(),
+        "lt_boxed jit must reject mismatched BoxedStruct tag"
+    );
+}
+

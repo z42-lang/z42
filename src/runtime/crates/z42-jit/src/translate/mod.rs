@@ -558,11 +558,10 @@ pub(crate) fn translate_function(
     let promoted = compute_promotable_regs(
         reg_types,
         func.max_reg as usize,
+        first_local,
         blocks,
         insns,
-        call_sites,
-        vcall_sites,
-        aux_sites,
+        exceptions,
         true,
     );
     let reg_reads = compute_reg_reads(
@@ -768,6 +767,8 @@ pub(crate) fn translate_function(
             barrier,
             promoted: &promoted,
             reg_reads: &reg_reads,
+            reg_defs: &reg_defs,
+            first_local: first_local as u32,
             max_reg: func.max_reg,
             cl_blocks: &cl_blocks,
             regs_base,

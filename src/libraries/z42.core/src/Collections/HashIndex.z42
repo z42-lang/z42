@@ -22,6 +22,21 @@ namespace Std.Collections;
 //   * 不写成本类的泛型方法（如 `Resize<TKey, TValue>(…)`）：带方法型参的调用会让**调用方整个函数**
 //     退回解释器执行（JIT 帧没有方法型参载体），泛型方法体本身也只能解释执行。
 static class HashIndex {
+    // Snapshot selects the caller's array storage. Only compact past the first tombstone.
+    internal static T[] Snapshot<T>(T[] items, int[] hashes, int count, int used) {
+        T[] result = (T[])Array.Snapshot(items, 0, count);
+        if (count == used) { return result; }
+        int w = 0;
+        while (w < used && hashes[w] >= 0) { w++; }
+        for (int i = w + 1; i < used; i++) {
+            if (hashes[i] >= 0) {
+                result[w] = items[i];
+                w++;
+            }
+        }
+        return result;
+    }
+
     // GetHashCode() → 31 位非负 hash。z42 的 int 不按 32 位回绕，GetHashCode() 可能带 31 位以上的
     // 高位：先把它们异或折进低位（只差高位的键不至于全撞一个首槽），再去掉符号位。
     // 对 [0, 2^31) 内的值是恒等映射，保留连续键的局部性。热路径把同一表达式就地展开。
