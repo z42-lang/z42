@@ -80,18 +80,29 @@ pub(crate) mod tracing {
 }
 #[cfg(feature = "cli")]
 mod cli;
+#[doc(hidden)]
 pub mod vm;
+#[doc(hidden)]
 pub mod exec;
+#[doc(hidden)]
 pub mod loader;
+#[doc(hidden)]
 pub mod metadata;
+#[doc(hidden)]
 pub mod diagnostics;
+#[doc(hidden)]
 pub mod threads;
+#[doc(hidden)]
 pub mod object;
+#[doc(hidden)]
 pub mod gc;
+#[doc(hidden)]
 pub mod pal;
 pub(crate) mod corelib;
+#[doc(hidden)]
 pub mod interop;
 pub mod host;
+#[doc(hidden)]
 pub mod config;
 /// Same-build component contracts; VM management remains crate-private.
 #[doc(hidden)]

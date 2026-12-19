@@ -77,6 +77,7 @@ impl RuntimeLoader<'_> {
         // 再次安装（只有测试会）= 新的名字空间：旧加载器登记的名字不再可见，与两张表合并前一致。
         // 旧槽位与 id 保留（id 永不复用），已缓存的 id 仍指向旧函数。
         self.metadata.funcs.reset_lazy_names();
+        self.metadata.types.reset_lazy_names();
         *state = Some(loader);
         let retired = self.hooks.invalidate_lookups(self.cache);
         drop(state);
@@ -113,6 +114,7 @@ impl RuntimeLoader<'_> {
     pub fn uninstall_lazy_loader(&self) {
         let mut state = self.state.lazy_loader.write();
         self.metadata.funcs.reset_lazy_names();
+        self.metadata.types.reset_lazy_names();
         *state = None;
         let retired = self.hooks.invalidate_lookups(self.cache);
         drop(state);

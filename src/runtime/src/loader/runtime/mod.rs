@@ -147,8 +147,11 @@ impl RuntimeLoader<'_> {
     /// Probe the entry module before loaded packages, without triggering a load.
     /// Also returns registered types whose base chain has yet to be merged.
     pub(crate) fn probe_loaded_type(&self, name: &str) -> Option<Arc<TypeDesc>> {
-        if let Some(td) = self.entry_type(name) {
+        if let Some(td) = self.metadata.types.get_by_name(name) {
             return Some(td);
+        }
+        if let Some(td) = self.entry_type(name) {
+            return Some(self.metadata.current_type_desc(td));
         }
         self.state.lazy_loader.read().as_ref()?.loaded_type(name)
     }
@@ -235,10 +238,13 @@ impl RuntimeLoader<'_> {
         match state.as_ref() { Some(l) => l.is_ambiguous_type(name), None => false }
     }
 
-    /// The `TypeId` of the type the lazy loader has registered under `class_name`, without
-    /// loading anything (`None` if no loader / not registered / no id). Type-test target keys
+    /// The `TypeId` of a registered type (entry or lazily loaded) under `class_name`,
+    /// without loading anything (`None` if not registered / no id). Type-test target keys
     /// (`exec::ops::cast::target_key`) use it.
     pub(crate) fn loaded_type_id(&self, class_name: &str) -> Option<crate::object::tokens::TypeId> {
+        if let Some(id) = self.metadata.types.id_of(class_name) {
+            return Some(id);
+        }
         let state = self.state.lazy_loader.read();
         let id = state.as_ref()?.loaded_type(class_name)?.id;
         id.is_resolved().then_some(id)
