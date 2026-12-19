@@ -845,3 +845,225 @@ fn if_convert_does_not_speculate_trapping_div_in_untaken_arm() {
 }
 
 
+#[test]
+fn hoisted_array_single_bounds_guard_handles_fast_non_packed_and_oob() {
+    #[repr(C)]
+    struct TestArr {
+        data: *mut i32,
+        len: i64,
+        width: i64,
+        get_fallbacks: usize,
+        set_fallbacks: usize,
+    }
+
+    extern "C" fn stub_array_data_opt(
+        frame_ptr: *mut u8,
+        _: *const u8,
+        arr: u32,
+        out_ptr: *mut *const u8,
+        out_len: *mut i64,
+        out_width: *mut i64,
+    ) {
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        let desc = unsafe { &*(regs[arr as usize].payload as *const TestArr) };
+        unsafe {
+            *out_ptr = desc.data as *const u8;
+            *out_len = desc.len;
+            *out_width = desc.width;
+        }
+    }
+
+    extern "C" fn stub_array_get(
+        frame_ptr: *mut u8,
+        _: *const u8,
+        dst: u32,
+        arr: u32,
+        idx: u32,
+        _erased: u8,
+    ) -> u8 {
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        let desc = unsafe { &mut *(regs[arr as usize].payload as *mut TestArr) };
+        desc.get_fallbacks += 1;
+        let i = regs[idx as usize].payload as i64;
+        regs[dst as usize] = i64_val(1000 + i);
+        0
+    }
+
+    extern "C" fn stub_array_set(
+        frame_ptr: *mut u8,
+        _: *const u8,
+        arr: u32,
+        idx: u32,
+        val: u32,
+    ) -> u8 {
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        let desc = unsafe { &mut *(regs[arr as usize].payload as *mut TestArr) };
+        desc.set_fallbacks += 1;
+        let _ = (regs[idx as usize], regs[val as usize]);
+        0
+    }
+
+    let mut layout: VmLayout = unsafe { core::mem::zeroed() };
+    layout.abi_version = VM_LAYOUT_VERSION;
+    layout.struct_size = core::mem::size_of::<VmLayout>() as u32;
+    layout.value_stride = core::mem::size_of::<AbiValue>() as i64;
+    layout.jit_frame_regs_ptr_offset = core::mem::offset_of!(TestFrame, regs_ptr) as i32;
+    layout.jit_frame_ret_offset = core::mem::offset_of!(TestFrame, ret) as i32;
+    layout.jit_frame_has_ret_offset = core::mem::offset_of!(TestFrame, has_ret) as i32;
+    layout.vm_stack_limit_offset = core::mem::offset_of!(TestCtx, stack_limit) as i32;
+    layout.vm_safepoint_skip_offset = core::mem::offset_of!(TestCtx, safepoint_skip) as i32;
+
+    let symbols = [
+        HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
+        HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new("jit_array_data_opt", stub_array_data_opt as *const c_void),
+        HelperSymbol::new("jit_array_get", stub_array_get as *const c_void),
+        HelperSymbol::new("jit_array_set", stub_array_set as *const c_void),
+    ];
+    let mut compiler =
+        LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap();
+
+    // r0: arr (unwritten -> hoisted in entry), r1: idx, r2: count, r3: elem, r4: one, r5: cond
+    // Loop executes `count` times: elem = arr[idx]; arr[idx] = elem + 1;
+    let rt = [
+        IrType::Ref,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::Bool,
+    ];
+    let insns = [
+        // b0: entry
+        IrInsn::ConstI32 { dst: 4, val: 1 },
+        // b1: loop body
+        IrInsn::ArrayGet {
+            dst: 3,
+            arr: 0,
+            idx: 1,
+            erased: 0,
+        },
+        IrInsn::Add { dst: 3, a: 3, b: 4 },
+        IrInsn::ArraySet {
+            arr: 0,
+            idx: 1,
+            val: 3,
+        },
+        IrInsn::Sub { dst: 2, a: 2, b: 4 },
+        IrInsn::ConstI32 { dst: 4, val: 0 },
+        IrInsn::Gt { dst: 5, a: 2, b: 4 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 1,
+            insns_len: 6,
+            terminator: IrTerm::BrCond {
+                cond: 5,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 7,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 3 },
+        },
+    ];
+    let func = IrFunction {
+        abi_version: IR_VERSION,
+        name: AbiStr::from_str("single_guard_arr"),
+        max_reg: 5,
+        param_count: 3,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let code = compiler.compile_fn(&func, None).unwrap();
+
+    // 1. Valid packed i32 array, in-bounds index 1: zero fallbacks, writes 41 -> 42.
+    let mut backing = [10i32, 41, 99];
+    let mut arr_ok = TestArr {
+        data: backing.as_mut_ptr(),
+        len: backing.len() as i64,
+        width: 4,
+        get_fallbacks: 0,
+        set_fallbacks: 0,
+    };
+    let mut regs = [
+        AbiValue {
+            tag: 4,
+            _pad: [0; 7],
+            payload: core::ptr::addr_of_mut!(arr_ok) as u64,
+        },
+        i64_val(1),
+        i64_val(1),
+        AbiValue::NULL,
+        AbiValue::NULL,
+        AbiValue::NULL,
+    ];
+    let (rc, ret) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 42);
+    assert_eq!(backing[1], 42);
+    assert_eq!(arr_ok.get_fallbacks, 0);
+    assert_eq!(arr_ok.set_fallbacks, 0);
+
+    // 2. Non-packed array (width == 0, len == 0) at idx 0: single bounds check routes both to fallback.
+    let mut arr_non_packed = TestArr {
+        data: core::ptr::null_mut(),
+        len: 0,
+        width: 0,
+        get_fallbacks: 0,
+        set_fallbacks: 0,
+    };
+    let mut regs_np = [
+        AbiValue {
+            tag: 4,
+            _pad: [0; 7],
+            payload: core::ptr::addr_of_mut!(arr_non_packed) as u64,
+        },
+        i64_val(0),
+        i64_val(1),
+        AbiValue::NULL,
+        AbiValue::NULL,
+        AbiValue::NULL,
+    ];
+    let (rc_np, ret_np) = unsafe { invoke(code, &mut regs_np) };
+    assert_eq!(rc_np, 0);
+    assert_eq!(ret_np.unwrap().payload as i64, 1001);
+    assert_eq!(arr_non_packed.get_fallbacks, 1);
+    assert_eq!(arr_non_packed.set_fallbacks, 1);
+
+    // 3. Out-of-bounds negative index (-1) on valid packed array: routes both to fallback.
+    let mut regs_oob = [
+        AbiValue {
+            tag: 4,
+            _pad: [0; 7],
+            payload: core::ptr::addr_of_mut!(arr_ok) as u64,
+        },
+        i64_val(-1),
+        i64_val(1),
+        AbiValue::NULL,
+        AbiValue::NULL,
+        AbiValue::NULL,
+    ];
+    let (rc_oob, ret_oob) = unsafe { invoke(code, &mut regs_oob) };
+    assert_eq!(rc_oob, 0);
+    assert_eq!(ret_oob.unwrap().payload as i64, 1000);
+    assert_eq!(arr_ok.get_fallbacks, 1);
+    assert_eq!(arr_ok.set_fallbacks, 1);
+}
+
+
