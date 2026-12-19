@@ -88,6 +88,9 @@ public sealed partial class ClassDescBuilder {
         IrAttrRef[] outRefs = this._withNullableMark(refs, t);
         if (fsy != null && (fsy.FieldType is Z42FuncType) && (fsy.FieldType as Z42FuncType).IsAsync) {
             outRefs = ClassDescBuilder._appendAttrRef(outRefs, IrAsync.DelegateSentinel, "");
+            if ((fsy.FieldType as Z42FuncType).IsInferredAsync) {
+                outRefs = ClassDescBuilder._appendAttrRef(outRefs, IrAsync.InferredSentinel, "");
+            }
         }
         if (unionStorage != "" && fsy.IsReadonly && (fsy.Visibility == "public" || fsy.Visibility == "protected")) {
             outRefs = ClassDescBuilder._appendAttrRef(outRefs, IrUnionSignature.ReadonlyFieldMark, "");
