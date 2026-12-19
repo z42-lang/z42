@@ -1,0 +1,220 @@
+namespace Std.Threading;
+
+/// 面向 `AtomicInt`、`AtomicLong` 与 `AtomicReference<T>` 的静态无锁原子操作入口。
+public static class Interlocked {
+    /// 原子读取 `location`。
+    public static int Read(AtomicInt location) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Load();
+    }
+
+    /// 原子读取 `location`。
+    public static long Read(AtomicLong location) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Load();
+    }
+
+    /// 原子读取 `location`。
+    public static T Read<T>(AtomicReference<T> location) where T : class {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Load();
+    }
+
+    /// 原子自增 1 并返回新值。
+    public static int Increment(AtomicInt location) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Increment();
+    }
+
+    /// 原子自增 1 并返回新值。
+    public static long Increment(AtomicLong location) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Increment();
+    }
+
+    /// 原子自减 1 并返回新值。
+    public static int Decrement(AtomicInt location) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Decrement();
+    }
+
+    /// 原子自减 1 并返回新值。
+    public static long Decrement(AtomicLong location) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Decrement();
+    }
+
+    /// 原子加 `delta` 并返回新值。
+    public static int Add(AtomicInt location, int delta) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Add(delta);
+    }
+
+    /// 原子加 `delta` 并返回新值。
+    public static long Add(AtomicLong location, long delta) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Add(delta);
+    }
+
+    /// 原子按位与 `mask` 并返回操作前的旧值。
+    public static int And(AtomicInt location, int mask) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.FetchAnd(mask);
+    }
+
+    /// 原子按位与 `mask` 并返回操作前的旧值。
+    public static long And(AtomicLong location, long mask) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.FetchAnd(mask);
+    }
+
+    /// 原子按位或 `mask` 并返回操作前的旧值。
+    public static int Or(AtomicInt location, int mask) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.FetchOr(mask);
+    }
+
+    /// 原子按位或 `mask` 并返回操作前的旧值。
+    public static long Or(AtomicLong location, long mask) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.FetchOr(mask);
+    }
+
+    /// 原子按位异或 `mask` 并返回操作前的旧值。
+    public static int Xor(AtomicInt location, int mask) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.FetchXor(mask);
+    }
+
+    /// 原子按位异或 `mask` 并返回操作前的旧值。
+    public static long Xor(AtomicLong location, long mask) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.FetchXor(mask);
+    }
+
+    /// 原子交换为 `value` 并返回旧值。
+    public static int Exchange(AtomicInt location, int value) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Exchange(value);
+    }
+
+    /// 原子交换为 `value` 并返回旧值。
+    public static long Exchange(AtomicLong location, long value) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Exchange(value);
+    }
+
+    /// 原子交换为 `value` 并返回旧引用。
+    public static T Exchange<T>(AtomicReference<T> location, T value) where T : class {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.Exchange(value);
+    }
+
+    /// 原子比较并交换：当前等于 `comparand` 时写入 `value`，返回原值。
+    public static int CompareExchange(AtomicInt location, int value, int comparand) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.CompareExchange(comparand, value);
+    }
+
+    /// 原子比较并交换：当前等于 `comparand` 时写入 `value`，返回原值。
+    public static long CompareExchange(AtomicLong location, long value, long comparand) {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.CompareExchange(comparand, value);
+    }
+
+    /// 原子按引用同一性比较并交换：当前引用等于 `comparand` 时写入 `value`，返回原引用。
+    public static T CompareExchange<T>(AtomicReference<T> location, T value, T comparand) where T : class {
+        if (location == null) { throw new ArgumentNullException("location"); }
+        return location.CompareExchange(comparand, value);
+    }
+
+    // ── 64-bit native bindings ───────────────────────────────────────────────
+
+    [Native("__atomic_new")]
+    internal static extern object HandleNew(long initial);
+
+    [Native("__atomic_load")]
+    internal static extern long HandleLoad(object atomic);
+
+    [Native("__atomic_load_ord")]
+    internal static extern long HandleLoadOrd(object atomic, int order);
+
+    [Native("__atomic_store")]
+    internal static extern void HandleStore(object atomic, long value);
+
+    [Native("__atomic_store_ord")]
+    internal static extern void HandleStoreOrd(object atomic, long value, int order);
+
+    [Native("__atomic_exchange")]
+    internal static extern long HandleExchange(object atomic, long value);
+
+    [Native("__atomic_exchange_ord")]
+    internal static extern long HandleExchangeOrd(object atomic, long value, int order);
+
+    [Native("__atomic_compare_exchange")]
+    internal static extern long HandleCompareExchange(object atomic, long expected, long desired);
+
+    [Native("__atomic_compare_exchange_ord")]
+    internal static extern long HandleCompareExchangeOrd(object atomic, long expected, long desired, int order);
+
+    [Native("__atomic_fetch_add")]
+    internal static extern long HandleFetchAdd(object atomic, long delta);
+
+    [Native("__atomic_fetch_add_ord")]
+    internal static extern long HandleFetchAddOrd(object atomic, long delta, int order);
+
+    [Native("__atomic_fetch_and_ord")]
+    internal static extern long HandleFetchAndOrd(object atomic, long mask, int order);
+
+    [Native("__atomic_fetch_or_ord")]
+    internal static extern long HandleFetchOrOrd(object atomic, long mask, int order);
+
+    [Native("__atomic_fetch_xor_ord")]
+    internal static extern long HandleFetchXorOrd(object atomic, long mask, int order);
+
+    // ── 32-bit native bindings ───────────────────────────────────────────────
+
+    [Native("__atomic32_new")]
+    internal static extern object Handle32New(int initial);
+
+    [Native("__atomic32_load")]
+    internal static extern int Handle32Load(object atomic, int order);
+
+    [Native("__atomic32_store")]
+    internal static extern void Handle32Store(object atomic, int value, int order);
+
+    [Native("__atomic32_exchange")]
+    internal static extern int Handle32Exchange(object atomic, int value, int order);
+
+    [Native("__atomic32_compare_exchange")]
+    internal static extern int Handle32CompareExchange(object atomic, int expected, int desired, int order);
+
+    [Native("__atomic32_fetch_add")]
+    internal static extern int Handle32FetchAdd(object atomic, int delta, int order);
+
+    [Native("__atomic32_fetch_and")]
+    internal static extern int Handle32FetchAnd(object atomic, int mask, int order);
+
+    [Native("__atomic32_fetch_or")]
+    internal static extern int Handle32FetchOr(object atomic, int mask, int order);
+
+    [Native("__atomic32_fetch_xor")]
+    internal static extern int Handle32FetchXor(object atomic, int mask, int order);
+
+    // ── Reference native bindings ────────────────────────────────────────────
+
+    [Native("__atomic_ref_new")]
+    internal static extern object HandleRefNew(object initial);
+
+    [Native("__atomic_ref_load")]
+    internal static extern object HandleRefLoad(object atomic, int order);
+
+    [Native("__atomic_ref_store")]
+    internal static extern void HandleRefStore(object atomic, object value, int order);
+
+    [Native("__atomic_ref_exchange")]
+    internal static extern object HandleRefExchange(object atomic, object value, int order);
+
+    [Native("__atomic_ref_compare_exchange")]
+    internal static extern object HandleRefCompareExchange(object atomic, object expected, object desired, int order);
+}

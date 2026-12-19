@@ -288,8 +288,8 @@ impl LazyLoader {
         // add-crosspkg-impl-reflection: `impl Trait for Type` pairs back GetInterfaces across
         // packages, whichever path loaded the program.
         self.seed_impls(impl_pairs);
-        let (strings, functions, types) = module.into_registration_parts();
-        let offset = self.strings.append(strings)
+        let (module_data, functions, types) = module.into_registration_parts();
+        let offset = self.strings.append_module(module_data)
             .ok_or_else(|| anyhow::anyhow!("string id space exhausted"))?;
 
         // Decision 6: first-wins on function / type name collisions.
@@ -305,7 +305,7 @@ impl LazyLoader {
         let mut owned = OwnedSyms::default();
         for mut fn_ in functions {
             owned.note(&fn_.name);
-            fn_.remap_string_ids(offset);
+            fn_.set_str_base(offset);
             let name = fn_.name.clone();
             // complete-generic-instantiation D4-fix：合成实例化产物的**第二次到达不是歧义**——
             // 每个用到 `Std.ValueTuple2<Int32,String>` 的包都会各合成一份它的成员，两份是

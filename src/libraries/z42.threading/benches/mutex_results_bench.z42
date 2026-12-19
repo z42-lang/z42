@@ -40,3 +40,36 @@ void mutex_update_result_128(Bencher b) {
         GC.KeepAlive(sum);
     });
 }
+
+[Benchmark]
+void rwlock_read_single_128(Bencher b) {
+    var state = new RwLock<long>(7);
+    b.iter(() => {
+        long sum = 0;
+        for (int i = 0; i < 128; i = i + 1) {
+            sum = sum + state.Read<long>((long value) => value);
+        }
+        GC.KeepAlive(sum);
+    });
+}
+
+[Benchmark]
+void rwlock_read_concurrent_4x256(Bencher b) {
+    var state = new RwLock<long>(7);
+    b.iter(() => {
+        using var scope = Task.Scope();
+        int w = 0;
+        while (w < 4) {
+            scope.Spawn(() => {
+                long sum = 0;
+                int i = 0;
+                while (i < 256) {
+                    sum = sum + state.Read<long>((long value) => value);
+                    i = i + 1;
+                }
+                GC.KeepAlive(sum);
+            });
+            w = w + 1;
+        }
+    });
+}

@@ -149,6 +149,7 @@ pub(crate) unsafe extern "C" fn jit_to_str(
         if st == ComponentStatus::OK && fn_id != rt.services.layout.unresolved_token {
             if let Some(entry) = rt.resolve_fn_by_id(ctx, fn_id as usize) {
                 let outcome = JitFrame::with_values(
+                    || unsafe { rt.services.reg_slab(ctx) },
                     entry.max_reg,
                     &[val],
                     0,

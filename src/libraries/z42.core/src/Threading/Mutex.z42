@@ -1,26 +1,28 @@
 namespace Std.Threading;
 
-
-/// 锁包着数据的互斥原语：被保护的值放在 Mutex<T> 内部，经 Lock / Read / Update 回调访问。
+/// 锁包着数据的自适应互斥原语：被保护的值放在 `Mutex<T>` 内部，经 `Lock` / `Read` / `Update` 回调访问。
 ///
-/// 用于保护内存共享状态的短临界区；
-/// 不可重入，同线程/同任务重入抛 LockRecursionException。跨挂起点串行门控请使用 `Semaphore(1, 1)`。
+/// 无争用时零阻塞直过；争用时若运行在可挂起的异步任务内则挂起任务而不阻塞载体工作线程，
+/// 若运行在普通 OS 线程、阻塞池或构造器等禁止挂起边界内则短暂自旋后停放 OS 线程。
+/// 不可重入，同线程/同任务重入抛 `LockRecursionException`。跨挂起点串行门控请使用 `Semaphore(1, 1)`。
 public class Mutex<T> {
     private object _mon;
     // 值存在普通字段 _value 里（对 GC 可见）；运行时只提供锁（Monitor），不存值。
     private T _value;
 
-    /// 用 initial 作为初始被保护值。
+    /// 用 `initial` 作为初始被保护值。
     public Mutex(T initial) {
         this._mon = Monitor.New();
         this._value = initial;
     }
 
-    /// 取锁 → 用当前值调用 body → 把返回值写回 → 放锁。
+    /// 取锁 → 用当前值调用 `body` → 把返回值写回 → 放锁。
     ///
-    /// 整段对其他线程/任务的 Lock / Read / Update 互斥；body 抛异常时值不变且照常放锁。
+    /// 整段对其他线程/任务的 `Lock` / `Read` / `Update` 互斥；`body` 抛异常时值不变且照常放锁。
     public void Lock(Func<T, T> body) {
-        Monitor.Enter(this._mon);
+        if (!Monitor.TryEnterOrPark(this._mon)) {
+            Monitor.EnterAsyncShielded(this._mon);
+        }
         try {
             this._value = body(this._value);
         } finally {
@@ -28,7 +30,7 @@ public class Mutex<T> {
         }
     }
 
-    /// 非阻塞尝试取锁并执行 body；锁被占用时立刻返回 false 且不调用 body。
+    /// 非阻塞尝试取锁并执行 `body`；锁被占用时立刻返回 `false` 且不调用 `body`。
     public bool TryLock(Func<T, T> body) {
         if (!Monitor.TryEnter(this._mon)) {
             return false;
@@ -41,11 +43,13 @@ public class Mutex<T> {
         return true;
     }
 
-    /// 在排他锁内读取当前值并返回 body 的结果，不替换被保护的值。
+    /// 在排他锁内读取当前值并返回 `body` 的结果，不替换被保护的值。
     ///
-    /// 引用类型的内部修改不会被限制；body 抛异常时仍释放锁并传播原异常。
+    /// 引用类型的内部修改不会被限制；`body` 抛异常时仍释放锁并传播原异常。
     public TResult Read<TResult>(Func<T, TResult> body) {
-        Monitor.Enter(this._mon);
+        if (!Monitor.TryEnterOrPark(this._mon)) {
+            Monitor.EnterAsyncShielded(this._mon);
+        }
         try {
             return body(this._value);
         } finally {
@@ -53,12 +57,42 @@ public class Mutex<T> {
         }
     }
 
+    /// 非阻塞尝试在排他锁内读取当前值；锁被占用时立刻返回 `false` 且不调用 `body`。
+    public bool TryRead(Action<T> body) {
+        if (!Monitor.TryEnter(this._mon)) {
+            return false;
+        }
+        try {
+            body(this._value);
+        } finally {
+            Monitor.ExitUnchanged(this._mon);
+        }
+        return true;
+    }
+
+    /// 非阻塞尝试在排他锁内计算读取结果并写入 `result`；锁被占用时返回 `false`。
+    public bool TryRead<TResult>(Func<T, TResult> body, ref TResult result) {
+        if (!Monitor.TryEnter(this._mon)) {
+            return false;
+        }
+        TResult computed = default(TResult);
+        try {
+            computed = body(this._value);
+        } finally {
+            Monitor.ExitUnchanged(this._mon);
+        }
+        result = computed;
+        return true;
+    }
+
     /// 在排他锁内更新状态并返回独立结果。
     ///
-    /// body 返回二元组 (新状态, 结果)，将 Item1 写回并返回 Item2。
-    /// body 抛异常时不执行字段写回，释放锁并传播原异常；已发生的引用对象内部修改不回滚。
+    /// `body` 返回二元组 `(新状态, 结果)`，将 `Item1` 写回并返回 `Item2`。
+    /// `body` 抛异常时不执行字段写回，释放锁并传播原异常；已发生的引用对象内部修改不回滚。
     public TResult Update<TResult>(Func<T, (T, TResult)> body) {
-        Monitor.Enter(this._mon);
+        if (!Monitor.TryEnterOrPark(this._mon)) {
+            Monitor.EnterAsyncShielded(this._mon);
+        }
         try {
             (next, result) = body(this._value);
             this._value = next;
@@ -66,5 +100,22 @@ public class Mutex<T> {
         } finally {
             Monitor.ExitOne(this._mon);
         }
+    }
+
+    /// 非阻塞尝试在排他锁内更新状态并将独立结果写入 `result`；锁被占用时返回 `false`。
+    public bool TryUpdate<TResult>(Func<T, (T, TResult)> body, ref TResult result) {
+        if (!Monitor.TryEnter(this._mon)) {
+            return false;
+        }
+        TResult computed = default(TResult);
+        try {
+            (next, outVal) = body(this._value);
+            this._value = next;
+            computed = outVal;
+        } finally {
+            Monitor.ExitOne(this._mon);
+        }
+        result = computed;
+        return true;
     }
 }

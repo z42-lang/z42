@@ -1,8 +1,48 @@
 namespace Std.Threading;
 
+using Std.Collections;
 
-/// `Channel<T>` 的枚举器，支持直接 `foreach (var x in ch)` 持续消费直至关闭且排空。
-public sealed class ChannelEnumerator<T> {
+/// 通道只读消费端契约，支持单条接收、非阻塞批量拉取与 `foreach` 枚举。
+public interface IChannelReader<T> : IEnumerable<T> {
+    /// 当前队列中已入队、尚未取出的元素个数（瞬时快照）。
+    int Count();
+
+    /// 通道是否已关闭（瞬时快照）。
+    bool IsClosed();
+
+    /// 等待直到有值可取；通道已关闭且排空时抛 `ChannelDisconnectedException`。
+    T Recv();
+
+    /// 非阻塞尝试接收单个元素；取到写入 `value` 并返回 `true`，否则返回 `false`。
+    bool TryRecv(ref T value);
+
+    /// 非阻塞批量接收至多 `maxCount` 个已就绪元素写入 `destination[offset..]`，返回实际取出的个数。
+    int TryRecvBatch(T[] destination, int offset, int maxCount);
+
+    /// 非阻塞排空至多 `maxCount` 个已就绪元素追加至 `destination`，返回实际取出的个数。
+    int Drain(List<T> destination, int maxCount = 2147483647);
+}
+
+/// 通道只写生产端契约，支持阻塞/挂起发送、非阻塞尝试发送与幂等关闭。
+public interface IChannelWriter<T> {
+    /// 通道容量配置：`-1` 表示无界，`0` 表示会合，`> 0` 表示有界容量上限。
+    int Capacity();
+
+    /// 通道是否已关闭（瞬时快照）。
+    bool IsClosed();
+
+    /// 按容量形态发送 `v`；通道已关闭或等待期间被关闭抛 `ChannelDisconnectedException`。
+    void Send(T v);
+
+    /// 非阻塞尝试发送；有界已满、已关闭或会合无等待接收者时返回 `false`。
+    bool TrySend(T v);
+
+    /// 幂等关闭通道，唤醒所有等待中的发送者与接收者。
+    void Close();
+}
+
+/// `Channel<T>` 的枚举器，实现 `IEnumerator<T>`，支持直接 `foreach (var x in ch)` 持续消费直至关闭且排空。
+public sealed class ChannelEnumerator<T> : IEnumerator<T> {
     private readonly Channel<T> _ch;
     private T _current;
 
@@ -11,7 +51,7 @@ public sealed class ChannelEnumerator<T> {
         this._current = default(T);
     }
 
-    /// 推进到通道中的下一项；通道关闭且排空时返回 false。
+    /// 推进到通道中的下一项；通道关闭且排空时返回 `false`。
     public bool MoveNext() {
         (ok, val) = this._ch._recvOrClosed();
         if (ok) {
@@ -24,12 +64,17 @@ public sealed class ChannelEnumerator<T> {
 
     /// 最近一次 `MoveNext()` 读到的元素值。
     public T Current => this._current;
+
+    /// 清除当前元素引用。
+    public void Dispose() {
+        this._current = default(T);
+    }
 }
 
 /// 多生产者 / 多消费者 FIFO 通道。三种容量形态（无界 / 有界 / 会合）由构造器决定，之后不能改。
 ///
-/// 无争用时零分配直过，空/满等待时挂起当前任务而不阻塞载体线程；支持直接 `foreach` 消费。
-public class Channel<T> {
+/// 无争用时零分配直过；空/满等待时在异步任务内挂起任务、在普通线程内停放线程；支持 `Reader`/`Writer` 视图、批量拉取与 `IEnumerable<T>`。
+public class Channel<T> : IChannelReader<T>, IChannelWriter<T>, IEnumerable<T> {
     private object _mon;
     private T[] _buf;          // 环形缓冲；存活项是 _buf[(_head + i) % _buf.Length]，i < _count
     private int _head;
@@ -48,9 +93,9 @@ public class Channel<T> {
 
     /// 有界构造器。
     ///
-    /// capacity > 0 有界（Send 在队列满时挂起直到腾出位置）；capacity == 0 会合
-    /// （每个 Send 挂起直到这个值被另一个任务或线程取走）。
-    /// @throws ArgumentException capacity < 0 时。
+    /// `capacity > 0` 有界（`Send` 在队列满时等待直到腾出位置）；`capacity == 0` 会合
+    /// （每个 `Send` 等待直到这个值被另一个任务或线程取走）。
+    /// @throws ArgumentException `capacity < 0` 时。
     public Channel(int capacity) {
         if (capacity < 0) {
             throw new ArgumentException("Channel: capacity must be >= 0, got " + capacity.ToString());
@@ -73,9 +118,15 @@ public class Channel<T> {
         this._sendSelectPending = false;
     }
 
+    /// 只读消费端视图（零分配返回自身接口引用）。
+    public IChannelReader<T> Reader => this;
+
+    /// 只写生产端视图（零分配返回自身接口引用）。
+    public IChannelWriter<T> Writer => this;
+
     /// 当前队列中已入队、尚未取出的元素个数（瞬时快照）。
     public int Count() {
-        Monitor.Enter(this._mon);
+        Monitor.EnterAdaptive(this._mon);
         try {
             return this._count;
         } finally {
@@ -85,7 +136,7 @@ public class Channel<T> {
 
     /// 通道是否已调用 `Close()` 关闭（瞬时快照）。
     public bool IsClosed() {
-        Monitor.Enter(this._mon);
+        Monitor.EnterAdaptive(this._mon);
         try {
             return this._closed;
         } finally {
@@ -98,12 +149,12 @@ public class Channel<T> {
         return this._cap;
     }
 
-    /// 返回枚举器，供 `foreach (var v in ch)` 持续消费直至关闭且排空。
+    /// 返回枚举器，供 `foreach (var v in ch)` 与 `IEnumerable<T>` 持续消费直至关闭且排空。
     public ChannelEnumerator<T> GetEnumerator() {
         return new ChannelEnumerator<T>(this);
     }
 
-    /// 按容量形态发送 v；通道已关闭或等待期间被关闭抛 ChannelDisconnectedException。
+    /// 按容量形态发送 `v`；通道已关闭或等待期间被关闭抛 `ChannelDisconnectedException`。
     /// @throws ChannelDisconnectedException 通道已关闭或等待期间被关闭时。
     public void Send(T v) {
         Monitor.EnterAsync(this._mon);
@@ -131,7 +182,6 @@ public class Channel<T> {
                         Monitor.WaitAsync(this._mon, -1, true);
                     }
                 } finally {
-                    // WaitAsync 已在取消屏蔽下重新持锁。仅撤回尚未被接收的本次交接。
                     if (this._taken < mine) {
                         this._dequeue();
                         signaled = false;
@@ -145,7 +195,7 @@ public class Channel<T> {
         }
     }
 
-    /// 等待直到有值可取；通道已关闭且队列已空时抛 ChannelDisconnectedException。
+    /// 等待直到有值可取；通道已关闭且队列已空时抛 `ChannelDisconnectedException`。
     /// @throws ChannelDisconnectedException 通道已关闭且队列已空时。
     public T Recv() {
         (ok, v) = this._recvOrClosed();
@@ -155,27 +205,27 @@ public class Channel<T> {
         return v;
     }
 
-    // 会合时，等待确认的发送者可能排在等待空位者之后。
-    private void _exitAfterReceive(bool got) {
-        if (!got) { Monitor.ExitUnchanged(this._mon); }
-        else if (this._cap == 0) { Monitor.Exit(this._mon); }
+    // 会合或批量取出多项时广播唤醒所有潜在发送者，单项取出仅唤醒单一发送者。
+    private void _exitAfterReceiveCount(int takenCount) {
+        if (takenCount <= 0) { Monitor.ExitUnchanged(this._mon); }
+        else if (this._cap == 0 || takenCount > 1) { Monitor.Exit(this._mon); }
         else { Monitor.ExitSender(this._mon); }
     }
 
     internal (bool, T) _recvOrClosed() {
         T value = default(T);
-        bool got = false;
+        int taken = 0;
         Monitor.EnterAsync(this._mon);
         try {
             if (this._count == 0 && !this._closed) { this._waitForValue(); }
             if (this._count > 0) {
                 value = this._dequeue();
-                got = true;
+                taken = 1;
             }
         } finally {
-            this._exitAfterReceive(got);
+            this._exitAfterReceiveCount(taken);
         }
-        return (got, value);
+        return (taken > 0, value);
     }
 
     // 持锁且队列为空。只有会合发送方需要知道有多少接收者正在等待。
@@ -183,7 +233,6 @@ public class Channel<T> {
         bool rendezvous = this._cap == 0;
         if (rendezvous) { this._recvWaiting++; }
         try {
-            // 在释放锁前通知已完成复查的会合发送分支，避免错过本次等待。
             if (this._sendSelectPending) {
                 this._sendSelectPending = false;
                 Monitor.PulseAll(this._mon);
@@ -196,24 +245,78 @@ public class Channel<T> {
         }
     }
 
-    /// 非阻塞零分配尝试接收：取到值写入 `value` 并返回 true，空或已关闭且空时返回 false。
+    /// 非阻塞零分配尝试接收：取到值写入 `value` 并返回 `true`，空或已关闭且空时返回 `false`。
     public bool TryRecv(ref T value) {
         T got = default(T);
-        bool ok = false;
+        int taken = 0;
         Monitor.Enter(this._mon);
         try {
             if (this._count > 0) {
                 got = this._dequeue();
-                ok = true;
+                taken = 1;
             }
         } finally {
-            this._exitAfterReceive(ok);
+            this._exitAfterReceiveCount(taken);
         }
         value = got;
-        return ok;
+        return taken > 0;
     }
 
-    /// 幂等关闭通道，不可撤销。已入队的值仍可取完；广播唤醒所有阻塞中的 Recv 和 Send。
+    /// 非阻塞批量接收至多 `maxCount` 个已就绪元素写入 `destination[offset..]`，返回实际取出的个数。
+    /// @throws ArgumentNullException `destination` 为 `null` 时。
+    /// @throws ArgumentOutOfRangeException `offset` 或 `maxCount` 越界时。
+    public int TryRecvBatch(T[] destination, int offset, int maxCount) {
+        if (destination == null) {
+            throw new ArgumentNullException("destination");
+        }
+        if (offset < 0 || maxCount < 0 || offset > destination.Length - maxCount) {
+            throw new ArgumentOutOfRangeException("offset/maxCount");
+        }
+        if (maxCount == 0) {
+            return 0;
+        }
+        int taken = 0;
+        Monitor.Enter(this._mon);
+        try {
+            int n = this._count < maxCount ? this._count : maxCount;
+            while (taken < n) {
+                destination[offset + taken] = this._dequeue();
+                taken = taken + 1;
+            }
+        } finally {
+            this._exitAfterReceiveCount(taken);
+        }
+        return taken;
+    }
+
+    /// 非阻塞排空至多 `maxCount` 个已就绪元素并追加到 `destination`，返回实际取出的个数。
+    /// @throws ArgumentNullException `destination` 为 `null` 时。
+    /// @throws ArgumentOutOfRangeException `maxCount < 0` 时。
+    public int Drain(List<T> destination, int maxCount = 2147483647) {
+        if (destination == null) {
+            throw new ArgumentNullException("destination");
+        }
+        if (maxCount < 0) {
+            throw new ArgumentOutOfRangeException("maxCount");
+        }
+        if (maxCount == 0) {
+            return 0;
+        }
+        int taken = 0;
+        Monitor.Enter(this._mon);
+        try {
+            int n = this._count < maxCount ? this._count : maxCount;
+            while (taken < n) {
+                destination.Add(this._dequeue());
+                taken = taken + 1;
+            }
+        } finally {
+            this._exitAfterReceiveCount(taken);
+        }
+        return taken;
+    }
+
+    /// 幂等关闭通道，不可撤销。已入队的值仍可取完；广播唤醒所有等待中的 `Recv` 和 `Send`。
     public void Close() {
         Monitor.Enter(this._mon);
         try {
@@ -223,7 +326,7 @@ public class Channel<T> {
         }
     }
 
-    /// 不阻塞发送，不抛异常。有界满或通道已关闭返回 false；会合通道仅在已有接收者等待时返回 true。
+    /// 不阻塞发送，不抛异常。有界满或通道已关闭返回 `false`；会合通道仅在已有接收者等待时返回 `true`。
     public bool TrySend(T v) {
         return this.TrySelectSend(v, null);
     }
@@ -234,7 +337,6 @@ public class Channel<T> {
         try {
             if (!this._closed && !this._isFull()) {
                 if (this._cap == 0) {
-                    // 复查时排除本轮选择器自己的全部接收分支。
                     if (this._recvWaiting == 0 || (waiting != null
                             && this._recvWaiting <= waiting.Receivers)) {
                         if (waiting != null) { this._sendSelectPending = true; }
@@ -283,7 +385,7 @@ public class Channel<T> {
                 code = 2;
             }
         } finally {
-            this._exitAfterReceive(code == 1);
+            this._exitAfterReceiveCount(code == 1 ? 1 : 0);
         }
         value = got;
         return code;
@@ -296,7 +398,6 @@ public class Channel<T> {
         return this._count >= this._buf.Length;
     }
 
-    // 入队 v（无界缓冲满时扩容）。返回其 1-based 序号。
     private long _enqueue(T v) {
         if (this._count == this._buf.Length) {
             this._grow();
@@ -310,7 +411,6 @@ public class Channel<T> {
 
     private T _dequeue() {
         T v = this._buf[this._head];
-        // 清空该槽位，避免已出队的值被缓冲继续持有。
         this._buf[this._head] = default(T);
         this._head = (this._head + 1) % this._buf.Length;
         this._count = this._count - 1;
@@ -320,7 +420,6 @@ public class Channel<T> {
 
     private void _grow() {
         T[] bigger = new T[this._buf.Length * 2];
-        // 仅满缓冲区扩容。先复制队首到末尾，回绕时再复制开头的 _head 项。
         int first = this._buf.Length - this._head;
         Array.CopyRange(this._buf, this._head, bigger, 0, first);
         if (this._head > 0) {

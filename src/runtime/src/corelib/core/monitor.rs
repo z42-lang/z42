@@ -197,6 +197,43 @@ impl Monitor {
         }))
     }
 
+    /// Single-call adaptive acquire: uncontended fast-path returns `true` immediately;
+    /// contended on an OS thread or inside a non-suspendable boundary spins and parks (`true`);
+    /// contended inside a suspendable async task returns `false` so z42 suspends via `EnterAsync`.
+    pub(crate) fn begin_enter_or_park_if_nonsuspend(
+        self: &Arc<Self>,
+        ctx: &VmContext,
+    ) -> Result<Blocking<bool>, BuiltinError> {
+        use crate::object::Acquired;
+        let me = owner_of(ctx);
+        match self.acquire(me) {
+            Acquired::Taken => return Ok(Blocking::ready(true)),
+            Acquired::HeldByCaller => return Err(recursion()),
+            Acquired::HeldByAnother => {}
+        }
+        if ctx.exec().can_suspend_as_task() {
+            return Ok(Blocking::ready(false));
+        }
+        let probe = ContentionProbe::begin(ctx);
+        for i in 0..SPIN_ROUNDS {
+            if i < SPIN_BUSY_ROUNDS {
+                std::hint::spin_loop();
+            } else {
+                std::thread::yield_now();
+            }
+            if self.acquire(me) == Acquired::Taken {
+                probe.end();
+                return Ok(Blocking::ready(true));
+            }
+        }
+        let m = Arc::clone(self);
+        Ok(Blocking::new(move || {
+            m.park_until_held(me);
+            probe.end();
+            Ok(true)
+        }))
+    }
+
     /// 阻塞直到持有（同线程重入 → `LockRecursionException`）。Rust 侧直接用（测试）；
     /// builtin 走 [`Monitor::begin_enter`]。
     #[cfg(test)]
@@ -418,6 +455,23 @@ pub(crate) mod typed {
     #[builtin(name = "__monitor_signal_epoch")]
     pub(crate) fn monitor_signal_epoch(monitor: &Value) -> Result<i64, BuiltinError> {
         Ok(monitor_ref(monitor)?.signal_epoch() as i64)
+    }
+
+    /// True iff the calling frame is executing inside an async task on the scheduler with no
+    /// enclosing non-suspendable boundary, allowing contended locks to suspend rather than park.
+    #[builtin(name = "__monitor_can_suspend")]
+    pub(crate) fn monitor_can_suspend(ctx: &VmContext) -> bool {
+        ctx.exec().can_suspend_as_task()
+    }
+
+    /// Acquire immediately if uncontended (`true`), or spin/park if non-suspendable (`true`),
+    /// returning `false` only when contended inside a suspendable async task.
+    #[builtin(name = "__monitor_try_enter_or_park")]
+    pub(crate) fn monitor_try_enter_or_park(
+        ctx: &VmContext,
+        monitor: &Value,
+    ) -> Result<Blocking<bool>, BuiltinError> {
+        monitor_ref(monitor)?.begin_enter_or_park_if_nonsuspend(ctx)
     }
 }
 

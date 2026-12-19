@@ -35,6 +35,7 @@
 //! `gc` is a `OnceLock` (Release on set, Acquire on read), so a reader that sees the
 //! handle sees the string's bytes.
 
+use std::ptr::NonNull;
 use std::sync::{Arc, OnceLock};
 
 use parking_lot::Mutex;
@@ -42,19 +43,33 @@ use parking_lot::Mutex;
 use crate::metadata::Module;
 use crate::metadata::ids::seg_vec::SegVec;
 use crate::object::Str;
+use crate::zpkg::image::ModuleData;
 
 /// One string id.
 struct StrSlot {
-    /// The literal's text. `None` for entry-module ids (the text is in
-    /// `StrTable.entry.string_pool`) and for reserved ids.
-    text: Option<Box<str>>,
+    /// Non-owning UTF-8 slice into a pool kept alive by `StrTable::retained_modules` or
+    /// `StrTable::owned_pools`. `None` for entry-module ids (read from `StrTable::entry`)
+    /// and for reserved ids.
+    text_ptr: Option<NonNull<u8>>,
+    text_len: usize,
     /// The interned GC string, set by the first execution.
     gc: OnceLock<Str>,
 }
 
+// SAFETY: `text_ptr` points to immutable UTF-8 bytes owned by `StrTable::retained_modules` or
+// `StrTable::owned_pools`, which outlive `StrTable::slots` (declared after `slots`).
+unsafe impl Send for StrSlot {}
+unsafe impl Sync for StrSlot {}
+
 impl StrSlot {
-    fn new(text: Option<Box<str>>) -> Self {
-        Self { text, gc: OnceLock::new() }
+    fn entry_or_reserved() -> Self {
+        Self { text_ptr: None, text_len: 0, gc: OnceLock::new() }
+    }
+
+    fn from_slice(s: &str) -> Self {
+        // SAFETY: Rust string slices always have a non-null pointer (even when empty).
+        let ptr = NonNull::new(s.as_ptr() as *mut u8);
+        Self { text_ptr: ptr, text_len: s.len(), gc: OnceLock::new() }
     }
 }
 
@@ -65,6 +80,13 @@ pub struct StrTable {
     /// Every interned string, in publication order — the table's GC roots. Also the
     /// lock under which a slot's `gc` is decided.
     roots: Mutex<Vec<Str>>,
+    /// Shared package images whose `string_pool` slices are borrowed by `slots`.
+    /// Declared after `slots` so `slots` drops first.
+    retained_modules: Mutex<Vec<Arc<ModuleData>>>,
+    /// Owned string pools appended via [`Self::append`] (tests / detached pools).
+    /// Declared after `slots` so `slots` drops first.
+    #[cfg(test)]
+    owned_pools: Mutex<Vec<Box<[String]>>>,
 }
 
 impl StrTable {
@@ -72,10 +94,17 @@ impl StrTable {
     pub(crate) fn new(entry: Option<Arc<Module>>) -> Self {
         let slots = SegVec::new();
         if let Some(m) = &entry {
-            let first = slots.extend_with(m.string_pool.len(), |_| StrSlot::new(None));
+            let first = slots.extend_with(m.string_pool.len(), |_| StrSlot::entry_or_reserved());
             assert_eq!(first, Some(0), "StrTable: entry module exceeds the string id space");
         }
-        Self { slots, entry, roots: Mutex::new(Vec::new()) }
+        Self {
+            slots,
+            entry,
+            roots: Mutex::new(Vec::new()),
+            retained_modules: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            owned_pools: Mutex::new(Vec::new()),
+        }
     }
 
     /// Is `module` this table's entry module (ids `0..n` are its pool indices)?
@@ -97,22 +126,53 @@ impl StrTable {
     }
 
     /// Grow the id space to at least `n` with empty slots (see the module doc). Called
-    /// when a loader is attached — never concurrently with [`Self::append`], which runs
+    /// when a loader is attached — never concurrently with [`Self::append_module`], which runs
     /// under the same loader's write lock.
     pub(crate) fn reserve(&self, n: usize) {
         let len = self.slots.len();
         if n > len {
-            let first = self.slots.extend_with(n - len, |_| StrSlot::new(None));
+            let first = self.slots.extend_with(n - len, |_| StrSlot::entry_or_reserved());
             debug_assert_eq!(first, Some(len), "StrTable::reserve raced an append");
         }
     }
 
-    /// Append a package's string pool; returns the id of its first entry (the offset
-    /// its `ConstStr` operands are shifted by). `None` when the id space is full.
+    /// Append a shared package's string pool without cloning any `String`. Returns the id of
+    /// its first entry (the `str_base` offset for the package's functions).
+    pub(crate) fn append_module(&self, data: Arc<ModuleData>) -> Option<u32> {
+        let count = data.string_pool.len();
+        if count == 0 {
+            return u32::try_from(self.slots.len()).ok();
+        }
+        let mut retained = self.retained_modules.lock();
+        retained.push(data);
+        let pool = &retained.last()?.string_pool;
+        let mut iter = pool.iter();
+        let first = self.slots.extend_with(count, |_| {
+            match iter.next() {
+                Some(s) => StrSlot::from_slice(s.as_str()),
+                None => StrSlot::entry_or_reserved(),
+            }
+        })?;
+        u32::try_from(first).ok()
+    }
+
+    /// Append an owned string pool; returns the id of its first entry. `None` when the id
+    /// space is full.
+    #[cfg(test)]
     pub(crate) fn append(&self, pool: Vec<String>) -> Option<u32> {
-        let mut texts = pool.into_iter();
-        let first = self.slots.extend_with(texts.len(), |_| {
-            StrSlot::new(texts.next().map(String::into_boxed_str))
+        let count = pool.len();
+        if count == 0 {
+            return u32::try_from(self.slots.len()).ok();
+        }
+        let mut owned = self.owned_pools.lock();
+        owned.push(pool.into_boxed_slice());
+        let slice = owned.last()?;
+        let mut iter = slice.iter();
+        let first = self.slots.extend_with(count, |_| {
+            match iter.next() {
+                Some(s) => StrSlot::from_slice(s.as_str()),
+                None => StrSlot::entry_or_reserved(),
+            }
         })?;
         u32::try_from(first).ok()
     }
@@ -124,8 +184,13 @@ impl StrTable {
     }
 
     fn text_of<'a>(&'a self, id: u32, slot: &'a StrSlot) -> Option<&'a str> {
-        match &slot.text {
-            Some(t) => Some(t),
+        match slot.text_ptr {
+            Some(ptr) => {
+                // SAFETY: `ptr` / `text_len` came from an immutable `str` inside a pool kept
+                // alive for the full lifetime of `self`.
+                let bytes = unsafe { std::slice::from_raw_parts(ptr.as_ptr(), slot.text_len) };
+                Some(unsafe { std::str::from_utf8_unchecked(bytes) })
+            }
             None => self.entry.as_ref()?.string_pool.get(id as usize).map(String::as_str),
         }
     }

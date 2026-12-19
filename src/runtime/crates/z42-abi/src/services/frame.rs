@@ -136,9 +136,16 @@ pub struct FrameService {
         regs_len: usize,
         mta: AbiOpaqueSpan,
     ) -> ComponentStatus,
+    /// Push or initialize a contiguous per-thread register-slab chunk with at least `min_slots`
+    /// slots. Returns `0` when the base chunk was initialized (kept hot across top-level calls;
+    /// caller must NOT call `pop_reg_slab_chunk`), `1` when an overflow chunk was stacked above
+    /// an active chunk (caller MUST call `pop_reg_slab_chunk` on exit), or `2` on invalid thread.
+    pub push_reg_slab_chunk: unsafe extern "C" fn(thread: ThreadHandle, min_slots: usize) -> u8,
+    /// Restore the previous register-slab chunk stacked by `push_reg_slab_chunk` (return code `1`).
+    pub pop_reg_slab_chunk: unsafe extern "C" fn(thread: ThreadHandle),
 }
 unsafe impl ComponentInterface for FrameService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.frame.v1");
-    const VERSION: u32 = 4;
+    const VERSION: u32 = 5;
 }
 

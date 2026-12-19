@@ -137,7 +137,7 @@ fn fold_probes_in_function(
         for ii in 0..n {
             match &module.functions[fi].blocks[bi].instructions[ii] {
                 Instruction::ConstStr { dst, idx } => {
-                    const_str.insert(u32::from(*dst), *idx);
+                    const_str.insert(u32::from(*dst), module.functions[fi].resolve_str_id(*idx));
                 }
                 Instruction::Builtin(b) if b.name == SYM_AVAILABLE => {
                     let dst = b.dst;

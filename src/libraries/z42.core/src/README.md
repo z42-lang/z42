@@ -23,7 +23,7 @@ z42 隐式 prelude 的源码。VM 启动时无条件加载；用户项目**不�
 | `Runtime/` | `AppProperties` / `RuntimeConfig`（只读配置面）/ `AssemblyLoadContext`（反射投影）/ `ModuleLoader`（把 zpkg 并入当前 VM 可执行 + 按 FQN 调用 / 实例化；组件注入的唯一入口）/ `ModuleSearch`；顶层 `Runtime.z42` 为 `Std.Runtime` 动态加载入口（`LoadZpkg` / `CallStatic`） |
 | `Time/` | `DateTime` / `DateTimeOffset` / `TimeSpan` / `Stopwatch` / `TimeZone` |
 | `IO/` | 控制台 / 文件 / 目录 / 路径 / 环境 / 进程的 native 语义层（`Console` / `File` / `Directory` / `Path` / `Environment` / `FileStreamNative` / `ProcessNative`）；文件整读写与 stdin 读取在任务内自动非阻塞卸载 |
-| `Threading/` | 核心并发与同步原语（namespace `Std.Threading`）：`Task` / `Task<T>` / `TaskScope` / `TaskPromise<T>` / `TaskLocal<T>` / `Cancellation*` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Selector` / `Thread`。原生方法直接声明在所属类型中，共享监视器由内部 `Monitor` 实现 |
+| `Threading/` | 核心并发与同步原语（namespace `Std.Threading`）：`Task` / `Task<T>` / `TaskScope` / `TaskPromise<T>` / `TaskLocal<T>` / `Cancellation*` / `Channel<T>`（含 `IChannelReader<T>` / `IChannelWriter<T>`） / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*`（含 `AtomicReference<T>` 与 `MemoryOrder`） / `Interlocked` / `Selector` / `Thread` / `ThreadLocal<T>`。原生方法直接声明在所属类型中，共享监视器由内部 `Monitor` 实现 |
 | `Native/` | 网络（TCP / UDP / TLS / DNS）对外 native 语义层（供 `z42.net` 包装） |
 | `GC/` | GC 控制 + 句柄类型（见 [GC/README.md](GC/README.md)；机制 `docs/internals/src/runtime/gc-handle.md`） |
 | `Convert.z42` / `Math.z42` | 类型转换；`Std.Math`（libm 原语 `__math_*` 唯一声明点 + 纯脚本派生 + 常量） |
@@ -31,7 +31,7 @@ z42 隐式 prelude 的源码。VM 启动时无条件加载；用户项目**不�
 | `Platform.z42` / `OperatingSystem.z42` | OS / 架构标识（`Platform` / `OSKind` / `ArchKind`）；进程与机器信息 |
 | `Assert.z42` / `Failure.z42` | 全仓唯一断言 API；`TestFailure` / `SkipSignal` |
 | `Disposable.z42` | `IDisposable` 通用实现 + `Disposable.From(Action)` |
-| `Guid.z42` / `Lazy.z42` / `Version.z42` / `ValueTuple.z42` | `Guid`（v4）/ `Lazy<T>` / `Version` / `ValueTuple<…>`（元组类型的运行时载体） |
+| `Guid.z42` / `Lazy.z42` / `Version.z42` / `ValueTuple.z42` | `Guid`（v4）/ `Lazy<T>`（默认线程安全的延迟一次性初始化）/ `Version` / `ValueTuple<…>`（元组类型的运行时载体） |
 
 ## 设计原则
 

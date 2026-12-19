@@ -82,6 +82,25 @@ impl ServiceBundle {
         };
         !slot.load(Ordering::Relaxed).is_null()
     }
+
+    #[inline(always)]
+    pub(crate) unsafe fn reg_slab(&self, thread: ThreadHandle) -> Option<frame::RegSlabAccess> {
+        if thread.is_null() || self.layout.vm_reg_slab_offset < 0 {
+            return None;
+        }
+        Some(frame::RegSlabAccess {
+            slab_ptr: unsafe {
+                thread
+                    .cast::<u8>()
+                    .offset(self.layout.vm_reg_slab_offset as isize)
+                    .cast::<z42_abi::services::AbiRegBuffer>()
+                    .cast_mut()
+            },
+            thread,
+            push_chunk: self.frame.push_reg_slab_chunk,
+            pop_chunk: self.frame.pop_reg_slab_chunk,
+        })
+    }
 }
 
 #[repr(transparent)]

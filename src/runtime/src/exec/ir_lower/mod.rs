@@ -521,7 +521,10 @@ fn lower_insn(
         };
     }
     Ok(match instr {
-        Instruction::ConstStr { dst, idx } => IrInsn::ConstStr { dst: *dst, idx: *idx },
+        Instruction::ConstStr { dst, idx } => IrInsn::ConstStr {
+            dst: *dst,
+            idx: func.resolve_str_id(*idx),
+        },
         Instruction::ConstI32 { dst, val } => IrInsn::ConstI32 { dst: *dst, val: *val },
         Instruction::ConstI64 { dst, val } => IrInsn::ConstI64 { dst: *dst, val: *val },
         Instruction::ConstF64 { dst, val } => IrInsn::ConstF64 { dst: *dst, val: *val },

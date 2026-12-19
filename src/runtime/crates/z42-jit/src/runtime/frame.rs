@@ -1,7 +1,6 @@
-//! Native JIT frame, compiled entry descriptors, inline/pooled register storage, and `enter_compiled`.
+//! Native JIT frame, compiled entry descriptors, compact inline buffer + per-thread register slab, and `enter_compiled`.
 
 use core::mem::MaybeUninit;
-use std::cell::RefCell;
 use std::sync::atomic::AtomicU32;
 
 use z42_abi::layout::NativeFrame;
@@ -13,6 +12,23 @@ use z42_abi::types::{
 };
 
 use super::state::JitRuntime;
+
+/// Small-to-medium frames (`<= 24` registers = 384 B) stay inline on the Rust stack
+/// with zero slab-cursor traffic and zero `Drop` glue; all frames `> 24` registers bump-allocate
+/// from the thread's contiguous Core-owned `RegSlab` (replacing the former TLS `JIT_REG_POOL`).
+#[cfg(any(not(debug_assertions), test))]
+pub(crate) const INLINE_JIT_REG_CAP: usize = 24;
+#[cfg(all(debug_assertions, not(test)))]
+pub(crate) const INLINE_JIT_REG_CAP: usize = 0;
+
+/// Borrowed handle to the current thread's Core-owned contiguous virtual register slab.
+#[derive(Clone, Copy)]
+pub(crate) struct RegSlabAccess {
+    pub(crate) slab_ptr: *mut AbiRegBuffer,
+    pub(crate) thread: ThreadHandle,
+    pub(crate) push_chunk: unsafe extern "C" fn(ThreadHandle, usize) -> u8,
+    pub(crate) pop_chunk: unsafe extern "C" fn(ThreadHandle),
+}
 
 /// JIT helper return code indicating an async frame captured its continuation and
 /// must unwind out of compiled machine code past managed `catch` handlers.
@@ -28,138 +44,212 @@ pub(crate) type JitFn = unsafe extern "C" fn(frame: *mut NativeFrame, ctx: Threa
 pub(crate) type JitResumeFn =
     unsafe extern "C" fn(frame: *mut NativeFrame, ctx: ThreadHandle, site_idx: i32) -> u8;
 
-// ── Inline & thread-local register storage ──────────────────────────────────
-// Small frames (<= 24 registers in release / crate unit tests) live inline on the Rust
-// stack with zero heap allocation and zero `thread_local!` (`__tls_get_addr@PLT`) pool
-// traffic. Larger frames (and debug non-test builds, to preserve deep-recursion 1 MiB
-// stack headroom) spill to `JIT_REG_POOL`. While active on the call stack, `&frame.native.regs`
-// is enrolled in Core's `VmFrame` so Core's GC scans every live register.
-
-#[cfg(any(not(debug_assertions), test))]
-pub(crate) const INLINE_JIT_REG_CAP: usize = 24;
-#[cfg(all(debug_assertions, not(test)))]
-pub(crate) const INLINE_JIT_REG_CAP: usize = 0;
-
-const MAX_POOLED_REGS: usize = 32;
-const MAX_POOLED_CAP: usize = 1024;
-
-thread_local! {
-    static JIT_REG_POOL: RefCell<Vec<Vec<AbiValue>>> = const { RefCell::new(Vec::new()) };
-}
-
-#[cold]
-#[inline(never)]
-fn acquire_regs_vec(need: usize) -> Vec<AbiValue> {
-    let mut v = JIT_REG_POOL.with(|pool| pool.borrow_mut().pop()).unwrap_or_default();
-    v.clear();
-    if v.capacity() < need {
-        v.reserve(need - v.capacity());
-    }
-    v
-}
-
-#[cold]
-#[inline(never)]
-fn recycle_regs_vec(mut v: Vec<AbiValue>) {
-    if v.capacity() > MAX_POOLED_CAP {
-        return;
-    }
-    v.clear();
-    JIT_REG_POOL.with(|pool| {
-        let mut p = pool.borrow_mut();
-        if p.len() < MAX_POOLED_REGS {
-            p.push(v);
-        }
-    });
-}
-
 // ── JitFrame ────────────────────────────────────────────────────────────────
 
-/// Owned native activation frame wrapping [`NativeFrame`].
-///
-/// Small frames store registers inline in `inline_regs` (zero TLS/heap traffic); larger
-/// frames spill to `heap_regs` (sourced from `JIT_REG_POOL`). [`JitFrame::sync_native_regs`]
-/// pins `native.regs` to the live storage at the frame's execution address before `push_frame`.
-pub(crate) struct JitFrame {
-    pub(crate) native: NativeFrame,
-    inline_len: usize,
-    inline_regs: [MaybeUninit<AbiValue>; INLINE_JIT_REG_CAP],
+/// RAII lease releasing a thread `RegSlab` window (or standalone fallback `Vec`) on drop.
+struct SlabGuard {
+    slab_ptr: *mut AbiRegBuffer,
+    slab_start: usize,
+    slab_thread: ThreadHandle,
+    pop_chunk: Option<unsafe extern "C" fn(ThreadHandle)>,
+    #[allow(dead_code)]
     heap_regs: Vec<AbiValue>,
 }
 
-impl JitFrame {
+impl Drop for SlabGuard {
     #[inline(always)]
-    fn new_inline_uninit(frame_id: u32, mta: AbiOpaqueSpan) -> Self {
-        Self {
-            native: NativeFrame {
-                regs: AbiRegBuffer::EMPTY,
+    fn drop(&mut self) {
+        if !self.slab_ptr.is_null() {
+            if self.pop_chunk.is_none() {
+                unsafe { (*self.slab_ptr).len = self.slab_start };
+            } else {
+                self.drop_pushed_chunk_cold();
+            }
+        }
+    }
+}
+
+impl SlabGuard {
+    #[cold]
+    #[inline(never)]
+    fn drop_pushed_chunk_cold(&mut self) {
+        if let Some(pop_fn) = self.pop_chunk.take() {
+            unsafe { pop_fn(self.slab_thread) };
+        }
+    }
+
+    #[inline(always)]
+    fn acquire(slab: Option<RegSlabAccess>, len: usize) -> (AbiRegBuffer, Self) {
+        if let Some(s) = slab {
+            let hdr = unsafe { &mut *s.slab_ptr };
+            let start = hdr.len;
+            let end = start.saturating_add(len);
+            if end <= hdr.cap && (!hdr.ptr.is_null() || len == 0) {
+                hdr.len = end;
+                let ptr = if len == 0 {
+                    core::ptr::null_mut()
+                } else {
+                    unsafe { hdr.ptr.add(start) }
+                };
+                return (
+                    AbiRegBuffer {
+                        ptr,
+                        len,
+                        cap: len,
+                    },
+                    Self {
+                        slab_ptr: s.slab_ptr,
+                        slab_start: start,
+                        slab_thread: s.thread,
+                        pop_chunk: None,
+                        heap_regs: Vec::new(),
+                    },
+                );
+            }
+            if let Some(res) = Self::acquire_cold(s, len) {
+                return res;
+            }
+        }
+        Self::alloc_heap_fallback(len)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn acquire_cold(s: RegSlabAccess, len: usize) -> Option<(AbiRegBuffer, Self)> {
+        let rc = unsafe { (s.push_chunk)(s.thread, len) };
+        if rc > 1 {
+            return None;
+        }
+        let hdr = unsafe { &mut *s.slab_ptr };
+        debug_assert!(hdr.cap >= len && !hdr.ptr.is_null());
+        hdr.len = len;
+        Some((
+            AbiRegBuffer {
+                ptr: hdr.ptr,
+                len,
+                cap: len,
+            },
+            Self {
+                slab_ptr: s.slab_ptr,
+                slab_start: 0,
+                slab_thread: s.thread,
+                pop_chunk: if rc == 1 { Some(s.pop_chunk) } else { None },
+                heap_regs: Vec::new(),
+            },
+        ))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn alloc_heap_fallback(len: usize) -> (AbiRegBuffer, Self) {
+        let mut regs = vec![AbiValue::NULL; len];
+        let buf = AbiRegBuffer {
+            ptr: if len == 0 {
+                core::ptr::null_mut()
+            } else {
+                regs.as_mut_ptr()
+            },
+            len: regs.len(),
+            cap: regs.capacity(),
+        };
+        (
+            buf,
+            Self {
+                slab_ptr: core::ptr::null_mut(),
+                slab_start: 0,
+                slab_thread: core::ptr::null(),
+                pop_chunk: None,
+                heap_regs: regs,
+            },
+        )
+    }
+}
+
+/// Native activation-frame constructor namespace.
+///
+/// Small-to-medium frames (`<= INLINE_JIT_REG_CAP` registers) construct a zero-`Drop` stack-local
+/// [`NativeFrame`] with zero slab-cursor traffic, zero `Vec` fields, and zero unwind landing pad.
+/// Wider frames (`> INLINE_JIT_REG_CAP` registers) lazily query the thread's Core-owned contiguous
+/// `RegSlab` (`VmLayout::vm_reg_slab_offset`) and release it via [`SlabGuard`].
+pub(crate) struct JitFrame;
+
+impl JitFrame {
+    /// Construct a native frame in-place from contiguous values and invoke `run`.
+    #[inline(always)]
+    pub(crate) fn with_values<T>(
+        slab_fn: impl FnOnce() -> Option<RegSlabAccess>,
+        max_reg: usize,
+        values: &[AbiValue],
+        frame_id: u32,
+        mta: AbiOpaqueSpan,
+        run: impl FnOnce(&mut NativeFrame) -> T,
+    ) -> T {
+        let len = max_reg + 1;
+        let copy_len = values.len().min(len);
+        if INLINE_JIT_REG_CAP > 0 && len <= INLINE_JIT_REG_CAP {
+            let mut inline_regs = [const { MaybeUninit::<AbiValue>::uninit() }; INLINE_JIT_REG_CAP];
+            for (slot, &val) in inline_regs[..copy_len].iter_mut().zip(values) {
+                slot.write(val);
+            }
+            for slot in &mut inline_regs[copy_len..len] {
+                slot.write(AbiValue::NULL);
+            }
+            let mut native = NativeFrame {
+                regs: AbiRegBuffer {
+                    ptr: inline_regs.as_mut_ptr().cast::<AbiValue>(),
+                    len,
+                    cap: INLINE_JIT_REG_CAP,
+                },
                 ret: AbiValue::NULL,
                 has_ret: 0,
                 _pad: [0; 3],
                 frame_id,
                 method_type_args: mta,
-            },
-            inline_len: 0,
-            inline_regs: [const { MaybeUninit::uninit() }; INLINE_JIT_REG_CAP],
-            heap_regs: Vec::new(),
+            };
+            return run(&mut native);
         }
+        Self::with_values_slab(slab_fn(), len, copy_len, values, frame_id, mta, run)
     }
 
-    /// Pin `native.regs` to this frame's live register storage at its final stack address.
-    #[inline(always)]
-    pub(crate) fn sync_native_regs(&mut self) {
-        if INLINE_JIT_REG_CAP > 0 && self.heap_regs.is_empty() {
-            self.native.regs = AbiRegBuffer {
-                ptr: self.inline_regs.as_mut_ptr().cast::<AbiValue>(),
-                len: self.inline_len,
-                cap: INLINE_JIT_REG_CAP,
-            };
-        } else {
-            self.native.regs = AbiRegBuffer {
-                ptr: self.heap_regs.as_mut_ptr(),
-                len: self.heap_regs.len(),
-                cap: self.heap_regs.capacity(),
-            };
-        }
-    }
-
-    /// Construct a native frame in-place from contiguous values and invoke `run`.
-    #[inline(always)]
-    pub(crate) fn with_values<T>(
-        max_reg: usize,
+    #[inline(never)]
+    fn with_values_slab<T>(
+        slab: Option<RegSlabAccess>,
+        len: usize,
+        copy_len: usize,
         values: &[AbiValue],
         frame_id: u32,
         mta: AbiOpaqueSpan,
-        run: impl FnOnce(&mut Self) -> T,
+        run: impl FnOnce(&mut NativeFrame) -> T,
     ) -> T {
-        let len = max_reg + 1;
-        let copy_len = values.len().min(len);
-        let mut frame = Self::new_inline_uninit(frame_id, mta);
-        if INLINE_JIT_REG_CAP > 0 && len <= INLINE_JIT_REG_CAP {
-            for (slot, &val) in frame.inline_regs[..copy_len].iter_mut().zip(values) {
-                slot.write(val);
+        let (regs, _guard) = SlabGuard::acquire(slab, len);
+        let dst = regs.ptr;
+        unsafe {
+            if copy_len > 0 {
+                core::ptr::copy_nonoverlapping(values.as_ptr(), dst, copy_len);
             }
-            for slot in &mut frame.inline_regs[copy_len..len] {
-                slot.write(AbiValue::NULL);
+            for i in copy_len..len {
+                dst.add(i).write(AbiValue::NULL);
             }
-            frame.inline_len = len;
-        } else {
-            let mut vec = acquire_regs_vec(len);
-            vec.extend_from_slice(&values[..copy_len]);
-            vec.resize(len, AbiValue::NULL);
-            frame.heap_regs = vec;
         }
-        frame.sync_native_regs();
-        run(&mut frame)
+        let mut native = NativeFrame {
+            regs,
+            ret: AbiValue::NULL,
+            has_ret: 0,
+            _pad: [0; 3],
+            frame_id,
+            method_type_args: mta,
+        };
+        run(&mut native)
     }
 
     /// Construct a native frame in-place from an [`AbiCallArgs`] view and invoke `run`.
     #[inline(always)]
     pub(crate) unsafe fn with_prepared<T>(
+        slab_fn: impl FnOnce() -> Option<RegSlabAccess>,
         max_reg: usize,
         args: &AbiCallArgs,
         mta: AbiOpaqueSpan,
-        run: impl FnOnce(&mut Self) -> T,
+        run: impl FnOnce(&mut NativeFrame) -> T,
     ) -> Result<T, String> {
         let len = max_reg + 1;
         let values: &[AbiValue] = if args.values_len == 0 {
@@ -177,12 +267,12 @@ impl JitFrame {
             unsafe { core::slice::from_raw_parts(args.indices_ptr, args.indices_len) }
         };
 
-        let mut frame = Self::new_inline_uninit(0, mta);
         if INLINE_JIT_REG_CAP > 0 && len <= INLINE_JIT_REG_CAP {
+            let mut inline_regs = [const { MaybeUninit::<AbiValue>::uninit() }; INLINE_JIT_REG_CAP];
             let filled = match args.kind {
                 AbiCallArgsKind::Values => {
                     let n = values.len().min(len);
-                    for (slot, &val) in frame.inline_regs[..n].iter_mut().zip(values) {
+                    for (slot, &val) in inline_regs[..n].iter_mut().zip(values) {
                         slot.write(val);
                     }
                     n
@@ -194,7 +284,7 @@ impl JitFrame {
                             return Err(format!("undefined register %{src_reg}"));
                         };
                         if dst_idx < len {
-                            frame.inline_regs[dst_idx].write(val);
+                            inline_regs[dst_idx].write(val);
                             written = dst_idx + 1;
                         }
                     }
@@ -203,7 +293,7 @@ impl JitFrame {
                 AbiCallArgsKind::Receiver => {
                     let mut written = 0usize;
                     if len > 0 {
-                        frame.inline_regs[0].write(args.receiver);
+                        inline_regs[0].write(args.receiver);
                         written = 1;
                     }
                     for (i, &src_reg) in indices.iter().enumerate() {
@@ -212,73 +302,106 @@ impl JitFrame {
                         };
                         let dst_idx = i + 1;
                         if dst_idx < len {
-                            frame.inline_regs[dst_idx].write(val);
+                            inline_regs[dst_idx].write(val);
                             written = dst_idx + 1;
                         }
                     }
                     written
                 }
             };
-            for slot in &mut frame.inline_regs[filled..len] {
+            for slot in &mut inline_regs[filled..len] {
                 slot.write(AbiValue::NULL);
             }
-            frame.inline_len = len;
-        } else {
-            let mut vec = acquire_regs_vec(len);
-            match args.kind {
-                AbiCallArgsKind::Values => {
-                    let n = values.len().min(len);
-                    vec.extend_from_slice(&values[..n]);
-                }
-                AbiCallArgsKind::Registers => {
-                    for (dst_idx, &src_reg) in indices.iter().enumerate() {
-                        let Some(&val) = values.get(src_reg as usize) else {
-                            recycle_regs_vec(vec);
-                            return Err(format!("undefined register %{src_reg}"));
-                        };
-                        if dst_idx < len {
-                            vec.push(val);
-                        }
-                    }
-                }
-                AbiCallArgsKind::Receiver => {
-                    if len > 0 {
-                        vec.push(args.receiver);
-                    }
-                    for (i, &src_reg) in indices.iter().enumerate() {
-                        let Some(&val) = values.get(src_reg as usize) else {
-                            recycle_regs_vec(vec);
-                            return Err(format!("undefined register %{src_reg}"));
-                        };
-                        if i + 1 < len {
-                            vec.push(val);
-                        }
-                    }
-                }
-            }
-            vec.resize(len, AbiValue::NULL);
-            frame.heap_regs = vec;
+            let mut native = NativeFrame {
+                regs: AbiRegBuffer {
+                    ptr: inline_regs.as_mut_ptr().cast::<AbiValue>(),
+                    len,
+                    cap: INLINE_JIT_REG_CAP,
+                },
+                ret: AbiValue::NULL,
+                has_ret: 0,
+                _pad: [0; 3],
+                frame_id: 0,
+                method_type_args: mta,
+            };
+            return Ok(run(&mut native));
         }
-        frame.sync_native_regs();
-        Ok(run(&mut frame))
+
+        Self::with_prepared_slab(slab_fn(), len, args, values, indices, mta, run)
+    }
+
+    #[inline(never)]
+    fn with_prepared_slab<T>(
+        slab: Option<RegSlabAccess>,
+        len: usize,
+        args: &AbiCallArgs,
+        values: &[AbiValue],
+        indices: &[u32],
+        mta: AbiOpaqueSpan,
+        run: impl FnOnce(&mut NativeFrame) -> T,
+    ) -> Result<T, String> {
+        let (regs, _guard) = SlabGuard::acquire(slab, len);
+        let dst = regs.ptr;
+        let filled = match args.kind {
+            AbiCallArgsKind::Values => {
+                let n = values.len().min(len);
+                if n > 0 {
+                    unsafe { core::ptr::copy_nonoverlapping(values.as_ptr(), dst, n) };
+                }
+                n
+            }
+            AbiCallArgsKind::Registers => {
+                let mut written = 0usize;
+                for (dst_idx, &src_reg) in indices.iter().enumerate() {
+                    let Some(&val) = values.get(src_reg as usize) else {
+                        return Err(format!("undefined register %{src_reg}"));
+                    };
+                    if dst_idx < len {
+                        unsafe { dst.add(dst_idx).write(val) };
+                        written = dst_idx + 1;
+                    }
+                }
+                written
+            }
+            AbiCallArgsKind::Receiver => {
+                let mut written = 0usize;
+                if len > 0 {
+                    unsafe { dst.write(args.receiver) };
+                    written = 1;
+                }
+                for (i, &src_reg) in indices.iter().enumerate() {
+                    let Some(&val) = values.get(src_reg as usize) else {
+                        return Err(format!("undefined register %{src_reg}"));
+                    };
+                    let dst_idx = i + 1;
+                    if dst_idx < len {
+                        unsafe { dst.add(dst_idx).write(val) };
+                        written = dst_idx + 1;
+                    }
+                }
+                written
+            }
+        };
+        for i in filled..len {
+            unsafe { dst.add(i).write(AbiValue::NULL) };
+        }
+        let mut native = NativeFrame {
+            regs,
+            ret: AbiValue::NULL,
+            has_ret: 0,
+            _pad: [0; 3],
+            frame_id: 0,
+            method_type_args: mta,
+        };
+        Ok(run(&mut native))
     }
 
     #[inline(always)]
-    pub(crate) fn take_ret(&self) -> Option<AbiValue> {
-        if self.native.has_ret != 0 {
-            Some(self.native.ret)
+    pub(crate) fn take_ret(native: &NativeFrame) -> Option<AbiValue> {
+        if native.has_ret != 0 {
+            Some(native.ret)
         } else {
             None
-        }
-    }
-}
-
-impl Drop for JitFrame {
-    #[inline(always)]
-    fn drop(&mut self) {
-        if self.heap_regs.capacity() > 0 {
-            let v = core::mem::take(&mut self.heap_regs);
-            recycle_regs_vec(v);
         }
     }
 }
@@ -429,14 +552,14 @@ pub(crate) unsafe fn enter_compiled(
     ctx: ThreadHandle,
     code: *const u8,
     func: FuncHandle,
-    frame: &mut JitFrame,
+    frame: &mut NativeFrame,
 ) -> NativeOutcome {
     let jit_fn: JitFn = unsafe { core::mem::transmute(code) };
-    let _ = unsafe { (rt.services.frame.push_frame)(ctx, func, &frame.native.regs) };
-    let r = unsafe { jit_fn(&mut frame.native, ctx) };
+    let _ = unsafe { (rt.services.frame.push_frame)(ctx, func, &frame.regs) };
+    let r = unsafe { jit_fn(frame, ctx) };
     unsafe { (rt.services.frame.pop_frame)(ctx) };
     if r == 0 {
-        NativeOutcome::Returned(frame.take_ret())
+        NativeOutcome::Returned(JitFrame::take_ret(frame))
     } else if r == JIT_STATUS_SUSPEND {
         NativeOutcome::Suspended
     } else if r == JIT_STATUS_INTERNAL_ERROR {
@@ -474,15 +597,15 @@ pub(crate) unsafe fn enter_compiled_resume(
     rt: &JitRuntime,
     ctx: ThreadHandle,
     entry: &ResumeEntry,
-    frame: &mut JitFrame,
+    frame: &mut NativeFrame,
     site_idx: i32,
 ) -> NativeOutcome {
     let resume_fn: JitResumeFn = unsafe { core::mem::transmute(entry.ptr) };
-    let _ = unsafe { (rt.services.frame.push_frame)(ctx, entry.func, &frame.native.regs) };
-    let r = unsafe { resume_fn(&mut frame.native, ctx, site_idx) };
+    let _ = unsafe { (rt.services.frame.push_frame)(ctx, entry.func, &frame.regs) };
+    let r = unsafe { resume_fn(frame, ctx, site_idx) };
     unsafe { (rt.services.frame.pop_frame)(ctx) };
     if r == 0 {
-        NativeOutcome::Returned(frame.take_ret())
+        NativeOutcome::Returned(JitFrame::take_ret(frame))
     } else if r == JIT_STATUS_SUSPEND {
         NativeOutcome::Suspended
     } else if r == JIT_STATUS_INTERNAL_ERROR {
@@ -497,7 +620,7 @@ pub(crate) unsafe fn call_entry(
     rt: &JitRuntime,
     ctx: ThreadHandle,
     entry: &FnEntry,
-    frame: &mut JitFrame,
+    frame: &mut NativeFrame,
 ) -> NativeOutcome {
     unsafe { enter_compiled(rt, ctx, entry.ptr, entry.func, frame) }
 }

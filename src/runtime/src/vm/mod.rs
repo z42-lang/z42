@@ -140,6 +140,10 @@ pub(crate) const VM_CONTEXT_ASYNC_PENDING_OFFSET: usize =
 pub(crate) const VM_CONTEXT_OPTIMIZING_ENGINE_OFFSET: usize =
     std::mem::offset_of!(VmContext, exec) + crate::exec::ThreadExecState::OPTIMIZING_ENGINE_OFFSET;
 
+/// Per-thread contiguous virtual register slab header (`AbiRegBuffer`) shared by interp and JIT.
+pub(crate) const VM_CONTEXT_REG_SLAB_OFFSET: usize =
+    std::mem::offset_of!(VmContext, exec) + crate::exec::ThreadExecState::REG_SLAB_OFFSET;
+
 impl VmContext {
     #[inline] pub fn core(&self) -> &Arc<VmCore> { &self.core }
     pub(crate) fn query_cache_usage(&self) -> crate::metadata::QueryCacheUsage {
