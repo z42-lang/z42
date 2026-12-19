@@ -1,6 +1,6 @@
 use super::*;
-use z42_abi::ir::{IrBlock, IrInsn, IrTerm, IrType};
-use z42_abi::scalar::CmpOp;
+use z42_rs::engine::ir::{IrBlock, IrInsn, IrTerm, IrType};
+use z42_rs::engine::scalar::CmpOp;
 
 #[test]
 fn recognizes_typed_and_unsigned_cmp_br_and_add_br() {

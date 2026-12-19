@@ -10,7 +10,7 @@ using Std.Collections;
 // 完整 runtime harness 与 GREEN 窄版的 Cargo 测试配置。
 Process _runtimeTestCargo(string verb) {
     // --workspace：不带它时包选择落到 Cargo.toml 的 `default-members`（只有根包 z42 +
-    // z42-compression），z42-abi / z42-repl / z42-rs / z42-macros / 统一宿主的测试整批不跑。
+    // z42-compression），z42-abi / z42-repl / z42-rs（含内嵌 macros）/ 统一宿主的测试整批不跑。
     // 完整 harness 与 GREEN 窄版共用这些参数；z42-abi 守的是 C ABI 结构体布局契约。
     return _runtimeTestCargoFor(verb, _runtimeTestTarget());
 }

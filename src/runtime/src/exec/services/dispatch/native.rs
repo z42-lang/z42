@@ -1,8 +1,8 @@
 //! Builtin dispatch, native module FFI calls, vtable calls, and pin operations.
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::layout::NativeFrame;
-use z42_abi::services::PinOpKind;
+use z42_rs::engine::layout::NativeFrame;
+use z42_rs::engine::services::PinOpKind;
 use z42_abi::types::{AbiStr, AbiValue, ModuleHandle, ThreadHandle};
 
 use crate::object::tokens::UNRESOLVED;

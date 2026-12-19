@@ -2,8 +2,8 @@
 //! Never execute a partial callee: a miss enters the original function at entry.
 
 use crate::fusion::{FusionKnobs, SuperInsn};
-use z42_abi::ir::{IrBlock, IrFunction, IrInsn, IrTerm};
-use z42_abi::scalar::{eval_cmp_i64, CmpOp, ScalarIntLeaf};
+use z42_rs::engine::ir::{IrBlock, IrFunction, IrInsn, IrTerm};
+use z42_rs::engine::scalar::{eval_cmp_i64, CmpOp, ScalarIntLeaf};
 use z42_abi::types::{value_tag, AbiValue};
 
 #[derive(Clone, Copy)]

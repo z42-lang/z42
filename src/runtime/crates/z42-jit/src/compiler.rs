@@ -11,10 +11,10 @@ use cranelift_jit::{JITBuilder, JITModule};
 #[cfg(target_os = "linux")]
 use cranelift_module::{FuncOrDataId, ModuleReloc};
 use cranelift_module::{Linkage, Module as CraneliftModule};
-use z42_abi::append::MONO_EMPTY;
-use z42_abi::ir::{IrCompilerConfig, IrFunction};
-use z42_abi::layout::{HelperSymbol, VmLayout};
-use z42_abi::scalar::VCALL_LEAF_PIC_SLOTS;
+use z42_rs::engine::append::MONO_EMPTY;
+use z42_rs::engine::ir::{IrCompilerConfig, IrFunction};
+use z42_rs::engine::layout::{HelperSymbol, VmLayout};
+use z42_rs::engine::scalar::VCALL_LEAF_PIC_SLOTS;
 
 use crate::imports::{declare_imports, register_symbol_span, HelperIds};
 use crate::translate;

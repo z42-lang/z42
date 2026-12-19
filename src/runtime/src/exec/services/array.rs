@@ -1,10 +1,10 @@
-//! Core implementation of [`z42_abi::services::ArrayService`].
+//! Core implementation of [`z42_rs::engine::services::ArrayService`].
 
 use core::ffi::c_void;
 
 use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus};
-use z42_abi::layout::NativeFrame;
-use z42_abi::services::ArrayService;
+use z42_rs::engine::layout::NativeFrame;
+use z42_rs::engine::services::ArrayService;
 use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
 
 use crate::exec::ops::object as objops;

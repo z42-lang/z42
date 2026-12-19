@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering}
 use std::sync::RwLock;
 
 use z42_abi::component::{ComponentStatus, ServiceLocator};
-use z42_abi::ir::IrFunction;
-use z42_abi::layout::VmLayout;
-use z42_abi::services::{
+use z42_rs::engine::ir::IrFunction;
+use z42_rs::engine::layout::VmLayout;
+use z42_rs::engine::services::{
     ArrayService, DispatchService, EngineServices, FrameService, ObjectService, StructService,
 };
 use z42_abi::types::{FuncHandle, ModuleHandle, ThreadHandle, VmHandle};
@@ -93,7 +93,7 @@ impl ServiceBundle {
                 thread
                     .cast::<u8>()
                     .offset(self.layout.vm_reg_slab_offset as isize)
-                    .cast::<z42_abi::services::AbiRegBuffer>()
+                    .cast::<z42_rs::engine::services::AbiRegBuffer>()
                     .cast_mut()
             },
             thread,
@@ -106,7 +106,7 @@ impl ServiceBundle {
     pub(crate) unsafe fn frame_stack_ptr(
         &self,
         thread: ThreadHandle,
-    ) -> *mut z42_abi::services::AbiFrameStack {
+    ) -> *mut z42_rs::engine::services::AbiFrameStack {
         if thread.is_null() || self.layout.vm_frame_stack_offset < 0 {
             return core::ptr::null_mut();
         }
@@ -114,7 +114,7 @@ impl ServiceBundle {
             thread
                 .cast::<u8>()
                 .offset(self.layout.vm_frame_stack_offset as isize)
-                .cast::<z42_abi::services::AbiFrameStack>()
+                .cast::<z42_rs::engine::services::AbiFrameStack>()
                 .cast_mut()
         }
     }

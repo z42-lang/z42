@@ -14,14 +14,14 @@
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicU8, Ordering};
 
-use z42_abi::append::{GuardedAppend, MONO_EMPTY};
+use z42_rs::engine::append::{GuardedAppend, MONO_EMPTY};
 use z42_abi::component::ComponentStatus;
-use z42_abi::index_get::GuardedIndexGet;
-use z42_abi::ir::{
+use z42_rs::engine::index_get::GuardedIndexGet;
+use z42_rs::engine::ir::{
     IrAuxSite, IrBlock, IrFunction, IrInsn, IrStrIntrinsic, IrTerm, IrType, IR_METHOD_FLAG_SRET,
     IR_METHOD_FLAG_VCALL_FORWARD,
 };
-use z42_abi::scalar::{
+use z42_rs::engine::scalar::{
     add_numeric, eval_cmp_i64, eval_cmp_primitive, int_div, int_rem, pair_u64, reg_is_u64,
     shift_left, shift_right, sub_numeric, uint_div, uint_rem, CmpOp, ScalarError, ScalarIntLeaf,
     PIC_OP_ADD, PIC_OP_BIT_AND, PIC_OP_BIT_OR, PIC_OP_BIT_XOR, PIC_OP_CONST, PIC_OP_MUL,
@@ -577,7 +577,7 @@ impl CallFastSlot {
 
 #[inline(never)]
 unsafe fn try_call_fast(
-    layout: &z42_abi::layout::VmLayout,
+    layout: &z42_rs::engine::layout::VmLayout,
     cf: &CallFastSlot,
     mono: u64,
     regs: *mut AbiValue,
@@ -3462,7 +3462,7 @@ unsafe fn report_non_bool_branch(env: &ExecEnv<'_>, sp_rem: u32, sp_init: u32, t
 
 #[inline(always)]
 unsafe fn eval_vcall_leaf_pic(
-    layout: &z42_abi::layout::VmLayout,
+    layout: &z42_rs::engine::layout::VmLayout,
     pic: &VCallLeafPic,
     regs: *const AbiValue,
     obj: u16,
@@ -5082,7 +5082,7 @@ impl Program {
                     }
                     if !env.has_opt_engine {
                         if let Some(fn_id) =
-                            unsafe { z42_abi::layout::try_inline_vcall_ic(layout, ov, vs.ic_ptr) }
+                            unsafe { z42_rs::engine::layout::try_inline_vcall_ic(layout, ov, vs.ic_ptr) }
                         {
                             if let Some(target_plan) =
                                 unsafe { env.engine.plan_by_fn_id(env.thread, env.module, fn_id) }
@@ -5198,7 +5198,7 @@ impl Program {
     unsafe fn try_exec_vcall_leaf_bc(
         &self,
         env: &ExecEnv<'_>,
-        vs: &z42_abi::ir::IrVCallSite,
+        vs: &z42_rs::engine::ir::IrVCallSite,
         site: u16,
         frame: &mut InterpFrame,
         ov: AbiValue,
@@ -5207,7 +5207,7 @@ impl Program {
         sp_init: u32,
     ) -> Option<u64> {
         let layout = &env.engine.services.layout;
-        let fn_id = unsafe { z42_abi::layout::try_inline_vcall_ic(layout, ov, vs.ic_ptr) }?;
+        let fn_id = unsafe { z42_rs::engine::layout::try_inline_vcall_ic(layout, ov, vs.ic_ptr) }?;
         let target_plan = unsafe { env.engine.plan_by_fn_id(env.thread, env.module, fn_id) }?;
         let leaf = target_plan.scalar_return.as_deref()?.vcall_leaf()?;
         let res = if vs.args.len == 0 {
@@ -5602,7 +5602,7 @@ impl Program {
         let frame = unsafe { &mut *env.frame };
         let va = unsafe { *frame.native.regs.ptr.add(usize::from(src)) };
         let vb = AbiValue::from_i64(1_i64 << shift);
-        let step = match z42_abi::scalar::div_numeric(va, vb, false) {
+        let step = match z42_rs::engine::scalar::div_numeric(va, vb, false) {
             Ok(res) => {
                 frame.set(u32::from(dst), res);
                 StepResult::Continue

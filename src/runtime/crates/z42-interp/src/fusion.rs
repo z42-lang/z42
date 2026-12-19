@@ -1,12 +1,12 @@
-//! Bytecode superinstruction recognition over flat [`z42_abi::ir::IrFunction`].
+//! Bytecode superinstruction recognition over flat [`z42_rs::engine::ir::IrFunction`].
 //!
 //! Recognizes hot block-tail pairs (`Cmp + BrCond` → [`SuperInsn::CmpBr`],
 //! integer `Add + Br` → [`SuperInsn::AddBr`]) once per function without touching
 //! `z42-zpkg`.
 
 use z42_abi::component::AbiBaselineConfig;
-use z42_abi::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IrType};
-use z42_abi::scalar::CmpOp;
+use z42_rs::engine::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IrType};
+use z42_rs::engine::scalar::CmpOp;
 
 /// Fused block-tail operation replacing the last instruction + terminator of an [`IrBlock`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,8 +188,8 @@ pub(crate) fn as_cmp(ins: &IrInsn) -> Option<(CmpOp, u32, u32, u32)> {
     }
 }
 
-pub(crate) use z42_abi::append::GuardedAppend;
-pub(crate) use z42_abi::index_get::GuardedIndexGet;
+pub(crate) use z42_rs::engine::append::GuardedAppend;
+pub(crate) use z42_rs::engine::index_get::GuardedIndexGet;
 
 pub(crate) fn guarded_append(ir: &IrFunction, cfg: FusionKnobs) -> Option<Box<GuardedAppend>> {
     if cfg.no_fusion || !cfg.typing_enabled {

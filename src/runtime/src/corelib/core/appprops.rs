@@ -59,7 +59,7 @@ pub(crate) fn app_props_toml(ctx: &VmContext) -> Option<String> {
 }
 
 /// 应用属性面迁 builtin ABI v2(P1-8 批次 12):全查询。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

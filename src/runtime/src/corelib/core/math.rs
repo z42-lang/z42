@@ -110,7 +110,7 @@ pub(crate) fn math_atan2(y: f64, x: f64) -> f64 {
 
 /// `Std.Math` 迁 builtin ABI v2(P1-8 批次 10):PURE 标量,签名即声明
 /// (`double X(double)`),整数实参由 z42 类型系统先转换成 double。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
 
     #[builtin(name = "__math_sqrt", pure)]

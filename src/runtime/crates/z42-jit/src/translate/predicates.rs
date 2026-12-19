@@ -1,8 +1,8 @@
 //! Static type predicates + operator-kind enums + field/array shape probes.
 
 use super::*;
-use z42_abi::layout::{PackedArrayMode, VmLayout};
-use z42_abi::ir::IrType;
+use z42_rs::engine::layout::{PackedArrayMode, VmLayout};
+use z42_rs::engine::ir::IrType;
 
 #[inline]
 pub(super) fn is_int_typed(rt: &[IrType], dst: u32, a: u32, b: u32) -> bool {

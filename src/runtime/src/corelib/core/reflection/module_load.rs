@@ -202,7 +202,7 @@ pub(super) fn run_one_golden_isolated(
 /// (`Std.Runtime.Runtime` 的 `__load_zpkg` / `__call_static`,runtime-dynamic-load-call)
 /// 收进来:仍是桩,但失败是类型化的 `NotImplementedException`(实参收 `&Value`,
 /// 保证无论传什么先报「未实现」而不是先卡在参数校验上)。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

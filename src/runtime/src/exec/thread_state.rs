@@ -514,7 +514,7 @@ type RegSlabChunk = Box<[core::mem::MaybeUninit<z42_abi::types::AbiValue>]>;
 #[derive(Default)]
 struct RegSlabState {
     active: Option<RegSlabChunk>,
-    saved: Vec<(RegSlabChunk, z42_abi::services::AbiRegBuffer)>,
+    saved: Vec<(RegSlabChunk, z42_rs::engine::services::AbiRegBuffer)>,
     free_chunks: Vec<RegSlabChunk>,
 }
 
@@ -540,7 +540,7 @@ struct JitHead {
     /// Acquire load at `VmLayout::vm_optimizing_engine_offset`.
     optimizing_engine: std::sync::atomic::AtomicPtr<core::ffi::c_void>,
     /// Owner-thread contiguous virtual register slab header shared by `z42-interp` and `z42-jit`.
-    reg_slab: UnsafeCell<z42_abi::services::AbiRegBuffer>,
+    reg_slab: UnsafeCell<z42_rs::engine::services::AbiRegBuffer>,
     /// The registered neutral tier header (null until installed):
     /// taken at construction, published by the tier installer for the
     /// installing context, and refreshed at the bottom frame push for a context
@@ -566,7 +566,7 @@ impl JitHead {
             optimizing_engine: std::sync::atomic::AtomicPtr::new(
                 tier.map_or(std::ptr::null_mut(), |rt| rt.raw_engine().cast_mut()),
             ),
-            reg_slab: UnsafeCell::new(z42_abi::services::AbiRegBuffer::EMPTY),
+            reg_slab: UnsafeCell::new(z42_rs::engine::services::AbiRegBuffer::EMPTY),
             #[cfg(feature = "jit")]
             jit: std::sync::atomic::AtomicPtr::new(
                 tier.map_or(std::ptr::null_mut(), |rt| rt as *const _ as *mut _)),
@@ -590,7 +590,7 @@ impl ThreadExecState {
             }
             .unwrap_or_else(|| vec![core::mem::MaybeUninit::uninit(); need].into_boxed_slice());
 
-            let new_hdr = z42_abi::services::AbiRegBuffer {
+            let new_hdr = z42_rs::engine::services::AbiRegBuffer {
                 ptr: chunk.as_mut_ptr().cast::<z42_abi::types::AbiValue>(),
                 len: 0,
                 cap: chunk.len(),

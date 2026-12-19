@@ -3,8 +3,8 @@
 use super::*;
 use core::ffi::c_void;
 use cranelift_codegen::ir::{Block, FuncRef, Value};
-use z42_abi::layout::VmLayout;
-use z42_abi::ir::{
+use z42_rs::engine::layout::VmLayout;
+use z42_rs::engine::ir::{
     AbiOpaqueSpan, AbiStr, AbiU16Span, AbiU32Span, IrAuxSite, IrCallSite, IrType, IrVCallSite,
 };
 
@@ -13,7 +13,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) cache: &'a mut RegCache,
     pub(super) func_name: &'a str,
     pub(super) reg_types: &'a [IrType],
-    pub(super) blocks: &'a [z42_abi::ir::IrBlock],
+    pub(super) blocks: &'a [z42_rs::engine::ir::IrBlock],
     pub(super) insns: &'a [IrInsn],
     pub(super) pred_counts: &'a [u32],
     pub(super) skipped_blocks: &'a mut [bool],

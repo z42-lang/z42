@@ -49,7 +49,7 @@ pub(crate) fn set(code: u32, message: impl Into<String>) {
 
 /// 将同一链接映像中原生调用适配层捕获的 panic 记入当前线程的 ABI 错误槽。
 pub(crate) fn install_native_panic_forwarder() {
-    z42_abi::panic_hook::install_panic_hook(record_native_panic);
+    z42_rs::panic_hook::install_panic_hook(record_native_panic);
 }
 
 pub(super) fn record_native_panic(message: &str) {

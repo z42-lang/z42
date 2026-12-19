@@ -1,5 +1,5 @@
 //! Shared guarded bounds-checked array element read recognition and execution
-//! over flat [`crate::ir::IrFunction`] and [`crate::layout::VmLayout`].
+//! over flat [`crate::engine::ir::IrFunction`] and [`crate::engine::layout::VmLayout`].
 //!
 //! Used by both `z42-interp` and `z42-jit` so direct calls to bounds-checked
 //! indexer getters (such as `List<T>.get_Item`) execute in-place with zero
@@ -10,13 +10,13 @@ use core::ffi::c_void;
 #[cfg(target_pointer_width = "64")]
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use crate::append::MONO_EMPTY;
+use crate::engine::append::MONO_EMPTY;
 #[cfg(target_pointer_width = "64")]
-use crate::append::{match_field_ic_tid, object_header_and_tid_payload};
-use crate::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IrType};
-use crate::layout::VmLayout;
-use crate::scalar::reg_is_u64;
-use crate::types::{value_tag, AbiValue};
+use crate::engine::append::{match_field_ic_tid, object_header_and_tid_payload};
+use crate::engine::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IrType};
+use crate::engine::layout::VmLayout;
+use crate::engine::scalar::reg_is_u64;
+use z42_abi::types::{value_tag, AbiValue};
 
 /// A guarded bounds-checked backing-array read:
 /// `if (index < 0 || index >= this.count) throw ...; return this.items[index];`.

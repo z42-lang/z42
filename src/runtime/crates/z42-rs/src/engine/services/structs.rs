@@ -2,9 +2,9 @@
 
 use core::ffi::c_void;
 
-use crate::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
-use crate::layout::NativeFrame;
-use crate::types::{AbiOpaqueSpan, AbiStr, AbiU16Span, AbiValue, ModuleHandle, ThreadHandle};
+use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
+use crate::engine::layout::NativeFrame;
+use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU16Span, AbiValue, ModuleHandle, ThreadHandle};
 
 /// Tagged sub-operations for `ref` / `out` / `in` lvalue addressing under [`StructService::ref_op`].
 #[repr(u8)]

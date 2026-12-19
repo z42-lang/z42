@@ -64,7 +64,7 @@ fn type_name_of(v: &Value) -> Option<String> {
     }
 }
 
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
     use crate::exec::builtin_abi::BuiltinError;

@@ -9,9 +9,9 @@ VM 能力经 components 内部门面消费，通用 native 库经自身或 inter
 
 | 层级 | 职责类别 | crate / 制品 | 允许依赖 | 导出与交付约束 |
 |---|---|---|---|---|
-| **Tier 0 基础设施** | 协议、SDK 与格式解码 | `z42-abi`、`z42-rs`、`z42-zpkg`、`z42-macros` | 零重依赖（仅 `std`/基础数据结构） | 纯 Rust/C 布局与解码，不反向依赖 Core |
+| **Tier 0 基础设施** | 协议、SDK 与格式解码 | `z42-abi`（纯 C ABI）、`z42-rs`（含内嵌 `macros/`）、`z42-zpkg` | 零重依赖（仅 `std`/基础数据结构） | 纯 Rust/C 布局与解码，不反向依赖 Core |
 | **Tier 1 核心运行时** | VM 组合根、解释器帧与指令适配、GC/对象/元数据/加载/基础 corelib/宿主 API | `z42`（`libz42.{so,dylib,dll,a}`） | Tier 0 + 轻量基础库（禁重协议/CLI 耦合） | 纯 `cdylib` / `rlib`；仅导出 `z42_*` 公开 C ABI、零 `.rustc`、零共享 `libstd`；目标体积 ≤ 5.0 MB |
-| **Tier 2 组件** | VM 基线引擎、可选优化引擎与观测后端 | `z42-interp`、`z42-jit`、`z42-debugger`、`z42-profiler`（全部纯 C ABI） | 仅依赖 Tier 0（**严禁依赖 `z42` Core**） | `rlib` / `cdylib`；单入口 `z42_<name>_init`，`CABI_COMPONENT_BUILD_ID` 校验，禁止泄露辅助 `no_mangle` |
+| **Tier 2 组件** | VM 基线引擎、可选优化引擎与观测后端 | `z42-interp`、`z42-jit`、`z42-debugger`、`z42-profiler`（全部纯 C ABI） | 仅依赖 Tier 0（`z42-abi`；引擎额外启用 `z42-rs` `no_std` `engine` feature；**严禁依赖 `z42` Core**） | `rlib` / `cdylib`；单入口 `z42_<name>_init`，`CABI_COMPONENT_BUILD_ID` 校验，禁止泄露辅助 `no_mangle` |
 | **Tier 3 独立原生模块** | 可脱离 VM 的纯 C ABI 能力库 | `z42-compression`、`z42-crypto`、`z42-repl`（及第三方模块） | Tier 0（**严禁依赖 `z42` Core**） | `cdylib` / `staticlib`；单一自注册入口 `z42_<short>_module`，符号须带 `z42_<short>_` 前缀 |
 | **Tier 4 宿主与启动器** | CLI、平台适配与最终静态宿主 | `z42vm`、iOS/Android/WASM 平台壳 | CLI 专属重依赖（`clap`/`tracing`/`serde_json`）归启动器，不进嵌入式库 | 桌面唯一 `bin/z42vm`，`native/` 只放库与嵌入头 |
 

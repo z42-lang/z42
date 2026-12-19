@@ -4,7 +4,7 @@ use super::ctx::TxCtx;
 use super::*;
 use core::ffi::c_void;
 use cranelift_codegen::ir::{Block, Value as CValue};
-use z42_abi::ir::{AbiStr, IrType};
+use z42_rs::engine::ir::{AbiStr, IrType};
 
 const STATIC_INLINE_SUPPORTED: bool = cfg!(target_pointer_width = "64");
 
@@ -241,7 +241,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let other_kind = self.builder.ins().icmp_imm_u(
             IntCC::NotEqual,
             w0,
-            z42_abi::layout::tparam_prim_word(kind) as i64,
+            z42_rs::engine::layout::tparam_prim_word(kind) as i64,
         );
         self.continue_unless(other_kind, slow);
         let bits = if promoted {

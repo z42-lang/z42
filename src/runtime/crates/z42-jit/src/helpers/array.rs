@@ -3,7 +3,7 @@
 use core::ffi::c_void;
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::layout::NativeFrame;
+use z42_rs::engine::layout::NativeFrame;
 use z42_abi::types::{AbiValue, ThreadHandle};
 
 use crate::runtime::frame::{frame_recv0, frame_regs, frame_regs_mut};

@@ -669,7 +669,7 @@ fn decode_const_blob_scalar(blob: &str) -> Option<Value> {
 
 /// 成员列举迁 builtin ABI v2(P1-8 批次 5):纯合成(FieldInfo / MethodInfo /
 /// ConstructorInfo / PropertyInfo 数组),不执行 z42 代码,不压轻帧。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

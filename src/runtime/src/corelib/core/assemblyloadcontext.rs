@@ -255,7 +255,7 @@ mod assemblyloadcontext_tests;
 
 /// 装载上下文域迁 builtin ABI v2(P1-8 批次 7):除 `__lctx_load`(装载包,保守
 /// `reenters`)外都是纯查询 / 合成(注册表读 + 句柄对象构造),不执行 z42 代码。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

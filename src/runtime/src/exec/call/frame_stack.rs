@@ -19,7 +19,7 @@ use std::cell::UnsafeCell;
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use z42_abi::services::{AbiFrameStack, AbiVmFrame};
+use z42_rs::engine::services::{AbiFrameStack, AbiVmFrame};
 
 use crate::exec::call::frames::VmFrame;
 use crate::object::Value;

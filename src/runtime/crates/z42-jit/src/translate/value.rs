@@ -2,7 +2,7 @@
 
 use super::ctx::TxCtx;
 use super::*;
-use z42_abi::ir::{IrInsn, IrType};
+use z42_rs::engine::ir::{IrInsn, IrType};
 
 impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn tr_value(&mut self, instr: &IrInsn) -> Result<(), String> {

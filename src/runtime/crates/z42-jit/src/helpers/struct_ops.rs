@@ -1,7 +1,7 @@
 //! Value-type struct helpers inside `z42-jit` backed by Core's `StructService`.
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::layout::NativeFrame;
+use z42_rs::engine::layout::NativeFrame;
 use z42_abi::types::{AbiStr, AbiU16Span, AbiValue, ThreadHandle};
 
 use crate::runtime::frame::{frame_regs, frame_regs_mut};

@@ -8,7 +8,7 @@ pub(crate) fn char_is_whitespace(c: char) -> bool {
 
 /// `Std.Char.IsWhiteSpace` 迁 ABI v2(P1-8 批次 10):Rust 的 Unicode 分类,
 /// 脚本无法等价(shrink-primitive-native-interop 保留 native 的理由)。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     #[builtin(name = "__char_is_whitespace", pure)]
     pub(crate) fn is_whitespace(c: char) -> bool { super::char_is_whitespace(c) }

@@ -6,7 +6,7 @@
 use core::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use z42_abi::ir::{
+use z42_rs::engine::ir::{
     AbiStr, IrAuxSite, IrBlock, IrCallSite, IrException, IrFunction, IrInsn, IrType as AbiIrType,
     IrVCallSite, IR_VERSION,
 };

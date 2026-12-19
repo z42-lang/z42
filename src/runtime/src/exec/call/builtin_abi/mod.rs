@@ -1,6 +1,6 @@
 //! Builtin ABI v2 (runtime-audit P1-8): typed builtins.
 //!
-//! A builtin is a plain typed Rust function inside a `#[z42_macros::builtins]` module:
+//! A builtin is a plain typed Rust function inside a `#[z42_rs::builtins]` module:
 //!
 //! ```ignore
 //! #[builtin(name = "__int32_parse")]

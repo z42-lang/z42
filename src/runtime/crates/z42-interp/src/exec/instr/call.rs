@@ -4,7 +4,7 @@ use core::ffi::c_void;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::ir::{IrAuxSite, IrFunction, IrInsn, IR_METHOD_FLAG_SRET};
+use z42_rs::engine::ir::{IrAuxSite, IrFunction, IrInsn, IR_METHOD_FLAG_SRET};
 use z42_abi::types::{
     value_tag, AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind, AbiStr,
     AbiTierTargetKind, AbiTryStatus, AbiU32Span, AbiValue, FuncHandle, ModuleHandle, ThreadHandle,

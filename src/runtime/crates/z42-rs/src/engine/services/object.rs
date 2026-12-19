@@ -2,9 +2,9 @@
 
 use core::ffi::c_void;
 
-use crate::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
-use crate::layout::NativeFrame;
-use crate::types::{AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
+use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
+use crate::engine::layout::NativeFrame;
+use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
 
 /// Tagged sub-operations merged under [`ObjectService::type_op`].
 #[repr(u8)]

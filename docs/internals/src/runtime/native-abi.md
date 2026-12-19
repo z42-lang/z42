@@ -89,8 +89,7 @@
 | [`src/runtime/include/z42_abi.h`](https://github.com/z42-lang/z42/blob/main/src/runtime/include/z42_abi.h) | Tier 1 C 头（与 `z42.h` 平行） |
 | [`src/runtime/src/interop/`](https://github.com/z42-lang/z42/tree/main/src/runtime/src/interop) | Tier 1 在 VM 内的实现（`providers` / `state` / `registry` / `marshal` / `dispatch` / `error` / `exports`） |
 | [`src/runtime/crates/z42-abi`](https://github.com/z42-lang/z42/tree/main/src/runtime/crates/z42-abi) | Tier 1 的 Rust 镜像（结构体 + 冻结 tag 常量 + `extern "C"` 声明） |
-| [`src/runtime/crates/z42-rs`](https://github.com/z42-lang/z42/tree/main/src/runtime/crates/z42-rs) | 面向用户的门面 crate（`Z42Type` trait + helper） |
-| [`src/runtime/crates/z42-macros`](https://github.com/z42-lang/z42/tree/main/src/runtime/crates/z42-macros) | proc macro：`methods_attr` / `module_macro` / `shim` / `signature`（Tier 2）；`builtins_attr`（VM 自己的 builtin ABI，§6.2） |
+| [`src/runtime/crates/z42-rs`](https://github.com/z42-lang/z42/tree/main/src/runtime/crates/z42-rs) | 统一 Rust 接口与门面 crate：`engine` 内部引擎协议、`Z42Type` trait、`socket_error` 及内嵌 `macros/`（`methods_attr` / `module_macro` / `shim` / `signature` / `builtins_attr`） |
 | `src/compiler/z42c.emission/src/IRBuilder/StubEmitter.z42` | 编译器侧：`[Native]` → `CallNativeInstr` / `BuiltinInstr` 的分流 |
 
 整条通路由 cargo feature **`native-interop`** 门控（`= ["dep:libffi", "dep:libloading"]`，在默认
@@ -264,10 +263,10 @@ interp / JIT 都**不写 `dst`**（若共用 `Value` 返回值，「无返回值
 
 ### 6.2 加一个 builtin（ABI v2：`#[builtin]`）
 
-builtin 写成**普通的类型化 Rust 函数**，放进所在领域文件里的一个 `#[z42_macros::builtins]` 内联模块：
+builtin 写成**普通的类型化 Rust 函数**，放进所在领域文件里的一个 `#[z42_rs::builtins]` 内联模块：
 
 ```rust
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub mod typed {
     use crate::exec::call::builtin_abi::{BuiltinError, RefArg};
     use crate::vm::VmContext;
@@ -293,7 +292,7 @@ pub mod typed {
    写了 `#[builtin]` 就在表里；`#[builtin]` 写在 `#[builtins]` 模块之外是编译错误（找不到该属性）；
 3. z42 侧用 `[Native("__foo")] … extern` 声明（stdlib）。
 
-宏（`crates/z42-macros/src/builtins_attr.rs`）是**单一真相**，每个函数展开出：
+宏（`crates/z42-rs/macros/src/builtins_attr.rs`）是**单一真相**，每个函数展开出：
 
 - 一个按参数源泛型的读参包装器，实例化两份：`__z42b_regs_<f>`（从寄存器按下标读，引擎用）与
   `__z42b_slice_<f>`（读 `&[Value]`）；

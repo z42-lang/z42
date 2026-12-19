@@ -26,7 +26,7 @@ fn neutral_tier_pointer_preserves_compiled_context_head_layout() {
         cctors: *const crate::metadata::statics::CctorRegistry,
         async_pending: std::sync::atomic::AtomicU8,
         optimizing_engine: std::sync::atomic::AtomicPtr<core::ffi::c_void>,
-        reg_slab: std::cell::UnsafeCell<z42_abi::services::AbiRegBuffer>,
+        reg_slab: std::cell::UnsafeCell<z42_rs::engine::services::AbiRegBuffer>,
         #[cfg(feature = "jit")]
         jit: std::sync::atomic::AtomicPtr<()>,
     }

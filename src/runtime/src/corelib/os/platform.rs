@@ -130,7 +130,7 @@ mod platform_tests;
 
 /// 平台身份迁 builtin ABI v2(P1-8 批次 12):编译期常量全 PURE;caps /
 /// exec_modes 返回数组,实现内直构。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

@@ -4,10 +4,10 @@ use core::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, AtomicPtr, Ordering};
 
 use z42_abi::component::{ComponentStatus, ServiceLocator, VmHandle};
-use z42_abi::layout::{
+use z42_rs::engine::layout::{
     VmLayout, NATIVE_FRAME_HAS_RET_OFFSET, NATIVE_FRAME_REGS_PTR_OFFSET, NATIVE_FRAME_RET_OFFSET,
 };
-use z42_abi::services::{
+use z42_rs::engine::services::{
     ArrayService, DispatchService, EngineServices, FrameService, ObjectService, StructService,
 };
 use z42_abi::types::{AbiValue, ThreadHandle};
@@ -23,9 +23,9 @@ fn bind_layout(slot: &AtomicIsize, layout: &VmLayout) -> Result<(), ComponentSta
     if offset < 0
         || offset as usize % core::mem::align_of::<AtomicPtr<c_void>>() != 0
         || layout.vm_reg_slab_offset < 0
-        || layout.vm_reg_slab_offset as usize % core::mem::align_of::<z42_abi::services::AbiRegBuffer>() != 0
+        || layout.vm_reg_slab_offset as usize % core::mem::align_of::<z42_rs::engine::services::AbiRegBuffer>() != 0
         || layout.vm_frame_stack_offset < 0
-        || layout.vm_frame_stack_offset as usize % core::mem::align_of::<z42_abi::services::AbiFrameStack>() != 0
+        || layout.vm_frame_stack_offset as usize % core::mem::align_of::<z42_rs::engine::services::AbiFrameStack>() != 0
         || layout.jit_frame_regs_ptr_offset != NATIVE_FRAME_REGS_PTR_OFFSET as i32
         || layout.jit_frame_ret_offset != NATIVE_FRAME_RET_OFFSET as i32
         || layout.jit_frame_has_ret_offset != NATIVE_FRAME_HAS_RET_OFFSET as i32
@@ -90,7 +90,7 @@ impl ServiceBundle {
                 thread
                     .cast::<u8>()
                     .offset(self.layout.vm_reg_slab_offset as isize)
-                    .cast::<z42_abi::services::AbiRegBuffer>()
+                    .cast::<z42_rs::engine::services::AbiRegBuffer>()
                     .cast_mut()
             },
             thread,
@@ -103,7 +103,7 @@ impl ServiceBundle {
     pub(crate) unsafe fn frame_stack_ptr(
         &self,
         thread: ThreadHandle,
-    ) -> *mut z42_abi::services::AbiFrameStack {
+    ) -> *mut z42_rs::engine::services::AbiFrameStack {
         if thread.is_null() || self.layout.vm_frame_stack_offset < 0 {
             return core::ptr::null_mut();
         }
@@ -111,7 +111,7 @@ impl ServiceBundle {
             thread
                 .cast::<u8>()
                 .offset(self.layout.vm_frame_stack_offset as isize)
-                .cast::<z42_abi::services::AbiFrameStack>()
+                .cast::<z42_rs::engine::services::AbiFrameStack>()
                 .cast_mut()
         }
     }

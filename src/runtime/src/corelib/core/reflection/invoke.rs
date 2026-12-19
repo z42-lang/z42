@@ -648,7 +648,7 @@ pub(crate) fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> Resu
 
 /// 反射合成类迁 builtin ABI v2(P1-8 批次 5):`GetType`(FQN 解析)、
 /// `GetGenericArguments`、`MakeGenericMethod` 都是纯合成,不执行 z42 代码。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

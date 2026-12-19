@@ -64,7 +64,7 @@ fn create_engine_rejects_null_handles() {
 
 #[test]
 fn vm_rejects_wrong_or_truncated_codegen_table_before_binding() {
-    use z42_abi::services::CodegenService;
+    use z42_rs::engine::services::CodegenService;
     let mut state = core::ptr::dangling_mut();
     let st = unsafe { create_vm(core::ptr::null(), core::ptr::null_mut(), &mut state) };
     assert_eq!(st, ComponentStatus::INVALID_ARGUMENT);

@@ -1,5 +1,5 @@
 use super::*;
-use z42_abi::ir::{AbiStr, AbiU32Span, IrException, IR_METHOD_FLAG_SRET};
+use z42_rs::engine::ir::{AbiStr, AbiU32Span, IrException, IR_METHOD_FLAG_SRET};
 
 #[test]
 fn promotes_int_and_f64_across_async_suspend_await_task_and_typed_copy() {

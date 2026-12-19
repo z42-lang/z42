@@ -153,7 +153,7 @@ pub(super) fn build_field_info(
 }
 
 /// Field enumeration can resolve generic ancestors through the lazy loader.
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

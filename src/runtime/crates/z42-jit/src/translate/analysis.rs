@@ -2,7 +2,7 @@
 //! dead-bool comparison store elision, and dominating integer constant lookup.
 
 use super::*;
-use z42_abi::ir::{
+use z42_rs::engine::ir::{
     IrAuxSite, IrBlock, IrCallSite, IrException, IrInsn, IrTerm, IrType, IrVCallSite,
     IR_METHOD_FLAG_SRET,
 };

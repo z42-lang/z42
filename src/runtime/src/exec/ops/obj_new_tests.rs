@@ -130,8 +130,8 @@ fn lazy_class_and_ctor_are_cached_by_identity() {
 #[test]
 fn interp_obj_new_hits_the_site_cache() {
     use z42_abi::component::ComponentInterface;
-    use z42_abi::layout::NativeFrame;
-    use z42_abi::services::{AbiRegBuffer, ObjectService};
+    use z42_rs::engine::layout::NativeFrame;
+    use z42_rs::engine::services::{AbiRegBuffer, ObjectService};
     use z42_abi::types::{AbiOpaqueSpan, AbiValue};
     let (ctx, td, _f) = lazy_pkg_ctx();
     let site = ObjNewSite::default();

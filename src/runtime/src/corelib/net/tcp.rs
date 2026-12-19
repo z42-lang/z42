@@ -190,7 +190,7 @@ fn module_arc(ctx: &VmContext) -> Result<Arc<crate::metadata::Module>, BuiltinEr
         .ok_or_else(|| BuiltinError::Internal("TcpSocketNative: VmCore.module is None".into()))
 }
 
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
     use crate::corelib::io::buffer::{

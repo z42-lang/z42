@@ -5,7 +5,7 @@ use core::ffi::c_void;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::layout::NativeFrame;
+use z42_rs::engine::layout::NativeFrame;
 use z42_abi::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ThreadHandle,
 };
@@ -352,7 +352,7 @@ unsafe fn call_compiled(
                     && !entry.barrier_epoch_ptr.is_null()
                 {
                     let word = append.fast_mono_word();
-                    if word != z42_abi::append::MONO_EMPTY {
+                    if word != z42_rs::engine::append::MONO_EMPTY {
                         let ic = unsafe { &*append_ic_ptr };
                         // Direct call site has immutable barrier pointers once bound; publish them
                         // before releasing `mono` so inline Acquire loads always see valid pointers.
@@ -386,7 +386,7 @@ unsafe fn call_compiled(
                     && !entry.barrier_epoch_ptr.is_null()
                 {
                     let word = index_get.fast_mono_word();
-                    if word != z42_abi::append::MONO_EMPTY {
+                    if word != z42_rs::engine::append::MONO_EMPTY {
                         let ic = unsafe { &*append_ic_ptr };
                         ic.ready_ptr.store(
                             entry.call_init_ready_ptr.cast::<c_void>().cast_mut(),
@@ -615,10 +615,10 @@ pub(crate) unsafe extern "C" fn jit_capture_direct_suspend(
 unsafe fn install_vcall_leaf_pic(
     leaf_pic_ptr: *const core::sync::atomic::AtomicU64,
     tid: u32,
-    leaf: z42_abi::scalar::ScalarIntLeaf,
+    leaf: z42_rs::engine::scalar::ScalarIntLeaf,
 ) {
     use core::sync::atomic::Ordering;
-    use z42_abi::scalar::{VCALL_LEAF_PIC_EMPTY, VCALL_LEAF_PIC_SLOTS};
+    use z42_rs::engine::scalar::{VCALL_LEAF_PIC_EMPTY, VCALL_LEAF_PIC_SLOTS};
     if leaf_pic_ptr.is_null() {
         return;
     }
@@ -663,7 +663,7 @@ unsafe fn vcall_impl(
         if receiver.tag == z42_abi::types::value_tag::OBJECT {
             // SAFETY: the compiled site owns the cache and the caller roots the receiver.
             if let Some(id) =
-                unsafe { z42_abi::layout::try_inline_vcall_ic(&rt.services.layout, receiver, ic_ptr) }
+                unsafe { z42_rs::engine::layout::try_inline_vcall_ic(&rt.services.layout, receiver, ic_ptr) }
             {
                 let entry = rt
                     .peek_fn_by_id(id as usize)
@@ -672,7 +672,7 @@ unsafe fn vcall_impl(
                     if let Some(leaf) = entry.scalar_leaf {
                         if leaf.is_nullary() && argc == 0 && (dst as usize) < regs.len() {
                             if let Some(tid) =
-                                unsafe { z42_abi::layout::object_type_id(&rt.services.layout, receiver) }
+                                unsafe { z42_rs::engine::layout::object_type_id(&rt.services.layout, receiver) }
                             {
                                 unsafe { install_vcall_leaf_pic(leaf_pic_ptr, tid, leaf) };
                             }
@@ -688,7 +688,7 @@ unsafe fn vcall_impl(
                                     && (dst as usize) < regs.len()
                                 {
                                     if let Some(tid) = unsafe {
-                                        z42_abi::layout::object_type_id(&rt.services.layout, receiver)
+                                        z42_rs::engine::layout::object_type_id(&rt.services.layout, receiver)
                                     } {
                                         unsafe { install_vcall_leaf_pic(leaf_pic_ptr, tid, leaf) };
                                     }

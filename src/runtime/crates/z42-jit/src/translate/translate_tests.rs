@@ -1,8 +1,8 @@
 use crate::compiler::LazyCompiler;
 use crate::translate::reg_access::{TAG_BOOL, TAG_I64, TAG_NULL};
 use core::ffi::c_void;
-use z42_abi::ir::{AbiStr, IrBlock, IrCompilerConfig, IrFunction, IrInsn, IrTerm, IrType, IR_VERSION};
-use z42_abi::layout::{HelperSymbol, VmLayout, VM_LAYOUT_VERSION};
+use z42_rs::engine::ir::{AbiStr, IrBlock, IrCompilerConfig, IrFunction, IrInsn, IrTerm, IrType, IR_VERSION};
+use z42_rs::engine::layout::{HelperSymbol, VmLayout, VM_LAYOUT_VERSION};
 use z42_abi::types::AbiValue;
 
 #[repr(C)]

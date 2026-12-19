@@ -1,7 +1,7 @@
 //! Test-only typed builtins (`cfg(test)`), registered after the real ones: they let the
 //! ABI tests drive every argument / result / error shape through both engines.
 
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use crate::exec::call::builtin_abi::{Blocking, BuiltinError, RefArg};
     use crate::object::Value;

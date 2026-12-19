@@ -1,5 +1,5 @@
 use super::*;
-use z42_abi::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IrType};
+use z42_rs::engine::ir::{IrBlock, IrFunction, IrInsn, IrTerm, IrType};
 
 fn make_ir<'a>(
     blocks: &'a [IrBlock],
@@ -384,7 +384,7 @@ fn two_single_use_consts_in_binary_op_keep_unabsorbed_operand_materialized() {
 
 #[test]
 fn call_plans_slot_table_matches_call_sites() {
-    use z42_abi::ir::{IrCallSite, IrDirectFieldReader, IrStrIntrinsic};
+    use z42_rs::engine::ir::{IrCallSite, IrDirectFieldReader, IrStrIntrinsic};
     use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU32Span};
 
     let empty_site = IrCallSite {
@@ -433,8 +433,8 @@ fn call_plans_slot_table_matches_call_sites() {
 #[test]
 fn vcall_leaf_emits_inline_pic_op_for_zero_and_one_arg_sites() {
     use core::sync::atomic::Ordering;
-    use z42_abi::ir::{AbiOpaqueSpan, AbiU32Span, IrStrIntrinsic, IrVCallSite};
-    use z42_abi::scalar::{VCALL_LEAF_PIC_EMPTY, VCALL_LEAF_PIC_SLOTS};
+    use z42_rs::engine::ir::{AbiOpaqueSpan, AbiU32Span, IrStrIntrinsic, IrVCallSite};
+    use z42_rs::engine::scalar::{VCALL_LEAF_PIC_EMPTY, VCALL_LEAF_PIC_SLOTS};
     use z42_abi::types::AbiStr;
 
     let arg_one: [u32; 1] = [1];
@@ -620,7 +620,7 @@ fn rotated_counted_loop_fuses_add_and_sub_into_add_imm_cmp_jump_i64() {
 
 #[test]
 fn call_appends_slot_table_records_only_eligible_two_arg_sites() {
-    use z42_abi::ir::{IrCallSite, IrDirectFieldReader, IrStrIntrinsic};
+    use z42_rs::engine::ir::{IrCallSite, IrDirectFieldReader, IrStrIntrinsic};
     use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU32Span};
 
     let two_args: [u32; 2] = [0, 1];
@@ -793,7 +793,7 @@ fn flat_ops_lower_const_str_and_static_set_within_16_bytes() {
         terminator: IrTerm::RetVal { reg: 1 },
     }];
     let types = [IrType::U64, IrType::Str];
-    let aux = [z42_abi::ir::IrAuxSite::StaticField {
+    let aux = [z42_rs::engine::ir::IrAuxSite::StaticField {
         field: z42_abi::types::AbiStr::EMPTY,
         field_id: 0,
         token_ptr: core::ptr::null(),
@@ -1007,7 +1007,7 @@ fn dominating_non_entry_const_folds_in_dominated_loop_but_not_sibling_branch() {
 
 #[test]
 fn call_convert_prim_fuses_eligible_two_arg_call_and_skips_multi_use() {
-    use z42_abi::ir::{IrCallSite, IrDirectFieldReader, IrStrIntrinsic};
+    use z42_rs::engine::ir::{IrCallSite, IrDirectFieldReader, IrStrIntrinsic};
     use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU32Span};
 
     let args = [0u32, 1u32];
@@ -1095,7 +1095,7 @@ fn call_convert_prim_fuses_eligible_two_arg_call_and_skips_multi_use() {
 
 #[test]
 fn call_index_add_fuses_direct_and_converted_patterns_and_skips_multi_use() {
-    use z42_abi::ir::{IrCallSite, IrDirectFieldReader, IrStrIntrinsic};
+    use z42_rs::engine::ir::{IrCallSite, IrDirectFieldReader, IrStrIntrinsic};
     use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU32Span};
 
     let args = [0u32, 1u32];

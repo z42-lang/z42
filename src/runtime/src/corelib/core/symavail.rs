@@ -31,7 +31,7 @@ pub(crate) fn sym_available(key: &str) -> bool {
 
 /// `available!` 运行期回落迁 builtin ABI v2(P1-8 批次 12)——正常路径在
 /// 加载期就被折叠为 ConstBool,到达这里 = 折叠 pass 失效(详见模块注释)。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     #[builtin(name = "__sym_available")]
     pub(crate) fn available(key: &str) -> bool { super::sym_available(key) }

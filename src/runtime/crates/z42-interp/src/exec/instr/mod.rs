@@ -11,7 +11,7 @@ mod leaf_scalar;
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::ir::{IrAuxSite, IrFunction, IrInsn, IrStrIntrinsic, IrType};
+use z42_rs::engine::ir::{IrAuxSite, IrFunction, IrInsn, IrStrIntrinsic, IrType};
 use z42_abi::types::{
     value_tag, AbiCallArgs, AbiExecOutcome, AbiTierTargetKind, AbiTryStatus, AbiValue,
     ModuleHandle, ThreadHandle,
@@ -186,7 +186,7 @@ pub(in crate::exec) unsafe fn exec_vcall_site(
             }
             if !vs.ic_ptr.is_null() {
                 if let Some(fn_id) =
-                    unsafe { z42_abi::layout::try_inline_vcall_ic(&engine.services.layout, ov, vs.ic_ptr) }
+                    unsafe { z42_rs::engine::layout::try_inline_vcall_ic(&engine.services.layout, ov, vs.ic_ptr) }
                 {
                     if let Some(target_plan) = unsafe { engine.plan_by_fn_id(thread, module, fn_id) }
                     {
@@ -209,7 +209,7 @@ pub(in crate::exec) unsafe fn exec_vcall_site(
                         }
                         let unresolved = engine.services.layout.unresolved_token;
                         if target_plan.has_direct_field_reader == 0
-                            && target_plan.method_flags & z42_abi::ir::IR_METHOD_FLAG_VCALL_FORWARD
+                            && target_plan.method_flags & z42_rs::engine::ir::IR_METHOD_FLAG_VCALL_FORWARD
                                 == 0
                         {
                             if target_plan.forward_token != unresolved

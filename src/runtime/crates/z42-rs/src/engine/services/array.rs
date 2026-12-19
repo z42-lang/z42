@@ -2,9 +2,9 @@
 
 use core::ffi::c_void;
 
-use crate::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
-use crate::layout::NativeFrame;
-use crate::types::{AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
+use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
+use crate::engine::layout::NativeFrame;
+use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
 
 /// Core-side managed array allocation, element access, length, and raw data pointer primitives.
 #[repr(C)]

@@ -5,9 +5,9 @@ mod instr;
 pub(crate) mod bytecode;
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::ir::{IrTerm, IR_METHOD_FLAG_SRET};
-use z42_abi::scalar::{eval_cmp_i64, eval_cmp_primitive, CmpOp, ScalarError};
-use z42_abi::services::RefOpKind;
+use z42_rs::engine::ir::{IrTerm, IR_METHOD_FLAG_SRET};
+use z42_rs::engine::scalar::{eval_cmp_i64, eval_cmp_primitive, CmpOp, ScalarError};
+use z42_rs::engine::services::RefOpKind;
 use z42_abi::types::{
     value_tag, AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiOsrState, AbiOutcomeKind, AbiStr,
     AbiTierTargetKind, AbiTryStatus, AbiValue, FuncHandle, ModuleHandle, ThreadHandle,
@@ -648,7 +648,7 @@ unsafe fn step_fused<const DEBUG: bool>(
     thread: ThreadHandle,
     module: ModuleHandle,
     plan: &PreparedPlan,
-    reg_types: &[z42_abi::ir::IrType],
+    reg_types: &[z42_rs::engine::ir::IrType],
     frame: &mut InterpFrame,
     last_idx: usize,
     tail: &SuperInsn,
@@ -916,7 +916,7 @@ unsafe fn eval_eq_fallback_cold(
         (engine.services.object.type_op)(
             thread,
             module,
-            z42_abi::services::TypeOpKind::ValueEqFallback,
+            z42_rs::engine::services::TypeOpKind::ValueEqFallback,
             core::ptr::null(),
             a,
             b,

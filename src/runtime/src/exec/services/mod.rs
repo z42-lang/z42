@@ -15,7 +15,7 @@ mod object;
 mod structs;
 
 use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
-use z42_abi::services::{
+use z42_rs::engine::services::{
     ArrayService, CodegenService, DispatchService, FrameService, ObjectService, StructService,
 };
 use z42_abi::types::{
@@ -156,7 +156,7 @@ pub(super) fn active_module(ctx: &VmContext) -> Option<&Module> {
 }
 
 #[inline(always)]
-pub(super) unsafe fn native_regs<'a>(frame: *const z42_abi::layout::NativeFrame) -> &'a [Value] {
+pub(super) unsafe fn native_regs<'a>(frame: *const z42_rs::engine::layout::NativeFrame) -> &'a [Value] {
     let buf = unsafe { (*frame).regs };
     if buf.ptr.is_null() || buf.len == 0 {
         &[]
@@ -167,7 +167,7 @@ pub(super) unsafe fn native_regs<'a>(frame: *const z42_abi::layout::NativeFrame)
 
 #[inline(always)]
 pub(super) unsafe fn native_regs_mut<'a>(
-    frame: *mut z42_abi::layout::NativeFrame,
+    frame: *mut z42_rs::engine::layout::NativeFrame,
 ) -> &'a mut [Value] {
     let buf = unsafe { (*frame).regs };
     if buf.ptr.is_null() || buf.len == 0 {

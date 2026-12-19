@@ -283,8 +283,8 @@ void _checkSelectionGapPlans(FlowConfig cfg) {
         "src/runtime/src/corelib/tests.rs", "src/runtime/src/loader/runtime/tests.rs",
         "src/runtime/src/object/tests.rs", "src/runtime/src/pal/fs/tests.rs",
         "src/runtime/src/vm/tests.rs", "src/runtime/src/loader/test_support.rs",
-        "src/runtime/crates/z42-macros/tests/fail/case.rs",
-        "src/runtime/crates/z42-macros/tests/fail/case.stderr" }) {
+        "src/runtime/crates/z42-rs/macros/tests/fail/case.rs",
+        "src/runtime/crates/z42-rs/macros/tests/fail/case.stderr" }) {
         FlowPlan unit = _flowSelect(cfg, new string[]{ file }, root);
         _gateAssert(String.Join(",", _flowStages(cfg, unit)) == "rust-units"
             && _strIn(_flowLocalCommands(cfg, unit), "xtask test runtime")

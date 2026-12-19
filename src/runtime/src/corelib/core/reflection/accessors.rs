@@ -405,7 +405,7 @@ pub(super) fn boxed_struct_field_set(
 
 /// 反射字段 / 属性读写迁 builtin ABI v2(P1-8 批次 6):getter / setter 是用户 z42
 /// 代码,标 `reenters`;其抛出的 z42 异常经 `BuiltinError::Thrown` 原样传播。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

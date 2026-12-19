@@ -2,7 +2,7 @@
 //!
 //! Instead of exposing a single monolithic runtime callback table, Core provides
 //! small, independently versioned domain service tables queried once during
-//! `create_vm` via [`crate::component::ServiceLocator::get_service`]:
+//! `create_vm` via [`z42_abi::component::ServiceLocator::get_service`]:
 //!
 //! - [`VmInfoService`] — VM identity (available to all components)
 //! - [`FrameService`] — register pool, frame stack, safepoints, exceptions, telemetry, debugger probe
@@ -31,23 +31,10 @@ pub use frame::{AbiFrameStack, AbiRegBuffer, AbiVmFrame, FrameService, ABI_FRAME
 pub use object::{ObjectService, TypeOpKind};
 pub use structs::{RefOpKind, StructService};
 
-use crate::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
-use crate::layout::VmLayout;
-use crate::types::VmHandle;
-
-// ── 1. VmInfoService (available to every component) ─────────────────────────
-
-/// Core-owned, immutable VM identity service.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct VmInfoService {
-    pub header: ApiHeader,
-    pub vm_id: unsafe extern "C" fn(vm: VmHandle, out_id: *mut u64) -> ComponentStatus,
-}
-unsafe impl ComponentInterface for VmInfoService {
-    const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.vm.v1");
-    const VERSION: u32 = 1;
-}
+use z42_abi::component::{ComponentInterface, ComponentStatus};
+pub use z42_abi::component::VmInfoService;
+use super::layout::VmLayout;
+use z42_abi::types::VmHandle;
 
 
 /// Snapshot of Core's 6 stateless `'static` execution service vtables plus [`VmLayout`],
@@ -68,12 +55,12 @@ unsafe impl Sync for EngineServices {}
 /// Fetch one version- and size-checked [`ComponentInterface`] service table from Core.
 ///
 /// # Safety
-/// `locator` must point to a valid [`crate::component::ServiceLocator`] for `vm`.
+/// `locator` must point to a valid [`z42_abi::component::ServiceLocator`] for `vm`.
 pub unsafe fn query_service<T: ComponentInterface>(
-    locator: &crate::component::ServiceLocator,
+    locator: &z42_abi::component::ServiceLocator,
     vm: VmHandle,
 ) -> Result<T, ComponentStatus> {
-    let mut iref = crate::component::AbiInterfaceRef::NONE;
+    let mut iref = z42_abi::component::AbiInterfaceRef::NONE;
     let st = unsafe { (locator.get_service)(vm, T::ID, T::VERSION, &mut iref) };
     if st != ComponentStatus::OK || iref.api.is_null() {
         return Err(if st == ComponentStatus::OK {
@@ -93,9 +80,9 @@ impl EngineServices {
     /// Query all 6 execution service tables and validate [`VmLayout`] version & size.
     ///
     /// # Safety
-    /// `locator` must point to a valid [`crate::component::ServiceLocator`] for `vm`.
+    /// `locator` must point to a valid [`z42_abi::component::ServiceLocator`] for `vm`.
     pub unsafe fn query(
-        locator: &crate::component::ServiceLocator,
+        locator: &z42_abi::component::ServiceLocator,
         vm: VmHandle,
     ) -> Result<Self, ComponentStatus> {
         let codegen = unsafe { query_service::<CodegenService>(locator, vm)? };
@@ -108,7 +95,7 @@ impl EngineServices {
         if layout_ptr.is_null() {
             return Err(ComponentStatus::UNAVAILABLE);
         }
-        if unsafe { (*layout_ptr).abi_version } != crate::layout::VM_LAYOUT_VERSION
+        if unsafe { (*layout_ptr).abi_version } != crate::engine::layout::VM_LAYOUT_VERSION
             || unsafe { (*layout_ptr).struct_size } as usize != core::mem::size_of::<VmLayout>()
         {
             return Err(ComponentStatus::UNAVAILABLE);

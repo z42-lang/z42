@@ -218,7 +218,7 @@ fn call_attribute_factory(
 /// 反射 attribute 查询迁 builtin ABI v2(P1-8 批次 5)。attribute factory 是**用户写的
 /// z42 构造函数**(`call_attribute_factories` 重入解释器),全部标 `reenters`(压轻帧,
 /// factory 抛的异常栈与旧表一致)。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

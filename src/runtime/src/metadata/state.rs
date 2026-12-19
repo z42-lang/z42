@@ -46,7 +46,7 @@ impl MetadataState {
         &self,
         func_key: usize,
         build: impl FnOnce() -> Box<super::lowered_ir::CachedIrFunction>,
-    ) -> *const z42_abi::ir::IrFunction {
+    ) -> *const z42_rs::engine::ir::IrFunction {
         let mut map = self.shared_ir.lock();
         map.entry(func_key).or_insert_with(build).ir_ptr()
     }

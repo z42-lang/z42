@@ -1,13 +1,13 @@
 //! Scalar arithmetic, comparison, logical, unary, and bitwise helpers inside `z42-jit`.
 //!
-//! Pure scalar paths run inline via `z42_abi::scalar` with zero FFI calls.
+//! Pure scalar paths run inline via `z42_rs::engine::scalar` with zero FFI calls.
 //! String addition, string/object equality fallback, U64 domain inspection, and
 //! managed `DivideByZeroException` delegate to Core's `ObjectService` / `FrameService`.
 
 use z42_abi::component::ComponentStatus;
-use z42_abi::layout::NativeFrame;
-use z42_abi::scalar::{self, CmpOp, ScalarError};
-use z42_abi::services::TypeOpKind;
+use z42_rs::engine::layout::NativeFrame;
+use z42_rs::engine::scalar::{self, CmpOp, ScalarError};
+use z42_rs::engine::services::TypeOpKind;
 use z42_abi::types::{value_tag, AbiOpaqueSpan, AbiStr, AbiValue, ThreadHandle};
 
 use crate::runtime::frame::{frame_regs, frame_regs_mut};

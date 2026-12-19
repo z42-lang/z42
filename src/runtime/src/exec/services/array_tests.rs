@@ -4,7 +4,7 @@ use super::*;
 use crate::object::{ElemType, Value};
 use crate::vm::VmContext;
 use z42_abi::component::{ComponentInterface, ComponentStatus};
-use z42_abi::services::ArrayService;
+use z42_rs::engine::services::ArrayService;
 use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue};
 
 fn arr_svc() -> &'static ArrayService {
@@ -24,8 +24,8 @@ fn stack_int_array(vm: &VmContext, frame_id: u32, elems: Vec<i64>) -> AbiValue {
 
 fn probe_packed(vm: &VmContext, val: AbiValue) -> (*const u8, i64, i64) {
     let mut regs = [val];
-    let mut frame = z42_abi::layout::NativeFrame {
-        regs: z42_abi::services::AbiRegBuffer {
+    let mut frame = z42_rs::engine::layout::NativeFrame {
+        regs: z42_rs::engine::services::AbiRegBuffer {
             ptr: regs.as_mut_ptr(),
             len: regs.len(),
             cap: regs.len(),

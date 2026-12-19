@@ -101,7 +101,7 @@ fn read_line_from(r: &mut impl std::io::BufRead) -> std::io::Result<String> {
 /// `ReadLine` waits for input for as long as the user likes — the whole read is parked.
 /// The TestIO sinks push / pop this thread's capture stack ([`push_stdout_sink`] and
 /// friends): no heap access, no blocking.
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::{route, Stream};
     use crate::exec::builtin_abi::{Blocking, BuiltinError};
@@ -168,7 +168,7 @@ pub(crate) mod typed {
 
 }
 
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod harness {
     #[builtin(name = "__test_io_install_stdout_sink")]
     pub(crate) fn test_io_install_stdout_sink() { super::push_stdout_sink() }

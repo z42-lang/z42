@@ -170,7 +170,7 @@ pub(super) use crate::exec::task_sched::blocking_pool::SpawnedEnvRoot;
 
 /// The blocking thread builtins (builtin ABI v2): their waits run with the context
 /// parked, so a collection another thread starts meanwhile does not wait for them.
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use crate::exec::builtin_abi::{Blocking, BuiltinError};
     use crate::vm::VmContext;

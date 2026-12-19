@@ -3,7 +3,7 @@
 use super::ctx::TxCtx;
 use super::*;
 use core::ffi::c_void;
-use z42_abi::ir::{AbiOpaqueSpan, AbiStr, AbiU32Span, IrAuxSite, IrInsn};
+use z42_rs::engine::ir::{AbiOpaqueSpan, AbiStr, AbiU32Span, IrAuxSite, IrInsn};
 
 impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn tr_call(&mut self, instr: &IrInsn) -> Result<(), String> {
@@ -30,15 +30,15 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         .reg_types
                         .get(args_slice[0] as usize)
                         .copied()
-                        .is_none_or(|t| matches!(t, z42_abi::ir::IrType::Unknown | z42_abi::ir::IrType::Ref))
+                        .is_none_or(|t| matches!(t, z42_rs::engine::ir::IrType::Unknown | z42_rs::engine::ir::IrType::Ref))
                 {
                     let dst_ty = self
                         .reg_types
                         .get(dst as usize)
                         .copied()
-                        .unwrap_or(z42_abi::ir::IrType::Unknown);
+                        .unwrap_or(z42_rs::engine::ir::IrType::Unknown);
                     let dst_read = self.reg_reads.get(dst as usize).copied().unwrap_or(false);
-                    if dst_ty == z42_abi::ir::IrType::Void || !dst_read {
+                    if dst_ty == z42_rs::engine::ir::IrType::Void || !dst_read {
                         self.emit_guarded_append_ic(
                             dst,
                             cs.func,
@@ -436,10 +436,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         token_ptr: *const c_void,
         linear_offset: u32,
     ) {
-        use z42_abi::layout::{
+        use z42_rs::engine::layout::{
             NATIVE_FRAME_HAS_RET_OFFSET, NATIVE_FRAME_REGS_PTR_OFFSET, NATIVE_FRAME_RET_OFFSET,
         };
-        use z42_abi::services::{AbiFrameStack, AbiVmFrame, ABI_FRAME_REGS_TAG};
+        use z42_rs::engine::services::{AbiFrameStack, AbiVmFrame, ABI_FRAME_REGS_TAG};
 
         let Some((sig_jit_fn, fs_addr, slab_addr, nf_addr)) = self.direct_call_ctx else {
             return self.emit_call_helper(
@@ -530,7 +530,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             let dst_off = (i as i32) * 16;
             if self.promoted.get(arg_reg as usize).copied().unwrap_or(false) {
                 let is_f64 = self.reg_types.get(arg_reg as usize).copied()
-                    == Some(z42_abi::ir::IrType::F64);
+                    == Some(z42_rs::engine::ir::IrType::F64);
                 let tag = self
                     .builder
                     .ins()

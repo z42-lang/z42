@@ -475,7 +475,7 @@ pub(crate) fn type_visibility(ty: &Value) -> i64 {
 /// 类型查询迁 builtin ABI v2(P1-8 批次 1):纯查询、不执行 z42 代码——不压轻帧,
 /// 也不标 `reenters`。`__type_get_type`(`GetType` 的 receiver 版)仍走 type_object
 /// 的旧表(批次 2)。
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::*;
 

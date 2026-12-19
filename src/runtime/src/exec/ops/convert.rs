@@ -1,11 +1,11 @@
-//! Runtime value equality and conversion fallbacks backed by `z42_abi::scalar`.
+//! Runtime value equality and conversion fallbacks backed by `z42_rs::engine::scalar`.
 //!
 //! Pure primitive arithmetic, comparison, and numeric conversion live exclusively
-//! in `z42_abi::scalar`. This module only handles managed `Value` forms that cross
+//! in `z42_rs::engine::scalar`. This module only handles managed `Value` forms that cross
 //! the heap boundary (widening equality fallback for `Value::PartialEq`, boxed
 //! primitive unboxing, and managed exception formatting on hard-cast failures).
 
-use z42_abi::scalar::{convert_primitive, ScalarError};
+use z42_rs::engine::scalar::{convert_primitive, ScalarError};
 use z42_abi::types::AbiValue;
 
 use crate::exec::ops::object::error::{INVALID_CAST_EXC, NULL_REF_EXC};
@@ -15,7 +15,7 @@ use crate::object::{
     TAG_I64, TAG_I8, TAG_OBJECT, TAG_STR, TAG_U16, TAG_U32, TAG_U64, TAG_U8,
 };
 
-/// Equality with numeric/char widening matching `z42_abi::scalar::eval_eq_primitive`;
+/// Equality with numeric/char widening matching `z42_rs::engine::scalar::eval_eq_primitive`;
 /// non-numeric values fall back to `Value::PartialEq`.
 pub(crate) fn numeric_eq(va: &Value, vb: &Value) -> bool {
     match (va, vb) {
@@ -28,7 +28,7 @@ pub(crate) fn numeric_eq(va: &Value, vb: &Value) -> bool {
 }
 
 /// Convert `v` to the target IR type tag, unboxing primitive `BoxedStruct` values
-/// and delegating numeric casts to [`z42_abi::scalar::convert_primitive`].
+/// and delegating numeric casts to [`z42_rs::engine::scalar::convert_primitive`].
 pub(crate) fn convert_value(v: Value, to_tag: u8) -> Result<Value, OpError> {
     if let Value::BoxedStruct(gc) = &v {
         if let Some(scalar) = gc.borrow().boxed_scalar() {

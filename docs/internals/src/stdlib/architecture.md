@@ -157,7 +157,7 @@ public static extern long Spawn(object action);
 
 ## 4. 新增一个 builtin 要改哪里
 
-1. `src/runtime/src/corelib/<area>.rs` —— 在该文件的 `#[z42_macros::builtins]` 模块里写一个类型化函数
+1. `src/runtime/src/corelib/<area>.rs` —— 在该文件的 `#[z42_rs::builtins]` 模块里写一个类型化函数
    `#[builtin(name = "__…")] fn f(…) -> Result<T, BuiltinError>`（新模块要在 `builtin_table.rs` 的 `TYPED`
    里加一行；签名约定、错误类型、`blocking` 见 [native ABI §6.2](../runtime/native-abi.md)）。
 2. `src/libraries/z42.core/src/…` —— 写 `[Native("__…")] public static extern` 声明；归属见

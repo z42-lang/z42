@@ -1,7 +1,7 @@
 //! Inline `VmLayout`-driven memory fast paths for `z42-interp` (zero Core FFI).
 //!
 //! Mirrors the exact object, `FieldIc`, write-barrier, and heap-array layouts published
-//! by Core in [`z42_abi::layout::VmLayout`] (the same contract `z42-jit` emits native
+//! by Core in [`z42_rs::engine::layout::VmLayout`] (the same contract `z42-jit` emits native
 //! code against). Every fast path validates its guards before touching memory and returns
 //! `None` / `false` on any miss, polymorphic IC, write-barrier trigger, or 32-bit target
 //! so the caller seamlessly falls back to Core's `*Service` entry point.
@@ -9,8 +9,8 @@
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 
-use z42_abi::ir::{IrFunction, IrStrIntrinsic};
-use z42_abi::layout::VmLayout;
+use z42_rs::engine::ir::{IrFunction, IrStrIntrinsic};
+use z42_rs::engine::layout::VmLayout;
 use z42_abi::types::{value_tag, AbiValue, ThreadHandle};
 
 const _: () = {
@@ -1130,7 +1130,7 @@ pub(crate) unsafe fn try_inline_static_set(
             _ => None,
         };
         if let Some((kind, bits)) = prim_kind {
-            if w0 == z42_abi::layout::tparam_prim_word(kind) {
+            if w0 == z42_rs::engine::layout::tparam_prim_word(kind) {
                 unsafe {
                     (&*cell.offset(layout.static_payload_offset as isize).cast::<AtomicU64>())
                         .store(bits, Ordering::Relaxed);

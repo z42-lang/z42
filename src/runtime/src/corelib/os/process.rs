@@ -391,7 +391,7 @@ fn read_pipe<R: Read + Send + 'static>(
 }
 
 /// The process builtins (builtin ABI v2): failures throw (module docs), waits run parked.
-#[z42_macros::builtins]
+#[z42_rs::builtins]
 pub(crate) mod typed {
     use super::{handle_invalid, start_error, timeout_error, CommandSpec, MaybeExited, ProcessSlot, RunFail, RunOutput};
     use crate::exec::builtin_abi::{Blocking, BuiltinError, Then};

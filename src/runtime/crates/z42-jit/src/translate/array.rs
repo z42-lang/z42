@@ -3,8 +3,8 @@
 use super::ctx::TxCtx;
 use super::*;
 use cranelift_codegen::ir::BlockArg;
-use z42_abi::ir::{IrAuxSite, IrInsn, IrType};
-use z42_abi::layout::PackedArrayMode;
+use z42_rs::engine::ir::{IrAuxSite, IrInsn, IrType};
+use z42_rs::engine::layout::PackedArrayMode;
 
 impl<'a, 'b> TxCtx<'a, 'b> {
     fn spill_promoted_int(&mut self, reg: u32, val: cranelift_codegen::ir::Value) {

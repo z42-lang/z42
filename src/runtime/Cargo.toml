@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "tests/data/component", "crates/z42-profiler", "crates/z42-debugger", "crates/z42-jit", "crates/z42-zpkg", "crates/z42-interp", "crates/z42-abi", "crates/z42-rs", "crates/z42-macros", "crates/z42-compression", "crates/z42-repl", "crates/z42-crypto"]
+members = [".", "tests/data/component", "crates/z42-profiler", "crates/z42-debugger", "crates/z42-jit", "crates/z42-zpkg", "crates/z42-interp", "crates/z42-abi", "crates/z42-rs", "crates/z42-rs/macros", "crates/z42-compression", "crates/z42-repl", "crates/z42-crypto"]
 default-members = [".", "crates/z42-zpkg", "crates/z42-interp", "crates/z42-compression"]
 
 [workspace.package]
@@ -44,14 +44,13 @@ blake3 = "1"
 
 z42-compression = { path = "crates/z42-compression", default-features = false, optional = true }
 z42-repl = { path = "crates/z42-repl", default-features = false, optional = true }
-z42-rs = { path = "crates/z42-rs", default-features = false }
+z42-rs = { path = "crates/z42-rs", default-features = false, features = ["std", "engine", "types"] }
 
 socket2 = { version = "0.6", features = ["all"], optional = true } # `all` required for TcpKeepalive::with_retries
 
 libffi     = { version = "5.1", optional = true }
 libloading = { version = "0.9", optional = true }
 z42-abi    = { path = "crates/z42-abi" }
-z42-macros = { path = "crates/z42-macros" }
 
 [features]
 cli = []
