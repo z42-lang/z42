@@ -86,6 +86,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_array_new: FuncRef,
     pub(super) hr_array_new_lit: FuncRef,
     pub(super) hr_array_get: FuncRef,
+    #[cfg_attr(target_pointer_width = "64", allow(dead_code))]
     pub(super) hr_array_data: FuncRef,
     pub(super) hr_array_set: FuncRef,
     pub(super) hr_array_len: FuncRef,
