@@ -45,8 +45,10 @@ impl TxCtx<'_, '_> {
         self.builder.switch_to_block(done);
     }
 
-    /// Decode the shape for a per-access packed read. The mode must match the
-    /// destination type before that type can determine the slot width and value tag.
+    /// Decode the shape for a per-access packed read or write. The array's actual
+    /// storage mode must match `mode` before that mode can determine the slot width
+    /// (and, for reads, value tag); `Frozen` and non-packed modes fail the check and
+    /// fall back to `slow`.
     pub(super) fn packed_read_data(
         &mut self, arr: u32, mode: PackedArrayMode, slow: cranelift_codegen::ir::Block,
     ) -> (cranelift_codegen::ir::Value, cranelift_codegen::ir::Value) {

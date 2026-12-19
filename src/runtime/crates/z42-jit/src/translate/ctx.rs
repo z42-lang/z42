@@ -35,9 +35,9 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) block_idx: usize,
     pub(super) catch_info: Option<(Block, u32)>,
     pub(super) catch_chain: &'a [(Block, u32, Option<(AbiStr, *const c_void)>)],
-    pub(super) hoisted_arrays: &'a std::collections::HashMap<u32, (Value, Value, Value)>,
-    pub(super) hoisted_fields: &'a super::field_ic::HoistedFields,
-    pub(super) hoisted_ref_arrays: &'a std::collections::HashMap<u32, (Value, Value, Value)>,
+    pub(super) hoisted_arrays: &'a mut std::collections::HashMap<u32, (Value, Value, Value)>,
+    pub(super) hoisted_fields: &'a mut super::field_ic::HoistedFields,
+    pub(super) hoisted_ref_arrays: &'a mut std::collections::HashMap<u32, (Value, Value, Value)>,
     pub(super) hr_array_ref_data: FuncRef,
     // Imported helper FuncRefs
     pub(super) hr_const_i32: FuncRef,
@@ -85,6 +85,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_array_new: FuncRef,
     pub(super) hr_array_new_lit: FuncRef,
     pub(super) hr_array_get: FuncRef,
+    #[cfg_attr(target_pointer_width = "64", allow(dead_code))]
     pub(super) hr_array_data: FuncRef,
     pub(super) hr_array_set: FuncRef,
     pub(super) hr_array_len: FuncRef,
