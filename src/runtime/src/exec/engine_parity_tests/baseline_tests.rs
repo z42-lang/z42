@@ -878,3 +878,120 @@ fn dirty_bool_padding_bytes_ignored_in_field_set_and_logical_ops() {
     );
 }
 
+#[test]
+fn fused_array_get_i32_fast_and_cold_fallbacks_match_semantics() {
+    use crate::object::ArrayObject;
+
+    // Function: (arr: r0, idx: r1, acc: r2, key: r3) -> int
+    //   b0: c0 = 0; t0 = arr[idx]; if (t0 > c0) -> b1 else b2     (ArrayGetI32CmpImmJump)
+    //   b1: t1 = arr[idx]; acc = acc + t1; t2 = arr[idx]; if (t2 < key) -> b2 else b3
+    //       (ArrayGetI32AddI64 + ArrayGetI32CmpJump)
+    //   b2: ret acc
+    //   b3: c100 = 100; acc = acc + c100; ret acc
+    let mut b0 = block("b0");
+    b0.instructions.push(Instruction::ConstI32 { dst: 4, val: 0 });
+    b0.instructions.push(Instruction::ArrayGet {
+        dst: 5,
+        arr: 0,
+        idx: 1,
+    });
+    b0.instructions.push(Instruction::Gt { dst: 6, a: 5, b: 4 });
+    b0.terminator = Terminator::BrCond {
+        cond: 6,
+        true_label: "b1".into(),
+        false_label: "b2".into(),
+    };
+
+    let mut b1 = block("b1");
+    b1.instructions.push(Instruction::ArrayGet {
+        dst: 7,
+        arr: 0,
+        idx: 1,
+    });
+    b1.instructions.push(Instruction::Add { dst: 2, a: 2, b: 7 });
+    b1.instructions.push(Instruction::ArrayGet {
+        dst: 8,
+        arr: 0,
+        idx: 1,
+    });
+    b1.instructions.push(Instruction::Lt { dst: 9, a: 8, b: 3 });
+    b1.terminator = Terminator::BrCond {
+        cond: 9,
+        true_label: "b2".into(),
+        false_label: "b3".into(),
+    };
+
+    let mut b2 = block("b2");
+    b2.terminator = Terminator::Ret { reg: Some(2) };
+
+    let mut b3 = block("b3");
+    b3.instructions.push(Instruction::ConstI32 { dst: 10, val: 100 });
+    b3.instructions.push(Instruction::Add { dst: 2, a: 2, b: 10 });
+    b3.terminator = Terminator::Ret { reg: Some(2) };
+
+    let mut f = Function::new(crate::zpkg::ir::Function {
+        name: "T.FusedArrayGet".into(),
+        param_count: 4,
+        ret_type: "int".into(),
+        exec_mode: ExecMode::Interp,
+        blocks: vec![b0, b1, b2, b3],
+        is_static: true,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 0,
+        params_from: 0xFF,
+        max_reg: 11,
+        cold: None,
+        reg_types: Box::new([
+            IrType::Ref,
+            IrType::I32,
+            IrType::I32,
+            IrType::I32,
+            IrType::I32,
+            IrType::I32,
+            IrType::Bool,
+            IrType::I32,
+            IrType::I32,
+            IrType::Bool,
+            IrType::I32,
+        ]),
+        block_index: Default::default(),
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    });
+    f.prepare();
+    let m = module("T", vec![f]);
+    let ctx = VmContext::new();
+
+    // 1. Fast path on packed i32[]: positive < key -> acc + elem; positive >= key -> acc + elem + 100; non-positive -> acc.
+    let arr_i32 = ArrayObject::alloc_typed(
+        ctx.heap(),
+        "int",
+        vec![Value::I64(7), Value::I64(20), Value::I64(-3)],
+    );
+    let out0 = invoke(&ctx, &m, &m.functions[0], &[arr_i32, Value::I64(0), Value::I64(10), Value::I64(15)]).unwrap();
+    assert!(matches!(out0, ExecOutcome::Returned(Some(Value::I64(17)))));
+    let out1 = invoke(&ctx, &m, &m.functions[0], &[arr_i32, Value::I64(1), Value::I64(10), Value::I64(15)]).unwrap();
+    assert!(matches!(out1, ExecOutcome::Returned(Some(Value::I64(130)))));
+    let out2 = invoke(&ctx, &m, &m.functions[0], &[arr_i32, Value::I64(2), Value::I64(10), Value::I64(15)]).unwrap();
+    assert!(matches!(out2, ExecOutcome::Returned(Some(Value::I64(10)))));
+
+    // 2. Cold fallback on i64[] (non-i32 mode): must execute both instructions identically.
+    let arr_i64 = ArrayObject::alloc_typed(
+        ctx.heap(),
+        "long",
+        vec![Value::I64(7), Value::I64(20)],
+    );
+    let out_i64 = invoke(&ctx, &m, &m.functions[0], &[arr_i64, Value::I64(1), Value::I64(10), Value::I64(15)]).unwrap();
+    assert!(matches!(out_i64, ExecOutcome::Returned(Some(Value::I64(130)))));
+
+    // 3. Cold fallback on out-of-bounds index and null receiver: must throw cleanly.
+    let err_oob = invoke(&ctx, &m, &m.functions[0], &[arr_i32, Value::I64(9), Value::I64(0), Value::I64(15)])
+        .expect_err("OOB fused ArrayGetI32 must throw");
+    assert!(err_oob.to_string().contains("IndexOutOfRangeException"), "unexpected error: {err_oob}");
+    let err_null = invoke(&ctx, &m, &m.functions[0], &[Value::Null, Value::I64(0), Value::I64(0), Value::I64(15)])
+        .expect_err("null receiver fused ArrayGetI32 must throw");
+    assert!(err_null.to_string().contains("NullReferenceException"), "unexpected error: {err_null}");
+}
+
+

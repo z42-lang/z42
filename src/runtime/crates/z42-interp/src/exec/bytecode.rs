@@ -348,6 +348,31 @@ pub(crate) enum BcOp {
         arr: u16,
         idx: u16,
     },
+    /// Fused `tmp = arr[idx]; dst = acc + tmp` on `i32[]` where `tmp` has a single dead use.
+    ArrayGetI32AddI64 {
+        dst: u16,
+        acc: u16,
+        arr: u16,
+        idx: u16,
+    },
+    /// Fused `tmp = arr[idx]; if cmp(tmp, other) { yes_pc } else { no_pc }` on `i32[]`.
+    ArrayGetI32CmpJump {
+        op_flags: u8,
+        arr: u16,
+        idx: u16,
+        other: u16,
+        yes_pc: u16,
+        no_pc: u16,
+    },
+    /// Fused `tmp = arr[idx]; if cmp(tmp, imm) { yes_pc } else { no_pc }` on `i32[]`.
+    ArrayGetI32CmpImmJump {
+        op_flags: u8,
+        arr: u16,
+        idx: u16,
+        imm: i16,
+        yes_pc: u16,
+        no_pc: u16,
+    },
     ArrayGetI64 {
         dst: u16,
         arr: u16,
@@ -882,6 +907,141 @@ fn encode_add_flags(types: &[IrType], a: u32, b: u32, imm_is_lhs: bool) -> u8 {
         | if imm_is_lhs { ADD_FLAG_IMM_LHS } else { 0 }
 }
 
+const UNREACHABLE_DOM: usize = usize::MAX;
+
+/// Cooper-Harvey-Kennedy immediate dominators for exception-free CFGs (`blocks[0]` entry).
+fn compute_idom(blocks: &[IrBlock]) -> Vec<usize> {
+    let nb = blocks.len();
+    if nb == 0 {
+        return Vec::new();
+    }
+    let mut succs: Vec<[usize; 2]> = vec![[UNREACHABLE_DOM; 2]; nb];
+    let mut succ_lens: Vec<u8> = vec![0; nb];
+    for (bi, block) in blocks.iter().enumerate() {
+        match block.terminator {
+            IrTerm::Br { target } => {
+                let t = target as usize;
+                if t < nb {
+                    succs[bi][0] = t;
+                    succ_lens[bi] = 1;
+                }
+            }
+            IrTerm::BrCond {
+                true_target,
+                false_target,
+                ..
+            } => {
+                let t = true_target as usize;
+                let f = false_target as usize;
+                let mut len = 0usize;
+                if t < nb {
+                    succs[bi][len] = t;
+                    len += 1;
+                }
+                if f < nb && f != t {
+                    succs[bi][len] = f;
+                    len += 1;
+                }
+                succ_lens[bi] = len as u8;
+            }
+            IrTerm::RetVoid | IrTerm::RetVal { .. } | IrTerm::Throw { .. } => {}
+        }
+    }
+
+    let mut visited = vec![false; nb];
+    let mut postorder = Vec::with_capacity(nb);
+    let mut stack: Vec<(usize, u8)> = vec![(0, 0)];
+    visited[0] = true;
+    while let Some((u, idx)) = stack.last_mut() {
+        let u_val = *u;
+        if *idx < succ_lens[u_val] {
+            let v = succs[u_val][*idx as usize];
+            *idx += 1;
+            if !visited[v] {
+                visited[v] = true;
+                stack.push((v, 0));
+            }
+        } else {
+            postorder.push(u_val);
+            stack.pop();
+        }
+    }
+    postorder.reverse();
+
+    let mut rpo_num = vec![UNREACHABLE_DOM; nb];
+    for (pos, &b) in postorder.iter().enumerate() {
+        rpo_num[b] = pos;
+    }
+
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); nb];
+    for u in 0..nb {
+        if rpo_num[u] == UNREACHABLE_DOM {
+            continue;
+        }
+        for i in 0..(succ_lens[u] as usize) {
+            preds[succs[u][i]].push(u);
+        }
+    }
+
+    let mut idom = vec![UNREACHABLE_DOM; nb];
+    idom[0] = 0;
+
+    let intersect = |mut b1: usize, mut b2: usize, idom: &[usize], rpo: &[usize]| -> usize {
+        while b1 != b2 {
+            while rpo[b1] > rpo[b2] {
+                b1 = idom[b1];
+            }
+            while rpo[b2] > rpo[b1] {
+                b2 = idom[b2];
+            }
+        }
+        b1
+    };
+
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &b in postorder.iter().skip(1) {
+            let mut new_idom = UNREACHABLE_DOM;
+            for &p in &preds[b] {
+                if idom[p] != UNREACHABLE_DOM {
+                    new_idom = if new_idom == UNREACHABLE_DOM {
+                        p
+                    } else {
+                        intersect(p, new_idom, &idom, &rpo_num)
+                    };
+                }
+            }
+            if new_idom != UNREACHABLE_DOM && idom[b] != new_idom {
+                idom[b] = new_idom;
+                changed = true;
+            }
+        }
+    }
+    idom
+}
+
+#[inline]
+fn strictly_dominates(idom: &[usize], dom: usize, mut node: usize) -> bool {
+    if dom == node {
+        return false;
+    }
+    let limit = idom.len();
+    let mut steps = 0usize;
+    while steps <= limit {
+        let parent = idom.get(node).copied().unwrap_or(UNREACHABLE_DOM);
+        if parent == UNREACHABLE_DOM || parent == node {
+            return false;
+        }
+        if parent == dom {
+            return true;
+        }
+        node = parent;
+        steps += 1;
+    }
+    false
+}
+
 impl Program {
     pub(crate) fn prepare(
         ir: &IrFunction,
@@ -905,10 +1065,32 @@ impl Program {
         let mut locs = Vec::with_capacity(cap);
         let mut dead_code = Vec::with_capacity(cap);
 
-        // Entry-block constants whose single definition dominates all blocks `1..`
-        // (only enabled when `exceptions_len == 0` so no in-function catch block can be
-        // entered from a partially executed entry block).
-        let mut entry_consts: Vec<Option<i64>> = vec![None; max_reg];
+        // Single-def unpinned integer constants whose defining block strictly dominates
+        // a target block (only enabled when `exceptions_len == 0` so no in-function catch
+        // block can be entered from a partially executed defining block).
+        let idom: Vec<usize> = if ir.exceptions_len == 0 && blocks.len() > 1 {
+            compute_idom(blocks)
+        } else {
+            Vec::new()
+        };
+        let mut dom_consts: Vec<(usize, usize, i64)> = Vec::new();
+        if !idom.is_empty() {
+            for (bi, blk) in blocks.iter().enumerate() {
+                if idom[bi] == UNREACHABLE_DOM {
+                    continue;
+                }
+                let start = blk.insns_start as usize;
+                let end = start + blk.insns_len as usize;
+                for insn in &insns[start..end] {
+                    if let Some((c_reg, c_val)) = as_int_const(insn) {
+                        let r = c_reg as usize;
+                        if !analysis.pinned[r] && analysis.defs[r] == 1 {
+                            dom_consts.push((bi, r, c_val));
+                        }
+                    }
+                }
+            }
+        }
         let mut block_consts: Vec<Option<i64>> = vec![None; max_reg];
         // Intra-block slot index of an unpinned single-def single-use `ConstI64` emitted in
         // the current block without an intervening call/suspend point. Marked dead ONLY at the
@@ -939,10 +1121,13 @@ impl Program {
             let block_code_start = code.len();
             starts.push(u32::try_from(block_code_start).ok()?);
 
-            if b_idx == 0 {
-                block_consts.fill(None);
-            } else {
-                block_consts.copy_from_slice(&entry_consts);
+            block_consts.fill(None);
+            if !dom_consts.is_empty() && idom[b_idx] != UNREACHABLE_DOM {
+                for &(def_blk, r, val) in &dom_consts {
+                    if strictly_dominates(&idom, def_blk, b_idx) {
+                        block_consts[r] = Some(val);
+                    }
+                }
             }
             elidable_slot.fill(None);
 
@@ -1021,6 +1206,45 @@ impl Program {
             } else {
                 None
             };
+            let array_cmp_candidate = if has_cmp_tail && add_cmp_candidate.is_none() && b_len >= 2 {
+                match *tail {
+                    Some(SuperInsn::CmpBr {
+                        a,
+                        b,
+                        dst,
+                        typed: true,
+                        unsigned: false,
+                        ..
+                    }) if !analysis.pinned[dst as usize]
+                        && analysis.uses[dst as usize] == 1
+                        && a != b
+                        && is_int_reg(types, a)
+                        && is_int_reg(types, b)
+                        && !reg_is_u64(types, a)
+                        && !reg_is_u64(types, b) =>
+                    {
+                        match body[b_len - 2] {
+                            IrInsn::ArrayGet {
+                                dst: t,
+                                arr,
+                                idx,
+                                erased: 0,
+                            } if types.get(t as usize).copied() == Some(IrType::I32)
+                                && !analysis.pinned[t as usize]
+                                && analysis.defs[t as usize] == 1
+                                && analysis.uses[t as usize] == 1
+                                && (t == a || t == b) =>
+                            {
+                                Some((t, arr, idx))
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
             let has_backedge_br = matches!(
                 blk.terminator,
                 IrTerm::Br { target } if (target as usize) <= b_idx
@@ -1034,7 +1258,7 @@ impl Program {
                         if is_int_reg(types, a) && is_int_reg(types, b)
                 );
 
-            let body_end = if add_cmp_candidate.is_some() {
+            let body_end = if add_cmp_candidate.is_some() || array_cmp_candidate.is_some() {
                 b_len - 2
             } else if has_cmp_tail || has_arith_backedge_tail {
                 b_len - 1
@@ -1042,7 +1266,9 @@ impl Program {
                 b_len
             };
 
-            for (ii, insn) in body[..body_end].iter().enumerate() {
+            let mut ii = 0usize;
+            while ii < body_end {
+                let insn = &body[ii];
                 if let Some((c_reg, c_val)) = as_int_const(insn) {
                     let c_idx = c_reg as usize;
                     let slot_idx = code.len();
@@ -1064,7 +1290,59 @@ impl Program {
                         block_consts[c_idx] = None;
                         elidable_slot[c_idx] = None;
                     }
+                    ii += 1;
                     continue;
+                }
+
+                // Fuse adjacent `t = i32_arr[idx]; dst = acc + t` when `t` has a single dead use.
+                if ii + 1 < body_end {
+                    if let IrInsn::ArrayGet {
+                        dst: t,
+                        arr,
+                        idx,
+                        erased: 0,
+                    } = *insn
+                    {
+                        if types.get(t as usize).copied() == Some(IrType::I32)
+                            && !analysis.pinned[t as usize]
+                            && analysis.defs[t as usize] == 1
+                            && analysis.uses[t as usize] == 1
+                        {
+                            if let IrInsn::Add { dst: d, a, b } = body[ii + 1] {
+                                if is_int_reg(types, d)
+                                    && is_int_reg(types, a)
+                                    && is_int_reg(types, b)
+                                    && !reg_is_u64(types, a)
+                                    && !reg_is_u64(types, b)
+                                {
+                                    let acc = if a == t && b != t {
+                                        Some(b)
+                                    } else if b == t && a != t {
+                                        Some(a)
+                                    } else {
+                                        None
+                                    };
+                                    if let Some(acc) = acc {
+                                        block_consts[t as usize] = None;
+                                        elidable_slot[t as usize] = None;
+                                        block_consts[d as usize] = None;
+                                        elidable_slot[d as usize] = None;
+                                        push_op!(
+                                            BcOp::ArrayGetI32AddI64 {
+                                                dst: d as u16,
+                                                acc: acc as u16,
+                                                arr: arr as u16,
+                                                idx: idx as u16,
+                                            },
+                                            (b_u16, ii as u16)
+                                        );
+                                        ii += 2;
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 let (op, absorbed) = lower_body_insn(
@@ -1087,6 +1365,7 @@ impl Program {
                     elidable_slot[w as usize] = None;
                 }
                 push_op!(op, (b_u16, ii as u16));
+                ii += 1;
             }
 
             // Emit fused tail or terminator (temporarily encoding block indices in `*_pc`).
@@ -1110,7 +1389,7 @@ impl Program {
                     | (if t_blk <= b_idx { CMP_YES_BACKEDGE } else { 0 })
                     | (if f_blk <= b_idx { CMP_NO_BACKEDGE } else { 0 });
 
-                let mut fused_add_cmp = false;
+                let mut fused_tail = false;
                 if let Some((idx_reg, step_reg, is_sub)) = add_cmp_candidate {
                     let step_imm = block_consts[step_reg as usize].and_then(|v| {
                         let signed = if is_sub { v.checked_neg()? } else { v };
@@ -1137,7 +1416,7 @@ impl Program {
                             (b_u16, (b_len - 2) as u16)
                         );
                         u16_pc_targets.push((t_blk, f_blk));
-                        fused_add_cmp = true;
+                        fused_tail = true;
                     } else {
                         let ii = b_len - 2;
                         let insn = &body[ii];
@@ -1159,10 +1438,48 @@ impl Program {
                         }
                         push_op!(body_op, (b_u16, ii as u16));
                     }
+                } else if let Some((t_reg, arr, idx)) = array_cmp_candidate {
+                    let (eff_op, other) = if t_reg == a {
+                        (op, b)
+                    } else {
+                        (flip_cmp_op(op), a)
+                    };
+                    let other_imm = block_consts[other as usize]
+                        .and_then(|v| i16::try_from(v).ok());
+                    block_consts[t_reg as usize] = None;
+                    elidable_slot[t_reg as usize] = None;
+                    if let Some(imm) = other_imm {
+                        mark_absorbed!(other);
+                        push_op!(
+                            BcOp::ArrayGetI32CmpImmJump {
+                                op_flags: encode_cmp_op(eff_op) | base_flags,
+                                arr: arr as u16,
+                                idx: idx as u16,
+                                imm,
+                                yes_pc: t_blk as u16,
+                                no_pc: f_blk as u16,
+                            },
+                            (b_u16, (b_len - 2) as u16)
+                        );
+                    } else {
+                        push_op!(
+                            BcOp::ArrayGetI32CmpJump {
+                                op_flags: encode_cmp_op(eff_op) | base_flags,
+                                arr: arr as u16,
+                                idx: idx as u16,
+                                other: other as u16,
+                                yes_pc: t_blk as u16,
+                                no_pc: f_blk as u16,
+                            },
+                            (b_u16, (b_len - 2) as u16)
+                        );
+                    }
+                    u16_pc_targets.push((t_blk, f_blk));
+                    fused_tail = true;
                 }
 
-                if fused_add_cmp {
-                    // Already emitted fused `AddImmCmpJumpI64`.
+                if fused_tail {
+                    // Already emitted fused tail op.
                 } else if !typed {
                     debug_assert!(dst_dead);
                     push_op!(
@@ -1373,13 +1690,6 @@ impl Program {
                 }
             }
 
-            if b_idx == 0 && ir.exceptions_len == 0 {
-                for r in 0..max_reg {
-                    if !analysis.pinned[r] && analysis.defs[r] == 1 {
-                        entry_consts[r] = block_consts[r];
-                    }
-                }
-            }
             debug_assert!(code.len() > block_code_start);
         }
 
@@ -1412,7 +1722,7 @@ impl Program {
             debug_assert!(starts.windows(2).all(|w| w[0] < w[1]));
         }
 
-        // If any live-dst `CmpSetJumpI64` target PC exceeds `u16::MAX`, fall back to generic loop.
+        // If any u16-PC fused op target exceeds `u16::MAX`, fall back to generic loop.
         for &(t_blk, f_blk) in &u16_pc_targets {
             if u16::try_from(starts[t_blk]).is_err() || u16::try_from(starts[f_blk]).is_err() {
                 return None;
@@ -1437,7 +1747,9 @@ impl Program {
                     *no_pc = starts[*no_pc as usize];
                 }
                 BcOp::CmpSetJumpI64 { yes_pc, no_pc, .. }
-                | BcOp::AddImmCmpJumpI64 { yes_pc, no_pc, .. } => {
+                | BcOp::AddImmCmpJumpI64 { yes_pc, no_pc, .. }
+                | BcOp::ArrayGetI32CmpJump { yes_pc, no_pc, .. }
+                | BcOp::ArrayGetI32CmpImmJump { yes_pc, no_pc, .. } => {
                     *yes_pc = starts[*yes_pc as usize] as u16;
                     *no_pc = starts[*no_pc as usize] as u16;
                 }
@@ -2799,6 +3111,89 @@ impl Program {
                     }
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
                     cold_step!(self.exec_ir_cold(&env, pc_idx));
+                }
+                BcOp::ArrayGetI32AddI64 { dst, acc, arr, idx } => {
+                    if unsafe { reg_tag(regs, acc) } == value_tag::I64 {
+                        if let Some(elem) =
+                            unsafe { fast_mem::try_load_array_i32_reg(layout, regs, arr, idx) }
+                        {
+                            let sum = (unsafe { reg_payload(regs, acc) } as i64).wrapping_add(elem);
+                            unsafe { write_reg_i64(regs, dst, sum) };
+                            pc = unsafe { pc.add(1) };
+                            continue;
+                        }
+                    }
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.exec_array_get_pair_cold(&env, pc_idx));
+                }
+                BcOp::ArrayGetI32CmpJump {
+                    op_flags,
+                    arr,
+                    idx,
+                    other,
+                    yes_pc,
+                    no_pc,
+                } => {
+                    if unsafe { reg_tag(regs, other) } == value_tag::I64 {
+                        if let Some(elem) =
+                            unsafe { fast_mem::try_load_array_i32_reg(layout, regs, arr, idx) }
+                        {
+                            let c = eval_cmp_i64(
+                                decode_cmp_op(op_flags),
+                                elem,
+                                unsafe { reg_payload(regs, other) } as i64,
+                                false,
+                            );
+                            let (target_pc, is_back) = if c {
+                                (u32::from(yes_pc), (op_flags & CMP_YES_BACKEDGE) != 0)
+                            } else {
+                                (u32::from(no_pc), (op_flags & CMP_NO_BACKEDGE) != 0)
+                            };
+                            if is_back {
+                                on_backedge!(target_pc);
+                            }
+                            pc = unsafe { code_base.add(target_pc as usize) };
+                            continue;
+                        }
+                    }
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.exec_array_get_cmp_branch_cold(
+                        &env,
+                        pc_idx,
+                        op_flags,
+                        Some(other),
+                        0,
+                        yes_pc,
+                        no_pc,
+                    ));
+                }
+                BcOp::ArrayGetI32CmpImmJump {
+                    op_flags,
+                    arr,
+                    idx,
+                    imm,
+                    yes_pc,
+                    no_pc,
+                } => {
+                    if let Some(elem) =
+                        unsafe { fast_mem::try_load_array_i32_reg(layout, regs, arr, idx) }
+                    {
+                        let c = eval_cmp_i64(decode_cmp_op(op_flags), elem, i64::from(imm), false);
+                        let (target_pc, is_back) = if c {
+                            (u32::from(yes_pc), (op_flags & CMP_YES_BACKEDGE) != 0)
+                        } else {
+                            (u32::from(no_pc), (op_flags & CMP_NO_BACKEDGE) != 0)
+                        };
+                        if is_back {
+                            on_backedge!(target_pc);
+                        }
+                        pc = unsafe { code_base.add(target_pc as usize) };
+                        continue;
+                    }
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.exec_array_get_cmp_branch_cold(
+                        &env, pc_idx, op_flags, None, imm, yes_pc, no_pc,
+                    ));
                 }
                 BcOp::ArrayGetI64 { dst, arr, idx } => {
                     if unsafe { fast_mem::try_array_get_i64_reg(layout, regs, dst, arr, idx) } {
@@ -4167,6 +4562,109 @@ impl Program {
                 u32::MAX,
                 res,
                 vbound,
+                u32::from(yes_pc),
+                u32::from(no_pc),
+            )
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    unsafe fn exec_array_get_pair_cold(&self, env: &ExecEnv<'_>, pc_idx: usize) -> usize {
+        let (block_u16, ii_u16) = self.locs[pc_idx];
+        let block_idx = usize::from(block_u16);
+        let ii = usize::from(ii_u16);
+        let abs_insn = (unsafe { env.ir.blocks() }[block_idx].insns_start as usize) + ii;
+        let insns = unsafe { env.ir.insns() };
+        let reg_types = unsafe { env.ir.reg_types() };
+        let res1 = unsafe {
+            exec_instr::<false>(
+                env.engine,
+                env.thread,
+                env.module,
+                env.plan,
+                env.ir,
+                reg_types,
+                &mut *env.frame,
+                block_idx,
+                ii,
+                &insns[abs_insn],
+            )
+        };
+        if !matches!(res1, StepResult::Continue) {
+            return unsafe { self.finish_non_continue(env, block_idx, pc_idx, res1) };
+        }
+        let res2 = unsafe {
+            exec_instr::<false>(
+                env.engine,
+                env.thread,
+                env.module,
+                env.plan,
+                env.ir,
+                reg_types,
+                &mut *env.frame,
+                block_idx,
+                ii + 1,
+                &insns[abs_insn + 1],
+            )
+        };
+        unsafe { self.finish_non_continue(env, block_idx, pc_idx, res2) }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[cold]
+    #[inline(never)]
+    unsafe fn exec_array_get_cmp_branch_cold(
+        &self,
+        env: &ExecEnv<'_>,
+        pc_idx: usize,
+        op_flags: u8,
+        other_reg: Option<u16>,
+        imm: i16,
+        yes_pc: u16,
+        no_pc: u16,
+    ) -> usize {
+        let (block_u16, ii_u16) = self.locs[pc_idx];
+        let block_idx = usize::from(block_u16);
+        let ii = usize::from(ii_u16);
+        let abs_insn = (unsafe { env.ir.blocks() }[block_idx].insns_start as usize) + ii;
+        let insns = unsafe { env.ir.insns() };
+        let reg_types = unsafe { env.ir.reg_types() };
+        let arr_get = &insns[abs_insn];
+        let res1 = unsafe {
+            exec_instr::<false>(
+                env.engine,
+                env.thread,
+                env.module,
+                env.plan,
+                env.ir,
+                reg_types,
+                &mut *env.frame,
+                block_idx,
+                ii,
+                arr_get,
+            )
+        };
+        if !matches!(res1, StepResult::Continue) {
+            return unsafe { self.finish_non_continue(env, block_idx, pc_idx, res1) };
+        }
+        let IrInsn::ArrayGet { dst: t_reg, .. } = *arr_get else {
+            unreachable!()
+        };
+        let frame = unsafe { &*env.frame };
+        let va = unsafe { *frame.native.regs.ptr.add(t_reg as usize) };
+        let vb = match other_reg {
+            Some(r) => unsafe { *frame.native.regs.ptr.add(usize::from(r)) },
+            None => AbiValue::from_i64(i64::from(imm)),
+        };
+        unsafe {
+            self.exec_cmp_branch_cold(
+                env,
+                pc_idx,
+                op_flags,
+                u32::MAX,
+                va,
+                vb,
                 u32::from(yes_pc),
                 u32::from(no_pc),
             )

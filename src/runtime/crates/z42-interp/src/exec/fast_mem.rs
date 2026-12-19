@@ -579,6 +579,40 @@ pub(crate) unsafe fn try_field_get_reg(
     }
 }
 
+/// Load a sign-extended `i32[]` element without writing a destination register.
+#[inline(always)]
+pub(crate) unsafe fn try_load_array_i32_reg(
+    layout: &VmLayout,
+    regs: *const AbiValue,
+    arr: u16,
+    idx: u16,
+) -> Option<i64> {
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        let _ = (layout, regs, arr, idx);
+        None
+    }
+    #[cfg(target_pointer_width = "64")]
+    {
+        if unsafe { reg_tag(regs, idx) } != value_tag::I64
+            || unsafe { reg_tag(regs, arr) } != value_tag::ARRAY
+        {
+            return None;
+        }
+        let handle = unsafe { reg_payload(regs, arr) };
+        let idx_u64 = unsafe { reg_payload(regs, idx) };
+        let (hdr, mode, size) = unsafe { guard_array_payload(layout, handle) }?;
+        if mode as u8 != layout.arr_mode_i32 || idx_u64 >= (size >> 2) as u64 {
+            return None;
+        }
+        let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };
+        let v = unsafe {
+            (&*data.add((idx_u64 as usize) << 2).cast::<AtomicU32>()).load(Ordering::Relaxed)
+        } as i32 as i64;
+        Some(v)
+    }
+}
+
 /// Direct-to-register specialized `i32[]` element load (`reg_types[dst] == IrType::I32`).
 #[inline(always)]
 pub(crate) unsafe fn try_array_get_i32_reg(
@@ -588,32 +622,11 @@ pub(crate) unsafe fn try_array_get_i32_reg(
     arr: u16,
     idx: u16,
 ) -> bool {
-    #[cfg(not(target_pointer_width = "64"))]
-    {
-        let _ = (layout, regs, dst, arr, idx);
-        false
-    }
-    #[cfg(target_pointer_width = "64")]
-    {
-        if unsafe { reg_tag(regs, idx) } != value_tag::I64
-            || unsafe { reg_tag(regs, arr) } != value_tag::ARRAY
-        {
-            return false;
-        }
-        let handle = unsafe { reg_payload(regs, arr) };
-        let idx_u64 = unsafe { reg_payload(regs, idx) };
-        let Some((hdr, mode, size)) = (unsafe { guard_array_payload(layout, handle) }) else {
-            return false;
-        };
-        if mode as u8 != layout.arr_mode_i32 || idx_u64 >= (size >> 2) as u64 {
-            return false;
-        }
-        let data = unsafe { hdr.offset(layout.arr_data_offset as isize) };
-        let v = unsafe {
-            (&*data.add((idx_u64 as usize) << 2).cast::<AtomicU32>()).load(Ordering::Relaxed)
-        } as i32 as i64;
+    if let Some(v) = unsafe { try_load_array_i32_reg(layout, regs, arr, idx) } {
         unsafe { write_reg_i64(regs, dst, v) };
         true
+    } else {
+        false
     }
 }
 
