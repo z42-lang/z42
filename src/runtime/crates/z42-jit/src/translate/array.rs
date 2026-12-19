@@ -118,6 +118,12 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     idx_int_ok(self.reg_types, idx),
                 ) {
                     self.tr_array_get_packed(dst, arr, idx, tag, mode, erased_arg);
+                } else if cfg!(target_pointer_width = "64")
+                    && is_typed(self.reg_types, dst, IrType::Unknown)
+                    && idx_int_ok(self.reg_types, idx)
+                    && self.lookup_hoisted_ref_array(arr).is_none()
+                {
+                    self.tr_array_get_unknown(dst, arr, idx, erased_arg);
                 } else if arr_ref_elem(self.reg_types, dst) && idx_int_ok(self.reg_types, idx) {
                     self.tr_array_get_ref(dst, arr, idx, erased_arg);
                 } else {
@@ -472,6 +478,232 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .call(self.hr_array_len, &[self.frame_val, self.ctx_val, dst, arr]);
         let status = self.builder.inst_results(call)[0];
         self.check(status);
+    }
+
+    /// Inline `ArrayGet` when `dst` is statically `IrType::Unknown` (generic erased `T[]`,
+    /// e.g. `Dictionary<K, V>._keys[i]` / `_values[i]`). Handles packed `I32`, `Ref`, `I64`,
+    /// `F64`, and `Chars` inline and falls back to `array_get_helper` (preserving `erased_arg`)
+    /// for `Struct` / other modes / OOB. Supports `next_field_obj` forwarding so adjacent
+    /// `arr[i].Method(...)` consumes `(tag, payload)` directly in registers.
+    fn tr_array_get_unknown(
+        &mut self,
+        dst: u32,
+        arr: u32,
+        idx: u32,
+        erased_arg: cranelift_codegen::ir::Value,
+    ) {
+        let flags = MemFlagsData::trusted();
+        let idx_v = if self.promoted.get(idx as usize).copied().unwrap_or(false) {
+            self.builder.use_var(Variable::from_u32(idx))
+        } else {
+            let idx_addr = reg_addr(self.builder, self.regs_base, idx);
+            load_payload_i64(self.builder, idx_addr)
+        };
+
+        let helper_blk = self.builder.create_block();
+        let done_blk = self.builder.create_block();
+        self.builder.set_cold_block(helper_blk);
+        let forward_ref = self.next_field_obj == Some(dst);
+        if forward_ref {
+            self.builder.append_block_param(done_blk, types::I8);
+            self.builder.append_block_param(done_blk, types::I64);
+        }
+
+        let header = self.guard_array_header(arr, helper_blk);
+        let mode = self.array_mode(header);
+        let size = self.array_payload_size(header);
+        let data_ptr = self
+            .builder
+            .ins()
+            .iadd_imm_s(header, self.layout.arr_data_offset);
+
+        let blk_i32 = self.builder.create_block();
+        let chk_ref = self.builder.create_block();
+        let blk_ref = self.builder.create_block();
+        let chk_i64 = self.builder.create_block();
+        let blk_i64 = self.builder.create_block();
+        let chk_f64 = self.builder.create_block();
+        let blk_f64 = self.builder.create_block();
+        let chk_char = self.builder.create_block();
+        let blk_char = self.builder.create_block();
+
+        let is_i32 = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i32 as i64);
+        self.builder.ins().brif(is_i32, blk_i32, &[], chk_ref, &[]);
+
+        // I32 packed array
+        self.builder.switch_to_block(blk_i32);
+        let len32 = self.builder.ins().ushr_imm_u(size, 2);
+        let ok32 = self.builder.ins().icmp(IntCC::UnsignedLessThan, idx_v, len32);
+        self.continue_if(ok32, helper_blk);
+        let off32 = self.builder.ins().ishl_imm_u(idx_v, 2);
+        let addr32 = self.builder.ins().iadd(data_ptr, off32);
+        let raw32 = self.builder.ins().load(types::I32, flags, addr32, 0);
+        let val32 = self.builder.ins().sextend(types::I64, raw32);
+        let dst_addr32 = reg_addr(self.builder, self.regs_base, dst);
+        store_const_tag(self.builder, dst_addr32, TAG_I64, val32);
+        if forward_ref {
+            let tag_i64 = self.builder.ins().iconst(types::I8, TAG_I64 as i64);
+            self.builder
+                .ins()
+                .jump(done_blk, &[BlockArg::Value(tag_i64), BlockArg::Value(val32)]);
+        } else {
+            self.builder.ins().jump(done_blk, &[]);
+        }
+
+        // Ref array
+        self.builder.switch_to_block(chk_ref);
+        let is_ref = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_ref as i64);
+        self.builder.ins().brif(is_ref, blk_ref, &[], chk_i64, &[]);
+
+        self.builder.switch_to_block(blk_ref);
+        let len_ref = self.builder.ins().ushr_imm_u(size, 3);
+        let ok_ref = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, idx_v, len_ref);
+        self.continue_if(ok_ref, helper_blk);
+        let off_ref = self.builder.ins().ishl_imm_u(idx_v, 3);
+        let addr_ref = self.builder.ins().iadd(data_ptr, off_ref);
+        let raw_ref = self
+            .builder
+            .ins()
+            .atomic_load(types::I64, flags, addr_ref);
+        let kind = self
+            .builder
+            .ins()
+            .band_imm_u(raw_ref, self.layout.ref_word_kind_mask as i64);
+        let table = self
+            .builder
+            .ins()
+            .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
+        let tag_addr = self.builder.ins().iadd(table, kind);
+        let tag_i8 = self.builder.ins().load(types::I8, flags, tag_addr, 0);
+        let is_slow = self.builder.ins().icmp_imm_u(
+            IntCC::Equal,
+            tag_i8,
+            self.layout.ref_word_slow_path_tag as i64,
+        );
+        self.continue_unless(is_slow, helper_blk);
+        let payload = self
+            .builder
+            .ins()
+            .band_imm_s(raw_ref, !(self.layout.ref_word_kind_mask as i64));
+        let dst_addr_ref = reg_addr(self.builder, self.regs_base, dst);
+        store_tagged(self.builder, dst_addr_ref, tag_i8, payload);
+        if forward_ref {
+            self.builder
+                .ins()
+                .jump(done_blk, &[BlockArg::Value(tag_i8), BlockArg::Value(payload)]);
+        } else {
+            self.builder.ins().jump(done_blk, &[]);
+        }
+
+        // I64 packed array
+        self.builder.switch_to_block(chk_i64);
+        let is_i64 = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i64 as i64);
+        self.builder.ins().brif(is_i64, blk_i64, &[], chk_f64, &[]);
+
+        self.builder.switch_to_block(blk_i64);
+        let len64 = self.builder.ins().ushr_imm_u(size, 3);
+        let ok64 = self.builder.ins().icmp(IntCC::UnsignedLessThan, idx_v, len64);
+        self.continue_if(ok64, helper_blk);
+        let off64 = self.builder.ins().ishl_imm_u(idx_v, 3);
+        let addr64 = self.builder.ins().iadd(data_ptr, off64);
+        let val64 = self.builder.ins().load(types::I64, flags, addr64, 0);
+        let dst_addr64 = reg_addr(self.builder, self.regs_base, dst);
+        store_const_tag(self.builder, dst_addr64, TAG_I64, val64);
+        if forward_ref {
+            let tag_i64 = self.builder.ins().iconst(types::I8, TAG_I64 as i64);
+            self.builder
+                .ins()
+                .jump(done_blk, &[BlockArg::Value(tag_i64), BlockArg::Value(val64)]);
+        } else {
+            self.builder.ins().jump(done_blk, &[]);
+        }
+
+        // F64 packed array
+        self.builder.switch_to_block(chk_f64);
+        let is_f64 = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_f64 as i64);
+        self.builder.ins().brif(is_f64, blk_f64, &[], chk_char, &[]);
+
+        self.builder.switch_to_block(blk_f64);
+        let lenf = self.builder.ins().ushr_imm_u(size, 3);
+        let okf = self.builder.ins().icmp(IntCC::UnsignedLessThan, idx_v, lenf);
+        self.continue_if(okf, helper_blk);
+        let offf = self.builder.ins().ishl_imm_u(idx_v, 3);
+        let addrf = self.builder.ins().iadd(data_ptr, offf);
+        let valf = self.builder.ins().load(types::I64, flags, addrf, 0);
+        let dst_addrf = reg_addr(self.builder, self.regs_base, dst);
+        store_const_tag(self.builder, dst_addrf, TAG_F64, valf);
+        if forward_ref {
+            let tag_f64 = self.builder.ins().iconst(types::I8, TAG_F64 as i64);
+            self.builder
+                .ins()
+                .jump(done_blk, &[BlockArg::Value(tag_f64), BlockArg::Value(valf)]);
+        } else {
+            self.builder.ins().jump(done_blk, &[]);
+        }
+
+        // Chars packed array
+        self.builder.switch_to_block(chk_char);
+        let is_char = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_chars as i64);
+        self.builder
+            .ins()
+            .brif(is_char, blk_char, &[], helper_blk, &[]);
+
+        self.builder.switch_to_block(blk_char);
+        let lenc = self.builder.ins().ushr_imm_u(size, 2);
+        let okc = self.builder.ins().icmp(IntCC::UnsignedLessThan, idx_v, lenc);
+        self.continue_if(okc, helper_blk);
+        let offc = self.builder.ins().ishl_imm_u(idx_v, 2);
+        let addrc = self.builder.ins().iadd(data_ptr, offc);
+        let valc = self.builder.ins().uload32(flags, addrc, 0);
+        let dst_addrc = reg_addr(self.builder, self.regs_base, dst);
+        store_const_tag(self.builder, dst_addrc, TAG_CHAR, valc);
+        if forward_ref {
+            let tag_ch = self.builder.ins().iconst(types::I8, TAG_CHAR as i64);
+            self.builder
+                .ins()
+                .jump(done_blk, &[BlockArg::Value(tag_ch), BlockArg::Value(valc)]);
+        } else {
+            self.builder.ins().jump(done_blk, &[]);
+        }
+
+        // Fallback (Struct / Mixed / Frozen / Bools / Bytes / OOB / stale handle)
+        self.builder.switch_to_block(helper_blk);
+        self.spill_promoted_int(idx, idx_v);
+        self.array_get_helper(dst, arr, idx, erased_arg);
+        if forward_ref {
+            let h_addr = reg_addr(self.builder, self.regs_base, dst);
+            let h_tag = load_tag(self.builder, h_addr);
+            let h_pay = load_payload_i64(self.builder, h_addr);
+            self.builder
+                .ins()
+                .jump(done_blk, &[BlockArg::Value(h_tag), BlockArg::Value(h_pay)]);
+        } else {
+            self.builder.ins().jump(done_blk, &[]);
+        }
+
+        self.builder.switch_to_block(done_blk);
+        if forward_ref {
+            let params = self.builder.block_params(done_blk);
+            self.pending_tagged_reg = Some((dst, params[0], params[1]));
+        }
     }
 
     fn tr_array_get_ref(

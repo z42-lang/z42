@@ -382,6 +382,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             || !recv_eligible
             || !item_eligible
         {
+            if self.can_emit_direct_call_ic(dst, args_slice, func) {
+                return self.emit_direct_call_ic(
+                    dst,
+                    func,
+                    args,
+                    method_id,
+                    token_ptr,
+                    linear_offset,
+                );
+            }
             return self.emit_call_helper(
                 dst,
                 func,
@@ -512,15 +522,30 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             self.builder.def_var(h.count_var, zero);
             self.builder.def_var(h.eff_limit_var, zero);
             self.builder.def_var(h.count_addr_var, self.regs_base);
-            self.emit_call_append_helper(
-                dst,
-                func,
-                args,
-                method_id,
-                token_ptr,
-                linear_offset,
-                h.ic_ptr,
-            );
+            if self.can_emit_direct_call_ic(dst, args_slice, func) {
+                let prev_cold = self.in_cold_path;
+                self.in_cold_path = true;
+                self.emit_direct_call_ic_with_append(
+                    dst,
+                    func,
+                    args,
+                    method_id,
+                    token_ptr,
+                    linear_offset,
+                    h.ic_ptr,
+                );
+                self.in_cold_path = prev_cold;
+            } else {
+                self.emit_call_append_helper(
+                    dst,
+                    func,
+                    args,
+                    method_id,
+                    token_ptr,
+                    linear_offset,
+                    h.ic_ptr,
+                );
+            }
             super::hoist::emit_append_guard_probe(
                 self.builder,
                 self.layout,
@@ -548,6 +573,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.append_ics.push(ic_box);
 
         let flags = MemFlagsData::trusted();
+        let can_direct = self.can_emit_direct_call_ic(dst, args_slice, func);
+        let direct_try = can_direct.then(|| self.builder.create_block());
         let slow = self.builder.create_block();
         let commit = self.builder.create_block();
         let done = self.builder.create_block();
@@ -563,7 +590,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .builder
             .ins()
             .icmp_imm_s(IntCC::Equal, mono, z42_rs::engine::append::MONO_EMPTY as i64);
-        self.continue_unless(is_empty, slow);
+        self.continue_unless(is_empty, direct_try.unwrap_or(slow));
 
         // Guard receiver is an Object and extract its type_id.
         let recv_addr = reg_addr(self.builder, self.regs_base, recv);
@@ -847,6 +874,20 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.emit_call_append_helper(dst, func, args, method_id, token_ptr, linear_offset, ic_ptr);
         self.builder.ins().jump(done, &[]);
 
+        if let Some(dt) = direct_try {
+            self.builder.switch_to_block(dt);
+            self.emit_direct_call_ic_with_append(
+                dst,
+                func,
+                args,
+                method_id,
+                token_ptr,
+                linear_offset,
+                ic_ptr,
+            );
+            self.builder.ins().jump(done, &[]);
+        }
+
         self.builder.switch_to_block(done);
     }
 
@@ -951,16 +992,21 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         linear_offset: u32,
         fused_convert: Option<(u32, u8)>,
     ) {
+        let args_slice = unsafe { args.as_slice() };
         let emit_fallback = |this: &mut Self| {
-            this.emit_call_helper(
-                dst,
-                func,
-                args,
-                AbiOpaqueSpan::EMPTY,
-                method_id,
-                token_ptr,
-                linear_offset,
-            );
+            if this.can_emit_direct_call_ic(dst, args_slice, func) {
+                this.emit_direct_call_ic(dst, func, args, method_id, token_ptr, linear_offset);
+            } else {
+                this.emit_call_helper(
+                    dst,
+                    func,
+                    args,
+                    AbiOpaqueSpan::EMPTY,
+                    method_id,
+                    token_ptr,
+                    linear_offset,
+                );
+            }
             if let Some((cv_dst, to_tag)) = fused_convert {
                 let _ = this.tr_convert(&IrInsn::Convert {
                     dst: cv_dst,
@@ -969,7 +1015,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 });
             }
         };
-        let args_slice = unsafe { args.as_slice() };
         let [recv, idx] = *args_slice else {
             return emit_fallback(self);
         };
@@ -1083,15 +1128,29 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             self.builder.switch_to_block(slow);
             let zero = self.builder.ins().iconst(types::I64, 0);
             self.builder.def_var(h.eff_len_var, zero);
-            self.emit_call_append_helper(
-                dst,
-                func,
-                args,
-                method_id,
-                token_ptr,
-                linear_offset,
-                h.ic_ptr,
-            );
+            let prev_cold = self.in_cold_path;
+            self.in_cold_path = true;
+            if self.can_emit_direct_call_ic(dst, args_slice, func) {
+                self.emit_direct_call_ic_with_append(
+                    dst,
+                    func,
+                    args,
+                    method_id,
+                    token_ptr,
+                    linear_offset,
+                    h.ic_ptr,
+                );
+            } else {
+                self.emit_call_append_helper(
+                    dst,
+                    func,
+                    args,
+                    method_id,
+                    token_ptr,
+                    linear_offset,
+                    h.ic_ptr,
+                );
+            }
             if let Some((cv_dst, to_tag)) = fused_convert {
                 let _ = self.tr_convert(&IrInsn::Convert {
                     dst: cv_dst,
@@ -1099,6 +1158,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     to_tag,
                 });
             }
+            self.in_cold_path = prev_cold;
             self.builder.ins().jump(done, &[]);
 
             self.builder.switch_to_block(done);
@@ -1112,6 +1172,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.append_ics.push(ic_box);
 
         let flags = MemFlagsData::trusted();
+        let can_direct = self.can_emit_direct_call_ic(dst, args_slice, func);
+        let direct_try = can_direct.then(|| self.builder.create_block());
         let slow = self.builder.create_block();
         let done = self.builder.create_block();
         self.builder.set_cold_block(slow);
@@ -1123,7 +1185,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .builder
             .ins()
             .icmp_imm_s(IntCC::Equal, mono, z42_rs::engine::append::MONO_EMPTY as i64);
-        self.continue_unless(is_empty, slow);
+        self.continue_unless(is_empty, direct_try.unwrap_or(slow));
 
         // Guard receiver is an Object and (if unpromoted) index is an I64 in one branch.
         const _: () = assert!(TAG_I64 == 0);
@@ -1458,6 +1520,27 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             });
         }
         self.builder.ins().jump(done, &[]);
+
+        if let Some(dt) = direct_try {
+            self.builder.switch_to_block(dt);
+            self.emit_direct_call_ic_with_append(
+                dst,
+                func,
+                args,
+                method_id,
+                token_ptr,
+                linear_offset,
+                ic_ptr,
+            );
+            if let Some((cv_dst, to_tag)) = fused_convert {
+                let _ = self.tr_convert(&IrInsn::Convert {
+                    dst: cv_dst,
+                    src: dst,
+                    to_tag,
+                });
+            }
+            self.builder.ins().jump(done, &[]);
+        }
 
         self.builder.switch_to_block(done);
     }
@@ -2367,6 +2450,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
     pub(super) fn continue_unless(&mut self, cond: CValue, otherwise: Block) {
         let next = self.builder.create_block();
+        if self.in_cold_path {
+            self.builder.set_cold_block(next);
+        }
         self.builder.ins().brif(cond, otherwise, &[], next, &[]);
         self.builder.switch_to_block(next);
     }

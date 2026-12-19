@@ -73,6 +73,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     let slow_blk = self.builder.create_block();
                     let done_blk = self.builder.create_block();
                     self.builder.set_cold_block(slow_blk);
+                    if self.in_cold_path {
+                        self.builder.set_cold_block(fast_blk);
+                        self.builder.set_cold_block(done_blk);
+                    }
 
                     let src_addr = reg_addr(self.builder, self.regs_base, src);
                     let src_tag = load_tag(self.builder, src_addr);
@@ -114,6 +118,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     let slow_blk = self.builder.create_block();
                     let done_blk = self.builder.create_block();
                     self.builder.set_cold_block(slow_blk);
+                    if self.in_cold_path {
+                        self.builder.set_cold_block(fast_blk);
+                        self.builder.set_cold_block(done_blk);
+                    }
 
                     let src_addr = reg_addr(self.builder, self.regs_base, src);
                     let src_tag = load_tag(self.builder, src_addr);
