@@ -50,6 +50,11 @@ impl MetadataState {
         let mut map = self.shared_ir.lock();
         map.entry(func_key).or_insert_with(build).ir_ptr()
     }
+
+    /// Look up the `ir_id` of an already-lowered shared-module function in this VM without allocating.
+    pub(crate) fn shared_ir_id(&self, func_key: usize) -> Option<u64> {
+        self.shared_ir.lock().get(&func_key).map(|c| c.ir_id())
+    }
 }
 
 type Bindings<T> = rustc_hash::FxHashMap<Box<str>, Arc<T>>;

@@ -113,7 +113,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let name_str = unsafe { field_name.as_str() };
         if cfg!(target_pointer_width = "64")
             && matches!(name_str, "Length" | "Count")
-            && self.hoisted_arrays.contains_key(&obj)
+            && self.lookup_hoisted_array(obj).is_some()
             && self
                 .reg_types
                 .get(dst as usize)
@@ -598,13 +598,15 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
         }
 
-        // Commit block: increment count (`i32`) and materialize `Value::Null` into `dst`.
+        // Commit block: increment count (`i32`) and materialize `Value::Null` into `dst` if read.
         self.builder.switch_to_block(commit);
         let next_count32 = self.builder.ins().iadd_imm_s(count32, 1);
         self.builder.ins().store(flags, next_count32, count_addr, 0);
-        let dst_addr = reg_addr(self.builder, self.regs_base, dst);
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        store_const_tag(self.builder, dst_addr, TAG_NULL, zero);
+        if self.reg_reads.get(dst as usize).copied().unwrap_or(true) {
+            let dst_addr = reg_addr(self.builder, self.regs_base, dst);
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            store_const_tag(self.builder, dst_addr, TAG_NULL, zero);
+        }
         self.builder.ins().jump(done, &[]);
 
         // Cold slow path: delegates to `jit_call_append` which publishes `ic_ptr` once warmed.
@@ -1759,6 +1761,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .filter(|_| !ic.is_null())
             .filter(|c| matches!(c, InlineCell::Prim(_)) || barrier.is_some());
         let Some(cell) = cell else {
+            self.spill_promoted_reg(val);
             return self.field_set_helper(obj, val, field_name, ic);
         };
 
@@ -1811,6 +1814,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.ins().jump(done, &[]);
 
         self.builder.switch_to_block(slow);
+        self.spill_promoted_reg(val);
         self.field_set_helper(obj, val, field_name, ic);
         self.builder.ins().jump(done, &[]);
         self.builder.switch_to_block(done);

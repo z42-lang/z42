@@ -124,6 +124,11 @@ impl CachedIrFunction {
         &self.ir as *const IrFunction
     }
 
+    #[inline(always)]
+    pub(crate) fn ir_id(&self) -> u64 {
+        self.ir.ir_id
+    }
+
     /// True when this cached IR belongs to `core_id` and can be handed directly to `z42-jit`.
     #[inline(always)]
     pub(crate) fn is_reusable_for_jit(&self, core_id: u64) -> bool {

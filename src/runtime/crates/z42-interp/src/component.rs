@@ -130,12 +130,26 @@ unsafe extern "C" fn resume_frame(
     ComponentStatus::OK
 }
 
+unsafe extern "C" fn reclaim_plans(
+    engine: EngineHandle,
+    ir_ids_ptr: *const u64,
+    ir_ids_len: usize,
+) -> usize {
+    if engine.is_null() || ir_ids_ptr.is_null() || ir_ids_len == 0 {
+        return 0;
+    }
+    let eng = unsafe { &*engine.cast::<BaselineEngine>() };
+    let ir_ids = unsafe { core::slice::from_raw_parts(ir_ids_ptr, ir_ids_len) };
+    unsafe { eng.reclaim_plans(ir_ids) }
+}
+
 static API: BaselineEngineApi = BaselineEngineApi {
     header: ApiHeader::of::<BaselineEngineApi>(BaselineEngineApi::VERSION),
     create_engine,
     destroy_engine,
     invoke,
     resume_frame,
+    reclaim_plans,
 };
 
 unsafe extern "C" fn query(

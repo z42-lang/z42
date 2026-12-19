@@ -191,17 +191,19 @@ pub(super) unsafe extern "C" fn lower_for_jit(
     };
     let max_r = (func.reg_file_len() as usize).saturating_sub(1);
     let core_id = ctx.core().id();
-    let cached = func
-        .lowered_ir
-        .get_or_init(|| crate::exec::ir_lower::lower_function_for_interp(ctx, module, func));
-    if cached.is_reusable_for_jit(core_id) {
-        let mut ir = unsafe { *cached.ir_ptr() };
-        ir.max_reg = max_r as u32;
-        *out_lowered = AbiLoweredIr {
-            handle: core::ptr::null_mut(),
-            ir,
-        };
-        return ComponentStatus::OK;
+    // Reuse an already-cached baseline `IrFunction` if the interpreter ran this function
+    // before tier-up; do NOT populate `lowered_ir` for JIT-only functions so their lowering
+    // buffer stays transient and is freed immediately by `drop_lowered_ir`.
+    if let Some(cached) = func.lowered_ir.get() {
+        if cached.is_reusable_for_jit(core_id) {
+            let mut ir = unsafe { *cached.ir_ptr() };
+            ir.max_reg = max_r as u32;
+            *out_lowered = AbiLoweredIr {
+                handle: core::ptr::null_mut(),
+                ir,
+            };
+            return ComponentStatus::OK;
+        }
     }
     let lookup = CompileLookup { vm: ctx, module };
     match crate::exec::ir_lower::lower_function(func, max_r, &lookup) {
@@ -227,6 +229,33 @@ pub(super) unsafe extern "C" fn drop_lowered_ir(handle: *mut c_void) {
             ))
         };
     }
+}
+
+pub(super) unsafe extern "C" fn notify_compiled(thread: ThreadHandle, func: FuncHandle) {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return;
+    };
+    let Some(func) = (unsafe { func.cast::<Function>().as_ref() }) else {
+        return;
+    };
+    #[cfg(feature = "debugger-hooks")]
+    if ctx.core().exec().debugger.get().is_some() {
+        return;
+    }
+    let core_id = ctx.core().id();
+    let func_addr = func as *const Function as usize;
+    let ir_id = match func.lowered_ir.get() {
+        Some(cached) if cached.owner_core_id() == core_id => Some(cached.ir_id()),
+        Some(_) => ctx.core().runtime().shared_ir_id(func_addr),
+        None => None,
+    };
+    let Some(ir_id) = ir_id else {
+        return;
+    };
+    if func.has_async_suspend() {
+        return;
+    }
+    ctx.core().exec().enqueue_plan_reclaim(func_addr, ir_id);
 }
 
 pub(super) unsafe extern "C" fn prepare_function(

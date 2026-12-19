@@ -193,6 +193,11 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             IfConvertPlan::ThenTriangle { then_blk, merge } => (Some(then_blk), None, merge),
             IfConvertPlan::ElseTriangle { else_blk, merge } => (None, Some(else_blk), merge),
         };
+        if then_arm.is_some_and(|b| self.hoist_preheaders.get(b).copied().unwrap_or(false))
+            || else_arm.is_some_and(|b| self.hoist_preheaders.get(b).copied().unwrap_or(false))
+        {
+            return false;
+        }
 
         let then_slice = then_arm.map_or(&[][..], |bi| block_slice(self.blocks, self.insns, bi));
         let else_slice = else_arm.map_or(&[][..], |bi| block_slice(self.blocks, self.insns, bi));

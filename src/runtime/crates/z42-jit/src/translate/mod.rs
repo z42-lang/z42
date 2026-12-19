@@ -540,6 +540,8 @@ pub(crate) fn translate_function(
     let mut hoisted_arrays = std::collections::HashMap::new();
     let mut hoisted_fields = field_ic::HoistedFields::new();
     let mut hoisted_ref_arrays = std::collections::HashMap::new();
+    let mut scoped_hoists = hoist::ScopedHoists::default();
+    let hoist_plan = hoist::LoopHoistPlan::compute(blocks, exceptions, entry_mode, can_hoist_b0);
     let entry_written = if matches!(entry_mode, EntryMode::Osr(k) if k >= 1) && can_hoist_b0 {
         hoist::collect_mutated_regs_after_entry(blocks, insns, exceptions)
     } else {
@@ -674,6 +676,8 @@ pub(crate) fn translate_function(
             hoisted_arrays: &mut hoisted_arrays,
             hoisted_fields: &mut hoisted_fields,
             hoisted_ref_arrays: &mut hoisted_ref_arrays,
+            scoped_hoists: &mut scoped_hoists,
+            hoist_preheaders: &hoist_plan.is_preheader,
             hr_array_ref_data,
             hr_const_i32,
             hr_const_i64,
@@ -960,6 +964,29 @@ pub(crate) fn translate_function(
                 cx.hoisted_fields,
                 cx.hoisted_ref_arrays,
             );
+        }
+        if !hoist_plan.by_preheader[block_idx].is_empty() {
+            for (header, loop_mask) in &hoist_plan.by_preheader[block_idx] {
+                hoist::emit_scoped_hoists_into(
+                    cx.builder,
+                    cx.cache,
+                    reg_types,
+                    blocks,
+                    *header,
+                    loop_mask,
+                    insns,
+                    exceptions,
+                    ptr,
+                    frame_val,
+                    ctx_val,
+                    regs_base,
+                    hoist_arr_hr,
+                    hoist_ref_hr,
+                    cx.hoisted_arrays,
+                    cx.hoisted_ref_arrays,
+                    cx.scoped_hoists,
+                );
+            }
         }
         cx.tr_terminator(block.terminator)?;
     }

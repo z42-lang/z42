@@ -312,9 +312,13 @@ pub struct DispatchService {
         run_barriers: u8,
         out_outcome: *mut AbiExecOutcome,
     ) -> ComponentStatus,
+    /// Notify Core that a normal (non-OSR) optimizing compilation completed for `func`,
+    /// scheduling deferred reclamation of baseline interpreter bytecode once no active
+    /// interpreter frame references `func`.
+    pub notify_compiled: unsafe extern "C" fn(thread: ThreadHandle, func: FuncHandle),
 }
 unsafe impl ComponentInterface for DispatchService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.disp.v1");
-    const VERSION: u32 = 3;
+    const VERSION: u32 = 4;
 }
 

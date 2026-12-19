@@ -215,6 +215,7 @@ impl JitRuntime {
             compile: None,
         };
 
+        let mut compiled_fresh = false;
         if slot.entry.get().is_none() {
             if slot.state.load(Ordering::Relaxed) == SLOT_REJECTED {
                 return None;
@@ -239,6 +240,7 @@ impl JitRuntime {
                         barrier_epoch_ptr: info.barrier_epoch_ptr.cast::<AtomicU32>(),
                     };
                     let _ = slot.entry.set(entry);
+                    compiled_fresh = true;
                     #[cfg(feature = "test-hooks")]
                     {
                         sample.compile = Some(t0.elapsed());
@@ -258,6 +260,9 @@ impl JitRuntime {
             }
         }
         drop(guard);
+        if compiled_fresh {
+            unsafe { (self.services.dispatch.notify_compiled)(ctx, func) };
+        }
         #[cfg(feature = "test-hooks")]
         crate::test_hooks::record_first_touch(sample);
         slot.entry.get()

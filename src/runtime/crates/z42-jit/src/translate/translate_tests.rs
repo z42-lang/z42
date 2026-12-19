@@ -1762,3 +1762,427 @@ fn hoisted_array_set_width8_and_ref_get_stride8_and_mixed_paths() {
     }
     assert_eq!(FALLBACK_GET.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn nested_loop_hoists_inner_array_once_per_outer_iteration() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    #[repr(C)]
+    struct FakeArr {
+        data: *const i32,
+        len: i64,
+    }
+
+    static DATA_OPT_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    extern "C" fn fake_array_data_opt(
+        frame_ptr: *mut u8,
+        _: *const u8,
+        arr_reg: u32,
+        out_ptr: *mut *const u8,
+        out_len: *mut i64,
+        out_width: *mut i64,
+    ) {
+        DATA_OPT_CALLS.fetch_add(1, Ordering::Relaxed);
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        let desc = unsafe { &*(regs[arr_reg as usize].payload as *const FakeArr) };
+        unsafe {
+            *out_ptr = desc.data as *const u8;
+            *out_len = desc.len;
+            *out_width = 4;
+        }
+    }
+
+    extern "C" fn stub_array_get_fb(
+        _: *mut u8,
+        _: *const u8,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: u8,
+    ) -> u8 {
+        panic!("unexpected fallback array_get call when inner array is hoisted");
+    }
+
+    let mut layout: VmLayout = unsafe { core::mem::zeroed() };
+    layout.abi_version = VM_LAYOUT_VERSION;
+    layout.struct_size = core::mem::size_of::<VmLayout>() as u32;
+    layout.value_stride = core::mem::size_of::<AbiValue>() as i64;
+    layout.jit_frame_regs_ptr_offset = core::mem::offset_of!(TestFrame, regs_ptr) as i32;
+    layout.jit_frame_ret_offset = core::mem::offset_of!(TestFrame, ret) as i32;
+    layout.jit_frame_has_ret_offset = core::mem::offset_of!(TestFrame, has_ret) as i32;
+    layout.vm_stack_limit_offset = core::mem::offset_of!(TestCtx, stack_limit) as i32;
+    layout.vm_safepoint_skip_offset = core::mem::offset_of!(TestCtx, safepoint_skip) as i32;
+
+    let symbols = [
+        HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
+        HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new("jit_array_data_opt", fake_array_data_opt as *const c_void),
+        HelperSymbol::new("jit_array_get", stub_array_get_fb as *const c_void),
+    ];
+    let mut compiler =
+        LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap();
+
+    // Outer loop selects between param arrays r0/r1 into local r2 (`cur`), then inner loop
+    // sums 4 elements of `cur`:
+    //   r0: arrA (Ref), r1: arrB (Ref), r2: cur (Ref, written in b1/b2 -> NOT global invariant!)
+    //   r3: outer (I64), r4: inner (I64), r5: sum (I64), r6: elem (I32)
+    //   r7: one (I64), r8: zero (I64), r9: four (I64), r10: cond (Bool)
+    // CFG:
+    //   b0 (entry): r3=0, r5=0, r7=1, r8=0, r9=4, br b1
+    //   b1 (outer header): cond = (r3 == r8); br_cond cond -> b2, b3
+    //   b2 (pick A): r2 = copy r0; br b4
+    //   b3 (pick B): r2 = copy r1; br b4
+    //   b4 (inner preheader): r4 = copy r8; br b5   <-- UNIQUE preheader of inner loop {b5}!
+    //   b5 (inner body): r6 = arr_get r2[r4]; r5 = r5 + r6; r4 = r4 + r7; cond = (r4 < r9); br_cond cond -> b5, b6
+    //   b6 (outer latch): r3 = r3 + r7; cond = (r3 < r9); br_cond cond -> b1, b7
+    //   b7 (exit): ret r5
+    let rt = [
+        IrType::Ref,
+        IrType::Ref,
+        IrType::Ref,
+        IrType::I64,
+        IrType::I64,
+        IrType::I64,
+        IrType::I32,
+        IrType::I64,
+        IrType::I64,
+        IrType::I64,
+        IrType::Bool,
+    ];
+    let insns = [
+        // b0 (0..5)
+        IrInsn::ConstI64 { dst: 3, val: 0 },
+        IrInsn::ConstI64 { dst: 5, val: 0 },
+        IrInsn::ConstI64 { dst: 7, val: 1 },
+        IrInsn::ConstI64 { dst: 8, val: 0 },
+        IrInsn::ConstI64 { dst: 9, val: 4 },
+        // b1 (5..6)
+        IrInsn::Eq { dst: 10, a: 3, b: 8 },
+        // b2 (6..7)
+        IrInsn::Copy { dst: 2, src: 0 },
+        // b3 (7..8)
+        IrInsn::Copy { dst: 2, src: 1 },
+        // b4 (8..9)
+        IrInsn::Copy { dst: 4, src: 8 },
+        // b5 (9..13)
+        IrInsn::ArrayGet {
+            dst: 6,
+            arr: 2,
+            idx: 4,
+            erased: 0,
+        },
+        IrInsn::Add { dst: 5, a: 5, b: 6 },
+        IrInsn::Add { dst: 4, a: 4, b: 7 },
+        IrInsn::Lt { dst: 10, a: 4, b: 9 },
+        // b6 (13..15)
+        IrInsn::Add { dst: 3, a: 3, b: 7 },
+        IrInsn::Lt { dst: 10, a: 3, b: 9 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 5,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 5,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 10,
+                true_target: 2,
+                false_target: 3,
+            },
+        },
+        IrBlock {
+            insns_start: 6,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 4 },
+        },
+        IrBlock {
+            insns_start: 7,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 4 },
+        },
+        IrBlock {
+            insns_start: 8,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 5 },
+        },
+        IrBlock {
+            insns_start: 9,
+            insns_len: 4,
+            terminator: IrTerm::BrCond {
+                cond: 10,
+                true_target: 5,
+                false_target: 6,
+            },
+        },
+        IrBlock {
+            insns_start: 13,
+            insns_len: 2,
+            terminator: IrTerm::BrCond {
+                cond: 10,
+                true_target: 1,
+                false_target: 7,
+            },
+        },
+        IrBlock {
+            insns_start: 15,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 5 },
+        },
+    ];
+    let func = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("nested_loop_preheader_hoist"),
+        max_reg: 10,
+        param_count: 2,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let code = compiler.compile_fn(&func, None).unwrap();
+
+    let buf_a = [1i32, 2, 3, 4]; // sum = 10 (outer == 0)
+    let buf_b = [10i32, 20, 30, 40]; // sum = 100 (outer == 1, 2, 3)
+    let fa = FakeArr {
+        data: buf_a.as_ptr(),
+        len: 4,
+    };
+    let fb = FakeArr {
+        data: buf_b.as_ptr(),
+        len: 4,
+    };
+    let mut regs = [AbiValue::NULL; 11];
+    regs[0] = AbiValue {
+        tag: z42_abi::types::value_tag::ARRAY,
+        _pad: [0; 7],
+        payload: &fa as *const FakeArr as u64,
+    };
+    regs[1] = AbiValue {
+        tag: z42_abi::types::value_tag::ARRAY,
+        _pad: [0; 7],
+        payload: &fb as *const FakeArr as u64,
+    };
+
+    DATA_OPT_CALLS.store(0, Ordering::Relaxed);
+    let (rc, ret) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 10 + 100 * 3);
+    assert_eq!(
+        DATA_OPT_CALLS.load(Ordering::Relaxed),
+        4,
+        "array_data_opt must run once per outer iteration (4x), not per inner element (16x)"
+    );
+}
+
+#[test]
+fn scoped_preheader_hoist_preserves_dead_bool_brcond() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    #[repr(C)]
+    struct FakeArr {
+        data: *const i32,
+        len: i64,
+    }
+
+    static DATA_OPT_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    extern "C" fn fake_array_data_opt(
+        frame_ptr: *mut u8,
+        _: *const u8,
+        arr_reg: u32,
+        out_ptr: *mut *const u8,
+        out_len: *mut i64,
+        out_width: *mut i64,
+    ) {
+        DATA_OPT_CALLS.fetch_add(1, Ordering::Relaxed);
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        let desc = unsafe { &*(regs[arr_reg as usize].payload as *const FakeArr) };
+        unsafe {
+            *out_ptr = desc.data as *const u8;
+            *out_len = desc.len;
+            *out_width = 4;
+        }
+    }
+
+    extern "C" fn stub_array_get_fb(
+        _: *mut u8,
+        _: *const u8,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: u8,
+    ) -> u8 {
+        panic!("unexpected fallback array_get call when array is hoisted");
+    }
+
+    let mut layout: VmLayout = unsafe { core::mem::zeroed() };
+    layout.abi_version = VM_LAYOUT_VERSION;
+    layout.struct_size = core::mem::size_of::<VmLayout>() as u32;
+    layout.value_stride = core::mem::size_of::<AbiValue>() as i64;
+    layout.jit_frame_regs_ptr_offset = core::mem::offset_of!(TestFrame, regs_ptr) as i32;
+    layout.jit_frame_ret_offset = core::mem::offset_of!(TestFrame, ret) as i32;
+    layout.jit_frame_has_ret_offset = core::mem::offset_of!(TestFrame, has_ret) as i32;
+    layout.vm_stack_limit_offset = core::mem::offset_of!(TestCtx, stack_limit) as i32;
+    layout.vm_safepoint_skip_offset = core::mem::offset_of!(TestCtx, safepoint_skip) as i32;
+
+    let symbols = [
+        HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
+        HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new("jit_array_data_opt", fake_array_data_opt as *const c_void),
+        HelperSymbol::new("jit_array_get", stub_array_get_fb as *const c_void),
+    ];
+    let mut compiler =
+        LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap();
+
+    // Preheader b3 initializes local array r2 after an entry branch (so r2 is NOT hoisted at b0),
+    // computes a dead-bool `r8 = r3 < r1` (never materialized to regs[8]), and exits via BrCond
+    // into loop {b4} or exit b5. Scoped preheader hoisting at end of b3 must preserve pending_br_cond.
+    //   r0: arr (Ref), r1: n (I64), r2: local_arr (Ref), r3: i (I64), r4: sum (I64),
+    //   r5: elem (I32), r6: one (I64), r7: zero (I64), r8: cond (Bool, dead-bool)
+    let rt = [
+        IrType::Ref,
+        IrType::I64,
+        IrType::Ref,
+        IrType::I64,
+        IrType::I64,
+        IrType::I32,
+        IrType::I64,
+        IrType::I64,
+        IrType::Bool,
+    ];
+    let insns = [
+        // b0 (0..5)
+        IrInsn::ConstI64 { dst: 3, val: 0 },
+        IrInsn::ConstI64 { dst: 4, val: 0 },
+        IrInsn::ConstI64 { dst: 6, val: 1 },
+        IrInsn::ConstI64 { dst: 7, val: 0 },
+        IrInsn::Gt { dst: 8, a: 1, b: 7 },
+        // b1 (5..6)
+        IrInsn::Copy { dst: 2, src: 0 },
+        // b2 (6..7)
+        IrInsn::Copy { dst: 2, src: 0 },
+        // b3 (7..8): preheader ending in dead-bool BrCond!
+        IrInsn::Lt { dst: 8, a: 3, b: 1 },
+        // b4 (8..12): loop body
+        IrInsn::ArrayGet {
+            dst: 5,
+            arr: 2,
+            idx: 3,
+            erased: 0,
+        },
+        IrInsn::Add { dst: 4, a: 4, b: 5 },
+        IrInsn::Add { dst: 3, a: 3, b: 6 },
+        IrInsn::Lt { dst: 8, a: 3, b: 1 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 5,
+            terminator: IrTerm::BrCond {
+                cond: 8,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 5,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 3 },
+        },
+        IrBlock {
+            insns_start: 6,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 3 },
+        },
+        IrBlock {
+            insns_start: 7,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 8,
+                true_target: 4,
+                false_target: 5,
+            },
+        },
+        IrBlock {
+            insns_start: 8,
+            insns_len: 4,
+            terminator: IrTerm::BrCond {
+                cond: 8,
+                true_target: 4,
+                false_target: 5,
+            },
+        },
+        IrBlock {
+            insns_start: 12,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 4 },
+        },
+    ];
+    let func = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("scoped_preheader_dead_bool_brcond"),
+        max_reg: 8,
+        param_count: 2,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let code = compiler.compile_fn(&func, None).unwrap();
+
+    let buf = [5i32, 6, 7, 8];
+    let fa = FakeArr {
+        data: buf.as_ptr(),
+        len: 4,
+    };
+    let arr_val = AbiValue {
+        tag: z42_abi::types::value_tag::ARRAY,
+        _pad: [0; 7],
+        payload: &fa as *const FakeArr as u64,
+    };
+
+    // Case 1: n == 0, dead-bool slot pre-seeded with TRUE garbage — must STILL skip loop and return 0!
+    DATA_OPT_CALLS.store(0, Ordering::Relaxed);
+    let mut regs = [AbiValue::NULL; 9];
+    regs[0] = arr_val;
+    regs[1] = i64_val(0);
+    regs[8] = AbiValue {
+        tag: TAG_BOOL,
+        _pad: [0; 7],
+        payload: 1,
+    };
+    let (rc, ret) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 0);
+
+    // Case 2: n == 4, dead-bool slot pre-seeded with FALSE garbage — must enter loop and sum 26!
+    DATA_OPT_CALLS.store(0, Ordering::Relaxed);
+    let mut regs = [AbiValue::NULL; 9];
+    regs[0] = arr_val;
+    regs[1] = i64_val(4);
+    regs[8] = AbiValue {
+        tag: TAG_BOOL,
+        _pad: [0; 7],
+        payload: 0,
+    };
+    let (rc, ret) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 26);
+    assert_eq!(DATA_OPT_CALLS.load(Ordering::Relaxed), 1);
+}
+
+
