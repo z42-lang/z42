@@ -832,6 +832,24 @@ fn guarded_append_pure_loop_preheader_hoist_growth_refresh_and_fallbacks() {
                 "preheader-hoisted in-capacity appends must execute with zero jit_call_append hits"
             );
         }
+
+        // Bumping the cctor barrier epoch must invalidate the hoisted fast path (which
+        // loads ready_ptr/epoch_ptr from the constant JitAppendIc slot), settle on the
+        // first append via jit_call_append, and stay native for the remaining iteration.
+        vm.core().runtime().cctors.register("Other.AppendBarrier", "Other.AppendBarrier..cctor");
+        let hits_before_epoch = z42_jit::test_hooks::call_helper_hits();
+        assert!(matches!(
+            invoke(1, &[buf2, Value::I64(2)]).unwrap(),
+            ExecOutcome::Returned(None)
+        ));
+        if use_jit {
+            assert_eq!(
+                z42_jit::test_hooks::call_helper_hits() - hits_before_epoch,
+                1,
+                "barrier epoch bump must fall back once to settle and refresh the hoisted fast path"
+            );
+        }
+        vm.core().runtime().cctors.finish("Other.AppendBarrier", None);
         let r2 = inspect(buf2);
 
         // Polymorphic receiver (different TypeDesc) cleanly falls back without corruption.
@@ -882,6 +900,6 @@ fn guarded_append_pure_loop_preheader_hoist_growth_refresh_and_fallbacks() {
     assert_eq!(interp.0 .0, 20);
     assert_eq!(interp.0 .1, 32);
     assert_eq!(interp.0 .2, 4);
-    assert_eq!(interp.1 .0, 30);
+    assert_eq!(interp.1 .0, 32);
     assert!(interp.3);
 }
