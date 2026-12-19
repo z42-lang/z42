@@ -90,23 +90,23 @@ fn for_loop_elides_dead_cmp_write_single_use_consts_and_fallthrough_jump() {
 
     // b0: 2 ConstI64 (fallthrough Br to b1 elided)
     // b1: ArrayLen + CmpJumpI64 (dead %4 write elided)
-    // b2: ArrayGetI32 + AddI64 (fallthrough Br to b3 elided)
+    // b2: ArrayGetI32AddI64 (dead %5 fused with Add, fallthrough Br to b3 elided)
     // b3: AddImmBackedge (single-use ConstI32 %6=1 elided)
     // b4: RetVal
-    assert_eq!(prog.code.len(), 8);
+    assert_eq!(prog.code.len(), 7);
     assert!(matches!(prog.code[2], BcOp::ArrayLen { dst: 3, arr: 0 }));
     assert!(matches!(prog.code[3], BcOp::CmpJumpI64 { a: 2, b: 3, .. }));
     assert!(matches!(
         prog.code[4],
-        BcOp::ArrayGetI32 {
-            dst: 5,
+        BcOp::ArrayGetI32AddI64 {
+            dst: 1,
+            acc: 1,
             arr: 0,
             idx: 2
         }
     ));
-    assert!(matches!(prog.code[5], BcOp::AddI64 { dst: 1, a: 1, b: 5 }));
     assert!(matches!(
-        prog.code[6],
+        prog.code[5],
         BcOp::AddImmBackedge {
             dst: 2,
             src: 2,
@@ -115,7 +115,7 @@ fn for_loop_elides_dead_cmp_write_single_use_consts_and_fallthrough_jump() {
             ..
         }
     ));
-    assert!(matches!(prog.code[7], BcOp::RetVal { reg: 1 }));
+    assert!(matches!(prog.code[6], BcOp::RetVal { reg: 1 }));
 }
 
 #[test]
@@ -811,4 +811,196 @@ fn flat_ops_lower_const_str_and_static_set_within_16_bytes() {
             abs_insn: 1
         }
     ));
+}
+
+#[test]
+fn array_get_i32_fuses_with_cmp_jump_and_imm_and_flips_operand_order() {
+    // b0: zero = 0; t0 = arr[i]; if (zero < t0) -> b1 else b2  => ArrayGetI32CmpImmJump(Gt, imm=0)
+    // b1: t1 = arr[i]; if (t1 < key) -> b2 else b2              => ArrayGetI32CmpJump(Lt, other=key)
+    // b2: ret i
+    let insns = [
+        IrInsn::ConstI32 { dst: 3, val: 0 },
+        IrInsn::ArrayGet {
+            dst: 4,
+            arr: 0,
+            idx: 1,
+            erased: 0,
+        },
+        IrInsn::Lt { dst: 5, a: 3, b: 4 },
+        IrInsn::ArrayGet {
+            dst: 6,
+            arr: 0,
+            idx: 1,
+            erased: 0,
+        },
+        IrInsn::Lt { dst: 7, a: 6, b: 2 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 3,
+            terminator: IrTerm::BrCond {
+                cond: 5,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 2,
+            terminator: IrTerm::BrCond {
+                cond: 7,
+                true_target: 2,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 5,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 1 },
+        },
+    ];
+    let types = [
+        IrType::Ref,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::Bool,
+        IrType::I32,
+        IrType::Bool,
+    ];
+    let ir = make_ir(&blocks, &insns, &types, 8, 3);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    // ConstI32 %3=0 is single-use and absorbed into ArrayGetI32CmpImmJump.
+    assert_eq!(prog.code.len(), 3);
+    match prog.code[0] {
+        BcOp::ArrayGetI32CmpImmJump {
+            op_flags,
+            arr: 0,
+            idx: 1,
+            imm: 0,
+            yes_pc: 1,
+            no_pc: 2,
+        } => assert_eq!(decode_cmp_op(op_flags), CmpOp::Gt),
+        other => panic!("expected flipped ArrayGetI32CmpImmJump(Gt, 0), got {other:?}"),
+    }
+    match prog.code[1] {
+        BcOp::ArrayGetI32CmpJump {
+            op_flags,
+            arr: 0,
+            idx: 1,
+            other: 2,
+            yes_pc: 2,
+            no_pc: 2,
+        } => assert_eq!(decode_cmp_op(op_flags), CmpOp::Lt),
+        other => panic!("expected ArrayGetI32CmpJump(Lt, other=2), got {other:?}"),
+    }
+}
+
+#[test]
+fn array_get_i32_add_skips_fusion_when_loaded_temp_has_multiple_uses() {
+    // t = arr[i]; s = s + t; ret t  -> t has 2 uses, must keep separate ArrayGetI32 + AddI64.
+    let insns = [
+        IrInsn::ArrayGet {
+            dst: 3,
+            arr: 0,
+            idx: 1,
+            erased: 0,
+        },
+        IrInsn::Add { dst: 2, a: 2, b: 3 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 2,
+        terminator: IrTerm::RetVal { reg: 3 },
+    }];
+    let types = [IrType::Ref, IrType::I32, IrType::I32, IrType::I32];
+    let ir = make_ir(&blocks, &insns, &types, 4, 3);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    assert!(matches!(
+        prog.code[0],
+        BcOp::ArrayGetI32 {
+            dst: 3,
+            arr: 0,
+            idx: 1
+        }
+    ));
+    assert!(matches!(prog.code[1], BcOp::AddI64 { dst: 2, a: 2, b: 3 }));
+}
+
+#[test]
+fn dominating_non_entry_const_folds_in_dominated_loop_but_not_sibling_branch() {
+    // b0: cond = (r0 > r1); br_cond cond -> b1, b3
+    // b1 (inner preheader): step = 1; br b2
+    // b2 (inner loop): r0 = r0 - step; if (r0 > r1) -> b2 else b3  => AddImmCmpJumpI64(step=-1)
+    // b3 (sibling / merge — NOT dominated by b1!): r1 = r1 + step; ret r1 => AddI64 (NOT AddImm!)
+    let insns = [
+        IrInsn::Gt { dst: 2, a: 0, b: 1 },
+        IrInsn::ConstI32 { dst: 3, val: 1 },
+        IrInsn::Sub { dst: 0, a: 0, b: 3 },
+        IrInsn::Gt { dst: 4, a: 0, b: 1 },
+        IrInsn::Add { dst: 1, a: 1, b: 3 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 2,
+                true_target: 1,
+                false_target: 3,
+            },
+        },
+        IrBlock {
+            insns_start: 1,
+            insns_len: 1,
+            terminator: IrTerm::Br { target: 2 },
+        },
+        IrBlock {
+            insns_start: 2,
+            insns_len: 2,
+            terminator: IrTerm::BrCond {
+                cond: 4,
+                true_target: 2,
+                false_target: 3,
+            },
+        },
+        IrBlock {
+            insns_start: 4,
+            insns_len: 1,
+            terminator: IrTerm::RetVal { reg: 1 },
+        },
+    ];
+    let types = [
+        IrType::I32,
+        IrType::I32,
+        IrType::Bool,
+        IrType::I32,
+        IrType::Bool,
+    ];
+    let ir = make_ir(&blocks, &insns, &types, 5, 2);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    let b2_start = prog.starts[2] as usize;
+    let b3_start = prog.starts[3] as usize;
+    assert!(matches!(
+        prog.code[b2_start],
+        BcOp::AddImmCmpJumpI64 {
+            idx: 0,
+            step: -1,
+            bound: 1,
+            ..
+        }
+    ));
+    assert!(
+        matches!(prog.code[b3_start], BcOp::AddI64 { dst: 1, a: 1, b: 3 }),
+        "non-dominated sibling block must NOT fold b1's constant: {:?}",
+        prog.code[b3_start]
+    );
 }
