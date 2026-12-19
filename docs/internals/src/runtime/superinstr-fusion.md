@@ -54,7 +54,7 @@ Function::reg_file_len()  ← 权威计数（纯函数，不读 self.max_reg）
 
 `z42_abi::append::GuardedAppend` 在共享 `no_std` 层按 IR 数据流识别两参数方法：入口读取同一对象的计数和容量并比较相等后分支，仅融合不相等时的完整返回块（读取数组、按原计数写入参数、将原计数加一写回、返回 void）。匹配只看数据流，不依赖类名或字段名。64 位宿主上，`GuardedAppend` 内置单字原子单态缓存 `fast_mono`，首次经四处 `FieldIc` 校验通过后将 `(tid, count_off, limit_off, arr_off)` 打包缓存，稳态追加只需一次原子读取即可跳过四次 IC 扫描；多态接收者未命中时无缝回落到完整 IC 扫描。
 
-- **解释器侧**：`z42-interp` 在准备函数时复用 `GuardedAppend::from_ir`，直接调用先完成目标解析、调用屏障和分层编译判断；命中融合路径时原地执行并保留调用方 GC 根与本地安全点计数。
+- **解释器侧**：`z42-interp` 在准备函数时复用 `GuardedAppend::from_ir`，并在扁平 `Program` 上维护与调用点平行的单缓存行 `CallAppendSlot` 旁表（预校验 2 参 `(recv, val)` 寄存器号，不新增 `BcOp` 变体）。纯解释模式首次命中 `GuardedAppend` 并通过非空调用屏障后，按 `Release` 语义将打包后的 64 位单态 `mono` 字与三处屏障指针（`ready_ptr`/`epoch_ptr`/`amb_ptr`）扁平发布到 `CallAppendSlot`；后续 `BcOp::Call` 在主循环内仅作一次 `mono != 0` 原子检查，命中时调用紧凑的 `#[inline(never)] try_call_append_fast` 内联校验屏障并执行 `GuardedAppend::try_append_mono`（跳过 `PreparedPlan`/`IrFunction`/`Box<GuardedAppend>` 多级解引用与 `exec_call_bc` 派发，同时隔离主循环寄存器压力），原地写入并维持本地批量安全点计数；混合模式（存在优化引擎）与未命中时回落 `exec_call_bc`。
 - **JIT 侧**：`z42-jit` 在编译入口函数时于 `FnEntry` 记录 `guarded_append`，同时为符合条件的两参数无方法类型实参直接调用点分配常驻 `JitAppendIc`（记录 `mono`、`ready_ptr`、`epoch_ptr`）并生成内联 Cranelift IR。首次稳态命中经冷路径 `jit_call_append` 完成调用屏障并调用 `GuardedAppend::try_append` 后，按 `Release` 语义发布 `JitAppendIc`；后续同态追加直接在调用方原生代码中完成对象 `tid`、屏障代次、`count < limit`、数组句柄代次、元素模式与边界校验、原地元素写入及 `count += 1`，完全省去 `jit_call` 跨边界调用与 `JitFrame` 建帧；扩容、多态接收者或非紧凑基本类型数组均回落到冷路径 `jit_call_append`。
 
 调试、方法类型实参、引用参数、异常表、方法标志、关闭融合或关闭类型融合都会禁用该路径。计数与边界、字段 IC、读写计数同槽和紧凑基本类型数组检查全部在首次写入前完成；任一检查失败均从入口执行原 IR 或原编译体，由原路径负责扩容、引用写屏障与越界异常。回归用例见 `src/tests/basic/guarded_append.z42`，基准场景见 `src/benches/scenarios/40_guarded_append.z42`。

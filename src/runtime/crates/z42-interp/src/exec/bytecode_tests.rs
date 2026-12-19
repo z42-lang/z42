@@ -617,3 +617,112 @@ fn rotated_counted_loop_fuses_add_and_sub_into_add_imm_cmp_jump_i64() {
     assert_eq!(prog.starts[2], prog.starts[1] + 1);
 }
 
+
+#[test]
+fn call_appends_slot_table_records_only_eligible_two_arg_sites() {
+    use z42_abi::ir::{IrCallSite, IrDirectFieldReader, IrStrIntrinsic};
+    use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU32Span};
+
+    let two_args: [u32; 2] = [0, 1];
+    let one_arg: [u32; 1] = [0];
+    let three_args: [u32; 3] = [0, 1, 2];
+    let empty_reader = IrDirectFieldReader {
+        entry: core::ptr::null(),
+        ambiguous: core::ptr::null(),
+        ready: core::ptr::null(),
+        epoch: core::ptr::null(),
+    };
+    let sites = [
+        // site 0: eligible 2-arg call
+        IrCallSite {
+            func: AbiStr::EMPTY,
+            args: AbiU32Span {
+                ptr: two_args.as_ptr(),
+                len: 2,
+            },
+            mta: AbiOpaqueSpan::EMPTY,
+            has_forwarded_mta: 0,
+            str_intrinsic: IrStrIntrinsic::None,
+            _pad: [0; 6],
+            method_id: u32::MAX,
+            token_ptr: core::ptr::null(),
+            linear_offset: 0,
+            direct_reader: empty_reader,
+        },
+        // site 1: 1-arg call -> ineligible
+        IrCallSite {
+            func: AbiStr::EMPTY,
+            args: AbiU32Span {
+                ptr: one_arg.as_ptr(),
+                len: 1,
+            },
+            mta: AbiOpaqueSpan::EMPTY,
+            has_forwarded_mta: 0,
+            str_intrinsic: IrStrIntrinsic::None,
+            _pad: [0; 6],
+            method_id: u32::MAX,
+            token_ptr: core::ptr::null(),
+            linear_offset: 0,
+            direct_reader: empty_reader,
+        },
+        // site 2: 3-arg call -> ineligible
+        IrCallSite {
+            func: AbiStr::EMPTY,
+            args: AbiU32Span {
+                ptr: three_args.as_ptr(),
+                len: 3,
+            },
+            mta: AbiOpaqueSpan::EMPTY,
+            has_forwarded_mta: 0,
+            str_intrinsic: IrStrIntrinsic::None,
+            _pad: [0; 6],
+            method_id: u32::MAX,
+            token_ptr: core::ptr::null(),
+            linear_offset: 0,
+            direct_reader: empty_reader,
+        },
+        // site 3: 2-arg call with str_intrinsic -> ineligible
+        IrCallSite {
+            func: AbiStr::EMPTY,
+            args: AbiU32Span {
+                ptr: two_args.as_ptr(),
+                len: 2,
+            },
+            mta: AbiOpaqueSpan::EMPTY,
+            has_forwarded_mta: 0,
+            str_intrinsic: IrStrIntrinsic::CharAt,
+            _pad: [0; 6],
+            method_id: u32::MAX,
+            token_ptr: core::ptr::null(),
+            linear_offset: 0,
+            direct_reader: empty_reader,
+        },
+    ];
+    let insns = [
+        IrInsn::Call { dst: 2, site: 0 },
+        IrInsn::Call { dst: 2, site: 1 },
+        IrInsn::Call { dst: 2, site: 2 },
+        IrInsn::Call { dst: 2, site: 3 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 4,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let types = [IrType::I32, IrType::I32, IrType::Void];
+    let mut ir = make_ir(&blocks, &insns, &types, 3, 2);
+    ir.call_sites_ptr = sites.as_ptr();
+    ir.call_sites_len = sites.len();
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    assert_eq!(prog.call_appends.len(), 4);
+    assert_eq!((prog.call_appends[0].recv, prog.call_appends[0].val), (0, 1));
+    assert_eq!(prog.call_appends[0].mono.load(Ordering::Relaxed), 0);
+    assert!(prog.call_appends[0].ready_ptr.load(Ordering::Relaxed).is_null());
+    for i in 1..4 {
+        assert_eq!(prog.call_appends[i].recv, CALL_APPEND_INELIGIBLE);
+        assert_eq!(prog.call_appends[i].mono.load(Ordering::Relaxed), 0);
+    }
+}
+

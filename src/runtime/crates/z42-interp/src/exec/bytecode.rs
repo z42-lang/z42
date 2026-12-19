@@ -12,8 +12,9 @@
 //! `(block_idx, instr_idx)` recorded in `locs` without replaying completed writes.
 
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicU8, Ordering};
 
+use z42_abi::append::GuardedAppend;
 use z42_abi::ir::{
     IrAuxSite, IrBlock, IrFunction, IrInsn, IrStrIntrinsic, IrTerm, IrType, IR_METHOD_FLAG_SRET,
 };
@@ -437,6 +438,48 @@ impl VCallLeafPic {
     }
 }
 
+pub(crate) const CALL_APPEND_INELIGIBLE: u16 = u16::MAX;
+
+/// Per-call-site single-cache-line inline fast-path cache for 2-arg `GuardedAppend` calls
+/// (e.g. `List<T>.Add`). `mono` stays `0` until pure-interpreter `exec_call_bc` proves
+/// non-null barrier pointers + a monomorphic `GuardedAppend` hit, eliminating `PreparedPlan`,
+/// `IrFunction`, and `Box<GuardedAppend>` pointer chasing inside `BcOp::Call`.
+pub(crate) struct CallAppendSlot {
+    pub(crate) mono: AtomicU64,
+    pub(crate) ready_ptr: AtomicPtr<AtomicU32>,
+    pub(crate) epoch_ptr: AtomicPtr<AtomicU32>,
+    pub(crate) amb_ptr: AtomicPtr<AtomicBool>,
+    pub(crate) recv: u16,
+    pub(crate) val: u16,
+}
+
+#[inline(never)]
+unsafe fn try_call_append_fast(
+    layout: &z42_abi::layout::VmLayout,
+    af: &CallAppendSlot,
+    mono: u64,
+    regs: *mut AbiValue,
+    dst: u16,
+) -> bool {
+    let ready = unsafe { (*af.ready_ptr.load(Ordering::Relaxed)).load(Ordering::Relaxed) };
+    let epoch = unsafe { (*af.epoch_ptr.load(Ordering::Relaxed)).load(Ordering::Relaxed) };
+    if ready == 0
+        || ready != epoch
+        || unsafe { (*af.amb_ptr.load(Ordering::Relaxed)).load(Ordering::Relaxed) }
+    {
+        return false;
+    }
+    let obj = unsafe { *regs.add(usize::from(af.recv)) };
+    let item = unsafe { *regs.add(usize::from(af.val)) };
+    if unsafe { GuardedAppend::try_append_mono(layout, mono, obj, item) } {
+        unsafe {
+            fast_mem::write_reg_raw(regs, dst, value_tag::NULL, 0);
+        }
+        return true;
+    }
+    false
+}
+
 /// Whole-function predecoded flat bytecode plan.
 pub(crate) struct Program {
     /// Strictly monotonic mapping `block_idx -> start_pc` into `code`.
@@ -449,6 +492,8 @@ pub(crate) struct Program {
     pub(crate) call_plans: Box<[AtomicPtr<PreparedPlan>]>,
     /// Per-`IrVCallSite` 4-slot 64-bit lock-free `ScalarIntLeaf` PIC (empty when no `VCall`s).
     pub(crate) vcall_leaf_pics: Box<[VCallLeafPic]>,
+    /// Per-call-site inline `GuardedAppend` slot (parallel to `call_plans`).
+    pub(crate) call_appends: Box<[CallAppendSlot]>,
     /// Minimum register file length guaranteed to cover every operand in `code`.
     pub(crate) min_regs: u16,
 }
@@ -1363,7 +1408,8 @@ impl Program {
             }
         }
 
-        let call_plans: Box<[AtomicPtr<PreparedPlan>]> = (0..unsafe { ir.call_sites() }.len())
+        let call_sites = unsafe { ir.call_sites() };
+        let call_plans: Box<[AtomicPtr<PreparedPlan>]> = (0..call_sites.len())
             .map(|_| AtomicPtr::new(core::ptr::null_mut()))
             .collect::<Vec<_>>()
             .into_boxed_slice();
@@ -1393,6 +1439,42 @@ impl Program {
                 VCallLeafPic::new(arg)
             })
             .collect();
+        let call_appends: Box<[CallAppendSlot]> = call_sites
+            .iter()
+            .map(|cs| {
+                let (recv, val) = if cs.has_forwarded_mta == 0
+                    && cs.mta.len == 0
+                    && cs.str_intrinsic == IrStrIntrinsic::None
+                    && cs.direct_reader.entry.is_null()
+                    && cs.args.len == 2
+                    && !cs.args.ptr.is_null()
+                {
+                    let args = unsafe { cs.args.as_slice() };
+                    let r0 = args[0];
+                    let r1 = args[1];
+                    if r0 < ir.max_reg
+                        && r1 < ir.max_reg
+                        && r0 < u32::from(CALL_APPEND_INELIGIBLE)
+                        && r1 < u32::from(CALL_APPEND_INELIGIBLE)
+                    {
+                        (r0 as u16, r1 as u16)
+                    } else {
+                        (CALL_APPEND_INELIGIBLE, CALL_APPEND_INELIGIBLE)
+                    }
+                } else {
+                    (CALL_APPEND_INELIGIBLE, CALL_APPEND_INELIGIBLE)
+                };
+                CallAppendSlot {
+                    mono: AtomicU64::new(0),
+                    ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
+                    epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
+                    amb_ptr: AtomicPtr::new(core::ptr::null_mut()),
+                    recv,
+                    val,
+                }
+            })
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
 
         Some(Box::new(Self {
             starts: starts.into_boxed_slice(),
@@ -1400,6 +1482,7 @@ impl Program {
             locs: locs.into_boxed_slice(),
             call_plans,
             vcall_leaf_pics,
+            call_appends,
             min_regs: ir.max_reg as u16,
         }))
     }
@@ -2726,6 +2809,22 @@ impl Program {
                     block,
                     ii,
                 } => {
+                    if let Some(af) = self.call_appends.get(usize::from(site)) {
+                        let mono = af.mono.load(Ordering::Acquire);
+                        if mono != 0
+                            && !env.has_opt_engine
+                            && unsafe { try_call_append_fast(layout, af, mono, regs, dst) }
+                        {
+                            sp_rem -= 1;
+                            if sp_rem == 0 {
+                                (sp_rem, sp_init) = unpack_sp(unsafe {
+                                    refill_or_poll_safepoint(&env, sp_init)
+                                });
+                            }
+                            pc = unsafe { pc.add(1) };
+                            continue;
+                        }
+                    }
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
                     let (next_idx, packed_sp) = unsafe {
                         self.exec_call_bc(&env, pack_sp(sp_rem, sp_init), pc_idx, dst, site, block, ii)
@@ -2955,6 +3054,42 @@ impl Program {
                         }
                         if let Some(append_site) = target_plan.append.as_deref() {
                             if unsafe { append_site.try_append(layout, regs_slice, args_slice) } {
+                                if let Some(af) = self.call_appends.get(usize::from(site)) {
+                                    if af.recv != CALL_APPEND_INELIGIBLE
+                                        && af.mono.load(Ordering::Relaxed) == 0
+                                    {
+                                        let mono = append_site.fast_mono_word();
+                                        let target_ir = unsafe { &*target_plan.ir };
+                                        if mono != 0
+                                            && !target_ir.call_init_ready_ptr.is_null()
+                                            && !target_ir.barrier_epoch_ptr.is_null()
+                                            && !target_ir.symbol_ambiguity_ptr.is_null()
+                                        {
+                                            af.ready_ptr.store(
+                                                target_ir
+                                                    .call_init_ready_ptr
+                                                    .cast::<AtomicU32>()
+                                                    .cast_mut(),
+                                                Ordering::Relaxed,
+                                            );
+                                            af.epoch_ptr.store(
+                                                target_ir
+                                                    .barrier_epoch_ptr
+                                                    .cast::<AtomicU32>()
+                                                    .cast_mut(),
+                                                Ordering::Relaxed,
+                                            );
+                                            af.amb_ptr.store(
+                                                target_ir
+                                                    .symbol_ambiguity_ptr
+                                                    .cast::<AtomicBool>()
+                                                    .cast_mut(),
+                                                Ordering::Relaxed,
+                                            );
+                                            af.mono.store(mono, Ordering::Release);
+                                        }
+                                    }
+                                }
                                 unsafe {
                                     fast_mem::write_reg_raw(
                                         frame.native.regs.ptr,
