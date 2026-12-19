@@ -7,7 +7,7 @@ use core::ffi::c_void;
 use cranelift_codegen::ir::{FuncRef, Value};
 use cranelift_frontend::Variable;
 use std::collections::{HashMap, HashSet};
-use z42_rs::engine::layout::VmLayout;
+use z42_rs::engine::layout::{PackedArrayMode, VmLayout};
 use z42_rs::engine::ir::{IrBlock, IrException, IrInsn, IrType, IrTerm};
 
 #[allow(clippy::too_many_arguments)]
@@ -27,6 +27,7 @@ pub(super) fn emit_hoists_into(
     hr_array_data_opt: Option<FuncRef>,
     hr_array_ref_data: Option<FuncRef>,
     ref_stores_inline: bool,
+    inline_packed: bool,
     hoisted_arrays: &mut HashMap<u32, (Value, Value, Value)>,
     hoisted_fields: &mut super::field_ic::HoistedFields,
     hoisted_ref_arrays: &mut HashMap<u32, (Value, Value, Value)>,
@@ -37,13 +38,26 @@ pub(super) fn emit_hoists_into(
 
     if let Some(hr_opt) = hr_array_data_opt {
         let mut candidates: Vec<u32> = Vec::new();
-        let consider = |arr: u32, ok: bool, candidates: &mut Vec<u32>| {
-            if ok
-                && !written.contains(&arr)
-                && !hoisted_arrays.contains_key(&arr)
-                && !candidates.contains(&arr)
-            {
-                candidates.push(arr);
+        let mut mode_map: HashMap<u32, Option<PackedArrayMode>> = HashMap::new();
+        let consider = |arr: u32,
+                        mode_opt: Option<PackedArrayMode>,
+                        idx_ok: bool,
+                        candidates: &mut Vec<u32>,
+                        mode_map: &mut HashMap<u32, Option<PackedArrayMode>>| {
+            let Some(mode) = mode_opt else { return };
+            if !idx_ok || written.contains(&arr) || hoisted_arrays.contains_key(&arr) {
+                return;
+            }
+            match mode_map.get_mut(&arr) {
+                None => {
+                    candidates.push(arr);
+                    mode_map.insert(arr, Some(mode));
+                }
+                Some(existing) => {
+                    if *existing != Some(mode) {
+                        *existing = None;
+                    }
+                }
             }
         };
         for (bi, b) in blocks.iter().enumerate() {
@@ -56,20 +70,46 @@ pub(super) fn emit_hoists_into(
                 match *ins {
                     IrInsn::ArrayGet { dst, arr, idx, .. } => consider(
                         arr,
-                        arr_prim_elem(rt, dst).is_some() && idx_int_ok(rt, idx),
+                        arr_prim_elem(rt, dst).map(|(_, m)| m),
+                        idx_int_ok(rt, idx),
                         &mut candidates,
+                        &mut mode_map,
                     ),
                     IrInsn::ArraySet { arr, idx, val } => consider(
                         arr,
-                        arr_prim_elem(rt, val).is_some() && idx_int_ok(rt, idx),
+                        arr_prim_elem(rt, val).map(|(_, m)| m),
+                        idx_int_ok(rt, idx),
                         &mut candidates,
+                        &mut mode_map,
                     ),
                     _ => {}
                 }
             }
         }
+        let loop_has_vcall = inline_packed
+            && blocks.iter().enumerate().any(|(bi, b)| {
+                if !in_loop[bi] {
+                    return false;
+                }
+                let start = b.insns_start as usize;
+                let end = start.saturating_add(b.insns_len as usize).min(insns.len());
+                insns[start..end].iter().any(|ins| {
+                    matches!(ins, IrInsn::VCall { .. } | IrInsn::CallIndirect { .. })
+                })
+            });
         candidates.sort_unstable();
         for arr in candidates {
+            #[cfg(target_pointer_width = "64")]
+            if loop_has_vcall {
+                if let Some(Some(mode)) = mode_map.get(&arr).copied() {
+                    let vals = emit_inline_packed_array_mode(
+                        builder, layout, ptr, regs_base, arr, mode, None,
+                    );
+                    hoisted_arrays.insert(arr, vals);
+                    continue;
+                }
+            }
+            let _ = loop_has_vcall;
             use cranelift_codegen::ir::{StackSlotData, StackSlotKind};
             let ss_ptr =
                 builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
@@ -689,6 +729,173 @@ pub(super) fn emit_scoped_hoists_into(
                 .push((loop_mask.to_vec(), vals));
         }
     }
+}
+
+/// Collect single-mode packed array hoist candidates for `in_loop` when the loop body
+/// contains at least one call/vcall (so inline hoisting avoids cross-DSO `jit_array_data_opt`
+/// overhead on early-exit loops without adding register pressure to call-free tight loops).
+pub(super) fn collect_inline_packed_modes(
+    rt: &[IrType],
+    blocks: &[IrBlock],
+    in_loop: &[bool],
+    insns: &[IrInsn],
+    written: &HashSet<u32>,
+    already_hoisted: &HashMap<u32, (Value, Value, Value)>,
+) -> HashMap<u32, PackedArrayMode> {
+    let loop_has_vcall = blocks.iter().enumerate().any(|(bi, b)| {
+        if !in_loop[bi] {
+            return false;
+        }
+        let start = b.insns_start as usize;
+        let end = start.saturating_add(b.insns_len as usize).min(insns.len());
+        insns[start..end]
+            .iter()
+            .any(|ins| matches!(ins, IrInsn::VCall { .. } | IrInsn::CallIndirect { .. }))
+    });
+    if !loop_has_vcall {
+        return HashMap::new();
+    }
+    let mut mode_map: HashMap<u32, Option<PackedArrayMode>> = HashMap::new();
+    let mut consider = |arr: u32, mode_opt: Option<PackedArrayMode>, idx_ok: bool| {
+        let Some(mode) = mode_opt else { return };
+        if !idx_ok || written.contains(&arr) || already_hoisted.contains_key(&arr) {
+            return;
+        }
+        match mode_map.get_mut(&arr) {
+            None => {
+                mode_map.insert(arr, Some(mode));
+            }
+            Some(existing) => {
+                if *existing != Some(mode) {
+                    *existing = None;
+                }
+            }
+        }
+    };
+    for (bi, b) in blocks.iter().enumerate() {
+        if !in_loop[bi] {
+            continue;
+        }
+        let start = b.insns_start as usize;
+        let end = start.saturating_add(b.insns_len as usize).min(insns.len());
+        for ins in &insns[start..end] {
+            match *ins {
+                IrInsn::ArrayGet { dst, arr, idx, .. } => {
+                    consider(arr, arr_prim_elem(rt, dst).map(|(_, m)| m), idx_int_ok(rt, idx));
+                }
+                IrInsn::ArraySet { arr, idx, val } => {
+                    consider(arr, arr_prim_elem(rt, val).map(|(_, m)| m), idx_int_ok(rt, idx));
+                }
+                _ => {}
+            }
+        }
+    }
+    mode_map
+        .into_iter()
+        .filter_map(|(arr, m)| m.map(|mode| (arr, mode)))
+        .collect()
+}
+
+/// Inline 64-bit equivalent of `jit_array_data_opt` specialized to a single statically known
+/// [`PackedArrayMode`]: verifies `TAG_ARRAY`, live generation, and exact mode in one branch
+/// chain with constant shift/width (no shift table or variable shifts), returning `(0, 0, 0)`
+/// on mismatch so loop accesses fall back to `jit_array_get`/`jit_array_set`.
+#[cfg(target_pointer_width = "64")]
+pub(super) fn emit_inline_packed_array_mode(
+    builder: &mut FunctionBuilder,
+    layout: &VmLayout,
+    ptr: cranelift_codegen::ir::Type,
+    regs_base: Value,
+    arr: u32,
+    expected_mode: PackedArrayMode,
+    cached_val: Option<(Value, Value)>,
+) -> (Value, Value, Value) {
+    use cranelift_codegen::ir::BlockArg;
+    let flags = MemFlagsData::trusted();
+    let (tag, addr_or_payload) = match cached_val {
+        Some((t, p)) => (t, Err(p)),
+        None => {
+            let arr_addr = reg_addr(builder, regs_base, arr);
+            (load_tag(builder, arr_addr), Ok(arr_addr))
+        }
+    };
+    let is_arr = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, super::reg_access::TAG_ARRAY as i64);
+
+    let check_gen = builder.create_block();
+    let check_mode = builder.create_block();
+    let ok_blk = builder.create_block();
+    let miss_blk = builder.create_block();
+    let done_blk = builder.create_block();
+    builder.set_cold_block(miss_blk);
+    builder.append_block_param(done_blk, ptr);
+    builder.append_block_param(done_blk, types::I64);
+    builder.append_block_param(done_blk, types::I64);
+
+    builder.ins().brif(is_arr, check_gen, &[], miss_blk, &[]);
+
+    builder.switch_to_block(check_gen);
+    let payload = match addr_or_payload {
+        Err(p) => p,
+        Ok(arr_addr) => load_payload_i64(builder, arr_addr),
+    };
+    let hdr = builder
+        .ins()
+        .band_imm_s(payload, layout.arr_handle_addr_mask as i64);
+    let exp_gen = builder
+        .ins()
+        .ushr_imm_u(payload, layout.arr_handle_gen_shift as i64);
+    let act_gen = builder
+        .ins()
+        .uload16(types::I64, flags, hdr, layout.arr_gen_offset);
+    let gen_ok = builder.ins().icmp(IntCC::Equal, exp_gen, act_gen);
+    builder.ins().brif(gen_ok, check_mode, &[], miss_blk, &[]);
+
+    builder.switch_to_block(check_mode);
+    let kind_word = builder
+        .ins()
+        .load(types::I64, flags, hdr, layout.arr_kind_offset);
+    let mode = builder
+        .ins()
+        .band_imm_u(kind_word, layout.arr_mode_mask_bits);
+    let mode_ok = builder.ins().icmp_imm_u(
+        IntCC::Equal,
+        mode,
+        layout.array_mode_value(expected_mode) as i64,
+    );
+    builder.ins().brif(mode_ok, ok_blk, &[], miss_blk, &[]);
+
+    builder.switch_to_block(ok_blk);
+    let shift = expected_mode.shift();
+    let size = builder.ins().uload32(flags, hdr, layout.arr_size_offset);
+    let dlen = builder.ins().ushr_imm_u(size, shift as i64);
+    let dwidth = builder.ins().iconst(types::I64, 1i64 << shift);
+    let dptr = builder.ins().iadd_imm_s(hdr, layout.arr_data_offset);
+    builder.ins().jump(
+        done_blk,
+        &[
+            BlockArg::Value(dptr),
+            BlockArg::Value(dlen),
+            BlockArg::Value(dwidth),
+        ],
+    );
+
+    builder.switch_to_block(miss_blk);
+    let zero_p = builder.ins().iconst(ptr, 0);
+    let zero_i = builder.ins().iconst(types::I64, 0);
+    builder.ins().jump(
+        done_blk,
+        &[
+            BlockArg::Value(zero_p),
+            BlockArg::Value(zero_i),
+            BlockArg::Value(zero_i),
+        ],
+    );
+
+    builder.switch_to_block(done_blk);
+    let params = builder.block_params(done_blk);
+    (params[0], params[1], params[2])
 }
 
 /// Emit a `jit_array_ref_data_opt(arr)` call and load its `(data_ptr, len, stride)` results.

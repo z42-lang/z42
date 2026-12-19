@@ -667,6 +667,7 @@ pub(crate) fn translate_function(
         hoist_arr_hr,
         hoist_ref_hr,
         barrier.is_some(),
+        false,
         &mut hoisted_arrays,
         &mut hoisted_fields,
         &mut hoisted_ref_arrays,
@@ -936,6 +937,30 @@ pub(crate) fn translate_function(
                 unit_step_safepoint_reg,
             };
 
+            let early_b0_modes = if cfg!(target_pointer_width = "64")
+                && !is_bce_fast
+                && block_idx == 0
+                && entry_mode == EntryMode::Normal
+                && can_hoist_b0
+                && hoist_arr_hr.is_some()
+            {
+                let after_b0_written =
+                    hoist::collect_mutated_regs_after_entry(blocks, insns, exceptions);
+                hoist::collect_inline_packed_modes(
+                    reg_types,
+                    blocks,
+                    &in_loop,
+                    insns,
+                    &after_b0_written,
+                    cx.hoisted_arrays,
+                )
+                .into_iter()
+                .filter(|&(arr, _)| reg_defs.get(arr as usize).copied() == Some(1))
+                .collect::<std::collections::HashMap<_, _>>()
+            } else {
+                std::collections::HashMap::new()
+            };
+
             let mut local_i = 0usize;
             while local_i < slice.len() {
                 let instr = &slice[local_i];
@@ -943,14 +968,17 @@ pub(crate) fn translate_function(
                 cx.local_i = local_i;
                 cx.pending_br_cond = None;
                 cx.prev_tagged_reg = cx.pending_tagged_reg.take();
-                cx.next_field_obj = match next_instr {
+                let early_hoist_dst = instr
+                    .written_reg()
+                    .filter(|d| early_b0_modes.contains_key(d));
+                cx.next_field_obj = early_hoist_dst.or_else(|| match next_instr {
                     Some(
                         IrInsn::FieldGet { obj, .. }
                         | IrInsn::FieldSet { obj, .. }
                         | IrInsn::VCall { obj, .. },
                     ) => Some(*obj),
                     _ => None,
-                };
+                });
                 cx.next_is_legacy_suspend = is_legacy_suspend_follower(next_instr, aux_sites);
                 if !instr_uses_int_cache(reg_types, instr) {
                     cx.cache.flush(cx.builder, cx.regs_base);
@@ -1099,6 +1127,27 @@ pub(crate) fn translate_function(
                     }
                 }
                 if let Some(dst) = instr.written_reg() {
+                    #[cfg(target_pointer_width = "64")]
+                    if let Some(mode) = early_b0_modes.get(&dst).copied() {
+                        if !cx.hoisted_arrays.contains_key(&dst) {
+                            cx.cache.flush(cx.builder, cx.regs_base);
+                            let cached = cx
+                                .pending_tagged_reg
+                                .take()
+                                .filter(|(r, _, _)| *r == dst)
+                                .map(|(_, t, p)| (t, p));
+                            let vals = hoist::emit_inline_packed_array_mode(
+                                cx.builder,
+                                layout,
+                                ptr,
+                                regs_base,
+                                dst,
+                                mode,
+                                cached,
+                            );
+                            cx.hoisted_arrays.insert(dst, vals);
+                        }
+                    }
                     let idx = dst as usize;
                     if let Some(slot) = cx.block_int_consts.get_mut(idx) {
                         *slot = if reg_types.get(idx).copied().is_some_and(IrType::is_integer) {
@@ -1145,6 +1194,7 @@ pub(crate) fn translate_function(
                     hoist_arr_hr,
                     hoist_ref_hr,
                     barrier.is_some(),
+                    true,
                     cx.hoisted_arrays,
                     cx.hoisted_fields,
                     cx.hoisted_ref_arrays,

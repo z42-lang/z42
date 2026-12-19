@@ -2213,4 +2213,286 @@ fn scoped_preheader_hoist_preserves_dead_bool_brcond() {
     assert_eq!(DATA_OPT_CALLS.load(Ordering::Relaxed), 1);
 }
 
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn inline_vcall_packed_hoist_reads_fast_and_falls_back_on_mismatch_stale_and_non_array() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use z42_rs::engine::ir::{IrVCallSite, AbiU32Span, AbiOpaqueSpan};
+
+    static DATA_OPT_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static FALLBACK_GET_HITS: AtomicUsize = AtomicUsize::new(0);
+    static VCALL_HITS: AtomicUsize = AtomicUsize::new(0);
+
+    #[repr(C, align(8))]
+    struct FakeHeapI32Array<const N: usize> {
+        gen: u16,
+        _pad0: u16,
+        size: u32,
+        kind: u64,
+        data: [i32; N],
+    }
+
+    extern "C" fn stub_copy(frame_ptr: *mut u8, _: *const u8, dst: u32, src: u32) {
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        regs[dst as usize] = regs[src as usize];
+    }
+
+    extern "C" fn stub_data_opt_unexpected(
+        _: *mut u8,
+        _: *const u8,
+        _: u32,
+        out_ptr: *mut *const u8,
+        out_len: *mut i64,
+        out_width: *mut i64,
+    ) {
+        DATA_OPT_CALLS.fetch_add(1, Ordering::Relaxed);
+        unsafe {
+            *out_ptr = core::ptr::null();
+            *out_len = 0;
+            *out_width = 0;
+        }
+    }
+
+    extern "C" fn stub_array_get_fallback(
+        frame_ptr: *mut u8,
+        _: *const u8,
+        dst: u32,
+        _: u32,
+        _: u32,
+        _: u8,
+    ) -> u8 {
+        FALLBACK_GET_HITS.fetch_add(1, Ordering::Relaxed);
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        regs[dst as usize] = i64_val(100);
+        0
+    }
+
+    extern "C" fn stub_array_len_fallback(
+        frame_ptr: *mut u8,
+        _: *const u8,
+        dst: u32,
+        _: u32,
+    ) -> u8 {
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        regs[dst as usize] = i64_val(2);
+        0
+    }
+
+    extern "C" fn stub_vcall(
+        frame_ptr: *mut u8,
+        _: *const u8,
+        dst: u32,
+        _: u32,
+        _: *const u8,
+        _: usize,
+        _: *const u32,
+        _: usize,
+        _: *const c_void,
+        _: u32,
+    ) -> u8 {
+        VCALL_HITS.fetch_add(1, Ordering::Relaxed);
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        regs[dst as usize] = i64_val(1);
+        0
+    }
+
+    let mut layout: VmLayout = unsafe { core::mem::zeroed() };
+    layout.abi_version = VM_LAYOUT_VERSION;
+    layout.struct_size = core::mem::size_of::<VmLayout>() as u32;
+    layout.value_stride = core::mem::size_of::<AbiValue>() as i64;
+    layout.jit_frame_regs_ptr_offset = core::mem::offset_of!(TestFrame, regs_ptr) as i32;
+    layout.jit_frame_ret_offset = core::mem::offset_of!(TestFrame, ret) as i32;
+    layout.jit_frame_has_ret_offset = core::mem::offset_of!(TestFrame, has_ret) as i32;
+    layout.vm_stack_limit_offset = core::mem::offset_of!(TestCtx, stack_limit) as i32;
+    layout.vm_safepoint_skip_offset = core::mem::offset_of!(TestCtx, safepoint_skip) as i32;
+    layout.arr_handle_addr_mask = (1u64 << 48) - 1;
+    layout.arr_handle_gen_shift = 48;
+    layout.arr_gen_offset = core::mem::offset_of!(FakeHeapI32Array<4>, gen) as i32;
+    layout.arr_size_offset = core::mem::offset_of!(FakeHeapI32Array<4>, size) as i32;
+    layout.arr_kind_offset = core::mem::offset_of!(FakeHeapI32Array<4>, kind) as i32;
+    layout.arr_data_offset = core::mem::offset_of!(FakeHeapI32Array<4>, data) as i64;
+    layout.arr_mode_mask_bits = 0x7;
+    layout.arr_mode_i32 = 2;
+    layout.arr_mode_i64 = 4;
+    layout.arr_struct_mode = 7;
+    layout.arr_packed_shifts = ((2u64 << (2 * 4)) | (3u64 << (4 * 4))) as i64;
+
+    let symbols = [
+        HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
+        HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new("jit_copy", stub_copy as *const c_void),
+        HelperSymbol::new("jit_array_data_opt", stub_data_opt_unexpected as *const c_void),
+        HelperSymbol::new("jit_array_get", stub_array_get_fallback as *const c_void),
+        HelperSymbol::new("jit_array_len", stub_array_len_fallback as *const c_void),
+        HelperSymbol::new("jit_vcall", stub_vcall as *const c_void),
+        HelperSymbol::new("jit_vcall_leaf", stub_vcall as *const c_void),
+        HelperSymbol::new("jit_capture_direct_suspend", stub_void as *const c_void),
+        HelperSymbol::new(
+            "jit_null_locals",
+            crate::helpers::call::jit_null_locals as *const c_void,
+        ),
+    ];
+    let mut compiler =
+        LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap();
+
+    // r0=param arr, r1=local arr copy (single-def in block 0 -> early inline hoist),
+    // r2=len, r3=i, r4=sum, r5=elem(I32), r6=cond(Bool), r7=one(I32), r8=vcall_dst(I32).
+    let rt = [
+        IrType::Ref,
+        IrType::Ref,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::Bool,
+        IrType::I32,
+        IrType::I32,
+    ];
+    let vcall_sites = [IrVCallSite {
+        method: AbiStr::from_str("Ping"),
+        args: AbiU32Span::EMPTY,
+        mta: AbiOpaqueSpan::EMPTY,
+        ic_ptr: core::ptr::null(),
+        field_reader_entry_ptr: core::ptr::null(),
+        str_intrinsic: z42_rs::engine::ir::IrStrIntrinsic::None,
+        has_forwarded_mta: 0,
+        _pad: [0; 2],
+        linear_offset: 0,
+    }];
+    let insns = [
+        // block 0: r1 = r0; r2 = ArrayLen(r1); r3 = 0; r4 = 0; r7 = 1
+        IrInsn::Copy { dst: 1, src: 0 },
+        IrInsn::ArrayLen { dst: 2, arr: 1 },
+        IrInsn::ConstI32 { dst: 3, val: 0 },
+        IrInsn::ConstI32 { dst: 4, val: 0 },
+        IrInsn::ConstI32 { dst: 7, val: 1 },
+        // block 1: r6 = (r3 < r2)
+        IrInsn::Lt { dst: 6, a: 3, b: 2 },
+        // block 2: r5 = r1[r3]; r8 = r1.Ping(); r4 += r5; r3 += 1
+        IrInsn::ArrayGet { dst: 5, arr: 1, idx: 3, erased: 0 },
+        IrInsn::VCall { dst: 8, obj: 1, site: 0 },
+        IrInsn::Add { dst: 4, a: 4, b: 5 },
+        IrInsn::Add { dst: 3, a: 3, b: 7 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 5,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 5,
+            insns_len: 1,
+            terminator: IrTerm::BrCond {
+                cond: 6,
+                true_target: 2,
+                false_target: 3,
+            },
+        },
+        IrBlock {
+            insns_start: 6,
+            insns_len: 4,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 10,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 4 },
+        },
+    ];
+    let func = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("inline_vcall_packed_hoist_test"),
+        max_reg: 8,
+        param_count: 1,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        vcall_sites_ptr: vcall_sites.as_ptr(),
+        vcall_sites_len: vcall_sites.len(),
+        ..IrFunction::EMPTY
+    };
+    let code = compiler.compile_fn(&func, None).unwrap();
+
+    // 1) Packed I32 array with matching generation -> 0 calls to jit_array_data_opt or jit_array_get.
+    let arr_ok = FakeHeapI32Array {
+        gen: 7,
+        _pad0: 0,
+        size: 12, // 3 * 4 bytes
+        kind: 2,  // arr_mode_i32
+        data: [10, 20, 30, 0],
+    };
+    let handle_ok = ((7u64) << 48) | (&arr_ok as *const _ as u64);
+    DATA_OPT_CALLS.store(0, Ordering::Relaxed);
+    FALLBACK_GET_HITS.store(0, Ordering::Relaxed);
+    VCALL_HITS.store(0, Ordering::Relaxed);
+    let mut regs = [AbiValue::NULL; 9];
+    regs[0] = AbiValue {
+        tag: z42_abi::types::value_tag::ARRAY,
+        _pad: [0; 7],
+        payload: handle_ok,
+    };
+    let (rc, ret) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 60);
+    assert_eq!(DATA_OPT_CALLS.load(Ordering::Relaxed), 0);
+    assert_eq!(FALLBACK_GET_HITS.load(Ordering::Relaxed), 0);
+    assert_eq!(VCALL_HITS.load(Ordering::Relaxed), 3);
+
+    // 2) Wrong array mode (I64) -> inline hoist yields (0,0,0), loop falls back to jit_array_get.
+    let arr_wrong_mode = FakeHeapI32Array {
+        gen: 7,
+        _pad0: 0,
+        size: 16, // 2 * 8 bytes (len = 2 via shift 3)
+        kind: 4,  // arr_mode_i64 != arr_mode_i32
+        data: [1, 2, 3, 4],
+    };
+    let handle_wrong_mode = ((7u64) << 48) | (&arr_wrong_mode as *const _ as u64);
+    FALLBACK_GET_HITS.store(0, Ordering::Relaxed);
+    let mut regs = [AbiValue::NULL; 9];
+    regs[0] = AbiValue {
+        tag: z42_abi::types::value_tag::ARRAY,
+        _pad: [0; 7],
+        payload: handle_wrong_mode,
+    };
+    let (rc, ret) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 200);
+    assert_eq!(DATA_OPT_CALLS.load(Ordering::Relaxed), 0);
+    assert_eq!(FALLBACK_GET_HITS.load(Ordering::Relaxed), 2);
+
+    // 3) Stale handle generation -> falls back to jit_array_get (ArrayLen falls back to 2).
+    let handle_stale = ((8u64) << 48) | (&arr_ok as *const _ as u64);
+    FALLBACK_GET_HITS.store(0, Ordering::Relaxed);
+    let mut regs = [AbiValue::NULL; 9];
+    regs[0] = AbiValue {
+        tag: z42_abi::types::value_tag::ARRAY,
+        _pad: [0; 7],
+        payload: handle_stale,
+    };
+    let (rc, ret) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 200);
+    assert_eq!(DATA_OPT_CALLS.load(Ordering::Relaxed), 0);
+    assert_eq!(FALLBACK_GET_HITS.load(Ordering::Relaxed), 2);
+
+    // 4) Non-array (Null) -> falls back to jit_array_get safely without dereferencing.
+    FALLBACK_GET_HITS.store(0, Ordering::Relaxed);
+    let mut regs = [AbiValue::NULL; 9];
+    let (rc, ret) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 200);
+    assert_eq!(DATA_OPT_CALLS.load(Ordering::Relaxed), 0);
+    assert_eq!(FALLBACK_GET_HITS.load(Ordering::Relaxed), 2);
+}
+
+
 
