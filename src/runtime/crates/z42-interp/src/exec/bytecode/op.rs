@@ -490,7 +490,11 @@ pub(crate) const CALL_FAST_INDEX_GET: u8 = 2;
 /// High bit of `CallFastSlot::tail_flags`: a trailing integer `Add` was fused into the
 /// call site (`BcOp::Call.dst` carries `add_acc`, `CallFastSlot::tail_dst` carries `add_dst`).
 pub(crate) const CALL_FAST_HAS_ADD: u8 = 0x80;
-pub(crate) const CALL_FAST_CONVERT_MASK: u8 = 0x7F;
+/// Bit 6 of `CallFastSlot::tail_flags`: a preceding dead-temp `ArrayGet(arr, idx)` feeding
+/// `arg1` was fused into the call site (`CallFastSlot::arg1` carries `arr`,
+/// `CallFastSlot::tail_dst` carries `idx`). Mutually exclusive with trailing `Convert`/`Add`.
+pub(crate) const CALL_FAST_HAS_ARRAY_ARG: u8 = 0x40;
+pub(crate) const CALL_FAST_CONVERT_MASK: u8 = 0x3F;
 
 /// Per-call-site inline fast-path cache for 2-arg `GuardedAppend` (e.g. `List<T>.Add`)
 /// and `GuardedIndexGet` (e.g. `List<T>.get_Item`) calls.
@@ -506,14 +510,16 @@ pub(crate) struct CallFastSlot {
     pub(crate) epoch_ptr: AtomicPtr<AtomicU32>,
     pub(crate) amb_ptr: AtomicPtr<AtomicBool>,
     pub(crate) kind: AtomicU8,
-    /// Low 7 bits: non-zero `type_tag` when an immediately following `Convert` was fused.
+    /// Low 6 bits: non-zero `type_tag` when an immediately following `Convert` was fused.
+    /// Bit 6 (`CALL_FAST_HAS_ARRAY_ARG`): a preceding `ArrayGet(arr, idx)` feeding `arg1`
+    /// was fused (`arg1 = arr`, `tail_dst = idx`).
     /// Bit 7 (`CALL_FAST_HAS_ADD`): a trailing integer `Add` was also fused (with `add_acc`
     /// stored in `BcOp::Call.dst` and `add_dst` in `tail_dst`; the dead intermediate
     /// `call_dst`/`convert_dst` are recovered from `IrInsn` only on slow paths).
     pub(crate) tail_flags: u8,
     pub(crate) recv: u16,
     pub(crate) arg1: u16,
-    /// Final destination register for a fused `Convert` or fused `Add` when `tail_flags != 0`.
+    /// Final destination register for a fused `Convert`/`Add`, or `idx` for `CALL_FAST_HAS_ARRAY_ARG`.
     pub(crate) tail_dst: u16,
 }
 
@@ -527,9 +533,50 @@ impl CallFastSlot {
     }
 
     #[inline(always)]
+    pub(crate) const fn has_array_arg(&self) -> bool {
+        (self.tail_flags & CALL_FAST_HAS_ARRAY_ARG) != 0
+    }
+
+    #[inline(always)]
     pub(crate) const fn convert_to_tag(&self) -> u8 {
         self.tail_flags & CALL_FAST_CONVERT_MASK
     }
+}
+
+#[inline(never)]
+unsafe fn try_call_fast_array_arg(
+    layout: &z42_rs::engine::layout::VmLayout,
+    cf: &CallFastSlot,
+    mono: u64,
+    regs: *mut AbiValue,
+    dst: u16,
+) -> bool {
+    let arr = unsafe { *regs.add(usize::from(cf.arg1)) };
+    let idx = unsafe { *regs.add(usize::from(cf.tail_dst)) };
+    let Some(arg1) = (unsafe { fast_mem::try_inline_array_get(layout, arr, idx) }) else {
+        return false;
+    };
+    let obj = unsafe { *regs.add(usize::from(cf.recv)) };
+    match cf.kind.load(Ordering::Relaxed) {
+        CALL_FAST_APPEND => {
+            if unsafe { GuardedAppend::try_append_mono(layout, mono, obj, arg1) } {
+                unsafe {
+                    fast_mem::write_reg_raw(regs, dst, value_tag::NULL, 0);
+                }
+                return true;
+            }
+        }
+        CALL_FAST_INDEX_GET => {
+            if let Some(val) = unsafe { GuardedIndexGet::try_get_mono(layout, mono, obj, arg1) } {
+                unsafe {
+                    fast_mem::write_reg_raw(regs, dst, val.tag, val.payload);
+                }
+                return true;
+            }
+        }
+        _ => {}
+    }
+    false
 }
 
 #[inline(never)]
@@ -548,11 +595,16 @@ pub(super) unsafe fn try_call_fast(
     {
         return false;
     }
+    let flags = cf.tail_flags;
+    if flags == CALL_FAST_HAS_ARRAY_ARG {
+        return unsafe { try_call_fast_array_arg(layout, cf, mono, regs, dst) };
+    }
+    let kind = cf.kind.load(Ordering::Relaxed);
     let obj = unsafe { *regs.add(usize::from(cf.recv)) };
     let arg1 = unsafe { *regs.add(usize::from(cf.arg1)) };
-    match cf.kind.load(Ordering::Relaxed) {
+    match kind {
         CALL_FAST_APPEND => {
-            if cf.tail_flags != 0 {
+            if flags != 0 {
                 return false;
             }
             if unsafe { GuardedAppend::try_append_mono(layout, mono, obj, arg1) } {
@@ -564,7 +616,6 @@ pub(super) unsafe fn try_call_fast(
         }
         CALL_FAST_INDEX_GET => {
             if let Some(val) = unsafe { GuardedIndexGet::try_get_mono(layout, mono, obj, arg1) } {
-                let flags = cf.tail_flags;
                 if flags == 0 {
                     unsafe {
                         fast_mem::write_reg_raw(regs, dst, val.tag, val.payload);

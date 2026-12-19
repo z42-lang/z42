@@ -1663,3 +1663,122 @@ fn diamond_if_conversion_handles_set_imm_fallthrough_and_rejects_unproven_add_sr
     );
 }
 
+#[test]
+fn array_get_call_fuses_dead_elem_arg_and_skips_multi_use_or_add_tail() {
+    use z42_rs::engine::ir::{IrCallSite, IrDirectFieldReader, IrStrIntrinsic};
+    use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU32Span};
+
+    // Case 1: `r3 = ArrayGet(arr=r0, idx=r1); r4 = Call(recv=r2, arg1=r3)` where r3 is dead.
+    let args_fuse = [2u32, 3u32];
+    let site_fuse = IrCallSite {
+        func: AbiStr::EMPTY,
+        args: AbiU32Span {
+            ptr: args_fuse.as_ptr(),
+            len: args_fuse.len(),
+        },
+        mta: AbiOpaqueSpan::EMPTY,
+        token_ptr: std::ptr::null(),
+        direct_reader: IrDirectFieldReader::NONE,
+        method_id: 0,
+        linear_offset: 0,
+        has_forwarded_mta: 0,
+        str_intrinsic: IrStrIntrinsic::None,
+        _pad: [0; 6],
+    };
+    let sites = [site_fuse];
+    let insns = [
+        IrInsn::ArrayGet {
+            dst: 3,
+            arr: 0,
+            idx: 1,
+            erased: 0,
+        },
+        IrInsn::Call { dst: 4, site: 0 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 2,
+        terminator: IrTerm::RetVoid,
+    }];
+    let types = [IrType::Ref, IrType::I32, IrType::Ref, IrType::I32, IrType::Void];
+    let ir = IrFunction {
+        call_sites_ptr: sites.as_ptr(),
+        call_sites_len: sites.len(),
+        ..make_ir(&blocks, &insns, &types, 5, 3)
+    };
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    assert_eq!(prog.code.len(), 2, "expected fused Call + RetVoid: {:?}", prog.code);
+    assert!(matches!(
+        prog.code[0],
+        BcOp::Call {
+            dst: 4,
+            site: 0,
+            block: 0,
+            ii: 1,
+        }
+    ));
+    assert!(matches!(prog.code[1], BcOp::RetVoid));
+    let cf = &prog.call_fasts[0];
+    assert!(cf.has_array_arg());
+    assert!(!cf.has_add());
+    assert_eq!(cf.convert_to_tag(), 0);
+    assert_eq!(cf.recv, 2);
+    assert_eq!(cf.arg1, 0);
+    assert_eq!(cf.tail_dst, 1);
+
+    // Case 2: multi-use `r3` (returned after Call) must stay unfused `ArrayGetI32` + `Call`.
+    let blocks_multi = [IrBlock {
+        insns_start: 0,
+        insns_len: 2,
+        terminator: IrTerm::RetVal { reg: 3 },
+    }];
+    let ir_multi = IrFunction {
+        call_sites_ptr: sites.as_ptr(),
+        call_sites_len: sites.len(),
+        ..make_ir(&blocks_multi, &insns, &types, 5, 3)
+    };
+    let tails_multi = crate::fusion::plan_tails_slice(&blocks_multi, &insns, &types, true);
+    let prog_multi = Program::prepare(&ir_multi, &tails_multi).expect("valid flat program");
+    assert!(matches!(
+        prog_multi.code[0],
+        BcOp::ArrayGetI32 {
+            dst: 3,
+            arr: 0,
+            idx: 1,
+        }
+    ));
+    assert!(matches!(prog_multi.code[1], BcOp::Call { dst: 4, site: 0, .. }));
+    assert!(!prog_multi.call_fasts[0].has_array_arg());
+
+    // Case 3: `ArrayGet + Call + Add(acc, call_dst)` defers to Call+Add tail fusion.
+    let insns_add = [
+        IrInsn::ArrayGet {
+            dst: 3,
+            arr: 0,
+            idx: 1,
+            erased: 0,
+        },
+        IrInsn::Call { dst: 4, site: 0 },
+        IrInsn::Add { dst: 1, a: 1, b: 4 },
+    ];
+    let blocks_add = [IrBlock {
+        insns_start: 0,
+        insns_len: 3,
+        terminator: IrTerm::RetVal { reg: 1 },
+    }];
+    let types_add = [IrType::Ref, IrType::I32, IrType::Ref, IrType::I32, IrType::I32];
+    let ir_add = IrFunction {
+        call_sites_ptr: sites.as_ptr(),
+        call_sites_len: sites.len(),
+        ..make_ir(&blocks_add, &insns_add, &types_add, 5, 3)
+    };
+    let tails_add = crate::fusion::plan_tails_slice(&blocks_add, &insns_add, &types_add, true);
+    let prog_add = Program::prepare(&ir_add, &tails_add).expect("valid flat program");
+    assert!(matches!(prog_add.code[0], BcOp::ArrayGetI32 { dst: 3, arr: 0, idx: 1 }));
+    assert!(prog_add.call_fasts[0].has_add());
+    assert!(!prog_add.call_fasts[0].has_array_arg());
+}
+
+
