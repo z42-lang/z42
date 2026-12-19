@@ -364,7 +364,7 @@ fn make_void_action_module(fn_name: &str) -> Module {
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     });
     let mut func_index = rustc_hash::FxHashMap::default();
     func_index.insert(fn_name.to_string(), 0);

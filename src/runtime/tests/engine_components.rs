@@ -197,7 +197,7 @@ fn dynamic_interpreter_preserves_native_pin_instructions() {
         ], terminator: Terminator::Ret { reg: Some(2) } }],
         is_static: true, visibility: 0, method_flags: 0, min_arg: 0, params_from: 0xFF,
         max_reg: 3, cold: None, reg_types: Box::new([]), block_index: Default::default(),
-        branch_targets: vec![], frame_meta: None,
+        branch_targets: vec![], frame_meta: std::sync::OnceLock::new(),
     })], Default::default());
     let program = load(ExecMode::Interp, native_loading()).unwrap();
     let ctx = verification_context(&program);

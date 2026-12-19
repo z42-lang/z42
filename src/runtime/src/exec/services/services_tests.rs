@@ -86,7 +86,7 @@ fn frame_array_object_and_codegen_services_round_trip_on_live_vm() {
         reg_types: Box::new([]),
         block_index: Default::default(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     });
     let mut module = Module::from_ir(ir::Module {
         name: "TestMod".to_string(),

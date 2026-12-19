@@ -1094,7 +1094,7 @@ fn iface_stub_fn(name: &str) -> crate::metadata::Function {
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 
@@ -1174,7 +1174,7 @@ fn stub_fn(name: &str, is_static: bool) -> crate::metadata::Function {
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 

@@ -231,7 +231,7 @@ impl DerefMut for Function {
         let definition = Arc::make_mut(&mut self.definition);
         definition.block_index.clear();
         definition.branch_targets.clear();
-        definition.frame_meta = None;
+        definition.frame_meta = std::sync::OnceLock::new();
         definition.max_reg = 0;
         definition
     }

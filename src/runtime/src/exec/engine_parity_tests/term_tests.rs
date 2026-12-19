@@ -39,7 +39,7 @@ fn function(blocks: Vec<BasicBlock>, max_reg: u32, cold: Option<Box<FunctionCold
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 

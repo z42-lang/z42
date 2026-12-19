@@ -109,7 +109,7 @@ fn script(provider: &str, symbol: &str) -> Module {
         ], terminator: Terminator::Ret { reg: Some(0) } }],
         is_static: true, visibility: 0, method_flags: 0, min_arg: 0, params_from: 0xff,
         max_reg: 1, cold: None, reg_types: Box::new([]), block_index: Default::default(),
-        branch_targets: vec![], frame_meta: None,
+        branch_targets: vec![], frame_meta: std::sync::OnceLock::new(),
     });
     Module::new(crate::zpkg::image::ModuleData { name: "Test".into(), string_pool: vec![],
         classes: vec![], func_index: [("Test.Main".into(), 0)].into_iter().collect() },

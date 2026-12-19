@@ -102,7 +102,7 @@ fn func(name: &str, params: usize, regs: &[IrType], blocks: Vec<BasicBlock>) -> 
         reg_types: regs.into(),
         block_index,
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 

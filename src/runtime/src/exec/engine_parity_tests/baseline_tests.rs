@@ -40,7 +40,7 @@ fn func(name: &str, param_count: usize, instructions: Vec<Instruction>, ret: Opt
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 
@@ -759,7 +759,7 @@ fn find_handler_skips_unresolved_try_end_in_baseline_engine() {
         reg_types: Box::new([]),
         block_index: Default::default(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     });
     f.prepare();
     let m = module("T", vec![f]);
@@ -789,7 +789,7 @@ fn wide_frame_unwind_drops_gc_roots_before_pool_reuse() {
         reg_types: Box::new([]),
         block_index: Default::default(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     });
     f.prepare();
     let m = module("T", vec![f]);
@@ -957,7 +957,7 @@ fn fused_array_get_i32_fast_and_cold_fallbacks_match_semantics() {
         ]),
         block_index: Default::default(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     });
     f.prepare();
     let m = module("T", vec![f]);

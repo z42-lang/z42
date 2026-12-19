@@ -36,7 +36,7 @@ fn build_module(name: &str, instructions: Vec<Instruction>, terminator: Terminat
         reg_types: Box::new([]),
         block_index: HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     });
     Module::new(z42_zpkg::image::ModuleData {
         name: name.to_string(),

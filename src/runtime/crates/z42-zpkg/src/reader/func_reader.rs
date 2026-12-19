@@ -133,7 +133,7 @@ pub(super) fn assemble_function(
         reg_types,
         block_index: HashMap::new(),
         branch_targets: body.branch_targets,
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     }
 }
 
