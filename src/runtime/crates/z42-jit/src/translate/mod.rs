@@ -752,6 +752,9 @@ pub(crate) fn translate_function(
             dom_int_consts: &dom_int_consts,
             block_int_consts: &mut block_int_consts,
             pending_br_cond: None,
+            pending_tagged_reg: None,
+            prev_tagged_reg: None,
+            next_field_obj: None,
             slice_len: slice.len(),
             local_i: 0,
             next_is_legacy_suspend: false,
@@ -763,6 +766,11 @@ pub(crate) fn translate_function(
             let next_instr = slice.get(local_i + 1);
             cx.local_i = local_i;
             cx.pending_br_cond = None;
+            cx.prev_tagged_reg = cx.pending_tagged_reg.take();
+            cx.next_field_obj = match next_instr {
+                Some(IrInsn::FieldGet { obj, .. } | IrInsn::FieldSet { obj, .. }) => Some(*obj),
+                _ => None,
+            };
             cx.next_is_legacy_suspend = is_legacy_suspend_follower(next_instr, aux_sites);
             if !instr_uses_int_cache(reg_types, instr) {
                 cx.cache.flush(cx.builder, cx.regs_base);

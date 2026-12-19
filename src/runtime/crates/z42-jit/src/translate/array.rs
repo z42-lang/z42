@@ -2,6 +2,7 @@
 
 use super::ctx::TxCtx;
 use super::*;
+use cranelift_codegen::ir::BlockArg;
 use z42_abi::ir::{IrAuxSite, IrInsn, IrType};
 use z42_abi::layout::PackedArrayMode;
 
@@ -493,13 +494,37 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 .band_imm_s(raw, !(self.layout.ref_word_kind_mask as i64));
             let dst_addr = reg_addr(self.builder, self.regs_base, dst);
             store_tagged(self.builder, dst_addr, tag_i8, payload);
-            self.builder.ins().jump(done_blk, &[]);
+            let forward_ref = self.next_field_obj == Some(dst);
+            if forward_ref {
+                self.builder.append_block_param(done_blk, types::I8);
+                self.builder.append_block_param(done_blk, types::I64);
+                self.builder.ins().jump(
+                    done_blk,
+                    &[BlockArg::Value(tag_i8), BlockArg::Value(payload)],
+                );
+            } else {
+                self.builder.ins().jump(done_blk, &[]);
+            }
 
             self.builder.switch_to_block(helper_blk);
             self.spill_promoted_int(idx, idx_v);
             self.array_get_helper(dst, arr, idx, erased_arg);
-            self.builder.ins().jump(done_blk, &[]);
+            if forward_ref {
+                let h_addr = reg_addr(self.builder, self.regs_base, dst);
+                let h_tag = load_tag(self.builder, h_addr);
+                let h_pay = load_payload_i64(self.builder, h_addr);
+                self.builder.ins().jump(
+                    done_blk,
+                    &[BlockArg::Value(h_tag), BlockArg::Value(h_pay)],
+                );
+            } else {
+                self.builder.ins().jump(done_blk, &[]);
+            }
             self.builder.switch_to_block(done_blk);
+            if forward_ref {
+                let params = self.builder.block_params(done_blk);
+                self.pending_tagged_reg = Some((dst, params[0], params[1]));
+            }
             return;
         }
 
@@ -517,11 +542,21 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let stride = self.builder.ins().band_imm_s(info, 0xFF);
         let [helper_blk, load_blk, ref_only_blk, store_ref_blk, mixed_blk, mixed_ref_blk, store_mixed_ref_blk, marker_blk, zero_blk, prim_blk, val_blk, done_blk] =
             std::array::from_fn(|_| self.builder.create_block());
-        self.builder.set_cold_block(helper_blk);
+        // Keep `helper_blk` un-marked (`self.check(status)` creates non-cold blocks that
+        // fragment hot loop layout when `helper_blk` is marked cold), and mark the entire
+        // `ArrayMode::Mixed` sub-graph cold consistently.
         self.builder.set_cold_block(mixed_blk);
         self.builder.set_cold_block(mixed_ref_blk);
         self.builder.set_cold_block(store_mixed_ref_blk);
         self.builder.set_cold_block(marker_blk);
+        self.builder.set_cold_block(zero_blk);
+        self.builder.set_cold_block(prim_blk);
+        self.builder.set_cold_block(val_blk);
+        let forward_ref = self.next_field_obj == Some(dst);
+        if forward_ref {
+            self.builder.append_block_param(done_blk, types::I8);
+            self.builder.append_block_param(done_blk, types::I64);
+        }
         let null_tag = self.builder.ins().iconst(types::I8, 5);
         // `jit_refs` returns `len == 0` whenever `stride == 0`, so `idx_v >=u len`
         // handles both non-fast arrays and out-of-bounds indices in one branch.
@@ -574,7 +609,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .band_imm_s(ref_raw, !(self.layout.ref_word_kind_mask as i64));
         let ref_dst_addr = reg_addr(self.builder, self.regs_base, dst);
         store_tagged(self.builder, ref_dst_addr, ref_tag_i8, ref_payload);
-        self.builder.ins().jump(done_blk, &[]);
+        if forward_ref {
+            self.builder.ins().jump(
+                done_blk,
+                &[BlockArg::Value(ref_tag_i8), BlockArg::Value(ref_payload)],
+            );
+        } else {
+            self.builder.ins().jump(done_blk, &[]);
+        }
 
         // Cold path: ArrayMode::Mixed (stride == 16).
         self.builder.switch_to_block(mixed_blk);
@@ -618,7 +660,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .band_imm_s(raw, !(self.layout.ref_word_kind_mask as i64));
         let mixed_ref_dst_addr = reg_addr(self.builder, self.regs_base, dst);
         store_tagged(self.builder, mixed_ref_dst_addr, tag_i8, payload);
-        self.builder.ins().jump(done_blk, &[]);
+        if forward_ref {
+            self.builder.ins().jump(
+                done_blk,
+                &[BlockArg::Value(tag_i8), BlockArg::Value(payload)],
+            );
+        } else {
+            self.builder.ins().jump(done_blk, &[]);
+        }
 
         self.builder.switch_to_block(marker_blk);
         let mixed_dst_addr = reg_addr(self.builder, self.regs_base, dst);
@@ -640,7 +689,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .load(types::I8, MemFlagsData::trusted(), ztag_addr, 0);
         let zero_payload = self.builder.ins().iconst(types::I64, 0);
         store_tagged(self.builder, mixed_dst_addr, ztag, zero_payload);
-        self.builder.ins().jump(done_blk, &[]);
+        if forward_ref {
+            self.builder.ins().jump(
+                done_blk,
+                &[BlockArg::Value(ztag), BlockArg::Value(zero_payload)],
+            );
+        } else {
+            self.builder.ins().jump(done_blk, &[]);
+        }
         self.builder.switch_to_block(prim_blk);
         let null_flag = self
             .builder
@@ -648,11 +704,19 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .band_imm_u(raw, self.layout.tparam_null_flag as i64);
         let is_null = self.builder.ins().icmp_imm_u(IntCC::NotEqual, null_flag, 0);
         let null_blk = self.builder.create_block();
+        self.builder.set_cold_block(null_blk);
         self.builder.ins().brif(is_null, null_blk, &[], val_blk, &[]);
         self.builder.switch_to_block(null_blk);
         let zp = self.builder.ins().iconst(types::I64, 0);
         store_tagged(self.builder, mixed_dst_addr, null_tag, zp);
-        self.builder.ins().jump(done_blk, &[]);
+        if forward_ref {
+            self.builder.ins().jump(
+                done_blk,
+                &[BlockArg::Value(null_tag), BlockArg::Value(zp)],
+            );
+        } else {
+            self.builder.ins().jump(done_blk, &[]);
+        }
         self.builder.switch_to_block(val_blk);
         let k = self.builder.ins().ushr_imm_s(raw, 4);
         let k = self.builder.ins().band_imm_u(k, 0xF);
@@ -666,12 +730,33 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .ins()
             .load(types::I64, MemFlagsData::trusted(), elem_addr, 8);
         store_tagged(self.builder, mixed_dst_addr, ptag, bits);
-        self.builder.ins().jump(done_blk, &[]);
+        if forward_ref {
+            self.builder.ins().jump(
+                done_blk,
+                &[BlockArg::Value(ptag), BlockArg::Value(bits)],
+            );
+        } else {
+            self.builder.ins().jump(done_blk, &[]);
+        }
 
         self.builder.switch_to_block(helper_blk);
         self.spill_promoted_int(idx, idx_v);
         self.array_get_helper(dst, arr, idx, erased_arg);
-        self.builder.ins().jump(done_blk, &[]);
+        if forward_ref {
+            let h_addr = reg_addr(self.builder, self.regs_base, dst);
+            let h_tag = load_tag(self.builder, h_addr);
+            let h_pay = load_payload_i64(self.builder, h_addr);
+            self.builder.ins().jump(
+                done_blk,
+                &[BlockArg::Value(h_tag), BlockArg::Value(h_pay)],
+            );
+        } else {
+            self.builder.ins().jump(done_blk, &[]);
+        }
         self.builder.switch_to_block(done_blk);
+        if forward_ref {
+            let params = self.builder.block_params(done_blk);
+            self.pending_tagged_reg = Some((dst, params[0], params[1]));
+        }
     }
 }
