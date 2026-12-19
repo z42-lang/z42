@@ -1,97 +1,150 @@
 namespace Std.Net.Http;
 
+using Std.Collections;
 using Std.Encoding;
 using Std.IO;
-using Std.Threading;
 using Std.Net.Sockets;
+using Std.Threading;
 
-/// 异步并发 HTTP/1.1 服务端（基于非阻塞 `TcpListener` + `Task.Scope` + `Semaphore`）。
+/// 跟踪一条活跃服务端连接的空闲/在途状态，使 `Stop()` / `Shutdown()` 可立即唤醒空闲 keep-alive 连接而不截断在途请求。
+internal class _ActiveHttpConn {
+    internal IDisposable Peer;
+    internal bool IsIdle;
+    internal bool Closed;
+
+    internal _ActiveHttpConn(IDisposable peer) {
+        this.Peer = peer;
+        this.IsIdle = false;
+        this.Closed = false;
+    }
+}
+
+/// 异步并发 HTTP/1.1 + HTTPS 服务端（结构化并发 `Task.Scope` + `Semaphore`）。
+///
+/// 基于非阻塞 `TcpListener` / `TlsListener`，支持服务端 HTTP/1.1 keep-alive 复用、请求头/体大小保护（431 / 413）、
+/// 流式请求体与流式响应体、WebSocket 升级（`ctx.AcceptWebSocket`）及优雅关停（`Shutdown`）。
 public class HttpServer : IDisposable {
-    private TcpListener _listener;
-    private bool        _stopped;
-    private int         _localPort;
-    private string      _bindHost;
+    private TcpListener? _listener;
+    private TlsListener? _tlsListener;
+    private bool _stopped;
+    private int _localPort;
+    private string _bindHost;
+    private bool _keepAlive;
+    private int _idleTimeoutMs;
+    private int _maxHeaderBytes;
+    private int _maxBodyBytes;
+    private bool _streamRequestBodies;
+    private Mutex<List<_ActiveHttpConn>> _conns;
 
-    /// 构造未绑定状态；先 `Bind(host, port)` 再调用 `HandleNext` 或 `Serve`。
+    /// 构造未绑定状态；先调用 `Bind` 或 `BindTls*`，再调用 `HandleNext` 或 `Serve`。
     public HttpServer() {
-        this._listener  = null;
-        this._stopped   = false;
+        this._listener = null;
+        this._tlsListener = null;
+        this._stopped = false;
         this._localPort = 0;
-        this._bindHost  = "";
+        this._bindHost = "";
+        this._keepAlive = true;
+        this._idleTimeoutMs = 30000;
+        this._maxHeaderBytes = 65536;
+        this._maxBodyBytes = 67108864;
+        this._streamRequestBodies = false;
+        this._conns = new Mutex<List<_ActiveHttpConn>>(new List<_ActiveHttpConn>());
     }
 
-    /// 绑定到 `host:port`（port 0 由 OS 分配临时端口）；事后用 `LocalPort()` 查询。
+    /// 绑定明文 HTTP 到 `host:port`（`port = 0` 由 OS 分配临时端口）。
     public void Bind(string host, int port) {
-        if (this._stopped) {
-            throw new SocketClosedException();
-        }
-        if (this._listener != null) {
-            throw new InvalidOperationException("HttpServer already bound");
-        }
+        this._ensureCanBind();
         var lis = new TcpListener();
         lis.Bind(host, port);
-        this._listener  = lis;
+        this._listener = lis;
         this._localPort = lis.LocalPort();
-        this._bindHost  = host;
+        this._bindHost = host;
     }
 
-    /// 本地绑定端口（需先 Bind）。
+    /// 绑定 HTTPS 到 `host:port`（PEM 格式服务端证书链与私钥）。
+    public void BindTls(string host, int port, string certPem, string keyPem) {
+        this._ensureCanBind();
+        var lis = TlsListener.CreateFromPem(host, port, certPem, keyPem);
+        this._tlsListener = lis;
+        this._localPort = lis.LocalPort();
+        this._bindHost = host;
+    }
+
+    /// 绑定 HTTPS 到 `host:port`（DER 格式服务端证书与私钥）。
+    public void BindTlsDer(string host, int port, byte[] certDer, byte[] keyDer) {
+        this._ensureCanBind();
+        var lis = TlsListener.CreateFromDer(host, port, certDer, keyDer);
+        this._tlsListener = lis;
+        this._localPort = lis.LocalPort();
+        this._bindHost = host;
+    }
+
+    /// 设置服务端 TLS 握手超时（毫秒）；需在 `BindTls*` 后调用。
+    public void SetHandshakeTimeout(int millis) {
+        var tls = this._tlsListener;
+        if (tls != null) {
+            tls.SetHandshakeTimeout(millis);
+            return;
+        }
+        throw new InvalidOperationException("HttpServer is not bound with TLS");
+    }
+
+    /// 启用或禁用 `Serve` 模式下的服务端 HTTP/1.1 keep-alive 连接复用（默认开启）。
+    public void SetKeepAlive(bool enable) { this._keepAlive = enable; }
+
+    /// 是否启用服务端 keep-alive。
+    public bool GetKeepAlive() { return this._keepAlive; }
+
+    /// 设置 keep-alive 连接等待下一条请求的空闲超时（毫秒，默认 `30000`）。
+    public void SetIdleTimeout(int millis) { this._idleTimeoutMs = millis; }
+
+    /// 设置单次请求头最大字节数（默认 `65536`；超限返回 `431 Request Header Fields Too Large`）。
+    public void SetMaxHeaderBytes(int maxBytes) { this._maxHeaderBytes = maxBytes; }
+
+    /// 设置单次请求体最大字节数（默认 `67108864`；超限返回 `413 Payload Too Large`）。
+    public void SetMaxBodyBytes(int maxBytes) { this._maxBodyBytes = maxBytes; }
+
+    /// 设置是否默认以流式模式暴露 `ctx.Request.BodyStream`（不预先整包缓冲到内存）。
+    public void SetStreamRequestBodies(bool enable) { this._streamRequestBodies = enable; }
+
+    /// 本地绑定端口（需先 `Bind` 或 `BindTls*`）。
     public int LocalPort() {
-        if (this._listener == null) {
+        if (this._listener == null && this._tlsListener == null) {
             throw new InvalidOperationException("HttpServer not bound");
         }
         return this._localPort;
     }
 
     /// 绑定主机。
-    public string BindHost() {
-        return this._bindHost;
-    }
+    public string BindHost() { return this._bindHost; }
 
-    /// 异步只处理一个请求：等待客户端连接，分发给 handler，发完响应并关连接后返回。
+    /// 异步只处理单条连接上的一个请求：等待客户端连接、分发给 handler、发完响应并关闭连接后返回。
     public void HandleNext(Action<HttpServerContext> handler) {
-        if (this._listener == null) {
-            throw new InvalidOperationException("HttpServer not bound");
+        this._ensureBoundAndRunning();
+        var tlsLis = this._tlsListener;
+        if (tlsLis != null) {
+            TlsClient tlsPeer = tlsLis.AcceptTlsClient();
+            if (this._stopped) {
+                try { tlsPeer.Dispose(); } catch (Exception e) { }
+                throw new SocketClosedException();
+            }
+            this._handleSingleConnection(tlsPeer, null, tlsPeer, tlsPeer.GetStream(), handler, false);
+            return;
         }
-        if (this._stopped) {
-            throw new SocketClosedException();
+        var tcpLis = this._listener;
+        if (tcpLis != null) {
+            TcpClient peer = tcpLis.AcceptTcpClient();
+            if (this._stopped) {
+                try { peer.Dispose(); } catch (Exception e) { }
+                throw new SocketClosedException();
+            }
+            this._handleSingleConnection(peer, peer, null, peer.GetStream(), handler, false);
+            return;
         }
-        TcpClient peer = this._listener.AcceptTcpClient();
-        // Stop() 可能与这次 accept 并发：accept 在置位前刚好收下一个真实连接，此时丢弃并退出。
-        if (this._stopped) {
-            try { peer.Dispose(); } catch (Exception e) { }
-            throw new SocketClosedException();
-        }
-        using (peer) {
-            NetworkStream stream = peer.GetStream();
-            this._dispatchOne(stream, handler);
-        }
+        throw new InvalidOperationException("HttpServer not bound");
     }
 
-    private void _dispatchOne(NetworkStream stream, Action<HttpServerContext> handler) {
-        HttpServerContext ctx = null;
-        bool parsed = false;
-        try {
-            var req = _HttpRequestParser.ReadRequest(stream);
-            parsed = true;
-            ctx = new HttpServerContext(req, stream);
-            handler(ctx);
-            if (!ctx.ResponseSent) {
-                this._tryEmitErrorResponse(stream, 500, "Internal Server Error",
-                    "Handler did not call ctx.Send*");
-            }
-        } catch (Exception e) {
-            if (!parsed) {
-                this._tryEmitErrorResponse(stream, 400, "Bad Request",
-                    "Malformed request: " + e.Message);
-            } else if (ctx != null && !ctx.ResponseSent) {
-                this._tryEmitErrorResponse(stream, 500, "Internal Server Error",
-                    "Handler threw: " + e.Message);
-            }
-        }
-    }
-
-    /// 异步并发 accept 循环（默认并发上限 1024），持续处理连接直到 `Stop()` 或取消。
+    /// 异步并发 accept 循环（默认并发上限 1024），持续处理连接直到 `Stop()` / `Shutdown()` 或取消。
     public void Serve(Action<HttpServerContext> handler) {
         this.Serve(handler, 1024);
     }
@@ -100,38 +153,45 @@ public class HttpServer : IDisposable {
     public void Serve(Action<HttpServerContext> handler, int maxConcurrency) {
         if (maxConcurrency < 1) {
             throw new ArgumentException(
-                "HttpServer.Serve: maxConcurrency must be ≥ 1, got " + maxConcurrency.ToString());
+                "HttpServer.Serve: maxConcurrency must be >= 1, got " + maxConcurrency.ToString());
         }
         var gate = new Semaphore(maxConcurrency);
         using var scope = Task.Scope();
         while (!this._stopped) {
-            if (this._listener == null) {
+            var tlsLis = this._tlsListener;
+            var tcpLis = this._listener;
+            if (tlsLis == null && tcpLis == null) {
                 return;
             }
             gate.Wait();
-            TcpClient peer = null;
+            TcpClient? rawPeer = null;
             try {
-                peer = this._listener.AcceptTcpClient();
+                if (tlsLis != null) {
+                    rawPeer = tlsLis.AcceptRawTcpClient();
+                } else if (tcpLis != null) {
+                    rawPeer = tcpLis.AcceptTcpClient();
+                }
             } catch (SocketClosedException e) {
                 gate.Release();
                 return;
             } catch (Exception e) {
                 gate.Release();
-                if (this._stopped || Cancellation.IsRequested) {
-                    return;
-                }
-                ConsoleError.WriteLine("HttpServer.Serve: accept error: " + e.Message);
+                if (this._stopped || Cancellation.IsRequested) { return; }
                 continue;
+            }
+            if (rawPeer == null) {
+                gate.Release();
+                return;
             }
             if (this._stopped) {
                 gate.Release();
-                try { peer.Dispose(); } catch (Exception e) { }
+                try { rawPeer.Dispose(); } catch (Exception e) { }
                 return;
             }
-            TcpClient workerPeer = peer;
+            TcpClient accepted = rawPeer;
             scope.Spawn(() => {
                 try {
-                    this._workerHandle(workerPeer, handler);
+                    this._workerServePeer(accepted, tlsLis, handler);
                 } finally {
                     gate.Release();
                 }
@@ -139,36 +199,245 @@ public class HttpServer : IDisposable {
         }
     }
 
-    /// 通知 serve 循环退出并关掉 listener；幂等。
+    /// 停止接受新连接并立即关闭所有空闲 keep-alive 连接，在途请求完成后 `Serve` 自动退出；幂等。
     public void Stop() {
         if (this._stopped) return;
         this._stopped = true;
-        if (this._listener != null) {
-            TcpListener lst = this._listener;
-            lst.Stop();
+        var tls = this._tlsListener;
+        if (tls != null) {
+            this._tlsListener = null;
+            tls.Stop();
+        }
+        var lst = this._listener;
+        if (lst != null) {
             this._listener = null;
+            lst.Stop();
+        }
+        this._closeConnections(true);
+    }
+
+    /// 优雅关停：停止接受新连接、立即关闭空闲 keep-alive 连接，并在最多等待 `drainTimeoutMs` 毫秒在途请求排干后强制关闭残余连接。
+    public void Shutdown(int drainTimeoutMs) {
+        this.Stop();
+        long deadline = drainTimeoutMs > 0 ? (Clock.MonoNanos() / 1000000L) + (long)drainTimeoutMs : 0L;
+        while (this._activeCount() > 0) {
+            if (drainTimeoutMs <= 0 || (Clock.MonoNanos() / 1000000L) >= deadline) {
+                this._closeConnections(false);
+                return;
+            }
+            Task.Delay(5);
         }
     }
 
-    /// `Stop()` 的别名；释放 listener。
+    /// `Stop()` 的别名；释放监听器。
     public void Dispose() {
         this.Stop();
     }
 
-    // ── Internal helpers ─────────────────────────────────────────────────
-
-    private void _workerHandle(TcpClient workerPeer, Action<HttpServerContext> handler) {
-        using (workerPeer) {
+    private void _workerServePeer(TcpClient rawPeer, TlsListener? tlsLis, Action<HttpServerContext> handler) {
+        if (tlsLis != null) {
+            TlsClient tls = null;
             try {
-                NetworkStream stream = workerPeer.GetStream();
-                this._dispatchOne(stream, handler);
+                tls = tlsLis.UpgradeAcceptedTcpClient(rawPeer);
             } catch (Exception e) {
-                // 单连接错误不外溢，避免取消整个服务 scope。
+                return;
+            }
+            this._handleSingleConnection(tls, null, tls, tls.GetStream(), handler, this._keepAlive);
+            return;
+        }
+        this._handleSingleConnection(rawPeer, rawPeer, null, rawPeer.GetStream(), handler, this._keepAlive);
+    }
+
+    private void _handleSingleConnection(
+            IDisposable owner,
+            TcpClient? tcp,
+            TlsClient? tls,
+            Stream stream,
+            Action<HttpServerContext> handler,
+            bool allowKeepAlive) {
+        if (tcp != null) {
+            try { tcp.SetNoDelay(true); } catch (Exception e0) { }
+        }
+        var tracker = new _ActiveHttpConn(owner);
+        this._registerConn(tracker);
+        bool ownershipTransferred = false;
+        try {
+            var lr = new _ReqLineReader(stream);
+            int requestsHandled = 0;
+            while (true) {
+                bool isSubsequent = requestsHandled > 0;
+                if (isSubsequent) {
+                    if (!this._enterIdleOrStop(tracker, tcp, tls)) { break; }
+                }
+                var ctx = this._readAndDispatchOne(
+                    owner, tcp, tls, stream, lr, tracker, handler,
+                    allowKeepAlive && !this._stopped, isSubsequent);
+                if (ctx != null) {
+                    requestsHandled = requestsHandled + 1;
+                    if (ctx.OwnershipTransferred) {
+                        ownershipTransferred = true;
+                        break;
+                    }
+                    if (!allowKeepAlive || this._stopped || ctx.ShouldCloseConnection || !HttpServer._bodyConsumed(ctx.Request)) {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+        } catch (Exception e) {
+        } finally {
+            this._unregisterConn(tracker);
+            if (!ownershipTransferred) {
+                try { owner.Dispose(); } catch (Exception e2) { }
             }
         }
     }
 
-    private void _tryEmitErrorResponse(NetworkStream stream, int code, string reason, string body) {
+    private HttpServerContext? _readAndDispatchOne(
+            IDisposable owner,
+            TcpClient? tcp,
+            TlsClient? tls,
+            Stream stream,
+            _ReqLineReader lr,
+            _ActiveHttpConn tracker,
+            Action<HttpServerContext> handler,
+            bool keepAliveDefault,
+            bool allowCleanEof) {
+        HttpServerContext? ctx = null;
+        bool parsed = false;
+        try {
+            HttpRequest? req = _HttpRequestParser.ReadRequestWithLimits(
+                stream, lr, this._maxHeaderBytes, this._maxBodyBytes, allowCleanEof, this._streamRequestBodies);
+            this._markBusy(tracker, tcp, tls, allowCleanEof);
+            if (req == null) {
+                return null;
+            }
+            parsed = true;
+            ctx = new HttpServerContext(req, stream);
+            ctx.ConfigureServerState(owner, lr, keepAliveDefault && !this._stopped);
+            handler(ctx);
+            if (!ctx.ResponseSent) {
+                this._tryEmitErrorResponse(stream, 500, "Internal Server Error", "Handler did not call ctx.Send*");
+                ctx.ShouldCloseConnection = true;
+            }
+            return ctx;
+        } catch (_HttpLimitException le) {
+            this._tryEmitErrorResponse(stream, le.StatusCode, le.ReasonPhrase, le.Message);
+            return null;
+        } catch (Exception e) {
+            if (!parsed) {
+                if (!this._stopped && !allowCleanEof) {
+                    this._tryEmitErrorResponse(stream, 400, "Bad Request", "Malformed request: " + e.Message);
+                }
+            } else if (ctx != null && !ctx.ResponseSent) {
+                this._tryEmitErrorResponse(stream, 500, "Internal Server Error", "Handler threw: " + e.Message);
+            }
+            return null;
+        }
+    }
+
+    private static bool _bodyConsumed(HttpRequest req) {
+        if (req.BodyStream == null) return true;
+        if (req.BodyStream is _HttpServerBodyStream) {
+            _HttpServerBodyStream sbs = (_HttpServerBodyStream)req.BodyStream;
+            return sbs.IsFullyConsumed();
+        }
+        return false;
+    }
+
+    private bool _enterIdleOrStop(_ActiveHttpConn tracker, TcpClient? tcp, TlsClient? tls) {
+        bool ok = this._conns.Read((List<_ActiveHttpConn> list) => {
+            if (this._stopped || tracker.Closed) { return false; }
+            tracker.IsIdle = true;
+            return true;
+        });
+        if (!ok) { return false; }
+        if (this._idleTimeoutMs > 0) {
+            if (tcp != null) { tcp.SetReadTimeout(this._idleTimeoutMs); }
+            if (tls != null) { tls.SetReadTimeout(this._idleTimeoutMs); }
+        }
+        return true;
+    }
+
+    private void _markBusy(_ActiveHttpConn tracker, TcpClient? tcp, TlsClient? tls, bool hadIdleTimeout) {
+        this._conns.Lock((List<_ActiveHttpConn> list) => {
+            tracker.IsIdle = false;
+            return list;
+        });
+        if (hadIdleTimeout && this._idleTimeoutMs > 0) {
+            try {
+                if (tcp != null) { tcp.SetReadTimeout(0); }
+                if (tls != null) { tls.SetReadTimeout(0); }
+            } catch (Exception e) { }
+        }
+    }
+
+    private void _registerConn(_ActiveHttpConn entry) {
+        this._conns.Lock((List<_ActiveHttpConn> list) => {
+            list.Add(entry);
+            return list;
+        });
+    }
+
+    private void _unregisterConn(_ActiveHttpConn entry) {
+        this._conns.Lock((List<_ActiveHttpConn> list) => {
+            int i = 0;
+            while (i < list.Count) {
+                if (Object.ReferenceEquals(list[i], entry)) {
+                    list.RemoveAt(i);
+                    break;
+                }
+                i = i + 1;
+            }
+            return list;
+        });
+    }
+
+    private int _activeCount() {
+        return this._conns.Read((List<_ActiveHttpConn> list) => list.Count);
+    }
+
+    private void _closeConnections(bool onlyIdle) {
+        List<IDisposable> toClose = this._conns.Read((List<_ActiveHttpConn> list) => {
+            var victims = new List<IDisposable>();
+            int i = 0;
+            while (i < list.Count) {
+                _ActiveHttpConn c = list[i];
+                if (!c.Closed && (!onlyIdle || c.IsIdle)) {
+                    c.Closed = true;
+                    victims.Add(c.Peer);
+                }
+                i = i + 1;
+            }
+            return victims;
+        });
+        int j = 0;
+        while (j < toClose.Count) {
+            try { toClose[j].Dispose(); } catch (Exception e) { }
+            j = j + 1;
+        }
+    }
+
+    private void _ensureCanBind() {
+        if (this._stopped) {
+            throw new SocketClosedException();
+        }
+        if (this._listener != null || this._tlsListener != null) {
+            throw new InvalidOperationException("HttpServer already bound");
+        }
+    }
+
+    private void _ensureBoundAndRunning() {
+        if (this._listener == null && this._tlsListener == null) {
+            throw new InvalidOperationException("HttpServer not bound");
+        }
+        if (this._stopped) {
+            throw new SocketClosedException();
+        }
+    }
+
+    private void _tryEmitErrorResponse(Stream stream, int code, string reason, string body) {
         try {
             byte[] bb = Utf8.GetBytes(body);
             string head = "HTTP/1.1 " + Int32.ToString(code) + " " + reason + "\r\n"
@@ -179,8 +448,8 @@ public class HttpServer : IDisposable {
             byte[] hb = Utf8.GetBytes(head);
             stream.Write(hb, 0, hb.Length);
             stream.Write(bb, 0, bb.Length);
+            stream.Flush();
         } catch (Exception e) {
-            // 连接可能已由客户端关闭 —— 吞掉。
         }
     }
 }

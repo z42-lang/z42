@@ -22,6 +22,7 @@ pub(crate) struct TlsSlot {
 pub(crate) struct TlsState {
     next_id: AtomicU64,
     slots: Mutex<HashMap<u64, Arc<TlsSlot>>>,
+    pub(crate) codecs: crate::codec::TlsCodecRegistry,
 }
 
 impl Default for TlsState {
@@ -29,6 +30,7 @@ impl Default for TlsState {
         Self {
             next_id: AtomicU64::new(1),
             slots: Mutex::new(HashMap::new()),
+            codecs: crate::codec::TlsCodecRegistry::default(),
         }
     }
 }
@@ -78,7 +80,7 @@ fn timeout(millis: i64) -> Option<Duration> {
     (millis > 0).then(|| Duration::from_millis(millis as u64))
 }
 
-fn client_config() -> sdk::Result<Arc<ClientConfig>> {
+pub(crate) fn default_client_config() -> sdk::Result<Arc<ClientConfig>> {
     static CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
     if let Some(config) = CONFIG.get() {
         return Ok(config.clone());
@@ -92,6 +94,10 @@ fn client_config() -> sdk::Result<Arc<ClientConfig>> {
         .with_root_certificates(roots)
         .with_no_client_auth();
     Ok(CONFIG.get_or_init(|| Arc::new(config)).clone())
+}
+
+fn client_config() -> sdk::Result<Arc<ClientConfig>> {
+    default_client_config()
 }
 
 fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, i32> {

@@ -14,8 +14,6 @@ public class NetworkStream : Stream {
         this._closed = false;
     }
 
-    // ── Capability overrides ─────────────────────────────────────────────
-
     /// 始终可读（关闭后为 false）。
     override bool CanRead() {
         return !this._closed;
@@ -31,13 +29,11 @@ public class NetworkStream : Stream {
         return false;
     }
 
-    // ── Core I/O ─────────────────────────────────────────────────────────
-
     /// 异步非阻塞部分读：返回读到的字节数，0 表示对端关闭；socket 错误包成 `IOException`。
     public override int Read(byte[] buffer, int offset, int count) {
         this.EnsureOpen();
+        NetworkStream.ValidateBufferArgs(buffer, offset, count);
         if (count == 0) return 0;
-        // socket 失败以 IOException 抛出，InnerException 为原 SocketException。
         try {
             while (true) {
                 Cancellation.ThrowIfRequested();
@@ -61,6 +57,7 @@ public class NetworkStream : Stream {
     /// 异步非阻塞写，全部字节写出后返回。
     public override void Write(byte[] buffer, int offset, int count) {
         this.EnsureOpen();
+        NetworkStream.ValidateBufferArgs(buffer, offset, count);
         if (count == 0) return;
         int written = 0;
         try {
@@ -87,23 +84,24 @@ public class NetworkStream : Stream {
         }
     }
 
-    // ── Lifecycle ────────────────────────────────────────────────────────
-
     /// 标记本流已关闭；幂等。底层 fd 由 `TcpClient.Dispose()` 释放。
     override void Close() {
-        // 幂等；之后 Read/Write 经 EnsureOpen 抛 SocketClosedException。
         this._closed = true;
     }
 
-    // ── Internal accessor for owning TcpClient ───────────────────────────
-
-    // 供 `TcpClient.Dispose` 调用：即使用户仍持有缓存引用，也能翻转流的 _closed 位。
-    /// 翻转 _closed 位使本流失效；幂等，底层 fd 由 TcpClient.Dispose 释放。
+    /// 翻转 `_closed` 位使本流失效；幂等，底层 fd 由 `TcpClient.Dispose` 释放。
     public void MarkClosed() {
         this._closed = true;
     }
 
-    // ── Internals ────────────────────────────────────────────────────────
+    private static void ValidateBufferArgs(byte[] buffer, int offset, int count) {
+        if (buffer == null) {
+            throw new ArgumentNullException("buffer");
+        }
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) {
+            throw new ArgumentOutOfRangeException("Specified argument was out of the range of valid values.");
+        }
+    }
 
     private void EnsureOpen() {
         if (this._closed) {
