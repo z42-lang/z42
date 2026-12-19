@@ -2,15 +2,23 @@ namespace Std.Net.Sockets;
 
 using Std.Threading;
 
-/// 异步 DNS 查询（基于弹性阻塞池的 getaddrinfo）。
+/// 异步 DNS 查询（IP 字面量零开销直返，主机名经弹性阻塞池卸载 `getaddrinfo`）。
 public static class Dns {
-    /// 异步把主机名解析为 IPAddress 数组。
+    /// 异步把主机名解析为 `IPAddress` 数组。
     ///
-    /// 解析失败抛 `SocketException`。数字字面量（如 "127.0.0.1" / "::1"）原样返回，
-    /// 不走网络。
+    /// 数字字面量（如 `"127.0.0.1"` / `"::1"`）在托管侧直接解析返回，不进阻塞池；
+    /// 域名解析失败抛 `SocketException`。
     public static IPAddress[] GetHostAddresses(string host) {
+        if (host == null) {
+            throw new ArgumentNullException("host");
+        }
         Cancellation.ThrowIfRequested();
-        // 解析失败 → SocketException(HostNotFound)，由 VM 抛出。
+        IPAddress? literal = IPAddress.TryParse(host);
+        if (literal != null) {
+            IPAddress[] single = new IPAddress[1];
+            single[0] = literal;
+            return single;
+        }
         string[] strs = Task.Blocking(() => DnsNative.Resolve(host));
         IPAddress[] result = new IPAddress[strs.Length];
         int i = 0;

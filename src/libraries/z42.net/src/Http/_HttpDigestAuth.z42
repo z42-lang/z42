@@ -1,0 +1,232 @@
+namespace Std.Net.Http;
+
+using Std.Crypto;
+using Std.Encoding;
+
+/// RFC 7616 / RFC 2617 HTTP Digest 认证挑战解析与响应头构造辅助类（内部）。
+internal static class _HttpDigestAuth {
+    internal static string? ExtractChallenge(string? header) {
+        if (header == null) { return null; }
+        string lower = header.ToLower();
+        int idx = _HttpDigestAuth._indexOfStr(lower, "digest", 0);
+        if (idx < 0) { return null; }
+        if (idx > 0) {
+            char prev = header.CharAt(idx - 1);
+            if (prev != ' ' && prev != '\t' && prev != ',') { return null; }
+        }
+        int p = idx + 6;
+        while (p < header.Length && (header.CharAt(p) == ' ' || header.CharAt(p) == '\t')) {
+            p = p + 1;
+        }
+        if (p >= header.Length) { return ""; }
+        return header.Substring(p, header.Length - p);
+    }
+
+    internal static bool IsChallengeStale(string challengeParams) {
+        object[] parsed = _HttpDigestAuth._parseParams(challengeParams);
+        string[] names = (string[])parsed[0];
+        string[] values = (string[])parsed[1];
+        string stale = _HttpDigestAuth._paramGet(names, values, "stale").ToLower();
+        return stale == "true";
+    }
+
+    internal static string BuildAuthHeader(
+            string challengeParams,
+            string method,
+            string uri,
+            string user,
+            string password,
+            byte[]? body) {
+        object[] parsed = _HttpDigestAuth._parseParams(challengeParams);
+        string[] names = (string[])parsed[0];
+        string[] values = (string[])parsed[1];
+
+        string realm = _HttpDigestAuth._paramGet(names, values, "realm");
+        string nonce = _HttpDigestAuth._paramGet(names, values, "nonce");
+        string opaque = _HttpDigestAuth._paramGet(names, values, "opaque");
+        string qop = _HttpDigestAuth._paramGet(names, values, "qop");
+        string rawAlgo = _HttpDigestAuth._paramGet(names, values, "algorithm");
+        string algo = rawAlgo.ToLower();
+        if (algo.Length == 0) { algo = "md5"; }
+        if (algo != "md5" && algo != "sha-256") {
+            throw new HttpProtocolException(
+                "unsupported Digest algorithm '" + algo + "' (supports MD5 + SHA-256 only)");
+        }
+        string qopSelected = _HttpDigestAuth._selectQop(qop);
+        string ha1 = _HttpDigestAuth._hashHex(algo, user + ":" + realm + ":" + password);
+        string ha2 = _HttpDigestAuth._computeHa2(algo, qopSelected, method, uri, body);
+        string cnonce = Hex.Encode(SecureRandom.GetBytes(16));
+        string nc = "00000001";
+        string response = qop.Length > 0
+            ? _HttpDigestAuth._hashHex(algo, ha1 + ":" + nonce + ":" + nc + ":" + cnonce + ":" + qopSelected + ":" + ha2)
+            : _HttpDigestAuth._hashHex(algo, ha1 + ":" + nonce + ":" + ha2);
+        return _HttpDigestAuth._formatHeader(user, realm, nonce, uri, response, algo, rawAlgo, qop, qopSelected, nc, cnonce, opaque);
+    }
+
+    private static string _selectQop(string qop) {
+        if (qop.Length == 0) { return "auth"; }
+        bool hasAuth = false;
+        bool hasAuthInt = false;
+        int p = 0;
+        while (p < qop.Length) {
+            int start = p;
+            while (p < qop.Length && qop.CharAt(p) != ',') { p = p + 1; }
+            string token = _HttpDigestAuth._trimSpaces(qop.Substring(start, p - start)).ToLower();
+            if (token == "auth") hasAuth = true;
+            if (token == "auth-int") hasAuthInt = true;
+            if (p < qop.Length) p = p + 1;
+        }
+        if (!hasAuth && !hasAuthInt) {
+            throw new HttpProtocolException("unrecognised Digest qop '" + qop + "'");
+        }
+        return hasAuth ? "auth" : "auth-int";
+    }
+
+    private static string _computeHa2(string algo, string qopSelected, string method, string uri, byte[]? body) {
+        if (qopSelected == "auth-int") {
+            byte[] bodyBytes = body == null ? new byte[0] : body;
+            string bodyHash = algo == "sha-256"
+                ? Hex.Encode(Sha256.Hash(bodyBytes))
+                : Hex.Encode(Md5.Hash(bodyBytes));
+            return _HttpDigestAuth._hashHex(algo, method + ":" + uri + ":" + bodyHash);
+        }
+        return _HttpDigestAuth._hashHex(algo, method + ":" + uri);
+    }
+
+    private static string _formatHeader(
+            string user, string realm, string nonce, string uri, string response,
+            string algo, string rawAlgo, string qop, string qopSelected,
+            string nc, string cnonce, string opaque) {
+        string h = "Digest username=\"" + user + "\""
+                 + ", realm=\"" + realm + "\""
+                 + ", nonce=\"" + nonce + "\""
+                 + ", uri=\"" + uri + "\""
+                 + ", response=\"" + response + "\"";
+        if (algo == "sha-256") {
+            h = h + ", algorithm=SHA-256";
+        } else if (algo == "md5" && rawAlgo.Length > 0) {
+            h = h + ", algorithm=MD5";
+        }
+        if (qop.Length > 0) {
+            h = h + ", qop=" + qopSelected + ", nc=" + nc + ", cnonce=\"" + cnonce + "\"";
+        }
+        if (opaque.Length > 0) {
+            h = h + ", opaque=\"" + opaque + "\"";
+        }
+        return h;
+    }
+
+    private static object[] _parseParams(string params_) {
+        string[] names = new string[16];
+        string[] values = new string[16];
+        int count = 0;
+        int p = 0;
+        while (p < params_.Length) {
+            p = _HttpDigestAuth._skipSeparators(params_, p);
+            if (p >= params_.Length) break;
+            int keyStart = p;
+            while (p < params_.Length && params_.CharAt(p) != '=' && params_.CharAt(p) != ',') {
+                p = p + 1;
+            }
+            string key = _HttpDigestAuth._trimSpaces(params_.Substring(keyStart, p - keyStart)).ToLower();
+            if (p >= params_.Length || params_.CharAt(p) != '=') { continue; }
+            p = p + 1;
+            int nextPos = p;
+            string value = _HttpDigestAuth._readParamValue(params_, p, ref nextPos);
+            p = nextPos;
+            if (count == names.Length) {
+                names = _HttpDigestAuth._growStrings(names, count);
+                values = _HttpDigestAuth._growStrings(values, count);
+            }
+            names[count] = key;
+            values[count] = value;
+            count = count + 1;
+        }
+        return _HttpDigestAuth._packPair(names, values, count);
+    }
+
+    private static int _skipSeparators(string s, int p) {
+        while (p < s.Length && (s.CharAt(p) == ' ' || s.CharAt(p) == '\t' || s.CharAt(p) == ',')) {
+            p = p + 1;
+        }
+        return p;
+    }
+
+    private static string _readParamValue(string s, int p, ref int nextPos) {
+        if (p < s.Length && s.CharAt(p) == '"') {
+            int cur = p + 1;
+            int valStart = cur;
+            while (cur < s.Length && s.CharAt(cur) != '"') { cur = cur + 1; }
+            string val = s.Substring(valStart, cur - valStart);
+            nextPos = cur < s.Length ? cur + 1 : cur;
+            return val;
+        }
+        int cur2 = p;
+        while (cur2 < s.Length && s.CharAt(cur2) != ',') { cur2 = cur2 + 1; }
+        nextPos = cur2;
+        return _HttpDigestAuth._trimSpaces(s.Substring(p, cur2 - p));
+    }
+
+    private static string[] _growStrings(string[] src, int count) {
+        string[] dst = new string[src.Length * 2];
+        int i = 0;
+        while (i < count) { dst[i] = src[i]; i = i + 1; }
+        return dst;
+    }
+
+    private static object[] _packPair(string[] names, string[] values, int count) {
+        string[] outNames = new string[count];
+        string[] outValues = new string[count];
+        int i = 0;
+        while (i < count) {
+            outNames[i] = names[i];
+            outValues[i] = values[i];
+            i = i + 1;
+        }
+        object[] pair = new object[2];
+        pair[0] = outNames;
+        pair[1] = outValues;
+        return pair;
+    }
+
+    private static string _paramGet(string[] names, string[] values, string key) {
+        string lower = key.ToLower();
+        int i = 0;
+        while (i < names.Length) {
+            if (names[i] == lower) { return values[i]; }
+            i = i + 1;
+        }
+        return "";
+    }
+
+    private static string _hashHex(string algo, string input) {
+        if (algo == "sha-256") { return Sha256.HashStringHex(input); }
+        return Md5.HashStringHex(input);
+    }
+
+    private static string _trimSpaces(string s) {
+        int start = 0;
+        while (start < s.Length && (s.CharAt(start) == ' ' || s.CharAt(start) == '\t')) { start = start + 1; }
+        int end = s.Length;
+        while (end > start && (s.CharAt(end - 1) == ' ' || s.CharAt(end - 1) == '\t')) { end = end - 1; }
+        if (start >= end) return "";
+        return s.Substring(start, end - start);
+    }
+
+    private static int _indexOfStr(string s, string needle, int from) {
+        if (needle.Length == 0) return from;
+        int limit = s.Length - needle.Length;
+        int i = from;
+        while (i <= limit) {
+            bool match = true;
+            int k = 0;
+            while (k < needle.Length) {
+                if (s.CharAt(i + k) != needle.CharAt(k)) { match = false; break; }
+                k = k + 1;
+            }
+            if (match) return i;
+            i = i + 1;
+        }
+        return -1;
+    }
+}
