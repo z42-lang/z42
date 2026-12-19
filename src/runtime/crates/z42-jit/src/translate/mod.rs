@@ -1083,6 +1083,27 @@ pub(crate) fn translate_function(
                 cx.hoisted_fields,
                 cx.hoisted_ref_arrays,
             );
+            for (_, loop_mask) in &hoist_plan.b0_loops {
+                hoist::emit_pure_loop_index_get_hoist(
+                    cx.builder,
+                    cx.cache,
+                    reg_types,
+                    func.max_reg,
+                    blocks,
+                    loop_mask,
+                    insns,
+                    call_sites,
+                    &reg_reads,
+                    &reg_defs,
+                    &reg_uses,
+                    exceptions,
+                    layout,
+                    ptr,
+                    regs_base,
+                    cx.append_ics,
+                    cx.scoped_hoists,
+                );
+            }
         }
         if !hoist_plan.by_preheader[block_idx].is_empty() {
             for (header, loop_mask) in &hoist_plan.by_preheader[block_idx] {
@@ -1103,6 +1124,25 @@ pub(crate) fn translate_function(
                     hoist_ref_hr,
                     cx.hoisted_arrays,
                     cx.hoisted_ref_arrays,
+                    cx.scoped_hoists,
+                );
+                hoist::emit_pure_loop_index_get_hoist(
+                    cx.builder,
+                    cx.cache,
+                    reg_types,
+                    func.max_reg,
+                    blocks,
+                    loop_mask,
+                    insns,
+                    call_sites,
+                    &reg_reads,
+                    &reg_defs,
+                    &reg_uses,
+                    exceptions,
+                    layout,
+                    ptr,
+                    regs_base,
+                    cx.append_ics,
                     cx.scoped_hoists,
                 );
             }

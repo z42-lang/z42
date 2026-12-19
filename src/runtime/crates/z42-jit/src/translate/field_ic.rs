@@ -818,6 +818,116 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             return emit_fallback(self);
         }
 
+        if let Some(h) = self
+            .scoped_hoists
+            .index_gets
+            .get(&(self.block_idx, self.local_i))
+            .copied()
+        {
+            let flags = MemFlagsData::trusted();
+            let slow = self.builder.create_block();
+            let done = self.builder.create_block();
+            self.builder.set_cold_block(slow);
+
+            let idx_s64 = if self.is_promoted(idx) {
+                if self.promoted_tag(idx) != TAG_I64 {
+                    self.builder.ins().jump(slow, &[]);
+                    let dead = self.builder.create_block();
+                    self.builder.switch_to_block(dead);
+                    self.builder.ins().iconst(types::I64, 0)
+                } else {
+                    self.builder.use_var(Variable::from_u32(idx))
+                }
+            } else {
+                let idx_addr = reg_addr(self.builder, self.regs_base, idx);
+                let idx_tag = load_tag(self.builder, idx_addr);
+                let is_i64 = self
+                    .builder
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, idx_tag, TAG_I64 as i64);
+                self.continue_if(is_i64, slow);
+                load_payload_i64(self.builder, idx_addr)
+            };
+
+            let eff_len = self.builder.use_var(h.eff_len_var);
+            let in_bounds = self
+                .builder
+                .ins()
+                .icmp(IntCC::UnsignedLessThan, idx_s64, eff_len);
+            self.continue_if(in_bounds, slow);
+
+            let ready = self.builder.ins().atomic_load(types::I32, flags, h.ready_ptr);
+            let epoch = self.builder.ins().atomic_load(types::I32, flags, h.epoch_ptr);
+            let settled = self.builder.ins().icmp(IntCC::Equal, ready, epoch);
+            self.continue_if(settled, slow);
+
+            let out_int_prom = self.is_promoted(out_reg) && self.promoted_tag(out_reg) == TAG_I64;
+            if h.arr_mode == self.layout.arr_mode_i32 {
+                let off = self.builder.ins().ishl_imm_u(idx_s64, 2);
+                let addr = self.builder.ins().iadd(h.data, off);
+                let raw = self.builder.ins().load(types::I32, flags, addr, 0);
+                let val = self.builder.ins().sextend(types::I64, raw);
+                if out_int_prom {
+                    self.builder.def_var(Variable::from_u32(out_reg), val);
+                } else {
+                    let dst_addr = reg_addr(self.builder, self.regs_base, out_reg);
+                    store_const_tag(self.builder, dst_addr, TAG_I64, val);
+                }
+            } else if h.arr_mode == self.layout.arr_mode_i64 {
+                let off = self.builder.ins().ishl_imm_u(idx_s64, 3);
+                let addr = self.builder.ins().iadd(h.data, off);
+                let val = self.builder.ins().load(types::I64, flags, addr, 0);
+                if out_int_prom {
+                    self.builder.def_var(Variable::from_u32(out_reg), val);
+                } else {
+                    let dst_addr = reg_addr(self.builder, self.regs_base, out_reg);
+                    store_const_tag(self.builder, dst_addr, TAG_I64, val);
+                }
+            } else if h.arr_mode == self.layout.arr_mode_f64 {
+                let off = self.builder.ins().ishl_imm_u(idx_s64, 3);
+                let addr = self.builder.ins().iadd(h.data, off);
+                if self.is_promoted(out_reg) && is_typed(self.reg_types, out_reg, IrType::F64) {
+                    let valf = self.builder.ins().load(types::F64, flags, addr, 0);
+                    self.builder.def_var(Variable::from_u32(out_reg), valf);
+                } else {
+                    let valf = self.builder.ins().load(types::I64, flags, addr, 0);
+                    let dst_addr = reg_addr(self.builder, self.regs_base, out_reg);
+                    store_const_tag(self.builder, dst_addr, TAG_F64, valf);
+                }
+            } else {
+                let off = self.builder.ins().ishl_imm_u(idx_s64, 2);
+                let addr = self.builder.ins().iadd(h.data, off);
+                let valc = self.builder.ins().uload32(flags, addr, 0);
+                let dst_addr = reg_addr(self.builder, self.regs_base, out_reg);
+                store_const_tag(self.builder, dst_addr, TAG_CHAR, valc);
+            }
+            self.builder.ins().jump(done, &[]);
+
+            self.builder.switch_to_block(slow);
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            self.builder.def_var(h.eff_len_var, zero);
+            self.emit_call_append_helper(
+                dst,
+                func,
+                args,
+                method_id,
+                token_ptr,
+                linear_offset,
+                h.ic_ptr,
+            );
+            if let Some((cv_dst, to_tag)) = fused_convert {
+                let _ = self.tr_convert(&IrInsn::Convert {
+                    dst: cv_dst,
+                    src: dst,
+                    to_tag,
+                });
+            }
+            self.builder.ins().jump(done, &[]);
+
+            self.builder.switch_to_block(done);
+            return;
+        }
+
         let ic_box = Box::new(crate::compiler::JitAppendIc::new(
             crate::compiler::CALL_IC_INDEX_GET,
         ));

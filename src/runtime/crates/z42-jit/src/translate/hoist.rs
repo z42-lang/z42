@@ -2,8 +2,10 @@
 //! ptr/len/width and field cells (`field_ic`'s guard, evaluated once).
 
 use super::*;
+use super::reg_access::TAG_OBJECT;
 use core::ffi::c_void;
 use cranelift_codegen::ir::{FuncRef, Value};
+use cranelift_frontend::Variable;
 use std::collections::{HashMap, HashSet};
 use z42_abi::layout::VmLayout;
 use z42_abi::ir::{IrBlock, IrException, IrInsn, IrType, IrTerm};
@@ -314,6 +316,18 @@ fn hoist_fields(
     }
 }
 
+/// Preheader-hoisted invariants for a single `GuardedIndexGet` call site inside a pure
+/// loop (zero heap-mutating ops and at most one `Call` inside the loop).
+#[derive(Clone, Copy)]
+pub(super) struct HoistedIndexGet {
+    pub(super) ic_ptr: *const crate::compiler::JitAppendIc,
+    pub(super) data: Value,
+    pub(super) eff_len_var: Variable,
+    pub(super) ready_ptr: Value,
+    pub(super) epoch_ptr: Value,
+    pub(super) arr_mode: u8,
+}
+
 /// Loop-scoped hoisted values emitted in a loop's unique preheader block.
 /// Each entry carries the boolean block membership mask of the loop `L` it covers
 /// (every block in `L` is strictly dominated by its preheader), ensuring SSA validity
@@ -322,6 +336,7 @@ fn hoist_fields(
 pub(super) struct ScopedHoists {
     arrays: HashMap<u32, Vec<(Vec<bool>, (Value, Value, Value))>>,
     ref_arrays: HashMap<u32, Vec<(Vec<bool>, (Value, Value, Value))>>,
+    pub(super) index_gets: HashMap<(usize, usize), HoistedIndexGet>,
 }
 
 impl ScopedHoists {
@@ -353,6 +368,8 @@ impl ScopedHoists {
 pub(super) struct LoopHoistPlan {
     /// Indexed by preheader block index: list of `(header, loop_mask)` to hoist at end of `pre`.
     pub(super) by_preheader: Vec<Vec<(usize, Vec<bool>)>>,
+    /// Natural loops whose unique outside predecessor is block 0 (when `can_hoist_b0` is true).
+    pub(super) b0_loops: Vec<(usize, Vec<bool>)>,
     /// True for blocks that act as a loop hoist preheader (excluded from if-conversion skipping).
     pub(super) is_preheader: Vec<bool>,
 }
@@ -366,10 +383,12 @@ impl LoopHoistPlan {
     ) -> Self {
         let nb = blocks.len();
         let mut by_preheader: Vec<Vec<(usize, Vec<bool>)>> = vec![Vec::new(); nb];
+        let mut b0_loops: Vec<(usize, Vec<bool>)> = Vec::new();
         let mut is_preheader = vec![false; nb];
         if !exceptions.is_empty() || entry_mode == super::EntryMode::AsyncResume || nb < 2 {
             return Self {
                 by_preheader,
+                b0_loops,
                 is_preheader,
             };
         }
@@ -461,8 +480,10 @@ impl LoopHoistPlan {
             if pre >= min_loop_blk {
                 continue;
             }
-            // `blocks[0]` is already handled globally when `can_hoist_b0` is true.
+            // `blocks[0]` array hoists are already handled globally when `can_hoist_b0` is true,
+            // but record the exact natural loop mask in `b0_loops` for pure-loop index-get hoists.
             if pre == 0 && can_hoist_b0 && entry_mode == super::EntryMode::Normal {
+                b0_loops.push((header, mask));
                 continue;
             }
             // In OSR mode, the OSR entry jumps straight to `cl_blocks[osr_h]`, so only
@@ -479,6 +500,7 @@ impl LoopHoistPlan {
 
         Self {
             by_preheader,
+            b0_loops,
             is_preheader,
         }
     }
@@ -670,6 +692,351 @@ pub(super) fn ref_array_data(
         builder.ins().stack_load(ptr, types::I64, ss_len, 0),
         builder.ins().stack_load(ptr, types::I64, ss_stride, 0),
     )
+}
+
+fn is_pure_index_loop_insn(ins: &IrInsn) -> bool {
+    use IrInsn as I;
+    matches!(
+        ins,
+        I::ConstI32 { .. }
+            | I::ConstI64 { .. }
+            | I::ConstF64 { .. }
+            | I::ConstBool { .. }
+            | I::ConstChar { .. }
+            | I::ConstNull { .. }
+            | I::ConstStr { .. }
+            | I::Copy { .. }
+            | I::Neg { .. }
+            | I::Not { .. }
+            | I::BitNot { .. }
+            | I::Convert { .. }
+            | I::Add { .. }
+            | I::Sub { .. }
+            | I::Mul { .. }
+            | I::Div { .. }
+            | I::Rem { .. }
+            | I::And { .. }
+            | I::Or { .. }
+            | I::BitAnd { .. }
+            | I::BitOr { .. }
+            | I::BitXor { .. }
+            | I::Shl { .. }
+            | I::Shr { .. }
+            | I::Eq { .. }
+            | I::Ne { .. }
+            | I::Lt { .. }
+            | I::Le { .. }
+            | I::Gt { .. }
+            | I::Ge { .. }
+            | I::ArrayGet { .. }
+            | I::ArrayLen { .. }
+            | I::ArraySet { .. }
+            | I::FieldGet { .. }
+            | I::StaticGet { .. }
+    )
+}
+
+/// If `loop_mask` describes a pure single-call loop whose sole `Call` is a loop-invariant
+/// `GuardedIndexGet` candidate, hoist its IC/receiver/array/count guards into the current
+/// preheader block and record the hoisted values in `scoped.index_gets`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_pure_loop_index_get_hoist(
+    builder: &mut FunctionBuilder,
+    cache: &mut super::RegCache,
+    rt: &[IrType],
+    max_reg: u32,
+    blocks: &[IrBlock],
+    loop_mask: &[bool],
+    insns: &[IrInsn],
+    call_sites: &[z42_abi::ir::IrCallSite],
+    reg_reads: &[bool],
+    reg_defs: &[u32],
+    reg_uses: &[u32],
+    exceptions: &[IrException],
+    layout: &VmLayout,
+    ptr: cranelift_codegen::ir::Type,
+    regs_base: Value,
+    append_ics: &mut Vec<Box<crate::compiler::JitAppendIc>>,
+    scoped: &mut ScopedHoists,
+) {
+    if !super::field_ic::FIELD_IC_SUPPORTED || !exceptions.is_empty() {
+        return;
+    }
+
+    let mut single_call: Option<(usize, usize, u32, u32)> = None;
+    for (bi, b) in blocks.iter().enumerate() {
+        if !loop_mask.get(bi).copied().unwrap_or(false) {
+            continue;
+        }
+        let start = b.insns_start as usize;
+        let end = start.saturating_add(b.insns_len as usize).min(insns.len());
+        for (li, ins) in insns[start..end].iter().enumerate() {
+            if let IrInsn::Call { dst, site } = *ins {
+                if single_call.is_some() {
+                    return;
+                }
+                single_call = Some((bi, li, dst, site));
+            } else if !is_pure_index_loop_insn(ins) {
+                return;
+            }
+        }
+    }
+
+    let Some((call_bi, call_li, dst, site)) = single_call else {
+        return;
+    };
+    if scoped.index_gets.contains_key(&(call_bi, call_li)) {
+        return;
+    }
+
+    let cs = call_sites[site as usize];
+    let args_slice = unsafe { cs.args.as_slice() };
+    if args_slice.len() != 2
+        || cs.mta.len != 0
+        || !cs.direct_reader.entry.is_null()
+        || cs.str_intrinsic != z42_abi::ir::IrStrIntrinsic::None
+    {
+        return;
+    }
+    let [recv, idx] = [args_slice[0], args_slice[1]];
+    if recv > max_reg || idx > max_reg || dst > max_reg {
+        return;
+    }
+    let written = collect_mutated_regs_in_blocks(blocks, insns, exceptions, loop_mask);
+    if written.contains(&recv) {
+        return;
+    }
+    let recv_ok = rt
+        .get(recv as usize)
+        .copied()
+        .is_none_or(|t| matches!(t, IrType::Unknown | IrType::Ref));
+    let idx_ok = rt
+        .get(idx as usize)
+        .copied()
+        .is_none_or(|t| t == IrType::Unknown || t.is_integer());
+    if !recv_ok || !idx_ok {
+        return;
+    }
+
+    // Match the exact `Call + Convert` fusion rule in `translate/mod.rs` to determine expected mode.
+    let blk = &blocks[call_bi];
+    let b_start = blk.insns_start as usize;
+    let b_end = b_start
+        .saturating_add(blk.insns_len as usize)
+        .min(insns.len());
+    let next_insn = insns[b_start..b_end].get(call_li + 1).copied();
+    let expected: Option<(u8, u8)> = if let Some(IrInsn::Convert {
+        dst: cv_dst,
+        src,
+        to_tag,
+    }) = next_insn
+    {
+        if src == dst
+            && cv_dst <= max_reg
+            && rt.get(dst as usize).copied() == Some(IrType::Unknown)
+            && reg_defs.get(dst as usize).copied() == Some(1)
+            && reg_uses.get(dst as usize).copied() == Some(1)
+        {
+            match to_tag {
+                0x04 => Some((layout.arr_mode_i32, 2)),
+                0x05 => Some((layout.arr_mode_i64, 3)),
+                0x0A | 0x0B => Some((layout.arr_mode_f64, 3)),
+                0x0C => Some((layout.arr_mode_chars, 2)),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    } else {
+        let dst_ty = rt.get(dst as usize).copied();
+        let dst_read = reg_reads.get(dst as usize).copied().unwrap_or(false);
+        if dst_ty == Some(IrType::Void) || !dst_read {
+            return;
+        }
+        match dst_ty {
+            Some(IrType::I32) => Some((layout.arr_mode_i32, 2)),
+            Some(IrType::I64) => Some((layout.arr_mode_i64, 3)),
+            Some(IrType::F64) => Some((layout.arr_mode_f64, 3)),
+            Some(IrType::Char) => Some((layout.arr_mode_chars, 2)),
+            _ => None,
+        }
+    };
+    let Some((expected_mode, elem_shift)) = expected else {
+        return;
+    };
+
+    cache.flush(builder, regs_base);
+
+    let ic_box = Box::new(crate::compiler::JitAppendIc::new(
+        crate::compiler::CALL_IC_INDEX_GET,
+    ));
+    let ic_ptr: *const crate::compiler::JitAppendIc = &*ic_box;
+    append_ics.push(ic_box);
+
+    let flags = MemFlagsData::trusted();
+    let fail = builder.create_block();
+    let merge = builder.create_block();
+    builder.append_block_param(merge, ptr);
+    builder.append_block_param(merge, types::I64);
+    builder.append_block_param(merge, ptr);
+    builder.append_block_param(merge, ptr);
+
+    let br_ok = |b: &mut FunctionBuilder, cond: Value| {
+        let next = b.create_block();
+        b.ins().brif(cond, next, &[], fail, &[]);
+        b.switch_to_block(next);
+    };
+
+    let ic_addr = builder.ins().iconst(ptr, ic_ptr as i64);
+    let mono = builder.ins().atomic_load(types::I64, flags, ic_addr);
+    let warm = builder
+        .ins()
+        .icmp_imm_s(IntCC::NotEqual, mono, z42_abi::append::MONO_EMPTY as i64);
+    br_ok(builder, warm);
+
+    let recv_addr = reg_addr(builder, regs_base, recv);
+    let recv_tag = load_tag(builder, recv_addr);
+    let is_obj = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, recv_tag, TAG_OBJECT as i64);
+    br_ok(builder, is_obj);
+
+    let recv_bits = load_payload_i64(builder, recv_addr);
+    let hdr = builder
+        .ins()
+        .band_imm_s(recv_bits, layout.obj_handle_addr_mask as i64);
+    let td = builder
+        .ins()
+        .load(types::I64, flags, hdr, layout.obj_type_desc_offset);
+    let tid = builder
+        .ins()
+        .uload32(flags, td, layout.obj_type_id_offset);
+    let cached_tid = builder.ins().ushr_imm_u(mono, 32);
+    let tid_ok = builder.ins().icmp(IntCC::Equal, cached_tid, tid);
+    br_ok(builder, tid_ok);
+
+    let ready_ptr = builder.ins().load(
+        ptr,
+        flags,
+        ic_addr,
+        crate::compiler::JitAppendIc::READY_PTR_OFFSET,
+    );
+    let epoch_ptr = builder.ins().load(
+        ptr,
+        flags,
+        ic_addr,
+        crate::compiler::JitAppendIc::EPOCH_PTR_OFFSET,
+    );
+    let ready = builder.ins().atomic_load(types::I32, flags, ready_ptr);
+    let epoch = builder.ins().atomic_load(types::I32, flags, epoch_ptr);
+    let settled = builder.ins().icmp(IntCC::Equal, ready, epoch);
+    br_ok(builder, settled);
+
+    let fields = builder
+        .ins()
+        .iadd_imm_s(hdr, layout.obj_fields_offset as i64);
+    let count_shift = builder.ins().ushr_imm_u(mono, 16);
+    let count_off = builder.ins().band_imm_u(count_shift, 0xFFFF);
+    let arr_off = builder.ins().band_imm_u(mono, 0xFFFF);
+
+    let count_addr = builder.ins().iadd(fields, count_off);
+    let count32 = builder.ins().load(types::I32, flags, count_addr, 0);
+    let count_s64 = builder.ins().sextend(types::I64, count32);
+    let zero64 = builder.ins().iconst(types::I64, 0);
+    let count_neg = builder.ins().icmp_imm_s(IntCC::SignedLessThan, count_s64, 0);
+    let nonneg_count = builder.ins().select(count_neg, zero64, count_s64);
+
+    let arr_field_addr = builder.ins().iadd(fields, arr_off);
+    let arr_raw = builder.ins().atomic_load(types::I64, flags, arr_field_addr);
+    let arr_rk = builder
+        .ins()
+        .band_imm_u(arr_raw, layout.ref_word_kind_mask as i64);
+    let is_arr = builder
+        .ins()
+        .icmp_imm_u(IntCC::Equal, arr_rk, layout.ref_word_rk_array as i64);
+    br_ok(builder, is_arr);
+
+    let arr_hdr_mask = (layout.arr_handle_addr_mask & !layout.ref_word_kind_mask) as i64;
+    let arr_hdr = builder.ins().band_imm_s(arr_raw, arr_hdr_mask);
+    let exp_gen_raw = builder
+        .ins()
+        .ushr_imm_u(arr_raw, layout.arr_handle_gen_shift as i64);
+    let exp_gen = if layout.arr_handle_gen_shift == 48 {
+        exp_gen_raw
+    } else {
+        builder.ins().band_imm_u(exp_gen_raw, 0xFFFF)
+    };
+    let act_gen = builder
+        .ins()
+        .uload16(types::I64, flags, arr_hdr, layout.arr_gen_offset);
+    let gen_ok = builder.ins().icmp(IntCC::Equal, act_gen, exp_gen);
+    br_ok(builder, gen_ok);
+
+    let kind_word = builder
+        .ins()
+        .load(types::I64, flags, arr_hdr, layout.arr_kind_offset);
+    let mode = builder
+        .ins()
+        .band_imm_u(kind_word, layout.arr_mode_mask_bits as i64);
+    let mode_ok = builder
+        .ins()
+        .icmp_imm_u(IntCC::Equal, mode, expected_mode as i64);
+    br_ok(builder, mode_ok);
+
+    let arr_size = builder
+        .ins()
+        .uload32(flags, arr_hdr, layout.arr_size_offset);
+    let cap = builder.ins().ushr_imm_u(arr_size, elem_shift as i64);
+    let count_lt_cap = builder
+        .ins()
+        .icmp(IntCC::UnsignedLessThan, nonneg_count, cap);
+    let eff_len = builder.ins().select(count_lt_cap, nonneg_count, cap);
+    let data = builder
+        .ins()
+        .iadd_imm_s(arr_hdr, layout.arr_data_offset as i64);
+    builder.ins().jump(
+        merge,
+        &[
+            cranelift_codegen::ir::BlockArg::Value(data),
+            cranelift_codegen::ir::BlockArg::Value(eff_len),
+            cranelift_codegen::ir::BlockArg::Value(ready_ptr),
+            cranelift_codegen::ir::BlockArg::Value(epoch_ptr),
+        ],
+    );
+
+    builder.switch_to_block(fail);
+    let null_ptr = builder.ins().iconst(ptr, 0);
+    let zero_len = builder.ins().iconst(types::I64, 0);
+    builder.ins().jump(
+        merge,
+        &[
+            cranelift_codegen::ir::BlockArg::Value(null_ptr),
+            cranelift_codegen::ir::BlockArg::Value(zero_len),
+            cranelift_codegen::ir::BlockArg::Value(null_ptr),
+            cranelift_codegen::ir::BlockArg::Value(null_ptr),
+        ],
+    );
+
+    builder.switch_to_block(merge);
+    let params = builder.block_params(merge);
+    let m_data = params[0];
+    let m_eff_len = params[1];
+    let m_ready_ptr = params[2];
+    let m_epoch_ptr = params[3];
+    let eff_len_var = builder.declare_var(types::I64);
+    builder.def_var(eff_len_var, m_eff_len);
+
+    scoped.index_gets.insert(
+        (call_bi, call_li),
+        HoistedIndexGet {
+            ic_ptr,
+            data: m_data,
+            eff_len_var,
+            ready_ptr: m_ready_ptr,
+            epoch_ptr: m_epoch_ptr,
+            arr_mode: expected_mode,
+        },
+    );
 }
 
 #[cfg(test)]
