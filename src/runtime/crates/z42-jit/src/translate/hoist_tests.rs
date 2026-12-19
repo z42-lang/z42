@@ -153,6 +153,9 @@ fn loop_hoist_plan_finds_inner_loop_preheader_and_respects_osr_and_multi_entry()
     //   - inner loop (header=2, pre=1) IS planned at preheader b1 with mask [F, F, T, F, F]
     let plan = LoopHoistPlan::compute(&blocks, &[], super::super::EntryMode::Normal, true);
     assert!(!plan.is_preheader[0]);
+    assert_eq!(plan.b0_loops.len(), 1);
+    assert_eq!(plan.b0_loops[0].0, 1);
+    assert_eq!(plan.b0_loops[0].1, vec![false, true, true, true, false]);
     assert!(plan.is_preheader[1]);
     assert_eq!(plan.by_preheader[1].len(), 1);
     assert_eq!(plan.by_preheader[1][0].0, 2);
