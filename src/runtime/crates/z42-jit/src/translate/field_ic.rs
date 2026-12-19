@@ -1699,35 +1699,46 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         miss_blk: Block,
     ) {
         use z42_abi::scalar::VCALL_LEAF_PIC_SLOTS;
+        const _: () = assert!(VCALL_LEAF_PIC_SLOTS == 4);
         let flags = MemFlagsData::trusted();
         let pic_val = self.builder.ins().iconst(self.ptr, pic_ptr as i64);
-        for slot in 0..VCALL_LEAF_PIC_SLOTS {
-            let w = self
-                .builder
-                .ins()
-                .load(types::I64, flags, pic_val, (slot * 8) as i32);
-            let w_tid = self.builder.ins().ireduce(types::I32, w);
-            let matched = self.builder.ins().icmp(IntCC::Equal, w_tid, tid32);
-            if slot + 1 < VCALL_LEAF_PIC_SLOTS {
-                let next_blk = self.builder.create_block();
-                self.builder.ins().brif(
-                    matched,
-                    hit_blk,
-                    &[BlockArg::Value(w)],
-                    next_blk,
-                    &[],
-                );
-                self.builder.switch_to_block(next_blk);
-            } else {
-                self.builder.ins().brif(
-                    matched,
-                    hit_blk,
-                    &[BlockArg::Value(w)],
-                    miss_blk,
-                    &[],
-                );
-            }
-        }
+        let check_23 = self.builder.create_block();
+        self.builder.set_cold_block(check_23);
+
+        // Hot fast path covers 1-type (monomorphic) and 2-type (bimorphic) sites with
+        // a single branchless `select` over slots 0..2 (same 16B line, zero per-slot
+        // branch mispredictions on 2-type sites). Slots are populated 0→1→2→3 and every
+        // populated word has a non-zero opcode in bits 32..35, so `w != 0` guards against
+        // `tid32 == 0` matching an empty slot (`VCALL_LEAF_PIC_EMPTY == 0`).
+        let w0 = self.builder.ins().load(types::I64, flags, pic_val, 0);
+        let w1 = self.builder.ins().load(types::I64, flags, pic_val, 8);
+        let t0 = self.builder.ins().ireduce(types::I32, w0);
+        let t1 = self.builder.ins().ireduce(types::I32, w1);
+        let m0 = self.builder.ins().icmp(IntCC::Equal, t0, tid32);
+        let m1 = self.builder.ins().icmp(IntCC::Equal, t1, tid32);
+        let w01 = self.builder.ins().select(m0, w0, w1);
+        let any01 = self.builder.ins().bor(m0, m1);
+        let nz01 = self.builder.ins().icmp_imm_u(IntCC::NotEqual, w01, 0);
+        let hit01 = self.builder.ins().band(any01, nz01);
+        self.builder
+            .ins()
+            .brif(hit01, hit_blk, &[BlockArg::Value(w01)], check_23, &[]);
+
+        // Cold 3-4 type polymorphic path: branchless `select` over slots 2..4.
+        self.builder.switch_to_block(check_23);
+        let w2 = self.builder.ins().load(types::I64, flags, pic_val, 16);
+        let w3 = self.builder.ins().load(types::I64, flags, pic_val, 24);
+        let t2 = self.builder.ins().ireduce(types::I32, w2);
+        let t3 = self.builder.ins().ireduce(types::I32, w3);
+        let m2 = self.builder.ins().icmp(IntCC::Equal, t2, tid32);
+        let m3 = self.builder.ins().icmp(IntCC::Equal, t3, tid32);
+        let w23 = self.builder.ins().select(m2, w2, w3);
+        let any23 = self.builder.ins().bor(m2, m3);
+        let nz23 = self.builder.ins().icmp_imm_u(IntCC::NotEqual, w23, 0);
+        let hit23 = self.builder.ins().band(any23, nz23);
+        self.builder
+            .ins()
+            .brif(hit23, hit_blk, &[BlockArg::Value(w23)], miss_blk, &[]);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1759,8 +1770,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let done = self.builder.create_block();
         let flags = MemFlagsData::trusted();
 
-        let obj_addr = reg_addr(self.builder, self.regs_base, obj);
-        let tag = load_tag(self.builder, obj_addr);
+        let forwarded = self.prev_tagged_reg.filter(|&(r, _, _)| r == obj);
+        let (tag, fwd_payload) = if let Some((_, fwd_tag, fwd_pay)) = forwarded {
+            (fwd_tag, Some(fwd_pay))
+        } else {
+            let obj_addr = reg_addr(self.builder, self.regs_base, obj);
+            (load_tag(self.builder, obj_addr), None)
+        };
         let is_obj = self
             .builder
             .ins()
@@ -1769,7 +1785,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.ins().brif(is_obj, obj_blk, &[], slow, &[]);
         self.builder.switch_to_block(obj_blk);
 
-        let bits = load_payload_i64(self.builder, obj_addr);
+        let bits = match fwd_payload {
+            Some(pay) => pay,
+            None => {
+                let obj_addr = reg_addr(self.builder, self.regs_base, obj);
+                load_payload_i64(self.builder, obj_addr)
+            }
+        };
         let hdr = self
             .builder
             .ins()
@@ -1891,8 +1913,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
         const _: () = assert!(TAG_I64 == 0);
         let arg_prom = self.is_promoted(arg0);
-        let obj_addr = reg_addr(self.builder, self.regs_base, obj);
-        let obj_tag = load_tag(self.builder, obj_addr);
+        let forwarded = self.prev_tagged_reg.filter(|&(r, _, _)| r == obj);
+        let (obj_tag, fwd_payload, obj_addr_opt) = if let Some((_, fwd_tag, fwd_pay)) = forwarded {
+            (fwd_tag, Some(fwd_pay), None)
+        } else {
+            let obj_addr = reg_addr(self.builder, self.regs_base, obj);
+            (load_tag(self.builder, obj_addr), None, Some(obj_addr))
+        };
         let (tags_ok, x) = if arg_prom {
             let ok = self
                 .builder
@@ -1911,7 +1938,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         };
         let _ = tags_ok;
 
-        let bits = load_payload_i64(self.builder, obj_addr);
+        let bits = match fwd_payload {
+            Some(pay) => pay,
+            None => load_payload_i64(
+                self.builder,
+                obj_addr_opt.expect("obj_addr loaded when not forwarded"),
+            ),
+        };
         let hdr = self
             .builder
             .ins()
@@ -1960,6 +1993,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .icmp_imm_u(IntCC::Equal, op, PIC_OP_REVERSE_SUB as i64);
         let rsub_blk = self.builder.create_block();
         let chk_mul = self.builder.create_block();
+        self.builder.set_cold_block(rsub_blk);
+        self.builder.set_cold_block(chk_mul);
         self.builder
             .ins()
             .brif(is_rsub, rsub_blk, &[], chk_mul, &[]);
@@ -1976,6 +2011,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .icmp_imm_u(IntCC::Equal, op, PIC_OP_MUL as i64);
         let mul_blk = self.builder.create_block();
         let chk_and = self.builder.create_block();
+        self.builder.set_cold_block(mul_blk);
+        self.builder.set_cold_block(chk_and);
         self.builder
             .ins()
             .brif(is_mul, mul_blk, &[], chk_and, &[]);
@@ -1992,6 +2029,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .icmp_imm_u(IntCC::Equal, op, PIC_OP_BIT_AND as i64);
         let and_blk = self.builder.create_block();
         let chk_or = self.builder.create_block();
+        self.builder.set_cold_block(and_blk);
+        self.builder.set_cold_block(chk_or);
         self.builder
             .ins()
             .brif(is_and, and_blk, &[], chk_or, &[]);
@@ -2008,6 +2047,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .icmp_imm_u(IntCC::Equal, op, PIC_OP_BIT_OR as i64);
         let or_blk = self.builder.create_block();
         let chk_xor = self.builder.create_block();
+        self.builder.set_cold_block(or_blk);
+        self.builder.set_cold_block(chk_xor);
         self.builder
             .ins()
             .brif(is_or, or_blk, &[], chk_xor, &[]);
@@ -2023,6 +2064,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .ins()
             .icmp_imm_u(IntCC::Equal, op, PIC_OP_BIT_XOR as i64);
         let xor_blk = self.builder.create_block();
+        self.builder.set_cold_block(xor_blk);
         self.builder
             .ins()
             .brif(is_xor, xor_blk, &[], slow, &[]);
