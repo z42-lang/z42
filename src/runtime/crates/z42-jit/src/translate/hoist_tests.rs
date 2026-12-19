@@ -183,5 +183,81 @@ fn loop_hoist_plan_finds_inner_loop_preheader_and_respects_osr_and_multi_entry()
     assert!(with_ex.is_preheader.iter().all(|&p| !p));
 }
 
+#[test]
+fn collect_inline_packed_modes_requires_vcall_and_single_mode() {
+    use z42_rs::engine::layout::PackedArrayMode;
+
+    // r0=idx(I32), r1=arr_i32(Ref), r2=arr_mixed(Ref), r3=val_i32(I32), r4=val_i64(I64),
+    // r5=vcall_dst(Bool)
+    let rt = [
+        IrType::I32,
+        IrType::Ref,
+        IrType::Ref,
+        IrType::I32,
+        IrType::I64,
+        IrType::Bool,
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 0,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 0,
+            insns_len: 4,
+            terminator: IrTerm::Br { target: 1 },
+        },
+    ];
+    let in_loop = [false, true];
+    let written = HashSet::new();
+    let already = HashMap::new();
+
+    // Call-free loop -> empty.
+    let insns_no_call = [
+        IrInsn::ArrayGet { dst: 3, arr: 1, idx: 0, erased: 0 },
+        IrInsn::ArrayGet { dst: 3, arr: 2, idx: 0, erased: 0 },
+        IrInsn::ArrayGet { dst: 4, arr: 2, idx: 0, erased: 0 },
+        IrInsn::ConstI32 { dst: 3, val: 0 },
+    ];
+    assert!(
+        collect_inline_packed_modes(&rt, &blocks, &in_loop, &insns_no_call, &written, &already)
+            .is_empty()
+    );
+
+    // Direct-call-only loop -> empty.
+    let insns_direct_call = [
+        IrInsn::ArrayGet { dst: 3, arr: 1, idx: 0, erased: 0 },
+        IrInsn::Call { dst: 5, site: 0 },
+        IrInsn::ConstI32 { dst: 3, val: 0 },
+        IrInsn::ConstI32 { dst: 3, val: 1 },
+    ];
+    assert!(
+        collect_inline_packed_modes(&rt, &blocks, &in_loop, &insns_direct_call, &written, &already)
+            .is_empty()
+    );
+
+    // VCall loop: r1 has consistent I32 mode -> selected; r2 mixes I32 and I64 -> excluded.
+    let insns_vcall = [
+        IrInsn::ArrayGet { dst: 3, arr: 1, idx: 0, erased: 0 },
+        IrInsn::ArrayGet { dst: 3, arr: 2, idx: 0, erased: 0 },
+        IrInsn::ArrayGet { dst: 4, arr: 2, idx: 0, erased: 0 },
+        IrInsn::VCall { dst: 5, obj: 1, site: 0 },
+    ];
+    let modes = collect_inline_packed_modes(&rt, &blocks, &in_loop, &insns_vcall, &written, &already);
+    assert_eq!(modes.len(), 1);
+    assert_eq!(modes.get(&1), Some(&PackedArrayMode::I32));
+    assert!(!modes.contains_key(&2));
+
+    // Mutated array in loop -> excluded.
+    let mut written_r1 = HashSet::new();
+    written_r1.insert(1);
+    assert!(
+        collect_inline_packed_modes(&rt, &blocks, &in_loop, &insns_vcall, &written_r1, &already)
+            .is_empty()
+    );
+}
+
+
 
 
