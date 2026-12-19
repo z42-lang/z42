@@ -687,3 +687,164 @@ fn a_running_mark_sends_reference_stores_to_the_helper() {
     crate::gc::satb::end_marking(u64::MAX - 7);
     assert_eq!(under_mark, 1, "SATB must see the overwritten word");
 }
+
+// ── ref-receiver forwarding (ArrayGet(Ref) / FieldGet(Ref) -> FieldGet/Set) ─
+
+#[test]
+fn ref_array_get_forwards_receiver_to_field_get_and_field_set() {
+    use IrType::*;
+    // Hoisted loop: `for (i = 0; i < n; i++) { o = arr[i]; v = o.v; v = v + 1; o2 = arr[i]; o2.v = v; sum += v; }`
+    let loop_m = module(vec![func(
+        "T.ArrFieldLoop",
+        2,
+        &[Ref, I64, I64, I64, Ref, I64, I64, Bool, Ref],
+        vec![
+            block(
+                "entry",
+                vec![
+                    Instruction::ConstI64 { dst: 2, val: 0 },
+                    Instruction::ConstI64 { dst: 3, val: 0 },
+                    Instruction::ConstI64 { dst: 6, val: 1 },
+                ],
+                br("head"),
+            ),
+            block(
+                "head",
+                vec![Instruction::Lt { dst: 7, a: 2, b: 1 }],
+                Terminator::BrCond {
+                    cond: 7,
+                    true_label: "body".into(),
+                    false_label: "exit".into(),
+                },
+            ),
+            block(
+                "body",
+                vec![
+                    Instruction::ArrayGet { dst: 4, arr: 0, idx: 2 },
+                    get(5, 4, "v"),
+                    Instruction::Add { dst: 5, a: 5, b: 6 },
+                    Instruction::ArrayGet { dst: 8, arr: 0, idx: 2 },
+                    set(8, "v", 5),
+                    Instruction::Add { dst: 3, a: 3, b: 5 },
+                    Instruction::Add { dst: 2, a: 2, b: 6 },
+                ],
+                br("head"),
+            ),
+            block("exit", vec![], ret(3)),
+        ],
+    )]);
+
+    // Non-hoisted single read: `o = arr[idx]; return o.v;`
+    let single_m = module(vec![func(
+        "T.ArrFieldOnce",
+        2,
+        &[Ref, I64, Ref, I64],
+        vec![block(
+            "entry",
+            vec![Instruction::ArrayGet { dst: 2, arr: 0, idx: 1 }, get(3, 2, "v")],
+            ret(3),
+        )],
+    )]);
+
+    let vm = VmContext::new();
+    let a = class("A", 0x7100_0021, &[("v", F::I64)]);
+    let make_nodes = |vals: &[i64]| -> Vec<Value> {
+        vals.iter()
+            .map(|&v| {
+                let o = new_obj(&vm, &a, 1);
+                let Value::Object(r) = o else { unreachable!() };
+                r.borrow().set_field_value(0, &Value::I64(v));
+                o
+            })
+            .collect()
+    };
+
+    let j_loop = Jitted::new(&vm, &loop_m, 0);
+
+    // Typed Ref-only array (`ArrayMode::Ref`, stride 8) and untyped array (`ArrayMode::Mixed`, stride 16).
+    let ref_arr = vm.heap().alloc_array_typed("A", make_nodes(&[10, 20, 30]));
+    let mixed_arr = vm.heap().alloc_array(make_nodes(&[10, 20, 30]));
+
+    // Cold run warms both field ICs (1 miss on FieldGet + 1 miss on FieldSet).
+    assert_eq!(j_loop.run(&[ref_arr, Value::I64(3)]), (Ok(Value::I64(63)), 2));
+    // Warm runs stay 100% native for both Ref-mode and Mixed-mode arrays.
+    assert_eq!(j_loop.run(&[ref_arr, Value::I64(3)]), (Ok(Value::I64(66)), 0));
+    assert_eq!(j_loop.run(&[mixed_arr, Value::I64(3)]), (Ok(Value::I64(63)), 0));
+    assert_eq!(interp(&loop_m, 0, &[vm.heap().alloc_array_typed("A", make_nodes(&[10, 20, 30])), Value::I64(3)]), Value::I64(63));
+
+    let null_arr = vm.heap().alloc_array_typed("A", vec![make_nodes(&[5])[0], Value::Null]);
+    let (null_out, null_helpers) = j_loop.run(&[null_arr, Value::I64(2)]);
+    assert_eq!(null_helpers, 1, "null array element must fall back to field helper");
+    assert!(null_out.unwrap_err().contains("cannot read field `v` of a null reference"));
+
+    // Non-hoisted path (separate VM so module `"T"` can be installed cleanly):
+    let vm2 = VmContext::new();
+    let make_nodes2 = |vals: &[i64]| -> Vec<Value> {
+        vals.iter()
+            .map(|&v| {
+                let o = new_obj(&vm2, &a, 1);
+                let Value::Object(r) = o else { unreachable!() };
+                r.borrow().set_field_value(0, &Value::I64(v));
+                o
+            })
+            .collect()
+    };
+    let ref_arr2 = vm2.heap().alloc_array_typed("A", make_nodes2(&[10, 20, 30]));
+    let mixed_arr2 = vm2.heap().alloc_array(make_nodes2(&[10, 20, 30]));
+    let j_single = Jitted::new(&vm2, &single_m, 0);
+    assert_eq!(j_single.run(&[ref_arr2, Value::I64(1)]), (Ok(Value::I64(20)), 1));
+    assert_eq!(j_single.run(&[ref_arr2, Value::I64(2)]), (Ok(Value::I64(30)), 0));
+    assert_eq!(j_single.run(&[mixed_arr2, Value::I64(2)]), (Ok(Value::I64(30)), 0));
+    assert_eq!(interp(&single_m, 0, &[ref_arr2, Value::I64(2)]), Value::I64(30));
+
+    let (oob_out, _) = j_single.run(&[ref_arr2, Value::I64(9)]);
+    assert!(oob_out.is_err(), "out-of-bounds index must still throw via helper");
+}
+
+#[test]
+fn chained_ref_field_get_forwards_receiver_to_field_get() {
+    use IrType::*;
+    let m = module(vec![func(
+        "T.ChainGet",
+        1,
+        &[Ref, Ref, I64],
+        vec![block("entry", vec![get(1, 0, "child"), get(2, 1, "v")], ret(2))],
+    )]);
+    let vm = VmContext::new();
+    let leaf_a = class("LeafA", 0x7100_0022, &[("v", F::I64)]);
+    let leaf_b = class("LeafB", 0x7100_0023, &[("pad", F::I64), ("v", F::I64)]);
+    let holder = class("Holder", 0x7100_0024, &[("child", F::Ref)]);
+
+    let la = new_obj(&vm, &leaf_a, 1);
+    let Value::Object(r_la) = la else { unreachable!() };
+    r_la.borrow().set_field_value(0, &Value::I64(42));
+
+    let lb = new_obj(&vm, &leaf_b, 2);
+    let Value::Object(r_lb) = lb else { unreachable!() };
+    r_lb.borrow().set_field_value(1, &Value::I64(99));
+
+    let h_a = new_obj(&vm, &holder, 1);
+    let Value::Object(r_ha) = h_a else { unreachable!() };
+    r_ha.borrow().set_field_value(0, &la);
+
+    let h_b = new_obj(&vm, &holder, 1);
+    let Value::Object(r_hb) = h_b else { unreachable!() };
+    r_hb.borrow().set_field_value(0, &lb);
+
+    let h_null = new_obj(&vm, &holder, 1);
+
+    let j = Jitted::new(&vm, &m, 0);
+    assert_eq!(j.run(&[h_a]), (Ok(Value::I64(42)), 2), "cold warms both ICs");
+    assert_eq!(j.run(&[h_a]), (Ok(Value::I64(42)), 0), "warm chained read is native");
+    assert_eq!(interp(&m, 0, &[h_a]), Value::I64(42));
+
+    // Different layout on the forwarded child takes the second IC slow path.
+    assert_eq!(j.run(&[h_b]), (Ok(Value::I64(99)), 1));
+    assert_eq!(interp(&m, 0, &[h_b]), Value::I64(99));
+
+    // Null intermediate field falls back on the second FieldGet with exact error text.
+    let (null_out, null_helpers) = j.run(&[h_null]);
+    assert_eq!(null_helpers, 1);
+    assert!(null_out.unwrap_err().contains("cannot read field `v` of a null reference"));
+}
+

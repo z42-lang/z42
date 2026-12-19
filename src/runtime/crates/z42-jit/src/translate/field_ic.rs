@@ -58,16 +58,44 @@ pub(super) fn emit_guard(
     hit: Block,
     miss: Block,
 ) {
+    emit_guard_with_cached(b, layout, ptr, regs_base, obj, None, entry, kind, pic_slots, hit, miss);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_guard_with_cached(
+    b: &mut FunctionBuilder,
+    layout: &VmLayout,
+    ptr: cranelift_codegen::ir::Type,
+    regs_base: CValue,
+    obj: u32,
+    cached_obj: Option<(CValue, CValue)>,
+    entry: *const c_void,
+    kind: u8,
+    pic_slots: usize,
+    hit: Block,
+    miss: Block,
+) {
     let flags = MemFlagsData::trusted();
-    let addr = reg_addr(b, regs_base, obj);
-    let tag = load_tag(b, addr);
+    let (tag, cached_bits) = match cached_obj {
+        Some((t, p)) => (t, Some(p)),
+        None => {
+            let addr = reg_addr(b, regs_base, obj);
+            (load_tag(b, addr), None)
+        }
+    };
     let is_obj = b
         .ins()
         .icmp_imm_s(IntCC::Equal, tag, TAG_OBJECT as i64);
     let next = b.create_block();
     b.ins().brif(is_obj, next, &[], miss, &[]);
     b.switch_to_block(next);
-    let bits = load_payload_i64(b, addr);
+    let bits = match cached_bits {
+        Some(p) => p,
+        None => {
+            let addr = reg_addr(b, regs_base, obj);
+            load_payload_i64(b, addr)
+        }
+    };
     let hdr = b
         .ins()
         .band_imm_s(bits, layout.obj_handle_addr_mask as i64);
@@ -147,6 +175,11 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let fast = cell_block(self.builder);
         let slow = self.builder.create_block();
         let done = self.builder.create_block();
+        let forward_ref = matches!(cell, InlineCell::Ref) && self.next_field_obj == Some(dst);
+        if forward_ref {
+            self.builder.append_block_param(done, types::I8);
+            self.builder.append_block_param(done, types::I64);
+        }
         self.enter_cell(obj, name_str, cell, ic, fast, slow);
 
         self.builder.switch_to_block(fast);
@@ -154,18 +187,44 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let off = self.builder.block_params(fast)[1];
         let cell_addr = self.builder.ins().iadd(hdr, off);
         match cell {
-            InlineCell::Prim(fk) => self.emit_primitive_field_load(fk, cell_addr, dst),
-            InlineCell::Ref => self.emit_ref_field_load(cell_addr, dst, slow),
+            InlineCell::Prim(fk) => {
+                self.emit_primitive_field_load(fk, cell_addr, dst);
+                self.builder.ins().jump(done, &[]);
+            }
+            InlineCell::Ref => {
+                let (tag, payload) = self.emit_ref_field_load(cell_addr, dst, slow);
+                if forward_ref {
+                    self.builder.ins().jump(
+                        done,
+                        &[BlockArg::Value(tag), BlockArg::Value(payload)],
+                    );
+                } else {
+                    self.builder.ins().jump(done, &[]);
+                }
+            }
         }
-        self.builder.ins().jump(done, &[]);
 
         self.builder.switch_to_block(slow);
         self.field_get_slow(dst, obj, field_name, ic);
-        self.builder.ins().jump(done, &[]);
+        if forward_ref {
+            let s_addr = reg_addr(self.builder, self.regs_base, dst);
+            let s_tag = load_tag(self.builder, s_addr);
+            let s_pay = load_payload_i64(self.builder, s_addr);
+            self.builder.ins().jump(
+                done,
+                &[BlockArg::Value(s_tag), BlockArg::Value(s_pay)],
+            );
+        } else {
+            self.builder.ins().jump(done, &[]);
+        }
         self.builder.switch_to_block(done);
+        if forward_ref {
+            let params = self.builder.block_params(done);
+            self.pending_tagged_reg = Some((dst, params[0], params[1]));
+        }
     }
 
-    fn emit_ref_field_load(&mut self, cell_addr: CValue, dst: u32, slow: Block) {
+    fn emit_ref_field_load(&mut self, cell_addr: CValue, dst: u32, slow: Block) -> (CValue, CValue) {
         let flags = MemFlagsData::trusted();
         let fields_off = self.layout.obj_fields_offset;
         let dst_addr = reg_addr(self.builder, self.regs_base, dst);
@@ -197,6 +256,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .ins()
             .band_imm_s(raw, !(self.layout.ref_word_kind_mask as i64));
         store_tagged(self.builder, dst_addr, tag, payload);
+        (tag, payload)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -265,7 +325,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let addr = self.builder.ins().iadd(hdr, off);
         match cell {
             InlineCell::Prim(fk) => self.emit_primitive_field_load(fk, addr, dst),
-            InlineCell::Ref => self.emit_ref_field_load(addr, dst, slow),
+            InlineCell::Ref => {
+                let _ = self.emit_ref_field_load(addr, dst, slow);
+            }
         }
         emit_safepoint_check(
             self.builder,
@@ -1510,7 +1572,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             let addr = self.builder.ins().iadd(hdr, off);
             match cell {
                 InlineCell::Prim(fk) => self.emit_primitive_field_load(fk, addr, dst),
-                InlineCell::Ref => self.emit_ref_field_load(addr, dst, slow),
+                InlineCell::Ref => {
+                    let _ = self.emit_ref_field_load(addr, dst, slow);
+                }
             }
             self.builder.ins().jump(done, &[]);
 
@@ -1868,12 +1932,17 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             );
             self.builder.switch_to_block(guard);
         }
-        emit_guard(
+        let cached_obj = self
+            .prev_tagged_reg
+            .filter(|(r, _, _)| *r == obj)
+            .map(|(_, t, p)| (t, p));
+        emit_guard_with_cached(
             self.builder,
             self.layout,
             self.ptr,
             self.regs_base,
             obj,
+            cached_obj,
             ic,
             kind,
             4,
