@@ -155,6 +155,20 @@ impl EngineRegistry {
     }
     pub fn tier(&self) -> Option<&ActiveTier> { self.tier.get() }
     pub fn install_tier(&self, tier: ActiveTier) -> Result<(), ActiveTier> { self.tier.set(tier) }
+    pub(crate) fn reclaim_baseline_plans(&self, ir_ids: &[u64]) -> usize {
+        if ir_ids.is_empty() {
+            return 0;
+        }
+        let mut total = 0usize;
+        if let Some(engine) = self.baseline.get() {
+            total += engine.reclaim_plans(ir_ids);
+        }
+        #[cfg(all(test, feature = "interp"))]
+        if let Some(holder) = self.test_baseline.get() {
+            total += holder.tier().reclaim_plans(ir_ids);
+        }
+        total
+    }
     fn invoke(&self, ctx: &VmContext, module: &Module, func: &Function,
         args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome> {
         self.baseline()?

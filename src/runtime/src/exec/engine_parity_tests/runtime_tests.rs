@@ -648,3 +648,161 @@ fn jit_suspend_without_an_activation_discards_the_unowned_chain() {
     assert!(!vm.exec().has_async_cont());
     assert!(crate::exec::stack_guard::is_fatal(&vm));
 }
+
+#[cfg(feature = "interp")]
+fn add_consts_fn(name: &str, a: i64, b: i64) -> Function {
+    Function::new(crate::zpkg::ir::Function {
+        name: name.to_string(),
+        param_count: 0,
+        ret_type: "long".to_string(),
+        exec_mode: ExecMode::Jit,
+        blocks: vec![BasicBlock {
+            label: "entry".into(),
+            instructions: vec![
+                Instruction::ConstI64 { dst: 0, val: a },
+                Instruction::ConstI64 { dst: 1, val: b },
+                Instruction::Add { dst: 2, a: 0, b: 1 },
+            ],
+            terminator: Terminator::Ret { reg: Some(2) },
+        }],
+        is_static: false,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 0,
+        params_from: 0xFF,
+        max_reg: 3,
+        cold: None,
+        reg_types: Box::new([
+            crate::zpkg::IrType::I64,
+            crate::zpkg::IrType::I64,
+            crate::zpkg::IrType::I64,
+        ]),
+        block_index: std::collections::HashMap::new(),
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    })
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn jit_only_compile_does_not_pin_cached_ir_function() {
+    let module = module_of(vec![add_consts_fn("jit_only", 19, 23)]);
+    let vm = VmContext::new();
+    install(&vm, &module, default_config()).expect("install");
+    let out = call_fn(&vm, &module, &module.functions[0], &[]).expect("jit call");
+    assert!(matches!(out, ExecOutcome::Returned(Some(Value::I64(42)))));
+    assert!(is_compiled(&vm, 0));
+    // Never executed on baseline interpreter: transient lowering was freed by drop_lowered_ir.
+    assert!(module.functions[0].lowered_ir.get().is_none());
+    assert_eq!(vm.core().exec().pending_plan_reclaim_len(), 0);
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn tiered_plan_reclaimed_on_gc_pause_and_fallback_still_executes() {
+    let module = module_of(vec![add_consts_fn("tiered_add", 30, 12)]);
+    let vm = VmContext::new();
+    // 1. Warm up in baseline interpreter so `lowered_ir` and `PreparedPlan::program` exist.
+    let interp_out = invoke_baseline(&vm, &module, &module.functions[0], &[]).expect("baseline");
+    assert!(matches!(interp_out, ExecOutcome::Returned(Some(Value::I64(42)))));
+    assert!(module.functions[0].lowered_ir.get().is_some());
+
+    // 2. Promote in JIT: normal compile notifies Core to queue baseline bytecode reclamation.
+    install(&vm, &module, default_config()).expect("install");
+    let jit_out = call_fn(&vm, &module, &module.functions[0], &[]).expect("jit");
+    assert!(matches!(jit_out, ExecOutcome::Returned(Some(Value::I64(42)))));
+    assert_eq!(vm.core().exec().pending_plan_reclaim_len(), 1);
+
+    // 3. GC pause with zero active frames reclaims the baseline `Program`.
+    vm.heap().force_collect();
+    assert_eq!(vm.core().exec().pending_plan_reclaim_len(), 0);
+    assert_eq!(vm.core().exec().reclaimed_plan_count(), 1);
+
+    // Second GC is idempotent.
+    vm.heap().force_collect();
+    assert_eq!(vm.core().exec().reclaimed_plan_count(), 1);
+
+    // 4. Subsequent baseline fallback still succeeds via `execute_blocks` over `plan.ir()`.
+    let fallback_out = invoke_baseline(&vm, &module, &module.functions[0], &[]).expect("fallback");
+    assert!(matches!(fallback_out, ExecOutcome::Returned(Some(Value::I64(42)))));
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn active_interp_frame_defers_plan_reclaim_until_frame_pops() {
+    let module = module_of(vec![add_consts_fn("active_fn", 10, 5)]);
+    let vm = VmContext::new();
+    let _ = invoke_baseline(&vm, &module, &module.functions[0], &[]).expect("baseline");
+    install(&vm, &module, default_config()).expect("install");
+    let _ = call_fn(&vm, &module, &module.functions[0], &[]).expect("jit");
+    assert_eq!(vm.core().exec().pending_plan_reclaim_len(), 1);
+
+    // Simulate an outer active interpreter frame for the same function during GC.
+    let regs: Vec<Value> = Vec::new();
+    crate::exec::push_frame(&vm, VmFrame::new(&module.functions[0], &regs));
+    vm.heap().force_collect();
+    assert_eq!(vm.core().exec().reclaimed_plan_count(), 0);
+    assert_eq!(vm.core().exec().pending_plan_reclaim_len(), 1);
+
+    // Once the frame pops, the next GC pause safely reclaims the baseline program.
+    vm.exec().pop_frame();
+    vm.heap().force_collect();
+    assert_eq!(vm.core().exec().reclaimed_plan_count(), 1);
+    assert_eq!(vm.core().exec().pending_plan_reclaim_len(), 0);
+}
+
+#[cfg(feature = "interp")]
+#[test]
+fn async_function_keeps_baseline_plan_after_jit_compile() {
+    let async_fn = Function::new(crate::zpkg::ir::Function {
+        name: "async_keep".to_string(),
+        param_count: 0,
+        ret_type: "long".to_string(),
+        exec_mode: ExecMode::Jit,
+        blocks: vec![
+            BasicBlock {
+                label: "entry".into(),
+                instructions: vec![
+                    Instruction::ConstI64 { dst: 0, val: 7 },
+                    Instruction::ConstBool { dst: 1, val: true },
+                ],
+                terminator: Terminator::BrCond {
+                    cond: 1,
+                    true_label: "done".into(),
+                    false_label: "susp".into(),
+                },
+            },
+            BasicBlock {
+                label: "susp".into(),
+                instructions: vec![suspend_op("__async_suspend")],
+                terminator: Terminator::Ret { reg: Some(0) },
+            },
+            BasicBlock {
+                label: "done".into(),
+                instructions: vec![],
+                terminator: Terminator::Ret { reg: Some(0) },
+            },
+        ],
+        is_static: false,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 0,
+        params_from: 0xFF,
+        max_reg: 2,
+        cold: None,
+        reg_types: Box::new([crate::zpkg::IrType::I64, crate::zpkg::IrType::I64]),
+        block_index: std::collections::HashMap::new(),
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    });
+    let module = module_of(vec![async_fn]);
+    let vm = VmContext::new();
+    let interp_out = invoke_baseline(&vm, &module, &module.functions[0], &[]).expect("baseline");
+    assert!(matches!(interp_out, ExecOutcome::Returned(Some(Value::I64(7)))));
+    install(&vm, &module, default_config()).expect("install");
+    let jit_out = call_fn(&vm, &module, &module.functions[0], &[]).expect("jit");
+    assert!(matches!(jit_out, ExecOutcome::Returned(Some(Value::I64(7)))));
+    // Async function keeps its baseline bytecode plan for continuation resume fallback.
+    assert_eq!(vm.core().exec().pending_plan_reclaim_len(), 0);
+}
+

@@ -118,7 +118,7 @@ pub(crate) unsafe fn resume_entry(
             )
         }
     } else if entry_instr == 0 {
-        if let Some(program) = &plan.program {
+        if let Some(program) = plan.program() {
             unsafe { program.execute(engine, thread, module, plan, &mut frame, entry_block) }
         } else {
             unsafe {
@@ -304,7 +304,7 @@ unsafe fn exec_function_body(
     unsafe { engine.services.check_safepoint(thread) };
     if frame_guard.dbg_active {
         unsafe { execute_blocks::<true>(engine, thread, module, plan, frame, 0, 0) }
-    } else if let Some(program) = &plan.program {
+    } else if let Some(program) = plan.program() {
         unsafe { program.execute(engine, thread, module, plan, frame, 0) }
     } else {
         unsafe { execute_blocks::<false>(engine, thread, module, plan, frame, 0, 0) }
@@ -428,7 +428,7 @@ unsafe fn execute_blocks<const DEBUG: bool>(
 
     loop {
         if !DEBUG && start_instr == 0 {
-            if let Some(code) = &plan.program {
+            if let Some(code) = plan.program() {
                 return unsafe { code.execute(engine, thread, module, plan, frame, block_idx) };
             }
         }

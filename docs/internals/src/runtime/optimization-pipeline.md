@@ -1,6 +1,6 @@
 # 优化管线（编译期 IR 优化 + 运行时 JIT/interp 分层）
 
-> 待办：运行时 JIT 分层（升级触发条件与旧表示回收路径）尚未实施。
+> 运行时 JIT 分层已启用（调用计数 / OSR 升级），非异步函数在正常入口 JIT 编译完成后通过 `DispatchService::notify_compiled` 登记，并在下一次 GC 停顿确认所有线程帧栈无活跃解释帧后经 `BaselineEngineApi::reclaim_plans` 回收其基线 `BcOp` 预解码计划；仅走 JIT 编译的函数使用瞬态降级缓冲并在编译结束立即释放。
 
 z42 有两条优化路径,共用同一份 z42 IR,但优化的位置和消费方式不同:
 
