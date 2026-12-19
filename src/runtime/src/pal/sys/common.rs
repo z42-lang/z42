@@ -288,7 +288,7 @@ pub(crate) mod io {
             ))
         }
 
-        pub(crate) fn arm(&self, _: RawIoHandle, _: u64, _: Interest) -> io::Result<()> {
+        pub(crate) fn arm(&self, _: RawIoHandle, _: u64, _: Interest, _: bool) -> io::Result<()> {
             Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported"))
         }
 

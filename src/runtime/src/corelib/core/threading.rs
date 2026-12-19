@@ -143,7 +143,7 @@ pub(crate) fn thread_spawn(ctx: &VmContext, action: &Value) -> Result<i64, crate
         message: format!("__thread_spawn: cannot create thread: {e}"),
     })?;
 
-    state(ctx)?.slots.lock().insert(id, ThreadSlot { handle, done });
+    state(ctx)?.slots.insert(id, ThreadSlot { handle, done });
     Ok(id as i64)
 }
 
@@ -185,19 +185,21 @@ pub(crate) mod typed {
             class: "Std.Threading.ThreadException", message,
         };
         let state = super::state(ctx)?;
-        let (entry, edge) = {
-            let mut slots = state.slots.lock();
-            let key = slot as u64;
-            let target = slots.get(&key).ok_or_else(|| fail("thread already joined".into()))?.handle.thread().id();
-            let caller = std::thread::current().id();
-            if target == caller {
-                return Err(fail("cannot join the current thread".into()));
-            }
-            let edge = state.joins.begin(caller, target)
-                .ok_or_else(|| fail("thread join would create a cycle".into()))?;
-            let entry = slots.remove(&key).ok_or_else(|| fail("thread already joined".into()))?;
-            (entry, edge)
-        };
+        let (entry, edge) = state.slots.try_take_with(
+            slot as u64,
+            || fail("thread already joined".into()),
+            |entry| {
+                let target = entry.handle.thread().id();
+                let caller = std::thread::current().id();
+                if target == caller {
+                    return Err(fail("cannot join the current thread".into()));
+                }
+                state
+                    .joins
+                    .begin(caller, target)
+                    .ok_or_else(|| fail("thread join would create a cycle".into()))
+            },
+        )?;
         Ok(Blocking::new(move || {
             let _edge = edge;
             match entry.handle.join() {
@@ -229,20 +231,21 @@ pub(crate) mod typed {
         };
         let state = super::state(ctx)?;
         let key = slot as u64;
-        let (done, edge) = {
-            let slots = state.slots.lock();
-            let entry = slots.get(&key).ok_or_else(|| fail("thread already joined".into()))?;
-            let target = entry.handle.thread().id();
-            let caller = std::thread::current().id();
-            if target == caller {
-                return Err(fail("cannot join the current thread".into()));
-            }
-            let edge = state
-                .joins
-                .begin(caller, target)
-                .ok_or_else(|| fail("thread join would create a cycle".into()))?;
-            (std::sync::Arc::clone(&entry.done), edge)
-        };
+        let (done, edge) = state
+            .slots
+            .with(key, |entry| {
+                let target = entry.handle.thread().id();
+                let caller = std::thread::current().id();
+                if target == caller {
+                    return Err(fail("cannot join the current thread".into()));
+                }
+                let edge = state
+                    .joins
+                    .begin(caller, target)
+                    .ok_or_else(|| fail("thread join would create a cycle".into()))?;
+                Ok((std::sync::Arc::clone(&entry.done), edge))
+            })
+            .ok_or_else(|| fail("thread already joined".into()))??;
         let wait_dur = std::time::Duration::from_millis(timeout_ms as u64);
         Ok(Blocking::new(move || {
             let _edge = edge;
@@ -266,8 +269,7 @@ pub(crate) mod typed {
             let state = super::state(ctx)?;
             let entry = state
                 .slots
-                .lock()
-                .remove(&key)
+                .take(key)
                 .ok_or_else(|| fail("thread already joined".into()))?;
             match entry.handle.join() {
                 Ok(Ok(())) => Ok(true),

@@ -2,6 +2,9 @@
 //!
 //! Pure leaf platform abstraction: exposes OS-neutral [`RawIoHandle`],
 //! [`Interest`], [`IoEvent`], and [`Poller`] backed by `pal/sys/*/io.rs`.
+//! Uses one-shot readiness arming (`EPOLLONESHOT` / `EV_ONESHOT`) so streaming
+//! `try_read` / `try_write` bursts that do not hit `WouldBlock` trigger zero
+//! background reactor thread wakeups.
 
 use std::io;
 use std::net::{TcpListener, TcpStream, UdpSocket};
@@ -47,6 +50,7 @@ pub(crate) struct IoEvent {
     pub(crate) token: u64,
     pub(crate) readable: bool,
     pub(crate) writable: bool,
+    pub(crate) read_eof: bool,
     pub(crate) error: bool,
 }
 
@@ -94,10 +98,18 @@ impl Poller {
     }
 
     /// Arm one-shot readiness notifications for `handle` carrying `token`.
+    /// `already_added` selects direct `EPOLL_CTL_MOD` vs initial `EPOLL_CTL_ADD` on Linux/Android,
+    /// avoiding a failing `ENOENT` syscall on first wait.
     /// Must never be called with `token == 0` (reserved for internal wakeup).
-    pub(crate) fn arm(&self, handle: RawIoHandle, token: u64, interest: Interest) -> io::Result<()> {
+    pub(crate) fn arm(
+        &self,
+        handle: RawIoHandle,
+        token: u64,
+        interest: Interest,
+        already_added: bool,
+    ) -> io::Result<()> {
         debug_assert!(token != 0, "token 0 is reserved for poller wakeup");
-        self.inner.arm(handle, token, interest)
+        self.inner.arm(handle, token, interest, already_added)
     }
 
     /// Remove `handle` from the poller before the OS descriptor is closed.
