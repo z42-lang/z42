@@ -226,3 +226,44 @@ void test_licm_keeps_parameter_write_and_dependent_expression_in_loop() {
     Assert.Equal(0, f.Blocks[0].InstrCount);
     Assert.Equal(2, body.InstrCount);
 }
+
+[Test]
+void test_licm_hoists_pure_and_array_length_across_calls_while_gating_readonly_loads() {
+    var f = LicmFixture.Make(1, 3);
+    f.ParamCount = 1;
+    f.IsStatic = false;
+    var header = f.Blocks[1];
+    var body = f.Blocks[2];
+    var recv = new TypedReg(0, IrType.Ref);
+    var lenReg = new TypedReg(6, IrType.I32);
+    var lenGet = new FieldGetInstr(lenReg, recv, "Length");
+    lenGet.IsArrayLength = true;
+    var oldHeaderCount = header.InstrCount;
+    var newHeader = new IrInstr[oldHeaderCount + 1];
+    newHeader[0] = lenGet;
+    for (int i = 0; i < oldHeaderCount; i = i + 1) { newHeader[i + 1] = header.Instrs[i]; }
+    header.Instrs = newHeader;
+    header.InstrCount = oldHeaderCount + 1;
+
+    var roReg = new TypedReg(7, IrType.I32);
+    var roGet = new FieldGetInstr(roReg, recv, "Tag");
+    roGet.Readonly = true;
+    var callDst = new TypedReg(8, IrType.Void);
+    var call = new CallInstr(callDst, "External.Effect", new TypedReg[] { recv }, 1);
+    body.Instrs[1] = roGet;
+    body.Instrs[2] = call;
+    f.MaxReg = 8;
+
+    IrLicm.Run(f, Opt.Licm | Opt.ReadonlyLoad, null);
+
+    // Header array.Length and pure body const hoist to pre-header even with a call in the loop.
+    Assert.Equal(2, f.Blocks[0].InstrCount);
+    Assert.True(f.Blocks[0].Instrs[0] is FieldGetInstr);
+    Assert.True((f.Blocks[0].Instrs[0] as FieldGetInstr).IsArrayLength);
+    Assert.True(f.Blocks[0].Instrs[1] is ConstI64Instr);
+    // Readonly field load stays in the loop because the loop contains a may-suspend call.
+    Assert.Equal(2, body.InstrCount);
+    Assert.True(body.Instrs[0] is FieldGetInstr);
+    Assert.True(body.Instrs[1] is CallInstr);
+}
+
