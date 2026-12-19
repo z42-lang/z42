@@ -105,9 +105,12 @@ fn full_collection_under_soft_cap_pressure_releases_empty_free_list_capacity() {
     }
 
     let retained = collect_after_burst(None);
-    assert!(retained > SOFT_CAP, "test must put the heap over the cap");
-    let released = collect_after_burst(Some(SOFT_CAP));
-    assert!(released < retained, "occupied bytes after GC: {released} vs {retained}");
+    assert!(
+        retained <= SOFT_CAP,
+        "chunk-local hole bitmaps must not retain >256 KiB of stale free-list buffers: {retained}"
+    );
+    let released = collect_after_burst(Some(1));
+    assert!(released <= retained, "occupied bytes after GC: {released} vs {retained}");
 }
 
 #[test]

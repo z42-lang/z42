@@ -186,9 +186,14 @@ impl crate::gc::Heap {
                     return None;
                 }
             }
-            // M12: a dead slot of this size class first (`var_region::holes`) — lock-free out of
-            // the thread's stash, refilled in batches under the region lock until the region has
-            // none of this class left before the next collection.
+            // Bump-first within the thread's already-borrowed contiguous chunk for L1/L2 locality.
+            // Only fall back to partially-live chunk holes when no active chunk can fit this block
+            // (so holes are drained before borrowing a brand-new OS chunk).
+            if let Some(claim) = tlab.var.as_mut() {
+                if let Some(vref) = claim.fill(payload, footprint, size_class, block_type) {
+                    return Some(vref);
+                }
+            }
             let stash = &mut tlab.holes;
             if stash.has(size_class)
                 || (!stash.is_dry(size_class) && self.region_var.lock().take_holes(size_class, stash))
@@ -197,19 +202,15 @@ impl crate::gc::Heap {
                 // from this heap's region (the epoch check above binds the TLAB to it).
                 return Some(unsafe { stash.fill(size_class, payload, block_type) });
             }
-            if tlab.var.as_ref().map_or(true, |c| !c.has_room(footprint)) {
-                // Publish the previous claim and borrow its replacement under one
-                // region lock. The owner initializes the new block after unlocking.
-                let mut previous = tlab.var.take();
-                let mut region = self.region_var.lock();
-                if let Some(full) = previous.as_mut() {
-                    region.retire_chunk(full);
-                }
-                tlab.var = Some(region.borrow_chunk());
+            // Publish the previous full claim (if any) and borrow its replacement under one
+            // region lock. The owner initializes the new block after unlocking.
+            let mut previous = tlab.var.take();
+            let mut region = self.region_var.lock();
+            if let Some(full) = previous.as_mut() {
+                region.retire_chunk(full);
             }
-            // A fresh chunk (cap == CHUNK_BYTES) fits any non-oversized footprint,
-            // so fill only returns None on a genuinely full reused claim — which
-            // the has_room check above already excluded.
+            tlab.var = Some(region.borrow_chunk());
+            // A fresh chunk (cap == CHUNK_BYTES) fits any non-oversized footprint.
             tlab.var.as_mut().and_then(|c| c.fill(payload, footprint, size_class, block_type))
         })
     }
@@ -805,16 +806,10 @@ mod alloc_object {
                 if next_bytes >= tlab.flush_budget {
                     return None;
                 }
-                let vref = if tlab.holes.has(size_class) {
-                    // SAFETY: owner thread; slot belongs to this heap's region.
-                    unsafe { tlab.holes.fill(size_class, payload, BlockType::Object) }
-                } else if tlab.holes.is_dry(size_class) {
-                    tlab.var
-                        .as_mut()?
-                        .fill(payload, footprint, size_class, BlockType::Object)?
-                } else {
-                    return None;
-                };
+                let vref = tlab
+                    .var
+                    .as_mut()?
+                    .fill(payload, footprint, size_class, BlockType::Object)?;
                 tlab.pending_allocs += 1;
                 tlab.pending_bytes = next_bytes;
                 Some(vref)
