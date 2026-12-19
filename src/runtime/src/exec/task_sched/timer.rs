@@ -244,6 +244,7 @@ impl TimerHeap {
 
     /// Wake the background thread only when it is parked past `deadline_ns`.
     fn push(&mut self, deadline_ns: i64, action: TimerAction) -> (u64, bool) {
+        let deadline_ns = deadline_ns.min(i64::MAX - 1);
         let seq = self.next_seq;
         self.next_seq = self.next_seq.wrapping_add(1);
         let wake = self.worker_wakeup_ns > deadline_ns;
@@ -341,6 +342,11 @@ impl TimerDriver {
             #[cfg(all(test, not(target_arch = "wasm32")))]
             worker: Mutex::new(None),
         }
+    }
+
+    #[inline]
+    pub(super) fn has_armed_timers(&self) -> bool {
+        self.earliest_deadline_ns.load(Ordering::Acquire) != i64::MAX
     }
 
     #[inline]

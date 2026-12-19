@@ -1,5 +1,8 @@
 //! Task records, completion publication and managed handle retirement.
-use super::types::{is_terminal_status, ShardedTable, TaskEntry, TaskRecord, TASK_CANCELED, TASK_RUNNING};
+use super::types::{
+    is_terminal_status, ShardedTable, TaskEntry, TaskRecord, TASK_CANCELED, TASK_FAULTED,
+    TASK_RUNNING,
+};
 use crate::gc::RootHandle;
 use smallvec::SmallVec;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -199,7 +202,8 @@ impl TaskRegistry {
 impl Claim<'_> {
     pub(super) fn publish(mut self, status: u8) -> Option<Published> {
         debug_assert!(is_terminal_status(status));
-        let result = self.registry.records.with_mut(self.id, |task| {
+        let mut published_out = None;
+        self.registry.records.remove_if(self.id, |task| {
             let mut streams = SmallVec::new();
             let _order = (!task.streams.is_empty()).then(|| self.registry.stream_order.lock());
             task.completion_order = self.registry.next_completion.fetch_add(1, Ordering::Relaxed);
@@ -216,17 +220,25 @@ impl Claim<'_> {
                     }
                 }
             }
-            Published {
+            let settled_scope_id = task.scope_id;
+            // Only faulted tasks retain their scope association until `scope_harvest_faults`
+            // reads `exception_observed`; succeeded/canceled tasks detach immediately so
+            // long-lived open `TaskScope`s never retain completed `TaskRecord`s.
+            if status != TASK_FAULTED {
+                task.scope_id = 0;
+            }
+            published_out = Some(Published {
                 streams,
-                scope_id: task.scope_id,
+                scope_id: settled_scope_id,
                 cancel_node_id: task.cancel_node_id,
                 detached: task.detached,
                 root: task.task_obj_root.take(),
                 waiters: std::mem::take(&mut task.waiters),
-            }
+            });
+            task.scope_id == 0 && task.handle_collected
         });
         self.published = true;
-        result
+        published_out
     }
 }
 

@@ -17,7 +17,7 @@ use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
 const COMPENSATION_IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 #[cfg(not(target_arch = "wasm32"))]
-const WARM_CONTEXT_GRACE: Duration = Duration::from_millis(5);
+const WARM_CONTEXT_GRACE: Duration = Duration::from_millis(50);
 
 pub(super) struct WorkerPool {
     vm_core: OnceLock<Weak<VmCore>>,
@@ -141,12 +141,16 @@ impl WorkerPool {
         self.shutdown.store(true, Ordering::Release);
     }
 
+    #[cfg(test)]
+    pub(super) fn set_spawned_base_for_test(&self, count: usize) {
+        self.spawned_base.store(count, Ordering::Release);
+    }
+
     #[cfg(target_arch = "wasm32")]
     pub(super) fn ensure_worker(&self) {}
 
-    /// Lazily spawn a new worker up to `target_concurrency`.
-    /// Callers have already notified any idle workers via `ReadyQueue`, so once all
-    /// base workers exist this is a single relaxed/acquire check with zero lock or Arc traffic.
+    /// Lazily spawn a base worker up to `target_concurrency`, or an elastic compensation
+    /// worker when blocked base workers drop active unblocked capacity below `target_concurrency`.
     #[cfg(not(target_arch = "wasm32"))]
     #[inline]
     pub(super) fn ensure_worker(&self) {
@@ -154,7 +158,10 @@ impl WorkerPool {
             return;
         }
         let target = self.target_concurrency.load(Ordering::Acquire);
-        if self.spawned_base.load(Ordering::Acquire) >= target {
+        let spawned = self.spawned_base.load(Ordering::Acquire);
+        let blocked = self.blocked_workers.load(Ordering::Acquire);
+        let comp = self.active_compensation.load(Ordering::Acquire);
+        if spawned >= target && (spawned + comp).saturating_sub(blocked) >= target {
             return;
         }
         self.spawn_worker_slow(target);
@@ -179,7 +186,42 @@ impl WorkerPool {
             return;
         }
         let current = self.spawned_base.load(Ordering::Acquire);
-        if current >= target {
+        if current < target {
+            let Some(core) = self.vm_core.get().and_then(Weak::upgrade) else {
+                return;
+            };
+            if core.runtime().module.is_none() {
+                return;
+            }
+            let stack_size = core.vm_thread_stack_size;
+            let slot = current;
+            self.spawned_base.store(current + 1, Ordering::Release);
+            let core_weak = Arc::downgrade(&core);
+            drop(core);
+
+            let spawned = std::thread::Builder::new()
+                .name(format!("z42-async-worker-{slot}"))
+                .stack_size(stack_size)
+                .spawn(move || {
+                    run_worker_loop(rt, core_weak, Some(slot), None);
+                });
+            if spawned.is_err() {
+                self.spawned_base.fetch_sub(1, Ordering::AcqRel);
+            }
+            return;
+        }
+
+        let blocked = self.blocked_workers.load(Ordering::Acquire);
+        let cur_comp = self.active_compensation.load(Ordering::Acquire);
+        if (current + cur_comp).saturating_sub(blocked) < target && rt.ready.has_runnable_work() {
+            self.spawn_compensation_locked(rt, target, cur_comp);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn spawn_compensation_locked(&self, rt: Arc<TaskRuntime>, target: usize, cur_comp: usize) {
+        let comp_cap = target.saturating_mul(2).clamp(2, 32);
+        if cur_comp >= comp_cap {
             return;
         }
         let Some(core) = self.vm_core.get().and_then(Weak::upgrade) else {
@@ -189,19 +231,25 @@ impl WorkerPool {
             return;
         }
         let stack_size = core.vm_thread_stack_size;
-        let slot = current;
-        self.spawned_base.store(current + 1, Ordering::Release);
         let core_weak = Arc::downgrade(&core);
-        drop(core);
 
+        self.active_compensation.fetch_add(1, Ordering::AcqRel);
         let spawned = std::thread::Builder::new()
-            .name(format!("z42-async-worker-{slot}"))
+            .name(format!("z42-async-comp-{cur_comp}"))
             .stack_size(stack_size)
             .spawn(move || {
-                run_worker_loop(rt, core_weak, Some(slot), None);
+                let _comp_guard = CompensationGuard {
+                    rt: Arc::clone(&rt),
+                };
+                run_worker_loop(rt, core_weak, None, Some(COMPENSATION_IDLE_TIMEOUT));
             });
-        if spawned.is_err() {
-            self.spawned_base.fetch_sub(1, Ordering::AcqRel);
+        if spawned.is_ok() {
+            core.diagnostics()
+                .counters()
+                .carrier_compensations
+                .fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.active_compensation.fetch_sub(1, Ordering::AcqRel);
         }
     }
 
@@ -237,37 +285,7 @@ impl WorkerPool {
             return;
         }
         let cur_comp = self.active_compensation.load(Ordering::Acquire);
-        if cur_comp >= comp_cap {
-            return;
-        }
-        let Some(core) = self.vm_core.get().and_then(Weak::upgrade) else {
-            return;
-        };
-        if core.runtime().module.is_none() {
-            return;
-        }
-        let stack_size = core.vm_thread_stack_size;
-        let core_weak = Arc::downgrade(&core);
-
-        self.active_compensation.fetch_add(1, Ordering::AcqRel);
-        let spawned = std::thread::Builder::new()
-            .name(format!("z42-async-comp-{cur_comp}"))
-            .stack_size(stack_size)
-            .spawn(move || {
-                let _comp_guard = CompensationGuard {
-                    rt: Arc::clone(&rt),
-                };
-                run_worker_loop(rt, core_weak, None, Some(COMPENSATION_IDLE_TIMEOUT));
-            });
-        if spawned.is_ok() {
-            core.diagnostics()
-                .counters()
-                .carrier_compensations
-                .fetch_add(1, Ordering::Relaxed);
-        } else {
-            self.active_compensation.fetch_sub(1, Ordering::AcqRel);
-        }
-        drop(core);
+        self.spawn_compensation_locked(rt, target, cur_comp);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -348,7 +366,7 @@ fn run_worker_loop(
                 WARM_CONTEXT_GRACE,
                 || {
                     worker_ctx.core().threads().registered_context_count()
-                        <= rt.worker_pool.attached_workers()
+                        <= rt.total_attached_workers()
                 },
             );
             drop(park);

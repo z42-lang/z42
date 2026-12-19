@@ -21,6 +21,7 @@ impl RuntimeConfig {
             trace_timeline: self.trace_out.is_some(),
             vm_thread_stack_size: self.vm_thread_stack_size(),
             async_workers: self.async_workers(),
+            blocking_max_threads: self.blocking_max_threads(),
         }
     }
 

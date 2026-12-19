@@ -1,15 +1,33 @@
-use super::{ExecOwner, Monitor, MonitorWaker};
+use super::{ExecOwner, Monitor, MonitorWaker, FOREIGN_OS_OWNERS};
 use std::sync::{
     Arc,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 #[derive(Debug)]
 struct Counter(Arc<AtomicUsize>);
 
 impl MonitorWaker for Counter {
-    fn wake(&self) {
+    fn wake(&self) -> bool {
         self.0.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+}
+
+#[derive(Debug)]
+struct CancelableWaker {
+    active: AtomicBool,
+    woken: Arc<AtomicUsize>,
+}
+
+impl MonitorWaker for CancelableWaker {
+    fn wake(&self) -> bool {
+        if self.active.load(Ordering::Acquire) {
+            self.woken.fetch_add(1, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -210,4 +228,69 @@ fn selector_wakes_only_arms_that_can_now_claim() {
     assert!(monitor.try_enter_owner(owner));
     assert!(monitor.release_sender(owner));
     assert_eq!(writes.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn exited_os_threads_remove_their_owner_tags_from_foreign_map() {
+    let monitor = Arc::new(Monitor::new());
+    let mut exited_tids = Vec::with_capacity(16);
+    for _ in 0..16 {
+        let m = Arc::clone(&monitor);
+        let h = std::thread::spawn(move || {
+            let tid = std::thread::current().id();
+            assert!(m.try_enter());
+            assert!(m.release_unchanged(ExecOwner::OsThread(tid)));
+            tid
+        });
+        exited_tids.push(h.join().unwrap());
+    }
+    let map = FOREIGN_OS_OWNERS.get().unwrap().lock();
+    for tid in exited_tids {
+        assert!(!map.contains_key(&tid), "exited thread {tid:?} leaked in FOREIGN_OS_OWNERS");
+    }
+}
+
+#[test]
+fn release_skips_unretired_canceled_waker_and_wakes_next_contender_once() {
+    let monitor = Monitor::new();
+    let holder = ExecOwner::Task(1);
+    let waiter_canceled = ExecOwner::Task(2);
+    let waiter_live = ExecOwner::Task(3);
+    let waiter_third = ExecOwner::Task(4);
+
+    assert!(monitor.try_enter_owner(holder));
+
+    let c_canceled = Arc::new(AtomicUsize::new(0));
+    let c_live = Arc::new(AtomicUsize::new(0));
+    let c_third = Arc::new(AtomicUsize::new(0));
+
+    // Strong Arc is still alive (simulating a canceled WaitSlot not yet retired by its task quantum),
+    // so Weak::upgrade() succeeds, but wake() returns false!
+    let w_canceled: Arc<dyn MonitorWaker> = Arc::new(CancelableWaker {
+        active: AtomicBool::new(false),
+        woken: c_canceled.clone(),
+    });
+    let w_live: Arc<dyn MonitorWaker> = Arc::new(Counter(c_live.clone()));
+    let w_third: Arc<dyn MonitorWaker> = Arc::new(Counter(c_third.clone()));
+
+    assert_eq!(
+        monitor.try_enter_or_subscribe_entry(waiter_canceled, &Arc::downgrade(&w_canceled)),
+        super::Acquired::HeldByAnother
+    );
+    assert_eq!(
+        monitor.try_enter_or_subscribe_entry(waiter_live, &Arc::downgrade(&w_live)),
+        super::Acquired::HeldByAnother
+    );
+    assert_eq!(
+        monitor.try_enter_or_subscribe_entry(waiter_third, &Arc::downgrade(&w_third)),
+        super::Acquired::HeldByAnother
+    );
+
+    // Release skips w_canceled (whose wake() returned false) and wakes ONLY w_live (not w_third).
+    assert!(monitor.release_unchanged(holder));
+    assert_eq!(c_canceled.load(Ordering::Relaxed), 0);
+    assert_eq!(c_live.load(Ordering::Relaxed), 1);
+    assert_eq!(c_third.load(Ordering::Relaxed), 0);
+
+    drop((w_canceled, w_live, w_third));
 }

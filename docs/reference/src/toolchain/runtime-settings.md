@@ -92,22 +92,22 @@ z42c build: warning: [profile.release.runtime] 未知运行时旋钮 `gc-mdoe`�
 - `--all`：让 `--list-knobs` / `--show-config` 连 `unsupported` 与 `internal` 档一起列出；
 - `--json`：改输出 JSON 而非文本。
 
-### 默认只看得到 18 个
+### 默认只看得到 19 个
 
-`--list-knobs` 默认**只列 `public` 档的 18 个**，`--all` 才列出全部 53 个：
+`--list-knobs` 默认**只列 `public` 档的 19 个**，`--all` 才列出全部 54 个：
 
 ```console
 $ z42vm --list-knobs
-runtime knobs (18 of 53; pass --all for unsupported + internal knobs)
+runtime knobs (19 of 54; pass --all for unsupported + internal knobs)
 …
 $ z42vm --list-knobs --all
-runtime knobs (53 of 53)
+runtime knobs (54 of 54)
 ```
 
-`--show-config` 同样默认 18 行、`--all` 53 行。从 z42 代码里调
-`Std.Runtime.RuntimeConfig.Names()` 拿到的是**全部 53 个**——脚本侧不分档。
+`--show-config` 同样默认 19 行、`--all` 54 行。从 z42 代码里调
+`Std.Runtime.RuntimeConfig.Names()` 拿到的是**全部 54 个**——脚本侧不分档。
 
-那 53 个里有 7 个是**元旋钮**（`Z42_CONFIG` / `Z42_APP_CONFIG` / `Z42_STRICT_CONFIG` /
+那 54 个里有 7 个是**元旋钮**（`Z42_CONFIG` / `Z42_APP_CONFIG` / `Z42_STRICT_CONFIG` /
 `Z42_HOME` / `Z42_PORTABLE_VM` / `Z42_DEBUG_TOKEN` / `Z42_RUNTIME_LIBRARY`）。它们用于定位配置和 SDK、控制诊断或提供调试凭据，不能写入应用配置文件。调试令牌和 Core 路径只从环境变量读取。
 
 `--show-config` 的输出每行是 `key = 值  [来源层]`，被压过的层缩进列在下面：
@@ -207,6 +207,7 @@ probing 路径 ${Z42_HOME}/programs/z42c 无法解析 —— 是否没有安装 
 | 旋钮 | 环境变量 | 类型 | 默认 |
 |---|---|---|---|
 | `async-workers` | `Z42_ASYNC_WORKERS` | int[0..256] | CPU 核心数（单核主机为 `1`；`wasm` 不支持） |
+| `blocking-max-threads` | `Z42_BLOCKING_MAX_THREADS` | int[1..4096] | `clamp(CPU 核心数 * 8, 64, 512)`（`wasm` 不支持） |
 | `mode` | `Z42_MODE` | enum(`interp`\|`jit`\|`aot`) | build 默认（编进了 jit 就 jit，否则 interp）。SDK 的 launcher、builder、开发者工具与 REPL 采用此默认值。 |
 | `log` | `Z42_LOG` | string | `z42=warn`（`--verbose` 下 `z42=info`） |
 | `libs` | `Z42_LIBS` | path | `<z42vm 所在目录>/../libs/`；开发路径由构建工具通过环境配置注入 |
@@ -228,6 +229,7 @@ probing 路径 ${Z42_HOME}/programs/z42c 无法解析 —— 是否没有安装 
 逐条取值语义：
 
 - **`async-workers`** — M:N 异步任务 Work-Stealing 线程池的目标并发度。设为 `0` 或 `1` 时退化为单线程协作调度（不启动后台工作线程）；未设置时按当前主机可用 CPU 核心数自动决定，并在首次出现多任务并行时惰性启动工作线程。
+- **`blocking-max-threads`** — 弹性阻塞卸载池（`Task.RunBlocking`、大文件 I/O、DNS 解析与阻塞 FFI）允许同时存活的最大工作线程数，取值区间 `[1, 4096]`；空闲线程超时自动回收。
 - **`mode`** — 默认执行模式。命令行 `--mode` 压过它，它压过 build 默认。值 `aot` 会被
   收下，但没有 `aot` feature 的 build 会警告并回落 build 默认；`--mode` 旗标本身只接受
   `interp` / `jit`。

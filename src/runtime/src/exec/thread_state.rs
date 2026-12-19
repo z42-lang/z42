@@ -53,6 +53,10 @@ pub struct ThreadExecState {
     ambient_deadline_ns: AtomicI64,
     /// Active `CancelNodeId` (`0` = none) when `Cancellation` is used outside a scheduled `Task`.
     ambient_cancel_node: AtomicU64,
+    /// Owner-thread batched `TaskRuntime` ID cache (`[sched_id_next, sched_id_end)`).
+    sched_id_rt_uid: AtomicU64,
+    sched_id_next: AtomicU64,
+    sched_id_end: AtomicU64,
     /// Synchronous cancellation callbacks triggered by this thread, drained locally before Cancel() returns.
     sync_fired_callbacks: Mutex<VecDeque<i64>>,
     /// Active module override when invoking on a bare `VmContext::new()` with no entry module.
@@ -149,10 +153,36 @@ impl ThreadExecState {
             ambient_task_locals: Mutex::new(Value::Null),
             ambient_deadline_ns: AtomicI64::new(0),
             ambient_cancel_node: AtomicU64::new(0),
+            sched_id_rt_uid: AtomicU64::new(0),
+            sched_id_next: AtomicU64::new(0),
+            sched_id_end: AtomicU64::new(0),
             sync_fired_callbacks: Mutex::new(VecDeque::new()),
             active_module_override: std::sync::atomic::AtomicPtr::new(core::ptr::null_mut()),
             jit_head: JitHead::new(cctors, engines),
         }
+    }
+
+    /// Pop one scheduler ID from this thread's 64-ID local batch for `rt_uid`.
+    /// Owner-thread only; uses `Relaxed` loads/stores to keep `ThreadExecState: Sync`.
+    #[inline]
+    pub(crate) fn take_batched_sched_id(
+        &self,
+        rt_uid: u64,
+        alloc_batch: impl FnOnce(u64) -> u64,
+    ) -> u64 {
+        const BATCH: u64 = 64;
+        if self.sched_id_rt_uid.load(Ordering::Relaxed) == rt_uid {
+            let cur = self.sched_id_next.load(Ordering::Relaxed);
+            if cur < self.sched_id_end.load(Ordering::Relaxed) {
+                self.sched_id_next.store(cur + 1, Ordering::Relaxed);
+                return cur;
+            }
+        }
+        let base = alloc_batch(BATCH);
+        self.sched_id_rt_uid.store(rt_uid, Ordering::Relaxed);
+        self.sched_id_next.store(base + 1, Ordering::Relaxed);
+        self.sched_id_end.store(base + BATCH, Ordering::Relaxed);
+        base
     }
 
     #[inline]

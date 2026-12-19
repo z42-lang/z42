@@ -185,3 +185,80 @@ fn vm_cost_ready_batch() {
     }
     local.exit_scheduler_driver();
 }
+
+#[test]
+fn lock_free_worker_ring_wraparound_overflow_and_concurrent_steals() {
+    use parking_lot::Mutex;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    let ready = Arc::new(ReadyQueue::default());
+    ready.init_worker_deques(4);
+    let collected = Arc::new(Mutex::new(Vec::with_capacity(2048)));
+    let done = Arc::new(AtomicBool::new(false));
+
+    std::thread::scope(|s| {
+        for slot in 1..4usize {
+            let r = Arc::clone(&ready);
+            let out = Arc::clone(&collected);
+            let d = Arc::clone(&done);
+            s.spawn(move || {
+                let ctx = VmContext::new();
+                ctx.exec().set_scheduler_worker_id(Some(slot));
+                let mut rng = (slot as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                let mut local_taken = Vec::new();
+                while !d.load(Ordering::Acquire) || r.has_runnable_work() {
+                    if let Some(id) = r.next_with_rng(ctx.exec(), &mut rng) {
+                        local_taken.push(id);
+                    } else {
+                        std::thread::yield_now();
+                    }
+                }
+                while let Some(id) = r.next_with_rng(ctx.exec(), &mut rng) {
+                    local_taken.push(id);
+                }
+                out.lock().extend(local_taken);
+            });
+        }
+
+        let owner_ctx = VmContext::new();
+        owner_ctx.exec().set_scheduler_worker_id(Some(0));
+        owner_ctx.exec().enter_scheduler_driver();
+        let mut owner_taken = Vec::new();
+        let mut rng = 0xD1B5_4A32_D192_ED03u64;
+
+        for round in 0..4u64 {
+            let base = round * 512;
+            // Enqueue 400 tasks at once (> 256 ring capacity) to test wraparound + overflow spill.
+            for offset in 1..=400u64 {
+                ready.enqueue_local(owner_ctx.exec(), base + offset, true);
+            }
+            ready.publish_local_batch(owner_ctx.exec(), |_| true);
+            for _ in 0..32 {
+                if let Some(id) = ready.next_with_rng(owner_ctx.exec(), &mut rng) {
+                    owner_taken.push(id);
+                }
+            }
+        }
+        ready.flush_local(owner_ctx.exec());
+        while let Some(id) = ready.next_with_rng(owner_ctx.exec(), &mut rng) {
+            owner_taken.push(id);
+        }
+        done.store(true, Ordering::Release);
+        owner_ctx.exec().exit_scheduler_driver();
+        collected.lock().extend(owner_taken);
+    });
+
+    let mut all = collected.lock().clone();
+    all.sort_unstable();
+    let mut expected = Vec::with_capacity(1600);
+    for round in 0..4u64 {
+        for offset in 1..=400u64 {
+            expected.push(round * 512 + offset);
+        }
+    }
+    assert_eq!(all, expected);
+    assert!(!ready.has_runnable_work());
+}
