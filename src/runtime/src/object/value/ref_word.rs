@@ -152,9 +152,18 @@ pub(crate) unsafe fn decode(w: u64) -> Value {
 #[cold]
 #[inline(never)]
 unsafe fn unbox(w: u64) -> Value {
-    // SAFETY: 种类 7 的句柄来自 `encode_boxed(&ArrRef)`。
+    // SAFETY: 种类 7 的句柄来自 `encode_boxed(&ArrRef)`：
+    // - `ArrayMode::Ref` 是 `InterfaceRef` 自身的紧凑后备数组（免二次装箱）；
+    // - `ArrayMode::Frozen` 是单元素任意值逃生盒。
     match unsafe { ArrRef::from_tagged_bits(handle_bits(w)) } {
-        Some(b) => b.borrow().get(0).unwrap_or(Value::Null),
+        Some(b) => {
+            let arr = b.borrow();
+            if arr.mode() == crate::object::ArrayMode::Ref {
+                Value::InterfaceRef(crate::object::InterfaceRef::from_backing(b))
+            } else {
+                arr.get(0).unwrap_or(Value::Null)
+            }
+        }
         None => Value::Null,
     }
 }
@@ -185,6 +194,11 @@ pub(crate) fn store(c: &Cells, off: usize, v: &Value) -> anyhow::Result<FieldWri
 #[cold]
 #[inline(never)]
 fn store_boxed(c: &Cells, off: usize, v: &Value) -> anyhow::Result<FieldWrite> {
+    if let Value::InterfaceRef(view) = v {
+        let b = view.backing();
+        store_word_recorded(c, off, encode_boxed(&b));
+        return Ok(FieldWrite::Boxed(b));
+    }
     let b = alloc_box_ambient(v)?;
     store_word_recorded(c, off, encode_boxed(&b));
     Ok(FieldWrite::Boxed(b))

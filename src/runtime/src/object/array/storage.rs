@@ -646,12 +646,13 @@ impl ElemKind {
     }
 
     /// A **type parameter's resolved argument name** → the packed kind it selects (M13: `new T[n]`
-    /// with `T` bound to a primitive packs the array). The name vocabulary is `default_value_for`'s
-    /// (field keywords, signature tags, and the FQ wrapper names reflection threads through), so a
-    /// reflective `MakeGenericMethod(typeof(int))` and a direct `new T[n]` in `List<int>` pick the
-    /// same packing; the width grouping follows [`Self::of`] (`sbyte`/`u16` fit i32, `uint`/`u32`
-    /// i64). Everything else — reference, struct, or an open parameter's own literal name — is
-    /// `Mixed` and the array stays erased (cells).
+    /// with `T` bound to a primitive packs the array, and `T` bound to a known reference type uses
+    /// 8 B `ArrayMode::Ref`). The name vocabulary is `default_value_for`'s (field keywords,
+    /// signature tags, and the FQ wrapper names reflection threads through), so a reflective
+    /// `MakeGenericMethod(typeof(int))` and a direct `new T[n]` in `List<int>` pick the same
+    /// packing; the width grouping follows [`Self::of`] (`sbyte`/`u16` fit i32, `uint`/`u32` i64).
+    /// Class / interface / delegate names are upgraded to `Ref` via the type table at allocation;
+    /// structs, enums, or open parameters stay `Mixed` (or `Struct` for bound value structs).
     #[inline]
     pub(crate) fn of_type_param(name: &str) -> Self {
         match name {
@@ -663,6 +664,9 @@ impl ElemKind {
             "char" | "Std.Char" => Self::Chars,
             "bool" | "Std.Boolean" => Self::Bool,
             "double" | "float" | "f32" | "f64" | "Std.Double" | "Std.Single" => Self::F64,
+            "string" | "str" | "Std.String" | "object" | "Std.Object"
+            | "string?" | "Std.String?" | "object?" | "Std.Object?" => Self::Ref,
+            n if n.ends_with("[]") || n.ends_with("[]?") => Self::Ref,
             _ => Self::Mixed,
         }
     }

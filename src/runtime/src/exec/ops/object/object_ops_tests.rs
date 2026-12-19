@@ -277,3 +277,81 @@ fn builtin_error_keeps_the_throw() {
     // 内部错误照旧是内部错误。
     assert!(OpError::internal("boom".into()).into_builtin_error().downcast::<Throw>().is_err());
 }
+
+#[test]
+fn generic_reference_type_param_arrays_pack_as_ref_mode() {
+    use crate::object::{ArrayMode, TypeArgs, TypeDesc};
+    use std::sync::Arc;
+
+    let vm = VmContext::new();
+    let user_class = Arc::new(TypeDesc {
+        name: "Demo.Node".to_string(),
+        base_name: None,
+        fields: Vec::new(),
+        field_index: crate::zpkg::NameIndex::new(),
+        vtable: Vec::new(),
+        vtable_index: crate::zpkg::NameIndex::new(),
+        cold: None,
+        class_flags: 0,
+        visibility: 0,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
+    });
+    let user_enum = Arc::new(TypeDesc {
+        name: "Demo.Color".to_string(),
+        base_name: None,
+        fields: Vec::new(),
+        field_index: crate::zpkg::NameIndex::new(),
+        vtable: Vec::new(),
+        vtable_index: crate::zpkg::NameIndex::new(),
+        cold: None,
+        class_flags: crate::zpkg::ir::CLASS_FLAG_ENUM,
+        visibility: 0,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
+    });
+    let list_td = Arc::new(TypeDesc {
+        name: "Std.Collections.List".to_string(),
+        base_name: None,
+        fields: Vec::new(),
+        field_index: crate::zpkg::NameIndex::new(),
+        vtable: Vec::new(),
+        vtable_index: crate::zpkg::NameIndex::new(),
+        cold: None,
+        class_flags: 0,
+        visibility: 0,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
+    });
+    vm.loader().install_lazy_loader(None, 0);
+    if let Some(loader) = vm.core.loader.lazy_loader.write().as_mut() {
+        loader.insert_type(user_class.name.clone(), user_class);
+        loader.insert_type(user_enum.name.clone(), user_enum);
+        loader.insert_type(list_td.name.clone(), Arc::clone(&list_td));
+    }
+
+    for (arg_name, expected_mode, expected_payload) in [
+        ("string", ArrayMode::Ref, 32),
+        ("object", ArrayMode::Ref, 32),
+        ("int[]", ArrayMode::Ref, 32),
+        ("Demo.Node", ArrayMode::Ref, 32),
+        ("Demo.Color", ArrayMode::Mixed, 64),
+    ] {
+        let inst = vm.heap().alloc_instance(
+            Arc::clone(&list_td),
+            TypeArgs::intern(&[arg_name.to_string()]),
+        );
+        let (tp_elem, bound) = super::array::class_type_param_array_args(&vm, Some(&inst), 0, None);
+        let arr_val = array_new(
+            &vm,
+            &Value::I64(4),
+            0,
+            ElemType::intern("T"),
+            true,
+            tp_elem,
+            bound,
+            None::<fn() -> u32>,
+        )
+        .unwrap();
+        let Value::Array(arr) = arr_val else { panic!("expected heap array for {arg_name}") };
+        assert_eq!(arr.borrow().mode(), expected_mode, "wrong mode for List<{arg_name}>");
+        assert_eq!(arr.var_ref().payload_size(), expected_payload, "wrong payload size for List<{arg_name}>");
+    }
+}

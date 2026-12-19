@@ -189,22 +189,37 @@ pub fn array_new<F: FnOnce() -> u32>(
     type_param: bool, tp_prim: Option<TypeParamElem>, bound: Option<ElemType>, stack: Option<F>,
 ) -> OpResult<Value> {
     let n = array_size(len)?;
+    let mut resolved_bound_kind = None;
     if type_param && tp_prim.is_none() {
         if let Some(elem) = bound {
-            if let ElemMode::Struct(layout) = elem_mode(ctx, elem, false) {
-                return alloc(ArrayObject::alloc_struct(ctx.heap(), elem, n, layout), || format!("struct array[{n}]"));
+            match elem_mode(ctx, elem, false) {
+                ElemMode::Struct(layout) =>
+                    return alloc(ArrayObject::alloc_struct(ctx.heap(), elem, n, layout), || format!("struct array[{n}]")),
+                ElemMode::Kind(ElemKind::Ref) => resolved_bound_kind = Some(ElemKind::Ref),
+                ElemMode::Kind(_) => {}
             }
         }
     }
     let kind = match tp_prim {
-        Some(p) => p.kind, // M13: 基元实参按其宽度打包,element_type 名字保持擦除（反射读 "T"）
-        None => match elem_mode(ctx, element_type, type_param) {
-            ElemMode::Struct(layout) =>
-                return alloc(ArrayObject::alloc_struct(ctx.heap(), element_type, n, layout), || format!("struct array[{n}]")),
-            ElemMode::Kind(k) => k,
+        Some(p) => p.kind, // M13+: 基元实参按宽度打包，引用实参按 8B REF 打包
+        None => match resolved_bound_kind {
+            Some(k) => k,
+            None => match elem_mode(ctx, element_type, type_param) {
+                ElemMode::Struct(layout) =>
+                    return alloc(ArrayObject::alloc_struct(ctx.heap(), element_type, n, layout), || format!("struct array[{n}]")),
+                ElemMode::Kind(k) => k,
+            },
         },
     };
-    let default = tp_prim.map(|p| p.zero).unwrap_or_else(|| default_value_for_tag(elem_tag));
+    let default = tp_prim
+        .map(|p| p.zero)
+        .unwrap_or_else(|| {
+            if matches!(resolved_bound_kind, Some(ElemKind::Ref)) {
+                Value::Null
+            } else {
+                default_value_for_tag(elem_tag)
+            }
+        });
     if let Some(frame_id) = stack {
         return Ok(ctx.exec().alloc_typed_stack_array_filled(
             frame_id(),
@@ -296,14 +311,24 @@ fn class_type_param_array_args_slow(
         }
         _ => false,
     };
-    if own {
-        return type_param_array_args(args.get(index).map(String::as_str), args.elem_kind(index));
+    let (tp, bound) = if own {
+        type_param_array_args(args.get(index).map(String::as_str), args.elem_kind(index))
+    } else {
+        // A derived receiver carries its own arguments. Resolve the parameter at the
+        // base level whose code issued ArrayNew.
+        let arg = crate::exec::type_param_env::class_type_arg(ctx, receiver, index, owner);
+        let kind = arg.as_deref().map(ElemKind::of_type_param).unwrap_or(ElemKind::Mixed);
+        type_param_array_args(arg.as_deref(), kind)
+    };
+    if tp.is_some() {
+        return (tp, bound);
     }
-    // A derived receiver carries its own arguments. Resolve the parameter at the
-    // base level whose code issued ArrayNew.
-    let arg = crate::exec::type_param_env::class_type_arg(ctx, receiver, index, owner);
-    let kind = arg.as_deref().map(ElemKind::of_type_param).unwrap_or(ElemKind::Mixed);
-    type_param_array_args(arg.as_deref(), kind)
+    if let Some(elem) = bound {
+        if matches!(elem_mode(ctx, elem, false), ElemMode::Kind(ElemKind::Ref)) {
+            return (Some(TypeParamElem { kind: ElemKind::Ref, zero: Value::Null }), bound);
+        }
+    }
+    (None, bound)
 }
 
 /// Resolve a method-level array element from the current activation's arguments.
@@ -316,14 +341,16 @@ pub fn method_type_param_array_args(
 
 pub(crate) fn type_param_array_args(arg: Option<&str>, kind: ElemKind) -> (Option<TypeParamElem>, Option<ElemType>) {
     let bound = type_param_bound_elem(arg);
-    let prim = if kind.is_prim() {
+    let elem = if kind == ElemKind::Ref {
+        Some(TypeParamElem { kind: ElemKind::Ref, zero: Value::Null })
+    } else if kind.is_prim() {
         arg.map(crate::object::default_value_for)
             .filter(|zero| !matches!(zero, Value::Null))
             .map(|zero| TypeParamElem { kind, zero })
     } else {
         None
     };
-    (prim, bound)
+    (elem, bound)
 }
 
 /// `ArrayNewLit`：由 `elems` 构成的数组（blob 值 struct 字面量逐个打包进 STRUCT 数组）。
