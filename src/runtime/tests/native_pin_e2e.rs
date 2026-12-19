@@ -19,7 +19,7 @@ fn build_module(name: &str, instructions: Vec<Instruction>, terminator: Terminat
     let func = Function::new(z42_zpkg::ir::Function {
         name: format!("{name}.Main"),
         param_count: 0,
-        ret_type: "i64".to_string(),
+        ret_type: "i64".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -39,7 +39,7 @@ fn build_module(name: &str, instructions: Vec<Instruction>, terminator: Terminat
         frame_meta: std::sync::OnceLock::new(),
     });
     Module::new(z42_zpkg::image::ModuleData {
-        name: name.to_string(),
+        name: name.into(),
         string_pool: vec!["hello world".to_string()],
         classes: vec![],
         func_index: rustc_hash::FxHashMap::default(),
@@ -70,7 +70,7 @@ fn pin_str_then_field_len_returns_byte_length() {
         vec![
             Instruction::ConstStr { dst: 0, idx: 0 },           // r0 = "hello world"
             Instruction::PinPtr { dst: 1, src: 0 },             // r1 = PinnedView{...}
-            Instruction::FieldGet(Box::new(FieldGetInsn { dst: 2, obj: 1, field_name: "len".to_string() })),
+            Instruction::FieldGet(Box::new(FieldGetInsn { dst: 2, obj: 1, field_name: "len".into() })),
             Instruction::UnpinPtr { pinned: 1 },
         ],
         Terminator::Ret { reg: Some(2) },
@@ -116,7 +116,7 @@ fn pin_str_then_field_ptr_returns_nonzero() {
         vec![
             Instruction::ConstStr { dst: 0, idx: 0 },
             Instruction::PinPtr { dst: 1, src: 0 },
-            Instruction::FieldGet(Box::new(FieldGetInsn { dst: 2, obj: 1, field_name: "ptr".to_string() })),
+            Instruction::FieldGet(Box::new(FieldGetInsn { dst: 2, obj: 1, field_name: "ptr".into() })),
             Instruction::UnpinPtr { pinned: 1 },
         ],
         Terminator::Ret { reg: Some(2) },
@@ -135,7 +135,7 @@ fn pin_view_unknown_field_traps() {
         vec![
             Instruction::ConstStr { dst: 0, idx: 0 },
             Instruction::PinPtr { dst: 1, src: 0 },
-            Instruction::FieldGet(Box::new(FieldGetInsn { dst: 2, obj: 1, field_name: "lulz".to_string() })),
+            Instruction::FieldGet(Box::new(FieldGetInsn { dst: 2, obj: 1, field_name: "lulz".into() })),
         ],
         Terminator::Ret { reg: Some(2) },
     );
@@ -152,9 +152,9 @@ fn pin_empty_array_returns_zero_length_view() {
     let m = build_module(
         "pin_empty_array",
         vec![
-            Instruction::ArrayNewLit(Box::new(z42_zpkg::ir::ArrayNewLitInsn { dst: 0, elems: vec![].into(), element_type: String::new(), stack_alloc: false })),
+            Instruction::ArrayNewLit(Box::new(z42_zpkg::ir::ArrayNewLitInsn { dst: 0, elems: vec![].into(), element_type: "".into(), stack_alloc: false })),
             Instruction::PinPtr { dst: 1, src: 0 },
-            Instruction::FieldGet(Box::new(FieldGetInsn { dst: 2, obj: 1, field_name: "len".to_string() })),
+            Instruction::FieldGet(Box::new(FieldGetInsn { dst: 2, obj: 1, field_name: "len".into() })),
             Instruction::UnpinPtr { pinned: 1 },
         ],
         Terminator::Ret { reg: Some(2) },
@@ -174,9 +174,9 @@ fn pin_array_u8_snapshots_bytes() {
         vec![
             Instruction::ConstI64 { dst: 0, val: 0x68 }, // 'h'
             Instruction::ConstI64 { dst: 1, val: 0x69 }, // 'i'
-            Instruction::ArrayNewLit(Box::new(z42_zpkg::ir::ArrayNewLitInsn { dst: 2, elems: vec![0, 1].into(), element_type: String::new(), stack_alloc: false })),
+            Instruction::ArrayNewLit(Box::new(z42_zpkg::ir::ArrayNewLitInsn { dst: 2, elems: vec![0, 1].into(), element_type: "".into(), stack_alloc: false })),
             Instruction::PinPtr { dst: 3, src: 2 },
-            Instruction::FieldGet(Box::new(FieldGetInsn { dst: 4, obj: 3, field_name: "len".to_string() })),
+            Instruction::FieldGet(Box::new(FieldGetInsn { dst: 4, obj: 3, field_name: "len".into() })),
             Instruction::UnpinPtr { pinned: 3 },
         ],
         Terminator::Ret { reg: Some(4) },
@@ -202,7 +202,7 @@ fn pin_array_with_out_of_range_element_traps() {
         "pin_oor",
         vec![
             Instruction::ConstI64 { dst: 0, val: 256 },          // out of u8 range
-            Instruction::ArrayNewLit(Box::new(z42_zpkg::ir::ArrayNewLitInsn { dst: 1, elems: vec![0].into(), element_type: String::new(), stack_alloc: false })),
+            Instruction::ArrayNewLit(Box::new(z42_zpkg::ir::ArrayNewLitInsn { dst: 1, elems: vec![0].into(), element_type: "".into(), stack_alloc: false })),
             Instruction::PinPtr { dst: 2, src: 1 },
         ],
         Terminator::Ret { reg: None },
@@ -218,7 +218,7 @@ fn pin_array_with_negative_element_traps() {
         "pin_neg",
         vec![
             Instruction::ConstI64 { dst: 0, val: -1 },
-            Instruction::ArrayNewLit(Box::new(z42_zpkg::ir::ArrayNewLitInsn { dst: 1, elems: vec![0].into(), element_type: String::new(), stack_alloc: false })),
+            Instruction::ArrayNewLit(Box::new(z42_zpkg::ir::ArrayNewLitInsn { dst: 1, elems: vec![0].into(), element_type: "".into(), stack_alloc: false })),
             Instruction::PinPtr { dst: 2, src: 1 },
         ],
         Terminator::Ret { reg: None },
@@ -238,7 +238,7 @@ fn unpin_then_str_still_usable() {
             Instruction::ConstStr { dst: 0, idx: 0 },
             Instruction::PinPtr { dst: 1, src: 0 },
             Instruction::UnpinPtr { pinned: 1 },
-            Instruction::FieldGet(Box::new(FieldGetInsn { dst: 2, obj: 0, field_name: "Length".to_string() })),
+            Instruction::FieldGet(Box::new(FieldGetInsn { dst: 2, obj: 0, field_name: "Length".into() })),
         ],
         Terminator::Ret { reg: Some(2) },
     );

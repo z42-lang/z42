@@ -87,8 +87,11 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_direct_call_post_cold: FuncRef,
     pub(super) append_ics: &'a mut Vec<Box<crate::compiler::JitAppendIc>>,
     pub(super) direct_call_ics: &'a mut Vec<Box<crate::compiler::JitDirectCallIc>>,
-    /// Hoisted `(sig_jit_fn, fs_addr, slab_addr, nf_addr)` computed once in the function prologue.
-    pub(super) direct_call_ctx: Option<(cranelift_codegen::ir::SigRef, Value, Value, Value)>,
+    /// Reusable direct-call `(sig_jit_fn, nf_slot)` prepared once in the function prologue.
+    /// Addresses (`fs_addr`, `slab_addr`, `nf_addr`) are materialized inside the call site so
+    /// hot loops that never take a cold direct-call fallback pay zero register pressure.
+    pub(super) direct_call_ctx: Option<(cranelift_codegen::ir::SigRef, cranelift_codegen::ir::StackSlot)>,
+    pub(super) in_cold_path: bool,
     pub(super) in_loop: &'a [bool],
     pub(super) allow_non_loop_direct_calls: bool,
     pub(super) hr_builtin: FuncRef,
@@ -150,6 +153,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) bce_active: Option<(&'a super::bce::BceLoop, &'a [u32])>,
     pub(super) bce_pre_target: Option<(&'a super::bce::BceLoop, Block, &'a [u32])>,
     pub(super) bce_back_target: Option<Block>,
+    pub(super) unit_step_safepoint_reg: Option<u32>,
 }
 
 impl<'a, 'b> TxCtx<'a, 'b> {
@@ -283,6 +287,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
     pub(super) fn continue_if(&mut self, cond: Value, otherwise: Block) {
         let next = self.builder.create_block();
+        if self.in_cold_path {
+            self.builder.set_cold_block(next);
+        }
         self.builder.ins().brif(cond, next, &[], otherwise, &[]);
         self.builder.switch_to_block(next);
     }
@@ -465,7 +472,11 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
         let cold_blk = self.builder.create_block();
         let fast_blk = self.builder.create_block();
+        let fast32_blk = self.builder.create_block();
+        let wide64_blk = self.builder.create_block();
         let done_blk = self.builder.create_block();
+        self.builder.set_cold_block(cold_blk);
+        self.builder.set_cold_block(wide64_blk);
         self.builder.ins().brif(danger, cold_blk, &[], fast_blk, &[]);
 
         self.builder.switch_to_block(cold_blk);
@@ -493,7 +504,35 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         }
         self.builder.ins().jump(done_blk, &[]);
 
+        // Fast 32-bit unsigned division (`div r32`) when both operands fit in [0, 2^31 - 1]
+        // (signed) or [0, 2^32 - 1] (unsigned); x86-64 32-bit division is ~3-5x faster than 64-bit.
         self.builder.switch_to_block(fast_blk);
+        let combined = self.builder.ins().bor(ai, bi);
+        let hi_shift = if unsigned { 32 } else { 31 };
+        let hi_bits = self.builder.ins().ushr_imm_u(combined, hi_shift);
+        let fits_u32 = self.builder.ins().icmp_imm_u(IntCC::Equal, hi_bits, 0);
+        self.builder
+            .ins()
+            .brif(fits_u32, fast32_blk, &[], wide64_blk, &[]);
+
+        self.builder.switch_to_block(fast32_blk);
+        let a32 = self.builder.ins().ireduce(types::I32, ai);
+        let b32 = self.builder.ins().ireduce(types::I32, bi);
+        let q32 = if is_div {
+            self.builder.ins().udiv(a32, b32)
+        } else {
+            self.builder.ins().urem(a32, b32)
+        };
+        let q_fast = self.builder.ins().uextend(types::I64, q32);
+        if d_prom {
+            self.builder.def_var(Variable::from_u32(dst), q_fast);
+        } else {
+            let d_addr = reg_addr(self.builder, self.regs_base, dst);
+            store_const_tag(self.builder, d_addr, TAG_I64, q_fast);
+        }
+        self.builder.ins().jump(done_blk, &[]);
+
+        self.builder.switch_to_block(wide64_blk);
         let q = match (is_div, unsigned) {
             (true, false) => self.builder.ins().sdiv(ai, bi),
             (false, false) => self.builder.ins().srem(ai, bi),

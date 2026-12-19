@@ -24,9 +24,9 @@ fn br_cond(cond: u32, t: &str, f: &str) -> Terminator {
 
 fn function(blocks: Vec<BasicBlock>, max_reg: u32, cold: Option<Box<FunctionCold>>) -> Function {
     Function::new(crate::zpkg::ir::Function {
-        name: "f".to_string(),
+        name: "f".into(),
         param_count: 0,
-        ret_type: "void".to_string(),
+        ret_type: "void".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks,
         is_static: false,
@@ -46,7 +46,7 @@ fn function(blocks: Vec<BasicBlock>, max_reg: u32, cold: Option<Box<FunctionCold
 fn module(f: Function) -> Module {
     Module::new(
         crate::zpkg::image::ModuleData {
-            name: "M".to_string(),
+            name: "M".into(),
             string_pool: Vec::new(),
             classes: Vec::new(),
             func_index: [(f.name.clone(), 0)].into_iter().collect(),
@@ -532,7 +532,7 @@ fn propagated_exception_emits_one_throw_and_one_caller_catch() {
                 "entry",
                 vec![Instruction::Call(Box::new(CallInsn {
                     dst: 0,
-                    func: leaf.name.clone(),
+                    func: leaf.name.as_str().into(),
                     args: Box::default(),
                     method_type_args: Box::default(),
                 }))],

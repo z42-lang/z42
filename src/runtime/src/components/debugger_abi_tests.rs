@@ -5,7 +5,7 @@ fn entry(block: u32, instr: u32, line: u32, file: Option<&str>) -> LineEntry {
         block,
         instr,
         line,
-        file: file.map(str::to_owned),
+        file: file.map(Into::into),
         column: 1,
     }
 }

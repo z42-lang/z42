@@ -109,7 +109,7 @@ fn module_has_probe(module: &Module) -> bool {
     module.functions.iter().any(|f| {
         f.blocks.iter().any(|b| {
             b.instructions.iter().any(|i| matches!(
-                i, Instruction::Builtin(bi) if bi.name == SYM_AVAILABLE
+                i, Instruction::Builtin(bi) if &*bi.name == SYM_AVAILABLE
             ))
         })
     })
@@ -139,7 +139,7 @@ fn fold_probes_in_function(
                 Instruction::ConstStr { dst, idx } => {
                     const_str.insert(u32::from(*dst), module.functions[fi].resolve_str_id(*idx));
                 }
-                Instruction::Builtin(b) if b.name == SYM_AVAILABLE => {
+                Instruction::Builtin(b) if &*b.name == SYM_AVAILABLE => {
                     let dst = b.dst;
                     let Some(arg0) = b.args.first().copied() else { continue };
                     let Some(&sidx) = const_str.get(&u32::from(arg0)) else {

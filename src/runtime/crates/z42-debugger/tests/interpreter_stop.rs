@@ -489,7 +489,7 @@ fn function(
     Function::new(z42::zpkg::ir::Function {
         name: name.into(),
         param_count: 0,
-        ret_type: "i64".into(),
+        ret_type: "i64".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),

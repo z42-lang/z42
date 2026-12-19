@@ -4,26 +4,26 @@ using Std.Threading;
 
 /// 异步非阻塞的 UDP（数据报）socket，对应 .NET 的 `UdpClient`。
 public class UdpClient : IDisposable {
-    private long   _slotId;
-    private bool   _bound;
-    private bool   _disposed;
-    private int    _localPort;
-    private string _bindHost;
-    // 连接模式的默认远端地址（存于对象内，底层仍用 sendto/recvfrom，无内核级 connected 状态）。
-    private bool   _connected;
-    private string _remoteHost;
-    private int    _remotePort;
-    // 最近一次 ReceiveInto 的对端地址（Receive 自带返回值，无需共享状态）。
-    private string _lastRxHost;
-    private int    _lastRxPort;
+    private long       _slotId;
+    private bool       _bound;
+    private bool       _disposed;
+    private int        _localPort;
+    private string     _bindHost;
+    private Mutex<int> _bindLock;
+    private bool       _connected;
+    private string     _remoteHost;
+    private int        _remotePort;
+    private string     _lastRxHost;
+    private int        _lastRxPort;
 
-    /// 构造未绑定实例；`Bind` 显式绑定，或首次 `Send` 自动绑定临时端口。
+    /// 构造未绑定实例；`Bind` 显式绑定，或首次 `Send` 自动按目标地址族绑定临时端口。
     public UdpClient() {
         this._slotId     = -1;
         this._bound      = false;
         this._disposed   = false;
         this._localPort  = 0;
         this._bindHost   = "";
+        this._bindLock   = new Mutex<int>(0);
         this._connected  = false;
         this._remoteHost = "";
         this._remotePort = 0;
@@ -36,26 +36,31 @@ public class UdpClient : IDisposable {
         if (this._disposed) {
             throw new SocketClosedException();
         }
-        if (this._bound) {
-            throw new InvalidOperationException("UdpClient already bound");
-        }
-        long slotId = UdpSocketNative.Bind(host, port);
-        this._slotId    = slotId;
-        this._localPort = UdpSocketNative.LocalPort(slotId);
-        this._bindHost  = host;
-        this._bound     = true;
+        this._bindLock.Lock((int s) => {
+            if (this._disposed) {
+                throw new SocketClosedException();
+            }
+            if (this._bound) {
+                throw new InvalidOperationException("UdpClient already bound");
+            }
+            long slotId = UdpSocketNative.Bind(host, port);
+            this._slotId    = slotId;
+            this._localPort = UdpSocketNative.LocalPort(slotId);
+            this._bindHost  = host;
+            this._bound     = true;
+            return s;
+        });
     }
 
     /// 异步向 `remoteHost:remotePort` 发送 `data[0..length]` 的数据报，返回发送字节数。
     ///
-    /// 若尚未 Bind，则自动绑定到 ("0.0.0.0", 0)。
+    /// 若尚未 `Bind`，则自动按目标地址族绑定到 `("0.0.0.0", 0)` 或 `("::", 0)`。
     public int Send(byte[] data, int length, string remoteHost, int remotePort) {
         if (this._disposed) {
             throw new SocketClosedException();
         }
         if (!this._bound) {
-            // 首次 Send 自动绑定到临时端口。
-            this.Bind("0.0.0.0", 0);
+            this._autoBindFor(remoteHost);
         }
         while (true) {
             Cancellation.ThrowIfRequested();
@@ -75,18 +80,11 @@ public class UdpClient : IDisposable {
 
     /// 异步等待收到一个数据报，返回数据报及其发送方地址。
     public UdpReceiveResult Receive() {
-        if (this._disposed) {
-            throw new SocketClosedException();
-        }
-        if (!this._bound) {
-            throw new InvalidOperationException("UdpClient.Receive() called before Bind()");
-        }
+        this._ensureBound("UdpClient.Receive() called before Bind()");
         while (true) {
             Cancellation.ThrowIfRequested();
             object[]? raw = UdpSocketNative.TryReceive(this._slotId);
             if (raw != null) {
-                // `new UdpReceiveResult(...)` 必须与返回类型声明在同一文件里，
-                // 否则 z42 的跨文件类型解析会产生两个不同的类 token。
                 byte[] buf  = (byte[])raw[0];
                 string host = (string)raw[1];
                 int    port = (int)(long)raw[2];
@@ -102,7 +100,7 @@ public class UdpClient : IDisposable {
         }
     }
 
-    /// 设置默认远端地址，供后续 `SendConnected` 使用；不调用 OS 的 connect(2)。
+    /// 设置默认远端地址，供后续 `SendConnected` 使用；不调用 OS 的 `connect(2)`。
     public void Connect(string remoteHost, int remotePort) {
         if (this._disposed) {
             throw new SocketClosedException();
@@ -119,7 +117,7 @@ public class UdpClient : IDisposable {
         this._remotePort = 0;
     }
 
-    /// 是否已 Connect 且未 Disconnect。
+    /// 是否已 `Connect` 且未 `Disconnect`。
     public bool IsConnected() {
         return this._connected;
     }
@@ -130,8 +128,7 @@ public class UdpClient : IDisposable {
             throw new SocketClosedException();
         }
         if (!this._connected) {
-            throw new InvalidOperationException(
-                "UdpClient.SendConnected called before Connect()");
+            throw new InvalidOperationException("UdpClient.SendConnected called before Connect()");
         }
         return this.Send(data, length, this._remoteHost, this._remotePort);
     }
@@ -141,23 +138,20 @@ public class UdpClient : IDisposable {
         return this.SendConnected(data, data.Length);
     }
 
-    /// 异步把数据报收进调用方缓冲 `buf[offset..offset+count)`，省一次分配。
-    ///
-    /// 返回写入字节数。对端地址通过 `LastReceiveHost` / `LastReceivePort` 读取。
-    public int ReceiveInto(byte[] buf, int offset, int count) {
-        if (this._disposed) {
-            throw new SocketClosedException();
-        }
-        if (!this._bound) {
-            throw new InvalidOperationException("UdpClient.ReceiveInto() called before Bind()");
-        }
+    /// 异步把数据报收进调用方缓冲 `buf[offset..offset+count)` 并通过 `ref` 返回发送方地址（并发安全）。
+    public int ReceiveInto(byte[] buf, int offset, int count, ref string remoteHost, ref int remotePort) {
+        this._ensureBound("UdpClient.ReceiveInto() called before Bind()");
         while (true) {
             Cancellation.ThrowIfRequested();
             object[]? raw = UdpSocketNative.TryReceiveInto(this._slotId, buf, offset, count);
             if (raw != null) {
                 int n = (int)(long)raw[0];
-                this._lastRxHost = (string)raw[1];
-                this._lastRxPort = (int)(long)raw[2];
+                string rxHost = (string)raw[1];
+                int rxPort = (int)(long)raw[2];
+                remoteHost = rxHost;
+                remotePort = rxPort;
+                this._lastRxHost = rxHost;
+                this._lastRxPort = rxPort;
                 return n;
             }
             int r = UdpSocketNative.WaitIo(this._slotId, 1, 0);
@@ -170,7 +164,14 @@ public class UdpClient : IDisposable {
         }
     }
 
-    /// 异步把数据报收满整个 `buf`（offset 0、count buf.Length）。
+    /// 异步将数据报收进 `buf` 切片，对端地址写入 `LastReceiveHost` / `LastReceivePort`。
+    public int ReceiveInto(byte[] buf, int offset, int count) {
+        string host = "";
+        int port = 0;
+        return this.ReceiveInto(buf, offset, count, ref host, ref port);
+    }
+
+    /// 异步把数据报收满整个 `buf`（offset 0、count `buf.Length`）。
     public int ReceiveIntoFull(byte[] buf) {
         return this.ReceiveInto(buf, 0, buf.Length);
     }
@@ -179,82 +180,57 @@ public class UdpClient : IDisposable {
     public string LastReceiveHost() { return this._lastRxHost; }
 
     /// 最近一次 `ReceiveInto*` 的对端端口（成功接收前为 0）。
-    public int    LastReceivePort() { return this._lastRxPort; }
+    public int LastReceivePort() { return this._lastRxPort; }
 
-    // ── 组播 ────────────────────────────────────────────────────────────
-
-    /// 加入 IPv4 组播组；`ifaceIp` 传 "0.0.0.0" 表示由 OS 选择接口。
+    /// 加入 IPv4 组播组；`ifaceIp` 传 `"0.0.0.0"` 表示由 OS 选择接口。
     public void JoinMulticastGroup(string groupIp, string ifaceIp) {
-        if (this._disposed) { throw new SocketClosedException(); }
-        if (!this._bound) {
-            throw new InvalidOperationException("JoinMulticastGroup before Bind");
-        }
+        this._ensureBound("JoinMulticastGroup before Bind");
         UdpSocketNative.JoinMulticast(this._slotId, groupIp, ifaceIp);
     }
 
-    /// 加入 IPv4 组播组，接口交给 OS（0.0.0.0）。
+    /// 加入 IPv4 组播组，接口交给 OS（`0.0.0.0`）。
     public void JoinMulticastGroup(string groupIp) {
         this.JoinMulticastGroup(groupIp, "0.0.0.0");
     }
 
     /// 离开之前加入的 IPv4 组播组。
     public void LeaveMulticastGroup(string groupIp, string ifaceIp) {
-        if (this._disposed) { throw new SocketClosedException(); }
-        if (!this._bound) {
-            throw new InvalidOperationException("LeaveMulticastGroup before Bind");
-        }
+        this._ensureBound("LeaveMulticastGroup before Bind");
         UdpSocketNative.LeaveMulticast(this._slotId, groupIp, ifaceIp);
     }
 
-    /// 离开 IPv4 组播组，接口交给 OS（0.0.0.0）。
+    /// 离开 IPv4 组播组，接口交给 OS（`0.0.0.0`）。
     public void LeaveMulticastGroup(string groupIp) {
         this.LeaveMulticastGroup(groupIp, "0.0.0.0");
     }
 
-    /// 设置 IP_MULTICAST_LOOP（本 socket 发出的组播是否回环到本机）。
+    /// 设置 `IP_MULTICAST_LOOP`（本 socket 发出的组播是否回环到本机）。
     public void SetMulticastLoop(bool enable) {
-        if (this._disposed) { throw new SocketClosedException(); }
-        if (!this._bound) {
-            throw new InvalidOperationException("SetMulticastLoop before Bind");
-        }
+        this._ensureBound("SetMulticastLoop before Bind");
         UdpSocketNative.SetMulticastLoop(this._slotId, enable);
     }
 
-    /// 设置单播发送的 IP_TTL。
+    /// 设置单播发送的 `IP_TTL`。
     public void SetTtl(int ttl) {
-        if (this._disposed) { throw new SocketClosedException(); }
-        if (!this._bound) {
-            throw new InvalidOperationException("SetTtl before Bind");
-        }
+        this._ensureBound("SetTtl before Bind");
         UdpSocketNative.SetTtl(this._slotId, ttl);
     }
 
-    /// 设置读超时（毫秒）；`millis <= 0` 清除超时。需先 Bind。
+    /// 设置读超时（毫秒）；`millis <= 0` 清除超时。需先 `Bind`。
     public void SetReadTimeout(int millis) {
-        if (this._disposed) { throw new SocketClosedException(); }
-        if (!this._bound) {
-            throw new InvalidOperationException("SetReadTimeout before Bind");
-        }
+        this._ensureBound("SetReadTimeout before Bind");
         UdpSocketNative.SetReadTimeout(this._slotId, millis);
     }
 
-    /// 设置写超时（毫秒）；`millis <= 0` 清除超时。需先 Bind。
+    /// 设置写超时（毫秒）；`millis <= 0` 清除超时。需先 `Bind`。
     public void SetWriteTimeout(int millis) {
-        if (this._disposed) { throw new SocketClosedException(); }
-        if (!this._bound) {
-            throw new InvalidOperationException("SetWriteTimeout before Bind");
-        }
+        this._ensureBound("SetWriteTimeout before Bind");
         UdpSocketNative.SetWriteTimeout(this._slotId, millis);
     }
 
     /// 本地绑定端口（用 port 0 绑定时查询 OS 分配到的端口）。
     public int LocalPort() {
-        if (this._disposed) {
-            throw new SocketClosedException();
-        }
-        if (!this._bound) {
-            throw new InvalidOperationException("UdpClient.LocalPort() called before Bind()");
-        }
+        this._ensureBound("UdpClient.LocalPort() called before Bind()");
         return this._localPort;
     }
 
@@ -276,5 +252,37 @@ public class UdpClient : IDisposable {
     /// `Dispose()` 的别名，对齐 .NET 的 `UdpClient.Close()`。
     public void Close() {
         this.Dispose();
+    }
+
+    private void _ensureBound(string msg) {
+        if (this._disposed) {
+            throw new SocketClosedException();
+        }
+        if (!this._bound) {
+            throw new InvalidOperationException(msg);
+        }
+    }
+
+    private void _autoBindFor(string remoteHost) {
+        string bindAddr = "0.0.0.0";
+        if (remoteHost != null) {
+            IPAddress? parsed = IPAddress.TryParse(remoteHost);
+            if (parsed != null && parsed.IsIPv6()) {
+                bindAddr = "::";
+            }
+        }
+        this._bindLock.Lock((int s) => {
+            if (this._disposed) {
+                throw new SocketClosedException();
+            }
+            if (!this._bound) {
+                long slotId = UdpSocketNative.Bind(bindAddr, 0);
+                this._slotId    = slotId;
+                this._localPort = UdpSocketNative.LocalPort(slotId);
+                this._bindHost  = bindAddr;
+                this._bound     = true;
+            }
+            return s;
+        });
     }
 }

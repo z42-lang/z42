@@ -452,6 +452,14 @@ internal sealed class LocalSession {
             }
         } catch (Exception e) {
             this._rpc.Close();
+            this._gate.Lock(n => {
+                if (!this._done && !this._terminated) {
+                    this._done = true;
+                    this.EventLocked("output", "{\"category\":\"stderr\",\"output\":" + Quote(e.Message + "\n") + "}");
+                    this.EmitTerminatedLocked();
+                }
+                return n;
+            });
         }
     }
 
@@ -511,6 +519,8 @@ internal sealed class LocalSession {
     }
 
     private void HandleWireExit(string row) {
+        // Acknowledge EXIT before joining readers that need the VM to exit.
+        this._wire.Close();
         this.JoinOutputThreads();
         string[] parts = row.Split("\t");
         int code = parts.Length >= 2 ? (int)Int64.Parse(parts[1]) : 1;

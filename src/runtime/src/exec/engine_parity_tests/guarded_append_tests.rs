@@ -22,14 +22,14 @@ fn field_get(dst: u32, obj: u32, field: &str) -> Instruction {
     Instruction::FieldGet(Box::new(FieldGetInsn {
         dst,
         obj,
-        field_name: field.to_string(),
+        field_name: field.into(),
     }))
 }
 
 fn field_set(obj: u32, field: &str, val: u32) -> Instruction {
     Instruction::FieldSet(Box::new(FieldSetInsn {
         obj,
-        field_name: field.to_string(),
+        field_name: field.into(),
         val,
     }))
 }
@@ -87,9 +87,9 @@ fn make_push_func() -> Function {
         .map(|(i, b)| (b.label.as_ref().to_owned(), i))
         .collect();
     Function::new(crate::zpkg::ir::Function {
-        name: "Buf.Push".to_string(),
+        name: "Buf.Push".into(),
         param_count: 2,
-        ret_type: "void".to_string(),
+        ret_type: "void".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks,
         is_static: false,
@@ -123,7 +123,7 @@ fn make_driver_func() -> Function {
         label: "entry".into(),
         instructions: vec![Instruction::Call(Box::new(CallInsn {
             dst: 2,
-            func: "Buf.Push".to_string(),
+            func: "Buf.Push".into(),
             args: Box::new([0, 1]),
             method_type_args: Box::default(),
         }))],
@@ -131,9 +131,9 @@ fn make_driver_func() -> Function {
     }];
     let block_index = [("entry".to_string(), 0)].into_iter().collect();
     Function::new(crate::zpkg::ir::Function {
-        name: "Driver".to_string(),
+        name: "Driver".into(),
         param_count: 2,
-        ret_type: "void".to_string(),
+        ret_type: "void".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks,
         is_static: true,
@@ -159,7 +159,7 @@ fn make_module() -> Module {
         .collect();
     Module::new(
         crate::zpkg::image::ModuleData {
-            name: "guarded_append_parity".to_string(),
+            name: "guarded_append_parity".into(),
             string_pool: Vec::new(),
             classes: Vec::new(),
             func_index,
@@ -489,7 +489,7 @@ fn guarded_append_pure_loop_preheader_hoist_growth_refresh_and_fallbacks() {
                         dst: 14,
                         size: 12,
                         elem_tag: TAG_I32,
-                        element_type: "int".to_string(),
+                        element_type: "int".into(),
                         stack_alloc: false,
                         type_param_kind: 0,
                         type_param_index: -1,
@@ -582,9 +582,9 @@ fn guarded_append_pure_loop_preheader_hoist_growth_refresh_and_fallbacks() {
             .map(|(i, b)| (b.label.as_ref().to_owned(), i))
             .collect();
         Function::new(crate::zpkg::ir::Function {
-            name: "Buf.PushGrow".to_string(),
+            name: "Buf.PushGrow".into(),
             param_count: 2,
-            ret_type: "void".to_string(),
+            ret_type: "void".to_string(), param_types: Box::new([]), param_names: Box::new([]),
             exec_mode: ExecMode::Interp,
             blocks,
             is_static: false,
@@ -631,7 +631,7 @@ fn guarded_append_pure_loop_preheader_hoist_growth_refresh_and_fallbacks() {
             },
             Instruction::Call(Box::new(CallInsn {
                 dst: 6,
-                func: "Buf.PushGrow".to_string(),
+                func: "Buf.PushGrow".into(),
                 args: Box::new([0, 5]),
                 method_type_args: Box::default(),
             })),
@@ -686,9 +686,9 @@ fn guarded_append_pure_loop_preheader_hoist_growth_refresh_and_fallbacks() {
             .map(|(i, b)| (b.label.as_ref().to_owned(), i))
             .collect();
         Function::new(crate::zpkg::ir::Function {
-            name: name.to_string(),
+            name: name.into(),
             param_count: 2,
-            ret_type: "void".to_string(),
+            ret_type: "void".to_string(), param_types: Box::new([]), param_names: Box::new([]),
             exec_mode: ExecMode::Interp,
             blocks,
             is_static: true,
@@ -727,7 +727,7 @@ fn guarded_append_pure_loop_preheader_hoist_growth_refresh_and_fallbacks() {
             .collect();
         Module::new(
             crate::zpkg::image::ModuleData {
-                name: "guarded_append_hoist_parity".to_string(),
+                name: "guarded_append_hoist_parity".into(),
                 string_pool: Vec::new(),
                 classes: Vec::new(),
                 func_index,
@@ -940,7 +940,7 @@ fn fused_array_get_append_call_matches_baseline_on_growth_oob_and_non_append() {
                     },
                     Instruction::Call(Box::new(CallInsn {
                         dst: 6,
-                        func: "Buf.Push".to_string(),
+                        func: "Buf.Push".into(),
                         args: vec![0, 5].into(),
                         method_type_args: Vec::new().into(),
                     })),
@@ -963,9 +963,9 @@ fn fused_array_get_append_call_matches_baseline_on_growth_oob_and_non_append() {
             .map(|(i, b)| (b.label.as_ref().to_owned(), i))
             .collect();
         Function::new(crate::zpkg::ir::Function {
-            name: "CopyArrayToBuf".to_string(),
+            name: "CopyArrayToBuf".into(),
             param_count: 3,
-            ret_type: "void".to_string(),
+            ret_type: "void".to_string(), param_types: Box::new([]), param_names: Box::new([]),
             exec_mode: ExecMode::Interp,
             blocks,
             is_static: true,
@@ -1002,9 +1002,9 @@ fn fused_array_get_append_call_matches_baseline_on_growth_oob_and_non_append() {
         }];
         let block_index = [("entry".to_string(), 0)].into_iter().collect();
         Function::new(crate::zpkg::ir::Function {
-            name: "DoubleAdd".to_string(),
+            name: "DoubleAdd".into(),
             param_count: 2,
-            ret_type: "int".to_string(),
+            ret_type: "int".to_string(), param_types: Box::new([]), param_names: Box::new([]),
             exec_mode: ExecMode::Interp,
             blocks,
             is_static: true,
@@ -1032,7 +1032,7 @@ fn fused_array_get_append_call_matches_baseline_on_growth_oob_and_non_append() {
                 },
                 Instruction::Call(Box::new(CallInsn {
                     dst: 4,
-                    func: "DoubleAdd".to_string(),
+                    func: "DoubleAdd".into(),
                     args: vec![0, 3].into(),
                     method_type_args: Vec::new().into(),
                 })),
@@ -1041,9 +1041,9 @@ fn fused_array_get_append_call_matches_baseline_on_growth_oob_and_non_append() {
         }];
         let block_index = [("entry".to_string(), 0)].into_iter().collect();
         Function::new(crate::zpkg::ir::Function {
-            name: "CallDoubleAddWithElem".to_string(),
+            name: "CallDoubleAddWithElem".into(),
             param_count: 3,
-            ret_type: "int".to_string(),
+            ret_type: "int".to_string(), param_types: Box::new([]), param_names: Box::new([]),
             exec_mode: ExecMode::Interp,
             blocks,
             is_static: true,
@@ -1080,7 +1080,7 @@ fn fused_array_get_append_call_matches_baseline_on_growth_oob_and_non_append() {
             .collect();
         let module = Module::new(
             crate::zpkg::image::ModuleData {
-                name: "fused_array_get_call_parity".to_string(),
+                name: "fused_array_get_call_parity".into(),
                 string_pool: Vec::new(),
                 classes: Vec::new(),
                 func_index,

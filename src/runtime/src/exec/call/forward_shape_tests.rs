@@ -8,15 +8,15 @@ use crate::zpkg::ir::ExecMode;
 
 fn wrapper(name: &str, params: usize, args: &[u32], ret: Option<u32>) -> Function {
     Function::new(crate::zpkg::ir::Function {
-        name: "T.C.F".to_string(),
+        name: "T.C.F".into(),
         param_count: params,
-        ret_type: "i64".to_string(),
+        ret_type: "i64".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Jit,
         blocks: vec![BasicBlock {
             label: "entry".into(),
             instructions: vec![Instruction::Builtin(Box::new(BuiltinInsn {
                 dst: params as u32,
-                name: name.to_string(),
+                name: name.into(),
                 args: args.into(),
             }))],
             terminator: Terminator::Ret { reg: ret },
@@ -56,7 +56,7 @@ fn anything_but_an_exact_wrapper_is_rejected() {
     // Extra instruction in the body.
     let mut f = wrapper("__str_char_at", 2, &[0, 1], Some(2));
     f.blocks[0].instructions.push(Instruction::Builtin(Box::new(BuiltinInsn {
-        dst: 3, name: "__str_char_at".to_string(), args: vec![0, 1].into(),
+        dst: 3, name: "__str_char_at".into(), args: vec![0, 1].into(),
     })));
     assert_eq!(builtin_forward(&f, crate::vm::core_catalog()), None);
 }
@@ -65,7 +65,7 @@ fn call_wrapper(name: &str, target: &str, params: usize, args: &[u32]) -> Functi
     let mut f = wrapper("__str_char_at", params, args, Some(params as u32));
     f.name = name.to_string();
     f.blocks[0].instructions = vec![Instruction::Call(Box::new(CallInsn {
-        dst: params as u32, func: target.to_string(), args: args.into(), method_type_args: Box::new([]),
+        dst: params as u32, func: target.into(), args: args.into(), method_type_args: Box::new([]),
     }))];
     f
 }

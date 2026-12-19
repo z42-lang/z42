@@ -1,9 +1,11 @@
 //! 异步非阻塞的网络类型。
 //!
-//! 网络栈：基于跨平台 PAL `IoReactor` 的非阻塞 TCP / UDP、基于弹性阻塞池的 TLS 客户端与
-//! DNS 解析、异步 HTTP/1.1 客户端（多连接 keep-alive 池）与结构化并发服务端
-//! （`Task.Scope` + `Semaphore`）、异步 WebSocket 客户端（支持 `ws://` 与 `wss://`）
-//! 与服务端（支持 RFC 6455 掩码客户端帧）、`IPAddress` / `IPEndPoint`。
+//! 网络栈：基于跨平台 PAL `IoReactor` 的非阻塞 TCP / UDP、基于纯内存 sans-I/O `rustls` 状态机 +
+//! `IoReactor` 的全双工异步 TLS 客户端与服务端（`TlsClient` / `TlsStream` / `TlsListener`，支持自定义
+//! PEM/DER 根证书）、异步 DNS 解析、异步 HTTP/1.1 客户端（统一 `http://` + `https://` 多连接
+//! keep-alive 池、流式请求体与流式响应体）与结构化并发服务端（`Task.Scope` + `Semaphore`、
+//! HTTP/1.1 keep-alive、HTTPS `BindTls`、流式收发、WebSocket 升级与优雅关停）、全双工异步
+//! WebSocket 客户端与服务端（`ws://` 与 `wss://`）、`IPAddress` / `IPEndPoint`。
 //! 全部 I/O 入口均为无染色非阻塞方法，自动响应 `Cancellation`，在顶层或并发任务内均可直接调用。
 //! 超时以 `SetReadTimeout` / `SetWriteTimeout` / `SetConnectTimeout` 毫秒级 setter 表达，
 //! `millis <= 0` 表示清除超时。
@@ -13,15 +15,13 @@
 //! ## 不支持
 //!
 //! - HTTP/2、HTTP/3：只有 HTTP/1.1
-//! - 服务端 TLS：`HttpServer` 只跑明文 http；没有 `TlsListener`
-//! - HTTPS 连接池：keep-alive 池只覆盖明文连接
-//! - 客户端证书 / 自定义证书校验 / 系统信任库：只信内置 Mozilla 根集
+//! - TLS 双向认证（mTLS 客户端证书）与 OS 系统证书库动态读取：默认内置 Mozilla 根集，支持追加自定义根证书
 //! - URL 里的 IPv6 字面量：`http://[::1]/` 解析失败
 //! - URL 里的 userinfo：`http://u:p@h/` 抛 `NotSupportedException`
 //! - IPv6 zone id：`fe80::1%en0` 解析失败
-//! - `IPEndPoint` 作为 socket 参数：所有 socket API 收的是 `(host, port)`
-//! - DNS 的记录类型查询与超时控制：只有 `GetHostAddresses`
-//! - HTTP 服务端的路由、keep-alive、流式请求体、WebSocket upgrade
+//! - `IPEndPoint` 作为 socket 连接参数：连接/绑定 API 收 `(host, port)`，连接后可查 `LocalEndPoint` / `RemoteEndPoint`
+//! - DNS 的记录类型查询（MX / TXT / SRV）：只有 `GetHostAddresses`
+//! - HTTP 服务端的声明式路由表：框架层关注点，标准库提供 `HttpServerContext`
 //! - 代理（HTTP_PROXY / SOCKS）
 //! - wasm32 上的任何 socket：抛 `NetUnsupportedException`
 namespace Std.Net.Sockets;
@@ -36,15 +36,14 @@ public class TcpClient : IDisposable {
     private NetworkStream _stream;
     private string _remoteHost;
     private int _remotePort;
-    // _connectTimeoutMs > 0 时下一次 Connect 在指定毫秒内等待可写就绪；0 = 不限时。
     private int _connectTimeoutMs;
 
     /// 构造未连接实例；随后 `Connect(host, port)` 建立连接。
     public TcpClient() {
-        this._slotId    = -1;
+        this._slotId = -1;
         this._connected = false;
-        this._disposed  = false;
-        this._stream    = null;
+        this._disposed = false;
+        this._stream = null;
         this._remoteHost = "";
         this._remotePort = 0;
         this._connectTimeoutMs = 0;
@@ -57,7 +56,8 @@ public class TcpClient : IDisposable {
         return c;
     }
 
-    /// 异步建立到 `host:port` 的非阻塞 TCP 连接。
+    /// 异步建立到 `host:port` 的非阻塞 TCP 连接（域名按解析结果顺序逐地址尝试回退）。
+    ///
     /// 连接被拒 / DNS 失败 / 网络不可达 / 超时抛 `SocketException`。
     public void Connect(string host, int port) {
         if (this._disposed) {
@@ -66,64 +66,31 @@ public class TcpClient : IDisposable {
         if (this._connected) {
             throw new InvalidOperationException("TcpClient already connected");
         }
+        if (host == null) {
+            throw new ArgumentNullException("host");
+        }
+        if (port < 0 || port > 65535) {
+            throw new ArgumentOutOfRangeException("port");
+        }
         Cancellation.ThrowIfRequested();
-        long slotId = TcpSocketNative.ConnectStart(host, port);
         int timeoutMs = this._connectTimeoutMs;
         long deadline = timeoutMs > 0 ? (Clock.MonoNanos() / 1000000L) + (long)timeoutMs : 0L;
-        try {
-            while (true) {
-                Cancellation.ThrowIfRequested();
-                int st = TcpSocketNative.ConnectFinish(slotId);
-                if (st == 1) {
-                    break;
-                }
-                int waitMs = 0;
-                if (timeoutMs > 0) {
-                    long rem = deadline - (Clock.MonoNanos() / 1000000L);
-                    if (rem <= 0L) {
-                        throw new SocketException((int)SocketError.TimedOut, "The connection attempt timed out");
-                    }
-                    waitMs = rem > 2147483647L ? 2147483647 : (int)rem;
-                }
-                int r = TcpSocketNative.WaitIo(slotId, 2, waitMs);
-                if (r < 0) {
-                    throw new SocketException((int)SocketError.TimedOut, "The connection attempt timed out");
-                }
-                if (r == 0) {
-                    throw new SocketClosedException();
-                }
-            }
-        } catch (SocketException se) {
-            try { TcpSocketNative.Close(slotId); } catch (Exception e2) { /* swallow */ }
-            string ep = host.Contains(":") ? "[" + host + "]:" + port.ToString() : host + ":" + port.ToString();
-            if (!se.Message.EndsWith(ep)) {
-                throw new SocketException(se.ErrorCode, se.Message + " " + ep);
-            }
-            throw se;
-        } catch (Exception e) {
-            try { TcpSocketNative.Close(slotId); } catch (Exception e2) { /* swallow */ }
-            throw e;
-        }
-        this._slotId     = slotId;
-        this._connected  = true;
+        string[] targets = TcpClient._resolveTargets(host);
+        long slotId = TcpClient._connectAnyTarget(targets, host, port, timeoutMs, deadline);
+        this._slotId = slotId;
+        this._connected = true;
         this._remoteHost = host;
         this._remotePort = port;
     }
 
-    /// 设置下一次 `Connect` 的超时（毫秒）；`millis <= 0` 清除超时。
-    /// 只作用于紧随其后的一次 Connect；该值在同一实例上跨重连持续有效。
+    /// 设置 `Connect` 的超时（毫秒）；`millis <= 0` 清除超时。
     public void SetConnectTimeout(int millis) {
         this._connectTimeoutMs = millis;
     }
 
     /// 返回该连接的字节流 `NetworkStream`；惰性创建并缓存，重复调用返回同一实例。
     public NetworkStream GetStream() {
-        if (this._disposed) {
-            throw new SocketClosedException();
-        }
-        if (!this._connected) {
-            throw new InvalidOperationException("TcpClient not connected — call Connect first");
-        }
+        this._ensureConnected();
         if (this._stream == null) {
             this._stream = new NetworkStream(this._slotId);
         }
@@ -140,63 +107,62 @@ public class TcpClient : IDisposable {
         return this._remotePort;
     }
 
-    /// 设置读超时（毫秒）；`millis <= 0` 清除超时。
-    public void SetReadTimeout(int millis) {
+    /// 返回本地绑定端点；未连接返回 null，已释放抛 `SocketClosedException`。
+    public IPEndPoint? LocalEndPoint() {
         if (this._disposed) {
             throw new SocketClosedException();
         }
         if (!this._connected) {
-            throw new InvalidOperationException("TcpClient not connected — call Connect first");
+            return null;
         }
+        return IPEndPoint.Parse(TcpSocketNative.LocalAddr(this._slotId));
+    }
+
+    /// 返回远端对等端点；未连接返回 null，已释放抛 `SocketClosedException`。
+    public IPEndPoint? RemoteEndPoint() {
+        if (this._disposed) {
+            throw new SocketClosedException();
+        }
+        if (!this._connected) {
+            return null;
+        }
+        return IPEndPoint.Parse(TcpSocketNative.PeerAddr(this._slotId));
+    }
+
+    /// 设置读超时（毫秒）；`millis <= 0` 清除超时。
+    public void SetReadTimeout(int millis) {
+        this._ensureConnected();
         TcpSocketNative.SetReadTimeout(this._slotId, millis);
     }
 
     /// 设置写超时（毫秒）；`millis <= 0` 清除超时。
     public void SetWriteTimeout(int millis) {
-        if (this._disposed) {
-            throw new SocketClosedException();
-        }
-        if (!this._connected) {
-            throw new InvalidOperationException("TcpClient not connected — call Connect first");
-        }
+        this._ensureConnected();
         TcpSocketNative.SetWriteTimeout(this._slotId, millis);
     }
 
-    /// 设置 TCP_NODELAY（禁用 Nagle 算法）。
+    /// 设置 `TCP_NODELAY`（禁用 Nagle 算法）。
     public void SetNoDelay(bool enable) {
-        if (this._disposed) { throw new SocketClosedException(); }
-        if (!this._connected) {
-            throw new InvalidOperationException("TcpClient not connected — call Connect first");
-        }
+        this._ensureConnected();
         TcpSocketNative.SetNoDelay(this._slotId, enable);
     }
 
-    /// 设置 IP_TTL（跳数限制），`ttl` 通常在 [1, 255]。
+    /// 设置 `IP_TTL`（跳数限制），`ttl` 在 `[0, 255]`。
     public void SetTtl(int ttl) {
-        if (this._disposed) { throw new SocketClosedException(); }
-        if (!this._connected) {
-            throw new InvalidOperationException("TcpClient not connected — call Connect first");
-        }
+        this._ensureConnected();
         TcpSocketNative.SetTtl(this._slotId, ttl);
     }
 
-    /// 开启或关闭 SO_KEEPALIVE（使用系统默认的 idle / interval / probe 参数）。
+    /// 开启或关闭 `SO_KEEPALIVE`（使用系统默认参数）。
     public void SetKeepAlive(bool enable) {
-        if (this._disposed) { throw new SocketClosedException(); }
-        if (!this._connected) {
-            throw new InvalidOperationException("TcpClient not connected — call Connect first");
-        }
+        this._ensureConnected();
         TcpSocketNative.SetKeepAlive(this._slotId, enable);
     }
 
-    /// 带调参的 SO_KEEPALIVE；`enable == true` 时三个调参值都必须 >= 1。
+    /// 带调参的 `SO_KEEPALIVE`；`enable == true` 时三个调参值都必须 `>= 1`。
     public void SetKeepAlive(bool enable, int idleSecs, int intervalSecs, int probes) {
-        if (this._disposed) { throw new SocketClosedException(); }
-        if (!this._connected) {
-            throw new InvalidOperationException("TcpClient not connected — call Connect first");
-        }
-        TcpSocketNative.SetKeepAliveTuned(this._slotId, enable,
-            idleSecs, intervalSecs, probes);
+        this._ensureConnected();
+        TcpSocketNative.SetKeepAliveTuned(this._slotId, enable, idleSecs, intervalSecs, probes);
     }
 
     /// 关闭 socket 并释放底层 fd；幂等。之后的操作抛 `SocketClosedException`。
@@ -217,15 +183,108 @@ public class TcpClient : IDisposable {
         this.Dispose();
     }
 
-    // 供 `TcpListener.AcceptTcpClient` 使用的内部构造：listener 已从
-    // __tcp_accept 拿到 slot id，直接包成已连接的 TcpClient。
-    /// 以 accept 到的 slot 句柄直接包装成已连接客户端（远端记为 "<accepted>"）。
+    /// 以 accept 到的 slot 句柄包装成已连接客户端，并自动填入对端地址与端口。
     public TcpClient(long slotId, bool fromAccept) {
-        this._slotId    = slotId;
+        this._slotId = slotId;
         this._connected = true;
-        this._disposed  = false;
-        this._stream    = null;
+        this._disposed = false;
+        this._stream = null;
+        this._connectTimeoutMs = 0;
         this._remoteHost = "<accepted>";
         this._remotePort = 0;
+        try {
+            IPEndPoint ep = IPEndPoint.Parse(TcpSocketNative.PeerAddr(slotId));
+            this._remoteHost = ep.Address().ToString();
+            this._remotePort = ep.Port();
+        } catch (Exception e) {
+            // 若对端在 accept 后立即复位导致 getpeername 失败，保留占位值。
+        }
+    }
+
+    private void _ensureConnected() {
+        if (this._disposed) {
+            throw new SocketClosedException();
+        }
+        if (!this._connected) {
+            throw new InvalidOperationException("TcpClient not connected — call Connect first");
+        }
+    }
+
+    private static string[] _resolveTargets(string host) {
+        IPAddress? lit = IPAddress.TryParse(host);
+        if (lit != null) {
+            string[] single = new string[1];
+            single[0] = host;
+            return single;
+        }
+        IPAddress[] addrs = Dns.GetHostAddresses(host);
+        string[] list = new string[addrs.Length];
+        int i = 0;
+        while (i < addrs.Length) {
+            list[i] = addrs[i].ToString();
+            i = i + 1;
+        }
+        return list;
+    }
+
+    private static long _connectAnyTarget(string[] targets, string displayHost, int port, int timeoutMs, long deadline) {
+        SocketException lastErr = null;
+        int idx = 0;
+        while (idx < targets.Length) {
+            try {
+                return TcpClient._connectSingle(targets[idx], displayHost, port, timeoutMs, deadline);
+            } catch (SocketException se) {
+                lastErr = se;
+                if (se.SocketErrorCode == SocketError.TimedOut) {
+                    throw se;
+                }
+            }
+            idx = idx + 1;
+        }
+        if (lastErr != null) {
+            throw lastErr;
+        }
+        throw new SocketException((int)SocketError.HostNotFound, "No addresses resolved for " + displayHost);
+    }
+
+    private static long _connectSingle(string ipOrHost, string displayHost, int port, int timeoutMs, long deadline) {
+        long slotId = TcpSocketNative.ConnectStart(ipOrHost, port);
+        try {
+            while (true) {
+                Cancellation.ThrowIfRequested();
+                int st = TcpSocketNative.ConnectFinish(slotId);
+                if (st == 1) {
+                    return slotId;
+                }
+                int waitMs = 0;
+                if (timeoutMs > 0) {
+                    long rem = deadline - (Clock.MonoNanos() / 1000000L);
+                    if (rem <= 0L) {
+                        throw new SocketException((int)SocketError.TimedOut, "The connection attempt timed out");
+                    }
+                    waitMs = rem > 2147483647L ? 2147483647 : (int)rem;
+                }
+                int r = TcpSocketNative.WaitIo(slotId, 2, waitMs);
+                if (r < 0) {
+                    throw new SocketException((int)SocketError.TimedOut, "The connection attempt timed out");
+                }
+                if (r == 0) {
+                    throw new SocketClosedException();
+                }
+            }
+        } catch (SocketException se) {
+            try { TcpSocketNative.Close(slotId); } catch (Exception e2) { }
+            string ep = displayHost.Contains(":")
+                ? "[" + displayHost + "]:" + port.ToString()
+                : displayHost + ":" + port.ToString();
+            if (!se.Message.EndsWith(ep)) {
+                throw new SocketException(se.ErrorCode, se.Message + " " + ep);
+            }
+            throw se;
+        } catch (Exception e) {
+            try { TcpSocketNative.Close(slotId); } catch (Exception e2) { }
+            throw e;
+        }
+        return slotId;
     }
 }

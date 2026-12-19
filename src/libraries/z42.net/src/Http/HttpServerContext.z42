@@ -1,80 +1,275 @@
 namespace Std.Net.Http;
+
 using Std.Encoding;
-
+using Std.IO;
 using Std.Net.Sockets;
+using Std.Net.WebSockets;
 
-/// 每个请求的上下文，交给 handler；携带解析后的请求并提供 `Send*` 方法发响应。
+/// 每个 HTTP/HTTPS 请求的服务端处理上下文。
+///
+/// 交给 `HttpServer` handler，提供缓冲响应、定长/chunked 流式响应、流式请求体读取与 WebSocket 协议升级。
 public class HttpServerContext {
     /// 解析后的请求。
-    public HttpRequest  Request;
-    /// 是否已发送响应。
-    public bool         ResponseSent;
-    private NetworkStream _stream;
+    public HttpRequest Request;
+    /// 是否已发送响应（或已完成 WebSocket 升级）。
+    public bool ResponseSent;
 
-    /// 绑定请求与其连接流；ResponseSent 初始为 false。
-    public HttpServerContext(HttpRequest request, NetworkStream stream) {
-        this.Request      = request;
+    private Stream _stream;
+    private IDisposable? _peerOwner;
+    private _ReqLineReader? _lineReader;
+    internal bool KeepAliveDefault;
+    internal bool ShouldCloseConnection;
+    internal bool OwnershipTransferred;
+
+    /// 绑定请求与任意双向传输流（`NetworkStream` 或 `TlsStream`）。
+    public HttpServerContext(HttpRequest request, Stream stream) {
+        this.Request = request;
         this.ResponseSent = false;
-        this._stream      = stream;
+        this._stream = stream;
+        this._peerOwner = null;
+        this._lineReader = null;
+        this.KeepAliveDefault = false;
+        this.ShouldCloseConnection = true;
+        this.OwnershipTransferred = false;
     }
 
-    /// 异步把任意 HttpResponse 写到线上。
+    /// 兼容绑定请求与 `NetworkStream`。
+    public HttpServerContext(HttpRequest request, NetworkStream stream) {
+        this.Request = request;
+        this.ResponseSent = false;
+        this._stream = stream;
+        this._peerOwner = null;
+        this._lineReader = null;
+        this.KeepAliveDefault = false;
+        this.ShouldCloseConnection = true;
+        this.OwnershipTransferred = false;
+    }
+
+    internal void ConfigureServerState(IDisposable? peerOwner, _ReqLineReader? lr, bool keepAliveDefault) {
+        this._peerOwner = peerOwner;
+        this._lineReader = lr;
+        this.KeepAliveDefault = keepAliveDefault;
+        this.ShouldCloseConnection = !keepAliveDefault;
+    }
+
+    /// 返回请求体读取流（流式模式返回底层按帧流，缓冲模式返回 `MemoryStream`）。
+    public Stream OpenRequestBodyStream() {
+        var bs = this.Request.BodyStream;
+        if (bs != null) {
+            return bs;
+        }
+        byte[] bytes = this.Request.Body == null ? new byte[0] : this.Request.Body;
+        return new MemoryStream(bytes);
+    }
+
+    /// 当前请求是否为合法的 WebSocket 升级握手（`GET` + `Upgrade: websocket`）。
+    public bool IsWebSocketUpgrade() {
+        if (this.Request.Method != "GET") return false;
+        string up = this.Request.Headers.Get("Upgrade");
+        if (up == null || up.ToLower() != "websocket") return false;
+        string conn = this.Request.Headers.Get("Connection");
+        if (conn == null || !conn.ToLower().Contains("upgrade")) return false;
+        return true;
+    }
+
+    /// 完成 RFC 6455 WebSocket 升级握手并返回全双工 `WebSocketConnection`。
+    ///
+    /// 底层连接所有权移交给返回的 `WebSocketConnection`。
+    public WebSocketConnection AcceptWebSocket(string expectedOrigin = "") {
+        if (this.ResponseSent) {
+            throw new InvalidOperationException("HttpServerContext: response already sent");
+        }
+        string key = this.Request.Headers.Get("Sec-WebSocket-Key");
+        if (key == null) { key = ""; }
+        string upgrade = this.Request.Headers.Get("Upgrade");
+        if (upgrade == null) { upgrade = ""; }
+        string connection = this.Request.Headers.Get("Connection");
+        if (connection == null) { connection = ""; }
+        string version = this.Request.Headers.Get("Sec-WebSocket-Version");
+        if (version == null) { version = ""; }
+        string? origin = this.Request.Headers.Get("Origin");
+
+        Stream bufferedTail = new BufferedStream(this._stream, 4096);
+        Stream readStream = bufferedTail;
+        var lr = this._lineReader;
+        if (lr != null && lr.HasBufferedBytes()) {
+            byte[] prefix = lr.TakeRemainingBuffered();
+            readStream = new _PrefixedReadStream(prefix, bufferedTail);
+        }
+        WebSocketConnection ws = WebSocketServer.CompleteUpgrade(
+            this._peerOwner,
+            readStream,
+            this._stream,
+            this.Request.Method,
+            key,
+            upgrade,
+            connection,
+            version,
+            origin,
+            expectedOrigin);
+        this.ResponseSent = true;
+        this.ShouldCloseConnection = true;
+        this.OwnershipTransferred = true;
+        this._peerOwner = null;
+        return ws;
+    }
+
+    /// 异步把任意 `HttpResponse` 写到线上。
     public void Send(HttpResponse response) {
         if (this.ResponseSent) {
-            throw new InvalidOperationException(
-                "HttpServerContext: response already sent");
+            throw new InvalidOperationException("HttpServerContext: response already sent");
         }
-        // 线上格式："HTTP/1.1 STATUS REASON\r\nheaders\r\n\r\n" + body
-        string statusLine = "HTTP/1.1 " + Int32.ToString(response.StatusCode)
-            + " " + response.ReasonPhrase + "\r\n";
-        string head = statusLine;
-        // 确保必需的头存在
         if (!response.Headers.Contains("Content-Length")) {
-            int bodyLen;
-            if (response.Body == null) { bodyLen = 0; }
-            else { bodyLen = response.Body.Length; }
+            int bodyLen = response.Body == null ? 0 : response.Body.Length;
             response.Headers.Set("Content-Length", Int32.ToString(bodyLen));
         }
-        if (!response.Headers.Contains("Connection")) {
-            response.Headers.Set("Connection", "close");
+        this._applyConnectionHeader(response.Headers);
+        byte[] headBytes = HttpServerContext._encodeResponseHead(response.StatusCode, response.ReasonPhrase, response.Headers);
+        bool sendBody = response.Body != null && response.Body.Length > 0 && this.Request.Method != HttpMethod.Head;
+        if (sendBody && response.Body.Length <= 16384) {
+            byte[] combined = new byte[headBytes.Length + response.Body.Length];
+            Array.CopyRange(headBytes, 0, combined, 0, headBytes.Length);
+            Array.CopyRange(response.Body, 0, combined, headBytes.Length, response.Body.Length);
+            this._stream.Write(combined, 0, combined.Length);
+        } else {
+            this._stream.Write(headBytes, 0, headBytes.Length);
+            if (sendBody) {
+                this._stream.Write(response.Body, 0, response.Body.Length);
+            }
         }
-        int i = 0;
-        int n = response.Headers.Count();
-        while (i < n) {
-            head = head + response.Headers.GetNameAt(i) + ": " + response.Headers.GetValueAt(i) + "\r\n";
-            i = i + 1;
-        }
-        head = head + "\r\n";
-        byte[] headBytes = Utf8.GetBytes(head);
-        this._stream.Write(headBytes, 0, headBytes.Length);
-        if (response.Body != null && response.Body.Length > 0) {
-            this._stream.Write(response.Body, 0, response.Body.Length);
-        }
+        this._stream.Flush();
         this.ResponseSent = true;
     }
 
-    /// 异步用基础字段构造并发送响应（指定 Content-Type）。
+    /// 异步流式发送响应体流（`contentLength >= 0` 定长发送，`< 0` 按 `chunked` 分块发送）。
+    public void SendStream(int statusCode, Stream bodyStream, string contentType, long contentLength = -1L) {
+        if (bodyStream == null) {
+            throw new ArgumentNullException("bodyStream");
+        }
+        if (this.ResponseSent) {
+            throw new InvalidOperationException("HttpServerContext: response already sent");
+        }
+        var headers = new HttpHeaders();
+        headers.Set("Content-Type", contentType);
+        if (contentLength >= 0L) {
+            headers.Set("Content-Length", contentLength.ToString());
+        } else {
+            headers.Set("Transfer-Encoding", "chunked");
+        }
+        this._applyConnectionHeader(headers);
+        byte[] headBytes = HttpServerContext._encodeResponseHead(statusCode, HttpServerContext._reasonFor(statusCode), headers);
+        this._stream.Write(headBytes, 0, headBytes.Length);
+        if (this.Request.Method != HttpMethod.Head) {
+            if (contentLength >= 0L) {
+                HttpServerContext._streamFixed(bodyStream, this._stream, contentLength);
+            } else {
+                HttpServerContext._streamChunked(bodyStream, this._stream);
+            }
+        }
+        this._stream.Flush();
+        this.ResponseSent = true;
+    }
+
+    /// 异步用基础字段构造并发送响应（指定 `Content-Type`）。
     public void SendBytes(int statusCode, string reasonPhrase, byte[] body, string contentType) {
         var resp = new HttpResponse(statusCode, reasonPhrase, new HttpHeaders(), body);
         resp.Headers.Set("Content-Type", contentType);
         this.Send(resp);
     }
 
-    /// 异步发送 UTF-8 文本响应（text/plain; charset=utf-8）。
+    /// 异步发送 UTF-8 文本响应（`text/plain; charset=utf-8`）。
     public void SendText(int statusCode, string text) {
         byte[] body = Utf8.GetBytes(text);
-        this.SendBytes(statusCode, _reasonFor(statusCode), body, "text/plain; charset=utf-8");
+        this.SendBytes(statusCode, HttpServerContext._reasonFor(statusCode), body, "text/plain; charset=utf-8");
     }
 
-    /// 异步发送 JSON 响应（application/json; charset=utf-8）；调用方负责 body 是合法 JSON。
+    /// 异步发送 JSON 响应（`application/json; charset=utf-8`）。
     public void SendJson(int statusCode, string jsonBody) {
         byte[] body = Utf8.GetBytes(jsonBody);
-        this.SendBytes(statusCode, _reasonFor(statusCode), body, "application/json; charset=utf-8");
+        this.SendBytes(statusCode, HttpServerContext._reasonFor(statusCode), body, "application/json; charset=utf-8");
     }
 
     /// 异步发送空 body 的状态响应。
     public void SendStatus(int statusCode) {
-        this.SendBytes(statusCode, _reasonFor(statusCode), new byte[0], "text/plain");
+        this.SendBytes(statusCode, HttpServerContext._reasonFor(statusCode), new byte[0], "text/plain");
+    }
+
+    private void _applyConnectionHeader(HttpHeaders respHeaders) {
+        string reqConn = this.Request.Headers.Get("Connection");
+        bool clientWantsClose = reqConn != null && reqConn.ToLower().Contains("close");
+        if (!respHeaders.Contains("Connection")) {
+            if (this.KeepAliveDefault && !clientWantsClose) {
+                respHeaders.Set("Connection", "keep-alive");
+                this.ShouldCloseConnection = false;
+            } else {
+                respHeaders.Set("Connection", "close");
+                this.ShouldCloseConnection = true;
+            }
+        } else {
+            string chosen = respHeaders.Get("Connection");
+            this.ShouldCloseConnection = clientWantsClose || (chosen != null && chosen.ToLower().Contains("close"));
+        }
+    }
+
+    private static byte[] _encodeResponseHead(int statusCode, string reasonPhrase, HttpHeaders headers) {
+        string head = "HTTP/1.1 " + Int32.ToString(statusCode) + " " + reasonPhrase + "\r\n";
+        int i = 0;
+        int n = headers.Count();
+        while (i < n) {
+            head = head + headers.GetNameAt(i) + ": " + headers.GetValueAt(i) + "\r\n";
+            i = i + 1;
+        }
+        head = head + "\r\n";
+        return Utf8.GetBytes(head);
+    }
+
+    private static void _streamFixed(Stream src, Stream dst, long expectedLen) {
+        byte[] buf = new byte[16384];
+        long rem = expectedLen;
+        while (rem > 0L) {
+            int want = rem > (long)buf.Length ? buf.Length : (int)rem;
+            int got = src.Read(buf, 0, want);
+            if (got <= 0) {
+                throw new HttpProtocolException("response bodyStream ended before declared Content-Length");
+            }
+            dst.Write(buf, 0, got);
+            rem = rem - (long)got;
+        }
+    }
+
+    private static void _streamChunked(Stream src, Stream dst) {
+        byte[] buf = new byte[16384];
+        byte[] crlf = Utf8.GetBytes("\r\n");
+        while (true) {
+            int got = src.Read(buf, 0, buf.Length);
+            if (got <= 0) { break; }
+            byte[] hdr = Utf8.GetBytes(HttpServerContext._toHex(got) + "\r\n");
+            dst.Write(hdr, 0, hdr.Length);
+            dst.Write(buf, 0, got);
+            dst.Write(crlf, 0, crlf.Length);
+        }
+        byte[] tail = Utf8.GetBytes("0\r\n\r\n");
+        dst.Write(tail, 0, tail.Length);
+    }
+
+    private static string _toHex(int value) {
+        if (value == 0) return "0";
+        string digits = "0123456789abcdef";
+        char[] rev = new char[8];
+        int len = 0;
+        int n = value;
+        while (n > 0) {
+            rev[len] = digits.CharAt(n & 15);
+            len = len + 1;
+            n = n >> 4;
+        }
+        char[] outChars = new char[len];
+        int i = 0;
+        while (i < len) {
+            outChars[i] = rev[len - 1 - i];
+            i = i + 1;
+        }
+        return String.FromChars(outChars);
     }
 
     static string _reasonFor(int code) {
@@ -91,8 +286,10 @@ public class HttpServerContext {
         if (code == 404) return "Not Found";
         if (code == 405) return "Method Not Allowed";
         if (code == 409) return "Conflict";
+        if (code == 413) return "Payload Too Large";
         if (code == 415) return "Unsupported Media Type";
         if (code == 429) return "Too Many Requests";
+        if (code == 431) return "Request Header Fields Too Large";
         if (code == 500) return "Internal Server Error";
         if (code == 501) return "Not Implemented";
         if (code == 502) return "Bad Gateway";

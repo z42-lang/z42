@@ -16,7 +16,7 @@ fn const_str_fn(name: &str, idx: u32) -> Function {
     Function::new(crate::zpkg::ir::Function {
         name: name.to_string(),
         param_count: 0,
-        ret_type: "string".to_string(),
+        ret_type: "string".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),

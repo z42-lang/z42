@@ -1,0 +1,301 @@
+// requires-caps: socket-listen
+namespace Z42NetTlsHttpsWssFullstackTests;
+
+using Std.Encoding;
+using Std.Harness;
+using Std.IO;
+using Std.Net.Http;
+using Std.Net.Sockets;
+using Std.Net.WebSockets;
+using Std.Security.Authentication;
+using Std.Threading;
+
+static string testCertPem() {
+    return "-----BEGIN CERTIFICATE-----\n"
+        + "MIIBcjCCARigAwIBAgIJAM+p9KkL54R4MAoGCCqGSM49BAMCMBQxEjAQBgNVBAMM\n"
+        + "CWxvY2FsaG9zdDAgFw0yNjEwMTMxMDQ1MzRaGA8yMTI2MDkxOTEwNDUzNFowFDES\n"
+        + "MBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWGuH\n"
+        + "r9imeb4pG+5EeNzCfXNraHAjkT/VRnMkTZGp2qwXE/tG2BitU9EwAfcWTcC4Vq4x\n"
+        + "xNeUYvOWJqpa3p3J1KNRME8wGgYDVR0RBBMwEYIJbG9jYWxob3N0hwR/AAABMAwG\n"
+        + "A1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMB\n"
+        + "MAoGCCqGSM49BAMCA0gAMEUCIQDYqzutyYcMLI0APf7/y6HielxZBvWZ9UCo18AD\n"
+        + "lpiRrwIgGihuGHV4UIF1+TGL7bBOIAH1DA+6Uf1k4LDp9ngB7h8=\n"
+        + "-----END CERTIFICATE-----\n";
+}
+
+static string testKeyPem() {
+    return "-----BEGIN PRIVATE KEY-----\n"
+        + "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgX/ku7ZWyR1Bkfx3l\n"
+        + "f27h85sKHsj1wKPRUzjrUL7jIZ+hRANCAARYa4ev2KZ5vikb7kR43MJ9c2tocCOR\n"
+        + "P9VGcyRNkanarBcT+0bYGK1T0TAB9xZNwLhWrjHE15Ri85YmqlrencnU\n"
+        + "-----END PRIVATE KEY-----\n";
+}
+
+static void readExact(Stream s, byte[] buf, int count) {
+    int off = 0;
+    while (off < count) {
+        int n = s.Read(buf, off, count - off);
+        Assert.True(n > 0);
+        off = off + n;
+    }
+}
+
+[Test]
+void test_tcp_endpoints_networkstream_bounds_and_udp_ref_receive() {
+    using var listener = TcpListener.Create("127.0.0.1", 0);
+    int port = listener.LocalPort();
+
+    using (var scope = Task.Scope()) {
+        Task<int> acceptTask = scope.Spawn(() => {
+            using var accepted = listener.AcceptTcpClient();
+            Assert.Equal("127.0.0.1", accepted.RemoteHost());
+            Assert.True(accepted.RemotePort() > 0);
+            IPEndPoint? localEp = accepted.LocalEndPoint();
+            Assert.True(localEp != null && localEp.Port() == port);
+            return accepted.RemotePort();
+        });
+
+        using var client = TcpClient.ConnectTo("127.0.0.1", port);
+        IPEndPoint? cLocal = client.LocalEndPoint();
+        IPEndPoint? cRemote = client.RemoteEndPoint();
+        Assert.True(cLocal != null);
+        Assert.True(cRemote != null && cRemote.Port() == port);
+        if (cLocal != null) {
+            Assert.Equal(cLocal.Port(), acceptTask.Result());
+        }
+
+        NetworkStream ns = client.GetStream();
+        bool caughtNull = false;
+        try { ns.Read(null, 0, 0); } catch (ArgumentNullException) { caughtNull = true; }
+        Assert.True(caughtNull);
+
+        bool caughtOob = false;
+        try { ns.Write(new byte[4], 5, 0); } catch (ArgumentOutOfRangeException) { caughtOob = true; }
+        Assert.True(caughtOob);
+    }
+
+    using var rx = new UdpClient();
+    rx.Bind("127.0.0.1", 0);
+    using var tx = new UdpClient();
+    byte[] payload = Utf8.GetBytes("udp-ref-ep");
+    tx.Send(payload, payload.Length, "127.0.0.1", rx.LocalPort());
+
+    byte[] buf = new byte[32];
+    string fromHost = "";
+    int fromPort = 0;
+    int got = rx.ReceiveInto(buf, 0, buf.Length, ref fromHost, ref fromPort);
+    Assert.Equal(payload.Length, got);
+    Assert.Equal("127.0.0.1", fromHost);
+    Assert.Equal(tx.LocalPort(), fromPort);
+}
+
+[Test]
+void test_tls_listener_untrusted_reject_and_full_duplex_stream() {
+    using var listener = TlsListener.CreateFromPem("127.0.0.1", 0, testCertPem(), testKeyPem());
+    int port = listener.LocalPort();
+
+    // 1. Default Mozilla roots must reject the self-signed certificate.
+    using (var scope = Task.Scope()) {
+        Task srvReject = scope.Spawn(() => {
+            try {
+                using var _ = listener.AcceptTlsClient();
+            } catch (Exception e) {
+            }
+        });
+        bool rejected = false;
+        try {
+            using var untrusted = new TlsClient();
+            untrusted.Connect("localhost", port, 5000);
+        } catch (AuthenticationException) {
+            rejected = true;
+        }
+        Assert.True(rejected);
+        srvReject.Wait();
+    }
+
+    // 2. Trusted custom root CA + full-duplex concurrent Read and Write on TlsStream.
+    int frames = 32;
+    using (var scope = Task.Scope()) {
+        Task serverTask = scope.Spawn(() => {
+            using var peer = listener.AcceptTlsClient();
+            Stream s = peer.GetStream();
+            byte[] buf = new byte[32];
+            for (int i = 0; i < frames; i = i + 1) {
+                readExact(s, buf, 32);
+                buf[0] = (byte)((int)buf[0] ^ 0x55);
+                s.Write(buf, 0, 32);
+            }
+        });
+
+        using var client = new TlsClient();
+        client.AddRootCertificatesPem(testCertPem());
+        client.Connect("127.0.0.1", port, 5000);
+        Stream cs = client.GetStream();
+
+        Task writer = scope.Spawn(() => {
+            byte[] txBuf = new byte[32];
+            for (int i = 0; i < frames; i = i + 1) {
+                txBuf[0] = (byte)i;
+                txBuf[31] = (byte)(255 - i);
+                cs.Write(txBuf, 0, 32);
+            }
+        });
+
+        Task<int> reader = scope.Spawn(() => {
+            byte[] rxBuf = new byte[32];
+            int checksum = 0;
+            for (int i = 0; i < frames; i = i + 1) {
+                readExact(cs, rxBuf, 32);
+                Assert.Equal(i ^ 0x55, (int)rxBuf[0] & 0xFF);
+                Assert.Equal(255 - i, (int)rxBuf[31] & 0xFF);
+                checksum = checksum + 1;
+            }
+            return checksum;
+        });
+
+        writer.Wait();
+        Assert.Equal(frames, reader.Result());
+        serverTask.Wait();
+    }
+}
+
+static void handleHttpsTestRequest(HttpServerContext ctx, Channel<int> enteredSlow) {
+    if (ctx.Request.Url == "/head") {
+        var resp = new HttpResponse(200, "OK", new HttpHeaders(), Utf8.GetBytes("1234567890"));
+        resp.Headers.Set("Content-Length", "10");
+        ctx.Send(resp);
+        return;
+    }
+    if (ctx.Request.Url == "/upload") {
+        Stream reqStream = ctx.OpenRequestBodyStream();
+        byte[] tmp = new byte[128];
+        var ms = new MemoryStream();
+        while (true) {
+            int n = reqStream.Read(tmp, 0, tmp.Length);
+            if (n <= 0) break;
+            ms.Write(tmp, 0, n);
+        }
+        byte[] echoed = ms.ToArray();
+        ctx.SendStream(200, new MemoryStream(echoed), "application/octet-stream", -1L);
+        return;
+    }
+    if (ctx.Request.Url == "/slow") {
+        enteredSlow.Send(1);
+        Task.Delay(40);
+        ctx.SendText(200, "drained");
+        return;
+    }
+    ctx.SendText(200, "https:" + ctx.Request.Url);
+}
+
+[Test]
+void test_https_keepalive_pool_head_streaming_limits_and_graceful_shutdown() {
+    using var server = new HttpServer();
+    server.BindTls("127.0.0.1", 0, testCertPem(), testKeyPem());
+    server.SetMaxHeaderBytes(2048);
+    server.SetMaxBodyBytes(4096);
+    server.SetStreamRequestBodies(true);
+    int port = server.LocalPort();
+    string baseUrl = "https://127.0.0.1:" + Int32.ToString(port);
+    var enteredSlow = new Channel<int>(1);
+
+    using var scope = Task.Scope();
+    Task srvTask = scope.Spawn(() => {
+        server.Serve((HttpServerContext ctx) => handleHttpsTestRequest(ctx, enteredSlow), 16);
+    });
+
+    using var client = new HttpClient();
+    client.AddRootCertificatesPem(testCertPem());
+    client.SetKeepAlive(true);
+    var jar = new CookieJar();
+    client.SetCookieJar(jar);
+
+    // 1. Multiple HTTPS GETs + HEAD with Content-Length > 0 over pooled TLS connection.
+    for (int i = 0; i < 4; i = i + 1) {
+        HttpResponse r = client.Get(baseUrl + "/item" + Int32.ToString(i));
+        Assert.Equal(200, r.StatusCode);
+        Assert.Equal("https:/item" + Int32.ToString(i), r.BodyAsString());
+    }
+    HttpResponse headResp = client.Send(new HttpRequest(HttpMethod.Head, baseUrl + "/head"));
+    Assert.Equal(200, headResp.StatusCode);
+    Assert.Equal("10", headResp.Headers.Get("Content-Length"));
+    Assert.Equal(0, headResp.Body.Length);
+
+    // 2. Chunked streaming upload + chunked streaming response over HTTPS.
+    byte[] uploadBytes = Utf8.GetBytes("streamed-request-body-over-https-chunked");
+    var upReq = new HttpRequest(HttpMethod.Post, baseUrl + "/upload");
+    upReq.SetBodyStream(new MemoryStream(uploadBytes), -1L);
+    HttpResponse upResp = client.Send(upReq);
+    Assert.Equal(200, upResp.StatusCode);
+    Assert.Equal("streamed-request-body-over-https-chunked", upResp.BodyAsString());
+
+    // 3. Payload exceeding SetMaxBodyBytes(4096) returns 413 Payload Too Large.
+    HttpResponse tooBig = client.Post(baseUrl + "/upload", new byte[5000], "application/octet-stream");
+    Assert.Equal(413, tooBig.StatusCode);
+
+    // 4. Graceful Shutdown drains an in-flight slow request while waking idle keep-alive sockets.
+    Task<string> inFlight = scope.Spawn(() => client.Get(baseUrl + "/slow").BodyAsString());
+    Assert.Equal(1, enteredSlow.Recv());
+    server.Shutdown(2000);
+    Assert.Equal("drained", inFlight.Result());
+    srvTask.Wait();
+}
+
+[Test]
+void test_https_websocket_upgrade_and_wss_full_duplex_fragmentation() {
+    using var server = new HttpServer();
+    server.BindTls("127.0.0.1", 0, testCertPem(), testKeyPem());
+    int port = server.LocalPort();
+
+    using var scope = Task.Scope();
+    Task srvTask = scope.Spawn(() => {
+        server.Serve((HttpServerContext ctx) => {
+            if (ctx.IsWebSocketUpgrade()) {
+                using WebSocketConnection ws = ctx.AcceptWebSocket();
+                while (true) {
+                    WebSocketMessage msg = ws.Receive();
+                    if (msg.IsClose()) {
+                        break;
+                    }
+                    ws.SendText("wss-echo:" + msg.AsString());
+                }
+                return;
+            }
+            ctx.SendText(200, "plain-https-endpoint");
+        }, 8);
+    });
+
+    using var http = new HttpClient();
+    http.AddRootCertificatesPem(testCertPem());
+    Assert.Equal("plain-https-endpoint", http.Get("https://127.0.0.1:" + Int32.ToString(port) + "/health").BodyAsString());
+
+    using var wsClient = new WebSocketClient();
+    wsClient.AddRootCertificatesPem(testCertPem());
+    wsClient.Connect("wss://127.0.0.1:" + Int32.ToString(port) + "/ws");
+
+    // True full-duplex: reader task awaits Receive() while writer task concurrently sends 16 frames.
+    int count = 16;
+    Task<int> readerTask = scope.Spawn(() => {
+        int got = 0;
+        for (int i = 0; i < count; i = i + 1) {
+            WebSocketMessage m = wsClient.Receive();
+            Assert.True(m.IsText());
+            Assert.True(m.AsString().StartsWith("wss-echo:msg-"));
+            got = got + 1;
+        }
+        return got;
+    });
+
+    Task writerTask = scope.Spawn(() => {
+        for (int i = 0; i < count; i = i + 1) {
+            wsClient.SendText("msg-" + Int32.ToString(i));
+        }
+    });
+
+    writerTask.Wait();
+    Assert.Equal(count, readerTask.Result());
+    wsClient.Close(1000, "done");
+
+    server.Shutdown(1000);
+    srvTask.Wait();
+}

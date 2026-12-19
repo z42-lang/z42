@@ -1,7 +1,6 @@
-use std::io;
+use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::os::windows::io::AsRawSocket;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -70,32 +69,68 @@ pub(crate) fn tcp_is_connected(stream: &TcpStream) -> io::Result<bool> {
     Ok(secs != u32::MAX)
 }
 
+#[derive(Clone, Copy)]
+struct ArmedEntry {
+    token: u64,
+    interest: Interest,
+    seq: u64,
+}
+
+#[derive(Default)]
+struct PollerState {
+    entries: FxHashMap<usize, ArmedEntry>,
+    next_seq: u64,
+    wake_armed: bool,
+}
+
 #[derive(Default)]
 struct PollScratch {
     pfds: Vec<WsaPollFd>,
-    tokens: Vec<u64>,
-    fired_fds: Vec<(usize, u64)>,
+    meta: Vec<(u64, u64)>,
+    fired_fds: Vec<(usize, u64, u64)>,
 }
 
 pub(crate) struct OsPoller {
-    wake_sock: UdpSocket,
-    wake_pending: AtomicBool,
-    entries: Mutex<FxHashMap<usize, (u64, Interest)>>,
+    wake_rx: TcpStream,
+    wake_tx: TcpStream,
+    state: Mutex<PollerState>,
     scratch: Mutex<PollScratch>,
 }
 
 impl OsPoller {
     pub(crate) fn new() -> io::Result<Self> {
-        let wake_sock = UdpSocket::bind("127.0.0.1:0")?;
-        let addr = wake_sock.local_addr()?;
-        wake_sock.connect(addr)?;
-        wake_sock.set_nonblocking(true)?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        let wake_tx = TcpStream::connect(addr)?;
+        let (wake_rx, _) = listener.accept()?;
+        drop(listener);
+        wake_tx.set_nodelay(true)?;
+        wake_rx.set_nodelay(true)?;
+        wake_tx.set_nonblocking(true)?;
+        wake_rx.set_nonblocking(true)?;
         Ok(Self {
-            wake_sock,
-            wake_pending: AtomicBool::new(false),
-            entries: Mutex::new(FxHashMap::default()),
+            wake_rx,
+            wake_tx,
+            state: Mutex::new(PollerState::default()),
             scratch: Mutex::new(PollScratch::default()),
         })
+    }
+
+    fn wake_locked(&self, st: &mut PollerState) -> io::Result<()> {
+        if st.wake_armed {
+            return Ok(());
+        }
+        match (&self.wake_tx).write(&[1u8]) {
+            Ok(_) => {
+                st.wake_armed = true;
+                Ok(())
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                st.wake_armed = true;
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
     }
 
     pub(crate) fn arm(
@@ -108,36 +143,32 @@ impl OsPoller {
         if interest.is_empty() {
             return self.deregister(handle);
         }
-        self.entries.lock().insert(handle.0, (token, interest));
-        let _ = self.wake();
+        let mut st = self.state.lock();
+        st.next_seq = st.next_seq.wrapping_add(1);
+        let seq = st.next_seq;
+        st.entries.insert(
+            handle.0,
+            ArmedEntry {
+                token,
+                interest,
+                seq,
+            },
+        );
+        let _ = self.wake_locked(&mut st);
         Ok(())
     }
 
     pub(crate) fn deregister(&self, handle: RawIoHandle) -> io::Result<()> {
-        if self.entries.lock().remove(&handle.0).is_some() {
-            let _ = self.wake();
+        let mut st = self.state.lock();
+        if st.entries.remove(&handle.0).is_some() {
+            let _ = self.wake_locked(&mut st);
         }
         Ok(())
     }
 
     pub(crate) fn wake(&self) -> io::Result<()> {
-        if self.wake_pending.swap(true, Ordering::AcqRel) {
-            return Ok(());
-        }
-        match self.wake_sock.send(&[1u8]) {
-            Ok(_) => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(()),
-            Err(e) => {
-                self.wake_pending.store(false, Ordering::Release);
-                Err(e)
-            }
-        }
-    }
-
-    fn drain_wake(&self) {
-        self.wake_pending.store(false, Ordering::Release);
-        let mut buf = [0u8; 64];
-        while self.wake_sock.recv(&mut buf).is_ok() {}
+        let mut st = self.state.lock();
+        self.wake_locked(&mut st)
     }
 
     pub(crate) fn poll(&self, events: &mut Vec<IoEvent>, timeout: Option<Duration>) -> io::Result<usize> {
@@ -148,29 +179,35 @@ impl OsPoller {
         let mut scratch = self.scratch.lock();
         let PollScratch {
             pfds,
-            tokens,
+            meta,
             fired_fds,
         } = &mut *scratch;
         pfds.clear();
-        tokens.clear();
+        meta.clear();
         fired_fds.clear();
 
         pfds.push(WsaPollFd {
-            fd: self.wake_sock.as_raw_socket() as usize,
+            fd: self.wake_rx.as_raw_socket() as usize,
             events: POLLRDNORM,
             revents: 0,
         });
-        tokens.push(0u64);
+        meta.push((0u64, 0u64));
         {
-            let guard = self.entries.lock();
-            pfds.reserve(guard.len());
-            tokens.reserve(guard.len());
-            for (&fd, &(token, interest)) in guard.iter() {
+            let mut st = self.state.lock();
+            // Drain pending wake bytes and clear `wake_armed` atomically with snapshotting
+            // `entries` so any later `arm`/`deregister`/`wake` sends a fresh wake byte.
+            let mut buf = [0u8; 64];
+            while (&self.wake_rx).read(&mut buf).is_ok_and(|n| n > 0) {}
+            st.wake_armed = false;
+
+            pfds.reserve(st.entries.len());
+            meta.reserve(st.entries.len());
+            for (&fd, entry) in st.entries.iter() {
                 let mut ev = 0i16;
-                if interest.is_readable() {
+                if entry.interest.is_readable() {
                     ev |= POLLRDNORM;
                 }
-                if interest.is_writable() {
+                if entry.interest.is_writable() {
                     ev |= POLLWRNORM;
                 }
                 if ev != 0 {
@@ -179,7 +216,7 @@ impl OsPoller {
                         events: ev,
                         revents: 0,
                     });
-                    tokens.push(token);
+                    meta.push((entry.token, entry.seq));
                 }
             }
         }
@@ -191,11 +228,8 @@ impl OsPoller {
         if rc == 0 {
             return Ok(0);
         }
-        if pfds[0].revents != 0 {
-            self.drain_wake();
-        }
         let mut delivered = 0usize;
-        for (pfd, &token) in pfds[1..].iter().zip(&tokens[1..]) {
+        for (pfd, &(token, seq)) in pfds[1..].iter().zip(&meta[1..]) {
             if pfd.revents == 0 {
                 continue;
             }
@@ -210,14 +244,18 @@ impl OsPoller {
                 read_eof: error,
                 error,
             });
-            fired_fds.push((pfd.fd, token));
+            fired_fds.push((pfd.fd, token, seq));
             delivered += 1;
         }
         if !fired_fds.is_empty() {
-            let mut guard = self.entries.lock();
-            for &(fd, token) in fired_fds.iter() {
-                if guard.get(&fd).is_some_and(|&(cur_tok, _)| cur_tok == token) {
-                    guard.remove(&fd);
+            let mut st = self.state.lock();
+            for &(fd, token, seq) in fired_fds.iter() {
+                if st
+                    .entries
+                    .get(&fd)
+                    .is_some_and(|cur| cur.token == token && cur.seq == seq)
+                {
+                    st.entries.remove(&fd);
                 }
             }
         }

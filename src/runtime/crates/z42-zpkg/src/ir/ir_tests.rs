@@ -20,6 +20,8 @@ fn fn_with_block_sizes(sizes: &[usize]) -> Function {
         name: "T.f".to_string(),
         param_count: 0,
         ret_type: "void".to_string(),
+        param_types: Box::new([]),
+        param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks,
         is_static: false,

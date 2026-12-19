@@ -55,6 +55,52 @@ fn finalized_bodies_distinguish_normal_osr_and_failed_translation() {
     compile_pair(&mut compiler());
 }
 
+#[test]
+fn generic_type_check_ic_linear_probes_across_64b_stride_and_collisions() {
+    use core::sync::atomic::Ordering;
+
+    let ic = JitTypeCheckIc::new();
+    let tid = 0x7200_0021u32;
+    // Simulate 16 consecutive 64-byte-strided Windows LFH subsegment allocations
+    // (`subsegment + 0x10 + k * 0x40`), including guaranteed bucket collisions.
+    let base = 0x0000_01F4_8010_0010u64;
+    let metas: Vec<u64> = (0..TYPE_CHECK_IC_SLOTS as u64)
+        .map(|k| base + k * 0x40)
+        .collect();
+
+    for (i, &meta) in metas.iter().enumerate() {
+        ic.insert_generic(tid, meta, i % 2 == 0);
+        // Re-inserting an existing `(tid, meta)` must be idempotent and not consume another slot.
+        ic.insert_generic(tid, meta, i % 2 == 0);
+    }
+
+    let mut stored: Vec<(u64, u32, u8)> = ic
+        .generic_slots
+        .iter()
+        .filter_map(|slot| {
+            let p = slot.load(Ordering::Acquire);
+            (!p.is_null()).then(|| {
+                let e = unsafe { &*p };
+                (e.meta_ptr, e.tid, e.matched)
+            })
+        })
+        .collect();
+    assert_eq!(stored.len(), TYPE_CHECK_IC_SLOTS);
+    stored.sort_by_key(|e| e.0);
+    for (i, &meta) in metas.iter().enumerate() {
+        assert_eq!(stored[i], (meta, tid, u8::from(i % 2 == 0)));
+    }
+
+    // Overflowing a full 16-slot table drops the 17th entry cleanly without overwriting existing ones.
+    ic.insert_generic(tid, base + 16 * 0x40, true);
+    let count_after = ic
+        .generic_slots
+        .iter()
+        .filter(|s| !s.load(Ordering::Acquire).is_null())
+        .count();
+    assert_eq!(count_after, TYPE_CHECK_IC_SLOTS);
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;

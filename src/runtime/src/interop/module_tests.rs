@@ -399,7 +399,7 @@ fn blocking_provider_reenters_the_interpreter_and_copies_callback_results() {
     let script_function = Function::new(crate::zpkg::ir::Function {
         name: "Test.Callback".into(),
         param_count: 1,
-        ret_type: "string[]".into(),
+        ret_type: "string[]".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),

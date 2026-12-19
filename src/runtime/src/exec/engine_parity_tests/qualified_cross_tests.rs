@@ -63,7 +63,7 @@ fn script(provider: &str, symbol: &str) -> Module {
     let function = Function::new(crate::zpkg::ir::Function {
         name: "Test.Main".into(),
         param_count: 0,
-        ret_type: "object".into(),
+        ret_type: "object".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),

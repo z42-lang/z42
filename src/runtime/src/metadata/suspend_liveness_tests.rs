@@ -7,9 +7,9 @@ use crate::zpkg::ir::{
 
 fn blank_fn(param_count: usize, is_static: bool, blocks: Vec<BasicBlock>) -> IrFunction {
     let mut f = IrFunction {
-        name: "Test.AsyncFn".to_string(),
+        name: "Test.AsyncFn".into(),
         param_count,
-        ret_type: "i64".to_string(),
+        ret_type: "i64".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks,
         is_static,
@@ -40,19 +40,19 @@ fn captures_only_registers_live_across_suspend_and_preserves_sret_and_catch_edge
             Instruction::ConstI64 { dst: 5, val: 77 },
             Instruction::Call(Box::new(CallInsn {
                 dst: 3,
-                func: "Callee".to_string(),
+                func: "Callee".into(),
                 args: Box::new([2]),
                 method_type_args: Box::new([]),
             })),
             Instruction::Builtin(Box::new(BuiltinInsn {
                 dst: 4,
-                name: "__async_suspend".to_string(),
+                name: "__async_suspend".into(),
                 args: Box::new([3]),
             })),
             // Overwrite r5 after another throwing call so catch liveness must keep r5 alive at suspend!
             Instruction::Call(Box::new(CallInsn {
                 dst: 3,
-                func: "MayThrow".to_string(),
+                func: "MayThrow".into(),
                 args: Box::new([4]),
                 method_type_args: Box::new([]),
             })),
@@ -105,7 +105,7 @@ fn instance_method_pins_receiver_reg_zero() {
         instructions: vec![
             Instruction::Builtin(Box::new(BuiltinInsn {
                 dst: 2,
-                name: "__await_task".to_string(),
+                name: "__await_task".into(),
                 args: Box::new([1]),
             })),
         ],
@@ -126,13 +126,13 @@ fn preserves_suspend_dst_when_live_in_catch_handler() {
             Instruction::ConstI64 { dst: 1, val: 42 },
             Instruction::Call(Box::new(CallInsn {
                 dst: 2,
-                func: "FailingAsync".to_string(),
+                func: "FailingAsync".into(),
                 args: Box::new([]),
                 method_type_args: Box::new([]),
             })),
             Instruction::Builtin(Box::new(BuiltinInsn {
                 dst: 1,
-                name: "__async_suspend".to_string(),
+                name: "__async_suspend".into(),
                 args: Box::new([2]),
             })),
         ],

@@ -90,7 +90,7 @@ impl TxCtx<'_, '_> {
         (data, len)
     }
 
-    fn guard_array_header(
+    pub(super) fn guard_array_header(
         &mut self, arr: u32, slow: cranelift_codegen::ir::Block,
     ) -> cranelift_codegen::ir::Value {
         let flags = MemFlagsData::trusted();
@@ -110,12 +110,12 @@ impl TxCtx<'_, '_> {
         header
     }
 
-    fn array_mode(&mut self, header: cranelift_codegen::ir::Value) -> cranelift_codegen::ir::Value {
+    pub(super) fn array_mode(&mut self, header: cranelift_codegen::ir::Value) -> cranelift_codegen::ir::Value {
         let kind = self.builder.ins().load(types::I64, MemFlagsData::trusted(), header, self.layout.arr_kind_offset);
         self.builder.ins().band_imm_u(kind, self.layout.arr_mode_mask_bits)
     }
 
-    fn array_payload_size(&mut self, header: cranelift_codegen::ir::Value) -> cranelift_codegen::ir::Value {
+    pub(super) fn array_payload_size(&mut self, header: cranelift_codegen::ir::Value) -> cranelift_codegen::ir::Value {
         self.builder.ins().uload32(MemFlagsData::trusted(), header, self.layout.arr_size_offset)
     }
 }

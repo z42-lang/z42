@@ -18,7 +18,7 @@ fn func(name: &str, instructions: Vec<Instruction>, ret: u32) -> Function {
     Function::new(crate::zpkg::ir::Function {
         name: name.to_string(),
         param_count: 0,
-        ret_type: "object".to_string(),
+        ret_type: "object".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -1006,7 +1006,7 @@ fn branchless_triangle_select_and_cond_add_match_both_engines() {
         let f = crate::zpkg::ir::Function {
             name: "tri".into(),
             param_count: 0,
-            ret_type: "int".into(),
+            ret_type: "int".into(), param_types: Box::new([]), param_names: Box::new([]),
             exec_mode: ExecMode::Interp,
             blocks,
             is_static: true,
@@ -1076,7 +1076,7 @@ fn branchless_triangle_select_and_cond_add_match_both_engines() {
         let f = crate::zpkg::ir::Function {
             name: "tri_null".into(),
             param_count: 0,
-            ret_type: "int".into(),
+            ret_type: "int".into(), param_types: Box::new([]), param_names: Box::new([]),
             exec_mode: ExecMode::Interp,
             blocks,
             is_static: true,
@@ -1169,7 +1169,7 @@ fn diamond_if_conversion_matches_baseline_across_binary_search_same_dst_and_null
     let bs_fn = crate::zpkg::ir::Function {
         name: "lower_bound".into(),
         param_count: 2,
-        ret_type: "int".into(),
+        ret_type: "int".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: bs_blocks,
         is_static: true,
@@ -1274,7 +1274,7 @@ fn diamond_if_conversion_matches_baseline_across_binary_search_same_dst_and_null
         let f = crate::zpkg::ir::Function {
             name: "diamond_null_dst".into(),
             param_count: 0,
-            ret_type: "int".into(),
+            ret_type: "int".into(), param_types: Box::new([]), param_names: Box::new([]),
             exec_mode: ExecMode::Interp,
             blocks,
             is_static: true,
@@ -1345,7 +1345,7 @@ fn diamond_if_conversion_matches_baseline_across_binary_search_same_dst_and_null
     let guard_fn = crate::zpkg::ir::Function {
         name: "diamond_null_untaken".into(),
         param_count: 3,
-        ret_type: "int".into(),
+        ret_type: "int".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: guard_blocks,
         is_static: true,
@@ -1384,4 +1384,108 @@ fn diamond_if_conversion_matches_baseline_across_binary_search_same_dst_and_null
         "fast={fast:?}"
     );
 }
+
+#[test]
+fn jit_div_rem_32bit_fast_path_matches_interp_across_boundaries() {
+    use crate::zpkg::ir::reg_type::IrType;
+    use crate::zpkg::ir::ExecMode;
+
+    let make_op = |name: &str, ty: IrType, insn: Instruction| {
+        let blocks = vec![BasicBlock {
+            label: "entry".into(),
+            instructions: vec![insn],
+            terminator: Terminator::Ret { reg: Some(2) },
+        }];
+        crate::metadata::Function::new(crate::zpkg::ir::Function {
+            name: name.into(),
+            param_count: 2,
+            ret_type: "long".into(),
+            exec_mode: ExecMode::Interp,
+            blocks,
+            is_static: true,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 2,
+            params_from: 0xFF,
+            max_reg: 2,
+            cold: None,
+            reg_types: Box::new([ty, ty, ty]),
+            block_index: [("entry".into(), 0)].into_iter().collect(),
+            branch_targets: Vec::new(),
+            frame_meta: std::sync::OnceLock::new(),
+        })
+    };
+
+    let m = module_of(
+        &[],
+        vec![
+            make_op("sdiv", IrType::I64, Instruction::Div { dst: 2, a: 0, b: 1 }),
+            make_op("srem", IrType::I64, Instruction::Rem { dst: 2, a: 0, b: 1 }),
+            make_op("udiv", IrType::U64, Instruction::Div { dst: 2, a: 0, b: 1 }),
+            make_op("urem", IrType::U64, Instruction::Rem { dst: 2, a: 0, b: 1 }),
+        ],
+    );
+    let vm = VmContext::new();
+    let mut cfg = default_config();
+    cfg.threshold = 1;
+    install(&vm, &m, cfg).unwrap();
+
+    let signed_pairs: &[(i64, i64)] = &[
+        (0, 7),
+        (60, 17),
+        (i32::MAX as i64, 7),
+        (i32::MAX as i64 + 1, 7),
+        (7, i32::MAX as i64 + 1),
+        (-60, 7),
+        (60, -7),
+        (-60, -7),
+        (i64::MIN, -1),
+        (i64::MAX, 13),
+    ];
+    for (idx, label) in [(0, "sdiv"), (1, "srem")] {
+        for &(a, b) in signed_pairs {
+            let args = [Value::I64(a), Value::I64(b)];
+            let base = invoke_baseline(&vm, &m, &m.functions[idx], &args).unwrap();
+            let fast = call_fn(&vm, &m, &m.functions[idx], &args).unwrap();
+            match (base, fast) {
+                (
+                    ExecOutcome::Returned(Some(Value::I64(x))),
+                    ExecOutcome::Returned(Some(Value::I64(y))),
+                ) => assert_eq!(x, y, "{label}({a}, {b}) mismatch"),
+                other => panic!("{label}({a}, {b}) unexpected: {other:?}"),
+            }
+        }
+    }
+
+    let unsigned_pairs: &[(i64, i64)] = &[
+        (0, 7),
+        (u32::MAX as i64, 7),
+        (u32::MAX as i64 + 1, 7),
+        (-1, 10),
+        (10, -1),
+    ];
+    for (idx, label) in [(2, "udiv"), (3, "urem")] {
+        for &(a, b) in unsigned_pairs {
+            let args = [Value::I64(a), Value::I64(b)];
+            let base = invoke_baseline(&vm, &m, &m.functions[idx], &args).unwrap();
+            let fast = call_fn(&vm, &m, &m.functions[idx], &args).unwrap();
+            match (base, fast) {
+                (
+                    ExecOutcome::Returned(Some(Value::I64(x))),
+                    ExecOutcome::Returned(Some(Value::I64(y))),
+                ) => assert_eq!(x, y, "{label}({a}, {b}) mismatch"),
+                other => panic!("{label}({a}, {b}) unexpected: {other:?}"),
+            }
+        }
+    }
+
+    // Division/remainder by zero must fail identically in both engines.
+    for idx in 0..4 {
+        let args = [Value::I64(60), Value::I64(0)];
+        let b_err = invoke_baseline(&vm, &m, &m.functions[idx], &args).is_err();
+        let j_err = call_fn(&vm, &m, &m.functions[idx], &args).is_err();
+        assert_eq!(b_err, j_err, "div-by-zero parity idx={idx}");
+    }
+}
+
 

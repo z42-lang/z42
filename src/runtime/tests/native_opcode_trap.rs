@@ -20,7 +20,7 @@ fn module_with_single_instr(name: &str, instr: Instruction) -> Module {
     let func = Function::new(z42_zpkg::ir::Function {
         name: format!("{name}.Main"),
         param_count: 0,
-        ret_type: "void".to_string(),
+        ret_type: "void".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),

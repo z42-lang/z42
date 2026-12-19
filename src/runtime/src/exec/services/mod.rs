@@ -177,6 +177,15 @@ pub(super) unsafe fn native_regs_mut<'a>(
     }
 }
 
+/// Pack Core's `&[String]` into an [`AbiOpaqueSpan`] for [`opaque_mta`].
+#[inline(always)]
+pub(crate) fn opaque_mta_span(slice: &[String]) -> AbiOpaqueSpan {
+    AbiOpaqueSpan {
+        ptr: slice.as_ptr().cast::<core::ffi::c_void>(),
+        len: slice.len(),
+    }
+}
+
 /// Borrow Core's `&[String]` passed opaquely through an [`AbiOpaqueSpan`].
 #[inline(always)]
 pub(super) unsafe fn opaque_mta<'a>(span: AbiOpaqueSpan) -> &'a [String] {

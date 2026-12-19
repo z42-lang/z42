@@ -1,0 +1,178 @@
+namespace Std.Net.Sockets;
+
+using Std.Encoding;
+using Std.IO;
+using Std.Threading;
+
+/// 异步非阻塞的服务端 TLS 监听器（基于 `TcpListener` + sans-I/O `rustls` 服务端状态机）。
+///
+/// 接受底层非阻塞 TCP 连接并在 `IoReactor` 上驱动 TLS 握手，不占用阻塞池线程。
+public class TlsListener : IDisposable {
+    private TcpListener? _listener;
+    private byte[] _certBytes;
+    private byte[] _keyBytes;
+    private int _handshakeTimeoutMs;
+    private bool _running;
+
+    /// 以 PEM 或 DER 编码的服务端证书链与私钥构造监听器（立即校验凭据并预热服务端配置缓存）。
+    public TlsListener(byte[] certPemOrDer, byte[] keyPemOrDer) {
+        if (certPemOrDer == null || certPemOrDer.Length == 0) {
+            throw new ArgumentException("Server certificate must not be empty.");
+        }
+        if (keyPemOrDer == null || keyPemOrDer.Length == 0) {
+            throw new ArgumentException("Server private key must not be empty.");
+        }
+        long probe = TlsStream._createServerCodec(certPemOrDer, keyPemOrDer);
+        TlsSocketNative.CodecClose(probe);
+        byte[] certCopy = new byte[certPemOrDer.Length];
+        Array.CopyRange(certPemOrDer, 0, certCopy, 0, certPemOrDer.Length);
+        byte[] keyCopy = new byte[keyPemOrDer.Length];
+        Array.CopyRange(keyPemOrDer, 0, keyCopy, 0, keyPemOrDer.Length);
+        this._listener = null;
+        this._certBytes = certCopy;
+        this._keyBytes = keyCopy;
+        this._handshakeTimeoutMs = 0;
+        this._running = false;
+    }
+
+    /// 以 PEM 证书链与私钥创建并立即绑定到 `host:port` 的便捷工厂。
+    public static TlsListener CreateFromPem(string host, int port, string certPem, string keyPem) {
+        if (certPem == null) { throw new ArgumentNullException("certPem"); }
+        if (keyPem == null) { throw new ArgumentNullException("keyPem"); }
+        var listener = new TlsListener(Utf8.GetBytes(certPem), Utf8.GetBytes(keyPem));
+        listener.Bind(host, port);
+        return listener;
+    }
+
+    /// 以 DER 证书与私钥创建并立即绑定到 `host:port` 的便捷工厂。
+    public static TlsListener CreateFromDer(string host, int port, byte[] certDer, byte[] keyDer) {
+        var listener = new TlsListener(certDer, keyDer);
+        listener.Bind(host, port);
+        return listener;
+    }
+
+    /// 绑定并开始监听 `host:port`（默认开启 `SO_REUSEADDR`）；`port = 0` 由 OS 分配端口。
+    public void Bind(string host, int port) {
+        this.Bind(host, port, true);
+    }
+
+    /// 绑定并开始监听 `host:port`，显式指定 `reuseAddress`。
+    public void Bind(string host, int port, bool reuseAddress) {
+        if (this._running) {
+            throw new InvalidOperationException("TlsListener already bound");
+        }
+        var tcp = new TcpListener();
+        tcp.SetReuseAddress(reuseAddress);
+        tcp.Bind(host, port);
+        this._listener = tcp;
+        this._running = true;
+    }
+
+    /// 设置每次接受连接执行服务端 TLS 握手的超时（毫秒）；`millis <= 0` 表示不限时。
+    public void SetHandshakeTimeout(int millis) {
+        this._handshakeTimeoutMs = millis;
+    }
+
+    /// 返回实际绑定的本地端口。
+    public int LocalPort() {
+        var lis = this._listener;
+        if (this._running && lis != null) {
+            return lis.LocalPort();
+        }
+        throw new InvalidOperationException("TlsListener not bound — call Bind first");
+    }
+
+    /// 异步接受一条底层 TCP 连接；供并发服务端先在 accept 循环拿到套接字，再在子任务内并行做 TLS 握手。
+    public TcpClient AcceptRawTcpClient() {
+        var lis = this._listener;
+        if (this._running && lis != null) {
+            Cancellation.ThrowIfRequested();
+            return lis.AcceptTcpClient();
+        }
+        throw new InvalidOperationException("TlsListener not bound — call Bind first");
+    }
+
+    /// 在已接受的 `TcpClient` 上异步完成服务端 TLS 握手并包装为 `TlsClient`；失败时自动释放 `tcp`。
+    public TlsClient UpgradeAcceptedTcpClient(TcpClient tcp) {
+        if (tcp == null) {
+            throw new ArgumentNullException("tcp");
+        }
+        long slot = 0L;
+        try {
+            slot = TlsStream._createServerCodec(this._certBytes, this._keyBytes);
+        } catch (Exception e) {
+            try { tcp.Dispose(); } catch (Exception e2) { }
+            throw e;
+        }
+        var stream = new TlsStream(tcp.GetStream(), slot, null);
+        try {
+            try { tcp.SetNoDelay(true); } catch (Exception e0) { }
+            if (this._handshakeTimeoutMs > 0) {
+                tcp.SetReadTimeout(this._handshakeTimeoutMs);
+                tcp.SetWriteTimeout(this._handshakeTimeoutMs);
+            }
+            stream.CompleteHandshake();
+            if (this._handshakeTimeoutMs > 0) {
+                tcp.SetReadTimeout(0);
+                tcp.SetWriteTimeout(0);
+            }
+            return new TlsClient(tcp, stream, tcp.RemoteHost(), tcp.RemotePort());
+        } catch (Exception e) {
+            stream._tryFlushAlertAndReleaseCodec();
+            try { tcp.Dispose(); } catch (Exception e2) { }
+            throw e;
+        }
+    }
+
+    /// 异步接受一个客户端连接并完成服务端 TLS 握手，返回已就绪的 `TlsClient`。
+    public TlsClient AcceptTlsClient() {
+        TcpClient tcp = this.AcceptRawTcpClient();
+        return this.UpgradeAcceptedTcpClient(tcp);
+    }
+
+    /// 异步接受一个客户端连接并完成服务端 TLS 握手，直接返回独占底层套接字的 `TlsStream`。
+    public TlsStream AcceptTlsStream() {
+        TcpClient tcp = this.AcceptRawTcpClient();
+        long slot = 0L;
+        try {
+            slot = TlsStream._createServerCodec(this._certBytes, this._keyBytes);
+        } catch (Exception e) {
+            try { tcp.Dispose(); } catch (Exception e2) { }
+            throw e;
+        }
+        var stream = new TlsStream(tcp.GetStream(), slot, tcp);
+        try {
+            try { tcp.SetNoDelay(true); } catch (Exception e0) { }
+            if (this._handshakeTimeoutMs > 0) {
+                tcp.SetReadTimeout(this._handshakeTimeoutMs);
+                tcp.SetWriteTimeout(this._handshakeTimeoutMs);
+            }
+            stream.CompleteHandshake();
+            if (this._handshakeTimeoutMs > 0) {
+                tcp.SetReadTimeout(0);
+                tcp.SetWriteTimeout(0);
+            }
+            return stream;
+        } catch (Exception e) {
+            stream._tryFlushAlertAndReleaseCodec();
+            try { tcp.Dispose(); } catch (Exception e2) { }
+            throw e;
+        }
+    }
+
+    /// 停止监听并释放监听 socket；幂等。
+    public void Stop() {
+        if (!this._running) return;
+        this._running = false;
+        var lis = this._listener;
+        if (lis != null) {
+            this._listener = null;
+            lis.Stop();
+        }
+    }
+
+    /// `Stop()` 的别名，实现 `IDisposable`。
+    public void Dispose() {
+        this.Stop();
+    }
+}

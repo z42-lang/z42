@@ -154,7 +154,7 @@ pub(crate) fn declare_imports(jit: &mut JITModule) -> Result<HelperIds, String> 
         str_concat: decl!("jit_str_concat", [ptr, ptr, i32t, i32t, i32t], [i8t]),
         to_str: decl!("jit_to_str", [ptr, ptr, i32t, i32t], [i8t]),
         call: decl!("jit_call", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t], [i8t]),
-        call_append: decl!("jit_call_append", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t, ptr], [i8t]),
+        call_append: decl!("jit_call_append", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t, ptr, ptr], [i8t]),
         call_direct: decl!("jit_call_direct", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t, ptr], [i8t]),
         call_mta: decl!("jit_call_mta", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t, ptr, i64t], [i8t]),
         direct_call_post_cold: decl!("jit_direct_call_post_cold", [ptr, ptr, types::I32, ptr, types::I32, ptr, types::I8], [types::I8]),

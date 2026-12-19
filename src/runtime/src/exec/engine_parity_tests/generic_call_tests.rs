@@ -20,9 +20,9 @@ fn func(
     ret: Option<u32>,
 ) -> Function {
     Function::new(crate::zpkg::ir::Function {
-        name: name.to_string(),
+        name: name.into(),
         param_count: params,
-        ret_type: "object".to_string(),
+        ret_type: "object".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -50,7 +50,7 @@ fn mta(names: &[&str]) -> Box<[String]> {
 fn call(dst: u32, callee: &str, args: &[u32], type_args: &[&str]) -> Instruction {
     Instruction::Call(Box::new(CallInsn {
         dst,
-        func: callee.to_string(),
+        func: callee.into(),
         args: args.into(),
         method_type_args: mta(type_args),
     }))
@@ -60,7 +60,7 @@ fn vcall(dst: u32, obj: u32, method: &str, type_args: &[&str]) -> Instruction {
     Instruction::VCall(Box::new(VCallInsn {
         dst,
         obj,
-        method: method.to_string(),
+        method: method.into(),
         args: Box::default(),
         method_type_args: mta(type_args),
     }))
@@ -260,7 +260,7 @@ fn method_parameter_array_compiles_with_bound_and_missing_args() {
         dst: 1,
         size: 0,
         elem_tag: 0,
-        element_type: String::new(),
+        element_type: "".into(),
         stack_alloc: false,
         type_param_kind: 1,
         type_param_index: 0,
@@ -614,7 +614,7 @@ fn native_vcall_keeps_the_source_interface() {
     assert!(resolve_id(&vm, call_idx), "the caller compiles");
     let td = std::sync::Arc::new(TypeDesc {
         id: TypeId(alloc_type_id_block(1)),
-        name: "Sink".to_owned(),
+        name: "Sink".into(),
         class_flags: 0,
         visibility: 0,
         base_name: None,
@@ -738,7 +738,7 @@ fn method_object_sites_rebind_on_every_native_activation() {
             vec![Instruction::ObjNew(Box::new(ObjNewInsn {
                 dst: 0,
                 class_name: "Demo.PlainClass".into(),
-                ctor_name: String::new(),
+                ctor_name: "".into(),
                 args: Box::default(),
                 type_args: mta(&["$mta:0", "Demo.Pair<$mta:0,$mta:1>"]),
                 stack_alloc: false,

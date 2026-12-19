@@ -21,9 +21,9 @@ use std::sync::Arc;
 
 fn func(name: &str, param_count: usize, instructions: Vec<Instruction>, ret: Option<u32>) -> Function {
     Function::new(crate::zpkg::ir::Function {
-        name: name.to_string(),
+        name: name.into(),
         param_count,
-        ret_type: "long".to_string(),
+        ret_type: "long".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -47,20 +47,20 @@ fn func(name: &str, param_count: usize, instructions: Vec<Instruction>, ret: Opt
 fn call_insn(dst: u32, callee: &str, args: &[u32]) -> Instruction {
     Instruction::Call(Box::new(CallInsn {
         dst,
-        func: callee.to_string(),
+        func: callee.into(),
         args: args.into(),
         method_type_args: Box::new([]),
     }))
 }
 
 fn load_fn_insn(dst: u32, name: &str) -> Instruction {
-    Instruction::LoadFn(Box::new(LoadFnInsn { dst, func: name.to_string() }))
+    Instruction::LoadFn(Box::new(LoadFnInsn { dst, func: name.into() }))
 }
 
 fn mk_clos_insn(dst: u32, name: &str, captures: &[u32]) -> Instruction {
     Instruction::MkClos(Box::new(MkClosInsn {
         dst,
-        fn_name: name.to_string(),
+        fn_name: name.into(),
         captures: captures.into(),
     }))
 }
@@ -73,7 +73,7 @@ fn module(name: &str, functions: Vec<Function>) -> Module {
     let func_index = functions.iter().enumerate().map(|(i, f)| (f.name.clone(), i)).collect();
     Module::new(
         crate::zpkg::image::ModuleData {
-            name: name.to_string(),
+            name: name.into(),
             string_pool: vec![],
             classes: vec![],
             func_index,
@@ -388,7 +388,7 @@ fn generic_array_new_resolves_method_type_args() {
                     dst: 1,
                     size: 0,
                     elem_tag: 0x00,
-                    element_type: "T".to_string(),
+                    element_type: "T".into(),
                     stack_alloc: false,
                     type_param_kind: kind,
                     type_param_index: idx,
@@ -455,7 +455,7 @@ fn obj_with_field_f(ctx: &VmContext, init: Value) -> Value {
     let td = Arc::new(TypeDesc {
         class_flags: 0,
         visibility: 0,
-        name: "H".to_string(),
+        name: "H".into(),
         base_name: None,
         fields: vec![FieldSlot {
             name: "f".into(),
@@ -727,7 +727,7 @@ fn find_handler_skips_unresolved_try_end_in_baseline_engine() {
     let mut f = Function::new(crate::zpkg::ir::Function {
         name: "T.Handler".into(),
         param_count: 0,
-        ret_type: "long".into(),
+        ret_type: "long".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![b0, b1, b2],
         is_static: true,
@@ -776,7 +776,7 @@ fn wide_frame_unwind_drops_gc_roots_before_pool_reuse() {
     let mut f = Function::new(crate::zpkg::ir::Function {
         name: "T.WideThrow".into(),
         param_count: 2,
-        ret_type: "void".into(),
+        ret_type: "void".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![b],
         is_static: true,
@@ -813,7 +813,7 @@ fn dirty_bool_padding_bytes_ignored_in_field_set_and_logical_ops() {
     let td = Arc::new(TypeDesc {
         class_flags: 0,
         visibility: 0,
-        name: "FlagBox".to_string(),
+        name: "FlagBox".into(),
         base_name: None,
         fields: vec![FieldSlot {
             name: "Flag".into(),
@@ -932,7 +932,7 @@ fn fused_array_get_i32_fast_and_cold_fallbacks_match_semantics() {
     let mut f = Function::new(crate::zpkg::ir::Function {
         name: "T.FusedArrayGet".into(),
         param_count: 4,
-        ret_type: "int".into(),
+        ret_type: "int".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![b0, b1, b2, b3],
         is_static: true,

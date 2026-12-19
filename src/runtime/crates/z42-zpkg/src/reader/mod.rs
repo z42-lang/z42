@@ -185,22 +185,24 @@ pub fn read_zbc(data: &[u8]) -> Result<Module> {
         .transpose()?
         .unwrap_or_default();
 
+    let mut shared_pool = SharedStrPool::new(pool_raw.len());
+
     let sigs = get_section(data, &dir, b"SIGS")
-        .map(|s| read_sigs(s, &pool_raw))
+        .map(|s| read_sigs(s, &pool_raw, &mut shared_pool))
         .transpose()?
         .unwrap_or_default();
 
     // Phase 3 S3c: zbc 1.0+ exclusive — IdMap always v1.0.
-    let id_map = IdMap::for_v1(&pool_raw, &sigs, &classes);
+    let mut id_map = IdMap::for_v1(&pool_raw, &sigs, &classes);
     let mut local_strings = LocalStringPool::default();
 
     let func_bodies = get_section(data, &dir, b"FUNC")
-        .map(|s| read_func(s, &pool_raw, &id_map, &mut local_strings))
+        .map(|s| read_func(s, &pool_raw, &mut shared_pool, &mut id_map, &mut local_strings))
         .transpose()?
         .unwrap_or_default();
 
     let dbug_entries = get_section(data, &dir, b"DBUG")
-        .map(|s| read_dbug(s, &pool_raw))
+        .map(|s| read_dbug(s, &pool_raw, &mut shared_pool))
         .transpose()?
         .unwrap_or_default();
 

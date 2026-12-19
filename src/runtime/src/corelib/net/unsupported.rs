@@ -24,6 +24,10 @@ pub(crate) mod net {
     pub(crate) fn tcp_listen(_a0: &Value, _a1: &Value, _a2: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
     #[builtin(name = "__tcp_listener_port")]
     pub(crate) fn tcp_listener_port(_a0: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
+    #[builtin(name = "__tcp_local_addr")]
+    pub(crate) fn tcp_local_addr(_a0: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
+    #[builtin(name = "__tcp_peer_addr")]
+    pub(crate) fn tcp_peer_addr(_a0: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
     #[builtin(name = "__tcp_accept")]
     pub(crate) fn tcp_accept(_a0: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
     #[builtin(name = "__tcp_listener_try_accept")]

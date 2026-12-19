@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 
 use anyhow::{bail, Result};
 use z42_rs::engine::ir::{
-    AbiOpaqueSpan, AbiStr, AbiU16Span, AbiU32Span, IrAuxSite, IrBlock, IrCallSite,
+    AbiStr, AbiU16Span, AbiU32Span, IrAuxSite, IrBlock, IrCallSite,
     IrDirectFieldReader, IrException, IrInsn, IrStrIntrinsic, IrTerm, IrType as AbiIrType,
     IrVCallSite,
 };
@@ -603,10 +603,7 @@ fn lower_insn(
             let site = tables.push_call(IrCallSite {
                 func: AbiStr::from_str(&insn.func),
                 args,
-                mta: AbiOpaqueSpan {
-                    ptr: insn.method_type_args.as_ptr().cast::<c_void>(),
-                    len: insn.method_type_args.len(),
-                },
+                mta: crate::exec::services::opaque_mta_span(&insn.method_type_args),
                 token_ptr,
                 direct_reader,
                 method_id,
@@ -746,10 +743,7 @@ fn lower_insn(
         Instruction::Typeof(insn) => {
             let site = tables.push_aux(IrAuxSite::Typeof {
                 type_name: AbiStr::from_str(&insn.type_name),
-                type_args: AbiOpaqueSpan {
-                    ptr: insn.type_args.as_ptr().cast::<c_void>(),
-                    len: insn.type_args.len(),
-                },
+                type_args: crate::exec::services::opaque_mta_span(&insn.type_args),
             });
             IrInsn::Typeof { dst: insn.dst, site }
         }
@@ -795,10 +789,7 @@ fn lower_insn(
             let site = tables.push_vcall(IrVCallSite {
                 method: AbiStr::from_str(&insn.method),
                 args,
-                mta: AbiOpaqueSpan {
-                    ptr: insn.method_type_args.as_ptr().cast::<c_void>(),
-                    len: insn.method_type_args.len(),
-                },
+                mta: crate::exec::services::opaque_mta_span(&insn.method_type_args),
                 ic_ptr,
                 field_reader_entry_ptr,
                 linear_offset: func.linear_offset(bi as u32, ii as u32),

@@ -5,7 +5,7 @@ use std::sync::{Arc, Barrier, atomic::{AtomicUsize, Ordering}};
 
 fn module(throws: bool) -> Module {
     let f = Function::new(crate::zpkg::ir::Function {
-        name: "Echo".into(), param_count: 1, ret_type: "long".into(),
+        name: "Echo".into(), param_count: 1, ret_type: "long".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock { label: "entry".into(), instructions: vec![],
             terminator: if throws { Terminator::Throw { reg: 0 } } else { Terminator::Ret { reg: Some(0) } } }],

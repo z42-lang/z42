@@ -44,7 +44,7 @@ fn capture_native_suspend(
         if !args.is_empty() {
             for (block, instruction) in func.suspend_sites() {
                 if let Instruction::Builtin(site) = &func.blocks[block].instructions[instruction] {
-                    if site.dst == dst && site.name == name && std::ptr::eq(&*site.args, args) {
+                    if site.dst == dst && &*site.name == name && std::ptr::eq(&*site.args, args) {
                         found = Some((block, instruction));
                         break;
                     }

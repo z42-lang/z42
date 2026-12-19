@@ -117,9 +117,9 @@ extern "C" {
 
 fn build_function(name: &str, instructions: Vec<Instruction>, terminator: Terminator) -> Function {
     Function::new(z42_zpkg::ir::Function {
-        name: name.to_string(),
+        name: name.into(),
         param_count: 0,
-        ret_type: "i64".to_string(),
+        ret_type: "i64".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -142,7 +142,7 @@ fn build_function(name: &str, instructions: Vec<Instruction>, terminator: Termin
 
 fn build_module(name: &str, instructions: Vec<Instruction>, terminator: Terminator) -> Module {
     Module::new(z42_zpkg::image::ModuleData {
-        name: name.to_string(),
+        name: name.into(),
         string_pool: vec![],
         classes: vec![],
         func_index: rustc_hash::FxHashMap::default(),
@@ -414,7 +414,7 @@ fn module_with_str(name: &str, s: &str, instructions: Vec<Instruction>, terminat
     let func = Function::new(z42_zpkg::ir::Function {
         name: format!("{name}.Main"),
         param_count: 0,
-        ret_type: "i64".into(),
+        ret_type: "i64".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -434,7 +434,7 @@ fn module_with_str(name: &str, s: &str, instructions: Vec<Instruction>, terminat
         frame_meta: std::sync::OnceLock::new(),
     });
     Module::new(z42_zpkg::image::ModuleData {
-        name: name.to_string(),
+        name: name.into(),
         string_pool: vec![s.to_string()],
         classes: vec![],
         func_index: rustc_hash::FxHashMap::default(),
@@ -488,7 +488,7 @@ fn z42_byte_array_pins_and_calls_native_buflen() {
     let func = Function::new(z42_zpkg::ir::Function {
         name: "byte_pin_e2e.Main".into(),
         param_count: 0,
-        ret_type: "i64".into(),
+        ret_type: "i64".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),
@@ -499,7 +499,7 @@ fn z42_byte_array_pins_and_calls_native_buflen() {
                 Instruction::ArrayNewLit(Box::new(z42_zpkg::ir::ArrayNewLitInsn {
                     dst: 3,
                     elems: vec![0, 1, 2].into(),
-                    element_type: String::new(),
+                    element_type: "".into(),
                     stack_alloc: false,
                 })),
                 Instruction::PinPtr { dst: 4, src: 3 },
@@ -563,7 +563,7 @@ fn z42_str_with_interior_nul_traps_marshal() {
     let func = Function::new(z42_zpkg::ir::Function {
         name: "interior_nul.Main".into(),
         param_count: 0,
-        ret_type: "i64".into(),
+        ret_type: "i64".into(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),

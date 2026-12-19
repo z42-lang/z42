@@ -447,7 +447,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             &[],
         );
 
-        // Erased generic fast path: load `ObjMeta` word and probe `generic_slots[(tid ^ (meta >> 4)) & 15]`.
+        // Erased generic fast path: load `ObjMeta` word and linear-probe `generic_slots`.
         self.builder.switch_to_block(generic_blk);
         let payload_len = self
             .builder
@@ -473,14 +473,36 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             meta_base,
             self.layout.obj_fields_offset - 8,
         );
-        let meta_shift = self.builder.ins().ushr_imm_u(meta_ptr, 4);
+        let hash_mul = self
+            .builder
+            .ins()
+            .iconst(types::I64, JitTypeCheckIc::GENERIC_HASH_MUL as i64);
+        let meta_mixed = self.builder.ins().imul(meta_ptr, hash_mul);
+        let meta_shift = self.builder.ins().ushr_imm_u(meta_mixed, 60);
         let hash = self.builder.ins().bxor(tid, meta_shift);
-        let gidx = self
+        let gidx0 = self
             .builder
             .ins()
             .band_imm_u(hash, (TYPE_CHECK_IC_SLOTS - 1) as i64);
-        let goff = self.builder.ins().ishl_imm_u(gidx, 3);
         let ic_val_g = self.builder.ins().iconst(self.ptr, ic_ptr as i64);
+        let init_rem = self
+            .builder
+            .ins()
+            .iconst(types::I64, (TYPE_CHECK_IC_SLOTS - 1) as i64);
+
+        let generic_step_blk = self.builder.create_block();
+        self.builder.set_cold_block(generic_step_blk);
+        self.builder.append_block_param(generic_step_blk, types::I64);
+        self.builder.append_block_param(generic_step_blk, types::I64);
+        self.builder.ins().jump(
+            generic_step_blk,
+            &[BlockArg::Value(gidx0), BlockArg::Value(init_rem)],
+        );
+
+        self.builder.switch_to_block(generic_step_blk);
+        let cur_idx = self.builder.block_params(generic_step_blk)[0];
+        let rem_probes = self.builder.block_params(generic_step_blk)[1];
+        let goff = self.builder.ins().ishl_imm_u(cur_idx, 3);
         let gslot_addr = self.builder.ins().iadd(ic_val_g, goff);
         let gptr = self.builder.ins().load(
             types::I64,
@@ -511,10 +533,31 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .builder
             .ins()
             .load(types::I8, flags, gptr, JitGenericTypeCheckEntry::MATCHED_OFFSET);
+        let generic_next_blk = self.builder.create_block();
+        self.builder.set_cold_block(generic_next_blk);
         self.builder.ins().brif(
             g_ok,
             hit_blk,
             &[BlockArg::Value(g_matched), BlockArg::Value(obj_bits)],
+            generic_next_blk,
+            &[],
+        );
+
+        self.builder.switch_to_block(generic_next_blk);
+        let has_more = self
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::NotEqual, rem_probes, 0);
+        let next_raw = self.builder.ins().iadd_imm_s(cur_idx, 1);
+        let next_idx = self
+            .builder
+            .ins()
+            .band_imm_u(next_raw, (TYPE_CHECK_IC_SLOTS - 1) as i64);
+        let next_rem = self.builder.ins().iadd_imm_s(rem_probes, -1);
+        self.builder.ins().brif(
+            has_more,
+            generic_step_blk,
+            &[BlockArg::Value(next_idx), BlockArg::Value(next_rem)],
             miss_blk,
             &[],
         );

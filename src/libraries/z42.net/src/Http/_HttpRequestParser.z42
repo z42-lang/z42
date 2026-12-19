@@ -2,22 +2,61 @@ namespace Std.Net.Http;
 
 using Std.IO;
 
-/// 服务端 HTTP/1.1 请求解析器（内部）。与 `HttpClient._readResponse` 对称。
-///
-/// 请求行是 "METHOD path_and_query HTTP/1.x"；返回的 HttpRequest.Url 为请求目标。
-public static class _HttpRequestParser {
+/// 请求头或请求体超出 `HttpServer` 配置上限时抛出的内部协议异常（携带 HTTP 状态码 431 / 413）。
+internal class _HttpLimitException : HttpProtocolException {
+    internal int StatusCode;
+    internal string ReasonPhrase;
 
-    [Suppress("style.fnLinesHard", "64 body lines；拆分见 code-organization.md")]
-    /// 异步从流解析完整请求；线上格式错误 / 中途 EOF 抛 `HttpProtocolException`。
-    ///
-    /// 请求体按 `Transfer-Encoding: chunked` 或 `Content-Length` 读取，两者都没有则为空。
+    internal _HttpLimitException(int statusCode, string reasonPhrase, string message)
+        : base(message) {
+        this.StatusCode = statusCode;
+        this.ReasonPhrase = reasonPhrase;
+    }
+}
+
+/// 服务端 HTTP/1.1 请求解析器（内部）。
+public static class _HttpRequestParser {
+    /// 异步从流解析完整请求（默认上限：请求头 64 KB、请求体 64 MB、缓冲 body）。
     public static HttpRequest ReadRequest(Stream stream) {
         var lr = new _ReqLineReader(stream);
-        string requestLine = lr.ReadLine();
-        if (requestLine == null) {
+        HttpRequest? req = _HttpRequestParser.ReadRequestWithLimits(stream, lr, 65536, 67108864, false, false);
+        if (req == null) {
             throw new HttpProtocolException("EOF reading request line");
         }
-        // "METHOD path_and_query HTTP/1.x"
+        return req;
+    }
+
+    /// 带大小限制、空闲连接 EOF 识别与可选流式请求体模式的内部解析入口。
+    internal static HttpRequest? ReadRequestWithLimits(
+            Stream stream,
+            _ReqLineReader lr,
+            int maxHeaderBytes,
+            int maxBodyBytes,
+            bool allowCleanEof,
+            bool streamBody) {
+        string? requestLine = lr.ReadLineBounded(maxHeaderBytes);
+        if (requestLine == null) {
+            if (allowCleanEof) {
+                return null;
+            }
+            throw new HttpProtocolException("EOF reading request line");
+        }
+        string[] parts = _HttpRequestParser._parseRequestLine(requestLine);
+        int usedHeaderBytes = requestLine.ByteLength + 2;
+        HttpHeaders headers = _HttpRequestParser._readHeaders(lr, maxHeaderBytes, usedHeaderBytes);
+
+        var req = new HttpRequest(parts[0], parts[1]);
+        int i = 0;
+        int n = headers.Count();
+        while (i < n) {
+            req.Headers.Add(headers.GetNameAt(i), headers.GetValueAt(i));
+            i = i + 1;
+        }
+        _HttpRequestParser._attachBody(req, headers, stream, lr, maxBodyBytes, streamBody);
+        return req;
+    }
+
+    private static string[] _parseRequestLine(string requestLine) {
         int sp1 = _HttpRequestParser._indexOfChar(requestLine, ' ', 0);
         if (sp1 < 0) {
             throw new HttpProtocolException("malformed request line: '" + requestLine + "'");
@@ -26,65 +65,85 @@ public static class _HttpRequestParser {
         if (sp2 < 0) {
             throw new HttpProtocolException("malformed request line: '" + requestLine + "'");
         }
-        string method  = _HttpRequestParser._substring(requestLine, 0, sp1);
-        string target  = _HttpRequestParser._substring(requestLine, sp1 + 1, sp2);
+        string method = _HttpRequestParser._substring(requestLine, 0, sp1);
+        string target = _HttpRequestParser._substring(requestLine, sp1 + 1, sp2);
         string version = _HttpRequestParser._substring(requestLine, sp2 + 1, requestLine.Length);
         if (!_HttpRequestParser._startsWith(version, "HTTP/1.")) {
             throw new HttpProtocolException("unsupported HTTP version: '" + version + "'");
         }
+        string[] outParts = new string[3];
+        outParts[0] = method;
+        outParts[1] = target;
+        outParts[2] = version;
+        return outParts;
+    }
 
-        // Headers
+    private static HttpHeaders _readHeaders(_ReqLineReader lr, int maxHeaderBytes, int initialBytes) {
         var headers = new HttpHeaders();
+        int totalBytes = initialBytes;
         while (true) {
-            string line = lr.ReadLine();
+            int rem = maxHeaderBytes > 0 ? maxHeaderBytes - totalBytes : 0;
+            if (maxHeaderBytes > 0 && rem <= 0) {
+                throw new _HttpLimitException(431, "Request Header Fields Too Large", "request headers exceed limit");
+            }
+            string? line = lr.ReadLineBounded(maxHeaderBytes);
             if (line == null) {
                 throw new HttpProtocolException("EOF in headers");
             }
             if (line.Length == 0) break;
+            totalBytes = totalBytes + line.ByteLength + 2;
+            if (maxHeaderBytes > 0 && totalBytes > maxHeaderBytes) {
+                throw new _HttpLimitException(431, "Request Header Fields Too Large", "request headers exceed limit");
+            }
             int colon = _HttpRequestParser._indexOfChar(line, ':', 0);
             if (colon < 0) {
                 throw new HttpProtocolException("malformed header line: '" + line + "'");
             }
-            string name  = _HttpRequestParser._substring(line, 0, colon);
-            string value = _HttpRequestParser._trimSpaces(
-                _HttpRequestParser._substring(line, colon + 1, line.Length));
+            string name = _HttpRequestParser._substring(line, 0, colon);
+            string value = _HttpRequestParser._trimSpaces(_HttpRequestParser._substring(line, colon + 1, line.Length));
             headers.Add(name, value);
         }
+        return headers;
+    }
 
-        // Body strategy: Content-Length OR Transfer-Encoding: chunked OR none
-        byte[] body = new byte[0];
+    private static void _attachBody(
+            HttpRequest req,
+            HttpHeaders headers,
+            Stream stream,
+            _ReqLineReader lr,
+            int maxBodyBytes,
+            bool streamBody) {
         string te = headers.Get("Transfer-Encoding");
         if (te != null && te.ToLower() == "chunked") {
-            body = _HttpRequestParser._readChunkedBody(stream, lr);
-        } else {
-            string cl = headers.Get("Content-Length");
-            if (cl != null) {
-                int len;
-                try {
-                    len = Int32.Parse(cl);
-                } catch (Exception e) {
-                    throw new HttpProtocolException("invalid Content-Length: '" + cl + "'");
-                }
-                if (len > 0) {
-                    body = _HttpRequestParser._readExactly(stream, lr, len);
-                }
+            if (streamBody) {
+                req.BodyStream = _HttpServerBodyStream.OfChunked(stream, lr, maxBodyBytes);
+                req.BodyStreamLength = -1L;
+                return;
             }
+            req.SetBody(_HttpRequestParser._readChunkedBody(stream, lr, maxBodyBytes));
+            return;
         }
-
-        // Build HttpRequest. Server-side Url = request target (path+query).
-        // Caller can synthesize full URL via Headers.Get("Host") if needed.
-        var req = new HttpRequest(method, target);
-        // Copy headers in (HttpRequest builder constructs empty Headers).
-        int i = 0;
-        int n = headers.Count();
-        while (i < n) {
-            req.Headers.Add(headers.GetNameAt(i), headers.GetValueAt(i));
-            i = i + 1;
+        string cl = headers.Get("Content-Length");
+        if (cl == null) {
+            return;
         }
-        if (body.Length > 0) {
-            req.SetBody(body);
+        int len;
+        try { len = Int32.Parse(cl); }
+        catch (Exception e) { throw new HttpProtocolException("invalid Content-Length: '" + cl + "'"); }
+        if (len < 0) {
+            throw new HttpProtocolException("negative Content-Length: '" + cl + "'");
         }
-        return req;
+        if (maxBodyBytes > 0 && len > maxBodyBytes) {
+            throw new _HttpLimitException(413, "Payload Too Large", "Content-Length exceeds server limit");
+        }
+        if (streamBody) {
+            req.BodyStream = _HttpServerBodyStream.OfLength(stream, lr, len);
+            req.BodyStreamLength = (long)len;
+            return;
+        }
+        if (len > 0) {
+            req.SetBody(_HttpRequestParser._readExactly(stream, lr, len));
+        }
     }
 
     static byte[] _readExactly(Stream stream, _ReqLineReader lr, int n) {
@@ -101,29 +160,29 @@ public static class _HttpRequestParser {
         return buf;
     }
 
-    static byte[] _readChunkedBody(Stream stream, _ReqLineReader lr) {
+    static byte[] _readChunkedBody(Stream stream, _ReqLineReader lr, int maxBodyBytes) {
         byte[] body = new byte[4096];
         int used = 0;
         while (true) {
-            string sizeLine = lr.ReadLine();
+            string? sizeLine = lr.ReadLine();
             if (sizeLine == null) {
                 throw new HttpProtocolException("EOF in chunked body");
             }
             int semi = _HttpRequestParser._indexOfChar(sizeLine, ';', 0);
-            string sizeStr;
-            if (semi < 0) { sizeStr = sizeLine; }
-            else { sizeStr = _HttpRequestParser._substring(sizeLine, 0, semi); }
-            int size = _HttpRequestParser._parseHex(sizeStr);
+            string sizeStr = semi < 0 ? sizeLine : _HttpRequestParser._substring(sizeLine, 0, semi);
+            int size = _HttpRequestParser.ParseHex(sizeStr);
             if (size < 0) {
                 throw new HttpProtocolException("invalid chunk size: '" + sizeStr + "'");
             }
             if (size == 0) {
-                // Trailers
                 while (true) {
-                    string t = lr.ReadLine();
+                    string? t = lr.ReadLine();
                     if (t == null || t.Length == 0) break;
                 }
                 break;
+            }
+            if (maxBodyBytes > 0 && size > maxBodyBytes - used) {
+                throw new _HttpLimitException(413, "Payload Too Large", "chunked body exceeds server limit");
             }
             while (used + size > body.Length) {
                 int newCap = body.Length * 2;
@@ -135,14 +194,30 @@ public static class _HttpRequestParser {
             byte[] chunk = _HttpRequestParser._readExactly(stream, lr, size);
             Array.CopyRange(chunk, 0, body, used, size);
             used = used + size;
-            lr.ReadLine();   // trailing CRLF
+            lr.ReadLine();
         }
         byte[] result = new byte[used];
         if (used > 0) { Array.CopyRange(body, 0, result, 0, used); }
         return result;
     }
 
-    // ── String helpers ───────────────────────────────────────────────────
+    internal static int ParseHex(string s) {
+        if (s == null || s.Length == 0) return -1;
+        long result = 0;
+        int i = 0;
+        while (i < s.Length) {
+            int ch = (int)s.CharAt(i);
+            int digit;
+            if (ch >= 48 && ch <= 57) { digit = ch - 48; }
+            else if (ch >= 97 && ch <= 102) { digit = ch - 97 + 10; }
+            else if (ch >= 65 && ch <= 70) { digit = ch - 65 + 10; }
+            else { return -1; }
+            result = result * 16 + (long)digit;
+            if (result > 2147483647L) { return -1; }
+            i = i + 1;
+        }
+        return (int)result;
+    }
 
     static int _indexOfChar(string s, char c, int start) {
         int i = start;
@@ -157,10 +232,7 @@ public static class _HttpRequestParser {
         if (start >= end) return "";
         char[] buf = new char[end - start];
         int i = 0;
-        while (i < end - start) {
-            buf[i] = s.CharAt(start + i);
-            i = i + 1;
-        }
+        while (i < end - start) { buf[i] = s.CharAt(start + i); i = i + 1; }
         return String.FromChars(buf);
     }
 
@@ -176,67 +248,189 @@ public static class _HttpRequestParser {
 
     static string _trimSpaces(string s) {
         int start = 0;
-        while (start < s.Length && (s.CharAt(start) == ' ' || s.CharAt(start) == '\t')) {
-            start = start + 1;
-        }
+        while (start < s.Length && (s.CharAt(start) == ' ' || s.CharAt(start) == '\t')) { start = start + 1; }
         int end = s.Length;
-        while (end > start && (s.CharAt(end - 1) == ' ' || s.CharAt(end - 1) == '\t')) {
-            end = end - 1;
-        }
+        while (end > start && (s.CharAt(end - 1) == ' ' || s.CharAt(end - 1) == '\t')) { end = end - 1; }
         return _HttpRequestParser._substring(s, start, end);
-    }
-
-    static int _parseHex(string s) {
-        if (s == null || s.Length == 0) return -1;
-        // Long accumulation + reject past int.MaxValue: an 8+ digit chunk-size
-        // header would overflow i32 and wrap to a garbage length (RFC 7230).
-        long result = 0;
-        int i = 0;
-        while (i < s.Length) {
-            int ch = (int)s.CharAt(i);
-            int digit;
-            if (ch >= 48 && ch <= 57) {
-                digit = ch - 48;
-            } else if (ch >= 97 && ch <= 102) {
-                digit = ch - 97 + 10;
-            } else if (ch >= 65 && ch <= 70) {
-                digit = ch - 65 + 10;
-            } else {
-                return -1;
-            }
-            result = result * 16 + (long)digit;
-            if (result > 2147483647L) {
-                return -1;
-            }
-            i = i + 1;
-        }
-        return (int)result;
     }
 }
 
-/// 内部 CRLF/LF 容忍行读取器；与 HttpClient 的 `_LineReader` 同形（内联避免跨文件类 token 问题）。
+/// 服务端按需流式读取定长或分块请求体的 `Stream` 包装（内部，不关闭底层 keep-alive 连接）。
+internal class _HttpServerBodyStream : Stream {
+    private Stream _stream;
+    private _ReqLineReader _lr;
+    private bool _chunked;
+    private long _remaining;
+    private long _totalRead;
+    private int _maxBodyBytes;
+    private bool _atEof;
+
+    private _HttpServerBodyStream(Stream stream, _ReqLineReader lr, bool chunked, long remaining, int maxBodyBytes) {
+        this._stream = stream;
+        this._lr = lr;
+        this._chunked = chunked;
+        this._remaining = remaining;
+        this._totalRead = 0L;
+        this._maxBodyBytes = maxBodyBytes;
+        this._atEof = !chunked && remaining == 0L;
+    }
+
+    internal static _HttpServerBodyStream OfLength(Stream stream, _ReqLineReader lr, int length) {
+        return new _HttpServerBodyStream(stream, lr, false, (long)length, length);
+    }
+
+    internal static _HttpServerBodyStream OfChunked(Stream stream, _ReqLineReader lr, int maxBodyBytes) {
+        return new _HttpServerBodyStream(stream, lr, true, 0L, maxBodyBytes);
+    }
+
+    internal bool IsFullyConsumed() { return this._atEof; }
+
+    /// 恒为 true。
+    public override bool CanRead() { return true; }
+    /// 恒为 false。
+    public override bool CanWrite() { return false; }
+    /// 恒为 false。
+    public override bool CanSeek() { return false; }
+
+    /// 按请求体帧边界异步读取至多 `count` 字节，流尾返回 0。
+    public override int Read(byte[] buffer, int offset, int count) {
+        if (count == 0 || this._atEof) return 0;
+        if (!this._chunked) {
+            int want = (long)count > this._remaining ? (int)this._remaining : count;
+            int got = this._readRaw(buffer, offset, want);
+            if (got <= 0) { throw new HttpProtocolException("unexpected EOF in request body"); }
+            this._remaining = this._remaining - (long)got;
+            if (this._remaining == 0L) { this._atEof = true; }
+            return got;
+        }
+        return this._readChunked(buffer, offset, count);
+    }
+
+    private int _readChunked(byte[] buffer, int offset, int count) {
+        while (true) {
+            if (this._remaining > 0L) {
+                int want = (long)count > this._remaining ? (int)this._remaining : count;
+                int got = this._readRaw(buffer, offset, want);
+                if (got <= 0) { throw new HttpProtocolException("unexpected EOF in chunked request body"); }
+                this._remaining = this._remaining - (long)got;
+                if (this._remaining == 0L) { this._lr.ReadLine(); }
+                return got;
+            }
+            string? sizeLine = this._lr.ReadLine();
+            if (sizeLine == null) { throw new HttpProtocolException("EOF in chunked request body"); }
+            int semi = -1;
+            int i = 0;
+            while (i < sizeLine.Length) {
+                if (sizeLine.CharAt(i) == ';') { semi = i; break; }
+                i = i + 1;
+            }
+            string sizeStr = semi < 0 ? sizeLine : sizeLine.Substring(0, semi);
+            int size = _HttpRequestParser.ParseHex(sizeStr);
+            if (size < 0) { throw new HttpProtocolException("invalid chunk size"); }
+            if (size == 0) {
+                while (true) {
+                    string? t = this._lr.ReadLine();
+                    if (t == null || t.Length == 0) break;
+                }
+                this._atEof = true;
+                return 0;
+            }
+            this._totalRead = this._totalRead + (long)size;
+            if (this._maxBodyBytes > 0 && this._totalRead > (long)this._maxBodyBytes) {
+                throw new _HttpLimitException(413, "Payload Too Large", "chunked body exceeds server limit");
+            }
+            this._remaining = (long)size;
+        }
+        return 0;
+    }
+
+    private int _readRaw(byte[] buffer, int offset, int want) {
+        int filled = this._lr.DrainBuffered(buffer, offset, want);
+        if (filled >= want) return filled;
+        int more = this._stream.Read(buffer, offset + filled, want - filled);
+        return filled + more;
+    }
+}
+
+/// WebSocket 升级时把 `_ReqLineReader` 已预读的帧字节拼接到 `BufferedStream` 前的只读流（内部）。
+internal class _PrefixedReadStream : Stream {
+    private byte[] _prefix;
+    private int _pos;
+    private Stream _tail;
+
+    internal _PrefixedReadStream(byte[] prefix, Stream tail) {
+        this._prefix = prefix;
+        this._pos = 0;
+        this._tail = tail;
+    }
+
+    /// 恒为 true。
+    public override bool CanRead() { return true; }
+    /// 恒为 false。
+    public override bool CanWrite() { return false; }
+    /// 恒为 false。
+    public override bool CanSeek() { return false; }
+
+    /// 先排干预读前缀字节，随后委托给底层缓冲流读取。
+    public override int Read(byte[] buffer, int offset, int count) {
+        if (count == 0) return 0;
+        int rem = this._prefix.Length - this._pos;
+        if (rem > 0) {
+            int take = rem < count ? rem : count;
+            Array.CopyRange(this._prefix, this._pos, buffer, offset, take);
+            this._pos = this._pos + take;
+            return take;
+        }
+        return this._tail.Read(buffer, offset, count);
+    }
+}
+
+/// 内部 CRLF/LF 容忍行读取器；可在同一条 HTTP/1.1 keep-alive 连接上跨多个请求复用。
 public class _ReqLineReader {
     private Stream _stream;
     private byte[] _buf;
-    private int    _bufStart;
-    private int    _bufEnd;
+    private int _bufStart;
+    private int _bufEnd;
     private char[] _line;
-    private int    _lineLen;
+    private int _lineLen;
 
     /// 包住 `stream` 建读取器；内部缓冲与行缓冲均为空。
     public _ReqLineReader(Stream stream) {
-        this._stream   = stream;
-        this._buf      = new byte[4096];
+        this._stream = stream;
+        this._buf = new byte[4096];
         this._bufStart = 0;
-        this._bufEnd   = 0;
-        this._line     = new char[256];
-        this._lineLen  = 0;
+        this._bufEnd = 0;
+        this._line = new char[256];
+        this._lineLen = 0;
     }
 
-    /// 异步读一行，行尾 CRLF / LF 均剥除；起点即 EOF 返回 null。
-    ///
-    /// EOF 落在行中时返回已积累的残行（不含行尾符）。
-    public string ReadLine() {
+    /// 预读缓冲区内是否仍有尚未消费的字节（管道化请求或升级后首帧）。
+    public bool HasBufferedBytes() {
+        return this._bufEnd > this._bufStart;
+    }
+
+    /// 取出并清空预读缓冲区剩余字节。
+    public byte[] TakeRemainingBuffered() {
+        int rem = this._bufEnd - this._bufStart;
+        if (rem <= 0) {
+            this._bufStart = 0;
+            this._bufEnd = 0;
+            return new byte[0];
+        }
+        byte[] copy = new byte[rem];
+        Array.CopyRange(this._buf, this._bufStart, copy, 0, rem);
+        this._bufStart = 0;
+        this._bufEnd = 0;
+        return copy;
+    }
+
+    /// 异步读一行（无行长上限）。
+    public string? ReadLine() {
+        return this.ReadLineBounded(0);
+    }
+
+    /// 异步读一行，单行超过 `maxLineBytes`（`> 0` 时）立即抛 431 `_HttpLimitException`。
+    internal string? ReadLineBounded(int maxLineBytes) {
         this._lineLen = 0;
         bool any = false;
         while (true) {
@@ -261,6 +455,9 @@ public class _ReqLineReader {
                 }
                 return this._finish();
             }
+            if (maxLineBytes > 0 && this._lineLen >= maxLineBytes) {
+                throw new _HttpLimitException(431, "Request Header Fields Too Large", "header line too long");
+            }
             if (this._lineLen == this._line.Length) {
                 char[] grown = new char[this._line.Length * 2];
                 Array.CopyRange(this._line, 0, grown, 0, this._lineLen);
@@ -275,8 +472,7 @@ public class _ReqLineReader {
     /// 把内部缓冲区已有字节拷入 `dest` 自 `offset` 起（至多 `count`），返回实际拷贝数。
     public int DrainBuffered(byte[] dest, int offset, int count) {
         int available = this._bufEnd - this._bufStart;
-        int toCopy;
-        if (available < count) { toCopy = available; } else { toCopy = count; }
+        int toCopy = available < count ? available : count;
         if (toCopy > 0) {
             Array.CopyRange(this._buf, this._bufStart, dest, offset, toCopy);
         }
@@ -293,11 +489,7 @@ public class _ReqLineReader {
 
     private string _finish() {
         char[] chars = new char[this._lineLen];
-        int i = 0;
-        while (i < this._lineLen) {
-            chars[i] = this._line[i];
-            i = i + 1;
-        }
+        if (this._lineLen > 0) { Array.CopyRange(this._line, 0, chars, 0, this._lineLen); }
         return String.FromChars(chars);
     }
 }

@@ -21,7 +21,7 @@ fn field_get(dst: u32, obj: u32, field: &str) -> Instruction {
     Instruction::FieldGet(Box::new(FieldGetInsn {
         dst,
         obj,
-        field_name: field.to_string(),
+        field_name: field.into(),
     }))
 }
 
@@ -90,9 +90,9 @@ fn make_get_item_func() -> Function {
         .map(|(i, b)| (b.label.as_ref().to_owned(), i))
         .collect();
     Function::new(crate::zpkg::ir::Function {
-        name: "Buf.GetItem".to_string(),
+        name: "Buf.GetItem".into(),
         param_count: 2,
-        ret_type: "T".to_string(),
+        ret_type: "T".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks,
         is_static: false,
@@ -127,7 +127,7 @@ fn make_driver_func() -> Function {
         instructions: vec![
             Instruction::Call(Box::new(CallInsn {
                 dst: 2,
-                func: "Buf.GetItem".to_string(),
+                func: "Buf.GetItem".into(),
                 args: Box::new([0, 1]),
                 method_type_args: Box::default(),
             })),
@@ -141,9 +141,9 @@ fn make_driver_func() -> Function {
     }];
     let block_index = [("entry".to_string(), 0)].into_iter().collect();
     Function::new(crate::zpkg::ir::Function {
-        name: "Driver".to_string(),
+        name: "Driver".into(),
         param_count: 2,
-        ret_type: "int".to_string(),
+        ret_type: "int".to_string(), param_types: Box::new([]), param_names: Box::new([]),
         exec_mode: ExecMode::Interp,
         blocks,
         is_static: true,
@@ -169,7 +169,7 @@ fn make_module() -> Module {
         .collect();
     Module::new(
         crate::zpkg::image::ModuleData {
-            name: "guarded_index_get_parity".to_string(),
+            name: "guarded_index_get_parity".into(),
             string_pool: vec!["out_of_range".to_string()],
             classes: Vec::new(),
             func_index,
@@ -343,7 +343,7 @@ fn guarded_index_get_typed_dst_fast_path_and_mode_mismatch_fallback() {
             label: "entry".into(),
             instructions: vec![Instruction::Call(Box::new(CallInsn {
                 dst: 2,
-                func: "Buf.GetItem".to_string(),
+                func: "Buf.GetItem".into(),
                 args: Box::new([0, 1]),
                 method_type_args: Box::default(),
             }))],
@@ -351,9 +351,9 @@ fn guarded_index_get_typed_dst_fast_path_and_mode_mismatch_fallback() {
         }];
         let block_index = [("entry".to_string(), 0)].into_iter().collect();
         Function::new(crate::zpkg::ir::Function {
-            name: name.to_string(),
+            name: name.into(),
             param_count: 2,
-            ret_type: ret_type.to_string(),
+            ret_type: ret_type.to_string(), param_types: Box::new([]), param_names: Box::new([]),
             exec_mode: ExecMode::Interp,
             blocks,
             is_static: true,
@@ -382,7 +382,7 @@ fn guarded_index_get_typed_dst_fast_path_and_mode_mismatch_fallback() {
         .collect();
     let module = Module::new(
         crate::zpkg::image::ModuleData {
-            name: "guarded_index_get_typed".to_string(),
+            name: "guarded_index_get_typed".into(),
             string_pool: vec!["out_of_range".to_string()],
             classes: Vec::new(),
             func_index,
@@ -471,7 +471,7 @@ fn guarded_index_get_fused_convert_f64_char_and_narrowing_slow_path_parity() {
             instructions: vec![
                 Instruction::Call(Box::new(CallInsn {
                     dst: 2,
-                    func: "Buf.GetItem".to_string(),
+                    func: "Buf.GetItem".into(),
                     args: Box::new([0, 1]),
                     method_type_args: Box::default(),
                 })),
@@ -485,9 +485,9 @@ fn guarded_index_get_fused_convert_f64_char_and_narrowing_slow_path_parity() {
         }];
         let block_index = [("entry".to_string(), 0)].into_iter().collect();
         Function::new(crate::zpkg::ir::Function {
-            name: name.to_string(),
+            name: name.into(),
             param_count: 2,
-            ret_type: ret_type.to_string(),
+            ret_type: ret_type.to_string(), param_types: Box::new([]), param_names: Box::new([]),
             exec_mode: ExecMode::Interp,
             blocks,
             is_static: true,
@@ -518,7 +518,7 @@ fn guarded_index_get_fused_convert_f64_char_and_narrowing_slow_path_parity() {
             .collect();
         let module = Module::new(
             crate::zpkg::image::ModuleData {
-                name: "guarded_index_get_fused_convert".to_string(),
+                name: "guarded_index_get_fused_convert".into(),
                 string_pool: vec!["out_of_range".to_string()],
                 classes: Vec::new(),
                 func_index,
@@ -630,7 +630,7 @@ fn guarded_index_get_fused_add_and_convert_add_parity() {
     let make_add_driver = |name: &str, with_convert: bool| {
         let mut insns = vec![Instruction::Call(Box::new(CallInsn {
             dst: 3,
-            func: "Buf.GetItem".to_string(),
+            func: "Buf.GetItem".into(),
             args: Box::new([0, 1]),
             method_type_args: Box::default(),
         }))];
@@ -665,9 +665,9 @@ fn guarded_index_get_fused_add_and_convert_add_parity() {
         }];
         let block_index = [("entry".to_string(), 0)].into_iter().collect();
         Function::new(crate::zpkg::ir::Function {
-            name: name.to_string(),
+            name: name.into(),
             param_count: 3,
-            ret_type: "int".to_string(),
+            ret_type: "int".to_string(), param_types: Box::new([]), param_names: Box::new([]),
             exec_mode: ExecMode::Interp,
             blocks,
             is_static: true,
@@ -697,7 +697,7 @@ fn guarded_index_get_fused_add_and_convert_add_parity() {
             .collect();
         let module = Module::new(
             crate::zpkg::image::ModuleData {
-                name: "guarded_index_get_fused_add".to_string(),
+                name: "guarded_index_get_fused_add".into(),
                 string_pool: vec!["out_of_range".to_string()],
                 classes: Vec::new(),
                 func_index,
@@ -832,9 +832,9 @@ fn guarded_index_get_pure_loop_preheader_hoist_and_fallbacks() {
             .map(|(i, b)| (b.label.as_ref().to_owned(), i))
             .collect();
         Function::new(crate::zpkg::ir::Function {
-            name: "PureSumLoop".to_string(),
+            name: "PureSumLoop".into(),
             param_count: 2,
-            ret_type: "i32".to_string(),
+            ret_type: "i32".to_string(), param_types: Box::new([]), param_names: Box::new([]),
             exec_mode: ExecMode::Jit,
             blocks,
             is_static: true,
@@ -896,7 +896,7 @@ fn guarded_index_get_pure_loop_preheader_hoist_and_fallbacks() {
                     Instruction::Add { dst: 2, a: 2, b: 7 },
                     Instruction::FieldSet(Box::new(FieldSetInsn {
                         obj: 0,
-                        field_name: "_count".to_string(),
+                        field_name: "_count".into(),
                         val: 4,
                     })),
                     Instruction::Add { dst: 3, a: 3, b: 4 },
@@ -920,9 +920,9 @@ fn guarded_index_get_pure_loop_preheader_hoist_and_fallbacks() {
             .map(|(i, b)| (b.label.as_ref().to_owned(), i))
             .collect();
         Function::new(crate::zpkg::ir::Function {
-            name: "MutatingSumLoop".to_string(),
+            name: "MutatingSumLoop".into(),
             param_count: 2,
-            ret_type: "i32".to_string(),
+            ret_type: "i32".to_string(), param_types: Box::new([]), param_names: Box::new([]),
             exec_mode: ExecMode::Jit,
             blocks,
             is_static: true,
@@ -958,7 +958,7 @@ fn guarded_index_get_pure_loop_preheader_hoist_and_fallbacks() {
             .collect();
         let module = Module::new(
             crate::zpkg::image::ModuleData {
-                name: "Test.GuardedIndexGetHoist".to_string(),
+                name: "Test.GuardedIndexGetHoist".into(),
                 string_pool: vec!["index out of range".to_string()],
                 classes: Vec::new(),
                 func_index,

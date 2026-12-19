@@ -33,3 +33,28 @@ fn valid_relative_rejects_traversal() {
     assert!(!valid_relative("../Main.z42"));
     assert!(!valid_relative("/abs/Main.z42"));
 }
+
+#[test]
+fn exit_reaches_adapter_before_process_teardown() {
+    use std::io::{Read, Write};
+    use std::net::{Ipv4Addr, TcpListener, TcpStream};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut adapter = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (mut target, _) = listener.accept().unwrap();
+    let (send, receive) = mpsc::channel();
+    let target_thread = std::thread::spawn(move || {
+        target.write_all(b"EXIT\t1\tfixture error\n").unwrap();
+        super::finish_exit(&mut target, &receive, Duration::from_secs(2)).unwrap();
+    });
+    adapter.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut row = String::new();
+    adapter.read_to_string(&mut row).unwrap();
+    assert_eq!(row, "EXIT\t1\tfixture error\n");
+    assert!(!target_thread.is_finished());
+    drop(adapter);
+    send.send(super::Event::InputClosed).unwrap();
+    target_thread.join().unwrap();
+}
