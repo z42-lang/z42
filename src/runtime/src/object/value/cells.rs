@@ -439,9 +439,15 @@ impl<'a> Cells<'a> {
     /// bounds).
     #[inline(always)]
     pub(crate) fn swap_word(&self, off: usize, w: u64) -> u64 {
+        self.swap_word_ordered(off, w, Ordering::AcqRel)
+    }
+
+    /// Swap the 8 B word at `off` with explicit `ord`, returning the word it replaced.
+    #[inline(always)]
+    pub(crate) fn swap_word_ordered(&self, off: usize, w: u64, ord: Ordering) -> u64 {
         match self.at(off, 8) {
             // SAFETY: see `Cells::load_word`.
-            Some(p) => unsafe { AtomicU64::from_ptr(p.cast()) }.swap(w, Ordering::AcqRel),
+            Some(p) => unsafe { AtomicU64::from_ptr(p.cast()) }.swap(w, ord),
             None => 0,
         }
     }
@@ -451,10 +457,22 @@ impl<'a> Cells<'a> {
     /// success, so a caller's retry loop always terminates.
     #[inline(always)]
     pub(crate) fn cas_word(&self, off: usize, cur: u64, new: u64) -> Result<u64, u64> {
+        self.cas_word_ordered(off, cur, new, Ordering::AcqRel, Ordering::Acquire)
+    }
+
+    /// Compare-and-swap the 8 B word at `off` with explicit `(success, failure)` orderings.
+    #[inline(always)]
+    pub(crate) fn cas_word_ordered(
+        &self,
+        off: usize,
+        cur: u64,
+        new: u64,
+        success: Ordering,
+        failure: Ordering,
+    ) -> Result<u64, u64> {
         let Some(p) = self.at(off, 8) else { return Ok(cur) };
         // SAFETY: see `Cells::load_word`.
-        unsafe { AtomicU64::from_ptr(p.cast()) }
-            .compare_exchange(cur, new, Ordering::AcqRel, Ordering::Acquire)
+        unsafe { AtomicU64::from_ptr(p.cast()) }.compare_exchange(cur, new, success, failure)
     }
 
     /// Release-store the 8 B reference word at `off`. While a major mark is running the store is

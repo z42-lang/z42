@@ -100,6 +100,8 @@ pub struct ThreadExecState {
     scheduler_worker_id: AtomicUsize,
     /// Active scheduler driver nesting depth (`> 0` while driving `TaskRuntime`).
     scheduler_driver_depth: AtomicUsize,
+    /// Nesting depth of synchronous callback boundaries that forbid task suspension.
+    no_suspend_depth: AtomicU32,
     /// True while parked inside the scheduler's own idle wait (not user blocking native code).
     scheduler_idle_park: AtomicBool,
     /// Lock-free single-element LIFO handoff slot (`0` = empty) for zero-contention local scheduling.
@@ -179,6 +181,7 @@ impl ThreadExecState {
             current_task: AtomicU64::new(0),
             scheduler_worker_id: AtomicUsize::new(usize::MAX),
             scheduler_driver_depth: AtomicUsize::new(0),
+            no_suspend_depth: AtomicU32::new(0),
             scheduler_idle_park: AtomicBool::new(false),
             local_runnext: AtomicU64::new(0),
             ready_turn: AtomicUsize::new(0),
@@ -270,6 +273,30 @@ impl ThreadExecState {
     #[inline]
     pub(crate) fn is_driving_scheduler(&self) -> bool {
         self.scheduler_driver_depth.load(Ordering::Relaxed) > 0
+    }
+
+    #[inline]
+    pub(crate) fn enter_no_suspend(&self) -> NoSuspendGuard<'_> {
+        let cur = self.no_suspend_depth.load(Ordering::Relaxed);
+        self.no_suspend_depth.store(cur.saturating_add(1), Ordering::Relaxed);
+        NoSuspendGuard(self)
+    }
+
+    /// True iff the calling frame is executing an async task on an active scheduler driver
+    /// with no enclosing non-suspendable boundary (constructor, `ToString`, or blocking pool).
+    pub(crate) fn can_suspend_as_task(&self) -> bool {
+        if self.current_task_id() == 0
+            || !self.is_driving_scheduler()
+            || self.no_suspend_depth.load(Ordering::Relaxed) != 0
+        {
+            return false;
+        }
+        !self.call_stack.with_frames(|frames| {
+            frames.iter().any(|frame| {
+                // SAFETY: `frame.func` is live for the active frame's lifetime on this owner thread.
+                unsafe { frame.func.as_ref() }.is_some_and(|f| is_constructor_fn_name(&f.name))
+            })
+        })
     }
 
     #[inline]
@@ -1154,3 +1181,29 @@ pub fn refresh_tier(ctx: &crate::vm::VmContext) {
         }
     }
 }
+
+pub(crate) struct NoSuspendGuard<'a>(&'a ThreadExecState);
+
+impl Drop for NoSuspendGuard<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        let cur = self.0.no_suspend_depth.load(Ordering::Relaxed);
+        self.0
+            .no_suspend_depth
+            .store(cur.saturating_sub(1), Ordering::Relaxed);
+    }
+}
+
+fn is_constructor_fn_name(name: &str) -> bool {
+    let Some(dot) = crate::zpkg::index::type_names::last_top_dot(name) else {
+        return false;
+    };
+    let owner = &name[..dot];
+    let member = &name[dot + 1..];
+    let member_base = member.split_once('$').map_or(member, |(base, _)| base);
+    let member_base = member_base
+        .split_once('<')
+        .map_or(member_base, |(base, _)| base);
+    !member_base.is_empty() && member_base == crate::zpkg::index::type_names::simple(owner)
+}
+

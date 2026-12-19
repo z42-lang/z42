@@ -62,7 +62,7 @@ GC 按常规对象图追踪它们、按常规写屏障记录写入、随拥有�
 
 ```
 z42 Mutex<T>   { object _mon; T _value }
-z42 RwLock<T>  { object _mon; T _value; int _readers; int _writersWaiting }
+z42 RwLock<T>  { object _mon; T _value; object _state; bool _writing }
 z42 Channel<T> { object _mon; T[] _buf; int _head; int _count; int _cap; bool _closed; … }
                    │           └─ 普通字段：GC 追踪、写屏障、随对象回收
                    ▼
@@ -198,25 +198,24 @@ O(1) 的 z42 片段，持有者通常转眼就释放，而 park 一次要拿全�
 
 ## 三个原语的 z42 实现
 
-**`Mutex<T>`**：`Enter` → `_value = body(_value)` → `finally Exit`。body 抛异常时赋值被跳过、值不变。
+**`Mutex<T>`**：单次调用 `Monitor.TryEnterOrPark`——无争用时直接取得持有权；在非任务或禁止挂起边界（构造器/`ToString`/阻塞池）内争用时原地自旋并停放 OS 线程；仅当处于可挂起调度器任务且锁被占用时返回 `false`，再经 `Monitor.EnterAsyncShielded`（屏蔽环境取消）挂起任务 → `_value = body(_value)` → `finally ExitOne`。`body` 抛异常时赋值被跳过、值不变。
 
 **`RwLock<T>`**：
 
-- 读者只在进出 `_readers` 计数时短暂持有 Monitor，body 不持有 ⇒ 多读者并发；
-- 写者 **body 期间持有 Monitor**：先 `_writersWaiting++`，`while (_readers > 0) Wait`，再执行 body；
-  这期间到来的读者阻塞在 `Enter` 上；
-- **写者优先**：有写者在等（`_writersWaiting > 0`）时新读者也 `Wait`，读多的负载饿不死写者；
-- `TryRead` / `TryWrite`：`TryEnter` 失败或条件不满足即返回 false，不等待。
+- 用 64 位原子句柄 `_state` 打包活跃读者计数（低 31 位）与排队/活跃写者计数（高 31 位）：无写者排队或持锁时，读者经无等待 `Interlocked.HandleFetchAdd(+1L / -1L)` 进出，不触碰 `Monitor`，多核并发读者之间也不会发生 CAS 重试；仅当检测到写者位非零时回退该次加一并转入 `_enterReadSlow`；
+- 写者 **`body` 期间持有 `Monitor`**：先将 `_state` 加上写者单位挡住新快路径读者，再在读者计数大于 0 时 `WaitAdaptive`（最后一个退出的读者检测到有写者等待时经屏蔽取消的加锁路径获取 `Monitor` 并单次唤醒写者），随后独占执行 `body`；
+- **写者优先**：有写者等待或活跃时新读者转入 `Monitor` 等待队列，读多写少的负载不会饿死写者；同线程/同任务在 `Write` 内重入 `Read` 仍经 `Monitor` 立即检出并抛 `LockRecursionException`；
+- `TryRead` / `TryWrite` / `TryUpdate`：`TryRead` 用 CAS 探测以免失败尝试扰动 `_state`，不满足条件即返回 `false`，不等待。
 
-**`Channel<T>`**：环形缓冲 `_buf`，`_cap` = -1 无界（满则翻倍扩容）/ > 0 有界 / 0 会合（缓冲区 1 格）。
+**`Channel<T>`**：实现 `IChannelReader<T>`、`IChannelWriter<T>` 与 `IEnumerable<T>`，环形缓冲 `_buf`，`_cap` = -1 无界（满则翻倍扩容）/ > 0 有界 / 0 会合（缓冲区 1 格）。
 无界通道满时在锁内用 `Array.CopyRange` 先复制队首至数组末尾，再复制回绕到数组开头的元素，最后将队首重置为 0。
 
-- `Send`：已关闭 → 抛 `ChannelDisconnectedException`；有界满则 `Wait`（期间被关闭同样抛）；
-  入队并记下自己的序号；会合模式下再 `while (_taken < 序号) Wait`，直到被取走才返回（等待期间通道关闭则撤回未交付元素并抛 `ChannelDisconnectedException`）；
-- `Recv` 和 `foreach`：已有元素时直接出队。空且未关闭时循环等待，只有会合通道需要登记等待接收者，超时或取消时也会在重新持锁后撤销登记。关闭且排空时 `Recv` 抛 `ChannelDisconnectedException`，枚举结束。
+- `Send`：已关闭 → 抛 `ChannelDisconnectedException`；有界满则 `WaitAsync`（期间被关闭同样抛，且顶层与任务内均响应 `Task.Timeout` / `Cancellation`）；
+  入队并记下自己的序号；会合模式下再 `while (_taken < 序号) WaitAsync`，直到被取走才返回（等待期间通道关闭则撤回未交付元素并抛 `ChannelDisconnectedException`）；
+- `Recv`、`TryRecvBatch`、`Drain` 和 `foreach`：已有元素时直接出队（批量取出多项时广播唤醒所有等待发送者）。空且未关闭时循环 `WaitAsync`，只有会合通道需要登记等待接收者，超时或取消时也会在重新持锁后撤销登记。关闭且排空时 `Recv` 抛 `ChannelDisconnectedException`，枚举结束。
   出队后把该格写回 `default(T)`，已出队的值不被缓冲区拖住；
 - `TrySend`：会合模式只有「已有接收者阻塞在 `Recv` 里」时才成功；
-- 每个操作只持有 Monitor 做 O(1) 的事。
+- 每个操作只持有 Monitor 做有界拷贝或 O(1) 状态推进。
 
 ### 同线程重入
 

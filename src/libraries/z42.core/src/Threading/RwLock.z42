@@ -1,61 +1,72 @@
 namespace Std.Threading;
 
-
-/// 多读单写的读写锁（锁包着数据的回调形态）：读者并发、写者独占、写者优先。
+/// 多读单写的自适应读写锁（锁包着数据的回调形态）：读者无锁快路径并发、写者独占、写者优先。
 ///
-/// 用于保护内存共享状态的短临界区，同步代码与异步函数均可直接调用；
-/// 不可重入：Write 内重入 Write/Read 抛 LockRecursionException；不要在同一个 RwLock 上嵌套获取。
+/// 无写者活跃或排队时，并发读者通过单次 64 位原子 CAS 进出，不争用底层 `Monitor`；
+/// 有写者排队或持锁时自动转入自适应等待（异步任务挂起任务、普通线程停放线程），避免读多写少饿死写者。
+/// 不可重入：`Write` 内重入 `Write` 或 `Read` 抛 `LockRecursionException`；不要在同一个 `RwLock` 上嵌套获取。
 public class RwLock<T> {
-    // 读者只在进出增减 _readers 时短暂持锁，回调体不持锁 → 读者并发跑；写者等读者归零后独占；
-    // 有写者排队（_writersWaiting > 0）时新读者也等，避免读多写少饿死写者。
-    private object _mon;
-    private T _value;
-    private int _readers;
-    private int _writersWaiting;
+    private const long _readersMask = 0x7FFFFFFFL;
+    private const long _writerUnit = 0x100000000L;
 
-    /// 用 initial 作为初始被保护值。
+    private readonly object _mon;
+    private readonly object _state;
+    private T _value;
+
+    /// 用 `initial` 作为初始被保护值。
     public RwLock(T initial) {
         this._mon = Monitor.New();
+        this._state = Interlocked.HandleNew(0L);
         this._value = initial;
-        this._readers = 0;
-        this._writersWaiting = 0;
     }
 
-    /// 共享获取：body 拿到当前值的一份快照，不替换存储值。
+    /// 共享获取：`body` 拿到当前值的一份快照，不替换存储值。
     public void Read(Action<T> body) {
-        T snapshot = this._enterRead();
+        long prev = Interlocked.HandleFetchAdd(this._state, 1L);
+        T snapshot = (prev & ~_readersMask) == 0L ? this._value : this._enterReadSlow();
         try {
             body(snapshot);
         } finally {
-            this._leaveRead();
+            long rem = Interlocked.HandleFetchAdd(this._state, -1L) - 1L;
+            if (rem != 0L && (rem & _readersMask) == 0L) {
+                this._wakeWaitingWriter();
+            }
         }
     }
 
-    /// 共享获取并直接返回 body 的计算结果，不替换存储值。
+    /// 共享获取并直接返回 `body` 的计算结果，不替换存储值。
     public TResult Read<TResult>(Func<T, TResult> body) {
-        T snapshot = this._enterRead();
+        long prev = Interlocked.HandleFetchAdd(this._state, 1L);
+        T snapshot = (prev & ~_readersMask) == 0L ? this._value : this._enterReadSlow();
         try {
             return body(snapshot);
         } finally {
-            this._leaveRead();
+            long rem = Interlocked.HandleFetchAdd(this._state, -1L) - 1L;
+            if (rem != 0L && (rem & _readersMask) == 0L) {
+                this._wakeWaitingWriter();
+            }
         }
     }
 
-    /// 独占获取（挡住所有读者和其他写者）：body 的返回值成为新的存储值。
+    /// 独占获取（挡住所有读者和其他写者）：`body` 的返回值成为新的存储值。
     public void Write(Func<T, T> body) {
-        Monitor.Enter(this._mon);
+        if (!Monitor.TryEnterOrPark(this._mon)) {
+            Monitor.EnterAsyncShielded(this._mon);
+        }
+        long rem = 0L;
+        bool addedWriter = false;
         try {
-            this._writersWaiting = this._writersWaiting + 1;
-            try {
-                while (this._readers > 0) {
-                    Monitor.Wait(this._mon);
-                }
-            } finally {
-                this._writersWaiting = this._writersWaiting - 1;
+            Interlocked.HandleFetchAdd(this._state, _writerUnit);
+            addedWriter = true;
+            while ((Interlocked.HandleLoad(this._state) & _readersMask) > 0L) {
+                Monitor.WaitAdaptive(this._mon);
             }
             this._value = body(this._value);
         } finally {
-            if (this._writersWaiting > 0) {
+            if (addedWriter) {
+                rem = Interlocked.HandleFetchAdd(this._state, -_writerUnit) - _writerUnit;
+            }
+            if ((rem & ~_readersMask) != 0L) {
                 Monitor.ExitOne(this._mon);
             } else {
                 Monitor.Exit(this._mon);
@@ -65,23 +76,27 @@ public class RwLock<T> {
 
     /// 独占获取并更新状态，同时返回独立结果。
     ///
-    /// body 返回二元组 (新状态, 结果)，将 Item1 写回并返回 Item2；body 抛异常时不写回。
+    /// `body` 返回二元组 `(新状态, 结果)`，将 `Item1` 写回并返回 `Item2`；`body` 抛异常时不写回。
     public TResult Update<TResult>(Func<T, (T, TResult)> body) {
-        Monitor.Enter(this._mon);
+        if (!Monitor.TryEnterOrPark(this._mon)) {
+            Monitor.EnterAsyncShielded(this._mon);
+        }
+        long rem = 0L;
+        bool addedWriter = false;
         try {
-            this._writersWaiting = this._writersWaiting + 1;
-            try {
-                while (this._readers > 0) {
-                    Monitor.Wait(this._mon);
-                }
-            } finally {
-                this._writersWaiting = this._writersWaiting - 1;
+            Interlocked.HandleFetchAdd(this._state, _writerUnit);
+            addedWriter = true;
+            while ((Interlocked.HandleLoad(this._state) & _readersMask) > 0L) {
+                Monitor.WaitAdaptive(this._mon);
             }
             (next, result) = body(this._value);
             this._value = next;
             return result;
         } finally {
-            if (this._writersWaiting > 0) {
+            if (addedWriter) {
+                rem = Interlocked.HandleFetchAdd(this._state, -_writerUnit) - _writerUnit;
+            }
+            if ((rem & ~_readersMask) != 0L) {
                 Monitor.ExitOne(this._mon);
             } else {
                 Monitor.Exit(this._mon);
@@ -89,79 +104,133 @@ public class RwLock<T> {
         }
     }
 
-    /// 非阻塞共享获取：拿不到就返回 false 且不调用 body；成功时 body 已跑完、读已释放，返回 true。
+    /// 非阻塞共享获取：有写者持锁或排队时立即返回 `false` 且不调用 `body`；成功时返回 `true`。
     public bool TryRead(Action<T> body) {
-        if (!Monitor.TryEnter(this._mon)) {
+        if (!this._tryEnterReadCas()) {
             return false;
         }
-        bool ok = false;
-        T snapshot = default(T);
         try {
-            if (this._writersWaiting == 0) {
-                this._readers = this._readers + 1;
-                snapshot = this._value;
-                ok = true;
+            body(this._value);
+        } finally {
+            long rem = Interlocked.HandleFetchAdd(this._state, -1L) - 1L;
+            if (rem != 0L && (rem & _readersMask) == 0L) {
+                this._wakeWaitingWriter();
             }
-        } finally {
-            Monitor.ExitUnchanged(this._mon);
-        }
-        if (!ok) {
-            return false;
-        }
-        try {
-            body(snapshot);
-        } finally {
-            this._leaveRead();
         }
         return true;
     }
 
-    /// 非阻塞独占获取：有任何读者或写者占着就返回 false 且不调用 body；成功时返回 true，值已写回。
+    /// 非阻塞共享获取并将 `body` 的结果写入 `result`；有写者持锁或排队时立即返回 `false`。
+    public bool TryRead<TResult>(Func<T, TResult> body, ref TResult result) {
+        if (!this._tryEnterReadCas()) {
+            return false;
+        }
+        TResult computed = default(TResult);
+        try {
+            computed = body(this._value);
+        } finally {
+            long rem = Interlocked.HandleFetchAdd(this._state, -1L) - 1L;
+            if (rem != 0L && (rem & _readersMask) == 0L) {
+                this._wakeWaitingWriter();
+            }
+        }
+        result = computed;
+        return true;
+    }
+
+    /// 非阻塞独占获取：有任何读者或写者占着就返回 `false` 且不调用 `body`；成功时返回 `true` 且值已写回。
     public bool TryWrite(Func<T, T> body) {
         if (!Monitor.TryEnter(this._mon)) {
             return false;
         }
-        bool ok = false;
+        bool claimed = false;
         try {
-            if (this._readers == 0) {
-                ok = true;
+            if (Interlocked.HandleCompareExchange(this._state, 0L, _writerUnit) == 0L) {
+                claimed = true;
                 this._value = body(this._value);
             }
         } finally {
-            if (ok) {
-                Monitor.Exit(this._mon);
+            if (claimed) {
+                long rem = Interlocked.HandleFetchAdd(this._state, -_writerUnit) - _writerUnit;
+                if ((rem & ~_readersMask) != 0L) {
+                    Monitor.ExitOne(this._mon);
+                } else {
+                    Monitor.Exit(this._mon);
+                }
             } else {
                 Monitor.ExitUnchanged(this._mon);
             }
         }
-        return ok;
+        return claimed;
     }
 
-    private T _enterRead() {
-        Monitor.Enter(this._mon);
+    /// 非阻塞独占获取并更新状态，同时将独立结果写入 `result`；有读者或写者占着时返回 `false`。
+    public bool TryUpdate<TResult>(Func<T, (T, TResult)> body, ref TResult result) {
+        if (!Monitor.TryEnter(this._mon)) {
+            return false;
+        }
+        bool claimed = false;
+        TResult computed = default(TResult);
         try {
-            while (this._writersWaiting > 0) {
-                Monitor.Wait(this._mon);
+            if (Interlocked.HandleCompareExchange(this._state, 0L, _writerUnit) == 0L) {
+                claimed = true;
+                (next, outVal) = body(this._value);
+                this._value = next;
+                computed = outVal;
             }
-            this._readers = this._readers + 1;
+        } finally {
+            if (claimed) {
+                long rem = Interlocked.HandleFetchAdd(this._state, -_writerUnit) - _writerUnit;
+                if ((rem & ~_readersMask) != 0L) {
+                    Monitor.ExitOne(this._mon);
+                } else {
+                    Monitor.Exit(this._mon);
+                }
+            } else {
+                Monitor.ExitUnchanged(this._mon);
+            }
+        }
+        if (claimed) {
+            result = computed;
+        }
+        return claimed;
+    }
+
+    private bool _tryEnterReadCas() {
+        while (true) {
+            long s = Interlocked.HandleLoad(this._state);
+            if ((s & ~_readersMask) != 0L) {
+                return false;
+            }
+            if (Interlocked.HandleCompareExchange(this._state, s, s + 1L) == s) {
+                return true;
+            }
+        }
+    }
+
+    private T _enterReadSlow() {
+        long rem = Interlocked.HandleFetchAdd(this._state, -1L) - 1L;
+        if (rem != 0L && (rem & _readersMask) == 0L) {
+            this._wakeWaitingWriter();
+        }
+        if (!Monitor.TryEnterOrPark(this._mon)) {
+            Monitor.EnterAsyncShielded(this._mon);
+        }
+        try {
+            while ((Interlocked.HandleLoad(this._state) & ~_readersMask) != 0L) {
+                Monitor.WaitAdaptive(this._mon);
+            }
+            Interlocked.HandleFetchAdd(this._state, 1L);
             return this._value;
         } finally {
             Monitor.ExitUnchanged(this._mon);
         }
     }
 
-    private void _leaveRead() {
-        Monitor.Enter(this._mon);
-        bool wakeWriter = false;
-        try {
-            this._readers = this._readers - 1;
-            wakeWriter = this._readers == 0 && this._writersWaiting > 0;
-        } finally {
-            if (wakeWriter) {
-                Monitor.ExitOne(this._mon);
-            } else {
-                Monitor.ExitUnchanged(this._mon);
-            }
+    private void _wakeWaitingWriter() {
+        if (!Monitor.TryEnterOrPark(this._mon)) {
+            Monitor.EnterAsyncShielded(this._mon);
         }
+        Monitor.ExitOne(this._mon);
     }
 }

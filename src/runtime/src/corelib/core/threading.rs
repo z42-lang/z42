@@ -76,11 +76,26 @@ use crate::vm::VmContext;
 use anyhow::{anyhow, bail, Result};
 use std::sync::Arc;
 
-/// `__thread_spawn(action)` — spawn an OS thread executing `action`.
+/// `__thread_spawn(action)` — spawn an OS thread executing `action` (with optional OS thread `name`).
 ///
 /// `action` must be a callable z42 value (`Value::FuncRef` for zero-capture
 /// lambdas, `Value::Closure` for capturing lambdas).
 pub(crate) fn thread_spawn(ctx: &VmContext, action: &Value) -> Result<i64, crate::exec::builtin_abi::BuiltinError> {
+    thread_spawn_with_name(ctx, action, None)
+}
+
+pub(crate) fn thread_spawn_with_name(
+    ctx: &VmContext,
+    action: &Value,
+    name: Option<&str>,
+) -> Result<i64, crate::exec::builtin_abi::BuiltinError> {
+    if let Some(n) = name {
+        if n.contains('\0') {
+            return Err(BuiltinError::Argument(
+                "Thread name cannot contain null characters. (Parameter 'name')".into(),
+            ));
+        }
+    }
     // P1-2 PR 8: the target is the value's bound `FnId` — a plain integer that crosses to
     // the worker as is (the worker shares this VM's `FuncTable`).
     let (fn_id, env) = match action {
@@ -114,7 +129,11 @@ pub(crate) fn thread_spawn(ctx: &VmContext, action: &Value) -> Result<i64, crate
     let stack = ctx.core().vm_thread_stack_size;
     let done = Arc::new((parking_lot::Mutex::new(false), parking_lot::Condvar::new()));
     let done_worker = Arc::clone(&done);
-    let handle = std::thread::Builder::new().stack_size(stack).spawn(move || -> Result<()> {
+    let mut builder = std::thread::Builder::new().stack_size(stack);
+    if let Some(n) = name.filter(|s| !s.is_empty()) {
+        builder = builder.name(n.to_string());
+    }
+    let handle = builder.spawn(move || -> Result<()> {
         let _signal_done = SignalDone(done_worker);
         // **测试钩子**：`Z42_SPAWN_ENV_DELAY_MS` 把上面那个窗口人为撑大，
         // 让 `gc_spawn_env_root` 这条竞态在门禁里变成确定性用例。
@@ -171,6 +190,25 @@ pub(crate) mod typed {
     #[builtin(name = "__thread_spawn")]
     pub(crate) fn thread_spawn(ctx: &VmContext, action: &crate::object::Value) -> Result<i64, BuiltinError> {
         super::thread_spawn(ctx, action)
+    }
+
+    /// `__thread_spawn_named(action, name)` — spawn an OS thread with an optional OS thread name.
+    #[builtin(name = "__thread_spawn_named")]
+    pub(crate) fn thread_spawn_named(
+        ctx: &VmContext,
+        action: &crate::object::Value,
+        name: &crate::object::Value,
+    ) -> Result<i64, BuiltinError> {
+        let name_opt = match name {
+            crate::object::Value::Null => None,
+            crate::object::Value::Str(s) => Some(s.as_str()),
+            _ => {
+                return Err(BuiltinError::Argument(
+                    "__thread_spawn_named: expected string or null for 'name'".into(),
+                ));
+            }
+        };
+        super::thread_spawn_with_name(ctx, action, name_opt)
     }
 
     /// `__thread_wait(slot)` — `Thread.Join()`: wait for a spawned thread (parked).
@@ -304,6 +342,27 @@ pub(crate) mod typed {
             static CURRENT_ID: i64 = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         }
         CURRENT_ID.with(|id| *id)
+    }
+
+    /// `__thread_current_name()` — current OS thread name, or `null` if unnamed.
+    #[builtin(name = "__thread_current_name")]
+    pub(crate) fn thread_current_name(ctx: &VmContext) -> crate::object::Value {
+        match std::thread::current().name() {
+            Some(name) => crate::object::Value::Str(ctx.heap().alloc_str(name)),
+            None => crate::object::Value::Null,
+        }
+    }
+
+    /// `__thread_tls_key()` — recyclable `(epoch << 31) | slot` key (`> 0`) for `ThreadLocal<T>`.
+    #[builtin(name = "__thread_tls_key")]
+    pub(crate) fn thread_tls_key() -> i64 {
+        super::current_tls_slot_key()
+    }
+
+    /// `__thread_tls_is_alive(key)` — true iff the OS thread owning `key` is still alive.
+    #[builtin(name = "__thread_tls_is_alive")]
+    pub(crate) fn thread_tls_is_alive(key: i64) -> bool {
+        super::is_tls_slot_key_alive(key)
     }
 
     /// `__thread_track(handle, slot)` — register a GC finalizer so dropping a `Thread`
@@ -486,6 +545,87 @@ fn run_spawned_action(
             bail!("{msg}")
         }
     }
+}
+
+struct TlsSlotTable {
+    free_slots: Vec<u32>,
+    live_keys: Vec<i64>,
+    next_epoch: u32,
+}
+
+impl TlsSlotTable {
+    const fn new() -> Self {
+        Self {
+            free_slots: Vec::new(),
+            live_keys: Vec::new(),
+            next_epoch: 1,
+        }
+    }
+
+    fn acquire(&mut self) -> (u32, i64) {
+        let slot = match self.free_slots.pop() {
+            Some(s) => s,
+            None => {
+                let s = self.live_keys.len() as u32;
+                self.live_keys.push(0);
+                s
+            }
+        };
+        let epoch = self.next_epoch;
+        self.next_epoch = if epoch >= 0x7FFF_FFFE { 1 } else { epoch + 1 };
+        let key = ((epoch as i64) << 31) | ((slot & 0x7FFF_FFFF) as i64);
+        if let Some(cell) = self.live_keys.get_mut(slot as usize) {
+            *cell = key;
+        }
+        (slot, key)
+    }
+
+    fn release(&mut self, slot: u32, key: i64) {
+        if let Some(cell) = self.live_keys.get_mut(slot as usize) {
+            if *cell == key {
+                *cell = 0;
+                self.free_slots.push(slot);
+            }
+        }
+    }
+
+    fn is_alive(&self, key: i64) -> bool {
+        if key <= 0 {
+            return false;
+        }
+        let slot = (key & 0x7FFF_FFFF) as usize;
+        self.live_keys.get(slot).copied() == Some(key)
+    }
+}
+
+static TLS_SLOT_TABLE: parking_lot::Mutex<TlsSlotTable> =
+    parking_lot::Mutex::new(TlsSlotTable::new());
+
+struct TlsSlotGuard {
+    slot: u32,
+    key: i64,
+}
+
+impl Drop for TlsSlotGuard {
+    fn drop(&mut self) {
+        TLS_SLOT_TABLE.lock().release(self.slot, self.key);
+    }
+}
+
+#[inline]
+fn current_tls_slot_key() -> i64 {
+    thread_local! {
+        static GUARD: TlsSlotGuard = {
+            let (slot, key) = TLS_SLOT_TABLE.lock().acquire();
+            TlsSlotGuard { slot, key }
+        };
+    }
+    GUARD.with(|g| g.key)
+}
+
+#[inline]
+fn is_tls_slot_key_alive(key: i64) -> bool {
+    TLS_SLOT_TABLE.lock().is_alive(key)
 }
 
 #[cfg(test)]

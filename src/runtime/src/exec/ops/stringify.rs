@@ -107,6 +107,7 @@ fn tostring_result(ctx: &VmContext, module: &Module, val: &Value) -> Result<ToSt
             .and_then(|&slot| super::call::callback_id(ctx, module, &td.vtable[slot].1))
             .and_then(|id| crate::metadata::dispatch::fn_by_id(ctx.funcs(), module, id as u32))
         {
+            let _no_suspend = ctx.exec().enter_no_suspend();
             return outcome(crate::exec::engine::invoke(ctx, module, callee, &[*val])?);
         }
         // Fallback: the Rust default ToString (unqualified type name), as the

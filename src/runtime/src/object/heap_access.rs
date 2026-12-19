@@ -99,6 +99,123 @@ pub(crate) fn barrier_array_range(heap: &Heap, dst: &ArrRef, di: usize, n: usize
 }
 
 
+#[inline]
+fn normalize_atomic_ref(v: &Value) -> Value {
+    match v {
+        Value::InterfaceRef(view) => view.receiver(),
+        other => *other,
+    }
+}
+
+/// Atomically load slot 0 of an `AtomicRefHandle` with explicit memory `ord`.
+#[inline]
+pub(crate) fn atomic_load_ref_slot0(object: &ObjRef, ord: std::sync::atomic::Ordering) -> Value {
+    let b = object.borrow();
+    let w = b.cells().load_word(0, ord);
+    // SAFETY: slot 0 of `AtomicRefHandle` is a GC-traced reference word owned by `object`.
+    unsafe { super::value::ref_word::decode(w) }
+}
+
+/// Atomically store `value` into slot 0 of an `AtomicRefHandle` with generational + SATB barriers.
+#[inline]
+pub(crate) fn atomic_store_ref_slot0(
+    heap: &Heap,
+    object: &ObjRef,
+    value: &Value,
+    ord: std::sync::atomic::Ordering,
+) -> Result<(), &'static str> {
+    use std::sync::atomic::Ordering;
+    let norm = normalize_atomic_ref(value);
+    let Some(w) = super::value::ref_word::encode(&norm) else {
+        return Err("AtomicReference value must be a reference type or null");
+    };
+    {
+        let b = object.borrow();
+        let c = b.cells();
+        if crate::gc::satb::marking_any() {
+            let swap_ord = match ord {
+                Ordering::SeqCst => Ordering::SeqCst,
+                _ => Ordering::AcqRel,
+            };
+            let old = c.swap_word_ordered(0, w, swap_ord);
+            if old != 0 {
+                super::value::ref_word::record_old_word(old);
+            }
+        } else {
+            c.store_word(0, w, ord);
+        }
+    }
+    if norm.is_heap_ref() {
+        heap.write_barrier_field(&Value::Object(*object), 0, &norm);
+    }
+    Ok(())
+}
+
+/// Atomically swap slot 0 of an `AtomicRefHandle` with `value`, returning the previous value.
+#[inline]
+pub(crate) fn atomic_swap_ref_slot0(
+    heap: &Heap,
+    object: &ObjRef,
+    value: &Value,
+    ord: std::sync::atomic::Ordering,
+) -> Result<Value, &'static str> {
+    let norm = normalize_atomic_ref(value);
+    let Some(w) = super::value::ref_word::encode(&norm) else {
+        return Err("AtomicReference value must be a reference type or null");
+    };
+    let prev = {
+        let b = object.borrow();
+        let old = b.cells().swap_word_ordered(0, w, ord);
+        if old != 0 && crate::gc::satb::marking_any() {
+            super::value::ref_word::record_old_word(old);
+        }
+        // SAFETY: decoded immediately before any safepoint; SATB recorded when marking.
+        unsafe { super::value::ref_word::decode(old) }
+    };
+    if norm.is_heap_ref() {
+        heap.write_barrier_field(&Value::Object(*object), 0, &norm);
+    }
+    Ok(prev)
+}
+
+/// Atomically compare-and-swap slot 0 of an `AtomicRefHandle`, returning the previously observed value.
+#[inline]
+pub(crate) fn atomic_cas_ref_slot0(
+    heap: &Heap,
+    object: &ObjRef,
+    expected: &Value,
+    desired: &Value,
+    success: std::sync::atomic::Ordering,
+    failure: std::sync::atomic::Ordering,
+) -> Result<Value, &'static str> {
+    let norm_exp = normalize_atomic_ref(expected);
+    let norm_des = normalize_atomic_ref(desired);
+    let Some(exp_w) = super::value::ref_word::encode(&norm_exp) else {
+        return Err("AtomicReference expected value must be a reference type or null");
+    };
+    let Some(des_w) = super::value::ref_word::encode(&norm_des) else {
+        return Err("AtomicReference desired value must be a reference type or null");
+    };
+    let (won, observed) = {
+        let b = object.borrow();
+        match b.cells().cas_word_ordered(0, exp_w, des_w, success, failure) {
+            Ok(old) => {
+                if old != 0 && crate::gc::satb::marking_any() {
+                    super::value::ref_word::record_old_word(old);
+                }
+                // SAFETY: decoded immediately before any safepoint; SATB recorded when marking.
+                (true, unsafe { super::value::ref_word::decode(old) })
+            }
+            // SAFETY: observed reference word in a live `AtomicRefHandle`.
+            Err(actual) => (false, unsafe { super::value::ref_word::decode(actual) }),
+        }
+    };
+    if won && norm_des.is_heap_ref() {
+        heap.write_barrier_field(&Value::Object(*object), 0, &norm_des);
+    }
+    Ok(observed)
+}
+
 #[cfg(test)]
 #[path = "heap_access_tests.rs"]
 mod heap_access_tests;
