@@ -229,3 +229,20 @@ x86_64 的 `idiv` 遇到零除数或 `i64::MIN / -1` 时会触发硬件异常。
 
 **浮点 Rem**：`double % double` 非 int-typed（`is_int_typed` 三操作数全整数才真）→ 落 helper 的
 `scalar::int_binop` f64 路径（浮点取余是 `fmod` libcall，无单条 Cranelift 指令）。
+
+## 无分支标量条件选择（if-conversion）
+
+> 位置：`translate/term.rs`（`try_if_convert_brcond` / `plan_if_convert` / `compute_pred_counts`）。
+
+在二分查找、最值归约和条件更新循环中，循环体内的短菱形或三角分支（如 `if (a[mid] < x) lo = mid + 1; else hi = mid;`）
+往往呈高度不可预测的 50/50 分布，条件跳转会持续触发分支预测失败。JIT 在翻译 `BrCond` 时识别满足以下全部条件的
+前向单前驱菱形（`Diamond`）与单臂三角（`ThenTriangle` / `ElseTriangle`）：
+
+1. **函数上下文安全**：函数无异常处理器表且非 `AsyncResume` 变体（普通入口与 OSR 入口均可启用；OSR 入口块通过 `compute_pred_counts` 计入额外前驱，绝不会被跳过）。
+2. **CFG 严格前向且独占**：每个被折叠的分支臂满足 `arm_idx > block_idx`、`pred_counts[arm_idx] == 1`，终结子为前向 `Br { target }`（`target > arm_idx`），并汇入共同前向后继 `merge`。
+3. **指令集纯无副作用且全驻留**：每个分支臂含 `1..=3` 条纯标量指令（`ConstI32`/`ConstI64`/`ConstF64`、同种类标量 `Copy`/`Neg`、整数 `BitNot`/`BitAnd`/`BitOr`/`BitXor`、同种类标量 `Add`/`Sub`/`Mul`），且全部读写操作数均属于 `promoted` 驻留标量集合；可能抛异常或含副作用的指令（如 `Div`/`Rem`、访存、调用）一律不参与推测执行。
+
+命中后，翻译器在当前块内分别求值两臂的局部标量环境，过滤掉仅在分支臂内部消费的临时寄存器（避免 `opt_level = "none"`
+下生成死 `select` 与多余循环 phi），仅对在臂外可读且两臂取值不同的寄存器发射 Cranelift `select`（x86_64 降级为
+`cmov`、aarch64 降级为 `csel`）并 `def_var`，随后直接跳转至 `merge` 并标记已折叠臂跳过生成。
+

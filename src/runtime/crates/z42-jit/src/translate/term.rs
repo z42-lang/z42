@@ -83,6 +83,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         "JIT: BrCond target blocks ({true_idx}, {false_idx}) out of range"
                     ));
                 };
+                if self.try_if_convert_brcond(cond, true_idx, false_idx, forwarded_br_cond) {
+                    return Ok(());
+                }
                 // Place back-edge safepoints on the back-edge target rather than before `brif`,
                 // so a preceding forwarded `icmp` stays in the same Cranelift block as `brif`
                 // (preserving flag fusion and avoiding keeping the bool live across `hr_slow`)
@@ -152,5 +155,428 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
         }
         Ok(())
+    }
+
+    /// Lower a pure, single-predecessor forward diamond or triangle (`if (c) ... else ...`)
+    /// writing only promoted scalar registers directly into branchless Cranelift `select`
+    /// (`cmov` on x86_64 / `csel` on aarch64), eliminating unpredictable branch mispredicts.
+    fn try_if_convert_brcond(
+        &mut self,
+        cond: u32,
+        true_idx: usize,
+        false_idx: usize,
+        forwarded_br_cond: Option<(u32, cranelift_codegen::ir::Value)>,
+    ) -> bool {
+        if !self.allow_if_convert || true_idx == false_idx {
+            return false;
+        }
+        let Some(plan) = self.plan_if_convert(true_idx, false_idx) else {
+            return false;
+        };
+        let cond_val = if let Some((_, b)) = forwarded_br_cond.filter(|&(r, _)| r == cond) {
+            b
+        } else if self.reg_types.get(cond as usize).copied() == Some(IrType::Bool) {
+            let addr = reg_addr(self.builder, self.regs_base, cond);
+            load_payload(self.builder, addr, types::I8)
+        } else {
+            return false;
+        };
+
+        let (then_arm, else_arm, merge) = match plan {
+            IfConvertPlan::Diamond {
+                then_blk,
+                else_blk,
+                merge,
+            } => (Some(then_blk), Some(else_blk), merge),
+            IfConvertPlan::ThenTriangle { then_blk, merge } => (Some(then_blk), None, merge),
+            IfConvertPlan::ElseTriangle { else_blk, merge } => (None, Some(else_blk), merge),
+        };
+
+        let then_slice = then_arm.map_or(&[][..], |bi| block_slice(self.blocks, self.insns, bi));
+        let else_slice = else_arm.map_or(&[][..], |bi| block_slice(self.blocks, self.insns, bi));
+
+        // Collect every destination register written by either arm (in deterministic order)
+        // that is actually read outside the if-converted arms. Under `opt_level = "none"`,
+        // skipping arm-local dead temporaries avoids emitting dead `select`s and loop PHIs.
+        let mut live_written: Vec<u32> = Vec::with_capacity(then_slice.len() + else_slice.len());
+        for ins in then_slice.iter().chain(else_slice.iter()) {
+            if let Some(d) = ins.written_reg() {
+                if !live_written.contains(&d)
+                    && self.is_reg_read_outside(d, then_arm, else_arm)
+                {
+                    live_written.push(d);
+                }
+            }
+        }
+
+        let orig: Vec<cranelift_codegen::ir::Value> = live_written
+            .iter()
+            .map(|&r| self.builder.use_var(Variable::from_u32(r)))
+            .collect();
+        let mut t_env: Vec<(u32, cranelift_codegen::ir::Value)> =
+            Vec::with_capacity(then_slice.len());
+        for ins in then_slice {
+            eval_select_insn(self.builder, self.reg_types, &mut t_env, ins);
+        }
+        let mut f_env: Vec<(u32, cranelift_codegen::ir::Value)> =
+            Vec::with_capacity(else_slice.len());
+        for ins in else_slice {
+            eval_select_insn(self.builder, self.reg_types, &mut f_env, ins);
+        }
+
+        for (i, &r) in live_written.iter().enumerate() {
+            let vt = lookup_env(&t_env, r).unwrap_or(orig[i]);
+            let vf = lookup_env(&f_env, r).unwrap_or(orig[i]);
+            if vt != vf {
+                let selected = self.builder.ins().select(cond_val, vt, vf);
+                self.builder.def_var(Variable::from_u32(r), selected);
+            }
+        }
+
+        if let Some(t) = then_arm {
+            self.skipped_blocks[t] = true;
+        }
+        if let Some(f) = else_arm {
+            self.skipped_blocks[f] = true;
+        }
+        self.builder.ins().jump(self.cl_blocks[merge], &[]);
+        true
+    }
+
+    fn is_reg_read_outside(
+        &self,
+        reg: u32,
+        then_arm: Option<usize>,
+        else_arm: Option<usize>,
+    ) -> bool {
+        for (bi, blk) in self.blocks.iter().enumerate() {
+            if Some(bi) == then_arm || Some(bi) == else_arm {
+                continue;
+            }
+            match blk.terminator {
+                IrTerm::RetVal { reg: r }
+                | IrTerm::BrCond { cond: r, .. }
+                | IrTerm::Throw { reg: r, .. }
+                    if r == reg =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+            let slice = block_slice(self.blocks, self.insns, bi);
+            let mut found = false;
+            for ins in slice {
+                analysis::for_each_insn_read(
+                    ins,
+                    self.call_sites,
+                    self.vcall_sites,
+                    self.aux_sites,
+                    |r| {
+                        if r == reg {
+                            found = true;
+                        }
+                    },
+                );
+                if found {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn plan_if_convert(&self, true_idx: usize, false_idx: usize) -> Option<IfConvertPlan> {
+        let arm_target = |bi: usize| -> Option<usize> {
+            if bi <= self.block_idx || self.pred_counts.get(bi).copied() != Some(1) {
+                return None;
+            }
+            let blk = self.blocks.get(bi)?;
+            let IrTerm::Br { target } = blk.terminator else {
+                return None;
+            };
+            let target = target as usize;
+            if target <= bi || target >= self.blocks.len() {
+                return None;
+            }
+            let slice = block_slice(self.blocks, self.insns, bi);
+            if slice.is_empty() || slice.len() > MAX_IF_CONVERT_INSNS {
+                return None;
+            }
+            if !slice
+                .iter()
+                .all(|ins| is_pure_select_insn(ins, self.reg_types, self.promoted))
+            {
+                return None;
+            }
+            Some(target)
+        };
+
+        let t_tgt = arm_target(true_idx);
+        let f_tgt = arm_target(false_idx);
+        if let (Some(tm), Some(fm)) = (t_tgt, f_tgt) {
+            if tm == fm && tm > true_idx && tm > false_idx {
+                return Some(IfConvertPlan::Diamond {
+                    then_blk: true_idx,
+                    else_blk: false_idx,
+                    merge: tm,
+                });
+            }
+        }
+        if t_tgt == Some(false_idx) && false_idx > true_idx {
+            return Some(IfConvertPlan::ThenTriangle {
+                then_blk: true_idx,
+                merge: false_idx,
+            });
+        }
+        if f_tgt == Some(true_idx) && true_idx > false_idx {
+            return Some(IfConvertPlan::ElseTriangle {
+                else_blk: false_idx,
+                merge: true_idx,
+            });
+        }
+        None
+    }
+}
+
+const MAX_IF_CONVERT_INSNS: usize = 3;
+
+#[derive(Clone, Copy)]
+enum IfConvertPlan {
+    Diamond {
+        then_blk: usize,
+        else_blk: usize,
+        merge: usize,
+    },
+    ThenTriangle {
+        then_blk: usize,
+        merge: usize,
+    },
+    ElseTriangle {
+        else_blk: usize,
+        merge: usize,
+    },
+}
+
+pub(super) fn compute_pred_counts(
+    blocks: &[z42_abi::ir::IrBlock],
+    entry_mode: EntryMode,
+) -> Vec<u32> {
+    let mut counts = vec![0u32; blocks.len()];
+    if !counts.is_empty() {
+        counts[0] += 1;
+    }
+    if let EntryMode::Osr(k) = entry_mode {
+        if let Some(c) = counts.get_mut(k) {
+            *c += 1;
+        }
+    }
+    for blk in blocks {
+        match blk.terminator {
+            IrTerm::Br { target } => {
+                if let Some(c) = counts.get_mut(target as usize) {
+                    *c += 1;
+                }
+            }
+            IrTerm::BrCond {
+                true_target,
+                false_target,
+                ..
+            } => {
+                if let Some(c) = counts.get_mut(true_target as usize) {
+                    *c += 1;
+                }
+                if let Some(c) = counts.get_mut(false_target as usize) {
+                    *c += 1;
+                }
+            }
+            IrTerm::RetVoid | IrTerm::RetVal { .. } | IrTerm::Throw { .. } => {}
+        }
+    }
+    counts
+}
+
+#[inline]
+fn block_slice<'a>(
+    blocks: &[z42_abi::ir::IrBlock],
+    insns: &'a [IrInsn],
+    bi: usize,
+) -> &'a [IrInsn] {
+    let blk = &blocks[bi];
+    let start = blk.insns_start as usize;
+    let end = start.saturating_add(blk.insns_len as usize).min(insns.len());
+    &insns[start..end]
+}
+
+#[inline]
+fn is_prom(promoted: &[bool], r: u32) -> bool {
+    promoted.get(r as usize).copied().unwrap_or(false)
+}
+
+#[inline]
+fn is_int_reg(rt: &[IrType], r: u32) -> bool {
+    rt.get(r as usize).copied().is_some_and(IrType::is_integer)
+}
+
+#[inline]
+fn is_f64_reg(rt: &[IrType], r: u32) -> bool {
+    rt.get(r as usize).copied() == Some(IrType::F64)
+}
+
+fn is_pure_select_insn(ins: &IrInsn, rt: &[IrType], promoted: &[bool]) -> bool {
+    match *ins {
+        IrInsn::ConstI32 { dst, .. } | IrInsn::ConstI64 { dst, .. } => {
+            is_prom(promoted, dst) && is_int_reg(rt, dst)
+        }
+        IrInsn::ConstF64 { dst, .. } => is_prom(promoted, dst) && is_f64_reg(rt, dst),
+        IrInsn::Copy { dst, src } | IrInsn::Neg { dst, src } => {
+            is_prom(promoted, dst)
+                && is_prom(promoted, src)
+                && ((is_int_reg(rt, dst) && is_int_reg(rt, src))
+                    || (is_f64_reg(rt, dst) && is_f64_reg(rt, src)))
+        }
+        IrInsn::BitNot { dst, src } => {
+            is_prom(promoted, dst)
+                && is_prom(promoted, src)
+                && is_int_reg(rt, dst)
+                && is_int_reg(rt, src)
+        }
+        IrInsn::Add { dst, a, b } | IrInsn::Sub { dst, a, b } | IrInsn::Mul { dst, a, b } => {
+            is_prom(promoted, dst)
+                && is_prom(promoted, a)
+                && is_prom(promoted, b)
+                && (is_int_typed(rt, dst, a, b) || is_f64_typed(rt, dst, a, b))
+        }
+        IrInsn::BitAnd { dst, a, b }
+        | IrInsn::BitOr { dst, a, b }
+        | IrInsn::BitXor { dst, a, b } => {
+            is_prom(promoted, dst)
+                && is_prom(promoted, a)
+                && is_prom(promoted, b)
+                && is_int_typed(rt, dst, a, b)
+        }
+        _ => false,
+    }
+}
+
+fn lookup_env(
+    env: &[(u32, cranelift_codegen::ir::Value)],
+    r: u32,
+) -> Option<cranelift_codegen::ir::Value> {
+    for &(k, v) in env {
+        if k == r {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn read_env(
+    builder: &mut FunctionBuilder,
+    env: &[(u32, cranelift_codegen::ir::Value)],
+    r: u32,
+) -> cranelift_codegen::ir::Value {
+    lookup_env(env, r).unwrap_or_else(|| builder.use_var(Variable::from_u32(r)))
+}
+
+fn write_env(
+    env: &mut Vec<(u32, cranelift_codegen::ir::Value)>,
+    r: u32,
+    v: cranelift_codegen::ir::Value,
+) {
+    for entry in env.iter_mut() {
+        if entry.0 == r {
+            entry.1 = v;
+            return;
+        }
+    }
+    env.push((r, v));
+}
+
+fn eval_select_insn(
+    builder: &mut FunctionBuilder,
+    rt: &[IrType],
+    env: &mut Vec<(u32, cranelift_codegen::ir::Value)>,
+    ins: &IrInsn,
+) {
+    match *ins {
+        IrInsn::ConstI32 { dst, val } => {
+            let v = builder.ins().iconst(types::I64, val as i64);
+            write_env(env, dst, v);
+        }
+        IrInsn::ConstI64 { dst, val } => {
+            let v = builder.ins().iconst(types::I64, val);
+            write_env(env, dst, v);
+        }
+        IrInsn::ConstF64 { dst, val } => {
+            let v = builder.ins().f64const(val);
+            write_env(env, dst, v);
+        }
+        IrInsn::Copy { dst, src } => {
+            let v = read_env(builder, env, src);
+            write_env(env, dst, v);
+        }
+        IrInsn::Neg { dst, src } => {
+            let s = read_env(builder, env, src);
+            let v = if is_f64_reg(rt, dst) {
+                builder.ins().fneg(s)
+            } else {
+                builder.ins().ineg(s)
+            };
+            write_env(env, dst, v);
+        }
+        IrInsn::BitNot { dst, src } => {
+            let s = read_env(builder, env, src);
+            let v = builder.ins().bnot(s);
+            write_env(env, dst, v);
+        }
+        IrInsn::Add { dst, a, b } => {
+            let va = read_env(builder, env, a);
+            let vb = read_env(builder, env, b);
+            let v = if is_f64_reg(rt, dst) {
+                builder.ins().fadd(va, vb)
+            } else {
+                builder.ins().iadd(va, vb)
+            };
+            write_env(env, dst, v);
+        }
+        IrInsn::Sub { dst, a, b } => {
+            let va = read_env(builder, env, a);
+            let vb = read_env(builder, env, b);
+            let v = if is_f64_reg(rt, dst) {
+                builder.ins().fsub(va, vb)
+            } else {
+                builder.ins().isub(va, vb)
+            };
+            write_env(env, dst, v);
+        }
+        IrInsn::Mul { dst, a, b } => {
+            let va = read_env(builder, env, a);
+            let vb = read_env(builder, env, b);
+            let v = if is_f64_reg(rt, dst) {
+                builder.ins().fmul(va, vb)
+            } else {
+                builder.ins().imul(va, vb)
+            };
+            write_env(env, dst, v);
+        }
+        IrInsn::BitAnd { dst, a, b } => {
+            let va = read_env(builder, env, a);
+            let vb = read_env(builder, env, b);
+            let v = builder.ins().band(va, vb);
+            write_env(env, dst, v);
+        }
+        IrInsn::BitOr { dst, a, b } => {
+            let va = read_env(builder, env, a);
+            let vb = read_env(builder, env, b);
+            let v = builder.ins().bor(va, vb);
+            write_env(env, dst, v);
+        }
+        IrInsn::BitXor { dst, a, b } => {
+            let va = read_env(builder, env, a);
+            let vb = read_env(builder, env, b);
+            let v = builder.ins().bxor(va, vb);
+            write_env(env, dst, v);
+        }
+        _ => {}
     }
 }

@@ -1,0 +1,38 @@
+// tier: full — lower-bound binary search with pseudo-random queries exercising JIT
+// branchless if-conversion (`select` -> `cmov`/`csel`) on unpredictable 50/50 diamonds.
+namespace Bench.BranchlessBinarySearch;
+
+using Std.IO;
+using Std.Runtime;
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+long RunQueries(int[] values, int[] queries) {
+    long acc = 0L;
+    int qLen = queries.Length;
+    int vLen = values.Length;
+    for (int i = 0; i < qLen; i++) {
+        int x = queries[i];
+        int lo = 0;
+        int hi = vLen;
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            if (values[mid] < x) lo = mid + 1;
+            else hi = mid;
+        }
+        acc = acc + (long)lo;
+    }
+    return acc;
+}
+
+void Main() {
+    var values = new int[512];
+    for (int i = 0; i < 512; i++) values[i] = i / 2 - 128;
+    var queries = new int[256];
+    for (int i = 0; i < 256; i++) queries[i] = (i * 73) % 263 - 131;
+
+    long total = 0L;
+    for (int r = 0; r < 8000; r++) {
+        total = total + RunQueries(values, queries);
+    }
+    Console.WriteLine(total.ToString());
+}
