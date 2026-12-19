@@ -104,7 +104,7 @@ fn parse_trims_whitespace() {
 #[test]
 #[cfg(debug_assertions)]
 fn box_prim_null_is_an_error_in_debug() {
-    let e = typed::box_prim(&ctx(), &Value::Null, &Value::Str("Std.Int32".into()))
+    let e = crate::exec::ops::semantic_builtins::typed::box_prim(&ctx(), &Value::Null, &Value::Str("Std.Int32".into()))
         .expect_err("debug 构建必须把「装箱 Null」报成错误");
     assert!(matches!(e, abi::BuiltinError::Internal(_)), "VM 缺陷是内部（致命）错误：{e}");
     let msg = format!("{e}");
@@ -117,7 +117,7 @@ fn box_prim_null_is_an_error_in_debug() {
 #[cfg(not(debug_assertions))]
 fn box_prim_null_passes_through_in_release() {
     // release 行为与 #717 之后一字不变：不拿用户的崩溃换我们的诊断能力。
-    let v = typed::box_prim(&ctx(), &Value::Null, &Value::Str("Std.Int32".into())).unwrap();
+    let v = crate::exec::ops::semantic_builtins::typed::box_prim(&ctx(), &Value::Null, &Value::Str("Std.Int32".into())).unwrap();
     assert!(matches!(v, Value::Null));
 }
 
@@ -128,7 +128,7 @@ fn box_prim_does_not_intercept_a_real_integer() {
     // 这个裸 `VmContext` 没有类型注册表，所以 `Std.Int32` 这个 wrapper 查不到，装箱最终仍会失败
     // ——但**失败在后面那一步**，错误文本证明它已经走过了 Null 分支。真正的装箱成功路径由整个
     // golden 语料端到端覆盖（`object o = 42` 到处都是），不在这个脚手架里重造。
-    let e = typed::box_prim(&ctx(), &Value::I64(42), &Value::Str("Std.Int32".into()))
+    let e = crate::exec::ops::semantic_builtins::typed::box_prim(&ctx(), &Value::I64(42), &Value::Str("Std.Int32".into()))
         .expect_err("裸 VmContext 没有 wrapper 类型，这里预期失败在 wrapper 查找上");
     let msg = format!("{e}");
     assert!(msg.contains("unknown prim wrapper type"), "msg = {msg}");

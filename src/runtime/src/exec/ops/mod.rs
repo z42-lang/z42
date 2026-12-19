@@ -4,6 +4,7 @@ pub(crate) mod convert;
 pub mod structs;
 pub(crate) mod union_frame;
 pub(crate) mod union_heap;
+pub(crate) mod semantic_builtins;
 pub mod vcall;
 pub mod obj_new;
 pub mod cast;
