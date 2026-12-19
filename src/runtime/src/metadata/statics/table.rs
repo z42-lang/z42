@@ -280,12 +280,12 @@ impl StaticTable {
     }
 
     /// Number of allocated ids (tests).
-    #[cfg(all(test, z42_test_facade))]
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.cells.len()
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "table_tests.rs"]
 mod table_tests;

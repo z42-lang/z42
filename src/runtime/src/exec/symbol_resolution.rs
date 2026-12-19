@@ -347,6 +347,6 @@ pub(crate) fn missing_base_exception(
     ))
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "symbol_resolution_tests.rs"]
 mod tests;

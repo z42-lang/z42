@@ -205,26 +205,10 @@ pub(crate) mod typed {
                 .filter(|layout| layout.union_layout.is_some())
             {
                 let elem = crate::object::ElemType::intern(&name);
-                let result = ArrayObject::alloc_struct(heap, elem, n, layout.clone());
-                let Value::Array(dst) = &result else { return Err(oom()) };
-                let _root = heap.pin_all([result.clone()]);
-                // Boxes and inline arrays share the encoded heap representation. Take
-                // a complete image under the source lock, then publish it separately.
-                let mut bytes = smallvec::SmallVec::<[u8; 64]>::from_elem(0, layout.size);
-                for i in 0..n {
-                    let value = source.get_boxed(if i < first { start + i } else { i - first });
-                    let boxed = match value {
-                        Value::Null => continue,
-                        Value::BoxedStruct(b) if *b.type_desc().name == *elem
-                            && b.type_desc().struct_layout_ref().is_some_and(|sl|
-                                std::ptr::eq(sl, layout.as_ref()) || sl == layout.as_ref()) => b,
-                        _ => return Err(BuiltinError::InvalidCast(format!("Array.Snapshot: expected {name}"))),
-                    };
-                    crate::object::value::union_blob::read(&boxed.borrow().cells(), 0, &mut bytes)
-                        .and_then(|()| dst.borrow().write_inline_union_encoded(i, &bytes))
-                        .map_err(|e| BuiltinError::Internal(e.to_string()))?;
-                }
-                if layout.ref_count() != 0 { crate::object::barrier_array_range(heap, dst, 0, n); }
+                let result = source.alloc_union_snapshot(heap, elem, layout, start, n)
+                    .map_err(|e| BuiltinError::Internal(e.to_string()))?
+                    .ok_or_else(|| BuiltinError::InvalidCast(format!("Array.Snapshot: expected {name}")))?;
+                if matches!(result, Value::Null) { return Err(oom()); }
                 return Ok(result);
             }
         }

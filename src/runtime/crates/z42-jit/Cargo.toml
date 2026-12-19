@@ -22,4 +22,4 @@ cranelift-module = { version = "0.137", optional = true }
 cranelift-native = { version = "0.137", optional = true }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(z42_test_facade)", "cfg(loom)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

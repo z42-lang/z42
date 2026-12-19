@@ -134,11 +134,139 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 }
             }
             IrInsn::ArraySet { arr, idx, val } => {
-                if let (Some((_tag, mode)), true) = (
+                if let (Some((_, mode)), true) = (
                     arr_prim_elem(self.reg_types, val),
                     idx_int_ok(self.reg_types, idx),
                 ) {
-                    self.tr_array_set_packed(arr, idx, val, mode);
+                    let idx_v = if self.promoted.get(idx as usize).copied().unwrap_or(false) {
+                        self.builder.use_var(Variable::from_u32(idx))
+                    } else {
+                        let idx_addr = reg_addr(self.builder, self.regs_base, idx);
+                        load_payload_i64(self.builder, idx_addr)
+                    };
+                    let val_v = if self.promoted.get(val as usize).copied().unwrap_or(false) {
+                        let raw = self.builder.use_var(Variable::from_u32(val));
+                        if is_typed(self.reg_types, val, IrType::F64) {
+                            self.builder
+                                .ins()
+                                .bitcast(types::I64, MemFlagsData::new(), raw)
+                        } else {
+                            raw
+                        }
+                    } else {
+                        let val_addr = reg_addr(self.builder, self.regs_base, val);
+                        load_payload_i64(self.builder, val_addr)
+                    };
+                    let helper_blk = self.builder.create_block();
+                    let done_blk = self.builder.create_block();
+                    self.builder.set_cold_block(helper_blk);
+
+                    if let Some(&(data_ptr, len, width)) = self.hoisted_arrays.get(&arr) {
+                        // `jit_packed` returns `len == 0` whenever `width == 0`, so a single
+                        // unsigned bounds check guards both non-packed fallback and OOB.
+                        let oob = self
+                            .builder
+                            .ins()
+                            .icmp(IntCC::UnsignedGreaterThanOrEqual, idx_v, len);
+                        let store_blk = self.builder.create_block();
+                        self.builder
+                            .ins()
+                            .brif(oob, helper_blk, &[], store_blk, &[]);
+
+                        self.builder.switch_to_block(store_blk);
+                        let elem_off = self.builder.ins().imul(idx_v, width);
+                        let elem_addr = self.builder.ins().iadd(data_ptr, elem_off);
+                        let is_w4 = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 4);
+                        let store4_blk = self.builder.create_block();
+                        let store8_blk = self.builder.create_block();
+                        self.builder
+                            .ins()
+                            .brif(is_w4, store4_blk, &[], store8_blk, &[]);
+                        self.builder.switch_to_block(store4_blk);
+                        let v32 = self.builder.ins().ireduce(types::I32, val_v);
+                        self.builder
+                            .ins()
+                            .store(MemFlagsData::trusted(), v32, elem_addr, 0);
+                        self.builder.ins().jump(done_blk, &[]);
+                        self.builder.switch_to_block(store8_blk);
+                        self.builder
+                            .ins()
+                            .store(MemFlagsData::trusted(), val_v, elem_addr, 0);
+                        self.builder.ins().jump(done_blk, &[]);
+                    } else {
+                        #[cfg(target_pointer_width = "64")]
+                        {
+                            let (data_ptr, len) = self.packed_read_data(arr, mode, helper_blk);
+                            let in_bounds = self
+                                .builder
+                                .ins()
+                                .icmp(IntCC::UnsignedLessThan, idx_v, len);
+                            self.continue_if(in_bounds, helper_blk);
+                            let elem_off = self
+                                .builder
+                                .ins()
+                                .ishl_imm_u(idx_v, mode.shift() as i64);
+                            let elem_addr = self.builder.ins().iadd(data_ptr, elem_off);
+                            if mode.shift() == 2 {
+                                let v32 = self.builder.ins().ireduce(types::I32, val_v);
+                                self.builder
+                                    .ins()
+                                    .store(MemFlagsData::trusted(), v32, elem_addr, 0);
+                            } else {
+                                self.builder
+                                    .ins()
+                                    .store(MemFlagsData::trusted(), val_v, elem_addr, 0);
+                            }
+                            self.builder.ins().jump(done_blk, &[]);
+                        }
+                        #[cfg(not(target_pointer_width = "64"))]
+                        {
+                            let (data_ptr, len, width) = self.packed_array_data(arr);
+                            let oob = self
+                                .builder
+                                .ins()
+                                .icmp(IntCC::UnsignedGreaterThanOrEqual, idx_v, len);
+                            let store_blk = self.builder.create_block();
+                            self.builder
+                                .ins()
+                                .brif(oob, helper_blk, &[], store_blk, &[]);
+                            self.builder.switch_to_block(store_blk);
+                            let elem_off = self.builder.ins().imul(idx_v, width);
+                            let elem_addr = self.builder.ins().iadd(data_ptr, elem_off);
+                            let is_w4 = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 4);
+                            let store4_blk = self.builder.create_block();
+                            let store8_blk = self.builder.create_block();
+                            self.builder
+                                .ins()
+                                .brif(is_w4, store4_blk, &[], store8_blk, &[]);
+                            self.builder.switch_to_block(store4_blk);
+                            let v32 = self.builder.ins().ireduce(types::I32, val_v);
+                            self.builder
+                                .ins()
+                                .store(MemFlagsData::trusted(), v32, elem_addr, 0);
+                            self.builder.ins().jump(done_blk, &[]);
+                            self.builder.switch_to_block(store8_blk);
+                            self.builder
+                                .ins()
+                                .store(MemFlagsData::trusted(), val_v, elem_addr, 0);
+                            self.builder.ins().jump(done_blk, &[]);
+                        }
+                    }
+
+                    self.builder.switch_to_block(helper_blk);
+                    self.spill_promoted_int(idx, idx_v);
+                    self.spill_promoted_val(val, val_v);
+                    let a = self.ri(arr);
+                    let i = self.ri(idx);
+                    let v = self.ri(val);
+                    let hinst = self
+                        .builder
+                        .ins()
+                        .call(self.hr_array_set, &[self.frame_val, self.ctx_val, a, i, v]);
+                    let hret = self.builder.inst_results(hinst)[0];
+                    self.check(hret);
+                    self.builder.ins().jump(done_blk, &[]);
+                    self.builder.switch_to_block(done_blk);
                 } else {
                     let a = self.ri(arr);
                     let i = self.ri(idx);
@@ -163,122 +291,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             _ => return Err("tr_array: unexpected opcode in category dispatch".to_string()),
         }
         Ok(())
-    }
-
-    fn tr_array_set_packed(&mut self, arr: u32, idx: u32, val: u32, mode: PackedArrayMode) {
-        let helper_blk = self.builder.create_block();
-        let done_blk = self.builder.create_block();
-        let idx_v = if self.promoted.get(idx as usize).copied().unwrap_or(false) {
-            self.builder.use_var(Variable::from_u32(idx))
-        } else {
-            let idx_addr = reg_addr(self.builder, self.regs_base, idx);
-            load_payload_i64(self.builder, idx_addr)
-        };
-        let val_v = if self.promoted.get(val as usize).copied().unwrap_or(false) {
-            let raw = self.builder.use_var(Variable::from_u32(val));
-            if is_typed(self.reg_types, val, IrType::F64) {
-                self.builder
-                    .ins()
-                    .bitcast(types::I64, MemFlagsData::new(), raw)
-            } else {
-                raw
-            }
-        } else {
-            let val_addr = reg_addr(self.builder, self.regs_base, val);
-            load_payload_i64(self.builder, val_addr)
-        };
-
-        if let Some(&(data_ptr, len, width)) = self.hoisted_arrays.get(&arr) {
-            // `jit_packed` returns `len == 0` whenever `width == 0`, so a single
-            // unsigned bounds check guards both non-packed fallback and OOB.
-            let in_bounds = self
-                .builder
-                .ins()
-                .icmp(IntCC::UnsignedLessThan, idx_v, len);
-            self.continue_if(in_bounds, helper_blk);
-            let elem_off = self.builder.ins().imul(idx_v, width);
-            let elem_addr = self.builder.ins().iadd(data_ptr, elem_off);
-            let is_w4 = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 4);
-            let store4_blk = self.builder.create_block();
-            let store8_blk = self.builder.create_block();
-            self.builder
-                .ins()
-                .brif(is_w4, store4_blk, &[], store8_blk, &[]);
-            self.builder.switch_to_block(store4_blk);
-            let v32 = self.builder.ins().ireduce(types::I32, val_v);
-            self.builder
-                .ins()
-                .store(MemFlagsData::trusted(), v32, elem_addr, 0);
-            self.builder.ins().jump(done_blk, &[]);
-            self.builder.switch_to_block(store8_blk);
-            self.builder
-                .ins()
-                .store(MemFlagsData::trusted(), val_v, elem_addr, 0);
-            self.builder.ins().jump(done_blk, &[]);
-        } else {
-            #[cfg(target_pointer_width = "64")]
-            {
-                let (data_ptr, len) = self.packed_read_data(arr, mode, helper_blk);
-                let in_bounds = self
-                    .builder
-                    .ins()
-                    .icmp(IntCC::UnsignedLessThan, idx_v, len);
-                self.continue_if(in_bounds, helper_blk);
-                let elem_off = self.builder.ins().ishl_imm_u(idx_v, mode.shift() as i64);
-                let elem_addr = self.builder.ins().iadd(data_ptr, elem_off);
-                let flags = MemFlagsData::trusted();
-                if mode.shift() == 2 {
-                    let v32 = self.builder.ins().ireduce(types::I32, val_v);
-                    self.builder.ins().store(flags, v32, elem_addr, 0);
-                } else {
-                    self.builder.ins().store(flags, val_v, elem_addr, 0);
-                }
-                self.builder.ins().jump(done_blk, &[]);
-            }
-            #[cfg(not(target_pointer_width = "64"))]
-            {
-                let (data_ptr, len, width) = self.packed_array_data(arr);
-                let in_bounds = self
-                    .builder
-                    .ins()
-                    .icmp(IntCC::UnsignedLessThan, idx_v, len);
-                self.continue_if(in_bounds, helper_blk);
-                let elem_off = self.builder.ins().imul(idx_v, width);
-                let elem_addr = self.builder.ins().iadd(data_ptr, elem_off);
-                let is_w4 = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 4);
-                let store4_blk = self.builder.create_block();
-                let store8_blk = self.builder.create_block();
-                self.builder
-                    .ins()
-                    .brif(is_w4, store4_blk, &[], store8_blk, &[]);
-                self.builder.switch_to_block(store4_blk);
-                let v32 = self.builder.ins().ireduce(types::I32, val_v);
-                self.builder
-                    .ins()
-                    .store(MemFlagsData::trusted(), v32, elem_addr, 0);
-                self.builder.ins().jump(done_blk, &[]);
-                self.builder.switch_to_block(store8_blk);
-                self.builder
-                    .ins()
-                    .store(MemFlagsData::trusted(), val_v, elem_addr, 0);
-                self.builder.ins().jump(done_blk, &[]);
-            }
-        }
-
-        self.builder.switch_to_block(helper_blk);
-        self.spill_promoted_int(idx, idx_v);
-        self.spill_promoted_val(val, val_v);
-        let a = self.ri(arr);
-        let i = self.ri(idx);
-        let v = self.ri(val);
-        let hinst = self
-            .builder
-            .ins()
-            .call(self.hr_array_set, &[self.frame_val, self.ctx_val, a, i, v]);
-        let hret = self.builder.inst_results(hinst)[0];
-        self.check(hret);
-        self.builder.ins().jump(done_blk, &[]);
-        self.builder.switch_to_block(done_blk);
     }
 
     fn tr_array_get_packed(
@@ -424,6 +436,65 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         idx: u32,
         erased_arg: cranelift_codegen::ir::Value,
     ) {
+        let idx_v = if self.promoted.get(idx as usize).copied().unwrap_or(false) {
+            self.builder.use_var(Variable::from_u32(idx))
+        } else {
+            let idx_addr = reg_addr(self.builder, self.regs_base, idx);
+            load_payload_i64(self.builder, idx_addr)
+        };
+        #[cfg(target_pointer_width = "64")]
+        if !self.hoisted_ref_arrays.contains_key(&arr) {
+            let helper_blk = self.builder.create_block();
+            let done_blk = self.builder.create_block();
+            self.builder.set_cold_block(helper_blk);
+
+            let (data_ptr, len) = self.ref_read_data(arr, helper_blk);
+            let in_bounds = self
+                .builder
+                .ins()
+                .icmp(IntCC::UnsignedLessThan, idx_v, len);
+            self.continue_if(in_bounds, helper_blk);
+            let elem_off = self.builder.ins().ishl_imm_u(idx_v, 3);
+            let elem_addr = self.builder.ins().iadd(data_ptr, elem_off);
+            let raw = self
+                .builder
+                .ins()
+                .atomic_load(types::I64, MemFlagsData::trusted(), elem_addr);
+            let kind = self
+                .builder
+                .ins()
+                .band_imm_u(raw, self.layout.ref_word_kind_mask as i64);
+            let table = self
+                .builder
+                .ins()
+                .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
+            let tag_addr = self.builder.ins().iadd(table, kind);
+            let tag_i8 = self
+                .builder
+                .ins()
+                .load(types::I8, MemFlagsData::trusted(), tag_addr, 0);
+            let is_slow = self.builder.ins().icmp_imm_u(
+                IntCC::Equal,
+                tag_i8,
+                self.layout.ref_word_slow_path_tag as i64,
+            );
+            self.continue_unless(is_slow, helper_blk);
+            let payload = self
+                .builder
+                .ins()
+                .band_imm_s(raw, !(self.layout.ref_word_kind_mask as i64));
+            let dst_addr = reg_addr(self.builder, self.regs_base, dst);
+            store_tagged(self.builder, dst_addr, tag_i8, payload);
+            self.builder.ins().jump(done_blk, &[]);
+
+            self.builder.switch_to_block(helper_blk);
+            self.spill_promoted_int(idx, idx_v);
+            self.array_get_helper(dst, arr, idx, erased_arg);
+            self.builder.ins().jump(done_blk, &[]);
+            self.builder.switch_to_block(done_blk);
+            return;
+        }
+
         let (data_ptr, len, info) = match self.hoisted_ref_arrays.get(&arr) {
             Some(&h) => h,
             None => super::hoist::ref_array_data(
@@ -436,12 +507,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             ),
         };
         let stride = self.builder.ins().band_imm_s(info, 0xFF);
-        let idx_v = if self.promoted.get(idx as usize).copied().unwrap_or(false) {
-            self.builder.use_var(Variable::from_u32(idx))
-        } else {
-            let idx_addr = reg_addr(self.builder, self.regs_base, idx);
-            load_payload_i64(self.builder, idx_addr)
-        };
         let [helper_blk, load_blk, ref_blk, store_ref_blk, marker_blk, zero_blk, prim_blk, val_blk, done_blk] =
             std::array::from_fn(|_| self.builder.create_block());
         let null_tag = self.builder.ins().iconst(types::I8, 5);
@@ -546,15 +611,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
         self.builder.switch_to_block(helper_blk);
         self.spill_promoted_int(idx, idx_v);
-        let d = self.ri(dst);
-        let a = self.ri(arr);
-        let i = self.ri(idx);
-        let inst = self.builder.ins().call(
-            self.hr_array_get,
-            &[self.frame_val, self.ctx_val, d, a, i, erased_arg],
-        );
-        let ret = self.builder.inst_results(inst)[0];
-        self.check(ret);
+        self.array_get_helper(dst, arr, idx, erased_arg);
         self.builder.ins().jump(done_blk, &[]);
         self.builder.switch_to_block(done_blk);
     }

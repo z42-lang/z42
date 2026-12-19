@@ -196,6 +196,6 @@ impl std::fmt::Display for ElemType {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "elem_type_tests.rs"]
 mod tests;

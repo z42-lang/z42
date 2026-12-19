@@ -1,0 +1,335 @@
+//! Cross-engine parity tests for shared `GuardedIndexGet` fast path in both
+//! `z42-interp` and `z42-jit`.
+
+use std::sync::Arc;
+
+use super::test_support::{call_fn, default_config, install, invoke_baseline, resolve_id};
+use crate::exec::outcome::ExecOutcome;
+use crate::metadata::{Function, Module};
+use crate::object::tokens::{alloc_type_id_block, TypeId};
+use crate::object::{
+    ArrayObject, FieldAccess, NativeData, ObjectLayout, TypeDesc, TypeDescCold, Value,
+    STRUCT_LEAF_GCREF, STRUCT_LEAF_PRIM, TAG_I32, TAG_OBJECT,
+};
+use crate::vm::VmContext;
+use crate::zpkg::ir::{
+    BasicBlock, CallInsn, ExecMode, FieldGetInsn, Instruction, Terminator,
+};
+use crate::zpkg::IrType;
+
+fn field_get(dst: u32, obj: u32, field: &str) -> Instruction {
+    Instruction::FieldGet(Box::new(FieldGetInsn {
+        dst,
+        obj,
+        field_name: field.to_string(),
+    }))
+}
+
+fn make_get_item_func() -> Function {
+    // Matches `List<T>.get_Item`: `if (idx < 0 || idx >= this._count) throw ...; return this._items[idx];`
+    let blocks = vec![
+        BasicBlock {
+            label: "entry".into(),
+            instructions: vec![
+                Instruction::ConstI64 { dst: 3, val: 0 },
+                Instruction::Lt { dst: 4, a: 1, b: 3 },
+            ],
+            terminator: Terminator::BrCond {
+                cond: 4,
+                true_label: "or_short".into(),
+                false_label: "or_rhs".into(),
+            },
+        },
+        BasicBlock {
+            label: "or_rhs".into(),
+            instructions: vec![
+                field_get(5, 0, "_count"),
+                Instruction::Ge { dst: 2, a: 1, b: 5 },
+            ],
+            terminator: Terminator::Br {
+                label: "or_end".into(),
+            },
+        },
+        BasicBlock {
+            label: "or_short".into(),
+            instructions: vec![Instruction::ConstBool { dst: 2, val: true }],
+            terminator: Terminator::Br {
+                label: "or_end".into(),
+            },
+        },
+        BasicBlock {
+            label: "or_end".into(),
+            instructions: vec![],
+            terminator: Terminator::BrCond {
+                cond: 2,
+                true_label: "throw_oob".into(),
+                false_label: "load_elem".into(),
+            },
+        },
+        BasicBlock {
+            label: "throw_oob".into(),
+            instructions: vec![Instruction::ConstStr { dst: 6, idx: 0 }],
+            terminator: Terminator::Throw { reg: 6 },
+        },
+        BasicBlock {
+            label: "load_elem".into(),
+            instructions: vec![
+                field_get(8, 0, "_items"),
+                Instruction::ArrayGet {
+                    dst: 9,
+                    arr: 8,
+                    idx: 1,
+                },
+            ],
+            terminator: Terminator::Ret { reg: Some(9) },
+        },
+    ];
+    let block_index = blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.label.as_ref().to_owned(), i))
+        .collect();
+    Function::new(crate::zpkg::ir::Function {
+        name: "Buf.GetItem".to_string(),
+        param_count: 2,
+        ret_type: "T".to_string(),
+        exec_mode: ExecMode::Interp,
+        blocks,
+        is_static: false,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 0,
+        params_from: 0xFF,
+        max_reg: 9,
+        cold: None,
+        reg_types: Box::new([
+            IrType::Ref,
+            IrType::I32,
+            IrType::Bool,
+            IrType::I32,
+            IrType::Bool,
+            IrType::I32,
+            IrType::Str,
+            IrType::Unknown,
+            IrType::Ref,
+            IrType::Unknown,
+        ]),
+        block_index,
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    })
+}
+
+fn make_driver_func() -> Function {
+    // Calls `Buf.GetItem(buf, idx)` -> `Unknown` -> `Convert(I32)` -> `Ret`
+    let blocks = vec![BasicBlock {
+        label: "entry".into(),
+        instructions: vec![
+            Instruction::Call(Box::new(CallInsn {
+                dst: 2,
+                func: "Buf.GetItem".to_string(),
+                args: Box::new([0, 1]),
+                method_type_args: Box::default(),
+            })),
+            Instruction::Convert {
+                dst: 3,
+                src: 2,
+                to_tag: TAG_I32,
+            },
+        ],
+        terminator: Terminator::Ret { reg: Some(3) },
+    }];
+    let block_index = [("entry".to_string(), 0)].into_iter().collect();
+    Function::new(crate::zpkg::ir::Function {
+        name: "Driver".to_string(),
+        param_count: 2,
+        ret_type: "int".to_string(),
+        exec_mode: ExecMode::Interp,
+        blocks,
+        is_static: true,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 0,
+        params_from: 0xFF,
+        max_reg: 3,
+        cold: None,
+        reg_types: Box::new([IrType::Ref, IrType::I32, IrType::Unknown, IrType::I32]),
+        block_index,
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    })
+}
+
+fn make_module() -> Module {
+    let functions = vec![make_get_item_func(), make_driver_func()];
+    let func_index = functions
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.name.clone(), i))
+        .collect();
+    Module::new(
+        crate::zpkg::image::ModuleData {
+            name: "guarded_index_get_parity".to_string(),
+            string_pool: vec!["out_of_range".to_string()],
+            classes: Vec::new(),
+            func_index,
+        },
+        functions,
+        rustc_hash::FxHashMap::default(),
+    )
+}
+
+fn buf_type_desc(name: &str) -> Arc<TypeDesc> {
+    let fields: [(&str, bool); 2] = [("_count", false), ("_items", true)];
+    let offs: Vec<u32> = vec![0, 8];
+    let access: Vec<FieldAccess> = fields
+        .iter()
+        .zip(&offs)
+        .map(|((_, is_ref), &o)| {
+            if *is_ref {
+                FieldAccess::ref_word(o, TAG_OBJECT)
+            } else {
+                FieldAccess::prim(o, 4, TAG_I32)
+            }
+        })
+        .collect();
+    let layout = Arc::new(ObjectLayout {
+        size: 16,
+        field_offsets: offs.into(),
+        field_sizes: vec![4, 8].into(),
+        field_kinds: vec![STRUCT_LEAF_PRIM, STRUCT_LEAF_GCREF].into(),
+        ref_cells: Box::new([8]),
+        union_refs: Box::new([]),
+        tparam_cells: Box::new([]),
+        field_access: access.into(),
+    });
+    let mut field_index = crate::zpkg::NameIndex::new();
+    for (i, (fname, _)) in fields.iter().enumerate() {
+        field_index.insert(fname.to_string(), i);
+    }
+    Arc::new(TypeDesc {
+        id: TypeId(alloc_type_id_block(1)),
+        name: name.into(),
+        class_flags: 0,
+        visibility: 0,
+        base_name: None,
+        fields: Vec::new(),
+        field_index,
+        vtable: Vec::new(),
+        vtable_index: crate::zpkg::NameIndex::new(),
+        cold: Some(Box::new(TypeDescCold {
+            composed_object_layout: Some(layout),
+            ..Default::default()
+        })),
+    })
+}
+
+fn run_sequence(use_jit: bool) -> (Vec<i64>, bool, bool, bool) {
+    let module = make_module();
+    let vm = VmContext::new();
+    crate::metadata::resolve::resolve_module(&module, &vm.resolve_services());
+
+    if use_jit {
+        install(&vm, &module, default_config()).expect("install jit");
+        assert!(resolve_id(&vm, 0) && resolve_id(&vm, 1));
+    }
+
+    let td = buf_type_desc("Buf");
+    let arr = ArrayObject::alloc_typed(
+        vm.heap(),
+        "int",
+        vec![Value::I64(11), Value::I64(22), Value::I64(33), Value::I64(44)],
+    );
+    let buf = vm
+        .heap()
+        .alloc_object(td, vec![Value::I64(3), arr], NativeData::None);
+
+    let invoke = |idx: i64| {
+        if use_jit {
+            call_fn(&vm, &module, &module.functions[1], &[buf, Value::I64(idx)])
+        } else {
+            invoke_baseline(&vm, &module, &module.functions[1], &[buf, Value::I64(idx)])
+        }
+    };
+
+    let mut vals = Vec::new();
+    for i in [0, 1, 2, 0, 2] {
+        match invoke(i).unwrap() {
+            ExecOutcome::Returned(Some(Value::I64(n))) => vals.push(n),
+            other => panic!("expected I64, got {other:?}"),
+        }
+    }
+
+    // Negative index must throw via slow path.
+    let threw_neg = matches!(invoke(-1), Ok(ExecOutcome::Thrown(_)));
+    // Index == count (< array.len) must still throw via slow path!
+    let threw_at_count = matches!(invoke(3), Ok(ExecOutcome::Thrown(_)));
+    // Negative `_count` must also throw (never wrap around unsigned compare).
+    let Value::Object(obj_ref) = buf else {
+        panic!("expected object");
+    };
+    obj_ref.borrow().set_field_value(0, &Value::I64(-1));
+    let threw_neg_count = matches!(invoke(0), Ok(ExecOutcome::Thrown(_)));
+
+    (vals, threw_neg, threw_at_count, threw_neg_count)
+}
+
+#[test]
+fn guarded_index_get_parity_across_hits_bounds_and_negative_count() {
+    let interp = run_sequence(false);
+    let jit = run_sequence(true);
+    assert_eq!(interp, (vec![11, 22, 33, 11, 33], true, true, true));
+    assert_eq!(jit, interp);
+}
+
+#[test]
+fn guarded_index_get_jit_inline_ic_skips_call_helper_in_steady_state() {
+    let module = make_module();
+    let vm = VmContext::new();
+    crate::metadata::resolve::resolve_module(&module, &vm.resolve_services());
+    install(&vm, &module, default_config()).expect("install jit");
+    assert!(resolve_id(&vm, 0) && resolve_id(&vm, 1));
+
+    let td1 = buf_type_desc("BufA");
+    let arr1 = ArrayObject::alloc_typed(
+        vm.heap(),
+        "int",
+        vec![Value::I64(5), Value::I64(15), Value::I64(25), Value::I64(35)],
+    );
+    let buf1 = vm
+        .heap()
+        .alloc_object(td1, vec![Value::I64(4), arr1], NativeData::None);
+
+    // Warm FieldIcs (call 0) and publish inline IC (call 1).
+    for i in 0..2 {
+        assert!(matches!(
+            call_fn(&vm, &module, &module.functions[1], &[buf1, Value::I64(i)]).unwrap(),
+            ExecOutcome::Returned(Some(Value::I64(_)))
+        ));
+    }
+
+    // Subsequent in-bounds reads execute completely inline with zero `jit_call_append` hits.
+    let hits_before = z42_jit::test_hooks::call_helper_hits();
+    for (i, expected) in [(0, 5), (1, 15), (2, 25), (3, 35)] {
+        assert!(matches!(
+            call_fn(&vm, &module, &module.functions[1], &[buf1, Value::I64(i)]).unwrap(),
+            ExecOutcome::Returned(Some(Value::I64(v))) if v == expected
+        ));
+    }
+    assert_eq!(
+        z42_jit::test_hooks::call_helper_hits(),
+        hits_before,
+        "steady-state monomorphic GuardedIndexGet must execute inline without call helper"
+    );
+
+    // Polymorphic second receiver type falls back cleanly and returns the right element.
+    let td2 = buf_type_desc("BufB");
+    let arr2 = ArrayObject::alloc_typed(vm.heap(), "int", vec![Value::I64(77), Value::I64(88)]);
+    let buf2 = vm
+        .heap()
+        .alloc_object(td2, vec![Value::I64(2), arr2], NativeData::None);
+    assert!(matches!(
+        call_fn(&vm, &module, &module.functions[1], &[buf2, Value::I64(1)]).unwrap(),
+        ExecOutcome::Returned(Some(Value::I64(88)))
+    ));
+}

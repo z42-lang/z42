@@ -165,7 +165,7 @@ pub(crate) const fn concat_descs<const N: usize>(parts: &[&[BuiltinDesc]]) -> [B
     out
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 mod abi_tests;
-#[cfg(any(all(test, z42_test_facade), feature = "jit-test-support"))]
+#[cfg(any(test, feature = "jit-test-support"))]
 pub mod test_builtins;

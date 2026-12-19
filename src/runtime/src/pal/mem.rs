@@ -55,6 +55,6 @@ pub(crate) unsafe fn recommit(addr: usize, len: usize) {
     unsafe { super::sys::mem::recommit(addr, len) }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "mem_tests.rs"]
 mod tests;

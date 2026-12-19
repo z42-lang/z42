@@ -132,6 +132,6 @@ fn standard_input_valid() -> bool {
     false
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "console_tests.rs"]
 mod tests;

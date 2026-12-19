@@ -181,6 +181,6 @@ impl FuncTable {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "func_table_tests.rs"]
 mod func_table_tests;

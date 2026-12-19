@@ -241,7 +241,7 @@ pub(crate) fn make_oom_exception(ctx: &VmContext, module: &Module, message: Stri
     exc
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "exception_tests.rs"]
 pub(crate) mod tests;
 

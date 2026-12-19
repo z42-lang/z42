@@ -94,7 +94,9 @@ impl crate::gc::Heap {
         // Reclaim Unloading contexts with no live references (post-sweep, STW).
         if let Some(snapshot) = ctx_snapshot { snapshot.reclaim(); }
         // Prune dead soft-ref entries after sweep.
-        self.inner.lock().soft_registry.prune_dead();
+        if self.has_soft_refs.load(std::sync::atomic::Ordering::Acquire) {
+            self.inner.lock().soft_registry.prune_dead();
+        }
         finish.freed_bytes + freed
     }
 
@@ -413,6 +415,7 @@ impl crate::gc::Heap {
         };
         entry.block().set_side();
         let key = entry.ptr_key() as u64;
+        self.has_soft_refs.store(true, std::sync::atomic::Ordering::Release);
         self.inner.lock().soft_registry.insert(entry);
         key
     }
@@ -425,6 +428,9 @@ impl crate::gc::Heap {
     }
 
     fn soft_ref_get_unshaded(&self, key: u64) -> Value {
+        if !self.has_soft_refs.load(std::sync::atomic::Ordering::Acquire) {
+            return Value::Null;
+        }
         // Snapshot under lock, then work outside.
         let entries = self.inner.lock().soft_registry.snapshot_entries();
         let key_usize = key as usize;
@@ -480,6 +486,8 @@ mod construct {
                 loh_bytes: crate::gc::var_region::resolve_loh_bytes(config.loh_bytes),
                 inner: Mutex::new(RcHeapInner::default()),
                 persistent_roots: crate::gc::heap::PersistentRootTable::new(),
+                obj_finalizers: crate::gc::heap::FinalizerTable::new(),
+                has_soft_refs: std::sync::atomic::AtomicBool::new(false),
                 frame_pin_depth: std::sync::atomic::AtomicU32::new(0),
                 external_root_scanner: Mutex::new(None),
                 context_reclaimer: Mutex::new(None),
@@ -499,7 +507,7 @@ mod construct {
                 mark_epoch: std::sync::atomic::AtomicU8::new(1),
                 satb_queue: parking_lot::Mutex::new(Vec::new()),
                 pause_histogram: Mutex::new(crate::gc::types::PauseHistogram::new(config.pause_window)),
-                #[cfg(all(test, z42_test_facade))]
+                #[cfg(test)]
                 barrier_observer: Mutex::new(None),
                 // fix-wasm-string-ops: claim a fresh, never-reused epoch for this heap.
                 epoch: NEXT_HEAP_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed),

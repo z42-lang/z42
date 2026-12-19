@@ -182,6 +182,6 @@ pub fn stats_enabled(ctx: &crate::vm::VmContext) -> bool {
     ctx.core().exec().stack_alloc == StackAllocPolicy::Stats
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "stack_alloc_tests.rs"]
 mod stack_alloc_tests;

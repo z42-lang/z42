@@ -332,6 +332,9 @@ pub(crate) struct FnEntry {
     /// Verified single-append fast path (`List<T>.Add`-like), evaluated directly
     /// inside `call_compiled` without frame creation or Core FFI.
     pub guarded_append: Option<std::sync::Arc<z42_abi::append::GuardedAppend>>,
+    /// Verified bounds-checked indexer fast path (`List<T>.get_Item`-like), evaluated
+    /// directly inside `call_compiled` and published to inline `JitAppendIc` sites.
+    pub guarded_index_get: Option<std::sync::Arc<z42_abi::index_get::GuardedIndexGet>>,
     /// Keep folded wrappers, field readers and specialized leaf calls on Core dispatch.
     pub core_vcall: bool,
     pub call_init_ready_ptr: *const AtomicU32,
@@ -352,6 +355,7 @@ impl FnEntry {
             has_direct_field_reader: false,
             scalar_leaf: None,
             guarded_append: None,
+            guarded_index_get: None,
             core_vcall: true,
             call_init_ready_ptr: core::ptr::null(),
             barrier_epoch_ptr: core::ptr::null(),

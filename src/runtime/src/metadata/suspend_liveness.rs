@@ -486,6 +486,6 @@ fn collect_live_after(
     out.into_boxed_slice()
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "suspend_liveness_tests.rs"]
 mod suspend_liveness_tests;

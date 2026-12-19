@@ -1,12 +1,12 @@
 //! `Heap` 观测：barrier observer(test) + 事件分发 + pause 计时 + stats。
 //! 从 `heap.rs` 拆出（refactor-arc-heap-modularization）。
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 use super::{BarrierEvent, BarrierObserver};
 use std::sync::Arc;
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 use crate::object::ArrRef;
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 use crate::object::Value;
 use crate::gc::types::{GcEvent, HeapStats};
 
@@ -43,7 +43,7 @@ impl crate::gc::Heap {
     /// dispatch on this heap instance. Returns the previously-installed
     /// observer (if any) so tests can chain. Replaces (not stacks) — one
     /// observer per heap. `clear_barrier_observer` removes.
-    #[cfg(all(test, z42_test_facade))]
+    #[cfg(test)]
     pub fn install_barrier_observer(
         &self,
         obs: std::sync::Arc<BarrierObserver>,
@@ -52,12 +52,12 @@ impl crate::gc::Heap {
     }
 
     /// **add-write-barriers **: uninstall the test observer.
-    #[cfg(all(test, z42_test_facade))]
+    #[cfg(test)]
     pub fn clear_barrier_observer(&self) -> Option<std::sync::Arc<BarrierObserver>> {
         self.barrier_observer.lock().take()
     }
 
-    #[cfg(all(test, z42_test_facade))]
+    #[cfg(test)]
     pub(super) fn fire_barrier_field(&self, owner: &Value, slot: usize, new: &Value) {
         if let Some(obs) = self.barrier_observer.lock().as_ref() {
             let owner_addr = match owner {
@@ -72,7 +72,7 @@ impl crate::gc::Heap {
         }
     }
 
-    #[cfg(all(test, z42_test_facade))]
+    #[cfg(test)]
     pub(super) fn fire_barrier_array_elem(&self, arr: &Value, idx: usize, new: &Value) {
         if let Some(obs) = self.barrier_observer.lock().as_ref() {
             let arr_addr = match arr {
@@ -117,9 +117,9 @@ impl crate::gc::Heap {
     }
 }
 
-#[cfg(any(all(test, z42_test_facade), debug_assertions))]
+#[cfg(any(test, debug_assertions))]
 mod debug {
-    //! `Heap` 调试/测试辅助：`#[cfg(all(test, z42_test_facade))]` accessors + `debug_validate_invariants`。
+    //! `Heap` 调试/测试辅助：`#[cfg(test)]` accessors + `debug_validate_invariants`。
     //! 从 `heap.rs` 拆出（refactor-arc-heap-modularization）。
 
     use crate::object::header::BlockType;
@@ -130,13 +130,13 @@ mod debug {
         /// Test-only entry point to `snapshot_roots_into_mark_queue` (whose
         /// production caller is the incremental cycle's opening slice); tests
         /// drive the snapshot directly without setting up a real collect.
-        #[cfg(all(test, z42_test_facade))]
+        #[cfg(test)]
         pub(crate) fn snapshot_roots_into_mark_queue_for_test(&self) -> usize {
             self.snapshot_roots_into_mark_queue()
         }
 
         /// Test-only entry to read the mark queue contents.
-        #[cfg(all(test, z42_test_facade))]
+        #[cfg(test)]
         pub(crate) fn mark_queue_for_test(&self) -> Vec<Value> {
             self.mark_queue.lock().clone()
         }
@@ -144,26 +144,26 @@ mod debug {
         /// **add-gc-debug-invariants P1 **: test-only mutable
         /// access to the mark queue for injecting corruption (e.g. leaving
         /// stale entries to verify validate panics).
-        #[cfg(all(test, z42_test_facade))]
+        #[cfg(test)]
         pub(crate) fn mark_queue_for_test_mut(&self) -> parking_lot::MutexGuard<'_, Vec<Value>> {
             self.mark_queue.lock()
         }
 
         /// Test-only entry to the `mark_if_unmarked` static helper.
-        #[cfg(all(test, z42_test_facade))]
+        #[cfg(test)]
         pub(crate) fn mark_if_unmarked_for_test(&self, v: &Value) -> bool {
             Self::mark_if_unmarked(v, self.major_mark())
         }
 
         /// add-incremental-major-gc M1: the major kind in force, for tests that inspect marks.
-        #[cfg(all(test, z42_test_facade))]
+        #[cfg(test)]
         pub(crate) fn major_mark_for_test(&self) -> crate::object::header::MarkKind {
             self.major_mark()
         }
 
         /// **add-gc-tlab stage 3**: test-only handle to the variable-length region
         /// (var TLAB chunk-count / pool assertions).
-        #[cfg(all(test, z42_test_facade))]
+        #[cfg(test)]
         pub(crate) fn region_var_for_test(&self) -> &parking_lot::Mutex<crate::gc::var_region::VarRegion> {
             &self.region_var
         }
@@ -171,7 +171,7 @@ mod debug {
         /// **add-generational-gc P3 **: test-only entry to the
         /// minor escalation threshold (used by tests; production reads via
         /// minor_escalation_threshold() in the dispatch path).
-        #[cfg(all(test, z42_test_facade))]
+        #[cfg(test)]
         pub(crate) fn minor_escalation_threshold_for_test(&self) -> f32 {
             self.minor_escalation_threshold()
         }
@@ -266,7 +266,7 @@ mod debug {
         /// `heap_tests::mark_phase`. Production code goes through
         /// `collect_cycles` → `run_cycle_collection`, which calls the same
         /// two phases.
-        #[cfg(all(test, z42_test_facade))]
+        #[cfg(test)]
         pub(in super::super::super) fn collect_cycles_mark_sweep_for_test(&self) -> u64 {
             // add-gc-tlab (stage 2): merge this thread's borrowed chunk before mark.
             self.retire_thread_tlab();
@@ -281,7 +281,7 @@ mod debug {
         /// Walks the registry via the existing snapshot upgrade path (so dead
         /// WeakRefs are skipped naturally). Makes mark_phase tests idempotent
         /// across runs.
-        #[cfg(all(test, z42_test_facade))]
+        #[cfg(test)]
         pub(in super::super::super) fn reset_marks_for_test(&self) {
             // add-incremental-major-gc M1: whitening the heap is opening a new epoch.
             self.begin_major_mark();

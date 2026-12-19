@@ -151,5 +151,5 @@ pub fn symlink(src: &str, dst: &str) -> Result<()> {
     super::sys::fs::symlink(src, dst)
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 mod fs_tests;

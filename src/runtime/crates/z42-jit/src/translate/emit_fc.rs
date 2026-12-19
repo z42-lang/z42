@@ -12,34 +12,30 @@ use super::*;
 /// Caller must have verified `reg_types[src].is_integer()` (I8..U64, all
 /// stored as `Value::I64`) and `to_tag` ∈
 /// {T_I8, T_I16, T_I32, T_I64, T_U8, T_U16, T_U32, T_U64}.
-pub(super) fn emit_i64_convert(
+pub(super) fn emit_i64_narrow_bits(
     builder: &mut FunctionBuilder,
-    regs_base: cranelift_codegen::ir::Value,
-    cache: &mut RegCache,
-    promoted: &[bool],
-    dst: u32, src: u32, to_tag: u8,
-) {
-    let si = load_int(builder, cache, promoted, regs_base, src);
-
+    si: cranelift_codegen::ir::Value,
+    to_tag: u8,
+) -> cranelift_codegen::ir::Value {
     // SEMANTICS: `scalar::convert_value` → `convert_from_i64` integer-narrowing
     // arm — inline Cranelift mirror (ireduce+sextend / band-mask). Tag constants
     // mirror `scalar::T_*` (Cranelift needs compile-time consts; the local copy
     // is deliberate — keep in sync with the single source of truth
     // `crate::object::TAG_*`, which `scalar::T_*` re-exports).
-    const T_I8:  u8 = 0x02;
+    const T_I8: u8 = 0x02;
     const T_I16: u8 = 0x03;
     const T_I32: u8 = 0x04;
     const T_I64: u8 = 0x05;
-    const T_U8:  u8 = 0x06;
+    const T_U8: u8 = 0x06;
     const T_U16: u8 = 0x07;
     const T_U32: u8 = 0x08;
     const T_U64: u8 = 0x09;
-    let result = match to_tag {
+    match to_tag {
         // I64 / U64: no truncation — pass through.
         T_I64 | T_U64 => si,
         // Signed narrowing: ireduce → sextend back to i64 (sign-extend bits).
-        T_I8  => {
-            let low = builder.ins().ireduce(types::I8,  si);
+        T_I8 => {
+            let low = builder.ins().ireduce(types::I8, si);
             builder.ins().sextend(types::I64, low)
         }
         T_I16 => {
@@ -52,7 +48,7 @@ pub(super) fn emit_i64_convert(
         }
         // Unsigned narrowing: zero-extend low N bits — equivalent to
         // bit-and with the mask.
-        T_U8  => {
+        T_U8 => {
             let mask = builder.ins().iconst(types::I64, 0xFF);
             builder.ins().band(si, mask)
         }
@@ -66,8 +62,20 @@ pub(super) fn emit_i64_convert(
         }
         // Caller's matches!() restricts to_tag — this is unreachable.
         _ => si,
-    };
+    }
+}
 
+pub(super) fn emit_i64_convert(
+    builder: &mut FunctionBuilder,
+    regs_base: cranelift_codegen::ir::Value,
+    cache: &mut RegCache,
+    promoted: &[bool],
+    dst: u32,
+    src: u32,
+    to_tag: u8,
+) {
+    let si = load_int(builder, cache, promoted, regs_base, src);
+    let result = emit_i64_narrow_bits(builder, si, to_tag);
     store_int(builder, cache, promoted, dst, result);
 }
 

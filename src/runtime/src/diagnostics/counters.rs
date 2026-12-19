@@ -361,6 +361,6 @@ impl std::fmt::Display for ProfileSnapshot {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "counters_tests.rs"]
 mod counters_tests;

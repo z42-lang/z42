@@ -18,16 +18,22 @@ use crate::translate;
 /// Owned inline 4-slot `VCall` scalar-leaf PIC allocation pinned for the lifetime of compiled code.
 pub(crate) type VCallLeafPicBox = Box<[AtomicU64; VCALL_LEAF_PIC_SLOTS]>;
 
-/// Per-call-site inline guarded-append IC pinned for the lifetime of compiled code.
+pub(crate) const CALL_IC_APPEND: u8 = 1;
+pub(crate) const CALL_IC_INDEX_GET: u8 = 2;
+
+/// Per-call-site inline monomorphic 2-arg call IC (`GuardedAppend` or `GuardedIndexGet`)
+/// pinned for the lifetime of compiled code.
 ///
 /// Published by `jit_call_append` once the callee's barriers are settled: `ready_ptr` and
 /// `epoch_ptr` are written before `mono` is published with `Release` ordering so inline code
-/// reading `mono` with `Acquire` observes initialized barrier pointers.
+/// reading `mono` with `Acquire` observes initialized barrier pointers. `kind` is immutable
+/// after allocation and distinguishes append vs index-get inline sites.
 #[repr(C)]
 pub(crate) struct JitAppendIc {
     pub(crate) mono: AtomicU64,
     pub(crate) ready_ptr: AtomicPtr<c_void>,
     pub(crate) epoch_ptr: AtomicPtr<c_void>,
+    pub(crate) kind: u8,
 }
 
 impl JitAppendIc {
@@ -40,11 +46,12 @@ impl JitAppendIc {
         assert!(core::mem::offset_of!(Self, epoch_ptr) == Self::EPOCH_PTR_OFFSET as usize);
     };
 
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(kind: u8) -> Self {
         Self {
             mono: AtomicU64::new(MONO_EMPTY),
             ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
             epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
+            kind,
         }
     }
 }

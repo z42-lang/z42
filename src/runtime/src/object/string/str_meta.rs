@@ -225,6 +225,6 @@ pub fn char_at(s: &Str, i: usize) -> Option<char> {
     })
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "str_meta_tests.rs"]
 mod str_meta_tests;

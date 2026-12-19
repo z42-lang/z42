@@ -65,6 +65,31 @@ impl TxCtx<'_, '_> {
         (data, len)
     }
 
+    /// Decode `(data_ptr, len)` for a per-access `ArrayMode::Ref` read.
+    /// Non-`Ref` arrays (e.g. `Mixed` or `Struct`) branch to `slow`.
+    pub(super) fn ref_read_data(
+        &mut self,
+        arr: u32,
+        slow: cranelift_codegen::ir::Block,
+    ) -> (cranelift_codegen::ir::Value, cranelift_codegen::ir::Value) {
+        let header = self.guard_array_header(arr, slow);
+        let actual_mode = self.array_mode(header);
+        let matches = self.builder.ins().icmp_imm_u(
+            IntCC::Equal,
+            actual_mode,
+            self.layout.arr_mode_ref as i64,
+        );
+        self.continue_if(matches, slow);
+
+        let size = self.array_payload_size(header);
+        let len = self.builder.ins().ushr_imm_u(size, 3);
+        let data = self
+            .builder
+            .ins()
+            .iadd_imm_s(header, self.layout.arr_data_offset);
+        (data, len)
+    }
+
     fn guard_array_header(
         &mut self, arr: u32, slow: cranelift_codegen::ir::Block,
     ) -> cranelift_codegen::ir::Value {

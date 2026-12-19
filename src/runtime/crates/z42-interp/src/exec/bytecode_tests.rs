@@ -716,13 +716,62 @@ fn call_appends_slot_table_records_only_eligible_two_arg_sites() {
     let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
     let prog = Program::prepare(&ir, &tails).expect("valid flat program");
 
-    assert_eq!(prog.call_appends.len(), 4);
-    assert_eq!((prog.call_appends[0].recv, prog.call_appends[0].val), (0, 1));
-    assert_eq!(prog.call_appends[0].mono.load(Ordering::Relaxed), 0);
-    assert!(prog.call_appends[0].ready_ptr.load(Ordering::Relaxed).is_null());
+    assert_eq!(prog.call_fasts.len(), 4);
+    assert_eq!((prog.call_fasts[0].recv, prog.call_fasts[0].arg1), (0, 1));
+    assert_eq!(prog.call_fasts[0].mono.load(Ordering::Relaxed), MONO_EMPTY);
+    assert_eq!(prog.call_fasts[0].kind.load(Ordering::Relaxed), CALL_FAST_NONE);
+    assert!(prog.call_fasts[0].ready_ptr.load(Ordering::Relaxed).is_null());
     for i in 1..4 {
-        assert_eq!(prog.call_appends[i].recv, CALL_APPEND_INELIGIBLE);
-        assert_eq!(prog.call_appends[i].mono.load(Ordering::Relaxed), 0);
+        assert_eq!(prog.call_fasts[i].recv, CALL_FAST_INELIGIBLE);
+        assert_eq!(prog.call_fasts[i].mono.load(Ordering::Relaxed), MONO_EMPTY);
     }
+}
+
+#[test]
+fn convert_lowers_to_convert_prim_for_numeric_targets() {
+    let insns = [
+        IrInsn::Convert {
+            dst: 1,
+            src: 0,
+            to_tag: type_tag::I32,
+        },
+        IrInsn::Convert {
+            dst: 2,
+            src: 0,
+            to_tag: type_tag::F64,
+        },
+        IrInsn::Convert {
+            dst: 3,
+            src: 0,
+            to_tag: type_tag::STR,
+        },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 3,
+        terminator: IrTerm::RetVal { reg: 1 },
+    }];
+    let types = [IrType::Unknown, IrType::I32, IrType::F64, IrType::Str];
+    let ir = make_ir(&blocks, &insns, &types, 4, 1);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    assert!(matches!(
+        prog.code[0],
+        BcOp::ConvertPrim {
+            to_tag: type_tag::I32,
+            dst: 1,
+            src: 0
+        }
+    ));
+    assert!(matches!(
+        prog.code[1],
+        BcOp::ConvertPrim {
+            to_tag: type_tag::F64,
+            dst: 2,
+            src: 0
+        }
+    ));
+    assert!(matches!(prog.code[2], BcOp::ExecIr { .. }));
 }
 

@@ -15,7 +15,6 @@ pub struct ThreadExecState {
     active_async_parents: Mutex<Vec<(Option<ObjRef>, usize)>>,
     /// Owner-thread only; other threads read only after the owner is parked.
     call_stack: super::call::frame_stack::FrameStack,
-    reg_pool: super::call::reg_pool::RegPool,
     /// Installed at the bottom push and restored after the last pop.
     engine_guards: super::call::engine_guards::EngineGuards,
     /// LIFO frame-scoped payloads, scanned under each arena lock during a pause.
@@ -53,6 +52,10 @@ pub struct ThreadExecState {
     ambient_deadline_ns: AtomicI64,
     /// Active `CancelNodeId` (`0` = none) when `Cancellation` is used outside a scheduled `Task`.
     ambient_cancel_node: AtomicU64,
+    /// Owner-thread batched `TaskRuntime` ID cache (`[sched_id_next, sched_id_end)`).
+    sched_id_rt_uid: AtomicU64,
+    sched_id_next: AtomicU64,
+    sched_id_end: AtomicU64,
     /// Synchronous cancellation callbacks triggered by this thread, drained locally before Cancel() returns.
     sync_fired_callbacks: Mutex<VecDeque<i64>>,
     /// Active module override when invoking on a bare `VmContext::new()` with no entry module.
@@ -98,35 +101,12 @@ impl ThreadExecState {
         self.jit_head.stack_limit.store(usize::MAX, Ordering::Relaxed);
     }
 
-    /// Take a register file of the requested length, initialized to `Null`.
-    /// Call only from the thread driving this execution context.
-    #[inline]
-    pub fn take_registers(&self, len: usize) -> Vec<Value> {
-        self.reg_pool.take(len)
-    }
-
-    /// Owner-only preparation. The frame remains unpublished until all slots are valid.
-    #[inline(always)]
-    pub(crate) fn prepare_registers(
-        &self, len: usize, args: super::args::CallArgs<'_>,
-    ) -> anyhow::Result<Vec<Value>> {
-        self.reg_pool.prepare(len, args)
-    }
-
-    /// Recycle a register file on the thread driving this execution context
-    /// after its frame has been removed from the GC root stack.
-    #[inline(always)]
-    pub fn recycle_registers(&self, regs: Vec<Value>) {
-        self.reg_pool.give(regs)
-    }
-
     pub(crate) fn new(cctors: &Arc<crate::metadata::statics::CctorRegistry>, engines: &super::engine::EngineRegistry) -> Self {
         Self {
             pending_exception: Mutex::new(None),
             async_cont: Mutex::new(None),
             active_async_parents: Mutex::new(Vec::new()),
             call_stack: Default::default(),
-            reg_pool: Default::default(),
             engine_guards: Default::default(),
             stack_arena: Arc::new(Mutex::new(Default::default())),
             struct_arena: Arc::new(Mutex::new(Default::default())),
@@ -149,10 +129,36 @@ impl ThreadExecState {
             ambient_task_locals: Mutex::new(Value::Null),
             ambient_deadline_ns: AtomicI64::new(0),
             ambient_cancel_node: AtomicU64::new(0),
+            sched_id_rt_uid: AtomicU64::new(0),
+            sched_id_next: AtomicU64::new(0),
+            sched_id_end: AtomicU64::new(0),
             sync_fired_callbacks: Mutex::new(VecDeque::new()),
             active_module_override: std::sync::atomic::AtomicPtr::new(core::ptr::null_mut()),
             jit_head: JitHead::new(cctors, engines),
         }
+    }
+
+    /// Pop one scheduler ID from this thread's 64-ID local batch for `rt_uid`.
+    /// Owner-thread only; uses `Relaxed` loads/stores to keep `ThreadExecState: Sync`.
+    #[inline]
+    pub(crate) fn take_batched_sched_id(
+        &self,
+        rt_uid: u64,
+        alloc_batch: impl FnOnce(u64) -> u64,
+    ) -> u64 {
+        const BATCH: u64 = 64;
+        if self.sched_id_rt_uid.load(Ordering::Relaxed) == rt_uid {
+            let cur = self.sched_id_next.load(Ordering::Relaxed);
+            if cur < self.sched_id_end.load(Ordering::Relaxed) {
+                self.sched_id_next.store(cur + 1, Ordering::Relaxed);
+                return cur;
+            }
+        }
+        let base = alloc_batch(BATCH);
+        self.sched_id_rt_uid.store(rt_uid, Ordering::Relaxed);
+        self.sched_id_next.store(base + 1, Ordering::Relaxed);
+        self.sched_id_end.store(base + BATCH, Ordering::Relaxed);
+        base
     }
 
     #[inline]
@@ -567,7 +573,7 @@ impl ThreadExecState {
 }
 
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "thread_state_tests.rs"]
 mod tests;
 

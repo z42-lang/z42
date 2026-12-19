@@ -41,7 +41,10 @@ use types::{
     TASK_RUNNING, WAIT_CANCELED, WAIT_READY, WAIT_TIMEOUT,
 };
 
+static NEXT_RUNTIME_UID: AtomicU64 = AtomicU64::new(1);
+
 pub(crate) struct TaskRuntime {
+    runtime_uid: u64,
     next_id: AtomicU64,
     next_local_key: AtomicI64,
     tasks: task::TaskRegistry,
@@ -97,6 +100,7 @@ impl TaskRuntime {
     pub(crate) fn new() -> Self {
         let timers = Arc::new(TimerDriver::new());
         Self {
+            runtime_uid: NEXT_RUNTIME_UID.fetch_add(1, Ordering::Relaxed),
             next_id: AtomicU64::new(1),
             next_local_key: AtomicI64::new(1),
             tasks: task::TaskRegistry::new(),
@@ -113,15 +117,17 @@ impl TaskRuntime {
         }
     }
 
-    /// Bind this scheduler to its owning `VmCore` and configure M:N worker concurrency.
+    /// Bind this scheduler to its owning `VmCore` and configure M:N and blocking pool limits.
     pub(crate) fn bind_vm(
         self: &Arc<Self>,
         core: Weak<crate::vm::VmCore>,
         target_concurrency: usize,
+        blocking_max_threads: usize,
     ) {
         self.ready.bind_vm_core(core.clone());
         self.worker_pool
             .bind_vm(core, Arc::downgrade(self), target_concurrency);
+        self.blocking_pool.set_max_workers(blocking_max_threads);
         #[cfg(not(target_arch = "wasm32"))]
         if target_concurrency >= 2 {
             self.ready.init_worker_deques(target_concurrency.min(256));
@@ -130,6 +136,11 @@ impl TaskRuntime {
 
     pub(crate) fn blocking_pool(&self) -> &Arc<blocking_pool::BlockingPool> {
         &self.blocking_pool
+    }
+
+    #[inline]
+    pub(super) fn total_attached_workers(&self) -> usize {
+        self.worker_pool.attached_workers() + self.blocking_pool.attached_workers()
     }
 
     pub(crate) fn should_yield(&self, exec: &crate::exec::ThreadExecState) -> bool {
@@ -188,12 +199,13 @@ impl TaskRuntime {
         }
     }
 
-    /// Wake warm-parked pool workers when a non-worker VmContext detaches so the last
-    /// user context drop releases VmCore immediately without waiting for the 5ms grace timer.
+    /// Wake warm-parked async and blocking workers when a non-worker VmContext detaches so the
+    /// last user context drop releases VmCore immediately without waiting for grace timers.
     pub(crate) fn on_user_context_detached(&self, core: &crate::vm::VmCore) {
-        let attached = self.worker_pool.attached_workers();
+        let attached = self.total_attached_workers();
         if attached > 0 && core.threads().registered_context_count() <= attached {
             self.ready.notify_all_workers();
+            self.blocking_pool.notify_all_workers();
         }
     }
 
@@ -229,9 +241,21 @@ impl TaskRuntime {
         &self.cancellation
     }
 
+    #[cfg(test)]
     pub(crate) fn new_cancel_node(&self, parent_id: u64) -> u64 {
         let id = self.alloc_id();
         // Publish the node before its incoming edge: a concurrent parent may follow it.
+        self.cancellation.insert(id, parent_id);
+        self.link_cancel_child(parent_id, id);
+        id
+    }
+
+    pub(crate) fn new_cancel_node_for(
+        &self,
+        exec: &crate::exec::ThreadExecState,
+        parent_id: u64,
+    ) -> u64 {
+        let id = self.alloc_id_for(exec);
         self.cancellation.insert(id, parent_id);
         self.link_cancel_child(parent_id, id);
         id
@@ -323,6 +347,13 @@ impl TaskRuntime {
     }
 
     #[inline]
+    pub(crate) fn alloc_id_for(&self, exec: &crate::exec::ThreadExecState) -> u64 {
+        exec.take_batched_sched_id(self.runtime_uid, |batch| {
+            self.next_id.fetch_add(batch, Ordering::Relaxed)
+        })
+    }
+
+    #[inline]
     pub(crate) fn alloc_local_key(&self) -> i64 {
         self.next_local_key.fetch_add(1, Ordering::Relaxed)
     }
@@ -375,7 +406,7 @@ impl TaskRuntime {
             }
         };
 
-        let task_id = self.alloc_id();
+        let task_id = self.alloc_id_for(exec);
         write_task_field(heap, task_obj, "_id", &Value::I64(task_id as i64));
 
         let parent_cancel = if scope_id != 0 {
@@ -386,7 +417,7 @@ impl TaskRuntime {
         } else {
             self.current_cancel_node(exec)
         };
-        let cancel_node_id = self.new_cancel_node(parent_cancel);
+        let cancel_node_id = self.new_cancel_node_for(exec, parent_cancel);
         let cancel_requested = self.cancellation.is_canceled(cancel_node_id);
         let deadline_ns = if detached {
             0
@@ -395,7 +426,7 @@ impl TaskRuntime {
         };
 
         if scope_id != 0 {
-            if !self.scopes.attach_child(scope_id, task_id) {
+            if !self.scopes.attach_child(scope_id) {
                 self.cancellation.release_owner(cancel_node_id);
                 if let Some(h) = args_root {
                     heap.unpin_root(h);
@@ -489,7 +520,7 @@ impl TaskRuntime {
                 "__task_run_blocking: expected Task object".to_string(),
             ));
         };
-        let task_id = self.alloc_id();
+        let task_id = self.alloc_id_for(exec);
         write_task_field(heap, task_obj, "_id", &Value::I64(task_id as i64));
 
         let locals = self.get_current_locals(exec, heap);
@@ -499,7 +530,7 @@ impl TaskRuntime {
 
         let parent_cancel = self.current_cancel_node(exec);
         let cancel_node_id = if parent_cancel != 0 {
-            self.new_cancel_node(parent_cancel)
+            self.new_cancel_node_for(exec, parent_cancel)
         } else {
             0
         };
@@ -697,6 +728,6 @@ pub(crate) fn drive_root_continuation(ctx: &VmContext, module: &Module) -> Resul
         .drive_root_continuation(ctx, module)
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "task_sched_tests.rs"]
 mod task_sched_tests;

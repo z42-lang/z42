@@ -139,7 +139,7 @@ mod side_tables {
     //! A block has no finalizer slot or soft-ref counter (12 bytes on every object and array for
     //! capabilities almost none use). Instead:
     //!
-    //! - **finalizers** live in `RcHeapInner::obj_finalizers`, keyed by block-header address;
+    //! - **finalizers** live in `Heap::obj_finalizers` (`FinalizerTable`), keyed by block-header address;
     //! - **soft references** are registry entries keyed the same way (`soft_registry`);
     //! - both flag the block with `SIDE_BIT`, and so does the remembered set with
     //!   `REMEMBERED_BIT`. Tombstoning a flagged block records its address in the region's
@@ -216,12 +216,12 @@ mod side_tables {
         /// Register `fin` for the object / array block `b` (replacing any previous one).
         pub(in super::super::super) fn set_block_finalizer(&self, b: VarGcRef, fin: FinalizerFn) {
             b.set_side();
-            self.inner.lock().obj_finalizers.insert(b.addr(), fin);
+            self.obj_finalizers.insert(b.addr(), fin);
         }
 
         /// Remove and return `b`'s finalizer.
         pub(in super::super::super) fn take_block_finalizer(&self, b: VarGcRef) -> Option<FinalizerFn> {
-            self.inner.lock().obj_finalizers.remove(&b.addr())
+            self.obj_finalizers.remove(b.addr())
         }
 
         /// Drain the region's flagged-dead list: fire the finalizers of the objects and arrays that
@@ -231,20 +231,20 @@ mod side_tables {
         pub(crate) fn process_flagged_dead(&self) {
             let dead = self.region_var.lock().take_flagged_dead();
             if dead.is_empty() {
-                #[cfg(all(test, z42_test_facade))]
+                #[cfg(test)]
                 super::super::tests::remembered::empty_drain();
                 return;
             }
-            let fins: Vec<FinalizerFn> = {
+            if self.has_soft_refs.load(std::sync::atomic::Ordering::Acquire) {
                 let mut inner = self.inner.lock();
                 for &addr in &dead {
                     inner.soft_registry.remove_all(addr);
                 }
-                if inner.obj_finalizers.is_empty() {
-                    Vec::new()
-                } else {
-                    dead.iter().filter_map(|a| inner.obj_finalizers.remove(a)).collect()
-                }
+            }
+            let fins: Vec<FinalizerFn> = if self.obj_finalizers.is_empty() {
+                Vec::new()
+            } else {
+                dead.iter().filter_map(|&a| self.obj_finalizers.remove(a)).collect()
             };
             self.forget_remembered(&dead);
             // Fired outside every lock: a finalizer is arbitrary host code.
@@ -257,8 +257,7 @@ mod side_tables {
         /// `HeapStats::finalizers_pending`. A block an incremental sweep has already judged dead is not
         /// counted (`admit_resurrected` would refuse it).
         pub(in super::super::super) fn count_object_finalizers(&self) -> u64 {
-            let keys: std::collections::HashSet<usize> =
-                self.inner.lock().obj_finalizers.keys().copied().collect();
+            let keys = self.obj_finalizers.snapshot_keys();
             if keys.is_empty() {
                 return 0;
             }

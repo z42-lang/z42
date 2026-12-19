@@ -330,6 +330,6 @@ fn box_struct(ctx: &VmContext, elem: ElemType, bytes: &[u8], refs: &[Value]) -> 
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "array_bulk_tests.rs"]
 mod array_bulk_tests;

@@ -21,6 +21,7 @@ use core::ffi::{c_char, c_void};
 pub mod append;
 pub mod component;
 pub mod host;
+pub mod index_get;
 pub mod ir;
 pub mod layout;
 pub mod module;

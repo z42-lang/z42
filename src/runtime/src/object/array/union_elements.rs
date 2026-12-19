@@ -1,11 +1,45 @@
 //! Whole-value access to inline union array elements.
-use crate::object::{ArrayObject, Cells, StructTypeLayout, Value};
+use crate::object::{ArrayMode, ArrayObject, Cells, ElemType, StructTypeLayout, Value};
 use crate::object::value::union_blob;
 use anyhow::{ensure, Result};
 
 impl ArrayObject {
     pub(crate) fn inline_union_layout(&self) -> Option<&StructTypeLayout> {
         self.struct_layout_ref().filter(|layout| layout.union_layout.is_some())
+    }
+
+    /// Copy an erased ring buffer into fresh inline storage. None denotes a
+    /// mismatched box, while Value::Null preserves the heap's allocation failure.
+    pub(crate) fn alloc_union_snapshot(
+        &self, heap: &crate::gc::Heap, elem: ElemType, layout: std::sync::Arc<StructTypeLayout>,
+        start: usize, count: usize,
+    ) -> Result<Option<Value>> {
+        ensure!(start <= self.len() && count <= self.len(), "invalid union snapshot range");
+        ensure!(layout.union_layout.is_some() && layout.size > 0, "invalid union snapshot layout");
+        let first = count.min(self.len() - start);
+        let desc = elem.array_desc(ArrayMode::Struct, 0);
+        let mut status = Ok(true);
+        let result = heap.alloc_array_with(desc, count, Some(layout.clone()), &mut |dst| {
+            // SAFETY: alloc_array_with owns this zeroed, unpublished block until
+            // the initializer returns. No destination reader or old reference
+            // exists yet. Only the source needs whole-value synchronization.
+            let bytes = unsafe { std::slice::from_raw_parts_mut(dst.elems_ptr(), dst.elem_storage_bytes()) };
+            for (i, slot) in bytes.chunks_exact_mut(layout.size).enumerate() {
+                let value = self.get_boxed(if i < first { start + i } else { i - first });
+                let boxed = match value {
+                    Value::Null => continue,
+                    Value::BoxedStruct(b) if *b.type_desc().name == *elem
+                        && b.type_desc().struct_layout_ref().is_some_and(|sl|
+                            std::ptr::eq(sl, layout.as_ref()) || sl == layout.as_ref()) => b,
+                    _ => { status = Ok(false); break; }
+                };
+                if let Err(error) = union_blob::read(&boxed.borrow().cells(), 0, slot) {
+                    status = Err(error);
+                    break;
+                }
+            }
+        });
+        Ok(status?.then_some(result))
     }
 
     pub(crate) fn read_inline_union(&self, index: usize, bytes: &mut [u8], refs: &mut [Value]) -> Result<()> {
@@ -82,6 +116,6 @@ impl ArrayObject {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "union_elements_tests.rs"]
 mod tests;

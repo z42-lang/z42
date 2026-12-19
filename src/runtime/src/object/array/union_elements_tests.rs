@@ -91,3 +91,22 @@ fn inline_union_reference_slot_accepts_i64_values() {
     .expect("Value::I64 must encode into an inline union reference slot");
     assert_eq!(encoded.len(), 16);
 }
+
+#[test]
+fn boxed_union_snapshot_skips_null_and_rejects_a_wrong_value_after_wrap() {
+    use crate::gc::{GcConfig, Heap};
+    let heap = Heap::new(GcConfig::default());
+    let plan = crate::zpkg::ir::UnionLayoutDesc {
+        nodes: Box::new([crate::zpkg::ir::UnionLayoutNode {
+            size: 3, align: 1, tag_bytes: 1, reference_count: 0,
+            cases: vec![Box::new([]) as Box<[crate::zpkg::ir::UnionLayoutEntry]>].into_boxed_slice(),
+        }]),
+    };
+    let layout = Arc::new(StructTypeLayout { size: 3, union_layout: Some(Arc::new(plan)), ..Default::default() });
+    let source = ArrayObject::leaked(vec![Value::I64(17), Value::Null]);
+    let elem = ElemType::intern("$union.Example");
+    let snapshot = |count| source.borrow().alloc_union_snapshot(&heap, elem, layout.clone(), 1, count).unwrap();
+    let Some(Value::Array(array)) = snapshot(1) else { panic!("missing snapshot") };
+    assert_eq!(array.borrow().struct_elem(0).unwrap().0, [0, 0, 0]);
+    assert!(snapshot(2).is_none());
+}

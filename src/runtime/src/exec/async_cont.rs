@@ -460,6 +460,6 @@ pub(crate) fn deliver_sync_await_result(
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "async_cont_tests.rs"]
 mod async_cont_tests;

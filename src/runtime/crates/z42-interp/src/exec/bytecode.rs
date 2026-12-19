@@ -14,7 +14,8 @@
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicU8, Ordering};
 
-use z42_abi::append::GuardedAppend;
+use z42_abi::append::{GuardedAppend, MONO_EMPTY};
+use z42_abi::index_get::GuardedIndexGet;
 use z42_abi::ir::{
     IrAuxSite, IrBlock, IrFunction, IrInsn, IrStrIntrinsic, IrTerm, IrType, IR_METHOD_FLAG_SRET,
 };
@@ -25,7 +26,8 @@ use z42_abi::scalar::{
     PIC_OP_REVERSE_SUB, VCALL_LEAF_PIC_EMPTY, VCALL_LEAF_PIC_SLOTS,
 };
 use z42_abi::types::{
-    value_tag, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind, AbiValue, ModuleHandle, ThreadHandle,
+    type_tag, value_tag, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind, AbiValue, ModuleHandle,
+    ThreadHandle,
 };
 
 use crate::fusion::SuperInsn;
@@ -332,6 +334,13 @@ pub(crate) enum BcOp {
         dst: u16,
         src: u16,
     },
+    /// Primitive numeric conversion fast path (`I64` -> integer narrowing/pass-through,
+    /// `F64` -> `F32`/`F64`); any other source tag or target falls back to `exec_ir_cold`.
+    ConvertPrim {
+        to_tag: u8,
+        dst: u16,
+        src: u16,
+    },
     ArrayGetI32 {
         dst: u16,
         arr: u16,
@@ -438,44 +447,62 @@ impl VCallLeafPic {
     }
 }
 
-pub(crate) const CALL_APPEND_INELIGIBLE: u16 = u16::MAX;
+pub(crate) const CALL_FAST_INELIGIBLE: u16 = u16::MAX;
+pub(crate) const CALL_FAST_NONE: u8 = 0;
+pub(crate) const CALL_FAST_APPEND: u8 = 1;
+pub(crate) const CALL_FAST_INDEX_GET: u8 = 2;
 
-/// Per-call-site single-cache-line inline fast-path cache for 2-arg `GuardedAppend` calls
-/// (e.g. `List<T>.Add`). `mono` stays `0` until pure-interpreter `exec_call_bc` proves
-/// non-null barrier pointers + a monomorphic `GuardedAppend` hit, eliminating `PreparedPlan`,
-/// `IrFunction`, and `Box<GuardedAppend>` pointer chasing inside `BcOp::Call`.
-pub(crate) struct CallAppendSlot {
+/// Per-call-site single-cache-line inline fast-path cache for 2-arg `GuardedAppend`
+/// (e.g. `List<T>.Add`) and `GuardedIndexGet` (e.g. `List<T>.get_Item`) calls.
+/// `mono` stays `MONO_EMPTY` until pure-interpreter `exec_call_bc` proves non-null
+/// barrier pointers + a monomorphic hit, eliminating `PreparedPlan`, `IrFunction`,
+/// and `Box<...>` pointer chasing inside `BcOp::Call`.
+pub(crate) struct CallFastSlot {
     pub(crate) mono: AtomicU64,
     pub(crate) ready_ptr: AtomicPtr<AtomicU32>,
     pub(crate) epoch_ptr: AtomicPtr<AtomicU32>,
     pub(crate) amb_ptr: AtomicPtr<AtomicBool>,
+    pub(crate) kind: AtomicU8,
     pub(crate) recv: u16,
-    pub(crate) val: u16,
+    pub(crate) arg1: u16,
 }
 
 #[inline(never)]
-unsafe fn try_call_append_fast(
+unsafe fn try_call_fast(
     layout: &z42_abi::layout::VmLayout,
-    af: &CallAppendSlot,
+    cf: &CallFastSlot,
     mono: u64,
     regs: *mut AbiValue,
     dst: u16,
 ) -> bool {
-    let ready = unsafe { (*af.ready_ptr.load(Ordering::Relaxed)).load(Ordering::Relaxed) };
-    let epoch = unsafe { (*af.epoch_ptr.load(Ordering::Relaxed)).load(Ordering::Relaxed) };
+    let ready = unsafe { (*cf.ready_ptr.load(Ordering::Relaxed)).load(Ordering::Relaxed) };
+    let epoch = unsafe { (*cf.epoch_ptr.load(Ordering::Relaxed)).load(Ordering::Relaxed) };
     if ready == 0
         || ready != epoch
-        || unsafe { (*af.amb_ptr.load(Ordering::Relaxed)).load(Ordering::Relaxed) }
+        || unsafe { (*cf.amb_ptr.load(Ordering::Relaxed)).load(Ordering::Relaxed) }
     {
         return false;
     }
-    let obj = unsafe { *regs.add(usize::from(af.recv)) };
-    let item = unsafe { *regs.add(usize::from(af.val)) };
-    if unsafe { GuardedAppend::try_append_mono(layout, mono, obj, item) } {
-        unsafe {
-            fast_mem::write_reg_raw(regs, dst, value_tag::NULL, 0);
+    let obj = unsafe { *regs.add(usize::from(cf.recv)) };
+    let arg1 = unsafe { *regs.add(usize::from(cf.arg1)) };
+    match cf.kind.load(Ordering::Relaxed) {
+        CALL_FAST_APPEND => {
+            if unsafe { GuardedAppend::try_append_mono(layout, mono, obj, arg1) } {
+                unsafe {
+                    fast_mem::write_reg_raw(regs, dst, value_tag::NULL, 0);
+                }
+                return true;
+            }
         }
-        return true;
+        CALL_FAST_INDEX_GET => {
+            if let Some(val) = unsafe { GuardedIndexGet::try_get_mono(layout, mono, obj, arg1) } {
+                unsafe {
+                    fast_mem::write_reg_raw(regs, dst, val.tag, val.payload);
+                }
+                return true;
+            }
+        }
+        _ => {}
     }
     false
 }
@@ -492,8 +519,8 @@ pub(crate) struct Program {
     pub(crate) call_plans: Box<[AtomicPtr<PreparedPlan>]>,
     /// Per-`IrVCallSite` 4-slot 64-bit lock-free `ScalarIntLeaf` PIC (empty when no `VCall`s).
     pub(crate) vcall_leaf_pics: Box<[VCallLeafPic]>,
-    /// Per-call-site inline `GuardedAppend` slot (parallel to `call_plans`).
-    pub(crate) call_appends: Box<[CallAppendSlot]>,
+    /// Per-call-site inline `GuardedAppend` / `GuardedIndexGet` slot (parallel to `call_plans`).
+    pub(crate) call_fasts: Box<[CallFastSlot]>,
     /// Minimum register file length guaranteed to cover every operand in `code`.
     pub(crate) min_regs: u16,
 }
@@ -1439,10 +1466,10 @@ impl Program {
                 VCallLeafPic::new(arg)
             })
             .collect();
-        let call_appends: Box<[CallAppendSlot]> = call_sites
+        let call_fasts: Box<[CallFastSlot]> = call_sites
             .iter()
             .map(|cs| {
-                let (recv, val) = if cs.has_forwarded_mta == 0
+                let (recv, arg1) = if cs.has_forwarded_mta == 0
                     && cs.mta.len == 0
                     && cs.str_intrinsic == IrStrIntrinsic::None
                     && cs.direct_reader.entry.is_null()
@@ -1454,23 +1481,24 @@ impl Program {
                     let r1 = args[1];
                     if r0 < ir.max_reg
                         && r1 < ir.max_reg
-                        && r0 < u32::from(CALL_APPEND_INELIGIBLE)
-                        && r1 < u32::from(CALL_APPEND_INELIGIBLE)
+                        && r0 < u32::from(CALL_FAST_INELIGIBLE)
+                        && r1 < u32::from(CALL_FAST_INELIGIBLE)
                     {
                         (r0 as u16, r1 as u16)
                     } else {
-                        (CALL_APPEND_INELIGIBLE, CALL_APPEND_INELIGIBLE)
+                        (CALL_FAST_INELIGIBLE, CALL_FAST_INELIGIBLE)
                     }
                 } else {
-                    (CALL_APPEND_INELIGIBLE, CALL_APPEND_INELIGIBLE)
+                    (CALL_FAST_INELIGIBLE, CALL_FAST_INELIGIBLE)
                 };
-                CallAppendSlot {
-                    mono: AtomicU64::new(0),
+                CallFastSlot {
+                    mono: AtomicU64::new(MONO_EMPTY),
                     ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
                     epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
                     amb_ptr: AtomicPtr::new(core::ptr::null_mut()),
+                    kind: AtomicU8::new(CALL_FAST_NONE),
                     recv,
-                    val,
+                    arg1,
                 }
             })
             .collect::<Vec<_>>()
@@ -1482,7 +1510,7 @@ impl Program {
             locs: locs.into_boxed_slice(),
             call_plans,
             vcall_leaf_pics,
-            call_appends,
+            call_fasts,
             min_regs: ir.max_reg as u16,
         }))
     }
@@ -1806,6 +1834,27 @@ fn lower_body_insn(
                     a: a as u16,
                     b: b as u16,
                 }
+            }
+        }
+        Convert { dst, src, to_tag }
+            if matches!(
+                to_tag,
+                type_tag::I8
+                    | type_tag::I16
+                    | type_tag::I32
+                    | type_tag::I64
+                    | type_tag::U8
+                    | type_tag::U16
+                    | type_tag::U32
+                    | type_tag::U64
+                    | type_tag::F32
+                    | type_tag::F64
+            ) =>
+        {
+            BcOp::ConvertPrim {
+                to_tag,
+                dst: dst as u16,
+                src: src as u16,
             }
         }
 
@@ -2692,6 +2741,39 @@ impl Program {
                     }
                 }
 
+                BcOp::ConvertPrim { to_tag, dst, src } => {
+                    let stag = unsafe { reg_tag(regs, src) };
+                    let spayload = unsafe { reg_payload(regs, src) };
+                    if stag == value_tag::I64 {
+                        let x = spayload as i64;
+                        let out = match to_tag {
+                            type_tag::I32 => i64::from(x as i32),
+                            type_tag::I64 | type_tag::U64 => x,
+                            type_tag::I8 => i64::from(x as i8),
+                            type_tag::I16 => i64::from(x as i16),
+                            type_tag::U8 => i64::from(x as u8),
+                            type_tag::U16 => i64::from(x as u16),
+                            type_tag::U32 => i64::from(x as u32),
+                            _ => {
+                                let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                                cold_step!(self.exec_ir_cold(&env, pc_idx));
+                            }
+                        };
+                        unsafe { write_reg_i64(regs, dst, out) };
+                        pc = unsafe { pc.add(1) };
+                        continue;
+                    }
+                    if stag == value_tag::F64
+                        && (to_tag == type_tag::F64 || to_tag == type_tag::F32)
+                    {
+                        unsafe { write_reg_f64_bits(regs, dst, spayload) };
+                        pc = unsafe { pc.add(1) };
+                        continue;
+                    }
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.exec_ir_cold(&env, pc_idx));
+                }
+
                 BcOp::ArrayGetI32 { dst, arr, idx } => {
                     if unsafe { fast_mem::try_array_get_i32_reg(layout, regs, dst, arr, idx) } {
                         pc = unsafe { pc.add(1) };
@@ -2809,11 +2891,11 @@ impl Program {
                     block,
                     ii,
                 } => {
-                    if let Some(af) = self.call_appends.get(usize::from(site)) {
-                        let mono = af.mono.load(Ordering::Acquire);
-                        if mono != 0
+                    if let Some(cf) = self.call_fasts.get(usize::from(site)) {
+                        let mono = cf.mono.load(Ordering::Acquire);
+                        if mono != MONO_EMPTY
                             && !env.has_opt_engine
-                            && unsafe { try_call_append_fast(layout, af, mono, regs, dst) }
+                            && unsafe { try_call_fast(layout, cf, mono, regs, dst) }
                         {
                             sp_rem -= 1;
                             if sp_rem == 0 {
@@ -2923,7 +3005,7 @@ impl Program {
 
         // Zero-frame inline call fast path: avoids `safepoint_slot` flush/reload atomics,
         // `BoundMtaGuard` setup, and 16-arg `exec_call` dispatch on leaf `ScalarReturn`,
-        // `GuardedAppend`, `str_intrinsic`, and `direct_reader` hits.
+        // `GuardedAppend`, `GuardedIndexGet`, `str_intrinsic`, and `direct_reader` hits.
         if cs.has_forwarded_mta == 0 && cs.mta.len == 0 {
             let frame = unsafe { &mut *env.frame };
             let regs_slice = frame.regs();
@@ -3054,39 +3136,41 @@ impl Program {
                         }
                         if let Some(append_site) = target_plan.append.as_deref() {
                             if unsafe { append_site.try_append(layout, regs_slice, args_slice) } {
-                                if let Some(af) = self.call_appends.get(usize::from(site)) {
-                                    if af.recv != CALL_APPEND_INELIGIBLE
-                                        && af.mono.load(Ordering::Relaxed) == 0
+                                if let Some(cf) = self.call_fasts.get(usize::from(site)) {
+                                    if cf.recv != CALL_FAST_INELIGIBLE
+                                        && cf.mono.load(Ordering::Relaxed) == MONO_EMPTY
                                     {
                                         let mono = append_site.fast_mono_word();
                                         let target_ir = unsafe { &*target_plan.ir };
                                         if mono != 0
+                                            && mono != MONO_EMPTY
                                             && !target_ir.call_init_ready_ptr.is_null()
                                             && !target_ir.barrier_epoch_ptr.is_null()
                                             && !target_ir.symbol_ambiguity_ptr.is_null()
                                         {
-                                            af.ready_ptr.store(
+                                            cf.ready_ptr.store(
                                                 target_ir
                                                     .call_init_ready_ptr
                                                     .cast::<AtomicU32>()
                                                     .cast_mut(),
                                                 Ordering::Relaxed,
                                             );
-                                            af.epoch_ptr.store(
+                                            cf.epoch_ptr.store(
                                                 target_ir
                                                     .barrier_epoch_ptr
                                                     .cast::<AtomicU32>()
                                                     .cast_mut(),
                                                 Ordering::Relaxed,
                                             );
-                                            af.amb_ptr.store(
+                                            cf.amb_ptr.store(
                                                 target_ir
                                                     .symbol_ambiguity_ptr
                                                     .cast::<AtomicBool>()
                                                     .cast_mut(),
                                                 Ordering::Relaxed,
                                             );
-                                            af.mono.store(mono, Ordering::Release);
+                                            cf.kind.store(CALL_FAST_APPEND, Ordering::Relaxed);
+                                            cf.mono.store(mono, Ordering::Release);
                                         }
                                     }
                                 }
@@ -3096,6 +3180,65 @@ impl Program {
                                         dst,
                                         value_tag::NULL,
                                         0,
+                                    );
+                                }
+                                sp_rem -= 1;
+                                let next_sp = if sp_rem == 0 {
+                                    unsafe { refill_or_poll_safepoint(env, sp_init) }
+                                } else {
+                                    pack_sp(sp_rem, sp_init)
+                                };
+                                return (pc_idx + 1, next_sp);
+                            }
+                        }
+                        if let Some(index_get) = target_plan.index_get.as_deref() {
+                            if let Some(val) =
+                                unsafe { index_get.try_get(layout, regs_slice, args_slice) }
+                            {
+                                if let Some(cf) = self.call_fasts.get(usize::from(site)) {
+                                    if cf.recv != CALL_FAST_INELIGIBLE
+                                        && cf.mono.load(Ordering::Relaxed) == MONO_EMPTY
+                                    {
+                                        let mono = index_get.fast_mono_word();
+                                        let target_ir = unsafe { &*target_plan.ir };
+                                        if mono != 0
+                                            && mono != MONO_EMPTY
+                                            && !target_ir.call_init_ready_ptr.is_null()
+                                            && !target_ir.barrier_epoch_ptr.is_null()
+                                            && !target_ir.symbol_ambiguity_ptr.is_null()
+                                        {
+                                            cf.ready_ptr.store(
+                                                target_ir
+                                                    .call_init_ready_ptr
+                                                    .cast::<AtomicU32>()
+                                                    .cast_mut(),
+                                                Ordering::Relaxed,
+                                            );
+                                            cf.epoch_ptr.store(
+                                                target_ir
+                                                    .barrier_epoch_ptr
+                                                    .cast::<AtomicU32>()
+                                                    .cast_mut(),
+                                                Ordering::Relaxed,
+                                            );
+                                            cf.amb_ptr.store(
+                                                target_ir
+                                                    .symbol_ambiguity_ptr
+                                                    .cast::<AtomicBool>()
+                                                    .cast_mut(),
+                                                Ordering::Relaxed,
+                                            );
+                                            cf.kind.store(CALL_FAST_INDEX_GET, Ordering::Relaxed);
+                                            cf.mono.store(mono, Ordering::Release);
+                                        }
+                                    }
+                                }
+                                unsafe {
+                                    fast_mem::write_reg_raw(
+                                        frame.native.regs.ptr,
+                                        dst,
+                                        val.tag,
+                                        val.payload,
                                     );
                                 }
                                 sp_rem -= 1;

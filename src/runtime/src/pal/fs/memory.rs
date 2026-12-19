@@ -153,6 +153,6 @@ impl Vfs for MemoryFs {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "memory_tests.rs"]
 mod memory_tests;

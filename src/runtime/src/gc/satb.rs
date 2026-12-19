@@ -71,7 +71,7 @@ struct ThreadSatb {
     /// Recorded old values, not yet handed to the heap.
     buf: Vec<Value>,
     /// Test hook: record nothing (the negative control for the barrier's own tests).
-    #[cfg(all(test, z42_test_facade))]
+    #[cfg(test)]
     disabled: bool,
 }
 
@@ -81,7 +81,7 @@ thread_local! {
     static SATB: UnsafeCell<ThreadSatb> = const {
         UnsafeCell::new(ThreadSatb {
             heap: 0, bindings: Vec::new(), suspended: Vec::new(), seen_gen: 0, epoch: 0, buf: Vec::new(),
-            #[cfg(all(test, z42_test_facade))]
+            #[cfg(test)]
             disabled: false,
         })
     };
@@ -222,7 +222,7 @@ impl ThreadSatb {
     /// a slice of already decoded values. Resolve the binding once per slice.
     #[inline]
     fn recording_kind(&mut self) -> Option<MarkKind> {
-        #[cfg(all(test, z42_test_facade))]
+        #[cfg(test)]
         if self.disabled {
             return None;
         }
@@ -255,7 +255,7 @@ fn record_slow(old: &Value) {
 }
 
 /// Test hook: turn the barrier off on this thread (negative controls).
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 pub(crate) fn set_disabled_for_test(disabled: bool) {
     with_thread(|t| t.disabled = disabled);
 }

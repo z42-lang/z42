@@ -1,13 +1,11 @@
-//! Core-side frame, register pool, safepoint, exception, and debugger probe service table.
+//! Core-side frame activation, safepoint, exception, and debugger probe service table.
 
 use core::ffi::c_void;
 
 use crate::component::{ApiHeader, ComponentInterface, ComponentStatus, InterfaceId};
-use crate::types::{
-    AbiCallArgs, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle,
-};
+use crate::types::{AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
 
-/// Raw register buffer borrowed from a thread's `RegPool` (or engine-local pool).
+/// Raw register buffer view pinned by an engine activation frame.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct AbiRegBuffer {
@@ -24,21 +22,12 @@ impl AbiRegBuffer {
     };
 }
 
-/// Core-side frame activation, register pool, safepoint, exception, telemetry,
+/// Core-side frame activation, safepoint, exception, telemetry,
 /// and debugger probe primitives.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct FrameService {
     pub header: ApiHeader,
-    /// Acquire a register buffer of `min_len` slots initialized with `args` (rest `Null`).
-    pub prepare_regs: unsafe extern "C" fn(
-        thread: ThreadHandle,
-        min_len: usize,
-        args: *const AbiCallArgs,
-        out_buf: *mut AbiRegBuffer,
-    ) -> ComponentStatus,
-    /// Return a register buffer to the thread's pool after popping its frame.
-    pub recycle_regs: unsafe extern "C" fn(thread: ThreadHandle, buf: AbiRegBuffer),
     /// Enrol an active frame as GC root + stack-trace row.
     /// `regs_buf` must remain pinned at its address until the paired `pop_frame`.
     pub push_frame: unsafe extern "C" fn(
@@ -150,6 +139,6 @@ pub struct FrameService {
 }
 unsafe impl ComponentInterface for FrameService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.frame.v1");
-    const VERSION: u32 = 3;
+    const VERSION: u32 = 4;
 }
 

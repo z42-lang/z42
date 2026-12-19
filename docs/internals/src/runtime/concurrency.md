@@ -39,7 +39,7 @@ JIT 与解释器的挂起捕获支持无染色直接调用点（`Suspension::Dir
 
 运行时已具备跨线程共享堆与协作式停顿地基，异步机制直接建于其上：
 
-- **`VmCore` / `VmContext` 分离**：`Arc<VmCore>` 持有共享 `Heap`、身份表与静态字段；每条 OS 线程独占固定地址的 `VmContext`（`FrameStack`、`reg_pool`、帧局部 arena、TLAB 与 safepoint 计数器）。`Heap`、`VmCore`、`Value` 与对象句柄均满足 `Send + Sync`。
+- **`VmCore` / `VmContext` 分离**：`Arc<VmCore>` 持有共享 `Heap`、身份表与静态字段；每条 OS 线程独占固定地址的 `VmContext`（`FrameStack`、帧局部 arena、TLAB 与 safepoint 计数器）。`Heap`、`VmCore`、`Value` 与对象句柄均满足 `Send + Sync`。
 - **真线程与托管同步原语**：`Std.Threading.Thread` 映射 OS 线程；`Mutex<T>`、`RwLock<T>`、`Channel<T>`、`Timer` 全部用 `.z42` 实现，托管值存放在普通对象字段上由 GC 追踪，原生层仅提供不含 `Value` 的 `Monitor`（见[同步原语](sync-primitives.md)）。
 - **两段式阻塞 Builtin ABI**：`src/runtime/src/exec/call/builtin_abi/` 的 `Blocking::new(..).then(..)` 已将网络与同步 builtin 拆为「未 park 取句柄 → `Send + 'static` 无 GC 等待 → 恢复后物化托管结果」，可直接对接异步挂起与阻塞卸载池。
 - **Safepoint 停顿协议**：Interp 与 JIT 在函数入口、循环回边与调用返回处均已插桩节流计数器（见 [GC 子系统](gc.md)）。
@@ -78,14 +78,14 @@ sequenceDiagram
     Leaf->>Heap: 分配根 Cont_Leaf，向 Reactor 登记整数 WakerId
     Leaf-->>Mid: 返回 2
     Mid->>Heap: 分配 Cont_Mid（仅存存活寄存器 + resume_site），令 Cont_Leaf.next = Cont_Mid
-    Mid-->>Caller: 弹出 VmFrame、归还 reg_pool，返回 2
+    Mid-->>Caller: 弹出 VmFrame、回收帧寄存器缓冲，返回 2
     Caller->>Heap: 分配 Cont_Caller，令 Cont_Mid.next = Cont_Caller
     Caller-->>Caller: 弹出 VmFrame；载体线程栈深归零，切换执行下一就绪任务
 ```
 
 关键不变量：
 
-1. **`FrameStack` 免锁协议不变**：挂起展开完毕后，物理帧全部弹出、寄存器数组当场归还当前线程 `reg_pool`，`FrameStack` 始终留在载体线程本地且切换任务时深度为 0。
+1. **`FrameStack` 免锁协议不变**：挂起展开完毕后，物理帧全部弹出、帧寄存器缓冲在线程本地释放或复用，`FrameStack` 始终留在载体线程本地且切换任务时深度为 0。
 2. **原生层不持 GC 值**：`Continuation` 是 `VarRegion` 上的普通托管块，由既有分代 GC `MarkRing` 追踪；Reactor、定时堆保存纯整数 `(TaskId, generation)` / `WakerId`，`Monitor` 等待队列保存非托管唤醒器的弱引用。若后续对 `Continuation` 做线程本地池化，仅限回收 `age == 0` 且未进记忆集的年轻块。
 3. **局部循环恢复 `O(1)`**：链表方向为 `callee_cont.next = caller_cont`。内层循环反复挂起时，外层已捕获的 `Continuation` 静置堆上不重复退栈，仅在被调函数最终返回 `0` 或 `1` 时才顺 `next` 恢复外层帧。
 4. **存活位图由 VM/JIT 按 CFG 惰性派生**：挂起点存活寄存器位图**不写入 `.zbc`**，由 VM/JIT 在函数首次挂起或编译时从已解码的 IR 基本块 CFG 做反向活跃分析计算并缓存于 `Function`，保证单一真相源并避免位图与指令流漂移；泛型方法在恢复后消费方法级型参 `T` 时，`Continuation` 一并保存 `method_type_args`。
@@ -148,10 +148,10 @@ sequenceDiagram
 ### 调度器、PAL Reactor、反射与可观测性
 
 - **M:N 调度器、PAL Reactor 与阻塞池**：
-  - `WorkerPool` 维护工作线程和可窃取的双端队列。载体在量子边界批量发布本地就绪任务，跳过已结束的条目。
-  - 网络就绪由 PAL Reactor 驱动。定时器使用带索引的最小堆，按单调截止时间和登记序号排序，取消通过槽位和代数校验后移除。
-  - `BlockingPool`（上限由 `Z42_BLOCKING_MAX_THREADS` 控制）负责 `Task.RunBlocking`、文件流、DNS 与 TLS 阻塞卸载。
-  - `Monitor` 的持有者身份扩展为 `ExecOwner`（`OsThread | Task`），使 `Channel<T>`、`Semaphore` 与 `Selector` 在 OS 线程和异步任务间双向互通。
+  - `WorkerPool` 维护工作线程和缓存行对齐的无锁可窃取环形队列（`WorkerRing`），并在基础工作线程进入阻塞调用导致可用并发度不足时按需补齐弹性补偿线程。载体在量子边界批量发布本地就绪任务，跳过已结束的条目，并按批量与休眠线程数的较小值定向唤醒工作线程。
+  - 网络就绪由 PAL Reactor 驱动。定时器使用带索引的最小堆，按单调截止时间和登记序号排序，空堆时跳过单调时钟读取，取消通过槽位和代数校验后移除。
+  - `BlockingPool`（上限由 `Z42_BLOCKING_MAX_THREADS` 控制）负责 `Task.RunBlocking`、文件流、DNS 与 TLS 阻塞卸载，并在出队执行前快速跳过已取消或已超时的排队作业。
+  - `Monitor` 的持有者身份扩展为 `ExecOwner`（`OsThread | Task`），使 `Channel<T>`、`Semaphore` 与 `Selector` 在 OS 线程和异步任务间双向互通；释放锁或单次脉冲仅唤醒单一有效竞争者并自动跳过已取消等待槽，OS 线程退出时自动回收外部线程标签。
 - 宿主可用 `z42_host_poll(vm, budget)` 按预算驱动任务。
 - **可观测性**：`exception.rs` 的 `populate_stack_trace` 在活跃帧之后沿当前任务的 `Continuation.next` 链拼接完整异步栈，跨子任务重抛时追加分隔行与父任务栈；采样 Profiler 遍历 `Continuation` 链输出不断裂火焰图；`RuntimeCounters` 统计 `async_suspensions`、`tasks_spawned`、`work_steals` 与 `carrier_compensations`，`Z42_TASK_DUMP` 导出在途挂起任务。
 
@@ -188,13 +188,13 @@ sequenceDiagram
 
 只读查询在扫描前固定完成序号上限，逐项校验任务并选择上限内最早的候选。重复任务保留第一个位置，即使已找到最早序号，仍校验余下元素。需要挂起的批量任务等待保留稳定的 ID 列表，供唤醒仲裁和退订使用。`Selector` 逐对读取监视器和纪元，数组借用在挂起前结束。等待槽持有唤醒器，监视器队列只保存弱引用。提前返回、取消或超时清理等待槽后，无须等到下一次信号才释放唤醒器。监视器在扩容前回收失效项，发信时在锁外升级弱引用，已在途的通知仍由等待槽单赢家仲裁。
 
-普通任务与 Promise 通过 `TaskRegistry` 共用终态发布协议。完成方先在分片锁内取得唯一结算权，释放锁后写入托管字段，再在同一分片锁内发布终态、分配完成序号并取走等待者和任务根。未发布就退出时，守卫归还结算权。订阅与终态发布使用同一把锁，发布前登记的等待者由完成方通知，发布后到达的订阅者自行处理已完成状态。作用域仍需查询异常观察标记时，托管句柄的回收只做标记，等作用域收集异常后才移除任务记录。
+普通任务与 Promise 通过 `TaskRegistry` 共用终态发布协议。完成方先在分片锁内取得唯一结算权，释放锁后写入托管字段，再在同一分片锁内发布终态、分配完成序号并取走等待者和任务根。未发布就退出时，守卫归还结算权。订阅与终态发布使用同一把锁，发布前登记的等待者由完成方通知，发布后到达的订阅者自行处理已完成状态。正常完成或已取消的子任务在终态发布时立即解除作用域关联；仅失败子任务保留异常观察标记至作用域收敛收集异常后移除，使长寿命作用域不会累积已完成任务记录。
 
 任务记录的写入由 `TaskRegistry` 封装。快速探测只在任务已结束时标记异常已观察。驱动挂起任务时先移交续体根，再登记停放。若任务记录已经移除，驱动在分片锁外释放续体根并撤销等待槽。
 
 异步等待的立即返回路径和恢复路径共用终态读取与异常堆栈拼接。同步等待和根驱动在每轮调度前检查 VM 的致命状态，包括从空闲等待醒来时。若其他工作线程已报告致命错误，驱动保留首份诊断，停止分派并释放根驱动仍持有的等待槽。立即返回路径也在观察目标任务之前检查该状态。
 
-由调度器或阻塞工作线程驱动的任务进入终态后释放执行期 GC 根。手动 Promise 的生产者与正在等待结果的调用持有托管句柄。句柄回收后，调度器释放任务记录，尚未收敛的作用域可以继续读取异常接管标记，直到作用域退出。线程共享 GC 堆与静态字段，程序员通过 `Mutex<T>`、`RwLock<T>` 和 `Channel<T>` 管理数据竞争。
+由调度器或阻塞工作线程驱动的任务进入终态后释放执行期 GC 根，任务句柄与取消句柄的终结回调经分片 `FinalizerTable` 登记与触发而不争抢全局堆锁。手动 Promise 的生产者与正在等待结果的调用持有托管句柄。句柄回收后，调度器立即释放非失败任务记录；失败任务在尚未收敛的作用域读取异常接管标记后释放。线程共享 GC 堆与静态字段，程序员通过 `Mutex<T>`、`RwLock<T>` 和 `Channel<T>` 管理数据竞争。
 
 作用域收集子任务异常时，收集方接管原有的异常根，按结算顺序把未观察的异常写入结果数组。数组构造完成或收集提前退出时，收集方统一释放这些根。移除作用域后才到达的异常仍由结算方直接释放。
 

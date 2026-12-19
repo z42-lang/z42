@@ -377,6 +377,6 @@ pub fn resolve_function_tokens(
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "resolve_tests.rs"]
 mod tests;

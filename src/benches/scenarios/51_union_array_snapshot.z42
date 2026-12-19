@@ -1,0 +1,29 @@
+// tier: full
+// Copy 256 compact and 256 reference-bearing values per round. Expected output: 5120000.
+namespace Bench.UnionArraySnapshot;
+
+using Std.Collections;
+using Std.IO;
+
+union Code { Empty, Number(int) }
+union Entry { Empty, Text(string), Pair(long, long) }
+
+void Main() {
+    var codes = new List<Code>();
+    var entries = new Queue<Entry>();
+    for (int i = 0; i < 256; i++) {
+        codes.Add(Code.Number(i));
+        entries.Enqueue(Entry.Text("keep"));
+    }
+    for (int i = 0; i < 64; i++) {
+        entries.Dequeue();
+        entries.Enqueue(Entry.Pair(i, i));
+    }
+    int sum = 0;
+    for (int r = 0; r < 10000; r++) {
+        var a = codes.ToArray();
+        var b = entries.ToArray();
+        sum = sum + a.Length + b.Length;
+    }
+    Console.WriteLine(sum.ToString());
+}

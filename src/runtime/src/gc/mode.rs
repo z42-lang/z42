@@ -67,7 +67,7 @@ impl GcMode {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 mod mode_tests {
     use super::*;
 

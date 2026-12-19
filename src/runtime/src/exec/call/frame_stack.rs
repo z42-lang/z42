@@ -189,6 +189,6 @@ pub(crate) fn thread_token() -> usize {
     crate::pal::thread::current_token()
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "frame_stack_tests.rs"]
 mod frame_stack_tests;

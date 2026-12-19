@@ -204,10 +204,6 @@ struct RcHeapInner {
     /// iterates this to re-mark alive targets when heap pressure is below
     /// the soft threshold.
     soft_registry: super::soft_registry::SoftRegistry,
-    /// Object model R6 / R9: finalizers registered on objects and arrays, keyed by block-header
-    /// address. The block carries `SIDE_BIT`, so its death reaches the heap through the region's
-    /// flagged-dead list (`Heap::process_flagged_dead`), which fires and removes the entry.
-    obj_finalizers: HashMap<usize, super::types::FinalizerFn>,
 }
 
 impl std::fmt::Debug for RcHeapInner {
@@ -296,20 +292,49 @@ unsafe fn var_drop_glue(bt: BlockType, header: std::ptr::NonNull<crate::object::
 const PERSISTENT_ROOT_BIT: u64 = 1u64 << 63;
 pub(super) const PERSISTENT_ROOT_SHARDS: usize = 16;
 
+struct PersistentRootShardState {
+    next_seq: u64,
+    map: rustc_hash::FxHashMap<u64, Value>,
+}
+
+#[repr(align(64))]
+struct PersistentRootShard {
+    state: Mutex<PersistentRootShardState>,
+    len: std::sync::atomic::AtomicUsize,
+}
+
+impl PersistentRootShard {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(PersistentRootShardState {
+                next_seq: 1,
+                map: rustc_hash::FxHashMap::default(),
+            }),
+            len: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+thread_local! {
+    static TLS_ROOT_SHARD: std::cell::Cell<usize> = std::cell::Cell::new({
+        use std::hash::{Hash, Hasher};
+        let mut h = rustc_hash::FxHasher::default();
+        std::thread::current().id().hash(&mut h);
+        (h.finish() as usize) & (PERSISTENT_ROOT_SHARDS - 1)
+    });
+}
+
 /// Sharded table for persistent roots (`TaskRuntime` handles/continuations) and
-/// scope-pinned [`PinnedRoots`] guards, keeping high-frequency root churn off `Heap.inner`.
+/// scope-pinned [`PinnedRoots`] guards, keeping high-frequency root churn off `Heap.inner`
+/// without cross-core atomic sequence or counter contention.
 pub(super) struct PersistentRootTable {
-    next_id: std::sync::atomic::AtomicU64,
-    count: std::sync::atomic::AtomicU64,
-    shards: [Mutex<rustc_hash::FxHashMap<u64, Value>>; PERSISTENT_ROOT_SHARDS],
+    shards: [PersistentRootShard; PERSISTENT_ROOT_SHARDS],
 }
 
 impl PersistentRootTable {
     pub(super) fn new() -> Self {
         Self {
-            next_id: std::sync::atomic::AtomicU64::new(1),
-            count: std::sync::atomic::AtomicU64::new(0),
-            shards: std::array::from_fn(|_| Mutex::new(rustc_hash::FxHashMap::default())),
+            shards: std::array::from_fn(|_| PersistentRootShard::new()),
         }
     }
 
@@ -325,21 +350,24 @@ impl PersistentRootTable {
 
     #[inline]
     pub(super) fn insert(&self, value: Value) -> RootHandle {
-        let seq = self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let shard = (seq as usize) & (PERSISTENT_ROOT_SHARDS - 1);
-        let id = PERSISTENT_ROOT_BIT | (seq << 4) | (shard as u64);
-        self.shards[shard].lock().insert(id, value);
-        self.count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        RootHandle(id)
+        let shard = TLS_ROOT_SHARD.with(|cell| {
+            let cur = cell.get();
+            cell.set((cur + 1) & (PERSISTENT_ROOT_SHARDS - 1));
+            cur
+        });
+        self.insert_in_shard(shard, value)
     }
 
     #[inline]
     pub(super) fn insert_in_shard(&self, shard: usize, value: Value) -> RootHandle {
         let shard = shard & (PERSISTENT_ROOT_SHARDS - 1);
-        let seq = self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let entry = &self.shards[shard];
+        let mut st = entry.state.lock();
+        let seq = st.next_seq;
+        st.next_seq = seq + 1;
         let id = PERSISTENT_ROOT_BIT | (seq << 4) | (shard as u64);
-        self.shards[shard].lock().insert(id, value);
-        self.count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        st.map.insert(id, value);
+        entry.len.store(st.map.len(), std::sync::atomic::Ordering::Relaxed);
         RootHandle(id)
     }
 
@@ -354,37 +382,36 @@ impl PersistentRootTable {
         if iter.peek().is_none() {
             return;
         }
-        let mut map = self.shards[shard].lock();
-        let mut added = 0u64;
+        let entry = &self.shards[shard];
+        let mut st = entry.state.lock();
         for value in iter {
-            let seq = self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let seq = st.next_seq;
+            st.next_seq = seq + 1;
             let id = PERSISTENT_ROOT_BIT | (seq << 4) | (shard as u64);
-            map.insert(id, value);
+            st.map.insert(id, value);
             out.push(RootHandle(id));
-            added += 1;
         }
-        drop(map);
-        if added != 0 {
-            self.count.fetch_add(added, std::sync::atomic::Ordering::Relaxed);
-        }
+        entry.len.store(st.map.len(), std::sync::atomic::Ordering::Relaxed);
     }
 
     #[inline]
     pub(super) fn get(&self, handle: RootHandle) -> Option<Value> {
-        self.shards[Self::shard_idx(handle.0)].lock().get(&handle.0).copied()
+        self.shards[Self::shard_idx(handle.0)].state.lock().map.get(&handle.0).copied()
     }
 
     #[inline]
     pub(super) fn replace(&self, handle: RootHandle, value: Value) {
-        if let Some(slot) = self.shards[Self::shard_idx(handle.0)].lock().get_mut(&handle.0) {
+        if let Some(slot) = self.shards[Self::shard_idx(handle.0)].state.lock().map.get_mut(&handle.0) {
             *slot = value;
         }
     }
 
     #[inline]
     pub(super) fn remove(&self, handle: RootHandle) -> bool {
-        if self.shards[Self::shard_idx(handle.0)].lock().remove(&handle.0).is_some() {
-            self.count.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        let entry = &self.shards[Self::shard_idx(handle.0)];
+        let mut st = entry.state.lock();
+        if st.map.remove(&handle.0).is_some() {
+            entry.len.store(st.map.len(), std::sync::atomic::Ordering::Relaxed);
             true
         } else {
             false
@@ -396,46 +423,115 @@ impl PersistentRootTable {
             return;
         }
         let shard = shard & (PERSISTENT_ROOT_SHARDS - 1);
-        let mut removed = 0u64;
-        {
-            let mut map = self.shards[shard].lock();
-            for h in handles {
-                if map.remove(&h.0).is_some() {
-                    removed += 1;
-                }
+        let entry = &self.shards[shard];
+        let mut st = entry.state.lock();
+        let mut removed = false;
+        for h in handles {
+            if st.map.remove(&h.0).is_some() {
+                removed = true;
             }
         }
-        if removed != 0 {
-            self.count.fetch_sub(removed, std::sync::atomic::Ordering::Relaxed);
+        if removed {
+            entry.len.store(st.map.len(), std::sync::atomic::Ordering::Relaxed);
         }
     }
 
     #[inline]
     pub(super) fn count(&self) -> u64 {
-        self.count.load(std::sync::atomic::Ordering::Relaxed)
+        self.shards
+            .iter()
+            .map(|s| s.len.load(std::sync::atomic::Ordering::Relaxed) as u64)
+            .sum()
     }
 
     pub(super) fn visit_all(&self, visit: &mut dyn FnMut(&Value)) {
         for shard in &self.shards {
-            let map = shard.lock();
-            for value in map.values() {
+            let st = shard.state.lock();
+            for value in st.map.values() {
                 visit(value);
             }
         }
     }
 
     pub(super) fn copy_all(&self, out: &mut Vec<Value>) {
-        let approx = self.count.load(std::sync::atomic::Ordering::Relaxed) as usize;
+        let approx = self.count() as usize;
         if approx == 0 {
             return;
         }
         out.reserve(approx);
         for shard in &self.shards {
-            let map = shard.lock();
-            for value in map.values() {
+            let st = shard.state.lock();
+            for value in st.map.values() {
                 out.push(*value);
             }
         }
+    }
+}
+
+const FINALIZER_SHARDS: usize = 16;
+
+#[repr(align(64))]
+struct FinalizerShard {
+    map: Mutex<rustc_hash::FxHashMap<usize, super::types::FinalizerFn>>,
+}
+
+/// Cache-line-padded sharded table for block finalizers (`Task` / `Cancellation` handles
+/// and native object finalizers), avoiding `Heap.inner` contention on spawn and sweep.
+pub(super) struct FinalizerTable {
+    count: std::sync::atomic::AtomicUsize,
+    shards: [FinalizerShard; FINALIZER_SHARDS],
+}
+
+impl FinalizerTable {
+    pub(super) fn new() -> Self {
+        Self {
+            count: std::sync::atomic::AtomicUsize::new(0),
+            shards: std::array::from_fn(|_| FinalizerShard {
+                map: Mutex::new(rustc_hash::FxHashMap::default()),
+            }),
+        }
+    }
+
+    #[inline]
+    fn shard_idx(addr: usize) -> usize {
+        (((addr as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 60) as usize
+    }
+
+    #[inline]
+    pub(super) fn is_empty(&self) -> bool {
+        self.count.load(std::sync::atomic::Ordering::Acquire) == 0
+    }
+
+    #[inline]
+    pub(super) fn insert(&self, addr: usize, fin: super::types::FinalizerFn) {
+        let mut g = self.shards[Self::shard_idx(addr)].map.lock();
+        if g.insert(addr, fin).is_none() {
+            self.count.fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    #[inline]
+    pub(super) fn remove(&self, addr: usize) -> Option<super::types::FinalizerFn> {
+        if self.is_empty() {
+            return None;
+        }
+        let mut g = self.shards[Self::shard_idx(addr)].map.lock();
+        let res = g.remove(&addr);
+        if res.is_some() {
+            self.count.fetch_sub(1, std::sync::atomic::Ordering::Release);
+        }
+        res
+    }
+
+    pub(super) fn snapshot_keys(&self) -> rustc_hash::FxHashSet<usize> {
+        if self.is_empty() {
+            return rustc_hash::FxHashSet::default();
+        }
+        let mut out = rustc_hash::FxHashSet::default();
+        for shard in &self.shards {
+            out.extend(shard.map.lock().keys().copied());
+        }
+        out
     }
 }
 
@@ -445,6 +541,8 @@ pub struct Heap {
     loh_bytes: usize,
     inner: Mutex<RcHeapInner>,
     persistent_roots: PersistentRootTable,
+    obj_finalizers: FinalizerTable,
+    has_soft_refs: std::sync::atomic::AtomicBool,
     frame_pin_depth: std::sync::atomic::AtomicU32,
     external_root_scanner: Mutex<Option<ExternalRootScanner>>,
     /// **add-lazy-context-unload**: collectible-context reclaimer hook. `None`
@@ -524,7 +622,7 @@ pub struct Heap {
     /// dispatch events. Production builds (no `cfg(test)`) compile this
     /// field out entirely, so the override on `write_barrier_field` /
     /// `write_barrier_array_elem` collapses to a true no-op.
-    #[cfg(all(test, z42_test_facade))]
+    #[cfg(test)]
     barrier_observer: Mutex<Option<std::sync::Arc<BarrierObserver>>>,
     /// **fix-wasm-string-ops**: process-unique, monotonically-increasing epoch for this heap's
     /// address space (see [`Heap::heap_epoch`]). Assigned once at construction from
@@ -635,7 +733,7 @@ pub struct Heap {
 
 impl Heap {
     /// Resize the nursery (tests only). See [`Heap::nursery_bytes`].
-    #[cfg(all(test, z42_test_facade))]
+    #[cfg(test)]
     pub(crate) fn set_nursery_bytes_for_test(&self, n: u64) {
         self.nursery_bytes.store(n.max(1), std::sync::atomic::Ordering::Relaxed);
         // add-pause-budget-nursery: a test sizing the nursery is sizing the whole policy, so the
@@ -648,7 +746,7 @@ impl Heap {
     }
 
     /// Bytes promoted into the old generation since the last major (tests).
-    #[cfg(all(test, z42_test_facade))]
+    #[cfg(test)]
     pub(crate) fn promoted_bytes_for_test(&self) -> u64 {
         self.promoted_bytes_since_major.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -663,7 +761,7 @@ static NEXT_HEAP_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 /// barrier dispatch event captured by [`BarrierObserver`]. Used by
 /// `heap_tests::write_barriers` to prove that interp / JIT call
 /// sites invoke the barrier with the expected arguments.
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BarrierEvent {
     Field { owner_addr: usize, slot: usize, new_is_heap: bool },
@@ -675,13 +773,13 @@ pub enum BarrierEvent {
 /// closure. Construct via `BarrierObserver::new()`, install via
 /// [`Heap::install_barrier_observer`], read recorded events via
 /// [`BarrierObserver::events`].
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[derive(Debug, Default)]
 pub struct BarrierObserver {
     events: Mutex<Vec<BarrierEvent>>,
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 impl BarrierObserver {
     pub fn new() -> Self { Self::default() }
     pub fn events(&self) -> Vec<BarrierEvent> { self.events.lock().clone() }
@@ -738,9 +836,9 @@ impl Heap {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "heap_tests/mod.rs"]
 mod tests;
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "heap_api_tests.rs"]
 mod api_tests;

@@ -11,7 +11,6 @@ struct ScopeRecord {
     canceled: bool,
     closing: bool,
     active_children: usize,
-    children: Vec<u64>,
     faulted_children: Vec<(u64, RootHandle)>,
     cleanup_error_count: u32,
     join_wait_slot: Option<u64>,
@@ -56,7 +55,6 @@ impl ScopeRegistry {
             canceled,
             closing: false,
             active_children: 0,
-            children: Vec::new(),
             faulted_children: Vec::new(),
             cleanup_error_count: 0,
             join_wait_slot: None,
@@ -67,11 +65,10 @@ impl ScopeRegistry {
         self.records.with(scope_id, |s| s.cancel_node_id)
     }
 
-    pub(super) fn attach_child(&self, scope_id: u64, task_id: u64) -> bool {
+    pub(super) fn attach_child(&self, scope_id: u64) -> bool {
         self.records.with_mut(scope_id, |scope| {
             if scope.closing { return false; }
             scope.active_children += 1;
-            scope.children.push(task_id);
             true
         }).unwrap_or(false)
     }
@@ -132,9 +129,9 @@ impl ScopeRegistry {
 
 impl TaskRuntime {
     pub(crate) fn scope_new(&self, exec: &crate::exec::ThreadExecState, supervise: bool) -> i64 {
-        let scope_id = self.alloc_id();
+        let scope_id = self.alloc_id_for(exec);
         let parent_cancel = self.current_cancel_node(exec);
-        let cancel_node_id = self.new_cancel_node(parent_cancel);
+        let cancel_node_id = self.new_cancel_node_for(exec, parent_cancel);
         let already_canceled = self.cancellation.is_canceled(cancel_node_id);
         self.scopes.insert(scope_id, supervise, cancel_node_id, already_canceled);
         scope_id as i64
@@ -160,7 +157,7 @@ impl TaskRuntime {
     pub(crate) fn scope_join(
         &self, heap: &Heap, exec: &crate::exec::ThreadExecState, scope_id: u64,
     ) -> Result<(), BuiltinError> {
-        let Some(slot_id) = self.scopes.begin_join(scope_id, || self.alloc_id()) else {
+        let Some(slot_id) = self.scopes.begin_join(scope_id, || self.alloc_id_for(exec)) else {
             return Ok(());
         };
         let waiter_tid = exec.current_task_id();
@@ -194,8 +191,6 @@ impl TaskRuntime {
                     unobserved.push(exc_val);
                 }
             }
-        }
-        for child_id in scope.children {
             self.tasks.release_scope(child_id);
         }
 
@@ -227,8 +222,14 @@ impl TaskRuntime {
             if let Some(root) = fault_root {
                 heap.unpin_root(root);
             }
+            if final_status == TASK_FAULTED {
+                self.tasks.release_scope(child_task_id);
+            }
             return;
         };
+        if final_status == TASK_FAULTED && fault_root.is_none() {
+            self.tasks.release_scope(child_task_id);
+        }
         if let Some(node) = actions.cancel {
             self.cancel_node_cascade(node);
         }

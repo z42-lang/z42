@@ -25,10 +25,10 @@ pub use field::{check_field_addr, field_get, field_set};
 pub use statics::{static_get, static_set};
 pub use struct_leaf::{struct_field_get_val, struct_field_set_val, struct_value_eq};
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "object_ops_tests.rs"]
 mod object_ops_tests;
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "write_barrier_tests.rs"]
 mod write_barrier_tests;

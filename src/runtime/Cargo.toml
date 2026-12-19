@@ -71,7 +71,7 @@ dhat-heap            = ["dep:dhat"]
 profile-contention = []
 debugger-hooks = []
 desktop-debugger = ["cli", "interp", "debugger-hooks", "native-interop", "net", "dep:serde_json"]
-z42-test-fixtures    = []
+z42-test-fixtures    = ["jit-test-support"]
 jit-test-support     = []
 static-embedding = []
 interp = []
@@ -120,7 +120,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 loom = "0.7"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)', 'cfg(z42_test_facade)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)'] }
 
 [target.'cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "windows", target_os = "android", all(target_os = "ios", target_abi = "sim"))))'.dev-dependencies]
 

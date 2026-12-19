@@ -26,6 +26,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) vcall_leaf_pics: &'a mut Vec<crate::compiler::VCallLeafPicBox>,
     pub(super) barrier: Option<(*const c_void, *const c_void)>,
     pub(super) promoted: &'a [bool],
+    pub(super) reg_reads: &'a [bool],
     pub(super) max_reg: u32,
     pub(super) cl_blocks: &'a [Block],
     pub(super) regs_base: Value,

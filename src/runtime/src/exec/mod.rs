@@ -84,14 +84,6 @@
 //! }
 //! ```
 //! ```compile_fail
-//! use z42::exec::reg_pool::RegPool;
-//! ```
-//! ```compile_fail
-//! fn raw_register_pool(ctx: &z42::vm::VmContext) {
-//!     let _ = &ctx.exec().reg_pool;
-//! }
-//! ```
-//! ```compile_fail
 //! use z42::exec::builtin_abi::error::Raised;
 //! ```
 //! ```compile_fail
@@ -111,8 +103,8 @@ pub use active_vm::VmGuard;
 pub(crate) use active_vm::current_vm;
 /// Engine-shared activation and call machinery. The stable vocabulary is
 /// re-exported at the exec root (frames / stack allocation policy / arguments /
-/// outcome / forwarding / builtin ABI and dispatch). The frame stack, register
-/// pool, arenas and activation guards are private to execution.
+/// outcome / forwarding / builtin ABI and dispatch). The frame stack, arenas
+/// and activation guards are private to execution.
 mod call;
 pub(crate) use ops::union_frame::{typed::DESCS as UNION_FRAME_DESCS, STORE as UNION_FRAME_STORE};
 pub(crate) use call::{invoke_entry, EntryError};

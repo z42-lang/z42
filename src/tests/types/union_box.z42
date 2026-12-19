@@ -65,7 +65,29 @@ void DirectSnapshots() {
     Assert.True(saved[2] is Wide.Pair(13L, 27L));
 }
 
+Wide[] WrappedSnapshot() {
+    var queue = new Queue<Wide>();
+    queue.Enqueue(Wide.Empty);
+    queue.Enqueue(Wide.Empty);
+    queue.Enqueue(Wide.Text("left" + queue.Count().ToString()));
+    queue.Enqueue(Wide.Pair(7L, 11L));
+    queue.Dequeue();
+    queue.Dequeue();
+    queue.Enqueue(Wide.Empty);
+    queue.Enqueue(Wide.Text("right" + queue.Count().ToString()));
+    var saved = queue.ToArray();
+    queue.Clear();
+    return saved;
+}
+
 void Snapshots() {
+    var wrapped = WrappedSnapshot();
+    GC.Collect();
+    Assert.True(wrapped[0] is Wide.Text("left2"));
+    Assert.True(wrapped[1] is Wide.Pair(7, 11));
+    Assert.True(wrapped[2] is Wide.Empty);
+    Assert.True(wrapped[3] is Wide.Text("right3"));
+
     var queue = new Queue<Wide>();
     var stack = new Stack<Flag>();
     var nested = new List<Queue<Wide>>();

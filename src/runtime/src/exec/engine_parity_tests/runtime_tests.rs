@@ -338,7 +338,6 @@ fn explicit_mixed_entry_config_counts_before_compiling() {
     assert_eq!(compiled_here(&vm), 1);
 }
 
-#[cfg(z42_test_facade)]
 #[test]
 fn jit_mk_clos_strict_limit_boundaries() {
     crate::exec::exception::tests::check_closure_limits(

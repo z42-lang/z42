@@ -275,6 +275,20 @@ where F: Fn(&str) -> Option<String> {
     }
 }
 
+/// `Z42_BLOCKING_MAX_THREADS` — maximum threads in the elastic blocking pool.
+/// `None` = auto (`clamp(available_parallelism * 8, 64, 512)`).
+pub(super) fn parse_blocking_max_threads<F>(get: &F) -> Option<usize>
+where F: Fn(&str) -> Option<String> {
+    let raw = get("Z42_BLOCKING_MAX_THREADS").filter(|s| !s.trim().is_empty())?;
+    match raw.trim().parse::<i64>() {
+        Ok(v) => Some(v.clamp(1, 4096) as usize),
+        Err(_) => {
+            eprintln!("z42: invalid Z42_BLOCKING_MAX_THREADS={raw:?}, falling back to default");
+            None
+        }
+    }
+}
+
 /// `Z42_GC_LOH_BYTES` — block-footprint threshold for the dedicated-chunk (large object) path
 /// (add-loh-bytes-knob). `None` = the bump-chunk size, which is also the ceiling.
 /// Same syntax as `Z42_GC_MAX_BYTES`.

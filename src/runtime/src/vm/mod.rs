@@ -53,7 +53,7 @@ mod wiring {
         #[cfg(feature = "interp")]
         core.exec()
             .task_runtime
-            .bind_vm(weak.clone(), config.async_workers);
+            .bind_vm(weak.clone(), config.async_workers, config.blocking_max_threads);
         core.heap().set_context_reclaimer(core.loader().context_reclaimer(Arc::new(move |assemblies, types| {
             if let Some(core) = weak.upgrade() {
                 core.runtime().reflection_members.reclaim(assemblies, types);
@@ -427,7 +427,7 @@ impl crate::metadata::resolve::ResolveServices for VmResolveServices<'_> {
 }
 
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 mod vm_tests;
 
 #[cfg(any(test, feature = "jit-test-support"))]

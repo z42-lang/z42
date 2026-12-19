@@ -87,6 +87,6 @@ impl LazyLoader {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "symbols_tests.rs"]
 mod symbols_tests;

@@ -251,6 +251,7 @@ unsafe fn call_compiled(
             let args = unsafe { core::slice::from_raw_parts(args_ptr, 2) };
             if unsafe { append.try_append(&rt.services.layout, regs, args) } {
                 if !append_ic_ptr.is_null()
+                    && unsafe { (*append_ic_ptr).kind } == crate::compiler::CALL_IC_APPEND
                     && !entry.call_init_ready_ptr.is_null()
                     && !entry.barrier_epoch_ptr.is_null()
                 {
@@ -272,6 +273,38 @@ unsafe fn call_compiled(
                 }
                 if (dst as usize) < regs.len() {
                     unsafe { frame_regs_mut(frame)[dst as usize] = AbiValue::NULL };
+                }
+                return 0;
+            }
+        }
+    }
+
+    if let Some(index_get) = entry.guarded_index_get.as_deref() {
+        if mta.len == 0 && argc == 2 && !args_ptr.is_null() {
+            let regs = unsafe { frame_regs(frame) };
+            let args = unsafe { core::slice::from_raw_parts(args_ptr, 2) };
+            if let Some(val) = unsafe { index_get.try_get(&rt.services.layout, regs, args) } {
+                if !append_ic_ptr.is_null()
+                    && unsafe { (*append_ic_ptr).kind } == crate::compiler::CALL_IC_INDEX_GET
+                    && !entry.call_init_ready_ptr.is_null()
+                    && !entry.barrier_epoch_ptr.is_null()
+                {
+                    let word = index_get.fast_mono_word();
+                    if word != z42_abi::append::MONO_EMPTY {
+                        let ic = unsafe { &*append_ic_ptr };
+                        ic.ready_ptr.store(
+                            entry.call_init_ready_ptr.cast::<c_void>().cast_mut(),
+                            Ordering::Relaxed,
+                        );
+                        ic.epoch_ptr.store(
+                            entry.barrier_epoch_ptr.cast::<c_void>().cast_mut(),
+                            Ordering::Relaxed,
+                        );
+                        ic.mono.store(word, Ordering::Release);
+                    }
+                }
+                if (dst as usize) < regs.len() {
+                    unsafe { frame_regs_mut(frame)[dst as usize] = val };
                 }
                 return 0;
             }

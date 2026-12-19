@@ -8,7 +8,7 @@ use crate::exec::ops::object::struct_leaf::as_struct_ref;
 use anyhow::Result;
 use std::sync::Arc;
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "boxing_tests.rs"]
 pub(in crate::exec) mod boxing_tests;
 
@@ -504,7 +504,7 @@ fn resolve_struct_path_on_owner_fallback(
     resolve_struct_path(ctx, &actual_name, path, project).or(declared)
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "structs_tests.rs"]
 mod structs_tests;
 

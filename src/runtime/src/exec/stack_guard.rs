@@ -144,6 +144,6 @@ pub fn take_report(ctx: &crate::vm::VmContext) -> Option<String> {
 }
 
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "stack_guard_tests.rs"]
 mod stack_guard_tests;

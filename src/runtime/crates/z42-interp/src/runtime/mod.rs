@@ -102,6 +102,7 @@ pub(crate) struct PreparedPlan {
     pub(crate) has_direct_field_reader: u8,
     pub(crate) stores_only: bool,
     pub(crate) append: Option<Box<crate::fusion::GuardedAppend>>,
+    pub(crate) index_get: Option<Box<crate::fusion::GuardedIndexGet>>,
     pub(crate) program: Option<Box<crate::exec::bytecode::Program>>,
     pub(crate) fused_tails: Box<[Option<SuperInsn>]>,
 }
@@ -366,6 +367,7 @@ impl BaselineEngine {
             has_direct_field_reader: ir_ref.has_direct_field_reader,
             stores_only: crate::fusion::receiver_stores(ir_ref, self.fusion),
             append: crate::fusion::guarded_append(ir_ref, self.fusion),
+            index_get: crate::fusion::guarded_index_get(ir_ref, self.fusion),
             program: if self.fusion.typing_enabled && !self.fusion.no_fusion {
                 crate::exec::bytecode::Program::prepare(ir_ref, &fused_tails)
             } else {

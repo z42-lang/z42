@@ -14,7 +14,7 @@ use crate::pal::fs::Vfs;
 use crate::metadata::Module;
 use crate::loader::locate::namespace::extract_import_namespaces_from_module;
 use crate::metadata::types::{build_package_type_registry, verify_constraints};
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 use crate::metadata::types::build_type_registry;
 use crate::zpkg::format::{ZpkgDep, ZBC_MAGIC, ZPKG_MAGIC};
 use crate::zpkg::reader::{
@@ -47,6 +47,6 @@ fn prepare_module(module: &mut Module) -> Result<()> {
 }
 
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "loader_tests.rs"]
 mod tests;
