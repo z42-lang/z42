@@ -58,6 +58,11 @@ const CMP_YES_BACKEDGE: u8 = 1 << 4;
 const CMP_NO_BACKEDGE: u8 = 1 << 5;
 const CMP_IMM_SWAPPED: u8 = 1 << 6;
 
+const SELECT_MODE_MASK: u8 = 0x30;
+const SELECT_MODE_IMM: u8 = 0x00;
+const SELECT_MODE_REG: u8 = 0x10;
+const SELECT_MODE_ADD: u8 = 0x20;
+
 const ADD_FLAG_A_U64: u8 = 1 << 0;
 const ADD_FLAG_B_U64: u8 = 1 << 1;
 const ADD_FLAG_IMM_LHS: u8 = 1 << 2;
@@ -89,6 +94,33 @@ const fn flip_cmp_op(op: CmpOp) -> CmpOp {
         CmpOp::Eq => CmpOp::Eq,
         CmpOp::Ne => CmpOp::Ne,
     }
+}
+
+#[inline(always)]
+const fn invert_cmp_op(op: CmpOp) -> CmpOp {
+    match op {
+        CmpOp::Lt => CmpOp::Ge,
+        CmpOp::Le => CmpOp::Gt,
+        CmpOp::Gt => CmpOp::Le,
+        CmpOp::Ge => CmpOp::Lt,
+        CmpOp::Eq => CmpOp::Ne,
+        CmpOp::Ne => CmpOp::Eq,
+    }
+}
+
+/// Branchless, jump-table-free `i64` comparison evaluator for `Select*`/`CondAdd*` ops.
+/// Keeps `Program::execute` free of inner 6-way switch tables and eliminates branch mispredictions.
+#[inline(always)]
+fn eval_cmp_i64_branchless(op_flags: u8, a: i64, b: i64, unsigned: bool) -> bool {
+    let lt = core::hint::select_unpredictable(unsigned, (a as u64) < (b as u64), a < b);
+    let eq = a == b;
+    // 3-state x 6-op truth table for Lt(0), Le(1), Gt(2), Ge(3), Eq(4), Ne(5):
+    //   state 0 (gt: lt=0, eq=0): Gt|Ge|Ne = 0x2c
+    //   state 1 (eq: lt=0, eq=1): Le|Ge|Eq = 0x1a
+    //   state 2 (lt: lt=1, eq=0): Lt|Le|Ne = 0x23
+    const CMP_TABLE: u32 = 0x0023_1a2c;
+    let shift = (u32::from(lt) << 4) | (u32::from(eq) << 3) | u32::from(op_flags & CMP_OP_MASK);
+    ((CMP_TABLE >> shift) & 1) != 0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -330,6 +362,18 @@ pub(crate) enum BcOp {
         dst: u16,
         a: u16,
         b: u16,
+    },
+    /// Unified branchless single-pred triangle op (falls through to `pc + 1`):
+    /// - `SELECT_MODE_IMM`: `if cmp(a, cmp_imm) { dst = val_imm }`
+    /// - `SELECT_MODE_REG`: `if cmp(a, b) { dst = regs[val_imm as u16] }`
+    /// - `SELECT_MODE_ADD`: `if cmp(a, cmp_imm) { dst = dst + regs[b] }`
+    SelectOpI64 {
+        op_flags: u8,
+        dst: u16,
+        a: u16,
+        b: u16,
+        cmp_imm: i32,
+        val_imm: i32,
     },
     Unary {
         kind: UnaryKind,
@@ -1162,11 +1206,84 @@ fn strictly_dominates(idom: &[usize], dom: usize, mut node: usize) -> bool {
     false
 }
 
+enum TriangleAction {
+    SetImm { dst: u32, imm: i32 },
+    SetReg { dst: u32, src: u32 },
+    AddReg { dst: u32, rhs: u32 },
+}
+
+fn match_triangle_arm(
+    arm_body: &[IrInsn],
+    types: &[IrType],
+    analysis: &IrAnalysis,
+    head_consts: &[Option<i64>],
+) -> Option<TriangleAction> {
+    let signed_int = |r: u32| is_int_reg(types, r) && !reg_is_u64(types, r);
+    match *arm_body {
+        [ref ins] => {
+            if let Some((dst, val)) = as_int_const(ins) {
+                if signed_int(dst) {
+                    if let Ok(imm) = i32::try_from(val) {
+                        return Some(TriangleAction::SetImm { dst, imm });
+                    }
+                }
+            }
+            match *ins {
+                IrInsn::Copy { dst, src } if signed_int(dst) && signed_int(src) => {
+                    if let Some(imm) = head_consts
+                        .get(src as usize)
+                        .copied()
+                        .flatten()
+                        .and_then(|v| i32::try_from(v).ok())
+                    {
+                        Some(TriangleAction::SetImm { dst, imm })
+                    } else {
+                        Some(TriangleAction::SetReg { dst, src })
+                    }
+                }
+                IrInsn::Add { dst, a, b } if signed_int(dst) && signed_int(a) && signed_int(b) => {
+                    if a == dst {
+                        Some(TriangleAction::AddReg { dst, rhs: b })
+                    } else if b == dst {
+                        Some(TriangleAction::AddReg { dst, rhs: a })
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            }
+        }
+        [ref first, IrInsn::Copy { dst, src }] if signed_int(dst) => {
+            let tmp_dead = !analysis.pinned[src as usize]
+                && analysis.defs[src as usize] == 1
+                && analysis.uses[src as usize] == 1;
+            if !tmp_dead {
+                return None;
+            }
+            if let Some((c_dst, val)) = as_int_const(first) {
+                if c_dst == src {
+                    if let Ok(imm) = i32::try_from(val) {
+                        return Some(TriangleAction::SetImm { dst, imm });
+                    }
+                }
+            }
+            if let IrInsn::Add { dst: a_dst, a, b } = *first {
+                if a_dst == src && signed_int(a) && signed_int(b) {
+                    if a == dst {
+                        return Some(TriangleAction::AddReg { dst, rhs: b });
+                    } else if b == dst {
+                        return Some(TriangleAction::AddReg { dst, rhs: a });
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
 impl Program {
-    pub(crate) fn prepare(
-        ir: &IrFunction,
-        tails: &[Option<SuperInsn>],
-    ) -> Option<Box<Self>> {
+    pub(crate) fn prepare(ir: &IrFunction, tails: &[Option<SuperInsn>]) -> Option<Box<Self>> {
         let blocks = unsafe { ir.blocks() };
         let insns = unsafe { ir.insns() };
         let types = unsafe { ir.reg_types() };
@@ -1194,6 +1311,32 @@ impl Program {
         } else {
             Vec::new()
         };
+        let mut pred_count: Vec<u32> = vec![0; blocks.len()];
+        if ir.exceptions_len == 0 && blocks.len() > 2 {
+            for blk in blocks {
+                match blk.terminator {
+                    IrTerm::Br { target } => {
+                        if let Some(c) = pred_count.get_mut(target as usize) {
+                            *c += 1;
+                        }
+                    }
+                    IrTerm::BrCond {
+                        true_target,
+                        false_target,
+                        ..
+                    } => {
+                        if let Some(c) = pred_count.get_mut(true_target as usize) {
+                            *c += 1;
+                        }
+                        if let Some(c) = pred_count.get_mut(false_target as usize) {
+                            *c += 1;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut skipped_blocks: Vec<bool> = vec![false; blocks.len()];
         let mut dom_consts: Vec<(usize, usize, i64)> = Vec::new();
         if !idom.is_empty() {
             for (bi, blk) in blocks.iter().enumerate() {
@@ -1242,6 +1385,9 @@ impl Program {
         for (b_idx, (blk, tail)) in blocks.iter().zip(tails).enumerate() {
             let block_code_start = code.len();
             starts.push(u32::try_from(block_code_start).ok()?);
+            if skipped_blocks[b_idx] {
+                continue;
+            }
 
             block_consts.fill(None);
             if !dom_consts.is_empty() && idom[b_idx] != UNREACHABLE_DOM {
@@ -1299,9 +1445,7 @@ impl Program {
                                     None
                                 };
                                 step_reg
-                                    .filter(|&sr| {
-                                        sr != a && sr != b && !reg_is_u64(types, sr)
-                                    })
+                                    .filter(|&sr| sr != a && sr != b && !reg_is_u64(types, sr))
                                     .map(|sr| (ad, sr, false))
                             }
                             IrInsn::Sub {
@@ -1782,52 +1926,195 @@ impl Program {
                         (b_u16, last_ii)
                     );
                 } else if dst_dead {
-                    let b_imm = (a != b && is_int_reg(types, a) && is_int_reg(types, b))
-                        .then(|| block_consts[b as usize])
-                        .flatten()
-                        .and_then(|v| i16::try_from(v).ok());
-                    let a_imm = (a != b && is_int_reg(types, a) && is_int_reg(types, b))
-                        .then(|| block_consts[a as usize])
-                        .flatten()
-                        .and_then(|v| i16::try_from(v).ok());
+                    let mut emitted_triangle = false;
+                    if ir.exceptions_len == 0
+                        && (base_flags & (CMP_YES_BACKEDGE | CMP_NO_BACKEDGE)) == 0
+                        && t_blk > b_idx
+                        && f_blk > b_idx
+                    {
+                        let tri = if t_blk == b_idx + 1
+                            && f_blk == b_idx + 2
+                            && pred_count[t_blk] == 1
+                        {
+                            Some((t_blk, f_blk, op))
+                        } else if f_blk == b_idx + 1 && t_blk == b_idx + 2 && pred_count[f_blk] == 1
+                        {
+                            Some((f_blk, t_blk, invert_cmp_op(op)))
+                        } else {
+                            None
+                        };
+                        if let Some((arm, join, eff_op)) = tri {
+                            if matches!(blocks[arm].terminator, IrTerm::Br { target } if target as usize == join)
+                            {
+                                let a_start = blocks[arm].insns_start as usize;
+                                let a_end = a_start + blocks[arm].insns_len as usize;
+                                let arm_body = &insns[a_start..a_end];
+                                let signed_cmp_pair = a != b
+                                    && is_int_reg(types, a)
+                                    && is_int_reg(types, b)
+                                    && !reg_is_u64(types, a)
+                                    && !reg_is_u64(types, b);
+                                let b_imm32 = signed_cmp_pair
+                                    .then(|| block_consts[b as usize])
+                                    .flatten()
+                                    .and_then(|v| i32::try_from(v).ok());
+                                let a_imm32 = signed_cmp_pair
+                                    .then(|| block_consts[a as usize])
+                                    .flatten()
+                                    .and_then(|v| i32::try_from(v).ok());
+                                let cmp_unsigned = base_flags & CMP_UNSIGNED;
+                                if let Some(action) =
+                                    match_triangle_arm(arm_body, types, &analysis, &block_consts)
+                                {
+                                    match action {
+                                        TriangleAction::SetImm {
+                                            dst: td,
+                                            imm: v_imm,
+                                        } => {
+                                            if let Some(c_imm) = b_imm32 {
+                                                mark_absorbed!(b);
+                                                push_op!(
+                                                    BcOp::SelectOpI64 {
+                                                        op_flags: encode_cmp_op(eff_op)
+                                                            | SELECT_MODE_IMM,
+                                                        dst: td as u16,
+                                                        a: a as u16,
+                                                        b: td as u16,
+                                                        cmp_imm: c_imm,
+                                                        val_imm: v_imm,
+                                                    },
+                                                    (b_u16, last_ii)
+                                                );
+                                                skipped_blocks[arm] = true;
+                                                emitted_triangle = true;
+                                            } else if let Some(c_imm) = a_imm32 {
+                                                mark_absorbed!(a);
+                                                push_op!(
+                                                    BcOp::SelectOpI64 {
+                                                        op_flags: encode_cmp_op(flip_cmp_op(
+                                                            eff_op
+                                                        )) | CMP_IMM_SWAPPED
+                                                            | SELECT_MODE_IMM,
+                                                        dst: td as u16,
+                                                        a: b as u16,
+                                                        b: td as u16,
+                                                        cmp_imm: c_imm,
+                                                        val_imm: v_imm,
+                                                    },
+                                                    (b_u16, last_ii)
+                                                );
+                                                skipped_blocks[arm] = true;
+                                                emitted_triangle = true;
+                                            }
+                                        }
+                                        TriangleAction::SetReg { dst: td, src: val } => {
+                                            push_op!(
+                                                BcOp::SelectOpI64 {
+                                                    op_flags: encode_cmp_op(eff_op)
+                                                        | cmp_unsigned
+                                                        | SELECT_MODE_REG,
+                                                    dst: td as u16,
+                                                    a: a as u16,
+                                                    b: b as u16,
+                                                    cmp_imm: 0,
+                                                    val_imm: val as i32,
+                                                },
+                                                (b_u16, last_ii)
+                                            );
+                                            skipped_blocks[arm] = true;
+                                            emitted_triangle = true;
+                                        }
+                                        TriangleAction::AddReg { dst: td, rhs } => {
+                                            if let Some(c_imm) = b_imm32 {
+                                                mark_absorbed!(b);
+                                                push_op!(
+                                                    BcOp::SelectOpI64 {
+                                                        op_flags: encode_cmp_op(eff_op)
+                                                            | SELECT_MODE_ADD,
+                                                        dst: td as u16,
+                                                        a: a as u16,
+                                                        b: rhs as u16,
+                                                        cmp_imm: c_imm,
+                                                        val_imm: 0,
+                                                    },
+                                                    (b_u16, last_ii)
+                                                );
+                                                skipped_blocks[arm] = true;
+                                                emitted_triangle = true;
+                                            } else if let Some(c_imm) = a_imm32 {
+                                                mark_absorbed!(a);
+                                                push_op!(
+                                                    BcOp::SelectOpI64 {
+                                                        op_flags: encode_cmp_op(flip_cmp_op(
+                                                            eff_op
+                                                        )) | CMP_IMM_SWAPPED
+                                                            | SELECT_MODE_ADD,
+                                                        dst: td as u16,
+                                                        a: b as u16,
+                                                        b: rhs as u16,
+                                                        cmp_imm: c_imm,
+                                                        val_imm: 0,
+                                                    },
+                                                    (b_u16, last_ii)
+                                                );
+                                                skipped_blocks[arm] = true;
+                                                emitted_triangle = true;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
-                    if let Some(imm) = b_imm {
-                        mark_absorbed!(b);
-                        push_op!(
-                            BcOp::CmpImmJumpI64 {
-                                op_flags: encode_cmp_op(op) | base_flags,
-                                src: a as u16,
-                                imm,
-                                yes_pc: t_blk as u32,
-                                no_pc: f_blk as u32,
-                            },
-                            (b_u16, last_ii)
-                        );
-                    } else if let Some(imm) = a_imm {
-                        mark_absorbed!(a);
-                        push_op!(
-                            BcOp::CmpImmJumpI64 {
-                                op_flags: encode_cmp_op(flip_cmp_op(op))
-                                    | base_flags
-                                    | CMP_IMM_SWAPPED,
-                                src: b as u16,
-                                imm,
-                                yes_pc: t_blk as u32,
-                                no_pc: f_blk as u32,
-                            },
-                            (b_u16, last_ii)
-                        );
-                    } else {
-                        push_op!(
-                            BcOp::CmpJumpI64 {
-                                op_flags: encode_cmp_op(op) | base_flags,
-                                a: a as u16,
-                                b: b as u16,
-                                yes_pc: t_blk as u32,
-                                no_pc: f_blk as u32,
-                            },
-                            (b_u16, last_ii)
-                        );
+                    if !emitted_triangle {
+                        let b_imm = (a != b && is_int_reg(types, a) && is_int_reg(types, b))
+                            .then(|| block_consts[b as usize])
+                            .flatten()
+                            .and_then(|v| i16::try_from(v).ok());
+                        let a_imm = (a != b && is_int_reg(types, a) && is_int_reg(types, b))
+                            .then(|| block_consts[a as usize])
+                            .flatten()
+                            .and_then(|v| i16::try_from(v).ok());
+
+                        if let Some(imm) = b_imm {
+                            mark_absorbed!(b);
+                            push_op!(
+                                BcOp::CmpImmJumpI64 {
+                                    op_flags: encode_cmp_op(op) | base_flags,
+                                    src: a as u16,
+                                    imm,
+                                    yes_pc: t_blk as u32,
+                                    no_pc: f_blk as u32,
+                                },
+                                (b_u16, last_ii)
+                            );
+                        } else if let Some(imm) = a_imm {
+                            mark_absorbed!(a);
+                            push_op!(
+                                BcOp::CmpImmJumpI64 {
+                                    op_flags: encode_cmp_op(flip_cmp_op(op))
+                                        | base_flags
+                                        | CMP_IMM_SWAPPED,
+                                    src: b as u16,
+                                    imm,
+                                    yes_pc: t_blk as u32,
+                                    no_pc: f_blk as u32,
+                                },
+                                (b_u16, last_ii)
+                            );
+                        } else {
+                            push_op!(
+                                BcOp::CmpJumpI64 {
+                                    op_flags: encode_cmp_op(op) | base_flags,
+                                    a: a as u16,
+                                    b: b as u16,
+                                    yes_pc: t_blk as u32,
+                                    no_pc: f_blk as u32,
+                                },
+                                (b_u16, last_ii)
+                            );
+                        }
                     }
                 } else {
                     block_consts[dst as usize] = None;
@@ -2008,7 +2295,7 @@ impl Program {
             }
             code.truncate(write);
             locs.truncate(write);
-            debug_assert!(starts.windows(2).all(|w| w[0] < w[1]));
+            debug_assert!(starts.windows(2).all(|w| w[0] <= w[1]));
         }
 
         // If any u16-PC fused op target exceeds `u16::MAX`, fall back to generic loop.
@@ -3344,6 +3631,57 @@ impl Program {
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
                     cold_step!(self.exec_ir_cold(&env, pc_idx));
                 }
+                BcOp::SelectOpI64 {
+                    op_flags,
+                    dst,
+                    a,
+                    b,
+                    cmp_imm,
+                    val_imm,
+                } => {
+                    const _: () = assert!(value_tag::I64 == 0);
+                    let mode = op_flags & SELECT_MODE_MASK;
+                    let is_reg = mode == SELECT_MODE_REG;
+                    let val_reg = core::hint::select_unpredictable(is_reg, val_imm as u16, b);
+                    if (unsafe {
+                        reg_tag(regs, a)
+                            | reg_tag(regs, b)
+                            | reg_tag(regs, dst)
+                            | reg_tag(regs, val_reg)
+                    }) == 0
+                    {
+                        let lhs = unsafe { reg_payload(regs, a) } as i64;
+                        let b_val = unsafe { reg_payload(regs, b) } as i64;
+                        let rhs =
+                            core::hint::select_unpredictable(is_reg, b_val, i64::from(cmp_imm));
+                        let c = eval_cmp_i64_branchless(
+                            op_flags,
+                            lhs,
+                            rhs,
+                            (op_flags & CMP_UNSIGNED) != 0,
+                        );
+                        let old = unsafe { reg_payload(regs, dst) } as i64;
+                        let val_reg_val = unsafe { reg_payload(regs, val_reg) } as i64;
+                        let taken_non_imm = core::hint::select_unpredictable(
+                            is_reg,
+                            val_reg_val,
+                            old.wrapping_add(b_val),
+                        );
+                        let taken = core::hint::select_unpredictable(
+                            mode == SELECT_MODE_IMM,
+                            i64::from(val_imm),
+                            taken_non_imm,
+                        );
+                        let res = core::hint::select_unpredictable(c, taken, old);
+                        // Fast path already proved `reg_tag(regs, dst) == value_tag::I64`.
+                        unsafe { (*regs.add(usize::from(dst))).payload = res as u64 };
+                        pc = unsafe { pc.add(1) };
+                        continue;
+                    }
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self
+                        .exec_select_op_cold(&env, pc_idx, op_flags, dst, a, b, cmp_imm, val_imm,));
+                }
                 BcOp::Unary { kind, dst, src } => {
                     let stag = unsafe { reg_tag(regs, src) };
                     let spayload = unsafe { reg_payload(regs, src) };
@@ -3846,12 +4184,16 @@ impl Program {
             let args_slice = unsafe { cs.args.as_slice() };
 
             if cs.str_intrinsic != IrStrIntrinsic::None {
-                let recv_ok = args_slice.first().and_then(|&r| regs_slice.get(r as usize)).copied();
+                let recv_ok = args_slice
+                    .first()
+                    .and_then(|&r| regs_slice.get(r as usize))
+                    .copied();
                 let idx_ok = match cs.str_intrinsic {
                     IrStrIntrinsic::Length => Some(AbiValue::NULL),
-                    IrStrIntrinsic::CharAt => {
-                        args_slice.get(1).and_then(|&r| regs_slice.get(r as usize)).copied()
-                    }
+                    IrStrIntrinsic::CharAt => args_slice
+                        .get(1)
+                        .and_then(|&r| regs_slice.get(r as usize))
+                        .copied(),
                     IrStrIntrinsic::None => None,
                 };
                 if let (Some(rv), Some(iv)) = (recv_ok, idx_ok) {
@@ -4200,9 +4542,10 @@ impl Program {
                     let args_slice = unsafe { vs.args.as_slice() };
                     let idx_ok = match vs.str_intrinsic {
                         IrStrIntrinsic::Length => Some(AbiValue::NULL),
-                        IrStrIntrinsic::CharAt => {
-                            args_slice.first().and_then(|&r| regs_slice.get(r as usize)).copied()
-                        }
+                        IrStrIntrinsic::CharAt => args_slice
+                            .first()
+                            .and_then(|&r| regs_slice.get(r as usize))
+                            .copied(),
                         IrStrIntrinsic::None => None,
                     };
                     if let Some(iv) = idx_ok {
@@ -4926,6 +5269,118 @@ impl Program {
             unsafe { env.engine.services.check_safepoint(env.thread) };
         }
         target_pc
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[cold]
+    #[inline(never)]
+    unsafe fn exec_select_op_cold(
+        &self,
+        env: &ExecEnv<'_>,
+        pc_idx: usize,
+        op_flags: u8,
+        dst: u16,
+        a: u16,
+        b: u16,
+        cmp_imm: i32,
+        val_imm: i32,
+    ) -> usize {
+        let (block_u16, ii_u16) = self.locs[pc_idx];
+        let block_idx = usize::from(block_u16);
+        let ii = usize::from(ii_u16);
+        let frame = unsafe { &mut *env.frame };
+        let mode = op_flags & SELECT_MODE_MASK;
+        let (orig_op, lhs, cmp_rhs) = if mode == SELECT_MODE_REG {
+            let va = unsafe { *frame.native.regs.ptr.add(usize::from(a)) };
+            let vb = unsafe { *frame.native.regs.ptr.add(usize::from(b)) };
+            (decode_cmp_op(op_flags), va, vb)
+        } else {
+            let vs = unsafe { *frame.native.regs.ptr.add(usize::from(a)) };
+            let imm_val = AbiValue::from_i64(i64::from(cmp_imm));
+            if (op_flags & CMP_IMM_SWAPPED) != 0 {
+                (flip_cmp_op(decode_cmp_op(op_flags)), imm_val, vs)
+            } else {
+                (decode_cmp_op(op_flags), vs, imm_val)
+            }
+        };
+        let cond = match unsafe {
+            eval_cmp_val(
+                env.engine,
+                env.thread,
+                env.module,
+                frame,
+                orig_op,
+                lhs,
+                cmp_rhs,
+                (op_flags & CMP_UNSIGNED) != 0,
+            )
+        } {
+            Ok(c) => c,
+            Err(msg) => {
+                unsafe { locate_error(env.engine, env.thread, env.plan.func, block_idx, ii, &msg) };
+                env.outcome.set(AbiExecOutcome::INTERNAL_ERROR);
+                return COLD_RETURN;
+            }
+        };
+        if !cond {
+            return pc_idx + 1;
+        }
+        if mode == SELECT_MODE_IMM {
+            frame.set(u32::from(dst), AbiValue::from_i64(i64::from(val_imm)));
+            return pc_idx + 1;
+        }
+        if mode == SELECT_MODE_REG {
+            let v = unsafe { *frame.native.regs.ptr.add(usize::from(val_imm as u16)) };
+            frame.set(u32::from(dst), v);
+            return pc_idx + 1;
+        }
+        let va = unsafe { *frame.native.regs.ptr.add(usize::from(dst)) };
+        let vb = unsafe { *frame.native.regs.ptr.add(usize::from(b)) };
+        let step = match add_numeric(va, vb, false) {
+            Ok(res) => {
+                frame.set(u32::from(dst), res);
+                StepResult::Continue
+            }
+            Err(ScalarError::FallbackToRuntime) => {
+                let mut out = AbiValue::NULL;
+                let st = unsafe {
+                    (env.engine.services.object.str_add)(
+                        env.thread, env.module, va, vb, 0, &mut out,
+                    )
+                };
+                if st == z42_abi::component::ComponentStatus::OK {
+                    frame.set(u32::from(dst), out);
+                    StepResult::Continue
+                } else {
+                    unsafe {
+                        take_exception_or_fatal(
+                            env.engine,
+                            env.thread,
+                            env.plan.func,
+                            block_idx,
+                            ii,
+                            st,
+                        )
+                    }
+                }
+            }
+            Err(e) => unsafe {
+                raise_scalar_error(
+                    env.engine,
+                    env.thread,
+                    env.module,
+                    env.plan.func,
+                    block_idx,
+                    ii,
+                    e,
+                    false,
+                )
+            },
+        };
+        if matches!(step, StepResult::Continue) {
+            return pc_idx + 1;
+        }
+        unsafe { self.finish_non_continue(env, block_idx, pc_idx, step) }
     }
 
     #[allow(clippy::too_many_arguments)]

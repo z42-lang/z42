@@ -915,3 +915,186 @@ fn boxed_primitive_param_preserves_tag_in_untyped_eq_and_lt() {
     );
 }
 
+#[test]
+fn branchless_triangle_select_and_cond_add_match_both_engines() {
+    use crate::zpkg::ir::{BasicBlock, ExecMode, Terminator};
+    use crate::zpkg::IrType;
+
+    // Tests SelectImmI64 (clamp < 0 -> 0), SelectRegI64 (max), and CondAddI64 (false-arm inverted
+    // `!(x <= 0) -> sum += x`) across positive, zero, and negative inputs, plus cold fallback when
+    // `dst` begins as Null.
+    for (x, init_best, expected_sum, expected_best) in [
+        (-5, 3, 0, 3),
+        (0, 3, 0, 3),
+        (7, 3, 7, 7),
+        (2, 10, 2, 10),
+    ] {
+        let blocks = vec![
+            BasicBlock {
+                label: "b0".into(),
+                instructions: vec![
+                    ConstI64 { dst: 0, val: x },
+                    ConstI64 {
+                        dst: 1,
+                        val: init_best,
+                    },
+                    ConstI64 { dst: 2, val: 0 }, // sum = 0
+                    ConstI64 { dst: 3, val: 0 }, // cmp zero
+                    Instruction::Lt { dst: 4, a: 0, b: 3 },
+                ],
+                terminator: Terminator::BrCond {
+                    cond: 4,
+                    true_label: "b1".into(),
+                    false_label: "b2".into(),
+                },
+            },
+            BasicBlock {
+                label: "b1".into(),
+                instructions: vec![ConstI64 { dst: 0, val: 0 }],
+                terminator: Terminator::Br { label: "b2".into() },
+            },
+            BasicBlock {
+                label: "b2".into(),
+                instructions: vec![Instruction::Gt { dst: 5, a: 0, b: 1 }],
+                terminator: Terminator::BrCond {
+                    cond: 5,
+                    true_label: "b3".into(),
+                    false_label: "b4".into(),
+                },
+            },
+            BasicBlock {
+                label: "b3".into(),
+                instructions: vec![Instruction::Copy { dst: 1, src: 0 }],
+                terminator: Terminator::Br { label: "b4".into() },
+            },
+            BasicBlock {
+                label: "b4".into(),
+                instructions: vec![
+                    ConstI64 { dst: 6, val: 0 },
+                    Instruction::Le { dst: 7, a: 0, b: 6 },
+                ],
+                terminator: Terminator::BrCond {
+                    cond: 7,
+                    true_label: "b6".into(),
+                    false_label: "b5".into(),
+                },
+            },
+            BasicBlock {
+                label: "b5".into(),
+                instructions: vec![IAdd { dst: 2, a: 2, b: 0 }],
+                terminator: Terminator::Br { label: "b6".into() },
+            },
+            BasicBlock {
+                label: "b6".into(),
+                instructions: vec![
+                    ConstI64 { dst: 8, val: 100 },
+                    Instruction::Mul { dst: 9, a: 2, b: 8 },
+                    IAdd {
+                        dst: 10,
+                        a: 9,
+                        b: 1,
+                    },
+                ],
+                terminator: Terminator::Ret { reg: Some(10) },
+            },
+        ];
+        let block_index = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.label.as_ref().to_owned(), i))
+            .collect();
+        let f = crate::zpkg::ir::Function {
+            name: "tri".into(),
+            param_count: 0,
+            ret_type: "int".into(),
+            exec_mode: ExecMode::Interp,
+            blocks,
+            is_static: true,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 0,
+            params_from: 0xFF,
+            max_reg: 10,
+            cold: None,
+            reg_types: Box::new([
+                IrType::I32,
+                IrType::I32,
+                IrType::I32,
+                IrType::I32,
+                IrType::Bool,
+                IrType::Bool,
+                IrType::I32,
+                IrType::Bool,
+                IrType::I32,
+                IrType::I32,
+                IrType::I32,
+            ]),
+            block_index,
+            branch_targets: Vec::new(),
+            frame_meta: None,
+        };
+        both_engines(
+            &module_of(&[], vec![crate::metadata::Function::new(f)]),
+            "tri",
+            &Value::I64(expected_sum * 100 + expected_best),
+        );
+    }
+
+    // Cold fallback: dst starts as Null (uninitialized); false keeps Null, true writes 42.
+    for (x, expected) in [(1, Value::Null), (-1, Value::I64(42))] {
+        let blocks = vec![
+            BasicBlock {
+                label: "b0".into(),
+                instructions: vec![
+                    ConstI64 { dst: 0, val: x },
+                    Instruction::ConstNull { dst: 1 },
+                    ConstI64 { dst: 2, val: 0 },
+                    Instruction::Lt { dst: 3, a: 0, b: 2 },
+                ],
+                terminator: Terminator::BrCond {
+                    cond: 3,
+                    true_label: "b1".into(),
+                    false_label: "b2".into(),
+                },
+            },
+            BasicBlock {
+                label: "b1".into(),
+                instructions: vec![ConstI64 { dst: 1, val: 42 }],
+                terminator: Terminator::Br { label: "b2".into() },
+            },
+            BasicBlock {
+                label: "b2".into(),
+                instructions: vec![],
+                terminator: Terminator::Ret { reg: Some(1) },
+            },
+        ];
+        let block_index = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.label.as_ref().to_owned(), i))
+            .collect();
+        let f = crate::zpkg::ir::Function {
+            name: "tri_null".into(),
+            param_count: 0,
+            ret_type: "int".into(),
+            exec_mode: ExecMode::Interp,
+            blocks,
+            is_static: true,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 0,
+            params_from: 0xFF,
+            max_reg: 3,
+            cold: None,
+            reg_types: Box::new([IrType::I32, IrType::I32, IrType::I32, IrType::Bool]),
+            block_index,
+            branch_targets: Vec::new(),
+            frame_meta: None,
+        };
+        both_engines(
+            &module_of(&[], vec![crate::metadata::Function::new(f)]),
+            "tri_null",
+            &expected,
+        );
+    }
+}
