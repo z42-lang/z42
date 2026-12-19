@@ -238,10 +238,10 @@ PRIM 数组的读写内联（`object::packed_array_data`）不变。
 > `crates/z42-jit/src/translate/object.rs`（`emit_type_check_ic_probe` / `emit_is_instance_ic` / `emit_as_cast_ic`）、
 > `crates/z42-jit/src/helpers/object.rs`（`jit_is_instance_ic` / `jit_as_cast_ic`）。
 
-对不含动态泛型标记（`$mta:` / `$cta:`）的 64 位 `IsInstance` / `AsCast` 站点，`LazyCompiler` 为每个站点分配一个驻留的 16 槽直接映射 `JitTypeCheckIc`：
+对不含动态泛型标记（`$mta:` / `$cta:`）的 64 位 `IsInstance` / `AsCast` 站点，`LazyCompiler` 为每个站点分配一个驻留的 16 槽 `JitTypeCheckIc`：
 
-- **普通对象（`OBJ_META_BIT == 0`）**：按 `tid & 15` 探测单字 `plain_slots[idx]: AtomicU64`，编码 `((tid + 1) << 1) | matched`（`0` 为空槽）。单次对齐 64 位读写在 x86-64 / ARM64 上均无撕裂、零内存屏障。
-- **擦除泛型对象（`OBJ_META_BIT != 0` 且偶数 interned `TypeArgs` 指针）**：从对象尾部的 `ObjMeta` 读出 `meta_ptr`，按 `(tid ^ (meta_ptr >> 4)) & 15` 探测写一次的 `generic_slots[idx]: AtomicPtr<JitGenericTypeCheckEntry>`（通过硬件地址依赖在 ARM64 与 x86-64 上安全读出 `(meta_ptr, tid, matched)`，无额外屏障；带原生载荷的奇数 `Box<ObjExtras>` 指针不入缓存，走 helper）。
+- **普通对象（`OBJ_META_BIT == 0`）**：按 `tid & 15` 直接映射探测单字 `plain_slots[idx]: AtomicU64`，编码 `((tid + 1) << 1) | matched`（`0` 为空槽）。单次对齐 64 位读写在 x86-64 / ARM64 上均无撕裂、零内存屏障。
+- **擦除泛型对象（`OBJ_META_BIT != 0` 且偶数 interned `TypeArgs` 指针）**：从对象尾部的 `ObjMeta` 读出 `meta_ptr`，以 64 位 Fibonacci 乘法混合 `((meta_ptr * 0x9E37_79B9_7F4A_7C15) >> 60) ^ tid` 作为起始槽位，对写一次的 16 槽 `generic_slots: [AtomicPtr<JitGenericTypeCheckEntry>; 16]` 做有界线性探测（通过硬件地址依赖在 ARM64 与 x86-64 上安全读出 `(meta_ptr, tid, matched)`，无额外屏障；同一站点最多 16 种擦除泛型实例化零冲突命中；带原生载荷的奇数 `Box<ObjExtras>` 指针不入缓存，走 helper）。
 - **`Null` 快路径**：`IsInstance` 直接返回 `false`，`AsCast` 直接写 `Null`；`AsCast` 命中后以无分支 `select` 写回原对象或 `Null`；紧邻 `BrCond` 且无其它内存读者的 `IsInstance` 直接经 `pending_br_cond` 融合，省去 `frame.regs[dst]` 内存写。
 
 ## 无参无构造器 `ObjNew` 单次 TLS TLAB 快路径
