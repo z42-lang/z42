@@ -560,6 +560,6 @@ fn install_ic(ic: Option<&VCallIc>, arity: usize, recv_type: u32, target: &VCall
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "vcall_tests.rs"]
 mod vcall_tests;

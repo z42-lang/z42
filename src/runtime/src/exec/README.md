@@ -13,10 +13,10 @@
 | `ops/object/static_defaults.rs` | 静态字段声明类型的零值与值类型物化，需要加载和 GC 的执行语义 |
 | `stack_guard.rs` | 原生栈余量、致命标记与报告；两个后端共用 |
 | `init.rs` | 类型与包初始化屏障、执行、parked 等待及异常构造 |
-| `thread_state.rs` | `ThreadExecState` 的帧、池、arena、异常槽、异步续体交接根与 JIT 中立头；每线程独立 |
+| `thread_state.rs` | `ThreadExecState` 的帧栈、arena、异常槽、异步续体交接根与 JIT 中立头；每线程独立 |
 | `async_cont.rs` | 异步挂起帧 `Continuation` 按需捕获（含 `StructRef` 装箱与 `sret` 保持）、`O(1)` 内层循环恢复与 `block_on_continuation` 同步桥接 |
 | `state.rs` | `ExecState` 组合每 VM 引擎注册表、builtin 目录与栈分配策略；对象协议由 Core 单独持有 |
-| `native.rs` | native 调用与 owned pin 提供方契约；门面在创建 VM 前登记，worker 共享 |
+| `native_call_services.rs` | native 调用与 owned pin 提供方契约；门面在创建 VM 前登记，worker 共享 |
 | `active_vm.rs` | native-interop 回调的活动 VM TLS 与激活 guard；底帧与宿主重入共用，退出时恢复前一上下文 |
 | `engine/` | Engine / ActiveTier 注册、`BaselineTier` 与 `OptimizingTier` 纯 C ABI 适配、调试挂钩与 OSR 交接；门面按 feature 装配，后端持有代码及激活；corelib 的反射、attribute 和线程回调也经此入口 |
 | `ir_lower/` | 引擎中立的 IR 降级桥（`IrFunction` + `CachedIrFunction` + 静态符号/内建/direct-reader 查询），供 `DispatchService::prepare_function`（`z42-interp`）与 `DispatchService::lower_for_jit`（`z42-jit`）共享 |
@@ -24,13 +24,13 @@
 | `ops/call.rs` / `ops/stringify.rs` | 冷 Call/FnRef 绑定及 ToString 协议执行，调用经已注册 Engine |
 | `call/entry.rs` | 程序入口参数校验、GC 根保护、引擎派发与类型化调用失败 |
 | `call/engine_guards.rs` | 栈底激活安装 VM / heap TLS，最后一帧退出恢复；支持嵌套宿主重入 |
-| `call/`（经 exec 根再导出） | 共享帧记录和栈分配策略从 `exec` 根访问。帧栈、寄存器池和各类帧内 arena 由执行层封装 |
-| `call/builtins.rs` | 按 ID / 名称派发 builtin，按 `(provider, export)` 派发模块函数；共享计数、异常与 void 语义，门面提供 callable 表 |
+| `call/`（经 exec 根再导出） | 共享帧记录和栈分配策略从 `exec` 根访问。帧栈和各类帧内 arena 由执行层封装 |
+| `call/builtin_dispatch.rs` | 按 ID / 名称派发 builtin，按 `(provider, export)` 派发模块函数；共享计数、异常与 void 语义，门面提供 callable 表 |
 | `call/builtin_abi/` | builtin 参数、返回值、阻塞调用协议及错误映射；corelib 与 interop 只提供实现 |
 | `call/outcome.rs` / `call/forward.rs` / `call/type_param_env.rs` | 共享执行结果、Native 桩折叠和激活类型实参 |
 | `ops/structs.rs` | struct 分配（`StructAlloc` 站点经 `StructTypeCell` 记住解析过的类型）、复制、装箱（`box_struct_slot` 从槽位直接写新盒子）、拆箱和符号化字段检查，两个后端仅保留帧适配 |
 | `stack.rs` | 栈快照、栈迹格式与根遍历；沿用所属线程 / 暂停所属线程的读取约束 |
-| `ops/vcall.rs` / `ops/obj_new.rs` / `ops/cast.rs` | 共享派发、构造与类型判定的加载/初始化/异常编排，纯事实查询来自 runtime/dispatch |
+| `ops/vcall.rs` / `ops/obj_new.rs` / `ops/cast.rs` | 共享派发、构造与类型判定的加载/初始化/异常编排，纯事实查询来自 `metadata/dispatch` |
 | `ops/references.rs` | ref 位置的读取与写回；解释器和 builtin ABI 共用，数组/字段委托 objops 屏障 |
 | `ops/convert.rs` | 值级数值转换入口（委托 `z42-abi::scalar::convert_primitive`） |
 | `engine_parity_tests/` | 跨引擎白盒一致性测试（`baseline_tests.rs` 覆盖 `z42-interp` 基线路径，其余子模块覆盖 `z42-interp` / `z42-jit` 双引擎语义与分层对账） |
@@ -46,7 +46,7 @@
 
 解释器和 JIT 通过共享执行操作分配、复制和访问帧内 struct。装箱从执行层取得快照，GC 通过执行层扫描 struct 的引用叶子。
 
-两个引擎通过 `ThreadExecState::prepare_registers` 填入参数并将其余寄存器置为 `Null`。帧退出根栈后，经 `recycle_registers` 归还。
+两个引擎各自管理激活帧的寄存器缓冲，并通过 `AbiRegBuffer` 注册进 `FrameStack` 供 GC 根扫描与异常栈回溯读取。
 
 解释器和 JIT helper 直接从 `z42_abi::scalar` 调用共享纯标量原语；Core 的 `ops/convert.rs` 提供 `Value` 级转换桥接。异常对象的构造和传播由调用方处理。
 

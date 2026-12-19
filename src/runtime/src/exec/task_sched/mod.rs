@@ -728,6 +728,6 @@ pub(crate) fn drive_root_continuation(ctx: &VmContext, module: &Module) -> Resul
         .drive_root_continuation(ctx, module)
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "task_sched_tests.rs"]
 mod task_sched_tests;

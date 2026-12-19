@@ -466,7 +466,7 @@ pub(crate) mod typed {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "task_tests.rs"]
 mod tests;
 

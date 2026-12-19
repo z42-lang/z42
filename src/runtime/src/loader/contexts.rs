@@ -431,6 +431,6 @@ pub(crate) fn is_synthesized_fn(qualified: &str) -> bool {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "context_tests.rs"]
 mod context_tests;

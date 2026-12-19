@@ -132,13 +132,13 @@ xtask flow plan --event-file "$GITHUB_EVENT_PATH" \
 | 发布归档与索引实现、归档自检 | 四平台种子 SDK 执行 `check release-archives`，覆盖所有 RID / workload 归档与真实解包；生产归档仍保留发布义务，选中 SDK 时由 SDK 验证覆盖 |
 | 私有标准库测试 | 准备工具链，仅执行所属包；不测性能 |
 | 标准库 `tests/<name>/` 目录 | golden 重放、JIT 一致性，加所属包的单测——该目录可能是 golden，也可能是带 `[Test]` 的目录型 unit，路径分不出来，取并集 |
-| 运行时同级单测、`gc/heap_tests/*.rs`、明确登记的测试模块和组件 crate 集成测试 | 仅完整 Rust harness。堆单测由 `heap.rs` 在 `cfg(all(test, z42_test_facade))` 下引入。可由 `jit-test-support` 单独启用的 `test_builtins.rs` 保留生产验证 |
+| 运行时同级单测、`gc/heap_tests/*.rs`、明确登记的测试模块和组件 crate 集成测试 | 仅完整 Rust harness。堆单测由 `heap.rs` 在 `cfg(test)` 下引入。可由 `jit-test-support` 单独启用的 `test_builtins.rs` 保留生产验证 |
 | 私有 benchmark | 仅所属性能类别；不自动选择正确性 job |
 | 标准库实现文件 | 按依赖选标准库单元与 micro；保留宿主、编译器和整程序性能验证 |
 | 入库字节基线夹具（`{zbc,zpkg}-format/`） | 编译器、标准库单测，加读取它们的 Rust strict-pin 测试 |
 | Android / iOS / wasm 执行器 | 仅对应平台编译与 smoke；共享设备实现仍保留全部平台契约 |
 | `examples/**/README.md` | 文档链接检查；不当成章节重放 |
-| VM 内部算法（仅 `exec/call/reg_pool.rs`、`exec/task_sched/wait.rs`） | PR 保留四平台宿主、桌面 C ABI、解释器与 JIT、编译器、标准库、工具链消费和性能验证，示例由 Linux 开发 SDK 重放，省去宿主 SDK 打包和设备打包及测试。非 PR 仍执行完整平台验证 |
+| VM 内部算法（仅 `exec/task_sched/wait.rs`） | PR 保留四平台宿主、桌面 C ABI、解释器与 JIT、编译器、标准库、工具链消费和性能验证，示例由 Linux 开发 SDK 重放，省去宿主 SDK 打包和设备打包及测试。非 PR 仍执行完整平台验证 |
 | 其他 VM / 编译器 / 标准库生产源 | 正确性消费者与对应性能类别；其他 VM 生产源保留完整运行时和平台契约 |
 | 无法识别的输入 | 完整策略，不以“脚本文件”作为自动免测依据 |
 

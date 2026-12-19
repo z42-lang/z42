@@ -30,7 +30,7 @@ pub use module::Module;
 
 pub use crate::zpkg::ir::CmpOp;
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 mod runtime_tests;
 
 pub(crate) mod reflection;

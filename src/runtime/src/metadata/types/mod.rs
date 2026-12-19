@@ -10,9 +10,9 @@ pub(crate) use registry::{
 pub(crate) use registry::{build_type_registry, try_fixup_inheritance};
 pub(crate) use constraints::verify_constraints;
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 mod constraint_tests;
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 mod chain_tests;
 
 /// Find the precise descriptor first. An imported instantiation can carry its

@@ -147,6 +147,6 @@ impl RuntimeObserverRegistry {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "observer_tests.rs"]
 mod tests;

@@ -140,7 +140,7 @@ impl DetachedBlock {
     }
 
     /// A handle to the block, valid while `self` lives (no ownership transfer).
-    #[cfg(all(test, z42_test_facade))]
+    #[cfg(test)]
     pub(crate) fn handle(&self) -> VarGcRef {
         VarGcRef::pack(self.header, FIRST_GEN)
     }

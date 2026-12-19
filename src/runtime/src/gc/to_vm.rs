@@ -96,6 +96,6 @@ pub(crate) fn debug_assert_not_native_parked() {
     });
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "to_vm_tests.rs"]
 mod to_vm_tests;

@@ -494,6 +494,6 @@ fn ancestry_verdict(
 }
 
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "cast_tests.rs"]
 mod cast_tests;

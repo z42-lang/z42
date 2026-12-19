@@ -196,6 +196,6 @@ impl std::fmt::Debug for OwnedObject {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "owned_object_tests.rs"]
 mod owned_object_tests;

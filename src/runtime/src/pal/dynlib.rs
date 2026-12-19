@@ -118,6 +118,6 @@ impl Library {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "dynlib_tests.rs"]
 mod tests;

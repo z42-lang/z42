@@ -198,6 +198,6 @@ pub fn invoke_args(ctx: &VmContext, module: &Module, func: &Function,
 }
 
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "engine_tests.rs"]
 mod engine_tests;

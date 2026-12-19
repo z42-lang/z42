@@ -222,6 +222,6 @@ pub(crate) fn read_zbc_namespace(data: &[u8]) -> Result<String> {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "namespace_index_tests.rs"]
 mod tests;

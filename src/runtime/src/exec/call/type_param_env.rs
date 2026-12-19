@@ -239,6 +239,6 @@ fn inherited_type_arg(
     None
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "type_param_env_tests.rs"]
 mod type_param_env_tests;

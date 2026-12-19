@@ -6,6 +6,6 @@ pub(crate) fn fill(buf: &mut [u8]) -> std::io::Result<()> {
     super::sys::random::fill(buf)
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "random_tests.rs"]
 mod tests;

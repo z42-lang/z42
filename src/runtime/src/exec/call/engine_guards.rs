@@ -84,6 +84,6 @@ impl EngineGuards {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "engine_guards_tests.rs"]
 mod engine_guards_tests;

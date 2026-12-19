@@ -130,5 +130,5 @@ pub use array::jit_layout as array_jit_layout;
 pub use string::jit_layout as string_jit_layout;
 pub use string::Str;
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 mod object_tests;

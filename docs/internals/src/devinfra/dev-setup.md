@@ -84,31 +84,29 @@ mkdir -p artifacts && cp -R <warm 树>/artifacts/xtask artifacts/
 
 ## 3. VM 的 cargo feature
 
-`src/runtime/Cargo.toml` 的 `[features]`：
+`src/runtime/Cargo.toml` 的主要 `[features]`：
 
 | feature | 默认 | 作用 |
 |---|:---:|---|
-| `jit` | ✅ | Cranelift JIT 后端（桌面 x64 / aarch64） |
+| `cli` | ✅ | `z42vm` 命令行宿主入口 |
+| `interp` | ✅ | 基线字节码解释器能力开关（实际组件经静态登记或动态库接入） |
+| `jit` | ✅ | Cranelift JIT 后端能力开关（桌面 x64 / aarch64 / Android / iOS 模拟器） |
 | `native-interop` | ✅ | Tier 1 native 扩展 ABI（dlopen + libffi），同时启用 `component-loading` |
 | `component-loading` | ✅ | 经 PAL 加载同构建组件库；静态组件不依赖此开关 |
-| `mimalloc-alloc` | ✅ | z42vm 二进制的全局分配器走 mimalloc |
-| `net` | ✅ | `Std.Net` socket（Rust 标准库 net 模块 + `socket2`）；关掉时网络 builtin 抛 `NetUnsupportedException` |
-| `tls` | ✅ | 在 `net` 之上加 rustls TLS 客户端 |
-| `interp-only` | — | 只表意图（不引额外依赖），平台 preset 用它 |
-| `aot` | — | AOT 占位，无实现 |
-| `bundled-compression` | — | 静态链接 `z42-compression` 而不是 dlopen（wasm 必须） |
+| `net` | ✅ | `Std.Net` socket（Rust 标准库 net 模块 + `socket2`）；TLS 由独立 `z42-crypto` 模块提供 |
+| `repl` | ✅ | 静态链接 REPL 原生模块（`z42i` 用） |
+| `mimalloc-alloc` | — | 静态嵌入可执行宿主的全局分配器走 mimalloc |
+| `interp-only` | — | 仅解释器意图标识（不引入 `jit`），供 `wasm` 等 preset 与依赖图检查使用 |
+| `bundled-compression` | — | 内联链接 `z42-compression/backend` |
 | `dhat-heap` / `profile-contention` | — | 分析用，见[调试与运行时诊断](debugging.md) |
-| `z42-test-fixtures` | — | 由 `xtask test runtime` 和 GREEN 的 Rust 单测启用，使用 xtask 预编译的字节码和标准库路径。直接跑 Cargo 默认关闭 |
+| `z42-test-fixtures` | — | 由 `xtask test runtime` 和 GREEN 的 Rust 单测启用（同时打开 `jit-test-support`），使用 xtask 预编译的字节码和标准库路径 |
 
-平台 preset 是现成的组合：`wasm` = `interp-only` + `bundled-compression`；
-`ios` / `android` = `interp-only` + `aot` + `native-interop` + `bundled-compression` + `net` + `tls`。
+打包图预设包括 `desktop-dynamic`、`desktop-static`、`ios-static`、`iossim-static`、`android-static`、`wasm-static`。
 
 ```bash
 ./xtask build runtime
 (cd src/runtime && cargo build --no-default-features --features interp-only)
 ```
-
-> 没有名为 `interp` 或 `host` 的 feature；解释器是无条件编进去的。
 
 ### 统一 Rust 构建配置
 

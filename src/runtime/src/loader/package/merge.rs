@@ -68,6 +68,6 @@ fn remap_functions(functions: &mut [crate::metadata::Function], str_offset: u32)
     for func in functions { func.remap_string_ids(str_offset); }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "merge_tests.rs"]
 mod tests;

@@ -655,6 +655,6 @@ impl crate::object::ObjRef {
 
 // ── Value ────────────────────────────────────────────────────────────────────
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "storage_tests.rs"]
 mod storage_tests;

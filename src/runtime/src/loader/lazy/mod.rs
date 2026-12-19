@@ -564,7 +564,7 @@ mod registry;
 mod resolve;
 mod symbols;
 pub(crate) use symbols::symbol_key;
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 use resolve::is_primitive_keyword_name;
 
 impl LazyLoader {
@@ -660,14 +660,14 @@ impl LazyLoader {
 
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "lazy_loader_tests.rs"]
 mod lazy_loader_tests;
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "lazy_loader_types_tests.rs"]
 mod lazy_loader_types_tests;
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "lazy_loader_strings_tests.rs"]
 mod lazy_loader_strings_tests;

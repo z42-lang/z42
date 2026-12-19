@@ -13,9 +13,6 @@ fn host_build() -> Result<(), Box<dyn Error>> {
     let runtime = manifest;
     println!("cargo:rustc-env=Z42_RUNTIME_DIR={}", runtime.display());
     println!("cargo:rustc-env=Z42_COMPONENT_TARGET={}", env::var("TARGET")?);
-    // The facade owns the cross-layer white-box harness over shared source files.
-    println!("cargo:rustc-check-cfg=cfg(z42_test_facade)");
-    println!("cargo:rustc-cfg=z42_test_facade");
     println!("cargo:rustc-check-cfg=cfg(z42_jit_supported)");
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();

@@ -187,6 +187,6 @@ fn store_builtin(ctx: &VmContext, args: &(impl ArgSource + ?Sized)) -> crate::ex
     store(ctx, args).map(|()| None).map_err(|err| Box::new(fault(err)))
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "union_frame_tests.rs"]
 mod tests;

@@ -180,7 +180,7 @@ impl VarHoleStash {
     }
 
     /// Unused slots across every class (tests).
-    #[cfg(all(test, z42_test_facade))]
+    #[cfg(test)]
     pub(crate) fn unused(&self) -> usize {
         self.batches.iter().map(|b| b.slots.len() - b.next).sum()
     }
@@ -360,6 +360,6 @@ impl VarRegion {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
+#[cfg(test)]
 #[path = "holes_tests.rs"]
 mod holes_tests;

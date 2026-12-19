@@ -1,16 +1,12 @@
 //! Core implementation of [`z42_abi::services::FrameService`].
 
 use core::ffi::c_void;
-use std::mem::ManuallyDrop;
 use std::sync::atomic::Ordering;
 
 use z42_abi::component::{ApiHeader, ComponentInterface, ComponentStatus};
 use z42_abi::services::{AbiRegBuffer, FrameService};
-use z42_abi::types::{
-    AbiCallArgs, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle,
-};
+use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ModuleHandle, ThreadHandle};
 
-use crate::exec::args::CallArgs;
 use crate::exec::frames::VmFrame;
 use crate::exec::ops::object::OpError;
 use crate::exec::type_param_env::TypeParamEnv;
@@ -19,56 +15,9 @@ use crate::object::tokens::TypeKeyCell;
 use crate::object::Value;
 
 use super::{
-    abi_str, abi_to_val, decode_call_args, module_ref, opaque_mta, raise_op_error,
-    record_internal_error, val_to_abi, vm_ref,
+    abi_str, abi_to_val, module_ref, opaque_mta, raise_op_error, record_internal_error, val_to_abi,
+    vm_ref,
 };
-
-unsafe extern "C" fn prepare_regs(
-    thread: ThreadHandle,
-    min_len: usize,
-    args: *const AbiCallArgs,
-    out_buf: *mut AbiRegBuffer,
-) -> ComponentStatus {
-    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
-    };
-    let Some(out_buf) = (unsafe { out_buf.as_mut() }) else {
-        return ComponentStatus::INVALID_ARGUMENT;
-    };
-    let call_args = if args.is_null() {
-        CallArgs::Values(&[])
-    } else {
-        let Some(decoded) = (unsafe { decode_call_args(args) }) else {
-            return ComponentStatus::INVALID_ARGUMENT;
-        };
-        decoded
-    };
-    match ctx.exec().prepare_registers(min_len, call_args) {
-        Ok(vec) => {
-            let mut md = ManuallyDrop::new(vec);
-            *out_buf = AbiRegBuffer {
-                ptr: md.as_mut_ptr().cast::<AbiValue>(),
-                len: md.len(),
-                cap: md.capacity(),
-            };
-            ComponentStatus::OK
-        }
-        Err(err) => record_internal_error(ctx, err),
-    }
-}
-
-unsafe extern "C" fn recycle_regs(thread: ThreadHandle, buf: AbiRegBuffer) {
-    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
-        return;
-    };
-    if buf.ptr.is_null() && buf.cap == 0 {
-        return;
-    }
-    // SAFETY: `buf` was produced by `prepare_regs` from a `Vec<Value>` with identical
-    // element size/alignment (`AbiValue` == `Value`).
-    let vec = unsafe { Vec::from_raw_parts(buf.ptr.cast::<Value>(), buf.len, buf.cap) };
-    ctx.exec().recycle_registers(vec);
-}
 
 unsafe extern "C" fn push_frame(
     thread: ThreadHandle,
@@ -495,8 +444,6 @@ unsafe extern "C" fn capture_suspend(
 
 pub(super) static SERVICE: FrameService = FrameService {
     header: ApiHeader::of::<FrameService>(FrameService::VERSION),
-    prepare_regs,
-    recycle_regs,
     push_frame,
     pop_frame,
     set_top_frame_pc,
