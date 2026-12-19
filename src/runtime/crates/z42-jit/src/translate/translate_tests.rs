@@ -68,6 +68,10 @@ fn test_compiler() -> LazyCompiler {
     let symbols = [
         HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
         HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new(
+            "jit_null_locals",
+            crate::helpers::call::jit_null_locals as *const c_void,
+        ),
         HelperSymbol::new("jit_div", stub_div as *const c_void),
         HelperSymbol::new("jit_rem", stub_rem as *const c_void),
     ];
@@ -919,6 +923,10 @@ fn hoisted_array_single_bounds_guard_handles_fast_non_packed_and_oob() {
     let symbols = [
         HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
         HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new(
+            "jit_null_locals",
+            crate::helpers::call::jit_null_locals as *const c_void,
+        ),
         HelperSymbol::new("jit_array_data_opt", stub_array_data_opt as *const c_void),
         HelperSymbol::new("jit_array_get", stub_array_get as *const c_void),
         HelperSymbol::new("jit_array_set", stub_array_set as *const c_void),
@@ -1157,6 +1165,10 @@ fn non_hoisted_inline_array_set_and_ref_get_skip_shape_helpers() {
     let symbols = [
         HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
         HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new(
+            "jit_null_locals",
+            crate::helpers::call::jit_null_locals as *const c_void,
+        ),
         HelperSymbol::new("jit_array_data_opt", stub_shape_unexpected as *const c_void),
         HelperSymbol::new("jit_array_ref_data_opt", stub_shape_unexpected as *const c_void),
         HelperSymbol::new("jit_array_set", stub_array_set_fallback as *const c_void),
@@ -1347,6 +1359,10 @@ fn block0_initialized_array_hoists_once_across_loop_and_osr() {
     let symbols = [
         HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
         HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new(
+            "jit_null_locals",
+            crate::helpers::call::jit_null_locals as *const c_void,
+        ),
         HelperSymbol::new("jit_copy", stub_copy as *const c_void),
         HelperSymbol::new("jit_array_data_opt", stub_array_data_opt as *const c_void),
         HelperSymbol::new("jit_array_set", stub_array_set as *const c_void),
@@ -1573,6 +1589,10 @@ fn hoisted_array_set_width8_and_ref_get_stride8_and_mixed_paths() {
     let symbols = [
         HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
         HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new(
+            "jit_null_locals",
+            crate::helpers::call::jit_null_locals as *const c_void,
+        ),
         HelperSymbol::new("jit_array_data_opt", stub_prim_data as *const c_void),
         HelperSymbol::new("jit_array_ref_data_opt", stub_ref_data as *const c_void),
         HelperSymbol::new("jit_array_set", stub_array_set_fb as *const c_void),
@@ -1818,6 +1838,10 @@ fn nested_loop_hoists_inner_array_once_per_outer_iteration() {
     let symbols = [
         HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
         HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new(
+            "jit_null_locals",
+            crate::helpers::call::jit_null_locals as *const c_void,
+        ),
         HelperSymbol::new("jit_array_data_opt", fake_array_data_opt as *const c_void),
         HelperSymbol::new("jit_array_get", stub_array_get_fb as *const c_void),
     ];
@@ -2038,6 +2062,10 @@ fn scoped_preheader_hoist_preserves_dead_bool_brcond() {
     let symbols = [
         HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
         HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new(
+            "jit_null_locals",
+            crate::helpers::call::jit_null_locals as *const c_void,
+        ),
         HelperSymbol::new("jit_array_data_opt", fake_array_data_opt as *const c_void),
         HelperSymbol::new("jit_array_get", stub_array_get_fb as *const c_void),
     ];
