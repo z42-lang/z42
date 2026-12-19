@@ -133,6 +133,48 @@ fn promotes_typed_array_len_and_scalar_field_get_destinations() {
 }
 
 #[test]
+fn promotes_scalar_field_set_values_and_disqualifies_receiver() {
+    let rt = [
+        IrType::Ref, // r0: object receiver
+        IrType::I32, // r1: FieldSet i32 val -> promoted
+        IrType::F64, // r2: FieldSet f64 val -> promoted
+        IrType::Ref, // r3: FieldSet ref val -> not promoted
+        IrType::I64, // r4: integer reg misused as FieldSet receiver -> disqualified
+    ];
+    let insns = [
+        IrInsn::FieldSet {
+            obj: 0,
+            val: 1,
+            ic_ptr: core::ptr::null(),
+            name_idx: 0,
+        },
+        IrInsn::FieldSet {
+            obj: 0,
+            val: 2,
+            ic_ptr: core::ptr::null(),
+            name_idx: 0,
+        },
+        IrInsn::FieldSet {
+            obj: 4,
+            val: 3,
+            ic_ptr: core::ptr::null(),
+            name_idx: 0,
+        },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: insns.len() as u32,
+        terminator: IrTerm::RetVal { reg: 1 },
+    }];
+    let ok = compute_promotable_regs(&rt, 4, &blocks, &insns, &[], &[], &[], true);
+    assert!(!ok[0], "receiver stays in frame.regs");
+    assert!(ok[1], "FieldSet integer val should be promoted");
+    assert!(ok[2], "FieldSet F64 val should be promoted");
+    assert!(!ok[3], "FieldSet ref val stays in frame.regs");
+    assert!(!ok[4], "FieldSet receiver must be disqualified");
+}
+
+#[test]
 fn bool_mem_needed_elides_dead_cmp_tails_and_preserves_live_bools() {
     let rt = [
         IrType::I64,  // r0: a
