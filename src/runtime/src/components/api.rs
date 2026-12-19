@@ -119,7 +119,7 @@ pub(crate) fn engine_registry() -> crate::exec::EngineRegistry {
 }
 #[cfg(feature = "debugger-hooks")]
 pub use super::debugger_abi::DebugSession;
-#[cfg(feature = "desktop-debugger")]
+#[cfg(all(feature = "cli", feature = "debugger-hooks", not(target_arch = "wasm32")))]
 pub(crate) use super::debugger_abi::DebugStop;
 
 /// Resolve an explicitly registered debugger or load the colocated component.
@@ -185,7 +185,7 @@ pub(crate) unsafe fn prepare_observed_debugger(
     let controller = super::debugger_abi::install(ctx, *interface, code.clone(), target)?;
     Ok(DebugSession {
         controller, code,
-        #[cfg(feature = "desktop-debugger")]
+        #[cfg(all(feature = "cli", feature = "debugger-hooks", not(target_arch = "wasm32")))]
         scheduler: std::sync::Arc::downgrade(&ctx.core().exec().task_runtime),
     })
 }

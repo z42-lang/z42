@@ -13,7 +13,7 @@
 | C 嵌入 | [`z42_host.h`](../../include/z42_host.h) 声明会话、句柄、回调与状态码。宿主统一包含 [`z42.h`](../../include/z42.h) |
 | 从 Rust 调用宿主 C 接口 | 函数、句柄和签名类型从 `z42::host` 导入，包括 `Z42WriteSinkFn`、`Z42HostStatus` 和 `Z42Error` |
 | 直接加载并持有程序 | `host::{LoadOptions, LoadedProgram, execution_available}`。程序实现见 [`vm/program.rs`](../vm/program.rs) |
-| 桌面源码调试 | `desktop_debug` 负责专用调试子进程的 DAP 会话、停点和程序输出 |
+| 桌面源码调试 | `debug_wire` 经本机回环 `Z42/2` 文本协议向 `z42d` 暴露断点、单步、栈帧与任务快照，DAP JSON 适配完全由工具链承担 |
 | 文件读取 | `host::{FileResolver, FileKind}`。loader 请求文件名与类型，C 入口适配 writer 与线程局部错误 |
 | 崩溃报告 | `host::signal::install`（profiler 验证钩子保留在内部 `diagnostics` / `components::bridge`，不向宿主泄露 `&VmContext`） |
 

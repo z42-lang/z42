@@ -110,7 +110,7 @@ impl<V> ShardedTable<V> {
 
     /// Copy scalar debugger data under one shard lock at a time. No heap
     /// access, serialization or cross-shard consistency is required here.
-    #[cfg(feature = "desktop-debugger")]
+    #[cfg(all(feature = "cli", feature = "debugger-hooks", not(target_arch = "wasm32")))]
     pub(super) fn debug_rows<T>(&self, limit: usize, copy: impl Fn(u64, &V) -> T) -> (Vec<T>, bool) {
         let mut rows = Vec::new();
         for shard in self.shards.iter() {
