@@ -169,6 +169,18 @@ public sealed partial class ExprEmitter {
         return this._snapshotUnion(this.Emit(expr), expr.Type());
     }
 
+    // Struct builtins consume a frame slot even when the union fits in one register.
+    internal TypedReg _unionValueSlot(BoundExpr expr, bool snapshot) {
+        Z42Type type = this._ctx.ConcreteUnionType(expr.Type());
+        TypedReg value = this.Emit(expr);
+        if (UnionStorageLayout.WideFor(type) != null) {
+            return snapshot ? this._snapshotUnion(value, type) : value;
+        }
+        TypedReg slot = this._allocWideUnion(type, UnionStorageLayout.For(type));
+        this._ctx.Emit(new BuiltinInstr(this._ctx.Alloc(IrType.Void), "__union_pack_slot", new TypedReg[] { slot, value }, 2));
+        return slot;
+    }
+
     internal TypedReg _snapshotUnion(TypedReg value, Z42Type type) {
         if (UnionCaseSymbol.UnionOf(type) == null) { return value; }
         type = this._ctx.ConcreteUnionType(type);

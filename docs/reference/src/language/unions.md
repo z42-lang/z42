@@ -208,9 +208,28 @@ Entry copy = (Entry)saved;
 bool present = copy is Entry.Text(_);
 ```
 
+### 按值比较和哈希
+
+同一闭合联合类型的两个值可以用 `==` 和 `!=` 比较。分支相同、载荷相等时两个值相等。`Equals(object)` 也检查联合类型和泛型实参，遇到 `null` 或其他类型返回 `false`。相等的值有相同的 `GetHashCode()`，不要依赖具体的哈希数值。
+
+比较沿用装箱联合的表示规则。标量载荷按位比较，所以浮点正零和负零不同，位模式相同的 NaN 相等。字符串按内容比较，普通类实例和数组按引用身份比较。联合数组本身的 `==` 仍比较数组身份。
+
+```z42
+using Std.Collections;
+
+union Key { None, Name(string), Index(int) }
+
+var labels = new Dictionary<Key, string>();
+labels[Key.Name("x")] = "横轴";
+bool found = labels.ContainsKey(Key.Name("x"));
+var seen = new HashSet<Key>();
+seen.Add(Key.Index(1));
+bool added = seen.Add(Key.Index(1)); // false
+```
+
 ### 泛型容器中的联合值
 
-`List<Entry>`、`Queue<Entry>`、`Stack<Entry>` 和 `Dictionary<int, Entry>` 通过装箱保存联合值，读取并修改副本不会改写原元素。列表、队列和栈的 `ToArray()` 返回独立的内联联合数组，分别按列表顺序、队首到队尾和栈顶到栈底排列。联合不支持作为字典键。
+`List<Entry>`、`Queue<Entry>`、`Stack<Entry>` 和 `Dictionary<int, Entry>` 通过装箱保存联合值，读取并修改副本不会改写原元素。列表、队列和栈的 `ToArray()` 返回独立的内联联合数组，分别按列表顺序、队首到队尾和栈顶到栈底排列。联合也能用作 `Dictionary` 的键和 `HashSet` 的元素。`Keys()`、`Values()` 和集合的 `ToArray()` 按插入顺序返回独立快照，跳过已删除项。
 
 需要连续内联存储时可用 `Entry[]`。通过 `Array.AsReadOnly<Entry>(items)` 或 `new ReadOnlyCollection<Entry>(items)` 创建的只读视图可见原数组的后续修改。视图的 `ToArray()` 返回独立快照。
 
@@ -226,7 +245,7 @@ class Buffer<V, K> : IBoxedStorage<V> {
 }
 ```
 
-容器类型须闭合，含联合的每个型参都须单独声明契约。可嵌套使用，例如 `List<Buffer<Entry, int>>`。标记只声明存储能力，编译器不验证方法体是否遵守契约。实现者应通过泛型值槽读写元素，不能假设元素的内联布局或地址，也不能依赖联合具有相等与哈希语义。向调用者返回数组快照时使用 `Array.Snapshot`，直接返回泛型方法体中新建的 `T[]` 可能与调用者要求的内联数组布局不匹配。
+容器类型须闭合，含联合的每个型参都须单独声明契约。可嵌套使用，例如 `List<Buffer<Entry, int>>`。标记只声明存储能力，编译器不验证方法体是否遵守契约。实现者应通过泛型值槽读写元素，不能假设元素的内联布局或地址。需要按值查找时应使用 `Equals` 和 `GetHashCode`。向调用者返回数组快照时使用 `Array.Snapshot`，直接返回泛型方法体中新建的 `T[]` 可能与调用者要求的内联数组布局不匹配。
 
 ## 委托
 
