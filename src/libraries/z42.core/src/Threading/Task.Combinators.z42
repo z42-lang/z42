@@ -1,0 +1,156 @@
+namespace Std.Threading;
+
+/// `Task.WhenAll`、`WhenAllSettled`、`WhenAny` 组合子的内部实现内核。
+internal static class TaskCombinators {
+    internal static void WhenAll2(Task a, Task b) {
+        TaskCombinators.RequireNonNull(a, "a");
+        TaskCombinators.RequireNonNull(b, "b");
+        TaskCombinators.WhenAllCore(new Task[] { a, b });
+    }
+
+    internal static void WhenAll3(Task a, Task b, Task c) {
+        TaskCombinators.RequireNonNull(a, "a");
+        TaskCombinators.RequireNonNull(b, "b");
+        TaskCombinators.RequireNonNull(c, "c");
+        TaskCombinators.WhenAllCore(new Task[] { a, b, c });
+    }
+
+    internal static void WhenAllArray(Task[] tasks) {
+        if (tasks == null) { throw new ArgumentNullException("tasks"); }
+        if (tasks.Length == 0) { return; }
+        TaskCombinators.ValidateArrayNonNull(tasks);
+        TaskCombinators.WhenAllCore(tasks);
+    }
+
+    internal static T[] WhenAllTyped<T>(Task<T>[] tasks) {
+        if (tasks == null) { throw new ArgumentNullException("tasks"); }
+        int n = tasks.Length;
+        if (n == 0) { return new T[0]; }
+        Task[] baseArr = TaskCombinators.AsTasks<T>(tasks);
+        TaskCombinators.WhenAllCore(baseArr);
+        T[] results = new T[n];
+        int j = 0;
+        while (j < n) {
+            results[j] = ((Task<T>)baseArr[j]).Result();
+            j = j + 1;
+        }
+        return results;
+    }
+
+    internal static void WhenAllSettled2(Task a, Task b) {
+        TaskCombinators.RequireNonNull(a, "a");
+        TaskCombinators.RequireNonNull(b, "b");
+        TaskCombinators.CheckWaitCode(Task.WaitSingleSettled(a));
+        TaskCombinators.CheckWaitCode(Task.WaitSingleSettled(b));
+    }
+
+    internal static void WhenAllSettled3(Task a, Task b, Task c) {
+        TaskCombinators.RequireNonNull(a, "a");
+        TaskCombinators.RequireNonNull(b, "b");
+        TaskCombinators.RequireNonNull(c, "c");
+        TaskCombinators.CheckWaitCode(Task.WaitSingleSettled(a));
+        TaskCombinators.CheckWaitCode(Task.WaitSingleSettled(b));
+        TaskCombinators.CheckWaitCode(Task.WaitSingleSettled(c));
+    }
+
+    internal static void WhenAllSettledArray(Task[] tasks) {
+        if (tasks == null) { throw new ArgumentNullException("tasks"); }
+        TaskCombinators.ValidateArrayNonNull(tasks);
+        if (tasks.Length > 0) {
+            TaskCombinators.CheckAnyWaitCode(Task.WaitAllSettledRaw(tasks));
+        }
+    }
+
+    internal static Task WhenAny2(Task a, Task b, bool cancelOthers) {
+        TaskCombinators.RequireNonNull(a, "a");
+        TaskCombinators.RequireNonNull(b, "b");
+        return TaskCombinators.WhenAnySettledCore(new Task[] { a, b }, cancelOthers);
+    }
+
+    internal static Task WhenAny3(Task a, Task b, Task c, bool cancelOthers) {
+        TaskCombinators.RequireNonNull(a, "a");
+        TaskCombinators.RequireNonNull(b, "b");
+        TaskCombinators.RequireNonNull(c, "c");
+        return TaskCombinators.WhenAnySettledCore(new Task[] { a, b, c }, cancelOthers);
+    }
+
+    internal static Task WhenAnyArray(Task[] tasks, bool cancelOthers) {
+        if (tasks == null) { throw new ArgumentNullException("tasks"); }
+        if (tasks.Length == 0) {
+            throw new ArgumentException("Task.WhenAny requires at least one task.");
+        }
+        TaskCombinators.ValidateArrayNonNull(tasks);
+        return TaskCombinators.WhenAnySettledCore(tasks, cancelOthers);
+    }
+
+    internal static Task<T> WhenAnyTyped<T>(Task<T>[] tasks, bool cancelOthers) {
+        if (tasks == null) { throw new ArgumentNullException("tasks"); }
+        if (tasks.Length == 0) {
+            throw new ArgumentException("Task.WhenAny requires at least one task.");
+        }
+        Task[] baseArr = TaskCombinators.AsTasks<T>(tasks);
+        return (Task<T>)TaskCombinators.WhenAnySettledCore(baseArr, cancelOthers);
+    }
+
+    internal static Task[] AsTasks<T>(Task<T>[] tasks) {
+        int n = tasks.Length;
+        Task[] baseArr = new Task[n];
+        int i = 0;
+        while (i < n) {
+            if (tasks[i] == null) { throw new ArgumentNullException("tasks"); }
+            baseArr[i] = tasks[i];
+            i = i + 1;
+        }
+        return baseArr;
+    }
+
+    internal static void RequireNonNull(Task t, string name) {
+        if (t == null) { throw new ArgumentNullException(name); }
+    }
+
+    internal static void ValidateArrayNonNull(Task[] tasks) {
+        int i = 0;
+        while (i < tasks.Length) {
+            if (tasks[i] == null) { throw new ArgumentNullException("tasks"); }
+            i = i + 1;
+        }
+    }
+
+    internal static void CheckWaitCode(int w) {
+        if (w == 2) { throw new OperationCanceledException(); }
+        if (w == 3) { throw new TimeoutException("The operation has timed out."); }
+        Cancellation.CheckRequested();
+    }
+
+    internal static void CheckAnyWaitCode(long w) {
+        if (w == -2) { throw new OperationCanceledException(); }
+        if (w == -3) { throw new TimeoutException("The operation has timed out."); }
+        Cancellation.CheckRequested();
+    }
+
+    internal static void WhenAllCore(Task[] tasks) {
+        long res = Task.WaitAllOrFailRaw(tasks);
+        TaskCombinators.CheckAnyWaitCode(res);
+        if (res >= 0) {
+            tasks[(int)res].Wait();
+        }
+    }
+
+    internal static Task WhenAnySettledCore(Task[] tasks, bool cancelOthers) {
+        long res = Task.WaitAnySettledRaw(tasks);
+        TaskCombinators.CheckAnyWaitCode(res);
+        int win = (int)res;
+        Task winner = tasks[win];
+        if (cancelOthers) {
+            int i = 0;
+            while (i < tasks.Length) {
+                if (i != win && !Object.ReferenceEquals(tasks[i], winner)) {
+                    Task.CancelRaw(tasks[i]._id);
+                }
+                i = i + 1;
+            }
+            Cancellation.DrainFiredCallbacks();
+        }
+        return winner;
+    }
+}

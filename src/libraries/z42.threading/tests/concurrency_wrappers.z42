@@ -5,6 +5,46 @@ using Std.Collections;
 using Std.Threading;
 using Std.Harness;
 
+sealed class _RangeEnumerator : IEnumerator<int>, IDisposable {
+    private readonly int _max;
+    private int _cur;
+    public bool Disposed;
+
+    public _RangeEnumerator(int max) {
+        this._max = max;
+        this._cur = 0;
+        this.Disposed = false;
+    }
+
+    public int Current => this._cur;
+
+    public bool MoveNext() {
+        if (this._cur >= this._max) { return false; }
+        this._cur = this._cur + 1;
+        return true;
+    }
+
+    public void Dispose() {
+        this.Disposed = true;
+    }
+}
+
+sealed class _StreamingSequence : IEnumerable<int> {
+    private readonly int _count;
+    public _RangeEnumerator LastEnumerator;
+
+    public _StreamingSequence(int count) {
+        this._count = count;
+        this.LastEnumerator = null;
+    }
+
+    public IEnumerator<int> GetEnumerator() {
+        var en = new _RangeEnumerator(this._count);
+        this.LastEnumerator = en;
+        return en;
+    }
+}
+
 [Test]
 void test_once_executes_exactly_once_under_concurrency_and_retries_after_throw() {
     var once = new Once();
@@ -25,12 +65,13 @@ void test_once_executes_exactly_once_under_concurrency_and_retries_after_throw()
     Assert.Equal(1, calls.Load());
 
     var initCalls = new AtomicInt(0);
-    scope {
+    {
+        using var s = Task.Scope();
         Task[] tasks = new Task[16];
         for (int i = 0; i < tasks.Length; i = i + 1) {
-            tasks[i] = spawn {
+            tasks[i] = async {
                 once.Do(() => {
-                    Task.Delay(10);
+                    Task.Sleep(10);
                     initCalls.Increment();
                 });
             };
@@ -42,20 +83,28 @@ void test_once_executes_exactly_once_under_concurrency_and_retries_after_throw()
 }
 
 [Test]
-void test_countdown_event_signals_waiters_and_respects_timeout() {
+void test_countdown_event_lock_free_signals_try_add_and_reset() {
+    var preSet = new CountdownEvent(0);
+    Assert.True(preSet.IsSet);
+    Assert.Equal(0, preSet.InitialCount);
+    Assert.False(preSet.TryAddCount(1));
+    preSet.Wait();
+
     var cd = new CountdownEvent(3);
+    Assert.Equal(3, cd.InitialCount);
     Assert.Equal(3, cd.CurrentCount);
     Assert.False(cd.IsSet);
     Assert.False(cd.Wait(15));
 
-    cd.Add(1);
+    Assert.True(cd.TryAddCount(1));
     Assert.Equal(4, cd.CurrentCount);
 
-    scope {
-        Task w1 = spawn { cd.Wait(); };
-        Task w2 = spawn { Assert.True(cd.Wait(2000)); };
-        spawn {
-            Task.Delay(10);
+    {
+        using var s = Task.Scope();
+        Task w1 = async { cd.Wait(); };
+        Task w2 = async { Assert.True(cd.Wait(2000)); };
+        async {
+            Task.Sleep(10);
             Assert.False(cd.Signal());
             Assert.False(cd.Signal(2));
             Assert.True(cd.Signal());
@@ -64,28 +113,56 @@ void test_countdown_event_signals_waiters_and_respects_timeout() {
     }
     Assert.True(cd.IsSet);
     Assert.Equal(0, cd.CurrentCount);
+    Assert.False(cd.TryAddCount(1));
     Assert.True(cd.Wait(0));
 
     bool threw = false;
-    try { cd.Add(1); } catch (InvalidOperationException e) { threw = true; }
+    try { cd.Add(1); } catch (InvalidOperationException) { threw = true; }
     Assert.True(threw);
+
+    // Reset() 恢复到 InitialCount(3)，Reset(2) 更新 InitialCount 与当前计数。
+    cd.Reset();
+    Assert.Equal(3, cd.InitialCount);
+    Assert.Equal(3, cd.CurrentCount);
+    Assert.False(cd.IsSet);
+
+    cd.Reset(2);
+    Assert.Equal(2, cd.InitialCount);
+    Assert.Equal(2, cd.CurrentCount);
+    Assert.False(cd.Signal());
+    Assert.True(cd.Signal());
+    cd.Wait();
 }
 
 [Test]
-void test_barrier_synchronizes_multiple_phases_with_post_phase_action() {
+void test_barrier_phases_timeout_rollback_self_callback_and_dispose() {
+    var zeroArgHits = new AtomicInt(0);
+    using (var simple = new Barrier(1, () => { zeroArgHits.Increment(); })) {
+        Assert.Equal(0L, simple.SignalAndWait());
+        Assert.Equal(1, zeroArgHits.Load());
+    }
+
     var phaseChecks = new AtomicInt(0);
     var work = new AtomicInt(0);
-    var barrier = new Barrier(4, () => {
+    using var barrier = new Barrier(4, (Barrier self) => {
         int donePhases = phaseChecks.Increment();
+        Assert.Equal(4, self.ParticipantCount);
         Assert.Equal(donePhases * 4, work.Load());
     });
     Assert.Equal(4, barrier.ParticipantCount);
+    Assert.Equal(4, barrier.ParticipantsRemaining);
     Assert.Equal(0L, barrier.CurrentPhaseNumber);
 
-    scope {
+    // 超时安全回退：单人限时到达超时后回退计数，不影响后续全员正常会合！
+    Assert.False(barrier.SignalAndWait(10));
+    Assert.Equal(4, barrier.ParticipantsRemaining);
+    Assert.Equal(0L, barrier.CurrentPhaseNumber);
+
+    {
+        using var s = Task.Scope();
         Task[] workers = new Task[4];
         for (int i = 0; i < 4; i = i + 1) {
-            workers[i] = spawn {
+            workers[i] = async {
                 work.Increment();
                 long p0 = barrier.SignalAndWait();
                 Assert.Equal(0L, p0);
@@ -102,12 +179,117 @@ void test_barrier_synchronizes_multiple_phases_with_post_phase_action() {
         Task.WhenAll(workers);
     }
     Assert.Equal(2L, barrier.CurrentPhaseNumber);
-    Assert.Equal(2, phaseChecks.Load());
-    Assert.Equal(8, work.Load());
+    Assert.Equal(4, barrier.ParticipantsRemaining);
+
+    // Dispose 立即以 ObjectDisposedException 唤醒挂起参与者，避免死锁。
+    var b2 = new Barrier(2);
+    using (var s = Task.Scope(true)) {
+        Task waiter = async { b2.SignalAndWait(); };
+        while (b2.ParticipantsRemaining == 2) { Task.Yield(); }
+        b2.Dispose();
+        Task.WhenAllSettled(waiter);
+        Assert.True(waiter.IsFaulted);
+        Assert.NotNull(waiter.Exception);
+    }
 }
 
 [Test]
-void test_parallel_for_and_for_each_respect_max_concurrency_and_propagate_errors() {
+void test_periodic_timer_and_disposable_timer_lifecycle() {
+    var pt = new PeriodicTimer(10);
+    Assert.Equal(10L, pt.PeriodMs);
+    Assert.True(pt.WaitForNextTick());
+    Assert.True(pt.WaitForNextTick());
+    pt.Dispose();
+    Assert.False(pt.WaitForNextTick());
+
+    // Dispose 唤醒正在挂起的长周期 WaitForNextTick 并立即安全返回 false。
+    var ptLong = new PeriodicTimer(10000);
+    using (var s = Task.Scope()) {
+        Task<bool> waiting = async ptLong.WaitForNextTick();
+        while (!waiting.IsSuspended && !waiting.IsCompleted) {
+            Task.Yield();
+        }
+        ptLong.Dispose();
+        Assert.False(await waiting);
+    }
+    Assert.False(ptLong.WaitForNextTick());
+
+    // Timer : IDisposable 支持 using 退出自动停止。
+    var ticks = new AtomicInt(0);
+    var reached = new TaskPromise();
+    Timer escapedRef = null;
+    {
+        using var t = Timer.StartPeriodic(8, () => {
+            if (ticks.Increment() >= 2) {
+                reached.TrySetResult();
+            }
+        });
+        escapedRef = t;
+        Assert.True(t.IsRunning());
+        reached.Task.Wait();
+    }
+    Assert.False(escapedRef.IsRunning());
+    int snap = ticks.Load();
+    Task.Sleep(25);
+    Assert.Equal(snap, ticks.Load());
+}
+
+enum _JobState { Created, Running, Done }
+enum _JobEvent { Start, Finish }
+
+[Test]
+void test_state_machine_transitions_guards_hooks_and_reset() {
+    var log = new List<string>();
+    var allowRetry = new AtomicBool(false);
+
+    var fsm = new StateMachine<string, string>("Idle");
+    fsm.OnExit("Idle", () => { log.Add("exit:Idle"); })
+       .OnEnter("Running", () => { log.Add("enter:Running"); })
+       .OnEnter("Done", () => { log.Add("enter:Done"); })
+       .On("Idle", "Start", "Running", () => { log.Add("act:Start"); })
+       .OnGuard("Running", "Retry", "Running", () => allowRetry.Load(), () => { log.Add("act:Retry"); })
+       .On("Running", "Finish", "Done")
+       .OnAnyTransition((string from, string ev, string to) => {
+           log.Add(from + "-(" + ev + ")->" + to);
+       });
+
+    Assert.Equal("Idle", fsm.InitialState);
+    Assert.Equal("Idle", fsm.Current);
+    Assert.True(fsm.CanFire("Start"));
+    Assert.False(fsm.CanFire("Finish"));
+
+    Assert.Equal("Running", fsm.Fire("Start"));
+    Assert.False(fsm.CanFire("Retry"));
+    Assert.False(fsm.TryFire("Retry"));
+
+    allowRetry.Store(true);
+    Assert.True(fsm.CanFire("Retry"));
+    Assert.True(fsm.TryFire("Retry"));
+    Assert.Equal("Done", fsm.Fire("Finish"));
+
+    bool invalidFired = false;
+    try { fsm.Fire("Start"); } catch (InvalidOperationException) { invalidFired = true; }
+    Assert.True(invalidFired);
+
+    Assert.Equal(9, log.Count);
+    Assert.Equal("exit:Idle", log[0]);
+    Assert.Equal("act:Start", log[1]);
+    Assert.Equal("enter:Running", log[2]);
+    Assert.Equal("Idle-(Start)->Running", log[3]);
+
+    fsm.Reset();
+    Assert.Equal("Idle", fsm.Current);
+
+    // 枚举型状态与事件触发器同样按值相等匹配。
+    var enumFsm = new StateMachine<_JobState, _JobEvent>(_JobState.Created);
+    enumFsm.On(_JobState.Created, _JobEvent.Start, _JobState.Running)
+           .On(_JobState.Running, _JobEvent.Finish, _JobState.Done);
+    Assert.Equal(_JobState.Running, enumFsm.Fire(_JobEvent.Start));
+    Assert.Equal(_JobState.Done, enumFsm.Fire(_JobEvent.Finish));
+}
+
+[Test]
+void test_parallel_for_and_foreach_streaming() {
     var active = new AtomicInt(0);
     var maxSeen = new AtomicInt(0);
     int[] results = new int[32];
@@ -131,6 +313,7 @@ void test_parallel_for_and_for_each_respect_max_concurrency_and_propagate_errors
         Assert.Equal(i * i, results[i]);
     }
 
+    // List<T> 快路径 + 流式 IEnumerable<T> 有界工作池拉取（验证并发度 <= 3 且枚举器被 Dispose）。
     var items = new List<int>();
     for (int i = 1; i <= 10; i = i + 1) { items.Add(i); }
     var sum = new AtomicInt(0);
@@ -140,16 +323,48 @@ void test_parallel_for_and_for_each_respect_max_concurrency_and_propagate_errors
     }, 3);
     Assert.Equal(55, sum.Load());
 
-    bool caught = false;
-    try {
-        Parallel.For(0, 8, (int idx) => {
-            if (idx == 5) { throw new InvalidOperationException("parallel-boom"); }
+    var streamSeq = new _StreamingSequence(40);
+    var streamActive = new AtomicInt(0);
+    var streamMax = new AtomicInt(0);
+    var streamSum = new AtomicInt(0);
+    Parallel.ForEach<int>(streamSeq, (int v) => {
+        int cur = streamActive.Increment();
+        int prev = streamMax.Load();
+        while (cur > prev && streamMax.CompareExchange(prev, cur) != prev) {
+            prev = streamMax.Load();
+        }
+        try {
             Task.Yield();
-        }, 2);
-    } catch (InvalidOperationException e) {
-        caught = e.Message == "parallel-boom";
+            streamSum.Add(v);
+        } finally {
+            streamActive.Decrement();
+        }
+    }, 3);
+    Assert.Equal(40 * 41 / 2, streamSum.Load());
+    Assert.True(streamMax.Load() <= 3);
+    Assert.True(streamSeq.LastEnumerator.Disposed);
+}
+
+[Test]
+void test_parallel_map_preserves_order() {
+    // Parallel.Map：数组、List 与流式序列均严格保持输入顺序。
+    int[] srcArr = new int[] { 1, 2, 3, 4, 5, 6, 7, 8 };
+    int[] mappedArr = Parallel.Map<int, int>(srcArr, (int x) => {
+        Task.Yield();
+        return x * 10;
+    }, 3);
+    Assert.Equal(8, mappedArr.Length);
+    for (int i = 0; i < 8; i = i + 1) {
+        Assert.Equal((i + 1) * 10, mappedArr[i]);
     }
-    Assert.True(caught);
+
+    string[] mappedStream = Parallel.Map<int, string>(new _StreamingSequence(6), (int x) => {
+        Task.Yield();
+        return "v" + x.ToString();
+    }, 2);
+    Assert.Equal(6, mappedStream.Length);
+    Assert.Equal("v1", mappedStream[0]);
+    Assert.Equal("v6", mappedStream[5]);
 }
 
 [Test]

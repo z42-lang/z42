@@ -335,27 +335,30 @@ impl Initialization<'_> {
 
         crate::tracing::debug!("running static ctor `{claimed}` for type `{class_fq}`");
         // Once claimed, every outcome must reach finish, including lookup and resume failures.
-        use crate::exec::outcome::{invoke_blocking, ExecOutcome};
+        use crate::exec::outcome::{reject_suspension, ExecOutcome};
         let err = match self.ctx.module() {
             None => Some("no module installed".to_string()),
             Some(module) => match self.ctx.loader().resolve_function(&claimed) {
                 None => Some(format!("static ctor `{claimed}` not found")),
-                Some(f) => match invoke_blocking(self.ctx, module, || {
-                    crate::exec::engine::invoke(self.ctx, module, f.as_ref(), &[])
-                }) {
-                    Ok(ExecOutcome::Returned(_)) => None,
-                    Ok(ExecOutcome::Thrown(v)) => {
-                        let _root = self.ctx.heap().pin_all([v.clone()]);
-                        Some(crate::exec::exception::read_message(&v, self.ctx, module)
-                            .unwrap_or_else(|| crate::object::value::value_to_str(&v)))
+                Some(f) => {
+                    let outcome = {
+                        let _no_suspend = self.ctx.exec().enter_no_suspend();
+                        crate::exec::engine::invoke(self.ctx, module, f.as_ref(), &[])
+                    };
+                    match outcome {
+                        Ok(ExecOutcome::Returned(_)) => None,
+                        Ok(ExecOutcome::Thrown(v)) => {
+                            let _root = self.ctx.heap().pin_all([v.clone()]);
+                            Some(crate::exec::exception::read_message(&v, self.ctx, module)
+                                .unwrap_or_else(|| crate::object::value::value_to_str(&v)))
+                        }
+                        Ok(ExecOutcome::Suspended) => {
+                            let e = reject_suspension(self.ctx, "type initializer");
+                            Some(format!("{e:#}"))
+                        }
+                        Err(e) => Some(format!("{e:#}")),
                     }
-                    Ok(ExecOutcome::Suspended) => Some(if cfg!(feature = "interp") {
-                        "initializer remained suspended"
-                    } else {
-                        "initializer suspended without interp resumer"
-                    }.to_string()),
-                    Err(e) => Some(format!("{e:#}")),
-                },
+                }
             },
         };
 

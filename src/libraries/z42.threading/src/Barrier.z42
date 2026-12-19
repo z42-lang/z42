@@ -3,30 +3,33 @@ namespace Std.Threading;
 internal sealed class _BarrierState {
     internal int Arrived;
     internal long Phase;
-    internal TaskPromise<int> Gate;
+    internal TaskPromise Gate;
+    internal bool Disposed;
 
     internal _BarrierState() {
-        this.Arrived = 0;
-        this.Phase   = 0;
-        this.Gate    = new TaskPromise<int>();
+        this.Arrived  = 0;
+        this.Phase    = 0;
+        this.Gate     = new TaskPromise();
+        this.Disposed = false;
     }
 }
 
 internal sealed class _BarrierTicket {
     internal readonly bool IsLast;
     internal readonly long Phase;
-    internal readonly TaskPromise<int> Gate;
+    internal readonly TaskPromise Gate;
 
-    internal _BarrierTicket(bool isLast, long phase, TaskPromise<int> gate) {
+    internal _BarrierTicket(bool isLast, long phase, TaskPromise gate) {
         this.IsLast = isLast;
         this.Phase  = phase;
         this.Gate   = gate;
     }
 }
 
-/// 分阶段同步屏障：全部参与者到达后共同进入下一阶段，可选执行阶段收尾动作。
-public sealed class Barrier {
+/// 分阶段同步屏障：全部参与者到达后共同推进下一阶段，支持超时/取消安全回退与 `Dispose` 唤醒。
+public sealed class Barrier : IDisposable {
     private readonly int _participants;
+    private readonly Action<Barrier> _postPhaseWithSelf;
     private readonly Action _postPhase;
     private readonly Mutex<_BarrierState> _state;
 
@@ -36,44 +39,139 @@ public sealed class Barrier {
         if (participantCount < 1) {
             throw new ArgumentOutOfRangeException("participantCount");
         }
-        this._participants = participantCount;
-        this._postPhase    = postPhaseAction;
-        this._state        = new Mutex<_BarrierState>(new _BarrierState());
+        this._participants      = participantCount;
+        this._postPhase         = postPhaseAction;
+        this._postPhaseWithSelf = null;
+        this._state             = new Mutex<_BarrierState>(new _BarrierState());
+    }
+
+    /// 构造指定参与者数并接收当前 `Barrier` 实例作为阶段回调参数的屏障。
+    /// @throws ArgumentOutOfRangeException `participantCount < 1` 时。
+    public Barrier(int participantCount, Action<Barrier> postPhaseAction) {
+        if (participantCount < 1) {
+            throw new ArgumentOutOfRangeException("participantCount");
+        }
+        this._participants      = participantCount;
+        this._postPhase         = null;
+        this._postPhaseWithSelf = postPhaseAction;
+        this._state             = new Mutex<_BarrierState>(new _BarrierState());
     }
 
     /// 每阶段需要会合的参与者总数。
     public int ParticipantCount => this._participants;
 
     /// 当前阶段编号（从 0 开始，每次全员会合后递增 1）。
-    public long CurrentPhaseNumber => this._state.Read((_BarrierState s) => s.Phase);
+    public long CurrentPhaseNumber => this._state.Read<long>((_BarrierState s) => s.Phase);
+
+    /// 当前阶段尚未到达的剩余参与者人数。
+    public int ParticipantsRemaining => this._state.Read<int>((_BarrierState s) => this._participants - s.Arrived);
 
     /// 宣告本参与者到达当前阶段并等待其余参与者齐聚，返回完成时的阶段编号。
+    /// @throws ObjectDisposedException 屏障已被释放时。
     public long SignalAndWait() {
-        _BarrierTicket ticket = this._state.Read((_BarrierState s) => {
+        Cancellation.ThrowIfRequested();
+        _BarrierTicket ticket = this._arrive();
+        if (ticket.IsLast) {
+            this._completePhase(ticket);
+            return ticket.Phase;
+        }
+        try {
+            ticket.Gate.Task.Wait();
+            return ticket.Phase;
+        } catch (Exception e) {
+            this._rollbackIfSamePhase(ticket.Phase);
+            throw e;
+        }
+    }
+
+    /// 宣告到达并限时等待当前阶段会合；齐聚返回 true，超时安全回退到达计数并返回 false。
+    /// @throws ArgumentOutOfRangeException `timeoutMs < -1` 时。
+    /// @throws ObjectDisposedException 屏障已被释放时。
+    public bool SignalAndWait(long timeoutMs) {
+        if (timeoutMs < -1) {
+            throw new ArgumentOutOfRangeException("timeoutMs");
+        }
+        if (timeoutMs == -1) {
+            this.SignalAndWait();
+            return true;
+        }
+        Cancellation.ThrowIfRequested();
+        _BarrierTicket ticket = this._arrive();
+        if (ticket.IsLast) {
+            this._completePhase(ticket);
+            return true;
+        }
+        if (timeoutMs == 0) {
+            return !this._rollbackIfSamePhase(ticket.Phase);
+        }
+        try {
+            var sel = new Selector();
+            var gateArm = sel.Task(ticket.Gate.Task);
+            var timerArm = sel.After(timeoutMs);
+            int hit = sel.Wait();
+            if (hit == gateArm.CaseId || ticket.Gate.Task.IsCompleted) {
+                ticket.Gate.Task.Wait();
+                return true;
+            }
+            return !this._rollbackIfSamePhase(ticket.Phase);
+        } catch (Exception e) {
+            this._rollbackIfSamePhase(ticket.Phase);
+            throw e;
+        }
+    }
+
+    /// 幂等释放屏障；若有参与者仍在挂起等待，立即以 `ObjectDisposedException` 唤醒避免死锁。
+    public void Dispose() {
+        TaskPromise pending = this._state.Read<TaskPromise>((_BarrierState s) => {
+            if (s.Disposed) { return null; }
+            s.Disposed = true;
+            s.Arrived  = 0;
+            return s.Gate;
+        });
+        if (pending != null) {
+            pending.TrySetException(new ObjectDisposedException("Barrier"));
+        }
+    }
+
+    private _BarrierTicket _arrive() {
+        return this._state.Read<_BarrierTicket>((_BarrierState s) => {
+            if (s.Disposed) {
+                throw new ObjectDisposedException("Barrier");
+            }
             s.Arrived = s.Arrived + 1;
             long curPhase = s.Phase;
-            TaskPromise<int> curGate = s.Gate;
+            TaskPromise curGate = s.Gate;
             if (s.Arrived == this._participants) {
                 s.Arrived = 0;
                 s.Phase   = curPhase + 1;
-                s.Gate    = new TaskPromise<int>();
+                s.Gate    = new TaskPromise();
                 return new _BarrierTicket(true, curPhase, curGate);
             }
             return new _BarrierTicket(false, curPhase, curGate);
         });
-        if (ticket.IsLast) {
+    }
+
+    private void _completePhase(_BarrierTicket ticket) {
+        try {
             if (this._postPhase != null) {
-                try {
-                    this._postPhase();
-                } catch (Exception e) {
-                    ticket.Gate.TrySetException(e);
-                    throw e;
-                }
+                this._postPhase();
+            } else if (this._postPhaseWithSelf != null) {
+                this._postPhaseWithSelf(this);
             }
-            ticket.Gate.TrySetResult(0);
-            return ticket.Phase;
+        } catch (Exception e) {
+            ticket.Gate.TrySetException(e);
+            throw e;
         }
-        ticket.Gate.Task.Wait();
-        return ticket.Phase;
+        ticket.Gate.TrySetResult();
+    }
+
+    private bool _rollbackIfSamePhase(long phase) {
+        return this._state.Read<bool>((_BarrierState s) => {
+            if (!s.Disposed && s.Phase == phase && s.Arrived > 0) {
+                s.Arrived = s.Arrived - 1;
+                return true;
+            }
+            return false;
+        });
     }
 }

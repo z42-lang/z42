@@ -1,86 +1,140 @@
 namespace Std.Threading;
 
-/// 倒计数同步事件（等价 Go `WaitGroup` / C# `CountdownEvent`）：计数归零时唤醒全部等待者。
+/// 无锁倒计数同步事件（对标 .NET `CountdownEvent` / Go `WaitGroup`）：计数归零时唤醒全部等待者。
 public sealed class CountdownEvent {
-    private readonly Mutex<int> _count;
-    private readonly Channel<int> _done;
+    private readonly AtomicInt _initialCount;
+    private readonly AtomicInt _count;
+    private readonly AtomicReference<TaskPromise> _gate;
 
-    /// 使用初始非负计数构造事件；`initialCount == 0` 时立即处于已触发状态。
+    /// 使用初始非负计数构造事件；`initialCount == 0` 时立即处于已触发终态。
     /// @throws ArgumentOutOfRangeException `initialCount < 0` 时。
     public CountdownEvent(int initialCount) {
         if (initialCount < 0) {
             throw new ArgumentOutOfRangeException("initialCount");
         }
-        this._count = new Mutex<int>(initialCount);
-        this._done  = new Channel<int>(1);
+        TaskPromise p = new TaskPromise();
         if (initialCount == 0) {
-            this._done.Close();
+            p.TrySetResult();
         }
+        this._initialCount = new AtomicInt(initialCount);
+        this._count        = new AtomicInt(initialCount);
+        this._gate         = new AtomicReference<TaskPromise>(p);
     }
 
-    /// 当前剩余计数快照。
-    public int CurrentCount => this._count.Read((int c) => c);
+    /// 获取创建或最近一次 `Reset` 时设定的初始计数。
+    public int InitialCount => this._initialCount.Load();
+
+    /// 无锁读取当前剩余计数快照。
+    public int CurrentCount => this._count.Load();
 
     /// 计数是否已归零。
-    public bool IsSet => this._count.Read((int c) => c == 0);
+    public bool IsSet => this._count.Load() == 0;
 
-    /// 增加 `count` 个待完成计数；事件已归零时抛 `InvalidOperationException`。
+    /// 尝试在计数尚未归零时原子增加 `count`；成功返回 true，已归零时返回 false。
     /// @throws ArgumentOutOfRangeException `count <= 0` 时。
-    /// @throws InvalidOperationException 计数已归零后再次增加时。
-    public void Add(int count = 1) {
+    /// @throws InvalidOperationException 增加后超出 `int.MaxValue` 时。
+    public bool TryAddCount(int count = 1) {
         if (count <= 0) {
             throw new ArgumentOutOfRangeException("count");
         }
-        this._count.Lock((int cur) => {
+        while (true) {
+            int cur = this._count.Load();
             if (cur == 0) {
-                throw new InvalidOperationException("CountdownEvent is already set.");
+                return false;
             }
-            return cur + count;
-        });
+            if (cur > 2147483647 - count) {
+                throw new InvalidOperationException("CountdownEvent count overflow.");
+            }
+            if (this._count.CompareExchange(cur, cur + count) == cur) {
+                return true;
+            }
+        }
     }
 
-    /// 减少 `count` 个计数；归零时广播唤醒所有等待者，返回本次调用是否触发归零。
+    /// 增加 `count` 个待完成计数；若事件已归零则抛 `InvalidOperationException`。
+    /// @throws ArgumentOutOfRangeException `count <= 0` 时。
+    /// @throws InvalidOperationException 计数已归零或整数溢出时。
+    public void Add(int count = 1) {
+        if (!this.TryAddCount(count)) {
+            throw new InvalidOperationException("CountdownEvent is already set.");
+        }
+    }
+
+    /// 原子扣减 `count` 个计数；归零时广播唤醒所有等待者，返回本次调用是否触发归零。
     /// @throws ArgumentOutOfRangeException `count <= 0` 时。
     /// @throws InvalidOperationException 扣减后计数小于 0 时。
     public bool Signal(int count = 1) {
         if (count <= 0) {
             throw new ArgumentOutOfRangeException("count");
         }
-        bool reachedZero = this._count.Update((int cur) => {
+        while (true) {
+            int cur = this._count.Load();
             if (cur < count) {
                 throw new InvalidOperationException("CountdownEvent count cannot drop below zero.");
             }
             int next = cur - count;
-            return (next, next == 0);
-        });
-        if (reachedZero) {
-            this._done.Close();
+            TaskPromise gateSnap = this._gate.Load();
+            if (this._count.CompareExchange(cur, next) == cur) {
+                if (next == 0) {
+                    gateSnap.TrySetResult();
+                    return true;
+                }
+                return false;
+            }
         }
-        return reachedZero;
+    }
+
+    /// 将当前计数重置回 `InitialCount`；若需重新等待，原已归零的门闩将替换为新门闩。
+    public void Reset() {
+        this.Reset(this._initialCount.Load());
+    }
+
+    /// 将初始计数与当前计数重置为指定非负值 `count`。
+    /// @throws ArgumentOutOfRangeException `count < 0` 时。
+    public void Reset(int count) {
+        if (count < 0) {
+            throw new ArgumentOutOfRangeException("count");
+        }
+        this._initialCount.Store(count);
+        TaskPromise nextGate = new TaskPromise();
+        if (count == 0) {
+            nextGate.TrySetResult();
+        }
+        TaskPromise prevGate = this._gate.Exchange(nextGate);
+        this._count.Store(count);
+        if (count == 0) {
+            prevGate.TrySetResult();
+        }
     }
 
     /// 挂起等待计数归零；等待期间响应当前任务取消与外层超时。
     public void Wait() {
-        if (this.IsSet) { return; }
-        try {
-            this._done.Recv();
-        } catch (ChannelDisconnectedException e) {
-            // 通道关闭即表示计数归零。
-        }
+        Cancellation.ThrowIfRequested();
+        if (this._count.Load() == 0) { return; }
+        Task gateTask = this._gate.Load().Task;
+        if (this._count.Load() == 0) { return; }
+        gateTask.Wait();
     }
 
-    /// 带超时等待计数归零；归零返回 true，超时返回 false。
-    /// @throws ArgumentOutOfRangeException `timeoutMs < 0` 时。
+    /// 带超时等待计数归零；归零返回 true，本参数超时返回 false，外层任务取消继续抛出。
+    /// @throws ArgumentOutOfRangeException `timeoutMs < -1` 时。
     public bool Wait(long timeoutMs) {
-        if (timeoutMs < 0) {
+        if (timeoutMs < -1) {
             throw new ArgumentOutOfRangeException("timeoutMs");
         }
-        if (this.IsSet) { return true; }
+        Cancellation.ThrowIfRequested();
+        if (this._count.Load() == 0) { return true; }
         if (timeoutMs == 0) { return false; }
+        Task gateTask = this._gate.Load().Task;
+        if (this._count.Load() == 0) { return true; }
+        if (timeoutMs == -1) {
+            gateTask.Wait();
+            return true;
+        }
         var sel = new Selector();
-        var doneArm = sel.Recv(this._done);
+        var doneArm = sel.Task(gateTask);
         var timerArm = sel.After(timeoutMs);
         int hit = sel.Wait();
-        return hit == doneArm.CaseId;
+        return hit == doneArm.CaseId || this._count.Load() == 0;
     }
 }

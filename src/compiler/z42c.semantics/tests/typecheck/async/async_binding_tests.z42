@@ -1,7 +1,7 @@
-// M1a 异步前端类型检查与语义绑定单测：
-// 覆盖 `async`/`await`/`sync` 语法与上下文消歧、必消费规则（E0514）、上下文禁令（E0515/E0516）、
-// 签名合法性与单调覆写（E0517）、`$PassthroughAsync` 推导与静态收窄（W0702）、前置泛型重载统一、
-// 以及 `using` / `foreach` 异步形状匹配。
+// 异步前端类型检查与语义绑定单测：
+// 覆盖无染色 `MaySuspend` 不动点推导、调用点 `async`/`await`、`[NoSuspend]` 边界契约、
+// 动态目标（接口/未封口虚方法/委托）三态分类、必消费规则（E0514）、上下文禁令（E0515/E0516）、
+// 签名合法性与单调覆写（E0517）、`$PassthroughAsync` 收窄与冗余 `await` 告警（W0702）。
 namespace Z42cSemanticsAsyncBindingTests;
 
 using Z42.Semantics;
@@ -78,23 +78,94 @@ void test_e0514_must_consume_all_async_calls_including_void_and_nested_args() {
 }
 
 [Test]
-void test_e0515_await_outside_async_or_on_sync_value() {
-    string awaitInSync = "namespace D;\n"
+void test_colorless_await_allowed_in_plain_functions_and_e0515_in_nosuspend_boundaries() {
+    string awaitInPlainFnAndLambda = "namespace D;\n"
         + "async int Step() { return 1; }\n"
-        + "int Bad() { return await Step(); }\n";
-    Assert.Equal("E0515", SemanticDump.FirstErrorCode(awaitInSync));
-
-    string awaitInSyncLambda = "namespace D;\n"
-        + "async int Step() { return 1; }\n"
-        + "async int Bad() {\n"
-        + "    (int) -> int f = x => await Step();\n"
-        + "    return f(1);\n"
+        + "int Plain() {\n"
+        + "    (int) -> int f = x => await Step() + x;\n"
+        + "    return await Step() + f(1);\n"
         + "}\n";
-    Assert.Equal(true, SemanticDump.HasErrorCode(awaitInSyncLambda, "E0515"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(awaitInPlainFnAndLambda));
 
-    string awaitSyncExpr = "namespace D;\n"
-        + "async int Bad() { return await 42; }\n";
-    Assert.Equal("E0515", SemanticDump.FirstErrorCode(awaitSyncExpr));
+    string awaitInNoSuspend = "namespace D;\n"
+        + "async int Step() { return 1; }\n"
+        + "[NoSuspend] int Bad() { return await Step(); }\n";
+    Assert.Equal("E0515", SemanticDump.FirstErrorCode(awaitInNoSuspend));
+
+    string awaitInCtor = "namespace D;\n"
+        + "async int Step() { return 1; }\n"
+        + "class C { public int X; public C() { this.X = await Step(); } }\n";
+    Assert.Equal("E0515", SemanticDump.FirstErrorCode(awaitInCtor));
+
+    string awaitInToString = "namespace D;\n"
+        + "async int Step() { return 1; }\n"
+        + "class C { public override string ToString() { int x = await Step(); return \"\"; } }\n";
+    Assert.Equal("E0515", SemanticDump.FirstErrorCode(awaitInToString));
+
+    string awaitNonCallLiteral = "namespace D;\n"
+        + "int Bad() { return await 42; }\n";
+    Assert.Equal("E0515", SemanticDump.FirstErrorCode(awaitNonCallLiteral));
+}
+
+[Test]
+void test_maysuspend_fixpoint_inference_dynamic_targets_and_w0702_precision() {
+    string fixpointAndDynamic = "namespace D;\n"
+        + "class Rt { [Native(\"__async_yield\")] public static extern void Yield(); }\n"
+        + "int Leaf(int x) { Rt.Yield(); return x + 1; }\n"
+        + "int Mid(int x) { return Leaf(x) * 2; }\n"
+        + "int Pure(int x) { return x + 10; }\n"
+        + "interface IWork { int Exec(int x); [NoSuspend] int Fast(int x); }\n"
+        + "class OpenBase { public virtual int Virt(int x) { return x; } }\n"
+        + "sealed class ClosedSub : OpenBase { public override int Virt(int x) { return x + 1; } }\n"
+        + "int Caller(IWork w, OpenBase b, (int) -> int fn) {\n"
+        + "    int a = await Mid(3);\n"
+        + "    int c = await w.Exec(a);\n"
+        + "    int d = await b.Virt(c);\n"
+        + "    int e = await fn(d);\n"
+        + "    return e;\n"
+        + "}\n";
+    Assert.Equal(0, SemanticDump.ErrorCount(fixpointAndDynamic));
+    Assert.Equal(false, SemanticDump.HasErrorCode(fixpointAndDynamic, "W0702"));
+
+    string redundantPureAwait = "namespace D;\n"
+        + "int Pure(int x) { return x + 1; }\n"
+        + "int Caller() { return await Pure(41); }\n";
+    Assert.Equal(0, SemanticDump.ErrorCount(redundantPureAwait));
+    Assert.Equal(true, SemanticDump.HasErrorCode(redundantPureAwait, "W0702"));
+
+    string redundantNoSuspendIfaceAwait = "namespace D;\n"
+        + "interface IWork { [NoSuspend] int Fast(int x); }\n"
+        + "int Caller(IWork w) { return await w.Fast(1); }\n";
+    Assert.Equal(0, SemanticDump.ErrorCount(redundantNoSuspendIfaceAwait));
+    Assert.Equal(true, SemanticDump.HasErrorCode(redundantNoSuspendIfaceAwait, "W0702"));
+
+    string redundantSealedOverrideAwait = "namespace D;\n"
+        + "class OpenBase { public virtual int Virt(int x) { return x; } }\n"
+        + "sealed class ClosedSub : OpenBase { public override int Virt(int x) { return x + 1; } }\n"
+        + "int Caller(ClosedSub s) { return await s.Virt(1); }\n";
+    Assert.Equal(0, SemanticDump.ErrorCount(redundantSealedOverrideAwait));
+    Assert.Equal(true, SemanticDump.HasErrorCode(redundantSealedOverrideAwait, "W0702"));
+}
+
+[Test]
+void test_nosuspend_attribute_contract_and_override_checks() {
+    string noSuspendCallsInferredAsync = "namespace D;\n"
+        + "class Rt { [Native(\"__async_yield\")] public static extern void Yield(); }\n"
+        + "int Step() { Rt.Yield(); return 1; }\n"
+        + "[NoSuspend] int Bad() { return Step(); }\n";
+    Assert.Equal("E0515", SemanticDump.FirstErrorCode(noSuspendCallsInferredAsync));
+
+    string noSuspendIfaceBrokenByImpl = "namespace D;\n"
+        + "class Rt { [Native(\"__async_yield\")] public static extern void Yield(); }\n"
+        + "interface IFast { [NoSuspend] int Run(); }\n"
+        + "class BadImpl : IFast { public int Run() { Rt.Yield(); return 1; } }\n";
+    Assert.Equal("E0517", SemanticDump.FirstErrorCode(noSuspendIfaceBrokenByImpl));
+
+    string noSuspendVirtualBrokenByOverride = "namespace D;\n"
+        + "class Rt { [Native(\"__async_yield\")] public static extern void Yield(); }\n"
+        + "class Base { [NoSuspend] public virtual int Run() { return 1; } }\n"
+        + "class Sub : Base { public override int Run() { Rt.Yield(); return 2; } }\n";
+    Assert.Equal("E0517", SemanticDump.FirstErrorCode(noSuspendVirtualBrokenByOverride));
 }
 
 [Test]
@@ -187,7 +258,7 @@ void test_monotonic_override_narrowing_and_w0702() {
 
     string narrowedRedundantAwait = "namespace D;\n"
         + "class Base { public virtual async int Run() { return 1; } }\n"
-        + "class Sub : Base { public override int Run() { return 2; } }\n"
+        + "sealed class Sub : Base { public override int Run() { return 2; } }\n"
         + "async int UseRedundant(Sub s) { return await s.Run(); }\n";
     Assert.Equal(0, SemanticDump.ErrorCount(narrowedRedundantAwait));
     Assert.Equal(true, SemanticDump.HasErrorCode(narrowedRedundantAwait, "W0702"));
@@ -203,19 +274,16 @@ void test_passthrough_async_inference_and_callsite_narrowing() {
         + "    return await fn(a);\n"
         + "}\n";
 
-    // 传入同步 lambda 时，调用点自动收窄为同步，可在普通同步函数内免 await/sync 直接调用。
     string syncCallSite = header
         + "int SyncCaller() { return Map(5, v => v * 2); }\n";
     Assert.Equal(0, SemanticDump.ErrorCount(syncCallSite));
     Assert.Equal(false, SemanticDump.HasErrorCode(syncCallSite, "W0702"));
 
-    // 收窄后仍写 `await` → 0 错误 + W0702 冗余 await 告警。
     string redundantAwaitSite = header
         + "async int RedundantCaller() { return await Map(5, v => v * 2); }\n";
     Assert.Equal(0, SemanticDump.ErrorCount(redundantAwaitSite));
     Assert.Equal(true, SemanticDump.HasErrorCode(redundantAwaitSite, "W0702"));
 
-    // 传入异步 lambda 时保持 async 效应：不 await 报 E0514，await 零告警通过。
     string asyncUnconsumed = header
         + "async void BadCaller() { Map(5, async v => await TrueAsync(v)); }\n";
     Assert.Equal("E0514", SemanticDump.FirstErrorCode(asyncUnconsumed));
@@ -225,12 +293,10 @@ void test_passthrough_async_inference_and_callsite_narrowing() {
     Assert.Equal(0, SemanticDump.ErrorCount(asyncConsumed));
     Assert.Equal(false, SemanticDump.HasErrorCode(asyncConsumed, "W0702"));
 
-    // 体内含真实异步调用的函数不推导 $PassthroughAsync：即便传同步 lambda 也必须消费。
     string nonPassthroughSyncArg = header
         + "int BadSyncCaller() { return NotPassthrough(5, v => v * 2); }\n";
     Assert.Equal("E0514", SemanticDump.FirstErrorCode(nonPassthroughSyncArg));
 
-    // 解构声明、is 模式或 switch 模式绑定遮蔽 async 委托形参名时，不得误推 $PassthroughAsync。
     string shadowedHeader = header
         + "[Record] class Wrap(async (int) -> int F, int Tag);\n"
         + "async int ShadowByDeconstruct(int x, async (int) -> int fn) {\n"
@@ -298,23 +364,23 @@ void test_async_using_and_foreach_shape_matching() {
         + "}\n"
         + "class AsyncSeq { public AsyncIter GetEnumerator() { return new AsyncIter(); } }\n";
 
-    string okInAsync = baseDefs
-        + "async int Good() {\n"
+    string okInPlainAndAsync = baseDefs
+        + "int Good() {\n"
         + "    int s = 0;\n"
         + "    using var r = new AsyncRes();\n"
         + "    using var r2 = new ShapeAsyncRes();\n"
         + "    foreach (int x in new AsyncSeq()) { s = s + x; }\n"
         + "    return s;\n"
         + "}\n";
-    Assert.Equal("", SemanticDump.FirstErrorCode(okInAsync));
+    Assert.Equal("", SemanticDump.FirstErrorCode(okInPlainAndAsync));
 
-    string badUsingInSync = baseDefs
-        + "void BadUsing() { using var r = new AsyncRes(); }\n";
-    Assert.Equal("E0515", SemanticDump.FirstErrorCode(badUsingInSync));
+    string badUsingInNoSuspend = baseDefs
+        + "[NoSuspend] void BadUsing() { using var r = new AsyncRes(); }\n";
+    Assert.Equal("E0515", SemanticDump.FirstErrorCode(badUsingInNoSuspend));
 
-    string badForeachInSync = baseDefs
-        + "void BadForeach() { foreach (int x in new AsyncSeq()) { } }\n";
-    Assert.Equal("E0515", SemanticDump.FirstErrorCode(badForeachInSync));
+    string badForeachInNoSuspend = baseDefs
+        + "[NoSuspend] void BadForeach() { foreach (int x in new AsyncSeq()) { } }\n";
+    Assert.Equal("E0515", SemanticDump.FirstErrorCode(badForeachInNoSuspend));
 }
 
 [Test]

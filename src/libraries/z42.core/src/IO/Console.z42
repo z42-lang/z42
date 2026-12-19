@@ -17,10 +17,10 @@ public static class Console {
     /// 从 stdin 读一行（去掉行尾的 `\n` / `\r`）。EOF 与空行都返回 ""。
     public static string ReadLine() {
         Cancellation.CheckRequested();
-        if (Cancellation.LocalNode() == 0) {
+        if (!Monitor.CanSuspend()) {
             return Console._readLineNative();
         }
-        return Task.RunBlocking(() => Console._readLineNative());
+        return Task.Blocking(() => Console._readLineNative());
     }
 
     [Native("__readline")]
@@ -30,10 +30,10 @@ public static class Console {
     /// @param maxCount 非负上限。零立即返回空数组，负数抛 ArgumentOutOfRangeException。
     public static byte[] ReadBytes(int maxCount) {
         Cancellation.CheckRequested();
-        if (Cancellation.LocalNode() == 0) {
+        if (!Monitor.CanSuspend()) {
             return Console._readBytesNative(maxCount);
         }
-        return Task.RunBlocking(() => Console._readBytesNative(maxCount));
+        return Task.Blocking(() => Console._readBytesNative(maxCount));
     }
 
     [Native("__console_read_bytes")]

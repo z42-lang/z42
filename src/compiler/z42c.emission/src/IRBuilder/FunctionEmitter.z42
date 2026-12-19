@@ -514,7 +514,7 @@ public sealed class FunctionEmitter {
             fe.SeedLocalFns(this._ctx.LocalFnNames);
             fe.SeedMethodTp(this._ctx.MethodTpNames, this._ctx.MethodTpCount);
             IrFunction f = fe.EmitFunction(lifted, lfn.Decl, lfn.Body, false, false, null, new string[0], 0);
-            if (Mod.Has(lfn.Decl.ModFlags, Mod.Async)) {
+            if (Mod.Has(lfn.Decl.ModFlags, Mod.Async) || lfn.Decl.MaySuspend) {
                 IrAttrRef[] fa = new IrAttrRef[1];
                 fa[0] = new IrAttrRef(IrAsync.Sentinel, "");
                 f.Attrs = fa;
@@ -531,7 +531,7 @@ public sealed class FunctionEmitter {
         while (i < md.ParamCount) { pn[i] = md.Params[i].Name; pt[i] = this._symbols.ResolveTypeP(md.Params[i].Type, new string[0], 0); i = i + 1; }
         Z42Type lret = this._symbols.ResolveTypeP(md.RetType, new string[0], 0);
         Z42FuncType ft = new Z42FuncType(pt, md.ParamCount, lret);
-        ft.IsAsync = Mod.Has(md.ModFlags, Mod.Async);
+        ft.IsAsync = Mod.Has(md.ModFlags, Mod.Async) || md.MaySuspend;
         BoundLambda synth = new BoundLambda(pn, pt, md.ParamCount, true, null, lfn.Body, lfn.Captures, lfn.CaptureCount, ft, lfn.Span);
         var fe2 = new FunctionEmitter(this._symbols, this._gen);
         fe2.SeedMethodTp(this._ctx.MethodTpNames, this._ctx.MethodTpCount);

@@ -78,8 +78,10 @@ public static class FuncImplExtractor {
         ExportedMethodZ im = new ExportedMethodZ(method.Name, ret, vis, Mod.Has(method.ModFlags, Mod.Static),
             Mod.Has(method.ModFlags, Mod.Virtual), Mod.Has(method.ModFlags, Mod.Abstract),
             ExportedTypeExtractor._requiredCount(method.Params, method.ParamCount), ps, method.ParamCount);
-        im.IsAsync = Mod.Has(method.ModFlags, Mod.Async);
+        im.IsAsync = Mod.Has(method.ModFlags, Mod.Async) || method.MaySuspend;
+        im.IsInferredAsync = !Mod.Has(method.ModFlags, Mod.Async) && method.MaySuspend;
         im.IsPassthroughAsync = method.IsPassthroughAsync;
+        im.IsNoSuspend = method.IsNoSuspend;
         if (!method.IsCtor) {
             Z42Type rret = view.ResolveTypeP(method.RetType, typeParams, typeParams.Length);
             im.RetIsAsyncDelegate = (rret is Z42FuncType) && (rret as Z42FuncType).IsAsync;
@@ -160,11 +162,15 @@ public static class FuncImplExtractor {
         ef.ParamsFrom = paramsFrom;
         if (ms != null && ms.Signature != null) {
             ef.IsAsync = ms.Signature.IsAsync;
+            ef.IsInferredAsync = ms.Signature.IsInferredAsync;
             ef.IsPassthroughAsync = ms.Signature.IsPassthroughAsync;
+            ef.IsNoSuspend = ms.Signature.IsNoSuspend;
             ef.RetIsAsyncDelegate = (ms.Signature.Ret is Z42FuncType) && (ms.Signature.Ret as Z42FuncType).IsAsync;
         } else {
-            ef.IsAsync = Mod.Has(md.ModFlags, Mod.Async);
+            ef.IsAsync = Mod.Has(md.ModFlags, Mod.Async) || md.MaySuspend;
+            ef.IsInferredAsync = !Mod.Has(md.ModFlags, Mod.Async) && md.MaySuspend;
             ef.IsPassthroughAsync = md.IsPassthroughAsync;
+            ef.IsNoSuspend = md.IsNoSuspend;
         }
         return ef;
     }

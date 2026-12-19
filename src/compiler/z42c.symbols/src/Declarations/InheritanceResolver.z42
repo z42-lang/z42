@@ -55,14 +55,16 @@ public sealed partial class InheritanceResolver {
                     implD.Registered = true;
                     int m = 0;
                     while (m < implD.MethodCount) {
-                        if (implD.Methods[m] is MethodDecl) {
-                            MethodDecl md = implD.Methods[m] as MethodDecl;
-                            // unify-regkey-source-of-truth：走单一注册入口。此处原先只 Put、
-                            // **不写 md.RegKey** —— impl-block 方法的 RegKey 因此恒为空串，
-                            // 逼得所有消费点挂「退回裸名」兜底。键仍是裸 md.Name（impl 方法不参与
-                            // primary/非-primary），与兜底算出的值逐字相同 → 字节中性。
+                        Decl rawImplM = implD.Methods[m];
+                        Decl unwrappedM = this._sc._unwrap(rawImplM);
+                        if (unwrappedM is MethodDecl) {
+                            MethodDecl md = unwrappedM as MethodDecl;
                             string[] aliases = implD.TargetParamNames;
                             MethodSymbol method = this._sc._methodSymbol(table, md, targetName, aliases, aliases.Length);
+                            if (HandlerRegistry.HasNoSuspend(rawImplM)) {
+                                md.IsNoSuspend = true;
+                                if (method.Signature != null) { method.Signature.IsNoSuspend = true; }
+                            }
                             if (aliases.Length > 0) {
                                 method = method.WithSignature(ImplTargets.NormalizeSignature(method.Signature, aliases, target));
                             }
@@ -694,7 +696,14 @@ public sealed partial class InheritanceResolver {
         if (contractSym.Signature == null || implSym.Signature == null) { return; }
         Z42FuncType cs = contractSym.Signature;
         Z42FuncType ms = implSym.Signature;
-        if (ms.IsAsync && !cs.IsAsync) {
+        if (cs.IsNoSuspend && ms.IsAsync) {
+            this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                "`" + ownerName + "." + implSym.Name + "` may suspend, violating `[NoSuspend]` contract on "
+                + kindWord + " `" + contractName + "`",
+                span);
+            return;
+        }
+        if (ms.IsAsync && !ms.IsInferredAsync && !cs.IsAsync) {
             this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
                 "`" + ownerName + "." + implSym.Name + "` cannot be `async` when " + kindWord
                 + " `" + contractName + "` is synchronous — effect narrowing (`sync <: async`) is monotonic and irreversible",

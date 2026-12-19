@@ -30,7 +30,7 @@ int WaitForCancellation() {
         using var binding = TimedBinding();
         GC.ForceCollect();
         GC.ForceCollect();
-        Task.Delay(5000);
+        Task.Sleep(5000);
     } catch (OperationCanceledException e) {
         return 1;
     }

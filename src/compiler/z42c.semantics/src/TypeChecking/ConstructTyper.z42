@@ -328,6 +328,10 @@ public sealed class ConstructTyper {
         }
         bool hasNamed = cands.Length > 1 && this._tc._overload._hasNamedArg(rawArgs, argc, env);
         bool resolvedByType = false;
+        if (cands.Length > 1 && !hasNamed) {
+            cands = AsyncSemantics.FilterLambdaOverloads(this._tc, cands, null, rawArgs, argc, env);
+            if (cands.Length == 1) { ctorName = cands[0].RegKey; resolvedByType = true; }
+        }
         // fix-ctor-overload-speculative-bind：下面这段只为**选重载**而绑定实参（不带目标类型），是试探性的——
         // 选定后最终那次 `BindWithTarget` 会按形参类型重绑一遍、重报一遍。此前试探段的诊断原样留着 ⇒
         // 实参里的任何错误报两遍（`new C(undefinedThing)` → 两条 E0401），target-typed `new()` 实参在

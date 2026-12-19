@@ -134,7 +134,7 @@ fn completion_claim_rolls_back_and_publishes_late_subscribers_once() {
     let claim = rt.tasks.claim(id, true).unwrap();
     assert!(rt.tasks.claim(id, true).is_none());
     assert!(rt.tasks.subscribe(id, 10, 7));
-    assert_eq!(rt.task_status(id), super::TASK_RUNNING as i32);
+    assert_eq!(rt.task_status(id), super::TASK_SUSPENDED as i32);
     drop(claim);
     assert_eq!(rt.tasks.cutoff(), before);
 
@@ -778,7 +778,7 @@ fn settlement_invalid_worker_entry_faults_and_retires_the_root_without_stdlib() 
     crate::exec::builtin_dispatch::exec_builtin(&ctx, "__task_run_blocking", &[task, Value::FuncRef(FnId(77))]).unwrap();
     let (_, id) = TaskRuntime::extract_task(&task).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while (rt.task_status(id) == super::TASK_RUNNING as i32 || ctx.heap().stats().roots_pinned != roots)
+    while (!super::is_terminal_status(rt.task_status(id) as u8) || ctx.heap().stats().roots_pinned != roots)
         && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
@@ -797,7 +797,7 @@ fn settlement_out_of_range_mode_cannot_publish_success_by_narrowing() {
     let result = crate::exec::builtin_dispatch::exec_builtin(&ctx, "__task_promise_complete",
         &[task, Value::I64(1_i64 << 32), Value::I64(42)]).unwrap();
     assert_eq!(result, Some(Value::Bool(false)));
-    assert_eq!(rt.task_status(id), super::TASK_RUNNING as i32);
+    assert_eq!(rt.task_status(id), super::TASK_SUSPENDED as i32);
 }
 
 #[test]
@@ -1067,11 +1067,61 @@ fn blocking_pool_fast_aborts_pre_canceled_queued_job_without_invoking_missing_fn
 
     let (_, id) = TaskRuntime::extract_task(&task).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while rt.task_status(id) == super::TASK_RUNNING as i32 && std::time::Instant::now() < deadline {
+    while !super::is_terminal_status(rt.task_status(id) as u8) && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     // Pre-exec cancel check must settle as CANCELED (or FAULTED in bare empty_module without stdlib Exception type,
     // NEVER hitting FnId(77) fatal VM error!).
     assert!(!crate::exec::stack_guard::is_fatal(&ctx));
-    assert_ne!(rt.task_status(id), super::TASK_RUNNING as i32);
+    assert!(super::is_terminal_status(rt.task_status(id) as u8));
+}
+
+#[test]
+fn seven_state_task_fsm_and_presettled_sentinels() {
+    use super::types::{
+        PRESETTLED_CANCELED_ID, PRESETTLED_FAULTED_ID, PRESETTLED_SUCCEEDED_ID, TASK_CANCELED,
+        TASK_COMPLETED, TASK_CREATED, TASK_EXECUTING, TASK_FAULTED, TASK_QUEUED, TASK_SUSPENDED,
+    };
+    use crate::object::{tokens::FnId, Value};
+
+    let ctx = crate::vm::VmContext::new();
+    let rt = Arc::new(TaskRuntime::new());
+
+    // Cold and pre-settled sentinel IDs require zero TaskRegistry entries.
+    assert_eq!(rt.task_status(0), TASK_CREATED as i32);
+    assert_eq!(rt.task_status(PRESETTLED_SUCCEEDED_ID), TASK_COMPLETED as i32);
+    assert_eq!(rt.task_status(PRESETTLED_CANCELED_ID), TASK_CANCELED as i32);
+    assert_eq!(rt.task_status(PRESETTLED_FAULTED_ID), TASK_FAULTED as i32);
+    assert_eq!(rt.tasks.diagnostic_len(), Some(0));
+
+    // Spawned task transitions: Queued -> Executing -> Suspended -> Queued -> Succeeded.
+    let task = task_fixture(&ctx, 0);
+    let _pin = ctx.heap().pin_all([task]);
+    let tid = rt
+        .spawn_task(ctx.heap(), ctx.exec(), &task, 0, &Value::FuncRef(FnId(1)), false)
+        .unwrap() as u64;
+    assert_eq!(rt.task_status(tid), TASK_QUEUED as i32);
+
+    let _claimed = rt.tasks.take_quantum(tid).unwrap();
+    assert_eq!(rt.task_status(tid), TASK_EXECUTING as i32);
+
+    let cont = ctx.heap().pin_persistent_root(Value::I64(1));
+    assert!(rt.tasks.save_continuation(tid, cont, 99, false));
+    assert_eq!(rt.task_status(tid), TASK_SUSPENDED as i32);
+
+    rt.tasks.mark_queued(tid);
+    assert_eq!(rt.task_status(tid), TASK_QUEUED as i32);
+
+    let (entry, _, _) = rt.tasks.take_quantum(tid).unwrap();
+    if let super::TaskEntry::Continuation { cont_root, .. } = entry {
+        ctx.heap().unpin_root(cont_root);
+    }
+    assert_eq!(rt.task_status(tid), TASK_EXECUTING as i32);
+
+    let claim = rt.tasks.claim(tid, false).unwrap();
+    let pubd = claim.publish(TASK_COMPLETED).unwrap();
+    if let Some(root) = pubd.root {
+        ctx.heap().unpin_root(root);
+    }
+    assert_eq!(rt.task_status(tid), TASK_COMPLETED as i32);
 }

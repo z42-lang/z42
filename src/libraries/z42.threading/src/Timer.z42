@@ -2,10 +2,11 @@
 //!
 //! 本包构建于 `z42.core`（`Std.Threading` 核心任务、取消与同步原语）之上，提供日常工程常用的高阶并发封装：
 //!
-//! - **定时器**：`Timer`（`StartOnce` / `StartPeriodic`、`Stop` / `Join`、`Dispose`）。
+//! - **定时器**：`PeriodicTimer`（无漂移异步节拍器）与 `Timer`（`StartOnce` / `StartPeriodic`、`Stop` / `Dispose`）。
+//! - **状态机**：`StateMachine<TState, TEvent>`（带守卫条件与进出钩子的有限状态机）。
 //! - **一次性初始化**：`Once`（并发安全且只成功执行一次，异常时允许后续重试）。
-//! - **协作同步门控**：`CountdownEvent`（倒计数门闩）与 `Barrier`（多阶段会合屏障）。
-//! - **数据并行辅助**：`Parallel.For` 使用有界任务动态分块，`Parallel.ForThreads` 使用 OS 线程，`Parallel.ForEach<T>` 对枚举流限流。
+//! - **协作同步门控**：`CountdownEvent`（无锁原子倒计数门闩）与 `Barrier`（多阶段会合屏障）。
+//! - **数据并行辅助**：`Parallel.For`、`Parallel.ForEach`、`Parallel.Map`（结构化工作池拉取）与 `Parallel.ForThreads`（OS 线程）。
 //!
 //! 核心并发原语（`Task` / `TaskScope` / `Cancellation` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` /
 //! `Semaphore` / `Atomic*` / `Selector` / `Thread`）已内置于隐式加载的 `z42.core`（命名空间同为 `Std.Threading`）。
@@ -15,8 +16,8 @@ namespace Std.Threading;
 
 /// 一次性或周期性后台回调定时器，基于运行时任务调度器与单调定时器实现。
 ///
-/// 周期定时器采用固定延时语义（回调完成后才开始下一轮等待，不重叠）；取消立即唤醒等待。
-public sealed class Timer {
+/// 周期定时器采用固定延时语义（回调完成后才开始下一轮等待，不重叠）；取消或 `Dispose` 立即唤醒等待。
+public sealed class Timer : IDisposable {
     private static readonly TaskLocal<Timer> _currentTimer = new TaskLocal<Timer>();
     private static readonly long _maxDelayChunkMs = 86400000L;
 
@@ -41,17 +42,17 @@ public sealed class Timer {
         this._task     = Task.Detach(() => { this._run(); });
     }
 
-    /// 每 intervalMs 毫秒触发一次，首次在 +interval；回调完成后才开始下一轮等待。
-    /// @throws ArgumentException intervalMs <= 0 时。
-    /// @throws ArgumentNullException callback 为 null 时。
+    /// 每 `intervalMs` 毫秒触发一次，首次在 `+intervalMs`；回调完成后才开始下一轮等待。
+    /// @throws ArgumentException `intervalMs <= 0` 时。
+    /// @throws ArgumentNullException `callback` 为 null 时。
     public static Timer StartPeriodic(long intervalMs, Action callback) {
         if (intervalMs <= 0) { throw new ArgumentException("Timer.StartPeriodic: intervalMs must be > 0"); }
         return new Timer(callback, intervalMs, true);
     }
 
-    /// delayMs 之后触发一次；0 表示尽快调度。
-    /// @throws ArgumentException delayMs < 0 时。
-    /// @throws ArgumentNullException callback 为 null 时。
+    /// `delayMs` 之后触发一次；0 表示尽快调度。
+    /// @throws ArgumentException `delayMs < 0` 时。
+    /// @throws ArgumentNullException `callback` 为 null 时。
     public static Timer StartOnce(long delayMs, Action callback) {
         if (delayMs < 0) { throw new ArgumentException("Timer.StartOnce: delayMs must be >= 0"); }
         return new Timer(callback, delayMs, false);
@@ -63,7 +64,12 @@ public sealed class Timer {
         this._cts.Cancel();
     }
 
-    /// 停止并等待本 Timer 的已分派回调结束。
+    /// 幂等停止定时器并释放取消资源（等价于 `Stop()`，支持 `using` 声明）。
+    public void Dispose() {
+        this.Stop();
+    }
+
+    /// 停止并等待本 `Timer` 的已分派回调结束。
     /// @throws ThreadException 重复调用、自身回调内调用或后台日志失败时。
     public void StopAndJoin() {
         this.Stop();
@@ -109,7 +115,7 @@ public sealed class Timer {
         try {
             while (remaining > 0) {
                 long slice = remaining > Timer._maxDelayChunkMs ? Timer._maxDelayChunkMs : remaining;
-                Task.Delay(slice);
+                Task.Sleep(slice);
                 remaining = remaining - slice;
             }
             return true;

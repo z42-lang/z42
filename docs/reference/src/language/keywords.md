@@ -21,7 +21,6 @@
 | 写法 | 在哪里有特殊含义 |
 |---|---|
 | `union` | [具名联合](unions.md)的声明开头 |
-| `scope`、`spawn` | [并发与任务作用域](async.md)中的结构化并发块与子任务派生 |
 | `this`、`base` | [实例构造器](constructors.md)的初始化子句，分别委托给本类或基类构造器 |
 | `get`、`set` | [属性与索引器](properties-indexers.md)的访问器 |
 

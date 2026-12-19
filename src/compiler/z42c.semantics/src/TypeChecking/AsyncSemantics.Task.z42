@@ -291,7 +291,12 @@ public static partial class AsyncSemantics {
                                                int pos, TypeEnv env) {
         int diagMark = tc._diags.Count();
         int seqMark = tc._awaitSeq;
+        int scopeSeqMark = tc._scopeSeq;
+        int taskSeqMark = tc._taskSeq;
         bool savedInAsync = tc._inAsyncFn;
+        bool savedNoSusp = tc._inNoSuspendFn;
+        bool savedUsedImp = tc._usedImplicitScope;
+        bool savedMaySusp = tc._bodyMaySuspend;
         bool savedActive = tc._lambdaActive;
         Z42.IR.StrMap savedLocals = tc._lambdaLocals;
         BoundCapture[] savedCaps = tc._lambdaCaps;
@@ -313,11 +318,17 @@ public static partial class AsyncSemantics {
             p = p + 1;
         }
         tc._inAsyncFn = lam.IsAsync;
+        tc._inNoSuspendFn = false;
         BoundExpr probe = tc._expr._bindExpr(lam.ExprBody, lenv);
 
         tc._diags.TruncateTo(diagMark);
         tc._awaitSeq = seqMark;
+        tc._scopeSeq = scopeSeqMark;
+        tc._taskSeq = taskSeqMark;
         tc._inAsyncFn = savedInAsync;
+        tc._inNoSuspendFn = savedNoSusp;
+        tc._usedImplicitScope = savedUsedImp;
+        tc._bodyMaySuspend = savedMaySusp;
         tc._lambdaActive = savedActive;
         tc._lambdaLocals = savedLocals;
         tc._lambdaCaps = savedCaps;
@@ -431,7 +442,6 @@ public static partial class AsyncSemantics {
                                                         TypeEnv env) {
         Span sp = outerCall.Span;
         LambdaExpr synth = new LambdaExpr(new LambdaParam[0], 0, false, new UnaryExpr("await", innerCall, sp), null, sp);
-        synth.IsAsync = true;
         Expr[] synthRaw = new Expr[1];
         synthRaw[0] = synth;
         BoundExpr[] deferred = new BoundExpr[1];
@@ -451,7 +461,7 @@ public static partial class AsyncSemantics {
         return new BoundIdent(tmp, rt, sp);
     }
 
-    private static int _bindWithSpawnConsume(TypeChecker tc, Expr rawExpr, TypeEnv env, ref BoundExpr boundOut) {
+    internal static int _bindWithSpawnConsume(TypeChecker tc, Expr rawExpr, TypeEnv env, ref BoundExpr boundOut) {
         Expr savedTarget = tc._asyncConsumeTarget;
         int savedMode = tc._asyncConsumeMode;
         int savedRes = tc._asyncConsumeResult;
@@ -466,8 +476,8 @@ public static partial class AsyncSemantics {
         return res;
     }
 
-    private static BoundLambda _hoistCallToAsyncLambda(TypeChecker tc, BoundExpr boundInner, bool isAsyncCall,
-                                                       Span sp, TypeEnv env, StmtBuf prelude) {
+    internal static BoundLambda _hoistCallToAsyncLambda(TypeChecker tc, BoundExpr boundInner, bool isAsyncCall,
+                                                        Span sp, TypeEnv env, StmtBuf prelude) {
         CapBuf caps = new CapBuf();
         BoundExpr inner = boundInner;
         while (inner is BoundConvert) { inner = (inner as BoundConvert).E; }
@@ -496,7 +506,8 @@ public static partial class AsyncSemantics {
         }
         Z42Type retT = boundInner.Type();
         Z42FuncType ft = new Z42FuncType(new Z42Type[0], 0, retT);
-        ft.IsAsync = true;
+        ft.IsAsync = isAsyncCall;
+        ft.IsInferredAsync = isAsyncCall;
         BoundCapture[] capArr = caps.ToArray();
         if (retT is Z42VoidType) {
             BoundStmt[] bs = new BoundStmt[1];
@@ -529,8 +540,8 @@ public static partial class AsyncSemantics {
         return new BoundCapturedIdent(tmp, idx, vt, sp);
     }
 
-    private static BoundExpr _invokeScopeSpawn(TypeChecker tc, BoundExpr scopeIdent, Z42Type scopeType,
-                                               BoundLambda lam, Span sp, TypeEnv env) {
+    internal static BoundExpr _invokeScopeSpawn(TypeChecker tc, BoundExpr scopeIdent, Z42Type scopeType,
+                                                BoundLambda lam, Span sp, TypeEnv env) {
         MemberExpr smem = new MemberExpr(new IdentExpr("$scope", sp), "Spawn", sp);
         BoundExpr[] sargs = new BoundExpr[1];
         sargs[0] = lam;
@@ -556,7 +567,6 @@ public static partial class AsyncSemantics {
             Expr raw = call.Args[i];
             if (AsyncSemantics._isTaskCombinatorAst(raw, env)) {
                 LambdaExpr nestedLam = new LambdaExpr(new LambdaParam[0], 0, false, new UnaryExpr("await", raw, raw.Span), null, raw.Span);
-                nestedLam.IsAsync = true;
                 args[i] = tc._expr._bindExpr(nestedLam, env);
                 isAsyncArg[i] = true;
                 isRealAsync[i] = false;
@@ -592,7 +602,7 @@ public static partial class AsyncSemantics {
         if (scopeCt == null) { return new BoundError("missing Std.Threading.TaskScope", new Z42ErrorType(), sp); }
 
         string scopeVar = "$sc_" + AsyncSemantics._nextTaskId(tc);
-        BoundExpr scopeNew = AsyncSemantics._callZeroArgTaskStatic(tc, taskCt, isWhenAny ? "Supervise" : "Scope", sp, env);
+        BoundExpr scopeNew = AsyncSemantics._callTaskScopeFactory(tc, taskCt, isWhenAny, sp, env);
         BoundIdent scopeIdent = new BoundIdent(scopeVar, scopeCt, sp);
 
         StmtBuf tryStmts = new StmtBuf();
@@ -639,8 +649,8 @@ public static partial class AsyncSemantics {
         return new BoundSeqExpr(outer.ToArray(), outer.Count, outVal, combRet, sp);
     }
 
-    private static BoundTry _buildTempScopeTry(TypeChecker tc, BoundIdent scopeIdent, Z42ClassType scopeCt,
-                                               bool isWhenAny, int consumeMode, BoundStmt tryBlock, Span sp, TypeEnv env) {
+    internal static BoundTry _buildTempScopeTry(TypeChecker tc, BoundIdent scopeIdent, Z42ClassType scopeCt,
+                                                bool isWhenAny, int consumeMode, BoundStmt tryBlock, Span sp, TypeEnv env) {
         BoundExpr cancelCall = AsyncSemantics._callZeroArgScopeMethod(tc, scopeIdent, scopeCt, "Cancel", 0, sp, env);
         BoundStmt cancelStmt = new BoundExprStmt(cancelCall, sp);
 
@@ -658,8 +668,8 @@ public static partial class AsyncSemantics {
         return bt;
     }
 
-    private static BoundExpr _callZeroArgTaskStatic(TypeChecker tc, Z42ClassType taskCt, string name,
-                                                    Span sp, TypeEnv env) {
+    internal static BoundExpr _callZeroArgTaskStatic(TypeChecker tc, Z42ClassType taskCt, string name,
+                                                     Span sp, TypeEnv env) {
         MemberExpr mem = new MemberExpr(new IdentExpr("Task", sp), name, sp);
         CallExpr call = new CallExpr(mem, new Expr[0], 0, sp);
         return tc._member._bindClassStaticCall(taskCt, taskCt.Name(), mem, new BoundExpr[0], 0, new Expr[0], env, sp, call);
@@ -699,7 +709,7 @@ public static partial class AsyncSemantics {
         return false;
     }
 
-    private static Z42ClassType _resolveStdTaskClass(TypeEnv env) {
+    internal static Z42ClassType _resolveStdTaskClass(TypeEnv env) {
         if (env == null || env.Symbols == null) { return null; }
         Z42ClassType ct = env.Symbols.GetClass("Std.Threading.Task");
         if (ct != null) { return ct; }

@@ -96,11 +96,12 @@ impl MethodCandidate<'_> {
                 let subst = scopes.for_class(&declaration);
                 let declaring_type = subst.map_or(Value::Null, |scope| scope.reflected_type);
                 let identity = method_identity(ctx, MethodDeclarationKey::Interface(declaration.id, row), owner.assembly(), &declaring_type);
-                let is_async = declaration
+                let has_no_suspend = declaration
                     .custom_attributes()
                     .iter()
-                    .any(|a| a.type_name == "$IfaceAsync" && a.factory_func.parse::<usize>().ok() == Some(row));
-                build_iface_method_info(ctx, &declaration.iface_methods()[row], is_async, subst, identity, owner.assembly())
+                    .any(|a| a.type_name == "$IfaceNoSuspend" && a.factory_func.parse::<usize>().ok() == Some(row));
+                let may_suspend = !has_no_suspend;
+                build_iface_method_info(ctx, &declaration.iface_methods()[row], may_suspend, subst, identity, owner.assembly())
             }
         }.map_err(BuiltinError::from_exception)
     }
@@ -422,11 +423,19 @@ fn materialize_function(
     let is_abstract_flag = (method_flags & crate::zpkg::ir::METHOD_FLAG_ABSTRACT) != 0;
     // impl-sealed-semantics-devirt: MethodInfo.IsSealed from METHOD_FLAG_SEALED (bit2).
     let is_sealed_flag = (method_flags & crate::zpkg::ir::METHOD_FLAG_SEALED) != 0;
+    let has_no_suspend = function.is_some_and(|f| {
+        f.custom_attributes()
+            .iter()
+            .any(|a| a.type_name == "$NoSuspend")
+    });
     let is_async_flag = function.is_some_and(|f| {
         f.custom_attributes()
             .iter()
-            .any(|a| a.type_name == "$Async")
+            .any(|a| a.type_name == "$Async" || a.type_name == "$InferredAsync")
     });
+    let is_object_protocol = matches!(simple, "ToString" | "Equals" | "GetHashCode" | "GetType");
+    let may_suspend_flag = !has_no_suspend
+        && (is_async_flag || (is_virtual_flag && !is_sealed_flag && !is_object_protocol));
     // add-reflective-invoke: method-level generic type parameters (definition state).
     // A freshly-reflected MethodInfo is a generic method *definition* iff it declares
     // type params; MakeGenericMethod produces a *constructed* MethodInfo (sets __typeArgs
@@ -451,6 +460,7 @@ fn materialize_function(
             ("IsAbstract", Value::Bool(is_abstract_flag)),
             // impl-sealed-semantics-devirt: sealed methods (bit2).
             ("IsSealed", Value::Bool(is_sealed_flag)),
+            ("MaySuspend", Value::Bool(may_suspend_flag)),
             ("IsAsync", Value::Bool(is_async_flag)),
             // add-member-visibility (unify P1-b): 0=public / 1=private /
             // 2=protected. `protected` reports neither (mirrors C# IsFamily).
@@ -516,6 +526,7 @@ pub(super) fn build_iface_method_info(
             ("IsAbstract", Value::Bool(true)),
             // impl-sealed-semantics-devirt: interface methods are never sealed.
             ("IsSealed", Value::Bool(false)),
+            ("MaySuspend", Value::Bool(is_async)),
             ("IsAsync", Value::Bool(is_async)),
             ("IsPublic", Value::Bool(true)),
             ("IsPrivate", Value::Bool(false)),

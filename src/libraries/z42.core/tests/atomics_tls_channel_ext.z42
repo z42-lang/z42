@@ -235,7 +235,7 @@ void test_adaptive_mutex_and_rwlock_across_tasks_blocking_pool_and_constructors(
             });
             t = t + 1;
         }
-        int blockingRes = Task.RunBlocking<int>(() => {
+        int blockingRes = Task.Blocking<int>(() => {
             var user = new CtorLockUser(mu, rw);
             rw.Write((int v) => v + 100);
             return user.Result;
@@ -268,7 +268,7 @@ void test_channel_reader_writer_ienumerable_batch_and_drain() {
         scope.Spawn(() => { writer.Send(50); });
         scope.Spawn(() => { writer.Send(60); });
         scope.Spawn(() => { writer.Send(70); });
-        Task.Delay(15);
+        Task.Sleep(15);
 
         // Batch-receiving 3 items at once must wake ALL 3 waiting senders!
         int got = reader.TryRecvBatch(batch, 0, 3);

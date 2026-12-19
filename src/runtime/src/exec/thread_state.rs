@@ -288,8 +288,19 @@ impl ThreadExecState {
         NoSuspendGuard(self)
     }
 
+    /// True iff any active frame on this thread carries the `$NoSuspend` attribute.
+    pub(crate) fn has_no_suspend_frame(&self) -> bool {
+        self.call_stack.with_frames(|frames| {
+            frames.iter().any(|frame| {
+                // SAFETY: `frame.func` is live for the active frame's lifetime on this owner thread.
+                unsafe { frame.func.as_ref() }
+                    .is_some_and(|f| f.custom_attributes().iter().any(|a| a.type_name == "$NoSuspend"))
+            })
+        })
+    }
+
     /// True iff the calling frame is executing an async task on an active scheduler driver
-    /// with no enclosing non-suspendable boundary (constructor, `ToString`, or blocking pool).
+    /// with no enclosing non-suspendable boundary (constructor, `[NoSuspend]`, `ToString`, or blocking pool).
     pub(crate) fn can_suspend_as_task(&self) -> bool {
         if self.current_task_id() == 0
             || !self.is_driving_scheduler()
@@ -300,7 +311,10 @@ impl ThreadExecState {
         !self.call_stack.with_frames(|frames| {
             frames.iter().any(|frame| {
                 // SAFETY: `frame.func` is live for the active frame's lifetime on this owner thread.
-                unsafe { frame.func.as_ref() }.is_some_and(|f| is_constructor_fn_name(&f.name))
+                unsafe { frame.func.as_ref() }.is_some_and(|f| {
+                    is_constructor_fn_name(&f.name)
+                        || f.custom_attributes().iter().any(|a| a.type_name == "$NoSuspend")
+                })
             })
         })
     }

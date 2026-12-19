@@ -18,7 +18,7 @@
 | `src/UdpClient.z42` / `src/UdpReceiveResult.z42` | `UdpClient` / `UdpReceiveResult` | 异步非阻塞 UDP socket（首次 Send 自动 bind）/ `async Receive()` 结果 `{ Buffer, RemoteHost, RemotePort }` |
 | `src/IPAddress.z42` / `src/IPEndPoint.z42` | `IPAddress` / `IPEndPoint` | v4 / v6 地址与端点值类型（`Parse` / `ToString`） |
 | `src/Dns.z42` | `static class Dns` | 基于弹性阻塞池的异步 DNS 解析 |
-| `src/TlsClient.z42` | `TlsClient` / `TlsStream` | 异步 TLS 客户端与流（`TlsSocketNative` 经 `Task.RunBlocking` 卸载） |
+| `src/TlsClient.z42` | `TlsClient` / `TlsStream` | 异步 TLS 客户端与流（`TlsSocketNative` 经 `Task.Blocking` 卸载） |
 | `src/SocketError.z42` | `enum SocketError` | `SocketException.SocketErrorCode` 的取值（.NET 同名枚举，Winsock 码） |
 | `src/Exceptions/` | 异常 | `NetException` → `SocketException`（`SocketErrorCode` / `ErrorCode`）；`SocketClosedException : ObjectDisposedException`；`NetUnsupportedException : PlatformNotSupportedException`（wasm32） |
 | `src/Security/AuthenticationException.z42` | 异常 | `Std.Security.Authentication.AuthenticationException`：TLS 握手 / 证书失败 |
@@ -50,7 +50,7 @@ xtask test stdlib z42.net    # 本库全部 [Test]（本机 loopback，无外网
 - `z42.core`：基础类型 / 异常基类与 `*Native` 非阻塞 / 反应器原语
 - `z42.io`：`Std.IO.Stream`（`NetworkStream` / `TlsStream` 继承）与 `BufferedStream`（WebSocket 缓冲握手与帧读写）
 - `z42.encoding` / `z42.random` / `z42.crypto`：WebSocket 握手（Base64 key、frame mask、Sha1 accept 校验）
-- `z42.core`：含 `Std.Threading`（`Cancellation`、`Task.Scope`、`Task.RunBlocking`、`Semaphore`、`Mutex<T>`）
+- `z42.core`：含 `Std.Threading`（`Cancellation`、`Task.Scope`、`Task.Blocking`、`Semaphore`、`Mutex<T>`）
 - `z42.compression`：`HttpClient` 自动解压（Gzip / Brotli）
 
 native 后端：TCP / UDP / DNS op 走 z42.core 的 `TcpSocketNative` / `UdpSocketNative` /

@@ -11,7 +11,7 @@ public static class Dns {
     public static IPAddress[] GetHostAddresses(string host) {
         Cancellation.ThrowIfRequested();
         // 解析失败 → SocketException(HostNotFound)，由 VM 抛出。
-        string[] strs = Task.RunBlocking(() => DnsNative.Resolve(host));
+        string[] strs = Task.Blocking(() => DnsNative.Resolve(host));
         IPAddress[] result = new IPAddress[strs.Length];
         int i = 0;
         while (i < strs.Length) {

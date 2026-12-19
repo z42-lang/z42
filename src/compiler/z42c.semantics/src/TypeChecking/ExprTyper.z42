@@ -710,6 +710,7 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
 
     private BoundExpr _bindUnary(UnaryExpr u, TypeEnv env) {
         if (u.Op == "await") { return AsyncSemantics.BindAwait(this._tc, u.Operand, u.Span, env); }
+        if (u.Op == "async") { return AsyncSemantics.BindAsyncFork(this._tc, u.Operand, u.Span, env); }
         if (u.Op == "sync")  { return AsyncSemantics.BindSync(this._tc, u.Operand, u.Span, env); }
         if (u.Op == "spawn") { return AsyncSemantics.BindSpawn(this._tc, u.Operand, u.Span, env); }
         BoundExpr operand = this._bindExpr(u.Operand, env);

@@ -7,6 +7,9 @@ public class Task {
     internal Exception _exception;
     internal object    _locals;
 
+    /// 全局共享的预完成空任务单例（零分配）。
+    public static readonly Task CompletedTask = Task._createCompletedSingleton();
+
     internal Task() {
         this._id        = 0;
         this._result    = null;
@@ -14,25 +17,55 @@ public class Task {
         this._locals    = null;
     }
 
-    /// 无副作用查询当前任务的生命周期状态。
+    private static Task _createCompletedSingleton() {
+        Task t = new Task();
+        t._id = -1L;
+        return t;
+    }
+
+    /// 无副作用查询当前任务的顶层三态生命周期分类。
+    public TaskState State {
+        get {
+            int s = Task.GetStatus(this._id);
+            if (s == 0) { return TaskState.Created; }
+            if (s <= 3) { return TaskState.Running; }
+            return TaskState.Completed;
+        }
+    }
+
+    /// 无副作用查询当前任务的细粒度七态生命周期状态。
     public TaskStatus Status => (TaskStatus)Task.GetStatus(this._id);
 
-    /// 任务是否已进入任一终态（`Succeeded`、`Faulted` 或 `Canceled`）。
-    public bool IsCompleted => Task.GetStatus(this._id) != 0;
+    /// 任务是否尚未进入调度队列（`TaskStatus.Created`）。
+    public bool IsCreated => Task.GetStatus(this._id) == 0;
 
-    /// 任务是否已正常执行完成（`Succeeded`）。
-    public bool IsCompletedSuccessfully => Task.GetStatus(this._id) == 1;
+    /// 任务是否处于活动运行期（`Queued`、`Executing` 或 `Suspended`）。
+    public bool IsRunning {
+        get {
+            int s = Task.GetStatus(this._id);
+            return s >= 1 && s <= 3;
+        }
+    }
 
-    /// 任务是否因未捕获的非取消异常而失败（`Faulted`）；读取本属性不标记异常已接管。
-    public bool IsFaulted => Task.GetStatus(this._id) == 2;
+    /// 任务当前是否在等待点挂起（`TaskStatus.Suspended`）。
+    public bool IsSuspended => Task.GetStatus(this._id) == 3;
 
-    /// 任务是否因协作式取消而终止（`Canceled`）。
-    public bool IsCanceled => Task.GetStatus(this._id) == 3;
+    /// 任务是否已进入任一终态（`Succeeded`、`Canceled` 或 `Faulted`）。
+    public bool IsCompleted => Task.GetStatus(this._id) >= 4;
+
+    /// 任务是否已正常执行完成（`TaskStatus.Succeeded`）。
+    public bool IsCompletedSuccessfully => Task.GetStatus(this._id) == 4;
+
+    /// 任务是否因协作式取消而终止（`TaskStatus.Canceled`）。
+    public bool IsCanceled => Task.GetStatus(this._id) == 5;
+
+    /// 任务是否因未捕获的非取消异常而失败（`TaskStatus.Faulted`）；读取本属性不标记已接管。
+    public bool IsFaulted => Task.GetStatus(this._id) == 6;
 
     /// 读取失败任务的异常对象并标记该异常已被显式接管（Observed）；未失败时返回 null。
     public Exception Exception {
         get {
-            if (Task.GetStatus(this._id) == 2) {
+            if (Task.GetStatus(this._id) == 6) {
                 Task.MarkObserved(this._id);
                 return this._exception;
             }
@@ -42,7 +75,7 @@ public class Task {
 
     /// 仅向当前任务及其派生的后代子树发送协作式取消信号，不影响兄弟任务或父作用域。
     public void Cancel() {
-        Task._cancel(this._id);
+        Task.CancelRaw(this._id);
         Cancellation.DrainFiredCallbacks();
     }
 
@@ -51,57 +84,97 @@ public class Task {
         Task.AwaitTask(this);
     }
 
-    /// 创建一败即停（Fail-Fast）的结构化并发作用域：任一子任务抛出未处理异常即自动取消兄弟任务。
-    public static TaskScope Scope() {
-        return new TaskScope(false);
+    /// 返回带限时等待的包装任务；超时仅令等待方以 `TimeoutException` 失败，不取消原任务。
+    /// @throws ArgumentOutOfRangeException `timeoutMs < -1` 时。
+    public Task WaitAsync(long timeoutMs) {
+        if (timeoutMs < -1) { throw new ArgumentOutOfRangeException("timeoutMs"); }
+        if (this.IsCompleted || timeoutMs == -1) { return this; }
+        if (timeoutMs == 0) {
+            return Task.FromException(new TimeoutException("The operation has timed out."));
+        }
+        Task src = this;
+        return Task.__SpawnUnscoped(() => { Task.WaitTimeout(src, timeoutMs); });
     }
 
-    /// 创建独立监督（Supervise）的结构化并发作用域：子任务失败互不取消，出口将未接管异常聚合为 `AggregateException`。
-    public static TaskScope Supervise() {
-        return new TaskScope(true);
+    // ── 零调度开销预结算任务工厂 ────────────────────────────────────────────
+
+    /// 创建直接处于 `Succeeded` 终态的带值任务句柄，不进入调度表。
+    public static Task<T> FromResult<T>(T result) {
+        Task<T> t = new Task<T>();
+        t._id = -1L;
+        t._result = result;
+        return t;
     }
 
-    /// 在 `using` 作用域内为当前任务设置相对截止超时（毫秒），到期唤醒挂起等待并抛 `TimeoutException`。
+    /// 创建直接处于 `Canceled` 终态的无返回值任务句柄，不进入调度表。
+    public static Task FromCanceled() {
+        Task t = new Task();
+        t._id = -2L;
+        t._exception = new OperationCanceledException();
+        return t;
+    }
+
+    /// 创建直接处于 `Faulted` 终态的无返回值任务句柄，不进入调度表。
+    /// @throws ArgumentNullException `exception` 为 null 时。
+    public static Task FromException(Exception exception) {
+        if (exception == null) { throw new ArgumentNullException("exception"); }
+        Task t = new Task();
+        t._id = -3L;
+        t._exception = exception;
+        return t;
+    }
+
+    // ── 结构化并发作用域、延时、让出与阻塞卸载 ──────────────────────────────
+
+    /// 创建结构化并发作用域；默认一败即停，`supervise = true` 时子任务失败互不取消并聚合异常。
+    public static TaskScope Scope(bool supervise = false) {
+        return new TaskScope(supervise);
+    }
+
+    /// 在 `using` 作用域内设置相对截止超时（毫秒），到期唤醒挂起等待并抛 `TimeoutException`。
     /// @throws ArgumentOutOfRangeException `millis < 0` 时。
     public static ScopeGuard Timeout(long millis) {
-        if (millis < 0) {
-            throw new ArgumentOutOfRangeException("millis");
-        }
+        if (millis < 0) { throw new ArgumentOutOfRangeException("millis"); }
         long prev = Task._pushDeadline(millis);
         return ScopeGuard.ForDeadline(prev);
     }
 
-    /// 延时指定毫秒数；等待期间若收到取消或超时则立即中断并抛出对应异常。
+    /// 直接挂起当前任务指定毫秒数（零 `Task` 对象分配）；期间响应取消与外层超时。
     /// @throws ArgumentOutOfRangeException `millis < 0` 时。
-    public static void Delay(long millis) {
-        if (millis < 0) {
-            throw new ArgumentOutOfRangeException("millis");
-        }
+    public static void Sleep(long millis) {
+        if (millis < 0) { throw new ArgumentOutOfRangeException("millis"); }
         Task._delay(millis);
+    }
+
+    /// 创建在指定毫秒后完成的定时器 `Task`（`millis == 0` 返回零分配 `CompletedTask`）。
+    /// @throws ArgumentOutOfRangeException `millis < 0` 时。
+    public static Task Delay(long millis) {
+        if (millis < 0) { throw new ArgumentOutOfRangeException("millis"); }
+        if (millis == 0) { return Task.CompletedTask; }
+        return Task.__SpawnUnscoped(() => { Task._delay(millis); });
     }
 
     /// 主动协作式让出当前执行时间片，允许调度队列中的就绪任务推进一拍。
     [Native("__async_yield")]
     public static extern void Yield();
 
-    /// 长计算循环的协作检查点。按载体预算定期探测就绪队列，存在其他可运行任务时让出。
-    /// 调用方应在允许挂起、未持有同步锁的位置调用；取消检查仍由调用方控制。
+    /// 长计算循环的协作检查点：按载体预算定期探测就绪队列，存在其他可运行任务时让出。
     public static void YieldIfNeeded() {
         if (Task._shouldYield()) { Task.Yield(); }
     }
 
-    /// 将同步阻塞函数卸载到独立工作线程执行并等待其返回值，不阻塞当前调度载体线程。
+    /// 将同步阻塞函数卸载到阻塞工作线程池执行并等待其返回值，不占用异步调度载体线程。
     /// @throws ArgumentNullException `work` 为 null 时。
-    public static T RunBlocking<T>(Func<T> work) {
+    public static T Blocking<T>(Func<T> work) {
         if (work == null) { throw new ArgumentNullException("work"); }
         Task<T> t = new Task<T>();
         Task._runBlocking(t, work);
         return t.Result();
     }
 
-    /// 将无返回值的同步阻塞委托卸载到独立工作线程执行并等待其完成。
+    /// 将无返回值的同步阻塞委托卸载到阻塞工作线程池执行并等待其完成。
     /// @throws ArgumentNullException `work` 为 null 时。
-    public static void RunBlocking(Action work) {
+    public static void Blocking(Action work) {
         if (work == null) { throw new ArgumentNullException("work"); }
         Task t = new Task();
         Task._runBlocking(t, work);
@@ -118,294 +191,163 @@ public class Task {
         return t;
     }
 
-    // ── WhenAll（全部成功返回值；任一失败立即抛首错）────────────────────────
+    /// 派生脱离当前作用域的带返回值根级后台守护任务。
+    /// @throws ArgumentNullException `daemon` 为 null 时。
+    public static Task<T> Detach<T>(Func<T> daemon) {
+        if (daemon == null) { throw new ArgumentNullException("daemon"); }
+        Task<T> t = new Task<T>();
+        t._locals = TaskLocalSnap.CaptureForChild();
+        Task._detach(t, daemon);
+        return t;
+    }
+
+    /// 编译器降级入口：派生继承当前取消与 `TaskLocal` 上下文但不绑定作用域围栏的子任务。
+    public static Task __SpawnUnscoped(Action body) {
+        if (body == null) { throw new ArgumentNullException("body"); }
+        Task t = new Task();
+        t._locals = TaskLocalSnap.CaptureForChild();
+        Task._spawn(t, 0L, body);
+        return t;
+    }
+
+    /// 编译器降级入口：派生继承当前取消与 `TaskLocal` 上下文但不绑定作用域围栏的带值子任务。
+    public static Task<T> __SpawnUnscoped<T>(Func<T> body) {
+        if (body == null) { throw new ArgumentNullException("body"); }
+        Task<T> t = new Task<T>();
+        t._locals = TaskLocalSnap.CaptureForChild();
+        Task._spawn(t, 0L, body);
+        return t;
+    }
+
+    // ── WhenAll / WhenAllSettled / WhenAny / WhenEach 组合子 ────────────────
 
     /// 并发等待两个任务全部成功；任一失败即立即重抛该异常。
-    public static void WhenAll(Task a, Task b) {
-        Task._requireNonNull(a, "a");
-        Task._requireNonNull(b, "b");
-        Task._whenAllCore(new Task[] { a, b });
-    }
+    public static void WhenAll(Task a, Task b) { TaskCombinators.WhenAll2(a, b); }
 
     /// 并发等待三个任务全部成功；任一失败即立即重抛该异常。
-    public static void WhenAll(Task a, Task b, Task c) {
-        Task._requireNonNull(a, "a");
-        Task._requireNonNull(b, "b");
-        Task._requireNonNull(c, "c");
-        Task._whenAllCore(new Task[] { a, b, c });
-    }
+    public static void WhenAll(Task a, Task b, Task c) { TaskCombinators.WhenAll3(a, b, c); }
 
     /// 并发等待一组任务全部成功；空数组立即返回；任一失败即立即重抛该异常。
-    public static void WhenAll(params Task[] tasks) {
-        if (tasks == null) { throw new ArgumentNullException("tasks"); }
-        if (tasks.Length == 0) { return; }
-        Task._validateArrayNonNull(tasks);
-        Task._whenAllCore(tasks);
-    }
+    public static void WhenAll(params Task[] tasks) { TaskCombinators.WhenAllArray(tasks); }
 
     /// 并发等待两个带值任务全部成功并返回二元组 `(A, B)`。
     public static (A, B) WhenAll<A, B>(Task<A> a, Task<B> b) {
-        Task.WhenAll((Task)a, (Task)b);
+        TaskCombinators.WhenAll2(a, b);
         return (a.Result(), b.Result());
     }
 
     /// 并发等待三个带值任务全部成功并返回三元组 `(A, B, C)`。
     public static (A, B, C) WhenAll<A, B, C>(Task<A> a, Task<B> b, Task<C> c) {
-        Task.WhenAll((Task)a, (Task)b, (Task)c);
+        TaskCombinators.WhenAll3(a, b, c);
         return (a.Result(), b.Result(), c.Result());
     }
 
     /// 并发等待四个带值任务全部成功并返回四元组 `(A, B, C, D)`。
     public static (A, B, C, D) WhenAll<A, B, C, D>(Task<A> a, Task<B> b, Task<C> c, Task<D> d) {
-        Task.WhenAll(new Task[] { a, b, c, d });
+        TaskCombinators.WhenAllArray(new Task[] { a, b, c, d });
         return (a.Result(), b.Result(), c.Result(), d.Result());
     }
 
     /// 并发等待五个带值任务全部成功并返回五元组 `(A, B, C, D, E)`。
     public static (A, B, C, D, E) WhenAll<A, B, C, D, E>(
         Task<A> a, Task<B> b, Task<C> c, Task<D> d, Task<E> e) {
-        Task.WhenAll(new Task[] { a, b, c, d, e });
+        TaskCombinators.WhenAllArray(new Task[] { a, b, c, d, e });
         return (a.Result(), b.Result(), c.Result(), d.Result(), e.Result());
     }
 
     /// 并发等待六个带值任务全部成功并返回六元组 `(A, B, C, D, E, F)`。
     public static (A, B, C, D, E, F) WhenAll<A, B, C, D, E, F>(
         Task<A> a, Task<B> b, Task<C> c, Task<D> d, Task<E> e, Task<F> f) {
-        Task.WhenAll(new Task[] { a, b, c, d, e, f });
+        TaskCombinators.WhenAllArray(new Task[] { a, b, c, d, e, f });
         return (a.Result(), b.Result(), c.Result(), d.Result(), e.Result(), f.Result());
     }
 
     /// 并发等待七个带值任务全部成功并返回七元组 `(A, B, C, D, E, F, G)`。
     public static (A, B, C, D, E, F, G) WhenAll<A, B, C, D, E, F, G>(
         Task<A> a, Task<B> b, Task<C> c, Task<D> d, Task<E> e, Task<F> f, Task<G> g) {
-        Task.WhenAll(new Task[] { a, b, c, d, e, f, g });
+        TaskCombinators.WhenAllArray(new Task[] { a, b, c, d, e, f, g });
         return (a.Result(), b.Result(), c.Result(), d.Result(), e.Result(), f.Result(), g.Result());
     }
 
     /// 并发等待八个带值任务全部成功并返回八元组 `(A, B, C, D, E, F, G, H)`。
     public static (A, B, C, D, E, F, G, H) WhenAll<A, B, C, D, E, F, G, H>(
         Task<A> a, Task<B> b, Task<C> c, Task<D> d, Task<E> e, Task<F> f, Task<G> g, Task<H> h) {
-        Task.WhenAll(new Task[] { a, b, c, d, e, f, g, h });
+        TaskCombinators.WhenAllArray(new Task[] { a, b, c, d, e, f, g, h });
         return (a.Result(), b.Result(), c.Result(), d.Result(), e.Result(), f.Result(), g.Result(), h.Result());
     }
 
     /// 并发等待一组同构带值任务全部成功并按输入顺序返回结果数组 `T[]`；空数组立即返回空数组。
-    public static T[] WhenAll<T>(params Task<T>[] tasks) {
-        if (tasks == null) { throw new ArgumentNullException("tasks"); }
-        int n = tasks.Length;
-        if (n == 0) { return new T[0]; }
-        Task[] baseArr = Task._asTasks<T>(tasks);
-        Task._whenAllCore(baseArr);
-        T[] results = new T[n];
-        int j = 0;
-        while (j < n) {
-            results[j] = ((Task<T>)baseArr[j]).Result();
-            j = j + 1;
-        }
-        return results;
-    }
-
-    // ── WhenAllSettled（等待全部进入终态，不重抛子任务异常）────────────────
+    public static T[] WhenAll<T>(params Task<T>[] tasks) { return TaskCombinators.WhenAllTyped<T>(tasks); }
 
     /// 等待两个任务全部进入终态，不抛出子任务自身异常。
-    public static void WhenAllSettled(Task a, Task b) {
-        Task._requireNonNull(a, "a");
-        Task._requireNonNull(b, "b");
-        Task._checkWaitCode(Task.WaitSingleSettled(a));
-        Task._checkWaitCode(Task.WaitSingleSettled(b));
-    }
+    public static void WhenAllSettled(Task a, Task b) { TaskCombinators.WhenAllSettled2(a, b); }
 
     /// 等待三个任务全部进入终态，不抛出子任务自身异常。
-    public static void WhenAllSettled(Task a, Task b, Task c) {
-        Task._requireNonNull(a, "a");
-        Task._requireNonNull(b, "b");
-        Task._requireNonNull(c, "c");
-        Task._checkWaitCode(Task.WaitSingleSettled(a));
-        Task._checkWaitCode(Task.WaitSingleSettled(b));
-        Task._checkWaitCode(Task.WaitSingleSettled(c));
-    }
+    public static void WhenAllSettled(Task a, Task b, Task c) { TaskCombinators.WhenAllSettled3(a, b, c); }
 
     /// 等待一组任务全部进入终态；空数组立即返回，不抛出子任务自身异常。
-    public static void WhenAllSettled(params Task[] tasks) {
+    public static void WhenAllSettled(params Task[] tasks) { TaskCombinators.WhenAllSettledArray(tasks); }
+
+    /// 等待两个任务中首个进入终态者并返回该胜出任务句柄，不自动重抛子任务异常。
+    public static Task WhenAny(Task a, Task b) { return TaskCombinators.WhenAny2(a, b, false); }
+
+    /// 等待两个任务中首个进入终态者并返回胜出句柄；`cancelOthers` 为 true 时自动取消另一任务。
+    public static Task WhenAny(Task a, Task b, bool cancelOthers) { return TaskCombinators.WhenAny2(a, b, cancelOthers); }
+
+    /// 等待三个任务中首个进入终态者并返回该胜出任务句柄，不自动重抛子任务异常。
+    public static Task WhenAny(Task a, Task b, Task c) { return TaskCombinators.WhenAny3(a, b, c, false); }
+
+    /// 等待三个任务中首个进入终态者并返回胜出句柄；`cancelOthers` 为 true 时自动取消其余任务。
+    public static Task WhenAny(Task a, Task b, Task c, bool cancelOthers) { return TaskCombinators.WhenAny3(a, b, c, cancelOthers); }
+
+    /// 等待一组任务中首个进入终态者并返回该胜出任务句柄；空数组立即抛 `ArgumentException`。
+    public static Task WhenAny(params Task[] tasks) { return TaskCombinators.WhenAnyArray(tasks, false); }
+
+    /// 等待一组任务中首个进入终态者并返回胜出句柄；`cancelOthers` 为 true 时自动取消其余任务。
+    public static Task WhenAny(Task[] tasks, bool cancelOthers) { return TaskCombinators.WhenAnyArray(tasks, cancelOthers); }
+
+    /// 等待两个带值任务中首个进入终态者并返回该胜出 `Task<T>` 句柄。
+    public static Task<T> WhenAny<T>(Task<T> a, Task<T> b) { return (Task<T>)TaskCombinators.WhenAny2(a, b, false); }
+
+    /// 等待两个带值任务中首个进入终态者并返回胜出 `Task<T>` 句柄；可选自动取消另一任务。
+    public static Task<T> WhenAny<T>(Task<T> a, Task<T> b, bool cancelOthers) { return (Task<T>)TaskCombinators.WhenAny2(a, b, cancelOthers); }
+
+    /// 等待三个带值任务中首个进入终态者并返回该胜出 `Task<T>` 句柄。
+    public static Task<T> WhenAny<T>(Task<T> a, Task<T> b, Task<T> c) { return (Task<T>)TaskCombinators.WhenAny3(a, b, c, false); }
+
+    /// 等待三个带值任务中首个进入终态者并返回胜出 `Task<T>` 句柄；可选自动取消其余任务。
+    public static Task<T> WhenAny<T>(Task<T> a, Task<T> b, Task<T> c, bool cancelOthers) { return (Task<T>)TaskCombinators.WhenAny3(a, b, c, cancelOthers); }
+
+    /// 等待一组带值任务中首个进入终态者并返回该胜出 `Task<T>` 句柄；空数组抛 `ArgumentException`。
+    public static Task<T> WhenAny<T>(params Task<T>[] tasks) { return TaskCombinators.WhenAnyTyped<T>(tasks, false); }
+
+    /// 等待一组带值任务中首个进入终态者并返回胜出 `Task<T>` 句柄；可选自动取消其余任务。
+    public static Task<T> WhenAny<T>(Task<T>[] tasks, bool cancelOthers) { return TaskCombinators.WhenAnyTyped<T>(tasks, cancelOthers); }
+
+    /// 返回按任务实际完成顺序逐个产出已完成 `Task` 句柄的可枚举序列（供 `foreach` 消费）。
+    public static TaskEachSequence WhenEach(params Task[] tasks) {
         if (tasks == null) { throw new ArgumentNullException("tasks"); }
-        Task._validateArrayNonNull(tasks);
-        if (tasks.Length > 0) {
-            Task._checkAnyWaitCode(Task._waitAllSettled(tasks));
-        }
+        return new TaskEachSequence(tasks);
     }
 
-    // ── WhenAny（首个成功即返回；全败抛 AggregateException）────────────────
-
-    /// 等待两个任务中首个成功完成者；若两者全部失败或取消则抛 `AggregateException`。
-    public static void WhenAny(Task a, Task b) {
-        Task._requireNonNull(a, "a");
-        Task._requireNonNull(b, "b");
-        Task._whenAnyCore(new Task[] { a, b });
-    }
-
-    /// 等待三个任务中首个成功完成者；若全部失败或取消则抛 `AggregateException`。
-    public static void WhenAny(Task a, Task b, Task c) {
-        Task._requireNonNull(a, "a");
-        Task._requireNonNull(b, "b");
-        Task._requireNonNull(c, "c");
-        Task._whenAnyCore(new Task[] { a, b, c });
-    }
-
-    /// 等待一组任务中首个成功完成者；空数组立即抛 `ArgumentException`；全部失败则抛 `AggregateException`。
-    public static void WhenAny(params Task[] tasks) {
-        if (tasks == null) { throw new ArgumentNullException("tasks"); }
-        if (tasks.Length == 0) {
-            throw new ArgumentException("Task.WhenAny requires at least one task.");
-        }
-        Task._validateArrayNonNull(tasks);
-        Task._whenAnyCore(tasks);
-    }
-
-    /// 等待两个带值任务中首个成功完成者并返回其结果；若全部失败则抛 `AggregateException`。
-    public static T WhenAny<T>(Task<T> a, Task<T> b) {
-        Task._requireNonNull(a, "a");
-        Task._requireNonNull(b, "b");
-        int idx = Task._whenAnyCore(new Task[] { a, b });
-        return idx == 0 ? a.Result() : b.Result();
-    }
-
-    /// 等待三个带值任务中首个成功完成者并返回其结果；若全部失败则抛 `AggregateException`。
-    public static T WhenAny<T>(Task<T> a, Task<T> b, Task<T> c) {
-        Task._requireNonNull(a, "a");
-        Task._requireNonNull(b, "b");
-        Task._requireNonNull(c, "c");
-        int idx = Task._whenAnyCore(new Task[] { a, b, c });
-        if (idx == 0) { return a.Result(); }
-        return idx == 1 ? b.Result() : c.Result();
-    }
-
-    /// 等待一组带值任务中首个成功完成者并返回其结果；空数组立即抛 `ArgumentException`；全部失败则抛 `AggregateException`。
-    public static T WhenAny<T>(params Task<T>[] tasks) {
-        if (tasks == null) { throw new ArgumentNullException("tasks"); }
-        int n = tasks.Length;
-        if (n == 0) {
-            throw new ArgumentException("Task.WhenAny requires at least one task.");
-        }
-        Task[] baseArr = Task._asTasks<T>(tasks);
-        int win = Task._whenAnyCore(baseArr);
-        return ((Task<T>)baseArr[win]).Result();
-    }
-
-    // ── WhenAnySettled（任一进入终态即返回 void，不抛子任务异常）──────────
-
-    /// 等待两个任务中任一进入终态即返回，不重抛子任务异常。
-    public static void WhenAnySettled(Task a, Task b) {
-        Task._requireNonNull(a, "a");
-        Task._requireNonNull(b, "b");
-        Task._checkAnyWaitCode(Task._waitAnySettled(new Task[] { a, b }));
-    }
-
-    /// 等待三个任务中任一进入终态即返回，不重抛子任务异常。
-    public static void WhenAnySettled(Task a, Task b, Task c) {
-        Task._requireNonNull(a, "a");
-        Task._requireNonNull(b, "b");
-        Task._requireNonNull(c, "c");
-        Task._checkAnyWaitCode(Task._waitAnySettled(new Task[] { a, b, c }));
-    }
-
-    /// 等待一组任务中任一进入终态即返回；空数组立即抛 `ArgumentException`。
-    public static void WhenAnySettled(params Task[] tasks) {
-        if (tasks == null) { throw new ArgumentNullException("tasks"); }
-        if (tasks.Length == 0) {
-            throw new ArgumentException("Task.WhenAnySettled requires at least one task.");
-        }
-        Task._validateArrayNonNull(tasks);
-        Task._checkAnyWaitCode(Task._waitAnySettled(tasks));
-    }
-
-    // ── WhenEach（按完成顺序流式产出结果）──────────────────────────────────
-
-    /// 返回按任务实际完成顺序逐个产出结果 `T` 的可枚举序列（供 `foreach` 消费）。
+    /// 返回按任务实际完成顺序逐个产出已完成 `Task<T>` 句柄的可枚举序列（供 `foreach` 消费）。
     public static TaskEachSequence<T> WhenEach<T>(params Task<T>[] tasks) {
         if (tasks == null) { throw new ArgumentNullException("tasks"); }
         return new TaskEachSequence<T>(tasks);
     }
 
-    // ── 内部共享核心逻辑 ────────────────────────────────────────────────────
+    internal static void _checkWaitCode(int w) { TaskCombinators.CheckWaitCode(w); }
 
-    private static Task[] _asTasks<T>(Task<T>[] tasks) {
-        int n = tasks.Length;
-        Task[] baseArr = new Task[n];
-        int i = 0;
-        while (i < n) {
-            if (tasks[i] == null) { throw new ArgumentNullException("tasks"); }
-            baseArr[i] = tasks[i];
-            i = i + 1;
-        }
-        return baseArr;
-    }
-
-    private static void _requireNonNull(Task t, string name) {
-        if (t == null) { throw new ArgumentNullException(name); }
-    }
-
-    private static void _validateArrayNonNull(Task[] tasks) {
-        int i = 0;
-        while (i < tasks.Length) {
-            if (tasks[i] == null) { throw new ArgumentNullException("tasks"); }
-            i = i + 1;
-        }
-    }
-
-    internal static void _checkWaitCode(int w) {
-        if (w == 2) { throw new OperationCanceledException(); }
-        if (w == 3) { throw new TimeoutException("The operation has timed out."); }
-        Cancellation.CheckRequested();
-    }
-
-    internal static void _checkAnyWaitCode(long w) {
-        if (w == -2) { throw new OperationCanceledException(); }
-        if (w == -3) { throw new TimeoutException("The operation has timed out."); }
-        Cancellation.CheckRequested();
-    }
-
-    private static void _whenAllCore(Task[] tasks) {
-        long res = Task._waitAllOrFail(tasks);
-        Task._checkAnyWaitCode(res);
-        if (res >= 0) {
-            tasks[(int)res].Wait();
-        }
-    }
-
-    private static int _whenAnyCore(Task[] tasks) {
-        long res = Task._waitAnySuccess(tasks);
-        Task._checkAnyWaitCode(res);
-        if (res >= 0) {
-            Task._observeSettledFailures(tasks);
-            return (int)res;
-        }
-        int n = tasks.Length;
-        Exception[] errs = new Exception[n];
-        int i = 0;
-        while (i < n) {
-            Exception ex = tasks[i].Exception;
-            if (ex == null) {
-                Task.MarkObserved(tasks[i]._id);
-                ex = new OperationCanceledException();
-            }
-            errs[i] = ex;
-            i = i + 1;
-        }
-        throw new AggregateException(errs);
-    }
-
-    private static void _observeSettledFailures(Task[] tasks) {
-        int i = 0;
-        while (i < tasks.Length) {
-            if (tasks[i].IsFaulted) {
-                Task.MarkObserved(tasks[i]._id);
-            }
-            i = i + 1;
-        }
-    }
+    internal static void _checkAnyWaitCode(long w) { TaskCombinators.CheckAnyWaitCode(w); }
 
     [Native("__await_task")]
     internal static extern object AwaitTask(object task);
+
+    [Native("__task_wait_timeout")]
+    internal static extern object WaitTimeout(object task, long timeoutMs);
+
+    [Native("__task_spawn")]
+    private static extern long _spawn(object task, long scopeId, object callable);
 
     [Native("__task_detach")]
     private static extern long _detach(object task, object callable);
@@ -417,7 +359,7 @@ public class Task {
     internal static extern void MarkObserved(long taskId);
 
     [Native("__task_cancel")]
-    private static extern void _cancel(long taskId);
+    internal static extern void CancelRaw(long taskId);
 
     [Native("__task_wait_single_settled")]
     internal static extern int WaitSingleSettled(object task);
@@ -426,19 +368,13 @@ public class Task {
     private static extern bool _shouldYield();
 
     [Native("__task_wait_any_settled")]
-    private static extern long _waitAnySettled(object tasks);
+    internal static extern long WaitAnySettledRaw(object tasks);
 
     [Native("__task_wait_all_settled")]
-    private static extern long _waitAllSettled(object tasks);
+    internal static extern long WaitAllSettledRaw(object tasks);
 
     [Native("__task_wait_all")]
-    private static extern long _waitAllOrFail(object tasks);
-
-    [Native("__task_wait_any_success")]
-    private static extern long _waitAnySuccess(object tasks);
-
-    [Native("__task_find_first_completed")]
-    private static extern long _findFirstCompleted(object tasks, bool successful);
+    internal static extern long WaitAllOrFailRaw(object tasks);
 
     [Native("__task_delay")]
     private static extern void _delay(long millis);
@@ -460,6 +396,29 @@ public class Task {
 public sealed class Task<T> : Task {
     internal Task() : base() {}
 
+    /// 创建直接处于 `Succeeded` 终态的带值任务句柄，不进入调度表。
+    public static Task<T> FromResult(T result) {
+        return Task.FromResult<T>(result);
+    }
+
+    /// 创建直接处于 `Canceled` 终态的带值任务句柄，不进入调度表。
+    public static Task<T> FromCanceled() {
+        Task<T> t = new Task<T>();
+        t._id = -2L;
+        t._exception = new OperationCanceledException();
+        return t;
+    }
+
+    /// 创建直接处于 `Faulted` 终态的带值任务句柄，不进入调度表。
+    /// @throws ArgumentNullException `exception` 为 null 时。
+    public static Task<T> FromException(Exception exception) {
+        if (exception == null) { throw new ArgumentNullException("exception"); }
+        Task<T> t = new Task<T>();
+        t._id = -3L;
+        t._exception = exception;
+        return t;
+    }
+
     /// 等待本任务完成并返回其结果值；若任务失败或被取消则重抛原始异常。
     public T Result() {
         return (T)Task.AwaitTask(this);
@@ -473,10 +432,26 @@ public sealed class Task<T> : Task {
         if (w == 2) { throw new OperationCanceledException(); }
         if (w == 3) { throw new TimeoutException("The operation has timed out."); }
         Cancellation.CheckRequested();
-        if (Task.GetStatus(this._id) == 1) {
+        if (Task.GetStatus(this._id) == 4) {
             return this.Result();
         }
         Task.MarkObserved(this._id);
         return fallback;
+    }
+
+    /// 返回带限时等待的强类型包装任务；超时仅令等待方抛 `TimeoutException`，不取消原任务。
+    /// @throws ArgumentOutOfRangeException `timeoutMs < -1` 时。
+    public Task<T> WaitAsync(long timeoutMs) {
+        if (timeoutMs < -1) { throw new ArgumentOutOfRangeException("timeoutMs"); }
+        if (this.IsCompleted || timeoutMs == -1) { return this; }
+        if (timeoutMs == 0) {
+            return Task<T>.FromException(new TimeoutException("The operation has timed out."));
+        }
+        Task<T> src = this;
+        return Task.__SpawnUnscoped<T>(() => src._waitWithTimeout(timeoutMs));
+    }
+
+    private T _waitWithTimeout(long timeoutMs) {
+        return (T)Task.WaitTimeout(this, timeoutMs);
     }
 }

@@ -1,0 +1,224 @@
+namespace Std.Threading;
+
+internal sealed class _FsmTransition<TState, TEvent> {
+    internal readonly TState From;
+    internal readonly TEvent Trigger;
+    internal readonly TState To;
+    internal readonly Func<bool> Guard;
+    internal readonly Action Action;
+
+    internal _FsmTransition(TState from, TEvent trigger, TState to, Func<bool> guard, Action action) {
+        this.From    = from;
+        this.Trigger = trigger;
+        this.To      = to;
+        this.Guard   = guard;
+        this.Action  = action;
+    }
+}
+
+internal sealed class _FsmStateHook<TState> {
+    internal readonly TState State;
+    internal Action Callback;
+
+    internal _FsmStateHook(TState state, Action callback) {
+        this.State    = state;
+        this.Callback = callback;
+    }
+}
+
+/// 声明式有限状态机：支持转移规则、守卫条件（Guard）、状态进出钩子与全局转移监听。
+public sealed class StateMachine<TState, TEvent> {
+    private readonly TState _initial;
+    private TState _current;
+    private _FsmTransition<TState, TEvent>[] _transitions;
+    private int _transitionCount;
+    private _FsmStateHook<TState>[] _onEnter;
+    private int _enterCount;
+    private _FsmStateHook<TState>[] _onExit;
+    private int _exitCount;
+    private Action<TState, TEvent, TState> _observer;
+
+    /// 使用指定的初始状态构造有限状态机。
+    public StateMachine(TState initialState) {
+        this._initial         = initialState;
+        this._current         = initialState;
+        this._transitions     = new _FsmTransition<TState, TEvent>[4];
+        this._transitionCount = 0;
+        this._onEnter         = new _FsmStateHook<TState>[4];
+        this._enterCount      = 0;
+        this._onExit          = new _FsmStateHook<TState>[4];
+        this._exitCount       = 0;
+        this._observer        = null;
+    }
+
+    /// 获取状态机的初始状态。
+    public TState InitialState => this._initial;
+
+    /// 获取状态机当前所处的状态。
+    public TState Current => this._current;
+
+    /// 注册一条无条件状态转移规则 `from --(trigger)--> to`，可选附带转移动作 `action`。
+    public StateMachine<TState, TEvent> On(TState from, TEvent trigger, TState to, Action action = null) {
+        this._addTransition(new _FsmTransition<TState, TEvent>(from, trigger, to, null, action));
+        return this;
+    }
+
+    /// 注册一条带守卫条件的状态转移规则：仅当 `guard()` 返回 true 时命中该规则。
+    /// @throws ArgumentNullException `guard` 为 null 时。
+    public StateMachine<TState, TEvent> OnGuard(
+        TState from, TEvent trigger, TState to, Func<bool> guard, Action action = null) {
+        if (guard == null) { throw new ArgumentNullException("guard"); }
+        this._addTransition(new _FsmTransition<TState, TEvent>(from, trigger, to, guard, action));
+        return this;
+    }
+
+    /// 为指定状态注册进入回调（每次转移进入 `state` 时触发；重复注册会覆盖旧回调）。
+    /// @throws ArgumentNullException `callback` 为 null 时。
+    public StateMachine<TState, TEvent> OnEnter(TState state, Action callback) {
+        if (callback == null) { throw new ArgumentNullException("callback"); }
+        int i = 0;
+        while (i < this._enterCount) {
+            if (StateMachine<TState, TEvent>._eqState(this._onEnter[i].State, state)) {
+                this._onEnter[i].Callback = callback;
+                return this;
+            }
+            i = i + 1;
+        }
+        if (this._enterCount == this._onEnter.Length) {
+            this._onEnter = StateMachine<TState, TEvent>._growHooks(this._onEnter, this._enterCount);
+        }
+        this._onEnter[this._enterCount] = new _FsmStateHook<TState>(state, callback);
+        this._enterCount = this._enterCount + 1;
+        return this;
+    }
+
+    /// 为指定状态注册离开回调（每次从 `state` 转移离开时触发；重复注册会覆盖旧回调）。
+    /// @throws ArgumentNullException `callback` 为 null 时。
+    public StateMachine<TState, TEvent> OnExit(TState state, Action callback) {
+        if (callback == null) { throw new ArgumentNullException("callback"); }
+        int i = 0;
+        while (i < this._exitCount) {
+            if (StateMachine<TState, TEvent>._eqState(this._onExit[i].State, state)) {
+                this._onExit[i].Callback = callback;
+                return this;
+            }
+            i = i + 1;
+        }
+        if (this._exitCount == this._onExit.Length) {
+            this._onExit = StateMachine<TState, TEvent>._growHooks(this._onExit, this._exitCount);
+        }
+        this._onExit[this._exitCount] = new _FsmStateHook<TState>(state, callback);
+        this._exitCount = this._exitCount + 1;
+        return this;
+    }
+
+    /// 设置每次转移完成后触发的观察者回调 `(fromState, trigger, toState)`（可传 null 清除）。
+    public StateMachine<TState, TEvent> OnAnyTransition(Action<TState, TEvent, TState> observer) {
+        this._observer = observer;
+        return this;
+    }
+
+    /// 判断当前状态下给定事件 `trigger` 是否存在可命中的有效转移规则。
+    public bool CanFire(TEvent trigger) {
+        return this._findTransition(trigger) != null;
+    }
+
+    /// 尝试触发事件 `trigger`；命中转移规则时依序执行 `OnExit -> Action -> 更新状态 -> OnEnter` 并返回 true。
+    public bool TryFire(TEvent trigger) {
+        _FsmTransition<TState, TEvent> tr = this._findTransition(trigger);
+        if (tr == null) {
+            return false;
+        }
+        TState prev = this._current;
+        Action exitCb = StateMachine<TState, TEvent>._findHook(this._onExit, this._exitCount, prev);
+        if (exitCb != null) {
+            exitCb();
+        }
+        if (tr.Action != null) {
+            tr.Action();
+        }
+        this._current = tr.To;
+        Action enterCb = StateMachine<TState, TEvent>._findHook(this._onEnter, this._enterCount, tr.To);
+        if (enterCb != null) {
+            enterCb();
+        }
+        if (this._observer != null) {
+            this._observer(prev, trigger, tr.To);
+        }
+        return true;
+    }
+
+    /// 触发事件 `trigger` 并返回转移后的新状态；若当前状态无匹配规则则抛 `InvalidOperationException`。
+    /// @throws InvalidOperationException 当前状态下不存在可触发的匹配规则时。
+    public TState Fire(TEvent trigger) {
+        if (!this.TryFire(trigger)) {
+            throw new InvalidOperationException("No valid state transition for trigger from current state.");
+        }
+        return this._current;
+    }
+
+    /// 将状态机直接重置回初始状态（不触发进出回调）。
+    public void Reset() {
+        this._current = this._initial;
+    }
+
+    private void _addTransition(_FsmTransition<TState, TEvent> tr) {
+        if (this._transitionCount == this._transitions.Length) {
+            var next = new _FsmTransition<TState, TEvent>[this._transitions.Length * 2];
+            int i = 0;
+            while (i < this._transitionCount) {
+                next[i] = this._transitions[i];
+                i = i + 1;
+            }
+            this._transitions = next;
+        }
+        this._transitions[this._transitionCount] = tr;
+        this._transitionCount = this._transitionCount + 1;
+    }
+
+    private _FsmTransition<TState, TEvent> _findTransition(TEvent trigger) {
+        int i = 0;
+        while (i < this._transitionCount) {
+            _FsmTransition<TState, TEvent> tr = this._transitions[i];
+            if (StateMachine<TState, TEvent>._eqState(tr.From, this._current)
+                && StateMachine<TState, TEvent>._eqEvent(tr.Trigger, trigger)) {
+                if (tr.Guard == null || tr.Guard()) {
+                    return tr;
+                }
+            }
+            i = i + 1;
+        }
+        return null;
+    }
+
+    private static _FsmStateHook<TState>[] _growHooks(_FsmStateHook<TState>[] arr, int count) {
+        var target = new _FsmStateHook<TState>[arr.Length * 2];
+        int k = 0;
+        while (k < count) {
+            target[k] = arr[k];
+            k = k + 1;
+        }
+        return target;
+    }
+
+    private static Action _findHook(_FsmStateHook<TState>[] arr, int count, TState state) {
+        int i = 0;
+        while (i < count) {
+            if (StateMachine<TState, TEvent>._eqState(arr[i].State, state)) {
+                return arr[i].Callback;
+            }
+            i = i + 1;
+        }
+        return null;
+    }
+
+    private static bool _eqState(TState a, TState b) {
+        if (a != null) { return a.Equals(b); }
+        return b == null;
+    }
+
+    private static bool _eqEvent(TEvent a, TEvent b) {
+        if (a != null) { return a.Equals(b); }
+        return b == null;
+    }
+}
