@@ -64,6 +64,6 @@ string _benchFixtureRounds(string dir, string name) {
 }
 
 void _benchFixtureExpect(string[] args, int expected) {
-    int code = new XtaskCommand().Invoke(args);
+    int code = _xtaskCli().Invoke(args);
     _gateAssert(code == expected, "benchmark fixture exit " + expected.ToString() + ": " + String.Join(" ", args));
 }
