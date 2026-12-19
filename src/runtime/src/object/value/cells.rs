@@ -403,11 +403,41 @@ impl<'a> Cells<'a> {
         unsafe {
             let dst = self.base.add(di * w);
             let from = src.base.add(si * w);
-            match w {
-                1 => copy_raw::<1>(dst, from, n, backwards),
-                2 => copy_raw::<2>(dst, from, n, backwards),
-                4 => copy_raw::<4>(dst, from, n, backwards),
-                _ => copy_raw::<8>(dst, from, n, backwards),
+            let total_bytes = n * w;
+            if w < 8 && total_bytes >= 8 && (((dst as usize) | (from as usize)) & 7) == 0 {
+                let words = total_bytes >> 3;
+                let word_bytes = words << 3;
+                let tail_elems = (total_bytes & 7) / w;
+                if backwards {
+                    if tail_elems != 0 {
+                        let td = dst.add(word_bytes);
+                        let tf = from.add(word_bytes);
+                        match w {
+                            1 => copy_raw::<1>(td, tf, tail_elems, true),
+                            2 => copy_raw::<2>(td, tf, tail_elems, true),
+                            _ => copy_raw::<4>(td, tf, tail_elems, true),
+                        }
+                    }
+                    copy_raw::<8>(dst, from, words, true);
+                } else {
+                    copy_raw::<8>(dst, from, words, false);
+                    if tail_elems != 0 {
+                        let td = dst.add(word_bytes);
+                        let tf = from.add(word_bytes);
+                        match w {
+                            1 => copy_raw::<1>(td, tf, tail_elems, false),
+                            2 => copy_raw::<2>(td, tf, tail_elems, false),
+                            _ => copy_raw::<4>(td, tf, tail_elems, false),
+                        }
+                    }
+                }
+            } else {
+                match w {
+                    1 => copy_raw::<1>(dst, from, n, backwards),
+                    2 => copy_raw::<2>(dst, from, n, backwards),
+                    4 => copy_raw::<4>(dst, from, n, backwards),
+                    _ => copy_raw::<8>(dst, from, n, backwards),
+                }
             }
         }
         true

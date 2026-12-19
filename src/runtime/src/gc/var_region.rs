@@ -362,12 +362,25 @@ impl VarRegion {
     ///
     /// Fast path: reuse a same-size-class tombstoned slot (its generation was bumped at
     /// tombstone, so the returned handle carries the current generation). Slow path: bump.
+    #[cfg(test)]
     pub(super) fn alloc_classified(
         &mut self,
         payload: usize,
         block_type: BlockType,
         footprint: usize,
         size_class: u8,
+    ) -> VarGcRef {
+        let zero_from = if block_type == BlockType::Str { payload } else { 0 };
+        self.alloc_classified_zero_from(payload, block_type, footprint, size_class, zero_from)
+    }
+
+    pub(super) fn alloc_classified_zero_from(
+        &mut self,
+        payload: usize,
+        block_type: BlockType,
+        footprint: usize,
+        size_class: u8,
+        zero_from: usize,
     ) -> VarGcRef {
         // Fast path: reuse a tombstoned slot of the same class.
         //
@@ -381,7 +394,7 @@ impl VarRegion {
         // entries keyed by those addresses (same rule as `holes::take_holes`).
         if size_class != OVERSIZED_CLASS && self.flagged_dead.is_empty() {
             if let Some((slot, ci)) = self.pop_hole_slot(size_class) {
-                return self.reinit_slot(slot, ci, payload, block_type);
+                return self.reinit_slot(slot, ci, payload, block_type, zero_from);
             }
         }
 
@@ -393,7 +406,7 @@ impl VarRegion {
             self.bump(footprint)
         };
         let base_gen = self.reuse_gen[chunk_idx as usize];
-        self.write_fresh_header(header_ptr, payload, block_type, base_gen);
+        self.write_fresh_header(header_ptr, payload, block_type, base_gen, zero_from);
         self.add_young(header_ptr, chunk_idx as usize);
         self.live_count += 1;
         self.blocks_per_chunk[chunk_idx as usize] += 1;
@@ -558,7 +571,7 @@ impl VarRegion {
     /// Re-initialize a recycled slot of chunk `ci` in place: write a fresh header whose
     /// generation is the one right after the tombstone's (odd again — alive), zero the payload.
     /// Returns the fresh handle.
-    fn reinit_slot(&mut self, slot: NonNull<GcBlockHeader>, ci: usize, payload: usize, block_type: BlockType) -> VarGcRef {
+    fn reinit_slot(&mut self, slot: NonNull<GcBlockHeader>, ci: usize, payload: usize, block_type: BlockType, zero_from: usize) -> VarGcRef {
         // SAFETY: `slot` came from this region's free list → it points at a valid, chunk-
         // owned, tombstoned header whose generation was bumped at tombstone time.
         let dead = unsafe { slot.as_ref() }.generation();
@@ -566,7 +579,7 @@ impl VarRegion {
         let generation = dead.wrapping_add(1);
         // The recycled block is young again (gen_age 0); its tombstone took it out of the
         // young set, so it goes back in exactly once.
-        self.write_fresh_header(slot, payload, block_type, generation);
+        self.write_fresh_header(slot, payload, block_type, generation, zero_from);
         self.add_young(slot, ci);
         self.live_count += 1;
         // A recycled slot never moves, so only the live count changes.
@@ -574,16 +587,20 @@ impl VarRegion {
         VarGcRef::pack(slot, generation)
     }
 
-    /// Write a fresh header at `ptr` (given generation, unmarked, age 0) and zero its payload.
-    fn write_fresh_header(&self, ptr: NonNull<GcBlockHeader>, payload: usize, block_type: BlockType, generation: u16) {
+    /// Write a fresh header at `ptr` (given generation, unmarked, age 0) and zero `[zero_from..payload]`.
+    fn write_fresh_header(&self, ptr: NonNull<GcBlockHeader>, payload: usize, block_type: BlockType, generation: u16, zero_from: usize) {
+        debug_assert!(zero_from <= payload, "zero_from {zero_from} exceeds payload {payload}");
         // SAFETY: `ptr` addresses freshly-carved (bump) or recycled (free-list) space large
         // enough for the header + `payload` bytes; we own exclusive access (`&mut self`).
         unsafe {
             ptr.as_ptr().write(GcBlockHeader::fresh(generation, payload, block_type));
-            // Zero the payload so a consumer never reads uninitialized bytes. Derive the
-            // payload pointer from the raw `ptr` (whole-allocation provenance), not `as_ref()`.
-            let data = payload_ptr_of(ptr);
-            std::ptr::write_bytes(data, 0, payload);
+            // Zero the tail `[zero_from..payload]`; callers passing `zero_from > 0` overwrite
+            // `[0..zero_from]` before publication. Derive the payload pointer from the raw `ptr`
+            // (whole-allocation provenance), not `as_ref()`.
+            if zero_from < payload {
+                let data = payload_ptr_of(ptr);
+                std::ptr::write_bytes(data.add(zero_from), 0, payload - zero_from);
+            }
         }
     }
 
