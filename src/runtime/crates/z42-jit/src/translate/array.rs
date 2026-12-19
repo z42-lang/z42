@@ -159,13 +159,18 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         let val_addr = reg_addr(self.builder, self.regs_base, val);
                         load_payload_i64(self.builder, val_addr)
                     };
-                    let width_zero = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 0);
+                    // `jit_packed` returns `len == 0` whenever `width == 0`, so a single
+                    // unsigned bounds check guards both non-packed fallback and OOB.
+                    let oob = self
+                        .builder
+                        .ins()
+                        .icmp(IntCC::UnsignedGreaterThanOrEqual, idx_v, len);
                     let helper_blk = self.builder.create_block();
-                    let fast_blk = self.builder.create_block();
+                    let store_blk = self.builder.create_block();
                     let done_blk = self.builder.create_block();
                     self.builder
                         .ins()
-                        .brif(width_zero, helper_blk, &[], fast_blk, &[]);
+                        .brif(oob, helper_blk, &[], store_blk, &[]);
 
                     self.builder.switch_to_block(helper_blk);
                     self.spill_promoted_int(idx, idx_v);
@@ -180,27 +185,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     let hret = self.builder.inst_results(hinst)[0];
                     self.check(hret);
                     self.builder.ins().jump(done_blk, &[]);
-
-                    self.builder.switch_to_block(fast_blk);
-                    let oob = self
-                        .builder
-                        .ins()
-                        .icmp(IntCC::UnsignedGreaterThanOrEqual, idx_v, len);
-                    let oob_blk = self.builder.create_block();
-                    let store_blk = self.builder.create_block();
-                    self.builder.ins().brif(oob, oob_blk, &[], store_blk, &[]);
-
-                    self.builder.switch_to_block(oob_blk);
-                    self.spill_promoted_int(idx, idx_v);
-                    self.spill_promoted_val(val, val_v);
-                    let a_c2 = self.builder.ins().iconst(types::I32, arr as i64);
-                    let i_c = self.builder.ins().iconst(types::I32, idx as i64);
-                    let v_c = self.builder.ins().iconst(types::I32, val as i64);
-                    self.builder.ins().call(
-                        self.hr_array_set,
-                        &[self.frame_val, self.ctx_val, a_c2, i_c, v_c],
-                    );
-                    self.dispatch_to_catch_or_return(self.hr_install_catch);
 
                     self.builder.switch_to_block(store_blk);
                     let elem_off = self.builder.ins().imul(idx_v, width);
@@ -266,8 +250,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             let idx_addr = reg_addr(self.builder, self.regs_base, idx);
             load_payload_i64(self.builder, idx_addr)
         };
-        let (data, len) = if let Some(&(data, len, width)) = self.hoisted_arrays.get(&arr) {
-            self.continue_if(width, slow);
+        let (data, len) = if let Some(&(data, len, _width)) = self.hoisted_arrays.get(&arr) {
+            // `jit_packed` returns `len == 0` when `width == 0`, so the unsigned
+            // bounds check below catches both non-packed and out-of-bounds accesses.
             (data, len)
         } else {
             #[cfg(target_pointer_width = "64")]
@@ -276,8 +261,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
             #[cfg(not(target_pointer_width = "64"))]
             {
-                let (data, len, width) = self.packed_array_data(arr);
-                self.continue_if(width, slow);
+                let (data, len, _width) = self.packed_array_data(arr);
                 (data, len)
             }
         };
@@ -409,14 +393,11 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             let idx_addr = reg_addr(self.builder, self.regs_base, idx);
             load_payload_i64(self.builder, idx_addr)
         };
-        let [helper_blk, check_blk, load_blk, ref_blk, store_ref_blk, marker_blk, zero_blk, prim_blk, val_blk, done_blk] =
+        let [helper_blk, load_blk, ref_blk, store_ref_blk, marker_blk, zero_blk, prim_blk, val_blk, done_blk] =
             std::array::from_fn(|_| self.builder.create_block());
         let null_tag = self.builder.ins().iconst(types::I8, 5);
-        let no_fast = self.builder.ins().icmp_imm_s(IntCC::Equal, stride, 0);
-        self.builder
-            .ins()
-            .brif(no_fast, helper_blk, &[], check_blk, &[]);
-        self.builder.switch_to_block(check_blk);
+        // `jit_refs` returns `len == 0` whenever `stride == 0`, so `idx_v >=u len`
+        // handles both non-fast arrays and out-of-bounds indices in one branch.
         let oob = self
             .builder
             .ins()
