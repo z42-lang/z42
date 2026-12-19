@@ -316,6 +316,39 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         linear_offset: u32,
         append_ic_ptr: *const crate::compiler::JitAppendIc,
     ) {
+        let ret = self.emit_call_append_helper_raw(
+            dst,
+            func,
+            args,
+            method_id,
+            token_ptr,
+            linear_offset,
+            append_ic_ptr,
+            core::ptr::null(),
+        );
+        self.check_call_site(ret, dst);
+        self.reload_promoted_dst(dst);
+        emit_safepoint_check(
+            self.builder,
+            self.layout,
+            self.ctx_val,
+            self.frame_val,
+            self.hr_check_safepoint_slow,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_call_append_helper_raw(
+        &mut self,
+        dst: u32,
+        func: AbiStr,
+        args: AbiU32Span,
+        method_id: u32,
+        token_ptr: *const c_void,
+        linear_offset: u32,
+        append_ic_ptr: *const crate::compiler::JitAppendIc,
+        direct_ic_ptr: *const crate::compiler::JitDirectCallIc,
+    ) -> cranelift_codegen::ir::Value {
         self.spill_promoted_regs_slice(unsafe { args.as_slice() });
         let d = self.ri(dst);
         let (np, nl) = self.span_val(func);
@@ -324,6 +357,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let ic_val = self.builder.ins().iconst(self.ptr, token_ptr as i64);
         let off_val = self.builder.ins().iconst(types::I32, linear_offset as i64);
         let aic_val = self.builder.ins().iconst(self.ptr, append_ic_ptr as i64);
+        let dic_val = self.builder.ins().iconst(self.ptr, direct_ic_ptr as i64);
         let inst = self.builder.ins().call(
             self.hr_call_append,
             &[
@@ -338,18 +372,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 ic_val,
                 off_val,
                 aic_val,
+                dic_val,
             ],
         );
-        let ret = self.builder.inst_results(inst)[0];
-        self.check_call_site(ret, dst);
-        self.reload_promoted_dst(dst);
-        emit_safepoint_check(
-            self.builder,
-            self.layout,
-            self.ctx_val,
-            self.frame_val,
-            self.hr_check_safepoint_slow,
-        );
+        self.builder.inst_results(inst)[0]
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -426,8 +452,23 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     /// - checks `(arena_seq == saved_seq) & (rc == 0)` in a single branch; fast-pops `AbiFrameStack`
     ///   and copies `nf.ret` (pre-initialized to `AbiValue::NULL`), or routes arena-dirty / nonzero `rc`
     ///   to `jit_direct_call_post_cold`.
+    pub(super) fn can_emit_direct_call_ic(
+        &self,
+        dst: u32,
+        args_slice: &[u32],
+        func: AbiStr,
+    ) -> bool {
+        args_slice.len() <= 8
+            && dst <= self.max_reg
+            && args_slice.iter().all(|&r| r <= self.max_reg)
+            && self.direct_call_ctx.is_some()
+            && (self.in_loop[self.block_idx]
+                || self.allow_non_loop_direct_calls
+                || unsafe { func.as_str() } == self.func_name)
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn emit_direct_call_ic(
+    pub(super) fn emit_direct_call_ic(
         &mut self,
         dst: u32,
         func: AbiStr,
@@ -436,12 +477,34 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         token_ptr: *const c_void,
         linear_offset: u32,
     ) {
+        self.emit_direct_call_ic_with_append(
+            dst,
+            func,
+            args,
+            method_id,
+            token_ptr,
+            linear_offset,
+            core::ptr::null(),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_direct_call_ic_with_append(
+        &mut self,
+        dst: u32,
+        func: AbiStr,
+        args: AbiU32Span,
+        method_id: u32,
+        token_ptr: *const c_void,
+        linear_offset: u32,
+        append_ic_ptr: *const crate::compiler::JitAppendIc,
+    ) {
         use z42_rs::engine::layout::{
             NATIVE_FRAME_HAS_RET_OFFSET, NATIVE_FRAME_REGS_PTR_OFFSET, NATIVE_FRAME_RET_OFFSET,
         };
         use z42_rs::engine::services::{AbiFrameStack, AbiVmFrame, ABI_FRAME_REGS_TAG};
 
-        let Some((sig_jit_fn, fs_addr, slab_addr, nf_addr)) = self.direct_call_ctx else {
+        let Some((sig_jit_fn, nf_slot)) = self.direct_call_ctx else {
             return self.emit_call_helper(
                 dst,
                 func,
@@ -465,6 +528,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.set_cold_block(slow);
         self.builder.set_cold_block(post_cold);
         self.builder.set_cold_block(err_merge);
+        if self.in_cold_path {
+            self.builder.set_cold_block(done);
+        }
         self.builder.append_block_param(err_merge, types::I8);
 
         // 1. Acquire load of compiled callee entry pointer (`code_ptr != null`).
@@ -472,6 +538,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let code_ptr = self.builder.ins().atomic_load(self.ptr, flags, ic_addr);
         let is_cold = self.builder.ins().icmp_imm_u(IntCC::Equal, code_ptr, 0);
         self.continue_unless(is_cold, slow);
+
+        let fs_addr = self
+            .builder
+            .ins()
+            .iadd_imm_s(self.ctx_val, self.layout.vm_frame_stack_offset as i64);
+        let slab_addr = self
+            .builder
+            .ins()
+            .iadd_imm_s(self.ctx_val, self.layout.vm_reg_slab_offset as i64);
+        let nf_addr = self.builder.ins().stack_addr(self.ptr, nf_slot, 0);
 
         // 2. Single combined guard: call-barrier settled, `AbiFrameStack` has room
         //    (JIT code always executes with `fs_len >= 1`), and `RegSlab` has room
@@ -707,15 +783,28 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
         // 9. Cold slow path: warms IC, handles cold/interp/variadic/barrier-pending calls.
         self.builder.switch_to_block(slow);
-        let slow_rc = self.emit_call_direct_helper_raw(
-            dst,
-            func,
-            args,
-            method_id,
-            token_ptr,
-            linear_offset,
-            ic_ptr,
-        );
+        let slow_rc = if !append_ic_ptr.is_null() {
+            self.emit_call_append_helper_raw(
+                dst,
+                func,
+                args,
+                method_id,
+                token_ptr,
+                linear_offset,
+                append_ic_ptr,
+                ic_ptr,
+            )
+        } else {
+            self.emit_call_direct_helper_raw(
+                dst,
+                func,
+                args,
+                method_id,
+                token_ptr,
+                linear_offset,
+                ic_ptr,
+            )
+        };
         self.builder.ins().brif(
             slow_rc,
             err_merge,

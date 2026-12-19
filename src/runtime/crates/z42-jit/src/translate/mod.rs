@@ -544,18 +544,12 @@ pub(crate) fn translate_function(
 
     let direct_call_ctx = if let (Some(sig), Some(nf_slot)) = (sig_jit_fn, direct_call_frame_slot) {
         let flags = MemFlagsData::trusted();
-        let fs_addr = builder
-            .ins()
-            .iadd_imm_s(ctx_val, layout.vm_frame_stack_offset as i64);
-        let slab_addr = builder
-            .ins()
-            .iadd_imm_s(ctx_val, layout.vm_reg_slab_offset as i64);
-        let nf_addr = builder.ins().stack_addr(ptr, nf_slot, 0);
+        let nf_init = builder.ins().stack_addr(ptr, nf_slot, 0);
         // Zero `method_type_args` (`AbiOpaqueSpan::EMPTY`) once for all direct calls in this frame.
         let z0 = builder.ins().iconst(types::I64, 0);
-        builder.ins().store(flags, z0, nf_addr, 48);
-        builder.ins().store(flags, z0, nf_addr, 56);
-        Some((sig, fs_addr, slab_addr, nf_addr))
+        builder.ins().store(flags, z0, nf_init, 48);
+        builder.ins().store(flags, z0, nf_init, 56);
+        Some((sig, nf_slot))
     } else {
         None
     };
@@ -878,6 +872,7 @@ pub(crate) fn translate_function(
                 append_ics,
                 direct_call_ics,
                 direct_call_ctx,
+                in_cold_path: false,
                 in_loop: &in_loop,
                 allow_non_loop_direct_calls,
                 hr_builtin,

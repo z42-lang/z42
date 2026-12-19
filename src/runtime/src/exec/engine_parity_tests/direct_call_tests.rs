@@ -455,3 +455,210 @@ fn direct_call_ic_arena_dirty_callee_truncates_struct_arena() {
     let hits_after = z42_jit::test_hooks::call_helper_hits();
     assert_eq!(hits_after - hits_before, 0);
 }
+
+#[test]
+fn two_arg_ref_call_and_fused_convert_hit_direct_call_ic() {
+    // Non-List 2-arg value method `(Ref, I32) -> Unknown` called with a fused `Convert(T_I32)`
+    // (same call shape as `Dictionary<int, int>.get_Item`), plus a 2-arg void method `(Ref, I32)`.
+    let callee_get = make_func(
+        "Direct.Lookup",
+        2,
+        &[IrType::Ref, IrType::I32, IrType::I32, IrType::Unknown],
+        vec![BasicBlock {
+            label: "entry".into(),
+            instructions: vec![
+                Instruction::ConstI64 { dst: 2, val: 10 },
+                Instruction::Add { dst: 3, a: 1, b: 2 },
+            ],
+            terminator: Terminator::Ret { reg: Some(3) },
+        }],
+    );
+    let callee_void = make_func(
+        "Direct.Touch",
+        2,
+        &[IrType::Ref, IrType::I32],
+        vec![BasicBlock {
+            label: "entry".into(),
+            instructions: vec![],
+            terminator: Terminator::Ret { reg: None },
+        }],
+    );
+    const T_I32: u8 = 0x04;
+    let caller = make_func(
+        "Direct.CallTwoArg",
+        2,
+        &[
+            IrType::Ref,     // r0: receiver
+            IrType::I32,     // r1: key
+            IrType::Unknown, // r2: Lookup(r0, r1)
+            IrType::I32,     // r3: Convert(r2, T_I32)
+            IrType::Void,    // r4: Touch(r0, r3)
+        ],
+        vec![BasicBlock {
+            label: "entry".into(),
+            instructions: vec![
+                call_insn(2, "Direct.Lookup", &[0, 1]),
+                Instruction::Convert {
+                    dst: 3,
+                    src: 2,
+                    to_tag: T_I32,
+                },
+                call_insn(4, "Direct.Touch", &[0, 3]),
+            ],
+            terminator: Terminator::Ret { reg: Some(3) },
+        }],
+    );
+
+    let module = make_module(vec![callee_get, callee_void, caller], vec![]);
+    let entry = module.function_row("Direct.CallTwoArg").unwrap().1;
+
+    let vm_interp = VmContext::new();
+    let expected = expect_returned_i64(
+        invoke_baseline(&vm_interp, &module, entry, &[Value::Null, Value::I64(32)]).unwrap(),
+    );
+    assert_eq!(expected, 42);
+
+    let vm_jit = VmContext::new();
+    install_with_threshold(&vm_jit, &module, 0);
+
+    // Warm both 2-arg direct call ICs.
+    assert_eq!(
+        expect_returned_i64(
+            call_fn(&vm_jit, &module, entry, &[Value::Null, Value::I64(32)]).unwrap()
+        ),
+        42
+    );
+
+    // Steady-state calls must hit inline `JitDirectCallIc` with zero `jit_call_append` hits.
+    let hits_before = z42_jit::test_hooks::call_helper_hits();
+    for k in 1..=8 {
+        let got = expect_returned_i64(
+            call_fn(&vm_jit, &module, entry, &[Value::Null, Value::I64(k)]).unwrap(),
+        );
+        assert_eq!(got, k + 10);
+    }
+    assert_eq!(z42_jit::test_hooks::call_helper_hits() - hits_before, 0);
+}
+
+#[test]
+fn unknown_array_get_reads_packed_and_ref_inline_and_falls_back_on_oob() {
+    let reader = make_func(
+        "Direct.ReadUnknown",
+        2,
+        &[IrType::Ref, IrType::I32, IrType::Unknown],
+        vec![BasicBlock {
+            label: "entry".into(),
+            instructions: vec![Instruction::ArrayGet {
+                dst: 2,
+                arr: 0,
+                idx: 1,
+            }],
+            terminator: Terminator::Ret { reg: Some(2) },
+        }],
+    );
+    let module = make_module(vec![reader], vec![]);
+    let entry = module.function_row("Direct.ReadUnknown").unwrap().1;
+
+    let vm_interp = VmContext::new();
+    let vm_jit = VmContext::new();
+    install_with_threshold(&vm_jit, &module, 0);
+
+    let make_arrays = |vm: &VmContext| {
+        vec![
+            (
+                vm.heap().alloc_array_typed(
+                    "int",
+                    vec![Value::I64(-7), Value::I64(42), Value::I64(99)],
+                ),
+                1,
+                Value::I64(42),
+            ),
+            (
+                vm.heap().alloc_array_typed(
+                    "long",
+                    vec![Value::I64(1_000_000_000_000), Value::I64(-5)],
+                ),
+                0,
+                Value::I64(1_000_000_000_000),
+            ),
+            (
+                vm.heap()
+                    .alloc_array_typed("double", vec![Value::F64(3.5), Value::F64(-1.25)]),
+                1,
+                Value::F64(-1.25),
+            ),
+            (
+                vm.heap()
+                    .alloc_array_typed("char", vec![Value::Char('a'), Value::Char('Z')]),
+                1,
+                Value::Char('Z'),
+            ),
+            (
+                vm.heap().alloc_array_typed(
+                    "object",
+                    vec![Value::Null, Value::Str(vm.heap().alloc_str("hi"))],
+                ),
+                0,
+                Value::Null,
+            ),
+        ]
+    };
+
+    for ((ia, idx, exp), (ja, _, _)) in make_arrays(&vm_interp)
+        .into_iter()
+        .zip(make_arrays(&vm_jit))
+    {
+        let i_out =
+            invoke_baseline(&vm_interp, &module, entry, &[ia, Value::I64(idx)]).unwrap();
+        let j_out = call_fn(&vm_jit, &module, entry, &[ja, Value::I64(idx)]).unwrap();
+        match (i_out, j_out, exp) {
+            (
+                ExecOutcome::Returned(Some(Value::I64(a))),
+                ExecOutcome::Returned(Some(Value::I64(b))),
+                Value::I64(e),
+            ) => {
+                assert_eq!(a, e);
+                assert_eq!(b, e);
+            }
+            (
+                ExecOutcome::Returned(Some(Value::F64(a))),
+                ExecOutcome::Returned(Some(Value::F64(b))),
+                Value::F64(e),
+            ) => {
+                assert_eq!(a.to_bits(), e.to_bits());
+                assert_eq!(b.to_bits(), e.to_bits());
+            }
+            (
+                ExecOutcome::Returned(Some(Value::Char(a))),
+                ExecOutcome::Returned(Some(Value::Char(b))),
+                Value::Char(e),
+            ) => {
+                assert_eq!(a, e);
+                assert_eq!(b, e);
+            }
+            (
+                ExecOutcome::Returned(Some(Value::Null)),
+                ExecOutcome::Returned(Some(Value::Null)),
+                Value::Null,
+            ) => {}
+            other => panic!("parity mismatch: {other:?}"),
+        }
+    }
+
+    // OOB must still fail identically in both engines.
+    let i_oob = vm_interp
+        .heap()
+        .alloc_array_typed("int", vec![Value::I64(1), Value::I64(2)]);
+    let j_oob = vm_jit
+        .heap()
+        .alloc_array_typed("int", vec![Value::I64(1), Value::I64(2)]);
+    let i_err = invoke_baseline(&vm_interp, &module, entry, &[i_oob, Value::I64(5)])
+        .expect_err("interp OOB must fail")
+        .to_string();
+    let j_err = call_fn(&vm_jit, &module, entry, &[j_oob, Value::I64(5)])
+        .expect_err("jit OOB must fail")
+        .to_string();
+    assert!(i_err.contains("IndexOutOfRangeException"), "{i_err}");
+    assert_eq!(i_err, j_err);
+}
+

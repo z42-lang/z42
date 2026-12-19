@@ -64,6 +64,7 @@ pub(crate) unsafe extern "C" fn jit_call_append(
     ic_ptr: *const AtomicU32,
     caller_offset: u32,
     append_ic_ptr: *const JitAppendIc,
+    direct_ic_ptr: *const JitDirectCallIc,
 ) -> u8 {
     #[cfg(feature = "test-hooks")]
     crate::test_hooks::bump_call_helper();
@@ -81,7 +82,7 @@ pub(crate) unsafe extern "C" fn jit_call_append(
             caller_offset,
             AbiOpaqueSpan::EMPTY,
             append_ic_ptr,
-            core::ptr::null(),
+            direct_ic_ptr,
         )
     }
 }
@@ -465,6 +466,8 @@ unsafe fn call_compiled(
     // this thread's permanent base `RegSlab` chunk is initialized so subsequent calls execute
     // directly via `call_indirect` without entering `jit_call_direct`.
     if !direct_ic_ptr.is_null()
+        && (append_ic_ptr.is_null()
+            || (entry.guarded_append.is_none() && entry.guarded_index_get.is_none()))
         && mta.len == 0
         && argc == entry.param_count
         && !entry.ptr.is_null()

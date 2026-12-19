@@ -87,8 +87,11 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) hr_direct_call_post_cold: FuncRef,
     pub(super) append_ics: &'a mut Vec<Box<crate::compiler::JitAppendIc>>,
     pub(super) direct_call_ics: &'a mut Vec<Box<crate::compiler::JitDirectCallIc>>,
-    /// Hoisted `(sig_jit_fn, fs_addr, slab_addr, nf_addr)` computed once in the function prologue.
-    pub(super) direct_call_ctx: Option<(cranelift_codegen::ir::SigRef, Value, Value, Value)>,
+    /// Reusable direct-call `(sig_jit_fn, nf_slot)` prepared once in the function prologue.
+    /// Addresses (`fs_addr`, `slab_addr`, `nf_addr`) are materialized inside the call site so
+    /// hot loops that never take a cold direct-call fallback pay zero register pressure.
+    pub(super) direct_call_ctx: Option<(cranelift_codegen::ir::SigRef, cranelift_codegen::ir::StackSlot)>,
+    pub(super) in_cold_path: bool,
     pub(super) in_loop: &'a [bool],
     pub(super) allow_non_loop_direct_calls: bool,
     pub(super) hr_builtin: FuncRef,
@@ -284,6 +287,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
     pub(super) fn continue_if(&mut self, cond: Value, otherwise: Block) {
         let next = self.builder.create_block();
+        if self.in_cold_path {
+            self.builder.set_cold_block(next);
+        }
         self.builder.ins().brif(cond, next, &[], otherwise, &[]);
         self.builder.switch_to_block(next);
     }
