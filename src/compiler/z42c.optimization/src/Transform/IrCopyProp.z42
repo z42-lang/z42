@@ -31,10 +31,14 @@ internal sealed class IrCopyProp {
                 int t = cc.Src.Id;
                 int local = cc.Dst.Id;
                 // 条件：t≠local；t 由 x 写（x.Dst==t）；t 全函数单赋值、单读（那唯一读即本 Copy）；
-                // Convert/typed-load 以 Dst.Type 定目标类型或元素模式，跨类型不可 retarget。
+                // 默认仅同类型允许 retarget x.Dst（VCall/Call/FieldGet/ArrayGet/StaticGet/Convert 等
+                // 指令的运行时快路径与 IC 守卫依赖 Dst 的具体 IrType）；仅标量常量（不跨 U64）允许
+                // 跨类型 retarget，其余跨类型拷贝交由下方 use-site 传播消除。
                 if (t != local && t >= 0 && t < reads.Length
                     && IrOptInfo.DstId(x) == t && defs[t] == 1 && reads[t] == 1
-                    && (cc.Dst.Type == cc.Src.Type || IrCopyProp._canRetargetAcrossType(x))) {
+                    && !(x is ConvertInstr)
+                    && (cc.Dst.Type == cc.Src.Type
+                        || IrCopyProp._canRetargetAcrossType(x, cc.Src.Type, cc.Dst.Type))) {
                     if (IrOptInfo.SetDst(x, cc.Dst)) {   // 把 x 的 Dst 换成 local 的 TypedReg（带类型）
                         removed[i + 1] = true;
                         removedCount = removedCount + 1;
@@ -57,8 +61,9 @@ internal sealed class IrCopyProp {
         blk.InstrCount = blk.InstrCount - removedCount;
     }
 
-    private static bool _canRetargetAcrossType(IrInstr x) {
-        return !(x is ConvertInstr) && !(x is ArrayGetInstr) && !(x is FieldGetInstr) && !(x is StaticGetInstr);
+    private static bool _canRetargetAcrossType(IrInstr x, int srcType, int dstType) {
+        if ((srcType == IrType.U64) != (dstType == IrType.U64)) { return false; }
+        return x is ConstI64Instr || x is ConstF64Instr;
     }
 
     // 收集被写入指令作为 TagReg 消费的寄存器（ArraySet/FieldSet/StaticSet/StructFieldSetPrim 的 Val）；

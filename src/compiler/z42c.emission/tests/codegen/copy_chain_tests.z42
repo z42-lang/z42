@@ -69,3 +69,23 @@ void test_cyclic_copy_sources_are_not_removed() {
     Assert.Equal(4, f.Blocks[0].InstrCount);
     Assert.Equal(0, (f.Blocks[0].Term as RetTerm).Reg.Id);
 }
+[Test]
+void test_widening_copy_preserves_producer_dst_type() {
+    var rObj = new TypedReg(0, IrType.Ref);
+    var rVcall = new TypedReg(1, IrType.I32);
+    var rWide = new TypedReg(2, IrType.I64);
+    var rSum = new TypedReg(3, IrType.I64);
+    var f = _function(new IrInstr[] {
+        new VCallInstr(rVcall, rObj, "Get", new TypedReg[0], 0),
+        new CopyInstr(rWide, rVcall),
+        new AddInstr(rSum, rSum, rWide)
+    }, 1, 3, 4);
+    _run(f);
+    Assert.Equal(2, f.Blocks[0].InstrCount);
+    Assert.True(f.Blocks[0].Instrs[0] is VCallInstr);
+    Assert.Equal(IrType.I32, f.Blocks[0].Instrs[0].DefReg().Type);
+    Assert.Equal(1, f.Blocks[0].Instrs[0].DefReg().Id);
+    Assert.True(f.Blocks[0].Instrs[1] is AddInstr);
+    Assert.Equal(1, (f.Blocks[0].Instrs[1] as AddInstr).B.Id);
+}
+
