@@ -8,7 +8,7 @@
 use core::ffi::c_void;
 
 /// Current wire version of [`VmLayout`].
-pub const VM_LAYOUT_VERSION: u32 = 2;
+pub const VM_LAYOUT_VERSION: u32 = 3;
 
 /// Sentinel returned by `jit_get_bool` when condition evaluation threw an exception.
 pub const GET_BOOL_ERR: u8 = 255;
@@ -139,6 +139,9 @@ pub struct VmLayout {
     /// Byte offset inside `VmContext` (`ThreadHandle`) of the cached `EngineHandle`
     /// (`AtomicPtr<c_void>`) pointing at the VM's active optimizing engine.
     pub vm_optimizing_engine_offset: i32,
+    /// Byte offset inside `VmContext` (`ThreadHandle`) of the per-thread contiguous
+    /// register-slab header (`AbiRegBuffer`) shared by baseline and optimizing engines.
+    pub vm_reg_slab_offset: i32,
     pub jit_frame_regs_ptr_offset: i32,
     pub jit_frame_ret_offset: i32,
     pub jit_frame_has_ret_offset: i32,

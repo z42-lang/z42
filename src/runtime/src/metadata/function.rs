@@ -54,6 +54,8 @@ pub struct Function {
     /// Epoch at which the normal module-init and owner-cctor barriers were settled.
     pub call_init_ready: AtomicU32,
     pub(crate) lowered_ir: OnceLock<Box<super::lowered_ir::CachedIrFunction>>,
+    /// Base offset into the VM's `StrTable` added to every `ConstStr` operand in this function.
+    str_base: u32,
     sites: OnceLock<Box<CodeSites>>,
     suspend_liveness: OnceLock<Box<SuspendLiveness>>,
 }
@@ -72,9 +74,18 @@ impl Function {
             direct_reader: OnceLock::new(),
             call_init_ready: AtomicU32::new(0),
             lowered_ir: OnceLock::new(),
+            str_base: 0,
             sites: OnceLock::new(),
             suspend_liveness: OnceLock::new(),
         }
+    }
+    #[inline]
+    pub fn str_base(&self) -> u32 {
+        self.str_base
+    }
+    #[inline]
+    pub fn resolve_str_id(&self, idx: u32) -> u32 {
+        self.str_base.saturating_add(idx)
     }
     pub fn definition(&self) -> &ir::Function {
         &self.definition
@@ -155,8 +166,15 @@ impl Function {
         self.sites.take();
         self.suspend_liveness.take();
     }
-    /// Rebase string literals while preserving the prepared control-flow and frame metadata.
-    /// Only functions with string operands need a private definition.
+    /// Relocate `ConstStr` operands into a VM's `StrTable` without cloning the shared `ir::Function`.
+    pub(crate) fn set_str_base(&mut self, offset: u32) {
+        if offset == 0 {
+            return;
+        }
+        self.clear_link_state();
+        self.str_base = self.str_base.saturating_add(offset);
+    }
+    /// Rebase string literals in-place when merging freshly decoded modules before caching.
     pub(crate) fn remap_string_ids(&mut self, offset: u32) {
         if offset == 0 {
             return;

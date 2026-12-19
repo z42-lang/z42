@@ -442,6 +442,19 @@ unsafe extern "C" fn capture_suspend(
     }
 }
 
+unsafe extern "C" fn push_reg_slab_chunk(thread: ThreadHandle, min_slots: usize) -> u8 {
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 2;
+    };
+    ctx.exec().push_reg_slab_chunk(min_slots)
+}
+
+unsafe extern "C" fn pop_reg_slab_chunk(thread: ThreadHandle) {
+    if let Some(ctx) = unsafe { vm_ref(thread) } {
+        ctx.exec().pop_reg_slab_chunk();
+    }
+}
+
 pub(super) static SERVICE: FrameService = FrameService {
     header: ApiHeader::of::<FrameService>(FrameService::VERSION),
     push_frame,
@@ -467,4 +480,6 @@ pub(super) static SERVICE: FrameService = FrameService {
     debugger_leave,
     locate_error,
     capture_suspend,
+    push_reg_slab_chunk,
+    pop_reg_slab_chunk,
 };

@@ -26,6 +26,7 @@ fn neutral_tier_pointer_preserves_compiled_context_head_layout() {
         cctors: *const crate::metadata::statics::CctorRegistry,
         async_pending: std::sync::atomic::AtomicU8,
         optimizing_engine: std::sync::atomic::AtomicPtr<core::ffi::c_void>,
+        reg_slab: std::cell::UnsafeCell<z42_abi::services::AbiRegBuffer>,
         #[cfg(feature = "jit")]
         jit: std::sync::atomic::AtomicPtr<()>,
     }
@@ -39,6 +40,10 @@ fn neutral_tier_pointer_preserves_compiled_context_head_layout() {
     assert_eq!(
         std::mem::offset_of!(JitHead, optimizing_engine),
         std::mem::offset_of!(ExpectedHead, optimizing_engine),
+    );
+    assert_eq!(
+        std::mem::offset_of!(JitHead, reg_slab),
+        std::mem::offset_of!(ExpectedHead, reg_slab),
     );
 }
 

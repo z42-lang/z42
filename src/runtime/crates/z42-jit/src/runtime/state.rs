@@ -346,9 +346,13 @@ impl JitRuntime {
         if let Some(id) = self.id_of_func(ctx, func) {
             if let Some(entry) = self.resolve_fn_by_id(ctx, id) {
                 let outcome = match unsafe {
-                    JitFrame::with_prepared(entry.max_reg, args, AbiOpaqueSpan::EMPTY, |frame| {
-                        call_entry(self, ctx, entry, frame)
-                    })
+                    JitFrame::with_prepared(
+                        || self.services.reg_slab(ctx),
+                        entry.max_reg,
+                        args,
+                        AbiOpaqueSpan::EMPTY,
+                        |frame| call_entry(self, ctx, entry, frame),
+                    )
                 } {
                     Ok(o) => o,
                     Err(msg) => {
@@ -443,9 +447,13 @@ impl JitRuntime {
             }
         }
         let outcome = match unsafe {
-            JitFrame::with_prepared(entry.max_reg, args, mta, |callee| {
-                enter_compiled(self, ctx, entry.ptr, entry.func, callee)
-            })
+            JitFrame::with_prepared(
+                || self.services.reg_slab(ctx),
+                entry.max_reg,
+                args,
+                mta,
+                |callee| enter_compiled(self, ctx, entry.ptr, entry.func, callee),
+            )
         } {
             Ok(o) => o,
             Err(msg) => {
@@ -485,6 +493,7 @@ impl JitRuntime {
             unsafe { core::slice::from_raw_parts(state.regs_ptr, state.regs_len) }
         };
         let outcome = JitFrame::with_values(
+            || unsafe { self.services.reg_slab(ctx) },
             entry.max_reg,
             regs_slice,
             state.frame_id,
@@ -594,6 +603,7 @@ impl JitRuntime {
             return AbiTryStatus::Fallthrough;
         }
         let outcome = JitFrame::with_values(
+            || unsafe { self.services.reg_slab(ctx) },
             entry.max_reg,
             regs_slice,
             state.frame_id,

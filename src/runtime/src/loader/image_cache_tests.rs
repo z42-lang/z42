@@ -144,26 +144,25 @@ fn relocating_strings_reuses_definitions_without_string_operands() {
     loader.set_str_table(Arc::clone(&strings));
     loader.register_decoded_program(program).unwrap();
 
-    let mut shared = 0;
-    let mut relocated = 0;
+    let mut without_strings = 0;
+    let mut with_strings = 0;
     for old in image.definitions() {
         let function = loader.registered_function(&old.name).unwrap();
         let new = function.shared_definition();
         let indices = string_indices(old);
         assert!(function.owner_init.get().is_none(), "relocation clears previous linkage");
+        assert!(Arc::ptr_eq(old, &new), "str_base avoids cloning ir::Function even with ConstStr");
+        assert_eq!(function.str_base(), OFFSET);
         if indices.is_empty() {
-            assert!(Arc::ptr_eq(old, &new));
-            shared += 1;
+            without_strings += 1;
         } else {
-            assert!(!Arc::ptr_eq(old, &new));
-            let updated = string_indices(&new);
-            assert_eq!(indices.len(), updated.len());
-            for (old_index, new_index) in indices.into_iter().zip(updated) {
-                assert_eq!(new_index, old_index + OFFSET);
-                assert_eq!(strings.text(new_index), Some(image.string_pool[old_index as usize].as_str()));
+            for old_index in indices {
+                let resolved = function.resolve_str_id(old_index);
+                assert_eq!(resolved, old_index + OFFSET);
+                assert_eq!(strings.text(resolved), Some(image.string_pool[old_index as usize].as_str()));
             }
-            relocated += 1;
+            with_strings += 1;
         }
     }
-    assert!(shared > 0 && relocated > 0, "the fixture covers both function forms");
+    assert!(without_strings > 0 && with_strings > 0, "the fixture covers both function forms");
 }
