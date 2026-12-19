@@ -9,6 +9,13 @@
 #[cfg(all(
     feature = "jit",
     any(target_arch = "x86_64", target_arch = "aarch64"),
+    target_os = "linux"
+))]
+mod code_slab;
+
+#[cfg(all(
+    feature = "jit",
+    any(target_arch = "x86_64", target_arch = "aarch64"),
     any(
         target_os = "linux",
         target_os = "macos",

@@ -150,4 +150,37 @@ mod linux {
         drop(c);
         assert_eq!(mapped(&body_pages), 0, "dropping LazyCompiler must free JITModule RX pages");
     }
+
+    #[test]
+    fn multiple_lazy_functions_pack_into_single_rx_page() {
+        let mut c = compiler();
+        let block = IrBlock {
+            insns_start: 0,
+            insns_len: 0,
+            terminator: IrTerm::RetVoid,
+        };
+        let names: Vec<String> = (0..16).map(|i| format!("compact_fn_{i}")).collect();
+        for name in &names {
+            let ir = IrFunction {
+                abi_version: IR_VERSION,
+                struct_size: std::mem::size_of::<IrFunction>() as u32,
+                name: AbiStr::from_str(name),
+                blocks_ptr: &block,
+                blocks_len: 1,
+                ..IrFunction::EMPTY
+            };
+            let _ = c.compile_fn(&ir, None).unwrap();
+        }
+        let size = page_size();
+        let body_pages = pages(&c.finalized, size);
+        assert_eq!(c.finalized.len(), 16);
+        assert!(
+            body_pages.len() <= 2,
+            "16 tiny lazily-compiled functions should pack tightly into <=2 RX pages, got {}",
+            body_pages.len()
+        );
+        assert_eq!(mapped(&body_pages), body_pages.len());
+        drop(c);
+        assert_eq!(mapped(&body_pages), 0, "dropping LazyCompiler must unmap all compact slab RX pages");
+    }
 }

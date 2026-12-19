@@ -2,10 +2,14 @@
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicPtr, AtomicU64};
-use cranelift_codegen::ir::{types, AbiParam};
+#[cfg(target_os = "linux")]
+use std::collections::HashMap;
+use cranelift_codegen::ir::{types, AbiParam, Signature};
 use cranelift_codegen::Context;
 use cranelift_frontend::FunctionBuilderContext;
 use cranelift_jit::{JITBuilder, JITModule};
+#[cfg(target_os = "linux")]
+use cranelift_module::{FuncOrDataId, ModuleReloc};
 use cranelift_module::{Linkage, Module as CraneliftModule};
 use z42_abi::append::MONO_EMPTY;
 use z42_abi::ir::{IrCompilerConfig, IrFunction};
@@ -59,6 +63,12 @@ impl JitAppendIc {
 /// Mutable Cranelift compilation state: compiles `IrFunction` to native code on demand.
 pub(crate) struct LazyCompiler {
     jit: std::mem::ManuallyDrop<JITModule>,
+    /// Compact dual-mapped RX/RW code slabs on Linux; declared before PIC/IC boxes so
+    /// executable mappings are unmapped before tables referenced by generated code drop.
+    #[cfg(target_os = "linux")]
+    code_slab: crate::code_slab::CodeSlabAllocator,
+    #[cfg(target_os = "linux")]
+    helper_addrs: HashMap<u32, usize>,
     helper_ids: HelperIds,
     layout: VmLayout,
     codegen_ctx: Context,
@@ -66,10 +76,10 @@ pub(crate) struct LazyCompiler {
     profile: bool,
     debug_promote: bool,
     /// Heap-pinned PIC tables referenced by compiled machine code; dropped only after
-    /// `Drop::drop` releases `jit`'s executable mappings.
+    /// `Drop::drop` releases executable mappings.
     vcall_leaf_pics: Vec<VCallLeafPicBox>,
     /// Heap-pinned guarded-append site ICs referenced by compiled code; dropped only after
-    /// `Drop::drop` releases `jit`'s executable mappings.
+    /// `Drop::drop` releases executable mappings.
     append_ics: Vec<Box<JitAppendIc>>,
     #[cfg(test)]
     finalized: Vec<tests::Body>,
@@ -115,13 +125,36 @@ impl LazyCompiler {
             .map_err(|e| format!("native ISA unavailable: {e}"))?
             .finish(cranelift_codegen::settings::Flags::new(flags))
             .map_err(|e| format!("finish native ISA: {e}"))?;
+        #[cfg(target_os = "linux")]
+        let use_bti = isa
+            .isa_flags()
+            .iter()
+            .find(|f| f.name == "use_bti")
+            .and_then(|f| f.as_bool())
+            .unwrap_or(false);
         let mut jit_builder =
             JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
         register_symbol_span(&mut jit_builder, symbols);
         let mut jit = JITModule::new(jit_builder);
         let helper_ids = declare_imports(&mut jit)?;
+        #[cfg(target_os = "linux")]
+        let helper_addrs = {
+            let mut addrs = HashMap::with_capacity(symbols.len());
+            for sym in symbols {
+                if let Some(name) = unsafe { sym.name() } {
+                    if let Some(FuncOrDataId::Func(fid)) = jit.get_name(name) {
+                        addrs.insert(fid.as_u32(), sym.addr as usize);
+                    }
+                }
+            }
+            addrs
+        };
         Ok(Self {
             jit: std::mem::ManuallyDrop::new(jit),
+            #[cfg(target_os = "linux")]
+            code_slab: crate::code_slab::CodeSlabAllocator::new(use_bti),
+            #[cfg(target_os = "linux")]
+            helper_addrs,
             helper_ids,
             layout,
             codegen_ctx: Context::new(),
@@ -133,6 +166,83 @@ impl LazyCompiler {
             #[cfg(test)]
             finalized: Vec::new(),
         })
+    }
+
+    fn emit_compiled_fn(
+        &mut self,
+        sym_name: &str,
+        sig: &Signature,
+    ) -> Result<(*const u8, usize), String> {
+        #[cfg(target_os = "linux")]
+        {
+            let mut ctrl_plane = cranelift_codegen::control::ControlPlane::default();
+            let isa = self.jit.isa();
+            let min_alignment = self
+                .codegen_ctx
+                .compile(isa, &mut ctrl_plane)
+                .map_err(|e| format!("compile {sym_name}: {e:?}"))?
+                .buffer
+                .min_alignment as u64;
+            let compiled = self
+                .codegen_ctx
+                .compiled_code()
+                .ok_or_else(|| format!("compile {sym_name}: missing compiled code"))?;
+            let align = min_alignment
+                .max(isa.function_alignment().minimum as u64)
+                .max(isa.symbol_alignment());
+            let bytes = compiled.code_buffer();
+            let relocs = compiled.buffer.relocs();
+            let body_len = bytes.len();
+            if let Some(rx_ptr) = self.code_slab.emit(
+                &self.codegen_ctx.func,
+                bytes,
+                align,
+                relocs,
+                &self.helper_addrs,
+            ) {
+                return Ok((rx_ptr, body_len));
+            }
+
+            // Fallback to `JITModule` if `memfd_create` is blocked or an uncommon relocation appears.
+            let bytes_owned = bytes.to_vec();
+            let func_id = self
+                .jit
+                .declare_function(sym_name, Linkage::Local, sig)
+                .map_err(|e| format!("declare {sym_name}: {e}"))?;
+            let mod_relocs: Vec<ModuleReloc> = relocs
+                .iter()
+                .map(|r| ModuleReloc::from_mach_reloc(r, &self.codegen_ctx.func, func_id))
+                .collect();
+            self.jit
+                .define_function_bytes(func_id, align, &bytes_owned, &mod_relocs)
+                .map_err(|e| format!("define {sym_name}: {e}"))?;
+            self.jit
+                .finalize_definitions()
+                .map_err(|e| format!("finalize {sym_name}: {e}"))?;
+            let ptr = self.jit.get_finalized_function(func_id);
+            Ok((ptr, body_len))
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        {
+            let func_id = self
+                .jit
+                .declare_function(sym_name, Linkage::Local, sig)
+                .map_err(|e| format!("declare {sym_name}: {e}"))?;
+            self.jit
+                .define_function(func_id, &mut self.codegen_ctx)
+                .map_err(|e| format!("define {sym_name}: {e}"))?;
+            let body_len = self
+                .codegen_ctx
+                .compiled_code()
+                .map(|c| c.code_buffer().len())
+                .unwrap_or(0);
+            self.jit
+                .finalize_definitions()
+                .map_err(|e| format!("finalize {sym_name}: {e}"))?;
+            let ptr = self.jit.get_finalized_function(func_id);
+            Ok((ptr, body_len))
+        }
     }
 
     pub(crate) fn compile_fn(
@@ -155,10 +265,6 @@ impl LazyCompiler {
                 &linkage_name
             }
         };
-        let func_id = self
-            .jit
-            .declare_function(sym_name, Linkage::Local, &sig)
-            .map_err(|e| format!("declare {sym_name}: {e}"))?;
 
         if self.profile {
             match osr_entry {
@@ -171,8 +277,6 @@ impl LazyCompiler {
             None => translate::EntryMode::Normal,
             Some(k) => translate::EntryMode::Osr(k),
         };
-        #[cfg(test)]
-        let mut body_len = 0;
         let res = translate::translate_function(
             &mut self.jit,
             &mut self.codegen_ctx,
@@ -182,22 +286,22 @@ impl LazyCompiler {
             &mut self.vcall_leaf_pics,
             &mut self.append_ics,
             func,
-            func_id,
             entry_mode,
             self.debug_promote,
-            #[cfg(test)]
-            &mut body_len,
         );
+        let emit_res = res.and_then(|_| self.emit_compiled_fn(sym_name, &sig));
         self.jit.clear_context(&mut self.codegen_ctx);
-        let _ = res?;
-        self.jit
-            .finalize_definitions()
-            .map_err(|e| format!("finalize {sym_name}: {e}"))?;
+        let (code_ptr, body_len) = emit_res?;
 
-        let ptr = self.jit.get_finalized_function(func_id);
         #[cfg(test)]
-        self.finalized.push(tests::Body { osr_entry, start: ptr as usize, len: body_len });
-        Ok(ptr)
+        self.finalized.push(tests::Body {
+            osr_entry,
+            start: code_ptr as usize,
+            len: body_len,
+        });
+        #[cfg(not(test))]
+        let _ = body_len;
+        Ok(code_ptr)
     }
 
     pub(crate) fn compile_resume_fn(
@@ -213,17 +317,11 @@ impl LazyCompiler {
         sig.returns.push(AbiParam::new(types::I8));
 
         let sym_name = format!("{name}$resume");
-        let func_id = self
-            .jit
-            .declare_function(&sym_name, Linkage::Local, &sig)
-            .map_err(|e| format!("declare {sym_name}: {e}"))?;
 
         if self.profile {
             eprintln!("[JIT PROFILE] async-resume-compile {name}");
         }
 
-        #[cfg(test)]
-        let mut body_len = 0;
         let res = translate::translate_function(
             &mut self.jit,
             &mut self.codegen_ctx,
@@ -233,25 +331,24 @@ impl LazyCompiler {
             &mut self.vcall_leaf_pics,
             &mut self.append_ics,
             func,
-            func_id,
             translate::EntryMode::AsyncResume,
             self.debug_promote,
-            #[cfg(test)]
-            &mut body_len,
         );
+        let emit_res = res.and_then(|sites| {
+            self.emit_compiled_fn(&sym_name, &sig)
+                .map(|(code_ptr, body_len)| (code_ptr, body_len, sites))
+        });
         self.jit.clear_context(&mut self.codegen_ctx);
-        let sites = res?;
-        self.jit
-            .finalize_definitions()
-            .map_err(|e| format!("finalize {sym_name}: {e}"))?;
+        let (code_ptr, body_len, sites) = emit_res?;
 
-        let code_ptr = self.jit.get_finalized_function(func_id);
         #[cfg(test)]
         self.finalized.push(tests::Body {
             osr_entry: None,
             start: code_ptr as usize,
             len: body_len,
         });
+        #[cfg(not(test))]
+        let _ = body_len;
         Ok((code_ptr, sites.into_boxed_slice()))
     }
 }
