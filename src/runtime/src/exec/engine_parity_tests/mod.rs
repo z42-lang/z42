@@ -253,4 +253,5 @@ jit_parity_mods!(
     static_field_tests,
     str_intrinsics_tests,
     term_tests,
+    type_check_ic_tests,
 );

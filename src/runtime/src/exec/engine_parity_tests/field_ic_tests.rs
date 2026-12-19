@@ -344,21 +344,91 @@ fn reference_get_and_set_go_native_and_decode_like_the_interpreter() {
 }
 
 #[test]
-fn another_receiver_type_takes_the_helper_and_stays_correct() {
+fn polymorphic_receivers_hit_four_slot_native_pic_and_evict_cleanly() {
     let vm = VmContext::new();
     let a = class("A", 0x7100_0003, &[("n", F::I64), ("m", F::I64)]);
     let b = class("B", 0x7100_0004, &[("m", F::I64), ("x", F::I64), ("n", F::I64)]);
+    let c = class("C", 0x7100_0021, &[("x", F::I64), ("n", F::I64)]);
+    let d = class("D", 0x7100_0022, &[("m", F::I64), ("x", F::I64), ("y", F::I64), ("n", F::I64)]);
+    let e = class("E", 0x7100_0023, &[("n", F::I64)]);
     let m = set_get("n", IrType::I64);
     let j = Jitted::new(&vm, &m, 0);
-    let (oa, ob) = (new_obj(&vm, &a, 2), new_obj(&vm, &b, 3));
-    assert_eq!(j.run(&[oa, Value::I64(1)]).1, 2, "cold: entry 0 = A");
-    assert_eq!(j.run(&[oa, Value::I64(2)]), (Ok(Value::I64(2)), 0));
-    assert_eq!(j.run(&[ob, Value::I64(3)]), (Ok(Value::I64(3)), 2));
-    assert_eq!(j.run(&[ob, Value::I64(4)]), (Ok(Value::I64(4)), 2));
-    let Value::Object(r) = ob else { unreachable!() };
-    assert_eq!(r.borrow().field_value(2), Value::I64(4), "B.n is its third cell");
-    assert_eq!(r.borrow().field_value(0), Value::I64(0), "B.m untouched");
-    assert_eq!(j.run(&[oa, Value::I64(5)]), (Ok(Value::I64(5)), 0), "A still native");
+    let oa = new_obj(&vm, &a, 2);
+    let ob = new_obj(&vm, &b, 3);
+    let oc = new_obj(&vm, &c, 2);
+    let od = new_obj(&vm, &d, 4);
+    let oe = new_obj(&vm, &e, 1);
+
+    // Warm all 4 PIC slots (2 helper calls per new class: FieldSet + FieldGet).
+    for (idx, (obj, val)) in [(oa, 1), (ob, 3), (oc, 5), (od, 7)].into_iter().enumerate() {
+        assert_eq!(j.run(&[obj, Value::I64(val)]), (Ok(Value::I64(val)), 2), "cold slot {idx}");
+    }
+    // All 4 distinct layouts now hit natively with zero helper calls.
+    for (idx, (obj, val)) in [(oa, 11), (ob, 13), (oc, 15), (od, 17)].into_iter().enumerate() {
+        assert_eq!(j.run(&[obj, Value::I64(val)]), (Ok(Value::I64(val)), 0), "warm slot {idx}");
+    }
+    let Value::Object(rb) = ob else { unreachable!() };
+    assert_eq!(rb.borrow().field_value(2), Value::I64(13), "B.n is its third cell");
+    assert_eq!(rb.borrow().field_value(0), Value::I64(0), "B.m untouched");
+    // 5th class triggers round-robin eviction into slot 0, then hits natively on repeat.
+    assert_eq!(j.run(&[oe, Value::I64(19)]), (Ok(Value::I64(19)), 2), "5th class cold");
+    assert_eq!(j.run(&[oe, Value::I64(21)]), (Ok(Value::I64(21)), 0), "5th class warm");
+}
+
+#[test]
+fn direct_ref_and_str_field_getters_go_native_once_warm() {
+    use crate::zpkg::ir::CallInsn;
+
+    for (name, ty) in [("Ref", IrType::Ref), ("Str", IrType::Str)] {
+        let mut getter = func(
+            &format!("T.Read{name}"),
+            1,
+            &[IrType::Ref, ty],
+            vec![block("entry", vec![get(1, 0, "f")], ret(1))],
+        );
+        getter.is_static = false;
+        let m = module(vec![
+            func(
+                &format!("T.Call{name}"),
+                1,
+                &[IrType::Ref, ty],
+                vec![block(
+                    "entry",
+                    vec![Instruction::Call(Box::new(CallInsn {
+                        dst: 1,
+                        func: format!("T.Read{name}"),
+                        args: Box::new([0]),
+                        method_type_args: Box::new([]),
+                    }))],
+                    ret(1),
+                )],
+            ),
+            getter,
+        ]);
+        let vm = VmContext::new();
+        install_with_threshold(&vm, &m, 1);
+        crate::metadata::resolve::resolve_function_tokens(&m.functions[0], &m, &vm.resolve_services());
+        assert!(resolve_id(&vm, 0), "compile caller");
+        let j = Jitted { vm: &vm, module: &m, idx: 0 };
+
+        let a = class("A", 0x7100_0031, &[("pad", F::I64), ("f", F::Ref)]);
+        let oa = new_obj(&vm, &a, 2);
+        let expected = if matches!(ty, IrType::Str) {
+            Value::Str(vm.heap().alloc_str("hello"))
+        } else {
+            new_obj(&vm, &a, 2)
+        };
+        crate::exec::ops::object::field_set(&vm, &oa, "f", &expected, None).unwrap();
+
+        let run = |v| {
+            let before = call_helper_hits();
+            let result = j.run(&[v]).0;
+            (result, call_helper_hits() - before)
+        };
+        assert_eq!(run(oa), (Ok(expected), 1), "{name}: cold warms direct reader");
+        assert_eq!(run(oa), (Ok(expected), 0), "{name}: warm reads ref field natively");
+        assert_eq!(interp(&m, 0, &[oa]), expected, "{name}: parity with interpreter");
+    }
 }
 
 #[test]
@@ -456,7 +526,10 @@ fn a_loop_over_an_unwritten_receiver_hoists_the_guard() {
     let ob = new_obj(&vm, &b, 1);
     let Value::Object(rb) = ob else { unreachable!() };
     rb.borrow().set_field_value(0, &Value::I64(2));
-    assert_eq!(j.run(&[ob, Value::I64(10)]), (Ok(Value::I64(20)), 10));
+    // Cold `ob` warms slot 1 on iteration 0; iterations 1..9 hit PIC slot 1 natively.
+    assert_eq!(j.run(&[ob, Value::I64(10)]), (Ok(Value::I64(20)), 1));
+    // Warm `ob` hits slot 1 at the hoisted entry guard too.
+    assert_eq!(j.run(&[ob, Value::I64(10)]), (Ok(Value::I64(20)), 0));
 }
 
 #[test]
@@ -515,7 +588,8 @@ fn a_receiver_reassigned_in_the_loop_is_guarded_per_access() {
     }
     let j = Jitted::new(&vm, &m, 0);
     assert_eq!(j.run(&[nodes[0]]).0, Ok(Value::I64(1111)));
-    assert_eq!(j.run(&[nodes[0]]), (Ok(Value::I64(1111)), 4));
+    // Both A (slot 0) and B (slot 1) are resident in the 4-slot PIC: 0 helper calls.
+    assert_eq!(j.run(&[nodes[0]]), (Ok(Value::I64(1111)), 0));
     assert_eq!(interp(&m, 0, &[nodes[0]]), Value::I64(1111));
 }
 

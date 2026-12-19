@@ -54,6 +54,7 @@ pub(super) fn emit_guard(
     obj: u32,
     entry: *const c_void,
     kind: u8,
+    pic_slots: usize,
     hit: Block,
     miss: Block,
 ) {
@@ -75,24 +76,40 @@ pub(super) fn emit_guard(
         .load(types::I64, flags, hdr, layout.obj_type_desc_offset);
     let tid = b.ins().uload32(flags, td, layout.obj_type_id_offset);
     let icp = b.ins().iconst(ptr, entry as i64);
-    let entry_word = b.ins().load(types::I64, flags, icp, 0);
-    let masked = b
-        .ins()
-        .band_imm_s(entry_word, layout.field_ic_guard_mask as i64);
     let tid_hi = b.ins().ishl_imm_u(tid, 32);
     let want = b.ins().bor_imm_u(tid_hi, kind as i64);
-    let ok = b.ins().icmp(IntCC::Equal, masked, want);
-    let shifted = b
-        .ins()
-        .ushr_imm_u(entry_word, layout.field_loc_offset_shift as i64);
-    let off = b.ins().band_imm_u(shifted, 0xFFFF);
-    b.ins().brif(
-        ok,
-        hit,
-        &[BlockArg::Value(hdr), BlockArg::Value(off)],
-        miss,
-        &[],
-    );
+    let slots = pic_slots.max(1);
+    for slot in 0..slots {
+        let entry_word = b.ins().load(types::I64, flags, icp, (slot * 8) as i32);
+        let masked = b
+            .ins()
+            .band_imm_s(entry_word, layout.field_ic_guard_mask as i64);
+        let ok = b.ins().icmp(IntCC::Equal, masked, want);
+        let shifted = b
+            .ins()
+            .ushr_imm_u(entry_word, layout.field_loc_offset_shift as i64);
+        let off = b.ins().band_imm_u(shifted, 0xFFFF);
+        if slot + 1 < slots {
+            let next_slot = b.create_block();
+            b.set_cold_block(next_slot);
+            b.ins().brif(
+                ok,
+                hit,
+                &[BlockArg::Value(hdr), BlockArg::Value(off)],
+                next_slot,
+                &[],
+            );
+            b.switch_to_block(next_slot);
+        } else {
+            b.ins().brif(
+                ok,
+                hit,
+                &[BlockArg::Value(hdr), BlockArg::Value(off)],
+                miss,
+                &[],
+            );
+        }
+    }
 }
 
 fn cell_block(b: &mut FunctionBuilder) -> Block {
@@ -136,41 +153,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let hdr = self.builder.block_params(fast)[0];
         let off = self.builder.block_params(fast)[1];
         let cell_addr = self.builder.ins().iadd(hdr, off);
-        let flags = MemFlagsData::trusted();
-        let fields_off = self.layout.obj_fields_offset;
         match cell {
             InlineCell::Prim(fk) => self.emit_primitive_field_load(fk, cell_addr, dst),
-            InlineCell::Ref => {
-                let dst_addr = reg_addr(self.builder, self.regs_base, dst);
-                let word_addr = self.builder.ins().iadd_imm_s(cell_addr, fields_off as i64);
-                let raw = self.builder.ins().atomic_load(types::I64, flags, word_addr);
-                let kind = self
-                    .builder
-                    .ins()
-                    .band_imm_u(raw, self.layout.ref_word_kind_mask as i64);
-                let table = self
-                    .builder
-                    .ins()
-                    .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
-                let tag_addr = self.builder.ins().iadd(table, kind);
-                let tag = self.builder.ins().load(types::I8, flags, tag_addr, 0);
-                let tag_w = self.builder.ins().uextend(types::I32, tag);
-                let boxed = self.builder.ins().icmp_imm_u(
-                    IntCC::Equal,
-                    tag_w,
-                    self.layout.ref_word_slow_path_tag as i64,
-                );
-                let store_blk = self.builder.create_block();
-                self.builder
-                    .ins()
-                    .brif(boxed, slow, &[], store_blk, &[]);
-                self.builder.switch_to_block(store_blk);
-                let payload = self
-                    .builder
-                    .ins()
-                    .band_imm_s(raw, !(self.layout.ref_word_kind_mask as i64));
-                store_tagged(self.builder, dst_addr, tag, payload);
-            }
+            InlineCell::Ref => self.emit_ref_field_load(cell_addr, dst, slow),
         }
         self.builder.ins().jump(done, &[]);
 
@@ -178,6 +163,40 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.field_get_slow(dst, obj, field_name, ic);
         self.builder.ins().jump(done, &[]);
         self.builder.switch_to_block(done);
+    }
+
+    fn emit_ref_field_load(&mut self, cell_addr: CValue, dst: u32, slow: Block) {
+        let flags = MemFlagsData::trusted();
+        let fields_off = self.layout.obj_fields_offset;
+        let dst_addr = reg_addr(self.builder, self.regs_base, dst);
+        let word_addr = self.builder.ins().iadd_imm_s(cell_addr, fields_off as i64);
+        let raw = self.builder.ins().atomic_load(types::I64, flags, word_addr);
+        let kind = self
+            .builder
+            .ins()
+            .band_imm_u(raw, self.layout.ref_word_kind_mask as i64);
+        let table = self
+            .builder
+            .ins()
+            .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
+        let tag_addr = self.builder.ins().iadd(table, kind);
+        let tag = self.builder.ins().load(types::I8, flags, tag_addr, 0);
+        let tag_w = self.builder.ins().uextend(types::I32, tag);
+        let boxed = self.builder.ins().icmp_imm_u(
+            IntCC::Equal,
+            tag_w,
+            self.layout.ref_word_slow_path_tag as i64,
+        );
+        let store_blk = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(boxed, slow, &[], store_blk, &[]);
+        self.builder.switch_to_block(store_blk);
+        let payload = self
+            .builder
+            .ins()
+            .band_imm_s(raw, !(self.layout.ref_word_kind_mask as i64));
+        store_tagged(self.builder, dst_addr, tag, payload);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -199,7 +218,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         if !FIELD_IC_SUPPORTED || mta.len != 0 || reader.entry.is_null() {
             return self.emit_call_helper(dst, func, args, mta, method_id, token_ptr, linear_offset);
         }
-        let Some(cell) = field_prim_kind(self.reg_types, dst, self.layout) else {
+        let Some(cell) = InlineCell::of_reg(self.reg_types, dst, self.layout) else {
             return self.emit_call_helper(dst, func, args, mta, method_id, token_ptr, linear_offset);
         };
         let fast = cell_block(self.builder);
@@ -235,7 +254,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             self.regs_base,
             *obj,
             reader.entry,
-            cell.field_tag,
+            cell.ic_kind(self.layout),
+            1,
             fast,
             slow,
         );
@@ -243,7 +263,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let hdr = self.builder.block_params(fast)[0];
         let off = self.builder.block_params(fast)[1];
         let addr = self.builder.ins().iadd(hdr, off);
-        self.emit_primitive_field_load(cell, addr, dst);
+        match cell {
+            InlineCell::Prim(fk) => self.emit_primitive_field_load(fk, addr, dst),
+            InlineCell::Ref => self.emit_ref_field_load(addr, dst, slow),
+        }
         emit_safepoint_check(
             self.builder,
             self.layout,
@@ -1411,7 +1434,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         field_reader_entry_ptr: *const c_void,
         linear_offset: u32,
     ) {
-        let cell = field_prim_kind(self.reg_types, dst, self.layout);
+        let cell = InlineCell::of_reg(self.reg_types, dst, self.layout);
         let has_field_ic = !field_reader_entry_ptr.is_null() && cell.is_some();
         let has_const_pic = !ic_ptr.is_null()
             && self
@@ -1466,7 +1489,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             let want = self
                 .builder
                 .ins()
-                .bor_imm_u(tid_hi, cell.field_tag as i64);
+                .bor_imm_u(tid_hi, cell.ic_kind(self.layout) as i64);
             let ok = self.builder.ins().icmp(IntCC::Equal, masked, want);
             let field_hit = self.builder.create_block();
             let field_miss = if pic_ptr.is_some() {
@@ -1485,7 +1508,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 .ushr_imm_u(entry_word, self.layout.field_loc_offset_shift as i64);
             let off = self.builder.ins().band_imm_u(shifted, 0xFFFF);
             let addr = self.builder.ins().iadd(hdr, off);
-            self.emit_primitive_field_load(cell, addr, dst);
+            match cell {
+                InlineCell::Prim(fk) => self.emit_primitive_field_load(fk, addr, dst),
+                InlineCell::Ref => self.emit_ref_field_load(addr, dst, slow),
+            }
             self.builder.ins().jump(done, &[]);
 
             if pic_ptr.is_some() {
@@ -1850,6 +1876,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             obj,
             ic,
             kind,
+            4,
             fast,
             slow,
         );

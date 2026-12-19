@@ -293,16 +293,16 @@ fn field_read_fold_loads_current_value_and_rejects_ineligible_calls() {
 }
 
 #[test]
-fn virtual_field_reader_cache_keeps_the_first_scalar_receiver() {
+fn virtual_field_reader_cache_keeps_the_first_scalar_or_ref_receiver() {
     use crate::object::{FieldLoc, TAG_I32};
     use crate::metadata::dispatch::ic::{FieldIc, VCallIc, field_ic_install};
 
     let fields = FieldIc::default();
     let site = VCallIc::default();
-    let reference = FieldLoc { offset: 0, width: 8, kind: FieldLoc::KIND_REF };
+    let tparam = FieldLoc { offset: 0, width: 16, kind: FieldLoc::KIND_TPARAM };
     let first = FieldLoc { offset: 8, width: 4, kind: TAG_I32 };
     let second = FieldLoc { offset: 16, width: 4, kind: TAG_I32 };
-    field_ic_install(&fields, 1, reference);
+    field_ic_install(&fields, 1, tparam);
     field_ic_install(&fields, 2, first);
     field_ic_install(&fields, 3, second);
 
@@ -313,4 +313,11 @@ fn virtual_field_reader_cache_keeps_the_first_scalar_receiver() {
     site.field_reader.remember_reader(3, &fields);
     assert_eq!(site.field_reader.reader_location(2), Some(first));
     assert_eq!(site.field_reader.reader_location(3), None);
+
+    let ref_site = VCallIc::default();
+    let ref_fields = FieldIc::default();
+    let reference = FieldLoc { offset: 8, width: 8, kind: FieldLoc::KIND_REF };
+    field_ic_install(&ref_fields, 4, reference);
+    ref_site.field_reader.remember_reader(4, &ref_fields);
+    assert_eq!(ref_site.field_reader.reader_location(4), Some(reference));
 }

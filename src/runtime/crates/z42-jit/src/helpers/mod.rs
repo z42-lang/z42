@@ -261,6 +261,7 @@ pub(crate) fn helper_symbols(services: &ServiceBundle) -> Vec<HelperSymbol> {
     sym!("jit_array_len", array::jit_array_len);
     // object
     sym!("jit_obj_new", services.object.obj_new_frame);
+    sym!("jit_obj_new_ctorless_fast", services.object.obj_new_ctorless_fast);
     sym!("jit_typeof", object::jit_typeof);
     sym!("jit_default_of", object::jit_default_of);
     sym!("jit_method_type_arg", object::jit_method_type_arg);
@@ -271,7 +272,9 @@ pub(crate) fn helper_symbols(services: &ServiceBundle) -> Vec<HelperSymbol> {
     sym!("jit_field_get", object_field::jit_field_get);
     sym!("jit_field_set", object_field::jit_field_set);
     sym!("jit_is_instance", object::jit_is_instance);
+    sym!("jit_is_instance_ic", object::jit_is_instance_ic);
     sym!("jit_as_cast_checked", object::jit_as_cast_checked);
+    sym!("jit_as_cast_ic", object::jit_as_cast_ic);
     sym!("jit_static_get", object::jit_static_get);
     sym!("jit_static_set", object::jit_static_set);
     // vcall
