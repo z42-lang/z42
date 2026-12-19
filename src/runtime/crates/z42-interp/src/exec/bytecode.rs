@@ -15,9 +15,11 @@ use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicU8, Ordering};
 
 use z42_abi::append::{GuardedAppend, MONO_EMPTY};
+use z42_abi::component::ComponentStatus;
 use z42_abi::index_get::GuardedIndexGet;
 use z42_abi::ir::{
     IrAuxSite, IrBlock, IrFunction, IrInsn, IrStrIntrinsic, IrTerm, IrType, IR_METHOD_FLAG_SRET,
+    IR_METHOD_FLAG_VCALL_FORWARD,
 };
 use z42_abi::scalar::{
     add_numeric, eval_cmp_i64, eval_cmp_primitive, int_div, int_rem, pair_u64, reg_is_u64,
@@ -36,9 +38,9 @@ use crate::runtime::{BaselineEngine, PreparedPlan};
 
 use super::instr::{apply_call_outcome, exec_call_site, exec_instr, exec_vcall_site, StepResult};
 use super::{
-    callee_threw, eval_cmp_val, exec_function_from_regs, fast_mem, init_osr_threshold_cold,
-    locate_error, raise_scalar_error, report_error, run_ref_writebacks_slow,
-    take_exception_or_fatal, throw_here, try_osr_cold, Unwind,
+    callee_threw, eval_cmp_val, exec_function_from_receiver_regs, exec_function_from_regs,
+    fast_mem, init_osr_threshold_cold, locate_error, raise_scalar_error, report_error,
+    run_ref_writebacks_slow, take_exception_or_fatal, throw_here, try_osr_cold, Unwind,
 };
 
 /// Maximum back-edges absorbed locally in a CPU register before syncing with
@@ -395,6 +397,14 @@ pub(crate) enum BcOp {
     StaticGet {
         dst: u16,
         abs_insn: u32,
+    },
+    StaticSet {
+        val: u16,
+        abs_insn: u32,
+    },
+    ConstStr {
+        dst: u16,
+        idx: u32,
     },
     Call {
         dst: u16,
@@ -1947,6 +1957,14 @@ fn lower_body_insn(
             dst: dst as u16,
             abs_insn,
         },
+        StaticSet { val, .. } => BcOp::StaticSet {
+            val: val as u16,
+            abs_insn,
+        },
+        ConstStr { dst, idx } => BcOp::ConstStr {
+            dst: dst as u16,
+            idx,
+        },
         Call { dst, site } => {
             if let Ok(site_u16) = u16::try_from(site) {
                 BcOp::Call {
@@ -2885,6 +2903,14 @@ impl Program {
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
                     cold_step!(self.exec_ir_cold(&env, pc_idx));
                 }
+                BcOp::StaticSet { val, abs_insn } => {
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.exec_static_set_bc(&env, pc_idx, val, abs_insn));
+                }
+                BcOp::ConstStr { dst, idx } => {
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.exec_const_str_bc(&env, pc_idx, dst, idx));
+                }
                 BcOp::Call {
                     dst,
                     site,
@@ -2894,7 +2920,6 @@ impl Program {
                     if let Some(cf) = self.call_fasts.get(usize::from(site)) {
                         let mono = cf.mono.load(Ordering::Acquire);
                         if mono != MONO_EMPTY
-                            && !env.has_opt_engine
                             && unsafe { try_call_fast(layout, cf, mono, regs, dst) }
                         {
                             sp_rem -= 1;
@@ -3086,170 +3111,170 @@ impl Program {
                 }
             }
 
-            if !env.has_opt_engine {
-                let unresolved = layout.unresolved_token;
-                let slot = self.call_plans.get(usize::from(site));
-                let cached = slot
-                    .map(|s| s.load(Ordering::Relaxed))
-                    .unwrap_or(core::ptr::null_mut());
-                let target_plan = if !cached.is_null() {
-                    Some(unsafe { &*cached })
+            let unresolved = layout.unresolved_token;
+            let slot = self.call_plans.get(usize::from(site));
+            let cached = slot
+                .map(|s| s.load(Ordering::Relaxed))
+                .unwrap_or(core::ptr::null_mut());
+            let target_plan = if !cached.is_null() {
+                Some(unsafe { &*cached })
+            } else {
+                let token = if !cs.token_ptr.is_null() {
+                    unsafe { (&*cs.token_ptr.cast::<AtomicU32>()).load(Ordering::Relaxed) }
                 } else {
-                    let token = if !cs.token_ptr.is_null() {
-                        unsafe { (&*cs.token_ptr.cast::<AtomicU32>()).load(Ordering::Relaxed) }
-                    } else {
-                        cs.method_id
-                    };
-                    if token != unresolved {
-                        let plan = unsafe { env.engine.plan_by_fn_id(env.thread, env.module, token) };
-                        if let (Some(p), Some(s)) = (plan, slot) {
-                            s.store(core::ptr::from_ref(p).cast_mut(), Ordering::Relaxed);
-                        }
-                        plan
-                    } else {
-                        None
-                    }
+                    cs.method_id
                 };
-                if let Some(target_plan) = target_plan {
-                    if unsafe { target_plan.call_barriers_clear() }
-                        && target_plan.has_direct_field_reader == 0
-                        && target_plan.forward_token == unresolved
-                    {
-                        if let Some(ret) = target_plan.scalar_return.as_deref() {
-                            if let Some(val) = ret.evaluate(regs_slice, args_slice) {
-                                unsafe {
-                                    fast_mem::write_reg_raw(
-                                        frame.native.regs.ptr,
-                                        dst,
-                                        val.tag,
-                                        val.payload,
-                                    );
-                                }
-                                sp_rem -= 1;
-                                let next_sp = if sp_rem == 0 {
-                                    unsafe { refill_or_poll_safepoint(env, sp_init) }
-                                } else {
-                                    pack_sp(sp_rem, sp_init)
-                                };
-                                return (pc_idx + 1, next_sp);
+                if token != unresolved {
+                    let plan = unsafe { env.engine.plan_by_fn_id(env.thread, env.module, token) };
+                    if let (Some(p), Some(s)) = (plan, slot) {
+                        s.store(core::ptr::from_ref(p).cast_mut(), Ordering::Relaxed);
+                    }
+                    plan
+                } else {
+                    None
+                }
+            };
+            if let Some(target_plan) = target_plan {
+                if unsafe { target_plan.call_barriers_clear() }
+                    && target_plan.has_direct_field_reader == 0
+                    && target_plan.forward_token == unresolved
+                {
+                    if let Some(ret) = target_plan.scalar_return.as_deref() {
+                        if let Some(val) = ret.evaluate(regs_slice, args_slice) {
+                            unsafe {
+                                fast_mem::write_reg_raw(
+                                    frame.native.regs.ptr,
+                                    dst,
+                                    val.tag,
+                                    val.payload,
+                                );
                             }
+                            sp_rem -= 1;
+                            let next_sp = if sp_rem == 0 {
+                                unsafe { refill_or_poll_safepoint(env, sp_init) }
+                            } else {
+                                pack_sp(sp_rem, sp_init)
+                            };
+                            return (pc_idx + 1, next_sp);
                         }
-                        if let Some(append_site) = target_plan.append.as_deref() {
-                            if unsafe { append_site.try_append(layout, regs_slice, args_slice) } {
-                                if let Some(cf) = self.call_fasts.get(usize::from(site)) {
-                                    if cf.recv != CALL_FAST_INELIGIBLE
-                                        && cf.mono.load(Ordering::Relaxed) == MONO_EMPTY
+                    }
+                    if let Some(append_site) = target_plan.append.as_deref() {
+                        if unsafe { append_site.try_append(layout, regs_slice, args_slice) } {
+                            if let Some(cf) = self.call_fasts.get(usize::from(site)) {
+                                if cf.recv != CALL_FAST_INELIGIBLE
+                                    && cf.mono.load(Ordering::Relaxed) == MONO_EMPTY
+                                {
+                                    let mono = append_site.fast_mono_word();
+                                    let target_ir = unsafe { &*target_plan.ir };
+                                    if mono != 0
+                                        && mono != MONO_EMPTY
+                                        && !target_ir.call_init_ready_ptr.is_null()
+                                        && !target_ir.barrier_epoch_ptr.is_null()
+                                        && !target_ir.symbol_ambiguity_ptr.is_null()
                                     {
-                                        let mono = append_site.fast_mono_word();
-                                        let target_ir = unsafe { &*target_plan.ir };
-                                        if mono != 0
-                                            && mono != MONO_EMPTY
-                                            && !target_ir.call_init_ready_ptr.is_null()
-                                            && !target_ir.barrier_epoch_ptr.is_null()
-                                            && !target_ir.symbol_ambiguity_ptr.is_null()
-                                        {
-                                            cf.ready_ptr.store(
-                                                target_ir
-                                                    .call_init_ready_ptr
-                                                    .cast::<AtomicU32>()
-                                                    .cast_mut(),
-                                                Ordering::Relaxed,
-                                            );
-                                            cf.epoch_ptr.store(
-                                                target_ir
-                                                    .barrier_epoch_ptr
-                                                    .cast::<AtomicU32>()
-                                                    .cast_mut(),
-                                                Ordering::Relaxed,
-                                            );
-                                            cf.amb_ptr.store(
-                                                target_ir
-                                                    .symbol_ambiguity_ptr
-                                                    .cast::<AtomicBool>()
-                                                    .cast_mut(),
-                                                Ordering::Relaxed,
-                                            );
-                                            cf.kind.store(CALL_FAST_APPEND, Ordering::Relaxed);
-                                            cf.mono.store(mono, Ordering::Release);
-                                        }
+                                        cf.ready_ptr.store(
+                                            target_ir
+                                                .call_init_ready_ptr
+                                                .cast::<AtomicU32>()
+                                                .cast_mut(),
+                                            Ordering::Relaxed,
+                                        );
+                                        cf.epoch_ptr.store(
+                                            target_ir
+                                                .barrier_epoch_ptr
+                                                .cast::<AtomicU32>()
+                                                .cast_mut(),
+                                            Ordering::Relaxed,
+                                        );
+                                        cf.amb_ptr.store(
+                                            target_ir
+                                                .symbol_ambiguity_ptr
+                                                .cast::<AtomicBool>()
+                                                .cast_mut(),
+                                            Ordering::Relaxed,
+                                        );
+                                        cf.kind.store(CALL_FAST_APPEND, Ordering::Relaxed);
+                                        cf.mono.store(mono, Ordering::Release);
                                     }
                                 }
-                                unsafe {
-                                    fast_mem::write_reg_raw(
-                                        frame.native.regs.ptr,
-                                        dst,
-                                        value_tag::NULL,
-                                        0,
-                                    );
-                                }
-                                sp_rem -= 1;
-                                let next_sp = if sp_rem == 0 {
-                                    unsafe { refill_or_poll_safepoint(env, sp_init) }
-                                } else {
-                                    pack_sp(sp_rem, sp_init)
-                                };
-                                return (pc_idx + 1, next_sp);
                             }
+                            unsafe {
+                                fast_mem::write_reg_raw(
+                                    frame.native.regs.ptr,
+                                    dst,
+                                    value_tag::NULL,
+                                    0,
+                                );
+                            }
+                            sp_rem -= 1;
+                            let next_sp = if sp_rem == 0 {
+                                unsafe { refill_or_poll_safepoint(env, sp_init) }
+                            } else {
+                                pack_sp(sp_rem, sp_init)
+                            };
+                            return (pc_idx + 1, next_sp);
                         }
-                        if let Some(index_get) = target_plan.index_get.as_deref() {
-                            if let Some(val) =
-                                unsafe { index_get.try_get(layout, regs_slice, args_slice) }
-                            {
-                                if let Some(cf) = self.call_fasts.get(usize::from(site)) {
-                                    if cf.recv != CALL_FAST_INELIGIBLE
-                                        && cf.mono.load(Ordering::Relaxed) == MONO_EMPTY
+                    }
+                    if let Some(index_get) = target_plan.index_get.as_deref() {
+                        if let Some(val) =
+                            unsafe { index_get.try_get(layout, regs_slice, args_slice) }
+                        {
+                            if let Some(cf) = self.call_fasts.get(usize::from(site)) {
+                                if cf.recv != CALL_FAST_INELIGIBLE
+                                    && cf.mono.load(Ordering::Relaxed) == MONO_EMPTY
+                                {
+                                    let mono = index_get.fast_mono_word();
+                                    let target_ir = unsafe { &*target_plan.ir };
+                                    if mono != 0
+                                        && mono != MONO_EMPTY
+                                        && !target_ir.call_init_ready_ptr.is_null()
+                                        && !target_ir.barrier_epoch_ptr.is_null()
+                                        && !target_ir.symbol_ambiguity_ptr.is_null()
                                     {
-                                        let mono = index_get.fast_mono_word();
-                                        let target_ir = unsafe { &*target_plan.ir };
-                                        if mono != 0
-                                            && mono != MONO_EMPTY
-                                            && !target_ir.call_init_ready_ptr.is_null()
-                                            && !target_ir.barrier_epoch_ptr.is_null()
-                                            && !target_ir.symbol_ambiguity_ptr.is_null()
-                                        {
-                                            cf.ready_ptr.store(
-                                                target_ir
-                                                    .call_init_ready_ptr
-                                                    .cast::<AtomicU32>()
-                                                    .cast_mut(),
-                                                Ordering::Relaxed,
-                                            );
-                                            cf.epoch_ptr.store(
-                                                target_ir
-                                                    .barrier_epoch_ptr
-                                                    .cast::<AtomicU32>()
-                                                    .cast_mut(),
-                                                Ordering::Relaxed,
-                                            );
-                                            cf.amb_ptr.store(
-                                                target_ir
-                                                    .symbol_ambiguity_ptr
-                                                    .cast::<AtomicBool>()
-                                                    .cast_mut(),
-                                                Ordering::Relaxed,
-                                            );
-                                            cf.kind.store(CALL_FAST_INDEX_GET, Ordering::Relaxed);
-                                            cf.mono.store(mono, Ordering::Release);
-                                        }
+                                        cf.ready_ptr.store(
+                                            target_ir
+                                                .call_init_ready_ptr
+                                                .cast::<AtomicU32>()
+                                                .cast_mut(),
+                                            Ordering::Relaxed,
+                                        );
+                                        cf.epoch_ptr.store(
+                                            target_ir
+                                                .barrier_epoch_ptr
+                                                .cast::<AtomicU32>()
+                                                .cast_mut(),
+                                            Ordering::Relaxed,
+                                        );
+                                        cf.amb_ptr.store(
+                                            target_ir
+                                                .symbol_ambiguity_ptr
+                                                .cast::<AtomicBool>()
+                                                .cast_mut(),
+                                            Ordering::Relaxed,
+                                        );
+                                        cf.kind.store(CALL_FAST_INDEX_GET, Ordering::Relaxed);
+                                        cf.mono.store(mono, Ordering::Release);
                                     }
                                 }
-                                unsafe {
-                                    fast_mem::write_reg_raw(
-                                        frame.native.regs.ptr,
-                                        dst,
-                                        val.tag,
-                                        val.payload,
-                                    );
-                                }
-                                sp_rem -= 1;
-                                let next_sp = if sp_rem == 0 {
-                                    unsafe { refill_or_poll_safepoint(env, sp_init) }
-                                } else {
-                                    pack_sp(sp_rem, sp_init)
-                                };
-                                return (pc_idx + 1, next_sp);
                             }
+                            unsafe {
+                                fast_mem::write_reg_raw(
+                                    frame.native.regs.ptr,
+                                    dst,
+                                    val.tag,
+                                    val.payload,
+                                );
+                            }
+                            sp_rem -= 1;
+                            let next_sp = if sp_rem == 0 {
+                                unsafe { refill_or_poll_safepoint(env, sp_init) }
+                            } else {
+                                pack_sp(sp_rem, sp_init)
+                            };
+                            return (pc_idx + 1, next_sp);
                         }
+                    }
+                    if !env.has_opt_engine {
                         flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
                         let outcome = unsafe {
                             exec_function_from_regs(
@@ -3412,15 +3437,98 @@ impl Program {
                         return (pc_idx + 1, packed_sp);
                     }
                 }
-                if vs.args.len <= 1
-                    && ov.tag == value_tag::OBJECT
-                    && !vs.ic_ptr.is_null()
-                    && (vs.args.len == 0 || !vs.args.ptr.is_null())
-                {
-                    if let Some(next_sp) = unsafe {
-                        self.try_exec_vcall_leaf_bc(env, vs, site, frame, ov, dst, sp_rem, sp_init)
-                    } {
-                        return (pc_idx + 1, next_sp);
+                if ov.tag == value_tag::OBJECT && !vs.ic_ptr.is_null() {
+                    if vs.args.len <= 1 && (vs.args.len == 0 || !vs.args.ptr.is_null()) {
+                        if let Some(next_sp) = unsafe {
+                            self.try_exec_vcall_leaf_bc(
+                                env, vs, site, frame, ov, dst, sp_rem, sp_init,
+                            )
+                        } {
+                            return (pc_idx + 1, next_sp);
+                        }
+                    }
+                    if !env.has_opt_engine {
+                        if let Some(fn_id) =
+                            unsafe { z42_abi::layout::try_inline_vcall_ic(layout, ov, vs.ic_ptr) }
+                        {
+                            if let Some(target_plan) =
+                                unsafe { env.engine.plan_by_fn_id(env.thread, env.module, fn_id) }
+                            {
+                                let unresolved = layout.unresolved_token;
+                                if target_plan.has_direct_field_reader == 0
+                                    && (target_plan.method_flags & IR_METHOD_FLAG_VCALL_FORWARD)
+                                        == 0
+                                    && target_plan.forward_token == unresolved
+                                {
+                                    let args_slice = unsafe { vs.args.as_slice() };
+                                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+                                    let outcome = unsafe {
+                                        exec_function_from_receiver_regs(
+                                            env.engine,
+                                            env.thread,
+                                            env.module,
+                                            target_plan,
+                                            ov,
+                                            frame.regs(),
+                                            args_slice,
+                                            AbiOpaqueSpan::EMPTY,
+                                            vs.linear_offset,
+                                        )
+                                    };
+                                    let (fresh_rem, fresh_init) =
+                                        load_safepoint_batch(env.safepoint_slot);
+                                    match outcome.kind {
+                                        AbiOutcomeKind::ReturnedValue => {
+                                            unsafe {
+                                                fast_mem::write_reg_raw(
+                                                    frame.native.regs.ptr,
+                                                    dst,
+                                                    outcome.value.tag,
+                                                    outcome.value.payload,
+                                                );
+                                            }
+                                            return (pc_idx + 1, pack_sp(fresh_rem, fresh_init));
+                                        }
+                                        AbiOutcomeKind::ReturnedVoid => {
+                                            unsafe {
+                                                fast_mem::write_reg_raw(
+                                                    frame.native.regs.ptr,
+                                                    dst,
+                                                    value_tag::NULL,
+                                                    0,
+                                                );
+                                            }
+                                            return (pc_idx + 1, pack_sp(fresh_rem, fresh_init));
+                                        }
+                                        _ => {
+                                            let step = apply_call_outcome(
+                                                env.engine,
+                                                env.thread,
+                                                env.plan.func,
+                                                env.ir,
+                                                frame,
+                                                usize::from(block),
+                                                usize::from(ii),
+                                                u32::from(dst),
+                                                outcome,
+                                            );
+                                            let next_pc = match step {
+                                                StepResult::Continue => pc_idx + 1,
+                                                other => unsafe {
+                                                    self.finish_non_continue(
+                                                        env,
+                                                        usize::from(block),
+                                                        pc_idx,
+                                                        other,
+                                                    )
+                                                },
+                                            };
+                                            return (next_pc, pack_sp(fresh_rem, fresh_init));
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -3595,6 +3703,56 @@ impl Program {
                 COLD_RETURN
             }
         }
+    }
+
+    #[inline(never)]
+    unsafe fn exec_static_set_bc(
+        &self,
+        env: &ExecEnv<'_>,
+        pc_idx: usize,
+        val: u16,
+        abs_insn: u32,
+    ) -> usize {
+        let layout = &env.engine.services.layout;
+        if let IrInsn::StaticSet {
+            cell_ptr,
+            epoch_ptr,
+            ..
+        } = unsafe { *env.ir.insns_ptr.add(abs_insn as usize) }
+        {
+            let regs = unsafe { (*env.frame).native.regs.ptr };
+            let vv = unsafe { *regs.add(usize::from(val)) };
+            if unsafe { fast_mem::try_inline_static_set(layout, cell_ptr, epoch_ptr, vv) } {
+                return pc_idx + 1;
+            }
+        }
+        unsafe { self.exec_ir_cold(env, pc_idx) }
+    }
+
+    #[inline(never)]
+    unsafe fn exec_const_str_bc(
+        &self,
+        env: &ExecEnv<'_>,
+        pc_idx: usize,
+        dst: u16,
+        idx: u32,
+    ) -> usize {
+        let mut out = AbiValue::NULL;
+        let st = unsafe {
+            (env.engine.services.object.const_str)(env.thread, env.module, idx, &mut out)
+        };
+        if st == ComponentStatus::OK {
+            let regs = unsafe { (*env.frame).native.regs.ptr };
+            unsafe { fast_mem::write_reg_raw(regs, dst, out.tag, out.payload) };
+            return pc_idx + 1;
+        }
+        let (block_u16, ii_u16) = self.locs[pc_idx];
+        let block_idx = usize::from(block_u16);
+        let ii = usize::from(ii_u16);
+        let res = unsafe {
+            take_exception_or_fatal(env.engine, env.thread, env.plan.func, block_idx, ii, st)
+        };
+        unsafe { self.finish_non_continue(env, block_idx, pc_idx, res) }
     }
 
     #[cold]
