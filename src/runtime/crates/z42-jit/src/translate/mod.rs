@@ -1111,6 +1111,23 @@ pub(crate) fn translate_function(
                     cx.append_ics,
                     cx.scoped_hoists,
                 );
+                hoist::emit_pure_loop_append_hoist(
+                    cx.builder,
+                    cx.cache,
+                    reg_types,
+                    func.max_reg,
+                    blocks,
+                    loop_mask,
+                    insns,
+                    call_sites,
+                    &reg_reads,
+                    exceptions,
+                    layout,
+                    ptr,
+                    regs_base,
+                    cx.append_ics,
+                    cx.scoped_hoists,
+                );
             }
         }
         if !hoist_plan.by_preheader[block_idx].is_empty() {
@@ -1146,6 +1163,23 @@ pub(crate) fn translate_function(
                     &reg_reads,
                     &reg_defs,
                     &reg_uses,
+                    exceptions,
+                    layout,
+                    ptr,
+                    regs_base,
+                    cx.append_ics,
+                    cx.scoped_hoists,
+                );
+                hoist::emit_pure_loop_append_hoist(
+                    cx.builder,
+                    cx.cache,
+                    reg_types,
+                    func.max_reg,
+                    blocks,
+                    loop_mask,
+                    insns,
+                    call_sites,
+                    &reg_reads,
                     exceptions,
                     layout,
                     ptr,

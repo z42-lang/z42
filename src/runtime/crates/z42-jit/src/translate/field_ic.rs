@@ -393,6 +393,142 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             );
         }
 
+        if let Some(h) = self
+            .scoped_hoists
+            .appends
+            .get(&(self.block_idx, self.local_i))
+            .copied()
+        {
+            let flags = MemFlagsData::trusted();
+            let slow = self.builder.create_block();
+            let done = self.builder.create_block();
+            self.builder.set_cold_block(slow);
+
+            let count_addr = self.builder.use_var(h.count_addr_var);
+            let count32 = self.builder.ins().load(types::I32, flags, count_addr, 0);
+            let count_s64 = self.builder.ins().sextend(types::I64, count32);
+            let eff_limit = self.builder.use_var(h.eff_limit_var);
+            let has_cap = self
+                .builder
+                .ins()
+                .icmp(IntCC::UnsignedLessThan, count_s64, eff_limit);
+            self.continue_if(has_cap, slow);
+
+            let ready_ptr = self.builder.use_var(h.ready_ptr_var);
+            let epoch_ptr = self.builder.use_var(h.epoch_ptr_var);
+            let ready = self.builder.ins().atomic_load(types::I32, flags, ready_ptr);
+            let epoch = self.builder.ins().atomic_load(types::I32, flags, epoch_ptr);
+            let settled = self.builder.ins().icmp(IntCC::Equal, ready, epoch);
+            self.continue_if(settled, slow);
+
+            let item_payload = if h.arr_mode == self.layout.arr_mode_i32
+                || h.arr_mode == self.layout.arr_mode_i64
+            {
+                if self.is_promoted(item) {
+                    if self.promoted_tag(item) != TAG_I64 {
+                        self.builder.ins().jump(slow, &[]);
+                        let dead = self.builder.create_block();
+                        self.builder.switch_to_block(dead);
+                        self.builder.ins().iconst(types::I64, 0)
+                    } else {
+                        self.builder.use_var(Variable::from_u32(item))
+                    }
+                } else {
+                    let item_addr = reg_addr(self.builder, self.regs_base, item);
+                    let item_tag = load_tag(self.builder, item_addr);
+                    let is_i64 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_s(IntCC::Equal, item_tag, TAG_I64 as i64);
+                    self.continue_if(is_i64, slow);
+                    load_payload_i64(self.builder, item_addr)
+                }
+            } else if h.arr_mode == self.layout.arr_mode_f64 {
+                if self.is_promoted(item) {
+                    if self.promoted_tag(item) != TAG_F64 {
+                        self.builder.ins().jump(slow, &[]);
+                        let dead = self.builder.create_block();
+                        self.builder.switch_to_block(dead);
+                        self.builder.ins().iconst(types::I64, 0)
+                    } else {
+                        let raw = self.builder.use_var(Variable::from_u32(item));
+                        self.builder
+                            .ins()
+                            .bitcast(types::I64, MemFlagsData::new(), raw)
+                    }
+                } else {
+                    let item_addr = reg_addr(self.builder, self.regs_base, item);
+                    let item_tag = load_tag(self.builder, item_addr);
+                    let is_f64 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_s(IntCC::Equal, item_tag, TAG_F64 as i64);
+                    self.continue_if(is_f64, slow);
+                    load_payload_i64(self.builder, item_addr)
+                }
+            } else {
+                let item_addr = reg_addr(self.builder, self.regs_base, item);
+                let item_tag = load_tag(self.builder, item_addr);
+                let is_char = self
+                    .builder
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, item_tag, TAG_CHAR as i64);
+                self.continue_if(is_char, slow);
+                load_payload_i64(self.builder, item_addr)
+            };
+
+            let data = self.builder.use_var(h.data_var);
+            let byte_off = self.builder.ins().ishl_imm_u(count_s64, h.elem_shift as i64);
+            let elem_addr = self.builder.ins().iadd(data, byte_off);
+            let store_val = if h.narrow_u32 {
+                self.builder.ins().ireduce(types::I32, item_payload)
+            } else {
+                item_payload
+            };
+            self.builder.ins().store(flags, store_val, elem_addr, 0);
+            let next_count32 = self.builder.ins().iadd_imm_s(count32, 1);
+            self.builder.ins().store(flags, next_count32, count_addr, 0);
+            if self.reg_reads.get(dst as usize).copied().unwrap_or(true) {
+                let dst_addr = reg_addr(self.builder, self.regs_base, dst);
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                store_const_tag(self.builder, dst_addr, TAG_NULL, zero);
+            }
+            self.builder.ins().jump(done, &[]);
+
+            self.builder.switch_to_block(slow);
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            self.builder.def_var(h.eff_limit_var, zero);
+            self.builder.def_var(h.count_addr_var, self.regs_base);
+            self.emit_call_append_helper(
+                dst,
+                func,
+                args,
+                method_id,
+                token_ptr,
+                linear_offset,
+                h.ic_ptr,
+            );
+            super::hoist::emit_append_guard_probe(
+                self.builder,
+                self.layout,
+                self.ptr,
+                self.regs_base,
+                recv,
+                h.ic_ptr,
+                h.arr_mode,
+                h.elem_shift,
+                h.count_addr_var,
+                h.data_var,
+                h.eff_limit_var,
+                h.ready_ptr_var,
+                h.epoch_ptr_var,
+            );
+            self.builder.ins().jump(done, &[]);
+
+            self.builder.switch_to_block(done);
+            return;
+        }
+
         let ic_box = Box::new(crate::compiler::JitAppendIc::new(
             crate::compiler::CALL_IC_APPEND,
         ));
