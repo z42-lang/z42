@@ -1,6 +1,6 @@
 use super::*;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -55,15 +55,16 @@ fn reactor_supports_full_duplex_read_and_write_on_same_socket() {
     server.set_nonblocking(true).unwrap();
 
     let reg = reactor.register(crate::pal::io::tcp_stream_handle(&client)).unwrap();
-    // Register a reader (nothing written yet) and a writer (socket send buffer is empty -> immediately writable).
     let read_waiter = Arc::new(SyncIoWaiter::new());
     let write_waiter = Arc::new(SyncIoWaiter::new());
     assert_eq!(
-        reg.register_waiter(Interest::READABLE, IoWaker::Sync(Arc::clone(&read_waiter))).unwrap(),
+        reg.register_waiter(Interest::READABLE, IoWaker::Sync(Arc::clone(&read_waiter)))
+            .unwrap(),
         IoRegisterOutcome::Parked
     );
     assert_eq!(
-        reg.register_waiter(Interest::WRITABLE, IoWaker::Sync(Arc::clone(&write_waiter))).unwrap(),
+        reg.register_waiter(Interest::WRITABLE, IoWaker::Sync(Arc::clone(&write_waiter)))
+            .unwrap(),
         IoRegisterOutcome::Parked
     );
 
@@ -75,4 +76,29 @@ fn reactor_supports_full_duplex_read_and_write_on_same_socket() {
     let mut buf = [0u8; 4];
     assert_eq!(client.read(&mut buf).unwrap(), 4);
     assert_eq!(&buf, b"ping");
+}
+
+#[test]
+fn sticky_read_eof_returns_ready_synchronously_without_parking() {
+    let reactor = IoReactor::new();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut client = TcpStream::connect(addr).unwrap();
+    let (server, _) = listener.accept().unwrap();
+    client.set_nonblocking(true).unwrap();
+    server.set_nonblocking(true).unwrap();
+
+    let reg = reactor.register(crate::pal::io::tcp_stream_handle(&client)).unwrap();
+
+    // Half-close from server (FIN): first wait arms and observes read_eof, subsequent readable waits fast-return Ready.
+    server.shutdown(Shutdown::Write).unwrap();
+    assert!(reg.wait_sync(Interest::READABLE).unwrap());
+    let mut buf = [0u8; 8];
+    assert_eq!(client.read(&mut buf).unwrap(), 0);
+    assert_eq!(reg.try_consume_ready(Interest::READABLE), Some(true));
+    let w = Arc::new(SyncIoWaiter::new());
+    assert_eq!(
+        reg.register_waiter(Interest::READABLE, IoWaker::Sync(w)).unwrap(),
+        IoRegisterOutcome::Ready
+    );
 }

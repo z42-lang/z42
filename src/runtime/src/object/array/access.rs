@@ -337,13 +337,19 @@ impl ArrayObject {
         })
     }
 
+    /// Copy `dst.len()` elements of a packed `byte[]` from element `off` into caller-provided `dst`
+    /// using atomic chunked loads ([`Cells::copy_out`]) without heap allocation.
+    #[inline]
+    pub(crate) fn copy_byte_range(&self, off: usize, dst: &mut [u8]) -> bool {
+        self.mode() == ArrayMode::Bytes && self.cells().copy_out(off, dst)
+    }
+
     /// Snapshot `n` elements of a packed `byte[]` from element `off` on — an atomic chunked copy
     /// ([`Cells::copy_out`]), never a plain slice over memory another thread may be writing.
     /// `None` when this is not a `byte[]` or the range is out of bounds (FFI / I/O send paths).
     pub(crate) fn byte_range(&self, off: usize, n: usize) -> Option<Vec<u8>> {
-        if self.mode() != ArrayMode::Bytes { return None; }
         let mut out = vec![0u8; n];
-        self.cells().copy_out(off, &mut out).then_some(out)
+        self.copy_byte_range(off, &mut out).then_some(out)
     }
 
     /// The whole of a packed `byte[]` ([`Self::byte_range`]); `None` for any other mode.

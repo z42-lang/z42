@@ -162,7 +162,7 @@ fn listener(ctx: &VmContext, slot: i64) -> Result<ListenerSlot, BuiltinError> {
 /// After a parked read / write: a close that happened meanwhile wins over whatever the
 /// woken system call returned (the close's `shutdown` is what woke it).
 fn still_open(ctx: &VmContext, id: u64) -> Result<(), BuiltinError> {
-    if state(ctx)?.sockets.lock().contains_key(&id) { Ok(()) } else { Err(closed()) }
+    if state(ctx)?.sockets.contains(id) { Ok(()) } else { Err(closed()) }
 }
 
 fn parse_interest(mask: i64) -> Result<Interest, BuiltinError> {
@@ -190,12 +190,13 @@ fn module_arc(ctx: &VmContext) -> Result<Arc<crate::metadata::Module>, BuiltinEr
         .ok_or_else(|| BuiltinError::Internal("TcpSocketNative: VmCore.module is None".into()))
 }
 
-const STACK_IO_BUF: usize = 16_384;
-
 #[z42_macros::builtins]
 pub(crate) mod typed {
     use super::*;
-    use crate::corelib::io::buffer::{byte_array, check_buffer_range, read_byte_range, write_byte_range};
+    use crate::corelib::io::buffer::{
+        byte_array, check_buffer_range, read_byte_range, read_into_byte_range, with_byte_range,
+        write_byte_range,
+    };
     use crate::exec::builtin_abi::{Blocking, Then};
     use crate::object::Value;
     use std::io::{Read, Write};
@@ -378,27 +379,9 @@ pub(crate) mod typed {
             return Ok(0);
         }
         s.ensure_nonblocking(true).map_err(|e| socket_error(&e, None))?;
-        let res = if n <= STACK_IO_BUF {
-            let mut stack_buf = [0u8; STACK_IO_BUF];
-            match s.stream().read(&mut stack_buf[..n]) {
-                Ok(got) => {
-                    write_byte_range(&arr.borrow(), off, &stack_buf[..got]);
-                    Ok(got as i64)
-                }
-                Err(e) => Err(e),
-            }
-        } else {
-            let mut tmp = vec![0u8; n];
-            match s.stream().read(&mut tmp) {
-                Ok(got) => {
-                    write_byte_range(&arr.borrow(), off, &tmp[..got]);
-                    Ok(got as i64)
-                }
-                Err(e) => Err(e),
-            }
-        };
-        match res {
-            Ok(got) => Ok(got),
+        let a = arr.borrow();
+        match read_into_byte_range(&a, off, n, |dst| s.stream().read(dst)) {
+            Ok(got) => Ok(got as i64),
             Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => Ok(-1),
             Err(_) if s.is_closed() => Err(closed()),
             Err(e) => Err(socket_error(&e, None)),
@@ -440,25 +423,22 @@ pub(crate) mod typed {
         count: i64,
     ) -> Result<i64, BuiltinError> {
         let arr = byte_array(buffer, "buffer")?;
-        let bytes = {
-            let a = arr.borrow();
-            let (off, n) = check_buffer_range(offset, count, a.len())?;
-            if n == 0 {
-                return Ok(0);
-            }
-            read_byte_range(&a, off, n)?
-        };
+        let a = arr.borrow();
+        let (off, n) = check_buffer_range(offset, count, a.len())?;
         let s = socket_slot(ctx, slot)?;
         if s.is_closed() {
             return Err(closed());
         }
+        if n == 0 {
+            return Ok(0);
+        }
         s.ensure_nonblocking(true).map_err(|e| socket_error(&e, None))?;
-        match s.stream().write(&bytes) {
+        with_byte_range(&a, off, n, |bytes| match s.stream().write(bytes) {
             Ok(wrote) => Ok(wrote as i64),
             Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => Ok(-1),
             Err(_) if s.is_closed() => Err(closed()),
             Err(e) => Err(socket_error(&e, None)),
-        }
+        })
     }
 
     /// Suspend the current async task until TCP socket `slot` satisfies `interest`

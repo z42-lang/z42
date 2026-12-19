@@ -1,0 +1,152 @@
+// requires-caps: socket-listen
+namespace Z42SocketReactorBench;
+
+using Std.Harness;
+using Std.Net.Sockets;
+using Std.Threading;
+
+static bool readExactOrEof(NetworkStream stream, byte[] buf, int total) {
+    int got = 0;
+    while (got < total) {
+        int n = stream.Read(buf, got, total - got);
+        if (n == 0) {
+            return false;
+        }
+        got = got + n;
+    }
+    return true;
+}
+
+[Benchmark]
+void tcp_async_ping_pong_64(Bencher b) {
+    using var listener = TcpListener.Create("127.0.0.1", 0);
+    int port = listener.LocalPort();
+
+    using var scope = Task.Scope();
+    Task serverTask = scope.Spawn(() => {
+        using var peer = listener.AcceptTcpClient();
+        peer.SetNoDelay(true);
+        var s = peer.GetStream();
+        byte[] buf = new byte[64];
+        while (readExactOrEof(s, buf, 64)) {
+            s.Write(buf, 0, 64);
+        }
+    });
+
+    var client = TcpClient.ConnectTo("127.0.0.1", port);
+    try {
+        client.SetNoDelay(true);
+        var stream = client.GetStream();
+        byte[] req = new byte[64];
+        byte[] resp = new byte[64];
+        req[0] = (byte)0x5A;
+        req[63] = (byte)0x42;
+
+        b.iter(() => {
+            for (int r = 0; r < 64; r = r + 1) {
+                stream.Write(req, 0, 64);
+                Assert.True(readExactOrEof(stream, resp, 64));
+            }
+            Assert.Equal(0x5A, (int)resp[0] & 0xFF);
+            Assert.Equal(0x42, (int)resp[63] & 0xFF);
+        });
+    } finally {
+        client.Dispose();
+    }
+    serverTask.Wait();
+}
+
+[Benchmark]
+void tcp_async_chunks_4k_x_64(Bencher b) {
+    int chunksPerIter = 64;
+    int chunkSize = 4096;
+
+    using var listener = TcpListener.Create("127.0.0.1", 0);
+    int port = listener.LocalPort();
+
+    using var scope = Task.Scope();
+    Task serverTask = scope.Spawn(() => {
+        using var peer = listener.AcceptTcpClient();
+        peer.SetNoDelay(true);
+        var s = peer.GetStream();
+        byte[] buf = new byte[chunkSize];
+        byte[] ack = new byte[]{ (byte)1 };
+        while (true) {
+            bool ok = true;
+            for (int c = 0; c < chunksPerIter; c = c + 1) {
+                if (!readExactOrEof(s, buf, chunkSize)) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok) {
+                break;
+            }
+            s.Write(ack, 0, 1);
+        }
+    });
+
+    var client = TcpClient.ConnectTo("127.0.0.1", port);
+    try {
+        client.SetNoDelay(true);
+        var stream = client.GetStream();
+        byte[] payload = new byte[chunkSize];
+        payload[0] = (byte)0x11;
+        payload[chunkSize - 1] = (byte)0xEE;
+        byte[] ackBuf = new byte[1];
+
+        b.iter(() => {
+            for (int c = 0; c < chunksPerIter; c = c + 1) {
+                stream.Write(payload, 0, chunkSize);
+            }
+            Assert.True(readExactOrEof(stream, ackBuf, 1));
+            Assert.Equal(1, (int)ackBuf[0]);
+        });
+    } finally {
+        client.Dispose();
+    }
+    serverTask.Wait();
+}
+
+[Benchmark]
+void udp_async_loopback_128(Bencher b) {
+    int rounds = 128;
+
+    using var server = new UdpClient();
+    server.Bind("127.0.0.1", 0);
+    int serverPort = server.LocalPort();
+
+    using var client = new UdpClient();
+    client.Bind("127.0.0.1", 0);
+    int clientPort = client.LocalPort();
+
+    using var scope = Task.Scope();
+    Task echoTask = scope.Spawn(() => {
+        byte[] buf = new byte[128];
+        while (true) {
+            int n = server.ReceiveInto(buf, 0, buf.Length);
+            if (n == 1 && buf[0] == (byte)0xFF) {
+                break;
+            }
+            server.Send(buf, n, "127.0.0.1", clientPort);
+        }
+    });
+
+    byte[] req = new byte[64];
+    req[0] = (byte)0xA5;
+    byte[] resp = new byte[128];
+    byte[] stop = new byte[]{ (byte)0xFF };
+    try {
+        b.iter(() => {
+            for (int i = 0; i < rounds; i = i + 1) {
+                client.Send(req, req.Length, "127.0.0.1", serverPort);
+                int got = client.ReceiveInto(resp, 0, resp.Length);
+                Assert.Equal(64, got);
+            }
+            Assert.Equal(0xA5, (int)resp[0] & 0xFF);
+        });
+    } finally {
+        client.Send(stop, 1, "127.0.0.1", serverPort);
+    }
+    echoTask.Wait();
+}

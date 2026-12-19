@@ -151,7 +151,9 @@ fn module_arc(ctx: &VmContext) -> Result<Arc<crate::metadata::Module>, BuiltinEr
 #[z42_macros::builtins]
 pub(crate) mod typed {
     use super::*;
-    use crate::corelib::io::buffer::{byte_array, check_buffer_range, read_byte_range, write_byte_range};
+    use crate::corelib::io::buffer::{
+        byte_array, check_buffer_range, read_byte_range, with_byte_range, write_byte_range,
+    };
     use crate::exec::builtin_abi::{Blocking, Then};
     use crate::object::Value;
 
@@ -203,27 +205,33 @@ pub(crate) mod typed {
         port: i64,
     ) -> Result<Blocking<i64>, BuiltinError> {
         let arr = byte_array(buffer, "buffer")?;
+        let port = check_port(port)?;
+        let s = socket_slot(ctx, slot)?;
+        if let Ok(ip) = host.parse::<IpAddr>() {
+            let a = arr.borrow();
+            let (off, n) = check_buffer_range(offset, count, a.len())?;
+            if s.is_closed() {
+                return Err(closed());
+            }
+            s.ensure_nonblocking(true).map_err(|e| socket_error(&e, None))?;
+            let to = SocketAddr::new(ip, port);
+            let sent = with_byte_range(&a, off, n, |bytes| match s.socket().send_to(bytes, to) {
+                Ok(wrote) => Ok(wrote as i64),
+                Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => Ok(-1),
+                Err(_) if s.is_closed() => Err(closed()),
+                Err(e) => Err(socket_error(&e, None)),
+            })?;
+            return Ok(Blocking::ready(sent));
+        }
         let bytes = {
             let a = arr.borrow();
             let (off, n) = check_buffer_range(offset, count, a.len())?;
             read_byte_range(&a, off, n)?
         };
-        let port = check_port(port)?;
-        let s = socket_slot(ctx, slot)?;
         if s.is_closed() {
             return Err(closed());
         }
         s.ensure_nonblocking(true).map_err(|e| socket_error(&e, None))?;
-        if let Ok(ip) = host.parse::<IpAddr>() {
-            let to = SocketAddr::new(ip, port);
-            let res = match s.socket().send_to(&bytes, to) {
-                Ok(n) => Ok(n as i64),
-                Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => Ok(-1),
-                Err(_) if s.is_closed() => Err(closed()),
-                Err(e) => Err(socket_error(&e, None)),
-            };
-            return Ok(Blocking::ready(res?));
-        }
         Ok(Blocking::new(move || {
             let to = resolve(&host, port)?[0];
             match s.socket().send_to(&bytes, to) {

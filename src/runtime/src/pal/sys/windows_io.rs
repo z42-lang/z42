@@ -1,10 +1,11 @@
-use std::collections::HashMap;
 use std::io;
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::os::windows::io::AsRawSocket;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use parking_lot::Mutex;
+use rustc_hash::FxHashMap;
 
 use crate::pal::io::{Interest, IoEvent, RawIoHandle};
 
@@ -17,6 +18,7 @@ const SOL_SOCKET: i32 = 0xFFFF;
 const SO_CONNECT_TIME: i32 = 0x700C;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct WsaPollFd {
     fd: usize,
     events: i16,
@@ -68,9 +70,18 @@ pub(crate) fn tcp_is_connected(stream: &TcpStream) -> io::Result<bool> {
     Ok(secs != u32::MAX)
 }
 
+#[derive(Default)]
+struct PollScratch {
+    pfds: Vec<WsaPollFd>,
+    tokens: Vec<u64>,
+    fired_fds: Vec<(usize, u64)>,
+}
+
 pub(crate) struct OsPoller {
     wake_sock: UdpSocket,
-    entries: Mutex<HashMap<usize, (u64, Interest)>>,
+    wake_pending: AtomicBool,
+    entries: Mutex<FxHashMap<usize, (u64, Interest)>>,
+    scratch: Mutex<PollScratch>,
 }
 
 impl OsPoller {
@@ -81,11 +92,19 @@ impl OsPoller {
         wake_sock.set_nonblocking(true)?;
         Ok(Self {
             wake_sock,
-            entries: Mutex::new(HashMap::new()),
+            wake_pending: AtomicBool::new(false),
+            entries: Mutex::new(FxHashMap::default()),
+            scratch: Mutex::new(PollScratch::default()),
         })
     }
 
-    pub(crate) fn arm(&self, handle: RawIoHandle, token: u64, interest: Interest) -> io::Result<()> {
+    pub(crate) fn arm(
+        &self,
+        handle: RawIoHandle,
+        token: u64,
+        interest: Interest,
+        _already_added: bool,
+    ) -> io::Result<()> {
         if interest.is_empty() {
             return self.deregister(handle);
         }
@@ -102,14 +121,21 @@ impl OsPoller {
     }
 
     pub(crate) fn wake(&self) -> io::Result<()> {
+        if self.wake_pending.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
         match self.wake_sock.send(&[1u8]) {
             Ok(_) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(()),
-            Err(e) => Err(e),
+            Err(e) => {
+                self.wake_pending.store(false, Ordering::Release);
+                Err(e)
+            }
         }
     }
 
     fn drain_wake(&self) {
+        self.wake_pending.store(false, Ordering::Release);
         let mut buf = [0u8; 64];
         while self.wake_sock.recv(&mut buf).is_ok() {}
     }
@@ -119,8 +145,16 @@ impl OsPoller {
             None => -1,
             Some(d) => d.as_millis().min(i32::MAX as u128) as i32,
         };
-        let mut pfds = Vec::new();
-        let mut tokens = Vec::new();
+        let mut scratch = self.scratch.lock();
+        let PollScratch {
+            pfds,
+            tokens,
+            fired_fds,
+        } = &mut *scratch;
+        pfds.clear();
+        tokens.clear();
+        fired_fds.clear();
+
         pfds.push(WsaPollFd {
             fd: self.wake_sock.as_raw_socket() as usize,
             events: POLLRDNORM,
@@ -140,7 +174,11 @@ impl OsPoller {
                     ev |= POLLWRNORM;
                 }
                 if ev != 0 {
-                    pfds.push(WsaPollFd { fd, events: ev, revents: 0 });
+                    pfds.push(WsaPollFd {
+                        fd,
+                        events: ev,
+                        revents: 0,
+                    });
                     tokens.push(token);
                 }
             }
@@ -157,7 +195,6 @@ impl OsPoller {
             self.drain_wake();
         }
         let mut delivered = 0usize;
-        let mut fired_fds = Vec::new();
         for (pfd, &token) in pfds[1..].iter().zip(&tokens[1..]) {
             if pfd.revents == 0 {
                 continue;
@@ -170,6 +207,7 @@ impl OsPoller {
                 token,
                 readable,
                 writable,
+                read_eof: error,
                 error,
             });
             fired_fds.push((pfd.fd, token));
@@ -177,7 +215,7 @@ impl OsPoller {
         }
         if !fired_fds.is_empty() {
             let mut guard = self.entries.lock();
-            for (fd, token) in fired_fds {
+            for &(fd, token) in fired_fds.iter() {
                 if guard.get(&fd).is_some_and(|&(cur_tok, _)| cur_tok == token) {
                     guard.remove(&fd);
                 }

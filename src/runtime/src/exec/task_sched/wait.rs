@@ -28,10 +28,10 @@ struct SlotIoWaker {
 }
 
 impl crate::exec::io_reactor::IoTaskWaker for SlotIoWaker {
-    fn wake_io(&self, closed: bool) {
-        if let Some(rt) = self.rt.upgrade() {
-            rt.win_wait_slot(self.slot_id, WAIT_READY, if closed { 1 } else { 0 });
-        }
+    fn wake_io(&self, closed: bool) -> bool {
+        self.rt
+            .upgrade()
+            .is_some_and(|rt| rt.win_wait_slot(self.slot_id, WAIT_READY, if closed { 1 } else { 0 }))
     }
 }
 
@@ -822,6 +822,9 @@ impl TaskRuntime {
         if let Some(exc) = self.check_pre_wait_cancel_or_timeout(ctx, module) {
             return Err(BuiltinError::Thrown(exc));
         }
+        if let Some(ready) = reg.try_consume_ready(interest) {
+            return Ok(if ready { 1 } else { 0 });
+        }
 
         let slot_id = self.alloc_id_for(ctx.exec());
         let (waiter_tid, cancel_nid, ambient_dl) = self.wait_context(ctx.exec());
@@ -837,6 +840,10 @@ impl TaskRuntime {
         );
 
         match reg.register_waiter(interest, crate::exec::io_reactor::IoWaker::Task(weak_waker)) {
+            Ok(crate::exec::io_reactor::IoRegisterOutcome::Ready) => {
+                drop(self.retire_wait(ctx.heap(), slot_id));
+                return Ok(1);
+            }
             Ok(crate::exec::io_reactor::IoRegisterOutcome::Closed) => {
                 drop(self.retire_wait(ctx.heap(), slot_id));
                 return Ok(0);
