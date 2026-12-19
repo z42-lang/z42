@@ -259,10 +259,19 @@ pub(crate) mod typed {
     #[builtin(name = "__tcp_listen")]
     pub(crate) fn tcp_listen(host: String, port: i64, reuse_addr: bool) -> Result<Then<i64>, BuiltinError> {
         let port = check_port(port)?;
-        Ok(Blocking::new(move || {
-            let addr = resolve(&host, port)?[0];
-            listen_on(addr, reuse_addr).map_err(|e| socket_error(&e, None))
-        }).then(|ctx: &VmContext, l: TcpListener| Ok(state(ctx)?.listeners.insert_new(ListenerSlot::new(l)) as i64)))
+        let listen = if let Ok(ip) = host.parse::<IpAddr>() {
+            let l = listen_on(SocketAddr::new(ip, port), reuse_addr)
+                .map_err(|e| socket_error(&e, None))?;
+            Blocking::ready(l)
+        } else {
+            Blocking::new(move || {
+                let addr = resolve(&host, port)?[0];
+                listen_on(addr, reuse_addr).map_err(|e| socket_error(&e, None))
+            })
+        };
+        Ok(listen.then(|ctx: &VmContext, l: TcpListener| {
+            Ok(state(ctx)?.listeners.insert_new(ListenerSlot::new(l)) as i64)
+        }))
     }
 
     /// The port a listener is bound to.
@@ -270,6 +279,26 @@ pub(crate) mod typed {
     pub(crate) fn tcp_listener_port(ctx: &VmContext, slot: i64) -> Result<i64, BuiltinError> {
         let l = listener(ctx, slot)?;
         l.listener().local_addr().map(|a| a.port() as i64).map_err(|e| socket_error(&e, None))
+    }
+
+    /// Canonical `addr:port` / `[addr]:port` local endpoint of a connected TCP socket.
+    #[builtin(name = "__tcp_local_addr")]
+    pub(crate) fn tcp_local_addr(ctx: &VmContext, slot: i64) -> Result<String, BuiltinError> {
+        socket_slot(ctx, slot)?
+            .stream()
+            .local_addr()
+            .map(|a| a.to_string())
+            .map_err(|e| socket_error(&e, None))
+    }
+
+    /// Canonical `addr:port` / `[addr]:port` remote endpoint of a connected TCP socket.
+    #[builtin(name = "__tcp_peer_addr")]
+    pub(crate) fn tcp_peer_addr(ctx: &VmContext, slot: i64) -> Result<String, BuiltinError> {
+        socket_slot(ctx, slot)?
+            .stream()
+            .peer_addr()
+            .map(|a| a.to_string())
+            .map_err(|e| socket_error(&e, None))
     }
 
     /// `Accept(listener) -> slot`. Event-driven wait via [`IoReactor`]; close wakes immediately.

@@ -161,10 +161,19 @@ pub(crate) mod typed {
     #[builtin(name = "__udp_bind")]
     pub(crate) fn udp_bind(host: String, port: i64) -> Result<Then<i64>, BuiltinError> {
         let port = check_port(port)?;
-        Ok(Blocking::new(move || {
-            let addr = resolve(&host, port)?[0];
-            UdpSocket::bind(addr).map_err(|e| socket_error(&e, None))
-        }).then(|ctx: &VmContext, s: UdpSocket| Ok(state(ctx)?.slots.insert_new(UdpSocketSlot::new(s)) as i64)))
+        let bind = if let Ok(ip) = host.parse::<IpAddr>() {
+            let sock = UdpSocket::bind(SocketAddr::new(ip, port))
+                .map_err(|e| socket_error(&e, None))?;
+            Blocking::ready(sock)
+        } else {
+            Blocking::new(move || {
+                let addr = resolve(&host, port)?[0];
+                UdpSocket::bind(addr).map_err(|e| socket_error(&e, None))
+            })
+        };
+        Ok(bind.then(|ctx: &VmContext, s: UdpSocket| {
+            Ok(state(ctx)?.slots.insert_new(UdpSocketSlot::new(s)) as i64)
+        }))
     }
 
     /// The port the socket is bound to.

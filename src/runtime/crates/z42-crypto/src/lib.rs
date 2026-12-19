@@ -3,6 +3,8 @@
 pub mod registration;
 
 #[cfg(feature = "backend")]
+mod codec;
+#[cfg(feature = "backend")]
 mod error;
 #[cfg(feature = "backend")]
 mod tls;

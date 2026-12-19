@@ -1,47 +1,67 @@
 namespace Std.Net.Http;
 
 using Std.Encoding;
+using Std.IO;
 
-/// 待发送的 HTTP 请求容器（builder 风格）。
+/// HTTP 请求容器（builder 风格，支持缓冲字节体与流式请求体）。
 public class HttpRequest {
     /// HTTP 方法（`HttpMethod` 常量或自定义动词）。
-    public string      Method;
-    /// 完整绝对 URL（客户端侧）。
-    public string      Url;
+    public string Method;
+    /// 完整绝对 URL（客户端侧）或请求目标 path+query（服务端侧）。
+    public string Url;
     /// 请求头。
     public HttpHeaders Headers;
-    /// 请求体字节（无 body 时为 null）。
-    public byte[]      Body;
+    /// 缓冲的请求体字节（无缓冲 body 或采用流式 body 时为 null）。
+    public byte[] Body;
+    /// 流式请求体（客户端上传或服务端流式读取模式，未启用时为 null）。
+    public Stream? BodyStream;
+    /// 流式请求体已知长度（`>= 0` 定长发送，`< 0` 按 `chunked` 分块发送）。
+    public long BodyStreamLength;
     /// Digest 认证用户名（空串表示不用 Digest）。
     public string DigestUser;
     /// Digest 认证密码（空串表示不用 Digest）。
     public string DigestPassword;
 
-    /// 以方法与完整 URL 构造：空请求头、无 body、不带认证凭据。
+    /// 以方法与 URL 构造：空请求头、无 body、不带认证凭据。
     public HttpRequest(string method, string url) {
-        this.Method         = method;
-        this.Url            = url;
-        this.Headers        = new HttpHeaders();
-        this.Body           = null;
-        this.DigestUser     = "";
+        this.Method = method;
+        this.Url = url;
+        this.Headers = new HttpHeaders();
+        this.Body = null;
+        this.BodyStream = null;
+        this.BodyStreamLength = -1L;
+        this.DigestUser = "";
         this.DigestPassword = "";
     }
 
-    /// 设置头（覆盖同名）；返回 this 支持链式调用。
+    /// 设置头（覆盖同名）；返回 `this` 支持链式调用。
     public HttpRequest SetHeader(string name, string value) {
         this.Headers.Set(name, value);
         return this;
     }
 
-    /// 追加头（允许同名多条）；返回 this。
+    /// 追加头（允许同名多条）；返回 `this`。
     public HttpRequest AddHeader(string name, string value) {
         this.Headers.Add(name, value);
         return this;
     }
 
-    /// 设置请求体；Content-Length 由 `HttpClient.Send` 自动补。
+    /// 设置缓冲请求体；`Content-Length` 由 `HttpClient` 自动补齐。
     public HttpRequest SetBody(byte[] body) {
         this.Body = body;
+        this.BodyStream = null;
+        this.BodyStreamLength = -1L;
+        return this;
+    }
+
+    /// 设置流式上传请求体；`contentLength >= 0` 发送定长流，`< 0`（默认）自动按 `chunked` 分块流式发送。
+    public HttpRequest SetBodyStream(Stream stream, long contentLength = -1L) {
+        if (stream == null) {
+            throw new ArgumentNullException("stream");
+        }
+        this.BodyStream = stream;
+        this.BodyStreamLength = contentLength;
+        this.Body = null;
         return this;
     }
 
@@ -62,7 +82,7 @@ public class HttpRequest {
 
     /// 记录 Digest 凭据（不立即写头）；等 `HttpClient` 收到 401 challenge 后自动计算并重试。
     public HttpRequest WithDigestAuth(string user, string password) {
-        this.DigestUser     = user;
+        this.DigestUser = user;
         this.DigestPassword = password;
         return this;
     }

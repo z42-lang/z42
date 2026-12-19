@@ -98,6 +98,14 @@ public static class TcpSocketNative {
     /// 带调参的 SO_KEEPALIVE。
     [Native("__tcp_set_keepalive_tuned")]
     public static extern void SetKeepAliveTuned(long slotId, bool enable, int idleSecs, int intervalSecs, int probes);
+
+    /// 返回连接的本地端点字符串（`addr:port` 或 `[addr]:port`）。
+    [Native("__tcp_local_addr")]
+    public static extern string LocalAddr(long slotId);
+
+    /// 返回连接的远端端点字符串（`addr:port` 或 `[addr]:port`）。
+    [Native("__tcp_peer_addr")]
+    public static extern string PeerAddr(long slotId);
 }
 
 /// UDP socket 的 native 原语，供 z42.net 的 UdpClient 调用。
@@ -173,7 +181,7 @@ public static class UdpSocketNative {
     public static extern void SetWriteTimeout(long slotId, int millis);
 }
 
-/// TLS socket 的 native 原语，由独立原生模块 `z42_crypto` 提供。
+/// TLS socket 与纯内存 sans-I/O 编解码器的 native 原语，由独立原生模块 `z42_crypto` 提供。
 public static class TlsSocketNative {
     /// 连接并完成 TLS 握手，返回正句柄或负错误码。
     ///
@@ -205,6 +213,42 @@ public static class TlsSocketNative {
     /// 读取并清空当前线程最近一次 socket 错误文案。
     [Native(lib = "z42_crypto", entry = "__tls_last_error")]
     public static extern string LastError();
+
+    /// 创建纯内存客户端 TLS 状态机；`caPemOrDer` 为空时使用内置 Mozilla 根证书集。
+    [Native(lib = "z42_crypto", entry = "__tls_codec_client_new")]
+    public static extern long CodecClientNew(string host, byte[] caPemOrDer);
+
+    /// 创建纯内存服务端 TLS 状态机；支持 PEM 证书链与 PEM / DER 私钥。
+    [Native(lib = "z42_crypto", entry = "__tls_codec_server_new")]
+    public static extern long CodecServerNew(byte[] certPemOrDer, byte[] keyPemOrDer);
+
+    /// 向 TLS 状态机喂入密文并推进握手或记录解帧，返回实际消费的字节数。
+    [Native(lib = "z42_crypto", entry = "__tls_codec_feed_cipher")]
+    public static extern long CodecFeedCipher(long slotId, byte[] data, int offset, int count);
+
+    /// 从 TLS 状态机拉取待发出的密文（最多 `maxBytes` 字节）；无待发数据返回空数组。
+    [Native(lib = "z42_crypto", entry = "__tls_codec_pull_cipher")]
+    public static extern byte[] CodecPullCipher(long slotId, int maxBytes);
+
+    /// 向 TLS 状态机写入待加密的明文片段，返回消费字节数。
+    [Native(lib = "z42_crypto", entry = "__tls_codec_write_plain")]
+    public static extern long CodecWritePlain(long slotId, byte[] data, int offset, int count);
+
+    /// 从 TLS 状态机读取已解密的明文（最多 `maxBytes` 字节）；无可读明文或 EOF 返回空数组。
+    [Native(lib = "z42_crypto", entry = "__tls_codec_read_plain")]
+    public static extern byte[] CodecReadPlain(long slotId, int maxBytes);
+
+    /// 查询状态位掩码：1=握手中，2=需读密文，4=有待发密文，8=对端已发送 close_notify。
+    [Native(lib = "z42_crypto", entry = "__tls_codec_state")]
+    public static extern long CodecState(long slotId);
+
+    /// 向 TLS 状态机排队一条出站 `close_notify` 警报记录。
+    [Native(lib = "z42_crypto", entry = "__tls_codec_send_close_notify")]
+    public static extern void CodecSendCloseNotify(long slotId);
+
+    /// 释放纯内存 TLS 状态机槽位；幂等。
+    [Native(lib = "z42_crypto", entry = "__tls_codec_close")]
+    public static extern void CodecClose(long slotId);
 }
 
 /// DNS 解析的 native 原语，供 z42.net 的 Dns 调用。
