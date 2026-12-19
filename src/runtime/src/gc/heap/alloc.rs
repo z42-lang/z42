@@ -770,9 +770,9 @@ mod alloc_object {
                 // SAFETY: `hdr` / `p` are the unpublished block; `type_desc` outlives `self`.
                 unsafe {
                     ObjHeader::install_borrowed(hdr, type_desc);
-                    if meta {
-                        (*p).install_type_args_unpublished(type_args);
-                    }
+                    // Must run even when `type_args` is empty so non-generic subclasses of
+                    // constructed generic bases initialize `inherited_generic_zeros`.
+                    (*p).install_type_args_unpublished(type_args);
                 }
             })
         }

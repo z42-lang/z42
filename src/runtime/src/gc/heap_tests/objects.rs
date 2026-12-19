@@ -92,6 +92,32 @@ fn heap_objects_borrow_type_descriptor_without_per_object_arc_refs() {
 }
 
 #[test]
+fn heap_non_generic_subclass_initializes_inherited_generic_zeros() {
+    use crate::object::{FieldSlot, TAG_I32, TypeArgs, TypeDescCold};
+
+    let mut td = (*dummy_type_desc("DerivedIntBox")).clone();
+    td.fields = vec![FieldSlot {
+        name: "value".into(),
+        type_tag: "T".into(),
+        visibility: 0,
+    }];
+    td.cold = Some(Box::new(TypeDescCold {
+        inherited_generic_zeros: Some(vec![(0, TAG_I32)].into_boxed_slice()),
+        ..Default::default()
+    }));
+    let td = Arc::new(td);
+    let heap = stw_heap();
+    let val = unsafe { heap.alloc_instance_borrowed(&td, TypeArgs::empty()) };
+    let obj = obj_of(&val);
+    assert_eq!(
+        obj.borrow().field_value(0),
+        Value::I64(0),
+        "non-generic subclass must initialize inherited generic primitive fields"
+    );
+}
+
+
+#[test]
 fn a_dead_native_backed_object_frees_its_extras() {
     let heap = stw_heap();
     let monitor = Arc::new(crate::object::Monitor::default());
