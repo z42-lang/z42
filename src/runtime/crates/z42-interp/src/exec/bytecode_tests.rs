@@ -554,3 +554,175 @@ fn vcall_leaf_emits_inline_pic_op_for_zero_and_one_arg_sites() {
         }
     ));
 }
+
+#[test]
+fn rotated_counted_loop_fuses_add_and_sub_into_add_imm_cmp_jump_i64() {
+    // entry: r1 = 0; r2 = 1; c0 = (r1 < r0); br.cond c0, body, exit
+    // body:  r1 = r1 + r2; c1 = (r1 < r0); br.cond c1, body, exit
+    // exit:  ret r1
+    let insns = [
+        IrInsn::ConstI64 { dst: 1, val: 0 },
+        IrInsn::ConstI64 { dst: 2, val: 1 },
+        IrInsn::Lt { dst: 3, a: 1, b: 0 },
+        IrInsn::Add { dst: 1, a: 1, b: 2 },
+        IrInsn::Lt { dst: 4, a: 1, b: 0 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 3,
+            terminator: IrTerm::BrCond {
+                cond: 3,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 2,
+            terminator: IrTerm::BrCond {
+                cond: 4,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 5,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 1 },
+        },
+    ];
+    let types = [
+        IrType::I32,  // r0 = bound
+        IrType::I32,  // r1 = i
+        IrType::I32,  // r2 = 1 (entry hoisted const)
+        IrType::Bool, // r3 = c0
+        IrType::Bool, // r4 = c1
+    ];
+    let ir = make_ir(&blocks, &insns, &types, 5, 1);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    let body_pc = prog.starts[1] as usize;
+    assert!(matches!(
+        prog.code[body_pc],
+        BcOp::AddImmCmpJumpI64 {
+            idx: 1,
+            step: 1,
+            bound: 0,
+            ..
+        }
+    ));
+    // Single fused op for the entire body block (starts[2] == starts[1] + 1).
+    assert_eq!(prog.starts[2], prog.starts[1] + 1);
+}
+
+
+#[test]
+fn call_appends_slot_table_records_only_eligible_two_arg_sites() {
+    use z42_abi::ir::{IrCallSite, IrDirectFieldReader, IrStrIntrinsic};
+    use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU32Span};
+
+    let two_args: [u32; 2] = [0, 1];
+    let one_arg: [u32; 1] = [0];
+    let three_args: [u32; 3] = [0, 1, 2];
+    let empty_reader = IrDirectFieldReader {
+        entry: core::ptr::null(),
+        ambiguous: core::ptr::null(),
+        ready: core::ptr::null(),
+        epoch: core::ptr::null(),
+    };
+    let sites = [
+        // site 0: eligible 2-arg call
+        IrCallSite {
+            func: AbiStr::EMPTY,
+            args: AbiU32Span {
+                ptr: two_args.as_ptr(),
+                len: 2,
+            },
+            mta: AbiOpaqueSpan::EMPTY,
+            has_forwarded_mta: 0,
+            str_intrinsic: IrStrIntrinsic::None,
+            _pad: [0; 6],
+            method_id: u32::MAX,
+            token_ptr: core::ptr::null(),
+            linear_offset: 0,
+            direct_reader: empty_reader,
+        },
+        // site 1: 1-arg call -> ineligible
+        IrCallSite {
+            func: AbiStr::EMPTY,
+            args: AbiU32Span {
+                ptr: one_arg.as_ptr(),
+                len: 1,
+            },
+            mta: AbiOpaqueSpan::EMPTY,
+            has_forwarded_mta: 0,
+            str_intrinsic: IrStrIntrinsic::None,
+            _pad: [0; 6],
+            method_id: u32::MAX,
+            token_ptr: core::ptr::null(),
+            linear_offset: 0,
+            direct_reader: empty_reader,
+        },
+        // site 2: 3-arg call -> ineligible
+        IrCallSite {
+            func: AbiStr::EMPTY,
+            args: AbiU32Span {
+                ptr: three_args.as_ptr(),
+                len: 3,
+            },
+            mta: AbiOpaqueSpan::EMPTY,
+            has_forwarded_mta: 0,
+            str_intrinsic: IrStrIntrinsic::None,
+            _pad: [0; 6],
+            method_id: u32::MAX,
+            token_ptr: core::ptr::null(),
+            linear_offset: 0,
+            direct_reader: empty_reader,
+        },
+        // site 3: 2-arg call with str_intrinsic -> ineligible
+        IrCallSite {
+            func: AbiStr::EMPTY,
+            args: AbiU32Span {
+                ptr: two_args.as_ptr(),
+                len: 2,
+            },
+            mta: AbiOpaqueSpan::EMPTY,
+            has_forwarded_mta: 0,
+            str_intrinsic: IrStrIntrinsic::CharAt,
+            _pad: [0; 6],
+            method_id: u32::MAX,
+            token_ptr: core::ptr::null(),
+            linear_offset: 0,
+            direct_reader: empty_reader,
+        },
+    ];
+    let insns = [
+        IrInsn::Call { dst: 2, site: 0 },
+        IrInsn::Call { dst: 2, site: 1 },
+        IrInsn::Call { dst: 2, site: 2 },
+        IrInsn::Call { dst: 2, site: 3 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 4,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let types = [IrType::I32, IrType::I32, IrType::Void];
+    let mut ir = make_ir(&blocks, &insns, &types, 3, 2);
+    ir.call_sites_ptr = sites.as_ptr();
+    ir.call_sites_len = sites.len();
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    assert_eq!(prog.call_appends.len(), 4);
+    assert_eq!((prog.call_appends[0].recv, prog.call_appends[0].val), (0, 1));
+    assert_eq!(prog.call_appends[0].mono.load(Ordering::Relaxed), 0);
+    assert!(prog.call_appends[0].ready_ptr.load(Ordering::Relaxed).is_null());
+    for i in 1..4 {
+        assert_eq!(prog.call_appends[i].recv, CALL_APPEND_INELIGIBLE);
+        assert_eq!(prog.call_appends[i].mono.load(Ordering::Relaxed), 0);
+    }
+}
+

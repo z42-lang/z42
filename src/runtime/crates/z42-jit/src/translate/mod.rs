@@ -95,6 +95,7 @@ pub(crate) fn translate_function(
     helper_ids: &HelperIds,
     layout: &VmLayout,
     vcall_leaf_pics: &mut Vec<crate::compiler::VCallLeafPicBox>,
+    append_ics: &mut Vec<Box<crate::compiler::JitAppendIc>>,
     func: &IrFunction,
     func_id: FuncId,
     entry_mode: EntryMode,
@@ -390,6 +391,7 @@ pub(crate) fn translate_function(
     let hr_str_concat = imp_if!(F_STR_CONCAT, helper_ids.str_concat);
     let hr_to_str = imp_if!(F_TO_STR, helper_ids.to_str);
     let hr_call = imp_if!(F_CALL, helper_ids.call);
+    let hr_call_append = imp_if!(F_CALL, helper_ids.call_append);
     let hr_call_mta = imp_if!(F_CALL, helper_ids.call_mta);
     let hr_builtin = imp_if!(F_BUILTIN, helper_ids.builtin);
     let hr_capture_direct_suspend = imp_if!(
@@ -665,7 +667,9 @@ pub(crate) fn translate_function(
             hr_str_concat,
             hr_to_str,
             hr_call,
+            hr_call_append,
             hr_call_mta,
+            append_ics,
             hr_builtin,
             hr_capture_direct_suspend,
             hr_native_module,

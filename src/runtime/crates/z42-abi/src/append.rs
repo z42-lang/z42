@@ -15,8 +15,7 @@ use crate::layout::VmLayout;
 use crate::types::{value_tag, AbiValue};
 
 /// Sentinel value for [`GuardedAppend::fast_mono`] (unused `tid == u32::MAX`).
-#[cfg(target_pointer_width = "64")]
-const MONO_EMPTY: u64 = u64::MAX;
+pub const MONO_EMPTY: u64 = u64::MAX;
 
 /// A guarded primitive array store followed by a counter increment.
 ///
@@ -56,6 +55,20 @@ impl GuardedAppend {
             write,
             #[cfg(target_pointer_width = "64")]
             fast_mono: AtomicU64::new(MONO_EMPTY),
+        }
+    }
+
+    /// Read the cached packed `(tid << 32 | count_off << 20 | limit_off << 10 | arr_off)` word,
+    /// or [`MONO_EMPTY`] when unpopulated or on 32-bit hosts.
+    #[inline]
+    pub fn fast_mono_word(&self) -> u64 {
+        #[cfg(target_pointer_width = "64")]
+        {
+            self.fast_mono.load(Ordering::Relaxed)
+        }
+        #[cfg(not(target_pointer_width = "64"))]
+        {
+            MONO_EMPTY
         }
     }
 
@@ -166,20 +179,94 @@ impl GuardedAppend {
         regs: &[AbiValue],
         args: &[u32],
     ) -> bool {
+        let &[receiver, source] = args else {
+            return false;
+        };
+        let (Some(&obj), Some(&item)) = (regs.get(receiver as usize), regs.get(source as usize))
+        else {
+            return false;
+        };
+        unsafe { self.try_append_values(layout, obj, item) }
+    }
+
+    /// Execute the monomorphic primitive-array append fast path directly from a
+    /// pre-cached 64-bit `mono` word (returned by [`Self::fast_mono_word`]).
+    ///
+    /// Returns `false` without mutating state on any type/receiver/bounds/capacity
+    /// miss so the caller can fall back to the full path.
+    ///
+    /// # Safety
+    /// - `layout` must be the validated [`VmLayout`] of the active VM.
+    /// - `mono` must be `0` or a word produced by [`Self::fast_mono_word`] for the same VM.
+    /// - `obj` and `item` must be rooted in the active frame.
+    #[inline(always)]
+    pub unsafe fn try_append_mono(
+        layout: &VmLayout,
+        mono: u64,
+        obj: AbiValue,
+        item: AbiValue,
+    ) -> bool {
         #[cfg(not(target_pointer_width = "64"))]
         {
-            let _ = (layout, regs, args);
+            let _ = (layout, mono, obj, item);
             false
         }
         #[cfg(target_pointer_width = "64")]
         {
-            let &[receiver, source] = args else {
+            let item_tag = item.tag;
+            if item_tag == value_tag::REF || obj.tag != value_tag::OBJECT || mono == 0 {
                 return false;
+            }
+            let hdr = (obj.payload & layout.obj_handle_addr_mask) as *const u8;
+            let td = unsafe {
+                *(hdr
+                    .offset(layout.obj_type_desc_offset as isize)
+                    .cast::<*const u8>())
             };
-            let (Some(obj), Some(item)) = (regs.get(receiver as usize), regs.get(source as usize))
-            else {
+            let tid = unsafe {
+                *(td.offset(layout.obj_type_id_offset as isize).cast::<u32>())
+            };
+            if (mono >> 32) as u32 != tid {
                 return false;
-            };
+            }
+            let fields = unsafe { hdr.offset(layout.obj_fields_offset as isize) };
+            let count_off = ((mono >> 20) & 0xFFF) as usize;
+            let limit_off = ((mono >> 10) & 0x3FF) as usize;
+            let arr_off = (mono & 0x3FF) as usize;
+            unsafe {
+                append_at_offsets(
+                    layout,
+                    fields,
+                    count_off,
+                    limit_off,
+                    arr_off,
+                    item_tag,
+                    item.payload,
+                )
+            }
+        }
+    }
+
+    /// Execute the guarded primitive-array append directly on pre-fetched `(obj, item)` values.
+    ///
+    /// # Safety
+    /// - `layout` must be the validated [`VmLayout`] of the active VM.
+    /// - `obj` and `item` must be rooted in the active frame (no safepoints or allocations
+    ///   occur inside this helper).
+    #[inline]
+    pub unsafe fn try_append_values(
+        &self,
+        layout: &VmLayout,
+        obj: AbiValue,
+        item: AbiValue,
+    ) -> bool {
+        #[cfg(not(target_pointer_width = "64"))]
+        {
+            let _ = (layout, obj, item);
+            false
+        }
+        #[cfg(target_pointer_width = "64")]
+        {
             let item_tag = item.tag;
             // REF needs copy-in and possibly writeback in a real frame.
             if item_tag == value_tag::REF || obj.tag != value_tag::OBJECT {
@@ -193,7 +280,7 @@ impl GuardedAppend {
             let fields = unsafe { hdr.offset(layout.obj_fields_offset as isize) };
 
             let mono = self.fast_mono.load(Ordering::Relaxed);
-            if (mono >> 32) as u32 == tid {
+            if mono != 0 && (mono >> 32) as u32 == tid {
                 let count_off = ((mono >> 20) & 0xFFF) as usize;
                 let limit_off = ((mono >> 10) & 0x3FF) as usize;
                 let arr_off = (mono & 0x3FF) as usize;
@@ -319,9 +406,7 @@ unsafe fn append_at_offsets(
         return false;
     }
     let arr_raw = unsafe { (&*fields.add(arr_off).cast::<AtomicU64>()).load(Ordering::Acquire) };
-    let arr_rk = (arr_raw & layout.ref_word_kind_mask) as usize;
-    let arr_tag = unsafe { *layout.kind_to_value_tag_ptr.add(arr_rk) };
-    if arr_tag != value_tag::ARRAY {
+    if (arr_raw & layout.ref_word_kind_mask) != layout.ref_word_rk_array {
         return false;
     }
     let arr_handle = arr_raw & !layout.ref_word_kind_mask;

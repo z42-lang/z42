@@ -12,8 +12,9 @@
 //! `(block_idx, instr_idx)` recorded in `locs` without replaying completed writes.
 
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicU8, Ordering};
 
+use z42_abi::append::GuardedAppend;
 use z42_abi::ir::{
     IrAuxSite, IrBlock, IrFunction, IrInsn, IrStrIntrinsic, IrTerm, IrType, IR_METHOD_FLAG_SRET,
 };
@@ -222,6 +223,16 @@ pub(crate) enum BcOp {
         yes_pc: u16,
         no_pc: u16,
     },
+    /// Fused rotated-loop step: `idx = idx + step; if cmp(idx, bound) { yes_pc } else { no_pc }`
+    /// with dead bool `dst` and `u16` PCs.
+    AddImmCmpJumpI64 {
+        op_flags: u8,
+        idx: u16,
+        step: i16,
+        bound: u16,
+        yes_pc: u16,
+        no_pc: u16,
+    },
     ConstI64 {
         dst: u16,
         val: i64,
@@ -427,6 +438,48 @@ impl VCallLeafPic {
     }
 }
 
+pub(crate) const CALL_APPEND_INELIGIBLE: u16 = u16::MAX;
+
+/// Per-call-site single-cache-line inline fast-path cache for 2-arg `GuardedAppend` calls
+/// (e.g. `List<T>.Add`). `mono` stays `0` until pure-interpreter `exec_call_bc` proves
+/// non-null barrier pointers + a monomorphic `GuardedAppend` hit, eliminating `PreparedPlan`,
+/// `IrFunction`, and `Box<GuardedAppend>` pointer chasing inside `BcOp::Call`.
+pub(crate) struct CallAppendSlot {
+    pub(crate) mono: AtomicU64,
+    pub(crate) ready_ptr: AtomicPtr<AtomicU32>,
+    pub(crate) epoch_ptr: AtomicPtr<AtomicU32>,
+    pub(crate) amb_ptr: AtomicPtr<AtomicBool>,
+    pub(crate) recv: u16,
+    pub(crate) val: u16,
+}
+
+#[inline(never)]
+unsafe fn try_call_append_fast(
+    layout: &z42_abi::layout::VmLayout,
+    af: &CallAppendSlot,
+    mono: u64,
+    regs: *mut AbiValue,
+    dst: u16,
+) -> bool {
+    let ready = unsafe { (*af.ready_ptr.load(Ordering::Relaxed)).load(Ordering::Relaxed) };
+    let epoch = unsafe { (*af.epoch_ptr.load(Ordering::Relaxed)).load(Ordering::Relaxed) };
+    if ready == 0
+        || ready != epoch
+        || unsafe { (*af.amb_ptr.load(Ordering::Relaxed)).load(Ordering::Relaxed) }
+    {
+        return false;
+    }
+    let obj = unsafe { *regs.add(usize::from(af.recv)) };
+    let item = unsafe { *regs.add(usize::from(af.val)) };
+    if unsafe { GuardedAppend::try_append_mono(layout, mono, obj, item) } {
+        unsafe {
+            fast_mem::write_reg_raw(regs, dst, value_tag::NULL, 0);
+        }
+        return true;
+    }
+    false
+}
+
 /// Whole-function predecoded flat bytecode plan.
 pub(crate) struct Program {
     /// Strictly monotonic mapping `block_idx -> start_pc` into `code`.
@@ -439,6 +492,8 @@ pub(crate) struct Program {
     pub(crate) call_plans: Box<[AtomicPtr<PreparedPlan>]>,
     /// Per-`IrVCallSite` 4-slot 64-bit lock-free `ScalarIntLeaf` PIC (empty when no `VCall`s).
     pub(crate) vcall_leaf_pics: Box<[VCallLeafPic]>,
+    /// Per-call-site inline `GuardedAppend` slot (parallel to `call_plans`).
+    pub(crate) call_appends: Box<[CallAppendSlot]>,
     /// Minimum register file length guaranteed to cover every operand in `code`.
     pub(crate) min_regs: u16,
 }
@@ -866,6 +921,69 @@ impl Program {
                     }
                     _ => false,
                 };
+            let add_cmp_candidate = if has_cmp_tail && b_len >= 2 {
+                match *tail {
+                    Some(SuperInsn::CmpBr {
+                        a,
+                        b,
+                        dst,
+                        typed: true,
+                        ..
+                    }) if !analysis.pinned[dst as usize]
+                        && analysis.uses[dst as usize] == 1
+                        && a != b
+                        && is_int_reg(types, a)
+                        && is_int_reg(types, b)
+                        && !reg_is_u64(types, a)
+                        && !reg_is_u64(types, b) =>
+                    {
+                        match body[b_len - 2] {
+                            IrInsn::Add {
+                                dst: ad,
+                                a: aa,
+                                b: ab,
+                            } if is_int_reg(types, ad)
+                                && is_int_reg(types, aa)
+                                && is_int_reg(types, ab)
+                                && (ad == a || ad == b) =>
+                            {
+                                let step_reg = if ad == aa && ad != ab {
+                                    Some(ab)
+                                } else if ad == ab && ad != aa {
+                                    Some(aa)
+                                } else {
+                                    None
+                                };
+                                step_reg
+                                    .filter(|&sr| {
+                                        sr != a && sr != b && !reg_is_u64(types, sr)
+                                    })
+                                    .map(|sr| (ad, sr, false))
+                            }
+                            IrInsn::Sub {
+                                dst: sd,
+                                a: sa,
+                                b: sb,
+                            } if is_int_reg(types, sd)
+                                && is_int_reg(types, sa)
+                                && is_int_reg(types, sb)
+                                && sd == sa
+                                && sd != sb
+                                && (sd == a || sd == b)
+                                && sb != a
+                                && sb != b
+                                && !reg_is_u64(types, sb) =>
+                            {
+                                Some((sd, sb, true))
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
             let has_backedge_br = matches!(
                 blk.terminator,
                 IrTerm::Br { target } if (target as usize) <= b_idx
@@ -879,7 +997,9 @@ impl Program {
                         if is_int_reg(types, a) && is_int_reg(types, b)
                 );
 
-            let body_end = if has_cmp_tail || has_arith_backedge_tail {
+            let body_end = if add_cmp_candidate.is_some() {
+                b_len - 2
+            } else if has_cmp_tail || has_arith_backedge_tail {
                 b_len - 1
             } else {
                 b_len
@@ -953,7 +1073,60 @@ impl Program {
                     | (if t_blk <= b_idx { CMP_YES_BACKEDGE } else { 0 })
                     | (if f_blk <= b_idx { CMP_NO_BACKEDGE } else { 0 });
 
-                if !typed {
+                let mut fused_add_cmp = false;
+                if let Some((idx_reg, step_reg, is_sub)) = add_cmp_candidate {
+                    let step_imm = block_consts[step_reg as usize].and_then(|v| {
+                        let signed = if is_sub { v.checked_neg()? } else { v };
+                        i16::try_from(signed).ok()
+                    });
+                    if let Some(step) = step_imm {
+                        mark_absorbed!(step_reg);
+                        let (eff_op, bound) = if idx_reg == a {
+                            (op, b)
+                        } else {
+                            (flip_cmp_op(op), a)
+                        };
+                        block_consts[idx_reg as usize] = None;
+                        elidable_slot[idx_reg as usize] = None;
+                        push_op!(
+                            BcOp::AddImmCmpJumpI64 {
+                                op_flags: encode_cmp_op(eff_op) | base_flags,
+                                idx: idx_reg as u16,
+                                step,
+                                bound: bound as u16,
+                                yes_pc: t_blk as u16,
+                                no_pc: f_blk as u16,
+                            },
+                            (b_u16, (b_len - 2) as u16)
+                        );
+                        u16_pc_targets.push((t_blk, f_blk));
+                        fused_add_cmp = true;
+                    } else {
+                        let ii = b_len - 2;
+                        let insn = &body[ii];
+                        let (body_op, absorbed) = lower_body_insn(
+                            insn,
+                            types,
+                            strs,
+                            &block_consts,
+                            b_u16,
+                            ii as u16,
+                            (b_start + ii) as u32,
+                        );
+                        if let Some(abs_reg) = absorbed {
+                            mark_absorbed!(abs_reg);
+                        }
+                        if let Some(w) = insn.written_reg() {
+                            block_consts[w as usize] = None;
+                            elidable_slot[w as usize] = None;
+                        }
+                        push_op!(body_op, (b_u16, ii as u16));
+                    }
+                }
+
+                if fused_add_cmp {
+                    // Already emitted fused `AddImmCmpJumpI64`.
+                } else if !typed {
                     debug_assert!(dst_dead);
                     push_op!(
                         BcOp::CmpJumpAny {
@@ -1226,7 +1399,8 @@ impl Program {
                     *yes_pc = starts[*yes_pc as usize];
                     *no_pc = starts[*no_pc as usize];
                 }
-                BcOp::CmpSetJumpI64 { yes_pc, no_pc, .. } => {
+                BcOp::CmpSetJumpI64 { yes_pc, no_pc, .. }
+                | BcOp::AddImmCmpJumpI64 { yes_pc, no_pc, .. } => {
                     *yes_pc = starts[*yes_pc as usize] as u16;
                     *no_pc = starts[*no_pc as usize] as u16;
                 }
@@ -1234,7 +1408,8 @@ impl Program {
             }
         }
 
-        let call_plans: Box<[AtomicPtr<PreparedPlan>]> = (0..unsafe { ir.call_sites() }.len())
+        let call_sites = unsafe { ir.call_sites() };
+        let call_plans: Box<[AtomicPtr<PreparedPlan>]> = (0..call_sites.len())
             .map(|_| AtomicPtr::new(core::ptr::null_mut()))
             .collect::<Vec<_>>()
             .into_boxed_slice();
@@ -1264,6 +1439,42 @@ impl Program {
                 VCallLeafPic::new(arg)
             })
             .collect();
+        let call_appends: Box<[CallAppendSlot]> = call_sites
+            .iter()
+            .map(|cs| {
+                let (recv, val) = if cs.has_forwarded_mta == 0
+                    && cs.mta.len == 0
+                    && cs.str_intrinsic == IrStrIntrinsic::None
+                    && cs.direct_reader.entry.is_null()
+                    && cs.args.len == 2
+                    && !cs.args.ptr.is_null()
+                {
+                    let args = unsafe { cs.args.as_slice() };
+                    let r0 = args[0];
+                    let r1 = args[1];
+                    if r0 < ir.max_reg
+                        && r1 < ir.max_reg
+                        && r0 < u32::from(CALL_APPEND_INELIGIBLE)
+                        && r1 < u32::from(CALL_APPEND_INELIGIBLE)
+                    {
+                        (r0 as u16, r1 as u16)
+                    } else {
+                        (CALL_APPEND_INELIGIBLE, CALL_APPEND_INELIGIBLE)
+                    }
+                } else {
+                    (CALL_APPEND_INELIGIBLE, CALL_APPEND_INELIGIBLE)
+                };
+                CallAppendSlot {
+                    mono: AtomicU64::new(0),
+                    ready_ptr: AtomicPtr::new(core::ptr::null_mut()),
+                    epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
+                    amb_ptr: AtomicPtr::new(core::ptr::null_mut()),
+                    recv,
+                    val,
+                }
+            })
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
 
         Some(Box::new(Self {
             starts: starts.into_boxed_slice(),
@@ -1271,6 +1482,7 @@ impl Program {
             locs: locs.into_boxed_slice(),
             call_plans,
             vcall_leaf_pics,
+            call_appends,
             min_regs: ir.max_reg as u16,
         }))
     }
@@ -2145,6 +2357,40 @@ impl Program {
                         u32::from(no_pc),
                     ));
                 }
+                BcOp::AddImmCmpJumpI64 {
+                    op_flags,
+                    idx,
+                    step,
+                    bound,
+                    yes_pc,
+                    no_pc,
+                } => {
+                    if unsafe { both_i64(regs, idx, bound) } {
+                        let next = (unsafe { reg_payload(regs, idx) } as i64)
+                            .wrapping_add(i64::from(step));
+                        unsafe { write_reg_i64(regs, idx, next) };
+                        let c = eval_cmp_i64(
+                            decode_cmp_op(op_flags),
+                            next,
+                            unsafe { reg_payload(regs, bound) } as i64,
+                            (op_flags & CMP_UNSIGNED) != 0,
+                        );
+                        let (target_pc, is_back) = if c {
+                            (u32::from(yes_pc), (op_flags & CMP_YES_BACKEDGE) != 0)
+                        } else {
+                            (u32::from(no_pc), (op_flags & CMP_NO_BACKEDGE) != 0)
+                        };
+                        if is_back {
+                            on_backedge!(target_pc);
+                        }
+                        pc = unsafe { code_base.add(target_pc as usize) };
+                        continue;
+                    }
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.exec_add_imm_cmp_branch_cold(
+                        &env, pc_idx, op_flags, idx, step, bound, yes_pc, no_pc,
+                    ));
+                }
 
                 BcOp::ConstI64 { dst, val } => {
                     unsafe { write_reg_i64(regs, dst, val) };
@@ -2563,6 +2809,22 @@ impl Program {
                     block,
                     ii,
                 } => {
+                    if let Some(af) = self.call_appends.get(usize::from(site)) {
+                        let mono = af.mono.load(Ordering::Acquire);
+                        if mono != 0
+                            && !env.has_opt_engine
+                            && unsafe { try_call_append_fast(layout, af, mono, regs, dst) }
+                        {
+                            sp_rem -= 1;
+                            if sp_rem == 0 {
+                                (sp_rem, sp_init) = unpack_sp(unsafe {
+                                    refill_or_poll_safepoint(&env, sp_init)
+                                });
+                            }
+                            pc = unsafe { pc.add(1) };
+                            continue;
+                        }
+                    }
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
                     let (next_idx, packed_sp) = unsafe {
                         self.exec_call_bc(&env, pack_sp(sp_rem, sp_init), pc_idx, dst, site, block, ii)
@@ -2792,6 +3054,42 @@ impl Program {
                         }
                         if let Some(append_site) = target_plan.append.as_deref() {
                             if unsafe { append_site.try_append(layout, regs_slice, args_slice) } {
+                                if let Some(af) = self.call_appends.get(usize::from(site)) {
+                                    if af.recv != CALL_APPEND_INELIGIBLE
+                                        && af.mono.load(Ordering::Relaxed) == 0
+                                    {
+                                        let mono = append_site.fast_mono_word();
+                                        let target_ir = unsafe { &*target_plan.ir };
+                                        if mono != 0
+                                            && !target_ir.call_init_ready_ptr.is_null()
+                                            && !target_ir.barrier_epoch_ptr.is_null()
+                                            && !target_ir.symbol_ambiguity_ptr.is_null()
+                                        {
+                                            af.ready_ptr.store(
+                                                target_ir
+                                                    .call_init_ready_ptr
+                                                    .cast::<AtomicU32>()
+                                                    .cast_mut(),
+                                                Ordering::Relaxed,
+                                            );
+                                            af.epoch_ptr.store(
+                                                target_ir
+                                                    .barrier_epoch_ptr
+                                                    .cast::<AtomicU32>()
+                                                    .cast_mut(),
+                                                Ordering::Relaxed,
+                                            );
+                                            af.amb_ptr.store(
+                                                target_ir
+                                                    .symbol_ambiguity_ptr
+                                                    .cast::<AtomicBool>()
+                                                    .cast_mut(),
+                                                Ordering::Relaxed,
+                                            );
+                                            af.mono.store(mono, Ordering::Release);
+                                        }
+                                    }
+                                }
                                 unsafe {
                                     fast_mem::write_reg_raw(
                                         frame.native.regs.ptr,
@@ -3518,6 +3816,60 @@ impl Program {
             unsafe { env.engine.services.check_safepoint(env.thread) };
         }
         target_pc
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[cold]
+    #[inline(never)]
+    unsafe fn exec_add_imm_cmp_branch_cold(
+        &self,
+        env: &ExecEnv<'_>,
+        pc_idx: usize,
+        op_flags: u8,
+        idx: u16,
+        step: i16,
+        bound: u16,
+        yes_pc: u16,
+        no_pc: u16,
+    ) -> usize {
+        let (block_u16, ii_u16) = self.locs[pc_idx];
+        let block_idx = usize::from(block_u16);
+        let ii = usize::from(ii_u16);
+        let frame = unsafe { &mut *env.frame };
+        let va = unsafe { *frame.native.regs.ptr.add(usize::from(idx)) };
+        let vb = AbiValue::from_i64(i64::from(step));
+        let res = match add_numeric(va, vb, false) {
+            Ok(v) => v,
+            Err(e) => {
+                let sr = unsafe {
+                    raise_scalar_error(
+                        env.engine,
+                        env.thread,
+                        env.module,
+                        env.plan.func,
+                        block_idx,
+                        ii,
+                        e,
+                        false,
+                    )
+                };
+                return unsafe { self.finish_non_continue(env, block_idx, pc_idx, sr) };
+            }
+        };
+        frame.set(u32::from(idx), res);
+        let vbound = unsafe { *frame.native.regs.ptr.add(usize::from(bound)) };
+        unsafe {
+            self.exec_cmp_branch_cold(
+                env,
+                pc_idx,
+                op_flags,
+                u32::MAX,
+                res,
+                vbound,
+                u32::from(yes_pc),
+                u32::from(no_pc),
+            )
+        }
     }
 
     #[cold]

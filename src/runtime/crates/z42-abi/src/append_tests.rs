@@ -174,6 +174,7 @@ fn guarded_append_try_append_populates_mono_cache_and_handles_growth_and_poly() 
     layout.arr_mode_i64 = 2;
     layout.arr_mode_f64 = 3;
     layout.arr_mode_chars = 4;
+    layout.ref_word_rk_array = 1;
 
     let pack_ic = |tid: u32, off: usize, kind: u8| -> u64 {
         ((tid as u64) << 32) | ((off as u64) << 16) | (kind as u64)
@@ -266,5 +267,20 @@ fn guarded_append_try_append_populates_mono_cache_and_handles_growth_and_poly() 
     assert!(unsafe { append.try_append(&layout, &regs4, &[0, 1]) });
     assert_eq!(list.count, 3);
     assert_eq!(arr.data[2], 400);
-    assert_eq!((append.fast_mono.load(Ordering::Relaxed) >> 32) as u32, 77);
+    let mono77 = append.fast_mono_word();
+    assert_eq!((mono77 >> 32) as u32, 77);
+
+    // Direct monomorphic helper: zero mono rejects, mismatched tid rejects, matching tid appends.
+    assert!(!unsafe { GuardedAppend::try_append_mono(&layout, 0, obj_val, AbiValue::from_i64(500)) });
+    list.td = &raw const td1;
+    assert!(!unsafe {
+        GuardedAppend::try_append_mono(&layout, mono77, obj_val, AbiValue::from_i64(500))
+    });
+    assert_eq!(list.count, 3);
+    list.td = &raw const td2;
+    assert!(unsafe {
+        GuardedAppend::try_append_mono(&layout, mono77, obj_val, AbiValue::from_i64(500))
+    });
+    assert_eq!(list.count, 4);
+    assert_eq!(arr.data[3], 500);
 }

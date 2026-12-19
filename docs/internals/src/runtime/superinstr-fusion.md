@@ -22,7 +22,7 @@
   `exec/fast_mem.rs` 以两条对齐 `u64` 存储写入 `(tag_word, payload)`，用单分支按位或校验双 `I64` 标签。
 - **死比较写回消除与立即数折叠**：若块尾 `Cmp + BrCond` 的布尔结果寄存器未被 `LoadLocalAddr` / 异常槽钉住且在全函数仅有终结子这一处读取，直接生成不写回布尔寄存器的 `CmpJumpI64` 或 `CmpImmJumpI64`；若该布尔寄存器在后继块仍被读取，则生成保留写回的 `CmpSetJumpI64`。
 - **块内单用常量吸收与算术特化**：对块内单定义、单使用且不跨越调用点的整型常量，将其直接折叠进唯一消费指令（`AddImm`、`SubImm`、`AddImmBackedge`、`SubImmBackedge`、`CmpImmJumpI64`、`BitAndImm` 与有符号正 2 次幂整除 `DivPow2I64`），省去常量物化指令。`DivPow2I64` 仅对非 `U64` 有符号正 2 次幂除数启用，通过符号偏置算术右移保持对负被除数（含 `i64::MIN`）向零截断的精确语义。
-- **直落跳转消除与回边融合**：非空基本块无条件前向跳转到紧邻下一块时省略跳转槽，顺序 `pc.add(1)` 直接落入下一块；块尾整型加减与回边无条件跳转融合为 `AddImmBackedge` / `SubImmBackedge` / `AddBackedge`。
+- **直落跳转消除与回边融合**：非空基本块无条件前向跳转到紧邻下一块时省略跳转槽，顺序 `pc.add(1)` 直接落入下一块；块尾整型加减与回边无条件跳转融合为 `AddImmBackedge` / `SubImmBackedge` / `AddBackedge`；底测旋转循环尾部的「原地常量步进 + 死布尔整型比较 + 条件跳转」融合为单条 16 字节 `AddImmCmpJumpI64`（支持块内常量与入口支配常量）。
 - **内联内存与零建帧调用快路径**：按静态 `IrType` 生成特化的 `ArrayGet{I32,I64,F64,Ref}`、`ArraySetI32`、`ArrayLen`、`FieldGet`（预判 `"Length"` / `"Count"`）、`FieldSet` 与 `StaticGet`，直接基于 `VmLayout` 写入目标寄存器槽；`Call` / `VCall` 外提为非内联辅助函数以隔离主循环寄存器压力，并在无建帧快路径（`ScalarReturn`、`GuardedAppend`、字符串内建、单态字段读取器）命中时免除原子安全点冲刷。`Program` 同时按 `IrVCallSite` 持有单缓存行 4 槽 64 位无锁 `VCallLeafPic`（复用 `ScalarIntLeaf::pack_pic_word` / `decode_pic_word` 并预校验实参槽），稳态 0/1 参纯整型虚调用叶直接在 `BcOp::VCall` 内命中并本地扣减安全点，跳过 `exec_vcall_bc`、`VCallIc` 扫描与 `plan_by_fn_id`。
 - **寄存器批量安全点与精确回退**：主循环在寄存器中按最多 64 次回边/无建帧调用批量扣减安全点计数（当 `Z42_SAFEPOINT_THROTTLE=1` 时批大小自动降为 1，保持逐次轮询），向外冲刷时绝不覆盖 Core 写入的 `<= 1` 外部抢占戳记。任何类型失配、IC 未命中、写屏障触发、除零或复杂指令均通过与 `code` 平行的冷表 `locs` 定位原始 `(block_idx, instr_idx)` 回退到权威 `IrFunction` 执行，已完成写入绝不重放。
 
@@ -54,8 +54,8 @@ Function::reg_file_len()  ← 权威计数（纯函数，不读 self.max_reg）
 
 `z42_abi::append::GuardedAppend` 在共享 `no_std` 层按 IR 数据流识别两参数方法：入口读取同一对象的计数和容量并比较相等后分支，仅融合不相等时的完整返回块（读取数组、按原计数写入参数、将原计数加一写回、返回 void）。匹配只看数据流，不依赖类名或字段名。64 位宿主上，`GuardedAppend` 内置单字原子单态缓存 `fast_mono`，首次经四处 `FieldIc` 校验通过后将 `(tid, count_off, limit_off, arr_off)` 打包缓存，稳态追加只需一次原子读取即可跳过四次 IC 扫描；多态接收者未命中时无缝回落到完整 IC 扫描。
 
-- **解释器侧**：`z42-interp` 在准备函数时复用 `GuardedAppend::from_ir`，直接调用先完成目标解析、调用屏障和分层编译判断；命中融合路径时原地执行并保留调用方 GC 根与本地安全点计数。
-- **JIT 侧**：`z42-jit` 在编译入口函数时于 `FnEntry` 记录 `guarded_append`，`jit_call` 的 `call_compiled` 在完成调用屏障后直接尝试 `GuardedAppend::try_append`，命中时写 `Null` 并立即返回，省去 `set_top_frame_pc`、`JitFrame` 建帧、栈帧登记与 `hr_array_set` 跨边界调用；随后仍由调用点后的原生安全点检查维持 GC 协作。
+- **解释器侧**：`z42-interp` 在准备函数时复用 `GuardedAppend::from_ir`，并在扁平 `Program` 上维护与调用点平行的单缓存行 `CallAppendSlot` 旁表（预校验 2 参 `(recv, val)` 寄存器号，不新增 `BcOp` 变体）。纯解释模式首次命中 `GuardedAppend` 并通过非空调用屏障后，按 `Release` 语义将打包后的 64 位单态 `mono` 字与三处屏障指针（`ready_ptr`/`epoch_ptr`/`amb_ptr`）扁平发布到 `CallAppendSlot`；后续 `BcOp::Call` 在主循环内仅作一次 `mono != 0` 原子检查，命中时调用紧凑的 `#[inline(never)] try_call_append_fast` 内联校验屏障并执行 `GuardedAppend::try_append_mono`（跳过 `PreparedPlan`/`IrFunction`/`Box<GuardedAppend>` 多级解引用与 `exec_call_bc` 派发，同时隔离主循环寄存器压力），原地写入并维持本地批量安全点计数；混合模式（存在优化引擎）与未命中时回落 `exec_call_bc`。
+- **JIT 侧**：`z42-jit` 在编译入口函数时于 `FnEntry` 记录 `guarded_append`，同时为符合条件的两参数无方法类型实参直接调用点分配常驻 `JitAppendIc`（记录 `mono`、`ready_ptr`、`epoch_ptr`）并生成内联 Cranelift IR。首次稳态命中经冷路径 `jit_call_append` 完成调用屏障并调用 `GuardedAppend::try_append` 后，按 `Release` 语义发布 `JitAppendIc`；后续同态追加直接在调用方原生代码中完成对象 `tid`、屏障代次、`count < limit`、数组句柄代次、元素模式与边界校验、原地元素写入及 `count += 1`，完全省去 `jit_call` 跨边界调用与 `JitFrame` 建帧；扩容、多态接收者或非紧凑基本类型数组均回落到冷路径 `jit_call_append`。
 
 调试、方法类型实参、引用参数、异常表、方法标志、关闭融合或关闭类型融合都会禁用该路径。计数与边界、字段 IC、读写计数同槽和紧凑基本类型数组检查全部在首次写入前完成；任一检查失败均从入口执行原 IR 或原编译体，由原路径负责扩容、引用写屏障与越界异常。回归用例见 `src/tests/basic/guarded_append.z42`，基准场景见 `src/benches/scenarios/40_guarded_append.z42`。
 
