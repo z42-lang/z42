@@ -44,6 +44,9 @@ internal static class Monitor {
     [Native("__monitor_can_suspend")]
     internal static extern bool CanSuspend();
 
+    [Native("__monitor_is_pinned_task")]
+    internal static extern bool IsPinnedTask();
+
     [Native("__monitor_try_enter_or_park")]
     internal static extern bool TryEnterOrPark(object monitor);
 

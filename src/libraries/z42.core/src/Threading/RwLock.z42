@@ -2,8 +2,9 @@ namespace Std.Threading;
 
 /// 多读单写的自适应读写锁（锁包着数据的回调形态）：读者无锁快路径并发、写者独占、写者优先。
 ///
-/// 无写者活跃或排队时，并发读者通过单次 64 位原子 CAS 进出，不争用底层 `Monitor`；
-/// 有写者排队或持锁时自动转入自适应等待（异步任务挂起任务、普通线程停放线程），避免读多写少饿死写者。
+/// 无写者活跃或排队时，并发读者进出各用一次 64 位原子加法，不争用底层 `Monitor`；
+/// 写者持锁时所有读者等待。写者排队时，普通线程和可挂起任务让写者先行；
+/// 不能挂起的任务可在没有写者持锁时先读，避免占满写者恢复所需的工作线程。
 /// 不可重入：`Write` 内重入 `Write` 或 `Read` 抛 `LockRecursionException`；不要在同一个 `RwLock` 上嵌套获取。
 public class RwLock<T> {
     private const long _readersMask = 0x7FFFFFFFL;
@@ -53,7 +54,6 @@ public class RwLock<T> {
         if (!Monitor.TryEnterOrPark(this._mon)) {
             Monitor.EnterAsyncShielded(this._mon);
         }
-        long rem = 0L;
         bool addedWriter = false;
         try {
             Interlocked.HandleFetchAdd(this._state, _writerUnit);
@@ -63,14 +63,8 @@ public class RwLock<T> {
             }
             this._value = body(this._value);
         } finally {
-            if (addedWriter) {
-                rem = Interlocked.HandleFetchAdd(this._state, -_writerUnit) - _writerUnit;
-            }
-            if ((rem & ~_readersMask) != 0L) {
-                Monitor.ExitOne(this._mon);
-            } else {
-                Monitor.Exit(this._mon);
-            }
+            if (addedWriter) { Interlocked.HandleFetchAdd(this._state, -_writerUnit); }
+            Monitor.Exit(this._mon);
         }
     }
 
@@ -81,7 +75,6 @@ public class RwLock<T> {
         if (!Monitor.TryEnterOrPark(this._mon)) {
             Monitor.EnterAsyncShielded(this._mon);
         }
-        long rem = 0L;
         bool addedWriter = false;
         try {
             Interlocked.HandleFetchAdd(this._state, _writerUnit);
@@ -93,14 +86,8 @@ public class RwLock<T> {
             this._value = next;
             return result;
         } finally {
-            if (addedWriter) {
-                rem = Interlocked.HandleFetchAdd(this._state, -_writerUnit) - _writerUnit;
-            }
-            if ((rem & ~_readersMask) != 0L) {
-                Monitor.ExitOne(this._mon);
-            } else {
-                Monitor.Exit(this._mon);
-            }
+            if (addedWriter) { Interlocked.HandleFetchAdd(this._state, -_writerUnit); }
+            Monitor.Exit(this._mon);
         }
     }
 
@@ -151,12 +138,8 @@ public class RwLock<T> {
             }
         } finally {
             if (claimed) {
-                long rem = Interlocked.HandleFetchAdd(this._state, -_writerUnit) - _writerUnit;
-                if ((rem & ~_readersMask) != 0L) {
-                    Monitor.ExitOne(this._mon);
-                } else {
-                    Monitor.Exit(this._mon);
-                }
+                Interlocked.HandleFetchAdd(this._state, -_writerUnit);
+                Monitor.Exit(this._mon);
             } else {
                 Monitor.ExitUnchanged(this._mon);
             }
@@ -180,12 +163,8 @@ public class RwLock<T> {
             }
         } finally {
             if (claimed) {
-                long rem = Interlocked.HandleFetchAdd(this._state, -_writerUnit) - _writerUnit;
-                if ((rem & ~_readersMask) != 0L) {
-                    Monitor.ExitOne(this._mon);
-                } else {
-                    Monitor.Exit(this._mon);
-                }
+                Interlocked.HandleFetchAdd(this._state, -_writerUnit);
+                Monitor.Exit(this._mon);
             } else {
                 Monitor.ExitUnchanged(this._mon);
             }
@@ -217,7 +196,9 @@ public class RwLock<T> {
             Monitor.EnterAsyncShielded(this._mon);
         }
         try {
-            while ((Interlocked.HandleLoad(this._state) & ~_readersMask) != 0L) {
+            // 写者在整个回调期间持有 _mon。这里已经持有它，写者只能在排队。
+            // 构造器等不可挂起的任务不能停放工作线程等另一个任务恢复。
+            while ((Interlocked.HandleLoad(this._state) & ~_readersMask) != 0L && !Monitor.IsPinnedTask()) {
                 Monitor.WaitAdaptive(this._mon);
             }
             Interlocked.HandleFetchAdd(this._state, 1L);
@@ -227,10 +208,12 @@ public class RwLock<T> {
         }
     }
 
+    // 读者和写者共用条件队列。最后一个读者或写者离开时，单唤醒可能
+    // 只选中仍被写者挡住的读者，其他写者便无人再唤醒。
     private void _wakeWaitingWriter() {
         if (!Monitor.TryEnterOrPark(this._mon)) {
             Monitor.EnterAsyncShielded(this._mon);
         }
-        Monitor.ExitOne(this._mon);
+        Monitor.Exit(this._mon);
     }
 }

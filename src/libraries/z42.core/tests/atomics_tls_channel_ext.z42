@@ -145,6 +145,60 @@ void test_atomic_reference_treiber_stack_under_gc_pressure() {
     Assert.Equal(200 * 201 / 2, sum);
 }
 
+class CtorReader {
+    public int Seen;
+
+    public CtorReader(RwLock<int> rw) {
+        this.Seen = rw.Read<int>((int v) => v);
+    }
+}
+
+[Test]
+void test_rwlock_constructor_reader_with_queued_writer() {
+    var rw = new RwLock<int>(20);
+    var entered = new Semaphore(0);
+    var release = new Semaphore(0);
+    Thread holder = Thread.Start(() => {
+        rw.Read((int v) => {
+            entered.Release();
+            // 旧实现会一直等待写者，超时后放行，让测试能报告读到的值。
+            release.Wait(5000);
+        });
+    });
+    Assert.True(entered.Wait(5000));
+    Thread writer = Thread.Start(() => {
+        rw.Write((int v) => v + 1);
+    });
+
+    // 首个读者仍在，TryRead 失败表明写者已排队。
+    int probe = 0;
+    int attempts = 0;
+    while (attempts < 2000 && rw.TryRead<int>((int v) => v, ref probe)) {
+        Thread.Sleep(1);
+        attempts = attempts + 1;
+    }
+    var normal = new AtomicInt(0);
+    Thread reader = Thread.Start(() => {
+        normal.Store(rw.Read<int>((int v) => v));
+    });
+    var inCtor = new AtomicInt(0);
+    {
+        using var scope = Task.Scope();
+        scope.Spawn(() => {
+            var user = new CtorReader(rw);
+            inCtor.Store(user.Seen);
+            release.Release();
+        });
+    }
+    holder.Join();
+    writer.Join();
+    reader.Join();
+    Assert.True(attempts < 2000);
+    Assert.Equal(20, inCtor.Load());
+    Assert.Equal(21, normal.Load());
+    Assert.Equal(21, rw.Read<int>((int v) => v));
+}
+
 [Test]
 void test_adaptive_mutex_and_rwlock_across_tasks_blocking_pool_and_constructors() {
     var mu = new Mutex<int>(10);
