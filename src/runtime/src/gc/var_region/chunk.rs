@@ -143,87 +143,7 @@ pub(super) fn young_words(cap: usize) -> usize {
 /// Young-bitmap words of a bump chunk.
 pub(super) const CHUNK_WORDS: usize = CHUNK_BYTES / (8 * 64);
 
-/// **perf-free-slot-encoding **: a free-list entry — the `(chunk index, in-chunk
-/// byte offset)` of one tombstoned slot, packed into four bytes.
-///
-/// It used to be the slot's `NonNull<GcBlockHeader>`, and the staleness test
-/// ([`VarRegion::pool_epoch`]) had to read `chunk_idx` **out of the block header** to find the
-/// chunk the entry belonged to. That is one random memory access per entry, and
-/// `compact_class` does it over a whole size class at a time: measured on
-/// `z42c.semantics --release --no-incremental`, **1.62 M entries at 8.2 ns each = 13.2 ms**,
-/// 4.7% of the build's whole GC pause — for a test that only ever looks at four bytes of
-/// per-chunk state. Carrying the chunk index in the entry makes it an `L1` array lookup
-/// instead, and the entry gets *smaller*: these lists run past a million entries, so four
-/// bytes instead of eight is megabytes of the region's footprint.
-///
-/// The pointer is recoverable exactly — `chunks[ci].base + offset` — because a free-list entry
-/// can only ever name a block in a **bump** chunk ([`VarRegion::tombstone`] never pushes an
-/// [`OVERSIZED_CLASS`] block, and only oversized blocks get a dedicated chunk). Bump chunks
-/// are pooled, never `dealloc`'d, so the base stays valid and the slot index is never
-/// recycled under the entry. Decoding also happens **after** the epoch test, so a stale entry
-/// is discarded without reconstructing anything.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct FreeSlot(u32);
-
-/// Bits of a [`FreeSlot`] holding the in-chunk offset. Offsets are `< CHUNK_BYTES` and always
-/// 8-aligned (every footprint is a multiple of 8 — see [`class_for_with_limit`]), so
-/// `CHUNK_BYTES / 8` distinct values is exact, not a bound.
-const FREE_OFF_BITS: u32 = (CHUNK_BYTES / 8).trailing_zeros();
-const FREE_OFF_MASK: u32 = (1 << FREE_OFF_BITS) - 1;
-
-/// Largest chunk index a [`FreeSlot`] can name — the remaining 19 bits, i.e. 32 GB of bump
-/// chunks. A region past that stops free-listing slots rather than mis-encoding one; the
-/// memory is not lost, it comes back when the chunk itself dies (see [`FreeSlot::pack`]).
-pub(super) const FREE_MAX_CHUNK: usize = (1usize << (32 - FREE_OFF_BITS)) - 1;
-
-impl FreeSlot {
-    /// Pack a slot, or `None` when the chunk index does not fit. `None` costs one missed slot
-    /// reuse, never correctness: the block stays tombstoned and its space returns with its
-    /// chunk.
-    #[inline]
-    pub(super) fn pack(chunk_idx: usize, off: usize) -> Option<Self> {
-        if chunk_idx > FREE_MAX_CHUNK {
-            return None;
-        }
-        debug_assert_eq!(off % 8, 0, "block offsets are 8-aligned");
-        debug_assert!(off < CHUNK_BYTES, "a free-listed slot lives in a bump chunk");
-        Some(FreeSlot(((chunk_idx as u32) << FREE_OFF_BITS) | (off as u32 >> 3)))
-    }
-
-    /// The chunk this slot lives in — the whole reason the entry exists in this form.
-    #[inline]
-    pub(super) fn chunk(self) -> usize {
-        (self.0 >> FREE_OFF_BITS) as usize
-    }
-
-    /// Byte offset of the slot within its chunk.
-    #[inline]
-    pub(super) fn offset(self) -> usize {
-        ((self.0 & FREE_OFF_MASK) as usize) << 3
-    }
-}
-
-/// One free-list entry: a [`FreeSlot`] plus the `pool_epoch` its chunk carried when the entry
-/// was pushed. A mismatch at pop means the chunk has been pooled since, so the slot no longer
-/// belongs to the list (`lazy-var-free-list`).
-///
-/// **perf-merge-free-entry **: one list of pairs, not two parallel `Vec`s. The
-/// pair was split when a slot was still an 8-byte header pointer — `(NonNull, u32)` padded to
-/// 16 bytes, so splitting genuinely halved the footprint. `perf-free-slot-encoding` (#608) made
-/// the slot four bytes and quietly retired that reason: `FreeSlot` and `u32` are both 4-byte
-/// aligned, so the pair is exactly 8 bytes with no padding — the same memory the two lists
-/// used, in one allocation instead of two. Measured on `z42c.semantics --release`, the second
-/// push cost **2.6 ms** of `minor/var sweep` over 2.42 M dead blocks a build, and the second
-/// stream costs `compact_class` and `pop_free_slot` the same shape again.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct FreeEntry {
-    pub(super) slot: FreeSlot,
-    pub(super) epoch: u32,
-}
-
-const _: () = assert!(std::mem::size_of::<FreeEntry>() == 8, "the pair must not pad");
-
-/// Number of size-class free-list buckets (indices `0..=MAX_CLASS`). The bottom
+/// Number of size-class hole queues (indices `0..=MAX_CLASS`). The bottom
 /// `MIN_BLOCK.trailing_zeros() << SUB_LOG2` buckets are unreachable (no footprint is smaller
 /// than `MIN_BLOCK`) and stay empty — indexing directly by the packed class beats folding the
 /// range down on every alloc, and an empty `Vec` costs 24 bytes.
@@ -354,12 +274,6 @@ impl VarChunkClaim {
         self.filled += 1;
         Some(VarGcRef::pack(header_ptr, self.base_gen))
     }
-
-    /// True while the claim can still fit a block of `footprint` bytes.
-    #[inline]
-    pub(crate) fn has_room(&self, footprint: usize) -> bool {
-        self.off + footprint <= self.cap
-    }
 }
 
 impl VarRegion {
@@ -423,6 +337,11 @@ impl VarRegion {
             self.live_per_chunk[ci] = 0;
             self.max_span_per_chunk[ci] = 0;
             self.hwm[ci] = 0;
+            debug_assert_eq!(self.hole_count_per_chunk[ci], 0, "a freed dedicated chunk holds no holes");
+            debug_assert_eq!(self.hole_class_mask[ci], 0);
+            debug_assert_eq!(self.hole_class_queued[ci], 0);
+            self.hole_min_word[ci] = u8::MAX;
+            self.hole_max_word[ci] = 0;
             debug_assert_eq!(self.young_per_chunk[ci], 0, "a freed chunk holds nothing young");
             self.young_bits[ci] = self.new_young_row(cap);
             return ci;
@@ -437,6 +356,12 @@ impl VarRegion {
         self.live_per_chunk.push(0);
         self.max_span_per_chunk.push(0);
         self.hwm.push(0);
+        self.hole_bits.push(Box::new([]));
+        self.hole_count_per_chunk.push(0);
+        self.hole_min_word.push(u8::MAX);
+        self.hole_max_word.push(0);
+        self.hole_class_mask.push(0);
+        self.hole_class_queued.push(0);
         let row = self.new_young_row(cap);
         self.young_bits.push(row);
         self.young_per_chunk.push(0);
@@ -576,8 +501,6 @@ impl VarRegion {
             self.live_per_chunk[ci] = 0;
             self.free_chunk_slots.push(ci);
         }
-        // lazy-var-free-list: keep the waste bounded — see `compact_stale_classes`.
-        self.compact_stale_classes();
         VarChunkReclaim { pooled: pool.len(), freed_chunks: free.len(), freed_bytes }
     }
 
@@ -625,39 +548,13 @@ impl VarRegion {
         })
     }
 
-    /// Make every block of the chunks being pooled or freed stop existing to the region: count
-    /// the free-list entries they leave stale (per size class) and reset the chunks' high-water
-    /// marks. Their young bits are already clear — every block in them was tombstoned, and
-    /// tombstoning takes a block out of the young set.
-    ///
-    /// **lazy-var-free-list **: `free_lists` is deliberately **not** scanned here —
-    /// that was `O(heap)` work (one header dereference per entry, up to 1.24 M entries, every
-    /// collection) to evict a handful. Entries are invalidated lazily at pop instead; see
-    /// `VarRegion::free_lists` for why that cannot hand out a dangling pointer, and
-    /// `pop_free_slot` for the guard that keeps it from handing out a re-bumped one.
-    ///
-    /// The stale count is exact: every block in a chunk that reaches here is tombstoned, and
-    /// every non-oversized tombstone pushed a free-list entry — except a slot past its generation
-    /// span (`holes::GEN_REUSE_SPAN`), which the same test recognises and skips. The walk is
-    /// `O(blocks in the chunks being reclaimed)` — proportional to the work being done — and
-    /// linear in address.
+    /// Make every block of the chunks being pooled or freed stop existing to the region: clear
+    /// each chunk's hole bitmap and class mask in O(1) and reset its high-water mark. Their young
+    /// bits are already clear — every block in them was tombstoned, and tombstoning takes a block
+    /// out of the young set.
     pub(super) fn purge_blocks(&mut self, pool: &[usize], free: &[usize]) {
         for &ci in pool.iter().chain(free) {
-            if self.chunks[ci].dedicated {
-                // A dedicated chunk's block is never free-listed, so it stales nothing.
-                self.hwm[ci] = 0;
-                continue;
-            }
-            self.for_each_block_in_mut(ci, |r, p| {
-                // SAFETY: the chunk is still owned here — `purge_blocks` runs before anything
-                // is pooled or freed.
-                let h = unsafe { p.as_ref() };
-                // M12: a slot past its generation span was never free-listed, so it stales nothing.
-                if r.reusable_gen(ci, h.generation()) {
-                    r.stale_per_class[payload_class(h.size()) as usize] += 1;
-                    r.stale_free += 1;
-                }
-            });
+            self.clear_chunk_holes(ci);
             self.hwm[ci] = 0;
             debug_assert_eq!(self.young_per_chunk[ci], 0, "a dead chunk holds nothing young");
         }
@@ -735,9 +632,11 @@ impl VarRegion {
     /// `O(chunks + classes)`; runs at the sweep tail beside [`Self::reclaim_dead_var_chunks`].
     pub(crate) fn refresh_side_tables(&mut self) {
         let young: usize = self.young_bits.iter().map(|b| crate::gc::footprint::malloc_size(b.len() * 8) as usize).sum();
-        let free: usize = self.free_lists.iter().map(|l| l.capacity()).sum();
+        let holes: usize = self.hole_bits.iter().filter(|b| !b.is_empty()).map(|b| crate::gc::footprint::malloc_size(b.len() * 8) as usize).sum();
+        let hole_q: usize = self.hole_chunks.iter().map(|l| l.capacity()).sum();
         let now = (young
-            + free * std::mem::size_of::<FreeEntry>()
+            + holes
+            + hole_q * std::mem::size_of::<u32>()
             + (self.var_free_chunk_pool.capacity() + self.free_chunk_slots.capacity())
                 * std::mem::size_of::<usize>()) as u64;
         self.footprint.apply(now as i64 - self.side_accounted as i64);

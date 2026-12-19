@@ -98,7 +98,7 @@ impl crate::gc::Heap {
             r.refresh_side_tables();
             if major
                 && self.soft_cap_bytes().is_some_and(|cap| self.occupied_bytes() > cap)
-                && r.release_empty_free_lists()
+                && r.release_empty_hole_queues()
             {
                 r.refresh_side_tables();
             }

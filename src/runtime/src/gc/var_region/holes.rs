@@ -66,7 +66,7 @@ use std::sync::atomic::Ordering;
 use crate::object::header::{
     payload_ptr_of, BlockType, GcBlockHeader, GcWord, ALIVE_GEN_BIT,
 };
-use super::chunk::{payload_class, FreeEntry, FreeSlot, NUM_CLASSES};
+use super::chunk::{payload_class, NUM_CLASSES};
 use crate::object::VarGcRef;
 use super::VarRegion;
 
@@ -262,27 +262,26 @@ impl VarRegion {
         debug_assert_eq!(b.next, b.slots.len(), "refill only an exhausted batch");
         b.slots.clear();
         b.next = 0;
-        // Consecutive entries mostly share a chunk (a sweep pushes a chunk's dead slots together),
+        // Consecutive entries mostly share a chunk (a sweep marks a chunk's dead slots together),
         // so the per-chunk counters and the young summary are bumped once per run, not per slot.
         let (mut run_ci, mut run) = (usize::MAX, 0u32);
-        while b.slots.len() < HOLE_BATCH {
-            let Some((slot, ci)) = self.pop_free_slot(size_class) else { break };
+        self.take_hole_slots(size_class, HOLE_BATCH, |region, slot, ci| {
             if ci != run_ci {
-                self.count_taken(run_ci, run);
+                region.count_taken(run_ci, run);
                 (run_ci, run) = (ci, 0);
             }
             run += 1;
-            if self.generational {
-                let g = (slot.as_ptr() as usize - self.chunks[ci].base.as_ptr() as usize) >> 3;
-                let fresh = crate::gc::side_bits::set(&mut self.young_bits[ci], g);
+            if region.generational {
+                let g = (slot.as_ptr() as usize - region.chunks[ci].base.as_ptr() as usize) >> 3;
+                let fresh = crate::gc::side_bits::set(&mut region.young_bits[ci], g);
                 debug_assert!(fresh, "a dead slot is never in the young set");
             }
             #[cfg(debug_assertions)]
             {
-                *self.stashed.entry(slot.as_ptr() as usize).or_insert(0) += 1;
+                *region.stashed.entry(slot.as_ptr() as usize).or_insert(0) += 1;
             }
             b.slots.push((slot, ci as u32));
-        }
+        });
         self.count_taken(run_ci, run);
         if b.slots.is_empty() {
             stash.dry |= bit;
@@ -309,10 +308,10 @@ impl VarRegion {
         }
     }
 
-    /// Hand `stash` back: its unused slots return to the free list (and leave the census and the
-    /// young set again), its filled ones stay — they were counted when taken. Clears the stash,
-    /// including the dry marks. Called wherever the thread's TLAB is retired, i.e. before every
-    /// collection.
+    /// Hand `stash` back: its unused slots return to their chunk's hole bitmap (and leave the
+    /// census and the young set again), its filled ones stay — they were counted when taken.
+    /// Clears the stash, including the dry marks. Called wherever the thread's TLAB is retired,
+    /// i.e. before every collection.
     pub(crate) fn retire_holes(&mut self, stash: &mut VarHoleStash) {
         let mut touched = stash.touched;
         while touched != 0 {
@@ -334,12 +333,7 @@ impl VarRegion {
                 self.live_count -= 1;
                 self.live_per_chunk[ci] -= 1;
                 self.remove_young(slot, ci);
-                let off = slot.as_ptr() as usize - self.chunks[ci].base.as_ptr() as usize;
-                // The chunk cannot have been pooled since the take (the slot kept it live), so its
-                // epoch is the one the entry was pushed under.
-                if let Some(s) = FreeSlot::pack(ci, off) {
-                    self.free_lists[sc].push(FreeEntry { slot: s, epoch: self.pool_epoch[ci] });
-                }
+                self.record_hole(slot, ci, sc);
             }
             b.slots.clear();
             b.next = 0;
