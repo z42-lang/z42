@@ -212,7 +212,8 @@ pub(crate) mod typed {
                 return Ok(result);
             }
         }
-        let result = heap.alloc_array_with(source.desc(), n, source.struct_layout(), &mut |dst| {
+        let zero_from = if source.mode().is_prim() { n * source.width() } else { 0 };
+        let result = heap.alloc_array_with_zero_from(source.desc(), n, source.struct_layout(), zero_from, &mut |dst| {
             if first > 0 { dst.copy_elems_from(source, start, 0, first); }
             if first < n { dst.copy_elems_from(source, 0, first, n - first); }
         });
@@ -232,10 +233,12 @@ pub(crate) mod typed {
             return Err(BuiltinError::ArgumentOutOfRange(format!(
                 "Array.GrowCopy: count {count}, source length {src_len}, newLength {new_len}")));
         }
-        let result = ctx.heap().alloc_array_with(
+        let zero_from = if source.mode().is_prim() { count * source.width() } else { 0 };
+        let result = ctx.heap().alloc_array_with_zero_from(
             source.desc(),
             new_len,
             source.struct_layout(),
+            zero_from,
             &mut |dst| {
                 if count > 0 {
                     dst.copy_elems_from(source, 0, 0, count);

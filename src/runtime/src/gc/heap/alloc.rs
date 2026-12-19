@@ -175,6 +175,7 @@ impl crate::gc::Heap {
         block_type: BlockType,
         footprint: usize,
         size_class: u8,
+        zero_from: usize,
     ) -> Option<crate::object::header::VarGcRef> {
         crate::gc::tlab::try_with_armed_tlab(|tlab| {
             if tlab.heap_epoch != self.epoch {
@@ -190,7 +191,7 @@ impl crate::gc::Heap {
             // Only fall back to partially-live chunk holes when no active chunk can fit this block
             // (so holes are drained before borrowing a brand-new OS chunk).
             if let Some(claim) = tlab.var.as_mut() {
-                if let Some(vref) = claim.fill(payload, footprint, size_class, block_type) {
+                if let Some(vref) = claim.fill_zero_from(payload, footprint, size_class, block_type, zero_from) {
                     return Some(vref);
                 }
             }
@@ -200,7 +201,7 @@ impl crate::gc::Heap {
             {
                 // SAFETY: owner thread; a slot of this class is ready; the stash's slots were taken
                 // from this heap's region (the epoch check above binds the TLAB to it).
-                return Some(unsafe { stash.fill(size_class, payload, block_type) });
+                return Some(unsafe { stash.fill_zero_from(size_class, payload, block_type, zero_from) });
             }
             // Publish the previous full claim (if any) and borrow its replacement under one
             // region lock. The owner initializes the new block after unlocking.
@@ -211,7 +212,7 @@ impl crate::gc::Heap {
             }
             tlab.var = Some(region.borrow_chunk());
             // A fresh chunk (cap == CHUNK_BYTES) fits any non-oversized footprint.
-            tlab.var.as_mut().and_then(|c| c.fill(payload, footprint, size_class, block_type))
+            tlab.var.as_mut().and_then(|c| c.fill_zero_from(payload, footprint, size_class, block_type, zero_from))
         })
     }
 
@@ -228,16 +229,33 @@ impl crate::gc::Heap {
         payload: usize,
         block_type: BlockType,
     ) -> (crate::object::header::VarGcRef, bool) {
+        let zero_from = if block_type == BlockType::Str { payload } else { 0 };
+        self.acquire_var_block_zero_from(payload, block_type, zero_from)
+    }
+
+    /// Acquire a var block whose tail `[zero_from..payload]` is zeroed; the caller must
+    /// overwrite `[0..zero_from]` before calling [`VarGcRef::publish`].
+    #[inline]
+    pub(super) fn acquire_var_block_zero_from(
+        &self,
+        payload: usize,
+        block_type: BlockType,
+        zero_from: usize,
+    ) -> (crate::object::header::VarGcRef, bool) {
         let (footprint, size_class) = crate::gc::var_region::class_for_with_limit(payload, self.loh_bytes);
         if size_class != crate::gc::var_region::OVERSIZED_CLASS
             && !self.strict_oom_atomic.load(std::sync::atomic::Ordering::Relaxed)
         {
-            if let Some(vref) = self.tlab_alloc_var(payload, block_type, footprint, size_class) {
+            if let Some(vref) = self.tlab_alloc_var(payload, block_type, footprint, size_class, zero_from) {
                 return (self.shade_var_newborn(vref), true); // 3.2 allocate-black
             }
         }
         (
-            self.shade_var_newborn(self.region_var.lock().alloc_classified(payload, block_type, footprint, size_class)),
+            self.shade_var_newborn(
+                self.region_var
+                    .lock()
+                    .alloc_classified_zero_from(payload, block_type, footprint, size_class, zero_from),
+            ),
             false,
         )
     }
@@ -534,13 +552,26 @@ impl crate::gc::Heap {
         layout: Option<std::sync::Arc<crate::object::StructTypeLayout>>,
         init: &mut dyn FnMut(&crate::object::ArrayObject),
     ) -> Value {
+        self.alloc_array_block_zero_from(desc, len, layout, 0, init)
+    }
+
+    pub(super) fn alloc_array_block_zero_from(
+        &self,
+        desc: &'static crate::object::ArrayDesc,
+        len: usize,
+        layout: Option<std::sync::Arc<crate::object::StructTypeLayout>>,
+        zero_from: usize,
+        init: &mut dyn FnMut(&crate::object::ArrayObject),
+    ) -> Value {
         let Some(payload) = desc.payload_bytes(len, layout.as_deref()) else {
             let requested = (len as u64).saturating_mul(desc.width() as u64);
             self.fire_event(GcEvent::OutOfMemory { requested_bytes: requested, limit_bytes: u32::MAX as u64 });
             return Value::Null;
         };
-        let (vref, fast) = self.acquire_var_block(payload, desc.block_type());
-        // SAFETY: a fresh, zeroed block of exactly `payload` bytes nothing else can reach.
+        let safe_zero_from = if desc.mode.is_prim() { zero_from.min(payload) } else { 0 };
+        let (vref, fast) = self.acquire_var_block_zero_from(payload, desc.block_type(), safe_zero_from);
+        // SAFETY: a fresh block of `payload` bytes nothing else can reach; `[safe_zero_from..payload]`
+        // is already zeroed and `init` overwrites `[0..safe_zero_from]` before `vref.publish()`.
         let arr = unsafe { crate::object::ArrayObject::install(vref.header_raw(), payload, desc, layout) };
         init(arr);
         // Built: from here a heap walk may see it (M12 — a reused slot is born not alive).

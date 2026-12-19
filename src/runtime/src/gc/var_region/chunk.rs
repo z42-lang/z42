@@ -250,23 +250,37 @@ impl VarChunkClaim {
     /// concurrent reader exists. `footprint`/`size_class` come from `class_for(payload)`.
     #[inline]
     pub(crate) fn fill(&mut self, payload: usize, footprint: usize, size_class: u8, block_type: BlockType) -> Option<VarGcRef> {
+        let zero_from = if block_type == BlockType::Str { payload } else { 0 };
+        self.fill_zero_from(payload, footprint, size_class, block_type, zero_from)
+    }
+
+    pub(crate) fn fill_zero_from(
+        &mut self,
+        payload: usize,
+        footprint: usize,
+        size_class: u8,
+        block_type: BlockType,
+        zero_from: usize,
+    ) -> Option<VarGcRef> {
         if self.off + footprint > self.cap {
             return None;
         }
         debug_assert_eq!(payload_class(payload), size_class, "fill takes `class_for(payload)`");
         debug_assert_eq!(payload_footprint(payload), footprint, "fill takes `class_for(payload)`");
+        debug_assert!(zero_from <= payload, "zero_from {zero_from} exceeds payload {payload}");
         let off = self.off;
         debug_assert_eq!(off % 8, 0, "var TLAB bump offset must stay 8-aligned");
         // SAFETY: off + footprint <= cap, chunk base is 16-aligned; owner-exclusive.
         let raw = unsafe { self.base.add(off) };
         let header_ptr = unsafe { NonNull::new_unchecked(raw as *mut GcBlockHeader) };
-        // SAFETY: fresh space large enough for header + payload; write header + zero payload.
-        // `BlockType::Str` is immediately overwritten with all UTF-8 bytes before publication.
+        // SAFETY: fresh space large enough for header + payload; write header + zero tail
+        // `[zero_from..payload]`. Callers passing `zero_from > 0` (`BlockType::Str` or
+        // primitive array copy-init) overwrite `[0..zero_from]` before publication.
         unsafe {
             header_ptr.as_ptr().write(GcBlockHeader::fresh(self.base_gen, payload, block_type));
-            if block_type != BlockType::Str {
+            if zero_from < payload {
                 let data = payload_ptr_of(header_ptr);
-                std::ptr::write_bytes(data, 0, payload);
+                std::ptr::write_bytes(data.add(zero_from), 0, payload - zero_from);
             }
         }
         self.off += footprint;

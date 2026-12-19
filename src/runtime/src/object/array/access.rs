@@ -340,7 +340,8 @@ impl ArrayObject {
     /// copy is unreachable until it is published, so no barrier is owed.
     pub(crate) fn deep_copy(&self, heap: &Heap) -> Value {
         let src = self.cells();
-        heap.alloc_array_with(self.desc(), self.len(), self.struct_layout(), &mut |a| {
+        let zero_from = if self.mode().is_prim() { src.len() } else { 0 };
+        heap.alloc_array_with_zero_from(self.desc(), self.len(), self.struct_layout(), zero_from, &mut |a| {
             let n = src.len();
             if n == 0 { return; }
             // SAFETY: the copy's element area is fresh (nobody can see it yet) and exactly as

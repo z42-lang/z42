@@ -157,3 +157,36 @@ fn copy_prims_moves_whole_elements_and_handles_overlap() {
         assert!(!d.cells().copy_prims(10, &c, 0, 7, w), "out of bounds is refused");
     }
 }
+
+#[test]
+fn copy_prims_aligned_wide_bulk_with_odd_tails_and_overlap() {
+    for w in [1usize, 2, 4, 8] {
+        // Odd element counts > 8 bytes exercise both the 8-byte AtomicU64 bulk loop and the
+        // trailing element-width loop in forward, backward-overlap, and unaligned directions.
+        let total = 35usize;
+        let s = storage(total * w);
+        let c = s.cells();
+        for i in 0..total {
+            assert!(c.store_bits(i * w, w, (i as u64 + 17) & ((1u64 << (w * 8).min(63)) - 1)));
+        }
+        let d = storage(total * w);
+        assert!(d.cells().copy_prims(0, &c, 0, total, w));
+        for i in 0..total {
+            assert_eq!(d.cells().load_bits(i * w, w), c.load_bits(i * w, w), "w={w} forward i={i}");
+        }
+        // Aligned upward overlap (di and si both 8-byte aligned) with odd tail length.
+        let step = 8 / w;
+        let count = total - step - 1;
+        let mut want: Vec<u64> = (0..total).map(|i| c.load_bits(i * w, w).unwrap()).collect();
+        assert!(c.copy_prims(step, &c, 0, count, w));
+        want.copy_within(0..count, step);
+        let got: Vec<u64> = (0..total).map(|i| c.load_bits(i * w, w).unwrap()).collect();
+        assert_eq!(got, want, "w={w} aligned upward overlap");
+        // Aligned downward overlap with odd tail length.
+        assert!(c.copy_prims(0, &c, step, count, w));
+        want.copy_within(step..step + count, 0);
+        let got: Vec<u64> = (0..total).map(|i| c.load_bits(i * w, w).unwrap()).collect();
+        assert_eq!(got, want, "w={w} aligned downward overlap");
+    }
+}
+

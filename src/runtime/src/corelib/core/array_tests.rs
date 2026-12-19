@@ -648,3 +648,45 @@ fn grow_copy_rejects_invalid_arguments() {
     assert!(grow_copy(&ctx, &src, 4, 3).is_err(), "count > newLength");
 }
 
+#[test]
+fn grow_copy_and_snapshot_zero_tail_on_recycled_dirty_slots() {
+    let ctx = ctx();
+    // Fill and drop several same-sized arrays with non-zero bytes, then force GC so their
+    // slots become dirty recyclable holes before calling grow_copy / snapshot.
+    for _ in 0..32 {
+        let dirty = ArrayObject::alloc_typed_filled(
+            ctx.heap(), crate::object::ElemType::intern("int"), 19, Value::I64(0x5A5A_5A5A),
+        );
+        let _ = dirty;
+    }
+    ctx.heap().collect_full();
+
+    let src = ArrayObject::alloc_typed_filled(
+        ctx.heap(), crate::object::ElemType::intern("int"), 11, Value::I64(0),
+    );
+    let Value::Array(src_ref) = &src else { panic!("expected array") };
+    for i in 0..11 {
+        src_ref.borrow().set_boxed(i, Value::I64((i as i64 + 1) * 100));
+    }
+
+    let grown = grow_copy(&ctx, &src, 7, 19).expect("grow_copy odd count on recycled slot");
+    let Value::Array(grown_ref) = &grown else { panic!("expected array") };
+    assert_eq!(grown_ref.borrow().len(), 19);
+    for i in 0..7 {
+        assert_eq!(grown_ref.borrow().get_boxed(i), Value::I64((i as i64 + 1) * 100));
+    }
+    for i in 7..19 {
+        assert_eq!(grown_ref.borrow().get_boxed(i), Value::I64(0), "tail index {i} must be zero");
+    }
+
+    let snap = crate::exec::builtin_dispatch::exec_builtin_value(
+        &ctx, "__array_snapshot", &[src, Value::I64(3), Value::I64(7)],
+    ).expect("snapshot odd range on recycled slot");
+    let Value::Array(snap_ref) = &snap else { panic!("expected array") };
+    assert_eq!(snap_ref.borrow().len(), 7);
+    for i in 0..7 {
+        assert_eq!(snap_ref.borrow().get_boxed(i), Value::I64(((i + 3) as i64 + 1) * 100));
+    }
+}
+
+

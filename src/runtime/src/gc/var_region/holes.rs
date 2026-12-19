@@ -137,8 +137,20 @@ impl VarHoleStash {
     /// Owner-thread only; [`Self::has`] said yes for `size_class`; the stash's slots were taken by
     /// [`VarRegion::take_holes`] of the region the returned handle is used with; `size_class` is
     /// `class_for(payload).1`.
+    #[cfg(test)]
     #[inline]
     pub(crate) unsafe fn fill(&mut self, size_class: u8, payload: usize, block_type: BlockType) -> VarGcRef {
+        let zero_from = if block_type == BlockType::Str { payload } else { 0 };
+        unsafe { self.fill_zero_from(size_class, payload, block_type, zero_from) }
+    }
+
+    pub(crate) unsafe fn fill_zero_from(
+        &mut self,
+        size_class: u8,
+        payload: usize,
+        block_type: BlockType,
+        zero_from: usize,
+    ) -> VarGcRef {
         debug_assert!(self.has(size_class));
         let b = &mut self.batches[size_class as usize];
         let (slot, _) = b.slots[b.next];
@@ -150,7 +162,7 @@ impl VarHoleStash {
             None => self.avail &= !(1u128 << size_class),
         }
         // SAFETY: a taken slot is a tombstoned header of `size_class` that only this thread owns.
-        unsafe { fill_hole(slot, payload, block_type) }
+        unsafe { fill_hole(slot, payload, block_type, zero_from) }
     }
 
     /// Whether the region had nothing of `size_class` at the last refill (see [`Self::dry`]).
@@ -216,8 +228,9 @@ pub(crate) fn prefetch_write(p: *const u8) {
 /// # Safety
 /// `slot` is a dead header of the class `payload` maps to, owned by the calling thread.
 #[inline]
-unsafe fn fill_hole(slot: NonNull<GcBlockHeader>, payload: usize, block_type: BlockType) -> VarGcRef {
+unsafe fn fill_hole(slot: NonNull<GcBlockHeader>, payload: usize, block_type: BlockType, zero_from: usize) -> VarGcRef {
     let p = slot.as_ptr();
+    debug_assert!(zero_from <= payload, "zero_from {zero_from} exceeds payload {payload}");
     // SAFETY: (all below) `p` heads a tombstoned block of this region whose footprint holds the
     // header + `payload` bytes; the taking thread has exclusive use of it until it publishes.
     unsafe {
@@ -232,8 +245,8 @@ unsafe fn fill_hole(slot: NonNull<GcBlockHeader>, payload: usize, block_type: Bl
         h.size.store(payload as u32, Ordering::Relaxed);
         h.marked.store(0, Ordering::Relaxed);
         h.type_tag.store(GcWord::pack_tag(block_type, 0), Ordering::Relaxed);
-        if block_type != BlockType::Str {
-            std::ptr::write_bytes(payload_ptr_of(slot), 0, payload);
+        if zero_from < payload {
+            std::ptr::write_bytes(payload_ptr_of(slot).add(zero_from), 0, payload - zero_from);
         }
         VarGcRef::pack(slot, dead.wrapping_add(1))
     }

@@ -144,6 +144,17 @@ impl Heap {
         self.alloc_array_block(desc, len, layout, init)
     }
 
+    pub(crate) fn alloc_array_with_zero_from(
+        &self,
+        desc: &'static crate::object::ArrayDesc,
+        len: usize,
+        layout: Option<Arc<crate::object::StructTypeLayout>>,
+        zero_from: usize,
+        init: &mut dyn FnMut(&crate::object::ArrayObject),
+    ) -> Value {
+        self.alloc_array_block_zero_from(desc, len, layout, zero_from, init)
+    }
+
 
     pub fn alloc_closure(&self, data: ClosureData) -> Value {
         self.alloc_closure_in_region(data)
