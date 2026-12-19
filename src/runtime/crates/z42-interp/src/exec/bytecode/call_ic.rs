@@ -486,9 +486,66 @@ impl Program {
         block: u16,
         ii: u16,
     ) -> (usize, u64) {
-        let (sp_rem, sp_init) = unpack_sp(packed_sp);
-        let vs = unsafe { &env.ir.vcall_sites()[usize::from(site)] };
+        let (mut sp_rem, sp_init) = unpack_sp(packed_sp);
         let layout = &env.engine.services.layout;
+
+        if let Some(pic) = self.vcall_leaf_pics.get(usize::from(site)) {
+            let regs = unsafe { (*env.frame).native.regs.ptr };
+            let ov = unsafe { *regs.add(usize::from(obj)) };
+            if ov.tag == value_tag::I64 {
+                let tid = layout.vcall_prim_i64_id;
+                let w0 = pic.slots[0].load(Ordering::Relaxed);
+                if tid != 0 && tid != layout.unresolved_token && w0 != VCALL_LEAF_PIC_EMPTY {
+                    let matched = if (w0 as u32) == tid {
+                        w0
+                    } else {
+                        let mut hit = 0u64;
+                        for slot in &pic.slots[1..] {
+                            let w = slot.load(Ordering::Relaxed);
+                            if (w as u32) == tid {
+                                hit = w;
+                                break;
+                            }
+                            if w == VCALL_LEAF_PIC_EMPTY {
+                                break;
+                            }
+                        }
+                        hit
+                    };
+                    if matched != 0 {
+                        let (_, op, _) = ScalarIntLeaf::decode_pic_word(matched);
+                        let arg = pic.arg;
+                        let hit = if arg == VCALL_ARG_NONE && op == PIC_OP_IDENTITY {
+                            unsafe { fast_mem::write_reg_raw(regs, dst, value_tag::I64, ov.payload) };
+                            true
+                        } else if arg != VCALL_ARG_NONE && op == PIC_OP_EQ_I64 {
+                            let av = unsafe { *regs.add(usize::from(arg)) };
+                            if av.tag == value_tag::I64 {
+                                unsafe {
+                                    fast_mem::write_reg_bool(regs, dst, ov.payload == av.payload);
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        };
+                        if hit {
+                            sp_rem -= 1;
+                            let next_sp = if sp_rem == 0 {
+                                unsafe { refill_or_poll_safepoint(env, sp_init) }
+                            } else {
+                                pack_sp(sp_rem, sp_init)
+                            };
+                            return (pc_idx + 1, next_sp);
+                        }
+                    }
+                }
+            }
+        }
+
+        let vs = unsafe { &env.ir.vcall_sites()[usize::from(site)] };
 
         if vs.has_forwarded_mta == 0 && vs.mta.len == 0 {
             let frame = unsafe { &mut *env.frame };
@@ -545,7 +602,8 @@ impl Program {
                         return (pc_idx + 1, packed_sp);
                     }
                 }
-                if ov.tag == value_tag::OBJECT && !vs.ic_ptr.is_null() {
+                if (ov.tag == value_tag::OBJECT || ov.tag == value_tag::I64) && !vs.ic_ptr.is_null()
+                {
                     if vs.args.len <= 1 && (vs.args.len == 0 || !vs.args.ptr.is_null()) {
                         if let Some(next_sp) = unsafe {
                             self.try_exec_vcall_leaf_bc(
@@ -555,7 +613,7 @@ impl Program {
                             return (pc_idx + 1, next_sp);
                         }
                     }
-                    if !env.has_opt_engine {
+                    if ov.tag == value_tag::OBJECT && !env.has_opt_engine {
                         if let Some(fn_id) =
                             unsafe { z42_rs::engine::layout::try_inline_vcall_ic(layout, ov, vs.ic_ptr) }
                         {
@@ -685,22 +743,47 @@ impl Program {
         let fn_id = unsafe { z42_rs::engine::layout::try_inline_vcall_ic(layout, ov, vs.ic_ptr) }?;
         let target_plan = unsafe { env.engine.plan_by_fn_id(env.thread, env.module, fn_id) }?;
         let leaf = target_plan.scalar_return.as_deref()?.vcall_leaf()?;
-        let res = if vs.args.len == 0 {
-            leaf.is_nullary().then_some(leaf.literal)?
+        let (out_tag, out_payload, tid_opt) = if leaf.uses_i64_receiver() {
+            if ov.tag != value_tag::I64 {
+                return None;
+            }
+            let prim_tid = layout.vcall_prim_i64_id;
+            let tid_opt = (prim_tid != 0 && prim_tid != layout.unresolved_token).then_some(prim_tid);
+            match leaf.op {
+                IntLeafOp::Identity if vs.args.len == 0 => (value_tag::I64, ov.payload, tid_opt),
+                IntLeafOp::Eq if vs.args.len == 1 => {
+                    let arg_reg = unsafe { *vs.args.ptr };
+                    let av = *frame.regs().get(arg_reg as usize)?;
+                    if av.tag != value_tag::I64 {
+                        return None;
+                    }
+                    (value_tag::BOOL, u64::from(ov.payload == av.payload), tid_opt)
+                }
+                _ => return None,
+            }
         } else {
-            if leaf.is_nullary() {
+            if ov.tag != value_tag::OBJECT {
                 return None;
             }
-            let arg_reg = unsafe { *vs.args.ptr };
-            let av = *frame.regs().get(arg_reg as usize)?;
-            if av.tag != value_tag::I64 {
-                return None;
-            }
-            leaf.eval(av.payload as i64)
+            let res = if vs.args.len == 0 {
+                leaf.is_nullary().then_some(leaf.literal)?
+            } else {
+                if leaf.is_nullary() {
+                    return None;
+                }
+                let arg_reg = unsafe { *vs.args.ptr };
+                let av = *frame.regs().get(arg_reg as usize)?;
+                if av.tag != value_tag::I64 {
+                    return None;
+                }
+                leaf.eval(av.payload as i64)
+            };
+            let tid_opt = unsafe { fast_mem::object_type_id(layout, ov.payload) };
+            (value_tag::I64, res as u64, tid_opt)
         };
         if let Some(pic) = self.vcall_leaf_pics.get(usize::from(site)) {
             if pic.arg != VCALL_ARG_INELIGIBLE {
-                if let Some(tid) = unsafe { fast_mem::object_type_id(layout, ov.payload) } {
+                if let Some(tid) = tid_opt {
                     if let Some(word) = leaf.pack_pic_word(tid) {
                         for slot in &pic.slots {
                             let cur = slot.load(Ordering::Relaxed);
@@ -725,7 +808,7 @@ impl Program {
             }
         }
         unsafe {
-            fast_mem::write_reg_raw(frame.native.regs.ptr, dst, value_tag::I64, res as u64);
+            fast_mem::write_reg_raw(frame.native.regs.ptr, dst, out_tag, out_payload);
         }
         sp_rem -= 1;
         let next_sp = if sp_rem == 0 {

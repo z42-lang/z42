@@ -61,7 +61,12 @@ pub(crate) struct IntegerLeaf {
 impl IntegerLeaf {
     #[inline]
     pub(crate) fn is_nullary(self) -> bool {
-        self.op == ForwardShape::Const
+        matches!(self.op, ForwardShape::Const | ForwardShape::Identity)
+    }
+
+    #[inline]
+    pub(crate) fn uses_i64_receiver(self) -> bool {
+        matches!(self.op, ForwardShape::Identity | ForwardShape::EqI64)
     }
 
     #[inline]
@@ -76,7 +81,17 @@ impl IntegerLeaf {
             ForwardShape::BitOr => x | k,
             ForwardShape::BitXor => x ^ k,
             ForwardShape::Const => k,
+            ForwardShape::Identity => x,
             _ => unreachable!("non-integer forward shape"),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn eval_i64_receiver(self, recv: i64, arg: Option<i64>) -> Option<Value> {
+        match (self.op, arg) {
+            (ForwardShape::Identity, None) => Some(Value::I64(recv)),
+            (ForwardShape::EqI64, Some(other)) => Some(Value::Bool(recv == other)),
+            _ => None,
         }
     }
 }
@@ -96,6 +111,9 @@ pub(crate) fn integer_leaf(func: &Function) -> Option<IntegerLeaf> {
     if matches!(op, ForwardShape::FieldReader | ForwardShape::Other) {
         return None;
     }
+    if matches!(op, ForwardShape::Identity | ForwardShape::EqI64) {
+        return Some(IntegerLeaf { literal: 0, op });
+    }
     let Some((_, val)) = func.blocks[0].instructions.first().and_then(const_int_insn) else {
         unreachable!("cached integer leaf changed")
     };
@@ -114,6 +132,7 @@ fn forward_shape(func: &Function) -> ForwardShape {
 }
 
 fn integer_shape(func: &Function) -> Option<ForwardShape> {
+    use crate::zpkg::ir::reg_type::IrType;
     use crate::zpkg::ir::{METHOD_FLAG_NO_INLINING, METHOD_FLAG_NO_OPTIMIZATION, METHOD_FLAG_SRET};
     if func.is_static
         || func.params_from != 0xff
@@ -126,12 +145,29 @@ fn integer_shape(func: &Function) -> Option<ForwardShape> {
     let [block] = func.blocks.as_slice() else { return None };
     let Terminator::Ret { reg: Some(ret) } = block.terminator else { return None };
     match (func.param_count, block.instructions.as_slice()) {
+        (1, []) => (ret == 0).then_some(ForwardShape::Identity),
         (1, [only]) => {
-            let (literal, _) = const_int_insn(only)?;
-            if literal < 1 || ret != literal || !func.reg_types.get(ret as usize)?.is_integer() {
-                return None;
+            if let Some((literal, _)) = const_int_insn(only) {
+                if literal < 1 || ret != literal || !func.reg_types.get(ret as usize)?.is_integer() {
+                    return None;
+                }
+                return Some(ForwardShape::Const);
             }
-            Some(ForwardShape::Const)
+            match *only {
+                Instruction::Copy { dst, src: 0 } if dst == ret => Some(ForwardShape::Identity),
+                _ => None,
+            }
+        }
+        (2, [Instruction::Eq { dst, a, b }]) => {
+            if *dst == ret
+                && ((*a == 0 && *b == 1) || (*a == 1 && *b == 0))
+                && func.reg_types.get(1)?.is_integer()
+                && *func.reg_types.get(ret as usize)? == IrType::Bool
+            {
+                Some(ForwardShape::EqI64)
+            } else {
+                None
+            }
         }
         (2, [first, op]) => {
             let (literal, _) = const_int_insn(first)?;

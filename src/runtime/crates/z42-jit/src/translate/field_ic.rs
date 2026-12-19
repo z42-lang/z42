@@ -1778,9 +1778,50 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         }
         let pic_ptr = has_const_pic.then(|| self.alloc_vcall_leaf_pic());
 
+        let prim_tid = self.layout.vcall_prim_i64_id;
+        let has_prim_i64_pic =
+            pic_ptr.is_some() && prim_tid != 0 && prim_tid != self.layout.unresolved_token;
+
         let slow = self.builder.create_block();
         let done = self.builder.create_block();
         let flags = MemFlagsData::trusted();
+
+        let obj_prom_int = self.is_promoted(obj)
+            && self
+                .reg_types
+                .get(obj as usize)
+                .copied()
+                .is_some_and(IrType::is_integer);
+        if obj_prom_int {
+            if let Some(pic_ptr) = pic_ptr.filter(|_| has_prim_i64_pic) {
+                let recv_pay = self.builder.use_var(Variable::from_u32(obj));
+                let prim_tid32 = self.builder.ins().iconst(types::I32, prim_tid as i64);
+                let hit_blk = self.builder.create_block();
+                self.builder.append_block_param(hit_blk, types::I64);
+                self.emit_vcall_leaf_pic_probe(prim_tid32, pic_ptr, hit_blk, slow);
+
+                self.builder.switch_to_block(hit_blk);
+                let w = self.builder.block_params(hit_blk)[0];
+                let op_shifted = self.builder.ins().ushr_imm_u(w, 32);
+                let op = self.builder.ins().band_imm_u(op_shifted, 0xF);
+                let is_id = self.builder.ins().icmp_imm_u(
+                    IntCC::Equal,
+                    op,
+                    z42_rs::engine::scalar::PIC_OP_IDENTITY as i64,
+                );
+                self.continue_if(is_id, slow);
+                self.emit_store_i64_dst(dst, recv_pay);
+                self.builder.ins().jump(done, &[]);
+
+                self.builder.switch_to_block(slow);
+                self.builder.set_cold_block(slow);
+                self.emit_vcall_leaf_helper(dst, obj, method, args, ic_ptr, linear_offset, pic_ptr);
+                self.builder.ins().jump(done, &[]);
+                self.builder.switch_to_block(done);
+                return;
+            }
+            return self.emit_vcall_helper(dst, obj, method, args, mta, ic_ptr, linear_offset);
+        }
 
         let forwarded = self.prev_tagged_reg.filter(|&(r, _, _)| r == obj);
         let (tag, fwd_payload) = if let Some((_, fwd_tag, fwd_pay)) = forwarded {
@@ -1794,7 +1835,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .ins()
             .icmp_imm_s(IntCC::Equal, tag, TAG_OBJECT as i64);
         let obj_blk = self.builder.create_block();
-        self.builder.ins().brif(is_obj, obj_blk, &[], slow, &[]);
+        let non_obj_blk = if has_prim_i64_pic {
+            self.builder.create_block()
+        } else {
+            slow
+        };
+        self.builder
+            .ins()
+            .brif(is_obj, obj_blk, &[], non_obj_blk, &[]);
         self.builder.switch_to_block(obj_blk);
 
         let bits = match fwd_payload {
@@ -1874,6 +1922,39 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             let lit = self.builder.ins().sshr_imm_s(w, 36);
             self.emit_store_i64_dst(dst, lit);
             self.builder.ins().jump(done, &[]);
+
+            if has_prim_i64_pic {
+                self.builder.switch_to_block(non_obj_blk);
+                let is_i64 = self
+                    .builder
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, tag, TAG_I64 as i64);
+                self.continue_if(is_i64, slow);
+                let recv_pay = match fwd_payload {
+                    Some(pay) => pay,
+                    None => {
+                        let obj_addr = reg_addr(self.builder, self.regs_base, obj);
+                        load_payload_i64(self.builder, obj_addr)
+                    }
+                };
+                let prim_tid32 = self.builder.ins().iconst(types::I32, prim_tid as i64);
+                let prim_hit = self.builder.create_block();
+                self.builder.append_block_param(prim_hit, types::I64);
+                self.emit_vcall_leaf_pic_probe(prim_tid32, pic_ptr, prim_hit, slow);
+
+                self.builder.switch_to_block(prim_hit);
+                let pw = self.builder.block_params(prim_hit)[0];
+                let pop_shifted = self.builder.ins().ushr_imm_u(pw, 32);
+                let pop = self.builder.ins().band_imm_u(pop_shifted, 0xF);
+                let is_id = self.builder.ins().icmp_imm_u(
+                    IntCC::Equal,
+                    pop,
+                    z42_rs::engine::scalar::PIC_OP_IDENTITY as i64,
+                );
+                self.continue_if(is_id, slow);
+                self.emit_store_i64_dst(dst, recv_pay);
+                self.builder.ins().jump(done, &[]);
+            }
         }
 
         self.builder.switch_to_block(slow);
@@ -1883,6 +1964,95 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         } else {
             self.emit_vcall_helper(dst, obj, method, args, mta, ic_ptr, linear_offset);
         }
+        self.builder.ins().jump(done, &[]);
+        self.builder.switch_to_block(done);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_unary_vcall_eq_pic(
+        &mut self,
+        dst: u32,
+        obj: u32,
+        arg0: u32,
+        method: AbiStr,
+        args: AbiU32Span,
+        ic_ptr: *const c_void,
+        linear_offset: u32,
+    ) {
+        let prim_tid = self.layout.vcall_prim_i64_id;
+        let pic_ptr = self.alloc_vcall_leaf_pic();
+        let slow = self.builder.create_block();
+        let done = self.builder.create_block();
+
+        const _: () = assert!(TAG_I64 == 0);
+        let obj_prom_int = self.is_promoted(obj)
+            && self
+                .reg_types
+                .get(obj as usize)
+                .copied()
+                .is_some_and(IrType::is_integer);
+        let arg_prom_int = self.is_promoted(arg0)
+            && self
+                .reg_types
+                .get(arg0 as usize)
+                .copied()
+                .is_some_and(IrType::is_integer);
+
+        let (obj_tag_opt, obj_pay) = if obj_prom_int {
+            (None, self.builder.use_var(Variable::from_u32(obj)))
+        } else if let Some((_, fwd_tag, fwd_pay)) = self.prev_tagged_reg.filter(|&(r, _, _)| r == obj)
+        {
+            (Some(fwd_tag), fwd_pay)
+        } else {
+            let addr = reg_addr(self.builder, self.regs_base, obj);
+            (Some(load_tag(self.builder, addr)), load_payload_i64(self.builder, addr))
+        };
+
+        let (arg_tag_opt, arg_pay) = if arg_prom_int {
+            (None, self.builder.use_var(Variable::from_u32(arg0)))
+        } else {
+            let addr = reg_addr(self.builder, self.regs_base, arg0);
+            (Some(load_tag(self.builder, addr)), load_payload_i64(self.builder, addr))
+        };
+
+        match (obj_tag_opt, arg_tag_opt) {
+            (Some(ot), Some(at)) => {
+                let both = self.builder.ins().bor(ot, at);
+                let ok = self.builder.ins().icmp_imm_s(IntCC::Equal, both, 0);
+                self.continue_if(ok, slow);
+            }
+            (Some(t), None) | (None, Some(t)) => {
+                let ok = self.builder.ins().icmp_imm_s(IntCC::Equal, t, 0);
+                self.continue_if(ok, slow);
+            }
+            (None, None) => {}
+        }
+
+        let prim_tid32 = self.builder.ins().iconst(types::I32, prim_tid as i64);
+        let hit_blk = self.builder.create_block();
+        self.builder.append_block_param(hit_blk, types::I64);
+        self.emit_vcall_leaf_pic_probe(prim_tid32, pic_ptr, hit_blk, slow);
+
+        self.builder.switch_to_block(hit_blk);
+        let w = self.builder.block_params(hit_blk)[0];
+        let op_shifted = self.builder.ins().ushr_imm_u(w, 32);
+        let op = self.builder.ins().band_imm_u(op_shifted, 0xF);
+        let is_eq = self.builder.ins().icmp_imm_u(
+            IntCC::Equal,
+            op,
+            z42_rs::engine::scalar::PIC_OP_EQ_I64 as i64,
+        );
+        self.continue_if(is_eq, slow);
+
+        let eq = self.builder.ins().icmp(IntCC::Equal, obj_pay, arg_pay);
+        let eq64 = self.builder.ins().uextend(types::I64, eq);
+        let dst_addr = reg_addr(self.builder, self.regs_base, dst);
+        store_const_tag(self.builder, dst_addr, TAG_BOOL, eq64);
+        self.builder.ins().jump(done, &[]);
+
+        self.builder.switch_to_block(slow);
+        self.builder.set_cold_block(slow);
+        self.emit_vcall_leaf_helper(dst, obj, method, args, ic_ptr, linear_offset, pic_ptr);
         self.builder.ins().jump(done, &[]);
         self.builder.switch_to_block(done);
     }
@@ -1903,17 +2073,27 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             PIC_OP_ADD, PIC_OP_BIT_AND, PIC_OP_BIT_OR, PIC_OP_BIT_XOR, PIC_OP_MUL,
             PIC_OP_REVERSE_SUB,
         };
+        let dst_ty = self.reg_types.get(dst as usize).copied();
+        let arg_ty = self.reg_types.get(arg0 as usize).copied();
+        if !ic_ptr.is_null()
+            && dst_ty == Some(IrType::Bool)
+            && arg_ty.is_some_and(|t| t.is_integer() || t == IrType::Unknown)
+            && self.layout.vcall_prim_i64_id != 0
+            && self.layout.vcall_prim_i64_id != self.layout.unresolved_token
+        {
+            return self.emit_unary_vcall_eq_pic(
+                dst,
+                obj,
+                arg0,
+                method,
+                args,
+                ic_ptr,
+                linear_offset,
+            );
+        }
         if ic_ptr.is_null()
-            || !self
-                .reg_types
-                .get(dst as usize)
-                .copied()
-                .is_some_and(IrType::is_integer)
-            || !self
-                .reg_types
-                .get(arg0 as usize)
-                .copied()
-                .is_some_and(IrType::is_integer)
+            || !dst_ty.is_some_and(IrType::is_integer)
+            || !arg_ty.is_some_and(IrType::is_integer)
         {
             return self.emit_vcall_helper(dst, obj, method, args, mta, ic_ptr, linear_offset);
         }
