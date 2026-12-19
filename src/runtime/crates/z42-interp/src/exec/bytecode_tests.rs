@@ -1781,4 +1781,31 @@ fn array_get_call_fuses_dead_elem_arg_and_skips_multi_use_or_add_tail() {
     assert!(!prog_add.call_fasts[0].has_array_arg());
 }
 
+#[test]
+fn erased_array_get_emits_generic_fast_op() {
+    let insns = [IrInsn::ArrayGet {
+        dst: 2,
+        arr: 0,
+        idx: 1,
+        erased: 1,
+    }];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: 1,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let types = [IrType::Ref, IrType::I32, IrType::Unknown];
+    let ir = make_ir(&blocks, &insns, &types, 3, 2);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+    assert!(matches!(
+        prog.code[0],
+        BcOp::ArrayGetGeneric {
+            dst: 2,
+            arr: 0,
+            idx: 1
+        }
+    ));
+}
+
 

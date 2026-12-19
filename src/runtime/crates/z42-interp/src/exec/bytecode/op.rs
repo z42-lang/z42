@@ -390,7 +390,6 @@ pub(crate) enum BcOp {
         idx: u16,
     },
     ArrayGetGeneric {
-        erased: u8,
         dst: u16,
         arr: u16,
         idx: u16,

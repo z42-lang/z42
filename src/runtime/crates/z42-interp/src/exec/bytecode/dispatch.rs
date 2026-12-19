@@ -958,15 +958,11 @@ impl Program {
                     let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
                     cold_step!(self.exec_ir_cold(&env, pc_idx));
                 }
-                BcOp::ArrayGetGeneric {
-                    erased,
-                    dst,
-                    arr,
-                    idx,
-                } => {
-                    if erased == 0
-                        && unsafe { fast_mem::try_array_get_reg(layout, regs, dst, arr, idx) }
-                    {
+                BcOp::ArrayGetGeneric { dst, arr, idx } => {
+                    // `try_array_get_reg` only handles non-Struct modes (I32/Ref/I64/F64/Chars),
+                    // where `erased` has no semantic effect; Struct arrays fall back to `exec_ir_cold`
+                    // which reads `erased` from the original `IrInsn::ArrayGet`.
+                    if unsafe { fast_mem::try_array_get_reg(layout, regs, dst, arr, idx) } {
                         pc = unsafe { pc.add(1) };
                         continue;
                     }
