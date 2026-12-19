@@ -72,6 +72,7 @@ seqlock 协议。**打包成一个原子量让这些协议全都不必要**，�
 类型这个键，三个字段各自独立、每个都自成一份答案，所以不需要打包：
 
 - `class` 是 `OnceLock<Arc<TypeDesc>>`：只写一次，读是一次 Acquire load，看到就是完整的描述符。
+- `plain_alloc_meta` 是 `AtomicU64`：在写入 `class` 前以 `Release` 打包缓存普通非泛型对象的 `(payload, footprint, size_class)`，供无构造器单次 TLS TLAB 快路径使用；`0` 表示未缓存或不适用（泛型 / 超大对象），安全回落常规路径。
 - `ctor` 是 `FnId`，读写 `Relaxed`。和 VCall 载荷一样，惰性函数的 id 只经 `FuncTable::get` 解引用，
   那里的 Acquire 与登记的 Release 配对；先看到 id、后看到登记只会拿到 `None`，走按名绑定。
 - `ctorless` 只与进程级登记计数比较相等，过期只会让站点多解析一次。

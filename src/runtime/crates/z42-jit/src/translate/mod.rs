@@ -96,6 +96,7 @@ pub(crate) fn translate_function(
     layout: &VmLayout,
     vcall_leaf_pics: &mut Vec<crate::compiler::VCallLeafPicBox>,
     append_ics: &mut Vec<Box<crate::compiler::JitAppendIc>>,
+    type_check_ics: &mut Vec<Box<crate::compiler::JitTypeCheckIc>>,
     direct_call_ics: &mut Vec<Box<crate::compiler::JitDirectCallIc>>,
     func: &IrFunction,
     entry_mode: EntryMode,
@@ -475,6 +476,7 @@ pub(crate) fn translate_function(
     let hr_array_set = imp_if!(F_ARRAY_SET, helper_ids.array_set);
     let hr_array_len = imp_if!(F_ARRAY_LEN, helper_ids.array_len);
     let hr_obj_new = imp_if!(F_OBJ_NEW, helper_ids.obj_new);
+    let hr_obj_new_ctorless_fast = imp_if!(F_OBJ_NEW, helper_ids.obj_new_ctorless_fast);
     let hr_typeof = imp_if!(F_TYPEOF, helper_ids.typeof_op);
     let hr_field_get = imp_if!(F_FIELD_GET, helper_ids.field_get);
     let hr_field_set = imp_if!(F_FIELD_SET, helper_ids.field_set);
@@ -482,7 +484,9 @@ pub(crate) fn translate_function(
     let hr_vcall_leaf = imp_if!(F_VCALL, helper_ids.vcall_leaf);
     let hr_vcall_mta = imp_if!(F_VCALL, helper_ids.vcall_mta);
     let hr_is_instance = imp_if!(F_IS_INSTANCE, helper_ids.is_instance);
+    let hr_is_instance_ic = imp_if!(F_IS_INSTANCE, helper_ids.is_instance_ic);
     let hr_as_cast = imp_if!(F_AS_CAST, helper_ids.as_cast);
+    let hr_as_cast_ic = imp_if!(F_AS_CAST, helper_ids.as_cast_ic);
     let hr_static_get = imp_if!(F_STATIC_GET, helper_ids.static_get);
     let hr_static_set = imp_if!(F_STATIC_SET, helper_ids.static_set);
     let hr_struct_alloc = imp_if!(F_STRUCT_ALLOC, helper_ids.struct_alloc);
@@ -839,6 +843,7 @@ pub(crate) fn translate_function(
             hr_array_set,
             hr_array_len,
             hr_obj_new,
+            hr_obj_new_ctorless_fast,
             hr_typeof,
             hr_field_get,
             hr_field_set,
@@ -846,7 +851,10 @@ pub(crate) fn translate_function(
             hr_vcall_leaf,
             hr_vcall_mta,
             hr_is_instance,
+            hr_is_instance_ic,
             hr_as_cast,
+            hr_as_cast_ic,
+            type_check_ics,
             hr_static_get,
             hr_static_set,
             hr_struct_alloc,

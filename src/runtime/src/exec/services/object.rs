@@ -350,6 +350,64 @@ unsafe extern "C" fn obj_new_frame(
     unsafe { obj_new_store(ctx, frame, dst, obj_val) }
 }
 
+/// Fast 3-arg allocation entry for 0-arg, non-generic, ctorless heap `ObjNew` sites.
+///
+/// Returns `0` after writing the fresh `AbiValue::OBJECT` to `*out_val`, or `1` when the
+/// site is uncached, has a constructor, has pending init barriers/ambiguity, or needs
+/// TLAB refill / GC / OOM handling (caller falls back to `obj_new_frame`).
+unsafe extern "C" fn obj_new_ctorless_fast(
+    thread: ThreadHandle,
+    site_ptr: *const c_void,
+    out_val: *mut AbiValue,
+) -> u8 {
+    use std::sync::atomic::Ordering;
+    let Some(ctx) = (unsafe { vm_ref(thread) }) else {
+        return 1;
+    };
+    let Some(module) = active_module(ctx) else {
+        return 1;
+    };
+    if !ctx.funcs().is_entry(module) {
+        return 1;
+    }
+    let Some(site) = (unsafe { site_ptr.cast::<ObjNewSite>().as_ref() }) else {
+        return 1;
+    };
+    let Some(td) = site.class.get() else {
+        return 1;
+    };
+    if ctx.funcs().has_symbol_ambiguity() {
+        return 1;
+    }
+    let epoch = ctx.core().runtime().cctors.barrier_epoch();
+    if epoch == 0 || site.init_ready.load(Ordering::Acquire) != epoch {
+        return 1;
+    }
+    if !crate::metadata::dispatch::ctorless_hit(
+        Some(&site.ctorless),
+        crate::metadata::dispatch::fn_registration_mark(),
+    ) {
+        return 1;
+    }
+    let Some((payload, footprint, size_class)) =
+        ObjNewSite::unpack_plain_alloc_meta(site.plain_alloc_meta.load(Ordering::Acquire))
+    else {
+        return 1;
+    };
+    // SAFETY: `site.class` only caches descriptors registered in this VM's loader /
+    // `TypeTable`, which strictly outlives `ctx.heap()` (`VmCore` drops `heap` first).
+    let Some(obj_ref) =
+        (unsafe { ctx.heap().alloc_plain_object_tlab_fast(td, payload, footprint, size_class) })
+    else {
+        return 1;
+    };
+    let Some(out_val) = (unsafe { out_val.as_mut() }) else {
+        return 1;
+    };
+    *out_val = val_to_abi(Value::Object(obj_ref));
+    0
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn obj_new_interp(
     frame: *mut NativeFrame,
@@ -779,6 +837,7 @@ pub(super) static SERVICE: ObjectService = ObjectService {
     alloc_str,
     str_eq,
     obj_new_frame,
+    obj_new_ctorless_fast,
     obj_new_interp,
     field_get,
     field_set,

@@ -60,6 +60,111 @@ impl JitAppendIc {
     }
 }
 
+pub(crate) const TYPE_CHECK_IC_SLOTS: usize = 16;
+
+/// Immutable heap-pinned entry for erased generic instances (`OBJ_META_BIT != 0`, even interned
+/// `TypeArgs` pointer). Published via a `Release` pointer store into
+/// [`JitTypeCheckIc::generic_slots`]; JIT readers follow the pointer (hardware address dependency
+/// on x86-64 and ARM64) with zero memory fences.
+#[repr(C)]
+pub(crate) struct JitGenericTypeCheckEntry {
+    pub(crate) meta_ptr: u64,
+    pub(crate) tid: u32,
+    pub(crate) matched: u8,
+}
+
+impl JitGenericTypeCheckEntry {
+    pub(crate) const META_PTR_OFFSET: i32 = 0;
+    pub(crate) const TID_OFFSET: i32 = 8;
+    pub(crate) const MATCHED_OFFSET: i32 = 12;
+
+    const _ASSERT_LAYOUT: () = {
+        assert!(core::mem::offset_of!(Self, meta_ptr) == Self::META_PTR_OFFSET as usize);
+        assert!(core::mem::offset_of!(Self, tid) == Self::TID_OFFSET as usize);
+        assert!(core::mem::offset_of!(Self, matched) == Self::MATCHED_OFFSET as usize);
+    };
+}
+
+/// Per-site 16-slot direct-mapped type-check IC for `IsInstance` / `AsCast`, pinned for the
+/// lifetime of compiled code.
+///
+/// - `plain_slots[tid & 15]`: single-word `AtomicU64` for ordinary objects (`OBJ_META_BIT == 0`),
+///   storing `((tid as u64 + 1) << 1) | u64::from(matched)` (`0` = empty). Single aligned 64-bit
+///   load/store cannot tear on x86-64 or ARM64.
+/// - `generic_slots[((tid ^ (meta_ptr >> 4)) & 15)]`: write-once `AtomicPtr` to an immutable
+///   [`JitGenericTypeCheckEntry`] for erased generic instances (`OBJ_META_BIT != 0` with even
+///   interned `TypeArgs` pointer). Freed on `Drop` after executable mappings are released.
+#[repr(C, align(64))]
+pub(crate) struct JitTypeCheckIc {
+    pub(crate) plain_slots: [AtomicU64; TYPE_CHECK_IC_SLOTS],
+    pub(crate) generic_slots: [AtomicPtr<JitGenericTypeCheckEntry>; TYPE_CHECK_IC_SLOTS],
+}
+
+impl JitTypeCheckIc {
+    pub(crate) const PLAIN_SLOTS_OFFSET: i32 = 0;
+    pub(crate) const GENERIC_SLOTS_OFFSET: i32 = (TYPE_CHECK_IC_SLOTS * 8) as i32;
+
+    const _ASSERT_LAYOUT: () = {
+        assert!(core::mem::offset_of!(Self, plain_slots) == Self::PLAIN_SLOTS_OFFSET as usize);
+        assert!(core::mem::offset_of!(Self, generic_slots) == Self::GENERIC_SLOTS_OFFSET as usize);
+    };
+
+    pub(crate) fn new() -> Self {
+        Self {
+            plain_slots: core::array::from_fn(|_| AtomicU64::new(0)),
+            generic_slots: core::array::from_fn(|_| AtomicPtr::new(core::ptr::null_mut())),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn insert_plain(&self, tid: u32, matched: bool) {
+        let idx = (tid as usize) & (TYPE_CHECK_IC_SLOTS - 1);
+        let word = (((tid as u64) + 1) << 1) | u64::from(matched);
+        self.plain_slots[idx].store(word, core::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn insert_generic(&self, tid: u32, meta_ptr: u64, matched: bool) {
+        let idx = ((tid as u64 ^ (meta_ptr >> 4)) as usize) & (TYPE_CHECK_IC_SLOTS - 1);
+        if !self.generic_slots[idx]
+            .load(core::sync::atomic::Ordering::Acquire)
+            .is_null()
+        {
+            return;
+        }
+        let raw = Box::into_raw(Box::new(JitGenericTypeCheckEntry {
+            meta_ptr,
+            tid,
+            matched: u8::from(matched),
+        }));
+        if self.generic_slots[idx]
+            .compare_exchange(
+                core::ptr::null_mut(),
+                raw,
+                core::sync::atomic::Ordering::Release,
+                core::sync::atomic::Ordering::Relaxed,
+            )
+            .is_err()
+        {
+            // SAFETY: another thread claimed this slot first; `raw` was never published.
+            unsafe { drop(Box::from_raw(raw)) };
+        }
+    }
+}
+
+impl Drop for JitTypeCheckIc {
+    fn drop(&mut self) {
+        for slot in &mut self.generic_slots {
+            let p = *slot.get_mut();
+            if !p.is_null() {
+                // SAFETY: each non-null slot owns one `Box::into_raw(Box<JitGenericTypeCheckEntry>)`
+                // and `LazyCompiler::drop` unmaps all generated code before fields drop.
+                unsafe { drop(Box::from_raw(p)) };
+            }
+        }
+    }
+}
+
 /// Per-call-site inline direct JIT-to-JIT call IC pinned for the lifetime of compiled code.
 ///
 /// Published by `jit_call_direct` once the callee compiles with matching arity and settled
@@ -123,6 +228,9 @@ pub(crate) struct LazyCompiler {
     /// Heap-pinned guarded-append site ICs referenced by compiled code; dropped only after
     /// `Drop::drop` releases executable mappings.
     append_ics: Vec<Box<JitAppendIc>>,
+    /// Heap-pinned `IsInstance` / `AsCast` site ICs referenced by compiled code; dropped only
+    /// after `Drop::drop` releases executable mappings.
+    type_check_ics: Vec<Box<JitTypeCheckIc>>,
     /// Heap-pinned direct JIT-to-JIT call ICs referenced by compiled code; dropped only after
     /// `Drop::drop` releases executable mappings.
     direct_call_ics: Vec<Box<JitDirectCallIc>>,
@@ -208,6 +316,7 @@ impl LazyCompiler {
             debug_promote: config.debug_promote != 0,
             vcall_leaf_pics: Vec::new(),
             append_ics: Vec::new(),
+            type_check_ics: Vec::new(),
             direct_call_ics: Vec::new(),
             #[cfg(test)]
             finalized: Vec::new(),
@@ -331,6 +440,7 @@ impl LazyCompiler {
             &self.layout,
             &mut self.vcall_leaf_pics,
             &mut self.append_ics,
+            &mut self.type_check_ics,
             &mut self.direct_call_ics,
             func,
             entry_mode,
@@ -377,6 +487,7 @@ impl LazyCompiler {
             &self.layout,
             &mut self.vcall_leaf_pics,
             &mut self.append_ics,
+            &mut self.type_check_ics,
             &mut self.direct_call_ics,
             func,
             translate::EntryMode::AsyncResume,

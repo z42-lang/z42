@@ -51,10 +51,37 @@ pub(super) fn instr_uses_int_cache(rt: &[IrType], instr: &IrInsn) -> bool {
     }
 }
 
-/// If `instr` is a statically-typed integer or float comparison producing a `Bool`
-/// in a single Cranelift block without helper calls, return `Some(dst)`.
+/// True when a type-check target string carries `$mta:` / `$cta:` markers that depend on the
+/// active generic activation and therefore cannot be cached in a site-level `JitTypeCheckIc`.
 #[inline]
-pub(super) fn is_forwardable_cmp(rt: &[IrType], instr: &IrInsn) -> Option<u32> {
+pub(super) fn has_type_param_markers(s: &str) -> bool {
+    s.contains('$') && (s.contains("$mta:") || s.contains("$cta:"))
+}
+
+/// If `instr` produces a `Bool` directly in a Cranelift SSA `i8` value eligible for
+/// `pending_br_cond` forwarding (static int/float comparison or 64-bit concrete `IsInstance` IC),
+/// return `Some(dst)`.
+#[inline]
+pub(super) fn is_forwardable_cmp(
+    rt: &[IrType],
+    instr: &IrInsn,
+    aux_sites: &[IrAuxSite],
+) -> Option<u32> {
+    if cfg!(target_pointer_width = "64") {
+        if let IrInsn::IsInstance { dst, site, .. } = *instr {
+            if is_typed(rt, dst, IrType::Bool) {
+                if let Some(IrAuxSite::TypeCheck { class_name, .. }) =
+                    aux_sites.get(site as usize)
+                {
+                    let cls = unsafe { class_name.as_str() };
+                    if !has_type_param_markers(cls) {
+                        return Some(dst);
+                    }
+                }
+            }
+            return None;
+        }
+    }
     let (dst, a, b) = match *instr {
         IrInsn::Eq { dst, a, b }
         | IrInsn::Ne { dst, a, b }
@@ -275,7 +302,7 @@ pub(super) fn compute_bool_mem_needed(
             IrTerm::BrCond { cond, .. } => {
                 let forwarded_by_tail = slice
                     .last()
-                    .and_then(|ins| is_forwardable_cmp(rt, ins))
+                    .and_then(|ins| is_forwardable_cmp(rt, ins, aux_sites))
                     == Some(cond);
                 if !forwarded_by_tail {
                     mark(cond);

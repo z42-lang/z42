@@ -756,6 +756,76 @@ mod alloc_object {
             ptr
         }
 
+        /// Precompute `(payload, footprint, size_class)` for a plain non-generic `TypeDesc`
+        /// eligible for single-TLS TLAB fast allocation (`None` if oversized or has generic/zero meta).
+        #[inline]
+        pub(in super::super::super) fn plain_object_alloc_meta_in_region(
+            &self,
+            type_desc: &TypeDesc,
+        ) -> Option<(usize, usize, u8)> {
+            if !type_desc.type_args_handle().is_empty()
+                || type_desc.inherited_generic_zeros().is_some()
+            {
+                return None;
+            }
+            let payload = type_desc.object_bytes_len();
+            let (footprint, size_class) =
+                crate::gc::var_region::class_for_with_limit(payload, self.loh_bytes);
+            if size_class == crate::gc::var_region::OVERSIZED_CLASS {
+                return None;
+            }
+            Some((payload, footprint, size_class))
+        }
+
+        /// Single-TLS TLAB fast path for a plain, non-generic `TypeDesc` with precomputed
+        /// `(payload, footprint, size_class)`. Returns `None` whenever the slow path is required
+        /// (strict OOM, bounded heap, active sampler, TLAB refill/flush budget, or pending hole refill).
+        #[inline]
+        pub(in super::super::super) unsafe fn alloc_plain_object_tlab_fast_in_region(
+            &self,
+            type_desc: &TypeDesc,
+            payload: usize,
+            footprint: usize,
+            size_class: u8,
+        ) -> Option<ObjRef> {
+            use std::sync::atomic::Ordering;
+            crate::gc::to_vm::debug_assert_not_native_parked();
+            if self.strict_oom_atomic.load(Ordering::Relaxed)
+                || self.max_bytes_atomic.load(Ordering::Relaxed) != u64::MAX
+                || self.sampler_active.load(Ordering::Relaxed)
+            {
+                return None;
+            }
+            let size = (GcBlockHeader::DATA_OFFSET + payload) as u64;
+            let vref = crate::gc::tlab::try_with_armed_tlab(|tlab| {
+                if tlab.heap_epoch != self.epoch {
+                    return None;
+                }
+                let next_bytes = tlab.pending_bytes + size;
+                if next_bytes >= tlab.flush_budget {
+                    return None;
+                }
+                let vref = if tlab.holes.has(size_class) {
+                    // SAFETY: owner thread; slot belongs to this heap's region.
+                    unsafe { tlab.holes.fill(size_class, payload, BlockType::Object) }
+                } else if tlab.holes.is_dry(size_class) {
+                    tlab.var
+                        .as_mut()?
+                        .fill(payload, footprint, size_class, BlockType::Object)?
+                } else {
+                    return None;
+                };
+                tlab.pending_allocs += 1;
+                tlab.pending_bytes = next_bytes;
+                Some(vref)
+            })?;
+            let vref = self.shade_var_newborn(vref);
+            // SAFETY: fresh unpublished zeroed block; `type_desc` outlives `self`.
+            unsafe { ObjHeader::install_borrowed(vref.header_raw(), type_desc) };
+            vref.publish();
+            Some(ObjRef::from_var(vref))
+        }
+
         /// Zero-`Arc` fast path for `ObjNew` / boxing when `type_desc` is owned by `VmCore`'s
         /// `TypeTable` (which strictly outlives this `Heap`).
         #[inline]
@@ -765,6 +835,23 @@ mod alloc_object {
             type_args: TypeArgs,
         ) -> Value {
             let meta = !type_args.is_empty();
+            if !meta && type_desc.inherited_generic_zeros().is_none() {
+                let payload = type_desc.object_bytes_len();
+                let (footprint, size_class) =
+                    crate::gc::var_region::class_for_with_limit(payload, self.loh_bytes);
+                if size_class != crate::gc::var_region::OVERSIZED_CLASS {
+                    if let Some(handle) = unsafe {
+                        self.alloc_plain_object_tlab_fast_in_region(
+                            type_desc,
+                            payload,
+                            footprint,
+                            size_class,
+                        )
+                    } {
+                        return Value::Object(handle);
+                    }
+                }
+            }
             let payload = type_desc.object_bytes_len() + if meta { META_BYTES } else { 0 };
             self.alloc_object_block(payload, meta, |hdr, p| {
                 // SAFETY: `hdr` / `p` are the unpublished block; `type_desc` outlives `self`.
