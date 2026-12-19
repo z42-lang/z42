@@ -33,7 +33,7 @@ fn program(mode: ExecMode, throws: bool) -> LoadedProgram {
         reg_types: Box::new([]),
         block_index: Default::default(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     };
     let mut module = Module::from_ir(zpkg::ir::Module {
         name: "Demo".into(),
@@ -304,7 +304,7 @@ fn session_cache_shares_definitions_between_programs() {
                 reg_types: Box::new([]),
                 block_index: Default::default(),
                 branch_targets: Vec::new(),
-                frame_meta: None,
+                frame_meta: std::sync::OnceLock::new(),
             }],
             func_index: Default::default(),
         });
@@ -453,7 +453,7 @@ fn no_eager_merge_unit_registration_lands_in_func_table() {
                 reg_types: Box::new([]),
                 block_index: Default::default(),
                 branch_targets: Vec::new(),
-                frame_meta: None,
+                frame_meta: std::sync::OnceLock::new(),
             }],
             func_index: Default::default(),
         }),

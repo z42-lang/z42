@@ -32,7 +32,7 @@ fn fn_with_block_sizes(sizes: &[usize]) -> Function {
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     }
 }
 
@@ -153,12 +153,19 @@ fn prepare_reuses_precomputed_targets_and_skips_block_index_without_exceptions()
     f.branch_targets = vec![crate::ir::BranchTargets::Br(1), crate::ir::BranchTargets::NoBranch];
     f.max_reg = 4;
 
-    assert!(!f.is_prepared(), "frame_meta not yet computed");
+    assert!(f.is_prepared(), "precomputed targets, no exceptions, and max_reg set");
+    assert!(f.frame_meta.get().is_none(), "frame_meta stays lazy until requested");
     f.prepare();
     assert!(f.is_prepared());
+    assert!(f.frame_meta.get().is_none(), "prepare must not eagerly format frame_meta");
     assert!(f.block_index.is_empty(), "block_index should be skipped when targets are precomputed and exception_table is empty");
     assert_eq!(f.branch_targets, vec![crate::ir::BranchTargets::Br(1), crate::ir::BranchTargets::NoBranch]);
     assert_eq!(f.max_reg, 4, "decoder-provided max_reg should be preserved");
+    let (name, file) = f.frame_name_file();
+    assert!(f.frame_meta.get().is_some());
+    let (name2, file2) = f.frame_name_file();
+    assert!(std::sync::Arc::ptr_eq(&name, &name2));
+    assert!(std::sync::Arc::ptr_eq(&file, &file2));
 }
 
 #[test]
@@ -169,6 +176,7 @@ fn prepare_builds_block_index_when_exception_table_is_non_empty() {
     assert!(!f.is_prepared());
     f.prepare();
     assert!(f.is_prepared());
+    assert!(f.frame_meta.get().is_none(), "prepare must not eagerly format frame_meta");
     assert_eq!(f.block_index.get("b0"), Some(&0));
     assert_eq!(f.max_reg, 4);
 }

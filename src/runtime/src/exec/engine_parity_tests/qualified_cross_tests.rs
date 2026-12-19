@@ -89,7 +89,7 @@ fn script(provider: &str, symbol: &str) -> Module {
         reg_types: Box::new([]),
         block_index: Default::default(),
         branch_targets: vec![],
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     });
     Module::new(
         crate::zpkg::image::ModuleData {

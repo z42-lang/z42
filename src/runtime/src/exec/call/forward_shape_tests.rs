@@ -31,7 +31,7 @@ fn wrapper(name: &str, params: usize, args: &[u32], ret: Option<u32>) -> Functio
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 

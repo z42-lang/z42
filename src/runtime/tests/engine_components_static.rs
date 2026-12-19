@@ -42,7 +42,7 @@ fn demo_function(throws: bool) -> z42::metadata::Function {
         blocks: vec![BasicBlock { label: "entry".into(), instructions: vec![Instruction::ConstI64 { dst: 0, val: 42 }],
             terminator: if throws { Terminator::Throw { reg: 0 } } else { Terminator::Ret { reg: Some(0) } } }],
         is_static: true, visibility: 0, method_flags: 0, min_arg: 0, params_from: 0xff, max_reg: 0,
-        cold: None, reg_types: Box::new([]), block_index: Default::default(), branch_targets: Vec::new(), frame_meta: None,
+        cold: None, reg_types: Box::new([]), block_index: Default::default(), branch_targets: Vec::new(), frame_meta: std::sync::OnceLock::new(),
     })
 }
 

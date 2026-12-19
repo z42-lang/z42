@@ -226,7 +226,7 @@ fn write_thread_header(fd: i32, ctx_idx: usize, depth: usize, crashing: bool) {
 /// is a binary search over the line table.
 fn write_frame(fd: i32, frame: &crate::exec::frames::VmFrame) {
     let func = frame.func();
-    match &func.frame_meta {
+    match func.frame_meta.get() {
         Some((name, file)) => {
             sigsafe::write_str(fd, name.as_bytes());
             sigsafe::write_str(fd, b" at ");

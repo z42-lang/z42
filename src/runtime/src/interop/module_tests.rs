@@ -416,7 +416,7 @@ fn blocking_provider_reenters_the_interpreter_and_copies_callback_results() {
         reg_types: Box::new([]),
         block_index: Default::default(),
         branch_targets: vec![],
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     });
     let mut void_function = script_function.clone();
     void_function.name = "Test.Void".into();

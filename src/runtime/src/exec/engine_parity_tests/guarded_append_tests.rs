@@ -114,7 +114,7 @@ fn make_push_func() -> Function {
         ]),
         block_index,
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 
@@ -146,7 +146,7 @@ fn make_driver_func() -> Function {
         reg_types: Box::new([IrType::Ref, IrType::I32, IrType::Unknown]),
         block_index,
         branch_targets: Vec::new(),
-        frame_meta: None,
+        frame_meta: std::sync::OnceLock::new(),
     })
 }
 
@@ -617,7 +617,7 @@ fn guarded_append_pure_loop_preheader_hoist_growth_refresh_and_fallbacks() {
             ]),
             block_index,
             branch_targets: Vec::new(),
-            frame_meta: None,
+            frame_meta: std::sync::OnceLock::new(),
         })
     };
 
@@ -710,7 +710,7 @@ fn guarded_append_pure_loop_preheader_hoist_growth_refresh_and_fallbacks() {
             ]),
             block_index,
             branch_targets: Vec::new(),
-            frame_meta: None,
+            frame_meta: std::sync::OnceLock::new(),
         })
     };
 
