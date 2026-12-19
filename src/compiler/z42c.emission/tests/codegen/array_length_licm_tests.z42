@@ -32,3 +32,33 @@ void test_licm_respects_array_reassignment_and_mutable_length_fields() {
 void test_licm_keeps_array_length_after_a_possible_trap() {
     CheckLength("int F(int[] xs, int divisor) { int i=0; while(i/divisor<xs.Length) i++; return i; }", Opt.All, false);
 }
+
+[Test]
+void test_licm_hoists_array_length_after_pure_prefix_and_cse_dedups_length() {
+    CheckLength("int F(int[] xs) { int i=0; while(i+1<xs.Length) i++; return i; }", Opt.All, true);
+    string ir = IrDump.DumpFuncOpt("int F(int[] xs) { return xs.Length + xs.Length; }", "F", Opt.All);
+    int first = ir.IndexOf(".Length");
+    Assert.True(first >= 0);
+    Assert.Equal(-1, ir.Substring(first + 1).IndexOf(".Length"));
+}
+
+[Test]
+void test_elides_noop_widening_convert_to_i64_but_preserves_narrowing_and_u64() {
+    // Stable temp & loop-var widening (int -> long) should be elided completely under Opt.All.
+    string irArr = IrDump.DumpFuncOpt(
+        "long F(int[] xs) { long s=0L; for(int i=0;i<xs.Length;i++) s = s + (long)xs[i]; return s; }",
+        "F", Opt.All);
+    Assert.Equal(-1, irArr.IndexOf("convert i64"));
+
+    string irLoopVar = IrDump.DumpFuncOpt(
+        "long F(int n) { long s=0L; for(int i=0;i<n;i++) s = s + (long)i; return s; }",
+        "F", Opt.All);
+    Assert.Equal(-1, irLoopVar.IndexOf("convert i64"));
+
+    // Narrowing (long -> int) and U64 boundary casts must be preserved.
+    string irNarrow = IrDump.DumpFuncOpt("int F(long x) { return (int)x; }", "F", Opt.All);
+    Assert.True(irNarrow.IndexOf("convert i32") >= 0);
+    string irU64 = IrDump.DumpFuncOpt("ulong F(long x) { return (ulong)x; }", "F", Opt.All);
+    Assert.True(irU64.IndexOf("convert u64") >= 0);
+}
+

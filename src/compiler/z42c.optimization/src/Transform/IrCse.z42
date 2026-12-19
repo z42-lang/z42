@@ -26,8 +26,10 @@ internal sealed class IrCse {
                 }
                 if (hasRemap) { IrOptInfo.ReplaceReads(blk.Instrs[ii], remap); }
                 string key = IrOptInfo.CseKey(blk.Instrs[ii], defs, pc, optSet, pureTable);
-                if (key != null && blk.Instrs[ii] is FieldGetInstr
-                    && writtenFields.ContainsKey((blk.Instrs[ii] as FieldGetInstr).Field)) { key = null; }
+                if (key != null && blk.Instrs[ii] is FieldGetInstr) {
+                    FieldGetInstr fg = blk.Instrs[ii] as FieldGetInstr;
+                    if (!fg.IsArrayLength && writtenFields.ContainsKey(fg.Field)) { key = null; }
+                }
                 if (key != null) {
                     if (seen.ContainsKey(key)) {
                         TypedReg first = seen.Get(key) as TypedReg;
