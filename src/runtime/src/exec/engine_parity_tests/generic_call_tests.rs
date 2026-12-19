@@ -1222,3 +1222,166 @@ fn virtual_scalar_leaf_pic_forwards_ref_array_receiver_and_handles_null_slot() {
     assert_eq!(dispatch_vcall_slow_hits(), warm + 1);
 }
 
+#[test]
+fn virtual_scalar_leaf_pic_handles_primitive_i64_identity_and_eq() {
+    use crate::exec::services::dispatch_vcall_slow_hits;
+    use crate::object::tokens::{alloc_type_id_block, TypeId};
+    use crate::object::{NativeData, TypeDesc};
+    use crate::zpkg::ir::reg_type::IrType;
+
+    let make_module = || {
+        // `Std.Int32.GetHashCode`: identity leaf (`return this`), with `IrType::Ref` on reg 0
+        // matching `z42c` FunctionEmitter's convention for all instance methods.
+        let mut int_hash = func("Std.Int32.GetHashCode", 1, false, vec![], Some(0));
+        int_hash.reg_types = Box::from([IrType::Ref]);
+
+        // `BoxedHash.GetHashCode`: object constant leaf coexisting in the same polymorphic PIC.
+        let mut obj_hash = func(
+            "BoxedHash.GetHashCode",
+            1,
+            false,
+            vec![Instruction::ConstI64 { dst: 1, val: 777 }],
+            Some(1),
+        );
+        obj_hash.reg_types = Box::from([IrType::Ref, IrType::I32]);
+
+        // `Std.Int32.Equals`: equality leaf (`return this == other`), `IrType::Ref` on reg 0.
+        let mut int_eq = func(
+            "Std.Int32.Equals",
+            2,
+            false,
+            vec![Instruction::Eq { dst: 2, a: 0, b: 1 }],
+            Some(2),
+        );
+        int_eq.reg_types = Box::from([IrType::Ref, IrType::I32, IrType::Bool]);
+
+        let mut call_hash = func(
+            "CallHash",
+            1,
+            true,
+            vec![Instruction::VCall(Box::new(VCallInsn {
+                dst: 1,
+                obj: 0,
+                method: "GetHashCode".into(),
+                args: Box::default(),
+                method_type_args: Box::default(),
+            }))],
+            Some(1),
+        );
+        call_hash.reg_types = Box::from([IrType::Unknown, IrType::I32]);
+
+        let mut call_eq = func(
+            "CallEq",
+            2,
+            true,
+            vec![Instruction::VCall(Box::new(VCallInsn {
+                dst: 2,
+                obj: 0,
+                method: "Equals".into(),
+                args: Box::new([1]),
+                method_type_args: Box::default(),
+            }))],
+            Some(2),
+        );
+        call_eq.reg_types = Box::from([IrType::Unknown, IrType::Unknown, IrType::Bool]);
+
+        module_of(vec![int_hash, obj_hash, int_eq, call_hash, call_eq])
+    };
+
+    for use_jit in [false, true] {
+        let module = make_module();
+        let vm = VmContext::new();
+        if use_jit {
+            let mut cfg = default_config();
+            cfg.threshold = 1;
+            install(&vm, &module, cfg).unwrap();
+            assert!(resolve_id(&vm, 3));
+            assert!(resolve_id(&vm, 4));
+        }
+
+        let td = std::sync::Arc::new(TypeDesc {
+            id: TypeId(alloc_type_id_block(1)),
+            name: "BoxedHash".into(),
+            class_flags: 0,
+            visibility: 0,
+            base_name: None,
+            fields: Vec::new(),
+            field_index: Default::default(),
+            vtable: vec![("GetHashCode".into(), "BoxedHash.GetHashCode".into())],
+            vtable_index: [("GetHashCode".into(), 0)].into_iter().collect(),
+            cold: None,
+        });
+        let boxed = vm.heap().alloc_object(td, Vec::new(), NativeData::None);
+
+        let invoke = |func_idx: usize, args: &[Value]| -> ExecOutcome {
+            if use_jit {
+                call_fn(&vm, &module, &module.functions[func_idx], args).unwrap()
+            } else {
+                crate::exec::engine::invoke_args(
+                    &vm,
+                    &module,
+                    &module.functions[func_idx],
+                    crate::exec::args::CallArgs::Values(args),
+                    &[],
+                )
+                .unwrap()
+            }
+        };
+
+        // Warm both Identity (I64) and Const (Object) in the same PIC.
+        for _ in 0..3 {
+            let out_i = invoke(3, &[Value::I64(42)]);
+            assert!(matches!(out_i, ExecOutcome::Returned(Some(Value::I64(42)))));
+            let out_o = invoke(3, &[boxed]);
+            assert!(matches!(out_o, ExecOutcome::Returned(Some(Value::I64(777)))));
+        }
+        let warm_hash = dispatch_vcall_slow_hits();
+        assert!(matches!(
+            invoke(3, &[Value::I64(-99)]),
+            ExecOutcome::Returned(Some(Value::I64(-99)))
+        ));
+        assert!(matches!(
+            invoke(3, &[boxed]),
+            ExecOutcome::Returned(Some(Value::I64(777)))
+        ));
+        assert_eq!(
+            dispatch_vcall_slow_hits(),
+            warm_hash,
+            "warm Identity/Const VCall PIC should avoid Core slow path (use_jit={use_jit})"
+        );
+
+        // Warm Eq (I64, I64) -> Bool.
+        for _ in 0..3 {
+            assert!(matches!(
+                invoke(4, &[Value::I64(17), Value::I64(17)]),
+                ExecOutcome::Returned(Some(Value::Bool(true)))
+            ));
+            assert!(matches!(
+                invoke(4, &[Value::I64(17), Value::I64(18)]),
+                ExecOutcome::Returned(Some(Value::Bool(false)))
+            ));
+        }
+        let warm_eq = dispatch_vcall_slow_hits();
+        assert!(matches!(
+            invoke(4, &[Value::I64(0), Value::I64(0)]),
+            ExecOutcome::Returned(Some(Value::Bool(true)))
+        ));
+        assert!(matches!(
+            invoke(4, &[Value::I64(-5), Value::I64(5)]),
+            ExecOutcome::Returned(Some(Value::Bool(false)))
+        ));
+        assert_eq!(
+            dispatch_vcall_slow_hits(),
+            warm_eq,
+            "warm Eq VCall PIC should avoid Core slow path (use_jit={use_jit})"
+        );
+
+        // Non-I64 argument with zero payload (Null) must NOT match I64(0) in the fast path.
+        assert!(matches!(
+            invoke(4, &[Value::I64(0), Value::Null]),
+            ExecOutcome::Returned(Some(Value::Bool(false)))
+        ));
+    }
+}
+
+

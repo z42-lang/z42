@@ -8,7 +8,7 @@
 use core::ffi::c_void;
 
 /// Current wire version of [`VmLayout`].
-pub const VM_LAYOUT_VERSION: u32 = 4;
+pub const VM_LAYOUT_VERSION: u32 = 5;
 
 /// Sentinel returned by `jit_get_bool` when condition evaluation threw an exception.
 pub const GET_BOOL_ERR: u8 = 255;
@@ -227,6 +227,7 @@ pub struct VmLayout {
     pub vcall_ic_slots: u32,
     pub vcall_boxed_id_limit: u32,
     pub vcall_boxed_id_or: u32,
+    pub vcall_prim_i64_id: u32,
 
     // ── Token sentinel ──────────────────────────────────────────────────────
     pub unresolved_token: u32,
@@ -270,7 +271,7 @@ pub unsafe fn object_type_id(layout: &VmLayout, obj: z42_abi::types::AbiValue) -
     }
 }
 
-/// Inline polymorphic `VCallIc` lookup for heap `Object` and `BoxedStruct` receivers.
+/// Inline polymorphic `VCallIc` lookup for heap `Object`, `BoxedStruct`, and `I64` receivers.
 ///
 /// Matches Core's `metadata::dispatch::vcall::vcall_ic_hit` + `receiver_type_id` exactly:
 /// scans `VCallIc::entries` (at offset 0) with early exit on `unresolved_token` and returns
@@ -299,6 +300,12 @@ pub unsafe fn try_inline_vcall_ic(
         }
         let tid = if let Some(tid) = unsafe { object_type_id(layout, obj) } {
             tid
+        } else if obj.tag == value_tag::I64 {
+            let id = layout.vcall_prim_i64_id;
+            if id == 0 || id == layout.unresolved_token {
+                return None;
+            }
+            id
         } else if obj.tag == value_tag::BOXED_STRUCT {
             let hdr = (obj.payload & layout.obj_handle_addr_mask) as *const u8;
             let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
