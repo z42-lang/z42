@@ -1,6 +1,7 @@
 namespace Demo.GenericApp;
 
 using Demo.GenericContract;
+using Std.Collections;
 
 // The local non-generic class and imported generic union share a short name.
 class Outcome { public int Code; }
@@ -24,6 +25,13 @@ void Main() {
     items[1] = Outcome<string, long>.Ok("hello");
     Assert.True(items[0] is Outcome.Empty);
     Assert.True(items[1] is Outcome.Ok("hello"));
+    var map = new Dictionary<Outcome<string, long>, int>();
+    map[items[1]] = 3;
+    Assert.True(map.ContainsKey(Outcome<string, long>.Ok("hello")));
+    Assert.True(map[Outcome<string, long>.Ok("hello")] == 3);
+    Assert.True(map.Keys()[0] == items[1]);
+    Assert.True(items[1].Equals((object)map.Keys()[0]));
+    Assert.Equal(items[1].GetHashCode(), ((object)items[1]).GetHashCode());
     Outcome<Item, string> local = .Ok(new Item(42));
     Assert.True(local is Outcome.Ok(Item { Code: 42 }));
     Outcome<Outcome<int, string>, string> nested = .Ok(Outcome<int, string>.Ok(7));
