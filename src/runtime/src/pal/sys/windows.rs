@@ -169,6 +169,11 @@ pub(crate) mod process {
         /// An unnamed job object owning one child's process tree; closed on drop.
         pub(super) struct Job(Handle);
 
+        // SAFETY: Win32 Job Object `HANDLE`s are kernel object handles safe to transfer across
+        // threads and invoke `TerminateJobObject` / `CloseHandle` concurrently or from another thread.
+        unsafe impl Send for Job {}
+        unsafe impl Sync for Job {}
+
         impl Job {
             /// A fresh job with `child` assigned to it, or `None` if either call fails (the
             /// timeout then falls back to killing the direct child only).
