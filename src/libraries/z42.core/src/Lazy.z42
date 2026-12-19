@@ -1,35 +1,143 @@
 namespace Std;
 
-/// 延迟的一次性初始化容器（C# System.Lazy<T> 对标）。
+using Std.Threading;
+
+internal static class LazySentinel {
+    internal static readonly object Created = new Object();
+    internal static readonly object Faulted = new Object();
+    internal static readonly object Initializing = new Object();
+}
+
+/// 延迟的一次性初始化容器（默认线程安全，对标 .NET `System.Lazy<T>`）。
 ///
-/// 包装 `Func<T>` 工厂；首次读 `Value` 才运行工厂并缓存，之后返回缓存值。仅单线程
-/// memoize（对应 C# LazyThreadSafetyMode.None）。
+/// 默认使用自适应互斥锁保证多线程与多异步任务并发访问 `Value` 时工厂最多执行一次；
+/// 也可显式传入 `isThreadSafe: false` 选择无锁单线程模式，或用 `Lazy<T>.FromValue(value)` 构造已就绪实例。
+/// 工厂完成后立即解除委托引用（`_factory = null`）避免捕获闭包常驻；工厂递归读取自身 `Value`
+/// 抛出 `InvalidOperationException`，工厂抛出的未捕获异常会被缓存并在后续访问时重抛。
 public sealed class Lazy<T> {
+    // 引用字段读写具备 Release/Acquire 内存序保证，使快路径 `Object.ReferenceEquals(_state, Created)`
+    // 在 x86-64 与 ARM64 上无需加锁即可安全观察已完成写入的 `_value` 与 `_fault`。
+    private object _state;
+    private object _mon;
     private Func<T> _factory;
+    private Exception _fault;
     private T _value;
-    private bool _created;
 
-    /// 以工厂构造。
-    public Lazy(Func<T> factory) {
-        _factory = factory;
-        _created = false;
-    }
-
-    /// 值是否已被物化。
-    public bool IsValueCreated {
-        get { return _created; }
-    }
-
-    /// 延迟计算的值。首次读调用工厂并缓存，之后返回缓存。
-    public T Value {
-        get { return this._force(); }
-    }
-
-    private T _force() {
-        if (!_created) {
-            _value = _factory();
-            _created = true;
+    /// 以工厂构造默认线程安全的延迟初始化容器。
+    /// @throws ArgumentNullException `valueFactory` 为 `null` 时。
+    public Lazy(Func<T> valueFactory) {
+        if (valueFactory == null) {
+            throw new ArgumentNullException("valueFactory");
         }
-        return _value;
+        this._factory = valueFactory;
+        this._mon = Monitor.New();
+        this._state = null;
+    }
+
+    /// 以工厂与显式线程安全开关构造延迟初始化容器。
+    /// @param isThreadSafe `true` 时并发安全且仅执行一次工厂；`false` 时为无锁单线程模式。
+    /// @throws ArgumentNullException `valueFactory` 为 `null` 时。
+    public Lazy(Func<T> valueFactory, bool isThreadSafe) {
+        if (valueFactory == null) {
+            throw new ArgumentNullException("valueFactory");
+        }
+        this._factory = valueFactory;
+        this._mon = isThreadSafe ? Monitor.New() : null;
+        this._state = null;
+    }
+
+    private Lazy(T value, object stateSentinel) {
+        this._value = value;
+        this._factory = null;
+        this._mon = null;
+        this._state = stateSentinel;
+    }
+
+    /// 以已就绪的 `value` 直接构造容器（`IsValueCreated` 立即为 `true`，零锁分配）。
+    public static Lazy<T> FromValue(T value) {
+        return new Lazy<T>(value, LazySentinel.Created);
+    }
+
+    /// 值是否已成功物化（工厂抛出异常时仍为 `false`）。
+    public bool IsValueCreated {
+        get { return Object.ReferenceEquals(this._state, LazySentinel.Created); }
+    }
+
+    /// 获取延迟计算的值；首次访问执行工厂并缓存结果，后续访问无锁返回缓存值。
+    /// @throws InvalidOperationException 工厂执行期间递归访问同一实例的 `Value` 时。
+    public T Value {
+        get {
+            object st = this._state;
+            if (Object.ReferenceEquals(st, LazySentinel.Created)) {
+                return this._value;
+            }
+            if (Object.ReferenceEquals(st, LazySentinel.Faulted)) {
+                throw this._fault;
+            }
+            return this._materialize();
+        }
+    }
+
+    private T _materialize() {
+        object mon = this._mon;
+        if (mon == null) {
+            return this._materializeUnsynchronized();
+        }
+        try {
+            Monitor.EnterAdaptive(mon);
+        } catch (LockRecursionException) {
+            throw new InvalidOperationException("ValueFactory attempted to access the Value property of this instance.");
+        }
+        try {
+            object st = this._state;
+            if (Object.ReferenceEquals(st, LazySentinel.Created)) {
+                return this._value;
+            }
+            if (Object.ReferenceEquals(st, LazySentinel.Faulted)) {
+                throw this._fault;
+            }
+            Func<T> fn = this._factory;
+            try {
+                T computed = fn();
+                this._value = computed;
+                this._factory = null;
+                this._state = LazySentinel.Created;
+                return computed;
+            } catch (Exception ex) {
+                this._fault = ex;
+                this._factory = null;
+                this._state = LazySentinel.Faulted;
+                throw ex;
+            }
+        } finally {
+            Monitor.ExitUnchanged(mon);
+        }
+    }
+
+    private T _materializeUnsynchronized() {
+        object st = this._state;
+        if (Object.ReferenceEquals(st, LazySentinel.Created)) {
+            return this._value;
+        }
+        if (Object.ReferenceEquals(st, LazySentinel.Faulted)) {
+            throw this._fault;
+        }
+        if (Object.ReferenceEquals(st, LazySentinel.Initializing)) {
+            throw new InvalidOperationException("ValueFactory attempted to access the Value property of this instance.");
+        }
+        Func<T> fn = this._factory;
+        this._state = LazySentinel.Initializing;
+        try {
+            T computed = fn();
+            this._value = computed;
+            this._factory = null;
+            this._state = LazySentinel.Created;
+            return computed;
+        } catch (Exception ex) {
+            this._fault = ex;
+            this._factory = null;
+            this._state = LazySentinel.Faulted;
+            throw ex;
+        }
     }
 }

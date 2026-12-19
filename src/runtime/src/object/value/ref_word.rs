@@ -225,7 +225,7 @@ fn decode_old_word(old: u64) -> Value {
 // A nonzero old word is returned only while a major mark is active.
 #[cold]
 #[inline(never)]
-fn record_old_word(old: u64) {
+pub(crate) fn record_old_word(old: u64) {
     crate::gc::satb::record_overwrite(&decode_old_word(old));
 }
 

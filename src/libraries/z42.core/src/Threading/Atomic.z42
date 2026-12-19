@@ -1,217 +1,345 @@
 namespace Std.Threading;
 
-
-/// 硬件无锁 32 位原子整数（顺序一致语义）。
+/// 硬件无锁 32 位有符号原子整数（真实 32 位回绕截断，默认顺序一致语义）。
 public sealed class AtomicInt {
     private readonly object _handle;
 
-    /// 以 `initial` 初始化原子整数。
+    /// 以 `initial` 初始化 32 位原子整数。
     public AtomicInt(int initial = 0) {
-        this._handle = Interlocked.HandleNew((long)initial);
+        this._handle = Interlocked.Handle32New(initial);
     }
 
-    /// 原子读取当前值。
+    /// 按顺序一致语义原子读取当前值。
     public int Load() {
-        return (int)Interlocked.HandleLoad(this._handle);
+        return Interlocked.Handle32Load(this._handle, 4);
     }
 
-    /// 原子写入新值。
+    /// 按指定内存序 `order` 原子读取当前值（支持 `Relaxed`、`Acquire`、`SeqCst`）。
+    /// @throws ArgumentException `order` 为 `Release` 或 `AcqRel` 时。
+    public int Load(MemoryOrder order) {
+        return Interlocked.Handle32Load(this._handle, (int)order);
+    }
+
+    /// 按顺序一致语义原子写入新值。
     public void Store(int value) {
-        Interlocked.HandleStore(this._handle, (long)value);
+        Interlocked.Handle32Store(this._handle, value, 4);
     }
 
-    /// 原子交换为 `value` 并返回旧值。
+    /// 按指定内存序 `order` 原子写入新值（支持 `Relaxed`、`Release`、`SeqCst`）。
+    /// @throws ArgumentException `order` 为 `Acquire` 或 `AcqRel` 时。
+    public void Store(int value, MemoryOrder order) {
+        Interlocked.Handle32Store(this._handle, value, (int)order);
+    }
+
+    /// 按顺序一致语义原子交换为 `value` 并返回旧值。
     public int Exchange(int value) {
-        return (int)Interlocked.HandleExchange(this._handle, (long)value);
+        return Interlocked.Handle32Exchange(this._handle, value, 4);
     }
 
-    /// 原子比较并交换：当前值等于 `expected` 时写入 `desired`，返回操作前的旧值。
+    /// 按指定内存序 `order` 原子交换为 `value` 并返回旧值。
+    public int Exchange(int value, MemoryOrder order) {
+        return Interlocked.Handle32Exchange(this._handle, value, (int)order);
+    }
+
+    /// 按顺序一致语义原子比较并交换：当前值等于 `expected` 时写入 `desired`，始终返回操作前观察到的旧值。
     public int CompareExchange(int expected, int desired) {
-        return (int)Interlocked.HandleCompareExchange(this._handle, (long)expected, (long)desired);
+        return Interlocked.Handle32CompareExchange(this._handle, expected, desired, 4);
     }
 
-    /// 原子加 `delta` 并返回加法后的新值。
+    /// 按指定内存序 `order` 原子比较并交换：当前值等于 `expected` 时写入 `desired`，始终返回操作前观察到的旧值。
+    public int CompareExchange(int expected, int desired, MemoryOrder order) {
+        return Interlocked.Handle32CompareExchange(this._handle, expected, desired, (int)order);
+    }
+
+    /// 按顺序一致语义原子加 `delta` 并返回加法前的旧值。
+    public int FetchAdd(int delta) {
+        return Interlocked.Handle32FetchAdd(this._handle, delta, 4);
+    }
+
+    /// 按指定内存序 `order` 原子加 `delta` 并返回加法前的旧值。
+    public int FetchAdd(int delta, MemoryOrder order) {
+        return Interlocked.Handle32FetchAdd(this._handle, delta, (int)order);
+    }
+
+    /// 按顺序一致语义原子加 `delta` 并返回 32 位回绕后的新值。
     public int Add(int delta) {
-        return (int)(Interlocked.HandleFetchAdd(this._handle, (long)delta) + (long)delta);
+        int prev = Interlocked.Handle32FetchAdd(this._handle, delta, 4);
+        return (int)((long)prev + (long)delta);
     }
 
-    /// 原子自增 1 并返回自增后的新值。
+    /// 按指定内存序 `order` 原子加 `delta` 并返回 32 位回绕后的新值。
+    public int Add(int delta, MemoryOrder order) {
+        int prev = Interlocked.Handle32FetchAdd(this._handle, delta, (int)order);
+        return (int)((long)prev + (long)delta);
+    }
+
+    /// 按顺序一致语义原子自增 1 并返回自增后的新值。
     public int Increment() {
         return this.Add(1);
     }
 
-    /// 原子自减 1 并返回自减后的新值。
+    /// 按顺序一致语义原子自减 1 并返回自减后的新值。
     public int Decrement() {
         return this.Add(-1);
     }
+
+    /// 按顺序一致语义原子按位与 `mask`，返回操作前的旧值。
+    public int FetchAnd(int mask) {
+        return Interlocked.Handle32FetchAnd(this._handle, mask, 4);
+    }
+
+    /// 按指定内存序 `order` 原子按位与 `mask`，返回操作前的旧值。
+    public int FetchAnd(int mask, MemoryOrder order) {
+        return Interlocked.Handle32FetchAnd(this._handle, mask, (int)order);
+    }
+
+    /// 按顺序一致语义原子按位或 `mask`，返回操作前的旧值。
+    public int FetchOr(int mask) {
+        return Interlocked.Handle32FetchOr(this._handle, mask, 4);
+    }
+
+    /// 按指定内存序 `order` 原子按位或 `mask`，返回操作前的旧值。
+    public int FetchOr(int mask, MemoryOrder order) {
+        return Interlocked.Handle32FetchOr(this._handle, mask, (int)order);
+    }
+
+    /// 按顺序一致语义原子按位异或 `mask`，返回操作前的旧值。
+    public int FetchXor(int mask) {
+        return Interlocked.Handle32FetchXor(this._handle, mask, 4);
+    }
+
+    /// 按指定内存序 `order` 原子按位异或 `mask`，返回操作前的旧值。
+    public int FetchXor(int mask, MemoryOrder order) {
+        return Interlocked.Handle32FetchXor(this._handle, mask, (int)order);
+    }
 }
 
-/// 硬件无锁 64 位原子整数（顺序一致语义）。
+/// 硬件无锁 64 位有符号原子整数（默认顺序一致语义）。
 public sealed class AtomicLong {
     private readonly object _handle;
 
-    /// 以 `initial` 初始化原子长整数。
+    /// 以 `initial` 初始化 64 位原子长整数。
     public AtomicLong(long initial = 0L) {
         this._handle = Interlocked.HandleNew(initial);
     }
 
-    /// 原子读取当前值。
+    /// 按顺序一致语义原子读取当前值。
     public long Load() {
         return Interlocked.HandleLoad(this._handle);
     }
 
-    /// 原子写入新值。
+    /// 按指定内存序 `order` 原子读取当前值（支持 `Relaxed`、`Acquire`、`SeqCst`）。
+    /// @throws ArgumentException `order` 为 `Release` 或 `AcqRel` 时。
+    public long Load(MemoryOrder order) {
+        return Interlocked.HandleLoadOrd(this._handle, (int)order);
+    }
+
+    /// 按顺序一致语义原子写入新值。
     public void Store(long value) {
         Interlocked.HandleStore(this._handle, value);
     }
 
-    /// 原子交换为 `value` 并返回旧值。
+    /// 按指定内存序 `order` 原子写入新值（支持 `Relaxed`、`Release`、`SeqCst`）。
+    /// @throws ArgumentException `order` 为 `Acquire` 或 `AcqRel` 时。
+    public void Store(long value, MemoryOrder order) {
+        Interlocked.HandleStoreOrd(this._handle, value, (int)order);
+    }
+
+    /// 按顺序一致语义原子交换为 `value` 并返回旧值。
     public long Exchange(long value) {
         return Interlocked.HandleExchange(this._handle, value);
     }
 
-    /// 原子比较并交换：当前值等于 `expected` 时写入 `desired`，返回操作前的旧值。
+    /// 按指定内存序 `order` 原子交换为 `value` 并返回旧值。
+    public long Exchange(long value, MemoryOrder order) {
+        return Interlocked.HandleExchangeOrd(this._handle, value, (int)order);
+    }
+
+    /// 按顺序一致语义原子比较并交换：当前值等于 `expected` 时写入 `desired`，始终返回操作前观察到的旧值。
     public long CompareExchange(long expected, long desired) {
         return Interlocked.HandleCompareExchange(this._handle, expected, desired);
     }
 
-    /// 原子加 `delta` 并返回加法后的新值。
-    public long Add(long delta) {
-        return Interlocked.HandleFetchAdd(this._handle, delta) + delta;
+    /// 按指定内存序 `order` 原子比较并交换：当前值等于 `expected` 时写入 `desired`，始终返回操作前观察到的旧值。
+    public long CompareExchange(long expected, long desired, MemoryOrder order) {
+        return Interlocked.HandleCompareExchangeOrd(this._handle, expected, desired, (int)order);
     }
 
-    /// 原子自增 1 并返回自增后的新值。
+    /// 按顺序一致语义原子加 `delta` 并返回加法前的旧值。
+    public long FetchAdd(long delta) {
+        return Interlocked.HandleFetchAdd(this._handle, delta);
+    }
+
+    /// 按指定内存序 `order` 原子加 `delta` 并返回加法前的旧值。
+    public long FetchAdd(long delta, MemoryOrder order) {
+        return Interlocked.HandleFetchAddOrd(this._handle, delta, (int)order);
+    }
+
+    /// 按顺序一致语义原子加 `delta` 并返回 64 位回绕后的新值。
+    public long Add(long delta) {
+        ulong prev = (ulong)Interlocked.HandleFetchAdd(this._handle, delta);
+        return (long)(prev + (ulong)delta);
+    }
+
+    /// 按指定内存序 `order` 原子加 `delta` 并返回 64 位回绕后的新值。
+    public long Add(long delta, MemoryOrder order) {
+        ulong prev = (ulong)Interlocked.HandleFetchAddOrd(this._handle, delta, (int)order);
+        return (long)(prev + (ulong)delta);
+    }
+
+    /// 按顺序一致语义原子自增 1 并返回自增后的新值。
     public long Increment() {
         return this.Add(1L);
     }
 
-    /// 原子自减 1 并返回自减后的新值。
+    /// 按顺序一致语义原子自减 1 并返回自减后的新值。
     public long Decrement() {
         return this.Add(-1L);
     }
+
+    /// 按顺序一致语义原子按位与 `mask`，返回操作前的旧值。
+    public long FetchAnd(long mask) {
+        return Interlocked.HandleFetchAndOrd(this._handle, mask, 4);
+    }
+
+    /// 按指定内存序 `order` 原子按位与 `mask`，返回操作前的旧值。
+    public long FetchAnd(long mask, MemoryOrder order) {
+        return Interlocked.HandleFetchAndOrd(this._handle, mask, (int)order);
+    }
+
+    /// 按顺序一致语义原子按位或 `mask`，返回操作前的旧值。
+    public long FetchOr(long mask) {
+        return Interlocked.HandleFetchOrOrd(this._handle, mask, 4);
+    }
+
+    /// 按指定内存序 `order` 原子按位或 `mask`，返回操作前的旧值。
+    public long FetchOr(long mask, MemoryOrder order) {
+        return Interlocked.HandleFetchOrOrd(this._handle, mask, (int)order);
+    }
+
+    /// 按顺序一致语义原子按位异或 `mask`，返回操作前的旧值。
+    public long FetchXor(long mask) {
+        return Interlocked.HandleFetchXorOrd(this._handle, mask, 4);
+    }
+
+    /// 按指定内存序 `order` 原子按位异或 `mask`，返回操作前的旧值。
+    public long FetchXor(long mask, MemoryOrder order) {
+        return Interlocked.HandleFetchXorOrd(this._handle, mask, (int)order);
+    }
 }
 
-/// 硬件无锁原子布尔值（顺序一致语义）。
+/// 硬件无锁原子布尔值（默认顺序一致语义）。
 public sealed class AtomicBool {
     private readonly object _handle;
 
     /// 以 `initial` 初始化原子布尔值。
     public AtomicBool(bool initial = false) {
-        this._handle = Interlocked.HandleNew(initial ? 1L : 0L);
+        this._handle = Interlocked.Handle32New(initial ? 1 : 0);
     }
 
-    /// 原子读取当前值。
+    /// 按顺序一致语义原子读取当前值。
     public bool Load() {
-        return Interlocked.HandleLoad(this._handle) != 0L;
+        return Interlocked.Handle32Load(this._handle, 4) != 0;
     }
 
-    /// 原子写入新值。
+    /// 按指定内存序 `order` 原子读取当前值（支持 `Relaxed`、`Acquire`、`SeqCst`）。
+    public bool Load(MemoryOrder order) {
+        return Interlocked.Handle32Load(this._handle, (int)order) != 0;
+    }
+
+    /// 按顺序一致语义原子写入新值。
     public void Store(bool value) {
-        Interlocked.HandleStore(this._handle, value ? 1L : 0L);
+        Interlocked.Handle32Store(this._handle, value ? 1 : 0, 4);
     }
 
-    /// 原子交换为 `value` 并返回旧值。
+    /// 按指定内存序 `order` 原子写入新值（支持 `Relaxed`、`Release`、`SeqCst`）。
+    public void Store(bool value, MemoryOrder order) {
+        Interlocked.Handle32Store(this._handle, value ? 1 : 0, (int)order);
+    }
+
+    /// 按顺序一致语义原子交换为 `value` 并返回旧值。
     public bool Exchange(bool value) {
-        return Interlocked.HandleExchange(this._handle, value ? 1L : 0L) != 0L;
+        return Interlocked.Handle32Exchange(this._handle, value ? 1 : 0, 4) != 0;
     }
 
-    /// 原子比较并交换：当前等于 `expected` 时写入 `desired`，返回操作前的旧值。
+    /// 按指定内存序 `order` 原子交换为 `value` 并返回旧值。
+    public bool Exchange(bool value, MemoryOrder order) {
+        return Interlocked.Handle32Exchange(this._handle, value ? 1 : 0, (int)order) != 0;
+    }
+
+    /// 按顺序一致语义原子比较并交换：当前等于 `expected` 时写入 `desired`，返回操作前观察到的旧值。
     public bool CompareExchange(bool expected, bool desired) {
-        long e = expected ? 1L : 0L;
-        long d = desired ? 1L : 0L;
-        return Interlocked.HandleCompareExchange(this._handle, e, d) != 0L;
+        int e = expected ? 1 : 0;
+        int d = desired ? 1 : 0;
+        return Interlocked.Handle32CompareExchange(this._handle, e, d, 4) != 0;
+    }
+
+    /// 按指定内存序 `order` 原子比较并交换：当前等于 `expected` 时写入 `desired`，返回操作前观察到的旧值。
+    public bool CompareExchange(bool expected, bool desired, MemoryOrder order) {
+        int e = expected ? 1 : 0;
+        int d = desired ? 1 : 0;
+        return Interlocked.Handle32CompareExchange(this._handle, e, d, (int)order) != 0;
     }
 }
 
-/// 面向 `AtomicInt` / `AtomicLong` 的静态无锁原子操作入口。
-public static class Interlocked {
-    /// 原子读取 `location`。
-    public static int Read(AtomicInt location) {
-        if (location == null) { throw new ArgumentNullException("location"); }
-        return location.Load();
+/// 具备分代写屏障与增量 SATB 删除屏障保护的硬件无锁引用原子槽（按引用同一性比较）。
+public sealed class AtomicReference<T> where T : class {
+    private readonly object _handle;
+
+    /// 以初始引用 `initial`（允许为 `null`）构造原子引用槽。
+    public AtomicReference(T initial = null) {
+        this._handle = Interlocked.HandleRefNew(initial);
     }
 
-    /// 原子读取 `location`。
-    public static long Read(AtomicLong location) {
-        if (location == null) { throw new ArgumentNullException("location"); }
-        return location.Load();
+    /// 按顺序一致语义原子读取当前引用。
+    public T Load() {
+        object raw = Interlocked.HandleRefLoad(this._handle, 4);
+        if (raw == null) { return null; }
+        return (T)raw;
     }
 
-    /// 原子自增 1 并返回新值。
-    public static int Increment(AtomicInt location) {
-        if (location == null) { throw new ArgumentNullException("location"); }
-        return location.Increment();
+    /// 按指定内存序 `order` 原子读取当前引用（支持 `Relaxed`、`Acquire`、`SeqCst`）。
+    public T Load(MemoryOrder order) {
+        object raw = Interlocked.HandleRefLoad(this._handle, (int)order);
+        if (raw == null) { return null; }
+        return (T)raw;
     }
 
-    /// 原子自增 1 并返回新值。
-    public static long Increment(AtomicLong location) {
-        if (location == null) { throw new ArgumentNullException("location"); }
-        return location.Increment();
+    /// 按顺序一致语义原子写入新引用。
+    public void Store(T value) {
+        Interlocked.HandleRefStore(this._handle, value, 4);
     }
 
-    /// 原子自减 1 并返回新值。
-    public static int Decrement(AtomicInt location) {
-        if (location == null) { throw new ArgumentNullException("location"); }
-        return location.Decrement();
+    /// 按指定内存序 `order` 原子写入新引用（支持 `Relaxed`、`Release`、`SeqCst`）。
+    public void Store(T value, MemoryOrder order) {
+        Interlocked.HandleRefStore(this._handle, value, (int)order);
     }
 
-    /// 原子自减 1 并返回新值。
-    public static long Decrement(AtomicLong location) {
-        if (location == null) { throw new ArgumentNullException("location"); }
-        return location.Decrement();
+    /// 按顺序一致语义原子交换为 `value` 并返回先前持有的引用。
+    public T Exchange(T value) {
+        object prev = Interlocked.HandleRefExchange(this._handle, value, 4);
+        if (prev == null) { return null; }
+        return (T)prev;
     }
 
-    /// 原子加 `delta` 并返回新值。
-    public static int Add(AtomicInt location, int delta) {
-        if (location == null) { throw new ArgumentNullException("location"); }
-        return location.Add(delta);
+    /// 按指定内存序 `order` 原子交换为 `value` 并返回先前持有的引用。
+    public T Exchange(T value, MemoryOrder order) {
+        object prev = Interlocked.HandleRefExchange(this._handle, value, (int)order);
+        if (prev == null) { return null; }
+        return (T)prev;
     }
 
-    /// 原子加 `delta` 并返回新值。
-    public static long Add(AtomicLong location, long delta) {
-        if (location == null) { throw new ArgumentNullException("location"); }
-        return location.Add(delta);
+    /// 按引用同一性比较并交换：当前引用与 `expected` 指向同一对象（或同为 `null`）时写入 `desired`，返回先前观察到的引用。
+    public T CompareExchange(T expected, T desired) {
+        object prev = Interlocked.HandleRefCompareExchange(this._handle, expected, desired, 4);
+        if (prev == null) { return null; }
+        return (T)prev;
     }
 
-    /// 原子交换为 `value` 并返回旧值。
-    public static int Exchange(AtomicInt location, int value) {
-        if (location == null) { throw new ArgumentNullException("location"); }
-        return location.Exchange(value);
+    /// 按指定内存序 `order` 与引用同一性比较并交换，返回先前观察到的引用。
+    public T CompareExchange(T expected, T desired, MemoryOrder order) {
+        object prev = Interlocked.HandleRefCompareExchange(this._handle, expected, desired, (int)order);
+        if (prev == null) { return null; }
+        return (T)prev;
     }
-
-    /// 原子交换为 `value` 并返回旧值。
-    public static long Exchange(AtomicLong location, long value) {
-        if (location == null) { throw new ArgumentNullException("location"); }
-        return location.Exchange(value);
-    }
-
-    /// 原子比较并交换：当前等于 `comparand` 时写入 `value`，返回原值。
-    public static int CompareExchange(AtomicInt location, int value, int comparand) {
-        if (location == null) { throw new ArgumentNullException("location"); }
-        return location.CompareExchange(comparand, value);
-    }
-
-    /// 原子比较并交换：当前等于 `comparand` 时写入 `value`，返回原值。
-    public static long CompareExchange(AtomicLong location, long value, long comparand) {
-        if (location == null) { throw new ArgumentNullException("location"); }
-        return location.CompareExchange(comparand, value);
-    }
-
-    [Native("__atomic_new")]
-    internal static extern object HandleNew(long initial);
-
-    [Native("__atomic_load")]
-    internal static extern long HandleLoad(object atomic);
-
-    [Native("__atomic_store")]
-    internal static extern void HandleStore(object atomic, long value);
-
-    [Native("__atomic_exchange")]
-    internal static extern long HandleExchange(object atomic, long value);
-
-    [Native("__atomic_compare_exchange")]
-    internal static extern long HandleCompareExchange(object atomic, long expected, long desired);
-
-    [Native("__atomic_fetch_add")]
-    internal static extern long HandleFetchAdd(object atomic, long delta);
 }

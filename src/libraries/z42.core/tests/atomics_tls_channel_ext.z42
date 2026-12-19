@@ -1,0 +1,302 @@
+// requires-caps: threads
+namespace Z42ThreadingWave3ExtTests;
+
+using Std.Collections;
+using Std.Harness;
+using Std.Threading;
+
+class RefNode : IDisposable {
+    public int Value;
+    public RefNode Next;
+
+    public RefNode(int v, RefNode next = null) {
+        this.Value = v;
+        this.Next = next;
+    }
+
+    public void Dispose() { }
+}
+
+class CtorLockUser {
+    public int Result;
+
+    public CtorLockUser(Mutex<int> m, RwLock<int> rw) {
+        m.Lock((int v) => v + 1);
+        this.Result = rw.Read<int>((int v) => v) + m.Read<int>((int v) => v);
+    }
+}
+
+int _sumEnumerable(IEnumerable<int> seq) {
+    int sum = 0;
+    var it = seq.GetEnumerator();
+    try {
+        while (it.MoveNext()) {
+            sum = sum + it.Current;
+        }
+    } finally {
+        it.Dispose();
+    }
+    return sum;
+}
+
+[Test]
+void test_atomic_int_32bit_truncation_and_cas_wraparound() {
+    int maxVal = 2147483647;
+    int minVal = -2147483647 - 1;
+    var ai = new AtomicInt(maxVal);
+    Assert.Equal(minVal, ai.Add(1));
+    Assert.Equal(minVal, ai.Load(MemoryOrder.Acquire));
+    // Regression: true 32-bit storage allows CAS against Int32.MinValue after wraparound!
+    Assert.Equal(minVal, ai.CompareExchange(minVal, 42, MemoryOrder.AcqRel));
+    Assert.Equal(42, ai.Load());
+
+    ai.Store(minVal, MemoryOrder.Release);
+    Assert.Equal(maxVal, ai.Decrement());
+    Assert.Equal(minVal, ai.Increment());
+    Assert.Equal(minVal, Interlocked.CompareExchange(ai, 7, minVal));
+    Assert.Equal(7, ai.Load(MemoryOrder.Relaxed));
+}
+
+[Test]
+void test_atomic_bitwise_and_invalid_memory_orders() {
+    var ai = new AtomicInt(0b1010);
+    Assert.Equal(0b1010, ai.FetchOr(0b0101, MemoryOrder.AcqRel));
+    Assert.Equal(0b1111, ai.Load());
+    Assert.Equal(0b1111, Interlocked.And(ai, 0b1100));
+    Assert.Equal(0b1100, Interlocked.Xor(ai, 0b0110));
+    Assert.Equal(0b1010, Interlocked.Or(ai, 0b0001));
+    Assert.Equal(0b1011, ai.FetchAdd(5, MemoryOrder.SeqCst));
+    Assert.Equal(16, ai.Load());
+
+    var al = new AtomicLong(0x0F0FL);
+    Assert.Equal(0x0F0FL, Interlocked.Or(al, 0xF000L));
+    Assert.Equal(0xFF0FL, Interlocked.And(al, 0xFF00L));
+    Assert.Equal(0xFF00L, Interlocked.Xor(al, 0x0FF0L));
+    Assert.Equal(0xF0F0L, al.Load(MemoryOrder.Acquire));
+
+    bool badLoad = false;
+    try {
+        ai.Load(MemoryOrder.Release);
+    } catch (ArgumentException) {
+        badLoad = true;
+    }
+    Assert.True(badLoad);
+
+    bool badStore = false;
+    try {
+        al.Store(1L, MemoryOrder.Acquire);
+    } catch (ArgumentException) {
+        badStore = true;
+    }
+    Assert.True(badStore);
+}
+
+[Test]
+void test_atomic_reference_treiber_stack_under_gc_pressure() {
+    var head = new AtomicReference<RefNode>(null);
+    Assert.True(head.Load() == null);
+
+    var dispRef = new AtomicReference<IDisposable>(null);
+    IDisposable d1 = new RefNode(9);
+    Assert.True(dispRef.CompareExchange(null, d1) == null);
+    Assert.True(Object.ReferenceEquals(d1, dispRef.Load()));
+
+    Thread[] producers = new Thread[4];
+    int p = 0;
+    while (p < 4) {
+        int baseVal = p * 50;
+        producers[p] = Thread.Start(() => {
+            int i = 0;
+            while (i < 50) {
+                var node = new RefNode(baseVal + i + 1);
+                while (true) {
+                    RefNode cur = head.Load(MemoryOrder.Acquire);
+                    node.Next = cur;
+                    if (Object.ReferenceEquals(Interlocked.CompareExchange(head, node, cur), cur)) {
+                        break;
+                    }
+                }
+                if ((i % 17) == 0) {
+                    GC.Collect();
+                }
+                i = i + 1;
+            }
+        });
+        p = p + 1;
+    }
+    p = 0;
+    while (p < 4) {
+        producers[p].Join();
+        p = p + 1;
+    }
+
+    GC.Collect();
+    RefNode popped = Interlocked.Exchange<RefNode>(head, null);
+    Assert.True(head.Load() == null);
+
+    int count = 0;
+    int sum = 0;
+    while (popped != null) {
+        count = count + 1;
+        sum = sum + popped.Value;
+        popped = popped.Next;
+    }
+    Assert.Equal(200, count);
+    Assert.Equal(200 * 201 / 2, sum);
+}
+
+[Test]
+void test_adaptive_mutex_and_rwlock_across_tasks_blocking_pool_and_constructors() {
+    var mu = new Mutex<int>(10);
+    var rw = new RwLock<int>(20);
+
+    int rRead = 0;
+    Assert.True(mu.TryRead<int>((int v) => v * 3, ref rRead));
+    Assert.Equal(30, rRead);
+
+    int rUpd = 0;
+    Assert.True(mu.TryUpdate<int>((int v) => (v + 5, v), ref rUpd));
+    Assert.Equal(10, rUpd);
+    Assert.Equal(15, mu.Read<int>((int v) => v));
+
+    int rwRead = 0;
+    Assert.True(rw.TryRead<int>((int v) => v + 2, ref rwRead));
+    Assert.Equal(22, rwRead);
+
+    int rwUpd = 0;
+    Assert.True(rw.TryUpdate<int>((int v) => (v + 10, v), ref rwUpd));
+    Assert.Equal(20, rwUpd);
+    Assert.Equal(30, rw.Read<int>((int v) => v));
+
+    // Constructor boundary + RunBlocking boundary + 32 concurrent async tasks sharing same locks.
+    {
+        using var scope = Task.Scope();
+        int t = 0;
+        while (t < 24) {
+            scope.Spawn(() => {
+                var user = new CtorLockUser(mu, rw);
+                Assert.True(user.Result >= 45);
+                Task.Yield();
+                rw.Write((int v) => v + 1);
+            });
+            t = t + 1;
+        }
+        int blockingRes = Task.RunBlocking<int>(() => {
+            var user = new CtorLockUser(mu, rw);
+            rw.Write((int v) => v + 100);
+            return user.Result;
+        });
+        Assert.True(blockingRes >= 45);
+    }
+
+    Assert.Equal(15 + 24 + 1, mu.Read<int>((int v) => v));
+    Assert.Equal(30 + 24 + 100, rw.Read<int>((int v) => v));
+}
+
+[Test]
+void test_channel_reader_writer_ienumerable_batch_and_drain() {
+    var ch = new Channel<int>(4);
+    IChannelWriter<int> writer = ch.Writer;
+    IChannelReader<int> reader = ch.Reader;
+    Assert.Equal(4, writer.Capacity());
+
+    // Fill bounded channel to capacity (4), then block 3 concurrent senders.
+    Assert.True(writer.TrySend(10));
+    Assert.True(writer.TrySend(20));
+    Assert.True(writer.TrySend(30));
+    Assert.True(writer.TrySend(40));
+    Assert.False(writer.TrySend(50));
+
+    int[] batch = new int[3];
+    {
+        using var deadline = Task.Timeout(5000);
+        using var scope = Task.Scope();
+        scope.Spawn(() => { writer.Send(50); });
+        scope.Spawn(() => { writer.Send(60); });
+        scope.Spawn(() => { writer.Send(70); });
+        Task.Delay(15);
+
+        // Batch-receiving 3 items at once must wake ALL 3 waiting senders!
+        int got = reader.TryRecvBatch(batch, 0, 3);
+        Assert.Equal(3, got);
+        Assert.Equal(10, batch[0]);
+        Assert.Equal(20, batch[1]);
+        Assert.Equal(30, batch[2]);
+    }
+
+    var list = new List<int>();
+    int drained = reader.Drain(list, 2);
+    Assert.Equal(2, drained);
+    Assert.Equal(2, list.Count);
+    Assert.Equal(40, list[0]);
+    Assert.True(list[1] == 50 || list[1] == 60 || list[1] == 70);
+
+    writer.Close();
+    Assert.True(reader.IsClosed());
+    // Remaining two items from {50, 60, 70} consumed polymorphically through IEnumerable<int>.
+    int remSum = _sumEnumerable(reader);
+    Assert.Equal(180, list[1] + remSum);
+}
+
+[Test]
+void test_named_thread_and_thread_local_lifecycle() {
+    var seenName = new AtomicReference<string>(null);
+    Thread named = Thread.Start(() => {
+        seenName.Store(Thread.CurrentName());
+    }, "z42-wave3-worker");
+    named.Join();
+    Assert.Equal("z42-wave3-worker", seenName.Load());
+
+    bool rejectedNullChar = false;
+    try {
+        Thread bad = Thread.Start(() => { }, "bad\0thread");
+        bad.Join();
+    } catch (ArgumentException) {
+        rejectedNullChar = true;
+    }
+    Assert.True(rejectedNullChar);
+
+    var factoryCalls = new AtomicInt(0);
+    var tl = new ThreadLocal<int>(() => factoryCalls.Increment() * 10, true);
+    Assert.False(tl.IsValueCreated);
+    int mainVal = tl.Value;
+    Assert.True(tl.IsValueCreated);
+    Assert.Equal(10, mainVal);
+    Assert.Equal(10, tl.Value);
+
+    Thread w1 = Thread.Start(() => {
+        Assert.False(tl.IsValueCreated);
+        int v = tl.Value;
+        Assert.True(v >= 20);
+        tl.Value = 777;
+        Assert.Equal(777, tl.Value);
+    });
+    w1.Join();
+
+    // Exited thread w1's slot is pruned when Values is queried; only live main thread remains!
+    List<int> liveVals = tl.Values;
+    Assert.Equal(1, liveVals.Count);
+    Assert.Equal(10, liveVals[0]);
+
+    tl.Dispose();
+    bool disposedErr = false;
+    try {
+        int unused1 = tl.Value;
+        Assert.Equal(0, unused1);
+    } catch (ObjectDisposedException) {
+        disposedErr = true;
+    }
+    Assert.True(disposedErr);
+
+    var untracked = new ThreadLocal<int>(() => 5, false);
+    Assert.Equal(5, untracked.Value);
+    bool untrackedErr = false;
+    try {
+        var unused2 = untracked.Values;
+        Assert.Equal(0, unused2.Count);
+    } catch (InvalidOperationException) {
+        untrackedErr = true;
+    }
+    Assert.True(untrackedErr);
+    untracked.Dispose();
+}

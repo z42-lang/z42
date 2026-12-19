@@ -1,0 +1,265 @@
+namespace Std.Threading;
+
+using Std.Collections;
+
+internal sealed class TlsTable<T> {
+    internal readonly T[] Values;
+    internal readonly long[] Keys;
+    internal readonly bool[] Initializing;
+
+    internal TlsTable(int capacity) {
+        this.Values = new T[capacity];
+        this.Keys = new long[capacity];
+        this.Initializing = new bool[capacity];
+    }
+}
+
+/// 按 OS 线程隔离的惰性存储容器（对标 .NET `System.Threading.ThreadLocal<T>`）。
+///
+/// 值存放在托管对象图中的槽位数组内，由 GC 自动追踪；已初始化线程读取 `Value` 或 `IsValueCreated`
+/// 为无锁 `O(1)` 数组索引，已退出的 OS 线程槽位会在扩容、销毁或 `Values` 枚举时自动回收解引。
+/// 若希望值随异步任务跨线程迁移，请改用 `TaskLocal<T>`。
+public sealed class ThreadLocal<T> : IDisposable {
+    private const long _slotMask = 0x7FFFFFFFL;
+
+    private readonly object _mon;
+    private readonly bool _trackAllValues;
+    private Func<T> _valueFactory;
+    private TlsTable<T> _table;
+    private bool _disposed;
+
+    /// 构造默认返回 `default(T)`、不追踪全体线程值列表的 `ThreadLocal<T>`。
+    public ThreadLocal() {
+        this._mon = Monitor.New();
+        this._trackAllValues = false;
+        this._valueFactory = null;
+        this._table = new TlsTable<T>(8);
+        this._disposed = false;
+    }
+
+    /// 构造默认返回 `default(T)` 的 `ThreadLocal<T>`，并按 `trackAllValues` 决定是否允许读取 `Values`。
+    /// @param trackAllValues 为 `true` 时允许通过 `Values` 获取所有存活线程已初始化的值快照。
+    public ThreadLocal(bool trackAllValues) {
+        this._mon = Monitor.New();
+        this._trackAllValues = trackAllValues;
+        this._valueFactory = null;
+        this._table = new TlsTable<T>(8);
+        this._disposed = false;
+    }
+
+    /// 以惰性初始化工厂 `valueFactory` 构造 `ThreadLocal<T>`（不启用 `Values` 追踪）。
+    /// @throws ArgumentNullException `valueFactory` 为 `null` 时。
+    public ThreadLocal(Func<T> valueFactory) {
+        if (valueFactory == null) {
+            throw new ArgumentNullException("valueFactory");
+        }
+        this._mon = Monitor.New();
+        this._trackAllValues = false;
+        this._valueFactory = valueFactory;
+        this._table = new TlsTable<T>(8);
+        this._disposed = false;
+    }
+
+    /// 以惰性初始化工厂 `valueFactory` 与 `trackAllValues` 开关构造 `ThreadLocal<T>`。
+    /// @throws ArgumentNullException `valueFactory` 为 `null` 时。
+    public ThreadLocal(Func<T> valueFactory, bool trackAllValues) {
+        if (valueFactory == null) {
+            throw new ArgumentNullException("valueFactory");
+        }
+        this._mon = Monitor.New();
+        this._trackAllValues = trackAllValues;
+        this._valueFactory = valueFactory;
+        this._table = new TlsTable<T>(8);
+        this._disposed = false;
+    }
+
+    /// 当前 OS 线程是否已在本实例中初始化过值。
+    /// @throws ObjectDisposedException 实例已调用 `Dispose()` 时。
+    public bool IsValueCreated {
+        get {
+            TlsTable<T> t = this._requireAliveTable();
+            long key = Thread._tlsKey();
+            int slot = (int)(key & _slotMask);
+            return slot < t.Keys.Length && t.Keys[slot] == key;
+        }
+    }
+
+    /// 读取或写入当前 OS 线程专属的值；首次读取时在当前线程调用工厂（未提供工厂则为 `default(T)`）。
+    /// @throws ObjectDisposedException 实例已调用 `Dispose()` 时。
+    /// @throws InvalidOperationException 工厂在初始化当前线程值期间递归访问本实例 `Value` 时。
+    public T Value {
+        get {
+            TlsTable<T> t = this._requireAliveTable();
+            long key = Thread._tlsKey();
+            int slot = (int)(key & _slotMask);
+            if (slot < t.Keys.Length && t.Keys[slot] == key) {
+                return t.Values[slot];
+            }
+            return this._createSlow(key, slot);
+        }
+        set {
+            this._setSlow(value);
+        }
+    }
+
+    /// 返回当前所有存活线程在本实例中已初始化的值快照列表（需构造时指定 `trackAllValues: true`）。
+    /// @throws ObjectDisposedException 实例已调用 `Dispose()` 时。
+    /// @throws InvalidOperationException 构造时未启用 `trackAllValues` 时。
+    public List<T> Values {
+        get {
+            this._ensureNotDisposed();
+            if (!this._trackAllValues) {
+                throw new InvalidOperationException("ThreadLocal.Values is only available when trackAllValues is true.");
+            }
+            List<T> result = new List<T>();
+            Monitor.EnterAdaptive(this._mon);
+            try {
+                this._ensureNotDisposed();
+                TlsTable<T> t = this._table;
+                int i = 0;
+                while (i < t.Keys.Length) {
+                    long k = t.Keys[i];
+                    if (k != 0L) {
+                        if (Thread._tlsIsAlive(k)) {
+                            result.Add(t.Values[i]);
+                        } else {
+                            t.Values[i] = default(T);
+                            t.Keys[i] = 0L;
+                            t.Initializing[i] = false;
+                        }
+                    }
+                    i = i + 1;
+                }
+            } finally {
+                Monitor.ExitUnchanged(this._mon);
+            }
+            return result;
+        }
+    }
+
+    /// 释放所有线程槽位与工厂引用（幂等）。
+    ///
+    /// 释放后访问 `Value`、`Values` 或 `IsValueCreated` 均抛 `ObjectDisposedException`。
+    public void Dispose() {
+        if (this._disposed) {
+            return;
+        }
+        Monitor.EnterAdaptive(this._mon);
+        try {
+            this._disposed = true;
+            this._table = null;
+            this._valueFactory = null;
+        } finally {
+            Monitor.ExitUnchanged(this._mon);
+        }
+    }
+
+    private void _ensureNotDisposed() {
+        if (this._disposed) {
+            throw new ObjectDisposedException("ThreadLocal");
+        }
+    }
+
+    private TlsTable<T> _requireAliveTable() {
+        TlsTable<T> t = this._table;
+        if (this._disposed || t == null) {
+            throw new ObjectDisposedException("ThreadLocal");
+        }
+        return t;
+    }
+
+    private T _createSlow(long key, int slot) {
+        Func<T> factory = null;
+        Monitor.EnterAdaptive(this._mon);
+        try {
+            this._ensureNotDisposed();
+            TlsTable<T> t = this._ensureSlotCapacity(slot);
+            if (t.Keys[slot] == key) {
+                return t.Values[slot];
+            }
+            if (t.Initializing[slot]) {
+                throw new InvalidOperationException("ValueFactory attempted to access the Value property of this ThreadLocal instance.");
+            }
+            factory = this._valueFactory;
+            if (factory == null) {
+                T defVal = default(T);
+                t.Values[slot] = defVal;
+                t.Keys[slot] = key;
+                return defVal;
+            }
+            t.Initializing[slot] = true;
+        } finally {
+            Monitor.ExitUnchanged(this._mon);
+        }
+
+        T computed = default(T);
+        bool ok = false;
+        try {
+            computed = factory();
+            ok = true;
+        } finally {
+            Monitor.EnterAdaptive(this._mon);
+            try {
+                TlsTable<T> t = this._table;
+                if (t != null && slot < t.Initializing.Length) {
+                    t.Initializing[slot] = false;
+                    if (ok && !this._disposed && t.Keys[slot] != key) {
+                        // 若工厂内部未通过 setter 显式赋值，则写入工厂返回值。
+                        t.Values[slot] = computed;
+                        t.Keys[slot] = key;
+                    } else if (ok && !this._disposed) {
+                        computed = t.Values[slot];
+                    }
+                }
+            } finally {
+                Monitor.ExitUnchanged(this._mon);
+            }
+        }
+        this._ensureNotDisposed();
+        return computed;
+    }
+
+    private void _setSlow(T value) {
+        long key = Thread._tlsKey();
+        int slot = (int)(key & _slotMask);
+        Monitor.EnterAdaptive(this._mon);
+        try {
+            this._ensureNotDisposed();
+            TlsTable<T> t = this._ensureSlotCapacity(slot);
+            t.Values[slot] = value;
+            t.Keys[slot] = key;
+        } finally {
+            Monitor.ExitUnchanged(this._mon);
+        }
+    }
+
+    private TlsTable<T> _ensureSlotCapacity(int slot) {
+        TlsTable<T> cur = this._table;
+        if (slot < cur.Keys.Length) {
+            long oldKey = cur.Keys[slot];
+            if (oldKey != 0L && !Thread._tlsIsAlive(oldKey)) {
+                cur.Values[slot] = default(T);
+                cur.Keys[slot] = 0L;
+                cur.Initializing[slot] = false;
+            }
+            return cur;
+        }
+        int newCap = cur.Keys.Length * 2;
+        while (newCap <= slot) {
+            newCap = newCap * 2;
+        }
+        TlsTable<T> next = new TlsTable<T>(newCap);
+        int i = 0;
+        while (i < cur.Keys.Length) {
+            long k = cur.Keys[i];
+            if (k != 0L && (Thread._tlsIsAlive(k) || cur.Initializing[i])) {
+                next.Values[i] = cur.Values[i];
+                next.Keys[i] = k;
+                next.Initializing[i] = cur.Initializing[i];
+            }
+            i = i + 1;
+        }
+        this._table = next;
+        return next;
+    }
+}

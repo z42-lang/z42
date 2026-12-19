@@ -104,7 +104,11 @@ pub use storage::ObjHeader;
 #[cfg(target_pointer_width = "64")]
 pub use storage::object_jit_layout;
 pub use fields::FieldWrite;
-pub(crate) use heap_access::{store_field_access, store_field_slot, store_struct_leaf, store_struct_element_leaf, store_array_element, try_store_array_element, barrier_array_range};
+pub(crate) use heap_access::{
+    atomic_cas_ref_slot0, atomic_load_ref_slot0, atomic_store_ref_slot0, atomic_swap_ref_slot0,
+    barrier_array_range, store_array_element, store_field_access, store_field_slot,
+    store_struct_element_leaf, store_struct_leaf, try_store_array_element,
+};
 pub(crate) use struct_access::{
     box_struct, box_struct_with_args, fill_boxed_struct, plain_blob_box, refs_store_as_words,
     snapshot_struct_box, snapshot_struct_element, write_plain_blob,

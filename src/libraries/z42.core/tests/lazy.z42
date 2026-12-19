@@ -1,10 +1,8 @@
-// add-guid-lazy-version (2026-09-03): Std.Lazy<T> 单元测试。
 namespace Z42LazyTests;
 
 using Std.Harness;
+using Std.Threading;
 
-// Mutable probe so the "factory runs exactly once" test can count invocations
-// via a captured object reference.
 class LazyProbe {
     public int calls;
     public LazyProbe() { calls = 0; }
@@ -12,6 +10,10 @@ class LazyProbe {
         calls = calls + 1;
         return calls;
     }
+}
+
+class RecursiveHolder {
+    public Lazy<int> Item;
 }
 
 [Test]
@@ -24,12 +26,39 @@ void test_value_and_created_flag() {
 }
 
 [Test]
+void test_preinitialized_value_constructor() {
+    var lazy = Lazy<string>.FromValue("ready");
+    Assert.True(lazy.IsValueCreated);
+    Assert.Equal("ready", lazy.Value);
+}
+
+[Test]
+void test_null_factory_throws_argument_null() {
+    Func<int> bad = null;
+    bool caught1 = false;
+    try {
+        var l1 = new Lazy<int>(bad);
+    } catch (ArgumentNullException) {
+        caught1 = true;
+    }
+    Assert.True(caught1);
+
+    bool caught2 = false;
+    try {
+        var l2 = new Lazy<int>(bad, false);
+    } catch (ArgumentNullException) {
+        caught2 = true;
+    }
+    Assert.True(caught2);
+}
+
+[Test]
 void test_factory_runs_once() {
     var probe = new LazyProbe();
     var lazy = new Lazy<int>(() => probe.Next());
     Assert.Equal(0, probe.calls);
     Assert.Equal(1, lazy.Value);
-    Assert.Equal(1, lazy.Value);   // memoized — factory not called again
+    Assert.Equal(1, lazy.Value);
     Assert.Equal(1, probe.calls);
 }
 
@@ -38,5 +67,108 @@ void test_reference_value() {
     var lazy = new Lazy<string>(() => "hello");
     Assert.False(lazy.IsValueCreated);
     Assert.Equal("hello", lazy.Value);
+    Assert.True(lazy.IsValueCreated);
+}
+
+[Test]
+void test_recursion_detection_thread_safe_and_unsynchronized() {
+    var h1 = new RecursiveHolder();
+    h1.Item = new Lazy<int>(() => h1.Item.Value + 1, true);
+    bool caught1 = false;
+    try {
+        int unused1 = h1.Item.Value;
+        Assert.Equal(0, unused1);
+    } catch (InvalidOperationException) {
+        caught1 = true;
+    }
+    Assert.True(caught1);
+
+    var h2 = new RecursiveHolder();
+    h2.Item = new Lazy<int>(() => h2.Item.Value + 1, false);
+    bool caught2 = false;
+    try {
+        int unused2 = h2.Item.Value;
+        Assert.Equal(0, unused2);
+    } catch (InvalidOperationException) {
+        caught2 = true;
+    }
+    Assert.True(caught2);
+
+    // If the factory catches the recursive InvalidOperationException itself, outer creation succeeds.
+    var h3 = new RecursiveHolder();
+    h3.Item = new Lazy<int>(() => {
+        try {
+            return h3.Item.Value;
+        } catch (InvalidOperationException) {
+            return 77;
+        }
+    });
+    Assert.Equal(77, h3.Item.Value);
+    Assert.True(h3.Item.IsValueCreated);
+}
+
+[Test]
+void test_faulted_factory_caches_exception() {
+    var calls = new AtomicInt(0);
+    var lazy = new Lazy<int>(() => {
+        calls.Increment();
+        throw new InvalidOperationException("factory failed");
+    });
+
+    int i = 0;
+    while (i < 3) {
+        bool caught = false;
+        try {
+            int unused = lazy.Value;
+            Assert.Equal(0, unused);
+        } catch (InvalidOperationException) {
+            caught = true;
+        }
+        Assert.True(caught);
+        Assert.False(lazy.IsValueCreated);
+        i = i + 1;
+    }
+    Assert.Equal(1, calls.Load());
+}
+
+[Test]
+void test_concurrent_threads_and_tasks_invoke_factory_once() {
+    var calls = new AtomicInt(0);
+    var lazy = new Lazy<int>(() => {
+        int c = calls.Increment();
+        Thread.Sleep(15);
+        return c * 100;
+    });
+
+    Thread[] threads = new Thread[4];
+    var bad = new AtomicInt(0);
+    int i = 0;
+    while (i < 4) {
+        threads[i] = Thread.Start(() => {
+            if (lazy.Value != 100) {
+                bad.Increment();
+            }
+        });
+        i = i + 1;
+    }
+    {
+        using var scope = Task.Scope();
+        int k = 0;
+        while (k < 4) {
+            scope.Spawn(() => {
+                if (lazy.Value != 100) {
+                    bad.Increment();
+                }
+            });
+            k = k + 1;
+        }
+    }
+    i = 0;
+    while (i < 4) {
+        threads[i].Join();
+        i = i + 1;
+    }
+    Assert.Equal(0, bad.Load());
+    Assert.Equal(1, calls.Load());
     Assert.True(lazy.IsValueCreated);
 }

@@ -41,8 +41,30 @@ internal static class Monitor {
     [Native("__monitor_release_and_wait")]
     private static extern bool ReleaseAndWait(object monitor, long timeoutMs);
 
+    [Native("__monitor_can_suspend")]
+    internal static extern bool CanSuspend();
+
+    [Native("__monitor_try_enter_or_park")]
+    internal static extern bool TryEnterOrPark(object monitor);
+
     internal static void EnterAsync(object monitor) {
         while (!TryEnterOrWait(monitor)) {
+        }
+    }
+
+    internal static void EnterAsyncShielded(object monitor) {
+        bool prev = Cancellation.ShieldEnter();
+        try {
+            while (!TryEnterOrWait(monitor)) {
+            }
+        } finally {
+            Cancellation.ShieldExit(prev);
+        }
+    }
+
+    internal static void EnterAdaptive(object monitor) {
+        if (!TryEnterOrPark(monitor)) {
+            EnterAsyncShielded(monitor);
         }
     }
 
@@ -61,6 +83,22 @@ internal static class Monitor {
             }
         }
         return signaled;
+    }
+
+    internal static bool WaitAdaptive(object monitor, long timeoutMs = -1, bool sender = false) {
+        if (CanSuspend()) {
+            bool prev = Cancellation.ShieldEnter();
+            try {
+                return WaitAsync(monitor, timeoutMs, sender);
+            } finally {
+                Cancellation.ShieldExit(prev);
+            }
+        }
+        if (timeoutMs < 0) {
+            Wait(monitor);
+            return true;
+        }
+        return WaitFor(monitor, timeoutMs);
     }
 
     [Native("__monitor_wait")]

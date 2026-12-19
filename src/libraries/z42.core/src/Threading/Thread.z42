@@ -1,7 +1,7 @@
 namespace Std.Threading;
 
 
-/// OS 线程句柄。只能用静态工厂 Start 创建（构造器私有），句柄本身只带一个 slot id。
+/// OS 线程句柄。只能用静态工厂 `Start` 创建（构造器私有），句柄本身只带一个 slot id。
 public class Thread {
     private long _slot;
 
@@ -10,8 +10,8 @@ public class Thread {
         this._slot = slot;
     }
 
-    /// 立刻开一条 OS 线程跑 action 并返回句柄。
-    /// @param action 只能是无参无返回的 Action——不能带参数、不能返回值。
+    /// 立刻开一条 OS 线程执行 `action` 并返回句柄。
+    /// @param action 无参无返回的 `Action` 委托。
     public static Thread Start(Action action) {
         long slot = Thread._spawn(action);
         Thread t = new Thread(slot);
@@ -19,19 +19,30 @@ public class Thread {
         return t;
     }
 
-    /// 阻塞直到 worker 结束。
-    /// @throws ThreadException worker 抛异常、重复 Join 或等待将形成环时。
-    ///
-    /// 当前线程不能直接或间接等待自身；此错误不消耗句柄，其他线程仍可 Join。
-    public void Join() {
-        Thread._wait(this._slot);   // VM 会抛出 ThreadException（见上）
+    /// 立刻开一条设置 OS 线程名为 `name` 的线程执行 `action` 并返回句柄。
+    /// @param action 无参无返回的 `Action` 委托。
+    /// @param name OS 线程名称（允许为 `null` 或空串，不得含 `'\0'`）。
+    /// @throws ArgumentException `name` 含空字符 `'\0'` 时。
+    public static Thread Start(Action action, string name) {
+        long slot = Thread._spawnNamed(action, name);
+        Thread t = new Thread(slot);
+        Thread._track(t, slot);
+        return t;
     }
 
-    /// 最多等待 `timeoutMs` 毫秒直到 worker 结束；已结束返回 true，超时返回 false。
+    /// 阻塞直到 worker 结束。
+    /// @throws ThreadException worker 抛异常、重复 `Join` 或等待将形成环时。
+    ///
+    /// 当前线程不能直接或间接等待自身；此错误不消耗句柄，其他线程仍可 `Join`。
+    public void Join() {
+        Thread._wait(this._slot);
+    }
+
+    /// 最多等待 `timeoutMs` 毫秒直到 worker 结束；已结束返回 `true`，超时返回 `false`。
     ///
     /// 超时不消耗句柄，调用方后续仍可再次调用 `Join()`；worker 异常时在返回前抛出 `ThreadException`。
     /// @throws ArgumentOutOfRangeException `timeoutMs < 0` 时。
-    /// @throws ThreadException worker 抛异常、重复 Join 或等待将形成环时。
+    /// @throws ThreadException worker 抛异常、重复 `Join` 或等待将形成环时。
     public bool Join(long timeoutMs) {
         return Thread._waitTimeout(this._slot, timeoutMs);
     }
@@ -41,7 +52,7 @@ public class Thread {
         return this._slot;
     }
 
-    /// 阻塞当前线程 millis 毫秒。毫秒精度；负数按 0 处理。
+    /// 阻塞当前线程 `millis` 毫秒。毫秒精度；负数按 0 处理。
     /// @param millis 要阻塞的毫秒数；负数按 0 处理。
     [Native("__thread_sleep")]
     public static extern void Sleep(long millis);
@@ -54,8 +65,21 @@ public class Thread {
     [Native("__thread_current_id")]
     public static extern long CurrentThreadId();
 
+    /// 返回当前 OS 线程的名称；未命名时返回 `null`。
+    [Native("__thread_current_name")]
+    public static extern string CurrentName();
+
+    [Native("__thread_tls_key")]
+    internal static extern long _tlsKey();
+
+    [Native("__thread_tls_is_alive")]
+    internal static extern bool _tlsIsAlive(long key);
+
     [Native("__thread_spawn")]
     private static extern long _spawn(object action);
+
+    [Native("__thread_spawn_named")]
+    private static extern long _spawnNamed(object action, string name);
 
     [Native("__thread_wait")]
     private static extern void _wait(long slotId);

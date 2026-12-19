@@ -55,7 +55,9 @@ pub enum NativeData {
     TaskCompletions(Arc<TaskCompletions>),
     /// 按需堆化的异步挂起帧元数据（不含 GC 值；`next` 与存活寄存器存放在托管对象引用字段中）。
     Continuation(std::sync::Arc<crate::object::ContinuationInfo>),
-    /// `Std.Threading.AtomicInt` / `AtomicLong` / `AtomicBool` 的无锁原子整数底座（不含 GC 值）。
+    /// `Std.Threading.AtomicInt` 的 32 位无锁原子整数底座（不含 GC 值）。
+    AtomicI32(std::sync::Arc<std::sync::atomic::AtomicI32>),
+    /// `Std.Threading.AtomicLong` / `AtomicBool` 的 64 位无锁原子整数底座（不含 GC 值）。
     AtomicI64(std::sync::Arc<std::sync::atomic::AtomicI64>),
 }
 
