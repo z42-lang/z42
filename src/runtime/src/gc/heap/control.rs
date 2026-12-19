@@ -499,6 +499,7 @@ mod construct {
                 region_var:    Mutex::new(region_var),
                 retained_type_descs: parking_lot::RwLock::new(rustc_hash::FxHashMap::default()),
                 remembered:    Mutex::new(Vec::new()),
+                array_cards:   parking_lot::RwLock::new(rustc_hash::FxHashMap::default()),
                 promotion_policy: Default::default(),
                 mark_queue: Mutex::new(Vec::new()),
                 alloc_black: std::sync::atomic::AtomicBool::new(false),

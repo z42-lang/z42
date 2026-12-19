@@ -296,6 +296,40 @@ impl ArrayObject {
             _ => {}
         }
     }
+
+    /// Card-table geometry for large old-generation arrays (`> 2 KiB` of mutable
+    /// reference-bearing elements). Returns `Some((elems_per_card, card_count))`
+    /// where each card covers up to 512 B of elements with zero cross-card element
+    /// straddling (`Ref`: 64 elems/card, `Mixed`: 32 elems/card, `Struct`:
+    /// `(512 / stride).max(1)` elems/card). Returns `None` for small, primitive,
+    /// or frozen arrays.
+    #[inline]
+    pub(crate) fn card_geometry(&self) -> Option<(usize, usize)> {
+        const CARD_THRESHOLD_BYTES: usize = 2048;
+        const CARD_BYTES: usize = 512;
+        let len = self.len();
+        if len == 0 {
+            return None;
+        }
+        let stride = match self.mode() {
+            ArrayMode::Ref => REF_STRIDE,
+            ArrayMode::Mixed => CELL_STRIDE,
+            ArrayMode::Struct => {
+                let layout = self.struct_layout_ref()?;
+                if layout.ref_count() == 0 || layout.size == 0 {
+                    return None;
+                }
+                layout.size
+            }
+            _ => return None,
+        };
+        if len.saturating_mul(stride) <= CARD_THRESHOLD_BYTES {
+            return None;
+        }
+        let elems_per_card = (CARD_BYTES / stride).max(1);
+        let card_count = len.div_ceil(elems_per_card);
+        Some((elems_per_card, card_count))
+    }
 }
 
 // ── 深拷贝 / 字节区间 / JIT 快路数据 ──

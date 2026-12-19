@@ -279,9 +279,10 @@ pub(crate) mod typed {
         let n = usize::try_from(count).map_err(|_| BuiltinError::ArgumentOutOfRange(format!(
             "__array_sort_prims: count must be non-negative, got {count}")))?;
         let sorted = array.borrow().sort_prims_prefix(n);
-        let owner = Value::Array(array);
-        for b in sorted.iter().flatten() {
-            ctx.heap().write_barrier_array_elem(&owner, 0, b);
+        if sorted.is_some() {
+            // In-place sorting permutes elements across 512 B card boundaries (and may
+            // materialize boxes for MIXED cells), so barrier the full sorted prefix.
+            crate::object::barrier_array_range(ctx.heap(), &array, 0, n);
         }
         Ok(sorted.is_some())
     }

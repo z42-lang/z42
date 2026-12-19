@@ -210,3 +210,101 @@ fn gc2_scenario() {
         assert_eq!(result, Some(Value::I64(expected)));
     });
 }
+
+#[test]
+fn large_array_card_table_tracks_clears_promotes_and_reclaims() {
+    use crate::object::{ArrayObject, ElemKind, ElemType};
+    let heap = Heap::default();
+    heap.set_mode(GcMode::GenerationalMarkSweep);
+
+    // Small array (<= 2 KiB): never allocates a card table entry.
+    let small = ArrayObject::alloc_filled(&heap, ElemType::intern("object"), ElemKind::Ref, 64, Value::Null);
+    let _pin_small = heap.pin_root(small);
+    for _ in 0..PROMOTION_THRESHOLD {
+        heap.run_cycle_collection_minor();
+    }
+    let Value::Array(small_g) = small else { unreachable!() };
+    let ys = heap.alloc_object(dummy_type_desc("SmallY"), vec![], NativeData::None);
+    crate::object::store_array_element(&heap, &small_g, 10, &ys);
+    assert!(!small_g.var_ref().is_array_carded());
+    assert_eq!(heap.array_cards_len_for_test(), 0);
+
+    // Large array (16 384 Ref elems = 128 KiB > 2 KiB): tracks per-512B dirty cards.
+    let large = ArrayObject::alloc_filled(&heap, ElemType::intern("object"), ElemKind::Ref, 16_384, Value::Null);
+    let pin_large = heap.pin_root(large);
+    for _ in 0..PROMOTION_THRESHOLD {
+        heap.run_cycle_collection_minor();
+    }
+    let Value::Array(large_g) = large else { unreachable!() };
+    assert!(!large_g.var_ref().is_array_carded());
+
+    let y0 = heap.alloc_object(dummy_type_desc("Y0"), vec![], NativeData::None);
+    let y1 = heap.alloc_object(dummy_type_desc("Y1"), vec![], NativeData::None);
+    let w0 = heap.make_weak(&y0).unwrap();
+    let w1 = heap.make_weak(&y1).unwrap();
+    crate::object::store_array_element(&heap, &large_g, 5, &y0);
+    crate::object::store_array_element(&heap, &large_g, 10_000, &y1);
+    assert!(large_g.var_ref().is_array_carded());
+    assert_eq!(heap.array_cards_len_for_test(), 1);
+    assert_eq!(heap.dirty_cards_for_test(&large_g), 2);
+    assert_eq!(heap.verify_card_invariant(), Ok(()));
+
+    // Minor GC preserves both young children via their 2 dirty cards.
+    heap.run_cycle_collection_minor();
+    assert!(heap.upgrade_weak(&w0).is_some());
+    assert!(heap.upgrade_weak(&w1).is_some());
+    assert_eq!(heap.dirty_cards_for_test(&large_g), 2);
+
+    // Clearing slot 5 cleans card 0 while keeping card 156 (10_000 / 64) dirty.
+    crate::object::store_array_element(&heap, &large_g, 5, &Value::Null);
+    heap.run_cycle_collection_minor();
+    assert!(heap.upgrade_weak(&w0).is_none(), "cleared young ref must be collected");
+    assert!(heap.upgrade_weak(&w1).is_some(), "other card's young ref must survive");
+    assert_eq!(heap.dirty_cards_for_test(&large_g), 1);
+
+    // Clearing slot 10_000 drops the card table entry and clears ARRAY_CARDED_BIT + REMEMBERED_BIT.
+    crate::object::store_array_element(&heap, &large_g, 10_000, &Value::Null);
+    heap.run_cycle_collection_minor();
+    assert!(heap.upgrade_weak(&w1).is_none());
+    assert!(!large_g.var_ref().is_array_carded());
+    assert!(!large_g.var_ref().is_remembered());
+    assert_eq!(heap.array_cards_len_for_test(), 0);
+
+    // Dirty again, then unpin and collect major: forget_remembered cleans up array_cards.
+    let y2 = heap.alloc_object(dummy_type_desc("Y2"), vec![], NativeData::None);
+    crate::object::store_array_element(&heap, &large_g, 12_000, &y2);
+    assert_eq!(heap.array_cards_len_for_test(), 1);
+    heap.unpin_root(pin_large);
+    heap.collect_full();
+    assert_eq!(heap.array_cards_len_for_test(), 0);
+}
+
+#[test]
+fn promoting_large_array_seeds_only_cards_holding_young_elements() {
+    use crate::object::{ArrayObject, ElemKind, ElemType};
+    let heap = Heap::default();
+    heap.set_mode(GcMode::GenerationalMarkSweep);
+
+    let large = ArrayObject::alloc_filled(&heap, ElemType::intern("object"), ElemKind::Ref, 8_192, Value::Null);
+    let _pin = heap.pin_root(large);
+    let Value::Array(g) = large else { unreachable!() };
+    // Age the array to PROMOTION_THRESHOLD - 1 while empty.
+    for _ in 0..PROMOTION_THRESHOLD - 1 {
+        heap.run_cycle_collection_minor();
+    }
+    // Store a brand-new young object (age 0) while the array is still young (no write barrier record).
+    let young = heap.alloc_object(dummy_type_desc("LateYoung"), vec![], NativeData::None);
+    let weak = heap.make_weak(&young).unwrap();
+    crate::object::store_array_element(&heap, &g, 4_096, &young);
+    assert!(!g.var_ref().is_array_carded(), "still young before promotion");
+
+    // This minor promotes `large` while `young` is still young (age 1 < PROMOTION_THRESHOLD).
+    heap.run_cycle_collection_minor();
+    assert!(g.var_ref().is_array_carded(), "promotion must seed card table");
+    assert_eq!(heap.dirty_cards_for_test(&g), 1, "only the 1 card at index 4096 is dirty");
+    assert_eq!(heap.verify_card_invariant(), Ok(()));
+
+    // Next minor must keep `young` alive via that single seeded card.
+    heap.run_cycle_collection_minor();
+    assert!(heap.upgrade_weak(&weak).is_some());
+}

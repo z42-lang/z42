@@ -54,6 +54,12 @@ impl BlockType {
         !matches!(self, Self::Str | Self::Closure | Self::ArrayPrim)
     }
 
+    /// Mutable reference-bearing arrays eligible for the 512 B segmented card table.
+    #[inline]
+    pub(crate) fn is_cardable_array(self) -> bool {
+        matches!(self, Self::ArrayRef | Self::ArrayCell | Self::ArrayStruct)
+    }
+
     /// Reconstruct from the tag bits of a header's `type_tag` byte. Returns `None` on an
     /// unknown tag (corruption guard — a valid block always carries one of the variants
     /// above). Callers pass the already-masked low [`TAG_BITS`]; all eight values are in use.
@@ -118,9 +124,15 @@ pub(crate) const MAX_GEN_AGE: u8 = AGE_MASK;
 
 /// `BlockType::Object` only: the payload ends in the object's 8-byte meta word (generic
 /// type-arguments / native backing, `object::ScriptObject`). Same bit as
-/// [`ASCII_STR_BIT`] — the two never meet on one block (arrays use neither). Set before the block is published,
+/// [`ASCII_STR_BIT`] — the two never meet on one block. Set before the block is published,
 /// never changed; age updates preserve it.
 pub(crate) const OBJ_META_BIT: u8 = ASCII_STR_BIT;
+
+/// `BlockType::Array` only: this large old-generation array (`> 2 KiB`) uses the heap's
+/// 512 B segmented card table (`Heap::array_cards`) instead of whole-array remembered-set
+/// scanning. Same bit as [`ASCII_STR_BIT`] / [`OBJ_META_BIT`] — `BlockType::Array` uses
+/// neither; age updates preserve it via [`KEEP_MASK`].
+pub(crate) const ARRAY_CARDED_BIT: u8 = ASCII_STR_BIT;
 
 /// The live occupant of a block always has an **odd** generation; tombstoning moves it to the
 /// next (even) value and reusing the slot to the next odd one. So "alive" is one bit of the
@@ -373,6 +385,24 @@ impl GcWord {
     #[inline]
     pub(crate) fn is_remembered(&self) -> bool {
         self.type_tag.load(Ordering::Relaxed) & REMEMBERED_BIT != 0
+    }
+
+    /// Mark this large array block as tracked by the segmented card table (`ARRAY_CARDED_BIT`).
+    #[inline]
+    pub(crate) fn set_array_carded(&self) {
+        self.type_tag.fetch_or(ARRAY_CARDED_BIT, Ordering::Release);
+    }
+
+    /// Clear `ARRAY_CARDED_BIT` when the collector drops this array's card table (STW).
+    #[inline]
+    pub(crate) fn clear_array_carded(&self) {
+        self.type_tag.fetch_and(!ARRAY_CARDED_BIT, Ordering::Relaxed);
+    }
+
+    /// Whether [`ARRAY_CARDED_BIT`] is set (`Acquire` pairs with `set_array_carded`).
+    #[inline]
+    pub(crate) fn is_array_carded(&self) -> bool {
+        self.type_tag.load(Ordering::Acquire) & ARRAY_CARDED_BIT != 0
     }
 
     /// Flag that the heap keeps side-table state for this block (see [`SIDE_BIT`]).
