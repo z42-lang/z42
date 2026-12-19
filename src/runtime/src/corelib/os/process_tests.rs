@@ -200,3 +200,84 @@ fn a_collection_completes_while_a_thread_waits_on_a_child() {
         exec_builtin(&ctx, "__process_close", &[i(slot)]).unwrap();
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn run_sync_large_stdin_and_early_exit_do_not_deadlock_or_fail_on_broken_pipe() {
+    let ctx = VmContext::new();
+    let payload: Vec<u8> = (0..(256 * 1024 + 37)).map(|idx| b'a' + (idx % 26) as u8).collect();
+    let stdin_val = ctx.heap().alloc_bytes(payload.clone());
+
+    // 1) `cat` echoes >256 KB simultaneously while reading stdin (>64 KB pipe buffer).
+    let cat_args = vec![
+        s("cat"),
+        strs(&ctx, &[]),
+        strs(&ctx, &[]),
+        strs(&ctx, &[]),
+        strs(&ctx, &[]),
+        Value::Bool(false),
+        Value::Null,
+        i(super::STDIO_PIPE),
+        stdin_val,
+        i(super::STDIO_PIPE),
+        Value::Null,
+        i(super::STDIO_PIPE),
+        Value::Null,
+        i(5000),
+        Value::Bool(true),
+    ];
+    let out = exec_builtin_value(&ctx, "__process_run_sync", &cat_args).unwrap();
+    assert_eq!(at(&out, 0), Value::I64(0));
+    match at(&out, 3) {
+        Value::Array(arr) => assert_eq!(arr.borrow().len(), payload.len()),
+        other => panic!("expected byte array, got {other:?}"),
+    }
+
+    // 2) Child exits immediately without draining 256 KB stdin -> BrokenPipe ignored, exit 0.
+    let true_args = vec![
+        s("true"),
+        strs(&ctx, &[]),
+        strs(&ctx, &[]),
+        strs(&ctx, &[]),
+        strs(&ctx, &[]),
+        Value::Bool(false),
+        Value::Null,
+        i(super::STDIO_PIPE),
+        ctx.heap().alloc_bytes(payload),
+        i(super::STDIO_PIPE),
+        Value::Null,
+        i(super::STDIO_PIPE),
+        Value::Null,
+        i(5000),
+        Value::Bool(true),
+    ];
+    let out2 = exec_builtin_value(&ctx, "__process_run_sync", &true_args).unwrap();
+    assert_eq!(at(&out2, 0), Value::I64(0));
+}
+
+#[test]
+fn signals_interrupt_hub_tracks_seq_and_wakes_waiters() {
+    let ctx = VmContext::new();
+    let _ = exec_builtin_value(&ctx, "__signal_enable_interrupt", &[]).unwrap();
+    let seq0 = match exec_builtin_value(&ctx, "__signal_interrupt_seq", &[]).unwrap() {
+        Value::I64(v) => v,
+        other => panic!("unexpected seq {other:?}"),
+    };
+    let timed_out = exec_builtin_value(&ctx, "__signal_wait_next", &[i(seq0), i(0)]).unwrap();
+    assert_eq!(timed_out, Value::I64(0));
+
+    let core = std::sync::Arc::clone(&ctx.core);
+    let waiter = std::thread::spawn(move || {
+        let w = VmContext::new_with_core(core);
+        exec_builtin_value(&w, "__signal_wait_next", &[i(seq0), i(3000)]).unwrap()
+    });
+    std::thread::sleep(std::time::Duration::from_millis(15));
+    exec_builtin(&ctx, "__signal_raise_interrupt", &[i(15)]).unwrap();
+    assert_eq!(waiter.join().unwrap(), Value::I64(15));
+    let seq1 = match exec_builtin_value(&ctx, "__signal_interrupt_seq", &[]).unwrap() {
+        Value::I64(v) => v,
+        other => panic!("unexpected seq {other:?}"),
+    };
+    assert!(seq1 > seq0);
+}
+

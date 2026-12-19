@@ -16,7 +16,7 @@ runtime 其余模块**零 cfg 调用** OS 服务。每个 concern 提供平台�
 | `system.rs` | `hostname()` / `os_version()` / `os_name()`、进程环境（`pid` / `current_dir` / `set_env` / `temp_dir`）、`OS_CAPS` |
 | `fs/mod.rs` | `Vfs` trait（每台 VM 一个句柄，路径型文件操作全走它）/ `default_vfs()` / `glob_match()`；VFS 之外的 OS 调用 `make_executable()` / `symlink()` / `sync_before_rename()` / `is_name_too_long()` / `PATH_LIST_SEP` / `HAS_FS` |
 | `fs/local.rs` / `fs/memory.rs` | `Vfs` 的实现：`LocalFs`（标准库 fs）、`MemoryFs`（实例自有的 `path → bytes`，`mount()` 挂文件）|
-| `process.rs` | `exit_code()`、`own_process_group()`、`ProcessTree`（超时杀整棵进程树）、`find_executable()` |
+| `process.rs` | `exit_code()`、`own_process_group()`、`ProcessTree`（优雅 `SIGTERM` / 强制 `SIGKILL` 杀整棵进程树）、`find_executable()` |
 | `random.rs` | `fill()` —— OS CSPRNG |
 | `dynlib.rs` | 脚本扩展支持性、文件名/候选平台布局、同目录探测、映像地址查询及 `Library` 开库/符号 OS 原语；缓存和进程代码保活归 loader/code |
 | `console.rs` | 区分有效 console 输入与交互终端（移动端、浏览器及无输入句柄的宿主不访问 stdin）；`HostSinks`：宿主重定向 `Console` 输出的 sink 单元，会话持有、每 VM 克隆 |
@@ -24,7 +24,7 @@ runtime 其余模块**零 cfg 调用** OS 服务。每个 concern 提供平台�
 | `thread.rs` | 栈边界、`current_token()`、`run_with_stack()` |
 | `time.rs` | `HAS_CLOCK`、`monotonic_us()` / `monotonic_ns()`、`wall_unix_ms()` / `wall_unix_ns()` |
 | `net.rs` | socket 的 OS 部分：`wait_readable()`（可中断 accept 等待）/ `set_tcp_keepalive()`（`net` feature）；跨平台 errno ↔ Winsock 码映射已统一迁至 `z42_rs::socket_error` |
-| `signal.rs` | fatal-signal 注册 + `sigsafe` async-signal-safe write + `signal_name` + reset/reraise；非 POSIX 平台为空操作（z42 崩溃 reporter 在 `diagnostics/crash_report.rs`，调本模块）|
+| `signal.rs` | fatal-signal 注册 + `install_interrupt_handler`（POSIX 自管道转发 `SIGINT`/`SIGTERM`、Windows `SetConsoleCtrlHandler`）+ `sigsafe` async-signal-safe write + `signal_name` + reset/reraise |
 
 文件系统消费者统一从 `pal::fs::{Vfs, LocalFs, MemoryFs}` 导入；local/memory 是私有实现，不单独建立 vfs 消费入口。
 
@@ -43,6 +43,7 @@ runtime 其余模块**零 cfg 调用** OS 服务。每个 concern 提供平台�
 `pal::fs::default_vfs()` — `Arc<dyn Vfs>`，有 OS 文件系统时是 `LocalFs`，否则一个新的空 `MemoryFs`
 `MemoryFs::mount` — `(path, bytes)`，往这个内存 VFS 挂一个文件（宿主在创建 VM 前调）
 `pal::signal::register_fatal_handlers(handler)` — 注册 5 fatal 信号；非 POSIX 平台返回 `false`
+`pal::signal::install_interrupt_handler(callback)` — 注册跨平台优雅中断信号转发；不支持平台返回 `false`
 `pal::signal::sigsafe::write_str(fd, bytes)` — async-signal-safe 写
 `run_with_stack`（`pal::thread`）— 在指定栈大小的线程上跑闭包；不能起线程时就地跑
 `pal::time::monotonic_us()` — 单调微秒；无时钟时为计数

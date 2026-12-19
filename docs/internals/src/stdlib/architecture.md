@@ -117,12 +117,7 @@ EOF 永久化并解除源和工作缓冲引用，Close/Dispose 同样解除引�
 解码失败进入不可继续读取状态；抛异常的那次源 Read 不提交字节，此前成功返回的字节与尾前缀保持可重试。
 内部工作缓冲固定有界，ReadToEnd 和跨块长行的输出空间仍与结果长度成比例。
 
-包装流的持有周期与底层流的打开状态分开管理。`StreamWriter.Close` 成功刷新后标记关闭并解除目标流、
-编码引用，调用方仍可继续使用自己持有的目标流。刷新失败时保持 writer 打开并保留目标，允许修复源错误后重试；
-重复 Close 或关闭后的 Flush 不再访问目标。
-
-有参 `StreamWriter.WriteLine` 将文本编码到独立目标数组，再在末尾写入 UTF-8 的 LF 字节。
-整行通过一次底层 Write 交付。目标数组的字节偏移和容量由 `Encoding.GetBytes` 的目标数组重载校验。
+包装流的持有周期与底层流的打开状态分开管理。`StreamWriter` 默认从 `ArrayPools.Bytes` 租用内部字节缓冲，在其中直接通过 `String.CopyUtf8To` 批量组装 UTF-8 文本与 `WriteLine` 尾随 LF（默认构造下遇到大块写入可按需在 64 KB 上限内升级池化缓冲，超出时使用一次性池化租约写出；`AutoFlush = true` 时每次写入后立即刷出缓冲并调用底层 `Flush()`）。`StreamWriter.Close` 成功刷新后按 `leaveOpen`（默认 `true`）决定是否关闭底层流，随后归还池化缓冲、清空切片暂存并解除目标流与编码引用；刷新失败时保持 writer 打开并保留目标与未写出缓冲，允许修复源错误后重试；重复 Close 或关闭后的 Flush 不再访问目标。
 
 JSON 流输出在遍历完成后通过 `String.ConcatPartsUtf8` 拼接 UTF-8。运行时逐槽读取选定的字符串片段，
 以同一组句柄计算长度并填充尚未发布的 packed byte[]。流入口一次写入完整文档，成功后刷新，由调用方管理底层流。

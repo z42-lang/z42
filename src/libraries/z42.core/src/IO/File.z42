@@ -1,9 +1,10 @@
 namespace Std.IO;
 
+using Std.Collections;
 using Std.Time;
 using Std.Threading;
 
-/// 一次性（whole-file）文件操作；需要按块读写时用 z42.io 的 `FileStream`。
+/// 一次性（whole-file）与按行流式文件操作；需要随机按块读写时用 z42.io 的 `FileStream`。
 ///
 /// 失败按 .NET 口径抛（都是 `IOException` 或 `Exception` 的子类）：文件不存在 →
 /// `FileNotFoundException`；目录（路径的一部分）不存在 → `DirectoryNotFoundException`；
@@ -12,6 +13,23 @@ using Std.Threading;
 /// `ArgumentException`。与 .NET 的出入：`Delete` 删不存在的文件抛 `FileNotFoundException`
 /// （.NET 静默）；`Copy` / `Move` 覆盖已存在的目标（.NET 两参版本抛 `IOException`）。
 public static class File {
+    /// 按 8 KB 分块惰性流式逐行读取 UTF-8 文本文件（无需整文件载入内存，`foreach` 提前退出自动关闭句柄）。
+    public static IEnumerable<string> ReadLines(string path) {
+        if (path == null) {
+            throw new ArgumentNullException("path");
+        }
+        return new _FileLinesEnumerable(path);
+    }
+
+    /// 读取 UTF-8 文本文件的全部行并返回字符串数组（自动剥离 `\n` 与 `\r\n`）。
+    public static string[] ReadAllLines(string path) {
+        var list = new List<string>();
+        foreach (string line in File.ReadLines(path)) {
+            list.Add(line);
+        }
+        return list.ToArray();
+    }
+
     /// 整读为 `string`（严格 UTF-8）；在并发任务内自动卸载至阻塞池并响应取消。
     public static string ReadAllText(string path) {
         Cancellation.CheckRequested();

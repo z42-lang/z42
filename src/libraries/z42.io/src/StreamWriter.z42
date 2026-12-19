@@ -1,92 +1,257 @@
 namespace Std.IO;
 
+using Std.Collections;
 using Std.Encoding;
 
-/// 字节流 ↔ 字符的桥；继承 `TextWriter`（可 `using`），默认 UTF-8。
+/// 带池化字节缓冲的字符输出流（默认 UTF-8 编码与 4 KB 池化缓冲区，支持 `AutoFlush` 与 `using`）。
 public class StreamWriter : TextWriter {
-    private Stream   _dest;
+    private Stream _dest;
     private Encoding _encoding;
-    private bool     _closed;
+    private byte[] _buf;
+    private char[] _charScratch;
+    private int _pos;
+    private bool _autoFlush;
+    private readonly bool _leaveOpen;
+    private readonly bool _adaptiveBuf;
+    private bool _closed;
 
-    /// 默认 UTF-8 编码。
-    public StreamWriter(Stream dest) {
-        this._dest     = dest;
-        this._encoding = Encoding.GetUtf8();
-        this._closed   = false;
-    }
+    /// 以默认 UTF-8 编码与自适应池化缓冲区包装目标流（关闭时默认保留目标流开启）。
+    public StreamWriter(Stream dest) : this(dest, Encoding.GetUtf8(), 4096, true, true) {}
 
-    /// 指定编码。
-    public StreamWriter(Stream dest, Encoding encoding) {
-        this._dest     = dest;
+    /// 以指定编码与自适应池化缓冲区包装目标流（关闭时默认保留目标流开启）。
+    public StreamWriter(Stream dest, Encoding encoding) : this(dest, encoding, 4096, true, true) {}
+
+    /// 以指定编码、缓冲区大小 `bufferSize`（`0` 表示无缓冲直写）与是否保留底层流 `leaveOpen` 构造写入器。
+    public StreamWriter(Stream dest, Encoding encoding, int bufferSize, bool leaveOpen = true)
+        : this(dest, encoding, bufferSize, leaveOpen, false) {}
+
+    private StreamWriter(Stream dest, Encoding encoding, int bufferSize, bool leaveOpen, bool adaptiveBuf) {
+        if (dest == null) {
+            throw new ArgumentNullException("dest");
+        }
+        if (encoding == null) {
+            throw new ArgumentNullException("encoding");
+        }
+        if (bufferSize < 0) {
+            throw new ArgumentOutOfRangeException("bufferSize");
+        }
+        this._dest = dest;
         this._encoding = encoding;
-        this._closed   = false;
+        this._buf = bufferSize > 0 ? ArrayPools.Bytes.Rent(bufferSize) : null;
+        this._charScratch = null;
+        this._pos = 0;
+        this._autoFlush = false;
+        this._leaveOpen = leaveOpen;
+        this._adaptiveBuf = adaptiveBuf;
+        this._closed = false;
     }
 
-    // ── 写 ───────────────────────────────────────────────────
+    /// 是否在每次 `Write` / `WriteLine` 后自动刷出内部缓冲区并调用目标流 `Flush()`。
+    public bool AutoFlush {
+        get => this._autoFlush;
+        set {
+            this.EnsureOpen();
+            this._autoFlush = value;
+            if (value) {
+                this.Flush();
+            }
+        }
+    }
 
-    /// 编码并写入字符串。
+    /// 编码并写入字符串（优先在内部池化缓冲区原地复制 UTF-8 字节，零临时数组分配）。
     public override void Write(string s) {
-        this.EnsureOpen();
-        if (s.Length == 0) { return; }
-        byte[] bytes = this._encoding.GetBytes(s);
-        this._dest.Write(bytes, 0, bytes.Length);
+        if (this._closed) {
+            throw new InvalidOperationException("StreamWriter: writer is closed");
+        }
+        if (s == null) {
+            return;
+        }
+        int byteLen = s.ByteLength;
+        if (byteLen == 0) {
+            return;
+        }
+        byte[] buf = this._buf;
+        int pos = this._pos;
+        if (buf != null && byteLen <= buf.Length - pos) {
+            s.CopyUtf8To(0, buf, pos, byteLen);
+            this._pos = pos + byteLen;
+        } else {
+            this._writeStringSlow(s, byteLen, false);
+        }
+        if (this._autoFlush) {
+            this.Flush();
+        }
     }
 
-    /// 编码并写入字符区间 buffer[offset..offset+count]。
+    /// 编码并写入字符子区间 `buffer[offset..offset+count)`。
     public void Write(char[] buffer, int offset, int count) {
-        this.EnsureOpen();
-        if (offset < 0 || count < 0 || offset + count > buffer.Length) {
+        if (this._closed) {
+            throw new InvalidOperationException("StreamWriter: writer is closed");
+        }
+        if (buffer == null) {
+            throw new ArgumentNullException("buffer");
+        }
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) {
             throw new ArgumentException("Write: buffer / offset / count out of range");
         }
-        if (count == 0) { return; }
-        // 先把切片物化成 string，再委托给字符串重载，避免逐字符拼接开销。
+        if (count == 0) {
+            return;
+        }
         char[] slice;
         if (offset == 0 && count == buffer.Length) {
             slice = buffer;
+        } else if (count <= 65536) {
+            char[] scratch = this._charScratch;
+            if (scratch == null || scratch.Length != count) {
+                scratch = new char[count];
+                this._charScratch = scratch;
+            }
+            Array.CopyRange(buffer, offset, scratch, 0, count);
+            slice = scratch;
         } else {
             slice = new char[count];
             Array.CopyRange(buffer, offset, slice, 0, count);
         }
-        this.Write(String.FromChars(slice));
+        string s = String.FromChars(slice);
+        int byteLen = s.ByteLength;
+        byte[] buf = this._buf;
+        int pos = this._pos;
+        if (buf != null && byteLen <= buf.Length - pos) {
+            s.CopyUtf8To(0, buf, pos, byteLen);
+            this._pos = pos + byteLen;
+        } else {
+            this._writeStringSlow(s, byteLen, false);
+        }
+        if (this._autoFlush) {
+            this.Flush();
+        }
     }
 
-    // ── WriteLine ────────────────────────────────────────────
-
-    /// 写 "\n"。
+    /// 写入单个换行符 `"\n"`。
     public void WriteLine() {
-        this.Write("\n");
-    }
-
-    /// 写 s + "\n"。
-    public void WriteLine(string s) {
         this.EnsureOpen();
-        string text = s == null ? "null" : s;
-        int count = text.ByteLength;
-        byte[] bytes = new byte[count + 1];
-        this._encoding.GetBytes(text, bytes, 0);
-        // Encoding 当前只支持 UTF-8，LF 占一个字节。
-        bytes[count] = (byte)10;
-        this._dest.Write(bytes, 0, bytes.Length);
+        this._writeLf();
+        if (this._autoFlush) {
+            this.Flush();
+        }
     }
 
-    // ── Flush / Close ────────────────────────────────────────
+    /// 编码并写入 `s + "\n"`（`s` 为 `null` 时按 `"null\n"` 写出）。
+    public void WriteLine(string s) {
+        if (this._closed) {
+            throw new InvalidOperationException("StreamWriter: writer is closed");
+        }
+        string text = s == null ? "null" : s;
+        int byteLen = text.ByteLength;
+        int totalNeeded = byteLen + 1;
+        byte[] buf = this._buf;
+        int pos = this._pos;
+        if (buf != null && totalNeeded <= buf.Length - pos) {
+            if (byteLen > 0) {
+                text.CopyUtf8To(0, buf, pos, byteLen);
+            }
+            buf[pos + byteLen] = (byte)10;
+            this._pos = pos + totalNeeded;
+        } else {
+            this._writeStringSlow(text, byteLen, true);
+        }
+        if (this._autoFlush) {
+            this.Flush();
+        }
+    }
 
-    /// 转发给 dest.Flush()。
+    /// 将内部缓冲区中未写出的字节刷入目标流，并调用目标流 `Flush()`。
     public override void Flush() {
-        if (this._closed) { return; }
+        if (this._closed) {
+            return;
+        }
+        this._flushBuffer();
         this._dest.Flush();
     }
 
-    /// 成功 Flush 后标记关闭并解除目标/编码引用；不关闭目标流，Flush 失败可重试。
+    /// 刷出缓冲并关闭写入器（将内部缓冲区归还 `ArrayPools.Bytes`；`leaveOpen` 为假时一并关闭目标流）。
     public override void Close() {
-        if (this._closed) { return; }
+        if (this._closed) {
+            return;
+        }
         this.Flush();
+        if (!this._leaveOpen) {
+            this._dest.Close();
+        }
+        byte[] buf = this._buf;
+        this._buf = null;
+        this._charScratch = null;
+        this._pos = 0;
         this._closed = true;
         this._dest = null;
         this._encoding = null;
+        if (buf != null) {
+            ArrayPools.Bytes.Return(buf, false);
+        }
     }
 
-    // ── 内部 ────────────────────────────────────────────────
+    private void _writeStringSlow(string text, int byteLen, bool appendLf) {
+        int totalNeeded = appendLf ? byteLen + 1 : byteLen;
+        if (this._buf == null) {
+            byte[] direct = new byte[totalNeeded];
+            if (byteLen > 0) {
+                text.CopyUtf8To(0, direct, 0, byteLen);
+            }
+            if (appendLf) {
+                direct[byteLen] = (byte)10;
+            }
+            this._dest.Write(direct, 0, totalNeeded);
+            return;
+        }
+        this._flushBuffer();
+        byte[] buf = this._buf;
+        if (totalNeeded > buf.Length && this._adaptiveBuf && totalNeeded <= 65536) {
+            ArrayPools.Bytes.Return(buf, false);
+            buf = ArrayPools.Bytes.Rent(totalNeeded);
+            this._buf = buf;
+        }
+        if (totalNeeded <= buf.Length) {
+            if (byteLen > 0) {
+                text.CopyUtf8To(0, buf, 0, byteLen);
+            }
+            if (appendLf) {
+                buf[byteLen] = (byte)10;
+            }
+            this._pos = totalNeeded;
+            return;
+        }
+        using var lease = ArrayPools.Bytes.RentLease(totalNeeded, false);
+        byte[] large = lease.Array;
+        if (byteLen > 0) {
+            text.CopyUtf8To(0, large, 0, byteLen);
+        }
+        if (appendLf) {
+            large[byteLen] = (byte)10;
+        }
+        this._dest.Write(large, 0, totalNeeded);
+    }
+
+    private void _writeLf() {
+        if (this._buf == null) {
+            byte[] lf = new byte[] { (byte)10 };
+            this._dest.Write(lf, 0, 1);
+            return;
+        }
+        if (this._pos >= this._buf.Length) {
+            this._flushBuffer();
+        }
+        this._buf[this._pos] = (byte)10;
+        this._pos = this._pos + 1;
+    }
+
+    private void _flushBuffer() {
+        int count = this._pos;
+        if (count <= 0 || this._buf == null) {
+            return;
+        }
+        this._dest.Write(this._buf, 0, count);
+        this._pos = 0;
+    }
 
     private void EnsureOpen() {
         if (this._closed) {

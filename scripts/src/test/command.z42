@@ -26,7 +26,7 @@ class TestCommand : Command {
     public string Head = "";
     [Option("use stage selection from a validated flow plan")] public string Plan = "";
 
-    public TestCommand() : base("test", "run tests") {
+    public TestCommand(string[] workloads) : base("test", "run tests") {
         this.SetDefaultAction("the full GREEN gate");
         this.AddCommand(new TestChangedCommand());
         this.AddCommand(new TestE2eCommand());
@@ -35,7 +35,7 @@ class TestCommand : Command {
         this.AddCommand(new TestCompilerCommand());
         this.AddCommand(new TestToolchainCommand());
         this.AddCommand(new TestRuntimeCommand());
-        this.AddCommand(new TestAppCommand());
+        this.AddCommand(new TestAppCommand(workloads));
         this.AddCommand(new TestDocsCommand());
     }
 
@@ -173,9 +173,9 @@ class TestAppCommand : Command {
     public CliArgument<string> Step;
 
     // 平台域 = versions.toml [workload].members + all，运行时注入 choices。
-    public TestAppCommand() : base("app", "embedding hosts: desktop / wasm / ios / android / all (unsupported hosts are skipped)") {
+    public TestAppCommand(string[] workloads) : base("app", "embedding hosts: desktop / wasm / ios / android / all (unsupported hosts are skipped)") {
         List<string> plats = new List<string>();
-        plats.AddRange(_vWorkloads(_root()));
+        plats.AddRange(workloads);
         plats.Add("all");
         this.Platform = this.AddArgument<string>("platform", "", "all = every platform this host supports; others are skipped with a reason",
             required: true, choices: plats.ToArray());
@@ -184,6 +184,8 @@ class TestAppCommand : Command {
     }
     public override int Run() { return _testApp(this); }
 }
+
+TestAppCommand _newTestAppCommand() { return new TestAppCommand(_vWorkloads(_root())); }
 
 // 文档（三本书）：不带 kind = 两样都跑。
 class TestDocsCommand : Command {

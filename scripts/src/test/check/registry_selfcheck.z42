@@ -20,7 +20,7 @@ void _checkHelpOptions(XtaskCommand cli, string args, string options) {
 }
 
 void _checkXtaskRoutes() {
-    var cli = new XtaskCommand();
+    var cli = _xtaskCli();
     _checkHelpOptions(cli, "--help", "--toolchain --verbosity");
     _checkHelpOptions(cli, "test -h", "--changed --merge-base --plan");
     _checkHelpOptions(cli, "test changed -h", "--dry-run --head");
@@ -39,14 +39,14 @@ void _checkXtaskRoutes() {
     _gateAssert(narrow.Base == "HEAD" && narrow.DryRun, "test changed selects local commands");
     var gate = cli.Bind(cli.Resolve(_splitWords("test --changed origin/main --merge-base"))) as TestCommand;
     _gateAssert(gate.Changed == "origin/main" && gate.MergeBase, "test --changed selects GREEN stages");
-    var fresh = new XtaskCommand();
+    var fresh = _xtaskCli();
     var full = fresh.Bind(fresh.Resolve(new string[]{ "test" })) as TestCommand;
     _gateAssert(full.Changed.Length == 0 && !full.MergeBase && full.Plan.Length == 0, "bare test runs full GREEN");
 
     Console.WriteLine("  xtask CLI checks (expected usage errors below)");
     foreach (var args in new string[]{ "flow plan --unknown-option", "flow plan --verbosity invalid",
         "test --plan local.json --changed HEAD", "test --merge-base" }) {
-        _gateAssert(new XtaskCommand().Invoke(_splitWords(args)) == 2, "expected usage error for xtask " + args);
+        _gateAssert(_xtaskCli().Invoke(_splitWords(args)) == 2, "expected usage error for xtask " + args);
     }
 }
 

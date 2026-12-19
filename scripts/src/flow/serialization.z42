@@ -197,7 +197,7 @@ class FlowInvocation {
     public string Id;
     public string[] Args;
     public FlowInvocation(string id, string[] args) { this.Id = id; this.Args = args; }
-    public int Invoke() { return new XtaskCommand().Invoke(this.Args); }
+    public int Invoke() { return _xtaskCli().Invoke(this.Args); }
 }
 
 int _flowExecute(FlowConfig cfg, FlowStep[] execution, bool ci, FlowPlan localPlan = null, ChangedRun run = null) {

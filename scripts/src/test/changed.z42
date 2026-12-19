@@ -33,7 +33,7 @@ int _testChangedRun(string base_, string head, bool mergeBase, bool dryRun) {
         plan = _changedPlan(cfg, base_, head, mergeBase, root);
         // flow 读不了 diff 时回退完整策略；这里要执行的是重命令，基线不可信就不执行。
         if (plan.Full) { throw new Exception(plan.Fallback); }
-        if (!dryRun) { run = new ChangedRun(plan, root, cfg.Digest); }
+        if (!dryRun) { run = ChangedRun.Create(plan, root, cfg.Digest); }
     } catch (Exception e) {
         ConsoleError.WriteLine("[test-changed] error: " + e.Message);
         return 2;
@@ -97,7 +97,7 @@ int _testChangedGate(string base_, string head, bool mergeBase, bool noBuild, st
     string root = _changedGitRoot();
     // 按提交区间选出的 stage 只对应那个提交；工作区另有改动时，被跳过的可能正是它们。
     ChangedRun run;
-    try { run = new ChangedRun(scope.Plan, root, scope.Config.Digest); }
+    try { run = ChangedRun.Create(scope.Plan, root, scope.Config.Digest); }
     catch (Exception e) { throw new CliException(e.Message); }
     return _testScopedGate(scope.Config, scope.Plan, noBuild, skip, run);
 }

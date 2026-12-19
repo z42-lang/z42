@@ -15,7 +15,12 @@ using Std.Cli;
 
 void Main() {
     _ensureDriverVm();
-    Environment.Exit(new XtaskCommand().Invoke(Environment.GetCommandLineArgs()));
+    Environment.Exit(_xtaskCli().Invoke(Environment.GetCommandLineArgs()));
+}
+
+XtaskCommand _xtaskCli() {
+    string root = _root();
+    return new XtaskCommand(_vWorkloads(root), _vCrossWorkloads(root));
 }
 
 // 根命令：全局选项落成环境变量（子进程随之继承）+ 挂全部命令族。
@@ -25,14 +30,14 @@ class XtaskCommand : Command {
     [Option("q[uiet] | m[inimal] (default) | n[ormal] | d[etailed] | diag[nostic]", shortName: "v", global: true)]
     public string Verbosity = "";
 
-    public XtaskCommand() : base("xtask", "z42 repo dev CLI") {
+    public XtaskCommand(string[] workloads, string[] crossWorkloads) : base("xtask", "z42 repo dev CLI") {
         this.AddCommand(new FlowCommand());
         this.AddCommand(new CiCommand());
         this.AddCommand(new BuildCommand());
         this.AddCommand(new PackageCommand());
-        this.AddCommand(new TestCommand());
+        this.AddCommand(new TestCommand(workloads));
         this.AddCommand(new CheckCommand());
-        this.AddCommand(new SetupCommand());
+        this.AddCommand(new SetupCommand(crossWorkloads));
         this.AddCommand(new BenchCommand());
         this.AddCommand(new ProfileCommand());
         this.AddCommand(new CleanCommand());

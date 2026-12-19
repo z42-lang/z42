@@ -14,12 +14,18 @@ class ChangedRun {
     private int _completed;
     public string Report = "";
 
-    public ChangedRun(FlowPlan plan, string root, string digest) {
+    private ChangedRun(FlowPlan plan, string root, string digest) {
         this._plan = plan;
         this._rootDir = root;
         this._digest = digest;
-        this._requireCurrent();
-        this._tools = this._toolIdentity();
+        this._tools = "";
+    }
+
+    public static ChangedRun Create(FlowPlan plan, string root, string digest) {
+        var run = new ChangedRun(plan, root, digest);
+        run._requireCurrent();
+        run._tools = run._toolIdentity();
+        return run;
     }
 
     private void _requireCurrent() {

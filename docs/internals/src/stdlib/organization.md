@@ -48,7 +48,7 @@ stdlib 上的特化。
 |---|---|---|
 | **0** | `z42.core` | —（隐式 prelude，含基础集合与核心并发原语 `Std.Threading`） |
 | **1** | `z42.collections` / `z42.encoding` / `z42.random` / `z42.regex` / `z42.text` / `z42.threading` | core |
-| **2** | `z42.io` | core, encoding, text |
+| **2** | `z42.io` | core, collections, encoding, text |
 | | `z42.numerics` | core, random |
 | | `z42.uri` | core, text |
 | **3** | `z42.cli` | core, text, io |
@@ -63,9 +63,9 @@ stdlib 上的特化。
 
 几处值得记住的形状：
 
-- **`z42.io` 不在最底层**：`StreamReader`/`StreamWriter` 收 `Std.Encoding.Encoding`、`StringWriter`
-  用 `Std.Text.StringBuilder`，所以 io 压在 encoding / text 之上。
-- **核心并发原语随 `z42.core` 预加载**：`Task` / `TaskScope` / `Cancellation` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Selector` / `Thread` 物理在 `z42.core/src/Threading/`（命名空间 `Std.Threading`），供 `z42.core`（`File` / `Console`）、`z42.io`、`z42.net` 直接复用；`z42.threading` 仅依赖 `z42.core`，提供 `Timer` / `Once` / `CountdownEvent` / `Barrier` / `Parallel`。
+- **`z42.io` 不在最底层**：`StreamReader`/`StreamWriter` 收 `Std.Encoding.Encoding` 并复用 `z42.collections` 的 `ArrayPool`、`StringWriter`
+  用 `Std.Text.StringBuilder`，所以 io 压在 collections / encoding / text 之上。
+- **核心并发原语随 `z42.core` 预加载**：`Task` / `TaskScope` / `Cancellation` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Selector` / `Thread` 物理在 `z42.core/src/Threading/`（命名空间 `Std.Threading`），供 `z42.core`（`File` / `Console`）、`z42.io`、`z42.net` 直接复用；`z42.threading` 仅依赖 `z42.core`，提供 `Timer` / `PeriodicTimer` / `StateMachine` / `Once` / `CountdownEvent` / `Barrier` / `Parallel`。
 - **`z42.numerics` 依赖 `z42.random`**：`BigInt.IsProbablyPrime` 的 Miller-Rabin 见证数。这条又逼得
   `z42.random` **不能**依赖 `z42.crypto`（会成环 crypto → numerics → random → crypto），
   `Random.FromEntropy()` 因此一直缺席。

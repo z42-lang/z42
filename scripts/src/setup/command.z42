@@ -13,12 +13,12 @@ class SetupCommand : Command {
     [Option("force reinstall")] public bool Force;
     public CliOption<string> Os;
 
-    public SetupCommand() : base("setup", "prepare this machine") {
+    public SetupCommand(string[] crossWorkloads) : base("setup", "prepare this machine") {
         this.Os = this.AddOption<string>("os", "", "platform (default: host base only, no cross stacks)",
-                                         choices: _vCrossWorkloads(_root()));
+                                         choices: crossWorkloads);
         this.SetDefaultAction("install the host base / a platform's essential deps");
         this.AddCommand(new SetupVscodeCommand());
-        this.AddCommand(new SetupCheckCommand());
+        this.AddCommand(new SetupCheckCommand(crossWorkloads));
         this.AddCommand(new SetupCiToolCommand("book-tools"));
         this.AddCommand(new SetupCiToolCommand("wasm-opt"));
     }
@@ -33,9 +33,9 @@ class SetupVscodeCommand : Command {
 class SetupCheckCommand : Command {
     public CliOption<string> Os;
 
-    public SetupCheckCommand() : base("check", "dev deps present? (read-only; strict only with --os)") {
+    public SetupCheckCommand(string[] crossWorkloads) : base("check", "dev deps present? (read-only; strict only with --os)") {
         this.Os = this.AddOption<string>("os", "", "platform (default: all, informational; with --os a missing dep fails)",
-                                         choices: _vCrossWorkloads(_root()));
+                                         choices: crossWorkloads);
     }
     public override int Run() { return _setupCheck(this.Os.Value); }
 }

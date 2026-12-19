@@ -120,27 +120,27 @@ void _checkChangedRunInputs(FlowConfig cfg, string dir, string trunk, string loc
     File.WriteAllText(path, "// before\n");
     FlowPlan plan = _changedPlan(cfg, trunk, "", true, dir);
     _checkChangedReports(cfg, plan, dir);
-    var run = new ChangedRun(plan, dir, cfg.Digest);
+    var run = ChangedRun.Create(plan, dir, cfg.Digest);
     _gateAssert(run.Finish(0) == 0 && run.Finish(17) == 17, "unchanged selection preserves command results");
     File.WriteAllText(path, "// edited\n");
     _gateAssert(run.Finish(0) == 2 && run.Finish(17) == 17, "same untracked filename with new content invalidates success only");
     bool refused = false;
-    try { new ChangedRun(plan, dir, cfg.Digest); } catch (Exception) { refused = true; }
+    try { ChangedRun.Create(plan, dir, cfg.Digest); } catch (Exception) { refused = true; }
     _gateAssert(refused, "a stale workspace plan cannot start");
     File.Delete(path);
 
-    var commits = new ChangedRun(_changedPlan(cfg, trunk, "HEAD", true, dir), dir, cfg.Digest);
+    var commits = ChangedRun.Create(_changedPlan(cfg, trunk, "HEAD", true, dir), dir, cfg.Digest);
     File.WriteAllText(path, "// dirty\n");
     _gateAssert(commits.Finish(0) == 2, "a commit range cannot finish with extra worktree inputs");
     File.Delete(path);
-    var clean = new ChangedRun(_changedPlan(cfg, trunk, "", true, dir), dir, cfg.Digest);
+    var clean = ChangedRun.Create(_changedPlan(cfg, trunk, "", true, dir), dir, cfg.Digest);
     _gitOutput(new string[]{ "-c", "user.name=xtask", "-c", "user.email=xtask@example.invalid",
         "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "advance head" });
     _gateAssert(clean.Finish(0) == 2 && commits.Finish(0) == 2, "a new HEAD invalidates both selections even with identical files");
 }
 
 void _checkChangedReports(FlowConfig cfg, FlowPlan plan, string dir) {
-    var failed = new ChangedRun(plan, dir, cfg.Digest);
+    var failed = ChangedRun.Create(plan, dir, cfg.Digest);
     GateStage[] stages = new GateStage[]{
         new GateStage("omit", "skip me", () => 91),
         new GateStage("", "required", () => 17),
@@ -158,18 +158,18 @@ void _checkChangedReports(FlowConfig cfg, FlowPlan plan, string dir) {
         && JsonValue.Parse(rows[3]).Get("state").AsString() == "failed", "failed step and failed run are distinct");
 
     // 模拟进程在写出 running 后中断。新一轮不续跑旧日志里的命令。
-    var interrupted = new ChangedRun(plan, dir, cfg.Digest);
+    var interrupted = ChangedRun.Create(plan, dir, cfg.Digest);
     interrupted.Select("old", new string[]{ "not-a-command" });
     interrupted.Begin("commands");
     File.AppendAllText(interrupted.Report, "{\"step\":0,\"state\":\"running\"}\n");
-    var retry = new ChangedRun(plan, dir, cfg.Digest);
+    var retry = ChangedRun.Create(plan, dir, cfg.Digest);
     retry.Select("new", new string[]{ "check", "docs" });
     retry.Begin("commands");
     _gateAssert(retry.Report != interrupted.Report && retry.Finish(retry.Execute(() => 0)) == 0, "fresh independent report");
     rows = File.ReadAllText(retry.Report).Trim().Split("\n");
     _gateAssert(JsonValue.Parse(rows[0]).Get("steps").At(0).Get("argv").At(1).AsString() == "docs"
         && JsonValue.Parse(rows[3]).Get("state").AsString() == "passed", "complete command report");
-    var incomplete = new ChangedRun(plan, dir, cfg.Digest);
+    var incomplete = ChangedRun.Create(plan, dir, cfg.Digest);
     incomplete.Select("later", new string[0]);
     incomplete.Begin("commands");
     _gateAssert(incomplete.Finish(0) == 2, "pending command prevents success");

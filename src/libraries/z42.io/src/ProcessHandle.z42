@@ -1,6 +1,7 @@
 namespace Std.IO;
 
 using Std.Encoding;
+using Std.Threading;
 
 /// Spawn() 返回的活子进程句柄；实现 Std.IDisposable，一次性的（Wait / Dispose 后即失效）。
 public class ProcessHandle : IDisposable {
@@ -25,11 +26,27 @@ public class ProcessHandle : IDisposable {
         return ChildProcessNative.Pid(this._slotId);
     }
 
-    /// 阻塞到子进程结束，返回 ProcessResult；调用之后句柄即失效。
+    /// 等待子进程结束并返回 `ProcessResult`（任务内自动非阻塞等待，若任务取消则立即终止并回收子进程）；调用后句柄即失效。
     public ProcessResult Wait() {
         this.EnsureLive();
+        Cancellation.ThrowIfRequested();
+        long slot = this._slotId;
+        string prog = this._program;
+        using var reg = Cancellation.Register(() => {
+            try { ChildProcessNative.Close(slot); } catch (Exception) {}
+        });
         this._disposed = true;
-        return ProcessResult.FromNative(this._program, ChildProcessNative.Wait(this._slotId));
+        object[] resRaw = null;
+        try {
+            resRaw = Task.CanSuspend
+                ? Task.Blocking(() => ChildProcessNative.Wait(slot))
+                : ChildProcessNative.Wait(slot);
+        } catch (ProcessHandleInvalidException e) {
+            Cancellation.ThrowIfRequested();
+            throw e;
+        }
+        Cancellation.ThrowIfRequested();
+        return ProcessResult.FromNative(prog, resRaw);
     }
 
     /// 还在跑返回 null，已结束返回 ProcessResult 并使句柄失效。
@@ -43,13 +60,13 @@ public class ProcessHandle : IDisposable {
         return ProcessResult.FromNative(this._program, (object[])resObj);
     }
 
-    /// 强制终止子进程（当前与 KillForce 行为相同）。
+    /// 向子进程（或独立进程组）发送优雅终止信号（POSIX 为 `SIGTERM`；Windows 上终止进程）。
     public void Kill() {
         this.EnsureLive();
         ChildProcessNative.Kill(this._slotId, false);
     }
 
-    /// 强制终止子进程（当前与 Kill 行为相同）。
+    /// 向子进程及所属进程树发送强制终止信号（POSIX 为 `SIGKILL`，Windows 终止作业/进程）。
     public void KillForce() {
         this.EnsureLive();
         ChildProcessNative.Kill(this._slotId, true);

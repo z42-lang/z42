@@ -1,0 +1,349 @@
+namespace Std.IO;
+
+using Std.Collections;
+using Std.Threading;
+
+/// 内存有界背压异步字节管道，提供配对的 `PipeReader` 与 `PipeWriter`（均继承 `Stream`）。
+///
+/// 缓冲区满时 `Writer.Write` 通过 `TaskPromise` 自适应挂起当前 `Task`（或停放 OS 线程）而不持锁等待，待 `Reader.Read` 消费后自动唤醒；
+/// `Writer.Close()` 向读取端传播 EOF（排空后 `Read` 返回 `0`），`Reader.Close()` 向写入端传播断开错误（`IOException`）。
+public sealed class Pipe : IDisposable {
+    private readonly AtomicInt _gate;
+    private byte[] _buf;
+    private readonly int _capacity;
+    private int _head;
+    private int _count;
+    private bool _writerClosed;
+    private bool _readerClosed;
+    private TaskPromise _readWaiter;
+    private TaskPromise _writeWaiter;
+    private readonly PipeReader _reader;
+    private readonly PipeWriter _writer;
+
+    /// 以指定字节容量上限 `capacity`（默认 65,536 字节）创建内存背压管道。
+    public Pipe(int capacity = 65536) {
+        if (capacity <= 0) {
+            throw new ArgumentOutOfRangeException("capacity");
+        }
+        this._gate = new AtomicInt(0);
+        this._buf = ArrayPools.Bytes.Rent(capacity);
+        this._capacity = capacity;
+        this._head = 0;
+        this._count = 0;
+        this._writerClosed = false;
+        this._readerClosed = false;
+        this._readWaiter = null;
+        this._writeWaiter = null;
+        this._reader = new PipeReader(this);
+        this._writer = new PipeWriter(this);
+    }
+
+    /// 管道的只读消费流端。
+    public PipeReader Reader => this._reader;
+
+    /// 管道的只写生产流端。
+    public PipeWriter Writer => this._writer;
+
+    /// 管道有界缓冲区容量上限（字节）。
+    public int Capacity => this._capacity;
+
+    /// 当前管道缓冲区中待消费的字节数（瞬时快照）。
+    public int Available {
+        get {
+            this._enterLock();
+            try {
+                return this._count;
+            } finally {
+                this._exitLock();
+            }
+        }
+    }
+
+    /// 关闭管道的读写两端并回收底层池化缓冲区。
+    public void Dispose() {
+        this._closeWriter();
+        this._closeReader();
+    }
+
+    internal bool _isReaderOpen() {
+        this._enterLock();
+        try {
+            return !this._readerClosed;
+        } finally {
+            this._exitLock();
+        }
+    }
+
+    internal bool _isWriterOpen() {
+        this._enterLock();
+        try {
+            return !this._writerClosed;
+        } finally {
+            this._exitLock();
+        }
+    }
+
+    internal int _read(byte[] buffer, int offset, int count) {
+        if (buffer == null) {
+            throw new ArgumentNullException("buffer");
+        }
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) {
+            throw new ArgumentException("PipeReader.Read: buffer / offset / count out of range");
+        }
+        while (true) {
+            Cancellation.ThrowIfRequested();
+            TaskPromise wait = null;
+            TaskPromise wakeWriters = null;
+            int taken = -1;
+            this._enterLock();
+            try {
+                if (this._readerClosed) {
+                    throw new InvalidOperationException("PipeReader: stream is closed");
+                }
+                if (count == 0) {
+                    return 0;
+                }
+                if (this._count == 0) {
+                    if (this._writerClosed) {
+                        return 0;
+                    }
+                    if (this._readWaiter == null) {
+                        this._readWaiter = new TaskPromise();
+                    }
+                    wait = this._readWaiter;
+                } else {
+                    int take = count < this._count ? count : this._count;
+                    int first = this._capacity - this._head;
+                    if (first > take) {
+                        first = take;
+                    }
+                    Array.CopyRange(this._buf, this._head, buffer, offset, first);
+                    if (first < take) {
+                        Array.CopyRange(this._buf, 0, buffer, offset + first, take - first);
+                    }
+                    this._head = (this._head + take) % this._capacity;
+                    this._count = this._count - take;
+                    wakeWriters = this._writeWaiter;
+                    this._writeWaiter = null;
+                    taken = take;
+                }
+            } finally {
+                this._exitLock();
+            }
+            if (wakeWriters != null) {
+                wakeWriters.TrySetResult();
+            }
+            if (taken >= 0) {
+                return taken;
+            }
+            wait.Task.Wait();
+        }
+    }
+
+    internal void _write(byte[] buffer, int offset, int count) {
+        if (buffer == null) {
+            throw new ArgumentNullException("buffer");
+        }
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) {
+            throw new ArgumentException("PipeWriter.Write: buffer / offset / count out of range");
+        }
+        Cancellation.ThrowIfRequested();
+        if (count == 0) {
+            this._checkWritable();
+            return;
+        }
+        int remaining = count;
+        int srcPos = offset;
+        while (remaining > 0) {
+            Cancellation.ThrowIfRequested();
+            TaskPromise wait = null;
+            TaskPromise wakeReaders = null;
+            this._enterLock();
+            try {
+                if (this._writerClosed) {
+                    throw new InvalidOperationException("PipeWriter: stream is closed");
+                }
+                if (this._readerClosed) {
+                    throw new IOException("PipeWriter: broken pipe (reader is closed)");
+                }
+                if (this._count == this._capacity) {
+                    if (this._writeWaiter == null) {
+                        this._writeWaiter = new TaskPromise();
+                    }
+                    wait = this._writeWaiter;
+                } else {
+                    int space = this._capacity - this._count;
+                    int chunk = remaining < space ? remaining : space;
+                    int tail = (this._head + this._count) % this._capacity;
+                    int first = this._capacity - tail;
+                    if (first > chunk) {
+                        first = chunk;
+                    }
+                    Array.CopyRange(buffer, srcPos, this._buf, tail, first);
+                    if (first < chunk) {
+                        Array.CopyRange(buffer, srcPos + first, this._buf, 0, chunk - first);
+                    }
+                    this._count = this._count + chunk;
+                    srcPos = srcPos + chunk;
+                    remaining = remaining - chunk;
+                    wakeReaders = this._readWaiter;
+                    this._readWaiter = null;
+                }
+            } finally {
+                this._exitLock();
+            }
+            if (wakeReaders != null) {
+                wakeReaders.TrySetResult();
+            }
+            if (wait != null) {
+                wait.Task.Wait();
+            }
+        }
+    }
+
+    internal void _closeWriter() {
+        byte[] recycle = null;
+        TaskPromise wakeR = null;
+        TaskPromise wakeW = null;
+        this._enterLock();
+        try {
+            if (this._writerClosed) {
+                return;
+            }
+            this._writerClosed = true;
+            if (this._readerClosed && this._buf != null) {
+                recycle = this._buf;
+                this._buf = null;
+                this._count = 0;
+            }
+            wakeR = this._readWaiter;
+            this._readWaiter = null;
+            wakeW = this._writeWaiter;
+            this._writeWaiter = null;
+        } finally {
+            this._exitLock();
+        }
+        if (wakeR != null) { wakeR.TrySetResult(); }
+        if (wakeW != null) { wakeW.TrySetResult(); }
+        if (recycle != null) {
+            ArrayPools.Bytes.Return(recycle, false);
+        }
+    }
+
+    internal void _closeReader() {
+        byte[] recycle = null;
+        TaskPromise wakeR = null;
+        TaskPromise wakeW = null;
+        this._enterLock();
+        try {
+            if (this._readerClosed) {
+                return;
+            }
+            this._readerClosed = true;
+            this._count = 0;
+            this._head = 0;
+            if (this._writerClosed && this._buf != null) {
+                recycle = this._buf;
+                this._buf = null;
+            }
+            wakeR = this._readWaiter;
+            this._readWaiter = null;
+            wakeW = this._writeWaiter;
+            this._writeWaiter = null;
+        } finally {
+            this._exitLock();
+        }
+        if (wakeR != null) { wakeR.TrySetResult(); }
+        if (wakeW != null) { wakeW.TrySetResult(); }
+        if (recycle != null) {
+            ArrayPools.Bytes.Return(recycle, false);
+        }
+    }
+
+    private void _checkWritable() {
+        this._enterLock();
+        try {
+            if (this._writerClosed) {
+                throw new InvalidOperationException("PipeWriter: stream is closed");
+            }
+            if (this._readerClosed) {
+                throw new IOException("PipeWriter: broken pipe (reader is closed)");
+            }
+        } finally {
+            this._exitLock();
+        }
+    }
+
+    private void _enterLock() {
+        int spins = 0;
+        while (this._gate.CompareExchange(0, 1, MemoryOrder.Acquire) != 0) {
+            spins = spins + 1;
+            if ((spins & 15) == 0) {
+                Thread.Sleep(0);
+            }
+        }
+    }
+
+    private void _exitLock() {
+        this._gate.Store(0, MemoryOrder.Release);
+    }
+}
+
+/// `Pipe` 的只读消费流端；可直接搭配 `StreamReader`、`JsonValue` 等任意 `Stream` 消费者使用。
+public sealed class PipeReader : Stream {
+    private readonly Pipe _pipe;
+
+    internal PipeReader(Pipe pipe) {
+        this._pipe = pipe;
+    }
+
+    /// 读取端是否仍处于打开可读状态。
+    public override bool CanRead() => this._pipe._isReaderOpen();
+
+    /// 读取流不支持写入，恒返回 `false`。
+    public override bool CanWrite() => false;
+
+    /// 管道流不支持随机定位，恒返回 `false`。
+    public override bool CanSeek() => false;
+
+    /// 从管道读取至多 `count` 个字节；为空时挂起等待写入，写入端已关闭且排空时返回 `0`。
+    public override int Read(byte[] buffer, int offset, int count) {
+        return this._pipe._read(buffer, offset, count);
+    }
+
+    /// 幂等关闭读取端；若写入端正在或继续写入将收到 `IOException`（断管）。
+    public override void Close() {
+        this._pipe._closeReader();
+    }
+}
+
+/// `Pipe` 的只写生产流端；可直接搭配 `StreamWriter` 等任意 `Stream` 生产者使用。
+public sealed class PipeWriter : Stream {
+    private readonly Pipe _pipe;
+
+    internal PipeWriter(Pipe pipe) {
+        this._pipe = pipe;
+    }
+
+    /// 写入流不支持读取，恒返回 `false`。
+    public override bool CanRead() => false;
+
+    /// 写入端是否仍处于打开可写状态。
+    public override bool CanWrite() => this._pipe._isWriterOpen();
+
+    /// 管道流不支持随机定位，恒返回 `false`。
+    public override bool CanSeek() => false;
+
+    /// 向管道写入 `count` 个字节；满容时自适应挂起背压，直至读取端腾出空间或取消/断管。
+    public override void Write(byte[] buffer, int offset, int count) {
+        this._pipe._write(buffer, offset, count);
+    }
+
+    /// 内存管道写入立即可见，`Flush()` 为无操作（已关闭时静默返回）。
+    public override void Flush() {}
+
+    /// 幂等关闭写入端，向读取端发出 EOF 信号。
+    public override void Close() {
+        this._pipe._closeWriter();
+    }
+}

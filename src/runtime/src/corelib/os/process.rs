@@ -66,6 +66,7 @@ pub(crate) struct ProcessSlot {
     /// The program the slot was spawned from (exception messages / `Program` fields).
     pub(crate) program:       String,
     pub(crate) child:         Option<Child>,
+    pub(crate) tree:          ProcessTree,
     pub(crate) stdin_writer:  Option<Pipe<ChildStdin>>,
     pub(crate) stdout_reader: Option<Pipe<ChildStdout>>,
     pub(crate) stderr_reader: Option<Pipe<ChildStderr>>,
@@ -79,9 +80,11 @@ pub(crate) fn pipe<T>(end: Option<T>) -> Option<Pipe<T>> {
 
 impl ProcessSlot {
     /// A freshly spawned child, its pipes moved into their own locks.
-    pub(crate) fn spawned(program: String, mut child: Child) -> Self {
+    pub(crate) fn spawned(program: String, mut child: Child, own_process_group: bool) -> Self {
+        let tree = ProcessTree::attach(&child, own_process_group);
         ProcessSlot {
             program,
+            tree,
             stdin_writer:  pipe(child.stdin.take()),
             stdout_reader: pipe(child.stdout.take()),
             stderr_reader: pipe(child.stderr.take()),
@@ -209,6 +212,8 @@ pub(crate) enum RunFail {
     Start(std::io::Error),
     /// The timeout fired; the child was killed and reaped.
     TimedOut,
+    /// The calling task's cancellation token fired; the child was killed and reaped.
+    Canceled,
     Other(BuiltinError),
 }
 
@@ -246,55 +251,62 @@ pub(crate) fn handle_invalid(program: Option<&str>, slot: i64) -> BuiltinError {
 
 // ── running ──────────────────────────────────────────────────────────────
 
-/// Synchronous run: spawn, feed the optional one-shot stdin payload, wait (with the
-/// optional timeout), collect piped output. Blocks for as long as the child runs — the
-/// caller is parked.
-pub(crate) fn run_to_end(
-    spec: &CommandSpec, stdin_bytes: Option<Vec<u8>>, timeout_ms: i64, own_process_group: bool,
+/// Synchronous run: spawn, concurrently feed one-shot stdin while draining piped stdout/stderr
+/// (avoiding >64 KB OS pipe-buffer deadlocks), and wait with optional timeout and cancellation.
+pub(crate) fn run_to_end_cancellable(
+    spec: &CommandSpec,
+    stdin_bytes: Option<Vec<u8>>,
+    timeout_ms: i64,
+    own_process_group: bool,
+    can_cancel: bool,
+    is_canceled: impl Fn() -> bool,
 ) -> Result<RunOutput, RunFail> {
+    if can_cancel && is_canceled() {
+        return Err(RunFail::Canceled);
+    }
     let mut cmd = spec.command()?;
-    // Put the child in its own process group (pgid == child pid) so a run-timeout
-    // can kill the WHOLE tree, not just the direct child. Without this, `sh -c
-    // "sleep 5"` that forks a `sleep` grandchild leaves the orphaned grandchild
-    // holding the inherited stdout/stderr pipe write-ends open — the reader-thread
-    // join below then blocks until the grandchild exits naturally.
-    //
-    // Opt-out (own_process_group == false): keep the child in the caller's process
-    // group. Required for an interactive passthrough child that must control the tty
-    // — a fresh process group is a *background* group for the controlling terminal, so
-    // the child can't grab the tty (line editor fails) and its tty reads stop on SIGTTIN.
-    // There is never a run-timeout on an interactive Inherit-stdin child, so the
-    // tree-kill rationale above does not apply.
     if own_process_group {
         crate::pal::process::own_process_group(&mut cmd);
     }
     let mut child = cmd.spawn().map_err(RunFail::Start)?;
-    // Windows has no process groups to signal: put the child in a job object instead, so a
-    // run-timeout terminates the whole tree (`TerminateJobObject`) — killing only `sh.exe`
-    // leaves a grandchild holding the inherited pipes and the reader joins below block.
     let tree = ProcessTree::attach(&child, own_process_group);
 
-    // Optional one-shot stdin payload (Pipe mode + .StdinBytes / .StdinString).
-    if let Some(bytes) = stdin_bytes {
-        if let Some(mut sin) = child.stdin.take() {
-            sin.write_all(&bytes).map_err(|e| RunFail::Other(e.into()))?;
-            drop(sin); // EOF for the child
-        }
-    }
-
-    // Concurrent reader threads drain piped stdout / stderr so a chatty
-    // child can't deadlock on a full pipe while we poll wait().
+    // Spawn stdout & stderr drainers BEFORE writing stdin so a child writing >64 KB output
+    // while reading >64 KB stdin can never deadlock on full OS pipe buffers.
     let stdout_h = child.stdout.take().map(|r| std::thread::spawn(move || read_all(r)));
     let stderr_h = child.stderr.take().map(|r| std::thread::spawn(move || read_all(r)));
 
-    let (status, timed_out) = wait_with_optional_timeout(&mut child, timeout_ms, &tree)
+    let stdin_h = match (stdin_bytes, child.stdin.take()) {
+        (Some(bytes), Some(mut sin)) => Some(std::thread::spawn(move || -> std::io::Result<()> {
+            match sin.write_all(&bytes) {
+                Ok(()) => Ok(()),
+                // Early child exit before consuming full stdin is normal (e.g. `head -n 1`).
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+                Err(e) => Err(e),
+            }
+        })),
+        (_, sin) => {
+            drop(sin);
+            None
+        }
+    };
+
+    let wait_outcome = wait_with_timeout_and_cancel(&mut child, timeout_ms, &tree, can_cancel, &is_canceled)
         .map_err(|e| RunFail::Other(e.into()))?;
+    let stdin_res = stdin_h.map(|h| h.join().unwrap_or(Ok(()))).transpose();
     let stdout = stdout_h.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
     let stderr = stderr_h.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
-    if timed_out {
-        return Err(RunFail::TimedOut);
+
+    match wait_outcome {
+        WaitOutcome::Exited(status) => {
+            if let Err(e) = stdin_res {
+                return Err(RunFail::Other(e.into()));
+            }
+            Ok(RunOutput { status, stdout, stderr })
+        }
+        WaitOutcome::TimedOut => Err(RunFail::TimedOut),
+        WaitOutcome::Canceled => Err(RunFail::Canceled),
     }
-    Ok(RunOutput { status, stdout, stderr })
 }
 
 fn read_all(mut r: impl Read) -> Vec<u8> {
@@ -303,54 +315,64 @@ fn read_all(mut r: impl Read) -> Vec<u8> {
     buf
 }
 
-/// Poll-loop wait — `timeout_ms < 0` means "no timeout, block forever".
-/// On timeout the child is `kill`'d and the post-kill `wait` is reaped
-/// to release zombie state; the returned `bool` reports whether we hit
-/// the timeout.
-///
-/// 20ms poll interval is a compromise between latency and CPU: a
-/// 5-second timeout polls 250 times; a 50ms timeout still sees the
-/// child within one tick. No condvar / signal: stdlib-only path keeps
-/// the implementation portable.
-pub(crate) fn wait_with_optional_timeout(
-    child: &mut Child, timeout_ms: i64, tree: &crate::pal::process::ProcessTree,
-) -> std::io::Result<(ExitStatus, bool)> {
-    if timeout_ms < 0 {
-        return Ok((child.wait()?, false));
+pub(crate) enum WaitOutcome {
+    Exited(ExitStatus),
+    TimedOut,
+    Canceled,
+}
+
+fn wait_with_timeout_and_cancel(
+    child: &mut Child,
+    timeout_ms: i64,
+    tree: &crate::pal::process::ProcessTree,
+    can_cancel: bool,
+    is_canceled: &dyn Fn() -> bool,
+) -> std::io::Result<WaitOutcome> {
+    if timeout_ms < 0 && !can_cancel {
+        return Ok(WaitOutcome::Exited(child.wait()?));
     }
-    let timeout = std::time::Duration::from_millis(timeout_ms as u64);
-    let start   = std::time::Instant::now();
+    let deadline = (timeout_ms >= 0)
+        .then(|| std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms as u64));
+    let mut sleep_ms = 2u64;
     loop {
-        if let Some(s) = child.try_wait()? { return Ok((s, false)); }
-        if start.elapsed() >= timeout {
-            tree.kill(child);
-            let status = child.wait()?;
-            return Ok((status, true));
+        if let Some(s) = child.try_wait()? {
+            return Ok(WaitOutcome::Exited(s));
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        if can_cancel && is_canceled() {
+            tree.kill(child);
+            let _ = child.wait();
+            return Ok(WaitOutcome::Canceled);
+        }
+        if let Some(dl) = deadline {
+            let now = std::time::Instant::now();
+            if now >= dl {
+                tree.kill(child);
+                let _ = child.wait()?;
+                return Ok(WaitOutcome::TimedOut);
+            }
+            let rem = dl.saturating_duration_since(now);
+            let step = std::time::Duration::from_millis(sleep_ms).min(rem);
+            std::thread::sleep(step);
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+        }
+        if sleep_ms < 16 {
+            sleep_ms = (sleep_ms * 2).min(16);
+        }
     }
 }
 
-/// Wait for a spawned child and drain its pipes. Both pipes piped → read them on
-/// background threads while waiting (a chatty child cannot deadlock on a full pipe);
-/// otherwise read after the wait. Blocks until every writer closes the pipes (an exited
-/// child's grandchildren may still hold them), so callers run it parked.
+/// Wait for a spawned child and drain any piped stdout / stderr concurrently so even a single
+/// redirected pipe producing >64 KB cannot deadlock on a full OS pipe buffer.
 pub(crate) fn wait_and_drain(
     mut child: Child, stdout: Option<Pipe<ChildStdout>>, stderr: Option<Pipe<ChildStderr>>,
 ) -> Result<RunOutput, BuiltinError> {
-    match (stdout, stderr) {
-        (Some(o), Some(e)) => {
-            let h_o = std::thread::spawn(move || read_all(&mut *o.lock()));
-            let h_e = std::thread::spawn(move || read_all(&mut *e.lock()));
-            let status = child.wait()?;
-            Ok(RunOutput { status, stdout: h_o.join().unwrap_or_default(), stderr: h_e.join().unwrap_or_default() })
-        }
-        (o, e) => {
-            let status = child.wait()?;
-            let (stdout, stderr) = drain_readers(o, e)?;
-            Ok(RunOutput { status, stdout, stderr })
-        }
-    }
+    let h_o = stdout.map(|o| std::thread::spawn(move || read_all(&mut *o.lock())));
+    let h_e = stderr.map(|e| std::thread::spawn(move || read_all(&mut *e.lock())));
+    let status = child.wait()?;
+    let out_bytes = h_o.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
+    let err_bytes = h_e.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
+    Ok(RunOutput { status, stdout: out_bytes, stderr: err_bytes })
 }
 
 /// Drain the stdout / stderr readers into byte vecs (after the child exited).
@@ -399,29 +421,44 @@ pub(crate) mod typed {
     use crate::vm::VmContext;
     use std::io::Write;
 
-    /// `Process.Run()`: spawn, feed, wait, collect — the whole call parked. Returns
-    /// `[exitCode, stdout, stderr, stdoutBytes, stderrBytes]`.
+    /// `Process.Run()`: spawn, feed, wait, collect — runs parked and honors task cancellation.
+    /// Returns `[exitCode, stdout, stderr, stdoutBytes, stderrBytes]`.
     #[allow(clippy::too_many_arguments)]
-    #[builtin(name = "__process_run_sync", blocking)]
+    #[builtin(name = "__process_run_sync")]
     pub(crate) fn process_run_sync(
+        ctx: &VmContext,
         program: String, args: Vec<String>, env_keys: Vec<String>, env_vals: Vec<String>,
         env_remove: Vec<String>, env_clear: bool, cwd: Option<String>, stdin_mode: i64,
         stdin_bytes: Option<Vec<u8>>, stdout_mode: i64, stdout_path: Option<String>,
         stderr_mode: i64, stderr_path: Option<String>, timeout_ms: i64, own_process_group: bool,
-    ) -> Result<RunOutput, BuiltinError> {
-        let spec = CommandSpec {
-            program, argv: args, env_keys, env_vals, env_remove, env_clear, cwd,
-            stdin_mode, stdout_mode, stdout_path, stderr_mode, stderr_path,
-        };
-        super::run_to_end(&spec, stdin_bytes, timeout_ms, own_process_group).map_err(|f| match f {
-            RunFail::Start(e) => start_error(&spec.program, &e),
-            RunFail::TimedOut => timeout_error(&spec.program, timeout_ms),
-            RunFail::Other(e) => e,
+    ) -> Blocking<RunOutput> {
+        let cancel_node_id = ctx.core().exec().task_runtime.current_cancel_node(ctx.exec());
+        let task_rt = ctx.core().exec().task_runtime.clone();
+        Blocking::new(move || {
+            let spec = CommandSpec {
+                program, argv: args, env_keys, env_vals, env_remove, env_clear, cwd,
+                stdin_mode, stdout_mode, stdout_path, stderr_mode, stderr_path,
+            };
+            super::run_to_end_cancellable(
+                &spec,
+                stdin_bytes,
+                timeout_ms,
+                own_process_group,
+                cancel_node_id != 0,
+                || task_rt.cancellation().is_canceled(cancel_node_id),
+            ).map_err(|f| match f {
+                RunFail::Start(e) => start_error(&spec.program, &e),
+                RunFail::TimedOut => timeout_error(&spec.program, timeout_ms),
+                RunFail::Canceled => BuiltinError::Exception {
+                    class: "Std.OperationCanceledException",
+                    message: "The process execution was canceled.".into(),
+                },
+                RunFail::Other(e) => e,
+            })
         })
     }
 
-    /// `Process.Spawn()` → slot id. The spawn (it may open `ToFile` targets) runs parked;
-    /// the slot is registered after unparking.
+    /// `Process.Spawn()` (legacy 12-arg entrypoint preserved for bootstrap seed compatibility).
     #[allow(clippy::too_many_arguments)]
     #[builtin(name = "__process_start")]
     pub(crate) fn process_start(
@@ -429,13 +466,32 @@ pub(crate) mod typed {
         env_remove: Vec<String>, env_clear: bool, cwd: Option<String>, stdin_mode: i64,
         stdout_mode: i64, stdout_path: Option<String>, stderr_mode: i64, stderr_path: Option<String>,
     ) -> Then<i64> {
+        process_start_grouped(
+            program, args, env_keys, env_vals, env_remove, env_clear, cwd, stdin_mode,
+            stdout_mode, stdout_path, stderr_mode, stderr_path, false,
+        )
+    }
+
+    /// `Process.Spawn()` with explicit `own_process_group` tree ownership.
+    #[allow(clippy::too_many_arguments)]
+    #[builtin(name = "__process_start_grouped")]
+    pub(crate) fn process_start_grouped(
+        program: String, args: Vec<String>, env_keys: Vec<String>, env_vals: Vec<String>,
+        env_remove: Vec<String>, env_clear: bool, cwd: Option<String>, stdin_mode: i64,
+        stdout_mode: i64, stdout_path: Option<String>, stderr_mode: i64, stderr_path: Option<String>,
+        own_process_group: bool,
+    ) -> Then<i64> {
         let spec = CommandSpec {
             program, argv: args, env_keys, env_vals, env_remove, env_clear, cwd,
             stdin_mode, stdout_mode, stdout_path, stderr_mode, stderr_path,
         };
         Blocking::new(move || {
-            let child = spec.command()?.spawn().map_err(|e| start_error(&spec.program, &e))?;
-            Ok(ProcessSlot::spawned(spec.program, child))
+            let mut cmd = spec.command()?;
+            if own_process_group {
+                crate::pal::process::own_process_group(&mut cmd);
+            }
+            let child = cmd.spawn().map_err(|e| start_error(&spec.program, &e))?;
+            Ok(ProcessSlot::spawned(spec.program, child, own_process_group))
         }).then(|ctx: &VmContext, slot| Ok(super::state(ctx)?.slots.insert_new(slot) as i64))
     }
 
@@ -467,17 +523,18 @@ pub(crate) mod typed {
         }))
     }
 
-    /// `Kill()` / `KillForce()` — both SIGKILL / TerminateProcess today (`force` is reserved).
+    /// `Kill()` (`force == false`: graceful `SIGTERM` on POSIX) vs `KillForce()` (`force == true`: `SIGKILL` / `TerminateProcess`).
     #[builtin(name = "__process_kill")]
     pub(crate) fn process_kill(ctx: &VmContext, slot: i64, force: bool) -> Result<(), BuiltinError> {
-        let _ = force;
         super::state(ctx)?.slots.with_mut(slot as u64, |s| match s.child.as_mut() {
             None => Err(handle_invalid(Some(&s.program), slot)),
-            Some(c) => match c.kill() {
-                // Already exited (`InvalidInput`): kill is idempotent enough.
-                Err(e) if e.kind() != std::io::ErrorKind::InvalidInput => Err(e.into()),
-                _ => Ok(()),
-            },
+            Some(c) => {
+                if let Ok(Some(_)) = c.try_wait() {
+                    return Ok(());
+                }
+                s.tree.terminate(c, force);
+                Ok(())
+            }
         }).unwrap_or_else(|| Err(handle_invalid(None, slot)))
     }
 
@@ -510,16 +567,22 @@ pub(crate) mod typed {
         }).unwrap_or_else(|| Err(handle_invalid(None, slot)))
     }
 
-    /// `Dispose()` — idempotent; a live child is killed and reaped (parked).
+    /// `Dispose()` — idempotent; a live child (and its owned process group / job) is killed and reaped (parked).
     #[builtin(name = "__process_close")]
     pub(crate) fn process_close(ctx: &VmContext, slot: i64) -> Result<Blocking<()>, BuiltinError> {
-        Ok(match super::state(ctx)?.slots.take(slot as u64).and_then(|mut s| s.child.take()) {
+        Ok(match super::state(ctx)?.slots.take(slot as u64) {
             None => Blocking::ready(()),
-            Some(mut child) => Blocking::new(move || {
-                let _ = child.kill();
-                let _ = child.wait();
-                Ok(())
-            }),
+            Some(mut s) => match s.child.take() {
+                None => Blocking::ready(()),
+                Some(mut child) => {
+                    let tree = s.tree;
+                    Blocking::new(move || {
+                        tree.kill(&mut child);
+                        let _ = child.wait();
+                        Ok(())
+                    })
+                }
+            },
         })
     }
 

@@ -1,0 +1,303 @@
+namespace Std.Collections.Concurrent;
+
+using Std.Threading;
+
+internal sealed class _BagWorkStealingQueue<T> : IBoxedStorage<T> {
+    internal readonly AtomicInt Gate;
+    internal T[] Items;
+    internal int Head;
+    internal int Tail;
+    internal int Count;
+    internal _BagWorkStealingQueue<T> NextQueue;
+    private readonly bool _clearSlots;
+
+    internal _BagWorkStealingQueue() {
+        this.Gate = new AtomicInt(0);
+        this.Items = new T[16];
+        this.Head = 0;
+        this.Tail = 0;
+        this.Count = 0;
+        this.NextQueue = null;
+        this._clearSlots = Array.MayContainReferences(this.Items);
+    }
+
+    internal void EnterLock() {
+        int spins = 0;
+        while (this.Gate.CompareExchange(0, 1, MemoryOrder.Acquire) != 0) {
+            spins = spins + 1;
+            if ((spins & 15) == 0) {
+                Thread.Sleep(0);
+            }
+        }
+    }
+
+    internal void ExitLock() {
+        this.Gate.Store(0, MemoryOrder.Release);
+    }
+
+    internal void PushLocal(T item, AtomicInt totalCount) {
+        this.EnterLock();
+        try {
+            if (this.Count == this.Items.Length) {
+                this._growLocked();
+            }
+            this.Items[this.Tail] = item;
+            this.Tail = (this.Tail + 1) & (this.Items.Length - 1);
+            this.Count = this.Count + 1;
+            totalCount.Increment();
+        } finally {
+            this.ExitLock();
+        }
+    }
+
+    internal bool TryPopLocal(ref T result) {
+        this.EnterLock();
+        try {
+            if (this.Count == 0) {
+                return false;
+            }
+            int idx = (this.Tail - 1) & (this.Items.Length - 1);
+            result = this.Items[idx];
+            if (this._clearSlots) {
+                this.Items[idx] = default(T);
+            }
+            this.Tail = idx;
+            this.Count = this.Count - 1;
+            return true;
+        } finally {
+            this.ExitLock();
+        }
+    }
+
+    internal bool TryPeekLocal(ref T result) {
+        this.EnterLock();
+        try {
+            if (this.Count == 0) {
+                return false;
+            }
+            int idx = (this.Tail - 1) & (this.Items.Length - 1);
+            result = this.Items[idx];
+            return true;
+        } finally {
+            this.ExitLock();
+        }
+    }
+
+    internal bool TrySteal(ref T result) {
+        this.EnterLock();
+        try {
+            if (this.Count == 0) {
+                return false;
+            }
+            result = this.Items[this.Head];
+            if (this._clearSlots) {
+                this.Items[this.Head] = default(T);
+            }
+            this.Head = (this.Head + 1) & (this.Items.Length - 1);
+            this.Count = this.Count - 1;
+            return true;
+        } finally {
+            this.ExitLock();
+        }
+    }
+
+    internal bool TryPeekSteal(ref T result) {
+        this.EnterLock();
+        try {
+            if (this.Count == 0) {
+                return false;
+            }
+            result = this.Items[this.Head];
+            return true;
+        } finally {
+            this.ExitLock();
+        }
+    }
+
+    internal int ClearLocked() {
+        int removed = this.Count;
+        if (this._clearSlots && removed > 0) {
+            int mask = this.Items.Length - 1;
+            int idx = this.Head;
+            for (int i = 0; i < removed; i = i + 1) {
+                this.Items[idx] = default(T);
+                idx = (idx + 1) & mask;
+            }
+        }
+        this.Head = 0;
+        this.Tail = 0;
+        this.Count = 0;
+        return removed;
+    }
+
+    internal void AppendLocked(List<T> dest) {
+        int mask = this.Items.Length - 1;
+        int idx = this.Head;
+        for (int i = 0; i < this.Count; i = i + 1) {
+            dest.Add(this.Items[idx]);
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    private void _growLocked() {
+        int oldCap = this.Items.Length;
+        int newCap = oldCap << 1;
+        T[] bigger = new T[newCap];
+        int first = oldCap - this.Head;
+        if (first > this.Count) {
+            first = this.Count;
+        }
+        if (first > 0) {
+            Array.CopyRange(this.Items, this.Head, bigger, 0, first);
+        }
+        if (first < this.Count) {
+            Array.CopyRange(this.Items, 0, bigger, first, this.Count - first);
+        }
+        this.Items = bigger;
+        this.Head = 0;
+        this.Tail = this.Count;
+    }
+}
+
+/// 基于线程本地双端队列 + 跨线程工作窃取（work-stealing）的无序高并发集合。
+///
+/// 同一线程自产自消时命中 `ThreadLocal` 本地队列尾部（LIFO，高缓存局部性、零跨线程争用）；
+/// 本地为空时自动从其余线程队列头部（FIFO）窃取元素，适合对象池与工作集归集场景。
+public sealed class ConcurrentBag<T> : IEnumerable<T>, IBoxedStorage<T> {
+    private readonly ThreadLocal<object> _locals;
+    private readonly AtomicReference<object> _allQueues;
+    private readonly AtomicInt _totalCount;
+
+    /// 创建空的并发无序袋。
+    public ConcurrentBag() {
+        this._allQueues = new AtomicReference<object>(null);
+        this._totalCount = new AtomicInt(0);
+        this._locals = new ThreadLocal<object>(() => (object)this._createThreadQueue());
+    }
+
+    /// 以给定集合的初始元素创建并发无序袋。
+    public ConcurrentBag(IEnumerable<T> collection) : this() {
+        if (collection == null) {
+            throw new ArgumentNullException("collection");
+        }
+        foreach (T item in collection) {
+            this.Add(item);
+        }
+    }
+
+    /// 集合当前是否为空（瞬时快照）。
+    public bool IsEmpty => this._totalCount.Load(MemoryOrder.Acquire) <= 0;
+
+    /// 集合当前持有的元素总数（瞬时快照）。
+    public int Count {
+        get {
+            int c = this._totalCount.Load(MemoryOrder.Acquire);
+            return c > 0 ? c : 0;
+        }
+    }
+
+    /// 向当前线程的本地工作队列追加一个元素。
+    public void Add(T item) {
+        _BagWorkStealingQueue<T> q = (_BagWorkStealingQueue<T>)this._locals.Value;
+        q.PushLocal(item, this._totalCount);
+    }
+
+    /// 尝试取出并移除一个元素（优先从当前线程本地 LIFO 弹出，为空时跨线程 FIFO 窃取）。
+    public bool TryTake(ref T result) {
+        if (this._totalCount.Load(MemoryOrder.Acquire) <= 0) {
+            result = default(T);
+            return false;
+        }
+        _BagWorkStealingQueue<T> local = this._locals.IsValueCreated ? (_BagWorkStealingQueue<T>)this._locals.Value : null;
+        if (local != null && local.TryPopLocal(ref result)) {
+            this._totalCount.Decrement();
+            return true;
+        }
+        _BagWorkStealingQueue<T> cur = this._loadQueues();
+        while (cur != null) {
+            if (cur != local && cur.TrySteal(ref result)) {
+                this._totalCount.Decrement();
+                return true;
+            }
+            cur = cur.NextQueue;
+        }
+        result = default(T);
+        return false;
+    }
+
+    /// 尝试查看一个元素而不将其移除；成功写入 `result` 并返回 `true`，为空返回 `false`。
+    public bool TryPeek(ref T result) {
+        if (this._totalCount.Load(MemoryOrder.Acquire) <= 0) {
+            result = default(T);
+            return false;
+        }
+        _BagWorkStealingQueue<T> local = this._locals.IsValueCreated ? (_BagWorkStealingQueue<T>)this._locals.Value : null;
+        if (local != null && local.TryPeekLocal(ref result)) {
+            return true;
+        }
+        _BagWorkStealingQueue<T> cur = this._loadQueues();
+        while (cur != null) {
+            if (cur != local && cur.TryPeekSteal(ref result)) {
+                return true;
+            }
+            cur = cur.NextQueue;
+        }
+        result = default(T);
+        return false;
+    }
+
+    /// 清空所有线程工作队列中的全部元素。
+    public void Clear() {
+        _BagWorkStealingQueue<T> cur = this._loadQueues();
+        while (cur != null) {
+            int removed = 0;
+            cur.EnterLock();
+            try {
+                removed = cur.ClearLocked();
+            } finally {
+                cur.ExitLock();
+            }
+            if (removed > 0) {
+                this._totalCount.Add(-removed);
+            }
+            cur = cur.NextQueue;
+        }
+    }
+
+    /// 导出集合当前所有线程队列的瞬时快照数组。
+    public T[] ToArray() {
+        var list = new List<T>();
+        _BagWorkStealingQueue<T> cur = this._loadQueues();
+        while (cur != null) {
+            cur.EnterLock();
+            try {
+                cur.AppendLocked(list);
+            } finally {
+                cur.ExitLock();
+            }
+            cur = cur.NextQueue;
+        }
+        return list.ToArray();
+    }
+
+    /// 返回基于当前瞬时快照的枚举器（遍历期间允许并发增删）。
+    public IEnumerator<T> GetEnumerator() {
+        return new ConcurrentQueueEnumerator<T>(this.ToArray());
+    }
+
+    private _BagWorkStealingQueue<T> _loadQueues() {
+        object raw = this._allQueues.Load(MemoryOrder.Acquire);
+        return raw != null ? (_BagWorkStealingQueue<T>)raw : null;
+    }
+
+    private _BagWorkStealingQueue<T> _createThreadQueue() {
+        var q = new _BagWorkStealingQueue<T>();
+        while (true) {
+            _BagWorkStealingQueue<T> head = this._loadQueues();
+            q.NextQueue = head;
+            if (this._allQueues.CompareExchange((object)head, (object)q) == (object)head) {
+                return q;
+            }
+        }
+    }
+}

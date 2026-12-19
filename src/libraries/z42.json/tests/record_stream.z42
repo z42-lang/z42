@@ -152,21 +152,19 @@ void numeric_overflow_fails_at_same_member() {
     Row.Trace = null;
 }
 
-void projectLeased(ByteArrayPool pool, string text, Stream dest) {
-    var lease = pool.Rent(text.ByteLength);
-    try {
-        byte[] bytes = lease.Buffer();
-        text.CopyUtf8To(0, bytes, 0, text.ByteLength);
-        for (int i = text.ByteLength; i < bytes.Length; i++) { bytes[i] = 32; }
-        project(new MemoryStream(bytes), dest, true);
-    } finally { lease.Dispose(); }
+void projectLeased(ArrayPool<byte> pool, string text, Stream dest) {
+    using var lease = pool.RentLease(text.ByteLength, true);
+    byte[] bytes = lease.Array;
+    text.CopyUtf8To(0, bytes, 0, text.ByteLength);
+    for (int i = text.ByteLength; i < bytes.Length; i++) { bytes[i] = 32; }
+    project(new MemoryStream(bytes), dest, true);
 }
 
 [Test]
 void late_syntax_failure_exposes_prior_effects_and_returns_input() {
     string text = "[{\"Id\":123},{\"Id\":]";
     var dest = new MemoryStream();
-    var pool = new ByteArrayPool(64);
+    var pool = new ArrayPool<byte>(64, 1);
     Row.Trace = "";
     Assert.Throws("JsonException", () => project(sourceOf(text), dest, false));
     Assert.Equal("", Row.Trace);
@@ -175,7 +173,7 @@ void late_syntax_failure_exposes_prior_effects_and_returns_input() {
     Assert.Equal("CI", Row.Trace);
     string partialText = Encoding.GetUtf8().GetString(dest.ToArray());
     Assert.True(partialText.Length > 1 && "[123".StartsWith(partialText));
-    Assert.Equal(64, pool.RetainedBytes());
+    Assert.Equal(32L, pool.RetainedElements);
     Row.Trace = null;
 }
 

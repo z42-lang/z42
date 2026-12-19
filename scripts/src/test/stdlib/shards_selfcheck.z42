@@ -40,7 +40,7 @@ int _selfcheckShards() {
             "test e2e --dir cross-zpkg --shard 1/2", "test e2e --dir multi-exe --shard 1/2"
         }) {
             RepoRoot.Value = root;
-            XtaskCommand cli = new XtaskCommand();
+            XtaskCommand cli = _xtaskCli();
             RepoRoot.Value = dir;
             _gateAssert(cli.Invoke(_splitWords(args)) == 2, "CLI must reject before build: " + args);
             _gateAssert(!Directory.Exists(Path.Join(dir, "artifacts")), "invalid CLI prepared tooling");

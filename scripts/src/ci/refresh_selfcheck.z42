@@ -7,7 +7,7 @@ class CiQueuedFake : CiMainFake {
     public string Tag = "base";
     public JsonValue Validation = JsonValue.Parse("{\"status\":\"identical\",\"files\":[]}");
     public JsonValue Release;
-    public CiQueuedFake() { this.Release = _ciQueuedRelease(_root()); }
+    public CiQueuedFake(JsonValue release) { this.Release = release; }
     public override JsonValue Get(string path) {
         if (this.Fail.Length > 0 && path.Contains(this.Fail)) { throw new Exception("queued fixture API failure"); }
         if (path.EndsWith("/git/ref/tags/nightly")) { return JsonValue.Parse("{\"object\":{\"sha\":\"" + this.Tag + "\"}}"); }
@@ -17,6 +17,8 @@ class CiQueuedFake : CiMainFake {
         shared.Main = this.Main; shared.Fail = this.Fail; return shared.Get(path);
     }
 }
+
+CiQueuedFake _newCiQueuedFake() { return new CiQueuedFake(_ciQueuedRelease(_root())); }
 
 JsonValue _ciQueuedRelease(string root) {
     JsonValue release = JsonValue.Parse("{\"tag_name\":\"nightly\",\"target_commitish\":\"base\",\"draft\":false,\"prerelease\":true,\"assets\":[]}");
@@ -29,16 +31,16 @@ JsonValue _ciQueuedRelease(string root) {
 
 void _ciQueuedChecks(FlowConfig cfg) {
     string root = _root();
-    var api = new CiQueuedFake();
+    var api = _newCiQueuedFake();
     _gateAssert(_ciPublishedEquivalent(api, "owner/repo", "head", root), "validated published ancestor with complete receipts avoids duplicate publication");
     _gateAssert(!_ciPublishedEquivalent(api, "owner/repo", "base", root), "same-head publication can repair assets");
-    api = new CiQueuedFake(); api.Tag = "pending"; api.Release.Set("target_commitish", JsonValue.OfString("pending"));
+    api = _newCiQueuedFake(); api.Tag = "pending"; api.Release.Set("target_commitish", JsonValue.OfString("pending"));
     api.Validation = _ciCompareFiles("README.md", ""); api.Validation.Set("status", JsonValue.OfString("behind"));
     _gateAssert(_ciPublishedEquivalent(api, "owner/repo", "head", root), "private commits after successful validation do not invalidate published asset inputs");
     api.Validation.Get("files").At(0).Set("filename", JsonValue.OfString("src/runtime/src/lib.rs"));
     _gateAssert(!_ciPublishedEquivalent(api, "owner/repo", "head", root), "unvalidated production after the successful baseline retains publication");
     foreach (var defect in new string[]{ "draft", "prerelease", "target", "missing", "digest", "size", "state", "duplicate", "api", "production", "truncated", "failed-validation" }) {
-        api = new CiQueuedFake();
+        api = _newCiQueuedFake();
         if (defect == "draft") { api.Release.Set("draft", JsonValue.OfBool(true)); }
         if (defect == "prerelease") { api.Release.Set("prerelease", JsonValue.OfBool(false)); }
         if (defect == "target") { api.Release.Set("target_commitish", JsonValue.OfString("other")); }
@@ -54,7 +56,7 @@ void _ciQueuedChecks(FlowConfig cfg) {
     }
     FlowPlan original = _flowSelect(cfg, new string[]{ "src/runtime/src/lib.rs" }, root);
     original.Event = "push"; original.Policy = "ci"; original.Head = "head"; original.Base = "old"; original.ReleaseRequired = "true";
-    api = new CiQueuedFake(); api.Compare = _ciCompareFiles("src/compiler/z42c.pipeline/tests/incremental/pending.z42", "");
+    api = _newCiQueuedFake(); api.Compare = _ciCompareFiles("src/compiler/z42c.pipeline/tests/incremental/pending.z42", "");
     api.Compare.Set("status", JsonValue.OfString("ahead"));
     FlowPlan fresh = _ciRefreshPlan(api, cfg, original, "owner/repo", root);
     _gateAssert(fresh.Base == "base" && fresh.ReleaseRequired == "false" && _ciRoleRequired(cfg, fresh, "stdlib"), "refresh retains private tests after the successful ancestor");
@@ -62,7 +64,7 @@ void _ciQueuedChecks(FlowConfig cfg) {
         _gateAssert(!_ciRoleRequired(cfg, fresh, role), "already validated production avoids redundant queued work: " + role);
     }
     foreach (var defect in new string[]{ "api", "truncated", "diverged", "missing-files" }) {
-        api = new CiQueuedFake();
+        api = _newCiQueuedFake();
         if (defect == "api") { api.Fail = "/compare/"; }
         if (defect == "truncated") { api.Compare = _ciTruncatedMainDiff("README.md", "", 0); }
         if (defect == "diverged") { api.Compare.Set("status", JsonValue.OfString("diverged")); }
@@ -71,7 +73,7 @@ void _ciQueuedChecks(FlowConfig cfg) {
     }
     foreach (var kind in new string[]{ "pull_request", "schedule", "workflow_dispatch" }) {
         original.Event = kind;
-        _gateAssert(_ciRefreshPlan(new CiQueuedFake(), cfg, original, "owner/repo", root) == original, "explicit or PR validation is never narrowed: " + kind);
+        _gateAssert(_ciRefreshPlan(_newCiQueuedFake(), cfg, original, "owner/repo", root) == original, "explicit or PR validation is never narrowed: " + kind);
     }
     Console.WriteLine("  ✓ queued main: successful ancestor, remaining private tests, complete publication receipts, repair and conservative fallback");
     _ciQueuedGitChecks(cfg);
@@ -127,7 +129,7 @@ void _ciQueuedGitChecks(FlowConfig cfg) {
         FlowPlan original = _flowSelect(cfg, _flowDiff(dir, old, head), dir);
         original.Base = old; original.Head = head; original.Policy = "ci"; original.Event = "push"; original.ReleaseRequired = "true";
         RepoRoot.Value = dir;
-        var api = new CiQueuedFake(); api.Tag = validated;
+        var api = _newCiQueuedFake(); api.Tag = validated;
         api.Release.Set("target_commitish", JsonValue.OfString(validated));
         api.Runs.Get("workflow_runs").At(0).Set("head_sha", JsonValue.OfString(validated));
         api.Compare = _ciCompareFiles("src/runtime/tests/private.rs", ""); api.Compare.Set("status", JsonValue.OfString("ahead"));

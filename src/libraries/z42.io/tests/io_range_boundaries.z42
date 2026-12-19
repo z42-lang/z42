@@ -51,7 +51,7 @@ void concrete_writers_reject_wrapped_character_ranges() {
     Assert.Throws("ArgumentException", () => sw.Write(b, int.MaxValue, 1));
     Assert.Throws("ArgumentException", () => text.Write(b, int.MaxValue, 1));
     Assert.Equal(0L, ms.Length()); Assert.Equal("", text.ToString());
-    sw.Write(b, 0, 1); text.Write(b, 0, 1);
+    sw.Write(b, 0, 1); sw.Flush(); text.Write(b, 0, 1);
     Assert.Equal(1L, ms.Length()); Assert.Equal("q", text.ToString());
 }
 [Test]

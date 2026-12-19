@@ -1,0 +1,359 @@
+namespace Std.Collections;
+
+using Std.Collections.Concurrent;
+using Std.Threading;
+
+internal sealed class _ArrayPoolBucket {
+    internal readonly int BufferLength;
+    private readonly AtomicReference<object> _fast;
+    private readonly AtomicInt _gate;
+    private readonly object[] _buffers;
+    private int _top;
+
+    internal _ArrayPoolBucket(int bufferLength, int maxArrays) {
+        this.BufferLength = bufferLength;
+        this._fast = new AtomicReference<object>(null);
+        this._gate = new AtomicInt(0);
+        int stackCap = maxArrays > 1 ? maxArrays - 1 : 0;
+        this._buffers = new object[stackCap];
+        this._top = 0;
+    }
+
+    internal object TryRent() {
+        object fastHit = this._fast.Exchange(null, MemoryOrder.Acquire);
+        if (fastHit != null) {
+            return fastHit;
+        }
+        if (this._buffers.Length > 0) {
+            this._enterLock();
+            try {
+                if (this._top > 0) {
+                    this._top = this._top - 1;
+                    object buf = this._buffers[this._top];
+                    this._buffers[this._top] = null;
+                    return buf;
+                }
+            } finally {
+                this._exitLock();
+            }
+        }
+        return null;
+    }
+
+    internal void Return(object array) {
+        if (this._fast.CompareExchange(null, array, MemoryOrder.Release) == null) {
+            return;
+        }
+        if (this._buffers.Length == 0) {
+            return;
+        }
+        this._enterLock();
+        try {
+            if (this._top < this._buffers.Length) {
+                this._buffers[this._top] = array;
+                this._top = this._top + 1;
+            }
+        } finally {
+            this._exitLock();
+        }
+    }
+
+    internal int RetainedCount() {
+        int count = this._fast.Load(MemoryOrder.Acquire) != null ? 1 : 0;
+        if (this._buffers.Length > 0) {
+            this._enterLock();
+            try {
+                count = count + this._top;
+            } finally {
+                this._exitLock();
+            }
+        }
+        return count;
+    }
+
+    internal void Trim() {
+        this._fast.Exchange(null);
+        if (this._buffers.Length == 0) {
+            return;
+        }
+        this._enterLock();
+        try {
+            for (int i = 0; i < this._top; i = i + 1) {
+                this._buffers[i] = null;
+            }
+            this._top = 0;
+        } finally {
+            this._exitLock();
+        }
+    }
+
+    private void _enterLock() {
+        int spins = 0;
+        while (this._gate.CompareExchange(0, 1, MemoryOrder.Acquire) != 0) {
+            spins = spins + 1;
+            if ((spins & 15) == 0) {
+                Thread.Sleep(0);
+            }
+        }
+    }
+
+    private void _exitLock() {
+        this._gate.Store(0, MemoryOrder.Release);
+    }
+}
+
+/// 进程级泛型数组对象池静态门面（按元素运行时类型隔离共享池实例，支持方法级 `<T>` 跨包精确特化）。
+public static class ArrayPools {
+    private static readonly AtomicReference<object> _sharedBytes = new AtomicReference<object>(null);
+    private static readonly ConcurrentDictionary<string, object> _sharedByType = new ConcurrentDictionary<string, object>(8, 16);
+
+    /// 获取 `byte[]` 进程级默认共享池（零反射开销快路径）。
+    public static ArrayPool<byte> Bytes {
+        get {
+            object cur = ArrayPools._sharedBytes.Load(MemoryOrder.Acquire);
+            if (cur != null) {
+                return (ArrayPool<byte>)cur;
+            }
+            var created = new ArrayPool<byte>(1048576, 16);
+            created._setElementType(typeof(byte));
+            object prev = ArrayPools._sharedBytes.CompareExchange(null, (object)created);
+            return prev != null ? (ArrayPool<byte>)prev : created;
+        }
+    }
+
+    /// 获取元素类型 `T` 的进程级默认共享数组池（单数组上限 1,048,576 元素，每桶上限 16 个数组）。
+    public static ArrayPool<T> Shared<T>() {
+        Type elemType = typeof(T);
+        if (elemType == typeof(byte)) {
+            object bytePool = (object)ArrayPools.Bytes;
+            return (ArrayPool<T>)bytePool;
+        }
+        string key = elemType.FullName;
+        object hit = null;
+        if (ArrayPools._sharedByType.TryGetValue(key, ref hit)) {
+            return (ArrayPool<T>)hit;
+        }
+        var pool = new ArrayPool<T>(1048576, 16);
+        pool._setElementType(elemType);
+        object stored = ArrayPools._sharedByType.GetOrAddValue(key, (object)pool);
+        return (ArrayPool<T>)stored;
+    }
+
+    /// 创建元素类型 `T` 的自定义容量独立数组池实例。
+    public static ArrayPool<T> Create<T>(int maxArrayLength = 1048576, int maxArraysPerBucket = 16) {
+        var pool = new ArrayPool<T>(maxArrayLength, maxArraysPerBucket);
+        pool._setElementType(typeof(T));
+        return pool;
+    }
+
+    /// 从 `ArrayPools.Shared<T>()` 租用长度至少为 `minimumLength` 的数组。
+    public static T[] Rent<T>(int minimumLength) {
+        return ArrayPools.Shared<T>().Rent(minimumLength);
+    }
+
+    /// 从 `ArrayPools.Shared<T>()` 租用栈上零堆分配的 `ArrayLease<T>` 作用域租约。
+    public static ArrayLease<T> RentLease<T>(int minimumLength, bool clearOnDispose = true) {
+        return ArrayPools.Shared<T>().RentLease(minimumLength, clearOnDispose);
+    }
+
+    /// 将数组归还至 `ArrayPools.Shared<T>()`。
+    public static void Return<T>(T[] array, bool clearArray = false) {
+        ArrayPools.Shared<T>().Return(array, clearArray);
+    }
+}
+
+/// 分桶无锁快槽 + 细粒度桶锁的高性能线程安全泛型数组对象池。
+///
+/// 按 2 的幂分桶（最小 16 元素），每桶内置 `AtomicReference` 无锁快槽与有界后备栈，不同尺寸零锁争用。
+/// 推荐配合 `ArrayPools.Shared<T>()` 与栈上零堆分配的 `RentLease`（`using var lease = ArrayPools.RentLease<byte>(4096)`）使用。
+public sealed class ArrayPool<T> : IBoxedStorage<T> {
+    private Type _elementType;
+    private bool _clearRefs;
+    private bool _clearRefsKnown;
+    private readonly _ArrayPoolBucket[] _buckets;
+    private readonly int _maxArrayLength;
+    private readonly int _maxBucketLength;
+
+    /// 以最大可池化长度 `maxArrayLength` 与单桶最大保留数 `maxArraysPerBucket` 构造数组池；任一为 0 表示禁用保留。
+    public ArrayPool(int maxArrayLength = 1048576, int maxArraysPerBucket = 16) {
+        if (maxArrayLength < 0) {
+            throw new ArgumentOutOfRangeException("maxArrayLength");
+        }
+        if (maxArraysPerBucket < 0) {
+            throw new ArgumentOutOfRangeException("maxArraysPerBucket");
+        }
+        this._elementType = typeof(T);
+        this._clearRefs = false;
+        this._clearRefsKnown = false;
+        this._maxArrayLength = maxArrayLength;
+        if (maxArrayLength == 0 || maxArraysPerBucket == 0) {
+            this._buckets = new _ArrayPoolBucket[0];
+            this._maxBucketLength = 0;
+            return;
+        }
+        int capped = maxArrayLength > 1073741824 ? 1073741824 : maxArrayLength;
+        int count = 1;
+        int size = 16;
+        while (size < capped && size < 1073741824) {
+            size = size << 1;
+            count = count + 1;
+        }
+        this._maxBucketLength = size;
+        this._buckets = new _ArrayPoolBucket[count];
+        int bucketLen = 16;
+        for (int i = 0; i < count; i = i + 1) {
+            this._buckets[i] = new _ArrayPoolBucket(bucketLen, maxArraysPerBucket);
+            if (i + 1 < count) {
+                bucketLen = bucketLen << 1;
+            }
+        }
+    }
+
+    internal void _setElementType(Type elementType) {
+        if (elementType != null) {
+            this._elementType = elementType;
+            this._clearRefsKnown = false;
+        }
+    }
+
+    /// 租用长度至少为 `minimumLength` 的数组；超上限或零长请求直接按需分配。
+    public T[] Rent(int minimumLength) {
+        if (minimumLength < 0) {
+            throw new ArgumentOutOfRangeException("minimumLength");
+        }
+        if (minimumLength == 0) {
+            return (T[])Array.CreateInstance(this._elementType, 0);
+        }
+        if (this._buckets.Length == 0 || minimumLength > this._maxArrayLength) {
+            return (T[])Array.CreateInstance(this._elementType, minimumLength);
+        }
+        int idx = ArrayPool<T>._bucketIndex(minimumLength);
+        if (idx >= this._buckets.Length) {
+            return (T[])Array.CreateInstance(this._elementType, minimumLength);
+        }
+        _ArrayPoolBucket bucket = this._buckets[idx];
+        object hit = bucket.TryRent();
+        if (hit != null) {
+            return (T[])hit;
+        }
+        return (T[])Array.CreateInstance(this._elementType, bucket.BufferLength);
+    }
+
+    /// 将数组归还至池中；含引用元素的数组始终自动清零以释放 GC 根，`clearArray` 为真时值数组亦清零。
+    public void Return(T[] array, bool clearArray = false) {
+        if (array == null) {
+            throw new ArgumentNullException("array");
+        }
+        int len = array.Length;
+        if (len < 16 || this._buckets.Length == 0 || len > this._maxBucketLength) {
+            return;
+        }
+        if ((len & (len - 1)) != 0) {
+            return;
+        }
+        int idx = ArrayPool<T>._bucketIndex(len);
+        if (idx >= this._buckets.Length) {
+            return;
+        }
+        bool needClearRefs = this._clearRefs;
+        if (!this._clearRefsKnown) {
+            needClearRefs = Array.MayContainReferences(array);
+            this._clearRefs = needClearRefs;
+            this._clearRefsKnown = true;
+        }
+        if (clearArray || needClearRefs) {
+            Array.Clear<T>(array, 0, len);
+        }
+        this._buckets[idx].Return((object)array);
+    }
+
+    /// 租用栈上零堆分配的 `ArrayLease<T>` 作用域租约，配合 `using` 在退出时自动归还数组。
+    public ArrayLease<T> RentLease(int minimumLength, bool clearOnDispose = true) {
+        return new ArrayLease<T>(this, this.Rent(minimumLength), clearOnDispose);
+    }
+
+    /// 当前各桶中处于空闲保留状态的数组总数（瞬时统计）。
+    public int RetainedArrays {
+        get {
+            int sum = 0;
+            for (int i = 0; i < this._buckets.Length; i = i + 1) {
+                sum = sum + this._buckets[i].RetainedCount();
+            }
+            return sum;
+        }
+    }
+
+    /// 当前各桶中处于空闲保留状态的元素总容量（瞬时统计）。
+    public long RetainedElements {
+        get {
+            long sum = 0;
+            for (int i = 0; i < this._buckets.Length; i = i + 1) {
+                sum = sum + (long)this._buckets[i].RetainedCount() * (long)this._buckets[i].BufferLength;
+            }
+            return sum;
+        }
+    }
+
+    /// 释放池内所有空闲保留数组；已租出在用的数组不受影响。
+    public void Trim() {
+        for (int i = 0; i < this._buckets.Length; i = i + 1) {
+            this._buckets[i].Trim();
+        }
+    }
+
+    private static int _bucketIndex(int minimumLength) {
+        int size = 16;
+        int idx = 0;
+        while (size < minimumLength) {
+            size = size << 1;
+            idx = idx + 1;
+        }
+        return idx;
+    }
+}
+
+/// `ArrayPool<T>` 的零堆分配值类型独占租约，实现 `IDisposable` 以支持 `using` 自动归还。
+public struct ArrayLease<T> : IDisposable {
+    private ArrayPool<T> _pool;
+    private T[] _array;
+    private readonly bool _clear;
+
+    internal ArrayLease(ArrayPool<T> pool, T[] array, bool clear) {
+        this._pool = pool;
+        this._array = array;
+        this._clear = clear;
+    }
+
+    /// 租约持有的底层数组；归还后再次访问抛 `InvalidOperationException`。
+    public T[] Array {
+        get {
+            T[] arr = this._array;
+            if (arr == null) {
+                throw new InvalidOperationException("ArrayLease: lease has been disposed.");
+            }
+            return arr;
+        }
+    }
+
+    /// 租约持有的底层数组容量长度。
+    public int Length => this.Array.Length;
+
+    /// 租约是否已归还或处于未初始化状态。
+    public bool IsDisposed => this._array == null;
+
+    /// 幂等归还底层数组至所属 `ArrayPool<T>`（若请求清零则由池实例按具体元素类型清零）。
+    public void Dispose() {
+        T[] arr = this._array;
+        if (arr == null) {
+            return;
+        }
+        ArrayPool<T> pool = this._pool;
+        this._array = null;
+        this._pool = null;
+        if (pool != null) {
+            pool.Return(arr, this._clear);
+        } else if (this._clear && arr.Length > 0) {
+            Std.Array.Clear<T>(arr, 0, arr.Length);
+        }
+    }
+}

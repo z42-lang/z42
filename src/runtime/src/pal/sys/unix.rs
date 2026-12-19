@@ -192,14 +192,28 @@ pub(crate) mod process {
             Self { own_group }
         }
         pub(crate) fn kill(&self, child: &mut Child) {
-            // Only an independently spawned group may receive a negative-pid kill.
+            self.terminate(child, true);
+        }
+        pub(crate) fn terminate(&self, child: &mut Child, force: bool) {
+            let sig = if force { libc::SIGKILL } else { libc::SIGTERM };
+            let pid = child.id() as i32;
+            // Only an independently spawned group may receive a negative-pid signal.
             // SAFETY: the spawn contract makes child.id() the owned process-group id.
             if self.own_group {
+                let rc = unsafe { libc::kill(-pid, sig) };
+                if rc != 0 && !force {
+                    unsafe {
+                        libc::kill(pid, sig);
+                    }
+                }
+            } else if !force {
                 unsafe {
-                    libc::kill(-(child.id() as i32), libc::SIGKILL);
+                    libc::kill(pid, sig);
                 }
             }
-            let _ = child.kill();
+            if force {
+                let _ = child.kill();
+            }
         }
     }
 
@@ -227,6 +241,87 @@ pub(crate) mod signal {
     pub(crate) fn register_fatal_handlers(handler: extern "C" fn(i32)) -> bool {
         unix::register_fatal_handlers(handler);
         true
+    }
+    pub(crate) fn install_interrupt_handler(on_signal: fn(i32)) -> bool {
+        unix_interrupt::install(on_signal)
+    }
+    mod unix_interrupt {
+        use std::sync::OnceLock;
+        use std::sync::atomic::{AtomicI32, Ordering};
+
+        static WRITE_FD: AtomicI32 = AtomicI32::new(-1);
+        static INSTALLED: OnceLock<bool> = OnceLock::new();
+
+        fn set_cloexec_nonblock(fd: i32, nonblock: bool) {
+            // SAFETY: valid open pipe fd owned during setup.
+            unsafe {
+                let fd_flags = libc::fcntl(fd, libc::F_GETFD);
+                if fd_flags >= 0 {
+                    let _ = libc::fcntl(fd, libc::F_SETFD, fd_flags | libc::FD_CLOEXEC);
+                }
+                if nonblock {
+                    let fl_flags = libc::fcntl(fd, libc::F_GETFL);
+                    if fl_flags >= 0 {
+                        let _ = libc::fcntl(fd, libc::F_SETFL, fl_flags | libc::O_NONBLOCK);
+                    }
+                }
+            }
+        }
+
+        pub(super) fn install(on_signal: fn(i32)) -> bool {
+            *INSTALLED.get_or_init(|| {
+                let mut fds = [-1i32; 2];
+                // SAFETY: `fds` points to a 2-element stack array of `c_int`.
+                if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+                    return false;
+                }
+                let (read_fd, write_fd) = (fds[0], fds[1]);
+                set_cloexec_nonblock(read_fd, false);
+                set_cloexec_nonblock(write_fd, true);
+                WRITE_FD.store(write_fd, Ordering::Release);
+
+                for &sig in &[libc::SIGINT, libc::SIGTERM] {
+                    // SAFETY: closure touches only an atomic load and async-signal-safe `libc::write`.
+                    let res = unsafe {
+                        signal_hook_registry::register(sig, move || {
+                            let fd = WRITE_FD.load(Ordering::Relaxed);
+                            if fd >= 0 {
+                                let b = sig as u8;
+                                let _ = libc::write(fd, &b as *const u8 as *const libc::c_void, 1);
+                            }
+                        })
+                    };
+                    if res.is_err() {
+                        return false;
+                    }
+                }
+
+                let spawned = std::thread::Builder::new()
+                    .name("z42-signal-watch".into())
+                    .spawn(move || {
+                        let mut buf = [0u8; 16];
+                        loop {
+                            // SAFETY: blocking read on dedicated private pipe descriptor `read_fd`.
+                            let n = unsafe {
+                                libc::read(read_fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len())
+                            };
+                            if n > 0 {
+                                for &b in &buf[..n as usize] {
+                                    on_signal(b as i32);
+                                }
+                            } else if n == 0 {
+                                break;
+                            } else {
+                                let err = std::io::Error::last_os_error();
+                                if err.kind() != std::io::ErrorKind::Interrupted {
+                                    break;
+                                }
+                            }
+                        }
+                    });
+                spawned.is_ok()
+            })
+        }
     }
     mod unix {
         pub(super) fn register_fatal_handlers(handler: extern "C" fn(i32)) {

@@ -1,0 +1,140 @@
+namespace Std.IO;
+
+using Std.Threading;
+
+internal sealed class _FileLinesEnumerable : IEnumerable<string> {
+    private readonly string _path;
+
+    internal _FileLinesEnumerable(string path) {
+        this._path = path;
+    }
+
+    /// 打开文件并返回按行惰性读取的枚举器。
+    public IEnumerator<string> GetEnumerator() {
+        long slot = FileStreamNative._FileOpen(this._path, 0);
+        return new _FileLinesEnumerator(slot);
+    }
+}
+
+internal sealed class _FileLinesEnumerator : IEnumerator<string> {
+    private long _slotId;
+    private readonly byte[] _chunk;
+    private int _chunkPos;
+    private int _chunkLen;
+    private byte[] _lineBuf;
+    private string _current;
+    private bool _eof;
+    private bool _disposed;
+
+    internal _FileLinesEnumerator(long slotId) {
+        this._slotId = slotId;
+        this._chunk = new byte[8192];
+        this._chunkPos = 0;
+        this._chunkLen = 0;
+        this._lineBuf = new byte[256];
+        this._current = null;
+        this._eof = false;
+        this._disposed = false;
+    }
+
+    /// 当前读取到的文本行。
+    public string Current => this._current;
+
+    /// 推进并读取下一行文本；到达文件末尾时自动关闭底层文件句柄并返回 `false`。
+    public bool MoveNext() {
+        if (this._disposed || this._eof) {
+            this._current = null;
+            return false;
+        }
+        int lineLen = 0;
+        while (true) {
+            if (this._chunkPos >= this._chunkLen) {
+                int got = this._readNextChunk();
+                if (got <= 0) {
+                    this._eof = true;
+                    this.Dispose();
+                    if (lineLen == 0) {
+                        this._current = null;
+                        return false;
+                    }
+                    this._current = _FileLinesEnumerator._decodeLine(this._lineBuf, lineLen);
+                    return true;
+                }
+                this._chunkPos = 0;
+                this._chunkLen = got;
+            }
+            int start = this._chunkPos;
+            int nl = -1;
+            for (int i = start; i < this._chunkLen; i = i + 1) {
+                if (this._chunk[i] == (byte)10) {
+                    nl = i;
+                    break;
+                }
+            }
+            if (nl >= 0) {
+                int segLen = nl - start;
+                if (lineLen == 0) {
+                    int trimLen = (segLen > 0 && this._chunk[nl - 1] == (byte)13) ? segLen - 1 : segLen;
+                    this._chunkPos = nl + 1;
+                    this._current = String.FromUtf8(this._chunk, start, trimLen);
+                    return true;
+                }
+                this._appendBytes(this._chunk, start, segLen, ref lineLen);
+                this._chunkPos = nl + 1;
+                this._current = _FileLinesEnumerator._decodeLine(this._lineBuf, lineLen);
+                return true;
+            }
+            int rem = this._chunkLen - start;
+            this._appendBytes(this._chunk, start, rem, ref lineLen);
+            this._chunkPos = this._chunkLen;
+        }
+    }
+
+    /// 幂等关闭底层文件句柄（支持提前跳出 `foreach` 时立即释放描述符）。
+    public void Dispose() {
+        if (this._disposed) {
+            return;
+        }
+        this._disposed = true;
+        long slot = this._slotId;
+        this._slotId = -1;
+        if (slot >= 0) {
+            FileStreamNative._FileClose(slot);
+        }
+    }
+
+    private int _readNextChunk() {
+        Cancellation.CheckRequested();
+        long slot = this._slotId;
+        byte[] buf = this._chunk;
+        if (!Monitor.CanSuspend()) {
+            return FileStreamNative._FileRead(slot, buf, 0, buf.Length);
+        }
+        return Task.Blocking(() => FileStreamNative._FileRead(slot, buf, 0, buf.Length));
+    }
+
+    private void _appendBytes(byte[] src, int offset, int count, ref int lineLen) {
+        if (count <= 0) {
+            return;
+        }
+        int needed = lineLen + count;
+        if (needed > this._lineBuf.Length) {
+            int newCap = this._lineBuf.Length * 2;
+            while (newCap < needed) {
+                newCap = newCap * 2;
+            }
+            byte[] grown = new byte[newCap];
+            if (lineLen > 0) {
+                Array.CopyRange(this._lineBuf, 0, grown, 0, lineLen);
+            }
+            this._lineBuf = grown;
+        }
+        Array.CopyRange(src, offset, this._lineBuf, lineLen, count);
+        lineLen = needed;
+    }
+
+    private static string _decodeLine(byte[] buf, int len) {
+        int trimLen = (len > 0 && buf[len - 1] == (byte)13) ? len - 1 : len;
+        return String.FromUtf8(buf, 0, trimLen);
+    }
+}

@@ -1,0 +1,201 @@
+// requires-caps: fs, process, threads
+namespace Z42IoWave5Tests;
+
+using Std.Encoding;
+using Std.Harness;
+using Std.IO;
+using Std.Threading;
+
+[Test]
+void test_pipe_backpressure_and_eof() {
+    using var pipe = new Pipe(64);
+    Assert.Equal(64, pipe.Capacity);
+    Assert.True(pipe.Reader.CanRead());
+    Assert.False(pipe.Reader.CanWrite());
+    Assert.True(pipe.Writer.CanWrite());
+    Assert.False(pipe.Writer.CanRead());
+
+    // 64B 小容量管道传输 8192B 负载，验证满容背压挂起与环形读写字节一致性。
+    int total = 8192;
+    byte[] received = new byte[total];
+    using (var s = Task.Scope()) {
+        Task writerTask = async {
+            byte[] chunk = new byte[113];
+            int sent = 0;
+            while (sent < total) {
+                int n = total - sent < chunk.Length ? total - sent : chunk.Length;
+                for (int i = 0; i < n; i = i + 1) {
+                    chunk[i] = (byte)((sent + i) % 251);
+                }
+                pipe.Writer.Write(chunk, 0, n);
+                sent = sent + n;
+            }
+            pipe.Writer.Close();
+        };
+        int readTotal = 0;
+        while (readTotal < total) {
+            int got = pipe.Reader.Read(received, readTotal, 79 < (total - readTotal) ? 79 : (total - readTotal));
+            if (got == 0) { break; }
+            readTotal = readTotal + got;
+        }
+        Assert.Equal(total, readTotal);
+        byte[] eofProbe = new byte[8];
+        Assert.Equal(0, pipe.Reader.Read(eofProbe, 0, 8));
+        await writerTask;
+    }
+    for (int i = 0; i < total; i = i + 1) {
+        Assert.Equal((int)((byte)(i % 251)), (int)received[i]);
+    }
+}
+
+[Test]
+void test_pipe_text_pipeline_and_broken_pipe() {
+    // StreamWriter -> PipeWriter -> PipeReader -> StreamReader 端到端流式文本管道。
+    using var textPipe = new Pipe(128);
+    using (var s = Task.Scope()) {
+        async {
+            using (var sw = new StreamWriter(textPipe.Writer, Encoding.GetUtf8(), 64, false)) {
+                for (int i = 0; i < 50; i = i + 1) {
+                    sw.WriteLine("line-" + i.ToString() + "-你好");
+                }
+            }
+        };
+        var sr = new StreamReader(textPipe.Reader);
+        for (int i = 0; i < 50; i = i + 1) {
+            Assert.Equal("line-" + i.ToString() + "-你好", sr.ReadLine());
+        }
+        Assert.Null(sr.ReadLine());
+    }
+
+    // 读取端关闭后，写入端（含满容挂起中的写入端）立即抛 IOException（broken pipe）。
+    var broken = new Pipe(16);
+    var caughtBrokenPipe = new AtomicBool(false);
+    using (var s = Task.Scope()) {
+        Task blockedWriter = async {
+            Assert.Throws("IOException", () => broken.Writer.Write(new byte[64], 0, 64));
+            caughtBrokenPipe.Store(true);
+        };
+        while (!blockedWriter.IsSuspended && !blockedWriter.IsCompleted) {
+            Task.Yield();
+        }
+        broken.Reader.Close();
+        await blockedWriter;
+    }
+    Assert.True(caughtBrokenPipe.Load());
+    Assert.Throws("IOException", () => broken.Writer.Write(new byte[4], 0, 4));
+}
+
+[Test]
+void test_file_read_lines_lazy_streaming_crlf_and_early_break() {
+    string path = File.CreateTempFile("z42_readlines_", ".txt");
+    try {
+        // 构造跨越多个 8KB 分块的长行、CRLF 行与 UTF-8 多字节文本。
+        char[] bigChars = new char[10000];
+        for (int i = 0; i < bigChars.Length; i = i + 1) { bigChars[i] = 'Z'; }
+        string bigLine = String.FromChars(bigChars);
+        string content = "first\r\n" + bigLine + "\n第三行😀\r\n\nlast";
+        File.WriteAllText(path, content);
+
+        string[] all = File.ReadAllLines(path);
+        Assert.Equal(5, all.Length);
+        Assert.Equal("first", all[0]);
+        Assert.Equal(10000, all[1].Length);
+        Assert.Equal("第三行😀", all[2]);
+        Assert.Equal("", all[3]);
+        Assert.Equal("last", all[4]);
+
+        // 惰性枚举提前 break 后枚举器自动 Dispose 关闭底层句柄，可立即删除文件。
+        int seen = 0;
+        foreach (string line in File.ReadLines(path)) {
+            Assert.Equal("first", line);
+            seen = seen + 1;
+            break;
+        }
+        Assert.Equal(1, seen);
+    } finally {
+        if (File.Exists(path)) {
+            File.Delete(path);
+        }
+    }
+}
+
+[Test]
+void test_signals_wait_callback_and_interrupt_cancellation_source() {
+    Assert.Equal(SignalKind.None, Signals.WaitInterrupt(0));
+
+    var hits = new AtomicInt(0);
+    var lastKind = new AtomicInt(0);
+    var fired = new TaskPromise();
+    using (IDisposable sub = Signals.OnInterrupt((SignalKind kind) => {
+        lastKind.Store((int)kind);
+        if (hits.Increment() >= 1) {
+            fired.TrySetResult();
+        }
+    })) {
+        using (var s = Task.Scope()) {
+            Task<SignalKind> waiter = async Signals.WaitInterrupt(3000);
+            Task.Sleep(10);
+            Signals.RaiseInterrupt(SignalKind.Terminate);
+            Assert.Equal(SignalKind.Terminate, await waiter);
+            fired.Task.Wait();
+            Assert.Equal((int)SignalKind.Terminate, lastKind.Load());
+        }
+    }
+
+    int beforeAfterDispose = hits.Load();
+    CancellationSource cts = Signals.CreateInterruptSource();
+    Assert.False(cts.IsCanceled);
+    Signals.RaiseInterrupt(SignalKind.Interrupt);
+    int spins = 0;
+    while (!cts.IsCanceled && spins < 200) {
+        Task.Sleep(5);
+        spins = spins + 1;
+    }
+    Assert.True(cts.IsCanceled);
+    Assert.Equal(beforeAfterDispose, hits.Load());
+}
+
+[Test]
+void test_process_large_stdin_async_cancel_and_sigterm_vs_sigkill() {
+    if (Platform.IsWindows()) {
+        return;
+    }
+
+    // 1) >256 KB StdinBytes + cat 同步回显不死锁。
+    byte[] big = new byte[262199];
+    for (int i = 0; i < big.Length; i = i + 1) {
+        big[i] = (byte)(65 + (i % 26));
+    }
+    ProcessResult catRes = new Process("cat")
+        .Stdin(Stdio.Pipe())
+        .StdinBytes(big)
+        .Timeout(5000)
+        .Run();
+    Assert.Equal(0, catRes.ExitCode);
+    Assert.Equal(big.Length, catRes.StdoutBytes.Length);
+
+    // 2) 异步任务取消立即终止并回收运行中的子进程，抛 OperationCanceledException。
+    using (var s = Task.Scope(true)) {
+        Task<ProcessResult> running = async new Process("sleep").Arg("30").Run();
+        Task.Sleep(25);
+        running.Cancel();
+        Task.WhenAllSettled(running);
+        Assert.True(running.IsCanceled);
+    }
+
+    // 3) Kill() 发送优雅 SIGTERM（可被子进程 trap 捕获并清理退出），KillForce() 发送不可捕获的 SIGKILL。
+    using (ProcessHandle termChild = new Process("sh")
+        .Arg("-c")
+        .Arg("trap 'echo GRACEFUL_TERM; exit 0' TERM; echo READY; while true; do sleep 0.05; done")
+        .Stdout(Stdio.Pipe())
+        .Spawn())
+    {
+        byte[] readyBuf = new byte[16];
+        int n = termChild.ReadStdout(readyBuf, 0, readyBuf.Length);
+        Assert.True(n >= 5);
+        termChild.Kill();
+        ProcessResult termRes = termChild.Wait();
+        Assert.Equal(0, termRes.ExitCode);
+        Assert.Contains("GRACEFUL_TERM", termRes.Stdout);
+    }
+}
