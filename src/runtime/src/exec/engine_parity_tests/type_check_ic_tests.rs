@@ -330,6 +330,27 @@ fn type_check_ic_handles_erased_generic_instances() {
     assert_eq!(run_jit(&vm, &m, 0, &[s_str]), (Value::Bool(false), 0));
     assert_eq!(run_jit(&vm, &m, 1, &[s_long]), (s_long, 0));
     assert_eq!(run_jit(&vm, &m, 1, &[s_str]), (Value::Null, 0));
+
+    // Populate the remaining 14 slots (16 distinct `TypeArgs` total on one `TypeDesc`),
+    // forcing multi-slot linear probing across colliding 4-bit hash buckets.
+    let mut extras = Vec::with_capacity(14);
+    for k in 0..14 {
+        let inst = vm
+            .heap()
+            .alloc_instance(Arc::clone(&stack), TypeArgs::intern(&[format!("Demo.T{k}")]));
+        assert_eq!(run_jit(&vm, &m, 0, &[inst]), (Value::Bool(false), 1));
+        assert_eq!(run_jit(&vm, &m, 1, &[inst]), (Value::Null, 1));
+        extras.push(inst);
+    }
+
+    assert_eq!(run_jit(&vm, &m, 0, &[s_long]), (Value::Bool(true), 0));
+    assert_eq!(run_jit(&vm, &m, 0, &[s_str]), (Value::Bool(false), 0));
+    assert_eq!(run_jit(&vm, &m, 1, &[s_long]), (s_long, 0));
+    assert_eq!(run_jit(&vm, &m, 1, &[s_str]), (Value::Null, 0));
+    for &inst in &extras {
+        assert_eq!(run_jit(&vm, &m, 0, &[inst]), (Value::Bool(false), 0));
+        assert_eq!(run_jit(&vm, &m, 1, &[inst]), (Value::Null, 0));
+    }
 }
 
 #[test]

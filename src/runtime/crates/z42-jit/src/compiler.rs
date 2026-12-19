@@ -85,15 +85,16 @@ impl JitGenericTypeCheckEntry {
     };
 }
 
-/// Per-site 16-slot direct-mapped type-check IC for `IsInstance` / `AsCast`, pinned for the
+/// Per-site 16-slot type-check IC for `IsInstance` / `AsCast`, pinned for the
 /// lifetime of compiled code.
 ///
-/// - `plain_slots[tid & 15]`: single-word `AtomicU64` for ordinary objects (`OBJ_META_BIT == 0`),
-///   storing `((tid as u64 + 1) << 1) | u64::from(matched)` (`0` = empty). Single aligned 64-bit
-///   load/store cannot tear on x86-64 or ARM64.
-/// - `generic_slots[((tid ^ (meta_ptr >> 4)) & 15)]`: write-once `AtomicPtr` to an immutable
-///   [`JitGenericTypeCheckEntry`] for erased generic instances (`OBJ_META_BIT != 0` with even
-///   interned `TypeArgs` pointer). Freed on `Drop` after executable mappings are released.
+/// - `plain_slots[tid & 15]`: single-word direct-mapped `AtomicU64` for ordinary objects
+///   (`OBJ_META_BIT == 0`), storing `((tid as u64 + 1) << 1) | u64::from(matched)` (`0` = empty).
+///   Single aligned 64-bit load/store cannot tear on x86-64 or ARM64.
+/// - `generic_slots`: 16-slot open-addressed write-once `AtomicPtr` table (Fibonacci-mixed
+///   `meta_ptr` + bounded linear probing) to immutable [`JitGenericTypeCheckEntry`] nodes for
+///   erased generic instances (`OBJ_META_BIT != 0` with even interned `TypeArgs` pointer).
+///   Freed on `Drop` after executable mappings are released.
 #[repr(C, align(64))]
 pub(crate) struct JitTypeCheckIc {
     pub(crate) plain_slots: [AtomicU64; TYPE_CHECK_IC_SLOTS],
@@ -103,6 +104,7 @@ pub(crate) struct JitTypeCheckIc {
 impl JitTypeCheckIc {
     pub(crate) const PLAIN_SLOTS_OFFSET: i32 = 0;
     pub(crate) const GENERIC_SLOTS_OFFSET: i32 = (TYPE_CHECK_IC_SLOTS * 8) as i32;
+    pub(crate) const GENERIC_HASH_MUL: u64 = 0x9E37_79B9_7F4A_7C15;
 
     const _ASSERT_LAYOUT: () = {
         assert!(core::mem::offset_of!(Self, plain_slots) == Self::PLAIN_SLOTS_OFFSET as usize);
@@ -117,6 +119,12 @@ impl JitTypeCheckIc {
     }
 
     #[inline]
+    pub(crate) fn generic_slot_index(tid: u32, meta_ptr: u64) -> usize {
+        let mixed = meta_ptr.wrapping_mul(Self::GENERIC_HASH_MUL) >> 60;
+        ((tid as u64 ^ mixed) as usize) & (TYPE_CHECK_IC_SLOTS - 1)
+    }
+
+    #[inline]
     pub(crate) fn insert_plain(&self, tid: u32, matched: bool) {
         let idx = (tid as usize) & (TYPE_CHECK_IC_SLOTS - 1);
         let word = (((tid as u64) + 1) << 1) | u64::from(matched);
@@ -125,29 +133,41 @@ impl JitTypeCheckIc {
 
     #[inline]
     pub(crate) fn insert_generic(&self, tid: u32, meta_ptr: u64, matched: bool) {
-        let idx = ((tid as u64 ^ (meta_ptr >> 4)) as usize) & (TYPE_CHECK_IC_SLOTS - 1);
-        if !self.generic_slots[idx]
-            .load(core::sync::atomic::Ordering::Acquire)
-            .is_null()
-        {
-            return;
+        use core::sync::atomic::Ordering;
+
+        let start = Self::generic_slot_index(tid, meta_ptr);
+        let mut pending: *mut JitGenericTypeCheckEntry = core::ptr::null_mut();
+        for step in 0..TYPE_CHECK_IC_SLOTS {
+            let idx = (start + step) & (TYPE_CHECK_IC_SLOTS - 1);
+            let mut cur = self.generic_slots[idx].load(Ordering::Acquire);
+            if cur.is_null() {
+                if pending.is_null() {
+                    pending = Box::into_raw(Box::new(JitGenericTypeCheckEntry {
+                        meta_ptr,
+                        tid,
+                        matched: u8::from(matched),
+                    }));
+                }
+                match self.generic_slots[idx].compare_exchange(
+                    core::ptr::null_mut(),
+                    pending,
+                    Ordering::Release,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => return,
+                    Err(actual) => cur = actual,
+                }
+            }
+            // SAFETY: every non-null pointer in `generic_slots` points to an immutable
+            // `JitGenericTypeCheckEntry` owned by `self` until `Drop`.
+            let entry = unsafe { &*cur };
+            if entry.meta_ptr == meta_ptr && entry.tid == tid {
+                break;
+            }
         }
-        let raw = Box::into_raw(Box::new(JitGenericTypeCheckEntry {
-            meta_ptr,
-            tid,
-            matched: u8::from(matched),
-        }));
-        if self.generic_slots[idx]
-            .compare_exchange(
-                core::ptr::null_mut(),
-                raw,
-                core::sync::atomic::Ordering::Release,
-                core::sync::atomic::Ordering::Relaxed,
-            )
-            .is_err()
-        {
-            // SAFETY: another thread claimed this slot first; `raw` was never published.
-            unsafe { drop(Box::from_raw(raw)) };
+        if !pending.is_null() {
+            // SAFETY: `pending` was never published into any slot.
+            unsafe { drop(Box::from_raw(pending)) };
         }
     }
 }
