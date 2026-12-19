@@ -316,10 +316,18 @@ pub struct BaselineEngineApi {
         thrown_val: crate::types::AbiValue,
         out_outcome: *mut AbiExecOutcome,
     ) -> ComponentStatus,
+    /// Reclaim prepared bytecode execution plans for functions promoted to native code
+    /// once no active interpreter frame references them (invoked by Core during a GC pause).
+    /// Returns the number of prepared bytecode programs actually freed.
+    pub reclaim_plans: unsafe extern "C" fn(
+        engine: EngineHandle,
+        ir_ids_ptr: *const u64,
+        ir_ids_len: usize,
+    ) -> usize,
 }
 unsafe impl ComponentInterface for BaselineEngineApi {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.eng.base.v1");
-    const VERSION: u32 = 2;
+    const VERSION: u32 = 3;
 }
 
 // ── Profiler component ──────────────────────────────────────────────────────

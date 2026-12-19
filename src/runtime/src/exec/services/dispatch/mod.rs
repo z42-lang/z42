@@ -17,7 +17,7 @@ use call::{
     try_direct_field_read, try_indirect_boxed,
 };
 use lower::{
-    drop_lowered_ir, fn_by_id, fn_id_by_name, fn_id_of_func, lower_for_jit,
+    drop_lowered_ir, fn_by_id, fn_id_by_name, fn_id_of_func, lower_for_jit, notify_compiled,
     object_tostring_fn_id, prepare_function, prepare_jit_unit,
 };
 use native::{call_native, call_native_vtable, exec_builtin_frame, pin_op};
@@ -53,4 +53,5 @@ pub(super) static SERVICE: DispatchService = DispatchService {
     try_tier_osr,
     invoke_baseline,
     invoke_cold_call,
+    notify_compiled,
 };

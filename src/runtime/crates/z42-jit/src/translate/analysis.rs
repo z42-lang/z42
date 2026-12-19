@@ -378,7 +378,7 @@ impl DominatingIntConsts {
     }
 }
 
-fn dominates(idom: &[usize], dom: usize, mut node: usize) -> bool {
+pub(super) fn dominates(idom: &[usize], dom: usize, mut node: usize) -> bool {
     if dom == node {
         return idom.get(node).copied().unwrap_or(UNREACHABLE_DOM) != UNREACHABLE_DOM;
     }
@@ -398,7 +398,7 @@ fn dominates(idom: &[usize], dom: usize, mut node: usize) -> bool {
     false
 }
 
-fn compute_idom(blocks: &[IrBlock], exceptions: &[IrException]) -> Vec<usize> {
+pub(super) fn compute_idom(blocks: &[IrBlock], exceptions: &[IrException]) -> Vec<usize> {
     let nb = blocks.len();
     if nb == 0 {
         return Vec::new();
@@ -748,7 +748,10 @@ pub(super) fn compute_promotable_regs(
                 }
                 I::FieldSet { obj, val, .. } => {
                     disq.push(obj);
-                    disq.push(val);
+                    let vt = rt.get(val as usize).copied().unwrap_or(IrType::Unknown);
+                    if !(vt.is_integer() || vt == IrType::F64) {
+                        disq.push(val);
+                    }
                 }
                 I::StaticSet { val, .. } => disq.push(val),
                 I::LoadLocalAddr { dst, slot } => {

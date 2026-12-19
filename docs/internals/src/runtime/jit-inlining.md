@@ -210,6 +210,8 @@ entry 0 是站点第一次见到的类型；多态站点的其它类型走 helpe
 `off = -1`。之后每个访问 `off ≥ 0` 直接进单元访问，否则走自己的守卫。hoist 不调任何 helper，所以 IC 还冷的第一次激活只多
 几次 load；不在循环里的访问（getter）不 hoist。指针在整个激活期有效：接收者被帧寄存器持活，对象块不移动。
 
+对于在入口分支之后或外层循环体内才赋值的局部数组寄存器（因此无法在入口块全函数外提），`LoopHoistPlan` 基于支配树识别拥有唯一可达外部 preheader（且满足 OSR 支配与无异常处理器约束）的自然循环，在 preheader 末尾对循环内不变的打包数组（`jit_array_data_opt`）与引用数组（`jit_array_ref_data_opt`）做作用域外提（`ScopedHoists`），供该循环体内的 `ArrayGet` / `ArraySet` / `Length` 直接复用；字段守卫仅在入口块做全函数外提，避免首次执行或 OSR 冷 IC 时在循环内落入持久 `off = -1` 路径。
+
 ### 正确性靠的不变式
 
 - 句柄位逐位等于寄存器 payload；对象块头 + 对象头 + 字段的偏移、`TypeDesc::id` 经 `Arc` 的偏移、块头里年龄 / 记忆集位的位置

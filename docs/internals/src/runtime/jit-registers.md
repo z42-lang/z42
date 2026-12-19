@@ -129,9 +129,9 @@ block-param**——这两个最难的点被 Cranelift 全包。promoted reg 的�
 
 `compute_promotable_regs`：一个整数或 `F64` reg 可驻留，当且仅当**它的每一处访问都在「routed 白名单位置」**——
 标量常量（`ConstI32`/`ConstI64`/`ConstF64`）、同种类标量 `Copy`、原生整数或 `F64` 算术（含类型化整数 `Div`/`Rem`）/位/移位/取负取反、静态比较的读操作数、整数→整数
-`Convert`、packed 基元 `ArrayGet`/`ArraySet` 的整数下标与标量值/目标寄存器、类型化整数 `ArrayLen` 目标寄存器、类型化整数/`F64` `FieldGet` 目标寄存器，以及 `Ret` 操作数。
-其余只读写 `frame.regs` 的操作（接收者寄存器、引用字段/数组、`FieldSet`、调用实参/返回值、结构体、静态字段、`Throw` 等）碰过的 reg 一律 disqualify。
-含内联快路径与慢路径回落的操作（`Div`/`Rem`、packed `ArrayGet`/`ArraySet`、`ArrayLen`、`FieldGet`）在快路径直写 `def_var`（其中 `emit_array_length` 在命中 `hoisted_arrays` 时直接复用入口外提长度），仅在冷回落块内按需 spill 已驻留输入并在 helper 返回后 `reload_promoted_dst` 汇合 SSA 定义。异步挂起点在捕获续延前通过 `spill_promoted_regs` 将驻留值写回 `frame.regs`。
+`Convert`、packed 基元 `ArrayGet`/`ArraySet` 的整数下标与标量值/目标寄存器、类型化整数 `ArrayLen` 目标寄存器、类型化整数/`F64` `FieldGet` 目标寄存器与 `FieldSet` 值寄存器，以及 `Ret` 操作数。
+其余只读写 `frame.regs` 的操作（接收者寄存器、引用字段/数组、调用实参/返回值、结构体、静态字段、`Throw` 等）碰过的 reg 一律 disqualify。
+含内联快路径与慢路径回落的操作（`Div`/`Rem`、packed `ArrayGet`/`ArraySet`、`ArrayLen`、`FieldGet`/`FieldSet`）在快路径直写 `def_var` 或直读 `use_var`（其中 `emit_array_length` 在命中 `hoisted_arrays` 时直接复用入口外提长度），仅在冷回落块内按需 spill 已驻留输入并在 helper 返回后 `reload_promoted_dst` 汇合 SSA 定义。异步挂起点在捕获续延前通过 `spill_promoted_regs` 将驻留值写回 `frame.regs`。
 
 ### 内存同步与 safepoint 不 spill
 
