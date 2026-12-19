@@ -109,6 +109,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     let b = load_payload(self.builder, addr, types::I8);
                     self.builder.ins().brif(b, true_edge, &[], false_edge, &[]);
                 } else {
+                    self.spill_promoted_reg(cond);
                     let cv = self.ri(cond);
                     let inst = self
                         .builder
@@ -146,6 +147,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 }
             }
             IrTerm::Throw { reg, linear_offset } => {
+                self.spill_promoted_reg(reg);
                 let rv = self.ri(reg);
                 let off_val = self.builder.ins().iconst(types::I32, linear_offset as i64);
                 self.builder

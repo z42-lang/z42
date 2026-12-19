@@ -447,14 +447,15 @@ pub(crate) fn translate_function(
         layout.jit_frame_regs_ptr_offset,
     );
 
+    let first_local = (func.param_count as usize)
+        .saturating_add(usize::from((func.method_flags & z42_abi::ir::IR_METHOD_FLAG_SRET) != 0));
     let promoted = compute_promotable_regs(
         reg_types,
         func.max_reg as usize,
+        first_local,
         blocks,
         insns,
-        call_sites,
-        vcall_sites,
-        aux_sites,
+        exceptions,
         true,
     );
     let reg_reads = compute_reg_reads(
@@ -512,11 +513,19 @@ pub(crate) fn translate_function(
             let var = builder.declare_var(if is_f64 { types::F64 } else { types::I64 });
             debug_assert_eq!(var, Variable::from_u32(reg as u32));
             if p {
-                let addr = reg_addr(&mut builder, regs_base, reg as u32);
-                let seed = if is_f64 {
-                    load_payload(&mut builder, addr, types::F64)
+                let seed = if entry_mode == EntryMode::Normal && reg >= first_local {
+                    if is_f64 {
+                        builder.ins().f64const(0.0)
+                    } else {
+                        builder.ins().iconst(types::I64, 0)
+                    }
                 } else {
-                    load_payload_i64(&mut builder, addr)
+                    let addr = reg_addr(&mut builder, regs_base, reg as u32);
+                    if is_f64 {
+                        load_payload(&mut builder, addr, types::F64)
+                    } else {
+                        load_payload_i64(&mut builder, addr)
+                    }
                 };
                 builder.def_var(var, seed);
             }
@@ -653,6 +662,8 @@ pub(crate) fn translate_function(
             barrier,
             promoted: &promoted,
             reg_reads: &reg_reads,
+            reg_defs: &reg_defs,
+            first_local: first_local as u32,
             max_reg: func.max_reg,
             cl_blocks: &cl_blocks,
             regs_base,

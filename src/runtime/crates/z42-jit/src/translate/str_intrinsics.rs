@@ -91,12 +91,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .builder
             .ins()
             .uload32(flags, hdr, self.layout.str_len_offset);
-        let dst_addr = reg_addr(self.builder, self.regs_base, dst);
         match k {
-            IrStrIntrinsic::Length => store_const_tag(self.builder, dst_addr, TAG_I64, len),
+            IrStrIntrinsic::Length => self.store_promoted_or_i64(dst, len),
             IrStrIntrinsic::CharAt => {
-                let idx_addr = reg_addr(self.builder, self.regs_base, operands[1]);
-                let idx = load_payload_i64(self.builder, idx_addr);
+                let idx_reg = operands[1];
+                let idx = if self.is_promoted(idx_reg) {
+                    self.builder.use_var(Variable::from_u32(idx_reg))
+                } else {
+                    let idx_addr = reg_addr(self.builder, self.regs_base, idx_reg);
+                    load_payload_i64(self.builder, idx_addr)
+                };
                 let in_range = self.builder.ins().icmp(IntCC::UnsignedLessThan, idx, len);
                 self.continue_if(in_range, slow_blk);
                 let at = self.builder.ins().iadd(hdr, idx);
@@ -104,6 +108,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     .builder
                     .ins()
                     .uload8(types::I32, flags, at, self.layout.str_data_offset);
+                let dst_addr = reg_addr(self.builder, self.regs_base, dst);
                 store_const_tag(self.builder, dst_addr, TAG_CHAR, byte);
             }
             IrStrIntrinsic::None => {}

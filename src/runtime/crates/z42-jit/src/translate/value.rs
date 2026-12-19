@@ -116,14 +116,19 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     store_int(self.builder, self.cache, self.promoted, dst, v);
                 } else if dt == IrType::F64
                     && st == IrType::F64
-                    && (self.promoted.get(dst as usize).copied().unwrap_or(false)
-                        || self.promoted.get(src as usize).copied().unwrap_or(false))
+                    && (self.is_promoted(dst) || self.is_promoted(src))
                 {
                     let v = load_f64(self.builder, self.promoted, self.regs_base, src);
                     store_f64(self.builder, self.promoted, self.regs_base, dst, v);
+                } else if self.is_promoted(src) && dst <= self.max_reg {
+                    let v = self.builder.use_var(Variable::from_u32(src));
+                    let dst_addr = reg_addr(self.builder, self.regs_base, dst);
+                    let tag = self.promoted_tag(src);
+                    store_const_tag(self.builder, dst_addr, tag, v);
                 } else if dst <= self.max_reg && src <= self.max_reg {
                     emit_value_copy(self.builder, self.regs_base, dst, src);
                 } else {
+                    self.spill_promoted_reg(src);
                     let d = self.ri(dst);
                     let s = self.ri(src);
                     self.builder
@@ -132,6 +137,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 }
             }
             IrInsn::StrConcat { dst, a, b } => {
+                self.spill_promoted_reg(a);
+                if b != a {
+                    self.spill_promoted_reg(b);
+                }
                 let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
                 let inst = self.builder.ins().call(
                     self.hr_str_concat,
@@ -141,6 +150,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 self.check(ret);
             }
             IrInsn::ToStr { dst, src } => {
+                self.spill_promoted_reg(src);
                 if reg_is_u64(self.reg_types, src) {
                     let a_src = reg_addr(self.builder, self.regs_base, src);
                     let d_addr = reg_addr(self.builder, self.regs_base, dst);

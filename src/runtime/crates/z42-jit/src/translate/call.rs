@@ -94,6 +94,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     self.builder.switch_to_block(slow_blk);
                     if name_str == "__async_suspend" {
                         self.spill_promoted_regs();
+                    } else {
+                        self.spill_promoted_reg(src);
                     }
                     let d = self.ri(dst);
                     let (np, nl) = self.span_val(name);
@@ -105,13 +107,33 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     );
                     let ret = self.builder.inst_results(inst)[0];
                     self.check(ret);
+                    self.reload_promoted_dst(dst);
                     self.builder.ins().jump(done_blk, &[]);
 
                     self.builder.switch_to_block(fast_blk);
                     if dst != src {
-                        if dst <= self.max_reg && src <= self.max_reg {
+                        let dst_prom = self.is_promoted(dst);
+                        let src_prom = self.is_promoted(src);
+                        if dst_prom && src_prom {
+                            let v = self.builder.use_var(Variable::from_u32(src));
+                            self.builder.def_var(Variable::from_u32(dst), v);
+                        } else if dst_prom {
+                            let src_addr = reg_addr(self.builder, self.regs_base, src);
+                            let v = if self.promoted_tag(dst) == TAG_F64 {
+                                load_payload(self.builder, src_addr, types::F64)
+                            } else {
+                                load_payload_i64(self.builder, src_addr)
+                            };
+                            self.builder.def_var(Variable::from_u32(dst), v);
+                        } else if src_prom && dst <= self.max_reg {
+                            let v = self.builder.use_var(Variable::from_u32(src));
+                            let dst_addr = reg_addr(self.builder, self.regs_base, dst);
+                            let tag = self.promoted_tag(src);
+                            store_const_tag(self.builder, dst_addr, tag, v);
+                        } else if dst <= self.max_reg && src <= self.max_reg {
                             emit_value_copy(self.builder, self.regs_base, dst, src);
                         } else {
+                            self.spill_promoted_reg(src);
                             let d2 = self.ri(dst);
                             let s2 = self.ri(src);
                             self.builder
@@ -127,6 +149,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let is_legacy_capture = name_str == "__async_suspend" || name_str == "__await_task";
                 if is_legacy_capture {
                     self.spill_promoted_regs();
+                } else {
+                    self.spill_promoted_regs_slice(args_slice);
                 }
                 let d = self.ri(dst);
                 let (np, nl) = self.span_val(name);
@@ -142,6 +166,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 } else {
                     self.check_call_site(ret, dst);
                 }
+                self.reload_promoted_dst(dst);
             }
             IrInsn::CallNative { dst, site } => {
                 let IrAuxSite::CallNative {
@@ -153,6 +178,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 else {
                     return Err("tr_call: invalid CallNative site".to_string());
                 };
+                self.spill_promoted_regs_slice(unsafe { args.as_slice() });
                 let d = self.ri(dst);
                 let (mp, ml) = self.span_val(module);
                 let (np, nl) = self.span_val(symbol);
@@ -163,6 +189,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 );
                 let ret = self.builder.inst_results(inst)[0];
                 self.check(ret);
+                self.reload_promoted_dst(dst);
                 emit_safepoint_check(
                     self.builder,
                     self.layout,
@@ -206,6 +233,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 else {
                     return Err("tr_call: invalid MkClos site".to_string());
                 };
+                self.spill_promoted_regs_slice(unsafe { captures.as_slice() });
                 let d = self.ri(dst);
                 let bv = self.builder.ins().iconst(types::I32, baked_id as i64);
                 let (np, nl) = self.span_val(fn_name);
@@ -226,6 +254,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 else {
                     return Err("tr_call: invalid CallIndirect site".to_string());
                 };
+                self.spill_promoted_regs_slice(unsafe { args.as_slice() });
                 let d = self.ri(dst);
                 let c = self.ri(callee);
                 let (ap, al) = self.reg_span_val(args);
@@ -236,6 +265,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 );
                 let ret = self.builder.inst_results(inst)[0];
                 self.check_call_site(ret, dst);
+                self.reload_promoted_dst(dst);
                 emit_safepoint_check(
                     self.builder,
                     self.layout,
@@ -260,6 +290,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         linear_offset: u32,
         append_ic_ptr: *const crate::compiler::JitAppendIc,
     ) {
+        self.spill_promoted_regs_slice(unsafe { args.as_slice() });
         let d = self.ri(dst);
         let (np, nl) = self.span_val(func);
         let (ap, al) = self.reg_span_val(args);
@@ -285,6 +316,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         );
         let ret = self.builder.inst_results(inst)[0];
         self.check_call_site(ret, dst);
+        self.reload_promoted_dst(dst);
         emit_safepoint_check(
             self.builder,
             self.layout,
@@ -305,6 +337,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         token_ptr: *const c_void,
         linear_offset: u32,
     ) {
+        self.spill_promoted_regs_slice(unsafe { args.as_slice() });
         let d = self.ri(dst);
         let (np, nl) = self.span_val(func);
         let (ap, al) = self.reg_span_val(args);
@@ -349,6 +382,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         };
         let ret = self.builder.inst_results(inst)[0];
         self.check_call_site(ret, dst);
+        self.reload_promoted_dst(dst);
         emit_safepoint_check(
             self.builder,
             self.layout,
