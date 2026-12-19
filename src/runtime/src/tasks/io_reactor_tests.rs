@@ -102,3 +102,52 @@ fn sticky_read_eof_returns_ready_synchronously_without_parking() {
         IoRegisterOutcome::Ready
     );
 }
+
+#[test]
+fn rapid_single_socket_rearm_ping_pong_never_loses_wakeup() {
+    let reactor = IoReactor::new();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut client = TcpStream::connect(addr).unwrap();
+    let (mut server, _) = listener.accept().unwrap();
+    client.set_nodelay(true).unwrap();
+    server.set_nodelay(true).unwrap();
+    client.set_nonblocking(true).unwrap();
+    server.set_nonblocking(true).unwrap();
+
+    let reg = reactor.register(crate::pal::io::tcp_stream_handle(&client)).unwrap();
+    let sender = std::thread::spawn(move || {
+        let mut ack = [0u8; 1];
+        for i in 0..256u16 {
+            server.set_nonblocking(false).unwrap();
+            server.write_all(&[(i & 0xFF) as u8]).unwrap();
+            server.read_exact(&mut ack).unwrap();
+            assert_eq!(ack[0], (i & 0xFF) as u8);
+        }
+    });
+
+    let mut buf = [0u8; 1];
+    for i in 0..256u16 {
+        // Yield before re-arming so the reactor poll thread races re-entering empty poll()
+        // against `arm()`, mirroring single-socket DAP wire RPC turns.
+        if i % 2 == 0 {
+            std::thread::yield_now();
+        }
+        loop {
+            match client.read(&mut buf) {
+                Ok(1) => break,
+                Ok(n) => panic!("unexpected EOF/len {n} at turn {i}"),
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(reg.wait_sync(Interest::READABLE).unwrap());
+                }
+                Err(e) => panic!("read error at turn {i}: {e}"),
+            }
+        }
+        assert_eq!(buf[0], (i & 0xFF) as u8);
+        client.set_nonblocking(false).unwrap();
+        client.write_all(&buf).unwrap();
+        client.set_nonblocking(true).unwrap();
+    }
+
+    sender.join().unwrap();
+}
