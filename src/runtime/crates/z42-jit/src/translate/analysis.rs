@@ -324,6 +324,13 @@ impl DominatingIntConsts {
             let start = block.insns_start as usize;
             let end = start.saturating_add(block.insns_len as usize).min(insns.len());
             for (li, instr) in insns[start..end].iter().enumerate() {
+                if let IrInsn::LoadLocalAddr { slot, .. } = *instr {
+                    let sidx = slot as usize;
+                    if let Some(cnt) = def_counts.get_mut(sidx) {
+                        *cnt = cnt.saturating_add(2);
+                        candidate[sidx] = None;
+                    }
+                }
                 let Some(dst) = instr.written_reg() else { continue };
                 let idx = dst as usize;
                 let Some(cnt) = def_counts.get_mut(idx) else { continue };

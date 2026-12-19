@@ -272,3 +272,37 @@ fn dominating_int_consts_enforce_single_def_dominance_and_param_exclusion() {
     assert_eq!(dom.lookup(4, 2, 0), None, "multi-def reg must be excluded");
     assert_eq!(dom.lookup(5, 2, 0), None, "catch_reg must be excluded");
 }
+
+#[test]
+fn dominating_int_consts_exclude_load_local_addr_slots() {
+    let rt = [
+        IrType::I64, // r0: single-def const, then LoadLocalAddr taken later
+        IrType::I64, // r1: LoadLocalAddr taken before ConstI32
+        IrType::I64, // r2: unaddressed single-def const
+        IrType::Ref, // r3: address temp
+    ];
+    let insns = [
+        IrInsn::ConstI32 { dst: 0, val: 7 },
+        IrInsn::LoadLocalAddr { dst: 3, slot: 1 },
+        IrInsn::ConstI32 { dst: 1, val: 9 },
+        IrInsn::ConstI32 { dst: 2, val: 11 },
+        IrInsn::LoadLocalAddr { dst: 3, slot: 0 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 5,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 5,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 2 },
+        },
+    ];
+    let dom = DominatingIntConsts::compute(&rt, 3, 0, 0, &blocks, &insns, &[]);
+    assert_eq!(dom.lookup(0, 1, 0), None, "slot addressed after ConstI32 must be excluded");
+    assert_eq!(dom.lookup(1, 1, 0), None, "slot addressed before ConstI32 must be excluded");
+    assert_eq!(dom.lookup(2, 1, 0), Some(11), "unaddressed single-def const remains valid");
+}
+
