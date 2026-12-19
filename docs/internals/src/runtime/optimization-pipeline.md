@@ -153,7 +153,8 @@ reads/defs + 单测逐 pass 单独开跑 golden。**顺序**只影响效果不�
 | loop-alloc-reuse | 保留边 | 移动分配，可能引入构造器调用及新的目标寄存器 |
 | loop-rotate | 改写 pre-header 分支、下沉循环头、合并单前驱块 | 克隆纯条件到新鲜寄存器并重排基本块，后续分析须重扫 |
 
-`IrLicm.Run` 在首个具有干净 pre-header 且不含挂起点的循环中建立全函数写计数，供该次调用的其余循环复用。
+`IrLicm.Run` 在首个具有干净 pre-header 的循环中建立全函数写计数，供该次调用的其余循环复用。
+循环体内存在可能挂起或调用指令时，仅禁止 `ReadonlyLoad` 与 `PureCall` 外提；纯指令（`IsPure`）与循环头首条不变数组长度读取（`IsArrayLength`）只依赖不可变值或帧寄存器，跨挂起恢复后仍恒定，照常外提（从而也为含调用/虚调用的 `for (int i = 0; i < arr.Length; i++)` 循环解锁 `IrLoopRotate` 与线性块合并）。
 每个循环仍根据当前指令位置重算 `defInLoop`。若外提改为复制、删除或改写定义，复用前须使写计数失效。
 返回后不保留分析结果，循环分配复用阶段按需重建 CFG。
 
