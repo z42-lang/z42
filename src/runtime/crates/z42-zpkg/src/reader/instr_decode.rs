@@ -229,7 +229,7 @@ fn decode_instr<const WIDE_REGS: bool>(
         }
         OP_CALL_GENERIC => {
             let func = id_map.resolve_method(c.read_compact_tok()?, shared_pool)?;
-            let method_type_args = read_mta(c, pool, shared_pool)?;
+            let method_type_args = read_mta(c, pool)?;
             let args = read_args::<WIDE_REGS>(c)?;
             Instruction::Call(Box::new(CallInsn { dst, func, args, method_type_args }))
         }
@@ -265,7 +265,7 @@ fn decode_instr<const WIDE_REGS: bool>(
         OP_VCALL_GENERIC => {
             let method = shared_pool.get(pool, c.read_varint()?)?;
             let obj    = read_reg::<WIDE_REGS>(c)?;
-            let method_type_args = read_mta(c, pool, shared_pool)?;
+            let method_type_args = read_mta(c, pool)?;
             let args   = read_args::<WIDE_REGS>(c)?;
             Instruction::VCall(Box::new(VCallInsn { dst, obj, method, args, method_type_args }))
         }
@@ -302,7 +302,7 @@ fn decode_instr<const WIDE_REGS: bool>(
             let t_count = c.read_u8()? as usize;
             let mut type_args = Vec::with_capacity(t_count);
             for _ in 0..t_count {
-                type_args.push(shared_pool.get(pool, c.read_varint()?)?);
+                type_args.push(pool_str_owned(pool, c.read_varint()?)?);
             }
             let fl = c.read_u8()?;
             let stack_alloc = (fl & 1) != 0;
@@ -314,7 +314,7 @@ fn decode_instr<const WIDE_REGS: bool>(
             let t_count = c.read_u8()? as usize;
             let mut type_args = Vec::with_capacity(t_count);
             for _ in 0..t_count {
-                type_args.push(shared_pool.get(pool, c.read_varint()?)?);
+                type_args.push(pool_str_owned(pool, c.read_varint()?)?);
             }
             Instruction::Typeof(Box::new(TypeofInsn { dst, type_name, type_args: type_args.into_boxed_slice() }))
         }
@@ -432,15 +432,11 @@ fn read_args<const WIDE_REGS: bool>(c: &mut Cursor) -> Result<Box<[u32]>> {
 }
 
 /// add-generic-methods (zbc 1.51): method type-argument list — count(varint) + count× pool idx(varint).
-fn read_mta(
-    c: &mut Cursor,
-    pool: &[impl AsRef<str>],
-    shared_pool: &mut SharedStrPool,
-) -> Result<Box<[Arc<str>]>> {
+fn read_mta(c: &mut Cursor, pool: &[impl AsRef<str>]) -> Result<Box<[String]>> {
     let count = c.read_varint()? as usize;
     let mut names = Vec::with_capacity(count);
     for _ in 0..count {
-        names.push(shared_pool.get(pool, c.read_varint()?)?);
+        names.push(pool_str_owned(pool, c.read_varint()?)?);
     }
     Ok(names.into_boxed_slice())
 }

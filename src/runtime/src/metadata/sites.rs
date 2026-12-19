@@ -44,9 +44,7 @@ impl CodeSites {
                     }
                     Instruction::ObjNew(insn) => {
                         let i = object_args.len();
-                        let owned: Vec<String> =
-                            insn.type_args.iter().map(|s| (**s).to_owned()).collect();
-                        object_args.push(TypeArgs::intern(&owned));
+                        object_args.push(TypeArgs::intern(&insn.type_args));
                         i as u32
                     }
                     Instruction::StructAlloc(_) => {

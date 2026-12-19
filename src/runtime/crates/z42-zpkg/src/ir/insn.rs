@@ -21,7 +21,7 @@ pub struct CallInsn {
     /// call `Foo<A,B>()`. Empty for non-generic calls. Copied into the callee's
     /// `Frame.method_type_args` at frame construction; read by `MethodTypeArg` /
     /// `MethodDefault` in the callee body.
-    pub method_type_args: Box<[Arc<str>]>,
+    pub method_type_args: Box<[String]>,
 }
 
 /// Payload for [`super::Instruction::ArrayNew`] (add-reflection-array-element-type).
@@ -92,7 +92,7 @@ pub struct ObjNewInsn {
     /// `new Foo<int>()`, the literal `["T"]` in erased generic code); empty for non-generic
     /// and for an instantiation whose class name already carries them (`Demo.Box<int>`).
     /// The VM interns a site handle when this function first needs it.
-    pub type_args: Box<[Arc<str>]>,
+    pub type_args: Box<[String]>,
     /// add-escape-analysis-stack-alloc (zbc 1.29): escape analysis proved this
     /// object does not escape AND its ctor does not leak `this` → interp allocates
     /// it in the frame arena (GC-skipped). JIT ignores this flag (heap) in v1.
@@ -117,7 +117,7 @@ pub struct ObjNewInsn {
 pub struct TypeofInsn {
     pub dst: Reg,
     pub type_name: Arc<str>,
-    pub type_args: Box<[Arc<str>]>,
+    pub type_args: Box<[String]>,
 }
 
 /// Payload for [`super::Instruction::FieldGet`].
@@ -145,7 +145,7 @@ pub struct VCallInsn {
     pub args: Box<[Reg]>,
     /// add-generic-methods: resolved FQ type-argument names for a generic instance
     /// method call. Empty for non-generic. See `CallInsn::method_type_args`.
-    pub method_type_args: Box<[Arc<str>]>,
+    pub method_type_args: Box<[String]>,
 }
 
 /// Payload for [`super::Instruction::IsInstance`].

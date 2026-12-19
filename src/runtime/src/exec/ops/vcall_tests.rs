@@ -528,7 +528,7 @@ fn caller() -> Function {
         obj: 1,
         method: method.into(),
         args: vec![3].into_boxed_slice(),
-        method_type_args: mta.iter().map(|s| (*s).into()).collect(),
+        method_type_args: mta.iter().map(|s| s.to_string()).collect(),
     }));
     Function::new(crate::zpkg::ir::Function {
         name: "Entry.Caller".to_string(),
