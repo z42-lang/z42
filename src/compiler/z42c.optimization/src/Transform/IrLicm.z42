@@ -81,17 +81,21 @@ public sealed class IrLicm {
         while (b < n) {
             if (inLoop[b]) {
                 IrBlock blk = f.Blocks[b];
+                bool headerPrefixPure = (b == h);
                 int ii = 0;
                 while (ii < blk.InstrCount) {
                     IrInstr ins = blk.Instrs[ii];
                     int d = IrOptInfo.DstId(ins);
-                    if (d >= f.ParamCount && d < rc && defsGlobal[d] == 1
+                    bool hoistThis = d >= f.ParamCount && d < rc && defsGlobal[d] == 1
                         && ((ordinary && ins.IsPure() && IrLicm._operandsExternal(ins, defInLoop, rc))
-                            || (ordinary && b == h && ii == 0 && IrLicm._isInvariantArrayLength(ins, defInLoop, rc))
+                            || (ordinary && headerPrefixPure && IrLicm._isInvariantArrayLength(ins, defInLoop, rc))
                             || (!hasSuspend && IrLicm._isHoistableReadonlyFget(ins, f, optSet, defInLoop, rc, loopWrittenFields))
-                            || (!hasSuspend && IrLicm._isHoistablePureCall(ins, optSet, pureTable, defInLoop, rc)))) {
+                            || (!hasSuspend && IrLicm._isHoistablePureCall(ins, optSet, pureTable, defInLoop, rc)));
+                    if (hoistThis) {
                         invariantReg[d] = true;
                         defInLoop[d] = false;
+                    } else if (headerPrefixPure && !ins.IsPure()) {
+                        headerPrefixPure = false;
                     }
                     ii = ii + 1;
                 }

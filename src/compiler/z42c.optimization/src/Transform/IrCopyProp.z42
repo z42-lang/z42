@@ -8,6 +8,7 @@ internal sealed class IrCopyProp {
         int[] defs = IrRegCounts.Defs(f);
         IrCopyProp._passCopyProp(f, reads, defs);
         IrCopyProp._passCopyPropUse(f);
+        IrCopyProp._passLocalCopyProp(f);
     }
 
     private static void _passCopyProp(IrFunction f, int[] reads, int[] defs) {
@@ -30,10 +31,14 @@ internal sealed class IrCopyProp {
                 int t = cc.Src.Id;
                 int local = cc.Dst.Id;
                 // 条件：t≠local；t 由 x 写（x.Dst==t）；t 全函数单赋值、单读（那唯一读即本 Copy）；
-                // ConvertInstr 以 Dst.Type 定目标类型，跨类型不可 retarget。
+                // 默认仅同类型允许 retarget x.Dst（VCall/Call/FieldGet/ArrayGet/StaticGet/Convert 等
+                // 指令的运行时快路径与 IC 守卫依赖 Dst 的具体 IrType）；仅标量常量（不跨 U64）允许
+                // 跨类型 retarget，其余跨类型拷贝交由下方 use-site 传播消除。
                 if (t != local && t >= 0 && t < reads.Length
                     && IrOptInfo.DstId(x) == t && defs[t] == 1 && reads[t] == 1
-                    && (!(x is ConvertInstr) || cc.Dst.Type == cc.Src.Type)) {
+                    && !(x is ConvertInstr)
+                    && (cc.Dst.Type == cc.Src.Type
+                        || IrCopyProp._canRetargetAcrossType(x, cc.Src.Type, cc.Dst.Type))) {
                     if (IrOptInfo.SetDst(x, cc.Dst)) {   // 把 x 的 Dst 换成 local 的 TypedReg（带类型）
                         removed[i + 1] = true;
                         removedCount = removedCount + 1;
@@ -56,15 +61,62 @@ internal sealed class IrCopyProp {
         blk.InstrCount = blk.InstrCount - removedCount;
     }
 
+    private static bool _canRetargetAcrossType(IrInstr x, int srcType, int dstType) {
+        if ((srcType == IrType.U64) != (dstType == IrType.U64)) { return false; }
+        return x is ConstI64Instr || x is ConstF64Instr;
+    }
+
+    // 收集被写入指令作为 TagReg 消费的寄存器（ArraySet/FieldSet/StaticSet/StructFieldSetPrim 的 Val）；
+    // 这些使用点依赖操作数的具体 IrType（如 I32 vs I64），禁止跨类型替换。
+    private static bool[] _collectTypeSensitiveReads(IrFunction f) {
+        bool[] sens = new bool[f.MaxReg + 2];
+        int bi = 0;
+        while (bi < f.BlockCount) {
+            IrBlock blk = f.Blocks[bi];
+            int ii = 0;
+            while (ii < blk.InstrCount) {
+                IrInstr ins = blk.Instrs[ii];
+                if (ins.DefReg() == null) {
+                    TypedReg tr = ins.TagReg();
+                    if (tr != null && tr.Id >= 0 && tr.Id < sens.Length) { sens[tr.Id] = true; }
+                }
+                ii = ii + 1;
+            }
+            bi = bi + 1;
+        }
+        return sens;
+    }
+
+    private static bool[] _collectAddrTaken(IrFunction f) {
+        bool[] taken = new bool[f.MaxReg + 2];
+        int bi = 0;
+        while (bi < f.BlockCount) {
+            IrBlock blk = f.Blocks[bi];
+            int ii = 0;
+            while (ii < blk.InstrCount) {
+                if (blk.Instrs[ii] is LoadLocalAddrInstr) {
+                    int slot = (blk.Instrs[ii] as LoadLocalAddrInstr).Slot.Id;
+                    if (slot >= 0 && slot < taken.Length) { taken[slot] = true; }
+                }
+                ii = ii + 1;
+            }
+            bi = bi + 1;
+        }
+        return taken;
+    }
+
     // ── pass 1b: use-site copy 级联传播（improve-copy-prop-cascade）──────────────────
     // 对单赋值 `dst = copy src`（dst 非形参、src 稳定）建 dst→src 映射（链式解析到最终稳定 src），
     // 用 IrOptInfo.ReplaceReads 改写全函数所有 dst 使用点为 src，再删这些已死的 copy。
     // 安全：src 稳定（单赋值 temp / 从不重写的形参）→ 其值在 dst 所有使用点相同（IR 有效 = def 支配 use）；
-    // 禁止跨 U64 / 非 U64 域传播（VM 按 REGT 的 U64 静态类型分派无符号除/余/右移/比较与格式化）。
+    // 禁止跨 U64 / 非 U64 域传播（VM 按 REGT 的 U64 静态类型分派无符号除/余/右移/比较与格式化）；
+    // 若跨具体宽度（如 I32→I64），跳过被 TagReg 写入指令消费的寄存器。
     private static void _passCopyPropUse(IrFunction f) {
         int[] defs = IrRegCounts.Defs(f);
+        bool[] typeSensitive = IrCopyProp._collectTypeSensitiveReads(f);
         int pc = f.ParamCount;
         TypedReg[] map = new TypedReg[f.MaxReg + 2];   // dst id -> src TypedReg（直接映射）
+        int[] dstType = new int[f.MaxReg + 2];
         // 收集合格 copy
         int bi = 0;
         while (bi < f.BlockCount) {
@@ -76,8 +128,10 @@ internal sealed class IrCopyProp {
                     int d = c.Dst.Id;
                     if (d >= pc && d >= 0 && d < map.Length && defs[d] == 1
                         && d != c.Src.Id && IrCopyProp._stable(c.Src, defs, pc)
-                        && (c.Dst.Type == IrType.U64) == (c.Src.Type == IrType.U64)) {
+                        && (c.Dst.Type == IrType.U64) == (c.Src.Type == IrType.U64)
+                        && (c.Dst.Type == c.Src.Type || !typeSensitive[d])) {
                         map[d] = c.Src;
+                        dstType[d] = c.Dst.Type;
                     }
                 }
                 ii = ii + 1;
@@ -85,7 +139,16 @@ internal sealed class IrCopyProp {
             bi = bi + 1;
         }
         TypedReg[] res = IrCopyProp._resolveCopySources(map);
-        if (res == null || !IrCopyProp._anyNonNull(res)) { return; }
+        if (res == null) { return; }
+        int ri = 0;
+        while (ri < res.Length) {
+            if (res[ri] != null && typeSensitive[ri] && res[ri].Type != dstType[ri]) {
+                res[ri] = null;
+                map[ri] = null;
+            }
+            ri = ri + 1;
+        }
+        if (!IrCopyProp._anyNonNull(res)) { return; }
         // 改写所有读操作数 + 终结子
         bi = 0;
         while (bi < f.BlockCount) {
@@ -96,7 +159,11 @@ internal sealed class IrCopyProp {
             bi = bi + 1;
         }
         // 删已死 copy（dst 被映射的那些——使用点已全改写 → dst 零读）
-        bi = 0;
+        IrCopyProp._dropMappedCopies(f, map);
+    }
+
+    private static void _dropMappedCopies(IrFunction f, TypedReg[] map) {
+        int bi = 0;
         while (bi < f.BlockCount) {
             IrBlock blk = f.Blocks[bi];
             int keep = 0;
@@ -118,6 +185,74 @@ internal sealed class IrCopyProp {
             }
             bi = bi + 1;
         }
+    }
+
+    // ── pass 1c: 同块单读 copy 消除（覆盖循环变量等非稳定源，如 `sum += (long)i`）──
+    // 若 `d = copy s` 中 d 单赋值、全函数单读，且该唯一读在本块后续且在 s 被改写前出现（s 未被取址），
+    // 直接把该读改指 s 并删除该 copy。
+    private static void _passLocalCopyProp(IrFunction f) {
+        int[] defs = IrRegCounts.Defs(f);
+        int[] reads = IrRegCounts.Reads(f);
+        bool[] typeSensitive = IrCopyProp._collectTypeSensitiveReads(f);
+        bool[] addrTaken = IrCopyProp._collectAddrTaken(f);
+        int pc = f.ParamCount;
+        int bi = 0;
+        while (bi < f.BlockCount) {
+            IrBlock blk = f.Blocks[bi];
+            bool[] removed = new bool[blk.InstrCount];
+            int removedCount = 0;
+            int k = 0;
+            while (k < blk.InstrCount) {
+                if (blk.Instrs[k] is CopyInstr) {
+                    CopyInstr c = blk.Instrs[k] as CopyInstr;
+                    int d = c.Dst.Id;
+                    int s = c.Src.Id;
+                    if (d >= pc && d >= 0 && d < defs.Length && s >= 0 && s < addrTaken.Length
+                        && d != s && defs[d] == 1 && reads[d] == 1 && !addrTaken[s]
+                        && (c.Dst.Type == IrType.U64) == (c.Src.Type == IrType.U64)
+                        && (c.Dst.Type == c.Src.Type || !typeSensitive[d])) {
+                        if (IrCopyProp._tryReplaceLocalUse(blk, k, d, c.Src)) {
+                            removed[k] = true;
+                            removedCount = removedCount + 1;
+                        }
+                    }
+                }
+                k = k + 1;
+            }
+            if (removedCount > 0) {
+                IrInstr[] nw = new IrInstr[blk.InstrCount - removedCount];
+                int j = 0;
+                int m = 0;
+                while (m < blk.InstrCount) {
+                    if (!removed[m]) { nw[j] = blk.Instrs[m]; j = j + 1; }
+                    m = m + 1;
+                }
+                blk.Instrs = nw;
+                blk.InstrCount = blk.InstrCount - removedCount;
+            }
+            bi = bi + 1;
+        }
+    }
+
+    private static bool _tryReplaceLocalUse(IrBlock blk, int copyIdx, int d, TypedReg src) {
+        int s = src.Id;
+        int m = copyIdx + 1;
+        while (m < blk.InstrCount) {
+            IrInstr ins = blk.Instrs[m];
+            int rc = ins.ReadCount();
+            int ri = 0;
+            while (ri < rc) {
+                TypedReg r = ins.ReadAt(ri);
+                if (r != null && r.Id == d) {
+                    ins.SetReadAt(ri, src);
+                    return true;
+                }
+                ri = ri + 1;
+            }
+            if (IrOptInfo.DstId(ins) == s) { return false; }
+            m = m + 1;
+        }
+        return false;
     }
 
     // 每条已解析路径都登记到 res；后续来源链在首次命中时直接复用终点。

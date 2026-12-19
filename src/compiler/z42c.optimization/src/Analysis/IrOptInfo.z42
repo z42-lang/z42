@@ -46,7 +46,23 @@ public sealed class IrOptInfo {
         if (ins is LeInstr) { LeInstr i = ins as LeInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { bool b = IrOptInfo._pairU64(i.A, i.B) ? ((ulong)cval[i.A.Id] <= (ulong)cval[i.B.Id]) : (cval[i.A.Id] <= cval[i.B.Id]); return new ConstBoolInstr(i.Dst, b); } return null; }
         if (ins is GtInstr) { GtInstr i = ins as GtInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { bool b = IrOptInfo._pairU64(i.A, i.B) ? ((ulong)cval[i.A.Id] > (ulong)cval[i.B.Id]) : (cval[i.A.Id] > cval[i.B.Id]); return new ConstBoolInstr(i.Dst, b); } return null; }
         if (ins is GeInstr) { GeInstr i = ins as GeInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { bool b = IrOptInfo._pairU64(i.A, i.B) ? ((ulong)cval[i.A.Id] >= (ulong)cval[i.B.Id]) : (cval[i.A.Id] >= cval[i.B.Id]); return new ConstBoolInstr(i.Dst, b); } return null; }
+        if (ins is ConvertInstr) {
+            ConvertInstr cv = ins as ConvertInstr;
+            if (IrOptInfo._isNoopConvert(cv.Src.Type, cv.Dst.Type)) { return new CopyInstr(cv.Dst, cv.Src); }
+            return null;
+        }
         return null;
+    }
+
+    // 判定位级恒等转换（与 z42_abi::scalar::convert_primitive 一致）：
+    // 非 U64 整数宽化至 I64（VM 内统一以符号/零扩展的 i64 存放，不截断、不跨 U64 域）、
+    // U64→U64、F32/F64 互转（VM 统一 f64 精度）、Bool→Bool 皆为纯恒等拷贝。
+    private static bool _isNoopConvert(int srcType, int dstType) {
+        if (dstType == IrType.I64) { return srcType >= IrType.I8 && srcType <= IrType.U32; }
+        if (dstType == IrType.U64) { return srcType == IrType.U64; }
+        if (dstType == IrType.F64 || dstType == IrType.F32) { return srcType == IrType.F64 || srcType == IrType.F32; }
+        if (dstType == IrType.Bool) { return srcType == IrType.Bool; }
+        return false;
     }
 
     private static IrInstr _foldDivRem(IrBinInstr i, bool isDiv, bool[] cint, long[] cval) {
@@ -149,6 +165,10 @@ public sealed class IrOptInfo {
         // FieldSet 失效由 _passCse 处理（ctor 内多次写不误合并）。imported 字段 Readonly=false → 不入。
         if (ins is FieldGetInstr) {
             FieldGetInstr fg = ins as FieldGetInstr;
+            if (Opt.Has(optSet, Opt.Cse) && fg.IsArrayLength
+                && IrOptInfo._dstOk(fg.Dst, defs) && IrOptInfo._stableR(fg.Obj, defs, paramCount)) {
+                return "alen|" + fg.Obj.Id.ToString();
+            }
             if (Opt.Has(optSet, Opt.ReadonlyLoad) && fg.Readonly
                 && IrOptInfo._dstOk(fg.Dst, defs) && IrOptInfo._stableR(fg.Obj, defs, paramCount)) {
                 return "fget|" + fg.Obj.Id.ToString() + "|" + fg.Field;
