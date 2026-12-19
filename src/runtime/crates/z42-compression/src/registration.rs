@@ -16,78 +16,86 @@ fn result<T>(name: &str, value: Result<T, (i32, String)>) -> sdk::Result<T> {
     })
 }
 
-macro_rules! function {
-    ($entry:ident, $body:expr) => {
-        #[cfg(feature = "backend")]
-        unsafe extern "C" fn $entry(call: *mut abi::Z42NativeCall) -> u32 {
-            unsafe { sdk::dispatch(call, $body) }
-        }
-    };
-}
-
-function!(deflate_compress, |call| {
-    let input = call.bytes(0)?;
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(deflate_compress, |call| {
     let level = call.integer(1)?;
     let mode = call.integer(2)?;
-    Ok(Value::Bytes(result(
-        "__deflate_compress",
-        crate::ffi::compression::deflate_compress(&input, level as i32, mode as i32),
-    )?))
+    call.with_bytes(0, |input| {
+        Ok(Value::Bytes(result(
+            "__deflate_compress",
+            crate::ffi::compression::deflate_compress(input, level as i32, mode as i32),
+        )?))
+    })
 });
-function!(deflate_decompress, |call| {
-    let input = call.bytes(0)?;
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(deflate_decompress, |call| {
     let mode = call.integer(1)?;
-    Ok(Value::Bytes(result(
-        "__deflate_decompress",
-        crate::ffi::compression::deflate_decompress(&input, mode as i32),
-    )?))
+    call.with_bytes(0, |input| {
+        Ok(Value::Bytes(result(
+            "__deflate_decompress",
+            crate::ffi::compression::deflate_decompress(input, mode as i32),
+        )?))
+    })
 });
-function!(zstd_compress, |call| {
-    let input = call.bytes(0)?;
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(zstd_compress, |call| {
     let level = call.integer(1)?;
-    Ok(Value::Bytes(result(
-        "__zstd_compress",
-        zstd_compress_impl(&input, level as i32),
-    )?))
+    call.with_bytes(0, |input| {
+        Ok(Value::Bytes(result(
+            "__zstd_compress",
+            zstd_compress_impl(input, level as i32),
+        )?))
+    })
 });
-function!(zstd_decompress, |call| {
-    let input = call.bytes(0)?;
-    Ok(Value::Bytes(result(
-        "__zstd_decompress",
-        zstd_decompress_impl(&input),
-    )?))
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(zstd_decompress, |call| {
+    call.with_bytes(0, |input| {
+        Ok(Value::Bytes(result(
+            "__zstd_decompress",
+            zstd_decompress_impl(input),
+        )?))
+    })
 });
-function!(brotli_compress, |call| {
-    let input = call.bytes(0)?;
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(brotli_compress, |call| {
     let level = call.integer(1)?;
-    Ok(Value::Bytes(result(
-        "__brotli_compress",
-        crate::ffi::compression::brotli_compress(&input, level as i32),
-    )?))
+    call.with_bytes(0, |input| {
+        Ok(Value::Bytes(result(
+            "__brotli_compress",
+            crate::ffi::compression::brotli_compress(input, level as i32),
+        )?))
+    })
 });
-function!(brotli_decompress, |call| {
-    let input = call.bytes(0)?;
-    Ok(Value::Bytes(result(
-        "__brotli_decompress",
-        crate::ffi::compression::brotli_decompress(&input),
-    )?))
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(brotli_decompress, |call| {
+    call.with_bytes(0, |input| {
+        Ok(Value::Bytes(result(
+            "__brotli_decompress",
+            crate::ffi::compression::brotli_decompress(input),
+        )?))
+    })
 });
-function!(lz4_compress, |call| {
-    let input = call.bytes(0)?;
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(lz4_compress, |call| {
     let level = call.integer(1)?;
-    Ok(Value::Bytes(result(
-        "__lz4_compress",
-        crate::ffi::compression::lz4_compress(&input, level as i32),
-    )?))
+    call.with_bytes(0, |input| {
+        Ok(Value::Bytes(result(
+            "__lz4_compress",
+            crate::ffi::compression::lz4_compress(input, level as i32),
+        )?))
+    })
 });
-function!(lz4_decompress, |call| {
-    let input = call.bytes(0)?;
-    Ok(Value::Bytes(result(
-        "__lz4_decompress",
-        crate::ffi::compression::lz4_decompress(&input),
-    )?))
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(lz4_decompress, |call| {
+    call.with_bytes(0, |input| {
+        Ok(Value::Bytes(result(
+            "__lz4_decompress",
+            crate::ffi::compression::lz4_decompress(input),
+        )?))
+    })
 });
-function!(compressor_begin, |call| {
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(compressor_begin, |call| {
     let algo = call.integer(0)?;
     let level = call.integer(1)?;
     let decode = call.boolean(2)?;
@@ -96,74 +104,70 @@ function!(compressor_begin, |call| {
         crate::ffi::compression::compressor_begin(algo as i32, level as i32, decode),
     )? as i64))
 });
-function!(compressor_feed, |call| {
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(compressor_feed, |call| {
     let slot = call.integer(0)?;
-    let chunk = call.bytes(1)?;
-    Ok(Value::Bytes(result(
-        "__compressor_feed",
-        crate::ffi::compression::compressor_feed(slot as u64, &chunk),
-    )?))
+    call.with_bytes(1, |chunk| {
+        Ok(Value::Bytes(result(
+            "__compressor_feed",
+            crate::ffi::compression::compressor_feed(slot as u64, chunk),
+        )?))
+    })
 });
-function!(compressor_finish, |call| {
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(compressor_finish, |call| {
     let slot = call.integer(0)?;
     Ok(Value::Bytes(result(
         "__compressor_finish",
         crate::ffi::compression::compressor_finish(slot as u64),
     )?))
 });
-function!(compressor_dispose, |call| {
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(compressor_dispose, |call| {
     crate::ffi::compression::compressor_dispose(call.integer(0)? as u64);
     Ok(Value::Void)
 });
 
-macro_rules! descriptors {
-    ($($entry:ident => ($name:literal, [$($parameter:expr),*], $result:expr)),* $(,)?) => {
-        #[cfg(feature = "backend")]
-        static FUNCTIONS: &[abi::Z42NativeFunction] = &[$(abi::Z42NativeFunction {
-            name: abi::Z42NativeText::new($name), parameters: abi::Z42NativeParameters::new(&[$($parameter),*]),
-            result: $result, flags: 0, invoke: Some($entry),
-        }),*];
-        static DECLARATIONS: &[abi::Z42NativeFunction] = &[$(abi::Z42NativeFunction {
-            name: abi::Z42NativeText::new($name), parameters: abi::Z42NativeParameters::new(&[$($parameter),*]),
-            result: $result, flags: 0, invoke: None,
-        }),*];
-    };
-}
-descriptors! {
-deflate_compress => ("__deflate_compress",
-        [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],
-        abi::Z42_NATIVE_VALUE_BYTES),
-deflate_decompress => ("__deflate_decompress",
-        [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64],
-        abi::Z42_NATIVE_VALUE_BYTES),
-zstd_compress => ("__zstd_compress",
-        [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64],
-        abi::Z42_NATIVE_VALUE_BYTES),
-zstd_decompress => ("__zstd_decompress",
-        [abi::Z42_NATIVE_VALUE_BYTES],
-        abi::Z42_NATIVE_VALUE_BYTES),
-brotli_compress => ("__brotli_compress",
-        [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64],
-        abi::Z42_NATIVE_VALUE_BYTES),
-brotli_decompress => ("__brotli_decompress",
-        [abi::Z42_NATIVE_VALUE_BYTES],
-        abi::Z42_NATIVE_VALUE_BYTES),
-lz4_compress => ("__lz4_compress",
-        [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64],
-        abi::Z42_NATIVE_VALUE_BYTES),
-lz4_decompress => ("__lz4_decompress", [abi::Z42_NATIVE_VALUE_BYTES], abi::Z42_NATIVE_VALUE_BYTES),
-compressor_begin => ("__compressor_begin",
-        [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_BOOL],
-        abi::Z42_NATIVE_VALUE_I64),
-compressor_feed => ("__compressor_feed",
-        [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_BYTES],
-        abi::Z42_NATIVE_VALUE_BYTES),
-compressor_finish => ("__compressor_finish",
-        [abi::Z42_NATIVE_VALUE_I64],
-        abi::Z42_NATIVE_VALUE_BYTES),
-compressor_dispose => ("__compressor_dispose",
-        [abi::Z42_NATIVE_VALUE_I64],
-        abi::Z42_NATIVE_VALUE_VOID)
+z42_rs::native_descriptors! {
+    decl: DECLARATIONS,
+    impl: FUNCTIONS,
+    backend_cfg: cfg(feature = "backend"),
+    entries: {
+        deflate_compress => ("__deflate_compress",
+                [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],
+                abi::Z42_NATIVE_VALUE_BYTES, 0),
+        deflate_decompress => ("__deflate_decompress",
+                [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64],
+                abi::Z42_NATIVE_VALUE_BYTES, 0),
+        zstd_compress => ("__zstd_compress",
+                [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64],
+                abi::Z42_NATIVE_VALUE_BYTES, 0),
+        zstd_decompress => ("__zstd_decompress",
+                [abi::Z42_NATIVE_VALUE_BYTES],
+                abi::Z42_NATIVE_VALUE_BYTES, 0),
+        brotli_compress => ("__brotli_compress",
+                [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64],
+                abi::Z42_NATIVE_VALUE_BYTES, 0),
+        brotli_decompress => ("__brotli_decompress",
+                [abi::Z42_NATIVE_VALUE_BYTES],
+                abi::Z42_NATIVE_VALUE_BYTES, 0),
+        lz4_compress => ("__lz4_compress",
+                [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64],
+                abi::Z42_NATIVE_VALUE_BYTES, 0),
+        lz4_decompress => ("__lz4_decompress", [abi::Z42_NATIVE_VALUE_BYTES], abi::Z42_NATIVE_VALUE_BYTES, 0),
+        compressor_begin => ("__compressor_begin",
+                [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_BOOL],
+                abi::Z42_NATIVE_VALUE_I64, 0),
+        compressor_feed => ("__compressor_feed",
+                [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_BYTES],
+                abi::Z42_NATIVE_VALUE_BYTES, 0),
+        compressor_finish => ("__compressor_finish",
+                [abi::Z42_NATIVE_VALUE_I64],
+                abi::Z42_NATIVE_VALUE_BYTES, 0),
+        compressor_dispose => ("__compressor_dispose",
+                [abi::Z42_NATIVE_VALUE_I64],
+                abi::Z42_NATIVE_VALUE_VOID, 0),
+    }
 }
 #[cfg(feature = "backend")]
 static MODULE: abi::Z42NativeModule = abi::Z42NativeModule {

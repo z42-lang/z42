@@ -14,10 +14,10 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["backend"]
-backend = ["dep:z42-rs", "dep:flate2", "dep:brotli", "dep:lz4_flex", "dep:zstd"]
+backend = ["z42-rs/std", "dep:flate2", "dep:brotli", "dep:lz4_flex", "dep:zstd"]
 
 [dependencies]
-z42-rs = { path = "../z42-rs", optional = true, default-features = false, features = ["std"] }
+z42-rs = { path = "../z42-rs", default-features = false }
 z42-abi = { path = "../z42-abi" }
 
 # add-z42-compression-brotli (2026-05-27): pure-Rust brotli (no C deps),

@@ -327,70 +327,29 @@ extern "C" fn free_str(value: *mut c_char) {
     }
 }
 
-macro_rules! descriptor {
-    ($name:literal, [$($parameter:expr),*], $result:expr, $flags:expr, $invoke:ident) => {
-        abi::Z42NativeFunction { name: abi::Z42NativeText::new($name), parameters: abi::Z42NativeParameters::new(&[$($parameter),*]),
-            result: $result, flags: $flags, invoke: Some($invoke) }
-    };
+z42_rs::native_descriptors! {
+    impl: FUNCTIONS,
+    entries: {
+        supports_console => ("__repl_console_supported", [], abi::Z42_NATIVE_VALUE_BOOL, 0),
+        supports_terminal => ("__repl_terminal_supported", [], abi::Z42_NATIVE_VALUE_BOOL, 0),
+        supports_history => ("__repl_history_supported", [], abi::Z42_NATIVE_VALUE_BOOL, 0),
+        set_completer => ("__repl_set_completer", [abi::Z42_NATIVE_VALUE_STR], abi::Z42_NATIVE_VALUE_VOID, 0),
+        set_key_editor => ("__repl_set_key_editor", [abi::Z42_NATIVE_VALUE_STR], abi::Z42_NATIVE_VALUE_VOID, 0),
+        set_keywords => ("__repl_set_keywords", [abi::Z42_NATIVE_VALUE_STR], abi::Z42_NATIVE_VALUE_VOID, 0),
+        complete_probe => (
+            "__repl_complete_probe",
+            [abi::Z42_NATIVE_VALUE_STR, abi::Z42_NATIVE_VALUE_STR, abi::Z42_NATIVE_VALUE_I64],
+            abi::Z42_NATIVE_VALUE_STR_ARRAY,
+            abi::Z42_NATIVE_FLAG_REENTERS
+        ),
+        readline => (
+            "__repl_readline",
+            [abi::Z42_NATIVE_VALUE_OPT_STR],
+            abi::Z42_NATIVE_VALUE_OPT_STR,
+            abi::Z42_NATIVE_FLAG_BLOCKING | abi::Z42_NATIVE_FLAG_REENTERS
+        ),
+    }
 }
-static FUNCTIONS: &[abi::Z42NativeFunction] = &[
-    descriptor!(
-        "__repl_console_supported",
-        [],
-        abi::Z42_NATIVE_VALUE_BOOL,
-        0,
-        supports_console
-    ),
-    descriptor!(
-        "__repl_terminal_supported",
-        [],
-        abi::Z42_NATIVE_VALUE_BOOL,
-        0,
-        supports_terminal
-    ),
-    descriptor!(
-        "__repl_history_supported",
-        [],
-        abi::Z42_NATIVE_VALUE_BOOL,
-        0,
-        supports_history
-    ),
-    descriptor!(
-        "__repl_set_completer",
-        [abi::Z42_NATIVE_VALUE_STR],
-        abi::Z42_NATIVE_VALUE_VOID,
-        0,
-        set_completer
-    ),
-    descriptor!(
-        "__repl_set_key_editor",
-        [abi::Z42_NATIVE_VALUE_STR],
-        abi::Z42_NATIVE_VALUE_VOID,
-        0,
-        set_key_editor
-    ),
-    descriptor!(
-        "__repl_set_keywords",
-        [abi::Z42_NATIVE_VALUE_STR],
-        abi::Z42_NATIVE_VALUE_VOID,
-        0,
-        set_keywords
-    ),
-    descriptor!(
-        "__repl_complete_probe",
-        [abi::Z42_NATIVE_VALUE_STR, abi::Z42_NATIVE_VALUE_STR, abi::Z42_NATIVE_VALUE_I64],
-        abi::Z42_NATIVE_VALUE_STR_ARRAY,
-        abi::Z42_NATIVE_FLAG_REENTERS,
-        complete_probe
-    ),
-    descriptor!(
-        "__repl_readline",
-        [abi::Z42_NATIVE_VALUE_OPT_STR],
-        abi::Z42_NATIVE_VALUE_OPT_STR,
-        abi::Z42_NATIVE_FLAG_BLOCKING | abi::Z42_NATIVE_FLAG_REENTERS,
-        readline
-    ),
-];
 static MODULE: abi::Z42NativeModule = abi::Z42NativeModule {
     abi_version: abi::Z42_NATIVE_MODULE_ABI_VERSION,
     struct_size: std::mem::size_of::<abi::Z42NativeModule>() as u32,

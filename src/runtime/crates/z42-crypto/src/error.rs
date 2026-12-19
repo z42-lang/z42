@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::io;
 use std::net::SocketAddr;
 use z42_rs::module as sdk;
-pub(crate) use z42_rs::socket_error::{code, describe, socket_error_code, timeout_message};
+pub(crate) use z42_rs::socket_error::{code, describe, timeout_message};
 
 thread_local! {
     static LAST_SOCKET_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
