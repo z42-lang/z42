@@ -580,13 +580,15 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
         }
 
-        // Commit block: increment count (`i32`) and materialize `Value::Null` into `dst`.
+        // Commit block: increment count (`i32`) and materialize `Value::Null` into `dst` if read.
         self.builder.switch_to_block(commit);
         let next_count32 = self.builder.ins().iadd_imm_s(count32, 1);
         self.builder.ins().store(flags, next_count32, count_addr, 0);
-        let dst_addr = reg_addr(self.builder, self.regs_base, dst);
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        store_const_tag(self.builder, dst_addr, TAG_NULL, zero);
+        if self.reg_reads.get(dst as usize).copied().unwrap_or(true) {
+            let dst_addr = reg_addr(self.builder, self.regs_base, dst);
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            store_const_tag(self.builder, dst_addr, TAG_NULL, zero);
+        }
         self.builder.ins().jump(done, &[]);
 
         // Cold slow path: delegates to `jit_call_append` which publishes `ic_ptr` once warmed.
@@ -1716,6 +1718,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .filter(|_| !ic.is_null())
             .filter(|c| matches!(c, InlineCell::Prim(_)) || barrier.is_some());
         let Some(cell) = cell else {
+            self.spill_promoted_reg(val);
             return self.field_set_helper(obj, val, field_name, ic);
         };
 
@@ -1729,16 +1732,26 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let hdr = self.builder.block_params(fast)[0];
         let off = self.builder.block_params(fast)[1];
         let cell_addr = self.builder.ins().iadd(hdr, off);
-        let val_addr = reg_addr(self.builder, self.regs_base, val);
         let flags = MemFlagsData::trusted();
         let fields_off = self.layout.obj_fields_offset;
+        let val_promoted = self.promoted.get(val as usize).copied().unwrap_or(false);
         match cell {
             InlineCell::Prim(fk) => {
                 if fk.ext == FieldExt::Float {
-                    let v = load_payload(self.builder, val_addr, types::F64);
+                    let v = if val_promoted {
+                        self.builder.use_var(Variable::from_u32(val))
+                    } else {
+                        let val_addr = reg_addr(self.builder, self.regs_base, val);
+                        load_payload(self.builder, val_addr, types::F64)
+                    };
                     self.builder.ins().store(flags, v, cell_addr, fields_off);
                 } else {
-                    let v64 = load_payload_i64(self.builder, val_addr);
+                    let v64 = if val_promoted {
+                        self.builder.use_var(Variable::from_u32(val))
+                    } else {
+                        let val_addr = reg_addr(self.builder, self.regs_base, val);
+                        load_payload_i64(self.builder, val_addr)
+                    };
                     let v = if fk.load_ty == types::I64 {
                         v64
                     } else {
@@ -1749,6 +1762,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             }
             InlineCell::Ref => {
                 if let Some((mode, promo)) = barrier {
+                    let val_addr = reg_addr(self.builder, self.regs_base, val);
                     self.emit_ref_store(hdr, cell_addr, val_addr, mode, promo, slow);
                 } else {
                     self.builder.ins().jump(slow, &[]);
@@ -1763,6 +1777,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.ins().jump(done, &[]);
 
         self.builder.switch_to_block(slow);
+        self.spill_promoted_reg(val);
         self.field_set_helper(obj, val, field_name, ic);
         self.builder.ins().jump(done, &[]);
         self.builder.switch_to_block(done);

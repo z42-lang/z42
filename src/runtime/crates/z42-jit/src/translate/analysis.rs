@@ -745,7 +745,10 @@ pub(super) fn compute_promotable_regs(
                 }
                 I::FieldSet { obj, val, .. } => {
                     disq.push(obj);
-                    disq.push(val);
+                    let vt = rt.get(val as usize).copied().unwrap_or(IrType::Unknown);
+                    if !(vt.is_integer() || vt == IrType::F64) {
+                        disq.push(val);
+                    }
                 }
                 I::StaticSet { val, .. } => disq.push(val),
                 I::LoadLocalAddr { dst, slot } => {

@@ -176,22 +176,30 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         (optr, olen)
     }
 
+    /// Materialize a single 2C-promoted Cranelift `Variable` into `frame.regs[reg]`
+    /// before a cold helper call reads it from the register file.
+    #[inline]
+    pub(super) fn spill_promoted_reg(&mut self, reg: u32) {
+        if !self.promoted.get(reg as usize).copied().unwrap_or(false) {
+            return;
+        }
+        let val = self.builder.use_var(Variable::from_u32(reg));
+        let addr = reg_addr(self.builder, self.regs_base, reg);
+        let tag = if self.reg_types.get(reg as usize).copied() == Some(IrType::F64) {
+            TAG_F64
+        } else {
+            TAG_I64
+        };
+        store_const_tag(self.builder, addr, tag, val);
+    }
+
     /// Materialize all 2C-promoted Cranelift `Variable`s into `frame.regs` so
     /// continuation capture (`capture_native_suspend`) sees current scalar values.
     pub(super) fn spill_promoted_regs(&mut self) {
-        for (reg, &is_promoted) in self.promoted.iter().enumerate() {
-            if !is_promoted {
-                continue;
+        for reg in 0..self.promoted.len() {
+            if self.promoted[reg] {
+                self.spill_promoted_reg(reg as u32);
             }
-            let r = reg as u32;
-            let val = self.builder.use_var(Variable::from_u32(r));
-            let addr = reg_addr(self.builder, self.regs_base, r);
-            let tag = if self.reg_types.get(reg).copied() == Some(IrType::F64) {
-                TAG_F64
-            } else {
-                TAG_I64
-            };
-            store_const_tag(self.builder, addr, tag, val);
         }
     }
 
