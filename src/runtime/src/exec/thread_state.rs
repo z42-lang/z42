@@ -90,6 +90,8 @@ pub struct ThreadExecState {
     stack_arena: OwnerCell<super::call::stack_alloc::StackArena>,
     struct_arena: OwnerCell<StructArena>,
     transient_arena: OwnerCell<TransientArena>,
+    /// Backing chunks for the per-thread contiguous virtual register slab (`jit_head.reg_slab`).
+    reg_slab_state: OwnerCell<RegSlabState>,
     /// Owner-thread source; zero is reserved for a frame that has taken no id.
     next_frame_id: AtomicU32,
     /// True while executing inside an uninterruptible cancellation shield (`using` async Dispose).
@@ -131,6 +133,7 @@ impl ThreadExecState {
     pub(crate) const CCTORS_OFFSET: usize = std::mem::offset_of!(Self, jit_head.cctors);
     pub(crate) const ASYNC_PENDING_OFFSET: usize = std::mem::offset_of!(Self, jit_head.async_pending);
     pub(crate) const OPTIMIZING_ENGINE_OFFSET: usize = std::mem::offset_of!(Self, jit_head.optimizing_engine);
+    pub(crate) const REG_SLAB_OFFSET: usize = std::mem::offset_of!(Self, jit_head.reg_slab);
 
     #[inline(always)]
     pub(crate) fn active_module_override(&self) -> Option<&crate::metadata::Module> {
@@ -174,6 +177,7 @@ impl ThreadExecState {
             stack_arena: OwnerCell::new(Default::default()),
             struct_arena: OwnerCell::new(Default::default()),
             transient_arena: OwnerCell::new(Default::default()),
+            reg_slab_state: OwnerCell::new(RegSlabState::default()),
             next_frame_id: AtomicU32::new(1),
             cancel_shield: AtomicBool::new(false),
             current_task: AtomicU64::new(0),
@@ -456,6 +460,23 @@ impl ThreadExecState {
 /// The safepoint throttle counter is the third JIT-read field; it is stored in
 /// the context's ThreadLocalState (the interpreter decrements it too) and is
 /// addressed by [`crate::vm::VM_CONTEXT_SAFEPOINT_SKIP_OFFSET`].
+/// Default slot capacity of one per-thread virtual register slab chunk (4096 × 16 B = 64 KiB).
+const REG_SLAB_CHUNK_SLOTS: usize = 4096;
+/// Upper bound on idle overflow chunks cached per thread to keep deep-recursion memory bounded.
+const MAX_FREE_REG_SLAB_CHUNKS: usize = 4;
+
+type RegSlabChunk = Box<[core::mem::MaybeUninit<z42_abi::types::AbiValue>]>;
+
+#[derive(Default)]
+struct RegSlabState {
+    active: Option<RegSlabChunk>,
+    saved: Vec<(RegSlabChunk, z42_abi::services::AbiRegBuffer)>,
+    free_chunks: Vec<RegSlabChunk>,
+}
+
+// SAFETY: `AbiRegBuffer` inside `saved` is only touched by the owner thread.
+unsafe impl Send for RegSlabState {}
+
 #[repr(C)]
 struct JitHead {
     /// Lowest stack address a JIT function may start at: `exec::stack_guard::limit()`
@@ -474,6 +495,8 @@ struct JitHead {
     /// optimizing engine helpers (`z42-jit`) load their shared per-VM state in one
     /// Acquire load at `VmLayout::vm_optimizing_engine_offset`.
     optimizing_engine: std::sync::atomic::AtomicPtr<core::ffi::c_void>,
+    /// Owner-thread contiguous virtual register slab header shared by `z42-interp` and `z42-jit`.
+    reg_slab: UnsafeCell<z42_abi::services::AbiRegBuffer>,
     /// The registered neutral tier header (null until installed):
     /// taken at construction, published by the tier installer for the
     /// installing context, and refreshed at the bottom frame push for a context
@@ -485,6 +508,7 @@ struct JitHead {
 
 // SAFETY: `cctors` points into the `Arc<CctorRegistry>` the context's own core
 // keeps alive; the registry is `Sync` and only read through the pointer.
+// `reg_slab` is mutated exclusively by the owner thread.
 unsafe impl Send for JitHead {}
 unsafe impl Sync for JitHead {}
 
@@ -498,10 +522,69 @@ impl JitHead {
             optimizing_engine: std::sync::atomic::AtomicPtr::new(
                 tier.map_or(std::ptr::null_mut(), |rt| rt.raw_engine().cast_mut()),
             ),
+            reg_slab: UnsafeCell::new(z42_abi::services::AbiRegBuffer::EMPTY),
             #[cfg(feature = "jit")]
             jit: std::sync::atomic::AtomicPtr::new(
                 tier.map_or(std::ptr::null_mut(), |rt| rt as *const _ as *mut _)),
         }
+    }
+}
+
+impl ThreadExecState {
+    /// Initialize the thread's base register-slab chunk (returning `0`) or stack a fresh/recycled
+    /// overflow chunk on top of the active chunk (returning `1`) so all in-flight frame pointers
+    /// remain pinned while the call stack grows past the active chunk.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn push_reg_slab_chunk(&self, min_slots: usize) -> u8 {
+        let need = min_slots.max(REG_SLAB_CHUNK_SLOTS);
+        self.reg_slab_state.with_mut(|state| {
+            let mut chunk = if need == REG_SLAB_CHUNK_SLOTS {
+                state.free_chunks.pop()
+            } else {
+                None
+            }
+            .unwrap_or_else(|| vec![core::mem::MaybeUninit::uninit(); need].into_boxed_slice());
+
+            let new_hdr = z42_abi::services::AbiRegBuffer {
+                ptr: chunk.as_mut_ptr().cast::<z42_abi::types::AbiValue>(),
+                len: 0,
+                cap: chunk.len(),
+            };
+            // SAFETY: owner-thread exclusive access to `jit_head.reg_slab`.
+            let slab_slot = unsafe { &mut *self.jit_head.reg_slab.get() };
+            let pushed = if let Some(prev_chunk) = state.active.replace(chunk) {
+                let prev_hdr = *slab_slot;
+                state.saved.push((prev_chunk, prev_hdr));
+                1u8
+            } else {
+                0u8
+            };
+            *slab_slot = new_hdr;
+            pushed
+        })
+    }
+
+    /// Pop an overflow register-slab chunk stacked by [`Self::push_reg_slab_chunk`] and restore
+    /// the previous active chunk header.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn pop_reg_slab_chunk(&self) {
+        self.reg_slab_state.with_mut(|state| {
+            let Some((prev_chunk, prev_hdr)) = state.saved.pop() else {
+                debug_assert!(false, "pop_reg_slab_chunk called with no saved chunk");
+                return;
+            };
+            if let Some(old_chunk) = state.active.replace(prev_chunk) {
+                if old_chunk.len() == REG_SLAB_CHUNK_SLOTS
+                    && state.free_chunks.len() < MAX_FREE_REG_SLAB_CHUNKS
+                {
+                    state.free_chunks.push(old_chunk);
+                }
+            }
+            // SAFETY: owner-thread exclusive access to `jit_head.reg_slab`.
+            unsafe { *self.jit_head.reg_slab.get() = prev_hdr };
+        });
     }
 }
 

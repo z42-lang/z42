@@ -41,9 +41,13 @@ pub(crate) unsafe fn invoke_entry(
     };
     let ir = unsafe { plan.ir() };
     unsafe {
-        InterpFrame::with_call_args(args, ir.max_reg, mta, |frame| {
-            exec_function_body(engine, thread, module, plan, frame, u32::MAX)
-        })
+        InterpFrame::with_call_args(
+            || engine.services.reg_slab(thread),
+            args,
+            ir.max_reg,
+            mta,
+            |frame| exec_function_body(engine, thread, module, plan, frame, u32::MAX),
+        )
     }
     .unwrap_or_else(|msg| {
         unsafe { report_error(engine, thread, &msg) };
@@ -71,7 +75,13 @@ pub(crate) unsafe fn resume_entry(
         return AbiExecOutcome::INTERNAL_ERROR;
     };
     let ir = unsafe { plan.ir() };
-    let mut frame = InterpFrame::from_restored(restored_regs, ir.max_reg, frame_id, mta);
+    let mut frame = InterpFrame::from_restored(
+        || unsafe { engine.services.reg_slab(thread) },
+        restored_regs,
+        ir.max_reg,
+        frame_id,
+        mta,
+    );
     // Keep thrown_val rooted in thread exception slot while pushing frame if needed.
     if is_throw {
         unsafe { (engine.services.frame.set_exception)(thread, thrown_val) };
@@ -187,6 +197,7 @@ pub(crate) unsafe fn exec_function_from_regs(
 ) -> AbiExecOutcome {
     let ir = unsafe { plan.ir() };
     InterpFrame::with_regs(
+        || unsafe { engine.services.reg_slab(thread) },
         None,
         caller_regs,
         arg_indices,
@@ -216,6 +227,7 @@ pub(crate) unsafe fn exec_function_from_receiver_regs(
 ) -> AbiExecOutcome {
     let ir = unsafe { plan.ir() };
     InterpFrame::with_regs(
+        || unsafe { engine.services.reg_slab(thread) },
         Some(receiver),
         caller_regs,
         arg_indices,
@@ -245,6 +257,7 @@ pub(crate) unsafe fn exec_ctor_from_regs(
     let ir = unsafe { plan.ir() };
     let root_slot = (ir.max_reg as usize + 1).max(arg_indices.len() + 1);
     InterpFrame::with_regs(
+        || unsafe { engine.services.reg_slab(thread) },
         Some(receiver),
         caller_regs,
         arg_indices,

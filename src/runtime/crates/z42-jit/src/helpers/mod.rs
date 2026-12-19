@@ -110,9 +110,13 @@ pub(crate) unsafe fn call_with_args(
     mta: AbiOpaqueSpan,
 ) -> NativeOutcome {
     match unsafe {
-        JitFrame::with_prepared(entry.max_reg, args, mta, |frame| {
-            call_entry(rt, ctx, entry, frame)
-        })
+        JitFrame::with_prepared(
+            || rt.services.reg_slab(ctx),
+            entry.max_reg,
+            args,
+            mta,
+            |frame| call_entry(rt, ctx, entry, frame),
+        )
     } {
         Ok(outcome) => outcome,
         Err(msg) => {

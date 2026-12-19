@@ -27,8 +27,8 @@ use crate::object::{
 };
 use crate::vm::{
     VM_CONTEXT_ASYNC_PENDING_OFFSET, VM_CONTEXT_CCTORS_OFFSET,
-    VM_CONTEXT_OPTIMIZING_ENGINE_OFFSET, VM_CONTEXT_SAFEPOINT_SKIP_OFFSET,
-    VM_CONTEXT_STACK_LIMIT_OFFSET,
+    VM_CONTEXT_OPTIMIZING_ENGINE_OFFSET, VM_CONTEXT_REG_SLAB_OFFSET,
+    VM_CONTEXT_SAFEPOINT_SKIP_OFFSET, VM_CONTEXT_STACK_LIMIT_OFFSET,
 };
 
 #[cfg(not(target_pointer_width = "64"))]
@@ -78,6 +78,7 @@ pub(crate) fn vm_layout() -> &'static VmLayout {
         vm_cctors_offset: VM_CONTEXT_CCTORS_OFFSET as i32,
         vm_async_pending_offset: VM_CONTEXT_ASYNC_PENDING_OFFSET as i32,
         vm_optimizing_engine_offset: VM_CONTEXT_OPTIMIZING_ENGINE_OFFSET as i32,
+        vm_reg_slab_offset: VM_CONTEXT_REG_SLAB_OFFSET as i32,
         jit_frame_regs_ptr_offset: NATIVE_FRAME_REGS_PTR_OFFSET as i32,
         jit_frame_ret_offset: NATIVE_FRAME_RET_OFFSET as i32,
         jit_frame_has_ret_offset: NATIVE_FRAME_HAS_RET_OFFSET as i32,

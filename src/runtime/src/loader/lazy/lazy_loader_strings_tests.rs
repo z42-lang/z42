@@ -67,7 +67,7 @@ fn register(ctx: &VmContext, decoded: DecodedProgram) {
 
 fn const_operand(f: &Function) -> u32 {
     match f.blocks[0].instructions[0] {
-        Instruction::ConstStr { idx, .. } => idx,
+        Instruction::ConstStr { idx, .. } => f.resolve_str_id(idx),
         _ => unreachable!(),
     }
 }
