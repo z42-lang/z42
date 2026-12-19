@@ -150,6 +150,7 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) bce_active: Option<(&'a super::bce::BceLoop, &'a [u32])>,
     pub(super) bce_pre_target: Option<(&'a super::bce::BceLoop, Block, &'a [u32])>,
     pub(super) bce_back_target: Option<Block>,
+    pub(super) unit_step_safepoint_reg: Option<u32>,
 }
 
 impl<'a, 'b> TxCtx<'a, 'b> {
