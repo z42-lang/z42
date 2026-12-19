@@ -309,7 +309,7 @@ fn collect_breakpoint_lines(
             if !valid_relative(relative) {
                 continue;
             }
-            lines.entry(file.clone()).or_default().insert(entry.line);
+            lines.entry(file.to_string()).or_default().insert(entry.line);
         }
     }
     lines
