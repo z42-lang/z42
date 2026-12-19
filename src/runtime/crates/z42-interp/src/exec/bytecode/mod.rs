@@ -1,0 +1,58 @@
+//! Unified whole-function flat predecoded bytecode stream (`BcOp`) and single-loop
+//! PC dispatcher for `z42-interp`.
+//!
+//! Predecodes an entire [`IrFunction`] once into 16-byte fixed-width [`BcOp`] slots with
+//! pre-validated `< max_reg` `u16` register indices, direct target PCs, dead-condition
+//! store elision, intra-block single-use constant folding (`AddImm`, `SubImm`,
+//! `CmpImmJumpI64`, `DivPow2I64`, `BitAndImm`), specialized inline array/field operations,
+//! and batched local safepoint countdowns.
+//!
+//! Any cold cache miss, write-barrier trigger, type mismatch, division by zero, or
+//! non-inlined opcode falls back to the authoritative [`IrFunction`] at the exact
+//! `(block_idx, instr_idx)` recorded in `locs` without replaying completed writes.
+
+use core::ffi::c_void;
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicU8, Ordering};
+
+use z42_abi::component::ComponentStatus;
+use z42_abi::types::{
+    type_tag, value_tag, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind, AbiValue, ModuleHandle,
+    ThreadHandle,
+};
+use z42_rs::engine::append::{GuardedAppend, MONO_EMPTY};
+use z42_rs::engine::index_get::GuardedIndexGet;
+use z42_rs::engine::ir::{
+    IrAuxSite, IrBlock, IrFunction, IrInsn, IrStrIntrinsic, IrTerm, IrType, IR_METHOD_FLAG_SRET,
+    IR_METHOD_FLAG_VCALL_FORWARD,
+};
+use z42_rs::engine::scalar::{
+    add_numeric, eval_cmp_i64, eval_cmp_primitive, int_div, int_rem, pair_u64, reg_is_u64,
+    shift_left, shift_right, sub_numeric, uint_div, uint_rem, CmpOp, ScalarError, ScalarIntLeaf,
+    PIC_OP_ADD, PIC_OP_BIT_AND, PIC_OP_BIT_OR, PIC_OP_BIT_XOR, PIC_OP_CONST, PIC_OP_MUL,
+    PIC_OP_REVERSE_SUB, VCALL_LEAF_PIC_EMPTY, VCALL_LEAF_PIC_SLOTS,
+};
+
+use crate::fusion::SuperInsn;
+use crate::runtime::frame::{InterpFrame, OSR_THRESHOLD_UNSET};
+use crate::runtime::{BaselineEngine, PreparedPlan};
+
+use super::instr::{apply_call_outcome, exec_call_site, exec_instr, exec_vcall_site, StepResult};
+use super::{
+    callee_threw, eval_cmp_val, exec_function_from_receiver_regs, exec_function_from_regs,
+    fast_mem, init_osr_threshold_cold, locate_error, raise_scalar_error, report_error,
+    run_ref_writebacks_slow, take_exception_or_fatal, throw_here, try_osr_cold, Unwind,
+};
+
+mod call_ic;
+mod cold;
+mod dispatch;
+mod op;
+mod prepare;
+
+use dispatch::{load_safepoint_batch, pack_sp, unpack_sp};
+use op::*;
+pub(crate) use op::Program;
+
+#[cfg(test)]
+#[path = "../bytecode_tests.rs"]
+mod bytecode_tests;
