@@ -554,3 +554,66 @@ fn vcall_leaf_emits_inline_pic_op_for_zero_and_one_arg_sites() {
         }
     ));
 }
+
+#[test]
+fn rotated_counted_loop_fuses_add_and_sub_into_add_imm_cmp_jump_i64() {
+    // entry: r1 = 0; r2 = 1; c0 = (r1 < r0); br.cond c0, body, exit
+    // body:  r1 = r1 + r2; c1 = (r1 < r0); br.cond c1, body, exit
+    // exit:  ret r1
+    let insns = [
+        IrInsn::ConstI64 { dst: 1, val: 0 },
+        IrInsn::ConstI64 { dst: 2, val: 1 },
+        IrInsn::Lt { dst: 3, a: 1, b: 0 },
+        IrInsn::Add { dst: 1, a: 1, b: 2 },
+        IrInsn::Lt { dst: 4, a: 1, b: 0 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 3,
+            terminator: IrTerm::BrCond {
+                cond: 3,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 2,
+            terminator: IrTerm::BrCond {
+                cond: 4,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 5,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 1 },
+        },
+    ];
+    let types = [
+        IrType::I32,  // r0 = bound
+        IrType::I32,  // r1 = i
+        IrType::I32,  // r2 = 1 (entry hoisted const)
+        IrType::Bool, // r3 = c0
+        IrType::Bool, // r4 = c1
+    ];
+    let ir = make_ir(&blocks, &insns, &types, 5, 1);
+    let tails = crate::fusion::plan_tails_slice(&blocks, &insns, &types, true);
+    let prog = Program::prepare(&ir, &tails).expect("valid flat program");
+
+    let body_pc = prog.starts[1] as usize;
+    assert!(matches!(
+        prog.code[body_pc],
+        BcOp::AddImmCmpJumpI64 {
+            idx: 1,
+            step: 1,
+            bound: 0,
+            ..
+        }
+    ));
+    // Single fused op for the entire body block (starts[2] == starts[1] + 1).
+    assert_eq!(prog.starts[2], prog.starts[1] + 1);
+}
+

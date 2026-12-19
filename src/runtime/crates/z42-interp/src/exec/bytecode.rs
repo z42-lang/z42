@@ -222,6 +222,16 @@ pub(crate) enum BcOp {
         yes_pc: u16,
         no_pc: u16,
     },
+    /// Fused rotated-loop step: `idx = idx + step; if cmp(idx, bound) { yes_pc } else { no_pc }`
+    /// with dead bool `dst` and `u16` PCs.
+    AddImmCmpJumpI64 {
+        op_flags: u8,
+        idx: u16,
+        step: i16,
+        bound: u16,
+        yes_pc: u16,
+        no_pc: u16,
+    },
     ConstI64 {
         dst: u16,
         val: i64,
@@ -866,6 +876,69 @@ impl Program {
                     }
                     _ => false,
                 };
+            let add_cmp_candidate = if has_cmp_tail && b_len >= 2 {
+                match *tail {
+                    Some(SuperInsn::CmpBr {
+                        a,
+                        b,
+                        dst,
+                        typed: true,
+                        ..
+                    }) if !analysis.pinned[dst as usize]
+                        && analysis.uses[dst as usize] == 1
+                        && a != b
+                        && is_int_reg(types, a)
+                        && is_int_reg(types, b)
+                        && !reg_is_u64(types, a)
+                        && !reg_is_u64(types, b) =>
+                    {
+                        match body[b_len - 2] {
+                            IrInsn::Add {
+                                dst: ad,
+                                a: aa,
+                                b: ab,
+                            } if is_int_reg(types, ad)
+                                && is_int_reg(types, aa)
+                                && is_int_reg(types, ab)
+                                && (ad == a || ad == b) =>
+                            {
+                                let step_reg = if ad == aa && ad != ab {
+                                    Some(ab)
+                                } else if ad == ab && ad != aa {
+                                    Some(aa)
+                                } else {
+                                    None
+                                };
+                                step_reg
+                                    .filter(|&sr| {
+                                        sr != a && sr != b && !reg_is_u64(types, sr)
+                                    })
+                                    .map(|sr| (ad, sr, false))
+                            }
+                            IrInsn::Sub {
+                                dst: sd,
+                                a: sa,
+                                b: sb,
+                            } if is_int_reg(types, sd)
+                                && is_int_reg(types, sa)
+                                && is_int_reg(types, sb)
+                                && sd == sa
+                                && sd != sb
+                                && (sd == a || sd == b)
+                                && sb != a
+                                && sb != b
+                                && !reg_is_u64(types, sb) =>
+                            {
+                                Some((sd, sb, true))
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
             let has_backedge_br = matches!(
                 blk.terminator,
                 IrTerm::Br { target } if (target as usize) <= b_idx
@@ -879,7 +952,9 @@ impl Program {
                         if is_int_reg(types, a) && is_int_reg(types, b)
                 );
 
-            let body_end = if has_cmp_tail || has_arith_backedge_tail {
+            let body_end = if add_cmp_candidate.is_some() {
+                b_len - 2
+            } else if has_cmp_tail || has_arith_backedge_tail {
                 b_len - 1
             } else {
                 b_len
@@ -953,7 +1028,60 @@ impl Program {
                     | (if t_blk <= b_idx { CMP_YES_BACKEDGE } else { 0 })
                     | (if f_blk <= b_idx { CMP_NO_BACKEDGE } else { 0 });
 
-                if !typed {
+                let mut fused_add_cmp = false;
+                if let Some((idx_reg, step_reg, is_sub)) = add_cmp_candidate {
+                    let step_imm = block_consts[step_reg as usize].and_then(|v| {
+                        let signed = if is_sub { v.checked_neg()? } else { v };
+                        i16::try_from(signed).ok()
+                    });
+                    if let Some(step) = step_imm {
+                        mark_absorbed!(step_reg);
+                        let (eff_op, bound) = if idx_reg == a {
+                            (op, b)
+                        } else {
+                            (flip_cmp_op(op), a)
+                        };
+                        block_consts[idx_reg as usize] = None;
+                        elidable_slot[idx_reg as usize] = None;
+                        push_op!(
+                            BcOp::AddImmCmpJumpI64 {
+                                op_flags: encode_cmp_op(eff_op) | base_flags,
+                                idx: idx_reg as u16,
+                                step,
+                                bound: bound as u16,
+                                yes_pc: t_blk as u16,
+                                no_pc: f_blk as u16,
+                            },
+                            (b_u16, (b_len - 2) as u16)
+                        );
+                        u16_pc_targets.push((t_blk, f_blk));
+                        fused_add_cmp = true;
+                    } else {
+                        let ii = b_len - 2;
+                        let insn = &body[ii];
+                        let (body_op, absorbed) = lower_body_insn(
+                            insn,
+                            types,
+                            strs,
+                            &block_consts,
+                            b_u16,
+                            ii as u16,
+                            (b_start + ii) as u32,
+                        );
+                        if let Some(abs_reg) = absorbed {
+                            mark_absorbed!(abs_reg);
+                        }
+                        if let Some(w) = insn.written_reg() {
+                            block_consts[w as usize] = None;
+                            elidable_slot[w as usize] = None;
+                        }
+                        push_op!(body_op, (b_u16, ii as u16));
+                    }
+                }
+
+                if fused_add_cmp {
+                    // Already emitted fused `AddImmCmpJumpI64`.
+                } else if !typed {
                     debug_assert!(dst_dead);
                     push_op!(
                         BcOp::CmpJumpAny {
@@ -1226,7 +1354,8 @@ impl Program {
                     *yes_pc = starts[*yes_pc as usize];
                     *no_pc = starts[*no_pc as usize];
                 }
-                BcOp::CmpSetJumpI64 { yes_pc, no_pc, .. } => {
+                BcOp::CmpSetJumpI64 { yes_pc, no_pc, .. }
+                | BcOp::AddImmCmpJumpI64 { yes_pc, no_pc, .. } => {
                     *yes_pc = starts[*yes_pc as usize] as u16;
                     *no_pc = starts[*no_pc as usize] as u16;
                 }
@@ -2143,6 +2272,40 @@ impl Program {
                         b,
                         u32::from(yes_pc),
                         u32::from(no_pc),
+                    ));
+                }
+                BcOp::AddImmCmpJumpI64 {
+                    op_flags,
+                    idx,
+                    step,
+                    bound,
+                    yes_pc,
+                    no_pc,
+                } => {
+                    if unsafe { both_i64(regs, idx, bound) } {
+                        let next = (unsafe { reg_payload(regs, idx) } as i64)
+                            .wrapping_add(i64::from(step));
+                        unsafe { write_reg_i64(regs, idx, next) };
+                        let c = eval_cmp_i64(
+                            decode_cmp_op(op_flags),
+                            next,
+                            unsafe { reg_payload(regs, bound) } as i64,
+                            (op_flags & CMP_UNSIGNED) != 0,
+                        );
+                        let (target_pc, is_back) = if c {
+                            (u32::from(yes_pc), (op_flags & CMP_YES_BACKEDGE) != 0)
+                        } else {
+                            (u32::from(no_pc), (op_flags & CMP_NO_BACKEDGE) != 0)
+                        };
+                        if is_back {
+                            on_backedge!(target_pc);
+                        }
+                        pc = unsafe { code_base.add(target_pc as usize) };
+                        continue;
+                    }
+                    let pc_idx = unsafe { pc.offset_from_unsigned(code_base) };
+                    cold_step!(self.exec_add_imm_cmp_branch_cold(
+                        &env, pc_idx, op_flags, idx, step, bound, yes_pc, no_pc,
                     ));
                 }
 
@@ -3518,6 +3681,60 @@ impl Program {
             unsafe { env.engine.services.check_safepoint(env.thread) };
         }
         target_pc
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[cold]
+    #[inline(never)]
+    unsafe fn exec_add_imm_cmp_branch_cold(
+        &self,
+        env: &ExecEnv<'_>,
+        pc_idx: usize,
+        op_flags: u8,
+        idx: u16,
+        step: i16,
+        bound: u16,
+        yes_pc: u16,
+        no_pc: u16,
+    ) -> usize {
+        let (block_u16, ii_u16) = self.locs[pc_idx];
+        let block_idx = usize::from(block_u16);
+        let ii = usize::from(ii_u16);
+        let frame = unsafe { &mut *env.frame };
+        let va = unsafe { *frame.native.regs.ptr.add(usize::from(idx)) };
+        let vb = AbiValue::from_i64(i64::from(step));
+        let res = match add_numeric(va, vb, false) {
+            Ok(v) => v,
+            Err(e) => {
+                let sr = unsafe {
+                    raise_scalar_error(
+                        env.engine,
+                        env.thread,
+                        env.module,
+                        env.plan.func,
+                        block_idx,
+                        ii,
+                        e,
+                        false,
+                    )
+                };
+                return unsafe { self.finish_non_continue(env, block_idx, pc_idx, sr) };
+            }
+        };
+        frame.set(u32::from(idx), res);
+        let vbound = unsafe { *frame.native.regs.ptr.add(usize::from(bound)) };
+        unsafe {
+            self.exec_cmp_branch_cold(
+                env,
+                pc_idx,
+                op_flags,
+                u32::MAX,
+                res,
+                vbound,
+                u32::from(yes_pc),
+                u32::from(no_pc),
+            )
+        }
     }
 
     #[cold]
