@@ -26,6 +26,7 @@ use super::{exec_function_from_receiver_regs, fast_mem, take_exception_or_fatal}
 pub(in crate::exec) use call::apply_call_outcome;
 use call::{
     exec_builtin, exec_call, exec_call_indirect, exec_obj_new, exec_vcall_slow,
+    handle_call_suspended,
 };
 
 pub(crate) enum StepResult {
@@ -214,6 +215,12 @@ pub(in crate::exec) unsafe fn exec_vcall_site(
                             if target_plan.forward_token != unresolved
                                 && vs.args.len + 1 == target_plan.param_count as usize
                             {
+                                unsafe {
+                                    (engine.services.frame.set_top_frame_pc)(
+                                        thread,
+                                        vs.linear_offset,
+                                    );
+                                }
                                 let mut out = AbiValue::NULL;
                                 let st = if vs.args.len == 0 {
                                     unsafe {
@@ -246,6 +253,20 @@ pub(in crate::exec) unsafe fn exec_vcall_site(
                                 if st == ComponentStatus::OK {
                                     frame.set(dst, out);
                                     return StepResult::Continue;
+                                }
+                                if st == ComponentStatus::SUSPENDED {
+                                    return unsafe {
+                                        handle_call_suspended(
+                                            engine,
+                                            thread,
+                                            plan.func,
+                                            ir,
+                                            frame,
+                                            block_idx,
+                                            instr_idx,
+                                            dst,
+                                        )
+                                    };
                                 }
                                 return unsafe {
                                     take_exception_or_fatal(

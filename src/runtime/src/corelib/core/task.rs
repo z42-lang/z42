@@ -161,15 +161,23 @@ pub(crate) mod typed {
 
     #[builtin(name = "__task_status")]
     pub(crate) fn task_status(ctx: &VmContext, task_id: i64) -> i64 {
-        if task_id <= 0 {
-            return 1;
-        }
         ctx.core().exec().task_runtime.task_status(task_id as u64) as i64
+    }
+
+    #[builtin(name = "__task_wait_timeout")]
+    pub(crate) fn task_wait_timeout(
+        ctx: &VmContext,
+        task: &Value,
+        timeout_ms: i64,
+    ) -> Result<Value, BuiltinError> {
+        let m = module_arc(ctx)?;
+        let rt = &ctx.core().exec().task_runtime;
+        rt.await_task_timeout(ctx, m.as_ref(), task, timeout_ms)
     }
 
     #[builtin(name = "__task_mark_observed")]
     pub(crate) fn task_mark_observed(ctx: &VmContext, task_id: i64) {
-        if task_id > 0 {
+        if task_id != 0 {
             ctx.core()
                 .exec()
                 .task_runtime

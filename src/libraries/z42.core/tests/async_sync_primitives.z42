@@ -182,7 +182,7 @@ void _runSemaphore() {
                         if (cur <= prevMax) { break; }
                         if (maxSeen.CompareExchange(prevMax, cur) == prevMax) { break; }
                     }
-                    Task.Delay(15);
+                    Task.Sleep(15);
                     completed.Increment();
                 } finally {
                     active.Decrement();
@@ -216,7 +216,7 @@ void test_semaphore_acquire_guard_serializes_across_await_and_releases_on_error(
                     if (cur <= prev) { break; }
                     if (maxInFlight.CompareExchange(prev, cur) == prev) { break; }
                 }
-                Task.Delay(5);
+                Task.Sleep(5);
                 steps.Increment();
                 inFlight.Decrement();
             });
@@ -384,7 +384,7 @@ void test_selector_send_waits_for_a_free_slot() {
     using var deadline = Task.Timeout(5000);
     using var group = Task.Scope();
     group.Spawn(() => {
-        Task.Delay(5);
+        Task.Sleep(5);
         Assert.Equal(1, ch.Recv());
     });
     Assert.Equal(arm.CaseId, selector.Wait());
@@ -483,7 +483,7 @@ void test_selector_rendezvous_wakes_for_later_plain_receiver() {
     using var deadline = Task.Timeout(5000);
     using var group = Task.Scope();
     group.Spawn(() => {
-        Task.Delay(10);
+        Task.Sleep(10);
         Assert.Equal(42, ch.Recv());
     });
     Assert.Equal(send.CaseId, sel.Wait());
@@ -502,7 +502,7 @@ void test_selector_rendezvous_can_send_to_an_external_receiver() {
     using var deadline = Task.Timeout(5000);
     using var group = Task.Scope();
     group.Spawn(() => {
-        Task.Delay(10);
+        Task.Sleep(10);
         Assert.Equal(77, ch.Recv());
     });
     Assert.Equal(send.CaseId, sel.Wait());

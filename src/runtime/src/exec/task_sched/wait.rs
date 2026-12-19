@@ -53,6 +53,13 @@ impl FirstCompletion {
         if self.before == 1 {
             return;
         }
+        if let Some(status) = super::presettled_status(id) {
+            if 1 < self.before && matches(status) {
+                self.before = 1;
+                self.winner = Some(index);
+            }
+            return;
+        }
         rt.tasks.with(id, |task| {
             let order = task.completion_order;
             if order != 0 && order < self.before && matches(task.status) {
@@ -208,6 +215,7 @@ impl TaskRuntime {
     fn deliver_wake(&self, caller: Option<&crate::exec::ThreadExecState>, wake: Wake) {
         match wake {
             Wake::Task(tid) => {
+                self.tasks.mark_queued(tid);
                 if let Some(exec) = caller {
                     if exec.is_driving_scheduler() {
                         self.schedule_local(exec, tid);
@@ -261,6 +269,7 @@ impl TaskRuntime {
         let targets: &[u64] = match &slot.kind {
             WaitKind::SingleTask { target_task_id, .. } => std::slice::from_ref(target_task_id),
             WaitKind::Group(group) => &group.targets,
+            WaitKind::SignalWait { task_targets, .. } => task_targets.as_slice(),
             _ => &[],
         };
         for &target in targets {
@@ -271,6 +280,12 @@ impl TaskRuntime {
     pub(super) fn park_task_wait(
         &self, heap: &Heap, exec: &crate::exec::ThreadExecState, slot_id: u64,
     ) -> Result<(), BuiltinError> {
+        if exec.has_no_suspend_frame() {
+            drop(self.retire_wait(heap, slot_id));
+            return Err(BuiltinError::InvalidOperation(
+                "[NoSuspend] function cannot suspend asynchronously.".into(),
+            ));
+        }
         if let Err(err) = push_park_sentinel(heap, exec, slot_id) {
             drop(self.retire_wait(heap, slot_id));
             return Err(BuiltinError::Internal(err.to_string()));
@@ -358,6 +373,61 @@ impl TaskRuntime {
         Ok(Value::Null)
     }
 
+    /// `__task_wait_timeout(task, timeout_ms)`: awaits `task` up to `timeout_ms` ms (`-1` = infinite),
+    /// throwing `TimeoutException` if `timeout_ms` expires before `task` settles without canceling `task`.
+    pub(crate) fn await_task_timeout(
+        self: &Arc<Self>,
+        ctx: &VmContext,
+        module: &Module,
+        task_val: &Value,
+        timeout_ms: i64,
+    ) -> Result<Value, BuiltinError> {
+        if timeout_ms < -1 {
+            return Err(BuiltinError::ArgumentOutOfRange(
+                "timeoutMs must be >= -1".into(),
+            ));
+        }
+        if timeout_ms == -1 {
+            return self.await_task(ctx, module, task_val);
+        }
+        crate::exec::stack_guard::ensure_running(ctx).map_err(BuiltinError::Internal)?;
+        if let Some(exc) = self.check_pre_wait_cancel_or_timeout(ctx, module) {
+            return Err(BuiltinError::Thrown(exc));
+        }
+        let (task_obj, target_id) = Self::extract_task(task_val)?;
+        if let Some((status, first_observer)) = self.tasks.observe_terminal_with_first(target_id) {
+            return Self::wait_result(Self::terminal_input(ctx, module, &task_obj, status, first_observer));
+        }
+        if timeout_ms == 0 {
+            return Err(BuiltinError::Thrown(make_timeout_exception(ctx, module)));
+        }
+
+        let slot_id = self.alloc_id_for(ctx.exec());
+        let (waiter_tid, cancel_nid, deadline_ns) = self.wait_context(ctx.exec());
+        let mut slot = WaitSlot::new(
+            waiter_tid,
+            WaitKind::SingleTask {
+                target_task_id: target_id,
+                rethrow: true,
+            },
+            cancel_nid,
+        );
+        slot.target_root = Some(ctx.heap().pin_persistent_root(*task_val));
+        self.wait_slots.insert(slot_id, slot);
+
+        let already_done = !self.tasks.subscribe(target_id, slot_id, 0);
+        if already_done {
+            self.win_wait_slot(slot_id, WAIT_READY, 0);
+        } else {
+            let op_dl = monotonic_ns().saturating_add(timeout_ms.saturating_mul(1_000_000));
+            self.schedule_slot_timer(slot_id, op_dl, WAIT_TIMEOUT, 0);
+            self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, deadline_ns);
+        }
+
+        self.park_task_wait(ctx.heap(), ctx.exec(), slot_id)?;
+        Ok(Value::Null)
+    }
+
     /// `__sync_task(task)`: synchronous bridge for `sync <task>` / `Task.BlockOn(task)`.
     pub(crate) fn sync_task(
         &self,
@@ -365,7 +435,11 @@ impl TaskRuntime {
         module: &Module,
         task_val: &Value,
     ) -> Result<Value, BuiltinError> {
+        crate::exec::stack_guard::ensure_running(ctx).map_err(BuiltinError::Internal)?;
         let (task_obj, target_id) = Self::extract_task(task_val)?;
+        if let Some((status, first_observer)) = self.tasks.observe_terminal_with_first(target_id) {
+            return Self::wait_result(Self::terminal_input(ctx, module, &task_obj, status, first_observer));
+        }
         let _target = ctx.heap().pin_all([*task_val]);
         let step = self
             .drive_until_task_done(ctx, module, target_id, &task_obj)
@@ -394,11 +468,7 @@ impl TaskRuntime {
             return Ok(WAIT_TIMEOUT as i32);
         }
         let (_obj, target_id) = Self::extract_task(task_val)?;
-        let done = self
-            .tasks
-            .with(target_id, |r| is_terminal_status(r.status))
-            .unwrap_or(true);
-        if done {
+        if is_terminal_status(self.tasks.status_of(target_id)) {
             return Ok(WAIT_READY as i32);
         }
 
@@ -485,6 +555,13 @@ impl TaskRuntime {
         let mut result = -1;
         for (index, value) in array.iter_boxed().enumerate() {
             let (_, id) = reader.read(value)?;
+            if let Some(status) = super::presettled_status(id) {
+                if 1 < best && mode.selects(status) {
+                    best = 1;
+                    result = index as i64;
+                }
+                continue;
+            }
             self.tasks.with(id, |task| {
                 let order = task.completion_order;
                 if order == 0 || order >= cutoff {
@@ -508,7 +585,7 @@ impl TaskRuntime {
         for (index, &target) in group.targets.iter().enumerate() {
             let hint = index as u32;
             if !self.tasks.subscribe(target, id, hint) {
-                let status = self.tasks.with(target, |task| task.status).unwrap_or(TASK_COMPLETED);
+                let status = self.tasks.status_of(target);
                 if self.notify_task_waiter_from(Some(ctx.exec()), id, hint, status) {
                     break;
                 }
@@ -620,6 +697,23 @@ impl TaskRuntime {
             ));
         };
 
+        let mut task_targets: super::SmallVec<[u64; 2]> = super::SmallVec::new();
+        {
+            let mut reader = super::task_object::TaskIds::default();
+            for m_val in mons_arr.borrow().iter_boxed() {
+                let Value::Object(m_obj) = m_val else {
+                    continue;
+                };
+                if !matches!(m_obj.borrow().native(), NativeData::Monitor(_)) {
+                    let (_, tid) = reader.read(Value::Object(m_obj))?;
+                    if is_terminal_status(self.tasks.status_of(tid)) {
+                        return Ok(1);
+                    }
+                    task_targets.push(tid);
+                }
+            }
+        }
+
         let slot_id = self.alloc_id_for(ctx.exec());
         let (waiter_tid, cancel_nid, ambient_dl) = self.wait_context(ctx.exec());
 
@@ -630,10 +724,24 @@ impl TaskRuntime {
         let subscription = Arc::downgrade(&waker);
         self.wait_slots.insert(
             slot_id,
-            WaitSlot::new(waiter_tid, WaitKind::SignalWait { _waker: waker }, cancel_nid),
+            WaitSlot::new(
+                waiter_tid,
+                WaitKind::SignalWait {
+                    _waker: waker,
+                    task_targets: task_targets.clone(),
+                },
+                cancel_nid,
+            ),
         );
 
         // Publish the slot before subscribing. A concurrent release may win before we park.
+        for &tid in &task_targets {
+            if !self.tasks.subscribe(tid, slot_id, 0) {
+                drop(self.retire_wait(ctx.heap(), slot_id));
+                return Ok(1);
+            }
+        }
+
         for (m_val, ep_val) in mons_arr.borrow().iter_boxed().zip(eps_arr.borrow().iter_boxed()) {
             let Value::Object(m_obj) = m_val else {
                 continue;

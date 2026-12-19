@@ -1,10 +1,10 @@
 # 并发与挂起
 
-在 z42 中，普通函数、方法和标准库 I/O 都可以直接挂起和恢复，不需要给函数加特殊标记，也不用区分同步/异步两套调用方式。需要让多段逻辑并发推进时，使用 `scope { ... }` 与 `spawn` 创建结构化并发任务。
+在 z42 中，函数和方法签名不需要任何异步修饰符（零函数签名染色）。在调用点用 `await` 等待异步操作完成并直接取得结果，需要让多段逻辑并发推进时，在调用点用 `async` 分叉 `Task` / `Task<T>` 并发任务并配合 `Task.Scope()` 进行结构化收尾。
 
-## 透明挂起的普通调用
+## 零签名染色的顺序调用
 
-把下面的代码保存为 `answer.z42`。`Main` 直接调用 `Answer`，后者调用 `Double` 并加上 2。
+把下面的代码保存为 `answer.z42`。`Main` 直接调用纯同步函数 `Answer`，后者调用 `Double` 并加上 2。
 
 ```z42
 {{#include ../../../../examples/advanced/async/answer/answer.z42}}
@@ -16,11 +16,11 @@
 {{#include ../../../../examples/advanced/async/answer/run.console}}
 ```
 
-即使被调函数内部执行 `Task.Delay`、通道读写或网络/文件 I/O 而暂停，调用方仍按普通顺序语句编写；结果就绪后自动回到原调用点继续执行。直接调用函数本身不会另起后台任务。
+纯同步函数按零开销同步快路径直接执行；当被调函数内部包含 `Task.Sleep`、通道读写或网络/文件 I/O 等可挂起操作时，编译器自动推导其可挂起属性，调用方只需在调用点写 `await` 等待结果，无需把外层函数返回类型包成 `Task<T>`。
 
 ## 让两个任务同时进行
 
-顺序写 `A(); B();` 会先等 A 完成再执行 B。要让多个调用并发推进，用 `scope { ... }` 打开**结构化任务作用域**，用 `spawn` 派生子任务并获取 `Task<T>` 句柄，再通过 `Task.WhenAll` 或 `.Result()` / `.Wait()` 收集结果。
+顺序写 `await A(); await B();` 会先等 A 完成再执行 B。要让多个调用并发推进，用 `using var _ = Task.Scope()` 打开**结构化任务作用域**，在调用点用 `async expr` 或 `async { ... }` 派生子任务并取得 `Task<T>` 句柄，再通过 `await Task.WhenAll(...)` 或 `await task` 收集结果。
 
 把下面的代码保存为 `workers.z42` 并运行。
 
@@ -34,9 +34,9 @@
 {{#include ../../../../examples/advanced/async/workers/run.console}}
 ```
 
-两次 `spawn ReportCount(...)` 将任务排入调度器并立刻返回 `Task<int>` 句柄，无需手动创建 OS 线程。两者进入后通过 `Channel<int>` 发出信号再挂起等待放行；输出第三行时，A、B 都在并发运行中。
+两次 `async ReportCount(...)` 将任务排入调度器并立刻返回 `Task<int>` 句柄，无需手动创建 OS 线程。两者进入后通过 `Channel<int>` 发出信号再挂起等待放行；输出第三行时，A、B 都在并发运行中。
 
-`Task.WhenAll(taskA, taskB)` 等待两个任务全部完成并按参数顺序返回元组结果。离开 `scope { ... }` 时，作用域自动等待全部子任务收尾；若任一子任务抛出未捕获异常，其余兄弟任务会自动取消。
+`await Task.WhenAll(taskA, taskB)` 等待两个任务全部完成并按参数顺序返回元组结果。离开 `using var _ = Task.Scope()` 作用域时，自动等待全部子任务收尾；若任一子任务抛出未捕获异常，其余兄弟任务会自动取消。
 
 ## 用通道传递数据与设置超时
 
@@ -54,7 +54,7 @@
 {{#include ../../../../examples/advanced/async/channel/run.console}}
 ```
 
-生产者任务写完数据后调用 `ch.Close()`，消费者端的 `foreach` 读尽缓冲元素后自然退出循环。`Task.Timeout(30)` 在 30 毫秒到期后中断 `Task.Delay(500)` 并抛出 `TimeoutException`，退出 `using` 作用域时自动恢复外层截止时间。
+生产者任务写完数据后调用 `ch.Close()`，消费者端的 `foreach` 读尽缓冲元素后自然退出循环。`Task.Timeout(30)` 在 30 毫秒到期后中断 `Task.Sleep(500)` 并抛出 `TimeoutException`，退出 `using` 作用域时自动恢复外层截止时间。
 
 ## 非阻塞读写文件
 
@@ -70,6 +70,6 @@
 
 提交前已收到取消请求时，操作不会开始。取消等待无法撤销已经提交的写入。
 
-结构化并发语义、作用域规则与取消机制见[并发与任务作用域](https://z42-lang.github.io/z42/reference/language/async.html)；高阶并发工具与网络 API 见 [z42.threading](https://z42-lang.github.io/z42/reference/stdlib/threading.html) 与 [z42.net](https://z42-lang.github.io/z42/reference/stdlib/net.html)。
+结构化并发语义、二级 `Task` 状态机与边界规则见[异步与结构化并发](https://z42-lang.github.io/z42/reference/language/async.html)；高阶并发工具与网络 API 见 [z42.threading](https://z42-lang.github.io/z42/reference/stdlib/threading.html) 与 [z42.net](https://z42-lang.github.io/z42/reference/stdlib/net.html)。
 
 [完整示例](https://github.com/z42-lang/z42/tree/main/examples/advanced/async)

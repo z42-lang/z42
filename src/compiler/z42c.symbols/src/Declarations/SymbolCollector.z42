@@ -400,7 +400,7 @@ public sealed class SymbolCollector {
         // 挂在 collector 而不是 IrDump.BuildPackageCus：collector 的 Diags 被两条路都合并，
         // 且 E0485 要跨 CU 计数、必须在 per-file 并行段之前。
         ModuleInitScan.CheckPackage(cus, cuCount, this.Diags);
-        PassthroughAsyncInfer.Run(table, cus, cuCount);
+        MaySuspendInfer.Run(this, table, cus, cuCount); PassthroughAsyncInfer.Run(table, cus, cuCount);
         return table;
     }
 

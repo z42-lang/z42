@@ -1,12 +1,7 @@
-// M2 结构化并发前端绑定与降级单测：
-// 覆盖 `TaskScope.Spawn` 单次异步调用直传降级与 lambda 返回类型推断、`Func<T>` vs `Action` 重载消歧、
-// `await Task.WhenAll/WhenAny` 临时任务作用域降级（含嵌套组合子与混合既有句柄）、
-// 非 `await` 消费位置与 `Settled`/`WhenEach` 直传异步调用的拒绝（E0514）、
+// 结构化并发与调用点 `async` 分叉前端绑定单测：
+// 覆盖调用点 `async expr` / `async { ... }`（显式 `using` `TaskScope`、隐式函数级 `TaskScope`、
+// 返回 `Task` 函数的 `__SpawnUnscoped`）、`TaskScope.Spawn`、`Task.WhenAll`/`WhenAny` 临时任务作用域、
 // 以及 `TaskScope` / `ScopeGuard` 的 `[MustDispose]` 强制检查。
-//
-// z42 只有文件级 `namespace X;`，故 `Std.Threading` 桩与被测 `App` 代码分两个编译单元（同包多 CU）。
-// 本单测不加载 stdlib：`Func`/`Action`/`IDisposable` 是编译器内建，元组（需 z42.core 的 ValueTuple2）
-// 与 `string.Length` 不可用——异构元组 `WhenAll<A, B>` 的降级由 z42.threading 库测与 e2e 覆盖。
 namespace Z42cSemanticsAsyncM2TaskTests;
 
 using Z42.Semantics;
@@ -16,29 +11,33 @@ class TaskStub {
     public static string Stub() {
         return "namespace Std.Threading;\n"
             + "public interface IDisposable { void Dispose(); }\n"
-            + "[MustDispose] public sealed class ScopeGuard : IDisposable { public void Dispose() {} }\n"
+            + "[MustDispose] public struct ScopeGuard : IDisposable { public void Dispose() {} }\n"
             + "public class Task {\n"
             + "    public void Cancel() {}\n"
-            + "    public static TaskScope Scope() { return null; }\n"
-            + "    public static TaskScope Supervise() { return null; }\n"
-            + "    public static ScopeGuard Timeout(long ms) { return null; }\n"
+            + "    public void Wait() {}\n"
+            + "    public static TaskScope Scope(bool supervise = false) { return null; }\n"
+            + "    public static ScopeGuard Timeout(long ms) { return new ScopeGuard(); }\n"
+            + "    public static Task __SpawnUnscoped(Std.Action body) { return null; }\n"
+            + "    public static Task<T> __SpawnUnscoped<T>(Std.Func<T> body) { return null; }\n"
             + "    public static async void WhenAll(Task a, Task b) {}\n"
             + "    public static async void WhenAll(params Task[] tasks) {}\n"
             + "    public static async T[] WhenAll<T>(params Task<T>[] tasks) { return new T[0]; }\n"
             + "    public static async void WhenAllSettled(Task a, Task b) {}\n"
-            + "    public static async T WhenAny<T>(Task<T> a, Task<T> b) { return await a; }\n"
-            + "    public static async void WhenAnySettled(Task a, Task b) {}\n"
+            + "    public static async Task<T> WhenAny<T>(Task<T> a, Task<T> b) { return a; }\n"
             + "    public static T BlockOn<T>(async Std.Func<T> entry) { return sync entry(); }\n"
             + "    public static void BlockOn(async Std.Action entry) { sync entry(); }\n"
             + "    public static T BlockOn<T>(Task<T> t) { return sync t; }\n"
             + "    public static void BlockOn(Task t) { sync t; }\n"
             + "}\n"
-            + "public sealed class Task<T> : Task { public async T ResultOr(T fallback) { return fallback; } }\n"
-            + "[MustDispose] public sealed class TaskScope {\n"
-            + "    public Task<T> Spawn<T>(async Std.Func<T> body) { return null; }\n"
-            + "    public Task Spawn(async Std.Action body) { return null; }\n"
+            + "public sealed class Task<T> : Task {\n"
+            + "    public T Result() { return default(T); }\n"
+            + "    public async T ResultOr(T fallback) { return fallback; }\n"
+            + "}\n"
+            + "[MustDispose] public sealed class TaskScope : IDisposable {\n"
+            + "    public Task<T> Spawn<T>(Std.Func<T> body) { return null; }\n"
+            + "    public Task Spawn(Std.Action body) { return null; }\n"
             + "    public void Cancel() {}\n"
-            + "    public async void Dispose() {}\n"
+            + "    public void Dispose() {}\n"
             + "}\n";
     }
 
@@ -52,7 +51,6 @@ class TaskStub {
         return SemanticDump.FirstErrorMulti(srcs, files);
     }
 
-    // 失败时把首条诊断（码 / 位置 / 消息）带进断言消息，便于定位。
     public static void NoError(string app) {
         string first = TaskStub.First(app);
         if (first != "") { Assert.Fail("unexpected " + first); }
@@ -69,17 +67,48 @@ class TaskStub {
 }
 
 [Test]
+void test_callsite_async_fork_explicit_scope_implicit_scope_and_unscoped_escape() {
+    TaskStub.NoError(
+          "int Compute(int x) { return x * 2; }\n"
+        + "void SideEffect() {}\n"
+        + "int ExplicitScope() {\n"
+        + "    using var s = Task.Scope();\n"
+        + "    Task<int> t1 = async Compute(10);\n"
+        + "    Task t2 = async SideEffect();\n"
+        + "    Task<int> t3 = async { SideEffect(); return Compute(11); };\n"
+        + "    await t2;\n"
+        + "    return await t1 + await t3;\n"
+        + "}\n"
+        + "int ImplicitFunctionScope() {\n"
+        + "    Task<int> a = async Compute(20);\n"
+        + "    Task b = async { SideEffect(); };\n"
+        + "    await b;\n"
+        + "    return await a;\n"
+        + "}\n"
+        + "Task<int> UnscopedTaskFactory(int x) {\n"
+        + "    return async Compute(x);\n"
+        + "}\n");
+
+    TaskStub.Expect("E0515",
+          "int Compute(int x) { return x * 2; }\n"
+        + "[NoSuspend] int BadInNoSuspend() {\n"
+        + "    Task<int> t = async Compute(1);\n"
+        + "    return 0;\n"
+        + "}\n");
+}
+
+[Test]
 void test_task_scope_spawn_direct_call_and_lambda_disambiguation_and_struct_unbox() {
     TaskStub.NoError(
           "public struct Point { public int X; public int Y; public Point(int x, int y) { this.X = x; this.Y = y; } }\n"
         + "async Point FetchPoint(int x, int y) { return new Point(x, y); }\n"
         + "async void Ping(int n) { }\n"
-        + "async int Run() {\n"
+        + "int Run() {\n"
         + "    using var s = Task.Scope();\n"
         + "    var tp = s.Spawn(FetchPoint(3, 4));\n"
         + "    var tv = s.Spawn(Ping(1));\n"
-        + "    var tl = s.Spawn(async () => { Point p = await FetchPoint(5, 6); return p.X + p.Y; });\n"
-        + "    var ta = s.Spawn(async () => { await Ping(2); });\n"
+        + "    var tl = s.Spawn(() => { Point p = await FetchPoint(5, 6); return p.X + p.Y; });\n"
+        + "    var ta = s.Spawn(() => { await Ping(2); });\n"
         + "    await tv;\n"
         + "    await ta;\n"
         + "    Point got = await tp;\n"
@@ -92,10 +121,11 @@ void test_awaited_whenall_and_whenany_temp_scope_lowering_including_nested_and_m
     TaskStub.NoError(
           "async int A(int x) { return x + 1; }\n"
         + "async void B(int n) { }\n"
-        + "async int Run() {\n"
-        + "    using var outer = Task.Supervise();\n"
+        + "int Run() {\n"
+        + "    using var outer = Task.Scope(true);\n"
         + "    Task<int> existing = outer.Spawn(A(10));\n"
-        + "    int n = await Task.WhenAny(existing, A(20));\n"
+        + "    Task<int> won = await Task.WhenAny(existing, A(20));\n"
+        + "    int n = await won;\n"
         + "    await Task.WhenAll(outer.Spawn(A(n)), B(n));\n"
         + "    return n;\n"
         + "}\n");
@@ -118,7 +148,7 @@ void test_temp_async_args_rejected_when_unawaited_or_passed_to_settled_combinato
 void test_type_param_only_in_params_tail_is_inferred_from_array_and_expanded_args() {
     TaskStub.NoError(
           "async int A(int x) { return x; }\n"
-        + "async int Run(Task<int>[] ts, Task<int> one, Task<int> two, Task<int> three) {\n"
+        + "int Run(Task<int>[] ts, Task<int> one, Task<int> two, Task<int> three) {\n"
         + "    int[] r = await Task.WhenAll(ts);\n"
         + "    int[] e = await Task.WhenAll(one, two, three);\n"
         + "    return r.Length + e.Length;\n"
@@ -127,11 +157,11 @@ void test_type_param_only_in_params_tail_is_inferred_from_array_and_expanded_arg
 
 [Test]
 void test_must_dispose_enforced_on_task_scope_and_scope_guard() {
-    TaskStub.ExpectAnyError("async void Bad() { var s = Task.Scope(); }\n");
+    TaskStub.ExpectAnyError("void Bad() { var s = Task.Scope(); }\n");
 
     TaskStub.ExpectAnyError(
           "async int A() { return 1; }\n"
-        + "async int Bad() { var t = Task.Scope().Spawn(A()); return await t; }\n");
+        + "int Bad() { var t = Task.Scope().Spawn(A()); return await t; }\n");
 }
 
 [Test]
@@ -140,8 +170,8 @@ void test_sync_when_all_and_when_any_accept_direct_async_calls() {
           "async int A(int x) { return x + 1; }\n"
         + "int RunSync() {\n"
         + "    int[] xs = sync Task.WhenAll(A(10), A(20), A(30));\n"
-        + "    int w = sync Task.WhenAny(A(1), A(2));\n"
-        + "    return xs[0] + xs[1] + w;\n"
+        + "    Task<int> w = sync Task.WhenAny(A(1), A(2));\n"
+        + "    return xs[0] + xs[1] + w.Result();\n"
         + "}\n");
 
     TaskStub.Expect("E0516",
@@ -149,29 +179,6 @@ void test_sync_when_all_and_when_any_accept_direct_async_calls() {
         + "async int BadInAsync() {\n"
         + "    int[] xs = sync Task.WhenAll(A(1), A(2), A(3));\n"
         + "    return xs[0];\n"
-        + "}\n");
-}
-
-[Test]
-void test_scope_block_and_spawn_expression_desugar_and_reject_outside_scope() {
-    TaskStub.NoError(
-          "int Double(int x) { return x * 2; }\n"
-        + "void SideEffect() {}\n"
-        + "async int RunScope() {\n"
-        + "    int total = 0;\n"
-        + "    scope {\n"
-        + "        Task<int> t = spawn Double(21);\n"
-        + "        spawn SideEffect();\n"
-        + "        spawn { SideEffect(); }\n"
-        + "        total = await t;\n"
-        + "    }\n"
-        + "    return total;\n"
-        + "}\n");
-
-    TaskStub.Expect("E0517",
-          "int Double(int x) { return x * 2; }\n"
-        + "void BadSpawnOutsideScope() {\n"
-        + "    var t = spawn Double(1);\n"
         + "}\n");
 }
 

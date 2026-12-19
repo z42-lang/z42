@@ -898,7 +898,11 @@ pub(crate) fn translate_function(
             cx.pending_br_cond = None;
             cx.prev_tagged_reg = cx.pending_tagged_reg.take();
             cx.next_field_obj = match next_instr {
-                Some(IrInsn::FieldGet { obj, .. } | IrInsn::FieldSet { obj, .. }) => Some(*obj),
+                Some(
+                    IrInsn::FieldGet { obj, .. }
+                    | IrInsn::FieldSet { obj, .. }
+                    | IrInsn::VCall { obj, .. },
+                ) => Some(*obj),
                 _ => None,
             };
             cx.next_is_legacy_suspend = is_legacy_suspend_follower(next_instr, aux_sites);

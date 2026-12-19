@@ -229,7 +229,7 @@ probing 路径 ${Z42_HOME}/programs/z42c 无法解析 —— 是否没有安装 
 逐条取值语义：
 
 - **`async-workers`** — M:N 异步任务 Work-Stealing 线程池的目标并发度。设为 `0` 或 `1` 时退化为单线程协作调度（不启动后台工作线程）；未设置时按当前主机可用 CPU 核心数自动决定，并在首次出现多任务并行时惰性启动工作线程。
-- **`blocking-max-threads`** — 弹性阻塞卸载池（`Task.RunBlocking`、大文件 I/O、DNS 解析与阻塞 FFI）允许同时存活的最大工作线程数，取值区间 `[1, 4096]`；空闲线程超时自动回收。
+- **`blocking-max-threads`** — 弹性阻塞卸载池（`Task.Blocking`、大文件 I/O、DNS 解析与阻塞 FFI）允许同时存活的最大工作线程数，取值区间 `[1, 4096]`；空闲线程超时自动回收。
 - **`mode`** — 默认执行模式。命令行 `--mode` 压过它，它压过 build 默认。值 `aot` 会被
   收下，但没有 `aot` feature 的 build 会警告并回落 build 默认；`--mode` 旗标本身只接受
   `interp` / `jit`。

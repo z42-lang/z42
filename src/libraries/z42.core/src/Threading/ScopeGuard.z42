@@ -4,7 +4,7 @@ namespace Std.Threading;
 ///
 /// 由 `Task.Timeout`、`Cancellation.Shield`、`Cancellation.Bind`、`TaskLocal<T>.With` 和 `ScopeGuard.IsolateLocals` 返回。
 [MustDispose]
-public sealed class ScopeGuard : IDisposable {
+public struct ScopeGuard : IDisposable {
     private int    _kind;
     private long   _a;
     private long   _b;

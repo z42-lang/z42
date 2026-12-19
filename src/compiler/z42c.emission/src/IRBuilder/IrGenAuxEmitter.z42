@@ -30,12 +30,13 @@ public sealed class IrGenAuxEmitter {
                         SymbolTable.QualOf(cu.HasNamespace ? cu.Namespace : "", ic.Name)) as Z42InterfaceType;
                     bool ifPartial = ifOwn != null && ifOwn.IsPartial;
                     bool ifMain = !ifPartial || ifOwn.PartialMainFile == g.SourceFile;
-                    if (ifPartial && ifMain && emittedPartial.ContainsKey(ic.Name)) { ifMain = false; }   // 同文件多碎片：只发一次
-                    if (ifMain && ifPartial) { emittedPartial.Put(ic.Name, "1"); }
+                    string ipkey = CuCompile.PartialKey(ic.Name, ic.TypeParams.Count);
+                    if (ifPartial && ifMain && emittedPartial.ContainsKey(ipkey)) { ifMain = false; }   // 同文件多碎片：只发一次
+                    if (ifMain && ifPartial) { emittedPartial.Put(ipkey, "1"); }
                     if (ifMain) {
                         ClassDecl idesc = ic;
-                        if (ifPartial && g.PartialMerged != null && g.PartialMerged.ContainsKey(ic.Name)) {
-                            idesc = g.PartialMerged.Get(ic.Name) as ClassDecl;
+                        if (ifPartial && g.PartialMerged != null && g.PartialMerged.ContainsKey(ipkey)) {
+                            idesc = g.PartialMerged.Get(ipkey) as ClassDecl;
                         }
                         this._out.AddClass(g._classDescB._interfaceDesc(idesc));
                     }

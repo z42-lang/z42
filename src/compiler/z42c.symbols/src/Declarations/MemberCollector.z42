@@ -44,11 +44,13 @@ public sealed class MemberCollector {
                 if (HandlerRegistry.HasDeprecated(cu.Decls[i])) {
                     msym.IsDeprecated = true; msym.DeprecationMsg = HandlerRegistry.DeprecatedMsg(cu.Decls[i]);
                 }
+                this._applyNoSuspendAttr(cu.Decls[i], m, msym, "function `" + m.Name + "`");
                 // free-function-overloads：primary/非-primary 键（复用 #414 scheme）。**本地**声明序首个同名 →
                 // primary → 裸键（= 唯一函数今天的键，存量零漂移）；后续同名兄弟 → 全签名 MangleKey（加/删重载只动
                 // 自己、不碰 primary）。tracker 只统计本地（导入函数各自带包内定好的 RegKey）。
                 string baseFqn = SymbolTable.QualOf(table.ScopeNs, m.Name);
-                string exact = DispatchKeys.ClosedFreeOverloadKey(m.Name, msym.Signature);
+                string tpSuffix = msym.TypeParamCount > 0 ? "$tp" + msym.TypeParamCount.ToString() : "";
+                string exact = DispatchKeys.ClosedFreeOverloadKey(m.Name, msym.Signature) + tpSuffix;
                 string sigFqn = SymbolTable.QualOf(table.ScopeNs, exact);
                 MethodDecl prevD = this._sc._freeFnSigSeen.Get(sigFqn) as MethodDecl;
                 string regName = m.Name;
@@ -57,6 +59,7 @@ public sealed class MemberCollector {
                     MethodSymbol previous = table.GetFuncIn(table.ScopeNs, regName);
                     if (previous != null && previous.HasDecl) {
                         if (regName != exact) { regName = exact; }
+                        else if (previous.TypeParamCount != msym.TypeParamCount) { regName = regName + "$tp" + msym.TypeParamCount.ToString(); }
                         else if (prevD == null) { prevD = previous.Decl; }
                     }
                 } else {
@@ -81,8 +84,35 @@ public sealed class MemberCollector {
                     this._sc._freeFnSigSeen.Put(sigFqn, m);
                     table.AddFunc(table.ScopeNs, m.Name, msym, true);
                 }
+            } else if (HandlerRegistry.HasNoSuspend(cu.Decls[i])) {
+                this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                    "`[NoSuspend]` can only be applied to methods or functions", d.Span);
             }
             i = i + 1;
+        }
+    }
+
+    private Decl _unwrapTypedMember(Decl raw) {
+        Decl mem = this._sc._unwrap(raw);
+        if (!(mem is MethodDecl) && HandlerRegistry.HasNoSuspend(raw)) {
+            this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                "`[NoSuspend]` can only be applied to methods or functions", mem.Span);
+        }
+        return mem;
+    }
+
+    private void _applyNoSuspendAttr(Decl raw, MethodDecl md, MethodSymbol msym, string label) {
+        if (!HandlerRegistry.HasNoSuspend(raw)) { return; }
+        if (md.IsCtor) {
+            this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                "`[NoSuspend]` cannot be applied to constructors (constructors are implicitly non-suspending)", md.Span);
+            return;
+        }
+        md.IsNoSuspend = true;
+        if (msym != null && msym.Signature != null) { msym.Signature.IsNoSuspend = true; }
+        if (Mod.Has(md.ModFlags, Mod.Async)) {
+            this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                "`[NoSuspend]` " + label + " cannot be `async`", md.Span);
         }
     }
 
@@ -100,7 +130,7 @@ public sealed class MemberCollector {
         int tpc = c.TypeParams.Count + 1;
         int j = 0;
         while (j < c.MemberCount) {
-            Decl mem = this._sc._unwrap(c.Members[j]);
+            Decl mem = this._unwrapTypedMember(c.Members[j]);
             if (mem is AssocTypeDecl) {
                 // add-associated-types PR-3：接口里的 `type Item;` —— 声明一个由**实现方**决定的类型。
                 // 接口侧只登记名字；带绑定（`type Item = int;`）写在接口里是没意义的，报诊断。
@@ -115,6 +145,7 @@ public sealed class MemberCollector {
             } else if (mem is MethodDecl) {
                 MethodDecl md = mem as MethodDecl;
                 MethodSymbol ims = this._sc._methodSymbol(table, md, c.Name, tp, tpc);
+                this._applyNoSuspendAttr(c.Members[j], md, ims, "interface method `" + c.Name + "." + md.Name + "`");
                 MethodSymbol prevIms = it.Methods.Get(md.Name) as MethodSymbol;
                 if (prevIms != null && prevIms.Signature != null && ims.Signature != null
                     && DispatchKeys.MethodKey(md.Name, prevIms.Signature) == DispatchKeys.MethodKey(md.Name, ims.Signature)
@@ -286,7 +317,7 @@ public sealed class MemberCollector {
         StrMap emittedInst = new StrMap();   ct.Methods.EnsureCapacity(c.MemberCount);   // perf-strmap：成员表一次到位（挂此行以零净增——基线不许超限函数增长）
         int j = 0;
         while (j < c.MemberCount) {
-            Decl mem = this._sc._unwrap(c.Members[j]);
+            Decl mem = this._unwrapTypedMember(c.Members[j]);
             if (mem is AssocTypeDecl) {
                 // add-associated-types PR-3：实现类里的 `type Item = int;` —— 给出绑定。
                 // 类里写不带绑定的 `type Item;` 是没意义的（类不能把它再往下延），报诊断。
@@ -443,6 +474,7 @@ public sealed class MemberCollector {
                 bool mst = Mod.Has(md.ModFlags, Mod.Static);
                 MethodSymbol msym = this._sc._methodSymbol(table, md, c.Name, tp, tpc);
                 if (HandlerRegistry.HasDeprecated(c.Members[j])) { msym.IsDeprecated = true; msym.DeprecationMsg = HandlerRegistry.DeprecatedMsg(c.Members[j]); }   // add-deprecated-directive：本地方法级
+                this._applyNoSuspendAttr(c.Members[j], md, msym, "method `" + c.Name + "." + md.Name + "`");
                 // stabilize-dispatch-keys（方案A，静态-only）：
                 // - 常规静态方法：恒全签名 mangle → 键是方法自身签名的纯函数，加/删重载不再 re-mangle 现有静态键
                 //   （根治 params-for-Join 的 bootstrap 破坏）。静态无 vtable 派发、编译期决议、emit 用 RegKey → 安全。
@@ -483,7 +515,7 @@ public sealed class MemberCollector {
                         if (protocol == 1) {
                             regName = DispatchKeys.MethodKey(md.Name, msym.Signature);
                         } else if (protocol == 0 && emittedInst.ContainsKey(md.Name)) {
-                            regName = DispatchKeys.MethodKey(md.Name, msym.Signature);
+                            regName = MemberCollector._instSecondaryKey(ct, msym);
                         } else {
                             emittedInst.Put(md.Name, "1");
                         }
@@ -549,14 +581,30 @@ public sealed class MemberCollector {
         if (SymbolCollector._isConvOp(method.Name) || !owner.Methods.ContainsKey(legacy)) { return legacy; }
         MethodSymbol previous = owner.Methods.Get(legacy) as MethodSymbol;
         if (previous == null || !previous.IsStatic || previous.Signature == null) { return legacy; }
-        string exact = DispatchKeys.ClosedOverloadKey(method.Name, method.Signature);
-        return exact == DispatchKeys.ClosedOverloadKey(method.Name, previous.Signature) ? legacy : exact;
+        string exact = MemberCollector._closedStaticKey(method);
+        if (exact == MemberCollector._closedStaticKey(previous)) { return legacy; }
+        return exact == legacy ? exact + "$tp" + method.TypeParamCount.ToString() : exact;
+    }
+
+    private static string _closedStaticKey(MethodSymbol method) {
+        string baseKey = DispatchKeys.ClosedOverloadKey(method.Name, method.Signature);
+        return method.TypeParamCount > 0 ? baseKey + "$tp" + method.TypeParamCount.ToString() : baseKey;
+    }
+
+    private static string _instSecondaryKey(Z42ClassType owner, MethodSymbol method) {
+        string key = DispatchKeys.MethodKey(method.Name, method.Signature);
+        MethodSymbol prev = owner.Methods.Get(key) as MethodSymbol;
+        if (prev != null && !prev.IsStatic && prev.TypeParamCount != method.TypeParamCount) {
+            return key + "$tp" + method.TypeParamCount.ToString();
+        }
+        return key;
     }
 
     // partial method 配对用 canonical 签名键（独立于重载 mangle）：Cls#Name(pTypeDump,…)。
     // 声明与实现签名一致 → 键相同 → 配对；不一致 → impl 键在 decls 查不到 → 报 E0434。
     private string _partialSigKey(string cls, MethodDecl md) {
-        string s = cls + "#" + md.Name + "(";
+        string tp = md.TypeParams.Count > 0 ? "`" + md.TypeParams.Count.ToString() : "";
+        string s = cls + "#" + md.Name + tp + "(";
         int i = 0;
         while (i < md.ParamCount) {
             if (i > 0) { s = s + ","; }
@@ -571,6 +619,7 @@ public sealed class MemberCollector {
     // 避免 AST 类型 Dump 与解析类型名不对齐）。
     private bool _sameSignature(MethodSymbol a, MethodSymbol b) {
         if (a == null || b == null) { return false; }
+        if (a.TypeParamCount != b.TypeParamCount) { return false; }
         if (a.Signature.ParamCount != b.Signature.ParamCount) { return false; }
         int i = 0;
         while (i < a.Signature.ParamCount) {

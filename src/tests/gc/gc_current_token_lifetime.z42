@@ -14,7 +14,7 @@ void SaveCurrent(CancellationToken[] saved, bool keepFirst) {
 }
 
 int CancelAfterChildExit(CancellationToken[] saved, bool keepFirst) {
-    using var parent = Task.Supervise();
+    using var parent = Task.Scope(true);
     var child = parent.Spawn(() => {
         SaveCurrent(saved, keepFirst);
         return 1;
@@ -24,7 +24,7 @@ int CancelAfterChildExit(CancellationToken[] saved, bool keepFirst) {
     GC.ForceCollect();
     GC.ForceCollect();
     Assert.False(saved[0].IsCanceled);
-    Task.Delay(1);
+    Task.Sleep(1);
     parent.Cancel();
     Assert.True(saved[0].IsCanceled);
     return result;

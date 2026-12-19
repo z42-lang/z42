@@ -95,7 +95,7 @@ fn scope_harvest_preserves_order_and_releases_faults_once() {
 
 #[test]
 fn open_scope_reclaims_completed_and_canceled_task_records_immediately() {
-    use super::super::types::{TaskEntry, TaskRecord, TASK_CANCELED, TASK_COMPLETED, TASK_RUNNING};
+    use super::super::types::{TaskEntry, TaskRecord, TASK_CANCELED, TASK_COMPLETED, TASK_EXECUTING};
     use smallvec::SmallVec;
 
     let ctx = crate::vm::VmContext::new();
@@ -113,7 +113,7 @@ fn open_scope_reclaims_completed_and_canceled_task_records_immediately() {
                 cancel_node_id: 0,
                 active_cancel_node_id: 0,
                 deadline_ns: 0,
-                status: TASK_RUNNING,
+                status: TASK_EXECUTING,
                 completion_order: 0,
                 detached: false,
                 exception_observed: false,
@@ -150,7 +150,7 @@ fn open_scope_reclaims_completed_and_canceled_task_records_immediately() {
             cancel_node_id: 0,
             active_cancel_node_id: 0,
             deadline_ns: 0,
-            status: TASK_RUNNING,
+            status: TASK_EXECUTING,
             completion_order: 0,
             detached: false,
             exception_observed: false,

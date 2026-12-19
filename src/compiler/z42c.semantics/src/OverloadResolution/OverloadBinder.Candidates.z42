@@ -249,7 +249,8 @@ public sealed partial class OverloadBinder {
     // 供 `_collectOverloads` 按签名跨基链去重（派生隐藏基类同签名方法）。params 尾位以 `...` 标记纳入键，
     // 使 `f(int)` 与 `f(params int[])` 键相异、互不隐藏。
     private static string _overloadSigKey(MethodSymbol ms) {
-        string k = ms.Name + "#";
+        string tp = ms.TypeParamCount > 0 ? "`" + ms.TypeParamCount.ToString() : "";
+        string k = ms.Name + tp + "#";
         Z42FuncType s = ms.Signature;
         if (s == null || s.ParamTypes == null) { return k; }
         int i = 0;

@@ -1,13 +1,29 @@
 namespace Std.Threading;
 
-/// 异步任务的生命周期状态。
-public enum TaskStatus {
-    /// 任务已入队或正在执行中。
+/// 异步任务的顶层三态生命周期分类。
+public enum TaskState {
+    /// 任务句柄已创建，尚未激活入队。
+    Created,
+    /// 任务处于活动运行期（含排队就绪、正在执行或挂起等待）。
     Running,
-    /// 任务已正常完成。
+    /// 任务已进入终态（成功、取消或异常失败）。
+    Completed
+}
+
+/// 异步任务的细粒度七态生命周期状态（对标两级任务状态机）。
+public enum TaskStatus {
+    /// 任务句柄已创建，尚未进入调度器（对应 `TaskState.Created`）。
+    Created,
+    /// 任务处于就绪队列中等待调度执行（对应 `TaskState.Running`）。
+    Queued,
+    /// 任务当前正在载体线程上执行代码（对应 `TaskState.Running`）。
+    Executing,
+    /// 任务在等待点挂起，不占用载体线程（对应 `TaskState.Running`）。
+    Suspended,
+    /// 任务已正常执行完成（对应 `TaskState.Completed`）。
     Succeeded,
-    /// 任务因未捕获的非取消异常而失败。
-    Faulted,
-    /// 任务因协作式取消而终止。
-    Canceled
+    /// 任务因协作式取消而终止（对应 `TaskState.Completed`）。
+    Canceled,
+    /// 任务因未捕获的非取消异常而失败（对应 `TaskState.Completed`）。
+    Faulted
 }

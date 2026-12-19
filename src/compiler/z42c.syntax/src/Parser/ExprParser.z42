@@ -424,6 +424,7 @@ public sealed partial class ExprParser {
         // 位置消歧（D1）：语句位 `{` 在 Parser.ParseStatement 已路由到 block，只有表达式位到此。
         if (k == TokenKind.LBracket) { return this._parseArrayLit(t); }
         if (k == TokenKind.LBrace)   { return this._parseBraceLit(t); }
+        if (k == TokenKind.Async) { return this._parseAsyncPrefix(t); }
         if (k == TokenKind.Await || k == TokenKind.Minus || k == TokenKind.Bang || k == TokenKind.Tilde || k == TokenKind.Plus) {
             this._p._advance();
             Expr operand = this._parseExpr(ParseTable.UnaryBp());

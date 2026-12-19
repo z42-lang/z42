@@ -369,6 +369,8 @@ public static partial class ImportedSymbolLoader {
                 sig.ParamsFrom = me.ParamsFrom;
                 ImportedSymbolLoader._fillParamMeta(sig, me.Params, me.ParamCount, me.RefInfoKnown, me.RetIsNullable);   // PR6：跨包默认值/ caller
                 ImportedSymbolLoader._fillAsyncMeta(sig, me.Params, me.ParamCount, me.IsAsync, me.IsPassthroughAsync, me.RetIsAsyncDelegate);
+                sig.IsInferredAsync = me.IsInferredAsync;
+                sig.IsNoSuspend = me.IsNoSuspend;
                 if (open) { sig = ImplTargets.NormalizeSignature(sig, classParams, ct); }
                 var sym = new MethodSymbol(me.Name, me.Visibility, sig, me.IsStatic, ct.Name(), false, null);
                 sym.IsSealed = me.IsSealed;   // impl-sealed-semantics-devirt：跨包方法级 sealed（override 强制）
@@ -532,6 +534,8 @@ private static string _fqTrimTypeArgs(string fq) {
                 sig.ParamsFrom = m.ParamsFrom;
                 ImportedSymbolLoader._fillParamMeta(sig, m.Params, m.ParamCount, m.RefInfoKnown, m.RetIsNullable);   // PR6：跨包默认值/ caller（静态+实例主路径）
                 ImportedSymbolLoader._fillAsyncMeta(sig, m.Params, m.ParamCount, m.IsAsync, m.IsPassthroughAsync, m.RetIsAsyncDelegate);
+                sig.IsInferredAsync = m.IsInferredAsync;
+                sig.IsNoSuspend = m.IsNoSuspend;
                 int srcDol = ImportedSymbolLoader._dollarAt(m.Name);
                 string srcName = (srcDol >= 0) ? m.Name.Substring(0, srcDol) : m.Name;
                 var sym = new MethodSymbol(srcName, m.Visibility, sig, m.IsStatic, ct.Name(), false, null);

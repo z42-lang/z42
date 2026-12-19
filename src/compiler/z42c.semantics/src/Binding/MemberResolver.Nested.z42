@@ -104,7 +104,7 @@ public sealed partial class MemberResolver {
                                             Expr[] rawArgs, TypeEnv env, Span sp, CallExpr call) {
         var target = mem.Target as IdentExpr;
         Z42InstantiatedType instance = null;
-        if (target != null && target.TypeArgCount > 0 && env.Symbols.HasUnions()) {
+        if (target != null && target.TypeArgCount > 0) {
             instance = env.ResolveType(new NamedType(target.Name, target.TypeArgs, target.TypeArgCount, target.Span))
                 as Z42InstantiatedType;
             if (instance != null) { ct = instance.Def; }
@@ -124,9 +124,10 @@ public sealed partial class MemberResolver {
             this._tc._access.CheckDeprecatedM(ms, mem.Name, sp);   // add-deprecated-directive
             var adapted = MemberResolver.ProjectUnionHostSignature(ms, instance);
             BoundExpr[] fa = this._tc._overload._withDefaults(adapted, args, rawArgs, argCount, env, sp, true);
-            BoundCall bc = BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, ct.Name(), ms.CallKey(), fa, fa.Length, adapted.Signature.Ret, sp), ms.Signature), ct);
+            string ownerKey = instance != null ? ct.IrName() : ct.Name();
+            BoundCall bc = BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, ownerKey, ms.CallKey(), fa, fa.Length, adapted.Signature.Ret, sp), ms.Signature), ct);
             bc.StaticOwnerInstance = instance;
-            if (instance != null && !ct.IsImported && (ms.TypeParamCount == 0 || adapted != ms)) {
+            if (instance != null && (ms.TypeParamCount == 0 || adapted != ms)) {
                 Z42FuncType signature = MemberResolver._substGenericSig(ms.Signature, instance);
                 this._tc._overload.CheckSubstitutedArgs(fa, rawArgs, argCount, ms.Signature, signature, env, adapted != ms);
                 if (ms.Signature.Ret is Z42GenericParamType) {
@@ -136,8 +137,8 @@ public sealed partial class MemberResolver {
                         bc.Retype(new Z42UnknownType());
                         return new BoundConvert(bc, unbox, sp);
                     }
-                    bc.Retype(signature.Ret);
                 }
+                bc.Retype(signature.Ret);
             }
             return this._applyMethodTypeArgs(bc, call, ms, env, adapted != ms ? instance : null);
         }

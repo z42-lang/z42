@@ -60,7 +60,7 @@ public class FileStream : Stream {
         if (count == 0) { return 0; }
         Cancellation.ThrowIfRequested();
         long slot = this._slotId;
-        return Task.RunBlocking(() => { return FileStreamNative._FileRead(slot, buffer, offset, count); });
+        return Task.Blocking(() => { return FileStreamNative._FileRead(slot, buffer, offset, count); });
     }
 
     // ── 写 ─────────────────────────────────────────────────────
@@ -79,7 +79,7 @@ public class FileStream : Stream {
         if (count == 0) { return; }
         Cancellation.ThrowIfRequested();
         long slot = this._slotId;
-        Task.RunBlocking(() => { FileStreamNative._FileWrite(slot, buffer, offset, count); });
+        Task.Blocking(() => { FileStreamNative._FileWrite(slot, buffer, offset, count); });
     }
 
     // ── 定位 / 长度 / 位置 ─────────────────────────────────────
@@ -136,7 +136,7 @@ public class FileStream : Stream {
         if (this._closed) { return; }
         Cancellation.ThrowIfRequested();
         long slot = this._slotId;
-        Task.RunBlocking(() => { FileStreamNative._FileFlush(slot); });
+        Task.Blocking(() => { FileStreamNative._FileFlush(slot); });
     }
 
     /// 幂等关闭；关闭后 Read / Write / Length / Position / Seek 抛 InvalidOperationException。

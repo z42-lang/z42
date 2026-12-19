@@ -1,0 +1,85 @@
+namespace Std.Threading;
+
+/// 无回调后台任务的单消费者无漂移周期节拍器（对标 .NET `PeriodicTimer`）。
+///
+/// 适合 `while (await timer.WaitForNextTick())` 循环：无重叠回调，耗时超过周期时自动合并积压节拍，
+/// 调用 `Dispose()` 会立即唤醒挂起中的 `WaitForNextTick()` 并令其安全返回 `false`。
+public sealed class PeriodicTimer : IDisposable {
+    private static readonly long _maxChunkMs = 86400000L;
+
+    private readonly long _periodMs;
+    private readonly long _periodNs;
+    private readonly CancellationSource _disposeCts;
+    private readonly AtomicBool _disposed;
+    private readonly AtomicBool _waiting;
+    private long _nextTickNs;
+
+    /// 创建指定周期（毫秒）的异步节拍器。
+    /// @throws ArgumentOutOfRangeException `periodMs <= 0` 时。
+    public PeriodicTimer(long periodMs) {
+        if (periodMs <= 0) {
+            throw new ArgumentOutOfRangeException("periodMs");
+        }
+        this._periodMs   = periodMs;
+        this._periodNs   = periodMs * 1000000L;
+        this._disposeCts = new CancellationSource();
+        this._disposed   = new AtomicBool(false);
+        this._waiting    = new AtomicBool(false);
+        this._nextTickNs = Clock.MonoNanos() + this._periodNs;
+    }
+
+    /// 节拍周期长度（毫秒）。
+    public long PeriodMs => this._periodMs;
+
+    /// 等待下一个节拍到来并返回 `true`；若节拍器已被 `Dispose()` 则返回 `false`。
+    /// @throws InvalidOperationException 存在多个并发消费者同时等待同一实例时。
+    /// @throws OperationCanceledException 调用方任务自身收到取消信号时。
+    public bool WaitForNextTick() {
+        Cancellation.ThrowIfRequested();
+        if (this._disposed.Load()) {
+            return false;
+        }
+        if (this._waiting.Exchange(true)) {
+            throw new InvalidOperationException("PeriodicTimer only supports a single concurrent consumer.");
+        }
+        try {
+            if (this._disposed.Load()) {
+                return false;
+            }
+            while (true) {
+                long now = Clock.MonoNanos();
+                long target = this._nextTickNs;
+                if (now >= target) {
+                    long missed = (now - target) / this._periodNs + 1L;
+                    this._nextTickNs = target + missed * this._periodNs;
+                    return !this._disposed.Load();
+                }
+                long waitMs = (target - now + 999999L) / 1000000L;
+                if (waitMs > PeriodicTimer._maxChunkMs) {
+                    waitMs = PeriodicTimer._maxChunkMs;
+                }
+                try {
+                    using var _ = Cancellation.Bind(this._disposeCts.Token);
+                    Task.Sleep(waitMs);
+                } catch (OperationCanceledException e) {
+                    if (this._disposed.Load() && !Cancellation.IsRequested) {
+                        return false;
+                    }
+                    throw e;
+                }
+                if (this._disposed.Load()) {
+                    return false;
+                }
+            }
+        } finally {
+            this._waiting.Store(false);
+        }
+    }
+
+    /// 幂等停止节拍器；若当前有挂起的 `WaitForNextTick()`，立即将其唤醒并返回 `false`。
+    public void Dispose() {
+        if (!this._disposed.Exchange(true)) {
+            this._disposeCts.Cancel();
+        }
+    }
+}

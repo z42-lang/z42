@@ -8,7 +8,7 @@ using Std.IO;
 using Std.Threading;
 
 void Child(int mode, Task<int> cancelGate) {
-    if (mode == 2) { Task.Delay(1L); }
+    if (mode == 2) { Task.Sleep(1L); }
     else if (mode == 1) {
         cancelGate.Wait();
     }
@@ -42,7 +42,7 @@ void Measure(int width, int mode, string name) {
         long start = Clock.MonoNanos();
         long joined = 0L;
         {
-            using var scope = Task.Supervise();
+            using var scope = Task.Scope(true);
             Task[] tasks = new Task[width];
             for (int i = 0; i < width; i++) {
                 tasks[i] = scope.Spawn(() => { Child(mode, gate.Task); });

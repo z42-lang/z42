@@ -464,6 +464,12 @@ pub(crate) mod typed {
         ctx.exec().can_suspend_as_task()
     }
 
+    /// Parking a non-suspendable task also parks its scheduler worker.
+    #[builtin(name = "__monitor_is_pinned_task")]
+    pub(crate) fn monitor_is_pinned_task(ctx: &VmContext) -> bool {
+        ctx.exec().current_task_id() != 0 && !ctx.exec().can_suspend_as_task()
+    }
+
     /// Acquire immediately if uncontended (`true`), or spin/park if non-suspendable (`true`),
     /// returning `false` only when contended inside a suspendable async task.
     #[builtin(name = "__monitor_try_enter_or_park")]

@@ -56,6 +56,7 @@ public sealed class ExportedMethodZ {
         this.TypeParamCount = 0; this.TypeParams = new string[0];
         this.RefInfoKnown = false; this.RetIsNullable = false;
         this.IsAsync = false; this.IsPassthroughAsync = false; this.RetIsAsyncDelegate = false;
+        this.IsNoSuspend = false; this.IsInferredAsync = false;
     }
     public bool RefInfoKnown;   // record-ref-in-signature：本方法的 ref 信息是否写全了
                                 // （`$RefSig` 完备性标记）。假 = 旧包，**不知道**，非「全非 ref」。
@@ -66,6 +67,8 @@ public sealed class ExportedMethodZ {
     public bool IsAsync;
     public bool IsPassthroughAsync;
     public bool RetIsAsyncDelegate;
+    public bool IsNoSuspend;
+    public bool IsInferredAsync;
 }
 
 public sealed class ExportedFieldZ {
@@ -265,6 +268,7 @@ public sealed class ExportedFuncZ {
         this.RefInfoKnown = false; this.RetIsNullable = false;
         this.IsDeprecated = false; this.DeprecationMsg = "";
         this.IsAsync = false; this.IsPassthroughAsync = false; this.RetIsAsyncDelegate = false;
+        this.IsNoSuspend = false; this.IsInferredAsync = false;
     }
     public bool RefInfoKnown;   // record-ref-in-signature：本方法的 ref 信息是否写全了
                                 // （`$RefSig` 完备性标记）。假 = 旧包，**不知道**，非「全非 ref」。
@@ -274,6 +278,8 @@ public sealed class ExportedFuncZ {
     public bool IsAsync;
     public bool IsPassthroughAsync;
     public bool RetIsAsyncDelegate;
+    public bool IsNoSuspend;
+    public bool IsInferredAsync;
 }
 
 public sealed class ExportedDelegateZ {

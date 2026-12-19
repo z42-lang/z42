@@ -609,3 +609,98 @@ fn generic_constructor_throws_the_current_instantiation_in_both_tiers() {
         }
     }
 }
+
+#[cfg(feature = "interp")]
+#[test]
+fn vcall_ic_forward_to_suspending_builtin_preserves_caller_continuation_frame() {
+    use crate::zpkg::ir::{BuiltinInsn, CallInsn, VCallInsn};
+    let mut wait_def = crate::zpkg::ir::Function {
+        name: "T.TaskLike.Wait".into(),
+        param_count: 1,
+        ret_type: "void".into(),
+        exec_mode: ExecMode::Jit,
+        blocks: vec![block(
+            "entry",
+            vec![Instruction::Builtin(Box::new(BuiltinInsn {
+                dst: 1,
+                name: "__async_yield".into(),
+                args: Box::default(),
+            }))],
+            Terminator::Ret { reg: None },
+        )],
+        is_static: false,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 1,
+        params_from: 0xFF,
+        max_reg: 2,
+        cold: None,
+        reg_types: Box::new([IrType::Unknown, IrType::Unknown]),
+        block_index: Default::default(),
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    };
+    wait_def.prepare();
+
+    let middle = func(
+        "T.Middle",
+        2,
+        &[IrType::Unknown, IrType::I64, IrType::Unknown],
+        vec![block(
+            "entry",
+            vec![Instruction::VCall(Box::new(VCallInsn {
+                dst: 2,
+                obj: 0,
+                method: "Wait".into(),
+                args: Box::default(),
+                method_type_args: Box::default(),
+            }))],
+            ret(1),
+        )],
+    );
+    let outer = func(
+        "T.Outer",
+        2,
+        &[IrType::Unknown, IrType::I64, IrType::Unknown, IrType::Unknown],
+        vec![block(
+            "entry",
+            vec![
+                Instruction::Call(Box::new(CallInsn {
+                    dst: 2,
+                    func: "T.Middle".into(),
+                    args: Box::new([0, 1]),
+                    method_type_args: Box::default(),
+                })),
+                Instruction::Builtin(Box::new(BuiltinInsn {
+                    dst: 3,
+                    name: "__async_suspend".into(),
+                    args: Box::new([2]),
+                })),
+            ],
+            ret(3),
+        )],
+    );
+    let mut desc = class("T.TaskLike", 1, &[], false);
+    let td = Arc::get_mut(&mut desc).unwrap();
+    td.vtable.push(("Wait".into(), "T.TaskLike.Wait".into()));
+    td.vtable_index.insert("Wait".into(), 0);
+
+    let vm = VmContext::with_module(module(
+        vec![Function::new(wait_def), middle, outer],
+        vec![desc],
+    ));
+    let m = vm.module().unwrap();
+    let recv = vm.heap().alloc_object(Arc::clone(&m.type_registry["T.TaskLike"]), Vec::new(), NativeData::None);
+    let _pin = vm.heap().pin_all([recv]);
+
+    for expected in [10i64, 20i64, 30i64] {
+        let out = invoke_baseline(&vm, m, &m.functions[2], &[recv, Value::I64(expected)]).unwrap();
+        assert!(matches!(out, ExecOutcome::Suspended), "iter {expected}: got {out:?}");
+        let done = crate::exec::async_cont::block_on_continuation(&vm, m).unwrap();
+        assert!(
+            matches!(done, ExecOutcome::Returned(Some(Value::I64(v))) if v == expected),
+            "iter {expected}: expected {expected}, got {done:?}"
+        );
+    }
+}
+

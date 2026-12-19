@@ -43,7 +43,7 @@ public class ProcessStdinStream : Stream {
             Array.CopyRange(buffer, offset, chunk, 0, count);
         }
         ProcessHandle h = this._handle;
-        Task.RunBlocking(() => { h.WriteStdin(chunk); });
+        Task.Blocking(() => { h.WriteStdin(chunk); });
     }
 
     // ── Flush / Close ─────────────────────────────────────────

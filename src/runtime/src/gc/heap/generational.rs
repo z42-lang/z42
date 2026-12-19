@@ -201,11 +201,12 @@ grey {grey_n} (skipped old {grey_old})"));
                 if !Self::mark_if_unmarked(&v, MarkKind::Minor) { continue; }
                 marked += 1;
             } else {
-                // During this pause seed_from_remembered already visited every
-                // retained old array and enqueued its young children. Pinned
-                // and external roots can name that same (possibly large) array.
-                // Never skip young owners: they were queued, not traced.
-                if remembered != 0 && matches!(v, Value::Array(a) if a.var_ref().is_remembered()) {
+                // Every old array holding a young reference is in the remembered set
+                // (or tracked by `array_cards`), so `seed_from_remembered` already
+                // queued all of its young children. Skipping old arrays here prevents
+                // pinned/external roots from rescanning entire megabyte old arrays on
+                // every minor GC (whether remembered or clean).
+                if matches!(v, Value::Array(_)) {
                     continue;
                 }
                 old_traced += 1;

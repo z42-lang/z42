@@ -104,7 +104,7 @@ void test_http_server_async_serve_semaphore_and_keepalive_pool() {
                 prevMax = maxObserved.Load();
             }
             try {
-                Task.Delay(15);
+                Task.Sleep(15);
                 ctx.SendText(200, "ok:" + ctx.Request.Url);
             } finally {
                 active.Decrement();

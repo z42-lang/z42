@@ -260,6 +260,8 @@ public static partial class ImportedSymbolLoader {
                 sig.ParamsFrom = fz.ParamsFrom;
                 ImportedSymbolLoader._fillParamMeta(sig, fz.Params, fz.ParamCount, fz.RefInfoKnown, fz.RetIsNullable);
                 ImportedSymbolLoader._fillAsyncMeta(sig, fz.Params, fz.ParamCount, fz.IsAsync, fz.IsPassthroughAsync, fz.RetIsAsyncDelegate);
+                sig.IsInferredAsync = fz.IsInferredAsync;
+                sig.IsNoSuspend = fz.IsNoSuspend;
                 MethodSymbol fsym = new MethodSymbol(fzBase, "public", sig, false, "", false, null);
                 fsym.RequiredUnionTypes = fz.UnionTypes;
                 fsym.RegKey = fz.Name;
@@ -355,6 +357,7 @@ public static partial class ImportedSymbolLoader {
                         Z42FuncType msig = new Z42FuncType(mps, mz.ParamCount, ImportedSymbolLoader._resolve(r, mz.ReturnType, itps, itpc));
                         ImportedSymbolLoader._fillParamMeta(msig, mz.Params, mz.ParamCount, mz.RefInfoKnown, mz.RetIsNullable);   // PR6
                         ImportedSymbolLoader._fillAsyncMeta(msig, mz.Params, mz.ParamCount, mz.IsAsync, mz.IsPassthroughAsync, mz.RetIsAsyncDelegate);
+                        msig.IsNoSuspend = mz.IsNoSuspend;
                         // add-interface-satisfaction-check：`isStatic` 此前硬编码 `false`，
                         // 而 `mz.IsStatic` 明明就在手上 ⇒ 跨包看 `INumber.op_Add` 这类
                         // **static abstract** 接口成员会被当成实例方法。与 #523 修的四条

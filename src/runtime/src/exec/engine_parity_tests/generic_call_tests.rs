@@ -1094,3 +1094,131 @@ fn virtual_scalar_leaf_inline_pic_covers_const_ops_and_overflows() {
     }
     assert_eq!(dispatch_vcall_slow_hits(), warm_unary);
 }
+
+#[test]
+fn virtual_scalar_leaf_pic_forwards_ref_array_receiver_and_handles_null_slot() {
+    use crate::exec::services::dispatch_vcall_slow_hits;
+    use crate::object::tokens::{alloc_type_id_block, TypeId};
+    use crate::object::{NativeData, TypeDesc};
+    use crate::zpkg::ir::reg_type::IrType;
+
+    // Driver: `r2 = arr[idx]; r3 = r2.Step(r3)` (tests adjacent ArrayGet(Ref) -> VCall
+    // receiver forwarding into the 2+2 branchless VCall leaf PIC across slots 0..3 and Null).
+    let make_unary_fn = |name: &str, val: i64, op: Instruction| {
+        let mut f = func(
+            name,
+            2,
+            false,
+            vec![Instruction::ConstI64 { dst: 2, val }, op],
+            Some(3),
+        );
+        f.reg_types = Box::from([IrType::Ref, IrType::I64, IrType::I64, IrType::I64]);
+        f
+    };
+    let mut driver = func(
+        "DispatchFromArray",
+        3,
+        true,
+        vec![
+            Instruction::ArrayGet {
+                dst: 3,
+                arr: 0,
+                idx: 1,
+            },
+            Instruction::VCall(Box::new(VCallInsn {
+                dst: 4,
+                obj: 3,
+                method: "Step".into(),
+                args: Box::new([2]),
+                method_type_args: Box::default(),
+            })),
+        ],
+        Some(4),
+    );
+    driver.reg_types = Box::from([
+        IrType::Ref,
+        IrType::I32,
+        IrType::I64,
+        IrType::Ref,
+        IrType::I64,
+    ]);
+
+    let module = module_of(vec![
+        make_unary_fn("S0.Step", 1, Instruction::Add { dst: 3, a: 1, b: 2 }),
+        make_unary_fn("S1.Step", 1, Instruction::Sub { dst: 3, a: 1, b: 2 }),
+        make_unary_fn("S2.Step", 2, Instruction::Mul { dst: 3, a: 1, b: 2 }),
+        make_unary_fn("S3.Step", 7, Instruction::BitXor { dst: 3, a: 1, b: 2 }),
+        driver,
+    ]);
+
+    let vm = VmContext::new();
+    let mut cfg = default_config();
+    cfg.threshold = 1;
+    install(&vm, &module, cfg).unwrap();
+    assert!(resolve_id(&vm, 4));
+
+    let ids = alloc_type_id_block(4);
+    let make_obj = |offset: u32, name: &str, target: &str| {
+        let td = std::sync::Arc::new(TypeDesc {
+            id: TypeId(ids + offset),
+            name: name.into(),
+            class_flags: 0,
+            visibility: 0,
+            base_name: None,
+            fields: Vec::new(),
+            field_index: Default::default(),
+            vtable: vec![("Step".into(), target.into())],
+            vtable_index: [("Step".into(), 0)].into_iter().collect(),
+            cold: None,
+        });
+        vm.heap().alloc_object(td, Vec::new(), NativeData::None)
+    };
+    let arr = vm.heap().alloc_array_typed(
+        "Stepper",
+        vec![
+        make_obj(0, "S0", "S0.Step"),
+        make_obj(1, "S1", "S1.Step"),
+        make_obj(2, "S2", "S2.Step"),
+        make_obj(3, "S3", "S3.Step"),
+        Value::Null,
+    ]);
+    let expected = [11i64, 9, 20, 10 ^ 7];
+
+    // Warm all 4 PIC slots (slots 0..1 hot branchless select, slots 2..3 cold branchless select).
+    for _ in 0..2 {
+        for (i, &exp) in expected.iter().enumerate() {
+            let out = call_fn(
+                &vm,
+                &module,
+                &module.functions[4],
+                &[arr, Value::I64(i as i64), Value::I64(10)],
+            )
+            .unwrap();
+            assert!(matches!(out, ExecOutcome::Returned(Some(Value::I64(v))) if v == exp));
+        }
+    }
+    let warm = dispatch_vcall_slow_hits();
+    for (i, &exp) in expected.iter().enumerate() {
+        let out = call_fn(
+            &vm,
+            &module,
+            &module.functions[4],
+            &[arr, Value::I64(i as i64), Value::I64(10)],
+        )
+        .unwrap();
+        assert!(matches!(out, ExecOutcome::Returned(Some(Value::I64(v))) if v == exp));
+    }
+    assert_eq!(dispatch_vcall_slow_hits(), warm);
+
+    // Null element forwarded from ArrayGet(Ref) must still trip slow path and throw.
+    let null_out = call_fn(
+        &vm,
+        &module,
+        &module.functions[4],
+        &[arr, Value::I64(4), Value::I64(10)],
+    )
+    .unwrap();
+    assert!(matches!(null_out, ExecOutcome::Thrown(_)));
+    assert_eq!(dispatch_vcall_slow_hits(), warm + 1);
+}
+

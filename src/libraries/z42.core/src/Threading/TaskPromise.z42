@@ -1,10 +1,73 @@
 namespace Std.Threading;
 
+/// 手动驱动无返回值 `Task` 进入终态的外部回调桥接器（对标非泛型 `TaskCompletionSource`）。
+public sealed class TaskPromise {
+    private readonly Task _task;
+
+    /// 创建一个处于 `Suspended` 等待态的 `TaskPromise` 及其关联的 `Task` 句柄。
+    public TaskPromise() {
+        Task t = new Task();
+        TaskPromise._new(t);
+        this._task = t;
+    }
+
+    /// 获取由本 `TaskPromise` 驱动的消费者侧只读 `Task` 句柄。
+    public Task Task => this._task;
+
+    /// 尝试将关联任务置为成功完成（`Succeeded`）；首次进入终态返回 true，已完成则返回 false。
+    public bool TrySetResult() {
+        return TaskPromise._complete(this._task, 0, null);
+    }
+
+    /// 将关联任务置为成功完成；若任务已处于终态则抛 `InvalidOperationException`。
+    /// @throws InvalidOperationException 任务已进入终态时。
+    public void SetResult() {
+        if (!this.TrySetResult()) {
+            throw new InvalidOperationException("An attempt was made to transition a task to a final state when it had already completed.");
+        }
+    }
+
+    /// 尝试将关联任务置为失败态（`Faulted`）并写入异常 `error`；首次进入终态返回 true，已完成则返回 false。
+    /// @throws ArgumentNullException `error` 为 null 时。
+    public bool TrySetException(Exception error) {
+        if (error == null) { throw new ArgumentNullException("error"); }
+        return TaskPromise._complete(this._task, 1, error);
+    }
+
+    /// 将关联任务置为失败态并写入异常 `error`；若任务已处于终态则抛 `InvalidOperationException`。
+    /// @throws ArgumentNullException `error` 为 null 时。
+    /// @throws InvalidOperationException 任务已进入终态时。
+    public void SetException(Exception error) {
+        if (!this.TrySetException(error)) {
+            throw new InvalidOperationException("An attempt was made to transition a task to a final state when it had already completed.");
+        }
+    }
+
+    /// 尝试将关联任务置为协作式取消态（`Canceled`）；首次进入终态返回 true，已完成则返回 false。
+    public bool TrySetCanceled() {
+        return TaskPromise._complete(this._task, 2, null);
+    }
+
+    /// 将关联任务置为协作式取消态；若任务已处于终态则抛 `InvalidOperationException`。
+    /// @throws InvalidOperationException 任务已进入终态时。
+    public void SetCanceled() {
+        if (!this.TrySetCanceled()) {
+            throw new InvalidOperationException("An attempt was made to transition a task to a final state when it had already completed.");
+        }
+    }
+
+    [Native("__task_promise_new")]
+    private static extern long _new(object task);
+
+    [Native("__task_promise_complete")]
+    private static extern bool _complete(object task, int mode, object payload);
+}
+
 /// 手动驱动 `Task<T>` 进入终态的外部回调桥接器（对标 `TaskCompletionSource<T>`）。
 public sealed class TaskPromise<T> {
     private readonly Task<T> _task;
 
-    /// 创建一个处于 `Running` 初始态的 `TaskPromise<T>` 及其关联的 `Task<T>` 句柄。
+    /// 创建一个处于 `Suspended` 等待态的 `TaskPromise<T>` 及其关联的 `Task<T>` 句柄。
     public TaskPromise() {
         Task<T> t = new Task<T>();
         TaskPromise<T>._new(t);
@@ -19,6 +82,14 @@ public sealed class TaskPromise<T> {
         return TaskPromise<T>._complete(this._task, 0, value);
     }
 
+    /// 将关联任务置为成功完成并写入返回值 `value`；若任务已处于终态则抛 `InvalidOperationException`。
+    /// @throws InvalidOperationException 任务已进入终态时。
+    public void SetResult(T value) {
+        if (!this.TrySetResult(value)) {
+            throw new InvalidOperationException("An attempt was made to transition a task to a final state when it had already completed.");
+        }
+    }
+
     /// 尝试将关联任务置为失败态并写入异常 `error`；首次进入终态返回 true，已完成则返回 false。
     /// @throws ArgumentNullException `error` 为 null 时。
     public bool TrySetException(Exception error) {
@@ -26,9 +97,26 @@ public sealed class TaskPromise<T> {
         return TaskPromise<T>._complete(this._task, 1, error);
     }
 
+    /// 将关联任务置为失败态并写入异常 `error`；若任务已处于终态则抛 `InvalidOperationException`。
+    /// @throws ArgumentNullException `error` 为 null 时。
+    /// @throws InvalidOperationException 任务已进入终态时。
+    public void SetException(Exception error) {
+        if (!this.TrySetException(error)) {
+            throw new InvalidOperationException("An attempt was made to transition a task to a final state when it had already completed.");
+        }
+    }
+
     /// 尝试将关联任务置为协作式取消态（`Canceled`）；首次进入终态返回 true，已完成则返回 false。
     public bool TrySetCanceled() {
         return TaskPromise<T>._complete(this._task, 2, null);
+    }
+
+    /// 将关联任务置为协作式取消态；若任务已处于终态则抛 `InvalidOperationException`。
+    /// @throws InvalidOperationException 任务已进入终态时。
+    public void SetCanceled() {
+        if (!this.TrySetCanceled()) {
+            throw new InvalidOperationException("An attempt was made to transition a task to a final state when it had already completed.");
+        }
     }
 
     [Native("__task_promise_new")]
