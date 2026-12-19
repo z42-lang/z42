@@ -42,3 +42,54 @@ pub mod prelude {
 pub use ::z42_macros::{builtins, methods, module, trait_impl, Z42Type};
 
 pub use z42_abi;
+
+/// Emit paired declaration-only (`invoke: None`) and backend (`invoke: Some`)
+/// [`z42_abi::module::Z42NativeFunction`] descriptor tables from a single signature list.
+/// Works in both `no_std` declaration-only and `std` backend builds.
+#[macro_export]
+macro_rules! native_descriptors {
+    (
+        decl: $decl:ident,
+        impl: $impl_:ident,
+        backend_cfg: $cfg:meta,
+        entries: {
+            $($entry:ident => ($name:literal, [$($parameter:expr),*], $result:expr, $flags:expr)),* $(,)?
+        }
+    ) => {
+        static $decl: &[$crate::z42_abi::module::Z42NativeFunction] = &[$(
+            $crate::z42_abi::module::Z42NativeFunction {
+                name: $crate::z42_abi::module::Z42NativeText::new($name),
+                parameters: $crate::z42_abi::module::Z42NativeParameters::new(&[$($parameter),*]),
+                result: $result,
+                flags: $flags,
+                invoke: None,
+            }
+        ),*];
+        #[$cfg]
+        static $impl_: &[$crate::z42_abi::module::Z42NativeFunction] = &[$(
+            $crate::z42_abi::module::Z42NativeFunction {
+                name: $crate::z42_abi::module::Z42NativeText::new($name),
+                parameters: $crate::z42_abi::module::Z42NativeParameters::new(&[$($parameter),*]),
+                result: $result,
+                flags: $flags,
+                invoke: Some($entry),
+            }
+        ),*];
+    };
+    (
+        impl: $impl_:ident,
+        entries: {
+            $($entry:ident => ($name:literal, [$($parameter:expr),*], $result:expr, $flags:expr)),* $(,)?
+        }
+    ) => {
+        static $impl_: &[$crate::z42_abi::module::Z42NativeFunction] = &[$(
+            $crate::z42_abi::module::Z42NativeFunction {
+                name: $crate::z42_abi::module::Z42NativeText::new($name),
+                parameters: $crate::z42_abi::module::Z42NativeParameters::new(&[$($parameter),*]),
+                result: $result,
+                flags: $flags,
+                invoke: Some($entry),
+            }
+        ),*];
+    };
+}

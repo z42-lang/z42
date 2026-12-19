@@ -3,7 +3,7 @@ use z42_abi::module as abi;
 #[cfg(feature = "backend")]
 use std::ffi::c_void;
 #[cfg(feature = "backend")]
-use z42_rs::module::{self as sdk, Value};
+use z42_rs::module::Value;
 
 #[cfg(feature = "backend")]
 unsafe extern "C" fn create_state() -> *mut c_void {
@@ -17,16 +17,8 @@ unsafe extern "C" fn destroy_state(state: *mut c_void) {
     }
 }
 
-macro_rules! function {
-    ($entry:ident, $body:expr) => {
-        #[cfg(feature = "backend")]
-        unsafe extern "C" fn $entry(call: *mut abi::Z42NativeCall) -> u32 {
-            unsafe { sdk::dispatch(call, $body) }
-        }
-    };
-}
-
-function!(tls_connect, |call| {
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(tls_connect, |call| {
     let host = call.text(0)?;
     let port = call.integer(1)?;
     let timeout_ms = call.integer(2)?;
@@ -34,74 +26,67 @@ function!(tls_connect, |call| {
     Ok(Value::I64(crate::tls::connect(state, host, port, timeout_ms)?))
 });
 
-function!(tls_read, |call| {
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(tls_read, |call| {
     let slot = call.integer(0)?;
     let count = call.integer(1)?;
     let state = call.state::<crate::tls::TlsState>()?;
     Ok(Value::Bytes(crate::tls::read(state, slot, count)?))
 });
 
-function!(tls_write, |call| {
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(tls_write, |call| {
     let slot = call.integer(0)?;
-    let data = call.bytes(1)?;
-    let state = call.state::<crate::tls::TlsState>()?;
-    crate::tls::write(state, slot, &data)?;
-    Ok(Value::Void)
+    let state: *const crate::tls::TlsState = call.state::<crate::tls::TlsState>()?;
+    call.with_bytes(1, |data| {
+        // SAFETY: `state` is created by `create_state` and outlives this synchronous native call.
+        crate::tls::write(unsafe { &*state }, slot, data)?;
+        Ok(Value::Void)
+    })
 });
 
-function!(tls_close, |call| {
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(tls_close, |call| {
     let slot = call.integer(0)?;
     let state = call.state::<crate::tls::TlsState>()?;
     crate::tls::close(state, slot);
     Ok(Value::Void)
 });
 
-function!(tls_set_read_timeout, |call| {
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(tls_set_read_timeout, |call| {
     let slot = call.integer(0)?;
     let millis = call.integer(1)?;
     let state = call.state::<crate::tls::TlsState>()?;
     Ok(Value::I64(crate::tls::set_read_timeout(state, slot, millis)?))
 });
 
-function!(tls_set_write_timeout, |call| {
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(tls_set_write_timeout, |call| {
     let slot = call.integer(0)?;
     let millis = call.integer(1)?;
     let state = call.state::<crate::tls::TlsState>()?;
     Ok(Value::I64(crate::tls::set_write_timeout(state, slot, millis)?))
 });
 
-function!(tls_last_error, |_call| {
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(tls_last_error, |_call| {
     Ok(Value::Str(crate::error::take_last_error()))
 });
 
-macro_rules! descriptors {
-    ($($entry:ident => ($name:literal, [$($parameter:expr),*], $result:expr, $flags:expr)),* $(,)?) => {
-        static DECLARATION_FUNCTIONS: &[abi::Z42NativeFunction] = &[$(abi::Z42NativeFunction {
-            name: abi::Z42NativeText::new($name),
-            parameters: abi::Z42NativeParameters::new(&[$($parameter),*]),
-            result: $result,
-            flags: $flags,
-            invoke: None,
-        }),*];
-        #[cfg(feature = "backend")]
-        static IMPLEMENTATION_FUNCTIONS: &[abi::Z42NativeFunction] = &[$(abi::Z42NativeFunction {
-            name: abi::Z42NativeText::new($name),
-            parameters: abi::Z42NativeParameters::new(&[$($parameter),*]),
-            result: $result,
-            flags: $flags,
-            invoke: Some($entry),
-        }),*];
-    };
-}
-
-descriptors! {
-    tls_connect           => ("__tls_connect",           [abi::Z42_NATIVE_VALUE_STR, abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64], abi::Z42_NATIVE_VALUE_I64,   abi::Z42_NATIVE_FLAG_BLOCKING),
-    tls_read              => ("__tls_read",              [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_FLAG_BLOCKING),
-    tls_write             => ("__tls_write",             [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_BYTES],         abi::Z42_NATIVE_VALUE_VOID,  abi::Z42_NATIVE_FLAG_BLOCKING),
-    tls_close             => ("__tls_close",             [abi::Z42_NATIVE_VALUE_I64],                     abi::Z42_NATIVE_VALUE_VOID,  0),
-    tls_set_read_timeout  => ("__tls_set_read_timeout",  [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_I64,   0),
-    tls_set_write_timeout => ("__tls_set_write_timeout", [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_I64,   0),
-    tls_last_error        => ("__tls_last_error",        [],                             abi::Z42_NATIVE_VALUE_STR,   0),
+z42_rs::native_descriptors! {
+    decl: DECLARATION_FUNCTIONS,
+    impl: IMPLEMENTATION_FUNCTIONS,
+    backend_cfg: cfg(feature = "backend"),
+    entries: {
+        tls_connect           => ("__tls_connect",           [abi::Z42_NATIVE_VALUE_STR, abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64], abi::Z42_NATIVE_VALUE_I64,   abi::Z42_NATIVE_FLAG_BLOCKING),
+        tls_read              => ("__tls_read",              [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_FLAG_BLOCKING),
+        tls_write             => ("__tls_write",             [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_BYTES],         abi::Z42_NATIVE_VALUE_VOID,  abi::Z42_NATIVE_FLAG_BLOCKING),
+        tls_close             => ("__tls_close",             [abi::Z42_NATIVE_VALUE_I64],                     abi::Z42_NATIVE_VALUE_VOID,  0),
+        tls_set_read_timeout  => ("__tls_set_read_timeout",  [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_I64,   0),
+        tls_set_write_timeout => ("__tls_set_write_timeout", [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_I64,   0),
+        tls_last_error        => ("__tls_last_error",        [],                             abi::Z42_NATIVE_VALUE_STR,   0),
+    }
 }
 
 static DECLARATION: abi::Z42NativeModule = abi::Z42NativeModule {

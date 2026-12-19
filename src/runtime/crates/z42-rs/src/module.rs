@@ -79,6 +79,40 @@ impl Call<'_> {
             _ => Err(Error::invalid("expected bytes")),
         }
     }
+    /// Borrow a byte-array argument directly from the host span for the duration of `f`
+    /// without copying into an intermediate `Vec<u8>`.
+    pub fn with_bytes<R>(&mut self, index: usize, f: impl FnOnce(&[u8]) -> Result<R>) -> Result<R> {
+        let mut value = abi::Z42NativeValue::null();
+        let status = unsafe { ((*self.raw.host).argument)(self.raw, index, &mut value) };
+        if status != abi::Z42_NATIVE_STATUS_OK {
+            return Err(Error::invalid(format!(
+                "cannot read native argument {index}"
+            )));
+        }
+        if value.kind != abi::Z42_NATIVE_VALUE_BYTES {
+            return Err(Error::invalid("expected bytes"));
+        }
+        let slice = unsafe { span(value.data, value.len)? };
+        f(slice)
+    }
+    /// Borrow a UTF-8 string argument directly from the host span for the duration of `f`
+    /// without allocating an intermediate `String`.
+    pub fn with_text<R>(&mut self, index: usize, f: impl FnOnce(&str) -> Result<R>) -> Result<R> {
+        let mut value = abi::Z42NativeValue::null();
+        let status = unsafe { ((*self.raw.host).argument)(self.raw, index, &mut value) };
+        if status != abi::Z42_NATIVE_STATUS_OK {
+            return Err(Error::invalid(format!(
+                "cannot read native argument {index}"
+            )));
+        }
+        if value.kind != abi::Z42_NATIVE_VALUE_STR {
+            return Err(Error::invalid("expected a string"));
+        }
+        let slice = unsafe { span(value.data, value.len)? };
+        let text =
+            std::str::from_utf8(slice).map_err(|_| Error::invalid("native string is not UTF-8"))?;
+        f(text)
+    }
     pub fn boolean(&mut self, index: usize) -> Result<bool> {
         match self.argument(index)? {
             Value::Bool(value) => Ok(value),
@@ -281,6 +315,16 @@ pub unsafe fn decode(value: &abi::Z42NativeValue) -> Result<Value> {
             value.kind
         ))),
     }
+}
+
+/// Define a C-ABI native module entry wrapper that dispatches through [`dispatch`].
+#[macro_export]
+macro_rules! native_fn {
+    ($entry:ident, $body:expr) => {
+        unsafe extern "C" fn $entry(call: *mut $crate::module::abi::Z42NativeCall) -> u32 {
+            unsafe { $crate::module::dispatch(call, $body) }
+        }
+    };
 }
 
 #[cfg(test)]
