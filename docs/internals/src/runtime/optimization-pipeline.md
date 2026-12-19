@@ -188,14 +188,11 @@ reads/defs + 单测逐 pass 单独开跑 golden。**顺序**只影响效果不�
 
 来源链解析复用已得终点，并把沿途映射登记为相同来源；解析时间为 O(R+C)（R 为寄存器槽数、C 为合格 copy 映射数），结果仍保留终点的 `TypedReg` 类型。稳定来源的有向环违反定义支配使用的前提；有界遍历检测到这种异常输入时，本次 use-site 传播不改写或删除 copy。
 
-**pass CSE（公共子表达式消除，`Opt.Cse`；跑在 copy-prop / const-fold / dead-branch / licm 之后）**：**块内** value-number——
-对单赋值常量（`ConstI64` / `ConstBool`，按值与目标类型键化）与纯计算 op（arith/cmp/位/一元/convert）建 key，同块同 key 复现即「重复计算」。前向扫描中即时按已得 `remap` 改写后续指令读操作数（使同块重复常量消重即时级联到下游表达式），再用 `IrOptInfo.ReplaceReads` 把跨块使用点改写为**首个**结果、删重复指令。
-`(a+b)*(a+b)` 与 `(x+1)+(c+1)`（`c=x`）→ 只算一次。**块内**限定（同块 firstDst 在前 → 支配 dupDst 及其所有使用点，值恒等），
-跨块不做（避支配分析）。
-> **安全边界**：① 操作数须**稳定**（单赋值 temp `defs==1` / 从不重写形参 `defs==0`）→ 两次出现同值；
-> dst 须单赋值（remap 有效）。② `Div`/`Rem` 可入——首个在前，若 trap 则控制流到不了第二个，否则同值。
-> ③ 含**分配 / 副作用 / 可空解引用**者（`StrConcat`/`FieldGet`/`ArrayGet`/`Call*`/`*Set`/`ObjNew`/…）**不入**
-> key（值不由操作数唯一决定，或有可观察副作用）。④ 常量与 `convert` key 均含目标类型标签（同值不同目标类型不可复用）。
+**pass CSE（公共子表达式消除，`Opt.Cse`；跑在 copy-prop / const-fold / dead-branch / licm 之后）**：分两层：
+- **块内稳定值编号（Layer 1）**：对单赋值常量（`ConstI64` / `ConstBool`，按值与目标类型键化）、数组长度、readonly 字段读、纯调用与纯计算 op（arith/cmp/位/一元/convert）建 key，同块同 key 复现即复用首个结果并改写跨块使用点。
+- **单前驱扩展基本块（EBB）CSE（Layer 2，`ExcCount==0`）**：沿唯一前驱边（`predCount[B]==1 && uniquePred[B]==P && P!=B`）向下继承轻量值表（覆盖非单赋值循环变量与原语/字符串 `ArrayGet`，排除 `LoadLocalAddr` 取址槽与 `struct`/`Ref` 数组）。遇寄存器覆写即 kill 依赖项，遇非只读指令（白名单外的一切指令，含 `ArraySet`/`FieldSet`/`Call*`/`LoadElemAddr`）即 kill 全部 `ArrayGet` 项，遇挂起屏障清表；仅当重复单赋值定义的使用全部落在当前块内且命中寄存器后续未被覆写才删指令，多赋值纯计算目标改写为 `CopyInstr`（保写副作用、消除重复算术）。
+> **安全边界**：① Layer 1 操作数须稳定（`defs==1` 或未重写形参）；Layer 2 允许非单赋值操作数，但严格受单前驱继承 + 逐指令 kill + 块内局部使用判定约束。② `Div`/`Rem` 可入——首个在前，若 trap 则控制流到不了第二个，否则同值。
+> ③ Layer 2 `ArrayGet` 仅限不可变原语与字符串（`I8..Str`），排除按值拷贝的 `struct[]`；任意写内存或调用即清空内存值表。④ 常量与 `convert` key 均含目标类型标签（同值不同目标类型不可复用）。
 
 **pass 2c LICM（循环不变量外提，`Opt.Licm`；跑在 const-fold 后、cse 前）**：把自然循环体内**纯 + 循环不变**的
 计算提到循环 pre-header（每进循环只算一次），interp 收益大头（循环主导运行时）。机制（保守 v1，`IrLicm.z42`）：
@@ -305,16 +302,17 @@ pre-header）。
 - **与 inline 的分工**：小函数被 `Inline` 抢先消化（展开成算术，常规 CSE/LICM 处理）；pure-call 的价值在
   **非内联函数**（大 / **递归**）。**正确性主门** `src/tests/optimization/pure_call_hoist.z42`（开/关一致）。
 
-**pass 2h 常量条件死分支消除（`Opt.DeadBranch=1024`；跑在 const-fold 后、licm/cse 前）**：
-喂料来自 [`const` 编译期常量](https://z42-lang.github.io/z42/reference/language/const.html)替换（`const bool` 引用 → `ConstBoolInstr`）与 const-fold
-（常量比较 → `ConstBoolInstr`）。分两步：
-- **① 折叠**：块终结子 `br.cond(cond, T, F)` 且 `cond` 由**单赋值** `ConstBoolInstr` 产出 → 折成无条件
+**pass 2h 常量条件死分支消除与短路跳线（`Opt.DeadBranch=1024`；跑在 const-fold 后、licm/cse 前）**：
+喂料来自 [`const` 编译期常量](https://z42-lang.github.io/z42/reference/language/const.html)替换（`const bool` 引用 → `ConstBoolInstr`）、const-fold（常量比较 → `ConstBoolInstr`）与 `&&`/`||` 短路求值。分步迭代：
+- **① 常量条件折叠**：块终结子 `br.cond(cond, T, F)` 且 `cond` 由**单赋值** `ConstBoolInstr` 产出 → 折成无条件
   `br(命中分支)`。**始终安全**（条件跳转→无条件跳转，不移块）；折掉的 `cond` 读消失，其 `ConstBool`
   producer 由后续 temp-DCE 清。
-- **② 移块**：**仅 `ExcCount==0`** 的函数，从 entry(block0) 沿 `Br/BrCond` 后继做可达性 BFS，移除不可达块
-  （如恒假 `if` 的 then 块）。
+- **② 短路跳线、空跳板块直连、单前驱合并与移块（仅 `ExcCount==0`）**：
+  - 对空块 `M`（`br.cond %c, T, F` 且全函数仅 `M` 读 `%c`），无条件跳到 `M` 且尾指令为 `%c = const.bool val` 的前驱 `P` 直接改跳 `T/F`；仅当 `M` 其余所有前驱均无条件重定义 `%c` 时删去 `P` 的 `const.bool`（避免误删 `while (flag)` 跨循环初始化写）。
+  - 空跳板块 `E`（`br T`）直连目标 `T`（若 `T` 含回边则保留来自 `br.cond` 的空块，避免破坏 `IrLicm`/`IrLoopAllocReuse` 的干净 pre-header），并折叠 `br.cond c, X, X → br X`。
+  - 从 entry(block0) 可达性 BFS 移除不可达块，并将唯一前驱无条件跳转的直线块 `A → B` 合并，暴露单前驱 EBB 给下游 `IrCse` 与 `IrLoopRotate`。
 - **⚠️ CFG 铁律**：z42 IR 的 CFG 只从终结子建、**不含异常隐式边**（try→catch/finally）——故 `ExcCount>0`
-  的函数**只折不移**（贸然移块会删掉 handler 可达的块 → miscompile；镜像 LICM 的 `ExcCount>0` 跳过）。移块
+  的函数**只折不移、不跳线、不合并**（贸然改块会破坏 handler 可达性 → miscompile；镜像 LICM 的 `ExcCount>0` 跳过）。移块
   安全性：有效 IR 里 def 支配 use → 可达块引用的寄存器其定义块必可达，移不可达块不产生悬垂读。
 - **正确性主门** `src/tests/optimization/const_dead_branch.z42`（开/关行为一致——死分支本就不该执行）。
 
