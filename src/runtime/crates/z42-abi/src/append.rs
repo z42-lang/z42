@@ -214,7 +214,11 @@ impl GuardedAppend {
         #[cfg(target_pointer_width = "64")]
         {
             let item_tag = item.tag;
-            if item_tag == value_tag::REF || obj.tag != value_tag::OBJECT || mono == 0 {
+            if item_tag == value_tag::REF
+                || obj.tag != value_tag::OBJECT
+                || mono == 0
+                || mono == MONO_EMPTY
+            {
                 return false;
             }
             let hdr = (obj.payload & layout.obj_handle_addr_mask) as *const u8;
@@ -280,7 +284,7 @@ impl GuardedAppend {
             let fields = unsafe { hdr.offset(layout.obj_fields_offset as isize) };
 
             let mono = self.fast_mono.load(Ordering::Relaxed);
-            if mono != 0 && (mono >> 32) as u32 == tid {
+            if mono != 0 && mono != MONO_EMPTY && (mono >> 32) as u32 == tid {
                 let count_off = ((mono >> 20) & 0xFFF) as usize;
                 let limit_off = ((mono >> 10) & 0x3FF) as usize;
                 let arr_off = (mono & 0x3FF) as usize;
@@ -419,7 +423,10 @@ unsafe fn append_at_offsets(
 
 #[cfg(target_pointer_width = "64")]
 #[inline(always)]
-unsafe fn object_header_and_tid_payload(layout: &VmLayout, payload: u64) -> Option<(*const u8, u32)> {
+pub(crate) unsafe fn object_header_and_tid_payload(
+    layout: &VmLayout,
+    payload: u64,
+) -> Option<(*const u8, u32)> {
     let hdr = (payload & layout.obj_handle_addr_mask) as *const u8;
     let td = unsafe { *(hdr.offset(layout.obj_type_desc_offset as isize).cast::<*const u8>()) };
     let tid = unsafe { *(td.offset(layout.obj_type_id_offset as isize).cast::<u32>()) };
@@ -431,7 +438,7 @@ unsafe fn object_header_and_tid_payload(layout: &VmLayout, payload: u64) -> Opti
 
 #[cfg(target_pointer_width = "64")]
 #[inline(always)]
-unsafe fn match_field_ic_tid(
+pub(crate) unsafe fn match_field_ic_tid(
     layout: &VmLayout,
     tid: u32,
     ic_ptr: *const c_void,

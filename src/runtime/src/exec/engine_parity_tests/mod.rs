@@ -245,6 +245,7 @@ jit_parity_mods!(
     forward_cross_tests,
     generic_call_tests,
     guarded_append_tests,
+    guarded_index_get_tests,
     lazy_load_tests,
     lazy_tests,
     qualified_cross_tests,
