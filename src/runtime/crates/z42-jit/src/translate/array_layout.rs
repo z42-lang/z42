@@ -10,7 +10,7 @@ impl TxCtx<'_, '_> {
     ) {
         let slow = self.builder.create_block();
         let done = self.builder.create_block();
-        if let Some(&(_, len, width)) = self.hoisted_arrays.get(&arr) {
+        if let Some((_, len, width)) = self.lookup_hoisted_array(arr) {
             let fast_hoist = self.builder.create_block();
             let check_hdr = self.builder.create_block();
             let has_hoist = self.builder.ins().icmp_imm_s(IntCC::NotEqual, width, 0);

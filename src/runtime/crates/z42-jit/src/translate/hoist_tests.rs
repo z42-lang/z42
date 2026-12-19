@@ -106,4 +106,79 @@ fn after_entry_mutation_excludes_block0_writes_but_keeps_block0_load_local_addr(
     );
 }
 
+#[test]
+fn loop_hoist_plan_finds_inner_loop_preheader_and_respects_osr_and_multi_entry() {
+    // Nested loop CFG:
+    //   b0 (entry) -> b1 (outer header / inner preheader)
+    //   b1 -> b2 (inner loop body, backedge b2 -> b2, exit -> b3)
+    //   b3 (outer latch) -> b1 or b4 (exit)
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 0,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 0,
+            insns_len: 0,
+            terminator: IrTerm::Br { target: 2 },
+        },
+        IrBlock {
+            insns_start: 0,
+            insns_len: 0,
+            terminator: IrTerm::BrCond {
+                cond: 0,
+                true_target: 2,
+                false_target: 3,
+            },
+        },
+        IrBlock {
+            insns_start: 0,
+            insns_len: 0,
+            terminator: IrTerm::BrCond {
+                cond: 1,
+                true_target: 1,
+                false_target: 4,
+            },
+        },
+        IrBlock {
+            insns_start: 0,
+            insns_len: 0,
+            terminator: IrTerm::RetVoid,
+        },
+    ];
+
+    // Normal mode with can_hoist_b0 = true:
+    //   - outer loop (header=1, pre=0) is skipped because b0 already handles global hoists
+    //   - inner loop (header=2, pre=1) IS planned at preheader b1 with mask [F, F, T, F, F]
+    let plan = LoopHoistPlan::compute(&blocks, &[], super::super::EntryMode::Normal, true);
+    assert!(!plan.is_preheader[0]);
+    assert!(plan.is_preheader[1]);
+    assert_eq!(plan.by_preheader[1].len(), 1);
+    assert_eq!(plan.by_preheader[1][0].0, 2);
+    assert_eq!(plan.by_preheader[1][0].1, vec![false, false, true, false, false]);
+
+    // OSR entering at outer header b1: inner loop (pre=1) is dominated by osr_h=1 and
+    // does not contain b1, so inner preheader b1 is STILL safe!
+    let osr_outer = LoopHoistPlan::compute(&blocks, &[], super::super::EntryMode::Osr(1), true);
+    assert!(osr_outer.is_preheader[1]);
+
+    // OSR entering directly at inner header b2: b2 is inside inner loop mask -> must NOT hoist at b1.
+    let osr_inner = LoopHoistPlan::compute(&blocks, &[], super::super::EntryMode::Osr(2), true);
+    assert!(!osr_inner.is_preheader[1]);
+
+    // Exception handlers disable preheader hoisting conservatively.
+    let ex = [IrException {
+        try_start_block: 0,
+        try_end_block: 4,
+        catch_block: 4,
+        catch_reg: 2,
+        catch_type: AbiStr::EMPTY,
+        catch_key_ptr: core::ptr::null(),
+    }];
+    let with_ex = LoopHoistPlan::compute(&blocks, &ex, super::super::EntryMode::Normal, true);
+    assert!(with_ex.is_preheader.iter().all(|&p| !p));
+}
+
+
 

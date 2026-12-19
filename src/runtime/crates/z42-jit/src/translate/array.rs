@@ -161,7 +161,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     let done_blk = self.builder.create_block();
                     self.builder.set_cold_block(helper_blk);
 
-                    if let Some(&(data_ptr, len, width)) = self.hoisted_arrays.get(&arr) {
+                    if let Some((data_ptr, len, width)) = self.lookup_hoisted_array(arr) {
                         // `jit_packed` returns `len == 0` whenever `width == 0`, so a single
                         // unsigned bounds check guards both non-packed fallback and OOB.
                         let oob = self
@@ -317,7 +317,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             let idx_addr = reg_addr(self.builder, self.regs_base, idx);
             load_payload_i64(self.builder, idx_addr)
         };
-        let (data, len) = if let Some(&(data, len, _width)) = self.hoisted_arrays.get(&arr) {
+        let (data, len) = if let Some((data, len, _width)) = self.lookup_hoisted_array(arr) {
             // `jit_packed` returns `len == 0` when `width == 0`, so the unsigned
             // bounds check below catches both non-packed and out-of-bounds accesses.
             (data, len)
@@ -449,8 +449,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             let idx_addr = reg_addr(self.builder, self.regs_base, idx);
             load_payload_i64(self.builder, idx_addr)
         };
+        let hoisted_ref = self.lookup_hoisted_ref_array(arr);
         #[cfg(target_pointer_width = "64")]
-        if !self.hoisted_ref_arrays.contains_key(&arr) {
+        if hoisted_ref.is_none() {
             let helper_blk = self.builder.create_block();
             let done_blk = self.builder.create_block();
             self.builder.set_cold_block(helper_blk);
@@ -502,8 +503,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             return;
         }
 
-        let (data_ptr, len, info) = match self.hoisted_ref_arrays.get(&arr) {
-            Some(&h) => h,
+        let (data_ptr, len, info) = match hoisted_ref {
+            Some(h) => h,
             None => super::hoist::ref_array_data(
                 self.builder,
                 self.ptr,
