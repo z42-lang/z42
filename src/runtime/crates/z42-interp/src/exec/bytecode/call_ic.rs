@@ -382,20 +382,22 @@ impl Program {
                         }
                     }
                     if !env.has_opt_engine {
-                        flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+                        sp_rem -= 1;
+                        if sp_rem == 0 {
+                            (sp_rem, sp_init) =
+                                unpack_sp(unsafe { refill_or_poll_safepoint(env, sp_init) });
+                        }
                         let outcome = unsafe {
-                            exec_function_from_regs(
+                            exec_function_from_regs_nested(
                                 env.engine,
                                 env.thread,
                                 env.module,
                                 target_plan,
                                 regs_slice,
                                 args_slice,
-                                AbiOpaqueSpan::EMPTY,
                                 cs.linear_offset,
                             )
                         };
-                        let (fresh_rem, fresh_init) = load_safepoint_batch(env.safepoint_slot);
                         match outcome.kind {
                             AbiOutcomeKind::ReturnedValue => {
                                 unsafe {
@@ -406,7 +408,7 @@ impl Program {
                                         outcome.value.payload,
                                     );
                                 }
-                                return (pc_idx + 1, pack_sp(fresh_rem, fresh_init));
+                                return (pc_idx + 1, pack_sp(sp_rem, sp_init));
                             }
                             AbiOutcomeKind::ReturnedVoid => {
                                 unsafe {
@@ -417,9 +419,10 @@ impl Program {
                                         0,
                                     );
                                 }
-                                return (pc_idx + 1, pack_sp(fresh_rem, fresh_init));
+                                return (pc_idx + 1, pack_sp(sp_rem, sp_init));
                             }
                             _ => {
+                                flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
                                 let step = apply_call_outcome(
                                     env.engine,
                                     env.thread,
@@ -431,6 +434,8 @@ impl Program {
                                     u32::from(dst),
                                     outcome,
                                 );
+                                let (fresh_rem, fresh_init) =
+                                    load_safepoint_batch(env.safepoint_slot);
                                 let next_pc = match step {
                                     StepResult::Continue => pc_idx + 1,
                                     other => unsafe {
@@ -486,7 +491,7 @@ impl Program {
         block: u16,
         ii: u16,
     ) -> (usize, u64) {
-        let (mut sp_rem, sp_init) = unpack_sp(packed_sp);
+        let (mut sp_rem, mut sp_init) = unpack_sp(packed_sp);
         let layout = &env.engine.services.layout;
 
         if let Some(pic) = self.vcall_leaf_pics.get(usize::from(site)) {
@@ -627,9 +632,14 @@ impl Program {
                                     && target_plan.forward_token == unresolved
                                 {
                                     let args_slice = unsafe { vs.args.as_slice() };
-                                    flush_safepoint_batch(env.safepoint_slot, sp_rem, sp_init);
+                                    sp_rem -= 1;
+                                    if sp_rem == 0 {
+                                        (sp_rem, sp_init) = unpack_sp(unsafe {
+                                            refill_or_poll_safepoint(env, sp_init)
+                                        });
+                                    }
                                     let outcome = unsafe {
-                                        exec_function_from_receiver_regs(
+                                        exec_function_from_receiver_regs_nested(
                                             env.engine,
                                             env.thread,
                                             env.module,
@@ -637,12 +647,10 @@ impl Program {
                                             ov,
                                             frame.regs(),
                                             args_slice,
-                                            AbiOpaqueSpan::EMPTY,
                                             vs.linear_offset,
+                                            env.has_opt_engine,
                                         )
                                     };
-                                    let (fresh_rem, fresh_init) =
-                                        load_safepoint_batch(env.safepoint_slot);
                                     match outcome.kind {
                                         AbiOutcomeKind::ReturnedValue => {
                                             unsafe {
@@ -653,7 +661,7 @@ impl Program {
                                                     outcome.value.payload,
                                                 );
                                             }
-                                            return (pc_idx + 1, pack_sp(fresh_rem, fresh_init));
+                                            return (pc_idx + 1, pack_sp(sp_rem, sp_init));
                                         }
                                         AbiOutcomeKind::ReturnedVoid => {
                                             unsafe {
@@ -664,9 +672,14 @@ impl Program {
                                                     0,
                                                 );
                                             }
-                                            return (pc_idx + 1, pack_sp(fresh_rem, fresh_init));
+                                            return (pc_idx + 1, pack_sp(sp_rem, sp_init));
                                         }
                                         _ => {
+                                            flush_safepoint_batch(
+                                                env.safepoint_slot,
+                                                sp_rem,
+                                                sp_init,
+                                            );
                                             let step = apply_call_outcome(
                                                 env.engine,
                                                 env.thread,
@@ -678,6 +691,8 @@ impl Program {
                                                 u32::from(dst),
                                                 outcome,
                                             );
+                                            let (fresh_rem, fresh_init) =
+                                                load_safepoint_batch(env.safepoint_slot);
                                             let next_pc = match step {
                                                 StepResult::Continue => pc_idx + 1,
                                                 other => unsafe {

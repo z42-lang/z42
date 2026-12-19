@@ -218,6 +218,105 @@ pub(crate) unsafe fn exec_function_from_regs(
     })
 }
 
+/// Fast nested `Program::execute -> Program::execute` direct call (zero Core FFI frame push,
+/// caller-batched safepoints, and `osr_threshold = 0` in pure-interpreter mode).
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(crate) unsafe fn exec_function_from_regs_nested(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    plan: &PreparedPlan,
+    caller_regs: &[AbiValue],
+    arg_indices: &[u32],
+    caller_pc: u32,
+) -> AbiExecOutcome {
+    let ir = unsafe { plan.ir() };
+    InterpFrame::with_regs(
+        || unsafe { engine.services.reg_slab(thread) },
+        None,
+        caller_regs,
+        arg_indices,
+        ir.max_reg,
+        AbiOpaqueSpan::EMPTY,
+        |frame| unsafe {
+            frame.osr_threshold = 0;
+            exec_function_body_nested(engine, thread, module, plan, frame, caller_pc)
+        },
+    )
+    .unwrap_or_else(|msg| {
+        unsafe { report_error(engine, thread, &msg) };
+        AbiExecOutcome::INTERNAL_ERROR
+    })
+}
+
+/// Fast nested `Program::execute -> Program::execute` virtual/closure call with prepended
+/// receiver (zero Core FFI frame push and caller-batched safepoints).
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(crate) unsafe fn exec_function_from_receiver_regs_nested(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    plan: &PreparedPlan,
+    receiver: AbiValue,
+    caller_regs: &[AbiValue],
+    arg_indices: &[u32],
+    caller_pc: u32,
+    has_opt_engine: bool,
+) -> AbiExecOutcome {
+    let ir = unsafe { plan.ir() };
+    InterpFrame::with_regs(
+        || unsafe { engine.services.reg_slab(thread) },
+        Some(receiver),
+        caller_regs,
+        arg_indices,
+        ir.max_reg,
+        AbiOpaqueSpan::EMPTY,
+        |frame| unsafe {
+            if !has_opt_engine {
+                frame.osr_threshold = 0;
+            }
+            exec_function_body_nested(engine, thread, module, plan, frame, caller_pc)
+        },
+    )
+    .unwrap_or_else(|msg| {
+        unsafe { report_error(engine, thread, &msg) };
+        AbiExecOutcome::INTERNAL_ERROR
+    })
+}
+
+#[inline]
+unsafe fn exec_function_body_nested(
+    engine: &BaselineEngine,
+    thread: ThreadHandle,
+    module: ModuleHandle,
+    plan: &PreparedPlan,
+    frame: &mut InterpFrame,
+    caller_pc: u32,
+) -> AbiExecOutcome {
+    let ir = unsafe { plan.ir() };
+    frame.sync_native_regs();
+    if !unsafe { copy_in_ref_params(engine, thread, module, ir.param_count as usize, frame) } {
+        return AbiExecOutcome::INTERNAL_ERROR;
+    }
+
+    let frame_guard = match unsafe {
+        FrameGuard::enter_nested(&engine.services, thread, plan.func, frame, caller_pc)
+    } {
+        Ok(g) => g,
+        Err(()) => return AbiExecOutcome::INTERNAL_ERROR,
+    };
+
+    if frame_guard.dbg_active {
+        unsafe { execute_blocks::<true>(engine, thread, module, plan, frame, 0, 0) }
+    } else if let Some(program) = plan.program() {
+        unsafe { program.execute(engine, thread, module, plan, frame, 0) }
+    } else {
+        unsafe { execute_blocks::<false>(engine, thread, module, plan, frame, 0, 0) }
+    }
+}
+
 /// Fast internal interp -> interp virtual/closure call with prepended receiver (zero Core FFI).
 #[allow(clippy::too_many_arguments)]
 #[inline]

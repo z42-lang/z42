@@ -220,3 +220,142 @@ fn invalid_argument_skips_execution_and_rewinds_slab() {
         assert_eq!(slab.hdr.len, 0, "slab rewound after failed argument bind");
     }
 }
+
+#[test]
+fn enter_nested_pushes_inline_and_falls_back_at_bounds() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use z42_rs::engine::services::{AbiFrameStack, AbiVmFrame, ABI_FRAME_REGS_TAG};
+
+    #[repr(C)]
+    struct MockThread {
+        stack_limit: usize,
+        frame_stack: AbiFrameStack,
+        enter_hits: AtomicUsize,
+        pop_hits: AtomicUsize,
+    }
+
+    unsafe extern "C" fn mock_enter(
+        thread: ThreadHandle,
+        _func: FuncHandle,
+        _regs_buf: *const AbiRegBuffer,
+        _caller_pc: u32,
+        _out_dbg_depth: *mut usize,
+    ) -> u8 {
+        let t = unsafe { &*thread.cast::<MockThread>() };
+        t.enter_hits.fetch_add(1, Ordering::Relaxed);
+        0
+    }
+    unsafe extern "C" fn mock_pop(thread: ThreadHandle) {
+        let t = unsafe { &*thread.cast::<MockThread>() };
+        t.pop_hits.fetch_add(1, Ordering::Relaxed);
+    }
+    unsafe extern "C" fn mock_dbg_leave(_thread: ThreadHandle, _depth: usize) {}
+
+    let mut slots = [AbiVmFrame {
+        func: core::ptr::null(),
+        regs: core::ptr::null(),
+        pc: u32::MAX,
+        arena_seq: 7,
+        stack_obj_base: 1,
+        stack_arr_base: 2,
+        struct_base: 3,
+        transient_base: 4,
+    }; 2];
+
+    let mut mock = MockThread {
+        stack_limit: 0,
+        frame_stack: AbiFrameStack {
+            ptr: slots.as_mut_ptr(),
+            len: 1,
+            cap: 2,
+            depth: AtomicUsize::new(1),
+            stack_obj_base: 11,
+            stack_arr_base: 22,
+            struct_base: 33,
+            transient_base: 44,
+            arena_seq: 9,
+            _pad: 0,
+        },
+        enter_hits: AtomicUsize::new(0),
+        pop_hits: AtomicUsize::new(0),
+    };
+
+    let thread: ThreadHandle = core::ptr::from_mut(&mut mock).cast();
+    let frame_stack_ptr = core::ptr::addr_of_mut!(mock.frame_stack);
+    let limit_off = core::mem::offset_of!(MockThread, stack_limit) as i32;
+    let func: FuncHandle = 0x1234usize as FuncHandle;
+
+    // 1. Happy path: nested push & arena-clean pop avoid FFI completely.
+    let mut frame = InterpFrame::from_values(|| None, &[], 2, AbiOpaqueSpan::EMPTY);
+    {
+        let guard = unsafe {
+            FrameGuard::enter_nested_raw(
+                mock_enter,
+                mock_pop,
+                mock_dbg_leave,
+                frame_stack_ptr,
+                limit_off,
+                thread,
+                func,
+                &mut frame,
+                55,
+            )
+        }
+        .expect("inline nested enter");
+        assert!(!guard.dbg_active);
+        assert_eq!(mock.enter_hits.load(Ordering::Relaxed), 0);
+        assert_eq!(mock.frame_stack.len, 2);
+        assert_eq!(mock.frame_stack.depth.load(Ordering::Relaxed), 2);
+        assert_eq!(slots[0].pc, 55);
+        assert_eq!(slots[1].func, func);
+        assert_eq!(slots[1].pc, u32::MAX);
+        assert_eq!(slots[1].arena_seq, 9);
+        assert_eq!(slots[1].stack_obj_base, 11);
+        assert_ne!(slots[1].regs.addr() & ABI_FRAME_REGS_TAG, 0);
+    }
+    assert_eq!(mock.pop_hits.load(Ordering::Relaxed), 0);
+    assert_eq!(mock.frame_stack.len, 1);
+    assert_eq!(mock.frame_stack.depth.load(Ordering::Relaxed), 1);
+
+    // 2. Stack limit exceeded must delegate to enter_interp_frame.
+    mock.stack_limit = usize::MAX;
+    {
+        let _guard = unsafe {
+            FrameGuard::enter_nested_raw(
+                mock_enter,
+                mock_pop,
+                mock_dbg_leave,
+                frame_stack_ptr,
+                limit_off,
+                thread,
+                func,
+                &mut frame,
+                77,
+            )
+        }
+        .expect("fallback enter");
+        assert_eq!(mock.enter_hits.load(Ordering::Relaxed), 1);
+    }
+    mock.stack_limit = 0;
+
+    // 3. Full stack (len == cap) must delegate to enter_interp_frame.
+    mock.frame_stack.len = 2;
+    {
+        let _guard = unsafe {
+            FrameGuard::enter_nested_raw(
+                mock_enter,
+                mock_pop,
+                mock_dbg_leave,
+                frame_stack_ptr,
+                limit_off,
+                thread,
+                func,
+                &mut frame,
+                88,
+            )
+        }
+        .expect("cap fallback enter");
+        assert_eq!(mock.enter_hits.load(Ordering::Relaxed), 2);
+    }
+}
+

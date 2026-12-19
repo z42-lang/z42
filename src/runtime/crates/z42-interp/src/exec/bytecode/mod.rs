@@ -16,8 +16,7 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicU8, 
 
 use z42_abi::component::ComponentStatus;
 use z42_abi::types::{
-    type_tag, value_tag, AbiExecOutcome, AbiOpaqueSpan, AbiOutcomeKind, AbiValue, ModuleHandle,
-    ThreadHandle,
+    type_tag, value_tag, AbiExecOutcome, AbiOutcomeKind, AbiValue, ModuleHandle, ThreadHandle,
 };
 use z42_rs::engine::append::{GuardedAppend, MONO_EMPTY};
 use z42_rs::engine::index_get::GuardedIndexGet;
@@ -39,7 +38,8 @@ use crate::runtime::{BaselineEngine, PreparedPlan};
 
 use super::instr::{apply_call_outcome, exec_call_site, exec_instr, exec_vcall_site, StepResult};
 use super::{
-    callee_threw, eval_cmp_val, exec_function_from_receiver_regs, exec_function_from_regs,
+    callee_threw, eval_cmp_val, exec_function_from_receiver_regs_nested,
+    exec_function_from_regs_nested,
     fast_mem, init_osr_threshold_cold, locate_error, raise_scalar_error, report_error,
     run_ref_writebacks_slow, take_exception_or_fatal, throw_here, try_osr_cold, Unwind,
 };
