@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 #[cfg(test)]
 #[path = "boxing_tests.rs"]
-pub(in crate::exec) mod boxing_tests;
+pub(crate) mod boxing_tests;
 
 #[path = "struct_relayout.rs"]
 mod relayout;

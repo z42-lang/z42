@@ -607,7 +607,7 @@ fn missing_task_retires_both_roots_instead_of_parking() {
 
 #[test]
 fn failed_synchronous_capture_releases_the_wait_and_its_target() {
-    use crate::exec::async_cont::{capture_frame, Suspension};
+    use crate::tasks::async_cont::{capture_frame, Suspension};
     use crate::exec::stack::stack_tests::test_function;
     use crate::object::Value;
     use crate::zpkg::ir::{BasicBlock, BuiltinInsn, Instruction, Terminator};
@@ -673,7 +673,7 @@ fn settlement_fatal_before_root_dispatch_retires_wait_without_running_work() {
 }
 
 fn check_root_wait_failure(wake_on_failure: bool, already_fatal: bool) {
-    use crate::exec::async_cont::{capture_frame, Suspension};
+    use crate::tasks::async_cont::{capture_frame, Suspension};
     use crate::object::{tokens::FnId, Value};
     use crate::zpkg::ir::{BasicBlock, BuiltinInsn, Instruction, Terminator};
 

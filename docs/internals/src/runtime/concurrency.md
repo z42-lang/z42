@@ -1,6 +1,6 @@
 # 并发与异步（AsyncRuntime2）
 
-> 代码：`src/runtime/src/exec/task_sched/`、`src/runtime/src/exec/io_reactor.rs`、`src/runtime/src/pal/io.rs`、`src/runtime/src/corelib/core/task.rs`、`src/runtime/src/threads/`、`src/runtime/src/exec/async_cont.rs`、`src/runtime/src/object/continuation.rs`、`src/runtime/src/corelib/core/threading.rs`、`src/runtime/src/corelib/core/monitor.rs`、`src/libraries/z42.core/src/Threading/`、`src/libraries/z42.threading/`
+> 代码：`src/runtime/src/tasks/task_sched/`、`src/runtime/src/tasks/io_reactor.rs`、`src/runtime/src/pal/io.rs`、`src/runtime/src/corelib/core/task.rs`、`src/runtime/src/threads/`、`src/runtime/src/tasks/async_cont.rs`、`src/runtime/src/object/continuation.rs`、`src/runtime/src/corelib/core/threading.rs`、`src/runtime/src/corelib/core/monitor.rs`、`src/libraries/z42.core/src/Threading/`、`src/libraries/z42.threading/`
 > 相关：[VM 总体架构](vm-architecture.md) · [JIT 后端](jit-design.md) · [同步原语](sync-primitives.md) · [GC 子系统](gc.md) · [逃逸分析](escape-analysis.md)
 
 z42 的并发分两层：**OS 线程 + 同步内存锁 / 无锁原子**，以及面向高并发 I/O 的 **`AsyncRuntime2` 零签名染色并发机制**（编译器通过调用图不动点推导 `MaySuspend` 并区分静态同步/静态可挂起/动态三态，运行时在任意调用点按需捕获 `Continuation` 堆链、统一物理调用 ABI `0=ok / 1=throw / 2=suspend`、调用点 `async`/`await` 与结构化 `TaskScope`、二级 `TaskState`/`TaskStatus` 状态机、M:N Work-Stealing 调度器、PAL 非阻塞 Reactor 与任务树取消）。

@@ -202,14 +202,14 @@ pub(crate) fn capture_frame(
                 })?;
                 let views = struct_views.get_or_insert_with(|| vec![None; live_regs.len()]);
                 match view {
-                    crate::exec::call::transient_arena::StructView::Element(elem) => {
+                    crate::exec::StructView::Element(elem) => {
                         let backing = Value::Array(elem.arr);
                         live_values.push(backing);
                         views[idx_in_live] = Some(crate::object::ResumedStructView::Element {
                             index: elem.index,
                         });
                     }
-                    crate::exec::call::transient_arena::StructView::Inline {
+                    crate::exec::StructView::Inline {
                         owner,
                         offset,
                         descriptor,
@@ -362,7 +362,7 @@ pub(crate) fn resume_continuation_with_input(
 
         let meta = continuation_meta(&cur)
             .ok_or_else(|| anyhow!("corrupt continuation object: missing ContinuationInfo"))?;
-        let outcome = super::engine::baseline(ctx)?.resume(ctx, module, &cur, &meta, incoming)?;
+        let outcome = crate::exec::engine::baseline(ctx)?.resume(ctx, module, &cur, &meta, incoming)?;
         match outcome {
             ExecOutcome::Returned(ret_opt) => match parent_opt {
                 Some(parent) => {
@@ -391,7 +391,7 @@ pub(crate) fn resume_continuation_with_input(
     }
 }
 
-pub(super) fn resolve_continuation_fn<'a>(
+pub(crate) fn resolve_continuation_fn<'a>(
     ctx: &'a VmContext,
     module: &'a Module,
     meta: &ContinuationInfo,
@@ -421,7 +421,7 @@ pub(crate) fn block_on_continuation(ctx: &VmContext, module: &Module) -> Result<
         crate::exec::outcome::discard_suspension(ctx);
         return Err(anyhow::Error::msg(report));
     }
-    let result = crate::exec::task_sched::drive_root_continuation(ctx, module);
+    let result = crate::tasks::task_sched::drive_root_continuation(ctx, module);
     crate::exec::stack_guard::ensure_running(ctx).map_err(anyhow::Error::msg)?;
     result
 }

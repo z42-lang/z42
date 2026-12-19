@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use super::error::{check_port, check_ttl, closed, out_of_range, resolve, slot_id, socket_error, timeout};
 use super::listener::{accept_wait, AcceptWait, ListenerSlot};
 use crate::exec::builtin_abi::BuiltinError;
-use crate::exec::io_reactor::{IoReactor, IoRegistration};
+use crate::tasks::io_reactor::{IoReactor, IoRegistration};
 use crate::pal::io::{tcp_stream_handle, Interest};
 use crate::vm::VmContext;
 

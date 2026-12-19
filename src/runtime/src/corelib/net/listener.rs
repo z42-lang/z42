@@ -1,5 +1,5 @@
 //! 监听槽位与事件驱动的可中断 accept 等待，供 `net/tcp.rs`（ABI v2）使用。
-//! 同步 accept 经 [`crate::exec::io_reactor::IoReactor`] 阻塞等待，关闭时即时唤醒；
+//! 同步 accept 经 [`crate::tasks::io_reactor::IoReactor`] 阻塞等待，关闭时即时唤醒；
 //! 异步 accept 复用同一个 [`IoRegistration`] 通过 `WaitSlot` 非阻塞挂起。
 
 use std::io;
@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use crate::exec::io_reactor::{IoReactor, IoRegistration};
+use crate::tasks::io_reactor::{IoReactor, IoRegistration};
 use crate::pal::io::{tcp_listener_handle, Interest};
 
 /// 仅当平台无非阻塞 I/O poller 时退化使用的轮询周期。

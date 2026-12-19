@@ -14,7 +14,7 @@ mod timer;
 mod worker_pool;
 pub(crate) mod types;
 
-use crate::exec::async_cont::{push_park_sentinel, StepInput};
+use crate::tasks::async_cont::{push_park_sentinel, StepInput};
 use crate::exec::builtin_abi::BuiltinError;
 use crate::exec::outcome::ExecOutcome;
 use crate::metadata::Module;
@@ -714,8 +714,8 @@ impl TaskRuntime {
 
 /// The caller still owns this chain: it never reached the scheduler's park step.
 #[cold]
-pub(super) fn abandon_wait(ctx: &VmContext, head: ObjRef) {
-    if let Ok((slot, _)) = crate::exec::async_cont::peel_park_sentinel(head) {
+pub(crate) fn abandon_wait(ctx: &VmContext, head: ObjRef) {
+    if let Ok((slot, _)) = crate::tasks::async_cont::peel_park_sentinel(head) {
         if slot != 0 {
             drop(ctx.core().exec().task_runtime.retire_wait(ctx.heap(), slot));
         }

@@ -85,6 +85,8 @@ pub mod vm;
 #[doc(hidden)]
 pub mod exec;
 #[doc(hidden)]
+pub mod tasks;
+#[doc(hidden)]
 pub mod loader;
 #[doc(hidden)]
 pub mod metadata;

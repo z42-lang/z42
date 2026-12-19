@@ -67,7 +67,7 @@ impl crate::exec::engine::BaselineEngine for TestBaseline {
         _: &crate::metadata::Module,
         _: &crate::object::ObjRef,
         _: &crate::object::ContinuationInfo,
-        _: crate::exec::async_cont::StepInput,
+        _: crate::tasks::async_cont::StepInput,
     ) -> anyhow::Result<crate::exec::outcome::ExecOutcome> {
         anyhow::bail!("test baseline engine does not support async resume")
     }

@@ -106,6 +106,7 @@ pub(crate) use active_vm::current_vm;
 /// outcome / forwarding / builtin ABI and dispatch). The frame stack, arenas
 /// and activation guards are private to execution.
 mod call;
+pub(crate) use call::transient_arena::StructView;
 pub(crate) use ops::union_frame::{typed::DESCS as UNION_FRAME_DESCS, STORE as UNION_FRAME_STORE};
 pub(crate) use ops::semantic_builtins::{
     box_prim_to_heap,
@@ -137,12 +138,6 @@ pub use thread_state::{ThreadExecState, current_tier, push_frame, refresh_tier};
 
 pub(crate) mod ir_lower;
 pub(crate) mod services;
-pub(crate) mod io_reactor;
-
-#[cfg(feature = "interp")]
-pub(crate) mod async_cont;
-#[cfg(feature = "interp")]
-pub(crate) mod task_sched;
 
 #[cfg(test)]
 mod engine_parity_tests;

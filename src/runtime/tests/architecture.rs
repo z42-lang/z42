@@ -22,7 +22,7 @@ use syn::{Attribute, Expr, Meta, UseTree, Visibility};
 /// The core crate's top-level modules; the first segment after the crate root names one.
 const CORE_MODULES: &[&str] = &[
     "cli", "components", "config", "corelib", "diagnostics", "exec", "gc", "host", "interop", "loader",
-    "metadata", "object", "pal", "threads", "vm",
+    "metadata", "object", "pal", "tasks", "threads", "vm",
 ];
 /// Tier 2 pure C-ABI component crates (export `z42_<name>_init` in `component.rs`, decoupled from Core & z42-zpkg).
 const BACKENDS: &[&str] = &["z42-interp", "z42-jit", "z42-profiler", "z42-debugger"];
@@ -41,14 +41,14 @@ const FORBIDDEN_RULES: &[ForbiddenRule] = &[
         owners: &["pal"],
         targets: &[
             "cli", "components", "config", "corelib", "diagnostics", "exec", "gc", "host",
-            "interop", "loader", "metadata", "object", "threads", "vm", "z42-zpkg",
+            "interop", "loader", "metadata", "object", "tasks", "threads", "vm", "z42-zpkg",
         ],
         reason: "pal is a leaf platform abstraction layer",
     },
     ForbiddenRule {
         owners: &["gc", "object", "metadata"],
         targets: &[
-            "exec", "vm", "loader", "corelib", "components", "host", "interop",
+            "exec", "tasks", "vm", "loader", "corelib", "components", "host", "interop",
             "diagnostics", "threads", "config", "cli",
         ],
         reason: "representation, GC, and metadata sit below execution, VM, and hosting layers",
@@ -61,19 +61,19 @@ const FORBIDDEN_RULES: &[ForbiddenRule] = &[
     ForbiddenRule {
         owners: &["loader"],
         targets: &[
-            "interop", "components", "diagnostics", "exec", "vm", "corelib", "host", "threads", "cli",
+            "interop", "components", "diagnostics", "exec", "tasks", "vm", "corelib", "host", "threads", "cli",
         ],
         reason: "loader provides pure code/package loading and notifies observers via narrow traits",
     },
     ForbiddenRule {
-        owners: &["exec", "threads"],
+        owners: &["exec", "tasks", "threads"],
         targets: &["diagnostics", "corelib", "components", "host", "interop", "loader", "cli"],
-        reason: "exec and threads stay decoupled from diagnostics, builtins, loader, and hosting",
+        reason: "exec, tasks, and threads stay decoupled from diagnostics, builtins, loader, and hosting",
     },
     ForbiddenRule {
         owners: &["threads"],
-        targets: &["exec"],
-        reason: "threads coordinates safepoints/mutators without reaching into exec",
+        targets: &["exec", "tasks"],
+        reason: "threads coordinates safepoints/mutators without reaching into exec or tasks",
     },
     ForbiddenRule {
         owners: &["host"],
@@ -99,7 +99,7 @@ const FORBIDDEN_RULES: &[ForbiddenRule] = &[
         owners: BACKENDS,
         targets: &[
             "cli", "components", "config", "corelib", "diagnostics", "exec", "gc", "host",
-            "interop", "loader", "metadata", "object", "pal", "threads", "vm", "z42-zpkg",
+            "interop", "loader", "metadata", "object", "pal", "tasks", "threads", "vm", "z42-zpkg",
         ],
         reason: "pure C-ABI component backends communicate with Core strictly over z42-abi",
     },
@@ -107,14 +107,14 @@ const FORBIDDEN_RULES: &[ForbiddenRule] = &[
         owners: NATIVE_MODULES,
         targets: &[
             "cli", "components", "config", "corelib", "diagnostics", "exec", "gc", "host",
-            "interop", "loader", "metadata", "object", "pal", "threads", "vm", "z42-zpkg",
+            "interop", "loader", "metadata", "object", "pal", "tasks", "threads", "vm", "z42-zpkg",
         ],
         reason: "Tier 3 independent native modules communicate with Core strictly over C ABI",
     },
     ForbiddenRule {
         owners: &[
             "components", "config", "corelib", "diagnostics", "exec", "gc", "host", "interop",
-            "loader", "metadata", "object", "pal", "threads", "vm",
+            "loader", "metadata", "object", "pal", "tasks", "threads", "vm",
             "z42-interp", "z42-jit", "z42-profiler", "z42-debugger",
         ],
         targets: &["cli"],
@@ -236,7 +236,7 @@ fn scan_with_imports(rel: &str, src: &str, imports: &[Import]) -> FileRefs {
         depth: rel.strip_prefix("src/").map_or(0, |file| {
             if file == "lib.rs" { 0 } else { file.strip_suffix("/mod.rs").unwrap_or(file).split('/').count() }
         }),
-        in_scheduler: rel.starts_with("src/exec/task_sched/"),
+        in_scheduler: rel.starts_with("src/tasks/task_sched/"),
         refs: FileRefs::default(),
     };
     c.visit_file(&file);
@@ -596,13 +596,15 @@ fn check_forbidden_deps(files: &[(String, FileRefs)]) -> Vec<String> {
     for (rel, refs) in files {
         let owner = owner_of(rel);
         for backend in &refs.backends {
-            // New execution modules are shared unless they belong to that backend.
-            if rel.starts_with("src/exec/") && !rel.starts_with(&format!("src/exec/{backend}/")) {
+            // Shared execution and task modules must not depend on concrete backends.
+            if (rel.starts_with("src/exec/") && !rel.starts_with(&format!("src/exec/{backend}/")))
+                || rel.starts_with("src/tasks/")
+            {
                 violations.push(format!("{rel}: concrete backend dependency on {backend}"));
             }
         }
         for target in &refs.modules {
-            if rel == "src/exec/task_sched/scope.rs" && target == "vm" {
+            if rel == "src/tasks/task_sched/scope.rs" && target == "vm" {
                 violations.push(format!("{rel}: scope joins must only borrow heap and execution state"));
                 continue;
             }
@@ -766,7 +768,7 @@ fn scheduler_storage_is_private_even_to_the_parent_module() {
         struct TimerDriver(pub(super) Queue);
         struct Wake { pub(super) task: Task }
     "#;
-    let refs = scan_source("src/exec/task_sched/future.rs", source);
+    let refs = scan_source("src/tasks/task_sched/future.rs", source);
     assert_eq!(refs.exposed_state, BTreeSet::from([
         "restricted FutureRegistry.records".to_owned(),
         "restricted FutureRegistry.next".to_owned(),
@@ -1149,14 +1151,14 @@ fn shared_operations_and_backends_use_the_engine_boundary() {
     for (path, source) in [
         ("src/exec/interp/frame/mod.rs", "use crate::vm::VmContext;"),
         ("src/exec/interp/frame/state.rs", "use super::super::super::super::vm::VmCore;"),
-        ("src/exec/async_cont.rs", "use crate::exec::jit_rt::runtime::frame::JitFrame;"),
-        ("src/exec/task_sched/wait.rs", "use crate::exec::jit_rt::runtime;"),
-        ("src/exec/task_sched/scope.rs", "use crate::vm::VmContext;"),
-        ("src/exec/task_sched/scope.rs", "use super::VmContext as Context;"),
+        ("src/tasks/async_cont.rs", "use crate::exec::jit_rt::runtime::frame::JitFrame;"),
+        ("src/tasks/task_sched/wait.rs", "use crate::exec::jit_rt::runtime;"),
+        ("src/tasks/task_sched/scope.rs", "use crate::vm::VmContext;"),
+        ("src/tasks/task_sched/scope.rs", "use super::VmContext as Context;"),
         ("src/exec/ops/cast.rs", "use crate::interp::frame;"),
         ("src/exec/ops/object/array.rs", "use super::super::super::jit_rt::runtime;"),
         ("src/exec/call/args.rs", "use super::interp;"),
-        ("src/exec/async_cont.rs", "use super::interp::frame::Frame;"),
+        ("src/tasks/async_cont.rs", "use crate::exec::interp::frame::Frame;"),
         ("src/exec/interp/run/mod.rs", "use crate::exec::{jit_rt, engine};"),
         ("src/exec/jit_rt/helpers/call.rs", "use crate::exec::interp;"),
         ("src/exec/engine.rs", "use super::jit_rt::engine::ENGINE;"),
@@ -1168,7 +1170,7 @@ fn shared_operations_and_backends_use_the_engine_boundary() {
     }
     for (path, source) in [
         ("src/components/api.rs", "use crate::exec::{interp, jit_rt};"),
-        ("src/exec/task_sched/scope.rs", "use crate::{gc::Heap, exec::ThreadExecState};"),
+        ("src/tasks/task_sched/scope.rs", "use crate::{gc::Heap, exec::ThreadExecState};"),
         ("src/exec/interp/run/mod.rs", "use z42_interp::SuperInsn;"),
         ("src/exec/jit_rt/engine.rs", "use crate::exec::jit_rt::runtime;"),
         ("src/exec/engine.rs", "#[cfg(test)] use crate::exec::interp;"),

@@ -177,7 +177,7 @@ impl EngineRegistry {
 }
 
 #[cfg(feature = "interp")]
-pub(super) fn baseline(ctx: &VmContext) -> Result<&dyn BaselineEngine> {
+pub(crate) fn baseline(ctx: &VmContext) -> Result<&dyn BaselineEngine> {
     ctx.core().exec().engines.baseline()
 }
 
