@@ -109,6 +109,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     let b = load_payload(self.builder, addr, types::I8);
                     self.builder.ins().brif(b, true_edge, &[], false_edge, &[]);
                 } else {
+                    self.spill_promoted_reg(cond);
                     let cv = self.ri(cond);
                     let inst = self
                         .builder

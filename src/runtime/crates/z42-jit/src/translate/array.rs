@@ -7,14 +7,14 @@ use z42_abi::layout::PackedArrayMode;
 
 impl<'a, 'b> TxCtx<'a, 'b> {
     fn spill_promoted_int(&mut self, reg: u32, val: cranelift_codegen::ir::Value) {
-        if self.promoted.get(reg as usize).copied().unwrap_or(false) {
+        if self.is_promoted(reg) && !self.is_readonly_param(reg) {
             let addr = reg_addr(self.builder, self.regs_base, reg);
             store_const_tag(self.builder, addr, TAG_I64, val);
         }
     }
 
     fn spill_promoted_val(&mut self, reg: u32, bits_i64: cranelift_codegen::ir::Value) {
-        if self.promoted.get(reg as usize).copied().unwrap_or(false) {
+        if self.is_promoted(reg) && !self.is_readonly_param(reg) {
             let addr = reg_addr(self.builder, self.regs_base, reg);
             let tag = if is_typed(self.reg_types, reg, IrType::F64) {
                 TAG_F64

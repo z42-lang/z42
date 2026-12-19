@@ -1004,3 +1004,91 @@ fn dominating_non_entry_const_folds_in_dominated_loop_but_not_sibling_branch() {
         prog.code[b3_start]
     );
 }
+
+#[test]
+fn call_convert_prim_fuses_eligible_two_arg_call_and_skips_multi_use() {
+    use z42_abi::ir::{IrCallSite, IrDirectFieldReader, IrStrIntrinsic};
+    use z42_abi::types::{AbiOpaqueSpan, AbiStr, AbiU32Span};
+
+    let args = [0u32, 1u32];
+    let site = IrCallSite {
+        func: AbiStr::EMPTY,
+        args: AbiU32Span {
+            ptr: args.as_ptr(),
+            len: args.len(),
+        },
+        mta: AbiOpaqueSpan::EMPTY,
+        token_ptr: std::ptr::null(),
+        direct_reader: IrDirectFieldReader::NONE,
+        method_id: 0,
+        linear_offset: 0,
+        has_forwarded_mta: 0,
+        str_intrinsic: IrStrIntrinsic::None,
+        _pad: [0; 6],
+    };
+    let sites = [site];
+    let insns = [
+        IrInsn::Call { dst: 2, site: 0 },
+        IrInsn::Convert {
+            dst: 3,
+            src: 2,
+            to_tag: type_tag::I32,
+        },
+    ];
+    let types = [IrType::Ref, IrType::I32, IrType::Unknown, IrType::I32];
+
+    // Single-use `r2` -> fused into `BcOp::CallConvertPrim`.
+    let blocks_fused = [IrBlock {
+        insns_start: 0,
+        insns_len: 2,
+        terminator: IrTerm::RetVal { reg: 3 },
+    }];
+    let ir_fused = IrFunction {
+        call_sites_ptr: sites.as_ptr(),
+        call_sites_len: sites.len(),
+        ..make_ir(&blocks_fused, &insns, &types, 4, 2)
+    };
+    let tails_fused = crate::fusion::plan_tails_slice(&blocks_fused, &insns, &types, true);
+    let prog_fused = Program::prepare(&ir_fused, &tails_fused).expect("valid flat program");
+    assert!(
+        matches!(
+            prog_fused.code[0],
+            BcOp::Call {
+                dst: 2,
+                site: 0,
+                block: 0,
+                ii: 0,
+            }
+        ),
+        "expected fused BcOp::Call, got {:?}",
+        prog_fused.code[0]
+    );
+    assert_eq!(prog_fused.call_fasts[0].convert_to_tag, type_tag::I32);
+    assert_eq!(prog_fused.call_fasts[0].convert_dst, 3);
+    assert!(matches!(prog_fused.code[1], BcOp::RetVal { reg: 3 }));
+
+    // Multi-use `r2` (returned directly after Convert) -> must stay unfused `Call` + `ConvertPrim`.
+    let blocks_unfused = [IrBlock {
+        insns_start: 0,
+        insns_len: 2,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let ir_unfused = IrFunction {
+        call_sites_ptr: sites.as_ptr(),
+        call_sites_len: sites.len(),
+        ..make_ir(&blocks_unfused, &insns, &types, 4, 2)
+    };
+    let tails_unfused = crate::fusion::plan_tails_slice(&blocks_unfused, &insns, &types, true);
+    let prog_unfused = Program::prepare(&ir_unfused, &tails_unfused).expect("valid flat program");
+    assert!(matches!(prog_unfused.code[0], BcOp::Call { dst: 2, site: 0, .. }));
+    assert_eq!(prog_unfused.call_fasts[0].convert_to_tag, 0);
+    assert!(matches!(
+        prog_unfused.code[1],
+        BcOp::ConvertPrim {
+            dst: 3,
+            src: 2,
+            to_tag: type_tag::I32
+        }
+    ));
+}
+

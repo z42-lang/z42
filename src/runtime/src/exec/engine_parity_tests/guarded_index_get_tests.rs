@@ -461,3 +461,168 @@ fn guarded_index_get_typed_dst_fast_path_and_mode_mismatch_fallback() {
     );
 }
 
+#[test]
+fn guarded_index_get_fused_convert_f64_char_and_narrowing_slow_path_parity() {
+    use crate::object::{TAG_CHAR, TAG_F64};
+
+    let make_convert_driver = |name: &str, ret_type: &str, to_tag: u8, dst_ty: IrType| {
+        let blocks = vec![BasicBlock {
+            label: "entry".into(),
+            instructions: vec![
+                Instruction::Call(Box::new(CallInsn {
+                    dst: 2,
+                    func: "Buf.GetItem".to_string(),
+                    args: Box::new([0, 1]),
+                    method_type_args: Box::default(),
+                })),
+                Instruction::Convert {
+                    dst: 3,
+                    src: 2,
+                    to_tag,
+                },
+            ],
+            terminator: Terminator::Ret { reg: Some(3) },
+        }];
+        let block_index = [("entry".to_string(), 0)].into_iter().collect();
+        Function::new(crate::zpkg::ir::Function {
+            name: name.to_string(),
+            param_count: 2,
+            ret_type: ret_type.to_string(),
+            exec_mode: ExecMode::Interp,
+            blocks,
+            is_static: true,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 0,
+            params_from: 0xFF,
+            max_reg: 3,
+            cold: None,
+            reg_types: Box::new([IrType::Ref, IrType::I32, IrType::Unknown, dst_ty]),
+            block_index,
+            branch_targets: Vec::new(),
+            frame_meta: None,
+        })
+    };
+
+    let run = |use_jit: bool| {
+        let functions = vec![
+            make_get_item_func(),
+            make_convert_driver("ConvF64", "double", TAG_F64, IrType::F64),
+            make_convert_driver("ConvChar", "char", TAG_CHAR, IrType::Char),
+            make_convert_driver("ConvI32", "int", TAG_I32, IrType::I32),
+        ];
+        let func_index = functions
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.name.clone(), i))
+            .collect();
+        let module = Module::new(
+            crate::zpkg::image::ModuleData {
+                name: "guarded_index_get_fused_convert".to_string(),
+                string_pool: vec!["out_of_range".to_string()],
+                classes: Vec::new(),
+                func_index,
+            },
+            functions,
+            rustc_hash::FxHashMap::default(),
+        );
+        let vm = VmContext::new();
+        crate::metadata::resolve::resolve_module(&module, &vm.resolve_services());
+        if use_jit {
+            install(&vm, &module, default_config()).expect("install jit");
+            assert!(resolve_id(&vm, 0) && resolve_id(&vm, 1) && resolve_id(&vm, 2) && resolve_id(&vm, 3));
+        }
+        let invoke = |fn_idx: usize, buf: Value, idx: i64| {
+            if use_jit {
+                call_fn(&vm, &module, &module.functions[fn_idx], &[buf, Value::I64(idx)])
+            } else {
+                invoke_baseline(&vm, &module, &module.functions[fn_idx], &[buf, Value::I64(idx)])
+            }
+        };
+
+        // Fused Call + Convert(F64)
+        let td_f = buf_type_desc("BufConvF64");
+        let arr_f = ArrayObject::alloc_typed(
+            vm.heap(),
+            "double",
+            vec![Value::F64(1.25), Value::F64(2.5), Value::F64(-3.75)],
+        );
+        let buf_f = vm
+            .heap()
+            .alloc_object(td_f, vec![Value::I64(3), arr_f], NativeData::None);
+        for i in 0..2 {
+            assert!(invoke(1, buf_f, i).is_ok());
+        }
+        let hits_f = z42_jit::test_hooks::call_helper_hits();
+        let mut f_vals = Vec::new();
+        for i in 0..3 {
+            match invoke(1, buf_f, i).unwrap() {
+                ExecOutcome::Returned(Some(Value::F64(v))) => f_vals.push(v),
+                other => panic!("expected F64, got {other:?}"),
+            }
+        }
+        if use_jit {
+            assert_eq!(
+                z42_jit::test_hooks::call_helper_hits(),
+                hits_f,
+                "fused Call+Convert(F64) must execute inline without call helper"
+            );
+        }
+
+        // Fused Call + Convert(Char)
+        let td_c = buf_type_desc("BufConvChar");
+        let arr_c = ArrayObject::alloc_typed(
+            vm.heap(),
+            "char",
+            vec![Value::Char('z'), Value::Char('4'), Value::Char('2')],
+        );
+        let buf_c = vm
+            .heap()
+            .alloc_object(td_c, vec![Value::I64(3), arr_c], NativeData::None);
+        for i in 0..2 {
+            assert!(invoke(2, buf_c, i).is_ok());
+        }
+        let hits_c = z42_jit::test_hooks::call_helper_hits();
+        let mut c_vals = Vec::new();
+        for i in 0..3 {
+            match invoke(2, buf_c, i).unwrap() {
+                ExecOutcome::Returned(Some(Value::Char(c))) => c_vals.push(c),
+                other => panic!("expected Char, got {other:?}"),
+            }
+        }
+        if use_jit {
+            assert_eq!(
+                z42_jit::test_hooks::call_helper_hits(),
+                hits_c,
+                "fused Call+Convert(Char) must execute inline without call helper"
+            );
+        }
+
+        // Fused Call + Convert(I32) on an i64[] backing array must fall back to slow path
+        // and narrow 64-bit values to signed 32-bit (`0x1_0000_0007i64 as i32 == 7`).
+        let td_i = buf_type_desc("BufConvI64ToI32");
+        let arr_i64 = ArrayObject::alloc_typed(
+            vm.heap(),
+            "long",
+            vec![Value::I64(0x1_0000_0007i64), Value::I64(0x1_FFFF_FFFEi64)],
+        );
+        let buf_i = vm
+            .heap()
+            .alloc_object(td_i, vec![Value::I64(2), arr_i64], NativeData::None);
+        let mut narrowed = Vec::new();
+        for i in [0, 1, 0, 1] {
+            match invoke(3, buf_i, i).unwrap() {
+                ExecOutcome::Returned(Some(Value::I64(n))) => narrowed.push(n),
+                other => panic!("expected narrowed I64, got {other:?}"),
+            }
+        }
+        (f_vals, c_vals, narrowed)
+    };
+
+    let interp = run(false);
+    let jit = run(true);
+    assert_eq!(interp, (vec![1.25, 2.5, -3.75], vec!['z', '4', '2'], vec![7, -2, 7, -2]));
+    assert_eq!(jit, interp);
+}
+
+

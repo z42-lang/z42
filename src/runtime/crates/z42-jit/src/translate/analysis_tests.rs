@@ -46,7 +46,7 @@ fn promotes_int_and_f64_across_async_suspend_await_task_and_typed_copy() {
         insns_len: insns.len() as u32,
         terminator: IrTerm::RetVal { reg: 0 },
     }];
-    let ok = compute_promotable_regs(&rt, 6, &blocks, &insns, &[], true);
+    let ok = compute_promotable_regs(&rt, 6, 0, &blocks, &insns, &[], true);
     assert!(ok[0], "int counter should be promoted");
     assert!(ok[1], "int Copy target should be promoted");
     assert!(ok[2], "f64 accumulator should be promoted");
@@ -80,7 +80,7 @@ fn promotes_typed_int_div_and_rem_operands_and_destinations() {
         insns_len: insns.len() as u32,
         terminator: IrTerm::RetVal { reg: 2 },
     }];
-    let ok = compute_promotable_regs(&rt, 5, &blocks, &insns, &[], true);
+    let ok = compute_promotable_regs(&rt, 5, 2, &blocks, &insns, &[], true);
     assert!(ok[0] && ok[1] && ok[2] && ok[3]);
     assert!(!ok[4] && !ok[5]);
     assert!(instr_uses_int_cache(&rt, &insns[0]));
@@ -124,7 +124,7 @@ fn promotes_typed_array_len_and_scalar_field_get_destinations() {
         insns_len: insns.len() as u32,
         terminator: IrTerm::RetVal { reg: 2 },
     }];
-    let ok = compute_promotable_regs(&rt, 5, &blocks, &insns, &[], true);
+    let ok = compute_promotable_regs(&rt, 5, 1, &blocks, &insns, &[], true);
     assert!(!ok[0], "Ref receiver cannot be promoted");
     assert!(ok[1], "typed integer ArrayLen dst should be promoted");
     assert!(ok[2], "typed integer FieldGet dst should be promoted");
@@ -136,8 +136,8 @@ fn promotes_typed_array_len_and_scalar_field_get_destinations() {
 #[test]
 fn non_infectious_promotion_keeps_scalars_promoted_across_calls_sets_tostr_and_converts() {
     let rt = [
-        IrType::I32,     // r0: loop counter passed to Call, FieldSet, StaticSet, ToStr, Convert(i->f)
-        IrType::F64,     // r1: float converted from r0 and converted back to int
+        IrType::I32,     // r0: local loop counter passed to Call, FieldSet, StaticSet, ToStr, Convert(i->f)
+        IrType::F64,     // r1: local float converted from r0 and converted back to int
         IrType::I64,     // r2: Call/VCall scalar return dst
         IrType::I32,     // r3: address-taken slot -> disqualified
         IrType::Ref,     // r4: object receiver
@@ -177,12 +177,41 @@ fn non_infectious_promotion_keeps_scalars_promoted_across_calls_sets_tostr_and_c
         catch_type: AbiStr::from_str(""),
         catch_key_ptr: core::ptr::null(),
     }];
-    let ok = compute_promotable_regs(&rt, 6, &blocks, &insns, &exceptions, true);
-    assert!(ok[0], "scalar read by Call/FieldSet/StaticSet/ToStr/Convert stays promoted");
+    let ok = compute_promotable_regs(&rt, 6, 0, &blocks, &insns, &exceptions, true);
+    assert!(ok[0], "local scalar read by Call/FieldSet/StaticSet/ToStr/Convert stays promoted");
     assert!(ok[1], "f64 produced and consumed by Convert stays promoted");
     assert!(!ok[2], "Call/VCall dst stays memory-backed to preserve dynamic return tags");
     assert!(!ok[3], "address-taken slot must be disqualified");
     assert!(!ok[6], "catch register must be disqualified");
+}
+
+#[test]
+fn untyped_cmp_disqualifies_param_but_keeps_local_promoted() {
+    // Mirrors `Std.Int32.Equals(int other)`: `this` (r0) is Unknown, `other` (r1) is an I32
+    // parameter that may arrive as `Value::BoxedStruct` via boxed-primitive VCall, while `r3`
+    // is a local I32 guaranteed to carry `TAG_I64`.
+    let rt = [
+        IrType::Unknown, // r0: this (param)
+        IrType::I32,     // r1: other (param) -> disqualified by untyped Eq
+        IrType::Bool,    // r2: cmp result
+        IrType::I32,     // r3: local I32 -> stays promoted across untyped Eq
+        IrType::F64,     // r4: local F64 written by ConstI32 -> disqualified
+    ];
+    let insns = [
+        IrInsn::Eq { dst: 2, a: 0, b: 1 },
+        IrInsn::ConstI32 { dst: 3, val: 7 },
+        IrInsn::Eq { dst: 2, a: 0, b: 3 },
+        IrInsn::ConstI32 { dst: 4, val: 1 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: insns.len() as u32,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let ok = compute_promotable_regs(&rt, 4, 2, &blocks, &insns, &[], true);
+    assert!(!ok[1], "parameter read by untyped Eq must keep its runtime Value tag");
+    assert!(ok[3], "local scalar read by untyped Eq stays promoted");
+    assert!(!ok[4], "ConstI32 writing to an F64 slot must disqualify dst");
 }
 
 #[test]

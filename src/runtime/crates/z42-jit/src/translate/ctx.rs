@@ -27,6 +27,8 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) barrier: Option<(*const c_void, *const c_void)>,
     pub(super) promoted: &'a [bool],
     pub(super) reg_reads: &'a [bool],
+    pub(super) reg_defs: &'a [u32],
+    pub(super) first_local: u32,
     pub(super) max_reg: u32,
     pub(super) cl_blocks: &'a [Block],
     pub(super) regs_base: Value,
@@ -188,11 +190,20 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         }
     }
 
+    /// Returns true when `reg` is an unwritten parameter slot (`reg < first_local` with
+    /// zero definitions in the function body), so `frame.regs[reg]` already holds the exact
+    /// caller-supplied `Value` (tag + payload) for the entire invocation.
+    #[inline]
+    pub(super) fn is_readonly_param(&self, reg: u32) -> bool {
+        reg < self.first_local && self.reg_defs.get(reg as usize).copied().unwrap_or(1) == 0
+    }
+
     /// Spill a single 2C-promoted Cranelift `Variable` into its `frame.regs[reg]` slot
-    /// before a helper call that reads `frame.regs[reg]`. No-op if `reg` is not promoted.
+    /// before a helper call that reads `frame.regs[reg]`. No-op if `reg` is not promoted
+    /// or is a read-only parameter (whose memory slot already holds the caller's `Value`).
     #[inline]
     pub(super) fn spill_promoted_reg(&mut self, reg: u32) {
-        if self.is_promoted(reg) {
+        if self.is_promoted(reg) && !self.is_readonly_param(reg) {
             let val = self.builder.use_var(Variable::from_u32(reg));
             let addr = reg_addr(self.builder, self.regs_base, reg);
             let tag = self.promoted_tag(reg);
@@ -205,7 +216,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     #[inline]
     pub(super) fn spill_promoted_regs_slice(&mut self, regs: &[u32]) {
         for (i, &r) in regs.iter().enumerate() {
-            if self.is_promoted(r) && !regs[..i].contains(&r) {
+            if self.is_promoted(r) && !self.is_readonly_param(r) && !regs[..i].contains(&r) {
                 self.spill_promoted_reg(r);
             }
         }
@@ -230,10 +241,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     /// continuation capture (`capture_native_suspend`) sees current scalar values.
     pub(super) fn spill_promoted_regs(&mut self) {
         for (reg, &is_promoted) in self.promoted.iter().enumerate() {
-            if !is_promoted {
+            let r = reg as u32;
+            if !is_promoted || self.is_readonly_param(r) {
                 continue;
             }
-            let r = reg as u32;
             let val = self.builder.use_var(Variable::from_u32(r));
             let addr = reg_addr(self.builder, self.regs_base, r);
             let tag = self.promoted_tag(r);

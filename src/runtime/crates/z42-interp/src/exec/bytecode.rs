@@ -498,8 +498,13 @@ pub(crate) struct CallFastSlot {
     pub(crate) epoch_ptr: AtomicPtr<AtomicU32>,
     pub(crate) amb_ptr: AtomicPtr<AtomicBool>,
     pub(crate) kind: AtomicU8,
+    /// Non-zero `type_tag` when an immediately following `Convert(call_dst, to_tag)` was
+    /// fused into this call site (zero when unfused). Immutable after `Program::prepare`.
+    pub(crate) convert_to_tag: u8,
     pub(crate) recv: u16,
     pub(crate) arg1: u16,
+    /// Final destination register for a fused `Convert` when `convert_to_tag != 0`.
+    pub(crate) convert_dst: u16,
 }
 
 #[inline(never)]
@@ -522,6 +527,9 @@ unsafe fn try_call_fast(
     let arg1 = unsafe { *regs.add(usize::from(cf.arg1)) };
     match cf.kind.load(Ordering::Relaxed) {
         CALL_FAST_APPEND => {
+            if cf.convert_to_tag != 0 {
+                return false;
+            }
             if unsafe { GuardedAppend::try_append_mono(layout, mono, obj, arg1) } {
                 unsafe {
                     fast_mem::write_reg_raw(regs, dst, value_tag::NULL, 0);
@@ -531,6 +539,15 @@ unsafe fn try_call_fast(
         }
         CALL_FAST_INDEX_GET => {
             if let Some(val) = unsafe { GuardedIndexGet::try_get_mono(layout, mono, obj, arg1) } {
+                if cf.convert_to_tag != 0 {
+                    if let Some((tag, payload)) = convert_prim_fast(val, cf.convert_to_tag) {
+                        unsafe {
+                            fast_mem::write_reg_raw(regs, cf.convert_dst, tag, payload);
+                        }
+                        return true;
+                    }
+                    return false;
+                }
                 unsafe {
                     fast_mem::write_reg_raw(regs, dst, val.tag, val.payload);
                 }
@@ -540,6 +557,67 @@ unsafe fn try_call_fast(
         _ => {}
     }
     false
+}
+
+#[inline(always)]
+fn is_fast_convert_prim_tag(to_tag: u8) -> bool {
+    matches!(
+        to_tag,
+        type_tag::I8
+            | type_tag::I16
+            | type_tag::I32
+            | type_tag::I64
+            | type_tag::U8
+            | type_tag::U16
+            | type_tag::U32
+            | type_tag::U64
+            | type_tag::F32
+            | type_tag::F64
+            | type_tag::CHAR
+    )
+}
+
+#[cold]
+#[inline(never)]
+fn convert_prim_rare(val: AbiValue, to_tag: u8) -> Option<(u8, u64)> {
+    if val.tag == value_tag::I64 {
+        let x = val.payload as i64;
+        let out = match to_tag {
+            type_tag::I8 => i64::from(x as i8),
+            type_tag::I16 => i64::from(x as i16),
+            type_tag::U8 => i64::from(x as u8),
+            type_tag::U16 => i64::from(x as u16),
+            type_tag::U32 => i64::from(x as u32),
+            type_tag::U64 => x,
+            _ => return None,
+        };
+        return Some((value_tag::I64, out as u64));
+    }
+    if val.tag == value_tag::F64 && to_tag == type_tag::F32 {
+        return Some((value_tag::F64, val.payload));
+    }
+    if val.tag == value_tag::CHAR
+        && to_tag == type_tag::CHAR
+        && char::from_u32(val.payload as u32).is_some()
+    {
+        return Some((value_tag::CHAR, val.payload));
+    }
+    None
+}
+
+#[inline(always)]
+fn convert_prim_fast(val: AbiValue, to_tag: u8) -> Option<(u8, u64)> {
+    if val.tag == value_tag::I64 {
+        if to_tag == type_tag::I32 {
+            return Some((value_tag::I64, i64::from(val.payload as i32) as u64));
+        }
+        if to_tag == type_tag::I64 {
+            return Some((value_tag::I64, val.payload));
+        }
+    } else if val.tag == value_tag::F64 && to_tag == type_tag::F64 {
+        return Some((value_tag::F64, val.payload));
+    }
+    convert_prim_rare(val, to_tag)
 }
 
 /// Whole-function predecoded flat bytecode plan.
@@ -1052,6 +1130,7 @@ impl Program {
         let types = unsafe { ir.reg_types() };
         let strs = unsafe { ir.strs() };
         let vcall_sites = unsafe { ir.vcall_sites() };
+        let call_sites = unsafe { ir.call_sites() };
         if blocks.len() != tails.len() {
             return None;
         }
@@ -1098,6 +1177,7 @@ impl Program {
         let mut elidable_slot: Vec<Option<usize>> = vec![None; max_reg];
 
         let mut u16_pc_targets: Vec<(usize, usize)> = Vec::new();
+        let mut fused_call_converts: Vec<(usize, u8, u16)> = Vec::new();
         let mut any_dead = false;
 
         macro_rules! push_op {
@@ -1339,6 +1419,63 @@ impl Program {
                                         ii += 2;
                                         continue;
                                     }
+                                }
+                            }
+                        }
+                    }
+                    // Fuse adjacent `call_dst = Call(site)` + `dst = Convert(call_dst, to_tag)`
+                    // when `call_dst` is a single-def, single-use unpinned `Unknown` register
+                    // and `site` is eligible for `CallFastSlot` (e.g., generic `List<T>.get_Item`).
+                    if let (
+                        IrInsn::Call { dst: call_dst, site },
+                        IrInsn::Convert { dst, src, to_tag },
+                    ) = (*insn, body[ii + 1])
+                    {
+                        if src == call_dst
+                            && call_dst < ir.max_reg
+                            && dst < ir.max_reg
+                            && !analysis.pinned[call_dst as usize]
+                            && analysis.defs[call_dst as usize] == 1
+                            && analysis.uses[call_dst as usize] == 1
+                            && matches!(types.get(call_dst as usize), Some(IrType::Unknown))
+                            && is_fast_convert_prim_tag(to_tag)
+                        {
+                            if let (Ok(dst_u16), Ok(call_dst_u16), Ok(site_u16)) = (
+                                u16::try_from(dst),
+                                u16::try_from(call_dst),
+                                u16::try_from(site),
+                            ) {
+                                let eligible = call_sites.get(site as usize).is_some_and(|cs| {
+                                    cs.has_forwarded_mta == 0
+                                        && cs.mta.len == 0
+                                        && cs.str_intrinsic == IrStrIntrinsic::None
+                                        && cs.direct_reader.entry.is_null()
+                                        && cs.args.len == 2
+                                        && !cs.args.ptr.is_null()
+                                        && {
+                                            let args = unsafe { cs.args.as_slice() };
+                                            args[0] < ir.max_reg
+                                                && args[1] < ir.max_reg
+                                                && args[0] < u32::from(CALL_FAST_INELIGIBLE)
+                                                && args[1] < u32::from(CALL_FAST_INELIGIBLE)
+                                        }
+                                });
+                                if eligible {
+                                    elidable_slot.fill(None);
+                                    block_consts[call_dst as usize] = None;
+                                    block_consts[dst as usize] = None;
+                                    fused_call_converts.push((site as usize, to_tag, dst_u16));
+                                    push_op!(
+                                        BcOp::Call {
+                                            dst: call_dst_u16,
+                                            site: site_u16,
+                                            block: b_u16,
+                                            ii: ii as u16,
+                                        },
+                                        (b_u16, ii as u16)
+                                    );
+                                    ii += 2;
+                                    continue;
                                 }
                             }
                         }
@@ -1819,12 +1956,21 @@ impl Program {
                     epoch_ptr: AtomicPtr::new(core::ptr::null_mut()),
                     amb_ptr: AtomicPtr::new(core::ptr::null_mut()),
                     kind: AtomicU8::new(CALL_FAST_NONE),
+                    convert_to_tag: 0,
                     recv,
                     arg1,
+                    convert_dst: 0,
                 }
             })
             .collect::<Vec<_>>()
             .into_boxed_slice();
+        let mut call_fasts = call_fasts;
+        for (site_idx, to_tag, cv_dst) in fused_call_converts {
+            if let Some(cf) = call_fasts.get_mut(site_idx) {
+                cf.convert_to_tag = to_tag;
+                cf.convert_dst = cv_dst;
+            }
+        }
 
         Some(Box::new(Self {
             starts: starts.into_boxed_slice(),
@@ -3410,6 +3556,58 @@ impl Program {
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     unsafe fn exec_call_bc(
+        &self,
+        env: &ExecEnv<'_>,
+        packed_sp: u64,
+        pc_idx: usize,
+        dst: u16,
+        site: u16,
+        block: u16,
+        ii: u16,
+    ) -> (usize, u64) {
+        let (next_idx, next_sp) =
+            unsafe { self.exec_call_bc_inner(env, packed_sp, pc_idx, dst, site, block, ii) };
+        if next_idx != pc_idx + 1 {
+            return (next_idx, next_sp);
+        }
+        let Some(cf) = self.call_fasts.get(usize::from(site)) else {
+            return (next_idx, next_sp);
+        };
+        if cf.convert_to_tag == 0 {
+            return (next_idx, next_sp);
+        }
+        let regs = unsafe { (*env.frame).native.regs.ptr };
+        let val = unsafe { *regs.add(usize::from(dst)) };
+        if let Some((tag, payload)) = convert_prim_fast(val, cf.convert_to_tag) {
+            unsafe { fast_mem::write_reg_raw(regs, cf.convert_dst, tag, payload) };
+            return (next_idx, next_sp);
+        }
+        let block_idx = usize::from(block);
+        let conv_ii = usize::from(ii) + 1;
+        let abs_insn = (unsafe { env.ir.blocks() }[block_idx].insns_start as usize) + conv_ii;
+        let insns = unsafe { env.ir.insns() };
+        let reg_types = unsafe { env.ir.reg_types() };
+        let res = unsafe {
+            exec_instr::<false>(
+                env.engine,
+                env.thread,
+                env.module,
+                env.plan,
+                env.ir,
+                reg_types,
+                &mut *env.frame,
+                block_idx,
+                conv_ii,
+                &insns[abs_insn],
+            )
+        };
+        let after = unsafe { self.finish_non_continue(env, block_idx, pc_idx, res) };
+        (after, next_sp)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    unsafe fn exec_call_bc_inner(
         &self,
         env: &ExecEnv<'_>,
         packed_sp: u64,
