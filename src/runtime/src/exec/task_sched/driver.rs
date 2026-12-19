@@ -159,8 +159,11 @@ impl TaskRuntime {
     }
 
     /// Poll due timers synchronously (needed on single-threaded / wasm32 and to avoid wakeup lag).
+    #[inline]
     pub(crate) fn poll_timers(&self) {
-        self.poll_timers_at(monotonic_ns());
+        if self.timers.has_armed_timers() {
+            self.poll_timers_at(monotonic_ns());
+        }
     }
 
     /// Resolve a finished `WaitSlot` into the `StepInput` delivered to its resuming continuation.

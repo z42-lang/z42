@@ -58,6 +58,8 @@ mod vm_config {
         pub vm_thread_stack_size: usize,
         /// Target concurrency for the M:N async work-stealing pool (`0`/`1` = single-threaded).
         pub async_workers: usize,
+        /// Maximum worker threads in the elastic blocking offload pool.
+        pub blocking_max_threads: usize,
     }
 }
 
@@ -165,6 +167,10 @@ pub struct RuntimeConfig {
     /// `None` = available CPU cores, `0`/`1` = single-threaded cooperative mode.
     /// Read through [`RuntimeConfig::async_workers`].
     pub async_workers: Option<usize>,
+    /// `Z42_BLOCKING_MAX_THREADS` — maximum threads in the elastic blocking offload pool;
+    /// `None` = `clamp(available_parallelism * 8, 64, 512)`.
+    /// Read through [`RuntimeConfig::blocking_max_threads`].
+    pub blocking_max_threads: Option<usize>,
     /// `Z42_GC_ADAPTIVE_PROMOTION` — whether the minor sweep may lower the promotion age by
     /// one tier when that tier is measured to reclaim nothing (adaptive-promotion).
     /// Default on; `0` pins the configured age. See
@@ -321,6 +327,7 @@ impl Default for RuntimeConfig {
             gc_loh_bytes: None,
             thread_stack_bytes: None,
             async_workers: None,
+            blocking_max_threads: None,
             gc_adaptive_promotion: gc.adaptive_promotion,
             gc_incremental: gc.incremental,
             gc_pause_target_ms: gc.pause_target_ms,
@@ -376,6 +383,24 @@ impl RuntimeConfig {
                     .map(|n| n.get())
                     .unwrap_or(1)
                     .clamp(1, 64)
+            })
+        }
+    }
+
+    /// Maximum worker threads in the elastic blocking offload pool.
+    pub fn blocking_max_threads(&self) -> usize {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = self.blocking_max_threads;
+            0
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.blocking_max_threads.unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map(|n| n.get().saturating_mul(8))
+                    .unwrap_or(64)
+                    .clamp(64, 512)
             })
         }
     }
@@ -473,6 +498,7 @@ impl RuntimeConfig {
             gc_loh_bytes:        parse_gc_loh_bytes(&get),
             thread_stack_bytes:  parse_thread_stack_bytes(&get),
             async_workers:       parse_async_workers(&get),
+            blocking_max_threads: parse_blocking_max_threads(&get),
             gc_near_limit_ratio: parse_gc_ratio(&get, "Z42_GC_NEAR_LIMIT_RATIO", 0.90),
             gc_pressure_ratio:   parse_gc_ratio(&get, "Z42_GC_PRESSURE_RATIO",   0.75),
             gc_throttle_ratio:   parse_gc_ratio(&get, "Z42_GC_THROTTLE_RATIO",   0.10),

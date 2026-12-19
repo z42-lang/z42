@@ -306,7 +306,7 @@ pub(crate) mod typed {
 
     #[builtin(name = "__cancel_source_owned")]
     pub(crate) fn cancel_source_owned(ctx: &VmContext) -> Value {
-        let id = ctx.core().exec().task_runtime.new_cancel_node(0);
+        let id = ctx.core().exec().task_runtime.new_cancel_node_for(ctx.exec(), 0);
         cancel_handle(ctx, id, crate::exec::task_sched::CancellationRegistry::release_owner)
     }
 

@@ -40,9 +40,12 @@ pub(super) const PARK_UNWINDING: u8 = 0;
 pub(super) const PARK_PARKED: u8 = 1;
 pub(super) const PARK_WOKEN_BEFORE_PARK: u8 = 2;
 
-/// 64-way sharded concurrent table keyed by `u64` IDs to avoid global lock contention.
+#[repr(align(64))]
+struct TableShard<V>(Mutex<FxHashMap<u64, V>>);
+
+/// 64-way cache-line-aligned sharded concurrent table keyed by `u64` IDs.
 pub(crate) struct ShardedTable<V> {
-    shards: Box<[Mutex<FxHashMap<u64, V>>; SHARD_COUNT]>,
+    shards: Box<[TableShard<V>; SHARD_COUNT]>,
 }
 
 impl<V> Default for ShardedTable<V> {
@@ -57,13 +60,13 @@ impl<V> ShardedTable<V> {
     pub(crate) fn diagnostic_len(&self) -> Option<usize> {
         let mut total = 0;
         for shard in self.shards.iter() {
-            total += shard.try_lock()?.len();
+            total += shard.0.try_lock()?.len();
         }
         Some(total)
     }
 
     pub(crate) fn new() -> Self {
-        let shards = std::array::from_fn(|_| Mutex::new(FxHashMap::default()));
+        let shards = std::array::from_fn(|_| TableShard(Mutex::new(FxHashMap::default())));
         Self {
             shards: Box::new(shards),
         }
@@ -76,28 +79,28 @@ impl<V> ShardedTable<V> {
 
     #[inline]
     pub(crate) fn insert(&self, id: u64, value: V) -> Option<V> {
-        self.shards[Self::shard_index(id)].lock().insert(id, value)
+        self.shards[Self::shard_index(id)].0.lock().insert(id, value)
     }
 
     #[inline]
     pub(crate) fn remove(&self, id: u64) -> Option<V> {
-        self.shards[Self::shard_index(id)].lock().remove(&id)
+        self.shards[Self::shard_index(id)].0.lock().remove(&id)
     }
 
     #[inline]
     pub(crate) fn with<R>(&self, id: u64, f: impl FnOnce(&V) -> R) -> Option<R> {
-        let guard = self.shards[Self::shard_index(id)].lock();
+        let guard = self.shards[Self::shard_index(id)].0.lock();
         guard.get(&id).map(f)
     }
 
     #[inline]
     pub(crate) fn with_mut<R>(&self, id: u64, f: impl FnOnce(&mut V) -> R) -> Option<R> {
-        let mut guard = self.shards[Self::shard_index(id)].lock();
+        let mut guard = self.shards[Self::shard_index(id)].0.lock();
         guard.get_mut(&id).map(f)
     }
 
     pub(crate) fn remove_if(&self, id: u64, predicate: impl FnOnce(&mut V) -> bool) -> Option<V> {
-        let mut guard = self.shards[Self::shard_index(id)].lock();
+        let mut guard = self.shards[Self::shard_index(id)].0.lock();
         if predicate(guard.get_mut(&id)?) {
             guard.remove(&id)
         } else {
@@ -111,7 +114,7 @@ impl<V> ShardedTable<V> {
     pub(super) fn debug_rows<T>(&self, limit: usize, copy: impl Fn(u64, &V) -> T) -> (Vec<T>, bool) {
         let mut rows = Vec::new();
         for shard in self.shards.iter() {
-            let guard = shard.lock();
+            let guard = shard.0.lock();
             for (&id, value) in guard.iter() {
                 if rows.len() == limit {
                     return (rows, true);
@@ -125,7 +128,7 @@ impl<V> ShardedTable<V> {
     pub(crate) fn collect_ids(&self, mut pred: impl FnMut(&V) -> bool) -> Vec<u64> {
         let mut out = Vec::new();
         for shard in self.shards.iter() {
-            let guard = shard.lock();
+            let guard = shard.0.lock();
             for (&id, v) in guard.iter() {
                 if pred(v) {
                     out.push(id);

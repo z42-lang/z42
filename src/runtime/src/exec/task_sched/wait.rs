@@ -15,10 +15,10 @@ struct SlotMonitorWaker {
 }
 
 impl MonitorWaker for SlotMonitorWaker {
-    fn wake(&self) {
-        if let Some(rt) = self.rt.upgrade() {
-            rt.win_wait_slot(self.slot_id, WAIT_READY, 0);
-        }
+    fn wake(&self) -> bool {
+        self.rt
+            .upgrade()
+            .is_some_and(|rt| rt.win_wait_slot(self.slot_id, WAIT_READY, 0))
     }
 }
 
@@ -280,7 +280,7 @@ impl TaskRuntime {
 
     // ── Await / Wait Primitives ──────────────────────────────────────────────
 
-    fn check_pre_wait_cancel_or_timeout(
+    pub(super) fn check_pre_wait_cancel_or_timeout(
         &self,
         ctx: &VmContext,
         module: &Module,
@@ -332,7 +332,7 @@ impl TaskRuntime {
             return Self::wait_result(Self::terminal_input(ctx, module, &task_obj, status, first_observer));
         }
 
-        let slot_id = self.alloc_id();
+        let slot_id = self.alloc_id_for(ctx.exec());
         let (waiter_tid, cancel_nid, deadline_ns) = self.wait_context(ctx.exec());
 
         let mut slot = WaitSlot::new(
@@ -402,7 +402,7 @@ impl TaskRuntime {
             return Ok(WAIT_READY as i32);
         }
 
-        let slot_id = self.alloc_id();
+        let slot_id = self.alloc_id_for(ctx.exec());
         let (waiter_tid, cancel_nid, deadline_ns) = self.wait_context(ctx.exec());
 
         let mut slot = WaitSlot::new(
@@ -448,7 +448,7 @@ impl TaskRuntime {
             if state.waiting.is_some() {
                 return Err(BuiltinError::Argument("concurrent MoveNext on one enumerator".into()));
             }
-            let id = self.alloc_id();
+            let id = self.alloc_id_for(ctx.exec());
             self.wait_slots.insert(id, WaitSlot::new(tid, WaitKind::Each(Arc::clone(queue)), cancel));
             state.waiting = Some(id);
             id
@@ -499,7 +499,7 @@ impl TaskRuntime {
 
         // Only a parked wait needs a stable ID snapshot and a persistent root.
         let group = WaitGroup::new(Self::extract_task_ids(tasks)?, mode);
-        let id = self.alloc_id();
+        let id = self.alloc_id_for(ctx.exec());
         let (tid, cancel, deadline) = self.wait_context(ctx.exec());
         let mut slot = WaitSlot::new(tid, WaitKind::Group(Arc::clone(&group)), cancel);
         slot.target_root = Some(ctx.heap().pin_persistent_root(*tasks));
@@ -582,7 +582,7 @@ impl TaskRuntime {
         if millis <= 0 {
             return Ok(());
         }
-        let slot_id = self.alloc_id();
+        let slot_id = self.alloc_id_for(ctx.exec());
         let (waiter_tid, cancel_nid, ambient_dl) = self.wait_context(ctx.exec());
         let delay_dl = monotonic_ns().saturating_add(millis.saturating_mul(1_000_000));
 
@@ -620,7 +620,7 @@ impl TaskRuntime {
             ));
         };
 
-        let slot_id = self.alloc_id();
+        let slot_id = self.alloc_id_for(ctx.exec());
         let (waiter_tid, cancel_nid, ambient_dl) = self.wait_context(ctx.exec());
 
         let waker: Arc<dyn MonitorWaker> = Arc::new(SlotMonitorWaker {
@@ -678,6 +678,7 @@ impl TaskRuntime {
 
         crate::exec::stack_guard::ensure_running(ctx).map_err(BuiltinError::Internal)?;
         if let Some(exc) = self.check_pre_wait_cancel_or_timeout(ctx, module) {
+            monitor.wake_one_entry_if_unlocked();
             return Err(BuiltinError::Thrown(exc));
         }
 
@@ -692,7 +693,17 @@ impl TaskRuntime {
             Acquired::HeldByAnother => {}
         }
 
-        let slot_id = self.alloc_id();
+        // Brief multi-core spin absorbs short critical sections without allocating WaitSlot + Continuation.
+        if self.worker_pool.is_multi_worker() {
+            for _ in 0..16 {
+                std::hint::spin_loop();
+                if monitor.is_unlocked() && monitor.acquire(owner) == Acquired::Taken {
+                    return Ok(true);
+                }
+            }
+        }
+
+        let slot_id = self.alloc_id_for(ctx.exec());
         let (waiter_tid, cancel_nid, ambient_dl) = self.wait_context(ctx.exec());
         let waker: Arc<dyn MonitorWaker> = Arc::new(SlotMonitorWaker {
             rt: Arc::downgrade(self),
@@ -759,7 +770,7 @@ impl TaskRuntime {
             return Ok(false);
         }
 
-        let slot_id = self.alloc_id();
+        let slot_id = self.alloc_id_for(ctx.exec());
         let (waiter_tid, cancel_nid, ambient_dl) = self.wait_context(ctx.exec());
         let waker: Arc<dyn MonitorWaker> = Arc::new(SlotMonitorWaker {
             rt: Arc::downgrade(self),
@@ -812,7 +823,7 @@ impl TaskRuntime {
             return Err(BuiltinError::Thrown(exc));
         }
 
-        let slot_id = self.alloc_id();
+        let slot_id = self.alloc_id_for(ctx.exec());
         let (waiter_tid, cancel_nid, ambient_dl) = self.wait_context(ctx.exec());
 
         let waker: Arc<dyn crate::exec::io_reactor::IoTaskWaker> = Arc::new(SlotIoWaker {

@@ -98,7 +98,7 @@ impl TaskRuntime {
 
     pub(crate) fn bind_cancel_enter(&self, exec: &ThreadExecState, source_node_id: u64) -> (u64, u64) {
         let prev_node = self.current_cancel_node(exec);
-        let bound_node = self.new_cancel_node(prev_node);
+        let bound_node = self.new_cancel_node_for(exec, prev_node);
         if source_node_id != prev_node {
             self.link_cancel_child(source_node_id, bound_node);
         }

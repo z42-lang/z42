@@ -56,8 +56,9 @@ fn wait_slot_single_winner_cas_race_allows_exactly_one_winner() {
 struct CountingWaker(AtomicUsize);
 
 impl MonitorWaker for CountingWaker {
-    fn wake(&self) {
+    fn wake(&self) -> bool {
         self.0.fetch_add(1, Ordering::SeqCst);
+        true
     }
 }
 
@@ -212,7 +213,7 @@ fn closing_scope_rejects_new_children() {
     let rt = TaskRuntime::new();
     let id = rt.scope_new(ctx.exec(), false) as u64;
     rt.scope_join(ctx.heap(), ctx.exec(), id).unwrap();
-    assert!(!rt.scopes.attach_child(id, 7));
+    assert!(!rt.scopes.attach_child(id));
     rt.scope_harvest_faults(ctx.heap(), id);
     assert_eq!(rt.scopes.cancel_node(id), None);
 }
@@ -1004,4 +1005,73 @@ fn completion_streams_keep_publication_order_duplicates_and_abandoned_subscriber
     for queue in [live, late] {
         assert_eq!(queue.state.lock().ready.iter().map(|p| p.1).collect::<Vec<_>>(), [1, 0, 2]);
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn blocked_base_workers_trigger_compensation_on_subsequent_enqueue() {
+    let ctx = crate::vm::VmContext::with_module(empty_module());
+    let rt = &ctx.core().exec().task_runtime;
+    rt.bind_vm(Arc::downgrade(ctx.core()), 2, 16);
+    rt.worker_pool.set_spawned_base_for_test(2);
+
+    // Simulate all 2 base workers already spawned and entering a blocking native call
+    // while the ready queue is empty (so on_worker_blocking_enter spawns 0 compensation workers).
+    let counters = ctx.core().diagnostics().counters();
+    let base_before = counters.carrier_compensations.load(Ordering::Relaxed);
+    ctx.exec().set_scheduler_worker_id(Some(0));
+    rt.on_mutator_park_enter(ctx.exec());
+    rt.on_mutator_park_enter(ctx.exec());
+    ctx.exec().set_scheduler_worker_id(None);
+    assert_eq!(counters.carrier_compensations.load(Ordering::Relaxed), base_before);
+
+    // With both base workers blocked (0 idle workers) and new runnable work arriving,
+    // ensure_worker must detect the active capacity deficit and spawn a compensation worker.
+    rt.ready.publish(Some(999_999));
+    rt.worker_pool.ensure_worker();
+
+    assert_eq!(
+        counters.carrier_compensations.load(Ordering::Relaxed),
+        base_before + 1,
+        "ensure_worker must spawn compensation worker when all base workers are blocked"
+    );
+
+    ctx.exec().set_scheduler_worker_id(Some(0));
+    rt.on_mutator_park_exit(ctx.exec());
+    rt.on_mutator_park_exit(ctx.exec());
+    ctx.exec().set_scheduler_worker_id(None);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn blocking_pool_fast_aborts_pre_canceled_queued_job_without_invoking_missing_fn() {
+    use crate::object::{tokens::FnId, Value};
+    let ctx = crate::vm::VmContext::with_module(empty_module());
+    let rt = &ctx.core().exec().task_runtime;
+
+    // Bind an already-canceled ambient node so the blocking promise inherits canceled state.
+    let cancel_root = rt.new_cancel_node_for(ctx.exec(), 0);
+    rt.cancel_node_cascade(cancel_root);
+    let (prev_node, bound_node) = rt.bind_cancel_enter(ctx.exec(), cancel_root);
+
+    let task = task_fixture(&ctx, 0);
+    let _pin = ctx.heap().pin_all([task]);
+    // FnId(77) is invalid and would trigger a VM fatal error if execute_blocking_job ran it!
+    crate::exec::builtin_dispatch::exec_builtin(
+        &ctx,
+        "__task_run_blocking",
+        &[task, Value::FuncRef(FnId(77))],
+    )
+    .unwrap();
+    rt.bind_cancel_exit(ctx.exec(), prev_node, cancel_root, bound_node);
+
+    let (_, id) = TaskRuntime::extract_task(&task).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while rt.task_status(id) == super::TASK_RUNNING as i32 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    // Pre-exec cancel check must settle as CANCELED (or FAULTED in bare empty_module without stdlib Exception type,
+    // NEVER hitting FnId(77) fatal VM error!).
+    assert!(!crate::exec::stack_guard::is_fatal(&ctx));
+    assert_ne!(rt.task_status(id), super::TASK_RUNNING as i32);
 }
