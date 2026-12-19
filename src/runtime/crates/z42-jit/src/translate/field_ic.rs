@@ -418,24 +418,21 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.continue_if(is_arr, slow);
 
         // Unpack array header and validate handle generation.
-        let arr_handle = self
-            .builder
-            .ins()
-            .band_imm_s(arr_raw, !(self.layout.ref_word_kind_mask as i64));
-        let arr_hdr = self
-            .builder
-            .ins()
-            .band_imm_s(arr_handle, self.layout.arr_handle_addr_mask as i64);
+        let hdr_mask = (self.layout.arr_handle_addr_mask & !self.layout.ref_word_kind_mask) as i64;
+        let arr_hdr = self.builder.ins().band_imm_s(arr_raw, hdr_mask);
         let exp_gen_raw = self
             .builder
             .ins()
-            .ushr_imm_u(arr_handle, self.layout.arr_handle_gen_shift as i64);
-        let exp_gen = self.builder.ins().band_imm_u(exp_gen_raw, 0xFFFF);
-        let act_gen16 = self
-            .builder
-            .ins()
-            .load(types::I16, flags, arr_hdr, self.layout.arr_gen_offset);
-        let act_gen = self.builder.ins().uextend(types::I64, act_gen16);
+            .ushr_imm_u(arr_raw, self.layout.arr_handle_gen_shift as i64);
+        let exp_gen = if self.layout.arr_handle_gen_shift == 48 {
+            exp_gen_raw
+        } else {
+            self.builder.ins().band_imm_u(exp_gen_raw, 0xFFFF)
+        };
+        let act_gen =
+            self.builder
+                .ins()
+                .uload16(types::I64, flags, arr_hdr, self.layout.arr_gen_offset);
         let gen_ok = self.builder.ins().icmp(IntCC::Equal, act_gen, exp_gen);
         self.continue_if(gen_ok, slow);
 
@@ -760,22 +757,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .icmp_imm_s(IntCC::Equal, mono, z42_abi::append::MONO_EMPTY as i64);
         self.continue_unless(is_empty, slow);
 
-        // Guard receiver is an Object and index is an I64.
+        // Guard receiver is an Object and index is an I64 in one branch.
+        const _: () = assert!(TAG_I64 == 0);
         let recv_addr = reg_addr(self.builder, self.regs_base, recv);
         let recv_tag = load_tag(self.builder, recv_addr);
-        let is_obj = self
-            .builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, recv_tag, TAG_OBJECT as i64);
-        self.continue_if(is_obj, slow);
-
         let idx_addr = reg_addr(self.builder, self.regs_base, idx);
         let idx_tag = load_tag(self.builder, idx_addr);
-        let is_idx_i64 = self
-            .builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, idx_tag, TAG_I64 as i64);
-        self.continue_if(is_idx_i64, slow);
+        let recv_diff = self.builder.ins().bxor_imm_s(recv_tag, TAG_OBJECT as i64);
+        let tag_mismatch = self.builder.ins().bor(recv_diff, idx_tag);
+        let tags_ok = self.builder.ins().icmp_imm_s(IntCC::Equal, tag_mismatch, 0);
+        self.continue_if(tags_ok, slow);
 
         let recv_bits = load_payload_i64(self.builder, recv_addr);
         let hdr = self
@@ -812,7 +803,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let settled = self.builder.ins().icmp(IntCC::Equal, ready, epoch);
         self.continue_if(settled, slow);
 
-        // Unpack `(count_off, arr_off)` from `mono` and check `0 <= idx < count`.
+        // Unpack `(count_off, arr_off)` from `mono` and check `0 <= idx < count` in one branch.
         let fields = self
             .builder
             .ins()
@@ -824,16 +815,15 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let count_addr = self.builder.ins().iadd(fields, count_off);
         let count32 = self.builder.ins().load(types::I32, flags, count_addr, 0);
         let count_s64 = self.builder.ins().sextend(types::I64, count32);
+        let idx_addr = reg_addr(self.builder, self.regs_base, idx);
         let idx_s64 = load_payload_i64(self.builder, idx_addr);
-        let idx_nonneg = self
-            .builder
-            .ins()
-            .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, idx_s64, 0);
-        self.continue_if(idx_nonneg, slow);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let count_neg = self.builder.ins().icmp_imm_s(IntCC::SignedLessThan, count_s64, 0);
+        let nonneg_count = self.builder.ins().select(count_neg, zero, count_s64);
         let idx_in_count = self
             .builder
             .ins()
-            .icmp(IntCC::SignedLessThan, idx_s64, count_s64);
+            .icmp(IntCC::UnsignedLessThan, idx_s64, nonneg_count);
         self.continue_if(idx_in_count, slow);
 
         // Load backing array reference word and verify ref-kind == ref_word_rk_array.
@@ -853,24 +843,22 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.continue_if(is_arr, slow);
 
         // Unpack array header and validate handle generation.
-        let arr_handle = self
-            .builder
-            .ins()
-            .band_imm_s(arr_raw, !(self.layout.ref_word_kind_mask as i64));
-        let arr_hdr = self
-            .builder
-            .ins()
-            .band_imm_s(arr_handle, self.layout.arr_handle_addr_mask as i64);
+        let arr_hdr_mask =
+            (self.layout.arr_handle_addr_mask & !self.layout.ref_word_kind_mask) as i64;
+        let arr_hdr = self.builder.ins().band_imm_s(arr_raw, arr_hdr_mask);
         let exp_gen_raw = self
             .builder
             .ins()
-            .ushr_imm_u(arr_handle, self.layout.arr_handle_gen_shift as i64);
-        let exp_gen = self.builder.ins().band_imm_u(exp_gen_raw, 0xFFFF);
-        let act_gen16 = self
+            .ushr_imm_u(arr_raw, self.layout.arr_handle_gen_shift as i64);
+        let exp_gen = if self.layout.arr_handle_gen_shift == 48 {
+            exp_gen_raw
+        } else {
+            self.builder.ins().band_imm_u(exp_gen_raw, 0xFFFF)
+        };
+        let act_gen = self
             .builder
             .ins()
-            .load(types::I16, flags, arr_hdr, self.layout.arr_gen_offset);
-        let act_gen = self.builder.ins().uextend(types::I64, act_gen16);
+            .uload16(types::I64, flags, arr_hdr, self.layout.arr_gen_offset);
         let gen_ok = self.builder.ins().icmp(IntCC::Equal, act_gen, exp_gen);
         self.continue_if(gen_ok, slow);
 
@@ -892,24 +880,154 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .iadd_imm_s(arr_hdr, self.layout.arr_data_offset as i64);
         let dst_addr = reg_addr(self.builder, self.regs_base, dst);
 
-        // Mode dispatch: i32 -> i64 -> f64 -> chars -> ref -> slow.
-        let blk_i32 = self.builder.create_block();
-        let chk_i64 = self.builder.create_block();
-        let blk_i64 = self.builder.create_block();
-        let chk_f64 = self.builder.create_block();
-        let blk_f64 = self.builder.create_block();
-        let chk_char = self.builder.create_block();
-        let blk_char = self.builder.create_block();
-        let chk_ref = self.builder.create_block();
-        let blk_ref = self.builder.create_block();
+        // Type-directed mode dispatch: emit only the compatible backing mode(s) when
+        // `dst`'s static IR type is known, falling back to `slow` on any mismatch.
+        let dst_ty = self.reg_types.get(dst as usize).copied();
+        match dst_ty {
+            Some(IrType::I32) => {
+                let blk_i32 = self.builder.create_block();
+                let chk_i64 = self.builder.create_block();
+                let blk_i64 = self.builder.create_block();
+                self.builder.set_cold_block(chk_i64);
+                self.builder.set_cold_block(blk_i64);
+                let is_m32 = self
+                    .builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i32 as i64);
+                self.builder.ins().brif(is_m32, blk_i32, &[], chk_i64, &[]);
+                self.builder.switch_to_block(blk_i32);
+                self.emit_index_get_i32(size, data, idx_s64, dst_addr, done, slow);
+                self.builder.switch_to_block(chk_i64);
+                let is_m64 = self
+                    .builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i64 as i64);
+                self.builder.ins().brif(is_m64, blk_i64, &[], slow, &[]);
+                self.builder.switch_to_block(blk_i64);
+                self.emit_index_get_i64(size, data, idx_s64, dst_addr, done, slow);
+            }
+            Some(t) if t.is_integer() => {
+                let blk_i64 = self.builder.create_block();
+                let chk_i32 = self.builder.create_block();
+                let blk_i32 = self.builder.create_block();
+                self.builder.set_cold_block(chk_i32);
+                self.builder.set_cold_block(blk_i32);
+                let is_m64 = self
+                    .builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i64 as i64);
+                self.builder.ins().brif(is_m64, blk_i64, &[], chk_i32, &[]);
+                self.builder.switch_to_block(blk_i64);
+                self.emit_index_get_i64(size, data, idx_s64, dst_addr, done, slow);
+                self.builder.switch_to_block(chk_i32);
+                let is_m32 = self
+                    .builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i32 as i64);
+                self.builder.ins().brif(is_m32, blk_i32, &[], slow, &[]);
+                self.builder.switch_to_block(blk_i32);
+                self.emit_index_get_i32(size, data, idx_s64, dst_addr, done, slow);
+            }
+            Some(IrType::F64) => {
+                let is_mf64 = self
+                    .builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_f64 as i64);
+                self.continue_if(is_mf64, slow);
+                self.emit_index_get_f64(size, data, idx_s64, dst_addr, done, slow);
+            }
+            Some(IrType::Char) => {
+                let is_mchar = self
+                    .builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_chars as i64);
+                self.continue_if(is_mchar, slow);
+                self.emit_index_get_char(size, data, idx_s64, dst_addr, done, slow);
+            }
+            Some(IrType::Ref | IrType::Str) => {
+                let is_mref = self
+                    .builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_ref as i64);
+                self.continue_if(is_mref, slow);
+                self.emit_index_get_ref(size, data, idx_s64, dst_addr, done, slow);
+            }
+            _ => {
+                // Dynamic mode dispatch: i32 -> i64 -> f64 -> chars -> ref -> slow.
+                let blk_i32 = self.builder.create_block();
+                let chk_i64 = self.builder.create_block();
+                let blk_i64 = self.builder.create_block();
+                let chk_f64 = self.builder.create_block();
+                let blk_f64 = self.builder.create_block();
+                let chk_char = self.builder.create_block();
+                let blk_char = self.builder.create_block();
+                let chk_ref = self.builder.create_block();
+                let blk_ref = self.builder.create_block();
 
-        let is_m32 = self
-            .builder
-            .ins()
-            .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i32 as i64);
-        self.builder.ins().brif(is_m32, blk_i32, &[], chk_i64, &[]);
+                let is_m32 = self
+                    .builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i32 as i64);
+                self.builder.ins().brif(is_m32, blk_i32, &[], chk_i64, &[]);
+                self.builder.switch_to_block(blk_i32);
+                self.emit_index_get_i32(size, data, idx_s64, dst_addr, done, slow);
 
-        self.builder.switch_to_block(blk_i32);
+                self.builder.switch_to_block(chk_i64);
+                let is_m64 = self
+                    .builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i64 as i64);
+                self.builder.ins().brif(is_m64, blk_i64, &[], chk_f64, &[]);
+                self.builder.switch_to_block(blk_i64);
+                self.emit_index_get_i64(size, data, idx_s64, dst_addr, done, slow);
+
+                self.builder.switch_to_block(chk_f64);
+                let is_mf64 = self
+                    .builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_f64 as i64);
+                self.builder.ins().brif(is_mf64, blk_f64, &[], chk_char, &[]);
+                self.builder.switch_to_block(blk_f64);
+                self.emit_index_get_f64(size, data, idx_s64, dst_addr, done, slow);
+
+                self.builder.switch_to_block(chk_char);
+                let is_mchar = self
+                    .builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_chars as i64);
+                self.builder.ins().brif(is_mchar, blk_char, &[], chk_ref, &[]);
+                self.builder.switch_to_block(blk_char);
+                self.emit_index_get_char(size, data, idx_s64, dst_addr, done, slow);
+
+                self.builder.switch_to_block(chk_ref);
+                let is_mref = self
+                    .builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_ref as i64);
+                self.builder.ins().brif(is_mref, blk_ref, &[], slow, &[]);
+                self.builder.switch_to_block(blk_ref);
+                self.emit_index_get_ref(size, data, idx_s64, dst_addr, done, slow);
+            }
+        }
+
+        // Cold slow path: delegates to `jit_call_append` which publishes `ic_ptr` once warmed.
+        self.builder.switch_to_block(slow);
+        self.emit_call_append_helper(dst, func, args, method_id, token_ptr, linear_offset, ic_ptr);
+        self.builder.ins().jump(done, &[]);
+
+        self.builder.switch_to_block(done);
+    }
+
+    fn emit_index_get_i32(
+        &mut self,
+        size: cranelift_codegen::ir::Value,
+        data: cranelift_codegen::ir::Value,
+        idx_s64: cranelift_codegen::ir::Value,
+        dst_addr: cranelift_codegen::ir::Value,
+        done: Block,
+        slow: Block,
+    ) {
+        let flags = MemFlagsData::trusted();
         let cap32 = self.builder.ins().ushr_imm_u(size, 2);
         let ok32 = self
             .builder
@@ -922,15 +1040,18 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let val32 = self.builder.ins().sextend(types::I64, raw32);
         store_const_tag(self.builder, dst_addr, TAG_I64, val32);
         self.builder.ins().jump(done, &[]);
+    }
 
-        self.builder.switch_to_block(chk_i64);
-        let is_m64 = self
-            .builder
-            .ins()
-            .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i64 as i64);
-        self.builder.ins().brif(is_m64, blk_i64, &[], chk_f64, &[]);
-
-        self.builder.switch_to_block(blk_i64);
+    fn emit_index_get_i64(
+        &mut self,
+        size: cranelift_codegen::ir::Value,
+        data: cranelift_codegen::ir::Value,
+        idx_s64: cranelift_codegen::ir::Value,
+        dst_addr: cranelift_codegen::ir::Value,
+        done: Block,
+        slow: Block,
+    ) {
+        let flags = MemFlagsData::trusted();
         let cap64 = self.builder.ins().ushr_imm_u(size, 3);
         let ok64 = self
             .builder
@@ -942,17 +1063,18 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let val64 = self.builder.ins().load(types::I64, flags, addr64, 0);
         store_const_tag(self.builder, dst_addr, TAG_I64, val64);
         self.builder.ins().jump(done, &[]);
+    }
 
-        self.builder.switch_to_block(chk_f64);
-        let is_mf64 = self
-            .builder
-            .ins()
-            .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_f64 as i64);
-        self.builder
-            .ins()
-            .brif(is_mf64, blk_f64, &[], chk_char, &[]);
-
-        self.builder.switch_to_block(blk_f64);
+    fn emit_index_get_f64(
+        &mut self,
+        size: cranelift_codegen::ir::Value,
+        data: cranelift_codegen::ir::Value,
+        idx_s64: cranelift_codegen::ir::Value,
+        dst_addr: cranelift_codegen::ir::Value,
+        done: Block,
+        slow: Block,
+    ) {
+        let flags = MemFlagsData::trusted();
         let capf = self.builder.ins().ushr_imm_u(size, 3);
         let okf = self
             .builder
@@ -964,17 +1086,18 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let valf = self.builder.ins().load(types::I64, flags, addrf, 0);
         store_const_tag(self.builder, dst_addr, TAG_F64, valf);
         self.builder.ins().jump(done, &[]);
+    }
 
-        self.builder.switch_to_block(chk_char);
-        let is_mchar = self
-            .builder
-            .ins()
-            .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_chars as i64);
-        self.builder
-            .ins()
-            .brif(is_mchar, blk_char, &[], chk_ref, &[]);
-
-        self.builder.switch_to_block(blk_char);
+    fn emit_index_get_char(
+        &mut self,
+        size: cranelift_codegen::ir::Value,
+        data: cranelift_codegen::ir::Value,
+        idx_s64: cranelift_codegen::ir::Value,
+        dst_addr: cranelift_codegen::ir::Value,
+        done: Block,
+        slow: Block,
+    ) {
+        let flags = MemFlagsData::trusted();
         let capc = self.builder.ins().ushr_imm_u(size, 2);
         let okc = self
             .builder
@@ -986,15 +1109,18 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let valc = self.builder.ins().uload32(flags, addrc, 0);
         store_const_tag(self.builder, dst_addr, TAG_CHAR, valc);
         self.builder.ins().jump(done, &[]);
+    }
 
-        self.builder.switch_to_block(chk_ref);
-        let is_mref = self
-            .builder
-            .ins()
-            .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_ref as i64);
-        self.builder.ins().brif(is_mref, blk_ref, &[], slow, &[]);
-
-        self.builder.switch_to_block(blk_ref);
+    fn emit_index_get_ref(
+        &mut self,
+        size: cranelift_codegen::ir::Value,
+        data: cranelift_codegen::ir::Value,
+        idx_s64: cranelift_codegen::ir::Value,
+        dst_addr: cranelift_codegen::ir::Value,
+        done: Block,
+        slow: Block,
+    ) {
+        let flags = MemFlagsData::trusted();
         let capr = self.builder.ins().ushr_imm_u(size, 3);
         let okr = self
             .builder
@@ -1031,13 +1157,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .ins()
             .store(flags, elem_payload, dst_addr, self.layout.value_payload_offset);
         self.builder.ins().jump(done, &[]);
-
-        // Cold slow path: delegates to `jit_call_append` which publishes `ic_ptr` once warmed.
-        self.builder.switch_to_block(slow);
-        self.emit_call_append_helper(dst, func, args, method_id, token_ptr, linear_offset, ic_ptr);
-        self.builder.ins().jump(done, &[]);
-
-        self.builder.switch_to_block(done);
     }
 
     /// Emit inline monomorphic field-reader and/or 4-slot scalar-leaf PIC for `VCall`.
@@ -1298,26 +1417,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let done = self.builder.create_block();
         let flags = MemFlagsData::trusted();
 
+        const _: () = assert!(TAG_I64 == 0);
         let arg_addr = reg_addr(self.builder, self.regs_base, arg0);
         let arg_tag = load_tag(self.builder, arg_addr);
-        let is_i64 = self
-            .builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, arg_tag, TAG_I64 as i64);
-        let arg_ok = self.builder.create_block();
-        self.builder.ins().brif(is_i64, arg_ok, &[], slow, &[]);
-        self.builder.switch_to_block(arg_ok);
-        let x = load_payload_i64(self.builder, arg_addr);
-
         let obj_addr = reg_addr(self.builder, self.regs_base, obj);
         let obj_tag = load_tag(self.builder, obj_addr);
-        let is_obj = self
-            .builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, obj_tag, TAG_OBJECT as i64);
-        let obj_ok = self.builder.create_block();
-        self.builder.ins().brif(is_obj, obj_ok, &[], slow, &[]);
-        self.builder.switch_to_block(obj_ok);
+        let obj_diff = self.builder.ins().bxor_imm_s(obj_tag, TAG_OBJECT as i64);
+        let tag_mismatch = self.builder.ins().bor(obj_diff, arg_tag);
+        let tags_ok = self.builder.ins().icmp_imm_s(IntCC::Equal, tag_mismatch, 0);
+        self.continue_if(tags_ok, slow);
+        let x = load_payload_i64(self.builder, arg_addr);
 
         let bits = load_payload_i64(self.builder, obj_addr);
         let hdr = self

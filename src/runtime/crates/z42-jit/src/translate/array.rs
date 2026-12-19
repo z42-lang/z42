@@ -174,24 +174,31 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             .brif(oob, helper_blk, &[], store_blk, &[]);
 
                         self.builder.switch_to_block(store_blk);
-                        let elem_off = self.builder.ins().imul(idx_v, width);
-                        let elem_addr = self.builder.ins().iadd(data_ptr, elem_off);
                         let is_w4 = self.builder.ins().icmp_imm_s(IntCC::Equal, width, 4);
                         let store4_blk = self.builder.create_block();
                         let store8_blk = self.builder.create_block();
+                        if mode.shift() == 2 {
+                            self.builder.set_cold_block(store8_blk);
+                        } else {
+                            self.builder.set_cold_block(store4_blk);
+                        }
                         self.builder
                             .ins()
                             .brif(is_w4, store4_blk, &[], store8_blk, &[]);
                         self.builder.switch_to_block(store4_blk);
+                        let off4 = self.builder.ins().ishl_imm_u(idx_v, 2);
+                        let addr4 = self.builder.ins().iadd(data_ptr, off4);
                         let v32 = self.builder.ins().ireduce(types::I32, val_v);
                         self.builder
                             .ins()
-                            .store(MemFlagsData::trusted(), v32, elem_addr, 0);
+                            .store(MemFlagsData::trusted(), v32, addr4, 0);
                         self.builder.ins().jump(done_blk, &[]);
                         self.builder.switch_to_block(store8_blk);
+                        let off8 = self.builder.ins().ishl_imm_u(idx_v, 3);
+                        let addr8 = self.builder.ins().iadd(data_ptr, off8);
                         self.builder
                             .ins()
-                            .store(MemFlagsData::trusted(), val_v, elem_addr, 0);
+                            .store(MemFlagsData::trusted(), val_v, addr8, 0);
                         self.builder.ins().jump(done_blk, &[]);
                     } else {
                         #[cfg(target_pointer_width = "64")]
@@ -507,8 +514,13 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             ),
         };
         let stride = self.builder.ins().band_imm_s(info, 0xFF);
-        let [helper_blk, load_blk, ref_blk, store_ref_blk, marker_blk, zero_blk, prim_blk, val_blk, done_blk] =
+        let [helper_blk, load_blk, ref_only_blk, store_ref_blk, mixed_blk, mixed_ref_blk, store_mixed_ref_blk, marker_blk, zero_blk, prim_blk, val_blk, done_blk] =
             std::array::from_fn(|_| self.builder.create_block());
+        self.builder.set_cold_block(helper_blk);
+        self.builder.set_cold_block(mixed_blk);
+        self.builder.set_cold_block(mixed_ref_blk);
+        self.builder.set_cold_block(store_mixed_ref_blk);
+        self.builder.set_cold_block(marker_blk);
         let null_tag = self.builder.ins().iconst(types::I8, 5);
         // `jit_refs` returns `len == 0` whenever `stride == 0`, so `idx_v >=u len`
         // handles both non-fast arrays and out-of-bounds indices in one branch.
@@ -519,13 +531,58 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.ins().brif(oob, helper_blk, &[], load_blk, &[]);
 
         self.builder.switch_to_block(load_blk);
-        let elem_off = self.builder.ins().imul(idx_v, stride);
-        let elem_addr = self.builder.ins().iadd(data_ptr, elem_off);
+        let is_ref_stride = self.builder.ins().icmp_imm_u(IntCC::Equal, stride, 8);
+        self.builder
+            .ins()
+            .brif(is_ref_stride, ref_only_blk, &[], mixed_blk, &[]);
+
+        // Fast path: ArrayMode::Ref (stride == 8). Straight-line with zero block params:
+        // every slot is an 8-byte RefWord (`0` = Null -> KIND_TO_VALUE_TAG[0] == NULL).
+        self.builder.switch_to_block(ref_only_blk);
+        let ref_off = self.builder.ins().ishl_imm_u(idx_v, 3);
+        let ref_addr = self.builder.ins().iadd(data_ptr, ref_off);
+        let ref_raw = self
+            .builder
+            .ins()
+            .atomic_load(types::I64, MemFlagsData::trusted(), ref_addr);
+        let ref_kind = self
+            .builder
+            .ins()
+            .band_imm_u(ref_raw, self.layout.ref_word_kind_mask as i64);
+        let ref_table = self
+            .builder
+            .ins()
+            .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
+        let ref_tag_addr = self.builder.ins().iadd(ref_table, ref_kind);
+        let ref_tag_i8 = self
+            .builder
+            .ins()
+            .load(types::I8, MemFlagsData::trusted(), ref_tag_addr, 0);
+        let ref_boxed = self.builder.ins().icmp_imm_u(
+            IntCC::Equal,
+            ref_tag_i8,
+            self.layout.ref_word_slow_path_tag as i64,
+        );
+        self.builder
+            .ins()
+            .brif(ref_boxed, helper_blk, &[], store_ref_blk, &[]);
+        self.builder.switch_to_block(store_ref_blk);
+        let ref_payload = self
+            .builder
+            .ins()
+            .band_imm_s(ref_raw, !(self.layout.ref_word_kind_mask as i64));
+        let ref_dst_addr = reg_addr(self.builder, self.regs_base, dst);
+        store_tagged(self.builder, ref_dst_addr, ref_tag_i8, ref_payload);
+        self.builder.ins().jump(done_blk, &[]);
+
+        // Cold path: ArrayMode::Mixed (stride == 16).
+        self.builder.switch_to_block(mixed_blk);
+        let mixed_off = self.builder.ins().ishl_imm_u(idx_v, 4);
+        let elem_addr = self.builder.ins().iadd(data_ptr, mixed_off);
         let raw = self
             .builder
             .ins()
             .atomic_load(types::I64, MemFlagsData::trusted(), elem_addr);
-        let dst_addr = reg_addr(self.builder, self.regs_base, dst);
         let kind = self
             .builder
             .ins()
@@ -533,9 +590,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let is_word = self.builder.ins().icmp_imm_u(IntCC::NotEqual, kind, 0);
         self.builder
             .ins()
-            .brif(is_word, ref_blk, &[], marker_blk, &[]);
+            .brif(is_word, mixed_ref_blk, &[], marker_blk, &[]);
 
-        self.builder.switch_to_block(ref_blk);
+        self.builder.switch_to_block(mixed_ref_blk);
         let table = self
             .builder
             .ins()
@@ -545,24 +602,25 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .builder
             .ins()
             .load(types::I8, MemFlagsData::trusted(), tag_addr, 0);
-        let tag_w = self.builder.ins().uextend(types::I32, tag_i8);
         let boxed = self.builder.ins().icmp_imm_u(
             IntCC::Equal,
-            tag_w,
+            tag_i8,
             self.layout.ref_word_slow_path_tag as i64,
         );
         self.builder
             .ins()
-            .brif(boxed, helper_blk, &[], store_ref_blk, &[]);
-        self.builder.switch_to_block(store_ref_blk);
+            .brif(boxed, helper_blk, &[], store_mixed_ref_blk, &[]);
+        self.builder.switch_to_block(store_mixed_ref_blk);
         let payload = self
             .builder
             .ins()
             .band_imm_s(raw, !(self.layout.ref_word_kind_mask as i64));
-        store_tagged(self.builder, dst_addr, tag_i8, payload);
+        let mixed_ref_dst_addr = reg_addr(self.builder, self.regs_base, dst);
+        store_tagged(self.builder, mixed_ref_dst_addr, tag_i8, payload);
         self.builder.ins().jump(done_blk, &[]);
 
         self.builder.switch_to_block(marker_blk);
+        let mixed_dst_addr = reg_addr(self.builder, self.regs_base, dst);
         let ptable = self
             .builder
             .ins()
@@ -580,7 +638,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .ins()
             .load(types::I8, MemFlagsData::trusted(), ztag_addr, 0);
         let zero_payload = self.builder.ins().iconst(types::I64, 0);
-        store_tagged(self.builder, dst_addr, ztag, zero_payload);
+        store_tagged(self.builder, mixed_dst_addr, ztag, zero_payload);
         self.builder.ins().jump(done_blk, &[]);
         self.builder.switch_to_block(prim_blk);
         let null_flag = self
@@ -592,7 +650,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.builder.ins().brif(is_null, null_blk, &[], val_blk, &[]);
         self.builder.switch_to_block(null_blk);
         let zp = self.builder.ins().iconst(types::I64, 0);
-        store_tagged(self.builder, dst_addr, null_tag, zp);
+        store_tagged(self.builder, mixed_dst_addr, null_tag, zp);
         self.builder.ins().jump(done_blk, &[]);
         self.builder.switch_to_block(val_blk);
         let k = self.builder.ins().ushr_imm_s(raw, 4);
@@ -606,7 +664,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .builder
             .ins()
             .load(types::I64, MemFlagsData::trusted(), elem_addr, 8);
-        store_tagged(self.builder, dst_addr, ptag, bits);
+        store_tagged(self.builder, mixed_dst_addr, ptag, bits);
         self.builder.ins().jump(done_blk, &[]);
 
         self.builder.switch_to_block(helper_blk);

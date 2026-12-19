@@ -1478,6 +1478,287 @@ fn block0_initialized_array_hoists_once_across_loop_and_osr() {
     assert_eq!(arr_osr.set_fallbacks, 0);
 }
 
+#[test]
+fn hoisted_array_set_width8_and_ref_get_stride8_and_mixed_paths() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    #[repr(C)]
+    struct PrimDesc {
+        data: *mut u8,
+        len: i64,
+        width: i64,
+    }
+    #[repr(C)]
+    struct RefDesc {
+        data: *const u8,
+        len: i64,
+        info: i64,
+    }
 
+    static FALLBACK_GET: AtomicUsize = AtomicUsize::new(0);
+    static KIND_TO_TAG: [u8; 8] = [TAG_NULL, 7, 4, 8, 9, 10, 11, 0xFF];
+    static PRIM_TO_TAG: [u8; 16] = [
+        TAG_NULL, TAG_I64, 1, TAG_BOOL, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
 
+    extern "C" fn stub_prim_data(
+        frame_ptr: *mut u8,
+        _: *const u8,
+        arr: u32,
+        out_ptr: *mut *const u8,
+        out_len: *mut i64,
+        out_width: *mut i64,
+    ) {
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        let desc = unsafe { &*(regs[arr as usize].payload as *const PrimDesc) };
+        unsafe {
+            *out_ptr = desc.data;
+            *out_len = desc.len;
+            *out_width = desc.width;
+        }
+    }
 
+    extern "C" fn stub_ref_data(
+        frame_ptr: *mut u8,
+        _: *const u8,
+        arr: u32,
+        out_ptr: *mut *const u8,
+        out_len: *mut i64,
+        out_info: *mut i64,
+    ) {
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        let desc = unsafe { &*(regs[arr as usize].payload as *const RefDesc) };
+        unsafe {
+            *out_ptr = desc.data;
+            *out_len = desc.len;
+            *out_info = desc.info;
+        }
+    }
+
+    extern "C" fn stub_array_get_fb(
+        frame_ptr: *mut u8,
+        _: *const u8,
+        dst: u32,
+        _: u32,
+        _: u32,
+        _: u8,
+    ) -> u8 {
+        FALLBACK_GET.fetch_add(1, Ordering::Relaxed);
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        regs[dst as usize] = i64_val(4242);
+        0
+    }
+
+    extern "C" fn stub_array_set_fb(_: *mut u8, _: *const u8, _: u32, _: u32, _: u32) -> u8 {
+        0
+    }
+
+    let mut layout: VmLayout = unsafe { core::mem::zeroed() };
+    layout.abi_version = VM_LAYOUT_VERSION;
+    layout.struct_size = core::mem::size_of::<VmLayout>() as u32;
+    layout.value_stride = core::mem::size_of::<AbiValue>() as i64;
+    layout.jit_frame_regs_ptr_offset = core::mem::offset_of!(TestFrame, regs_ptr) as i32;
+    layout.jit_frame_ret_offset = core::mem::offset_of!(TestFrame, ret) as i32;
+    layout.jit_frame_has_ret_offset = core::mem::offset_of!(TestFrame, has_ret) as i32;
+    layout.vm_stack_limit_offset = core::mem::offset_of!(TestCtx, stack_limit) as i32;
+    layout.vm_safepoint_skip_offset = core::mem::offset_of!(TestCtx, safepoint_skip) as i32;
+    layout.ref_word_kind_mask = 0x7;
+    layout.ref_word_slow_path_tag = 0xFF;
+    layout.tparam_null_flag = 1 << 8;
+    layout.kind_to_value_tag_ptr = KIND_TO_TAG.as_ptr();
+    layout.prim_kind_to_value_tag_ptr = PRIM_TO_TAG.as_ptr();
+
+    let symbols = [
+        HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
+        HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new("jit_array_data_opt", stub_prim_data as *const c_void),
+        HelperSymbol::new("jit_array_ref_data_opt", stub_ref_data as *const c_void),
+        HelperSymbol::new("jit_array_set", stub_array_set_fb as *const c_void),
+        HelperSymbol::new("jit_array_get", stub_array_get_fb as *const c_void),
+    ];
+    let mut compiler =
+        LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap();
+
+    // Unwritten params r0 (packed array) and r1 (ref/mixed array) are hoisted in entry block.
+    // Loop ensures hoisting triggers: r0[r2] = r3; r4 = r1[r2]; r5 = r5 - 1; if r5 > 0 goto loop; ret r4
+    let insns = [
+        IrInsn::ConstI32 { dst: 6, val: 1 },
+        IrInsn::ConstI32 { dst: 7, val: 0 },
+        IrInsn::ArraySet {
+            arr: 0,
+            idx: 2,
+            val: 3,
+        },
+        IrInsn::ArrayGet {
+            dst: 4,
+            arr: 1,
+            idx: 2,
+            erased: 0,
+        },
+        IrInsn::Sub { dst: 5, a: 5, b: 6 },
+        IrInsn::Gt { dst: 8, a: 5, b: 7 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 2,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 2,
+            insns_len: 4,
+            terminator: IrTerm::BrCond {
+                cond: 8,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 6,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 4 },
+        },
+    ];
+    let reg_types = [
+        IrType::Ref,
+        IrType::Ref,
+        IrType::I32,
+        IrType::I64,
+        IrType::Ref,
+        IrType::I32,
+        IrType::I32,
+        IrType::I32,
+        IrType::Bool,
+    ];
+    let name = "hoisted_shift_and_ref_paths";
+    let func = IrFunction {
+        abi_version: IR_VERSION,
+        name: AbiStr::from_str(name),
+        param_count: 6,
+        max_reg: 8,
+        reg_types_ptr: reg_types.as_ptr(),
+        reg_types_len: reg_types.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let code = compiler.compile_fn(&func, None).unwrap();
+
+    // 1. Width-8 i64[] write + stride-8 Ref read (object, null, boxed).
+    let mut i64_buf = [0i64; 4];
+    let prim8 = PrimDesc {
+        data: i64_buf.as_mut_ptr() as *mut u8,
+        len: 4,
+        width: 8,
+    };
+    let ref_buf: [u64; 3] = [0x1111_2220 | 1, 0, 0x3333_4440 | 7];
+    let ref8 = RefDesc {
+        data: ref_buf.as_ptr() as *const u8,
+        len: 3,
+        info: 8,
+    };
+    let h_prim8 = AbiValue {
+        tag: z42_abi::types::value_tag::ARRAY,
+        _pad: [0; 7],
+        payload: &prim8 as *const PrimDesc as u64,
+    };
+    let h_ref8 = AbiValue {
+        tag: z42_abi::types::value_tag::ARRAY,
+        _pad: [0; 7],
+        payload: &ref8 as *const RefDesc as u64,
+    };
+
+    FALLBACK_GET.store(0, Ordering::Relaxed);
+    let mut regs = [
+        h_prim8,
+        h_ref8,
+        i64_val(2),
+        i64_val(0x1234_5678_9ABCi64),
+        AbiValue::NULL,
+        i64_val(1),
+        AbiValue::NULL,
+        AbiValue::NULL,
+        AbiValue::NULL,
+    ];
+    // idx 2 is boxed (kind 7 -> fallback), while i64_buf[2] is written via << 3.
+    let (rc, ret) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(i64_buf[2], 0x1234_5678_9ABCi64);
+    assert_eq!(ret.unwrap().payload as i64, 4242);
+    assert_eq!(FALLBACK_GET.load(Ordering::Relaxed), 1);
+
+    // idx 0 is object ref, idx 1 is null (raw == 0 -> TAG_NULL), both inline (no fallback).
+    regs[2] = i64_val(0);
+    regs[5] = i64_val(1);
+    let (rc, ret) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().tag, 7);
+    assert_eq!(ret.unwrap().payload, 0x1111_2220);
+    regs[2] = i64_val(1);
+    regs[5] = i64_val(1);
+    let (rc, ret) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().tag, TAG_NULL);
+    assert_eq!(ret.unwrap().payload, 0);
+    assert_eq!(FALLBACK_GET.load(Ordering::Relaxed), 1);
+
+    // 2. Width-4 i32[] write + stride-16 Mixed read (zero prim I64, non-zero prim, ref, null marker).
+    let mut i32_buf = [0i32; 4];
+    let prim4 = PrimDesc {
+        data: i32_buf.as_mut_ptr() as *mut u8,
+        len: 4,
+        width: 4,
+    };
+    // 4 Mixed cells (16B each): [0]=zero(I64), [1]=prim I64 (77), [2]=ref obj, [3]=null marker
+    let mixed_buf: [[u64; 2]; 4] = [
+        [0, 0],
+        [1 << 4, 77],
+        [0x5555_6660 | 1, 0],
+        [1 << 8, 0],
+    ];
+    let ref16 = RefDesc {
+        data: mixed_buf.as_ptr() as *const u8,
+        len: 4,
+        info: 16 | (1 << 8), // stride=16, zero_kind=1 (TAG_I64)
+    };
+    let h_prim4 = AbiValue {
+        tag: z42_abi::types::value_tag::ARRAY,
+        _pad: [0; 7],
+        payload: &prim4 as *const PrimDesc as u64,
+    };
+    let h_ref16 = AbiValue {
+        tag: z42_abi::types::value_tag::ARRAY,
+        _pad: [0; 7],
+        payload: &ref16 as *const RefDesc as u64,
+    };
+
+    for (idx, exp_tag, exp_payload) in [
+        (0i64, TAG_I64, 0u64),
+        (1, TAG_I64, 77),
+        (2, 7, 0x5555_6660),
+        (3, TAG_NULL, 0),
+    ] {
+        let mut mregs = [
+            h_prim4,
+            h_ref16,
+            i64_val(idx),
+            i64_val(10 + idx),
+            AbiValue::NULL,
+            i64_val(1),
+            AbiValue::NULL,
+            AbiValue::NULL,
+            AbiValue::NULL,
+        ];
+        let (rc, ret) = unsafe { invoke(code, &mut mregs) };
+        assert_eq!(rc, 0);
+        assert_eq!(i32_buf[idx as usize], (10 + idx) as i32);
+        let rv = ret.unwrap();
+        assert_eq!(rv.tag, exp_tag, "mixed idx {idx}");
+        assert_eq!(rv.payload, exp_payload, "mixed idx {idx}");
+    }
+    assert_eq!(FALLBACK_GET.load(Ordering::Relaxed), 1);
+}
