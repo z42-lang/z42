@@ -7,7 +7,7 @@ use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData};
 use cranelift_codegen::Context;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::JITModule;
-use cranelift_module::{FuncId, Module as CraneliftModule};
+use cranelift_module::Module as CraneliftModule;
 use z42_abi::layout::VmLayout;
 use z42_abi::ir::{AbiStr, IrAuxSite, IrFunction, IrInsn, IrType};
 
@@ -97,10 +97,8 @@ pub(crate) fn translate_function(
     vcall_leaf_pics: &mut Vec<crate::compiler::VCallLeafPicBox>,
     append_ics: &mut Vec<Box<crate::compiler::JitAppendIc>>,
     func: &IrFunction,
-    func_id: FuncId,
     entry_mode: EntryMode,
     debug_promote: bool,
-    #[cfg(test)] body_len: &mut usize,
 ) -> Result<Vec<(u32, u32)>, String> {
     debug_assert_eq!(layout.value_stride, reg_access::VALUE_STRIDE);
 
@@ -893,14 +891,6 @@ pub(crate) fn translate_function(
 
     builder.seal_all_blocks();
     builder.finalize(jit.target_config());
-
-    jit.define_function(func_id, ctx)
-        .map_err(|e| format!("define {func_name}: {e}"))?;
-    #[cfg(test)]
-    {
-        // The emitted buffer excludes backend veneer/GOT reservations and page padding.
-        *body_len = ctx.compiled_code().unwrap().code_buffer().len();
-    }
     Ok(resume_sites)
 }
 
