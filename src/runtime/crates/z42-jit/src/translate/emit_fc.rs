@@ -96,17 +96,19 @@ pub(super) fn emit_i64_convert(
 pub(super) fn emit_int_to_f64(
     builder: &mut FunctionBuilder,
     regs_base: cranelift_codegen::ir::Value,
-    dst: u32, src: u32, src_signed: bool,
+    cache: &mut RegCache,
+    promoted: &[bool],
+    dst: u32,
+    src: u32,
+    src_signed: bool,
 ) {
-    let addr_src = reg_addr(builder, regs_base, src);
-    let addr_dst = reg_addr(builder, regs_base, dst);
-    let si = load_payload_i64(builder, addr_src);
+    let si = load_int(builder, cache, promoted, regs_base, src);
     let f = if src_signed {
         builder.ins().fcvt_from_sint(types::F64, si)
     } else {
         builder.ins().fcvt_from_uint(types::F64, si)
     };
-    store_const_tag(builder, addr_dst, TAG_F64, f);
+    store_f64(builder, promoted, regs_base, dst, f);
 }
 
 /// jit-native-convert-float (float→int): emit `frame.regs[dst] = Value::I64(f as T)`
@@ -119,12 +121,6 @@ pub(super) fn emit_int_to_f64(
 /// now saturates into the **u64** range (`fcvt_to_uint_sat`), matching interp's
 /// `convert_from_f64` `f as u64`（C# `(ulong)f`：负 → 0、超上限 → u64::MAX）.
 /// Result discriminant `TAG_I64`.
-///
-/// Reads `src` (F64) straight from memory: the Phase 2C promotion whitelist
-/// disqualifies any F64 reg used as a float→int `Convert` src, so `src` is never
-/// a resident Variable. Writes `dst` (integer) via `store_int` (resident
-/// Variable / 2B cache / memory), so a float→int result feeding a resident
-/// accumulator stays unboxed.
 ///
 /// SEMANTICS: `scalar::convert_value` → `convert_from_f64` float→int arm
 /// (F2I = saturate + NaN→0; `T_U64` uses unsigned u64 saturation). Inline mirror
@@ -144,8 +140,7 @@ pub(super) fn emit_f64_to_int(
     const T_U16: u8 = 0x07;
     const T_U32: u8 = 0x08;
     const T_U64: u8 = 0x09;
-    let addr_src = reg_addr(builder, regs_base, src);
-    let f = load_payload(builder, addr_src, types::F64);
+    let f = load_f64(builder, promoted, regs_base, src);
     let result = match to_tag {
         // Signed narrow widths: saturating fcvt to width, sign-extend to i64.
         T_I8  => { let v = builder.ins().fcvt_to_sint_sat(types::I8,  f); builder.ins().sextend(types::I64, v) }

@@ -116,6 +116,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         self.emit_int_divrem(dst, a, b, self.hr_div, true, u64dom);
                     }
                 } else {
+                    self.spill_promoted_regs_slice(&[a, b]);
                     let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
                     let inst = self
                         .builder
@@ -145,6 +146,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         self.emit_int_divrem(dst, a, b, self.hr_rem, false, u64dom);
                     }
                 } else {
+                    self.spill_promoted_regs_slice(&[a, b]);
                     let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
                     let inst = self
                         .builder
@@ -158,6 +160,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 if is_bool_typed(self.reg_types, dst, a, b) {
                     emit_bool_binop(self.builder, self.regs_base, dst, a, b, BoolBinopKind::And);
                 } else {
+                    self.spill_promoted_regs_slice(&[a, b]);
                     let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
                     let inst = self
                         .builder
@@ -171,6 +174,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 if is_bool_typed(self.reg_types, dst, a, b) {
                     emit_bool_binop(self.builder, self.regs_base, dst, a, b, BoolBinopKind::Or);
                 } else {
+                    self.spill_promoted_regs_slice(&[a, b]);
                     let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
                     let inst = self
                         .builder
@@ -184,6 +188,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 if is_bool_typed_unary(self.reg_types, dst, src) {
                     emit_bool_not(self.builder, self.regs_base, dst, src);
                 } else {
+                    self.spill_promoted_reg(src);
                     let d = self.ri(dst);
                     let s = self.ri(src);
                     let inst = self
@@ -207,6 +212,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 } else if is_f64_typed_unary(self.reg_types, dst, src) {
                     emit_f64_neg(self.builder, self.regs_base, self.promoted, dst, src);
                 } else {
+                    self.spill_promoted_reg(src);
                     let d = self.ri(dst);
                     let s = self.ri(src);
                     let inst = self
@@ -230,6 +236,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         BinopKind::BitAnd,
                     );
                 } else {
+                    self.spill_promoted_regs_slice(&[a, b]);
                     let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
                     let inst = self
                         .builder
@@ -252,6 +259,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         BinopKind::BitOr,
                     );
                 } else {
+                    self.spill_promoted_regs_slice(&[a, b]);
                     let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
                     let inst = self
                         .builder
@@ -274,6 +282,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         BinopKind::BitXor,
                     );
                 } else {
+                    self.spill_promoted_regs_slice(&[a, b]);
                     let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
                     let inst = self
                         .builder
@@ -294,6 +303,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         src,
                     );
                 } else {
+                    self.spill_promoted_reg(src);
                     let d = self.ri(dst);
                     let s = self.ri(src);
                     let inst = self
@@ -317,6 +327,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         BinopKind::Shl,
                     );
                 } else {
+                    self.spill_promoted_regs_slice(&[a, b]);
                     let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
                     let inst = self
                         .builder
@@ -344,6 +355,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         kind,
                     );
                 } else {
+                    self.spill_promoted_regs_slice(&[a, b]);
                     let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
                     let inst = self
                         .builder
@@ -367,6 +379,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             } else {
                 return false;
             };
+        self.spill_promoted_reg(u64_reg);
         let pu = reg_addr(self.builder, self.regs_base, u64_reg);
         let ps = reg_addr(self.builder, self.regs_base, str_reg);
         let pd = reg_addr(self.builder, self.regs_base, dst);
@@ -389,6 +402,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         op: BinopKind,
         with_str: bool,
     ) {
+        self.spill_promoted_regs_slice(&[a, b]);
         let a_addr = reg_addr(self.builder, self.regs_base, a);
         let b_addr = reg_addr(self.builder, self.regs_base, b);
         let d_addr = reg_addr(self.builder, self.regs_base, dst);

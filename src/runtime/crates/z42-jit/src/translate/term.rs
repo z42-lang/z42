@@ -146,6 +146,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 }
             }
             IrTerm::Throw { reg, linear_offset } => {
+                self.spill_promoted_reg(reg);
                 let rv = self.ri(reg);
                 let off_val = self.builder.ins().iconst(types::I32, linear_offset as i64);
                 self.builder

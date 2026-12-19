@@ -46,17 +46,18 @@ fn promotes_int_and_f64_across_async_suspend_await_task_and_typed_copy() {
         insns_len: insns.len() as u32,
         terminator: IrTerm::RetVal { reg: 0 },
     }];
-    let ok = compute_promotable_regs(&rt, 6, &blocks, &insns, &[], &[], &aux_sites, true);
+    let ok = compute_promotable_regs(&rt, 6, &blocks, &insns, &[], true);
     assert!(ok[0], "int counter should be promoted");
     assert!(ok[1], "int Copy target should be promoted");
     assert!(ok[2], "f64 accumulator should be promoted");
     assert!(ok[3], "f64 Copy target should be promoted");
-    assert!(!ok[4], "suspend arg must stay in frame.regs");
-    assert!(!ok[5], "suspend dst must stay in frame.regs");
-    assert!(!ok[6], "await_task arg must stay in frame.regs");
+    assert!(!ok[4], "Unknown suspend arg cannot be promoted");
+    assert!(!ok[5], "Unknown suspend dst cannot be promoted");
+    assert!(ok[6], "typed I64 builtin arg stays promoted via on-demand spill");
     assert!(instr_uses_int_cache(&rt, &insns[0]));
     assert!(instr_uses_int_cache(&rt, &insns[1]));
     assert!(!instr_uses_int_cache(&rt, &insns[4]));
+    let _ = aux_sites;
 }
 
 #[test]
@@ -79,7 +80,7 @@ fn promotes_typed_int_div_and_rem_operands_and_destinations() {
         insns_len: insns.len() as u32,
         terminator: IrTerm::RetVal { reg: 2 },
     }];
-    let ok = compute_promotable_regs(&rt, 5, &blocks, &insns, &[], &[], &[], true);
+    let ok = compute_promotable_regs(&rt, 5, &blocks, &insns, &[], true);
     assert!(ok[0] && ok[1] && ok[2] && ok[3]);
     assert!(!ok[4] && !ok[5]);
     assert!(instr_uses_int_cache(&rt, &insns[0]));
@@ -123,13 +124,65 @@ fn promotes_typed_array_len_and_scalar_field_get_destinations() {
         insns_len: insns.len() as u32,
         terminator: IrTerm::RetVal { reg: 2 },
     }];
-    let ok = compute_promotable_regs(&rt, 5, &blocks, &insns, &[], &[], &[], true);
+    let ok = compute_promotable_regs(&rt, 5, &blocks, &insns, &[], true);
     assert!(!ok[0], "Ref receiver cannot be promoted");
     assert!(ok[1], "typed integer ArrayLen dst should be promoted");
     assert!(ok[2], "typed integer FieldGet dst should be promoted");
     assert!(ok[3], "typed F64 FieldGet dst should be promoted");
     assert!(!ok[4], "reference FieldGet dst must stay in frame.regs");
     assert!(!ok[5], "FieldGet receiver must be disqualified");
+}
+
+#[test]
+fn non_infectious_promotion_keeps_scalars_promoted_across_calls_sets_tostr_and_converts() {
+    let rt = [
+        IrType::I32,     // r0: loop counter passed to Call, FieldSet, StaticSet, ToStr, Convert(i->f)
+        IrType::F64,     // r1: float converted from r0 and converted back to int
+        IrType::I64,     // r2: Call/VCall scalar return dst
+        IrType::I32,     // r3: address-taken slot -> disqualified
+        IrType::Ref,     // r4: object receiver
+        IrType::Str,     // r5: ToStr dst
+        IrType::I32,     // r6: catch_reg -> disqualified
+    ];
+    let insns = [
+        IrInsn::Call { dst: 2, site: 0 },
+        IrInsn::VCall { dst: 2, obj: 4, site: 0 },
+        IrInsn::FieldSet {
+            obj: 4,
+            val: 0,
+            ic_ptr: core::ptr::null(),
+            name_idx: 0,
+        },
+        IrInsn::StaticSet {
+            val: 0,
+            site: 0,
+            cell_ptr: core::ptr::null(),
+            epoch_ptr: core::ptr::null(),
+        },
+        IrInsn::ToStr { dst: 5, src: 0 },
+        IrInsn::Convert { dst: 1, src: 0, to_tag: 0x0B },
+        IrInsn::Convert { dst: 0, src: 1, to_tag: 0x04 },
+        IrInsn::LoadLocalAddr { dst: 4, slot: 3 },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: insns.len() as u32,
+        terminator: IrTerm::RetVal { reg: 0 },
+    }];
+    let exceptions = [IrException {
+        try_start_block: 0,
+        try_end_block: 1,
+        catch_block: 0,
+        catch_reg: 6,
+        catch_type: AbiStr::from_str(""),
+        catch_key_ptr: core::ptr::null(),
+    }];
+    let ok = compute_promotable_regs(&rt, 6, &blocks, &insns, &exceptions, true);
+    assert!(ok[0], "scalar read by Call/FieldSet/StaticSet/ToStr/Convert stays promoted");
+    assert!(ok[1], "f64 produced and consumed by Convert stays promoted");
+    assert!(!ok[2], "Call/VCall dst stays memory-backed to preserve dynamic return tags");
+    assert!(!ok[3], "address-taken slot must be disqualified");
+    assert!(!ok[6], "catch register must be disqualified");
 }
 
 #[test]
