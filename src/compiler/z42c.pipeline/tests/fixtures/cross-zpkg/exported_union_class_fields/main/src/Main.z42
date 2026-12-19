@@ -40,7 +40,24 @@ void CheckCopy(Derived holder) {
     holder.Value = Packet.Empty;
 }
 
+void CheckFieldTypes() {
+    int fields = 0;
+    foreach (var field in typeof(Holder).GetFields()) {
+        if (field.Name == "Value") {
+            Assert.True(field.FieldType == typeof(Packet));
+            fields = fields + 1;
+        }
+        if (field.Name == "History") {
+            Assert.True(field.FieldType == typeof(Packet[]));
+            Assert.True(field.FieldType.GetElementType() == typeof(Packet));
+            fields = fields + 1;
+        }
+    }
+    Assert.Equal(2, fields);
+}
+
 void Main() {
+    CheckFieldTypes();
     var local = new LocalSlot();
     Assert.True(local.Value is Packet.Empty);
     local.Value = Packet.Count(17);

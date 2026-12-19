@@ -1,0 +1,50 @@
+namespace Demo;
+
+public union Small { Empty, Code(byte) }
+public union Message { Empty, Text(string), Pair(long, long) }
+public union Choice<T> { Empty, Item(T) }
+
+public class Store {
+    public Message Data;
+    public Message[] Items;
+    public int Reads;
+
+    public Message Read() {
+        Reads = Reads + 1;
+        return Message.Text("sample");
+    }
+}
+
+void Main() {
+    var store = new Store();
+    Assert.True(store.Read().GetType() == typeof(Message));
+    Assert.Equal(1, store.Reads);
+    Assert.True(Small.Code((byte)3).GetType() == typeof(Small));
+    var value = Choice<string>.Item("value");
+    Assert.True(value.GetType() == typeof(Choice<string>));
+    object boxed = value;
+    Assert.True(boxed.GetType() == value.GetType());
+    Assert.False(boxed.GetType() == typeof(Choice<int>));
+
+    var items = new Choice<string>[1];
+    object array = items;
+    Assert.True(items.GetType() == typeof(Choice<string>[]));
+    Assert.True(array.GetType() == items.GetType());
+    Assert.Equal("Demo.Choice<Std.String>[]", items.GetType().FullName);
+    var element = items.GetType().GetElementType();
+    Assert.True(element == items[0].GetType());
+    Assert.True(element.GetGenericArguments()[0] == typeof(string));
+    GC.Collect();
+    int seen = 0;
+    foreach (var field in typeof(Store).GetFields()) {
+        if (field.Name == "Data") {
+            Assert.True(field.FieldType == typeof(Message));
+            seen = seen + 1;
+        }
+        if (field.Name == "Items") {
+            Assert.True(field.FieldType == typeof(Message[]));
+            seen = seen + 1;
+        }
+    }
+    Assert.Equal(2, seen);
+}
