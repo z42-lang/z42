@@ -330,20 +330,24 @@ pub(super) struct HoistedIndexGet {
 
 /// Preheader-hoisted `GuardedAppend` state for a pure single-call loop.
 ///
-/// The mutable SSA variables (`count_addr_var`, `data_var`, `eff_limit_var`,
-/// `ready_ptr_var`, `epoch_ptr_var`) are initialized in the loop preheader and
-/// refreshed on the cold slow path after `jit_call_append` warms the IC or grows
-/// the backing array. When unhoisted/invalidated, `eff_limit_var` is `0` and
-/// `count_addr_var` points to `regs_base` so `count <u 0` branches to `slow`
-/// without risking a null load.
+/// The four mutable SSA variables (`count_var`, `count_addr_var`, `data_var`,
+/// `eff_limit_var`) are initialized in the loop preheader and refreshed on the
+/// cold slow path after `jit_call_append` warms the IC or grows the backing
+/// array. `count_var` caches the sign-extended `i64` element count in a
+/// register across iterations (eliminating per-iteration reload and
+/// store-to-load forwarding latency while still writing `count + 1` back to
+/// `[count_addr_var]` on every append). `ready_ptr`/`epoch_ptr` are loaded from
+/// the constant `ic_ptr` slot (guaranteed published whenever `eff_limit > 0`)
+/// instead of occupying two extra loop-carried registers. When unhoisted or
+/// invalidated, `eff_limit_var` and `count_var` are `0` so `count <u 0`
+/// branches to `slow`.
 #[derive(Clone, Copy)]
 pub(super) struct HoistedAppend {
     pub(super) ic_ptr: *const crate::compiler::JitAppendIc,
+    pub(super) count_var: Variable,
     pub(super) count_addr_var: Variable,
     pub(super) data_var: Variable,
     pub(super) eff_limit_var: Variable,
-    pub(super) ready_ptr_var: Variable,
-    pub(super) epoch_ptr_var: Variable,
     pub(super) arr_mode: u8,
     pub(super) elem_shift: u8,
     pub(super) narrow_u32: bool,
@@ -1115,11 +1119,10 @@ pub(super) fn emit_append_guard_probe(
     ic_ptr: *const crate::compiler::JitAppendIc,
     expected_mode: u8,
     elem_shift: u8,
+    count_var: Variable,
     count_addr_var: Variable,
     data_var: Variable,
     eff_limit_var: Variable,
-    ready_ptr_var: Variable,
-    epoch_ptr_var: Variable,
 ) {
     let flags = MemFlagsData::trusted();
     let fail = builder.create_block();
@@ -1238,22 +1241,22 @@ pub(super) fn emit_append_guard_probe(
         .ins()
         .iadd_imm_s(arr_hdr, layout.arr_data_offset as i64);
     let count_addr = builder.ins().iadd(fields, count_off);
+    let count32 = builder.ins().load(types::I32, flags, count_addr, 0);
+    let count_s64 = builder.ins().sextend(types::I64, count32);
 
+    builder.def_var(count_var, count_s64);
     builder.def_var(count_addr_var, count_addr);
     builder.def_var(data_var, data);
     builder.def_var(eff_limit_var, eff_limit);
-    builder.def_var(ready_ptr_var, ready_ptr);
-    builder.def_var(epoch_ptr_var, epoch_ptr);
     builder.ins().jump(merge, &[]);
 
     builder.switch_to_block(fail);
     let null_ptr = builder.ins().iconst(ptr, 0);
     let zero_lim = builder.ins().iconst(types::I64, 0);
+    builder.def_var(count_var, zero_lim);
     builder.def_var(count_addr_var, regs_base);
     builder.def_var(data_var, null_ptr);
     builder.def_var(eff_limit_var, zero_lim);
-    builder.def_var(ready_ptr_var, null_ptr);
-    builder.def_var(epoch_ptr_var, null_ptr);
     builder.ins().jump(merge, &[]);
 
     builder.switch_to_block(merge);
@@ -1364,11 +1367,10 @@ pub(super) fn emit_pure_loop_append_hoist(
     let ic_ptr: *const crate::compiler::JitAppendIc = &*ic_box;
     append_ics.push(ic_box);
 
+    let count_var = builder.declare_var(types::I64);
     let count_addr_var = builder.declare_var(ptr);
     let data_var = builder.declare_var(ptr);
     let eff_limit_var = builder.declare_var(types::I64);
-    let ready_ptr_var = builder.declare_var(ptr);
-    let epoch_ptr_var = builder.declare_var(ptr);
 
     emit_append_guard_probe(
         builder,
@@ -1379,22 +1381,20 @@ pub(super) fn emit_pure_loop_append_hoist(
         ic_ptr,
         expected_mode,
         elem_shift,
+        count_var,
         count_addr_var,
         data_var,
         eff_limit_var,
-        ready_ptr_var,
-        epoch_ptr_var,
     );
 
     scoped.appends.insert(
         (call_bi, call_li),
         HoistedAppend {
             ic_ptr,
+            count_var,
             count_addr_var,
             data_var,
             eff_limit_var,
-            ready_ptr_var,
-            epoch_ptr_var,
             arr_mode: expected_mode,
             elem_shift,
             narrow_u32,

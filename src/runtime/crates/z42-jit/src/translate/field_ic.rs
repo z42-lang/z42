@@ -404,9 +404,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             let done = self.builder.create_block();
             self.builder.set_cold_block(slow);
 
-            let count_addr = self.builder.use_var(h.count_addr_var);
-            let count32 = self.builder.ins().load(types::I32, flags, count_addr, 0);
-            let count_s64 = self.builder.ins().sextend(types::I64, count32);
+            let count_s64 = self.builder.use_var(h.count_var);
             let eff_limit = self.builder.use_var(h.eff_limit_var);
             let has_cap = self
                 .builder
@@ -414,8 +412,19 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 .icmp(IntCC::UnsignedLessThan, count_s64, eff_limit);
             self.continue_if(has_cap, slow);
 
-            let ready_ptr = self.builder.use_var(h.ready_ptr_var);
-            let epoch_ptr = self.builder.use_var(h.epoch_ptr_var);
+            let ic_addr = self.builder.ins().iconst(self.ptr, h.ic_ptr as i64);
+            let ready_ptr = self.builder.ins().load(
+                self.ptr,
+                flags,
+                ic_addr,
+                crate::compiler::JitAppendIc::READY_PTR_OFFSET,
+            );
+            let epoch_ptr = self.builder.ins().load(
+                self.ptr,
+                flags,
+                ic_addr,
+                crate::compiler::JitAppendIc::EPOCH_PTR_OFFSET,
+            );
             let ready = self.builder.ins().atomic_load(types::I32, flags, ready_ptr);
             let epoch = self.builder.ins().atomic_load(types::I32, flags, epoch_ptr);
             let settled = self.builder.ins().icmp(IntCC::Equal, ready, epoch);
@@ -486,8 +495,11 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 item_payload
             };
             self.builder.ins().store(flags, store_val, elem_addr, 0);
-            let next_count32 = self.builder.ins().iadd_imm_s(count32, 1);
+            let next_count = self.builder.ins().iadd_imm_s(count_s64, 1);
+            let next_count32 = self.builder.ins().ireduce(types::I32, next_count);
+            let count_addr = self.builder.use_var(h.count_addr_var);
             self.builder.ins().store(flags, next_count32, count_addr, 0);
+            self.builder.def_var(h.count_var, next_count);
             if self.reg_reads.get(dst as usize).copied().unwrap_or(true) {
                 let dst_addr = reg_addr(self.builder, self.regs_base, dst);
                 let zero = self.builder.ins().iconst(types::I64, 0);
@@ -497,6 +509,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
             self.builder.switch_to_block(slow);
             let zero = self.builder.ins().iconst(types::I64, 0);
+            self.builder.def_var(h.count_var, zero);
             self.builder.def_var(h.eff_limit_var, zero);
             self.builder.def_var(h.count_addr_var, self.regs_base);
             self.emit_call_append_helper(
@@ -517,11 +530,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 h.ic_ptr,
                 h.arr_mode,
                 h.elem_shift,
+                h.count_var,
                 h.count_addr_var,
                 h.data_var,
                 h.eff_limit_var,
-                h.ready_ptr_var,
-                h.epoch_ptr_var,
             );
             self.builder.ins().jump(done, &[]);
 
