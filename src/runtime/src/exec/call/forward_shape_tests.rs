@@ -155,3 +155,31 @@ fn cached_integer_shape_follows_definition_changes() {
     f.blocks[0].instructions[1] = Instruction::Div { dst: 3, a: 2, b: 1 };
     assert!(integer_leaf(&f).is_none());
 }
+
+#[test]
+fn integer_leaf_recognizes_identity_and_eq_shapes() {
+    use super::integer_leaf;
+    use crate::object::Value;
+    use crate::zpkg::ir::reg_type::IrType;
+
+    let mut id_fn = integer_method(Instruction::Add { dst: 3, a: 1, b: 2 });
+    id_fn.param_count = 1;
+    id_fn.reg_types = Box::from([IrType::I32]);
+    id_fn.blocks[0].instructions.clear();
+    id_fn.blocks[0].terminator = Terminator::Ret { reg: Some(0) };
+    let id_leaf = integer_leaf(&id_fn).expect("identity leaf");
+    assert!(id_leaf.is_nullary());
+    assert!(id_leaf.uses_i64_receiver());
+    assert_eq!(id_leaf.eval_i64_receiver(42, None), Some(Value::I64(42)));
+
+    let mut eq_fn = integer_method(Instruction::Add { dst: 3, a: 1, b: 2 });
+    eq_fn.param_count = 2;
+    eq_fn.reg_types = Box::from([IrType::I32, IrType::I32, IrType::Bool]);
+    eq_fn.blocks[0].instructions = vec![Instruction::Eq { dst: 2, a: 0, b: 1 }];
+    eq_fn.blocks[0].terminator = Terminator::Ret { reg: Some(2) };
+    let eq_leaf = integer_leaf(&eq_fn).expect("eq leaf");
+    assert!(!eq_leaf.is_nullary());
+    assert!(eq_leaf.uses_i64_receiver());
+    assert_eq!(eq_leaf.eval_i64_receiver(7, Some(7)), Some(Value::Bool(true)));
+    assert_eq!(eq_leaf.eval_i64_receiver(7, Some(8)), Some(Value::Bool(false)));
+}

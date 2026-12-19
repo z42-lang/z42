@@ -35,20 +35,24 @@ public class HashSet<T> : IBoxedStorage<T> where T: IEquatable {
 
     /// 加入元素；已存在返回 false（不重复、位置不变），新增返回 true 并追加到末尾。
     public bool Add(T item) {
-        long hl = (long)item.GetHashCode();
-        int h = (int)((hl ^ (hl >> 31)) & 0x7FFFFFFFL);
+        int hc = item.GetHashCode();
+        int h = (hc ^ (hc >> 31)) & 0x7FFFFFFF;
         // 探测循环就地展开（同 `_slotOf`），省一次调用。
         int[] index = this._index;
         int[] hs = this._hashes;
         int mask = index.Length - 1;
         int s = h & mask;
         int perturb = h;
-        int e = index[s];
-        while (e != 0) {
-            if (e > 0 && hs[e - 1] == h && this._elems[e - 1].Equals(item)) return false;
+        while (true) {
+            int e = index[s];
+            if (e > 0) {
+                int idx = e - 1;
+                if (hs[idx] == h && this._elems[idx].Equals(item)) return false;
+            } else if (e == 0) {
+                break;
+            }
             perturb = perturb >> 5;
             s = (s * 5 + perturb + 1) & mask;
-            e = index[s];
         }
         int i = this._used;
         if (i == hs.Length) {
@@ -68,21 +72,24 @@ public class HashSet<T> : IBoxedStorage<T> where T: IEquatable {
 
     /// 是否含元素。
     public bool Contains(T item) {
-        long hl = (long)item.GetHashCode();
-        int h = (int)((hl ^ (hl >> 31)) & 0x7FFFFFFFL);
+        int hc = item.GetHashCode();
+        int h = (hc ^ (hc >> 31)) & 0x7FFFFFFF;
         int[] index = this._index;
         int[] hs = this._hashes;
         int mask = index.Length - 1;
         int s = h & mask;
         int perturb = h;
-        int e = index[s];
-        while (e != 0) {
-            if (e > 0 && hs[e - 1] == h && this._elems[e - 1].Equals(item)) return true;
+        while (true) {
+            int e = index[s];
+            if (e > 0) {
+                int idx = e - 1;
+                if (hs[idx] == h && this._elems[idx].Equals(item)) return true;
+            } else if (e == 0) {
+                return false;
+            }
             perturb = perturb >> 5;
             s = (s * 5 + perturb + 1) & mask;
-            e = index[s];
         }
-        return false;
     }
 
     /// 删除元素；删掉返回 true，不存在返回 false。其余元素相对顺序不变。

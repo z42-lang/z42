@@ -47,7 +47,7 @@ sealed class DapClient {
         this._process.WriteStdinString("Content-Length: " + body.ByteLength.ToString() + "\r\n\r\n" + body);
         var response = this.Read();
         while (response.Get("type").AsString() == "event" && response.Get("event").AsString() == "thread") { response = this.Read(); }
-        Verify(response.Get("type").AsString() == "response", "unexpected message for " + command);
+        Verify(response.Get("type").AsString() == "response", "unexpected message for " + command + ": " + JsonValue.Stringify(response));
         Verify(response.Get("request_seq").AsLong() == this._sequence, "wrong request sequence");
         Verify(response.Get("success").AsBool(), "failed request: " + JsonValue.Stringify(response));
         return response.Get("body");
@@ -147,7 +147,8 @@ void Main() {
     string[] args = Environment.GetCommandLineArgs();
     CheckRemote(args[0], args[1]);
     CheckWebSocket(args[0], args[1]);
-    CheckSession(args[0], args[1], false);
+    // A fast debuggee can exit immediately after the VM accepts continue.
+    for (int i = 0; i < 3; i++) { CheckSession(args[0], args[1], false); }
     CheckSession(args[0], args[1], true);
     Console.WriteLine("DAP session passed");
 }
