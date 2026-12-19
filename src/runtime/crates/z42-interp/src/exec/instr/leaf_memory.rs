@@ -167,14 +167,14 @@ pub(super) unsafe fn exec_leaf_memory(
             idx,
             erased,
         } => {
-            if erased == 0 {
-                if let (Ok(av), Ok(iv)) = (frame.get(arr), frame.get(idx)) {
-                    if let Some(val) =
-                        unsafe { fast_mem::try_inline_array_get(&engine.services.layout, av, iv) }
-                    {
-                        frame.set(dst, val);
-                        return StepResult::Continue;
-                    }
+            // `try_inline_array_get` only succeeds on non-Struct array modes where `erased`
+            // is a no-op; Struct arrays fall through to `array_get_frame` with `erased` intact.
+            if let (Ok(av), Ok(iv)) = (frame.get(arr), frame.get(idx)) {
+                if let Some(val) =
+                    unsafe { fast_mem::try_inline_array_get(&engine.services.layout, av, iv) }
+                {
+                    frame.set(dst, val);
+                    return StepResult::Continue;
                 }
             }
             frame.ensure_reg(dst);

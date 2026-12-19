@@ -2635,7 +2635,6 @@ fn lower_body_insn(
                         idx: idx as u16,
                     },
                     _ => BcOp::ArrayGetGeneric {
-                        erased: 0,
                         dst: dst as u16,
                         arr: arr as u16,
                         idx: idx as u16,
@@ -2643,7 +2642,6 @@ fn lower_body_insn(
                 }
             } else {
                 BcOp::ArrayGetGeneric {
-                    erased,
                     dst: dst as u16,
                     arr: arr as u16,
                     idx: idx as u16,
