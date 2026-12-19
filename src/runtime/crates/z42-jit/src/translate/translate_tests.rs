@@ -1284,5 +1284,200 @@ fn non_hoisted_inline_array_set_and_ref_get_skip_shape_helpers() {
     assert_eq!(FALLBACK_GET_HITS.load(Ordering::Relaxed), 2);
 }
 
+#[test]
+fn block0_initialized_array_hoists_once_across_loop_and_osr() {
+    #[repr(C)]
+    struct TestArr {
+        data: *mut i32,
+        len: i64,
+        width: i64,
+        data_opt_calls: usize,
+        set_fallbacks: usize,
+    }
+
+    extern "C" fn stub_copy(frame_ptr: *mut u8, _: *const u8, dst: u32, src: u32) {
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        regs[dst as usize] = regs[src as usize];
+    }
+
+    extern "C" fn stub_array_data_opt(
+        frame_ptr: *mut u8,
+        _: *const u8,
+        arr: u32,
+        out_ptr: *mut *const u8,
+        out_len: *mut i64,
+        out_width: *mut i64,
+    ) {
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        let desc = unsafe { &mut *(regs[arr as usize].payload as *mut TestArr) };
+        desc.data_opt_calls += 1;
+        unsafe {
+            *out_ptr = desc.data as *const u8;
+            *out_len = desc.len;
+            *out_width = desc.width;
+        }
+    }
+
+    extern "C" fn stub_array_set(
+        frame_ptr: *mut u8,
+        _: *const u8,
+        arr: u32,
+        _idx: u32,
+        _val: u32,
+    ) -> u8 {
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        let desc = unsafe { &mut *(regs[arr as usize].payload as *mut TestArr) };
+        desc.set_fallbacks += 1;
+        0
+    }
+
+    let mut layout: VmLayout = unsafe { core::mem::zeroed() };
+    layout.abi_version = VM_LAYOUT_VERSION;
+    layout.struct_size = core::mem::size_of::<VmLayout>() as u32;
+    layout.value_stride = core::mem::size_of::<AbiValue>() as i64;
+    layout.jit_frame_regs_ptr_offset = core::mem::offset_of!(TestFrame, regs_ptr) as i32;
+    layout.jit_frame_ret_offset = core::mem::offset_of!(TestFrame, ret) as i32;
+    layout.jit_frame_has_ret_offset = core::mem::offset_of!(TestFrame, has_ret) as i32;
+    layout.vm_stack_limit_offset = core::mem::offset_of!(TestCtx, stack_limit) as i32;
+    layout.vm_safepoint_skip_offset = core::mem::offset_of!(TestCtx, safepoint_skip) as i32;
+
+    let symbols = [
+        HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
+        HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new("jit_copy", stub_copy as *const c_void),
+        HelperSymbol::new("jit_array_data_opt", stub_array_data_opt as *const c_void),
+        HelperSymbol::new("jit_array_set", stub_array_set as *const c_void),
+    ];
+    let mut compiler =
+        LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap();
+
+    // r0: param arr, r1: n, r2: local_arr (initialized in block 0 via Copy!),
+    // r3: i, r4: one, r5: cond
+    let rt = [
+        IrType::Ref,
+        IrType::I32,
+        IrType::Ref,
+        IrType::I32,
+        IrType::I32,
+        IrType::Bool,
+    ];
+    let insns = [
+        // b0: local_arr = r0; i = 0; one = 1;
+        IrInsn::Copy { dst: 2, src: 0 },
+        IrInsn::ConstI32 { dst: 3, val: 0 },
+        IrInsn::ConstI32 { dst: 4, val: 1 },
+        // b1: local_arr[i] = i; i = i + 1; cond = i < n;
+        IrInsn::ArraySet {
+            arr: 2,
+            idx: 3,
+            val: 3,
+        },
+        IrInsn::Add { dst: 3, a: 3, b: 4 },
+        IrInsn::Lt { dst: 5, a: 3, b: 1 },
+    ];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 3,
+            terminator: IrTerm::Br { target: 1 },
+        },
+        IrBlock {
+            insns_start: 3,
+            insns_len: 3,
+            terminator: IrTerm::BrCond {
+                cond: 5,
+                true_target: 1,
+                false_target: 2,
+            },
+        },
+        IrBlock {
+            insns_start: 6,
+            insns_len: 0,
+            terminator: IrTerm::RetVal { reg: 3 },
+        },
+    ];
+    let func = IrFunction {
+        abi_version: IR_VERSION,
+        struct_size: core::mem::size_of::<IrFunction>() as u32,
+        name: AbiStr::from_str("b0_hoist_local_arr"),
+        max_reg: 5,
+        param_count: 2,
+        reg_types_ptr: rt.as_ptr(),
+        reg_types_len: rt.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+
+    // 1. Normal entry: block 0 initializes r2, post-block-0 hoist runs once before loop.
+    let code_normal = compiler.compile_fn(&func, None).unwrap();
+    let mut backing = [0i32; 5];
+    let mut arr = TestArr {
+        data: backing.as_mut_ptr(),
+        len: backing.len() as i64,
+        width: 4,
+        data_opt_calls: 0,
+        set_fallbacks: 0,
+    };
+    let arr_val = AbiValue {
+        tag: 4,
+        _pad: [0; 7],
+        payload: core::ptr::addr_of_mut!(arr) as u64,
+    };
+    let mut regs = [
+        arr_val,
+        i64_val(5),
+        AbiValue::NULL,
+        AbiValue::NULL,
+        AbiValue::NULL,
+        AbiValue::NULL,
+    ];
+    let (rc, ret) = unsafe { invoke(code_normal, &mut regs) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 5);
+    assert_eq!(backing, [0, 1, 2, 3, 4]);
+    assert_eq!(
+        arr.data_opt_calls, 1,
+        "block-0 local array must be hoisted once before the loop, not per iteration"
+    );
+    assert_eq!(arr.set_fallbacks, 0);
+
+    // 2. OSR entry at block 1: block 0 already ran in interpreter (r2, r3, r4 pre-populated).
+    let code_osr = compiler.compile_fn(&func, Some(1)).unwrap();
+    let mut backing_osr = [99i32, 99, 0, 0, 0];
+    let mut arr_osr = TestArr {
+        data: backing_osr.as_mut_ptr(),
+        len: backing_osr.len() as i64,
+        width: 4,
+        data_opt_calls: 0,
+        set_fallbacks: 0,
+    };
+    let arr_osr_val = AbiValue {
+        tag: 4,
+        _pad: [0; 7],
+        payload: core::ptr::addr_of_mut!(arr_osr) as u64,
+    };
+    let mut regs_osr = [
+        arr_osr_val,
+        i64_val(5),
+        arr_osr_val, // r2 populated by block 0 prior to OSR
+        i64_val(2),  // i = 2
+        i64_val(1),  // one = 1
+        AbiValue::NULL,
+    ];
+    let (rc_osr, ret_osr) = unsafe { invoke(code_osr, &mut regs_osr) };
+    assert_eq!(rc_osr, 0);
+    assert_eq!(ret_osr.unwrap().payload as i64, 5);
+    assert_eq!(backing_osr, [99, 99, 2, 3, 4]);
+    assert_eq!(arr_osr.data_opt_calls, 1);
+    assert_eq!(arr_osr.set_fallbacks, 0);
+}
+
+
 
 

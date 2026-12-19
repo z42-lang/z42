@@ -9,41 +9,38 @@ use z42_abi::layout::VmLayout;
 use z42_abi::ir::{IrBlock, IrException, IrInsn, IrType, IrTerm};
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn compute_hoists(
+pub(super) fn emit_hoists_into(
     builder: &mut FunctionBuilder,
     rt: &[IrType],
     blocks: &[IrBlock],
+    in_loop: &[bool],
     insns: &[IrInsn],
     strs: &[AbiStr],
-    exceptions: &[IrException],
     layout: &VmLayout,
     ptr: cranelift_codegen::ir::Type,
     frame_val: Value,
     ctx_val: Value,
     regs_base: Value,
+    written: &HashSet<u32>,
     hr_array_data_opt: Option<FuncRef>,
     hr_array_ref_data: Option<FuncRef>,
     ref_stores_inline: bool,
-) -> (
-    HashMap<u32, (Value, Value, Value)>,
-    super::field_ic::HoistedFields,
-    HashMap<u32, (Value, Value, Value)>,
+    hoisted_arrays: &mut HashMap<u32, (Value, Value, Value)>,
+    hoisted_fields: &mut super::field_ic::HoistedFields,
+    hoisted_ref_arrays: &mut HashMap<u32, (Value, Value, Value)>,
 ) {
-    let in_loop = loop_blocks(blocks);
     if !in_loop.iter().any(|&b| b) {
-        return (
-            HashMap::new(),
-            super::field_ic::HoistedFields::new(),
-            HashMap::new(),
-        );
+        return;
     }
 
-    let written = collect_mutated_regs(insns, exceptions);
-
-    let hoisted_arrays: HashMap<u32, (Value, Value, Value)> = if let Some(hr_opt) = hr_array_data_opt {
+    if let Some(hr_opt) = hr_array_data_opt {
         let mut candidates: Vec<u32> = Vec::new();
         let consider = |arr: u32, ok: bool, candidates: &mut Vec<u32>| {
-            if ok && !written.contains(&arr) && !candidates.contains(&arr) {
+            if ok
+                && !written.contains(&arr)
+                && !hoisted_arrays.contains_key(&arr)
+                && !candidates.contains(&arr)
+            {
                 candidates.push(arr);
             }
         };
@@ -70,7 +67,6 @@ pub(super) fn compute_hoists(
             }
         }
         candidates.sort_unstable();
-        let mut map = HashMap::new();
         for arr in candidates {
             use cranelift_codegen::ir::{StackSlotData, StackSlotKind};
             let ss_ptr =
@@ -90,28 +86,26 @@ pub(super) fn compute_hoists(
             let dptr = builder.ins().stack_load(ptr, ptr, ss_ptr, 0);
             let dlen = builder.ins().stack_load(ptr, types::I64, ss_len, 0);
             let dwidth = builder.ins().stack_load(ptr, types::I64, ss_width, 0);
-            map.insert(arr, (dptr, dlen, dwidth));
+            hoisted_arrays.insert(arr, (dptr, dlen, dwidth));
         }
-        map
-    } else {
-        HashMap::new()
-    };
+    }
 
-    let hoisted_fields = hoist_fields(
+    hoist_fields(
         builder,
         rt,
         blocks,
-        &in_loop,
+        in_loop,
         insns,
         strs,
         layout,
         ptr,
         regs_base,
-        &written,
+        written,
         ref_stores_inline,
+        hoisted_fields,
     );
 
-    let hoisted_ref_arrays: HashMap<u32, (Value, Value, Value)> = if let Some(hr_ref) = hr_array_ref_data {
+    if let Some(hr_ref) = hr_array_ref_data {
         let mut cands: Vec<u32> = Vec::new();
         for (bi, b) in blocks.iter().enumerate() {
             if !in_loop[bi] {
@@ -125,6 +119,7 @@ pub(super) fn compute_hoists(
                         && arr_ref_elem(rt, dst)
                         && idx_int_ok(rt, idx)
                         && !written.contains(&arr)
+                        && !hoisted_ref_arrays.contains_key(&arr)
                         && !cands.contains(&arr)
                     {
                         cands.push(arr);
@@ -133,18 +128,27 @@ pub(super) fn compute_hoists(
             }
         }
         cands.sort_unstable();
-        let mut map = HashMap::new();
         for arr in cands {
-            map.insert(
+            hoisted_ref_arrays.insert(
                 arr,
                 ref_array_data(builder, ptr, frame_val, ctx_val, hr_ref, arr),
             );
         }
-        map
-    } else {
-        HashMap::new()
-    };
-    (hoisted_arrays, hoisted_fields, hoisted_ref_arrays)
+    }
+}
+
+/// True when the end of `blocks[0]` strictly dominates all loop blocks (`blocks[1..]`)
+/// and `blocks[0]` is neither part of a loop nor covered by an exception handler that
+/// could bypass the end of `blocks[0]`.
+pub(super) fn can_hoist_after_entry(
+    blocks: &[IrBlock],
+    in_loop: &[bool],
+    exceptions: &[IrException],
+) -> bool {
+    blocks.len() > 1
+        && !in_loop[0]
+        && in_loop[1..].iter().any(|&b| b)
+        && find_handler_entries(exceptions, 0).is_empty()
 }
 
 /// Registers that may be mutated inside the function: direct destinations,
@@ -158,6 +162,34 @@ pub(super) fn collect_mutated_regs(
         if let Some(d) = ins.written_reg() {
             w.insert(d);
         }
+        if let IrInsn::LoadLocalAddr { slot, .. } = *ins {
+            w.insert(slot);
+        }
+    }
+    w.extend(exceptions.iter().map(|e| e.catch_reg));
+    w
+}
+
+/// Registers that may be mutated after `blocks[0]` completes: direct destinations
+/// in `blocks[1..]`, `LoadLocalAddr` slots anywhere in the function (an address
+/// taken in `blocks[0]` may still be written through inside a loop), and any
+/// exception `catch_reg`.
+pub(super) fn collect_mutated_regs_after_entry(
+    blocks: &[IrBlock],
+    insns: &[IrInsn],
+    exceptions: &[IrException],
+) -> HashSet<u32> {
+    let mut w = HashSet::new();
+    for b in blocks.iter().skip(1) {
+        let start = b.insns_start as usize;
+        let end = start.saturating_add(b.insns_len as usize).min(insns.len());
+        for ins in &insns[start..end] {
+            if let Some(d) = ins.written_reg() {
+                w.insert(d);
+            }
+        }
+    }
+    for ins in insns {
         if let IrInsn::LoadLocalAddr { slot, .. } = *ins {
             w.insert(slot);
         }
@@ -204,11 +236,11 @@ fn hoist_fields(
     regs_base: Value,
     written: &HashSet<u32>,
     ref_stores_inline: bool,
-) -> super::field_ic::HoistedFields {
+    map: &mut super::field_ic::HoistedFields,
+) {
     use super::field_ic::{emit_guard, InlineCell};
-    let mut map = super::field_ic::HoistedFields::new();
     if !super::field_ic::FIELD_IC_SUPPORTED {
-        return map;
+        return;
     }
     let mut cands: Vec<(u32, &str, u8, *const c_void)> = Vec::new();
     for (bi, b) in blocks.iter().enumerate() {
@@ -248,6 +280,7 @@ fn hoist_fields(
             let kind = cell.ic_kind(layout);
             if ic.is_null()
                 || written.contains(&obj)
+                || map.contains_key(&(obj, name.to_string(), kind))
                 || cands
                     .iter()
                     .any(|&(o, f, k, _)| o == obj && f == name && k == kind)
@@ -279,7 +312,6 @@ fn hoist_fields(
         let off = builder.block_params(join)[1];
         map.insert((obj, name.to_string(), kind), (hdr, off));
     }
-    map
 }
 
 /// Emit a `jit_array_ref_data_opt(arr)` call and load its `(data_ptr, len, stride)` results.

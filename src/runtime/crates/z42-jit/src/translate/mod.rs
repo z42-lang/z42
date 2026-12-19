@@ -516,21 +516,38 @@ pub(crate) fn translate_function(
         }
     }
 
-    let (hoisted_arrays, hoisted_fields, hoisted_ref_arrays) = hoist::compute_hoists(
+    let in_loop = hoist::loop_blocks(blocks);
+    let can_hoist_b0 = hoist::can_hoist_after_entry(blocks, &in_loop, exceptions);
+    let hoist_arr_hr = ((need & (F_ARRAY_GET | F_ARRAY_SET)) != 0).then_some(hr_array_data_opt);
+    let hoist_ref_hr = ((need & F_ARRAY_GET) != 0).then_some(hr_array_ref_data);
+
+    let mut hoisted_arrays = std::collections::HashMap::new();
+    let mut hoisted_fields = field_ic::HoistedFields::new();
+    let mut hoisted_ref_arrays = std::collections::HashMap::new();
+    let entry_written = if matches!(entry_mode, EntryMode::Osr(k) if k >= 1) && can_hoist_b0 {
+        hoist::collect_mutated_regs_after_entry(blocks, insns, exceptions)
+    } else {
+        hoist::collect_mutated_regs(insns, exceptions)
+    };
+    hoist::emit_hoists_into(
         &mut builder,
         reg_types,
         blocks,
+        &in_loop,
         insns,
         strs,
-        exceptions,
         layout,
         ptr,
         frame_val,
         ctx_val,
         regs_base,
-        ((need & (F_ARRAY_GET | F_ARRAY_SET)) != 0).then_some(hr_array_data_opt),
-        ((need & F_ARRAY_GET) != 0).then_some(hr_array_ref_data),
+        &entry_written,
+        hoist_arr_hr,
+        hoist_ref_hr,
         barrier.is_some(),
+        &mut hoisted_arrays,
+        &mut hoisted_fields,
+        &mut hoisted_ref_arrays,
     );
 
     match entry_mode {
@@ -636,9 +653,9 @@ pub(crate) fn translate_function(
             block_idx,
             catch_info,
             catch_chain: &catch_chain,
-            hoisted_arrays: &hoisted_arrays,
-            hoisted_fields: &hoisted_fields,
-            hoisted_ref_arrays: &hoisted_ref_arrays,
+            hoisted_arrays: &mut hoisted_arrays,
+            hoisted_fields: &mut hoisted_fields,
+            hoisted_ref_arrays: &mut hoisted_ref_arrays,
             hr_array_ref_data,
             hr_const_i32,
             hr_const_i64,
@@ -845,6 +862,31 @@ pub(crate) fn translate_function(
                 cx.builder.ins().jump(after_blk, &[]);
                 cx.builder.switch_to_block(after_blk);
             }
+        }
+        if block_idx == 0 && entry_mode == EntryMode::Normal && can_hoist_b0 {
+            cx.cache.flush(cx.builder, cx.regs_base);
+            let after_b0_written =
+                hoist::collect_mutated_regs_after_entry(blocks, insns, exceptions);
+            hoist::emit_hoists_into(
+                cx.builder,
+                reg_types,
+                blocks,
+                &in_loop,
+                insns,
+                strs,
+                layout,
+                ptr,
+                frame_val,
+                ctx_val,
+                regs_base,
+                &after_b0_written,
+                hoist_arr_hr,
+                hoist_ref_hr,
+                barrier.is_some(),
+                cx.hoisted_arrays,
+                cx.hoisted_fields,
+                cx.hoisted_ref_arrays,
+            );
         }
         cx.tr_terminator(block.terminator)?;
     }
