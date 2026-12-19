@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::ir::IrBlock;
 
 #[test]
 fn wrapping_int_arithmetic_and_div_edge_cases() {
@@ -267,4 +268,89 @@ fn scalar_int_leaf_nullary_const_and_pic_word_roundtrip() {
     }
     .pack_pic_word(1)
     .is_none());
+}
+
+#[test]
+fn vcall_leaf_recognizes_identity_and_eq_for_integer_receivers() {
+    let empty: [IrInsn; 0] = [];
+    let blk_id = [IrBlock {
+        insns_start: 0,
+        insns_len: 0,
+        terminator: IrTerm::RetVal { reg: 0 },
+    }];
+    let ty_i32 = [IrType::I32];
+    let ir_id = IrFunction {
+        param_count: 1,
+        method_flags: IR_METHOD_FLAG_VCALL_FORWARD,
+        reg_types_ptr: ty_i32.as_ptr(),
+        reg_types_len: ty_i32.len(),
+        blocks_ptr: blk_id.as_ptr(),
+        blocks_len: blk_id.len(),
+        insns_ptr: empty.as_ptr(),
+        insns_len: 0,
+        ..IrFunction::EMPTY
+    };
+    let id_leaf = ScalarIntLeaf::from_vcall_ir(&ir_id).unwrap();
+    assert_eq!(id_leaf.op, IntLeafOp::Identity);
+    assert!(id_leaf.is_nullary());
+    assert!(id_leaf.uses_i64_receiver());
+    assert!(!id_leaf.returns_bool());
+    let wid = id_leaf.pack_pic_word(0xFFFE_0001).unwrap();
+    assert_eq!(
+        ScalarIntLeaf::decode_pic_word(wid),
+        (0xFFFE_0001, PIC_OP_IDENTITY, 0)
+    );
+
+    // z42c emits IrType::Ref for `this` on all instance methods (including Int32.GetHashCode);
+    // runtime tag guards restrict PIC_OP_IDENTITY execution to Value::I64 receivers.
+    let ty_ref = [IrType::Ref];
+    let ir_ref_id = IrFunction {
+        reg_types_ptr: ty_ref.as_ptr(),
+        reg_types_len: ty_ref.len(),
+        ..ir_id
+    };
+    assert_eq!(ScalarIntLeaf::from_vcall_ir(&ir_ref_id).unwrap().op, IntLeafOp::Identity);
+
+    // `return this == other;` on integer receiver & argument returning Bool.
+    let eq_insns = [IrInsn::Eq {
+        dst: 2,
+        a: 0,
+        b: 1,
+    }];
+    let blk_eq = [IrBlock {
+        insns_start: 0,
+        insns_len: 1,
+        terminator: IrTerm::RetVal { reg: 2 },
+    }];
+    let ty_eq = [IrType::I32, IrType::I32, IrType::Bool];
+    let ir_eq = IrFunction {
+        param_count: 2,
+        method_flags: IR_METHOD_FLAG_VCALL_FORWARD,
+        reg_types_ptr: ty_eq.as_ptr(),
+        reg_types_len: ty_eq.len(),
+        blocks_ptr: blk_eq.as_ptr(),
+        blocks_len: blk_eq.len(),
+        insns_ptr: eq_insns.as_ptr(),
+        insns_len: eq_insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let eq_leaf = ScalarIntLeaf::from_vcall_ir(&ir_eq).unwrap();
+    assert_eq!(eq_leaf.op, IntLeafOp::Eq);
+    assert!(!eq_leaf.is_nullary());
+    assert!(eq_leaf.uses_i64_receiver());
+    assert!(eq_leaf.returns_bool());
+    let weq = eq_leaf.pack_pic_word(0xFFFE_0001).unwrap();
+    assert_eq!(
+        ScalarIntLeaf::decode_pic_word(weq),
+        (0xFFFE_0001, PIC_OP_EQ_I64, 0)
+    );
+
+    // Non-integer arg must reject Eq leaf.
+    let ty_bad_eq = [IrType::I32, IrType::Ref, IrType::Bool];
+    let ir_bad_eq = IrFunction {
+        reg_types_ptr: ty_bad_eq.as_ptr(),
+        reg_types_len: ty_bad_eq.len(),
+        ..ir_eq
+    };
+    assert!(ScalarIntLeaf::from_vcall_ir(&ir_bad_eq).is_none());
 }

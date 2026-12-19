@@ -82,10 +82,10 @@ unsafe fn dispatch_vcall_common(
     if let Some(id) = core_vcall_ic_hit(ic, &obj_val) {
         if let Some(func) = fn_of(ctx, module, id) {
             // The PIC has already selected the override. Only elide an activation
-            // for a plain object and an exact, non-throwing integer leaf.
+            // for an exact, non-throwing scalar leaf matching the receiver kind.
             if let (Value::Object(_), [], []) = (obj_val, arg_regs, mta) {
                 if let Some(leaf) = crate::exec::forward::integer_leaf(func)
-                    .filter(|l| l.is_nullary())
+                    .filter(|l| l.is_nullary() && !l.uses_i64_receiver())
                 {
                     if (dst as usize) < regs.len() {
                         #[cfg(feature = "debugger-hooks")]
@@ -101,8 +101,41 @@ unsafe fn dispatch_vcall_common(
                 let result = regs.get(*arg as usize).and_then(|value| {
                     let Value::I64(x) = *value else { return None };
                     let leaf = crate::exec::forward::integer_leaf(func)
-                        .filter(|l| !l.is_nullary())?;
+                        .filter(|l| !l.is_nullary() && !l.uses_i64_receiver())?;
                     ((dst as usize) < regs.len()).then(|| Value::I64(leaf.eval(x)))
+                });
+                if let Some(value) = result {
+                    #[cfg(feature = "debugger-hooks")]
+                    if crate::exec::engine::debugger_backend(ctx).is_some() {
+                        return on_local(func, Some(id), obj_val, regs, arg_regs, reader_site);
+                    }
+                    unsafe { native_regs_mut(frame)[dst as usize] = value };
+                    return 0;
+                }
+            }
+            if let (Value::I64(recv), [], []) = (obj_val, arg_regs, mta) {
+                if let Some(value) = crate::exec::forward::integer_leaf(func)
+                    .filter(|l| l.uses_i64_receiver())
+                    .and_then(|l| l.eval_i64_receiver(recv, None))
+                {
+                    if (dst as usize) < regs.len() {
+                        #[cfg(feature = "debugger-hooks")]
+                        if crate::exec::engine::debugger_backend(ctx).is_some() {
+                            return on_local(func, Some(id), obj_val, regs, arg_regs, reader_site);
+                        }
+                        unsafe { native_regs_mut(frame)[dst as usize] = value };
+                        return 0;
+                    }
+                }
+            }
+            if let (Value::I64(recv), [arg], []) = (obj_val, arg_regs, mta) {
+                let result = regs.get(*arg as usize).and_then(|value| {
+                    let Value::I64(other) = *value else { return None };
+                    let leaf = crate::exec::forward::integer_leaf(func)
+                        .filter(|l| l.uses_i64_receiver())?;
+                    ((dst as usize) < regs.len())
+                        .then(|| leaf.eval_i64_receiver(recv, Some(other)))
+                        .flatten()
                 });
                 if let Some(value) = result {
                     #[cfg(feature = "debugger-hooks")]

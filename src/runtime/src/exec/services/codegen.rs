@@ -155,6 +155,7 @@ pub(crate) fn vm_layout() -> &'static VmLayout {
         vcall_boxed_id_limit: crate::object::tokens::PRIM_TYPE_BASE
             - crate::object::tokens::IMPORT_BASE,
         vcall_boxed_id_or: crate::object::tokens::IMPORT_BASE,
+        vcall_prim_i64_id: crate::object::tokens::PRIM_TYPE_I64,
 
         unresolved_token: UNRESOLVED,
     })
