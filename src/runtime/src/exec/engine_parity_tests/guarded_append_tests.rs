@@ -299,3 +299,130 @@ fn guarded_append_fast_path_matches_interp_in_jit_across_growth_and_bounds() {
     assert_eq!(interp, (4, 1, vec![10, 11, 12, 13], true));
     assert_eq!(jit, interp);
 }
+
+#[test]
+fn guarded_append_jit_inline_ic_skips_call_helper_in_steady_state() {
+    let module = make_module();
+    let vm = VmContext::new();
+    crate::metadata::resolve::resolve_module(&module, &vm.resolve_services());
+    install(&vm, &module, default_config()).expect("install jit");
+    assert!(resolve_id(&vm, 0) && resolve_id(&vm, 1));
+
+    let td1 = buf_type_desc();
+    let arr1 = ArrayObject::alloc_typed(vm.heap(), "int", vec![Value::I64(0); 8]);
+    let buf1 = vm.heap().alloc_object(
+        td1.clone(),
+        vec![Value::I64(0), Value::I64(6), Value::I64(0), arr1],
+        NativeData::None,
+    );
+
+    // First two calls warm FieldIcs (call 0) and publish JitAppendIc (call 1).
+    for i in 0..2 {
+        assert!(matches!(
+            call_fn(&vm, &module, &module.functions[1], &[buf1, Value::I64(100 + i)]).unwrap(),
+            ExecOutcome::Returned(None)
+        ));
+    }
+
+    // Subsequent in-capacity appends execute completely inline with zero `jit_call_append` hits.
+    let hits_before = z42_jit::test_hooks::call_helper_hits();
+    for i in 2..6 {
+        assert!(matches!(
+            call_fn(&vm, &module, &module.functions[1], &[buf1, Value::I64(100 + i)]).unwrap(),
+            ExecOutcome::Returned(None)
+        ));
+    }
+    assert_eq!(
+        z42_jit::test_hooks::call_helper_hits(),
+        hits_before,
+        "steady-state monomorphic appends must execute inline without calling jit_call_append"
+    );
+
+    // Reaching limit triggers the slow path (growth branch).
+    assert!(matches!(
+        call_fn(&vm, &module, &module.functions[1], &[buf1, Value::I64(106)]).unwrap(),
+        ExecOutcome::Returned(None)
+    ));
+    assert!(
+        z42_jit::test_hooks::call_helper_hits() > hits_before,
+        "capacity miss must fall back to jit_call_append"
+    );
+
+    // A second receiver type (different TypeId) cleanly falls back without corruption.
+    let td2 = buf_type_desc();
+    let arr2 = ArrayObject::alloc_typed(vm.heap(), "int", vec![Value::I64(0); 4]);
+    let buf2 = vm.heap().alloc_object(
+        td2,
+        vec![Value::I64(0), Value::I64(4), Value::I64(0), arr2],
+        NativeData::None,
+    );
+    for i in 0..3 {
+        assert!(matches!(
+            call_fn(&vm, &module, &module.functions[1], &[buf2, Value::I64(200 + i)]).unwrap(),
+            ExecOutcome::Returned(None)
+        ));
+    }
+
+    let Value::Object(o1) = buf1 else {
+        panic!("expected buf1");
+    };
+    assert_eq!(o1.borrow().field_value(0), Value::I64(7));
+    assert_eq!(o1.borrow().field_value(2), Value::I64(1));
+    let Value::Array(a1) = o1.borrow().field_value(3) else {
+        panic!("expected arr1");
+    };
+    let elems1: Vec<i64> = (0..7)
+        .map(|i| match a1.borrow().get(i) {
+            Some(Value::I64(n)) => n,
+            other => panic!("expected int, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(elems1, vec![100, 101, 102, 103, 104, 105, 106]);
+
+    let Value::Object(o2) = buf2 else {
+        panic!("expected buf2");
+    };
+    assert_eq!(o2.borrow().field_value(0), Value::I64(3));
+    let Value::Array(a2) = o2.borrow().field_value(3) else {
+        panic!("expected arr2");
+    };
+    let elems2: Vec<i64> = (0..3)
+        .map(|i| match a2.borrow().get(i) {
+            Some(Value::I64(n)) => n,
+            other => panic!("expected int, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(elems2, vec![200, 201, 202]);
+}
+
+#[test]
+fn guarded_append_jit_inline_ic_ignores_unresolved_type_id_before_publish() {
+    let module = make_module();
+    let vm = VmContext::new();
+    crate::metadata::resolve::resolve_module(&module, &vm.resolve_services());
+    install(&vm, &module, default_config()).expect("install jit");
+    assert!(resolve_id(&vm, 0) && resolve_id(&vm, 1));
+
+    // A receiver whose TypeDesc carries `unresolved_token` (`u32::MAX`) must not match the
+    // uninitialized `JitAppendIc::mono == MONO_EMPTY (u64::MAX)` sentinel and dereference null
+    // barrier pointers; it must cleanly fall back through `jit_call_append`.
+    let mut td = (*buf_type_desc()).clone();
+    td.id = TypeId(u32::MAX);
+    let arr = ArrayObject::alloc_typed(vm.heap(), "int", vec![Value::I64(0); 4]);
+    let buf = vm.heap().alloc_object(
+        Arc::new(td),
+        vec![Value::I64(0), Value::I64(4), Value::I64(0), arr],
+        NativeData::None,
+    );
+
+    for i in 0..3 {
+        assert!(matches!(
+            call_fn(&vm, &module, &module.functions[1], &[buf, Value::I64(50 + i)]).unwrap(),
+            ExecOutcome::Returned(None)
+        ));
+    }
+    let Value::Object(obj) = buf else {
+        panic!("expected object");
+    };
+    assert_eq!(obj.borrow().field_value(0), Value::I64(3));
+}

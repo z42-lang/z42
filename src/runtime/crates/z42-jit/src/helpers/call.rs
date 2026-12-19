@@ -10,6 +10,7 @@ use z42_abi::types::{
     AbiCallArgs, AbiExecOutcome, AbiOpaqueSpan, AbiStr, AbiValue, FuncHandle, ThreadHandle,
 };
 
+use crate::compiler::JitAppendIc;
 use crate::runtime::frame::{frame_regs, frame_regs_mut, FnEntry};
 use crate::runtime::services::jit_rt;
 use crate::runtime::state::JitRuntime;
@@ -44,6 +45,41 @@ pub(crate) unsafe extern "C" fn jit_call(
             ic_ptr,
             caller_offset,
             AbiOpaqueSpan::EMPTY,
+            core::ptr::null(),
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe extern "C" fn jit_call_append(
+    frame: *mut NativeFrame,
+    ctx: ThreadHandle,
+    dst: u32,
+    method_id: u32,
+    fn_name_ptr: *const u8,
+    fn_name_len: usize,
+    args_ptr: *const u32,
+    argc: usize,
+    ic_ptr: *const AtomicU32,
+    caller_offset: u32,
+    append_ic_ptr: *const JitAppendIc,
+) -> u8 {
+    #[cfg(feature = "test-hooks")]
+    crate::test_hooks::bump_call_helper();
+    unsafe {
+        call_impl(
+            frame,
+            ctx,
+            dst,
+            method_id,
+            fn_name_ptr,
+            fn_name_len,
+            args_ptr,
+            argc,
+            ic_ptr,
+            caller_offset,
+            AbiOpaqueSpan::EMPTY,
+            append_ic_ptr,
         )
     }
 }
@@ -82,6 +118,7 @@ pub(crate) unsafe extern "C" fn jit_call_mta(
                 ic_ptr,
                 caller_offset,
                 bound_mta,
+                core::ptr::null(),
             )
         })
     }
@@ -101,6 +138,7 @@ unsafe fn call_impl(
     ic_ptr: *const AtomicU32,
     caller_offset: u32,
     mta: AbiOpaqueSpan,
+    append_ic_ptr: *const JitAppendIc,
 ) -> u8 {
     let rt = unsafe { jit_rt(ctx) };
     let unresolved = rt.services.layout.unresolved_token;
@@ -116,7 +154,18 @@ unsafe fn call_impl(
     if token != unresolved {
         if let Some(entry) = rt.resolve_fn_by_id_tiered(ctx, token as usize) {
             return unsafe {
-                call_compiled(rt, frame, ctx, dst, entry, args_ptr, argc, caller_offset, mta)
+                call_compiled(
+                    rt,
+                    frame,
+                    ctx,
+                    dst,
+                    entry,
+                    args_ptr,
+                    argc,
+                    caller_offset,
+                    mta,
+                    append_ic_ptr,
+                )
             };
         }
         if let Some(callee) = rt.fn_of(ctx, token as usize) {
@@ -149,7 +198,18 @@ unsafe fn call_impl(
     if bound_id != unresolved {
         if let Some(entry) = rt.resolve_fn_by_id_tiered(ctx, bound_id as usize) {
             return unsafe {
-                call_compiled(rt, frame, ctx, dst, entry, args_ptr, argc, caller_offset, mta)
+                call_compiled(
+                    rt,
+                    frame,
+                    ctx,
+                    dst,
+                    entry,
+                    args_ptr,
+                    argc,
+                    caller_offset,
+                    mta,
+                    append_ic_ptr,
+                )
             };
         }
     }
@@ -168,6 +228,7 @@ unsafe fn call_compiled(
     argc: usize,
     caller_offset: u32,
     mta: AbiOpaqueSpan,
+    append_ic_ptr: *const JitAppendIc,
 ) -> u8 {
     // Fast steady-state barrier check: 2 atomic loads inside `z42-jit` (0 FFI calls!).
     let barrier_ready = !entry.call_init_ready_ptr.is_null()
@@ -189,6 +250,26 @@ unsafe fn call_compiled(
             let regs = unsafe { frame_regs(frame) };
             let args = unsafe { core::slice::from_raw_parts(args_ptr, 2) };
             if unsafe { append.try_append(&rt.services.layout, regs, args) } {
+                if !append_ic_ptr.is_null()
+                    && !entry.call_init_ready_ptr.is_null()
+                    && !entry.barrier_epoch_ptr.is_null()
+                {
+                    let word = append.fast_mono_word();
+                    if word != z42_abi::append::MONO_EMPTY {
+                        let ic = unsafe { &*append_ic_ptr };
+                        // Direct call site has immutable barrier pointers once bound; publish them
+                        // before releasing `mono` so inline Acquire loads always see valid pointers.
+                        ic.ready_ptr.store(
+                            entry.call_init_ready_ptr.cast::<c_void>().cast_mut(),
+                            Ordering::Relaxed,
+                        );
+                        ic.epoch_ptr.store(
+                            entry.barrier_epoch_ptr.cast::<c_void>().cast_mut(),
+                            Ordering::Relaxed,
+                        );
+                        ic.mono.store(word, Ordering::Release);
+                    }
+                }
                 if (dst as usize) < regs.len() {
                     unsafe { frame_regs_mut(frame)[dst as usize] = AbiValue::NULL };
                 }

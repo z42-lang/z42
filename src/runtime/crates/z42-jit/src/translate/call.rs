@@ -23,6 +23,15 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             cs.linear_offset,
                         );
                     });
+                } else if args_slice.len() == 2 && cs.mta.len == 0 && cs.direct_reader.entry.is_null() {
+                    self.emit_guarded_append_ic(
+                        dst,
+                        cs.func,
+                        cs.args,
+                        cs.method_id,
+                        cs.token_ptr,
+                        cs.linear_offset,
+                    );
                 } else {
                     self.emit_direct_field_read(
                         dst,
@@ -220,6 +229,51 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             _ => return Err("tr_call: unexpected opcode in category dispatch".to_string()),
         }
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_call_append_helper(
+        &mut self,
+        dst: u32,
+        func: AbiStr,
+        args: AbiU32Span,
+        method_id: u32,
+        token_ptr: *const c_void,
+        linear_offset: u32,
+        append_ic_ptr: *const crate::compiler::JitAppendIc,
+    ) {
+        let d = self.ri(dst);
+        let (np, nl) = self.span_val(func);
+        let (ap, al) = self.reg_span_val(args);
+        let mid_val = self.builder.ins().iconst(types::I32, method_id as i64);
+        let ic_val = self.builder.ins().iconst(self.ptr, token_ptr as i64);
+        let off_val = self.builder.ins().iconst(types::I32, linear_offset as i64);
+        let aic_val = self.builder.ins().iconst(self.ptr, append_ic_ptr as i64);
+        let inst = self.builder.ins().call(
+            self.hr_call_append,
+            &[
+                self.frame_val,
+                self.ctx_val,
+                d,
+                mid_val,
+                np,
+                nl,
+                ap,
+                al,
+                ic_val,
+                off_val,
+                aic_val,
+            ],
+        );
+        let ret = self.builder.inst_results(inst)[0];
+        self.check_call_site(ret, dst);
+        emit_safepoint_check(
+            self.builder,
+            self.layout,
+            self.ctx_val,
+            self.frame_val,
+            self.hr_check_safepoint_slow,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]

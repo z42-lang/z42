@@ -34,6 +34,7 @@ pub(crate) struct HelperIds {
     pub arith: ArithImports,
     // call
     pub call: FuncId,
+    pub call_append: FuncId,
     pub call_mta: FuncId,
     pub builtin: FuncId,
     pub capture_direct_suspend: FuncId,
@@ -147,6 +148,7 @@ pub(crate) fn declare_imports(jit: &mut JITModule) -> Result<HelperIds, String> 
         str_concat: decl!("jit_str_concat", [ptr, ptr, i32t, i32t, i32t], [i8t]),
         to_str: decl!("jit_to_str", [ptr, ptr, i32t, i32t], [i8t]),
         call: decl!("jit_call", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t], [i8t]),
+        call_append: decl!("jit_call_append", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t, ptr], [i8t]),
         call_mta: decl!("jit_call_mta", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t, ptr, i64t], [i8t]),
         builtin: decl!("jit_builtin", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t], [i8t]),
         capture_direct_suspend: decl!("jit_capture_direct_suspend", [ptr, ptr, i32t, i32t, i32t], [i8t]),
