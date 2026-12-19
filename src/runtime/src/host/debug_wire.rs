@@ -74,7 +74,7 @@ pub(crate) fn run(
 
     let (send, receive) = mpsc::sync_channel(128);
     let reader_send = send.clone();
-    std::thread::Builder::new()
+    let reader_handle = std::thread::Builder::new()
         .name("z42-debug-wire-in".into())
         .spawn(move || read_commands(BufReader::new(reader_stream), &reader_send))?;
 
@@ -102,12 +102,48 @@ pub(crate) fn run(
                     Err(err) => writeln!(host.writer, "EXIT\t1\t{}", escape_field(&format!("{err:#}")))?,
                 }
                 let _ = host.writer.flush();
+                finish_graceful_wire_exit(&host.writer, &receive, reader_handle);
                 return Ok(());
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
         host.collect_stops()?;
+    }
+}
+
+/// Half-close the outbound wire (`FIN`) and wait for the adapter to close its end before
+/// returning to process exit; otherwise an active `ReadFile`/`WSARecv` on `reader_stream`
+/// during Windows `ExitProcess` triggers an abortive `RST` that discards unread `EXIT` bytes.
+fn finish_graceful_wire_exit(
+    writer: &TcpStream,
+    receive: &mpsc::Receiver<Event>,
+    reader_handle: std::thread::JoinHandle<()>,
+) {
+    let _ = writer.shutdown(std::net::Shutdown::Write);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let mut input_closed = false;
+    while let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) {
+        match receive.recv_timeout(rem) {
+            Ok(Event::InputClosed) | Err(RecvTimeoutError::Disconnected) => {
+                input_closed = true;
+                break;
+            }
+            Ok(Event::Cmd(line)) if line.starts_with("DISCONNECT") => {
+                if matches!(
+                    receive.recv_timeout(Duration::from_millis(100)),
+                    Ok(Event::InputClosed) | Err(RecvTimeoutError::Disconnected)
+                ) {
+                    input_closed = true;
+                }
+                break;
+            }
+            Err(RecvTimeoutError::Timeout) => break,
+            Ok(_) => {}
+        }
+    }
+    if input_closed {
+        let _ = reader_handle.join();
     }
 }
 

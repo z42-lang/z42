@@ -53,10 +53,14 @@ internal sealed class LocalSession {
                 if (raw == null) { break; }
                 var msg = JsonValue.Parse(raw);
                 if (msg.Get("type").AsString() != "request") { continue; }
-                bool disconnect = this.HandleRequest(msg);
-                if (this._receivedReply) {
-                    this._receivedReply = false;
-                    this._responseSent.Send(true);
+                bool disconnect = false;
+                try {
+                    disconnect = this.HandleRequest(msg);
+                } finally {
+                    if (this._receivedReply) {
+                        this._receivedReply = false;
+                        this._responseSent.TrySend(true);
+                    }
                 }
                 if (disconnect) { break; }
             }
@@ -451,7 +455,7 @@ internal sealed class LocalSession {
                 }
             }
         } catch (Exception e) {
-            this._rpc.Close();
+            this.HandleUnexpectedWireLoss(e);
         }
     }
 
@@ -511,6 +515,7 @@ internal sealed class LocalSession {
     }
 
     private void HandleWireExit(string row) {
+        if (this._wire != null) { this._wire.Close(); }
         this.JoinOutputThreads();
         string[] parts = row.Split("\t");
         int code = parts.Length >= 2 ? (int)Int64.Parse(parts[1]) : 1;
@@ -525,6 +530,22 @@ internal sealed class LocalSession {
             return n;
         });
         this._rpc.Close();
+    }
+
+    private void HandleUnexpectedWireLoss(Exception err) {
+        this._rpc.Close();
+        if (this._gate.Read<bool>(n => this._done)) { return; }
+        this.JoinOutputThreads();
+        this._gate.Lock(n => {
+            if (!this._done) {
+                this._done = true;
+                this.EventLocked("output", "{\"category\":\"stderr\",\"output\":"
+                    + Quote("debug wire closed unexpectedly: " + err.Message + "\n") + "}");
+                this.EventLocked("exited", "{\"exitCode\":1}");
+                this.EmitTerminatedLocked();
+            }
+            return n;
+        });
     }
 
     private void PumpOutput(bool isStderr) {
@@ -595,7 +616,7 @@ internal sealed class LocalSession {
     }
 
     private void Shutdown() {
-        this._done = true;
+        this._gate.Lock(n => { this._done = true; return n; });
         this._responseSent.Close();
         this._rpc.Close();
         if (this._wire != null) {
