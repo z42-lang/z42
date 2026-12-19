@@ -59,12 +59,13 @@ fn concurrent_interning_converges_on_one_entry() {
 /// and `elem_kind` agrees with running the match on the name again.
 #[test]
 fn elem_kind_cache_matches_the_names() {
-    let ta = TypeArgs::intern(&v(&["int", "geometry.Point", "string", "long", "T"]));
+    let ta = TypeArgs::intern(&v(&["int", "geometry.Point", "string", "long", "T", "int[]"]));
     assert_eq!(ta.elem_kind(0), ElemKind::I32);
-    assert_eq!(ta.elem_kind(1), ElemKind::Mixed); // user class → erased cells
-    assert_eq!(ta.elem_kind(2), ElemKind::Mixed); // reference argument stays MIXED (M13 scope)
+    assert_eq!(ta.elem_kind(1), ElemKind::Mixed); // user type resolved against type table at alloc
+    assert_eq!(ta.elem_kind(2), ElemKind::Ref); // built-in reference type packs into 8B Ref
     assert_eq!(ta.elem_kind(3), ElemKind::I64);
     assert_eq!(ta.elem_kind(4), ElemKind::Mixed); // the open parameter's own literal name
+    assert_eq!(ta.elem_kind(5), ElemKind::Ref); // array type packs into 8B Ref
     assert_eq!(ta.elem_kind(99), ElemKind::Mixed); // out of bounds
     assert_eq!(TypeArgs::empty().elem_kind(0), ElemKind::Mixed);
 }
@@ -99,8 +100,13 @@ fn type_param_vocabularies_agree_with_default_value_for() {
         assert_eq!(ElemKind::of_type_param(name), kind, "packing kind for {name:?}");
         assert_eq!(crate::object::default_value_for(name), zero, "zero for {name:?}");
     }
-    // Everything else stays erased.
-    for name in ["", "T", "string", "object", "Std.String", "geometry.Point", "int[]"] {
+    // Known reference types pack directly into 8B ArrayMode::Ref with Null default.
+    for name in ["string", "object", "Std.String", "Std.Object", "int[]", "string[]?"] {
+        assert_eq!(ElemKind::of_type_param(name), ElemKind::Ref, "{name:?} must pack as Ref");
+        assert!(matches!(crate::object::default_value_for(name), Value::Null), "{name:?}");
+    }
+    // Unknown / user / open names stay Mixed here (classes upgrade via type table at alloc).
+    for name in ["", "T", "geometry.Point"] {
         assert_eq!(ElemKind::of_type_param(name), ElemKind::Mixed, "{name:?} must stay Mixed");
         assert!(matches!(crate::object::default_value_for(name), Value::Null), "{name:?}");
     }

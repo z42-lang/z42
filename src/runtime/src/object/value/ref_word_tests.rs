@@ -308,3 +308,49 @@ fn interface_view_survives_roots_fields_and_array_elements() {
         assert!(heap.upgrade_weak(&weak_elem).is_none());
     }
 }
+
+#[test]
+fn interface_ref_uses_compact_ref_backing_without_wrapper_box() {
+    use crate::object::{ArrayMode, InterfaceRef, NativeData, store_field_slot};
+
+    let heap = Heap::default();
+    let _guard = crate::gc::ambient::HeapGuard::enter(&heap);
+    let holder = heap.alloc_object(ref_cell_td(1), vec![], NativeData::None);
+    let Value::Object(owner) = holder else { panic!("object") };
+    let receiver = heap.alloc_object(plain_td("Receiver"), vec![], NativeData::None);
+    let Value::Object(obj) = receiver else { panic!("object") };
+
+    let source = heap.alloc_str("Demo.ISource");
+    let view = InterfaceRef::new(&heap, obj, source).unwrap();
+    let backing = view.backing();
+    assert_eq!(backing.borrow().mode(), ArrayMode::Ref);
+    assert_eq!(backing.borrow().len(), 2);
+    assert_eq!(backing.var_ref().payload_size(), 16, "2 x 8B ref_words = 16B payload (32B block)");
+
+    // Storing into a ref_word field reuses `view.backing()` directly under RK_BOXED_VALUE
+    // without allocating a second 32B single-element Frozen wrapper array.
+    let val = Value::InterfaceRef(view);
+    store_field_slot(&heap, &owner, 0, &val).unwrap();
+    let raw_word = owner.borrow().cells().load_ref_word(0);
+    assert_eq!(raw_word & KIND_MASK, RK_BOXED_VALUE);
+    assert_eq!(handle_bits(raw_word), backing.to_tagged_bits());
+    assert!(matches!(owner.borrow().field_value(0), Value::InterfaceRef(v) if v.source().as_str() == "Demo.ISource"));
+
+    // Projected interface chains store cleanly in 5-slot ArrayMode::Ref and match targets.
+    let legacy = heap.alloc_str("Demo.ILegacy");
+    let target = heap.alloc_str("Demo.ITarget");
+    let target2 = heap.alloc_str("Demo.ITarget2");
+    let projected = InterfaceRef::project(&heap, Value::Object(obj), source, legacy, target).unwrap();
+    assert_eq!(projected.backing().borrow().mode(), ArrayMode::Ref);
+    assert_eq!(projected.backing().borrow().len(), 5);
+    assert!(projected.matches_target("Demo.ITarget"));
+    assert!(!projected.matches_target("Demo.IOther"));
+    assert_eq!(projected.source().as_str(), "Demo.ISource");
+    assert!(matches!(projected.legacy(), Value::Str(s) if s.as_str() == "Demo.ILegacy"));
+
+    let chained = InterfaceRef::project(&heap, Value::InterfaceRef(projected), source, legacy, target2).unwrap();
+    assert!(chained.matches_target("Demo.ITarget2"));
+    assert!(chained.matches_target("Demo.ITarget"));
+    assert!(!chained.matches_target("Demo.IOther"));
+    assert!(matches!(chained.legacy(), Value::Str(s) if s.as_str() == "Demo.ILegacy"));
+}

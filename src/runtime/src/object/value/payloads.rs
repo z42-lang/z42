@@ -63,11 +63,11 @@ mod interface_ref {
     //! A managed reference to an object through a particular closed interface slot table.
 
     use crate::gc::Heap;
-    use crate::object::{ArrRef, ArrayObject, ObjRef, Str, Value};
+    use crate::object::{ArrRef, ArrayObject, ElemKind, ElemType, ObjRef, Str, Value};
 
-    /// A source interface and its receiver share an immutable GC backing allocation.
-    /// Keeping a single handle in a register preserves the `Value` stride and lets
-    /// reference cells use their existing boxed-value path.
+    /// A source interface and its receiver share an immutable compact `ArrayMode::Ref` GC
+    /// allocation: 2 words (`[receiver, source]`, 32 B total) for direct views and 5 words
+    /// (`[receiver, source, legacy, target, previous]`, 56 B payload) for projected chains.
     #[derive(Debug, Clone, Copy)]
     pub struct InterfaceRef(ArrRef);
 
@@ -78,7 +78,7 @@ mod interface_ref {
         /// safepoint. The allocation must run with collection deferred to that
         /// safepoint. Returns `None` if the backing array cannot be allocated.
         pub fn new(heap: &Heap, receiver: ObjRef, source: Str) -> Option<Self> {
-            Self::allocate(heap, Value::Object(receiver), source, Value::Null, Value::Null, Value::Null)
+            Self::allocate(heap, &[Value::Object(receiver), Value::Str(source)])
         }
 
         /// Capture the first source interface even when converting a projected reference again.
@@ -89,25 +89,33 @@ mod interface_ref {
                 Value::InterfaceRef(view) => (view.receiver(), view.source(), view.legacy(), receiver),
                 value => (value, source, Value::Str(legacy), Value::Null),
             };
-            Self::allocate(heap, receiver, source, legacy, Value::Str(target), previous)
+            Self::allocate(heap, &[receiver, Value::Str(source), legacy, Value::Str(target), previous])
         }
 
-        fn allocate(
-            heap: &Heap, receiver: Value, source: Str, legacy: Value, target: Value, previous: Value,
-        ) -> Option<Self> {
-            let values = [receiver, Value::Str(source), legacy, target, previous];
-            match ArrayObject::alloc_frozen(heap, &values) {
+        fn allocate(heap: &Heap, values: &[Value]) -> Option<Self> {
+            match ArrayObject::alloc_from_iter(
+                heap,
+                ElemType::empty(),
+                ElemKind::Ref,
+                values.len(),
+                values.iter().copied(),
+            ) {
                 Value::Array(backing) => Some(Self(backing)),
                 _ => None,
             }
         }
 
+        #[inline]
+        pub(crate) fn from_backing(backing: ArrRef) -> Self {
+            Self(backing)
+        }
+
         pub fn receiver(self) -> Value {
-            self.0.borrow().get(0).expect("interface reference has a receiver")
+            self.0.borrow().get(0).unwrap_or(Value::Null)
         }
 
         pub(crate) fn legacy(self) -> Value {
-            self.0.borrow().get(2).expect("interface reference has a legacy slot")
+            self.0.borrow().get(2).unwrap_or(Value::Null)
         }
 
         pub fn matches_target(self, name: &str) -> bool {
