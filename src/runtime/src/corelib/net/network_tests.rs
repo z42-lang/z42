@@ -353,8 +353,8 @@ fn os_errors_map_to_dotnet_socket_error_codes() {
     assert_eq!(socket_error_code(&Error::from(ErrorKind::WouldBlock)), code::TIMED_OUT);
     assert_eq!(socket_error_code(&Error::from(ErrorKind::BrokenPipe)), code::SHUTDOWN);
     assert_eq!(socket_error_code(&Error::other("x")), code::SOCKET_ERROR);
-    // Raw OS errors go through `pal::net::winsock_code` (per-OS tables tested there).
-    let os_timeout = crate::pal::net::timed_out_error().unwrap();
+    // Raw OS errors go through `z42_rs::socket_error::winsock_code` (per-OS tables tested there).
+    let os_timeout = z42_rs::socket_error::timed_out_error().unwrap();
     assert_eq!(socket_error_code(&os_timeout), code::TIMED_OUT);
 }
 

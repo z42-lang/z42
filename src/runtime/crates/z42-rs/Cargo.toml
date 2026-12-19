@@ -19,3 +19,6 @@ required-features = ["types"]
 [dependencies]
 z42-abi    = { path = "../z42-abi" }
 z42-macros = { path = "../z42-macros", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

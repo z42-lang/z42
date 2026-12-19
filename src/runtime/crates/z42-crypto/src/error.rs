@@ -4,42 +4,7 @@ use std::cell::RefCell;
 use std::io;
 use std::net::SocketAddr;
 use z42_rs::module as sdk;
-
-pub(crate) mod code {
-    pub(crate) const SOCKET_ERROR: i32 = -1;
-    pub(crate) const INTERRUPTED: i32 = 10004;
-    pub(crate) const ACCESS_DENIED: i32 = 10013;
-    pub(crate) const FAULT: i32 = 10014;
-    pub(crate) const INVALID_ARGUMENT: i32 = 10022;
-    pub(crate) const TOO_MANY_OPEN_SOCKETS: i32 = 10024;
-    pub(crate) const IN_PROGRESS: i32 = 10036;
-    pub(crate) const ALREADY_IN_PROGRESS: i32 = 10037;
-    pub(crate) const NOT_SOCKET: i32 = 10038;
-    pub(crate) const DESTINATION_ADDRESS_REQUIRED: i32 = 10039;
-    pub(crate) const MESSAGE_SIZE: i32 = 10040;
-    pub(crate) const PROTOCOL_TYPE: i32 = 10041;
-    pub(crate) const PROTOCOL_OPTION: i32 = 10042;
-    pub(crate) const PROTOCOL_NOT_SUPPORTED: i32 = 10043;
-    pub(crate) const OPERATION_NOT_SUPPORTED: i32 = 10045;
-    pub(crate) const PROTOCOL_FAMILY_NOT_SUPPORTED: i32 = 10046;
-    pub(crate) const ADDRESS_FAMILY_NOT_SUPPORTED: i32 = 10047;
-    pub(crate) const ADDRESS_ALREADY_IN_USE: i32 = 10048;
-    pub(crate) const ADDRESS_NOT_AVAILABLE: i32 = 10049;
-    pub(crate) const NETWORK_DOWN: i32 = 10050;
-    pub(crate) const NETWORK_UNREACHABLE: i32 = 10051;
-    pub(crate) const NETWORK_RESET: i32 = 10052;
-    pub(crate) const CONNECTION_ABORTED: i32 = 10053;
-    pub(crate) const CONNECTION_RESET: i32 = 10054;
-    pub(crate) const NO_BUFFER_SPACE_AVAILABLE: i32 = 10055;
-    pub(crate) const IS_CONNECTED: i32 = 10056;
-    pub(crate) const NOT_CONNECTED: i32 = 10057;
-    pub(crate) const SHUTDOWN: i32 = 10058;
-    pub(crate) const TIMED_OUT: i32 = 10060;
-    pub(crate) const CONNECTION_REFUSED: i32 = 10061;
-    pub(crate) const HOST_DOWN: i32 = 10064;
-    pub(crate) const HOST_UNREACHABLE: i32 = 10065;
-    pub(crate) const HOST_NOT_FOUND: i32 = 11001;
-}
+pub(crate) use z42_rs::socket_error::{code, describe, socket_error_code, timeout_message};
 
 thread_local! {
     static LAST_SOCKET_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
@@ -53,141 +18,16 @@ pub(crate) fn take_last_error() -> String {
     LAST_SOCKET_ERROR.with(|slot| std::mem::take(&mut *slot.borrow_mut()))
 }
 
-#[cfg(unix)]
-fn from_os(errno: i32) -> Option<i32> {
-    use libc::*;
-    Some(match errno {
-        EINTR => code::INTERRUPTED,
-        EACCES | EPERM => code::ACCESS_DENIED,
-        EFAULT => code::FAULT,
-        EINVAL => code::INVALID_ARGUMENT,
-        EMFILE | ENFILE => code::TOO_MANY_OPEN_SOCKETS,
-        EAGAIN => code::TIMED_OUT,
-        EINPROGRESS => code::IN_PROGRESS,
-        EALREADY => code::ALREADY_IN_PROGRESS,
-        ENOTSOCK => code::NOT_SOCKET,
-        EDESTADDRREQ => code::DESTINATION_ADDRESS_REQUIRED,
-        EMSGSIZE => code::MESSAGE_SIZE,
-        EPROTOTYPE => code::PROTOCOL_TYPE,
-        ENOPROTOOPT => code::PROTOCOL_OPTION,
-        EPROTONOSUPPORT => code::PROTOCOL_NOT_SUPPORTED,
-        EOPNOTSUPP => code::OPERATION_NOT_SUPPORTED,
-        EPFNOSUPPORT => code::PROTOCOL_FAMILY_NOT_SUPPORTED,
-        EAFNOSUPPORT => code::ADDRESS_FAMILY_NOT_SUPPORTED,
-        EADDRINUSE => code::ADDRESS_ALREADY_IN_USE,
-        EADDRNOTAVAIL => code::ADDRESS_NOT_AVAILABLE,
-        ENETDOWN => code::NETWORK_DOWN,
-        ENETUNREACH => code::NETWORK_UNREACHABLE,
-        ENETRESET => code::NETWORK_RESET,
-        ECONNABORTED => code::CONNECTION_ABORTED,
-        ECONNRESET => code::CONNECTION_RESET,
-        ENOBUFS => code::NO_BUFFER_SPACE_AVAILABLE,
-        EISCONN => code::IS_CONNECTED,
-        ENOTCONN => code::NOT_CONNECTED,
-        EPIPE | ESHUTDOWN => code::SHUTDOWN,
-        ETIMEDOUT => code::TIMED_OUT,
-        ECONNREFUSED => code::CONNECTION_REFUSED,
-        EHOSTDOWN => code::HOST_DOWN,
-        EHOSTUNREACH => code::HOST_UNREACHABLE,
-        _ => return None,
-    })
-}
-
-#[cfg(windows)]
-fn from_os(raw: i32) -> Option<i32> {
-    const WSAEWOULDBLOCK: i32 = 10035;
-    match raw {
-        WSAEWOULDBLOCK => Some(code::TIMED_OUT),
-        995 | 997 | 10004..=11004 => Some(raw),
-        _ => None,
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-fn from_os(_: i32) -> Option<i32> {
-    None
-}
-
-fn from_kind(kind: io::ErrorKind) -> i32 {
-    use io::ErrorKind::*;
-    match kind {
-        TimedOut | WouldBlock => code::TIMED_OUT,
-        ConnectionRefused => code::CONNECTION_REFUSED,
-        ConnectionReset => code::CONNECTION_RESET,
-        ConnectionAborted => code::CONNECTION_ABORTED,
-        NotConnected => code::NOT_CONNECTED,
-        AddrInUse => code::ADDRESS_ALREADY_IN_USE,
-        AddrNotAvailable => code::ADDRESS_NOT_AVAILABLE,
-        BrokenPipe => code::SHUTDOWN,
-        PermissionDenied => code::ACCESS_DENIED,
-        InvalidInput => code::INVALID_ARGUMENT,
-        Interrupted => code::INTERRUPTED,
-        HostUnreachable => code::HOST_UNREACHABLE,
-        NetworkUnreachable => code::NETWORK_UNREACHABLE,
-        NetworkDown => code::NETWORK_DOWN,
-        Unsupported => code::OPERATION_NOT_SUPPORTED,
-        _ => code::SOCKET_ERROR,
-    }
-}
-
-pub(crate) fn socket_error_code(e: &io::Error) -> i32 {
-    e.raw_os_error()
-        .and_then(from_os)
-        .unwrap_or_else(|| from_kind(e.kind()))
-}
-
-pub(crate) fn describe(e: &io::Error) -> String {
-    let s = e.to_string();
-    match s.rfind(" (os error ") {
-        Some(i) if s.ends_with(')') => s[..i].to_string(),
-        _ => s,
-    }
-}
-
-pub(crate) fn timeout_message() -> String {
-    #[cfg(unix)]
-    let raw = Some(libc::ETIMEDOUT);
-    #[cfg(windows)]
-    let raw = Some(code::TIMED_OUT);
-    #[cfg(not(any(unix, windows)))]
-    let raw: Option<i32> = None;
-
-    raw.map(|r| describe(&io::Error::from_raw_os_error(r)))
-        .unwrap_or_else(|| "Connection timed out".to_string())
-}
-
 /// Record a `SocketException` failure in the thread-local slot and return the encoded
 /// Winsock error code (`> 0`, or `-1` for generic `SocketError`).
 pub(crate) fn record_socket_error(e: &io::Error, endpoint: Option<&SocketAddr>) -> i32 {
-    let err_code = socket_error_code(e);
-    let mut msg = if err_code == code::TIMED_OUT && e.kind() == io::ErrorKind::WouldBlock {
-        timeout_message()
-    } else {
-        describe(e)
-    };
-    if let Some(ep) = endpoint {
-        msg.push(' ');
-        msg.push_str(&ep.to_string());
-    }
+    let (err_code, msg) = z42_rs::socket_error::format_socket_error(e, endpoint);
     set_last_error(msg);
     err_code
 }
 
 pub(crate) fn record_host_not_found(host: &str, e: Option<&io::Error>) -> i32 {
-    let Some(e) = e else {
-        set_last_error(format!("No such host is known: '{host}'."));
-        return code::HOST_NOT_FOUND;
-    };
-    let err_code = e
-        .raw_os_error()
-        .and_then(from_os)
-        .filter(|c| (code::HOST_NOT_FOUND..=11004).contains(c))
-        .unwrap_or(code::HOST_NOT_FOUND);
-    let msg = describe(e);
-    let msg = msg
-        .strip_prefix("failed to lookup address information: ")
-        .map(str::to_string)
-        .unwrap_or(msg);
+    let (err_code, msg) = z42_rs::socket_error::format_host_not_found(host, e);
     set_last_error(msg);
     err_code
 }

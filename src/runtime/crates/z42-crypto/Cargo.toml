@@ -13,7 +13,7 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["backend"]
-backend = ["dep:z42-rs", "dep:parking_lot", "dep:rustls", "dep:webpki-roots", "dep:libc"]
+backend = ["dep:z42-rs", "dep:parking_lot", "dep:rustls", "dep:webpki-roots"]
 
 [dependencies]
 z42-abi      = { path = "../z42-abi" }
@@ -21,6 +21,3 @@ z42-rs       = { path = "../z42-rs", optional = true, default-features = false }
 parking_lot  = { version = "0.12", optional = true }
 rustls       = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 webpki-roots = { version = "1", optional = true }
-
-[target.'cfg(unix)'.dependencies]
-libc = { version = "0.2", optional = true }
