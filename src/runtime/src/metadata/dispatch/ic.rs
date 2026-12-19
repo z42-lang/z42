@@ -359,17 +359,20 @@ pub(crate) fn vcall_ic_install(ic: &VCallIc, recv_type: u32, fn_id: u32) {
 /// barriers (relaxed loads once initialised), allocation and generic type arguments.
 #[derive(Debug)]
 pub struct ObjNewSite {
-    pub class:    std::sync::OnceLock<std::sync::Arc<crate::object::TypeDesc>>,
-    pub ctor:     AtomicU32,
-    pub ctorless: std::sync::atomic::AtomicUsize,
+    pub class:      std::sync::OnceLock<std::sync::Arc<crate::object::TypeDesc>>,
+    pub ctor:       AtomicU32,
+    pub ctorless:   std::sync::atomic::AtomicUsize,
+    /// Barrier epoch at which module + type static initialization was proved settled for this site.
+    pub init_ready: AtomicU32,
 }
 
 impl Default for ObjNewSite {
     fn default() -> Self {
         Self {
-            class:    std::sync::OnceLock::new(),
-            ctor:     AtomicU32::new(UNRESOLVED),
-            ctorless: std::sync::atomic::AtomicUsize::new(0),
+            class:      std::sync::OnceLock::new(),
+            ctor:       AtomicU32::new(UNRESOLVED),
+            ctorless:   std::sync::atomic::AtomicUsize::new(0),
+            init_ready: AtomicU32::new(0),
         }
     }
 }

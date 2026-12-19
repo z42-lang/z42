@@ -239,24 +239,55 @@ const _: () = assert!(std::mem::size_of::<ObjHeader>() == GcBlockHeader::DATA_OF
 const _: () = assert!(std::mem::offset_of!(ObjHeader, type_desc) == crate::object::header::KIND_WORD_OFFSET);
 const _: () = assert!(std::mem::offset_of!(ScriptObject, type_desc) == crate::object::header::KIND_WORD_OFFSET);
 
-/// A pointer to a type descriptor that owns one strong reference.
+/// A pointer to a type descriptor stored in an object header's kind word.
+///
+/// Heap-allocated objects borrow a descriptor pinned for at least the heap's lifetime
+/// (either by `VmCore`'s `TypeTable` or `Heap::retained_type_descs`), avoiding per-object
+/// `Arc` atomic increments on `ObjNew` and decrements on GC sweep. Detached `OwnedObject`s
+/// and stack-allocated objects own one strong reference released via [`TypeDescRef::drop_owned`].
 #[repr(transparent)]
+#[derive(Clone, Copy)]
 pub struct TypeDescRef(*const TypeDesc);
 
 impl TypeDescRef {
     #[inline]
-    fn new(desc: Arc<TypeDesc>) -> Self {
+    fn new_owned(desc: Arc<TypeDesc>) -> Self {
         Self(Arc::into_raw(desc))
     }
 
     #[inline]
+    fn borrowed(desc: &TypeDesc) -> Self {
+        Self(std::ptr::from_ref(desc))
+    }
+
+    #[inline]
     fn clone_arc(&self) -> Arc<TypeDesc> {
-        // SAFETY: this pointer came from Arc::into_raw and the header's owned
-        // reference keeps it alive for the duration of this borrow.
+        // SAFETY: the pointer came from `Arc::into_raw` / `Arc::as_ptr` on a live `Arc<TypeDesc>`
+        // kept alive by the object's owner (`TypeTable`, `Heap::retained_type_descs`, or `OwnedObject`).
         unsafe {
             Arc::increment_strong_count(self.0);
             Arc::from_raw(self.0)
         }
+    }
+
+    /// Release the strong `Arc<TypeDesc>` owned by a detached / stack object.
+    ///
+    /// # Safety
+    /// Must be called at most once, and only on a `TypeDescRef` created with [`Self::new_owned`].
+    #[inline]
+    pub(crate) unsafe fn drop_owned(&mut self) {
+        // SAFETY: caller's owned-reference contract.
+        unsafe { drop(Arc::from_raw(self.0)) };
+    }
+
+    /// Reclaim the owned `Arc<TypeDesc>` when moving a detached `OwnedObject` onto the GC heap.
+    ///
+    /// # Safety
+    /// Must be called at most once, and only on a `TypeDescRef` created with [`Self::new_owned`].
+    #[inline]
+    pub(crate) unsafe fn into_owned_arc(self) -> Arc<TypeDesc> {
+        // SAFETY: caller's owned-reference contract.
+        unsafe { Arc::from_raw(self.0) }
     }
 }
 
@@ -265,28 +296,19 @@ impl std::ops::Deref for TypeDescRef {
 
     #[inline]
     fn deref(&self) -> &TypeDesc {
-        // SAFETY: the header's strong reference keeps the descriptor alive.
+        // SAFETY: the owner (`TypeTable`, `Heap`, or `OwnedObject`) keeps the descriptor alive.
         unsafe { &*self.0 }
     }
 }
 
-impl Drop for TypeDescRef {
-    #[inline]
-    fn drop(&mut self) {
-        // SAFETY: each installed header transfers one strong reference into
-        // this pointer, and this drop releases that reference exactly once.
-        unsafe { drop(Arc::from_raw(self.0)) };
-    }
-}
-
-// SAFETY: TypeDescRef owns a strong Arc<TypeDesc> reference and only exposes
-// shared access to the same Send + Sync descriptor.
+// SAFETY: `TypeDesc` is `Send + Sync` and remains alive for the lifetime of any live object
+// referencing it.
 unsafe impl Send for TypeDescRef {}
 unsafe impl Sync for TypeDescRef {}
 
 impl ObjHeader {
-    /// Write `type_desc` into the kind word of the fresh, unpublished object block at `header`
-    /// (the object now owns that reference; the drop glue / `OwnedObject` releases it).
+    /// Write an owned `Arc<TypeDesc>` into the kind word of a fresh detached / stack object block
+    /// (released by [`ScriptObject::destroy`]).
     ///
     /// # Safety
     /// `header` heads a block (whole-block provenance) nothing else can reach yet, whose kind word
@@ -296,7 +318,20 @@ impl ObjHeader {
         let p = header.as_ptr().cast::<ObjHeader>();
         // SAFETY: per the contract; a place projection on the raw pointer — no reference to the
         // header is formed while it is being written.
-        unsafe { std::ptr::addr_of_mut!((*p).type_desc).write(TypeDescRef::new(type_desc)) };
+        unsafe { std::ptr::addr_of_mut!((*p).type_desc).write(TypeDescRef::new_owned(type_desc)) };
+    }
+
+    /// Write a borrowed `TypeDesc` pointer into the kind word of a fresh GC heap object block
+    /// with zero atomic refcount traffic.
+    ///
+    /// # Safety
+    /// `header` heads a fresh unpublished GC block; `type_desc` must point to a live `Arc<TypeDesc>`
+    /// that outlives the owning `Heap` (e.g. `VmCore::TypeTable` or `Heap::retained_type_descs`).
+    #[inline]
+    pub(crate) unsafe fn install_borrowed(header: NonNull<u8>, type_desc: &TypeDesc) {
+        let p = header.as_ptr().cast::<ObjHeader>();
+        // SAFETY: per the contract.
+        unsafe { std::ptr::addr_of_mut!((*p).type_desc).write(TypeDescRef::borrowed(type_desc)) };
     }
 }
 
@@ -326,8 +361,8 @@ pub mod object_jit_layout {
     pub const REMEMBERED_BIT: i64 = crate::object::header::REMEMBERED_BIT as i64;
 }
 
-// SAFETY: the header's fields are `Send + Sync` (the GC word is atomics and the type word owns
-// a reference to a shared descriptor);
+// SAFETY: the header's fields are `Send + Sync` (the GC word is atomics and the type word points
+// to a shared immutable descriptor);
 // the payload is only ever accessed through atomic cell views (`Cells`) and the meta word, which
 // is written only while the object is exclusively owned (`&mut`, before publication) — so sharing
 // `&ScriptObject` across threads is race-free and the `UnsafeCell`s are not a plain-memory
@@ -353,18 +388,31 @@ impl ScriptObject {
         self.type_desc.clone_arc()
     }
 
-    /// Release what the object owns — its type descriptor and, when its meta word holds one, the
-    /// extras box — and return the bytes the box held outside the block (the drop glue credits
-    /// them back). `ScriptObject` has no `Drop`: an object is only ever destroyed here, by the
-    /// heap's drop glue (once per dead block) or by `OwnedObject`, and this reads the meta bit
-    /// once on the sweep's hot path instead of once per step.
+    /// Release what a detached / stack object owns — its owned `Arc<TypeDesc>` and, when its meta
+    /// word holds one, the extras box.
     ///
     /// # Safety
-    /// `p` is a constructed object (type word installed) over its whole block, destroyed exactly
-    /// once; nothing reads it afterwards.
+    /// `p` is a constructed detached / stack object (`ObjHeader::install`) over its whole block,
+    /// destroyed exactly once; nothing reads it afterwards.
     #[inline]
     pub(crate) unsafe fn destroy(p: *mut ScriptObject) -> u64 {
-        // SAFETY: (all below) per the contract; the fields are in range of the fat pointer.
+        // SAFETY: per the contract; the fields are in range of the fat pointer.
+        unsafe {
+            let freed = Self::destroy_heap(p);
+            (*p).type_desc.drop_owned();
+            freed
+        }
+    }
+
+    /// Release what a GC heap object owns — only its out-of-line `ObjExtras` box if present.
+    /// Heap objects borrow their `TypeDesc` from `TypeTable` / `Heap::retained_type_descs`, so
+    /// plain objects (`!has_obj_meta()`) are pure POD and never reach this function.
+    ///
+    /// # Safety
+    /// `p` is a constructed heap object over its whole block, destroyed exactly once.
+    #[inline]
+    pub(crate) unsafe fn destroy_heap(p: *mut ScriptObject) -> u64 {
+        // SAFETY: per the contract; the fields are in range of the fat pointer.
         unsafe {
             let mut freed = 0;
             if let Some(m) = (*p).meta_ptr() {
@@ -374,7 +422,6 @@ impl ScriptObject {
                 }
                 m.write_unaligned(std::ptr::null());
             }
-            std::ptr::drop_in_place(std::ptr::addr_of_mut!((*p).type_desc));
             freed
         }
     }

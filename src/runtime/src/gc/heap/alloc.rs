@@ -715,10 +715,12 @@ mod alloc_object {
             };
             // Built: from here a heap walk may see it (M12 — a reused slot is born not alive).
             vref.publish();
-            let extras = obj.extras_bytes();
-            if extras != 0 {
-                // The extras box lives outside the block; the drop glue credits it back.
-                self.footprint.charge(extras);
+            if meta {
+                let extras = obj.extras_bytes();
+                if extras != 0 {
+                    // The extras box lives outside the block; the drop glue credits it back.
+                    self.footprint.charge(extras);
+                }
             }
             let handle = ObjRef::from_var(vref);
             let value = Value::Object(handle);
@@ -741,30 +743,70 @@ mod alloc_object {
             value
         }
 
-        /// `ObjNew`'s heap branch: a fresh instance of `type_desc` (zeroed fields) plus the generic
-        /// step ([`ScriptObject::install_type_args`]), built in its block. A generic instance gets the
-        /// meta word its type-arguments live in.
-        pub(in super::super::super) fn alloc_instance_in_region(&self, type_desc: Arc<TypeDesc>, type_args: TypeArgs) -> Value {
+        /// Pin a `TypeDesc` on this heap for callers that cannot guarantee `VmCore::TypeTable`
+        /// outlives `self` (standalone tests, fallback descriptors, corelib singletons).
+        #[inline]
+        fn retain_type_desc(&self, type_desc: Arc<TypeDesc>) -> *const TypeDesc {
+            let ptr = Arc::as_ptr(&type_desc);
+            let key = ptr as usize;
+            if self.retained_type_descs.read().contains_key(&key) {
+                return ptr;
+            }
+            self.retained_type_descs.write().entry(key).or_insert(type_desc);
+            ptr
+        }
+
+        /// Zero-`Arc` fast path for `ObjNew` / boxing when `type_desc` is owned by `VmCore`'s
+        /// `TypeTable` (which strictly outlives this `Heap`).
+        #[inline]
+        pub(in super::super::super) fn alloc_instance_borrowed_in_region(
+            &self,
+            type_desc: &TypeDesc,
+            type_args: TypeArgs,
+        ) -> Value {
             let meta = !type_args.is_empty();
             let payload = type_desc.object_bytes_len() + if meta { META_BYTES } else { 0 };
             self.alloc_object_block(payload, meta, |hdr, p| {
-                // SAFETY: `hdr` / `p` are the unpublished block (see `alloc_object_block`).
+                // SAFETY: `hdr` / `p` are the unpublished block; `type_desc` outlives `self`.
                 unsafe {
-                    ObjHeader::install(hdr, type_desc);
+                    ObjHeader::install_borrowed(hdr, type_desc);
+                    // Must run even when `type_args` is empty so non-generic subclasses of
+                    // constructed generic bases initialize `inherited_generic_zeros`.
                     (*p).install_type_args_unpublished(type_args);
                 }
             })
         }
 
-        /// A boxed primitive / boxed struct blob: the field area is exactly `bytes`.
-        pub(in super::super::super) fn alloc_boxed_bytes_in_region(&self, type_desc: Arc<TypeDesc>, bytes: &[u8]) -> Value {
+        /// Zero-`Arc` fast path for primitive boxing when `type_desc` is owned by `TypeTable`.
+        #[inline]
+        pub(in super::super::super) fn alloc_boxed_bytes_borrowed_in_region(
+            &self,
+            type_desc: &TypeDesc,
+            bytes: &[u8],
+        ) -> Value {
             self.alloc_object_block(bytes.len(), false, |hdr, p| {
-                // SAFETY: as above; the fields are written before the object is published.
+                // SAFETY: as above; `type_desc` outlives `self`.
                 unsafe {
-                    ObjHeader::install(hdr, type_desc);
+                    ObjHeader::install_borrowed(hdr, type_desc);
                     (*p).cells().copy_in(0, bytes);
                 }
             })
+        }
+
+        /// `ObjNew`'s heap branch: a fresh instance of `type_desc` (zeroed fields) plus the generic
+        /// step ([`ScriptObject::install_type_args`]), built in its block. A generic instance gets the
+        /// meta word its type-arguments live in.
+        pub(in super::super::super) fn alloc_instance_in_region(&self, type_desc: Arc<TypeDesc>, type_args: TypeArgs) -> Value {
+            let td_ptr = self.retain_type_desc(type_desc);
+            // SAFETY: `td_ptr` is retained by `self.retained_type_descs` for at least `&self`.
+            self.alloc_instance_borrowed_in_region(unsafe { &*td_ptr }, type_args)
+        }
+
+        /// A boxed primitive / boxed struct blob: the field area is exactly `bytes`.
+        pub(in super::super::super) fn alloc_boxed_bytes_in_region(&self, type_desc: Arc<TypeDesc>, bytes: &[u8]) -> Value {
+            let td_ptr = self.retain_type_desc(type_desc);
+            // SAFETY: `td_ptr` is retained by `self.retained_type_descs` for at least `&self`.
+            self.alloc_boxed_bytes_borrowed_in_region(unsafe { &*td_ptr }, bytes)
         }
 
         /// Direct TLAB/region allocation for an object carrying native metadata and pre-encoded
@@ -777,10 +819,11 @@ mod alloc_object {
         ) -> Value {
             let meta = !matches!(native, crate::object::NativeData::None);
             let payload = type_desc.object_bytes_len() + if meta { META_BYTES } else { 0 };
+            let td_ptr = self.retain_type_desc(type_desc);
             self.alloc_object_block(payload, meta, |hdr, p| {
-                // SAFETY: `hdr` / `p` are the unpublished block with meta word reserved when `meta`.
+                // SAFETY: `hdr` / `p` are the unpublished block; `td_ptr` is pinned by `self`.
                 unsafe {
-                    ObjHeader::install(hdr, type_desc);
+                    ObjHeader::install_borrowed(hdr, &*td_ptr);
                     let obj = &mut *p;
                     if meta {
                         obj.set_native(native);
@@ -792,21 +835,33 @@ mod alloc_object {
             })
         }
 
-        /// Move an object built outside the heap into a fresh block: the type word (with its
-        /// `Arc<TypeDesc>`) and the payload (fields and meta word, with its extras) are copied
-        /// bitwise, then the detached block's memory is freed without dropping what it no longer owns.
+        /// Move an object built outside the heap into a fresh block: its owned `Arc<TypeDesc>` is
+        /// transferred to `retained_type_descs` (heap block borrows it), and the payload (fields
+        /// and meta word, with its extras) is copied bitwise before the detached block frees.
         pub(in super::super::super) fn alloc_owned_in_region(&self, obj: OwnedObject) -> Value {
             let (payload, meta) = (obj.payload_len() + if obj.has_meta() { META_BYTES } else { 0 }, obj.has_meta());
             let block = obj.into_detached();
             debug_assert_eq!(block.payload_size(), payload);
+            // SAFETY: `block` came from `OwnedObject::into_detached`, whose kind word owns one
+            // `Arc<TypeDesc>` installed via `ObjHeader::install`. Reclaiming it here prevents
+            // leaking the refcount now that GC heap objects borrow their descriptor.
+            let owned_td = unsafe {
+                let raw = block
+                    .header_ptr()
+                    .cast::<u8>()
+                    .as_ptr()
+                    .add(KIND_WORD_OFFSET)
+                    .cast::<crate::object::TypeDescRef>()
+                    .read();
+                raw.into_owned_arc()
+            };
+            let td_ptr = self.retain_type_desc(owned_td);
             self.alloc_object_block(payload, meta, |hdr, _| {
-                // SAFETY: `block` is exclusively owned and holds a constructed type word + `payload`
-                // initialized bytes; the destination is a fresh block of the same payload size. The
-                // copy moves their ownership; `block` is then released as plain memory.
+                // SAFETY: `block` is exclusively owned and holds `payload` initialized bytes;
+                // `td_ptr` is retained by `self`.
                 unsafe {
-                    let (src, dst) = (block.header_ptr().cast::<u8>().as_ptr(), hdr.as_ptr());
-                    std::ptr::copy_nonoverlapping(src.add(KIND_WORD_OFFSET), dst.add(KIND_WORD_OFFSET), std::mem::size_of::<usize>());
-                    std::ptr::copy_nonoverlapping(block.payload_ptr(), dst.add(GcBlockHeader::DATA_OFFSET), payload);
+                    ObjHeader::install_borrowed(hdr, &*td_ptr);
+                    std::ptr::copy_nonoverlapping(block.payload_ptr(), hdr.as_ptr().add(GcBlockHeader::DATA_OFFSET), payload);
                 }
             })
             // `block` drops here: memory only.

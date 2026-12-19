@@ -94,6 +94,20 @@ impl Heap {
         self.alloc_instance_in_region(type_desc, type_args)
     }
 
+    /// Allocate an instance borrowing a `TypeDesc` owned by `VmCore`'s `TypeTable` (zero `Arc`
+    /// traffic and zero `retained_type_descs` lookup).
+    ///
+    /// # Safety
+    /// `type_desc` must point to a live `Arc<TypeDesc>` that strictly outlives this `Heap`.
+    #[inline]
+    pub(crate) unsafe fn alloc_instance_borrowed(
+        &self,
+        type_desc: &TypeDesc,
+        type_args: crate::object::TypeArgs,
+    ) -> Value {
+        self.alloc_instance_borrowed_in_region(type_desc, type_args)
+    }
+
     /// unify Phase 2 R3（装箱统一）：装箱一个基元（整数）成堆对象 + 引用身份——载荷装裸标量（LE 字节，
     /// 宽度由调用方按 wrapper 定，见 `corelib/core/convert.rs::box_prim_to_heap`），**不走
     /// `type_desc.inline_regions()`**（基元 wrapper 如 Int32 是零字段 struct，layout size=0，装不下标量）。

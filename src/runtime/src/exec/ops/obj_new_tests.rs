@@ -382,3 +382,35 @@ fn completed_declaration_does_not_replace_an_unrelated_callers_type() {
     // The caller's base is still pending. Do not borrow the public Count field.
     assert!(matches!(verify_static_field(&ctx, &caller, "Pkg.Error.Count"), StaticNullVerdict::Ok));
 }
+
+#[test]
+fn obj_new_site_caches_init_ready_epoch_and_borrows_type_desc() {
+    let td = class("Entry.Plain", false);
+    let ctx = VmContext::with_module(module(
+        "Entry", vec![ctor("Entry.Plain..ctor$0", 1)], vec![Arc::clone(&td)],
+    ));
+    let entry = Arc::clone(ctx.module().unwrap());
+    let site = ObjNewSite::default();
+    let s = site_for((&ctx).funcs(), &entry, Some(&site));
+
+    // First resolution caches the descriptor on `site.class`.
+    let first = resolve_class_ref(&ctx, &entry, "Entry.Plain", s).unwrap();
+    assert!(matches!(first, ResolvedClass::Owned(_)));
+    let mut holder = None;
+    let _ = prepare_ctor(&ctx, &entry, first.as_type_desc(), "Entry.Plain", "Entry.Plain..ctor$0", 1, true, s, &mut holder).unwrap();
+    let epoch = ctx.core().runtime().cctors.barrier_epoch();
+    assert_eq!(site.init_ready.load(Ordering::Acquire), epoch);
+
+    // Subsequent resolution borrows `&Arc<TypeDesc>` and allocates with zero Arc refcount traffic.
+    let count_before = Arc::strong_count(&td);
+    let second = resolve_class_ref(&ctx, &entry, "Entry.Plain", s).unwrap();
+    assert!(matches!(second, ResolvedClass::Borrowed(_)));
+    assert_eq!(Arc::strong_count(&td), count_before);
+    let obj = alloc_heap_instance_resolved(&ctx, &entry, "Entry.Plain", second, crate::object::TypeArgs::empty()).unwrap();
+    assert!(matches!(obj, crate::object::Value::Object(_)));
+    assert_eq!(Arc::strong_count(&td), count_before, "heap object borrows TypeDesc without bumping Arc strong count");
+
+    // Registering a new cctor bumps barrier_epoch, invalidating `site.init_ready`.
+    ctx.core().runtime().cctors.register("Other.Init", "Other.Init.$cctor");
+    assert_ne!(ctx.core().runtime().cctors.barrier_epoch(), site.init_ready.load(Ordering::Acquire));
+}

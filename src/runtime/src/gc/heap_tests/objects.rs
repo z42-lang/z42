@@ -72,17 +72,50 @@ fn small_objects_land_in_the_smallest_size_classes() {
 }
 
 #[test]
-fn a_dead_object_drops_its_type_descriptor() {
-    let heap = stw_heap();
+fn heap_objects_borrow_type_descriptor_without_per_object_arc_refs() {
     let td = dummy_type_desc("Counted");
     let base = Arc::strong_count(&td);
-    for _ in 0..10 {
-        let _ = heap.alloc_object(td.clone(), vec![], NativeData::None);
+    {
+        let heap = stw_heap();
+        for _ in 0..10 {
+            let _ = heap.alloc_object(td.clone(), vec![], NativeData::None);
+        }
+        assert_eq!(
+            Arc::strong_count(&td),
+            base + 1,
+            "heap retains one shared TypeDesc Arc across all instances"
+        );
+        heap.force_collect();
+        assert_eq!(Arc::strong_count(&td), base + 1, "GC sweep touches no TypeDesc refcount");
     }
-    assert_eq!(Arc::strong_count(&td), base + 10, "every object header holds the descriptor");
-    heap.force_collect();
-    assert_eq!(Arc::strong_count(&td), base, "the drop glue released every dead header's Arc");
+    assert_eq!(Arc::strong_count(&td), base, "dropping the heap releases retained TypeDescs");
 }
+
+#[test]
+fn heap_non_generic_subclass_initializes_inherited_generic_zeros() {
+    use crate::object::{FieldSlot, TAG_I32, TypeArgs, TypeDescCold};
+
+    let mut td = (*dummy_type_desc("DerivedIntBox")).clone();
+    td.fields = vec![FieldSlot {
+        name: "value".into(),
+        type_tag: "T".into(),
+        visibility: 0,
+    }];
+    td.cold = Some(Box::new(TypeDescCold {
+        inherited_generic_zeros: Some(vec![(0, TAG_I32)].into_boxed_slice()),
+        ..Default::default()
+    }));
+    let td = Arc::new(td);
+    let heap = stw_heap();
+    let val = unsafe { heap.alloc_instance_borrowed(&td, TypeArgs::empty()) };
+    let obj = obj_of(&val);
+    assert_eq!(
+        obj.borrow().field_value(0),
+        Value::I64(0),
+        "non-generic subclass must initialize inherited generic primitive fields"
+    );
+}
+
 
 #[test]
 fn a_dead_native_backed_object_frees_its_extras() {

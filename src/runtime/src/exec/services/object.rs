@@ -208,19 +208,20 @@ unsafe fn obj_new_alloc<'a>(
     let site_opt = unsafe { site_ptr.cast::<ObjNewSite>().as_ref() };
     let site = site_for(ctx.funcs(), module, site_opt);
 
-    let type_desc = match obj_new_ops::resolve_class(ctx, module, cls, site) {
+    let resolved_class = match obj_new_ops::resolve_class_ref(ctx, module, cls, site) {
         Ok(td) => td,
         Err(exc) => {
             ctx.exec().set_exception(exc);
             return Err(1);
         }
     };
+    let type_desc = resolved_class.as_type_desc();
     let ctor_is_known = (ctor_known & 1) != 0;
     let stack_alloc = (ctor_known & 2) != 0;
     let ctor = match obj_new_ops::prepare_ctor(
         ctx,
         module,
-        &type_desc,
+        type_desc,
         cls,
         ctor_str,
         argc + 1,
@@ -244,12 +245,12 @@ unsafe fn obj_new_alloc<'a>(
     let recv_ref = unsafe { native_regs(frame) }.first();
     let env = TypeParamEnv::new(mta_slice, recv_ref);
     let site_args = env.instantiate(ctx, site_args);
-    let inst_args = instance_type_args(site_args, &type_desc);
+    let inst_args = instance_type_args(site_args, type_desc);
     let obj_val = if stack_alloc && crate::exec::stack_alloc::stack_alloc_enabled(ctx) {
         let fid = unsafe { lazy_frame_id(ctx, &mut (*frame).frame_id) };
-        ctx.exec().alloc_stack_instance(fid, type_desc, inst_args)
+        ctx.exec().alloc_stack_instance(fid, resolved_class.into_arc(), inst_args)
     } else {
-        match obj_new_ops::alloc_heap_instance(ctx, module, cls, type_desc, inst_args) {
+        match obj_new_ops::alloc_heap_instance_resolved(ctx, module, cls, resolved_class, inst_args) {
             Ok(v) => v,
             Err(exc) => {
                 ctx.exec().set_exception(exc);
