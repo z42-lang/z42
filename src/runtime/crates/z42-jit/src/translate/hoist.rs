@@ -38,16 +38,7 @@ pub(super) fn compute_hoists(
         );
     }
 
-    let written: HashSet<u32> = {
-        let mut w = HashSet::new();
-        for ins in insns {
-            if let Some(d) = ins.written_reg() {
-                w.insert(d);
-            }
-        }
-        w.extend(exceptions.iter().map(|e| e.catch_reg));
-        w
-    };
+    let written = collect_mutated_regs(insns, exceptions);
 
     let hoisted_arrays: HashMap<u32, (Value, Value, Value)> = if let Some(hr_opt) = hr_array_data_opt {
         let mut candidates: Vec<u32> = Vec::new();
@@ -154,6 +145,25 @@ pub(super) fn compute_hoists(
         HashMap::new()
     };
     (hoisted_arrays, hoisted_fields, hoisted_ref_arrays)
+}
+
+/// Registers that may be mutated inside the function: direct destinations,
+/// `LoadLocalAddr` slots (aliased via `ref`/`out`), and exception `catch_reg`s.
+pub(super) fn collect_mutated_regs(
+    insns: &[IrInsn],
+    exceptions: &[IrException],
+) -> HashSet<u32> {
+    let mut w = HashSet::new();
+    for ins in insns {
+        if let Some(d) = ins.written_reg() {
+            w.insert(d);
+        }
+        if let IrInsn::LoadLocalAddr { slot, .. } = *ins {
+            w.insert(slot);
+        }
+    }
+    w.extend(exceptions.iter().map(|e| e.catch_reg));
+    w
 }
 
 /// Blocks inside a loop: every block between a backward branch's target and its source.
