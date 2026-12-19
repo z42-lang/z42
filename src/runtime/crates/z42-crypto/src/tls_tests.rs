@@ -49,7 +49,7 @@ fn module_descriptor_matches_declaration_and_uses_unified_name() {
     assert_eq!(imp.abi_version, abi::Z42_NATIVE_MODULE_ABI_VERSION);
     assert_eq!(decl.abi_version, abi::Z42_NATIVE_MODULE_ABI_VERSION);
     assert_eq!(imp.name.len, b"z42_crypto".len());
-    assert_eq!(imp.function_count, 7);
+    assert_eq!(imp.function_count, 16);
     assert_eq!(decl.function_count, imp.function_count);
     assert!(imp.create_state.is_some());
     assert!(imp.destroy_state.is_some());
@@ -63,6 +63,92 @@ fn module_descriptor_matches_declaration_and_uses_unified_name() {
         assert_eq!(d.flags, i.flags);
         assert!(d.invoke.is_none());
         assert!(i.invoke.is_some());
+    }
+}
+
+#[test]
+fn sans_io_codec_client_and_server_handshake_and_duplex_round_trip() {
+    use crate::codec::{
+        self, STATE_HANDSHAKING, STATE_PEER_EOF, STATE_WANTS_WRITE,
+    };
+    let state = TlsState::default();
+    let cert_der = include_bytes!("tls_test_data/cert.der");
+    let key_der = include_bytes!("tls_test_data/key.der");
+
+    let client = codec::client_new(&state.codecs, "localhost", cert_der).unwrap();
+    let server = codec::server_new(&state.codecs, cert_der, key_der).unwrap();
+
+    // Pump handshake packets purely in memory until both sides exit STATE_HANDSHAKING.
+    for _ in 0..16 {
+        let c_st = codec::state_bits(&state.codecs, client).unwrap();
+        let s_st = codec::state_bits(&state.codecs, server).unwrap();
+        if (c_st & STATE_HANDSHAKING) == 0
+            && (s_st & STATE_HANDSHAKING) == 0
+            && (c_st & STATE_WANTS_WRITE) == 0
+            && (s_st & STATE_WANTS_WRITE) == 0
+        {
+            break;
+        }
+        let c_out = codec::pull_cipher(&state.codecs, client, 65536).unwrap();
+        if !c_out.is_empty() {
+            let fed = codec::feed_cipher(&state.codecs, server, &c_out, 0, c_out.len() as i64).unwrap();
+            assert_eq!(fed as usize, c_out.len());
+        }
+        let s_out = codec::pull_cipher(&state.codecs, server, 65536).unwrap();
+        if !s_out.is_empty() {
+            let fed = codec::feed_cipher(&state.codecs, client, &s_out, 0, s_out.len() as i64).unwrap();
+            assert_eq!(fed as usize, s_out.len());
+        }
+    }
+    assert_eq!(codec::state_bits(&state.codecs, client).unwrap() & STATE_HANDSHAKING, 0);
+    assert_eq!(codec::state_bits(&state.codecs, server).unwrap() & STATE_HANDSHAKING, 0);
+
+    // Client -> Server application data.
+    let msg = b"ping over sans-io rustls";
+    codec::write_plain(&state.codecs, client, msg, 0, msg.len() as i64).unwrap();
+    let cipher = codec::pull_cipher(&state.codecs, client, 65536).unwrap();
+    codec::feed_cipher(&state.codecs, server, &cipher, 0, cipher.len() as i64).unwrap();
+    let plain = codec::read_plain(&state.codecs, server, 4096).unwrap();
+    assert_eq!(plain, msg);
+
+    // Server -> Client application data + close_notify.
+    let reply = b"pong from server";
+    codec::write_plain(&state.codecs, server, reply, 0, reply.len() as i64).unwrap();
+    codec::send_close_notify(&state.codecs, server).unwrap();
+    let cipher_back = codec::pull_cipher(&state.codecs, server, 65536).unwrap();
+    codec::feed_cipher(&state.codecs, client, &cipher_back, 0, cipher_back.len() as i64).unwrap();
+
+    let got = codec::read_plain(&state.codecs, client, 4096).unwrap();
+    assert_eq!(got, reply);
+    assert_ne!(codec::state_bits(&state.codecs, client).unwrap() & STATE_PEER_EOF, 0);
+    assert!(codec::read_plain(&state.codecs, client, 4096).unwrap().is_empty());
+
+    state.codecs.remove(client);
+    state.codecs.remove(server);
+    assert_eq!(state.codecs.count(), 0);
+}
+
+#[test]
+fn sans_io_codec_rejects_untrusted_server_certificate() {
+    use crate::codec;
+    let state = TlsState::default();
+    let cert_der = include_bytes!("tls_test_data/cert.der");
+    let key_der = include_bytes!("tls_test_data/key.der");
+
+    // Empty CA slice => default Mozilla roots only; self-signed cert must be rejected.
+    let client = codec::client_new(&state.codecs, "localhost", &[]).unwrap();
+    let server = codec::server_new(&state.codecs, cert_der, key_der).unwrap();
+
+    let c_hello = codec::pull_cipher(&state.codecs, client, 65536).unwrap();
+    codec::feed_cipher(&state.codecs, server, &c_hello, 0, c_hello.len() as i64).unwrap();
+    let s_flight = codec::pull_cipher(&state.codecs, server, 65536).unwrap();
+    let err = codec::feed_cipher(&state.codecs, client, &s_flight, 0, s_flight.len() as i64).unwrap_err();
+    match err {
+        Error::Exception { class, message } => {
+            assert_eq!(class, "Std.Security.Authentication.AuthenticationException");
+            assert!(message.starts_with("The remote certificate is invalid"), "{message}");
+        }
+        other => panic!("unexpected error: {other:?}"),
     }
 }
 

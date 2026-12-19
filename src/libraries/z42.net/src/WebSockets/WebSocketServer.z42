@@ -1,22 +1,27 @@
 namespace Std.Net.WebSockets;
 
-using Std.IO;
 using Std.Crypto;
 using Std.Encoding;
+using Std.IO;
 using Std.Net.Sockets;
+using Std.Threading;
 
-/// 异步 WebSocket 服务端：监听 TCP、完成 RFC 6455 握手并返回 `WebSocketConnection`。
-public class WebSocketServer {
-    private TcpListener _listener;
+/// 异步并发 WebSocket 服务端（支持明文 `ws://` 与 TLS `wss://`）。
+///
+/// 通过 `Bind` 或 `BindTls*` 监听，完成 RFC 6455 握手并返回全双工 `WebSocketConnection`。
+public class WebSocketServer : IDisposable {
+    private TcpListener? _listener;
+    private TlsListener? _tlsListener;
     private bool _running;
 
-    /// 构造未绑定实例；随后 `Bind(host, port)` 开始监听。
+    /// 构造未绑定实例；随后调用 `Bind` 或 `BindTls` 开始监听。
     public WebSocketServer() {
         this._listener = null;
+        this._tlsListener = null;
         this._running = false;
     }
 
-    /// 绑定到 `host:port`；port 0 由 OS 分配临时端口（事后用 `LocalPort()` 查询）。
+    /// 绑定明文 WebSocket 监听地址 `host:port`；`port = 0` 由 OS 分配临时端口。
     public void Bind(string host, int port) {
         if (this._running) {
             throw new InvalidOperationException("WebSocketServer already bound");
@@ -25,58 +30,236 @@ public class WebSocketServer {
         this._running = true;
     }
 
-    /// 异步接受一个连接、完成 RFC 6455 握手，返回 `WebSocketConnection`。
+    /// 绑定 TLS（`wss://`）监听地址 `host:port`，使用 PEM 证书链与私钥。
+    public void BindTls(string host, int port, string certPem, string keyPem) {
+        if (this._running) {
+            throw new InvalidOperationException("WebSocketServer already bound");
+        }
+        this._tlsListener = TlsListener.CreateFromPem(host, port, certPem, keyPem);
+        this._running = true;
+    }
+
+    /// 绑定 TLS（`wss://`）监听地址 `host:port`，使用 DER 证书与私钥。
+    public void BindTlsDer(string host, int port, byte[] certDer, byte[] keyDer) {
+        if (this._running) {
+            throw new InvalidOperationException("WebSocketServer already bound");
+        }
+        this._tlsListener = TlsListener.CreateFromDer(host, port, certDer, keyDer);
+        this._running = true;
+    }
+
+    /// 设置 TLS 握手超时（毫秒）；需在 `BindTls*` 后调用。
+    public void SetHandshakeTimeout(int millis) {
+        var tls = this._tlsListener;
+        if (tls != null) {
+            tls.SetHandshakeTimeout(millis);
+            return;
+        }
+        throw new InvalidOperationException("WebSocketServer is not bound with TLS");
+    }
+
+    /// 异步接受一个连接、完成（可选 TLS 与）RFC 6455 握手，返回全双工 `WebSocketConnection`。
     public WebSocketConnection Accept() {
         if (!this._running) {
             throw new InvalidOperationException("WebSocketServer not bound — call Bind first");
         }
-        TcpClient tcp = this._listener.AcceptTcpClient();
-        try { return WebSocketServer.Upgrade(tcp, ""); }
-        catch (Exception e) {
-            try { tcp.Dispose(); } catch (Exception e2) { /* swallow */ }
-            throw e;
+        var tlsLis = this._tlsListener;
+        if (tlsLis != null) {
+            TlsClient tls = tlsLis.AcceptTlsClient();
+            try { return WebSocketServer.UpgradeTls(tls, ""); }
+            catch (Exception e) {
+                try { tls.Dispose(); } catch (Exception e2) { }
+                throw e;
+            }
+        }
+        var tcpLis = this._listener;
+        if (tcpLis != null) {
+            TcpClient tcp = tcpLis.AcceptTcpClient();
+            try { return WebSocketServer.Upgrade(tcp, ""); }
+            catch (Exception e) {
+                try { tcp.Dispose(); } catch (Exception e2) { }
+                throw e;
+            }
+        }
+        throw new InvalidOperationException("WebSocketServer not bound — call Bind first");
+    }
+
+    /// 结构化并发服务循环（默认并发上限 1024），每条连接的 TLS 与 WS 握手均在独立子任务中执行。
+    public void Serve(Action<WebSocketConnection> handler) {
+        this.Serve(handler, 1024);
+    }
+
+    /// 带最大并发数门控的结构化并发服务循环；`Stop()` 后自动等待在途连接处理完毕。
+    public void Serve(Action<WebSocketConnection> handler, int maxConcurrency) {
+        if (maxConcurrency < 1) {
+            throw new ArgumentException("WebSocketServer.Serve: maxConcurrency must be >= 1");
+        }
+        if (!this._running) {
+            throw new InvalidOperationException("WebSocketServer not bound — call Bind first");
+        }
+        var gate = new Semaphore(maxConcurrency);
+        using var scope = Task.Scope();
+        while (this._running) {
+            gate.Wait();
+            TcpClient? rawPeer = null;
+            var tlsLis = this._tlsListener;
+            var tcpLis = this._listener;
+            try {
+                if (tlsLis != null) {
+                    rawPeer = tlsLis.AcceptRawTcpClient();
+                } else if (tcpLis != null) {
+                    rawPeer = tcpLis.AcceptTcpClient();
+                }
+            } catch (SocketClosedException e) {
+                gate.Release();
+                return;
+            } catch (Exception e) {
+                gate.Release();
+                if (!this._running || Cancellation.IsRequested) {
+                    return;
+                }
+                continue;
+            }
+            if (rawPeer == null) {
+                gate.Release();
+                return;
+            }
+            if (!this._running) {
+                gate.Release();
+                try { rawPeer.Dispose(); } catch (Exception e) { }
+                return;
+            }
+            TcpClient peer = rawPeer;
+            scope.Spawn(() => {
+                try {
+                    this._serveAcceptedPeer(peer, tlsLis, handler);
+                } finally {
+                    gate.Release();
+                }
+            });
         }
     }
 
-    /// 异步将已接受的 TCP 连接升级为 WebSocket；非空 `expectedOrigin` 要求唯一且完全匹配的 Origin。
+    /// 异步将已接受的 `TcpClient` 升级为 WebSocket；非空 `expectedOrigin` 要求精确匹配 Origin。
     public static WebSocketConnection Upgrade(TcpClient tcp, string expectedOrigin) {
-        Stream buffered = new BufferedStream(tcp.GetStream(), 4096);
-        WebSocketServer._performHandshake(buffered, expectedOrigin);
-        return new WebSocketConnection(tcp, buffered);
+        Stream raw = tcp.GetStream();
+        Stream buffered = new BufferedStream(raw, 4096);
+        WebSocketServer._performHandshake(buffered, raw, expectedOrigin);
+        return new WebSocketConnection(tcp, buffered, raw);
     }
 
-    /// 本地绑定端口（用 port 0 绑定时查询 OS 分配到的端口）。
+    /// 异步将已握手的 `TlsClient` 升级为 WebSocket；非空 `expectedOrigin` 要求精确匹配 Origin。
+    public static WebSocketConnection UpgradeTls(TlsClient tls, string expectedOrigin) {
+        Stream raw = tls.GetStream();
+        Stream buffered = new BufferedStream(raw, 4096);
+        WebSocketServer._performHandshake(buffered, raw, expectedOrigin);
+        return new WebSocketConnection(tls, buffered, raw);
+    }
+
+    /// 由 `HttpServerContext.AcceptWebSocket` 复用的已解析 HTTP 头握手完成入口。
+    public static WebSocketConnection CompleteUpgrade(
+            IDisposable? owner,
+            Stream readStream,
+            Stream writeStream,
+            string method,
+            string clientKey,
+            string upgradeHeader,
+            string connectionHeader,
+            string wsVersion,
+            string? origin,
+            string expectedOrigin) {
+        if (method != "GET") {
+            throw new WebSocketProtocolException("handshake: expected GET request, got '" + method + "'");
+        }
+        if (expectedOrigin != "" && (origin == null || origin != expectedOrigin)) {
+            throw new WebSocketProtocolException("unexpected Origin");
+        }
+        WebSocketServer._validateHeaders(
+            WebSocketServer._lower(upgradeHeader),
+            WebSocketServer._lower(connectionHeader),
+            clientKey,
+            wsVersion);
+        WebSocketServer._reply(writeStream, clientKey);
+        return new WebSocketConnection(owner, readStream, writeStream);
+    }
+
+    /// 本地绑定端口（用 `port = 0` 绑定时查询 OS 分配到的端口）。
     public int LocalPort() {
         if (!this._running) {
             throw new InvalidOperationException("WebSocketServer not bound");
         }
-        return this._listener.LocalPort();
+        var tls = this._tlsListener;
+        if (tls != null) {
+            return tls.LocalPort();
+        }
+        var tcp = this._listener;
+        if (tcp != null) {
+            return tcp.LocalPort();
+        }
+        throw new InvalidOperationException("WebSocketServer not bound");
     }
 
-    /// 停止接受并释放监听 socket；已接受的连接保持有效直到关闭。
+    /// 停止接受并释放监听 socket；已接受的连接保持有效直到各自关闭。
     public void Stop() {
         if (!this._running) return;
         this._running = false;
-        this._listener.Stop();
+        var tls = this._tlsListener;
+        if (tls != null) {
+            this._tlsListener = null;
+            tls.Stop();
+        }
+        var tcp = this._listener;
+        if (tcp != null) {
+            this._listener = null;
+            tcp.Stop();
+        }
     }
 
-    // ── Internal: handshake ────────────────────────────────────────────
+    /// `Stop()` 的别名，实现 `IDisposable`。
+    public void Dispose() {
+        this.Stop();
+    }
 
-    static void _performHandshake(Stream stream, string expectedOrigin) {
-        _WsLineReader reader = new _WsLineReader(stream);
+    private void _serveAcceptedPeer(TcpClient peer, TlsListener? tlsLis, Action<WebSocketConnection> handler) {
+        WebSocketConnection conn = null;
+        try {
+            if (tlsLis != null) {
+                TlsClient tls = tlsLis.UpgradeAcceptedTcpClient(peer);
+                try {
+                    conn = WebSocketServer.UpgradeTls(tls, "");
+                } catch (Exception e) {
+                    try { tls.Dispose(); } catch (Exception e2) { }
+                    return;
+                }
+            } else {
+                try {
+                    conn = WebSocketServer.Upgrade(peer, "");
+                } catch (Exception e) {
+                    try { peer.Dispose(); } catch (Exception e2) { }
+                    return;
+                }
+            }
+            using (conn) {
+                handler(conn);
+            }
+        } catch (Exception e) {
+        }
+    }
+
+    static void _performHandshake(Stream readStream, Stream writeStream, string expectedOrigin) {
+        _WsLineReader reader = new _WsLineReader(readStream);
         string requestLine = reader.ReadLine();
         if (requestLine == null || requestLine.Length == 0) {
             throw new WebSocketProtocolException("handshake: empty request line");
         }
         if (!requestLine.StartsWith("GET ")) {
-            throw new WebSocketProtocolException(
-                "handshake: expected GET request, got '" + requestLine + "'");
+            throw new WebSocketProtocolException("handshake: expected GET request, got '" + requestLine + "'");
         }
         string clientKey = "";
-        string upgrade   = "";
+        string upgrade = "";
         string connection_ = "";
         string wsVersion = "";
-        string origin = null;
+        string? origin = null;
         int remaining = 16384;
         while (true) {
             string line = reader.ReadLine();
@@ -99,11 +282,11 @@ public class WebSocketServer {
                 origin = value;
             }
         }
-        if (expectedOrigin != "" && origin != expectedOrigin) {
+        if (expectedOrigin != "" && (origin == null || origin != expectedOrigin)) {
             throw new WebSocketProtocolException("unexpected Origin");
         }
         WebSocketServer._validateHeaders(upgrade, connection_, clientKey, wsVersion);
-        WebSocketServer._reply(stream, clientKey);
+        WebSocketServer._reply(writeStream, clientKey);
     }
 
     static void _validateHeaders(string upgrade, string connection_, string clientKey, string wsVersion) {
@@ -112,8 +295,7 @@ public class WebSocketServer {
                 "handshake: missing or wrong Upgrade header (got '" + upgrade + "')");
         }
         if (!connection_.Contains("upgrade")) {
-            throw new WebSocketProtocolException(
-                "handshake: Connection header lacks 'upgrade'");
+            throw new WebSocketProtocolException("handshake: Connection header lacks 'upgrade'");
         }
         if (clientKey.Length == 0) {
             throw new WebSocketProtocolException("handshake: missing Sec-WebSocket-Key");
@@ -124,7 +306,7 @@ public class WebSocketServer {
         }
     }
 
-    static void _reply(Stream stream, string clientKey) {
+    static void _reply(Stream writeStream, string clientKey) {
         string accept = WebSocketServer._computeAccept(clientKey);
         string response = "HTTP/1.1 101 Switching Protocols\r\n"
             + "Upgrade: websocket\r\n"
@@ -132,8 +314,8 @@ public class WebSocketServer {
             + "Sec-WebSocket-Accept: " + accept + "\r\n"
             + "\r\n";
         byte[] respBytes = Utf8.GetBytes(response);
-        stream.Write(respBytes, 0, respBytes.Length);
-        stream.Flush();
+        writeStream.Write(respBytes, 0, respBytes.Length);
+        writeStream.Flush();
     }
 
     static string _computeAccept(string clientKey) {

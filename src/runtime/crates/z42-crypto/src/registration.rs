@@ -39,8 +39,8 @@ z42_rs::native_fn!(tls_write, |call| {
     let slot = call.integer(0)?;
     let state: *const crate::tls::TlsState = call.state::<crate::tls::TlsState>()?;
     call.with_bytes(1, |data| {
-        // SAFETY: `state` is created by `create_state` and outlives this synchronous native call.
-        crate::tls::write(unsafe { &*state }, slot, data)?;
+        // `native_fn!` dispatches inside an unsafe context; `state` outlives this call.
+        crate::tls::write(&*state, slot, data)?;
         Ok(Value::Void)
     })
 });
@@ -74,18 +74,134 @@ z42_rs::native_fn!(tls_last_error, |_call| {
     Ok(Value::Str(crate::error::take_last_error()))
 });
 
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(tls_codec_client_new, |call| {
+    let state: *const crate::tls::TlsState = call.state::<crate::tls::TlsState>()?;
+    let host = call.text(0)?;
+    call.with_bytes(1, |ca_bytes| {
+        Ok(Value::I64(crate::codec::client_new(
+            &(&*state).codecs,
+            &host,
+            ca_bytes,
+        )?))
+    })
+});
+
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(tls_codec_server_new, |call| {
+    let state: *const crate::tls::TlsState = call.state::<crate::tls::TlsState>()?;
+    let cert_bytes = call.bytes(0)?;
+    call.with_bytes(1, |key_bytes| {
+        Ok(Value::I64(crate::codec::server_new(
+            &(&*state).codecs,
+            &cert_bytes,
+            key_bytes,
+        )?))
+    })
+});
+
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(tls_codec_feed_cipher, |call| {
+    let slot = call.integer(0)?;
+    let offset = call.integer(2)?;
+    let count = call.integer(3)?;
+    let state: *const crate::tls::TlsState = call.state::<crate::tls::TlsState>()?;
+    call.with_bytes(1, |data| {
+        Ok(Value::I64(crate::codec::feed_cipher(
+            &(&*state).codecs,
+            slot,
+            data,
+            offset,
+            count,
+        )?))
+    })
+});
+
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(tls_codec_pull_cipher, |call| {
+    let slot = call.integer(0)?;
+    let max_bytes = call.integer(1)?;
+    let state = call.state::<crate::tls::TlsState>()?;
+    Ok(Value::Bytes(crate::codec::pull_cipher(
+        &state.codecs,
+        slot,
+        max_bytes,
+    )?))
+});
+
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(tls_codec_write_plain, |call| {
+    let slot = call.integer(0)?;
+    let offset = call.integer(2)?;
+    let count = call.integer(3)?;
+    let state: *const crate::tls::TlsState = call.state::<crate::tls::TlsState>()?;
+    call.with_bytes(1, |data| {
+        Ok(Value::I64(crate::codec::write_plain(
+            &(&*state).codecs,
+            slot,
+            data,
+            offset,
+            count,
+        )?))
+    })
+});
+
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(tls_codec_read_plain, |call| {
+    let slot = call.integer(0)?;
+    let max_bytes = call.integer(1)?;
+    let state = call.state::<crate::tls::TlsState>()?;
+    Ok(Value::Bytes(crate::codec::read_plain(
+        &state.codecs,
+        slot,
+        max_bytes,
+    )?))
+});
+
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(tls_codec_state, |call| {
+    let slot = call.integer(0)?;
+    let state = call.state::<crate::tls::TlsState>()?;
+    Ok(Value::I64(crate::codec::state_bits(&state.codecs, slot)?))
+});
+
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(tls_codec_send_close_notify, |call| {
+    let slot = call.integer(0)?;
+    let state = call.state::<crate::tls::TlsState>()?;
+    crate::codec::send_close_notify(&state.codecs, slot)?;
+    Ok(Value::Void)
+});
+
+#[cfg(feature = "backend")]
+z42_rs::native_fn!(tls_codec_close, |call| {
+    let slot = call.integer(0)?;
+    let state = call.state::<crate::tls::TlsState>()?;
+    state.codecs.remove(slot);
+    Ok(Value::Void)
+});
+
 z42_rs::native_descriptors! {
     decl: DECLARATION_FUNCTIONS,
     impl: IMPLEMENTATION_FUNCTIONS,
     backend_cfg: cfg(feature = "backend"),
     entries: {
-        tls_connect           => ("__tls_connect",           [abi::Z42_NATIVE_VALUE_STR, abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64], abi::Z42_NATIVE_VALUE_I64,   abi::Z42_NATIVE_FLAG_BLOCKING),
-        tls_read              => ("__tls_read",              [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_FLAG_BLOCKING),
-        tls_write             => ("__tls_write",             [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_BYTES],         abi::Z42_NATIVE_VALUE_VOID,  abi::Z42_NATIVE_FLAG_BLOCKING),
-        tls_close             => ("__tls_close",             [abi::Z42_NATIVE_VALUE_I64],                     abi::Z42_NATIVE_VALUE_VOID,  0),
-        tls_set_read_timeout  => ("__tls_set_read_timeout",  [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_I64,   0),
-        tls_set_write_timeout => ("__tls_set_write_timeout", [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_I64,   0),
-        tls_last_error        => ("__tls_last_error",        [],                             abi::Z42_NATIVE_VALUE_STR,   0),
+        tls_connect                 => ("__tls_connect",                 [abi::Z42_NATIVE_VALUE_STR, abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64], abi::Z42_NATIVE_VALUE_I64,   abi::Z42_NATIVE_FLAG_BLOCKING),
+        tls_read                    => ("__tls_read",                    [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_FLAG_BLOCKING),
+        tls_write                   => ("__tls_write",                   [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_BYTES],         abi::Z42_NATIVE_VALUE_VOID,  abi::Z42_NATIVE_FLAG_BLOCKING),
+        tls_close                   => ("__tls_close",                   [abi::Z42_NATIVE_VALUE_I64],                     abi::Z42_NATIVE_VALUE_VOID,  0),
+        tls_set_read_timeout        => ("__tls_set_read_timeout",        [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_I64,   0),
+        tls_set_write_timeout       => ("__tls_set_write_timeout",       [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_I64,   0),
+        tls_last_error              => ("__tls_last_error",              [],                             abi::Z42_NATIVE_VALUE_STR,   0),
+        tls_codec_client_new        => ("__tls_codec_client_new",        [abi::Z42_NATIVE_VALUE_STR, abi::Z42_NATIVE_VALUE_BYTES],         abi::Z42_NATIVE_VALUE_I64,   0),
+        tls_codec_server_new        => ("__tls_codec_server_new",        [abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_BYTES],       abi::Z42_NATIVE_VALUE_I64,   0),
+        tls_codec_feed_cipher       => ("__tls_codec_feed_cipher",       [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64], abi::Z42_NATIVE_VALUE_I64, 0),
+        tls_codec_pull_cipher       => ("__tls_codec_pull_cipher",       [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_BYTES, 0),
+        tls_codec_write_plain       => ("__tls_codec_write_plain",       [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_BYTES, abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64], abi::Z42_NATIVE_VALUE_I64, 0),
+        tls_codec_read_plain        => ("__tls_codec_read_plain",        [abi::Z42_NATIVE_VALUE_I64, abi::Z42_NATIVE_VALUE_I64],           abi::Z42_NATIVE_VALUE_BYTES, 0),
+        tls_codec_state             => ("__tls_codec_state",             [abi::Z42_NATIVE_VALUE_I64],                     abi::Z42_NATIVE_VALUE_I64,   0),
+        tls_codec_send_close_notify => ("__tls_codec_send_close_notify", [abi::Z42_NATIVE_VALUE_I64],                     abi::Z42_NATIVE_VALUE_VOID,  0),
+        tls_codec_close             => ("__tls_codec_close",             [abi::Z42_NATIVE_VALUE_I64],                     abi::Z42_NATIVE_VALUE_VOID,  0),
     }
 }
 

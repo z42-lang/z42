@@ -1,0 +1,119 @@
+// requires-caps: socket-listen
+namespace Z42TlsHttpAsyncBench;
+
+using Std.Harness;
+using Std.IO;
+using Std.Net.Http;
+using Std.Net.Sockets;
+using Std.Threading;
+
+static string benchCertPem() {
+    return "-----BEGIN CERTIFICATE-----\n"
+        + "MIIBcjCCARigAwIBAgIJAM+p9KkL54R4MAoGCCqGSM49BAMCMBQxEjAQBgNVBAMM\n"
+        + "CWxvY2FsaG9zdDAgFw0yNjEwMTMxMDQ1MzRaGA8yMTI2MDkxOTEwNDUzNFowFDES\n"
+        + "MBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWGuH\n"
+        + "r9imeb4pG+5EeNzCfXNraHAjkT/VRnMkTZGp2qwXE/tG2BitU9EwAfcWTcC4Vq4x\n"
+        + "xNeUYvOWJqpa3p3J1KNRME8wGgYDVR0RBBMwEYIJbG9jYWxob3N0hwR/AAABMAwG\n"
+        + "A1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMB\n"
+        + "MAoGCCqGSM49BAMCA0gAMEUCIQDYqzutyYcMLI0APf7/y6HielxZBvWZ9UCo18AD\n"
+        + "lpiRrwIgGihuGHV4UIF1+TGL7bBOIAH1DA+6Uf1k4LDp9ngB7h8=\n"
+        + "-----END CERTIFICATE-----\n";
+}
+
+static string benchKeyPem() {
+    return "-----BEGIN PRIVATE KEY-----\n"
+        + "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgX/ku7ZWyR1Bkfx3l\n"
+        + "f27h85sKHsj1wKPRUzjrUL7jIZ+hRANCAARYa4ev2KZ5vikb7kR43MJ9c2tocCOR\n"
+        + "P9VGcyRNkanarBcT+0bYGK1T0TAB9xZNwLhWrjHE15Ri85YmqlrencnU\n"
+        + "-----END PRIVATE KEY-----\n";
+}
+
+static bool readExactOrEof(Stream stream, byte[] buf, int total) {
+    int got = 0;
+    while (got < total) {
+        int n = stream.Read(buf, got, total - got);
+        if (n == 0) return false;
+        got = got + n;
+    }
+    return true;
+}
+
+[Benchmark]
+void dns_numeric_literal_256(Bencher b) {
+    b.iter(() => {
+        for (int i = 0; i < 256; i = i + 1) {
+            IPAddress[] addrs = Dns.GetHostAddresses("127.0.0.1");
+            Assert.Equal(1, addrs.Length);
+        }
+    });
+}
+
+[Benchmark]
+void tls_async_ping_pong_32(Bencher b) {
+    using var listener = TlsListener.CreateFromPem("127.0.0.1", 0, benchCertPem(), benchKeyPem());
+    int port = listener.LocalPort();
+
+    using var scope = Task.Scope();
+    Task serverTask = scope.Spawn(() => {
+        using var peer = listener.AcceptTlsClient();
+        peer.SetNoDelay(true);
+        Stream s = peer.GetStream();
+        byte[] buf = new byte[64];
+        while (readExactOrEof(s, buf, 64)) {
+            s.Write(buf, 0, 64);
+        }
+    });
+
+    var client = new TlsClient();
+    client.AddRootCertificatesPem(benchCertPem());
+    client.Connect("127.0.0.1", port, 5000);
+    try {
+        client.SetNoDelay(true);
+        Stream stream = client.GetStream();
+        byte[] req = new byte[64];
+        byte[] resp = new byte[64];
+        req[0] = (byte)0x5A;
+        req[63] = (byte)0x42;
+
+        b.iter(() => {
+            for (int r = 0; r < 32; r = r + 1) {
+                stream.Write(req, 0, 64);
+                Assert.True(readExactOrEof(stream, resp, 64));
+            }
+            Assert.Equal(0x5A, (int)resp[0] & 0xFF);
+        });
+    } finally {
+        client.Dispose();
+    }
+    serverTask.Wait();
+}
+
+[Benchmark]
+void https_keepalive_roundtrip_16(Bencher b) {
+    using var server = new HttpServer();
+    server.BindTls("127.0.0.1", 0, benchCertPem(), benchKeyPem());
+    string url = "https://127.0.0.1:" + Int32.ToString(server.LocalPort()) + "/ping";
+
+    using var scope = Task.Scope();
+    Task srvTask = scope.Spawn(() => {
+        server.Serve((HttpServerContext ctx) => {
+            ctx.SendText(200, "pong");
+        }, 16);
+    });
+
+    using var client = new HttpClient();
+    client.AddRootCertificatesPem(benchCertPem());
+    client.SetKeepAlive(true);
+    try {
+        b.iter(() => {
+            for (int i = 0; i < 16; i = i + 1) {
+                HttpResponse r = client.Get(url);
+                Assert.Equal(200, r.StatusCode);
+            }
+        });
+    } finally {
+        client.Dispose();
+        server.Shutdown(500);
+    }
+    srvTask.Wait();
+}
