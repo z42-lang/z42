@@ -12,6 +12,10 @@ internal sealed class LocalSession {
     private string _core;
     private Mutex<int> _gate = new Mutex<int>(0);
     private Channel<string> _rpc = new Channel<string>();
+    // One wire reply per synchronous DAP request. Do not consume a following STOP
+    // or EXIT until the request thread has updated the stop table and sent its reply.
+    private Channel<bool> _responseSent = new Channel<bool>(1);
+    private bool _receivedReply;
     private ProcessHandle _child;
     private LocalWire _wire;
     private Thread _wireThread;
@@ -49,7 +53,12 @@ internal sealed class LocalSession {
                 if (raw == null) { break; }
                 var msg = JsonValue.Parse(raw);
                 if (msg.Get("type").AsString() != "request") { continue; }
-                if (this.HandleRequest(msg)) { break; }
+                bool disconnect = this.HandleRequest(msg);
+                if (this._receivedReply) {
+                    this._receivedReply = false;
+                    this._responseSent.Send(true);
+                }
+                if (disconnect) { break; }
             }
         } catch (Exception e) {
             ConsoleError.WriteLine("z42d dbg: " + e.Message);
@@ -253,6 +262,7 @@ internal sealed class LocalSession {
         if (this._wire == null || this._done) { throw new Exception("target is not ready"); }
         this._wire.Send(cmd);
         string reply = this._rpc.Recv();
+        this._receivedReply = true;
         if (reply.StartsWith("ERR\t")) { throw new Exception(LocalWire.Unescape(reply.Substring(4))); }
         return reply;
     }
@@ -435,8 +445,10 @@ internal sealed class LocalSession {
                 string row = this._wire.Read();
                 if (row.StartsWith("STOP\t")) { this.HandleWireStop(row); }
                 else if (row.StartsWith("EXIT\t")) { this.HandleWireExit(row); return; }
-                else if (row.StartsWith("TASKS\t")) { this._rpc.Send(this.ReadTasksBlock(row)); }
-                else { this._rpc.Send(row); }
+                else {
+                    this._rpc.Send(row.StartsWith("TASKS\t") ? this.ReadTasksBlock(row) : row);
+                    this._responseSent.Recv();
+                }
             }
         } catch (Exception e) {
             this._rpc.Close();
@@ -584,6 +596,7 @@ internal sealed class LocalSession {
 
     private void Shutdown() {
         this._done = true;
+        this._responseSent.Close();
         this._rpc.Close();
         if (this._wire != null) {
             try { this._wire.Send("DISCONNECT"); } catch (Exception e) {}
