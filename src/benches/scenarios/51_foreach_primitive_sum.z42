@@ -1,0 +1,25 @@
+// tier: full — foreach over primitive int[] exercising typed ArrayGet without redundant scalar AsCast.
+namespace Bench.ForeachPrimitiveSum;
+
+using Std.IO;
+using Std.Runtime;
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int SumForeach(int[] values) {
+    int total = 0;
+    foreach (var v in values) {
+        total = total + v;
+    }
+    return total;
+}
+
+void Main() {
+    var values = new int[8192];
+    for (int i = 0; i < 8192; i++) values[i] = (i * 73 + 19) % 251 - 125;
+
+    long acc = 0L;
+    for (int r = 0; r < 2048; r++) {
+        acc = acc + (long)SumForeach(values);
+    }
+    Console.WriteLine(acc.ToString());
+}

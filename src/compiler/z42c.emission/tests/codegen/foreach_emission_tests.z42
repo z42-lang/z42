@@ -1,0 +1,57 @@
+namespace ForeachEmissionTests;
+
+using Z42.Emission;
+using Z42.Optimization;
+using Std.Harness;
+
+[Test]
+void test_foreach_scalar_arrays_omit_redundant_struct_as_cast() {
+    string intIr = IrDump.DumpFuncOpt(
+        "int F(int[] xs) { int s = 0; foreach (var x in xs) { s = s + x; } return s; }",
+        "F",
+        Opt.All
+    );
+    Assert.True(intIr.IndexOf("array_get") >= 0);
+    Assert.True(intIr.IndexOf("as_cast") < 0);
+
+    string dblIr = IrDump.DumpFuncOpt(
+        "double F(double[] xs) { double s = 0.0; foreach (var x in xs) { s = s + x; } return s; }",
+        "F",
+        Opt.All
+    );
+    Assert.True(dblIr.IndexOf("array_get") >= 0);
+    Assert.True(dblIr.IndexOf("as_cast") < 0);
+}
+
+[Test]
+void test_foreach_user_struct_preserves_unboxing_as_cast() {
+    string src = "struct Pt { public int X; public int Y; }\n"
+        + "int F(Pt[] pts) { int s = 0; foreach (var p in pts) { s = s + p.X; } return s; }";
+    string ir = IrDump.DumpFuncOpt(src, "F", Opt.None);
+    Assert.True(ir.IndexOf("as_cast") >= 0);
+}
+
+[Test]
+void test_foreach_devirtualizes_sealed_class_and_keeps_vcall_for_virtual_class() {
+    string sealedSrc = "sealed class Seq {\n"
+        + "  int[] data;\n"
+        + "  public Seq(int[] d) { this.data = d; }\n"
+        + "  public int Count { get { return this.data.Length; } }\n"
+        + "  public int this[int i] { get { return this.data[i]; } }\n"
+        + "}\n"
+        + "int F(Seq s) { int sum = 0; foreach (var x in s) { sum = sum + x; } return sum; }";
+    string sealedIr = IrDump.DumpFuncOpt(sealedSrc, "F", Opt.Devirt);
+    Assert.True(sealedIr.IndexOf("call @Seq.get_Count") >= 0);
+    Assert.True(sealedIr.IndexOf("call @Seq.get_Item") >= 0);
+    Assert.True(sealedIr.IndexOf("vcall") < 0);
+    Assert.True(sealedIr.IndexOf("as_cast") < 0);
+
+    string virtSrc = "class BaseSeq {\n"
+        + "  public virtual int Count { get { return 0; } }\n"
+        + "  public virtual int this[int i] { get { return 0; } }\n"
+        + "}\n"
+        + "int F(BaseSeq s) { int sum = 0; foreach (var x in s) { sum = sum + x; } return sum; }";
+    string virtIr = IrDump.DumpFuncOpt(virtSrc, "F", Opt.Devirt);
+    Assert.True(virtIr.IndexOf("vcall") >= 0);
+    Assert.True(virtIr.IndexOf("as_cast") < 0);
+}
