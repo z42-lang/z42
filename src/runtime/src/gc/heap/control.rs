@@ -497,6 +497,7 @@ mod construct {
                 // fix-young-list-only-when-generational: the young set is minor GC's private
                 // index, so only a generational heap pays to maintain it (`set_mode` keeps it in step).
                 region_var:    Mutex::new(region_var),
+                retained_type_descs: parking_lot::RwLock::new(rustc_hash::FxHashMap::default()),
                 remembered:    Mutex::new(Vec::new()),
                 promotion_policy: Default::default(),
                 mark_queue: Mutex::new(Vec::new()),

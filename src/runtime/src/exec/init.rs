@@ -251,6 +251,17 @@ impl Initialization<'_> {
         }
     }
 
+    /// Whether module + type static initialization for `td` is settled until the barrier epoch
+    /// advances, allowing `ObjNewSite::init_ready` to skip `ensure_module_inits`/`ensure_type_init`.
+    #[inline]
+    pub fn type_barrier_settled(&self, td: &crate::object::TypeDesc) -> bool {
+        let cc = &self.ctx.core.runtime.cctors;
+        if cc.any_module_init_pending() {
+            return false;
+        }
+        !cc.any_pending() || td.init_done_in(cc.generation())
+    }
+
     ///
     /// `owner` is the callee's [`Function::owner_init`](crate::metadata::Function::owner_init)
     /// cell. After the first call it holds the answer, so the steady-state cost

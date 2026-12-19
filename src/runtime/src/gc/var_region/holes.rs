@@ -225,10 +225,9 @@ unsafe fn fill_hole(slot: NonNull<GcBlockHeader>, payload: usize, block_type: Bl
         let dead = h.generation.load(Ordering::Relaxed);
         debug_assert_eq!(dead & ALIVE_GEN_BIT, 0, "a stashed slot is dead");
         debug_assert_eq!(payload_class(h.size()), payload_class(payload), "a slot is only reused by its own size class");
-        // An object's kind word owns its type descriptor, which the drop glue released (and
-        // nulled); an array's is a plain `&'static` descriptor, left behind by the tombstone.
-        debug_assert!(h.block_type() != BlockType::Object || (*p).kind_word().is_null(),
-            "a dead object slot owns no type descriptor");
+        // Both plain object and array kind words are borrowed non-owning pointers left behind
+        // by tombstoning (plain objects without extras skip drop glue completely). Clear the
+        // word here before publishing the fresh block.
         (*p).kind_word.store(std::ptr::null_mut(), Ordering::Relaxed);
         h.size.store(payload as u32, Ordering::Relaxed);
         h.marked.store(0, Ordering::Relaxed);

@@ -101,6 +101,7 @@ pub use storage::{NativeData, ScriptObject};
 #[cfg(feature = "interp")]
 pub use storage::TaskCompletions;
 pub use storage::ObjHeader;
+pub(crate) use storage::TypeDescRef;
 #[cfg(target_pointer_width = "64")]
 pub use storage::object_jit_layout;
 pub use fields::FieldWrite;

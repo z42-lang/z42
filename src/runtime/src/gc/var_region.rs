@@ -356,15 +356,17 @@ impl VarRegion {
     #[inline]
     unsafe fn finalize_payload(&self, header: NonNull<GcBlockHeader>) {
         if let Some(glue) = self.drop_glue {
-            // SAFETY: `header` is a live/just-reclaimed block; the glue gets the block type +
-            // raw payload pointer (whole-allocation provenance) + payload size, and drops once.
-            let (bt, size) = {
-                let h = unsafe { header.as_ref() };
-                (h.block_type(), h.size())
-            };
-            if self.drop_types & drop_type_bit(bt) == 0 {
+            // SAFETY: `header` is a live/just-reclaimed block; plain heap objects without
+            // `OBJ_META_BIT` borrow their `TypeDesc` and are pure POD — skip `size` load
+            // and the indirect `glue` call completely.
+            let h = unsafe { header.as_ref() };
+            let bt = h.block_type();
+            if self.drop_types & drop_type_bit(bt) == 0
+                || (bt == BlockType::Object && !h.has_obj_meta())
+            {
                 return;
             }
+            let size = h.size();
             let freed = unsafe { glue(bt, header, size) };
             if freed != 0 {
                 self.footprint.credit(freed);

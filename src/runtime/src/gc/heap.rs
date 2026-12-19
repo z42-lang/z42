@@ -253,19 +253,16 @@ fn var_payload_drop_glue() -> Option<(crate::object::header::PayloadDropGlue, u8
 unsafe fn var_drop_glue(bt: BlockType, header: std::ptr::NonNull<crate::object::header::GcBlockHeader>, size: usize) -> u64 {
     match bt {
         BlockType::Object => {
-            // A block whose type word was never written (an allocation refunded before
-            // construction) owns nothing; an installed `Arc` is never null.
+            // Plain objects (`!has_obj_meta()`) are pure POD and filtered out before `glue` runs.
+            // Objects with `OBJ_META_BIT` only release their out-of-line `ObjExtras` box here;
+            // `TypeDesc` is borrowed from `TypeTable` / `Heap::retained_type_descs`.
             // SAFETY: `header` is this block's header (whole-block provenance, from the region).
             if unsafe { header.as_ref() }.kind_word().is_null() {
                 return 0;
             }
-            // SAFETY: `header` / `size` are this block's (whole-block provenance, from the region).
             let obj = unsafe { ScriptObject::from_block(header.cast(), size) };
-            // SAFETY: a constructed object, dropped exactly once (the region calls the glue once
-            // per reclaim); the extras box size is read before it is freed. The kind word is
-            // cleared behind it, so a later occupant of the slot finds it null.
             unsafe {
-                let freed = ScriptObject::destroy(obj);
+                let freed = ScriptObject::destroy_heap(obj);
                 header.as_ref().clear_kind_word();
                 freed
             }
@@ -561,9 +558,13 @@ pub struct Heap {
     /// The heap: one variable-length GC block region holding every managed value — objects
     /// (`Value::Object` / `Value::BoxedStruct`, object model R6), arrays (`Value::Array`, R9),
     /// strings and closures, each one block (16 B header + payload). Constructed with
-    /// `var_drop_glue` (object and value-struct-array blocks release what their header owns; the
-    /// rest are POD).
+    /// `var_drop_glue` (only objects with `OBJ_META_BIT` and value-struct arrays run drop glue;
+    /// plain objects borrow their `TypeDesc` and are pure POD).
     region_var: Mutex<VarRegion>,
+    /// Strong references keeping non-`TypeTable` `TypeDesc`s (standalone tests, fallback
+    /// descriptors, corelib native singletons) alive until after `region_var` drops.
+    /// Declared strictly after `region_var` so drop order frees blocks first.
+    retained_type_descs: parking_lot::RwLock<rustc_hash::FxHashMap<usize, Arc<crate::object::TypeDesc>>>,
     /// **Object model R6 / R9**: the remembered set — old objects and arrays that may hold a young
     /// reference, each with `REMEMBERED_BIT` set on its block (the bit makes a push happen once
     /// per block). The region has no card table; this list is what the minor re-roots the old

@@ -72,16 +72,23 @@ fn small_objects_land_in_the_smallest_size_classes() {
 }
 
 #[test]
-fn a_dead_object_drops_its_type_descriptor() {
-    let heap = stw_heap();
+fn heap_objects_borrow_type_descriptor_without_per_object_arc_refs() {
     let td = dummy_type_desc("Counted");
     let base = Arc::strong_count(&td);
-    for _ in 0..10 {
-        let _ = heap.alloc_object(td.clone(), vec![], NativeData::None);
+    {
+        let heap = stw_heap();
+        for _ in 0..10 {
+            let _ = heap.alloc_object(td.clone(), vec![], NativeData::None);
+        }
+        assert_eq!(
+            Arc::strong_count(&td),
+            base + 1,
+            "heap retains one shared TypeDesc Arc across all instances"
+        );
+        heap.force_collect();
+        assert_eq!(Arc::strong_count(&td), base + 1, "GC sweep touches no TypeDesc refcount");
     }
-    assert_eq!(Arc::strong_count(&td), base + 10, "every object header holds the descriptor");
-    heap.force_collect();
-    assert_eq!(Arc::strong_count(&td), base, "the drop glue released every dead header's Arc");
+    assert_eq!(Arc::strong_count(&td), base, "dropping the heap releases retained TypeDescs");
 }
 
 #[test]

@@ -168,3 +168,35 @@ fn jit_layout_matches_the_accessors() {
         assert_eq!((tt() >> ol::AGE_SHIFT) & ol::AGE_MASK, crate::object::header::MAX_GEN_AGE as i64);
     }
 }
+
+#[test]
+fn heap_objects_borrow_type_desc_and_drop_detached_on_heap_teardown() {
+    let desc = td("Demo.Pod");
+    let weak = Arc::downgrade(&desc);
+    {
+        let heap = crate::gc::Heap::default();
+        // `alloc_instance` retains at most one strong Arc per distinct TypeDesc on the heap,
+        // not one per allocated object instance.
+        let mut live = Vec::new();
+        for _ in 0..32 {
+            let v = heap.alloc_instance(Arc::clone(&desc), TypeArgs::empty());
+            live.push(heap.pin_root(v));
+        }
+        assert_eq!(Arc::strong_count(&desc), 2, "only local + 1 retained entry on Heap, not 32+1");
+
+        // `alloc_instance_borrowed` touches zero Arc refcounts.
+        let before = Arc::strong_count(&desc);
+        let borrowed = unsafe { heap.alloc_instance_borrowed(&desc, TypeArgs::empty()) };
+        let crate::object::Value::Object(obj) = borrowed else { panic!("expected object") };
+        assert_eq!(obj.type_desc().name, "Demo.Pod");
+        assert_eq!(Arc::strong_count(&desc), before);
+        assert!(Arc::ptr_eq(&obj.clone_type_desc(), &desc));
+
+        for h in live {
+            heap.unpin_root(h);
+        }
+        heap.collect_full();
+    }
+    drop(desc);
+    assert!(weak.upgrade().is_none(), "Heap teardown releases retained detached TypeDescs");
+}

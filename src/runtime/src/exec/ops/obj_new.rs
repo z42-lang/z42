@@ -16,14 +16,45 @@ use crate::vm::VmContext;
 use crate::metadata::dispatch::fn_by_id;
 use crate::metadata::dispatch::make_fallback_type_desc;
 
-/// Allocate a heap instance. A strict heap limit makes the allocation return `Null`;
-/// that becomes `Std.OutOfMemoryException`, so no constructor ever runs on a `Null`
-/// instance. Both engines allocate through here.
+/// A class descriptor resolved for an `ObjNew` site: `Borrowed` on cache hits (zero `Arc::clone`,
+/// pinned by `ObjNewSite::class` + `TypeTable`) and `Owned` on first-time or fallback resolution.
+pub enum ResolvedClass<'a> {
+    Borrowed(&'a Arc<TypeDesc>),
+    Owned(Arc<TypeDesc>),
+}
+
+impl ResolvedClass<'_> {
+    #[inline]
+    pub fn as_type_desc(&self) -> &TypeDesc {
+        match self {
+            Self::Borrowed(td) => td,
+            Self::Owned(td) => td,
+        }
+    }
+
+    #[inline]
+    pub fn into_arc(self) -> Arc<TypeDesc> {
+        match self {
+            Self::Borrowed(td) => Arc::clone(td),
+            Self::Owned(td) => td,
+        }
+    }
+}
+
+/// Allocate a heap instance from a [`ResolvedClass`]: borrowed descriptors cached on `ObjNewSite`
+/// take the zero-`Arc` borrowed fast path; fallback / uncached descriptors retain on the heap.
 #[inline]
-pub fn alloc_heap_instance(
-    ctx: &VmContext, module: &Module, class_name: &str, type_desc: Arc<TypeDesc>, type_args: TypeArgs,
+pub fn alloc_heap_instance_resolved(
+    ctx: &VmContext, module: &Module, class_name: &str, resolved: ResolvedClass<'_>, type_args: TypeArgs,
 ) -> Result<Value, Value> {
-    let value = ctx.heap().alloc_instance(type_desc, type_args);
+    let value = match resolved {
+        ResolvedClass::Borrowed(td) => {
+            // SAFETY: `ObjNewSite::class` only caches descriptors registered in this VM's loader /
+            // `TypeTable`, which strictly outlives `ctx.heap()` (`VmCore` drops `heap` first).
+            unsafe { ctx.heap().alloc_instance_borrowed(td, type_args) }
+        }
+        ResolvedClass::Owned(td) => ctx.heap().alloc_instance(td, type_args),
+    };
     if matches!(value, Value::Null) {
         return Err(crate::exec::exception::make_oom_exception(
             ctx, module, format!("cannot allocate `{class_name}`: heap limit exceeded"),
@@ -32,21 +63,39 @@ pub fn alloc_heap_instance(
     Ok(value)
 }
 
-/// The class to allocate. `Err` carries the exception to throw (missing type, ambiguous
-/// type, missing base). Hit: the cached descriptor, no hashing.
+/// Allocate a heap instance. A strict heap limit makes the allocation return `Null`;
+/// that becomes `Std.OutOfMemoryException`, so no constructor ever runs on a `Null`
+/// instance. Both engines allocate through here.
 #[inline]
-pub fn resolve_class(
-    ctx: &VmContext, module: &Module, class_name: &str, site: Option<&ObjNewSite>,
-) -> Result<Arc<TypeDesc>, Value> {
+pub fn alloc_heap_instance(
+    ctx: &VmContext, module: &Module, class_name: &str, type_desc: Arc<TypeDesc>, type_args: TypeArgs,
+) -> Result<Value, Value> {
+    alloc_heap_instance_resolved(ctx, module, class_name, ResolvedClass::Owned(type_desc), type_args)
+}
+
+/// The class to allocate without cloning `Arc<TypeDesc>` on cache hits.
+#[inline]
+pub fn resolve_class_ref<'a>(
+    ctx: &VmContext, module: &Module, class_name: &str, site: Option<&'a ObjNewSite>,
+) -> Result<ResolvedClass<'a>, Value> {
     if let Some(td) = site.and_then(|s| s.class.get()) {
         // runtime-ambiguous-use-site: a second package declaring the class may load at any
         // time, so this stays per allocation (one relaxed load while none was ever seen).
         if let Some(exc) = symbol_resolution::ambiguous_type_exception(ctx, module, class_name) {
             return Err(exc);
         }
-        return Ok(Arc::clone(td));
+        return Ok(ResolvedClass::Borrowed(td));
     }
-    resolve_class_slow(ctx, module, class_name, site)
+    resolve_class_slow(ctx, module, class_name, site).map(ResolvedClass::Owned)
+}
+
+/// The class to allocate. `Err` carries the exception to throw (missing type, ambiguous
+/// type, missing base). Hit: the cached descriptor, no hashing.
+#[inline]
+pub fn resolve_class(
+    ctx: &VmContext, module: &Module, class_name: &str, site: Option<&ObjNewSite>,
+) -> Result<Arc<TypeDesc>, Value> {
+    resolve_class_ref(ctx, module, class_name, site).map(ResolvedClass::into_arc)
 }
 
 #[inline(never)]
@@ -97,9 +146,21 @@ pub fn prepare_ctor<'a>(
     if ctor_name == "@default" {
         return Ok(None);
     }
-    ctx.initialization().ensure_module_inits(Some(type_desc.name.as_str()))
-        .and_then(|()| ctx.initialization().ensure_type_init(type_desc))
-        .map_err(|message| crate::exec::make_type_init_exception(ctx, module, &message))?;
+    let settled = site.is_some_and(|s| {
+        let epoch = ctx.core().runtime().cctors.barrier_epoch();
+        epoch != 0 && s.init_ready.load(Ordering::Acquire) == epoch
+    });
+    if !settled {
+        let epoch = ctx.core().runtime().cctors.barrier_epoch_acquire();
+        ctx.initialization().ensure_module_inits(Some(type_desc.name.as_str()))
+            .and_then(|()| ctx.initialization().ensure_type_init(type_desc))
+            .map_err(|message| crate::exec::make_type_init_exception(ctx, module, &message))?;
+        if let Some(s) = site {
+            if epoch != 0 && ctx.initialization().type_barrier_settled(type_desc) {
+                s.init_ready.store(epoch, Ordering::Release);
+            }
+        }
+    }
 
     // Binding may load another package, so complete it before allocating the unrooted object.
     resolve_ctor(ctx, module, class_name, ctor_name, phys_argc, ctor_known, site, holder)
