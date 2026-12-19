@@ -8,7 +8,7 @@ use crate::vm::VmContext;
 pub(crate) fn discard_suspension(ctx: &VmContext) {
     #[cfg(feature = "interp")]
     if let Some((head, _)) = ctx.exec().take_async_cont() {
-        crate::exec::task_sched::abandon_wait(ctx, head);
+        crate::tasks::task_sched::abandon_wait(ctx, head);
     }
     #[cfg(not(feature = "interp"))]
     let _ = ctx;
@@ -47,7 +47,7 @@ pub(crate) fn invoke_blocking(
     let result = call();
     #[cfg(feature = "interp")]
     if matches!(result, Ok(ExecOutcome::Suspended)) {
-        return crate::exec::async_cont::block_on_continuation(ctx, module);
+        return crate::tasks::async_cont::block_on_continuation(ctx, module);
     }
     #[cfg(not(feature = "interp"))]
     let _ = module;

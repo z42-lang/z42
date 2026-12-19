@@ -1069,7 +1069,7 @@ impl ThreadExecState {
 
     /// Copy the projection metadata after validating the handle's type and frame.
     #[inline]
-    pub(super) fn struct_view(&self, idx: u32, frame_id: u32) -> anyhow::Result<StructView> {
+    pub(crate) fn struct_view(&self, idx: u32, frame_id: u32) -> anyhow::Result<StructView> {
         self.transient_arena.with(|a| a.struct_view(idx, frame_id))
     }
 

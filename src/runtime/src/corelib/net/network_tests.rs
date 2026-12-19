@@ -421,7 +421,7 @@ fn nonblocking_tcp_and_udp_try_ops_round_trip() {
 #[cfg(feature = "interp")]
 #[test]
 fn task_runtime_wait_io_wakes_on_readiness_close_and_timeout() {
-    use crate::exec::async_cont::StepInput;
+    use crate::tasks::async_cont::StepInput;
     use crate::metadata::Module;
     use crate::pal::io::{tcp_listener_handle, Interest};
     use std::net::{TcpListener, TcpStream};

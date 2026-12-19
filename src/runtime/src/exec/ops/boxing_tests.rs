@@ -5,7 +5,7 @@ use crate::object::{FieldSlot, StructTypeLayout, TypeDesc};
 use crate::zpkg::index::name::NameIndex;
 
 /// Register `name` as a struct type whose blob is `size` bytes with reference leaves at `refs`.
-pub(in crate::exec) fn register_struct(ctx: &VmContext, name: &str, size: usize, refs: &[u32]) -> Arc<TypeDesc> {
+pub(crate) fn register_struct(ctx: &VmContext, name: &str, size: usize, refs: &[u32]) -> Arc<TypeDesc> {
     ctx.loader().install_lazy_loader(None, 0);
     let layout = StructTypeLayout {
         union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),

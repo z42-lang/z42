@@ -2,7 +2,7 @@
 //! inline/imported struct adapters, value equality/hashing, and async/sync bridges).
 //!
 //! These intrinsics are emitted directly by the compiler and delegate to `exec::ops`,
-//! `exec::async_cont`, and `object` rather than implementing user-facing stdlib APIs.
+//! `tasks::async_cont`, and `object` rather than implementing user-facing stdlib APIs.
 
 use anyhow::Result;
 
@@ -309,9 +309,9 @@ pub(crate) mod typed {
                     .as_ref()
                     .ok_or_else(|| BuiltinError::Internal("__sync_await: VmCore.module is None".into()))?
                     .clone();
-                let outcome = crate::exec::async_cont::block_on_continuation(ctx, module_arc.as_ref())
+                let outcome = crate::tasks::async_cont::block_on_continuation(ctx, module_arc.as_ref())
                     .map_err(|e| BuiltinError::Internal(e.to_string()))?;
-                return crate::exec::async_cont::deliver_sync_await_result(ctx, value, outcome);
+                return crate::tasks::async_cont::deliver_sync_await_result(ctx, value, outcome);
             }
             #[cfg(not(feature = "interp"))]
             {

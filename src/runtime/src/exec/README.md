@@ -14,7 +14,7 @@
 | `stack_guard.rs` | 原生栈余量、致命标记与报告；两个后端共用 |
 | `init.rs` | 类型与包初始化屏障、执行、parked 等待及异常构造 |
 | `thread_state.rs` | `ThreadExecState` 的帧栈、arena、异常槽、异步续体交接根与 JIT 中立头；每线程独立 |
-| `async_cont.rs` | 异步挂起帧 `Continuation` 按需捕获（含 `StructRef` 装箱与 `sret` 保持）、`O(1)` 内层循环恢复与 `block_on_continuation` 同步桥接 |
+| `../tasks/` | 异步任务调度（`task_sched/`）、`io_reactor.rs` 与 `async_cont.rs` 已独立为顶层域 `src/tasks/` |
 | `state.rs` | `ExecState` 组合每 VM 引擎注册表、builtin 目录与栈分配策略；对象协议由 Core 单独持有 |
 | `native_call_services.rs` | native 调用与 owned pin 提供方契约；门面在创建 VM 前登记，worker 共享 |
 | `active_vm.rs` | native-interop 回调的活动 VM TLS 与激活 guard；底帧与宿主重入共用，退出时恢复前一上下文 |

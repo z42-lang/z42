@@ -25,7 +25,7 @@ fn capture_native_suspend(
     regs: &[Value],
     mta: &[String],
 ) -> ComponentStatus {
-    use crate::exec::async_cont::{capture_frame, Suspension};
+    use crate::tasks::async_cont::{capture_frame, Suspension};
     use crate::zpkg::ir::Instruction;
 
     let save = || -> anyhow::Result<()> {

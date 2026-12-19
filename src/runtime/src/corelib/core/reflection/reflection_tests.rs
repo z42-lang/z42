@@ -469,7 +469,7 @@ fn synchronous_reflection_rejects_only_the_suspended_outcome() {
     let _pin = ctx.heap().pin_all([object]);
     let Value::Object(original) = object else { panic!() };
     for site in ["constructor", "attribute factory"] {
-        crate::exec::async_cont::push_yield_sentinel(&ctx).unwrap();
+        crate::tasks::async_cont::push_yield_sentinel(&ctx).unwrap();
         let error = synchronous_result(&ctx, ExecOutcome::Suspended, site).unwrap_err();
         assert!(error.to_string().contains(&format!("{site} cannot suspend")));
         assert!(!ctx.exec().has_async_cont());
@@ -620,7 +620,7 @@ fn erased_await_reclaims_return_copy_even_on_error() {
     let boxed = exec::ops::box_struct_blob(&ctx, "Entry.Point", &[42, 0, 0, 0], &[]).unwrap();
     let _root = ctx.heap().pin_all([boxed]);
     let before = ctx.exec().struct_arena_mark();
-    let deliver = |slot: &Value| exec::async_cont::deliver_sync_await_result(&ctx, slot, ExecOutcome::Returned(Some(boxed)));
+    let deliver = |slot: &Value| crate::tasks::async_cont::deliver_sync_await_result(&ctx, slot, ExecOutcome::Returned(Some(boxed)));
     assert!(deliver(&Value::StructRef { idx: 0, frame_id: owner + 1 }).is_err());
     assert!(deliver(&Value::StructRef { idx: before as u32, frame_id: owner }).is_err());
     assert_eq!(ctx.exec().struct_arena_mark(), before);

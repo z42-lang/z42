@@ -57,7 +57,7 @@ pub(crate) const KNOWN_KNOBS: &[KnobSpec] = &[
         platforms: NOT_WASM,
         description: "target concurrency for the M:N async task work-stealing pool; 0 or 1 runs cooperatively on the caller thread with zero background worker threads",
         default_hint: "unset; available CPU cores (1 on single-core hosts)",
-        consumed_by: "vm/mod.rs → exec/task_sched/worker_pool.rs",
+        consumed_by: "vm/mod.rs → tasks/task_sched/worker_pool.rs",
         ..PUBLIC
     },
     KnobSpec {
@@ -67,7 +67,7 @@ pub(crate) const KNOWN_KNOBS: &[KnobSpec] = &[
         platforms: NOT_WASM,
         description: "maximum worker threads in the elastic blocking offload pool (Task.RunBlocking, file I/O, DNS, and blocking FFI)",
         default_hint: "unset; clamp(available CPU cores * 8, 64, 512)",
-        consumed_by: "vm/mod.rs → exec/task_sched/blocking_pool.rs",
+        consumed_by: "vm/mod.rs → tasks/task_sched/blocking_pool.rs",
         ..PUBLIC
     },
     KnobSpec {

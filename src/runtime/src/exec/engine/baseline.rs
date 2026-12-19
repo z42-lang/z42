@@ -16,7 +16,7 @@ pub(crate) trait BaselineEngine: Engine {
         module: &Module,
         current: &crate::object::ObjRef,
         meta: &crate::object::ContinuationInfo,
-        incoming: crate::exec::async_cont::StepInput,
+        incoming: crate::tasks::async_cont::StepInput,
     ) -> Result<ExecOutcome>;
 
     /// Reclaim prepared baseline bytecode programs for functions promoted to native code
@@ -130,7 +130,7 @@ impl BaselineEngine for BaselineTier {
         module: &Module,
         cur: &crate::object::ObjRef,
         meta: &crate::object::ContinuationInfo,
-        incoming: crate::exec::async_cont::StepInput,
+        incoming: crate::tasks::async_cont::StepInput,
     ) -> Result<ExecOutcome> {
         crate::exec::indirect_return::with_struct_scratch(ctx, || {
             self.restore_and_resume(ctx, module, cur, meta, incoming)
@@ -153,9 +153,9 @@ impl BaselineTier {
         module: &Module,
         cur: &crate::object::ObjRef,
         meta: &crate::object::ContinuationInfo,
-        incoming: crate::exec::async_cont::StepInput,
+        incoming: crate::tasks::async_cont::StepInput,
     ) -> Result<ExecOutcome> {
-        use crate::exec::async_cont::{resolve_continuation_fn, StepInput};
+        use crate::tasks::async_cont::{resolve_continuation_fn, StepInput};
         use crate::object::{for_each_continuation_live_value, ObjRef};
         use smallvec::SmallVec;
 

@@ -626,7 +626,7 @@ fn jit_suspend_selects_the_actual_instruction_when_registers_are_reused() {
         let mut frame = TestFrame::new(2, &[val_to_abi(Value::I64(5)), val_to_abi(Value::Null)]);
         let abi_regs_ptr = unsafe { &(*frame.raw_mut()).regs as *const z42_rs::engine::services::AbiRegBuffer };
         crate::exec::push_frame(&vm, VmFrame::new_abi(&module.functions[0], abi_regs_ptr));
-        crate::exec::async_cont::push_yield_sentinel(&vm).unwrap();
+        crate::tasks::async_cont::push_yield_sentinel(&vm).unwrap();
         let status = capture_pending_call(&vm, &mut frame, &module.functions[0].blocks[0].instructions[1]);
         vm.exec().pop_frame();
         assert_eq!(status, z42_jit::test_hooks::helpers::JIT_STATUS_SUSPEND);
@@ -643,7 +643,7 @@ fn jit_suspend_without_an_activation_discards_the_unowned_chain() {
     let vm = VmContext::new();
     install(&vm, &module, default_config()).unwrap();
     let mut frame = TestFrame::new(2, &[val_to_abi(Value::I64(5)), val_to_abi(Value::Null)]);
-    crate::exec::async_cont::push_yield_sentinel(&vm).unwrap();
+    crate::tasks::async_cont::push_yield_sentinel(&vm).unwrap();
     assert_eq!(capture_pending_call(&vm, &mut frame, &suspend_op("__async_suspend")), 4);
     assert!(!vm.exec().has_async_cont());
     assert!(crate::exec::stack_guard::is_fatal(&vm));

@@ -27,7 +27,7 @@ struct SlotIoWaker {
     slot_id: u64,
 }
 
-impl crate::exec::io_reactor::IoTaskWaker for SlotIoWaker {
+impl crate::tasks::io_reactor::IoTaskWaker for SlotIoWaker {
     fn wake_io(&self, closed: bool) -> bool {
         self.rt
             .upgrade()
@@ -922,7 +922,7 @@ impl TaskRuntime {
         self: &Arc<Self>,
         ctx: &VmContext,
         module: &Module,
-        reg: &crate::exec::io_reactor::IoRegistration,
+        reg: &crate::tasks::io_reactor::IoRegistration,
         interest: crate::pal::io::Interest,
         op_timeout_ms: i64,
     ) -> Result<i32, BuiltinError> {
@@ -937,7 +937,7 @@ impl TaskRuntime {
         let slot_id = self.alloc_id_for(ctx.exec());
         let (waiter_tid, cancel_nid, ambient_dl) = self.wait_context(ctx.exec());
 
-        let waker: Arc<dyn crate::exec::io_reactor::IoTaskWaker> = Arc::new(SlotIoWaker {
+        let waker: Arc<dyn crate::tasks::io_reactor::IoTaskWaker> = Arc::new(SlotIoWaker {
             rt: Arc::downgrade(self),
             slot_id,
         });
@@ -947,16 +947,16 @@ impl TaskRuntime {
             WaitSlot::new(waiter_tid, WaitKind::IoWait { _waker: waker }, cancel_nid),
         );
 
-        match reg.register_waiter(interest, crate::exec::io_reactor::IoWaker::Task(weak_waker)) {
-            Ok(crate::exec::io_reactor::IoRegisterOutcome::Ready) => {
+        match reg.register_waiter(interest, crate::tasks::io_reactor::IoWaker::Task(weak_waker)) {
+            Ok(crate::tasks::io_reactor::IoRegisterOutcome::Ready) => {
                 drop(self.retire_wait(ctx.heap(), slot_id));
                 return Ok(1);
             }
-            Ok(crate::exec::io_reactor::IoRegisterOutcome::Closed) => {
+            Ok(crate::tasks::io_reactor::IoRegisterOutcome::Closed) => {
                 drop(self.retire_wait(ctx.heap(), slot_id));
                 return Ok(0);
             }
-            Ok(crate::exec::io_reactor::IoRegisterOutcome::Parked) => {}
+            Ok(crate::tasks::io_reactor::IoRegisterOutcome::Parked) => {}
             Err(e) => {
                 drop(self.retire_wait(ctx.heap(), slot_id));
                 return Err(BuiltinError::Internal(format!("io_reactor wait failed: {e}")));

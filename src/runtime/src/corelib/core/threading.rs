@@ -166,7 +166,7 @@ pub(crate) fn thread_spawn_with_name(
     Ok(id as i64)
 }
 
-pub(super) use crate::exec::task_sched::blocking_pool::SpawnedEnvRoot;
+pub(super) use crate::tasks::task_sched::blocking_pool::SpawnedEnvRoot;
 
 /// The blocking thread builtins (builtin ABI v2): their waits run with the context
 /// parked, so a collection another thread starts meanwhile does not wait for them.
@@ -423,7 +423,7 @@ pub(crate) mod typed {
         }
         #[cfg(feature = "interp")]
         {
-            crate::exec::async_cont::push_yield_sentinel(ctx)
+            crate::tasks::async_cont::push_yield_sentinel(ctx)
                 .map_err(|e| BuiltinError::Internal(e.to_string()))
         }
         #[cfg(not(feature = "interp"))]

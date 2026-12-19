@@ -1,7 +1,7 @@
 //! Quantum execution, continuation parking/resumption, root/sync driving loops,
 //! and detached task shutdown for `TaskRuntime`.
 
-use crate::exec::async_cont::{
+use crate::tasks::async_cont::{
     peel_park_sentinel, resume_continuation_with_input, ContinuationStep, StepInput,
 };
 use crate::exec::exception::{make_stdlib_exception, populate_stack_trace, read_stack_trace};

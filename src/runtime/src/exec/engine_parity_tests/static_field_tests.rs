@@ -696,7 +696,7 @@ fn vcall_ic_forward_to_suspending_builtin_preserves_caller_continuation_frame() 
     for expected in [10i64, 20i64, 30i64] {
         let out = invoke_baseline(&vm, m, &m.functions[2], &[recv, Value::I64(expected)]).unwrap();
         assert!(matches!(out, ExecOutcome::Suspended), "iter {expected}: got {out:?}");
-        let done = crate::exec::async_cont::block_on_continuation(&vm, m).unwrap();
+        let done = crate::tasks::async_cont::block_on_continuation(&vm, m).unwrap();
         assert!(
             matches!(done, ExecOutcome::Returned(Some(Value::I64(v))) if v == expected),
             "iter {expected}: expected {expected}, got {done:?}"

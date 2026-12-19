@@ -410,14 +410,14 @@ unsafe extern "C" fn capture_suspend(
         };
         let mta_slice = unsafe { opaque_mta(mta) };
         let (suspension, stamp) = match is_await_task {
-            1 => (crate::exec::async_cont::Suspension::AwaitTask, u32::MAX),
-            2 => (crate::exec::async_cont::Suspension::DirectCall, u32::MAX),
+            1 => (crate::tasks::async_cont::Suspension::AwaitTask, u32::MAX),
+            2 => (crate::tasks::async_cont::Suspension::DirectCall, u32::MAX),
             _ => {
                 let pc = ctx.exec().top_vm_frame_site().map_or(u32::MAX, |(_, pc)| pc);
-                (crate::exec::async_cont::Suspension::Call(arg_regs), pc)
+                (crate::tasks::async_cont::Suspension::Call(arg_regs), pc)
             }
         };
-        match crate::exec::async_cont::capture_frame(
+        match crate::tasks::async_cont::capture_frame(
             ctx,
             func,
             block as usize,

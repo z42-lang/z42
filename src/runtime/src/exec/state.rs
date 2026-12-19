@@ -12,8 +12,8 @@ pub(crate) struct ExecState {
     pub debugger: std::sync::OnceLock<Box<dyn super::engine::DebuggerBackend>>,
     pub engines: EngineRegistry,
     #[cfg(feature = "interp")]
-    pub task_runtime: std::sync::Arc<super::task_sched::TaskRuntime>,
-    pub io_reactor: std::sync::Arc<super::io_reactor::IoReactor>,
+    pub task_runtime: std::sync::Arc<crate::tasks::task_sched::TaskRuntime>,
+    pub io_reactor: std::sync::Arc<crate::tasks::io_reactor::IoReactor>,
     /// Lock-free gate so GC pauses with no pending tiered reclaims pay a single relaxed load.
     has_pending_plan_reclaim: AtomicBool,
     /// `(func_addr, ir_id)` pairs promoted to native code whose baseline bytecode `Program`
@@ -37,8 +37,8 @@ impl ExecState {
             #[cfg(feature = "debugger-hooks")]
             debugger: std::sync::OnceLock::new(),
             #[cfg(feature = "interp")]
-            task_runtime: std::sync::Arc::new(super::task_sched::TaskRuntime::new()),
-            io_reactor: std::sync::Arc::new(super::io_reactor::IoReactor::new()),
+            task_runtime: std::sync::Arc::new(crate::tasks::task_sched::TaskRuntime::new()),
+            io_reactor: std::sync::Arc::new(crate::tasks::io_reactor::IoReactor::new()),
             has_pending_plan_reclaim: AtomicBool::new(false),
             pending_plan_reclaim: parking_lot::Mutex::new(Vec::new()),
             reclaimed_plan_count: AtomicU64::new(0),

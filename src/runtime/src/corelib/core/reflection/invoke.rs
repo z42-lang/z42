@@ -355,7 +355,7 @@ fn invoke_function_mode(
         }
         #[cfg(feature = "interp")]
         {
-            outcome = crate::exec::async_cont::block_on_continuation(ctx, module)
+            outcome = crate::tasks::async_cont::block_on_continuation(ctx, module)
                 .map_err(BuiltinError::from_exception)?;
         }
     }

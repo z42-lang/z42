@@ -265,7 +265,7 @@ pub(crate) enum WaitKind {
     },
     /// `IoReactor` readiness suspension: returns `1` on ready, `0` on closed (`WAIT_READY`, `hint == 1`),
     /// `-1` on per-operation timeout (`WAIT_TIMEOUT`, `hint == 1`), throws on ambient cancel/timeout.
-    IoWait { _waker: Arc<dyn crate::exec::io_reactor::IoTaskWaker> },
+    IoWait { _waker: Arc<dyn crate::tasks::io_reactor::IoTaskWaker> },
 }
 
 /// Single-winner arbitration slot shared across primary completion, cancellation, and deadlines.
