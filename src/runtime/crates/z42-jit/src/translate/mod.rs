@@ -465,6 +465,15 @@ pub(crate) fn translate_function(
         vcall_sites,
         aux_sites,
     );
+    let (reg_defs, reg_uses) = compute_reg_counts(
+        func.max_reg as usize,
+        blocks,
+        insns,
+        exceptions,
+        call_sites,
+        vcall_sites,
+        aux_sites,
+    );
     let bool_mem_needed = compute_bool_mem_needed(
         reg_types,
         func.max_reg as usize,
@@ -744,13 +753,67 @@ pub(crate) fn translate_function(
             next_is_legacy_suspend: false,
         };
 
-        for (local_i, instr) in slice.iter().enumerate() {
+        let mut local_i = 0usize;
+        while local_i < slice.len() {
+            let instr = &slice[local_i];
             let next_instr = slice.get(local_i + 1);
             cx.local_i = local_i;
             cx.pending_br_cond = None;
             cx.next_is_legacy_suspend = is_legacy_suspend_follower(next_instr, aux_sites);
             if !instr_uses_int_cache(reg_types, instr) {
                 cx.cache.flush(cx.builder, cx.regs_base);
+            }
+            // Fuse adjacent `call_dst = Call(2-arg guarded index get)` + `cv_dst = Convert(call_dst, to_tag)`
+            // when `call_dst` is single-def, single-use `Unknown` and `to_tag` maps directly to a
+            // packed backing array mode (I32 / I64 / F32 / F64 / Char).
+            if entry_mode != EntryMode::AsyncResume {
+                if let (
+                    IrInsn::Call { dst: call_dst, site },
+                    Some(IrInsn::Convert {
+                        dst: cv_dst,
+                        src,
+                        to_tag,
+                    }),
+                ) = (*instr, next_instr.copied())
+                {
+                    const T_I32: u8 = 0x04;
+                    const T_I64: u8 = 0x05;
+                    const T_F32: u8 = 0x0A;
+                    const T_F64: u8 = 0x0B;
+                    const T_CHAR: u8 = 0x0C;
+                    let cs = call_sites[site as usize];
+                    let args_slice = unsafe { cs.args.as_slice() };
+                    let fusable = src == call_dst
+                        && matches!(to_tag, T_I32 | T_I64 | T_F32 | T_F64 | T_CHAR)
+                        && reg_types.get(call_dst as usize).copied() == Some(IrType::Unknown)
+                        && reg_defs.get(call_dst as usize).copied() == Some(1)
+                        && reg_uses.get(call_dst as usize).copied() == Some(1)
+                        && args_slice.len() == 2
+                        && cs.mta.len == 0
+                        && cs.direct_reader.entry.is_null()
+                        && cx
+                            .str_intrinsic_of_call(cs.str_intrinsic, cs.mta, args_slice)
+                            .is_none();
+                    if fusable {
+                        cx.emit_guarded_index_get_ic(
+                            call_dst,
+                            cs.func,
+                            cs.args,
+                            cs.method_id,
+                            cs.token_ptr,
+                            cs.linear_offset,
+                            Some((cv_dst, to_tag)),
+                        );
+                        if let Some(slot) = cx.block_int_consts.get_mut(call_dst as usize) {
+                            *slot = None;
+                        }
+                        if let Some(slot) = cx.block_int_consts.get_mut(cv_dst as usize) {
+                            *slot = None;
+                        }
+                        local_i += 2;
+                        continue;
+                    }
+                }
             }
             match instr {
                 // Type hints do not reserve frame slots. Copy has a void helper
@@ -860,6 +923,7 @@ pub(crate) fn translate_function(
                 cx.builder.ins().jump(after_blk, &[]);
                 cx.builder.switch_to_block(after_blk);
             }
+            local_i += 1;
         }
         if block_idx == 0 && entry_mode == EntryMode::Normal && can_hoist_b0 {
             cx.cache.flush(cx.builder, cx.regs_base);

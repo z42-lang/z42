@@ -696,10 +696,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         method_id: u32,
         token_ptr: *const c_void,
         linear_offset: u32,
+        fused_convert: Option<(u32, u8)>,
     ) {
-        let args_slice = unsafe { args.as_slice() };
-        let [recv, idx] = *args_slice else {
-            return self.emit_call_helper(
+        let emit_fallback = |this: &mut Self| {
+            this.emit_call_helper(
                 dst,
                 func,
                 args,
@@ -708,6 +708,17 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 token_ptr,
                 linear_offset,
             );
+            if let Some((cv_dst, to_tag)) = fused_convert {
+                let _ = this.tr_convert(&IrInsn::Convert {
+                    dst: cv_dst,
+                    src: dst,
+                    to_tag,
+                });
+            }
+        };
+        let args_slice = unsafe { args.as_slice() };
+        let [recv, idx] = *args_slice else {
+            return emit_fallback(self);
         };
         let recv_eligible = self
             .reg_types
@@ -719,22 +730,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .get(idx as usize)
             .copied()
             .is_none_or(|t| t == IrType::Unknown || t.is_integer());
+        let out_reg = fused_convert.map_or(dst, |(cv_dst, _)| cv_dst);
         if !FIELD_IC_SUPPORTED
             || recv > self.max_reg
             || idx > self.max_reg
             || dst > self.max_reg
+            || out_reg > self.max_reg
             || !recv_eligible
             || !idx_eligible
         {
-            return self.emit_call_helper(
-                dst,
-                func,
-                args,
-                AbiOpaqueSpan::EMPTY,
-                method_id,
-                token_ptr,
-                linear_offset,
-            );
+            return emit_fallback(self);
         }
 
         let ic_box = Box::new(crate::compiler::JitAppendIc::new(
@@ -878,141 +883,206 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .builder
             .ins()
             .iadd_imm_s(arr_hdr, self.layout.arr_data_offset as i64);
-        let dst_addr = reg_addr(self.builder, self.regs_base, dst);
 
-        // Type-directed mode dispatch: emit only the compatible backing mode(s) when
-        // `dst`'s static IR type is known, falling back to `slow` on any mismatch.
-        let dst_ty = self.reg_types.get(dst as usize).copied();
-        match dst_ty {
-            Some(IrType::I32) => {
-                let blk_i32 = self.builder.create_block();
-                let chk_i64 = self.builder.create_block();
-                let blk_i64 = self.builder.create_block();
-                self.builder.set_cold_block(chk_i64);
-                self.builder.set_cold_block(blk_i64);
-                let is_m32 = self
-                    .builder
-                    .ins()
-                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i32 as i64);
-                self.builder.ins().brif(is_m32, blk_i32, &[], chk_i64, &[]);
-                self.builder.switch_to_block(blk_i32);
-                self.emit_index_get_i32(size, data, idx_s64, dst_addr, done, slow);
-                self.builder.switch_to_block(chk_i64);
-                let is_m64 = self
-                    .builder
-                    .ins()
-                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i64 as i64);
-                self.builder.ins().brif(is_m64, blk_i64, &[], slow, &[]);
-                self.builder.switch_to_block(blk_i64);
-                self.emit_index_get_i64(size, data, idx_s64, dst_addr, done, slow);
+        // Type-directed mode dispatch: when fused with a primitive `Convert`, use `to_tag`
+        // directly; otherwise use `dst`'s static IR type, falling back to `slow` on mismatch.
+        if let Some((_, to_tag)) = fused_convert {
+            const T_I32: u8 = 0x04;
+            const T_I64: u8 = 0x05;
+            const T_F32: u8 = 0x0A;
+            const T_F64: u8 = 0x0B;
+            const T_CHAR: u8 = 0x0C;
+            match to_tag {
+                T_I32 => {
+                    let is_m32 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i32 as i64);
+                    self.continue_if(is_m32, slow);
+                    self.emit_index_get_i32(size, data, idx_s64, out_reg, done, slow);
+                }
+                T_I64 => {
+                    let blk_i64 = self.builder.create_block();
+                    let chk_i32 = self.builder.create_block();
+                    let blk_i32 = self.builder.create_block();
+                    self.builder.set_cold_block(chk_i32);
+                    self.builder.set_cold_block(blk_i32);
+                    let is_m64 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i64 as i64);
+                    self.builder.ins().brif(is_m64, blk_i64, &[], chk_i32, &[]);
+                    self.builder.switch_to_block(blk_i64);
+                    self.emit_index_get_i64(size, data, idx_s64, out_reg, done, slow);
+                    self.builder.switch_to_block(chk_i32);
+                    let is_m32 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i32 as i64);
+                    self.builder.ins().brif(is_m32, blk_i32, &[], slow, &[]);
+                    self.builder.switch_to_block(blk_i32);
+                    self.emit_index_get_i32(size, data, idx_s64, out_reg, done, slow);
+                }
+                T_F64 | T_F32 => {
+                    let is_mf64 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_f64 as i64);
+                    self.continue_if(is_mf64, slow);
+                    self.emit_index_get_f64(size, data, idx_s64, out_reg, done, slow);
+                }
+                T_CHAR => {
+                    let is_mchar = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_chars as i64);
+                    self.continue_if(is_mchar, slow);
+                    self.emit_index_get_char(size, data, idx_s64, out_reg, done, slow);
+                }
+                _ => {
+                    self.builder.ins().jump(slow, &[]);
+                }
             }
-            Some(t) if t.is_integer() => {
-                let blk_i64 = self.builder.create_block();
-                let chk_i32 = self.builder.create_block();
-                let blk_i32 = self.builder.create_block();
-                self.builder.set_cold_block(chk_i32);
-                self.builder.set_cold_block(blk_i32);
-                let is_m64 = self
-                    .builder
-                    .ins()
-                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i64 as i64);
-                self.builder.ins().brif(is_m64, blk_i64, &[], chk_i32, &[]);
-                self.builder.switch_to_block(blk_i64);
-                self.emit_index_get_i64(size, data, idx_s64, dst_addr, done, slow);
-                self.builder.switch_to_block(chk_i32);
-                let is_m32 = self
-                    .builder
-                    .ins()
-                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i32 as i64);
-                self.builder.ins().brif(is_m32, blk_i32, &[], slow, &[]);
-                self.builder.switch_to_block(blk_i32);
-                self.emit_index_get_i32(size, data, idx_s64, dst_addr, done, slow);
-            }
-            Some(IrType::F64) => {
-                let is_mf64 = self
-                    .builder
-                    .ins()
-                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_f64 as i64);
-                self.continue_if(is_mf64, slow);
-                self.emit_index_get_f64(size, data, idx_s64, dst_addr, done, slow);
-            }
-            Some(IrType::Char) => {
-                let is_mchar = self
-                    .builder
-                    .ins()
-                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_chars as i64);
-                self.continue_if(is_mchar, slow);
-                self.emit_index_get_char(size, data, idx_s64, dst_addr, done, slow);
-            }
-            Some(IrType::Ref | IrType::Str) => {
-                let is_mref = self
-                    .builder
-                    .ins()
-                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_ref as i64);
-                self.continue_if(is_mref, slow);
-                self.emit_index_get_ref(size, data, idx_s64, dst_addr, done, slow);
-            }
-            _ => {
-                // Dynamic mode dispatch: i32 -> i64 -> f64 -> chars -> ref -> slow.
-                let blk_i32 = self.builder.create_block();
-                let chk_i64 = self.builder.create_block();
-                let blk_i64 = self.builder.create_block();
-                let chk_f64 = self.builder.create_block();
-                let blk_f64 = self.builder.create_block();
-                let chk_char = self.builder.create_block();
-                let blk_char = self.builder.create_block();
-                let chk_ref = self.builder.create_block();
-                let blk_ref = self.builder.create_block();
+        } else {
+            let dst_ty = self.reg_types.get(dst as usize).copied();
+            match dst_ty {
+                Some(IrType::I32) => {
+                    let blk_i32 = self.builder.create_block();
+                    let chk_i64 = self.builder.create_block();
+                    let blk_i64 = self.builder.create_block();
+                    self.builder.set_cold_block(chk_i64);
+                    self.builder.set_cold_block(blk_i64);
+                    let is_m32 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i32 as i64);
+                    self.builder.ins().brif(is_m32, blk_i32, &[], chk_i64, &[]);
+                    self.builder.switch_to_block(blk_i32);
+                    self.emit_index_get_i32(size, data, idx_s64, out_reg, done, slow);
+                    self.builder.switch_to_block(chk_i64);
+                    let is_m64 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i64 as i64);
+                    self.builder.ins().brif(is_m64, blk_i64, &[], slow, &[]);
+                    self.builder.switch_to_block(blk_i64);
+                    self.emit_index_get_i64(size, data, idx_s64, out_reg, done, slow);
+                }
+                Some(t) if t.is_integer() => {
+                    let blk_i64 = self.builder.create_block();
+                    let chk_i32 = self.builder.create_block();
+                    let blk_i32 = self.builder.create_block();
+                    self.builder.set_cold_block(chk_i32);
+                    self.builder.set_cold_block(blk_i32);
+                    let is_m64 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i64 as i64);
+                    self.builder.ins().brif(is_m64, blk_i64, &[], chk_i32, &[]);
+                    self.builder.switch_to_block(blk_i64);
+                    self.emit_index_get_i64(size, data, idx_s64, out_reg, done, slow);
+                    self.builder.switch_to_block(chk_i32);
+                    let is_m32 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i32 as i64);
+                    self.builder.ins().brif(is_m32, blk_i32, &[], slow, &[]);
+                    self.builder.switch_to_block(blk_i32);
+                    self.emit_index_get_i32(size, data, idx_s64, out_reg, done, slow);
+                }
+                Some(IrType::F64) => {
+                    let is_mf64 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_f64 as i64);
+                    self.continue_if(is_mf64, slow);
+                    self.emit_index_get_f64(size, data, idx_s64, out_reg, done, slow);
+                }
+                Some(IrType::Char) => {
+                    let is_mchar = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_chars as i64);
+                    self.continue_if(is_mchar, slow);
+                    self.emit_index_get_char(size, data, idx_s64, out_reg, done, slow);
+                }
+                Some(IrType::Ref | IrType::Str) => {
+                    let is_mref = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_ref as i64);
+                    self.continue_if(is_mref, slow);
+                    self.emit_index_get_ref(size, data, idx_s64, out_reg, done, slow);
+                }
+                _ => {
+                    // Dynamic mode dispatch: i32 -> i64 -> f64 -> chars -> ref -> slow.
+                    let blk_i32 = self.builder.create_block();
+                    let chk_i64 = self.builder.create_block();
+                    let blk_i64 = self.builder.create_block();
+                    let chk_f64 = self.builder.create_block();
+                    let blk_f64 = self.builder.create_block();
+                    let chk_char = self.builder.create_block();
+                    let blk_char = self.builder.create_block();
+                    let chk_ref = self.builder.create_block();
+                    let blk_ref = self.builder.create_block();
 
-                let is_m32 = self
-                    .builder
-                    .ins()
-                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i32 as i64);
-                self.builder.ins().brif(is_m32, blk_i32, &[], chk_i64, &[]);
-                self.builder.switch_to_block(blk_i32);
-                self.emit_index_get_i32(size, data, idx_s64, dst_addr, done, slow);
+                    let is_m32 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i32 as i64);
+                    self.builder.ins().brif(is_m32, blk_i32, &[], chk_i64, &[]);
+                    self.builder.switch_to_block(blk_i32);
+                    self.emit_index_get_i32(size, data, idx_s64, out_reg, done, slow);
 
-                self.builder.switch_to_block(chk_i64);
-                let is_m64 = self
-                    .builder
-                    .ins()
-                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i64 as i64);
-                self.builder.ins().brif(is_m64, blk_i64, &[], chk_f64, &[]);
-                self.builder.switch_to_block(blk_i64);
-                self.emit_index_get_i64(size, data, idx_s64, dst_addr, done, slow);
+                    self.builder.switch_to_block(chk_i64);
+                    let is_m64 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_i64 as i64);
+                    self.builder.ins().brif(is_m64, blk_i64, &[], chk_f64, &[]);
+                    self.builder.switch_to_block(blk_i64);
+                    self.emit_index_get_i64(size, data, idx_s64, out_reg, done, slow);
 
-                self.builder.switch_to_block(chk_f64);
-                let is_mf64 = self
-                    .builder
-                    .ins()
-                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_f64 as i64);
-                self.builder.ins().brif(is_mf64, blk_f64, &[], chk_char, &[]);
-                self.builder.switch_to_block(blk_f64);
-                self.emit_index_get_f64(size, data, idx_s64, dst_addr, done, slow);
+                    self.builder.switch_to_block(chk_f64);
+                    let is_mf64 = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_f64 as i64);
+                    self.builder.ins().brif(is_mf64, blk_f64, &[], chk_char, &[]);
+                    self.builder.switch_to_block(blk_f64);
+                    self.emit_index_get_f64(size, data, idx_s64, out_reg, done, slow);
 
-                self.builder.switch_to_block(chk_char);
-                let is_mchar = self
-                    .builder
-                    .ins()
-                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_chars as i64);
-                self.builder.ins().brif(is_mchar, blk_char, &[], chk_ref, &[]);
-                self.builder.switch_to_block(blk_char);
-                self.emit_index_get_char(size, data, idx_s64, dst_addr, done, slow);
+                    self.builder.switch_to_block(chk_char);
+                    let is_mchar = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_chars as i64);
+                    self.builder.ins().brif(is_mchar, blk_char, &[], chk_ref, &[]);
+                    self.builder.switch_to_block(blk_char);
+                    self.emit_index_get_char(size, data, idx_s64, out_reg, done, slow);
 
-                self.builder.switch_to_block(chk_ref);
-                let is_mref = self
-                    .builder
-                    .ins()
-                    .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_ref as i64);
-                self.builder.ins().brif(is_mref, blk_ref, &[], slow, &[]);
-                self.builder.switch_to_block(blk_ref);
-                self.emit_index_get_ref(size, data, idx_s64, dst_addr, done, slow);
+                    self.builder.switch_to_block(chk_ref);
+                    let is_mref = self
+                        .builder
+                        .ins()
+                        .icmp_imm_u(IntCC::Equal, mode, self.layout.arr_mode_ref as i64);
+                    self.builder.ins().brif(is_mref, blk_ref, &[], slow, &[]);
+                    self.builder.switch_to_block(blk_ref);
+                    self.emit_index_get_ref(size, data, idx_s64, out_reg, done, slow);
+                }
             }
         }
 
         // Cold slow path: delegates to `jit_call_append` which publishes `ic_ptr` once warmed.
         self.builder.switch_to_block(slow);
         self.emit_call_append_helper(dst, func, args, method_id, token_ptr, linear_offset, ic_ptr);
+        if let Some((cv_dst, to_tag)) = fused_convert {
+            let _ = self.tr_convert(&IrInsn::Convert {
+                dst: cv_dst,
+                src: dst,
+                to_tag,
+            });
+        }
         self.builder.ins().jump(done, &[]);
 
         self.builder.switch_to_block(done);
@@ -1023,7 +1093,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         size: cranelift_codegen::ir::Value,
         data: cranelift_codegen::ir::Value,
         idx_s64: cranelift_codegen::ir::Value,
-        dst_addr: cranelift_codegen::ir::Value,
+        out_reg: u32,
         done: Block,
         slow: Block,
     ) {
@@ -1038,7 +1108,18 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let addr32 = self.builder.ins().iadd(data, off32);
         let raw32 = self.builder.ins().load(types::I32, flags, addr32, 0);
         let val32 = self.builder.ins().sextend(types::I64, raw32);
-        store_const_tag(self.builder, dst_addr, TAG_I64, val32);
+        if self.promoted.get(out_reg as usize).copied().unwrap_or(false)
+            && self
+                .reg_types
+                .get(out_reg as usize)
+                .copied()
+                .is_some_and(IrType::is_integer)
+        {
+            self.builder.def_var(Variable::from_u32(out_reg), val32);
+        } else {
+            let dst_addr = reg_addr(self.builder, self.regs_base, out_reg);
+            store_const_tag(self.builder, dst_addr, TAG_I64, val32);
+        }
         self.builder.ins().jump(done, &[]);
     }
 
@@ -1047,7 +1128,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         size: cranelift_codegen::ir::Value,
         data: cranelift_codegen::ir::Value,
         idx_s64: cranelift_codegen::ir::Value,
-        dst_addr: cranelift_codegen::ir::Value,
+        out_reg: u32,
         done: Block,
         slow: Block,
     ) {
@@ -1061,7 +1142,18 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let off64 = self.builder.ins().ishl_imm_u(idx_s64, 3);
         let addr64 = self.builder.ins().iadd(data, off64);
         let val64 = self.builder.ins().load(types::I64, flags, addr64, 0);
-        store_const_tag(self.builder, dst_addr, TAG_I64, val64);
+        if self.promoted.get(out_reg as usize).copied().unwrap_or(false)
+            && self
+                .reg_types
+                .get(out_reg as usize)
+                .copied()
+                .is_some_and(IrType::is_integer)
+        {
+            self.builder.def_var(Variable::from_u32(out_reg), val64);
+        } else {
+            let dst_addr = reg_addr(self.builder, self.regs_base, out_reg);
+            store_const_tag(self.builder, dst_addr, TAG_I64, val64);
+        }
         self.builder.ins().jump(done, &[]);
     }
 
@@ -1070,7 +1162,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         size: cranelift_codegen::ir::Value,
         data: cranelift_codegen::ir::Value,
         idx_s64: cranelift_codegen::ir::Value,
-        dst_addr: cranelift_codegen::ir::Value,
+        out_reg: u32,
         done: Block,
         slow: Block,
     ) {
@@ -1083,8 +1175,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         self.continue_if(okf, slow);
         let offf = self.builder.ins().ishl_imm_u(idx_s64, 3);
         let addrf = self.builder.ins().iadd(data, offf);
-        let valf = self.builder.ins().load(types::I64, flags, addrf, 0);
-        store_const_tag(self.builder, dst_addr, TAG_F64, valf);
+        if self.promoted.get(out_reg as usize).copied().unwrap_or(false)
+            && is_typed(self.reg_types, out_reg, IrType::F64)
+        {
+            let valf = self.builder.ins().load(types::F64, flags, addrf, 0);
+            self.builder.def_var(Variable::from_u32(out_reg), valf);
+        } else {
+            let valf = self.builder.ins().load(types::I64, flags, addrf, 0);
+            let dst_addr = reg_addr(self.builder, self.regs_base, out_reg);
+            store_const_tag(self.builder, dst_addr, TAG_F64, valf);
+        }
         self.builder.ins().jump(done, &[]);
     }
 
@@ -1093,7 +1193,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         size: cranelift_codegen::ir::Value,
         data: cranelift_codegen::ir::Value,
         idx_s64: cranelift_codegen::ir::Value,
-        dst_addr: cranelift_codegen::ir::Value,
+        out_reg: u32,
         done: Block,
         slow: Block,
     ) {
@@ -1107,6 +1207,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let offc = self.builder.ins().ishl_imm_u(idx_s64, 2);
         let addrc = self.builder.ins().iadd(data, offc);
         let valc = self.builder.ins().uload32(flags, addrc, 0);
+        let dst_addr = reg_addr(self.builder, self.regs_base, out_reg);
         store_const_tag(self.builder, dst_addr, TAG_CHAR, valc);
         self.builder.ins().jump(done, &[]);
     }
@@ -1116,7 +1217,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         size: cranelift_codegen::ir::Value,
         data: cranelift_codegen::ir::Value,
         idx_s64: cranelift_codegen::ir::Value,
-        dst_addr: cranelift_codegen::ir::Value,
+        out_reg: u32,
         done: Block,
         slow: Block,
     ) {
@@ -1150,6 +1251,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .builder
             .ins()
             .band_imm_s(raw_ref, !(self.layout.ref_word_kind_mask as i64));
+        let dst_addr = reg_addr(self.builder, self.regs_base, out_reg);
         self.builder
             .ins()
             .store(flags, elem_tag, dst_addr, self.layout.value_tag_offset);
