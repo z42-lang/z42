@@ -13,7 +13,8 @@ use crate::object::{
 };
 use crate::vm::VmContext;
 use crate::zpkg::ir::{
-    BasicBlock, CallInsn, ExecMode, FieldGetInsn, FieldSetInsn, Instruction, Terminator,
+    ArrayNewInsn, BasicBlock, CallInsn, ExecMode, FieldGetInsn, FieldSetInsn, Instruction,
+    Terminator,
 };
 use crate::zpkg::IrType;
 
@@ -425,4 +426,462 @@ fn guarded_append_jit_inline_ic_ignores_unresolved_type_id_before_publish() {
         panic!("expected object");
     };
     assert_eq!(obj.borrow().field_value(0), Value::I64(3));
+}
+
+#[test]
+fn guarded_append_pure_loop_preheader_hoist_growth_refresh_and_fallbacks() {
+    let make_push_grow = || {
+        let blocks = vec![
+            BasicBlock {
+                label: "entry".into(),
+                instructions: vec![
+                    field_get(2, 0, "used"),
+                    field_get(3, 0, "limit"),
+                    Instruction::Eq { dst: 4, a: 2, b: 3 },
+                ],
+                terminator: Terminator::BrCond {
+                    cond: 4,
+                    true_label: "grow".into(),
+                    false_label: "append".into(),
+                },
+            },
+            BasicBlock {
+                label: "grow".into(),
+                instructions: vec![
+                    Instruction::ConstI64 { dst: 10, val: 0 },
+                    Instruction::Eq {
+                        dst: 11,
+                        a: 3,
+                        b: 10,
+                    },
+                ],
+                terminator: Terminator::BrCond {
+                    cond: 11,
+                    true_label: "grow_init".into(),
+                    false_label: "grow_double".into(),
+                },
+            },
+            BasicBlock {
+                label: "grow_init".into(),
+                instructions: vec![Instruction::ConstI64 { dst: 12, val: 4 }],
+                terminator: Terminator::Br {
+                    label: "grow_alloc".into(),
+                },
+            },
+            BasicBlock {
+                label: "grow_double".into(),
+                instructions: vec![
+                    Instruction::ConstI64 { dst: 13, val: 2 },
+                    Instruction::Mul {
+                        dst: 12,
+                        a: 3,
+                        b: 13,
+                    },
+                ],
+                terminator: Terminator::Br {
+                    label: "grow_alloc".into(),
+                },
+            },
+            BasicBlock {
+                label: "grow_alloc".into(),
+                instructions: vec![
+                    Instruction::ArrayNew(Box::new(ArrayNewInsn {
+                        dst: 14,
+                        size: 12,
+                        elem_tag: TAG_I32,
+                        element_type: "int".to_string(),
+                        stack_alloc: false,
+                        type_param_kind: 0,
+                        type_param_index: -1,
+                    })),
+                    field_get(15, 0, "data"),
+                    Instruction::ConstI64 { dst: 16, val: 0 },
+                ],
+                terminator: Terminator::Br {
+                    label: "copy_head".into(),
+                },
+            },
+            BasicBlock {
+                label: "copy_head".into(),
+                instructions: vec![Instruction::Lt {
+                    dst: 17,
+                    a: 16,
+                    b: 2,
+                }],
+                terminator: Terminator::BrCond {
+                    cond: 17,
+                    true_label: "copy_body".into(),
+                    false_label: "copy_done".into(),
+                },
+            },
+            BasicBlock {
+                label: "copy_body".into(),
+                instructions: vec![
+                    Instruction::ArrayGet {
+                        dst: 18,
+                        arr: 15,
+                        idx: 16,
+                    },
+                    Instruction::ArraySet {
+                        arr: 14,
+                        idx: 16,
+                        val: 18,
+                    },
+                    Instruction::ConstI64 { dst: 6, val: 1 },
+                    Instruction::Add {
+                        dst: 16,
+                        a: 16,
+                        b: 6,
+                    },
+                ],
+                terminator: Terminator::Br {
+                    label: "copy_head".into(),
+                },
+            },
+            BasicBlock {
+                label: "copy_done".into(),
+                instructions: vec![
+                    field_set(0, "data", 14),
+                    field_set(0, "limit", 12),
+                    field_get(8, 0, "hits"),
+                    Instruction::ConstI64 { dst: 6, val: 1 },
+                    Instruction::Add {
+                        dst: 9,
+                        a: 8,
+                        b: 6,
+                    },
+                    field_set(0, "hits", 9),
+                ],
+                terminator: Terminator::Br {
+                    label: "append".into(),
+                },
+            },
+            BasicBlock {
+                label: "append".into(),
+                instructions: vec![
+                    field_get(5, 0, "data"),
+                    Instruction::ArraySet {
+                        arr: 5,
+                        idx: 2,
+                        val: 1,
+                    },
+                    Instruction::ConstI64 { dst: 6, val: 1 },
+                    Instruction::Add {
+                        dst: 7,
+                        a: 2,
+                        b: 6,
+                    },
+                    field_set(0, "used", 7),
+                ],
+                terminator: Terminator::Ret { reg: None },
+            },
+        ];
+        let block_index = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.label.as_ref().to_owned(), i))
+            .collect();
+        Function::new(crate::zpkg::ir::Function {
+            name: "Buf.PushGrow".to_string(),
+            param_count: 2,
+            ret_type: "void".to_string(),
+            exec_mode: ExecMode::Interp,
+            blocks,
+            is_static: false,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 0,
+            params_from: 0xFF,
+            max_reg: 18,
+            cold: None,
+            reg_types: Box::new([
+                IrType::Ref,
+                IrType::I32,
+                IrType::I32,
+                IrType::I32,
+                IrType::Bool,
+                IrType::Ref,
+                IrType::I32,
+                IrType::I32,
+                IrType::I32,
+                IrType::I32,
+                IrType::I32,
+                IrType::Bool,
+                IrType::I32,
+                IrType::I32,
+                IrType::Ref,
+                IrType::Ref,
+                IrType::I32,
+                IrType::Bool,
+                IrType::I32,
+            ]),
+            block_index,
+            branch_targets: Vec::new(),
+            frame_meta: None,
+        })
+    };
+
+    let make_loop_fn = |name: &str, mutate_in_loop: bool| {
+        let mut body_insns = vec![
+            Instruction::ConstI64 { dst: 4, val: 10 },
+            Instruction::Add {
+                dst: 5,
+                a: 2,
+                b: 4,
+            },
+            Instruction::Call(Box::new(CallInsn {
+                dst: 6,
+                func: "Buf.PushGrow".to_string(),
+                args: Box::new([0, 5]),
+                method_type_args: Box::default(),
+            })),
+        ];
+        if mutate_in_loop {
+            body_insns.push(field_set(0, "hits", 2));
+        }
+        body_insns.push(Instruction::ConstI64 { dst: 7, val: 1 });
+        body_insns.push(Instruction::Add {
+            dst: 2,
+            a: 2,
+            b: 7,
+        });
+
+        let blocks = vec![
+            BasicBlock {
+                label: "entry".into(),
+                instructions: vec![Instruction::ConstI64 { dst: 2, val: 0 }],
+                terminator: Terminator::Br {
+                    label: "head".into(),
+                },
+            },
+            BasicBlock {
+                label: "head".into(),
+                instructions: vec![Instruction::Lt {
+                    dst: 3,
+                    a: 2,
+                    b: 1,
+                }],
+                terminator: Terminator::BrCond {
+                    cond: 3,
+                    true_label: "body".into(),
+                    false_label: "exit".into(),
+                },
+            },
+            BasicBlock {
+                label: "body".into(),
+                instructions: body_insns,
+                terminator: Terminator::Br {
+                    label: "head".into(),
+                },
+            },
+            BasicBlock {
+                label: "exit".into(),
+                instructions: vec![],
+                terminator: Terminator::Ret { reg: None },
+            },
+        ];
+        let block_index = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.label.as_ref().to_owned(), i))
+            .collect();
+        Function::new(crate::zpkg::ir::Function {
+            name: name.to_string(),
+            param_count: 2,
+            ret_type: "void".to_string(),
+            exec_mode: ExecMode::Interp,
+            blocks,
+            is_static: true,
+            visibility: 0,
+            method_flags: 0,
+            min_arg: 0,
+            params_from: 0xFF,
+            max_reg: 7,
+            cold: None,
+            reg_types: Box::new([
+                IrType::Ref,
+                IrType::I32,
+                IrType::I32,
+                IrType::Bool,
+                IrType::I32,
+                IrType::I32,
+                IrType::Void,
+                IrType::I32,
+            ]),
+            block_index,
+            branch_targets: Vec::new(),
+            frame_meta: None,
+        })
+    };
+
+    let make_mod = || {
+        let functions = vec![
+            make_push_grow(),
+            make_loop_fn("LoopPush", false),
+            make_loop_fn("MutLoopPush", true),
+        ];
+        let func_index = functions
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.name.clone(), i))
+            .collect();
+        Module::new(
+            crate::zpkg::image::ModuleData {
+                name: "guarded_append_hoist_parity".to_string(),
+                string_pool: Vec::new(),
+                classes: Vec::new(),
+                func_index,
+            },
+            functions,
+            rustc_hash::FxHashMap::default(),
+        )
+    };
+
+    let inspect = |val: Value| -> (i64, i64, i64, Vec<i64>) {
+        let Value::Object(o) = val else {
+            panic!("expected object");
+        };
+        let b = o.borrow();
+        let used = match b.field_value(0) {
+            Value::I64(n) => n,
+            other => panic!("expected used, got {other:?}"),
+        };
+        let limit = match b.field_value(1) {
+            Value::I64(n) => n,
+            other => panic!("expected limit, got {other:?}"),
+        };
+        let hits = match b.field_value(2) {
+            Value::I64(n) => n,
+            other => panic!("expected hits, got {other:?}"),
+        };
+        let Value::Array(arr) = b.field_value(3) else {
+            panic!("expected data array");
+        };
+        let elems = (0..used as usize)
+            .map(|i| match arr.borrow().get(i) {
+                Some(Value::I64(n)) => n,
+                other => panic!("expected int elem, got {other:?}"),
+            })
+            .collect();
+        (used, limit, hits, elems)
+    };
+
+    let run = |use_jit: bool| {
+        let module = make_mod();
+        let vm = VmContext::new();
+        crate::metadata::resolve::resolve_module(&module, &vm.resolve_services());
+        if use_jit {
+            install(&vm, &module, default_config()).expect("install jit");
+            assert!(resolve_id(&vm, 0) && resolve_id(&vm, 1) && resolve_id(&vm, 2));
+        }
+        let invoke = |fn_idx: usize, args: &[Value]| {
+            if use_jit {
+                call_fn(&vm, &module, &module.functions[fn_idx], args)
+            } else {
+                invoke_baseline(&vm, &module, &module.functions[fn_idx], args)
+            }
+        };
+
+        let td1 = buf_type_desc();
+        let empty1 = ArrayObject::alloc_typed(vm.heap(), "int", vec![]);
+        let buf1 = vm.heap().alloc_object(
+            td1.clone(),
+            vec![Value::I64(0), Value::I64(0), Value::I64(0), empty1],
+            NativeData::None,
+        );
+        // Cold call: warms IC and grows 0->4->8->16->32 across 20 iterations.
+        assert!(matches!(
+            invoke(1, &[buf1, Value::I64(20)]).unwrap(),
+            ExecOutcome::Returned(None)
+        ));
+        let r1 = inspect(buf1);
+
+        // Warm call on fresh empty buffer of same TypeDesc: only the 4 growth iterations
+        // should take the slow path; all 16 non-growth appends must execute on the hoisted
+        // fast path via slow-path refresh.
+        let empty2 = ArrayObject::alloc_typed(vm.heap(), "int", vec![]);
+        let buf2 = vm.heap().alloc_object(
+            td1.clone(),
+            vec![Value::I64(0), Value::I64(0), Value::I64(0), empty2],
+            NativeData::None,
+        );
+        let hits_before_grow = z42_jit::test_hooks::call_helper_hits();
+        assert!(matches!(
+            invoke(1, &[buf2, Value::I64(20)]).unwrap(),
+            ExecOutcome::Returned(None)
+        ));
+        if use_jit {
+            let delta = z42_jit::test_hooks::call_helper_hits() - hits_before_grow;
+            assert_eq!(
+                delta, 4,
+                "warm hoisted loop should only hit jit_call_append on the 4 growth iterations (got {delta})"
+            );
+        }
+
+        // Pre-warmed buffer with remaining capacity (used=20, limit=32): 10 more appends
+        // must hit jit_call_append ZERO times thanks to preheader hoisting.
+        let hits_before_pre = z42_jit::test_hooks::call_helper_hits();
+        assert!(matches!(
+            invoke(1, &[buf2, Value::I64(10)]).unwrap(),
+            ExecOutcome::Returned(None)
+        ));
+        if use_jit {
+            assert_eq!(
+                z42_jit::test_hooks::call_helper_hits(),
+                hits_before_pre,
+                "preheader-hoisted in-capacity appends must execute with zero jit_call_append hits"
+            );
+        }
+        let r2 = inspect(buf2);
+
+        // Polymorphic receiver (different TypeDesc) cleanly falls back without corruption.
+        let td2 = buf_type_desc();
+        let empty3 = ArrayObject::alloc_typed(vm.heap(), "int", vec![]);
+        let buf3 = vm.heap().alloc_object(
+            td2,
+            vec![Value::I64(0), Value::I64(0), Value::I64(0), empty3],
+            NativeData::None,
+        );
+        assert!(matches!(
+            invoke(1, &[buf3, Value::I64(6)]).unwrap(),
+            ExecOutcome::Returned(None)
+        ));
+        let r3 = inspect(buf3);
+
+        // Negative `used` triggers fallback and throws identically.
+        let neg_arr = ArrayObject::alloc_typed(vm.heap(), "int", vec![Value::I64(0); 4]);
+        let buf_neg = vm.heap().alloc_object(
+            td1.clone(),
+            vec![Value::I64(-1), Value::I64(4), Value::I64(0), neg_arr],
+            NativeData::None,
+        );
+        let neg_threw = matches!(
+            invoke(1, &[buf_neg, Value::I64(1)]),
+            Err(_) | Ok(ExecOutcome::Thrown(_))
+        );
+
+        // Mutating loop (FieldSet inside loop) must remain sound and match interpreter.
+        let empty4 = ArrayObject::alloc_typed(vm.heap(), "int", vec![]);
+        let buf4 = vm.heap().alloc_object(
+            td1,
+            vec![Value::I64(0), Value::I64(0), Value::I64(0), empty4],
+            NativeData::None,
+        );
+        assert!(matches!(
+            invoke(2, &[buf4, Value::I64(9)]).unwrap(),
+            ExecOutcome::Returned(None)
+        ));
+        let r4 = inspect(buf4);
+
+        (r1, r2, r3, neg_threw, r4)
+    };
+
+    let interp = run(false);
+    let jit = run(true);
+    assert_eq!(interp, jit);
+    assert_eq!(interp.0 .0, 20);
+    assert_eq!(interp.0 .1, 32);
+    assert_eq!(interp.0 .2, 4);
+    assert_eq!(interp.1 .0, 30);
+    assert!(interp.3);
 }
