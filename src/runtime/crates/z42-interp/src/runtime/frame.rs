@@ -580,6 +580,149 @@ impl FrameGuard {
         }
         Ok(guard)
     }
+
+    /// Zero-FFI nested frame push for pure bytecode execution (`Program::execute`, where
+    /// debugger hooks are guaranteed inactive). Checks `sp >= stack_limit`, stamps
+    /// `caller_pc`, and pushes directly onto `AbiFrameStack` when `0 < len < cap`; falls
+    /// back to `enter_interp_frame` on bottom frames, capacity growth, or stack overflow.
+    #[inline(always)]
+    pub(crate) unsafe fn enter_nested(
+        services: &crate::runtime::ServiceBundle,
+        thread: ThreadHandle,
+        func: FuncHandle,
+        frame: &mut InterpFrame,
+        caller_pc: u32,
+    ) -> Result<Self, ()> {
+        let frame_stack = unsafe { services.frame_stack_ptr(thread) };
+        unsafe {
+            Self::enter_nested_raw(
+                services.frame.enter_interp_frame,
+                services.frame.pop_frame,
+                services.frame.debugger_leave,
+                frame_stack,
+                services.layout.vm_stack_limit_offset,
+                thread,
+                func,
+                frame,
+                caller_pc,
+            )
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(crate) unsafe fn enter_nested_raw(
+        enter_interp_frame: unsafe extern "C" fn(
+            ThreadHandle,
+            FuncHandle,
+            *const AbiRegBuffer,
+            u32,
+            *mut usize,
+        ) -> u8,
+        pop_frame: unsafe extern "C" fn(ThreadHandle),
+        debugger_leave: unsafe extern "C" fn(ThreadHandle, usize),
+        frame_stack: *mut z42_rs::engine::services::AbiFrameStack,
+        limit_off: i32,
+        thread: ThreadHandle,
+        func: FuncHandle,
+        frame: &mut InterpFrame,
+        caller_pc: u32,
+    ) -> Result<Self, ()> {
+        if !frame_stack.is_null() && limit_off >= 0 {
+            let probe = 0u8;
+            let sp = core::hint::black_box(&probe) as *const u8 as usize;
+            let limit =
+                unsafe { *thread.cast::<u8>().offset(limit_off as isize).cast::<usize>() };
+            let h = unsafe { &mut *frame_stack };
+            let len = h.len;
+            if sp >= limit && len > 0 && len < h.cap {
+                frame.sync_native_regs();
+                let regs_buf_ptr = (&frame.native.regs) as *const AbiRegBuffer;
+                if caller_pc != u32::MAX {
+                    unsafe { (*h.ptr.add(len - 1)).pc = caller_pc };
+                }
+                let tagged_regs = regs_buf_ptr
+                    .cast::<c_void>()
+                    .map_addr(|a| a | z42_rs::engine::services::ABI_FRAME_REGS_TAG);
+                unsafe {
+                    h.ptr.add(len).write(z42_rs::engine::services::AbiVmFrame {
+                        func,
+                        regs: tagged_regs,
+                        pc: u32::MAX,
+                        arena_seq: h.arena_seq,
+                        stack_obj_base: h.stack_obj_base,
+                        stack_arr_base: h.stack_arr_base,
+                        struct_base: h.struct_base,
+                        transient_base: h.transient_base,
+                    });
+                }
+                let new_len = len + 1;
+                h.len = new_len;
+                h.depth
+                    .store(new_len, core::sync::atomic::Ordering::Relaxed);
+                return Ok(Self {
+                    pop_frame,
+                    debugger_leave,
+                    frame_stack,
+                    thread,
+                    dbg_depth: 0,
+                    dbg_active: false,
+                });
+            }
+        }
+        unsafe {
+            Self::enter_nested_cold(
+                enter_interp_frame,
+                pop_frame,
+                debugger_leave,
+                frame_stack,
+                thread,
+                func,
+                frame,
+                caller_pc,
+            )
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn enter_nested_cold(
+        enter_interp_frame: unsafe extern "C" fn(
+            ThreadHandle,
+            FuncHandle,
+            *const AbiRegBuffer,
+            u32,
+            *mut usize,
+        ) -> u8,
+        pop_frame: unsafe extern "C" fn(ThreadHandle),
+        debugger_leave: unsafe extern "C" fn(ThreadHandle, usize),
+        frame_stack: *mut z42_rs::engine::services::AbiFrameStack,
+        thread: ThreadHandle,
+        func: FuncHandle,
+        frame: &mut InterpFrame,
+        caller_pc: u32,
+    ) -> Result<Self, ()> {
+        frame.sync_native_regs();
+        let regs_buf_ptr = (&frame.native.regs) as *const AbiRegBuffer;
+        let mut dbg_depth: usize = 0;
+        let rc = unsafe { enter_interp_frame(thread, func, regs_buf_ptr, caller_pc, &mut dbg_depth) };
+        if rc == 3 {
+            return Err(());
+        }
+        let guard = Self {
+            pop_frame,
+            debugger_leave,
+            frame_stack,
+            thread,
+            dbg_depth,
+            dbg_active: rc == 1,
+        };
+        if rc == 2 {
+            return Err(());
+        }
+        Ok(guard)
+    }
 }
 
 impl Drop for FrameGuard {

@@ -578,7 +578,14 @@ unsafe fn try_call_fast_array_arg(
     false
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+core::arch::global_asm!(".section .text.z42_try_call_fast,\"ax\",@progbits\n.p2align 6\n");
+
 #[inline(never)]
+#[cfg_attr(
+    all(target_os = "linux", target_arch = "x86_64"),
+    link_section = ".text.z42_try_call_fast"
+)]
 pub(super) unsafe fn try_call_fast(
     layout: &z42_rs::engine::layout::VmLayout,
     cf: &CallFastSlot,
