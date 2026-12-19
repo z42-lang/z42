@@ -158,3 +158,38 @@ fn current_arc_follows_publication_and_outlives_the_table() {
     assert_eq!(held.base_name, None);
     assert_eq!(current.base_name.as_deref(), Some("Pkg.Base"));
 }
+
+#[test]
+fn by_name_lookup_prefers_entry_follows_fixup_and_resets_lazy_names() {
+    let entry_id = fresh_id();
+    let entry_a = desc("App.A", entry_id);
+    let table = TypeTable::new(Some(&entry_module(&[Arc::clone(&entry_a)])));
+
+    assert_eq!(table.id_of("App.A"), Some(entry_id));
+    assert!(Arc::ptr_eq(&table.get_by_name("App.A").unwrap(), &entry_a));
+
+    // Entry fixup repoints the same TypeId; get_by_name returns the latest version.
+    let mut fixed = (*entry_a).clone();
+    fixed.base_name = Some("Std.Object".into());
+    let fixed = Arc::new(fixed);
+    assert!(table.publish(&fixed));
+    assert!(Arc::ptr_eq(&table.get_by_name("App.A").unwrap(), &fixed));
+
+    // A lazy type with a colliding name never shadows the entry type.
+    let lazy_dup = desc("App.A", fresh_id());
+    assert!(table.publish(&lazy_dup));
+    assert_eq!(table.id_of("App.A"), Some(entry_id));
+
+    // A distinct lazy type is indexed by name and cleared by reset_lazy_names, while
+    // entry names and id slots remain intact.
+    let lazy_b = desc("Pkg.B", fresh_id());
+    assert!(table.publish(&lazy_b));
+    assert_eq!(table.id_of("Pkg.B"), Some(lazy_b.id));
+    assert!(Arc::ptr_eq(&table.get_by_name("Pkg.B").unwrap(), &lazy_b));
+
+    table.reset_lazy_names();
+    assert_eq!(table.id_of("Pkg.B"), None);
+    assert!(table.get_by_name("Pkg.B").is_none());
+    assert!(table.get(lazy_b.id).is_some(), "existing id slots stay valid");
+    assert_eq!(table.id_of("App.A"), Some(entry_id), "entry names survive reset");
+}

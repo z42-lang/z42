@@ -24,8 +24,9 @@
 //! Not registered: transient fallback descriptors (`make_fallback_type_desc`, built per
 //! allocation, `id == UNRESOLVED`), the corelib native-handle singletons (process
 //! statics with `UNRESOLVED` ids), and types of modules held only by a load context
-//! (`loader::contexts`). Name lookups still go through `Module.type_registry` and the
-//! loader's registry; this table carries ids only.
+//! (`loader::contexts`). Published types are also indexed by FQ name (`id_of` /
+//! `get_by_name`, preferring entry-module types lock-free before lazily published ones;
+//! `reset_lazy_names` clears the lazy name index on loader swap, mirroring `FuncTable`).
 //!
 //! **Target name keys** ([`TypeTable::name_key`]): a type test whose target names no
 //! registered type (an erased generic `Demo.GBox`, an arity-mangled `GBox$1`, an
@@ -62,6 +63,10 @@ pub struct TypeTable {
     own:   Mutex<Vec<Arc<TypeDesc>>>,
     /// Number of registered ids.
     count: AtomicUsize,
+    /// Entry-module FQ name → id (immutable after construction; lock-free reads).
+    entry_by_name: FxHashMap<Box<str>, TypeId>,
+    /// Lazily-published FQ name → id (first-wins; cleared by `reset_lazy_names`).
+    lazy_by_name: RwLock<FxHashMap<Box<str>, TypeId>>,
     /// Target names that named no registered type when first keyed → reserved id.
     names: RwLock<FxHashMap<Box<str>, u32>>,
 }
@@ -69,10 +74,12 @@ pub struct TypeTable {
 impl TypeTable {
     /// Build the table and register the entry module's type registry.
     pub(crate) fn new(entry: Option<&Module>) -> Self {
-        let t = Self::default();
+        let mut t = Self::default();
         if let Some(m) = entry {
             for td in m.type_registry.values() {
-                t.publish(td);
+                if t.publish_inner(td, true) {
+                    t.entry_by_name.entry(td.name.as_str().into()).or_insert(td.id);
+                }
             }
         }
         t
@@ -118,10 +125,35 @@ impl TypeTable {
         }
     }
 
+    /// Resolve an already-published type's `TypeId` by FQ name, preferring the
+    /// entry module (lock-free) before lazily-published packages.
+    pub(crate) fn id_of(&self, name: &str) -> Option<TypeId> {
+        if let Some(&id) = self.entry_by_name.get(name) {
+            return Some(id);
+        }
+        self.lazy_by_name.read().get(name).copied()
+    }
+
+    /// Resolve the latest published version of an already-registered type by FQ name
+    /// without triggering lazy loads or reading `LazyLoader`.
+    pub(crate) fn get_by_name(&self, name: &str) -> Option<Arc<TypeDesc>> {
+        self.id_of(name).and_then(|id| self.get_arc(id))
+    }
+
+    /// Clear the lazy-loader name index when a loader is replaced or uninstalled
+    /// (mirrors [`super::FuncTable::reset_lazy_names`]). Existing id slots stay valid.
+    pub(crate) fn reset_lazy_names(&self) {
+        self.lazy_by_name.write().clear();
+    }
+
     /// Register `td` under its id, or repoint the slot at this newer version of the
     /// same type. Returns `true` when the slot changed. No-op for `UNRESOLVED` ids and
     /// when the slot already points at `td`; refuses a different type under a taken id.
     pub fn publish(&self, td: &Arc<TypeDesc>) -> bool {
+        self.publish_inner(td, false)
+    }
+
+    fn publish_inner(&self, td: &Arc<TypeDesc>, is_entry: bool) -> bool {
         if !td.id.is_resolved() || td.id.is_import() {
             return false;
         }
@@ -152,6 +184,11 @@ impl TypeTable {
         }
         own.push(Arc::clone(td));
         slot.desc.store(new, Ordering::Release);
+        drop(own);
+        if !is_entry && !self.entry_by_name.contains_key(td.name.as_str()) {
+            let mut by_name = self.lazy_by_name.write();
+            by_name.entry(td.name.as_str().into()).or_insert(td.id);
+        }
         true
     }
 
