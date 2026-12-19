@@ -89,3 +89,33 @@ fn primitive_cell_hash_matches_snapshots_for_all_tail_widths() {
         assert_eq!(hash_primitive_cells(cells), hash_struct_payload(&bytes, &[]), "length {len}");
     }
 }
+
+#[test]
+fn string_leaf_memoizes_and_matches_full_fnv_across_bit31() {
+    use crate::object::Str;
+    let reference = |bytes: &[u8], strs: &[&str]| -> i64 {
+        let mut h = hash_bytes(FNV_OFFSET, bytes);
+        for s in strs {
+            let rh = hash_bytes(FNV_OFFSET, s.as_bytes());
+            h = (h ^ rh).wrapping_mul(FNV_PRIME);
+        }
+        (h & 0x7fff_ffff) as i64
+    };
+    // Exercise strings whose raw 32-bit FNV-1a has bit 31 = 0 and bit 31 = 1 in non-final and final positions.
+    let cases = ["", "a", "b", "hello, world", "z42::runtime::boxed_hash", "é😀中/path\\file"];
+    let mut saw_high_bit = false;
+    for a in cases {
+        saw_high_bit |= (hash_bytes(FNV_OFFSET, a.as_bytes()) & 0x8000_0000) != 0;
+        let sa = Str::new_leaked(a);
+        assert_eq!(sa.memoized_hash_code(), None);
+        for b in cases {
+            let sb = Str::new_leaked(b);
+            let got = hash_struct_payload(&[0x12, 0x34], &[Value::Str(sa), Value::Str(sb)]);
+            assert_eq!(got, reference(&[0x12, 0x34], &[a, b]), "pair ({a:?}, {b:?})");
+        }
+        if !a.is_empty() {
+            assert!(sa.memoized_hash_code().is_some(), "struct hash must populate Str memo for {a:?}");
+        }
+    }
+    assert!(saw_high_bit, "test corpus must cover a string with bit 31 set in raw FNV-1a");
+}

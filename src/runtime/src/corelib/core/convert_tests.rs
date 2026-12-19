@@ -194,7 +194,7 @@ fn fastpath_type(name: &str) -> std::sync::Arc<crate::object::TypeDesc> {
 
 fn boxed_prim(ctx: &VmContext, name: &str, raw: i64) -> Value {
     let Value::Object(obj) = ctx.heap().alloc_boxed_prim(
-        fastpath_type(name), raw.to_le_bytes().to_vec().into_boxed_slice(),
+        fastpath_type(name), &raw.to_le_bytes(),
     ) else { panic!("expected allocated box") };
     Value::BoxedStruct(obj)
 }

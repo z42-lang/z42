@@ -99,14 +99,13 @@ fn split_keeps_empty_pieces_and_matches_left_to_right() {
 fn join_interleaves_and_rejects_non_strings() {
     let ctx = VmContext::new();
     let arr = |xs: &[&str]| ctx.heap().alloc_array_typed(
-        "string", xs.iter().map(|s| Value::Str((*s).into())).collect());
-    let join = |sep: &str, a: Value| str_join(sep, &a);
-    let _s = |v: Value| match v { Value::Str(s) => s.to_string(), o => panic!("{:?}", o) };
+        "string", xs.iter().map(|s| Value::Str(ctx.heap().alloc_str(s))).collect());
+    let join = |sep: &str, a: Value| str_join(&ctx, &ctx.heap().alloc_str(sep), &a).map(|s| s.to_string());
     assert_eq!(join(";", arr(&["a", "b", "c"])).unwrap(), "a;b;c");
     assert_eq!(join(", ", arr(&["x", "", "y"])).unwrap(), "x, , y");
     assert_eq!(join("-", arr(&["solo"])).unwrap(), "solo");
     assert_eq!(join("-", arr(&[])).unwrap(), "");
-    let bad = ctx.heap().alloc_array_typed("string", vec![Value::Str("a".into()), Value::Null]);
+    let bad = ctx.heap().alloc_array_typed("string", vec![Value::Str(ctx.heap().alloc_str("a")), Value::Null]);
     assert!(join(",", bad).is_err());
 }
 
@@ -154,26 +153,26 @@ fn null_split_receiver_names_the_method() {
 }
 
 // ── P1-8 批次 10 性能形态钉(CI bench 抓过两笔回归,此处钉实现形态不被改回) ──
-// 回归 1(join/concat_parts):两趟 iter_boxed 对 REF 数组每元素多一次
-// acquire+decode(bench ~+25%)。形态契约 = 容量估算不逐元素解码——用「容量来自
-// len() 而非 iter_boxed 一趟」的间接钉:大数组 join 的耗时应与元素数线性、且与
-// 等长 Vec 拷贝同量级。这里用行为侧等价用例保证正确性(性能由 CI bench A/B 盯)。
 #[test]
 fn join_and_concat_parts_match_on_large_arrays() {
     let ctx = VmContext::new();
     let arr = |xs: &[&str]| ctx.heap().alloc_array_typed(
-        "string", xs.iter().map(|s| Value::Str((*s).into())).collect());
+        "string", xs.iter().map(|s| Value::Str(ctx.heap().alloc_str(s))).collect());
     let words: Vec<&str> = (0..20_000).map(|i| match i % 3 { 0 => "aa", 1 => "bbb", _ => "c" }).collect();
-    let joined = str_join(",", &arr(&words)).unwrap();
+    let sep = ctx.heap().alloc_str(",");
+    let joined = str_join(&ctx, &sep, &arr(&words)).unwrap();
     let expect = words.join(",");
-    assert_eq!(joined, expect);
-    let back = str_split(&ctx, &joined.into(), ",").unwrap();
+    assert_eq!(joined.as_str(), expect);
+    let back = str_split(&ctx, &joined, ",").unwrap();
     assert_eq!(strings_of(back), words);
     // ConcatParts 取前缀 = 无分隔符直拼(它与 Join 的分工:前者是 StringBuilder
     // ToString 的地板,不插分隔符)。
     let parts_val = arr(&words);
-    let head = str_concat_parts(&ctx, &parts_val, 100).unwrap();
-    assert_eq!(head, words[..100].concat());
+    let head32 = str_concat_parts(&ctx, &parts_val, 32).unwrap();
+    assert_eq!(head32.as_str(), words[..32].concat());
+    assert!(head32.is_known_ascii());
+    let head100 = str_concat_parts(&ctx, &parts_val, 100).unwrap();
+    assert_eq!(head100.as_str(), words[..100].concat());
 }
 
 // 回归 2(split):经 Vec<String> 返回会每片双分配(bench ~+29%)。形态钉:
@@ -181,7 +180,7 @@ fn join_and_concat_parts_match_on_large_arrays() {
 #[test]
 fn split_returns_a_ref_backed_string_array() {
     let ctx = VmContext::new();
-    let out = str_split(&ctx, &"a,b,c".into(), ",").unwrap();
+    let out = str_split(&ctx, &ctx.heap().alloc_str("a,b,c"), ",").unwrap();
     match out {
         Value::Array(a) => {
             assert_eq!(a.borrow().mode(), crate::object::ArrayMode::Ref,
@@ -195,7 +194,8 @@ fn split_returns_a_ref_backed_string_array() {
 // substring 越界的异常类型(批次 10 收敛为 ArgumentOutOfRange)与文案钉。
 #[test]
 fn substring_out_of_range_is_argument_out_of_range() {
-    let e = str_substring(&"hello".into(), 3, 5).unwrap_err();
+    let ctx = VmContext::new();
+    let e = str_substring(&ctx, &ctx.heap().alloc_str("hello"), 3, 5).unwrap_err();
     assert!(matches!(e, crate::exec::builtin_abi::BuiltinError::ArgumentOutOfRange(ref m)
         if m.contains("range [3, 8) out of bounds (length 5)")), "{e:?}");
 }
@@ -221,4 +221,76 @@ fn str_hash_code_is_stable_and_memoized() {
         hash = hash.wrapping_mul(16_777_619);
     }
     assert_eq!(h1, (hash & 0x7fff_ffff) as i64);
+}
+
+#[test]
+fn replace_char_and_identity_slices_preserve_block_and_utf8_widths() {
+    let ctx = VmContext::new();
+    let ascii = ctx.heap().alloc_str("src/runtime/core/string.rs");
+    assert!(ascii.is_known_ascii());
+
+    // Zero-hit / same-char replace_char and full-range substring return the exact same GC block.
+    let miss_ascii = str_replace_char(&ctx, &ascii, '\\', '/').unwrap();
+    assert_eq!(miss_ascii.as_ptr(), ascii.as_ptr(), "0-hit ASCII replace must be zero-alloc");
+    let miss_non_ascii = str_replace_char(&ctx, &ascii, '中', '/').unwrap();
+    assert_eq!(miss_non_ascii.as_ptr(), ascii.as_ptr(), "non-ASCII target on ASCII string must skip scan");
+    let same = str_replace_char(&ctx, &ascii, '/', '/').unwrap();
+    assert_eq!(same.as_ptr(), ascii.as_ptr(), "old == new must be zero-alloc");
+    let full_sub = str_substring(&ctx, &ascii, 0, ascii.len() as i64).unwrap();
+    assert_eq!(full_sub.as_ptr(), ascii.as_ptr(), "full-range substring must be zero-alloc");
+    let part_sub = str_substring(&ctx, &ascii, 4, 7).unwrap();
+    assert_eq!(part_sub.as_str(), "runtime");
+    assert!(part_sub.is_known_ascii(), "ASCII slice must inherit is_known_ascii without rescan");
+
+    // 1-element ConcatParts / Join return the single element block directly.
+    let single = ctx.heap().alloc_array_typed("string", vec![Value::Str(ascii)]);
+    assert_eq!(str_concat_parts(&ctx, &single, 1).unwrap().as_ptr(), ascii.as_ptr());
+    assert_eq!(str_join(&ctx, &ctx.heap().alloc_str(","), &single).unwrap().as_ptr(), ascii.as_ptr());
+
+    // Hit paths: ASCII -> ASCII (1B -> 1B), ASCII -> UTF-8 (1B -> 3B), UTF-8 -> ASCII (2B -> 1B), UTF-8 -> 4B.
+    let win = ctx.heap().alloc_str("a\\b\\c\\");
+    let posix = str_replace_char(&ctx, &win, '\\', '/').unwrap();
+    assert_eq!(posix.as_str(), "a/b/c/");
+    assert!(posix.is_known_ascii());
+
+    let expanded = str_replace_char(&ctx, &win, '\\', '中').unwrap();
+    assert_eq!(expanded.as_str(), "a中b中c中");
+    assert!(!expanded.is_known_ascii());
+
+    let shrunk = str_replace_char(&ctx, &ctx.heap().alloc_str("héllé"), 'é', 'e').unwrap();
+    assert_eq!(shrunk.as_str(), "helle");
+    assert!(shrunk.is_known_ascii(), "replacing all non-ASCII chars with ASCII re-detects ASCII");
+
+    let emoji = str_replace_char(&ctx, &ctx.heap().alloc_str("中-中"), '中', '😀').unwrap();
+    assert_eq!(emoji.as_str(), "😀-😀");
+}
+
+#[test]
+fn index_of_fast_paths_agree_between_ascii_and_utf8() {
+    let ctx = VmContext::new();
+    for sample in ["", "abcdefabc", "é😀abc中abc😀"] {
+        let s = ctx.heap().alloc_str(sample);
+        for c in ['a', 'c', 'z', 'é', '😀', '中'] {
+            let chars: Vec<char> = sample.chars().collect();
+            let exp_first = chars.iter().position(|&x| x == c).map_or(-1, |i| i as i64);
+            let exp_last = chars.iter().rposition(|&x| x == c).map_or(-1, |i| i as i64);
+            assert_eq!(typed::index_of_char(&s, c), exp_first, "index_of_char({sample:?}, {c:?})");
+            assert_eq!(typed::last_index_of_char(&s, c), exp_last, "last_index_of_char({sample:?}, {c:?})");
+        }
+        for needle in ["", "abc", "bc", "z", "é😀", "中a", "😀"] {
+            let n = ctx.heap().alloc_str(needle);
+            let exp_first = if needle.is_empty() {
+                0
+            } else {
+                sample.find(needle).map_or(-1, |b| sample[..b].chars().count() as i64)
+            };
+            let exp_last = if needle.is_empty() {
+                sample.chars().count() as i64
+            } else {
+                sample.rfind(needle).map_or(-1, |b| sample[..b].chars().count() as i64)
+            };
+            assert_eq!(typed::index_of(&s, &n), exp_first, "index_of({sample:?}, {needle:?})");
+            assert_eq!(typed::last_index_of(&s, &n), exp_last, "last_index_of({sample:?}, {needle:?})");
+        }
+    }
 }

@@ -43,23 +43,41 @@ impl IntoRet for char {
     fn into_ret(self, _: &VmContext) -> CallResult { Ok(Some(Value::Char(self))) }
 }
 
+impl IntoRet for crate::object::Str {
+    const KIND: RetKind = RetKind::Str;
+    #[inline(always)]
+    fn into_ret(self, _: &VmContext) -> CallResult { Ok(Some(Value::Str(self))) }
+}
+
+impl IntoRet for Option<crate::object::Str> {
+    const KIND: RetKind = RetKind::OptStr;
+    #[inline(always)]
+    fn into_ret(self, _: &VmContext) -> CallResult {
+        Ok(Some(self.map_or(Value::Null, Value::Str)))
+    }
+}
+
 impl IntoRet for String {
     const KIND: RetKind = RetKind::Str;
     #[inline]
-    fn into_ret(self, _: &VmContext) -> CallResult { Ok(Some(Value::Str(self.into()))) }
+    fn into_ret(self, ctx: &VmContext) -> CallResult {
+        Ok(Some(Value::Str(ctx.heap().alloc_str(&self))))
+    }
 }
 
 impl IntoRet for &str {
     const KIND: RetKind = RetKind::Str;
     #[inline]
-    fn into_ret(self, _: &VmContext) -> CallResult { Ok(Some(Value::Str(self.into()))) }
+    fn into_ret(self, ctx: &VmContext) -> CallResult {
+        Ok(Some(Value::Str(ctx.heap().alloc_str(self))))
+    }
 }
 
 impl IntoRet for Option<String> {
     const KIND: RetKind = RetKind::OptStr;
     #[inline]
-    fn into_ret(self, _: &VmContext) -> CallResult {
-        Ok(Some(self.map_or(Value::Null, |s| Value::Str(s.into()))))
+    fn into_ret(self, ctx: &VmContext) -> CallResult {
+        Ok(Some(self.map_or(Value::Null, |s| Value::Str(ctx.heap().alloc_str(&s)))))
     }
 }
 
@@ -80,8 +98,9 @@ impl IntoRet for Vec<u8> {
 impl IntoRet for Vec<String> {
     const KIND: RetKind = RetKind::StrArray;
     fn into_ret(self, ctx: &VmContext) -> CallResult {
-        let elems: Vec<Value> = self.into_iter().map(|s| Value::Str(s.into())).collect();
-        Ok(Some(ctx.heap().alloc_array(elems)))
+        let heap = ctx.heap();
+        let elems: Vec<Value> = self.into_iter().map(|s| Value::Str(heap.alloc_str(&s))).collect();
+        Ok(Some(heap.alloc_array(elems)))
     }
 }
 
