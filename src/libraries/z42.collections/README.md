@@ -1,16 +1,16 @@
-# z42.collections — 集合库
+# z42.collections — 集合与对象池库
 
 ## 职责
 
-z42 **次级集合类型**（FIFO / LIFO / 有序 / 专用场景容器）。
+z42 **次级集合、无锁/分段锁并发容器与泛型数组对象池**（FIFO / LIFO / 有序 / 并发容器 / 数组池）。
 
 > 最基础的三件套 `List<T>` / `Dictionary<K,V>` / `HashSet<T>` 已上提到
 > [`z42.core/src/Collections/`](../z42.core/src/Collections)，与核心类型共享隐式 prelude 包；本包专注
-> 于"需要显式 `using Std.Collections;` 触发加载"的进阶容器。
+> 于需要显式 `using Std.Collections;` 或 `using Std.Collections.Concurrent;` 触发加载的进阶容器与缓冲池。
 
 ## 功能索引
 
-公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/collections.md)（由源码 doc 注释生成）；命名空间为 `Std.Collections`（需显式 `using Std.Collections;`）。
+公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/collections.md)（由源码 doc 注释生成）。
 
 | 功能 | 入口 / 文件 |
 |---|---|
@@ -18,30 +18,35 @@ z42 **次级集合类型**（FIFO / LIFO / 有序 / 专用场景容器）。
 | 双向链表 | `Std.Collections.LinkedList<T>` / `LinkedListNode<T>`（`src/LinkedList.z42`） |
 | 固定范围位集合 | `Std.Collections.BitSet`（`src/BitSet.z42`） |
 | 有序集合 / 优先队列 | `Std.Collections.SortedSet<T>`（`src/SortedSet.z42`）、`PriorityQueue<T>`（`src/PriorityQueue.z42`） |
+| 泛型数组池与零分配租约 | `Std.Collections.ArrayPools` / `ArrayPool<T>` / `ArrayLease<T>`（`src/ArrayPool.z42`） |
+| 并发哈希字典 | `Std.Collections.Concurrent.ConcurrentDictionary<TKey, TValue>`（`src/Concurrent/ConcurrentDictionary.z42`） |
+| 无锁并发队列 | `Std.Collections.Concurrent.ConcurrentQueue<T>`（`src/Concurrent/ConcurrentQueue.z42`） |
+| 工作窃取并发袋 | `Std.Collections.Concurrent.ConcurrentBag<T>`（`src/Concurrent/ConcurrentBag.z42`） |
 
 ## 核心文件
 
 | 文件 | 类型 | 说明 |
 |------|------|------|
-| `Queue.z42` | `Queue<T>` | 队列（FIFO） |
-| `Stack.z42` | `Stack<T>` | 栈（LIFO） |
+| `Queue.z42` | `Queue<T>` | 单线程环形队列（FIFO） |
+| `Stack.z42` | `Stack<T>` | 单线程动态数组栈（LIFO） |
 | `LinkedList.z42` | `LinkedList<T>` / `LinkedListNode<T>` | 双向链表（O(1) 端点 / O(n) Find） |
 | `BitSet.z42` | `BitSet` | 按位索引，按 64 位字原地计算并集、交集与差集 |
 | `SortedSet.z42` | `SortedSet<T> where T: IComparable` | 有序集合，CompareTo == 0 判定成员等价 |
 | `PriorityQueue.z42` | `PriorityQueue<T> where T: IComparable` | 最小堆优先队列（O(log n) Enqueue/Dequeue / O(1) Peek） |
+| `ArrayPool.z42` | `ArrayPools` / `ArrayPool<T>` / `ArrayLease<T>` | 按类型隔离共享池门面、2 的幂分桶（无锁快槽 + 细粒度桶锁）数组池与栈上零堆分配 `using` 租约 |
+| `Concurrent/ConcurrentDictionary.z42` | `ConcurrentDictionary<TKey, TValue>` | 无锁并发读取 + 分段锁写入与锁外工厂求值的线程安全字典 |
+| `Concurrent/ConcurrentQueue.z42` | `ConcurrentQueue<T>` | 链式无锁定长段（`FetchAdd` 入队 + CAS 出队）MPMC FIFO 队列 |
+| `Concurrent/ConcurrentBag.z42` | `ConcurrentBag<T>` | `ThreadLocal` 本地 LIFO + 跨线程 FIFO 工作窃取无序集合 |
 
 ## Namespace
 
-所有类型位于 `Std.Collections` namespace；用户代码需要 `using Std.Collections;`
-才能无限定访问。
-
-> 注意：`List<T>` / `Dictionary<K,V>` 虽然物理位于 `z42.core` 包，但 namespace
-> 仍是 `Std.Collections`（包位置与 namespace 解耦）。
+单线程容器与 `ArrayPool<T>` 位于 `Std.Collections`；并发容器位于 `Std.Collections.Concurrent`。
 
 ## 如何测试验证
 
 ```bash
-xtask test stdlib z42.collections    # 本库全部 [Test]
+xtask test stdlib z42.collections     # 本库全部 [Test]
+xtask bench stdlib z42.collections    # 本库全部 [Benchmark]
 ```
 
 ## 关联文档
@@ -50,7 +55,5 @@ xtask test stdlib z42.collections    # 本库全部 [Test]
 - 设计 / 机制（实现内幕）：[标准库三层架构](../../../docs/internals/src/stdlib/architecture.md) · [包划分与 interop 归属](../../../docs/internals/src/stdlib/organization.md)
 
 ## 依赖关系
-仅依赖 `z42.core`。
 
-## 待办
-- `SortedDictionary<K,V>`（有序映射，红黑树）
+仅依赖 `z42.core`。

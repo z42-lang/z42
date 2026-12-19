@@ -1,0 +1,304 @@
+namespace Std.Collections.Concurrent;
+
+using Std.Threading;
+
+internal sealed class _QueueSlot<T> : IBoxedStorage<T> {
+    internal readonly AtomicInt State;
+    internal T Item;
+
+    internal _QueueSlot() {
+        this.State = new AtomicInt(0);
+        this.Item = default(T);
+    }
+}
+
+internal sealed class _QueueSegment<T> : IBoxedStorage<T> {
+    internal static readonly int Capacity = 256;
+
+    internal readonly _QueueSlot<T>[] Slots;
+    internal readonly AtomicLong Head;
+    internal readonly AtomicLong Tail;
+    internal readonly AtomicReference<object> Next;
+
+    internal _QueueSegment() {
+        var slots = new _QueueSlot<T>[256];
+        for (int i = 0; i < 256; i = i + 1) {
+            slots[i] = new _QueueSlot<T>();
+        }
+        this.Slots = slots;
+        this.Head = new AtomicLong(0);
+        this.Tail = new AtomicLong(0);
+        this.Next = new AtomicReference<object>(null);
+    }
+
+    internal _QueueSegment<T> LoadNext() {
+        object raw = this.Next.Load(MemoryOrder.Acquire);
+        return raw != null ? (_QueueSegment<T>)raw : null;
+    }
+
+    internal _QueueSegment<T> LinkNext(_QueueSegment<T> created) {
+        object prev = this.Next.CompareExchange(null, (object)created);
+        return prev != null ? (_QueueSegment<T>)prev : created;
+    }
+
+    internal bool TryEnqueue(T item) {
+        if (this.Tail.Load(MemoryOrder.Relaxed) >= 256L) {
+            return false;
+        }
+        long idx = this.Tail.FetchAdd(1L);
+        if (idx >= 256L) {
+            return false;
+        }
+        _QueueSlot<T> slot = this.Slots[(int)idx];
+        slot.Item = item;
+        slot.State.Store(1, MemoryOrder.Release);
+        return true;
+    }
+
+    internal bool TryDequeue(ref T result, ref bool segmentExhausted) {
+        segmentExhausted = false;
+        while (true) {
+            long h = this.Head.Load(MemoryOrder.Acquire);
+            if (h >= 256L) {
+                segmentExhausted = true;
+                return false;
+            }
+            long t = this.Tail.Load(MemoryOrder.Acquire);
+            if (h >= t) {
+                return false;
+            }
+            if (this.Head.CompareExchange(h, h + 1L) == h) {
+                _QueueSlot<T> slot = this.Slots[(int)h];
+                int spins = 0;
+                while (slot.State.Load(MemoryOrder.Acquire) == 0) {
+                    spins = spins + 1;
+                    if ((spins & 15) == 0) {
+                        Thread.Sleep(0);
+                    }
+                }
+                result = slot.Item;
+                slot.Item = default(T);
+                slot.State.Store(2, MemoryOrder.Release);
+                return true;
+            }
+        }
+    }
+
+    internal bool TryPeek(ref T result, ref bool segmentExhausted) {
+        segmentExhausted = false;
+        while (true) {
+            long h = this.Head.Load(MemoryOrder.Acquire);
+            if (h >= 256L) {
+                segmentExhausted = true;
+                return false;
+            }
+            long t = this.Tail.Load(MemoryOrder.Acquire);
+            if (h >= t) {
+                return false;
+            }
+            _QueueSlot<T> slot = this.Slots[(int)h];
+            int spins = 0;
+            int st = slot.State.Load(MemoryOrder.Acquire);
+            while (st == 0) {
+                spins = spins + 1;
+                if ((spins & 15) == 0) {
+                    Thread.Sleep(0);
+                }
+                st = slot.State.Load(MemoryOrder.Acquire);
+            }
+            if (st == 2) {
+                continue;
+            }
+            T val = slot.Item;
+            if (this.Head.Load(MemoryOrder.Acquire) == h && slot.State.Load(MemoryOrder.Acquire) == 1) {
+                result = val;
+                return true;
+            }
+        }
+    }
+
+    internal int ApproxCount() {
+        long h = this.Head.Load(MemoryOrder.Acquire);
+        if (h >= 256L) { return 0; }
+        long t = this.Tail.Load(MemoryOrder.Acquire);
+        if (t > 256L) { t = 256L; }
+        long diff = t - h;
+        return diff > 0L ? (int)diff : 0;
+    }
+
+    internal void AppendSnapshot(List<T> outList) {
+        long h = this.Head.Load(MemoryOrder.Acquire);
+        if (h >= 256L) { return; }
+        long t = this.Tail.Load(MemoryOrder.Acquire);
+        if (t > 256L) { t = 256L; }
+        for (long pos = h; pos < t; pos = pos + 1L) {
+            _QueueSlot<T> slot = this.Slots[(int)pos];
+            if (slot.State.Load(MemoryOrder.Acquire) == 1) {
+                T val = slot.Item;
+                if (slot.State.Load(MemoryOrder.Acquire) == 1) {
+                    outList.Add(val);
+                }
+            }
+        }
+    }
+}
+
+/// `ConcurrentQueue<T>` 的快照枚举器。
+public sealed class ConcurrentQueueEnumerator<T> : IEnumerator<T>, IBoxedStorage<T> {
+    private readonly T[] _items;
+    private int _index;
+
+    internal ConcurrentQueueEnumerator(T[] items) {
+        this._items = items;
+        this._index = -1;
+    }
+
+    /// 推进到快照中的下一个元素。
+    public bool MoveNext() {
+        int next = this._index + 1;
+        if (next < this._items.Length) {
+            this._index = next;
+            return true;
+        }
+        return false;
+    }
+
+    /// 当前枚举到的元素。
+    public T Current => this._items[this._index];
+
+    /// 释放枚举器资源。
+    public void Dispose() {}
+}
+
+/// 基于链式无锁定长段（`FetchAdd` 入队 + CAS 出队）的多生产者多消费者线程安全 FIFO 队列。
+///
+/// 段内入队仅需一次原子自增（无锁无自旋重试），段满自动无锁链接后继段并在消费排空后自动卸载旧段以供 GC 回收。
+public sealed class ConcurrentQueue<T> : IEnumerable<T>, IBoxedStorage<T> {
+    private readonly AtomicReference<object> _head;
+    private readonly AtomicReference<object> _tail;
+
+    /// 创建空的无锁并发队列。
+    public ConcurrentQueue() {
+        var seg = new _QueueSegment<T>();
+        this._head = new AtomicReference<object>((object)seg);
+        this._tail = new AtomicReference<object>((object)seg);
+    }
+
+    /// 以给定集合的初始元素创建无锁并发队列。
+    public ConcurrentQueue(IEnumerable<T> collection) : this() {
+        if (collection == null) {
+            throw new ArgumentNullException("collection");
+        }
+        foreach (T item in collection) {
+            this.Enqueue(item);
+        }
+    }
+
+    /// 队列当前是否为空（瞬时无锁检测）。
+    public bool IsEmpty {
+        get {
+            T dummy = default(T);
+            return !this.TryPeek(ref dummy);
+        }
+    }
+
+    /// 队列中当前存活元素的瞬时计数。
+    public int Count {
+        get {
+            int total = 0;
+            _QueueSegment<T> seg = this._loadHead();
+            while (seg != null) {
+                total = total + seg.ApproxCount();
+                seg = seg.LoadNext();
+            }
+            return total;
+        }
+    }
+
+    /// 将元素无锁追加至队尾。
+    public void Enqueue(T item) {
+        while (true) {
+            _QueueSegment<T> tail = this._loadTail();
+            if (tail.TryEnqueue(item)) {
+                return;
+            }
+            _QueueSegment<T> next = tail.LoadNext();
+            if (next == null) {
+                next = tail.LinkNext(new _QueueSegment<T>());
+            }
+            this._tail.CompareExchange((object)tail, (object)next);
+        }
+    }
+
+    /// 尝试从队首无锁弹出一个元素；成功写入 `result` 并返回 `true`，队列为空返回 `false`。
+    public bool TryDequeue(ref T result) {
+        while (true) {
+            _QueueSegment<T> head = this._loadHead();
+            bool exhausted = false;
+            if (head.TryDequeue(ref result, ref exhausted)) {
+                return true;
+            }
+            if (!exhausted) {
+                result = default(T);
+                return false;
+            }
+            _QueueSegment<T> next = head.LoadNext();
+            if (next == null) {
+                result = default(T);
+                return false;
+            }
+            this._head.CompareExchange((object)head, (object)next);
+        }
+    }
+
+    /// 尝试读取队首元素而不将其移除；成功写入 `result` 并返回 `true`，队列为空返回 `false`。
+    public bool TryPeek(ref T result) {
+        while (true) {
+            _QueueSegment<T> head = this._loadHead();
+            bool exhausted = false;
+            if (head.TryPeek(ref result, ref exhausted)) {
+                return true;
+            }
+            if (!exhausted) {
+                result = default(T);
+                return false;
+            }
+            _QueueSegment<T> next = head.LoadNext();
+            if (next == null) {
+                result = default(T);
+                return false;
+            }
+            this._head.CompareExchange((object)head, (object)next);
+        }
+    }
+
+    /// 清空队列中所有当前元素并释放引用。
+    public void Clear() {
+        T discarded = default(T);
+        while (this.TryDequeue(ref discarded)) {}
+    }
+
+    /// 按 FIFO 顺序导出当前队列的瞬时快照数组。
+    public T[] ToArray() {
+        var list = new List<T>();
+        _QueueSegment<T> seg = this._loadHead();
+        while (seg != null) {
+            seg.AppendSnapshot(list);
+            seg = seg.LoadNext();
+        }
+        return list.ToArray();
+    }
+
+    /// 返回基于当前瞬时快照的枚举器（遍历期间允许并发入队与出队）。
+    public IEnumerator<T> GetEnumerator() {
+        return new ConcurrentQueueEnumerator<T>(this.ToArray());
+    }
+
+    private _QueueSegment<T> _loadHead() {
+        return (_QueueSegment<T>)this._head.Load(MemoryOrder.Acquire);
+    }
+
+    private _QueueSegment<T> _loadTail() {
+        return (_QueueSegment<T>)this._tail.Load(MemoryOrder.Acquire);
+    }
+}

@@ -51,8 +51,8 @@ void failed_flush_keeps_writer_open_and_can_retry_close() {
     Destination dest = new Destination(); StreamWriter w = new StreamWriter(dest);
     dest.FailFlush = true; bool bad = false;
     try { w.Close(); } catch (InvalidOperationException e) { bad = true; }
-    Assert.True(bad); w.Write("x"); Assert.Equal(1, dest.Bytes);
-    dest.FailFlush = false; w.Close(); Assert.Equal(2, dest.Flushes);
+    Assert.True(bad); w.Write("x"); Assert.Equal(0, dest.Bytes);
+    dest.FailFlush = false; w.Close(); Assert.Equal(1, dest.Bytes); Assert.Equal(2, dest.Flushes);
     w.Close(); w.Flush(); Assert.Equal(2, dest.Flushes); Assert.True(!dest.Closed);
     bad = false; try { w.Write("x"); } catch (InvalidOperationException e) { bad = true; } Assert.True(bad);
 }

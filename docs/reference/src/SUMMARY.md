@@ -251,6 +251,7 @@
         - [Path](stdlib/core.Path.md)
         - [ProcessNative](stdlib/core.ProcessNative.md)
         - [ChildProcessNative](stdlib/core.ChildProcessNative.md)
+        - [SignalNative](stdlib/core.SignalNative.md)
         - [TerminalSgr](stdlib/core.TerminalSgr.md)
     - [Std.Threading]()
         - [LockRecursionException](stdlib/core.LockRecursionException.md)

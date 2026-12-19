@@ -1,0 +1,544 @@
+namespace Std.Collections.Concurrent;
+
+using Std.Threading;
+
+internal sealed class _ConcurrentDictNode<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValue> {
+    internal readonly int Hash;
+    internal readonly TKey Key;
+    internal TValue Value;
+    internal _ConcurrentDictNode<TKey, TValue> Next;
+
+    internal _ConcurrentDictNode(int hash, TKey key, TValue value, _ConcurrentDictNode<TKey, TValue> next) {
+        this.Hash = hash;
+        this.Key = key;
+        this.Value = value;
+        this.Next = next;
+    }
+}
+
+internal sealed class _ConcurrentDictTables<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValue> {
+    internal readonly _ConcurrentDictNode<TKey, TValue>[] Buckets;
+    internal readonly AtomicInt[] Locks;
+    internal readonly int[] CountPerLock;
+
+    internal _ConcurrentDictTables(_ConcurrentDictNode<TKey, TValue>[] buckets, AtomicInt[] locks, int[] countPerLock) {
+        this.Buckets = buckets;
+        this.Locks = locks;
+        this.CountPerLock = countPerLock;
+    }
+}
+
+/// `ConcurrentDictionary<TKey, TValue>` 的栈上零分配无锁桶链实时遍历枚举器。
+public struct ConcurrentDictionaryEnumerator<TKey, TValue> {
+    private readonly _ConcurrentDictNode<TKey, TValue>[] _buckets;
+    private int _bucketIndex;
+    private _ConcurrentDictNode<TKey, TValue> _currentNode;
+
+    internal ConcurrentDictionaryEnumerator(_ConcurrentDictNode<TKey, TValue>[] buckets) {
+        this._buckets = buckets;
+        this._bucketIndex = -1;
+        this._currentNode = null;
+    }
+
+    /// 推进到下一个存活键值对（并发增删期间安全遍历，不抛并发修改异常）。
+    public bool MoveNext() {
+        if (this._buckets == null) {
+            return false;
+        }
+        if (this._currentNode != null) {
+            this._currentNode = this._currentNode.Next;
+        }
+        while (this._currentNode == null) {
+            this._bucketIndex = this._bucketIndex + 1;
+            if (this._bucketIndex >= this._buckets.Length) {
+                return false;
+            }
+            this._currentNode = this._buckets[this._bucketIndex];
+        }
+        return true;
+    }
+
+    /// 当前枚举到的键值对。
+    public KeyValuePair<TKey, TValue> Current => new KeyValuePair<TKey, TValue>(this._currentNode.Key, this._currentNode.Value);
+
+    /// 释放枚举器持有的节点引用。
+    public void Dispose() {
+        this._currentNode = null;
+    }
+}
+
+/// 分段锁写入 + 无锁并发读取的高性能线程安全哈希字典。
+///
+/// 读路径（`TryGetValue`、`ContainsKey`、索引器读取与 `foreach` 遍历）全程无锁，仅通过 `Acquire` 原子表快照遍历桶链；
+/// 写路径按哈希映射到独立分段锁，`GetOrAdd` / `AddOrUpdate` 工厂委托在锁外求值以避免锁重入与长耗时阻塞。
+public sealed class ConcurrentDictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValue> where TKey: IEquatable {
+    private readonly AtomicReference<object> _tables;
+
+    /// 以默认并发度（`2 * CPU` 核数，向上取 2 的幂）与初始容量 32 创建空并发字典。
+    public ConcurrentDictionary() : this(ConcurrentDictionary<TKey, TValue>._defaultConcurrency(), 32) {}
+
+    /// 以指定并发度 `concurrencyLevel` 与初始容量 `capacity` 创建空并发字典。
+    public ConcurrentDictionary(int concurrencyLevel, int capacity = 32) {
+        if (concurrencyLevel < 1) {
+            throw new ArgumentOutOfRangeException("concurrencyLevel");
+        }
+        if (capacity < 0) {
+            throw new ArgumentOutOfRangeException("capacity");
+        }
+        int numLocks = ConcurrentDictionary<TKey, TValue>._nextPow2(concurrencyLevel > 1024 ? 1024 : concurrencyLevel);
+        int minCap = capacity < numLocks ? numLocks : capacity;
+        int numBuckets = ConcurrentDictionary<TKey, TValue>._nextPow2(minCap < 16 ? 16 : minCap);
+        var locks = new AtomicInt[numLocks];
+        for (int i = 0; i < numLocks; i = i + 1) {
+            locks[i] = new AtomicInt(0);
+        }
+        var buckets = new _ConcurrentDictNode<TKey, TValue>[numBuckets];
+        var counts = new int[numLocks];
+        this._tables = new AtomicReference<object>(
+            (object)new _ConcurrentDictTables<TKey, TValue>(buckets, locks, counts));
+    }
+
+    /// 字典当前是否为空。
+    public bool IsEmpty {
+        get {
+            _ConcurrentDictTables<TKey, TValue> tables = this._loadTables();
+            int acquired = 0;
+            try {
+                this._acquireLocks(0, tables.Locks.Length, ref acquired);
+                tables = this._loadTables();
+                for (int i = 0; i < tables.CountPerLock.Length; i = i + 1) {
+                    if (tables.CountPerLock[i] != 0) {
+                        return false;
+                    }
+                }
+                return true;
+            } finally {
+                this._releaseLocks(0, acquired);
+            }
+        }
+    }
+
+    /// 字典当前存活键值对的精确个数。
+    public int Count {
+        get {
+            int acquired = 0;
+            try {
+                this._acquireAllLocks(ref acquired);
+                _ConcurrentDictTables<TKey, TValue> tables = this._loadTables();
+                int sum = 0;
+                for (int i = 0; i < tables.CountPerLock.Length; i = i + 1) {
+                    sum = sum + tables.CountPerLock[i];
+                }
+                return sum;
+            } finally {
+                this._releaseLocks(0, acquired);
+            }
+        }
+    }
+
+    /// 按键无锁读取或分段加锁覆盖写入；读取不存在的键时抛 `KeyNotFoundException`。
+    public TValue this[TKey key] {
+        get {
+            TValue val = default(TValue);
+            if (this.TryGetValue(key, ref val)) {
+                return val;
+            }
+            throw new KeyNotFoundException("The given key was not present in the ConcurrentDictionary.");
+        }
+        set {
+            TValue ignored = default(TValue);
+            this._tryInsertInternal(key, ConcurrentDictionary<TKey, TValue>._hash(key), value, true, ref ignored);
+        }
+    }
+
+    /// 无锁检测指定 `key` 是否存在于字典中。
+    public bool ContainsKey(TKey key) {
+        TValue ignored = default(TValue);
+        return this.TryGetValue(key, ref ignored);
+    }
+
+    /// 无锁尝试查找 `key` 对应的值；命中时写入 `value` 并返回 `true`，否则返回 `false`。
+    public bool TryGetValue(TKey key, ref TValue value) {
+        int h = ConcurrentDictionary<TKey, TValue>._hash(key);
+        _ConcurrentDictTables<TKey, TValue> tables = this._loadTables();
+        _ConcurrentDictNode<TKey, TValue>[] buckets = tables.Buckets;
+        _ConcurrentDictNode<TKey, TValue> node = buckets[h & (buckets.Length - 1)];
+        while (node != null) {
+            if (node.Hash == h && node.Key.Equals(key)) {
+                value = node.Value;
+                return true;
+            }
+            node = node.Next;
+        }
+        value = default(TValue);
+        return false;
+    }
+
+    /// 无锁查找 `key` 对应的值；不存在时返回 `fallback`。
+    public TValue GetValueOrDefault(TKey key, TValue fallback = default(TValue)) {
+        TValue val = default(TValue);
+        return this.TryGetValue(key, ref val) ? val : fallback;
+    }
+
+    /// 尝试仅在 `key` 不存在时插入 `value`；插入成功返回 `true`，已存在则不覆盖并返回 `false`。
+    public bool TryAdd(TKey key, TValue value) {
+        TValue ignored = default(TValue);
+        return this._tryInsertInternal(key, ConcurrentDictionary<TKey, TValue>._hash(key), value, false, ref ignored);
+    }
+
+    /// 尝试将 `key` 对应的当前值从 `comparisonValue` 原子替换为 `newValue`。
+    public bool TryUpdate(TKey key, TValue newValue, TValue comparisonValue) {
+        int h = ConcurrentDictionary<TKey, TValue>._hash(key);
+        while (true) {
+            _ConcurrentDictTables<TKey, TValue> tables = this._loadTables();
+            int bucketNo = h & (tables.Buckets.Length - 1);
+            int lockNo = ConcurrentDictionary<TKey, TValue>._lockNo(bucketNo, tables.Locks.Length);
+            ConcurrentDictionary<TKey, TValue>._enterStripe(tables.Locks[lockNo]);
+            try {
+                if (!Object.ReferenceEquals(tables, this._loadTables())) {
+                    continue;
+                }
+                _ConcurrentDictNode<TKey, TValue> node = tables.Buckets[bucketNo];
+                while (node != null) {
+                    if (node.Hash == h && node.Key.Equals(key)) {
+                        if (ConcurrentDictionary<TKey, TValue>._valuesEqual(node.Value, comparisonValue)) {
+                            node.Value = newValue;
+                            return true;
+                        }
+                        return false;
+                    }
+                    node = node.Next;
+                }
+                return false;
+            } finally {
+                ConcurrentDictionary<TKey, TValue>._exitStripe(tables.Locks[lockNo]);
+            }
+        }
+    }
+
+    /// 尝试移除 `key` 及其关联值；移除成功时将旧值写入 `value` 并返回 `true`，不存在返回 `false`。
+    public bool TryRemove(TKey key, ref TValue value) {
+        int h = ConcurrentDictionary<TKey, TValue>._hash(key);
+        while (true) {
+            _ConcurrentDictTables<TKey, TValue> tables = this._loadTables();
+            int bucketNo = h & (tables.Buckets.Length - 1);
+            int lockNo = ConcurrentDictionary<TKey, TValue>._lockNo(bucketNo, tables.Locks.Length);
+            ConcurrentDictionary<TKey, TValue>._enterStripe(tables.Locks[lockNo]);
+            try {
+                if (!Object.ReferenceEquals(tables, this._loadTables())) {
+                    continue;
+                }
+                _ConcurrentDictNode<TKey, TValue> prev = null;
+                _ConcurrentDictNode<TKey, TValue> cur = tables.Buckets[bucketNo];
+                while (cur != null) {
+                    if (cur.Hash == h && cur.Key.Equals(key)) {
+                        if (prev == null) {
+                            tables.Buckets[bucketNo] = cur.Next;
+                        } else {
+                            prev.Next = cur.Next;
+                        }
+                        value = cur.Value;
+                        tables.CountPerLock[lockNo] = tables.CountPerLock[lockNo] - 1;
+                        return true;
+                    }
+                    prev = cur;
+                    cur = cur.Next;
+                }
+                value = default(TValue);
+                return false;
+            } finally {
+                ConcurrentDictionary<TKey, TValue>._exitStripe(tables.Locks[lockNo]);
+            }
+        }
+    }
+
+    /// 尝试移除 `key`；成功移除返回 `true`，不存在返回 `false`。
+    public bool Remove(TKey key) {
+        TValue ignored = default(TValue);
+        return this.TryRemove(key, ref ignored);
+    }
+
+    /// 若 `key` 已存在则返回现有值，否则原子写入并返回 `value`（无闭包分配快路径）。
+    public TValue GetOrAddValue(TKey key, TValue value) {
+        int h = ConcurrentDictionary<TKey, TValue>._hash(key);
+        TValue resulting = default(TValue);
+        if (this._tryGetByHash(key, h, ref resulting)) {
+            return resulting;
+        }
+        this._tryInsertInternal(key, h, value, false, ref resulting);
+        return resulting;
+    }
+
+    /// 若 `key` 已存在则返回现有值，否则在锁外调用 `valueFactory(key)` 并以首次成功插入的值为准返回。
+    public TValue GetOrAdd(TKey key, Func<TKey, TValue> valueFactory) {
+        if (valueFactory == null) {
+            throw new ArgumentNullException("valueFactory");
+        }
+        int h = ConcurrentDictionary<TKey, TValue>._hash(key);
+        TValue resulting = default(TValue);
+        if (this._tryGetByHash(key, h, ref resulting)) {
+            return resulting;
+        }
+        TValue computed = valueFactory(key);
+        this._tryInsertInternal(key, h, computed, false, ref resulting);
+        return resulting;
+    }
+
+    /// 键不存在时插入 `addValue`，已存在时在锁外调用 `updateValueFactory` 并原子更新。
+    public TValue AddOrUpdate(TKey key, TValue addValue, Func<TKey, TValue, TValue> updateValueFactory) {
+        if (updateValueFactory == null) {
+            throw new ArgumentNullException("updateValueFactory");
+        }
+        int h = ConcurrentDictionary<TKey, TValue>._hash(key);
+        while (true) {
+            TValue oldVal = default(TValue);
+            if (this._tryGetByHash(key, h, ref oldVal)) {
+                TValue newVal = updateValueFactory(key, oldVal);
+                if (this.TryUpdate(key, newVal, oldVal)) {
+                    return newVal;
+                }
+            } else {
+                TValue resulting = default(TValue);
+                if (this._tryInsertInternal(key, h, addValue, false, ref resulting)) {
+                    return resulting;
+                }
+            }
+        }
+    }
+
+    /// 键不存在时调用 `addValueFactory` 插入，已存在时调用 `updateValueFactory` 更新。
+    public TValue AddOrUpdateWith(TKey key, Func<TKey, TValue> addValueFactory, Func<TKey, TValue, TValue> updateValueFactory) {
+        if (addValueFactory == null) {
+            throw new ArgumentNullException("addValueFactory");
+        }
+        if (updateValueFactory == null) {
+            throw new ArgumentNullException("updateValueFactory");
+        }
+        int h = ConcurrentDictionary<TKey, TValue>._hash(key);
+        while (true) {
+            TValue oldVal = default(TValue);
+            if (this._tryGetByHash(key, h, ref oldVal)) {
+                TValue newVal = updateValueFactory(key, oldVal);
+                if (this.TryUpdate(key, newVal, oldVal)) {
+                    return newVal;
+                }
+            } else {
+                TValue addVal = addValueFactory(key);
+                TValue resulting = default(TValue);
+                if (this._tryInsertInternal(key, h, addVal, false, ref resulting)) {
+                    return resulting;
+                }
+            }
+        }
+    }
+
+    /// 原子清空字典中的所有键值对。
+    public void Clear() {
+        int acquired = 0;
+        try {
+            this._acquireAllLocks(ref acquired);
+            _ConcurrentDictTables<TKey, TValue> oldTables = this._loadTables();
+            int numLocks = oldTables.Locks.Length;
+            int initBuckets = numLocks < 32 ? 32 : numLocks;
+            var newTables = new _ConcurrentDictTables<TKey, TValue>(
+                new _ConcurrentDictNode<TKey, TValue>[initBuckets],
+                oldTables.Locks,
+                new int[numLocks]);
+            this._tables.Store((object)newTables, MemoryOrder.Release);
+        } finally {
+            this._releaseLocks(0, acquired);
+        }
+    }
+
+    /// 导出字典当前存活键值对的数组快照。
+    public KeyValuePair<TKey, TValue>[] ToArray() {
+        var result = new KeyValuePair<TKey, TValue>[16];
+        int count = 0;
+        foreach (KeyValuePair<TKey, TValue> kv in this) {
+            if (count == result.Length) {
+                var bigger = new KeyValuePair<TKey, TValue>[result.Length << 1];
+                Array.CopyRange(result, 0, bigger, 0, count);
+                result = bigger;
+            }
+            result[count] = kv;
+            count = count + 1;
+        }
+        if (count == result.Length) {
+            return result;
+        }
+        var trimmed = new KeyValuePair<TKey, TValue>[count];
+        if (count > 0) {
+            Array.CopyRange(result, 0, trimmed, 0, count);
+        }
+        return trimmed;
+    }
+
+    /// 返回栈上零分配无锁桶链遍历枚举器（遍历期间允许并发增删改）。
+    public ConcurrentDictionaryEnumerator<TKey, TValue> GetEnumerator() {
+        _ConcurrentDictTables<TKey, TValue> tables = this._loadTables();
+        return new ConcurrentDictionaryEnumerator<TKey, TValue>(tables.Buckets);
+    }
+
+    private _ConcurrentDictTables<TKey, TValue> _loadTables() {
+        return (_ConcurrentDictTables<TKey, TValue>)this._tables.Load(MemoryOrder.Acquire);
+    }
+
+    private bool _tryGetByHash(TKey key, int h, ref TValue value) {
+        _ConcurrentDictTables<TKey, TValue> tables = this._loadTables();
+        _ConcurrentDictNode<TKey, TValue>[] buckets = tables.Buckets;
+        _ConcurrentDictNode<TKey, TValue> node = buckets[h & (buckets.Length - 1)];
+        while (node != null) {
+            if (node.Hash == h && node.Key.Equals(key)) {
+                value = node.Value;
+                return true;
+            }
+            node = node.Next;
+        }
+        return false;
+    }
+
+    private bool _tryInsertInternal(TKey key, int h, TValue value, bool updateIfExists, ref TValue resultingValue) {
+        while (true) {
+            _ConcurrentDictTables<TKey, TValue> tables = this._loadTables();
+            int bucketNo = h & (tables.Buckets.Length - 1);
+            int lockNo = ConcurrentDictionary<TKey, TValue>._lockNo(bucketNo, tables.Locks.Length);
+            bool resizeDesired = false;
+            ConcurrentDictionary<TKey, TValue>._enterStripe(tables.Locks[lockNo]);
+            try {
+                if (!Object.ReferenceEquals(tables, this._loadTables())) {
+                    continue;
+                }
+                _ConcurrentDictNode<TKey, TValue> node = tables.Buckets[bucketNo];
+                while (node != null) {
+                    if (node.Hash == h && node.Key.Equals(key)) {
+                        if (updateIfExists) {
+                            node.Value = value;
+                            resultingValue = value;
+                            return true;
+                        }
+                        resultingValue = node.Value;
+                        return false;
+                    }
+                    node = node.Next;
+                }
+                tables.Buckets[bucketNo] = new _ConcurrentDictNode<TKey, TValue>(h, key, value, tables.Buckets[bucketNo]);
+                int newCount = tables.CountPerLock[lockNo] + 1;
+                tables.CountPerLock[lockNo] = newCount;
+                int bucketsPerLock = tables.Buckets.Length / tables.Locks.Length;
+                if (bucketsPerLock < 1) { bucketsPerLock = 1; }
+                if (newCount > 2 * bucketsPerLock) {
+                    resizeDesired = true;
+                }
+            } finally {
+                ConcurrentDictionary<TKey, TValue>._exitStripe(tables.Locks[lockNo]);
+            }
+            if (resizeDesired) {
+                this._growTable(tables);
+            }
+            resultingValue = value;
+            return true;
+        }
+    }
+
+    private void _growTable(_ConcurrentDictTables<TKey, TValue> tables) {
+        int acquired = 0;
+        try {
+            this._acquireLocks(0, 1, ref acquired);
+            if (!Object.ReferenceEquals(tables, this._loadTables())) {
+                return;
+            }
+            int oldLen = tables.Buckets.Length;
+            if (oldLen >= 536870912) {
+                return;
+            }
+            this._acquireLocks(1, tables.Locks.Length, ref acquired);
+            int newLen = oldLen << 1;
+            var newBuckets = new _ConcurrentDictNode<TKey, TValue>[newLen];
+            var newCounts = new int[tables.Locks.Length];
+            int mask = newLen - 1;
+            for (int i = 0; i < oldLen; i = i + 1) {
+                _ConcurrentDictNode<TKey, TValue> cur = tables.Buckets[i];
+                while (cur != null) {
+                    int b = cur.Hash & mask;
+                    int l = ConcurrentDictionary<TKey, TValue>._lockNo(b, tables.Locks.Length);
+                    newBuckets[b] = new _ConcurrentDictNode<TKey, TValue>(cur.Hash, cur.Key, cur.Value, newBuckets[b]);
+                    newCounts[l] = newCounts[l] + 1;
+                    cur = cur.Next;
+                }
+            }
+            this._tables.Store(
+                (object)new _ConcurrentDictTables<TKey, TValue>(newBuckets, tables.Locks, newCounts),
+                MemoryOrder.Release);
+        } finally {
+            this._releaseLocks(0, acquired);
+        }
+    }
+
+    private void _acquireAllLocks(ref int locksAcquired) {
+        this._acquireLocks(0, 1, ref locksAcquired);
+        _ConcurrentDictTables<TKey, TValue> tables = this._loadTables();
+        this._acquireLocks(1, tables.Locks.Length, ref locksAcquired);
+    }
+
+    private void _acquireLocks(int fromInclusive, int toExclusive, ref int locksAcquired) {
+        AtomicInt[] locks = this._loadTables().Locks;
+        for (int i = fromInclusive; i < toExclusive; i = i + 1) {
+            ConcurrentDictionary<TKey, TValue>._enterStripe(locks[i]);
+            locksAcquired = locksAcquired + 1;
+        }
+    }
+
+    private void _releaseLocks(int fromInclusive, int toExclusive) {
+        AtomicInt[] locks = this._loadTables().Locks;
+        for (int i = fromInclusive; i < toExclusive; i = i + 1) {
+            ConcurrentDictionary<TKey, TValue>._exitStripe(locks[i]);
+        }
+    }
+
+    private static void _enterStripe(AtomicInt stripe) {
+        int spins = 0;
+        while (stripe.CompareExchange(0, 1, MemoryOrder.Acquire) != 0) {
+            spins = spins + 1;
+            if ((spins & 15) == 0) {
+                Thread.Sleep(0);
+            }
+        }
+    }
+
+    private static void _exitStripe(AtomicInt stripe) {
+        stripe.Store(0, MemoryOrder.Release);
+    }
+
+    private static int _hash(TKey key) {
+        long hl = (long)key.GetHashCode();
+        long mixed = hl ^ (hl >> 16) ^ (hl >> 31);
+        return (int)(mixed & 0x7FFFFFFFL);
+    }
+
+    private static int _lockNo(int bucketNo, int lockCount) {
+        return bucketNo & (lockCount - 1);
+    }
+
+    private static bool _valuesEqual(TValue a, TValue b) {
+        if (a != null) {
+            return a.Equals(b);
+        }
+        return b == null;
+    }
+
+    private static int _defaultConcurrency() {
+        int cpus = Thread.ProcessorCount();
+        int target = cpus > 0 ? cpus * 2 : 4;
+        if (target < 4) { target = 4; }
+        if (target > 64) { target = 64; }
+        return ConcurrentDictionary<TKey, TValue>._nextPow2(target);
+    }
+
+    private static int _nextPow2(int n) {
+        int p = 1;
+        while (p < n && p < 1073741824) {
+            p = p << 1;
+        }
+        return p;
+    }
+}

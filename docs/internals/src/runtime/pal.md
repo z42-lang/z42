@@ -157,6 +157,7 @@ pub fn symlink(src: &str, dst: &str) -> Result<()>; // unix symlink；非 unix b
 // pal/signal.rs
 pub const STDERR_FD: i32;
 pub fn register_fatal_handlers(handler: extern "C" fn(i32)) -> bool; // 5 fatal 信号注册
+pub fn install_interrupt_handler(callback: fn(i32)) -> bool;         // SIGINT / SIGTERM 自管道转发（Windows 为控制台中断回调）
 pub fn leak_fd(file: std::fs::File) -> Option<i32>;                // Z42_CRASH_DIR 文件交给 sigsafe 写
 pub fn signal_name(sig: i32) -> &'static [u8];
 pub fn reset_default_and_reraise(sig: i32);                         // SIG_DFL + raise
@@ -222,11 +223,11 @@ GC 的 chunk 池用它把多余空 chunk 的物理页还给 OS（见 [GC TLAB](g
 // pal/process.rs
 pub fn exit_code(status: ExitStatus) -> i64;                 // unix 被信号杀 → 128 + 信号
 pub fn own_process_group(cmd: &mut Command);                 // unix：子进程自成进程组
-pub struct ProcessTree;                                      // attach(child, own_group) / kill(child)
+pub struct ProcessTree;                                      // attach(child, own_group) / terminate(child, force) / kill(child)
 pub fn find_executable(name: &str) -> Option<String>;        // POSIX `command -v` / Windows `where`
 ```
 
-超时 kill 要连孙进程一起杀：unix 杀整个进程组，Windows 把子进程放进 job object 后 `TerminateJobObject`。
+超时或取消终止连孙进程一起杀：unix 按进程组发 `SIGTERM`（`force = false`）或 `SIGKILL`（`force = true`），Windows 把子进程放进 job object 后 `TerminateJobObject`。
 
 ### `pal/dynlib.rs` — 动态库
 

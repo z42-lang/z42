@@ -2,4 +2,5 @@
 
 pub(crate) mod platform;
 pub(crate) mod process;
+pub(crate) mod signals;
 pub(crate) mod system;

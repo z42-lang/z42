@@ -13,6 +13,7 @@ impl ProcessTree {
     /// `own_group` must match the value used at spawn; never kill the caller's group.
     pub(crate) fn attach(child: &Child, own_group: bool) -> Self { Self(super::sys::process::ProcessTree::attach(child, own_group)) }
     pub(crate) fn kill(&self, child: &mut Child) { self.0.kill(child) }
+    pub(crate) fn terminate(&self, child: &mut Child, force: bool) { self.0.terminate(child, force) }
 }
 use super::sys::process::{contains_path_separator, candidates_in_dir, check_candidate};
 pub(crate) fn find_executable(name: &str) -> Option<String> {

@@ -26,6 +26,13 @@ pub(crate) fn register_fatal_handlers(handler: extern "C" fn(i32)) -> bool {
     super::sys::signal::register_fatal_handlers(handler)
 }
 
+/// Install a process-wide graceful interrupt handler (`SIGINT` / `SIGTERM` on POSIX,
+/// console control handler on Windows) that invokes `on_signal(sig)` on a normal OS
+/// thread outside async-signal context. Returns `false` if unsupported on target.
+pub(crate) fn install_interrupt_handler(on_signal: fn(i32)) -> bool {
+    super::sys::signal::install_interrupt_handler(on_signal)
+}
+
 /// Hand `file`'s descriptor over to the caller for the rest of the process
 /// (the OS reclaims it at exit), for the `sigsafe` writers. `None` where the
 /// writers have no descriptor to write to.

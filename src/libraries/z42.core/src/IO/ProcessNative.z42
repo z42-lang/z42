@@ -46,6 +46,23 @@ public static class ProcessNative {
         int stderrMode,
         string? stderrPath);
 
+    /// 启动子进程并指定是否独立建立子进程组（支持整棵进程树信号终止），返回句柄槽号。
+    [Native("__process_start_grouped")]
+    public static extern long StartGrouped(
+        string program,
+        string[] args,
+        string[] envKeys,
+        string[] envVals,
+        string[] envRemove,
+        bool envClear,
+        string? cwd,
+        int stdinMode,
+        int stdoutMode,
+        string? stdoutPath,
+        int stderrMode,
+        string? stderrPath,
+        bool ownProcessGroup);
+
     /// 按 PATH 解析程序全路径；找不到返回 null。
     [Native("__process_which")]
     public static extern string? Which(string name);

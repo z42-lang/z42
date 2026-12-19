@@ -1,0 +1,64 @@
+namespace Z42ConcurrentCollectionsBench;
+
+using Std.Collections;
+using Std.Collections.Concurrent;
+using Std.Harness;
+
+[Benchmark]
+void array_pool_rent_lease_4k_256(Bencher b) {
+    var pool = ArrayPools.Shared<byte>();
+    b.iter(() => {
+        for (int i = 0; i < 256; i = i + 1) {
+            using var lease = pool.RentLease(4096, false);
+            lease.Array[0] = (byte)i;
+        }
+    });
+}
+
+[Benchmark]
+void concurrent_dict_read_hit_1024(Bencher b) {
+    var dict = new ConcurrentDictionary<int, int>(8, 256);
+    for (int i = 0; i < 128; i = i + 1) {
+        dict.TryAdd(i, i * 3);
+    }
+    b.iter(() => {
+        int sum = 0;
+        int val = 0;
+        for (int i = 0; i < 1024; i = i + 1) {
+            if (dict.TryGetValue(i & 127, ref val)) {
+                sum = sum + val;
+            }
+        }
+        GC.KeepAlive(sum);
+    });
+}
+
+[Benchmark]
+void concurrent_queue_enqueue_dequeue_1024(Bencher b) {
+    var q = new ConcurrentQueue<int>();
+    b.iter(() => {
+        int outVal = 0;
+        for (int i = 0; i < 1024; i = i + 1) {
+            q.Enqueue(i);
+        }
+        for (int i = 0; i < 1024; i = i + 1) {
+            q.TryDequeue(ref outVal);
+        }
+        GC.KeepAlive(outVal);
+    });
+}
+
+[Benchmark]
+void concurrent_bag_local_add_take_1024(Bencher b) {
+    var bag = new ConcurrentBag<int>();
+    b.iter(() => {
+        int outVal = 0;
+        for (int i = 0; i < 1024; i = i + 1) {
+            bag.Add(i);
+        }
+        for (int i = 0; i < 1024; i = i + 1) {
+            bag.TryTake(ref outVal);
+        }
+        GC.KeepAlive(outVal);
+    });
+}

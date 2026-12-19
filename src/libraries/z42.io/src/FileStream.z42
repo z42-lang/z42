@@ -60,12 +60,15 @@ public class FileStream : Stream {
         if (count == 0) { return 0; }
         Cancellation.ThrowIfRequested();
         long slot = this._slotId;
+        if (!Task.CanSuspend) {
+            return FileStreamNative._FileRead(slot, buffer, offset, count);
+        }
         return Task.Blocking(() => { return FileStreamNative._FileRead(slot, buffer, offset, count); });
     }
 
     // ── 写 ─────────────────────────────────────────────────────
 
-    /// 向文件异步写入字节；关闭或只读模式抛相应异常。
+    /// 向文件写入字节（并发任务内自动卸载至阻塞池，同步上下文零开销直调）；关闭或只读模式抛相应异常。
     public override void Write(byte[] buffer, int offset, int count) {
         if (this._closed) {
             throw new InvalidOperationException("FileStream: stream is closed");
@@ -79,6 +82,10 @@ public class FileStream : Stream {
         if (count == 0) { return; }
         Cancellation.ThrowIfRequested();
         long slot = this._slotId;
+        if (!Task.CanSuspend) {
+            FileStreamNative._FileWrite(slot, buffer, offset, count);
+            return;
+        }
         Task.Blocking(() => { FileStreamNative._FileWrite(slot, buffer, offset, count); });
     }
 
@@ -131,11 +138,15 @@ public class FileStream : Stream {
 
     // ── Flush / Close ─────────────────────────────────────────
 
-    /// 异步刷新到 OS；已关闭时静默返回。
+    /// 刷新到 OS（并发任务内自动卸载至阻塞池）；已关闭时静默返回。
     public override void Flush() {
         if (this._closed) { return; }
         Cancellation.ThrowIfRequested();
         long slot = this._slotId;
+        if (!Task.CanSuspend) {
+            FileStreamNative._FileFlush(slot);
+            return;
+        }
         Task.Blocking(() => { FileStreamNative._FileFlush(slot); });
     }
 

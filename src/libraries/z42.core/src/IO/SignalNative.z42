@@ -1,0 +1,20 @@
+namespace Std.IO;
+
+/// OS 优雅中断信号（POSIX `SIGINT` / `SIGTERM`、Windows 控制台中断事件）的底层 native 原语。
+public static class SignalNative {
+    /// 惰性安装进程级中断信号处理器并返回当前平台是否支持 OS 中断信号。
+    [Native("__signal_enable_interrupt")]
+    public static extern bool EnableInterrupt();
+
+    /// 读取进程单调递增的中断信号序号（若平台支持则自动确保处理器已安装）。
+    [Native("__signal_interrupt_seq")]
+    public static extern long InterruptSeq();
+
+    /// 等待中断信号序号推进超过 `afterSeq`；超时返回 `0`，收到信号返回信号编号（`2` = `SIGINT`，`15` = `SIGTERM`）。
+    [Native("__signal_wait_next")]
+    public static extern long WaitNext(long afterSeq, long timeoutMs);
+
+    /// 以编程方式触发一次进程内中断信号通知（`2` = `SIGINT`，`15` = `SIGTERM`）。
+    [Native("__signal_raise_interrupt")]
+    public static extern void RaiseInterrupt(long sig);
+}

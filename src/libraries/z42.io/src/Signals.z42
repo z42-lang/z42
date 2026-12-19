@@ -1,0 +1,208 @@
+namespace Std.IO;
+
+using Std.Collections;
+using Std.Threading;
+
+/// 操作系统优雅中断信号类型（POSIX `SIGINT` / `SIGTERM`，Windows 控制台中断与关闭事件）。
+public enum SignalKind {
+    /// 未收到信号（例如限时等待超时）。
+    None = 0,
+    /// 交互式中断信号（POSIX `SIGINT = 2`，Windows `CTRL_C_EVENT`）。
+    Interrupt = 2,
+    /// 进程终止请求信号（POSIX `SIGTERM = 15`，Windows `CTRL_BREAK_EVENT` / `CTRL_CLOSE_EVENT`）。
+    Terminate = 15
+}
+
+internal sealed class _SignalSubscription : IDisposable {
+    internal readonly long Id;
+    internal Action<SignalKind> Callback;
+    private bool _disposed;
+
+    internal _SignalSubscription(long id, Action<SignalKind> callback) {
+        this.Id = id;
+        this.Callback = callback;
+        this._disposed = false;
+    }
+
+    /// 幂等解除当前中断信号回调订阅。
+    public void Dispose() {
+        if (this._disposed) {
+            return;
+        }
+        this._disposed = true;
+        this.Callback = null;
+        Signals._unsubscribe(this.Id);
+    }
+}
+
+/// 跨平台进程优雅中断信号订阅与等待入口（异步信号安全自管道转发，支持 `Task` 非阻塞等待与取消联动）。
+public static class Signals {
+    private static readonly AtomicInt _gate = new AtomicInt(0);
+    private static readonly List<_SignalSubscription> _subs = new List<_SignalSubscription>();
+    private static long _nextSubId = 1L;
+    private static bool _dispatcherRunning = false;
+    private static long _dispatcherSeq = 0L;
+
+    /// 当前运行平台是否支持操作系统优雅中断信号捕获（Unix 与 Windows 为 `true`，WASM 为 `false`）。
+    public static bool IsSupported => SignalNative.EnableInterrupt();
+
+    /// 进程启动以来累计收到的中断/终止信号次数（访问时若支持则自动安装处理器）。
+    public static long InterruptCount => SignalNative.InterruptSeq();
+
+    /// 等待下一次 `SIGINT` / `SIGTERM` 信号到达并返回信号种类；`timeoutMs >= 0` 超时返回 `SignalKind.None`。
+    public static SignalKind WaitInterrupt(long timeoutMs = -1) {
+        if (timeoutMs < -1) {
+            throw new ArgumentOutOfRangeException("timeoutMs");
+        }
+        Cancellation.ThrowIfRequested();
+        long seq = SignalNative.InterruptSeq();
+        long raw = Task.CanSuspend
+            ? Task.Blocking(() => SignalNative.WaitNext(seq, timeoutMs))
+            : SignalNative.WaitNext(seq, timeoutMs);
+        return Signals._toKind(raw);
+    }
+
+    /// 注册每次收到 `SIGINT` / `SIGTERM` 时的异步回调，返回可调用 `Dispose()` 解除订阅的句柄。
+    public static IDisposable OnInterrupt(Action<SignalKind> callback) {
+        if (callback == null) {
+            throw new ArgumentNullException("callback");
+        }
+        long currentSeq = SignalNative.InterruptSeq();
+        Signals._enterLock();
+        try {
+            long id = Signals._nextSubId;
+            Signals._nextSubId = id + 1L;
+            var sub = new _SignalSubscription(id, callback);
+            Signals._subs.Add(sub);
+            if (!Signals._dispatcherRunning) {
+                Signals._dispatcherRunning = true;
+                Signals._dispatcherSeq = currentSeq;
+                Signals._startDispatcher();
+            }
+            return sub;
+        } finally {
+            Signals._exitLock();
+        }
+    }
+
+    /// 注册无参优雅中断回调，返回可调用 `Dispose()` 解除订阅的句柄。
+    public static IDisposable OnInterrupt(Action callback) {
+        if (callback == null) {
+            throw new ArgumentNullException("callback");
+        }
+        return Signals.OnInterrupt((SignalKind ignored) => { callback(); });
+    }
+
+    /// 创建一个在首次收到 `SIGINT` / `SIGTERM` 时自动触发取消的 `CancellationSource`（用于驱动服务优雅停机）。
+    public static CancellationSource CreateInterruptSource() {
+        var cts = new CancellationSource();
+        IDisposable[] regHolder = new IDisposable[1];
+        regHolder[0] = Signals.OnInterrupt((SignalKind ignored) => {
+            try {
+                cts.Cancel();
+            } finally {
+                IDisposable sub = regHolder[0];
+                if (sub != null) {
+                    sub.Dispose();
+                }
+            }
+        });
+        return cts;
+    }
+
+    /// 以编程方式在当前进程内触发一次中断信号通知（`SignalKind.Interrupt` 或 `SignalKind.Terminate`）。
+    public static void RaiseInterrupt(SignalKind kind = SignalKind.Interrupt) {
+        if (kind != SignalKind.Interrupt && kind != SignalKind.Terminate) {
+            throw new ArgumentOutOfRangeException("kind");
+        }
+        SignalNative.RaiseInterrupt((long)kind);
+    }
+
+    internal static void _unsubscribe(long id) {
+        Signals._enterLock();
+        try {
+            for (int i = 0; i < Signals._subs.Count; i = i + 1) {
+                if (Signals._subs[i].Id == id) {
+                    Signals._subs.RemoveAt(i);
+                    break;
+                }
+            }
+        } finally {
+            Signals._exitLock();
+        }
+    }
+
+    private static void _startDispatcher() {
+        Task.Detach(() => {
+            while (true) {
+                long waitSeq = 0L;
+                Signals._enterLock();
+                try {
+                    if (Signals._subs.Count == 0) {
+                        Signals._dispatcherRunning = false;
+                        return;
+                    }
+                    waitSeq = Signals._dispatcherSeq;
+                } finally {
+                    Signals._exitLock();
+                }
+                long raw = Task.Blocking(() => SignalNative.WaitNext(waitSeq, 200));
+                if (raw == 0L) {
+                    continue;
+                }
+                long observedSeq = SignalNative.InterruptSeq();
+                SignalKind kind = Signals._toKind(raw);
+                Action<SignalKind>[] snapshot = null;
+                Signals._enterLock();
+                try {
+                    if (observedSeq > Signals._dispatcherSeq) {
+                        Signals._dispatcherSeq = observedSeq;
+                    } else {
+                        Signals._dispatcherSeq = Signals._dispatcherSeq + 1L;
+                    }
+                    int n = Signals._subs.Count;
+                    snapshot = new Action<SignalKind>[n];
+                    for (int i = 0; i < n; i = i + 1) {
+                        snapshot[i] = Signals._subs[i].Callback;
+                    }
+                } finally {
+                    Signals._exitLock();
+                }
+                for (int i = 0; i < snapshot.Length; i = i + 1) {
+                    Action<SignalKind> cb = snapshot[i];
+                    if (cb != null) {
+                        try {
+                            cb(kind);
+                        } catch (Exception ex) {
+                            ConsoleError.WriteLine("Signals.OnInterrupt callback threw: " + ex.Message);
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    private static void _enterLock() {
+        int spins = 0;
+        while (Signals._gate.CompareExchange(0, 1, MemoryOrder.Acquire) != 0) {
+            spins = spins + 1;
+            if ((spins & 15) == 0) {
+                Thread.Sleep(0);
+            }
+        }
+    }
+
+    private static void _exitLock() {
+        Signals._gate.Store(0, MemoryOrder.Release);
+    }
+
+    private static SignalKind _toKind(long raw) {
+        if (raw == 15L) {
+            return SignalKind.Terminate;
+        }
+        if (raw > 0L) {
+            return SignalKind.Interrupt;
+        }
+        return SignalKind.None;
+    }
+}

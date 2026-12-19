@@ -1,5 +1,7 @@
 namespace Std.IO;
 
+using Std.Threading;
+
 /// builder 形态的子进程执行入口：argv 数组进出、不经 shell，stdio 三路各自可配。
 public class Process {
     private string _program;
@@ -125,25 +127,36 @@ public class Process {
 
     // ── Run / Spawn ──────────────────────────────────────────
 
-    /// 同步跑到结束，返回 ProcessResult；退出码非 0 不抛（要 fail-fast 调 EnsureSuccess()）。
+    /// 运行至子进程结束并返回 `ProcessResult`（任务内自动卸载至阻塞池并响应取消，退出码非 0 不抛异常）。
     public ProcessResult Run() {
-        object[] raw = ProcessNative.RunSync(
-            this._program,
-            Trim(this._args,      this._argCount),
-            Trim(this._envKeys,   this._envCount),
-            Trim(this._envVals,   this._envCount),
-            Trim(this._envRemove, this._envRemoveCount),
-            this._envClear,
-            this._hasCwd ? this._cwd : null,
-            this._stdin.GetMode(),
-            this._hasStdinBytes ? this._stdinBytes : null,
-            this._stdout.GetMode(),
-            this._stdout.GetMode() == Stdio.ModeFile ? this._stdout.GetPath() : null,
-            this._stderr.GetMode(),
-            this._stderr.GetMode() == Stdio.ModeFile ? this._stderr.GetPath() : null,
-            this._timeoutMs,
-            this._ownProcessGroup);
-        return ProcessResult.FromNative(this._program, raw);
+        Cancellation.ThrowIfRequested();
+        string prog = this._program;
+        string[] args = Trim(this._args, this._argCount);
+        string[] envKeys = Trim(this._envKeys, this._envCount);
+        string[] envVals = Trim(this._envVals, this._envCount);
+        string[] envRem = Trim(this._envRemove, this._envRemoveCount);
+        bool envClear = this._envClear;
+        string cwd = this._hasCwd ? this._cwd : null;
+        int stdinMode = this._stdin.GetMode();
+        byte[] stdinBytes = this._hasStdinBytes ? this._stdinBytes : null;
+        int stdoutMode = this._stdout.GetMode();
+        string stdoutPath = stdoutMode == Stdio.ModeFile ? this._stdout.GetPath() : null;
+        int stderrMode = this._stderr.GetMode();
+        string stderrPath = stderrMode == Stdio.ModeFile ? this._stderr.GetPath() : null;
+        long timeoutMs = this._timeoutMs;
+        bool ownGroup = this._ownProcessGroup;
+        if (!Task.CanSuspend) {
+            object[] raw = ProcessNative.RunSync(
+                prog, args, envKeys, envVals, envRem, envClear, cwd,
+                stdinMode, stdinBytes, stdoutMode, stdoutPath, stderrMode, stderrPath,
+                timeoutMs, ownGroup);
+            return ProcessResult.FromNative(prog, raw);
+        }
+        object[] asyncRaw = Task.Blocking(() => ProcessNative.RunSync(
+            prog, args, envKeys, envVals, envRem, envClear, cwd,
+            stdinMode, stdinBytes, stdoutMode, stdoutPath, stderrMode, stderrPath,
+            timeoutMs, ownGroup));
+        return ProcessResult.FromNative(prog, asyncRaw);
     }
 
     // ── 静态辅助 ─────────────────────────────────────────────
@@ -155,7 +168,7 @@ public class Process {
 
     /// 立刻返回 ProcessHandle，子进程在后台跑；启动失败抛 ProcessStartException。
     public ProcessHandle Spawn() {
-        long slotId = ProcessNative.Start(
+        long slotId = ProcessNative.StartGrouped(
             this._program,
             Trim(this._args,      this._argCount),
             Trim(this._envKeys,   this._envCount),
@@ -167,7 +180,8 @@ public class Process {
             this._stdout.GetMode(),
             this._stdout.GetMode() == Stdio.ModeFile ? this._stdout.GetPath() : null,
             this._stderr.GetMode(),
-            this._stderr.GetMode() == Stdio.ModeFile ? this._stderr.GetPath() : null);
+            this._stderr.GetMode() == Stdio.ModeFile ? this._stderr.GetPath() : null,
+            this._ownProcessGroup);
         return new ProcessHandle(this._program, slotId);
     }
 

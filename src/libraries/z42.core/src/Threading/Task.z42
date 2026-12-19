@@ -154,6 +154,9 @@ public class Task {
         return Task.__SpawnUnscoped(() => { Task._delay(millis); });
     }
 
+    /// 当前执行上下文是否处于可安全异步挂起的受调度任务内（非普通线程、构造器、`[NoSuspend]` 或 FFI 回调）。
+    public static bool CanSuspend => Monitor.CanSuspend();
+
     /// 主动协作式让出当前执行时间片，允许调度队列中的就绪任务推进一拍。
     [Native("__async_yield")]
     public static extern void Yield();

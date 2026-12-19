@@ -147,6 +147,10 @@ pub(crate) mod process {
             let _ = self.own_group;
             let _ = child.kill();
         }
+        pub(crate) fn terminate(&self, child: &mut Child, force: bool) {
+            let _ = force;
+            self.kill(child);
+        }
     }
 
     mod win_job {

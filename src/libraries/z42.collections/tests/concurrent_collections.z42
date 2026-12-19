@@ -1,0 +1,262 @@
+// requires-caps: threads
+namespace Z42ConcurrentCollectionsTests;
+
+using Std.Collections;
+using Std.Collections.Concurrent;
+using Std.Harness;
+using Std.Threading;
+
+[Test]
+void test_array_pool_buckets_leases_clear_and_threads() {
+    Assert.Throws("ArgumentOutOfRangeException", () => new ArrayPool<byte>(-1, 4));
+    Assert.Throws("ArgumentOutOfRangeException", () => new ArrayPool<byte>(64, -1));
+
+    var pool = ArrayPools.Create<byte>(65536, 4);
+    Assert.Throws("ArgumentOutOfRangeException", () => pool.Rent(-1));
+    Assert.Equal(0, pool.Rent(0).Length);
+
+    byte[] huge = pool.Rent(65537);
+    Assert.Equal(65537, huge.Length);
+    pool.Return(huge, true);
+    Assert.Equal(0, pool.RetainedArrays);
+
+    byte[] firstRef = null;
+    {
+        using var lease = pool.RentLease(33, true);
+        Assert.Equal(64, lease.Length);
+        Assert.Equal(0, (int)lease.Array[0]);
+        firstRef = lease.Array;
+        firstRef[0] = 99;
+        firstRef[63] = 77;
+    }
+    Assert.Equal(1, pool.RetainedArrays);
+    Assert.Equal(64L, pool.RetainedElements);
+
+    var second = pool.RentLease(64, true);
+    Assert.True(Object.ReferenceEquals(firstRef, second.Array));
+    Assert.Equal(0, (int)second.Array[0]);
+    Assert.Equal(0, (int)second.Array[63]);
+    second.Dispose();
+    second.Dispose();
+    Assert.True(second.IsDisposed);
+    Assert.Throws("InvalidOperationException", () => { var unusedArr = second.Array; });
+
+    // 验证不同元素类型的共享池相互隔离且分配真实类型化零初始化数组。
+    Assert.False(Object.ReferenceEquals((object)ArrayPools.Shared<byte>(), (object)ArrayPools.Shared<int>()));
+
+    // 引用类型数组归还时即使 clearArray=false 也必须自动清零，避免滞留 GC 引用。
+    var refPool = new ArrayPool<string>(256, 2);
+    string[] sArr = refPool.Rent(16);
+    sArr[0] = "secret";
+    refPool.Return(sArr, false);
+    string[] sReused = refPool.Rent(16);
+    Assert.True(Object.ReferenceEquals(sArr, sReused));
+    Assert.Null(sReused[0]);
+    refPool.Return(sReused, false);
+    refPool.Trim();
+    Assert.Equal(0, refPool.RetainedArrays);
+
+    // 多线程并发租还压测。
+    using (var s = Task.Scope()) {
+        for (int w = 0; w < 4; w = w + 1) {
+            async {
+                for (int k = 0; k < 128; k = k + 1) {
+                    using var l = ArrayPools.RentLease<int>(128, true);
+                    Assert.Equal(0, l.Array[0]);
+                    l.Array[0] = k + 1;
+                }
+            };
+        }
+    }
+}
+
+[Test]
+void test_concurrent_dictionary_crud_factories_and_parallel_stress() {
+    var dict = new ConcurrentDictionary<string, int>(4, 8);
+    Assert.True(dict.IsEmpty);
+    Assert.Equal(0, dict.Count);
+
+    Assert.True(dict.TryAdd("a", 1));
+    Assert.False(dict.TryAdd("a", 2));
+    Assert.Equal(1, dict["a"]);
+    Assert.True(dict.ContainsKey("a"));
+    Assert.Equal(99, dict.GetValueOrDefault("missing", 99));
+    Assert.Throws("KeyNotFoundException", () => { int unusedVal = dict["missing"]; });
+
+    Assert.False(dict.TryUpdate("a", 10, 999));
+    Assert.True(dict.TryUpdate("a", 10, 1));
+    Assert.Equal(10, dict["a"]);
+
+    Assert.Equal(10, dict.GetOrAddValue("a", 999));
+    Assert.Equal(42, dict.GetOrAddValue("const", 42));
+    Assert.True(dict.Remove("const"));
+    Assert.Equal(10, dict.GetOrAdd("a", (string k) => 500));
+    Assert.Equal(20, dict.GetOrAdd("b", (string k) => k.Length * 20));
+    Assert.Equal(21, dict.AddOrUpdate("b", 1, (string k, int old) => old + 1));
+    Assert.Equal(7, dict.AddOrUpdateWith("c", (string k) => 7, (string k, int old) => old + 1));
+    Assert.Equal(8, dict.AddOrUpdateWith("c", (string k) => 7, (string k, int old) => old + 1));
+
+    int removed = 0;
+    Assert.True(dict.TryRemove("a", ref removed));
+    Assert.Equal(10, removed);
+    Assert.False(dict.Remove("a"));
+    Assert.Equal(2, dict.Count);
+
+    // 并发插入扩容 + 并发 AddOrUpdate 精确累加校验。
+    var counters = new ConcurrentDictionary<int, int>(8, 16);
+    using (var s = Task.Scope()) {
+        for (int w = 0; w < 4; w = w + 1) {
+            int workerId = w;
+            async {
+                for (int i = 0; i < 200; i = i + 1) {
+                    int key = workerId * 200 + i;
+                    Assert.True(counters.TryAdd(key, key * 2));
+                    counters.AddOrUpdate(-1, 1, (int k, int old) => old + 1);
+                }
+            };
+        }
+    }
+    Assert.Equal(801, counters.Count);
+    Assert.Equal(800, counters[-1]);
+    for (int k = 0; k < 800; k = k + 1) {
+        int v = 0;
+        Assert.True(counters.TryGetValue(k, ref v));
+        Assert.Equal(k * 2, v);
+    }
+
+    int iterCount = 0;
+    foreach (KeyValuePair<int, int> kv in counters) {
+        if (kv.Key >= 0) {
+            Assert.Equal(kv.Key * 2, kv.Value);
+        }
+        iterCount = iterCount + 1;
+    }
+    Assert.Equal(801, iterCount);
+    counters.Clear();
+    Assert.True(counters.IsEmpty);
+}
+
+[Test]
+void test_concurrent_queue_multi_segment_mpmc() {
+    var q = new ConcurrentQueue<int>();
+    Assert.True(q.IsEmpty);
+    int v = -1;
+    Assert.False(q.TryDequeue(ref v));
+    Assert.False(q.TryPeek(ref v));
+
+    // 单线程跨多个 256 槽分段验证严格 FIFO 顺序。
+    for (int i = 0; i < 700; i = i + 1) {
+        q.Enqueue(i);
+    }
+    Assert.Equal(700, q.Count);
+    Assert.True(q.TryPeek(ref v));
+    Assert.Equal(0, v);
+    int[] snap = q.ToArray();
+    Assert.Equal(700, snap.Length);
+    Assert.Equal(0, snap[0]);
+    Assert.Equal(699, snap[699]);
+
+    for (int i = 0; i < 700; i = i + 1) {
+        Assert.True(q.TryDequeue(ref v));
+        Assert.Equal(i, v);
+    }
+    Assert.True(q.IsEmpty);
+
+    // 4 生产者 + 4 消费者并发入队出队总和校验（零丢包、零重复）。
+    int perProducer = 400;
+    int totalItems = 4 * perProducer;
+    var sumOut = new AtomicLong(0);
+    var consumed = new AtomicInt(0);
+    using (var s = Task.Scope()) {
+        for (int p = 0; p < 4; p = p + 1) {
+            int baseVal = p * perProducer;
+            async {
+                for (int i = 1; i <= perProducer; i = i + 1) {
+                    q.Enqueue(baseVal + i);
+                }
+            };
+        }
+        for (int c = 0; c < 4; c = c + 1) {
+            async {
+                int item = 0;
+                while (consumed.Load() < totalItems) {
+                    if (q.TryDequeue(ref item)) {
+                        sumOut.Add((long)item);
+                        consumed.Increment();
+                    } else {
+                        Task.Yield();
+                    }
+                }
+            };
+        }
+    }
+    long expectedSum = (long)totalItems * (long)(totalItems + 1) / 2L;
+    Assert.Equal(totalItems, consumed.Load());
+    Assert.Equal(expectedSum, sumOut.Load());
+    Assert.True(q.IsEmpty);
+}
+
+[Test]
+void test_concurrent_bag_local_lifo_and_work_stealing() {
+    var bag = new ConcurrentBag<int>();
+    Assert.True(bag.IsEmpty);
+    bag.Add(10);
+    bag.Add(20);
+    bag.Add(30);
+    Assert.Equal(3, bag.Count);
+
+    // 同线程优先 LIFO 弹出最后推入的 30。
+    int peeked = 0;
+    Assert.True(bag.TryPeek(ref peeked));
+    Assert.Equal(30, peeked);
+    int taken = 0;
+    Assert.True(bag.TryTake(ref taken));
+    Assert.Equal(30, taken);
+
+    // 另一线程工作窃取剩余的 [10, 20]（FIFO 窃取 10 再 20）。
+    var stolen1 = new AtomicInt(0);
+    var stolen2 = new AtomicInt(0);
+    var th = Thread.Start(() => {
+        int s1 = 0;
+        int s2 = 0;
+        Assert.True(bag.TryTake(ref s1));
+        Assert.True(bag.TryTake(ref s2));
+        stolen1.Store(s1);
+        stolen2.Store(s2);
+    });
+    th.Join();
+    Assert.Equal(10, stolen1.Load());
+    Assert.Equal(20, stolen2.Load());
+    Assert.True(bag.IsEmpty);
+
+    // 多线程混合自产自消与跨线程窃取总和校验。
+    var sum = new AtomicLong(0);
+    var totalTaken = new AtomicInt(0);
+    int n = 4 * 250;
+    Thread[] producers = new Thread[4];
+    for (int p = 0; p < 4; p = p + 1) {
+        int baseVal = p * 250;
+        producers[p] = Thread.Start(() => {
+            for (int i = 1; i <= 250; i = i + 1) {
+                bag.Add(baseVal + i);
+            }
+        });
+    }
+    for (int p = 0; p < 4; p = p + 1) { producers[p].Join(); }
+    Assert.Equal(n, bag.Count);
+
+    Thread[] consumers = new Thread[4];
+    for (int c = 0; c < 4; c = c + 1) {
+        consumers[c] = Thread.Start(() => {
+            int val = 0;
+            while (bag.TryTake(ref val)) {
+                sum.Add((long)val);
+                totalTaken.Increment();
+            }
+        });
+    }
+    for (int c = 0; c < 4; c = c + 1) { consumers[c].Join(); }
+    Assert.Equal(n, totalTaken.Load());
+    Assert.Equal((long)n * (long)(n + 1) / 2L, sum.Load());
+    Assert.True(bag.IsEmpty);
+}

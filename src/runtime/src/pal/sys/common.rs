@@ -99,6 +99,10 @@ pub(crate) mod process {
             let _ = self.own_group;
             let _ = child.kill();
         }
+        pub(crate) fn terminate(&self, child: &mut Child, force: bool) {
+            let _ = force;
+            self.kill(child);
+        }
     }
 
     pub(crate) fn contains_path_separator(s: &str) -> bool {
@@ -127,6 +131,57 @@ pub(crate) mod random {
 pub(crate) mod signal {
     pub(crate) fn register_fatal_handlers(_: extern "C" fn(i32)) -> bool {
         false
+    }
+    pub(crate) fn install_interrupt_handler(on_signal: fn(i32)) -> bool {
+        #[cfg(windows)]
+        {
+            return win_ctrl::install(on_signal);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = on_signal;
+            false
+        }
+    }
+    #[cfg(windows)]
+    mod win_ctrl {
+        use std::sync::OnceLock;
+        use std::sync::atomic::{AtomicPtr, Ordering};
+
+        static CALLBACK: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+        static INSTALLED: OnceLock<bool> = OnceLock::new();
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn SetConsoleCtrlHandler(
+                handler: Option<unsafe extern "system" fn(u32) -> i32>,
+                add: i32,
+            ) -> i32;
+        }
+
+        unsafe extern "system" fn handler(ctrl_type: u32) -> i32 {
+            let ptr = CALLBACK.load(Ordering::Acquire);
+            if ptr.is_null() {
+                return 0;
+            }
+            let sig = match ctrl_type {
+                0 => 2,
+                1 | 2 | 5 | 6 => 15,
+                _ => return 0,
+            };
+            // SAFETY: `ptr` was stored from a `fn(i32)` function pointer in `install`.
+            let cb: fn(i32) = unsafe { std::mem::transmute(ptr) };
+            cb(sig);
+            1
+        }
+
+        pub(super) fn install(on_signal: fn(i32)) -> bool {
+            *INSTALLED.get_or_init(|| {
+                CALLBACK.store(on_signal as *mut (), Ordering::Release);
+                // SAFETY: `handler` is a valid `PHANDLER_ROUTINE` with `"system"` ABI.
+                unsafe { SetConsoleCtrlHandler(Some(handler), 1) != 0 }
+            })
+        }
     }
     pub(crate) fn leak_fd(file: std::fs::File) -> Option<i32> {
         drop(file);

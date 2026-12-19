@@ -30,7 +30,8 @@ void MeasureCharacters(Bencher b, int count, bool slice, bool unicode) {
         long beforeBytes = sink.Bytes;
         int beforeWrites = sink.Writes;
         for (int i = 0; i < 128; i++) { writer.Write(chars, offset, count); }
-        Assert.Equal(128, sink.Writes - beforeWrites);
+        writer.Flush();
+        Assert.True(sink.Writes - beforeWrites >= 1 && sink.Writes - beforeWrites <= 128);
         Assert.Equal(128L * perWrite, sink.Bytes - beforeBytes);
     });
 }
