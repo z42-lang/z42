@@ -31,6 +31,7 @@ use crate::metadata::Function;
 /// `pc` is mutable via [`Cell`] so callers can stamp the current call-site
 /// position just before invoking a callee, without re-borrowing the
 /// surrounding `Vec<VmFrame>`.
+#[repr(C)]
 #[derive(Debug)]
 pub struct VmFrame {
     /// The executing function — source of the frame's name, file and line table.
@@ -48,6 +49,10 @@ pub struct VmFrame {
     /// from it at snapshot time; a stripped frame (no line info) prints it as
     /// `+0x<offset>` — the offline-resolvable key for `z42d symbolicate`.
     pub pc:        Cell<u32>,
+    /// Snapshot of `AbiFrameStack::arena_seq` when this frame was pushed.
+    /// If unchanged at pop time, none of the four LIFO frame arenas grew during
+    /// this activation so engines can pop inline without calling `FrameService::pop_frame`.
+    pub(in crate::exec) arena_seq: u32,
     /// add-escape-analysis-stack-alloc: the per-context stack-arena lengths when
     /// this frame was pushed. `pop_frame` truncates the arena back to these,
     /// bulk-freeing this frame's stack-allocated objects/arrays (LIFO). Stamped
@@ -66,9 +71,23 @@ pub struct VmFrame {
     pub transient_base: u32,
 }
 
-const ABI_REGS_TAG: usize = 1;
+const ABI_REGS_TAG: usize = z42_abi::services::ABI_FRAME_REGS_TAG;
 const _: () = assert!(core::mem::align_of::<Vec<Value>>() >= 2);
 const _: () = assert!(core::mem::align_of::<z42_abi::services::AbiRegBuffer>() >= 2);
+const _: () = {
+    use core::mem::{align_of, offset_of, size_of};
+    use z42_abi::services::AbiVmFrame;
+    assert!(size_of::<VmFrame>() == size_of::<AbiVmFrame>());
+    assert!(align_of::<VmFrame>() == align_of::<AbiVmFrame>());
+    assert!(offset_of!(VmFrame, func) == offset_of!(AbiVmFrame, func));
+    assert!(offset_of!(VmFrame, regs) == offset_of!(AbiVmFrame, regs));
+    assert!(offset_of!(VmFrame, pc) == offset_of!(AbiVmFrame, pc));
+    assert!(offset_of!(VmFrame, arena_seq) == offset_of!(AbiVmFrame, arena_seq));
+    assert!(offset_of!(VmFrame, stack_obj_base) == offset_of!(AbiVmFrame, stack_obj_base));
+    assert!(offset_of!(VmFrame, stack_arr_base) == offset_of!(AbiVmFrame, stack_arr_base));
+    assert!(offset_of!(VmFrame, struct_base) == offset_of!(AbiVmFrame, struct_base));
+    assert!(offset_of!(VmFrame, transient_base) == offset_of!(AbiVmFrame, transient_base));
+};
 
 /// [`VmFrame::pc`] value of a frame that has not stamped a site yet.
 pub const PC_UNSET: u32 = u32::MAX;
@@ -89,6 +108,7 @@ impl VmFrame {
         Self {
             func, regs,
             pc: Cell::new(PC_UNSET),
+            arena_seq: 0,
             // Arena bases are overwritten by push_frame.
             stack_obj_base: 0, stack_arr_base: 0,
             struct_base: 0, transient_base: 0,
@@ -109,6 +129,7 @@ impl VmFrame {
             func,
             regs: tagged,
             pc: Cell::new(PC_UNSET),
+            arena_seq: 0,
             stack_obj_base: 0,
             stack_arr_base: 0,
             struct_base: 0,

@@ -99,3 +99,63 @@ fn owner_scan_is_allowed() {
     assert_eq!(unsafe { ctx.exec().scan_frames_parked(ctx.core().threads().collector_is_active(), |f| f.len()) }, 1);
     ctx.exec().pop_frame();
 }
+
+#[test]
+fn arena_seq_and_bases_roundtrip_and_restore() {
+    let s = FrameStack::default();
+    assert!(s.push(frame()), "first push is bottom frame");
+    s.record_stack_arena_bases(3, 5);
+    s.record_struct_arena_base(7);
+    s.record_transient_arena_base(11);
+
+    assert!(!s.push(frame()), "second push is nested frame");
+    s.with_frames(|frames| {
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].arena_seq, 0);
+        assert_eq!(frames[1].arena_seq, 3);
+        assert_eq!(frames[1].stack_obj_base, 3);
+        assert_eq!(frames[1].stack_arr_base, 5);
+        assert_eq!(frames[1].struct_base, 7);
+        assert_eq!(frames[1].transient_base, 11);
+    });
+
+    // Simulate inner frame allocating on struct arena and then restoring on pop.
+    s.record_struct_arena_base(19);
+    let popped = s.pop().expect("inner frame");
+    let h = unsafe { &*s.head.get() };
+    assert_ne!(h.arena_seq, popped.arena_seq, "arena_seq must flag dirty inner frame");
+    s.restore_arena_state(
+        popped.stack_obj_base,
+        popped.stack_arr_base,
+        popped.struct_base,
+        popped.transient_base,
+        popped.arena_seq,
+    );
+    let h = unsafe { &*s.head.get() };
+    assert_eq!(h.arena_seq, 3);
+    assert_eq!(h.struct_base, 7);
+    assert!(s.pop().is_some());
+    assert_eq!(s.depth(), 0);
+}
+
+#[test]
+fn grow_beyond_initial_capacity_preserves_frames_and_depth() {
+    let s = FrameStack::default();
+    let count = INITIAL_FRAME_CAP * 2 + 17;
+    for i in 0..count {
+        s.push(frame());
+        s.set_top_pc(i as u32);
+    }
+    assert_eq!((s.depth(), s.published_depth()), (count, count));
+    s.with_frames(|frames| {
+        assert_eq!(frames.len(), count);
+        for (i, f) in frames.iter().enumerate() {
+            assert_eq!(f.pc.get(), i as u32);
+        }
+    });
+    for _ in 0..count {
+        assert!(s.pop().is_some());
+    }
+    assert_eq!((s.depth(), s.published_depth()), (0, 0));
+}
+

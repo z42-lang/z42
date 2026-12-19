@@ -136,6 +136,8 @@ impl ThreadExecState {
     pub(crate) const ASYNC_PENDING_OFFSET: usize = std::mem::offset_of!(Self, jit_head.async_pending);
     pub(crate) const OPTIMIZING_ENGINE_OFFSET: usize = std::mem::offset_of!(Self, jit_head.optimizing_engine);
     pub(crate) const REG_SLAB_OFFSET: usize = std::mem::offset_of!(Self, jit_head.reg_slab);
+    pub(crate) const FRAME_STACK_OFFSET: usize =
+        std::mem::offset_of!(Self, call_stack) + super::call::frame_stack::FrameStack::HEAD_OFFSET;
 
     #[inline(always)]
     pub(crate) fn active_module_override(&self) -> Option<&crate::metadata::Module> {
@@ -466,6 +468,7 @@ impl ThreadExecState {
     pub(crate) fn truncate_struct_arena(&self, mark: usize) {
         if self.struct_arena.with(|a| a.base()) > mark {
             self.struct_arena.with_mut(|a| a.truncate(mark));
+            self.call_stack.record_struct_arena_base(arena_base(mark));
         }
     }
 }
@@ -763,7 +766,13 @@ impl ThreadExecState {
     /// Allocate a non-escaping object for the lifetime of its creating frame.
     #[cfg(test)]
     pub fn alloc_stack_object(&self, frame_id: u32, obj: crate::object::OwnedObject) -> Value {
-        let idx = self.stack_arena.with_mut(|a| a.alloc_obj(frame_id, obj));
+        let (idx, obj_base, arr_base) = self.stack_arena.with_mut(|a| {
+            let idx = a.alloc_obj(frame_id, obj);
+            let (o, ar) = a.bases();
+            (idx, o, ar)
+        });
+        self.call_stack
+            .record_stack_arena_bases(arena_base(obj_base), arena_base(arr_base));
         Value::StackObject { idx, frame_id }
     }
 
@@ -775,17 +784,25 @@ impl ThreadExecState {
         type_desc: Arc<crate::object::TypeDesc>,
         type_args: crate::object::TypeArgs,
     ) -> Value {
-        let idx = self
-            .stack_arena
-            .with_mut(|a| a.alloc_instance(frame_id, type_desc, type_args));
+        let (idx, obj_base, arr_base) = self.stack_arena.with_mut(|a| {
+            let idx = a.alloc_instance(frame_id, type_desc, type_args);
+            let (o, ar) = a.bases();
+            (idx, o, ar)
+        });
+        self.call_stack
+            .record_stack_arena_bases(arena_base(obj_base), arena_base(arr_base));
         Value::StackObject { idx, frame_id }
     }
 
     #[cfg(test)]
     pub(super) fn alloc_stack_array(&self, frame_id: u32, elems: Vec<Value>) -> Value {
-        let idx = self
-            .stack_arena
-            .with_mut(|a| a.alloc_typed_arr(frame_id, crate::object::ElemType::empty(), elems));
+        let (idx, obj_base, arr_base) = self.stack_arena.with_mut(|a| {
+            let idx = a.alloc_typed_arr(frame_id, crate::object::ElemType::empty(), elems);
+            let (o, ar) = a.bases();
+            (idx, o, ar)
+        });
+        self.call_stack
+            .record_stack_arena_bases(arena_base(obj_base), arena_base(arr_base));
         Value::StackArray { idx, frame_id }
     }
 
@@ -798,9 +815,13 @@ impl ThreadExecState {
         len: usize,
         fill: Value,
     ) -> Value {
-        let idx = self
-            .stack_arena
-            .with_mut(|a| a.alloc_typed_arr_filled(frame_id, elem_type, len, fill));
+        let (idx, obj_base, arr_base) = self.stack_arena.with_mut(|a| {
+            let idx = a.alloc_typed_arr_filled(frame_id, elem_type, len, fill);
+            let (o, ar) = a.bases();
+            (idx, o, ar)
+        });
+        self.call_stack
+            .record_stack_arena_bases(arena_base(obj_base), arena_base(arr_base));
         Value::StackArray { idx, frame_id }
     }
 
@@ -812,9 +833,13 @@ impl ThreadExecState {
         elem_type: crate::object::ElemType,
         elems: impl ExactSizeIterator<Item = Value>,
     ) -> Value {
-        let idx = self
-            .stack_arena
-            .with_mut(|a| a.alloc_typed_arr_iter(frame_id, elem_type, elems));
+        let (idx, obj_base, arr_base) = self.stack_arena.with_mut(|a| {
+            let idx = a.alloc_typed_arr_iter(frame_id, elem_type, elems);
+            let (o, ar) = a.bases();
+            (idx, o, ar)
+        });
+        self.call_stack
+            .record_stack_arena_bases(arena_base(obj_base), arena_base(arr_base));
         Value::StackArray { idx, frame_id }
     }
 
@@ -868,9 +893,11 @@ impl ThreadExecState {
         descriptor: Arc<crate::object::TypeDesc>,
         initialize: impl FnOnce(&mut [u8], &mut [Value]),
     ) -> Option<Value> {
-        let idx = self
-            .struct_arena
-            .with_mut(|a| a.alloc_descriptor(frame_id, descriptor, initialize))?;
+        let (idx, base) = self.struct_arena.with_mut(|a| {
+            let idx = a.alloc_descriptor(frame_id, descriptor, initialize)?;
+            Some((idx, a.base()))
+        })?;
+        self.call_stack.record_struct_arena_base(arena_base(base));
         Some(Value::StructRef { idx, frame_id })
     }
 
@@ -889,9 +916,11 @@ impl ThreadExecState {
         layout: Arc<crate::object::StructTypeLayout>,
         initialize: impl FnOnce(&mut [u8], &mut [Value]),
     ) -> Value {
-        let idx = self
-            .struct_arena
-            .with_mut(|a| a.alloc(frame_id, descriptor, type_name, layout, initialize));
+        let (idx, base) = self.struct_arena.with_mut(|a| {
+            let idx = a.alloc(frame_id, descriptor, type_name, layout, initialize);
+            (idx, a.base())
+        });
+        self.call_stack.record_struct_arena_base(arena_base(base));
         Value::StructRef { idx, frame_id }
     }
 
@@ -1041,7 +1070,12 @@ impl ThreadExecState {
 
     #[inline]
     fn transient_alloc(&self, frame_id: u32, payload: TransientPayload) -> u32 {
-        self.transient_arena.with_mut(|a| a.alloc(frame_id, payload))
+        let (idx, base) = self.transient_arena.with_mut(|a| {
+            let idx = a.alloc(frame_id, payload);
+            (idx, a.base())
+        });
+        self.call_stack.record_transient_arena_base(arena_base(base));
+        idx
     }
 
     /// Pop the most recently pushed frame. No-op when empty (defensive).
@@ -1064,6 +1098,13 @@ impl ThreadExecState {
                     cleanup();
                 }
             }
+            self.call_stack.restore_arena_state(
+                f.stack_obj_base,
+                f.stack_arr_base,
+                f.struct_base,
+                f.transient_base,
+                f.arena_seq,
+            );
             if self.call_stack.depth() == 0 {
                 self.engine_guards.release();
             }
@@ -1226,13 +1267,8 @@ fn arena_base(len: usize) -> u32 {
 }
 
 /// Register a frame in the running context and install its guards at the bottom frame.
-pub fn push_frame(ctx: &crate::vm::VmContext, mut frame: crate::exec::frames::VmFrame) {
+pub fn push_frame(ctx: &crate::vm::VmContext, frame: crate::exec::frames::VmFrame) {
     let state = ctx.exec();
-    let (stack_obj_base, stack_arr_base) = state.stack_arena.with(|a| a.bases());
-    frame.stack_obj_base = arena_base(stack_obj_base);
-    frame.stack_arr_base = arena_base(stack_arr_base);
-    frame.struct_base = arena_base(state.struct_arena.with(|a| a.base()));
-    frame.transient_base = arena_base(state.transient_arena.with(|a| a.base()));
     if state.call_stack.push(frame) {
         // Bottom frame: a new activation chain on this thread. Scope this
         // context's VM / heap into the thread-locals until the stack is empty

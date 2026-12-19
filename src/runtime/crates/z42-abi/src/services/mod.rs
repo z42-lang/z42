@@ -27,7 +27,7 @@ mod structs;
 pub use array::ArrayService;
 pub use codegen::CodegenService;
 pub use dispatch::{AbiJitFuncInfo, AbiLoweredIr, DispatchService, PinOpKind};
-pub use frame::{AbiRegBuffer, FrameService};
+pub use frame::{AbiFrameStack, AbiRegBuffer, AbiVmFrame, FrameService, ABI_FRAME_REGS_TAG};
 pub use object::{ObjectService, TypeOpKind};
 pub use structs::{RefOpKind, StructService};
 

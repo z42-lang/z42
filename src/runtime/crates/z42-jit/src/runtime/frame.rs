@@ -543,8 +543,85 @@ impl NativeOutcome {
     }
 }
 
+/// Stamp the running thread's top `VmFrame::pc` inline via `AbiFrameStack` (0 FFI calls).
+#[inline(always)]
+pub(crate) unsafe fn inline_set_top_pc(rt: &JitRuntime, ctx: ThreadHandle, pc: u32) {
+    let fs = unsafe { rt.services.frame_stack_ptr(ctx) };
+    if !fs.is_null() {
+        let len = unsafe { (*fs).len };
+        if len > 0 {
+            unsafe { (*(*fs).ptr.add(len - 1)).pc = pc };
+            return;
+        }
+    }
+    unsafe { (rt.services.frame.set_top_frame_pc)(ctx, pc) };
+}
+
+/// Push a nested activation frame directly onto `AbiFrameStack` when `len > 0 && len < cap`,
+/// falling back to `FrameService::push_frame` for bottom frames (`engine_guards::install`)
+/// and buffer growth.
+#[inline(always)]
+unsafe fn inline_push_frame(
+    rt: &JitRuntime,
+    ctx: ThreadHandle,
+    func: FuncHandle,
+    regs_buf: *const AbiRegBuffer,
+) {
+    let fs = unsafe { rt.services.frame_stack_ptr(ctx) };
+    if !fs.is_null() {
+        let h = unsafe { &mut *fs };
+        let len = h.len;
+        if len > 0 && len < h.cap {
+            let tagged_regs = if regs_buf.is_null() {
+                core::ptr::null()
+            } else {
+                (regs_buf as usize | z42_abi::services::ABI_FRAME_REGS_TAG) as *const core::ffi::c_void
+            };
+            unsafe {
+                h.ptr.add(len).write(z42_abi::services::AbiVmFrame {
+                    func,
+                    regs: tagged_regs,
+                    pc: u32::MAX,
+                    arena_seq: h.arena_seq,
+                    stack_obj_base: h.stack_obj_base,
+                    stack_arr_base: h.stack_arr_base,
+                    struct_base: h.struct_base,
+                    transient_base: h.transient_base,
+                });
+            }
+            let new_len = len + 1;
+            h.len = new_len;
+            h.depth.store(new_len, std::sync::atomic::Ordering::Relaxed);
+            return;
+        }
+    }
+    let _ = unsafe { (rt.services.frame.push_frame)(ctx, func, regs_buf) };
+}
+
+/// Pop an arena-clean nested activation frame directly from `AbiFrameStack` when
+/// `len > 1 && arena_seq == top.arena_seq`, falling back to `FrameService::pop_frame`
+/// for bottom frames (`engine_guards::release`) or frames that grew a frame arena.
+#[inline(always)]
+unsafe fn inline_pop_frame(rt: &JitRuntime, ctx: ThreadHandle) {
+    let fs = unsafe { rt.services.frame_stack_ptr(ctx) };
+    if !fs.is_null() {
+        let h = unsafe { &mut *fs };
+        let len = h.len;
+        if len > 1 {
+            let new_len = len - 1;
+            let top = unsafe { &*h.ptr.add(new_len) };
+            if h.arena_seq == top.arena_seq {
+                h.len = new_len;
+                h.depth.store(new_len, std::sync::atomic::Ordering::Relaxed);
+                return;
+            }
+        }
+    }
+    unsafe { (rt.services.frame.pop_frame)(ctx) };
+}
+
 /// The single native activation sequence:
-/// `FrameService::push_frame` → invoke compiled machine code → `FrameService::pop_frame`.
+/// inline `FrameStack` push → invoke compiled machine code → inline `FrameStack` pop.
 /// `frame` must already be pinned at its execution address (`sync_native_regs` called).
 #[inline]
 pub(crate) unsafe fn enter_compiled(
@@ -555,9 +632,9 @@ pub(crate) unsafe fn enter_compiled(
     frame: &mut NativeFrame,
 ) -> NativeOutcome {
     let jit_fn: JitFn = unsafe { core::mem::transmute(code) };
-    let _ = unsafe { (rt.services.frame.push_frame)(ctx, func, &frame.regs) };
+    unsafe { inline_push_frame(rt, ctx, func, &frame.regs) };
     let r = unsafe { jit_fn(frame, ctx) };
-    unsafe { (rt.services.frame.pop_frame)(ctx) };
+    unsafe { inline_pop_frame(rt, ctx) };
     if r == 0 {
         NativeOutcome::Returned(JitFrame::take_ret(frame))
     } else if r == JIT_STATUS_SUSPEND {
@@ -601,9 +678,9 @@ pub(crate) unsafe fn enter_compiled_resume(
     site_idx: i32,
 ) -> NativeOutcome {
     let resume_fn: JitResumeFn = unsafe { core::mem::transmute(entry.ptr) };
-    let _ = unsafe { (rt.services.frame.push_frame)(ctx, entry.func, &frame.regs) };
+    unsafe { inline_push_frame(rt, ctx, entry.func, &frame.regs) };
     let r = unsafe { resume_fn(frame, ctx, site_idx) };
-    unsafe { (rt.services.frame.pop_frame)(ctx) };
+    unsafe { inline_pop_frame(rt, ctx) };
     if r == 0 {
         NativeOutcome::Returned(JitFrame::take_ret(frame))
     } else if r == JIT_STATUS_SUSPEND {
