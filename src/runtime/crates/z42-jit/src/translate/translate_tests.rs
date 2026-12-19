@@ -1066,4 +1066,223 @@ fn hoisted_array_single_bounds_guard_handles_fast_non_packed_and_oob() {
     assert_eq!(arr_ok.set_fallbacks, 1);
 }
 
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn non_hoisted_inline_array_set_and_ref_get_skip_shape_helpers() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    static SHAPE_HELPER_HITS: AtomicUsize = AtomicUsize::new(0);
+    static FALLBACK_SET_HITS: AtomicUsize = AtomicUsize::new(0);
+    static FALLBACK_GET_HITS: AtomicUsize = AtomicUsize::new(0);
+    static KIND_TO_TAG: [u8; 8] = [
+        TAG_NULL, // 0 -> Null
+        7,        // 1 -> Object
+        6,        // 2 -> Str
+        4,        // 3 -> Array
+        0xFF,     // 4 -> slow
+        0xFF,     // 5 -> slow
+        0xFF,     // 6 -> slow
+        0xFF,     // 7 -> BoxedValue -> slow
+    ];
+
+    #[repr(C, align(8))]
+    struct FakeHeapArray<const N: usize> {
+        gen: u16,
+        _pad0: u16,
+        size: u32,
+        kind: u64,
+        data: [u64; N],
+    }
+
+    extern "C" fn stub_shape_unexpected(
+        _: *mut u8,
+        _: *const u8,
+        _: u32,
+        _: *mut *const u8,
+        _: *mut i64,
+        _: *mut i64,
+    ) {
+        SHAPE_HELPER_HITS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    extern "C" fn stub_array_set_fallback(
+        _: *mut u8,
+        _: *const u8,
+        _: u32,
+        _: u32,
+        _: u32,
+    ) -> u8 {
+        FALLBACK_SET_HITS.fetch_add(1, Ordering::Relaxed);
+        0
+    }
+
+    extern "C" fn stub_array_get_fallback(
+        frame_ptr: *mut u8,
+        _: *const u8,
+        dst: u32,
+        _: u32,
+        _: u32,
+        _: u8,
+    ) -> u8 {
+        FALLBACK_GET_HITS.fetch_add(1, Ordering::Relaxed);
+        let frame = unsafe { &mut *(frame_ptr as *mut TestFrame) };
+        let regs = unsafe { core::slice::from_raw_parts_mut(frame.regs_ptr, frame.regs_len) };
+        regs[dst as usize] = i64_val(999);
+        0
+    }
+
+    let mut layout: VmLayout = unsafe { core::mem::zeroed() };
+    layout.abi_version = VM_LAYOUT_VERSION;
+    layout.struct_size = core::mem::size_of::<VmLayout>() as u32;
+    layout.value_stride = core::mem::size_of::<AbiValue>() as i64;
+    layout.jit_frame_regs_ptr_offset = core::mem::offset_of!(TestFrame, regs_ptr) as i32;
+    layout.jit_frame_ret_offset = core::mem::offset_of!(TestFrame, ret) as i32;
+    layout.jit_frame_has_ret_offset = core::mem::offset_of!(TestFrame, has_ret) as i32;
+    layout.vm_stack_limit_offset = core::mem::offset_of!(TestCtx, stack_limit) as i32;
+    layout.vm_safepoint_skip_offset = core::mem::offset_of!(TestCtx, safepoint_skip) as i32;
+    layout.arr_handle_addr_mask = (1u64 << 48) - 1;
+    layout.arr_handle_gen_shift = 48;
+    layout.arr_gen_offset = core::mem::offset_of!(FakeHeapArray<4>, gen) as i32;
+    layout.arr_size_offset = core::mem::offset_of!(FakeHeapArray<4>, size) as i32;
+    layout.arr_kind_offset = core::mem::offset_of!(FakeHeapArray<4>, kind) as i32;
+    layout.arr_data_offset = core::mem::offset_of!(FakeHeapArray<4>, data) as i64;
+    layout.arr_mode_mask_bits = 0x7;
+    layout.arr_mode_i32 = 1;
+    layout.arr_mode_i64 = 2;
+    layout.arr_mode_ref = 5;
+    layout.ref_word_kind_mask = 0x7;
+    layout.ref_word_slow_path_tag = 0xFF;
+    layout.kind_to_value_tag_ptr = KIND_TO_TAG.as_ptr();
+
+    let symbols = [
+        HelperSymbol::new("jit_stack_overflow", stub_void as *const c_void),
+        HelperSymbol::new("jit_check_safepoint_slow", stub_void as *const c_void),
+        HelperSymbol::new("jit_array_data_opt", stub_shape_unexpected as *const c_void),
+        HelperSymbol::new("jit_array_ref_data_opt", stub_shape_unexpected as *const c_void),
+        HelperSymbol::new("jit_array_set", stub_array_set_fallback as *const c_void),
+        HelperSymbol::new("jit_array_get", stub_array_get_fallback as *const c_void),
+    ];
+    let mut compiler = LazyCompiler::setup(layout, &symbols, IrCompilerConfig::default()).unwrap();
+
+    // Copy array params into local regs `%4` / `%5` so neither is eligible for entry-block hoist.
+    // Function: %4 = copy %0 (i32[]); %5 = copy %1 (ref[]); %4[%2] = %3; %6 = %5[%2]; ret %6
+    let insns = [
+        IrInsn::Copy { dst: 4, src: 0 },
+        IrInsn::Copy { dst: 5, src: 1 },
+        IrInsn::ArraySet {
+            arr: 4,
+            idx: 2,
+            val: 3,
+        },
+        IrInsn::ArrayGet {
+            dst: 6,
+            arr: 5,
+            idx: 2,
+            erased: 0,
+        },
+    ];
+    let blocks = [IrBlock {
+        insns_start: 0,
+        insns_len: insns.len() as u32,
+        terminator: IrTerm::RetVal { reg: 6 },
+    }];
+    let reg_types = [
+        IrType::Ref,
+        IrType::Ref,
+        IrType::I32,
+        IrType::I32,
+        IrType::Ref,
+        IrType::Ref,
+        IrType::Ref,
+    ];
+    let name = "non_hoisted_array_ops";
+    let func = IrFunction {
+        abi_version: IR_VERSION,
+        name: AbiStr::from_str(name),
+        param_count: 4,
+        max_reg: 6,
+        reg_types_ptr: reg_types.as_ptr(),
+        reg_types_len: reg_types.len(),
+        blocks_ptr: blocks.as_ptr(),
+        blocks_len: blocks.len(),
+        insns_ptr: insns.as_ptr(),
+        insns_len: insns.len(),
+        ..IrFunction::EMPTY
+    };
+    let code = compiler.compile_fn(&func, None).unwrap();
+
+    let mut i32_arr = FakeHeapArray::<4> {
+        gen: 7,
+        _pad0: 0,
+        size: 16, // 4 x i32
+        kind: 1,  // arr_mode_i32
+        data: [0; 4],
+    };
+    let obj_word = 0x1234_5670u64 | 1u64; // Object ref word (kind 1)
+    let boxed_word = 0x2222_3330u64 | 7u64; // BoxedValue (kind 7 -> slow path)
+    let mut ref_arr = FakeHeapArray::<4> {
+        gen: 3,
+        _pad0: 0,
+        size: 32, // 4 x 8B ref word
+        kind: 5,  // arr_mode_ref
+        data: [obj_word, 0, boxed_word, 0],
+    };
+
+    let make_handle = |ptr: u64, gen: u16| AbiValue {
+        tag: z42_abi::types::value_tag::ARRAY,
+        _pad: [0; 7],
+        payload: ptr | ((gen as u64) << 48),
+    };
+    let h_i32 = make_handle(core::ptr::addr_of_mut!(i32_arr) as u64, 7);
+    let h_ref = make_handle(core::ptr::addr_of_mut!(ref_arr) as u64, 3);
+
+    SHAPE_HELPER_HITS.store(0, Ordering::Relaxed);
+    FALLBACK_SET_HITS.store(0, Ordering::Relaxed);
+    FALLBACK_GET_HITS.store(0, Ordering::Relaxed);
+
+    // 1. In-bounds object ref read + i32 write: zero shape helper or fallback hits.
+    let mut regs = [h_i32, h_ref, i64_val(0), i64_val(77), AbiValue::NULL, AbiValue::NULL, AbiValue::NULL];
+    let (rc, ret) = unsafe { invoke(code, &mut regs) };
+    assert_eq!(rc, 0);
+    let rv = ret.unwrap();
+    assert_eq!(rv.tag, 7);
+    assert_eq!(rv.payload, 0x1234_5670u64);
+    assert_eq!(i32_arr.data[0] as u32 as i32, 77);
+    assert_eq!(SHAPE_HELPER_HITS.load(Ordering::Relaxed), 0);
+    assert_eq!(FALLBACK_SET_HITS.load(Ordering::Relaxed), 0);
+    assert_eq!(FALLBACK_GET_HITS.load(Ordering::Relaxed), 0);
+
+    // 2. Null ref element (raw == 0) decodes inline to TAG_NULL without fallback.
+    let mut regs_null = [h_i32, h_ref, i64_val(1), i64_val(-5), AbiValue::NULL, AbiValue::NULL, AbiValue::NULL];
+    let (rc, ret) = unsafe { invoke(code, &mut regs_null) };
+    assert_eq!(rc, 0);
+    let rv = ret.unwrap();
+    assert_eq!(rv.tag, TAG_NULL);
+    assert_eq!(rv.payload, 0);
+    assert_eq!((i32_arr.data[0] >> 32) as u32 as i32, -5);
+    assert_eq!(SHAPE_HELPER_HITS.load(Ordering::Relaxed), 0);
+    assert_eq!(FALLBACK_SET_HITS.load(Ordering::Relaxed), 0);
+    assert_eq!(FALLBACK_GET_HITS.load(Ordering::Relaxed), 0);
+
+    // 3. Boxed ref element (kind 7 -> slow tag) routes ArrayGet to fallback while ArraySet stays inline.
+    let mut regs_box = [h_i32, h_ref, i64_val(2), i64_val(9), AbiValue::NULL, AbiValue::NULL, AbiValue::NULL];
+    let (rc, ret) = unsafe { invoke(code, &mut regs_box) };
+    assert_eq!(rc, 0);
+    assert_eq!(ret.unwrap().payload as i64, 999);
+    assert_eq!(i32_arr.data[1] as u32 as i32, 9);
+    assert_eq!(FALLBACK_SET_HITS.load(Ordering::Relaxed), 0);
+    assert_eq!(FALLBACK_GET_HITS.load(Ordering::Relaxed), 1);
+
+    // 4. Stale handle generation routes both to fallback (never hits shape helpers).
+    let stale_i32 = make_handle(core::ptr::addr_of_mut!(i32_arr) as u64, 99);
+    let stale_ref = make_handle(core::ptr::addr_of_mut!(ref_arr) as u64, 99);
+    let mut regs_stale = [stale_i32, stale_ref, i64_val(0), i64_val(1), AbiValue::NULL, AbiValue::NULL, AbiValue::NULL];
+    let (rc, _) = unsafe { invoke(code, &mut regs_stale) };
+    assert_eq!(rc, 0);
+    assert_eq!(SHAPE_HELPER_HITS.load(Ordering::Relaxed), 0);
+    assert_eq!(FALLBACK_SET_HITS.load(Ordering::Relaxed), 1);
+    assert_eq!(FALLBACK_GET_HITS.load(Ordering::Relaxed), 2);
+}
+
+
 
