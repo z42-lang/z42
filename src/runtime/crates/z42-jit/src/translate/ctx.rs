@@ -147,9 +147,22 @@ pub(super) struct TxCtx<'a, 'b> {
     pub(super) slice_len: usize,
     pub(super) local_i: usize,
     pub(super) next_is_legacy_suspend: bool,
+    pub(super) bce_active: Option<(&'a super::bce::BceLoop, &'a [u32])>,
+    pub(super) bce_pre_target: Option<(&'a super::bce::BceLoop, Block, &'a [u32])>,
+    pub(super) bce_back_target: Option<Block>,
 }
 
 impl<'a, 'b> TxCtx<'a, 'b> {
+    #[inline]
+    pub(super) fn is_bce_checked(&self, arr: u32, idx: u32) -> bool {
+        let Some((bce, active_extra)) = self.bce_active else {
+            return false;
+        };
+        idx == bce.idx_reg
+            && self.local_i < bce.step_pos
+            && (arr == bce.bound_arr || active_extra.contains(&arr))
+    }
+
     #[inline]
     pub(super) fn known_int_const(&self, reg: u32) -> Option<i64> {
         self.block_int_consts

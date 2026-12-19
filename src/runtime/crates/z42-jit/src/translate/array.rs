@@ -150,6 +150,23 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         let val_addr = reg_addr(self.builder, self.regs_base, val);
                         load_payload_i64(self.builder, val_addr)
                     };
+                    if self.is_bce_checked(arr, idx) {
+                        if let Some((data_ptr, _len, _width)) = self.lookup_hoisted_array(arr) {
+                            let off = self.builder.ins().ishl_imm_u(idx_v, mode.shift() as i64);
+                            let addr = self.builder.ins().iadd(data_ptr, off);
+                            if mode.shift() == 2 {
+                                let v32 = self.builder.ins().ireduce(types::I32, val_v);
+                                self.builder
+                                    .ins()
+                                    .store(MemFlagsData::trusted(), v32, addr, 0);
+                            } else {
+                                self.builder
+                                    .ins()
+                                    .store(MemFlagsData::trusted(), val_v, addr, 0);
+                            }
+                            return Ok(());
+                        }
+                    }
                     let helper_blk = self.builder.create_block();
                     let done_blk = self.builder.create_block();
                     self.builder.set_cold_block(helper_blk);
@@ -303,14 +320,41 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         mode: PackedArrayMode,
         erased_arg: cranelift_codegen::ir::Value,
     ) {
-        let slow = self.builder.create_block();
-        let done = self.builder.create_block();
         let index = if self.promoted.get(idx as usize).copied().unwrap_or(false) {
             self.builder.use_var(Variable::from_u32(idx))
         } else {
             let idx_addr = reg_addr(self.builder, self.regs_base, idx);
             load_payload_i64(self.builder, idx_addr)
         };
+        if self.is_bce_checked(arr, idx) {
+            if let Some((data, _len, _width)) = self.lookup_hoisted_array(arr) {
+                let offset = self.builder.ins().ishl_imm_u(index, mode.shift() as i64);
+                let address = self.builder.ins().iadd(data, offset);
+                let flags = MemFlagsData::trusted();
+                let element = if mode.shift() == 2 {
+                    let raw = self.builder.ins().load(types::I32, flags, address, 0);
+                    self.builder.ins().sextend(types::I64, raw)
+                } else {
+                    self.builder.ins().load(types::I64, flags, address, 0)
+                };
+                if self.promoted.get(dst as usize).copied().unwrap_or(false) {
+                    let val = if is_typed(self.reg_types, dst, IrType::F64) {
+                        self.builder
+                            .ins()
+                            .bitcast(types::F64, MemFlagsData::new(), element)
+                    } else {
+                        element
+                    };
+                    self.builder.def_var(Variable::from_u32(dst), val);
+                } else {
+                    let dest = reg_addr(self.builder, self.regs_base, dst);
+                    store_const_tag(self.builder, dest, tag, element);
+                }
+                return;
+            }
+        }
+        let slow = self.builder.create_block();
+        let done = self.builder.create_block();
         let (data, len) = if let Some((data, len, _width)) = self.lookup_hoisted_array(arr) {
             // `jit_packed` returns `len == 0` when `width == 0`, so the unsigned
             // bounds check below catches both non-packed and out-of-bounds accesses.
@@ -519,6 +563,84 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 self.pending_tagged_reg = Some((dst, params[0], params[1]));
             }
             return;
+        }
+
+        if self.is_bce_checked(arr, idx) {
+            if let Some((data_ptr, _len, _info)) = hoisted_ref {
+                let helper_blk = self.builder.create_block();
+                let store_ref_blk = self.builder.create_block();
+                let done_blk = self.builder.create_block();
+                let forward_ref = self.next_field_obj == Some(dst);
+                if forward_ref {
+                    self.builder.append_block_param(done_blk, types::I8);
+                    self.builder.append_block_param(done_blk, types::I64);
+                }
+                let ref_off = self.builder.ins().ishl_imm_u(idx_v, 3);
+                let ref_addr = self.builder.ins().iadd(data_ptr, ref_off);
+                let ref_raw = self
+                    .builder
+                    .ins()
+                    .atomic_load(types::I64, MemFlagsData::trusted(), ref_addr);
+                let ref_kind = self
+                    .builder
+                    .ins()
+                    .band_imm_u(ref_raw, self.layout.ref_word_kind_mask as i64);
+                let ref_table = self
+                    .builder
+                    .ins()
+                    .iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
+                let ref_tag_addr = self.builder.ins().iadd(ref_table, ref_kind);
+                let ref_tag_i8 = self
+                    .builder
+                    .ins()
+                    .load(types::I8, MemFlagsData::trusted(), ref_tag_addr, 0);
+                let ref_boxed = self.builder.ins().icmp_imm_u(
+                    IntCC::Equal,
+                    ref_tag_i8,
+                    self.layout.ref_word_slow_path_tag as i64,
+                );
+                self.builder
+                    .ins()
+                    .brif(ref_boxed, helper_blk, &[], store_ref_blk, &[]);
+
+                self.builder.switch_to_block(store_ref_blk);
+                let ref_payload = self
+                    .builder
+                    .ins()
+                    .band_imm_s(ref_raw, !(self.layout.ref_word_kind_mask as i64));
+                let ref_dst_addr = reg_addr(self.builder, self.regs_base, dst);
+                store_tagged(self.builder, ref_dst_addr, ref_tag_i8, ref_payload);
+                if forward_ref {
+                    self.builder.ins().jump(
+                        done_blk,
+                        &[BlockArg::Value(ref_tag_i8), BlockArg::Value(ref_payload)],
+                    );
+                } else {
+                    self.builder.ins().jump(done_blk, &[]);
+                }
+
+                self.builder.switch_to_block(helper_blk);
+                self.spill_promoted_int(idx, idx_v);
+                self.array_get_helper(dst, arr, idx, erased_arg);
+                if forward_ref {
+                    let h_addr = reg_addr(self.builder, self.regs_base, dst);
+                    let h_tag = load_tag(self.builder, h_addr);
+                    let h_pay = load_payload_i64(self.builder, h_addr);
+                    self.builder.ins().jump(
+                        done_blk,
+                        &[BlockArg::Value(h_tag), BlockArg::Value(h_pay)],
+                    );
+                } else {
+                    self.builder.ins().jump(done_blk, &[]);
+                }
+
+                self.builder.switch_to_block(done_blk);
+                if forward_ref {
+                    let params = self.builder.block_params(done_blk);
+                    self.pending_tagged_reg = Some((dst, params[0], params[1]));
+                }
+                return;
+            }
         }
 
         let (data_ptr, len, info) = match hoisted_ref {

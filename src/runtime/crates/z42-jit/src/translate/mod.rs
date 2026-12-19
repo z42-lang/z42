@@ -20,6 +20,7 @@ use reg_access::{
 mod reg_access;
 mod ctx;
 mod hoist;
+mod bce;
 use ctx::TxCtx;
 mod value;
 mod arith;
@@ -704,6 +705,10 @@ pub(crate) fn translate_function(
     let pred_counts = term::compute_pred_counts(blocks, entry_mode);
     let mut skipped_blocks = vec![false; blocks.len()];
     let allow_if_convert = exceptions.is_empty() && entry_mode != EntryMode::AsyncResume;
+    let (bce_by_pre, bce_by_body) =
+        bce::compute_bce_loops(blocks, insns, exceptions, reg_types, &reg_defs, strs, entry_mode);
+    let mut bce_fast_blocks: std::collections::HashMap<usize, (cranelift_codegen::ir::Block, Vec<u32>)> =
+        std::collections::HashMap::new();
 
     let mut next_resume_site = 0usize;
     for (block_idx, block) in blocks.iter().enumerate() {
@@ -751,449 +756,513 @@ pub(crate) fn translate_function(
         let slice = &insns[start..end];
 
         block_int_consts.fill(None);
-        let mut cache = RegCache::new();
-        let mut cx = TxCtx {
-            builder: &mut builder,
-            cache: &mut cache,
-            func_name,
-            reg_types,
-            blocks,
-            insns,
-            pred_counts: &pred_counts,
-            skipped_blocks: &mut skipped_blocks,
-            allow_if_convert,
-            call_sites,
-            vcall_sites,
-            aux_sites,
-            strs,
-            layout,
-            vcall_leaf_pics,
-            barrier,
-            promoted: &promoted,
-            reg_reads: &reg_reads,
-            reg_defs: &reg_defs,
-            first_local: first_local as u32,
-            max_reg: func.max_reg,
-            cl_blocks: &cl_blocks,
-            regs_base,
-            frame_val,
-            ctx_val,
-            ptr,
-            block_idx,
-            catch_info,
-            catch_chain: &catch_chain,
-            hoisted_arrays: &mut hoisted_arrays,
-            hoisted_fields: &mut hoisted_fields,
-            hoisted_ref_arrays: &mut hoisted_ref_arrays,
-            scoped_hoists: &mut scoped_hoists,
-            hoist_preheaders: &hoist_plan.is_preheader,
-            hr_array_ref_data,
-            hr_const_i32,
-            hr_const_i64,
-            hr_const_f64,
-            hr_const_bool,
-            hr_const_char,
-            hr_const_null,
-            hr_const_str,
-            hr_copy,
-            hr_add,
-            hr_sub,
-            hr_mul,
-            hr_div,
-            hr_rem,
-            hr_eq,
-            hr_ne,
-            hr_lt,
-            hr_le,
-            hr_gt,
-            hr_ge,
-            hr_and,
-            hr_or,
-            hr_not,
-            hr_neg,
-            hr_bit_and,
-            hr_bit_or,
-            hr_bit_xor,
-            hr_bit_not,
-            hr_shl,
-            hr_shr,
-            hr_eq_str,
-            hr_add_str,
-            hr_to_str_u64,
-            hr_add_str_u64,
-            hr_str_concat,
-            hr_to_str,
-            hr_call,
-            hr_call_append,
-            hr_call_direct,
-            hr_call_mta,
-            hr_direct_call_post_cold,
-            append_ics,
-            direct_call_ics,
-            direct_call_ctx,
-            in_loop: &in_loop,
-            allow_non_loop_direct_calls,
-            hr_builtin,
-            hr_capture_direct_suspend,
-            hr_native_module,
-            hr_array_new,
-            hr_array_new_lit,
-            hr_array_get,
-            hr_array_data,
-            hr_array_set,
-            hr_array_len,
-            hr_obj_new,
-            hr_obj_new_ctorless_fast,
-            hr_typeof,
-            hr_field_get,
-            hr_field_set,
-            hr_vcall,
-            hr_vcall_leaf,
-            hr_vcall_mta,
-            hr_is_instance,
-            hr_is_instance_ic,
-            hr_as_cast,
-            hr_as_cast_ic,
-            type_check_ics,
-            hr_static_get,
-            hr_static_set,
-            hr_struct_alloc,
-            hr_struct_copy,
-            hr_struct_copy_dynamic,
-            hr_struct_field_get_prim,
-            hr_struct_field_set_prim,
-            hr_get_bool,
-            hr_throw,
-            hr_install_catch,
-            hr_install_local_catch,
-            hr_match_catch_type,
-            hr_load_fn,
-            hr_mk_clos,
-            hr_call_indirect,
-            hr_default_of,
-            hr_method_type_arg,
-            hr_load_method_witness,
-            hr_method_struct_alloc,
-            hr_method_default,
-            hr_convert,
-            hr_check_safepoint_slow,
-            hr_fatal_pending,
-            bool_mem_needed: &bool_mem_needed,
-            dom_int_consts: &dom_int_consts,
-            block_int_consts: &mut block_int_consts,
-            pending_br_cond: None,
-            pending_tagged_reg: None,
-            prev_tagged_reg: None,
-            next_field_obj: None,
-            slice_len: slice.len(),
-            local_i: 0,
-            next_is_legacy_suspend: false,
-        };
+        let bce_fast_pair = bce_fast_blocks.get(&block_idx).cloned().zip(bce_by_body.get(&block_idx));
+        let num_passes = if bce_fast_pair.is_some() { 2 } else { 1 };
 
-        let mut local_i = 0usize;
-        while local_i < slice.len() {
-            let instr = &slice[local_i];
-            let next_instr = slice.get(local_i + 1);
-            cx.local_i = local_i;
-            cx.pending_br_cond = None;
-            cx.prev_tagged_reg = cx.pending_tagged_reg.take();
-            cx.next_field_obj = match next_instr {
-                Some(
-                    IrInsn::FieldGet { obj, .. }
-                    | IrInsn::FieldSet { obj, .. }
-                    | IrInsn::VCall { obj, .. },
-                ) => Some(*obj),
-                _ => None,
+        for pass in 0..num_passes {
+            let is_bce_fast = pass == 1;
+            let (cur_bce_active, cur_bce_back) = if is_bce_fast {
+                let Some(((fast_blk, active_extra), bce)) = bce_fast_pair.as_ref() else {
+                    continue;
+                };
+                builder.switch_to_block(*fast_blk);
+                block_int_consts.fill(None);
+                (Some((*bce, active_extra.as_slice())), Some(*fast_blk))
+            } else {
+                (None, None)
             };
-            cx.next_is_legacy_suspend = is_legacy_suspend_follower(next_instr, aux_sites);
-            if !instr_uses_int_cache(reg_types, instr) {
-                cx.cache.flush(cx.builder, cx.regs_base);
-            }
-            // Fuse adjacent `call_dst = Call(2-arg guarded index get)` + `cv_dst = Convert(call_dst, to_tag)`
-            // when `call_dst` is single-def, single-use `Unknown` and `to_tag` maps directly to a
-            // packed backing array mode (I32 / I64 / F32 / F64 / Char).
-            if entry_mode != EntryMode::AsyncResume {
-                if let (
-                    IrInsn::Call { dst: call_dst, site },
-                    Some(IrInsn::Convert {
-                        dst: cv_dst,
-                        src,
-                        to_tag,
-                    }),
-                ) = (*instr, next_instr.copied())
-                {
-                    const T_I32: u8 = 0x04;
-                    const T_I64: u8 = 0x05;
-                    const T_F32: u8 = 0x0A;
-                    const T_F64: u8 = 0x0B;
-                    const T_CHAR: u8 = 0x0C;
-                    let cs = call_sites[site as usize];
-                    let args_slice = unsafe { cs.args.as_slice() };
-                    let fusable = src == call_dst
-                        && matches!(to_tag, T_I32 | T_I64 | T_F32 | T_F64 | T_CHAR)
-                        && reg_types.get(call_dst as usize).copied() == Some(IrType::Unknown)
-                        && reg_defs.get(call_dst as usize).copied() == Some(1)
-                        && reg_uses.get(call_dst as usize).copied() == Some(1)
-                        && args_slice.len() == 2
-                        && cs.mta.len == 0
-                        && cs.direct_reader.entry.is_null()
-                        && cx
-                            .str_intrinsic_of_call(cs.str_intrinsic, cs.mta, args_slice)
-                            .is_none();
-                    if fusable {
-                        cx.emit_guarded_index_get_ic(
-                            call_dst,
-                            cs.func,
-                            cs.args,
-                            cs.method_id,
-                            cs.token_ptr,
-                            cs.linear_offset,
-                            Some((cv_dst, to_tag)),
-                        );
-                        if let Some(slot) = cx.block_int_consts.get_mut(call_dst as usize) {
-                            *slot = None;
-                        }
-                        if let Some(slot) = cx.block_int_consts.get_mut(cv_dst as usize) {
-                            *slot = None;
-                        }
-                        local_i += 2;
-                        continue;
-                    }
-                }
-            }
-            match instr {
-                // Type hints do not reserve frame slots. Copy has a void helper
-                // and unsigned ToStr forms a slot address directly.
-                IrInsn::Copy { src, .. } | IrInsn::ToStr { src, .. } if *src > func.max_reg => {
-                    return Err(format!("JIT: source register %{src} outside frame of `{func_name}`"));
-                }
-                IrInsn::ConstI32 { .. }
-                | IrInsn::ConstI64 { .. }
-                | IrInsn::ConstF64 { .. }
-                | IrInsn::ConstBool { .. }
-                | IrInsn::ConstChar { .. }
-                | IrInsn::ConstNull { .. }
-                | IrInsn::ConstStr { .. }
-                | IrInsn::Copy { .. }
-                | IrInsn::StrConcat { .. }
-                | IrInsn::ToStr { .. } => cx.tr_value(instr)?,
-
-                IrInsn::Add { .. }
-                | IrInsn::Sub { .. }
-                | IrInsn::Mul { .. }
-                | IrInsn::Div { .. }
-                | IrInsn::Rem { .. }
-                | IrInsn::And { .. }
-                | IrInsn::Or { .. }
-                | IrInsn::Not { .. }
-                | IrInsn::Neg { .. }
-                | IrInsn::BitAnd { .. }
-                | IrInsn::BitOr { .. }
-                | IrInsn::BitXor { .. }
-                | IrInsn::BitNot { .. }
-                | IrInsn::Shl { .. }
-                | IrInsn::Shr { .. } => cx.tr_arith(instr)?,
-
-                IrInsn::Eq { .. }
-                | IrInsn::Ne { .. }
-                | IrInsn::Lt { .. }
-                | IrInsn::Le { .. }
-                | IrInsn::Gt { .. }
-                | IrInsn::Ge { .. } => cx.tr_compare(instr)?,
-
-                IrInsn::Convert { .. } => cx.tr_convert(instr)?,
-
-                IrInsn::Call { .. }
-                | IrInsn::Builtin { .. }
-                | IrInsn::CallNative { .. }
-                | IrInsn::LoadFn { .. }
-                | IrInsn::MkClos { .. }
-                | IrInsn::CallIndirect { .. } => cx.tr_call(instr)?,
-
-                IrInsn::ArrayNew { .. }
-                | IrInsn::ArrayNewLit { .. }
-                | IrInsn::ArrayGet { .. }
-                | IrInsn::ArraySet { .. }
-                | IrInsn::ArrayLen { .. } => cx.tr_array(instr)?,
-
-                IrInsn::ObjNew { .. }
-                | IrInsn::Typeof { .. }
-                | IrInsn::FieldGet { .. }
-                | IrInsn::FieldSet { .. }
-                | IrInsn::VCall { .. }
-                | IrInsn::IsInstance { .. }
-                | IrInsn::AsCast { .. }
-                | IrInsn::StaticGet { .. }
-                | IrInsn::StaticSet { .. } => cx.tr_object(instr)?,
-
-                IrInsn::StructAlloc { .. }
-                | IrInsn::StructCopy { .. }
-                | IrInsn::StructCopyDynamic { .. }
-                | IrInsn::StructFieldGetPrim { .. }
-                | IrInsn::StructFieldSetPrim { .. }
-                | IrInsn::DefaultOf { .. }
-                | IrInsn::MethodTypeArg { .. }
-                | IrInsn::LoadMethodWitness { .. }
-                | IrInsn::MethodStructAlloc { .. }
-                | IrInsn::MethodDefault { .. } => cx.tr_structs(instr)?,
-
-                IrInsn::LoadLocalAddr { .. }
-                | IrInsn::LoadElemAddr { .. }
-                | IrInsn::LoadFieldAddr { .. }
-                | IrInsn::CallNativeVtable { .. }
-                | IrInsn::PinPtr { .. }
-                | IrInsn::UnpinPtr { .. } => {
-                    return Err(format!("JIT: unsupported baseline-only opcode in `{func_name}`"));
-                }
-            }
-            if let Some(dst) = instr.written_reg() {
-                let idx = dst as usize;
-                if let Some(slot) = cx.block_int_consts.get_mut(idx) {
-                    *slot = if reg_types.get(idx).copied().is_some_and(IrType::is_integer) {
-                        match *instr {
-                            IrInsn::ConstI32 { val, .. } => Some(val as i64),
-                            IrInsn::ConstI64 { val, .. } => Some(val),
-                            _ => None,
-                        }
-                    } else {
-                        None
-                    };
-                }
-            }
-            if entry_mode == EntryMode::AsyncResume && is_resume_site(instr, next_instr, aux_sites) {
-                let after_blk = resume_after_blocks[next_resume_site];
-                next_resume_site += 1;
-                cx.pending_br_cond = None;
-                cx.block_int_consts.fill(None);
-                cx.cache.flush(cx.builder, cx.regs_base);
-                cx.builder.ins().jump(after_blk, &[]);
-                cx.builder.switch_to_block(after_blk);
-            }
-            local_i += 1;
-        }
-        if block_idx == 0 && entry_mode == EntryMode::Normal && can_hoist_b0 {
-            cx.cache.flush(cx.builder, cx.regs_base);
-            let after_b0_written =
-                hoist::collect_mutated_regs_after_entry(blocks, insns, exceptions);
-            hoist::emit_hoists_into(
-                cx.builder,
+            let mut cache = RegCache::new();
+            let mut cx = TxCtx {
+                builder: &mut builder,
+                cache: &mut cache,
+                func_name,
                 reg_types,
                 blocks,
-                &in_loop,
                 insns,
+                pred_counts: &pred_counts,
+                skipped_blocks: &mut skipped_blocks,
+                allow_if_convert,
+                call_sites,
+                vcall_sites,
+                aux_sites,
                 strs,
                 layout,
-                ptr,
+                vcall_leaf_pics,
+                barrier,
+                promoted: &promoted,
+                reg_reads: &reg_reads,
+                reg_defs: &reg_defs,
+                first_local: first_local as u32,
+                max_reg: func.max_reg,
+                cl_blocks: &cl_blocks,
+                regs_base,
                 frame_val,
                 ctx_val,
-                regs_base,
-                &after_b0_written,
-                hoist_arr_hr,
-                hoist_ref_hr,
-                barrier.is_some(),
-                cx.hoisted_arrays,
-                cx.hoisted_fields,
-                cx.hoisted_ref_arrays,
-            );
-            for (_, loop_mask) in &hoist_plan.b0_loops {
-                hoist::emit_pure_loop_index_get_hoist(
-                    cx.builder,
-                    cx.cache,
-                    reg_types,
-                    func.max_reg,
-                    blocks,
-                    loop_mask,
-                    insns,
-                    call_sites,
-                    &reg_reads,
-                    &reg_defs,
-                    &reg_uses,
-                    exceptions,
-                    layout,
-                    ptr,
-                    regs_base,
-                    cx.append_ics,
-                    cx.scoped_hoists,
-                );
-                hoist::emit_pure_loop_append_hoist(
-                    cx.builder,
-                    cx.cache,
-                    reg_types,
-                    func.max_reg,
-                    blocks,
-                    loop_mask,
-                    insns,
-                    call_sites,
-                    &reg_reads,
-                    exceptions,
-                    layout,
-                    ptr,
-                    regs_base,
-                    cx.append_ics,
-                    cx.scoped_hoists,
-                );
+                ptr,
+                block_idx,
+                catch_info,
+                catch_chain: &catch_chain,
+                hoisted_arrays: &mut hoisted_arrays,
+                hoisted_fields: &mut hoisted_fields,
+                hoisted_ref_arrays: &mut hoisted_ref_arrays,
+                scoped_hoists: &mut scoped_hoists,
+                hoist_preheaders: &hoist_plan.is_preheader,
+                hr_array_ref_data,
+                hr_const_i32,
+                hr_const_i64,
+                hr_const_f64,
+                hr_const_bool,
+                hr_const_char,
+                hr_const_null,
+                hr_const_str,
+                hr_copy,
+                hr_add,
+                hr_sub,
+                hr_mul,
+                hr_div,
+                hr_rem,
+                hr_eq,
+                hr_ne,
+                hr_lt,
+                hr_le,
+                hr_gt,
+                hr_ge,
+                hr_and,
+                hr_or,
+                hr_not,
+                hr_neg,
+                hr_bit_and,
+                hr_bit_or,
+                hr_bit_xor,
+                hr_bit_not,
+                hr_shl,
+                hr_shr,
+                hr_eq_str,
+                hr_add_str,
+                hr_to_str_u64,
+                hr_add_str_u64,
+                hr_str_concat,
+                hr_to_str,
+                hr_call,
+                hr_call_append,
+                hr_call_direct,
+                hr_call_mta,
+                hr_direct_call_post_cold,
+                append_ics,
+                direct_call_ics,
+                direct_call_ctx,
+                in_loop: &in_loop,
+                allow_non_loop_direct_calls,
+                hr_builtin,
+                hr_capture_direct_suspend,
+                hr_native_module,
+                hr_array_new,
+                hr_array_new_lit,
+                hr_array_get,
+                hr_array_data,
+                hr_array_set,
+                hr_array_len,
+                hr_obj_new,
+                hr_obj_new_ctorless_fast,
+                hr_typeof,
+                hr_field_get,
+                hr_field_set,
+                hr_vcall,
+                hr_vcall_leaf,
+                hr_vcall_mta,
+                hr_is_instance,
+                hr_is_instance_ic,
+                hr_as_cast,
+                hr_as_cast_ic,
+                type_check_ics,
+                hr_static_get,
+                hr_static_set,
+                hr_struct_alloc,
+                hr_struct_copy,
+                hr_struct_copy_dynamic,
+                hr_struct_field_get_prim,
+                hr_struct_field_set_prim,
+                hr_get_bool,
+                hr_throw,
+                hr_install_catch,
+                hr_install_local_catch,
+                hr_match_catch_type,
+                hr_load_fn,
+                hr_mk_clos,
+                hr_call_indirect,
+                hr_default_of,
+                hr_method_type_arg,
+                hr_load_method_witness,
+                hr_method_struct_alloc,
+                hr_method_default,
+                hr_convert,
+                hr_check_safepoint_slow,
+                hr_fatal_pending,
+                bool_mem_needed: &bool_mem_needed,
+                dom_int_consts: &dom_int_consts,
+                block_int_consts: &mut block_int_consts,
+                pending_br_cond: None,
+                pending_tagged_reg: None,
+                prev_tagged_reg: None,
+                next_field_obj: None,
+                slice_len: slice.len(),
+                local_i: 0,
+                next_is_legacy_suspend: false,
+                bce_active: cur_bce_active,
+                bce_pre_target: None,
+                bce_back_target: cur_bce_back,
+            };
+
+            let mut local_i = 0usize;
+            while local_i < slice.len() {
+                let instr = &slice[local_i];
+                let next_instr = slice.get(local_i + 1);
+                cx.local_i = local_i;
+                cx.pending_br_cond = None;
+                cx.prev_tagged_reg = cx.pending_tagged_reg.take();
+                cx.next_field_obj = match next_instr {
+                    Some(
+                        IrInsn::FieldGet { obj, .. }
+                        | IrInsn::FieldSet { obj, .. }
+                        | IrInsn::VCall { obj, .. },
+                    ) => Some(*obj),
+                    _ => None,
+                };
+                cx.next_is_legacy_suspend = is_legacy_suspend_follower(next_instr, aux_sites);
+                if !instr_uses_int_cache(reg_types, instr) {
+                    cx.cache.flush(cx.builder, cx.regs_base);
+                }
+                // Fuse adjacent `call_dst = Call(2-arg guarded index get)` + `cv_dst = Convert(call_dst, to_tag)`
+                // when `call_dst` is single-def, single-use `Unknown` and `to_tag` maps directly to a
+                // packed backing array mode (I32 / I64 / F32 / F64 / Char).
+                if entry_mode != EntryMode::AsyncResume {
+                    if let (
+                        IrInsn::Call { dst: call_dst, site },
+                        Some(IrInsn::Convert {
+                            dst: cv_dst,
+                            src,
+                            to_tag,
+                        }),
+                    ) = (*instr, next_instr.copied())
+                    {
+                        const T_I32: u8 = 0x04;
+                        const T_I64: u8 = 0x05;
+                        const T_F32: u8 = 0x0A;
+                        const T_F64: u8 = 0x0B;
+                        const T_CHAR: u8 = 0x0C;
+                        let cs = call_sites[site as usize];
+                        let args_slice = unsafe { cs.args.as_slice() };
+                        let fusable = src == call_dst
+                            && matches!(to_tag, T_I32 | T_I64 | T_F32 | T_F64 | T_CHAR)
+                            && reg_types.get(call_dst as usize).copied() == Some(IrType::Unknown)
+                            && reg_defs.get(call_dst as usize).copied() == Some(1)
+                            && reg_uses.get(call_dst as usize).copied() == Some(1)
+                            && args_slice.len() == 2
+                            && cs.mta.len == 0
+                            && cs.direct_reader.entry.is_null()
+                            && cx
+                                .str_intrinsic_of_call(cs.str_intrinsic, cs.mta, args_slice)
+                                .is_none();
+                        if fusable {
+                            cx.emit_guarded_index_get_ic(
+                                call_dst,
+                                cs.func,
+                                cs.args,
+                                cs.method_id,
+                                cs.token_ptr,
+                                cs.linear_offset,
+                                Some((cv_dst, to_tag)),
+                            );
+                            if let Some(slot) = cx.block_int_consts.get_mut(call_dst as usize) {
+                                *slot = None;
+                            }
+                            if let Some(slot) = cx.block_int_consts.get_mut(cv_dst as usize) {
+                                *slot = None;
+                            }
+                            local_i += 2;
+                            continue;
+                        }
+                    }
+                }
+                match instr {
+                    // Type hints do not reserve frame slots. Copy has a void helper
+                    // and unsigned ToStr forms a slot address directly.
+                    IrInsn::Copy { src, .. } | IrInsn::ToStr { src, .. }
+                        if *src > func.max_reg =>
+                    {
+                        return Err(format!(
+                            "JIT: source register %{src} outside frame of `{func_name}`"
+                        ));
+                    }
+                    IrInsn::ConstI32 { .. }
+                    | IrInsn::ConstI64 { .. }
+                    | IrInsn::ConstF64 { .. }
+                    | IrInsn::ConstBool { .. }
+                    | IrInsn::ConstChar { .. }
+                    | IrInsn::ConstNull { .. }
+                    | IrInsn::ConstStr { .. }
+                    | IrInsn::Copy { .. }
+                    | IrInsn::StrConcat { .. }
+                    | IrInsn::ToStr { .. } => cx.tr_value(instr)?,
+
+                    IrInsn::Add { .. }
+                    | IrInsn::Sub { .. }
+                    | IrInsn::Mul { .. }
+                    | IrInsn::Div { .. }
+                    | IrInsn::Rem { .. }
+                    | IrInsn::And { .. }
+                    | IrInsn::Or { .. }
+                    | IrInsn::Not { .. }
+                    | IrInsn::Neg { .. }
+                    | IrInsn::BitAnd { .. }
+                    | IrInsn::BitOr { .. }
+                    | IrInsn::BitXor { .. }
+                    | IrInsn::BitNot { .. }
+                    | IrInsn::Shl { .. }
+                    | IrInsn::Shr { .. } => cx.tr_arith(instr)?,
+
+                    IrInsn::Eq { .. }
+                    | IrInsn::Ne { .. }
+                    | IrInsn::Lt { .. }
+                    | IrInsn::Le { .. }
+                    | IrInsn::Gt { .. }
+                    | IrInsn::Ge { .. } => cx.tr_compare(instr)?,
+
+                    IrInsn::Convert { .. } => cx.tr_convert(instr)?,
+
+                    IrInsn::Call { .. }
+                    | IrInsn::Builtin { .. }
+                    | IrInsn::CallNative { .. }
+                    | IrInsn::LoadFn { .. }
+                    | IrInsn::MkClos { .. }
+                    | IrInsn::CallIndirect { .. } => cx.tr_call(instr)?,
+
+                    IrInsn::ArrayNew { .. }
+                    | IrInsn::ArrayNewLit { .. }
+                    | IrInsn::ArrayGet { .. }
+                    | IrInsn::ArraySet { .. }
+                    | IrInsn::ArrayLen { .. } => cx.tr_array(instr)?,
+
+                    IrInsn::ObjNew { .. }
+                    | IrInsn::Typeof { .. }
+                    | IrInsn::FieldGet { .. }
+                    | IrInsn::FieldSet { .. }
+                    | IrInsn::VCall { .. }
+                    | IrInsn::IsInstance { .. }
+                    | IrInsn::AsCast { .. }
+                    | IrInsn::StaticGet { .. }
+                    | IrInsn::StaticSet { .. } => cx.tr_object(instr)?,
+
+                    IrInsn::StructAlloc { .. }
+                    | IrInsn::StructCopy { .. }
+                    | IrInsn::StructCopyDynamic { .. }
+                    | IrInsn::StructFieldGetPrim { .. }
+                    | IrInsn::StructFieldSetPrim { .. }
+                    | IrInsn::DefaultOf { .. }
+                    | IrInsn::MethodTypeArg { .. }
+                    | IrInsn::LoadMethodWitness { .. }
+                    | IrInsn::MethodStructAlloc { .. }
+                    | IrInsn::MethodDefault { .. } => cx.tr_structs(instr)?,
+
+                    IrInsn::LoadLocalAddr { .. }
+                    | IrInsn::LoadElemAddr { .. }
+                    | IrInsn::LoadFieldAddr { .. }
+                    | IrInsn::CallNativeVtable { .. }
+                    | IrInsn::PinPtr { .. }
+                    | IrInsn::UnpinPtr { .. } => {
+                        return Err(format!(
+                            "JIT: unsupported baseline-only opcode in `{func_name}`"
+                        ));
+                    }
+                }
+                if let Some(dst) = instr.written_reg() {
+                    let idx = dst as usize;
+                    if let Some(slot) = cx.block_int_consts.get_mut(idx) {
+                        *slot = if reg_types.get(idx).copied().is_some_and(IrType::is_integer) {
+                            match *instr {
+                                IrInsn::ConstI32 { val, .. } => Some(val as i64),
+                                IrInsn::ConstI64 { val, .. } => Some(val),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                    }
+                }
+                if entry_mode == EntryMode::AsyncResume
+                    && is_resume_site(instr, next_instr, aux_sites)
+                {
+                    let after_blk = resume_after_blocks[next_resume_site];
+                    next_resume_site += 1;
+                    cx.pending_br_cond = None;
+                    cx.block_int_consts.fill(None);
+                    cx.cache.flush(cx.builder, cx.regs_base);
+                    cx.builder.ins().jump(after_blk, &[]);
+                    cx.builder.switch_to_block(after_blk);
+                }
+                local_i += 1;
             }
-        }
-        if !hoist_plan.by_preheader[block_idx].is_empty() {
-            for (header, loop_mask) in &hoist_plan.by_preheader[block_idx] {
-                hoist::emit_scoped_hoists_into(
+            if !is_bce_fast && block_idx == 0 && entry_mode == EntryMode::Normal && can_hoist_b0 {
+                cx.cache.flush(cx.builder, cx.regs_base);
+                let after_b0_written =
+                    hoist::collect_mutated_regs_after_entry(blocks, insns, exceptions);
+                hoist::emit_hoists_into(
                     cx.builder,
-                    cx.cache,
                     reg_types,
                     blocks,
-                    *header,
-                    loop_mask,
+                    &in_loop,
                     insns,
-                    exceptions,
+                    strs,
+                    layout,
                     ptr,
                     frame_val,
                     ctx_val,
                     regs_base,
+                    &after_b0_written,
                     hoist_arr_hr,
                     hoist_ref_hr,
+                    barrier.is_some(),
                     cx.hoisted_arrays,
+                    cx.hoisted_fields,
                     cx.hoisted_ref_arrays,
-                    cx.scoped_hoists,
                 );
-                hoist::emit_pure_loop_index_get_hoist(
-                    cx.builder,
-                    cx.cache,
-                    reg_types,
-                    func.max_reg,
-                    blocks,
-                    loop_mask,
-                    insns,
-                    call_sites,
-                    &reg_reads,
-                    &reg_defs,
-                    &reg_uses,
-                    exceptions,
-                    layout,
-                    ptr,
-                    regs_base,
-                    cx.append_ics,
-                    cx.scoped_hoists,
-                );
-                hoist::emit_pure_loop_append_hoist(
-                    cx.builder,
-                    cx.cache,
-                    reg_types,
-                    func.max_reg,
-                    blocks,
-                    loop_mask,
-                    insns,
-                    call_sites,
-                    &reg_reads,
-                    exceptions,
-                    layout,
-                    ptr,
-                    regs_base,
-                    cx.append_ics,
-                    cx.scoped_hoists,
-                );
+                for (_, loop_mask) in &hoist_plan.b0_loops {
+                    hoist::emit_pure_loop_index_get_hoist(
+                        cx.builder,
+                        cx.cache,
+                        reg_types,
+                        func.max_reg,
+                        blocks,
+                        loop_mask,
+                        insns,
+                        call_sites,
+                        &reg_reads,
+                        &reg_defs,
+                        &reg_uses,
+                        exceptions,
+                        layout,
+                        ptr,
+                        regs_base,
+                        cx.append_ics,
+                        cx.scoped_hoists,
+                    );
+                    hoist::emit_pure_loop_append_hoist(
+                        cx.builder,
+                        cx.cache,
+                        reg_types,
+                        func.max_reg,
+                        blocks,
+                        loop_mask,
+                        insns,
+                        call_sites,
+                        &reg_reads,
+                        exceptions,
+                        layout,
+                        ptr,
+                        regs_base,
+                        cx.append_ics,
+                        cx.scoped_hoists,
+                    );
+                }
             }
+            if !is_bce_fast && !hoist_plan.by_preheader[block_idx].is_empty() {
+                for (header, loop_mask) in &hoist_plan.by_preheader[block_idx] {
+                    hoist::emit_scoped_hoists_into(
+                        cx.builder,
+                        cx.cache,
+                        reg_types,
+                        blocks,
+                        *header,
+                        loop_mask,
+                        insns,
+                        exceptions,
+                        ptr,
+                        frame_val,
+                        ctx_val,
+                        regs_base,
+                        hoist_arr_hr,
+                        hoist_ref_hr,
+                        cx.hoisted_arrays,
+                        cx.hoisted_ref_arrays,
+                        cx.scoped_hoists,
+                    );
+                    hoist::emit_pure_loop_index_get_hoist(
+                        cx.builder,
+                        cx.cache,
+                        reg_types,
+                        func.max_reg,
+                        blocks,
+                        loop_mask,
+                        insns,
+                        call_sites,
+                        &reg_reads,
+                        &reg_defs,
+                        &reg_uses,
+                        exceptions,
+                        layout,
+                        ptr,
+                        regs_base,
+                        cx.append_ics,
+                        cx.scoped_hoists,
+                    );
+                    hoist::emit_pure_loop_append_hoist(
+                        cx.builder,
+                        cx.cache,
+                        reg_types,
+                        func.max_reg,
+                        blocks,
+                        loop_mask,
+                        insns,
+                        call_sites,
+                        &reg_reads,
+                        exceptions,
+                        layout,
+                        ptr,
+                        regs_base,
+                        cx.append_ics,
+                        cx.scoped_hoists,
+                    );
+                }
+            }
+            let bce_pre_owned = if !is_bce_fast {
+                bce_by_pre.get(&block_idx).and_then(|bce| {
+                    let bound_ok = if bce.bound_is_ref {
+                        cx.hoisted_ref_arrays.contains_key(&bce.bound_arr)
+                            || cx
+                                .scoped_hoists
+                                .get_ref_array(bce.bound_arr, bce.body_idx)
+                                .is_some()
+                    } else {
+                        cx.hoisted_arrays.contains_key(&bce.bound_arr)
+                            || cx
+                                .scoped_hoists
+                                .get_array(bce.bound_arr, bce.body_idx)
+                                .is_some()
+                    };
+                    if !bound_ok {
+                        return None;
+                    }
+                    let active_extra: Vec<u32> = bce
+                        .extra_arrs
+                        .iter()
+                        .map(|&(a, _)| a)
+                        .filter(|&a| {
+                            cx.hoisted_arrays.contains_key(&a)
+                                || cx.scoped_hoists.get_array(a, bce.body_idx).is_some()
+                        })
+                        .collect();
+                    let fast_blk = cx.builder.create_block();
+                    bce_fast_blocks.insert(bce.body_idx, (fast_blk, active_extra.clone()));
+                    Some((bce, fast_blk, active_extra))
+                })
+            } else {
+                None
+            };
+            cx.bce_pre_target = bce_pre_owned
+                .as_ref()
+                .map(|(bce, fast_blk, extra)| (*bce, *fast_blk, extra.as_slice()));
+            cx.tr_terminator(block.terminator)?;
         }
-        cx.tr_terminator(block.terminator)?;
     }
 
     builder.seal_all_blocks();
