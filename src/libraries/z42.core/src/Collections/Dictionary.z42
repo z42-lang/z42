@@ -50,39 +50,46 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
     public TValue this[TKey key] {
         get {
             // 不存在时返回 default (null)；调用方应先 ContainsKey。
-            long hl = (long)key.GetHashCode();
-            int h = (int)((hl ^ (hl >> 31)) & 0x7FFFFFFFL);
+            int hc = key.GetHashCode();
+            int h = (hc ^ (hc >> 31)) & 0x7FFFFFFF;
             int[] index = this._index;
             int[] hs = this._hashes;
             int mask = index.Length - 1;
             int s = h & mask;
             int perturb = h;
-            int e = index[s];
-            while (e != 0) {
-                if (e > 0 && hs[e - 1] == h && this._keys[e - 1].Equals(key)) return this._values[e - 1];
-                perturb = perturb >> 5;
-                s = (s * 5 + perturb + 1) & mask;
-                e = index[s];
-            }
-            return default(TValue);
-        }
-        set {
-            long hl = (long)key.GetHashCode();
-            int h = (int)((hl ^ (hl >> 31)) & 0x7FFFFFFFL);
-            int[] index = this._index;
-            int[] hs = this._hashes;
-            int mask = index.Length - 1;
-            int s = h & mask;
-            int perturb = h;
-            int e = index[s];
-            while (e != 0) {
-                if (e > 0 && hs[e - 1] == h && this._keys[e - 1].Equals(key)) {
-                    this._values[e - 1] = value;    // 覆盖：位置不变
-                    return;
+            while (true) {
+                int e = index[s];
+                if (e > 0) {
+                    int i = e - 1;
+                    if (hs[i] == h && this._keys[i].Equals(key)) return this._values[i];
+                } else if (e == 0) {
+                    return default(TValue);
                 }
                 perturb = perturb >> 5;
                 s = (s * 5 + perturb + 1) & mask;
-                e = index[s];
+            }
+        }
+        set {
+            int hc = key.GetHashCode();
+            int h = (hc ^ (hc >> 31)) & 0x7FFFFFFF;
+            int[] index = this._index;
+            int[] hs = this._hashes;
+            int mask = index.Length - 1;
+            int s = h & mask;
+            int perturb = h;
+            while (true) {
+                int e = index[s];
+                if (e > 0) {
+                    int idx = e - 1;
+                    if (hs[idx] == h && this._keys[idx].Equals(key)) {
+                        this._values[idx] = value;    // 覆盖：位置不变
+                        return;
+                    }
+                } else if (e == 0) {
+                    break;
+                }
+                perturb = perturb >> 5;
+                s = (s * 5 + perturb + 1) & mask;
             }
             // 新键追加到 entries 末尾（同 `_append`；就地展开省一次调用，插入热路径上这次调用的
             // 开销约占两成）。
@@ -134,21 +141,24 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
 
     /// 是否含 key。
     public bool ContainsKey(TKey key) {
-        long hl = (long)key.GetHashCode();
-        int h = (int)((hl ^ (hl >> 31)) & 0x7FFFFFFFL);
+        int hc = key.GetHashCode();
+        int h = (hc ^ (hc >> 31)) & 0x7FFFFFFF;
         int[] index = this._index;
         int[] hs = this._hashes;
         int mask = index.Length - 1;
         int s = h & mask;
         int perturb = h;
-        int e = index[s];
-        while (e != 0) {
-            if (e > 0 && hs[e - 1] == h && this._keys[e - 1].Equals(key)) return true;
+        while (true) {
+            int e = index[s];
+            if (e > 0) {
+                int i = e - 1;
+                if (hs[i] == h && this._keys[i].Equals(key)) return true;
+            } else if (e == 0) {
+                return false;
+            }
             perturb = perturb >> 5;
             s = (s * 5 + perturb + 1) & mask;
-            e = index[s];
         }
-        return false;
     }
 
     /// 删除 key；删掉返回 true，键不存在返回 false。其余键相对顺序不变。

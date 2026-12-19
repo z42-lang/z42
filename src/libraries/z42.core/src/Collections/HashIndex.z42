@@ -41,8 +41,7 @@ static class HashIndex {
     // 高位：先把它们异或折进低位（只差高位的键不至于全撞一个首槽），再去掉符号位。
     // 对 [0, 2^31) 内的值是恒等映射，保留连续键的局部性。热路径把同一表达式就地展开。
     internal static int Mix(int hc) {
-        long l = (long)hc;
-        return (int)((l ^ (l >> 31)) & 0x7FFFFFFFL);
+        return (hc ^ (hc >> 31)) & 0x7FFFFFFF;
     }
 
     // 返回 h 的探测序列上第一个空槽（调用方已确认 key 不在表中；dummy 不复用）。
