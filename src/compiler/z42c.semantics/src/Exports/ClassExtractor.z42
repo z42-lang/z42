@@ -153,6 +153,7 @@ public static class ClassExtractor {
                     instFs = anc.Fields.Get(anc.OwnFieldNames[fi].Substring(7, anc.OwnFieldNames[fi].Length - 7)) as FieldSymbol;
                 }
                 instEfz.IsAsyncDelegate = instFs != null && (instFs.FieldType is Z42FuncType) && (instFs.FieldType as Z42FuncType).IsAsync;
+                instEfz.IsInferredAsyncDelegate = instEfz.IsAsyncDelegate && (instFs.FieldType as Z42FuncType).IsInferredAsync;
                 o.Items[o.Count] = instEfz;
                 o.Count = o.Count + 1;
                 fi = fi + 1;
@@ -177,6 +178,7 @@ public static class ClassExtractor {
                     }
                     ExportedFieldZ statEfz = new ExportedFieldZ(fd.Name, tn, vis, true);
                     statEfz.IsAsyncDelegate = fs != null && (fs.FieldType is Z42FuncType) && (fs.FieldType as Z42FuncType).IsAsync;
+                    statEfz.IsInferredAsyncDelegate = statEfz.IsAsyncDelegate && (fs.FieldType as Z42FuncType).IsInferredAsync;
                     o.Items[o.Count] = statEfz;
                     o.Count = o.Count + 1;
                 }
