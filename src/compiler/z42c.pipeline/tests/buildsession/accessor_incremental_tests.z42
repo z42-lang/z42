@@ -1,0 +1,63 @@
+namespace HostIncrementalTests;
+using Std.IO;
+using Std.Harness;
+using Z42.Pipeline;
+
+// Make the edit in exactly one file. A third file detects accidental package-wide invalidation.
+void _accessorEdit(string owner, string member, string use, int reused) {
+    string source = "public class Counter" + owner + " { int stored; public int " + member + " }\n";
+    BuildOptions o = _options("accessors", source.Replace("OFFSET", "1"));
+    try {
+        File.WriteAllText(Path.Join(o.ProjectDir, "src/use.z42"), use);
+        File.WriteAllText(Path.Join(o.ProjectDir, "src/other.z42"), "int Unrelated() { return 7; }\n");
+        _ok(o);
+        string original = _hash(o);
+        File.WriteAllText(Path.Join(o.ProjectDir, "src/lib.z42"), source.Replace("OFFSET", "2"));
+        o.MeasureCompilation = true;
+        BuildSession session = new BuildSession(o);
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.Equal(reused, session.Report.ReusedIr);
+        string changed = _hash(o);
+        Assert.True(changed != original);
+        o.Incremental = false;
+        _ok(o);
+        Assert.Equal(changed, _hash(o));
+    } finally { Directory.Delete(o.ProjectDir, true); }
+}
+
+[Test]
+void test_host_setter_body_edit_keeps_consumers() {
+    _accessorEdit("", "Value { get { return this.stored; } set { this.stored = value + OFFSET; } }",
+        "int Change(Counter c) { c.Value = 5; return c.Value; }", 2);
+    _accessorEdit("", "Value { set { this.stored = value + OFFSET; } }",
+        "void Change(Counter c) { c.Value = 5; }", 2);
+}
+
+[Test]
+void test_host_reverse_accessor_order_and_indexer_keep_consumers() {
+    _accessorEdit("", "Value { set { this.stored = value; } get { return this.stored + OFFSET; } }",
+        "int Change(Counter c) { c.Value = 5; return c.Value; }", 2);
+    _accessorEdit("", "this[int i] { get { return this.stored; } set { this.stored = value + i + OFFSET; } }",
+        "void Change(Counter c) { c[0] = 5; }", 2);
+}
+
+[Test]
+void test_host_generic_setter_edit_invalidates_specialization() {
+    _accessorEdit("<T>", "Value { get { return this.stored; } set { this.stored = value + OFFSET; } }",
+        "int Change(Counter<int> c) { c.Value = 5; return c.Value; }", 1);
+}
+
+[Test]
+void test_host_removing_setter_rechecks_writes() {
+    string prefix = "public class Counter { int stored; public int Value { get { return this.stored; } ";
+    BuildOptions o = _options("remove_setter", prefix + "set { this.stored = value; } } }");
+    try {
+        File.WriteAllText(Path.Join(o.ProjectDir, "src/use.z42"), "void Write(Counter c) { c.Value = 1; }");
+        _ok(o);
+        File.WriteAllText(Path.Join(o.ProjectDir, "src/lib.z42"), prefix + "} }");
+        Assert.Equal(2, _probe(o).Prep.Plan.FreshCount);
+        Assert.Equal(BuildExit.BuildError, new BuildSession(o).Run().Code);
+        o.Incremental = false;
+        Assert.Equal(BuildExit.BuildError, new BuildSession(o).Run().Code);
+    } finally { Directory.Delete(o.ProjectDir, true); }
+}
