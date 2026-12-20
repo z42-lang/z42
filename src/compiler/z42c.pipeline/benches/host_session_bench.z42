@@ -96,6 +96,36 @@ void bench_host_noop_1_file(Bencher b) { exercise(b, 1, false, true); }
 void bench_host_forced_fresh_8_files(Bencher b) { exercise(b, 8, false, false); }
 
 [Benchmark]
+void bench_host_setter_edit_16_consumers(Bencher b) {
+    HostFixture fixture = new HostFixture(0, false, true);
+    try {
+        for (int i = 0; i < 16; i = i + 1) {
+            string name = "Writer" + i.ToString();
+            File.WriteAllText(Path.Join(fixture.Root, "src/" + name + ".z42"),
+                "void " + name + "(Counter c) { c.Value = " + i.ToString() + "; }");
+        }
+        string path = Path.Join(fixture.Root, "src/Counter.z42");
+        string body = "public class Counter { int stored; public int Value { "
+            + "get { return this.stored; } set { this.stored = value + OFFSET; } } }";
+        string[] edits = new string[] { body.Replace("OFFSET", "1"), body.Replace("OFFSET", "2") };
+        string[] expected = new string[2];
+        for (int i = 0; i < 2; i = i + 1) {
+            File.WriteAllText(path, edits[i]);
+            fixture.Build();
+            expected[i] = fixture.Hash();
+        }
+        if (expected[0] == expected[1]) { throw new Exception("setter edit did not change the product"); }
+        int current = 1;
+        b.iter(() => {
+            current = 1 - current;
+            File.WriteAllText(path, edits[current]);
+            fixture.Build();
+        });
+        if (fixture.Hash() != expected[current]) { throw new Exception("stale setter product"); }
+    } finally { Directory.Delete(fixture.Root, true); }
+}
+
+[Benchmark]
 void bench_host_forward_noop(Bencher b) {
     HostFixture fixture = new HostFixture(8, false, true);
     try {
@@ -246,6 +276,8 @@ void Main() {
     string[] args = Environment.GetCommandLineArgs();
     if (args.Length > 0 && (args[0] == "lifetime" || args[0] == "stages")) { lifetime(args[0] == "stages"); return; }
     var b = Bencher.fixed(2, 8);
+    bench_host_setter_edit_16_consumers(b);
+    b.printSummary("host_setter_edit_16_consumers");
     bench_host_forward_noop(b);
     b.printSummary("host_forward_noop");
     bench_host_noop_8_files(b);

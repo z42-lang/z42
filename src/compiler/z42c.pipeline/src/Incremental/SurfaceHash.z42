@@ -8,7 +8,7 @@
 //   ② SurfIdents  —— 该文件**声明面里**出现过的标识符去重集（方法体已剥掉）。
 //      传播用：文件被波及后，只有「声明面提到了某个已变名字」才继续把失效传下去。
 //
-// 「声明面」= token 流去掉方法 / 构造 / 计算属性 getter / 索引器**体内**的 token
+// 「声明面」= token 流去掉非泛型方法、构造、计算属性和索引器的块体内部 token
 // （每个体压成一个 `{}` 记号）。注释与空白本就不是 token，天然不参与。于是：
 //   - 改注释、改空白、只改函数体 → 没有任何名字的指纹变 → 零传播
 //   - 新增类型 / 新增函数 / 新增成员函数 → 只有**新名字**与**它所属类型名**的指纹变
@@ -120,7 +120,9 @@ sealed class BodyStartsZ {
     public int   Count;
     public BodyStartsZ() { this.Items = new int[16]; this.Count = 0; }
     // 有序插入（源序天然升序，插入排序只是防御——嵌套类型 / 未来的乱序遍历）。
-    public void Add(int off) {
+    public void Add(Stmt body) {
+        if (body == null || body.Span == null) { return; }
+        int off = body.Span.Start;
         if (off < 0) { return; }
         if (this.Count == this.Items.Length) {
             int[] b = new int[this.Items.Length * 2];
@@ -132,6 +134,12 @@ sealed class BodyStartsZ {
         while (j > 0 && this.Items[j - 1] > off) { this.Items[j] = this.Items[j - 1]; j = j - 1; }
         this.Items[j] = off;
         this.Count = this.Count + 1;
+    }
+
+    // 索引器缺少访问器时也可能带有占位块。只登记语法树标明存在的访问器。
+    public void AddAccessors(bool hasGet, Stmt getter, bool hasSet, Stmt setter) {
+        if (hasGet) { this.Add(getter); }
+        if (hasSet) { this.Add(setter); }
     }
 }
 
@@ -413,8 +421,7 @@ public static class SurfaceHash {
             MethodDecl md = inner as MethodDecl;
             tops.Add(md.Name, d.Span);
             // 泛型自由函数的体会被 `_emitSpecializedFreeFn` 抄进消费方 CU ⇒ 不折叠（见文件头 ①）。
-            if (md.HasBody && md.Body != null && md.Body.Span != null
-                && !SurfaceHash._isGeneric(md.TypeParams)) { bodies.Add(md.Body.Span.Start); }
+            if (md.HasBody && !SurfaceHash._isGeneric(md.TypeParams)) { bodies.Add(md.Body); }
             return;
         }
         if (inner is DelegateDecl) { tops.Add((inner as DelegateDecl).Name, d.Span); return; }
@@ -432,22 +439,20 @@ public static class SurfaceHash {
             mems.Add(md.IsCtor ? "$ctor" : md.Name, d.Span);
             // 不折叠的两种：所属类型泛型（`EmitInstantiation` 会抄）或方法自带型参
             //（`_emitSpecializedFreeFn` 会抄）。见文件头。
-            if (md.HasBody && md.Body != null && md.Body.Span != null
-                && !ownerGeneric && !SurfaceHash._isGeneric(md.TypeParams)) { bodies.Add(md.Body.Span.Start); }
+            if (md.HasBody && !ownerGeneric && !SurfaceHash._isGeneric(md.TypeParams)) { bodies.Add(md.Body); }
             return;
         }
         if (inner is FieldDecl) { mems.Add((inner as FieldDecl).Name, d.Span); return; }
         if (inner is PropertyDecl) {
             PropertyDecl pd = inner as PropertyDecl;
             mems.Add(pd.Name, d.Span);
-            if (pd.HasGetBody && pd.GetBody != null && pd.GetBody.Span != null && !ownerGeneric) { bodies.Add(pd.GetBody.Span.Start); }
+            if (!ownerGeneric) { bodies.AddAccessors(pd.HasGetBody, pd.GetBody, pd.HasSetBody, pd.SetBody); }
             return;
         }
         if (inner is IndexerDecl) {
             IndexerDecl ix = inner as IndexerDecl;
             mems.Add("$indexer", d.Span);
-            if (ix.HasGet && ix.GetBody != null && ix.GetBody.Span != null && !ownerGeneric) { bodies.Add(ix.GetBody.Span.Start); }
-            if (ix.HasSet && ix.SetBody != null && ix.SetBody.Span != null && !ownerGeneric) { bodies.Add(ix.SetBody.Span.Start); }
+            if (!ownerGeneric) { bodies.AddAccessors(ix.HasGet, ix.GetBody, ix.HasSet, ix.SetBody); }
             return;
         }
         if (inner is ClassDecl) { mems.Add((inner as ClassDecl).Name, d.Span); return; }   // 嵌套类型
