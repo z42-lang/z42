@@ -2,7 +2,7 @@
 
 ## 职责
 
-byte ↔ text 编码三件套：Hex / Base64 / UTF-8。脚本实现（本包零 extern，UTF-8 复用 core 的字符串存储原语）。
+提供严格 Unicode 编解码及 Hex、Base64、Base32 等字节与文本转换。脚本实现，UTF-8 复用 core 的字符串存储原语。
 
 ## 功能索引
 
@@ -24,7 +24,7 @@ byte ↔ text 编码三件套：Hex / Base64 / UTF-8。脚本实现（本包零 
 | `src/Utf8.z42` | `Std.Encoding.Utf8` — GetBytes / GetString，复用 String.CopyUtf8To / FromUtf8，严格校验 UTF-8 |
 | `src/Utf16.z42` | `Std.Encoding.Utf16` — `GetBytesLE/BE` + `GetStringLE/BE`；surrogate pair + 严格校验 |
 | `src/Utf32.z42` | `Std.Encoding.Utf32` — `GetBytesLE/BE` + `GetStringLE/BE`；定宽 4 bytes/codepoint，拒 surrogate / >U+10FFFF |
-| `src/Encoding.z42` | `Std.Encoding.Encoding` — 编码对象（目前仅 UTF-8，`StreamReader` / `StreamWriter` 按它编解码） |
+| `src/Encoding.z42` | `Std.Encoding.Encoding` 提供 UTF-8、大小端 UTF-16 和 UTF-32 实例，供字符流使用 |
 
 ## 入口点
 公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/encoding.md)（由源码 doc 注释生成）。

@@ -2,17 +2,16 @@
 //!
 //! `byte[]` ↔ `string` 的两类转换：**文本编码**（UTF-8 / UTF-16 / UTF-32，把字符串变成字节）
 //! 与 **二进制转文本编码**（Hex / Base64 / Base32 的四种变体，把任意字节变成可打印字符）。
-//! 全部是静态类，不需要实例化。
+//! 文本编码可通过 `Encoding` 的工厂取得实例，也可直接调用各格式的静态方法。
 //!
-//! 所有格式错误统一抛 `Std.FormatException`；只有 `Encoding.GetString` 的越界切片抛
-//! `Std.ArgumentException`。解码一律**严格 fail-fast**，不会静默替换成 U+FFFD。
+//! 格式错误统一抛 `Std.FormatException`。解码一律严格校验，不会静默替换成 U+FFFD。
 //!
 //! ## 不支持
 //!
-//! - **只有一次性全量转换**：没有 streaming 的 `Encoder` / `Decoder` 状态机，输入必须整个 `byte[]` / `string` 在手。
+//! - 本包的转换接口要求完整的标量序列。跨块解码由 `z42.io` 的 `StreamReader` 处理。
 //! - **没有宽松解码**：所有解码器遇到非法输入都抛异常，没有「替换成 U+FFFD 继续」的 overload。
-//! - **UTF-8 之外的单字节编码没有**：Latin-1 / ASCII / GBK 等都不提供；`Encoding` 类目前只包 UTF-8 一种实现。
-//! - **不处理 BOM**：`Utf16` / `Utf32` 既不写入也不识别 BOM，字节序只由方法名决定。
+//! - 不提供 Latin-1 / ASCII / GBK 等编码。
+//! - 不自动写入或移除 BOM。可用 `GetPreamble()` 获取所选编码的 BOM。
 //! - **Base32 / Base32Hex 只接受大写**：小写输入报错，需要容错请先自行 `ToUpper`。
 //! - **没有 Base85 / ASCII85**。
 //! - **Crockford 的 check-digit 扩展（`*~$=U`）不支持**。
@@ -20,34 +19,61 @@
 //! - **Hex 无分隔符形态**：不产生也不接受 `de:ad:be:ef` 这类带分隔符的 hex。
 namespace Std.Encoding;
 
-/// 实例编码门面；当前只有 UTF-8 一种实现。
+/// 严格的 UTF-8、UTF-16 和 UTF-32 文本编解码器，字节序由工厂方法指定。
 public class Encoding {
-    // Encoding "kind" tag — v0 only has UTF-8 (= 1). Reserved for
-    // forward use; consumers don't read this directly.
-    private int _kind;
+    private int _unitSize;
+    private bool _bigEndian;
 
     /// 构造编码实例；`kind` 参数当前不影响行为（始终 UTF-8），请用 `Encoding.GetUtf8()` 而非手动 new。
     public Encoding(int kind) {
-        this._kind = kind;
+        this._unitSize = 1;
     }
 
-    // ── Singletons ──────────────────────────────────────────────────────
+    private Encoding(int unitSize, bool bigEndian) {
+        this._unitSize = unitSize;
+        this._bigEndian = bigEndian;
+    }
+
+    /// 每个编码单元占用的字节数，UTF-8、UTF-16、UTF-32 分别为 1、2、4。
+    public int CodeUnitSize { get { return this._unitSize; } }
+
+    /// 是否为大端编码。UTF-8 返回 false。
+    public bool IsBigEndian { get { return this._bigEndian; } }
 
     /// 返回规范的 UTF-8 编码实例；同一 VM 生命周期内多次调用返回同一实例。
     public static Encoding GetUtf8() {
         return EncodingSingletons.Utf8();
     }
 
+    /// 返回小端 UTF-16 编码器。
+    public static Encoding GetUtf16LE() { return new Encoding(2, false); }
+    /// 返回大端 UTF-16 编码器。
+    public static Encoding GetUtf16BE() { return new Encoding(2, true); }
+    /// 返回小端 UTF-32 编码器。
+    public static Encoding GetUtf32LE() { return new Encoding(4, false); }
+    /// 返回大端 UTF-32 编码器。
+    public static Encoding GetUtf32BE() { return new Encoding(4, true); }
+
+    /// 返回当前编码的字节序标记。仅在需要标记时于正文前写入一次。
+    public byte[] GetPreamble() {
+        return this.GetBytes(String.FromChars(new char[] { (char)0xFEFF }));
+    }
+
     // ── String ↔ bytes ──────────────────────────────────────────────────
 
-    /// 按当前编码把 `s` 编码为字节；等价于 `Utf8.GetBytes(s)`。
+    /// 按当前编码把 `s` 编码为字节，不附加 BOM。
     public byte[] GetBytes(string s) {
+        if (s == null) throw new ArgumentNullException("s");
+        if (this._unitSize == 2) return this._bigEndian ? Utf16.GetBytesBE(s) : Utf16.GetBytesLE(s);
+        if (this._unitSize == 4) return this._bigEndian ? Utf32.GetBytesBE(s) : Utf32.GetBytesLE(s);
         return Utf8.GetBytes(s);
     }
 
     /// 返回编码所需的字节数。s 为 null 时抛 ArgumentNullException。
     public int GetByteCount(string s) {
         if (s == null) { throw new ArgumentNullException("s"); }
+        if (this._unitSize == 2) return Utf16.ByteCount(s);
+        if (this._unitSize == 4) return Utf32.ByteCount(s);
         return s.ByteLength;
     }
 
@@ -56,23 +82,30 @@ public class Encoding {
     /// 空字符串可写到数组末尾。空引用抛 ArgumentNullException。
     /// 目标区间非法时抛 ArgumentOutOfRangeException，数组保持原值。
     public int GetBytes(string s, byte[] destination, int offset) {
-        if (s == null) { throw new ArgumentNullException("s"); }
-        int count = s.ByteLength;
-        s.CopyUtf8To(0, destination, offset, count);
+        int count = this.GetByteCount(s);
+        if (destination == null) throw new ArgumentNullException("destination");
+        if (offset < 0 || offset > destination.Length - count) throw new ArgumentOutOfRangeException("offset");
+        if (this._unitSize == 2) Utf16.EncodeInto(s, destination, offset, !this._bigEndian);
+        else if (this._unitSize == 4) Utf32.EncodeInto(s, destination, offset, !this._bigEndian);
+        else s.CopyUtf8To(0, destination, offset, count);
         return count;
     }
 
-    /// 按当前编码把 `bytes` 解码为字符串，严格校验；等价于 `Utf8.GetString(bytes)`。
+    /// 按当前编码严格解码，开头的 BOM 作为普通字符保留。
     public string GetString(byte[] bytes) {
-        return Utf8.GetString(bytes);
+        if (bytes == null) throw new ArgumentNullException("bytes");
+        return this.GetString(bytes, 0, bytes.Length);
     }
 
     /// 解码切片 `bytes[offset..offset+count]`；`count == 0` 返回 `""`，越界抛 `ArgumentException`。
     public string GetString(byte[] bytes, int offset, int count) {
+        if (bytes == null) throw new ArgumentNullException("bytes");
         if (offset < 0 || count < 0 || offset > bytes.Length || count > bytes.Length - offset) {
             throw new ArgumentException("Encoding.GetString: offset / count out of range");
         }
         if (count == 0) { return ""; }
+        if (this._unitSize == 2) return Utf16.Decode(bytes, offset, count, !this._bigEndian);
+        if (this._unitSize == 4) return Utf32.Decode(bytes, offset, count, !this._bigEndian);
         return String.FromUtf8(bytes, offset, count);
     }
 }
