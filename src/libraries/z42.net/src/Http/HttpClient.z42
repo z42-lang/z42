@@ -169,6 +169,7 @@ public class HttpClient : IDisposable {
     }
 
     /// 异步发送任意 `HttpRequest`，返回解析后的 `HttpResponse`（支持 Digest 401 重试与 3xx 跟随）。
+    ///
     /// 跟随 307/308 时从本次上传的起点重读可定位流。若流不可定位，直接返回原重定向响应。
     public HttpResponse Send(HttpRequest request) {
         HttpRequest cur = request;

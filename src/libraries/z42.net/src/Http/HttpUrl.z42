@@ -29,6 +29,7 @@ public class HttpUrl {
     }
 
     /// 解析绝对 HTTP(S) URL。片段仅供客户端使用，不进入请求目标。
+    ///
     /// 无效 URL 抛 FormatException，含 userinfo 时抛 NotSupportedException。
     public static HttpUrl Parse(string url) {
         if (url == null || url.Length == 0) {
