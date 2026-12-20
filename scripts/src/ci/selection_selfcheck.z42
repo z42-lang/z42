@@ -110,7 +110,8 @@ void _ciLearnExamplesChecks(FlowConfig cfg, string root, string workflow) {
     string toolchain = _ciJobSection(workflow, "toolchain-bootstrap");
     _gateAssert(toolchain.Contains("runs-on: ubuntu-latest")
         && toolchain.Contains("needs.changes.outputs.examples == 'true' && needs.changes.outputs.host_package != 'true'")
-        && toolchain.Contains("xtask test docs examples"), "standalone replay stays on Linux and yields to SDK packaging");
+        && toolchain.Contains("EXAMPLE_FILTER: ${{ needs.changes.outputs.example_filter }}")
+        && toolchain.Contains("xtask test docs examples \"${EXAMPLE_FILTER:-}\""), "standalone replay stays on Linux and yields to SDK packaging");
 
     string example = "examples/types/lambdas/basic/basic.z42";
     FlowPlan standalone = _flowSelect(cfg, new string[]{ example, "docs/learn/src/types/lambdas.md" }, root);
@@ -120,10 +121,13 @@ void _ciLearnExamplesChecks(FlowConfig cfg, string root, string workflow) {
         && !_strIn(outputs, "host_checks") && !_strIn(outputs, "test_assets")
         && !_flowPackageRequired(standalone, outputs, true), "Learn-only edits only prepare tools and replay examples");
 
+    _gateAssert(_flowExampleFilter(standalone) == "examples/types/lambdas/", "one chapter with prose keeps a directory boundary");
+    standalone.Event = "push";
+    _gateAssert(_flowExampleFilter(standalone) == "", "push replays the full suite");
     FlowPlan mixed = _flowSelect(cfg, new string[]{ example, "src/compiler/z42c.optimization/src/IrOpt.z42" }, root);
     mixed.Event = "pull_request";
     outputs = _flowOutputs(cfg, mixed);
-    _gateAssert(_strIn(outputs, "host_checks") && !_flowPackageRequired(mixed, outputs, true)
+    _gateAssert(_flowExampleFilter(mixed) == "" && _strIn(outputs, "host_checks") && !_flowPackageRequired(mixed, outputs, true)
         && _skipHas(_ciHostSkips(cfg, mixed, "linux-x64"), "examples")
         && _skipHas(_ciHostSkips(cfg, mixed, "macos-arm64"), "examples"),
         "explicit Linux replay avoids duplicating examples in mixed host validation");

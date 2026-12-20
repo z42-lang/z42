@@ -137,6 +137,14 @@ void _flowInputPreviewChecks(FlowConfig cfg, string root) {
     _gateAssert(moved.Files[1] == example && moved.InputMatches[1].Describe() == "rule=examples" && !moved.Publish && flags.Length == 3
         && _strIn(flags, "toolchain_build") && _strIn(flags, "examples") && _strIn(flags, "docs_checks")
         && !_flowPackageRequired(moved, flags, true), "manual example stays on the lightweight PR path");
+    FlowPlan reference = _flowSelect(cfg, new string[]{ "docs/reference/src/language/arrays.md" }, root);
+    reference.Event = "pull_request";
+    _gateAssert(_flowExampleFilter(reference) == "reference", "reference PR runs only reference programs");
+    foreach (var files in new string[][]{ new string[]{ example, "examples/types/lambdas/basic/run.console" },
+            new string[]{ "scripts/src/test/docs/examples_run.z42" }, new string[]{ "examples/bad\nname/dir/run.console" } }) {
+        FlowPlan wide = _flowSelect(cfg, files, root); wide.Event = "pull_request";
+        _gateAssert(_flowExampleFilter(wide) == "", "multiple chapters, executor and unsafe names retain full replay");
+    }
     FlowPlan mixed = _flowSelect(cfg, new string[]{ example, lib + "src/Log.z42" }, root);
     flags = _flowOutputs(cfg, mixed);
     _gateAssert(mixed.InputMatches[1].Describe() == "rule=library-implementation package=z42.diagnostics"

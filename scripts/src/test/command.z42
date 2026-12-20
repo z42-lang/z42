@@ -207,14 +207,6 @@ class TestDocsCommand : Command {
             int c = _testDocs(_root());
             if (c != 0 || this.Kind == "links") { return c; }
         }
-        ExamplesOptions o = new ExamplesOptions();
-        o.Filter = this.Under;
-        o.Sdk = this.Sdk;
-        o.BookOnly = this.BookOnly;
-        o.Bless = this.Bless;
-        o.Keep = this.Keep;
-        o.TimeoutS = this.Timeout;
-        o.Jobs = this.Jobs;
-        return _testExamples(o);
+        return _testExamples(this);
     }
 }

@@ -68,6 +68,25 @@ fn to_chars_empty() {
     }
 }
 
+#[test]
+fn from_chars_preserves_scalars_and_embedded_nul() {
+    let ctx = VmContext::new();
+    for text in ["", "abc", "a\0é中😀\u{10ffff}"] {
+        let array = str_to_chars(&ctx, &text.into());
+        assert_eq!(&*str_from_chars(&ctx, &array).unwrap(), text);
+    }
+}
+
+#[test]
+fn from_chars_checks_nonpacked_elements() {
+    use crate::object::ArrayObject;
+    let ctx = VmContext::new();
+    let chars = ArrayObject::alloc_frozen(ctx.heap(), &[Value::Char('x'), Value::Char('中')]);
+    assert_eq!(&*str_from_chars(&ctx, &chars).unwrap(), "x中");
+    let mixed = ArrayObject::alloc_untyped(ctx.heap(), vec![Value::Char('x'), Value::I64(65)]);
+    assert!(matches!(str_from_chars(&ctx, &mixed), Err(BuiltinError::Argument(_))));
+}
+
 fn strings_of(v: Value) -> Vec<String> {
     match v {
         Value::Array(a) => a.borrow().iter_boxed().map(|v| match v {

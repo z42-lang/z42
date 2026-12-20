@@ -35,6 +35,7 @@ jobs:
       # 非 PR 运行只在确认没有待发布 SDK 改动时收窄。空结果包含定期、手动与无法判定的情况。
       platform_package: ${{ steps.filter.outputs.platform_package }}
       examples: ${{ steps.filter.outputs.examples }}
+      example_filter: ${{ steps.filter.outputs.example_filter }}
       # 宿主打包负责 SDK 验证，并复用打包后的 SDK 重放示例。
       host_package: ${{ steps.filter.outputs.host_package }}
       compiler: ${{ steps.filter.outputs.compiler }}
@@ -340,13 +341,15 @@ jobs:
       # 只涉及 Learn 示例的验证复用本 Linux runner 上的当前工具链，避免为教材改动启动四平台打包。
       # 如另有 SDK、平台或发布验证需要打包，示例继续由 package-host 使用实际发行布局重放。
       - name: Learn-book examples (Linux dev SDK)
+        env:
+          EXAMPLE_FILTER: ${{ needs.changes.outputs.example_filter }}
         if: needs.changes.outputs.examples == 'true' && needs.changes.outputs.host_package != 'true'
         shell: bash
         run: |
           set -euo pipefail
           xtask build toolchain
           xtask package dev-sdk
-          xtask test docs examples
+          xtask test docs examples "${EXAMPLE_FILTER:-}"
 
       # 只跑 xtask、不调 cargo 的 linux-x64 消费方（`vm: prebuilt`）直接用这份 z42vm。
       # cdylib（libz42_compression.so 等）一起带上：VM 在自己旁边解析 `[Native(lib = …)]`。
