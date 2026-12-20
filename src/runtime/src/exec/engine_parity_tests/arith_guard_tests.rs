@@ -1400,6 +1400,8 @@ fn jit_div_rem_32bit_fast_path_matches_interp_across_boundaries() {
             name: name.into(),
             param_count: 2,
             ret_type: "long".into(),
+            param_types: Box::new([]),
+            param_names: Box::new([]),
             exec_mode: ExecMode::Interp,
             blocks,
             is_static: true,
