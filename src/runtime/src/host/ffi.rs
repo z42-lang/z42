@@ -1,6 +1,10 @@
 //! C ABI for host sessions, program loading and managed invocation.
 
 use super::{c_config, c_marshal, session};
+#[cfg(all(target_arch = "wasm32", feature = "static-embedding"))]
+use super::{Z42ExecMode, Z42FileRequest, Z42_HOST_ABI_VERSION, install_vfs};
+#[cfg(all(target_arch = "wasm32", feature = "static-embedding"))]
+use crate::pal::fs::Vfs;
 
 use std::os::raw::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
