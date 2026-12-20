@@ -2,7 +2,7 @@ namespace Std.IO;
 
 
 /// 在一个 string 上做游标式字符读取（char 粒度，不是 Stream 的子类）。
-public class StringReader {
+public class StringReader : TextReader {
     private string _source;
     // 一次性物化源字符（一次 ToCharArray()）使逐字符读取是 O(1) 数组索引；
     // _source 保留用于 .Length / .Substring。
@@ -21,14 +21,14 @@ public class StringReader {
     // ── Peek / 单字符 Read ───────────────────────────────────
 
     /// 窥视下一个字符码，不前进游标；EOF 返回 -1。
-    public int Peek() {
+    public override int Peek() {
         this.EnsureOpen();
         if (this._pos >= this._source.Length) { return -1; }
         return (int)this._chars[this._pos];
     }
 
     /// 消费下一个字符码；EOF 返回 -1（游标不变）。
-    public int Read() {
+    public override int Read() {
         this.EnsureOpen();
         if (this._pos >= this._source.Length) { return -1; }
         int code = (int)this._chars[this._pos];
@@ -103,7 +103,7 @@ public class StringReader {
     // ── 生命周期 ─────────────────────────────────────────────
 
     /// 标记关闭（幂等）；关闭后任何读操作抛 InvalidOperationException。
-    public void Close() {
+    public override void Close() {
         if (this._closed) { return; }
         this._closed = true;
         // 丢弃源引用以便 GC 回收。

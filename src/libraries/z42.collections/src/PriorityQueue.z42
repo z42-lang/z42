@@ -60,6 +60,26 @@ public class PriorityQueue<T> : IBasicCollection<T> where T: IComparable {
         return this.items[0];
     }
 
+    /// 尝试移除并取出最小元素。集合为空时写入 `default(T)` 并返回 `false`。
+    public bool TryDequeue(ref T item) {
+        if (this.IsEmpty()) {
+            item = default(T);
+            return false;
+        }
+        item = this.Dequeue();
+        return true;
+    }
+
+    /// 尝试读取最小元素，不移除。集合为空时写入 `default(T)` 并返回 `false`。
+    public bool TryPeek(ref T item) {
+        if (this.IsEmpty()) {
+            item = default(T);
+            return false;
+        }
+        item = this.Peek();
+        return true;
+    }
+
     /// 清空并释放元素引用，保留已分配容量，O(n)。
     public void Clear() {
         if (this.clearSlots) {

@@ -27,7 +27,7 @@ pub(in super::super) fn descriptor_from_key(
 
 /// Materialize the same type identity even if a formerly unresolved name can now
 /// be bound. Every component is resolved by its recorded identity.
-pub(in super::super) fn type_from_identity(
+pub(in crate::corelib::core) fn type_from_identity(
     ctx: &VmContext, key: &ReflectedTypeKey, assembly: AssemblyId,
 ) -> Option<Value> {
     let stamped = |ty, assembly| {
@@ -79,6 +79,12 @@ pub(in super::super) fn member_assemblies(ctx: &VmContext, declaring_type: &Valu
     } else {
         NativeData::None
     }
+}
+
+pub(in crate::corelib::core) fn has_collectible_component(ctx: &VmContext, ty: &Value) -> bool {
+    let mut dependencies = Vec::new();
+    collect_assemblies(ty, AssemblyId::ROOT, &mut dependencies);
+    dependencies.into_iter().any(|id| ctx.loader().assembly_is_collectible(id))
 }
 
 fn collect_assemblies(ty: &Value, owner: AssemblyId, dependencies: &mut Vec<AssemblyId>) {

@@ -27,7 +27,8 @@
 | `FileMode.z42` / `SeekOrigin.z42` | 常量类 | `FileStream` 构造模式（Read / Write / Append / ReadWrite）/ `Seek` origin（Begin / Current / End） |
 | `TextReader.z42` / `TextWriter.z42` | `TextReader` / `TextWriter` | 字符读写基类（`IDisposable`） |
 | `StringReader.z42` / `StringWriter.z42` | `StringReader` / `StringWriter` | 内存字符串同步读 / 累积写 |
-| `StreamReader.z42` / `StreamWriter.z42` | `StreamReader` / `StreamWriter` | 基于 `ArrayPool<byte>` 默认 4 KB 缓冲区的字符流读写（`StreamWriter` 支持原地零分配编码与 `AutoFlush`） |
+| `StreamReader.z42` / `StreamWriter.z42` | `StreamReader` / `StreamWriter` | UTF-8、UTF-16、UTF-32 字符流，支持可选 BOM 探测与写入自动刷新 |
+| `Csv/` | `Std.IO.Csv.CsvReader` / `CsvWriter` | 逐条读写 CSV / TSV，支持引号、字段内换行和记录长度上限 |
 | `BinaryReader.z42` / `BinaryWriter.z42` | `BinaryReader` / `BinaryWriter`（namespace `Std.IO.Binary`） | 低层二进制读 / 写；`new …` 或 `OverStream(stream)` |
 | `BinaryException.z42` | `BinaryException`（namespace `Std`） | 二进制越界 / 非法参数 |
 | `Process.z42` | `Process` | 子进程 builder + 启动（并发排空三路管道避免 >64 KB 死锁，任务内支持异步取消树杀） |

@@ -244,9 +244,21 @@ unsafe fn obj_new_alloc<'a>(
     let mta_slice = unsafe { opaque_mta((*frame).method_type_args) };
     let recv_ref = unsafe { native_regs(frame) }.first();
     let env = TypeParamEnv::new(mta_slice, recv_ref);
+    let identity = env.instance_identity(ctx, site_args, type_desc);
     let site_args = env.instantiate(ctx, site_args);
     let inst_args = instance_type_args(site_args, type_desc);
-    let obj_val = if stack_alloc && crate::exec::stack_alloc::stack_alloc_enabled(ctx) {
+    // Scoped arguments need a GC-visible owner even when the site allows stack allocation.
+    let obj_val = if let Some(identity) = identity {
+        let object = crate::object::OwnedObject::new_instance(resolved_class.into_arc(), inst_args);
+        let value = ctx.heap().alloc_private_instance(object, identity);
+        if matches!(value, Value::Null) {
+            ctx.exec().set_exception(crate::exec::exception::make_oom_exception(
+                ctx, module, format!("cannot allocate `{cls}`: heap limit exceeded"),
+            ));
+            return Err(1);
+        }
+        value
+    } else if stack_alloc && crate::exec::stack_alloc::stack_alloc_enabled(ctx) {
         let fid = unsafe { lazy_frame_id(ctx, &mut (*frame).frame_id) };
         ctx.exec().alloc_stack_instance(fid, resolved_class.into_arc(), inst_args)
     } else {
@@ -632,7 +644,9 @@ unsafe extern "C" fn type_op(
             let key = unsafe { site_ptr.cast::<TypeKeyCell>().as_ref() }.unwrap_or(&fallback_key);
             let dynamic = cast::bind_target(ctx, class_name, key, mta_slice, || recv_ref);
             let v = abi_to_val(val);
-            let ok = cast::is_instance(ctx, m, &v, class_name, key, dynamic.as_deref());
+            let ok = TypeParamEnv::new(mta_slice, recv_ref)
+                .exact_generic_match(ctx, &v, class_name, dynamic.as_deref())
+                .unwrap_or_else(|| cast::is_instance(ctx, m, &v, class_name, key, dynamic.as_deref()));
             *out_val = AbiValue::from_bool(ok);
             ComponentStatus::OK
         }
@@ -645,6 +659,12 @@ unsafe extern "C" fn type_op(
             let key = unsafe { site_ptr.cast::<TypeKeyCell>().as_ref() }.unwrap_or(&fallback_key);
             let dynamic = cast::bind_target(ctx, class_name, key, mta_slice, || recv_ref);
             let v = abi_to_val(val);
+            if let Some(matches) = TypeParamEnv::new(mta_slice, recv_ref)
+                .exact_generic_match(ctx, &v, class_name, dynamic.as_deref())
+            {
+                *out_val = val_to_abi(if matches { v } else { Value::Null });
+                return ComponentStatus::OK;
+            }
             match cast::as_cast(ctx, m, v, class_name, key, dynamic.as_deref(), || unsafe {
                 lazy_frame_id(ctx, frame_id_ptr)
             }) {

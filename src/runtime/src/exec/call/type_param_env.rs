@@ -13,7 +13,7 @@
 
 use crate::zpkg::index::type_param_markers::{self, Marker};
 use crate::exec::ops::object::static_defaults::zero_value_for_type;
-use crate::object::TypeArgs;
+use crate::object::{ReflectedTypeKey, TypeArgs, TypeDesc};
 use crate::object::Value;
 use crate::vm::VmContext;
 use std::borrow::Cow;
@@ -99,6 +99,87 @@ impl<'m, 't> TypeParamEnv<'m, 't> {
         }
     }
 
+    /// An exact closed-type test must not enter the name-only ISA cache when
+    /// either side carries private declarations. Other targets use the ordinary
+    /// inheritance and interface walk.
+    #[inline]
+    pub(crate) fn exact_generic_match(
+        &self, ctx: &VmContext, value: &Value, declared: &str, bound: Option<&str>,
+    ) -> Option<bool> {
+        if !ctx.heap().has_private_instances() { return None; }
+        self.match_instance_identity(ctx, value, declared, bound)
+    }
+
+    fn match_instance_identity(
+        &self, ctx: &VmContext, value: &Value, declared: &str, bound: Option<&str>,
+    ) -> Option<bool> {
+        // Keep ordinary tests on the cached ISA path without scanning either name.
+        // A substituted target can carry private arguments even for a root value.
+        let receiver;
+        let value = if let Value::InterfaceRef(view) = value {
+            receiver = view.receiver();
+            &receiver
+        } else { value };
+        let (Value::Object(obj) | Value::BoxedStruct(obj)) = value else { return None };
+        let object = obj.borrow();
+        let actual = object.instance_identity();
+        let binding = match self.this {
+            Some(Value::Object(rc) | Value::BoxedStruct(rc)) if bound.is_some() => {
+                let recv = rc.borrow();
+                match recv.instance_identity() {
+                    Some(ReflectedTypeKey::Constructed { arguments, .. }) =>
+                        Some((recv.type_desc.name.as_str(), arguments.as_ref())),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if actual.is_none() && binding.is_none() { return None; }
+        self.private_generic_match(ctx, &object.type_desc.name, actual, declared, bound, binding)
+    }
+
+    #[cold]
+    fn private_generic_match(
+        &self, ctx: &VmContext, name: &str, actual: Option<&ReflectedTypeKey>,
+        declared: &str, bound: Option<&str>, binding: Option<(&str, &[ReflectedTypeKey])>,
+    ) -> Option<bool> {
+        use crate::zpkg::index::type_names::erased;
+        let target = bound.unwrap_or(declared);
+        if !target.contains('<') || erased(name) != erased(target) { return None; }
+        let (owner, arguments) = binding.map_or(("", &[][..]), |(name, args)| (erased(name), args));
+        let mut used = false;
+        let wanted = forwarded_key(ctx, declared, owner, arguments, self.method_args, &mut used);
+        if let Some(actual) = actual {
+            return Some(actual == &wanted);
+        }
+        // A regular root instance cannot supply an unpublished plugin argument.
+        let mut private = false;
+        if used {
+            wanted.visit_definitions(&mut |id| private |= ctx.types().get(id).is_none());
+        }
+        private.then_some(false)
+    }
+
+    /// Preserve private argument identities when a shared class body constructs
+    /// another generic. The interned names alone cannot distinguish sibling plugins.
+    pub(crate) fn instance_identity(
+        &self, ctx: &VmContext, site: TypeArgs, td: &TypeDesc,
+    ) -> Option<ReflectedTypeKey> {
+        if !site.has_markers() { return None; }
+        let (Value::Object(rc) | Value::BoxedStruct(rc)) = self.this? else { return None };
+        let recv = rc.borrow();
+        let ReflectedTypeKey::Constructed { arguments, .. } = recv.instance_identity()? else { return None };
+        let owner = crate::zpkg::index::type_names::erased(&recv.type_desc.name);
+        let mut used = false;
+        let args = site.iter().map(|name| {
+            forwarded_key(ctx, name, owner, arguments, self.method_args, &mut used)
+        }).collect::<Vec<_>>();
+        used.then(|| ReflectedTypeKey::Constructed {
+            definition: declaration_key(td).into(),
+            arguments: args.into(),
+        })
+    }
+
     /// An `ObjNew` site's type arguments for this activation: unchanged unless they carry
     /// markers (`new List<T>()` in a shared body), else substituted and interned.
     #[inline]
@@ -138,6 +219,51 @@ impl<'m, 't> TypeParamEnv<'m, 't> {
             }
         }
         Some(own)
+    }
+}
+
+fn declaration_key(td: &TypeDesc) -> ReflectedTypeKey {
+    if td.id.is_resolved() {
+        ReflectedTypeKey::Definition(td.id)
+    } else {
+        ReflectedTypeKey::Symbol(td.name.as_str().into())
+    }
+}
+
+fn forwarded_key(
+    ctx: &VmContext, name: &str, owner: &str, args: &[ReflectedTypeKey],
+    method_args: &[String], used: &mut bool,
+) -> ReflectedTypeKey {
+    use crate::zpkg::index::type_names::{canonical, erased};
+    if let Some(element) = name.strip_suffix("[]") {
+        return ReflectedTypeKey::Array(Some(forwarded_key(ctx, element, owner, args, method_args, used).into()));
+    }
+    if let Some((marker, len)) = type_param_markers::parse_marker(name) {
+        if len == name.len() {
+            match marker {
+                Marker::Class { index, owner: declared } if declared == owner => {
+                    if let Some(key) = args.get(index) {
+                        *used = true;
+                        return key.clone();
+                    }
+                }
+                Marker::Method(i) => {
+                    if let Some(actual) = method_args.get(i).filter(|s| !type_param_markers::has_markers(s)) {
+                        return forwarded_key(ctx, actual, owner, args, &[], used);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let base = canonical(erased(name));
+    let definition = ctx.loader().probe_loaded_type(&base)
+        .map_or_else(|| ReflectedTypeKey::Symbol(base.into()), |td| declaration_key(&td));
+    let nested = crate::object::type_args_from_name(name);
+    if nested.is_empty() { return definition; }
+    ReflectedTypeKey::Constructed {
+        definition: definition.into(),
+        arguments: nested.iter().map(|arg| forwarded_key(ctx, arg, owner, args, method_args, used)).collect(),
     }
 }
 

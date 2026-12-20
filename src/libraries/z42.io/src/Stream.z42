@@ -3,14 +3,14 @@
 //! `Std.IO` 提供统一的异步字节流抽象（Stream / MemoryStream / FileStream / BufferedStream）、字符读写器
 //! （TextReader / TextWriter / StringReader / StringWriter / StreamReader / StreamWriter）、子进程执行
 //! （Process / ProcessHandle / Stdio）与终端 ANSI 着色（Ansi）；`Std.IO.Binary` 提供带显式字节序的
-//! 二进制数值读写（BinaryReader / BinaryWriter）。
+//! 二进制数值读写（BinaryReader / BinaryWriter）。`Std.IO.Csv` 提供 CSV / TSV 记录读写。
 //!
 //! 纯内存实现（`MemoryStream` / `StringReader` / `StringWriter`）在快路径上零挂起直接返回；
 //! 真实 I/O 实现（`FileStream` / `NetworkStream` 等）在并发任务中自动协作式挂起，不阻塞工作线程。
 //!
 //! ## 不支持
 //!
-//! - StreamReader 固定有限缓冲预读，不可与底层裸读交替；只支持严格 UTF-8，不探测 BOM。
+//! - StreamReader 固定有限缓冲预读，不可与底层裸读交替。默认按 UTF-8 解码，BOM 探测需显式开启。
 //! - 没有超时旋钮：ReadTimeout / WriteTimeout 不存在。
 //! - BinaryReader / BinaryWriter 没有无符号读写，也没有 Close() / Dispose()，生命周期归底层 Stream。
 //! - 子进程不经 shell，Timeout 只管 Run()，Stdio.ToFile 不能用于 stdin。

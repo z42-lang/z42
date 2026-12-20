@@ -17,6 +17,12 @@ pub(crate) fn obj_get_type(ctx: &VmContext, this: &Value) -> Result<Value, Built
 
 fn obj_get_type_impl(ctx: &VmContext, this: &Value) -> Result<Value> {
     use crate::corelib::core::reflection::make_type_from_name;
+    if let Value::Object(obj) | Value::BoxedStruct(obj) = this {
+        if let Some(key) = obj.borrow().instance_identity().cloned() {
+            return super::reflection::type_from_identity(ctx, &key, crate::object::identity::AssemblyId::ROOT)
+                .ok_or_else(|| anyhow::anyhow!("GetType: missing constructed type declaration"));
+        }
+    }
     match this {
         Value::InterfaceRef(view) => obj_get_type_impl(ctx, &view.receiver()),
         // A generic instance is either an instantiation descriptor (`Demo.Box<int>`: a generic

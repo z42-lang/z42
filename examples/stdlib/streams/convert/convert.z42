@@ -1,0 +1,18 @@
+using Std.IO;
+using Std.IO.Csv;
+
+void Main() {
+    var source = new StringReader("tea\tgreen, light\ncoffee\tdark");
+    var sink = new StringWriter();
+    var reader = new CsvReader(source, '\t');
+    var writer = new CsvWriter(sink);
+    while (true) {
+        string[]? row = reader.ReadRow();
+        if (row != null) {
+            writer.WriteRow(row);
+        } else {
+            break;
+        }
+    }
+    Console.Write(sink.ToString());
+}
