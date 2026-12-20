@@ -32,9 +32,7 @@ int _exitMarker(string t) {
 
 TranscriptItem[] _parseTranscript(string text) {
     string[] lines = text.Replace("\r\n", "\n").Split("\n");
-    // 每行至多产生一项。直接写联合数组，避免逐项装箱。
-    var items = new TranscriptItem[lines.Length];
-    int count = 0;
+    var items = new List<TranscriptItem>();
     TranscriptStep cur = null;
     var buf = new List<string>();
     int i = 0;
@@ -47,13 +45,13 @@ TranscriptItem[] _parseTranscript(string text) {
             cur.ExitCode = 0;
             cur.Line = i + 1;
             buf = new List<string>();
-            items[count++] = TranscriptItem.Step(cur);
+            items.Add(TranscriptItem.Step(cur));
         } else if (cur != null && i == cur.Line && l == "[stderr]") {
             cur.StderrOnly = true;
         } else {
             string trimmed = l.Trim();
             if (trimmed.StartsWith("# ANCHOR:") || trimmed.StartsWith("# ANCHOR_END:")) {
-                items[count++] = TranscriptItem.Anchor(l);
+                items.Add(TranscriptItem.Anchor(l));
             } else if (cur != null) {
                 int code = _exitMarker(trimmed);
                 if (code >= 0) { cur.ExitCode = code; }
@@ -63,7 +61,7 @@ TranscriptItem[] _parseTranscript(string text) {
         i = i + 1;
     }
     if (cur != null) { cur.Expected = _trimTrailingBlank(buf.ToArray()); }
-    return (TranscriptItem[])Array.Snapshot(items, 0, count);
+    return items.ToArray();
 }
 
 string[] _trimTrailingBlank(string[] lines) {
