@@ -35,18 +35,17 @@ public sealed class BitSet {
         }
         set {
             this.CheckIndex(index);
-            int i = index >> 6;
+            ref long word = ref this._words[index >> 6];
             long mask = 1L << (index & 63);
-            if (value) { this._words[i] = this._words[i] | mask; }
-            else { this._words[i] = this._words[i] & ~mask; }
+            if (value) { word |= mask; }
+            else { word &= ~mask; }
         }
     }
 
     /// 返回置位的成员数。
     public int Count() {
         int count = 0;
-        for (int i = 0; i < this._words.Length; i++) {
-            long word = this._words[i];
+        foreach (long word in this._words) {
             if (word < 0L) { count++; word = word & ~(1L << 63); }
             while (word != 0L) { word = word & (word - 1L); count++; }
         }
@@ -56,17 +55,16 @@ public sealed class BitSet {
     /// 将所有有效位设为 value。尾字中超出 Length 的位始终为零。
     public void SetAll(bool value) {
         long fill = value ? -1L : 0L;
-        int n = this._words.Length;
-        for (int i = 0; i < n; i++) { this._words[i] = fill; }
+        foreach (ref long word in this._words) { word = fill; }
         int tail = this._length & 63;
-        if (value && tail != 0) { this._words[n - 1] = ~(-1L << tail); }
+        if (value && tail != 0) { this._words[this._words.Length - 1] = ~(-1L << tail); }
     }
 
     /// 加入 other 的全部成员。传入 null 或长度不一致时抛 ArgumentException 或其子类。
     public void UnionWith(BitSet other) {
         this.CheckOther(other);
         for (int i = 0; i < this._words.Length; i++) {
-            this._words[i] = this._words[i] | other._words[i];
+            this._words[i] |= other._words[i];
         }
     }
 
@@ -74,7 +72,7 @@ public sealed class BitSet {
     public void IntersectWith(BitSet other) {
         this.CheckOther(other);
         for (int i = 0; i < this._words.Length; i++) {
-            this._words[i] = this._words[i] & other._words[i];
+            this._words[i] &= other._words[i];
         }
     }
 
@@ -82,7 +80,7 @@ public sealed class BitSet {
     public void ExceptWith(BitSet other) {
         this.CheckOther(other);
         for (int i = 0; i < this._words.Length; i++) {
-            this._words[i] = this._words[i] & ~other._words[i];
+            this._words[i] &= ~other._words[i];
         }
     }
 

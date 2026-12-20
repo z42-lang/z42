@@ -12,7 +12,7 @@ foreach (string s in names)      { /* ... */ }   // 也可以写显式类型
 - 写 `var` 时元素类型由编译器推断，与写出显式类型等价：数组取元素类型，索引路径取 `this[int]` 的返回类型、
   泛型容器按类型实参代换（`List<Entry>` → `Entry`），枚举器路径取 `Current` 的类型。写显式类型时按该类型绑定。
 - `in` 后面的表达式**只求值一次**，不是每轮一次。
-- 整数[范围](control-flow.md#foreach)走枚举器路径。`0..n` 不包含 `n`，`0..=n` 包含 `n`。
+- 直接遍历整数[范围](control-flow.md#foreach)时，`foreach (var i in 0..n)` 和显式 `int` 循环会编译为计数循环。先把范围保存到变量再遍历时，使用枚举器。`0..n` 不包含 `n`，`0..=n` 包含 `n`。
 - 循环体里可以用 `break` / `continue`。
 
 ## 原地更新数组

@@ -263,8 +263,7 @@ public sealed class TypeParser {
             }
             // 元组类型 → 合成 ValueTupleN 泛型实例化（z42.core prelude 恒加载，短名恒可解析；
             // FQ `Std.ValueTupleN` 反而不经 using 解析，故用短名）。后端沿用泛型 struct record 机制。
-            TypeExpr[] elems = new TypeExpr[pc];
-            Array.Copy(ps, elems, pc);
+            TypeExpr[] elems = pc == ps.Length ? ps : Array.Resize(ps, pc);
             NamedType tuple = new NamedType("ValueTuple" + pc.ToString(), elems, pc, sp);
             tuple.TupleNames = names;
             return tuple;
@@ -295,9 +294,7 @@ public sealed class TypeParser {
                 this._p._diags.Error(DiagnosticCodes.ExpectedToken, "expected '>'", this._p._peek().Span);
             }
         }
-        TypeExpr[] outp = new TypeExpr[ac];
-        Array.Copy(args, outp, ac);
-        return outp;
+        return ac == args.Length ? args : Array.Resize(args, ac);
     }
 
     private bool _tryCloseTypeArgs() {
@@ -333,9 +330,7 @@ public sealed class TypeParser {
             break;
         }
         if (!this._tryCloseTypeArgs()) { return null; }      // 未整齐闭合 → 非泛型调用
-        TypeExpr[] outp = new TypeExpr[ac];
-        Array.Copy(args, outp, ac);
-        return outp;
+        return ac == args.Length ? args : Array.Resize(args, ac);
     }
 
 

@@ -75,3 +75,17 @@ void test_bit_set_matches_boolean_array() {
         Assert.Equal(members, left.Count());
     }
 }
+
+[Test]
+void test_bit_set_word_alias_and_count_snapshot() {
+    var set = new BitSet(129);
+    foreach (int i in new int[]{ 0, 63, 64, 127, 128 }) { set[i] = true; }
+    Assert.Equal(5, set.Count());
+    Assert.Equal(5, set.Count());
+    set[63] = false;
+    set[127] = false;
+    Assert.True(set[0] && set[64] && set[128]);
+    Assert.Equal(3, set.Count());
+    set.SetAll(false);
+    Assert.Equal(0, set.Count());
+}
