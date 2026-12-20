@@ -343,8 +343,8 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 `xtask test docs examples`。这套会话用于检查教材与示例是否一致，复用 Linux 工具链作业即可验证，
 也避免为了教材修改占用 macOS 等宿主打包 runner。
 
-如果同时需要 SDK、平台或发布验证，由 `package-host` 在各平台上用实际发行布局重放同一套示例。
-有明确重放任务时，`test-host` 跳过 examples 阶段，避免重复组装 SDK；其他宿主检查及本地完整
+如果同时需要 SDK、平台或发布验证，仅由 `package-host(linux-x64)` 用打包 SDK 重放示例。各平台仍执行 SDK 验证和安装测试。
+未分配给工具链或打包作业的 examples 阶段仅由 `test-host(linux-x64)` 执行。其他宿主检查及本地完整
 `xtask test` 按各自的计划执行。任一路径的失败都由 `ci-ok` 汇总。
 
 `xtask ci test-host` 把 stage 卸给并行 job：linux-x64 跳 `stdlib,compiler,vscode-syntax`，
