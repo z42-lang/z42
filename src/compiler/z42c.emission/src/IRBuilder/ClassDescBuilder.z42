@@ -223,275 +223,137 @@ public sealed partial class ClassDescBuilder {
         return trimmed;
     }
 
-    [Suppress("style.fnLinesHard", "173 body lines；拆分见 code-organization.md")]
-    internal IrClassDesc _classDesc(ClassDecl c, bool hasRecord, IrAttrRef[] declarationAttrs) {   // add-record-attribute：hasRecord 由 IrGen 从原始 AttributedDecl 判（[Record]）
-        // 镜像 C# EmitClassDesc：struct 无默认基类；Std.Object 自身无基类；其余默认 "Std.Object"。
-        // add-record-attribute（N+1，keyword 已删）：`[Record] class` 走 class（Kind=="class"）→ 自然拿回
-        // Std.Object 基；`[Record] struct` 走 struct → 无基。基类语义随底层 Kind 归位，attribute 不加特例。
-        bool isStruct = c.Kind == "struct";
-        bool isRoot = c.Name == "Object";
-        bool hasBase = !(isStruct || isRoot);
-        string baseName = hasBase ? "Std.Object" : "";
+    internal IrClassDesc _classDesc(ClassDecl c, bool hasRecord, IrAttrRef[] declarationAttrs) {
+        string baseRef = "";
         string reflectionBase = "";
-        string baseRefSpell = "";   // feat/multicast-base-class（跨包段）：开放泛型基声明全拼写
-        int bi2 = 0;
-        while (bi2 < c.BaseCount) {       // 基表判别（port-z42c-interface）：跳过接口，取首个类
-            string bn = c.Bases[bi2].Dump();
-            // HasInterface map 存裸名（无泛型实参）；去掉 <...> 再查。
-            string barebn = bn;
-            int ltIdx = bn.IndexOf('<');
-            if (ltIdx >= 0) { barebn = bn.Substring(0, ltIdx); }
-            // 🔴 判定走 `SymbolTable.InterfaceKeyOf`（与符号层 `_passClassStubs` **同一份**），
-            // 不再自己 `HasInterface(源码原样串)` —— 那样限定名查不中 ⇒ `Std.IDisposable` 被当成
-            // 基类，而循环紧接着 `bi2 = c.BaseCount` 提前结束 ⇒ **真基类根本没被看到**。
-            // 实测：符号层修好而这里没修时，`class E : Std.IDisposable, Base` 编译通过、
-            // 运行期 `VCall: Demo.E.Tag not found`。
-            if (SymbolTable.InterfaceKeyOf(this._scope(), barebn) == "") {
-                // fix-generic-base-name：泛型基名此前一律剥成裸名。理由是「写 `Ns.Bag<T>` 进元数据，
-                // VM 建 vtable 时按该名找不到任何类 ⇒ 继承来的方法运行期 `VCall: … not found`」。
-                //
-                // complete-generic-class-identity P1：**闭合**泛型基（实参全具体，如 `GBox<int>`）
-                // 现在自己就是一个运行期类型（`_instClassDesc` 为它发描述符），那条理由消失 ——
-                // 而剥名的代价是继承字段读出 `null`：运行期从**擦除定义**合并字段，`V` 的 type_tag
-                // 还是 `T`，`ObjNew` 按 tag 取默认值。实参在运行期元数据里根本不存在。
-                //
-                // ⚠️ **开放**泛型基（`class Sub<T> : Bag<T>`，实参仍是型参）仍剥成裸名：它不是一个
-                // 具体实例化、永远不会有描述符，原来的理由对它**依然成立**。
-                bool closed = ltIdx >= 0 && ClassDescBuilder._isClosedTypeExpr(c.Bases[bi2], c);
-                if (closed) {
-                    // 规范名必须与表达式侧同口径（`Int32`→`int`、嵌套递归、无空格）。
-                    string cn = this._substTypeName(c.Bases[bi2], new StrMap());
-                    baseName = this._qInst(cn);
-                    this._g.NoteInstName(cn);   // 基也要有描述符，否则运行期基链断在这里
-                    baseRefSpell = baseName;   // feat/multicast-base-class（跨包段）：闭合实例化基同理带 $BaseRef——展平改名/导入重建两条消费路同型
-                } else {
-                    baseName = barebn;
-                    baseName = this._qDecl(baseName);
-                    if (ltIdx >= 0 && c.TypeParams.Count > 0) {
-                        // Record qualified argument types in the declaration's scope for importers.
-                        baseRefSpell = LayoutKey.Of(this._scope().ResolveTypeP(c.Bases[bi2], c.TypeParams.Names, c.TypeParams.Count));
-                        if (baseRefSpell == "") {
-                            baseRefSpell = baseName + c.Bases[bi2].Dump().Substring(ltIdx);
-                        }
-                        if (declarationAttrs != null) {
-                            reflectionBase = this._qInst(this._reflectionTypeName(c.Bases[bi2], c));
-                        }
-                    }
-                }
-                hasBase = true;
-                bi2 = c.BaseCount;        // 取首个类即止
-            }
-            bi2 = bi2 + 1;
+        var cd = this._classHeader(c, declarationAttrs != null, ref baseRef, ref reflectionBase);
+        var owner = this._declaredClass(c);
+        declarationAttrs = this._classFields(cd, c, owner, declarationAttrs);
+        ClassDescBuilder._classAttributes(cd, owner, declarationAttrs, baseRef, reflectionBase);
+        this._classInterfaces(cd, c, owner);
+        ClassDescBuilder._classFlags(cd, c, hasRecord);
+        this._classLayout(cd, c.Kind == "struct");
+        this.AttachTypeParams(cd, c.Name, c.TypeParams);
+        if (owner != null && owner.AssocBindingCount > 0) {
+            cd.AssocNames = owner.AssocBindingNames;
+            cd.AssocTypes = owner.AssocBindingTypeNames;
+            cd.AssocCount = owner.AssocBindingCount;
         }
-        IrFieldDesc[] fields = new IrFieldDesc[4];
-        int fcount = 0;
-        IrFieldDesc[] sfields = new IrFieldDesc[4];
-        int sfcount = 0;
-        // Arity-mangle：泛型类以 Name$N 键注册时从 Name$N 取 CT。
-        string ctdKey = c.Name;
-        if (c.TypeParams.Count > 0) { string ctdm = c.Name + "$" + c.TypeParams.Count.ToString(); if (this._scope().HasClass(ctdm)) { ctdKey = ctdm; } }
-        Z42ClassType ctd = this._scope().GetClass(ctdKey) as Z42ClassType;
-        int j = 0;
-        while (j < c.MemberCount) {
-            Decl mem = DeclFacts._unwrap(c.Members[j]);
-            if (mem is FieldDecl) {
-                FieldDecl fd = mem as FieldDecl;
-                FieldSymbol fsy = ctd.Fields.Get(fd.Name) as FieldSymbol;
-                if (fsy != null && fsy.IsConst) { j = j + 1; continue; }   // add-const-keyword：const 无字段布局（不进 zpkg 字段元数据）
-                string tn = this._typeFieldName(fd.Type, c.TypeParams);   // G18g：TYPE 段字段类型用源拼写（byte[]，非规范 u8[]）
-                // infer-var-field-types：var 字段源拼写「var」丢类型 → 用推断后的 fs.FieldType
-                // （VarFieldInfer 已回写）；非 var 字段保留源拼写不动（byte[] 语义）。
-                // fqn-tables 5c：推断出的类型按签名文法拼（`SigTypeNames`：类 / 接口 / enum 写 FQN）——此前 `Name()` 是短名
-                // （`List<Int32>`），消费端只能靠已删的裸名回落去猜（cross-zpkg generic_field_carry 实测）。
-                if (fsy != null && (fd.Type is NamedType) && ((fd.Type as NamedType).Name == "var")
-                        && !(fsy.FieldType is Z42UnknownType)) {
-                    tn = SigTypeNames.OfResolved(fsy.FieldType);
-                }
-                string unionStorage = this._noteUnionFieldStorage(ctd, fsy);
-                if (unionStorage != "") { tn = unionStorage; }
-                else if (fsy != null && !fsy.IsStatic) {
-                    tn = this._embeddedFieldStorage(LayoutKey.Of(fsy.StorageType != null ? fsy.StorageType : fsy.FieldType), tn);
-                }
-                bool isStatic = fsy != null && fsy.IsStatic;
-                if (isStatic) {
-                    if (sfcount == sfields.Length) {
-                        IrFieldDesc[] b2 = new IrFieldDesc[sfields.Length * 2];
-                        int k = 0; while (k < sfcount) { b2[k] = sfields[k]; k = k + 1; }
-                        sfields = b2;
-                    }
-                    IrFieldDesc sfdesc = new IrFieldDesc(fd.Name, tn);
-                    sfdesc.Attrs = this._withFieldMarks(this._attrRefs(c.Members[j]), fd.Type, fsy, unionStorage); sfdesc.AttrCount = sfdesc.Attrs.Length;
-                    sfdesc.Visibility = DeclFacts._visCode(fd.ModFlags, 1);   // add-member-visibility
-                    sfields[sfcount] = sfdesc;
-                    sfcount = sfcount + 1;
-                } else {
-                    if (fcount == fields.Length) {
-                        IrFieldDesc[] bigger = new IrFieldDesc[fields.Length * 2];
-                        int k = 0; while (k < fcount) { bigger[k] = fields[k]; k = k + 1; }
-                        fields = bigger;
-                    }
-                    IrFieldDesc fdesc = new IrFieldDesc(fd.Name, tn);
-                    fdesc.Attrs = this._withFieldMarks(this._attrRefs(c.Members[j]), fd.Type, fsy, unionStorage); fdesc.AttrCount = fdesc.Attrs.Length;
-                    fdesc.Visibility = DeclFacts._visCode(fd.ModFlags, 1);   // add-member-visibility
-                    fields[fcount] = fdesc;
-                    fcount = fcount + 1;
-                }
-            } else if (mem is PropertyDecl) {
-                // 非 extern auto-prop → 合成 __prop_X 备份字段（镜像 C# SynthesizeClassAutoProp backing field）。
-                PropertyDecl fpd = mem as PropertyDecl;
-                bool fpdExtern = Mod.Has(fpd.ModFlags, Mod.Extern);
-                bool fpdStatic = Mod.Has(fpd.ModFlags, Mod.Static);
-                // add-json-serde：属性 attribute（如 [JsonProperty]/[JsonIgnore]）挂到合成的背后字段
-                // `__prop_X` 的 .Attrs（复用既有 field_attributes 格式，无格式 bump）。`PropertyInfo.
-                // GetAttributes` 按成员 handle 查 `__prop_<Name>` 字段 attr。
-                // 计算属性没有后备字段，用户标注单独记录在声明类型上，保留工厂引用。
-                // 属性的 `?` 同样挂在**背后字段**的 attr 块上（`add-json-serde` 建的那条路）。
-                FieldSymbol propSymForMark = ctd.Fields.Get(fpd.Name) as FieldSymbol;
-                IrAttrRef[] prAttrs = this._withFieldMarks(this._attrRefs(c.Members[j]), fpd.Type, propSymForMark);
-                // add-property-getter：计算属性（HasGetBody）无后备字段（getter 是真实函数体）。
-                // add-property-custom-setter：自定义 setter（HasSetBody）同理无后备（setter 自管存储）。
-                if (!fpdExtern && !fpd.HasGetBody && !fpd.HasSetBody) {
-                    string bfn = "__prop_" + fpd.Name;
-                    string bft = this._typeFieldName(fpd.Type, c.TypeParams);
-                    FieldSymbol property = ctd.Fields.Get(fpd.Name) as FieldSymbol;
-                    string unionBacking = this._noteUnionFieldStorage(ctd, property);
-                    if (unionBacking != "") { bft = unionBacking; }
-                    else if (!fpdStatic && property != null) {
-                        bft = this._embeddedFieldStorage(LayoutKey.Of(property.FieldType), bft);
-                    }
-                    if (fpdStatic) {
-                        if (sfcount == sfields.Length) {
-                            IrFieldDesc[] b3 = new IrFieldDesc[sfields.Length * 2];
-                            int k = 0; while (k < sfcount) { b3[k] = sfields[k]; k = k + 1; }
-                            sfields = b3;
-                        }
-                        IrFieldDesc sbf = new IrFieldDesc(bfn, bft);
-                        sbf.Attrs = prAttrs; sbf.AttrCount = prAttrs.Length;   // add-json-serde：属性 attr 挂背后字段
-                        sbf.Visibility = 1;   // auto-prop 后备字段 = private（reconcile：镜像符号侧 OwnFieldVis）
-                        sfields[sfcount] = sbf; sfcount = sfcount + 1;
-                    } else {
-                        if (fcount == fields.Length) {
-                            IrFieldDesc[] b4 = new IrFieldDesc[fields.Length * 2];
-                            int k = 0; while (k < fcount) { b4[k] = fields[k]; k = k + 1; }
-                            fields = b4;
-                        }
-                        IrFieldDesc ibf = new IrFieldDesc(bfn, bft);
-                        ibf.Attrs = prAttrs; ibf.AttrCount = prAttrs.Length;   // add-json-serde：属性 attr 挂背后字段
-                        ibf.Visibility = 1;   // 同上：instance 后备字段 private
-                        fields[fcount] = ibf; fcount = fcount + 1;
-                    }
-                } else if (!fpdExtern && prAttrs.Length > 0) {
-                    declarationAttrs = ClassDescBuilder._computedPropertyAttrs(declarationAttrs, fpd.Name, prAttrs);
+        return cd;
+    }
+
+    private Z42ClassType _declaredClass(ClassDecl c) {
+        string key = c.Name;
+        if (c.TypeParams.Count > 0) {
+            string arityKey = c.Name + "$" + c.TypeParams.Count.ToString();
+            if (this._scope().HasClass(arityKey)) { key = arityKey; }
+        }
+        return this._scope().GetClass(key) as Z42ClassType;
+    }
+
+    private IrClassDesc _classHeader(ClassDecl c, bool includeReflection, ref string baseRef, ref string reflectionBase) {
+        bool hasBase = c.Kind != "struct" && c.Name != "Object";
+        string name = hasBase ? "Std.Object" : "";
+        for (int i = 0; i < c.BaseCount; i++) {
+            TypeExpr baseType = c.Bases[i];
+            string spelling = baseType.Dump();
+            int lt = spelling.IndexOf('<');
+            string bare = lt < 0 ? spelling : spelling.Substring(0, lt);
+            // 和符号收集共用限定名判据，接口可以排在真正的基类前面。
+            if (SymbolTable.InterfaceKeyOf(this._scope(), bare) != "") { continue; }
+            hasBase = true;
+            if (lt >= 0 && ClassDescBuilder._isClosedTypeExpr(baseType, c)) {
+                // 闭合基类有自己的运行时描述符；方法调度和跨包导入必须指向同一实例。
+                string canonical = this._substTypeName(baseType, new StrMap());
+                name = this._qInst(canonical);
+                this._g.NoteInstName(canonical);
+                baseRef = name;
+            } else {
+                // 开放泛型在运行时以定义名建表，另存带实参的拼写供跨包代换和反射。
+                name = this._qDecl(bare);
+                if (lt >= 0 && c.TypeParams.Count > 0) {
+                    baseRef = LayoutKey.Of(this._scope().ResolveTypeP(baseType, c.TypeParams.Names, c.TypeParams.Count));
+                    if (baseRef == "") { baseRef = name + spelling.Substring(lt); }
+                    if (includeReflection) { reflectionBase = this._qInst(this._reflectionTypeName(baseType, c)); }
                 }
             }
-            j = j + 1;
+            break;
         }
-        IrClassDesc cd2 = new IrClassDesc(this._g._q(this._g._classIrShortName(c)), hasBase, baseName, fields, fcount);
-        if (declarationAttrs != null) {
-            cd2.Attrs = reflectionBase == "" ? declarationAttrs :
-                ClassDescBuilder._appendAttrRef(declarationAttrs, "$ReflectionBase", reflectionBase);
-            cd2.AttrCount = cd2.Attrs.Length;
+        var cd = new IrClassDesc(this._g._q(this._g._classIrShortName(c)), hasBase, name, new IrFieldDesc[4], 0);
+        cd.StaticFields = new IrFieldDesc[4];
+        return cd;
+    }
+
+    private static void _classAttributes(IrClassDesc cd, Z42ClassType owner, IrAttrRef[] attrs,
+                                         string baseRef, string reflectionBase) {
+        if (attrs != null) { cd.Attrs = attrs; }
+        if (reflectionBase != "") {
+            cd.Attrs = ClassDescBuilder._appendAttrRef(cd.Attrs, "$ReflectionBase", reflectionBase);
         }
-        if (baseRefSpell != "") {
-            IrAttrRef[] cur = cd2.Attrs == null ? new IrAttrRef[0] : cd2.Attrs;
-            cd2.Attrs = ClassDescBuilder._appendAttrRef(cur, IrBaseRef.Sentinel, baseRefSpell);
-            cd2.AttrCount = cd2.Attrs.Length;
+        if (baseRef != "") {
+            cd.Attrs = ClassDescBuilder._appendAttrRef(cd.Attrs, IrBaseRef.Sentinel, baseRef);
         }
-        if (ctd != null && ctd.IsMustDispose && !IrMustDispose.Has(cd2.Attrs, cd2.AttrCount)) {
-            IrAttrRef[] curMd = cd2.Attrs == null ? new IrAttrRef[0] : cd2.Attrs;
-            cd2.Attrs = ClassDescBuilder._appendAttrRef(curMd, IrMustDispose.Sentinel, "");
-            cd2.AttrCount = cd2.Attrs.Length;
+        if (owner != null && owner.IsMustDispose && !IrMustDispose.Has(cd.Attrs, cd.Attrs.Length)) {
+            cd.Attrs = ClassDescBuilder._appendAttrRef(cd.Attrs, IrMustDispose.Sentinel, "");
         }
-        cd2.StaticFields = sfields; cd2.StaticFieldCount = sfcount;
-        if (ctd != null && ctd.InterfaceCount > 0) {   // TYPE 接口块（zbc 1.20：FQ 名，镜像 C# InterfaceTypeName→QualifyClassName）
-            // add-reflection-transitive-interfaces：展开间接继承（IB:IA → 类含 IA）。
-            string[] expanded = this._expandIfaces(ctd.InterfaceNames, ctd.InterfaceCount);
-            string[] ifqs = new string[expanded.Length];
-            int ifi = 0;
-            // 🔴 **点号守卫**（镜像 `:196` 基类那格）：`InterfaceNames` 自 interface-names-fqn 起
-            // 已是 FQN，无条件 `_qClass` 会**二次限定**成 `Demo.Std.IDisposable` 写进 TYPE 段。
-            // 守卫的存在证明就在基类那格 —— 两格本该同口径，接口这格此前漏了。
-            // ⚠️ 别指望 `TsigReconcile:561` 的 `_shortName` 兜住：它只掩盖编译路径，
-            // 运行期反射与 golden 字节照样暴露。
-            while (ifi < expanded.Length) {
-                string ifn = expanded[ifi];
-                ifn = this._qDecl(ifn);
-                ifqs[ifi] = ifn;
-                ifi = ifi + 1;
-            }
-            cd2.Interfaces = ifqs;
-            cd2.InterfaceCount = expanded.Length;
+        cd.AttrCount = cd.Attrs.Length;
+    }
+
+    private void _classInterfaces(IrClassDesc cd, ClassDecl c, Z42ClassType owner) {
+        if (owner != null && owner.InterfaceCount > 0) {
+            string[] expanded = this._expandIfaces(owner.InterfaceNames, owner.InterfaceCount);
+            cd.Interfaces = new string[expanded.Length];
+            for (int i = 0; i < expanded.Length; i++) { cd.Interfaces[i] = this._qDecl(expanded[i]); }
+            cd.InterfaceCount = expanded.Length;
         }
-        this._addClosedInterfaceIdentities(cd2, c, ctd);
-        this._fillIfaceSlots(cd2, ctd);
-        // class-shape flags（zbc 1.12，G12）：从修饰符/kind 推导（镜像 C# cls.IsAbstract/IsSealed/IsStruct/IsRecord）。
+        this._addClosedInterfaceIdentities(cd, c, owner);
+        this._fillIfaceSlots(cd, owner);
+    }
+
+    private static void _classFlags(IrClassDesc cd, ClassDecl c, bool hasRecord) {
         int flags = 0;
-        if (Mod.Has(c.ModFlags, Mod.Abstract)) { flags = flags + 1; }   // bit0
-        if (Mod.Has(c.ModFlags, Mod.Sealed))   { flags = flags + 2; }   // bit1
-        if (c.Kind == "struct")  { flags = flags + 4; }                 // bit2
-        if (hasRecord) { flags = flags + 8; }                           // bit3（add-record-attribute：
-        //   `[Record]`（hasRecord，由 IrGen 从原始 AttributedDecl.Attrs 判）触发 is-record。N+1 已删 `record`
-        //   关键字，Kind 不再有 "record"，唯一来源即 [Record] attribute。格式位不变、__type_is_record 读法不变。）
-        cd2.Flags = flags;
-        cd2.Visibility = DeclFacts.classVisCode(c.ModFlags, c.Name.IndexOf('+') >= 0);   // enforce-class-access（zbc 1.33）：类可见性进 TYPE 记录（跨包 internal 强制载体）
-        // add-struct-value-semantics A-use（zbc 1.31）：值 struct 的字节+引用布局随 TYPE 尾部 emit。
-        // 布局键 = 描述符名（全名，`LayoutKey.OfClass` 同口径）。含引用叶子（string/object/array 字段）
-        // 时 RefLeaf* 非空 → 运行时 GC 扫描 + StructCopy 逐叶子 clone。纯基元 struct 引用位图空。
-        if (c.Kind == "struct" && this._g.Layouts != null) {
-            string layoutKey = cd2.Name;
-            if (this._g.Layouts.IsStructType(layoutKey)) {
-                StructLayoutInfo li = this._g.Layouts.LayoutOf(layoutKey);
-                cd2.StructSize = li.Size;
-                cd2.StructRefOffsets = li.RefLeafOffsets;
-                cd2.StructRefKinds = li.RefLeafKinds;
-                cd2.StructRefCount = li.RefLeafCount;
-                // 逐字段布局表（zbc 1.45）：数据早就算好了（`StructLayoutInfo.Field*`），此前只是
-                // 没写进 wire。bit0 = HAS_STRUCT_FIELD_TABLE，让新块**按位 gated**而不是再抄一个
-                // 推导谓词（对象块那条闸门就是因为 Flags 位用光才只能抄谓词）。
-                cd2.StructFieldOffsets = li.FieldOffsets;
-                cd2.StructFieldSizes = li.FieldSizes;
-                cd2.StructFieldKinds = li.FieldKinds;
-                cd2.StructFieldCount = li.FieldCount;
-                if (li.FieldCount > 0) { cd2.Flags2 = cd2.Flags2 | 1; }
-            }
+        if (Mod.Has(c.ModFlags, Mod.Abstract)) { flags = flags | 1; }
+        if (Mod.Has(c.ModFlags, Mod.Sealed)) { flags = flags | 2; }
+        if (c.Kind == "struct") { flags = flags | 4; }
+        if (hasRecord) { flags = flags | 8; }
+        cd.Flags = flags;
+        cd.Visibility = DeclFacts.classVisCode(c.ModFlags, c.Name.IndexOf('+') >= 0);
+    }
+
+    private void _classLayout(IrClassDesc cd, bool isStruct) {
+        if (this._g.Layouts == null) { return; }
+        if (isStruct) {
+            if (!this._g.Layouts.IsStructType(cd.Name)) { return; }
+            StructLayoutInfo li = this._g.Layouts.LayoutOf(cd.Name);
+            cd.StructSize = li.Size;
+            cd.StructRefOffsets = li.RefLeafOffsets;
+            cd.StructRefKinds = li.RefLeafKinds;
+            cd.StructRefCount = li.RefLeafCount;
+            cd.StructFieldOffsets = li.FieldOffsets;
+            cd.StructFieldSizes = li.FieldSizes;
+            cd.StructFieldKinds = li.FieldKinds;
+            cd.StructFieldCount = li.FieldCount;
+            if (li.FieldCount > 0) { cd.Flags2 = cd.Flags2 | 1; }
+            return;
         }
-        // add-struct-heap-inline (P3b，zbc 1.32)：非-struct class 有内联 struct 字段（`class C { Point pt; }`）→
-        // 设 CLASS_FLAG_HAS_INLINE_STRUCT（bit7=0x80）+ emit 合成内联布局块（对象相对字节区 size + 引用位图）。
-        // 布局同源 StructLayout.InlineLayoutOf（codegen stage 4 烘焙 offset 用同一表 → 一致）。z42c/stdlib
-        // 零生产内联字段 class → HasInlineFields 恒 false → flag/块不写 → 格式字节不变（自举字节不动）。
-        if (c.Kind != "struct" && this._g.Layouts != null) {
-            string inlineKey = cd2.Name;
-            if (this._g.Layouts.HasInlineFields(inlineKey)) {
-                StructLayoutInfo il = this._g.Layouts.InlineLayoutOf(inlineKey);
-                cd2.Flags = cd2.Flags + 128;   // CLASS_FLAG_HAS_INLINE_STRUCT (bit7)
-                cd2.InlineSize = il.Size;
-                cd2.InlineRefOffsets = il.RefLeafOffsets;
-                cd2.InlineRefKinds = il.RefLeafKinds;
-                cd2.InlineRefCount = il.RefLeafCount;
-            }
+        // 内联值类型的引用叶子与对象全字段布局各有一张表，运行时按标志位读取。
+        if (this._g.Layouts.HasInlineFields(cd.Name)) {
+            StructLayoutInfo il = this._g.Layouts.InlineLayoutOf(cd.Name);
+            cd.Flags = cd.Flags | 128;
+            cd.InlineSize = il.Size;
+            cd.InlineRefOffsets = il.RefLeafOffsets;
+            cd.InlineRefKinds = il.RefLeafKinds;
+            cd.InlineRefCount = il.RefLeafCount;
         }
-        // 对象全字段布局块（zbc 1.34，unify-object-byte-layout PR-1）：普通引用类（class/record）填对象全
-        // 字段布局（8B 引用）。ZbcWriter 按派生谓词（Flags 不含 struct/interface/enum/delegate 位）gated emit
-        // → 与 reader 一致，无需新标志位。struct 走上面 struct 块（ObjectLayoutOf 对 struct 返回空，且 writer
-        // 谓词排除）。休眠元数据：runtime 暂不消费（PR-2 切字节存储时替换 slots）。
-        if (c.Kind != "struct" && this._g.Layouts != null) {
-            string objKey = cd2.Name;
-            StructLayoutInfo ol = this._g.Layouts.ObjectLayoutOf(objKey);
-            cd2.ObjectSize = ol.Size;
-            cd2.ObjFieldOffsets = ol.FieldOffsets; cd2.ObjFieldSizes = ol.FieldSizes;
-            cd2.ObjFieldKinds = ol.FieldKinds; cd2.ObjFieldCount = ol.FieldCount;
-            cd2.ObjRefOffsets = ol.RefLeafOffsets; cd2.ObjRefKinds = ol.RefLeafKinds; cd2.ObjRefCount = ol.RefLeafCount;
-        }
-        // TypeParams + constraint bundles（zbc L3-G1/G3a）
-        this.AttachTypeParams(cd2, c.Name, c.TypeParams);
-        // 类侧关联类型绑定（zbc 1.42，assoc-type-crosspkg）：`class IntBag : IEnum { type Item = int; }`
-        // → TYPE 统一 assoc 块，类写 (Item, int)。从语义 Z42ClassType 取（MemberCollector._fillClass 已填），
-        // 供跨包 ImportedSymbolLoader 恢复 AssocBinding、删 ConstraintChecker 使用点 IsImported 守卫。
-        if (ctd != null && ctd.AssocBindingCount > 0) {
-            cd2.AssocNames = ctd.AssocBindingNames; cd2.AssocTypes = ctd.AssocBindingTypeNames;
-            cd2.AssocCount = ctd.AssocBindingCount;
-        }
-        return cd2;
+        StructLayoutInfo ol = this._g.Layouts.ObjectLayoutOf(cd.Name);
+        cd.ObjectSize = ol.Size;
+        cd.ObjFieldOffsets = ol.FieldOffsets;
+        cd.ObjFieldSizes = ol.FieldSizes;
+        cd.ObjFieldKinds = ol.FieldKinds;
+        cd.ObjFieldCount = ol.FieldCount;
+        cd.ObjRefOffsets = ol.RefLeafOffsets;
+        cd.ObjRefKinds = ol.RefLeafKinds;
+        cd.ObjRefCount = ol.RefLeafCount;
     }
 
     // 接口槽表（fix-interface-overload-dispatch，Flags2 bit1）：接口满足性校验按签名登记的

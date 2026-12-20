@@ -135,6 +135,13 @@ public sealed class MethodSymbol {
 }
 
 public sealed class FieldSymbol {
+    // 静态和实例自动属性都有存储。任一访问器有实现时由用户代码管理存储；
+    // 混合自动和自定义访问器的声明已由解析器拒绝。
+    public static string BackingNameFor(PropertyDecl property) {
+        if (Mod.Has(property.ModFlags, Mod.Extern) || property.HasGetBody || property.HasSetBody) { return ""; }
+        return "__prop_" + property.Name;
+    }
+
     public string  Name;
     public string  Visibility;
     public Z42Type FieldType;
