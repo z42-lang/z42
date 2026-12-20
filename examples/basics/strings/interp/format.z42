@@ -3,7 +3,9 @@ using Std.IO;
 void Main() {
     // ANCHOR: code
     int r = 255;
-    Console.WriteLine($"#{r:X2}");        // z42 没有格式说明符 → E0492
+    Console.WriteLine($"#{r:X2}");        // #FF
     Console.WriteLine($"{3.14159:F2}");
+    Console.WriteLine($"|{7:D3}|{0.125,7:P1}|{r,-4:x2}|");
+    Console.WriteLine($"{100.0:E2}");
     // ANCHOR_END: code
 }

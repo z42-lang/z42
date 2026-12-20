@@ -8,5 +8,7 @@ void Main() {
     Console.WriteLine(p.Item1);    // 按位置取：Item1 是第一个
     Console.WriteLine(p.Item2);
     Console.WriteLine(q.Item3);
+    var point = (X: 3, Y: 5);
+    Console.WriteLine($"{point.X} {point.Item2}");
     // ANCHOR_END: code
 }

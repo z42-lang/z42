@@ -1,0 +1,61 @@
+namespace Std;
+
+/// 插值格式化。精度和列宽由语法层校验，数值只求值一次。
+public static class Interpolation {
+    /// 输出十进制整数，绝对值不足 digits 位时在符号后补零。
+    public static string Decimal(long value, int digits) {
+        string text = value.ToString();
+        if (value < 0) { return "-" + text.Substring(1).PadLeft(digits, '0'); }
+        return text.PadLeft(digits, '0');
+    }
+
+    /// 输出 32 位整数的十六进制表示，至少 digits 位。lower 为真时使用小写字母。
+    public static string Hex(int value, int digits, bool lower) {
+        return Interpolation.Hex((long)value & 4294967295L, digits, lower);
+    }
+
+    /// 输出 64 位整数的十六进制表示，至少 digits 位。lower 为真时使用小写字母。
+    public static string Hex(long value, int digits, bool lower) {
+        string symbols = lower ? "0123456789abcdef" : "0123456789ABCDEF";
+        string text = "";
+        do {
+            int index = (int)(value & 15L);
+            text = symbols[index].ToString() + text;
+            value = value >>> 4;
+        } while (value != 0);
+        return text.PadLeft(digits, '0');
+    }
+
+    /// 按固定小数位数舍入并补零。
+    public static string Fixed(double value, int digits) {
+        if (!Double.IsFinite(value)) { return value.ToString(); }
+        string sign = value < 0.0 ? "-" : "";
+        double magnitude = Math.Abs(value);
+        double rounded = Math.Round(magnitude, digits);
+        if (!Double.IsFinite(rounded)) { rounded = magnitude; }
+        string text = rounded.ToString();
+        int dot = text.IndexOf('.');
+        string whole = dot < 0 ? text : text.Substring(0, dot);
+        if (digits == 0) { return sign + whole; }
+        string fraction = dot < 0 ? "" : text.Substring(dot + 1);
+        return sign + whole + "." + fraction.PadRight(digits, '0').Substring(0, digits);
+    }
+
+    /// 将数值乘以一百，以指定小数位数显示并附加百分号。
+    public static string Percent(double value, int digits) {
+        return Interpolation.Fixed(value * 100.0, digits) + "%";
+    }
+
+    /// 按指定小数位数输出科学计数法。lower 为真时指数标记用小写 e。
+    public static string Scientific(double value, int digits, bool lower) {
+        if (!Double.IsFinite(value)) { return value.ToString(); }
+        int exponent = 0;
+        double scaled = Math.Abs(value);
+        while (scaled >= 10.0) { scaled /= 10.0; exponent++; }
+        while (scaled > 0.0 && scaled < 1.0) { scaled *= 10.0; exponent--; }
+        if (Math.Round(scaled, digits) >= 10.0) { scaled = 1.0; exponent++; }
+        string mantissa = Interpolation.Fixed(value < 0.0 ? -scaled : scaled, digits);
+        string sign = exponent < 0 ? "-" : "+";
+        return mantissa + (lower ? "e" : "E") + sign + Math.Abs(exponent).ToString().PadLeft(3, '0');
+    }
+}

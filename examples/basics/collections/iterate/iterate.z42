@@ -9,6 +9,6 @@ void Main() {
 
     foreach (int v in arr)      { Console.WriteLine(v); }
     foreach (string n in names) { Console.WriteLine(n); }
-    foreach (var kv in ages)    { Console.WriteLine($"{kv.Key} 今年 {kv.Value} 岁"); }
+    foreach (var (name, age) in ages) { Console.WriteLine($"{name} 今年 {age} 岁"); }
     // ANCHOR_END: code
 }

@@ -89,6 +89,17 @@ public sealed partial class MemberResolver {
                 "temporary value of `[MustDispose]` type `" + Z42Type.DiagName(tt)
                 + "` must be bound in a `using` statement before accessing `" + m.Name + "`", m.Span);
         }
+        if (tt is Z42InstantiatedType) {
+            var tuple = tt as Z42InstantiatedType;
+            if (tuple.TupleNames != null) {
+                for (int i = 0; i < tuple.ArgCount; i++) {
+                    if (tuple.TupleNames[i] == m.Name) {
+                        m = new MemberExpr(m.Target, "Item" + (i + 1).ToString(), m.Span);
+                        break;
+                    }
+                }
+            }
+        }
         return this._bindInstanceMember(m, target, tt, env, writing);
     }
 

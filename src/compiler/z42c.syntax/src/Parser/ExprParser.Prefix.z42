@@ -79,9 +79,21 @@ public sealed partial class ExprParser {
     }
 
     // `(` 分组表达式 / 元组字面量 `(e0, e1, …)`（cast 前瞻未占用时到此）。
+    private string[] _literalLabel(string[] names, int i) {
+        if (this._p._peek().Kind == TokenKind.Identifier && this._p._peekAt(1).Kind == TokenKind.Colon) {
+            names = TupleArity.ReadName(this._p, names, i);
+            this._p._advance();
+        }
+        return names;
+    }
+
     private Expr _parseParenPrefix(Token t) {
         this._p._advance();
+        string[] names = this._literalLabel(null, 0);
         Expr inner = this._parseExpr(0);
+        if (names != null && this._p._peek().Kind != TokenKind.Comma) {
+            this._p._diags.Error(DiagnosticCodes.TypeMismatch, "a named tuple needs at least two elements", t.Span);
+        }
         // 元组字面量 `(e0, e1, ...)`（add-tuple-types）：首元素后遇 `,` → 收集为 TupleExpr（≥2 元素）。
         // lambda `(a,b)=>` 已由 _isLambdaStart 在 _parsePrefix 前分流；cast `(T)x` 由 peekAt(2) 前瞻占用；
         // 故到此处首元素后跟 `,` 只可能是元组。单元素 `(e)` 仍为分组表达式。
@@ -96,10 +108,13 @@ public sealed partial class ExprParser {
                     Array.Copy(elems, b, en);
                     elems = b;
                 }
+                names = this._literalLabel(names, en);
                 elems[en] = this._parseExpr(0); en = en + 1;
             }
             this._p._expect(TokenKind.RParen, ")");
-            return new TupleExpr(elems, en, t.Span);
+            TupleExpr tuple = new TupleExpr(elems, en, t.Span);
+            tuple.TupleNames = names;
+            return tuple;
         }
         this._p._expect(TokenKind.RParen, ")");
         return inner;

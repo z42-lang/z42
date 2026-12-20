@@ -8,7 +8,9 @@ public sealed partial class ExprParser {
     private Parser _p;
     public ExprParser(Parser p) { this._p = p; }
 
-    public Expr _parseExpr(int minBp) {
+    public Expr _parseExpr(int minBp) { return this._exprCore(minBp, false); }
+
+    private Expr _exprCore(int minBp, bool stopRange) {
         // lambda 检测（port-z42c-closures；镜像 C# IsLambdaStart）：IDENT => / ( … ) =>
         if (this._isLambdaStart()) { return this._parseLambda(); }
         Expr left = this._parsePrefix();
@@ -34,6 +36,11 @@ public sealed partial class ExprParser {
             string feat = ParseTable.Feature(k);
             if (feat != "") { this._p._requireFeature(feat, this._p._peek().Span); }
             int led = ParseTable.Led(k);
+            if (led == LedKind.Range) {
+                if (stopRange) { break; }
+                left = this._range(left, k);
+                continue;
+            }
             // switch 表达式（postfix 形，bp 85）：`subject switch { p => b, _ => d }` —— `_parseSwitchExpr`。
             if (led == LedKind.PostfixSwitch) { left = this._parseSwitchExpr(left); continue; }
             // with 表达式（postfix，bp 85）：`target with { F = v, x }`（模式匹配 D：record 非破坏式更新）
@@ -116,6 +123,49 @@ public sealed partial class ExprParser {
     }
 
     // ── 后缀：调用 / 多下标 / 后置 ++ -- ────────────────────────────────────────────
+    private Expr _range(Expr left, int k) {
+        Span rangeSpan = this._p._peek().Span;
+        this._p._advance();
+        Expr[] bounds = new Expr[3];
+        bounds[0] = left;
+        bounds[1] = this._parseExpr(ParseTable.LeftBp(k) + 1);
+        bounds[2] = new BoolLitExpr(k == TokenKind.DotDotEq, rangeSpan);
+        return new ObjNewExpr(NamedType.Synth("Std.IntRange", new TypeExpr[0], 0, rangeSpan), bounds, 3, rangeSpan);
+    }
+
+    private bool _takeCaret() {
+        if (this._p._peek().Kind != TokenKind.Caret) { return false; }
+        this._p._advance();
+        return true;
+    }
+
+    private bool _atRange() {
+        int kind = this._p._peek().Kind;
+        return kind == TokenKind.DotDot || kind == TokenKind.DotDotEq;
+    }
+
+    private Expr _slice(Expr source, Expr first, bool reverse) {
+        Span sp = source.Span;
+        bool range = this._atRange();
+        int count = range ? 6 : 2;
+        Expr[] args = new Expr[count];
+        args[0] = source;
+        args[1] = first == null ? new IntLitExpr("0", sp) : first;
+        if (range) {
+            bool inclusive = this._p._peek().Kind == TokenKind.DotDotEq;
+            this._p._advance();
+            bool omitted = !inclusive && this._p._peek().Kind == TokenKind.RBracket;
+            bool fromEnd = omitted || this._takeCaret();
+            args[2] = new BoolLitExpr(reverse, sp);
+            args[3] = omitted ? new IntLitExpr("0", sp) : this._exprCore(0, true);
+            args[4] = new BoolLitExpr(fromEnd, sp);
+            args[5] = new BoolLitExpr(inclusive, sp);
+        }
+        this._p._expect(TokenKind.RBracket, "]");
+        Expr owner = new MemberExpr(new IdentExpr("Std", sp), "SequenceSlice", sp);
+        return new CallExpr(new MemberExpr(owner, range ? "Copy" : "At", sp), args, count, sp);
+    }
+
     private Expr _applyCallIndexInc(Expr left, int pf) {
         if (pf == PostfixKind.Call) { this._p._advance(); return this._parseCall(left); }
         if (pf == PostfixKind.Index) {
@@ -124,7 +174,11 @@ public sealed partial class ExprParser {
             // 至少一个下标（obj[] 非法，由首个 _parseExpr 在 ']' 上产出诊断，保持非空不变式）。
             Expr[] idxs = new Expr[8];
             int ic = 0;
-            idxs[ic] = this._parseExpr(0); ic = ic + 1;
+            bool reverse = this._takeCaret();
+            Expr first = null;
+            if (reverse || !this._atRange()) { first = this._exprCore(0, true); }
+            if (reverse || this._atRange()) { return this._slice(left, first, reverse); }
+            idxs[ic] = first; ic = ic + 1;
             while (this._p._peek().Kind == TokenKind.Comma) {
                 this._p._advance();
                 if (ic == idxs.Length) {   // fix-parser-fixed-arrays：此前定长 8，第 9 个下标即编译器崩溃

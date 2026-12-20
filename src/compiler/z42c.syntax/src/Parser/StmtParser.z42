@@ -12,6 +12,20 @@ public sealed class StmtParser {
         Span sp = this._p._peek().Span;
         this._p._advance();   // foreach
         this._p._expect(TokenKind.LParen, "(");
+        if (this._p._peek().Kind == TokenKind.Var && this._p._peekAt(1).Kind == TokenKind.LParen
+            || this._p._peek().Kind == TokenKind.Identifier && this._p._peekAt(1).Kind == TokenKind.LParen) {
+            this._p._requireFeature(FeatureNames.PatternMatch, sp);
+            if (this._p._peek().Kind == TokenKind.Var) { this._p._advance(); }
+            Pattern pat = this._p._patP._parsePrimaryPattern();
+            this._p._expect(TokenKind.In, "in");
+            Expr source = this._p._exprP._parseExpr(0);
+            this._p._expect(TokenKind.RParen, ")");
+            string tmp = "$element" + sp.Start.ToString();
+            Stmt[] steps = new Stmt[2];
+            steps[0] = new DeconstructDeclStmt(pat, new IdentExpr(tmp, sp), sp);
+            steps[1] = this._p.ParseStatement();
+            return new ForeachStmt(new NamedType("var", new TypeExpr[0], 0, sp), tmp, source, new BlockStmt(steps, 2, sp), sp);
+        }
         TypeExpr t = this._p._typeP._parseType();
         string n = this._p._peek().Text;
         if (this._p._peek().Kind == TokenKind.Identifier) { this._p._advance(); }

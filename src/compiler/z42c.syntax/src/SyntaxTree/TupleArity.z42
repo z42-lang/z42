@@ -2,8 +2,24 @@
 // 类型位（`TypeParser`：`(int, …)` 类型）与表达式位（`ConstructTyper._bindTuple`：元组字面量）各查一次 ——
 // 两处位置都要查，但界与消息只此一份：同一个用户错误不该因写在类型位还是表达式位拿到不同措辞（同码 E0402）。
 namespace Z42.Syntax;
+using Z42.Core;
 
 public static class TupleArity {
+    internal static string[] ReadName(Parser parser, string[] names, int index) {
+        Token tok = parser._peek();
+        parser._advance();
+        if (index >= TupleArity.Max) { return names; }
+        if (names == null) { names = new string[TupleArity.Max]; }
+        for (int i = 0; i < TupleArity.Max; i++) {
+            if (tok.Text == "Item" + (i + 1).ToString() || i < index && names[i] == tok.Text) {
+                parser._diags.Error(DiagnosticCodes.TypeMismatch, "reserved or duplicate tuple element name: " + tok.Text, tok.Span);
+                break;
+            }
+        }
+        names[index] = tok.Text;
+        return names;
+    }
+
     public static int Min = 2;
     public static int Max = 8;
 

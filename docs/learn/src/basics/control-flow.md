@@ -60,7 +60,7 @@
 {{#include ../../../../examples/basics/control-flow/loops/run.console:for}}
 ```
 
-`i` 只在循环里可见，出了循环就没了。计数循环用 `for`，其它情况用 `while` 更清楚。
+`i` 只在循环里可见，出了循环就没了。需要自定义步长时可以用 `for`。
 
 ## `foreach`：逐个取出集合里的元素
 
@@ -74,6 +74,19 @@
 ```console
 {{#include ../../../../examples/basics/control-flow/foreach/run.console:arrays}}
 ```
+
+要连续取一组整数，可以直接遍历范围。`0..3` 取 0、1、2，`2..=3` 则包含终点 3。
+
+```z42
+// examples/basics/control-flow/foreach/range.z42
+{{#include ../../../../examples/basics/control-flow/foreach/range.z42:code}}
+```
+
+```console
+{{#include ../../../../examples/basics/control-flow/foreach/run.console:range}}
+```
+
+遍历数组下标时可以写 `foreach (var i in 0..arr.Length)`。范围只递增，起点大于终点时不执行循环体。
 
 字符串也可以直接 `foreach`，一次取一个字符：
 
@@ -177,6 +190,7 @@ z42 **没有 `goto`，也没有循环标签**。想跳出外层循环，用一�
 
 ## 小结
 
+- `foreach` 遍历整数范围时，`..` 不含终点，`..=` 包含终点。
 - 条件必须是 `bool`，`if (n)` 这种写法不成立。
 - `while` 先判断，`do/while` **至少跑一次**（别忘末尾分号）。
 - 计数用 `for`，逐元素用 `foreach`。

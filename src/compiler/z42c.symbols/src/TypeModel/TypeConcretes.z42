@@ -68,6 +68,7 @@ public sealed class Z42GenericParamType : Z42Type {
 // 泛型实例化（2A-2）：Box<int>。Def = 泛型类定义，TypeArgs = 实参。不变（同 def 同实参才可赋）。
 // 成员类型替换（T→int）延后（需 substitution pass）。
 public sealed class Z42InstantiatedType : Z42Type {
+    public string[] TupleNames;
     public Z42ClassType Def;
     public Z42Type[]    TypeArgs;
     public int          ArgCount;

@@ -1,0 +1,19 @@
+namespace Demo;
+using Std.Collections;
+
+[Record] class Point(int X, int Y);
+
+void Main() {
+    var map = new Dictionary<string, int>();
+    map["abc"] = 4;
+    int sum = 0;
+    foreach (var (key, value) in map) {
+        sum += key.Length + value;
+    }
+    foreach (Point(x, y) in [new Point(2, 3)]) {
+        sum += x + y;
+    }
+    Assert.Equal(12, sum);
+    foreach (var (a, b) in [(2, 4), (1, 3)]) { sum += a + b; }
+    Assert.Equal(22, sum);
+}

@@ -132,6 +132,7 @@ public sealed class ConstructTyper {
             ti = ti + 1;
         }
         NamedType tn = NamedType.Synth("ValueTuple" + n.ToString(), targs, n, te.Span);
+        tn.TupleNames = te.TupleNames;
         ObjNewExpr on = new ObjNewExpr(tn, te.Elems, n, te.Span);
         return this._bindNew(on, env, null);
     }

@@ -221,6 +221,7 @@ public sealed class TypeParser {
     private TypeExpr _parseParenType() {
         Span sp = this._p._peek().Span;
         this._p._expect(TokenKind.LParen, "(");
+        string[] names = null;
         TypeExpr[] ps = new TypeExpr[4];
         int pc = 0;
         if (this._p._peek().Kind != TokenKind.RParen) {
@@ -230,13 +231,18 @@ public sealed class TypeParser {
                     Array.Copy(ps, b, pc);
                     ps = b;
                 }
-                ps[pc] = this._parseType(); pc = pc + 1;
+                ps[pc] = this._parseType();
+                if (this._p._peek().Kind == TokenKind.Identifier) { names = TupleArity.ReadName(this._p, names, pc); }
+                pc = pc + 1;
                 if (this._p._peek().Kind == TokenKind.Comma) { this._p._advance(); continue; }
                 break;
             }
         }
         this._p._expect(TokenKind.RParen, ")");
         if (this._p._peek().Kind == TokenKind.Arrow) {
+            if (names != null) {
+                this._p._diags.Error(DiagnosticCodes.TypeMismatch, "element names require a tuple type", sp);
+            }
             this._p._advance();   // ->
             TypeExpr ret = this._parseType();
             return new FuncTypeExpr(ps, pc, ret, sp);
@@ -259,7 +265,9 @@ public sealed class TypeParser {
             // FQ `Std.ValueTupleN` 反而不经 using 解析，故用短名）。后端沿用泛型 struct record 机制。
             TypeExpr[] elems = new TypeExpr[pc];
             Array.Copy(ps, elems, pc);
-            return new NamedType("ValueTuple" + pc.ToString(), elems, pc, sp);
+            NamedType tuple = new NamedType("ValueTuple" + pc.ToString(), elems, pc, sp);
+            tuple.TupleNames = names;
+            return tuple;
         }
         if (pc == 1) { return ps[0]; }   // 括号分组类型 `(T)` = T
         this._p._diags.Error(DiagnosticCodes.ExpectedToken, "expected '->' for function type, or a tuple type with 2+ elements", sp);

@@ -235,13 +235,12 @@
 {{#include ../../../../examples/basics/functions/multi/run.console:run}}
 ```
 
-两点容易踩：
+注意解构和按名称访问的区别。
 
 - **解构前面不加 `var`**，写 `(ok, len) = f();`，这一句同时声明了 `ok` 和 `len`。
-- **元组的元素没有名字**，`(bool ok, int v) F()` 这种写法不被接受；整个接住时按
-  `Item1` / `Item2` 取。
+- 返回类型里的 `Success` 和 `Length` 给元素命名。`r.Success` 与 `r.Item1` 访问同一项，解构时可另起名字。
 
-元组还会在第二部分后面单独讲一章，完整规则见语言参考的
+后面的[元组](tuples.md)一章会介绍字面量命名和嵌套解构，完整规则见语言参考的
 [元组](https://z42-lang.github.io/z42/reference/language/tuples.html)。
 
 ## 局部函数与递归
