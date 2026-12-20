@@ -55,6 +55,8 @@ void _ciSelectionChecks(FlowConfig cfg) {
         && hostPackage.Split("shell:").Length == 2, "all host package steps run the Bash xtask shim, including Windows");
     _gateAssert(hostPackage.Contains("cache-key: package-host-v4\n          vm: deferred")
         && hostPackage.Contains("xtask package sdk --no-build"), "SDK packaging owns its runtime build without a bootstrap VM");
+    _gateAssert(hostPackage.Contains("if: steps.refresh.outputs.needed != 'false' && matrix.platform == 'linux-x64'\n        run: xtask test docs examples --sdk packaged")
+        && hostPackage.Split("xtask test docs examples").Length == 2, "packaged examples run once on Linux x64");
     _gateAssert(hostPackage.Contains("matrix: &host-matrix")
         && _ciJobSection(workflow, "archive-checks").Contains("matrix: *host-matrix")
         && _ciJobSection(workflow, "build-and-test").Contains("matrix: *host-matrix"),

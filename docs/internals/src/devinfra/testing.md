@@ -333,7 +333,7 @@ xtask test
 | **打包 `scripts/src/package/` / `packages.toml`** | `xtask package sdk --verify` | 同左 | `package-host` + `package-{ios,android,wasm}` |
 | **codegen / 优化 / typecheck / IR writer（会改产物字节）** | `test compiler` | 运行自举与受影响的回归用例 | 编译器与宿主门禁 |
 | **增量编译（IncrementalBuild / CacheStore / ZbcReader）** | `test compiler` | `test compiler incremental`（逐文件 touch 对账，增量 == 全量逐字节） | `compiler-checks` |
-| **学习手册 / `examples/`** | `test docs examples <part>/<chapter>`（只改页面加 `--book-only`）；输出确实该变则 `--bless` 后审 diff | `xtask package dev-sdk` + `test docs examples` | 书稿由规划作业检查引用，示例改动在 Linux 重放，选中 `package-host` 时改用各平台打包 SDK；另有 `deploy-book` |
+| **学习手册 / `examples/`** | `test docs examples <part>/<chapter>`（只改页面加 `--book-only`）；输出确实该变则 `--bless` 后审 diff | `xtask package dev-sdk` + `test docs examples` | 书稿由规划作业检查引用，示例仅在 Linux x64 重放，选中 `package-host` 时使用打包 SDK；另有 `deploy-book` |
 | **launcher / z42b 的命令行输出** | `test docs examples`（手册会话脚本记录了这些输出） | 同上 | 同上 |
 | **纯文档** | `test changed`（只选中 `check docs`） | 无 | 文档快速通道 `check docs` |
 | **`examples/**/README.md`** | `test changed`（只选中 `check docs`） | 无 | 文档快速通道 `check docs` |

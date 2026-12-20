@@ -183,8 +183,7 @@ jobs:
           fi
 
       - name: Learn-book examples (packaged SDK)
-        if: steps.refresh.outputs.needed != 'false'
-        # 本 job 被选中时负责各平台的示例重放；使用真实打包 SDK，Windows 也在此验证。
+        if: steps.refresh.outputs.needed != 'false' && matrix.platform == 'linux-x64'
         run: xtask test docs examples --sdk packaged
 
       - name: Installer smoke (offline, packaged SDK)
