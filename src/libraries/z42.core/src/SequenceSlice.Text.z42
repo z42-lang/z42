@@ -1,0 +1,145 @@
+namespace Std;
+using Std.Buffers;
+
+// 字符视图的成员语法绑定到这些重载，其他 T 不暴露文本操作。
+public static partial class SequenceSlice {
+    public static bool MatchesSlice(string s, int from, bool fromEnd, int to, bool toEnd, bool inclusive, string value) {
+        int start = SequenceSlice._offset(s.Length, from, fromEnd);
+        int n = SequenceSlice._count(s.Length, start, to, toEnd, inclusive);
+        if (value.Length != n) return false;
+        for (int i = 0; i < n; i++) { if (s[start + i] != value[i]) return false; }
+        return true;
+    }
+
+    public static int ElementOffset(int length, int index, bool reverse) {
+        int offset = SequenceSlice._offset(length, index, reverse);
+        if (offset == length) throw new IndexOutOfRangeException("end is not an element");
+        return offset;
+    }
+
+    public static Span<char> TrimStart(Span<char> s) {
+        int i = 0;
+        while (i < s.Length && s[i].IsWhiteSpace()) { i++; }
+        return s.Slice(i);
+    }
+
+    public static Span<char> TrimEnd(Span<char> s) {
+        int n = s.Length;
+        while (n > 0 && s[n - 1].IsWhiteSpace()) { n--; }
+        return s.Slice(0, n);
+    }
+
+    public static Span<char> Trim(Span<char> s) {
+        return SequenceSlice.TrimEnd(SequenceSlice.TrimStart(s));
+    }
+
+    public static ReadOnlySpan<char> TrimStart(ReadOnlySpan<char> s) {
+        int i = 0;
+        while (i < s.Length && s[i].IsWhiteSpace()) { i++; }
+        return s.Slice(i);
+    }
+
+    public static ReadOnlySpan<char> TrimEnd(ReadOnlySpan<char> s) {
+        int n = s.Length;
+        while (n > 0 && s[n - 1].IsWhiteSpace()) { n--; }
+        return s.Slice(0, n);
+    }
+
+    public static ReadOnlySpan<char> Trim(ReadOnlySpan<char> s) {
+        return SequenceSlice.TrimEnd(SequenceSlice.TrimStart(s));
+    }
+
+    private static bool _match(ReadOnlySpan<char> s, int start, string value) {
+        if (start < 0 || value.Length > s.Length - start) return false;
+        for (int i = 0; i < value.Length; i++) {
+            if (s[start + i] != value[i]) return false;
+        }
+        return true;
+    }
+
+    public static bool TextEquals(ReadOnlySpan<char> s, string value) {
+        return s.Length == value.Length && SequenceSlice._match(s, 0, value);
+    }
+
+    public static bool TextEquals(string value, ReadOnlySpan<char> s) {
+        return SequenceSlice.TextEquals(s, value);
+    }
+
+    public static bool TextEquals(ReadOnlySpan<char> s, ReadOnlySpan<char> other) {
+        if (s.Length != other.Length) return false;
+        for (int i = 0; i < s.Length; i++) {
+            if (s[i] != other[i]) return false;
+        }
+        return true;
+    }
+
+    public static bool StartsWith(ReadOnlySpan<char> s, string value) {
+        return SequenceSlice._match(s, 0, value);
+    }
+
+    public static bool EndsWith(ReadOnlySpan<char> s, string value) {
+        return SequenceSlice._match(s, s.Length - value.Length, value);
+    }
+
+    public static int IndexOf(ReadOnlySpan<char> s, string value) {
+        for (int i = 0; i <= s.Length - value.Length; i++) {
+            if (SequenceSlice._match(s, i, value)) return i;
+        }
+        return -1;
+    }
+
+    public static int IndexOf(ReadOnlySpan<char> s, char value) {
+        for (int i = 0; i < s.Length; i++) { if (s[i] == value) return i; }
+        return -1;
+    }
+
+    public static int LastIndexOf(ReadOnlySpan<char> s, char value) {
+        for (int i = s.Length - 1; i >= 0; i--) { if (s[i] == value) return i; }
+        return -1;
+    }
+
+    public static int LastIndexOf(ReadOnlySpan<char> s, string value) {
+        for (int i = s.Length - value.Length; i >= 0; i--) {
+            if (SequenceSlice._match(s, i, value)) return i;
+        }
+        return -1;
+    }
+
+    public static bool Contains(ReadOnlySpan<char> s, string value) { return SequenceSlice.IndexOf(s, value) >= 0; }
+    public static bool Contains(ReadOnlySpan<char> s, char value) { return SequenceSlice.IndexOf(s, value) >= 0; }
+    public static string ToString(ReadOnlySpan<char> s) {
+        string? text = s.MaterializeText();
+        if (text != null) return text;
+        return String.FromChars(s.ToArray());
+    }
+
+    // 以负数累加，允许 long.MinValue 的绝对值超出 long.MaxValue。
+    internal static bool ParseSigned(ReadOnlySpan<char> input, long min, long max, bool throwing, ref long result) {
+        result = 0L;
+        var s = SequenceSlice.Trim(input);
+        bool neg = s.Length != 0 && s[0] == '-';
+        int i = neg || (s.Length != 0 && s[0] == '+') ? 1 : 0;
+        long limit = neg ? min : -max;
+        long bound = limit / 10L;
+        long v = 0L;
+        bool overflow = false;
+        bool valid = i < s.Length;
+        while (i < s.Length) {
+            int digit = (int)s[i] - 48;
+            if (digit < 0 || digit > 9) { valid = false; break; }
+            if (v < bound || v * 10L < limit + (long)digit) { overflow = true; }
+            if (!overflow) v = v * 10L - (long)digit;
+            i++;
+        }
+        if (!valid) {
+            if (throwing) throw new FormatException("invalid integer");
+            return false;
+        }
+        if (overflow) {
+            if (throwing) throw new OverflowException("integer out of range");
+            return false;
+        }
+        result = neg ? v : -v;
+        return true;
+    }
+}

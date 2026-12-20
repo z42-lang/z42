@@ -1,4 +1,5 @@
 namespace Std;
+using Std.Buffers;
 
 /// 内置 `uint` 类型（32 位无符号整数）的包装结构体，实现 IComparable / IEquatable / INumber。
 public struct UInt32 : IComparable, IEquatable, INumber {
@@ -40,4 +41,17 @@ public struct UInt32 : IComparable, IEquatable, INumber {
     public static uint op_Divide(uint a, uint b)   { return (uint)(a / b); }
     /// 取模。
     public static uint op_Modulo(uint a, uint b)   { return (uint)(a % b); }
+
+    public static uint ParseSpan(ReadOnlySpan<char> s) {
+        long v = 0L;
+        SequenceSlice.ParseSigned(s, UInt32.MinValue, UInt32.MaxValue, true, ref v);
+        return (uint)v;
+    }
+
+    public static bool TryParseSpan(ReadOnlySpan<char> s, ref uint value) {
+        long v = 0L;
+        bool ok = SequenceSlice.ParseSigned(s, UInt32.MinValue, UInt32.MaxValue, false, ref v);
+        value = (uint)v;
+        return ok;
+    }
 }

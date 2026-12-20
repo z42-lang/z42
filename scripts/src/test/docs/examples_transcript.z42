@@ -74,24 +74,26 @@ string[] _trimTrailingBlank(string[] lines) {
 // 命令行 → 参数：空白分隔；单 / 双引号内的空白不分隔（引号本身去掉）。
 string[] _splitCommand(string cmd) {
     var acc = new List<string>();
-    string cur = "";
-    bool inTok = false;
-    string quote = "";
     int i = 0;
     while (i < cmd.Length) {
-        string c = cmd.Substring(i, 1);
-        if (quote.Length > 0) {
-            if (c == quote) { quote = ""; } else { cur = cur + c; }
-        } else if (c == "\"" || c == "'") {
-            quote = c; inTok = true;
-        } else if (c == " " || c == "\t") {
-            if (inTok) { acc.Add(cur); cur = ""; inTok = false; }
-        } else {
-            cur = cur + c; inTok = true;
+        if (cmd[i] == ' ' || cmd[i] == '\t') { i++; continue; }
+        string token = "";
+        // 每次追加完整的引号段或连续裸文本，保留空引号和混合拼接。
+        while (i < cmd.Length && cmd[i] != ' ' && cmd[i] != '\t') {
+            char c = cmd[i];
+            bool quoted = c == '"' || c == (char)39;
+            if (quoted) { i++; }
+            int start = i;
+            while (i < cmd.Length) {
+                char ch = cmd[i];
+                if (quoted ? ch == c : (ch == ' ' || ch == '\t' || ch == '"' || ch == (char)39)) { break; }
+                i++;
+            }
+            token = token + cmd.Substring(start, i - start);
+            if (quoted && i < cmd.Length) { i++; }
         }
-        i = i + 1;
+        acc.Add(token);
     }
-    if (inTok) { acc.Add(cur); }
     return acc.ToArray();
 }
 

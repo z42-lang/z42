@@ -23,7 +23,7 @@ public sealed class StmtParser {
         return decl;
     }
 
-    // 引用遍历只处理数组，每轮通过同一个局部引用绑定规则访问当前槽。
+    // 引用遍历处理数组和可写 Span，每轮通过同一个局部引用绑定规则访问当前槽。
     private Stmt _refLoop(TypeExpr type, string name, Expr iter, Stmt body, Span sp) {
         string suffix = sp.Start.ToString();
         IdentExpr owner = new IdentExpr("$refArray" + suffix, sp);

@@ -12,7 +12,7 @@ parameter    = [ "ref" | "params" ], type, identifier, [ "=", expression ] ;
 function     = type, identifier, parameters, ( block | "=>", expression, ";" ) ;
 block        = "{", { statement }, "}" ;
 local        = ( type | "var" ), identifier, [ "=", expression ], ";" ;
-refLocal     = "ref", ( type | "var" ), identifier, "=", "ref", target, "[", expression, "]", ";" ;
+refLocal     = "ref", ( type | "var" ), identifier, "=", "ref", target, "[", bound, "]", ";" ;
 loopPattern  = "var", tuplePattern | identifier, "(", pattern, { ",", pattern }, ")" ;
 tuplePattern = "(", pattern, ",", pattern, { ",", pattern }, ")" ;
 foreach      = "foreach", "(", ( [ "ref" ], ( type | "var" ), identifier | loopPattern ), "in", expression, ")", statement ;

@@ -1,4 +1,5 @@
 namespace Std;
+using Std.Buffers;
 
 /// 内置 `sbyte` 类型（8 位有符号整数）的包装结构体，实现 IComparable / IEquatable / INumber。
 public struct SByte : IComparable, IEquatable, INumber {
@@ -40,4 +41,17 @@ public struct SByte : IComparable, IEquatable, INumber {
     public static sbyte op_Divide(sbyte a, sbyte b)   { return (sbyte)(a / b); }
     /// 取模。
     public static sbyte op_Modulo(sbyte a, sbyte b)   { return (sbyte)(a % b); }
+
+    public static sbyte ParseSpan(ReadOnlySpan<char> s) {
+        long v = 0L;
+        SequenceSlice.ParseSigned(s, SByte.MinValue, SByte.MaxValue, true, ref v);
+        return (sbyte)v;
+    }
+
+    public static bool TryParseSpan(ReadOnlySpan<char> s, ref sbyte value) {
+        long v = 0L;
+        bool ok = SequenceSlice.ParseSigned(s, SByte.MinValue, SByte.MaxValue, false, ref v);
+        value = (sbyte)v;
+        return ok;
+    }
 }

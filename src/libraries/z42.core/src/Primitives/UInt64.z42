@@ -1,4 +1,5 @@
 namespace Std;
+using Std.Buffers;
 
 /// 内置 `ulong` 类型（64 位无符号整数）的包装结构体，实现 IComparable / IEquatable / INumber。
 // 超过 i64::MAX 的值以保留位模式的 i64 转换存储；`==` 与算术保持无符号语义。
@@ -45,4 +46,42 @@ public struct UInt64 : IComparable, IEquatable, INumber {
     public static ulong op_Divide(ulong a, ulong b)   { return (ulong)(a / b); }
     /// 取模。
     public static ulong op_Modulo(ulong a, ulong b)   { return (ulong)(a % b); }
+
+    private static bool _parseDigits(ReadOnlySpan<char> input, bool throwing, ref ulong value) {
+        value = 0;
+        var s = SequenceSlice.Trim(input);
+        bool neg = s.Length > 0 && s[0] == '-';
+        int i = neg || (s.Length > 0 && s[0] == '+') ? 1 : 0;
+        bool valid = i < s.Length;
+        bool overflow = false;
+        ulong v = 0;
+        while (i < s.Length) {
+            int digit = (int)s[i] - 48;
+            if (digit < 0 || digit > 9) { valid = false; break; }
+            // UInt64.MaxValue / 10 的商和余数。在乘加前检查，避免溢出回绕。
+            if (v > (ulong)1844674407370955161L || (v == (ulong)1844674407370955161L && digit > 5)) overflow = true;
+            if (!overflow) v = v * (ulong)10 + (ulong)digit;
+            i++;
+        }
+        if (!valid) {
+            if (throwing) throw new FormatException("invalid integer");
+            return false;
+        }
+        if (overflow || (neg && v != 0)) {
+            if (throwing) throw new OverflowException("integer out of range");
+            return false;
+        }
+        value = v;
+        return true;
+    }
+
+    public static ulong ParseSpan(ReadOnlySpan<char> s) {
+        ulong v = 0;
+        UInt64._parseDigits(s, true, ref v);
+        return v;
+    }
+
+    public static bool TryParseSpan(ReadOnlySpan<char> s, ref ulong value) {
+        return UInt64._parseDigits(s, false, ref value);
+    }
 }

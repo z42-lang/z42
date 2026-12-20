@@ -1,4 +1,5 @@
 namespace Std;
+using Std.Buffers;
 
 /// 内置 `long` 类型（64 位有符号整数）的包装结构体，实现 IComparable / IEquatable / INumber。
 public struct Int64 : IComparable, IEquatable, INumber {
@@ -41,4 +42,17 @@ public struct Int64 : IComparable, IEquatable, INumber {
     public static long op_Divide(long a, long b)   { return a / b; }
     /// 取模。
     public static long op_Modulo(long a, long b)   { return a % b; }
+
+    public static long ParseSpan(ReadOnlySpan<char> s) {
+        long v = 0L;
+        SequenceSlice.ParseSigned(s, Int64.MinValue, Int64.MaxValue, true, ref v);
+        return (long)v;
+    }
+
+    public static bool TryParseSpan(ReadOnlySpan<char> s, ref long value) {
+        long v = 0L;
+        bool ok = SequenceSlice.ParseSigned(s, Int64.MinValue, Int64.MaxValue, false, ref v);
+        value = (long)v;
+        return ok;
+    }
 }

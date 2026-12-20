@@ -1,4 +1,5 @@
 namespace Std;
+using Std.Buffers;
 
 /// 内置 `double` 类型（64 位 IEEE-754 浮点）的包装结构体，实现 IComparable / IEquatable / INumber。
 public struct Double : IComparable, IEquatable, INumber {
@@ -75,4 +76,12 @@ public struct Double : IComparable, IEquatable, INumber {
     public static double op_Divide(double a, double b)   { return a / b; }
     /// 取模。
     public static double op_Modulo(double a, double b)   { return a % b; }
+
+    public static double ParseSpan(ReadOnlySpan<char> s) {
+        return Double.Parse(SequenceSlice.ToString(s));
+    }
+
+    public static bool TryParseSpan(ReadOnlySpan<char> s, ref double value) {
+        return Double.TryParse(SequenceSlice.ToString(s), ref value);
+    }
 }
