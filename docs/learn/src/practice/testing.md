@@ -56,10 +56,9 @@
 {{#include ../../../../examples/practice/testing/math/run.console:all}}
 ```
 
-三个状态：`PASS`、`FAIL`、`SKIP`。失败行给出异常类型与 message——注意 `Assert.Equal` 的 message
-固定是 `values not equal`，**不含期望值与实际值**；要在报告里看见值，就自己把值写进
-`Assert.Fail($"…")` 的 message。有任何失败，退出码就是 `1`（末行的 `[exit: 1]`），
-持续集成据此判红。
+测试结果有 `PASS`、`FAIL` 和 `SKIP` 三种状态。上面的 `Assert.Equal` 失败时，报告会列出
+期望值和实际值。`expected 42, actual 3` 表示测试期望得到 42，计算结果是 3。
+只要有测试失败，退出码就是 `1`（末行的 `[exit: 1]`），持续集成据此判红。
 
 `wip_tests` 里故意放了一个失败和一个跳过，它们长这样：
 
