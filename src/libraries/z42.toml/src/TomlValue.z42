@@ -24,10 +24,10 @@ using Std.IO;
 ///
 /// 6 种 kind：String / Long / Double / Bool / Array / Table；用 `Is*()` / `As*()` 访问。
 public class TomlValue {
-    // z42 暂无 ADT，用 discriminated-union 模式：单 int kind + 多个 typed 槽位，不暴露 KIND_* int 常量。
+    // 标量和集合独立存储，避免在每次访问时复制联合载荷。
     // 整数与浮点分两个槽位（不统一为 f64）——TOML 整数是 i64、浮点是 f64，分开存避免 2^53+ 整数精度丢失。
     // 内部存储用 raw `TomlValue[]` 与并行 `string[]` / `TomlValue[]`（parallel arrays）代替
-    // `List<T>` / `Dictionary<K,V>`——z42 暂不支持类字段带泛型参数。
+    // `List<T>` / `Dictionary<K,V>`。
     // Kind 编码（私有，通过 Is*() 谓词暴露）。0=String 1=Long 2=Double 3=Bool 4=Array 5=Table
     private int _kind;
     private string _str;
@@ -200,53 +200,40 @@ public class TomlValue {
 
     // ── 表操作（仅 IsTable() 时有效）────────────────────────────────────
 
-    /// 表是否含该键；非表值返回 false，不抛。
-    public bool ContainsKey(string key) {
-        if (this._kind != 5) { return false; }
-        int i = 0;
-        while (i < this._tableCount) {
-            if (this._tableKeys[i] == key) { return true; }
-            i = i + 1;
+    private int _indexOf(string key) {
+        for (int i = 0; i < this._tableCount; i++) {
+            if (this._tableKeys[i] == key) { return i; }
         }
-        return false;
+        return -1;
     }
 
-    /// 取表值；键不存在抛 `TomlException("key not found: k")`。
+    // 解析器不会写入 null，因此可用 null 表示缺失。
+    internal TomlValue FindChild(string key) {
+        int i = this._indexOf(key);
+        return i < 0 ? null : this._tableValues[i];
+    }
+
+    /// 表是否含该键；非表值返回 false，不抛。
+    public bool ContainsKey(string key) {
+        return this._indexOf(key) >= 0;
+    }
+
+    /// 取表值；键不存在抛 TomlException。
     public TomlValue Get(string key) {
         if (this._kind != 5) {
             throw new TomlException("Get on non-table value (" + this.KindName() + ")");
         }
-        int i = 0;
-        while (i < this._tableCount) {
-            if (this._tableKeys[i] == key) { return this._tableValues[i]; }
-            i = i + 1;
-        }
+        int i = this._indexOf(key);
+        if (i >= 0) { return this._tableValues[i]; }
         throw new TomlException("key not found: " + key);
     }
 
-    // ── 取即检查（取值与存在性测试合成一次）────────────────────────────
-    //
-    // 为什么要这一对：`ContainsKey(k)` + `Get(k)` 是**两次独立调用**，
-    // 「ContainsKey 为真 ⇒ Get 不抛」是调用方手里的不变式，**编译器原理上看不见**
-    // （同「`Assert.True(a != null)` 不是控制流窄化」那条）。代价三样：键字面量写两遍
-    // （改一处漏一处 ⇒ 编译零诊断、运行期才抛）、同一个表线性扫两遍、
-    // 以及「在不在」这件事没有任何编译期表示。
-    //
-    // 签名取 `bool TryX(ref T)` —— 与 `Int32.TryParse` 那套全仓统一（值类型永不可空，
-    // 可空返回这条路对 `long` / `bool` 走不通，见 E0476）。
-
-    /// 取即检查：命中则写入 `value` 并返回 true；未命中返回 false 且**不动** `value`。
-    ///
-    /// 本值不是 table 时返回 false 而**不抛** —— 与 `ContainsKey` 一致（它对非 table 也返回
-    /// false），于是 `if (t.ContainsKey(k)) { … t.Get(k) … }` 换成 `TryGet` 是逐字等价的重写。
+    /// 非表或键不存在时返回 false，并保留 value 原值。
     public bool TryGet(string key, ref TomlValue value) {
-        if (this._kind != 5) { return false; }
-        int i = 0;
-        while (i < this._tableCount) {
-            if (this._tableKeys[i] == key) { value = this._tableValues[i]; return true; }
-            i = i + 1;
-        }
-        return false;
+        int i = this._indexOf(key);
+        if (i < 0) { return false; }
+        value = this._tableValues[i];
+        return true;
     }
 
     /// 取即检查 + 取标量：命中则按 `T` 取出值写入 `value` 并返回 true。
@@ -282,16 +269,19 @@ public class TomlValue {
 
     /// 写入键值；覆盖已有键时保持原位置（round-trip 不重排）。
     public void Set(string key, TomlValue v) {
+        this.Put(key, v, true);
+    }
+
+    // 解析时拒绝同名键，公开 Set 则允许覆盖。两条路径只需一次查找。
+    internal bool Put(string key, TomlValue v, bool overwrite) {
         if (this._kind != 5) {
             throw new TomlException("Set on non-table value (" + this.KindName() + ")");
         }
-        int i = 0;
-        while (i < this._tableCount) {
-            if (this._tableKeys[i] == key) {
-                this._tableValues[i] = v;
-                return;
-            }
-            i = i + 1;
+        int i = this._indexOf(key);
+        if (i >= 0) {
+            if (!overwrite) { return false; }
+            this._tableValues[i] = v;
+            return true;
         }
         // 追加；容量不足时扩容。
         if (this._tableCount == this._tableKeys.Length) {
@@ -311,6 +301,7 @@ public class TomlValue {
         this._tableKeys[this._tableCount] = key;
         this._tableValues[this._tableCount] = v;
         this._tableCount = this._tableCount + 1;
+        return true;
     }
 
     /// 当前表键的插入顺序快照。

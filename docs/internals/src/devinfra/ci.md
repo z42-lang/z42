@@ -340,8 +340,8 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 
 仅修改 `docs/learn/` 时无需组装 SDK。修改 `examples/` 下的示例源码或会话脚本时，即使同时改了书稿，也会选择 `examples` 和 `toolchain_build`。
 只需要重放示例时，在 `compile-toolchain(linux-x64)` 上组装当前源码的开发 SDK，执行
-`xtask test docs examples`。这套会话用于检查教材与示例是否一致，复用 Linux 工具链作业即可验证，
-也避免为了教材修改占用 macOS 等宿主打包 runner。
+`xtask test docs examples`。PR 只改一个示例章节时，规划器传入该章目录（可同时修改书稿），
+只改语言参考时传入 `reference`。两者都先检查整本书的引用。跨章、混合代码改动、无法确定范围或非 PR 运行时保留全量重放。
 
 如果同时需要 SDK、平台或发布验证，仅由 `package-host(linux-x64)` 用打包 SDK 重放示例。各平台仍执行 SDK 验证和安装测试。
 未分配给工具链或打包作业的 examples 阶段仅由 `test-host(linux-x64)` 执行。其他宿主检查及本地完整

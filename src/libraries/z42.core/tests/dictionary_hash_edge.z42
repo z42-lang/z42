@@ -32,6 +32,23 @@ void test_dictionary_int_min_hash_no_trap() {
 }
 
 [Test]
+void test_trygetvalue_across_collision_and_reinsert() {
+    var d = new Dictionary<MinHashKey, int>();
+    var first = new MinHashKey(1);
+    d[first] = 10;
+    d[new MinHashKey(2)] = 20;
+    Assert.True(d.Remove(first));
+    int value = 0;
+    Assert.True(d.TryGetValue(new MinHashKey(2), ref value));
+    Assert.Equal(20, value);
+    Assert.False(d.TryGetValue(first, ref value));
+    Assert.Equal(0, value);
+    d[first] = 30;
+    Assert.True(d.TryGetValue(new MinHashKey(1), ref value));
+    Assert.Equal(30, value);
+}
+
+[Test]
 void test_dictionary_and_hashset_probe_across_tombstones() {
     // All MinHashKey instances share the same hash code (int.MinValue), forcing every
     // subsequent key onto the collision probe chain and exercising e > 0, e == -1

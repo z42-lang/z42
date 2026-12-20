@@ -49,7 +49,7 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
     /// 覆盖不改变该键的插入位置。
     public TValue this[TKey key] {
         get {
-            // 不存在时返回 default (null)；调用方应先 ContainsKey。
+            // 要区分缺键与已存的默认值，使用 TryGetValue。
             int hc = key.GetHashCode();
             int h = (hc + (hc >> 31)) & 0x7FFFFFFF;
             int[] index = this._index;
@@ -117,8 +117,18 @@ public class Dictionary<TKey, TValue> : IBoxedStorage<TKey>, IBoxedStorage<TValu
     /// 取 `key` 对应的值；不存在返回 default(TValue)。
     public TValue Get(TKey key) { return this[key]; }
 
-    // 注：TryGetValue 依赖 `out`，而 out→tuple 迁移正在进行（ref-borrow 程序），
-    // 故暂不引入；GetValueOrDefault 覆盖其绝大多数无异常查找场景。
+    /// 按键查找一次，命中时写入对应值并返回 `true`。
+    ///
+    /// 缺键时将 `value` 重置为 `default(TValue)` 并返回 `false`，不插入新键。
+    public bool TryGetValue(TKey key, ref TValue value) {
+        int e = this._index[this.FindSlot(key)];
+        if (e > 0) {
+            value = this._values[e - 1];
+            return true;
+        }
+        value = default(TValue);
+        return false;
+    }
 
     /// 仅当 key 不存在时插入（追加到末尾），返回是否成功插入（已存在则不覆盖、返回 false）。
     public bool TryAdd(TKey key, TValue value) {

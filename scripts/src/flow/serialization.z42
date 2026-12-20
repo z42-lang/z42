@@ -159,6 +159,21 @@ bool _flowCiOutput(FlowPlan plan, string[] selected, string key) {
         || (key == "toolchain_build" && _flowReleaseRequired(plan));
 }
 
+// Only a single focused PR target may narrow replay. All other inputs retain the full suite.
+string _flowExampleFilter(FlowPlan plan) {
+    if (plan.Event != "pull_request" || plan.Full) { return ""; }
+    string filter = "";
+    foreach (var step in plan.Steps) {
+        if (step.Prerequisite || step.Id == "docs" || step.Id == "learn") { continue; }
+        if (filter.Length > 0) { return ""; }
+        if (step.Id == "reference") { filter = "reference"; }
+        else if (step.Id == "chapter" && Regex.Compile("^[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_-]*$").IsMatch(step.Chapter)) {
+            filter = "examples/" + step.Chapter + "/";
+        } else { return ""; }
+    }
+    return filter;
+}
+
 void _flowWriteOutputs(FlowConfig cfg, FlowPlan plan, string path) {
     string[] selected = _flowOutputs(cfg, plan);
     var all = new List<string>();
@@ -171,6 +186,7 @@ void _flowWriteOutputs(FlowConfig cfg, FlowPlan plan, string path) {
     bool host = _flowPackageRequired(plan, selected, true);
     text = text + "platform_package=" + (platform ? "true" : "false") + "\n";
     text = text + "host_package=" + (host ? "true" : "false") + "\n";
+    text = text + "example_filter=" + _flowExampleFilter(plan) + "\n";
     text = text + "stdlib_matrix=" + _ciStdlibMatrix(cfg, plan, selected) + "\n";
     File.AppendAllText(path, text);
 }
