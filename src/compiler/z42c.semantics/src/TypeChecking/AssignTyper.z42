@@ -346,8 +346,7 @@ public sealed class AssignTyper {
 
     // add-readonly-fields-opt：readonly 字段仅可在声明类实例 ctor 内经 `this` 赋值（含注入的字段初始化器）。
     // 覆盖两种写法：`recv.field = v`（BoundMember）与裸 `field = v`（BoundIdent，隐式接收者 this）。
-    // 用已绑 target 取字段（不重复绑定接收者，避免双诊断）。裸 ident 经 `this` 类型查字段——
-    // 若同名局部遮蔽 readonly 字段名会误报（极罕见、当前无 readonly 字段故无回归；workaround=重命名局部）。
+    // 裸名沿用词法环境选中的绑定。若局部或参数遮蔽了字段，此处不能再次按 this 查找。
     private void _checkReadonlyAssign(AssignExpr a, BoundExpr target, TypeEnv env) {
         FieldSymbol fs = null;
         bool recvIsThis = false;
@@ -359,10 +358,8 @@ public sealed class AssignTyper {
                 recvIsThis = (rt is IdentExpr) && ((rt as IdentExpr).Name == "this");
             }
         } else if (target is BoundIdent) {
-            string nm = (target as BoundIdent).Name;
-            Z42Type thisT = env.LookupVar("this");
-            if (thisT != null) { fs = this._fieldOf(thisT, nm); recvIsThis = true; }
-            if (fs != null && fs.RequiredUnionType != null) { fs = env.LookupVarBinding(nm) as FieldSymbol; }
+            fs = env.LookupVarBinding((target as BoundIdent).Name) as FieldSymbol;
+            recvIsThis = fs != null;
         } else if (target is BoundStaticGet && (target as BoundStaticGet).IsProp) {
             this._checkStaticPropertyAssign(target as BoundStaticGet, env, a.Span);
             return;

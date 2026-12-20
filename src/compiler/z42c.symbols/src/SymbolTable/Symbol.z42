@@ -182,4 +182,19 @@ public sealed class FieldSymbol {
         this.IsNullable = false;
     }
     public string Dump() { return "(field " + this.Name + " " + this.FieldType.Dump() + ")"; }
+    public FieldSymbol WithType(Z42Type ft) {
+        FieldSymbol ns = new FieldSymbol(this.Name, this.Visibility, ft, this.IsStatic, this.ContainingTypeName);
+        ns.StorageType = this.StorageType;
+        ns.RequiredUnionType = this.RequiredUnionType;
+        ns.IsReadonly = this.IsReadonly;
+        ns.IsConst = this.IsConst; ns.ConstVal = this.ConstVal;
+        ns.IsDeprecated = this.IsDeprecated; ns.DeprecationMsg = this.DeprecationMsg;
+        ns.IsProp = this.IsProp;
+        ns.IsPropNoSetter = this.IsPropNoSetter;
+        ns.PropBackingName = this.PropBackingName;
+        ns.SetterVis = this.SetterVis;
+        ns.GetterVis = this.GetterVis;
+        ns.IsNullable = this.IsNullable;   // define-null-check-marks：`?` 标记跟着字段走
+        return ns;
+    }
 }

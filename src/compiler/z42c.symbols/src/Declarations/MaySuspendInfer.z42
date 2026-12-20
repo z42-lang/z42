@@ -11,6 +11,7 @@
 namespace Z42.Symbols;
 
 using Z42.Core;
+using Z42.IR;
 using Z42.Syntax;
 
 public sealed class MaySuspendUnit {
@@ -26,8 +27,8 @@ public static class MaySuspendInfer {
             c = c + 1;
         }
         bool changed = true;
-        int pass = 0;
-        while (changed && pass < 24) {
+        // 每次有变化至少新增一个签名标记，已标记的签名不会再次触发变化。
+        while (changed) {
             changed = false;
             c = 0;
             while (c < cuCount) {
@@ -36,7 +37,6 @@ public static class MaySuspendInfer {
                 }
                 c = c + 1;
             }
-            pass = pass + 1;
         }
         if (sc != null) {
             c = 0;
@@ -47,15 +47,7 @@ public static class MaySuspendInfer {
         }
     }
 
-    public static bool IsSuspendingNativeName(string nm) {
-        if (nm == null || nm == "") { return false; }
-        if (nm == "__async_suspend" || nm == "__await_task" || nm == "__sync_await" || nm == "__sync_task") { return true; }
-        if (nm == "__async_yield" || nm == "__task_delay" || nm == "__task_scope_join") { return true; }
-        if (nm.StartsWith("__task_wait") || nm.StartsWith("__net_")) { return true; }
-        if (nm == "__monitor_try_enter_or_wait" || nm == "__monitor_release_and_wait" || nm == "__monitor_wait_sender") { return true; }
-        if (nm == "__method_invoke_async" || nm == "__prop_get" || nm == "__prop_set") { return true; }
-        return false;
-    }
+    public static bool IsSuspendingNativeName(string nm) { return SuspendingBuiltins.Contains(nm); }
 
     public static bool IsImplicitNoSuspendProtocol(MethodDecl md, MethodSymbol ms) {
         if (md == null || md.IsCtor || md.IsFree || Mod.Has(md.ModFlags, Mod.Static)) { return false; }
