@@ -27,12 +27,12 @@ z42 **次级集合、无锁/分段锁并发容器与泛型数组对象池**（FI
 
 | 文件 | 类型 | 说明 |
 |------|------|------|
-| `Queue.z42` | `Queue<T>` | 单线程环形队列（FIFO） |
-| `Stack.z42` | `Stack<T>` | 单线程动态数组栈（LIFO） |
+| `Queue.z42` | `Queue<T>` | 单线程环形队列（FIFO），支持 TryDequeue / TryPeek |
+| `Stack.z42` | `Stack<T>` | 单线程动态数组栈（LIFO），支持 TryPop / TryPeek |
 | `LinkedList.z42` | `LinkedList<T>` / `LinkedListNode<T>` | 双向链表（O(1) 端点 / O(n) Find） |
 | `BitSet.z42` | `BitSet` | 按位索引，按 64 位字原地计算并集、交集与差集 |
 | `SortedSet.z42` | `SortedSet<T> where T: IComparable` | 有序集合，CompareTo == 0 判定成员等价 |
-| `PriorityQueue.z42` | `PriorityQueue<T> where T: IComparable` | 最小堆优先队列（O(log n) Enqueue/Dequeue / O(1) Peek） |
+| `PriorityQueue.z42` | `PriorityQueue<T> where T: IComparable` | 最小堆优先队列，支持 O(log n) TryDequeue 和 O(1) TryPeek |
 | `ArrayPool.z42` | `ArrayPools` / `ArrayPool<T>` / `ArrayLease<T>` | 按类型隔离共享池门面、2 的幂分桶（无锁快槽 + 细粒度桶锁）数组池与栈上零堆分配 `using` 租约 |
 | `Concurrent/ConcurrentDictionary.z42` | `ConcurrentDictionary<TKey, TValue>` | 无锁并发读取 + 分段锁写入与锁外工厂求值的线程安全字典 |
 | `Concurrent/ConcurrentQueue.z42` | `ConcurrentQueue<T>` | 链式无锁定长段（`FetchAdd` 入队 + CAS 出队）MPMC FIFO 队列 |

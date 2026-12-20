@@ -1,0 +1,51 @@
+namespace Z42EncodingUnicodeTests;
+
+using Std.Encoding;
+using Std.Harness;
+
+void checkEncoding(Encoding e, byte[] reference, int width, bool bigEndian) {
+    string text = "A\0中😀";
+    Assert.Equal(width, e.CodeUnitSize);
+    Assert.Equal(bigEndian, e.IsBigEndian);
+    Assert.Equal(reference.Length, e.GetByteCount(text));
+    byte[] encoded = e.GetBytes(text);
+    byte[] dest = new byte[reference.Length + 2];
+    dest[0] = (byte)17;
+    dest[dest.Length - 1] = (byte)42;
+    Assert.Equal(reference.Length, e.GetBytes(text, dest, 1));
+    Assert.Equal(0, e.GetBytes("", dest, dest.Length));
+    Assert.Equal(17, (int)dest[0]);
+    Assert.Equal(42, (int)dest[dest.Length - 1]);
+    for (int i = 0; i < reference.Length; i++) {
+        Assert.Equal(reference[i], encoded[i]);
+        Assert.Equal(reference[i], dest[i + 1]);
+    }
+    Assert.Equal(text, e.GetString(dest, 1, reference.Length));
+    Assert.Equal(text, e.GetString(encoded));
+    Assert.Equal((char)0xFEFF, e.GetString(e.GetPreamble()).CharAt(0));
+}
+
+[Test]
+void test_wide_encodings_match_static_codecs() {
+    string s = "A\0中😀";
+    checkEncoding(Encoding.GetUtf16LE(), Utf16.GetBytesLE(s), 2, false);
+    checkEncoding(Encoding.GetUtf16BE(), Utf16.GetBytesBE(s), 2, true);
+    checkEncoding(Encoding.GetUtf32LE(), Utf32.GetBytesLE(s), 4, false);
+    checkEncoding(Encoding.GetUtf32BE(), Utf32.GetBytesBE(s), 4, true);
+    Assert.Equal(1, new Encoding(2).CodeUnitSize);
+    Assert.Equal(3, Encoding.GetUtf8().GetPreamble().Length);
+}
+
+[Test]
+void test_wide_range_checks_and_strict_decoding() {
+    Encoding le = Encoding.GetUtf16LE();
+    Encoding be = Encoding.GetUtf32BE();
+    byte[] data = new byte[] { (byte)1, (byte)2, (byte)3 };
+    Assert.Throws("ArgumentOutOfRangeException", () => le.GetBytes("😀", data, 0));
+    Assert.Throws("ArgumentOutOfRangeException", () => be.GetBytes("x", data, int.MaxValue));
+    Assert.Equal(1, (int)data[0]);
+    Assert.Throws("ArgumentException", () => le.GetString(data, 1, int.MaxValue));
+    Assert.Throws("FormatException", () => be.GetString(data));
+    Assert.Throws("FormatException", () => le.GetString(le.GetBytes("😀"), 0, 2));
+    Assert.Throws("FormatException", () => be.GetString(new byte[] { (byte)0, (byte)0, (byte)216, (byte)0 }));
+}

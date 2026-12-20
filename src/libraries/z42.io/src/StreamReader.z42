@@ -3,7 +3,7 @@ namespace Std.IO;
 using Std.Encoding;
 using Std.Text;
 
-/// 有限缓冲的严格 UTF-8 字符读取器；构造不读取源，内部工作空间不随输入总长度增长。
+/// 有限缓冲的严格 Unicode 字符读取器，默认使用 UTF-8，构造时不读取源。
 ///
 /// 预读最多 4096 字节，不能与底层裸读交替使用；Close/Dispose 留源流打开。
 /// 格式错误后不可继续读取；源 I/O 异常保留未解码数据，已消费字符不回滚。
@@ -21,15 +21,25 @@ public class StreamReader : TextReader {
     private bool _eof;
     private bool _closed;
     private bool _failed;
+    private bool _detectBom;
 
     /// 默认严格 UTF-8；拒绝 null 或不可读源，构造不读源。
     public StreamReader(Stream source) {
         this.Initialize(source, Encoding.GetUtf8());
     }
 
-    /// 指定编码；目前 Encoding 只支持严格 UTF-8，null 参数抛 ArgumentNullException。
+    /// 按指定编码读取，保留开头的 BOM。null 参数抛 ArgumentNullException。
     public StreamReader(Stream source, Encoding encoding) {
         this.Initialize(source, encoding);
+    }
+
+    /// 可选探测流开头的 UTF-8、UTF-16 或 UTF-32 字节序标记。
+    ///
+    /// 启用后最多检查前四字节，匹配时切换编码并跳过一个标记，优先匹配 UTF-32。
+    /// 没有标记时按指定编码解码全部输入。默认构造和双参数构造均不探测。
+    public StreamReader(Stream source, Encoding encoding, bool detectEncodingFromByteOrderMarks) {
+        this.Initialize(source, encoding);
+        this._detectBom = detectEncodingFromByteOrderMarks;
     }
 
     private void Initialize(Stream source, Encoding encoding) {
@@ -84,7 +94,7 @@ public class StreamReader : TextReader {
 
     /// 读取一行，去掉 LF、CR 或 CRLF；EOF 返回 null。块末 CR 不等待下一块。
     ///
-    /// 长行需要与结果大小成比例的空间；非法 UTF-8 按预读块严格报错。
+    /// 长行需要与结果大小成比例的空间，非法编码按预读块严格报错。
     public string? ReadLine() {
         this.EnsureOpen();
         StringBuilder parts = null;
@@ -175,6 +185,7 @@ public class StreamReader : TextReader {
             this.ReadBytes(drain);
             if (this._byteCount == 0) { this.Release(); return false; }
             if (this.DecodeBuffered(materialize)) { return true; }
+            if (this._eof) { this.Release(); return false; }
         }
         return false;
     }
@@ -205,9 +216,11 @@ public class StreamReader : TextReader {
 
     private bool DecodeBuffered(bool materialize) {
         try {
+            if (this._detectBom && !this.DetectPreamble()) return false;
+            if (this._byteCount == 0) return false;
             int tail = this.IncompleteTail(this._byteCount);
             int complete = this._byteCount - tail;
-            if (this._eof && tail > 0) { throw new FormatException("StreamReader: truncated UTF-8"); }
+            if (this._eof && tail > 0) { throw new FormatException("StreamReader: truncated character"); }
             if (complete == 0) { return false; }
             this._text = this._encoding.GetString(this._bytes, 0, complete);
             if (materialize) {
@@ -227,8 +240,70 @@ public class StreamReader : TextReader {
         return false;
     }
 
-    // 只保留合法但不完整的 UTF-8 尾前缀；完整部分交严格解码器验证。
+    // 仅在已读字节仍可能构成标记时等待下一块，普通文本首字节可立即交付。
+    private bool DetectPreamble() {
+        byte[] b = this._bytes;
+        int n = this._byteCount;
+        int first = (int)b[0];
+        int skip = 0;
+        if (first == 0xEF) {
+            if (n < 2 && !this._eof) return false;
+            if (n >= 2 && (int)b[1] == 0xBB) {
+                if (n < 3 && !this._eof) return false;
+                if (n >= 3 && (int)b[2] == 0xBF) {
+                    this._encoding = Encoding.GetUtf8();
+                    skip = 3;
+                }
+            }
+        } else if (first == 0xFE || first == 0xFF) {
+            if (n < 2 && !this._eof) return false;
+            if (n >= 2 && first == 0xFE && (int)b[1] == 0xFF) {
+                this._encoding = Encoding.GetUtf16BE();
+                skip = 2;
+            } else if (n >= 2 && first == 0xFF && (int)b[1] == 0xFE) {
+                if (!this._eof && (n == 2 || (n == 3 && (int)b[2] == 0))) return false;
+                if (n >= 4 && (int)b[2] == 0 && (int)b[3] == 0) {
+                    this._encoding = Encoding.GetUtf32LE();
+                    skip = 4;
+                } else {
+                    this._encoding = Encoding.GetUtf16LE();
+                    skip = 2;
+                }
+            }
+        } else if (first == 0) {
+            if (n < 2 && !this._eof) return false;
+            if (n >= 2 && (int)b[1] == 0) {
+                if (!this._eof && (n == 2 || (n == 3 && (int)b[2] == 0xFE))) return false;
+                if (n >= 4 && (int)b[2] == 0xFE && (int)b[3] == 0xFF) {
+                    this._encoding = Encoding.GetUtf32BE();
+                    skip = 4;
+                }
+            }
+        }
+        this._detectBom = false;
+        if (skip > 0 && n > skip) Array.CopyRange(b, skip, b, 0, n - skip);
+        this._byteCount = n - skip;
+        return true;
+    }
+
     private int IncompleteTail(int total) {
+        int width = this._encoding.CodeUnitSize;
+        if (width == 4) return total % 4;
+        if (width == 2) {
+            int tail = total % 2;
+            int end = total - tail;
+            if (end < 2) return tail;
+            // 高代理和后面可能已读入的半个低代理必须一起留下。
+            int index = this._encoding.IsBigEndian ? end - 2 : end - 1;
+            int high = (int)this._bytes[index];
+            if (high >= 0xD8 && high <= 0xDB) return tail + 2;
+            return tail;
+        }
+        return this.IncompleteUtf8Tail(total);
+    }
+
+    // 只保留合法但不完整的 UTF-8 尾前缀，完整部分交严格解码器验证。
+    private int IncompleteUtf8Tail(int total) {
         int start = total - 1;
         int continuations = 0;
         while (start >= 0 && ((int)this._bytes[start] & 0xC0) == 0x80 && continuations < 3) {
