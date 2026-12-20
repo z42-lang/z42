@@ -6,7 +6,7 @@ using Std.Collections;
 ///
 /// 记录以 CR、LF 或 CRLF 结束。引号中的换行保留原样，连续两个双引号表示一个双引号。
 /// 不跳过表头或空行，不自动去除字段两侧的空白。
-public class CsvReader {
+public class CsvReader : IEnumerable<string[]> {
     private TextReader _source;
     private char _delimiter;
     private int _limit;
@@ -30,6 +30,18 @@ public class CsvReader {
         if (delimiter == '"' || delimiter == '\r' || delimiter == '\n' || delimiter == '\0') {
             throw new ArgumentException("CSV: invalid delimiter");
         }
+    }
+
+    /// 从当前位置按需读取记录。各次遍历共享读取位置，不回到开头。
+    ///
+    /// 提前停止后可调用 ReadRow 或继续遍历。释放枚举器不关闭字符源。
+    public Sequence<string[]> ReadRows() {
+        return new Sequence<string[]>(this);
+    }
+
+    /// 返回逐条调用 ReadRow 的枚举器，供 foreach 使用。获取枚举器不会读取字符。
+    public IEnumerator<string[]> GetEnumerator() {
+        return new _CsvRowEnumerator(this);
     }
 
     /// 返回下一条记录，空行返回含一个空字符串的数组，输入结束返回 null。
@@ -93,5 +105,30 @@ public class CsvReader {
     private FormatException Error(int completed, string message) {
         int field = completed + 1;
         return new FormatException($"CSV record {this._record}, field {field}: {message}");
+    }
+}
+
+internal sealed class _CsvRowEnumerator : IEnumerator<string[]> {
+    private CsvReader _reader;
+    private string[] _current;
+
+    internal _CsvRowEnumerator(CsvReader reader) { this._reader = reader; }
+
+    /// 尝试读取一条完整记录。
+    public bool MoveNext() {
+        if (this._reader == null) return false;
+        this._current = this._reader.ReadRow();
+        if (this._current != null) return true;
+        this.Dispose();
+        return false;
+    }
+
+    /// 最近读取的一条记录。
+    public string[] Current => this._current;
+
+    /// 释放记录和读取器引用，不关闭字符源。
+    public void Dispose() {
+        this._current = null;
+        this._reader = null;
     }
 }

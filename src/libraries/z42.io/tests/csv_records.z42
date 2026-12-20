@@ -112,6 +112,73 @@ void test_csv_does_not_read_ahead_after_cr() {
 }
 
 [Test]
+void test_csv_take_does_not_probe_the_next_record() {
+    var reader = new CsvReader(new SingleRecord());
+    var records = reader.ReadRows();
+    Assert.False(records.Take(0).Any());
+    var first = records.Take(1).ToArray();
+    Assert.Equal(1, first.Length);
+    Assert.Equal("x", first[0][0]);
+}
+
+[Test]
+void test_tsv_query_and_read_row_share_the_cursor() {
+    var source = new StringReader("drop\t0\nkeep\t\"x\ny\"\r\nkeep\t2\r\nlast\t3");
+    var reader = new CsvReader(source, '\t');
+    var records = reader.ReadRows();
+    var values = records.Where((string[] row) => row[0] == "keep")
+        .Select<string>((string[] row) => row[1]).Take(1);
+    Assert.Equal((int)'d', source.Peek());
+    Assert.Equal("x\ny", values.ToArray()[0]);
+    checkRow(reader, new string[] { "keep", "2" });
+    Assert.Equal("last", records.ToArray()[0][0]);
+    Assert.False(records.Any());
+    Assert.Equal(-1, source.Peek());
+}
+
+[Test]
+void test_csv_foreach_preserves_blank_rows_and_allows_break() {
+    var reader = new CsvReader(new StringReader("\r\nsecond\nthird"));
+    int seen = 0;
+    foreach (string[] row in reader) {
+        Assert.Equal(1, row.Length);
+        Assert.Equal("", row[0]);
+        seen++;
+        break;
+    }
+    Assert.Equal(1, seen);
+    checkRow(reader, new string[] { "second" });
+    var it = reader.GetEnumerator();
+    it.Dispose();
+    Assert.False(it.MoveNext());
+    checkRow(reader, new string[] { "third" });
+}
+
+[Test]
+void test_csv_query_reports_original_position_only_when_consumed() {
+    var reader = new CsvReader(new StringReader("first\nx,\"bad"));
+    var records = reader.ReadRows();
+    Assert.True(records.Any());
+    bool caught = false;
+    try {
+        records.ToArray();
+    } catch (FormatException e) {
+        caught = true;
+        Assert.Contains("record 2, field 2", e.Message);
+    }
+    Assert.True(caught);
+    Assert.Throws("InvalidOperationException", () => reader.ReadRow());
+}
+
+[Test]
+void test_csv_callback_error_does_not_poison_reader() {
+    var reader = new CsvReader(new StringReader("first\nsecond"));
+    var query = reader.ReadRows().Where((string[] row) => { throw new FormatException("callback"); });
+    Assert.Throws("FormatException", () => query.Any());
+    checkRow(reader, new string[] { "second" });
+}
+
+[Test]
 void test_encoded_csv_to_filtered_tsv() {
     Encoding input = Encoding.GetUtf16BE();
     var source = new MemoryStream();
