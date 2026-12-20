@@ -122,9 +122,8 @@ foreach (FieldInfo f in t.GetFields())     { f.GetAttributes(); }
 foreach (PropertyInfo p in t.GetProperties()) { p.GetAttributes(); }
 ```
 
-> ⚠️ **属性只有自动属性能带 attribute**。`PropertyInfo.GetAttributes()` 读的是自动属性
-> 脱糖出来的那个私有 backing 字段上的 attribute；**计算属性**（写了 `get { ... }` 体、没有
-> backing 字段）永远返回空数组。
+自动属性和计算属性都可通过 `PropertyInfo.GetAttributes()` 或 `GetAttribute(Type)`
+读取声明上的特性。查询不执行访问器。没有标注时，前者返回空数组，后者返回 `null`。
 
 > 顶层（自由）函数上的 attribute 经 [`Assembly.GetFunctions()`](../stdlib/core.Assembly.md)
 > 读回：它列出一个包的自由函数（`MethodInfo`），可在其上调用 `GetAttributes()` 和 `Invoke`。
