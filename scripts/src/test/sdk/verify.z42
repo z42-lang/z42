@@ -80,6 +80,11 @@ int _verifyDist(string distDir) {
     if (!File.Exists(Path.Join(distDir, "programs/launcher/launcher.zpkg"))) {
         ConsoleError.WriteLine("error: programs/launcher/launcher.zpkg not in package at " + distDir); bad = true;
     }
+    foreach (var toml in _workloadTomls()) {
+        string name = _tomlField(Path.Join(root, toml), "project.name", "");
+        string payload = Path.Join(distDir, "programs/launcher/" + name + ".zpkg");
+        if (!File.Exists(payload)) { ConsoleError.WriteLine("error: missing launcher dependency " + payload); bad = true; }
+    }
     foreach (var receipt in _sdkPublishReceipts(distDir)) {
         ConsoleError.WriteLine("error: publish receipt in SDK: " + receipt);
         bad = true;

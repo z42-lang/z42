@@ -143,6 +143,10 @@ graph LR
 自动进入 `build toolchain` 与 SDK 打包的构建序列（`_toolchainApphostTomls` 按注册表派生，工程在
 `src/toolchain/` 下即算工具链程序），无需再往任何构建脚本里抄路径。
 
+`build toolchain` 和 `package sdk` 共用组件编译步骤，每个工具链程序只直接编译一次。
+launcher 的三个 workload 和 z42i 的 REPL 由 z42c 解析路径依赖时构建。所有程序编好后再用本轮的 z42b 发布。
+`package sdk --verify` 检查各 workload 是否已随 launcher 安装。`build workload` 仍可单独编译这些库。
+
 ## 4. payload-only workload
 
 除四个 per-RID **平台 tooling** workload（desktop / ios / android / wasm）外，还有**纯 payload** 的
