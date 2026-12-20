@@ -47,12 +47,12 @@ public sealed partial class ExprTyper {
         while (inner is BoundConvert) { inner = (inner as BoundConvert).E; }
         var call = inner as BoundCall;
         if (call == null) { return result; }
-        var declaration = call.InstanceDeclaration;
+        var method = call.InstanceMethod;
         if (call.Kind == "static" && call.OwnerCt != null) {
-            var method = call.OwnerCt.Methods.Get(call.MethodName) as MethodSymbol;
-            if (method != null && method.Decl != null) { declaration = method.Decl.NameSpan; }
+            method = call.OwnerCt.Methods.Get(call.MethodName) as MethodSymbol;
         }
-        if (declaration == null) { return result; }
+        if (method == null || method.Decl == null || method.Decl.NameSpan == null) { return result; }
+        var declaration = method.Decl.NameSpan;
         for (int i = before; i < this._tc._diags.Count(); i++) {
             if (this._tc._diags.Get(i).IsError()) { return result; }
         }

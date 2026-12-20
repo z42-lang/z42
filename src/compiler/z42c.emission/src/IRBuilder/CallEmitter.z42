@@ -159,7 +159,6 @@ public sealed partial class CallEmitter {
     }
 
     // 调用分派：free → call @f / static → call @Class.m / instance → vcall recv.m。
-    [Suppress("style.fnLinesHard", "144 body lines；拆分见 code-organization.md")]
     internal TypedReg _emitCall(BoundCall c) {
         if (c.Kind == "witness") {
             TypedReg[] args = this._emitArgs(c.Args, c.ArgCount, true);
@@ -175,254 +174,184 @@ public sealed partial class CallEmitter {
             this._ctx.Emit(new CallInstr(bdst, fqCtor, bargs, c.ArgCount));
             return bdst;
         }
-        if (c.Kind == "instance") {
-            if (c.Receiver != null && (c.MethodName == "Equals" || c.MethodName == "GetHashCode")
-                && PackedUnion.HasInlineStorage(c.Receiver.Type())) {
-                return this._emitUnionObjectCall(c);
-            }
-            // fix-value-type-object-methods 阶段1：值类型（struct / enum）receiver 的 `GetType()`（0 参）
-            // → 折叠为 `typeof(静态类型)`。值类型 sealed → 编译期静态类型 == 运行期类型，GetType 结果编译期
-            // 已知。修 ① struct GetType（否则走下方无体静态 Call 崩）+ ② enum GetType（否则裸 i64→Std.Int32）。
-            // 排除 scalar 基元（其 IsStruct 亦 true，但 `5.GetType()` 已由运行期正确处理，不拦以免自举字节漂移）；
-            // enum 字面量 `E.Red`（静态类型 long）靠 BoundLitInt.EnumTypeName origin 标记识别。
-            //
-            // fix-prim-gettype-width：**非 int 的整数基元**（long/short/byte/sbyte/uint…）同折 —— 运行期
-            // 裸 I64 无法辨宽度，`primitive_class_name` 一律答 `Std.Int32`（`(5L).GetType().FullName`
-            // 实测报 Int32）。int 本身运行期答案已正确（I64 默认即 Int32），保持不拦：零自举字节漂移，
-            // 只修错的那几个宽度。bool/char/double/float/string 独立运行时表示、运行期正确，不拦。
-            if (c.MethodName == "GetType" && c.ArgCount == 0) {
-                string enumFqn = "";
-                if (c.Receiver is BoundLitInt) {
-                    BoundLitInt bli = c.Receiver as BoundLitInt;
-                    if (bli.EnumTypeName != "") { enumFqn = bli.EnumTypeName; }   // 绑定时已是 FQN（MemberResolver）
-                }
-                Z42Type rtOf = c.Receiver.Type();
-                // feat/delegate-object-methods：委托族收者（函数类型 / `(Delegate)` 上转值）同折
-                // ——函数值无 TypeDesc，运行期无从反推；静态委托类型编译期已知（结构化类型，
-                // 静态 == 运行期），`_typeofName` 走 typeof(delegate) 同一条 TypeofInstr。
-                if (enumFqn != "" || this._isStructOrEnumStatic(rtOf)
-                    || (rtOf.IsIntegerType() && rtOf.PrimCode() != 2)
-                    || this._ee._isDelegateFamilyRecv(rtOf)) {
-                    return this._emitValueTypeGetType(c, enumFqn);
-                }
-            }
-            // make-enum-distinct-type 1.5：enum receiver 的 `ToString()` → 装箱 + VCall，命中
-            // runtime 的 enum 盒协议（成员名，C# `Enum.ToString`）。不拦的话 receiver 是裸 i64，
-            // 派发到 Int64.ToString 出数字——与同一个值经 `object` 装箱后出成员名互相矛盾。
-            if (c.MethodName == "ToString" && c.ArgCount == 0 && this._isEnumStatic(c.Receiver.Type())) {
-                TypedReg ev = this._ee.Emit(c.Receiver);
-                TypedReg eboxed = this._ee._boxEnumForStr(ev, c.Receiver.Type());
-                TypedReg edst = this._ctx.Alloc(this._ctx.ToIrType(c.Type()));
-                this._ctx.Emit(new VCallInstr(edst, eboxed, c.MethodName, new TypedReg[0], 0));
-                return edst;
-            }
-            // add-struct-value-semantics A-use：blob 值 struct 实例方法调用 → **静态 Call 传 handle**
-            // （struct 无继承/虚方法；receiver 是 StructRef 句柄非 object，走 VCall 会崩）。含返回 struct 的
-            // sret。绕过下方 devirt/DepIndex/VCall。实参先于 receiver（保发射序）+ struct 实参 copy-in。
-            if (this._ee._isBlobStruct(c.Receiver.Type())) {
-                // A closed, statically identical pair already has the identity check
-                // that boxed equality would perform. A local receiver read cannot
-                // mutate the argument between evaluation and comparison.
-                if (this._isImportedStructEquals(c)) {
-                    Z42Type receiverType = c.Receiver.Type();
-                    if (c.MethodName == "Equals$1$synth" && c.Args[0] is BoundBox arg
-                        && c.Receiver is BoundIdent receiver && this._ctx.Locals.ContainsKey(receiver.Name)
-                        && !this._ee._hasTypeParam(receiverType) && this._ee._isBlobStruct(arg.E.Type())
-                        && this._ee._rtArgName(receiverType) == this._ee._rtArgName(arg.E.Type())) {
-                        TypedReg other = this._ee.Emit(arg.E);
-                        TypedReg recv = this._ee.Emit(c.Receiver);
-                        TypedReg eq = this._ctx.Alloc(IrType.Bool);
-                        this._ctx.Emit(new BuiltinInstr(eq, "__struct_eq_same_type", new TypedReg[] { recv, other }, 2));
-                        return eq;
-                    }
-                    return this._emitBoxedStructObjectCall(c, "Equals");
-                }
-                // fix-value-type-object-methods 阶段2：struct **未自声明**的 Object 方法（ToString /
-                // GetHashCode / Equals）→ `__box_struct` 装箱 receiver + VCall，命中 runtime 装箱-struct
-                // Object 协议（exec_vcall.rs：ToString→短类型名 / GetHashCode→FNV / Equals→Std.Object）。
-                // 否则（record 合成 / 用户覆写，ChainHasMethod=true）走下方静态 Call，保各自语义不被拦。
-                bool objectMethod = this._isBoxedObjectMethod(c.MethodName, c.ArgCount);
-                if (objectMethod && !this._ctx.ChainHasMethod(c.OwnerClass, c.MethodName)) {
-                    // add-struct-value-eq-fastpath：Equals/GetHashCode 的**静态类型位点**不再装箱走
-                    // vcall——语义与合成 Equals$1（`other is P ? eq : false`）/ FNV 哈希逐位相同，
-                    // 但零堆分配（实参为异型值/null 时编译期已可判 false）。ToString 保持装箱协议
-                    //（短类型名兜底与 record/用户覆写的候选查找都在 vcall 侧）。含浮点布局的 Equals
-                    // 走内联 is+AsCast+逐叶（浮点 Eq 语义 ±0/NaN 与按位比较不等价）。
-                    // ⚠️ 须再判 StructDeclaresMethod：ChainHasMethod 对 **imported 类刻意恒 false**
-                    //（反劫持守卫）——跨包 struct 自带用户 Equals/GetHashCode（如 Std.Guid）时，
-                    // 没有这条就会把用户实现劫持进快路（Equals 语义被替换成 blob 比较）。
-                    if (c.MethodName == "Equals" && c.ArgCount == 1
-                        && !this._ctx.StructDeclaresMethod(c.Receiver.Type(), "Equals")) {
-                        return this._emitStructEqualsFast(c);
-                    }
-                    if (c.MethodName == "GetHashCode" && c.ArgCount == 0
-                        && !this._ctx.StructDeclaresMethod(c.Receiver.Type(), "GetHashCode")) {
-                        TypedReg harg = this._ee._emitStructReceiver(c.Receiver, false);
-                        TypedReg hdst = this._ctx.Alloc(this._ctx.ToIrType(c.Type()));
-                        TypedReg[] ha = new TypedReg[1]; ha[0] = harg;
-                        this._ctx.Emit(new BuiltinInstr(hdst, "__struct_hash_code", ha, 1));
-                        return hdst;
-                    }
-                    return this._emitBoxedStructObjectCall(c, c.MethodName);
-                }
-                TypedReg[] sargs = this._emitArgs(c.Args, c.ArgCount, true);
-                // Object-protocol overrides operate on the array element's value snapshot.
-                TypedReg srecv = objectMethod ? this._ee.Emit(c.Receiver) : this._ee._emitStructReceiver(c.Receiver);
-                string sname = this._ee._blobStructName(c.Receiver.Type());
-                string fqm = this._ctx.QualifyLayout(sname) + "." + c.MethodName;
-                if (c.MethodTypeArgCount > 0 && c.Receiver.Type() is Z42InstantiatedType inst) {
-                    string declaration = inst.Def.Fqn() + "." + c.MethodName;
-                    if (this._needsUnionBody(declaration)) { fqm = declaration; }
-                }
-                if (this._needsUnionBody(fqm)) {
-                    return this._emitCallSretAwareG(this._specializeGenericBody(fqm, c), srecv, sargs, c.ArgCount,
-                        c.Type(), this._methodTypeArgNames(c), c.MethodTypeArgCount);
-                }
-                return this._emitCallSretAware(fqm, srecv, sargs, c.ArgCount, c.Type());
-            }
-            // 镜像 C# EmitBoundCall：实参先于 receiver（寄存器编号序——byte-identical）
-            TypedReg[] iargs = this._emitArgs(c.Args, c.ArgCount, false);
-            TypedReg recv = this._ee.Emit(c.Receiver);
-            // feat/delegate-base-class：委托族基类成员（`d.Target` / `d.FnName`，收者是函数类型
-            // 或经 `(Delegate)` 上转后的 Delegate 类）→ **静态 Call 直呼** `Std.Delegate` 的
-            // extern getter。同 blob 值 struct 分支的道理：委托值（FuncRef / Closure）无
-            // TypeDesc / vtable，VCall 语义上不可能（运行期必 bail "expected object, got
-            // Closure"）。判据与目标解析在 `EmitContext.NarrowDelegateBaseTarget`（解析不出即
-            // 返回 "" → 落回下方 VCall，永不 miscall；用户自造同名 Delegate 类被 Namespace
-            // 判据排除）。
-            if (this._ee._isDelegateFamilyRecv(c.Receiver.Type())) {
-                string dgTgt = this._ctx.NarrowDelegateBaseTarget(c.MethodName);
-                if (dgTgt != "") {
-                    TypedReg[] dgFull = new TypedReg[c.ArgCount + 1];
-                    dgFull[0] = recv;
-                    int dgi = 0;
-                    while (dgi < c.ArgCount) { dgFull[dgi + 1] = iargs[dgi]; dgi = dgi + 1; }
-                    TypedReg dgDst = this._ctx.Alloc(this._ctx.ToIrType(c.Type()));
-                    this._ctx.Emit(new CallInstr(dgDst, dgTgt, dgFull, c.ArgCount + 1));
-                    return dgDst;
-                }
-            }
-            // fix-narrow-prim-instance-dispatch：**窄基元接收者 → 静态 Call**（同 blob 值 struct 分支的
-            // 道理：基元是 sealed 值类型、无虚派发，编译期直呼语义上就是对的）。
-            // 不这么做的话运行期会按 Value 反推类（`Value::I64 => Std.Int32` / `Value::F64 => Std.Double`），
-            // 于是 sbyte/short/byte/ushort/uint/ulong/long/float 这 8 个包装类型上声明的实例方法**一个都
-            // 到不了**。判据与目标解析在 `EmitContext.NarrowPrimTarget`（解析不出即返回 "" → 落回下方
-            // VCall = 今天的行为，永不 miscall）。
-            // 返回 blob struct 的情形交给下方既有 sret 路径（基元方法不返回值 struct，这里不重复实现）。
-            if (!this._ee._isBlobStruct(c.Type())) {
-                string npTgt = this._ctx.NarrowPrimTarget(c.Receiver.Type(), c.MethodName);
-                if (npTgt != "") {
-                    TypedReg[] npFull = new TypedReg[c.ArgCount + 1];
-                    npFull[0] = recv;
-                    int npi = 0;
-                    while (npi < c.ArgCount) { npFull[npi + 1] = iargs[npi]; npi = npi + 1; }
-                    TypedReg npDst = this._ctx.Alloc(this._ctx.ToIrType(c.Type()));
-                    this._ctx.Emit(new CallInstr(npDst, npTgt, npFull, c.ArgCount + 1));
-                    return npDst;
-                }
-            }
-            // add-struct-method-return (P3b follow-up)：class 实例方法返回 blob 值 struct → **sret** 约定
-            // （caller 预留返回 blob 作末尾隐藏实参，callee `return s`→StructCopy(SretReg,s)+ret void；结果=该
-            // handle）。VCall 按 vtable slot(方法名)派发、arity 不入解析键 → 追加 sret 实参不破派发，runtime
-            // new_from_receiver_regs 全量传参落 callee SretReg(=1+用户参数数)；devirt/DepIndex 的 Call 同理。
-            string specSret = this._specSretName(c);
-            bool retStruct = specSret != "" || this._ee._isBlobStruct(c.Type());
-            TypedReg sretH = null;
-            if (retStruct) {
-                Z42Type resultType = specSret != "" ? c.InstRetType : c.Type();
-                sretH = this._allocReturnSlot(resultType, specSret);
-            }
-            // G19a：receiver 是 `as`-cast 到类 → 调用结果 tag Unknown（同 _emitMember 字段；
-            // 镜像 C# BindMemberCallOnClass：cast-to-class 走 stub→method 未解析→Z42Type.Unknown）。
-            int itag = this._ctx.ToIrType(c.Type());
-            if (this._ee._castUnknownChain(c.Receiver)) { itag = IrType.Unknown; }
-            // IC-1 反劫持守卫：receiver 类链（local+imported）自有方法 → VCall（vtable 赢）
-            bool owns = this._ctx.ChainHasMethod(c.OwnerClass, c.MethodName);
-            // fix-iface-receiver-depindex-hijack：接口接收者恒 VCall（接口派发本就走 vtable），
-            // 不进 DepIndex instance 捷径——接口不在 LocalClasses（G18 守卫只认 class/struct/record），
-            // 曾致 `IB b; b.Assets(r)` 被依赖包同短名方法（z42.build Pipeline.Assets）劫持成直接
-            // Call → 错函数返 null（z42.build 注册入 stdlib 后 xtask 平台腿全红的根因）。
-            bool ifaceRecv = c.Receiver.Type() is Z42InterfaceType;
-            // fix-crosspkg-virtual-override：imported 虚方法恒 VCall（不进 DepIndex 直呼捷径），
-            // 否则跨 zpkg 具体基类 override 被基类实现钉死（`h.BeforeAssets()` 只跑基类 no-op）。
-            // 详见 EmitContext.ReceiverMethodIsVirtual。
-            bool virtualRecv = this._ctx.ReceiverMethodIsVirtual(c.Receiver.Type(), c.MethodName);
-            // add-sealed-devirt / extend-sealed-devirt-more：receiver 静态类型是可限定非泛型类 +
-            // 目标可解析 → 直接 Call 替 VCall（解锁 IrInline 内联）。整类 sealed（原）或方法 sealed
-            // override（extend-more）时目标唯一。cast-to-class Unknown 链 / 接口 receiver 跳过（既有
-            // 守卫优先）。目标解析不确定即返回 "" → 落到下方既有逻辑（VCall），永不 miscall。
-            // `Opt.Devirt` 门控供对拍。
-            if (this._ctx.DevirtEnabled() && !ifaceRecv && !this._ee._castUnknownChain(c.Receiver)) {
-                Z42ClassType sc = this._ctx.DevirtReceiverClass(c.Receiver.Type());
-                if (sc != null) {
-                    string tgt = this._ctx.ResolveSealedTarget(sc, c.MethodName, c.ArgCount, sc.IsSealed);
-                    if (tgt != "") {
-                        int dextra = retStruct ? 1 : 0;
-                        TypedReg[] dfull = new TypedReg[c.ArgCount + 1 + dextra];
-                        dfull[0] = recv;
-                        int dfi = 0;
-                        while (dfi < c.ArgCount) { dfull[dfi + 1] = iargs[dfi]; dfi = dfi + 1; }
-                        if (retStruct) { dfull[c.ArgCount + 1] = sretH; }   // 末尾隐藏 sret 实参
-                        TypedReg dvdst = this._ctx.Alloc(retStruct ? IrType.Void : itag);
-                        if (this._needsUnionBody(tgt)) { tgt = this._specializeGenericBody(tgt, c); }
-                        CallInstr dvci = new CallInstr(dvdst, tgt, dfull, c.ArgCount + 1 + dextra);
-                        if (c.MethodTypeArgCount > 0) { dvci.MethodTypeArgs = this._methodTypeArgNames(c); dvci.MethodTypeArgCount = c.MethodTypeArgCount; }
-                        this._ctx.Emit(dvci);
-                        return retStruct ? sretH : dvdst;
-                    }
-                }
-            }
-            // add-prim-instance-type-overload（辅修 A，对称守卫）：本地 prim 类实例调用（OwnerClass=
-            // 关键字小写，经 _primWrapper 映射到包装类名）恒不进 DepIndex 捷径——对称静态路径 :201-202
-            // 的 ownerIsLocal 守卫，防本地 prim 类方法被下游同短名方法（如 Std.Regex.Split）劫持。
-            bool ownerIsLocalInst = this._ctx.IsLocalReceiver(c.Receiver.Type());
-            if (!owns && !ifaceRecv && !virtualRecv && !ownerIsLocalInst && this._ctx.Deps != null) {
-                // instance-call-by-receiver：导入类（含 prim 的包装类）上的**非虚**实例方法 → 直接 Call 声明类的实现。
-                // 目标按「接收者类型的基类链 + 注册键」定位（ResolveSealedTarget 以 classSealed=true 调用：走到这里
-                // 已排除虚方法，目标唯一），并经 DepIndex 校验确为已发射函数。
-                // 此前是 `Deps.GetInstance(方法名, 参数个数)`：**不看接收者类型**，在全部可见包里按名字找 ——
-                // ① 可见包里另有同名同 arity 的实例方法时判歧义、退回 VCall，而可见哪些包随构建方式变 ⇒ 同一份源码
-                //   有时发 Call、有时发 VCall（z42.json 的 `Dictionary.Get/Set/ContainsKey` 实测）；
-                // ② 名字唯一却属于**另一个类**时，直接 Call 到错的函数（DepIndex 劫持，`Std.Regex.Split` 有先例）。
-                // 定位不到（接收者类型不明 / 不可限定）→ 落到下方 VCall，按运行期类型派发，永远正确。
-                // ⚠️ Object 的四个虚方法名（ToString / Equals / GetHashCode / GetType）恒走 VCall：导入类的 override 在
-                // 类型签名里不带 virtual 标记，而基类是 Object 时导入侧不记基类 ⇒ `ReceiverMethodIsVirtual` 沿链找不到
-                // 虚根、判成非虚（实测 `e.ToString()` 被直呼到 `Exception.ToString`，子类 TestFailure 的覆写失效）。
-                // 旧捷径同样排除这四个名字（DependencyIndex._isProtocol）。
-                Z42ClassType rc = this._isObjectVirtualName(c.MethodName) ? null : this._ctx.DevirtReceiverClass(c.Receiver.Type());
-                if (rc == null && !this._isObjectVirtualName(c.MethodName)) { rc = this._ctx.ImportedPrimWrapperClass(c.OwnerClass); }
-                string rtgt = rc == null ? "" : this._ctx.ResolveSealedTarget(rc, c.MethodName, c.ArgCount, true);
-                if (rtgt != "") {
-                    int fextra = retStruct ? 1 : 0;
-                    TypedReg[] full = new TypedReg[c.ArgCount + 1 + fextra];
-                    full[0] = recv;
-                    int fi = 0;
-                    while (fi < c.ArgCount) { full[fi + 1] = iargs[fi]; fi = fi + 1; }
-                    if (retStruct) { full[c.ArgCount + 1] = sretH; }   // 末尾隐藏 sret 实参
-                    TypedReg ddst = this._ctx.Alloc(retStruct ? IrType.Void : itag);
-                    CallInstr dici = new CallInstr(ddst, rtgt, full, c.ArgCount + 1 + fextra);
-                    if (c.MethodTypeArgCount > 0) { dici.MethodTypeArgs = this._methodTypeArgNames(c); dici.MethodTypeArgCount = c.MethodTypeArgCount; }
-                    this._ctx.Emit(dici);
-                    return retStruct ? sretH : ddst;
-                }
+        if (c.Kind == "instance") { return this._emitInstanceCall(c); }
+        return this._emitNamedCall(c);
+    }
 
-            }
-            // A hidden result slot changes arity only. Generic dispatch and type
-            // arguments must agree for packed and wide results.
-            int count = c.ArgCount;
-            if (retStruct) {
-                TypedReg[] vargs = new TypedReg[count + 1];
-                for (int vi = 0; vi < count; vi = vi + 1) { vargs[vi] = iargs[vi]; }
-                vargs[count] = sretH;
-                iargs = vargs;
-                count = count + 1;
-            }
-            TypedReg idst = this._ctx.Alloc(retStruct ? IrType.Void : itag);
-            VCallInstr vci = new VCallInstr(idst, recv, this._vcallName(c), iargs, count);
-            if (c.MethodTypeArgCount > 0) { vci.MethodTypeArgs = this._methodTypeArgNames(c); vci.MethodTypeArgCount = c.MethodTypeArgCount; }
-            this._ctx.Emit(vci);
-            return retStruct ? sretH : idst;
+    private TypedReg _emitInstanceCall(BoundCall c) {
+        if (c.Receiver != null && (c.MethodName == "Equals" || c.MethodName == "GetHashCode")
+            && PackedUnion.HasInlineStorage(c.Receiver.Type())) {
+            return this._emitUnionObjectCall(c);
         }
+        if (c.MethodName == "GetType" && c.ArgCount == 0) {
+            var folded = this._tryFoldGetType(c);
+            if (folded != null) { return folded; }
+        }
+        // make-enum-distinct-type 1.5：enum receiver 的 `ToString()` → 装箱 + VCall，命中
+        // runtime 的 enum 盒协议（成员名，C# `Enum.ToString`）。不拦的话 receiver 是裸 i64，
+        // 派发到 Int64.ToString 出数字——与同一个值经 `object` 装箱后出成员名互相矛盾。
+        if (c.MethodName == "ToString" && c.ArgCount == 0 && this._isEnumStatic(c.Receiver.Type())) {
+            TypedReg ev = this._ee.Emit(c.Receiver);
+            TypedReg eboxed = this._ee._boxEnumForStr(ev, c.Receiver.Type());
+            TypedReg edst = this._ctx.Alloc(this._ctx.ToIrType(c.Type()));
+            this._ctx.Emit(new VCallInstr(edst, eboxed, c.MethodName, new TypedReg[0], 0));
+            return edst;
+        }
+        if (this._ee._isBlobStruct(c.Receiver.Type())) { return this._emitStructCall(c); }
+
+        // 实参先于接收者求值。选定派发方式后只使用寄存器，避免重复求值。
+        TypedReg[] args = this._emitArgs(c.Args, c.ArgCount, false);
+        TypedReg recv = this._ee.Emit(c.Receiver);
+        return this._dispatchInstance(c, recv, args);
+    }
+
+    // struct 接收者是值句柄，无虚表。实参中的结构体需要按值复制。
+    private TypedReg _emitStructCall(BoundCall c) {
+        // A closed, statically identical pair already has the identity check
+        // that boxed equality would perform. A local receiver read cannot
+        // mutate the argument between evaluation and comparison.
+        if (this._isImportedStructEquals(c)) {
+            Z42Type receiverType = c.Receiver.Type();
+            if (c.MethodName == "Equals$1$synth" && c.Args[0] is BoundBox arg
+                && c.Receiver is BoundIdent receiver && this._ctx.Locals.ContainsKey(receiver.Name)
+                && !this._ee._hasTypeParam(receiverType) && this._ee._isBlobStruct(arg.E.Type())
+                && this._ee._rtArgName(receiverType) == this._ee._rtArgName(arg.E.Type())) {
+                TypedReg other = this._ee.Emit(arg.E);
+                TypedReg recv = this._ee.Emit(c.Receiver);
+                TypedReg eq = this._ctx.Alloc(IrType.Bool);
+                this._ctx.Emit(new BuiltinInstr(eq, "__struct_eq_same_type", new TypedReg[] { recv, other }, 2));
+                return eq;
+            }
+            return this._emitBoxedStructObjectCall(c, "Equals");
+        }
+        // fix-value-type-object-methods 阶段2：struct **未自声明**的 Object 方法（ToString /
+        // GetHashCode / Equals）→ `__box_struct` 装箱 receiver + VCall，命中 runtime 装箱-struct
+        // Object 协议（exec_vcall.rs：ToString→短类型名 / GetHashCode→FNV / Equals→Std.Object）。
+        // 否则（record 合成 / 用户覆写，ChainHasMethod=true）走下方静态 Call，保各自语义不被拦。
+        bool objectMethod = this._isBoxedObjectMethod(c.MethodName, c.ArgCount);
+        if (objectMethod && !this._ctx.ChainHasMethod(c.OwnerClass, c.MethodName)) {
+            // add-struct-value-eq-fastpath：Equals/GetHashCode 的**静态类型位点**不再装箱走
+            // vcall——语义与合成 Equals$1（`other is P ? eq : false`）/ FNV 哈希逐位相同，
+            // 但零堆分配（实参为异型值/null 时编译期已可判 false）。ToString 保持装箱协议
+            //（短类型名兜底与 record/用户覆写的候选查找都在 vcall 侧）。含浮点布局的 Equals
+            // 走内联 is+AsCast+逐叶（浮点 Eq 语义 ±0/NaN 与按位比较不等价）。
+            // ⚠️ 须再判 StructDeclaresMethod：ChainHasMethod 对 **imported 类刻意恒 false**
+            //（反劫持守卫）——跨包 struct 自带用户 Equals/GetHashCode（如 Std.Guid）时，
+            // 没有这条就会把用户实现劫持进快路（Equals 语义被替换成 blob 比较）。
+            if (c.MethodName == "Equals" && c.ArgCount == 1
+                && !this._ctx.StructDeclaresMethod(c.Receiver.Type(), "Equals")) {
+                return this._emitStructEqualsFast(c);
+            }
+            if (c.MethodName == "GetHashCode" && c.ArgCount == 0
+                && !this._ctx.StructDeclaresMethod(c.Receiver.Type(), "GetHashCode")) {
+                TypedReg harg = this._ee._emitStructReceiver(c.Receiver, false);
+                TypedReg hdst = this._ctx.Alloc(this._ctx.ToIrType(c.Type()));
+                TypedReg[] ha = new TypedReg[1]; ha[0] = harg;
+                this._ctx.Emit(new BuiltinInstr(hdst, "__struct_hash_code", ha, 1));
+                return hdst;
+            }
+            return this._emitBoxedStructObjectCall(c, c.MethodName);
+        }
+        TypedReg[] sargs = this._emitArgs(c.Args, c.ArgCount, true);
+        // Object-protocol overrides operate on the array element's value snapshot.
+        TypedReg srecv = objectMethod ? this._ee.Emit(c.Receiver) : this._ee._emitStructReceiver(c.Receiver);
+        string sname = this._ee._blobStructName(c.Receiver.Type());
+        string fqm = this._ctx.QualifyLayout(sname) + "." + c.MethodName;
+        if (c.MethodTypeArgCount > 0 && c.Receiver.Type() is Z42InstantiatedType inst) {
+            string declaration = inst.Def.Fqn() + "." + c.MethodName;
+            if (this._needsUnionBody(declaration)) { fqm = declaration; }
+        }
+        if (this._needsUnionBody(fqm)) {
+            return this._emitCallSretAwareG(this._specializeGenericBody(fqm, c), srecv, sargs, c.ArgCount,
+                c.Type(), this._methodTypeArgNames(c), c.MethodTypeArgCount);
+        }
+        return this._emitCallSretAware(fqm, srecv, sargs, c.ArgCount, c.Type());
+    }
+
+    // 委托没有虚表，窄基元的运行期表示又无法辨别原始位宽。只在目标明确时直呼。
+    private string _narrowTarget(BoundCall c) {
+        if (this._ee._isDelegateFamilyRecv(c.Receiver.Type())) {
+            string target = this._ctx.NarrowDelegateBaseTarget(c.MethodName);
+            if (target != "") { return target; }
+        }
+        if (this._ee._isBlobStruct(c.Type())) { return ""; }
+        return this._ctx.NarrowPrimTarget(c.Receiver.Type(), c.MethodName);
+    }
+
+    // 空目标保留虚派发。接口槽、虚方法重写和导入包中的 Object 协议方法依赖运行期类型。
+    private string _directTarget(BoundCall c) {
+        Z42Type type = c.Receiver.Type();
+        if (type is Z42InterfaceType) { return ""; }
+        if (this._ctx.DevirtEnabled() && !this._ee._castUnknownChain(c.Receiver)) {
+            Z42ClassType sealedReceiver = this._ctx.DevirtReceiverClass(type);
+            if (sealedReceiver != null) {
+                string target = this._ctx.ResolveSealedTarget(sealedReceiver, c.MethodName, c.ArgCount, sealedReceiver.IsSealed);
+                if (target != "") {
+                    return this._needsUnionBody(target) ? this._specializeGenericBody(target, c) : target;
+                }
+            }
+        }
+        // 依赖包捷径仅适用于确定的外部非虚方法。按接收者及注册键匹配，避免同名方法劫持。
+        if (this._ctx.Deps == null || this._ctx.ChainHasMethod(c.OwnerClass, c.MethodName)
+            || this._ctx.ReceiverMethodIsVirtual(type, c.MethodName) || this._ctx.IsLocalReceiver(type)
+            || this._isObjectVirtualName(c.MethodName)) { return ""; }
+        Z42ClassType owner = this._ctx.DevirtReceiverClass(type);
+        if (owner == null) { owner = this._ctx.ImportedPrimWrapperClass(c.OwnerClass); }
+        return owner == null ? "" : this._ctx.ResolveSealedTarget(owner, c.MethodName, c.ArgCount, true);
+    }
+
+    // 直呼把接收者放到首位，虚调用单独传接收者。两者都把结构体返回槽放在末尾。
+    private static TypedReg[] _instanceArgs(TypedReg recv, TypedReg[] args, int count, TypedReg slot) {
+        if (recv == null && slot == null) { return args; }
+        int offset = recv != null ? 1 : 0;
+        TypedReg[] full = new TypedReg[count + offset + (slot != null ? 1 : 0)];
+        if (recv != null) { full[0] = recv; }
+        for (int i = 0; i < count; i = i + 1) { full[i + offset] = args[i]; }
+        if (slot != null) { full[count + offset] = slot; }
+        return full;
+    }
+
+    private TypedReg _dispatchInstance(BoundCall c, TypedReg recv, TypedReg[] args) {
+        string narrow = this._narrowTarget(c);
+        if (narrow != "") {
+            TypedReg[] full = CallEmitter._instanceArgs(recv, args, c.ArgCount, null);
+            TypedReg dst = this._ctx.Alloc(this._ctx.ToIrType(c.Type()));
+            this._ctx.Emit(new CallInstr(dst, narrow, full, full.Length));
+            return dst;
+        }
+        string specSret = this._specSretName(c);
+        bool retStruct = specSret != "" || this._ee._isBlobStruct(c.Type());
+        TypedReg sretH = null;
+        if (retStruct) {
+            Z42Type resultType = specSret != "" ? c.InstRetType : c.Type();
+            sretH = this._allocReturnSlot(resultType, specSret);
+        }
+        // 未解析的强转链由运行时决定返回类型。
+        int itag = this._ctx.ToIrType(c.Type());
+        if (this._ee._castUnknownChain(c.Receiver)) { itag = IrType.Unknown; }
+        string target = this._directTarget(c);
+        TypedReg[] actual = CallEmitter._instanceArgs(target != "" ? recv : null, args, c.ArgCount, sretH);
+        TypedReg result = this._ctx.Alloc(retStruct ? IrType.Void : itag);
+        if (target != "") {
+            var direct = new CallInstr(result, target, actual, actual.Length);
+            if (c.MethodTypeArgCount > 0) {
+                direct.MethodTypeArgs = this._methodTypeArgNames(c);
+                direct.MethodTypeArgCount = c.MethodTypeArgCount;
+            }
+            this._ctx.Emit(direct);
+        } else {
+            int count = c.ArgCount + (retStruct ? 1 : 0);
+            var virtualCall = new VCallInstr(result, recv, this._vcallName(c), actual, count);
+            if (c.MethodTypeArgCount > 0) {
+                virtualCall.MethodTypeArgs = this._methodTypeArgNames(c);
+                virtualCall.MethodTypeArgCount = c.MethodTypeArgCount;
+            }
+            this._ctx.Emit(virtualCall);
+        }
+        return retStruct ? sretH : result;
+    }
+
+    private TypedReg _emitNamedCall(BoundCall c) {
         TypedReg[] args = this._emitArgs(c.Args, c.ArgCount, true);   // A-use：struct 实参 copy-in（值语义）
         // 静态调用先查 DepIndex（stdlib；арity 键→bare 键，镜像 C# EmitStaticBoundCall）
         // path C：本包自有类（LocalClasses）恒走本地 emit，不查 DepIndex——否则当某依赖含**同短类名**
@@ -685,22 +614,23 @@ public sealed partial class CallEmitter {
         return (t is Z42ClassType) && (t as Z42ClassType).IsEnum;
     }
 
-    // fix-value-type-object-methods：静态类型是 **用户 struct 或 enum**（值类型，非 scalar 基元）？
-    // 供 GetType 折叠判定。scalar 基元的 Z42ClassType 亦 IsStruct=true（Z42Type.Builtin），但基元 GetType
-    // 已由运行期正确处理，故此处 !IsScalarValue 排除。enum 名走 EnumTypes 表（enum 的 Z42ClassType IsStruct=false）。
-    private bool _isStructOrEnumStatic(Z42Type t) {
-        if (t is Z42ClassType) {
-            Z42ClassType ct = t as Z42ClassType;
-            if (ct.IsStruct && !ct.IsScalarType()) { return true; }
-            if (this._ctx.Symbols != null && this._ctx.Symbols.EnumTypes.ContainsKey(SymbolTable.DeclKey(ct.Namespace, ct.Name()))) { return true; }
-            return false;
+    private TypedReg _tryFoldGetType(BoundCall c) {
+        Z42Type rt = c.Receiver.Type();
+        Z42ClassType ct = this._ee._receiverClassType(rt);
+        if (ct != null && ct.IsStruct && !ct.IsScalarType()) {
+            // 只折叠继承的 GetType。自定义零参方法即使也返回 Type，仍需执行方法体。
+            if (c.InstanceMethod != null && c.InstanceMethod.ContainingTypeName == ct.Name()) { return null; }
+            return this._emitValueTypeGetType(c, "");
         }
-        if (t is Z42InstantiatedType) {
-            // 泛型 struct receiver（`Pair<int,int> p; p.GetType()`）：Def 是 struct → 值类型。
-            Z42Type def = (t as Z42InstantiatedType).Def;
-            return (def is Z42ClassType) && (def as Z42ClassType).IsStruct && !def.IsScalarType();
+        // 枚举字面量已降为整数，按原始枚举名发射。非 int 的整数在运行期也会丢失位宽。
+        if (c.Receiver is BoundLitInt literal && literal.EnumTypeName != "") {
+            return this._emitValueTypeGetType(c, literal.EnumTypeName);
         }
-        return false;
+        if (this._isEnumStatic(rt) || (rt.IsIntegerType() && rt.PrimCode() != 2)
+            || this._ee._isDelegateFamilyRecv(rt)) {
+            return this._emitValueTypeGetType(c, "");
+        }
+        return null;
     }
 
     // fix-value-type-object-methods：Object 继承的、struct 上装箱派发的方法（0 参 ToString/GetHashCode、

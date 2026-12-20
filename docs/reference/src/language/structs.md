@@ -58,6 +58,9 @@ a.Equals(c);                          // false
 a.GetHashCode() == b.GetHashCode();   // true
 ```
 
+通过具体 struct 调用继承的 `GetType()`，得到该类型的 `typeof` 结果。
+如果 struct 自己声明了零参数的 `GetType()`，则执行该方法。只声明带参数的重载时，零参数调用仍使用继承的方法。
+
 默认 `ToString()` 返回短类型名（`"Pair"`）。可以通过下列方式显示字段内容：
 
 - 自己写 `public override string ToString() => ...`；
