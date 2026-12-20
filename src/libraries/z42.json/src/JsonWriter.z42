@@ -117,6 +117,11 @@ internal class JsonWriteBuffer {
         this._n = n + 1;
     }
 
+    internal void PutDouble(double value) {
+        if (!Double.IsFinite(value)) { throw new JsonException("non-finite number is not valid JSON"); }
+        this.Put(value.ToString());
+    }
+
     internal void WriteValue(JsonValue v) {
         int k = v._kind;
         if (k == 4) { this.PutQuoted(v._str); return; }
@@ -125,7 +130,7 @@ internal class JsonWriteBuffer {
         if (k == 5) { this.WriteArray(v); return; }
         if (k == 1) { this.Put(v.AsBool() ? "true" : "false"); return; }
         if (k == 0) { this.Put("null"); return; }
-        if (k == 3) { this.Put(v.AsDouble().ToString()); return; }
+        if (k == 3) { this.PutDouble(v.AsDouble()); return; }
         throw new JsonException("unknown JsonValue kind in stringify");
     }
 

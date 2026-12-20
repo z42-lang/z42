@@ -7,6 +7,7 @@ using Std.IO;
 ///
 /// 序列化按对象**运行期类型**递归（多态元素随其真实类型）；反序列化按**目标 Type** 递归
 /// （JsonBinder）。成员统一由 JsonMembers 提供（字段 + 属性）；[JsonProperty]/[JsonIgnore] 生效。
+/// 整文档写出遇到 NaN 或无穷大抛 JsonException，目标流保持原状。
 public static class JsonSerializer {
     /// 把 `value` 序列化为紧凑 JSON 文本（无换行缩进）；null 序列化为 "null"。
     public static string Serialize(object value) {
@@ -42,7 +43,8 @@ public static class JsonSerializer {
         return writer;
     }
 
-    /// 解析 `json` 并按 `T` 绑定返回；JSON null / 语法错误按 JsonBinder / JsonParser 语义抛出。
+    /// 解析 `json` 并按 `T` 绑定返回。引用目标的 JSON null 保留为 null。
+    /// 语法错误、int 越界或容器类型不匹配抛 JsonException。
     public static T Deserialize<T>(string json) {
         return (T)JsonBinder.FromJson(typeof(T), JsonValue.Parse(json));
     }
@@ -85,7 +87,7 @@ public static class JsonSerializer {
 
     private static JsonValue _doubleToJson(double value, JsonWriteBuffer writer) {
         if (writer == null) { return JsonValue.OfDouble(value); }
-        writer.Put(value.ToString());
+        writer.PutDouble(value);
         return null;
     }
 

@@ -15,10 +15,8 @@
 //! - 流式宽松解析。注释和尾逗号仅在宽松 DOM 解析时接受。
 //! - 注释保留：relaxed 模式解析掉的注释不进值树，也不会被 `Stringify` 写回。
 //! - JSON Schema 校验、自定义命名策略、自定义转换器。
-//! - `Stringify` 的两个非法输出（读进来能原样写回去不成立的场景）：
-//!   - `NaN` / `Infinity` 写出为 `NaN` / `inf` / `-inf`——不是合法 JSON，连 `ParseRelaxed`
-//!     也读不回来（relaxed 只认 `NaN` / `Infinity` 拼写）。要 round-trip 得自己先检出这些值。
-//!   - 整值 double（`42.0`）写出为 `42`，再解析回来 kind 变 Long。
+//! - `ParseRelaxed` 可读取非有限数，整文档写出遇到 NaN 或无穷大抛 `JsonException`。
+//! - 整值 double（`42.0`）写出为 `42`，再解析回来 kind 变 Long。
 //! - 数组下标 / 键缺失不返回默认值：`At` / `Get` 越界或缺键一律抛异常，需要容错就先
 //!   `ContainsKey` / `Length`，或改用 `JsonPath.Select`（走不通返回 `null`）。
 
