@@ -45,7 +45,7 @@ env, symbols, kind, name, span)`：
 | 位置 | 形态 |
 |------|------|
 | `MemberResolver._bindClassMemberAccess` | 实例字段读 / 属性 getter / 方法组 |
-| `MemberResolver._bindInstanceMemberCall` | 实例方法调用 |
+| `MemberResolver._bindClassInstanceCall` | 普通类和泛型实例选定重载后，按方法声明检查访问权限及弃用标记 |
 | `MemberResolver._bindMember` | 静态字段读 |
 | `MemberResolver._bindMemberCall` | 静态方法调用（`Class.m()`） |
 | `AssignTyper._bindAssign` | 属性 setter（`obj.P = v`）；字段写经 `_bindClassMemberAccess` 已覆盖。类声明的复合赋值重载交给 `MemberResolver` 做普通实例调用，因此调用时只需读取接收者 |

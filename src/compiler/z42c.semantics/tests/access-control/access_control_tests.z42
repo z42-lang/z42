@@ -49,6 +49,36 @@ void test_private_method_cross_class_denied() {
     Assert.Equal("E0404", srcDiags.Get(0).Code);
 }
 
+[Test]
+void test_private_generic_receiver_checks_selected_overload() {
+    string cls = "class Box<T> { private int f(int n) { return n; } public int f() { return 0; } } ";
+    var bag = FrontEnd.Check(cls + "int read(Box<int> b) { return b.f(1); }", "<input>", null).Diags;
+    Assert.Equal(1, bag.ErrorCount());
+    Assert.Equal("E0404", bag.Get(0).Code);
+    Assert.Equal(0, SemanticDump.ErrorCount(cls + "int read(Box<int> b) { return b.f(); }"));
+}
+
+[Test]
+void test_generic_receiver_omitted_visibility_is_private() {
+    string src = "class Box<T> { int Get() { return 1; } } int read(Box<int> b) { return b.Get(); }";
+    Assert.Equal("E0404", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_private_generic_receiver_same_class_ok() {
+    string src = "class Box<T> { private int f() { return 1; } int read(Box<int> other) { return other.f(); } }";
+    Assert.Equal(0, SemanticDump.ErrorCount(src));
+}
+
+[Test]
+void test_protected_generic_receiver_access() {
+    string cls = "class Box<T> { protected int f() { return 1; } } ";
+    var bag = FrontEnd.Check(cls + "int read(Box<int> b) { return b.f(); }", "<input>", null).Diags;
+    Assert.Equal(1, bag.ErrorCount());
+    Assert.Equal("E0404", bag.Get(0).Code);
+    Assert.Equal(0, SemanticDump.ErrorCount(cls + "class D : Box<int> { int read(Box<int> b) { return b.f(); } }"));
+}
+
 // ── protected ──
 
 [Test]

@@ -45,6 +45,16 @@ void test_deprecated_method_use_warns() {
 }
 
 [Test]
+void test_deprecated_generic_receiver_only_warns_for_selected_overload() {
+    string cls = "class Box<T> { [Deprecated(\"use f()\")] public int f(int n) { return n; } public int f() { return 0; } } ";
+    var bag = _depDiags(cls + "int read(Box<int> b) { return b.f(1); }");
+    Assert.Equal(1, bag.Count());
+    Assert.Equal("deprecated", bag.Get(0).Code);
+    Assert.Equal(0, bag.ErrorCount());
+    Assert.Equal(0, _depDiags(cls + "int read(Box<int> b) { return b.f(); }").Count());
+}
+
+[Test]
 void test_not_deprecated_no_warning() {
     // 无 [Deprecated] → 无 "deprecated" 告警
     var bag = _depDiags("class A { int f() { return 1; } int g() { return this.f(); } }");

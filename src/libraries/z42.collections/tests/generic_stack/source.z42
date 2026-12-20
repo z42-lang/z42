@@ -10,17 +10,17 @@ class Stack<T> {
         this.count = 0;
     }
 
-    void Push(T item) {
+    public void Push(T item) {
         this.items[this.count] = item;
         this.count = this.count + 1;
     }
 
-    T Pop() {
+    public T Pop() {
         this.count = this.count - 1;
         return this.items[this.count];
     }
 
-    int Size() { return this.count; }
+    public int Size() { return this.count; }
 }
 
 void Main() {

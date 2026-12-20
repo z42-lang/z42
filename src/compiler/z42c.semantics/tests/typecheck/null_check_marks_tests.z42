@@ -494,6 +494,19 @@ void test_user_declared_expect_member_wins() {
     Assert.Equal("", SemanticDump.FirstErrorCode(src));
 }
 
+[Test]
+void test_expect_on_generic_instance_prefers_declared_method() {
+    string src = "class Box<T> { public int Expect(int n) { return n; } } "
+        + "int read(Box<int> b) { return b.Expect(1); }";
+    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_expect_on_generic_instance_without_method_uses_intrinsic() {
+    string src = "class Box<T> { } Box<int> read(Box<int> b) { return b.Expect(1); }";
+    Assert.Equal("E0490", SemanticDump.FirstErrorCode(src));
+}
+
 // 🛡 无误报守卫二：确定赋值（E0407）不受 `Expect` 影响 —— 两件事不同源。
 // `Expect` 解除的是**空检查**义务，不是「这个局部赋过值没有」。
 [Test]

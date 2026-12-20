@@ -3,7 +3,7 @@
 class Box<T> {
     T value;
     public Box(T v) { this.value = v; }
-    T Get() { return this.value; }
+    public T Get() { return this.value; }
 }
 
 class Pair<A, B> {
