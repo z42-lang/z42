@@ -11,7 +11,9 @@ public sealed class AssemblyLoadContext {
     [Native("__lctx_default")]
     public static extern AssemblyLoadContext Default();
 
-    /// 创建一个可回收（collectible）上下文。宿主应保留上下文句柄，直到显式调用 Unload()。
+    /// 创建一个可回收的加载上下文。
+    ///
+    /// 宿主应保留上下文句柄，直到显式调用 `Unload()`。
     /// VM 运行期间，即使所有托管引用都已消失，GC 也不会自动发起卸载。
     [Native("__lctx_create_collectible")]
     public static extern AssemblyLoadContext CreateCollectible(string name);
