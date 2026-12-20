@@ -43,12 +43,14 @@ public struct Int64 : IComparable, IEquatable, INumber {
     /// 取模。
     public static long op_Modulo(long a, long b)   { return a % b; }
 
+    /// 将只读字符视图解析为 Int64，解析失败时抛出异常。
     public static long ParseSpan(ReadOnlySpan<char> s) {
         long v = 0L;
         SequenceSlice.ParseSigned(s, Int64.MinValue, Int64.MaxValue, true, ref v);
         return (long)v;
     }
 
+    /// 尝试将只读字符视图解析为 Int64，成功时写入 value 并返回 true，失败时返回 false。
     public static bool TryParseSpan(ReadOnlySpan<char> s, ref long value) {
         long v = 0L;
         bool ok = SequenceSlice.ParseSigned(s, Int64.MinValue, Int64.MaxValue, false, ref v);

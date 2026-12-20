@@ -42,12 +42,14 @@ public struct SByte : IComparable, IEquatable, INumber {
     /// 取模。
     public static sbyte op_Modulo(sbyte a, sbyte b)   { return (sbyte)(a % b); }
 
+    /// 将只读字符视图解析为 SByte，解析失败时抛出异常。
     public static sbyte ParseSpan(ReadOnlySpan<char> s) {
         long v = 0L;
         SequenceSlice.ParseSigned(s, SByte.MinValue, SByte.MaxValue, true, ref v);
         return (sbyte)v;
     }
 
+    /// 尝试将只读字符视图解析为 SByte，成功时写入 value 并返回 true，失败时返回 false。
     public static bool TryParseSpan(ReadOnlySpan<char> s, ref sbyte value) {
         long v = 0L;
         bool ok = SequenceSlice.ParseSigned(s, SByte.MinValue, SByte.MaxValue, false, ref v);

@@ -23,6 +23,7 @@ public struct Span<T> {
         this._length = length;
     }
 
+    /// 视图长度为零时返回 true。
     public bool IsEmpty { get { return this._length == 0; } }
 
     /// 视图内的元素数。
@@ -47,6 +48,7 @@ public struct Span<T> {
         return new Span<T>(this._array, this._start + start, length);
     }
 
+    /// 从当前视图的相对索引 `start` 到末尾创建可写子视图，允许在末尾取得空视图。
     public Span<T> Slice(int start) {
         if (start < 0 || start > this._length) throw new ArgumentOutOfRangeException("slice");
         return this.Slice(start, this._length - start);
@@ -72,6 +74,7 @@ public struct ReadOnlySpan<T> {
     private int _length;
     private string? _text;
 
+    /// 返回共享当前数组区间的只读视图，源数组的修改仍然可见。
     public ReadOnlySpan<T> AsReadOnly() { return this; }
 
     internal string? MaterializeText() {
@@ -105,6 +108,7 @@ public struct ReadOnlySpan<T> {
         this._length = length;
     }
 
+    /// 视图长度为零时返回 true。
     public bool IsEmpty { get { return this._length == 0; } }
 
     /// 视图内的元素数。
@@ -129,6 +133,7 @@ public struct ReadOnlySpan<T> {
         return new ReadOnlySpan<T>(this._array, this._start + start, length);
     }
 
+    /// 从当前视图的相对索引 `start` 到末尾创建只读子视图，允许在末尾取得空视图。
     public ReadOnlySpan<T> Slice(int start) {
         if (start < 0 || start > this._length) throw new ArgumentOutOfRangeException("slice");
         return this.Slice(start, this._length - start);

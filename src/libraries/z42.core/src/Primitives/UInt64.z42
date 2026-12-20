@@ -75,12 +75,14 @@ public struct UInt64 : IComparable, IEquatable, INumber {
         return true;
     }
 
+    /// 将只读字符视图解析为 UInt64，解析失败时抛出异常。
     public static ulong ParseSpan(ReadOnlySpan<char> s) {
         ulong v = 0;
         UInt64._parseDigits(s, true, ref v);
         return v;
     }
 
+    /// 尝试将只读字符视图解析为 UInt64，成功时写入 value 并返回 true，失败时返回 false。
     public static bool TryParseSpan(ReadOnlySpan<char> s, ref ulong value) {
         return UInt64._parseDigits(s, false, ref value);
     }

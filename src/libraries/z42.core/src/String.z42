@@ -49,18 +49,22 @@ public sealed partial class String : IComparable, IEquatable {
     /// 共享原始字符串的只读视图，窗口按 Unicode 标量计数。
     public ReadOnlySpan<char> AsSpan() { return new ReadOnlySpan<char>(this, 0, this.Length); }
 
+    /// 从索引 `start` 开始直到末尾，返回共享原字符串的只读视图。
     public ReadOnlySpan<char> AsSpan(int start) {
         if (start < 0 || start > this.Length) throw new ArgumentOutOfRangeException("start");
         return new ReadOnlySpan<char>(this, start, this.Length - start);
     }
 
+    /// 从索引 `start` 开始取 `length` 个 Unicode 标量，返回共享原字符串的只读视图。
     public ReadOnlySpan<char> AsSpan(int start, int length) {
         return new ReadOnlySpan<char>(this, start, length);
     }
 
     /// 与数组使用同一只读入口，字符串的两种写法都共享原始字符。
     public ReadOnlySpan<char> AsReadOnlySpan() { return this.AsSpan(); }
+    /// 从索引 `start` 开始直到末尾，返回共享原字符串的只读视图。
     public ReadOnlySpan<char> AsReadOnlySpan(int start) { return this.AsSpan(start); }
+    /// 从索引 `start` 开始取 `length` 个 Unicode 标量，返回共享原字符串的只读视图。
     public ReadOnlySpan<char> AsReadOnlySpan(int start, int length) { return this.AsSpan(start, length); }
 
     /// 索引器：等价于 `CharAt(index)`。`foreach (char c in s)` 也经此迭代。

@@ -2,7 +2,9 @@ namespace Std;
 using Std.Buffers;
 
 // 字符视图的成员语法绑定到这些重载，其他 T 不暴露文本操作。
+/// 提供字符切片的范围计算、裁剪、比较和查找操作。
 public static partial class SequenceSlice {
+    /// 逐字符比较指定字符串区间与 value，支持倒数端点和包含右端点的范围，不创建子串。
     public static bool MatchesSlice(string s, int from, bool fromEnd, int to, bool toEnd, bool inclusive, string value) {
         int start = SequenceSlice._offset(s.Length, from, fromEnd);
         int n = SequenceSlice._count(s.Length, start, to, toEnd, inclusive);
@@ -11,40 +13,47 @@ public static partial class SequenceSlice {
         return true;
     }
 
+    /// 将正向或倒数索引转换为元素偏移，超出范围或指向末尾之后的位置时抛出 IndexOutOfRangeException。
     public static int ElementOffset(int length, int index, bool reverse) {
         int offset = SequenceSlice._offset(length, index, reverse);
         if (offset == length) throw new IndexOutOfRangeException("end is not an element");
         return offset;
     }
 
+    /// 跳过开头的空白字符，返回共享原数据的可写子视图。
     public static Span<char> TrimStart(Span<char> s) {
         int i = 0;
         while (i < s.Length && s[i].IsWhiteSpace()) { i++; }
         return s.Slice(i);
     }
 
+    /// 跳过末尾的空白字符，返回共享原数据的可写子视图。
     public static Span<char> TrimEnd(Span<char> s) {
         int n = s.Length;
         while (n > 0 && s[n - 1].IsWhiteSpace()) { n--; }
         return s.Slice(0, n);
     }
 
+    /// 跳过两端的空白字符，返回共享原数据的可写子视图。
     public static Span<char> Trim(Span<char> s) {
         return SequenceSlice.TrimEnd(SequenceSlice.TrimStart(s));
     }
 
+    /// 跳过开头的空白字符，返回共享原数据的只读子视图。
     public static ReadOnlySpan<char> TrimStart(ReadOnlySpan<char> s) {
         int i = 0;
         while (i < s.Length && s[i].IsWhiteSpace()) { i++; }
         return s.Slice(i);
     }
 
+    /// 跳过末尾的空白字符，返回共享原数据的只读子视图。
     public static ReadOnlySpan<char> TrimEnd(ReadOnlySpan<char> s) {
         int n = s.Length;
         while (n > 0 && s[n - 1].IsWhiteSpace()) { n--; }
         return s.Slice(0, n);
     }
 
+    /// 跳过两端的空白字符，返回共享原数据的只读子视图。
     public static ReadOnlySpan<char> Trim(ReadOnlySpan<char> s) {
         return SequenceSlice.TrimEnd(SequenceSlice.TrimStart(s));
     }
@@ -57,14 +66,17 @@ public static partial class SequenceSlice {
         return true;
     }
 
+    /// 逐字符比较字符串与只读视图的内容，区分大小写。
     public static bool TextEquals(ReadOnlySpan<char> s, string value) {
         return s.Length == value.Length && SequenceSlice._match(s, 0, value);
     }
 
+    /// 逐字符比较字符串与只读视图的内容，区分大小写。
     public static bool TextEquals(string value, ReadOnlySpan<char> s) {
         return SequenceSlice.TextEquals(s, value);
     }
 
+    /// 逐字符比较两个只读视图的内容，区分大小写。
     public static bool TextEquals(ReadOnlySpan<char> s, ReadOnlySpan<char> other) {
         if (s.Length != other.Length) return false;
         for (int i = 0; i < s.Length; i++) {
@@ -73,14 +85,17 @@ public static partial class SequenceSlice {
         return true;
     }
 
+    /// 判断视图是否以指定字符串开头，区分大小写。
     public static bool StartsWith(ReadOnlySpan<char> s, string value) {
         return SequenceSlice._match(s, 0, value);
     }
 
+    /// 判断视图是否以指定字符串结尾，区分大小写。
     public static bool EndsWith(ReadOnlySpan<char> s, string value) {
         return SequenceSlice._match(s, s.Length - value.Length, value);
     }
 
+    /// 返回指定字符串在当前视图中首次出现的相对索引，未找到时返回 -1。
     public static int IndexOf(ReadOnlySpan<char> s, string value) {
         for (int i = 0; i <= s.Length - value.Length; i++) {
             if (SequenceSlice._match(s, i, value)) return i;
@@ -88,16 +103,19 @@ public static partial class SequenceSlice {
         return -1;
     }
 
+    /// 返回指定字符在当前视图中首次出现的相对索引，未找到时返回 -1。
     public static int IndexOf(ReadOnlySpan<char> s, char value) {
         for (int i = 0; i < s.Length; i++) { if (s[i] == value) return i; }
         return -1;
     }
 
+    /// 返回指定字符在当前视图中最后一次出现的相对索引，未找到时返回 -1。
     public static int LastIndexOf(ReadOnlySpan<char> s, char value) {
         for (int i = s.Length - 1; i >= 0; i--) { if (s[i] == value) return i; }
         return -1;
     }
 
+    /// 返回指定字符串在当前视图中最后一次出现的相对索引，未找到时返回 -1。
     public static int LastIndexOf(ReadOnlySpan<char> s, string value) {
         for (int i = s.Length - value.Length; i >= 0; i--) {
             if (SequenceSlice._match(s, i, value)) return i;
@@ -105,8 +123,11 @@ public static partial class SequenceSlice {
         return -1;
     }
 
+    /// 判断视图中是否包含指定字符串，区分大小写。
     public static bool Contains(ReadOnlySpan<char> s, string value) { return SequenceSlice.IndexOf(s, value) >= 0; }
+    /// 判断视图中是否包含指定字符，区分大小写。
     public static bool Contains(ReadOnlySpan<char> s, char value) { return SequenceSlice.IndexOf(s, value) >= 0; }
+    /// 将视图覆盖的字符转换为字符串，后续修改源数组不影响结果。
     public static string ToString(ReadOnlySpan<char> s) {
         string? text = s.MaterializeText();
         if (text != null) return text;
