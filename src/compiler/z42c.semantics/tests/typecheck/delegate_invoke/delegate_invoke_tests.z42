@@ -115,6 +115,13 @@ void test_call_instance_delegate_field() {
 }
 
 [Test]
+void test_generic_delegate_field_checked_before_unresolved_call_fallback() {
+    string cls = "class Box<T> { public (int) -> int F; } ";
+    Assert.Equal(0, SemanticDump.ErrorCount(cls + "int read(Box<int> b) { return b.F(1); }"));
+    Assert.Equal("E1006", SemanticDump.FirstErrorCode(cls + "int read(Box<int> b) { return b.F(1, 2); }"));
+}
+
+[Test]
 void test_call_static_delegate_field() {
     string src = "class H { public static (int) -> int S; } class C { int M() { return H.S(1); } }";
     Assert.Equal(0, SemanticDump.ErrorCount(src));

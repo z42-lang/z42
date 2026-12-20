@@ -92,16 +92,7 @@ public sealed partial class MemberResolver {
         return this._bindInstanceMember(m, target, tt, env, writing);
     }
 
-    // `call` 把**已解析出的 MethodSymbol** 接进 `_applyMethodTypeArgs`
-    // （complete-where-constraints PR-1）。此前实例路径的类型实参是由 `_bindCall` 的兜底以
-    // `ms = null` 附加的 —— 那让 `_applyMethodTypeArgs` 里 `ms != null && ms.HasDecl` 恒不成立，
-    // **arity 校验 E0446 与方法级 where 约束在 `this.m<T>()` 上双双静默**（实测：连 `this.g<K,K>()`
-    // 的 arity 都不报）。兜底注释「无本地 Decl」只对 imported / prim 成立；同类实例方法这里明明
-    // 已经解析出 ms，只是没往外透。
-    //
-    // 显式类型实参也进重载决议（fix-explicit-type-arg-overload）：只留同 arity 的泛型重载、代换后判适用，
-    // 见 `OverloadBinder._resolveOverloadCands`。
-    [Suppress("style.fnLinesHard", "117 body lines；拆分见 code-organization.md")]
+    // 保留调用语法，供重载决议和选中方法的泛型实参、where 约束检查共用。
     internal BoundExpr _bindInstanceMemberCall(MemberExpr mem, BoundExpr recv, Z42Type rt, BoundExpr[] args, int argCount, Expr[] rawArgs, TypeEnv env, Span sp, CallExpr call) {
         if (MustDisposeCheck.IsMustDispose(env.Symbols, rt) && !(recv is BoundIdent)) {
             this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
@@ -124,180 +115,17 @@ public sealed partial class MemberResolver {
         if (mem.Name == "Expect" && !MemberResolver._hasUserExpect(rt, env) && !TypeChecker._isNonNullableValueType(rt)) {
             return this._bindExpectIntrinsic(mem, recv, rt, args, argCount, rawArgs, sp);
         }
-        // unify-value-types Phase 1：翻转后基元/string/object 为 Z42ClassType——**排除内建**，让其
-        // 继续走下方 prim-wrapper 派发路径（declClass 用 keyword 名、键用 _overloadKey），与翻转前
-        // Z42PrimType 收者逐字节同义。用户 class/struct（非内建）仍走此类分支。
-        if ((rt is Z42ClassType) && !rt.IsBuiltinType()) {
-            Z42ClassType ct = rt as Z42ClassType;
-            // 阶段 3：受者可能是**空方法 stub**——`ImportedSymbolLoader._resolve` 对未在 per-import
-            // `r.Classes` 加载的类名（如无 `using Z42.IR` 时经字段类型间接可知的 StrMap）落兜底产
-            // `Z42ClassType.Builtin(name)`（无成员）。翻转前该兜底是 Z42PrimType，MemberResolver 走 prim
-            // 路径按名重解析/loose 绑定；翻转成 ClassType 后须复刻同款以维 byte-identical：
-            //   ① ct 无方法而主符号表有同名真类 → 重解析成真类（prim 路径 HasClass 分支）；
-            //   ② ct 无方法且主符号表无（懒加载未载真类）→ 下方 ms==null 时 **loose 绑定 Unknown**，
-            //      不报 "no method"（prim 路径 fallthrough，运行期经 DepIndex 解析）。
-            bool _stub = ct.Methods.Count() == 0;
-            if (_stub) { Z42ClassType fct = env.Symbols.GetClass(ct.Name()); if (fct != null) { ct = fct; _stub = false; } }
-            MethodSymbol ms = this._tc._overload._resolveOverload(env.Symbols, ct, mem.Name, args, argCount, MethodTypeArgSubst.ExplicitTypeArgs(call, env), sp, rawArgs, env);
-            if (ms != null) {
-                ms = MethodTypeArgSubst.ForDirectCall(ms, call, args, argCount, env);
-                this._tc._access.CheckAccess(ms.Visibility, ms.ContainingTypeName, env, env.Symbols, "method", mem.Name, sp);   // enforce-access-control
-                this._tc._access.CheckDeprecatedM(ms, mem.Name, sp);   // add-deprecated-directive
-                BoundExpr[] fa = this._tc._overload._withDefaults(ms, args, rawArgs, argCount, env, sp, false);
-                BoundCall ibc = BoundCall.Marked(new BoundCall("instance", true, recv, ct.Name(), ms.CallKey(), fa, fa.Length, ms.Signature.Ret, sp), ms.Signature);
-                return this._applyMethodTypeArgs(ibc, call, ms, env);   // 带真 ms → arity + where 约束真校验
-            }
-            if (_stub) {   // 懒加载 stub 受者、主符号表无真类 → loose 绑定（镜像翻转前 prim 路径 fallthrough，无 "no method"）
-                args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
-                return new BoundCall("instance", true, recv, ct.Name(), mem.Name, args, argCount, new Z42UnknownType(), sp);
-            }
-            BoundExpr dmc = this.TryBindDelegateMemberCall(mem, ct, false, args, argCount, rawArgs, env, sp); if (dmc != null) { return dmc; }   // 委托字段 / 属性
-            // ⑦ span 地基：下划线收窄到**成员名本身**（mem.NameSpan）——「没有这个方法」指的是那个名字，不是整个调用。
-            if (!this._tc._overload.LastReported) {
-                this._tc._diags.Error(DiagnosticCodes.UndefinedSymbol,
-                    "no method `" + mem.Name + "` on `" + ct.Name() + "`", mem.NameSpan);
-            }
-            args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);   // add-target-typed-new：错误路径清 null 占位
-            return new BoundCall("instance", true, recv, ct.Name(), mem.Name, args, argCount, new Z42ErrorType(), sp);
+        // 内建类经基元包装类型派发，普通类与泛型实例共用方法选择和调用点检查。
+        if (((rt is Z42ClassType) && !rt.IsBuiltinType()) || rt is Z42InstantiatedType) {
+            return this._bindClassInstanceCall(mem, recv, rt, args, argCount, rawArgs, env, sp, call);
         }
-        if (rt is Z42InterfaceType) {                                // 接口收者（port-z42c-interface）
-            Z42InterfaceType it = rt as Z42InterfaceType;
-            IfaceMethodHit ihit = InterfaceClosure.Find(env.Symbols, it, mem.Name);   // 父接口闭包，见其抬头
-            MethodSymbol ims = null;
-            // 代换基准 = 成员**归属的**接口（继承来的成员归属父接口，其实参已由闭包逐层代下来）。
-            // 用接收者 `it` 当基准的话，`interface ILeaf : IMid<int>` 上调 `Get()` 拿 ILeaf 的实参
-            // 去换 IMid 的 `T` —— 换不上，`T` 原样裸奔（返回位误报、形参位漏报）。
-            Z42InterfaceType iown = it;
-            if (ihit != null) { ims = ihit.Sym; iown = ihit.Owner; }
-            if (ims != null) {
-                // bind-self-param-and-constraint-members Part B：**形参位**的 `Self` 经接口静态类型
-                // 调用一律禁止（对标 Rust object-safety）。返回位（#527）能取接口作**上界**是因为它
-                // 协变——任何实现方都实现了该接口；形参位是**逆变**，接口只保证实参「也实现了该接口」，
-                // 而实现方的签名要的是「它自己」⇒ 放行即运行期类型混淆。
-                //
-                // 实测（本 change 阶段 0）：`IEq a = new P(1); IEq b = new Q("hello"); a.Same(b)`
-                // 编译期零诊断，运行期派发到 `P.Same(P)`、`other.V` 从 Q 上读出 **null**，静默返回 false。
-                // ⚠️ 上界替换（把 `Self` 换成 `IEq`）**拦不住它**——P 和 Q 都是 IEq。故只能禁止。
-                //
-                // 替代写法就在隔壁：`bool f<T>(T a, T b) where T : IEq` 走型参收者那条，`Self ≡ T`
-                // 精确、且实参经 Part A 真校验。诊断消息直接把这条路给出来。
-                if (MemberResolver._sigHasSelfParam(ims.Signature)) {
-                    this._tc._diags.Error(DiagnosticCodes.SelfParamThroughInterface,
-                        "cannot call `" + mem.Name + "` through interface type `" + it.Name()
-                        + "`: a `Self` parameter has no safe bound here — use a type parameter instead, e.g. `where T : "
-                        + it.Name() + "`", sp);
-                }
-                var iRecv = iown as Z42InstantiatedInterfaceType;
-                Z42Type[] explicitArgs = MethodTypeArgSubst.ExplicitTypeArgs(call, env);
-                var declaration = ims.Signature;
-                ims = MethodTypeArgSubst.Substitute(ims, explicitArgs);
-                Z42FuncType checkSig = ims.Signature;
-                if (iRecv != null) {
-                    checkSig = TypeSubst.ApplySig(declaration,
-                        new IfaceCallArgsMap(iRecv, ims.TypeParamNames, explicitArgs));
-                }
-                // The dependency names the definition, but the layout belongs to the closed slot.
-                this._tc._overload.CheckUnionSignature(ims, env.Symbols, sp, checkSig);
-                args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, checkSig, env);
-                RefArgCheck.CheckResolvedGenericSlots(this._tc, args, argCount, ims.MethodErasedSig, checkSig);
-                // The declaration determines boxing and the interface slot.
-                args = this._tc.BoxArgs(args, argCount, ims, env.Symbols);
-                Z42Type ifRet = MemberResolver._substSelf(checkSig.Ret, it);
-                BoundCall ifc = BoundCall.Marked(new BoundCall("instance", true, recv, it.Name(), mem.Name, args, argCount,
-                                     ifRet, sp), ims.Signature);
-                // fix-interface-overload-dispatch：按**归属接口**（继承来的成员归父接口，实参已逐层代下）发接口槽键。
-                if (!ims.IsStatic) { ifc.BindIfaceSlot(iown != null ? iown : it, ims.Name); }
-                return this._applyMethodTypeArgs(ifc, call, ims, env, iown != null ? iown : it);
-            }
-            this._tc._diags.Error(DiagnosticCodes.UndefinedSymbol,
-                "no method `" + mem.Name + "` on interface `" + it.Name() + "`", mem.NameSpan);   // ⑦ 同上
-            args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
-            return new BoundCall("instance", true, recv, it.Name(), mem.Name, args, argCount, new Z42ErrorType(), sp);
+        if (rt is Z42InterfaceType) {
+            return this._bindInterfaceCall(mem, recv, rt as Z42InterfaceType, args, argCount, rawArgs, env, sp, call);
         }
         if ((rt is Z42ErrorType) || (rt is Z42UnknownType)) {
             if (rt is Z42UnknownType) { this.ReportUnknownReceiver(mem.Name, mem.NameSpan); }
             args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
             return new BoundCall("instance", true, recv, "<?>", mem.Name, args, argCount, new Z42ErrorType(), sp);
-        }
-        // GS6: 泛型实例化类型（List<string>.ToArray() / LinkedList<T>.Next() 等）→ 查 Def 类方法，
-        // 返回类型里的**类泛型形参**按 receiver 的 TypeArgs 替换（T→string；T[]→string[]；嵌套递归）。
-        // 形参名不在 Def.GenericParamNames 中（方法级泛型形参）→ 松绑 Unknown（沿用旧行为）。
-        if (rt is Z42InstantiatedType) {
-            Z42InstantiatedType instRecv = rt as Z42InstantiatedType;
-            Z42ClassType itDef2 = instRecv.Def;
-            bool compound = ProtocolNames.IsCompoundAssignName(mem.Name);
-            MethodSymbol itms = compound
-                ? this._tc._overload.ResolveCompoundOverload(instRecv, mem.Name, args, argCount, rawArgs, env, sp)
-                : this._tc._overload._resolveOverload(env.Symbols, itDef2, mem.Name, args, argCount,
-                    MethodTypeArgSubst.ExplicitTypeArgs(call, env), sp, rawArgs, env, instRecv);
-            if (itms != null) {
-                itms = MethodTypeArgSubst.ForDirectCall(itms, call, args, argCount, env);
-                Z42Type itRet = MemberResolver._substGeneric(itms.Signature.Ret, instRecv);
-                // Type deferred operator operands from the concrete receiver. Argument adaptation
-                // below still uses the declared signature for conversions and the erased ABI.
-                if (compound && argCount == 1 && args[0] == null
-                    && !ExprTyper.IsNamedArg(rawArgs[0], env)) {
-                    Z42Type operandType = MemberResolver._substGeneric(itms.Signature.ParamTypes[0], instRecv);
-                    args[0] = this._tc._expr.BindWithTarget(rawArgs[0], operandType, env);
-                }
-                var adapted = MemberResolver.ProjectUnionHostSignature(itms, instRecv);
-                if (adapted != itms) {
-                    this._tc._access.CheckAccess(itms.Visibility, itms.ContainingTypeName, env, env.Symbols,
-                        "method", mem.Name, sp, itDef2);
-                }
-                BoundExpr[] fa = this._tc._overload._withDefaults(adapted, args, rawArgs, argCount, env, sp, false);
-                // add-generic-type-arg-inference 阶段 A：形参位也按 receiver 的 TypeArgs 代换，再查一遍实参。
-                //
-                // 为什么必须**另起一次检查**而不是把代换后的签名喂给上面的 `_withDefaults`（不变式 I1）：
-                // `_withDefaults` 里有四条对形参类型敏感、且会改发射的通道 —— params 的 normal/expanded
-                // 翻转（`OverloadBinder:178` 的 `IsAssignableTo(T[])` 今天恒 false ⇒ 恒走 expanded 合成
-                // BoundArrayLit）、值 struct 装箱（`TypeChecker:136` 的 `target is Z42GenericParamType`
-                // 今天恒装箱）、ConvertInstr / op_Implicit 的插入、以及 lambda 按 expected 重绑。
-                // 代换一旦回灌，这四条**每一条都是确定性的自举字节漂移**，前两条在 stdlib 容器里遍地触发。
-                // 故代换结果只作为诊断入参存在：`_withDefaults` 拿到的仍是原始 itms.Signature。
-                //
-                // ⚠️ 走 `CheckSubstitutedArgs` 而非 `CheckArgTypes`：**只补查原签名含型参的那些位**。
-                // 形参是具体类型的位（`void PutAt(T v, int i)` 的 `int`）在 `_withDefaults` 内部那次
-                // 已经查过并报过，整条签名重查会同 span 同消息报两条 —— 实测过（本阶段初版就是这样）。
-                //
-                // **方法级**型参（`U` 这种不在 Def.GenericParamNames 里的）在 `_substGeneric` 下退化成
-                // Z42UnknownType（见其 :365）⇒ 落 Conversion 分支 A 的 Absorb ⇒ 放行。所以「类级 + 方法级
-                // 混合泛型」在本阶段不产生假红，要等阶段 C 求出方法级绑定后才真检查。
-                this._tc._overload.CheckSubstitutedArgs(fa, rawArgs, argCount, itms.Signature,
-                    MemberResolver._substGenericSig(itms.Signature, instRecv), env, adapted != itms);
-                // check-bare-type-param-member-access C：被调方法的 where 若**细化**了 owner 类的
-                // 类级型参（`class List<T> { void Sort() where T : IComparable }`），用**收者的**
-                // 类型实参验它 —— 此前无人校验（声明期早退 + 调用点静默跳过，两边互相推诿）。
-                // ⚠️ 只验被该 where 提到的型参，约束不上升为类级（`List<Opaque>.Add` 必须照常可用）。
-                this._tc._constraints.CheckMethodRefinedClassParams(env.GetSymbols(), itms.Decl,
-                    itDef2.GenericParamNames, itDef2.GenericParamCount, instRecv.TypeArgs, instRecv.ArgCount, sp);
-                // add-struct-generic-boxing (P3a)：方法返回 type-param 且 subst 为 blob 值 struct（如 `List<P>.First()`）
-                // → 返回装箱值 → 包 BoundConvert 拆箱回值 struct（内层 call 类型 Unknown 触发 _emitConvert AsCast 拆箱臂）。
-                Z42Type ubR = this._tc.StructUnboxTarget(itms.Signature.Ret, instRecv);
-                if (ubR != null) {
-                    BoundCall rawM = BoundCall.Marked(new BoundCall("instance", true, recv, itDef2.Name(), itms.CallKey(), fa, fa.Length, new Z42UnknownType(), sp), itms.Signature);
-                    this._applyMethodTypeArgs(rawM, call, itms, env);
-                    // complete-generic-class-identity P4：把代换后的返回类型交给发射端。成员**已特化**时 callee 走 sret（返回值写进 caller 预留的槽），调用侧必须一致，
-                    // 否则 callee 在自己帧里 struct_alloc 再交出句柄 ⇒ use-after-free（本 change 的用例 A）。
-                    rawM.InstRetType = ubR;
-                    return new BoundConvert(rawM, ubR, sp);
-                }
-                BoundCall gbc = BoundCall.Marked(new BoundCall("instance", true, recv, itDef2.Name(), itms.CallKey(), fa, fa.Length, itRet, sp), itms.Signature);
-                return this._applyMethodTypeArgs(gbc, call, itms, env, instRecv);   // 泛型受者上的实例泛型方法同款
-            }
-            BoundExpr dgc = this.TryBindDelegateMemberCall(mem, itDef2, false, args, argCount, rawArgs, env, sp); if (dgc != null) { return dgc; }   // `Box<F>` 上类型为 T 的委托字段
-            args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
-            // 成员表为空的 stub（懒加载未载真类）候选集不完整，判「不存在」会误报 ⇒ 仍松绑定，同非泛型类收者。
-            // 否则与非泛型类收者同报 E0401：此前这里一律松绑定成 Unknown，`dict.Add(k, v)`（Dictionary 只有
-            // `Set`）编译零诊断、运行期才报「function not found」。
-            if (itDef2.Methods.Count() == 0) {
-                return new BoundCall("instance", true, recv, itDef2.Name(), mem.Name, args, argCount, new Z42UnknownType(), sp);
-            }
-            if (!this._tc._overload.LastReported) {
-                this._tc._diags.Error(DiagnosticCodes.UndefinedSymbol,
-                    "no method `" + mem.Name + "` on `" + rt.Name() + "`", mem.NameSpan);
-            }
-            return new BoundCall("instance", true, recv, itDef2.Name(), mem.Name, args, argCount, new Z42ErrorType(), sp);
         }
         // Z42GenericParamType：T.GetHashCode() 等继承自 Object 的方法 → 查 Object 类取真实返回类型。
         if (rt is Z42GenericParamType) {
@@ -369,6 +197,124 @@ public sealed partial class MemberResolver {
         // prim 收者（`string` / 数值 / `char`… → stdlib 包装类）的实例调用派发 + 松绑定兜底：
         // 整块在 MemberResolver.Static.z42（partial 拆分只为守 code-organization 行数上限）。
         return this.BindPrimInstanceCall(mem, recv, rt, args, argCount, rawArgs, env, sp, call);
+    }
+
+    private BoundExpr _bindClassInstanceCall(MemberExpr mem, BoundExpr recv, Z42Type rt, BoundExpr[] args,
+                                             int argCount, Expr[] rawArgs, TypeEnv env, Span sp, CallExpr call) {
+        var inst = rt as Z42InstantiatedType;
+        Z42ClassType ct = inst != null ? inst.Def : rt as Z42ClassType;
+        // 懒加载产生的空方法表可能只是占位。普通类先尝试从符号表取回完整声明。
+        bool stub = inst == null && ct.Methods.Count() == 0;
+        if (stub) {
+            var resolved = env.Symbols.GetClass(ct.Name());
+            if (resolved != null) { ct = resolved; stub = false; }
+        }
+        bool compound = inst != null && ProtocolNames.IsCompoundAssignName(mem.Name);
+        MethodSymbol ms = compound
+            ? this._tc._overload.ResolveCompoundOverload(inst, mem.Name, args, argCount, rawArgs, env, sp)
+            : this._tc._overload._resolveOverload(env.Symbols, ct, mem.Name, args, argCount,
+                MethodTypeArgSubst.ExplicitTypeArgs(call, env), sp, rawArgs, env, inst);
+        if (ms == null) {
+            if (!stub) {
+                var delegated = this.TryBindDelegateMemberCall(mem, ct, false, args, argCount, rawArgs, env, sp);
+                if (delegated != null) { return delegated; }
+            }
+            // 泛型类即使没有方法，仍可能有可调用的委托字段。候选表不完整时保留运行期派发。
+            bool loose = stub || (inst != null && ct.Methods.Count() == 0);
+            if (!loose && !this._tc._overload.LastReported) {
+                this._tc._diags.Error(DiagnosticCodes.UndefinedSymbol,
+                    "no method `" + mem.Name + "` on `" + rt.Name() + "`", mem.NameSpan);
+            }
+            args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
+            Z42Type missing = loose ? new Z42UnknownType() : new Z42ErrorType();
+            return new BoundCall("instance", true, recv, ct.Name(), mem.Name, args, argCount, missing, sp);
+        }
+
+        ms = MethodTypeArgSubst.ForDirectCall(ms, call, args, argCount, env);
+        var adapted = MemberResolver.ProjectUnionHostSignature(ms, inst);
+        // 访问权限和弃用标记属于选中的声明。仅投影后的 union 签名需要显式传入宿主。
+        this._tc._access.CheckAccess(ms.Visibility, ms.ContainingTypeName, env, env.Symbols,
+            "method", mem.Name, sp, adapted != ms ? ct : null);
+        this._tc._access.CheckDeprecatedM(ms, mem.Name, sp);
+        if (compound && argCount == 1 && args[0] == null && !ExprTyper.IsNamedArg(rawArgs[0], env)) {
+            Z42Type operand = MemberResolver._substGeneric(ms.Signature.ParamTypes[0], inst);
+            args[0] = this._tc._expr.BindWithTarget(rawArgs[0], operand, env);
+        }
+        // 除 union 投影外，默认值、params、装箱和隐式转换依赖擦除签名。
+        // 类实参代换只补查含型参的位置，避免重复诊断或改变调用约定。
+        BoundExpr[] fa = this._tc._overload._withDefaults(adapted, args, rawArgs, argCount, env, sp, false);
+        Z42Type ret = ms.Signature.Ret;
+        Z42Type unbox = null;
+        if (inst != null) {
+            this._tc._overload.CheckSubstitutedArgs(fa, rawArgs, argCount, ms.Signature,
+                MemberResolver._substGenericSig(ms.Signature, inst), env, adapted != ms);
+            this._tc._constraints.CheckMethodRefinedClassParams(env.GetSymbols(), ms.Decl,
+                ct.GenericParamNames, ct.GenericParamCount, inst.TypeArgs, inst.ArgCount, sp);
+            unbox = this._tc.StructUnboxTarget(ret, inst);
+            ret = unbox != null ? new Z42UnknownType() : MemberResolver._substGeneric(ret, inst);
+        }
+        var bound = BoundCall.Marked(new BoundCall("instance", true, recv, ct.Name(), ms.CallKey(),
+            fa, fa.Length, ret, sp), ms.Signature);
+        if (unbox == null) { return this._applyMethodTypeArgs(bound, call, ms, env, inst); }
+        // 擦除调用需拆箱，特化调用由发射端按 InstRetType 在调用方预留结构体返回槽。
+        this._applyMethodTypeArgs(bound, call, ms, env);
+        bound.InstRetType = unbox;
+        return new BoundConvert(bound, unbox, sp);
+    }
+
+    private BoundExpr _bindInterfaceCall(MemberExpr mem, BoundExpr recv, Z42InterfaceType it, BoundExpr[] args,
+                                        int argCount, Expr[] rawArgs, TypeEnv env, Span sp, CallExpr call) {
+        IfaceMethodHit ihit = InterfaceClosure.Find(env.Symbols, it, mem.Name);   // 父接口闭包，见其抬头
+        MethodSymbol ims = null;
+        // 代换基准 = 成员**归属的**接口（继承来的成员归属父接口，其实参已由闭包逐层代下来）。
+        // 用接收者 `it` 当基准的话，`interface ILeaf : IMid<int>` 上调 `Get()` 拿 ILeaf 的实参
+        // 去换 IMid 的 `T` —— 换不上，`T` 原样裸奔（返回位误报、形参位漏报）。
+        Z42InterfaceType iown = it;
+        if (ihit != null) { ims = ihit.Sym; iown = ihit.Owner; }
+        if (ims != null) {
+            // bind-self-param-and-constraint-members Part B：**形参位**的 `Self` 经接口静态类型
+            // 调用一律禁止（对标 Rust object-safety）。返回位（#527）能取接口作**上界**是因为它
+            // 协变——任何实现方都实现了该接口；形参位是**逆变**，接口只保证实参「也实现了该接口」，
+            // 而实现方的签名要的是「它自己」⇒ 放行即运行期类型混淆。
+            //
+            // 实测（本 change 阶段 0）：`IEq a = new P(1); IEq b = new Q("hello"); a.Same(b)`
+            // 编译期零诊断，运行期派发到 `P.Same(P)`、`other.V` 从 Q 上读出 **null**，静默返回 false。
+            // ⚠️ 上界替换（把 `Self` 换成 `IEq`）**拦不住它**——P 和 Q 都是 IEq。故只能禁止。
+            //
+            // 替代写法就在隔壁：`bool f<T>(T a, T b) where T : IEq` 走型参收者那条，`Self ≡ T`
+            // 精确、且实参经 Part A 真校验。诊断消息直接把这条路给出来。
+            if (MemberResolver._sigHasSelfParam(ims.Signature)) {
+                this._tc._diags.Error(DiagnosticCodes.SelfParamThroughInterface,
+                    "cannot call `" + mem.Name + "` through interface type `" + it.Name()
+                    + "`: a `Self` parameter has no safe bound here — use a type parameter instead, e.g. `where T : "
+                    + it.Name() + "`", sp);
+            }
+            var iRecv = iown as Z42InstantiatedInterfaceType;
+            Z42Type[] explicitArgs = MethodTypeArgSubst.ExplicitTypeArgs(call, env);
+            var declaration = ims.Signature;
+            ims = MethodTypeArgSubst.Substitute(ims, explicitArgs);
+            Z42FuncType checkSig = ims.Signature;
+            if (iRecv != null) {
+                checkSig = TypeSubst.ApplySig(declaration,
+                    new IfaceCallArgsMap(iRecv, ims.TypeParamNames, explicitArgs));
+            }
+            // The dependency names the definition, but the layout belongs to the closed slot.
+            this._tc._overload.CheckUnionSignature(ims, env.Symbols, sp, checkSig);
+            args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, checkSig, env);
+            RefArgCheck.CheckResolvedGenericSlots(this._tc, args, argCount, ims.MethodErasedSig, checkSig);
+            // The declaration determines boxing and the interface slot.
+            args = this._tc.BoxArgs(args, argCount, ims, env.Symbols);
+            Z42Type ifRet = MemberResolver._substSelf(checkSig.Ret, it);
+            BoundCall ifc = BoundCall.Marked(new BoundCall("instance", true, recv, it.Name(), mem.Name, args, argCount,
+                                 ifRet, sp), ims.Signature);
+            // fix-interface-overload-dispatch：按**归属接口**（继承来的成员归父接口，实参已逐层代下）发接口槽键。
+            if (!ims.IsStatic) { ifc.BindIfaceSlot(iown != null ? iown : it, ims.Name); }
+            return this._applyMethodTypeArgs(ifc, call, ims, env, iown != null ? iown : it);
+        }
+        this._tc._diags.Error(DiagnosticCodes.UndefinedSymbol,
+            "no method `" + mem.Name + "` on interface `" + it.Name() + "`", mem.NameSpan);   // ⑦ 同上
+        args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
+        return new BoundCall("instance", true, recv, it.Name(), mem.Name, args, argCount, new Z42ErrorType(), sp);
     }
 
     [Suppress("style.fnLinesHard", "72 body lines；拆分见 code-organization.md")]
@@ -690,6 +636,7 @@ public sealed partial class MemberResolver {
     // （看得见、改得动），而不是悄悄改掉一个已有调用的行为。
     private static bool _hasUserExpect(Z42Type rt, TypeEnv env) {
         if (rt == null) { return false; }
+        if (rt is Z42InstantiatedType) { rt = (rt as Z42InstantiatedType).Def; }
         if (rt is Z42ClassType) {
             Z42ClassType ct = rt as Z42ClassType;
             while (ct != null) {
