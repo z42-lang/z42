@@ -383,7 +383,7 @@ public sealed class FunctionEmitter {
     // lambda lift 发射（port-z42c-closures；镜像 C# EmitLifted/EmitLiftedLambdaWithEnv）。
     // hasEnv：env=reg0、参数 reg1..；否则参数 reg0..。体内 BoundCapturedIdent → array_get env[idx]。
     [Suppress("style.fnLinesHard", "lambda 的捕获、参数、返回协议和调试表共用同一发射上下文")]
-    public IrFunction EmitLambdaLifted(string name, BoundLambda lam) {
+    public IrFunction EmitLambdaLifted(string name, BoundLambda lam, bool direct) {
         // 子发射器自建 ctx（EmitFunction 才建 _ctx；镜像其入口装配）
         this._ctx = new EmitContext(this._symbols, this._gen);
         this._ctx.Ns = this._gen.Ns;
@@ -393,14 +393,23 @@ public sealed class FunctionEmitter {
         this._ctx.CurFnName = name;
         this._expr = new ExprEmitter(this._ctx, this);
         this._applyMethodTp(new string[0], 0);
-        bool hasEnv = lam.CaptureCount > 0;
+        bool hasEnv = !direct && lam.CaptureCount > 0;
         int paramOffset = 0;
-        if (hasEnv) { paramOffset = 1; }
+        if (hasEnv) { paramOffset = 1; } else if (direct) { paramOffset = lam.CaptureCount; }
         int totalParams = lam.ParamCount + paramOffset;
         string[] paramTypes = new string[totalParams];
         if (hasEnv) {
             this._ctx.RecordReg(0, IrType.Ref);                  // env 槽
             paramTypes[0] = "?";
+        }
+        if (direct) {
+            // 立即调用的标量捕获直接占据前几个参数槽，嵌套闭包仍可按名字捕获快照。
+            for (int i = 0; i < lam.CaptureCount; i++) {
+                int tag = this._ctx.ToIrType(lam.Captures[i].CapType);
+                this._ctx.Locals.Put(lam.Captures[i].Name, new TypedReg(i, tag));
+                this._ctx.RecordReg(i, tag);
+                paramTypes[i] = "?";
+            }
         }
         int p = 0;
         while (p < lam.ParamCount) {
@@ -535,7 +544,7 @@ public sealed class FunctionEmitter {
         BoundLambda synth = new BoundLambda(pn, pt, md.ParamCount, true, null, lfn.Body, lfn.Captures, lfn.CaptureCount, ft, lfn.Span);
         var fe2 = new FunctionEmitter(this._symbols, this._gen);
         fe2.SeedMethodTp(this._ctx.MethodTpNames, this._ctx.MethodTpCount);
-        IrFunction lf = fe2.EmitLambdaLifted(lifted, synth);
+        IrFunction lf = fe2.EmitLambdaLifted(lifted, synth, false);
         this._gen.AddLifted(lf);
         TypedReg[] caps = this._expr._emitCaptures(lfn.Captures, lfn.CaptureCount);
         TypedReg clos = this._ctx.Alloc(IrType.Ref);

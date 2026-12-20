@@ -559,6 +559,13 @@ public sealed class EmitContext {
     // （非 struct 值 `__box_struct` 原样透传）。见 MethodTpNames。
     public TypedReg OwnIfMethodTypeParam(TypedReg v, Z42Type elemType) {
         if (!this.IsMethodTypeParam(elemType)) { return v; }
+        // 仅在本次特化已确定基元关键字时省去所有权转换；擦除体和用户 struct 仍须保留快照。
+        if (this.Gen.SpecTypeArgs != null) {
+            StrBox concrete = this.Gen.SpecTypeArgs.Get(elemType.Name()) as StrBox;
+            if (concrete != null && PrimModel.Code(concrete.Value) >= 0 && PrimModel.IsScalarValue(concrete.Value)) {
+                return v;
+            }
+        }
         TypedReg[] ba = new TypedReg[1]; ba[0] = v;
         TypedReg boxed = this.Alloc(v.Type);
         this.Emit(new BuiltinInstr(boxed, "__box_struct", ba, 1));

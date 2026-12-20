@@ -90,7 +90,18 @@
 {{#include ../../../../examples/basics/collections/slices/run.console:slice}}
 ```
 
-改动 `middle` 后，原数组里的 20 仍然保留。切片复制元素，若元素是对象引用，两个数组仍指向同一对象。
+改动 `middle` 后，原数组里的 20 仍然保留。数组切片复制元素，若元素是对象引用，两个数组仍指向同一对象。
+
+若要修改原数组，先用 `Array.AsSpan(values)` 创建共享视图，再切分它。下面的 `first` 是原数组第一个元素的引用。
+
+```z42
+// examples/basics/collections/slices/view.z42
+{{#include ../../../../examples/basics/collections/slices/view.z42:code}}
+```
+
+```console
+{{#include ../../../../examples/basics/collections/slices/run.console:view}}
+```
 字符串按 Unicode 标量计数，所以这个例子里的 🙂 占一个位置。省略起点会从头取，省略终点会取到末尾。
 
 ## `List<T>`：能增删的序列

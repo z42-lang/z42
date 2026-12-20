@@ -1,0 +1,18 @@
+// tier: full
+namespace Bench.CopyAndCapture;
+using Std.IO;
+struct Packet {
+    public long A; public long B; public long C; public long D;
+    public long E; public long F; public long G; public long H;
+    public Packet(int n) { this.A = n; }
+}
+[MethodImpl(MethodImplOptions.NoInlining)]
+long Consume(Packet p) { p.A++; return p.A; }
+void Main() {
+    long sum = 0L;
+    for (int i = 0; i < 100000; i++) {
+        sum += Consume(new Packet(i));
+        sum += ((int x) => x + i)(2);
+    }
+    Console.WriteLine(sum);
+}

@@ -1,4 +1,5 @@
 namespace Std;
+using Std.Buffers;
 
 /// 递增整数区间。每次遍历取得独立游标，闭区间的上界可以是 int.MaxValue。
 public sealed class IntRange {
@@ -44,7 +45,7 @@ public sealed class IntRangeEnumerator {
     }
 }
 
-/// 下标边界先按源序求值，再按序列长度换算。切片结果不共享数组存储。
+/// 下标边界先按源序求值，再按序列长度换算。数组切片复制元素，视图切片共享存储。
 public static class SequenceSlice {
     private static int _offset(int length, int index, bool reverse) {
         if (index < 0 || index > length) { throw new IndexOutOfRangeException("slice index out of range"); }
@@ -68,6 +69,32 @@ public static class SequenceSlice {
         T[] result = new T[count];
         if (count > 0) { Array.CopyRange(source, start, result, 0, count); }
         return result;
+    }
+
+    /// 在数组视图中切分共享存储的子区间。
+    public static ReadOnlySpan<T> Copy<T>(ReadOnlySpan<T> source, int from, bool fromEnd, int to, bool toEnd, bool inclusive) {
+        int start = SequenceSlice._offset(source.Length, from, fromEnd);
+        int count = SequenceSlice._count(source.Length, start, to, toEnd, inclusive);
+        return source.Slice(start, count);
+    }
+
+    /// 从数组视图尾部定位一个元素。
+    public static T At<T>(ReadOnlySpan<T> source, int distance) {
+        if (distance == 0) { throw new IndexOutOfRangeException("end is not an element"); }
+        return source[SequenceSlice._offset(source.Length, distance, true)];
+    }
+
+    /// 在数组视图中切分共享存储的子区间。
+    public static Span<T> Copy<T>(Span<T> source, int from, bool fromEnd, int to, bool toEnd, bool inclusive) {
+        int start = SequenceSlice._offset(source.Length, from, fromEnd);
+        int count = SequenceSlice._count(source.Length, start, to, toEnd, inclusive);
+        return source.Slice(start, count);
+    }
+
+    /// 从数组视图尾部定位一个元素。
+    public static T At<T>(Span<T> source, int distance) {
+        if (distance == 0) { throw new IndexOutOfRangeException("end is not an element"); }
+        return source[SequenceSlice._offset(source.Length, distance, true)];
     }
 
     /// 按 Unicode 标量截取字符串。两个端点可分别从尾部计数，inclusive 指定是否包含终点。

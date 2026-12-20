@@ -1,0 +1,21 @@
+// tier: full
+// 8192 elements, 4096 traversals. Expected output: 33554432.
+namespace Bench.RangeLoopBound;
+
+using Std.IO;
+using Std.Runtime;
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Sum(int[] values) {
+    int total = 0;
+    foreach (var i in 0..values.Length) total += values[i];
+    return total;
+}
+
+void Main() {
+    var values = new int[8192];
+    for (int i = 0; i < values.Length; i++) values[i] = 1;
+    int result = 0;
+    for (int r = 0; r < 4096; r++) result += Sum(values);
+    Console.WriteLine(result.ToString());
+}

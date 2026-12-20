@@ -500,6 +500,7 @@ public sealed class Parser {
             this._skipToSemicolon();
             return new ExprStmt(new NullLitExpr(st.Span), st.Span);
         }
+        if (k == TokenKind.Ref) { return this._stmtP._parseRefLocal(); }
         Stmt concStmt = this._tryParseConcurrencyStmt(st);
         if (concStmt != null) { return concStmt; }
         // ── 按 `_steps` 逐步试（顺序即数据，见 StmtStep 抬头）───────────────────────

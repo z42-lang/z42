@@ -1,0 +1,26 @@
+namespace Demo;
+struct Pair {
+    public int A;
+    public int B;
+    public Pair(int a, int b) { this.A = a; this.B = b; }
+}
+
+int Mutate(Pair p) { p.A++; return p.A; }
+int Alias(Pair p, ref Pair q) { q.A = 9; return p.A; }
+
+void Main() {
+    int a = 2;
+    int b = 5;
+    Assert.Equal(13, ((int x) => a + b + x)(6));
+    Assert.Equal(42, ((int x) => x * 2)(21));
+    () -> int outer = () => ((int x) => x + a)(3);
+    a = 10;
+    Assert.Equal(5, outer());
+    Assert.Equal(7, Mutate(new Pair(6, 3)));
+    Pair pair = new Pair(1, 2);
+    Assert.Equal(2, Mutate(pair));
+    Assert.Equal(1, Alias(pair, ref pair));
+    Assert.Equal(9, pair.A);
+    (Pair) -> int indirect = (Pair p) => p.A;
+    Assert.Equal(4, indirect(new Pair(4, 5)));
+}

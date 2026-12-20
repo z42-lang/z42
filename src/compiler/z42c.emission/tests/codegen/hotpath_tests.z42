@@ -1,0 +1,53 @@
+namespace HotPathLoweringTests;
+using Z42.Emission;
+using Z42.Optimization;
+using Std.Harness;
+
+[Test]
+void temporary_array_reads_become_scalars() {
+    string src = "int F(int x, int y) { int[] a = [x,y,x+y]; return a[0]+a[2]+a.Length; }";
+    string ir = IrDump.DumpFuncOpt(src, "F", Opt.All);
+    Assert.Contains("ret ", ir);
+    Assert.False(ir.Contains("arr.new.lit"));
+    Assert.False(ir.Contains("array_get"));
+}
+
+[Test]
+void dynamic_index_and_mutation_preserve_storage() {
+    string dynamicRead = "int F(int i) { int[] a=[1,2]; return a[i]; }";
+    Assert.Contains("array_get", IrDump.DumpFuncOpt(dynamicRead, "F", Opt.All));
+    string write = "int F(int i) { int[] a=[1,2]; a[i]=3; return a[0]; }";
+    Assert.Contains("array_set", IrDump.DumpFuncOpt(write, "F", Opt.All));
+}
+
+[Test]
+void immediate_lambda_receives_capture_as_argument() {
+    string src = "int F(int a) { return ((int x) => x + a)(3); }";
+    string ir = IrDump.DumpFuncOpt(src, "F", Opt.None);
+    Assert.Contains("call @F__lambda_", ir);
+}
+
+[Test]
+void only_fresh_struct_arguments_can_reuse_their_slot() {
+    string src = "struct P { public int x; } int Get(P p) { return p.x; }"
+        + " int Fresh() { return Get(new P()); } int Existing(P p) { return Get(p); }";
+    string fresh = IrDump.DumpFuncOpt(src, "Fresh", Opt.None);
+    Assert.Contains("call @Get", fresh);
+    Assert.False(fresh.Contains("struct_copy"));
+    Assert.Contains("struct_copy", IrDump.DumpFuncOpt(src, "Existing", Opt.None));
+}
+
+[Test]
+void long_interpolation_uses_bulk_concat() {
+    string src = "string F(int i) { return $\"a{i}b{i}c{i}d{i}\"; }";
+    Assert.Contains("__str_concat_parts", IrDump.DumpFuncOpt(src, "F", Opt.None));
+}
+
+[Test]
+void inlined_field_only_consumer_reads_original_struct() {
+    string src = "struct P { public int x; public int y; } int Read(P p) { return p.x + p.y; }"
+        + " int F(P p) { return Read(p); }";
+    string ir = IrDump.DumpFuncOpt(src, "F", Opt.All);
+    Assert.Contains("struct_fget_prim", ir);
+    Assert.False(ir.Contains("struct_copy"));
+}

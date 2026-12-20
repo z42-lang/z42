@@ -510,6 +510,7 @@ public sealed class ObjNewExpr : Expr {
     public TypeExpr Type;
     public Expr[]   Args;
     public int      ArgCount;
+    public bool IsRangeLiteral;
     public ObjNewExpr(TypeExpr type, Expr[] args, int argCount, Span span) { this.Span = span;
         this.Type = type; this.Args = args; this.ArgCount = argCount;
     }

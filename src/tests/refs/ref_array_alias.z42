@@ -1,0 +1,43 @@
+namespace Demo;
+struct Point { public int X; public int Y; public void Move() { this.X++; } }
+
+void Increment(ref int x) { x++; }
+
+void Main() {
+    int[] values = [2, 4, 6];
+    var original = values;
+    int index = 0;
+    ref int first = ref values[index++];
+    Assert.Equal(1, index);
+    values = [100];
+    first += 3;
+    Assert.Equal(5, original[0]);
+    original[0] = 7;
+    Assert.Equal(7, first);
+    Increment(ref first);
+    Assert.Equal(8, original[0]);
+    Assert.Equal(100, values[0]);
+
+    foreach (ref var item in original) {
+        if (item == 4) continue;
+        item *= 2;
+    }
+    Assert.Equal(16, first);
+    Assert.Equal(4, original[1]);
+    Assert.Equal(12, original[2]);
+
+    Point[] points = new Point[2];
+    foreach (ref Point p in points) {
+        p.X = 10;
+        p.Y = p.X + 1;
+    }
+    Assert.Equal(10, points[0].X);
+    Assert.Equal(11, points[1].Y);
+    foreach (ref var point in points) { point.Move(); }
+    Assert.Equal(11, points[0].X);
+
+    bool caught = false;
+    try { ref int bad = ref values[4]; }
+    catch (IndexOutOfRangeException e) { caught = true; }
+    Assert.True(caught);
+}

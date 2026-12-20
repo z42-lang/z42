@@ -29,6 +29,26 @@ int len = arr.Length;                // 长度（int）
 闭区间的终点要先加 1 再按右开区间检查。起点和换算后的右开终点相等时得到空切片。
 负数、越界或换算后的右开终点小于起点时抛出 `IndexOutOfRangeException`。
 
+### 共享数组视图
+
+`Array.AsSpan(a)` 返回可写的 `Std.Buffers.Span<T>`，`Array.AsReadOnlySpan(a)` 返回 `ReadOnlySpan<T>`。
+视图保存源数组、起点和长度。复制视图或切分子视图都共享元素，持有小视图也会保留整个数组。
+
+```z42
+int[] a = [10, 20, 30, 40];
+var middle = Array.AsSpan(a)[1..^1];
+var read = middle.AsReadOnly();
+middle[0] = 99;
+Assert.Equal(99, a[1]);
+Assert.Equal(99, read[0]);
+var copy = read.ToArray();
+```
+
+- 两种视图都支持 `Length`、整数下标、`^`、`..`、`..=`、`Slice(start, length)` 和 `foreach`。
+- 只有可写视图的整数下标可赋值。只读视图仍能观察源数组的变化，也不会冻结元素所引用的对象。
+- `Slice` 按当前视图检查起点和长度，越界抛 `ArgumentOutOfRangeException`。下标越界抛 `IndexOutOfRangeException`。
+- `ToArray()` 返回独立的浅复制。视图仅用于数组，字符串切片仍返回字符串。
+
 ### 方括号字面量
 
 ```z42

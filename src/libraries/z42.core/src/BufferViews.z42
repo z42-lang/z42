@@ -1,0 +1,107 @@
+namespace Std.Buffers;
+
+/// 数组的可写视图，切分后仍共享底层存储。
+public struct Span<T> {
+    private T[] _array;
+    private int _start;
+    private int _length;
+
+    /// 查看整个数组。
+    public Span(T[] source) {
+        if (source == null) throw new ArgumentNullException("source");
+        this._array = source;
+        this._start = 0;
+        this._length = source.Length;
+    }
+
+    /// 查看从 start 开始的 length 个元素。
+    public Span(T[] source, int start, int length) {
+        if (source == null) throw new ArgumentNullException("source");
+        if (start < 0 || length < 0 || start > source.Length - length) throw new ArgumentOutOfRangeException("span");
+        this._array = source;
+        this._start = start;
+        this._length = length;
+    }
+
+    /// 视图内的元素数。
+    public int Length { get { return this._length; } }
+
+    /// 按相对于视图起点的下标访问元素。
+    public T this[int index] {
+        get {
+            if (index < 0 || index >= this._length) throw new IndexOutOfRangeException("span index out of range");
+            return this._array[this._start + index];
+        }
+        set {
+            if (index < 0 || index >= this._length) throw new IndexOutOfRangeException("span index out of range");
+            this._array[this._start + index] = value;
+        }
+    }
+
+    /// 返回子视图，不会复制数组元素。
+    public Span<T> Slice(int start, int length) {
+        if (start < 0 || length < 0 || start > this._length - length) throw new ArgumentOutOfRangeException("slice");
+        if (this._array == null) return default(Span<T>);
+        return new Span<T>(this._array, this._start + start, length);
+    }
+
+    /// 将当前区间浅复制到新数组。
+    public T[] ToArray() {
+        if (this._length == 0) return new T[0];
+        return (T[])Array.Snapshot(this._array, this._start, this._length);
+    }
+
+    /// 创建共享同一数组区间的只读视图。
+    public ReadOnlySpan<T> AsReadOnly() {
+        if (this._array == null) return default(ReadOnlySpan<T>);
+        return new ReadOnlySpan<T>(this._array, this._start, this._length);
+    }
+}
+
+/// 数组的只读视图，切分后仍共享底层存储。
+public struct ReadOnlySpan<T> {
+    private T[] _array;
+    private int _start;
+    private int _length;
+
+    /// 查看整个数组。
+    public ReadOnlySpan(T[] source) {
+        if (source == null) throw new ArgumentNullException("source");
+        this._array = source;
+        this._start = 0;
+        this._length = source.Length;
+    }
+
+    /// 查看从 start 开始的 length 个元素。
+    public ReadOnlySpan(T[] source, int start, int length) {
+        if (source == null) throw new ArgumentNullException("source");
+        if (start < 0 || length < 0 || start > source.Length - length) throw new ArgumentOutOfRangeException("span");
+        this._array = source;
+        this._start = start;
+        this._length = length;
+    }
+
+    /// 视图内的元素数。
+    public int Length { get { return this._length; } }
+
+    /// 按相对于视图起点的下标访问元素。
+    public T this[int index] {
+        get {
+            if (index < 0 || index >= this._length) throw new IndexOutOfRangeException("span index out of range");
+            return this._array[this._start + index];
+        }
+    }
+
+    /// 返回子视图，不会复制数组元素。
+    public ReadOnlySpan<T> Slice(int start, int length) {
+        if (start < 0 || length < 0 || start > this._length - length) throw new ArgumentOutOfRangeException("slice");
+        if (this._array == null) return default(ReadOnlySpan<T>);
+        return new ReadOnlySpan<T>(this._array, this._start + start, length);
+    }
+
+    /// 将当前区间浅复制到新数组。
+    public T[] ToArray() {
+        if (this._length == 0) return new T[0];
+        return (T[])Array.Snapshot(this._array, this._start, this._length);
+    }
+}
