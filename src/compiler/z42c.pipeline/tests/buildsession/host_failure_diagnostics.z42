@@ -61,3 +61,39 @@ void test_failed_edit_preserves_diagnostics_and_previous_package() {
         _freshMatches(o);
     } finally { Directory.Delete(o.ProjectDir, true); }
 }
+
+[Test]
+void test_inferred_passthrough_controls_caller_reuse() {
+    string head = "namespace D; async int Next(int x){ return x + 1; } "
+        + "async int Map(int x, async (int) -> int fn) { ";
+    string pass = head + "return await fn(x); }";
+    var o = _options("passthrough", pass);
+    try {
+        string provider = Path.Join(o.ProjectDir, "src/lib.z42");
+        File.WriteAllText(Path.Join(o.ProjectDir, "src/use.z42"),
+            "namespace D; int Use(){ return Map(5, v => v * 2); }");
+        o.MeasureCompilation = true;
+        _ok(o);
+        var session = new BuildSession(o);
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.Equal(2, session.Report.ReusedIr);
+        File.WriteAllText(provider, pass.Replace("x + 1", "x + 2"));
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.Equal(1, session.Report.ReusedIr);
+        string stored = _hash(o);
+        File.WriteAllText(provider, head + "int y = await Next(x); return await fn(y); }");
+        var log = new FailureTranscript();
+        o.Reporter = log;
+        var edited = new BuildSession(o);
+        Assert.Equal(BuildExit.BuildError, edited.Run().Code);
+        Assert.Equal(1, edited.Report.CachedInputs);
+        Assert.Equal(0, edited.Report.ReusedIr);
+        Assert.True(log.Text.Contains("E0514"));
+        Assert.Equal(log.Text, _failedRun(o, false, false));
+        Assert.Equal(stored, _hash(o));
+        File.WriteAllText(provider, pass);
+        o.Incremental = true;
+        _ok(o);
+        _freshMatches(o);
+    } finally { Directory.Delete(o.ProjectDir, true); }
+}

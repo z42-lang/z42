@@ -154,7 +154,13 @@ public static class CuCompile {
     }
 
     public static IrModule GenerateIfClean(IrGen gen, CompilationUnit cu, SemanticModel model, int optSet) {
-        if (!gen.HasTypeErrors && CuCompile.CheckUnionEmission(model.Symbols, gen.Diags, cu.Span)) {
+        if (!gen.HasTypeErrors) { gen.HasTypeErrors = !CuCompile.CheckUnionEmission(model.Symbols, gen.Diags, cu.Span); }
+        return CuCompile._generate(gen, cu, model, optSet);
+    }
+
+    // 包编译已检查整个符号表。单文件入口在本文件的诊断袋上独立检查一次。
+    private static IrModule _generate(IrGen gen, CompilationUnit cu, SemanticModel model, int optSet) {
+        if (!gen.HasTypeErrors) {
             return gen.Generate(cu, model, optSet);
         }
         string[] pool = new string[1]; pool[0] = "";
@@ -169,53 +175,35 @@ public static class CuCompile {
         return new CuBinding(model, diags, checker.UsedNs);
     }
 
-    // perf-layouts-once：`layouts` = 包级预计算的 StructLayout（BuildPackageCus 算一次；此前每 CU
-    // 各建一份 = 整包符号表重建 count 次）。并行 CU 共享它，但实例化名的布局要在代码生成时按需算 ——
-    // 所以每个 CU 用 `ForkView()` 拿自己的视图（按需算出的只进视图），基表保持只读。null=自行计算。
-    internal static CompiledModuleZ _compileCu(CompilationUnit cu, string file, SymbolTable symbols, DependencyIndex deps, ImportedSymbols imported, LocalClassSet localClasses, bool isRelease, StrMap partialMerged, int optSet, StructLayout layouts, StrMap pkgGenerics, StrMap pkgGenericTypes, bool pkgHasErrors, CuBinding binding, StrMap debugSources) {
-        if (binding == null) { binding = CuCompile.Bind(cu, symbols); }
+    internal static CompiledModuleZ _compileCu(CompilationUnit cu, string file, PackageCompilation pkg, CuBinding binding) {
+        if (binding == null) { binding = CuCompile.Bind(cu, pkg.Symbols); }
         var diags = binding.Diags;
         var model = binding.Model;
         var gen = new IrGen();
-        gen.Layouts = layouts != null ? layouts.ForkView() : null;   // 包级基表的本 CU 视图（null → Generate 内自算）
+        gen.Layouts = pkg.Layouts != null ? pkg.Layouts.ForkView() : null;   // 包级基表的本 CU 视图（null → Generate 内自算）
         // complete-generic-instantiation S1：包级泛型体登记表（null → Generate 内按本 CU 自扫，
         // 用于单文件 dump / 测试路径；包构建走这里注入，才看得见别的文件里声明的泛型）。
-        gen.GenericBodies = pkgGenerics; gen.GenericTypeDecls = pkgGenericTypes;
+        gen.GenericBodies = pkg.GenericBodies; gen.GenericTypeDecls = pkg.GenericTypes;
         gen.PkgRegistryInjected = true;
-        gen.Deps = deps;
-        gen.IsRelease = isRelease;   // 传入 release 标志（strip debug info）
+        gen.Deps = pkg.Deps;
+        gen.IsRelease = pkg.IsRelease;   // 传入 release 标志（strip debug info）
         gen.SourceStem = CuPreprocess._stem(cu);
         gen.SourceFile = file;           // add-partial-types：主碎片判定（对 Z42ClassType.PartialMainFile）
-        gen.DebugSources = debugSources;
-        gen.PartialMerged = partialMerged;   // add-partial-types：partial 类型 → 合并 ClassDecl（主碎片发 TYPE record）
-        gen.LocalClasses = localClasses; // G18：ChainHasMethod 反劫持守卫仅认本地类
+        gen.DebugSources = pkg.DebugSources;
+        gen.PartialMerged = pkg.PartialMerged;   // add-partial-types：partial 类型 → 合并 ClassDecl（主碎片发 TYPE record）
+        gen.LocalClasses = pkg.LocalClasses; // G18：ChainHasMethod 反劫持守卫仅认本地类
         string[] actNs = CuPreprocess._activeNamespaces(cu);   // path C：static call using-scoped 消歧
         gen.ActiveNs = actNs; gen.ActiveNsCount = actNs.Length;
         // 有错（本文件的 parse / 类型检查错误，或包里的收集期错误）⇒ 不进代码生成（GenerateIfClean）。
-        gen.HasTypeErrors = diags.ErrorCount() > 0 || pkgHasErrors;
+        gen.HasTypeErrors = diags.ErrorCount() > 0 || pkg.HasErrors;
         gen.Diags = diags;   // diag-recursive-generic：单态化不收敛报 E0503
-        IrModule irm = CuCompile.GenerateIfClean(gen, cu, model, optSet);
+        IrModule irm = CuCompile._generate(gen, cu, model, pkg.OptSet);
         string[] depRefs = CuCompile._depRefsOf(binding.UsedNs, model);
-        string[] usings = new string[8];
-        int uc = 0;
-        int i = 0;
-        while (i < cu.DeclCount) {
-            if (cu.Decls[i] is UsingDecl) {
-                if (uc == usings.Length) {   // 修存量越界：第 9 个 using 曾直接炸（固定 8 无扩容；镜像 BuildModuleD 的扩容）
-                    string[] b = new string[usings.Length * 2];
-                    int k = 0;
-                    while (k < uc) { b[k] = usings[k]; k = k + 1; }
-                    usings = b;
-                }
-                usings[uc] = (cu.Decls[i] as UsingDecl).Name;
-                uc = uc + 1;
-            }
-            i = i + 1;
-        }
+        string[] usings = IrDump.UsingsOf(cu);
         string ns = "";
         if (cu.HasNamespace) { ns = cu.Namespace; }
         // deterministic-zpkg-deps：DEPS 的输入 = 本文件真正引用到的导入符号（带归属包），见 `DepRefsOf`。
-        var cm2 = new CompiledModuleZ(irm, ns, usings, uc, depRefs, depRefs.Length, 0);
+        var cm2 = new CompiledModuleZ(irm, ns, usings, usings.Length, depRefs, depRefs.Length, 0);
         cm2.UsedNs = binding.UsedNs.ToArray();   // using-csharp-rules PR-2
         cm2.AddAll(diags);
         return cm2;

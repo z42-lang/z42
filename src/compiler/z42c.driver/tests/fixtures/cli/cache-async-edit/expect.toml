@@ -1,0 +1,40 @@
+desc = "An inferred suspension changes the contracts of callers across unchanged source files."
+
+[[step]]
+args = ["build", "warn.cache.z42.toml"]
+exit = 0
+
+[[step]]
+tool = "copy"
+from = "variants/ordinary.z42"
+to = "a.z42"
+
+[[step]]
+args = ["build", "warn.cache.z42.toml"]
+exit = 0
+stderr_contains = ["cached: 2/3"]
+
+[[step]]
+tool = "copy"
+from = "variants/suspending.z42"
+to = "a.z42"
+
+[[step]]
+args = ["build", "warn.cache.z42.toml"]
+exit = 1
+stderr_contains = ["cached: 0/3", "E0515", "b.z42"]
+
+[[step]]
+args = ["build", "warn.cache.z42.toml", "--no-incremental"]
+exit = 1
+stderr_contains = ["E0515", "b.z42"]
+
+[[step]]
+tool = "copy"
+from = "variants/ordinary.z42"
+to = "a.z42"
+
+[[step]]
+args = ["build", "warn.cache.z42.toml"]
+exit = 0
+stderr_not_contains = ["E0515"]

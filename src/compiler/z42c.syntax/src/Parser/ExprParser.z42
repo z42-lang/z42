@@ -669,21 +669,9 @@ public sealed partial class ExprParser {
             return this._p._mark() + baseOff + 1 != this._switchGuardArrow;
         }
         if (this._p._peekAt(baseOff).Kind == TokenKind.LParen) {
-            int depth = 0;
-            int o = baseOff;
-            while (o < 64) {
-                int k = this._p._peekAt(o).Kind;
-                if (k == TokenKind.LParen) { depth = depth + 1; }
-                else if (k == TokenKind.RParen) {
-                    depth = depth - 1;
-                    if (depth == 0) {
-                        return this._p._peekAt(o + 1).Kind == TokenKind.FatArrow
-                            && this._p._mark() + o + 1 != this._switchGuardArrow;
-                    }
-                }
-                else if (k == TokenKind.Eof) { return false; }
-                o = o + 1;
-            }
+            int after = this._p._afterParens(baseOff);
+            return after > 0 && this._p._peekAt(after).Kind == TokenKind.FatArrow
+                && this._p._mark() + after != this._switchGuardArrow;
         }
         return false;
     }

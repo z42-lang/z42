@@ -1,0 +1,73 @@
+namespace Z42.Pipeline;
+
+using Std.Collections;
+using Std.Hashing;
+using Z42.IR;
+using Z42.Package;
+using Z42.Syntax;
+
+// 函数体不属于普通声明指纹，但推导出的挂起和透传标记会影响调用方的类型检查和代码生成。
+// 只有全包收集结束后才能比较这些标记。每个缓存槽都携带同一个上下文，混合代次也必须逐槽核对。
+internal static class PackageReuse {
+    internal static string ContextKey(CompileInputs inp, FrontLineResult fl) {
+        string generation = FrontLine.GenerationKey(inp, fl);
+        if (generation == "unknown") { return generation; }
+        var facts = new List<string>();
+        for (int i = 0; i < fl.Count; i++) {
+            var cu = fl.Cus[i];
+            int before = facts.Count;
+            for (int j = 0; j < cu.DeclCount; j++) {
+                Decl d = PackageReuse._unwrap(cu.Decls[j]);
+                if (d is ClassDecl c) {
+                    for (int m = 0; m < c.MemberCount; m++) {
+                        PackageReuse._add(facts, j, PackageReuse._unwrap(c.Members[m]));
+                    }
+                } else if (d is ImplDecl implDecl) {
+                    for (int m = 0; m < implDecl.MethodCount; m++) {
+                        PackageReuse._add(facts, j, PackageReuse._unwrap(implDecl.Methods[m]));
+                    }
+                } else { PackageReuse._add(facts, j, d); }
+            }
+            // 源清单已校验顺序，声明序号区分同一文件中不同类型的同名方法。
+            if (facts.Count != before) { facts.Add("file " + i.ToString() + "\n"); }
+        }
+        if (facts.Count == 0) { return generation; }
+        return generation + ":" + Murmur3.Hash128Hex(String.ConcatParts(facts.ToArray(), facts.Count));
+    }
+
+    private static Decl _unwrap(Decl d) {
+        return d is AttributedDecl ? (d as AttributedDecl).Inner : d;
+    }
+
+    private static void _add(List<string> facts, int owner, Decl d) {
+        if (!(d is MethodDecl)) { return; }
+        var md = d as MethodDecl;
+        if (!md.MaySuspend && !md.IsPassthroughAsync) { return; }
+        facts.Add(owner.ToString() + ":" + md.RegKey + (md.MaySuspend ? ":S" : ":-")
+            + (md.IsPassthroughAsync ? ":P\n" : ":-\n"));
+    }
+
+    internal static IrModule[] SelectCached(CompileInputs inp, FrontLineResult fl, string key) {
+        IncrFilePlan plan = inp.FilePlan;
+        if (plan == null) { return fl.Regenerated ? null : inp.CachedMods; }
+        bool reset = fl.Regenerated && (!plan.AllCached || key == "unknown");
+        for (int i = 0; !reset && i < plan.Total; i++) {
+            CacheMeta meta = plan.Metas[i];
+            if (meta != null && meta.ContextKey != key) { reset = true; }
+        }
+        if (reset) {
+            // 包上下文改变时保守重检所有调用方，同时禁止 indexed 写出复用旧字节。
+            plan.AllCached = false;
+            plan.FreshCount = plan.Total;
+            for (int j = 0; j < plan.Total; j++) {
+                plan.Fresh[j] = true;
+                plan.Metas[j] = null;
+            }
+            return null;
+        }
+        if (!fl.Regenerated) { return inp.CachedMods; }
+        IrModule[] union = new IrModule[fl.Count];
+        Array.Copy(inp.CachedMods, union, inp.SrcCount);
+        return union;
+    }
+}

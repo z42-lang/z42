@@ -46,7 +46,7 @@ flowchart TD
   AGATE -->|否| BIND
   AGATE -->|是| AN["_runAnalyzers：AnalyzerLoader 加载 → AnalyzerDriver 遍历（z42c.plugin）<br/>**union CU 的 AST（含生成代码）**，诊断先按 CU 暂存<br/>"]
   AN --> BIND
-  BIND["⑤ 包级编译 IrDump.BuildPackageCus<br/>收集 → 类型检查 → IR 生成 → IR 优化<br/>（见下「⑤ 展开」）"]
+  BIND["⑤ 包级编译 PackageCompilation<br/>收集 → 类型检查 → IR 生成 → IR 优化<br/>（见下「⑤ 展开」）"]
   BIND --> POST["⑥ 回填缓存元数据 → E0436 文件级 using → exe 入口检查<br/>→ 并入 ④ 暂存的 analyzer 诊断"]
   POST --> TAIL["⑦ 未知 using 检查 → 错误门：任一 CU 有错误则不产出"]
   TAIL --> ASM["⑧ 组装：CtorKnownFixup → ZbcFileZ → ZpkgBuilder → 内存 ZpkgFileZ"]
@@ -58,14 +58,13 @@ flowchart TD
 
 ### ⑤ 展开：收集、类型检查、代码生成、优化
 
-`IrDump.BuildPackageCus` 内部是「包级串行 → 逐 CU 并行」两段（`Std.Threading.Parallel.ForThreads`）。**代码生成与优化都在逐 CU 并行段里，
-优化是 IR 生成的最后一步，不是独立的包级阶段**：
+`PackageCompilation` 在构造时完成包级收集，调用方在推导结束后确定可复用的 IR。`Emit` 准备共享布局与泛型体，再通过 `Std.Threading.Parallel.ForThreads` 并行处理各文件。每份 IR 生成后立即优化。
 
 ```mermaid
 flowchart TD
   subgraph SER["包级串行（所有 CU 一起）"]
     A1["global using 注入"] --> A2["SymbolCollector.CollectAll（Pass 0）<br/>Stub → Member → Inheritance → DeclEnforcer 各 pass<br/>D8 后缀 · Native · ModuleInit；TestAttrEnforcer E0911–17"]
-    A2 --> A3["VarFieldInfer · 包内类声明索引<br/>有 CU 需重编时准备 partial 合并、布局表与泛型体"]
+    A2 --> A3["约束与静态字段推导 · union 布局检查 · IR 复用判定<br/>有 CU 需重编时准备 partial 合并、布局表与泛型体"]
   end
   A3 --> PAR
   subgraph PAR["逐 CU 并行 CuCompile._compileCu（无共享可变状态）"]
@@ -81,15 +80,16 @@ flowchart TD
       G5 --> O["**IrOptPipeline.Run(irm, optSet)**（z42c.optimization）<br/>Inline（模块级）→ 逐函数 ConstFold · DeadBranch · LICM · CSE · CopyProp · DCE<br/>→ 逃逸分析 StackAlloc → LoopAllocReuse"]
     end
     G --> G1
-    O --> C4["UsingLint W0607/8 · 汇总诊断 → CompiledModuleZ"]
+    O --> C4["CompiledModuleZ + 文件诊断"]
   end
+  PAR --> RESTORE["恢复缓存的命名空间用法和诊断 → 文件快照 → using 校验与包诊断"]
 ```
 
 - **声明索引与 IR 复用**：`LocalClassSet` 在每次包编译中按文件序和声明序保存各全限定名的首个类或结构体声明。发射器用它判断本包归属，导出器用它查找跨文件基类。即使所有 CU 都复用 IR，当前声明的收集、诊断和导出仍照常执行。此时跳过仅供发射的 partial 合并、布局表和泛型体准备。只要有一个 CU 需要重编，这些准备就要考虑全包声明，包括已命中缓存的文件。
 - **优化的位置与粒度**：`IrOptPipeline` 由 `IrGen.Generate` 末尾调用，**每个 CU 的 `IrModule` 单独优化**，所以 Inline 只能内联同一 CU 内的 callee；
   跨 CU / 跨包的调用点不内联。开关由 `optSet` 决定：release 默认 `Opt.All`，debug 默认 `Opt.None`（`CompileInputs.OptSet` 可显式覆盖）。
 - **优化之后还有一步包级处理**：⑧ 里的 `CtorKnownFixup` 需要「本包全部已发射函数 ∪ 依赖索引」才能判定某个 `new` 的构造器是否存在，把结果写进 `ObjNew.CtorKnown`；单个 CU 看不到同包其它文件，所以只能在整包装配后做。
-- **有错误即不生成**：`GenerateIfClean` 在有任何类型错误、包级收集期错误，或前置线（generator 护栏 E0448 / analyzer）报了 error 时不进 `Generate`（`IrDump.BuildPackageCusGated` 的 `upstreamErrors`）。所以代码生成与优化**只对无错误的程序运行**；类型检查照做，诊断一次报全。
+- **错误处理**　`PackageCompilation` 对全包符号表执行一次 union 检查。收集阶段或前置线有错误时，所有文件仍会完成类型检查，跳过代码生成。单文件入口在 `CuCompile.GenerateIfClean` 中独立校验 union。
 
 编译期扩展的加载、生成轮次和诊断时机见 [内建扩展、生成器与分析器](compiler-extensions.md)。
 
@@ -183,6 +183,10 @@ CLI 与 BuildSession 共用 pipeline 的 `SourceReader.Read`，返回按输入�
 CLI 与进程内 `BuildSession` 使用 pipeline 的 `IncrementalCompilation`、`SurfaceHash`、
 `IncrementalMetadata` 和 `IncrementalCacheWriter` 共享缓存算法，入口只保留策略和布局。
 HostTarget 的启用条件、独立目录及语义输入见 [工程模型](project-model.md#hosttarget-的增量边界)。
+
+普通函数体不进入声明指纹。全包符号收集完成后，`PackageReuse` 按文件和声明顺序记录方法注册键、挂起与透传标记，将摘要与生成指纹一起写入每份缓存元数据。任何命中项与本轮上下文不一致，整包重新绑定并发射。普通函数体修改没有改变这些标记时，仍按名字失效闭包复用文件。
+
+CLI 的 `preserved` 还需要 `PackageReplay` 确认源码、依赖、lint 配置和产物一致，且文件快照之后没有新增诊断。indexed 包还要逐一检查 FILE 目录中的外部载荷是否存在。未通过这些检查时仍可复用有效的文件 IR，重新执行包级检查并写出产物。
 
 缓存复用当前 CU 的 IR。当前源文件仍参与解析和包级符号收集。如果有待发射的文件，
 跨文件泛型特化仍可读取命中缓存的声明文件的绑定体。泛型声明文件在该次构建共享一份绑定结果，

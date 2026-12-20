@@ -1,0 +1,74 @@
+namespace HostIncrementalTests;
+
+using Std.Harness;
+using Std.IO;
+using Z42.Package;
+using Z42.Project;
+using Z42.Pipeline;
+
+[Test]
+void toolchain_name_matches_complete_segments() {
+    Assert.True(PluginCarry.IsToolchainProject("z42c.driver"));
+    Assert.True(PluginCarry.IsToolchainProject("z42c.syntax.test.parser"));
+    Assert.True(PluginCarry.IsToolchainProject("z42.build"));
+    Assert.True(PluginCarry.IsToolchainProject("xtask.hooks"));
+    Assert.False(PluginCarry.IsToolchainProject("z42c..driver"));
+    Assert.False(PluginCarry.IsToolchainProject("z42copy.driver"));
+    Assert.False(PluginCarry.IsToolchainProject("z42.builderx"));
+}
+
+void _writeCarrier(string dir, string name, string[] files) {
+    var deps = new ZpkgDepZ[files.Length];
+    for (int i = 0; i < files.Length; i++) { deps[i] = new ZpkgDepZ(files[i], new string[0], 0); }
+    var z = ZpkgBuilder.BuildPackedD(name, "0.1.0", false, false, "", new ZbcFileZ[0], 0, deps, deps.Length);
+    if (name == "leaf") {
+        z.Carried = new PluginCarryZ[] { new PluginCarryZ("missing.leaf.lint", "1.0.0") };
+        z.CarriedCount = 1;
+    }
+    File.WriteAllBytes(Path.Join(dir, name + ".zpkg"), ZpkgWriterZ.WritePacked(z, false).ToBytes());
+}
+
+[Test]
+void declared_dependencies_remain_strict_past_queue_boundaries() {
+    var o = _options("carry", "int N(){ return 1; }");
+    try {
+        _writeCarrier(o.ProjectDir, "root", new string[] { "left.zpkg", "right.zpkg" });
+        _writeCarrier(o.ProjectDir, "left", new string[] { "root.zpkg", "leaf.zpkg" });
+        _writeCarrier(o.ProjectDir, "right", new string[] { "leaf.zpkg" });
+        _writeCarrier(o.ProjectDir, "leaf", new string[0]);
+        var pm = o.Manifest;
+        pm.Deps = new DepEntry[193];
+        for (int i = 0; i < 193; i++) { pm.Deps[i] = new DepEntry("dep" + i.ToString(), "*", ""); }
+        foreach (int n in new int[] { 1, 127, 128, 129, 192, 193 }) {
+            pm.DepCount = n;
+            var saved = pm.Deps[n - 1];
+            pm.Deps[n - 1] = new DepEntry("root", "*", "");
+            var rep = new CollectingReporter();
+            string[] names = null;
+            string[] paths = null;
+            int[] caps = null;
+            Assert.False(PluginCarry.CollectCarried(pm, new string[] { o.ProjectDir }, 1, rep, ref names, ref paths, ref caps));
+            Assert.True(rep.ErrorsText().Contains("missing.leaf.lint"));
+            pm.Deps[n - 1] = saved;
+        }
+    } finally { Directory.Delete(o.ProjectDir, true); }
+}
+
+[Test]
+void runtime_dependencies_exclude_routed_plugins_and_extend_sdk_once() {
+    var o = _options("runtime", "int N(){ return 1; }");
+    try {
+        _writeCarrier(o.ProjectDir, "normal", new string[0]);
+        o.Manifest.Deps = new DepEntry[] { new DepEntry("tool", "*", ""), new DepEntry("normal", "*", "") };
+        o.Manifest.DepCount = 2;
+        var sdk = new SdkLibPlan();
+        sdk.Allowed = new string[] { "normal", "extra" };
+        sdk.AllowedN = 2;
+        var rep = new CollectingReporter();
+        var dirs = new string[] { o.ProjectDir };
+        var deps = RuntimeDependencies.Resolve(o.Manifest, dirs, 1, new string[] { "tool" }, sdk, rep);
+        Assert.Equal("normal,extra", String.Join(",", deps));
+        Assert.True(RuntimeDependencies.Resolve(o.Manifest, dirs, 1, null, sdk, rep) == null);
+        Assert.True(rep.ErrorsText().Contains("tool.zpkg"));
+    } finally { Directory.Delete(o.ProjectDir, true); }
+}

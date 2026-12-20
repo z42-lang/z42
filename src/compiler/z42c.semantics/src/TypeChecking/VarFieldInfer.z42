@@ -19,10 +19,9 @@ using Z42.Symbols;
 public static class VarFieldInfer {
 
     public static void Run(CompilationUnit[] cus, int count, SymbolTable symbols) {
-        int round = 0;
         bool changed = true;
-        // fixpoint：链式 var 字段（后者引用前者）分轮收敛；上限防病理循环。
-        while (changed && round < 8) {
+        // 每次回写只把未知类型变为已知类型，无法解开的循环不会触发下一轮。
+        while (changed) {
             changed = false;
             int i = 0;
             while (i < count) {
@@ -41,7 +40,6 @@ public static class VarFieldInfer {
                 }
                 i = i + 1;
             }
-            round = round + 1;
         }
     }
 

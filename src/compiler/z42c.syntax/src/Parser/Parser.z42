@@ -346,6 +346,20 @@ public sealed class Parser {
         if (i >= this._tokN) { i = this._tokN - 1; }   // clamp 到 Eof
         return this._toks[i];
     }
+    // 调用方已确认起始左括号。参数、类型和解构模式均不能跨越分号或块起点。
+    internal int _afterParens(int start) {
+        int depth = 1;
+        int o = start + 1;
+        while (depth > 0) {
+            int k = this._peekAt(o).Kind;
+            if (k == TokenKind.LParen) { depth = depth + 1; }
+            else if (k == TokenKind.RParen) { depth = depth - 1; }
+            else if (k == TokenKind.Eof || k == TokenKind.Semicolon || k == TokenKind.LBrace) { return 0 - 1; }
+            o = o + 1;
+        }
+        return o;
+    }
+
     public void _advance() { this._pos = this._pos + 1; }
 
     // 游标快照 / 回滚——speculative 解析（泛型调用 `名<T>(` 歧义消解）失败时回退。

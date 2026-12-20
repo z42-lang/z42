@@ -16,7 +16,9 @@ CLI 入口（命令路由）。唯一 **exe** 子包，对外别名 = 用户 `z4
 完整选项见 `z42c build -h` 与 [cli-z42c-z42b.md](../../../docs/reference/src/toolchain/cli-z42c-z42b.md)。
 
 ## 增量编译（文件级）
-`build` 的判定与组装 SoT = cache（`<rel>.zbc` fullMode + `<rel>.meta` + 包级源清单，`[build].cache_dir` → `${output_dir}/.cache`；workspace 成员由 `WorkspaceLayoutPlan.CacheDirs` 给出）。cache 不论是否增量都落盘（单工程 `--output-dir` 例外：该路径从不读 cache，故不写）。种子（hash / 条目 / 清单）→ token 保守边传递闭包 → **仅失效闭包重编**（typecheck + codegen），其余 IrModule 经 ZbcReader 读回 + meta 残留回填（块 label / 模块池原序）；TSIG 恒全包重算；全命中完全跳过（`no changes; preserved`）。`--no-incremental` 强制全量；`Z42_INCR_DEBUG=1` 看种子与传播链。
+`build` 按源哈希、声明指纹与名字引用决定初步失效范围。包级推导可能改变调用方必须遵守的挂起契约，编译器会在发射前核对上下文。缓存目录默认为 `${output_dir}/.cache`，保存各文件的 IR、元数据和包级源清单。`--no-incremental` 强制全量，`Z42_INCR_DEBUG=1` 输出失效原因。
+
+`no changes; preserved` 表示整包可沿用。仅文件 IR 全命中时，仍可能需要执行包检查或补写 indexed 载荷。
 
 `_build` 遇本地 path 依赖（`DepEntry.Path` 非空）时，先经 `z42.project` 的 `PathDepPlan.Resolve`（`PathDepBuild.z42`）建叶子在前的传递闭包 → 逐成员现建 + 累积 libsDirs，`_bundleExeDeps` 再把私有 path 依赖 zpkg colocate 进消费方 dist（真-stdlib 走 Z42_LIBS 不复制）。
 
@@ -50,6 +52,7 @@ z42vm <out.zbc> Main        # 执行产物
 | `src/BuildLog.z42` | 进度行开关（`--quiet` 抑制 `cached:` / `wrote ->` / `cache ->`；诊断不受影响）|
 | `src/PathDepBuild.z42` | path 依赖闭包代建（`_buildPathDepClosure`）：`PathDepPlan.Resolve` 叶子在前的闭包 → 逐个 `_build` + 累积 libsDirs，结果经 `PathClosureOut` 回给调用方 |
 | `src/IndexedDist.z42` | indexed dist 投影：散装 zbc 原样落盘（字节相等不触碰→最小 patch）+ FILE 主文件 + 孤儿清理 |
+| `src/PackageReplay.z42` | 核对实际 lint 配置、源码、依赖与产物，确认文件快照可以完整回放诊断 |
 | `src/BuildPaths.z42` | pack 模式守卫（`_distModeMatches`：packed↔indexed 切换使 preserved 失效）+ handler 指纹 + 可复现 build_id；dist/cache 目录解析在 z42.project `BuildLayout` |
 | `src/RuntimeConfigSidecar.z42` | exe 部署收尾与 `dist/<name>.runtimeconfig.toml` 侧车委派（实际写出由 `z42c.pipeline` 的 `RuntimeConfigSidecar` 承载）|
 | `../z42c.pipeline/src/Incremental/IncrementalCompilation.z42` | 验证并恢复文件级缓存。同目录的 `IncrementalCacheWriter.z42` 统一写 IR/meta。driver 保留 dist 布局与呈现策略 |

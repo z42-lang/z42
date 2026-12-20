@@ -1,0 +1,21 @@
+namespace Z42cFieldShadowingTests;
+
+using Z42.Semantics;
+using Std.Harness;
+
+[Test]
+void readonly_assignment_uses_nearest_binding() {
+    string head = "namespace D; class C { readonly int x = 1; ";
+    Assert.Equal("", SemanticDump.FirstErrorCode(head + "int M(){ int x = 2; x = 3; return x; } }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(head + "int M(int x){ x = 3; return x; } }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(head + "public C(){ x = 3; } }"));
+    Assert.Equal("E0415", SemanticDump.FirstErrorCode(head + "void M(){ x = 3; } }"));
+    Assert.Equal("E0415", SemanticDump.FirstErrorCode(head + "void M(int x){ this.x = x; } }"));
+}
+
+[Test]
+void property_and_generic_field_shadowing() {
+    string src = "namespace D; class C<T> { readonly T x; public int P { get; } ";
+    Assert.Equal("", SemanticDump.FirstErrorCode(src + "int M(T x, T y){ x = y; int P = 2; P = 3; return P; } }"));
+    Assert.Equal("E0415", SemanticDump.FirstErrorCode(src + "void M(T y){ x = y; } }"));
+}

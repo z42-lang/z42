@@ -37,7 +37,7 @@ public sealed class PluginSetupOut {
     public string[] AzPaths;   // 显式 [plugins] ∪ 携带链 ∪ 插件位 [dependencies] 分流 的编译器侧插件 zpkg；null = 一个都没有
     public string HandlerFp;   // 插件身份指纹；"" = 无插件（自举 byte-identical 路径）
     public string[] DepNames;  // [dependencies] 里分流成插件的条目名（**全位**，含 hook-only）；null/空 = 无。
-                               // `_verifyDeclaredDeps` 跳过它们（插件从插件目录解析，不在 libsDirs 里），
+                               // `RuntimeDependencies.Resolve` 跳过它们（插件从插件目录解析，不在 libsDirs 里），
                                // `_bundleSeed` 不播种它们（插件不链入产物）。
     public int DepNamesN;
 }
@@ -91,7 +91,7 @@ int _buildWithLayout(string tomlPath, bool isRelease, string outputDirOverride, 
     LibsDomainOut ld = _resolveLibsDomain(pm, tomlPath, projectDir, isRelease, noIncremental, cliAdd, cliRemove,
         libsDirsOverride, libsDirsCount, tier, memberDomain);
     if (ld.Rc != 0) { return ld.Rc; }
-    string[] libsDirs = ld.LibsDirs; int libsDirsN = ld.LibsDirsN; SdkLibPlan sdkPlan = ld.SdkPlan;
+    string[] libsDirs = ld.LibsDirs; int libsDirsN = ld.LibsDirsN;
     WsTier scanTier = ld.ScanTier;
     // ── ③ 编译器侧插件解析（显式 [plugins] ∪ 携带链）+ 身份指纹 ──
     PluginSetupOut pl = _resolvePluginSetup(pm, projectDir, tomlPath, libsDirs, libsDirsN,
@@ -122,22 +122,20 @@ int _buildWithLayout(string tomlPath, bool isRelease, string outputDirOverride, 
         bd.EffCacheDir, Path.Join(distDir, pm.Project.Name + ".zpkg"),
         isPacked && srcs.Length >= 8 && azPaths == null && !fix && pm.ExeCount == 0
             && !noIncremental && pm.Build.Incremental && (outputDirOverride == "" || cacheDirOverride != ""), isExe);
-    CleanLineLint cleanLint = CleanLineLint.Create(pm, bd, kn, deps.Files, srcs, sh.Hashes, isPacked && !noIncremental && !fix && internalOf == "" && azPaths == null);
+    PackageReplay replay = PackageReplay.Create(pm, bd, kn, deps.Files, srcs, sh.Hashes, !noIncremental && !fix && internalOf == "" && azPaths == null);
     PrepareOut po = _prepareIncremental(pm, srcs, dispSrcs, sh.Texts, sh.Hashes, scanTier, projectDir, bd.EffCacheDir,
-        feats, distDir, isPacked, isExe, azPaths, ld.Closure, libsDirs, libsDirsN, isRelease,
-        outputDirOverride, cacheDirOverride, noIncremental, LineLint.Active(kn.Lints), cleanLint, pl.DepNames, pl.DepNamesN, deps);
+        feats, distDir, isPacked, isExe, ld.Closure, libsDirs, libsDirsN, isRelease,
+        outputDirOverride, cacheDirOverride, noIncremental, replay, pl.DepNames, pl.DepNamesN, deps);
     if (po.Rc != -1) { return po.Rc; }   // preserved 早退已完成（Ok）或失败（诊断已打印）
     IncrPrep prep = po.Prep;
     // ── ⑨ parse-all（增量复用 prep.Cus / 全量 ParseAllTk）──
     ParseAllOut pa = _parseAllSources(srcs, dispSrcs, sh.Texts, prep, feats);
-    CompilationUnit[] cus = pa.Cus; NameListZ[] metaIdents = pa.Idents; NameSurfacesZ[] metaSurfaces = pa.Surfaces;
+    NameListZ[] metaIdents = pa.Idents; NameSurfacesZ[] metaSurfaces = pa.Surfaces;
     // ── ⑩ 编译核心：依赖存在性校验 → cached meta 回填 → CompileInputs → PackageCompile.Compile ──
-    int vdr = _verifyDeclaredDepsRouted(pm, libsDirs, libsDirsN, pl); if (vdr != 0) { return vdr; }
-    CachedNsMeta[] cachedMetas = IncrementalMetadata.From(prep, srcs.Length);
-    CompileInputs cin = _fillCompileInputsRouted(pm, srcs, sh.Texts, sh.Hashes, cus, prep, cachedMetas,
-        isRelease, fix, feats, effOptSet, libsDirs, libsDirsN, scanTier, sdkPlan, azPaths, projectDir, kn, internalOf, pl);
+    CompileInputs cin = _fillCompileInputs(sr, sh, pa.Cus, prep, isRelease, fix, ld, pl, kn, internalOf);
     if (cin == null) { return ExitCode.BuildError; }
     CompileArtifacts art = PackageCompile.Compile(cin);
+    if (prep != null) { _reportCacheHits(prep.Plan); }
     // ── ⑪ 诊断呈现（错误 / 警告 / entry 校验——生成 CU 与用户 CU 同口径）──
     int erc = _reportCompileErrors(art, dispSrcs); if (erc != 0) { return erc; }
     int wrc = _reportWarningsAndEntry(art, dispSrcs, isExe, pm); if (wrc != 0) { return wrc; }
@@ -157,7 +155,7 @@ int _buildWithLayout(string tomlPath, bool isRelease, string outputDirOverride, 
         if (bd.WriteCache) { _writeBuildCache(pm, projectDir, isRelease, cacheDirOverride, srcs, sh.Texts, sh.Hashes, art.Cms, art.Mods, prep, metaIdents, metaSurfaces, deps.Files, feats, art.CuDiags); }
         return ExitCode.Ok;
     }
-    int wor = _writeSingleOutput(pm, art, distDir, isPacked, isRelease, hashCacheDir, projectDir, srcs, prep, cleanLint);
+    int wor = _writeSingleOutput(pm, art, distDir, isPacked, isRelease, hashCacheDir, projectDir, srcs, prep, replay);
     if (wor != 0) { return wor; }
     if (bd.WriteCache) { _writeBuildCache(pm, projectDir, isRelease, cacheDirOverride, srcs, sh.Texts, sh.Hashes, art.Cms, art.Mods, prep, metaIdents, metaSurfaces, deps.Files, feats, art.CuDiags); }
     return _finishSingleBuild(pm, isExe, distDir, ld, tier, pl, isRelease, deps, hashCacheDir);
@@ -444,10 +442,10 @@ KnobResult _resolveKnobs(ProjectManifest pm, string tomlPath, bool isRelease, in
 // 其余 IrModule 从 cache 读回（meta 残留已回填）。单工程 --output-dir 平铺不走（workspace 成员走）。
 PrepareOut _prepareIncremental(ProjectManifest pm, string[] srcs, string[] dispSrcs, string[] texts, string[] srcHashes, WsTier tier,
                                string projectDir, string effCacheDir, LanguageFeatures feats,
-                               string distDir, bool isPacked, bool isExe, string[] azPaths,
+                               string distDir, bool isPacked, bool isExe,
                                PathClosureOut closure, string[] libsDirs, int libsDirsN, bool isRelease,
-                               string outputDirOverride, string cacheDirOverride, bool noIncremental, bool styleLint,
-                               CleanLineLint cleanLint, string[] routedDeps, int routedN, CliDependencyState deps) {
+                               string outputDirOverride, string cacheDirOverride, bool noIncremental,
+                               PackageReplay replay, string[] routedDeps, int routedN, CliDependencyState deps) {
     PrepareOut o = new PrepareOut();
     o.Rc = -1;   // -1 = 未 preserved，调用方继续正常编译
     // `[build] incremental = false` 关增量（wire-build-incremental）。此前这个键**被解析进
@@ -472,13 +470,12 @@ PrepareOut _prepareIncremental(ProjectManifest pm, string[] srcs, string[] dispS
         // 于是「全命中但不能 preserved」（dist 被清 / pack 模式切换 / 多 exe）会落进 Main 的全量
         // parse 分支、cachedMods 全 null → **缓存整份作废、全部重编**（实测 xtask 3.7s vs 应有 2.25s；
         // 多 exe 工程更是永远全量）。
-        // Plugin diagnostics stay live. Built-in line lint can preserve a packed
-        // library when the identical inputs and products have a clean check on disk.
-        bool canPreserve = pm.ExeCount == 0 && azPaths == null && (!styleLint || cleanLint != null)
-            && File.Exists(lastZpkg) && _distModeMatches(lastZpkg, isPacked, deps, cleanLint);
+        // 全命中也要核对最终诊断是否能从文件快照完整回放。
+        bool canPreserve = replay != null
+            && File.Exists(lastZpkg) && _distModeMatches(lastZpkg, isPacked, deps, replay);
         o.Prep = IncrementalCompilation.Prepare(srcs, dispSrcs, texts, srcHashes, srcs.Length, projectDir, probeCache, deps.Files, canPreserve, feats);
-        BuildLog.ProgressErr("cached: " + (srcs.Length - o.Prep.Plan.FreshCount).ToString() + "/" + srcs.Length.ToString() + " files");
         if (canPreserve && o.Prep.Plan.AllCached) {
+            _reportCacheHits(o.Prep.Plan);
             if (isExe) {
                 int sbc = _finishExeDeployment(pm, closure, distDir, libsDirs, libsDirsN, tier, routedDeps, routedN, isRelease, effCacheDir);
                 if (sbc != 0) { o.Rc = sbc; return o; }
@@ -528,95 +525,28 @@ ParseAllOut _parseAllSources(string[] srcs, string[] dispSrcs, string[] texts, I
     return o;
 }
 
-// ── ⑩a 声明依赖存在性校验 ────────────────────────────────────────────────────────
-// 🔴 声明了却**不存在**的依赖此前零诊断：`DepScan` 拿 declaredDeps 只当**过滤白名单**
-// （「只索引 stdlib + 声明依赖」），名字对不上任何 zpkg 就只是少激活一个包 —— 编译照常成功。
-// 于是清单里把包名拼错（或依赖了一个根本没 build 的库），得到的不是「找不到依赖 X」，而是
-// 一堆**位置在别处**的 `E0443 undefined type` / `E0401 undefined`，从症状反推不回清单。
-// 判据与 `_bundleExeDeps` / `[plugins]` 解析同款：libsDirs 里有没有 `<name>.zpkg`。
-// 摸底：全仓 233 个 z42 包的 [dependencies] 无一条落空（落空的 24 条全在 Cargo.toml）⇒ 判红零误伤。
-// deps-plugin-routing 的三个 routed 感知包装：分流名单（PluginSetupOut.DepNames）从 `_build` 透传。
-int _verifyDeclaredDepsRouted(ProjectManifest pm, string[] libsDirs, int libsDirsN, PluginSetupOut pl) {
-    return _verifyDeclaredDeps(pm, libsDirs, libsDirsN, pl.DepNames, pl.DepNamesN);
+void _reportCacheHits(IncrFilePlan plan) {
+    BuildLog.ProgressErr("cached: " + (plan.Total - plan.FreshCount).ToString() + "/" + plan.Total.ToString() + " files");
 }
 
-// `_fillCompileInputs` 的 routed 版：分流名不进 DeclaredDeps（不链入产物 ⇒ 不进 zpkg DEPS 段）。
-CompileInputs _fillCompileInputsRouted(ProjectManifest pm, string[] srcs, string[] texts, string[] srcHashes,
-                                       CompilationUnit[] cus, IncrPrep prep, CachedNsMeta[] cachedMetas,
-                                       bool isRelease, bool fix, LanguageFeatures feats, int effOptSet,
-                                       string[] libsDirs, int libsDirsN, WsTier scanTier, SdkLibPlan sdkPlan,
-                                       string[] azPaths, string projectDir, KnobResult kn, string internalOf,
-                                       PluginSetupOut pl) {
-    return _fillCompileInputs(pm, srcs, texts, srcHashes, cus, prep, cachedMetas, isRelease, fix, feats, effOptSet,
-                              libsDirs, libsDirsN, scanTier, sdkPlan, azPaths, projectDir, kn, internalOf,
-                              pl.DepNames, pl.DepNamesN);
-}
-
-int _verifyDeclaredDeps(ProjectManifest pm, string[] libsDirs, int libsDirsN, string[] skipNames, int skipN) {
-    int dvi = 0;
-    while (dvi < pm.DepCount) {
-        string dname = pm.Deps[dvi].Name;
-        // [dependencies] 插件分流（deps-plugin-routing）：已分流成插件的条目从插件目录解析、
-        // 不进 libsDirs——这里既不要求它「在 libs 里找得到」，也不报（libs 命中即污染，已在上游报过）。
-        bool routed = false;
-        int sk = 0;
-        while (sk < skipN) { if (skipNames[sk] == dname) { routed = true; break; } sk = sk + 1; }
-        if (routed) { dvi = dvi + 1; continue; }
-        string dfile = dname + ".zpkg";
-        bool dfound = false;
-        string dpath = "";
-        int dd = 0;
-        while (dd < libsDirsN) {
-            dpath = Path.Join(libsDirs[dd], dfile);
-            if (File.Exists(dpath)) { dfound = true; break; }
-            dd = dd + 1;
-        }
-        // 插件包不能作运行期依赖：它只加载进工具链进程、永不链入产物。类型位主判 + 能力位兜底
-        //（未分流的路径：比如 libs 里躺着一个同名插件包但插件目录没有——分流器没认领它，这里兜底）。
-        int dflags = dfound ? PluginZpkg.HeaderFlags(dpath) : 0;
-        if (dfound && PkgKind.IsPluginPkg(PkgKind.Code(dflags), PluginCaps.Mask(dflags))) {
-            ConsoleError.WriteLine("z42c build: [dependencies] `" + dname + "`（" + dpath + "）是插件包（"
-                + PkgKind.Describe(PkgKind.Code(dflags)) + " / " + PluginCaps.Describe(PluginCaps.Mask(dflags))
-                + "），不能作运行期依赖。改法：把它挪进 [plugins] 段，"
-                + "或移到插件目录（Z42_PLUGINS / <sdk>/plugins）后按名依赖（deps-plugin-routing 自动分流）。");
-            return ExitCode.BuildError;
-        }
-        if (!dfound) {
-            string dsearched = "";
-            int ds = 0;
-            while (ds < libsDirsN) {
-                dsearched = dsearched + (ds > 0 ? ", " : "") + libsDirs[ds];
-                ds = ds + 1;
-            }
-            if (libsDirsN == 0) { dsearched = "(无依赖目录——未设 Z42_LIBS，清单也无 path 依赖)"; }
-            ConsoleError.WriteLine("z42c build: [dependencies] `" + dname + "` 未找到 " + dfile
-                + "；已查找：" + dsearched
-                + "。检查包名拼写，或先构建该依赖（path 依赖由 z42c 代建，名字须与其 [project].name 一致）。");
-            return ExitCode.BuildError;
-        }
-        dvi = dvi + 1;
-    }
-    return 0;
-}
-
-// ── ⑩b cached meta 回填（增量条目的 per-file 元数据 → CachedNsMeta）──────────────
-
-// ── ⑩c CompileInputs 装填。null = 失败（诊断已打印）─────────────────────────────
-CompileInputs _fillCompileInputs(ProjectManifest pm, string[] srcs, string[] texts, string[] srcHashes,
-                                 CompilationUnit[] cus, IncrPrep prep, CachedNsMeta[] cachedMetas,
-                                 bool isRelease, bool fix, LanguageFeatures feats, int effOptSet,
-                                 string[] libsDirs, int libsDirsN, WsTier scanTier, SdkLibPlan sdkPlan,
-                                 string[] azPaths, string projectDir, KnobResult kn, string internalOf,
-                                 string[] routedDeps, int routedN) {
+CompileInputs _fillCompileInputs(BuildSourcesOut sources, SourceInputs input, CompilationUnit[] cus, IncrPrep prep,
+                                 bool isRelease, bool fix, LibsDomainOut libs, PluginSetupOut plugins,
+                                 KnobResult kn, string internalOf) {
+    ProjectManifest pm = sources.Pm;
+    string[] declared = RuntimeDependencies.Resolve(pm, libs.LibsDirs, libs.LibsDirsN, plugins.DepNames,
+        libs.SdkPlan, new ConsoleReporter("z42c build: "));
+    if (declared == null) { return null; }
     CompileInputs cin = new CompileInputs();
-    cin.SourceRoot = projectDir;
+    cin.SourceRoot = sources.ProjectDir;
     // 🔴 cin.Files 必须是**真实路径**，不能换成显示名：它直接成为 `ZbcFileZ.SourceFile`
     // （PackageCompile.z42 `string rel = files[i]`）进而进入 zpkg，由 `_stabilizeSourceIdentity`
     // 按 projectDir 相对化来保证「同一份源换目录编出的字节相同」。换成 cwd 相对的显示名后，
     // 那次相对化会因前缀不匹配而失效 ⇒ 可复现 build_id 判红。
     // 显示名只走 Parser（诊断位置）与诊断呈现两处，不进产物。
-    cin.Texts = texts; cin.Files = srcs; cin.SrcHashes = srcHashes; cin.SrcCount = srcs.Length;
-    cin.Cus = cus; cin.CachedMods = prep != null ? prep.Cached : null; cin.CachedMetas = cachedMetas;
+    cin.Texts = input.Texts; cin.Files = sources.Srcs; cin.SrcHashes = input.Hashes; cin.SrcCount = sources.Srcs.Length;
+    cin.Cus = cus; cin.CachedMods = prep != null ? prep.Cached : null;
+    cin.CachedMetas = IncrementalMetadata.From(prep, cin.SrcCount);
+    cin.FilePlan = prep != null ? prep.Plan : null;
     cin.Name = pm.Project.Name; cin.Version = pm.Project.Version; cin.Kind = pm.Project.Kind;
     // plugin-internal-access：--internal-of 传入宿主包名 ⇒ 宿主按同包待遇加载（internal 可见），
     // 与测试单元的 ParentPkg 同一机制。空 = 普通编译（逐字节不变）。
@@ -624,42 +554,20 @@ CompileInputs _fillCompileInputs(ProjectManifest pm, string[] srcs, string[] tex
     cin.HasEntry = pm.Project.HasEntry; cin.Entry = pm.Project.Entry;
     cin.IsRelease = isRelease;
     cin.Fix = fix;         // PR7-wire：`--fix` → _runAnalyzers 传 6-参 Run，analyzer 携修复就地重写源
-    cin.Features = feats;   // add-l0-protocol-table：喂给解析器的语法特性门
-    cin.OptSet = effOptSet;   // wire-optimize-manifest：上方已按 CLI > toml > profile 解出
-    cin.LibsDirs = libsDirs; cin.LibsDirsN = libsDirsN;
-    cin.Tier = scanTier;
-    // deps-plugin-routing：分流成插件的条目不进 DeclaredDeps——它不链入产物，也就不该出现在
-    // zpkg 的 DEPS 段（下游闭包 / bundle 由此免于「exe dep 未找到」的追问）。
-    string[] declaredDeps = new string[pm.DepCount];
-    int ddi = 0; int ddn = 0;
-    while (ddi < pm.DepCount) {
-        bool routed = false;
-        int rk = 0;
-        while (rk < routedN) { if (routedDeps[rk] == pm.Deps[ddi].Name) { routed = true; break; } rk = rk + 1; }
-        if (!routed) { declaredDeps[ddn] = pm.Deps[ddi].Name; ddn = ddn + 1; }
-        ddi = ddi + 1;
-    }
-    // add-sdk-libs：放行的 SDK 库（传递闭包 / analyzer 免声明）也算已声明 —— DepIndex 要索引它们、E0497 要放行。
-    // 同 workspace 成员名的放行在 `PackageCompile._resolveDeps` 侧并（retire-member-dep-decls）——
-    // 那份不得进 zpkg DEPS，见 SdkLibs.WithMembers 头注。
-    string[] declaredAll = SdkLibs.ExtendDeclared(declaredDeps, ddn, sdkPlan);
-    cin.DeclaredDeps = declaredAll; cin.DepCount = declaredAll.Length;
+    cin.Features = kn.Features; cin.OptSet = kn.OptSet;
+    cin.LibsDirs = libs.LibsDirs; cin.LibsDirsN = libs.LibsDirsN; cin.Tier = libs.ScanTier;
+    cin.DeclaredDeps = declared; cin.DepCount = declared.Length;
     // fix-crosspkg-ns-reachability：走到这里就是**真的读了一份 manifest**（`pm`）⇒ 执行依赖契约（E0497）。
     // REPL / 单测 / 裸 emit 不经本函数，保持默认 false——它们没有「声明」可依据。
     // 单文件同样走这里，但 launcher 已把 SDK libs 写进它的合成清单，故自然放行。
     cin.EnforceDeclaredDeps = true;
-    // 编译器侧插件 zpkg → 加载进编译器、编译期运行、**不链入目标产物**。路径已在 ③ 一次解析完（`[plugins]`
-    // 条目代建、[dependencies] 分流、携带），此处只挂上去。同一批 zpkg 既承载
-    // analyzer 也承载 generator——PackageCompile 经 AnalyzerLoader / GeneratorLoader 各按接口发现。**不设
-    // 独立字段**：driver 引用 CompileInputs 新字段会成新跨成员符号、撞 F2 冷启动 stale-cache。
-    // z42c 自建无插件 → azPaths 为 null → 不进此块 → 自举 gen1==gen2 逐字节不动。
-    if (azPaths != null) {
-        cin.AnalyzerZpkgs = azPaths; cin.AnalyzerZpkgCount = azPaths.Length;
+    if (plugins.AzPaths != null) {
+        cin.AnalyzerZpkgs = plugins.AzPaths; cin.AnalyzerZpkgCount = plugins.AzPaths.Length;
     }
     // 1c 携带：[plugins.export] → PLGS 段条目（PluginCarry.Resolve，dev 快路径 / release 验产物）。
     // 解析失败判构建失败——携带是发布承诺，钉不进就别让 lib 过。
     if (pm.PluginExportCount > 0) {
-        PluginCarryZ[] carried = PluginCarry.Resolve(pm, projectDir, isRelease);
+        PluginCarryZ[] carried = PluginCarry.Resolve(pm, sources.ProjectDir, isRelease);
         if (carried == null) { return null; }
         cin.CarriedPlugins = carried; cin.CarriedCount = carried.Length;
     }

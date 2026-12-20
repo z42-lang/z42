@@ -1,6 +1,6 @@
 // 前置线（包编译的 ③ generator → ④ analyzer）：只动**源码层**（AST），不碰 IR。
 //
-// 产出交给主编译线（`IrDump.BuildPackageCusGated`）的 union CU（原始在前、生成在后）+ 暂存的诊断。
+// 产出交给主编译线（`PackageCompilation`）的 union CU（原始在前、生成在后）+ 暂存的诊断。
 // 主编译线对 union **只跑一遍** 收集 → 类型检查 → 代码生成 → 优化；前置线有 error 时它只做到类型检查。
 // 对标 Roslyn：generator 产出的语法树并入最终 Compilation，analyzer 在其上运行。
 //

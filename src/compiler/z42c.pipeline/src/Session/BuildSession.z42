@@ -169,7 +169,7 @@ public sealed class BuildSession {
         if (sdk == null) { return BuildSession._fail(BuildExit.BuildError); }
         HostPluginPlan plugins = HostPluginPlan.Prepare(o, inp.LibsDirs, inp.LibsDirsN);
         if (plugins == null) { return BuildSession._fail(BuildExit.BuildError); }
-        string[] declared = BuildSession._declaredDeps(o, inp, sdk, plugins.RoutedNames);
+        string[] declared = RuntimeDependencies.Resolve(pm, inp.LibsDirs, inp.LibsDirsN, plugins.RoutedNames, sdk, rep);
         if (declared == null) { return BuildSession._fail(BuildExit.BuildError); }
         inp.DeclaredDeps = declared; inp.DepCount = declared.Length;
         bool hasPlugins = plugins.RoutedNames != null || pm.PluginCount > 0 || plugins.HasCarriedGenerator;
@@ -223,36 +223,6 @@ public sealed class BuildSession {
         return sdkPlan;
     }
 
-    private static string[] _declaredDeps(BuildOptions o, CompileInputs inp, SdkLibPlan sdk, string[] routedDeps) {
-        ProjectManifest pm = o.Manifest;
-        string[] libs = inp.LibsDirs;
-        int libsN = inp.LibsDirsN;
-        // ⑤ 声明的依赖必须在解析域里（此前 z42b 路径把解析域下所有 zpkg 都当成已声明，这条从不触发）。
-        //    deps-plugin-routing：插件包条目（读头自述）从检查里摘出去——它们经插件目录 / .zpkg path
-        //    解析进工具链、不在运行期解析域（④ 前置的 routedNames；污染拦截也在那里）。
-        string[] declared = new string[pm.DepCount];
-        int dn = 0;
-        int dd = 0;
-        while (dd < pm.DepCount) {
-            string dname = pm.Deps[dd].Name;
-            bool routed = false;
-            if (routedDeps != null) {
-                int rk = 0;
-                while (rk < routedDeps.Length) { if (routedDeps[rk] == dname) { routed = true; break; } rk = rk + 1; }
-            }
-            dd = dd + 1;
-            if (routed) { continue; }
-            string dpath = BuildSession._findInLibs(libs, libsN, dname + ".zpkg");
-            if (dpath == "") {
-                o.Reporter.Fail("[dependencies] `" + dname + "` 未找到 " + dname + ".zpkg；已查找："
-                    + BuildSession._dirList(libs, libsN) + "。检查包名拼写，或先构建该依赖。");
-                return null;
-            }
-            declared[dn] = dname; dn = dn + 1;
-        }
-        return SdkLibs.ExtendDeclared(declared, dn, sdk);
-    }
-
     // ⑥ null 表示走全量编译，解析结果在 inp.Cus。
     private static BuildSessionIncremental _prepareUnits(BuildOptions o, CompileInputs inp, KnobResult kn, bool hasPlugins) {
         ProjectManifest pm = o.Manifest;
@@ -275,7 +245,7 @@ public sealed class BuildSession {
         }
         inp.Cus = cus;
         inp.CachedMods = incremental != null ? incremental.Prep.Cached : null;
-        inp.HostPlan = incremental != null ? incremental.Prep.Plan : null;
+        inp.FilePlan = incremental != null ? incremental.Prep.Plan : null;
         inp.CachedMetas = incremental != null ? incremental.Metas() : null;
         inp.Name = pm.Project.Name; inp.Version = pm.Project.Version; inp.Kind = pm.Project.Kind;
         inp.HasEntry = pm.Project.HasEntry; inp.Entry = pm.Project.Entry;
@@ -385,24 +355,6 @@ public sealed class BuildSession {
             pi = pi + 1;
         }
         return cus;
-    }
-
-    private static string _findInLibs(string[] libs, int n, string file) {
-        int d = 0;
-        while (d < n) {
-            string cand = Path.Join(libs[d], file);
-            if (File.Exists(cand)) { return cand; }
-            d = d + 1;
-        }
-        return "";
-    }
-
-    private static string _dirList(string[] libs, int n) {
-        if (n == 0) { return "(无依赖目录)"; }
-        string s = "";
-        int d = 0;
-        while (d < n) { s = s + (d > 0 ? ", " : "") + libs[d]; d = d + 1; }
-        return s;
     }
 
     private static BuildResult _fail(int code) { return new BuildResult(code, "", ""); }

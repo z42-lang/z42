@@ -235,19 +235,7 @@ public sealed partial class InheritanceResolver {
         Z42Type ft = TypeSubst.Apply(bfs.FieldType, new ClassArgsMap(baseInst));
         if (ft == null || ft is Z42UnknownType) { return bfs; }
         if (ft.Name() == bfs.FieldType.Name()) { return bfs; }
-        FieldSymbol ns = new FieldSymbol(bfs.Name, bfs.Visibility, ft, bfs.IsStatic, bfs.ContainingTypeName);
-        ns.StorageType = bfs.StorageType;
-        ns.RequiredUnionType = bfs.RequiredUnionType;
-        ns.IsReadonly = bfs.IsReadonly;
-        ns.IsConst = bfs.IsConst; ns.ConstVal = bfs.ConstVal;
-        ns.IsDeprecated = bfs.IsDeprecated; ns.DeprecationMsg = bfs.DeprecationMsg;
-        ns.IsProp = bfs.IsProp;
-        ns.IsPropNoSetter = bfs.IsPropNoSetter;
-        ns.PropBackingName = bfs.PropBackingName;
-        ns.SetterVis = bfs.SetterVis;
-        ns.GetterVis = bfs.GetterVis;
-        ns.IsNullable = bfs.IsNullable;   // define-null-check-marks：`?` 标记跟着字段走
-        return ns;
+        return bfs.WithType(ft);
     }
 
     // add-type-based-overloads D7（阶段 8 修复）：override 方法 regKey 对齐。

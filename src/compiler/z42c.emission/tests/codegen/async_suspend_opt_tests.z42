@@ -261,3 +261,14 @@ void test_suspend_propagates_through_calls_and_callbacks() {
     m.Functions[127].Name = "f1";
     Assert.False(IrNoSuspendTable.Compute(m).IsNoSuspend("f0"));
 }
+
+[Test]
+void test_suspend_builtin_contract() {
+    Assert.True(IrSuspendLiveness.IsSuspendingBuiltinName("__async_yield"));
+    Assert.True(IrSuspendLiveness.IsSuspendingBuiltinName("__task_wait_any"));
+    Assert.True(IrSuspendLiveness.IsSuspendingBuiltinName("__net_read"));
+    Assert.True(IrSuspendLiveness.IsSuspendingBuiltinName("__monitor_wait_sender"));
+    Assert.False(IrSuspendLiveness.IsSuspendingBuiltinName("__task_create"));
+    Assert.False(IrSuspendLiveness.IsSuspendingBuiltinName("__async_yield_extra"));
+    Assert.False(IrSuspendLiveness.IsSuspendingBuiltinName(""));
+}

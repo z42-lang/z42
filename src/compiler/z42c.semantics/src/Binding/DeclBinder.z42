@@ -35,11 +35,10 @@ public sealed class DeclBinder {
         while (k < fnames.Length) {
             FieldSymbol fs = ct.Fields.Get(fnames[k]) as FieldSymbol;
             if (!fs.IsStatic) {
-                if (fs.RequiredUnionType != null || MemberResolver.IsComputedStructUnionProperty(ct, fs)
-                    || (map == null && fs.GetterVis != "" && MemberResolver.IsUnionPropertyType(fs.FieldType))) {
-                    env.DefineFieldBinding(fs);
-                }
-                else { env.Define(fnames[k], map == null ? fs.FieldType : TypeSubst.Apply(fs.FieldType, map)); }
+                // 写入限制与联合访问需要保留实际字段。局部变量和参数可在更近的作用域遮蔽它。
+                if (fs.IsReadonly || fs.IsProp || fs.RequiredUnionType != null) {
+                    env.DefineFieldBinding(map == null ? fs : fs.WithType(TypeSubst.Apply(fs.FieldType, map)));
+                } else { env.Define(fnames[k], map == null ? fs.FieldType : TypeSubst.Apply(fs.FieldType, map)); }
             }
             k = k + 1;
         }

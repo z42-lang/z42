@@ -1,0 +1,61 @@
+namespace Z42.Pipeline;
+
+using Std.IO;
+using Z42.Package;
+using Z42.Project;
+
+// 路径依赖已由入口构建，插件已分流。校验和生成声明列表使用同一次遍历，避免两者选择不同的包。
+public static class RuntimeDependencies {
+    public static string[] Resolve(ProjectManifest pm, string[] dirs, int count, string[] routed,
+                                   SdkLibPlan sdk, IBuildReporter reporter) {
+        string[] names = new string[pm.DepCount];
+        int n = 0;
+        for (int i = 0; i < pm.DepCount; i++) {
+            string name = pm.Deps[i].Name;
+            if (RuntimeDependencies._routed(routed, name)) { continue; }
+            string file = name + ".zpkg";
+            string path = RuntimeDependencies._findInLibs(dirs, count, file);
+            if (path == "") {
+                reporter.Fail("[dependencies] `" + name + "` 未找到 " + file
+                    + "；已查找：" + RuntimeDependencies._dirList(dirs, count)
+                    + "。检查包名拼写，或先构建该依赖（path 依赖由 z42c 代建，名字须与其 [project].name 一致）。");
+                return null;
+            }
+            int flags = PluginZpkg.HeaderFlags(path);
+            if (PkgKind.IsPluginPkg(PkgKind.Code(flags), PluginCaps.Mask(flags))) {
+                reporter.Fail("[dependencies] `" + name + "`（" + path + "）是插件包（"
+                    + PkgKind.Describe(PkgKind.Code(flags)) + " / " + PluginCaps.Describe(PluginCaps.Mask(flags))
+                    + "），不能作运行期依赖。改法：把它挪进 [plugins] 段，"
+                    + "或移到插件目录（Z42_PLUGINS / <sdk>/plugins）后按名依赖（deps-plugin-routing 自动分流）。");
+                return null;
+            }
+            names[n] = name;
+            n++;
+        }
+        return SdkLibs.ExtendDeclared(names, n, sdk);
+    }
+
+    private static bool _routed(string[] routed, string name) {
+        if (routed == null) { return false; }
+        foreach (string item in routed) { if (item == name) { return true; } }
+        return false;
+    }
+
+    private static string _findInLibs(string[] libs, int n, string file) {
+        int d = 0;
+        while (d < n) {
+            string cand = Path.Join(libs[d], file);
+            if (File.Exists(cand)) { return cand; }
+            d = d + 1;
+        }
+        return "";
+    }
+
+    private static string _dirList(string[] libs, int n) {
+        if (n == 0) { return "(无依赖目录)"; }
+        string s = "";
+        int d = 0;
+        while (d < n) { s = s + (d > 0 ? ", " : "") + libs[d]; d = d + 1; }
+        return s;
+    }
+}

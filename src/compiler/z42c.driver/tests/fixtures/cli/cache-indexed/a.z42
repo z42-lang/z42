@@ -1,0 +1,2 @@
+namespace TwoFiles;
+int GetValue() { return 42; }

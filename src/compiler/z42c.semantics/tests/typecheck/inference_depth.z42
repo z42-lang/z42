@@ -1,0 +1,53 @@
+namespace Z42cInferenceDepthTests;
+
+using Z42.Semantics;
+using Std.Harness;
+
+[Test]
+void suspend_chain_is_order_independent() {
+    string head = "namespace D; class Rt { [Native(\"__async_yield\")] public static extern void Yield(); }";
+    string tail = "[NoSuspend] int Bad() { return F0(); }";
+    string forward = "";
+    string reverse = "";
+    int i = 0;
+    while (i < 25) {
+        string body = i == 24 ? "Rt.Yield(); return 1;" : "return F" + (i + 1).ToString() + "();";
+        string fn = "int F" + i.ToString() + "() {" + body + "}";
+        forward = forward + fn;
+        reverse = fn + reverse;
+        i = i + 1;
+    }
+    Assert.Equal("E0515", SemanticDump.FirstErrorCode(head + forward + tail));
+    Assert.Equal("E0515", SemanticDump.FirstErrorCode(head + reverse + tail));
+    Assert.Equal("", SemanticDump.FirstErrorCode(head + "int F0(){return F1();} int F1(){return F0();}" + tail));
+}
+
+[Test]
+void passthrough_chain_accepts_synchronous_argument() {
+    string src = "namespace D;";
+    int i = 0;
+    while (i < 17) {
+        string call = i == 16 ? "fn(x)" : "F" + (i + 1).ToString() + "(x, fn)";
+        src = src + "async int F" + i.ToString() + "(int x, async (int) -> int fn) { return await " + call + "; }";
+        i = i + 1;
+    }
+    Assert.Equal("", SemanticDump.FirstErrorCode(src + "int Caller(){ return F0(5, v => v * 2); }"));
+}
+
+[Test]
+void static_var_chain_is_order_independent() {
+    string head = "namespace D; public static class Config {";
+    string tail = "} string Mismatch() { return Config.V0; }";
+    string forward = "";
+    string reverse = "";
+    int i = 0;
+    while (i < 9) {
+        string value = i == 8 ? "42" : "Config.V" + (i + 1).ToString();
+        string field = "public static var V" + i.ToString() + " = " + value + ";";
+        forward = forward + field;
+        reverse = field + reverse;
+        i = i + 1;
+    }
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(head + forward + tail));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(head + reverse + tail));
+}

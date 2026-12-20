@@ -1,7 +1,7 @@
 # z42c.pipeline
 
 ## 职责
-编译管线编排（单文件 + 包级 Lexer→Parser→Sem→IR→Emit）+ 依赖扫描 + workspace 构建 + 文件级增量。编译器后端的编排层，向下调 `z42c.emission` 编译（包编译门面 `IrDump`）、`z42.package` 产 zpkg。
+编译管线编排（单文件 + 包级 Lexer→Parser→Sem→IR→Emit）+ 依赖扫描 + workspace 构建 + 文件级增量。编译器后端的编排层，向下调 `z42c.emission` 编译（包编译入口 `PackageCompilation`）、`z42.package` 产 zpkg。
 
 `Session/PackageOutput` 按编译并行度为写包器提供模块调度。单线程或单模块直接使用串行写端。
 
@@ -30,6 +30,8 @@
 
 `tests/fixtures/` 放 harness 驱动的夹具工程，不是 `[Test]` 单元；约定见
 [测试用例组织规范](../../../docs/internals/src/devinfra/test-layout.md)。
+
+多文件发射基准 `benches/z42c.pipeline.bench.union-package.z42.toml` 对比 32 个文件中存在和不存在 union 的包编译，固定单线程，校验每个文件都产生了函数。
 
 完整 HostTarget 请求基准：`benches/z42c.pipeline.bench.host-session.z42.toml`，规范产物为 `artifacts/build/compiler/z42c.pipeline/<profile>/benches/host-session/`。六个 `[Benchmark]` 覆盖内建 `[Forward]` 重生成、8 文件 debug/release 无改动、两个文件中 64 对 partial 碎片全命中、1 文件小控制和显式关闭增量的完整请求；夹具与初建不计入 Bencher，计时后核对产物并清理。它不含 VM 启动和 workspace 编排，也不代表首次建立缓存的代价。
 
@@ -85,6 +87,8 @@ HostTarget、依赖函数体修改和缓存 IR 恢复基准都使用 runner 提�
 | `src/Incremental/BuildSessionIncremental.z42` | HostTarget 的请求/清单增量策略、独立 `host-target` 缓存身份与生命周期；带插件及 AnalyzerChild 保持全量，命中也执行包检查、lint 和产物写出 |
 | `src/Incremental/IncrementalCompilation.z42` | CLI/HostTarget 共用的解析、名字失效闭包、IR 校验与恢复；`IncrementalModels.z42` 承载状态，`IncrementalTasks.z42` 承载独立文件任务 |
 | `src/Incremental/SurfaceHash.z42` | 名字级声明面与全局 using 上下文指纹；全局上下文变化使整包重编 |
+| `src/Incremental/PackageReuse.z42` | 全包推导结束后比对挂起、透传和生成结果，更新实际复用计划 |
+| `src/Dependency/RuntimeDependencies.z42` | CLI 与宿主共用运行期依赖校验。过滤工具链插件，再按声明顺序与 SDK 放行范围生成列表 |
 | `src/Incremental/IncrementalMetadata.z42` | 缓存 UsedDepNs、UsedNs 和 per-CU 警告投影，避免命中后丢失诊断观测 |
 | `src/Incremental/IncrementalCacheWriter.z42` | 两入口共享 IR/meta/源清单持久化，先 IR 后 meta；失败非致命 |
 | `src/Incremental/BuildCacheIdentity.z42` | 两入口共享依赖、opt、syntax 与清单身份；HostTarget 另附角色和 lint 决策 |

@@ -1,5 +1,4 @@
 namespace Z42.Emission;
-using Std.Threading;
 using Z42.Semantics;
 using Z42.Symbols;
 
@@ -11,61 +10,7 @@ using Z42.Optimization;
 
 // IR dump/emit + 包编译门面（port-z42c-codegen CG-1A）：源 → typecheck → codegen → .zasm-like IR 文本 / .zbc
 // 字节 / CompiledModuleZ 束。供 [Test] 断言 + driver `--dump-ir`/`--emit-zbc` + pipeline 包编译。
-// 跨包公开 API 全留本类（自举稳定：pipeline/driver 依赖的接口冻结）；私有 CU 编译内核分出 CuCompile、
-// CU 预处理/ns 遮蔽分出 CuPreprocess（irdump-pipeline-split，均同包内消费故 member-compile 内解析）。
-
-// parallelize-package-compile：per-file 编译任务（★② 主并行段）。承载 BuildPackageCus 的 per-file
-// 循环体——cached 回填 或 _compileCu（typecheck+codegen）→ file-scope 检查 → 导出抽取，每项写自己
-// 的 _r[i]。所有输入字段在并行前冻结、Run 内只读（symbols 数据字段 + deps/imported/各聚合表）；
-// 唯 _r[i] 各写各槽 → 确定性、可并行（完成序不影响结果）。诊断已 per-file 隔离进 _r[i]。
-sealed class CompileCuTask {
-    CompilationUnit[] _cus; string[] _files; SymbolTable _symbols;
-    DependencyIndex _deps; ImportedSymbols _imported;
-    LocalClassSet _localClasses; bool _isRelease;
-    StrMap _partialMerged; int _optSet; IrModule[] _cached;
-    ExportedFuncZ[] _allFuncs; int _afc;
-    StructLayout _layouts;   // perf-layouts-once：包级预计算布局表（并行段只读；各 CU 用 ForkView 视图）
-    // complete-generic-instantiation S1：包级泛型体登记表（同 `_layouts`，并行段只读共享）。
-    StrMap _pkgGenerics; StrMap _pkgGenericTypes;
-    CuBinding[] _bindings;
-    CompiledModuleZ[] _r;
-    // 包里已有收集期错误（收集期诊断要到并行段之后才分发到各文件，per-file 的 diags 看不见它们）⇒
-    // 各文件照常类型检查、报诊断，但都不进代码生成（`CuCompile.GenerateIfClean`）。构造后由 BuildPackageCus 设置。
-    public bool PkgHasErrors;
-    public StrMap DebugSources;
-    public CompileCuTask(CompilationUnit[] cus, string[] files, SymbolTable symbols,
-                         DependencyIndex deps, ImportedSymbols imported,
-                         LocalClassSet localClasses, bool isRelease,
-                         StrMap partialMerged, int optSet, IrModule[] cached,
-                         ExportedFuncZ[] allFuncs, int afc,
-                         StructLayout layouts, StrMap pkgGenerics,
-                         StrMap pkgGenericTypes, CuBinding[] bindings, CompiledModuleZ[] r) {
-        this._cus = cus; this._files = files; this._symbols = symbols;
-        this._deps = deps; this._imported = imported;
-        this._localClasses = localClasses; this._isRelease = isRelease;
-        this._partialMerged = partialMerged; this._optSet = optSet; this._cached = cached;
-        this._allFuncs = allFuncs; this._afc = afc;
-        this._layouts = layouts;
-        this._pkgGenerics = pkgGenerics; this._pkgGenericTypes = pkgGenericTypes;
-        this._bindings = bindings; this._r = r;
-    }
-    public void Run(int i) {
-        if (this._cached != null && this._cached[i] != null) {
-            // cached：typecheck/codegen 跳过；ns/usings 来自当前 AST/源（与 fresh 同源）。
-            string nsReal = this._cus[i].HasNamespace ? this._cus[i].Namespace : "";
-            string[] us = IrDump.UsingsOf(this._cus[i]);
-            this._r[i] = new CompiledModuleZ(this._cached[i], nsReal, us, us.Length, new string[0], 0, 0);
-        } else {
-            this._r[i] = CuCompile._compileCu(this._cus[i], this._files[i], this._symbols, this._deps,
-                this._imported, this._localClasses, this._isRelease, this._partialMerged,
-                this._optSet, this._layouts, this._pkgGenerics, this._pkgGenericTypes, this.PkgHasErrors, this._bindings[i], this.DebugSources);
-        }
-        string ns2 = "main";                                 // no-ns build 路径缺省（C# 字节实证）
-        if (this._cus[i].HasNamespace) { ns2 = this._cus[i].Namespace; }
-        this._r[i].Exported = ExportedTypeExtractor.ExtractP(this._cus[i], this._symbols, ns2,
-            this._allFuncs, this._afc, this._localClasses.Declarations());
-    }
-}
+// 包级声明收集与并行调度由 PackageCompilation 负责。
 
 public static class IrDump {
     // 指定函数（key="Class.Method" / 顶层函数名）的 IR 文本。
@@ -152,107 +97,14 @@ public static class IrDump {
                                                     bool isRelease, IrModule[] cachedModules, int optSet) {
         return IrDump.BuildPackageCusGated(srcs, files, count, cus, deps, imported, isRelease, cachedModules, optSet, false, null);
     }
-    // `upstreamErrors`：前置线（generator 护栏 / analyzer）已经报了 error ⇒ 这次编译注定不产出，
-    // 各文件照常收集 + 类型检查（诊断一次报全），但都不进代码生成与优化——与包级收集期错误同一道门。
-    [Suppress("style.fnLinesHard", "76 body lines；拆分见 code-organization.md")]
+
+    // 保留外部调用方的入口。已有 AST 时编译过程无需重新读取源码。
     public static CompiledModuleZ[] BuildPackageCusGated(string[] srcs, string[] files, int count,
-                                                         CompilationUnit[] cus,
-                                                         DependencyIndex deps, ImportedSymbols imported,
+                                                         CompilationUnit[] cus, DependencyIndex deps, ImportedSymbols imported,
                                                          bool isRelease, IrModule[] cachedModules, int optSet,
                                                          bool upstreamErrors, StrMap debugSources) {
-        int i = 0;
-        CuPreprocess._injectGlobalUsings(cus, count);   // add-global-using：包级 using 注入每个 CU（须在符号收集前）
-        SymbolCollector coll = new SymbolCollector();
-        SymbolTable symbols = coll.CollectAll(cus, files, count, imported);   // add-partial-types：files 供主碎片跟踪 + 合并校验
-        // Resolve declaration bounds before initializer or body binding.
-        var constraints = new ConstraintChecker(coll.Diags);
-        for (int ci = 0; ci < count; ci = ci + 1) {
-            constraints.Resolve(cus[ci], symbols.WithCu(cus[ci]));
-        }
-        // infer-var-field-types：SymbolCollect 后、TSIG Export 前——从初始化器推断 static var
-        // 字段类型、回写 fs.FieldType（消除「var」降级态，使导出 + 跨包消费得真实类型）。
-        VarFieldInfer.Run(cus, count, symbols);
-        if (count > 0) { CuCompile.CheckUnionEmission(symbols, coll.Diags, cus[0].Span); }
-        // 全命中仍需重新提取导出签名。发射器和跨文件基类导出共享一份包内声明索引。
-        LocalClassSet localClasses = LocalClassSet.Build(cus, count, symbols);
-        ExportedFuncZ[] allFuncs = new ExportedFuncZ[4];   // 全包自由函数（文件序+声明序，C# sem.Funcs 兄弟泄漏镜像）
-        int afc = 0;
-        bool anyFresh = false;
-        while (i < count) {
-            if (cachedModules == null || cachedModules[i] == null) { anyFresh = true; }
-            // F3：仅抽自由函数（此前全量 Extract 只留 Functions，class/interface/enum/delegate/impl 全丢弃）。
-            ExportedFuncZ[] ownFuncs = ExportedTypeExtractor.ExtractFuncs(cus[i], symbols);
-            int f = 0;
-            while (f < ownFuncs.Length) {
-                if (afc == allFuncs.Length) {
-                    ExportedFuncZ[] b = new ExportedFuncZ[allFuncs.Length * 2];
-                    int k = 0; while (k < afc) { b[k] = allFuncs[k]; k = k + 1; }
-                    allFuncs = b;
-                }
-                allFuncs[afc] = ownFuncs[f];
-                afc = afc + 1;
-                f = f + 1;
-            }
-            i = i + 1;
-        }
-        // 仅 _compileCu 读取下列状态。有任意未命中时必须包含所有 CU 的声明和碎片。
-        StrMap partialMerged = null;
-        StructLayout layouts = null;
-        StrMap pkgGenerics = null;
-        StrMap pkgGenericTypes = null;
-        CuBinding[] bindings = null;
-        if (anyFresh) {
-            partialMerged = CuCompile._buildMergedPartial(cus, count, symbols);
-            if (coll.Diags.ErrorCount() == 0) { layouts = StructLayout.BuildFromSymbols(symbols); }
-            pkgGenerics = new StrMap();
-            pkgGenericTypes = new StrMap();
-            bindings = new CuBinding[count];
-            IrDump._prepareGenericRegistry(cus, count, symbols, cachedModules, bindings, pkgGenerics, pkgGenericTypes);
-        }
-        CompiledModuleZ[] r = new CompiledModuleZ[count];
-        CompileCuTask _task = new CompileCuTask(cus, files, symbols, deps, imported,
-            localClasses, isRelease, partialMerged, optSet, cachedModules, allFuncs, afc,
-            layouts, pkgGenerics, pkgGenericTypes, bindings, r);
-        _task.PkgHasErrors = upstreamErrors || coll.Diags.ErrorCount() > 0;
-        _task.DebugSources = debugSources;
-        Parallel.ForThreads(0, count, (int index) => { _task.Run(index); }, ParallelConfig.Jobs(count));
-        // add-partial-types：分发 partial 合并的包级诊断到对应文件的 CompiledModuleZ（按 Span.File 匹配；无匹配落 0 号）。
-        // 这些诊断在 CollectAll（包级）产生，不属于任一 _compileCu 的 per-file bag，故此处并入使 PackageCompile 诊断门捕获。
-        int pdi = 0;
-        while (pdi < coll.Diags.Count()) {
-            Diagnostic dg = coll.Diags.Get(pdi);
-            int tgt = 0;
-            int fj = 0;
-            while (fj < count) { if (files[fj] == dg.Span.File) { tgt = fj; } fj = fj + 1; }
-            r[tgt].Add(dg);   // 按严重级别计错（收集期 bag 里不止 partial 诊断）
-            pdi = pdi + 1;
-        }
-        return r;
-    }
-
-    // 轻量探测含泛型声明的 CU 并并行绑定，再单遍登记到包级泛型体表（产物与串行逐字节一致）。
-    private static void _prepareGenericRegistry(CompilationUnit[] cus, int count, SymbolTable symbols,
-                                                IrModule[] cachedModules, CuBinding[] bindings,
-                                                StrMap pkgGenerics, StrMap pkgGenericTypes) {
-        int[] genericCus = new int[count];
-        int genericCount = 0;
-        int pi2 = 0;
-        while (pi2 < count) {
-            if (IrGen.HasGenericDeclarations(cus[pi2])) {
-                genericCus[genericCount] = pi2;
-                genericCount = genericCount + 1;
-            }
-            pi2 = pi2 + 1;
-        }
-        if (genericCount == 0) { return; }
-        SemanticModel[] genModels = new SemanticModel[count];
-        Parallel.ForThreads(0, genericCount, (int slot) => {
-            int ci = genericCus[slot];
-            var binding = CuCompile.Bind(cus[ci], symbols);
-            genModels[ci] = binding.Model;
-            if (cachedModules == null || cachedModules[ci] == null) { bindings[ci] = binding; }
-        }, ParallelConfig.Jobs(genericCount));
-        IrGen.ScanGenericBodies(cus, count, genModels, symbols, pkgGenerics, pkgGenericTypes);
+        var compilation = new PackageCompilation(cus, files, count, imported);
+        return compilation.Emit(deps, isRelease, cachedModules, optSet, upstreamErrors, debugSources);
     }
 
     // 公开：带跨包依赖的编译（CI-4）。imported 合并符号表；deps 驱动静态调用 FQ 命中。
@@ -287,26 +139,11 @@ public static class IrDump {
         gen.Diags = diags;   // diag-recursive-generic：单态化不收敛报 E0503
         // optSet 由调用方给（默认见 `EmitZbcDefaultOpt`，golden 的 `opt_all` sidecar 传 Opt.All）。
         IrModule irm = CuCompile.GenerateIfClean(gen, cu, model, optSet);
-        // usings 抽取（DEPS 用）
-        string[] usings = new string[4];
-        int uc = 0;
-        int i = 0;
-        while (i < cu.DeclCount) {
-            if (cu.Decls[i] is UsingDecl) {
-                if (uc == usings.Length) {
-                    string[] b = new string[usings.Length * 2];
-                    int k = 0; while (k < uc) { b[k] = usings[k]; k = k + 1; }
-                    usings = b;
-                }
-                usings[uc] = (cu.Decls[i] as UsingDecl).Name;
-                uc = uc + 1;
-            }
-            i = i + 1;
-        }
+        string[] usings = IrDump.UsingsOf(cu);
         string ns = "";
         if (cu.HasNamespace) { ns = cu.Namespace; }
         string[] depRefs = CuCompile.DepRefsOf(fe.Tc, model);
-        var cm2 = new CompiledModuleZ(irm, ns, usings, uc, depRefs, depRefs.Length, 0);
+        var cm2 = new CompiledModuleZ(irm, ns, usings, usings.Length, depRefs, depRefs.Length, 0);
         cm2.AddAll(diags);
         return cm2;
     }

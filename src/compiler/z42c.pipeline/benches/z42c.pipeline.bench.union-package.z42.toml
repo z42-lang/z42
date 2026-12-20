@@ -1,0 +1,11 @@
+[project]
+name = "z42c.pipeline.bench.union-package"
+version = "0.1.0"
+kind = "exe"
+[sources]
+include = ["union_package_bench.z42"]
+[dependencies]
+"z42c.emission" = "0.1.0"
+"z42c.core" = "0.1.0"
+[build]
+output_dir = "../../../../artifacts/build/compiler/z42c.pipeline/${profile}/benches/union-package"
