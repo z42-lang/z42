@@ -186,7 +186,7 @@ scripts/
     │   └── sdk/                  桌面 SDK 验证：`package sdk --verify` 的执行器与自检（README 有功能索引）
     │       ├── verify.z42              入口 + 发行包夹具套件（用例在 `src/toolchain/launcher/tests/fixtures/package/`）+ golden 腿
     │       ├── goldens.z42             发行包 golden 编译 / 分模式运行，输出与退出码共同判定
-    │       ├── goldens_selfcheck.z42   真实退出 0 / 7、输出不符和编译失败回归
+    │       ├── goldens_selfcheck.z42   退出码、输出、编译与启动失败、JIT 过滤回归
     │       ├── package_selfcheck.z42   packages.toml 自检的聚合（`--verify` 的第一步）
     │       ├── {packages_config,install,release}_selfcheck.z42  清单解析 / 组件安装 / 发布归档各自的自检层
     │       ├── {cargo_artifacts,cargo_capture}_selfcheck.z42  Cargo 产物输入定位 / 捕获传输（stdout 逐字节一致、保留子进程退出码）的回归
