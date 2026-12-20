@@ -277,32 +277,7 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
 
     // 解构声明（模式匹配 B）：`T(x,y) = init;`。绑进**当前 env**（后续语句可见，同 is 语义，非 PushScope）。
     // 复用模式引擎 Bind（record/arity/字段类型校验 + 绑定注册）；再 CheckIrrefutable 静态保证不可失败。
-    private static bool _exitsGuard(BoundStmt s) {
-        if (s is BoundBreak || s is BoundContinue || FlowAnalyzer.NeverCompletes(s)) { return true; }
-        if (s is BoundBlock) {
-            BoundBlock block = s as BoundBlock;
-            for (int i = 0; i < block.Count; i++) {
-                if (StmtBinder._exitsGuard(block.Stmts[i])) { return true; }
-            }
-        }
-        if (s is BoundIf) {
-            BoundIf branch = s as BoundIf;
-            return branch.HasElse && StmtBinder._exitsGuard(branch.Then) && StmtBinder._exitsGuard(branch.Else);
-        }
-        return false;
-    }
-
-    private BoundStmt _bindDeconstructDecl(DeconstructDeclStmt d, TypeEnv env, Z42Type ret) {
-            if (d.Failure != null) {
-                BoundExpr value = this._tc._expr._bindExpr(d.Init, env);
-                BoundStmt failure = this._bindBlock(d.Failure, env, ret);
-                if (!StmtBinder._exitsGuard(failure)) {
-                    this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "let-else failure block must exit control flow", d.Failure.Span);
-                }
-                BoundPattern guard = this._tc._pattern.Bind(d.Pat, value.Type(), env);
-                return new BoundIf(new BoundIsPatternExpr(value, guard, d.Span),
-                    new BoundBlock(new BoundStmt[0], 0, d.Span), true, failure, d.Span);
-            }
+    private BoundStmt _bindDeconstructDecl(DeconstructDeclStmt d, TypeEnv env) {
             BoundExpr init = this._tc._expr._bindExpr(d.Init, env);
             BoundPattern pat = this._tc._pattern.Bind(d.Pat, init.Type(), env);
             this._tc._pattern.CheckIrrefutable(pat, init.Type(), d.Span);
@@ -700,7 +675,7 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
         }
         return statement;
     }
-    public BoundStmt VisitDeconstructDeclStmt(DeconstructDeclStmt n, StmtCtx d) { return this._bindDeconstructDecl(n, d.Env, d.Ret); }
+    public BoundStmt VisitDeconstructDeclStmt(DeconstructDeclStmt n, StmtCtx d) { return this._bindDeconstructDecl(n, d.Env); }
     public BoundStmt VisitReturnStmt(ReturnStmt n, StmtCtx d) { return this._bindReturn(n, d.Env, d.Ret); }
     public BoundStmt VisitIfStmt(IfStmt n, StmtCtx d) { return this._bindIfStmt(n, d.Env, d.Ret); }
     public BoundStmt VisitWhileStmt(WhileStmt n, StmtCtx d) { return this._bindWhile(n, d.Env, d.Ret); }

@@ -12,7 +12,6 @@ parameter    = [ "ref" | "params" ], type, identifier, [ "=", expression ] ;
 function     = type, identifier, parameters, ( block | "=>", expression, ";" ) ;
 block        = "{", { statement }, "}" ;
 local        = ( type | "var" ), identifier, [ "=", expression ], ";" ;
-guarded      = "let", pattern, "=", expression, "else", block, ";" ;
 loopPattern  = "var", tuplePattern | identifier, "(", pattern, { ",", pattern }, ")" ;
 tuplePattern = "(", pattern, ",", pattern, { ",", pattern }, ")" ;
 foreach      = "foreach", "(", ( type, identifier | "var", identifier | loopPattern ), "in", expression, ")", statement ;
@@ -35,7 +34,7 @@ argument     = [ identifier, ":" ], [ "ref" ], expression ;
 | `type`、`typeArgs` | [基本类型](types.md)、[泛型类型](generic-types.md)、[元组](tuples.md)、[数组](arrays.md) |
 | `statement`、`local` | [控制流](control-flow.md)、[作用域](scope.md)、[异常](exceptions.md) |
 | `hole`、`width`、`format` | [插值串](strings.md) |
-| `guarded`、`pattern`、`foreach`、`loopPattern`、`tuplePattern` | [模式匹配](pattern-matching.md)、[循环解构](iteration.md) |
+| `pattern`、`foreach`、`loopPattern`、`tuplePattern` | [模式匹配](pattern-matching.md)、[循环解构](iteration.md) |
 | `range`、`bound`、`slice`、`fromEnd`、`tupleLiteral`、`tupleElement`、`tupleType` | [控制流](control-flow.md)、[数组](arrays.md)、[元组](tuples.md) |
 | `expression`、`target`、`argument` | [优先级](operators.md)、[方法调用](dispatch.md)、[命名实参](named-arguments.md) |
 

@@ -1,11 +1,6 @@
-namespace Z42cSemanticsGuardTupleTests;
+namespace Z42cSemanticsTupleFormatTests;
 using Z42.Semantics;
 using Std.Harness;
-
-[Test]
-void guard_must_exit() {
-    Assert.Equal("E0402", SemanticDump.FirstErrorCode("void Main(){ let 0 = 1 else { }; }"));
-}
 
 [Test]
 void tuple_labels_are_unique() {

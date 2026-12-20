@@ -1,8 +1,0 @@
-union ReadResult { End, Bytes(int) }
-
-int Count(ReadResult result) {
-    let .Bytes(n) = result else { };
-    return n;
-}
-
-void Main() { Count(.End); }

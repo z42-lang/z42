@@ -34,7 +34,7 @@
 | 14 | 接口 | `types/interfaces` | 声明与实现（E0412）、多接口、`is`/`as`、接口属性（get/set 两份契约）、接口继承与向上转换、接口 vs 抽象类 | 🟢 |
 | 15 | 值类型与记录 | `types/structs-records` | `struct` 值语义与不参与继承（**字段数无关**）、`[Record]` 四样合成、`with`（仅 record class）、🔴 表达式体构造器里的元组赋值不动字段（报 E0482）、打印 struct 走 `ToString` | 🟢 |
 | 15a | 运算符重载 | `types/operator-overloading` | 计数器的静态 `+`、实例 `+=`、返回值与写回 | 🟢 |
-| 16 | 枚举、具名联合与模式匹配 | `types/patterns` | `enum`、具名 `union` 与载荷、`switch` 的覆盖检查、位置与属性解构、守卫、组合子、普通解构与 `let … else` | 🟢 |
+| 16 | 枚举、具名联合与模式匹配 | `types/patterns` | `enum`、具名 `union` 与载荷、`switch` 的覆盖检查、位置与属性解构、守卫、组合子、普通解构 | 🟢 |
 | 17 | 泛型基础 | `types/generics` | 类型参数与类型实参、泛型类与泛型方法、类型推断、`typeof(T)` | 🟢 |
 | 18 | 异常处理 | `types/exceptions` | 抛出与捕获，`finally` 与调用栈，自定义异常，`using` 与 `IDisposable` | 🟢 |
 | 19 | Lambda、闭包与委托 | `types/lambdas` | 函数类型与捕获，`Action` / `Func` / `Predicate`，方法组与委托身份 | 🟢 |

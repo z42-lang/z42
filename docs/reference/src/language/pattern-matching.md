@@ -28,7 +28,7 @@ Pattern :=
   | < <const> | <= <const>
 ```
 
-下面用 `switch` 和 `is` 展示模式匹配。模式也可用于解构声明、循环头和 `let … else`。
+下面用 `switch` 和 `is` 展示模式匹配。模式也可用于解构声明和循环头。
 
 ```z42
 // ① switch 语句
@@ -120,10 +120,10 @@ if (v is 1 ..= 100) { ... }
 
 | 组合子 | 语法 | 语义 | 位点 |
 |--------|------|------|------|
-| or | `P1 \| P2 \| ...` | 任一子模式匹配即匹配 | `switch`、`is`、`let … else` |
-| `@` 绑定 | `name @ P` | 绑 `name` 到整个 subject **且** 匹配子模式 `P` | `switch`、`is`、`let … else` |
-| `..=` 范围 | `lo ..= hi` | `subj >= lo && subj <= hi`（含端点）；仅可全序基元 | `switch`、`is`、`let … else` |
-| 关系 | `> v` / `>= v` / `< v` / `<= v` | `subj <op> v`；仅可全序基元 | `switch`、`is`、`let … else` |
+| or | `P1 \| P2 \| ...` | 任一子模式匹配即匹配 | `switch`、`is` |
+| `@` 绑定 | `name @ P` | 绑 `name` 到整个 subject **且** 匹配子模式 `P` | `switch`、`is` |
+| `..=` 范围 | `lo ..= hi` | `subj >= lo && subj <= hi`（含端点）；仅可全序基元 | `switch`、`is` |
+| 关系 | `> v` / `>= v` / `< v` / `<= v` | `subj <op> v`；仅可全序基元 | `switch`、`is` |
 
 ### 边界（`..=` / 关系）
 
@@ -205,8 +205,8 @@ flowchart LR
 | `..=` | `Ge(subj, lo)` 短路 → `Le(subj, hi)` | — |
 | 关系 | `Gt/Ge/Lt/Le(subj, v)` | — |
 
-`switch` 逐臂尝试模式和守卫，`is` 将匹配结果合并为布尔值。`let … else` 复用模式测试，
-匹配失败进入退出块，匹配成功后绑定可供后续语句使用。`foreach` 解构则在循环体开头执行普通解构声明。
+`switch` 逐臂尝试模式和守卫，`is` 将匹配结果合并为布尔值。
+`foreach` 解构在循环体开头执行普通解构声明。
 
 ### 两条实现铁律
 
@@ -224,25 +224,9 @@ flowchart LR
 格式 bump、无新 runtime、无新关键字**（扩 `switch`；`is` 已有；守卫复用 `if`）。新语法只在测试文件出现，
 上一 nightly 的 z42c 仍能编当前源（满足两-nightly 纪律）。
 
-## 可失败解构
-
-```z42
-union Message { Text(string), End }
-int Size(Message msg) {
-    let Message.Text(s) = msg else { return 0; };
-    return s.Length;
-}
-```
-
-`let 模式 = 表达式 else { ... };` 只求值一次。匹配成功后，绑定对同一块的后续语句可见。
-失败分支看不到新绑定，必须通过 `return`、`throw`、合法的 `break` 或 `continue` 等退出。
-允许继续执行的失败分支报 `E0402`。这里的 `let` 是上下文用词。
-
 ## 解构声明 `Point(x, y) = p`
 
-模式匹配的**第四个应用位点**：把一个 record 直接按位置解构到**新声明的局部变量**，无需 `switch`/`is`
-外壳。是 Rust `let Point{x,y} = p;` / C# `var (x,y) = p;` 的对应物——积类型数据消费的最简形态。绑定在
-后续语句可见（同普通局部声明的作用域）。
+可以直接把 record 按位置解构到**新声明的局部变量**。绑定在同一块的后续语句中可见。
 
 ```z42
 [Record] class Point(int X, int Y);
@@ -263,7 +247,7 @@ Line(Point(ax, ay), Point(bx, by)) = seg;    // 嵌套解构
 2. **类型精确匹配**：每个位置模式的类型须与被解构值的静态类型**精确一致**（顶层=`= e` 右侧静态类型，
    嵌套=父 record 的字段类型）——保证 `IsInstance` 恒真、无需运行期类型测试。
 
-对齐 Rust `let`（只收 irrefutable 模式；可失败要 `let-else`）。lowering **无 IsInstance、无失败分支**：
+需要处理匹配失败时，使用 `is` 或 `switch`。解构声明的 lowering **无 IsInstance、无失败分支**：
 只逐字段 `field_get` 直读 + 绑定，递归下降嵌套位置（`PatternEmitter.EmitIrrefutable`）。解析用一条 lookahead
 判别 `T ( ... ) =`（`StmtParser._isDeconstructDeclStart`）与函数调用语句（后随 `;`）区分。
 

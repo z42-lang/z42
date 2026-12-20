@@ -25,7 +25,7 @@ foreach (Point(x, y) in points) { /* Point 是位置 record */ }
 
 解构在每次迭代开始时执行，绑定仅在循环体内可见。元组模式也可用于
 `Std.Collections.KeyValuePair`，按 `Key`、`Value` 的顺序读取。模式必须不可失败。
-要跳过不匹配的元素，在循环体内使用 [可失败解构](pattern-matching.md#可失败解构)。
+要跳过不匹配的元素，在循环体内用 [`is` 模式](pattern-matching.md)筛选。
 
 ```z42
 union Message { Text(string), End }
@@ -33,8 +33,7 @@ union Message { Text(string), End }
 int TotalLength(Message[] messages) {
     int total = 0;
     foreach (var msg in messages) {
-        let .Text(s) = msg else { continue; };
-        total += s.Length;
+        if (msg is Message.Text(s)) { total += s.Length; }
     }
     return total;
 }
