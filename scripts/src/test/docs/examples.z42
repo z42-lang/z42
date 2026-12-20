@@ -10,17 +10,7 @@ using Std.IO;
 using Std.Time;
 using Std.Collections;
 
-class ExamplesOptions {
-    public string Filter   { get; set; }   // 只跑 examples/ 下以此开头的相对路径；"" = 全部
-    public string Sdk      { get; set; }   // "" = artifacts/.z42
-    public bool   BookOnly { get; set; }
-    public bool   Bless    { get; set; }
-    public bool   Keep     { get; set; }
-    public int    TimeoutS { get; set; }
-    public int    Jobs     { get; set; }
-}
-
-int _testExamples(ExamplesOptions o) {
+int _testExamples(TestDocsCommand o) {
     if (o.Jobs < 0) { ConsoleError.WriteLine("error: --jobs must be zero (automatic) or positive"); return 1; }
     string root = _root();
     Stopwatch sw = _procStart("test examples");
@@ -43,17 +33,17 @@ int _testExamples(ExamplesOptions o) {
         return 1;
     }
 
-    if (o.Filter == "" || o.Filter == "reference") {
-        if (!_runReferenceExamples(root, sdk, o.TimeoutS * 1000)) { return 1; }
-        if (o.Filter == "reference") { _procEnd("test examples", sw); return 0; }
+    if (o.Under == "" || o.Under == "reference") {
+        if (!_runReferenceExamples(root, sdk, o.Timeout * 1000)) { return 1; }
+        if (o.Under == "reference") { _procEnd("test examples", sw); return 0; }
     }
-    string[] consoles = _exampleTranscripts(root, o.Filter);
+    string[] consoles = _exampleTranscripts(root, o.Under);
     Console.WriteLine("② transcripts (" + consoles.Length.ToString() + ") with " + sdk);
     int failed = 0;
     int steps = 0;
     int blessed = 0;
     ExampleRunResult[] results = _runExampleSessions(consoles, o.Bless ? 1 : o.Jobs,
-        (string c) => _runTranscript(sdk, c, o.TimeoutS * 1000, o.Bless, o.Keep));
+        (string c) => _runTranscript(sdk, c, o.Timeout * 1000, o.Bless, o.Keep));
     for (int i = 0; i < consoles.Length; i = i + 1) {
         string c = consoles[i];
         string rel = c.Substring(Path.Join(root, "examples").Length + 1);
