@@ -113,109 +113,6 @@ jobs:
           name: ci-plan
           path: artifacts/ci-plan.json
 
-  archive-checks:
-    name: check-archives(${{ matrix.platform }})
-    needs: changes
-    if: needs.changes.outputs.archive_checks == 'true' && needs.changes.outputs.host_package != 'true'
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read
-    strategy:
-      fail-fast: ${{ github.event_name == 'pull_request' }}
-      matrix:
-        include:
-          - { os: ubuntu-latest,    platform: linux-x64 }
-          - { os: ubuntu-24.04-arm, platform: linux-arm64 }
-          - { os: macos-26,         platform: macos-arm64 }
-          - { os: windows-latest,   platform: windows-x64 }
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/ci-bootstrap
-        with:
-          gh-token: ${{ secrets.GITHUB_TOKEN }}
-          xtask-only: "true"
-      - uses: actions/download-artifact@v8
-        with:
-          name: ci-plan
-          path: artifacts
-      - name: Check every RID archive with host tools
-        shell: bash
-        run: xtask flow run --plan artifacts/ci-plan.json --job archive-checks
-
-  build-and-test:
-    name: test-host(${{ matrix.platform }})
-    # 全量 gate 在 linux-x64 上接近 60 分钟，留余量。
-    timeout-minutes: 75
-    # 本 job 按规划器要求验证非文档改动；完整 Rust harness 只在 VM 相关改动或定期运行时执行。
-    needs: changes
-    # 验证范围由原生规划器决定；累计发布所需的构建前提独立选择。
-    if: needs.changes.outputs.host_checks == 'true'
-    strategy:
-      fail-fast: ${{ github.event_name == 'pull_request' }}
-      matrix:
-        include:
-          - { os: ubuntu-latest,    platform: linux-x64 }
-          - { os: ubuntu-24.04-arm, platform: linux-arm64 }
-          - { os: macos-26,         platform: macos-arm64 }
-          - { os: windows-latest,   platform: windows-x64 }
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Refresh queued main obligations
-        id: refresh
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.os == 'macOS'
-        uses: ./.github/actions/refresh-main-plan
-        with:
-          role: host
-      - uses: actions/download-artifact@v8
-        if: steps.refresh.outputs.needed == ''
-        with:
-          name: ci-plan
-          path: artifacts
-
-
-      - name: Setup Rust
-        if: steps.refresh.outputs.needed != 'false'
-        uses: dtolnay/rust-toolchain@stable
-
-      # 独立 cache key：compile-toolchain 只编 release 且先结束，共用 key 时本 job 额外编的 debug / test 依赖从不回存。
-      - name: Cache Rust deps (Swatinem)
-        if: steps.refresh.outputs.needed != 'false'
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src/runtime -> ../../artifacts/build/runtime
-          shared-key: test-host-v1
-
-      # 每条腿都用上一版 nightly 的 z42c 种子从源码自举（自举纪律保证能编过），之后一切经 xtask。
-      - name: Bootstrap toolchain (nightly z42c seed → current source)
-        if: steps.refresh.outputs.needed != 'false'
-        uses: ./.github/actions/ci-bootstrap
-        with:
-          gh-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Validate host from the shared plan
-        if: steps.refresh.outputs.needed != 'false'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts/ci-logs
-          xtask ci test-host --plan artifacts/ci-plan.json 2>&1 | tee artifacts/ci-logs/test-all.log
-
-      # 失败时把 stage 保留的临时输出传上来（runner 回收后就没了）。
-      - name: Upload test logs on failure
-        if: steps.refresh.outputs.needed != 'false' && (failure())
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-logs-${{ matrix.os }}
-          path: |
-            artifacts/ci-logs/
-            /tmp/z42-test-all.*
-            /var/folders/*/*/T/z42-test-all.*
-          retention-days: 7
-          if-no-files-found: warn
-
   # ── 宿主 RID 打包（4 个 OS），与 host 测试并行，吃共享的 toolchain artifact；publish-nightly 消费其上传。
   host-package:
     name: package-host(${{ matrix.platform }})
@@ -225,7 +122,7 @@ jobs:
     if: needs.changes.outputs.host_package == 'true'
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
-      matrix:
+      matrix: &host-matrix
         include:
           - { os: ubuntu-latest,    platform: linux-x64 }
           - { os: ubuntu-24.04-arm, platform: linux-arm64 }
@@ -314,6 +211,98 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  archive-checks:
+    name: check-archives(${{ matrix.platform }})
+    needs: changes
+    if: needs.changes.outputs.archive_checks == 'true' && needs.changes.outputs.host_package != 'true'
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: ${{ github.event_name == 'pull_request' }}
+      matrix: *host-matrix
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/ci-bootstrap
+        with:
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          xtask-only: "true"
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-plan
+          path: artifacts
+      - name: Check every RID archive with host tools
+        shell: bash
+        run: xtask flow run --plan artifacts/ci-plan.json --job archive-checks
+
+  build-and-test:
+    name: test-host(${{ matrix.platform }})
+    # 全量 gate 在 linux-x64 上接近 60 分钟，留余量。
+    timeout-minutes: 75
+    # 本 job 按规划器要求验证非文档改动；完整 Rust harness 只在 VM 相关改动或定期运行时执行。
+    needs: changes
+    # 验证范围由原生规划器决定；累计发布所需的构建前提独立选择。
+    if: needs.changes.outputs.host_checks == 'true'
+    strategy:
+      fail-fast: ${{ github.event_name == 'pull_request' }}
+      matrix: *host-matrix
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Refresh queued main obligations
+        id: refresh
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.os == 'macOS'
+        uses: ./.github/actions/refresh-main-plan
+        with:
+          role: host
+      - uses: actions/download-artifact@v8
+        if: steps.refresh.outputs.needed == ''
+        with:
+          name: ci-plan
+          path: artifacts
+
+      - name: Setup Rust
+        if: steps.refresh.outputs.needed != 'false'
+        uses: dtolnay/rust-toolchain@stable
+
+      # 独立 cache key：compile-toolchain 只编 release 且先结束，共用 key 时本 job 额外编的 debug / test 依赖从不回存。
+      - name: Cache Rust deps (Swatinem)
+        if: steps.refresh.outputs.needed != 'false'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src/runtime -> ../../artifacts/build/runtime
+          shared-key: test-host-v1
+
+      # 每条腿都用上一版 nightly 的 z42c 种子从源码自举（自举纪律保证能编过），之后一切经 xtask。
+      - name: Bootstrap toolchain (nightly z42c seed → current source)
+        if: steps.refresh.outputs.needed != 'false'
+        uses: ./.github/actions/ci-bootstrap
+        with:
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Validate host from the shared plan
+        if: steps.refresh.outputs.needed != 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/ci-logs
+          xtask ci test-host --plan artifacts/ci-plan.json 2>&1 | tee artifacts/ci-logs/test-all.log
+
+      # 失败时把 stage 保留的临时输出传上来（runner 回收后就没了）。
+      - name: Upload test logs on failure
+        if: steps.refresh.outputs.needed != 'false' && (failure())
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-logs-${{ matrix.os }}
+          path: |
+            artifacts/ci-logs/
+            /tmp/z42-test-all.*
+            /var/folders/*/*/T/z42-test-all.*
+          retention-days: 7
+          if-no-files-found: warn
+
   # ── toolchain artifact：只自举一次（种子 z42c → 当前 z42c + stdlib + xtask），把 zpkg 快照上传为
   # toolchain-ubuntu-latest，打包 / 平台测试 job 下载后各自 cargo 编 z42vm，并行跑。产物与宿主无关，只要 linux 一条腿。
   toolchain-bootstrap:
@@ -377,34 +366,6 @@ jobs:
         with:
           name: toolchain-ubuntu-latest
           path: ${{ runner.temp }}/tc/
-          retention-days: 3
-          if-no-files-found: error
-
-  wasm-opt-bootstrap:
-    name: prepare-wasm-opt(linux-x64)
-    timeout-minutes: 30
-    needs: changes
-    if: needs.changes.outputs.platform_package == 'true' || needs.changes.outputs.wasm == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/ci-bootstrap
-        with:
-          gh-token: ${{ secrets.GITHUB_TOKEN }}
-          xtask-only: "true"
-      - name: Test wasm-opt installer
-        run: xtask ci check-installers wasm
-      - uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/z42-binaryen
-          key: binaryen-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/versions.toml', 'scripts/src/setup/ci_tools.z42', 'scripts/src/setup/wasm_opt.z42') }}
-      - name: Build or validate pinned wasm-opt
-        run: xtask setup wasm-opt --root "${{ runner.temp }}/z42-binaryen"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: wasm-opt-linux-x64
-          overwrite: true
-          path: ${{ runner.temp }}/z42-binaryen/
           retention-days: 3
           if-no-files-found: error
 
@@ -590,7 +551,6 @@ jobs:
           name: ci-plan
           path: artifacts
 
-
       # 复用同轮 release VM、gen1 和 stdlib，仍由测试重建 gen2。
       - uses: ./.github/actions/xtask-bootstrap-artifact
         with:
@@ -614,7 +574,7 @@ jobs:
   package-ios:
     name: package-ios(macos-arm64)
     timeout-minutes: 45
-    # PR 上只在 platform 改动时跑（同 host-package）。
+    # 平台打包和单独的 WASM 验证共用这一份 runtime pack。
     needs: [changes, toolchain-bootstrap]
     if: needs.changes.outputs.platform_package == 'true' || needs.changes.outputs.ios == 'true'
     runs-on: macos-26
@@ -682,7 +642,7 @@ jobs:
   package-android:
     name: package-android(linux-x64)
     timeout-minutes: 45
-    # PR 上只在 platform 改动时跑（同 host-package）。
+    # 平台打包和单独的 WASM 验证共用这一份 runtime pack。
     needs: [changes, toolchain-bootstrap]
     if: needs.changes.outputs.platform_package == 'true' || needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
@@ -746,9 +706,9 @@ jobs:
   # ── wasm 打包：从发布用静态库链接浏览器和 Node 模块。
   package-wasm:
     name: package-wasm(linux-x64)
-    timeout-minutes: 40
-    # PR 上只在 platform 改动时跑（同 host-package）。
-    needs: [changes, toolchain-bootstrap, wasm-opt-bootstrap]
+    timeout-minutes: 70
+    # 平台打包和单独的 WASM 验证共用这一份 runtime pack。
+    needs: [changes, toolchain-bootstrap]
     if: needs.changes.outputs.platform_package == 'true' || needs.changes.outputs.wasm == 'true'
     runs-on: ubuntu-latest
 
@@ -765,6 +725,8 @@ jobs:
           vm: prebuilt
           cache-key: wasm-v2
           rust-targets: wasm32-unknown-unknown
+      - name: Test wasm-opt installer
+        run: xtask ci check-installers wasm
       - uses: ./.github/actions/setup-wasm-opt
       - uses: actions/setup-node@v7
         with:
@@ -826,7 +788,6 @@ jobs:
       - package-ios
       - package-android
       - package-wasm
-      - wasm-opt-bootstrap
       - toolchain-bootstrap   # provides the toolchain artifact for `xtask package release`
     runs-on: ubuntu-latest
     # 所有事件的 publish-nightly 串行（job 级 group）：并发的两次会交错改同一个 nightly Release；不取消，排队等前一个发完。
@@ -1176,7 +1137,6 @@ jobs:
       - build-and-test
       - host-package
       - toolchain-bootstrap
-      - wasm-opt-bootstrap
       - assemble-current-sdk
       - consume-current-sdk
       - vm-jit-consistency
