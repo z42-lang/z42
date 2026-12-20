@@ -29,8 +29,7 @@ ExampleRunResult _runTranscript(string sdk, string consolePath, int timeoutMs, b
     string cwd = work;
     foreach (var item in items) {
         if (res.Failed) { break; }
-        TranscriptStep st = item.Step;
-        if (st != null) {
+        if (item is TranscriptItem.Step(st)) {
             res.Steps = res.Steps + 1;
             string[] argv = _splitCommand(st.Command);
             int rc = 0;

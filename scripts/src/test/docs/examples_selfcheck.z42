@@ -8,6 +8,8 @@ using Std.Threading;
 int _selfcheckExamplesStage() {
     _selfcheckExampleParallel();
     _selfcheckExampleStderr();
+    string anchored = "# ANCHOR: a\n$ cat x\nfirst\n# ANCHOR_END: a\n$ cat y\n[stderr]\nsecond\n[exit: 2]\n";
+    _gateAssert(_renderTranscript(_parseTranscript(anchored)) == anchored, "anchors keep their positions between steps");
     string root = _root();
     string dir = _xtaskWork(root, "examples-stage");
     string? home = Environment.GetEnvironmentVariable("Z42_HOME");
