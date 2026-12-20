@@ -5,6 +5,7 @@ namespace Z42NetHttpRedirectsTests;
 using Std.Threading;
 using Std.Net.Http;
 using Std.Encoding;
+using Std.IO;
 using Std.Harness;
 
 [Test]
@@ -268,4 +269,103 @@ void test_relative_then_cross_port_redirect_rebuilds_request_headers() {
         target.Stop();
         srv.Join();
     }
+}
+
+void check_location(string location, string expected) {
+    var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    string authority = "127.0.0.1:" + Int32.ToString(server.LocalPort());
+    string target = location == "//" ? "//" + authority + "/other?q=2#part" : location;
+    Thread srv = Thread.Start(() => {
+        server.HandleNext((HttpServerContext ctx) => {
+            var resp = new HttpResponse(302, "Found", new HttpHeaders(), new byte[0]);
+            resp.Headers.Set("Location", target);
+            ctx.Send(resp);
+        });
+        server.HandleNext((HttpServerContext ctx) => {
+            ctx.SendText(200, ctx.Request.Url);
+        });
+    });
+    var client = new HttpClient();
+    client.SetMaxRedirects(1);
+    client.SetTimeout(3000);
+    HttpResponse result = client.Get("http://" + authority + "/a/b?q=1");
+    server.Stop();
+    srv.Join();
+    Assert.Equal(expected, result.BodyAsString());
+}
+
+[Test]
+void test_location_resolves_against_original_path_and_omits_fragment() {
+    check_location("?q=2", "/a/b?q=2");
+    check_location("../c", "/c");
+    check_location("/page#part", "/page");
+    check_location("#part", "/a/b?q=1");
+    check_location("//", "/other?q=2");
+}
+
+void check_stream_redirect(int status, long length) {
+    var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    string url = "http://127.0.0.1:" + Int32.ToString(server.LocalPort()) + "/upload";
+    Thread srv = Thread.Start(() => {
+        server.HandleNext((HttpServerContext ctx) => {
+            var resp = new HttpResponse(status, "Redirect", new HttpHeaders(), new byte[0]);
+            resp.Headers.Set("Location", "/target");
+            ctx.Send(resp);
+        });
+        server.HandleNext((HttpServerContext ctx) => {
+            ctx.SendText(200, ctx.Request.Method + " " + Utf8.GetString(ctx.Request.Body));
+        });
+    });
+    var client = new HttpClient();
+    client.SetMaxRedirects(1);
+    client.SetTimeout(3000);
+    var req = new HttpRequest(HttpMethod.Post, url);
+    var stream = new MemoryStream(Utf8.GetBytes("xxhello"));
+    stream.Seek(2L, SeekOrigin.Begin);
+    req.SetBodyStream(stream, length);
+    HttpResponse result = client.Send(req);
+    server.Stop();
+    srv.Join();
+    Assert.Equal("POST hello", result.BodyAsString());
+}
+
+[Test]
+void test_replay_seekable_upload_from_original_offset() {
+    check_stream_redirect(307, 5L);
+    check_stream_redirect(308, -1L);
+}
+
+class ForwardOnlyUpload : Stream {
+    private MemoryStream _source = new MemoryStream(Utf8.GetBytes("hello"));
+    public override bool CanRead() { return true; }
+    public override int Read(byte[] buffer, int offset, int count) {
+        return this._source.Read(buffer, offset, count);
+    }
+}
+
+[Test]
+void test_nonseekable_upload_returns_redirect_without_replaying() {
+    var server = new HttpServer();
+    server.Bind("127.0.0.1", 0);
+    string url = "http://127.0.0.1:" + Int32.ToString(server.LocalPort()) + "/upload";
+    Thread srv = Thread.Start(() => {
+        server.HandleNext((HttpServerContext ctx) => {
+            var resp = new HttpResponse(307, "Redirect", new HttpHeaders(), ctx.Request.Body);
+            resp.Headers.Set("Location", "/target");
+            ctx.Send(resp);
+        });
+        server.Stop();
+    });
+    var client = new HttpClient();
+    client.SetMaxRedirects(1);
+    client.SetTimeout(3000);
+    var req = new HttpRequest(HttpMethod.Post, url);
+    req.SetBodyStream(new ForwardOnlyUpload(), 5L);
+    HttpResponse result = client.Send(req);
+    srv.Join();
+    Assert.Equal(307, result.StatusCode);
+    Assert.Equal("/target", result.Headers.Get("Location"));
+    Assert.Equal("hello", result.BodyAsString());
 }

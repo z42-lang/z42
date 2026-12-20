@@ -1,11 +1,11 @@
 namespace Std.Net.Http;
-
+using Std.Uri;
 
 /// HTTP 请求用的最小 URL 解析器（scheme + host + port + path + query）。
 public class HttpUrl {
     /// "http" 或 "https"。
     public string Scheme;
-    /// 主机名或 IPv4 字面量（不支持 IPv6 字面量）。
+    /// 主机名、IPv4 或不含方括号的 IPv6 字面量。
     public string Host;
     /// 显式端口或 scheme 默认端口（80 / 443）。
     public int    Port;
@@ -28,123 +28,38 @@ public class HttpUrl {
         return this.Path + this.Query;
     }
 
-    [Suppress("style.fnLinesHard", "71 body lines；拆分见 code-organization.md")]
-    /// 解析绝对 URL；只收 `http://` 与 `https://`，其它 scheme 抛 `FormatException`。
+    /// 解析绝对 HTTP(S) URL。片段仅供客户端使用，不进入请求目标。
+    ///
+    /// 无效 URL 抛 FormatException，含 userinfo 时抛 NotSupportedException。
     public static HttpUrl Parse(string url) {
         if (url == null || url.Length == 0) {
             throw new FormatException("HttpUrl.Parse: empty URL");
         }
-        // Scheme: 到 "://" 为止的字符
-        int schemeEnd = HttpUrl._indexOf(url, "://", 0);
-        if (schemeEnd < 0) {
-            throw new FormatException("HttpUrl.Parse: missing scheme (no '://') in '" + url + "'");
+        Uri uri;
+        try {
+            uri = Uri.Parse(url);
+        } catch (UriException e) {
+            throw new FormatException("HttpUrl.Parse: " + e.Message);
+        } catch (OverflowException e) {
+            throw new FormatException("HttpUrl.Parse: invalid port");
         }
-        string scheme = HttpUrl._substring(url, 0, schemeEnd).ToLower();
+        string scheme = uri.GetScheme().ToLower();
         if (scheme != "http" && scheme != "https") {
-            throw new FormatException("HttpUrl.Parse: only http:// and https:// are supported, got scheme '" + scheme + "'");
+            throw new FormatException("HttpUrl.Parse: expected http or https");
         }
-        // scheme 默认端口：http→80、https→443。
-        int defaultPort;
-        if (scheme == "https") {
-            defaultPort = 443;
-        } else {
-            defaultPort = 80;
+        if (uri.HasUserInfo() || url.StartsWith(uri.GetScheme() + "://@")) {
+            throw new NotSupportedException("HttpUrl.Parse: userinfo not supported");
         }
-        int authStart = schemeEnd + 3;
-        // 找 path / query 的起点（首个 '/' 或 '?' 或结尾）
-        int pathStart = HttpUrl._indexOfAnyAfter(url, '/', '?', authStart);
-        int authEnd;
-        if (pathStart < 0) {
-            authEnd = url.Length;
-        } else {
-            authEnd = pathStart;
+        string host = uri.GetHostName();
+        string path = uri.GetPath();
+        if (!uri.HasAuthority() || host.Length == 0 || (path.Length > 0 && !path.StartsWith("/"))) {
+            throw new FormatException("HttpUrl.Parse: invalid authority");
         }
-        string authority = HttpUrl._substring(url, authStart, authEnd);
-        if (authority.Length == 0) {
-            throw new FormatException("HttpUrl.Parse: empty authority in '" + url + "'");
-        }
-        if (HttpUrl._indexOf(authority, "@", 0) >= 0) {
-            throw new NotSupportedException(
-                "HttpUrl.Parse: userinfo (user:pass@host) not supported in v0");
-        }
-        // host[:port]
-        string host;
-        int    port;
-        int colonAt = HttpUrl._indexOf(authority, ":", 0);
-        if (colonAt < 0) {
-            host = authority;
-            port = defaultPort;   // scheme 默认（80 / 443）
-        } else {
-            host = HttpUrl._substring(authority, 0, colonAt);
-            string portStr = HttpUrl._substring(authority, colonAt + 1, authority.Length);
-            try {
-                port = Int32.Parse(portStr);
-            } catch (Exception e) {
-                throw new FormatException("HttpUrl.Parse: invalid port '" + portStr + "'");
-            }
-            if (port < 0 || port > 65535) {
-                throw new FormatException("HttpUrl.Parse: port out of range: " + Int32.ToString(port));
-            }
-        }
-        if (host.Length == 0) {
-            throw new FormatException("HttpUrl.Parse: empty host in '" + url + "'");
-        }
-        // Path + Query
-        string path;
-        string query;
-        if (pathStart < 0) {
-            path  = "/";
-            query = "";
-        } else {
-            int queryStart = HttpUrl._indexOf(url, "?", pathStart);
-            if (queryStart < 0) {
-                path  = HttpUrl._substring(url, pathStart, url.Length);
-                query = "";
-            } else {
-                path  = HttpUrl._substring(url, pathStart, queryStart);
-                query = HttpUrl._substring(url, queryStart, url.Length);
-            }
-            if (path.Length == 0) path = "/";
-        }
-        return new HttpUrl(scheme, host, port, path, query);
-    }
-
-    // ── string helpers (z42 stdlib subset) ───────────────────────────────
-
-    static int _indexOf(string s, string needle, int start) {
-        int n = s.Length;
-        int m = needle.Length;
-        if (m == 0) return start;
-        int i = start;
-        while (i + m <= n) {
-            int j = 0;
-            while (j < m && s.CharAt(i + j) == needle.CharAt(j)) {
-                j = j + 1;
-            }
-            if (j == m) return i;
-            i = i + 1;
-        }
-        return -1;
-    }
-
-    static int _indexOfAnyAfter(string s, char c1, char c2, int start) {
-        int i = start;
-        while (i < s.Length) {
-            char ch = s.CharAt(i);
-            if (ch == c1 || ch == c2) return i;
-            i = i + 1;
-        }
-        return -1;
-    }
-
-    static string _substring(string s, int start, int end) {
-        if (start >= end) return "";
-        char[] buf = new char[end - start];
-        int i = 0;
-        while (i < end - start) {
-            buf[i] = s.CharAt(start + i);
-            i = i + 1;
-        }
-        return String.FromChars(buf);
+        int port = uri.HasPort() ? uri.GetPort() : Uri.DefaultPortFor(scheme);
+        if (port > 65535) { throw new FormatException("HttpUrl.Parse: port out of range"); }
+        int q = url.IndexOf("?");
+        int fragment = url.IndexOf("#");
+        string query = q >= 0 && (fragment < 0 || q < fragment) ? "?" + uri.GetQuery() : "";
+        return new HttpUrl(scheme, host, port, path.Length == 0 ? "/" : path, query);
     }
 }

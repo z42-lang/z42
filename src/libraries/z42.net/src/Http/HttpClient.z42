@@ -169,11 +169,18 @@ public class HttpClient : IDisposable {
     }
 
     /// 异步发送任意 `HttpRequest`，返回解析后的 `HttpResponse`（支持 Digest 401 重试与 3xx 跟随）。
+    ///
+    /// 跟随 307/308 时从本次上传的起点重读可定位流。若流不可定位，直接返回原重定向响应。
     public HttpResponse Send(HttpRequest request) {
         HttpRequest cur = request;
         int hops = 0;
         int digestAttempts = 0;
         while (true) {
+            long bodyStart = -1L;
+            var upload = cur.BodyStream;
+            if (this._maxRedirects > 0 && upload != null && upload.CanSeek()) {
+                bodyStart = upload.Position();
+            }
             HttpResponse resp = this._sendOnce(cur);
             if (resp.StatusCode == 401 && cur.DigestUser.Length > 0 && cur.BodyStream == null && digestAttempts < 2) {
                 string? digestPart = _HttpDigestAuth.ExtractChallenge(resp.Headers.Get("WWW-Authenticate"));
@@ -189,7 +196,7 @@ public class HttpClient : IDisposable {
                     continue;
                 }
             }
-            HttpRequest next = _HttpRedirect.Next(cur, resp, hops, this._maxRedirects);
+            HttpRequest next = _HttpRedirect.Next(cur, resp, hops, this._maxRedirects, bodyStart);
             if (next == null) return resp;
             cur = next;
             hops = hops + 1;
@@ -511,10 +518,11 @@ public class HttpClient : IDisposable {
 
     static string _hostHeaderFor(HttpUrl url) {
         bool nonDefault = url.Scheme == "https" ? url.Port != 443 : url.Port != 80;
+        string host = url.Host.Contains(":") ? "[" + url.Host + "]" : url.Host;
         if (nonDefault) {
-            return url.Host + ":" + Int32.ToString(url.Port);
+            return host + ":" + Int32.ToString(url.Port);
         }
-        return url.Host;
+        return host;
     }
 
     static HttpResponse _initialResp() {

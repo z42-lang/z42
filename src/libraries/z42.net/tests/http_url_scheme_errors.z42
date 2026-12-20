@@ -33,3 +33,17 @@ void test_unknown_scheme_throws_format() {
     }
     Assert.True(threw);
 }
+
+[Test]
+void test_http_authority_and_target() {
+    HttpUrl url = HttpUrl.Parse("https://[::1]:8443/path?q=a%23b#section");
+    Assert.Equal("::1", url.Host);
+    Assert.Equal(8443, url.Port);
+    Assert.Equal("/path?q=a%23b", url.PathAndQuery());
+    Assert.Equal("/", HttpUrl.Parse("http://example.com#frag?x").PathAndQuery());
+    Assert.Equal("/?", HttpUrl.Parse("http://example.com?").PathAndQuery());
+    Assert.Throws("FormatException", () => HttpUrl.Parse("http://:80/"));
+    Assert.Throws("FormatException", () => HttpUrl.Parse("http://example.com:65536/"));
+    Assert.Throws("FormatException", () => HttpUrl.Parse("http://example.com:123abc/"));
+    Assert.Throws("NotSupportedException", () => HttpUrl.Parse("http://user@host/path"));
+}
