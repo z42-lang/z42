@@ -408,12 +408,13 @@ CI 在规划时导出 `bench_owners`，本地可用 `--plan <plan.json>` 在主�
    - **e2e A/B（硬门禁）**：`bench --ab --tier gate --mode "$MODE" --threshold-time 0.15 --pause-cap-ms 16 --threshold-pause 0.25 --threshold-pause-max 1.0 --base-vm/-libs/-driver … --pr-vm/-libs/-driver …`（`MODE` 取自 `bench-scope` 的 `ab_mode` 输出）。
    - **micro A/B（硬门禁，`xtask bench --micro-ab`）**：两棵树（`head-src` / `base-src`）每轮各采一份 `bench stdlib --json`，首轮先采 PR，后续逐轮反转顺序。第 1 轮 `--micro-diff --suspects …` **只点名不判红**；`suspects` 为空 ⇒ 直接通过（**零额外开销**）；非空 ⇒ 再采两轮，用三轮判红。**复测轮只采嫌疑条目所在的包**（嫌疑名按包前缀映射；映射不出任何已知包时回退全量）。门禁按基准名、指标和执行配置记录首轮嫌疑，两侧每个复测或确认轮都必须有这些条目的有效数据，缺失时返回执行错误。其他条目允许随采集范围收窄而缺席。三轮后若**恰好剩一条**回归，再补一轮便宜的确认轮并以第 2–4 轮重判——单条轮换噪声（每次挂的基准都在换）不能仅凭触发嫌疑的第 1 轮判红整个 job。
 
-**Rust 依赖缓存在 main 上预热**（`bench-cache-warm` job：push 到 main 且动了 `src/runtime`（含其 `.cargo`）/ 本
-workflow，外加每周一次与手动触发）。原因是 GitHub 的缓存作用域：PR 分支上存的缓存**只有这个 PR 自己**能读，
-main 上存的才对所有 PR 可见。若让 PR 自己存，每个新 PR 都冷编一轮，同一个 key 每个 PR 各存一份 172 MB，
-还挤占仓库 10 GB 的缓存配额。所以 PR 侧 `save-if: false` 只读；预热 job 编的东西与门禁实际会编的一致
-（`z42-dynamic` / `z42-interp` 与 `cargo bench --locked --no-run`），
-Rust 配置逐字相同，key（`bench-ab-v2`）才对得上。
+**Rust 依赖缓存**由 `bench-cache-warm` 在 main 的 Cargo 清单、锁文件、构建配置、工具链或本工作流变化时预热。
+每周和手动运行也检查缓存。精确命中时跳过预编译；未命中或仅恢复旧缓存时执行
+`cargo z42-dynamic --profile release-dynamic` 与 `cargo bench --locked --no-run`。
+
+预热和两条 PR 测量任务共用 `bench-ab-v2`，都只登记 `src/runtime` 工作区。
+增加第二个工作区会改变依赖摘要和缓存归档路径。PR 只读缓存，在任一侧编译前将恢复的依赖复制到
+`base-src/artifacts/build/runtime`，两侧各自运行 Cargo，独立校验和更新产物。没有缓存时直接冷建。
 
 ### 第 3 步自检守的是什么
 
