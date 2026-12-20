@@ -27,7 +27,7 @@ public class DesktopBackend : IPlatformBackend, ITestRunnerBackend {
         return new AssetLayout(Path.Join(_workOut(root, "src/toolchain/workload/desktop", ""), "fixtures"), noStdlib, false);
     }
 
-    // ① runtime staticlib → 静态组件图的 examples/libz42.a（Windows 为 z42.lib）
+    // ① runtime staticlib → 静态组件图的 libz42.a（Windows 为 z42.lib）
     public int BuildProject(string root) {
         string rt = _desktopRuntimeDir();
         if (rt.Length > 0) {
@@ -58,7 +58,7 @@ public class DesktopBackend : IPlatformBackend, ITestRunnerBackend {
                 ConsoleError.WriteLine("error: static runtime archive not found at " + libA + "; run `test app desktop build` first");
                 return 1;
             }
-            string staticDir = Path.GetDirectoryName(Path.GetDirectoryName(libA));
+            string staticDir = Path.GetDirectoryName(libA);
             _DesktopLeg leg = this._runLeg(root, outDir, fixtures, "r1_r7", "",
                 Path.Join(root, "src/runtime/include"), libA, "", _libsDir(root),
                 Platform.IsWindows() ? _rtLinkFlags(staticDir, "z42") : "", staticDir);
@@ -113,12 +113,18 @@ public class DesktopBackend : IPlatformBackend, ITestRunnerBackend {
             ? new Process("clang").Arg("-fms-runtime-lib=dll").Arg("-Wl,msvcrt.lib").Arg("-std=c11")
             : new Process("cc").Arg("-std=c11");
         cc = cc.Arg("-O2").Arg("-I").Arg(include)
-            .Arg("-o").Arg(bin).Arg(src)
-            .Arg(lib);
+            .Arg("-o").Arg(bin).Arg(src);
         if (rpath.Length > 0) {
+            cc = cc.Arg(lib);
             if (!Platform.IsWindows()) { cc = cc.Arg("-Wl,-rpath," + rpath); }
         } else {
-            cc = cc.Arg("-DZ42_STATIC_LINK");
+            string staticDir = Path.GetDirectoryName(lib);
+            string rid = _detectHostRid();
+            string interpLib = Path.Join(staticDir, _componentStaticName("z42_interp", rid));
+            string jitLib = Path.Join(staticDir, _componentStaticName("z42_jit", rid));
+            cc = cc.Arg("-DZ42_STATIC_LINK").Arg(interpLib);
+            if (File.Exists(jitLib)) { cc = cc.Arg("-DZ42_COMPONENT_HAS_JIT").Arg(jitLib); }
+            cc = cc.Arg(lib);
             if (Platform.IsWindows()) {
                 if (winLibDir.Length > 0) { cc = cc.Arg("-Wl,/LIBPATH:" + winLibDir); }
                 foreach (var flag in winLinkFlags.Split(" ")) {

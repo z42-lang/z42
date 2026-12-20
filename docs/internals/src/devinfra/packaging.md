@@ -53,7 +53,7 @@ Windows 完整 SDK 的 `native/` 包含 `z42.dll`、`z42_interp.dll`、`z42_jit.
 
 发布库静态链接 Rust std。macOS 采用 @rpath 和 @loader_path，Linux 采用 $ORIGIN 与 $ORIGIN/../native，Windows 由启动器按 DLL 所在目录解析依赖。发布前检查闭包完整性，并将产物搬移到独立目录验证。
 
-桌面 runtime 同时提供动态闭包和最终 C 静态归档。最终嵌入 target 是同一运行时包的 examples/z42.rs，通过 static-embedding feature 链接运行时及独立后端 rlib，不增加包装 Cargo 包；调用方先调用 z42_component_init_linked。自定义分配器与 dhat 使用最终静态宿主 z42vm_static，避免改变动态组件的分配契约。
+桌面 runtime 同时提供动态闭包和静态归档。Core 的 `libz42.a` / `z42.lib` 与其余组件归档同样由静态图产出的 rlib 经 `rustc --crate-type=staticlib` 统一生成并平铺在静态输出目录；宿主/workload 按需链接所选组件归档并显式调用 `z42_component_register_static` 登记。自定义分配器与 dhat 使用最终静态宿主 z42vm_static，避免改变动态组件的分配契约。
 
 平台链接形式分别验证：Linux/macOS/Windows 与 Android 提供静态、动态两种形式；iOS 按 RID 提供 libz42.a 和 z42.framework，不在 runtime 包重复发布 XCFramework。SwiftPM 的静态适配封装由 workload 在本地生成。Browser WASM 提供静态归档及 C ABI 模块。不支持 JIT 的平台不编译 JIT/Cranelift。
 

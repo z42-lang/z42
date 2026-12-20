@@ -8,8 +8,13 @@ public static class IosRuntime {
         string temp = Directory.CreateTempDir("z42-ios-runtime");
         try {
             string archive = Path.Join(temp, "libz42-default.a");
-            int code = new Process("libtool").Arg("-static").Arg("-o").Arg(archive)
+            // Match Z42VM.registerLinkedComponents: only simulator packs ship the JIT.
+            Process lt = new Process("libtool").Arg("-static").Arg("-o").Arg(archive)
                 .Arg(Path.Join(nativeDir, "libz42.a"))
+                .Arg(Path.Join(nativeDir, "libz42_interp.a"));
+            string jit = Path.Join(nativeDir, "libz42_jit.a");
+            if (File.Exists(jit)) { lt = lt.Arg(jit); }
+            int code = lt
                 .Arg(Path.Join(nativeDir, "libz42_compression.a"))
                 .Arg(Path.Join(nativeDir, "libz42_crypto.a"))
                 .Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;

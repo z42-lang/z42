@@ -10,6 +10,7 @@
 // → ModuleLoader.Load → 反射实例化；源集条目自动排除出 [sources]，本文件不进 xtask.zpkg。
 namespace Build;
 
+using Std.Collections;
 using Std.IO;
 using Std.Toml;
 using Z42.Build;
@@ -55,24 +56,17 @@ public class ProjectHooks : BuildHooks {
     // dist (= dev Z42_LIBS); dynamic (bonus) only when libz42.dylib already exists
     // (no forced cdylib build per publish).
     void _embedArtifacts(IPipelineContext ctx, string repo) {
-        // 这份静态归档是 hook 自己的图（特性集与 LTO 都不同于组件静态图），target-dir 固定在镜像根的
-        // static/ 下，与 packages.toml [runtime.output].static 那张组件静态图无关。
-        string libA = Path.Join(repo, "artifacts/build/runtime/static/release/examples/libz42.a");
-        if (!ctx.Exists(libA)) {
-            ctx.Log("xtask hooks: building static embedding archive…");
-            string[] rustcArgs = new string[]{ "build", "--release", "-p", "z42", "--example", "z42", "--no-default-features", "--features", "static-embedding,interp,jit,native-interop,net",
-                "--config", Path.Join(repo, "src/runtime/.cargo/config.toml"),
-                "--manifest-path", Path.Join(repo, "src/runtime/Cargo.toml"),
-                "--target-dir", Path.Join(repo, "artifacts/build/runtime/static") };
-            ExecResult rc = ctx.Exec("cargo", rustcArgs);
-            if (rc.ExitCode != 0 || !ctx.Exists(libA)) {
-                ctx.Warn("xtask hooks: libz42.a build failed; --self-contained needs Z42_EMBED_*");
-                return;
-            }
+        string staticDir = Path.Join(repo, "artifacts/build/runtime/static/release");
+        string libA = Path.Join(staticDir, "libz42.a");
+        string interpA = Path.Join(staticDir, "libz42_interp.a");
+        string jitA = Path.Join(staticDir, "libz42_jit.a");
+        if (!ctx.Exists(libA) || !ctx.Exists(interpA)) {
+            ctx.Warn("xtask hooks: static runtime archives missing at " + staticDir + "; build them via `xtask build runtime --linkage static`");
+            return;
         }
         string src = Path.Join(repo, "src/toolchain/workload/desktop/shell/apphost_embed.c");
         string outHost = Path.Join(ctx.Dirs.Intermediate, "apphost-embed-static");
-        ExecResult r2 = ctx.Exec("cc", this._ccStatic(src, outHost, libA));
+        ExecResult r2 = ctx.Exec("cc", this._ccStatic(src, outHost, libA, interpA, ctx.Exists(jitA) ? jitA : ""));
         if (r2.ExitCode == 0 && ctx.Exists(outHost)) {
             ctx.AddOutput("embed-apphost-static", outHost);
             ctx.Log("xtask hooks: embed apphost (static) ready");
@@ -118,12 +112,22 @@ public class ProjectHooks : BuildHooks {
         }
     }
 
-    string[] _ccStatic(string src, string outHost, string libA) {
+    string[] _ccStatic(string src, string outHost, string libA, string interpA, string jitA) {
+        var args = new List<string>();
+        args.Add("-O2");
+        args.Add("-DZ42_STATIC_LINK");
+        if (jitA.Length > 0) { args.Add("-DZ42_COMPONENT_HAS_JIT"); }
+        args.Add("-o"); args.Add(outHost); args.Add(src);
+        args.Add(interpA);
+        if (jitA.Length > 0) { args.Add(jitA); }
+        args.Add(libA);
         if (Platform.IsMacOS()) {
-            return new string[]{ "-O2", "-DZ42_STATIC_LINK", "-o", outHost, src, libA, "-liconv", "-lc", "-lm" };
+            args.Add("-liconv"); args.Add("-lc"); args.Add("-lm");
+        } else {
+            args.Add("-lc"); args.Add("-lm"); args.Add("-lpthread");
+            args.Add("-ldl"); args.Add("-lrt"); args.Add("-lgcc_s");
         }
-        return new string[]{ "-O2", "-DZ42_STATIC_LINK", "-o", outHost, src, libA,
-            "-lc", "-lm", "-lpthread", "-ldl", "-lrt", "-lgcc_s" };
+        return args.ToArray();
     }
 
     string[] _ccDynamic(string src, string outDyn, string libDir) {

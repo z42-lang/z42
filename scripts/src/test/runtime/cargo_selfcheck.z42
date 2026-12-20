@@ -71,7 +71,6 @@ string _runtimeCargoFixture(string root, string tree) {
             + "[features]\ndesktop-dynamic = []\ndesktop-static = []\nstatic-embedding = []\ndynamic = []\ncli = []\ninterp = []\nexternal-interp = []\njit = []\n"
             + ((name == "z42-compression" || name == "z42-crypto") ? "backend = []\n" : "")
             + "android = []\nios = []\nandroid-static = []\nios-static = []\niossim-static = []\nwasm-static = []\ndebugger-hooks = []\nshared-core = []\nnative-interop = []\nnet = []\n"
-            + (name == "z42" ? "[[example]]\nname = \"z42\"\npath = \"src/lib.rs\"\ncrate-type = [\"staticlib\"]\n" : "")
             + "[lib]\ncrate-type = [\"rlib\", \"cdylib\"]\n");
         File.WriteAllText(Path.Join(crate, "src/lib.rs"),
             "/// ```\n/// assert_eq!(1 + 1, 2);\n/// ```\npub const CONFIG: &str = env!(\"Z42_RUNTIME_CARGO_FIXTURE\");\n"

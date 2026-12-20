@@ -24,9 +24,14 @@ public final class Z42VM {
     }
 
     static func registerLinkedComponents() throws {
-        guard z42_component_init_linked() == Z42_COMPONENT_STATUS_OK else {
-            throw Self.lastError(prefix: "register execution components")
+        guard z42_component_register_static(Z42_COMPONENT_ID_INTERP, z42_interp_init) == Z42_COMPONENT_STATUS_OK else {
+            throw Self.lastError(prefix: "register interp component")
         }
+        #if !os(iOS) || targetEnvironment(simulator)
+        guard z42_component_register_static(Z42_COMPONENT_ID_JIT, z42_jit_init) == Z42_COMPONENT_STATUS_OK else {
+            throw Self.lastError(prefix: "register jit component")
+        }
+        #endif
         #if !Z42_NO_COMPRESSION
         let status = "z42_compression".withCString {
             z42_native_register_static($0, z42_compression_module)

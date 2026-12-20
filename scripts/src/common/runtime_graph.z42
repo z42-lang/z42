@@ -45,7 +45,7 @@ string _componentStaticArchive(string root, string cargo) {
     }
     string name = Platform.IsWindows() ? "z42.lib" : "libz42.a";
     return Path.Join(Path.GetDirectoryName(cargo),
-        target.Substring(dynamic.Length + 1) + "/" + _componentStaticProfileName(Path.GetFileName(cargo)) + "/examples/" + name);
+        target.Substring(dynamic.Length + 1) + "/" + _componentStaticProfileName(Path.GetFileName(cargo)) + "/" + name);
 }
 
 // ── 按 RID 的图：预置、目录与 cargo 进程 ─────────────────────────────────────
@@ -92,7 +92,6 @@ Process _rtCargoArgs(Process build, string root, string rid, bool shared, bool p
     }
     if (count == 0) { throw new CliException("empty runtime recipe: " + group + "/" + form); }
     build = build.Arg("--lib");
-    if (!shared && !providers) { build = build.Arg("--examples"); }
     if (!providers) { build = build.Arg("--no-default-features"); }
     string config = _rtStr(recipe, form + "_config", "");
     if (config.Length > 0) { build = build.Arg("--config").Arg(config); }
