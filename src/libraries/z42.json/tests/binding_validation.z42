@@ -1,0 +1,59 @@
+namespace Std.Json.Tests;
+using Std.Collections;
+using Std.Harness;
+using Std.IO;
+
+public class OrderLine {
+    public int Qty = 7;
+}
+
+public class OrderDocument {
+    public List<OrderLine> items;
+}
+
+[Test]
+void test_int_limits_checked_before_narrowing() {
+    Assert.Equal(Int32.MinValue, JsonSerializer.Deserialize<int>("-2147483648"));
+    Assert.Equal(Int32.MaxValue, JsonSerializer.Deserialize<int>("2147483647"));
+    Assert.Equal(2147483648L, JsonSerializer.Deserialize<long>("2147483648"));
+    Assert.Throws("JsonException", () => JsonSerializer.Deserialize<int>("2147483648"));
+    Assert.Throws("JsonException", () => JsonSerializer.Deserialize<int[]>("[0,-2147483649]"));
+    Assert.Throws("JsonException", () => JsonSerializer.Deserialize<Dictionary<string, int>>("{\"n\":2147483648}"));
+}
+
+[Test]
+void test_binding_error_identifies_nested_value() {
+    string message = "";
+    try {
+        JsonSerializer.Deserialize<OrderDocument>("{\"items\":[{},{},{\"Qty\":2147483648}]}");
+    } catch (JsonException e) { message = e.Message; }
+    Assert.True(message.Contains("$.items[2].Qty"));
+}
+
+[Test]
+void test_check_container_kind_even_when_empty() {
+    Assert.Throws("JsonException", () => JsonSerializer.Deserialize<int[]>("{}"));
+    Assert.Throws("JsonException", () => JsonSerializer.Deserialize<List<int>>("{}"));
+    Assert.Throws("JsonException", () => JsonSerializer.Deserialize<Dictionary<string, int>>("[]"));
+    Assert.Throws("JsonException", () => JsonSerializer.Deserialize<OrderLine>("[]"));
+    Assert.Throws("JsonException", () => JsonSerializer.Deserialize<OrderLine>("false"));
+    Assert.Throws("JsonException", () => JsonSerializer.Deserialize<OrderDocument>("{\"items\":{}}"));
+    List<int> empty = JsonSerializer.Deserialize<List<int>>("[]");
+    Assert.Equal(0, empty.Count);
+    Assert.Equal(7, JsonSerializer.Deserialize<OrderLine>("{\"other\":1}").Qty);
+    Assert.True(JsonSerializer.Deserialize<OrderLine>("null") == null);
+}
+
+[Test]
+void test_whole_document_rejects_nonfinite_before_writing() {
+    JsonValue dom = JsonValue.ParseRelaxed("[1,Infinity]");
+    double[] values = new double[] { 1.5, Double.NaN };
+    Assert.Throws("JsonException", () => JsonValue.Stringify(dom));
+    Assert.Throws("JsonException", () => JsonValue.StringifyPretty(JsonValue.OfDouble(Double.NegativeInfinity)));
+    Assert.Throws("JsonException", () => JsonSerializer.Serialize(Double.NaN));
+    Assert.Throws("JsonException", () => JsonSerializer.SerializePretty(values));
+    MemoryStream dest = new MemoryStream();
+    Assert.Throws("JsonException", () => JsonValue.WriteTo(dest, dom));
+    Assert.Throws("JsonException", () => JsonSerializer.SerializeToPretty(dest, values));
+    Assert.Equal(0L, dest.Length());
+}

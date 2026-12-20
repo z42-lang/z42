@@ -25,16 +25,21 @@ Dictionary 在已取到的键数组上做相同检查。空键引起的格式化
 ```
 FromJson(t, v):
   v.IsNull()                            → null
-  fn == "Std.Int32"                     → (int)v.AsLong()
+  fn == "Std.Int32"                     → v.AsLong() 经上下界检查后转 int
   fn == "Std.Int64"                     → v.AsLong()
   fn == "Std.Double"                    → v.AsDouble()      # AsDouble 内部容 long→double 提升
   fn == "Std.Boolean"                   → v.AsBool()
   fn == "Std.String"                    → v.AsString()
   t.IsArray                             → _fromArray  （反射建 elem[]，逐元素递归）
   baseFn == "Std.Collections.List"      → _fromList   （反射建 List<T>，逐元素递归）
+  !v.IsObject()                         → 抛 JsonException
   baseFn == "Std.Collections.Dictionary"→ _fromDict   （键必须是 string）
   else                                  → _fromObject （构造 + 成员绑定）
 ```
+
+数组和 List 在分配前调用 `Length()` 检查输入种类。绑定失败时按递归栈补齐路径，
+例如 `$.items[2].Qty`。合法对象仍允许缺键和多余键。DOM 与对象的整文档写出
+共用 `PutDouble`，在调用目标流前拒绝非有限数。
 
 **为什么不按 JSON 值的 kind 分派**：JSON number 在 DOM 层统一落成 `long` 或 `double`，但目标成员可能
 是 `int` / `long` / `double`。按 kind 分派拿不到「该 coerce 成什么」这个信息；按目标类型分派才能正确
@@ -151,15 +156,12 @@ serde 用到的反射能力分两批：
 
 ## 6. 已知缺口
 
-共同特征：**全部静默**——不报错，输出直接不对，或者错误推迟到离现场很远的地方才炸。
-
 | 缺口 | 实测行为 |
 |---|---|
 | `char` 成员 | 序列化成 `{}`——`_toJson` 没有 `Std.Char` 分支，落到 `_objectToJson`，而 `Std.Char` 的 `GetFields()` / `GetProperties()` 都是 0 长 |
 | 计算属性上的 `[JsonIgnore]` / `[JsonProperty]` | 完全不生效——`[JsonIgnore]` 的成员照样序列化，`[JsonProperty("ren")]` 照样用原名（§4 的载体限制） |
 | 必填 ctor 参数缺键 | 传 `null` 进去（§3） |
-| `float` 成员反序列化 | 静默变 `0`（下表） |
-| `enum` 成员反序列化 | 造出空对象，**下一次读它**才炸（下表） |
+| `float` / `enum` 成员反序列化 | 没有专门的标量分支，数值输入抛 `JsonException`（下表） |
 
 探针：
 
@@ -184,15 +186,15 @@ public class C2 {
 | `int?` | `Std.Int32` | `Std.Int32` | `7` |
 
 这是巧合而非设计——`_toJson` 里没有任何一行提到 float / enum / nullable。**反序列化方向不对称，而且更糟**：
-`FromJson` 按**声明类型**分派，拿到的是 `Color` / `Std.Single`，一个分支都不命中，落进 `_fromObject`。
+`FromJson` 按**声明类型**分派，`Color` / `Std.Single` 均未命中标量分支，会在进入对象构造前拒绝数值输入。
 同一份 JSON 喂回去：
 
 | 成员 | 序列化出 | 反序列化回来 |
 |---|---|---|
 | `double D` | `1.5` | `1.5` ✅ |
 | `int? N` | `7` | `7` ✅ |
-| `float F` | `2.5` | **`0`**——静默丢值 |
-| `Color Col` | `1` | 造出一个空 `ScriptObject`，等到**下一次读它**才炸 `Std.Exception: __box_prim: expected integer value, got Object(...)`，且异常文本直接吐出整个 `TypeDesc` 的 Rust `Debug` 串 |
+| `float F` | `2.5` | `JsonException` |
+| `Color Col` | `1` | `JsonException` |
 
 所以 float / enum 在语言参考里仍应记为**不支持**：序列化「看起来通了」只会掩盖往返不闭合这件事。
 
