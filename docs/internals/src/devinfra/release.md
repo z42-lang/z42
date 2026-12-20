@@ -166,8 +166,8 @@ git tag vY && git push origin vY           # ⑤ 触发 .github/workflows/releas
 | job | 做什么 |
 |---|---|
 | `verify-version(linux-x64)` | 校验 `tag` 去掉 `v` 后等于 `versions.toml [project].version`，不等就 fail-fast |
-| `compile-toolchain(linux-x64)` / `prepare-wasm-opt(linux-x64)` | 在 `linux-x64` 上一次自举当前 `z42c` + `stdlib` + `z42b` 并缓存/准备钉版 `wasm-opt`，供全部下游打包 job 复用 |
-| `package-<rid>`（9 个 RID matrix） | 每 RID 一台 runner，通过 `xtask-bootstrap-artifact` 复用工具链快照再打包：desktop RID 跑 `package sdk` + `package runtime` + `package workload`（外加在 `macos-arm64` 上 `package workload test`），平台 RID 跑 `package runtime --rid <rid>`；各打包命令带 `--archive --label <version>`，在本 runner 上随打包出归档（保留可执行位；Windows 出 zip） |
+| `compile-toolchain(linux-x64)` | 在 `linux-x64` 上一次自举当前 `z42c` + `stdlib` + `z42b`，供全部下游打包 job 复用 |
+| `package-<rid>`（9 个 RID matrix） | 每 RID 一台 runner，通过 `xtask-bootstrap-artifact` 复用工具链快照再打包：desktop RID 跑 `package sdk` + `package runtime` + `package workload`（外加在 `macos-arm64` 上 `package workload test`），平台 RID 跑 `package runtime --rid <rid>`（仅 `browser-wasm` 在打包前准备固定版本的 `wasm-opt`）；各打包命令带 `--archive --label <version>`，在本 runner 上随打包出归档（保留可执行位；Windows 出 zip） |
 | `publish-release(linux-x64)` | 仅用种子 SDK 启动 `xtask`（`xtask-only`），汇总归档运行 `xtask package release <version> --dir dist`（合并 desktop workload → `SHA256SUMS` → `release-index.json` → `release-notes.md`），再由 `xtask ci publish-release <version> --dir dist` 核对版本和附件并创建发布 |
 
 **artifact 命名**（`<v>` 在 nightly 里是字面量 `nightly`）：
