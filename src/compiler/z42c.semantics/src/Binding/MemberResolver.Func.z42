@@ -151,8 +151,7 @@ public sealed partial class MemberResolver {
         MethodSymbol sub = MethodTypeArgSubst.Substitute(ms, targs);
         BoundExpr[] fargs = new BoundExpr[1];
         fargs[0] = recv;
-        BoundCall bc = BoundCall.Marked(new BoundCall("static", false, null, "Subscriptions", ms.CallKey(),
-                                                      fargs, 1, sub.Signature.Ret, sp), sub.Signature);
+        BoundCall bc = BoundCall.Static(null, "Subscriptions", ms.CallKey(), fargs, 1, sub.Signature, sp);
         MemberResolver._setMethodTypeArgs(bc, targs, 1, env);
         return bc;
     }
