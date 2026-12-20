@@ -145,6 +145,7 @@ sequenceDiagram
 - **分层取消树**：每个任务持 `CancelNode`，父取消自动向下级联，`task.Cancel()` 仅取消该任务子树（且被主动取消的子任务在 `Scope` 出口不计为未处理错误）。`using var _ = Task.Timeout(ms);` 返回值类型 `struct ScopeGuard` 并在任务上下文压栈 `i64` 单调截止时间戳（零堆分配，挂起进 Reactor 时才登记定时堆，到期抛 `TimeoutException`）。外部事件通过 `CancellationSource` 配合 `using var _ = Cancellation.Bind(src);` 接入并在离开作用域时自动解绑。
 - **原子单赢家仲裁**：每个挂起等待槽以 `AtomicU8`（`Waiting / IoReady / Canceled`）做单赢家 CAS，物理杜绝 I/O 就绪与取消并发到达时的双重恢复（Double-Resume）。
 - **跨线程上下文与统一多路复用**：`TaskLocal<T>`（`Value` 与 `using var _ = local.With(v);`）提供随任务迁移、子任务写时复制继承的上下文存储（未用时零开销）；`Selector` 提供循环内零分配且支持 `break`/`return` 的多 `Channel`、`Task` / `Task<T>`（通过懒分配通知监视器桥接）与超时统一多路复用。
+- **循环迭代隔离**：`ScopeGuard.IsolateLocals()` 捕获当前快照并标记共享，作用域内任何 `TaskLocal` 写入都会写时复制出新快照。循环只需每个工作任务建一个守卫，每轮迭代后调用 `RestoreLocals()`：读回当前快照并按引用比较，仅在被改写时写回。`Parallel.For` / `ForEach` 的任务池工作者据此把每项的上下文开销降到一次读取；取消改为每块领取前及每 16 项检查一次，流式 `ForEach` 持锁批量拉取（批量 1→16 倍增），取消后各工作者最多再执行 16 项。
 
 ---
 

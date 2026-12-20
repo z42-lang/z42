@@ -1,6 +1,7 @@
 // requires-caps: threads
 namespace ParallelRangeTests;
 using Std.Threading;
+using Std.Collections;
 using Std.Harness;
 
 [Test]
@@ -61,18 +62,133 @@ void test_range_workers_isolate_each_iterations_task_locals() {
 }
 
 [Test]
-void test_range_honors_cancellation_between_iterations() {
+void test_range_honors_cancellation_within_stride() {
     var source = new CancellationSource();
     var calls = new AtomicInt(0);
     bool canceled = false;
     try {
         using var binding = Cancellation.Bind(source);
-        Parallel.For(0, 256, (int i) => {
+        Parallel.For(0, 100000, (int i) => {
             calls.Increment();
             source.Cancel();
         }, 1);
         Cancellation.ThrowIfRequested();
     } catch (OperationCanceledException e) { canceled = true; }
     Assert.True(canceled);
-    Assert.Equal(1, calls.Load());
+    Assert.True(calls.Load() >= 1);
+    Assert.True(calls.Load() <= 16);
+}
+
+[Test]
+void test_range_cancellation_bounds_every_worker() {
+    var source = new CancellationSource();
+    var calls = new AtomicInt(0);
+    bool canceled = false;
+    try {
+        using var binding = Cancellation.Bind(source);
+        Parallel.For(0, 100000, (int i) => {
+            if (calls.Increment() == 100) { source.Cancel(); }
+        }, 4);
+        Cancellation.ThrowIfRequested();
+    } catch (OperationCanceledException e) { canceled = true; }
+    Assert.True(canceled);
+    Assert.True(calls.Load() <= 100 + 4 * 16);
+}
+
+[Test]
+void test_range_isolates_new_slots_between_sequential_iterations() {
+    var fresh = new TaskLocal<string>();
+    var seen = new AtomicInt(0);
+    Parallel.For(0, 40, (int i) => {
+        if (fresh.Value != null) { seen.Increment(); }
+        fresh.Value = "item" + i.ToString();
+    }, 1);
+    Assert.Equal(0, seen.Load());
+    Assert.True(fresh.Value == null);
+}
+
+[Test]
+void test_stream_preserves_order_and_isolates_items_with_one_worker() {
+    var local = new TaskLocal<string>();
+    local.Value = "parent";
+    var order = new List<int>();
+    var leaked = new AtomicInt(0);
+    Parallel.ForEach<int>(new _CountingSeq(100, -1), (int v) => {
+        if (local.Value != "parent") { leaked.Increment(); }
+        local.Value = "child";
+        order.Add(v);
+    }, 1);
+    Assert.Equal(0, leaked.Load());
+    Assert.Equal("parent", local.Value);
+    Assert.Equal(100, order.Count);
+    for (int i = 0; i < 100; i++) { Assert.Equal(i, order[i]); }
+}
+
+[Test]
+void test_stream_cancellation_stops_within_one_batch() {
+    var source = new CancellationSource();
+    var seq = new _CountingSeq(10000, -1);
+    var calls = new AtomicInt(0);
+    bool canceled = false;
+    try {
+        using var binding = Cancellation.Bind(source);
+        Parallel.ForEach<int>(seq, (int v) => {
+            if (calls.Increment() == 40) { source.Cancel(); }
+        }, 2);
+        Cancellation.ThrowIfRequested();
+    } catch (OperationCanceledException e) { canceled = true; }
+    Assert.True(canceled);
+    Assert.True(calls.Load() <= 40 + 2 * 16);
+    Assert.True(seq.Last.Disposed);
+}
+
+[Test]
+void test_stream_propagates_body_and_enumerator_failures() {
+    var bodySeq = new _CountingSeq(1000, -1);
+    bool bodyFailed = false;
+    try {
+        Parallel.ForEach<int>(bodySeq, (int v) => {
+            if (v == 20) { throw new InvalidOperationException("body"); }
+        }, 3);
+    } catch (InvalidOperationException e) { bodyFailed = e.Message == "body"; }
+    Assert.True(bodyFailed);
+    Assert.True(bodySeq.Last.Disposed);
+
+    var badSeq = new _CountingSeq(1000, 50);
+    var sum = new AtomicInt(0);
+    bool enumFailed = false;
+    try {
+        Parallel.ForEach<int>(badSeq, (int v) => { sum.Increment(); }, 3);
+    } catch (InvalidOperationException e) { enumFailed = e.Message == "enumerator"; }
+    Assert.True(enumFailed);
+    Assert.True(sum.Load() <= 50);
+    Assert.True(badSeq.Last.Disposed);
+}
+
+sealed class _CountingEnum : IEnumerator<int>, IDisposable {
+    private readonly int _n;
+    private readonly int _failAt;
+    private int _i;
+    public bool Disposed;
+    public _CountingEnum(int n, int failAt) { this._n = n; this._failAt = failAt; this._i = -1; }
+    public int Current => this._i;
+    public bool MoveNext() {
+        int next = this._i + 1;
+        if (next == this._failAt) { throw new InvalidOperationException("enumerator"); }
+        if (next >= this._n) { return false; }
+        this._i = next;
+        return true;
+    }
+    public void Dispose() { this.Disposed = true; }
+}
+
+sealed class _CountingSeq : IEnumerable<int> {
+    private readonly int _n;
+    private readonly int _failAt;
+    public _CountingEnum Last;
+    public _CountingSeq(int n, int failAt) { this._n = n; this._failAt = failAt; }
+    public IEnumerator<int> GetEnumerator() {
+        this.Last = new _CountingEnum(this._n, this._failAt);
+        return this.Last;
+    }
 }

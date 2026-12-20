@@ -7,6 +7,7 @@ public static class Parallel {
     /// 并发对 `[fromInclusive, toExclusive)` 区间每个索引执行 `body`。
     ///
     /// 按块动态领取索引，各索引之间隔离 `TaskLocal` 写入；子任务失败时作用域自动取消其余任务。
+    /// 每个工作任务至少每 16 个索引检查一次取消，取消请求后各工作任务最多再执行 16 个索引。
     /// `maxConcurrency <= 0` 时默认取 CPU 核心数。
     /// @throws ArgumentNullException `body` 为 null 时。
     public static void For(int fromInclusive, int toExclusive, Action<int> body, int maxConcurrency = 0) {
@@ -65,6 +66,9 @@ public static class Parallel {
     }
 
     /// 使用有界工作任务池并发对序列 `items` 中每个元素执行 `body`（避免每元素派生独立任务的调度开销）。
+    ///
+    /// 工作任务串行化访问枚举器，每次最多批量取 16 个元素；元素之间隔离 `TaskLocal` 写入。
+    /// 取消在每批之前检查，取消请求后各工作任务最多再执行一批。
     /// @throws ArgumentNullException `items` 或 `body` 为 null 时。
     public static void ForEach<T>(IEnumerable<T> items, Action<T> body, int maxConcurrency = 0) {
         if (items == null) { throw new ArgumentNullException("items"); }
@@ -145,6 +149,8 @@ public static class Parallel {
     }
 }
 
+// 工作者每次持锁最多拉取 ParallelRange.Stride 项。批量从 1 起倍增，短序列仍能分散到各工作者；
+// 取消在每批之前检查，因此取消请求后同一工作者最多再执行一批。
 internal sealed class _EnumPuller<T> {
     private readonly Semaphore _gate;
     private readonly IEnumerator<T> _enumerator;
@@ -161,37 +167,52 @@ internal sealed class _EnumPuller<T> {
     }
 
     internal void DrainAction(Action<T> body) {
+        T[] batch = new T[ParallelRange.Stride];
+        int want = 1;
+        using var guard = ScopeGuard.IsolateLocals();
         while (true) {
             Cancellation.ThrowIfRequested();
-            bool hasItem = false;
-            T item = default(T);
-            this._gate.Wait();
-            try {
-                if (this._hasFirst) {
-                    item = this._firstItem;
-                    this._firstItem = default(T);
-                    this._hasFirst  = false;
-                    hasItem         = true;
-                } else if (!this._done) {
-                    if (this._enumerator.MoveNext()) {
-                        item    = this._enumerator.Current;
-                        hasItem = true;
-                    } else {
-                        this._done = true;
-                    }
-                }
-            } finally {
-                this._gate.Release();
+            int n = this._pull(batch, want);
+            if (n == 0) { return; }
+            for (int k = 0; k < n; k++) {
+                T item = batch[k];
+                batch[k] = default(T);
+                body(item);
+                guard.RestoreLocals();
             }
-            if (!hasItem) { return; }
-            using var guard = ScopeGuard.IsolateLocals();
-            body(item);
+            if (want < ParallelRange.Stride) { want = want * 2; }
         }
+    }
+
+    // 枚举器抛错时保持 _done，其余工作者不再调用已失败的枚举器。
+    private int _pull(T[] batch, int want) {
+        int n = 0;
+        this._gate.Wait();
+        try {
+            if (this._hasFirst) {
+                batch[0] = this._firstItem;
+                this._firstItem = default(T);
+                this._hasFirst  = false;
+                n = 1;
+            }
+            while (n < want && !this._done) {
+                this._done = true;
+                if (!this._enumerator.MoveNext()) { break; }
+                batch[n] = this._enumerator.Current;
+                this._done = false;
+                n = n + 1;
+            }
+        } finally {
+            this._gate.Release();
+        }
+        return n;
     }
 }
 
 // 长整型游标覆盖跨越 int 两端的区间，最后一次领取可以越过上界。
+// 任务池工作者每块领取前及每 Stride 项检查一次取消，取消请求后每个工作者最多再执行 Stride 项。
 internal sealed class ParallelRange {
+    internal const int Stride = 16;
     internal int Workers;
     private AtomicLong _next;
     private long _end;
@@ -224,20 +245,36 @@ internal sealed class ParallelRange {
     }
 
     internal void Drain(bool scoped) {
+        if (!scoped) {
+            this._drainUnscoped();
+            return;
+        }
+        using var guard = ScopeGuard.IsolateLocals();
+        while (true) {
+            Cancellation.ThrowIfRequested();
+            long start = this._next.Add(this._grain) - this._grain;
+            if (start >= this._end) { return; }
+            long end = start + this._grain;
+            if (end > this._end) { end = this._end; }
+            long nextCheck = start + (long)ParallelRange.Stride;
+            for (long i = start; i < end; i++) {
+                if (i == nextCheck) {
+                    Cancellation.ThrowIfRequested();
+                    nextCheck = i + (long)ParallelRange.Stride;
+                }
+                this._body((int)i);
+                guard.RestoreLocals();
+            }
+        }
+    }
+
+    private void _drainUnscoped() {
         while (true) {
             long start = this._next.Add(this._grain) - this._grain;
             if (start >= this._end) { return; }
             long end = start + this._grain;
             if (end > this._end) { end = this._end; }
-            for (long i = start; i < end; i++) {
-                if (scoped) {
-                    Cancellation.ThrowIfRequested();
-                    using var guard = ScopeGuard.IsolateLocals();
-                    this._body((int)i);
-                } else {
-                    this._body((int)i);
-                }
-            }
+            for (long i = start; i < end; i++) { this._body((int)i); }
         }
     }
 }

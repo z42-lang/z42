@@ -572,3 +572,47 @@ void test_isolate_locals_restores_all_slots_after_failure() {
     Assert.Equal("before", first.Value);
     Assert.True(second.Value == null);
 }
+
+[Test]
+void test_restore_locals_resets_writes_and_keeps_guard_active() {
+    var first = new TaskLocal<string>();
+    var second = new TaskLocal<string>();
+    first.Value = "before";
+    using (var guard = ScopeGuard.IsolateLocals()) {
+        guard.RestoreLocals();
+        Assert.Equal("before", first.Value);
+        for (int i = 0; i < 3; i++) {
+            Assert.Equal("before", first.Value);
+            Assert.True(second.Value == null);
+            first.Value = "iter" + i.ToString();
+            second.Value = "new";
+            guard.RestoreLocals();
+        }
+        first.Value = "last";
+    }
+    Assert.Equal("before", first.Value);
+    Assert.True(second.Value == null);
+
+    using var noop = Task.Timeout(5000L);
+    noop.RestoreLocals();
+    Assert.Equal("before", first.Value);
+}
+
+[Test]
+void test_restore_locals_in_spawned_task_drops_new_slots() {
+    var fresh = new TaskLocal<string>();
+    using (var scope = Task.Scope()) {
+        scope.Spawn(() => {
+            using var guard = ScopeGuard.IsolateLocals();
+            for (int i = 0; i < 3; i++) {
+                Assert.True(fresh.Value == null);
+                fresh.Value = "write";
+                Task.Yield();
+                Assert.Equal("write", fresh.Value);
+                guard.RestoreLocals();
+            }
+            Assert.True(fresh.Value == null);
+        });
+    }
+    Assert.True(fresh.Value == null);
+}
