@@ -622,3 +622,20 @@ fn instance_allocated_between_sweep_slices_protects_its_descriptor() {
     assert_eq!(loader.context_registry.lock().context_state(ctx), Some(ContextState::Reclaimed));
     assert!(ty.upgrade().is_none());
 }
+
+#[test]
+fn repeated_unload_drops_registry_entries_without_reusing_ids() {
+    let mut r = ContextRegistry::new();
+    for i in 1..=4096 {
+        let cid = r.create_collectible("scan");
+        let aid = r.load_into(cid, "plugin", mk_module(&["Plugin.Item"])).unwrap();
+        assert_eq!((cid.0, aid.0), (i, i));
+        assert_eq!(r.unload(cid), UnloadOutcome::Marked);
+        assert_eq!(r.reclaim(&r.liveness_snapshot(), &HashSet::new()).0, 1);
+        assert_eq!(r.context_state(cid), Some(ContextState::Reclaimed));
+        assert_eq!(r.unload(cid), UnloadOutcome::AlreadyUnloading);
+        assert!(r.context_name(cid).is_none() && r.assembly_name(aid).is_none());
+        assert_eq!((r.contexts.len(), r.assemblies.len()), (1, 1));
+    }
+    assert_eq!(r.context_state(ContextId(4097)), None);
+}
