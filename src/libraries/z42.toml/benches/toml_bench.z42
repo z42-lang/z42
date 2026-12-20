@@ -40,3 +40,11 @@ void test_toml_bench_bodies_run() {
     Assert.Equal(3, b.Samples);
     Assert.True(b.TotalNs > 0L);
 }
+
+[Benchmark]
+void bench_toml_parse_numbers(Bencher b) {
+    string doc = "x = [12345, -7_777, 0xDE_AD, 0b1010_1100, 0o75_2, 1.25e2]\n";
+    b.iter(() => {
+        GC.KeepAlive(TomlValue.Parse(doc));
+    });
+}
