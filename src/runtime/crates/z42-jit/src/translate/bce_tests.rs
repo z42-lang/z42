@@ -368,3 +368,42 @@ fn bce_fast_body_executes_without_helper_and_polls_batched_safepoint_and_falls_b
     assert_eq!(frame.ret.payload as i64, expected_sum);
     assert_eq!(HELPER_GET_CALLS.load(Ordering::Relaxed), 160);
 }
+
+#[test]
+fn bce_follows_copied_loop_bounds_at_their_definition() {
+    use IrInsn::*;
+    let mut types = [IrType::Ref, IrType::I32, IrType::I32, IrType::I32, IrType::Bool, IrType::I32, IrType::I32];
+    let defs = [0, 2, 1, 1, 2, 1, 3];
+    let branch = || IrTerm::BrCond { cond: 4, true_target: 1, false_target: 2 };
+    let blocks = [
+        IrBlock { insns_start: 0, insns_len: 7, terminator: branch() },
+        IrBlock { insns_start: 7, insns_len: 3, terminator: branch() },
+        IrBlock { insns_start: 10, insns_len: 0, terminator: IrTerm::RetVal { reg: 5 } },
+    ];
+    let mut ops = [
+        ConstI32 { dst: 6, val: 0 },
+        Copy { dst: 1, src: 6 },
+        ArrayLen { dst: 6, arr: 0 },
+        Copy { dst: 2, src: 6 },
+        ConstI32 { dst: 3, val: 1 },
+        Lt { dst: 4, a: 1, b: 2 },
+        ConstI32 { dst: 6, val: -1 },
+        ArrayGet { dst: 5, arr: 0, idx: 1, erased: 0 },
+        Add { dst: 1, a: 1, b: 3 },
+        Lt { dst: 4, a: 1, b: 2 },
+    ];
+    let matches = |ops: &[IrInsn], types: &[IrType]| {
+        compute_bce_loops(&blocks, ops, &[], types, &defs, &[], EntryMode::Normal).0.contains_key(&0)
+    };
+    assert!(matches(&ops, &types));
+    types[6] = IrType::I64;
+    assert!(!matches(&ops, &types));
+    types[6] = IrType::I32;
+    ops[0] = ConstI32 { dst: 6, val: -1 };
+    assert!(!matches(&ops, &types));
+    ops[0] = ConstI32 { dst: 6, val: 0 };
+    ops[6] = ConstI32 { dst: 1, val: 99 };
+    assert!(!matches(&ops, &types));
+    ops[6] = Copy { dst: 0, src: 0 };
+    assert!(!matches(&ops, &types));
+}

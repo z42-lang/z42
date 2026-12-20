@@ -130,7 +130,9 @@ public sealed partial class ExprParser {
         bounds[0] = left;
         bounds[1] = this._parseExpr(ParseTable.LeftBp(k) + 1);
         bounds[2] = new BoolLitExpr(k == TokenKind.DotDotEq, rangeSpan);
-        return new ObjNewExpr(NamedType.Synth("Std.IntRange", new TypeExpr[0], 0, rangeSpan), bounds, 3, rangeSpan);
+        ObjNewExpr range = new ObjNewExpr(NamedType.Synth("Std.IntRange", new TypeExpr[0], 0, rangeSpan), bounds, 3, rangeSpan);
+        range.IsRangeLiteral = true;
+        return range;
     }
 
     private bool _takeCaret() {

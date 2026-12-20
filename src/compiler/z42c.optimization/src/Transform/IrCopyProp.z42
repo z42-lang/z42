@@ -26,6 +26,14 @@ internal sealed class IrCopyProp {
         while (i + 1 < blk.InstrCount) {
             IrInstr x = blk.Instrs[i];
             IrInstr c = blk.Instrs[i + 1];
+            if (x is StructAllocInstr && c is StructCopyInstr
+                && IrCopyProp._forwardFieldReads(blk, i, reads, defs)) {
+                removed[i] = true;
+                removed[i + 1] = true;
+                removedCount += 2;
+                i += 2;
+                continue;
+            }
             if (c is CopyInstr) {
                 CopyInstr cc = c as CopyInstr;
                 int t = cc.Src.Id;
@@ -59,6 +67,26 @@ internal sealed class IrCopyProp {
         }
         blk.Instrs = nw;
         blk.InstrCount = blk.InstrCount - removedCount;
+    }
+
+    // 内联后若副本只被紧随其后的基元字段读取，转读源值。中间不能有调用、
+    // 其他别名的写入或控制流；任何其他用途（包括取址、返回和捕获）都会使读计数不符。
+    private static bool _forwardFieldReads(IrBlock block, int pos, int[] reads, int[] defs) {
+        StructAllocInstr alloc = block.Instrs[pos] as StructAllocInstr;
+        StructCopyInstr copy = block.Instrs[pos + 1] as StructCopyInstr;
+        int id = alloc.Dst.Id;
+        if (copy.Dst.Id != id || copy.Src.Id == id || alloc.Size != copy.Size || defs[id] != 1) { return false; }
+        int count = reads[id] - 1;  // StructCopy 的目标句柄也占一次读
+        if (count < 1 || count > block.InstrCount - pos - 2) { return false; }
+        for (int j = 0; j < count; j++) {
+            var read = block.Instrs[pos + 2 + j] as StructFieldGetPrimInstr;
+            if (read == null || read.Base.Id != id || read.Dst.Id == copy.Src.Id) { return false; }
+        }
+        for (int j = 0; j < count; j++) {
+            block.Instrs[pos + 2 + j].SetReadAt(0, copy.Src);
+        }
+        reads[copy.Src.Id] += count - 1;
+        return true;
     }
 
     private static bool _canRetargetAcrossType(IrInstr x, int srcType, int dstType) {

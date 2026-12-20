@@ -12,9 +12,10 @@ parameter    = [ "ref" | "params" ], type, identifier, [ "=", expression ] ;
 function     = type, identifier, parameters, ( block | "=>", expression, ";" ) ;
 block        = "{", { statement }, "}" ;
 local        = ( type | "var" ), identifier, [ "=", expression ], ";" ;
+refLocal     = "ref", ( type | "var" ), identifier, "=", "ref", target, "[", expression, "]", ";" ;
 loopPattern  = "var", tuplePattern | identifier, "(", pattern, { ",", pattern }, ")" ;
 tuplePattern = "(", pattern, ",", pattern, { ",", pattern }, ")" ;
-foreach      = "foreach", "(", ( type, identifier | "var", identifier | loopPattern ), "in", expression, ")", statement ;
+foreach      = "foreach", "(", ( [ "ref" ], ( type | "var" ), identifier | loopPattern ), "in", expression, ")", statement ;
 range        = expression, ( ".." | "..=" ), expression ;
 bound        = [ "^" ], expression ;
 slice        = target, "[", [ bound ], ( "..", [ bound ] | "..=", bound ), "]" ;
@@ -32,6 +33,7 @@ argument     = [ identifier, ":" ], [ "ref" ], expression ;
 | `identifier`、`qualified`、`import` | [词法](lexical.md)、[命名空间和导入](namespaces.md)，包括别名和全局导入 |
 | `declaration`、`function` | [顶层结构](syntax.md)、[函数](functions.md)、[泛型方法](generic-methods.md) |
 | `type`、`typeArgs` | [基本类型](types.md)、[泛型类型](generic-types.md)、[元组](tuples.md)、[数组](arrays.md) |
+| `refLocal` | [数组元素的局部引用](parameter-modifiers.md#数组元素的局部引用) |
 | `statement`、`local` | [控制流](control-flow.md)、[作用域](scope.md)、[异常](exceptions.md) |
 | `hole`、`width`、`format` | [插值串](strings.md) |
 | `pattern`、`foreach`、`loopPattern`、`tuplePattern` | [模式匹配](pattern-matching.md)、[循环解构](iteration.md) |

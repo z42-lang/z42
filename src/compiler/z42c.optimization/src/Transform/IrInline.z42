@@ -450,7 +450,7 @@ public sealed class IrInline {
         if (ins is LeInstr)        { return true; }
         if (ins is GtInstr)        { return true; }
         if (ins is GeInstr)        { return true; }
-        if (ins is FieldGetInstr)  { return true; }
+        if (ins is FieldGetInstr || ins is StructFieldGetPrimInstr) { return true; }
         if (ins is FieldSetInstr)  { return true; }
         if (ins is ArrayGetInstr)  { return true; }
         if (ins is ArraySetInstr)  { return true; }

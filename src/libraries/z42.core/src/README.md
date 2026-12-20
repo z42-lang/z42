@@ -11,6 +11,7 @@ z42 隐式 prelude 的源码。VM 启动时无条件加载；用户项目**不�
 | 路径 | 内容 |
 |------|------|
 | `Object.z42` / `ValueType.z42` / `Type.z42` / `TypeVisibility.z42` | 对象协议根类型；值类型的装箱基类；运行时类型对象（`typeof` 结果）；反射可见性枚举 |
+| `BufferViews.z42` | `Std.Buffers.Span<T>` 和 `ReadOnlySpan<T>` 共享数组区间，由 `Array.AsSpan` 和 `Array.AsReadOnlySpan` 创建 |
 | `IntRange.z42` / `Interpolation.z42` | 整数范围遍历、数组和字符串的切片与倒数索引、插值数字格式 |
 | `Array.z42` | 所有 `T[]` 的基类（`sealed`）：`Length` / `Clone` / 反射式 `CreateInstance` / `GetValue` / `SetValue` + 静态算法（排序 / 查找 / 谓词 / 变换 / `AsReadOnly`），供反射式 serde |
 | `String.z42` / `String.Split.z42` / `String.Edit.z42` | `string` 的 partial 三片：最小 intrinsic 核 + 纯脚本方法；`Split` / `Join` / `Concat` / `Format`；`Insert` / `Remove` / `Pad*` |

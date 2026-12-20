@@ -27,7 +27,7 @@ public sealed partial class CallEmitter {
                 args[i] = a;
             } else if (UnionCaseSymbol.UnionOf(expression.Type()) != null) {
                 args[i] = this._ee._snapshotUnion(a, expression.Type());
-            } else if (copyStructs && this._ee._isBlobStruct(expression.Type())) {
+            } else if (copyStructs && this._ee._needsArgumentCopy(expression)) {
                 string sn = this._ee._blobStructName(expression.Type());
                 int sz = this._ctx.Gen.Layouts.StructSize(sn);
                 TypedReg cp = this._ctx.Alloc(IrType.Ref);

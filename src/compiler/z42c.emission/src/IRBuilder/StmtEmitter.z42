@@ -266,6 +266,54 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
         this._fe._ctx.StartBlock(endL);
     }
 
+    // 仅对严格递增的 int 常量段做二分，守卫、有序匹配和重复标签留给原比较链。
+    private static int _orderedCases(BoundSwitch sw, TypedReg subject) {
+        int count = sw.CaseCount;
+        if (count < 12 || subject.Type != IrType.I32) { return 0; }
+        if (!sw.Cases[count - 1].HasPattern) { count--; }
+        int last = 0;
+        for (int i = 0; i < count; i++) {
+            BoundSwitchCase c = sw.Cases[i];
+            if (!c.HasPattern || c.Guard != null || !(c.Pattern is BoundConstantPattern)) { return 0; }
+            BoundExpr value = (c.Pattern as BoundConstantPattern).Value;
+            if (!(value is BoundLitInt)) { return 0; }
+            int key = 0;
+            if (!Int32.TryParse((value as BoundLitInt).Text, ref key) || (i > 0 && key <= last)) { return 0; }
+            last = key;
+        }
+        return count;
+    }
+
+    private void _emitCaseBody(BoundSwitchCase c, string endL) {
+        for (int i = 0; i < c.BodyCount && !this._fe._ctx.Ended; i++) { this._emitStmt(c.Body[i]); }
+        if (!this._fe._ctx.Ended) { this._fe._ctx.EndBlock(new BrTerm(endL)); }
+    }
+
+    private void _emitCaseTree(BoundSwitch sw, TypedReg subj, int lo, int hi, string miss, string endL) {
+        if (hi - lo <= 3) {
+            for (int i = lo; i < hi; i++) {
+                string hit = this._fe._ctx.Fresh("sw_case");
+                string next = i + 1 == hi ? miss : this._fe._ctx.Fresh("sw_next");
+                this._fe._expr._pat.EmitMatch(subj, sw.Cases[i].Pattern, hit, next, null);
+                this._fe._ctx.StartBlock(hit);
+                this._emitCaseBody(sw.Cases[i], endL);
+                if (i + 1 < hi) { this._fe._ctx.StartBlock(next); }
+            }
+            return;
+        }
+        int mid = lo + (hi - lo) / 2;
+        TypedReg pivot = this._fe._expr.Emit((sw.Cases[mid].Pattern as BoundConstantPattern).Value);
+        TypedReg test = this._fe._ctx.Alloc(IrType.Bool);
+        string left = this._fe._ctx.Fresh("sw_left");
+        string right = this._fe._ctx.Fresh("sw_right");
+        this._fe._ctx.Emit(new LtInstr(test, subj, pivot));
+        this._fe._ctx.EndBlock(new BrCondTerm(test, left, right));
+        this._fe._ctx.StartBlock(left);
+        this._emitCaseTree(sw, subj, lo, mid, miss, endL);
+        this._fe._ctx.StartBlock(right);
+        this._emitCaseTree(sw, subj, mid, hi, miss, endL);
+    }
+
     // switch (subject) { case P: body; default: body }（镜像 C# EmitBoundSwitchStmt）：
     // 等值比较链；break → sw_end，continue 透传外层 loop。
     private void _emitSwitch(BoundSwitch sw) {
@@ -289,7 +337,12 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
         // default 写在最后（绝大多数写法）时，发射顺序与改动前逐字相同：带模式的 case 依次成链，
         // default 体落在最后一个 sw_next 块里。Fresh 的调用序列不变 ⇒ 标签编号不变 ⇒ IR 不变。
         int defIdx = -1;
-        int ci = 0;
+        int ci = StmtEmitter._orderedCases(sw, subj);
+        if (ci > 0) {
+            string miss = this._fe._ctx.Fresh("sw_miss");
+            this._emitCaseTree(sw, subj, 0, ci, miss, endL);
+            this._fe._ctx.StartBlock(miss);
+        }
         while (ci < sw.CaseCount) {
             BoundSwitchCase c = sw.Cases[ci];
             if (!c.HasPattern) {
@@ -307,19 +360,14 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
                     this._fe._ctx.EndBlock(new BrCondTerm(g, gokL, nextL));
                     this._fe._ctx.StartBlock(gokL);
                 }
-                int bi2 = 0;
-                while (bi2 < c.BodyCount) { if (this._fe._ctx.Ended) { break; } this._emitStmt(c.Body[bi2]); bi2 = bi2 + 1; }
-                if (!this._fe._ctx.Ended) { this._fe._ctx.EndBlock(new BrTerm(endL)); }
+                this._emitCaseBody(c, endL);
                 this._fe._ctx.StartBlock(nextL);
                 ci = ci + 1;
             }
         }
         // 比较链全部落空 → 当前块就是最后一个 sw_next（无 case 时是入口块），在这里发射 default。
         if (defIdx >= 0) {
-            BoundSwitchCase d = sw.Cases[defIdx];
-            int di = 0;
-            while (di < d.BodyCount) { if (this._fe._ctx.Ended) { break; } this._emitStmt(d.Body[di]); di = di + 1; }
-            if (!this._fe._ctx.Ended) { this._fe._ctx.EndBlock(new BrTerm(endL)); }
+            this._emitCaseBody(sw.Cases[defIdx], endL);
         }
         this._fe._ctx.PopLoop();
         if (!this._fe._ctx.Ended) { this._fe._ctx.EndBlock(new BrTerm(endL)); }

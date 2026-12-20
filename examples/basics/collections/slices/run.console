@@ -5,3 +5,9 @@ $ z42 run slice.z42
 你好🙂
 z42
 # ANCHOR_END: slice
+
+# ANCHOR: view
+$ z42 run view.z42
+99
+22 198 60 80
+# ANCHOR_END: view

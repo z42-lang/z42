@@ -145,6 +145,24 @@ fn find_pos_step_const(
     None
 }
 
+/// Walk backwards to the value sampled at each copy, not the source's final
+/// value. Only identical integer representations can be followed without a cast.
+fn integer_origin<'a>(
+    pre: &'a [IrInsn], rt: &[IrType], mut reg: u32,
+) -> Option<(usize, &'a IrInsn)> {
+    let ty = *rt.get(reg as usize)?;
+    for (pos, ins) in pre.iter().enumerate().rev() {
+        if ins.written_reg() != Some(reg) {
+            continue;
+        }
+        match *ins {
+            IrInsn::Copy { src, .. } if *rt.get(src as usize)? == ty => reg = src,
+            _ => return Some((pos, ins)),
+        }
+    }
+    None
+}
+
 /// Analyze `blocks` and return candidate [`BceLoop`]s keyed by `pre_idx` and `body_idx`.
 pub(super) fn compute_bce_loops(
     blocks: &[IrBlock],
@@ -236,15 +254,19 @@ pub(super) fn compute_bce_loops(
         }
 
         // Match `pre`'s entry comparison `entry_cond = lt idx, len`.
-        let Some(IrInsn::Lt {
-            a: idx_reg,
-            b: len_reg,
-            ..
-        }) = pre_slice.iter().rev().find(|i| i.written_reg() == Some(entry_cond))
+        let Some((cmp_pos, IrInsn::Lt { a, b, .. })) = pre_slice.iter().enumerate()
+            .rev().find(|(_, i)| i.written_reg() == Some(entry_cond))
         else {
             continue;
         };
-        let (idx_reg, len_reg) = (*idx_reg, *len_reg);
+        let (idx_reg, len_reg) = (*a, *b);
+        // A comparison before a reassignment does not guard the value at entry.
+        if pre_slice[cmp_pos..].iter().any(|ins| {
+            matches!(ins.written_reg(), Some(r) if r == idx_reg || r == len_reg)
+        }) {
+            continue;
+        }
+        let before_cmp = &pre_slice[..cmp_pos];
         if !idx_int_ok(rt, idx_reg)
             || !rt.get(len_reg as usize).copied().is_some_and(IrType::is_integer)
         {
@@ -252,11 +274,7 @@ pub(super) fn compute_bce_loops(
         }
 
         // Verify `idx_reg` is initialized to a non-negative integer constant in `pre`.
-        let idx_init_ok = match pre_slice
-            .iter()
-            .rev()
-            .find(|i| i.written_reg() == Some(idx_reg))
-        {
+        let idx_init_ok = match integer_origin(before_cmp, rt, idx_reg).map(|(_, ins)| ins) {
             Some(IrInsn::ConstI32 { val, .. }) => *val >= 0,
             Some(IrInsn::ConstI64 { val, .. }) => *val >= 0 && *val <= i32::MAX as i64,
             _ => false,
@@ -267,11 +285,7 @@ pub(super) fn compute_bce_loops(
 
         // Verify `len_reg` is produced by `ArrayLen(bound_arr)` or `FieldGet(bound_arr, "Length")`
         // in `pre`, and `bound_arr` is not overwritten afterwards in `pre`.
-        let Some((len_pos, len_insn)) = pre_slice
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(_, i)| i.written_reg() == Some(len_reg))
+        let Some((len_pos, len_insn)) = integer_origin(before_cmp, rt, len_reg)
         else {
             continue;
         };
@@ -286,7 +300,7 @@ pub(super) fn compute_bce_loops(
             }
             _ => continue,
         };
-        if pre_slice[len_pos + 1..]
+        if pre_slice[len_pos..]
             .iter()
             .any(|i| i.written_reg() == Some(bound_arr))
         {

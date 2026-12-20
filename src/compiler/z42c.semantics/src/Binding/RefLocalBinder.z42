@@ -1,0 +1,61 @@
+namespace Z42.Semantics;
+using Z42.Core;
+using Z42.IR;
+using Z42.Symbols;
+using Z42.Syntax;
+
+// 保留可由 GC 追踪的数组引用和已求值的下标，不向帧外传递地址。
+internal static class RefLocalBinder {
+    internal static BoundStmt Bind(TypeChecker tc, VarDeclStmt decl, TypeEnv env) {
+        Span sp = decl.Span;
+        BoundExpr init = tc._expr._bindExpr(decl.Init, env);
+        BoundIndex access = init as BoundIndex;
+        if (access == null || !(access.Target.Type() is Z42ArrayType) || tc._inAsyncFn) {
+            tc._diags.Error(DiagnosticCodes.RefArgNotAddressable,
+                "ref locals require an array element in a synchronous function", sp);
+            return new BoundBlock(new BoundStmt[0], 0, sp);
+        }
+        Z42Type element = access.Type();
+        if (!(decl.Type is NamedType && (decl.Type as NamedType).Name == "var")
+            && !RefArgCheck.MatchesStorage(element, env.ResolveType(decl.Type), true)) {
+            tc._diags.Error(DiagnosticCodes.TypeMismatch, "ref local type must match the array element type", sp);
+        }
+        tc.DefineLocal(env, decl.Name, element, sp);
+        if (env.RefLocals == null) { env.RefLocals = new StrMap(); }
+        env.HasRefLocals = true;
+        if (decl.IsIterationRef) {
+            env.RefLocals.Put(decl.Name, access);
+            return new BoundBlock(new BoundStmt[0], 0, sp);
+        }
+        // 保存数组和下标，不能在后续每次读写别名时重新求值。声明时即检查越界。
+        string suffix = sp.Start.ToString();
+        BoundIdent array = new BoundIdent("$owner" + suffix, access.Target.Type(), sp);
+        BoundIdent offset = new BoundIdent("$offset" + suffix, access.Index.Type(), sp);
+        BoundIndex slot = new BoundIndex(array, offset, element, sp);
+        env.RefLocals.Put(decl.Name, slot);
+        BoundStmt[] prep = new BoundStmt[3];
+        prep[0] = new BoundVarDeclStmt(array.Name, array.Type(), access.Target, sp);
+        prep[1] = new BoundVarDeclStmt(offset.Name, offset.Type(), access.Index, sp);
+        prep[2] = new BoundExprStmt(slot, sp);
+        return new BoundBlock(prep, 3, sp);
+    }
+
+    internal static BoundExpr Lookup(TypeChecker tc, IdentExpr id, TypeEnv env) {
+        TypeEnv scope = env;
+        bool crossed = false;
+        while (scope != null && scope.HasRefLocals) {
+            if (scope.RefLocals != null && scope.RefLocals.ContainsKey(id.Name)) {
+                if (crossed) {
+                    tc._diags.Error(DiagnosticCodes.RefArgNotAddressable, "cannot capture a ref local", id.Span);
+                    return new BoundError("captured ref local", new Z42ErrorType(), id.Span);
+                }
+                BoundIndex slot = scope.RefLocals.Get(id.Name) as BoundIndex;
+                return new BoundIndex(slot.Target, slot.Index, slot.Type(), id.Span);
+            }
+            if (scope.Vars.ContainsKey(id.Name)) { break; }
+            if (scope.IsFnBoundary) { crossed = true; }
+            scope = scope.Parent;
+        }
+        return null;
+    }
+}

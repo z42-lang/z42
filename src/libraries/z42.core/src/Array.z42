@@ -1,6 +1,7 @@
 namespace Std;
 
 using Std.Collections;
+using Std.Buffers;
 
 // 所有 `T[]` 在运行时是 `Std.Array` 的实例：编译器把数组类型视作 `Std.Array` 的子类型，
 // VM 端 `Value::Array` 不携带 TypeDesc 引用，VCall 按 `Std.Array.<method>` 直查 func_index
@@ -18,6 +19,12 @@ using Std.Collections;
 /// 元素读写、克隆与静态算法（Sort / IndexOf / Find / ...）都经此类；用户不能
 /// `new Array()`，也不能继承。
 public sealed class Array {
+    /// 创建共享源数组的可写视图，不复制元素。
+    public static Span<T> AsSpan<T>(T[] source) { return new Span<T>(source); }
+
+    /// 创建共享源数组的只读视图，不复制元素。
+    public static ReadOnlySpan<T> AsReadOnlySpan<T>(T[] source) { return new ReadOnlySpan<T>(source); }
+
     /// 元素个数。实际值由 IR `array_len` 直读，此字段仅为类型检查占位。
     public int Length;
 

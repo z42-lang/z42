@@ -15,6 +15,18 @@ foreach (string s in names)      { /* ... */ }   // 也可以写显式类型
 - 整数[范围](control-flow.md#foreach)走枚举器路径。`0..n` 不包含 `n`，`0..=n` 包含 `n`。
 - 循环体里可以用 `break` / `continue`。
 
+## 原地更新数组
+
+```z42
+int[] numbers = [1, 2, 3];
+foreach (ref int n in numbers) { n *= 2; }
+Assert.Equal(4, numbers[1]);
+```
+
+`foreach (ref var x in array)` 可推断元素类型。数组表达式只求值一次。
+每轮 `x` 都指向当前数组元素，赋值会写回。仅支持同步函数中的一维数组，
+不接受普通索引器、视图或枚举器，不能捕获循环引用。详见[局部引用](parameter-modifiers.md#数组元素的局部引用)。
+
 ## 循环变量解构
 
 ```z42
@@ -138,7 +150,7 @@ foreach (var kv in dict) { /* kv.Key / kv.Value */ }
 > ### 迭代变量的只读性未强制
 >
 > C# 禁止给 `foreach` 的迭代变量赋值。**z42 当前没有这项检查**，写了也不报错，
-> 但赋值只影响副本、不会写回集合。别依赖这个行为。
+> 但普通循环变量的赋值只影响副本、不会写回集合。别依赖这个行为。
 
 ## 为什么这样设计
 

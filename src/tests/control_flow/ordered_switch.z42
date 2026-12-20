@@ -1,0 +1,25 @@
+namespace Demo;
+
+int Classify(int x) {
+    switch (x) {
+        case 1: return 10;
+        case 3: return 30;
+        case 5: return 50;
+        case 7: return 70;
+        case 9: return 90;
+        case 11: return 110;
+        case 13: return 130;
+        case 15: return 150;
+        case 17: return 170;
+        case 19: return 190;
+        case 21: return 210;
+        case 23: return 230;
+        default: return -1;
+    }
+}
+void Main() {
+    for (int i = -2; i < 30; i++) {
+        int expected = i > 0 && i <= 23 && i % 2 == 1 ? i * 10 : -1;
+        Assert.Equal(expected, Classify(i));
+    }
+}

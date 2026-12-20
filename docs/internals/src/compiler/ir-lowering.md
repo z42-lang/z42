@@ -293,7 +293,12 @@ z42 无独立的 finally 执行机制——`StmtEmitter._emitTry`（语句 & 控
 
 ### foreach 三-path 下沉（数组 / 索引 / IEnumerable）
 
-`foreach (T x in coll)` 按目标静态类型走**三-path 决策树**（`StmtBinder._bindForeach`，优先级从上到下、首个命中即用）：
+直接遍历整数范围字面量时，`StmtBinder._bindRangeLoop` 将已绑定的两个端点依次保存。
+右开区间发射计数 `for`，闭区间在执行用户代码前推进或终止游标，避免最大值加一。
+用变量保存的范围仍走枚举器。`ref foreach` 用隐藏数组和下标构造循环，
+`RefLocalBinder` 把局部引用读写还原为数组元素访问，不持有裸地址。
+
+其余 `foreach (T x in coll)` 按目标静态类型走**三-path 决策树**（`StmtBinder._bindForeach`，优先级从上到下、首个命中即用）：
 
 1. **数组**（`coll` 是 `Z42ArrayType`）→ `ArrayLen` 求长 + `ConstI32` 计数器 + `ArrayGet` 取元素（`_emitForeach` 计数器循环）。
 2. **索引鸭子**（类有 `get_Item` **且** `Count` 字段、方法或属性）→ 循环前读取 `Count`，再以 `get_Item(i)` 访问元素（`List` 等；比 C# 更快，省 enumerator 构造 + 每步两次 VCall）。
@@ -316,3 +321,11 @@ z42 无独立的 finally 执行机制——`StmtEmitter._emitTry`（语句 & 控
 `EmitContext.DevirtReceiverClass` 对泛型实例取定义类。`ResolveSealedTarget` 沿接收者基链查找相应注册键的最近声明。接收者类型为 sealed 或命中声明为 sealed override 时，且目标有可确定的函数名，才生成直接调用。复用声明类的命名空间和条件 arity 后缀，保证函数名与发射端一致。
 
 跨包导入的成员表可能在派生类下列出继承的方法。`_depHasFunction` 按目标函数的真实全限定名在依赖索引中校验，别名命中不能当作声明。继承行的派生类名查不到已发射函数时继续沿基链寻找实际声明。找不到确切目标时保留 `VCall`。
+
+## 热路径的发射选择
+
+- 同步且立即调用的 lambda 可以将标量捕获放到函数参数前部，直接发射 `Call`。异步调用、需要结构体返回槽、捕获引用或总参数超过 16 个时保留通用调用路径。
+- `new` 构造的结构体实参已拥有独立槽，直接交给被调方。局部实参默认复制。内联后若副本仅用于紧随其后的基元字段读取，复制传播会让这些读取直接访问源槽。中间存在写入、调用或其他用途时保留副本。
+- 泛型方法特化时，已确定为内建标量的数组元素跳过 `__box_struct`，擦除体和用户结构体保留快照。
+- 插值按源序求值并完成格式化。8 至 255 段调用 `__str_concat_parts` 一次拼接，其他长度用二元拼接。数组字面量计数字段为一个字节。
+- 以 32 位整数为目标的长 `switch` 语句，若标签为严格递增的整数常量且无守卫、默认分支缺省或位于末尾，则二分缩小范围后在叶子顺序比较。其余模式仍逐臂匹配。

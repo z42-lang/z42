@@ -123,6 +123,44 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
         return true;
     }
 
+    // 复用已绑定的端点，按源码顺序各求值一次。计数器与可写的迭代变量分开。
+    private BoundStmt _bindRangeLoop(ForeachStmt fe, BoundNew range, TypeEnv scope, Z42Type ret) {
+        Span sp = fe.Span;
+        string suffix = sp.Start.ToString();
+        BoundLitBool closed = range.Args[2] as BoundLitBool;
+        Z42Type integer = scope.ResolveType(NamedType.Synth("int", new TypeExpr[0], 0, sp));
+        Z42Type boolean = closed.Type();
+        BoundIdent index = new BoundIdent("$rangeIndex" + suffix, integer, sp);
+        BoundIdent limit = new BoundIdent("$rangeLimit" + suffix, integer, sp);
+        BoundStmt[] outer = new BoundStmt[4];
+        outer[0] = new BoundVarDeclStmt(index.Name, integer, range.Args[0], sp);
+        outer[1] = new BoundVarDeclStmt(limit.Name, integer, range.Args[1], sp);
+        TypeEnv inner = scope.PushScope();
+        this._tc.DefineLocal(inner, fe.Name, integer, sp);
+        this._tc._loopDepth++;
+        BoundStmt body = this._bindStmt(fe.Body, inner, ret);
+        this._tc._loopDepth--;
+        BoundStmt[] steps = new BoundStmt[3];
+        steps[0] = new BoundVarDeclStmt(fe.Name, integer, index, sp);
+        BoundExpr add = new BoundBinary("+", index, new BoundLitInt("1", integer, sp), integer, sp);
+        BoundExpr advance = new BoundAssign(index, add, integer, sp);
+        if (!closed.Value) {
+            steps[1] = body;
+            BoundExpr test = new BoundBinary("<", index, limit, boolean, sp);
+            outer[2] = new BoundFor(false, null, true, test, true, advance, new BoundBlock(steps, 2, sp), sp);
+            return new BoundBlock(outer, 3, sp);
+        }
+        // 闭区间先保存本轮值，再推进或标记结束。continue 不跳过推进，最大值不做 +1。
+        BoundIdent more = new BoundIdent("$rangeMore" + suffix, boolean, sp);
+        outer[2] = new BoundVarDeclStmt(more.Name, boolean, new BoundBinary("<=", index, limit, boolean, sp), sp);
+        BoundExpr stop = new BoundAssign(more, new BoundLitBool(false, boolean, sp), boolean, sp);
+        steps[1] = new BoundIf(new BoundBinary("==", index, limit, boolean, sp),
+            new BoundExprStmt(stop, sp), true, new BoundExprStmt(advance, sp), sp);
+        steps[2] = body;
+        outer[3] = new BoundWhile(more, new BoundBlock(steps, 3, sp), sp);
+        return new BoundBlock(outer, 4, sp);
+    }
+
     private BoundStmt _bindForeach(ForeachStmt fe, TypeEnv env, Z42Type ret) {
             TypeEnv feScope = env.PushScope();
             BoundExpr feIter = this._tc._expr._bindExpr(fe.Iter, feScope);
@@ -143,6 +181,15 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
             // 再走 _bindStmt → 复用 struct 值返回(sret)/try-finally 栈/break-continue/方法派发全部既有
             // lowering，零新 Bound 节点、零新 emitter。
             if (fePlan.Path == ForeachPlan.Enumerator) {
+                if (fe.Iter is ObjNewExpr && (fe.Iter as ObjNewExpr).IsRangeLiteral
+                    && ct0 is Z42ClassType && (ct0 as Z42ClassType).Fqn() == "Std.IntRange"
+                    && feIter is BoundNew && fe.Type is NamedType) {
+                    string name = (fe.Type as NamedType).Name;
+                    BoundNew range = feIter as BoundNew;
+                    if ((name == "var" || name == "int") && range.ArgCount == 3 && range.Args[2] is BoundLitBool) {
+                        return this._bindRangeLoop(fe, range, feScope, ret);
+                    }
+                }
                 return this._bindForeachEnumerable(fe, env, ret, fePlan);
             }
             // `var` 的元素类型随路径一起由 `ForeachProtocol.Resolve` 定（按收者代换型参，见 `ForeachPlan.Elem`）。
@@ -666,6 +713,7 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
     }
     public BoundStmt VisitLocalFunctionStmt(LocalFunctionStmt n, StmtCtx d) { return this._bindLocalFunction(n, d.Env, d.Ret); }
     public BoundStmt VisitVarDeclStmt(VarDeclStmt n, StmtCtx d) {
+        if (n.IsRefLocal) { return RefLocalBinder.Bind(this._tc, n, d.Env); }
         BoundStmt statement = this._bindVarDecl(n, d.Env, d.Ret);
         if (this._tc.TrackOpenUnionBody && !this._tc.FoundOpenUnion && statement is BoundVarDeclStmt) {
             var variable = statement as BoundVarDeclStmt;

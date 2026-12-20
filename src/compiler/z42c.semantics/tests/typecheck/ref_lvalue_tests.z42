@@ -102,3 +102,14 @@ void test_ref_array_length_rejected() {
         + " static void M() { int[] a = new int[2]; C.Inc(ref a.Length); } }";
     Assert.Equal("E0470", SemanticDump.FirstErrorCode(src));
 }
+
+[Test]
+void array_alias_requires_matching_storage() {
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode("void Main(){ int[] a=[1]; ref long x = ref a[0]; }"));
+    Assert.Equal("E0470", SemanticDump.FirstErrorCode("void Main(){ int v=0; ref int x = ref v; }"));
+}
+
+[Test]
+void array_alias_cannot_be_captured() {
+    Assert.Equal("E0470", SemanticDump.FirstErrorCode("void Main(){ int[] a=[1]; ref int x = ref a[0]; () -> int f = () => x; }"));
+}

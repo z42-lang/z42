@@ -46,12 +46,16 @@ public sealed class TypeEnv {
     // 再往外是别的函数（lambda 外层）或类成员，C# 8 起允许遮蔽。
     public bool        IsFnBoundary;
     public StrMap      UsingVars;
+    // 仅有 ref 局部声明的作用域需要保存别名。节点由语义层持有，符号层不依赖 BoundTree。
+    public StrMap      RefLocals;
+    public bool        HasRefLocals;
 
     public TypeEnv(SymbolTable symbols, bool hasParent, TypeEnv parent, bool classFlag, string className,
                    string[] typeParamNames, int typeParamCount, bool inCtorThis) {
         this.Symbols = symbols;
         this.HasParent = hasParent;
         this.Parent = parent;
+        this.HasRefLocals = hasParent && parent.HasRefLocals;
         this.Vars = new StrMap();
         this.Consts = new StrMap();
         this.LocalFns = new StrMap();
