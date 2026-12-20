@@ -23,19 +23,10 @@ using Z42.Syntax;   // Parser / CompilationUnit / ClassDecl / AttributedDecl / A
 using Z42.Core;     // Span / DiagnosticBag / DiagnosticCodes
 
 // 一条待落地的生成操作（GenSinkImpl 收集）。
-public static class GenOpKind {
-    public static int AddSource = 0;
-    public static int Replace   = 1;
-    public static int Augment   = 2;
-}
-public sealed class GenOp {
-    public int Kind;
-    public string TargetKey;   // Replace/Augment 目标 DeclId.Key（AddSource 忽略）
-    public string Hint;        // AddSource 文件名
-    public string Src;         // 生成源码
-    public GenOp(int kind, string targetKey, string hint, string src) {
-        this.Kind = kind; this.TargetKey = targetKey; this.Hint = hint; this.Src = src;
-    }
+public union GenOp {
+    AddSource(string hint, string source),
+    Replace(string targetKey, string source),
+    Augment(string targetKey, string members)
 }
 
 // GenSink 实现：收集 generator 吐的操作，供引擎统一落地。
@@ -66,9 +57,9 @@ public sealed class GenSinkImpl : GenSink {
         }
         this.Diags[this.DiagCount] = d; this.DiagCount = this.DiagCount + 1;
     }
-    public void AddSource(string hint, string src) { this._push(new GenOp(GenOpKind.AddSource, "", hint, src)); }
-    public void Replace(DeclId id, string src) { this._push(new GenOp(GenOpKind.Replace, id.Key, "", src)); }
-    public void Augment(DeclId id, string membersSrc) { this._push(new GenOp(GenOpKind.Augment, id.Key, "", membersSrc)); }
+    public void AddSource(string hint, string src) { this._push(GenOp.AddSource(hint, src)); }
+    public void Replace(DeclId id, string src) { this._push(GenOp.Replace(id.Key, src)); }
+    public void Augment(DeclId id, string membersSrc) { this._push(GenOp.Augment(id.Key, membersSrc)); }
     private void _push(GenOp op) {
         if (this.OpCount == this.Ops.Length) {
             GenOp[] b = new GenOp[this.Ops.Length * 2];
@@ -196,8 +187,9 @@ public static class GeneratorDriver {
                 target.Symbols = sv;
                 GenSinkImpl sink = new GenSinkImpl();
                 gens[gi].Generate(target, sink);
-                return GeneratorDriver._buildEdit(di, ai, at, c, key, sink, diags, cu.HasNamespace, cu.Namespace,
-                                                  GeneratorDriver._usingsOf(cu));
+                SiteEdit ed = new SiteEdit(di, ai, at.FactoryFunc);
+                GeneratorDriver._mergeOps(ed, sink, at, c, key, diags, cu, false);
+                return ed;
             }
             ai = ai + 1;
         }
@@ -252,8 +244,7 @@ public static class GeneratorDriver {
                                 ed = new SiteEdit(di, 0 - 1, "");   // 不剥 attr（AttrIndex 无意义）、不删工厂
                                 ed.KeepAttr = true;
                             }
-                            GeneratorDriver._mergeFieldOps(ed, sink, at, c, key, diags, cu.HasNamespace, cu.Namespace,
-                                                           GeneratorDriver._usingsOf(cu));
+                            GeneratorDriver._mergeOps(ed, sink, at, c, key, diags, cu, true);
                         }
                         ai = ai + 1;
                     }
@@ -262,33 +253,6 @@ public static class GeneratorDriver {
             mi = mi + 1;
         }
         return ed;
-    }
-
-    // 字段级 sink ops → 并进 SiteEdit（镜像 _buildEdit 的 Augment/AddSource 分支；Replace 对字段级
-    // 无意义——「替换一个字段声明」不是本机制的用途，越界即护栏报错）。
-    private static void _mergeFieldOps(SiteEdit ed, GenSinkImpl sink, Attr trigger, ClassDecl c, string selfKey,
-                                       DiagnosticBag diags, bool hasNs, string ns, string usingsSrc) {
-        GeneratorDriver._drainDiags(sink, diags);
-        int i = 0;
-        while (i < sink.OpCount) {
-            GenOp op = sink.Ops[i];
-            if (op.Kind == GenOpKind.AddSource) {
-                ed._addSrc(op.Src, op.Hint);
-            } else if (op.Kind == GenOpKind.Augment) {
-                if (op.TargetKey != selfKey) {
-                    diags.Error(DiagnosticCodes.GeneratorTargetOutOfScope,
-                        "generator `[" + trigger.Name + "]` may only augment the decl it is applied to", c.Span);
-                } else {
-                    ed._addSrc(GeneratorDriver._wrapPartial(c, op.Src, hasNs, ns, usingsSrc),
-                               "__gen$" + c.Name + "$" + selfKey + "$augment.z42");
-                    ed.MarkPartial = true;
-                }
-            } else {
-                diags.Error(DiagnosticCodes.GeneratorTargetOutOfScope,
-                    "generator `[" + trigger.Name + "]` on a field may not Replace a declaration", c.Span);
-            }
-            i = i + 1;
-        }
     }
 
     // generator 报的诊断 → 编译诊断袋。
@@ -308,37 +272,38 @@ public static class GeneratorDriver {
         return -1;
     }
 
-    // 把 sink 收集的 ops 归约成一个 SiteEdit（剥 attr + 删工厂固定做；Replace 记替换 decl；Augment/AddSource 记生成源）。
-    // hasNs/ns = 被贴 decl 所属 CU 的命名空间——Augment 脱糖的 synthetic partial 必须**同命名空间**才能与原类
-    // 合并（否则原类 `GenConsumer.Widget` 与合成 `(global).Widget` 是两个类，成员并不进原类 → 运行期用默认成员）。
-    private static SiteEdit _buildEdit(int declIndex, int attrIndex, Attr trigger, ClassDecl c, string selfKey,
-                                       GenSinkImpl sink, DiagnosticBag diags, bool hasNs, string ns, string usingsSrc) {
-        SiteEdit ed = new SiteEdit(declIndex, attrIndex, trigger.FactoryFunc);
+    // 类型和字段共享生成规则。字段上的生成器可扩展所属类型，但不能替换声明。
+    private static void _mergeOps(SiteEdit ed, GenSinkImpl sink, Attr trigger, ClassDecl c, string selfKey,
+                                  DiagnosticBag diags, CompilationUnit cu, bool onField) {
         GeneratorDriver._drainDiags(sink, diags);
-        int i = 0;
-        while (i < sink.OpCount) {
+        string usingsSrc = null;
+        for (int i = 0; i < sink.OpCount; i++) {
             GenOp op = sink.Ops[i];
-            if (op.Kind == GenOpKind.AddSource) {
-                ed._addSrc(op.Src, op.Hint);
-            } else if (op.Kind == GenOpKind.Augment) {
-                if (op.TargetKey != selfKey) {
+            if (op is GenOp.AddSource(hint, source)) {
+                ed._addSrc(source, hint);
+            } else if (op is GenOp.Augment(target, members)) {
+                if (target != selfKey) {
                     diags.Error(DiagnosticCodes.GeneratorTargetOutOfScope,
                         "generator `[" + trigger.Name + "]` may only augment the decl it is applied to", c.Span);
                 } else {
-                    ed._addSrc(GeneratorDriver._wrapPartial(c, op.Src, hasNs, ns, usingsSrc), "__gen$" + c.Name + "$augment.z42");
+                    if (usingsSrc == null) { usingsSrc = GeneratorDriver._usingsOf(cu); }
+                    string partialSrc = GeneratorDriver._wrapPartial(c, members, cu.HasNamespace, cu.Namespace, usingsSrc);
+                    string file = "__gen$" + c.Name + (onField ? "$" + selfKey : "") + "$augment.z42";
+                    ed._addSrc(partialSrc, file);
                     ed.MarkPartial = true;
                 }
-            } else if (op.Kind == GenOpKind.Replace) {
-                if (op.TargetKey != selfKey) {
+            } else if (op is GenOp.Replace(key, replacement)) {
+                if (onField) {
+                    diags.Error(DiagnosticCodes.GeneratorTargetOutOfScope,
+                        "generator `[" + trigger.Name + "]` on a field may not Replace a declaration", c.Span);
+                } else if (key != selfKey) {
                     diags.Error(DiagnosticCodes.GeneratorTargetOutOfScope,
                         "generator `[" + trigger.Name + "]` may only replace the decl it is applied to", c.Span);
                 } else {
-                    ed.ReplaceSrc = op.Src;
+                    ed.ReplaceSrc = replacement;
                 }
             }
-            i = i + 1;
         }
-        return ed;
     }
 
     // 脱糖 Augment：`[namespace ns;] partial <kind> <Name> { <membersSrc> }`（同 owner ns → partial 合并）。
@@ -502,9 +467,9 @@ public static class GeneratorDriver {
             int k = 0;
             while (k < sink.OpCount) {
                 GenOp op = sink.Ops[k];
-                if (op.Kind == GenOpKind.AddSource) {
-                    extra = GeneratorDriver._pushCu(extra, extraN, GeneratorDriver._parseGen(op.Src, op.Hint, diags));
-                    extraFiles = GeneratorDriver._pushStr(extraFiles, extraN, op.Hint);
+                if (op is GenOp.AddSource(hint, source)) {
+                    extra = GeneratorDriver._pushCu(extra, extraN, GeneratorDriver._parseGen(source, hint, diags));
+                    extraFiles = GeneratorDriver._pushStr(extraFiles, extraN, hint);
                     extraN = extraN + 1;
                 } else {
                     diags.Error(DiagnosticCodes.GeneratorTargetOutOfScope,

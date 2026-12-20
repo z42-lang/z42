@@ -30,25 +30,10 @@ namespace Std.Harness;
 using Std.IO;
 using Std.Collections;
 
-/// 一次调用的结果（z42 无 out 参数，用字段带出）。
-///
-/// `Captured` 只在 json 模式下捕获被测函数的 stdout（供基准摘要行解析），
-/// 其余情况为 `""`。
-public class InvokeOutcome {
-    /// 被调函数是否抛了异常。
-    public bool Threw;
-    /// 抛出的异常的运行期类型（`[ShouldThrow<E>]` 判定用）；未抛时为 null。
-    public Type? Thrown;
-    /// 抛出异常的运行期类型全限定名（FullName）；未抛时为 `""`。
-    public string ErrType;
-    /// 抛出异常的 Message；未抛时为 `""`。
-    public string ErrMsg;
-    /// json 模式下捕获的被测函数 stdout（供基准摘要行解析）；其余模式为 `""`。
-    public string Captured;
-    /// 全字段初始化：Threw=false、Thrown=null、字符串字段空串。
-    public InvokeOutcome() {
-        this.Threw = false; this.Thrown = null; this.ErrType = ""; this.ErrMsg = ""; this.Captured = "";
-    }
+// 仅 JSON 模式捕获成功调用的 stdout。异常保留运行期类型供 ShouldThrow 判定。
+internal union InvokeOutcome {
+    Returned(string captured),
+    Threw(Type thrown, string message)
 }
 
 /// 反射式测试 runner：发现并执行测试 / bench，归类 pass / fail / skip。
@@ -130,7 +115,7 @@ public static class Runner {
 
     // Run one [Test]/[Benchmark]. Returns its TestResult; prints pretty lines only
     // when `!json` (pretty output stays byte-identical to pre-structured-output).
-    static TestResult _runOne(TestCase e, TestCase[] all, bool json) {
+    internal static TestResult _runOne(TestCase e, TestCase[] all, bool json) {
         bool isBench = e.IsBenchmark();
         if (e.IsIgnored()) {
             if (!json) { Console.WriteLine("  SKIP " + e.Qualified + " (ignored)"); }
@@ -162,26 +147,32 @@ public static class Runner {
         }
         Runner._runLifecycle(all, ns, 4);   // [Teardown] (always)
 
+        return o switch {
+            InvokeOutcome.Returned(captured) => e.HasShouldThrow()
+                ? Runner._wrongThrow(e, isBench, "no throw", json)
+                : Runner._pass(e, isBench, captured, json),
+            InvokeOutcome.Threw(thrown, message) => Runner._threw(e, isBench, thrown, message, json),
+        };
+    }
+
+    static TestResult _threw(TestCase e, bool isBench, Type thrown, string message, bool json) {
         if (e.HasShouldThrow()) {
-            if (o.Threw && Runner._typeMatches(o.Thrown, e.Expected)) {
-                if (!json) { Console.WriteLine("  PASS " + e.Qualified); }
-                return Runner._pass(e, isBench, o.Captured, json);
+            if (Runner._typeMatches(thrown, e.Expected)) {
+                return Runner._pass(e, isBench, "", json);
             }
-            string got = o.Threw ? o.ErrType : "no throw";
-            Type? exp = e.Expected;
-            string want = "?";
-            if (exp is Type et) { want = et.FullName; }
-            string freason = "expected throw " + want + ", got " + got;
-            if (!json) { Console.WriteLine("  FAIL " + e.Qualified + " (" + freason + ")"); }
-            return new TestResult(e.Qualified, "failed", isBench, freason, null);
+            return Runner._wrongThrow(e, isBench, thrown.FullName, json);
         }
-        if (o.Threw) {
-            string treason = o.ErrType + ": " + o.ErrMsg;
-            if (!json) { Console.WriteLine("  FAIL " + e.Qualified + ": " + treason); }
-            return new TestResult(e.Qualified, "failed", isBench, treason, null);
-        }
-        if (!json) { Console.WriteLine("  PASS " + e.Qualified); }
-        return Runner._pass(e, isBench, o.Captured, json);
+        string reason = thrown.FullName + ": " + message;
+        if (!json) { Console.WriteLine("  FAIL " + e.Qualified + ": " + reason); }
+        return new TestResult(e.Qualified, "failed", isBench, reason, null);
+    }
+
+    static TestResult _wrongThrow(TestCase e, bool isBench, string got, bool json) {
+        string want = "?";
+        if (e.Expected is Type et) { want = et.FullName; }
+        string reason = "expected throw " + want + ", got " + got;
+        if (!json) { Console.WriteLine("  FAIL " + e.Qualified + " (" + reason + ")"); }
+        return new TestResult(e.Qualified, "failed", isBench, reason, null);
     }
 
     // Invoke the entry. In json mode, capture its stdout (so the benchmark's
@@ -192,44 +183,26 @@ public static class Runner {
     // 符号都不用出现。要把 setup 挡在计时外（Go / Rust 式显式边界）用 `void f(Bencher b)` 形态：
     // setup 写在 b.iter 之前、只把工作放进闭包。自建档（自定采样档/标签）不再用 [Benchmark]，
     // 写成 [Test] 自己 new Bencher（见 benches/bench_demo.z42 三形态展示）。
-    static InvokeOutcome _invoke(TestCase e, bool json) {
-        InvokeOutcome o = new InvokeOutcome();
+    private static InvokeOutcome _invoke(TestCase e, bool json) {
         bool prevBench = Bencher._inBenchmark;
         Bencher._inBenchmark = e.IsBenchmark();
         try {
-            if (e.IsBenchmark() && !e.TakesBencher()) {
-                if (json) {
-                    try {
-                        o.Captured = TestIO.captureStdout(() => { Runner._runTimed(e); });
-                    } catch (Exception ex) {
-                        Type tt = ex.GetType(); o.Threw = true; o.ErrMsg = ex.Message; o.Thrown = tt; o.ErrType = tt.FullName;
-                    }
-                } else {
-                    try {
-                        Runner._runTimed(e);
-                    } catch (Exception ex) {
-                        Type tt = ex.GetType(); o.Threw = true; o.ErrMsg = ex.Message; o.Thrown = tt; o.ErrType = tt.FullName;
-                    }
-                }
-                return o;
-            }
             if (json) {
-                try {
-                    o.Captured = TestIO.captureStdout(() => { e.Invoke(); });
-                } catch (Exception ex) {
-                    Type tt = ex.GetType(); o.Threw = true; o.ErrMsg = ex.Message; o.Thrown = tt; o.ErrType = tt.FullName;
-                }
-            } else {
-                try {
-                    e.Invoke();
-                } catch (Exception ex) {
-                    Type tt = ex.GetType(); o.Threw = true; o.ErrMsg = ex.Message; o.Thrown = tt; o.ErrType = tt.FullName;
-                }
+                string captured = TestIO.captureStdout(() => { Runner._invokeBody(e); });
+                return InvokeOutcome.Returned(captured);
             }
-            return o;
+            Runner._invokeBody(e);
+            return InvokeOutcome.Returned("");
+        } catch (Exception ex) {
+            return InvokeOutcome.Threw(ex.GetType(), ex.Message);
         } finally {
             Bencher._inBenchmark = prevBench;
         }
+    }
+
+    private static void _invokeBody(TestCase e) {
+        if (e.IsBenchmark() && !e.TakesBencher()) { Runner._runTimed(e); }
+        else { e.Invoke(); }
     }
 
     // 零参基准的计时壳：与注入形态同一固定档（2, 20；Z42_BENCH_SMOKE=1 时 0, 1）、同一摘要行格式（按函数名）——两条路唯一
@@ -246,6 +219,7 @@ public static class Runner {
     // Build a passed TestResult; for a benchmark in json mode, parse its captured
     // summary line into bench_stats (null if the line is absent/malformed).
     static TestResult _pass(TestCase e, bool isBench, string captured, bool json) {
+        if (!json) { Console.WriteLine("  PASS " + e.Qualified); }
         BenchStats stats = null;
         if (json && isBench) { stats = BenchStats.parse(captured); }
         return new TestResult(e.Qualified, "passed", isBench, null, stats);

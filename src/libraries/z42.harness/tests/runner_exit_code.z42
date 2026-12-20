@@ -20,3 +20,31 @@ void test_exit_code_failures_are_failure() {
 void test_exit_code_all_passed_is_success() {
     Assert.Equal(0, Runner.ExitCodeFor(5, 0));
 }
+
+static class InvocationFixture {
+    public static void Returns() { }
+    public static void Throws() { throw new InvalidOperationException("fixture"); }
+}
+
+[Test]
+void test_runner_distinguishes_missing_wrong_and_unexpected_exceptions() {
+    var entries = new TestCase[0];
+    var e = new TestCase("InvocationFixture.Returns", 1, methodof(InvocationFixture.Returns));
+    e.ShouldThrow = true;
+    e.Expected = typeof(TestFailure);
+    TestResult missing = Runner._runOne(e, entries, true);
+    Assert.Equal("failed", missing.Status);
+    Assert.Equal("expected throw Std.TestFailure, got no throw", missing.Reason);
+
+    var bad = new TestCase("InvocationFixture.Throws", 1, methodof(InvocationFixture.Throws));
+    bad.ShouldThrow = true;
+    bad.Expected = typeof(TestFailure);
+    TestResult wrong = Runner._runOne(bad, entries, true);
+    Assert.Equal("expected throw Std.TestFailure, got Std.InvalidOperationException", wrong.Reason);
+    bad.ShouldThrow = false;
+    TestResult unexpected = Runner._runOne(bad, entries, true);
+    Assert.Equal("Std.InvalidOperationException: fixture", unexpected.Reason);
+    bad.ShouldThrow = true;
+    bad.Expected = typeof(Exception);
+    Assert.Equal("passed", Runner._runOne(bad, entries, true).Status);
+}
