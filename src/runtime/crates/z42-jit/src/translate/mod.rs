@@ -580,6 +580,9 @@ pub(crate) fn translate_function(
         vcall_sites,
         aux_sites,
     );
+    let allow_vcall_br_forward = entry_mode != EntryMode::AsyncResume
+        && layout.vcall_prim_i64_id != 0
+        && layout.vcall_prim_i64_id != layout.unresolved_token;
     let bool_mem_needed = compute_bool_mem_needed(
         reg_types,
         func.max_reg as usize,
@@ -589,6 +592,7 @@ pub(crate) fn translate_function(
         call_sites,
         vcall_sites,
         aux_sites,
+        allow_vcall_br_forward,
     );
     let dom_int_consts = DominatingIntConsts::compute(
         reg_types,

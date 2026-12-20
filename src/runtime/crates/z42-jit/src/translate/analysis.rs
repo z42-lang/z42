@@ -65,7 +65,9 @@ pub(super) fn has_type_param_markers(s: &str) -> bool {
 pub(super) fn is_forwardable_cmp(
     rt: &[IrType],
     instr: &IrInsn,
+    vcall_sites: &[IrVCallSite],
     aux_sites: &[IrAuxSite],
+    allow_vcall_br_forward: bool,
 ) -> Option<u32> {
     if cfg!(target_pointer_width = "64") {
         if let IrInsn::IsInstance { dst, site, .. } = *instr {
@@ -80,6 +82,27 @@ pub(super) fn is_forwardable_cmp(
                 }
             }
             return None;
+        }
+        if allow_vcall_br_forward {
+            if let IrInsn::VCall { dst, site, .. } = *instr {
+                if is_typed(rt, dst, IrType::Bool) {
+                    if let Some(vs) = vcall_sites.get(site as usize) {
+                        if vs.mta.len == 0
+                            && vs.str_intrinsic == z42_rs::engine::ir::IrStrIntrinsic::None
+                            && !vs.ic_ptr.is_null()
+                            && vs.args.len == 1
+                            && !vs.args.ptr.is_null()
+                        {
+                            let arg0 = unsafe { *vs.args.ptr };
+                            let arg_ty = rt.get(arg0 as usize).copied();
+                            if arg_ty.is_some_and(|t| t.is_integer() || t == IrType::Unknown) {
+                                return Some(dst);
+                            }
+                        }
+                    }
+                }
+                return None;
+            }
         }
     }
     let (dst, a, b) = match *instr {
@@ -276,6 +299,7 @@ pub(super) fn compute_bool_mem_needed(
     call_sites: &[IrCallSite],
     vcall_sites: &[IrVCallSite],
     aux_sites: &[IrAuxSite],
+    allow_vcall_br_forward: bool,
 ) -> Vec<bool> {
     let n = rt.len().max(max_reg + 1);
     let mut need_mem = vec![false; n];
@@ -302,7 +326,9 @@ pub(super) fn compute_bool_mem_needed(
             IrTerm::BrCond { cond, .. } => {
                 let forwarded_by_tail = slice
                     .last()
-                    .and_then(|ins| is_forwardable_cmp(rt, ins, aux_sites))
+                    .and_then(|ins| {
+                        is_forwardable_cmp(rt, ins, vcall_sites, aux_sites, allow_vcall_br_forward)
+                    })
                     == Some(cond);
                 if !forwarded_by_tail {
                     mark(cond);
