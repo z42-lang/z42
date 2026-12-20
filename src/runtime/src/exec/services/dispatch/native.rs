@@ -57,7 +57,7 @@ fn capture_native_suspend(
                 func.name
             );
         };
-        capture_frame(ctx, func, block, instruction, stamp, dst, suspension, regs, mta)
+        capture_frame(ctx, func, block, instruction, stamp, dst, suspension, regs, mta, &[])
     };
     match save() {
         Ok(()) => ComponentStatus::SUSPENDED,

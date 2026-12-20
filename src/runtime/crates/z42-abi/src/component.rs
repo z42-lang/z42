@@ -312,6 +312,7 @@ pub struct BaselineEngineApi {
     ///
     /// When `is_throw == 0`, execution resumes at `(start_block, start_instr)`.
     /// When `is_throw != 0`, `thrown_val` is dispatched to exception handlers at `start_block`.
+    /// The borrowed writeback list uses fresh handles for this activation.
     pub resume_frame: unsafe extern "C" fn(
         engine: EngineHandle,
         thread: ThreadHandle,
@@ -325,6 +326,8 @@ pub struct BaselineEngineApi {
         start_instr: u32,
         is_throw: u8,
         thrown_val: crate::types::AbiValue,
+        refs: *const crate::types::AbiRefWriteback,
+        refs_len: usize,
         out_outcome: *mut AbiExecOutcome,
     ) -> ComponentStatus,
     /// Reclaim prepared bytecode execution plans for functions promoted to native code
@@ -338,7 +341,7 @@ pub struct BaselineEngineApi {
 }
 unsafe impl ComponentInterface for BaselineEngineApi {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.eng.base.v1");
-    const VERSION: u32 = 3;
+    const VERSION: u32 = 4;
 }
 
 // ── Profiler component ──────────────────────────────────────────────────────

@@ -35,8 +35,8 @@ pub(crate) const OSR_THRESHOLD_UNSET: u32 = u32::MAX;
 /// pool traffic and `Vec` allocations even for wide frames.
 pub(crate) struct InterpFrame {
     pub(crate) native: NativeFrame,
-    /// `(param_reg, ref_idx, ref_frame_id)` pairs for `ref`/`out` parameter exit copy-out.
-    pub(crate) ref_writebacks: Vec<(u32, u32, u32)>,
+    /// Bindings for `ref`/`out` parameter exit copy-out.
+    pub(crate) ref_writebacks: Vec<z42_abi::types::AbiRefWriteback>,
     pub(crate) back_edge_count: u32,
     /// Cached per-frame OSR back-edge threshold (`u32::MAX` = unset, `0` = disabled/exhausted).
     pub(crate) osr_threshold: u32,

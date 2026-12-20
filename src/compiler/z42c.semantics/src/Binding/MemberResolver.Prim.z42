@@ -35,14 +35,14 @@ public sealed partial class MemberResolver {
                 this._tc._access.CheckAccess(rms.Visibility, rms.ContainingTypeName, env, env.Symbols, "method", mem.Name, sp);
                 this._tc._access.CheckDeprecatedM(rms, mem.Name, sp);
                 BoundExpr[] fa = this._tc._overload._withDefaults(rms, args, rawArgs, argCount, env, sp, false);
-                BoundCall pbc = BoundCall.Marked(new BoundCall("instance", true, recv, PrimModel.Canon(rt.Name()), rms.CallKey(), fa, fa.Length, rms.Signature.Ret, sp), rms.Signature);
+                BoundCall pbc = BoundCall.Instance(recv, PrimModel.Canon(rt.Name()), rms.CallKey(), fa, fa.Length, rms.Signature, sp);
                 return this._applyMethodTypeArgs(pbc, call, rms, env);
             }
             BoundExpr noOv = this.BindPrimNoApplicableOverload(wct, mem, recv, rt, args, argCount, rawArgs, env, sp);   // 无一重载适用 ⇒ 真错，别松绑定（见该方法头注）
             if (noOv != null) { return noOv; }
         }
         args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
-        return new BoundCall("instance", true, recv, PrimModel.Canon(rt.Name()), mem.Name, args, argCount, new Z42UnknownType(), sp);
+        return BoundCall.InstanceWithoutSignature(recv, PrimModel.Canon(rt.Name()), mem.Name, args, argCount, new Z42UnknownType(), sp);
     }
 
     // prim 收者（`string` / 数值 / `char`…→ stdlib 包装类）上**没有任何重载适用**时的诊断。
@@ -79,7 +79,7 @@ public sealed partial class MemberResolver {
         }
         this._tc._diags.Error(DiagnosticCodes.UndefinedSymbol, msg, mem.NameSpan);
         BoundExpr[] fa = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);   // 错误路径清 null 占位
-        return new BoundCall("instance", true, recv, PrimModel.Canon(rt.Name()), mem.Name, fa, argCount, new Z42ErrorType(), sp);
+        return BoundCall.InstanceWithoutSignature(recv, PrimModel.Canon(rt.Name()), mem.Name, fa, argCount, new Z42ErrorType(), sp);
     }
 
     // 数组收者（`T[]`）的实例方法调用。运行期 `T[]` 先派发到 `Std.Array` 的实例方法，查不到再落
@@ -100,7 +100,7 @@ public sealed partial class MemberResolver {
             MethodSymbol aMs = this._tc._overload._findMethod(env.Symbols, objCt, aMkey);
             if (aMs != null) {
                 args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, aMs.Signature, env);
-                return BoundCall.Marked(new BoundCall("instance", true, recv, PrimModel.Canon(rt.Name()), aMkey, args, argCount, aMs.Signature.Ret, sp), aMs.Signature);
+                return BoundCall.Instance(recv, PrimModel.Canon(rt.Name()), aMkey, args, argCount, aMs.Signature, sp);
             }
         }
         if (!env.Symbols.HasClass("Array")) { return null; }
@@ -113,6 +113,6 @@ public sealed partial class MemberResolver {
         }
         this._tc._diags.Error(DiagnosticCodes.UndefinedSymbol, msg, mem.NameSpan);
         BoundExpr[] fa = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);   // 错误路径清 null 占位
-        return new BoundCall("instance", true, recv, PrimModel.Canon(rt.Name()), mem.Name, fa, argCount, new Z42ErrorType(), sp);
+        return BoundCall.InstanceWithoutSignature(recv, PrimModel.Canon(rt.Name()), mem.Name, fa, argCount, new Z42ErrorType(), sp);
     }
 }

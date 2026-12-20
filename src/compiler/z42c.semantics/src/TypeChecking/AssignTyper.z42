@@ -53,7 +53,7 @@ public sealed class AssignTyper {
                     this._rejectMustDisposeValue(aval, a.Value.Span, env);
                     if (sboxable) { aval = this._tc.BoxIfNeeded(aval, sms.Signature.ParamTypes[an]); aval = this._tc.ConvertIfNeeded(aval, sms.Signature.ParamTypes[an], env.Symbols); }
                     sa[an] = aval;
-                    return new BoundCall("instance", true, arecv, aCls.Name(), "set_Item", sa, an + 1, new Z42VoidType(), a.Span);
+                    return BoundCall.InstanceWithoutSignature(arecv, aCls.Name(), "set_Item", sa, an + 1, new Z42VoidType(), a.Span);
                 }
                 // fix-iface-self-completeness-gaps A3：接口静态类型收者的索引器写 `IMutBox m; m[i] = v` →
                 // set_Item 虚调用（镜像上面的类分支；读侧对称在 ExprTyper._bindIndex 的接口分支）。此前
@@ -77,7 +77,7 @@ public sealed class AssignTyper {
                     this._rejectMustDisposeValue(aval, a.Value.Span, env);
                         if (sboxable) { aval = this._tc.BoxIfNeeded(aval, sms.Signature.ParamTypes[an]); aval = this._tc.ConvertIfNeeded(aval, sms.Signature.ParamTypes[an], env.Symbols); }
                         sa[an] = aval;
-                        return new BoundCall("instance", true, arecv, aIf.Name(), "set_Item", sa, an + 1, new Z42VoidType(), a.Span);
+                        return BoundCall.InstanceWithoutSignature(arecv, aIf.Name(), "set_Item", sa, an + 1, new Z42VoidType(), a.Span);
                     }
                 }
             }
@@ -125,7 +125,7 @@ public sealed class AssignTyper {
                                 pval = this._tc.ConvertIfNeeded(pval, isetter.Signature.ParamTypes[0], env.Symbols);
                             }
                             BoundExpr[] pargs = new BoundExpr[1]; pargs[0] = pval;
-                            return new BoundCall("instance", true, precv, pIf.Name(), psetKey, pargs, 1, new Z42VoidType(), a.Span);
+                            return BoundCall.InstanceWithoutSignature(precv, pIf.Name(), psetKey, pargs, 1, new Z42VoidType(), a.Span);
                         }
                     }
                 }
@@ -143,7 +143,7 @@ public sealed class AssignTyper {
                         BoundExpr pval = this._et._bindExpr(a.Value, env);
                         this._rejectMustDisposeValue(pval, a.Value.Span, env);
                         BoundExpr[] pargs = new BoundExpr[1]; pargs[0] = pval;
-                        return new BoundCall("instance", true, precv, pcls.Name(), "set_" + pmt.Name, pargs, 1, new Z42VoidType(), a.Span);
+                        return BoundCall.InstanceWithoutSignature(precv, pcls.Name(), "set_" + pmt.Name, pargs, 1, new Z42VoidType(), a.Span);
                     }
                     MethodSymbol getter = this._tc._overload._findMethod(env.Symbols, pcls, "get_" + pmt.Name);
                     if (setter == null && AssignTyper._unionGetter(getter)) {
@@ -225,8 +225,8 @@ public sealed class AssignTyper {
         BoundExpr value = this._et.BindWithTarget(a.Value, type, env);
         this._rejectMustDisposeValue(value, a.Value.Span, env);
         value = this._finishValue(value, type, a.Value.Span, env);
-        var call = BoundCall.Marked(new BoundCall("instance", true, receiver, owner, setter.CallKey(),
-            new BoundExpr[] { value }, 1, new Z42VoidType(), a.Span), setter.Signature);
+        var call = BoundCall.Instance(receiver, owner, setter.CallKey(),
+            new BoundExpr[] { value }, 1, setter.Signature, a.Span, new Z42VoidType());
         if (ifaceOwner != null) { call.BindIfaceSlot(ifaceOwner, setter.Name); }
         return call;
     }

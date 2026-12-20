@@ -91,3 +91,27 @@ int _selfcheckFixtureManifest(string root) {
     Console.WriteLine("  ✅ fixture manifest: missing, unrelated TOML, named, ambiguous, bare, workspace");
     return 0;
 }
+
+int _selfcheckFixtureSuite() {
+    string dir = Directory.CreateTempDir("xtask-fixture-suite");
+    try {
+        var suite = new FixtureSuite("fixture runner (expected failures below)", "cases");
+        suite.StageDir = Path.Join(dir, "stage");
+        suite.OnlyTag = "selected";
+        string tag = "tags = ['selected']\n";
+        foreach (var name in new string[]{ "first", "last" }) {
+            _scWrite(dir, "cases/" + name + "/expect.toml", tag
+                + "[[step]]\ntool='copy'\nfrom='expect.toml'\nto='out'\n"
+                + "[[step]]\ntool='check'\nsame_bytes=[['expect.toml','out']]\n");
+        }
+        _scWrite(dir, "cases/skip/expect.toml", "tool='unknown'\n");
+        _scWrite(dir, "cases/README.md", "ignored");
+        _scWrite(dir, "cases/invalid/expect.toml", "broken = [");
+        _scWrite(dir, "cases/missing/expect.toml", tag + "tool='check'\nexists=['out']\n");
+        foreach (var jobs in new int[]{ 1, 4 }) {
+            int[] counts = _runFixtureSuite(dir, suite, jobs);
+            _gateAssert(counts[0] == 2 && counts[1] == 2, "fixture selection, isolated steps and failures");
+        }
+    } finally { Directory.Delete(dir, true); }
+    return 0;
+}

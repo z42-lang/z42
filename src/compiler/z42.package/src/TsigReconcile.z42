@@ -445,69 +445,44 @@ public static class TsigReconcile {
         return args;
     }
 
-    // ── 方法重建：Object 四方法（非 struct）+ 链 topmost-first SIGS 实例方法合并（override
-    //    保留祖先位）+ 本类 static ─────────────────────────────────────────────────────
-    // pass 1 oracle 语义：override 条目 IsVirtual=false（TSIG virtual=仅显式 virtual 关键字），abstract 同。
-    // pass 2 oracle：own-class only、声明序 append、不与实例 seen 合并。
-    [Suppress("style.fnLinesHard", "方法展平和覆盖合并；拆分见 code-organization.md")]
+    // 先按继承顺序合并实例方法，随后只追加本类的静态方法。
     private static ExportedMethodZ[] _reconMethods(IrClassDesc cd, IrClassDesc[] chain, int[] chainPkg, int[] chainMod,
                                                    int chainLen, LazyReconWorld world, bool isStruct, ReconBaseArgs args) {
-        ExportedMethodZ[] methods = new ExportedMethodZ[16];
-        string[] seenName = new string[16]; int[] seenAt = new int[16];
-        int mc = 0; int seenc = 0;
-        if (!isStruct) {
-            ExportedMethodZ[] o4 = ObjectMethods.Four();   // compiler-review §4.3：单源
-            methods[0] = o4[0]; methods[1] = o4[1]; methods[2] = o4[2]; methods[3] = o4[3];
-            seenName[0] = "ToString"; seenName[1] = "Equals"; seenName[2] = "GetHashCode"; seenName[3] = "GetType";
-            seenAt[0] = 0; seenAt[1] = 1; seenAt[2] = 2; seenAt[3] = 3;
-            mc = 4; seenc = 4;
-        }
-        int ci = chainLen - 1;
-        while (ci >= 0) {
-            IrClassDesc anc = chain[ci];
-            ZpkgModuleSigs ancSigs = null;
-            if (chainPkg[ci] >= 0 && chainMod[ci] >= 0) { ancSigs = world.Wp[chainPkg[ci]].Sigs[chainMod[ci]]; }
-            if (ancSigs != null) {
-                // feat/multicast-base-class（跨包段）：闭合实例化基的祖先描述符名带 `<...>`，
-                // 而 SIGS 函数按**定义名**发射（Std.MulticastDelegate.Subscribe$…）——查桶/前缀
-                // 一律用剥掉实参的裸名；签名里的型参由上面的每跳改名表换成实参拼写。
-                string ancBare = anc.Name;
-                int alt = ancBare.IndexOf('<');
-                if (alt >= 0) { ancBare = ancBare.Substring(0, alt); }
-                string prefix = ancBare + ".";
-                int si = SigsClassIndex.First(ancSigs, ancBare);   // perf-tsig-reconcile-index：只遍历本类的桶
-                while (si >= 0) {
-                    IrFunction f = ancSigs.Functions[si];
-                    if (!f.IsStatic) {
-                        string mkey = f.Name.Substring(prefix.Length);
-                        if (mkey != "__static_init__" && mkey.IndexOf("__lambda") < 0 && mkey.IndexOf("__local_") < 0) {
-                            ExportedMethodZ em = TsigReconcile._methodFromSig(f, mkey);
-                            if (args.Count[ci] > 0) {
-                                TsigReconcile._renameMethodSpell(em, args.Names, args.Args, args.Start[ci], args.Count[ci]);
-                            }
-                            if (em.IsAbstract) { em.IsVirtual = false; }   // TSIG：abstract 不置 virtual
-                            int at = TsigReconcile._indexOf(seenName, seenc, mkey);
-                            if (at >= 0) {
-                                em.IsVirtual = false;   // override（替换祖先位）：TSIG virtual=false
-                                methods[seenAt[at]] = em;
-                            }
-                            else {
-                                if (mc == methods.Length) { ExportedMethodZ[] b = new ExportedMethodZ[methods.Length * 2]; int k = 0; while (k < mc) { b[k] = methods[k]; k = k + 1; } methods = b; }
-                                if (seenc == seenName.Length) { string[] sn = new string[seenName.Length * 2]; int[] sa = new int[seenAt.Length * 2]; int k = 0; while (k < seenc) { sn[k] = seenName[k]; sa[k] = seenAt[k]; k = k + 1; } seenName = sn; seenAt = sa; }
-                                methods[mc] = em; seenName[seenc] = mkey; seenAt[seenc] = mc;
-                                seenc = seenc + 1; mc = mc + 1;
-                            }
-                        }
-                    }
-                    si = ancSigs.ByClassNext[si];
-                }
-            }
-            ci = ci - 1;
-        }
+        var methods = new ExportedMethodTable(isStruct);
         ZpkgModuleSigs selfSigs = null;
-        if (chainPkg[0] >= 0 && chainMod[0] >= 0) { selfSigs = world.Wp[chainPkg[0]].Sigs[chainMod[0]]; }
-        if (selfSigs != null) { TsigReconcile._appendStaticSigs(ref methods, ref mc, cd, selfSigs); }
-        return TsigReconcile._trimM(methods, mc);
+        for (int ci = chainLen - 1; ci >= 0; ci = ci - 1) {
+            if (chainPkg[ci] < 0 || chainMod[ci] < 0) { continue; }
+            ZpkgModuleSigs sigs = world.Wp[chainPkg[ci]].Sigs[chainMod[ci]];
+            if (sigs == null) { continue; }
+            TsigReconcile._mergeInstanceSigs(methods, chain[ci].Name, sigs, args, ci);
+            if (ci == 0) { selfSigs = sigs; }
+        }
+        if (selfSigs != null) { TsigReconcile._appendStaticSigs(methods, cd, selfSigs); }
+        return TsigReconcile._trimM(methods.Items, methods.Count);
+    }
+
+    private static bool _isExportedMethodKey(string key) {
+        return key != "__static_init__" && key.IndexOf("__lambda") < 0 && key.IndexOf("__local_") < 0;
+    }
+
+    private static void _mergeInstanceSigs(ExportedMethodTable methods, string owner, ZpkgModuleSigs sigs,
+                                           ReconBaseArgs args, int ci) {
+        // 闭合基类的描述符名带实参，SIGS 的桶和函数名前缀却使用定义名。
+        int lt = owner.IndexOf('<');
+        if (lt >= 0) { owner = owner.Substring(0, lt); }
+        for (int si = SigsClassIndex.First(sigs, owner); si >= 0; si = sigs.ByClassNext[si]) {
+            IrFunction f = sigs.Functions[si];
+            if (f.IsStatic) { continue; }
+            string key = f.Name.Substring(owner.Length + 1);
+            if (!TsigReconcile._isExportedMethodKey(key)) { continue; }
+            ExportedMethodZ em = TsigReconcile._methodFromSig(f, key);
+            if (args.Count[ci] > 0) {
+                TsigReconcile._renameMethodSpell(em, args.Names, args.Args, args.Start[ci], args.Count[ci]);
+            }
+            // SIGS 的 virtual 位只表示显式 virtual，覆盖和抽象声明均不置位。
+            bool replaced = methods.MergeInstance(em);
+            if (replaced || em.IsAbstract) { em.IsVirtual = false; }
+        }
     }
 
     // feat/multicast-base-class（跨包段）：取拼写最外层 `<...>` 的顶层逗号分割实参表。
@@ -598,22 +573,15 @@ public static class TsigReconcile {
         em.ReturnType = TsigReconcile._renameSpellRange(em.ReturnType, names, args, start, count);
     }
 
-    // pass 2：本类 static 方法（oracle：own-class only、声明序 append、不与实例 seen 合并）。
-    private static void _appendStaticSigs(ref ExportedMethodZ[] methods, ref int mc, IrClassDesc cd, ZpkgModuleSigs selfSigs) {
-        string sprefix = cd.Name + ".";
-        int ssi = SigsClassIndex.First(selfSigs, cd.Name);   // perf-tsig-reconcile-index
-        while (ssi >= 0) {
-            IrFunction f = selfSigs.Functions[ssi];
-            if (f.IsStatic) {
-                string mkey = f.Name.Substring(sprefix.Length);
-                if (mkey != "__static_init__" && mkey.IndexOf("__lambda") < 0 && mkey.IndexOf("__local_") < 0) {
-                    ExportedMethodZ em = TsigReconcile._methodFromSig(f, mkey);
-                    em.IsVirtual = false;   // TSIG：static 恒 vfalse（`static override` 不置 virtual）
-                    if (mc == methods.Length) { ExportedMethodZ[] b = new ExportedMethodZ[methods.Length * 2]; int k = 0; while (k < mc) { b[k] = methods[k]; k = k + 1; } methods = b; }
-                    methods[mc] = em; mc = mc + 1;
-                }
-        }
-            ssi = selfSigs.ByClassNext[ssi];
+    private static void _appendStaticSigs(ExportedMethodTable methods, IrClassDesc cd, ZpkgModuleSigs sigs) {
+        for (int si = SigsClassIndex.First(sigs, cd.Name); si >= 0; si = sigs.ByClassNext[si]) {
+            IrFunction f = sigs.Functions[si];
+            if (!f.IsStatic) { continue; }
+            string key = f.Name.Substring(cd.Name.Length + 1);
+            if (!TsigReconcile._isExportedMethodKey(key)) { continue; }
+            ExportedMethodZ em = TsigReconcile._methodFromSig(f, key);
+            em.IsVirtual = false;
+            methods.Append(em);
         }
     }
 
@@ -797,11 +765,6 @@ public static class TsigReconcile {
         world.EnsureFq(fq);
         int fs = world.FindClass(fq);   // perf-tsig-reconcile-index：O(1)（原 world 全扫）
         if (fs >= 0) { outPkg[slot] = world.FoundPkg(fs); outMod[slot] = world.FoundMod(fs); }
-    }
-    private static int _indexOf(string[] arr, int n, string key) {
-        int i = 0;
-        while (i < n) { if (arr[i] == key) { return i; } i = i + 1; }
-        return 0 - 1;
     }
     private static ExportedFieldZ[] _trimF(ExportedFieldZ[] a, int n) {
         ExportedFieldZ[] r = new ExportedFieldZ[n];

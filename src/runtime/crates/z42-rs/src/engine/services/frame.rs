@@ -211,6 +211,8 @@ pub struct FrameService {
         regs_ptr: *const AbiValue,
         regs_len: usize,
         mta: AbiOpaqueSpan,
+        refs: *const z42_abi::types::AbiRefWriteback,
+        refs_len: usize,
     ) -> ComponentStatus,
     /// Push or initialize a contiguous per-thread register-slab chunk with at least `min_slots`
     /// slots. Returns `0` when the base chunk was initialized (kept hot across top-level calls;
@@ -222,6 +224,6 @@ pub struct FrameService {
 }
 unsafe impl ComponentInterface for FrameService {
     const ID: InterfaceId = InterfaceId::from_ascii(b"z42.svc.frame.v1");
-    const VERSION: u32 = 5;
+    const VERSION: u32 = 6;
 }
 
