@@ -26,7 +26,8 @@ void demo() {
 ```z42
 (int Width, int Height) Size() { return (4, 3); }
 var point = (X: 1, Y: 2);
-int area = Size().Width * Size().Height;
+var size = Size();
+int area = size.Width * size.Height;
 ```
 
 类型中名称跟在元素类型之后，字面量用 `名称: 值`。名称在同一层内唯一，保留 `Item1` 至 `Item8`。
@@ -116,7 +117,8 @@ void f(MyValueTupleBox b) {
 
 ## 应用位点
 
-元组模式统一接入模式引擎三位点：`switch` 臂、`is` 表达式、解构声明 `(x, y) = e`。子模式可递归（嵌套
+元组模式可用于 `switch`、`is`、普通解构声明 `(x, y) = e;` 和可失败解构 `let (0, y) = e else { return; };`。
+遍历元组时写 `foreach (var (x, y) in pairs)`。普通声明和循环解构要求模式不可失败。子模式可递归（嵌套
 元组 `((a, b), c)`、位置常量 `(0, s)`、通配 `(_, y)`、绑定 `(n, s)`）。因模式解构**逐层把元素读入新
 寄存器**再递归，嵌套元组安全。
 

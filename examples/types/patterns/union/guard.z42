@@ -1,0 +1,13 @@
+using Std.IO;
+
+union ReadResult { End, Bytes(int) }
+
+int Count(ReadResult result) {
+    let .Bytes(n) = result else { return 0; };
+    return n;
+}
+
+void Main() {
+    Console.WriteLine(Count(.Bytes(3)));
+    Console.WriteLine(Count(.End));
+}

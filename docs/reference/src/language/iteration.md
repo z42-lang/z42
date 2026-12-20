@@ -12,6 +12,7 @@ foreach (string s in names)      { /* ... */ }   // 也可以写显式类型
 - 写 `var` 时元素类型由编译器推断，与写出显式类型等价：数组取元素类型，索引路径取 `this[int]` 的返回类型、
   泛型容器按类型实参代换（`List<Entry>` → `Entry`），枚举器路径取 `Current` 的类型。写显式类型时按该类型绑定。
 - `in` 后面的表达式**只求值一次**，不是每轮一次。
+- 整数[范围](control-flow.md#foreach)走枚举器路径。`0..n` 不包含 `n`，`0..=n` 包含 `n`。
 - 循环体里可以用 `break` / `continue`。
 
 ## 循环变量解构
@@ -24,7 +25,20 @@ foreach (Point(x, y) in points) { /* Point 是位置 record */ }
 
 解构在每次迭代开始时执行，绑定仅在循环体内可见。元组模式也可用于
 `Std.Collections.KeyValuePair`，按 `Key`、`Value` 的顺序读取。模式必须不可失败。
-要跳过不匹配的元素，在循环体内使用 [let-else](pattern-matching.md)。
+要跳过不匹配的元素，在循环体内使用 [可失败解构](pattern-matching.md#可失败解构)。
+
+```z42
+union Message { Text(string), End }
+
+int TotalLength(Message[] messages) {
+    int total = 0;
+    foreach (var msg in messages) {
+        let .Text(s) = msg else { continue; };
+        total += s.Length;
+    }
+    return total;
+}
+```
 
 ## 三条路径与判定顺序
 

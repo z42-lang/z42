@@ -3,6 +3,7 @@ $ z42 run basic.z42
 7
 hi
 3
+3 5
 # ANCHOR_END: run
 # ANCHOR: toobig
 $ z42 run toobig.z42

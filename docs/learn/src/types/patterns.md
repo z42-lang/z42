@@ -230,6 +230,33 @@
 {{#include ../../../../examples/types/patterns/union/run.console:missing}}
 ```
 
+### 匹配失败就提前退出
+
+下面的函数只关心 `Bytes` 分支。遇到 `End` 就返回 0，匹配成功才能在下一行使用 `n`。
+
+```z42
+// examples/types/patterns/union/guard.z42
+{{#include ../../../../examples/types/patterns/union/guard.z42}}
+```
+
+```console
+{{#include ../../../../examples/types/patterns/union/run.console:guard}}
+```
+
+`let … else` 的失败分支必须退出当前执行路径，例如 `return`、`throw`，或在循环中使用 `continue`、`break`。
+只打印消息后继续执行会报 `E0402`，因为那样就可能读到未绑定的 `n`。注意右花括号后的分号。
+
+把失败分支留空就会触发这条检查。
+
+```z42
+// examples/types/patterns/union/fallthrough.z42
+{{#include ../../../../examples/types/patterns/union/fallthrough.z42}}
+```
+
+```console
+{{#include ../../../../examples/types/patterns/union/run.console:fallthrough}}
+```
+
 构造和传值规则见[具名联合](https://z42-lang.github.io/z42/reference/language/unions.html)。
 
 ## 小结
@@ -239,7 +266,7 @@
 - 枚举示例漏掉分支时报告 `W0700`，运行时表达式落空会抛 `SwitchExpressionException`。具名联合漏掉分支或载荷取值时报编译错误 `E0510`。
 - 模式能做的事：常量、类型、**按位置拆 record**、**按字段名拆**、嵌套、守卫 `if`。
 - 组合子：范围 `..=`、关系 `>`、或 `|`（可带绑定，多变体同处理）、`名字 @ 模式`。
-- 用模式的四个地方：`switch` 语句、`switch` 表达式、`is` 表达式、**解构声明**。
+- `switch`、`is` 和 `let … else` 可以处理匹配失败。普通解构声明和 `foreach` 解构要求模式一定成功。
 
 完整的模式文法、各组合子的边界与诊断，见
 [模式匹配](https://z42-lang.github.io/z42/reference/language/pattern-matching.html)

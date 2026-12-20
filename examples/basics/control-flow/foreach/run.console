@@ -12,3 +12,11 @@ z
 4
 2
 # ANCHOR_END: chars
+# ANCHOR: range
+$ z42 run range.z42
+0
+1
+2
+2
+3
+# ANCHOR_END: range

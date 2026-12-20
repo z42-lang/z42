@@ -9,4 +9,6 @@ $ z42 run interp.z42
 $ z42 run format.z42
 #FF
 3.14
+|007|  12.5%|ff  |
+1.00E+002
 # ANCHOR_END: format

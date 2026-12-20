@@ -13,11 +13,17 @@ function     = type, identifier, parameters, ( block | "=>", expression, ";" ) ;
 block        = "{", { statement }, "}" ;
 local        = ( type | "var" ), identifier, [ "=", expression ], ";" ;
 guarded      = "let", pattern, "=", expression, "else", block, ";" ;
+loopPattern  = "var", tuplePattern | identifier, "(", pattern, { ",", pattern }, ")" ;
+tuplePattern = "(", pattern, ",", pattern, { ",", pattern }, ")" ;
+foreach      = "foreach", "(", ( type, identifier | "var", identifier | loopPattern ), "in", expression, ")", statement ;
 range        = expression, ( ".." | "..=" ), expression ;
 bound        = [ "^" ], expression ;
 slice        = target, "[", [ bound ], ( "..", [ bound ] | "..=", bound ), "]" ;
+fromEnd      = target, "[", "^", expression, "]" ;
+tupleLiteral = "(", tupleElement, ",", tupleElement, { ",", tupleElement }, ")" ;
 tupleElement = [ identifier, ":" ], expression ;
 tupleType    = "(", type, [ identifier ], ",", type, [ identifier ], { ",", type, [ identifier ] }, ")" ;
+hole         = "{", expression, [ ",", [ "-" ], width ], [ ":", format ], "}" ;
 invocation   = target, [ typeArgs ], "(", [ argument, { ",", argument } ], ")" ;
 argument     = [ identifier, ":" ], [ "ref" ], expression ;
 ```
@@ -28,8 +34,9 @@ argument     = [ identifier, ":" ], [ "ref" ], expression ;
 | `declaration`、`function` | [顶层结构](syntax.md)、[函数](functions.md)、[泛型方法](generic-methods.md) |
 | `type`、`typeArgs` | [基本类型](types.md)、[泛型类型](generic-types.md)、[元组](tuples.md)、[数组](arrays.md) |
 | `statement`、`local` | [控制流](control-flow.md)、[作用域](scope.md)、[异常](exceptions.md) |
-| `guarded`、`pattern` | [模式匹配](pattern-matching.md)、[循环解构](iteration.md) |
-| `range`、`bound`、`slice`、`tupleElement`、`tupleType` | [控制流](control-flow.md)、[数组](arrays.md)、[元组](tuples.md) |
+| `hole`、`width`、`format` | [插值串](strings.md) |
+| `guarded`、`pattern`、`foreach`、`loopPattern`、`tuplePattern` | [模式匹配](pattern-matching.md)、[循环解构](iteration.md) |
+| `range`、`bound`、`slice`、`fromEnd`、`tupleLiteral`、`tupleElement`、`tupleType` | [控制流](control-flow.md)、[数组](arrays.md)、[元组](tuples.md) |
 | `expression`、`target`、`argument` | [优先级](operators.md)、[方法调用](dispatch.md)、[命名实参](named-arguments.md) |
 
 语法可组合不代表类型检查一定通过。例如 `params` 必须位于末尾，且不能带默认值。

@@ -10,3 +10,15 @@ z42c build: 1 error(s) in missing.z42
   missing.z42(4,19): E0510: switch on union is not exhaustive: missing ReadResult.Bytes(_)
 [exit: 1]
 # ANCHOR_END: missing
+# ANCHOR: guard
+$ z42 run guard.z42
+3
+0
+# ANCHOR_END: guard
+
+# ANCHOR: fallthrough
+$ z42 run fallthrough.z42
+z42c build: 1 error(s) in fallthrough.z42
+  fallthrough.z42(4,33): E0402: let-else failure block must exit control flow
+[exit: 1]
+# ANCHOR_END: fallthrough

@@ -54,6 +54,8 @@ foreach (var i in 1..=10) { }    // 1 到 10
 
 `start..end` 与 `start..=end` 构造可重复遍历的 `IntRange`。两个端点按从左到右的顺序各求值一次，
 类型均为 `int`。每轮递增 1，起点大于终点时为空。闭区间可以包含 `int.MaxValue`。
+`3..3` 不产生元素，`3..=3` 只产生一个 3。范围表达式的两个端点都必须给出，
+省略端点只适用于[切片](arrays.md#切片与倒数下标)。
 
 数组、字符串和满足迭代协议的类型均可遍历。解构写法见[迭代](iteration.md)。
 
@@ -181,18 +183,18 @@ string label = x switch {
 
 `switch` 表达式的每个 arm 是 `模式 => 表达式`，用 `,` 分隔。
 
-> ⚠️ **没有命中任何 arm 时结果是 `null`，不抛异常、不报警告。**
->
-> ```z42
-> int q = 9;
-> string r = q switch { 1 => "one" };   // r == null
-> ```
->
-> 对 **enum** 和**封闭类层次**，编译器会做穷尽性检查并在缺分支时报警告 `W0700`
-> （`switch on enum Color is not exhaustive: missing Color.Blue`），但对 `int` / `string`
-> 这类开放类型不会。养成写 `_` 兜底的习惯。
+**`switch` 表达式没有选中任何分支时会抛出 `Std.SwitchExpressionException`。**
+即使模式匹配成功，守卫为假也会继续尝试下一个分支。`switch` 语句允许在运行时没有分支命中，此时继续执行后面的语句。
 
-穷尽性检查、封闭类层次、`when` 以外的所有模式形态见[模式匹配](pattern-matching.md)。
+```z42
+int q = 9;
+string r = q switch { 1 => "one", _ => "other" };   // 得到 "other"
+```
+
+编译时，具名 `union` 的 `switch` 语句和表达式都必须覆盖所有分支和载荷取值，遗漏时报 `E0510`。
+对 `bool`、枚举和符合条件的封闭类层次，覆盖不全会触发警告 `W0700`。
+`int` 和 `string` 等开放域没有这项警告，需要默认值时可在最后加 `_`。
+覆盖规则和守卫写法见[模式匹配](pattern-matching.md)。
 
 ## 异常控制流
 
