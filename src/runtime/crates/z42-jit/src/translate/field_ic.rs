@@ -1836,6 +1836,43 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             .brif(hit23, hit_blk, &[BlockArg::Value(w23)], miss_blk, &[]);
     }
 
+    /// Fast 1-compare 4-slot PIC probe when the expected 64-bit packed PIC word is a
+    /// compile-time constant (e.g. primitive `i64` `PIC_OP_IDENTITY` or `PIC_OP_EQ_I64`,
+    /// both with `literal == 0`). Checks slot 0 inline and falls back to a cold polymorphic
+    /// scan over slots `1..4` before branching to `miss_blk`.
+    fn emit_vcall_leaf_pic_exact_word(
+        &mut self,
+        want_word: u64,
+        pic_ptr: *const core::sync::atomic::AtomicU64,
+        hit_blk: Block,
+        miss_blk: Block,
+    ) {
+        use z42_rs::engine::scalar::VCALL_LEAF_PIC_SLOTS;
+        const _: () = assert!(VCALL_LEAF_PIC_SLOTS == 4);
+        let flags = MemFlagsData::trusted();
+        let pic_val = self.builder.ins().iconst(self.ptr, pic_ptr as i64);
+        let want = self.builder.ins().iconst(types::I64, want_word as i64);
+        let poly_blk = self.builder.create_block();
+        self.builder.set_cold_block(poly_blk);
+
+        let w0 = self.builder.ins().load(types::I64, flags, pic_val, 0);
+        let m0 = self.builder.ins().icmp(IntCC::Equal, w0, want);
+        self.builder.ins().brif(m0, hit_blk, &[], poly_blk, &[]);
+
+        self.builder.switch_to_block(poly_blk);
+        let w1 = self.builder.ins().load(types::I64, flags, pic_val, 8);
+        let w2 = self.builder.ins().load(types::I64, flags, pic_val, 16);
+        let w3 = self.builder.ins().load(types::I64, flags, pic_val, 24);
+        let m1 = self.builder.ins().icmp(IntCC::Equal, w1, want);
+        let m2 = self.builder.ins().icmp(IntCC::Equal, w2, want);
+        let m3 = self.builder.ins().icmp(IntCC::Equal, w3, want);
+        let m12 = self.builder.ins().bor(m1, m2);
+        let any_poly = self.builder.ins().bor(m12, m3);
+        self.builder
+            .ins()
+            .brif(any_poly, hit_blk, &[], miss_blk, &[]);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn emit_nullary_vcall_ic(
         &mut self,
@@ -1864,6 +1901,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let prim_tid = self.layout.vcall_prim_i64_id;
         let has_prim_i64_pic =
             pic_ptr.is_some() && prim_tid != 0 && prim_tid != self.layout.unresolved_token;
+        let prim_id_word =
+            (prim_tid as u64) | (z42_rs::engine::scalar::PIC_OP_IDENTITY << 32);
 
         let slow = self.builder.create_block();
         let done = self.builder.create_block();
@@ -1878,21 +1917,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         if obj_prom_int {
             if let Some(pic_ptr) = pic_ptr.filter(|_| has_prim_i64_pic) {
                 let recv_pay = self.builder.use_var(Variable::from_u32(obj));
-                let prim_tid32 = self.builder.ins().iconst(types::I32, prim_tid as i64);
                 let hit_blk = self.builder.create_block();
-                self.builder.append_block_param(hit_blk, types::I64);
-                self.emit_vcall_leaf_pic_probe(prim_tid32, pic_ptr, hit_blk, slow);
+                self.emit_vcall_leaf_pic_exact_word(prim_id_word, pic_ptr, hit_blk, slow);
 
                 self.builder.switch_to_block(hit_blk);
-                let w = self.builder.block_params(hit_blk)[0];
-                let op_shifted = self.builder.ins().ushr_imm_u(w, 32);
-                let op = self.builder.ins().band_imm_u(op_shifted, 0xF);
-                let is_id = self.builder.ins().icmp_imm_u(
-                    IntCC::Equal,
-                    op,
-                    z42_rs::engine::scalar::PIC_OP_IDENTITY as i64,
-                );
-                self.continue_if(is_id, slow);
                 self.emit_store_i64_dst(dst, recv_pay);
                 self.builder.ins().jump(done, &[]);
 
@@ -2020,21 +2048,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                         load_payload_i64(self.builder, obj_addr)
                     }
                 };
-                let prim_tid32 = self.builder.ins().iconst(types::I32, prim_tid as i64);
                 let prim_hit = self.builder.create_block();
-                self.builder.append_block_param(prim_hit, types::I64);
-                self.emit_vcall_leaf_pic_probe(prim_tid32, pic_ptr, prim_hit, slow);
+                self.emit_vcall_leaf_pic_exact_word(prim_id_word, pic_ptr, prim_hit, slow);
 
                 self.builder.switch_to_block(prim_hit);
-                let pw = self.builder.block_params(prim_hit)[0];
-                let pop_shifted = self.builder.ins().ushr_imm_u(pw, 32);
-                let pop = self.builder.ins().band_imm_u(pop_shifted, 0xF);
-                let is_id = self.builder.ins().icmp_imm_u(
-                    IntCC::Equal,
-                    pop,
-                    z42_rs::engine::scalar::PIC_OP_IDENTITY as i64,
-                );
-                self.continue_if(is_id, slow);
                 self.emit_store_i64_dst(dst, recv_pay);
                 self.builder.ins().jump(done, &[]);
             }
@@ -2062,10 +2079,23 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         ic_ptr: *const c_void,
         linear_offset: u32,
     ) {
+        let forward = self.local_i + 1 == self.slice_len
+            && is_typed(self.reg_types, dst, IrType::Bool);
+        let store_mem = !forward
+            || self
+                .bool_mem_needed
+                .get(dst as usize)
+                .copied()
+                .unwrap_or(true);
+
         let prim_tid = self.layout.vcall_prim_i64_id;
+        let prim_eq_word = (prim_tid as u64) | (z42_rs::engine::scalar::PIC_OP_EQ_I64 << 32);
         let pic_ptr = self.alloc_vcall_leaf_pic();
         let slow = self.builder.create_block();
         let done = self.builder.create_block();
+        if forward {
+            self.builder.append_block_param(done, types::I8);
+        }
 
         const _: () = assert!(TAG_I64 == 0);
         let obj_prom_int = self.is_promoted(obj)
@@ -2111,33 +2141,37 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             (None, None) => {}
         }
 
-        let prim_tid32 = self.builder.ins().iconst(types::I32, prim_tid as i64);
         let hit_blk = self.builder.create_block();
-        self.builder.append_block_param(hit_blk, types::I64);
-        self.emit_vcall_leaf_pic_probe(prim_tid32, pic_ptr, hit_blk, slow);
+        self.emit_vcall_leaf_pic_exact_word(prim_eq_word, pic_ptr, hit_blk, slow);
 
         self.builder.switch_to_block(hit_blk);
-        let w = self.builder.block_params(hit_blk)[0];
-        let op_shifted = self.builder.ins().ushr_imm_u(w, 32);
-        let op = self.builder.ins().band_imm_u(op_shifted, 0xF);
-        let is_eq = self.builder.ins().icmp_imm_u(
-            IntCC::Equal,
-            op,
-            z42_rs::engine::scalar::PIC_OP_EQ_I64 as i64,
-        );
-        self.continue_if(is_eq, slow);
-
         let eq = self.builder.ins().icmp(IntCC::Equal, obj_pay, arg_pay);
-        let eq64 = self.builder.ins().uextend(types::I64, eq);
-        let dst_addr = reg_addr(self.builder, self.regs_base, dst);
-        store_const_tag(self.builder, dst_addr, TAG_BOOL, eq64);
-        self.builder.ins().jump(done, &[]);
+        if store_mem {
+            let eq64 = self.builder.ins().uextend(types::I64, eq);
+            let dst_addr = reg_addr(self.builder, self.regs_base, dst);
+            store_const_tag(self.builder, dst_addr, TAG_BOOL, eq64);
+        }
+        if forward {
+            self.builder.ins().jump(done, &[BlockArg::Value(eq)]);
+        } else {
+            self.builder.ins().jump(done, &[]);
+        }
 
         self.builder.switch_to_block(slow);
         self.builder.set_cold_block(slow);
         self.emit_vcall_leaf_helper(dst, obj, method, args, ic_ptr, linear_offset, pic_ptr);
-        self.builder.ins().jump(done, &[]);
+        if forward {
+            let dst_addr = reg_addr(self.builder, self.regs_base, dst);
+            let slow_b = load_payload(self.builder, dst_addr, types::I8);
+            self.builder.ins().jump(done, &[BlockArg::Value(slow_b)]);
+        } else {
+            self.builder.ins().jump(done, &[]);
+        }
         self.builder.switch_to_block(done);
+        if forward {
+            let res = self.builder.block_params(done)[0];
+            self.pending_br_cond = Some((dst, res));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

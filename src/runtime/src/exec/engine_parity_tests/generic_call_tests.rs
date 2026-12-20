@@ -1285,7 +1285,53 @@ fn virtual_scalar_leaf_pic_handles_primitive_i64_identity_and_eq() {
         );
         call_eq.reg_types = Box::from([IrType::Unknown, IrType::Unknown, IrType::Bool]);
 
-        module_of(vec![int_hash, obj_hash, int_eq, call_hash, call_eq])
+        // `if (a.Equals(b)) return 1; else return 0;` — the Bool is only consumed by the
+        // tail `BrCond`, so the JIT may forward it without a `frame.regs` store.
+        let branch_eq = |name: &str, keep_bool: bool| {
+            let mut f = func(
+                name,
+                2,
+                true,
+                vec![Instruction::VCall(Box::new(VCallInsn {
+                    dst: 2,
+                    obj: 0,
+                    method: "Equals".into(),
+                    args: Box::new([1]),
+                    method_type_args: Box::default(),
+                }))],
+                None,
+            );
+            f.blocks[0].terminator = Terminator::BrCond {
+                cond: 2,
+                true_label: "yes".into(),
+                false_label: "no".into(),
+            };
+            let arm = |label: &'static str, val: i64| BasicBlock {
+                label: label.into(),
+                instructions: if keep_bool {
+                    vec![]
+                } else {
+                    vec![Instruction::ConstI64 { dst: 3, val }]
+                },
+                terminator: Terminator::Ret { reg: Some(if keep_bool { 2 } else { 3 }) },
+            };
+            f.blocks.push(arm("yes", 1));
+            f.blocks.push(arm("no", 0));
+            f.reg_types =
+                Box::from([IrType::Unknown, IrType::Unknown, IrType::Bool, IrType::I64]);
+            f.prepare();
+            f
+        };
+
+        module_of(vec![
+            int_hash,
+            obj_hash,
+            int_eq,
+            call_hash,
+            call_eq,
+            branch_eq("CallEqBranch", false),
+            branch_eq("CallEqBranchKeep", true),
+        ])
     };
 
     for use_jit in [false, true] {
@@ -1379,6 +1425,47 @@ fn virtual_scalar_leaf_pic_handles_primitive_i64_identity_and_eq() {
         // Non-I64 argument with zero payload (Null) must NOT match I64(0) in the fast path.
         assert!(matches!(
             invoke(4, &[Value::I64(0), Value::Null]),
+            ExecOutcome::Returned(Some(Value::Bool(false)))
+        ));
+
+        // Bool result consumed directly by `BrCond` (dead and live bool variants):
+        // fast path, PIC hit without slow dispatch, and slow fallback must agree.
+        if use_jit {
+            assert!(resolve_id(&vm, 5));
+            assert!(resolve_id(&vm, 6));
+        }
+        for _ in 0..3 {
+            assert!(matches!(
+                invoke(5, &[Value::I64(9), Value::I64(9)]),
+                ExecOutcome::Returned(Some(Value::I64(1)))
+            ));
+            assert!(matches!(
+                invoke(6, &[Value::I64(9), Value::I64(8)]),
+                ExecOutcome::Returned(Some(Value::Bool(false)))
+            ));
+        }
+        let warm_br = dispatch_vcall_slow_hits();
+        for (a, b, want) in [(3i64, 3i64, true), (3, -3, false), (i64::MIN, i64::MIN, true)] {
+            assert!(matches!(
+                invoke(5, &[Value::I64(a), Value::I64(b)]),
+                ExecOutcome::Returned(Some(Value::I64(n))) if n == want as i64
+            ));
+            assert!(matches!(
+                invoke(6, &[Value::I64(a), Value::I64(b)]),
+                ExecOutcome::Returned(Some(Value::Bool(v))) if v == want
+            ));
+        }
+        assert_eq!(
+            dispatch_vcall_slow_hits(),
+            warm_br,
+            "warm branch-consumed Eq VCall PIC should avoid Core slow path (use_jit={use_jit})"
+        );
+        assert!(matches!(
+            invoke(5, &[Value::I64(0), Value::Null]),
+            ExecOutcome::Returned(Some(Value::I64(0)))
+        ));
+        assert!(matches!(
+            invoke(6, &[Value::I64(0), Value::Null]),
             ExecOutcome::Returned(Some(Value::Bool(false)))
         ));
     }

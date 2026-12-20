@@ -318,7 +318,7 @@ fn bool_mem_needed_elides_dead_cmp_tails_and_preserves_live_bools() {
             terminator: IrTerm::RetVal { reg: 3 },
         },
     ];
-    let need = compute_bool_mem_needed(&rt, 4, &blocks, &insns, &[], &[], &[], &[]);
+    let need = compute_bool_mem_needed(&rt, 4, &blocks, &insns, &[], &[], &[], &[], false);
     assert!(!need[2], "dead bool temp only read by tail BrConds needs no memory store");
     assert!(need[3], "live bool returned in block 4 must be stored to frame.regs");
     assert!(need[4], "ConstBool BrCond without forwardable Cmp tail must read frame.regs");
@@ -450,3 +450,44 @@ fn struct_copy_marks_dst_as_read() {
 }
 
 
+
+#[test]
+fn vcall_bool_forwarding_requires_gate_monomorphic_ic_and_integer_arg() {
+    use z42_rs::engine::ir::{AbiOpaqueSpan, IrStrIntrinsic};
+    let rt = [IrType::Unknown, IrType::I64, IrType::Bool, IrType::Ref];
+    let int_arg = [1u32];
+    let ref_arg = [3u32];
+    let ic_cell = 0u64;
+    let site = |args: &[u32], ic: bool| IrVCallSite {
+        method: AbiStr::from_str("Equals"),
+        args: AbiU32Span { ptr: args.as_ptr(), len: args.len() },
+        mta: AbiOpaqueSpan::EMPTY,
+        ic_ptr: if ic { (&ic_cell as *const u64).cast() } else { core::ptr::null() },
+        field_reader_entry_ptr: core::ptr::null(),
+        linear_offset: 0,
+        has_forwarded_mta: 0,
+        str_intrinsic: IrStrIntrinsic::None,
+        _pad: [0; 2],
+    };
+    let sites = [site(&int_arg, true), site(&int_arg, false), site(&ref_arg, true)];
+    let vcall = |s: u32| IrInsn::VCall { dst: 2, obj: 0, site: s };
+
+    assert_eq!(is_forwardable_cmp(&rt, &vcall(0), &sites, &[], true), Some(2));
+    assert_eq!(is_forwardable_cmp(&rt, &vcall(0), &sites, &[], false), None);
+    assert_eq!(is_forwardable_cmp(&rt, &vcall(1), &sites, &[], true), None, "no IC");
+    assert_eq!(is_forwardable_cmp(&rt, &vcall(2), &sites, &[], true), None, "Ref arg");
+
+    let insns = [vcall(0)];
+    let blocks = [
+        IrBlock {
+            insns_start: 0,
+            insns_len: 1,
+            terminator: IrTerm::BrCond { cond: 2, true_target: 1, false_target: 1 },
+        },
+        IrBlock { insns_start: 1, insns_len: 0, terminator: IrTerm::RetVoid },
+    ];
+    let need_on = compute_bool_mem_needed(&rt, 3, &blocks, &insns, &[], &[], &sites, &[], true);
+    let need_off = compute_bool_mem_needed(&rt, 3, &blocks, &insns, &[], &[], &sites, &[], false);
+    assert!(!need_on[2], "gated VCall bool only read by tail BrCond needs no store");
+    assert!(need_off[2], "ungated VCall bool must still be materialized");
+}
