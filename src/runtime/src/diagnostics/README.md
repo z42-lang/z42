@@ -14,6 +14,7 @@
 | `sampling.rs` | 采样状态、惰性后端准备及输出委托 |
 | `prepare_profiler` / `profiler_loaded` / `write_heap_snapshot` | crate 内分析验证入口（不经 `host` 对外泄露 `&VmContext`） |
 | `retention.rs` | crate 内堆引用和保活根查询、目标识别与 GC 暂停 |
+| `unload.rs` | 按上下文 ID 从 GC 根广度优先查找阻止卸载的最短强引用链 |
 | `observer.rs` | 运行时事件、观察者注册及回调快照 |
 | `exit_report.rs` | 普通返回和托管退出共享的进程级统计输出与采样刷盘 |
 | `install_panic_report` | CLI 在配置解析后安装 Rust panic hook，诊断模块负责 stderr 输出及可选的报告文件 |

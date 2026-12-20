@@ -279,6 +279,32 @@ impl StaticTable {
         }
     }
 
+    /// Identify one static root during a paused diagnostic walk. Keep names
+    /// off the ordinary GC scan, including for inline union payloads.
+    pub(super) fn root_name(&self, target: Value) -> Option<String> {
+        let addr = target.gc_block()?.addr();
+        let check = |v: &Value| v.gc_block().is_some_and(|b| b.addr() == addr);
+        for (name, &id) in self.index.lock().iter() {
+            if let Some(cell) = self.cells.get(id as usize) {
+                let mut found = false;
+                tparam_cell::visit(&cell.cells(), W0, &mut |v| found |= check(v));
+                if found {
+                    return Some(name.clone());
+                }
+            }
+        }
+        if let Some(unions) = self.unions.get() {
+            for (name, slot) in unions.read().iter() {
+                let mut found = false;
+                slot.scan_roots(&mut |v| found |= check(v));
+                if found {
+                    return Some(name.clone());
+                }
+            }
+        }
+        None
+    }
+
     /// Number of allocated ids (tests).
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {

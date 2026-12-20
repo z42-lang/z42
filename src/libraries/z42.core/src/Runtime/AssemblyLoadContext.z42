@@ -28,6 +28,17 @@ public sealed class AssemblyLoadContext {
     [Native("__lctx_diagnostics")]
     public static extern string GetUnloadDiagnostics(long id);
 
+    /// 查找从 GC 根到阻止卸载的对象的一条最短强引用链。
+    ///
+    /// 仅查询 Unloading 上下文，暂停当前 VM，不主动触发 GC。
+    /// 无路径或上下文不在卸载时返回空数组。超过正数节点预算时返回 ["Truncated"]。
+    public static string[] GetUnloadPath(long id, int maxNodes = 100000) {
+        return AssemblyLoadContext.FindUnloadPath(id, maxNodes);
+    }
+
+    [Native("__lctx_path")]
+    private static extern string[] FindUnloadPath(long id, int maxNodes);
+
     /// 上下文名字（root 恒为 "root"）。
     [Native("__lctx_name")]
     public extern string Name { get; }

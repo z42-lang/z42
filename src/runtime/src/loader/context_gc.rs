@@ -1,5 +1,5 @@
 //! Loader-owned context reclamation after GC sweep.
-use super::contexts::{AssemblyId, ContextId, ContextLiveness, ContextRegistry, Retention};
+use super::contexts::{AssemblyId, ContextId, ContextLiveness, ContextRegistry, Retention, RetentionKind};
 use super::LoaderState;
 use crate::gc::to_vm::{ContextReclaim, ContextReclaimHook, ContextReclaimSnapshot};
 use crate::object::{NativeData, ScriptObject};
@@ -62,27 +62,16 @@ impl ContextReclaimSnapshot for ContextSnapshot {
         }
     }
     fn observe_live_object(&mut self, object: &ScriptObject) {
-        let ptr = std::ptr::from_ref(&*object.type_desc) as usize;
-        if let Some(key) = object.instance_identity() {
-            key.visit_definitions(&mut |id| {
-                if let Some(&owner) = self.associations.definitions.get(&id) {
-                    self.live.entry(owner).or_default().generic_arguments += 1;
-                }
-            });
-        }
-        let native = object.native();
-        if let Some(id) = self.associations.retained_context(ptr, &native) {
+        self.associations.visit_retainers(object, |id, kind| {
             let counts = self.live.entry(id).or_default();
-            match native {
-                NativeData::LoadContextHandle(_) => counts.contexts += 1,
-                NativeData::AssemblyHandle(_) => counts.assemblies += 1,
-                NativeData::MemberProjection { .. } | NativeData::MemberAssembly(_) => counts.members += 1,
-                NativeData::TypeHandle(_) | NativeData::TypeShape(_) => counts.types += 1,
-                _ => counts.instances += 1,
+            match kind {
+                RetentionKind::Context => counts.contexts += 1,
+                RetentionKind::Assembly => counts.assemblies += 1,
+                RetentionKind::Member => counts.members += 1,
+                RetentionKind::Type => counts.types += 1,
+                RetentionKind::Instance => counts.instances += 1,
+                RetentionKind::GenericArgument => counts.generic_arguments += 1,
             }
-        }
-        self.associations.retain_member_dependencies(&native, |context| {
-            self.live.entry(context).or_default().members += 1;
         });
     }
     fn reclaim(self: Box<Self>) {
@@ -94,5 +83,32 @@ impl ContextReclaimSnapshot for ContextSnapshot {
             drop(guard);
             (self.on_reclaim)(&assemblies, &types);
         }
+    }
+}
+
+impl ContextLiveness {
+    /// Use the same ownership rules for sweep counts and on-demand path searches.
+    pub(crate) fn visit_retainers(
+        &self, object: &ScriptObject, mut visit: impl FnMut(ContextId, RetentionKind),
+    ) {
+        let ptr = std::ptr::from_ref(&*object.type_desc) as usize;
+        if let Some(key) = object.instance_identity() {
+            key.visit_definitions(&mut |id| {
+                if let Some(&owner) = self.definitions.get(&id) {
+                    visit(owner, RetentionKind::GenericArgument);
+                }
+            });
+        }
+        let native = object.native();
+        if let Some(id) = self.retained_context(ptr, &native) {
+            visit(id, match native {
+                NativeData::LoadContextHandle(_) => RetentionKind::Context,
+                NativeData::AssemblyHandle(_) => RetentionKind::Assembly,
+                NativeData::MemberProjection { .. } | NativeData::MemberAssembly(_) => RetentionKind::Member,
+                NativeData::TypeHandle(_) | NativeData::TypeShape(_) => RetentionKind::Type,
+                _ => RetentionKind::Instance,
+            });
+        }
+        self.retain_member_dependencies(&native, |id| visit(id, RetentionKind::Member));
     }
 }
