@@ -1,0 +1,51 @@
+namespace PropertyAttributesBench;
+
+using Std.Harness;
+using Z42.Emission;
+using Z42.IR;
+using Z42.Semantics;
+using Z42.Syntax;
+
+// 固定访问器数量，只改变其中带用户标注的比例。解析、符号收集和结果检查在计时外。
+void measure(Bencher b, int marked) {
+    string source = "namespace Std; class Sample {";
+    for (int i = 0; i < 128; i++) {
+        if (i < marked) { source = source + "[Tag] "; }
+        source = source + "public int P" + i.ToString() + " { get { return 1; } } ";
+    }
+    source = source + "} class Attribute {} class TagAttribute : Attribute {}";
+    var front = FrontEnd.Collect(source, "properties.z42");
+    if (front.Diags.HasErrors()) { throw new Exception(front.Diags.Get(0).Message); }
+    var declaration = front.Cu.Decls[0] as ClassDecl;
+    var gen = new IrGen();
+    gen.Ns = "Std";
+    gen._symbols = front.Symbols.WithScopeOf(front.Cu);
+    var builder = gen._classDescB;
+    var attrs = new IrAttrRef[0];
+    var sample = builder._classDesc(declaration, false, attrs);
+    Assert.Equal(marked, sample.AttrCount);
+    Assert.Equal(0, sample.FieldCount);
+    for (int i = 0; i < marked; i++) {
+        Assert.Equal("$Property:P" + i.ToString() + ":Std.TagAttribute", sample.Attrs[i].TypeName);
+        Assert.Equal("Std.__attr$prop$Sample$P" + i.ToString() + "$0", sample.Attrs[i].FactoryFunc);
+    }
+    b.iter(() => { GC.KeepAlive(builder._classDesc(declaration, false, attrs)); });
+}
+
+[Benchmark]
+void bench_property_attributes_0(Bencher b) { measure(b, 0); }
+[Benchmark]
+void bench_property_attributes_1(Bencher b) { measure(b, 1); }
+[Benchmark]
+void bench_property_attributes_32(Bencher b) { measure(b, 32); }
+[Benchmark]
+void bench_property_attributes_128(Bencher b) { measure(b, 128); }
+
+// 独立 A/B 运行固定采样数。构建独立清单时传 --internal-of z42c.emission。
+void Main() {
+    foreach (int n in new int[] { 0, 1, 32, 128 }) {
+        var b = Bencher.fixed(64, 512);
+        measure(b, n);
+        b.printSummary("property_attributes_" + n.ToString());
+    }
+}

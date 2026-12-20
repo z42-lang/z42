@@ -70,3 +70,47 @@ void test_interface_before_generic_base_keeps_closed_and_open_names() {
     }
     Assert.Equal(2, checkedTypes);
 }
+
+[Test]
+void test_computed_property_metadata_keeps_class_and_factory_order() {
+    string source = "namespace Std; [Tag] class Sample {"
+        + " [Note] [Tag] public string? Name { get { return null; } }"
+        + " [Tag] public string? Stored { get; set; }"
+        + " [Note] public static int Value { get { return 1; } }"
+        + " [Tag] public int Write { set { } } }"
+        + " class Attribute {} class TagAttribute : Attribute {} class NoteAttribute : Attribute {}";
+    var result = IrDump.BuildModuleD(source, "tags.z42", null, null);
+    Assert.Equal(0, result.ErrorCount);
+    IrClassDesc desc = result.Module.Classes[0];
+    Assert.Equal(5, desc.AttrCount);
+    Assert.Equal(desc.AttrCount, desc.Attrs.Length);
+    string[] types = new string[] { "Std.TagAttribute", "$Property:Name:Std.NoteAttribute",
+        "$Property:Name:Std.TagAttribute", "$Property:Value:Std.NoteAttribute", "$Property:Write:Std.TagAttribute" };
+    string[] keys = new string[] { "cls$Sample$0", "prop$Sample$Name$0", "prop$Sample$Name$1",
+        "prop$Sample$Value$0", "prop$Sample$Write$0" };
+    for (int i = 0; i < desc.AttrCount; i++) {
+        Assert.Equal(types[i], desc.Attrs[i].TypeName);
+        Assert.Equal("Std.__attr$" + keys[i], desc.Attrs[i].FactoryFunc);
+    }
+    Assert.Equal(1, desc.FieldCount);
+    Assert.Equal("__prop_Stored", desc.Fields[0].Name);
+    Assert.Equal(2, desc.Fields[0].AttrCount);
+    Assert.Equal("Std.TagAttribute", desc.Fields[0].Attrs[0].TypeName);
+    Assert.Equal(IrParamDefault.NullableSentinel, desc.Fields[0].Attrs[1].TypeName);
+}
+
+[Test]
+void test_computed_property_omits_directive_and_field_marks() {
+    string source = "namespace Std; class Sample {"
+        + " [Deprecated] public string? Old { get { return null; } }"
+        + " public string? Empty { get { return null; } }"
+        + " [Deprecated] [Tag] public int Number { get { return 1; } } }"
+        + " class Attribute {} class TagAttribute : Attribute {}";
+    var result = IrDump.BuildModuleD(source, "directives.z42", null, null);
+    Assert.Equal(0, result.ErrorCount);
+    IrClassDesc desc = result.Module.Classes[0];
+    Assert.Equal(0, desc.FieldCount);
+    Assert.Equal(1, desc.AttrCount);
+    Assert.Equal("$Property:Number:Std.TagAttribute", desc.Attrs[0].TypeName);
+    Assert.Equal("Std.__attr$prop$Sample$Number$1", desc.Attrs[0].FactoryFunc);
+}

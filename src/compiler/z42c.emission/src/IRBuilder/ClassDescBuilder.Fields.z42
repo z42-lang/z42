@@ -1,5 +1,6 @@
 namespace Z42.Emission;
 
+using Std.Collections;
 using Z42.IR;
 using Z42.Symbols;
 using Z42.Syntax;
@@ -7,16 +8,27 @@ using Z42.Syntax;
 public sealed partial class ClassDescBuilder {
     // 保留声明顺序。实例字段和静态字段独立编号，计算属性的用户标注归入类型。
     private IrAttrRef[] _classFields(IrClassDesc cd, ClassDecl c, Z42ClassType owner, IrAttrRef[] attrs) {
+        List<IrAttrRef> combined = null;
         for (int i = 0; i < c.MemberCount; i++) {
             Decl raw = c.Members[i];
             Decl member = DeclFacts._unwrap(raw);
             if (member is FieldDecl field) {
                 this._declaredField(cd, c, owner, field, raw);
             } else if (member is PropertyDecl property) {
-                attrs = this._propertyField(cd, c, owner, property, raw, attrs);
+                string backing = FieldSymbol.BackingNameFor(property);
+                if (backing != "") {
+                    this._autoPropertyField(cd, c, owner, property, raw, backing);
+                    continue;
+                }
+                if (Mod.Has(property.ModFlags, Mod.Extern) || !(raw is AttributedDecl)) { continue; }
+                if (combined == null) {
+                    combined = new List<IrAttrRef>();
+                    if (attrs != null) { combined.AddRange(attrs); }
+                }
+                this._computedPropertyAttrs(combined, property.Name, raw as AttributedDecl);
             }
         }
-        return attrs;
+        return combined == null ? attrs : combined.ToArray();
     }
 
     private void _declaredField(IrClassDesc cd, ClassDecl c, Z42ClassType owner, FieldDecl field, Decl raw) {
@@ -38,15 +50,10 @@ public sealed partial class ClassDescBuilder {
         ClassDescBuilder._appendField(cd, isStatic, field.Name, typeName, DeclFacts._visCode(field.ModFlags, 1), attrs);
     }
 
-    private IrAttrRef[] _propertyField(IrClassDesc cd, ClassDecl c, Z42ClassType owner,
-                                       PropertyDecl property, Decl raw, IrAttrRef[] attrs) {
+    private void _autoPropertyField(IrClassDesc cd, ClassDecl c, Z42ClassType owner,
+                                    PropertyDecl property, Decl raw, string name) {
         FieldSymbol symbol = owner.Fields.Get(property.Name) as FieldSymbol;
         var marks = this._withFieldMarks(this._attrRefs(raw), property.Type, symbol);
-        string name = FieldSymbol.BackingNameFor(property);
-        if (name == "") {
-            if (Mod.Has(property.ModFlags, Mod.Extern) || marks.Length == 0) { return attrs; }
-            return ClassDescBuilder._computedPropertyAttrs(attrs, property.Name, marks);
-        }
         bool isStatic = Mod.Has(property.ModFlags, Mod.Static);
         string typeName = this._typeFieldName(property.Type, c.TypeParams);
         string storage = this._noteUnionFieldStorage(owner, symbol);
@@ -56,7 +63,6 @@ public sealed partial class ClassDescBuilder {
         }
         // 访问器的可见性独立于后备字段。反射通过私有字段读取自动属性的标注。
         ClassDescBuilder._appendField(cd, isStatic, name, typeName, 1, marks);
-        return attrs;
     }
 
     private static void _appendField(IrClassDesc cd, bool isStatic, string name, string typeName,
