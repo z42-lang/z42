@@ -645,7 +645,9 @@ unsafe extern "C" fn type_op(
             let key = unsafe { site_ptr.cast::<TypeKeyCell>().as_ref() }.unwrap_or(&fallback_key);
             let dynamic = cast::bind_target(ctx, class_name, key, mta_slice, || recv_ref);
             let v = abi_to_val(val);
-            let ok = cast::is_instance(ctx, m, &v, class_name, key, dynamic.as_deref());
+            let ok = TypeParamEnv::new(mta_slice, recv_ref)
+                .exact_generic_match(ctx, &v, class_name, dynamic.as_deref())
+                .unwrap_or_else(|| cast::is_instance(ctx, m, &v, class_name, key, dynamic.as_deref()));
             *out_val = AbiValue::from_bool(ok);
             ComponentStatus::OK
         }
@@ -658,6 +660,12 @@ unsafe extern "C" fn type_op(
             let key = unsafe { site_ptr.cast::<TypeKeyCell>().as_ref() }.unwrap_or(&fallback_key);
             let dynamic = cast::bind_target(ctx, class_name, key, mta_slice, || recv_ref);
             let v = abi_to_val(val);
+            if let Some(matches) = TypeParamEnv::new(mta_slice, recv_ref)
+                .exact_generic_match(ctx, &v, class_name, dynamic.as_deref())
+            {
+                *out_val = val_to_abi(if matches { v } else { Value::Null });
+                return ComponentStatus::OK;
+            }
             match cast::as_cast(ctx, m, v, class_name, key, dynamic.as_deref(), || unsafe {
                 lazy_frame_id(ctx, frame_id_ptr)
             }) {

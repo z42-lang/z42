@@ -99,6 +99,48 @@ impl<'m, 't> TypeParamEnv<'m, 't> {
         }
     }
 
+    /// An exact closed-type test must not enter the name-only ISA cache when
+    /// either side carries private declarations. Other targets use the ordinary
+    /// inheritance and interface walk.
+    pub(crate) fn exact_generic_match(
+        &self, ctx: &VmContext, value: &Value, declared: &str, bound: Option<&str>,
+    ) -> Option<bool> {
+        use crate::zpkg::index::type_names::erased;
+        let target = bound.unwrap_or(declared);
+        if !target.contains('<') { return None; }
+        let receiver;
+        let value = if let Value::InterfaceRef(view) = value {
+            receiver = view.receiver();
+            &receiver
+        } else { value };
+        let (Value::Object(obj) | Value::BoxedStruct(obj)) = value else { return None };
+        let object = obj.borrow();
+        if erased(&object.type_desc.name) != erased(target) { return None; }
+        let actual = object.instance_identity();
+        let recv = match self.this {
+            Some(Value::Object(rc) | Value::BoxedStruct(rc)) if bound.is_some() => Some(rc.borrow()),
+            _ => None,
+        };
+        let (owner, arguments) = match recv.as_ref().and_then(|r| {
+            Some((erased(&r.type_desc.name), r.instance_identity()?))
+        }) {
+            Some((owner, ReflectedTypeKey::Constructed { arguments, .. })) => (owner, arguments.as_ref()),
+            _ if actual.is_none() => return None,
+            _ => ("", &[][..]),
+        };
+        let mut used = false;
+        let wanted = forwarded_key(ctx, declared, owner, arguments, self.method_args, &mut used);
+        if let Some(actual) = actual {
+            return Some(actual == &wanted);
+        }
+        // A regular root instance cannot supply an unpublished plugin argument.
+        let mut private = false;
+        if used {
+            wanted.visit_definitions(&mut |id| private |= ctx.types().get(id).is_none());
+        }
+        private.then_some(false)
+    }
+
     /// Preserve private argument identities when a shared class body constructs
     /// another generic. The interned names alone cannot distinguish sibling plugins.
     pub(crate) fn instance_identity(

@@ -450,6 +450,10 @@ fn empty_generic_instance_preserves_nested_private_identities_until_last_root_dr
     // A shared method constructs Pair<U, T> and returns it after the original receiver dies.
     let site = crate::object::TypeArgs::intern(&["$cta:1@Host.Pair".into(), "$cta:0@Host.Pair".into()]);
     let env = crate::exec::type_param_env::TypeParamEnv::new(&[], Some(&instance));
+    let spelling = type_value_name(&actual).unwrap();
+    assert_eq!(env.exact_generic_match(&ctx, &instance, &spelling, None), Some(false));
+    let target = "Host.Pair<$cta:0@Host.Pair,$cta:1@Host.Pair>";
+    assert_eq!(env.exact_generic_match(&ctx, &instance, target, Some(&spelling)), Some(true));
     let identity = env.instance_identity(&ctx, site, &pair).unwrap();
     let mut child = crate::object::OwnedObject::new_instance(pair, env.instantiate(&ctx, site));
     child.install_instance_identity(identity);
