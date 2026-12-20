@@ -7,6 +7,16 @@
 
 use core::ffi::c_void;
 
+/// One parameter's copy-out destination, valid only for the current activation.
+/// Core resolves the transient handle before unwinding and supplies fresh handles on resume.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct AbiRefWriteback {
+    pub reg: u32,
+    pub idx: u32,
+    pub frame_id: u32,
+}
+
 // ── Opaque handles ──────────────────────────────────────────────────────────
 
 /// Opaque per-VM service context passed to `ServiceLocator::get_service`.

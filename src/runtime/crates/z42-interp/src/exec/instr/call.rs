@@ -71,6 +71,8 @@ pub(super) unsafe fn handle_call_suspended(
             frame.regs().as_ptr(),
             frame.regs().len(),
             frame.native.method_type_args,
+            frame.ref_writebacks.as_ptr(),
+            frame.ref_writebacks.len(),
         )
     };
     if st == ComponentStatus::SUSPENDED {
@@ -430,6 +432,8 @@ pub(super) unsafe fn exec_builtin(
                     frame.regs().as_ptr(),
                     frame.regs().len(),
                     frame.native.method_type_args,
+                    frame.ref_writebacks.as_ptr(),
+                    frame.ref_writebacks.len(),
                 )
             };
             return if st == ComponentStatus::SUSPENDED {
@@ -468,6 +472,8 @@ pub(super) unsafe fn exec_builtin(
                     frame.regs().as_ptr(),
                     frame.regs().len(),
                     frame.native.method_type_args,
+                    frame.ref_writebacks.as_ptr(),
+                    frame.ref_writebacks.len(),
                 )
             };
             return if st == ComponentStatus::SUSPENDED {

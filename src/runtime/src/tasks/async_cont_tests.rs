@@ -934,3 +934,41 @@ fn colorless_jit_call_and_loop_resume_entry_without_async_suspend() {
         "expected native resume_entry to compile during repeated colorless resumes ({compiled_before} -> {compiled_after})"
     );
 }
+
+#[test]
+fn ref_parameters_survive_repeated_suspension_and_write_back_on_return() {
+    let suspend = || Instruction::Builtin(Box::new(BuiltinInsn {
+        dst: 2, name: "__async_yield".into(), args: Box::new([]),
+    }));
+    let callee = build_fn("Demo.Fill", 2, 2, vec![BasicBlock {
+        label: "entry".into(),
+        instructions: vec![
+            Instruction::ConstI64 { dst: 0, val: 40 },
+            suspend(),
+            suspend(),
+            Instruction::ConstI64 { dst: 1, val: 2 },
+        ],
+        terminator: Terminator::Ret { reg: None },
+    }], vec![]);
+    let caller = build_fn("Demo.Read", 0, 4, vec![BasicBlock {
+        label: "entry".into(),
+        instructions: vec![
+            Instruction::ConstI64 { dst: 0, val: 0 },
+            Instruction::ConstI64 { dst: 1, val: 0 },
+            Instruction::LoadLocalAddr { dst: 2, slot: 0 },
+            Instruction::LoadLocalAddr { dst: 3, slot: 1 },
+            Instruction::Call(Box::new(CallInsn {
+                dst: 4, func: "Demo.Fill".into(), args: Box::new([2, 3]),
+                method_type_args: Box::new([]),
+            })),
+            Instruction::Add { dst: 4, a: 0, b: 1 },
+        ],
+        terminator: Terminator::Ret { reg: Some(4) },
+    }], vec![]);
+    let m = build_module(vec![callee, caller]);
+    let vm = VmContext::new();
+    let out = crate::exec::invoke_mode(&vm, ExecMode::Interp, &m, &m.functions[1], &[]).unwrap();
+    assert!(matches!(out, ExecOutcome::Suspended));
+    let out = super::block_on_continuation(&vm, &m).unwrap();
+    assert!(matches!(out, ExecOutcome::Returned(Some(Value::I64(42)))), "{out:?}");
+}

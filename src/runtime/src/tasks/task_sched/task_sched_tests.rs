@@ -631,7 +631,7 @@ fn failed_synchronous_capture_releases_the_wait_and_its_target() {
     let [slot] = rt.wait_slots.ids()[..] else { panic!("one wait expected") };
     assert_eq!(ctx.heap().stats().roots_pinned, baseline + 1);
     let bad = Value::StructRef { idx: 99, frame_id: 123 };
-    assert!(capture_frame(&ctx, &f, 0, 0, 0, 1, Suspension::AwaitTask, &[bad], &[]).is_err());
+    assert!(capture_frame(&ctx, &f, 0, 0, 0, 1, Suspension::AwaitTask, &[bad], &[], &[]).is_err());
     assert!(!ctx.exec().has_async_cont());
     assert_eq!(ctx.heap().stats().roots_pinned, baseline);
     assert_eq!(rt.tasks.with(task_id, |task| task.waiters.len()), Some(0));
@@ -697,7 +697,7 @@ fn check_root_wait_failure(wake_on_failure: bool, already_fatal: bool) {
         }))],
         terminator: Terminator::Ret { reg: None },
     });
-    capture_frame(&ctx, &f, 0, 0, 0, 0, Suspension::AwaitTask, &[], &[]).unwrap();
+    capture_frame(&ctx, &f, 0, 0, 0, 0, Suspension::AwaitTask, &[], &[], &[]).unwrap();
     ctx.exec().set_current_task_id(99);
     if already_fatal {
         let _ = crate::exec::stack_guard::fatal_error(&ctx, "another worker failed");

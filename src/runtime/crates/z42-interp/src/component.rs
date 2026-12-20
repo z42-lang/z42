@@ -100,6 +100,8 @@ unsafe extern "C" fn resume_frame(
     start_instr: u32,
     is_throw: u8,
     thrown_val: AbiValue,
+    refs: *const z42_abi::types::AbiRefWriteback,
+    refs_len: usize,
     out_outcome: *mut AbiExecOutcome,
 ) -> ComponentStatus {
     if engine.is_null() || thread.is_null() || module.is_null() || func.is_null() || out_outcome.is_null() {
@@ -111,6 +113,13 @@ unsafe extern "C" fn resume_frame(
     } else {
         unsafe { core::slice::from_raw_parts(regs_ptr, regs_len) }
     };
+    let refs = if refs_len == 0 {
+        &[]
+    } else if refs.is_null() {
+        return ComponentStatus::INVALID_ARGUMENT;
+    } else {
+        unsafe { core::slice::from_raw_parts(refs, refs_len) }
+    };
     let outcome = unsafe {
         resume_entry(
             eng,
@@ -118,6 +127,7 @@ unsafe extern "C" fn resume_frame(
             module,
             func,
             regs,
+            refs,
             frame_id,
             mta,
             start_block as usize,
