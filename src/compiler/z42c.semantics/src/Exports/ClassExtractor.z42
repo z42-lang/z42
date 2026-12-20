@@ -4,6 +4,11 @@ using Z42.Syntax;
 using Z42.IR;
 using Z42.Symbols;
 
+internal sealed class ExtractedFields {
+    public ExportedFieldZ[] Items;
+    public int Count;
+}
+
 // 类/结构/接口的导出提取（从 ExportedTypeExtractor 分出）：base 链字段·方法合并、
 // override 保留祖先位、method→ExportedMethodZ 转换。hub 经 ExportedTypeExtractor._extractCore 调度。
 public static class ClassExtractor {
@@ -63,7 +68,6 @@ public static class ClassExtractor {
 
     // ── 用户类：字段（继承实例 → 自有实例 → 自有 static）+ 方法（Object 四方法 → base 链合并实例 → 自有 static）──
     // pkgClassMap：全包 类 FQN→ClassDecl，用于跨文件 base 类方法继承（G18 部分修复）。
-    // 方法合并状态收进 MethodMerger（G18：override 同名替换、保留首次插入位）；本函数只剩编排。
     internal static ExportedClassZ _extractClass(ClassDecl c, SymbolTable symbols, StrMap classMap, StrMap pkgClassMap) {
         // Arity-mangle：泛型类以 Name$N 键注册时从 Name$N 取 CT。
         string ecCtKey = c.Name;
@@ -88,24 +92,8 @@ public static class ClassExtractor {
             walk = symbols.BaseOf(walk);   // A5：唯一出口（「没基类」「名字空」「基类不可见」都归一成 null）
         }
         ExtractedFields f = ClassExtractor._collectFields(c, ct, chain, chainLen);
-        // ── 实例方法：Object 四方法 + base 链 topmost→self 合并（override 保留祖先位、新方法追加）──
-        //    镜像 C# SymbolCollector 第二趟 mergedMethods = new Dict(base.Methods) ∪ own。Object 四方法是
-        //    C# Object stub 注入的根。合并循环体见 `_mergeOneAncestor` / `_synthAccessor`。
-        MethodMerger m = new MethodMerger();
-        // struct 的**导出方法表**不注入 Object 四方法（保 zbc TYPE 段元数据 / 自举字节不变——decision 3
-        // 选项 A）。注意：这不代表 struct「没有」Object 方法——fix-value-type-object-methods 起，值类型的
-        // GetType 由 CallEmitter 折叠成 typeof(静态类型)、ToString/Equals/GetHashCode 由 CallEmitter 装箱 +
-        // VCall 命中 runtime 装箱-struct 协议（见 CallEmitter._emitValueTypeGetType /
-        // _emitBoxedStructObjectCall）。此处仅决定「typeof(struct).GetMethods() 是否列出 Object 四方法」这一
-        // **反射枚举完备性**维度——列出属另一维度（改元数据/字节，收益边际），故不注入。旧注释误称「镜像 C#
-        // ExcludeFromImplicitObject」——C# struct 经 ValueType:Object 是**有**这些方法的，特此订正。
-        if (!isStruct) {
-            ExportedMethodZ[] o4 = ObjectMethods.Four();   // compiler-review §4.3：单源
-            m.Methods[0] = o4[0]; m.Methods[1] = o4[1]; m.Methods[2] = o4[2]; m.Methods[3] = o4[3];
-            m.SeenName[0] = "ToString"; m.SeenName[1] = "Equals"; m.SeenName[2] = "GetHashCode"; m.SeenName[3] = "GetType";
-            m.SeenAt[0] = 0; m.SeenAt[1] = 1; m.SeenAt[2] = 2; m.SeenAt[3] = 3;
-            m.Mc = 4; m.Seenc = 4;
-        }
+        // struct 不导出隐式 Object 方法，值类型的协议调用由 CallEmitter 处理。
+        var m = new ExportedMethodTable(isStruct);
         int mci = chainLen - 1;        // topmost 祖先 → self（反向）
         while (mci >= 0) {
             ClassExtractor._mergeOneAncestor(m, symbols, classMap, pkgClassMap, chain, mci);
@@ -116,7 +104,7 @@ public static class ClassExtractor {
 
         // 导出名用裸名（镜像 C# ExportedClassDef：ct.Name，非 IrName()）。
         string ecExportName = c.Name;
-        ExportedClassZ ez = new ExportedClassZ(ecExportName, !isStruct, isStruct ? "" : baseName, f.Items, f.Count, m.Methods, m.Mc, c.TypeParams.Names, c.TypeParams.Count);
+        ExportedClassZ ez = new ExportedClassZ(ecExportName, !isStruct, isStruct ? "" : baseName, f.Items, f.Count, m.Items, m.Count, c.TypeParams.Names, c.TypeParams.Count);
         ez.IsAbstract = Mod.Has(c.ModFlags, Mod.Abstract);
         if (ct != null) { ez.IsMustDispose = ct.IsMustDispose; }
         if (ct != null && ct.InterfaceCount > 0) {                  // 类接口表（port-z42c-interface）
@@ -189,7 +177,7 @@ public static class ClassExtractor {
     }
 
     // ── 单个祖先的实例方法合并（base 链自 topmost → self 逐层调用）───────────────────
-    private static void _mergeOneAncestor(MethodMerger m, SymbolTable symbols, StrMap classMap, StrMap pkgClassMap, Z42ClassType[] chain, int mci) {
+    private static void _mergeOneAncestor(ExportedMethodTable m, SymbolTable symbols, StrMap classMap, StrMap pkgClassMap, Z42ClassType[] chain, int mci) {
         // per-CU classMap 先查；miss 时用全包 pkgClassMap 回退（G18 部分修复：跨文件 base 类方法继承）。
         // 两表都按类 FQN 建键、只给本包祖先查：导入祖先与本包某类同短名时不会取到本包那份声明。
         ClassDecl ancd = null;
@@ -200,14 +188,14 @@ public static class ClassExtractor {
         }
         if (ancd == null && chain[mci].OwnMethodCount > 0) {
             // G18-import：imported 祖先（无 ClassDecl）→ 按 OwnMethod* 有序元数据贡献实例方法，
-            // 镜像本地 ClassDecl 路径的 seenName dedup/override 语义（skip Object4 已注册键）。
+            // 与本地 ClassDecl 路径按相同注册键覆盖祖先方法。
             int omi = 0;
             while (omi < chain[mci].OwnMethodCount) {
                 string omkey = chain[mci].OwnMethodNames[omi];
                 MethodSymbol oms = chain[mci].Methods.Get(omkey) as MethodSymbol;
                 if (oms != null) {
                     ExportedMethodZ omem = ClassExtractor._fromImportedMethod(omkey, oms, chain[mci].OwnMethodIsVirtual[omi], chain[mci].OwnMethodIsAbstract[omi]);
-                    m.Put(omkey, omem);
+                    m.MergeInstance(omem);
                 }
                 omi = omi + 1;
             }
@@ -224,7 +212,7 @@ public static class ClassExtractor {
                         string amkey = OverloadResolver.MethodKeyOf(amd);
                         MethodSymbol ams = chain[mci].Methods.Get(amkey) as MethodSymbol;
                         if (ams != null) {
-                            m.Put(amkey, ClassExtractor._fromSymbol(amd, ams, false, amkey));
+                            m.MergeInstance(ClassExtractor._fromSymbol(amd, ams, false, amkey));
                         }
                     }
                 } else if (amem is PropertyDecl) {
@@ -240,7 +228,7 @@ public static class ClassExtractor {
     }
 
     // ── 合成访问器 → TSIG 方法（auto-property getter / indexer get_Item / set_Item）──
-    private static void _synthAccessor(MethodMerger m, Z42ClassType anc, Decl mem) {
+    private static void _synthAccessor(ExportedMethodTable m, Z42ClassType anc, Decl mem) {
         if (mem is PropertyDecl) {
             PropertyDecl apd = mem as PropertyDecl;
             if (!Mod.Has(apd.ModFlags, Mod.Static) && apd.HasGet) {
@@ -250,7 +238,7 @@ public static class ClassExtractor {
                     string gret = TypeNameResolver.TsigTypeName(apd.Type);
                     bool gVirt = Mod.Has(apd.ModFlags, Mod.Virtual);
                     bool gAbs = Mod.Has(apd.ModFlags, Mod.Abstract);
-                    m.Put(gkey, new ExportedMethodZ(gkey, gret, gms.Visibility, false, gVirt, gAbs, 0, new ExportedParamZ[0], 0));
+                    m.MergeInstance(new ExportedMethodZ(gkey, gret, gms.Visibility, false, gVirt, gAbs, 0, new ExportedParamZ[0], 0));
                 }
             }
         } else {
@@ -267,7 +255,7 @@ public static class ClassExtractor {
                         ExportedParamZ[] gps = new ExportedParamZ[gpc];
                         int qi = 0;
                         while (qi < gpc) { gps[qi] = new ExportedParamZ("p" + qi.ToString(), TypeNameResolver.TsigTypeName(id.Params[qi].Type)); qi = qi + 1; }
-                        m.Put(gkey, new ExportedMethodZ(gkey, gret, gms.Visibility, false, gVirt, gAbs, gpc, gps, gpc));
+                        m.MergeInstance(new ExportedMethodZ(gkey, gret, gms.Visibility, false, gVirt, gAbs, gpc, gps, gpc));
                     }
                 }
                 if (id.HasSet) {
@@ -281,7 +269,7 @@ public static class ClassExtractor {
                         int qi = 0;
                         while (qi < id.ParamCount) { sps[qi] = new ExportedParamZ("p" + qi.ToString(), TypeNameResolver.TsigTypeName(id.Params[qi].Type)); qi = qi + 1; }
                         sps[id.ParamCount] = new ExportedParamZ("p" + id.ParamCount.ToString(), TypeNameResolver.TsigTypeName(id.RetType));
-                        m.Put(skey, new ExportedMethodZ(skey, "void", sms.Visibility, false, sVirt, sAbs, spc, sps, spc));
+                        m.MergeInstance(new ExportedMethodZ(skey, "void", sms.Visibility, false, sVirt, sAbs, spc, sps, spc));
                     }
                 }
             }
@@ -291,7 +279,7 @@ public static class ClassExtractor {
     // ── static 方法与静态属性访问器：本类自有（C# StaticMethods 段不继承合并）──────────
     // GS3：静态重载方法以 Name$arity 键存，先试 Name$arity，再 bare（unique 方法）。
     // seenStatic 去重：同名不同 arity 的两个 MethodDecl 可能 map 到同一 smkey（bare 或 $N 共享）→ 只取首次。
-    private static void _appendStaticMembers(MethodMerger m, ClassDecl c, Z42ClassType ct) {
+    private static void _appendStaticMembers(ExportedMethodTable m, ClassDecl c, Z42ClassType ct) {
         string[] seenStatic = new string[16]; int seenStaticCount = 0;
         int sj = 0;
         while (sj < c.MemberCount) {
@@ -392,9 +380,7 @@ public static class ClassExtractor {
         return em;
     }
 
-    // 名→位线性查找（方法合并：seenName/seenAt 平行表；方法数小，线性足够）。G18。
-    // internal：MethodMerger.Put 与本类共用（static 段的 seenStatic 去重也在用）。
-    internal static int _indexOf(string[] arr, int count, string name) {
+    private static int _indexOf(string[] arr, int count, string name) {
         int i = 0;
         while (i < count) {
             if (arr[i] == name) { return i; }

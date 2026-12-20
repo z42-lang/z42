@@ -133,7 +133,12 @@ impl BaselineEngine for BaselineTier {
         incoming: crate::tasks::async_cont::StepInput,
     ) -> Result<ExecOutcome> {
         crate::exec::indirect_return::with_struct_scratch(ctx, || {
-            self.restore_and_resume(ctx, module, cur, meta, incoming)
+            if meta.writebacks.is_empty() {
+                self.restore_and_resume(ctx, module, cur, meta, incoming)
+            } else {
+                // Rebound references precede the restored frame's own arena mark.
+                ctx.exec().with_transient_scratch(|| self.restore_and_resume(ctx, module, cur, meta, incoming))
+            }
         })
     }
 
@@ -280,6 +285,36 @@ impl BaselineTier {
                 crate::exec::services::val_to_abi(exc),
             ),
         };
+        let mut refs = Vec::with_capacity(meta.writebacks.len());
+        for (i, (reg, target)) in meta.writebacks.iter().enumerate() {
+            use crate::object::{continuation_meta, continuation_next, continuation_values, RefKind, RefTarget};
+            let owner = || -> Result<Value> {
+                let values = continuation_values(cur).ok_or_else(|| anyhow::anyhow!("missing ref owner"))?;
+                Ok(values.borrow().get_boxed(meta.live_regs.len() + i))
+            };
+            let kind = match target {
+                RefTarget::Local(slot) => {
+                    let parent = continuation_next(cur).ok_or_else(|| anyhow::anyhow!("missing ref caller"))?;
+                    let caller = continuation_meta(&parent).ok_or_else(|| anyhow::anyhow!("invalid ref caller"))?;
+                    anyhow::ensure!(caller.writable_locals, "caller locals are frozen");
+                    let idx = caller.live_regs.iter().position(|&r| u32::from(r) == *slot)
+                        .ok_or_else(|| anyhow::anyhow!("missing caller register {slot}"))?;
+                    let gc_ref = continuation_values(&parent).ok_or_else(|| anyhow::anyhow!("missing caller locals"))?;
+                    RefKind::Array { gc_ref, idx }
+                }
+                RefTarget::Element(idx) => {
+                    let Value::Array(gc_ref) = owner()? else { bail!("invalid suspended array ref") };
+                    RefKind::Array { gc_ref, idx: *idx }
+                }
+                RefTarget::Field(name) => {
+                    let Value::Object(gc_ref) = owner()? else { bail!("invalid suspended field ref") };
+                    RefKind::Field { gc_ref, field_name: name.clone() }
+                }
+            };
+            if frame_id == 0 { frame_id = ctx.exec().next_frame_id(); }
+            let Value::Ref { idx, frame_id } = ctx.exec().alloc_ref(frame_id, kind) else { unreachable!() };
+            refs.push(z42_abi::types::AbiRefWriteback { reg: *reg, idx, frame_id });
+        }
         drop(pins);
 
         let mta = z42_abi::types::AbiOpaqueSpan {
@@ -287,7 +322,7 @@ impl BaselineTier {
             len: meta.method_type_args().len(),
         };
         let _mod_guard = ActiveModuleGuard::enter(ctx, module);
-        if is_throw == 0 && meta.return_sret_reg().is_none() {
+        if refs.is_empty() && is_throw == 0 && meta.return_sret_reg().is_none() {
             #[cfg(feature = "debugger-hooks")]
             let debug_active = super::debug::debugger_backend(ctx).is_some_and(|d| d.is_enabled());
             #[cfg(not(feature = "debugger-hooks"))]
@@ -331,6 +366,8 @@ impl BaselineTier {
                 start_instr,
                 is_throw,
                 thrown_val,
+                refs.as_ptr(),
+                refs.len(),
                 &mut out,
             )
         };
@@ -501,6 +538,8 @@ impl BaselineTier {
                 start_instr,
                 is_throw,
                 thrown_val,
+                core::ptr::null(),
+                0,
                 &mut out,
             )
         };
