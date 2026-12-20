@@ -1,5 +1,7 @@
 namespace Std.IO;
 
+using Std.Threading;
+
 /// 目录操作（mkdir / rmdir / ls），语义对标 .NET BCL `System.IO.Directory`。
 ///
 /// - `Create` = `mkdir -p`（递归建中间目录，已存在不报错）
@@ -15,38 +17,82 @@ public static class Directory {
     [Native("__dir_exists")]
     public static extern bool Exists(string path);
 
-    /// 等价 `mkdir -p`：递归建中间目录，已存在不报错。
+    /// 等价 `mkdir -p`：递归建中间目录，已存在不报错；在并发任务内自动卸载至阻塞池并响应取消。
+    public static void Create(string path) {
+        Cancellation.CheckRequested();
+        if (!Monitor.CanSuspend()) {
+            Directory._createNative(path);
+            return;
+        }
+        Task.Blocking(() => { Directory._createNative(path); });
+    }
+
     [Native("__dir_create")]
-    public static extern void Create(string path);
+    private static extern void _createNative(string path);
 
-    /// 删目录；recursive=false 只能删空目录，true 相当于 `rm -rf`。
+    /// 删目录；recursive=false 只能删空目录，true 相当于 `rm -rf`；在并发任务内自动卸载至阻塞池并响应取消。
+    public static void Delete(string path, bool recursive) {
+        Cancellation.CheckRequested();
+        if (!Monitor.CanSuspend()) {
+            Directory._deleteNative(path, recursive);
+            return;
+        }
+        Task.Blocking(() => { Directory._deleteNative(path, recursive); });
+    }
+
     [Native("__dir_delete")]
-    public static extern void Delete(string path, bool recursive);
+    private static extern void _deleteNative(string path, bool recursive);
 
-    /// 只列直接子项（含文件与子目录），返回 basename。
+    /// 只列直接子项（含文件与子目录），返回 basename；在并发任务内自动卸载至阻塞池并响应取消。
+    public static string[] Enumerate(string path) {
+        Cancellation.CheckRequested();
+        if (!Monitor.CanSuspend()) {
+            return Directory._enumerateNative(path);
+        }
+        return Task.Blocking(() => Directory._enumerateNative(path));
+    }
+
     [Native("__dir_enumerate")]
-    public static extern string[] Enumerate(string path);
+    private static extern string[] _enumerateNative(string path);
 
-    /// 深度优先全展开，返回相对 path 的子路径。
+    /// 深度优先全展开，返回相对 path 的子路径；在并发任务内自动卸载至阻塞池并响应取消。
+    public static string[] EnumerateRecursive(string path) {
+        Cancellation.CheckRequested();
+        if (!Monitor.CanSuspend()) {
+            return Directory._enumerateRecursiveNative(path);
+        }
+        return Task.Blocking(() => Directory._enumerateRecursiveNative(path));
+    }
+
     [Native("__dir_enumerate_recursive")]
-    public static extern string[] EnumerateRecursive(string path);
+    private static extern string[] _enumerateRecursiveNative(string path);
 
     /// 在系统临时根下建唯一目录，返回全路径（等价 `File.CreateTempDir`）。
     public static string CreateTempDir(string prefix) {
         return File.CreateTempDir(prefix);
     }
 
-    /// 递归拷贝目录：dst 不存在则建，src 下的文件拷贝进 dst。
+    /// 递归拷贝目录：dst 不存在则建，src 下的文件拷贝进 dst；在并发任务内整棵树一次卸载至阻塞池。
     ///
     /// src 下的子目录在 recursive=true 时递归拷贝，false 时跳过。dst 不应位于 src
     /// 内部（否则自指无限递归）。
     public static void Copy(string src, string dst, bool recursive) {
+        Cancellation.CheckRequested();
+        if (!Monitor.CanSuspend()) {
+            Directory._copyTree(src, dst, recursive);
+            return;
+        }
+        // 阻塞池线程内 `CanSuspend` 为假，逐项调用直接走同步路径，不再逐文件往返卸载。
+        Task.Blocking(() => { Directory._copyTree(src, dst, recursive); });
+    }
+
+    static void _copyTree(string src, string dst, bool recursive) {
         Directory.Create(dst);
         foreach (var name in Directory.Enumerate(src)) {
             string s = Path.Join(src, name);
             string d = Path.Join(dst, name);
             if (Directory.Exists(s)) {
-                if (recursive) { Directory.Copy(s, d, recursive); }
+                if (recursive) { Directory._copyTree(s, d, recursive); }
             } else {
                 File.Copy(s, d);
             }

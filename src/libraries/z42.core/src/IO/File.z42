@@ -121,21 +121,52 @@ public static class File {
     [Native("__file_write_bytes_atomic")]
     private static extern void _writeAllBytesAtomicNative(string path, byte[] data);
 
+    // 修改或列举文件系统的操作在任务内经 `Task.Blocking` 卸载，耗时随数据量、目录规模或
+    // 存储设备而定，不能占住调度载体；只读 stat 探测（`Exists` / `GetSize` /
+    // `GetLastWriteTime`）固定开销远低于一次卸载往返，保持内联。
+
     /// 路径上是否有东西（目录也返回 true）。
     [Native("__file_exists")]
     public static extern bool Exists(string path);
 
-    /// 删文件；不存在抛 `FileNotFoundException`。
+    /// 删文件；不存在抛 `FileNotFoundException`；在并发任务内自动卸载至阻塞池并响应取消。
+    public static void Delete(string path) {
+        Cancellation.CheckRequested();
+        if (!Monitor.CanSuspend()) {
+            File._deleteNative(path);
+            return;
+        }
+        Task.Blocking(() => { File._deleteNative(path); });
+    }
+
     [Native("__file_delete")]
-    public static extern void Delete(string path);
+    private static extern void _deleteNative(string path);
 
-    /// 拷贝文件；dst 已存在时覆盖。
+    /// 拷贝文件；dst 已存在时覆盖；在并发任务内自动卸载至阻塞池并响应取消。
+    public static void Copy(string src, string dst) {
+        Cancellation.CheckRequested();
+        if (!Monitor.CanSuspend()) {
+            File._copyNative(src, dst);
+            return;
+        }
+        Task.Blocking(() => { File._copyNative(src, dst); });
+    }
+
     [Native("__file_copy")]
-    public static extern void Copy(string src, string dst);
+    private static extern void _copyNative(string src, string dst);
 
-    /// 移动文件；dst 已存在时覆盖。
+    /// 移动文件；dst 已存在时覆盖；在并发任务内自动卸载至阻塞池并响应取消。
+    public static void Move(string src, string dst) {
+        Cancellation.CheckRequested();
+        if (!Monitor.CanSuspend()) {
+            File._moveNative(src, dst);
+            return;
+        }
+        Task.Blocking(() => { File._moveNative(src, dst); });
+    }
+
     [Native("__file_move")]
-    public static extern void Move(string src, string dst);
+    private static extern void _moveNative(string src, string dst);
 
     /// 文件最后修改时间（mtime），包装成 `Std.Time.DateTime`。
     ///
@@ -152,28 +183,71 @@ public static class File {
     // nanos + pid + counter 避免并发冲突。**无 RAII / finalizer，调用方自己清理**
     // （`File.Delete` / `Directory.Delete(path, true)`）。
 
-    /// 创建唯一临时目录，返回全路径（`<sysTemp>/prefix.<nanos>.<pid>.<bump>`）。
-    [Native("__file_create_temp_dir")]
-    public static extern string CreateTempDir(string prefix);
+    /// 创建唯一临时目录，返回全路径（`<sysTemp>/prefix.<nanos>.<pid>.<bump>`）；在并发任务内自动卸载至阻塞池。
+    public static string CreateTempDir(string prefix) {
+        Cancellation.CheckRequested();
+        if (!Monitor.CanSuspend()) {
+            return File._createTempDirNative(prefix);
+        }
+        return Task.Blocking(() => File._createTempDirNative(prefix));
+    }
 
-    /// 创建唯一空临时文件，返回全路径。
+    [Native("__file_create_temp_dir")]
+    private static extern string _createTempDirNative(string prefix);
+
+    /// 创建唯一空临时文件，返回全路径；在并发任务内自动卸载至阻塞池。
     ///
     /// 路径形如 `<sysTemp>/prefix.<nanos>.<pid>.<bump><suffix>`；suffix 可为 ""
     /// （无扩展名）。
+    public static string CreateTempFile(string prefix, string suffix) {
+        Cancellation.CheckRequested();
+        if (!Monitor.CanSuspend()) {
+            return File._createTempFileNative(prefix, suffix);
+        }
+        return Task.Blocking(() => File._createTempFileNative(prefix, suffix));
+    }
+
     [Native("__file_create_temp_file")]
-    public static extern string CreateTempFile(string prefix, string suffix);
+    private static extern string _createTempFileNative(string prefix, string suffix);
 
-    /// Unix: `chmod u+x,g+x,o+x`；Windows: no-op（NTFS 由扩展名决定）。
+    /// Unix: `chmod u+x,g+x,o+x`；Windows: no-op（NTFS 由扩展名决定）；在并发任务内自动卸载至阻塞池。
+    public static void MakeExecutable(string path) {
+        Cancellation.CheckRequested();
+        if (!Monitor.CanSuspend()) {
+            File._makeExecutableNative(path);
+            return;
+        }
+        Task.Blocking(() => { File._makeExecutableNative(path); });
+    }
+
     [Native("__file_make_executable")]
-    public static extern void MakeExecutable(string path);
+    private static extern void _makeExecutableNative(string path);
 
-    /// 创建 hard link `dst → src`（跨设备 OS 错误透传）。
+    /// 创建 hard link `dst → src`（跨设备 OS 错误透传）；在并发任务内自动卸载至阻塞池。
+    public static void Link(string src, string dst) {
+        Cancellation.CheckRequested();
+        if (!Monitor.CanSuspend()) {
+            File._linkNative(src, dst);
+            return;
+        }
+        Task.Blocking(() => { File._linkNative(src, dst); });
+    }
+
     [Native("__file_link")]
-    public static extern void Link(string src, string dst);
+    private static extern void _linkNative(string src, string dst);
 
-    /// 创建 symbolic link `dst → src`（Windows 暂未支持）。
+    /// 创建 symbolic link `dst → src`（Windows 暂未支持）；在并发任务内自动卸载至阻塞池。
+    public static void SymLink(string src, string dst) {
+        Cancellation.CheckRequested();
+        if (!Monitor.CanSuspend()) {
+            File._symLinkNative(src, dst);
+            return;
+        }
+        Task.Blocking(() => { File._symLinkNative(src, dst); });
+    }
+
     [Native("__file_symlink")]
-    public static extern void SymLink(string src, string dst);
+    private static extern void _symLinkNative(string src, string dst);
 
     /// 文件字节数（path 是 directory 时抛错）。
     [Native("__file_get_size")]

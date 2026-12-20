@@ -18,8 +18,8 @@ public sealed class PackageRunResult {
     public int Started;
     public int MaxActive;
 
-    public PackageRunResult(int count) {
-        this.LogDir = File.CreateTempDir("package-workers");
+    public PackageRunResult(int count, string logDir) {
+        this.LogDir = logDir;
         this.Statuses = new string[count]; this.ExitCodes = new int[count];
         this.Code = 0; this.Started = 0; this.MaxActive = 0;
     }

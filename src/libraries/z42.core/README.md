@@ -19,7 +19,7 @@
 | 委托 / 多播 / 订阅 | `src/Delegates/` |
 | 反射 / 动态加载 / 运行时配置 | `src/Reflection/` / `src/Runtime/` |
 | 核心并发原语 `Task` / `TaskScope` / `Cancellation` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Semaphore` / `Atomic*` / `Selector` / `Thread` / `ThreadLocal<T>`（namespace `Std.Threading`） | `src/Threading/` |
-| 控制台 / 文件 / 路径 / 环境（native 语义层，任务内文件与 stdin 读写自动非阻塞卸载） | `src/IO/` / `src/Native/` |
+| 控制台 / 文件 / 路径 / 环境（native 语义层，任务内文件读写、文件与目录的修改和列举及 stdin 读取自动卸载至阻塞池；只读 stat 探测内联） | `src/IO/` / `src/Native/` |
 
 `Dictionary<TKey,TValue>.Clear` / `HashSet<T>.Clear` 保留容量并解除失效槽位中的引用，包含含引用的结构体。大表复用元素存储并重建索引；初始容量的小表重建存储。
 

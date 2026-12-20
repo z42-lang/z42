@@ -1,0 +1,80 @@
+// requires-caps: fs, threads
+// 任务内文件拷贝 / 递归列目录与并发 CPU 任务同时进行的耗时：操作卸载到阻塞池时两者重叠，
+// 占住载体时串行。数据量取到使单次卸载往返相对操作本身可忽略。
+namespace Z42FsOffloadBench;
+
+using Std.Harness;
+using Std.IO;
+using Std.Threading;
+
+static long _spin(int rounds) {
+    long acc = 0;
+    for (int i = 0; i < rounds; i = i + 1) {
+        acc = acc + (long)(i % 7);
+        if ((i & 255) == 0) { Task.YieldIfNeeded(); }
+    }
+    return acc;
+}
+
+static string _bigFile(string dir) {
+    string src = Path.Join(dir, "src.bin");
+    byte[] data = new byte[4 * 1024 * 1024];
+    data[data.Length - 1] = (byte)1;
+    File.WriteAllBytes(src, data);
+    return src;
+}
+
+static void _tree(string dir, int dirs, int files) {
+    for (int d = 0; d < dirs; d = d + 1) {
+        string sub = Path.Join(dir, "d" + d.ToString());
+        Directory.Create(sub);
+        for (int f = 0; f < files; f = f + 1) {
+            File.WriteAllText(Path.Join(sub, "f" + f.ToString()), "");
+        }
+    }
+}
+
+// 同一作用域内并发运行 `op` 与固定量 CPU 工作，等两者都结束。
+static void _withConcurrentSpin(Action op) {
+    using var scope = Task.Scope();
+    Task<long> cpu = scope.Spawn(() => _spin(200000));
+    Task io = scope.Spawn(op);
+    io.Wait();
+    GC.KeepAlive(cpu.Result());
+}
+
+[Benchmark]
+void fs_copy_in_task(Bencher b) {
+    string dir = File.CreateTempDir("z42-fs-offload-bench");
+    string src = _bigFile(dir);
+    string dst = Path.Join(dir, "dst.bin");
+    b.iter(() => {
+        _withConcurrentSpin(() => { File.Copy(src, dst); });
+    });
+    Directory.Delete(dir, true);
+}
+
+[Benchmark]
+void dir_enumerate_recursive_in_task(Bencher b) {
+    string dir = File.CreateTempDir("z42-fs-offload-bench");
+    _tree(dir, 32, 32);
+    int[] count = new int[1];
+    b.iter(() => {
+        _withConcurrentSpin(() => { count[0] = Directory.EnumerateRecursive(dir).Length; });
+    });
+    Assert.Equal(32 + 32 * 32, count[0]);
+    Directory.Delete(dir, true);
+}
+
+[Test]
+void test_fs_offload_bench_bodies_run() {
+    string dir = File.CreateTempDir("z42-fs-offload-bench");
+    _tree(dir, 2, 2);
+    int[] count = new int[1];
+    var b = new Bencher(1, 2);
+    b.iter(() => {
+        _withConcurrentSpin(() => { count[0] = Directory.EnumerateRecursive(dir).Length; });
+    });
+    Assert.Equal(6, count[0]);
+    Directory.Delete(dir, true);
+}

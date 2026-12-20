@@ -1,5 +1,7 @@
 namespace Std.IO;
 
+using Std.Threading;
+
 // 实现笔记：纯字符串操作，不碰文件系统。内部统一用 `/`；`IsRooted` / `Join` 额外识别
 // Windows 根（盘符 `X:\`/`X:/` 与反斜杠），否则 rooted 检测漏判会被二次拼接成
 // `…/D:\…`（中间 `:`）→ 原生 create_dir 报 error 123。
@@ -164,9 +166,17 @@ public static class Path {
     }
 
     /// 在 dir 下匹配直接子项（不递归）。pattern 支持 `*`（任意序列）与 `?`（单字符），
-    /// 大小写敏感，不应含 `/`。返回排好序的全路径数组。
+    /// 大小写敏感，不应含 `/`。返回排好序的全路径数组；在并发任务内自动卸载至阻塞池并响应取消。
+    public static string[] Glob(string dir, string pattern) {
+        Cancellation.CheckRequested();
+        if (!Monitor.CanSuspend()) {
+            return Path._globNative(dir, pattern);
+        }
+        return Task.Blocking(() => Path._globNative(dir, pattern));
+    }
+
     [Native("__path_glob")]
-    public static extern string[] Glob(string dir, string pattern);
+    private static extern string[] _globNative(string dir, string pattern);
 
     /// 在 dir 下递归找所有匹配 pattern 的文件，返回绝对路径排序数组。
     ///

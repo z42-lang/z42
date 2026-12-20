@@ -19,7 +19,7 @@ public static class PackageScheduler {
             }
             i = i + 1;
         }
-        PackageSchedulerRun run = new PackageSchedulerRun(graph, workers, limit);
+        PackageSchedulerRun run = new PackageSchedulerRun(graph, workers, limit, File.CreateTempDir("package-workers"));
         try { return run.Execute(); }
         catch (Exception e) { run.Close(); Directory.Delete(run.Result.LogDir, true); throw e; }
         finally { run.Close(); }
@@ -34,11 +34,11 @@ sealed class PackageSchedulerRun {
     private int _limit;
     private int _active;
 
-    public PackageSchedulerRun(WorkspaceMembers graph, PackageWorker[] workers, int limit) {
+    public PackageSchedulerRun(WorkspaceMembers graph, PackageWorker[] workers, int limit, string logDir) {
         this._state = new PackageTaskState(graph);
         this._workers = workers; this._handles = new ProcessHandle[workers.Length];
         this._limit = limit; this._active = 0;
-        this.Result = new PackageRunResult(workers.Length);
+        this.Result = new PackageRunResult(workers.Length, logDir);
     }
 
     public PackageRunResult Execute() {
