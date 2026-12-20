@@ -53,6 +53,7 @@ mod properties;
 mod static_value;
 mod type_object;
 mod type_query;
+pub(super) use type_object::{has_collectible_component, type_from_identity};
 
 pub(crate) use methods::type_get_method;
 pub(crate) use type_object::{make_constructed_type, make_type_from_name, make_type_object, type_full_name};

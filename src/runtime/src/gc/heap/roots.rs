@@ -1,4 +1,4 @@
-//! 根快照、marked-context 扫描与锁内基础遍历。
+//! 根快照、清扫后的上下文存活扫描与锁内基础遍历。
 
 use crate::object::header::BlockType;
 use super::RcHeapInner;
@@ -88,19 +88,31 @@ impl crate::gc::Heap {
         count
     }
 
-    /// Observe the same marked objects before sweep; association and identities belong to VM.
-    pub(super) fn observe_marked_objects(&self, snapshot: &mut dyn crate::gc::to_vm::ContextReclaimSnapshot) {
+    /// Membership is frozen at mark completion. Walk survivors under the final pause
+    /// so allocations between incremental sweep slices also protect their descriptors.
+    pub(super) fn reclaim_contexts(&self, mut snapshot: Box<dyn crate::gc::to_vm::ContextReclaimSnapshot>) {
         if snapshot.is_empty() { return; }
-        let major = self.major_mark();
-        let region = self.region_var.lock();
-        region.iterate_alive_of(BlockType::Object, |h, header| {
-            if header.is_marked(major) {
-                let obj = crate::object::ObjRef::from_var(h);
-                snapshot.observe_live_object(&obj.borrow());
-            }
+        let mut unused = rustc_hash::FxHashSet::default();
+        {
+            let pins = self.retained_type_descs.read();
+            snapshot.visit_descriptors(&mut |ptr| {
+                if pins.contains_key(&ptr) { unused.insert(ptr); }
+            });
+        }
+        self.region_var.lock().iterate_alive_of(BlockType::Object, |h, _| {
+            let obj = crate::object::ObjRef::from_var(h);
+            let object = obj.borrow();
+            unused.remove(&(std::ptr::from_ref(&*object.type_desc) as usize));
+            snapshot.observe_live_object(&object);
         });
+        // No surviving header borrows these descriptors. Active modules and external
+        // users own independent Arcs. A subsequent allocation pins its descriptor anew.
+        if !unused.is_empty() {
+            let mut pins = self.retained_type_descs.write();
+            for ptr in unused { pins.remove(&ptr); }
+        }
+        snapshot.reclaim();
     }
-
 }
 
 impl crate::gc::Heap {

@@ -911,14 +911,14 @@ mod alloc_object {
         /// meta word its type-arguments live in.
         pub(in super::super::super) fn alloc_instance_in_region(&self, type_desc: Arc<TypeDesc>, type_args: TypeArgs) -> Value {
             let td_ptr = self.retain_type_desc(type_desc);
-            // SAFETY: `td_ptr` is retained by `self.retained_type_descs` for at least `&self`.
+            // SAFETY: `td_ptr` is pinned until a completed sweep finds no borrowing objects.
             self.alloc_instance_borrowed_in_region(unsafe { &*td_ptr }, type_args)
         }
 
         /// A boxed primitive / boxed struct blob: the field area is exactly `bytes`.
         pub(in super::super::super) fn alloc_boxed_bytes_in_region(&self, type_desc: Arc<TypeDesc>, bytes: &[u8]) -> Value {
             let td_ptr = self.retain_type_desc(type_desc);
-            // SAFETY: `td_ptr` is retained by `self.retained_type_descs` for at least `&self`.
+            // SAFETY: `td_ptr` is pinned until a completed sweep finds no borrowing objects.
             self.alloc_boxed_bytes_borrowed_in_region(unsafe { &*td_ptr }, bytes)
         }
 

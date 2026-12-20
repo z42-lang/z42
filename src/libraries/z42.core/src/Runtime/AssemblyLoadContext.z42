@@ -11,7 +11,10 @@ public sealed class AssemblyLoadContext {
     [Native("__lctx_default")]
     public static extern AssemblyLoadContext Default();
 
-    /// 创建一个可回收（collectible）上下文。
+    /// 创建一个可回收的加载上下文。
+    ///
+    /// 宿主应保留上下文句柄，直到显式调用 `Unload()`。
+    /// VM 运行期间，即使所有托管引用都已消失，GC 也不会自动发起卸载。
     [Native("__lctx_create_collectible")]
     public static extern AssemblyLoadContext CreateCollectible(string name);
 
@@ -31,7 +34,7 @@ public sealed class AssemblyLoadContext {
     [Native("__lctx_assemblies")]
     public extern Std.Reflection.Assembly[] GetAssemblies();
 
-    /// 卸载本上下文：标记为 Unloading，由 GC 惰性回收。
+    /// 请求卸载本上下文。进入 Unloading 后，GC 在确认没有存活引用时回收程序集。
     ///
     /// root 永驻不可卸载 → 抛 `InvalidOperationException`。fire-and-forget
     /// （卸载惰性，不保证立即回收）。

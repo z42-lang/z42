@@ -238,9 +238,7 @@ pub(crate) fn asm_get_functions(ctx: &VmContext, this: &Value) -> Result<Value, 
 
 /// `Type.IsCollectible` (instance getter).
 pub(crate) fn type_is_collectible(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
-    let aid = type_asm_id(std::slice::from_ref(this));
-    let b = ctx.loader().assembly_is_collectible(aid);
-    Ok(Value::Bool(b))
+    Ok(Value::Bool(super::reflection::has_collectible_component(ctx, this)))
 }
 
 /// `Type.Assembly` (instance getter) → the assembly that defines this type.

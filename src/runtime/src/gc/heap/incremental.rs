@@ -496,13 +496,10 @@ impl crate::gc::Heap {
 
     fn finish_incremental_marking(&self, cycle: &mut Cycle) {
         crate::gc::satb::end_marking(self.epoch);
-        // add-lazy-context-unload: which unloading contexts marked objects retain — read now,
-        // while the marks are complete and nothing has been swept.
-        let mut snapshot = self.context_reclaimer.lock().as_ref()
+        // Contexts unloaded during sweep must wait for the next major.
+        cycle.context_reclaim = self.context_reclaimer.lock().as_ref()
             .filter(|r| r.is_unloading())
             .map(|r| r.snapshot());
-        if let Some(snapshot) = snapshot.as_mut() { self.observe_marked_objects(snapshot.as_mut()); }
-        cycle.context_reclaim = snapshot;
         cycle.stage = SweepStage::Var;
         cycle.cursor = 0;
         self.incremental.phase.store(SWEEPING, Ordering::Relaxed);
@@ -551,7 +548,7 @@ impl crate::gc::Heap {
         // Sweep has cleared no marks (the epoch whitens them next cycle), so a newborn of this
         // cycle simply leaves it carrying an epoch the next one has moved past.
         self.end_alloc_black();
-        if let Some(snapshot) = cycle.context_reclaim.take() { snapshot.reclaim(); }
+        if let Some(snapshot) = cycle.context_reclaim.take() { self.reclaim_contexts(snapshot); }
         self.inner.lock().soft_registry.prune_dead();
         // No aging pass: minors kept running between the slices, and aging is theirs. The one
         // exception is a pending promotion-age switch, which needs a major under it.
