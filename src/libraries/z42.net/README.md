@@ -53,6 +53,7 @@ xtask bench stdlib z42.net   # 本库异步 TCP / UDP / TLS / HTTPS 微基准
 - `z42.io`：`Std.IO.Stream`（`NetworkStream` / `TlsStream` 继承）、`MemoryStream` 与 `BufferedStream`
 - `z42.encoding` / `z42.crypto`：WebSocket 与 Digest 认证（Base64、`SecureRandom` CSPRNG、SHA-1 / SHA-256 / MD5）
 - `z42.compression`：`HttpClient` 自动解压（Gzip / Brotli）与 WebSocket `per-message-deflate`
+- `z42.uri`：解析 HTTP URL 和相对重定向，片段不进入请求行
 
 native 后端：TCP / UDP / DNS op 走 `z42.core` 的 `TcpSocketNative` / `UdpSocketNative` / `DnsNative.Resolve`（`__tcp_*` / `__udp_*` / `__dns_lookup`，VM 侧实现在 `src/runtime/src/corelib/net/mod.rs` 与 `src/runtime/src/tasks/io_reactor.rs`）；
 TLS 编解码走 `TlsSocketNative.Codec*`（`[Native(lib = "z42_crypto", entry = "__tls_codec_*")]`，由独立原生模块 `src/runtime/crates/z42-crypto/` 提供纯内存 sans-I/O `rustls` 状态机，底层 socket I/O 复用 `NetworkStream` + `IoReactor`）。

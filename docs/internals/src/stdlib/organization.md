@@ -58,7 +58,7 @@ stdlib 上的特化。
 | | `z42.json` | core, text, io |
 | | `z42.harness` | core, io |
 | | `z42.toml` / `z42.yaml` | core, io |
-| **4** | `z42.net` | core, io, encoding, random, crypto, compression |
+| **4** | `z42.net` | core, text, io, encoding, random, crypto, compression, uri |
 | **5** | `z42.scripting` | core, io, build, test, z42c.core, z42c.syntax |
 
 几处值得记住的形状：
